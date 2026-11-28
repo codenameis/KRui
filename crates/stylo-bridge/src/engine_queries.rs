@@ -244,17 +244,8 @@ impl StyloStyleEngine {
                 if hbg.a > 0 {
                     return Some((hbg, Some(cid)));
                 }
-                let mut gc = cslot.first_child;
-                while let Some(gc_idx) = gc {
-                    let gslot = &self.dom.slots[gc_idx as usize];
-                    if gslot.is_element && gslot.local_name == body_tag {
-                        let bid = StyloNodeId::new(gc_idx, gslot.generation);
-                        let bbg = self.canvas_background(bid);
-                        if bbg.a > 0 {
-                            return Some((bbg, Some(bid)));
-                        }
-                    }
-                    gc = gslot.next_sibling;
+                if let Some(found) = self.find_child_body_bg(cslot.first_child, &body_tag) {
+                    return Some(found);
                 }
             } else if cslot.is_element && cslot.local_name == body_tag {
                 let bid = StyloNodeId::new(cidx, cslot.generation);
@@ -264,6 +255,25 @@ impl StyloStyleEngine {
                 }
             }
             cur = cslot.next_sibling;
+        }
+        None
+    }
+
+    fn find_child_body_bg(
+        &self,
+        mut cur: Option<u32>,
+        body_tag: &style::LocalName,
+    ) -> Option<(Color, Option<StyloNodeId>)> {
+        while let Some(gc_idx) = cur {
+            let gslot = &self.dom.slots[gc_idx as usize];
+            if gslot.is_element && &gslot.local_name == body_tag {
+                let bid = StyloNodeId::new(gc_idx, gslot.generation);
+                let bbg = self.canvas_background(bid);
+                if bbg.a > 0 {
+                    return Some((bbg, Some(bid)));
+                }
+            }
+            cur = gslot.next_sibling;
         }
         None
     }
@@ -327,7 +337,10 @@ fn lazy_cache_eq(prev: Option<&LazyPseudoCache>, next: &LazyPseudoCache) -> bool
         && lazy_pseudo_pair_eq(p.backdrop.as_ref(), next.backdrop.as_ref())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(crate) fn refresh_lazy_pseudos<'a>(
     dom: &StyloDom,
     stylist: &Stylist,

@@ -68,7 +68,10 @@ pub(crate) fn emit_dynamic_element_event_bindings(
     })
 }
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "Shared module or feature-gated item unused in this target"
+)]
 pub(crate) fn emit_element_event_bindings(
     node: &CompiledNode,
     span: Span,

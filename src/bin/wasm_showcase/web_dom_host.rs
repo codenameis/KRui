@@ -29,6 +29,10 @@ impl UiWaker for WasmRafWaker {
 }
 
 /// Launches the browser native-DOM showcase loop without touching any full-screen canvas.
+#[expect(
+    clippy::expect_used,
+    reason = "Browser showcase entrypoint requires a live DOM window"
+)]
 pub fn run_browser_showcase() {
     std::panic::set_hook(Box::new(|info| {
         web_sys::console::error_1(&format!("KRUI WASM PANIC: {info}").into());

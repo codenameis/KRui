@@ -10,6 +10,10 @@ pub(crate) const MENU_QUIT: u32 = 99;
 
 const ICON_PNG_BYTES: &[u8] = include_bytes!("../../assets/krui_icon.png");
 
+#[expect(
+    clippy::expect_used,
+    reason = "Compile-time embedded krui_icon.png asset must remain valid PNG"
+)]
 pub(crate) fn load_gallery_app_icon() -> AppIcon {
     AppIcon::from_png_bytes(ICON_PNG_BYTES)
         .expect("embedded assets/krui_icon.png must remain valid RGBA PNG")

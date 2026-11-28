@@ -10,3 +10,6 @@ krui-core = { workspace = true }
 krui-renderer = { workspace = true }
 krui-signals = { workspace = true }
 krui-style = { workspace = true }
+
+[lints]
+workspace = true

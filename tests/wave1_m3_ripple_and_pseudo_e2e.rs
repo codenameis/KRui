@@ -32,7 +32,6 @@ fn find_radial_near_box(scene: &PaintScene, r: LayoutRect) -> Option<(f32, f32, 
     })
 }
 
-#[allow(deprecated)]
 fn mount_ripple_harness() -> ViewTree {
     let mut tree = ViewTree::new();
     tree.mount_with(|| {
@@ -441,7 +440,10 @@ fn unstyled_ua_display_flex_row_default_and_flex_col_order_independence() {
 
 #[cfg(feature = "preview")]
 #[path = "../examples/component_gallery/controller/mod.rs"]
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "Shared module or feature-gated item unused in this target"
+)]
 mod gallery_controller;
 
 #[cfg(feature = "preview")]

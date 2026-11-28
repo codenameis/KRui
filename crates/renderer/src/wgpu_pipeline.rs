@@ -293,7 +293,10 @@ fn depth_stencil_state(face: wgpu::StencilFaceState, write_mask: u32) -> wgpu::D
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn create_premul_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,

@@ -23,7 +23,10 @@ use krui_style::{
 const UA_IME_TARGET_UNDERLINE_PX: f32 = 2.0;
 const UA_IME_UNDERLINE_PX: f32 = 1.0;
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(super) fn build_text_draw_ctx(
     (world_rect, local_clip, effective_border_width): (LayoutRect, LayoutRect, f32),
     role: SemanticRole,
@@ -78,7 +81,10 @@ fn resolve_highlight_vertical_span(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(super) fn emit_text_selection_and_clause_boxes(
     scene: &mut PaintScene,
     shaped: &krui_text::ShapedTextLayout,
@@ -149,7 +155,10 @@ fn push_selection_highlight_box(
     });
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(super) fn emit_ime_underlines(
     scene: &mut PaintScene,
     shaped: &krui_text::ShapedTextLayout,

@@ -15,6 +15,10 @@
 //!    with pure CSS styling (`krui://preset/unstyled` + custom stylesheets).
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 #[cfg(all(feature = "native-engine", feature = "web-dom"))]
 compile_error!("Features `native-engine` and `web-dom` are mutually exclusive.");

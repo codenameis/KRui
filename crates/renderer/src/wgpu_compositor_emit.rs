@@ -58,7 +58,10 @@ impl WgpuFrameResources {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     fn record_draw_primitive(
         &mut self,
         active_tid: usize,
@@ -87,7 +90,10 @@ impl WgpuFrameResources {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     fn record_non_box_primitive(
         &mut self,
         active_tid: usize,
@@ -135,7 +141,10 @@ impl WgpuFrameResources {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     fn record_canvas_or_image(
         &mut self,
         active_tid: usize,

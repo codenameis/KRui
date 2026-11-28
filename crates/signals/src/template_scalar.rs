@@ -206,7 +206,10 @@ impl KruiTemplateScalar {
 /// so `.krui` arithmetic, comparison, and boolean operators work identically in macro codegen and preview.
 pub trait IntoKruiTemplateScalar {
     /// Reads `self` (subscribing if reactive) and converts it into a [`KruiTemplateScalar`].
-    #[allow(clippy::wrong_self_convention)]
+    #[expect(
+        clippy::wrong_self_convention,
+        reason = "Convention matches existing KRui signal API"
+    )]
     fn into_krui_scalar(&self) -> KruiTemplateScalar;
 }
 

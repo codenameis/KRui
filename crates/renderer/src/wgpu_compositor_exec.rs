@@ -79,6 +79,7 @@ fn push_swapchain_blit_instance(res: &mut WgpuFrameResources, vw: u32, vh: u32) 
     })
 }
 
+#[expect(clippy::expect_used, reason = "Internal GPU atlas mutex invariant")]
 fn upload_atlas_and_geometry_buffers(res: &mut WgpuFrameResources, ctx: &GpuContext) {
     {
         let mut guard = ctx.atlas.lock().expect("atlas mutex");
@@ -173,6 +174,10 @@ fn prepare_blur_resources(
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "Swapchain scene target is allocated when use_swapchain_scene is true"
+)]
 fn resolve_segment_target<'a>(
     res: &'a WgpuFrameResources,
     out_view: &'a wgpu::TextureView,
@@ -193,7 +198,11 @@ fn resolve_segment_target<'a>(
     (view, pipes, direct_root && out_format.is_srgb())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::expect_used,
+    reason = "Internal render-pass encoder assumes blur chain is prepared before BlurChain op"
+)]
 fn encode_segment_op(
     encoder: &mut wgpu::CommandEncoder,
     res: &WgpuFrameResources,
@@ -274,7 +283,10 @@ fn encode_segment_op(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn encode_draw_pass(
     encoder: &mut wgpu::CommandEncoder,
     res: &WgpuFrameResources,
@@ -415,6 +427,10 @@ fn encode_blur_step(
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "Blur bind groups are populated during prepare_blur_resources"
+)]
 fn resolve_blur_source_bg<'a>(
     res: &'a WgpuFrameResources,
     chain: &'a AllocatedBlurChain,
@@ -448,6 +464,10 @@ fn resolve_blur_source_bg<'a>(
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "Swapchain scene target is allocated whenever swapchain blit is emitted"
+)]
 fn encode_swapchain_blit(
     encoder: &mut wgpu::CommandEncoder,
     res: &WgpuFrameResources,
@@ -479,6 +499,10 @@ fn encode_swapchain_blit(
     rpass.draw(0..6, blit_idx..blit_idx + 1);
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "Blur chain is initialized whenever BlurredHalfB auxiliary binding is emitted"
+)]
 fn resolve_aux_bg<'a>(
     res: &'a WgpuFrameResources,
     ctx: &'a GpuContext,

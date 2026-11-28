@@ -64,18 +64,15 @@ Slint를 벤치마크 삼되, 웹 개발자와 Rust 입문자가 **바로 읽고
 
 ---
 
-## 2. 클린 코드 & 가독성 규칙 (입문자 기준)
+## 2. 클린 코드 · 설계 경계 · 린트 가드레일 (입문자 기준)
 
-- **파일 하나는 500줄 이하**, 함수 하나는 화면 한 페이지(~60줄) 이하를 **작성 목표(권장선)** 로 둡니다. 단, 국소 버그 수정이나 `cargo fmt` 줄바꿈 때문에 억지로 파일·함수를 쪼개며 연쇄 수정을 일으키지 않도록 **테스트 하드 상한은 파일 560줄·함수 80줄(완충선)** 로 두며, 모듈 분할은 별도 리팩터링 요청 시에만 수행합니다.
-- **변경 영향 반경(Blast Radius) 최소화**: 아키텍처 오류가 아닌 버그·보완은 원인 파일 내부(원칙적 1~3개 소스 파일 + 회귀 테스트)에서만 국소 수정합니다. 인접 파일의 부수적 리팩터링·이름 변경·모듈 재구성을 섞지 않으며, 크레이트 간 시그니처/IR 변경이나 **5개 이상 소스 파일**을 건드리는 작업은 먼저 대상 파일 목록과 사유를 제안해 합의한 뒤 진행합니다.
-- 매크로 코드젠(`krui-macros`) 내부 전용 타입·헬퍼를 새로 연결할 때는 루트 공개 API 목록을 늘리지 않고 `::krui::__private::<crate>::*` 경로를 우선 사용합니다.
-- 공개 API는 **구체 타입 + 짧은 이름**을 씁니다. 제네릭, 트레이트 객체, 라이프타임은 내부에서만 쓰고, 사용자 예제 코드에 `Rc<dyn Fn>`가 보이면 안 됩니다.
-- 같은 로직이 2번 나오면 헬퍼로 뽑습니다(예: `with_focused_input(|input| ..)`).
-- 매직 넘버를 쓰지 않습니다. 값은 `const` 또는 테마 토큰으로 둡니다.
-- 렌더러는 CSS가 정한 값을 **임의로 바꾸지 않습니다**. 기본 모양은 테마 프리셋 CSS로 표현합니다.
-- 모든 공개 항목에 `///` 문서를 답니다. 예제 주석은 한국어, 코드 식별자는 영어로 씁니다.
-- `cargo fmt`, `cargo clippy -- -D warnings`를 통과해야 합니다.
-- 에러는 `Result`로 반환합니다. 사용자 입력 경로에서 `unwrap`/`expect`/인덱스 패닉을 쓰지 않습니다.
+- **작업 전 파악 및 과잉 추상화 금지**: 코드를 수정하기 전에 관련 모듈의 기존 구조, 타입 정의, 에러 전파 방식을 먼저 확인합니다. 실제 중복이나 확장 요구가 확인되기 전에는 단일 구현체용 트레이트, 쓰지 않는 제네릭 파라미터, 의미 없는 래퍼 타입을 만들지 않습니다.
+- **변경 영향 반경(Blast Radius) 최소화**: 아키텍처 오류가 아닌 버그·보완은 원인 파일 내부(원칙적 1~3개 소스 파일 + 회귀 테스트)에서만 국소 수정합니다. 요청과 무관한 파일의 포맷 변경·이름 일괄 수정·부수 리팩터링을 섞지 않으며, 크레이트 간 시그니처/IR 변경이나 **5개 이상 소스 파일**을 건드리는 작업은 먼저 대상 파일 목록과 사유를 제안해 합의한 뒤 진행합니다.
+- **모듈 경계 · 단일 책임 · 단방향 의존성**: 한 모듈에 도메인 로직, 외부 I/O(파일·네트워크·OS·DOM·GPU), 직렬화, 설정 로딩을 함께 넣지 않습니다. 의존 방향은 항상 `플랫폼/I/O 계층 → 핵심 도메인` 단방향만 허용하며, `utils.rs`, `helpers.rs`, `common.rs` 같은 잡동사니 모듈은 금지합니다.
+- **가시성 최소화 & 파일/함수 크기**: 기본은 private, 크레이트 내부 공유는 `pub(crate)`, 외부 계약만 `pub`을 씁니다. 매크로 코드젠(`krui-macros`) 내부 전용 타입·헬퍼는 `::krui::__private::<crate>::*` 경로를 우선 사용합니다. **파일 ≤ 500줄(하드 560줄), 함수 ≤ 60줄(하드 80줄)** 을 지키며, 한 모듈이 서로 다른 책임을 떠안기 시작하면 먼저 책임 단위로 하위 모듈을 나눕니다.
+- **타입 모델링 · 제어 흐름 · 에러 처리**: 배타적 `bool` 플래그 여러 개나 느슨한 `String` 대신 `enum`과 newtype으로 유효한 상태만 표현합니다. 중첩 `if`/`match` 대신 `?`, `let ... else`, 가드 절로 조기 반환합니다. 프로덕션 경로에서 `unwrap`/`expect`/`panic!`/`todo!`/`unimplemented!`/`dbg!`를 금지하며(각 크레이트 루트 `#![cfg_attr(not(test), deny(...))]` + `[workspace.lints.clippy]` 강제), 호출자가 분기해야 하는 에러는 도메인별 `enum`으로 반환하고 경계에서 문맥을 붙입니다.
+- **전역 Clippy & 게이트 무결성(우회 금지)**: 루트 `Cargo.toml`의 `[workspace.lints.clippy]`와 단일 루트 `clippy.toml`(`cognitive-complexity`, `too-many-lines`, `too-many-arguments`, `excessive-nesting`, `max-struct-bools`, `max-fn-params-bools`) 임계값을 임의로 완화·삭제하지 않으며, 하위 크레이트에 별도 `clippy.toml`을 두지 않습니다. `#[allow(...)]`로 경고를 우회하지 않고, 외부 API·FFI 제약 등으로 불가피한 경우에만 최소 범위에 `#[expect(clippy::린트명, reason = "구체적 사유")]`를 사용합니다. 테스트를 `#[ignore]`로 건너뛰거나 린트를 꺼서 통과시키지 않습니다.
+- **가독성 기본기**: 공개 API는 구체 타입 + 짧은 이름을 쓰고 사용자 예제에 `Rc<dyn Fn>`를 노출하지 않습니다. 같은 로직이 2번 나오면 헬퍼로 뽑고, 매직 넘버는 `const`/CSS 토큰으로 두며, 모든 공개 항목에 `///` 문서를 답니다(예제 주석은 한국어, 코드 식별자는 영어). 렌더러는 CSS 값을 임의로 바꾸지 않습니다.
 
 ---
 
@@ -143,7 +140,7 @@ Slint를 벤치마크 삼되, 웹 개발자와 Rust 입문자가 **바로 읽고
 
 1. **Propose**: 바꿀 크레이트, **수정 예정 파일 목록(영향 반경)**, 그리고 데이터 흐름(DSL → IR → codegen/interpreter → ViewTree → Layout → PaintScene → Renderer)을 먼저 적습니다(비-아키텍처 수정은 원칙적 1~3개 소스 파일 이내).
 2. **Probe**: `.agents/skills/krui-harness2-loop/scripts/probe_krui.ps1`를 실행합니다.
-   - `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`를 **기본 feature와 `--features preview` 모두**로, 그리고 `cargo test --workspace`
+   - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`(기본 및 `--features preview`), `cargo clippy --no-default-features --features web-dom --lib --bin krui-showcase-wasm -- -D warnings`, `cargo clippy --target wasm32-unknown-unknown --no-default-features --features web-dom,web-gpu-3d --bin krui-showcase-wasm -- -D warnings`, 그리고 `cargo test --workspace` 및 `cargo test -p krui-web`
    - 릴리즈 의존성 그래프에 `krui-compiler`가 없는지 `cargo tree`로 검사(문자열 검색 금지)
    - IME 시나리오 테스트: 한국어 조합, **조합 중 포커스 이동**, 일본어 변환과 Enter/Space, 영어, AltGr
    - 프레임 예산: 120프레임 애니메이션 동안 relayout 0회(애니메이션이 실제로 돌았는지도 확인). 텍스트 변경 시 relayout 정확히 1회. 화면 전환 100회 스트레스 후 **모든** 런타임 카운트(signal, subscriber, scope, poller, frame 콜백, Taffy 노드, 노드 slab)가 여유분 없이 같을 것
@@ -166,5 +163,6 @@ Slint를 벤치마크 삼되, 웹 개발자와 Rust 입문자가 **바로 읽고
 | 하위 앱·브리지 안전·크기 규율 이탈 | 정적/위생 게이트 (`tests/probe_and_bench_gates.rs`, `probe_krui.ps1`) | 일반 `crates/`·`src/`·`examples/`·`tests/` `#![forbid(unsafe_code)]`, `android-ffi`·`stylo-bridge` `#![deny(unsafe_code)]`(0 `unsafe {}`, ≤ 10개), 파일 ≤ 500/560줄, 함수 ≤ 60/80줄 강제 |
 | 핫패치 시 비활성 제어흐름/제거된 토큰 잔류 | 미리보기 패치 판별 (`crates/preview/src/style_patch.rs`, `crates/preview/src/lib.rs`) + E2E (`tests/css_compositor_transitions.rs`) | `<if>`/`<for>` 제어흐름 스타일 변경 시 상태 보존 재마운트, 스타일시트 패치 시 Stylo 캐스케이드·제거된 토큰 상태 재동기화 |
 | 릴리즈 파서 유입 / Fast-Path 레이아웃 누수 | 의존성·런타임 게이트 (`probe_krui.ps1`, `cargo tree`) | 릴리즈 그래프에 `krui-compiler`·`krui-preview`·`lightningcss` 미포함, `StyloDamage` 기반 Fast-Path 120프레임 중 Taffy relayout 0회(레이아웃 트랙은 변경 노드만 dirty), 화면 전환 100회 누수 0 |
-| 런타임 `if ==` / 문자열·색상·프리셋 하드코딩 | Clippy + `syn` AST 래칫 (`crates/{core,renderer,layout}/clippy.toml`, `tests/anti_hardcode_lint_gate.rs`, `probe_krui.ps1`) | `Color::rgb/rgba`·`ThemePreset` 차단, Tier A(`renderer`/`layout`/`a11y`/`signals`/`android-ffi`) 문자열/`ThemePreset` 분기 0건, Tier B(`core`/`winit`/`patterns`) 신규 하드코딩 차단 및 기존 목록 양방향 축소 강제 |
+| 전역 Clippy · 패닉 · 복잡도 · 잡동사니 모듈 이탈 | 워크스페이스 린트 + 게이트 (`Cargo.toml` `[workspace.lints.clippy]`, 루트 `clippy.toml`, `tests/probe_and_bench_gates.rs`) | 단일 루트 `clippy.toml` + 전 크레이트 `[lints] workspace = true`, 프로덕션 `unwrap`/`expect`/`panic` `deny`, `#[allow]` 금지(`#[expect(..., reason = "...")]` 강제), 복잡도/줄수/중첩/bool 상한, `utils`/`helpers`/`common.rs` 금지 |
+| 런타임 `if ==` / 문자열·색상·프리셋 하드코딩 | `syn` AST 래칫 + 게이트 (`tests/probe_and_bench_gates.rs`, `tests/anti_hardcode_lint_gate.rs`, `probe_krui.ps1`) | `crates/{core,layout,renderer,stylo-bridge,web-dom}/src`의 `Color::rgb/rgba`·`ThemePreset` 차단, Tier A(`renderer`/`layout`/`a11y`/`signals`/`android-ffi`) 문자열/`ThemePreset` 분기 0건, Tier B(`core`/`winit`/`patterns`) 신규 하드코딩 차단 및 기존 목록 양방향 축소 강제 |
 | `kiosk-spi` 최저 티어 공존·부팅·부분 손상 게이트 | CPU 전용 피처 게이트 + `krui-kms` 모의 게이트 (`cargo check -p krui-renderer --no-default-features`, `cargo test -p krui-kms`, `crates/engine-host`) | `kiosk-spi` 빌드에서 `wgpu`/`naga`/`winit` 완전 제외, `hx8357d` 외접 사각형 분할 커밋 및 플러시 스레드 비블로킹, 엔진 `DirtyFlagOnly` 0-alloc 불변식 강제 |

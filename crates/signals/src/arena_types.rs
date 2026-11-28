@@ -69,6 +69,10 @@ pub(crate) fn empty_any_rc() -> Rc<dyn Any> {
     EMPTY_ANY_RC.with(Rc::clone)
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent per-signal runtime flags kept flat inside the arena slot"
+)]
 pub(crate) struct SignalSlot {
     pub(crate) generation: u32,
     pub(crate) alive: bool,
@@ -182,23 +186,22 @@ impl Drop for TrackingFrameGuard {
     fn drop(&mut self) {
         let should_flush = crate::runtime::RUNTIME
             .try_with(|rt| {
-                if let Ok(mut rt_mut) = rt.try_borrow_mut() {
-                    if let Some(frame) = rt_mut.tracking_stack.pop() {
-                        if let Some(sub) = rt_mut.subscribers.get_mut(frame.sub_id.index as usize) {
-                            if sub.alive
-                                && sub.generation == frame.sub_id.generation
-                                && sub.state == ComputedState::Computing
-                            {
-                                sub.state = ComputedState::Clean;
-                            }
+                let Ok(mut rt_mut) = rt.try_borrow_mut() else {
+                    return false;
+                };
+                if let Some(frame) = rt_mut.tracking_stack.pop() {
+                    if let Some(sub) = rt_mut.subscribers.get_mut(frame.sub_id.index as usize) {
+                        if sub.alive
+                            && sub.generation == frame.sub_id.generation
+                            && sub.state == ComputedState::Computing
+                        {
+                            sub.state = ComputedState::Clean;
                         }
                     }
-                    rt_mut.can_flush_immediately()
-                        && !rt_mut.pending_subscribers.is_empty()
-                        && !std::thread::panicking()
-                } else {
-                    false
                 }
+                rt_mut.can_flush_immediately()
+                    && !rt_mut.pending_subscribers.is_empty()
+                    && !std::thread::panicking()
             })
             .unwrap_or(false);
         if should_flush {

@@ -117,6 +117,10 @@ impl BrowserDomBackend {
 }
 
 impl DomBackend for BrowserDomBackend {
+    #[expect(
+        clippy::expect_used,
+        reason = "Fallback document.createElement('div') cannot fail in a live HTML document"
+    )]
     fn create_element(&mut self, tag: &str) -> DomNodeId {
         let safe_tag = if tag.is_empty() { "div" } else { tag };
         let node = match self.document.create_element(safe_tag) {
@@ -132,6 +136,10 @@ impl DomBackend for BrowserDomBackend {
         self.alloc_entry(node)
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "Compiled SVG tag names are valid SVG namespace elements"
+    )]
     fn create_svg_element(&mut self, tag: &str) -> DomNodeId {
         let node = self
             .document

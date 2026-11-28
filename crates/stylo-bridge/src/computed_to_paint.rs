@@ -274,7 +274,6 @@ fn map_user_select(u: StyloUserSelect) -> UserSelect {
         StyloUserSelect::Text => UserSelect::Text,
         StyloUserSelect::None => UserSelect::None,
         StyloUserSelect::All => UserSelect::All,
-        #[allow(unreachable_patterns)]
         _ => UserSelect::Auto,
     }
 }

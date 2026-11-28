@@ -289,6 +289,10 @@ impl InsetEdges {
 /// Layout-triggering style properties mapped directly to Taffy's layout tree.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "CSS layout property bag carries independent boolean flags mirrored to Taffy"
+)]
 pub struct LayoutStyle {
     /// Box `display` mode.
     pub display: DisplayMode,

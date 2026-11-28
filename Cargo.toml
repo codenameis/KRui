@@ -6,6 +6,9 @@ license.workspace = true
 description = "KRui — A free, performance-first, cross-platform Rust GUI framework with compile-time HTML+CSS"
 default-run = "krui-showcase"
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "krui-showcase"
 path = "src/main.rs"
@@ -206,3 +209,24 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
+[workspace.lints.clippy]
+# Debug & unfinished-code guardrails (production unwrap/expect/panic denied via crate-root cfg_attr)
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+
+# Complexity, size, nesting, and boolean-flag guardrails (thresholds in root clippy.toml)
+cognitive_complexity = "deny"
+too_many_lines = "deny"
+too_many_arguments = "deny"
+excessive_nesting = "deny"
+struct_excessive_bools = "deny"
+fn_params_excessive_bools = "deny"
+
+# Control-flow & attribute discipline
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+manual_let_else = "deny"
+collapsible_if = "deny"
+collapsible_match = "deny"

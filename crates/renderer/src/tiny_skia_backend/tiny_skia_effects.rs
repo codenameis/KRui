@@ -221,7 +221,10 @@ fn rasterize_shadow_aabb(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn rasterize_shadow_row_span(
     pixmap: &mut tiny_skia::Pixmap,
     ctx: &SkiaBoxEffectCtx<'_>,
@@ -283,7 +286,10 @@ fn rasterize_shadow_row_span(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn eval_outer_shadow_prenorm(
     lx: f32,
     ly: f32,
@@ -310,7 +316,10 @@ fn eval_outer_shadow_prenorm(
     outside * sh_cov
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn eval_inset_shadow_prenorm(
     lx: f32,
     ly: f32,
@@ -342,7 +351,10 @@ fn eval_inset_shadow_prenorm(
     inside * sh_cov
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(super) fn eval_outer_shadow_cov(
     lx: f32,
     ly: f32,
@@ -364,7 +376,10 @@ pub(super) fn eval_outer_shadow_cov(
     eval_outer_shadow_prenorm(lx, ly, hw, hh, (box_nr, sh_nr), sh, blur, aa)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(super) fn eval_inset_shadow_cov(
     lx: f32,
     ly: f32,

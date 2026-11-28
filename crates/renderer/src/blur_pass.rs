@@ -215,6 +215,10 @@ impl BlurChainTargets {
                 self.epoch_counter,
             ));
         }
+        #[expect(
+            clippy::expect_used,
+            reason = "Blur chain is guaranteed initialized above"
+        )]
         self.chain.as_ref().expect("blur chain initialized")
     }
 }

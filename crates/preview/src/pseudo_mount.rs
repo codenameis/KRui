@@ -51,7 +51,10 @@ pub(crate) fn bind_custom_tag_and_attrs(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(crate) fn mount_element_node(
     tree: &mut ViewTree,
     parent: Option<NodeId>,

@@ -2,6 +2,10 @@
 //! external `tokio::runtime::Handle` reuse, ping-pong `PaintScenePool`, and 0-relayout fast-path.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 mod raw_wgpu;
 

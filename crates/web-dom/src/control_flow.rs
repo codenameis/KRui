@@ -189,7 +189,10 @@ impl<T: 'static, K> Default for ForState<T, K> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn reconcile_for_items<T, K>(
     tree: &mut WebDomTree,
     parent: Option<DomNodeId>,

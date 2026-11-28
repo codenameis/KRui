@@ -133,7 +133,10 @@ pub(crate) fn intersect_rects(a: LayoutRect, b: LayoutRect) -> LayoutRect {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(crate) fn push_flat_box(
     scene: &mut PaintScene,
     x: f32,
@@ -307,7 +310,6 @@ fn compute_frame_inherited_text_color(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare_node_paint_frame(
     inner: &mut ViewTreeInner,
     node_id: NodeId,
@@ -382,7 +384,10 @@ pub(super) fn prepare_node_paint_frame(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn finish_node_paint_frame(
     inner: &ViewTreeInner,
     node_id: NodeId,

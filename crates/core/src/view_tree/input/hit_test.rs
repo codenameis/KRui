@@ -266,7 +266,6 @@ pub(crate) fn compute_node_hit_geometry(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_self_or_occluded_hit(
     inner: &ViewTreeInner,
     n: &ElementNode,

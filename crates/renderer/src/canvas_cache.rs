@@ -130,7 +130,10 @@ impl CanvasMeshCache {
     }
 
     /// Looks up or tessellates `commands` for `(viewport, clip, clip_radius, transform, opacity, scale)`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     pub fn get_or_tessellate(
         &mut self,
         commands: &Arc<[CanvasCommand]>,
@@ -220,7 +223,10 @@ fn quantize_f32(v: f32, scale: f32) -> i32 {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn build_canvas_key(
     commands_len: usize,
     viewport: LayoutRect,

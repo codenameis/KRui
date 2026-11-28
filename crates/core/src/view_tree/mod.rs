@@ -85,6 +85,10 @@ use std::sync::Arc;
 
 /// Shared interior state of a `ViewTree` so fine-grained signal `Effect`s can mutate
 /// specific node paint/layout slots in constant time without tree diffing.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Retained ViewTree state holds independent dirty/lifecycle/focus flags"
+)]
 pub(crate) struct ViewTreeInner {
     pub(crate) nodes: Vec<ElementNode>,
     pub(crate) sparse: SparseComponents,
@@ -362,7 +366,11 @@ impl ViewTree {
     }
 
     /// Called by compiled `krui!` code to allocate a node with pre-resolved `CompiledStyle`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::fn_params_excessive_bools,
+        reason = "Codegen entry point unpacks static compiled node role flags without extra struct allocation"
+    )]
     pub fn create_compiled_node(
         &mut self,
         parent: Option<NodeId>,

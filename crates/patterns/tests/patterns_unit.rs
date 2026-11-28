@@ -9,7 +9,6 @@ use krui_signals::{
 use std::cell::Cell;
 use std::rc::Rc;
 
-#[allow(unused_imports)]
 mod krui {
     #[cfg(feature = "preview")]
     pub use krui_core::{
@@ -31,7 +30,10 @@ struct CounterAppState {
 
 #[derive(Clone)]
 struct PanelAViewModel {
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "Shared module or feature-gated item unused in this target"
+    )]
     service: SharedCounterService,
     increment_cmd: Command,
 }

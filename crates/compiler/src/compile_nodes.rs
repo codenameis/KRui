@@ -100,7 +100,6 @@ fn compile_node_list(
     Ok(out)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn compile_element_node(
     source: &str,
     (tag, custom_tag, tag_offset): (HtmlTag, Option<String>, usize),

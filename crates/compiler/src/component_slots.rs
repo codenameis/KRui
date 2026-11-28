@@ -97,11 +97,14 @@ fn extract_slot_attr_from_node(
     source: &str,
     node: &mut RawHtmlNode,
 ) -> Result<Option<(String, usize)>, CompileError> {
-    let attrs = match node {
-        RawHtmlNode::Element { attributes, .. } | RawHtmlNode::Component { attributes, .. } => {
-            attributes
-        }
-        _ => return Ok(None),
+    let (RawHtmlNode::Element {
+        attributes: attrs, ..
+    }
+    | RawHtmlNode::Component {
+        attributes: attrs, ..
+    }) = node
+    else {
+        return Ok(None);
     };
     let Some(pos) = attrs.iter().position(|(k, _, _, _)| k == "slot") else {
         return Ok(None);

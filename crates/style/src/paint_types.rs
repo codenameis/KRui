@@ -288,6 +288,7 @@ pub enum UserSelect {
 /// Paint and compositing-only properties.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
+#[expect(clippy::struct_excessive_bools, reason = "CSS paint property flags")]
 pub struct PaintStyle {
     /// Solid background fill color.
     pub background_color: Color,

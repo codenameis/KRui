@@ -64,6 +64,10 @@ impl StyloStyleEngine {
     #[must_use]
     pub fn new(config: DeviceConfig) -> Self {
         init_stylo_prefs();
+        #[expect(
+            clippy::expect_used,
+            reason = "Static literal URL `krui://app/` is valid by construction"
+        )]
         let base_url = UrlExtraData::from(
             url::Url::parse("krui://app/").expect("static krui base url must parse"),
         );
@@ -357,14 +361,7 @@ impl StyloStyleEngine {
                 let token = RecalcStyleOnly::pre_traverse(root_el, traversal.shared_context());
                 if token.should_traverse() {
                     style::driver::traverse_dom(&traversal, token, None);
-                    if let Ok(list) = traversal.recorded_damage.lock() {
-                        for (id, dmg) in list.iter() {
-                            merge_damage(&mut report.nodes, *id, *dmg);
-                        }
-                    }
-                    if let Ok(mut list) = traversal.traversed_indices.lock() {
-                        visited = std::mem::take(&mut *list);
-                    }
+                    collect_traversal_results(&traversal, &mut report.nodes, &mut visited);
                 }
             }
             crate::engine_queries::refresh_lazy_pseudos(
@@ -455,6 +452,21 @@ impl StyloStyleEngine {
             AllowImportRules::Yes,
         );
         DocumentStyleSheet(Arc::new(sheet))
+    }
+}
+
+fn collect_traversal_results(
+    traversal: &RecalcStyleOnly<'_>,
+    nodes: &mut HashMap<StyloNodeId, StyloDamage>,
+    visited: &mut Vec<u32>,
+) {
+    if let Ok(list) = traversal.recorded_damage.lock() {
+        for (id, dmg) in list.iter() {
+            merge_damage(nodes, *id, *dmg);
+        }
+    }
+    if let Ok(mut list) = traversal.traversed_indices.lock() {
+        *visited = std::mem::take(&mut *list);
     }
 }
 

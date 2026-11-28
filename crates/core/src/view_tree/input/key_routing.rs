@@ -14,7 +14,10 @@ pub const MIN_CARET_HEIGHT: f32 = 12.0;
 /// Right-edge safety margin (logical px) so the caret remains visible inside the input border.
 pub const CARET_RIGHT_MARGIN: f32 = 5.0;
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(crate) fn resolve_editable_line_caret_rect(
     world_rect: LayoutRect,
     style: &CompiledStyle,

@@ -14,3 +14,6 @@ krui-style = { workspace = true }
 svgtypes = { workspace = true }
 serde = { workspace = true, optional = true }
 postcard = { workspace = true, optional = true }
+
+[lints]
+workspace = true

@@ -124,7 +124,10 @@ fn build_static_media_and_select_decls(tag: HtmlTag, attrs: &ParsedElementAttrs)
     out
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn process_html_layout_attrs(
     source: &str,
     tag: HtmlTag,

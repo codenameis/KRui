@@ -48,6 +48,10 @@ pub struct TinySkiaRenderer {
 
 impl TinySkiaRenderer {
     /// Creates a new CPU fallback renderer for `(width, height)` bounded by `limits`.
+    #[expect(
+        clippy::expect_used,
+        reason = "Clamped dimensions >= 1x1 always produce a valid Pixmap"
+    )]
     pub fn new(width: u32, height: u32, limits: GpuResourceLimits) -> Self {
         let limits = limits.normalized();
         let w = width.clamp(1, limits.max_viewport_dimension);
@@ -86,6 +90,10 @@ impl TinySkiaRenderer {
         self.mask_cache.stats()
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "Clamped dimensions >= 1x1 always produce a valid Pixmap"
+    )]
     fn ensure_size(&mut self, width: u32, height: u32) {
         let max_dim = self.limits.max_viewport_dimension.max(1);
         let w = width.clamp(1, max_dim);
@@ -342,7 +350,10 @@ fn render_image_prim_skia(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn render_text_glyphs_skia(
     pixmap: &mut tiny_skia::Pixmap,
     mask_cache: &mut ClipMaskCache,

@@ -92,6 +92,11 @@ if ($LASTEXITCODE -ne 0) {
     Write-Error "[Probe FAILED] cargo clippy (--features preview) failed!"
     exit 1
 }
+cargo clippy --no-default-features --features web-dom --lib --bin krui-showcase-wasm -- -D warnings
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "[Probe FAILED] cargo clippy (--features web-dom) failed!"
+    exit 1
+}
 cargo test --test anti_hardcode_lint_gate -j 1 --quiet
 if ($LASTEXITCODE -ne 0) {
     Write-Error "[Probe FAILED] anti_hardcode_lint_gate failed!"
@@ -109,13 +114,13 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host "  -> fmt, clippy (default + preview), and workspace tests (default + preview) PASSED." -ForegroundColor Green
 
-# 1b. Verify Zero Hardcoded Color::rgb( or Color::rgba( Literals in crates/core, crates/renderer, and crates/stylo-bridge/src
-$rgbMatches = Get-ChildItem -Path crates/core, crates/renderer, crates/stylo-bridge/src -Recurse -Include *.rs | Select-String -Pattern "Color::rgba?\("
+# 1b. Verify Zero Hardcoded Color::rgb( or Color::rgba( Literals in runtime crates
+$rgbMatches = Get-ChildItem -Path crates/core/src, crates/layout/src, crates/renderer/src, crates/stylo-bridge/src, crates/web-dom/src -Recurse -Include *.rs | Select-String -Pattern "Color::rgba?\("
 if ($rgbMatches) {
-    Write-Error "[Probe FAILED] Found forbidden Color::rgb( or Color::rgba( literals in crates/core, crates/renderer, or crates/stylo-bridge/src:`n$($rgbMatches | Out-String)"
+    Write-Error "[Probe FAILED] Found forbidden Color::rgb( or Color::rgba( literals in runtime crates:`n$($rgbMatches | Out-String)"
     exit 1
 }
-Write-Host "  -> Zero hardcoded Color::rgb(/Color::rgba( literals in crates/core, crates/renderer, and crates/stylo-bridge/src PASSED." -ForegroundColor Green
+Write-Host "  -> Zero hardcoded Color::rgb(/Color::rgba( literals in runtime crates PASSED." -ForegroundColor Green
 
 # 1c. Verify Zero Rc<dyn Fn in examples/ and README.md
 $rcFnMatches = Get-ChildItem -Path examples -Recurse -Include *.rs | Select-String -Pattern "Rc<dyn Fn"

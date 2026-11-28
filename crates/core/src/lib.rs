@@ -7,6 +7,10 @@
 //! can embed KRui directly by feeding input events and consuming `PaintScene`.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 pub mod app_widget;
 pub mod canvas_2d;

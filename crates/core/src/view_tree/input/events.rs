@@ -86,7 +86,10 @@ pub(crate) fn mark_focus_entered(inner: &mut ViewTreeInner, new_focus: Option<No
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(crate) fn apply_click_caret_and_selection_opts(
     inner: &mut ViewTreeInner,
     nid: NodeId,
@@ -179,7 +182,7 @@ impl ViewTree {
     }
 }
 
-#[allow(clippy::type_complexity)]
+#[expect(clippy::type_complexity, reason = "Explicit nested type signature")]
 fn resolve_dispatch_click_inner(
     inner: &mut ViewTreeInner,
     x: f32,

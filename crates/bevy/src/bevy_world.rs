@@ -147,5 +147,4 @@ pub fn sync_world_and_inspector(world: &mut World, inspector: &mut ReactiveEcsIn
     applied
 }
 
-#[allow(dead_code)]
 fn _assert_res_mut_compiles(_: ResMut<'_, KruiBevyHudResource>) {}

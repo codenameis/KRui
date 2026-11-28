@@ -97,7 +97,10 @@ fn push_indicator_rect(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(crate) fn emit_control_indicator_primitives(
     inner: &ViewTreeInner,
     node_id: NodeId,
@@ -151,7 +154,10 @@ pub(crate) fn emit_control_indicator_primitives(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn emit_radio_indicator(
     world_rect: LayoutRect,
     cb: LayoutRect,
@@ -188,7 +194,10 @@ fn emit_radio_indicator(
     push_indicator_rect(scene, rect, clip, tf, op, dot_color, diam * 0.5);
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn emit_progress_indicator(
     inner: &ViewTreeInner,
     node_id: NodeId,
@@ -280,7 +289,10 @@ fn emit_combo_chevron(
     });
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn emit_slider_primitives(
     text: &str,
     (min, max, step): (f32, f32, f32),
@@ -336,7 +348,10 @@ fn emit_slider_primitives(
 }
 
 /// Emits `DrawPrimitive::Image` and/or `DrawPrimitive::CanvasBatch` for `<img>`, `ExternalTexture`, and `<svg>`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(crate) fn emit_node_media_primitives(
     inner: &mut ViewTreeInner,
     node_id: NodeId,
@@ -383,7 +398,10 @@ pub(crate) fn emit_node_media_primitives(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn emit_node_svg_commands(
     inner: &mut ViewTreeInner,
     node_id: NodeId,

@@ -158,7 +158,10 @@ fn compute_uv_pattern_transform(
     tiny_skia::Transform::from_row(kx, 0.0, 0.0, ky, rect.x - kx * src_x0, rect.y - ky * src_y0)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn draw_decoded_image_pattern(
     dst: &mut tiny_skia::Pixmap,
     image_cache: &mut SkiaImageCache,

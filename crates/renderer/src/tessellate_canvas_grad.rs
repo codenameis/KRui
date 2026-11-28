@@ -14,7 +14,10 @@ const SOLID_WHITE_UV: [f32; 2] = [1.5 / ATLAS_SIZE as f32, 1.5 / ATLAS_SIZE as f
 const MAX_SUBDIV_EDGE_PX: f32 = 12.0;
 const MAX_GRADIENT_SUBDIV_VERTS: usize = 8192;
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(crate) fn tessellate_canvas_gradient_fill(
     segments: &[PathSegment],
     fill_rule: CanvasFillRule,

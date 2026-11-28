@@ -10,7 +10,10 @@ use krui_style::{Affine2, Color};
 use krui_text::RasterizedGlyph;
 
 impl SdfQuadInstance {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     pub(crate) fn glyph(
         g: &RasterizedGlyph,
         slot: GlyphSlot,
@@ -92,7 +95,10 @@ impl SdfQuadInstance {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     pub(crate) fn image_quad(
         rect: LayoutRect,
         uv_rect: [f32; 4],
@@ -142,7 +148,10 @@ impl SdfQuadInstance {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     pub(crate) fn composite_layer(
         clip: Option<LayoutRect>,
         clip_radius: f32,

@@ -295,6 +295,39 @@ fn verify_examples_styling_ast(root: &Path) {
     );
 }
 
+#[test]
+fn workspace_lints_clippy_toml_catchall_modules_and_runtime_pure_css_gates_hold() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    helpers::verify_workspace_lint_inheritance(root);
+    helpers::verify_production_panic_guardrails(root);
+
+    let mut catchall = Vec::new();
+    for dir_name in ["crates", "src", "examples"] {
+        helpers::verify_no_catchall_module_filenames(&root.join(dir_name), &mut catchall);
+    }
+    assert!(
+        catchall.is_empty(),
+        "Catch-all module filename violations:\n{}",
+        catchall.join("\n")
+    );
+
+    let mut color_violations = Vec::new();
+    for sub in [
+        "crates/core/src",
+        "crates/layout/src",
+        "crates/renderer/src",
+        "crates/stylo-bridge/src",
+        "crates/web-dom/src",
+    ] {
+        color_violations.extend(scan_dir_with_pure_css_ast(root, sub));
+    }
+    assert!(
+        color_violations.is_empty(),
+        "Runtime crates must stay free of hardcoded Color::rgb/rgba or ThemePreset:\n{}",
+        color_violations.join("\n")
+    );
+}
+
 #[cfg(feature = "preview")]
 #[test]
 fn a_fix_4_dev_file_watcher_without_tcp_does_not_force_periodic_ui_thread_polling() {

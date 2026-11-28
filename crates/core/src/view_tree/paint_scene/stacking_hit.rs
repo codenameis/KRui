@@ -24,7 +24,6 @@ struct HitScEntry {
     env: StackEnv,
 }
 
-#[allow(clippy::large_enum_variant)]
 enum HitStep5 {
     Sc(HitScEntry),
     PositionedNonSc(NodeId, StackEnv),
@@ -276,7 +275,10 @@ fn hit_test_stacking_context(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn resolve_sc_reverse_hit(
     inner: &ViewTreeInner,
     node_id: NodeId,

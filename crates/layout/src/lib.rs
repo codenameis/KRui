@@ -7,6 +7,10 @@
 //! overrides for the synthetic root, `LayoutSlot` bindings, Tier-2 transitions, and standalone tests.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 mod host;
 mod measure;

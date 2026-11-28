@@ -176,6 +176,10 @@ impl GpuContext {
     }
 
     /// Returns `(cached_glyph_count, eviction_count)` from the shared `DualGlyphAtlas`.
+    #[expect(
+        clippy::expect_used,
+        reason = "Internal GPU atlas mutex cannot be poisoned across safe operations"
+    )]
     pub fn atlas_stats(&self) -> (usize, u64) {
         let guard = self.atlas.lock().expect("atlas mutex");
         (
@@ -184,6 +188,10 @@ impl GpuContext {
         )
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "Internal format pipeline cache mutex invariant"
+    )]
     pub(crate) fn pipelines_for(&self, format: wgpu::TextureFormat) -> Arc<FormatPipelines> {
         let mut guard = self.format_pipelines.lock().expect("pipelines mutex");
         if let Some(p) = guard.get(&format) {
@@ -200,6 +208,10 @@ impl GpuContext {
     }
 
     /// Registers an external host `wgpu::TextureView` for [`ExternalTextureId`] slots (`<img>`/`ExternalTexture`).
+    #[expect(
+        clippy::expect_used,
+        reason = "Internal external texture registry mutex invariant"
+    )]
     pub fn register_external_texture(&self, id: ExternalTextureId, view: &wgpu::TextureView) {
         self.external_textures
             .lock()
@@ -208,6 +220,10 @@ impl GpuContext {
     }
 
     /// Removes a previously registered [`ExternalTextureId`] binding.
+    #[expect(
+        clippy::expect_used,
+        reason = "Internal external texture registry mutex invariant"
+    )]
     pub fn unregister_external_texture(&self, id: ExternalTextureId) {
         self.external_textures
             .lock()
@@ -215,6 +231,10 @@ impl GpuContext {
             .unregister(id);
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "Internal GPU image cache mutex invariant"
+    )]
     pub(crate) fn resolve_image_aux_bg(&self, img: &DecodedImage) -> Arc<wgpu::BindGroup> {
         self.image_cache
             .lock()
@@ -222,6 +242,10 @@ impl GpuContext {
             .get_or_upload(&self.device, &self.queue, &self.aux_bgl, img)
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "Internal external texture registry mutex invariant"
+    )]
     pub(crate) fn resolve_external_aux_bg(
         &self,
         id: ExternalTextureId,

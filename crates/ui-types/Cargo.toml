@@ -13,3 +13,6 @@ image-decode = ["dep:image"]
 krui-signals = { workspace = true }
 krui-style = { workspace = true }
 image = { workspace = true, optional = true }
+
+[lints]
+workspace = true

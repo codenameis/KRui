@@ -194,7 +194,10 @@ fn emit_top_layer_backdrop(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn push_backdrop_quad(
     rect: LayoutRect,
     opacity: f32,

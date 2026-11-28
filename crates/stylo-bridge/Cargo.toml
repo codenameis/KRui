@@ -21,3 +21,6 @@ cssparser = "0.38"
 euclid = "0.22"
 app_units = "0.7"
 url = "2.5"
+
+[lints]
+workspace = true

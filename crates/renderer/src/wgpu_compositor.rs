@@ -253,7 +253,10 @@ impl WgpuFrameResources {
         self.root_blur_src_bg = None;
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     pub fn composite_scene(
         &mut self,
         ctx: &GpuContext,
@@ -278,7 +281,10 @@ impl WgpuFrameResources {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     pub fn composite_scene_with_load(
         &mut self,
         ctx: &GpuContext,
@@ -332,7 +338,11 @@ impl WgpuFrameResources {
         build_wgpu_frame_stats(max_cmds, skipped, &stats)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::expect_used,
+        reason = "Internal compositor prep takes explicit targets and locks the atlas mutex"
+    )]
     fn prepare_scene_targets(
         &mut self,
         ctx: &GpuContext,
@@ -379,7 +389,10 @@ impl WgpuFrameResources {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn make_record_env<'a>(
     ctx: &'a GpuContext,
     scene: &PaintScene,

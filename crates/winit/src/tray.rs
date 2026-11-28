@@ -200,6 +200,10 @@ pub const fn resolve_close_request_command(
 
 /// Frame/idle inputs passed to [`compute_tray_aware_idle_control_flow`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Flat snapshot of independent window/tray/animation state inputs for idle control-flow"
+)]
 pub struct TrayIdleState {
     /// Window is hidden into the background tray (`set_visible(false)`).
     pub is_hidden: bool,

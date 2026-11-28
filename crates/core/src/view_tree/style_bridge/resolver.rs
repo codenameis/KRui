@@ -9,7 +9,10 @@ use krui_stylo_bridge::{
 };
 
 /// Internal style engine abstraction isolating `ViewTree` from direct `StyloStyleEngine` calls.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "Shared module or feature-gated item unused in this target"
+)]
 pub(crate) trait StyleResolver {
     fn add_stylesheet(&mut self, origin: StyleSheetOrigin, css: &str) -> StyleSheetHandle;
     fn remove_stylesheet(&mut self, handle: StyleSheetHandle) -> bool;
@@ -33,7 +36,10 @@ pub(crate) trait StyleResolver {
 }
 
 /// Default runtime Stylo resolver backing desktop, kiosk, and Wear OS hosts.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "Shared module or feature-gated item unused in this target"
+)]
 pub(crate) struct StyloRuntimeResolver<'a>(pub(crate) &'a mut StyloStyleEngine);
 
 impl StyleResolver for StyloRuntimeResolver<'_> {

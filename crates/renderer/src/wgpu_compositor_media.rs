@@ -35,7 +35,10 @@ fn reserve_canvas_budget(
 }
 
 impl WgpuFrameResources {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     pub(crate) fn emit_canvas_batch(
         &mut self,
         target_id: usize,
@@ -113,7 +116,10 @@ impl WgpuFrameResources {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     fn emit_clipped_canvas_batch(
         &mut self,
         target_id: usize,
@@ -146,7 +152,10 @@ impl WgpuFrameResources {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     fn push_canvas_draw(
         &mut self,
         target_id: usize,
@@ -200,7 +209,10 @@ impl WgpuFrameResources {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     pub(crate) fn emit_image_primitive(
         &mut self,
         target_id: usize,
@@ -250,7 +262,10 @@ impl WgpuFrameResources {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     pub(crate) fn emit_text_glyphs(
         &mut self,
         target_id: usize,
@@ -303,6 +318,7 @@ impl WgpuFrameResources {
         }
     }
 
+    #[expect(clippy::expect_used, reason = "Internal GPU atlas mutex invariant")]
     fn pack_or_evict_glyph(
         &mut self,
         cache_key: u64,

@@ -193,8 +193,7 @@ fn clip_primitive_to_damage<'a>(
         }
         DrawPrimitive::PopLayer => {}
     }
-    *scratch = Some(cloned);
-    scratch.as_ref().expect("assigned above")
+    scratch.insert(cloned)
 }
 
 fn glyph_batch_bounds(

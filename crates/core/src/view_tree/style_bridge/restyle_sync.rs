@@ -300,7 +300,10 @@ fn apply_stylo_node_damage(inner: &mut ViewTreeInner, sid: StyloNodeId, dmg: Sty
     inner.paint_dirty = true;
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn write_styled_fields(
     inner: &mut ViewTreeInner,
     vid: NodeId,
@@ -316,6 +319,10 @@ fn write_styled_fields(
     Option<taffy::NodeId>,
     bool,
 ) {
+    #[expect(
+        clippy::expect_used,
+        reason = "Caller verifies node liveness before entering apply_node_style_update"
+    )]
     let node = inner.node_mut(vid).expect("checked alive above");
     let prev_dp = (node.style.layout.display, node.style.layout.position);
     let prev_l = node.style.layout;
@@ -347,7 +354,10 @@ fn write_styled_fields(
     (prev_dp, prev_l, node.taffy_node, t_changed)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn commit_relayout_damage(
     inner: &mut ViewTreeInner,
     vid: NodeId,

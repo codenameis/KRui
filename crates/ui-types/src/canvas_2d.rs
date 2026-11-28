@@ -270,7 +270,10 @@ impl CanvasContext2D {
     }
 
     /// Adds an elliptical arc segment centered at `(cx, cy)` with radii `(rx, ry)`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     pub fn ellipse_arc(
         &mut self,
         cx: f32,

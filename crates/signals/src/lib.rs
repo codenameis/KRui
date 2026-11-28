@@ -5,6 +5,10 @@
 //! re-tracking, `UiWaker` event-loop wakeups, and analytical `FrameClock` animation drivers.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 mod arena_types;
 mod derived;
@@ -161,6 +165,10 @@ impl<T: 'static> Signal<T> {
         })
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "Disposed non-primitive Signal::get/with contract intentionally panics; use try_get/try_with"
+    )]
     fn resolve_disposed_value(self) -> Rc<dyn Any> {
         default_disposed_fallback::<T>().expect(
             "Cannot call .get()/.with() on a disposed non-primitive Signal; use .try_get() or .try_with()",
@@ -206,6 +214,10 @@ impl<T: 'static> Signal<T> {
         });
 
         let _read_guard = is_live.then_some(SignalReadGuard { id: self.id });
+        #[expect(
+            clippy::expect_used,
+            reason = "Signal<T> handle enforces slot type T at creation time"
+        )]
         let val_ref = val_rc
             .downcast_ref::<T>()
             .expect("Signal type mismatch in arena");
@@ -235,6 +247,10 @@ impl<T: 'static> Signal<T> {
         });
 
         let _read_guard = is_live.then_some(SignalReadGuard { id: self.id });
+        #[expect(
+            clippy::expect_used,
+            reason = "Signal<T> handle enforces slot type T at creation time"
+        )]
         let val_ref = val_rc
             .downcast_ref::<T>()
             .expect("Signal type mismatch in arena");
@@ -305,6 +321,10 @@ impl<T: 'static> Signal<T> {
         let Some(cur_any) = current_rc else {
             return false;
         };
+        #[expect(
+            clippy::expect_used,
+            reason = "Signal<T> handle enforces slot type T at creation time"
+        )]
         let cur_ref = cur_any
             .downcast_ref::<T>()
             .expect("Signal type mismatch in arena");
@@ -423,20 +443,22 @@ impl<T: 'static> Drop for InPlaceUpdateGuard<T> {
         let restored: Option<Rc<dyn Any>> = self.held_rc.take().map(|r| r as Rc<dyn Any>);
         let id = self.sig_id;
         let _ = RUNTIME.try_with(|rt| {
-            if let Ok(mut rt_mut) = rt.try_borrow_mut() {
-                if let Some(pos) = rt_mut.updating_signals.iter().position(|s| *s == id) {
-                    rt_mut.updating_signals.swap_remove(pos);
-                }
-                if rt_mut.is_signal_alive(id) {
-                    let slot = &mut rt_mut.signals[id.index as usize];
-                    slot.updating_in_place = false;
-                    let keep_override = slot.overridden_during_update && !std::thread::panicking();
-                    slot.overridden_during_update = false;
-                    if !keep_override {
-                        if let Some(v) = restored {
-                            slot.value = v;
-                        }
-                    }
+            let Ok(mut rt_mut) = rt.try_borrow_mut() else {
+                return;
+            };
+            if let Some(pos) = rt_mut.updating_signals.iter().position(|s| *s == id) {
+                rt_mut.updating_signals.swap_remove(pos);
+            }
+            if !rt_mut.is_signal_alive(id) {
+                return;
+            }
+            let slot = &mut rt_mut.signals[id.index as usize];
+            slot.updating_in_place = false;
+            let keep_override = slot.overridden_during_update && !std::thread::panicking();
+            slot.overridden_during_update = false;
+            if !keep_override {
+                if let Some(v) = restored {
+                    slot.value = v;
                 }
             }
         });

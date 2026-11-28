@@ -177,7 +177,10 @@ fn blend_blurred_backdrop_aabb(
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[expect(
+    clippy::type_complexity,
+    reason = "Grouped scanline blur parameters stay flat to avoid extra struct indirection"
+)]
 fn blend_blur_edge_span(
     pixels: &mut [u8],
     (pw, py, sx0, sy0): (i32, i32, i32, i32),

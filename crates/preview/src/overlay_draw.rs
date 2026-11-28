@@ -45,7 +45,10 @@ pub(crate) fn decorate_tree_with_engine(
 
 /// Appends debug overlays (`relayout`, `fps`, `hit`), a non-destructive `CompileError` banner,
 /// and an optional device frame bezel (`iphone-15`, `pixel-8`, `rpi-800x480`) onto `scene`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub fn decorate_preview_paint_scene(
     scene: &mut PaintScene,
     text_engine: &mut TextEngine,
@@ -345,7 +348,6 @@ fn push_safe_area_chrome(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn push_chrome_pill(
     scene: &mut PaintScene,
     rect: LayoutRect,

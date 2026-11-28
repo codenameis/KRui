@@ -292,7 +292,10 @@ fn reconcile_if_branch(
     tree.notify_children_selector_mutation(parent);
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn reconcile_for_list<T, K>(
     tree: &mut ViewTree,
     parent: Option<NodeId>,

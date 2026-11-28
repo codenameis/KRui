@@ -245,7 +245,10 @@ impl CanvasContext2D {
     }
 
     /// Draws text `text` at `(x, y)` with explicit `font_size`, `font_weight`, `color`, and `align`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     pub fn draw_text_styled(
         &mut self,
         text: impl Into<String>,

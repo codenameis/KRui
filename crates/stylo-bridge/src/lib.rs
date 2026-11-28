@@ -18,10 +18,14 @@
 //!    without calling [`StyloStyleEngine::restyle`]. Interactive state transitions only dirty Taffy
 //!    layout when [`RestyleReport`] marks [`StyloDamage::Relayout`], including `display: none` toggles.
 //! 5. **Safety Boundary**: `#![deny(unsafe_code)]` with **0 `unsafe {}` blocks**. Only the 5
-//!    trait-mandated `unsafe fn` signatures in `dom_element.rs` carry `#[allow(unsafe_code)]`,
+//!    trait-mandated `unsafe fn` signatures in `dom_element.rs` carry `#[expect(unsafe_code, ...)]`,
 //!    executed strictly single-threaded (`traverse_dom(..., None)`).
 
 #![deny(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 mod computed_to_clip_path;
 mod computed_to_gradient;

@@ -6,8 +6,11 @@
 //!   + `ViewTree` integration.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
-#[allow(dead_code)]
 #[path = "../../examples/component_gallery/controller/mod.rs"]
 mod controller;
 

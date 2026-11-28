@@ -68,6 +68,10 @@ pub struct StaticSelectOptDesc {
 
 /// Pre-order static descriptor for a compiled element or control-flow anchor.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Compile-time .rdata static node descriptor mirrors independent HTML tag/control flags"
+)]
 pub struct StaticNodeDesc {
     /// Node flavor (element vs control-flow anchor).
     pub kind: StaticNodeKind,

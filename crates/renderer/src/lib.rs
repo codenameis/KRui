@@ -5,6 +5,10 @@
 //! guards (Section 6), and 3D / VR-AR extensibility trait boundaries (Section 3.5, 3.7, 3.10, 3.11).
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 #[cfg(feature = "gpu")]
 mod blur_pass;
@@ -356,6 +360,10 @@ impl AdaptiveRenderer {
         Self { backend }
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "ForceTinySkia fallback initialization is infallible"
+    )]
     pub fn new(
         width: u32,
         height: u32,

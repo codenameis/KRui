@@ -8,3 +8,6 @@ description = "AccessKit semantic tree integration, keyboard focus navigation, a
 [dependencies]
 accesskit = { workspace = true }
 krui-layout = { workspace = true }
+
+[lints]
+workspace = true

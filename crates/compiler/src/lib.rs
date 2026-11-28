@@ -7,6 +7,10 @@
 //! runtime CSS parsing, cascade, selectors, `@media`, `@keyframes`, `@font-face`, and `var()`.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 mod builtins;
 #[cfg(feature = "preview")]

@@ -22,7 +22,10 @@ struct HoistedSc {
     env: StackEnv,
 }
 
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Variant size accepted to avoid extra heap indirection"
+)]
 enum Step5Item {
     Sc(HoistedSc),
     PositionedNonSc(usize),

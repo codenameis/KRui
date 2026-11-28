@@ -91,7 +91,10 @@ fn zero_layout_shift_on_focus_hover_border_thickening_and_theme_switch() {
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn assert_tab_focus_and_cosmic_alignment(
     tree: &mut ViewTree,
     host: krui::NodeId,

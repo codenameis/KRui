@@ -51,6 +51,10 @@ impl TokioBackend {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "Built-in tokio runtime startup is a required host invariant"
+)]
 fn build_owned_runtime(worker_threads: usize, thread_name: &str) -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(worker_threads)

@@ -240,7 +240,6 @@ fn emit_interleaved_primitive_cmd(
     }
 }
 
-#[allow(clippy::type_complexity)]
 fn push_canvas_text_primitive(
     inner: &mut ViewTreeInner,
     (text, x, y, font_size, font_weight, color, align): (

@@ -8,6 +8,10 @@
 //!   each model field in a `krui_signals::Signal<T>`.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 mod codegen;
 mod codegen_control_flow;

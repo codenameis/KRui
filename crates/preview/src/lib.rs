@@ -7,6 +7,10 @@
 //! release macro codegen produce identical `ViewTree` nodes and `PaintScene` primitives.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 /// Device bezel frame wrapper for interactive mobile/tablet preview viewports.
 pub mod device_frame;
@@ -229,7 +233,10 @@ fn reload_compiled_document_unchecked(
     tree.node_count()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(crate) fn mount_node_with_ctx(
     tree: &mut ViewTree,
     parent: Option<NodeId>,
@@ -448,7 +455,10 @@ fn build_for_empty_mounter(
 }
 
 #[cfg_attr(debug_assertions, inline(never))]
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(crate) fn spawn_and_bind_element_node(
     tree: &mut ViewTree,
     parent: Option<NodeId>,

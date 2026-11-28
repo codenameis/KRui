@@ -121,7 +121,10 @@ pub(crate) fn load_linked_and_companion_css(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn load_single_linked_css(
     source: &str,
     href: &str,

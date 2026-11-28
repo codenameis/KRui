@@ -264,6 +264,10 @@ impl WgpuRenderer {
         Some(&self.readback_pixels)
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "Caller ensures staging buffer is initialized before copy"
+    )]
     fn submit_readback_copy(&self, vw: u32, vh: u32, bytes_per_row: u32) {
         let Some((target_tex, _)) = &self.offscreen_target else {
             return;
@@ -304,6 +308,10 @@ impl WgpuRenderer {
             .submit(std::iter::once(encoder.finish()));
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "Caller ensures staging buffer is initialized before mapping"
+    )]
     fn copy_mapped_staging_to_pixels(
         &mut self,
         vw: u32,
@@ -362,6 +370,10 @@ impl RendererBackend for WgpuRenderer {
         self.offscreen_target.is_some()
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "ensure_offscreen_target allocates offscreen_target immediately before"
+    )]
     fn render_scene(&mut self, scene: &PaintScene) -> FrameRenderStats {
         let max_dim = self.limits.max_viewport_dimension.max(1);
         let scale = scene.scale_factor.clamp(1.0, 4.0);

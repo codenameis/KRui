@@ -20,3 +20,6 @@ lyon_tessellation = { workspace = true, optional = true }
 lyon_path = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
+
+[lints]
+workspace = true

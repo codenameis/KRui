@@ -4,6 +4,10 @@
 //! `accesskit_winit::Adapter`, `arboard` OS clipboard, `EngineSession`, and optional `preview` watcher.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 pub mod app_icon;
 pub mod clipboard;

@@ -4,7 +4,10 @@
 #![forbid(unsafe_code)]
 
 #[path = "../examples/component_gallery/controller/mod.rs"]
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "Shared module or feature-gated item unused in this target"
+)]
 mod controller;
 
 use controller::GalleryController;

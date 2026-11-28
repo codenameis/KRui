@@ -41,7 +41,10 @@ pub(crate) fn emit_dynamic_media_slots(
 }
 
 /// Generates media slot setup tokens (`<img>`, `<a href>`, `<svg>`) for an element node.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "Shared module or feature-gated item unused in this target"
+)]
 pub(crate) fn emit_media_slots(
     node: &CompiledNode,
     source_base_dir: Option<&Path>,

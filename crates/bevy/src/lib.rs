@@ -11,6 +11,10 @@
 //! Enable feature `bevy-ecs` for direct `bevy_ecs::world::World` + `bevy_app::Plugin` bindings.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 #[cfg(feature = "bevy-ecs")]
 pub mod bevy_world;

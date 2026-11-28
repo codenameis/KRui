@@ -62,7 +62,10 @@ pub(crate) fn build_cosmic_notdef_glyph(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(crate) fn populate_fallback_glyphs(
     sanitized_text: &str,
     safe_font_size: f32,
@@ -133,7 +136,10 @@ pub(crate) fn populate_fallback_glyphs(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn finalize_fallback_runs(
     out: &mut ShapedRunsOutput,
     line_idx: usize,

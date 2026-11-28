@@ -3,6 +3,10 @@
 //! AccessKit semantic tree builder, keyboard focus navigator, and secret-field hygiene (Section 5 & Section 6).
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 use accesskit::{Action, Node, NodeId as AkNodeId, Rect, Role, Toggled, Tree, TreeUpdate};
 use krui_layout::LayoutRect;

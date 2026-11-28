@@ -42,7 +42,6 @@ pub(crate) struct ComponentExpander<'a> {
 }
 
 impl<'a> ComponentExpander<'a> {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         source: &str,
         inline_templates: Vec<RawTemplateDef>,

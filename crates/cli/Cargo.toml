@@ -17,3 +17,6 @@ krui-renderer = { workspace = true }
 krui-signals = { workspace = true }
 krui-style = { workspace = true, features = ["preview"] }
 krui-text = { workspace = true }
+
+[lints]
+workspace = true

@@ -2,6 +2,10 @@
 //! with 7 `#[no_mangle]` C-ABI export attributes in `jni_entrypoints` and zero `unsafe {}` blocks).
 
 #![deny(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 pub mod ime_bridge;
 pub mod jni_entrypoints;

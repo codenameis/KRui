@@ -250,3 +250,80 @@ fn count_code_braces(line: &str) -> (i32, i32, bool) {
     }
     (opens, closes, code.ends_with(';'))
 }
+
+pub(super) fn verify_workspace_lint_inheritance(root: &Path) {
+    assert!(
+        root.join("clippy.toml").is_file(),
+        "Workspace root must define a single authoritative `clippy.toml`"
+    );
+    let root_toml = std::fs::read_to_string(root.join("Cargo.toml")).expect("read root Cargo.toml");
+    assert!(
+        root_toml.contains("[workspace.lints.clippy]") && root_toml.contains("[lints]"),
+        "Root Cargo.toml must declare `[workspace.lints.clippy]` and `[lints] workspace = true`"
+    );
+    for entry in std::fs::read_dir(root.join("crates")).unwrap().flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        assert!(
+            !dir.join("clippy.toml").exists(),
+            "Sub-crate `{}` must not define its own `clippy.toml` (it overrides root `clippy.toml`)",
+            dir.display()
+        );
+        let manifest = dir.join("Cargo.toml");
+        if manifest.is_file() {
+            let text = std::fs::read_to_string(&manifest).expect("read member Cargo.toml");
+            assert!(
+                text.contains("[lints]") && text.contains("workspace = true"),
+                "Member manifest `{}` must inherit `[lints] workspace = true`",
+                manifest.display()
+            );
+        }
+    }
+}
+
+pub(super) fn verify_production_panic_guardrails(root: &Path) {
+    let mut crate_roots = vec![
+        root.join("src/lib.rs"),
+        root.join("src/main.rs"),
+        root.join("src/bin/krui-showcase-wasm.rs"),
+    ];
+    for entry in std::fs::read_dir(root.join("crates")).unwrap().flatten() {
+        let lib_rs = entry.path().join("src/lib.rs");
+        if lib_rs.is_file() {
+            crate_roots.push(lib_rs);
+        }
+    }
+    for file in crate_roots {
+        let text = std::fs::read_to_string(&file).expect("read crate root");
+        assert!(
+            text.contains("deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)"),
+            "Crate root `{}` must deny unwrap_used/expect_used/panic under `not(test)`",
+            file.display()
+        );
+    }
+}
+
+pub(super) fn verify_no_catchall_module_filenames(dir: &Path, violations: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if path.file_name().and_then(|n| n.to_str()) != Some("node_modules") {
+                verify_no_catchall_module_filenames(&path, violations);
+            }
+            continue;
+        }
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            if matches!(name, "utils.rs" | "helpers.rs" | "common.rs") {
+                violations.push(format!(
+                    "Forbidden catch-all module filename `{}` (place code in its owning domain module)",
+                    path.display()
+                ));
+            }
+        }
+    }
+}

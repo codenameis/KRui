@@ -157,19 +157,6 @@ impl Command {
         MakeFut: Fn() -> Fut + 'static,
         OnDone: Fn(T) + 'static,
     {
-        struct ResetRunningOnDrop {
-            flag: Signal<bool>,
-            sess: ReactiveSession,
-        }
-        impl Drop for ResetRunningOnDrop {
-            fn drop(&mut self) {
-                let flag = self.flag;
-                self.sess.enter(|| {
-                    flag.set_if_changed(false);
-                });
-            }
-        }
-
         let owner_session = ReactiveSession::current();
         let owner_scope = Scope::current();
         let is_running = Signal::new(false);
@@ -189,15 +176,7 @@ impl Command {
                     sess: sess_inner,
                 };
                 owner_scope.run(|| {
-                    let _handle =
-                        krui_signals::spawn_tokio_task_with_status(fut, move |maybe_val| {
-                            krui_signals::batch(move || {
-                                drop(reset_guard);
-                                if let Some(val) = maybe_val {
-                                    done_cb(val);
-                                }
-                            });
-                        });
+                    spawn_command_future(fut, reset_guard, done_cb);
                 });
             });
         });
@@ -418,6 +397,42 @@ fn make_drop_guarded_done(flag: Arc<AtomicBool>) -> AsyncCommandDone {
     Box::new(move || {
         drop(guard);
     })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct ResetRunningOnDrop {
+    flag: Signal<bool>,
+    sess: ReactiveSession,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for ResetRunningOnDrop {
+    fn drop(&mut self) {
+        let flag = self.flag;
+        self.sess.enter(|| {
+            flag.set_if_changed(false);
+        });
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_command_future<Fut, T, OnDone>(
+    fut: Fut,
+    reset_guard: ResetRunningOnDrop,
+    done_cb: Rc<OnDone>,
+) where
+    T: Send + 'static,
+    Fut: std::future::Future<Output = T> + Send + 'static,
+    OnDone: Fn(T) + 'static,
+{
+    let _handle = krui_signals::spawn_tokio_task_with_status(fut, move |maybe_val| {
+        krui_signals::batch(move || {
+            drop(reset_guard);
+            if let Some(val) = maybe_val {
+                done_cb(val);
+            }
+        });
+    });
 }
 
 #[cfg(feature = "preview")]

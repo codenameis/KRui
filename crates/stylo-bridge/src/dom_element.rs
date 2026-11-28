@@ -288,21 +288,21 @@ impl<'a> TElement for StyloElement<'a> {
     fn handled_snapshot(&self) -> bool {
         self.slot().handled_snapshot.load(Ordering::Relaxed)
     }
-    #[allow(unsafe_code)]
+    #[expect(unsafe_code, reason = "Required by trait or FFI contract")]
     /// # Safety
     /// Stylo traversal invokes this strictly sequentially in single-threaded mode (`pool: None`).
     unsafe fn set_handled_snapshot(&self) {
         // SAFETY: traversal is single-threaded; atomic store has no aliasing.
         self.slot().handled_snapshot.store(true, Ordering::Relaxed);
     }
-    #[allow(unsafe_code)]
+    #[expect(unsafe_code, reason = "Required by trait or FFI contract")]
     /// # Safety
     /// Stylo traversal invokes this strictly sequentially in single-threaded mode (`pool: None`).
     unsafe fn set_dirty_descendants(&self) {
         // SAFETY: traversal is single-threaded; atomic store has no aliasing.
         self.slot().dirty_descendants.store(true, Ordering::Relaxed);
     }
-    #[allow(unsafe_code)]
+    #[expect(unsafe_code, reason = "Required by trait or FFI contract")]
     /// # Safety
     /// Stylo traversal invokes this strictly sequentially in single-threaded mode (`pool: None`).
     unsafe fn unset_dirty_descendants(&self) {
@@ -320,14 +320,14 @@ impl<'a> TElement for StyloElement<'a> {
             .fetch_sub(1, Ordering::Relaxed)
             - 1
     }
-    #[allow(unsafe_code)]
+    #[expect(unsafe_code, reason = "Required by trait or FFI contract")]
     /// # Safety
     /// Stylo invokes `ensure_data` only on the active traversal element in single-threaded mode.
     unsafe fn ensure_data(&self) -> ElementDataMut<'_> {
         // SAFETY: delegates to Stylo's `ElementDataWrapper` atomic-flag + debug RefCell guard.
         self.ensure_data_mut()
     }
-    #[allow(unsafe_code)]
+    #[expect(unsafe_code, reason = "Required by trait or FFI contract")]
     /// # Safety
     /// Stylo invokes `clear_data` only during single-threaded subtree teardown (`display: none`).
     unsafe fn clear_data(&self) {

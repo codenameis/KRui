@@ -12,6 +12,7 @@ use krui_style::{CompiledStyle, TextStyle, UserSelect};
 use krui_text::ShapedTextLayout;
 pub use krui_ui_types::{ClickBinding, ClickTarget, InputTarget};
 use std::hash::{Hash, Hasher};
+#[cfg(feature = "preview")]
 use std::rc::Rc;
 
 pub(crate) fn compute_node_shaped_key(style: &TextStyle, scale_pct: u32, width_key: u32) -> u64 {
@@ -226,7 +227,10 @@ pub(crate) struct ElementNode {
 }
 
 impl ElementNode {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     pub(crate) fn new_element(
         id: NodeId,
         parent: Option<NodeId>,
@@ -413,6 +417,10 @@ impl ElementNode {
     }
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "Tag semantic role classifier maps independent HTML tag boolean flags from static IR"
+)]
 pub(crate) fn resolve_tag_semantic_role(
     tag: &'static str,
     is_button: bool,

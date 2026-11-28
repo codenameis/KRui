@@ -152,6 +152,10 @@ impl<'a> TShadowRoot for StyloShadowRoot<'a> {
     fn as_node(&self) -> StyloNode<'a> {
         self.0
     }
+    #[expect(
+        clippy::expect_used,
+        reason = "Stylo TShadowRoot::host trait contract requires a non-optional host element"
+    )]
     fn host(&self) -> StyloElement<'a> {
         self.0
             .traversal_parent()
@@ -388,10 +392,9 @@ impl<'a> DomTraversal<StyloElement<'a>> for RecalcStyleOnly<'a> {
             };
             if let Some(dmg) = relayout_opt {
                 let id = StyloNodeId::new(element.0.idx, element.slot().generation);
-                self.recorded_damage
-                    .lock()
-                    .expect("damage log lock")
-                    .push((id, dmg));
+                if let Ok(mut list) = self.recorded_damage.lock() {
+                    list.push((id, dmg));
+                }
             }
             for child_node in queued_children {
                 note_child(child_node);

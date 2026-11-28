@@ -124,7 +124,7 @@ impl DevFileWatcher {
         let mut prev_ts = self.last_timestamps.clone();
         let mut prev_hash = self.last_source_hash;
 
-        let handle = match std::thread::Builder::new()
+        let Ok(handle) = std::thread::Builder::new()
             .name("krui-preview-watcher".to_string())
             .stack_size(WATCHER_STACK_BYTES)
             .spawn(move || loop {
@@ -153,9 +153,9 @@ impl DevFileWatcher {
                 }
                 krui_signals::wake_ui_loop();
                 wakeup();
-            }) {
-            Ok(h) => h,
-            Err(_) => return,
+            })
+        else {
+            return;
         };
         self.worker_handle = Some(handle);
     }

@@ -187,7 +187,6 @@ pub(crate) fn tessellate_aa_fill(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn tessellate_aa_scaled_stroke(
     local_path: &LyonPath,
     phys_tx: krui_style::Affine2,
@@ -227,7 +226,10 @@ pub(crate) fn tessellate_aa_scaled_stroke(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(crate) fn tessellate_aa_hairline_stroke(
     path: &LyonPath,
     w_phys: f32,
@@ -430,7 +432,10 @@ fn inset_pt(p: [f32; 2], m: [f32; 2], d: f32) -> [f32; 2] {
     [p[0] - d * m[0], p[1] - d * m[1]]
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn append_core_and_skirt(
     pts: &[[f32; 2]],
     tris: &[[u32; 3]],

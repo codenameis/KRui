@@ -364,7 +364,10 @@ fn fill_gradient(
     fill_with_rule(ctx, rule);
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn draw_text(
     ctx: &web_sys::CanvasRenderingContext2d,
     text: &str,

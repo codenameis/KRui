@@ -135,7 +135,9 @@ pub(crate) fn consume_svg_inner_body(
     while *cursor < input.len() {
         let rest = &input[*cursor..];
         if let Some(q) = quote {
-            let ch = rest.chars().next().expect("non-empty rest");
+            let Some(ch) = rest.chars().next() else {
+                break;
+            };
             *cursor += ch.len_utf8();
             if ch == q {
                 quote = None;
@@ -153,7 +155,9 @@ pub(crate) fn consume_svg_inner_body(
             *cursor += 4 + end + 3;
             continue;
         }
-        let ch = rest.chars().next().expect("non-empty rest");
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
         if ch == '"' || ch == '\'' {
             quote = Some(ch);
             *cursor += 1;

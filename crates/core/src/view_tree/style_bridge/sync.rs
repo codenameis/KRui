@@ -244,7 +244,11 @@ impl ViewTree {
     }
 
     /// Creates a Stylo-backed retained DOM element attached under `parent` (or document `body`).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::fn_params_excessive_bools,
+        reason = "Public DOM builder entry point takes independent static HTML tag role flags"
+    )]
     pub fn create_element_node(
         &mut self,
         parent: Option<NodeId>,

@@ -363,7 +363,10 @@ fn push_shadow_only_box(
     });
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(crate) fn emit_scrollbar_thumb(
     scene: &mut PaintScene,
     world_rect: LayoutRect,

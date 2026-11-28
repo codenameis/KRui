@@ -145,6 +145,10 @@ struct ThreadSessionTable {
 }
 
 impl ThreadSessionTable {
+    #[expect(
+        clippy::panic,
+        reason = "Exceeding MAX_SESSION_TAGS per thread violates bit-packed SignalId tag invariant"
+    )]
     fn reserve_tag(&mut self) -> (usize, u32, u32) {
         for (idx, slot) in self.slots.iter().enumerate() {
             if slot.weak.strong_count() == 0 && slot.min_local_gen < LOCAL_GEN_MASK {

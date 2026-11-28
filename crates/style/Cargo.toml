@@ -12,3 +12,6 @@ preview = ["dep:serde"]
 [dependencies]
 krui-signals = { workspace = true }
 serde = { workspace = true, optional = true }
+
+[lints]
+workspace = true

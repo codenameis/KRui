@@ -62,6 +62,10 @@ impl FlushWorker {
             Condvar::new(),
         ));
         let worker_shared = Arc::clone(&shared);
+        #[expect(
+            clippy::expect_used,
+            reason = "Background DRM flush thread is required for non-blocking kiosk presentation"
+        )]
         let handle = thread::Builder::new()
             .name("krui-kms-flush".to_string())
             .spawn(move || run_worker_loop(&worker_shared, &mut sink, format))

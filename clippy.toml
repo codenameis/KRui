@@ -1,0 +1,14 @@
+# Workspace-wide Clippy thresholds and test allowances.
+# Keep this as the single clippy.toml in the workspace so member crates inherit all rules.
+
+cognitive-complexity-threshold = 25
+too-many-lines-threshold = 80
+too-many-arguments-threshold = 7
+excessive-nesting-threshold = 6
+max-struct-bools = 4
+max-fn-params-bools = 3
+
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true

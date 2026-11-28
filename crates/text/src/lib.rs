@@ -3,6 +3,10 @@
 //! `@font-face` rules, W3C `line-height` + `text-box-trim`, and grapheme-aware IME geometry.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 mod cache;
 /// Reusable grapheme-aware single-line and multiline editing buffer and IME visual geometry.
@@ -283,7 +287,10 @@ impl TextEngine {
     }
 
     /// Shapes, BiDi-analyzes, and rasterizes `raw_text` using the specified `FontFamilyStack`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     pub fn shape_and_rasterize_with_family(
         &mut self,
         raw_text: &str,
@@ -307,7 +314,10 @@ impl TextEngine {
     }
 
     /// Shapes, BiDi-analyzes, and rasterizes `raw_text` at the given HiDPI `scale_factor` (`1.0..=4.0`).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     pub fn shape_and_rasterize_with_scale(
         &mut self,
         raw_text: &str,
@@ -333,7 +343,10 @@ impl TextEngine {
     }
 
     /// Shapes and rasterizes a single-span paragraph with explicit alignment, direction, and HiDPI `scale_factor`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     pub fn shape_text(
         &mut self,
         raw_text: &str,
@@ -359,7 +372,10 @@ impl TextEngine {
     }
 
     /// Shapes and rasterizes a multi-span inline paragraph using `cosmic-text` `AttrsList`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
     pub fn shape_rich_text(
         &mut self,
         spans: &[RichTextSpan],

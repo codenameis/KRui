@@ -12,3 +12,6 @@ krui-signals = { workspace = true }
 krui-style = { workspace = true }
 tokio = { workspace = true }
 wgpu = { workspace = true }
+
+[lints]
+workspace = true

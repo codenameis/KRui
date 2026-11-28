@@ -291,7 +291,10 @@ pub(crate) fn tessellate_canvas_commands_standalone(
     (ctx.mesh.vertices, ctx.mesh.indices, clamped)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn tessellate_styled_box(
     ctx: &mut TessellationContext,
     rect: LayoutRect,
@@ -401,7 +404,10 @@ fn tessellate_canvas_batch(
     cmd_clamped
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn tessellate_text_glyphs(
     ctx: &mut TessellationContext,
     atlas: &mut GlyphAtlasPacker,

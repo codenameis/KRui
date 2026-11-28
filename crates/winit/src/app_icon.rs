@@ -98,6 +98,23 @@ impl AppIcon {
     }
 }
 
+/// Applies both the titlebar (`window_icon`) and, on Windows, the taskbar/`Alt+Tab`
+/// (`ICON_BIG`) icon to `attrs`.
+pub(crate) fn apply_window_icon(
+    attrs: winit::window::WindowAttributes,
+    icon: Option<&AppIcon>,
+) -> winit::window::WindowAttributes {
+    let Some(win_icon) = icon.and_then(AppIcon::to_winit_icon) else {
+        return attrs;
+    };
+    #[cfg(target_os = "windows")]
+    let attrs = {
+        use winit::platform::windows::WindowAttributesExtWindows;
+        attrs.with_taskbar_icon(Some(win_icon.clone()))
+    };
+    attrs.with_window_icon(Some(win_icon))
+}
+
 /// Controls what happens when the user clicks the native desktop window close button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CloseBehavior {
@@ -144,5 +161,20 @@ impl WindowOptions {
     pub fn with_tray(mut self, tray: TrayConfig) -> Self {
         self.tray = Some(tray);
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_window_icon_populates_window_and_windows_taskbar_icon() {
+        let icon = AppIcon::from_rgba(vec![255; 16 * 16 * 4], 16, 16).expect("valid 16x16 icon");
+        let attrs = apply_window_icon(winit::window::Window::default_attributes(), Some(&icon));
+        assert!(attrs.window_icon.is_some());
+
+        let none_attrs = apply_window_icon(winit::window::Window::default_attributes(), None);
+        assert!(none_attrs.window_icon.is_none());
     }
 }

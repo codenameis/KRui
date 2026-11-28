@@ -108,7 +108,6 @@ fn emit_select_popup_rows(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn emit_single_select_popup_row(
     inner: &mut ViewTreeInner,
     geom: SelectPopupGeometry,

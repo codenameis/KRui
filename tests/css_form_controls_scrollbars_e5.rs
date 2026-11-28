@@ -39,28 +39,29 @@ fn boxes_near(scene: &PaintScene, rect: LayoutRect) -> Vec<(LayoutRect, Color, f
 
 fn canvas_stroke_span_near(scene: &PaintScene, rect: LayoutRect) -> Option<f32> {
     for p in &scene.primitives {
-        if let DrawPrimitive::CanvasBatch {
+        let DrawPrimitive::CanvasBatch {
             viewport, commands, ..
         } = p
-        {
-            if (viewport.x - rect.x).abs() < 1.0 && (viewport.y - rect.y).abs() < 1.0 {
-                let mut xs = Vec::new();
-                for cmd in commands.iter() {
-                    if let CanvasCommand::StrokePath { segments, .. } = cmd {
-                        for seg in segments {
-                            match *seg {
-                                PathSegment::MoveTo(x, _) | PathSegment::LineTo(x, _) => xs.push(x),
-                                _ => {}
-                            }
-                        }
+        else {
+            continue;
+        };
+        if (viewport.x - rect.x).abs() >= 1.0 || (viewport.y - rect.y).abs() >= 1.0 {
+            continue;
+        }
+        let mut xs = Vec::new();
+        for cmd in commands.iter() {
+            if let CanvasCommand::StrokePath { segments, .. } = cmd {
+                for seg in segments {
+                    if let PathSegment::MoveTo(x, _) | PathSegment::LineTo(x, _) = *seg {
+                        xs.push(x);
                     }
                 }
-                if xs.len() >= 2 {
-                    let min_x = xs.iter().copied().fold(f32::INFINITY, f32::min);
-                    let max_x = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-                    return Some(max_x - min_x);
-                }
             }
+        }
+        if xs.len() >= 2 {
+            let min_x = xs.iter().copied().fold(f32::INFINITY, f32::min);
+            let max_x = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            return Some(max_x - min_x);
         }
     }
     None

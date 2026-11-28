@@ -8,3 +8,6 @@ krui-style = { workspace = true }
 krui-stylo-bridge = { workspace = true }
 slotmap = { workspace = true }
 taffy = { workspace = true }
+
+[lints]
+workspace = true

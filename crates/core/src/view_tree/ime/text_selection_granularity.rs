@@ -104,7 +104,10 @@ pub(crate) fn hit_test_node_char_at_local(
 }
 
 /// Hits text layout at local `(lx, ly)` and applies single/double/triple-click or `Shift+Click` selection.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(crate) fn apply_click_selection_from_local_coords(
     inner: &mut ViewTreeInner,
     nid: NodeId,
@@ -146,7 +149,10 @@ pub(crate) fn apply_click_selection_from_local_coords(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn apply_unshifted_click_granularity(
     inner: &mut ViewTreeInner,
     nid: NodeId,

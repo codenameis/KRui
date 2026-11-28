@@ -197,6 +197,10 @@ impl StyloDom {
             *slot = StyloSlot::blank(gen, is_element, is_text, local_name, text_non_empty);
             return StyloNodeId::new(idx, gen);
         }
+        #[expect(
+            clippy::expect_used,
+            reason = "DOM slot index fits in u32 within practical memory limits"
+        )]
         let idx = u32::try_from(self.slots.len()).expect("StyloDom slot capacity overflow");
         self.slots.push(StyloSlot::blank(
             1,

@@ -105,7 +105,10 @@ pub(crate) fn parse_element_attributes(
     Ok(out)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn apply_single_element_attr(
     source: &str,
     tag: HtmlTag,

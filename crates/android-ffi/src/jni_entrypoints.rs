@@ -65,7 +65,7 @@ fn dispatch_session_op(
 /// finish-composing, and editor-action ops for `KruiBridge.nativeSessionOp`.
 // SAFETY: Unique Java JNI symbol name `Java_dev_krui_android_KruiBridge_nativeSessionOp` matching
 // `KruiBridge.nativeSessionOp(IJIIFZ)J`; catches panics and contains zero `unsafe` blocks.
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "Required by trait or FFI contract")]
 #[no_mangle]
 pub extern "system" fn Java_dev_krui_android_KruiBridge_nativeSessionOp(
     _env: JNIEnv<'_>,
@@ -90,7 +90,7 @@ fn dispatch_bool_session(
 /// Dispatches touch (`is_insets == 0`) or window-insets (`is_insets != 0`) updates for `KruiBridge`.
 // SAFETY: Unique Java JNI symbol name `Java_dev_krui_android_KruiBridge_nativeMotionOrInsets` matching
 // `KruiBridge.nativeMotionOrInsets(ZJJIFFFFF)Z`; catches panics and contains zero `unsafe` blocks.
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "Required by trait or FFI contract")]
 #[no_mangle]
 pub extern "system" fn Java_dev_krui_android_KruiBridge_nativeMotionOrInsets(
     _env: JNIEnv<'_>,
@@ -121,7 +121,7 @@ pub extern "system" fn Java_dev_krui_android_KruiBridge_nativeMotionOrInsets(
 /// Dispatches UTF-8 `JString` composing (`op = 0`), commit (`op = 1`), or preview-connect (`op = 2`).
 // SAFETY: Unique Java JNI symbol name `Java_dev_krui_android_KruiBridge_nativeTextOp` matching
 // `KruiBridge.nativeTextOp(IJLjava/lang/String;I)Z`; checks null, catches panics, and uses safe `jni::JNIEnv::get_string`.
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "Required by trait or FFI contract")]
 #[no_mangle]
 pub extern "system" fn Java_dev_krui_android_KruiBridge_nativeTextOp(
     mut env: JNIEnv<'_>,
@@ -149,7 +149,7 @@ pub extern "system" fn Java_dev_krui_android_KruiBridge_nativeTextOp(
 /// Dispatches UTF-16 `deleteSurroundingText` (`is_selection == 0`) or `setSelection` (`is_selection != 0`).
 // SAFETY: Unique Java JNI symbol name `Java_dev_krui_android_KruiBridge_nativeImeRangeOp` matching
 // `KruiBridge.nativeImeRangeOp(ZJII)Z`; catches panics and operates strictly on integer handles and primitive args.
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "Required by trait or FFI contract")]
 #[no_mangle]
 pub extern "system" fn Java_dev_krui_android_KruiBridge_nativeImeRangeOp(
     _env: JNIEnv<'_>,
@@ -175,7 +175,7 @@ pub extern "system" fn Java_dev_krui_android_KruiBridge_nativeImeRangeOp(
 /// Copies the latest rendered `ARGB_8888` framebuffer into `out_argb` using safe `JNIEnv::set_int_array_region`.
 // SAFETY: Unique Java JNI symbol name `Java_dev_krui_android_KruiBridge_nativeCopyFramebuffer` matching
 // `KruiBridge.nativeCopyFramebuffer(J[I)Z`; checks null/bounds, catches panics, and contains zero `unsafe` blocks.
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "Required by trait or FFI contract")]
 #[no_mangle]
 pub extern "system" fn Java_dev_krui_android_KruiBridge_nativeCopyFramebuffer(
     env: JNIEnv<'_>,
@@ -241,7 +241,7 @@ fn dispatch_widget_op(
 /// `KruiBridge.nativeWidgetOp`.
 // SAFETY: Unique Java JNI symbol name `Java_dev_krui_android_KruiBridge_nativeWidgetOp` matching
 // `KruiBridge.nativeWidgetOp(IJIIFZ)J`; catches panics and contains zero `unsafe` blocks.
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "Required by trait or FFI contract")]
 #[no_mangle]
 pub extern "system" fn Java_dev_krui_android_KruiBridge_nativeWidgetOp(
     _env: JNIEnv<'_>,
@@ -260,7 +260,7 @@ pub extern "system" fn Java_dev_krui_android_KruiBridge_nativeWidgetOp(
 /// `[actionId, x, y, w, h, ...]` (`is_hotspots != 0`) into `out_ints`.
 // SAFETY: Unique Java JNI symbol name `Java_dev_krui_android_KruiBridge_nativeCopyWidgetData` matching
 // `KruiBridge.nativeCopyWidgetData(JZ[I)Z`; checks null/bounds, catches panics, zero `unsafe` blocks.
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "Required by trait or FFI contract")]
 #[no_mangle]
 pub extern "system" fn Java_dev_krui_android_KruiBridge_nativeCopyWidgetData(
     env: JNIEnv<'_>,

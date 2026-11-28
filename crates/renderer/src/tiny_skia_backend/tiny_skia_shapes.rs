@@ -157,7 +157,10 @@ pub(super) fn fill_gradient_skia(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(super) fn fill_inset_border_skia(
     pixmap: &mut tiny_skia::Pixmap,
     rect: LayoutRect,
@@ -417,7 +420,10 @@ pub(super) fn fill_skia_path_with_rule(
     pixmap.fill_path(path, &paint, rule, skia_tx, mask);
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(super) fn stroke_skia_path_styled(
     pixmap: &mut tiny_skia::Pixmap,
     path: &tiny_skia::Path,

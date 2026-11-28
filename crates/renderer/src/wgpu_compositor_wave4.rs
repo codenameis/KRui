@@ -50,7 +50,6 @@ fn push_spec_box(
 }
 
 /// Emits single or stacked linear/radial/conic gradients onto `segment` with cached 256x1 LUTs.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_box_gradient_stack(
     segment: &mut EncoderSegment,
     luts: &mut GradientLutCache,
@@ -183,7 +182,6 @@ pub(crate) fn tessellate_clip_path_mask(
 }
 
 /// Builds a non-affine projective `KIND_SAMPLE_AUX_TEX` composite quad for `perspective` layers.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_perspective_composite_instance(
     clip: Option<LayoutRect>,
     clip_radius: f32,
@@ -293,7 +291,10 @@ pub(crate) fn push_popped_composite_op(
     segment.push_sdf(parent_tid, initialized, env.clear_color, inst, aux);
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(crate) fn encode_stencil_clip_composite(
     encoder: &mut wgpu::CommandEncoder,
     res: &WgpuFrameResources,

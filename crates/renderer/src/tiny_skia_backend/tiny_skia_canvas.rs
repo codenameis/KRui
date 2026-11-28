@@ -9,7 +9,6 @@ use krui_layout::LayoutRect;
 use krui_style::Affine2;
 
 /// Renders a `CanvasBatch` command stream onto `pixmap`, tracking local transforms and nested `PushClip`/`PopClip`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn render_canvas_batch_skia(
     pixmap: &mut tiny_skia::Pixmap,
     mask_cache: &mut ClipMaskCache,

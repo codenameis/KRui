@@ -28,7 +28,10 @@ pub(crate) fn to_ndc(px: f32, py: f32, vw: f32, vh: f32) -> [f32; 2] {
     [(px / vw) * 2.0 - 1.0, 1.0 - (py / vh) * 2.0]
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(crate) fn tessellate_canvas_cmd(
     cmd: &CanvasCommand,
     phys_tx: Affine2,

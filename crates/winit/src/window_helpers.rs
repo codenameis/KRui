@@ -64,6 +64,10 @@ impl UiWaker for WinitProxyUiWaker {
 /// - When `has_active_animations` is `true`, schedules 120 Hz frame-paced redraws via [`ControlFlow::WaitUntil`].
 /// - When `has_preview_watcher` is active, wakes every `150ms`; when an `<input>` is focused, wakes every `500ms` for caret blink.
 /// - Otherwise (including minimized/occluded windows with pending `is_paint_dirty` and in-flight async tasks), returns [`ControlFlow::Wait`] for **0% idle CPU**.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "Public idle control-flow helper preserves stable boolean flag parameters"
+)]
 pub fn compute_idle_control_flow(
     has_active_animations: bool,
     _is_paint_dirty: bool,
@@ -84,6 +88,10 @@ pub fn compute_idle_control_flow(
 
 /// Computes `ControlFlow` for a focused/unfocused window, stopping 500ms caret blink wakeups
 /// when the window is unfocused or `idle_since_input >= CARET_BLINK_IDLE_TIMEOUT` (10 seconds).
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "Public window idle control-flow helper preserves stable boolean flag parameters"
+)]
 pub fn compute_window_idle_control_flow(
     has_active_animations: bool,
     is_paint_dirty: bool,

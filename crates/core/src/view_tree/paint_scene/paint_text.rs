@@ -86,7 +86,10 @@ pub(crate) fn compute_shaped_width_key(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 pub(crate) fn emit_node_text_primitives(
     inner: &mut ViewTreeInner,
     node_id: NodeId,

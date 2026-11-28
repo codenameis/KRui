@@ -19,3 +19,6 @@ tokio = { workspace = true }
 wgpu = { workspace = true }
 bevy_ecs = { version = "0.15", optional = true }
 bevy_app = { version = "0.15", optional = true }
+
+[lints]
+workspace = true

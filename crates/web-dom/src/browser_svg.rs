@@ -124,7 +124,10 @@ fn build_svg_op_element(doc: &web_sys::Document, op: &SvgVectorOp) -> Option<web
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn build_svg_rect(
     doc: &web_sys::Document,
     x: f32,

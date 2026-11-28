@@ -304,7 +304,10 @@ fn finalize_cosmic_runs(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
 fn rasterize_single_cosmic_run(
     ctx: &mut FontContext,
     spans: &[SanitizedRichSpan],

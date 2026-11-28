@@ -220,7 +220,6 @@ fn tailwind_beercss_micl_macro_and_preview_pixel_exact_parity() {
     );
 }
 
-#[allow(deprecated)]
 fn mount_beercss_micl_fixture() -> ViewTree {
     let mut tree = ViewTree::new();
     tree.mount_with(|| {

@@ -70,24 +70,33 @@ pub(crate) fn bind_select_children_slot(
                     out.push(eval_dynamic_select_option(opt, reg.as_ref()));
                 }
                 CompiledSelectChild::For(sfor) => {
-                    if let Value::List(items) = eval_template_expr(&sfor.list, reg.as_ref()) {
-                        for item in &items {
-                            let item_reg = TempItemReg {
-                                parent: reg.as_ref(),
-                                item_var: &sfor.item_var,
-                                item_val: item,
-                            };
-                            let _ = eval_template_expr(&sfor.key, &item_reg);
-                            for opt in &sfor.options {
-                                out.push(eval_dynamic_select_option(opt, &item_reg));
-                            }
-                        }
-                    }
+                    expand_select_for(sfor, reg.as_ref(), &mut out);
                 }
             }
         }
         out
     });
+}
+
+fn expand_select_for(
+    sfor: &krui_compiler::CompiledSelectFor,
+    reg: &dyn Registry,
+    out: &mut Vec<(String, String, bool)>,
+) {
+    let Value::List(items) = eval_template_expr(&sfor.list, reg) else {
+        return;
+    };
+    for item in &items {
+        let item_reg = TempItemReg {
+            parent: reg,
+            item_var: &sfor.item_var,
+            item_val: item,
+        };
+        let _ = eval_template_expr(&sfor.key, &item_reg);
+        for opt in &sfor.options {
+            out.push(eval_dynamic_select_option(opt, &item_reg));
+        }
+    }
 }
 
 fn eval_dynamic_select_option(
