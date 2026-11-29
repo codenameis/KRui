@@ -5,11 +5,15 @@ edition.workspace = true
 license.workspace = true
 description = "Fine-grained, glitch-free batched reactive signals and frame-clock animations for KRui"
 
+[features]
+default = []
+tokio = ["dep:tokio"]
+
 [dependencies]
 slotmap = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { workspace = true }
+tokio = { workspace = true, optional = true }
 
 [lints]
 workspace = true

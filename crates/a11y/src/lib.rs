@@ -8,6 +8,7 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
 
+pub use accesskit;
 use accesskit::{Action, Node, NodeId as AkNodeId, Rect, Role, Toggled, Tree, TreeUpdate};
 use krui_layout::LayoutRect;
 

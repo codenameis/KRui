@@ -8,6 +8,7 @@ pub(crate) mod paint_3d_hit;
 pub(crate) mod paint_box_layers;
 pub(crate) mod paint_canvas;
 pub(crate) mod paint_canvas_rich;
+pub(crate) mod paint_controls;
 pub(crate) mod paint_text;
 pub(crate) mod paint_text_decorations;
 pub(crate) mod select_popup_paint;

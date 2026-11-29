@@ -1,6 +1,7 @@
 //! Verifies `AsyncRuntimeMode::ExternalHandle` reuses a host tokio runtime without extra workers.
 
 #![forbid(unsafe_code)]
+#![cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 
 use krui_signals::{init_async_runtime_mode, tokio_handle, AsyncRuntimeMode};
 

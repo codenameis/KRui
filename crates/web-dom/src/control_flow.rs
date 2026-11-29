@@ -33,9 +33,12 @@ impl WebDomTree {
         let state = Rc::new(RefCell::new(IfState::default()));
         let cleanup_state = Rc::clone(&state);
         self.set_anchor_cleanup(anchor, move || {
-            let mut st = cleanup_state.borrow_mut();
-            st.mounted_nodes.clear();
-            if let Some(scope) = st.child_scope.take() {
+            let scope = {
+                let mut st = cleanup_state.borrow_mut();
+                st.mounted_nodes.clear();
+                st.child_scope.take()
+            };
+            if let Some(scope) = scope {
                 scope.dispose();
             }
         });
@@ -89,12 +92,15 @@ impl WebDomTree {
         let state: Rc<RefCell<ForState<T, K>>> = Rc::new(RefCell::new(ForState::default()));
         let cleanup_state = Rc::clone(&state);
         self.set_anchor_cleanup(anchor, move || {
-            let mut st = cleanup_state.borrow_mut();
-            for row in st.rows.drain(..) {
+            let (rows, empty_scope) = {
+                let mut st = cleanup_state.borrow_mut();
+                st.empty_nodes.clear();
+                (std::mem::take(&mut st.rows), st.empty_scope.take())
+            };
+            for row in rows {
                 row.scope.dispose();
             }
-            st.empty_nodes.clear();
-            if let Some(escope) = st.empty_scope.take() {
+            if let Some(escope) = empty_scope {
                 escope.dispose();
             }
         });

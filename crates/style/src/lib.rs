@@ -12,6 +12,7 @@
 
 pub mod affine;
 pub mod box_edges;
+pub mod box_shadow;
 pub mod class_patch;
 pub mod clip_path;
 pub mod color;

@@ -442,7 +442,7 @@ pub(crate) fn attach_compiled_node_to_parent(
     inner: &mut ViewTreeInner,
     parent: Option<NodeId>,
     node_id: NodeId,
-    taffy_node: taffy::NodeId,
+    taffy_node: krui_layout::LayoutNodeId,
 ) {
     if let Some(pid) = parent {
         if inner.node(pid).and_then(|p| p.taffy_node).is_some() {

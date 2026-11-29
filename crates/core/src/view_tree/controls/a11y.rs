@@ -11,7 +11,7 @@ use crate::view_tree::ime_actions::resolve_ime_local_caret_rect;
 use crate::view_tree::media_nodes::invoke_post_activation_actions;
 use crate::view_tree::node::{sync_node_text_context, ElementNode};
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
-use krui_a11y::{A11yNodeDescriptor, AccessibilityEngine, SemanticRole};
+use krui_a11y::{accesskit, A11yNodeDescriptor, AccessibilityEngine, SemanticRole};
 use krui_layout::LayoutRect;
 use krui_signals::{batch, Effect};
 use krui_style::{sanitize_untrusted_text, DisplayMode};

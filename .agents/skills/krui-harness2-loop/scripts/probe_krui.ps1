@@ -107,7 +107,7 @@ if ($LASTEXITCODE -ne 0) {
     Write-Error "[Probe FAILED] cargo clippy (wasm32 krui-showcase-wasm --features web-dom,web-gpu-3d) failed!"
     exit 1
 }
-cargo test --test anti_hardcode_lint_gate -j 1 --quiet
+cargo test -p krui-integration-tests --test anti_hardcode_lint_gate -j 1 --quiet
 if ($LASTEXITCODE -ne 0) {
     Write-Error "[Probe FAILED] anti_hardcode_lint_gate failed!"
     exit 1

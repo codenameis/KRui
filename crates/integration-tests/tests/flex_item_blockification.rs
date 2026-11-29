@@ -374,8 +374,8 @@ fn pseudo_before_content_empty_string_paints_and_none_suppresses_without_warning
 
 #[test]
 fn gallery_stylesheet_emits_zero_unsupported_content_warnings() {
-    let gallery_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("apps/showcase/views/component_gallery.krui");
+    let gallery_path =
+        krui_integration_tests::workspace_root().join("apps/showcase/views/component_gallery.krui");
     let gallery_src = std::fs::read_to_string(&gallery_path).expect("read gallery");
     let doc = krui_compiler::compile_krui_source_from_path(&gallery_path, &gallery_src)
         .expect("compile gallery");

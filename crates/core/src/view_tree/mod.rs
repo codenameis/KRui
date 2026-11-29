@@ -1,5 +1,6 @@
 //! Retained `ViewTree` core structure, node lifecycle, Stylo cascade, and dev-preview helpers.
 
+mod backend_impl;
 pub mod controls;
 pub mod dom;
 pub mod ime;

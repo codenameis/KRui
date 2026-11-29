@@ -1,0 +1,253 @@
+//! Keyboard focus navigation (`Tab`/`Shift+Tab`), keydown, activation, Enter/Space, and routed key dispatch.
+
+use crate::view_tree::controls::activate_control_node;
+use crate::view_tree::events::BlurChangeCallback;
+use crate::view_tree::focus_pointer::{
+    collect_enabled_focusable_order, transition_focus_with_origin,
+};
+use crate::view_tree::form_submit::try_submit_enclosing_form;
+use crate::view_tree::key_routing::{
+    key_name_for_keydown, route_key_with_repeat, scope_prevent_default_key, FocusState, KeyAction,
+    KeyInfo, Mods,
+};
+use crate::view_tree::media_nodes::invoke_post_activation_actions;
+use crate::view_tree::node::{sync_node_text_context, FocusOrigin};
+use crate::view_tree::text_edit::insert_clean_str_at_cursor;
+use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
+use krui_a11y::SemanticRole;
+use krui_signals::batch;
+use std::rc::Rc;
+
+impl ViewTree {
+    /// Cycles keyboard focus (`Tab` or `Shift+Tab`, Section 5) across enabled focusable controls.
+    pub fn dispatch_key_tab(&mut self, shift: bool) -> Option<NodeId> {
+        let (focus_cbs, new_focus) = {
+            let mut inner = self.inner.borrow_mut();
+            let prev_ak = inner.a11y_engine.focused_id();
+            let order = collect_enabled_focusable_order(&inner);
+            inner.a11y_engine.sync_focusable_order(order);
+            let next_nid = if prev_ak.is_none() {
+                inner.resolve_tab_target_from_anchor(shift)
+            } else {
+                None
+            }
+            .or_else(|| {
+                let next_ak = if shift {
+                    inner.a11y_engine.focus_previous()
+                } else {
+                    inner.a11y_engine.focus_next()
+                };
+                inner.a11y_engine.set_focus(prev_ak);
+                next_ak.and_then(|id| NodeId::try_from(id).ok())
+            });
+            let focus_cbs =
+                transition_focus_with_origin(&mut inner, next_nid, FocusOrigin::Keyboard);
+            inner.caret_visible = true;
+            inner.paint_dirty = true;
+            (focus_cbs, next_nid)
+        };
+        focus_cbs.invoke();
+        new_focus
+    }
+
+    /// Dispatches a `keydown` event with key name `key` to the currently focused node (or root).
+    pub fn dispatch_key_down(&mut self, key: &str) -> bool {
+        let cb = {
+            let inner = self.inner.borrow();
+            let focused_nid = inner
+                .a11y_engine
+                .focused_id()
+                .and_then(|id| NodeId::try_from(id).ok());
+            focused_nid
+                .filter(|&nid| inner.node(nid).is_some_and(|n| !n.is_disabled()))
+                .and_then(|nid| inner.listeners(nid)?.on_keydown.clone())
+                .or_else(|| {
+                    let rid = *inner.roots.first()?;
+                    inner
+                        .node(rid)
+                        .filter(|n| !n.is_disabled())
+                        .and_then(|_| inner.listeners(rid)?.on_keydown.clone())
+                })
+        };
+        if let Some(handler) = cb {
+            let k = key.to_string();
+            let (_, prevented) = scope_prevent_default_key(|| batch(|| handler(k)));
+            prevented
+        } else {
+            false
+        }
+    }
+
+    /// Activates (`Enter` / `Space`) the currently focused widget (Section 5).
+    pub fn dispatch_key_activate(&mut self) -> bool {
+        let (nid, ctrl_act, handler) = {
+            let mut inner = self.inner.borrow_mut();
+            let Some(ak_id) = inner.a11y_engine.focused_id() else {
+                return false;
+            };
+            let Ok(nid) = NodeId::try_from(ak_id) else {
+                return false;
+            };
+            let act = activate_control_node(&mut inner, nid);
+            let click_cb = inner
+                .node(nid)
+                .filter(|n| !n.is_disabled())
+                .and_then(|_| inner.listeners(nid)?.on_click.clone());
+            (nid, act, click_cb)
+        };
+        let mut handled = false;
+        if let Some(act) = ctrl_act {
+            act.invoke();
+            handled = true;
+        }
+        if let Some(cb) = handler {
+            batch(|| cb());
+            handled = true;
+        }
+        handled |= invoke_post_activation_actions(self, nid);
+        handled
+    }
+
+    /// Handles the `Enter` key.
+    pub fn dispatch_key_enter(&mut self) -> bool {
+        if self.has_active_ime_preedit() {
+            return false;
+        }
+        let (focused_nid, is_multiline, multiline_cb, is_input_focused, change_cb) =
+            prepare_enter_action(&mut self.inner.borrow_mut());
+        if is_multiline {
+            if let Some((Some(cb), val)) = multiline_cb {
+                batch(|| cb(val));
+            }
+            return true;
+        }
+        if is_input_focused {
+            let mut handled = false;
+            if let Some((cb, val)) = change_cb {
+                batch(|| cb(val));
+                handled = true;
+            }
+            if let Some(id) = focused_nid {
+                let form_act = try_submit_enclosing_form(&mut self.inner.borrow_mut(), id);
+                handled |= form_act.handled;
+                form_act.invoke();
+            }
+            handled
+        } else {
+            self.dispatch_key_activate()
+        }
+    }
+
+    /// Handles the `Space` key.
+    pub fn dispatch_key_space(&mut self) -> bool {
+        if self.has_active_ime_preedit() {
+            return false;
+        }
+        let (is_input_focused, is_link_focused) = self
+            .with_focused_node(|n| Some((n.role.is_text_editable(), n.role == SemanticRole::Link)))
+            .unwrap_or((false, false));
+        if is_input_focused {
+            self.dispatch_key_text(" ")
+        } else if is_link_focused {
+            false
+        } else {
+            self.dispatch_key_activate()
+        }
+    }
+
+    /// Routes a key event through `onkeydown` and `route_key_with_repeat`.
+    pub fn dispatch_routed_key(
+        &mut self,
+        key_info: &KeyInfo,
+        mods: Mods,
+        repeat: bool,
+    ) -> KeyAction {
+        let is_password = self.focused_input_kind() == Some(crate::InputKind::Password);
+        if !is_password && self.has_active_ime_preedit() {
+            return KeyAction::None;
+        }
+        let key_name = key_name_for_keydown(key_info);
+        if !key_name.is_empty() && self.dispatch_key_down(&key_name) {
+            return KeyAction::None;
+        }
+        if matches!(key_info, KeyInfo::Escape) && self.exit_pointer_lock() {
+            return KeyAction::None;
+        }
+        let is_arrow_consuming_control = self
+            .with_focused_node(|n| {
+                Some(
+                    !n.is_disabled()
+                        && (n.role.is_text_editable()
+                            || matches!(
+                                n.role,
+                                SemanticRole::RadioButton
+                                    | SemanticRole::Slider
+                                    | SemanticRole::ComboBox
+                            )),
+                )
+            })
+            .unwrap_or(false);
+        let focus_state = FocusState {
+            is_input_focused: is_arrow_consuming_control,
+            has_ime_preedit: !is_password && self.has_active_ime_preedit(),
+            is_ime_enabled: !is_password
+                && self.focused_ime_state().map(|s| s.enabled).unwrap_or(false),
+        };
+        route_key_with_repeat(key_info, mods, &focus_state, repeat)
+    }
+}
+
+type EnterActionPrep = (
+    Option<NodeId>,
+    bool,
+    Option<(Option<Rc<dyn Fn(String)>>, String)>,
+    bool,
+    Option<BlurChangeCallback>,
+);
+
+fn prepare_enter_action(inner: &mut ViewTreeInner) -> EnterActionPrep {
+    let Some(id) = inner
+        .a11y_engine
+        .focused_id()
+        .and_then(|ak| NodeId::try_from(ak).ok())
+    else {
+        return (None, false, None, false, None);
+    };
+    let Some((role, is_disabled, cur_text)) = inner
+        .node(id)
+        .map(|n| (n.role, n.is_disabled(), n.text.clone()))
+    else {
+        return (None, false, None, false, None);
+    };
+    if role == SemanticRole::MultilineTextInput && !is_disabled {
+        let pair = inner
+            .node_edit_mut(id)
+            .map(|mut ctx| insert_clean_str_at_cursor(&mut ctx, "\n"));
+        sync_node_text_context(inner, id);
+        inner.caret_visible = true;
+        inner.paint_dirty = true;
+        return (Some(id), true, pair, false, None);
+    }
+    let is_inp = role.is_single_line_input();
+    let cb = if is_inp && !is_disabled {
+        let changed = inner.sparse.text_edits.get_mut(&id).is_some_and(|ed| {
+            if cur_text != ed.committed_value_on_focus {
+                ed.committed_value_on_focus = cur_text.clone();
+                true
+            } else {
+                false
+            }
+        });
+        if changed {
+            inner
+                .listeners(id)
+                .and_then(|l| l.on_change.clone())
+                .map(|f| (f, cur_text))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    (Some(id), false, None, is_inp, cb)
+}

@@ -1,7 +1,7 @@
 //! Backend abstraction (`DomBackend`) decoupling `WebDomTree` reactivity from browser DOM APIs.
 
 use krui_style::ColorSchemePreference;
-use krui_ui_types::{CanvasDraw, PointerEvent, SvgVectorTemplate, WheelEvent};
+use krui_ui_types::{CanvasCommand, PointerEvent, Size, SvgVectorTemplate, WheelEvent};
 use std::rc::Rc;
 
 /// Opaque DOM node identifier managed by a [`DomBackend`].
@@ -228,11 +228,14 @@ pub trait DomBackend {
     /// Detaches an event listener previously attached on `id`.
     fn remove_event_listener(&mut self, id: DomNodeId, listener_id: ListenerId);
 
-    /// Binds a 2D [`CanvasDraw`] closure to `<canvas>` node `id`.
-    fn set_canvas_draw(&mut self, id: DomNodeId, draw: CanvasDraw);
+    /// Returns the current logical CSS `(width, height)` of `<canvas>` node `id`.
+    fn canvas_logical_size(&self, id: DomNodeId) -> Size;
 
-    /// Marks `<canvas>` node `id` dirty so it redraws using its bound [`CanvasDraw`].
-    fn request_canvas_redraw(&mut self, id: DomNodeId);
+    /// Attaches a resize observer to `<canvas>` node `id` that invokes `on_resize` outside backend borrows.
+    fn attach_canvas_resize_observer(&mut self, id: DomNodeId, on_resize: Rc<dyn Fn()>);
+
+    /// Replays already-recorded 2D [`CanvasCommand`]s onto `<canvas>` node `id` at logical `size`.
+    fn submit_canvas_commands(&mut self, id: DomNodeId, size: Size, commands: &[CanvasCommand]);
 
     /// Returns the recorded mutation log in mock/test backends (empty on live browser backend).
     fn drain_mutations(&mut self) -> Vec<DomMutation> {

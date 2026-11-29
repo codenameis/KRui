@@ -4,8 +4,9 @@ use crate::backend::{
     DomBackend, DomEventCallback, DomEventKind, DomMutation, DomNodeId, ListenerId,
 };
 use krui_style::ColorSchemePreference;
-use krui_ui_types::{CanvasCommand, CanvasContext2D, CanvasDraw, Size, SvgVectorTemplate};
+use krui_ui_types::{CanvasCommand, Size, SvgVectorTemplate};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// Logical node stored inside [`MockDomBackend`].
 #[derive(Clone)]
@@ -44,8 +45,6 @@ pub struct MockDomNode {
     pub svg_src: Option<String>,
     /// Recorded 2D `<canvas>` commands from the most recent draw.
     pub canvas_commands: Vec<CanvasCommand>,
-    /// Bound `<canvas>` draw closure.
-    pub canvas_draw: Option<CanvasDraw>,
 }
 
 /// Deterministic host-free DOM backend for `cargo test -p krui-web` and headless WASM unit tests.
@@ -110,7 +109,6 @@ impl MockDomBackend {
                 svg_template: None,
                 svg_src: None,
                 canvas_commands: Vec::new(),
-                canvas_draw: None,
             },
         );
         id
@@ -381,21 +379,15 @@ impl DomBackend for MockDomBackend {
         self.listeners.remove(&(id, listener_id));
     }
 
-    fn set_canvas_draw(&mut self, id: DomNodeId, draw: CanvasDraw) {
-        if let Some(node) = self.nodes.get_mut(&id) {
-            node.canvas_draw = Some(draw);
-        }
-        self.request_canvas_redraw(id);
+    fn canvas_logical_size(&self, _id: DomNodeId) -> Size {
+        Size::new(428.0, 260.0)
     }
 
-    fn request_canvas_redraw(&mut self, id: DomNodeId) {
-        let Some(draw) = self.nodes.get(&id).and_then(|n| n.canvas_draw.clone()) else {
-            return;
-        };
-        let mut ctx = CanvasContext2D::with_size(428.0, 260.0);
-        draw.draw(&mut ctx, Size::new(428.0, 260.0));
+    fn attach_canvas_resize_observer(&mut self, _id: DomNodeId, _on_resize: Rc<dyn Fn()>) {}
+
+    fn submit_canvas_commands(&mut self, id: DomNodeId, _size: Size, commands: &[CanvasCommand]) {
         if let Some(node) = self.nodes.get_mut(&id) {
-            node.canvas_commands = ctx.into_commands();
+            node.canvas_commands = commands.to_vec();
         }
     }
 

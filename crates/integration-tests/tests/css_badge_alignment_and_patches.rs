@@ -301,8 +301,8 @@ fn rounded_per_side_borders_render_without_square_corner_bleed() {
 
 #[test]
 fn pure_css_themes_populate_tokens_under_unstyled_preset() {
-    let mat_css = include_str!("../crates/ui/themes/material.css");
-    let tw_css = include_str!("../crates/ui/themes/tailwind.css");
+    let mat_css = include_str!("../../../crates/ui/themes/material.css");
+    let tw_css = include_str!("../../../crates/ui/themes/tailwind.css");
     assert!(
         mat_css.contains(r#"[data-theme="material"]"#)
             && tw_css.contains(r#"[data-theme="tailwind"]"#)
@@ -352,8 +352,8 @@ fn pure_css_themes_populate_tokens_under_unstyled_preset() {
 #[test]
 fn scoped_theme_dark_light_cascade_is_order_invariant() {
     use krui::dev_hot_reload::{compile_krui_source, mount_compiled_document};
-    let mat_css = include_str!("../crates/ui/themes/material.css");
-    let tw_css = include_str!("../crates/ui/themes/tailwind.css");
+    let mat_css = include_str!("../../../crates/ui/themes/material.css");
+    let tw_css = include_str!("../../../crates/ui/themes/tailwind.css");
     let src = format!(
         "<link rel=\"krui-preset\" href=\"krui://preset/unstyled\" />\n<style>\n{mat_css}\n{tw_css}\n.probe {{ width: 40px; height: 20px; background-color: var(--krui-accent); border: 1px solid var(--krui-bg); }}\n</style><div id=\"root\" data-theme=\"material\"><div id=\"probe\" class=\"probe\">ok</div></div>"
     );

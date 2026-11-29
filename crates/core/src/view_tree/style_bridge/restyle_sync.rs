@@ -316,7 +316,7 @@ fn write_styled_fields(
 ) -> (
     (DisplayMode, PositionMode),
     LayoutStyle,
-    Option<taffy::NodeId>,
+    Option<krui_layout::LayoutNodeId>,
     bool,
 ) {
     #[expect(
@@ -365,7 +365,7 @@ fn commit_relayout_damage(
     next_layout: LayoutStyle,
     transition_spec: krui_style::TransitionSpec,
     font_size: f32,
-    taffy_opt: Option<taffy::NodeId>,
+    taffy_opt: Option<krui_layout::LayoutNodeId>,
     is_initial: bool,
     has_layout_slot: bool,
 ) {

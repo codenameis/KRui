@@ -372,7 +372,9 @@ fn verify_host_android_and_frame_cli_args() {
         Some(DeviceFramePreset::Rpi800x480)
     );
     for ex in [None, Some("component_gallery")] {
-        assert!(default_krui_path_for_target(ex).is_file());
+        assert!(krui_integration_tests::workspace_root()
+            .join(default_krui_path_for_target(ex))
+            .is_file());
     }
 }
 

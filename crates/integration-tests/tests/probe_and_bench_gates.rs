@@ -10,11 +10,51 @@ mod helpers;
 use std::path::Path;
 use std::process::Command as ProcessCommand;
 
+fn locate_or_build_krui_bench() -> std::path::PathBuf {
+    let exe_name = if cfg!(windows) {
+        "krui-bench.exe"
+    } else {
+        "krui-bench"
+    };
+    if let Ok(cur) = std::env::current_exe() {
+        if let Some(profile_dir) = cur.parent().and_then(Path::parent) {
+            let candidate = profile_dir.join(exe_name);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    let root = krui_integration_tests::workspace_root();
+    let status = ProcessCommand::new(env!("CARGO"))
+        .args(["build", "--quiet", "-p", "krui", "--bin", "krui-bench"])
+        .current_dir(&root)
+        .status()
+        .expect("build krui-bench binary");
+    assert!(
+        status.success(),
+        "cargo build -p krui --bin krui-bench failed"
+    );
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    if let Ok(cur) = std::env::current_exe() {
+        if let Some(profile_dir) = cur.parent().and_then(Path::parent) {
+            let candidate = profile_dir.join(exe_name);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    root.join("target").join(profile).join(exe_name)
+}
+
 #[test]
 fn a_fix_4_krui_bench_fails_on_injected_slow_p99_and_missing_wgpu_backend() {
-    let bench_exe = env!("CARGO_BIN_EXE_krui-bench");
+    let bench_exe = locate_or_build_krui_bench();
 
-    let slow_out = ProcessCommand::new(bench_exe)
+    let slow_out = ProcessCommand::new(&bench_exe)
         .env("KRUI_BENCH_WARMUP_FRAMES", "2")
         .env("KRUI_BENCH_MEASURED_FRAMES", "5")
         .env("KRUI_BENCH_INJECT_SLOW_US", "9000")
@@ -27,7 +67,7 @@ fn a_fix_4_krui_bench_fails_on_injected_slow_p99_and_missing_wgpu_backend() {
         String::from_utf8_lossy(&slow_out.stderr)
     );
 
-    let missing_wgpu_out = ProcessCommand::new(bench_exe)
+    let missing_wgpu_out = ProcessCommand::new(&bench_exe)
         .env("KRUI_BENCH_WARMUP_FRAMES", "2")
         .env("KRUI_BENCH_MEASURED_FRAMES", "5")
         .env("KRUI_BENCH_FORCE_MISSING_WGPU", "1")
@@ -38,7 +78,7 @@ fn a_fix_4_krui_bench_fails_on_injected_slow_p99_and_missing_wgpu_backend() {
         "krui-bench must exit non-zero when Wgpu adapter is unavailable without --allow-missing-wgpu"
     );
 
-    let allowed_missing_out = ProcessCommand::new(bench_exe)
+    let allowed_missing_out = ProcessCommand::new(&bench_exe)
         .arg("--allow-missing-wgpu")
         .env("KRUI_BENCH_WARMUP_FRAMES", "2")
         .env("KRUI_BENCH_MEASURED_FRAMES", "5")
@@ -55,7 +95,7 @@ fn a_fix_4_krui_bench_fails_on_injected_slow_p99_and_missing_wgpu_backend() {
 
 #[test]
 fn a_fix_4_probe_script_fails_on_injected_cargo_tree_and_insufficient_frame_gates() {
-    let script_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let script_path = krui_integration_tests::workspace_root()
         .join(".agents/skills/krui-harness2-loop/scripts/probe_krui.ps1");
     assert!(script_path.is_file(), "probe_krui.ps1 must exist");
 
@@ -80,7 +120,8 @@ fn a_fix_4_probe_script_fails_on_injected_cargo_tree_and_insufficient_frame_gate
 
 #[test]
 fn a_fix_4_all_source_files_stay_within_500_lines_and_functions_within_60_lines() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root_buf = krui_integration_tests::workspace_root();
+    let root = root_buf.as_path();
     let lib_src = std::fs::read_to_string(root.join("src/lib.rs")).expect("read src/lib.rs");
     assert!(
         lib_src.contains("pub mod __private"),
@@ -99,7 +140,8 @@ fn a_fix_4_all_source_files_stay_within_500_lines_and_functions_within_60_lines(
 
 #[test]
 fn a_fix_4_unsafe_guardrail_forbid_everywhere_and_android_ffi_budget() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root_buf = krui_integration_tests::workspace_root();
+    let root = root_buf.as_path();
     helpers::verify_crate_forbid_unsafe(&root.join("src/lib.rs"));
     helpers::verify_crate_forbid_unsafe(&root.join("apps/showcase/src/main.rs"));
     helpers::verify_crate_forbid_unsafe(&root.join("apps/showcase/src/bin/krui-showcase-wasm.rs"));
@@ -135,9 +177,11 @@ fn a_fix_4_unsafe_guardrail_forbid_everywhere_and_android_ffi_budget() {
         "Separated builtins, widgets, and retired examples/ must stay removed"
     );
     helpers::verify_apps_forbid_unsafe(&root.join("apps"));
-    for t in std::fs::read_dir(root.join("tests")).unwrap().flatten() {
-        if t.path().extension().and_then(|e| e.to_str()) == Some("rs") {
-            helpers::verify_crate_forbid_unsafe(&t.path());
+    if let Ok(entries) = std::fs::read_dir(root.join("tests")) {
+        for t in entries.flatten() {
+            if t.path().extension().and_then(|e| e.to_str()) == Some("rs") {
+                helpers::verify_crate_forbid_unsafe(&t.path());
+            }
         }
     }
     assert!(
@@ -150,7 +194,8 @@ fn a_fix_4_unsafe_guardrail_forbid_everywhere_and_android_ffi_budget() {
 
 #[test]
 fn correct_agents_md_maintains_rule_enforcement_table_and_m3_gallery_respects_stylesheet_tokens() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root_buf = krui_integration_tests::workspace_root();
+    let root = root_buf.as_path();
     let agents_md = std::fs::read_to_string(root.join("AGENTS.md")).expect("read AGENTS.md");
     assert!(
         agents_md.contains("## 6. 규칙 강제 매트릭스"),
@@ -300,7 +345,8 @@ fn verify_examples_styling_ast(root: &Path) {
 
 #[test]
 fn workspace_lints_clippy_toml_catchall_modules_and_runtime_pure_css_gates_hold() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root_buf = krui_integration_tests::workspace_root();
+    let root = root_buf.as_path();
     helpers::verify_workspace_lint_inheritance(root);
     helpers::verify_production_panic_guardrails(root);
 

@@ -308,8 +308,8 @@ fn scan_crate_dirs(root: &Path, dirs: &[&str]) -> Vec<String> {
 
 #[test]
 fn tier_a_runtime_crates_have_zero_hardcoded_string_or_theme_branches() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let findings = scan_crate_dirs(root, TIER_A_RUNTIME_CRATE_SRCS);
+    let root = krui_integration_tests::workspace_root();
+    let findings = scan_crate_dirs(&root, TIER_A_RUNTIME_CRATE_SRCS);
     assert!(
         findings.is_empty(),
         "Tier A runtime crates must have ZERO hardcoded string or ThemePreset branches:\n{}",
@@ -343,8 +343,8 @@ fn diff_sorted_multiset(actual: &[String], expected: &[String]) -> (Vec<String>,
 
 #[test]
 fn tier_b_runtime_crates_enforce_strict_bidirectional_hardcode_ratchet() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let actual = scan_crate_dirs(root, TIER_B_RUNTIME_CRATE_SRCS);
+    let root = krui_integration_tests::workspace_root();
+    let actual = scan_crate_dirs(&root, TIER_B_RUNTIME_CRATE_SRCS);
     assert!(
         !actual
             .iter()

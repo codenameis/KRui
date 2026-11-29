@@ -125,7 +125,7 @@ fn find_concrete_layout_container(inner: &ViewTreeInner, start: Option<NodeId>) 
 fn collect_flow_taffy_children(
     inner: &ViewTreeInner,
     dom_ids: &[NodeId],
-    out: &mut Vec<taffy::NodeId>,
+    out: &mut Vec<krui_layout::LayoutNodeId>,
 ) {
     for &cid in dom_ids {
         let Some(n) = inner.node(cid) else {
@@ -158,7 +158,7 @@ pub(crate) fn sync_root_and_fixed_taffy(inner: &mut ViewTreeInner) {
             .filter(|n| n.alive() && n.id.generation == id.generation)
             .is_some_and(|n| !n.is_anchor() && n.style.layout.position == PositionMode::Fixed)
     });
-    let fixed_taffy: Vec<taffy::NodeId> = fixed_nodes
+    let fixed_taffy: Vec<krui_layout::LayoutNodeId> = fixed_nodes
         .iter()
         .filter_map(|id| {
             nodes
@@ -192,7 +192,7 @@ pub(crate) fn sync_after_dom_attach(
     inner: &mut ViewTreeInner,
     parent: Option<NodeId>,
     node_id: NodeId,
-    taffy_node: taffy::NodeId,
+    taffy_node: krui_layout::LayoutNodeId,
 ) {
     let (disp, pos) = inner
         .node(node_id)

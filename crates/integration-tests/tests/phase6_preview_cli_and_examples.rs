@@ -9,7 +9,6 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashSet;
-use std::path::Path;
 
 #[test]
 fn phase6_cli_stages_generation_numbered_preview_binaries_without_locking_build_output() {
@@ -50,7 +49,7 @@ fn phase6_cli_stages_generation_numbered_preview_binaries_without_locking_build_
 
 #[test]
 fn phase6_example_stylesheets_are_distinct_and_unbound_hunter2_is_absent() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = krui_integration_tests::workspace_root();
     let css_files = [
         "apps/showcase/views/component_gallery.css",
         "crates/ui/themes/micl.css",

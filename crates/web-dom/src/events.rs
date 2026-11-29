@@ -81,22 +81,22 @@ impl WebDomTree {
     }
 
     /// Attaches a `focus` handler on `id`.
-    pub fn set_on_focus(&mut self, id: DomNodeId, handler: impl Fn() + 'static) {
+    pub fn set_on_focus(&mut self, id: DomNodeId, handler: impl ClickTarget) {
         let session = session_of(self);
         self.inner.borrow_mut().backend.add_event_listener(
             id,
             DomEventKind::Focus,
-            wrap_notify(session, Rc::new(handler)),
+            wrap_notify(session, handler.into_click_fn()),
         );
     }
 
     /// Attaches a `blur` handler on `id`.
-    pub fn set_on_blur(&mut self, id: DomNodeId, handler: impl Fn() + 'static) {
+    pub fn set_on_blur(&mut self, id: DomNodeId, handler: impl ClickTarget) {
         let session = session_of(self);
         self.inner.borrow_mut().backend.add_event_listener(
             id,
             DomEventKind::Blur,
-            wrap_notify(session, Rc::new(handler)),
+            wrap_notify(session, handler.into_click_fn()),
         );
     }
 
@@ -153,32 +153,32 @@ impl WebDomTree {
     }
 
     /// Attaches a `scroll` handler on `id`.
-    pub fn set_on_scroll(&mut self, id: DomNodeId, handler: impl Fn() + 'static) {
+    pub fn set_on_scroll(&mut self, id: DomNodeId, handler: impl ClickTarget) {
         let session = session_of(self);
         self.inner.borrow_mut().backend.add_event_listener(
             id,
             DomEventKind::Scroll,
-            wrap_notify(session, Rc::new(handler)),
+            wrap_notify(session, handler.into_click_fn()),
         );
     }
 
     /// Attaches a `<form>` `submit` handler on `id` (calling `preventDefault`).
-    pub fn set_on_submit(&mut self, id: DomNodeId, handler: impl Fn() + 'static) {
+    pub fn set_on_submit(&mut self, id: DomNodeId, handler: impl ClickTarget) {
         let session = session_of(self);
         self.inner.borrow_mut().backend.add_event_listener(
             id,
             DomEventKind::Submit,
-            wrap_notify(session, Rc::new(handler)),
+            wrap_notify(session, handler.into_click_fn()),
         );
     }
 
     /// Attaches a `<form>` `reset` handler on `id`.
-    pub fn set_on_reset(&mut self, id: DomNodeId, handler: impl Fn() + 'static) {
+    pub fn set_on_reset(&mut self, id: DomNodeId, handler: impl ClickTarget) {
         let session = session_of(self);
         self.inner.borrow_mut().backend.add_event_listener(
             id,
             DomEventKind::Reset,
-            wrap_notify(session, Rc::new(handler)),
+            wrap_notify(session, handler.into_click_fn()),
         );
     }
 
@@ -230,7 +230,32 @@ impl WebDomTree {
     /// Binds a reactive 2D [`CanvasDraw`] closure to `<canvas>` element `id`.
     pub fn set_canvas_draw(&mut self, id: DomNodeId, draw: impl Into<CanvasDraw>) {
         let draw = draw.into();
-        self.inner.borrow_mut().backend.set_canvas_draw(id, draw);
+        let needs_observer = {
+            let mut guard = self.inner.borrow_mut();
+            if let Some(meta) = guard.nodes.get_mut(&id) {
+                let first = meta.canvas_draw.is_none();
+                meta.canvas_draw = Some(draw);
+                first
+            } else {
+                false
+            }
+        };
+        if needs_observer {
+            let session = session_of(self);
+            let tree_for_obs = self.clone();
+            self.inner
+                .borrow_mut()
+                .backend
+                .attach_canvas_resize_observer(
+                    id,
+                    Rc::new(move || {
+                        let t = tree_for_obs.clone();
+                        session.enter(move || {
+                            krui_signals::untracked(|| t.request_canvas_redraw(id));
+                        });
+                    }),
+                );
+        }
         let tree = self.clone();
         let _ = Effect::new(move || {
             tree.request_canvas_redraw(id);
@@ -246,9 +271,14 @@ impl WebDomTree {
     pub fn bind_dynamic_image_src_in_dir(
         &mut self,
         id: DomNodeId,
-        base_dir: &'static str,
+        base_dir: std::path::PathBuf,
         src_fn: impl Fn() -> String + 'static,
     ) {
+        let base_str = base_dir
+            .to_string_lossy()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_string();
         self.bind_dynamic_attr(id, "src", move || {
             let raw = src_fn();
             if raw.starts_with("http://")
@@ -256,11 +286,11 @@ impl WebDomTree {
                 || raw.starts_with("data:")
                 || raw.starts_with("blob:")
                 || raw.starts_with('/')
-                || base_dir.is_empty()
+                || base_str.is_empty()
             {
                 Some(raw)
             } else {
-                Some(format!("{}/{}", base_dir.trim_end_matches('/'), raw))
+                Some(format!("{base_str}/{raw}"))
             }
         });
     }

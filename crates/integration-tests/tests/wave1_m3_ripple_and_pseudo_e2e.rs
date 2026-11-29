@@ -439,7 +439,7 @@ fn unstyled_ua_display_flex_row_default_and_flex_col_order_independence() {
 }
 
 #[cfg(feature = "preview")]
-#[path = "../apps/showcase/src/controller/mod.rs"]
+#[path = "../../../apps/showcase/src/controller/mod.rs"]
 #[expect(
     dead_code,
     reason = "Shared module or feature-gated item unused in this target"
@@ -488,7 +488,9 @@ fn gallery_08_component_micl_and_elevated_button_pure_css_ripples_and_tailwind_t
             let mut reg = ScopeRegistry::new();
             reg.insert_registry("controller", ctrl.clone());
             let mut tree = ViewTree::new();
-            let path = std::path::Path::new("apps/showcase/views/component_gallery.krui");
+            let path_buf = krui_integration_tests::workspace_root()
+                .join("apps/showcase/views/component_gallery.krui");
+            let path = path_buf.as_path();
             let src = std::fs::read_to_string(path).expect("read component_gallery.krui");
             let doc = compile_krui_source_from_path(path, &src).expect("compile component_gallery");
             let _ = mount_compiled_document_with_registry(&mut tree, &doc, std::rc::Rc::new(reg));

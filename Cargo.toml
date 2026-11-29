@@ -15,7 +15,9 @@ required-features = ["desktop"]
 
 [features]
 default = ["native-engine", "desktop", "tray", "http-assets"]
+tokio = ["krui-signals/tokio", "krui-patterns/tokio", "dep:tokio"]
 native-engine = [
+    "tokio",
     "dep:krui-core",
     "dep:krui-layout",
     "dep:krui-text",
@@ -28,7 +30,8 @@ native-engine = [
 http-assets = ["native-engine", "dep:ureq"]
 web-dom = ["dep:krui-web"]
 web-gpu-3d = ["web-dom"]
-desktop = ["native-engine", "krui-renderer/gpu", "dep:krui-winit", "dep:krui-engine-host", "dep:krui-bevy", "dep:pollster", "dep:wgpu", "dep:winit"]
+desktop = ["native-engine", "krui-renderer/gpu", "dep:krui-winit", "dep:krui-engine-host", "dep:pollster", "dep:wgpu", "dep:winit"]
+bevy = ["desktop", "dep:krui-bevy"]
 tray = ["desktop", "krui-winit/tray"]
 kiosk = ["native-engine"]
 preview = ["desktop", "dep:krui-preview", "krui-winit/preview", "krui-core/preview", "krui-patterns/preview", "krui-macros/preview", "krui-style/preview", "krui-ui-types/preview"]
@@ -56,16 +59,8 @@ winit = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { workspace = true }
+tokio = { workspace = true, optional = true }
 ureq = { workspace = true, optional = true }
-
-[dev-dependencies]
-krui-cli = { workspace = true }
-krui-compiler = { workspace = true }
-krui-engine-host = { workspace = true }
-krui-preview = { workspace = true }
-krui-ui = { workspace = true }
-syn = { workspace = true }
 
 [workspace]
 resolver = "2"
@@ -93,6 +88,7 @@ members = [
     "crates/engine-host",
     "crates/bevy",
     "crates/web-dom",
+    "crates/integration-tests",
 ]
 
 [workspace.package]

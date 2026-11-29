@@ -346,6 +346,7 @@ fn signal_update_mutates_in_place_without_cloning_and_recovers_on_panic() {
     assert_eq!(clones.load(Ordering::SeqCst), after_initial_detach);
 }
 
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 #[test]
 fn tokio_task_and_stream_deliver_on_session_ui_thread() {
     let sess = ReactiveSession::new();
@@ -391,6 +392,7 @@ fn tokio_task_and_stream_deliver_on_session_ui_thread() {
     assert!(waker.wakes.load(Ordering::SeqCst) >= 1);
 }
 
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 #[test]
 fn scope_disposal_aborts_in_flight_tokio_task_cleanly() {
     let sess = ReactiveSession::new();

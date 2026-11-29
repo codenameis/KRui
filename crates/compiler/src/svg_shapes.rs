@@ -1,13 +1,11 @@
 //! Compile-time SVG leaf shape parsing (`<path>`, `<rect>`, `<circle>`, `<ellipse>`, `<line>`, `<polyline>`, `<polygon>`).
+//!
+//! Delegates path/points parsing and vector-op generation to [`krui_ui_types`] (`svg-runtime`)
+//! while enforcing strict attribute allowlists and byte-offset [`CompileError`] diagnostics.
 
 use crate::html::RawAttr;
-use crate::svg_compile::{
-    apply_paint_attrs, parse_svg_len, CompiledLineJoin, CompiledSvgColor, CompiledSvgOp,
-    PaintInherit,
-};
-use crate::svg_path::{parse_svg_path_data, CompiledPathSegment};
+use crate::svg_compile::{apply_paint_attrs, parse_svg_len, CompiledSvgOp, PaintInherit};
 use crate::CompileError;
-use std::f32::consts::PI;
 
 pub(crate) fn emit_svg_leaf_shape(
     src: &str,
@@ -22,8 +20,9 @@ pub(crate) fn emit_svg_leaf_shape(
         "path" => {
             validate_shape_attrs(src, tag, attrs, &["d"])?;
             let (d, d_off) = req_str(src, tag_off, attrs, "d")?;
-            let segs = parse_svg_path_data(src, d_off, &d)?;
-            push_fill_stroke_path(ops, segs, paint);
+            let segs = krui_ui_types::parse_svg_path_data(&d)
+                .map_err(|m| CompileError::at_offset(src, d_off, m))?;
+            krui_ui_types::push_svg_path_ops(ops, segs, paint);
         }
         "rect" => emit_svg_rect(src, tag_off, attrs, paint, ops)?,
         "circle" => emit_svg_circle(src, tag_off, attrs, paint, ops)?,
@@ -32,8 +31,9 @@ pub(crate) fn emit_svg_leaf_shape(
         "polyline" | "polygon" => {
             validate_shape_attrs(src, tag, attrs, &["points"])?;
             let (pts, off) = req_str(src, tag_off, attrs, "points")?;
-            let segs = parse_points_attr(src, off, &pts, tag == "polygon")?;
-            push_fill_stroke_path(ops, segs, paint);
+            let segs = krui_ui_types::parse_svg_points(&pts, tag == "polygon")
+                .map_err(|m| CompileError::at_offset(src, off, m))?;
+            krui_ui_types::push_svg_path_ops(ops, segs, paint);
         }
         other => {
             return Err(CompileError::at_offset(
@@ -70,52 +70,8 @@ fn emit_svg_rect(
     let rx_opt = opt_nonneg_f32(src, attrs, "rx")?;
     let ry_opt = opt_nonneg_f32(src, attrs, "ry")?;
     let rad = rx_opt.or(ry_opt).unwrap_or(0.0);
-    if let Some(c) = paint.fill {
-        ops.push(CompiledSvgOp::FillRect {
-            x,
-            y,
-            w,
-            h,
-            radius: rad,
-            color: c,
-        });
-    }
-    if let Some(c) = paint.stroke {
-        push_svg_rect_stroke((x, y, w, h, rad), paint, c, ops);
-    }
+    krui_ui_types::push_svg_rect_ops(ops, x, y, w, h, rad, paint);
     Ok(())
-}
-
-fn push_svg_rect_stroke(
-    (x, y, w, h, rad): (f32, f32, f32, f32, f32),
-    paint: PaintInherit,
-    c: CompiledSvgColor,
-    ops: &mut Vec<CompiledSvgOp>,
-) {
-    if paint.line_join != CompiledLineJoin::Miter && rad <= 0.05 {
-        ops.push(CompiledSvgOp::StrokePath {
-            segments: vec![
-                CompiledPathSegment::MoveTo(x, y),
-                CompiledPathSegment::LineTo(x + w, y),
-                CompiledPathSegment::LineTo(x + w, y + h),
-                CompiledPathSegment::LineTo(x, y + h),
-                CompiledPathSegment::Close,
-            ],
-            line_width: paint.stroke_width,
-            line_cap: paint.line_cap,
-            line_join: paint.line_join,
-            color: c,
-        });
-    } else {
-        ops.push(CompiledSvgOp::StrokeRect {
-            x,
-            y,
-            w,
-            h,
-            line_width: paint.stroke_width,
-            color: c,
-        });
-    }
 }
 
 fn emit_svg_circle(
@@ -131,23 +87,7 @@ fn emit_svg_circle(
         opt_f32(src, attrs, "cy", 0.0)?,
     );
     let r = req_nonneg_f32(src, tag_off, attrs, "r")?;
-    if let Some(c) = paint.fill {
-        ops.push(CompiledSvgOp::FillCircle {
-            cx,
-            cy,
-            radius: r,
-            color: c,
-        });
-    }
-    if let Some(c) = paint.stroke {
-        ops.push(CompiledSvgOp::StrokeCircle {
-            cx,
-            cy,
-            radius: r,
-            line_width: paint.stroke_width,
-            color: c,
-        });
-    }
+    krui_ui_types::push_svg_circle_ops(ops, cx, cy, r, paint);
     Ok(())
 }
 
@@ -166,18 +106,7 @@ fn emit_svg_line(
         opt_f32(src, attrs, "x2", 0.0)?,
         opt_f32(src, attrs, "y2", 0.0)?,
     );
-    if let Some(c) = paint.stroke {
-        ops.push(CompiledSvgOp::StrokePath {
-            segments: vec![
-                CompiledPathSegment::MoveTo(x1, y1),
-                CompiledPathSegment::LineTo(x2, y2),
-            ],
-            line_width: paint.stroke_width,
-            line_cap: paint.line_cap,
-            line_join: paint.line_join,
-            color: c,
-        });
-    }
+    krui_ui_types::push_svg_line_ops(ops, x1, y1, x2, y2, paint);
     Ok(())
 }
 
@@ -197,53 +126,9 @@ fn emit_svg_ellipse(
         req_nonneg_f32(src, tag_off, attrs, "rx")?,
         req_nonneg_f32(src, tag_off, attrs, "ry")?,
     );
-    let segs = vec![
-        CompiledPathSegment::MoveTo(cx + rx, cy),
-        CompiledPathSegment::Arc {
-            cx,
-            cy,
-            rx,
-            ry,
-            start_rad: 0.0,
-            sweep_rad: PI,
-            x_rotation_rad: 0.0,
-        },
-        CompiledPathSegment::Arc {
-            cx,
-            cy,
-            rx,
-            ry,
-            start_rad: PI,
-            sweep_rad: PI,
-            x_rotation_rad: 0.0,
-        },
-        CompiledPathSegment::Close,
-    ];
-    push_fill_stroke_path(ops, segs, paint);
+    let segs = krui_ui_types::build_svg_ellipse_segments(cx, cy, rx, ry);
+    krui_ui_types::push_svg_path_ops(ops, segs, paint);
     Ok(())
-}
-
-fn push_fill_stroke_path(
-    ops: &mut Vec<CompiledSvgOp>,
-    segments: Vec<CompiledPathSegment>,
-    paint: PaintInherit,
-) {
-    if let Some(c) = paint.fill {
-        ops.push(CompiledSvgOp::FillPath {
-            segments: segments.clone(),
-            fill_rule: paint.fill_rule,
-            color: c,
-        });
-    }
-    if let Some(c) = paint.stroke {
-        ops.push(CompiledSvgOp::StrokePath {
-            segments,
-            line_width: paint.stroke_width,
-            line_cap: paint.line_cap,
-            line_join: paint.line_join,
-            color: c,
-        });
-    }
 }
 
 pub(crate) fn validate_shape_attrs(
@@ -274,37 +159,6 @@ pub(crate) fn validate_shape_attrs(
         ));
     }
     Ok(())
-}
-
-fn parse_points_attr(
-    src: &str,
-    off: usize,
-    raw: &str,
-    close: bool,
-) -> Result<Vec<CompiledPathSegment>, CompileError> {
-    let nums: Result<Vec<f32>, _> = raw
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|s| !s.is_empty())
-        .map(|s| s.parse::<f32>())
-        .collect();
-    let vals = nums
-        .map_err(|_| CompileError::at_offset(src, off, format!("Invalid SVG `points`: `{raw}`")))?;
-    if vals.len() < 4 || vals.len() % 2 != 0 || vals.iter().any(|v| !v.is_finite()) {
-        return Err(CompileError::at_offset(
-            src,
-            off,
-            format!("SVG `points` must contain an even number of >= 4 finite coordinates: `{raw}`"),
-        ));
-    }
-    let mut segs = Vec::with_capacity(vals.len() / 2 + 1);
-    segs.push(CompiledPathSegment::MoveTo(vals[0], vals[1]));
-    for &[x, y] in vals[2..].as_chunks::<2>().0 {
-        segs.push(CompiledPathSegment::LineTo(x, y));
-    }
-    if close {
-        segs.push(CompiledPathSegment::Close);
-    }
-    Ok(segs)
 }
 
 fn req_str(

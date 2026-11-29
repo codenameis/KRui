@@ -7,11 +7,11 @@ description = "Build-time HTML+CSS compiler, stylesheet collector, slot classifi
 
 [features]
 default = []
-preview = ["krui-style/preview", "dep:serde", "dep:postcard"]
+preview = ["krui-style/preview", "krui-ui-types/preview", "dep:serde", "dep:postcard"]
 
 [dependencies]
 krui-style = { workspace = true }
-svgtypes = { workspace = true }
+krui-ui-types = { workspace = true, features = ["svg-runtime"] }
 toml = { workspace = true }
 serde = { workspace = true, optional = true }
 postcard = { workspace = true, optional = true }

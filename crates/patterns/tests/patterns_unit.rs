@@ -306,6 +306,7 @@ fn async_command_and_store_drop_guards_recover_on_dropped_done_or_future() {
     assert!(!fut_cmd.is_running.get_untracked());
 }
 
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 #[test]
 fn store_effects_future_delivers_msg_to_store() {
     reset_reactive_runtime();

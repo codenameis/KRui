@@ -100,11 +100,15 @@ impl WebDomTree {
     }
 
     /// Sets or removes a static HTML attribute on `id`.
-    pub fn set_node_attr(&mut self, id: DomNodeId, name: impl AsRef<str>, value: &str) {
-        self.inner
-            .borrow_mut()
-            .backend
-            .set_attr(id, name.as_ref(), value);
+    pub fn set_node_attr(
+        &mut self,
+        id: DomNodeId,
+        name: impl Into<String>,
+        value: impl Into<String>,
+    ) {
+        let name = name.into();
+        let value = value.into();
+        self.inner.borrow_mut().backend.set_attr(id, &name, &value);
     }
 
     /// Reactively binds an optional HTML attribute `name` (`Some(v)` sets, `None` removes).
@@ -186,7 +190,7 @@ impl WebDomTree {
     }
 
     /// Sets static `<a href="...">` destination on `id`.
-    pub fn set_link_href(&mut self, id: DomNodeId, href: &str) {
+    pub fn set_link_href(&mut self, id: DomNodeId, href: impl Into<String>) {
         self.set_node_attr(id, "href", href);
     }
 
@@ -340,7 +344,7 @@ impl WebDomTree {
     }
 
     /// Records non-standard tag metadata via `data-krui-tag` on `id`.
-    pub fn set_custom_tag(&mut self, id: DomNodeId, tag: &str) {
+    pub fn set_custom_tag(&mut self, id: DomNodeId, tag: impl Into<String>) {
         self.set_node_attr(id, "data-krui-tag", tag);
     }
 }

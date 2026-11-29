@@ -14,7 +14,7 @@ preview = ["dep:krui-preview", "krui-core/preview", "krui-style/preview"]
 [dependencies]
 krui-core = { workspace = true }
 krui-a11y = { workspace = true }
-krui-signals = { workspace = true }
+krui-signals = { workspace = true, features = ["tokio"] }
 krui-style = { workspace = true }
 krui-renderer = { workspace = true }
 krui-preview = { workspace = true, optional = true }

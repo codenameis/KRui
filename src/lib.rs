@@ -20,13 +20,16 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
 
-#[cfg(all(feature = "native-engine", feature = "web-dom"))]
-compile_error!("Features `native-engine` and `web-dom` are mutually exclusive.");
-
 #[cfg(not(any(feature = "native-engine", feature = "web-dom")))]
 compile_error!("Enable either `native-engine` (default) or `web-dom`.");
 
 extern crate self as krui;
+
+/// Browser native DOM backend module (`krui-web`), always exposed when `web-dom` is enabled.
+#[cfg(feature = "web-dom")]
+pub mod web {
+    pub use krui_web::*;
+}
 
 #[cfg(all(feature = "http-assets", not(target_arch = "wasm32")))]
 pub mod http_asset_loader;
@@ -36,12 +39,13 @@ pub use http_asset_loader::HttpAssetLoader;
 pub use krui_ui_types::{decode_svg_data_uri, is_data_uri, is_remote_url, AssetLoader};
 
 pub use krui_ui_types::{
-    prevent_default_key, prevent_default_wheel, ButtonKind, CanvasCommand, CanvasContext2D,
-    CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
-    CanvasRedrawMode, CanvasTextAlign, ClickBinding, ClickTarget, DecodedImage, ExternalTextureId,
-    ImageId, ImageSource, InputKind, InputTarget, KeydownOutcome, LayoutRect, Mods, PathSegment,
-    PointerButton, PointerEvent, PointerHandler, PointerTarget, Size, SvgColor, SvgVectorOp,
-    SvgVectorTemplate, WheelEvent, WheelHandler, WheelTarget,
+    assert_view_tree_backend, prevent_default_key, prevent_default_wheel, BackendBranchMountFn,
+    ButtonKind, CanvasCommand, CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasGradient,
+    CanvasGradientStop, CanvasLineCap, CanvasLineJoin, CanvasRedrawMode, CanvasTextAlign,
+    ClickBinding, ClickTarget, DecodedImage, ExternalTextureId, ImageId, ImageSource, InputKind,
+    InputTarget, KeydownOutcome, LayoutRect, Mods, PathSegment, PointerButton, PointerEvent,
+    PointerHandler, PointerTarget, Size, SvgColor, SvgVectorOp, SvgVectorTemplate, ViewTreeBackend,
+    WheelEvent, WheelHandler, WheelTarget,
 };
 
 #[cfg(feature = "native-engine")]
@@ -50,13 +54,12 @@ pub use krui_a11y::{A11yNodeDescriptor, AccessibilityEngine, SemanticRole};
 pub use krui_core::{
     caret_rect, collect_widget_hotspots, key_name_for_keydown, next_spatial_focus, route_key,
     route_key_with_repeat, utf16_to_utf8_offset, utf16_to_utf8_range, utf8_to_utf16_offset,
-    utf8_to_utf16_range, validate_external_file_path, A11yId, ActiveBackendKind, BranchMountFn,
-    CalibrationPair, DrawPrimitive, DynamicSlotBuffer, DynamicSlotOverride, EditingState,
-    EditorActionKind, ExtensibleEvent, FocusOrigin, FocusState, FocusableCandidate,
-    FrameRenderStats, GpuResourceLimits, Hangul2BulsikAutomaton, HangulStep, HoveredCursorKind,
-    ImeEvent, ImeState, KeyAction, KeyInfo, NodeId, PaintScene, PaintScenePool,
-    RenderBackendPreference, SpatialNavDirection, TextEditSnapshot, TextInputHost,
-    TouchCalibrationMatrix, TouchPhaseKind, ViewFragment, ViewTree, ViewportInsets,
+    utf8_to_utf16_range, validate_external_file_path, A11yId, ActiveBackendKind, CalibrationPair,
+    DrawPrimitive, DynamicSlotBuffer, DynamicSlotOverride, EditingState, EditorActionKind,
+    ExtensibleEvent, FocusOrigin, FocusState, FocusableCandidate, FrameRenderStats,
+    GpuResourceLimits, Hangul2BulsikAutomaton, HangulStep, HoveredCursorKind, ImeEvent, ImeState,
+    KeyAction, KeyInfo, PaintScene, PaintScenePool, RenderBackendPreference, SpatialNavDirection,
+    TextEditSnapshot, TextInputHost, TouchCalibrationMatrix, TouchPhaseKind, ViewportInsets,
     WidgetActionBinding, WidgetHotspot, WidgetRenderConfig, WidgetSizeClass, WidgetSnapshot,
     A11Y_ID_OFFSET, MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE, TOUCH_SLOP_PX,
 };
@@ -67,6 +70,15 @@ pub use krui_core::{
     RegistryFieldFallback, RegistryMethodDispatchFallback, RegistryRef, SavedPreviewNode,
     ScopeFieldProbe, ScopeRegistry, TryFromRegistryValue, Value,
 };
+#[cfg(any(
+    all(not(target_arch = "wasm32"), feature = "native-engine"),
+    all(
+        target_arch = "wasm32",
+        feature = "native-engine",
+        not(feature = "web-dom")
+    )
+))]
+pub use krui_core::{BranchMountFn, NodeId, ViewFragment, ViewTree};
 #[cfg(feature = "native-engine")]
 pub use krui_layout::{LayoutEngine, TextContext};
 pub use krui_macros::{controller, include_krui, krui, store_msg};
@@ -93,7 +105,7 @@ pub use krui_signals::{
     KruiIterableSource, KruiLoopItem, KruiTemplateScalar, ReactiveSession, RuntimeId, RuntimeStats,
     Scope, ScopeId, SessionWakeHandle, Signal, SignalId, SubscriberId, UiWaker,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub use krui_signals::{
     init_async_runtime_mode, spawn_tokio_interval, spawn_tokio_stream, spawn_tokio_task,
     spawn_tokio_task_with_status, tokio_handle, tokio_runtime, AsyncRuntimeMode, AsyncTaskHandle,
@@ -116,9 +128,17 @@ pub use krui_text::{
     RasterizedGlyph, RichTextSpan, ShapedTextLayout, TextEditBuffer, TextEngine, TextLineMetrics,
 };
 #[cfg(feature = "web-dom")]
+pub use krui_web::{DomBackend, DomMutation, MockDomBackend, WebMount};
+#[cfg(any(
+    all(target_arch = "wasm32", feature = "web-dom"),
+    all(
+        not(target_arch = "wasm32"),
+        feature = "web-dom",
+        not(feature = "native-engine")
+    )
+))]
 pub use krui_web::{
-    DomBackend, DomMutation, DomNodeId as NodeId, MockDomBackend,
-    WebBranchMountFn as BranchMountFn, WebDomTree as ViewTree, WebMount,
+    DomNodeId as NodeId, WebBranchMountFn as BranchMountFn, WebDomTree as ViewTree,
     WebViewFragment as ViewFragment,
 };
 #[cfg(feature = "preview")]
@@ -138,7 +158,7 @@ pub use krui_winit::{
     WindowCommand, WindowEventHooks, WindowOptions, WindowSpec, WinitTextInputHost,
     CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub use tokio;
 
 /// Two-way `bind:value` conversion helper supporting `Signal<String>` as well as numeric/bool `Signal<T>`.
@@ -220,7 +240,14 @@ impl KruiBindableSignal for Signal<bool> {
 pub mod __private {
     #[cfg(feature = "native-engine")]
     pub use krui_a11y as a11y;
-    #[cfg(feature = "native-engine")]
+    #[cfg(any(
+        all(not(target_arch = "wasm32"), feature = "native-engine"),
+        all(
+            target_arch = "wasm32",
+            feature = "native-engine",
+            not(feature = "web-dom")
+        )
+    ))]
     pub use krui_core as core;
     #[cfg(feature = "native-engine")]
     pub use krui_layout as layout;
@@ -231,34 +258,20 @@ pub mod __private {
     pub use krui_style as style;
     #[cfg(feature = "native-engine")]
     pub use krui_text as text;
-    #[cfg(feature = "web-dom")]
+    #[cfg(any(
+        all(target_arch = "wasm32", feature = "web-dom"),
+        all(
+            not(target_arch = "wasm32"),
+            feature = "web-dom",
+            not(feature = "native-engine")
+        )
+    ))]
     pub use krui_web as core;
     #[cfg(feature = "desktop")]
     pub use krui_winit as winit;
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
     pub use tokio;
 }
 
-/// Mounts a static local `<svg src="..."/>` resource (`include_bytes!` on native, `fetch()` on web).
-#[cfg(feature = "native-engine")]
-#[macro_export]
-#[doc(hidden)]
-macro_rules! __krui_mount_static_svg {
-    ($tree:expr, $node_id:expr, $abs_path:expr, $_rel_path:expr) => {
-        $crate::__private::core::static_ir::mount_static_svg_bytes(
-            $tree,
-            $node_id,
-            include_bytes!($abs_path),
-        )
-    };
-}
-
-/// Mounts a static local `<svg src="..."/>` resource (`include_bytes!` on native, `fetch()` on web).
-#[cfg(feature = "web-dom")]
-#[macro_export]
-#[doc(hidden)]
-macro_rules! __krui_mount_static_svg {
-    ($tree:expr, $node_id:expr, $_abs_path:expr, $rel_path:expr) => {
-        $tree.set_node_svg_src($node_id, $rel_path)
-    };
-}
+// Compile-time guard: guarantees the active `ViewTree` backend satisfies `ViewTreeBackend`.
+const _: () = assert_view_tree_backend::<ViewTree>();

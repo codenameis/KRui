@@ -3,10 +3,10 @@
 
 use crate::backend::{DomEventCallback, DomEventKind, ListenerId};
 use krui_ui_types::{
-    clear_prevent_default_key, clear_prevent_default_wheel, take_prevent_default_key,
-    take_prevent_default_wheel, Mods, PointerButton, PointerEvent, WheelEvent,
+    scope_prevent_default_key, scope_prevent_default_wheel, Mods, PointerButton, PointerEvent,
+    WheelEvent,
 };
-use std::cell::RefCell;
+use std::cell::Cell;
 use std::rc::Rc;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
@@ -120,7 +120,7 @@ fn to_pointer_event(target: &web_sys::Node, ev: &web_sys::PointerEvent) -> Point
 pub(crate) fn attach_listener(
     id: ListenerId,
     node: &web_sys::Node,
-    is_composing: Rc<RefCell<bool>>,
+    is_composing: Rc<Cell<bool>>,
     kind: DomEventKind,
     handler: DomEventCallback,
 ) -> Option<RegisteredListener> {
@@ -161,14 +161,14 @@ fn attach_ime_input(
     id: ListenerId,
     node: &web_sys::Node,
     target: web_sys::EventTarget,
-    is_composing: Rc<RefCell<bool>>,
+    is_composing: Rc<Cell<bool>>,
     cb: Rc<dyn Fn(String)>,
 ) -> Option<RegisteredListener> {
     let node_ref = node.clone();
     let comp_flag = Rc::clone(&is_composing);
     let cb_input = Rc::clone(&cb);
     let on_input = Closure::wrap(Box::new(move |ev: web_sys::Event| {
-        if *comp_flag.borrow() {
+        if comp_flag.get() {
             return;
         }
         if let Some(ie) = ev.dyn_ref::<web_sys::InputEvent>() {
@@ -181,13 +181,13 @@ fn attach_ime_input(
 
     let comp_start_flag = Rc::clone(&is_composing);
     let on_comp_start = Closure::wrap(Box::new(move |_: web_sys::CompositionEvent| {
-        *comp_start_flag.borrow_mut() = true;
+        comp_start_flag.set(true);
     }) as Box<dyn FnMut(web_sys::CompositionEvent)>);
 
     let node_end = node.clone();
     let comp_end_flag = is_composing;
     let on_comp_end = Closure::wrap(Box::new(move |_: web_sys::CompositionEvent| {
-        *comp_end_flag.borrow_mut() = false;
+        comp_end_flag.set(false);
         cb(read_element_text_value(&node_end));
     }) as Box<dyn FnMut(web_sys::CompositionEvent)>);
 
@@ -222,7 +222,6 @@ fn attach_wheel(
 ) -> Option<RegisteredListener> {
     let node_ref = node.clone();
     let closure = Closure::wrap(Box::new(move |ev: web_sys::WheelEvent| {
-        clear_prevent_default_wheel();
         let x = ev.client_x() as f32;
         let y = ev.client_y() as f32;
         let (local_x, local_y) = read_local_xy(&node_ref, x, y);
@@ -236,8 +235,8 @@ fn attach_wheel(
             delta_y: -(ev.delta_y() as f32),
             mods: mods_from_mouse(ev.unchecked_ref()),
         };
-        let handled = cb(payload) || take_prevent_default_wheel();
-        if handled {
+        let (ret, flag_prevented) = scope_prevent_default_wheel(|| cb(payload));
+        if ret || flag_prevented {
             ev.prevent_default();
         }
     }) as Box<dyn FnMut(web_sys::WheelEvent)>);
@@ -267,9 +266,8 @@ fn attach_keydown(
         if ev.is_composing() {
             return;
         }
-        clear_prevent_default_key();
-        cb(ev.key());
-        if take_prevent_default_key() {
+        let (_, prevented) = scope_prevent_default_key(|| cb(ev.key()));
+        if prevented {
             ev.prevent_default();
         }
     }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);

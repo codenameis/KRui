@@ -125,6 +125,7 @@ fn effect_initial_run_signal_set_flushes_downstream_effects_immediately() {
     );
 }
 
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 #[test]
 fn root_scope_tokio_task_aborts_when_session_resets() {
     let sess = ReactiveSession::new();

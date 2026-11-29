@@ -1,7 +1,7 @@
 //! MVVM primitives: `Command` (sync & `new_async` with `is_running`), `InputCommand`,
 //! `IntoCanExecute`, `FromAppState`, and `AppStateExt`.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 use krui_signals::Scope;
 use krui_signals::{
     batch, poll_async_tasks, register_async_poller_with_retention, Computed, ReactiveSession,
@@ -149,7 +149,7 @@ impl Command {
     ///
     /// Automatically exposes a reactive `is_running` `Signal<bool>`, prevents concurrent
     /// re-invocation, runs `on_done` on the UI thread, and cleans up via `Drop` guards on cancel/panic.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
     pub fn from_future<Fut, T, MakeFut, OnDone>(future_factory: MakeFut, on_done: OnDone) -> Self
     where
         T: Send + 'static,
@@ -399,13 +399,13 @@ fn make_drop_guarded_done(flag: Arc<AtomicBool>) -> AsyncCommandDone {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 struct ResetRunningOnDrop {
     flag: Signal<bool>,
     sess: ReactiveSession,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 impl Drop for ResetRunningOnDrop {
     fn drop(&mut self) {
         let flag = self.flag;
@@ -415,7 +415,7 @@ impl Drop for ResetRunningOnDrop {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 fn spawn_command_future<Fut, T, OnDone>(
     fut: Fut,
     reset_guard: ResetRunningOnDrop,

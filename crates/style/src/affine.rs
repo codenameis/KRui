@@ -1,6 +1,5 @@
 //! 2D transform parameters (`Transform2D`) and unified `2x3` affine transformation matrix (`Affine2`).
 
-use krui_signals::FastPathTransform;
 use std::ops::Mul;
 
 /// Compositor-only 2D affine transform parameters.
@@ -73,16 +72,20 @@ impl Transform2D {
             matrix_override: None,
         }
     }
-}
-
-impl From<FastPathTransform> for Transform2D {
-    fn from(ft: FastPathTransform) -> Self {
+    /// Builds a [`Transform2D`] from compositor fast-path transform scalars.
+    pub const fn from_fast_path(
+        translate_x: f32,
+        translate_y: f32,
+        scale_x: f32,
+        scale_y: f32,
+        rotate_deg: f32,
+    ) -> Self {
         Self {
-            translate_x: ft.translate_x,
-            translate_y: ft.translate_y,
-            scale_x: ft.scale_x,
-            scale_y: ft.scale_y,
-            rotate_deg: ft.rotate_deg,
+            translate_x,
+            translate_y,
+            scale_x,
+            scale_y,
+            rotate_deg,
             skew_x_deg: 0.0,
             skew_y_deg: 0.0,
             matrix_override: None,

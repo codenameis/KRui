@@ -24,7 +24,8 @@ fn build_tree_pair() -> (StyloStyleEngine, StyloNodeId, StyloNodeId) {
 
 #[test]
 fn real_tailwind_v4_sheet_loads_and_cascades_utilities() {
-    let tw_css = include_str!("../../../tests/fixtures/real_css/tailwind_v4/tailwind_v4.css");
+    let tw_css =
+        include_str!("../../integration-tests/tests/fixtures/real_css/tailwind_v4/tailwind_v4.css");
     let (mut eng, root, card) = build_tree_pair();
     eng.add_stylesheet(StyleSheetOrigin::Author, tw_css);
     eng.apply_mutation(StyloDomMutation::SetClasses {

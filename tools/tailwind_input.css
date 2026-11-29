@@ -1,2 +1,2 @@
 @import "tailwindcss" source(none);
-@source "../tests/fixtures/real_css/tailwind_v4/app.krui";
+@source "../crates/integration-tests/tests/fixtures/real_css/tailwind_v4/app.krui";

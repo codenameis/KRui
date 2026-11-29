@@ -452,7 +452,7 @@ fn resolve_asset_path(raw: &str, base_dir: Option<&Path>) -> std::path::PathBuf 
 pub(crate) fn try_sync_media_intrinsic_context(
     inner: &mut ViewTreeInner,
     node_id: NodeId,
-    taffy_node: taffy::NodeId,
+    taffy_node: krui_layout::LayoutNodeId,
 ) -> bool {
     let intrinsic = inner.media(node_id).and_then(|m| {
         if let Some(ImageSource::Decoded(img)) = &m.image_source {

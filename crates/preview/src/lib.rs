@@ -26,6 +26,7 @@ mod overlay_draw;
 pub mod panel_wire;
 /// Preflight source validation before compiling live preview documents.
 pub mod preflight;
+mod preflight_slots;
 /// Hot-reload TCP frame codecs and client/server message definitions.
 pub mod protocol;
 mod pseudo_mount;

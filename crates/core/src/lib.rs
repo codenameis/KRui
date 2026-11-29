@@ -24,11 +24,11 @@ pub mod scene_snapshot;
 pub use crate::view_tree::static_ir;
 pub mod view_tree;
 
-pub use accesskit;
 pub use app_widget::{
     collect_widget_hotspots, WidgetActionBinding, WidgetHotspot, WidgetRenderConfig,
     WidgetSizeClass, WidgetSnapshot, MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE,
 };
+pub use krui_a11y::accesskit;
 pub use krui_layout::LayoutRect;
 pub use krui_ui_types::{decode_svg_data_uri, is_remote_url, AssetLoader};
 pub use media::{

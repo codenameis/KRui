@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    krui_integration_tests::workspace_root()
 }
 
 fn parse_theme_custom_props(css: &str) -> BTreeMap<String, String> {

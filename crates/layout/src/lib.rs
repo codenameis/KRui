@@ -25,6 +25,7 @@ pub use measure::MIN_MEASURED_FONT_SIZE_PX;
 use slotmap::{DefaultKey, SlotMap};
 use std::sync::Arc;
 use taffy::prelude::{AvailableSpace, Size};
+pub use taffy::NodeId as LayoutNodeId;
 use taffy::{Cache, ClearState, Layout, NodeId};
 
 /// Text and media measurement context attached to leaf nodes in [`LayoutEngine`].

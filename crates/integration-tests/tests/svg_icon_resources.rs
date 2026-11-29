@@ -56,7 +56,7 @@ fn svg_src_loads_data_uri_and_http_asset_with_disk_cache() {
     );
     let frag = krui! { r#"
         <div>
-            <svg id="local-icon" width="24" height="24" src="apps/showcase/views/icons/svg/home.svg" />
+            <svg id="local-icon" width="24" height="24" src="../../apps/showcase/views/icons/svg/home.svg" />
             <svg id="dyn-icon" width="24" height="24" src="{dyn_sig}" />
         </div>
     "# };

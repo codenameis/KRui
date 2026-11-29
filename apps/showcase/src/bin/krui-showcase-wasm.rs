@@ -14,7 +14,11 @@
 #[path = "../controller/mod.rs"]
 mod controller;
 
-#[cfg(all(target_arch = "wasm32", feature = "native-engine"))]
+#[cfg(all(
+    target_arch = "wasm32",
+    feature = "native-engine",
+    not(feature = "web-dom")
+))]
 #[path = "wasm_showcase/browser_host.rs"]
 mod wasm_browser_host;
 
@@ -26,11 +30,25 @@ mod web_dom_host;
 #[path = "wasm_showcase/web_viewport3d.rs"]
 mod web_viewport3d;
 
-#[cfg(feature = "native-engine")]
+#[cfg(any(
+    all(not(target_arch = "wasm32"), feature = "native-engine"),
+    all(
+        target_arch = "wasm32",
+        feature = "native-engine",
+        not(feature = "web-dom")
+    )
+))]
 #[path = "wasm_showcase/native_host.rs"]
 mod native_impl;
 
-#[cfg(feature = "web-dom")]
+#[cfg(any(
+    all(target_arch = "wasm32", feature = "web-dom"),
+    all(
+        not(target_arch = "wasm32"),
+        feature = "web-dom",
+        not(feature = "native-engine")
+    )
+))]
 mod web_dom_impl {
     use super::controller::GalleryController;
     use krui::*;
@@ -129,27 +147,66 @@ mod web_dom_impl {
     }
 }
 
-#[cfg(feature = "native-engine")]
+#[cfg(any(
+    all(not(target_arch = "wasm32"), feature = "native-engine"),
+    all(
+        target_arch = "wasm32",
+        feature = "native-engine",
+        not(feature = "web-dom")
+    )
+))]
 pub use native_impl::{WasmShowcaseHost, DEFAULT_HEIGHT, DEFAULT_WIDTH, FRAME_DT_SECONDS};
-#[cfg(feature = "web-dom")]
+#[cfg(any(
+    all(target_arch = "wasm32", feature = "web-dom"),
+    all(
+        not(target_arch = "wasm32"),
+        feature = "web-dom",
+        not(feature = "native-engine")
+    )
+))]
 pub use web_dom_impl::WasmShowcaseHost;
 
 fn main() {
     #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
     web_dom_host::run_browser_showcase();
-    #[cfg(all(target_arch = "wasm32", feature = "native-engine"))]
+    #[cfg(all(
+        target_arch = "wasm32",
+        feature = "native-engine",
+        not(feature = "web-dom")
+    ))]
     wasm_browser_host::launch_browser_showcase();
 }
 
 #[cfg(test)]
 mod tests {
     use super::WasmShowcaseHost;
-    #[cfg(feature = "native-engine")]
+    #[cfg(any(
+        all(not(target_arch = "wasm32"), feature = "native-engine"),
+        all(
+            target_arch = "wasm32",
+            feature = "native-engine",
+            not(feature = "web-dom")
+        )
+    ))]
     use super::{DEFAULT_HEIGHT, DEFAULT_WIDTH, FRAME_DT_SECONDS};
-    #[cfg(feature = "web-dom")]
+    #[cfg(any(
+        all(target_arch = "wasm32", feature = "web-dom"),
+        all(
+            not(target_arch = "wasm32"),
+            feature = "web-dom",
+            not(feature = "native-engine")
+        )
+    ))]
     use krui::{PointerButton, PointerEvent};
 
-    #[cfg(feature = "native-engine")]
+    #[cfg(any(
+        all(not(target_arch = "wasm32"), feature = "native-engine"),
+        all(
+            target_arch = "wasm32",
+            feature = "native-engine",
+            not(feature = "web-dom")
+        )
+    ))]
     #[test]
     fn wasm_showcase_mounts_renders_and_switches_pure_css_themes_with_zero_relayout() {
         let mut host = WasmShowcaseHost::new();
@@ -187,7 +244,14 @@ mod tests {
         assert_eq!(host.tree.relayout_passes() - relayout_dark, 0);
     }
 
-    #[cfg(feature = "web-dom")]
+    #[cfg(any(
+        all(target_arch = "wasm32", feature = "web-dom"),
+        all(
+            not(target_arch = "wasm32"),
+            feature = "web-dom",
+            not(feature = "native-engine")
+        )
+    ))]
     #[test]
     fn wasm_showcase_web_dom_canvas_and_3d_spin() {
         let mut host = WasmShowcaseHost::new();
@@ -240,7 +304,14 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "web-dom")]
+    #[cfg(any(
+        all(target_arch = "wasm32", feature = "web-dom"),
+        all(
+            not(target_arch = "wasm32"),
+            feature = "web-dom",
+            not(feature = "native-engine")
+        )
+    ))]
     #[test]
     fn wasm_showcase_web_dom_nested_if_unmount_and_text_inputs() {
         let host = WasmShowcaseHost::new();
@@ -298,7 +369,14 @@ mod tests {
         assert!(find_mock_id(&host, "tf-name-filled").is_none());
     }
 
-    #[cfg(feature = "web-dom")]
+    #[cfg(any(
+        all(target_arch = "wasm32", feature = "web-dom"),
+        all(
+            not(target_arch = "wasm32"),
+            feature = "web-dom",
+            not(feature = "native-engine")
+        )
+    ))]
     fn dispatch_canvas_drag(host: &WasmShowcaseHost, canvas_id: krui::NodeId) {
         let fire = |kind: krui_web::DomEventKind, ev: PointerEvent| {
             host.tree()
@@ -324,7 +402,14 @@ mod tests {
         fire(krui_web::DomEventKind::PointerUp, PointerEvent::default());
     }
 
-    #[cfg(feature = "web-dom")]
+    #[cfg(any(
+        all(target_arch = "wasm32", feature = "web-dom"),
+        all(
+            not(target_arch = "wasm32"),
+            feature = "web-dom",
+            not(feature = "native-engine")
+        )
+    ))]
     fn find_mock_id(host: &WasmShowcaseHost, html_id: &str) -> Option<krui::NodeId> {
         host.tree().with_backend_ref(|b| {
             b.as_any()
@@ -333,7 +418,14 @@ mod tests {
         })
     }
 
-    #[cfg(feature = "web-dom")]
+    #[cfg(any(
+        all(target_arch = "wasm32", feature = "web-dom"),
+        all(
+            not(target_arch = "wasm32"),
+            feature = "web-dom",
+            not(feature = "native-engine")
+        )
+    ))]
     fn dispatch_mock_click(host: &WasmShowcaseHost, id: krui::NodeId) {
         let handlers = host.tree().with_backend_ref(|b| {
             b.as_any()
@@ -346,7 +438,14 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "web-dom")]
+    #[cfg(any(
+        all(target_arch = "wasm32", feature = "web-dom"),
+        all(
+            not(target_arch = "wasm32"),
+            feature = "web-dom",
+            not(feature = "native-engine")
+        )
+    ))]
     fn find_descendant_by_tag(
         mock: &krui::MockDomBackend,
         root: krui::NodeId,

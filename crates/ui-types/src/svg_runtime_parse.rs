@@ -1,28 +1,20 @@
 //! Runtime standalone `.svg` XML parser (`svg-runtime` feature, zero `krui-compiler` dep).
 
 use crate::asset_loader::MAX_SVG_ASSET_BYTES;
-use crate::canvas_2d::{CanvasFillRule, CanvasLineCap, CanvasLineJoin, PathSegment};
-use crate::media::{SvgColor, SvgVectorOp, SvgVectorTemplate};
-use crate::svg_runtime_path::parse_runtime_svg_path;
+use crate::media::{SvgVectorOp, SvgVectorTemplate};
+use crate::svg_primitives::{
+    build_svg_ellipse_segments, parse_svg_fill_rule, parse_svg_length, parse_svg_line_cap,
+    parse_svg_line_join, parse_svg_paint, parse_svg_points, parse_svg_view_box,
+    push_svg_circle_ops, push_svg_line_ops, push_svg_path_ops, push_svg_rect_ops, SvgPaintState,
+};
+use crate::svg_runtime_path::parse_svg_path_data;
 use crate::svg_runtime_xml::{
     consume_closing_tag, find_attr, parse_open_tag, skip_until_closing_tag, skip_ws_comments_pis,
     OpenTag,
 };
-use krui_style::Color;
-use std::f32::consts::PI;
 use std::sync::Arc;
 
 const MAX_SVG_DEPTH: usize = 64;
-
-#[derive(Clone, Copy)]
-struct PaintInherit {
-    fill: Option<SvgColor>,
-    stroke: Option<SvgColor>,
-    stroke_width: f32,
-    line_cap: CanvasLineCap,
-    line_join: CanvasLineJoin,
-    fill_rule: CanvasFillRule,
-}
 
 /// Parses standalone SVG XML markup into an [`SvgVectorTemplate`], safely ignoring scripts/styles.
 pub fn parse_svg_markup_to_template(svg_text: &str) -> Result<SvgVectorTemplate, String> {
@@ -67,11 +59,11 @@ fn find_svg_root(src: &str, cursor: &mut usize) -> Result<OpenTag, String> {
     Err("missing root `<svg>` element".to_string())
 }
 
-fn extract_root_svg_state(attrs: &[(String, String)]) -> ([f32; 4], (f32, f32), PaintInherit) {
-    let w_attr = find_attr(attrs, "width").and_then(parse_len);
-    let h_attr = find_attr(attrs, "height").and_then(parse_len);
+fn extract_root_svg_state(attrs: &[(String, String)]) -> ([f32; 4], (f32, f32), SvgPaintState) {
+    let w_attr = find_attr(attrs, "width").and_then(|v| parse_svg_length(v).ok());
+    let h_attr = find_attr(attrs, "height").and_then(|v| parse_svg_length(v).ok());
     let vb = find_attr(attrs, "viewBox")
-        .and_then(parse_view_box)
+        .and_then(|v| parse_svg_view_box(v).ok())
         .unwrap_or([
             0.0,
             0.0,
@@ -82,17 +74,7 @@ fn extract_root_svg_state(attrs: &[(String, String)]) -> ([f32; 4], (f32, f32), 
         w_attr.unwrap_or(vb[2]).max(1.0),
         h_attr.unwrap_or(vb[3]).max(1.0),
     );
-    let base = apply_paint_attrs(
-        attrs,
-        PaintInherit {
-            fill: Some(SvgColor::CurrentColor),
-            stroke: None,
-            stroke_width: 1.0,
-            line_cap: CanvasLineCap::Butt,
-            line_join: CanvasLineJoin::Miter,
-            fill_rule: CanvasFillRule::NonZero,
-        },
-    );
+    let base = apply_paint_attrs(attrs, SvgPaintState::default());
     (vb, intrinsic, base)
 }
 
@@ -100,7 +82,7 @@ fn parse_children(
     src: &str,
     cursor: &mut usize,
     depth: usize,
-    inherit: PaintInherit,
+    inherit: SvgPaintState,
     ops: &mut Vec<SvgVectorOp>,
 ) -> Result<(), String> {
     if depth > MAX_SVG_DEPTH {
@@ -134,7 +116,7 @@ fn dispatch_child_element(
     cursor: &mut usize,
     open: &OpenTag,
     depth: usize,
-    inherit: PaintInherit,
+    inherit: SvgPaintState,
     ops: &mut Vec<SvgVectorOp>,
 ) -> Result<(), String> {
     let tag = open.tag.to_ascii_lowercase();
@@ -164,14 +146,14 @@ fn dispatch_child_element(
 fn emit_shape_element(
     tag: &str,
     attrs: &[(String, String)],
-    paint: PaintInherit,
+    paint: SvgPaintState,
     ops: &mut Vec<SvgVectorOp>,
 ) -> Result<(), String> {
     match tag {
         "path" => {
             if let Some(d) = find_attr(attrs, "d") {
-                let segs = parse_runtime_svg_path(d)?;
-                push_fill_stroke_path(ops, segs, paint);
+                let segs = parse_svg_path_data(d)?;
+                push_svg_path_ops(ops, segs, paint);
             }
         }
         "rect" => emit_rect(attrs, paint, ops),
@@ -180,8 +162,8 @@ fn emit_shape_element(
         "line" => emit_line(attrs, paint, ops),
         "polyline" | "polygon" => {
             if let Some(pts) = find_attr(attrs, "points") {
-                if let Some(segs) = parse_points(pts, tag == "polygon") {
-                    push_fill_stroke_path(ops, segs, paint);
+                if let Ok(segs) = parse_svg_points(pts, tag == "polygon") {
+                    push_svg_path_ops(ops, segs, paint);
                 }
             }
         }
@@ -190,175 +172,105 @@ fn emit_shape_element(
     Ok(())
 }
 
-fn emit_rect(attrs: &[(String, String)], paint: PaintInherit, ops: &mut Vec<SvgVectorOp>) {
-    let x = find_attr(attrs, "x").and_then(parse_len).unwrap_or(0.0);
-    let y = find_attr(attrs, "y").and_then(parse_len).unwrap_or(0.0);
-    let Some(w) = find_attr(attrs, "width").and_then(parse_len) else {
+fn emit_rect(attrs: &[(String, String)], paint: SvgPaintState, ops: &mut Vec<SvgVectorOp>) {
+    let x = find_attr(attrs, "x")
+        .and_then(|v| parse_svg_length(v).ok())
+        .unwrap_or(0.0);
+    let y = find_attr(attrs, "y")
+        .and_then(|v| parse_svg_length(v).ok())
+        .unwrap_or(0.0);
+    let Some(w) = find_attr(attrs, "width").and_then(|v| parse_svg_length(v).ok()) else {
         return;
     };
-    let Some(h) = find_attr(attrs, "height").and_then(parse_len) else {
+    let Some(h) = find_attr(attrs, "height").and_then(|v| parse_svg_length(v).ok()) else {
         return;
     };
     if w < 0.0 || h < 0.0 {
         return;
     }
-    let rx = find_attr(attrs, "rx").and_then(parse_len);
-    let ry = find_attr(attrs, "ry").and_then(parse_len);
+    let rx = find_attr(attrs, "rx").and_then(|v| parse_svg_length(v).ok());
+    let ry = find_attr(attrs, "ry").and_then(|v| parse_svg_length(v).ok());
     let radius = rx.or(ry).unwrap_or(0.0).max(0.0);
-    if let Some(color) = paint.fill {
-        ops.push(SvgVectorOp::FillRect {
-            x,
-            y,
-            w,
-            h,
-            radius,
-            color,
-        });
-    }
-    if let Some(color) = paint.stroke {
-        ops.push(SvgVectorOp::StrokeRect {
-            x,
-            y,
-            w,
-            h,
-            line_width: paint.stroke_width,
-            color,
-        });
-    }
+    push_svg_rect_ops(ops, x, y, w, h, radius, paint);
 }
 
-fn emit_circle(attrs: &[(String, String)], paint: PaintInherit, ops: &mut Vec<SvgVectorOp>) {
-    let cx = find_attr(attrs, "cx").and_then(parse_len).unwrap_or(0.0);
-    let cy = find_attr(attrs, "cy").and_then(parse_len).unwrap_or(0.0);
-    let Some(r) = find_attr(attrs, "r").and_then(parse_len) else {
+fn emit_circle(attrs: &[(String, String)], paint: SvgPaintState, ops: &mut Vec<SvgVectorOp>) {
+    let cx = find_attr(attrs, "cx")
+        .and_then(|v| parse_svg_length(v).ok())
+        .unwrap_or(0.0);
+    let cy = find_attr(attrs, "cy")
+        .and_then(|v| parse_svg_length(v).ok())
+        .unwrap_or(0.0);
+    let Some(r) = find_attr(attrs, "r").and_then(|v| parse_svg_length(v).ok()) else {
         return;
     };
     if r < 0.0 {
         return;
     }
-    if let Some(color) = paint.fill {
-        ops.push(SvgVectorOp::FillCircle {
-            cx,
-            cy,
-            radius: r,
-            color,
-        });
-    }
-    if let Some(color) = paint.stroke {
-        ops.push(SvgVectorOp::StrokeCircle {
-            cx,
-            cy,
-            radius: r,
-            line_width: paint.stroke_width,
-            color,
-        });
-    }
+    push_svg_circle_ops(ops, cx, cy, r, paint);
 }
 
-fn emit_ellipse(attrs: &[(String, String)], paint: PaintInherit, ops: &mut Vec<SvgVectorOp>) {
-    let cx = find_attr(attrs, "cx").and_then(parse_len).unwrap_or(0.0);
-    let cy = find_attr(attrs, "cy").and_then(parse_len).unwrap_or(0.0);
-    let Some(rx) = find_attr(attrs, "rx").and_then(parse_len) else {
+fn emit_ellipse(attrs: &[(String, String)], paint: SvgPaintState, ops: &mut Vec<SvgVectorOp>) {
+    let cx = find_attr(attrs, "cx")
+        .and_then(|v| parse_svg_length(v).ok())
+        .unwrap_or(0.0);
+    let cy = find_attr(attrs, "cy")
+        .and_then(|v| parse_svg_length(v).ok())
+        .unwrap_or(0.0);
+    let Some(rx) = find_attr(attrs, "rx").and_then(|v| parse_svg_length(v).ok()) else {
         return;
     };
-    let Some(ry) = find_attr(attrs, "ry").and_then(parse_len) else {
+    let Some(ry) = find_attr(attrs, "ry").and_then(|v| parse_svg_length(v).ok()) else {
         return;
     };
     if rx < 0.0 || ry < 0.0 {
         return;
     }
-    let segs = vec![
-        PathSegment::MoveTo(cx + rx, cy),
-        PathSegment::Arc {
-            cx,
-            cy,
-            rx,
-            ry,
-            start_rad: 0.0,
-            sweep_rad: PI,
-            x_rotation_rad: 0.0,
-        },
-        PathSegment::Arc {
-            cx,
-            cy,
-            rx,
-            ry,
-            start_rad: PI,
-            sweep_rad: PI,
-            x_rotation_rad: 0.0,
-        },
-        PathSegment::Close,
-    ];
-    push_fill_stroke_path(ops, segs, paint);
+    push_svg_path_ops(ops, build_svg_ellipse_segments(cx, cy, rx, ry), paint);
 }
 
-fn emit_line(attrs: &[(String, String)], paint: PaintInherit, ops: &mut Vec<SvgVectorOp>) {
-    let x1 = find_attr(attrs, "x1").and_then(parse_len).unwrap_or(0.0);
-    let y1 = find_attr(attrs, "y1").and_then(parse_len).unwrap_or(0.0);
-    let x2 = find_attr(attrs, "x2").and_then(parse_len).unwrap_or(0.0);
-    let y2 = find_attr(attrs, "y2").and_then(parse_len).unwrap_or(0.0);
-    if let Some(color) = paint.stroke {
-        ops.push(SvgVectorOp::StrokePath {
-            segments: vec![PathSegment::MoveTo(x1, y1), PathSegment::LineTo(x2, y2)],
-            line_width: paint.stroke_width,
-            line_cap: paint.line_cap,
-            line_join: paint.line_join,
-            color,
-        });
-    }
+fn emit_line(attrs: &[(String, String)], paint: SvgPaintState, ops: &mut Vec<SvgVectorOp>) {
+    let x1 = find_attr(attrs, "x1")
+        .and_then(|v| parse_svg_length(v).ok())
+        .unwrap_or(0.0);
+    let y1 = find_attr(attrs, "y1")
+        .and_then(|v| parse_svg_length(v).ok())
+        .unwrap_or(0.0);
+    let x2 = find_attr(attrs, "x2")
+        .and_then(|v| parse_svg_length(v).ok())
+        .unwrap_or(0.0);
+    let y2 = find_attr(attrs, "y2")
+        .and_then(|v| parse_svg_length(v).ok())
+        .unwrap_or(0.0);
+    push_svg_line_ops(ops, x1, y1, x2, y2, paint);
 }
 
-fn push_fill_stroke_path(
-    ops: &mut Vec<SvgVectorOp>,
-    segments: Vec<PathSegment>,
-    paint: PaintInherit,
-) {
-    if let Some(color) = paint.fill {
-        ops.push(SvgVectorOp::FillPath {
-            segments: segments.clone(),
-            fill_rule: paint.fill_rule,
-            color,
-        });
-    }
-    if let Some(color) = paint.stroke {
-        ops.push(SvgVectorOp::StrokePath {
-            segments,
-            line_width: paint.stroke_width,
-            line_cap: paint.line_cap,
-            line_join: paint.line_join,
-            color,
-        });
-    }
-}
-
-fn apply_paint_attrs(attrs: &[(String, String)], base: PaintInherit) -> PaintInherit {
+fn apply_paint_attrs(attrs: &[(String, String)], base: SvgPaintState) -> SvgPaintState {
     let mut out = base;
     for (k, v) in attrs {
         match k.as_str() {
-            "fill" => out.fill = parse_paint(v),
-            "stroke" => out.stroke = parse_paint(v),
+            "fill" => out.fill = parse_svg_paint(v).ok().flatten(),
+            "stroke" => out.stroke = parse_svg_paint(v).ok().flatten(),
             "stroke-width" => {
-                if let Some(sw) = parse_len(v).filter(|w| *w >= 0.0) {
+                if let Some(sw) = parse_svg_length(v).ok().filter(|w| *w >= 0.0) {
                     out.stroke_width = sw;
                 }
             }
-            "stroke-linecap" => match v.trim().to_ascii_lowercase().as_str() {
-                "round" => out.line_cap = CanvasLineCap::Round,
-                "square" => out.line_cap = CanvasLineCap::Square,
-                "butt" => out.line_cap = CanvasLineCap::Butt,
-                _ => {}
-            },
-            "stroke-linejoin" => match v.trim().to_ascii_lowercase().as_str() {
-                "round" => out.line_join = CanvasLineJoin::Round,
-                "bevel" => out.line_join = CanvasLineJoin::Bevel,
-                "miter" => out.line_join = CanvasLineJoin::Miter,
-                _ => {}
-            },
-            "fill-rule" => match v.trim().to_ascii_lowercase().as_str() {
-                "evenodd" => out.fill_rule = CanvasFillRule::EvenOdd,
-                "nonzero" => out.fill_rule = CanvasFillRule::NonZero,
-                _ => {}
-            },
+            "stroke-linecap" => {
+                if let Ok(cap) = parse_svg_line_cap(v) {
+                    out.line_cap = cap;
+                }
+            }
+            "stroke-linejoin" => {
+                if let Ok(join) = parse_svg_line_join(v) {
+                    out.line_join = join;
+                }
+            }
+            "fill-rule" => {
+                if let Ok(rule) = parse_svg_fill_rule(v) {
+                    out.fill_rule = rule;
+                }
+            }
             _ => {}
         }
     }
@@ -366,53 +278,4 @@ fn apply_paint_attrs(attrs: &[(String, String)], base: PaintInherit) -> PaintInh
         out.stroke = None;
     }
     out
-}
-
-fn parse_paint(raw: &str) -> Option<SvgColor> {
-    let t = raw.trim();
-    if t.eq_ignore_ascii_case("none") || t.eq_ignore_ascii_case("transparent") {
-        return None;
-    }
-    if t.eq_ignore_ascii_case("currentcolor") {
-        return Some(SvgColor::CurrentColor);
-    }
-    Color::parse_css(t).map(SvgColor::Explicit)
-}
-
-fn parse_len(raw: &str) -> Option<f32> {
-    let t = raw.trim().strip_suffix("px").unwrap_or(raw.trim()).trim();
-    t.parse::<f32>().ok().filter(|v| v.is_finite())
-}
-
-fn parse_view_box(raw: &str) -> Option<[f32; 4]> {
-    let vals: Vec<f32> = raw
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|s| !s.is_empty())
-        .filter_map(|s| s.parse::<f32>().ok())
-        .collect();
-    if vals.len() == 4 && vals.iter().all(|v| v.is_finite()) && vals[2] > 0.0 && vals[3] > 0.0 {
-        Some([vals[0], vals[1], vals[2], vals[3]])
-    } else {
-        None
-    }
-}
-
-fn parse_points(raw: &str, close: bool) -> Option<Vec<PathSegment>> {
-    let vals: Vec<f32> = raw
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|s| !s.is_empty())
-        .filter_map(|s| s.parse::<f32>().ok())
-        .collect();
-    if vals.len() < 4 || !vals.len().is_multiple_of(2) || vals.iter().any(|v| !v.is_finite()) {
-        return None;
-    }
-    let mut segs = Vec::with_capacity(vals.len() / 2 + 1);
-    segs.push(PathSegment::MoveTo(vals[0], vals[1]));
-    for &[x, y] in vals[2..].as_chunks::<2>().0 {
-        segs.push(PathSegment::LineTo(x, y));
-    }
-    if close {
-        segs.push(PathSegment::Close);
-    }
-    Some(segs)
 }

@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    krui_integration_tests::workspace_root()
 }
 
 fn extract_attr<'a>(s: &'a str, attr: &str) -> Option<&'a str> {

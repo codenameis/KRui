@@ -1,105 +1,26 @@
 //! Compile-time SVG body parser and vector IR generator (`<svg>` -> [`CompiledSvgData`]).
 //!
-//! Unknown child elements or attributes fail fast with [`CompileError`].
+//! Reuses shared vector types and primitive parsers from [`krui_ui_types`] (`svg-runtime`) while
+//! preserving strict compile-time validation with byte-offset [`CompileError`] diagnostics.
 
 use crate::html::{consume_closing_tag, parse_tag_open, skip_whitespace_and_comments, RawAttr};
 use crate::media_attrs::SvgRootAttrs;
-use crate::svg_path::CompiledPathSegment;
 use crate::svg_shapes::emit_svg_leaf_shape;
 use crate::CompileError;
-use krui_style::Color;
+use std::sync::Arc;
 
 /// Serializable SVG fill/stroke color (explicit CSS color or `currentColor`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub enum CompiledSvgColor {
-    /// Explicit RGBA color.
-    Explicit(Color),
-    /// Resolves to the node's CSS `color` at paint time.
-    CurrentColor,
-}
-
+pub type CompiledSvgColor = krui_ui_types::SvgColor;
 /// Serializable SVG `stroke-linecap` mode.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub enum CompiledLineCap {
-    #[default]
-    Butt,
-    Round,
-    Square,
-}
-
+pub type CompiledLineCap = krui_ui_types::CanvasLineCap;
 /// Serializable SVG `stroke-linejoin` mode.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub enum CompiledLineJoin {
-    #[default]
-    Miter,
-    Round,
-    Bevel,
-}
-
+pub type CompiledLineJoin = krui_ui_types::CanvasLineJoin;
 /// Serializable SVG `fill-rule` parity mode.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub enum CompiledFillRule {
-    #[default]
-    NonZero,
-    EvenOdd,
-}
-
+pub type CompiledFillRule = krui_ui_types::CanvasFillRule;
+/// Serializable normalized absolute SVG path segment.
+pub type CompiledPathSegment = krui_ui_types::PathSegment;
 /// Serializable vector drawing primitive in a [`CompiledSvgData`].
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub enum CompiledSvgOp {
-    /// Filled rounded rectangle.
-    FillRect {
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        radius: f32,
-        color: CompiledSvgColor,
-    },
-    /// Stroked rectangle.
-    StrokeRect {
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        line_width: f32,
-        color: CompiledSvgColor,
-    },
-    /// Filled circle.
-    FillCircle {
-        cx: f32,
-        cy: f32,
-        radius: f32,
-        color: CompiledSvgColor,
-    },
-    /// Stroked circle.
-    StrokeCircle {
-        cx: f32,
-        cy: f32,
-        radius: f32,
-        line_width: f32,
-        color: CompiledSvgColor,
-    },
-    /// Filled vector path.
-    FillPath {
-        segments: Vec<CompiledPathSegment>,
-        fill_rule: CompiledFillRule,
-        color: CompiledSvgColor,
-    },
-    /// Stroked vector path.
-    StrokePath {
-        segments: Vec<CompiledPathSegment>,
-        line_width: f32,
-        line_cap: CompiledLineCap,
-        line_join: CompiledLineJoin,
-        color: CompiledSvgColor,
-    },
-}
+pub type CompiledSvgOp = krui_ui_types::SvgVectorOp;
 
 /// Compiled resolution-independent vector `<svg>` template stored on [`crate::CompiledNode`].
 #[derive(Clone, Debug, PartialEq)]
@@ -113,15 +34,18 @@ pub struct CompiledSvgData {
     pub ops: Vec<CompiledSvgOp>,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct PaintInherit {
-    pub(crate) fill: Option<CompiledSvgColor>,
-    pub(crate) stroke: Option<CompiledSvgColor>,
-    pub(crate) stroke_width: f32,
-    pub(crate) line_cap: CompiledLineCap,
-    pub(crate) line_join: CompiledLineJoin,
-    pub(crate) fill_rule: CompiledFillRule,
+impl CompiledSvgData {
+    /// Converts this compiled SVG payload into a shared runtime [`krui_ui_types::SvgVectorTemplate`].
+    pub fn to_template(&self) -> krui_ui_types::SvgVectorTemplate {
+        krui_ui_types::SvgVectorTemplate {
+            view_box: self.view_box,
+            intrinsic_size: self.intrinsic_size,
+            ops: Arc::from(self.ops.clone()),
+        }
+    }
 }
+
+pub(crate) type PaintInherit = krui_ui_types::SvgPaintState;
 
 /// Consumes everything inside `<svg ...>...</svg>`, advancing `cursor` past `</svg>`.
 pub(crate) fn consume_svg_inner_body(
@@ -204,7 +128,8 @@ pub(crate) fn compile_svg_element(
     inner_offset: usize,
 ) -> Result<CompiledSvgData, CompileError> {
     let view_box = match &root.view_box_raw {
-        Some((raw, off)) => parse_view_box(source, *off, raw)?,
+        Some((raw, off)) => krui_ui_types::parse_svg_view_box(raw)
+            .map_err(|m| CompileError::at_offset(source, *off, m))?,
         None => [
             0.0,
             0.0,
@@ -365,16 +290,7 @@ pub(crate) fn parse_svg_line_cap(
     off: usize,
     raw: &str,
 ) -> Result<CompiledLineCap, CompileError> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "butt" => Ok(CompiledLineCap::Butt),
-        "round" => Ok(CompiledLineCap::Round),
-        "square" => Ok(CompiledLineCap::Square),
-        _ => Err(CompileError::at_offset(
-            src,
-            off,
-            format!("Invalid SVG `stroke-linecap` `{raw}` (expected `butt`, `round`, or `square`)"),
-        )),
-    }
+    krui_ui_types::parse_svg_line_cap(raw).map_err(|m| CompileError::at_offset(src, off, m))
 }
 
 pub(crate) fn parse_svg_line_join(
@@ -382,18 +298,7 @@ pub(crate) fn parse_svg_line_join(
     off: usize,
     raw: &str,
 ) -> Result<CompiledLineJoin, CompileError> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "miter" => Ok(CompiledLineJoin::Miter),
-        "round" => Ok(CompiledLineJoin::Round),
-        "bevel" => Ok(CompiledLineJoin::Bevel),
-        _ => Err(CompileError::at_offset(
-            src,
-            off,
-            format!(
-                "Invalid SVG `stroke-linejoin` `{raw}` (expected `miter`, `round`, or `bevel`)"
-            ),
-        )),
-    }
+    krui_ui_types::parse_svg_line_join(raw).map_err(|m| CompileError::at_offset(src, off, m))
 }
 
 pub(crate) fn parse_svg_fill_rule(
@@ -401,66 +306,18 @@ pub(crate) fn parse_svg_fill_rule(
     off: usize,
     raw: &str,
 ) -> Result<CompiledFillRule, CompileError> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "nonzero" => Ok(CompiledFillRule::NonZero),
-        "evenodd" => Ok(CompiledFillRule::EvenOdd),
-        _ => Err(CompileError::at_offset(
-            src,
-            off,
-            format!("Invalid SVG `fill-rule` `{raw}` (expected `nonzero` or `evenodd`)"),
-        )),
-    }
+    krui_ui_types::parse_svg_fill_rule(raw).map_err(|m| CompileError::at_offset(src, off, m))
 }
 
-/// Parses `"none"`, `"transparent"`, `"currentColor"`, or any CSS color accepted by [`Color::parse_css`].
+/// Parses `"none"`, `"transparent"`, `"currentColor"`, or any CSS color accepted by [`krui_style::Color::parse_css`].
 pub(crate) fn parse_svg_paint(
     src: &str,
     off: usize,
     raw: &str,
 ) -> Result<Option<CompiledSvgColor>, CompileError> {
-    let t = raw.trim();
-    if t.eq_ignore_ascii_case("none") || t.eq_ignore_ascii_case("transparent") {
-        return Ok(None);
-    }
-    if t.eq_ignore_ascii_case("currentcolor") {
-        return Ok(Some(CompiledSvgColor::CurrentColor));
-    }
-    Color::parse_css(t)
-        .map(|c| Some(CompiledSvgColor::Explicit(c)))
-        .ok_or_else(|| {
-            CompileError::at_offset(src, off, format!("Invalid SVG paint color `{raw}`"))
-        })
+    krui_ui_types::parse_svg_paint(raw).map_err(|m| CompileError::at_offset(src, off, m))
 }
 
 pub(crate) fn parse_svg_len(src: &str, off: usize, raw: &str) -> Result<f32, CompileError> {
-    let t = raw.trim().strip_suffix("px").unwrap_or(raw.trim()).trim();
-    let val = t.parse::<f32>().map_err(|_| {
-        CompileError::at_offset(src, off, format!("Invalid numeric SVG length `{raw}`"))
-    })?;
-    if !val.is_finite() {
-        return Err(CompileError::at_offset(
-            src,
-            off,
-            format!("Non-finite SVG length `{raw}`"),
-        ));
-    }
-    Ok(val)
-}
-
-fn parse_view_box(src: &str, off: usize, raw: &str) -> Result<[f32; 4], CompileError> {
-    let nums: Result<Vec<f32>, _> = raw
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|s| !s.is_empty())
-        .map(|s| s.parse::<f32>())
-        .collect();
-    let vals = nums
-        .map_err(|_| CompileError::at_offset(src, off, format!("Invalid SVG `viewBox` `{raw}`")))?;
-    if vals.len() != 4 || vals.iter().any(|v| !v.is_finite()) || vals[2] <= 0.0 || vals[3] <= 0.0 {
-        return Err(CompileError::at_offset(
-            src,
-            off,
-            format!("SVG `viewBox` must be 4 finite numbers `min_x min_y width height` with positive width/height: `{raw}`"),
-        ));
-    }
-    Ok([vals[0], vals[1], vals[2], vals[3]])
+    krui_ui_types::parse_svg_length(raw).map_err(|m| CompileError::at_offset(src, off, m))
 }

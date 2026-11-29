@@ -1,7 +1,7 @@
 //! Live browser `web-sys` [`DomBackend`] targeting `#krui-root`.
 
 use crate::backend::{DomBackend, DomEventCallback, DomEventKind, DomNodeId, ListenerId};
-use crate::browser_canvas2d::CanvasBinding;
+use crate::browser_canvas2d::{canvas_logical_size, render_canvas_commands, CanvasBinding};
 use crate::browser_events::{
     attach_delegated_ripple_listener, attach_listener, RegisteredListener,
 };
@@ -9,15 +9,15 @@ use crate::browser_svg::{populate_svg_children, SVG_NS};
 use crate::browser_svg_fetch::{load_svg_src, SvgFetchState};
 use crate::ua_css::rewrite_inline_asset_urls;
 use krui_style::ColorSchemePreference;
-use krui_ui_types::{CanvasDraw, SvgVectorTemplate};
-use std::cell::RefCell;
+use krui_ui_types::{CanvasCommand, Size, SvgVectorTemplate};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
 
 struct LiveNodeEntry {
     node: web_sys::Node,
-    is_composing: Rc<RefCell<bool>>,
+    is_composing: Rc<Cell<bool>>,
     listeners: Vec<RegisteredListener>,
     canvas: Option<CanvasBinding>,
     blob_url: Option<String>,
@@ -94,7 +94,7 @@ impl BrowserDomBackend {
             id,
             LiveNodeEntry {
                 node,
-                is_composing: Rc::new(RefCell::new(false)),
+                is_composing: Rc::new(Cell::new(false)),
                 listeners: Vec::new(),
                 canvas: None,
                 blob_url: None,
@@ -255,7 +255,7 @@ impl DomBackend for BrowserDomBackend {
         let Some(entry) = self.nodes.get(&id) else {
             return;
         };
-        if *entry.is_composing.borrow() {
+        if entry.is_composing.get() {
             return;
         }
         if let Some(inp) = entry.node.dyn_ref::<web_sys::HtmlInputElement>() {
@@ -449,23 +449,33 @@ impl DomBackend for BrowserDomBackend {
         }
     }
 
-    fn set_canvas_draw(&mut self, id: DomNodeId, draw: CanvasDraw) {
+    fn canvas_logical_size(&self, id: DomNodeId) -> Size {
+        self.nodes
+            .get(&id)
+            .and_then(|e| e.node.dyn_ref::<web_sys::HtmlCanvasElement>())
+            .map(canvas_logical_size)
+            .unwrap_or_else(|| Size::new(1.0, 1.0))
+    }
+
+    fn attach_canvas_resize_observer(&mut self, id: DomNodeId, on_resize: Rc<dyn Fn()>) {
         let Some(entry) = self.nodes.get_mut(&id) else {
             return;
         };
-        if let Some(binding) = &entry.canvas {
-            binding.set_draw(draw);
+        if entry.canvas.is_some() {
             return;
         }
         if let Some(canvas) = entry.node.dyn_ref::<web_sys::HtmlCanvasElement>().cloned() {
-            entry.canvas =
-                CanvasBinding::new(canvas, draw, krui_signals::ReactiveSession::current());
+            entry.canvas = CanvasBinding::new(canvas, on_resize);
         }
     }
 
-    fn request_canvas_redraw(&mut self, id: DomNodeId) {
-        if let Some(binding) = self.nodes.get(&id).and_then(|e| e.canvas.as_ref()) {
-            binding.redraw();
+    fn submit_canvas_commands(&mut self, id: DomNodeId, size: Size, commands: &[CanvasCommand]) {
+        if let Some(canvas) = self
+            .nodes
+            .get(&id)
+            .and_then(|e| e.node.dyn_ref::<web_sys::HtmlCanvasElement>())
+        {
+            render_canvas_commands(canvas, size, commands);
         }
     }
 

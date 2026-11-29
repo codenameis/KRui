@@ -125,7 +125,7 @@ fn parent_is_flex_or_grid_container(inner: &ViewTreeInner, node_id: NodeId) -> b
 pub(crate) fn set_effective_taffy_layout(
     inner: &mut ViewTreeInner,
     node_id: NodeId,
-    taffy_node: taffy::NodeId,
+    taffy_node: krui_layout::LayoutNodeId,
     mut raw_layout: LayoutStyle,
 ) {
     if is_node_semantically_hidden(inner, node_id) {

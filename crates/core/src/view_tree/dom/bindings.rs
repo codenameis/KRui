@@ -297,7 +297,15 @@ impl ViewTree {
 
     /// Binds a full `FastPathTransform` to `sig` on the compositor fast-path.
     pub fn bind_paint_fast_transform(&mut self, node_id: NodeId, sig: Signal<FastPathTransform>) {
-        self.bind_paint(node_id, sig, |p, ft| p.transform = Transform2D::from(ft));
+        self.bind_paint(node_id, sig, |p, ft| {
+            p.transform = Transform2D::from_fast_path(
+                ft.translate_x,
+                ft.translate_y,
+                ft.scale_x,
+                ft.scale_y,
+                ft.rotate_deg,
+            );
+        });
     }
 
     /// Binds `width` in pixels to `sig`.

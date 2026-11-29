@@ -7,15 +7,13 @@ description = "KRui — Compile-time type-safe MVVM, MVC, MVI, and Flux/Elm arch
 
 [features]
 default = []
+tokio = ["krui-signals/tokio"]
 preview = ["krui-ui-types/preview", "krui-macros/preview"]
 
 [dependencies]
 krui-signals = { workspace = true }
 krui-ui-types = { workspace = true }
 krui-macros = { workspace = true }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { workspace = true }
 
 [lints]
 workspace = true

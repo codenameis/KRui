@@ -41,6 +41,8 @@ mod tiny_skia_backend;
 #[cfg(feature = "gpu")]
 mod wgpu_backend;
 #[cfg(feature = "gpu")]
+mod wgpu_blur_exec;
+#[cfg(feature = "gpu")]
 mod wgpu_compositor;
 #[cfg(feature = "gpu")]
 mod wgpu_compositor_emit;

@@ -22,7 +22,7 @@ impl PathCursor {
 }
 
 /// Parses an SVG `d="..."` string into normalized absolute [`PathSegment`]s.
-pub(crate) fn parse_runtime_svg_path(d: &str) -> Result<Vec<PathSegment>, String> {
+pub fn parse_svg_path_data(d: &str) -> Result<Vec<PathSegment>, String> {
     let mut out = Vec::new();
     let mut c = PathCursor::default();
     for item in PathParser::from(d) {

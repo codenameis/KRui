@@ -5,7 +5,7 @@ use crate::view_tree::hit_test::{
     node_contains_screen_point,
 };
 use crate::view_tree::key_routing::{KeydownOutcome, Mods};
-use crate::view_tree::pointer_types::{clear_prevent_default_wheel, take_prevent_default_wheel};
+use crate::view_tree::pointer_types::scope_prevent_default_wheel;
 pub use crate::view_tree::pointer_types::{
     prevent_default_wheel, PointerButton, PointerEvent, PointerHandler, PointerTarget, WheelEvent,
     WheelHandler, WheelTarget,
@@ -390,9 +390,8 @@ impl ViewTree {
             collect_wheel_handlers(&inner, start, (x, y), (delta_x, delta_y), mods)
         };
         for (cb, ev) in chain {
-            clear_prevent_default_wheel();
-            let ret = batch(|| cb(ev));
-            if ret || take_prevent_default_wheel() {
+            let (ret, flag_prevented) = scope_prevent_default_wheel(|| batch(|| cb(ev)));
+            if ret || flag_prevented {
                 return true;
             }
         }

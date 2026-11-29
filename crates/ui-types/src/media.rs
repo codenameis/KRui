@@ -108,6 +108,7 @@ impl ImageSource {
 
 /// Vector paint color in a compiled `<svg>` template (explicit CSS color or `currentColor`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum SvgColor {
     /// Explicit CSS color.
     Explicit(Color),
@@ -127,6 +128,7 @@ impl SvgColor {
 
 /// Single scalable vector drawing operation in a [`SvgVectorTemplate`]'s `viewBox` coordinates.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum SvgVectorOp {
     /// Filled rounded rectangle.
     FillRect {

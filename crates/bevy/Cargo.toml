@@ -13,12 +13,14 @@ bevy-ecs = ["dep:bevy_ecs", "dep:bevy_app"]
 krui-core = { workspace = true }
 krui-engine-host = { workspace = true }
 krui-renderer = { workspace = true, features = ["gpu"] }
-krui-signals = { workspace = true }
+krui-signals = { workspace = true, features = ["tokio"] }
 krui-style = { workspace = true }
-tokio = { workspace = true }
 wgpu = { workspace = true }
 bevy_ecs = { version = "0.15", optional = true }
 bevy_app = { version = "0.15", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { workspace = true }
 
 [lints]
 workspace = true

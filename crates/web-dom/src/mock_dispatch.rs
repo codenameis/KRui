@@ -2,7 +2,9 @@
 
 use crate::backend::{DomEventCallback, DomEventKind, DomNodeId};
 use crate::mock_backend::{MockDomBackend, MockDomNode};
-use krui_ui_types::{PointerEvent, WheelEvent};
+use krui_ui_types::{
+    scope_prevent_default_key, scope_prevent_default_wheel, PointerEvent, WheelEvent,
+};
 
 impl MockDomBackend {
     /// Returns a node snapshot by id, or `None` if removed.
@@ -132,9 +134,24 @@ impl MockDomBackend {
         self.fire_text_handlers(id, DomEventKind::Input, committed);
     }
 
-    /// Dispatches a `keydown` event on `id`.
-    pub fn dispatch_keydown(&self, id: DomNodeId, key: &str) {
-        self.fire_text_handlers(id, DomEventKind::KeyDown, key);
+    /// Dispatches a `keydown` event on `id`, returning `true` if `prevent_default_key()` fired.
+    pub fn dispatch_keydown(&self, id: DomNodeId, key: &str) -> bool {
+        let handlers: Vec<_> = self
+            .listeners
+            .iter()
+            .filter(|((nid, _), (k, _))| *nid == id && *k == DomEventKind::KeyDown)
+            .map(|(_, (_, cb))| cb.clone())
+            .collect();
+        let mut prevented = false;
+        for cb in handlers {
+            if let DomEventCallback::Text(f) = cb {
+                let (_, flag_prevented) = scope_prevent_default_key(|| f(key.to_string()));
+                if flag_prevented {
+                    prevented = true;
+                }
+            }
+        }
+        prevented
     }
 
     /// Dispatches a `pointerdown` / `pointermove` / `pointerup` event on `id`.
@@ -163,7 +180,8 @@ impl MockDomBackend {
         let mut prevented = false;
         for cb in handlers {
             if let DomEventCallback::Wheel(f) = cb {
-                if f(ev) {
+                let (ret, flag_prevented) = scope_prevent_default_wheel(|| f(ev));
+                if ret || flag_prevented {
                     prevented = true;
                 }
             }

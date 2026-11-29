@@ -188,7 +188,7 @@ pub(crate) struct ElementNode {
     pub(crate) role: SemanticRole,
     pub(crate) parent: Option<NodeId>,
     pub(crate) children: Vec<NodeId>,
-    pub(crate) taffy_node: Option<taffy::NodeId>,
+    pub(crate) taffy_node: Option<krui_layout::LayoutNodeId>,
     pub(crate) _tag: &'static str,
     pub(crate) element_id: Option<String>,
     pub(crate) aria_label: Option<String>,
@@ -219,7 +219,7 @@ impl ElementNode {
         aria_label: Option<String>,
         role: SemanticRole,
         is_secret: bool,
-        taffy_node: taffy::NodeId,
+        taffy_node: krui_layout::LayoutNodeId,
         style: CompiledStyle,
     ) -> Self {
         let mut flags = NodeFlags::default();
@@ -383,7 +383,7 @@ impl ElementNode {
         self.flags.set(NodeFlags::HAS_DYNAMIC_TEXT_BINDING, v);
     }
 
-    pub(crate) fn clear_for_unmount(&mut self) -> Option<taffy::NodeId> {
+    pub(crate) fn clear_for_unmount(&mut self) -> Option<krui_layout::LayoutNodeId> {
         self.flags.set(NodeFlags::ALIVE, false);
         #[cfg(feature = "preview")]
         self.preview_path_key.clear();

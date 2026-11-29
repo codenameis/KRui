@@ -8,10 +8,12 @@ description = "3D game/simulation engine in-pass UI host with shared wgpu Device
 [dependencies]
 krui-core = { workspace = true }
 krui-renderer = { workspace = true, features = ["gpu"] }
-krui-signals = { workspace = true }
+krui-signals = { workspace = true, features = ["tokio"] }
 krui-style = { workspace = true }
-tokio = { workspace = true }
 wgpu = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { workspace = true }
 
 [lints]
 workspace = true

@@ -25,11 +25,14 @@ pub mod registry;
 pub mod static_ir;
 pub mod svg_codec;
 #[cfg(feature = "svg-runtime")]
+pub mod svg_primitives;
+#[cfg(feature = "svg-runtime")]
 pub mod svg_runtime_parse;
 #[cfg(feature = "svg-runtime")]
 mod svg_runtime_path;
 #[cfg(feature = "svg-runtime")]
 mod svg_runtime_xml;
+pub mod view_tree_backend;
 
 pub use asset_loader::{
     decode_svg_data_uri, is_data_uri, is_remote_url, AssetLoader, MAX_SVG_ASSET_BYTES,
@@ -41,9 +44,11 @@ pub use canvas_2d::{
 pub use canvas_2d_extras::{CanvasGradient, CanvasGradientStop, CanvasTextAlign};
 pub use events::{
     clear_prevent_default_key, clear_prevent_default_wheel, prevent_default_key,
-    prevent_default_wheel, take_prevent_default_key, take_prevent_default_wheel, ButtonKind,
-    ClickBinding, ClickTarget, InputKind, InputTarget, KeydownOutcome, Mods, PointerButton,
-    PointerEvent, PointerHandler, PointerTarget, WheelEvent, WheelHandler, WheelTarget,
+    prevent_default_wheel, scope_prevent_default_key, scope_prevent_default_wheel,
+    take_prevent_default_key, take_prevent_default_wheel, ButtonKind, ClickBinding, ClickTarget,
+    InputKind, InputTarget, KeydownOutcome, Mods, PointerButton, PointerEvent, PointerHandler,
+    PointerTarget, PreventDefaultKeyGuard, PreventDefaultWheelGuard, WheelEvent, WheelHandler,
+    WheelTarget,
 };
 pub use hangul_automaton::{Hangul2BulsikAutomaton, HangulStep};
 pub use krui_style::LayoutRect;
@@ -63,4 +68,13 @@ pub use static_ir::{
 };
 pub use svg_codec::{decode_svg_template_compact, encode_svg_template_compact};
 #[cfg(feature = "svg-runtime")]
+pub use svg_primitives::{
+    build_svg_ellipse_segments, parse_svg_fill_rule, parse_svg_length, parse_svg_line_cap,
+    parse_svg_line_join, parse_svg_paint, parse_svg_points, parse_svg_view_box,
+    push_svg_circle_ops, push_svg_line_ops, push_svg_path_ops, push_svg_rect_ops, SvgPaintState,
+};
+#[cfg(feature = "svg-runtime")]
 pub use svg_runtime_parse::parse_svg_markup_to_template;
+#[cfg(feature = "svg-runtime")]
+pub use svg_runtime_path::parse_svg_path_data;
+pub use view_tree_backend::{assert_view_tree_backend, BackendBranchMountFn, ViewTreeBackend};

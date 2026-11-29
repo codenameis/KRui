@@ -62,6 +62,7 @@ pub enum CanvasRedrawMode {
 
 /// A single segment in a 2D vector path recorded on a [`CanvasContext2D`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum PathSegment {
     /// Move the path cursor to `(x, y)` without drawing.
     MoveTo(f32, f32),
@@ -116,6 +117,7 @@ pub enum PathSegment {
 
 /// Stroke endpoint cap style for 2D `<canvas>` and `<svg>` vector paths.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum CanvasLineCap {
     /// Flat cap ending squarely at the path endpoint (web standard default).
     #[default]
@@ -128,6 +130,7 @@ pub enum CanvasLineCap {
 
 /// Stroke corner join style for 2D `<canvas>` and `<svg>` vector paths.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum CanvasLineJoin {
     /// Sharp angled miter corner (web standard default).
     #[default]
@@ -140,6 +143,7 @@ pub enum CanvasLineJoin {
 
 /// Winding parity rule used when filling closed or self-intersecting vector paths.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum CanvasFillRule {
     /// Non-zero winding rule (HTML `<canvas>` and SVG default).
     #[default]

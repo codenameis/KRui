@@ -5,8 +5,6 @@
 
 use super::GalleryController;
 use krui::*;
-use std::fs;
-use std::path::Path;
 
 const CENTER_TOL_PX: f32 = 1.0;
 const REF_TOL_PX: f32 = 2.0;
@@ -39,28 +37,27 @@ fn extract_json_number(haystack: &str, key: &str) -> Option<f32> {
 }
 
 fn load_reference_core_spec() -> ReferenceCoreSpec {
-    let spec_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("reference/m3_core_spec.json");
-    let raw = fs::read_to_string(spec_path).expect("read m3_core_spec.json");
+    let raw = include_str!("../reference/m3_core_spec.json");
 
     ReferenceCoreSpec {
-        measured_sections: extract_json_number(&raw, "measured_sections")
-            .expect("measured_sections") as usize,
-        total_sections: extract_json_number(&raw, "total_sections").expect("total_sections")
+        measured_sections: extract_json_number(raw, "measured_sections").expect("measured_sections")
             as usize,
-        measured_doc_pages: extract_json_number(&raw, "measured_doc_pages")
+        total_sections: extract_json_number(raw, "total_sections").expect("total_sections")
+            as usize,
+        measured_doc_pages: extract_json_number(raw, "measured_doc_pages")
             .expect("measured_doc_pages") as usize,
-        total_doc_pages: extract_json_number(&raw, "total_doc_pages").expect("total_doc_pages")
+        total_doc_pages: extract_json_number(raw, "total_doc_pages").expect("total_doc_pages")
             as usize,
-        rail_width: extract_json_number(&raw, "rail_width").expect("rail_width"),
-        pill_width: extract_json_number(&raw, "pill_width").expect("pill_width"),
-        pill_height: extract_json_number(&raw, "pill_height").expect("pill_height"),
-        rail_label_font_px: extract_json_number(&raw, "rail_label_font_px")
+        rail_width: extract_json_number(raw, "rail_width").expect("rail_width"),
+        pill_width: extract_json_number(raw, "pill_width").expect("pill_width"),
+        pill_height: extract_json_number(raw, "pill_height").expect("pill_height"),
+        rail_label_font_px: extract_json_number(raw, "rail_label_font_px")
             .expect("rail_label_font_px"),
-        rail_label_line_height: extract_json_number(&raw, "rail_label_line_height")
+        rail_label_line_height: extract_json_number(raw, "rail_label_line_height")
             .expect("rail_label_line_height"),
-        tabbar_height: extract_json_number(&raw, "tabbar_height").expect("tabbar_height"),
-        hero_padding_px: extract_json_number(&raw, "hero_padding_px").expect("hero_padding_px"),
-        title_line_height: extract_json_number(&raw, "title_line_height")
+        tabbar_height: extract_json_number(raw, "tabbar_height").expect("tabbar_height"),
+        hero_padding_px: extract_json_number(raw, "hero_padding_px").expect("hero_padding_px"),
+        title_line_height: extract_json_number(raw, "title_line_height")
             .expect("title_line_height"),
     }
 }

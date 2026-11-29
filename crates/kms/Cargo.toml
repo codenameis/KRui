@@ -8,7 +8,7 @@ description = "Linux DRM DumbBuffer + DIRTYFB union-bbox commit planner and evde
 [dependencies]
 krui-core = { workspace = true }
 krui-renderer = { workspace = true }
-krui-signals = { workspace = true }
+krui-signals = { workspace = true, features = ["tokio"] }
 krui-style = { workspace = true }
 
 [lints]

@@ -13,7 +13,6 @@ preview = []
 proc-macro = true
 
 [dependencies]
-image = { workspace = true }
 krui-compiler = { workspace = true }
 krui-style = { workspace = true }
 krui-ui-types = { workspace = true }

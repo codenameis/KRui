@@ -110,7 +110,7 @@ fn h1_tailwind_fixture_is_unmodified_real_cli_output() {
 
 #[test]
 fn h1_token_pack_headers_use_pure_css_packs() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = krui_integration_tests::workspace_root();
     for rel in [
         "crates/ui/themes/material.css",
         "crates/ui/themes/tailwind.css",
@@ -127,7 +127,7 @@ fn h1_token_pack_headers_use_pure_css_packs() {
 
 #[test]
 fn h1_examples_syn_ast_gate_probe_cleanup_and_docs_conformance() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = krui_integration_tests::workspace_root();
     let mut files = Vec::new();
     collect_rs_files(&root.join("apps/showcase/src"), &mut files);
     files.sort();
@@ -136,7 +136,7 @@ fn h1_examples_syn_ast_gate_probe_cleanup_and_docs_conformance() {
         let src = fs::read_to_string(&file).expect("read example .rs");
         let ast = syn::parse_file(&src).expect("parse example .rs with syn");
         let rel = file
-            .strip_prefix(root)
+            .strip_prefix(&root)
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
@@ -162,8 +162,11 @@ fn h1_examples_syn_ast_gate_probe_cleanup_and_docs_conformance() {
         "probe_krui.ps1 must not check SHA256 stylesheet distinctness"
     );
 
-    let live_e2e =
-        fs::read_to_string(root.join("tests/live_preview_component_gallery_e2e.rs")).unwrap();
+    let live_e2e = fs::read_to_string(
+        krui_integration_tests::integration_tests_dir()
+            .join("tests/live_preview_component_gallery_e2e.rs"),
+    )
+    .unwrap();
     assert!(
         !live_e2e.contains(".gallery-shell { background-color:"),
         "live_preview_component_gallery_e2e.rs kit swap must rely on CSS tokens only"

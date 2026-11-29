@@ -3,7 +3,7 @@
 #![cfg(feature = "preview")]
 #![forbid(unsafe_code)]
 
-#[path = "../apps/showcase/src/controller/mod.rs"]
+#[path = "../../../apps/showcase/src/controller/mod.rs"]
 #[expect(
     dead_code,
     reason = "Shared module or feature-gated item unused in this target"
@@ -23,7 +23,7 @@ use krui_winit::embed_panel::EmbeddedPanelDriver;
 use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -152,7 +152,9 @@ fn verify_target_resolution_for_component_gallery() {
 
 fn run_component_gallery_panel_roundtrip_on_current_thread() {
     verify_target_resolution_for_component_gallery();
-    let watch_path = Path::new("apps/showcase/views/component_gallery.krui");
+    let watch_path_buf =
+        krui_integration_tests::workspace_root().join("apps/showcase/views/component_gallery.krui");
+    let watch_path = watch_path_buf.as_path();
     let mut session = ServeSession::start(watch_path, 0, None).expect("serve session for gallery");
     let mut bridge = PanelBridgeServer::bind("127.0.0.1:0").expect("bind bridge");
     bridge.seed_initial_compile_state(&session);
@@ -210,11 +212,13 @@ fn verify_virtual_css_and_component_reload(
     session: &mut ServeSession,
     editor: &mut EditorBridgeClient,
 ) {
-    let css_path = "apps/showcase/views/component_gallery.css";
-    let mut css_src = std::fs::read_to_string(css_path).expect("read component_gallery.css");
+    let ws_root = krui_integration_tests::workspace_root();
+    let css_path_buf = ws_root.join("apps/showcase/views/component_gallery.css");
+    let css_path = css_path_buf.to_string_lossy().replace('\\', "/");
+    let mut css_src = std::fs::read_to_string(&css_path_buf).expect("read component_gallery.css");
     css_src.push_str("\n/* live css hot-reload verification */\n");
     editor.jsons.clear();
-    editor.send_buffer_update(css_path, &css_src);
+    editor.send_buffer_update(&css_path, &css_src);
     pump_until(driver, bridge, session, editor, |_, ed, _, _| {
         ed.jsons.iter().any(|j| j.contains(r#""kind":"compileOk""#))
             && ed.jsons.iter().any(|j| j.contains(r#""reloadCount":2"#))
@@ -228,7 +232,7 @@ fn verify_virtual_css_and_component_reload(
         editor.jsons
     );
 
-    let comp_dir = Path::new("apps/showcase/views/components");
+    let comp_dir = ws_root.join("apps/showcase/views/components");
     let first_comp = std::fs::read_dir(comp_dir)
         .expect("read components dir")
         .flatten()
@@ -248,14 +252,15 @@ fn verify_virtual_css_and_component_reload(
     let (_, _, _, before_kit_rgba) =
         decode_rle_rgba_frame(editor.frames.last().expect("frame before kit swap"))
             .expect("decode before kit swap");
-    let kit_path = "crates/ui/themes/material.css";
-    let mut kit_src = std::fs::read_to_string(kit_path).expect("read themes/material.css");
+    let kit_path = ws_root.join("crates/ui/themes/material.css");
+    let kit_rel = kit_path.to_string_lossy().replace('\\', "/");
+    let mut kit_src = std::fs::read_to_string(&kit_path).expect("read themes/material.css");
     kit_src.push_str(
         "\n[data-theme=\"material\"] {\n  --md-sys-color-surface: #14362b;\n  --krui-bg: #14362b;\n}\n",
     );
     editor.jsons.clear();
     editor.frames.clear();
-    editor.send_buffer_update(kit_path, &kit_src);
+    editor.send_buffer_update(&kit_rel, &kit_src);
     pump_until(driver, bridge, session, editor, |_, ed, _, _| {
         ed.jsons.iter().any(|j| j.contains(r#""kind":"compileOk""#))
             && ed.jsons.iter().any(|j| j.contains(r#""reloadCount":4"#))

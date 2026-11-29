@@ -196,3 +196,60 @@ fn preview_registry_and_dyn_signal_work_in_ui_types() {
         .expect("set count");
     assert_eq!(sig.get_untracked(), 42);
 }
+
+#[test]
+fn prevent_default_scope_guards_isolate_nested_early_return_and_panic() {
+    use krui_ui_types::{
+        prevent_default_wheel, scope_prevent_default_key, scope_prevent_default_wheel,
+        take_prevent_default_wheel, PreventDefaultKeyGuard, PreventDefaultWheelGuard,
+    };
+
+    // Nested dispatch preserves outer flag without leaking inner state.
+    let ((), outer_key_prevented) = scope_prevent_default_key(|| {
+        prevent_default_key();
+        let ((), inner_key_prevented) = scope_prevent_default_key(|| {});
+        assert!(!inner_key_prevented);
+    });
+    assert!(outer_key_prevented);
+    assert!(!take_prevent_default_key());
+
+    // Early return drops guard and restores clean state.
+    fn early_return_key() -> bool {
+        let _guard = PreventDefaultKeyGuard::enter();
+        prevent_default_key();
+        true
+    }
+    assert!(early_return_key());
+    assert!(!take_prevent_default_key());
+
+    // Unwinding panic inside scope restores outer state cleanly.
+    let panicked = std::panic::catch_unwind(|| {
+        let _ = scope_prevent_default_key(|| {
+            prevent_default_key();
+            panic!("simulated handler panic");
+        });
+    });
+    assert!(panicked.is_err());
+    assert!(!take_prevent_default_key());
+
+    // Wheel guard: nested + early return + unwind.
+    let ((), outer_wheel_prevented) = scope_prevent_default_wheel(|| {
+        prevent_default_wheel();
+        let ((), inner_wheel_prevented) = scope_prevent_default_wheel(|| {});
+        assert!(!inner_wheel_prevented);
+        let early = || {
+            let _g = PreventDefaultWheelGuard::enter();
+            prevent_default_wheel();
+        };
+        early();
+        let res = std::panic::catch_unwind(|| {
+            let _ = scope_prevent_default_wheel(|| {
+                prevent_default_wheel();
+                panic!("wheel panic");
+            });
+        });
+        assert!(res.is_err());
+    });
+    assert!(outer_wheel_prevented);
+    assert!(!take_prevent_default_wheel());
+}

@@ -40,6 +40,96 @@ pub fn take_prevent_default_wheel() -> bool {
     PREVENT_DEFAULT_WHEEL.with(|flag| flag.replace(false))
 }
 
+/// RAII scope guard isolating the thread-local `prevent_default_key` flag for one event dispatch.
+///
+/// Saves any enclosing flag on entry, resets the active flag to `false`, and restores the enclosing
+/// flag on [`Drop`] so early returns, nested dispatches, or panics never leak stale state.
+pub struct PreventDefaultKeyGuard {
+    prev: bool,
+    restored: bool,
+}
+
+impl PreventDefaultKeyGuard {
+    /// Saves the enclosing flag, resets the current flag to `false`, and returns an active guard.
+    #[must_use]
+    pub fn enter() -> Self {
+        let prev = PREVENT_DEFAULT_KEY.with(|flag| flag.replace(false));
+        Self {
+            prev,
+            restored: false,
+        }
+    }
+
+    /// Consumes the guard, returning whether `prevent_default_key()` was triggered inside this scope
+    /// and restoring the enclosing flag.
+    #[must_use]
+    pub fn take_and_restore(mut self) -> bool {
+        self.restored = true;
+        PREVENT_DEFAULT_KEY.with(|flag| flag.replace(self.prev))
+    }
+}
+
+impl Drop for PreventDefaultKeyGuard {
+    fn drop(&mut self) {
+        if !self.restored {
+            PREVENT_DEFAULT_KEY.with(|flag| flag.set(self.prev));
+        }
+    }
+}
+
+/// Runs `f` inside an isolated `prevent_default_key` scope, returning `(result, prevented)`.
+pub fn scope_prevent_default_key<R>(f: impl FnOnce() -> R) -> (R, bool) {
+    let guard = PreventDefaultKeyGuard::enter();
+    let result = f();
+    let prevented = guard.take_and_restore();
+    (result, prevented)
+}
+
+/// RAII scope guard isolating the thread-local `prevent_default_wheel` flag for one event dispatch.
+///
+/// Saves any enclosing flag on entry, resets the active flag to `false`, and restores the enclosing
+/// flag on [`Drop`] so early returns, nested dispatches, or panics never leak stale state.
+pub struct PreventDefaultWheelGuard {
+    prev: bool,
+    restored: bool,
+}
+
+impl PreventDefaultWheelGuard {
+    /// Saves the enclosing flag, resets the current flag to `false`, and returns an active guard.
+    #[must_use]
+    pub fn enter() -> Self {
+        let prev = PREVENT_DEFAULT_WHEEL.with(|flag| flag.replace(false));
+        Self {
+            prev,
+            restored: false,
+        }
+    }
+
+    /// Consumes the guard, returning whether `prevent_default_wheel()` was triggered inside this
+    /// scope and restoring the enclosing flag.
+    #[must_use]
+    pub fn take_and_restore(mut self) -> bool {
+        self.restored = true;
+        PREVENT_DEFAULT_WHEEL.with(|flag| flag.replace(self.prev))
+    }
+}
+
+impl Drop for PreventDefaultWheelGuard {
+    fn drop(&mut self) {
+        if !self.restored {
+            PREVENT_DEFAULT_WHEEL.with(|flag| flag.set(self.prev));
+        }
+    }
+}
+
+/// Runs `f` inside an isolated `prevent_default_wheel` scope, returning `(result, prevented)`.
+pub fn scope_prevent_default_wheel<R>(f: impl FnOnce() -> R) -> (R, bool) {
+    let guard = PreventDefaultWheelGuard::enter();
+    let result = f();
+    let prevented = guard.take_and_restore();
+    (result, prevented)
+}
+
 /// Return-type adapter for `onkeydown` / `onwheel` / `InputTarget` closures.
 pub trait KeydownOutcome {
     /// Converts `self` into `true` if the default action should be prevented.

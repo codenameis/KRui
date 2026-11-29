@@ -2,17 +2,14 @@
 
 use krui_style::{Affine2, Color};
 use krui_ui_types::{
-    CanvasCommand, CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasGradient, CanvasLineCap,
-    CanvasLineJoin, CanvasTextAlign, PathSegment, Size,
+    CanvasCommand, CanvasFillRule, CanvasGradient, CanvasLineCap, CanvasLineJoin, CanvasTextAlign,
+    PathSegment, Size,
 };
-use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{Clamped, JsCast};
 
 pub(crate) struct CanvasBinding {
-    canvas: web_sys::HtmlCanvasElement,
-    draw: Rc<RefCell<Option<CanvasDraw>>>,
     observer: web_sys::ResizeObserver,
     _observer_cb: Closure<dyn FnMut(js_sys::Array)>,
 }
@@ -24,45 +21,25 @@ impl Drop for CanvasBinding {
 }
 
 impl CanvasBinding {
-    pub(crate) fn new(
-        canvas: web_sys::HtmlCanvasElement,
-        draw: CanvasDraw,
-        session: krui_signals::ReactiveSession,
-    ) -> Option<Self> {
-        let shared_draw = Rc::new(RefCell::new(Some(draw)));
-        let canvas_for_obs = canvas.clone();
-        let draw_for_obs = Rc::clone(&shared_draw);
+    pub(crate) fn new(canvas: web_sys::HtmlCanvasElement, on_resize: Rc<dyn Fn()>) -> Option<Self> {
         let observer_cb = Closure::wrap(Box::new(move |_: js_sys::Array| {
-            let Some(draw_fn) = draw_for_obs.borrow().as_ref().cloned() else {
-                return;
-            };
-            session.enter(|| {
-                krui_signals::untracked(|| render_canvas_now(&canvas_for_obs, &draw_fn));
-            });
+            on_resize();
         }) as Box<dyn FnMut(js_sys::Array)>);
         let observer = web_sys::ResizeObserver::new(observer_cb.as_ref().unchecked_ref()).ok()?;
         observer.observe(canvas.as_ref());
-        let binding = Self {
-            canvas,
-            draw: shared_draw,
+        Some(Self {
             observer,
             _observer_cb: observer_cb,
-        };
-        binding.redraw();
-        Some(binding)
+        })
     }
+}
 
-    pub(crate) fn set_draw(&self, draw: CanvasDraw) {
-        *self.draw.borrow_mut() = Some(draw);
-        self.redraw();
-    }
-
-    pub(crate) fn redraw(&self) {
-        let Some(draw) = self.draw.borrow().as_ref().cloned() else {
-            return;
-        };
-        render_canvas_now(&self.canvas, &draw);
-    }
+pub(crate) fn canvas_logical_size(canvas: &web_sys::HtmlCanvasElement) -> Size {
+    let rect = canvas.get_bounding_client_rect();
+    Size::new(
+        (rect.width() as f32).max(1.0),
+        (rect.height() as f32).max(1.0),
+    )
 }
 
 fn color_css(c: Color) -> String {
@@ -70,16 +47,17 @@ fn color_css(c: Color) -> String {
     format!("rgba({}, {}, {}, {alpha:.4})", c.r, c.g, c.b)
 }
 
-fn render_canvas_now(canvas: &web_sys::HtmlCanvasElement, draw: &CanvasDraw) {
-    let rect = canvas.get_bounding_client_rect();
-    let css_w = (rect.width() as f32).max(1.0);
-    let css_h = (rect.height() as f32).max(1.0);
+pub(crate) fn render_canvas_commands(
+    canvas: &web_sys::HtmlCanvasElement,
+    size: Size,
+    commands: &[CanvasCommand],
+) {
     let dpr = web_sys::window()
         .map(|w| w.device_pixel_ratio() as f32)
         .unwrap_or(1.0)
         .max(1.0);
-    let px_w = (css_w * dpr).round().max(1.0) as u32;
-    let px_h = (css_h * dpr).round().max(1.0) as u32;
+    let px_w = (size.width * dpr).round().max(1.0) as u32;
+    let px_h = (size.height * dpr).round().max(1.0) as u32;
     if canvas.width() != px_w {
         canvas.set_width(px_w);
     }
@@ -92,13 +70,11 @@ fn render_canvas_now(canvas: &web_sys::HtmlCanvasElement, draw: &CanvasDraw) {
     let Ok(ctx2d) = obj.dyn_into::<web_sys::CanvasRenderingContext2d>() else {
         return;
     };
-    let mut rec = CanvasContext2D::with_size(css_w, css_h);
-    draw.draw(&mut rec, Size::new(css_w, css_h));
     let _ = ctx2d.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
     ctx2d.clear_rect(0.0, 0.0, px_w as f64, px_h as f64);
     ctx2d.save();
     let _ = ctx2d.scale(dpr as f64, dpr as f64);
-    for cmd in rec.commands() {
+    for cmd in commands {
         execute_command(&ctx2d, cmd, dpr);
     }
     ctx2d.restore();

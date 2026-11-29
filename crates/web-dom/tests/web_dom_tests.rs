@@ -231,6 +231,17 @@ fn ime_composition_and_wheel_work() {
                 }
             ));
         });
+        assert!(!krui_ui_types::take_prevent_default_wheel());
+        tree.set_on_keydown(ids[1], |k: String| {
+            if k == "Escape" {
+                krui_ui_types::prevent_default_key();
+            }
+        });
+        with_mock(&tree, |m| {
+            assert!(m.dispatch_keydown(ids[1], "Escape"));
+            assert!(!m.dispatch_keydown(ids[1], "a"));
+        });
+        assert!(!krui_ui_types::take_prevent_default_key());
         assert_eq!(&*committed_inputs.borrow(), &["한".to_string()]);
         assert_eq!(&*wheel_vals.borrow(), &[120.0]);
     });
@@ -315,6 +326,155 @@ fn svg_src_and_compact_svg_mount_record_dom_mutations() {
         krui_web::static_ir::mount_static_svg_compact(&mut tree, ids[1], bytes);
         with_mock(&tree, |m| {
             assert_eq!(m.node(ids[1]).unwrap().svg_template.as_ref(), Some(&tpl));
+        });
+    });
+}
+
+fn mount_reentrant_test_scene(
+    tree: &mut WebDomTree,
+    count: Signal<i32>,
+    draw_ticks: Signal<i32>,
+    show_child: Signal<bool>,
+) -> Vec<krui_web::DomNodeId> {
+    static NODES: [StaticNodeDesc; 4] = [
+        StaticNodeDesc {
+            tag: "div",
+            ..StaticNodeDesc::BLANK
+        },
+        StaticNodeDesc {
+            parent_slot: Some(0),
+            tag: "button",
+            is_button: true,
+            ..StaticNodeDesc::BLANK
+        },
+        StaticNodeDesc {
+            parent_slot: Some(0),
+            tag: "canvas",
+            is_canvas: true,
+            ..StaticNodeDesc::BLANK
+        },
+        StaticNodeDesc {
+            parent_slot: Some(0),
+            ..StaticNodeDesc::ANCHOR
+        },
+    ];
+    tree.mount(WebViewFragment::new(move |t, p| {
+        let slots = mount_static_nodes(t, p, &NODES);
+        t.bind_dynamic_text(slots[1], move || format!("clicks={}", count.get()));
+        t.set_on_click(slots[1], move || {
+            count.set(count.get_untracked() + 1);
+            show_child.set(!show_child.get_untracked());
+        });
+        t.bind_dynamic_attr(slots[0], "data-draw-ticks", move || {
+            Some(draw_ticks.get().to_string())
+        });
+        t.set_canvas_draw(
+            slots[2],
+            CanvasDraw::new(move |ctx, _| {
+                let c = count.get();
+                draw_ticks.set(c + 1);
+                ctx.fill_circle(10.0, 10.0, (c as f32) + 5.0, Color::BLACK);
+            }),
+        );
+        t.attach_if_to_anchor(
+            Some(slots[0]),
+            slots[3],
+            move || show_child.get().then_some(0),
+            vec![Rc::new(|sub_t, sub_p| {
+                static SPAN: [StaticNodeDesc; 1] = [StaticNodeDesc {
+                    tag: "span",
+                    ..StaticNodeDesc::BLANK
+                }];
+                let s = mount_static_nodes(sub_t, sub_p, &SPAN);
+                sub_t.set_on_click(s[0], || {});
+                s
+            })],
+        );
+        slots
+    }))
+}
+
+#[test]
+fn reentrant_signal_updates_inside_events_canvas_and_replace_root_never_borrow_panic() {
+    let session = ReactiveSession::new();
+    session.enter(|| {
+        let count = Signal::new(0_i32);
+        let draw_ticks = Signal::new(0_i32);
+        let show_child = Signal::new(true);
+        let mut tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
+        let ids = mount_reentrant_test_scene(&mut tree, count, draw_ticks, show_child);
+
+        for cb in with_mock(&tree, |m| m.click_handlers(ids[1])) {
+            cb();
+        }
+        with_mock(&tree, |m| {
+            assert_eq!(m.node(ids[1]).unwrap().text, "clicks=1");
+            assert_eq!(
+                m.node(ids[0])
+                    .unwrap()
+                    .attrs
+                    .get("data-draw-ticks")
+                    .map(String::as_str),
+                Some("2")
+            );
+        });
+
+        let new_ids = tree.replace_root(WebViewFragment::new(|t, p| {
+            static NEW_ROOT: [StaticNodeDesc; 1] = [StaticNodeDesc {
+                tag: "section",
+                static_text: Some("replaced"),
+                ..StaticNodeDesc::BLANK
+            }];
+            mount_static_nodes(t, p, &NEW_ROOT)
+        }));
+        with_mock(&tree, |m| {
+            assert_eq!(m.node(new_ids[0]).unwrap().text, "replaced");
+            assert_eq!(m.active_listener_count(), 0);
+        });
+    });
+}
+
+#[test]
+fn view_tree_backend_contract_mounts_generically_on_web_dom() {
+    use krui_ui_types::ViewTreeBackend;
+
+    fn mount_via_contract<B: ViewTreeBackend>(backend: &mut B) -> Vec<B::NodeId> {
+        static NODES: [StaticNodeDesc; 2] = [
+            StaticNodeDesc {
+                tag: "div",
+                ..StaticNodeDesc::BLANK
+            },
+            StaticNodeDesc {
+                parent_slot: Some(0),
+                tag: "svg",
+                ..StaticNodeDesc::BLANK
+            },
+        ];
+        backend.begin_mount_batch();
+        let ids = backend.mount_static_nodes(None, &NODES);
+        backend.set_node_attr(ids[0], "data-contract", "ok");
+        backend.mount_static_svg_asset(ids[1], || b"<svg/>", "icons/test.svg");
+        backend.end_mount_batch();
+        ids
+    }
+
+    let session = ReactiveSession::new();
+    session.enter(|| {
+        let mut tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
+        let ids = mount_via_contract(&mut tree);
+        with_mock(&tree, |m| {
+            assert_eq!(
+                m.node(ids[0])
+                    .unwrap()
+                    .attrs
+                    .get("data-contract")
+                    .map(String::as_str),
+                Some("ok")
+            );
+            assert_eq!(
+                m.node(ids[1]).unwrap().svg_src.as_deref(),
+                Some("icons/test.svg")
+            );
         });
     });
 }

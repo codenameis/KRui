@@ -255,7 +255,13 @@ fn bind_single_paint_slot(
             tree.bind_paint_eval(
                 node_id,
                 move || match eval_template_expr(&expr, reg.as_ref()) {
-                    Value::FastTransform(ft) => Transform2D::from(ft),
+                    Value::FastTransform(ft) => Transform2D::from_fast_path(
+                        ft.translate_x,
+                        ft.translate_y,
+                        ft.scale_x,
+                        ft.scale_y,
+                        ft.rotate_deg,
+                    ),
                     _ => Transform2D::default(),
                 },
                 |p, tf| p.transform = tf,

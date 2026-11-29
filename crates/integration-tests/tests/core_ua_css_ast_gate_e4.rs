@@ -88,10 +88,10 @@ const VISUAL_SEMANTICS_ALLOWLIST: &[(&str, &str)] = &[
     ("paint.rs", "SemanticRole::Canvas"),
     ("scoped_tokens.rs", "_tag:html"),
     ("scoped_tokens.rs", "_tag:body"),
-    ("paint_canvas.rs", "SemanticRole::Checkbox"),
-    ("paint_canvas.rs", "SemanticRole::RadioButton"),
-    ("paint_canvas.rs", "SemanticRole::Slider"),
-    ("paint_canvas.rs", "SemanticRole::ComboBox"),
+    ("paint_controls.rs", "SemanticRole::Checkbox"),
+    ("paint_controls.rs", "SemanticRole::RadioButton"),
+    ("paint_controls.rs", "SemanticRole::Slider"),
+    ("paint_controls.rs", "SemanticRole::ComboBox"),
     ("paint_text.rs", "SemanticRole::Button"),
     ("paint_text.rs", "SemanticRole::ComboBox"),
     ("paint_text.rs", "SemanticRole::TextInput"),
@@ -113,9 +113,9 @@ const VISUAL_SEMANTICS_ALLOWLIST: &[(&str, &str)] = &[
 
 #[test]
 fn syn_ast_gate_forbids_visual_tag_or_role_branching_in_core_and_renderer() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    assert_renderer_has_zero_tag_or_role_branches(root);
-    assert_core_visual_files_obey_allowlist(root);
+    let root = krui_integration_tests::workspace_root();
+    assert_renderer_has_zero_tag_or_role_branches(&root);
+    assert_core_visual_files_obey_allowlist(&root);
 }
 
 fn assert_renderer_has_zero_tag_or_role_branches(root: &Path) {

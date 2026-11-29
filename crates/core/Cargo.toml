@@ -10,7 +10,7 @@ default = []
 preview = ["krui-ui-types/preview"]
 
 [dependencies]
-krui-signals = { workspace = true }
+krui-signals = { workspace = true, features = ["tokio"] }
 krui-style = { workspace = true }
 krui-ui-types = { workspace = true, features = ["image-decode", "svg-runtime"] }
 krui-stylo-bridge = { workspace = true }
@@ -18,8 +18,6 @@ krui-layout = { workspace = true }
 krui-text = { workspace = true }
 krui-a11y = { workspace = true }
 image = { workspace = true }
-accesskit = { workspace = true }
-taffy = { workspace = true }
 unicode-segmentation = { workspace = true }
 slotmap = { workspace = true }
 

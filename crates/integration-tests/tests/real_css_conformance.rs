@@ -30,25 +30,71 @@ fn real_tailwind_v4_and_w3c_conformance_bidirectional_ratchet() {
 
     let oracle = parse_oracle_json(&oracle_text);
     let gaps = parse_known_gaps_toml(&gaps_text);
+    let (passed, total) = verify_tailwind_ratchet(&normal_css, &opt_css, &oracle, &gaps);
+    assert!(total > 0 && passed == total);
+}
 
+#[test]
+fn compacted_release_css_preserves_full_tailwind_v4_conformance() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fix_dir = root.join("tests/fixtures/real_css");
+    let tw_dir = fix_dir.join("tailwind_v4");
+
+    let oracle_text =
+        std::fs::read_to_string(tw_dir.join("oracle.json")).expect("read oracle.json");
+    let normal_css =
+        std::fs::read_to_string(tw_dir.join("tailwind_v4.css")).expect("read tailwind_v4.css");
+    let opt_css = std::fs::read_to_string(tw_dir.join("tailwind_v4.optimize.css"))
+        .expect("read tailwind_v4.optimize.css");
+    let gaps_text =
+        std::fs::read_to_string(fix_dir.join("KNOWN_GAPS.toml")).expect("read KNOWN_GAPS.toml");
+
+    let compacted_normal = krui_compiler::compact_css_for_release(&normal_css);
+    let compacted_opt = krui_compiler::compact_css_for_release(&opt_css);
+    assert!(
+        compacted_normal.len() < normal_css.len(),
+        "compacted normal CSS ({}) should be smaller than raw ({})",
+        compacted_normal.len(),
+        normal_css.len()
+    );
+    assert!(
+        !compacted_normal.contains("/* "),
+        "compacted release CSS should strip formatting/license comments"
+    );
+
+    let oracle = parse_oracle_json(&oracle_text);
+    let gaps = parse_known_gaps_toml(&gaps_text);
+    let (raw_passed, raw_total) = verify_tailwind_ratchet(&normal_css, &opt_css, &oracle, &gaps);
+    let (compact_passed, compact_total) =
+        verify_tailwind_ratchet(&compacted_normal, &compacted_opt, &oracle, &gaps);
+    assert_eq!(compact_total, raw_total);
+    assert_eq!(compact_passed, raw_passed);
+}
+
+fn verify_tailwind_ratchet(
+    normal_css: &str,
+    opt_css: &str,
+    oracle: &real_css_support::json_oracle::OracleDocument,
+    gaps: &[KnownGap],
+) -> (usize, usize) {
     let mut outcomes = Vec::new();
     run_all_probe_checks(&oracle.probes, &mut outcomes);
     evaluate_tailwind_suite(
         "tailwind_normal",
-        &normal_css,
+        normal_css,
         oracle.viewport,
         &oracle.tailwind_normal,
         &mut outcomes,
     );
     evaluate_tailwind_suite(
         "tailwind_optimize",
-        &opt_css,
+        opt_css,
         oracle.viewport,
         &oracle.tailwind_optimize,
         &mut outcomes,
     );
 
-    let summary = evaluate_bidirectional_ratchet(&outcomes, &gaps);
+    let summary = evaluate_bidirectional_ratchet(&outcomes, gaps);
     let pct = if summary.total_count == 0 {
         0.0
     } else {
@@ -69,6 +115,7 @@ fn real_tailwind_v4_and_w3c_conformance_bidirectional_ratchet() {
         summary.unexpected_regressions,
         summary.stale_gaps_now_passing
     );
+    (summary.passed_count, summary.total_count)
 }
 
 #[test]

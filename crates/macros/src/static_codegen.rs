@@ -56,9 +56,17 @@ pub(crate) fn expand_compiled_doc_static(
     )?;
     let unstyled = doc.unstyled;
     let sheets = &doc.stylesheets;
+    let compact_sheets: Vec<String> = doc
+        .stylesheets
+        .iter()
+        .map(|s| krui_compiler::compact_css_for_release(s))
+        .collect();
     Ok(quote! {{
         #(#tracked_file_tokens)* #(#warning_tokens)*
+        #[cfg(debug_assertions)]
         static __KRUI_SHEETS: &[&str] = &[#(#sheets),*];
+        #[cfg(not(debug_assertions))]
+        static __KRUI_SHEETS: &[&str] = &[#(#compact_sheets),*];
         static __KRUI_NODES: &[::krui::__private::core::static_ir::StaticNodeDesc] = &[
             #(#node_descs),*
         ];

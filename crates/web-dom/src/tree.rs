@@ -5,6 +5,7 @@ use crate::mock_backend::MockDomBackend;
 use crate::slots::{SharedSlotRegistry, SlotHostRegistry};
 use krui_signals::{ReactiveSession, Scope};
 use krui_style::ColorSchemePreference;
+use krui_ui_types::{CanvasContext2D, CanvasDraw};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -83,6 +84,7 @@ pub(crate) struct NodeMeta {
     pub(crate) children: Vec<DomNodeId>,
     pub(crate) anchor_mounted: Vec<DomNodeId>,
     pub(crate) anchor_cleanup: Option<Rc<dyn Fn()>>,
+    pub(crate) canvas_draw: Option<CanvasDraw>,
     pub(crate) is_value_control: bool,
     pub(crate) html_id: Option<String>,
 }
@@ -191,12 +193,13 @@ impl WebDomTree {
 
     /// Clears mounted nodes, resets `root_scope`, and mounts the fragment produced by `build`.
     pub fn replace_root_with(&mut self, build: impl FnOnce() -> WebViewFragment) -> Vec<DomNodeId> {
-        let old_roots = {
+        let (old_scope, old_roots) = {
             let mut guard = self.inner.borrow_mut();
-            guard.root_scope.dispose();
-            guard.root_scope = Scope::new();
-            std::mem::take(&mut guard.roots)
+            let old_scope = std::mem::replace(&mut guard.root_scope, Scope::new());
+            let old_roots = std::mem::take(&mut guard.roots);
+            (old_scope, old_roots)
         };
+        old_scope.dispose();
         for root_id in old_roots {
             self.remove_subtree(root_id);
         }
@@ -260,9 +263,22 @@ impl WebDomTree {
         guard.embedded_fonts.insert(key.to_string(), bytes);
     }
 
-    /// Requests immediate redraw of `<canvas>` node `id`.
+    /// Requests immediate redraw of `<canvas>` node `id` without holding any `RefCell` borrow across user `draw`.
     pub fn request_canvas_redraw(&self, id: DomNodeId) {
-        self.inner.borrow_mut().backend.request_canvas_redraw(id);
+        let (draw, size) = {
+            let guard = self.inner.borrow();
+            let Some(draw) = guard.nodes.get(&id).and_then(|m| m.canvas_draw.clone()) else {
+                return;
+            };
+            let size = guard.backend.canvas_logical_size(id);
+            (draw, size)
+        };
+        let mut ctx = CanvasContext2D::with_size(size.width, size.height);
+        draw.draw(&mut ctx, size);
+        self.inner
+            .borrow_mut()
+            .backend
+            .submit_canvas_commands(id, size, ctx.commands());
     }
 
     /// Drains recorded mutations when backed by [`MockDomBackend`].
@@ -286,6 +302,7 @@ impl WebDomTree {
                 children: Vec::new(),
                 anchor_mounted: Vec::new(),
                 anchor_cleanup: None,
+                canvas_draw: None,
                 is_value_control,
                 html_id: html_id.map(str::to_string),
             },

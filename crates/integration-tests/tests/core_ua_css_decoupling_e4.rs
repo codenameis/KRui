@@ -8,7 +8,6 @@
 use krui::*;
 use krui_compiler::compile_krui_source;
 use krui_preview::mount_compiled_document;
-use std::path::Path;
 
 fn mount_css_doc(src: &str, vw: u32, vh: u32) -> (ViewTree, PaintScene) {
     let doc = compile_krui_source(src).unwrap_or_else(|e| panic!("compile failed: {e:?}"));
@@ -358,7 +357,7 @@ fn canvas_clear_color_propagates_from_root_and_body_css() {
 
 #[test]
 fn ua_tag_defaults_come_from_css_and_are_overridable() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = krui_integration_tests::workspace_root();
     assert!(
         !root.join("crates/compiler/src/css_unstyled.rs").exists(),
         "css_unstyled.rs must be replaced by UA CSS text"

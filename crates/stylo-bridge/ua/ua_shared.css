@@ -1,9 +1,3 @@
-/* ==========================================================================
- * [KRUI SHARED UA TAG DEFAULTS]
- * Loaded before themed `.krui-sys` presets so semantic HTML5 tag defaults
- * live entirely in UA CSS rather than Rust code.
- * ========================================================================== */
-
 @property --krui-text-box {
     syntax: "*";
     inherits: false;

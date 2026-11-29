@@ -1,0 +1,39 @@
+[package]
+name = "krui-integration-tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Workspace integration tests for KRui (isolated from root krui crate dev-dependencies)"
+
+[features]
+default = ["desktop"]
+desktop = ["krui/desktop"]
+preview = ["desktop", "krui/preview", "krui-ui/preview", "krui-compiler/preview"]
+
+[dev-dependencies]
+krui = { workspace = true }
+krui-a11y = { workspace = true }
+krui-cli = { workspace = true }
+krui-compiler = { workspace = true }
+krui-core = { workspace = true }
+krui-engine-host = { workspace = true }
+krui-layout = { workspace = true }
+krui-patterns = { workspace = true }
+krui-preview = { workspace = true }
+krui-renderer = { workspace = true }
+krui-signals = { workspace = true, features = ["tokio"] }
+krui-style = { workspace = true }
+krui-text = { workspace = true }
+krui-ui = { workspace = true }
+krui-ui-types = { workspace = true }
+krui-winit = { workspace = true }
+accesskit = { workspace = true }
+image = { workspace = true }
+syn = { workspace = true }
+tokio = { workspace = true }
+wgpu = { workspace = true }
+winit = { workspace = true }
+
+[lints]
+workspace = true

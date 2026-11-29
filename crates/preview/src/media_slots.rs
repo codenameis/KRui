@@ -2,17 +2,10 @@
 
 use crate::eval::eval_interpolated_parts;
 use crate::slots::bind_interpolated;
-use krui_compiler::{
-    CompiledFillRule, CompiledLineCap, CompiledLineJoin, CompiledNode, CompiledPathSegment,
-    CompiledSvgColor, CompiledSvgData, CompiledSvgOp, CompiledTextPart,
-};
-use krui_core::{
-    CanvasFillRule, CanvasLineCap, CanvasLineJoin, NodeId, PathSegment, RegistryRef, SvgColor,
-    SvgVectorOp, SvgVectorTemplate, ViewTree,
-};
+use krui_compiler::{CompiledNode, CompiledTextPart};
+use krui_core::{NodeId, RegistryRef, ViewTree};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 thread_local! {
     static PREVIEW_DOC_BASE_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
@@ -57,7 +50,7 @@ pub(crate) fn bind_media_slots(
         |t, id, f| t.bind_dynamic_link_href(id, f),
     );
     if let Some(svg) = &node.svg_data {
-        tree.set_node_svg_template(node_id, convert_svg_template(svg));
+        tree.set_node_svg_template(node_id, svg.to_template());
     }
     bind_svg_src_slot(tree, node_id, node, registry);
 }
@@ -193,172 +186,4 @@ pub(crate) fn resolve_preview_asset_path(raw: &str, base_dir: Option<&Path>) -> 
         return dir.join(p);
     }
     p.to_path_buf()
-}
-
-fn convert_svg_template(svg: &CompiledSvgData) -> SvgVectorTemplate {
-    let ops: Vec<SvgVectorOp> = svg.ops.iter().map(convert_svg_op).collect();
-    SvgVectorTemplate {
-        view_box: svg.view_box,
-        intrinsic_size: svg.intrinsic_size,
-        ops: Arc::from(ops),
-    }
-}
-
-fn convert_svg_color(color: CompiledSvgColor) -> SvgColor {
-    match color {
-        CompiledSvgColor::Explicit(c) => SvgColor::Explicit(c),
-        CompiledSvgColor::CurrentColor => SvgColor::CurrentColor,
-    }
-}
-
-fn convert_path_segment(seg: &CompiledPathSegment) -> PathSegment {
-    match *seg {
-        CompiledPathSegment::MoveTo(x, y) => PathSegment::MoveTo(x, y),
-        CompiledPathSegment::LineTo(x, y) => PathSegment::LineTo(x, y),
-        CompiledPathSegment::QuadTo { cx, cy, x, y } => PathSegment::QuadTo { cx, cy, x, y },
-        CompiledPathSegment::CubicTo {
-            c1x,
-            c1y,
-            c2x,
-            c2y,
-            x,
-            y,
-        } => PathSegment::CubicTo {
-            c1x,
-            c1y,
-            c2x,
-            c2y,
-            x,
-            y,
-        },
-        CompiledPathSegment::Arc {
-            cx,
-            cy,
-            rx,
-            ry,
-            start_rad,
-            sweep_rad,
-            x_rotation_rad,
-        } => PathSegment::Arc {
-            cx,
-            cy,
-            rx,
-            ry,
-            start_rad,
-            sweep_rad,
-            x_rotation_rad,
-        },
-        CompiledPathSegment::Close => PathSegment::Close,
-    }
-}
-
-fn convert_svg_op(op: &CompiledSvgOp) -> SvgVectorOp {
-    match op {
-        CompiledSvgOp::FillRect {
-            x,
-            y,
-            w,
-            h,
-            radius,
-            color,
-        } => SvgVectorOp::FillRect {
-            x: *x,
-            y: *y,
-            w: *w,
-            h: *h,
-            radius: *radius,
-            color: convert_svg_color(*color),
-        },
-        CompiledSvgOp::StrokeRect {
-            x,
-            y,
-            w,
-            h,
-            line_width,
-            color,
-        } => SvgVectorOp::StrokeRect {
-            x: *x,
-            y: *y,
-            w: *w,
-            h: *h,
-            line_width: *line_width,
-            color: convert_svg_color(*color),
-        },
-        other => convert_svg_circle_or_path(other),
-    }
-}
-
-fn convert_fill_rule(rule: CompiledFillRule) -> CanvasFillRule {
-    match rule {
-        CompiledFillRule::NonZero => CanvasFillRule::NonZero,
-        CompiledFillRule::EvenOdd => CanvasFillRule::EvenOdd,
-    }
-}
-
-fn convert_line_cap(cap: CompiledLineCap) -> CanvasLineCap {
-    match cap {
-        CompiledLineCap::Butt => CanvasLineCap::Butt,
-        CompiledLineCap::Round => CanvasLineCap::Round,
-        CompiledLineCap::Square => CanvasLineCap::Square,
-    }
-}
-
-fn convert_line_join(join: CompiledLineJoin) -> CanvasLineJoin {
-    match join {
-        CompiledLineJoin::Miter => CanvasLineJoin::Miter,
-        CompiledLineJoin::Round => CanvasLineJoin::Round,
-        CompiledLineJoin::Bevel => CanvasLineJoin::Bevel,
-    }
-}
-
-fn convert_svg_circle_or_path(op: &CompiledSvgOp) -> SvgVectorOp {
-    match op {
-        CompiledSvgOp::FillCircle {
-            cx,
-            cy,
-            radius,
-            color,
-        } => SvgVectorOp::FillCircle {
-            cx: *cx,
-            cy: *cy,
-            radius: *radius,
-            color: convert_svg_color(*color),
-        },
-        CompiledSvgOp::StrokeCircle {
-            cx,
-            cy,
-            radius,
-            line_width,
-            color,
-        } => SvgVectorOp::StrokeCircle {
-            cx: *cx,
-            cy: *cy,
-            radius: *radius,
-            line_width: *line_width,
-            color: convert_svg_color(*color),
-        },
-        CompiledSvgOp::FillPath {
-            segments,
-            fill_rule,
-            color,
-        } => SvgVectorOp::FillPath {
-            segments: segments.iter().map(convert_path_segment).collect(),
-            fill_rule: convert_fill_rule(*fill_rule),
-            color: convert_svg_color(*color),
-        },
-        CompiledSvgOp::StrokePath {
-            segments,
-            line_width,
-            line_cap,
-            line_join,
-            color,
-        } => SvgVectorOp::StrokePath {
-            segments: segments.iter().map(convert_path_segment).collect(),
-            line_width: *line_width,
-            line_cap: convert_line_cap(*line_cap),
-            line_join: convert_line_join(*line_join),
-            color: convert_svg_color(*color),
-        },
-        _ => unreachable!(),
-    }
 }

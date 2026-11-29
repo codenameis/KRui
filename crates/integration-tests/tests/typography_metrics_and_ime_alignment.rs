@@ -9,7 +9,7 @@ use std::path::Path;
 
 const ROBOTO_TTF_PATH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/crates/ui/assets/fonts/Roboto-Variable.ttf"
+    "/../../crates/ui/assets/fonts/Roboto-Variable.ttf"
 );
 
 fn roboto_font_face_rule(family: &str, overrides: FontFaceMetricsOverride) -> FontFaceRule {

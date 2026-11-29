@@ -10,9 +10,9 @@ use crate::view_tree::semantics::sync_semantic_visibility;
 use crate::view_tree::transitions::commit_node_transitions_from_style;
 use crate::view_tree::{unmount_node_subtree, NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
+use krui_layout::LayoutNodeId as TaffyNodeId;
 use krui_style::{sanitize_untrusted_text, CompiledStyle, DisplayMode, PaintStyle, TextStyle};
 use krui_stylo_bridge::{BoxMeta, PseudoElementKind, StyloNodeId};
-use taffy::NodeId as TaffyNodeId;
 
 pub(crate) fn sync_pseudo_elements_for_node(
     inner: &mut ViewTreeInner,

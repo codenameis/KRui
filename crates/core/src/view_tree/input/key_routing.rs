@@ -6,7 +6,7 @@ use krui_layout::LayoutRect;
 use krui_style::CompiledStyle;
 use krui_text::ShapedTextLayout;
 pub use krui_ui_types::events::{
-    clear_prevent_default_key, prevent_default_key, take_prevent_default_key, KeydownOutcome, Mods,
+    prevent_default_key, scope_prevent_default_key, KeydownOutcome, Mods,
 };
 
 /// Minimum height (logical px) for an input caret rectangle when container space allows.

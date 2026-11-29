@@ -21,6 +21,7 @@ mod components;
 mod control_attrs;
 mod css_collect;
 mod css_collect_scan;
+mod css_compact;
 mod css_media_rewrite;
 mod css_profile_lint;
 mod element_attrs;
@@ -37,7 +38,6 @@ mod pkg_resolver;
 mod rich_inline;
 mod source_loader;
 pub mod svg_compile;
-pub mod svg_path;
 mod svg_shapes;
 
 #[cfg(feature = "preview")]
@@ -48,6 +48,7 @@ pub use codec::{
 use compile_nodes::compile_expanded_roots;
 use components::ComponentExpander;
 use css_collect::CollectedStylesheets;
+pub use css_compact::compact_css_for_release;
 pub use expr::{parse_template_expr, BinaryOp, TemplateExpr, TemplateLit, UnaryOp};
 use html::parse_html_document;
 use html_lexer::{extract_style_and_typed_links, LinkKind};
@@ -63,10 +64,9 @@ use kit_loader::KitRegistry;
 pub use source_loader::VirtualBufferMap;
 use source_loader::{load_linked_and_companion_css, read_text_with_virtual};
 pub use svg_compile::{
-    CompiledFillRule, CompiledLineCap, CompiledLineJoin, CompiledSvgColor, CompiledSvgData,
-    CompiledSvgOp,
+    CompiledFillRule, CompiledLineCap, CompiledLineJoin, CompiledPathSegment, CompiledSvgColor,
+    CompiledSvgData, CompiledSvgOp,
 };
-pub use svg_path::CompiledPathSegment;
 
 /// Classification of a [`CompileWarning`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

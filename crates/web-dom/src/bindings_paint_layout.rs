@@ -17,7 +17,7 @@ impl WebDomTree {
     }
 
     /// Evaluates `PaintStyle` mutations produced by fast-path style bindings onto CSS properties.
-    pub fn bind_paint_eval<T: 'static>(
+    pub fn bind_paint_eval<T: Copy + 'static>(
         &mut self,
         id: DomNodeId,
         eval: impl Fn() -> T + 'static,
