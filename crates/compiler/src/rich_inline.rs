@@ -48,6 +48,7 @@ fn has_child_interactions_or_bindings(c: &CompiledNode) -> bool {
         || !c.title_parts.is_empty()
         || !c.img_src.is_empty()
         || !c.link_href.is_empty()
+        || !c.svg_src.is_empty()
         || c.svg_data.is_some();
     has_events
         || has_attrs

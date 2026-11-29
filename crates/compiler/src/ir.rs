@@ -203,6 +203,8 @@ pub struct CompiledNode {
     pub img_src: Vec<CompiledTextPart>,
     pub img_alt: Vec<CompiledTextPart>,
     pub link_href: Vec<CompiledTextPart>,
+    #[cfg_attr(feature = "preview", serde(default))]
+    pub svg_src: Vec<CompiledTextPart>,
     pub svg_data: Option<crate::CompiledSvgData>,
     pub on_click: Option<TemplateExpr>,
     pub on_focus: Option<TemplateExpr>,
@@ -280,6 +282,7 @@ impl CompiledNode {
             img_src: Vec::new(),
             img_alt: Vec::new(),
             link_href: Vec::new(),
+            svg_src: Vec::new(),
             svg_data: None,
             on_click: None,
             on_focus: None,

@@ -40,6 +40,8 @@ pub struct MockDomNode {
     pub select_options: Vec<(String, String, bool)>,
     /// Recorded SVG template, if mounted on this node.
     pub svg_template: Option<SvgVectorTemplate>,
+    /// Recorded SVG `src` path/URL, if attached on this node.
+    pub svg_src: Option<String>,
     /// Recorded 2D `<canvas>` commands from the most recent draw.
     pub canvas_commands: Vec<CanvasCommand>,
     /// Bound `<canvas>` draw closure.
@@ -106,6 +108,7 @@ impl MockDomBackend {
                 is_composing: false,
                 select_options: Vec::new(),
                 svg_template: None,
+                svg_src: None,
                 canvas_commands: Vec::new(),
                 canvas_draw: None,
             },
@@ -329,6 +332,16 @@ impl DomBackend for MockDomBackend {
             node.svg_template = Some(template.clone());
         }
         self.mutations.push(DomMutation::MountSvgTemplate { id });
+    }
+
+    fn set_svg_src(&mut self, id: DomNodeId, src: &str) {
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.svg_src = Some(src.to_string());
+        }
+        self.mutations.push(DomMutation::SetSvgSrc {
+            id,
+            src: src.to_string(),
+        });
     }
 
     fn set_image_bytes(&mut self, id: DomNodeId, mime: &str, bytes: &[u8]) {

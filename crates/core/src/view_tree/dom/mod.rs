@@ -10,3 +10,4 @@ pub mod preview_inspect;
 #[cfg(feature = "preview")]
 pub mod preview_remount;
 pub(crate) mod sparse_tables;
+pub mod svg_loader;

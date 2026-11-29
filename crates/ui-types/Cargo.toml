@@ -8,11 +8,13 @@ description = "Lightweight shared UI descriptors, input event traits, 2D canvas 
 [features]
 default = []
 image-decode = ["dep:image"]
+svg-runtime = ["dep:svgtypes"]
 
 [dependencies]
 krui-signals = { workspace = true }
 krui-style = { workspace = true }
 image = { workspace = true, optional = true }
+svgtypes = { workspace = true, optional = true }
 
 [lints]
 workspace = true

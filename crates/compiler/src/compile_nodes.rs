@@ -123,7 +123,9 @@ fn compile_element_node(
         ));
     }
     let select_spec = extract_select_options(source, tag, tag_offset, &mut raw_children)?;
-    let svg_data = if tag == HtmlTag::Svg {
+    let svg_data = if tag == HtmlTag::Svg
+        && (attrs.media.svg_src.is_empty() || !text_content.trim().is_empty())
+    {
         Some(crate::svg_compile::compile_svg_element(
             source,
             tag_offset,

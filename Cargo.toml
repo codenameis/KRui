@@ -29,7 +29,7 @@ path = "examples/component_gallery/main.rs"
 required-features = ["desktop"]
 
 [features]
-default = ["native-engine", "desktop", "tray"]
+default = ["native-engine", "desktop", "tray", "http-assets"]
 native-engine = [
     "dep:krui-core",
     "dep:krui-layout",
@@ -40,6 +40,7 @@ native-engine = [
     "dep:image",
     "krui-ui-types/image-decode",
 ]
+http-assets = ["native-engine", "dep:ureq"]
 web-dom = ["dep:krui-web"]
 web-gpu-3d = ["web-dom", "dep:wgpu", "wgpu/webgl", "dep:wasm-bindgen-futures"]
 desktop = ["native-engine", "krui-renderer/gpu", "dep:krui-winit", "dep:krui-engine-host", "dep:krui-bevy", "dep:pollster", "dep:wgpu", "dep:winit"]
@@ -71,6 +72,7 @@ image = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { workspace = true }
+ureq = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.130"
@@ -187,6 +189,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 svgtypes = "0.15"
 jni = "0.21"
 tray-icon = { version = "0.26", default-features = false }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 winresource = "0.1"
 
 [profile.dev]
@@ -203,6 +206,14 @@ codegen-units = 1
 strip = "symbols"
 
 [profile.kiosk]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.wasm-release]
 inherits = "release"
 opt-level = "z"
 lto = "fat"

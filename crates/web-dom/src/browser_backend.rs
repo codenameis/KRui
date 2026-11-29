@@ -6,6 +6,7 @@ use crate::browser_events::{
     attach_delegated_ripple_listener, attach_listener, RegisteredListener,
 };
 use crate::browser_svg::{populate_svg_children, SVG_NS};
+use crate::browser_svg_fetch::{load_svg_src, SvgFetchState};
 use crate::ua_css::rewrite_inline_asset_urls;
 use krui_style::ColorSchemePreference;
 use krui_ui_types::{CanvasDraw, SvgVectorTemplate};
@@ -39,6 +40,7 @@ pub struct BrowserDomBackend {
     nodes: HashMap<DomNodeId, LiveNodeEntry>,
     style_elements: Vec<web_sys::Element>,
     font_blob_urls: HashMap<String, String>,
+    svg_fetch: Rc<RefCell<SvgFetchState>>,
     _ripple_listener: Option<RegisteredListener>,
 }
 
@@ -73,6 +75,7 @@ impl BrowserDomBackend {
             nodes: HashMap::new(),
             style_elements: Vec::new(),
             font_blob_urls: HashMap::new(),
+            svg_fetch: Rc::new(RefCell::new(SvgFetchState::default())),
             _ripple_listener,
         })
     }
@@ -177,6 +180,7 @@ impl DomBackend for BrowserDomBackend {
     }
 
     fn remove_node(&mut self, id: DomNodeId) {
+        self.svg_fetch.borrow_mut().remove_node(id);
         let Some(mut entry) = self.nodes.remove(&id) else {
             return;
         };
@@ -327,8 +331,15 @@ impl DomBackend for BrowserDomBackend {
     }
 
     fn set_svg_template(&mut self, id: DomNodeId, template: &SvgVectorTemplate) {
+        let _ = self.svg_fetch.borrow_mut().bump_seq(id);
         if let Some(el) = self.element_by_id(id) {
             populate_svg_children(&self.document, &el, template);
+        }
+    }
+
+    fn set_svg_src(&mut self, id: DomNodeId, src: &str) {
+        if let Some(el) = self.element_by_id(id) {
+            load_svg_src(&self.document, &self.svg_fetch, id, &el, src);
         }
     }
 

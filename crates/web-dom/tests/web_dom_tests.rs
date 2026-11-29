@@ -272,3 +272,49 @@ fn canvas_2d_and_slot_lifecycle_hooks_work() {
         assert_eq!(&*slot_events.borrow(), &["mount", "unmount"]);
     });
 }
+
+#[test]
+fn svg_src_and_compact_svg_mount_record_dom_mutations() {
+    let session = ReactiveSession::new();
+    session.enter(|| {
+        static NODES: [StaticNodeDesc; 2] = [
+            StaticNodeDesc {
+                tag: "svg",
+                ..StaticNodeDesc::BLANK
+            },
+            StaticNodeDesc {
+                tag: "svg",
+                ..StaticNodeDesc::BLANK
+            },
+        ];
+        let mut tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
+        let ids = mount_static_nodes(&mut tree, None, &NODES);
+
+        let icon_src = Signal::new("icons/svg/home.svg".to_string());
+        tree.bind_dynamic_svg_src(ids[0], move || icon_src.get());
+        with_mock(&tree, |m| {
+            assert_eq!(
+                m.node(ids[0]).unwrap().svg_src.as_deref(),
+                Some("icons/svg/home.svg")
+            );
+        });
+        icon_src.set("https://example.com/icon.svg".to_string());
+        with_mock(&tree, |m| {
+            assert_eq!(
+                m.node(ids[0]).unwrap().svg_src.as_deref(),
+                Some("https://example.com/icon.svg")
+            );
+        });
+
+        let tpl = krui_ui_types::SvgVectorTemplate {
+            view_box: [0.0, 0.0, 24.0, 24.0],
+            intrinsic_size: (24.0, 24.0),
+            ops: std::sync::Arc::from(vec![]),
+        };
+        let bytes: &'static [u8] = krui_ui_types::encode_svg_template_compact(&tpl).leak();
+        krui_web::static_ir::mount_static_svg_compact(&mut tree, ids[1], bytes);
+        with_mock(&tree, |m| {
+            assert_eq!(m.node(ids[1]).unwrap().svg_template.as_ref(), Some(&tpl));
+        });
+    });
+}

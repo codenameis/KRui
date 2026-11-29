@@ -30,6 +30,7 @@ pub use app_widget::{
     WidgetSizeClass, WidgetSnapshot, MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE,
 };
 pub use krui_layout::LayoutRect;
+pub use krui_ui_types::{decode_svg_data_uri, is_remote_url, AssetLoader};
 pub use media::{
     compute_object_fit_placement, DecodedImage, ExternalTextureId, ImageId, ImageSource, SvgColor,
     SvgVectorOp, SvgVectorTemplate,

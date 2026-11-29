@@ -1,13 +1,11 @@
-//! Compile-time codegen for `<img>`, `<a href>`, and `<svg>` vector templates.
+//! Compile-time codegen for `<img>`, `<a href>`, and `<svg>` vector slots.
 
 use crate::codegen_control_flow::emit_interpolated_slot;
 use crate::expr_vars::{
     collect_free_idents_from_template_expr, emit_clone_lets, emit_template_expr,
 };
-use krui_compiler::{
-    CompiledFillRule, CompiledLineCap, CompiledLineJoin, CompiledNode, CompiledPathSegment,
-    CompiledSvgColor, CompiledSvgOp, CompiledTextPart,
-};
+use crate::svg_codegen::{emit_svg_src_slot, emit_svg_template_slot};
+use krui_compiler::{CompiledNode, CompiledTextPart};
 use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::{format_ident, quote};
 use std::path::{Path, PathBuf};
@@ -36,8 +34,9 @@ pub(crate) fn emit_dynamic_media_slots(
     } else {
         quote! {}
     };
-    let svg_stmt = emit_svg_template_slot(node);
-    Ok(quote! { #img_stmt #link_stmt #svg_stmt })
+    let svg_tpl = emit_svg_template_slot(node);
+    let svg_src = emit_svg_src_slot(node, source_base_dir, span, loop_vars)?;
+    Ok(quote! { #img_stmt #link_stmt #svg_tpl #svg_src })
 }
 
 /// Generates media slot setup tokens (`<img>`, `<a href>`, `<svg>`) for an element node.
@@ -59,8 +58,9 @@ pub(crate) fn emit_media_slots(
         format_ident!("bind_dynamic_link_href"),
         loop_vars,
     )?;
-    let svg_stmt = emit_svg_template_slot(node);
-    Ok(quote! { #img_stmt #link_stmt #svg_stmt })
+    let svg_tpl = emit_svg_template_slot(node);
+    let svg_src = emit_svg_src_slot(node, source_base_dir, span, loop_vars)?;
+    Ok(quote! { #img_stmt #link_stmt #svg_tpl #svg_src })
 }
 
 fn resolve_static_asset_path(raw: &str, base_dir: Option<&Path>) -> Option<PathBuf> {
@@ -257,168 +257,4 @@ fn emit_static_img_src_slot(
             include_bytes!(#abs_str),
         );
     }})
-}
-
-fn emit_svg_color(color: CompiledSvgColor) -> TokenStream2 {
-    match color {
-        CompiledSvgColor::CurrentColor => quote! { ::krui::SvgColor::CurrentColor },
-        CompiledSvgColor::Explicit(c) => {
-            let (r, g, b, a) = (c.r, c.g, c.b, c.a);
-            quote! { ::krui::SvgColor::Explicit(::krui::__private::style::Color { r: #r, g: #g, b: #b, a: #a }) }
-        }
-    }
-}
-
-fn emit_path_segment(seg: &CompiledPathSegment) -> TokenStream2 {
-    match *seg {
-        CompiledPathSegment::MoveTo(x, y) => quote! { ::krui::PathSegment::MoveTo(#x, #y) },
-        CompiledPathSegment::LineTo(x, y) => quote! { ::krui::PathSegment::LineTo(#x, #y) },
-        CompiledPathSegment::QuadTo { cx, cy, x, y } => {
-            quote! { ::krui::PathSegment::QuadTo { cx: #cx, cy: #cy, x: #x, y: #y } }
-        }
-        CompiledPathSegment::CubicTo {
-            c1x,
-            c1y,
-            c2x,
-            c2y,
-            x,
-            y,
-        } => quote! {
-            ::krui::PathSegment::CubicTo { c1x: #c1x, c1y: #c1y, c2x: #c2x, c2y: #c2y, x: #x, y: #y }
-        },
-        CompiledPathSegment::Arc {
-            cx,
-            cy,
-            rx,
-            ry,
-            start_rad,
-            sweep_rad,
-            x_rotation_rad,
-        } => quote! {
-            ::krui::PathSegment::Arc {
-                cx: #cx, cy: #cy, rx: #rx, ry: #ry,
-                start_rad: #start_rad, sweep_rad: #sweep_rad, x_rotation_rad: #x_rotation_rad
-            }
-        },
-        CompiledPathSegment::Close => quote! { ::krui::PathSegment::Close },
-    }
-}
-
-fn emit_svg_fill_rule(rule: CompiledFillRule) -> TokenStream2 {
-    match rule {
-        CompiledFillRule::NonZero => quote! { ::krui::__private::core::CanvasFillRule::NonZero },
-        CompiledFillRule::EvenOdd => quote! { ::krui::__private::core::CanvasFillRule::EvenOdd },
-    }
-}
-
-fn emit_svg_line_cap(cap: CompiledLineCap) -> TokenStream2 {
-    match cap {
-        CompiledLineCap::Butt => quote! { ::krui::__private::core::CanvasLineCap::Butt },
-        CompiledLineCap::Round => quote! { ::krui::__private::core::CanvasLineCap::Round },
-        CompiledLineCap::Square => quote! { ::krui::__private::core::CanvasLineCap::Square },
-    }
-}
-
-fn emit_svg_line_join(join: CompiledLineJoin) -> TokenStream2 {
-    match join {
-        CompiledLineJoin::Miter => quote! { ::krui::__private::core::CanvasLineJoin::Miter },
-        CompiledLineJoin::Round => quote! { ::krui::__private::core::CanvasLineJoin::Round },
-        CompiledLineJoin::Bevel => quote! { ::krui::__private::core::CanvasLineJoin::Bevel },
-    }
-}
-
-fn emit_svg_op(op: &CompiledSvgOp) -> TokenStream2 {
-    match op {
-        CompiledSvgOp::FillRect {
-            x,
-            y,
-            w,
-            h,
-            radius,
-            color,
-        } => {
-            let col = emit_svg_color(*color);
-            quote! { ::krui::SvgVectorOp::FillRect { x: #x, y: #y, w: #w, h: #h, radius: #radius, color: #col } }
-        }
-        CompiledSvgOp::StrokeRect {
-            x,
-            y,
-            w,
-            h,
-            line_width,
-            color,
-        } => {
-            let col = emit_svg_color(*color);
-            quote! { ::krui::SvgVectorOp::StrokeRect { x: #x, y: #y, w: #w, h: #h, line_width: #line_width, color: #col } }
-        }
-        CompiledSvgOp::FillCircle {
-            cx,
-            cy,
-            radius,
-            color,
-        } => {
-            let col = emit_svg_color(*color);
-            quote! { ::krui::SvgVectorOp::FillCircle { cx: #cx, cy: #cy, radius: #radius, color: #col } }
-        }
-        CompiledSvgOp::StrokeCircle {
-            cx,
-            cy,
-            radius,
-            line_width,
-            color,
-        } => {
-            let col = emit_svg_color(*color);
-            quote! { ::krui::SvgVectorOp::StrokeCircle { cx: #cx, cy: #cy, radius: #radius, line_width: #line_width, color: #col } }
-        }
-        _ => emit_svg_path_op(op),
-    }
-}
-
-fn emit_svg_path_op(op: &CompiledSvgOp) -> TokenStream2 {
-    match op {
-        CompiledSvgOp::FillPath {
-            segments,
-            fill_rule,
-            color,
-        } => {
-            let col = emit_svg_color(*color);
-            let fr = emit_svg_fill_rule(*fill_rule);
-            let seg_toks: Vec<_> = segments.iter().map(emit_path_segment).collect();
-            quote! { ::krui::SvgVectorOp::FillPath { segments: ::std::vec![#(#seg_toks),*], fill_rule: #fr, color: #col } }
-        }
-        CompiledSvgOp::StrokePath {
-            segments,
-            line_width,
-            line_cap,
-            line_join,
-            color,
-        } => {
-            let col = emit_svg_color(*color);
-            let lc = emit_svg_line_cap(*line_cap);
-            let lj = emit_svg_line_join(*line_join);
-            let seg_toks: Vec<_> = segments.iter().map(emit_path_segment).collect();
-            quote! { ::krui::SvgVectorOp::StrokePath { segments: ::std::vec![#(#seg_toks),*], line_width: #line_width, line_cap: #lc, line_join: #lj, color: #col } }
-        }
-        _ => quote! {},
-    }
-}
-
-fn emit_svg_template_slot(node: &CompiledNode) -> TokenStream2 {
-    let Some(svg) = &node.svg_data else {
-        return quote! {};
-    };
-    let [vx, vy, vw, vh] = svg.view_box;
-    let (iw, ih) = svg.intrinsic_size;
-    let ops: Vec<_> = svg.ops.iter().map(emit_svg_op).collect();
-    quote! {
-        #[allow(clippy::approx_constant)]
-        __tree.set_node_svg_template(
-            __node_id,
-            ::krui::SvgVectorTemplate {
-                view_box: [#vx, #vy, #vw, #vh],
-                intrinsic_size: (#iw, #ih),
-                ops: ::std::sync::Arc::from(::std::vec![#(#ops),*]),
-            },
-        );
-    }
 }

@@ -192,6 +192,10 @@ pub(crate) fn build_gallery_session(
     preference: RenderBackendPreference,
 ) -> (EngineSession, GalleryController) {
     let mut session = EngineSession::new(WINDOW_WIDTH, WINDOW_HEIGHT, preference);
+    #[cfg(all(feature = "http-assets", not(target_arch = "wasm32")))]
+    session.tree.set_asset_loader(std::sync::Arc::new(
+        HttpAssetLoader::with_default_disk_cache(),
+    ));
     let controller = GalleryController::new();
     let ctrl_for_view = controller.clone();
     session.tree.mount_with(move || {

@@ -16,6 +16,7 @@ proc-macro = true
 image = { workspace = true }
 krui-compiler = { workspace = true }
 krui-style = { workspace = true }
+krui-ui-types = { workspace = true }
 proc-macro2 = { workspace = true }
 quote = { workspace = true }
 syn = { workspace = true }

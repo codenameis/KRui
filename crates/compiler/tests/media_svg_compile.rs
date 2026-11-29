@@ -152,3 +152,32 @@ fn anchor_href_binds_interpolated_link() {
     assert_eq!(a.tag, HtmlTag::A);
     assert_eq!(a.link_href.len(), 2);
 }
+
+#[test]
+fn svg_supports_static_and_dynamic_src_without_inline_children() {
+    let src = r#"
+        <div>
+            <svg class="m3-icon" src="icons/svg/home.svg" />
+            <svg class="m3-icon" src="{vm.remote_icon}"></svg>
+            <svg width="24" height="24" viewBox="0 0 24 24"><path d="M2 2 L10 10" /></svg>
+        </div>
+    "#;
+    let doc = compile_krui_source(src).expect("<svg src> should compile cleanly");
+    let div = &doc.roots[0];
+    assert_eq!(div.children.len(), 3);
+
+    assert_eq!(
+        div.children[0].svg_src,
+        vec![CompiledTextPart::Static("icons/svg/home.svg".into())]
+    );
+    assert!(div.children[0].svg_data.is_none());
+
+    assert!(div.children[1]
+        .svg_src
+        .iter()
+        .any(|p| matches!(p, CompiledTextPart::Dynamic { .. })));
+    assert!(div.children[1].svg_data.is_none());
+
+    assert!(div.children[2].svg_src.is_empty());
+    assert!(div.children[2].svg_data.is_some());
+}

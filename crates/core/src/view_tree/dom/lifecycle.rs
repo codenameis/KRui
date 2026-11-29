@@ -1,6 +1,5 @@
 //! Subtree unmounting, slot recycling, and full-tree reset lifecycle helpers.
 
-use crate::view_tree::sparse_tables::{collect_unmount_postorder, detach_node_from_parent};
 use crate::view_tree::{A11yId, NodeId, ViewTree, ViewTreeInner};
 use krui_signals::{Effect, Scope};
 use krui_stylo_bridge::StyloDomMutation;
@@ -166,4 +165,73 @@ impl ViewTree {
         }
         true
     }
+}
+
+pub(crate) fn collect_unmount_postorder(inner: &ViewTreeInner, root_id: NodeId) -> Vec<NodeId> {
+    let mut visited = Vec::new();
+    collect_unmount_recursive(inner, root_id, &mut visited);
+    visited
+}
+
+fn collect_unmount_recursive(inner: &ViewTreeInner, cur: NodeId, out: &mut Vec<NodeId>) {
+    let Some(n) = inner.node(cur) else {
+        return;
+    };
+    if out.contains(&cur) {
+        return;
+    }
+    if let Some(bd) = crate::view_tree::pointer_vars::backdrop_pseudo_of(inner, cur) {
+        collect_unmount_recursive(inner, bd, out);
+    }
+    if let Some(anchor) = inner.anchor(cur) {
+        for &mounted in &anchor.mounted_nodes {
+            collect_unmount_recursive(inner, mounted, out);
+        }
+    }
+    for &child in &n.children {
+        collect_unmount_recursive(inner, child, out);
+    }
+    if !out.contains(&cur) {
+        out.push(cur);
+    }
+}
+
+pub(crate) fn detach_node_from_parent(inner: &mut ViewTreeInner, node_id: NodeId) {
+    if let Some(host_id) = inner
+        .sparse
+        .pseudo_pointer
+        .get(&node_id)
+        .filter(|e| e.is_backdrop)
+        .and_then(|e| e.pseudo_host)
+    {
+        if let Some(host_entry) = inner.sparse.pseudo_pointer.get_mut(&host_id) {
+            if host_entry.backdrop_pseudo == Some(node_id) {
+                host_entry.backdrop_pseudo = None;
+            }
+        }
+    }
+    let Some((target_taffy, parent_id, was_fixed)) = inner.node(node_id).map(|n| {
+        (
+            n.taffy_node,
+            n.parent,
+            n.style.layout.position == krui_style::PositionMode::Fixed,
+        )
+    }) else {
+        return;
+    };
+    inner.fixed_nodes.retain(|&id| id != node_id);
+    if let Some(tn) = target_taffy {
+        let parent_taffy = parent_id.and_then(|pid| inner.node(pid)?.taffy_node);
+        if parent_id.is_none() || parent_taffy.is_some() {
+            inner.layout_engine.remove_child(parent_taffy, tn);
+        }
+    }
+    if let Some(pid) = parent_id {
+        if let Some(pnode) = inner.node_mut(pid) {
+            pnode.children.retain(|&c| c != node_id);
+        }
+    } else {
+        inner.roots.retain(|&r| r != node_id);
+    }
+    crate::view_tree::layout_modes::sync_after_dom_detach(inner, parent_id, was_fixed);
 }

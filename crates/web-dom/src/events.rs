@@ -190,6 +190,43 @@ impl WebDomTree {
             .set_svg_template(id, &template);
     }
 
+    /// No-op on browser DOM (uses native browser `fetch()` for remote assets).
+    pub fn set_asset_loader(&mut self, _loader: std::sync::Arc<dyn krui_ui_types::AssetLoader>) {}
+
+    /// Sets a static `<svg src="...">` resource path or external URL on `id`.
+    pub fn set_node_svg_src(&mut self, id: DomNodeId, src: &str) {
+        self.inner.borrow_mut().backend.set_svg_src(id, src);
+    }
+
+    /// Sets `<svg src="...">` on `id` (ignores desktop filesystem `base_dir` on web-dom).
+    pub fn set_node_svg_src_in_dir(
+        &mut self,
+        id: DomNodeId,
+        _base_dir: std::path::PathBuf,
+        src: &str,
+    ) {
+        self.set_node_svg_src(id, src);
+    }
+
+    /// Reactively binds dynamic `<svg src="{expr}">` onto `id`.
+    pub fn bind_dynamic_svg_src(&mut self, id: DomNodeId, src_fn: impl Fn() -> String + 'static) {
+        let tree_rc = Rc::clone(&self.inner);
+        let _ = Effect::new(move || {
+            let src = src_fn();
+            tree_rc.borrow_mut().backend.set_svg_src(id, &src);
+        });
+    }
+
+    /// Reactively binds dynamic `<svg src="{expr}">` onto `id` (uses web-relative paths).
+    pub fn bind_dynamic_svg_src_in_dir(
+        &mut self,
+        id: DomNodeId,
+        _base_dir: std::path::PathBuf,
+        src_fn: impl Fn() -> String + 'static,
+    ) {
+        self.bind_dynamic_svg_src(id, src_fn);
+    }
+
     /// Binds a reactive 2D [`CanvasDraw`] closure to `<canvas>` element `id`.
     pub fn set_canvas_draw(&mut self, id: DomNodeId, draw: impl Into<CanvasDraw>) {
         let draw = draw.into();

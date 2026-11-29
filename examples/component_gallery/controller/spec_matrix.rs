@@ -306,6 +306,18 @@ pub fn build_spec_rows(doc_page: i32, filter_group: i32) -> Vec<SpecTokenRow> {
     rows
 }
 
+/// 문서 페이지(`0..=40`)가 속한 좌측 드로어 아코디언 그룹 ID(`3|8|12|14|17`, 없으면 `-1`)를 반환합니다.
+pub fn drawer_group_for_page(doc_page: i32) -> i32 {
+    match doc_page {
+        3 | 25..=31 => 3,
+        8 | 32 | 33 => 8,
+        12 | 34 | 35 => 12,
+        14 | 36..=38 => 14,
+        17 | 39 | 40 => 17,
+        _ => -1,
+    }
+}
+
 /// Wave 4 `/specs` 필터 및 `/styles` · `/foundations` 하위 문서 라우트 상태 컨트롤러.
 #[controller]
 #[derive(Clone)]
@@ -318,6 +330,10 @@ pub struct Wave4RoutesController {
     pub styles_subroute: Signal<i32>,
     /// Foundations 섹션 하위 라우트 (`0..=3`: Layout/Interaction/A11y/Tokens).
     pub foundations_subroute: Signal<i32>,
+    /// 현재 펼쳐진 좌측 드로어 아코디언 그룹 ID(`3|8|12|14|17`, 모두 접힘 `-1`).
+    pub open_drawer_group: Signal<i32>,
+    /// 홈 화면 로컬/외부 `<svg src="...">` 테스트 URI.
+    pub icon_demo_src: Signal<String>,
     /// `Develop` 섹션 2D Canvas Studio & 3D Viewport(Raw `wgpu` + Bevy) 통합 컨트롤러.
     pub studio: super::viewport3d_ctrl::StudioController,
 }
@@ -333,6 +349,17 @@ impl Wave4RoutesController {
     pub fn set_foundations_subroute(&self, idx: i32) {
         self.foundations_subroute.set(idx.clamp(0, 3));
     }
+
+    /// 홈 화면 아이콘 리소스 테스트 URI(`0=로컬, 1=Data, 2=Lucide, 3=Material`)를 전환합니다.
+    pub fn set_icon_demo(&self, preset: i32) {
+        let next = match preset {
+            1 => "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22currentColor%22%20stroke-width%3D%222%22%3E%3Cpolygon%20points%3D%2212%202%2015.09%208.26%2022%209.27%2017%2014.14%2018.18%2021.02%2012%2017.77%205.82%2021.02%207%2014.14%202%209.27%208.91%208.26%2012%202%22%2F%3E%3C%2Fsvg%3E",
+            2 => "https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/rocket.svg",
+            3 => "https://cdn.jsdelivr.net/npm/@material-symbols/svg-400/outlined/bolt.svg",
+            _ => "icons/svg/palette.svg",
+        };
+        self.icon_demo_src.set(next.to_string());
+    }
 }
 
 impl Wave4RoutesController {
@@ -343,6 +370,8 @@ impl Wave4RoutesController {
             spec_rows: Signal::new(build_spec_rows(0, 0)),
             styles_subroute: Signal::new(0),
             foundations_subroute: Signal::new(0),
+            open_drawer_group: Signal::new(-1),
+            icon_demo_src: Signal::new("icons/svg/palette.svg".to_string()),
             studio: super::viewport3d_ctrl::StudioController::new(),
         }
     }
@@ -351,5 +380,6 @@ impl Wave4RoutesController {
     pub fn refresh_for_page(&self, doc_page: i32) {
         let g = self.spec_filter_group.get_untracked();
         self.spec_rows.set(build_spec_rows(doc_page, g));
+        self.open_drawer_group.set(drawer_group_for_page(doc_page));
     }
 }

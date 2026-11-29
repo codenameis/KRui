@@ -230,6 +230,15 @@ impl GalleryController {
         });
     }
 
+    /// 좌측 드로어 아코디언 그룹(`3|8|12|14|17`)을 토글합니다(열려 있으면 접고, 닫혀 있으면 해당 페이지를 엽니다).
+    pub fn toggle_drawer_group(&self, group: i32) {
+        if self.w4.open_drawer_group.get_untracked() == group {
+            self.w4.open_drawer_group.set(-1);
+        } else {
+            self.select_doc_page(group);
+        }
+    }
+
     /// 문서 상단 피일 탭(`0=Overview, 1=Specs, 2=Guidelines, 3=Accessibility`)을 전환합니다.
     pub fn set_doc_tab(&self, tab: i32) {
         self.active_doc_tab.set(tab.clamp(0, 3));

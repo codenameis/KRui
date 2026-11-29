@@ -12,6 +12,7 @@ krui-layout = { workspace = true }
 krui-signals = { workspace = true }
 krui-style = { workspace = true, features = ["preview"] }
 krui-text = { workspace = true }
+krui-ui-types = { workspace = true, features = ["svg-runtime"] }
 serde = { workspace = true }
 postcard = { workspace = true }
 

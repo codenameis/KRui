@@ -78,31 +78,66 @@ fn generated_m3_icons_match_official_material_symbols_byte_for_byte() {
     );
 
     let node_modules = root.join("tools/node_modules");
+    let views_dir = root.join("examples/component_gallery/views");
+    let web_dir = root.join("web");
     for (comp, rel_source) in &entries {
-        let krui_path = icons_dir.join(format!("{comp}.krui"));
-        let krui_raw = fs::read_to_string(&krui_path)
-            .unwrap_or_else(|e| panic!("missing icon component {}: {e}", krui_path.display()));
-        assert!(
-            krui_raw.contains("fill=\"currentColor\""),
-            "{comp}.krui must use fill=\"currentColor\""
+        verify_single_icon_parity(
+            &icons_dir,
+            &views_dir,
+            &web_dir,
+            &node_modules,
+            comp,
+            rel_source,
         );
-        let krui_vb = extract_attr(&krui_raw, "viewBox")
-            .unwrap_or_else(|| panic!("{comp}.krui missing viewBox"));
-        let krui_paths = extract_all_path_d(&krui_raw);
-        assert!(!krui_paths.is_empty(), "{comp}.krui has no <path d=.../>");
+    }
+}
 
-        let official_path = node_modules.join(rel_source);
-        if official_path.exists() {
-            let official_raw = fs::read_to_string(&official_path).expect("read official svg");
-            let official_vb =
-                extract_attr(&official_raw, "viewBox").expect("official svg missing viewBox");
-            let official_paths = extract_all_path_d(&official_raw);
-            assert_eq!(krui_vb, official_vb, "viewBox mismatch on {comp}");
-            assert_eq!(
-                krui_paths, official_paths,
-                "SVG <path d> byte mismatch against official {rel_source} on {comp}"
-            );
-        }
+fn verify_single_icon_parity(
+    icons_dir: &Path,
+    views_dir: &Path,
+    web_dir: &Path,
+    node_modules: &Path,
+    comp: &str,
+    rel_source: &str,
+) {
+    let krui_path = icons_dir.join(format!("{comp}.krui"));
+    let krui_raw = fs::read_to_string(&krui_path)
+        .unwrap_or_else(|e| panic!("missing icon component {}: {e}", krui_path.display()));
+    let svg_raw = if let Some(rel_svg) = extract_attr(&krui_raw, "src") {
+        let local_svg = views_dir.join(rel_svg);
+        let web_svg = web_dir.join(rel_svg);
+        let local_bytes = fs::read(&local_svg)
+            .unwrap_or_else(|e| panic!("missing local SVG resource {}: {e}", local_svg.display()));
+        let web_bytes = fs::read(&web_svg)
+            .unwrap_or_else(|e| panic!("missing web SVG resource {}: {e}", web_svg.display()));
+        assert_eq!(
+            local_bytes, web_bytes,
+            "web/{rel_svg} must mirror {rel_svg}"
+        );
+        String::from_utf8(local_bytes).expect("UTF-8 SVG")
+    } else {
+        krui_raw
+    };
+    assert!(
+        svg_raw.contains("fill=\"currentColor\""),
+        "{comp} must use fill=\"currentColor\""
+    );
+    let krui_vb =
+        extract_attr(&svg_raw, "viewBox").unwrap_or_else(|| panic!("{comp} SVG missing viewBox"));
+    let krui_paths = extract_all_path_d(&svg_raw);
+    assert!(!krui_paths.is_empty(), "{comp} SVG has no <path d=.../>");
+
+    let official_path = node_modules.join(rel_source);
+    if official_path.exists() {
+        let official_raw = fs::read_to_string(&official_path).expect("read official svg");
+        let official_vb =
+            extract_attr(&official_raw, "viewBox").expect("official svg missing viewBox");
+        let official_paths = extract_all_path_d(&official_raw);
+        assert_eq!(krui_vb, official_vb, "viewBox mismatch on {comp}");
+        assert_eq!(
+            krui_paths, official_paths,
+            "SVG <path d> byte mismatch against official {rel_source} on {comp}"
+        );
     }
 }
 
@@ -171,7 +206,7 @@ fn gallery_views_contain_zero_emojis_unicode_icons_or_hand_drawn_svgs() {
         let src = fs::read_to_string(&path).expect("read .krui");
         for (line_idx, line) in src.lines().enumerate() {
             let line_no = line_idx + 1;
-            if line.contains("<svg") {
+            if line.contains("<svg") && (!line.contains("src=") || line.contains("<path")) {
                 violations.push(format!("{rel}:{line_no}: inline hand-drawn <svg> found"));
             }
             for ch in line.chars() {

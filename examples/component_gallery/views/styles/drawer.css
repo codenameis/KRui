@@ -54,6 +54,11 @@
     height: 20px;
     color: var(--gallery-inactive-fg);
     flex-shrink: 0;
+    transition: transform 180ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.m3-drawer-btn.m3-drawer-open-true .m3-drawer-caret {
+    transform: rotate(180deg);
 }
 
 @keyframes m3-drawer-sub-enter {

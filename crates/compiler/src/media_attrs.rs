@@ -15,6 +15,7 @@ pub(crate) struct ParsedMediaAttrs {
     pub(crate) img_src: Vec<CompiledTextPart>,
     pub(crate) img_alt: Vec<CompiledTextPart>,
     pub(crate) link_href: Vec<CompiledTextPart>,
+    pub(crate) svg_src: Vec<CompiledTextPart>,
     pub(crate) svg_root: SvgRootAttrs,
 }
 
@@ -113,15 +114,27 @@ pub(crate) fn apply_media_attr(
             out.media.img_src = parse_interpolated_text_strict(source, attr_offset, v)?;
             Ok(true)
         }
+        "src" if tag == HtmlTag::Svg => {
+            out.media.svg_src = parse_interpolated_text_strict(source, attr_offset, v)?;
+            Ok(true)
+        }
         "alt" if tag == HtmlTag::Img => {
             out.media.img_alt = parse_interpolated_text_strict(source, attr_offset, v)?;
             Ok(true)
         }
-        "src" | "alt" => Err(CompileError::at_offset(
+        "src" => Err(CompileError::at_offset(
             source,
             attr_offset,
             format!(
-                "Attribute `{k}` is only valid on `<img>`, not `<{}>`",
+                "Attribute `src` is only valid on `<img>` or `<svg>`, not `<{}>`",
+                tag.as_str()
+            ),
+        )),
+        "alt" => Err(CompileError::at_offset(
+            source,
+            attr_offset,
+            format!(
+                "Attribute `alt` is only valid on `<img>`, not `<{}>`",
                 tag.as_str()
             ),
         )),

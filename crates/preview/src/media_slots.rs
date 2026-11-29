@@ -59,6 +59,75 @@ pub(crate) fn bind_media_slots(
     if let Some(svg) = &node.svg_data {
         tree.set_node_svg_template(node_id, convert_svg_template(svg));
     }
+    bind_svg_src_slot(tree, node_id, node, registry);
+}
+
+fn bind_svg_src_slot(
+    tree: &mut ViewTree,
+    node_id: NodeId,
+    node: &CompiledNode,
+    registry: &RegistryRef,
+) {
+    if node.svg_src.is_empty() {
+        return;
+    }
+    let base_dir = PREVIEW_DOC_BASE_DIR.with(|slot| slot.borrow().clone());
+    let has_dyn = node
+        .svg_src
+        .iter()
+        .any(|p| matches!(p, CompiledTextPart::Dynamic { .. }));
+    if !has_dyn {
+        let mut combined = String::new();
+        for part in &node.svg_src {
+            if let CompiledTextPart::Static(s) = part {
+                combined.push_str(s);
+            }
+        }
+        let trimmed = combined.trim();
+        if krui_ui_types::is_remote_url(trimmed) || krui_ui_types::is_data_uri(trimmed) {
+            tree.set_node_svg_src(node_id, trimmed);
+            return;
+        }
+        let resolved = resolve_preview_svg_path(trimmed, base_dir.as_deref());
+        if let Ok(svg_xml) = std::fs::read_to_string(&resolved) {
+            if let Ok(tpl) = krui_ui_types::parse_svg_markup_to_template(&svg_xml) {
+                tree.set_node_svg_template(node_id, tpl);
+                return;
+            }
+        }
+        tree.set_node_svg_src(node_id, trimmed);
+        return;
+    }
+    let parts = node.svg_src.clone();
+    let reg = registry.clone();
+    match base_dir {
+        Some(dir) => {
+            tree.bind_dynamic_svg_src_in_dir(node_id, dir, move || {
+                eval_interpolated_parts(&parts, reg.as_ref(), false)
+            });
+        }
+        None => {
+            tree.bind_dynamic_svg_src(node_id, move || {
+                eval_interpolated_parts(&parts, reg.as_ref(), false)
+            });
+        }
+    }
+}
+
+fn resolve_preview_svg_path(raw: &str, base_dir: Option<&Path>) -> PathBuf {
+    let p = Path::new(raw);
+    if p.is_absolute() {
+        return p.to_path_buf();
+    }
+    if let Some(dir) = base_dir {
+        for anc in dir.ancestors().take(4) {
+            let candidate = anc.join(p);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    resolve_preview_asset_path(raw, base_dir)
 }
 
 fn bind_img_src_slot(

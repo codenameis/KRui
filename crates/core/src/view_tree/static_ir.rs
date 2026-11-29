@@ -10,8 +10,11 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 type StaticImgMap = HashMap<(usize, usize), Option<crate::DecodedImage>>;
+type StaticSvgMap = HashMap<(usize, usize), Option<crate::SvgVectorTemplate>>;
 
 static STATIC_IMG_CACHE: OnceLock<Mutex<StaticImgMap>> = OnceLock::new();
+static STATIC_SVG_COMPACT_CACHE: OnceLock<Mutex<StaticSvgMap>> = OnceLock::new();
+static STATIC_SVG_BYTES_CACHE: OnceLock<Mutex<StaticSvgMap>> = OnceLock::new();
 
 /// Decodes and caches a compile-time embedded static `<img>` asset on first mount.
 pub fn mount_static_image_bytes(tree: &mut ViewTree, node_id: NodeId, bytes: &'static [u8]) {
@@ -26,6 +29,46 @@ pub fn mount_static_image_bytes(tree: &mut ViewTree, node_id: NodeId, bytes: &'s
     };
     if let Some(img) = decoded {
         tree.set_node_decoded_image(node_id, img);
+    }
+}
+
+/// Decodes and caches a compact `KSVG` static `<svg>` blob on first mount.
+pub fn mount_static_svg_compact(
+    tree: &mut ViewTree,
+    node_id: NodeId,
+    compact_bytes: &'static [u8],
+) {
+    let key = (compact_bytes.as_ptr() as usize, compact_bytes.len());
+    let template = {
+        let cache = STATIC_SVG_COMPACT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .entry(key)
+            .or_insert_with(|| krui_ui_types::decode_svg_template_compact(compact_bytes).ok())
+            .clone()
+    };
+    if let Some(tpl) = template {
+        tree.set_node_svg_template(node_id, tpl);
+    }
+}
+
+/// Parses and caches an embedded static `.svg` file payload on first mount.
+pub fn mount_static_svg_bytes(tree: &mut ViewTree, node_id: NodeId, svg_bytes: &'static [u8]) {
+    let key = (svg_bytes.as_ptr() as usize, svg_bytes.len());
+    let template = {
+        let cache = STATIC_SVG_BYTES_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .entry(key)
+            .or_insert_with(|| {
+                std::str::from_utf8(svg_bytes)
+                    .ok()
+                    .and_then(|s| krui_ui_types::parse_svg_markup_to_template(s).ok())
+            })
+            .clone()
+    };
+    if let Some(tpl) = template {
+        tree.set_node_svg_template(node_id, tpl);
     }
 }
 

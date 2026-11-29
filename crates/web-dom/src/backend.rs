@@ -78,6 +78,13 @@ pub enum DomMutation {
         /// Target node.
         id: DomNodeId,
     },
+    /// Assigned an external or local SVG resource `src` onto `id`.
+    SetSvgSrc {
+        /// Target node.
+        id: DomNodeId,
+        /// Source URL or path.
+        src: String,
+    },
     /// Removed `id` and its subtree.
     RemoveNode {
         /// Removed node.
@@ -191,6 +198,9 @@ pub trait DomBackend {
 
     /// Renders an [`SvgVectorTemplate`] directly as crisp SVG DOM vector elements.
     fn set_svg_template(&mut self, id: DomNodeId, template: &SvgVectorTemplate);
+
+    /// Loads and renders a local or external SVG resource (`src` path, `data:`, or `http(s)://`).
+    fn set_svg_src(&mut self, id: DomNodeId, src: &str);
 
     /// Attaches decoded-type raw image bytes (PNG/JPEG/WebP) to an `<img>` element via Blob/Data URL.
     fn set_image_bytes(&mut self, id: DomNodeId, mime: &str, bytes: &[u8]);

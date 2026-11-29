@@ -30,11 +30,17 @@ pub(crate) struct MediaData {
     pub(crate) loaded_src_key: Option<String>,
     pub(crate) load_request_seq: u64,
     pub(crate) load_scope: Option<Scope>,
+    pub(crate) loaded_svg_src_key: Option<String>,
+    pub(crate) svg_load_request_seq: u64,
+    pub(crate) svg_load_scope: Option<Scope>,
 }
 
 impl Drop for MediaData {
     fn drop(&mut self) {
         if let Some(scope) = self.load_scope.take() {
+            scope.dispose();
+        }
+        if let Some(scope) = self.svg_load_scope.take() {
             scope.dispose();
         }
     }

@@ -68,4 +68,20 @@
             </div>
         </Card>
     </div>
+
+    <Card variant="outlined" title="아이콘 리소스 테스트 (로컬 · Data URI · 외부 CDN)" subtitle="로컬 .svg 리소스 · Data URI · 외부 URL 실시간 전환 (AssetLoader / fetch)">
+        <div class="gallery-row">
+            <svg id="home-icon-resource-preview" class="m3-icon" src="{controller.w4.icon_demo_src}" />
+            <span class="m3-spec-line">{controller.w4.icon_demo_src}</span>
+        </div>
+        <div class="micl-textfield">
+            <input id="home-icon-resource-input" type="text" placeholder="icons/svg/home.svg 또는 https://...svg" bind:value="{controller.w4.icon_demo_src}" />
+        </div>
+        <div slot="actions" class="gallery-row">
+            <Button id="home-icon-preset-local" variant="tonal" onclick="{controller.w4.set_icon_demo(0)}">로컬 SVG</Button>
+            <Button id="home-icon-preset-data" variant="tonal" onclick="{controller.w4.set_icon_demo(1)}">Data URI</Button>
+            <Button id="home-icon-preset-lucide" variant="tonal" onclick="{controller.w4.set_icon_demo(2)}">외부 Lucide</Button>
+            <Button id="home-icon-preset-material" variant="outlined" onclick="{controller.w4.set_icon_demo(3)}">외부 Material</Button>
+        </div>
+    </Card>
 </div>

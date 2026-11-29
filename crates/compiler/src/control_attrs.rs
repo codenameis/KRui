@@ -346,6 +346,7 @@ pub(crate) fn build_compiled_element_node(
     node.img_src = std::mem::take(&mut attrs.media.img_src);
     node.img_alt = std::mem::take(&mut attrs.media.img_alt);
     node.link_href = std::mem::take(&mut attrs.media.link_href);
+    node.svg_src = std::mem::take(&mut attrs.media.svg_src);
     node.label_for = attrs.label_for.take();
     node.control_name = attrs.control_name.take();
     node.range_bounds = attrs.range_bounds;

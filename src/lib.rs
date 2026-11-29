@@ -28,7 +28,13 @@ compile_error!("Enable either `native-engine` (default) or `web-dom`.");
 
 extern crate self as krui;
 
+#[cfg(all(feature = "http-assets", not(target_arch = "wasm32")))]
+pub mod http_asset_loader;
 pub mod widgets;
+
+#[cfg(all(feature = "http-assets", not(target_arch = "wasm32")))]
+pub use http_asset_loader::HttpAssetLoader;
+pub use krui_ui_types::{decode_svg_data_uri, is_data_uri, is_remote_url, AssetLoader};
 
 pub use widgets::{
     CalendarDayCell, CameraBasis3D, CarouselController, ColorPickerController,
@@ -242,4 +248,28 @@ pub mod __private {
     pub use krui_winit as winit;
     #[cfg(not(target_arch = "wasm32"))]
     pub use tokio;
+}
+
+/// Mounts a static local `<svg src="..."/>` resource (`include_bytes!` on native, `fetch()` on web).
+#[cfg(feature = "native-engine")]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __krui_mount_static_svg {
+    ($tree:expr, $node_id:expr, $abs_path:expr, $_rel_path:expr) => {
+        $crate::__private::core::static_ir::mount_static_svg_bytes(
+            $tree,
+            $node_id,
+            include_bytes!($abs_path),
+        )
+    };
+}
+
+/// Mounts a static local `<svg src="..."/>` resource (`include_bytes!` on native, `fetch()` on web).
+#[cfg(feature = "web-dom")]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __krui_mount_static_svg {
+    ($tree:expr, $node_id:expr, $_abs_path:expr, $rel_path:expr) => {
+        $tree.set_node_svg_src($node_id, $rel_path)
+    };
 }

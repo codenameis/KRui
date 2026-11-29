@@ -11,6 +11,7 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
 
+pub mod asset_loader;
 pub mod canvas_2d;
 pub mod canvas_2d_dash;
 pub mod canvas_2d_draw;
@@ -19,7 +20,17 @@ pub mod canvas_2d_types;
 pub mod events;
 pub mod media;
 pub mod static_ir;
+pub mod svg_codec;
+#[cfg(feature = "svg-runtime")]
+pub mod svg_runtime_parse;
+#[cfg(feature = "svg-runtime")]
+mod svg_runtime_path;
+#[cfg(feature = "svg-runtime")]
+mod svg_runtime_xml;
 
+pub use asset_loader::{
+    decode_svg_data_uri, is_data_uri, is_remote_url, AssetLoader, MAX_SVG_ASSET_BYTES,
+};
 pub use canvas_2d::{
     CanvasCommand, CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasLineCap, CanvasLineJoin,
     CanvasRedrawMode, PathSegment, Size,
@@ -40,3 +51,6 @@ pub use static_ir::{
     StaticAttrDesc, StaticButtonKind, StaticDocumentDesc, StaticInputKind, StaticNodeDesc,
     StaticNodeKind, StaticSelectOptDesc,
 };
+pub use svg_codec::{decode_svg_template_compact, encode_svg_template_compact};
+#[cfg(feature = "svg-runtime")]
+pub use svg_runtime_parse::parse_svg_markup_to_template;

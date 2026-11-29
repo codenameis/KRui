@@ -389,6 +389,34 @@ fn verify_develop_3d_viewport(session: &mut EngineSession, ctrl: &GalleryControl
     assert!((studio.orbit_yaw.get_untracked() - 35.0).abs() < 0.1);
 }
 
+fn verify_drawer_accordion_toggle(session: &mut EngineSession, ctrl: &GalleryController) {
+    switch_page(session, ctrl, 0);
+    assert_eq!(ctrl.w4.open_drawer_group.get_untracked(), -1);
+    assert!(session.tree.find_by_id("drawer-page-25").is_none());
+
+    let btn_r = rect_of(session, "drawer-page-3");
+    let (bx, by) = (btn_r.x + btn_r.width * 0.5, btn_r.y + btn_r.height * 0.5);
+    click_xy(session, bx, by, "drawer-page-3 expand");
+    assert_eq!(ctrl.active_doc_page.get_untracked(), 3);
+    assert_eq!(ctrl.w4.open_drawer_group.get_untracked(), 3);
+    assert!(session.tree.find_by_id("drawer-page-25").is_some());
+
+    click_xy(session, bx, by, "drawer-page-3 collapse");
+    assert_eq!(ctrl.active_doc_page.get_untracked(), 3);
+    assert_eq!(ctrl.w4.open_drawer_group.get_untracked(), -1);
+    assert!(session.tree.find_by_id("drawer-page-25").is_none());
+
+    click_xy(session, bx, by, "drawer-page-3 re-expand");
+    assert_eq!(ctrl.w4.open_drawer_group.get_untracked(), 3);
+    assert!(session.tree.find_by_id("drawer-page-25").is_some());
+
+    ctrl.select_doc_page(25);
+    let _ = session.step_frame(1.0 / 120.0);
+    assert_eq!(ctrl.w4.open_drawer_group.get_untracked(), 3);
+    click_xy(session, bx, by, "drawer-page-3 collapse from child");
+    assert_eq!(ctrl.w4.open_drawer_group.get_untracked(), -1);
+}
+
 pub(crate) fn verify_gallery_interactions(
     session: &mut EngineSession,
     controller: &GalleryController,
@@ -398,6 +426,7 @@ pub(crate) fn verify_gallery_interactions(
     verify_communication_and_tabs(session, controller);
     verify_selection_and_text_inputs(session, controller);
     verify_navigation_drawer_and_clipboard(session, controller);
+    verify_drawer_accordion_toggle(session, controller);
     verify_wave4_specs_and_subroutes(session, controller);
     verify_develop_canvas_studio(session, controller);
     verify_develop_3d_viewport(session, controller);

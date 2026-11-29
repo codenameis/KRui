@@ -242,3 +242,33 @@ pub fn mount_static_image_bytes(tree: &mut WebDomTree, id: DomNodeId, bytes: &'s
         .backend
         .set_image_bytes(id, mime, bytes);
 }
+
+/// Decodes a compact `KSVG` vector icon blob and mounts it on `<svg>` node `id`.
+pub fn mount_static_svg_compact(
+    tree: &mut WebDomTree,
+    id: DomNodeId,
+    compact_bytes: &'static [u8],
+) {
+    if let Ok(template) = krui_ui_types::decode_svg_template_compact(compact_bytes) {
+        tree.set_node_svg_template(id, template);
+    }
+}
+
+/// Mounts embedded `.svg` XML bytes onto `<svg>` node `id` via a `data:image/svg+xml` URI.
+pub fn mount_static_svg_bytes(tree: &mut WebDomTree, id: DomNodeId, svg_bytes: &'static [u8]) {
+    if let Ok(xml) = std::str::from_utf8(svg_bytes) {
+        let mut uri = String::with_capacity(24 + xml.len() * 2);
+        uri.push_str("data:image/svg+xml;utf8,");
+        for b in xml.bytes() {
+            match b {
+                b'%' => uri.push_str("%25"),
+                b'#' => uri.push_str("%23"),
+                b'<' => uri.push_str("%3C"),
+                b'>' => uri.push_str("%3E"),
+                b'"' => uri.push_str("%22"),
+                _ => uri.push(char::from(b)),
+            }
+        }
+        tree.set_node_svg_src(id, &uri);
+    }
+}

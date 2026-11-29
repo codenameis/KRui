@@ -12,9 +12,11 @@ krui-ui-types = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
     "AddEventListenerOptions",
+    "Attr",
     "Blob",
     "BlobPropertyBag",
     "CanvasGradient",
@@ -25,6 +27,7 @@ web-sys = { version = "0.3", features = [
     "CssStyleDeclaration",
     "console",
     "Document",
+    "DomParser",
     "DomRect",
     "DomTokenList",
     "Element",
@@ -46,10 +49,13 @@ web-sys = { version = "0.3", features = [
     "KeyboardEvent",
     "MediaQueryList",
     "MouseEvent",
+    "NamedNodeMap",
     "Node",
     "PointerEvent",
     "ResizeObserver",
     "ResizeObserverEntry",
+    "Response",
+    "SupportedType",
     "SvgElement",
     "Text",
     "Url",

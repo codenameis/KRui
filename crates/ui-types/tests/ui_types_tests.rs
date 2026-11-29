@@ -58,3 +58,107 @@ fn event_targets_and_prevent_default_work_without_core() {
     }));
     assert!(!().into_prevent_default());
 }
+
+#[test]
+fn compact_svg_codec_round_trips_and_rejects_truncated_bytes() {
+    use krui_ui_types::{
+        decode_svg_data_uri, decode_svg_template_compact, encode_svg_template_compact,
+        CanvasFillRule, CanvasLineCap, CanvasLineJoin, PathSegment, SvgColor, SvgVectorOp,
+        SvgVectorTemplate,
+    };
+    use std::sync::Arc;
+
+    let tpl = SvgVectorTemplate {
+        view_box: [0.0, -960.0, 960.0, 960.0],
+        intrinsic_size: (24.0, 24.0),
+        ops: Arc::from(vec![
+            SvgVectorOp::FillPath {
+                segments: vec![
+                    PathSegment::MoveTo(10.0, 20.0),
+                    PathSegment::LineTo(30.0, 40.0),
+                    PathSegment::Close,
+                ],
+                fill_rule: CanvasFillRule::EvenOdd,
+                color: SvgColor::CurrentColor,
+            },
+            SvgVectorOp::StrokeCircle {
+                cx: 12.0,
+                cy: 12.0,
+                radius: 8.0,
+                line_width: 2.0,
+                color: SvgColor::Explicit(Color::rgba(10, 20, 30, 255)),
+            },
+            SvgVectorOp::StrokePath {
+                segments: vec![
+                    PathSegment::MoveTo(1.0, 2.0),
+                    PathSegment::Arc {
+                        cx: 5.0,
+                        cy: 6.0,
+                        rx: 3.0,
+                        ry: 4.0,
+                        start_rad: 0.0,
+                        sweep_rad: 1.5,
+                        x_rotation_rad: 0.2,
+                    },
+                ],
+                line_width: 2.0,
+                line_cap: CanvasLineCap::Round,
+                line_join: CanvasLineJoin::Bevel,
+                color: SvgColor::CurrentColor,
+            },
+        ]),
+    };
+
+    let bytes = encode_svg_template_compact(&tpl);
+    let decoded = decode_svg_template_compact(&bytes).expect("valid compact KSVG");
+    assert_eq!(decoded, tpl);
+    assert!(decode_svg_template_compact(&bytes[..bytes.len() - 3]).is_err());
+
+    let uri_plain = "data:image/svg+xml;utf8,%3Csvg%20viewBox%3D%220%200%2024%2024%22%3E%3C/svg%3E";
+    assert_eq!(
+        decode_svg_data_uri(uri_plain).as_deref(),
+        Some("<svg viewBox=\"0 0 24 24\"></svg>")
+    );
+    let uri_b64 = "data:image/svg+xml;base64,PHN2Zy8+";
+    assert_eq!(decode_svg_data_uri(uri_b64).as_deref(), Some("<svg/>"));
+}
+
+#[cfg(feature = "svg-runtime")]
+#[test]
+fn runtime_svg_parser_parses_material_and_lucide_icons_and_skips_scripts() {
+    use krui_ui_types::{parse_svg_markup_to_template, SvgColor, SvgVectorOp};
+
+    let svg = r##"<?xml version="1.0"?>
+    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <script>alert('xss')</script>
+      <circle cx="11" cy="11" r="8"/>
+      <path d="m21 21-4.3-4.3"/>
+      <g fill="#ff0000" stroke="none"><rect x="1" y="2" width="3" height="4" rx="1"/></g>
+    </svg>"##;
+
+    let tpl = parse_svg_markup_to_template(svg).expect("parse lucide-style svg");
+    assert_eq!(tpl.view_box, [0.0, 0.0, 24.0, 24.0]);
+    assert_eq!(tpl.intrinsic_size, (24.0, 24.0));
+    assert_eq!(tpl.ops.len(), 3);
+    assert!(matches!(
+        &tpl.ops[0],
+        SvgVectorOp::StrokeCircle {
+            color: SvgColor::CurrentColor,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &tpl.ops[1],
+        SvgVectorOp::StrokePath {
+            color: SvgColor::CurrentColor,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &tpl.ops[2],
+        SvgVectorOp::FillRect {
+            color: SvgColor::Explicit(_),
+            ..
+        }
+    ));
+}
