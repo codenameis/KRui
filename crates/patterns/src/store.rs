@@ -176,7 +176,7 @@ pub(crate) struct StoreInner<State: Clone + 'static, Msg: Clone + Send + 'static
     in_flight_tasks: Arc<AtomicUsize>,
     is_draining: Cell<bool>,
     #[cfg(feature = "preview")]
-    pub(crate) preview_signals: RefCell<HashMap<String, krui_core::DynSignal>>,
+    pub(crate) preview_signals: RefCell<HashMap<String, krui_ui_types::DynSignal>>,
 }
 
 impl<State: Clone + 'static, Msg: Clone + Send + 'static> StoreInner<State, Msg> {

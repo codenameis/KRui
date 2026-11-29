@@ -349,8 +349,7 @@ fn b3_compiled_document_round_trips_gallery_and_rejects_version_mismatch() {
         .and_then(|p| p.parent())
         .expect("workspace root");
 
-    let gallery_path =
-        workspace_root.join("examples/component_gallery/views/component_gallery.krui");
+    let gallery_path = workspace_root.join("apps/showcase/views/component_gallery.krui");
     let source = std::fs::read_to_string(&gallery_path).expect("read component_gallery.krui");
     let compiled = compile_krui_source_from_path(&gallery_path, &source).expect("compile gallery");
     let bytes = encode_compiled_document(&compiled).expect("encode IR");

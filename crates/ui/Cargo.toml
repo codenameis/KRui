@@ -1,0 +1,22 @@
+[package]
+name = "krui-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Official KRui UI kit: headless widget controllers, 47 M3/Tailwind starter components, and pure CSS themes"
+
+[features]
+default = []
+preview = ["krui-ui-types/preview", "krui-patterns/preview"]
+
+[dependencies]
+krui-signals = { workspace = true }
+krui-patterns = { workspace = true }
+krui-style = { workspace = true }
+krui-ui-types = { workspace = true }
+
+[dev-dependencies]
+krui-compiler = { workspace = true }
+
+[lints]
+workspace = true

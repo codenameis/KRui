@@ -7,7 +7,7 @@ description = "Platform-agnostic ViewTree, layout/input dispatch, accessibility,
 
 [features]
 default = []
-preview = []
+preview = ["krui-ui-types/preview"]
 
 [dependencies]
 krui-signals = { workspace = true }

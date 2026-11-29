@@ -1,9 +1,9 @@
-//! End-to-end live-preview verification for `examples/component_gallery` on a strict 1 MB stack thread.
+//! End-to-end live-preview verification for `apps/showcase` on a strict 1 MB stack thread.
 
 #![cfg(feature = "preview")]
 #![forbid(unsafe_code)]
 
-#[path = "../examples/component_gallery/controller/mod.rs"]
+#[path = "../apps/showcase/src/controller/mod.rs"]
 #[expect(
     dead_code,
     reason = "Shared module or feature-gated item unused in this target"
@@ -130,29 +130,29 @@ fn pump_until<F>(
 }
 
 fn verify_target_resolution_for_component_gallery() {
-    let expected_root = PathBuf::from("examples/component_gallery/views/component_gallery.krui");
+    let expected_root = PathBuf::from("apps/showcase/views/component_gallery.krui");
     for watch in [
-        "examples/component_gallery/views/component_gallery.krui",
-        "examples/component_gallery/views/component_gallery.css",
-        "examples/component_gallery/views/themes/material.css",
-        "examples/component_gallery/views/themes/tailwind.css",
-        "examples/component_gallery/views/components/GalleryActions.krui",
-        "examples/component_gallery/views/components/GalleryDrawer.krui",
-        "examples/component_gallery/views/icons/IconHome.krui",
+        "apps/showcase/views/component_gallery.krui",
+        "apps/showcase/views/component_gallery.css",
+        "crates/ui/themes/material.css",
+        "crates/ui/themes/tailwind.css",
+        "apps/showcase/views/components/GalleryActions.krui",
+        "apps/showcase/views/components/GalleryDrawer.krui",
+        "apps/showcase/views/icons/IconHome.krui",
     ] {
         let opts = ServeOptions {
             watch_path: Some(PathBuf::from(watch)),
             ..Default::default()
         };
         let (ex, root) = resolve_effective_target(&opts);
-        assert_eq!(ex.as_deref(), Some("component_gallery"));
+        assert_eq!(ex, None);
         assert_eq!(root, expected_root);
     }
 }
 
 fn run_component_gallery_panel_roundtrip_on_current_thread() {
     verify_target_resolution_for_component_gallery();
-    let watch_path = Path::new("examples/component_gallery/views/component_gallery.krui");
+    let watch_path = Path::new("apps/showcase/views/component_gallery.krui");
     let mut session = ServeSession::start(watch_path, 0, None).expect("serve session for gallery");
     let mut bridge = PanelBridgeServer::bind("127.0.0.1:0").expect("bind bridge");
     bridge.seed_initial_compile_state(&session);
@@ -210,7 +210,7 @@ fn verify_virtual_css_and_component_reload(
     session: &mut ServeSession,
     editor: &mut EditorBridgeClient,
 ) {
-    let css_path = "examples/component_gallery/views/component_gallery.css";
+    let css_path = "apps/showcase/views/component_gallery.css";
     let mut css_src = std::fs::read_to_string(css_path).expect("read component_gallery.css");
     css_src.push_str("\n/* live css hot-reload verification */\n");
     editor.jsons.clear();
@@ -228,7 +228,7 @@ fn verify_virtual_css_and_component_reload(
         editor.jsons
     );
 
-    let comp_dir = Path::new("examples/component_gallery/views/components");
+    let comp_dir = Path::new("apps/showcase/views/components");
     let first_comp = std::fs::read_dir(comp_dir)
         .expect("read components dir")
         .flatten()
@@ -248,7 +248,7 @@ fn verify_virtual_css_and_component_reload(
     let (_, _, _, before_kit_rgba) =
         decode_rle_rgba_frame(editor.frames.last().expect("frame before kit swap"))
             .expect("decode before kit swap");
-    let kit_path = "examples/component_gallery/views/themes/material.css";
+    let kit_path = "crates/ui/themes/material.css";
     let mut kit_src = std::fs::read_to_string(kit_path).expect("read themes/material.css");
     kit_src.push_str(
         "\n[data-theme=\"material\"] {\n  --md-sys-color-surface: #14362b;\n  --krui-bg: #14362b;\n}\n",

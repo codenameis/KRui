@@ -130,6 +130,7 @@ fn emit_registry_call_and_validate(has_core_field: bool) -> (TokenStream2, Token
 pub(crate) fn emit_struct_registry_impl(
     struct_name: &syn::Ident,
     field_idents: &[&syn::Ident],
+    readonly_try_from: bool,
 ) -> TokenStream2 {
     if !cfg!(feature = "preview") {
         return quote! {};
@@ -138,6 +139,17 @@ pub(crate) fn emit_struct_registry_impl(
     let has_core_field = field_names.iter().any(|n| n == "core");
     let (get_fn, signal_fn) = emit_registry_get_and_signal(&field_names, field_idents);
     let (call_fn, validate_fn) = emit_registry_call_and_validate(has_core_field);
+    let readonly_impl = if readonly_try_from {
+        quote! {
+            impl krui::TryFromRegistryValue for #struct_name {
+                fn try_from_registry_value(_value: &krui::Value) -> ::std::option::Option<Self> {
+                    ::std::option::Option::None
+                }
+            }
+        }
+    } else {
+        quote! {}
+    };
 
     quote! {
         impl krui::Registry for #struct_name {
@@ -158,6 +170,7 @@ pub(crate) fn emit_struct_registry_impl(
                 krui::Value::Record(::std::rc::Rc::new(self))
             }
         }
+        #readonly_impl
     }
 }
 

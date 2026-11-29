@@ -16,6 +16,26 @@ pub(super) fn verify_crate_forbid_unsafe(rs_file: &Path) {
     );
 }
 
+pub(super) fn verify_apps_forbid_unsafe(apps_dir: &Path) {
+    for app in std::fs::read_dir(apps_dir).unwrap().flatten() {
+        let app_dir = app.path();
+        for rel in ["src/main.rs", "src/bin/krui-showcase-wasm.rs"] {
+            let p = app_dir.join(rel);
+            if p.is_file() {
+                verify_crate_forbid_unsafe(&p);
+            }
+        }
+        let tests_dir = app_dir.join("tests");
+        if tests_dir.is_dir() {
+            for t in std::fs::read_dir(tests_dir).unwrap().flatten() {
+                if t.path().extension().and_then(|e| e.to_str()) == Some("rs") {
+                    verify_crate_forbid_unsafe(&t.path());
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn verify_android_ffi_unsafe_budget(crate_dir: &Path) {
     let lib_src = std::fs::read_to_string(crate_dir.join("src/lib.rs")).unwrap();
     assert!(
@@ -261,24 +281,26 @@ pub(super) fn verify_workspace_lint_inheritance(root: &Path) {
         root_toml.contains("[workspace.lints.clippy]") && root_toml.contains("[lints]"),
         "Root Cargo.toml must declare `[workspace.lints.clippy]` and `[lints] workspace = true`"
     );
-    for entry in std::fs::read_dir(root.join("crates")).unwrap().flatten() {
-        let dir = entry.path();
-        if !dir.is_dir() {
-            continue;
-        }
-        assert!(
-            !dir.join("clippy.toml").exists(),
-            "Sub-crate `{}` must not define its own `clippy.toml` (it overrides root `clippy.toml`)",
-            dir.display()
-        );
-        let manifest = dir.join("Cargo.toml");
-        if manifest.is_file() {
-            let text = std::fs::read_to_string(&manifest).expect("read member Cargo.toml");
+    for sub in ["crates", "apps"] {
+        for entry in std::fs::read_dir(root.join(sub)).unwrap().flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
+            }
             assert!(
-                text.contains("[lints]") && text.contains("workspace = true"),
-                "Member manifest `{}` must inherit `[lints] workspace = true`",
-                manifest.display()
+                !dir.join("clippy.toml").exists(),
+                "Sub-crate `{}` must not define its own `clippy.toml` (it overrides root `clippy.toml`)",
+                dir.display()
             );
+            let manifest = dir.join("Cargo.toml");
+            if manifest.is_file() {
+                let text = std::fs::read_to_string(&manifest).expect("read member Cargo.toml");
+                assert!(
+                    text.contains("[lints]") && text.contains("workspace = true"),
+                    "Member manifest `{}` must inherit `[lints] workspace = true`",
+                    manifest.display()
+                );
+            }
         }
     }
 }
@@ -286,8 +308,8 @@ pub(super) fn verify_workspace_lint_inheritance(root: &Path) {
 pub(super) fn verify_production_panic_guardrails(root: &Path) {
     let mut crate_roots = vec![
         root.join("src/lib.rs"),
-        root.join("src/main.rs"),
-        root.join("src/bin/krui-showcase-wasm.rs"),
+        root.join("apps/showcase/src/main.rs"),
+        root.join("apps/showcase/src/bin/krui-showcase-wasm.rs"),
     ];
     for entry in std::fs::read_dir(root.join("crates")).unwrap().flatten() {
         let lib_rs = entry.path().join("src/lib.rs");

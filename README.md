@@ -31,18 +31,15 @@
 ### 1. Run the Interactive Desktop Showcase (or Headless Verification Suite)
 
 ```bash
-# Launch the interactive desktop window (winit + wgpu / tiny-skia):
-cargo run -p krui --bin krui-showcase
+# Launch the interactive desktop showcase (krui-showcase = krui + krui-ui):
+cargo run -p krui-showcase --bin krui-showcase
 
-# Run the automated 120Hz frame-budget & multi-theme verification suite:
-cargo run -p krui --bin krui-showcase -- --headless
-
-# Run the Material 3 / Tailwind pure-CSS Component Gallery headless gate:
-cargo run --example component_gallery -- --headless
+# Run the automated 120Hz frame-budget, M3 1.00px parity & interaction suite:
+cargo run -p krui-showcase --bin krui-showcase -- --headless
 
 # Run the full build & feature options reference: docs/BUILD_OPTIONS.md
 # Launch live TCP hot-reload preview:
-cargo run -p krui-cli -- serve --example component_gallery
+cargo run -p krui-cli -- serve --app krui-showcase
 ```
 
 See [Build Options & Flags](docs/BUILD_OPTIONS.md) and [Roadmap](docs/TODO.md) for profiles (`dev`, `release`, `kiosk`), features, and multi-platform targets.
@@ -96,7 +93,7 @@ session.tree.mount_with(|| {
 
 ## unsafe 목록
 
-19개 워크스페이스 크레이트 중 17개 크레이트(`krui`, `krui-core`, `krui-signals`, `krui-style`, `krui-compiler`, `krui-macros`, `krui-layout`, `krui-text`, `krui-a11y`, `krui-renderer`, `krui-winit`, `krui-kms`, `krui-engine-host`, `krui-web`, `krui-patterns`, `krui-preview`, `krui-cli`)는 모두 `#![forbid(unsafe_code)]`를 강제합니다. 예외 2개 크레이트인 [`crates/android-ffi`](crates/android-ffi/README.md)와 [`crates/stylo-bridge`](crates/stylo-bridge/src/lib.rs) 역시 `#![deny(unsafe_code)]` 아래 **직접 작성한 `unsafe {}` 블록과 raw pointer가 0줄**이며, 각각 JNI 심볼 바인딩용 `#[no_mangle]` 7개 및 `style::dom::TElement` 트레이트 계약상 필수인 `unsafe fn` 시그니처 5개(크레이트당 한도 10개 이내)만 사용합니다.
+23개 워크스페이스 패키지 중 21개(`krui`, `krui-showcase`, `krui-ui`, `krui-core`, `krui-signals`, `krui-style`, `krui-ui-types`, `krui-compiler`, `krui-macros`, `krui-layout`, `krui-text`, `krui-a11y`, `krui-renderer`, `krui-winit`, `krui-kms`, `krui-engine-host`, `krui-bevy`, `krui-web`, `krui-patterns`, `krui-preview`, `krui-cli`)는 모두 `#![forbid(unsafe_code)]`를 강제합니다. 예외 2개 크레이트인 [`crates/android-ffi`](crates/android-ffi/README.md)와 [`crates/stylo-bridge`](crates/stylo-bridge/src/lib.rs) 역시 `#![deny(unsafe_code)]` 아래 **직접 작성한 `unsafe {}` 블록과 raw pointer가 0줄**이며, 각각 JNI 심볼 바인딩용 `#[no_mangle]` 7개 및 `style::dom::TElement` 트레이트 계약상 필수인 `unsafe fn` 시그니처 5개(크레이트당 한도 10개 이내)만 사용합니다.
 
 | 크레이트 | 파일:라인 | 구분 | 줄 수 | 안전성 근거 (`// SAFETY:`) |
 |---|---|---|---|---|

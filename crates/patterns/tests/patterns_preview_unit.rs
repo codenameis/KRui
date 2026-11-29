@@ -2,19 +2,19 @@
 #![cfg(feature = "preview")]
 #![forbid(unsafe_code)]
 
-use krui_core::{CallError, Registry, ScopeRegistry, Value};
 use krui_patterns::{controller, store_msg, view_model, Command, Store};
 use krui_signals::{reset_reactive_runtime, Computed, Signal};
+use krui_ui_types::{CallError, Registry, ScopeRegistry, Value};
 
 #[expect(unused_imports, reason = "Re-exported or feature-gated import")]
 mod krui {
-    pub use krui_core::{
+    pub use krui_patterns::StoreMsgRegistry;
+    pub use krui_signals::{Computed, Signal};
+    pub use krui_ui_types::{
         CallError, DynCommand, DynInputHandler, DynSignal, IntoRegistryValue, Registry,
         RegistryFieldExt, RegistryMethodDispatchFallback, RegistryRef, ScopeRegistry,
         TryFromRegistryValue, Value,
     };
-    pub use krui_patterns::StoreMsgRegistry;
-    pub use krui_signals::{Computed, Signal};
 }
 
 #[view_model]

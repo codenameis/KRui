@@ -19,17 +19,17 @@ pub trait StoreMsgRegistry: Clone + Send + 'static {
     }
 }
 
-impl<State, Msg> krui_core::Registry for Store<State, Msg>
+impl<State, Msg> krui_ui_types::Registry for Store<State, Msg>
 where
-    State: krui_core::Registry + Clone + 'static,
+    State: krui_ui_types::Registry + Clone + 'static,
     Msg: StoreMsgRegistry,
 {
-    fn get(&self, path: &str) -> Option<krui_core::Value> {
+    fn get(&self, path: &str) -> Option<krui_ui_types::Value> {
         let state_sig = self.inner.state;
         state_sig.with(|s| s.get(path))
     }
 
-    fn signal(&self, path: &str) -> Option<krui_core::DynSignal> {
+    fn signal(&self, path: &str) -> Option<krui_ui_types::DynSignal> {
         if let Some(existing) = self.inner.preview_signals.borrow().get(path).cloned() {
             return Some(existing);
         }
@@ -45,9 +45,9 @@ where
                 let computed = Computed::new(move || {
                     state_sig
                         .with(|s| s.get(&path_for_compute))
-                        .unwrap_or(krui_core::Value::Unit)
+                        .unwrap_or(krui_ui_types::Value::Unit)
                 });
-                krui_core::DynSignal::from_computed(computed)
+                krui_ui_types::DynSignal::from_computed(computed)
             })
         });
         self.inner
@@ -60,23 +60,23 @@ where
     fn call(
         &self,
         name: &str,
-        args: &[krui_core::Value],
-    ) -> Result<krui_core::Value, krui_core::CallError> {
+        args: &[krui_ui_types::Value],
+    ) -> Result<krui_ui_types::Value, krui_ui_types::CallError> {
         match name {
             "on" | "emit" | "send" => self.call_unit_msg(name, args),
             "on_input" | "emit_input" => self.call_input_msg(name, args),
-            other => Err(krui_core::CallError::UnknownMethod(other.to_string())),
+            other => Err(krui_ui_types::CallError::UnknownMethod(other.to_string())),
         }
     }
 
     fn validate_call(
         &self,
         name: &str,
-        args: &[krui_core::Value],
-    ) -> Result<krui_core::Value, krui_core::CallError> {
+        args: &[krui_ui_types::Value],
+    ) -> Result<krui_ui_types::Value, krui_ui_types::CallError> {
         if name == "send" {
             let _ = parse_unit_msg_arg::<Msg>(name, args)?;
-            return Ok(krui_core::Value::Unit);
+            return Ok(krui_ui_types::Value::Unit);
         }
         self.call(name, args)
     }
@@ -84,10 +84,10 @@ where
 
 fn parse_unit_msg_arg<Msg: StoreMsgRegistry>(
     name: &str,
-    args: &[krui_core::Value],
-) -> Result<Msg, krui_core::CallError> {
+    args: &[krui_ui_types::Value],
+) -> Result<Msg, krui_ui_types::CallError> {
     if args.len() != 1 {
-        return Err(krui_core::CallError::ArityMismatch {
+        return Err(krui_ui_types::CallError::ArityMismatch {
             method: name.to_string(),
             expected: 1,
             actual: args.len(),
@@ -95,7 +95,7 @@ fn parse_unit_msg_arg<Msg: StoreMsgRegistry>(
     }
     let variant_str = args[0]
         .as_str()
-        .ok_or_else(|| krui_core::CallError::TypeMismatch {
+        .ok_or_else(|| krui_ui_types::CallError::TypeMismatch {
             method: name.to_string(),
             arg_index: 0,
             expected: "EnumVariant",
@@ -107,36 +107,36 @@ fn parse_unit_msg_arg<Msg: StoreMsgRegistry>(
         .unwrap_or(variant_str);
     Msg::parse_unit_msg(short)
         .or_else(|| Msg::parse_unit_msg(variant_str))
-        .ok_or_else(|| krui_core::CallError::UnknownMethod(format!("{name}({variant_str})")))
+        .ok_or_else(|| krui_ui_types::CallError::UnknownMethod(format!("{name}({variant_str})")))
 }
 
 impl<State, Msg> Store<State, Msg>
 where
-    State: krui_core::Registry + Clone + 'static,
+    State: krui_ui_types::Registry + Clone + 'static,
     Msg: StoreMsgRegistry,
 {
     fn call_unit_msg(
         &self,
         name: &str,
-        args: &[krui_core::Value],
-    ) -> Result<krui_core::Value, krui_core::CallError> {
+        args: &[krui_ui_types::Value],
+    ) -> Result<krui_ui_types::Value, krui_ui_types::CallError> {
         let msg = parse_unit_msg_arg::<Msg>(name, args)?;
         if name == "send" {
             self.send(msg);
-            Ok(krui_core::Value::Unit)
+            Ok(krui_ui_types::Value::Unit)
         } else {
             let cmd = self.on(msg);
-            Ok(krui_core::IntoRegistryValue::into_registry_value(cmd))
+            Ok(krui_ui_types::IntoRegistryValue::into_registry_value(cmd))
         }
     }
 
     fn call_input_msg(
         &self,
         name: &str,
-        args: &[krui_core::Value],
-    ) -> Result<krui_core::Value, krui_core::CallError> {
+        args: &[krui_ui_types::Value],
+    ) -> Result<krui_ui_types::Value, krui_ui_types::CallError> {
         if args.len() != 1 {
-            return Err(krui_core::CallError::ArityMismatch {
+            return Err(krui_ui_types::CallError::ArityMismatch {
                 method: name.to_string(),
                 expected: 1,
                 actual: args.len(),
@@ -144,7 +144,7 @@ where
         }
         let variant_str = args[0]
             .as_str()
-            .ok_or_else(|| krui_core::CallError::TypeMismatch {
+            .ok_or_else(|| krui_ui_types::CallError::TypeMismatch {
                 method: name.to_string(),
                 arg_index: 0,
                 expected: "EnumVariant",
@@ -158,7 +158,7 @@ where
         if Msg::parse_string_msg(&short, String::new()).is_none()
             && Msg::parse_string_msg(&variant_str, String::new()).is_none()
         {
-            return Err(krui_core::CallError::UnknownMethod(format!(
+            return Err(krui_ui_types::CallError::UnknownMethod(format!(
                 "{name}({variant_str})"
             )));
         }
@@ -170,16 +170,18 @@ where
                 store.send(msg);
             }
         });
-        Ok(krui_core::IntoRegistryValue::into_registry_value(input_cmd))
+        Ok(krui_ui_types::IntoRegistryValue::into_registry_value(
+            input_cmd,
+        ))
     }
 }
 
-impl<State, Msg> krui_core::RegistryFieldExt for Store<State, Msg>
+impl<State, Msg> krui_ui_types::RegistryFieldExt for Store<State, Msg>
 where
-    State: krui_core::Registry + Clone + 'static,
+    State: krui_ui_types::Registry + Clone + 'static,
     Msg: StoreMsgRegistry,
 {
-    fn registry_field_get(&self) -> Option<krui_core::Value> {
-        Some(krui_core::Value::Record(std::rc::Rc::new(self.clone())))
+    fn registry_field_get(&self) -> Option<krui_ui_types::Value> {
+        Some(krui_ui_types::Value::Record(std::rc::Rc::new(self.clone())))
     }
 }

@@ -9,7 +9,7 @@ use std::path::Path;
 
 const ROBOTO_TTF_PATH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/examples/component_gallery/assets/fonts/Roboto-Variable.ttf"
+    "/crates/ui/assets/fonts/Roboto-Variable.ttf"
 );
 
 fn roboto_font_face_rule(family: &str, overrides: FontFaceMetricsOverride) -> FontFaceRule {
@@ -127,10 +127,11 @@ fn mount_optical_centering_tree(scale: f32) -> ViewTree {
     tree.mount_with(|| {
         krui!(
             r##"
+            <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
             <style>
             @font-face {
                 font-family: "Roboto";
-                src: url("examples/component_gallery/assets/fonts/Roboto-Variable.ttf") format("truetype");
+                src: url("crates/ui/assets/fonts/Roboto-Variable.ttf") format("truetype");
                 font-weight: 100 900;
             }
             .wrap {
@@ -312,6 +313,7 @@ fn a2_line_height_units_inheritance_content_box_and_zero_padding() {
     tree.mount_with(|| {
         krui!(
             r#"
+            <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
             <style>
             :root { --custom-lh: 26px; --pct-lh: 150%; }
             .unitless-parent { font-size: 16px; line-height: 1.5; }
@@ -497,7 +499,7 @@ fn macro_and_preview_typography_render_identically() {
         <style>
         @font-face {
             font-family: "Roboto";
-            src: url("examples/component_gallery/assets/fonts/Roboto-Variable.ttf") format("truetype");
+            src: url("crates/ui/assets/fonts/Roboto-Variable.ttf") format("truetype");
             font-weight: 100 900;
         }
         .row { display: flex; align-items: center; gap: 12px; padding: 16px; background-color: #f3edf7; font-family: "Roboto", "Malgun Gothic", sans-serif; }
@@ -513,7 +515,7 @@ fn macro_and_preview_typography_render_identically() {
             <style>
             @font-face {
                 font-family: "Roboto";
-                src: url("examples/component_gallery/assets/fonts/Roboto-Variable.ttf") format("truetype");
+                src: url("crates/ui/assets/fonts/Roboto-Variable.ttf") format("truetype");
                 font-weight: 100 900;
             }
             .row { display: flex; align-items: center; gap: 12px; padding: 16px; background-color: #f3edf7; font-family: "Roboto", "Malgun Gothic", sans-serif; }

@@ -129,7 +129,9 @@ fn apply_cli_flag(
         }
         "--android" => opts.android = true,
         "--app" | "--bin" => {
-            let pkg = next_arg_value(raw, idx, "Missing app package name after `--app`")?;
+            let raw_arg = next_arg_value(raw, idx, "Missing app package name after `--app`")?;
+            let raw_pkg = parse_non_empty_package(&raw_arg, "--app")?;
+            let pkg = resolve_app_package_name(&raw_pkg, None);
             opts.app = Some(pkg.clone());
             if opts.watch_path.is_none() {
                 opts.watch_path = Some(default_krui_path_for_app_package(&pkg));
@@ -177,6 +179,20 @@ fn parse_non_empty_host(raw: &str) -> Result<String, CliParseError> {
     Ok(trimmed.to_string())
 }
 
+fn parse_non_empty_package(raw: &str, flag: &str) -> Result<String, CliParseError> {
+    let trimmed = raw.trim();
+    let valid = !trimmed.is_empty()
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if !valid {
+        return Err(CliParseError::InvalidArgs(format!(
+            "Invalid package name `{raw}` after `{flag}`"
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
 fn next_arg_value(raw: &[String], idx: &mut usize, err_msg: &str) -> Result<String, CliParseError> {
     *idx += 1;
     raw.get(*idx)
@@ -191,7 +207,8 @@ fn apply_inline_cli_flag(other: &str, opts: &mut ServeOptions) -> Result<(), Cli
         .strip_prefix("--app=")
         .or_else(|| other.strip_prefix("--bin="))
     {
-        let pkg = parse_non_empty_host(val)?;
+        let raw_pkg = parse_non_empty_package(val, "--app")?;
+        let pkg = resolve_app_package_name(&raw_pkg, None);
         opts.app = Some(pkg.clone());
         if opts.watch_path.is_none() {
             opts.watch_path = Some(default_krui_path_for_app_package(&pkg));
@@ -223,11 +240,11 @@ pub fn usage_text() -> String {
         "KRui Live Preview Server (`krui serve`)",
         "",
         "USAGE:",
-        "    krui serve [--example <NAME> | --app <NAME>] [--frame iphone-15|pixel-8|rpi-800x480] [--overlay relayout|fps|hit]",
+        "    krui serve [--app <NAME> | --example <NAME>] [--frame iphone-15|pixel-8|rpi-800x480] [--overlay relayout|fps|hit]",
         "",
         "OPTIONS:",
-        "    -e, --example <NAME>                 Run `examples/<NAME>` with `--features preview`",
         "        --app <NAME>                     Run workspace app `apps/<NAME>` with `--features preview`",
+        "    -e, --example <NAME>                 Run legacy example binary `--example <NAME>` with `--features preview`",
         "    -f, --frame <PRESET>                 Wrap viewport in device frame (`iphone-15`, `pixel-8`, `rpi-800x480`)",
         "    -w, --watch <PATH>                   Explicit `.krui` file path to watch",
         "    -p, --port <PORT>                    Local TCP port (default: 41731)",
@@ -243,20 +260,21 @@ pub fn usage_text() -> String {
 /// Resolves the default `.krui` file to watch for an example name or the component gallery showcase.
 pub fn default_krui_path_for_target(example: Option<&str>) -> PathBuf {
     match example {
-        None | Some("component_gallery") => {
-            PathBuf::from("examples/component_gallery/views/component_gallery.krui")
+        None | Some("component_gallery" | "showcase" | "krui-showcase") => {
+            PathBuf::from("apps/showcase/views/component_gallery.krui")
         }
-        Some(name) => first_krui_in_dir(
-            &PathBuf::from(format!("examples/{name}/views")),
-            &format!("examples/{name}/views/app.krui"),
-        ),
+        Some(name) => default_krui_path_for_app_package(name),
     }
 }
 
 pub(crate) fn default_krui_path_for_app_package(pkg: &str) -> PathBuf {
+    let dir = app_dir_for_package(pkg);
+    if dir == "showcase" {
+        return PathBuf::from("apps/showcase/views/component_gallery.krui");
+    }
     first_krui_in_dir(
-        &PathBuf::from(format!("apps/{pkg}/views")),
-        &format!("apps/{pkg}/views/app.krui"),
+        &PathBuf::from(format!("apps/{dir}/views")),
+        &format!("apps/{dir}/views/app.krui"),
     )
 }
 
@@ -275,9 +293,9 @@ fn first_krui_in_dir(views_dir: &Path, fallback: &str) -> PathBuf {
     PathBuf::from(fallback)
 }
 
-fn fallback_krui_for_path(example: Option<&str>, raw: &Path) -> PathBuf {
+fn fallback_krui_for_path(example: Option<&str>, app: Option<&str>, raw: &Path) -> PathBuf {
     if example.is_none() {
-        if let Some(pkg) = infer_app_package_from_path(raw) {
+        if let Some(pkg) = infer_app_package_from_path(raw).or_else(|| app.map(str::to_string)) {
             return default_krui_path_for_app_package(&pkg);
         }
     }
@@ -292,6 +310,11 @@ pub fn resolve_effective_target(opts: &ServeOptions) -> (Option<String>, PathBuf
         .clone()
         .or_else(|| opts.watch_path.as_deref().and_then(infer_example_from_path));
     let Some(raw) = &opts.watch_path else {
+        if example.is_none() {
+            if let Some(pkg) = &opts.app {
+                return (None, default_krui_path_for_app_package(pkg));
+            }
+        }
         return (
             example.clone(),
             default_krui_path_for_target(example.as_deref()),
@@ -308,7 +331,7 @@ pub fn resolve_effective_target(opts: &ServeOptions) -> (Option<String>, PathBuf
     if is_component || is_showcase_nav {
         return (
             example.clone(),
-            fallback_krui_for_path(example.as_deref(), raw),
+            fallback_krui_for_path(example.as_deref(), opts.app.as_deref(), raw),
         );
     }
     if raw.extension().and_then(|e| e.to_str()) == Some("css") {
@@ -318,7 +341,7 @@ pub fn resolve_effective_target(opts: &ServeOptions) -> (Option<String>, PathBuf
         }
         return (
             example.clone(),
-            fallback_krui_for_path(example.as_deref(), raw),
+            fallback_krui_for_path(example.as_deref(), opts.app.as_deref(), raw),
         );
     }
     (example, raw.clone())
@@ -344,7 +367,121 @@ fn infer_example_from_path(path: &Path) -> Option<String> {
 }
 
 pub(crate) fn infer_app_package_from_path(path: &Path) -> Option<String> {
-    infer_segment_after_folder(path, "apps")
+    let dir = infer_segment_after_folder(path, "apps")?;
+    Some(resolve_app_package_name(&dir, Some(path)))
+}
+
+pub(crate) fn resolve_app_binary_name(pkg: &str) -> String {
+    let manifest = locate_apps_root(None)
+        .unwrap_or_else(|| PathBuf::from("apps"))
+        .join(app_dir_for_package(pkg))
+        .join("Cargo.toml");
+    parse_manifest_key(&manifest, "[package]", "default-run")
+        .or_else(|| parse_manifest_key(&manifest, "[[bin]]", "name"))
+        .unwrap_or_else(|| pkg.to_string())
+}
+
+fn locate_apps_root(hint: Option<&Path>) -> Option<PathBuf> {
+    if let Some(p) = hint {
+        for anc in p.ancestors() {
+            if anc.file_name().and_then(|n| n.to_str()) == Some("apps") && anc.is_dir() {
+                return Some(anc.to_path_buf());
+            }
+        }
+    }
+    let cwd = std::env::current_dir().ok()?;
+    cwd.ancestors()
+        .map(|d| d.join("apps"))
+        .find(|cand| cand.is_dir())
+}
+
+fn strip_inline_toml_comment(raw: &str) -> &str {
+    let mut quote: Option<u8> = None;
+    for (idx, b) in raw.bytes().enumerate() {
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None if b == b'"' || b == b'\'' => quote = Some(b),
+            None if b == b'#' => return &raw[..idx],
+            None => {}
+        }
+    }
+    raw
+}
+
+fn parse_manifest_key(manifest_path: &Path, section_hdr: &str, key: &str) -> Option<String> {
+    let text = std::fs::read_to_string(manifest_path).ok()?;
+    let mut in_section = false;
+    for raw in text.lines() {
+        let line = strip_inline_toml_comment(raw).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            in_section = line == section_hdr;
+            continue;
+        }
+        let Some(rest) = line.strip_prefix(key).filter(|_| in_section) else {
+            continue;
+        };
+        let Some(rhs) = rest.trim_start().strip_prefix('=') else {
+            continue;
+        };
+        let val = rhs.trim();
+        let unquoted = val
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .or_else(|| val.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+            .unwrap_or(val);
+        if !unquoted.is_empty() {
+            return Some(unquoted.to_string());
+        }
+    }
+    None
+}
+
+fn find_app_dir_by_package(pkg: &str) -> Option<String> {
+    let apps_root = locate_apps_root(None)?;
+    let entries = std::fs::read_dir(apps_root).ok()?;
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        if parse_manifest_key(&dir.join("Cargo.toml"), "[package]", "name").as_deref() == Some(pkg)
+        {
+            return dir.file_name()?.to_str().map(str::to_string);
+        }
+    }
+    None
+}
+
+fn resolve_app_package_name(raw_name: &str, path_hint: Option<&Path>) -> String {
+    if let Some(apps_root) = locate_apps_root(path_hint) {
+        let manifest = apps_root.join(raw_name).join("Cargo.toml");
+        if let Some(pkg) = parse_manifest_key(&manifest, "[package]", "name") {
+            return pkg;
+        }
+    }
+    if raw_name == "showcase" {
+        return "krui-showcase".to_string();
+    }
+    raw_name.to_string()
+}
+
+fn app_dir_for_package(pkg: &str) -> String {
+    if let Some(apps_root) = locate_apps_root(None) {
+        if apps_root.join(pkg).is_dir() {
+            return pkg.to_string();
+        }
+        if let Some(dir) = find_app_dir_by_package(pkg) {
+            return dir;
+        }
+    }
+    if pkg == "krui-showcase" {
+        return "showcase".to_string();
+    }
+    pkg.to_string()
 }
 
 pub(crate) fn infer_app_package_from_opts(opts: &ServeOptions) -> Option<String> {

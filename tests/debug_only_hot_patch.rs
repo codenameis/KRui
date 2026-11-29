@@ -67,20 +67,20 @@ fn hot_patch_literal_and_watcher_follow_debug_only_invariant() {
             find_box_bg(&mut tree, leaf, 200, 80),
             Color::rgb(90, 91, 92)
         );
-        assert!(krui_preview::DevFileWatcher::new(
-            "examples/component_gallery/views/component_gallery.krui"
-        )
-        .is_some());
+        assert!(
+            krui_preview::DevFileWatcher::new("apps/showcase/views/component_gallery.krui")
+                .is_some()
+        );
     } else {
         assert_eq!(tree.node_text(leaf).as_deref(), Some("before"));
         assert_eq!(
             find_box_bg(&mut tree, leaf, 200, 80),
             Color::rgb(0x0c, 0x22, 0x38)
         );
-        assert!(krui_preview::DevFileWatcher::new(
-            "examples/component_gallery/views/component_gallery.krui"
-        )
-        .is_none());
+        assert!(
+            krui_preview::DevFileWatcher::new("apps/showcase/views/component_gallery.krui")
+                .is_none()
+        );
     }
 }
 

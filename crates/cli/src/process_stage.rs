@@ -46,9 +46,13 @@ pub fn build_preview_app_target(opts: &ServeOptions) -> Result<(), String> {
     if let Some(ex) = &opts.example {
         cmd.arg("--example").arg(ex);
     } else if let Some(pkg) = crate::args::infer_app_package_from_opts(opts) {
-        cmd.arg("-p").arg(pkg);
+        let bin_name = crate::args::resolve_app_binary_name(&pkg);
+        cmd.arg("-p").arg(&pkg).arg("--bin").arg(bin_name);
     } else {
-        cmd.arg("--bin").arg("krui-showcase");
+        cmd.arg("-p")
+            .arg("krui-showcase")
+            .arg("--bin")
+            .arg("krui-showcase");
     }
     let status = cmd
         .status()
@@ -90,7 +94,8 @@ pub fn preview_binary_path_for_opts(target_dir: &Path, opts: &ServeOptions) -> P
         return built_preview_binary_path(target_dir, opts.example.as_deref());
     }
     if let Some(pkg) = crate::args::infer_app_package_from_opts(opts) {
-        let exe_name = format!("{pkg}{}", std::env::consts::EXE_SUFFIX);
+        let bin_name = crate::args::resolve_app_binary_name(&pkg);
+        let exe_name = format!("{bin_name}{}", std::env::consts::EXE_SUFFIX);
         return target_dir.join("debug").join(exe_name);
     }
     built_preview_binary_path(target_dir, None)

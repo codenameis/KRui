@@ -351,7 +351,7 @@ fn verify_host_android_and_frame_cli_args() {
         "0.0.0.0",
         "--android",
         "--watch",
-        "examples/component_gallery/views/component_gallery.krui",
+        "apps/showcase/views/component_gallery.krui",
     ])
     .expect("valid host and android args");
     assert_eq!(android_opts.host, "0.0.0.0");

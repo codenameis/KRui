@@ -25,6 +25,7 @@ fn switch_transformed_thumb_still_toggles_without_pointer_events_none() {
         let on_sw = Command::new(move || bc.update(|v| *v = !*v));
         krui!(
             r#"
+            <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
             <style>
                 #raw-btn { display: flex; flex-direction: row; align-items: center; justify-content: space-between; width: 220px; height: 40px; padding: 6px 10px; }
                 #raw-track { display: flex; flex-direction: row; align-items: center; width: 52px; height: 30px; padding: 2px; background-color: #6750a4; }
@@ -177,6 +178,7 @@ fn gallery_preset_rules_keep_circular_radios_and_draggable_transparent_range() {
         krui!(
             r#"
             <link rel="krui-preset" href="krui://preset/unstyled" />
+            <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
             <style>
                 @layer preset {
                     input { padding: 8px 14px; background-color: #ffffff; border: 1px solid #79747e; border-radius: 6px; }
@@ -223,6 +225,7 @@ fn preset_layer_never_overrides_component_layer_navigation_drawer_selection() {
         krui!(
             r#"
             <link rel="krui-preset" href="krui://preset/unstyled" />
+            <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
             <style>
                 :root {
                     --krui-card: #f7f2fa;
@@ -300,6 +303,7 @@ fn build_overlay_motion_tree() -> (ViewTree, Signal<bool>, Signal<i32>) {
         let on_close = Command::new(move || open_c.set(false));
         krui!(
             r#"
+            <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
             <style>
                 #root { position: relative; width: 400px; height: 260px; }
                 #vp { width: 400px; height: 260px; overflow-y: scroll; padding: 16px; display: flex; flex-direction: column; gap: 16px; }

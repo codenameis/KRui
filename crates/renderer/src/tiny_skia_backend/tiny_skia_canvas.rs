@@ -37,7 +37,13 @@ pub(super) fn render_canvas_batch_skia(
 }
 
 /// Rasterizes a local `<canvas>` vector/clip batch to a straight-RGBA8 `DecodedImage` for Wgpu `PushClip` parity.
-#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+#[cfg_attr(
+    not(feature = "gpu"),
+    expect(
+        dead_code,
+        reason = "Used only when the `gpu` feature enables Wgpu compositing"
+    )
+)]
 pub(crate) fn rasterize_canvas_batch_to_decoded(
     viewport: LayoutRect,
     surface_scale: f32,
@@ -236,7 +242,13 @@ fn to_skia_rule(rule: CanvasFillRule) -> tiny_skia::FillRule {
     }
 }
 
-#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+#[cfg_attr(
+    not(feature = "gpu"),
+    expect(
+        dead_code,
+        reason = "Used only when the `gpu` feature enables Wgpu compositing"
+    )
+)]
 fn unpremultiply_rgba8(pm: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(pm.len());
     for px in pm.as_chunks::<4>().0 {

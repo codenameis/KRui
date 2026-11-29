@@ -60,9 +60,9 @@ const REQUIRED_MEASURED_M3_TOKENS: &[(&str, &str)] = &[
 
 #[test]
 fn material_and_tailwind_define_measured_m3_tokens_with_layout_parity() {
-    let views = repo_root().join("examples/component_gallery/views");
-    let mat_css = fs::read_to_string(views.join("themes/material.css")).expect("read material.css");
-    let tw_css = fs::read_to_string(views.join("themes/tailwind.css")).expect("read tailwind.css");
+    let themes = repo_root().join("crates/ui/themes");
+    let mat_css = fs::read_to_string(themes.join("material.css")).expect("read material.css");
+    let tw_css = fs::read_to_string(themes.join("tailwind.css")).expect("read tailwind.css");
 
     assert!(
         !tw_css.contains("--md-"),
@@ -118,7 +118,7 @@ fn collect_gallery_component_css(views: &Path) -> Vec<(String, String)> {
 
 #[test]
 fn gallery_stylesheets_eliminate_ungrounded_legacy_dimensions() {
-    let views = repo_root().join("examples/component_gallery/views");
+    let views = repo_root().join("apps/showcase/views");
     let sheets = collect_gallery_component_css(&views);
     let banned_legacy = ["height: 58px", "width: 228px", "font-size: 36px"];
     for (name, css) in &sheets {

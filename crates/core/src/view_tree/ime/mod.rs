@@ -2,7 +2,7 @@
 
 pub mod cursor_nav;
 pub(crate) mod grapheme;
-pub mod hangul_automaton;
+pub use krui_ui_types::hangul_automaton;
 pub(crate) mod ime_actions;
 pub mod ime_host;
 pub mod text_edit;

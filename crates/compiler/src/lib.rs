@@ -12,7 +12,6 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
 
-mod builtins;
 #[cfg(feature = "preview")]
 pub mod codec;
 mod compile_nodes;
@@ -32,7 +31,9 @@ mod html_lexer;
 mod inline_style_slots;
 mod interpolation;
 pub mod ir;
+mod kit_loader;
 mod media_attrs;
+mod pkg_resolver;
 mod rich_inline;
 mod source_loader;
 pub mod svg_compile;
@@ -49,7 +50,7 @@ use components::ComponentExpander;
 use css_collect::CollectedStylesheets;
 pub use expr::{parse_template_expr, BinaryOp, TemplateExpr, TemplateLit, UnaryOp};
 use html::parse_html_document;
-use html_lexer::extract_style_and_link_blocks;
+use html_lexer::{extract_style_and_typed_links, LinkKind};
 pub use interpolation::parse_interpolated_text_strict;
 pub use ir::{
     CompiledAttrBinding, CompiledBoolAttr, CompiledButtonType, CompiledDocument,
@@ -58,6 +59,7 @@ pub use ir::{
     CompiledSelectOption, CompiledTextPart, HtmlTag, LayoutSlot, LayoutSlotBinding, PaintSlot,
     PaintSlotBinding,
 };
+use kit_loader::KitRegistry;
 pub use source_loader::VirtualBufferMap;
 use source_loader::{load_linked_and_companion_css, read_text_with_virtual};
 pub use svg_compile::{
@@ -294,18 +296,31 @@ fn compile_krui_with_options_inner(
     virtual_buffers: Option<&VirtualBufferMap>,
     options: CompileOptions,
 ) -> Result<CompiledDocument, CompileError> {
-    let (inline_styles, linked_hrefs, html_text) = extract_style_and_link_blocks(source)?;
+    let (inline_styles, typed_links, html_text) = extract_style_and_typed_links(source)?;
     let mut collector = CollectedStylesheets::default();
     collector.unstyled = options.unstyled;
     collector.target_profile = options.target_profile;
     collector.preserve_raw_media_queries = options.preserve_raw_media_queries;
+    let css_links: Vec<(String, usize)> = typed_links
+        .iter()
+        .filter(|l| l.kind != LinkKind::KruiKit)
+        .map(|l| (l.href.clone(), l.offset))
+        .collect();
     load_linked_and_companion_css(
         source,
-        &linked_hrefs,
+        &css_links,
         krui_path,
         virtual_buffers,
         None,
         &mut collector,
+    )?;
+    let mut external_component_paths = Vec::new();
+    let kit_registry = KitRegistry::index_links(
+        source,
+        &typed_links,
+        krui_path,
+        virtual_buffers,
+        &mut external_component_paths,
     )?;
     let (inline_templates, unexpanded_roots) = parse_html_document(&html_text)?;
     for (css_text, start) in &inline_styles {
@@ -325,11 +340,11 @@ fn compile_krui_with_options_inner(
             collector.push_author_css(source, *start, css_text, krui_path, virtual_buffers)?;
         }
     }
-    let mut external_component_paths = Vec::new();
     let raw_nodes = {
         let mut expander = ComponentExpander::new(
             source,
             inline_templates,
+            kit_registry,
             krui_path,
             virtual_buffers,
             &mut collector,

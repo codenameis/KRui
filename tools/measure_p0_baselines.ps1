@@ -9,11 +9,11 @@ if ([string]::IsNullOrWhiteSpace($env:PYTHON3)) {
     }
 }
 
-Write-Host "[P0 Baselines] Building release component_gallery and krui-bench..." -ForegroundColor Cyan
-cargo build --release --example component_gallery
+Write-Host "[P0 Baselines] Building release krui-showcase and krui-bench..." -ForegroundColor Cyan
+cargo build --release -p krui-showcase --bin krui-showcase
 if ($LASTEXITCODE -ne 0) { exit 1 }
 
-$galleryExe = "target/release/examples/component_gallery.exe"
+$galleryExe = "target/release/krui-showcase.exe"
 $galleryBytes = if (Test-Path $galleryExe) { (Get-Item $galleryExe).Length } else { 0 }
 
 $benchOut = (& cargo run --release --quiet --bin krui-bench | Out-String)

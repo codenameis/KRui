@@ -152,42 +152,38 @@ fn node_center(driver: &EmbeddedPanelDriver<NoopHooks>, id_attr: &str) -> (f32, 
 #[test]
 fn resolve_effective_target_infers_example_and_host_page() {
     let gallery = ServeOptions {
-        watch_path: Some(PathBuf::from(
-            "examples/component_gallery/views/component_gallery.krui",
-        )),
+        watch_path: Some(PathBuf::from("apps/showcase/views/component_gallery.krui")),
         ..Default::default()
     };
     let (ex, path) = resolve_effective_target(&gallery);
-    assert_eq!(ex.as_deref(), Some("component_gallery"));
+    assert_eq!(ex, None);
     assert_eq!(
         path,
-        PathBuf::from("examples/component_gallery/views/component_gallery.krui")
+        PathBuf::from("apps/showcase/views/component_gallery.krui")
     );
 
     let comp = ServeOptions {
         watch_path: Some(PathBuf::from(
-            "examples/component_gallery/views/components/GalleryActions.krui",
+            "apps/showcase/views/components/GalleryActions.krui",
         )),
         ..Default::default()
     };
     let (ex_card, path_card) = resolve_effective_target(&comp);
-    assert_eq!(ex_card.as_deref(), Some("component_gallery"));
+    assert_eq!(ex_card, None);
     assert_eq!(
         path_card,
-        PathBuf::from("examples/component_gallery/views/component_gallery.krui")
+        PathBuf::from("apps/showcase/views/component_gallery.krui")
     );
 
     let css = ServeOptions {
-        watch_path: Some(PathBuf::from(
-            "examples/component_gallery/views/component_gallery.css",
-        )),
+        watch_path: Some(PathBuf::from("apps/showcase/views/component_gallery.css")),
         ..Default::default()
     };
     let (ex_css, path_css) = resolve_effective_target(&css);
-    assert_eq!(ex_css.as_deref(), Some("component_gallery"));
+    assert_eq!(ex_css, None);
     assert_eq!(
         path_css,
-        PathBuf::from("examples/component_gallery/views/component_gallery.krui")
+        PathBuf::from("apps/showcase/views/component_gallery.krui")
     );
 
     let nav = ServeOptions {
@@ -198,7 +194,7 @@ fn resolve_effective_target_infers_example_and_host_page() {
     assert_eq!(ex_nav, None);
     assert_eq!(
         path_nav,
-        PathBuf::from("examples/component_gallery/views/component_gallery.krui")
+        PathBuf::from("apps/showcase/views/component_gallery.krui")
     );
 }
 
@@ -237,6 +233,22 @@ fn resolve_effective_target_and_binary_for_workspace_apps() {
         preview_binary_path_for_opts(target_dir, &app_flag),
         expected_exe
     );
+
+    let app_with_theme_watch = parse_cli_args([
+        "serve",
+        "--app",
+        "demo-app",
+        "--watch",
+        "crates/ui/themes/material.css",
+    ])
+    .expect("--app with shared theme watch must parse");
+    let (_, theme_fallback) = resolve_effective_target(&app_with_theme_watch);
+    assert_eq!(
+        theme_fallback,
+        PathBuf::from("apps/demo-app/views/app.krui"),
+        "shared theme watch must preserve explicit `--app` fallback"
+    );
+    assert!(parse_cli_args(["serve", "--app=bad/pkg"]).is_err());
 }
 
 const INITIAL_KRUISRC: &str = r#"

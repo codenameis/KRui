@@ -308,7 +308,7 @@ pub(crate) fn resolve_svg_asset_path(raw: &str, base_dir: Option<&Path>) -> Path
         let root = PathBuf::from(manifest);
         for sub in [
             root.join(p),
-            root.join("examples/component_gallery/views").join(p),
+            root.join("views").join(p),
             root.join("assets").join(p),
             root.join("web").join(p),
         ] {

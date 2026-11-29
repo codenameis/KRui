@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
 const PKG_DIR = path.join(REPO_ROOT, "tools", "node_modules", "@material-symbols", "svg-400");
-const OUT_DIR = path.join(REPO_ROOT, "examples", "component_gallery", "views", "icons");
+const OUT_DIR = path.join(REPO_ROOT, "apps", "showcase", "views", "icons");
 
 const DEFAULT_SPECS = [
   { symbol: "accessibility_new", filled: false },

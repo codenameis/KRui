@@ -87,7 +87,7 @@ fn a_fix_4_all_source_files_stay_within_500_lines_and_functions_within_60_lines(
         "Root `src/lib.rs` must expose `#[doc(hidden)] pub mod __private` for macro codegen decoupling"
     );
     let mut violations = Vec::new();
-    for dir_name in ["crates", "src", "examples", "tests", "editors"] {
+    for dir_name in ["crates", "apps", "src", "tests", "editors"] {
         helpers::verify_dir_line_and_fn_limits(&root.join(dir_name), &mut violations);
     }
     assert!(
@@ -101,7 +101,8 @@ fn a_fix_4_all_source_files_stay_within_500_lines_and_functions_within_60_lines(
 fn a_fix_4_unsafe_guardrail_forbid_everywhere_and_android_ffi_budget() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     helpers::verify_crate_forbid_unsafe(&root.join("src/lib.rs"));
-    helpers::verify_crate_forbid_unsafe(&root.join("src/main.rs"));
+    helpers::verify_crate_forbid_unsafe(&root.join("apps/showcase/src/main.rs"));
+    helpers::verify_crate_forbid_unsafe(&root.join("apps/showcase/src/bin/krui-showcase-wasm.rs"));
     helpers::verify_crate_forbid_unsafe(&root.join("src/bin/krui-bench.rs"));
     for entry in std::fs::read_dir(root.join("crates")).unwrap().flatten() {
         let crate_dir = entry.path();
@@ -126,12 +127,14 @@ fn a_fix_4_unsafe_guardrail_forbid_everywhere_and_android_ffi_budget() {
             }
         }
     }
-    for ex in std::fs::read_dir(root.join("examples")).unwrap().flatten() {
-        let main_rs = ex.path().join("main.rs");
-        if main_rs.is_file() {
-            helpers::verify_crate_forbid_unsafe(&main_rs);
-        }
-    }
+    assert!(
+        !root.join("crates/compiler/builtins").exists()
+            && !root.join("crates/compiler/src/builtins.rs").exists()
+            && !root.join("src/widgets").exists()
+            && !root.join("examples").exists(),
+        "Separated builtins, widgets, and retired examples/ must stay removed"
+    );
+    helpers::verify_apps_forbid_unsafe(&root.join("apps"));
     for t in std::fs::read_dir(root.join("tests")).unwrap().flatten() {
         if t.path().extension().and_then(|e| e.to_str()) == Some("rs") {
             helpers::verify_crate_forbid_unsafe(&t.path());
@@ -163,14 +166,14 @@ fn correct_agents_md_maintains_rule_enforcement_table_and_m3_gallery_respects_st
             "Add missing rule enforcement row referencing `{required_ref}` in AGENTS.md §6"
         );
     }
-    let component_krui = std::fs::read_to_string(
-        root.join("examples/component_gallery/views/component_gallery.krui"),
-    )
-    .expect("read examples/component_gallery/views/component_gallery.krui");
+    let component_krui =
+        std::fs::read_to_string(root.join("apps/showcase/views/component_gallery.krui"))
+            .expect("read apps/showcase/views/component_gallery.krui");
     for required in [
         "krui://preset/unstyled",
-        "themes/material.css",
-        "themes/tailwind.css",
+        "pkg://krui-ui/kit.krui",
+        "pkg://krui-ui/themes/material.css",
+        "pkg://krui-ui/themes/tailwind.css",
         r#"data-theme="{controller.theme_slug}""#,
     ] {
         assert!(
@@ -286,10 +289,10 @@ fn scan_dir_with_pure_css_ast(root: &Path, sub: &str) -> Vec<String> {
 }
 
 fn verify_examples_styling_ast(root: &Path) {
-    let example_violations = scan_dir_with_pure_css_ast(root, "examples");
+    let example_violations = scan_dir_with_pure_css_ast(root, "apps/showcase/src");
     assert!(
         example_violations.is_empty(),
-        "examples/** must stay pure CSS (`syn` AST gate found {} violation(s)):\n{}",
+        "apps/showcase/src/** must stay pure CSS (`syn` AST gate found {} violation(s)):\n{}",
         example_violations.len(),
         example_violations.join("\n")
     );
@@ -302,7 +305,7 @@ fn workspace_lints_clippy_toml_catchall_modules_and_runtime_pure_css_gates_hold(
     helpers::verify_production_panic_guardrails(root);
 
     let mut catchall = Vec::new();
-    for dir_name in ["crates", "src", "examples"] {
+    for dir_name in ["crates", "apps", "src"] {
         helpers::verify_no_catchall_module_filenames(&root.join(dir_name), &mut catchall);
     }
     assert!(

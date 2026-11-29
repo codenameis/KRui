@@ -4,8 +4,26 @@
 use crate::html::{RawAttr, RawHtmlNode};
 use crate::CompileError;
 
+/// Link relation kind parsed from `<link rel="...">`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkKind {
+    Stylesheet,
+    KruiPreset,
+    KruiKit,
+}
+
+/// Extracted `<link>` metadata with its `href`, `rel` kind, and byte offset.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtractedLink {
+    pub href: String,
+    pub kind: LinkKind,
+    pub offset: usize,
+}
+
 /// Extracted `(<style> blocks, <link> hrefs, blanked HTML template)` tuple from [`extract_style_and_link_blocks`].
 pub type ExtractedStyleAndLinks = (Vec<(String, usize)>, Vec<(String, usize)>, String);
+/// Extracted `(<style> blocks, typed <link> tags, blanked HTML template)` tuple.
+pub type ExtractedStyleAndTypedLinks = (Vec<(String, usize)>, Vec<ExtractedLink>, String);
 
 /// Replaces non-newline bytes of `slice` with spaces in `dst` so byte offsets and line numbers stay intact.
 pub fn push_blanked_preserving_newlines(dst: &mut String, slice: &str) {
@@ -144,6 +162,15 @@ pub fn scan_quoted_attr_value(
 /// Extracts `<style>` and `<link>` blocks from `source` using the expression- and comment-aware
 /// state machine without stripping `<meta>` (so `<meta>` is rejected as an unsupported HTML tag).
 pub fn extract_style_and_link_blocks(source: &str) -> Result<ExtractedStyleAndLinks, CompileError> {
+    let (styles, links, html) = extract_style_and_typed_links(source)?;
+    let untyped = links.into_iter().map(|l| (l.href, l.offset)).collect();
+    Ok((styles, untyped, html))
+}
+
+/// Extracts `<style>` and typed `<link>` blocks (`stylesheet`, `krui-preset`, `krui-kit`) from `source`.
+pub fn extract_style_and_typed_links(
+    source: &str,
+) -> Result<ExtractedStyleAndTypedLinks, CompileError> {
     let mut style_blocks = Vec::new();
     let mut linked_hrefs = Vec::new();
     let mut html_out = String::with_capacity(source.len());
@@ -298,13 +325,14 @@ fn find_closing_style_tag(source: &str, from: usize) -> Option<(usize, usize)> {
 fn consume_link_tag(
     source: &str,
     start: usize,
-    linked_hrefs: &mut Vec<(String, usize)>,
+    linked_hrefs: &mut Vec<ExtractedLink>,
     html_out: &mut String,
 ) -> Result<usize, CompileError> {
     let mut temp_cursor = start;
     let (_, attrs, _, _) = crate::html::parse_tag_open(source, &mut temp_cursor)?;
     let full_end = temp_cursor;
-    let mut found_href = false;
+    let mut href_val = None;
+    let mut rel_kind = LinkKind::Stylesheet;
     for (k, v, _, off) in &attrs {
         match k.as_str() {
             "href" => {
@@ -316,22 +344,25 @@ fn consume_link_tag(
                         "`<link>` `href` attribute cannot be empty",
                     ));
                 }
-                linked_hrefs.push((trimmed.to_string(), start));
-                found_href = true;
+                href_val = Some(trimmed.to_string());
             }
             "rel" => {
                 let rel = v.trim();
-                if !rel.eq_ignore_ascii_case("stylesheet")
-                    && !rel.eq_ignore_ascii_case("krui-preset")
-                {
+                rel_kind = if rel.eq_ignore_ascii_case("stylesheet") {
+                    LinkKind::Stylesheet
+                } else if rel.eq_ignore_ascii_case("krui-preset") {
+                    LinkKind::KruiPreset
+                } else if rel.eq_ignore_ascii_case("krui-kit") {
+                    LinkKind::KruiKit
+                } else {
                     return Err(CompileError::at_offset(
                         source,
                         *off,
                         format!(
-                            "Unsupported `<link rel=\"{v}\">` (expected `rel=\"stylesheet\"` or `rel=\"krui-preset\"`)"
+                            "Unsupported `<link rel=\"{v}\">` (expected `stylesheet`, `krui-preset`, or `krui-kit`)"
                         ),
                     ));
-                }
+                };
             }
             "type" => {}
             other => {
@@ -343,13 +374,18 @@ fn consume_link_tag(
             }
         }
     }
-    if !found_href {
+    let Some(href) = href_val else {
         return Err(CompileError::at_offset(
             source,
             start,
             "`<link>` tag requires an `href` attribute",
         ));
-    }
+    };
+    linked_hrefs.push(ExtractedLink {
+        href,
+        kind: rel_kind,
+        offset: start,
+    });
     push_blanked_preserving_newlines(html_out, &source[start..full_end]);
     Ok(full_end)
 }

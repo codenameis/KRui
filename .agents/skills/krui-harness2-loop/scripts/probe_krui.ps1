@@ -92,9 +92,19 @@ if ($LASTEXITCODE -ne 0) {
     Write-Error "[Probe FAILED] cargo clippy (--features preview) failed!"
     exit 1
 }
-cargo clippy --no-default-features --features web-dom --lib --bin krui-showcase-wasm -- -D warnings
+cargo clippy -p krui --no-default-features --features web-dom --lib -- -D warnings
 if ($LASTEXITCODE -ne 0) {
-    Write-Error "[Probe FAILED] cargo clippy (--features web-dom) failed!"
+    Write-Error "[Probe FAILED] cargo clippy (krui --features web-dom --lib) failed!"
+    exit 1
+}
+cargo clippy -p krui-showcase --no-default-features --features web-dom --bin krui-showcase-wasm -- -D warnings
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "[Probe FAILED] cargo clippy (krui-showcase --features web-dom --bin krui-showcase-wasm) failed!"
+    exit 1
+}
+cargo clippy -p krui-showcase --target wasm32-unknown-unknown --no-default-features --features web-dom,web-gpu-3d --bin krui-showcase-wasm -- -D warnings
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "[Probe FAILED] cargo clippy (wasm32 krui-showcase-wasm --features web-dom,web-gpu-3d) failed!"
     exit 1
 }
 cargo test --test anti_hardcode_lint_gate -j 1 --quiet
@@ -122,17 +132,18 @@ if ($rgbMatches) {
 }
 Write-Host "  -> Zero hardcoded Color::rgb(/Color::rgba( literals in runtime crates PASSED." -ForegroundColor Green
 
-# 1c. Verify Zero Rc<dyn Fn in examples/ and README.md
-$rcFnMatches = Get-ChildItem -Path examples -Recurse -Include *.rs | Select-String -Pattern "Rc<dyn Fn"
+# 1c. Verify Zero Rc<dyn Fn in apps/showcase/src and README.md
+$rcFnMatches = Get-ChildItem -Path apps/showcase/src -Recurse -Include *.rs | Select-String -Pattern "Rc<dyn Fn"
 $readmeRcMatches = Select-String -Path README.md -Pattern "Rc<dyn Fn"
 if ($rcFnMatches -or $readmeRcMatches) {
-    Write-Error "[Probe FAILED] Found forbidden Rc<dyn Fn in examples/ or README.md:`n$(($rcFnMatches + $readmeRcMatches) | Out-String)"
+    Write-Error "[Probe FAILED] Found forbidden Rc<dyn Fn in apps/showcase/src or README.md:`n$(($rcFnMatches + $readmeRcMatches) | Out-String)"
     exit 1
 }
-Write-Host "  -> Zero Rc<dyn Fn in examples/ and README.md PASSED." -ForegroundColor Green
+Write-Host "  -> Zero Rc<dyn Fn in apps/showcase/src and README.md PASSED." -ForegroundColor Green
 
 # 2. Release & Preview Dependency Graph Check via `cargo tree`
 Write-Host "`n[2/5] Verifying Release & Preview Dependency Graphs (cargo tree)..." -ForegroundColor Yellow
+Assert-PackageExcludedFromTree -Package "krui" -Edges "normal,no-proc-macro" -InvertedTarget "krui-ui"
 Assert-PackageExcludedFromTree -Package "krui" -Edges "normal,no-proc-macro" -InvertedTarget "krui-compiler"
 Assert-PackageExcludedFromTree -Package "krui" -Edges "normal,no-proc-macro" -InvertedTarget "krui-preview"
 Assert-PackageExcludedFromTree -Package "krui" -Edges "normal,no-proc-macro" -InvertedTarget "lightningcss"
@@ -168,32 +179,30 @@ foreach ($requiredBackend in @("TinySkia", "Wgpu")) {
 }
 Write-Host "  -> Controlled release benchmark (krui-bench) PASSED (TinySkia & Wgpu p50/p99 <= 8,333us, 0 anim relayouts)." -ForegroundColor Green
 
-# 4. Main Showcase Headless & 120Hz Budget Probe
-Write-Host "`n[4/5] Probing Main Showcase (120Hz Fast-Path & Frame Budget)..." -ForegroundColor Yellow
-cargo run --quiet --bin krui-showcase -- --headless
+# 4. Main Showcase Headless & 120Hz Budget Probe (`apps/showcase`)
+Write-Host "`n[4/5] Probing Showcase App (`krui-showcase` --headless 120 frames)..." -ForegroundColor Yellow
+$showcaseOut = (& cargo run --quiet -p krui-showcase --bin krui-showcase -- --headless | Out-String)
 if ($LASTEXITCODE -ne 0) {
-    Write-Error "[Probe FAILED] Main showcase headless verification failed!"
+    Write-Error "[Probe FAILED] Showcase headless verification failed!"
+    exit 1
+}
+Write-Host $showcaseOut.TrimEnd()
+if ($showcaseOut -notmatch "120(-frame|-Frame| frames)") {
+    Write-Error "[Probe FAILED] krui-showcase did not confirm 120-frame headless execution in output:`n$showcaseOut"
     exit 1
 }
 
-# 5. Probe Retained Examples in Headless Multi-Frame Mode (verifying >= 120 frames)
-$examples = @(
-    "component_gallery"
-)
-
-Write-Host "`n[5/5] Probing Component Gallery Example (--headless 120 frames)..." -ForegroundColor Yellow
-foreach ($ex in $examples) {
-    Write-Host "  -> Running example: $ex"
-    $exOut = (& cargo run --quiet --example $ex -- --headless | Out-String)
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "[Probe FAILED] Example '$ex' failed in headless mode!"
-        exit 1
-    }
-    Write-Host $exOut.TrimEnd()
-    if ($exOut -notmatch "120(-frame|-Frame| frames)") {
-        Write-Error "[Probe FAILED] Example '$ex' did not confirm 120-frame headless execution in output:`n$exOut"
-        exit 1
-    }
+# 5. Probe Web DOM Runtime Tests (`krui-showcase-wasm` + `krui-web`)
+Write-Host "`n[5/5] Probing Web DOM Runtime Tests (krui-showcase-wasm & krui-web)..." -ForegroundColor Yellow
+cargo test -p krui-showcase --no-default-features --features web-dom --bin krui-showcase-wasm --quiet
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "[Probe FAILED] krui-showcase-wasm (--features web-dom) tests failed!"
+    exit 1
+}
+cargo test -p krui-web --quiet
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "[Probe FAILED] krui-web tests failed!"
+    exit 1
 }
 
 Write-Host "`n==================================================================" -ForegroundColor Cyan

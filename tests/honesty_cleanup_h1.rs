@@ -1,7 +1,7 @@
 //! Stage H1 honesty cleanup regression tests:
 //! 1. Real Tailwind CLI fixture matches real `@tailwindcss/cli` output without fake `@property` overrides.
-//! 2. Token pack headers across `examples/component_gallery` pure CSS packs.
-//! 3. `syn` AST gate across `examples/**/*.rs` + removal of SHA256 check in `probe_krui.ps1` + pure-token kit swap in `live_preview_component_gallery_e2e.rs`.
+//! 2. Token pack headers across `crates/ui/themes` pure CSS packs.
+//! 3. `syn` AST gate across `apps/showcase/src/**/*.rs` + removal of SHA256 check in `probe_krui.ps1` + pure-token kit swap in `live_preview_component_gallery_e2e.rs`.
 //! 4. Measured CSS conformance figure documented in `README.md` and `AGENTS.md`.
 
 #![forbid(unsafe_code)]
@@ -112,9 +112,9 @@ fn h1_tailwind_fixture_is_unmodified_real_cli_output() {
 fn h1_token_pack_headers_use_pure_css_packs() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for rel in [
-        "examples/component_gallery/views/themes/material.css",
-        "examples/component_gallery/views/themes/tailwind.css",
-        "examples/component_gallery/views/micl.css",
+        "crates/ui/themes/material.css",
+        "crates/ui/themes/tailwind.css",
+        "crates/ui/themes/micl.css",
     ] {
         let content = fs::read_to_string(root.join(rel)).expect(rel);
         let head: String = content.lines().take(8).collect::<Vec<_>>().join("\n");
@@ -129,7 +129,7 @@ fn h1_token_pack_headers_use_pure_css_packs() {
 fn h1_examples_syn_ast_gate_probe_cleanup_and_docs_conformance() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    collect_rs_files(&root.join("examples"), &mut files);
+    collect_rs_files(&root.join("apps/showcase/src"), &mut files);
     files.sort();
     let mut violations = Vec::new();
     for file in files {

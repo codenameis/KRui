@@ -162,3 +162,37 @@ fn runtime_svg_parser_parses_material_and_lucide_icons_and_skips_scripts() {
         }
     ));
 }
+
+#[test]
+fn hangul_automaton_composes_2bulsik_jamo_without_core() {
+    use krui_ui_types::Hangul2BulsikAutomaton;
+
+    let mut auto = Hangul2BulsikAutomaton::new();
+    let s1 = auto.push_ascii_key('g');
+    assert_eq!(s1.committed, None);
+    assert_eq!(s1.composing, Some('ㅎ'));
+    let s2 = auto.push_ascii_key('k');
+    assert_eq!(s2.composing, Some('하'));
+    let s3 = auto.push_ascii_key('s');
+    assert_eq!(s3.composing, Some('한'));
+    assert_eq!(auto.flush(), Some('한'));
+}
+
+#[cfg(feature = "preview")]
+#[test]
+fn preview_registry_and_dyn_signal_work_in_ui_types() {
+    use krui_signals::Signal;
+    use krui_ui_types::{DynSignal, Registry, ScopeRegistry, Value};
+
+    let sig = Signal::new(10_i32);
+    let dyn_sig = DynSignal::from_signal(sig);
+    let mut scope = ScopeRegistry::new();
+    scope.insert_signal("count", dyn_sig);
+    assert_eq!(scope.get("count"), Some(Value::Int(10)));
+    scope
+        .signal("count")
+        .expect("count signal")
+        .set(Value::Int(42))
+        .expect("set count");
+    assert_eq!(sig.get_untracked(), 42);
+}

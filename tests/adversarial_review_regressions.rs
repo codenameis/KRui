@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 use krui::*;
+use krui_ui::*;
 use std::time::{Duration, Instant};
 
 #[test]

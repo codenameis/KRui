@@ -52,10 +52,10 @@ fn phase6_cli_stages_generation_numbered_preview_binaries_without_locking_build_
 fn phase6_example_stylesheets_are_distinct_and_unbound_hunter2_is_absent() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let css_files = [
-        "examples/component_gallery/views/component_gallery.css",
-        "examples/component_gallery/views/micl.css",
-        "examples/component_gallery/views/themes/material.css",
-        "examples/component_gallery/views/themes/tailwind.css",
+        "apps/showcase/views/component_gallery.css",
+        "crates/ui/themes/micl.css",
+        "crates/ui/themes/material.css",
+        "crates/ui/themes/tailwind.css",
     ];
     let mut distinct_contents = HashSet::new();
     for rel in css_files {
@@ -69,7 +69,7 @@ fn phase6_example_stylesheets_are_distinct_and_unbound_hunter2_is_absent() {
         "Component gallery stylesheets must have distinct contents"
     );
 
-    let actions_comp = root.join("crates/compiler/builtins/actions.krui");
+    let actions_comp = root.join("crates/ui/components/actions.krui");
     let actions_src = std::fs::read_to_string(&actions_comp).expect("actions.krui must exist");
     assert!(
         actions_src.contains("<slot"),

@@ -18,7 +18,10 @@ pub mod canvas_2d_draw;
 pub mod canvas_2d_extras;
 pub mod canvas_2d_types;
 pub mod events;
+pub mod hangul_automaton;
 pub mod media;
+#[cfg(feature = "preview")]
+pub mod registry;
 pub mod static_ir;
 pub mod svg_codec;
 #[cfg(feature = "svg-runtime")]
@@ -42,10 +45,17 @@ pub use events::{
     ClickBinding, ClickTarget, InputKind, InputTarget, KeydownOutcome, Mods, PointerButton,
     PointerEvent, PointerHandler, PointerTarget, WheelEvent, WheelHandler, WheelTarget,
 };
+pub use hangul_automaton::{Hangul2BulsikAutomaton, HangulStep};
 pub use krui_style::LayoutRect;
 pub use media::{
     compute_object_fit_placement, DecodedImage, ExternalTextureId, ImageId, ImageSource, SvgColor,
     SvgVectorOp, SvgVectorTemplate,
+};
+#[cfg(feature = "preview")]
+pub use registry::{
+    CallError, DynCommand, DynInputHandler, DynSignal, IntoRegistryValue, Registry,
+    RegistryFieldExt, RegistryFieldFallback, RegistryMethodDispatchFallback, RegistryRef,
+    ScopeFieldProbe, ScopeRegistry, TryFromRegistryValue, Value,
 };
 pub use static_ir::{
     StaticAttrDesc, StaticButtonKind, StaticDocumentDesc, StaticInputKind, StaticNodeDesc,

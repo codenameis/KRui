@@ -30,21 +30,10 @@ extern crate self as krui;
 
 #[cfg(all(feature = "http-assets", not(target_arch = "wasm32")))]
 pub mod http_asset_loader;
-pub mod widgets;
 
 #[cfg(all(feature = "http-assets", not(target_arch = "wasm32")))]
 pub use http_asset_loader::HttpAssetLoader;
 pub use krui_ui_types::{decode_svg_data_uri, is_data_uri, is_remote_url, AssetLoader};
-
-pub use widgets::{
-    CalendarDayCell, CameraBasis3D, CarouselController, ColorPickerController,
-    ContextMenuController, ContextMenuItem, DatePickerController, DockLayoutController, DockPane,
-    DragFloatController, DropPlacement, GizmoAxis, GizmoController, GizmoMode, GizmoPalette,
-    SnackbarController, SplitAxis, SplitPaneController, TimePickerController, TreeNodeData,
-    TreeViewController, UndoEntry, UndoHistory, Vec3Controller, VisibleTreeRow,
-};
-#[cfg(feature = "native-engine")]
-pub use widgets::{KeyboardLayer, VirtualKeyKind, VirtualKeyboardController};
 
 pub use krui_ui_types::{
     prevent_default_key, prevent_default_wheel, ButtonKind, CanvasCommand, CanvasContext2D,

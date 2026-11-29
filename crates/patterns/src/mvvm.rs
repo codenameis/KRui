@@ -436,9 +436,9 @@ fn spawn_command_future<Fut, T, OnDone>(
 }
 
 #[cfg(feature = "preview")]
-impl krui_core::IntoRegistryValue for Command {
-    fn into_registry_value(self) -> krui_core::Value {
-        krui_core::Value::Command(krui_core::DynCommand::new(
+impl krui_ui_types::IntoRegistryValue for Command {
+    fn into_registry_value(self) -> krui_ui_types::Value {
+        krui_ui_types::Value::Command(krui_ui_types::DynCommand::new(
             self.as_rc_fn(),
             self.can_execute,
         ))
@@ -446,27 +446,26 @@ impl krui_core::IntoRegistryValue for Command {
 }
 
 #[cfg(feature = "preview")]
-impl krui_core::RegistryFieldExt for Command {
-    fn registry_field_get(&self) -> Option<krui_core::Value> {
-        Some(krui_core::Value::Command(krui_core::DynCommand::new(
-            self.as_rc_fn(),
-            self.can_execute,
-        )))
+impl krui_ui_types::RegistryFieldExt for Command {
+    fn registry_field_get(&self) -> Option<krui_ui_types::Value> {
+        Some(krui_ui_types::Value::Command(
+            krui_ui_types::DynCommand::new(self.as_rc_fn(), self.can_execute),
+        ))
     }
 }
 
 #[cfg(feature = "preview")]
-impl krui_core::IntoRegistryValue for InputCommand {
-    fn into_registry_value(self) -> krui_core::Value {
-        krui_core::Value::InputHandler(krui_core::DynInputHandler(self.action))
+impl krui_ui_types::IntoRegistryValue for InputCommand {
+    fn into_registry_value(self) -> krui_ui_types::Value {
+        krui_ui_types::Value::InputHandler(krui_ui_types::DynInputHandler(self.action))
     }
 }
 
 #[cfg(feature = "preview")]
-impl krui_core::RegistryFieldExt for InputCommand {
-    fn registry_field_get(&self) -> Option<krui_core::Value> {
-        Some(krui_core::Value::InputHandler(krui_core::DynInputHandler(
-            self.action.clone(),
-        )))
+impl krui_ui_types::RegistryFieldExt for InputCommand {
+    fn registry_field_get(&self) -> Option<krui_ui_types::Value> {
+        Some(krui_ui_types::Value::InputHandler(
+            krui_ui_types::DynInputHandler(self.action.clone()),
+        ))
     }
 }

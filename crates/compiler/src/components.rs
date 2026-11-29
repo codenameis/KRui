@@ -1,7 +1,6 @@
 //! Build-time `<Card ...>...</Card>` component and `<slot/>` expansion,
 //! external `Card.krui` resolution, `<style>` merging, and cycle detection.
 
-use crate::builtins::{load_builtin_pack_on_demand, lookup_builtin_pack, BuiltinPack};
 use crate::component_slots::{
     compile_schema_defaults, merge_and_validate_props, partition_slot_children,
     validate_caller_slots, SlotBindings,
@@ -11,12 +10,13 @@ use crate::css_collect::CollectedStylesheets;
 use crate::expr::TemplateExpr;
 use crate::html::{parse_html_document, RawAttr, RawHtmlNode, RawIfBranch, RawTemplateDef};
 use crate::html_lexer::extract_style_and_link_blocks;
+use crate::kit_loader::KitRegistry;
 use crate::source_loader::{
     load_linked_and_companion_css, read_text_with_virtual, resolve_path_with_virtual,
     VirtualBufferMap,
 };
 use crate::CompileError;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
@@ -32,8 +32,8 @@ const MAX_EXPANDED_COMPONENT_NODES: usize = 32_768;
 /// Stateful build-time component resolver and expander.
 pub(crate) struct ComponentExpander<'a> {
     templates: HashMap<String, LoadedComponent>,
-    loaded_builtins: HashMap<String, LoadedComponent>,
-    loaded_packs: HashSet<BuiltinPack>,
+    loaded_kit_templates: HashMap<String, LoadedComponent>,
+    kit_registry: KitRegistry,
     root_dir: Option<PathBuf>,
     virtual_buffers: Option<&'a VirtualBufferMap>,
     expanded_node_count: usize,
@@ -45,6 +45,7 @@ impl<'a> ComponentExpander<'a> {
     pub(crate) fn new(
         source: &str,
         inline_templates: Vec<RawTemplateDef>,
+        kit_registry: KitRegistry,
         krui_path: Option<&Path>,
         virtual_buffers: Option<&'a VirtualBufferMap>,
         collector: &'a mut CollectedStylesheets,
@@ -66,8 +67,8 @@ impl<'a> ComponentExpander<'a> {
         }
         Ok(Self {
             templates,
-            loaded_builtins: HashMap::new(),
-            loaded_packs: HashSet::new(),
+            loaded_kit_templates: HashMap::new(),
+            kit_registry,
             root_dir,
             virtual_buffers,
             expanded_node_count: 0,
@@ -297,37 +298,32 @@ impl<'a> ComponentExpander<'a> {
         ) {
             return self.load_external_component_file(caller_source, tag_offset, name, &comp_path);
         }
-        if let Some(builtin) = self.loaded_builtins.get(name) {
-            return Ok(builtin.clone());
+        if let Some(kit_tpl) = self.loaded_kit_templates.get(name) {
+            return Ok(kit_tpl.clone());
         }
-        if let Some((pack, pack_src)) = lookup_builtin_pack(name) {
-            let mut parsed = HashMap::new();
-            load_builtin_pack_on_demand(
-                pack,
-                pack_src,
-                &mut self.loaded_packs,
-                self.collector,
-                &mut parsed,
-            )?;
-            for (tpl_name, (schema_defaults, body)) in parsed {
-                self.loaded_builtins.insert(
-                    tpl_name,
-                    LoadedComponent {
-                        schema_defaults,
-                        body,
-                        base_dir: None,
-                    },
-                );
+        if let Some(mut kit_data) = self.kit_registry.activate_for_component(
+            name,
+            self.virtual_buffers,
+            self.collector,
+            self.external_component_paths,
+        )? {
+            if kit_data.has_own_scope {
+                stamp_component_scope_on_nodes(&mut kit_data.body, &kit_data.name);
             }
-            if let Some(builtin) = self.loaded_builtins.get(name) {
-                return Ok(builtin.clone());
-            }
+            let loaded = LoadedComponent {
+                schema_defaults: kit_data.schema_defaults,
+                body: kit_data.body,
+                base_dir: kit_data.base_dir,
+            };
+            self.loaded_kit_templates
+                .insert(name.to_string(), loaded.clone());
+            return Ok(loaded);
         }
         Err(CompileError::at_offset(
             caller_source,
             tag_offset,
             format!(
-                "Unknown component `<{name}>` (define `<template name=\"{name}\">` or create `{name}.krui` / `components/{name}.krui` / `icons/{name}.krui`)"
+                "Unknown component `<{name}>` (define `<template name=\"{name}\">`, create `components/{name}.krui`, or link `<link rel=\"krui-kit\" href=\"pkg://krui-ui/kit.krui\" />`)"
             ),
         ))
     }

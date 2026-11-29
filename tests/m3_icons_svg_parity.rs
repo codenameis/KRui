@@ -54,7 +54,7 @@ fn parse_source_md_entries(source_md: &str) -> Vec<(String, String)> {
 #[test]
 fn generated_m3_icons_match_official_material_symbols_byte_for_byte() {
     let root = repo_root();
-    let icons_dir = root.join("examples/component_gallery/views/icons");
+    let icons_dir = root.join("apps/showcase/views/icons");
     let source_md_path = icons_dir.join("SOURCE.md");
     let source_md = fs::read_to_string(&source_md_path)
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", source_md_path.display()));
@@ -78,7 +78,7 @@ fn generated_m3_icons_match_official_material_symbols_byte_for_byte() {
     );
 
     let node_modules = root.join("tools/node_modules");
-    let views_dir = root.join("examples/component_gallery/views");
+    let views_dir = root.join("apps/showcase/views");
     let web_dir = root.join("web");
     for (comp, rel_source) in &entries {
         verify_single_icon_parity(
@@ -192,7 +192,7 @@ fn is_banned_icon_char(ch: char) -> bool {
 
 #[test]
 fn gallery_views_contain_zero_emojis_unicode_icons_or_hand_drawn_svgs() {
-    let views_dir = repo_root().join("examples/component_gallery/views");
+    let views_dir = repo_root().join("apps/showcase/views");
     let files = collect_non_generated_gallery_krui_files(&views_dir);
     assert!(!files.is_empty(), "expected gallery .krui view files");
 

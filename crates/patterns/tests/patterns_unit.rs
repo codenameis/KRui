@@ -10,12 +10,12 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 mod krui {
+    pub use krui_signals::Signal;
     #[cfg(feature = "preview")]
-    pub use krui_core::{
+    pub use krui_ui_types::{
         CallError, DynSignal, IntoRegistryValue, Registry, RegistryFieldExt,
         RegistryMethodDispatchFallback, Value,
     };
-    pub use krui_signals::Signal;
 }
 
 #[derive(Clone, Copy)]

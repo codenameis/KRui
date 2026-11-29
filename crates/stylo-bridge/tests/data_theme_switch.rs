@@ -164,24 +164,22 @@ fn gallery_stylesheets_switch_btn_filled_background_via_data_theme() {
     let mut engine = new_engine(true);
     let (root, child) = setup_theme_tree(&mut engine);
 
-    let actions_raw = include_str!("../../../crates/compiler/builtins/actions.krui");
-    let s0 = actions_raw.find("<style>").unwrap() + 7;
-    let s1 = actions_raw.find("</style>").unwrap();
+    let actions_base = include_str!("../../../crates/ui/components/actions_base.css");
     engine.add_stylesheet(
         StyleSheetOrigin::Author,
-        &format!("@layer component {{\n{}\n}}", &actions_raw[s0..s1]),
+        &format!("@layer component {{\n{actions_base}\n}}"),
     );
     engine.add_stylesheet(
         StyleSheetOrigin::Author,
-        include_str!("../../../examples/component_gallery/views/themes/material.css"),
+        include_str!("../../../crates/ui/themes/material.css"),
     );
     engine.add_stylesheet(
         StyleSheetOrigin::Author,
-        include_str!("../../../examples/component_gallery/views/themes/tailwind.css"),
+        include_str!("../../../crates/ui/themes/tailwind.css"),
     );
     engine.add_stylesheet(
         StyleSheetOrigin::Author,
-        include_str!("../../../examples/component_gallery/views/component_gallery.css"),
+        include_str!("../../../apps/showcase/views/component_gallery.css"),
     );
 
     engine.apply_mutation(StyloDomMutation::SetId {

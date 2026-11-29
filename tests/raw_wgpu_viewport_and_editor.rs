@@ -4,13 +4,15 @@
 #![forbid(unsafe_code)]
 
 use krui::{
-    krui, CameraBasis3D, CanvasContext2D, CanvasDraw, Color, ColorPickerController,
-    ContextMenuController, ContextMenuItem, DockLayoutController, DockPane, DrawPrimitive,
-    DropPlacement, ExternalTextureId, GizmoAxis, GizmoController, GizmoMode, GizmoPalette,
-    GpuContext, GpuResourceLimits, ImageSource, Mods, RendererBackend, Size, TreeNodeData,
-    TreeViewController, UndoHistory, Vec3Controller, ViewTree, WgpuRenderer,
+    krui, CanvasContext2D, CanvasDraw, Color, DrawPrimitive, ExternalTextureId, GpuContext,
+    GpuResourceLimits, ImageSource, Mods, RendererBackend, Size, ViewTree, WgpuRenderer,
 };
 use krui_engine_host::{RawWgpuViewport, RawWgpuViewportConfig};
+use krui_ui::{
+    CameraBasis3D, ColorPickerController, ContextMenuController, ContextMenuItem,
+    DockLayoutController, DockPane, DropPlacement, GizmoAxis, GizmoController, GizmoMode,
+    GizmoPalette, TreeNodeData, TreeViewController, UndoHistory, Vec3Controller,
+};
 
 const DEPTH_TRIANGLE_WGSL: &str = r#"
 struct VsIn {

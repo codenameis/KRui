@@ -18,7 +18,7 @@ pub mod canvas_2d_draw;
 pub mod canvas_2d_extras;
 pub mod media;
 #[cfg(feature = "preview")]
-pub mod registry;
+pub use krui_ui_types::registry;
 pub mod scene;
 pub mod scene_snapshot;
 pub use crate::view_tree::static_ir;

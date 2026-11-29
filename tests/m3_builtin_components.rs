@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 use krui::*;
+use krui_ui::*;
 
 macro_rules! with_all_47_doc {
     ($lit:literal) => {
@@ -21,6 +22,7 @@ macro_rules! with_all_47_doc {
 
 with_all_47_doc!(
     r#"
+    <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
     <div style="display: flex; flex-direction: column; gap: 8px; padding: 12px;">
         <TopAppBar title="상단 앱바" subtitle="M3" />
         <Tabs variant="primary"><Tab label="탭1" selected="{true}" /><Tab label="탭2" /></Tabs>
@@ -117,8 +119,10 @@ fn m3_local_inline_template_overrides_builtin_card() {
 #[cfg(feature = "preview")]
 #[test]
 fn m3_builtin_schema_rejects_unknown_prop_and_undeclared_slot_with_span() {
-    let err_prop = krui::preview::compile_krui_source(r#"<Button bogus="1">클릭</Button>"#)
-        .expect_err("알 수 없는 prop은 컴파일 에러여야 합니다");
+    let err_prop = krui::preview::compile_krui_source(
+        r#"<link rel="krui-kit" href="pkg://krui-ui/kit.krui" /><Button bogus="1">클릭</Button>"#,
+    )
+    .expect_err("알 수 없는 prop은 컴파일 에러여야 합니다");
     assert!(err_prop.line > 0 && err_prop.column > 0);
     assert!(
         err_prop.message.contains("bogus") || err_prop.message.contains("Unknown"),
@@ -127,7 +131,7 @@ fn m3_builtin_schema_rejects_unknown_prop_and_undeclared_slot_with_span() {
     );
 
     let err_slot = krui::preview::compile_krui_source(
-        r#"<Card title="제목"><span slot="bogus">x</span></Card>"#,
+        r#"<link rel="krui-kit" href="pkg://krui-ui/kit.krui" /><Card title="제목"><span slot="bogus">x</span></Card>"#,
     )
     .expect_err("선언되지 않은 slot은 컴파일 에러여야 합니다");
     assert!(err_slot.line > 0 && err_slot.column > 0);
@@ -169,6 +173,7 @@ fn m3_four_themes_cosmic_zero_fx_and_top_layer_tooltip_zero_relayout() {
     let mut tree = ViewTree::new();
     tree.mount(krui!(
         r#"
+        <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
         <style>
             [data-theme="cosmic"] * { box-shadow: none !important; backdrop-filter: none !important; }
         </style>
@@ -222,10 +227,10 @@ fn m3_four_themes_cosmic_zero_fx_and_top_layer_tooltip_zero_relayout() {
 
 #[test]
 fn m3_widget_controllers_leap_year_and_24h() {
-    assert!(krui::widgets::is_leap_year(2024));
-    assert!(!krui::widgets::is_leap_year(2025));
-    assert_eq!(krui::widgets::days_in_month(2024, 2), 29);
-    assert_eq!(krui::widgets::days_in_month(2025, 2), 28);
+    assert!(krui_ui::is_leap_year(2024));
+    assert!(!krui_ui::is_leap_year(2025));
+    assert_eq!(krui_ui::days_in_month(2024, 2), 29);
+    assert_eq!(krui_ui::days_in_month(2025, 2), 28);
 
     let dp = DatePickerController::new(2024, 2, 28);
     assert_eq!(dp.cells.get().len(), 42);
@@ -258,6 +263,7 @@ fn m3_carousel_and_spinner_fast_path_zero_relayout() {
         let spin_deg = deg_bind;
         krui!(
             r#"
+            <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
             <div style="display: flex; flex-direction: column; gap: 12px; padding: 12px;">
                 <Carousel offset_px="{carousel.offset_px}" title="FastPath" indicator="{carousel.indicator_label}">
                     <CarouselItem title="A" />
@@ -297,6 +303,7 @@ fn m3_builtin_widget_click_interactions_and_dialog() {
         let on_ok_dlg = Command::new(move || dlg_open.set(false));
         krui!(
             r#"
+            <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
             <div style="display: flex; flex-direction: column; gap: 10px; padding: 12px;">
                 <Switch id="sw-btn" label="알림" checked="{sw}" onclick="{on_sw}" />
                 <Chip id="chip-btn" variant="filter" label="칩" selected="{chip_sel}" onclick="{on_chip}" />
@@ -328,6 +335,7 @@ fn m3_korean_ime_in_builtin_textfield_and_searchbar_preserves_target_on_focus_mo
         let search_cmd = InputCommand::new(move |val| query_c.set(val));
         krui!(
             r#"
+            <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
             <div style="display: flex; flex-direction: column; gap: 10px; padding: 12px;">
                 <TextField id="tf-kor" label="이름" bind_value="{name_sig}" />
                 <SearchBar id="sb-kor" placeholder="검색" oninput="{search_cmd}" />

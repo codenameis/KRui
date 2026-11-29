@@ -56,7 +56,7 @@ fn switch_dynamic_checked_class_does_not_corrupt_scale_sentinel() {
     let checked = Signal::new(true);
     let mut tree = ViewTree::new();
     tree.mount_with(move || {
-        krui!(r#"<div style="width: 320px; height: 80px;"><Switch id="sw" label="알림" checked="{checked}" /></div>"#)
+        krui!(r#"<link rel="krui-kit" href="pkg://krui-ui/kit.krui" /><div style="width: 320px; height: 80px;"><Switch id="sw" label="알림" checked="{checked}" /></div>"#)
     });
     let (scene, _) = tree.build_paint_scene(320, 80);
     let max_box_dim = scene

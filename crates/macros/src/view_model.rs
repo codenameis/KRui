@@ -12,7 +12,20 @@ use quote::{format_ident, quote};
 use registry_codegen::{emit_impl_dispatch_helper, emit_store_msg_impl, emit_struct_registry_impl};
 use syn::{parse_macro_input, Item, ItemEnum, ItemStruct};
 
-pub(crate) fn expand_view_model(_attr: TokenStream, item: TokenStream) -> TokenStream {
+pub(crate) fn expand_view_model(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let attr_trimmed = attr.to_string();
+    let readonly = match attr_trimmed.trim() {
+        "" => false,
+        "readonly" => true,
+        other => {
+            return syn::Error::new(
+                proc_macro2::Span::call_site(),
+                format!("unsupported #[view_model({other})] argument; expected `#[view_model]` or `#[view_model(readonly)]`"),
+            )
+            .to_compile_error()
+            .into();
+        }
+    };
     let input = parse_macro_input!(item as ItemStruct);
     let syn::Fields::Named(named_fields) = &input.fields else {
         return syn::Error::new_spanned(
@@ -38,9 +51,17 @@ pub(crate) fn expand_view_model(_attr: TokenStream, item: TokenStream) -> TokenS
         .collect();
 
     if has_mvvm_field_attrs {
+        if readonly {
+            return syn::Error::new_spanned(
+                &input.ident,
+                "#[view_model(readonly)] cannot be combined with #[state], #[computed], or #[command] fields",
+            )
+            .to_compile_error()
+            .into();
+        }
         expand_annotated_view_model(&input, named_fields, &field_idents)
     } else {
-        expand_plain_view_model(&input, named_fields, &field_idents)
+        expand_plain_view_model(&input, named_fields, &field_idents, readonly)
     }
 }
 
@@ -120,7 +141,7 @@ fn expand_annotated_view_model(
     } else {
         quote! { #[derive(Clone)] }
     };
-    let preview_registry_tokens = emit_struct_registry_impl(struct_name, field_idents);
+    let preview_registry_tokens = emit_struct_registry_impl(struct_name, field_idents, false);
 
     quote! {
         #(#attrs)*
@@ -140,6 +161,7 @@ fn expand_plain_view_model(
     input: &ItemStruct,
     named_fields: &syn::FieldsNamed,
     field_idents: &[&syn::Ident],
+    readonly: bool,
 ) -> TokenStream {
     let struct_name = &input.ident;
     let vis = &input.vis;
@@ -159,8 +181,8 @@ fn expand_plain_view_model(
         snapshot_fields.push(quote! { #fname: self.#fname.get() });
     }
 
-    let preview_plain_registry = emit_struct_registry_impl(struct_name, field_idents);
-    let preview_vm_registry = emit_struct_registry_impl(&vm_name, field_idents);
+    let preview_plain_registry = emit_struct_registry_impl(struct_name, field_idents, readonly);
+    let preview_vm_registry = emit_struct_registry_impl(&vm_name, field_idents, false);
 
     quote! {
         #input
@@ -199,7 +221,7 @@ pub(crate) fn expand_controller(_attr: TokenStream, item: TokenStream) -> TokenS
                     .collect(),
                 _ => Vec::new(),
             };
-            let preview_tokens = emit_struct_registry_impl(struct_name, &field_idents);
+            let preview_tokens = emit_struct_registry_impl(struct_name, &field_idents, false);
             quote! {
                 #item_struct
                 impl #struct_name {

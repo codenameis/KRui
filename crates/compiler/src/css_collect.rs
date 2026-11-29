@@ -38,14 +38,6 @@ impl CollectedStylesheets {
         (all, self.embedded_font_files, self.external_css_paths)
     }
 
-    pub(crate) fn push_builtin_component_css(&mut self, css: &str) {
-        let trimmed = css.trim();
-        if !trimmed.is_empty() {
-            self.component_sheets
-                .push(format!("@layer component {{\n{trimmed}\n}}"));
-        }
-    }
-
     pub(crate) fn push_component_css(
         &mut self,
         full_source: &str,
@@ -227,26 +219,31 @@ fn inline_single_import(
     if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("data:") {
         return Ok(format!("{stmt};"));
     }
-    let dir = base_dir.ok_or_else(|| {
-        make_err(
-            file,
-            full_source,
-            abs_off,
-            format!("External `@import \"{target}\"` requires file-backed `.krui` compilation (`include_krui!`)"),
-        )
-    })?;
-    let candidate = dir.join(target);
-    let canonical = resolve_path_with_virtual(&candidate, vbufs).map_err(|e| {
-        make_err(
-            file,
-            full_source,
-            abs_off,
-            format!(
-                "Failed to resolve imported CSS `{target}` (`{}`): {e}",
-                candidate.display()
-            ),
-        )
-    })?;
+    let canonical = if crate::pkg_resolver::is_pkg_uri(target) {
+        crate::pkg_resolver::resolve_pkg_uri(target, file, vbufs)
+            .map_err(|msg| make_err(file, full_source, abs_off, msg))?
+    } else {
+        let dir = base_dir.ok_or_else(|| {
+            make_err(
+                file,
+                full_source,
+                abs_off,
+                format!("External `@import \"{target}\"` requires file-backed `.krui` compilation (`include_krui!`) or `pkg://` URI"),
+            )
+        })?;
+        let candidate = dir.join(target);
+        resolve_path_with_virtual(&candidate, vbufs).map_err(|e| {
+            make_err(
+                file,
+                full_source,
+                abs_off,
+                format!(
+                    "Failed to resolve imported CSS `{target}` (`{}`): {e}",
+                    candidate.display()
+                ),
+            )
+        })?
+    };
     if collector.import_stack.contains(&canonical) {
         return Err(make_err(
             file,
@@ -402,8 +399,17 @@ fn rewrite_urls_in_block(
             || lower.starts_with("krui:")
             || raw_url.starts_with('#');
         if !is_remote_or_data {
-            let cand = base_dir.join(raw_url);
-            if cand.is_file() {
+            let resolved_font = if crate::pkg_resolver::is_pkg_uri(raw_url) {
+                crate::pkg_resolver::resolve_pkg_uri(
+                    raw_url,
+                    Some(&base_dir.join("_style.css")),
+                    None,
+                )
+                .ok()
+            } else {
+                Some(base_dir.join(raw_url))
+            };
+            if let Some(cand) = resolved_font.filter(|p| p.is_file()) {
                 let canon = std::fs::canonicalize(&cand).unwrap_or(cand);
                 let key = collector.register_embedded_font(canon);
                 out.push_str(&block[copy_from..start]);

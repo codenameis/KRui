@@ -12,8 +12,6 @@ use krui_style::{CompiledStyle, TextStyle, UserSelect};
 use krui_text::ShapedTextLayout;
 pub use krui_ui_types::{ClickBinding, ClickTarget, InputTarget};
 use std::hash::{Hash, Hasher};
-#[cfg(feature = "preview")]
-use std::rc::Rc;
 
 pub(crate) fn compute_node_shaped_key(style: &TextStyle, scale_pct: u32, width_key: u32) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -160,24 +158,6 @@ impl HoveredCursorKind {
 }
 
 pub(crate) type MountFn = Box<dyn FnOnce(&mut ViewTree, Option<NodeId>) -> Vec<NodeId>>;
-
-#[cfg(feature = "preview")]
-impl ClickTarget for crate::registry::DynCommand {
-    fn into_click_fn(self) -> Rc<dyn Fn()> {
-        self.as_rc_fn()
-    }
-
-    fn can_execute_signal(&self) -> Option<krui_signals::Computed<bool>> {
-        self.can_execute()
-    }
-}
-
-#[cfg(feature = "preview")]
-impl InputTarget for crate::registry::DynInputHandler {
-    fn into_input_fn(self) -> Rc<dyn Fn(String)> {
-        self.0
-    }
-}
 
 /// Composable view fragment returned by `krui! { ... }` and widget builders.
 pub struct ViewFragment {

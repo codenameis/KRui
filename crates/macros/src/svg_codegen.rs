@@ -150,7 +150,7 @@ fn resolve_static_svg_path(raw: &str, base_dir: Option<&Path>) -> Option<PathBuf
         let root = PathBuf::from(manifest);
         for candidate in [
             root.join(p),
-            root.join("examples/component_gallery/views").join(p),
+            root.join("views").join(p),
             root.join("assets").join(p),
             root.join("web").join(p),
         ] {
