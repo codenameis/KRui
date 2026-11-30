@@ -13,7 +13,9 @@
     windows_subsystem = "windows"
 )]
 
+mod charts3d_wgpu;
 mod controller;
+mod desktop_3d;
 mod desktop_tray;
 #[cfg_attr(
     not(test),

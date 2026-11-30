@@ -152,6 +152,7 @@ pub(crate) struct CanvasData {
     pub(crate) canvas_mode: CanvasRedrawMode,
     pub(crate) canvas_commands: Arc<[CanvasCommand]>,
     pub(crate) canvas_dirty: bool,
+    pub(crate) canvas_watcher: Option<krui_signals::Effect>,
 }
 
 impl Default for CanvasData {
@@ -161,6 +162,7 @@ impl Default for CanvasData {
             canvas_mode: CanvasRedrawMode::Reactive,
             canvas_commands: Arc::from([]),
             canvas_dirty: false,
+            canvas_watcher: None,
         }
     }
 }

@@ -5,7 +5,7 @@ use crate::mock_backend::MockDomBackend;
 use crate::slots::{SharedSlotRegistry, SlotHostRegistry};
 use krui_signals::{ReactiveSession, Scope};
 use krui_style::ColorSchemePreference;
-use krui_ui_types::{CanvasContext2D, CanvasDraw};
+use krui_ui_types::CanvasDraw;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -78,15 +78,36 @@ impl WebMount {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct NodeMeta {
     pub(crate) parent: Option<DomNodeId>,
     pub(crate) children: Vec<DomNodeId>,
     pub(crate) anchor_mounted: Vec<DomNodeId>,
     pub(crate) anchor_cleanup: Option<Rc<dyn Fn()>>,
     pub(crate) canvas_draw: Option<CanvasDraw>,
+    pub(crate) canvas_dirty: bool,
+    pub(crate) canvas_watcher: Option<krui_signals::Effect>,
     pub(crate) is_value_control: bool,
     pub(crate) html_id: Option<String>,
+    pub(crate) paint_translate: [f32; 2],
+    pub(crate) paint_scale: [f32; 2],
+}
+
+impl Default for NodeMeta {
+    fn default() -> Self {
+        Self {
+            parent: None,
+            children: Vec::new(),
+            anchor_mounted: Vec::new(),
+            anchor_cleanup: None,
+            canvas_draw: None,
+            canvas_dirty: false,
+            canvas_watcher: None,
+            is_value_control: false,
+            html_id: None,
+            paint_translate: [0.0, 0.0],
+            paint_scale: [1.0, 1.0],
+        }
+    }
 }
 
 pub(crate) struct WebDomInner {
@@ -265,20 +286,7 @@ impl WebDomTree {
 
     /// Requests immediate redraw of `<canvas>` node `id` without holding any `RefCell` borrow across user `draw`.
     pub fn request_canvas_redraw(&self, id: DomNodeId) {
-        let (draw, size) = {
-            let guard = self.inner.borrow();
-            let Some(draw) = guard.nodes.get(&id).and_then(|m| m.canvas_draw.clone()) else {
-                return;
-            };
-            let size = guard.backend.canvas_logical_size(id);
-            (draw, size)
-        };
-        let mut ctx = CanvasContext2D::with_size(size.width, size.height);
-        draw.draw(&mut ctx, size);
-        self.inner
-            .borrow_mut()
-            .backend
-            .submit_canvas_commands(id, size, ctx.commands());
+        self.redraw_canvas_tracked(id);
     }
 
     /// Drains recorded mutations when backed by [`MockDomBackend`].
@@ -303,8 +311,12 @@ impl WebDomTree {
                 anchor_mounted: Vec::new(),
                 anchor_cleanup: None,
                 canvas_draw: None,
+                canvas_dirty: false,
+                canvas_watcher: None,
                 is_value_control,
                 html_id: html_id.map(str::to_string),
+                paint_translate: [0.0, 0.0],
+                paint_scale: [1.0, 1.0],
             },
         );
         match parent {
@@ -394,6 +406,7 @@ impl WebDomTree {
             crate::slots::notify_slot_unmounting(&slots, nid);
         }
         let mut cleanups_to_run = Vec::new();
+        let mut watchers_to_dispose = Vec::new();
         {
             let mut guard = self.inner.borrow_mut();
             match parent {
@@ -406,6 +419,9 @@ impl WebDomTree {
             }
             for &nid in &subtree {
                 if let Some(meta) = guard.nodes.remove(&nid) {
+                    if let Some(watcher) = meta.canvas_watcher {
+                        watchers_to_dispose.push(watcher);
+                    }
                     if let Some(cleanup) = meta.anchor_cleanup {
                         cleanups_to_run.push(cleanup);
                     }
@@ -414,6 +430,9 @@ impl WebDomTree {
             for &nid in subtree.iter().rev() {
                 guard.backend.remove_node(nid);
             }
+        }
+        for watcher in watchers_to_dispose {
+            watcher.dispose();
         }
         for cleanup in cleanups_to_run {
             cleanup();

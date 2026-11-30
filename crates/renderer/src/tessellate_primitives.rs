@@ -67,6 +67,17 @@ pub(crate) fn tessellate_canvas_cmd(
         | CanvasCommand::PopClip
         | CanvasCommand::DrawText { .. }
         | CanvasCommand::DrawImage { .. } => return,
+        ref other
+            if crate::tessellate_batch::tessellate_canvas_batch_cmd(
+                other,
+                phys_tx,
+                opacity,
+                (phys_w, phys_h),
+                mesh,
+            ) =>
+        {
+            return;
+        }
         _ => {}
     }
     match resolve_canvas_cmd_style(cmd) {
@@ -154,7 +165,11 @@ fn build_canvas_cmd_path(cmd: &CanvasCommand, tx: Affine2) -> LyonPath {
         | CanvasCommand::PopClip
         | CanvasCommand::FillGradient { .. }
         | CanvasCommand::DrawText { .. }
-        | CanvasCommand::DrawImage { .. } => LyonPath::builder().build(),
+        | CanvasCommand::DrawImage { .. }
+        | CanvasCommand::FillRectsBatch { .. }
+        | CanvasCommand::StrokePolyline { .. }
+        | CanvasCommand::StrokeSegmentsBatch { .. }
+        | CanvasCommand::DrawMarkersBatch { .. } => LyonPath::builder().build(),
     }
 }
 

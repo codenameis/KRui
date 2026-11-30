@@ -240,26 +240,7 @@ impl WebDomTree {
                 false
             }
         };
-        if needs_observer {
-            let session = session_of(self);
-            let tree_for_obs = self.clone();
-            self.inner
-                .borrow_mut()
-                .backend
-                .attach_canvas_resize_observer(
-                    id,
-                    Rc::new(move || {
-                        let t = tree_for_obs.clone();
-                        session.enter(move || {
-                            krui_signals::untracked(|| t.request_canvas_redraw(id));
-                        });
-                    }),
-                );
-        }
-        let tree = self.clone();
-        let _ = Effect::new(move || {
-            tree.request_canvas_redraw(id);
-        });
+        crate::canvas_raf::bind_reactive_canvas(self, id, needs_observer);
     }
 
     /// Reactively binds dynamic `<img>` `src` attribute on `id`.

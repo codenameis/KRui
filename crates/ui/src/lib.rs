@@ -17,6 +17,8 @@ pub mod __krui_shim {
 
 pub mod widgets;
 
+pub use krui_charts as charts;
+pub use krui_charts::{ChartController, ChartTheme, PivotChartController};
 pub use widgets::{
     days_in_month, is_leap_year, weekday_sun0, CalendarDayCell, CameraBasis3D, CarouselController,
     ColorPickerController, ContextMenuController, ContextMenuItem, DatePickerController,

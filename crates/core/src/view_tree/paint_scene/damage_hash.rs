@@ -314,7 +314,81 @@ fn hash_canvas_cmd(h: &mut impl Hasher, cmd: &CanvasCommand) {
             hash_rect(h, *dst_rect);
             alpha.to_bits().hash(h);
         }
+        other => hash_canvas_batch_cmd(h, other),
+    }
+}
+
+fn hash_canvas_batch_cmd(h: &mut impl Hasher, cmd: &CanvasCommand) {
+    match cmd {
+        CanvasCommand::FillRectsBatch { rects } => {
+            rects.len().hash(h);
+            for r in rects {
+                [r.x, r.y, r.w, r.h].map(f32::to_bits).hash(h);
+                [r.color.r, r.color.g, r.color.b, r.color.a].hash(h);
+            }
+        }
+        CanvasCommand::StrokePolyline {
+            points,
+            line_width,
+            line_cap,
+            line_join,
+            paint,
+            dash,
+            dash_offset,
+        } => {
+            points.len().hash(h);
+            for p in points {
+                [p[0].to_bits(), p[1].to_bits()].hash(h);
+            }
+            [line_width.to_bits(), dash_offset.to_bits()].hash(h);
+            (*line_cap, *line_join, dash.len()).hash(h);
+            for d in dash {
+                d.to_bits().hash(h);
+            }
+            hash_stroke_paint(h, paint);
+        }
+        CanvasCommand::StrokeSegmentsBatch {
+            segments,
+            line_width,
+            line_cap,
+        } => {
+            segments.len().hash(h);
+            line_width.to_bits().hash(h);
+            line_cap.hash(h);
+            for s in segments {
+                [s.x1, s.y1, s.x2, s.y2].map(f32::to_bits).hash(h);
+                [s.color.r, s.color.g, s.color.b, s.color.a].hash(h);
+            }
+        }
+        CanvasCommand::DrawMarkersBatch { shape, markers } => {
+            shape.hash(h);
+            markers.len().hash(h);
+            for m in markers {
+                [m.x, m.y, m.radius, m.stroke_width]
+                    .map(f32::to_bits)
+                    .hash(h);
+                [m.fill.r, m.fill.g, m.fill.b, m.fill.a].hash(h);
+                [m.stroke.r, m.stroke.g, m.stroke.b, m.stroke.a].hash(h);
+            }
+        }
         _ => {}
+    }
+}
+
+fn hash_stroke_paint(h: &mut impl Hasher, paint: &crate::scene::CanvasStrokePaint) {
+    match paint {
+        crate::scene::CanvasStrokePaint::Solid(c) => {
+            1_u8.hash(h);
+            [c.r, c.g, c.b, c.a].hash(h);
+        }
+        crate::scene::CanvasStrokePaint::Gradient(g) => {
+            2_u8.hash(h);
+            g.stops().len().hash(h);
+            for s in g.stops() {
+                s.offset.to_bits().hash(h);
+                [s.color.r, s.color.g, s.color.b, s.color.a].hash(h);
+            }
+        }
     }
 }
 

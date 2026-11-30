@@ -35,6 +35,7 @@ web-gpu-3d = ["web-dom", "krui/web-gpu-3d", "dep:wgpu", "wgpu/webgl", "dep:wasm-
 
 [dependencies]
 krui = { path = "../..", default-features = false }
+bytemuck = { workspace = true }
 krui-ui = { workspace = true }
 krui-web = { workspace = true, optional = true }
 krui-engine-host = { workspace = true, optional = true }

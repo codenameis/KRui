@@ -186,6 +186,16 @@ pub trait WindowEventHooks {
     /// `RawWgpuViewport` / `ExternalTextureId` 3D viewports after layout/input ticks).
     fn on_before_present(&mut self, _session: &mut EngineSession, _dt_secs: f32) {}
 
+    /// Returns `true` when external host animations (e.g. live 3D orbits or streams)
+    /// require continuous 120Hz frame pacing across idle waits.
+    fn has_active_animations(&self, _session: &EngineSession) -> bool {
+        false
+    }
+
+    /// Invoked at the start of every redraw with real frame delta `dt_secs` before
+    /// building the scene, enabling frame-locked signal/viewport updates.
+    fn on_frame(&mut self, _session: &mut EngineSession, _dt_secs: f32) {}
+
     /// Invoked after rendering each frame; returning `Some(title)` updates the native window title.
     fn on_after_frame(
         &mut self,

@@ -429,3 +429,52 @@ fn scope_disposal_aborts_in_flight_tokio_task_cleanly() {
     }
     assert_eq!(aborted.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn deferred_effect_coalesces_dirty_notifications_and_disposes_cleanly() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    reset_reactive_runtime();
+    let baseline = debug_stats();
+    let scope = Scope::new();
+    let dirty_hits = Rc::new(Cell::new(0_usize));
+    let work_runs = Rc::new(Cell::new(0_usize));
+
+    let (sig_a, sig_b, eff) = scope.run(|| {
+        let a = Signal::new(1_i32);
+        let b = Signal::new(10_i32);
+        let hits_c = Rc::clone(&dirty_hits);
+        let eff = Effect::new_deferred(move || hits_c.set(hits_c.get() + 1));
+        (a, b, eff)
+    });
+    assert_eq!(dirty_hits.get(), 0);
+    assert_eq!(work_runs.get(), 0);
+
+    let w_runs = Rc::clone(&work_runs);
+    let sum = eff.run_tracked(|| {
+        w_runs.set(w_runs.get() + 1);
+        sig_a.get() + sig_b.get()
+    });
+    assert_eq!(sum, 11);
+    assert_eq!(work_runs.get(), 1);
+
+    for v in 2..=6 {
+        sig_a.set(v);
+        sig_b.set(v * 10);
+    }
+    assert_eq!(dirty_hits.get(), 10);
+    assert_eq!(work_runs.get(), 1);
+
+    let sum2 = eff.run_tracked(|| {
+        w_runs.set(w_runs.get() + 1);
+        sig_a.get() + sig_b.get()
+    });
+    assert_eq!(sum2, 66);
+    assert_eq!(work_runs.get(), 2);
+
+    scope.dispose();
+    sig_a.set(99);
+    assert_eq!(dirty_hits.get(), 10);
+    assert_eq!(debug_stats(), baseline);
+}

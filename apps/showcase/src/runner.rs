@@ -17,6 +17,7 @@ struct GalleryWindowHooks {
     applied_anim_paused: bool,
     hide_on_close: bool,
     host_3d: Option<crate::viewport3d::Gallery3dHost>,
+    charts_3d: Option<super::charts3d_wgpu::Charts3dWgpuHost>,
     last_3d_mode: Option<i32>,
 }
 
@@ -30,56 +31,9 @@ impl GalleryWindowHooks {
             hide_on_close,
             controller,
             host_3d: None,
+            charts_3d: None,
             last_3d_mode: None,
         }
-    }
-
-    fn studio_3d_active(
-        &self,
-    ) -> Option<(crate::controller::viewport3d_ctrl::StudioController, i32)> {
-        let studio = &self.controller.w4.studio;
-        if self.controller.active_section.get_untracked() != 4
-            || studio.develop_subroute.get_untracked() != 2
-        {
-            return None;
-        }
-        Some((
-            studio.clone(),
-            studio.engine_mode.get_untracked().clamp(0, 1),
-        ))
-    }
-
-    fn tick_studio_3d(&mut self, session: &mut EngineSession) -> bool {
-        let Some((studio, mode)) = self.studio_3d_active() else {
-            return false;
-        };
-        let Some(vp_node) = session.tree.find_by_id("dev-3d-viewport-slot") else {
-            return false;
-        };
-        if self.host_3d.is_none() {
-            if let Some(gpu) = session.gpu_context() {
-                self.host_3d = Some(crate::viewport3d::Gallery3dHost::new(gpu));
-            }
-        }
-        let mut redraw = false;
-        if let Some(host) = self.host_3d.as_mut() {
-            if host.ensure_bound(&mut session.tree, vp_node, mode)
-                || self.last_3d_mode != Some(mode)
-            {
-                self.last_3d_mode = Some(mode);
-                let summary = host.mode_summary(mode);
-                session
-                    .reactive_session
-                    .clone()
-                    .enter(|| studio.ecs_telemetry.set(summary));
-                redraw = true;
-            }
-        }
-        session
-            .reactive_session
-            .clone()
-            .enter(|| studio.tick_auto_spin(1.0 / 60.0))
-            || redraw
     }
 
     fn sync_theme_and_scheme(&mut self, session: &mut EngineSession) -> bool {
@@ -113,32 +67,38 @@ impl WindowEventHooks for GalleryWindowHooks {
             self.applied_anim_paused = paused;
             session.tree.set_animations_paused(paused);
         }
-        let mut redraw = self.sync_theme_and_scheme(session);
-        redraw |= self.tick_studio_3d(session);
+        let mut redraw = self.sync_theme_and_scheme(session)
+            | super::desktop_3d::tick_studio_3d_viewport(
+                &mut self.host_3d,
+                &mut self.last_3d_mode,
+                session,
+                &self.controller,
+            );
+        redraw |=
+            super::desktop_3d::sync_charts3d_slot(&mut self.charts_3d, session, &self.controller);
         redraw.then_some(None)
     }
 
+    fn has_active_animations(&self, _session: &EngineSession) -> bool {
+        super::desktop_3d::has_active_chart_or_3d_animations(&self.controller)
+    }
+
+    fn on_frame(&mut self, session: &mut EngineSession, dt_secs: f32) {
+        let _ =
+            super::desktop_3d::sync_charts3d_slot(&mut self.charts_3d, session, &self.controller);
+        let _ = super::desktop_3d::on_frame_advance_animations(session, &self.controller, dt_secs);
+    }
+
     fn on_before_present(&mut self, session: &mut EngineSession, _dt_secs: f32) {
-        let Some((studio, mode)) = self.studio_3d_active() else {
-            return;
-        };
-        let Some(vp_node) = session.tree.find_by_id("dev-3d-viewport-slot") else {
-            return;
-        };
-        let Some(host) = self.host_3d.as_mut() else {
-            return;
-        };
-        let _ = host.sync_and_render(
-            &mut session.tree,
-            vp_node,
-            session.scale_factor as f32,
-            crate::viewport3d::Viewport3dFrameInput {
-                engine_mode: mode,
-                yaw_deg: studio.orbit_yaw.get_untracked(),
-                pitch_deg: studio.orbit_pitch.get_untracked(),
-                distance: studio.orbit_dist.get_untracked(),
-                model_scale: studio.model_scale.get_untracked(),
-            },
+        super::desktop_3d::render_charts3d_before_present(
+            &mut self.charts_3d,
+            session,
+            &self.controller,
+        );
+        super::desktop_3d::render_studio_3d_before_present(
+            &mut self.host_3d,
+            session,
+            &self.controller,
         );
     }
 
@@ -524,6 +484,7 @@ fn run_headless_verification() {
     verify_carousel_and_inputs(&mut session, &controller);
     geometry_gates::verify_gallery_geometry_gates(&mut session, &controller);
     interaction_gates::verify_gallery_interactions(&mut session, &controller);
+    super::desktop_3d::verify_3d_live_orbit_zero_relayout(&mut session, &controller);
     println!(
         "[component_gallery] Headless 120-Frame Verified | Theme: {} | Nodes: {} | Catalog: {}",
         controller.theme_name.get_untracked(),

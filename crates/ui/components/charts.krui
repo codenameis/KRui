@@ -1,0 +1,194 @@
+<link rel="stylesheet" href="actions_base.css" />
+<style>
+.krui-chart-card {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0px;
+    gap: 10px;
+    padding: 14px;
+    border-radius: var(--krui-card-radius);
+    background-color: var(--krui-card);
+    border: 1px solid var(--krui-border-subtle);
+    box-shadow: var(--krui-shadow);
+}
+.krui-chart-docked {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 10px;
+    border-radius: var(--krui-radius);
+    background-color: var(--krui-item-bg);
+    color: var(--krui-text);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+}
+.krui-chart-docked > :first-child {
+    flex: 1;
+    min-width: 0px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.krui-chart-docked > :nth-child(2) {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+.krui-chart-legend {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.krui-chart-legend-pill {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background-color: var(--krui-item-bg);
+    color: var(--krui-text);
+    border: 1px solid var(--krui-border-subtle);
+    font-size: 12px;
+    font-weight: 600;
+}
+.krui-chart-legend-pill-false {
+    opacity: 0.45;
+}
+.krui-chart-swatch {
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+}
+.krui-chart-stage {
+    position: relative;
+    width: 100%;
+    height: 400px;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid var(--krui-border-subtle);
+}
+.krui-chart-stage-3d {
+    position: relative;
+    width: 100%;
+    height: 440px;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid var(--krui-border-subtle);
+}
+.krui-chart-stage-compact {
+    position: relative;
+    width: 100%;
+    height: 300px;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid var(--krui-border-subtle);
+}
+.krui-chart-layer-data {
+    position: absolute;
+    left: 0px;
+    top: 0px;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+.krui-chart-layer-overlay {
+    position: absolute;
+    left: 0px;
+    top: 0px;
+    width: 100%;
+    height: 100%;
+    cursor: crosshair;
+}
+.krui-chart-tooltip {
+    position: absolute;
+    left: 0px;
+    top: 0px;
+    min-width: 170px;
+    max-width: 360px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background-color: var(--krui-card);
+    color: var(--krui-text);
+    border: 1px solid var(--krui-border);
+    box-shadow: var(--krui-shadow);
+    pointer-events: none;
+    z-index: 6;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+.krui-chart-tooltip-title {
+    font-weight: 700;
+    color: var(--krui-heading-color);
+    border-bottom: 1px solid var(--krui-border-subtle);
+    padding-bottom: 3px;
+    white-space: nowrap;
+}
+.krui-chart-tooltip-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    white-space: nowrap;
+}
+.krui-chart-tooltip-name {
+    color: var(--krui-text-secondary);
+    white-space: nowrap;
+}
+.krui-chart-tooltip-val {
+    font-weight: 600;
+    color: var(--krui-text);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.krui-chart-tooltip-dark {
+    background-color: rgba(15, 23, 42, 0.92);
+    color: #f1f5f9;
+    border: 1px solid rgba(148, 163, 184, 0.34);
+    box-shadow: 0 10px 26px rgba(2, 6, 23, 0.55);
+}
+.krui-chart-tooltip-dark .krui-chart-tooltip-title {
+    color: #f8fafc;
+    border-bottom-color: rgba(148, 163, 184, 0.24);
+}
+.krui-chart-tooltip-dark .krui-chart-tooltip-name {
+    color: #94a3b8;
+}
+.krui-chart-tooltip-dark .krui-chart-tooltip-val {
+    color: #f8fafc;
+}
+.krui-chart-pair {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    width: 100%;
+    gap: 12px;
+}
+.krui-chart-half {
+    flex: 1;
+    min-width: 280px;
+}
+</style>
+
+<template name="ChartCard" title="" subtitle="" id="" class="">
+    <section id="{id}" class="krui-chart-card {class}">
+        <if test="{title != ''}">
+            <div class="krui-ui-card-head">
+                <span class="krui-ui-card-title">{title}</span>
+                <if test="{subtitle != ''}"><span class="krui-ui-card-sub">{subtitle}</span></if>
+            </div>
+        </if>
+        <slot/>
+    </section>
+</template>

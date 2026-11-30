@@ -34,10 +34,11 @@ desktop = ["native-engine", "krui-renderer/gpu", "dep:krui-winit", "dep:krui-eng
 bevy = ["desktop", "dep:krui-bevy"]
 tray = ["desktop", "krui-winit/tray"]
 kiosk = ["native-engine"]
-preview = ["desktop", "dep:krui-preview", "krui-winit/preview", "krui-core/preview", "krui-patterns/preview", "krui-macros/preview", "krui-style/preview", "krui-ui-types/preview"]
+preview = ["desktop", "dep:krui-preview", "krui-winit/preview", "krui-core/preview", "krui-patterns/preview", "krui-macros/preview", "krui-style/preview", "krui-ui-types/preview", "krui-charts/preview"]
 
 [dependencies]
 krui-ui-types = { workspace = true }
+krui-charts = { workspace = true }
 krui-core = { workspace = true, optional = true }
 krui-web = { workspace = true, optional = true }
 krui-winit = { workspace = true, optional = true }
@@ -71,6 +72,7 @@ members = [
     "crates/style",
     "crates/ui-types",
     "crates/ui",
+    "crates/charts",
     "crates/stylo-bridge",
     "crates/compiler",
     "crates/macros",
@@ -120,6 +122,7 @@ krui-engine-host = { path = "crates/engine-host" }
 krui-bevy = { path = "crates/bevy" }
 krui-web = { path = "crates/web-dom" }
 krui-ui = { path = "crates/ui" }
+krui-charts = { path = "crates/charts" }
 krui = { path = "." }
 
 # External pinned dependencies (Section 6: minimal, auditable, pure-Rust preferred)

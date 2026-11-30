@@ -38,10 +38,12 @@ pub mod http_asset_loader;
 pub use http_asset_loader::HttpAssetLoader;
 pub use krui_ui_types::{decode_svg_data_uri, is_data_uri, is_remote_url, AssetLoader};
 
+pub use krui_charts as charts;
 pub use krui_ui_types::{
-    assert_view_tree_backend, prevent_default_key, prevent_default_wheel, BackendBranchMountFn,
-    ButtonKind, CanvasCommand, CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasGradient,
-    CanvasGradientStop, CanvasLineCap, CanvasLineJoin, CanvasRedrawMode, CanvasTextAlign,
+    apply_color_alpha, assert_view_tree_backend, prevent_default_key, prevent_default_wheel,
+    BackendBranchMountFn, BatchMarker, BatchRect, BatchSegment, ButtonKind, CanvasCommand,
+    CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap,
+    CanvasLineJoin, CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign,
     ClickBinding, ClickTarget, DecodedImage, ExternalTextureId, ImageId, ImageSource, InputKind,
     InputTarget, KeydownOutcome, LayoutRect, Mods, PathSegment, PointerButton, PointerEvent,
     PointerHandler, PointerTarget, Size, SvgColor, SvgVectorOp, SvgVectorTemplate, ViewTreeBackend,

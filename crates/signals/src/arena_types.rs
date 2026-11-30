@@ -109,6 +109,7 @@ pub(crate) struct SubscriberSlot {
     pub(crate) generation: u32,
     pub(crate) alive: bool,
     pub(crate) is_effect: bool,
+    pub(crate) deferred: bool,
     pub(crate) state: ComputedState,
     pub(crate) depth: u32,
     pub(crate) owner_scope: ScopeId,

@@ -93,12 +93,42 @@ fn bind_navigation_and_spin_effects(
         let doc_sig = host.borrow().controller().active_doc_page;
         let sub_sig = host.borrow().controller().w4.studio.develop_subroute;
         let spin_sig = host.borrow().controller().w4.studio.auto_spin;
+        let demo_sig = host.borrow().controller().w4.studio.charts.active_demo;
+        let live_sig = host
+            .borrow()
+            .controller()
+            .w4
+            .studio
+            .charts
+            .stock_live_streaming;
+        let orbit3d_sig = host
+            .borrow()
+            .controller()
+            .w4
+            .studio
+            .charts
+            .chart3d_auto_orbit;
+        let wave3d_sig = host
+            .borrow()
+            .controller()
+            .w4
+            .studio
+            .charts
+            .chart3d_live_wave;
         let sched = schedule_raf.clone();
         let _ = Effect::new(move || {
             let sec = sec_sig.get();
             let sub = sub_sig.get();
+            let demo = demo_sig.get();
             let spin = spin_sig.get();
-            if sec == 4 && sub == 2 && spin {
+            let live = live_sig.get();
+            let orbit3d = orbit3d_sig.get();
+            let wave3d = wave3d_sig.get();
+            if (sec == 4 && sub == 2 && spin)
+                || (sec == 4
+                    && sub == 3
+                    && ((demo == 0 && live) || (demo == 3 && (orbit3d || wave3d))))
+            {
                 sched.schedule();
             }
         });

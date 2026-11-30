@@ -1,6 +1,9 @@
 //! Core 2D canvas value types, path segments, and recorded draw command enum.
 
 use crate::canvas_2d::CanvasContext2D;
+pub use crate::canvas_2d_batch::{
+    BatchMarker, BatchRect, BatchSegment, CanvasMarkerShape, CanvasStrokePaint,
+};
 pub use crate::canvas_2d_extras::{CanvasGradient, CanvasTextAlign};
 use crate::media::ImageSource;
 use krui_style::{Affine2, Color, LayoutRect};
@@ -284,5 +287,43 @@ pub enum CanvasCommand {
         dst_rect: LayoutRect,
         /// Global alpha multiplier.
         alpha: f32,
+    },
+    /// Fills a batch of solid axis-aligned rectangles in one command.
+    FillRectsBatch {
+        /// Rectangle list.
+        rects: Vec<BatchRect>,
+    },
+    /// Strokes a contiguous polyline with optional dash pattern and solid or gradient paint.
+    StrokePolyline {
+        /// Polyline vertices `[x, y]`.
+        points: Vec<[f32; 2]>,
+        /// Stroke width in logical px.
+        line_width: f32,
+        /// Endpoint cap style.
+        line_cap: CanvasLineCap,
+        /// Corner join style.
+        line_join: CanvasLineJoin,
+        /// Solid color or gradient paint.
+        paint: CanvasStrokePaint,
+        /// Optional dash pattern (`[]` = solid).
+        dash: Vec<f32>,
+        /// Dash pattern phase offset.
+        dash_offset: f32,
+    },
+    /// Strokes many independent straight line segments in one command.
+    StrokeSegmentsBatch {
+        /// Segment list.
+        segments: Vec<BatchSegment>,
+        /// Stroke width in logical px.
+        line_width: f32,
+        /// Endpoint cap style.
+        line_cap: CanvasLineCap,
+    },
+    /// Draws a homogeneous batch of point markers in one command.
+    DrawMarkersBatch {
+        /// Marker geometry variant.
+        shape: CanvasMarkerShape,
+        /// Marker instances.
+        markers: Vec<BatchMarker>,
     },
 }

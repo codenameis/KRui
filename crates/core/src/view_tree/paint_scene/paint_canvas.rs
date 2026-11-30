@@ -15,7 +15,7 @@ use std::sync::Arc;
 /// Evaluates dirty or per-frame `<canvas>` callbacks outside `ViewTreeInner`'s `RefCell` borrow
 /// so user draw callbacks can safely read `ViewTree` queries without `BorrowMutError`.
 pub(crate) fn refresh_dirty_canvases(tree: &ViewTree) {
-    let pending: Vec<(NodeId, CanvasDraw, Size)> = {
+    let pending: Vec<(NodeId, CanvasDraw, Option<krui_signals::Effect>, Size)> = {
         let inner = tree.inner.borrow();
         inner
             .sparse
@@ -28,14 +28,18 @@ pub(crate) fn refresh_dirty_canvases(tree: &ViewTree) {
                 Some((
                     nid,
                     cb,
+                    cv.canvas_watcher,
                     Size::new(node.world_rect.width, node.world_rect.height),
                 ))
             })
             .collect()
     };
-    for (nid, cb, size) in pending {
+    for (nid, cb, watcher, size) in pending {
         let mut ctx = CanvasContext2D::with_size(size.width, size.height);
-        cb.draw(&mut ctx, size);
+        match watcher {
+            Some(w) => w.run_tracked(|| cb.draw(&mut ctx, size)),
+            None => cb.draw(&mut ctx, size),
+        }
         let cmds: Arc<[CanvasCommand]> = Arc::from(ctx.into_commands());
         let mut inner = tree.inner.borrow_mut();
         if inner.node(nid).is_some() {

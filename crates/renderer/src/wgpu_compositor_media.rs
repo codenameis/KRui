@@ -173,9 +173,24 @@ impl WgpuFrameResources {
         self.segment.canvas_indices.extend_from_slice(indices);
         let idx_end = self.segment.canvas_indices.len() as u32;
         let max_r = clip_radii.into_iter().fold(clip_radius, f32::max);
-        let rounded_layer = (clip.is_some() && (max_r * env.sf.surface_scale) > 0.5)
-            .then(|| free_layers.pop())
-            .flatten();
+        let need_rounded = match clip {
+            Some(clip_rect) if (max_r * env.sf.surface_scale) > 0.5 => {
+                let radii = if clip_radii.into_iter().any(|r| r > 0.0) {
+                    clip_radii
+                } else {
+                    [clip_radius; 4]
+                };
+                verts_touch_rounded_corners(
+                    verts,
+                    indices,
+                    clip_rect,
+                    radii,
+                    (env.sf.surface_scale, env.sf.phys_w, env.sf.phys_h),
+                )
+            }
+            _ => false,
+        };
+        let rounded_layer = need_rounded.then(|| free_layers.pop()).flatten();
         let draw_tid = match rounded_layer {
             Some(pool_idx) => {
                 initialized[1 + pool_idx] = false;
@@ -208,7 +223,89 @@ impl WgpuFrameResources {
             free_layers.push(pool_idx);
         }
     }
+}
 
+fn verts_touch_rounded_corners(
+    verts: &[crate::tessellate::GpuVertex],
+    indices: &[u32],
+    clip: LayoutRect,
+    radii: [f32; 4],
+    (surface_scale, phys_w, phys_h): (f32, f32, f32),
+) -> bool {
+    if verts.is_empty() || indices.len() < 3 {
+        return false;
+    }
+    let scale = surface_scale.max(1.0);
+    let lw = (phys_w / scale).max(1.0);
+    let lh = (phys_h / scale).max(1.0);
+    let eps = 1.5 / scale;
+    let (x0, y0, x1, y1) = (clip.x, clip.y, clip.x + clip.width, clip.y + clip.height);
+    let raw = [
+        (
+            radii[0],
+            x0 - eps,
+            x0 + radii[0] + eps,
+            y0 - eps,
+            y0 + radii[0] + eps,
+        ),
+        (
+            radii[1],
+            x1 - radii[1] - eps,
+            x1 + eps,
+            y0 - eps,
+            y0 + radii[1] + eps,
+        ),
+        (
+            radii[2],
+            x1 - radii[2] - eps,
+            x1 + eps,
+            y1 - radii[2] - eps,
+            y1 + eps,
+        ),
+        (
+            radii[3],
+            x0 - eps,
+            x0 + radii[3] + eps,
+            y1 - radii[3] - eps,
+            y1 + eps,
+        ),
+    ];
+    let mut ndc = [[0.0_f32; 4]; 4];
+    let mut n = 0_usize;
+    for (r, cx0, cx1, cy0, cy1) in raw {
+        if r * scale > 0.5 {
+            ndc[n] = [
+                (cx0 / lw) * 2.0 - 1.0,
+                (cx1 / lw) * 2.0 - 1.0,
+                1.0 - (cy1 / lh) * 2.0,
+                1.0 - (cy0 / lh) * 2.0,
+            ];
+            n += 1;
+        }
+    }
+    if n == 0 {
+        return false;
+    }
+    let active = &ndc[..n];
+    indices.as_chunks::<3>().0.iter().any(|tri| {
+        let (Some(a), Some(b), Some(c)) = (
+            verts.get(tri[0] as usize),
+            verts.get(tri[1] as usize),
+            verts.get(tri[2] as usize),
+        ) else {
+            return false;
+        };
+        let tmin_x = a.position[0].min(b.position[0]).min(c.position[0]);
+        let tmax_x = a.position[0].max(b.position[0]).max(c.position[0]);
+        let tmin_y = a.position[1].min(b.position[1]).min(c.position[1]);
+        let tmax_y = a.position[1].max(b.position[1]).max(c.position[1]);
+        active.iter().any(|&[nx0, nx1, ny0, ny1]| {
+            tmax_x >= nx0 && tmin_x <= nx1 && tmax_y >= ny0 && tmin_y <= ny1
+        })
+    })
+}
+
+impl WgpuFrameResources {
     #[expect(
         clippy::too_many_arguments,
         reason = "Internal helper takes explicit parameters without wrapper struct"

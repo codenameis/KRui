@@ -1,0 +1,320 @@
+<div class="gallery-col">
+    <div class="m3-subroute-bar">
+        <button id="charts-tab-stock" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.active_demo == 0}" onclick="{controller.w4.studio.charts.set_active_demo(0)}">1. Stock 50K Multi-Pane</button>
+        <button id="charts-tab-style" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.active_demo == 1}" onclick="{controller.w4.studio.charts.set_active_demo(1)}">2. Style Packs &amp; Markers</button>
+        <button id="charts-tab-pivot" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.active_demo == 2}" onclick="{controller.w4.studio.charts.set_active_demo(2)}">3. BI Pivot Studio</button>
+        <button id="charts-tab-3d" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.active_demo == 3}" onclick="{controller.w4.studio.charts.set_active_demo(3)}">4. 3D Surface · Bar · Scatter</button>
+    </div>
+
+    <if test="{controller.w4.studio.charts.active_demo == 0}">
+        <ChartCard title="Multi-Pane 50,000-Bar OHLCV · Bollinger Bands · Volume · RSI(14)" subtitle="휠 줌 · Shift+휠 / 가로 스크롤 팬 · 미니맵 드래그 · 더블클릭 전체보기">
+            <div class="dev-canvas-toolbar">
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.stock_candle_idx == 0}" onclick="{controller.w4.studio.charts.set_stock_candle_kind(0)}">Solid</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.stock_candle_idx == 1}" onclick="{controller.w4.studio.charts.set_stock_candle_kind(1)}">Hollow</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.stock_candle_idx == 2}" onclick="{controller.w4.studio.charts.set_stock_candle_kind(2)}">Heikin-Ashi</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.stock_market_idx == 0}" onclick="{controller.w4.studio.charts.set_stock_market_conv(0)}">KR (Red Up)</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.stock_market_idx == 1}" onclick="{controller.w4.studio.charts.set_stock_market_conv(1)}">US (Green Up)</button>
+            </div>
+            <div class="dev-canvas-toolbar">
+                <span class="m3-spec-val">Market Pivot:</span>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.stock_pivot_idx == 0}" onclick="{controller.w4.studio.charts.set_stock_pivot_method(0)}">Off</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.stock_pivot_idx == 1}" onclick="{controller.w4.studio.charts.set_stock_pivot_method(1)}">Classic</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.stock_pivot_idx == 2}" onclick="{controller.w4.studio.charts.set_stock_pivot_method(2)}">Fibonacci</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.stock_pivot_idx == 3}" onclick="{controller.w4.studio.charts.set_stock_pivot_method(3)}">Camarilla</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.stock_pivot_idx == 4}" onclick="{controller.w4.studio.charts.set_stock_pivot_method(4)}">Woodie</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.stock_live_streaming}" onclick="{controller.w4.studio.charts.toggle_live_stream()}">Live Tick</button>
+                <button class="m3-subroute-pill" onclick="{controller.w4.studio.charts.step_live_tick()}">+1 Tick</button>
+                <button class="m3-subroute-pill" onclick="{controller.w4.studio.charts.reset_stock_zoom()}">Reset Zoom</button>
+                <span class="m3-spec-val">Minimap:</span>
+                <button id="stock-minimap-off" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.stock_minimap_idx == 0}" onclick="{controller.w4.studio.charts.set_stock_minimap_mode(0)}">Off</button>
+                <button id="stock-minimap-auto" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.stock_minimap_idx == 1}" onclick="{controller.w4.studio.charts.set_stock_minimap_mode(1)}">Auto</button>
+                <button id="stock-minimap-always" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.stock_minimap_idx == 2}" onclick="{controller.w4.studio.charts.set_stock_minimap_mode(2)}">Always</button>
+            </div>
+
+            <div class="krui-chart-docked">
+                <span>{controller.w4.studio.charts.stock.docked_summary}</span>
+                <span>{controller.w4.studio.charts.stock.viewport_status}</span>
+            </div>
+
+            <div class="krui-chart-legend">
+                <for each="{item in controller.w4.studio.charts.stock.legend_items}" key="{item.id}">
+                    <button class="krui-chart-legend-pill krui-chart-legend-pill-{item.visible}" onclick="{controller.w4.studio.charts.toggle_stock_series(item.id)}">
+                        <div class="krui-chart-swatch" style="background-color: {item.color_css};"></div>
+                        <span>{item.name}</span>
+                    </button>
+                </for>
+            </div>
+
+            <div class="krui-chart-stage">
+                <canvas class="krui-chart-layer-data" draw="{controller.w4.studio.charts.stock.data_draw}" />
+                <canvas
+                    id="charts-stock-overlay"
+                    class="krui-chart-layer-overlay"
+                    draw="{controller.w4.studio.charts.stock.overlay_draw}"
+                    onpointerdown="{controller.w4.studio.charts.stock.on_pointer_down}"
+                    onpointermove="{controller.w4.studio.charts.stock.on_pointer_move}"
+                    onpointerup="{controller.w4.studio.charts.stock.on_pointer_up}"
+                    onwheel="{controller.w4.studio.charts.stock.on_wheel}"
+                />
+                <div
+                    class="krui-chart-tooltip krui-chart-tooltip-dark"
+                    style="transform: translateX({controller.w4.studio.charts.stock.tooltip_x}px) translateY({controller.w4.studio.charts.stock.tooltip_y}px); opacity: {controller.w4.studio.charts.stock.tooltip_opacity};"
+                >
+                    <span class="krui-chart-tooltip-title">{controller.w4.studio.charts.stock.tooltip_title}</span>
+                    <for each="{row in controller.w4.studio.charts.stock.tooltip_items}" key="{row.id}">
+                        <div class="krui-chart-tooltip-row">
+                            <span class="krui-chart-tooltip-name">{row.label}</span>
+                            <span class="krui-chart-tooltip-val">{row.value}</span>
+                        </div>
+                    </for>
+                </div>
+            </div>
+        </ChartCard>
+    <else-if test="{controller.w4.studio.charts.active_demo == 1}">
+        <ChartCard title="Threshold Color Split · Dashed Curves · 9 Markers · 6 Theme Packs" subtitle="단일 패스 임계값 그라데이션 · 120fps Hover Halo · 6종 테마 실시간 전환">
+            <div class="dev-canvas-toolbar">
+                <span class="m3-spec-val">Theme:</span>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_theme_idx == 0}" onclick="{controller.w4.studio.charts.set_style_theme(0)}">Light</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_theme_idx == 1}" onclick="{controller.w4.studio.charts.set_style_theme(1)}">Dark</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_theme_idx == 2}" onclick="{controller.w4.studio.charts.set_style_theme(2)}">Trading KR</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_theme_idx == 3}" onclick="{controller.w4.studio.charts.set_style_theme(3)}">Trading US</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_theme_idx == 4}" onclick="{controller.w4.studio.charts.set_style_theme(4)}">Minimal Print</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_theme_idx == 5}" onclick="{controller.w4.studio.charts.set_style_theme(5)}">High Contrast</button>
+            </div>
+            <div class="dev-canvas-toolbar">
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_curve_idx == 0}" onclick="{controller.w4.studio.charts.set_style_curve(0)}">Linear</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_curve_idx == 1}" onclick="{controller.w4.studio.charts.set_style_curve(1)}">StepAfter</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_curve_idx == 2}" onclick="{controller.w4.studio.charts.set_style_curve(2)}">MonotoneCubic</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_marker_idx == 0}" onclick="{controller.w4.studio.charts.set_style_marker_vis(0)}">Markers Auto</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_marker_idx == 1}" onclick="{controller.w4.studio.charts.set_style_marker_vis(1)}">Always</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_marker_idx == 3}" onclick="{controller.w4.studio.charts.set_style_marker_vis(3)}">Extrema</button>
+                <button class="m3-subroute-pill" onclick="{controller.w4.studio.charts.threshold_down()}">Thresh -5</button>
+                <button class="m3-subroute-pill" onclick="{controller.w4.studio.charts.threshold_up()}">Thresh +5</button>
+            </div>
+            <div class="dev-canvas-toolbar">
+                <span class="m3-spec-val">Tooltip:</span>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_tooltip_idx == 0}" onclick="{controller.w4.studio.charts.set_style_tooltip_mode(0)}">Both</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_tooltip_idx == 1}" onclick="{controller.w4.studio.charts.set_style_tooltip_mode(1)}">Floating</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_tooltip_idx == 2}" onclick="{controller.w4.studio.charts.set_style_tooltip_mode(2)}">Docked</button>
+                <span class="m3-spec-val">Minimap:</span>
+                <button id="style-minimap-off" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_minimap_idx == 0}" onclick="{controller.w4.studio.charts.set_style_minimap_mode(0)}">Off</button>
+                <button id="style-minimap-auto" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_minimap_idx == 1}" onclick="{controller.w4.studio.charts.set_style_minimap_mode(1)}">Auto</button>
+                <button id="style-minimap-always" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.style_minimap_idx == 2}" onclick="{controller.w4.studio.charts.set_style_minimap_mode(2)}">Always</button>
+            </div>
+
+            <div class="krui-chart-docked">
+                <span>{controller.w4.studio.charts.style_chart.docked_summary}</span>
+                <span>{controller.w4.studio.charts.style_chart.viewport_status}</span>
+            </div>
+
+            <div class="krui-chart-stage-compact">
+                <canvas class="krui-chart-layer-data" draw="{controller.w4.studio.charts.style_chart.data_draw}" />
+                <canvas
+                    id="charts-style-overlay"
+                    class="krui-chart-layer-overlay"
+                    draw="{controller.w4.studio.charts.style_chart.overlay_draw}"
+                    onpointerdown="{controller.w4.studio.charts.style_chart.on_pointer_down}"
+                    onpointermove="{controller.w4.studio.charts.style_chart.on_pointer_move}"
+                    onpointerup="{controller.w4.studio.charts.style_chart.on_pointer_up}"
+                    onwheel="{controller.w4.studio.charts.style_chart.on_wheel}"
+                />
+                <div
+                    class="krui-chart-tooltip"
+                    style="transform: translateX({controller.w4.studio.charts.style_chart.tooltip_x}px) translateY({controller.w4.studio.charts.style_chart.tooltip_y}px); opacity: {controller.w4.studio.charts.style_chart.tooltip_opacity};"
+                >
+                    <span class="krui-chart-tooltip-title">{controller.w4.studio.charts.style_chart.tooltip_title}</span>
+                    <for each="{row in controller.w4.studio.charts.style_chart.tooltip_items}" key="{row.id}">
+                        <div class="krui-chart-tooltip-row">
+                            <span class="krui-chart-tooltip-name">{row.label}</span>
+                            <span class="krui-chart-tooltip-val">{row.value}</span>
+                        </div>
+                    </for>
+                </div>
+            </div>
+
+            <div class="krui-chart-pair">
+                <div class="krui-chart-half krui-chart-stage-compact">
+                    <canvas class="krui-chart-layer-data" draw="{controller.w4.studio.charts.donut_chart.data_draw}" />
+                    <canvas
+                        class="krui-chart-layer-overlay"
+                        draw="{controller.w4.studio.charts.donut_chart.overlay_draw}"
+                        onpointerdown="{controller.w4.studio.charts.donut_chart.on_pointer_down}"
+                        onpointermove="{controller.w4.studio.charts.donut_chart.on_pointer_move}"
+                        onpointerup="{controller.w4.studio.charts.donut_chart.on_pointer_up}"
+                    />
+                    <div
+                        class="krui-chart-tooltip"
+                        style="transform: translateX({controller.w4.studio.charts.donut_chart.tooltip_x}px) translateY({controller.w4.studio.charts.donut_chart.tooltip_y}px); opacity: {controller.w4.studio.charts.donut_chart.tooltip_opacity};"
+                    >
+                        <span class="krui-chart-tooltip-title">{controller.w4.studio.charts.donut_chart.tooltip_title}</span>
+                        <for each="{row in controller.w4.studio.charts.donut_chart.tooltip_items}" key="{row.id}">
+                            <div class="krui-chart-tooltip-row">
+                                <span class="krui-chart-tooltip-name">{row.label}</span>
+                                <span class="krui-chart-tooltip-val">{row.value}</span>
+                            </div>
+                        </for>
+                    </div>
+                </div>
+                <div class="krui-chart-half krui-chart-stage-compact">
+                    <canvas class="krui-chart-layer-data" draw="{controller.w4.studio.charts.radar_chart.data_draw}" />
+                    <canvas
+                        class="krui-chart-layer-overlay"
+                        draw="{controller.w4.studio.charts.radar_chart.overlay_draw}"
+                        onpointerdown="{controller.w4.studio.charts.radar_chart.on_pointer_down}"
+                        onpointermove="{controller.w4.studio.charts.radar_chart.on_pointer_move}"
+                        onpointerup="{controller.w4.studio.charts.radar_chart.on_pointer_up}"
+                    />
+                    <div
+                        class="krui-chart-tooltip"
+                        style="transform: translateX({controller.w4.studio.charts.radar_chart.tooltip_x}px) translateY({controller.w4.studio.charts.radar_chart.tooltip_y}px); opacity: {controller.w4.studio.charts.radar_chart.tooltip_opacity};"
+                    >
+                        <span class="krui-chart-tooltip-title">{controller.w4.studio.charts.radar_chart.tooltip_title}</span>
+                        <for each="{row in controller.w4.studio.charts.radar_chart.tooltip_items}" key="{row.id}">
+                            <div class="krui-chart-tooltip-row">
+                                <span class="krui-chart-tooltip-name">{row.label}</span>
+                                <span class="krui-chart-tooltip-val">{row.value}</span>
+                            </div>
+                        </for>
+                    </div>
+                </div>
+            </div>
+        </ChartCard>
+    <else-if test="{controller.w4.studio.charts.active_demo == 2}">
+        <ChartCard title="Interactive BI Pivot Engine (DataPivotEngine)" subtitle="Row/Col 차원 선택 · 6종 집계 · 1-Click Transpose · 축 뒤집기(X↔Y) · 7종 차트 전환">
+            <div class="dev-canvas-toolbar">
+                <span class="m3-spec-val">Rows:</span>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_row_idx == 0}" onclick="{controller.w4.studio.charts.set_pivot_row_preset(0)}">Region / Quarter</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_row_idx == 1}" onclick="{controller.w4.studio.charts.set_pivot_row_preset(1)}">Category / Region</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_row_idx == 2}" onclick="{controller.w4.studio.charts.set_pivot_row_preset(2)}">Channel / Category</button>
+                <span class="m3-spec-val">Col Split:</span>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_col_idx == 0}" onclick="{controller.w4.studio.charts.set_pivot_col_preset(0)}">Category</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_col_idx == 1}" onclick="{controller.w4.studio.charts.set_pivot_col_preset(1)}">Quarter</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_col_idx == 2}" onclick="{controller.w4.studio.charts.set_pivot_col_preset(2)}">Channel</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_col_idx == 3}" onclick="{controller.w4.studio.charts.set_pivot_col_preset(3)}">None</button>
+            </div>
+            <div class="dev-canvas-toolbar">
+                <span class="m3-spec-val">Agg:</span>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_agg_idx == 0}" onclick="{controller.w4.studio.charts.set_pivot_agg(0)}">Sum</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_agg_idx == 1}" onclick="{controller.w4.studio.charts.set_pivot_agg(1)}">Avg</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_agg_idx == 2}" onclick="{controller.w4.studio.charts.set_pivot_agg(2)}">Count</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_agg_idx == 3}" onclick="{controller.w4.studio.charts.set_pivot_agg(3)}">Min</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_agg_idx == 4}" onclick="{controller.w4.studio.charts.set_pivot_agg(4)}">Max</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_agg_idx == 5}" onclick="{controller.w4.studio.charts.set_pivot_agg(5)}">Median</button>
+                <button class="m3-subroute-pill" onclick="{controller.w4.studio.charts.pivot_transpose()}">Transpose</button>
+                <button id="pivot-axis-flip" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_axis_flipped}" onclick="{controller.w4.studio.charts.toggle_pivot_axis_flip()}">축 뒤집기 (X↔Y)</button>
+                <button class="m3-subroute-pill" onclick="{controller.w4.studio.charts.pivot_drill_down()}">Drill Down</button>
+                <button class="m3-subroute-pill" onclick="{controller.w4.studio.charts.pivot_roll_up()}">Roll Up</button>
+            </div>
+            <div class="dev-canvas-toolbar">
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_norm_idx == 0}" onclick="{controller.w4.studio.charts.set_pivot_normalize(0)}">Raw</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_norm_idx == 1}" onclick="{controller.w4.studio.charts.set_pivot_normalize(1)}">% Row</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_norm_idx == 2}" onclick="{controller.w4.studio.charts.set_pivot_normalize(2)}">% Total</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_view_idx == 0}" onclick="{controller.w4.studio.charts.set_pivot_view(0)}">Grouped</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_view_idx == 1}" onclick="{controller.w4.studio.charts.set_pivot_view(1)}">Stacked</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_view_idx == 2}" onclick="{controller.w4.studio.charts.set_pivot_view(2)}">100%</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_view_idx == 3}" onclick="{controller.w4.studio.charts.set_pivot_view(3)}">Line</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_view_idx == 4}" onclick="{controller.w4.studio.charts.set_pivot_view(4)}">Area</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_view_idx == 5}" onclick="{controller.w4.studio.charts.set_pivot_view(5)}">Heatmap</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.pivot_view_idx == 6}" onclick="{controller.w4.studio.charts.set_pivot_view(6)}">Pie</button>
+            </div>
+
+            <div class="krui-chart-docked">
+                <span>Rows: {controller.w4.studio.charts.pivot.row_dim_label} · Cols: {controller.w4.studio.charts.pivot.col_dim_label} · {controller.w4.studio.charts.pivot.drill_label}</span>
+                <span>{controller.w4.studio.charts.pivot.summary_label}</span>
+            </div>
+
+            <div class="krui-chart-legend">
+                <for each="{item in controller.w4.studio.charts.pivot.chart.legend_items}" key="{item.id}">
+                    <button class="krui-chart-legend-pill krui-chart-legend-pill-{item.visible}" onclick="{controller.w4.studio.charts.toggle_pivot_series(item.id)}">
+                        <div class="krui-chart-swatch" style="background-color: {item.color_css};"></div>
+                        <span>{item.name}</span>
+                    </button>
+                </for>
+            </div>
+
+            <div class="krui-chart-stage">
+                <canvas class="krui-chart-layer-data" draw="{controller.w4.studio.charts.pivot.chart.data_draw}" />
+                <canvas
+                    id="charts-pivot-overlay"
+                    class="krui-chart-layer-overlay"
+                    draw="{controller.w4.studio.charts.pivot.chart.overlay_draw}"
+                    onpointerdown="{controller.w4.studio.charts.pivot.chart.on_pointer_down}"
+                    onpointermove="{controller.w4.studio.charts.pivot.chart.on_pointer_move}"
+                    onpointerup="{controller.w4.studio.charts.pivot.chart.on_pointer_up}"
+                    onwheel="{controller.w4.studio.charts.pivot.chart.on_wheel}"
+                />
+                <div
+                    class="krui-chart-tooltip"
+                    style="transform: translateX({controller.w4.studio.charts.pivot.chart.tooltip_x}px) translateY({controller.w4.studio.charts.pivot.chart.tooltip_y}px); opacity: {controller.w4.studio.charts.pivot.chart.tooltip_opacity};"
+                >
+                    <span class="krui-chart-tooltip-title">{controller.w4.studio.charts.pivot.chart.tooltip_title}</span>
+                    <for each="{row in controller.w4.studio.charts.pivot.chart.tooltip_items}" key="{row.id}">
+                        <div class="krui-chart-tooltip-row">
+                            <span class="krui-chart-tooltip-name">{row.label}</span>
+                            <span class="krui-chart-tooltip-val">{row.value}</span>
+                        </div>
+                    </for>
+                </div>
+            </div>
+        </ChartCard>
+    <else>
+        <ChartCard title="SciChart-Grade 3D Surface · 3D Bars · 3D Scatter" subtitle="Hardware 4× MSAA wgpu · PBR 음영 · 등고선 · 바닥 투영 · 3면 XYZ 크로스헤어">
+            <div class="dev-canvas-toolbar">
+                <button id="chart3d-kind-surface" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.chart3d_kind_idx == 0}" onclick="{controller.w4.studio.charts.set_chart3d_kind(0)}">3D Surface</button>
+                <button id="chart3d-kind-bars" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.chart3d_kind_idx == 1}" onclick="{controller.w4.studio.charts.set_chart3d_kind(1)}">3D Bars</button>
+                <button id="chart3d-kind-scatter" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.chart3d_kind_idx == 2}" onclick="{controller.w4.studio.charts.set_chart3d_kind(2)}">3D Scatter</button>
+                <span class="m3-spec-val">Palette:</span>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.chart3d_cmap_idx == 0}" onclick="{controller.w4.studio.charts.set_chart3d_colormap(0)}">SciChart</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.chart3d_cmap_idx == 1}" onclick="{controller.w4.studio.charts.set_chart3d_colormap(1)}">Plasma</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.chart3d_cmap_idx == 2}" onclick="{controller.w4.studio.charts.set_chart3d_colormap(2)}">Viridis</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.chart3d_cmap_idx == 3}" onclick="{controller.w4.studio.charts.set_chart3d_colormap(3)}">Ocean</button>
+                <button class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.chart3d_cmap_idx == 4}" onclick="{controller.w4.studio.charts.set_chart3d_colormap(4)}">Thermal</button>
+            </div>
+            <div class="dev-canvas-toolbar">
+                <span class="m3-spec-val">View:</span>
+                <button class="m3-subroute-pill" onclick="{controller.w4.studio.charts.set_chart3d_camera(0)}">Iso</button>
+                <button class="m3-subroute-pill" onclick="{controller.w4.studio.charts.set_chart3d_camera(1)}">Top</button>
+                <button class="m3-subroute-pill" onclick="{controller.w4.studio.charts.set_chart3d_camera(2)}">Side</button>
+                <if test="{controller.w4.studio.charts.chart3d_kind_idx == 0}">
+                    <button id="chart3d-contours" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.chart3d_contours}" onclick="{controller.w4.studio.charts.toggle_chart3d_contours()}">Contours</button>
+                    <button id="chart3d-floor" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.chart3d_floor_map}" onclick="{controller.w4.studio.charts.toggle_chart3d_floor_map()}">Floor Map</button>
+                </if>
+                <if test="{controller.w4.studio.charts.chart3d_kind_idx != 2}">
+                    <button id="chart3d-wireframe" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.chart3d_wireframe}" onclick="{controller.w4.studio.charts.toggle_chart3d_wireframe()}">Wireframe</button>
+                </if>
+                <button id="chart3d-live-wave" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.chart3d_live_wave}" onclick="{controller.w4.studio.charts.toggle_chart3d_live_wave()}">Live Wave</button>
+                <button id="chart3d-auto-orbit" class="m3-subroute-pill m3-subroute-pill-{controller.w4.studio.charts.chart3d_auto_orbit}" onclick="{controller.w4.studio.charts.toggle_chart3d_orbit()}">Auto Orbit</button>
+            </div>
+
+            <div class="krui-chart-docked">
+                <span>{controller.w4.studio.charts.chart3d.docked_summary}</span>
+                <span>{controller.w4.studio.charts.chart3d.camera_status}</span>
+            </div>
+
+            <div class="krui-chart-stage-3d">
+                <div id="charts-3d-gpu-slot" class="krui-chart-layer-data"></div>
+                <canvas
+                    id="charts-3d-overlay"
+                    class="krui-chart-layer-overlay"
+                    draw="{controller.w4.studio.charts.chart3d.overlay_draw}"
+                    onpointerdown="{controller.w4.studio.charts.chart3d.on_pointer_down}"
+                    onpointermove="{controller.w4.studio.charts.chart3d.on_pointer_move}"
+                    onpointerup="{controller.w4.studio.charts.chart3d.on_pointer_up}"
+                    onwheel="{controller.w4.studio.charts.chart3d.on_wheel}"
+                />
+                <div
+                    class="krui-chart-tooltip krui-chart-tooltip-dark"
+                    style="transform: translateX({controller.w4.studio.charts.chart3d.tooltip_x}px) translateY({controller.w4.studio.charts.chart3d.tooltip_y}px); opacity: {controller.w4.studio.charts.chart3d.tooltip_opacity};"
+                >
+                    <span class="krui-chart-tooltip-title">{controller.w4.studio.charts.chart3d.tooltip_title}</span>
+                    <for each="{row in controller.w4.studio.charts.chart3d.tooltip_items}" key="{row.id}">
+                        <div class="krui-chart-tooltip-row">
+                            <span class="krui-chart-tooltip-name">{row.label}</span>
+                            <span class="krui-chart-tooltip-val">{row.value}</span>
+                        </div>
+                    </for>
+                </div>
+            </div>
+        </ChartCard>
+    </if>
+</div>

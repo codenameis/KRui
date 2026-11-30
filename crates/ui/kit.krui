@@ -1,4 +1,5 @@
 <link rel="krui-kit" href="components/actions.krui" />
+<link rel="krui-kit" href="components/charts.krui" />
 <link rel="krui-kit" href="components/communication.krui" />
 <link rel="krui-kit" href="components/containment.krui" />
 <link rel="krui-kit" href="components/navigation.krui" />

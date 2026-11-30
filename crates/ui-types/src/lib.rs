@@ -13,6 +13,7 @@
 
 pub mod asset_loader;
 pub mod canvas_2d;
+pub mod canvas_2d_batch;
 pub mod canvas_2d_dash;
 pub mod canvas_2d_draw;
 pub mod canvas_2d_extras;
@@ -40,6 +41,9 @@ pub use asset_loader::{
 pub use canvas_2d::{
     CanvasCommand, CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasLineCap, CanvasLineJoin,
     CanvasRedrawMode, PathSegment, Size,
+};
+pub use canvas_2d_batch::{
+    apply_color_alpha, BatchMarker, BatchRect, BatchSegment, CanvasMarkerShape, CanvasStrokePaint,
 };
 pub use canvas_2d_extras::{CanvasGradient, CanvasGradientStop, CanvasTextAlign};
 pub use events::{

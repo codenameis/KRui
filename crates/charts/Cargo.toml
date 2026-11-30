@@ -1,0 +1,19 @@
+[package]
+name = "krui-charts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Data-oriented high-performance 2D financial/analytical charts and interactive BI pivot engine for KRui"
+
+[features]
+default = []
+preview = ["krui-ui-types/preview"]
+
+[dependencies]
+bytemuck = { workspace = true }
+krui-signals = { workspace = true }
+krui-style = { workspace = true }
+krui-ui-types = { workspace = true }
+
+[lints]
+workspace = true

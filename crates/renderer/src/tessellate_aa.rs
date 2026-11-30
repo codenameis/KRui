@@ -96,7 +96,11 @@ pub(crate) fn resolve_canvas_cmd_style(cmd: &CanvasCommand) -> CanvasCmdStyle {
         | CanvasCommand::PopClip
         | CanvasCommand::FillGradient { .. }
         | CanvasCommand::DrawText { .. }
-        | CanvasCommand::DrawImage { .. } => {
+        | CanvasCommand::DrawImage { .. }
+        | CanvasCommand::FillRectsBatch { .. }
+        | CanvasCommand::StrokePolyline { .. }
+        | CanvasCommand::StrokeSegmentsBatch { .. }
+        | CanvasCommand::DrawMarkersBatch { .. } => {
             CanvasCmdStyle::Fill(FillRule::NonZero, Color::TRANSPARENT)
         }
     }

@@ -452,8 +452,13 @@ impl DomBackend for BrowserDomBackend {
     fn canvas_logical_size(&self, id: DomNodeId) -> Size {
         self.nodes
             .get(&id)
-            .and_then(|e| e.node.dyn_ref::<web_sys::HtmlCanvasElement>())
-            .map(canvas_logical_size)
+            .and_then(|e| {
+                let canvas = e.node.dyn_ref::<web_sys::HtmlCanvasElement>()?;
+                Some(match e.canvas.as_ref() {
+                    Some(b) => b.logical_size(canvas),
+                    None => canvas_logical_size(canvas),
+                })
+            })
             .unwrap_or_else(|| Size::new(1.0, 1.0))
     }
 
@@ -470,12 +475,10 @@ impl DomBackend for BrowserDomBackend {
     }
 
     fn submit_canvas_commands(&mut self, id: DomNodeId, size: Size, commands: &[CanvasCommand]) {
-        if let Some(canvas) = self
-            .nodes
-            .get(&id)
-            .and_then(|e| e.node.dyn_ref::<web_sys::HtmlCanvasElement>())
-        {
-            render_canvas_commands(canvas, size, commands);
+        if let Some(entry) = self.nodes.get(&id) {
+            if let Some(canvas) = entry.node.dyn_ref::<web_sys::HtmlCanvasElement>() {
+                render_canvas_commands(canvas, entry.canvas.as_ref(), size, commands);
+            }
         }
     }
 

@@ -2,8 +2,8 @@
 
 use crate::arena_types::BatchDepthGuard;
 use crate::propagation::{
-    allocate_subscriber_slot, run_computed_tracking, run_effect_tracking, set_subscriber_callback,
-    EFFECT_TOPO_DEPTH,
+    allocate_subscriber_slot, mark_subscriber_deferred, run_computed_tracking, run_effect_tracking,
+    set_subscriber_callback, EFFECT_TOPO_DEPTH,
 };
 use crate::runtime::{ComputedId, EffectId, SubscriberId, RUNTIME};
 use crate::Signal;
@@ -191,6 +191,24 @@ impl Effect {
             id: sub_id,
             _marker: PhantomData,
         }
+    }
+
+    /// Creates a deferred reactive watcher whose `on_dirty` fires without clearing dependencies;
+    /// re-tracks dependencies later on [`Self::run_tracked`] at frame flush time.
+    pub fn new_deferred(on_dirty: impl Fn() + 'static) -> Self {
+        let sub_id = allocate_subscriber_slot(EFFECT_TOPO_DEPTH, true);
+        mark_subscriber_deferred(sub_id);
+        let cb: Rc<dyn Fn()> = Rc::new(on_dirty);
+        set_subscriber_callback(sub_id, cb);
+        Self {
+            id: sub_id,
+            _marker: PhantomData,
+        }
+    }
+
+    /// Runs `f` once under this effect's dependency tracking scope.
+    pub fn run_tracked<R>(self, f: impl FnOnce() -> R) -> R {
+        run_effect_tracking(self.id, f)
     }
 
     /// Returns the subscriber ID of this effect.

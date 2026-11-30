@@ -34,6 +34,12 @@ mod tessellate;
 #[cfg(feature = "gpu")]
 mod tessellate_aa;
 #[cfg(feature = "gpu")]
+mod tessellate_batch;
+#[cfg(feature = "gpu")]
+mod tessellate_batch_aa;
+#[cfg(feature = "gpu")]
+mod tessellate_batch_markers;
+#[cfg(feature = "gpu")]
 mod tessellate_canvas_grad;
 #[cfg(feature = "gpu")]
 mod tessellate_primitives;

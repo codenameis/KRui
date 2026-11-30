@@ -487,6 +487,10 @@ pub(super) fn render_canvas_cmd_skia(
                 fill_skia_path(pixmap, &p, color, opacity, skia_tx, mask);
             }
         }
+        ref other
+            if super::tiny_skia_batch::render_canvas_batch_skia(
+                pixmap, other, skia_tx, opacity, mask,
+            ) => {}
         _ => {
             super::tiny_skia_images::render_canvas_stroke_or_path_skia(
                 pixmap, cmd, skia_tx, opacity, mask,

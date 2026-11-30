@@ -20,11 +20,14 @@ pub mod browser_backend;
 #[cfg(target_arch = "wasm32")]
 mod browser_canvas2d;
 #[cfg(target_arch = "wasm32")]
+mod browser_canvas2d_batch;
+#[cfg(target_arch = "wasm32")]
 mod browser_events;
 #[cfg(target_arch = "wasm32")]
 mod browser_svg;
 #[cfg(target_arch = "wasm32")]
 mod browser_svg_fetch;
+mod canvas_raf;
 pub mod control_flow;
 pub mod events;
 pub mod mock_backend;

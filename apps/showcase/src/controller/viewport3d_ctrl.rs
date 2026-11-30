@@ -11,8 +11,10 @@ use std::rc::Rc;
 pub struct StudioController {
     /// Active `Develop` sub-tab (`0=Overview, 1=2D Canvas Studio, 2=3D Viewport`).
     pub develop_subroute: Signal<i32>,
-    /// Canva-style 2D vector shape editor controller.
+    /// Canvass 2D vector editor controller.
     pub canvas: CanvasStudioController,
+    /// Built-in 50k Financial + Style Pack + BI Pivot Charts studio controller.
+    pub charts: super::charts_studio::ChartsStudioController,
     /// Active 3D viewport mode (`0=Raw wgpu Direct, 1=Bevy 0.15 ECS`).
     pub engine_mode: Signal<i32>,
     /// Orbit yaw angle (degrees) driven by horizontal mouse drag or auto-spin.
@@ -41,9 +43,9 @@ pub struct StudioController {
 
 #[controller]
 impl StudioController {
-    /// Switches between `0=Overview`, `1=2D Canvas Studio`, and `2=3D Viewport`.
+    /// Switches between `0=Overview`, `1=2D Canvas Studio`, `2=3D Viewport`, and `3=Charts & Pivot`.
     pub fn set_develop_subroute(&self, idx: i32) {
-        self.develop_subroute.set(idx.clamp(0, 2));
+        self.develop_subroute.set(idx.clamp(0, 3));
     }
 
     /// Switches 3D engine backend (`0=Raw wgpu Direct`, `1=Bevy 0.15 ECS`).
@@ -136,6 +138,7 @@ impl StudioController {
         Self {
             develop_subroute: Signal::new(0),
             canvas: CanvasStudioController::new(),
+            charts: super::charts_studio::ChartsStudioController::new(),
             engine_mode: Signal::new(0),
             orbit_yaw,
             orbit_pitch,
@@ -157,13 +160,34 @@ impl StudioController {
         }
     }
 
-    /// Advances turntable yaw slightly when auto-spin is enabled and pointer is not dragging.
+    /// Returns `true` while auto-spin is active and not paused by pointer drag.
+    pub fn is_auto_spinning(&self) -> bool {
+        self.auto_spin.get_untracked() && !self.dragging_flag.get_untracked()
+    }
+
+    /// Advances turntable yaw when 3D viewport auto-spin is enabled.
     pub fn tick_auto_spin(&self, dt_secs: f32) -> bool {
-        if !self.auto_spin.get_untracked() || self.dragging_flag.get_untracked() {
-            return false;
+        if self.auto_spin.get_untracked() && !self.dragging_flag.get_untracked() {
+            self.orbit_yaw
+                .update(|y| *y = (*y + dt_secs.clamp(0.001, 0.05) * 28.0).rem_euclid(360.0));
+            return true;
         }
-        self.orbit_yaw
-            .update(|y| *y = (*y + dt_secs.clamp(0.001, 0.05) * 28.0).rem_euclid(360.0));
-        true
+        false
+    }
+
+    /// Advances `Charts & Pivot Studio` live bar append and 3D turntable when active.
+    pub fn tick_charts_if_active(
+        &self,
+        section: i32,
+        reactive: &ReactiveSession,
+        dt_secs: f32,
+    ) -> bool {
+        if section == 4 && self.develop_subroute.get_untracked() == 3 {
+            reactive
+                .clone()
+                .enter(|| self.charts.tick_live_stream(dt_secs))
+        } else {
+            false
+        }
     }
 }

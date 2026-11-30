@@ -1,6 +1,9 @@
 //! Material Design 3 6개 카테고리 · 47개 기본 컴포넌트 갤러리 컨트롤러.
 
 pub mod canvas_studio;
+pub mod charts_demo_data;
+pub mod charts_live_and_3d;
+pub mod charts_studio;
 pub mod handlers;
 pub mod rows;
 pub mod sections;
@@ -16,10 +19,7 @@ use handlers::{
 use krui::*;
 use krui_ui::*;
 pub use rows::SearchCatalogRow;
-pub use sections::{
-    default_doc_page_for_category, doc_page_meta, section_banner_for_index,
-    OnboardingGuideController,
-};
+pub use sections::{section_banner_for_index, OnboardingGuideController};
 pub use spec_matrix::{build_spec_rows, Wave4RoutesController};
 
 const INIT_BANNER: &str = "Material 3 기준 · 6개 카테고리 47개 기본 컴포넌트 준비 완료";
@@ -203,32 +203,12 @@ impl GalleryController {
 
     /// Components 섹션으로 진입해 활성 M3 카테고리(`0..=5`)를 전환합니다.
     pub fn select_category(&self, idx: i32) {
-        let c = idx.clamp(0, 5);
-        let doc = default_doc_page_for_category(c);
-        let this = self.clone();
-        batch(move || {
-            this.active_section.set(3);
-            this.active_category.set(c);
-            this.active_doc_page.set(doc);
-            this.active_doc_tab.set(0);
-            this.w4.refresh_for_page(doc);
-            this.status_banner.set(section_banner_for_index(3, c));
-        });
+        self.apply_select_category(idx);
     }
 
     /// 좌측 드로어 문서 페이지(`0..=40`)를 선택해 해당 카테고리와 문서를 동기화합니다.
     pub fn select_doc_page(&self, page: i32) {
-        let p = page.clamp(0, 40);
-        let (cat, title, _) = doc_page_meta(p);
-        let this = self.clone();
-        batch(move || {
-            this.active_section.set(3);
-            this.active_category.set(cat);
-            this.active_doc_page.set(p);
-            this.active_doc_tab.set(0);
-            this.w4.refresh_for_page(p);
-            this.status_banner.set(format!("Components / {title}"));
-        });
+        self.apply_select_doc_page(page);
     }
 
     /// 좌측 드로어 아코디언 그룹(`3|8|12|14|17`)을 토글합니다(열려 있으면 접고, 닫혀 있으면 해당 페이지를 엽니다).
@@ -541,17 +521,16 @@ impl GalleryController {
 
     /// `Develop → 2D Canvas Studio (Canva)` 화면으로 바로 이동합니다.
     pub fn open_canvas_studio(&self) {
-        self.active_section.set(4);
-        self.w4.studio.set_develop_subroute(1);
-        self.status_banner
-            .set("2D Canvas Studio (Canva) 열림".to_string());
+        self.apply_open_studio_route(1, "2D Canvas Studio (Canva) 열림");
     }
 
     /// `Develop → 3D Viewport (Raw wgpu / Bevy ECS)` 화면으로 바로 이동합니다.
     pub fn open_viewport_3d(&self) {
-        self.active_section.set(4);
-        self.w4.studio.set_develop_subroute(2);
-        self.status_banner
-            .set("3D Viewport (Raw wgpu / Bevy ECS) 열림".to_string());
+        self.apply_open_studio_route(2, "3D Viewport (Raw wgpu / Bevy ECS) 열림");
+    }
+
+    /// `Develop → Charts & Pivot Studio` 화면으로 바로 이동합니다.
+    pub fn open_charts_studio(&self) {
+        self.apply_open_studio_route(3, "Charts & Pivot Studio (50K + BI Pivot) 열림");
     }
 }

@@ -296,24 +296,69 @@ fn attach_pointer(
         _ => return None,
     };
     let node_ref = node.clone();
+    let cb_main = Rc::clone(&cb);
     let closure = Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
         if kind == DomEventKind::PointerDown {
             if let Some(el) = node_ref.dyn_ref::<web_sys::Element>() {
                 let _ = el.set_pointer_capture(ev.pointer_id());
             }
+        } else if kind == DomEventKind::PointerUp {
+            if let Some(el) = node_ref.dyn_ref::<web_sys::Element>() {
+                if el.has_pointer_capture(ev.pointer_id()) {
+                    let _ = el.release_pointer_capture(ev.pointer_id());
+                }
+            }
         } else if kind == DomEventKind::ContextMenu {
             ev.prevent_default();
         }
-        cb(to_pointer_event(&node_ref, &ev));
+        cb_main(to_pointer_event(&node_ref, &ev));
     }) as Box<dyn FnMut(web_sys::PointerEvent)>);
     let _ = target.add_event_listener_with_callback(event_name, closure.as_ref().unchecked_ref());
+    let extra_closures = attach_pointer_companion(node, &target, kind, cb);
     Some(RegisteredListener {
         id,
         target,
         event_name,
         listener: ListenerClosure::Pointer(closure),
-        extra_closures: Vec::new(),
+        extra_closures,
     })
+}
+
+fn attach_pointer_companion(
+    node: &web_sys::Node,
+    target: &web_sys::EventTarget,
+    kind: DomEventKind,
+    cb: Rc<dyn Fn(PointerEvent)>,
+) -> Vec<(&'static str, ListenerClosure)> {
+    let mut extra = Vec::new();
+    let node_ref = node.clone();
+    if kind == DomEventKind::PointerMove {
+        let leave_cb = Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
+            if ev.buttons() == 0 {
+                let mut out = to_pointer_event(&node_ref, &ev);
+                out.local_x = -1.0;
+                out.local_y = -1.0;
+                out.buttons = 0;
+                cb(out);
+            }
+        }) as Box<dyn FnMut(web_sys::PointerEvent)>);
+        let _ = target
+            .add_event_listener_with_callback("pointerleave", leave_cb.as_ref().unchecked_ref());
+        extra.push(("pointerleave", ListenerClosure::Pointer(leave_cb)));
+    } else if kind == DomEventKind::PointerUp {
+        let cancel_cb = Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
+            if let Some(el) = node_ref.dyn_ref::<web_sys::Element>() {
+                if el.has_pointer_capture(ev.pointer_id()) {
+                    let _ = el.release_pointer_capture(ev.pointer_id());
+                }
+            }
+            cb(to_pointer_event(&node_ref, &ev));
+        }) as Box<dyn FnMut(web_sys::PointerEvent)>);
+        let _ = target
+            .add_event_listener_with_callback("pointercancel", cancel_cb.as_ref().unchecked_ref());
+        extra.push(("pointercancel", ListenerClosure::Pointer(cancel_cb)));
+    }
+    extra
 }
 
 fn attach_checked_change(

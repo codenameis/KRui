@@ -219,10 +219,15 @@ impl RawWgpuViewport {
                             Some(d) => wgpu::LoadOp::Clear(d),
                             None => wgpu::LoadOp::Load,
                         },
-                        store: wgpu::StoreOp::Store,
+                        store: wgpu::StoreOp::Discard,
                     }),
                     stencil_ops: None,
                 });
+            let color_store = if targets.resolve_target.is_some() {
+                wgpu::StoreOp::Discard
+            } else {
+                wgpu::StoreOp::Store
+            };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(label),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -230,7 +235,7 @@ impl RawWgpuViewport {
                     resolve_target: targets.resolve_target,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(clear_color),
-                        store: wgpu::StoreOp::Store,
+                        store: color_store,
                     },
                 })],
                 depth_stencil_attachment: depth_att,

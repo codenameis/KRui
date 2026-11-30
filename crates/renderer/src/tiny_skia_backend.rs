@@ -2,6 +2,7 @@
 //! pooled `PushLayer`/`PopLayer` compositing, exact inset borders, gradients, shadows, and blur.
 
 mod rgb565_dither;
+mod tiny_skia_batch;
 mod tiny_skia_blur;
 pub(crate) mod tiny_skia_canvas;
 mod tiny_skia_clip_cache;

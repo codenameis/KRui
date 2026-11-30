@@ -30,6 +30,10 @@ mod web_dom_host;
 #[path = "wasm_showcase/web_viewport3d.rs"]
 mod web_viewport3d;
 
+#[cfg(all(target_arch = "wasm32", feature = "web-gpu-3d"))]
+#[path = "wasm_showcase/web_charts3d.rs"]
+mod web_charts3d;
+
 #[cfg(any(
     all(not(target_arch = "wasm32"), feature = "native-engine"),
     all(
@@ -53,12 +57,25 @@ mod web_dom_impl {
     use super::controller::GalleryController;
     use krui::*;
 
+    #[cfg(all(target_arch = "wasm32", feature = "web-gpu-3d"))]
+    type Charts3dHandle = super::web_charts3d::WebCharts3dHandle;
+    #[cfg(not(all(target_arch = "wasm32", feature = "web-gpu-3d")))]
+    type Charts3dHandle = ();
+
     /// Native Browser DOM showcase host mounting `component_gallery.krui` into `#krui-root`.
     pub struct WasmShowcaseHost {
         reactive_session: ReactiveSession,
         clock: FrameClock,
         tree: ViewTree,
         controller: GalleryController,
+        #[cfg_attr(
+            not(all(target_arch = "wasm32", feature = "web-gpu-3d")),
+            expect(
+                dead_code,
+                reason = "Empty marker field keeps non-GPU web builds uniform with web-gpu-3d"
+            )
+        )]
+        charts_3d: Charts3dHandle,
     }
 
     impl Default for WasmShowcaseHost {
@@ -71,12 +88,17 @@ mod web_dom_impl {
         /// Mounts `component_gallery.krui` and connects reactive color-scheme, motion, and 3D hooks.
         pub fn new() -> Self {
             let reactive_session = ReactiveSession::new();
-            let (clock, tree, controller) = reactive_session.enter(|| {
+            let (clock, tree, controller, charts_3d) = reactive_session.enter(|| {
                 let clock = FrameClock::new();
                 let mut tree = ViewTree::new();
                 let controller = GalleryController::new();
                 #[cfg(all(target_arch = "wasm32", feature = "web-gpu-3d"))]
                 super::web_viewport3d::register(&mut tree, &controller);
+                #[cfg(all(target_arch = "wasm32", feature = "web-gpu-3d"))]
+                let charts_3d: Charts3dHandle =
+                    super::web_charts3d::register(&mut tree, &controller);
+                #[cfg(not(all(target_arch = "wasm32", feature = "web-gpu-3d")))]
+                let charts_3d: Charts3dHandle = ();
                 let ctrl_for_view = controller.clone();
                 tree.mount_with(move || {
                     let controller = ctrl_for_view;
@@ -97,13 +119,14 @@ mod web_dom_impl {
                         .clone()
                         .set_animations_paused(ctrl_pause.animations_paused.get());
                 });
-                (clock, tree, controller)
+                (clock, tree, controller, charts_3d)
             });
             Self {
                 reactive_session,
                 clock,
                 tree,
                 controller,
+                charts_3d,
             }
         }
 
@@ -122,25 +145,37 @@ mod web_dom_impl {
             self.reactive_session.enter(f)
         }
 
-        /// Returns `true` when reactive springs or 3D turntable auto-spin require animation frames.
+        /// Returns `true` when reactive springs, 3D turntable, or live chart streaming need frames.
         pub fn needs_spin_tick(&self) -> bool {
             self.reactive_session.enter(|| {
+                let sec = self.controller.active_section.get_untracked();
+                let sub = self.controller.w4.studio.develop_subroute.get_untracked();
                 self.clock.has_active_animations()
-                    || (self.controller.active_section.get_untracked() == 4
-                        && self.controller.w4.studio.develop_subroute.get_untracked() == 2
-                        && self.controller.w4.studio.auto_spin.get_untracked())
+                    || (sec == 4 && sub == 2 && self.controller.w4.studio.is_auto_spinning())
+                    || (sec == 4
+                        && sub == 3
+                        && self.controller.w4.studio.charts.has_active_stream_or_3d())
             })
         }
 
-        /// Advances reactive frame clocks and optional 3D auto-spin by `dt_secs`.
+        /// Advances reactive frame clocks, 3D turntable, or live chart streaming by `dt_secs`.
         pub fn tick(&mut self, dt_secs: f32) -> bool {
             self.reactive_session.enter(|| {
                 self.clock.tick(dt_secs);
-                if self.controller.active_section.get_untracked() == 4
-                    && self.controller.w4.studio.develop_subroute.get_untracked() == 2
-                {
-                    self.controller.w4.studio.tick_auto_spin(dt_secs);
+                if self.controller.active_section.get_untracked() == 4 {
+                    match self.controller.w4.studio.develop_subroute.get_untracked() {
+                        2 => {
+                            self.controller.w4.studio.tick_auto_spin(dt_secs);
+                        }
+                        3 => {
+                            self.controller.w4.studio.charts.tick_live_stream(dt_secs);
+                        }
+                        _ => {}
+                    }
                 }
+                #[cfg(all(target_arch = "wasm32", feature = "web-gpu-3d"))]
+                self.charts_3d.flush_if_dirty(&self.controller);
+                self.tree.flush_dirty_canvases();
             });
             self.needs_spin_tick()
         }

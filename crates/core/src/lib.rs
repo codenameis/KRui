@@ -42,11 +42,12 @@ pub use registry::{
     ScopeFieldProbe, ScopeRegistry, TryFromRegistryValue, Value,
 };
 pub use scene::{
-    validate_external_file_path, ActiveBackendKind, CanvasCommand, CanvasContext2D, CanvasDraw,
-    CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
-    CanvasRedrawMode, CanvasTextAlign, DrawPrimitive, ExtensibleEvent, FrameRenderStats,
-    GpuResourceLimits, PaintScene, PathSegment, RenderBackendPreference, ResolvedClipPath,
-    ResolvedConicGradient, ResolvedRadialGradient, Size,
+    validate_external_file_path, ActiveBackendKind, BatchMarker, BatchRect, BatchSegment,
+    CanvasCommand, CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop,
+    CanvasLineCap, CanvasLineJoin, CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint,
+    CanvasTextAlign, DrawPrimitive, ExtensibleEvent, FrameRenderStats, GpuResourceLimits,
+    PaintScene, PathSegment, RenderBackendPreference, ResolvedClipPath, ResolvedConicGradient,
+    ResolvedRadialGradient, Size,
 };
 pub use scene_snapshot::{DynamicSlotBuffer, DynamicSlotOverride, PaintScenePool};
 pub use view_tree::{

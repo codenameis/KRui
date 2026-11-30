@@ -1,7 +1,11 @@
 //! Platform-agnostic 2D vector drawing commands and `CanvasContext2D` recorded for
 //! `<canvas>` elements, compiled `<svg>` icons, and vector form controls.
 
+pub use crate::canvas_2d_batch::{
+    BatchMarker, BatchRect, BatchSegment, CanvasMarkerShape, CanvasStrokePaint,
+};
 use crate::canvas_2d_extras::{rect_to_path_segments, scale_color_alpha, CanvasState};
+
 pub use crate::canvas_2d_extras::{CanvasGradient, CanvasGradientStop, CanvasTextAlign};
 pub use crate::canvas_2d_types::{
     CanvasCommand, CanvasDraw, CanvasFillRule, CanvasLineCap, CanvasLineJoin, CanvasRedrawMode,

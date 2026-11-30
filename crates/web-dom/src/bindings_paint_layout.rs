@@ -41,39 +41,37 @@ impl WebDomTree {
         });
     }
 
-    /// Reactively binds CSS `transform: translateX(...)`.
+    /// Reactively binds CSS `translate` X coordinate without resetting Y.
     pub fn bind_paint_translate_x(&mut self, id: DomNodeId, sig: Signal<f32>) {
-        self.bind_css_prop_f32(
-            id,
-            "translate",
-            |v| format!("{v:.2}px 0px"),
-            move || sig.get(),
-        );
+        let tree = self.clone();
+        let _ = Effect::new(move || update_translate_axis(&tree, id, 0, sig.get()));
     }
 
-    /// Reactively binds CSS `translate: 0 y`.
+    /// Reactively binds CSS `translate` Y coordinate without resetting X.
     pub fn bind_paint_translate_y(&mut self, id: DomNodeId, sig: Signal<f32>) {
-        self.bind_css_prop_f32(
-            id,
-            "translate",
-            |v| format!("0px {v:.2}px"),
-            move || sig.get(),
-        );
+        let tree = self.clone();
+        let _ = Effect::new(move || update_translate_axis(&tree, id, 1, sig.get()));
     }
 
-    /// Reactively binds CSS `scale: sx 1`.
+    /// Reactively binds CSS `scale` X axis without resetting Y.
     pub fn bind_paint_scale_x(&mut self, id: DomNodeId, sig: Signal<f32>) {
-        self.bind_css_prop_f32(id, "scale", |v| format!("{v:.4} 1"), move || sig.get());
+        let tree = self.clone();
+        let _ = Effect::new(move || update_scale_axes(&tree, id, Some(sig.get()), None));
     }
 
-    /// Reactively binds CSS `scale: 1 sy`.
+    /// Reactively binds CSS `scale` Y axis without resetting X.
     pub fn bind_paint_scale_y(&mut self, id: DomNodeId, sig: Signal<f32>) {
-        self.bind_css_prop_f32(id, "scale", |v| format!("1 {v:.4}"), move || sig.get());
+        let tree = self.clone();
+        let _ = Effect::new(move || update_scale_axes(&tree, id, None, Some(sig.get())));
     }
 
     /// Reactively binds uniform CSS `scale`.
     pub fn bind_paint_scale_uniform(&mut self, id: DomNodeId, sig: Signal<f32>) {
-        self.bind_css_prop_f32(id, "scale", |v| format!("{v:.4}"), move || sig.get());
+        let tree = self.clone();
+        let _ = Effect::new(move || {
+            let v = sig.get();
+            update_scale_axes(&tree, id, Some(v), Some(v));
+        });
     }
 
     /// Reactively binds CSS `rotate`.
@@ -216,5 +214,70 @@ fn apply_layout_diff_to_css(tree: &WebDomTree, id: DomNodeId, ls: &LayoutStyle) 
             p.top, p.right, p.bottom, p.left
         );
         b.set_style_property(id, "padding", &css);
+    }
+}
+
+fn update_translate_axis(tree: &WebDomTree, id: DomNodeId, axis: usize, val: f32) {
+    let mut guard = tree.inner.borrow_mut();
+    let Some(meta) = guard.nodes.get_mut(&id) else {
+        return;
+    };
+    meta.paint_translate[axis] = val;
+    let [tx, ty] = meta.paint_translate;
+    guard
+        .backend
+        .set_style_property(id, "translate", &format!("{tx:.2}px {ty:.2}px"));
+}
+
+fn update_scale_axes(tree: &WebDomTree, id: DomNodeId, sx: Option<f32>, sy: Option<f32>) {
+    let mut guard = tree.inner.borrow_mut();
+    let Some(meta) = guard.nodes.get_mut(&id) else {
+        return;
+    };
+    if let Some(x) = sx {
+        meta.paint_scale[0] = x;
+    }
+    if let Some(y) = sy {
+        meta.paint_scale[1] = y;
+    }
+    let [cx, cy] = meta.paint_scale;
+    guard
+        .backend
+        .set_style_property(id, "scale", &format!("{cx:.4} {cy:.4}"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::MockDomBackend;
+    use krui_signals::ReactiveSession;
+
+    #[test]
+    fn translate_x_and_y_bindings_compose_without_clobbering_each_other() {
+        let session = ReactiveSession::new();
+        session.enter(|| {
+            let mut tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
+            let div = tree.with_backend_mut(|b| b.create_element("div"));
+            tree.record_created_node(div, None, "div", false, None);
+            let sig_x = Signal::new(120.0_f32);
+            let sig_y = Signal::new(45.0_f32);
+            tree.bind_paint_translate_x(div, sig_x);
+            tree.bind_paint_translate_y(div, sig_y);
+            sig_x.set(240.0);
+            sig_y.set(80.0);
+            tree.with_backend_ref(|b| {
+                let mock = b
+                    .as_any()
+                    .and_then(|a| a.downcast_ref::<MockDomBackend>())
+                    .expect("mock backend");
+                let prop = mock
+                    .node(div)
+                    .expect("node exists")
+                    .style_props
+                    .get("translate")
+                    .cloned();
+                assert_eq!(prop.as_deref(), Some("240.00px 80.00px"));
+            });
+        });
     }
 }

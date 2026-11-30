@@ -175,17 +175,21 @@ pub(crate) fn flush_pending_subscribers() {
             let mut rt_mut = rt.borrow_mut();
             let sub_id = rt_mut.pending_subscribers.pop_first()?.1;
             if !rt_mut.is_subscriber_alive(sub_id) {
-                return Some((sub_id, false, None));
+                return Some((sub_id, false, false, None));
             }
             let slot = &rt_mut.subscribers[sub_id.index as usize];
-            Some((sub_id, slot.is_effect, slot.callback.clone()))
+            Some((sub_id, slot.is_effect, slot.deferred, slot.callback.clone()))
         });
-        let Some((sub_id, is_effect, maybe_cb)) = next else {
+        let Some((sub_id, is_effect, is_deferred, maybe_cb)) = next else {
             break;
         };
         if is_effect {
             if let Some(cb) = maybe_cb {
-                run_effect_tracking(sub_id, || cb());
+                if is_deferred {
+                    cb();
+                } else {
+                    run_effect_tracking(sub_id, || cb());
+                }
             }
         } else {
             ensure_computed_up_to_date(sub_id);
@@ -276,6 +280,7 @@ pub(crate) fn allocate_subscriber_slot(depth: u32, is_effect: bool) -> Subscribe
             let slot = &mut rt.subscribers[idx as usize];
             slot.alive = true;
             slot.is_effect = is_effect;
+            slot.deferred = false;
             slot.state = ComputedState::Clean;
             slot.depth = depth;
             slot.owner_scope = scope_id;
@@ -291,6 +296,7 @@ pub(crate) fn allocate_subscriber_slot(depth: u32, is_effect: bool) -> Subscribe
                 generation: gen,
                 alive: true,
                 is_effect,
+                deferred: false,
                 state: ComputedState::Clean,
                 depth,
                 owner_scope: scope_id,
@@ -320,6 +326,15 @@ pub(crate) fn set_subscriber_callback(sub_id: SubscriberId, callback: Rc<dyn Fn(
         let mut rt = rt.borrow_mut();
         if rt.is_subscriber_alive(sub_id) {
             rt.subscribers[sub_id.index as usize].callback = Some(callback);
+        }
+    });
+}
+
+pub(crate) fn mark_subscriber_deferred(sub_id: SubscriberId) {
+    RUNTIME.with(|rt| {
+        let mut rt = rt.borrow_mut();
+        if rt.is_subscriber_alive(sub_id) {
+            rt.subscribers[sub_id.index as usize].deferred = true;
         }
     });
 }

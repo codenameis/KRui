@@ -127,6 +127,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
                 let _ = session.tree.tick_pointer_drag_autoscroll(dt);
             }
         });
+        self.hooks.on_frame(&mut self.session, dt);
         let mut scene = self.build_frame_scene(frame_start);
         self.hooks.on_before_present(&mut self.session, dt);
         if self.session.tree.is_paint_dirty() {
@@ -345,6 +346,7 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
                 .reactive_session
                 .enter(|| self.session.clock.has_active_animations())
                 || self.session.tree.has_active_transitions()
+                || self.hooks.has_active_animations(&self.session)
                 || is_drag_autoscrolling);
         let paint_dirty = !occluded && self.session.tree.is_paint_dirty();
         if paint_dirty || (has_anim && now.duration_since(self.last_frame) >= FRAME_PACE_120HZ) {

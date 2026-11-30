@@ -164,7 +164,7 @@ fn fill_canvas_gradient_skia(
     pixmap.fill_path(&path, &paint, to_skia_rule(fill_rule), skia_tx, mask);
 }
 
-fn build_skia_gradient_shader(
+pub(super) fn build_skia_gradient_shader(
     gradient: &CanvasGradient,
     opacity: f32,
 ) -> Option<tiny_skia::Shader<'static>> {

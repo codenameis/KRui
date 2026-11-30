@@ -158,6 +158,41 @@ impl GalleryController {
         });
     }
 
+    pub(super) fn apply_open_studio_route(&self, subroute: i32, banner: &str) {
+        self.active_section.set(4);
+        self.w4.studio.set_develop_subroute(subroute);
+        self.status_banner.set(banner.to_string());
+    }
+
+    pub(super) fn apply_select_doc_page(&self, page: i32) {
+        let p = page.clamp(0, 40);
+        let (cat, title, _) = super::sections::doc_page_meta(p);
+        let this = self.clone();
+        batch(move || {
+            this.active_section.set(3);
+            this.active_category.set(cat);
+            this.active_doc_page.set(p);
+            this.active_doc_tab.set(0);
+            this.w4.refresh_for_page(p);
+            this.status_banner.set(format!("Components / {title}"));
+        });
+    }
+
+    pub(super) fn apply_select_category(&self, idx: i32) {
+        let c = idx.clamp(0, 5);
+        let doc = super::sections::default_doc_page_for_category(c);
+        let banner = super::sections::section_banner_for_index(3, c);
+        let this = self.clone();
+        batch(move || {
+            this.active_section.set(3);
+            this.active_category.set(c);
+            this.active_doc_page.set(doc);
+            this.active_doc_tab.set(0);
+            this.w4.refresh_for_page(doc);
+            this.status_banner.set(banner);
+        });
+    }
+
     pub(super) fn apply_dismiss_top_overlay(&self) -> bool {
         let flags = [
             (&self.search_overlay_open, "검색 오버레이 닫힘"),

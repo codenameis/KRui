@@ -1,6 +1,6 @@
 //! Reactive slot bindings (`bind_paint<T>`, `bind_layout_*`, `bind_dynamic_text`, click/input/canvas callbacks).
 
-use crate::scene::{CanvasContext2D, CanvasDraw, CanvasRedrawMode, Size};
+use crate::scene::{CanvasDraw, CanvasRedrawMode};
 use crate::view_tree::focus_pointer::apply_disabled_state_change;
 use crate::view_tree::grapheme::{
     apply_bound_text_update, sanitize_multiline_text, sanitize_single_line_text,
@@ -12,7 +12,6 @@ use krui_signals::{Effect, FastPathTransform, Signal};
 use krui_style::{sanitize_untrusted_text, Dimension, Edges, LayoutStyle, PaintStyle, Transform2D};
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
 
 fn is_form_value_role(role: SemanticRole) -> bool {
     role.is_text_editable()
@@ -491,36 +490,25 @@ impl ViewTree {
             node.role = SemanticRole::Canvas;
             let cv = inner.ensure_canvas(node_id);
             cv.canvas_mode = mode;
-            cv.canvas_callback = Some(draw_cb.clone());
+            cv.canvas_callback = Some(draw_cb);
             cv.canvas_dirty = true;
+            inner.paint_dirty = true;
         }
         if mode == CanvasRedrawMode::Reactive {
             let tree_weak = Rc::downgrade(&self.inner);
-            let effect = Effect::new(move || {
-                let size_opt = tree_weak
-                    .upgrade()
-                    .and_then(|rc| {
-                        let inner = rc.borrow();
-                        inner
-                            .node(node_id)
-                            .map(|n| (n.world_rect.width, n.world_rect.height))
-                    })
-                    .filter(|&(w, h)| w > 0.0 && h > 0.0)
-                    .map(|(w, h)| Size::new(w, h));
-                let probe_size = size_opt.unwrap_or(Size::new(440.0, 260.0));
-                let mut ctx = CanvasContext2D::with_size(probe_size.width, probe_size.height);
-                draw_cb.draw(&mut ctx, probe_size);
+            let watcher = Effect::new_deferred(move || {
                 if let Some(rc) = tree_weak.upgrade() {
                     let mut inner = rc.borrow_mut();
                     if inner.node(node_id).is_some() {
-                        let cv = inner.ensure_canvas(node_id);
-                        cv.canvas_commands = Arc::from(ctx.commands().to_vec());
-                        cv.canvas_dirty = size_opt.is_none();
+                        inner.ensure_canvas(node_id).canvas_dirty = true;
                         inner.paint_dirty = true;
+                        krui_signals::wake_ui_loop();
                     }
                 }
             });
-            self.inner.borrow_mut().push_effect(node_id, effect);
+            let mut inner = self.inner.borrow_mut();
+            inner.ensure_canvas(node_id).canvas_watcher = Some(watcher);
+            inner.push_effect(node_id, watcher);
         }
     }
 
