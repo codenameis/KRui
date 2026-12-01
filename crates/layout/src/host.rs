@@ -15,6 +15,9 @@ pub(crate) struct LayoutNodeSlot {
     pub(crate) unrounded: Layout,
     pub(crate) final_layout: Layout,
     pub(crate) last_unrounded_pass: u64,
+    pub(crate) last_recomputed_pass: u64,
+    pub(crate) unrounded_changed: bool,
+    pub(crate) last_round_origin: Option<(f32, f32)>,
     pub(crate) text_context: Option<TextContext>,
     pub(crate) stylo_node: Option<StyloNodeId>,
     pub(crate) fallback_style: LayoutStyle,
@@ -35,6 +38,9 @@ impl LayoutNodeSlot {
             unrounded: Layout::new(),
             final_layout: Layout::new(),
             last_unrounded_pass: 0,
+            last_recomputed_pass: 0,
+            unrounded_changed: true,
+            last_round_origin: None,
             text_context,
             stylo_node,
             fallback_style,
@@ -128,7 +134,10 @@ where
 
     fn set_unrounded_layout(&mut self, node: NodeId, layout: &Layout) {
         if let Some(slot) = self.slots.get_mut(node.into()) {
-            slot.unrounded = *layout;
+            if slot.unrounded != *layout {
+                slot.unrounded = *layout;
+                slot.unrounded_changed = true;
+            }
             slot.last_unrounded_pass = self.current_pass;
         }
     }
@@ -137,6 +146,28 @@ where
         if let Some(slot) = self.slots.get_mut(node.into()) {
             slot.final_layout = *layout;
         }
+    }
+
+    fn mark_node_layout_recomputed(&mut self, node: NodeId) {
+        if let Some(slot) = self.slots.get_mut(node.into()) {
+            slot.last_recomputed_pass = self.current_pass;
+        }
+    }
+
+    fn can_skip_round_subtree(&mut self, node: NodeId, cum_x: f32, cum_y: f32) -> bool {
+        let Some(slot) = self.slots.get_mut(node.into()) else {
+            return false;
+        };
+        let same_origin = slot.last_round_origin.is_some_and(|(px, py)| {
+            px.to_bits() == cum_x.to_bits() && py.to_bits() == cum_y.to_bits()
+        });
+        if slot.last_recomputed_pass != self.current_pass && !slot.unrounded_changed && same_origin
+        {
+            return true;
+        }
+        slot.last_round_origin = Some((cum_x, cum_y));
+        slot.unrounded_changed = false;
+        false
     }
 
     fn measure_leaf(

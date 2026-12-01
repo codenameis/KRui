@@ -98,7 +98,9 @@ fn update_world_rects_inner(
                 n.style.layout.is_scroll_container(),
                 n.style.layout.display,
                 n.style.layout.position,
-                !n.has_fixed_or_top_layer_descendant() && !n.is_subtree_paint_dirty(),
+                !n.has_fixed_or_top_layer_descendant()
+                    && !n.is_subtree_paint_dirty()
+                    && n.style.layout.display != DisplayMode::Contents,
             ))
         })
     else {
@@ -110,7 +112,7 @@ fn update_world_rects_inner(
     if !parent_origin_changed
         && !geom_changed
         && can_skip_clean
-        && !inner.layout_engine.was_touched_in_last_pass(taffy_node)
+        && !inner.layout_engine.was_recomputed_in_last_pass(taffy_node)
         && inner.layout_engine.has_ever_laid_out(taffy_node)
     {
         return;

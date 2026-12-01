@@ -367,6 +367,7 @@ fn draw_stencil_mask_and_quad<'a>(
     let v_bytes = (res.segment.canvas_verts.len() * std::mem::size_of::<GpuVertex>()) as u64;
     let i_bytes = (res.segment.canvas_indices.len() * std::mem::size_of::<u32>()) as u64;
     let [sx, sy, sw, sh] = scissor.unwrap_or([0, 0, vw, vh]);
+    rpass.set_viewport(0.0, 0.0, vw as f32, vh as f32, 0.0, 1.0);
     rpass.set_scissor_rect(sx, sy, sw, sh);
     rpass.set_pipeline(&pipes.stencil_write_pipeline);
     rpass.set_stencil_reference(1);

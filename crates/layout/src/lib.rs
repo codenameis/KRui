@@ -103,6 +103,15 @@ impl LayoutEngine {
                 .is_some_and(|s| s.last_unrounded_pass == self.relayout_passes)
     }
 
+    /// Returns `true` if `node` missed Taffy's cache and recomputed its own layout during the latest pass.
+    pub fn was_recomputed_in_last_pass(&self, node: NodeId) -> bool {
+        self.relayout_passes > 0
+            && self
+                .slots
+                .get(node.into())
+                .is_some_and(|s| s.last_recomputed_pass == self.relayout_passes)
+    }
+
     /// Returns `true` if `node` has completed at least one layout pass.
     pub fn has_ever_laid_out(&self, node: NodeId) -> bool {
         self.slots
@@ -381,6 +390,7 @@ impl LayoutEngine {
             let Some(slot) = self.slots.get_mut(id.into()) else {
                 break;
             };
+            slot.last_round_origin = None;
             if matches!(slot.cache.clear(), ClearState::AlreadyEmpty) {
                 break;
             }

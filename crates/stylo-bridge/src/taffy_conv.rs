@@ -6,7 +6,7 @@
 //! `TaffyBridgeTree` borrows `&StyloStyleEngine` for the duration of `compute_root_layout`.
 
 use krui_style::LayoutStyle;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use style::properties::style_structs::Font as StyleFont;
 use style::properties::ComputedValues;
@@ -15,10 +15,10 @@ use style::Atom;
 use stylo_taffy::{StyleFlags, TaffyStyloStyle};
 use taffy::{
     AvailableSpace, AxisStaticEdge, AxisStaticPosition, BlockContext, BoxGenerationMode, Cache,
-    CacheTree, CoreStyle, ExpandedLengthPercentage, Layout, LayoutBlockContainer,
-    LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput,
-    LayoutPartialTree, LengthPercentage, NodeId, OofCandidate, OofPositioningArea, Point,
-    RoundTree, RunMode, Size, Style, TraversePartialTree, TraverseTree,
+    CacheTree, CoreStyle, Layout, LayoutBlockContainer, LayoutContainingBlock,
+    LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput, LayoutPartialTree,
+    NodeId, OofCandidate, OofPositioningArea, Point, RoundTree, RunMode, Size, Style,
+    TraversePartialTree, TraverseTree,
 };
 
 use crate::hybrid_style::HybridStyle;
@@ -48,6 +48,12 @@ pub trait TaffyLayoutHost {
     fn unrounded_layout(&self, node: NodeId) -> &Layout;
     fn set_unrounded_layout(&mut self, node: NodeId, layout: &Layout);
     fn set_final_layout(&mut self, node: NodeId, layout: &Layout);
+    /// Notifies the host that `node` missed Taffy's cache and recomputed its own layout.
+    fn mark_node_layout_recomputed(&mut self, _node: NodeId) {}
+    /// Returns `true` when `node`'s subtree can skip pixel rounding at cumulative `(cum_x, cum_y)`.
+    fn can_skip_round_subtree(&mut self, _node: NodeId, _cum_x: f32, _cum_y: f32) -> bool {
+        false
+    }
     fn measure_leaf(
         &mut self,
         node: NodeId,
@@ -88,7 +94,7 @@ fn run_taffy_layout_inner(
 ) {
     let default_style =
         ComputedValues::initial_values_with_font_override(StyleFont::initial_values());
-    let override_styles = collect_override_styles(host, root);
+    let override_styles = crate::taffy_cache::collect_override_styles(host, root);
     let mut tree = TaffyBridgeTree {
         engine,
         host,
@@ -101,49 +107,13 @@ fn run_taffy_layout_inner(
     };
     taffy::compute_root_layout(&mut tree, root, available_space);
     if use_rounding {
-        taffy::round_layout(&mut tree, root);
+        crate::taffy_cache::round_layout_with_skip(&mut tree, root, 0.0, 0.0);
     }
 }
 
-fn collect_override_styles(
-    host: &impl TaffyLayoutHost,
-    root: NodeId,
-) -> HashMap<NodeId, Rc<Style<Atom>>> {
-    if let Some(ids) = host.override_node_ids() {
-        let mut overrides = HashMap::with_capacity(ids.len());
-        for &node in ids {
-            if let Some(layout_style) = host.layout_style_override(node) {
-                overrides.insert(node, Rc::new(layout_style_to_taffy(layout_style)));
-            }
-        }
-        return overrides;
-    }
-    let mut overrides = HashMap::new();
-    let mut visited = HashSet::new();
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        if !visited.insert(node) {
-            continue;
-        }
-        if let Some(layout_style) = host.layout_style_override(node) {
-            overrides.insert(node, Rc::new(layout_style_to_taffy(layout_style)));
-        }
-        stack.extend_from_slice(host.layout_children(node));
-    }
-    overrides
-}
-
-fn resolve_calc_safe(val: *const (), parent_size: f32) -> f32 {
-    if val.is_null() {
-        0.0
-    } else {
-        stylo_taffy::convert::resolve_calc_value(val, parent_size)
-    }
-}
-
-struct TaffyBridgeTree<'a, H: TaffyLayoutHost> {
+pub(crate) struct TaffyBridgeTree<'a, H: TaffyLayoutHost> {
     engine: Option<&'a StyloStyleEngine>,
-    host: &'a mut H,
+    pub(crate) host: &'a mut H,
     default_style: StyloArc<ComputedValues>,
     default_override: Rc<Style<Atom>>,
     retained_styles: HashMap<NodeId, StyloArc<ComputedValues>>,
@@ -177,6 +147,31 @@ impl<H: TaffyLayoutHost> TaffyBridgeTree<'_, H> {
         HybridStyle::Stylo(TaffyStyloStyle::new(computed, StyleFlags::empty()))
     }
 
+    fn node_cache_invariance(&self, node: NodeId) -> (bool, bool) {
+        if !self.override_styles.is_empty() {
+            if let Some(ov) = self.override_styles.get(&node) {
+                return crate::taffy_cache::style_cache_invariance_override(ov);
+            }
+        }
+        if let (Some(engine), Some(sid)) = (self.engine, self.host.stylo_node_for_layout(node)) {
+            return engine.node_cache_invariance(sid);
+        }
+        (false, false)
+    }
+
+    fn cache_stylo_computed_values(&mut self, id: NodeId) {
+        if self.override_styles.contains_key(&id) {
+            return;
+        }
+        let Some(engine) = self.engine else { return };
+        let Some(stylo_id) = self.host.stylo_node_for_layout(id) else {
+            return;
+        };
+        if let Some(cv) = engine.computed_values(stylo_id) {
+            self.retained_styles.entry(id).or_insert(cv);
+        }
+    }
+
     fn run_child_layout(
         &mut self,
         node_id: NodeId,
@@ -184,19 +179,13 @@ impl<H: TaffyLayoutHost> TaffyBridgeTree<'_, H> {
         block_ctx: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
         if inputs.run_mode == RunMode::PerformHiddenLayout {
+            self.host.mark_node_layout_recomputed(node_id);
             self.host.set_final_layout(node_id, &Layout::with_order(0));
             return taffy::compute_hidden_layout(self, node_id);
         }
-        if !self.override_styles.contains_key(&node_id) {
-            if let Some(engine) = self.engine {
-                if let Some(stylo_id) = self.host.stylo_node_for_layout(node_id) {
-                    if let Some(cv) = engine.computed_values(stylo_id) {
-                        self.retained_styles.entry(node_id).or_insert(cv);
-                    }
-                }
-            }
-        }
         taffy::compute_cached_layout(self, node_id, inputs, |tree, id, inputs| {
+            tree.host.mark_node_layout_recomputed(id);
+            tree.cache_stylo_computed_values(id);
             let prev_inline_flex = tree.in_inline_flex_parent;
             tree.in_inline_flex_parent = false;
             let mut output = compute_node_layout_output(tree, id, inputs, block_ctx);
@@ -237,10 +226,12 @@ fn compute_node_layout_output<H: TaffyLayoutHost>(
         (taffy::Display::Grid, true) => taffy::compute_grid_layout(tree, id, inputs),
         (_, false) => {
             let run_mode = inputs.run_mode;
-            let mut leaf_out =
-                taffy::compute_leaf_layout(inputs, &style, resolve_calc_safe, |k, a| {
-                    tree.host.measure_leaf(id, k, a, run_mode)
-                });
+            let mut leaf_out = taffy::compute_leaf_layout(
+                inputs,
+                &style,
+                crate::taffy_cache::resolve_calc_safe,
+                |k, a| tree.host.measure_leaf(id, k, a, run_mode),
+            );
             if child_count > 0 && run_mode == RunMode::PerformLayout {
                 populate_leaf_oof_and_hidden_children(
                     tree,
@@ -308,14 +299,6 @@ fn compute_inline_container_as_flex<H: TaffyLayoutHost>(
     out
 }
 
-fn resolve_lp_or_zero(lp: LengthPercentage, basis: Option<f32>) -> f32 {
-    match lp.expand() {
-        ExpandedLengthPercentage::Length(v) => v,
-        ExpandedLengthPercentage::Percent(p) => basis.map_or(0.0, |b| b * p),
-        ExpandedLengthPercentage::Calc(ptr) => basis.map_or(0.0, |b| resolve_calc_safe(ptr, b)),
-    }
-}
-
 fn populate_leaf_oof_and_hidden_children<H: TaffyLayoutHost>(
     tree: &mut TaffyBridgeTree<'_, H>,
     id: NodeId,
@@ -325,10 +308,10 @@ fn populate_leaf_oof_and_hidden_children<H: TaffyLayoutHost>(
 ) {
     let brd = style.border();
     let pw = parent_size.width;
-    let bl = resolve_lp_or_zero(brd.left, pw);
-    let br = resolve_lp_or_zero(brd.right, pw);
-    let bt = resolve_lp_or_zero(brd.top, pw);
-    let bb = resolve_lp_or_zero(brd.bottom, pw);
+    let bl = crate::taffy_cache::resolve_lp_or_zero(brd.left, pw);
+    let br = crate::taffy_cache::resolve_lp_or_zero(brd.right, pw);
+    let bt = crate::taffy_cache::resolve_lp_or_zero(brd.top, pw);
+    let bb = crate::taffy_cache::resolve_lp_or_zero(brd.bottom, pw);
     output.oof_positioning_area = Some(OofPositioningArea {
         size: Size {
             width: (output.size.width - bl - br).max(0.0),
@@ -358,7 +341,7 @@ fn populate_leaf_oof_and_hidden_children<H: TaffyLayoutHost>(
     }
 }
 
-struct ChildIter<'a>(std::slice::Iter<'a, NodeId>);
+pub(crate) struct ChildIter<'a>(std::slice::Iter<'a, NodeId>);
 
 impl Iterator for ChildIter<'_> {
     type Item = NodeId;
@@ -389,12 +372,16 @@ impl<H: TaffyLayoutHost> TraverseTree for TaffyBridgeTree<'_, H> {}
 
 impl<H: TaffyLayoutHost> CacheTree for TaffyBridgeTree<'_, H> {
     fn cache_get(&mut self, node_id: NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
-        self.host.layout_cache_mut(node_id).get(input)
+        let norm =
+            crate::taffy_cache::normalize_cache_input(self.node_cache_invariance(node_id), input);
+        self.host.layout_cache_mut(node_id).get(&norm)
     }
     fn cache_store(&mut self, node_id: NodeId, input: &LayoutInput, layout_output: LayoutOutput) {
+        let norm =
+            crate::taffy_cache::normalize_cache_input(self.node_cache_invariance(node_id), input);
         self.host
             .layout_cache_mut(node_id)
-            .store(input, layout_output);
+            .store(&norm, layout_output);
     }
     fn cache_clear(&mut self, node_id: NodeId) {
         self.host.layout_cache_mut(node_id).clear();
@@ -415,7 +402,7 @@ impl<H: TaffyLayoutHost> LayoutPartialTree for TaffyBridgeTree<'_, H> {
         self.host.set_unrounded_layout(node_id, layout);
     }
     fn resolve_calc_value(&self, val: *const (), basis: f32) -> f32 {
-        resolve_calc_safe(val, basis)
+        crate::taffy_cache::resolve_calc_safe(val, basis)
     }
     fn compute_child_layout(&mut self, node_id: NodeId, inputs: LayoutInput) -> LayoutOutput {
         self.run_child_layout(node_id, inputs, None)
@@ -536,10 +523,24 @@ impl<H: TaffyLayoutHost> RoundTree for TaffyBridgeTree<'_, H> {
         self.host.set_final_layout(node_id, layout);
     }
     fn is_out_of_flow(&self, node_id: NodeId) -> bool {
-        self.style_for(node_id).is_out_of_flow_box()
+        if !self.override_styles.is_empty() {
+            if let Some(ov) = self.override_styles.get(&node_id) {
+                return ov.position.is_out_of_flow()
+                    && CoreStyle::box_generation_mode(ov.as_ref()) != BoxGenerationMode::None;
+            }
+        }
+        self.engine.is_some_and(|e| {
+            self.host
+                .stylo_node_for_layout(node_id)
+                .is_some_and(|sid| e.is_node_out_of_flow(sid))
+        })
     }
     fn hoisted_child_count(&self, node_id: NodeId) -> usize {
-        self.hoisted_children.get(&node_id).map_or(0, Vec::len)
+        if self.hoisted_children.is_empty() {
+            0
+        } else {
+            self.hoisted_children.get(&node_id).map_or(0, Vec::len)
+        }
     }
     fn get_hoisted_child_id(&self, node_id: NodeId, index: usize) -> NodeId {
         self.hoisted_children[&node_id][index]

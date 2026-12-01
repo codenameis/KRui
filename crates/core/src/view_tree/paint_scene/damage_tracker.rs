@@ -278,24 +278,41 @@ fn transform_and_clamp(
     max_w: u32,
     max_h: u32,
 ) -> DamageRect {
-    let corners = [
-        tx.transform_point(r.x - pad_logical, r.y - pad_logical),
-        tx.transform_point(r.x + r.width + pad_logical, r.y - pad_logical),
-        tx.transform_point(r.x + r.width + pad_logical, r.y + r.height + pad_logical),
-        tx.transform_point(r.x - pad_logical, r.y + r.height + pad_logical),
-    ];
-    let min_x = corners.iter().map(|c| c.0).fold(f32::INFINITY, f32::min) * scale;
-    let min_y = corners.iter().map(|c| c.1).fold(f32::INFINITY, f32::min) * scale;
-    let max_x = corners
-        .iter()
-        .map(|c| c.0)
-        .fold(f32::NEG_INFINITY, f32::max)
-        * scale;
-    let max_y = corners
-        .iter()
-        .map(|c| c.1)
-        .fold(f32::NEG_INFINITY, f32::max)
-        * scale;
+    let (min_x, min_y, max_x, max_y) = if tx.a == 1.0
+        && tx.b == 0.0
+        && tx.c == 0.0
+        && tx.d == 1.0
+        && r.width >= 0.0
+        && r.height >= 0.0
+    {
+        (
+            (r.x - pad_logical + tx.tx) * scale,
+            (r.y - pad_logical + tx.ty) * scale,
+            (r.x + r.width + pad_logical + tx.tx) * scale,
+            (r.y + r.height + pad_logical + tx.ty) * scale,
+        )
+    } else {
+        let corners = [
+            tx.transform_point(r.x - pad_logical, r.y - pad_logical),
+            tx.transform_point(r.x + r.width + pad_logical, r.y - pad_logical),
+            tx.transform_point(r.x + r.width + pad_logical, r.y + r.height + pad_logical),
+            tx.transform_point(r.x - pad_logical, r.y + r.height + pad_logical),
+        ];
+        (
+            corners.iter().map(|c| c.0).fold(f32::INFINITY, f32::min) * scale,
+            corners.iter().map(|c| c.1).fold(f32::INFINITY, f32::min) * scale,
+            corners
+                .iter()
+                .map(|c| c.0)
+                .fold(f32::NEG_INFINITY, f32::max)
+                * scale,
+            corners
+                .iter()
+                .map(|c| c.1)
+                .fold(f32::NEG_INFINITY, f32::max)
+                * scale,
+        )
+    };
     let x0 = (min_x.floor().max(0.0) as u32).min(max_w);
     let y0 = (min_y.floor().max(0.0) as u32).min(max_h);
     let x1 = (max_x.ceil().max(0.0) as u32).min(max_w);

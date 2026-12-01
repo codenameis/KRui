@@ -1,6 +1,7 @@
 //! Canvas and raster/external image primitive emission helpers for `WgpuFrameResources`.
 
 use crate::dual_atlas::AtlasPackError;
+use crate::gpu_context::SharedGpuAtlas;
 use crate::sdf_instance::SdfQuadInstance;
 use crate::tessellate::compute_physical_scissor;
 use crate::wgpu_compositor::{
@@ -12,7 +13,7 @@ use crate::wgpu_compositor_exec::submit_recorded_segment;
 use krui_core::ImageSource;
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color};
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard};
 
 fn reserve_canvas_budget(
     prim_clamped: bool,
@@ -361,7 +362,8 @@ impl WgpuFrameResources {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "Internal helper takes explicit parameters without wrapper struct"
+        clippy::expect_used,
+        reason = "Internal helper holds one GPU atlas lock across the glyph run and retries on page full"
     )]
     pub(crate) fn emit_text_glyphs(
         &mut self,
@@ -376,9 +378,10 @@ impl WgpuFrameResources {
         initialized: &mut [bool],
         counters: &mut RecordCounters,
     ) {
-        if opacity <= 0.0 {
+        if opacity <= 0.0 || glyphs.is_empty() {
             return;
         }
+        let mut atlas_guard = Some(env.ctx.atlas.lock().expect("atlas mutex"));
         for g in glyphs {
             if !counters.try_reserve(4, 6, &env.limits) {
                 break;
@@ -387,9 +390,11 @@ impl WgpuFrameResources {
                 Some(rgba) => (true, rgba.as_ref()),
                 None => (false, g.alpha_mask.as_ref()),
             };
-            let Some(slot) =
-                self.pack_or_evict_glyph(g.cache_key, g.width, g.height, is_color, raw, env)
-            else {
+            let Some(slot) = self.pack_glyph_with_guard(
+                &mut atlas_guard,
+                (g.cache_key, g.width, g.height, is_color, raw),
+                env,
+            ) else {
                 continue;
             };
             if let Some(inst) = SdfQuadInstance::glyph(
@@ -416,23 +421,22 @@ impl WgpuFrameResources {
     }
 
     #[expect(clippy::expect_used, reason = "Internal GPU atlas mutex invariant")]
-    fn pack_or_evict_glyph(
+    fn pack_glyph_with_guard<'a>(
         &mut self,
-        cache_key: u64,
-        w: u32,
-        h: u32,
-        is_color: bool,
-        raw: &[u8],
-        env: &RecordEnv<'_>,
+        atlas_guard: &mut Option<MutexGuard<'a, SharedGpuAtlas>>,
+        (cache_key, w, h, is_color, raw): (u64, u32, u32, bool, &[u8]),
+        env: &RecordEnv<'a>,
     ) -> Option<crate::dual_atlas::GlyphSlot> {
-        let first_try = {
-            let mut guard = env.ctx.atlas.lock().expect("atlas mutex");
-            guard.packer.try_pack_glyph(cache_key, w, h, is_color, raw)
-        };
+        let first_try = atlas_guard
+            .as_mut()
+            .expect("atlas mutex guard")
+            .packer
+            .try_pack_glyph(cache_key, w, h, is_color, raw);
         match first_try {
             Ok(slot) => Some(slot),
             Err(AtlasPackError::InvalidOrOversized) => None,
             Err(AtlasPackError::AllLayersFull) => {
+                drop(atlas_guard.take());
                 submit_recorded_segment(
                     self,
                     env.ctx,
@@ -443,12 +447,14 @@ impl WgpuFrameResources {
                     false,
                 );
                 self.segment.clear();
-                let mut guard = env.ctx.atlas.lock().expect("atlas mutex");
-                let _ = guard.packer.evict_oldest_page(is_color);
-                guard
+                let mut next_guard = env.ctx.atlas.lock().expect("atlas mutex");
+                let _ = next_guard.packer.evict_oldest_page(is_color);
+                let retry = next_guard
                     .packer
                     .try_pack_glyph(cache_key, w, h, is_color, raw)
-                    .ok()
+                    .ok();
+                *atlas_guard = Some(next_guard);
+                retry
             }
         }
     }

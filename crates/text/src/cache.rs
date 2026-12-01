@@ -1,12 +1,13 @@
 //! Bounded O(1) LRU cache, quantized cache keys, perf counters, and `.notdef` deduplication for `krui-text`.
 
+pub(crate) use crate::lru::BoundedLruCache;
 use crate::MIN_SHAPING_FONT_SIZE_PX;
 use krui_style::{
     FontFamilyStack, FontVariationList, LineHeight, OverflowWrapMode, TextAlign, TextBoxEdge,
-    TextBoxTrim, TextDirection, TextStyle, WhiteSpaceMode, WordBreakMode,
+    TextBoxTrim, TextDirection, TextStyle, WhiteSpaceMode, WordBreakMode, MAX_FONT_VARIATIONS,
 };
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::hash::Hash;
+use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
 use std::sync::{Mutex, OnceLock};
 
 /// Default L1/L2 cache capacity in [`TextEngine`](crate::TextEngine) (4,096 entries).
@@ -99,11 +100,46 @@ pub(crate) fn quantize_style_line_height(lh: LineHeight, font_size: f32) -> Quan
     }
 }
 
-pub(crate) fn quantize_variations(vars: FontVariationList) -> Vec<([u8; 4], i32)> {
-    vars.as_slice()
-        .iter()
-        .map(|v| (v.tag, (v.value * 100.0).round() as i32))
-        .collect()
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct QuantizedVariations {
+    axes: [([u8; 4], i32); MAX_FONT_VARIATIONS],
+    len: u8,
+}
+
+impl QuantizedVariations {
+    #[inline]
+    fn as_slice(&self) -> &[([u8; 4], i32)] {
+        &self.axes[..self.len as usize]
+    }
+}
+
+impl PartialEq for QuantizedVariations {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for QuantizedVariations {}
+
+impl Hash for QuantizedVariations {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
+
+pub(crate) fn quantize_variations(vars: FontVariationList) -> QuantizedVariations {
+    let mut axes = [([0_u8; 4], 0_i32); MAX_FONT_VARIATIONS];
+    let slice = vars.as_slice();
+    let count = slice.len().min(MAX_FONT_VARIATIONS);
+    for i in 0..count {
+        axes[i] = (slice[i].tag, (slice[i].value * 100.0).round() as i32);
+    }
+    QuantizedVariations {
+        axes,
+        len: count as u8,
+    }
 }
 
 pub(crate) fn quantize_max_width(max_width: Option<f32>) -> Option<u32> {
@@ -122,14 +158,47 @@ pub(crate) fn quantize_letter_spacing(px: f32) -> i32 {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SpanStyleKey {
     pub(crate) text: String,
     pub(crate) font_weight: u16,
     pub(crate) italic: bool,
     pub(crate) font_family: FontFamilyStack,
     pub(crate) color: Option<[u8; 4]>,
-    pub(crate) variations: Vec<([u8; 4], i32)>,
+    pub(crate) variations: QuantizedVariations,
+}
+
+impl Hash for SpanStyleKey {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        hash_span_parts(
+            state,
+            &self.text,
+            self.font_weight,
+            self.italic,
+            self.font_family,
+            self.color,
+            self.variations,
+        );
+    }
+}
+
+#[inline]
+fn hash_span_parts<H: Hasher>(
+    h: &mut H,
+    text: &str,
+    font_weight: u16,
+    italic: bool,
+    font_family: FontFamilyStack,
+    color: Option<[u8; 4]>,
+    variations: QuantizedVariations,
+) {
+    text.hash(h);
+    font_weight.hash(h);
+    italic.hash(h);
+    font_family.hash(h);
+    color.hash(h);
+    variations.hash(h);
 }
 
 /// Width- and alignment-independent L1 paragraph shaping cache key.
@@ -140,7 +209,7 @@ pub(crate) struct L1ShapingKey {
     pub(crate) font_weight: u16,
     pub(crate) italic: bool,
     pub(crate) font_family: FontFamilyStack,
-    pub(crate) variations: Vec<([u8; 4], i32)>,
+    pub(crate) variations: QuantizedVariations,
     pub(crate) font_size_q: u32,
     pub(crate) line_height_q: QuantizedLineHeight,
     pub(crate) letter_spacing_q: i32,
@@ -184,7 +253,7 @@ impl L1ShapingKey {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TextCacheKey {
     pub(crate) spans: Vec<SpanStyleKey>,
     pub(crate) font_size_q: u32,
@@ -204,9 +273,61 @@ pub(crate) struct TextCacheKey {
     pub(crate) font_face_epoch: u64,
 }
 
-impl TextCacheKey {
+impl Hash for TextCacheKey {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.spans.len().hash(state);
+        for span in &self.spans {
+            span.hash(state);
+        }
+        hash_text_cache_meta(state, self);
+    }
+}
+
+#[inline]
+fn hash_text_cache_meta<H: Hasher>(h: &mut H, k: &TextCacheKey) {
+    k.font_size_q.hash(h);
+    k.line_height_q.hash(h);
+    k.letter_spacing_q.hash(h);
+    k.text_box_trim.hash(h);
+    k.text_box_edge.hash(h);
+    k.white_space.hash(h);
+    k.word_break.hash(h);
+    k.overflow_wrap.hash(h);
+    k.text_overflow_ellipsis.hash(h);
+    k.line_clamp.hash(h);
+    k.max_width_q.hash(h);
+    k.text_align.hash(h);
+    k.direction.hash(h);
+    k.scale_pct.hash(h);
+    k.font_face_epoch.hash(h);
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SingleTextKeyFields {
+    pub(crate) font_weight: u16,
+    pub(crate) italic: bool,
+    pub(crate) font_family: FontFamilyStack,
+    pub(crate) variations: QuantizedVariations,
+    pub(crate) font_size_q: u32,
+    pub(crate) line_height_q: QuantizedLineHeight,
+    pub(crate) letter_spacing_q: i32,
+    pub(crate) text_box_trim: TextBoxTrim,
+    pub(crate) text_box_edge: TextBoxEdge,
+    pub(crate) white_space: WhiteSpaceMode,
+    pub(crate) word_break: WordBreakMode,
+    pub(crate) overflow_wrap: OverflowWrapMode,
+    pub(crate) text_overflow_ellipsis: bool,
+    pub(crate) line_clamp: Option<u16>,
+    pub(crate) max_width_q: Option<u32>,
+    pub(crate) text_align: TextAlign,
+    pub(crate) direction: TextDirection,
+    pub(crate) scale_pct: u32,
+    pub(crate) font_face_epoch: u64,
+}
+
+impl SingleTextKeyFields {
     pub(crate) fn from_text_style(
-        sanitized_text: String,
         style: &TextStyle,
         max_width: Option<f32>,
         effective_align: TextAlign,
@@ -214,14 +335,10 @@ impl TextCacheKey {
         font_face_epoch: u64,
     ) -> Self {
         Self {
-            spans: vec![SpanStyleKey {
-                text: sanitized_text,
-                font_weight: normalize_font_weight(style.font_weight),
-                italic: style.italic,
-                font_family: style.font_family,
-                color: None,
-                variations: quantize_variations(style.variations),
-            }],
+            font_weight: normalize_font_weight(style.font_weight),
+            italic: style.italic,
+            font_family: style.font_family,
+            variations: quantize_variations(style.variations),
             font_size_q: quantize_font_size(style.font_size),
             line_height_q: quantize_style_line_height(style.line_height, style.font_size),
             letter_spacing_q: quantize_letter_spacing(style.letter_spacing_px),
@@ -239,106 +356,151 @@ impl TextCacheKey {
             font_face_epoch,
         }
     }
-}
 
-struct LruEntry<V> {
-    value: V,
-    last_used_tick: u64,
-}
-
-/// Amortized `O(1)` true LRU cache bounded to a configurable entry capacity.
-pub(crate) struct BoundedLruCache<K, V> {
-    map: HashMap<K, LruEntry<V>>,
-    order: VecDeque<(K, u64)>,
-    capacity: usize,
-    tick: u64,
-}
-
-impl<K: Clone + Eq + Hash, V: Clone> BoundedLruCache<K, V> {
-    pub(crate) fn with_capacity(cap: usize) -> Self {
-        let capacity = cap.max(1);
-        Self {
-            map: HashMap::with_capacity(capacity.min(4_096)),
-            order: VecDeque::with_capacity(capacity.min(4_096)),
-            capacity,
-            tick: 0,
+    pub(crate) fn into_owned(self, sanitized_text: String) -> TextCacheKey {
+        TextCacheKey {
+            spans: vec![SpanStyleKey {
+                text: sanitized_text,
+                font_weight: self.font_weight,
+                italic: self.italic,
+                font_family: self.font_family,
+                color: None,
+                variations: self.variations,
+            }],
+            font_size_q: self.font_size_q,
+            line_height_q: self.line_height_q,
+            letter_spacing_q: self.letter_spacing_q,
+            text_box_trim: self.text_box_trim,
+            text_box_edge: self.text_box_edge,
+            white_space: self.white_space,
+            word_break: self.word_break,
+            overflow_wrap: self.overflow_wrap,
+            text_overflow_ellipsis: self.text_overflow_ellipsis,
+            line_clamp: self.line_clamp,
+            max_width_q: self.max_width_q,
+            text_align: self.text_align,
+            direction: self.direction,
+            scale_pct: self.scale_pct,
+            font_face_epoch: self.font_face_epoch,
         }
     }
 
-    pub(crate) fn len(&self) -> usize {
-        self.map.len()
-    }
-
-    pub(crate) fn get_and_touch(&mut self, key: &K) -> Option<V> {
-        self.tick = self.tick.wrapping_add(1);
-        let tick = self.tick;
-        let entry = self.map.get_mut(key)?;
-        entry.last_used_tick = tick;
-        let val = entry.value.clone();
-        self.order.push_back((key.clone(), tick));
-        self.compact_order_if_bloated();
-        Some(val)
-    }
-
-    pub(crate) fn peek(&self, key: &K) -> Option<&V> {
-        self.map.get(key).map(|e| &e.value)
-    }
-
-    pub(crate) fn insert(&mut self, key: K, value: V) {
-        self.tick = self.tick.wrapping_add(1);
-        let tick = self.tick;
-        if let Some(existing) = self.map.get_mut(&key) {
-            existing.value = value;
-            existing.last_used_tick = tick;
-            self.order.push_back((key, tick));
-            self.compact_order_if_bloated();
-            return;
+    #[inline]
+    pub(crate) fn matches_key(&self, text: &str, key: &TextCacheKey) -> bool {
+        if key.spans.len() != 1
+            || self.font_size_q != key.font_size_q
+            || self.line_height_q != key.line_height_q
+            || self.letter_spacing_q != key.letter_spacing_q
+            || self.text_box_trim != key.text_box_trim
+            || self.text_box_edge != key.text_box_edge
+            || self.white_space != key.white_space
+            || self.word_break != key.word_break
+            || self.overflow_wrap != key.overflow_wrap
+            || self.text_overflow_ellipsis != key.text_overflow_ellipsis
+            || self.line_clamp != key.line_clamp
+            || self.max_width_q != key.max_width_q
+            || self.text_align != key.text_align
+            || self.direction != key.direction
+            || self.scale_pct != key.scale_pct
+            || self.font_face_epoch != key.font_face_epoch
+        {
+            return false;
         }
-        while self.map.len() >= self.capacity {
-            let Some((oldest_key, oldest_tick)) = self.order.pop_front() else {
-                break;
-            };
-            if self
-                .map
-                .get(&oldest_key)
-                .is_some_and(|e| e.last_used_tick == oldest_tick)
-            {
-                self.map.remove(&oldest_key);
-            }
-        }
-        self.order.push_back((key.clone(), tick));
-        self.map.insert(
-            key,
-            LruEntry {
-                value,
-                last_used_tick: tick,
-            },
+        let s = &key.spans[0];
+        s.text == text
+            && s.font_weight == self.font_weight
+            && s.italic == self.italic
+            && s.font_family == self.font_family
+            && s.color.is_none()
+            && s.variations == self.variations
+    }
+
+    #[inline]
+    pub(crate) fn hash_single(&self, text: &str) -> u64 {
+        let mut h = crate::lru::Fnv1a64Hasher::default();
+        1_usize.hash(&mut h);
+        hash_span_parts(
+            &mut h,
+            text,
+            self.font_weight,
+            self.italic,
+            self.font_family,
+            None,
+            self.variations,
         );
-        self.compact_order_if_bloated();
+        self.font_size_q.hash(&mut h);
+        self.line_height_q.hash(&mut h);
+        self.letter_spacing_q.hash(&mut h);
+        self.text_box_trim.hash(&mut h);
+        self.text_box_edge.hash(&mut h);
+        self.white_space.hash(&mut h);
+        self.word_break.hash(&mut h);
+        self.overflow_wrap.hash(&mut h);
+        self.text_overflow_ellipsis.hash(&mut h);
+        self.line_clamp.hash(&mut h);
+        self.max_width_q.hash(&mut h);
+        self.text_align.hash(&mut h);
+        self.direction.hash(&mut h);
+        self.scale_pct.hash(&mut h);
+        self.font_face_epoch.hash(&mut h);
+        h.finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lru::hash_value;
+    use crate::text_wrap_ellipsis::{normalize_white_space, sanitize_and_normalize_cow};
+    use krui_style::sanitize_untrusted_text;
+
+    #[test]
+    fn single_text_key_fields_match_owned_hash_and_equality() {
+        let style = TextStyle {
+            font_size: 13.5,
+            font_weight: 600,
+            line_height: LineHeight::Factor(1.4),
+            ..TextStyle::default()
+        };
+        let fields =
+            SingleTextKeyFields::from_text_style(&style, Some(120.0), TextAlign::Center, 1.5, 9);
+        let h_borrowed = fields.hash_single("한국어 ABC 123");
+        let owned = fields.into_owned("한국어 ABC 123".to_owned());
+        assert_eq!(h_borrowed, hash_value(&owned));
+        assert!(fields.matches_key("한국어 ABC 123", &owned));
+        assert!(!fields.matches_key("다른 텍스트", &owned));
     }
 
-    fn compact_order_if_bloated(&mut self) {
-        while let Some((front_k, front_t)) = self.order.front() {
-            if self
-                .map
-                .get(front_k)
-                .is_some_and(|e| e.last_used_tick == *front_t)
-            {
-                break;
+    #[test]
+    fn sanitize_and_normalize_cow_matches_slow_path_across_modes() {
+        let samples = [
+            "",
+            "plain ascii 123",
+            "Item #0042",
+            "한국어 레이아웃 항목 9",
+            "two  spaces",
+            "leading  and\ttabs\nand\rnewlines",
+            "bidi\u{202E}override\u{2066}iso\u{200E}null\0ctrl\x07",
+            "multi\r\nline  spaces\tkept",
+            " ",
+        ];
+        let modes = [
+            WhiteSpaceMode::Normal,
+            WhiteSpaceMode::NoWrap,
+            WhiteSpaceMode::Pre,
+            WhiteSpaceMode::PreWrap,
+            WhiteSpaceMode::PreLine,
+        ];
+        for mode in modes {
+            for &raw in &samples {
+                let expected = normalize_white_space(&sanitize_untrusted_text(raw), mode);
+                let actual = sanitize_and_normalize_cow(raw, mode);
+                assert_eq!(actual.as_ref(), expected, "mode={mode:?}, raw={raw:?}");
             }
-            self.order.pop_front();
         }
-        if self.order.len() > self.capacity.saturating_mul(3).max(64) {
-            let mut pairs: Vec<(u64, K)> = self
-                .map
-                .iter()
-                .map(|(k, e)| (e.last_used_tick, k.clone()))
-                .collect();
-            pairs.sort_unstable_by_key(|(t, _)| *t);
-            self.order.clear();
-            for (t, k) in pairs {
-                self.order.push_back((k, t));
-            }
-        }
+        assert!(matches!(
+            sanitize_and_normalize_cow("한국어 Item #0042", WhiteSpaceMode::Normal),
+            std::borrow::Cow::Borrowed(_)
+        ));
     }
 }

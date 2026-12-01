@@ -36,6 +36,74 @@ pub(crate) fn normalize_white_space(text: &str, mode: WhiteSpaceMode) -> String 
     out
 }
 
+/// Zero-allocation fast path returning `Cow::Borrowed(raw)` when `raw` needs no sanitization or whitespace normalization.
+pub(crate) fn sanitize_and_normalize_cow(
+    raw: &str,
+    mode: WhiteSpaceMode,
+) -> std::borrow::Cow<'_, str> {
+    if is_clean_for_mode(raw, mode) {
+        std::borrow::Cow::Borrowed(raw)
+    } else {
+        std::borrow::Cow::Owned(normalize_white_space(
+            &krui_style::sanitize_untrusted_text(raw),
+            mode,
+        ))
+    }
+}
+
+fn is_clean_for_mode(raw: &str, mode: WhiteSpaceMode) -> bool {
+    if raw.is_ascii() {
+        return is_clean_ascii_for_mode(raw.as_bytes(), mode);
+    }
+    let collapses = mode.collapses_spaces();
+    let pre_line = mode == WhiteSpaceMode::PreLine;
+    let mut prev_space = false;
+    for ch in raw.chars() {
+        if krui_style::is_bidi_control_char(ch)
+            || ch == '\0'
+            || (ch.is_control() && ch != '\n' && ch != '\t')
+        {
+            return false;
+        }
+        if collapses {
+            if ch == ' ' {
+                if prev_space {
+                    return false;
+                }
+                prev_space = true;
+            } else if (pre_line && ch == '\t') || (!pre_line && ch.is_ascii_whitespace()) {
+                return false;
+            } else {
+                prev_space = false;
+            }
+        }
+    }
+    true
+}
+
+fn is_clean_ascii_for_mode(bytes: &[u8], mode: WhiteSpaceMode) -> bool {
+    let collapses = mode.collapses_spaces();
+    let pre_line = mode == WhiteSpaceMode::PreLine;
+    let mut prev_space = false;
+    for &b in bytes {
+        if b == b' ' {
+            if collapses && prev_space {
+                return false;
+            }
+            prev_space = true;
+            continue;
+        }
+        prev_space = false;
+        if b < 0x20 || b == 0x7f {
+            let allowed = (b == b'\n' && (!collapses || pre_line)) || (b == b'\t' && !collapses);
+            if !allowed {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 fn normalize_pre_line(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for (idx, line) in text.split('\n').enumerate() {

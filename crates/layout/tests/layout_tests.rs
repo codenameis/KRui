@@ -278,3 +278,63 @@ fn hybrid_stylo_layout_and_explicit_override_and_subtree_removal_work() {
     engine.remove_node(sibling);
     assert_eq!(engine.total_node_count(), 1);
 }
+
+#[test]
+fn incremental_round_and_recompute_tracking_skips_clean_sibling_and_updates_on_shift() {
+    let mut engine = LayoutEngine::new();
+    let root = engine.create_node(&LayoutStyle {
+        width: Dimension::Px(400.0),
+        height: Dimension::Px(400.0),
+        ..LayoutStyle::default()
+    });
+    engine.append_root(root);
+    let top = engine.create_node(&LayoutStyle {
+        width: Dimension::Px(120.0),
+        height: Dimension::Px(40.0),
+        ..LayoutStyle::default()
+    });
+    let panel = engine.create_node(&LayoutStyle {
+        width: Dimension::Px(200.0),
+        padding: Edges::all(5.0),
+        ..LayoutStyle::default()
+    });
+    let nested = engine.create_node(&LayoutStyle {
+        width: Dimension::Px(80.0),
+        height: Dimension::Px(30.0),
+        ..LayoutStyle::default()
+    });
+    engine.append_child(root, top);
+    engine.append_child(root, panel);
+    engine.append_child(panel, nested);
+    assert!(engine.compute_if_dirty(root, 400.0, 400.0));
+    assert!(engine.was_recomputed_in_last_pass(panel));
+    assert_eq!(engine.local_rect(panel).y, 40.0);
+
+    // Sibling width-only change leaves `panel` stationary and clean in Taffy cache.
+    engine.set_layout_style(
+        top,
+        &LayoutStyle {
+            width: Dimension::Px(180.0),
+            height: Dimension::Px(40.0),
+            ..LayoutStyle::default()
+        },
+    );
+    assert!(engine.compute_if_dirty(root, 400.0, 400.0));
+    assert!(!engine.was_recomputed_in_last_pass(panel));
+    assert!(!engine.was_recomputed_in_last_pass(nested));
+    assert_eq!(engine.local_rect(panel).y, 40.0);
+
+    // Sibling height change shifts `panel` down while `panel` still hits cache -> updates `final_layout` + `nested`.
+    engine.set_layout_style(
+        top,
+        &LayoutStyle {
+            width: Dimension::Px(180.0),
+            height: Dimension::Px(64.5),
+            ..LayoutStyle::default()
+        },
+    );
+    assert!(engine.compute_if_dirty(root, 400.0, 400.0));
+    assert!(!engine.was_recomputed_in_last_pass(panel));
+    assert_eq!(engine.local_rect(panel).y, 65.0);
+    assert_eq!(engine.local_rect(nested).y, 5.0);
+}

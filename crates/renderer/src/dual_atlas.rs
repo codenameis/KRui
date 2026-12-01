@@ -2,6 +2,31 @@
 //! with LRU layer eviction so glyphs are never silently dropped when an atlas page fills up.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+#[derive(Default)]
+struct U64GlyphCacheHasher(u64);
+
+impl Hasher for U64GlyphCacheHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = self.0.wrapping_mul(0x0100_0000_01b3) ^ (b as u64);
+        }
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = i.wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type FastGlyphCacheMap = HashMap<u64, GlyphSlot, BuildHasherDefault<U64GlyphCacheHasher>>;
 
 /// Side dimension (in pixels) of each layer in [`DualGlyphAtlas`].
 pub const DUAL_ATLAS_SIZE: u32 = 1024;
@@ -147,8 +172,8 @@ fn fnv1a_glyph_hash(w: u32, h: u32, is_color: bool, data: &[u8]) -> u64 {
 pub struct DualGlyphAtlas {
     mask_pages: Vec<AtlasLayerPage>,
     color_pages: Vec<AtlasLayerPage>,
-    mask_cache: HashMap<u64, GlyphSlot>,
-    color_cache: HashMap<u64, GlyphSlot>,
+    mask_cache: FastGlyphCacheMap,
+    color_cache: FastGlyphCacheMap,
     epoch: u64,
     evictions: u64,
 }
@@ -171,8 +196,8 @@ impl DualGlyphAtlas {
         Self {
             mask_pages,
             color_pages,
-            mask_cache: HashMap::with_capacity(1024),
-            color_cache: HashMap::with_capacity(256),
+            mask_cache: HashMap::with_capacity_and_hasher(1024, BuildHasherDefault::default()),
+            color_cache: HashMap::with_capacity_and_hasher(256, BuildHasherDefault::default()),
             epoch: 1,
             evictions: 0,
         }

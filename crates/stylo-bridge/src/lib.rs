@@ -52,6 +52,7 @@ mod lowering_cache;
 mod relative_invalidation;
 mod selector_filter;
 mod servo_ext;
+mod taffy_cache;
 mod taffy_conv;
 
 pub use engine::StyloStyleEngine;

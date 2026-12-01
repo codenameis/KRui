@@ -262,3 +262,34 @@ fn wgpu_damage_parity_scroll_shift_and_fallbacks() {
         "viewport resize fallback must match full render"
     );
 }
+
+#[test]
+fn wgpu_bucketed_resize_parity_matches_fresh_render() {
+    let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut bucket_gpu) = WgpuRenderer::try_new(880, 720, GpuResourceLimits::default()) else {
+        return;
+    };
+    for (w, h) in [(880_u32, 720_u32), (916, 720), (860, 680), (1000, 740)] {
+        let mut s_plain = PaintScene::new(w, h, Color::rgb(18, 22, 30));
+        s_plain.primitives.push(styled_rect(
+            LayoutRect {
+                x: 24.0,
+                y: 28.0,
+                width: (w - 48) as f32,
+                height: (h - 56) as f32,
+            },
+            None,
+            Color::rgb(56, 189, 248),
+        ));
+        bucket_gpu.render_scene_damaged(&s_plain, &[DamageRect::new(0, 0, w, h)], &[]);
+        let ref_plain = render_full_reference(&s_plain).expect("gpu");
+        assert_eq!(
+            max_channel_diff(
+                bucket_gpu.framebuffer_rgba().expect("fb bucket"),
+                &ref_plain
+            ),
+            0,
+            "bucketed resize {w}x{h} must match fresh render"
+        );
+    }
+}

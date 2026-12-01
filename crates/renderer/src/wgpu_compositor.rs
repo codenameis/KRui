@@ -424,12 +424,24 @@ pub(crate) fn make_record_env<'a>(
     }
 }
 
-fn scene_uses_backdrop_blur(prims: &[DrawPrimitive]) -> bool {
+pub(crate) fn scene_uses_backdrop_blur(prims: &[DrawPrimitive]) -> bool {
     prims.iter().any(|p| {
         matches!(
             p,
             DrawPrimitive::StyledBox { backdrop_blur_px, opacity, .. }
                 if *backdrop_blur_px > 0.5 && *opacity > 0.0
+        )
+    })
+}
+
+pub(crate) fn scene_uses_stencil_clip(prims: &[DrawPrimitive]) -> bool {
+    prims.iter().any(|p| {
+        matches!(
+            p,
+            DrawPrimitive::PushLayer {
+                clip_path: Some(_),
+                ..
+            }
         )
     })
 }

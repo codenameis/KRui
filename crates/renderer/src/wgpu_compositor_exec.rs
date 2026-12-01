@@ -391,6 +391,7 @@ fn encode_draw_pass(
         (res.segment.canvas_verts.len() * std::mem::size_of::<GpuVertex>()) as u64,
         (res.segment.canvas_indices.len() * std::mem::size_of::<u32>()) as u64,
     );
+    rpass.set_viewport(0.0, 0.0, vw as f32, vh as f32, 0.0, 1.0);
     for item in items {
         encode_pass_draw_item(
             &mut rpass,

@@ -3,6 +3,7 @@
 use crate::arithmetic_wrap::wrap_cached_paragraph;
 use crate::cache::{
     quantize_font_size, quantize_scale, quantize_variations, BoundedLruCache, L1ShapingKey,
+    QuantizedVariations,
 };
 use crate::font_metrics::CachedFaceMeta;
 use crate::font_stacks::{shape_rich_cosmic_buffer, FontContext, SanitizedRichSpan};
@@ -16,7 +17,7 @@ pub(crate) struct EllipsisStyleKey {
     pub(crate) font_family: FontFamilyStack,
     pub(crate) font_weight: u16,
     pub(crate) italic: bool,
-    pub(crate) variations: Vec<([u8; 4], i32)>,
+    pub(crate) variations: QuantizedVariations,
     pub(crate) font_size_q: u32,
     pub(crate) scale_pct: u32,
     pub(crate) font_face_epoch: u64,

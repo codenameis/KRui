@@ -20,6 +20,7 @@ mod font_var_raster;
 mod grapheme_nav;
 mod ime_geometry;
 mod layout_types;
+mod lru;
 mod rasterize;
 mod rich_paragraph;
 mod shaping_cache;
@@ -29,7 +30,7 @@ pub use cache::{
     notdef_warning_count, record_notdef_glyph_warning, TextPerfCounters,
     DEFAULT_TEXT_CACHE_CAPACITY, MAX_FONT_WEIGHT, MAX_TEXT_CACHE_ENTRIES, MIN_FONT_WEIGHT,
 };
-use cache::{BoundedLruCache, L1ShapingKey, TextCacheKey};
+use cache::{BoundedLruCache, L1ShapingKey, SingleTextKeyFields, TextCacheKey};
 pub use editor::{
     compute_ime_visuals, next_grapheme_char_idx, prev_grapheme_char_idx,
     snap_char_to_grapheme_boundary, ImeUnderlineSegment, ImeVisualGeometry, TextEditBuffer,
@@ -40,8 +41,7 @@ use font_metrics::compute_w3c_line_box;
 pub use font_stacks::is_cjk_or_hangul;
 use font_stacks::{FontContext, SanitizedRichSpan, SHARED_FONT_FACE_EPOCH};
 use krui_style::{
-    sanitize_untrusted_text, Color, FontFaceRule, FontFamilyStack, LineHeight, TextAlign,
-    TextDirection, TextStyle,
+    Color, FontFaceRule, FontFamilyStack, LineHeight, TextAlign, TextDirection, TextStyle,
 };
 pub use layout_types::{
     build_hollow_notdef_mask, RasterizedGlyph, RichTextSpan, ShapedTextLayout, TextLineMetrics,
@@ -195,11 +195,9 @@ impl TextEngine {
         style: &TextStyle,
         max_width: Option<f32>,
     ) -> (f32, f32) {
-        let sanitized_text = text_wrap_ellipsis::normalize_white_space(
-            &sanitize_untrusted_text(raw_text),
-            style.white_space,
-        );
-        if sanitized_text.is_empty() {
+        let clean_text =
+            text_wrap_ellipsis::sanitize_and_normalize_cow(raw_text, style.white_space);
+        if clean_text.is_empty() {
             return (0.0, 0.0);
         }
         let eff_align = if max_width.is_some() {
@@ -208,26 +206,28 @@ impl TextEngine {
             TextAlign::Left
         };
         let epoch = self.current_epoch();
-        let cache_key = TextCacheKey::from_text_style(
-            sanitized_text.clone(),
-            style,
-            max_width,
-            eff_align,
-            1.0,
-            epoch,
-        );
-        if let Some(cached) = self.measure_cache.get_and_touch(&cache_key) {
+        let fields = SingleTextKeyFields::from_text_style(style, max_width, eff_align, 1.0, epoch);
+        let hash = fields.hash_single(&clean_text);
+        if let Some(cached) = self
+            .measure_cache
+            .get_and_touch_by_hash(hash, |k| fields.matches_key(&clean_text, k))
+        {
             self.perf.l2_hits += 1;
             return cached;
         }
-        if let Some(shaped) = self.layout_cache.peek(&cache_key) {
+        if let Some(shaped) = self
+            .layout_cache
+            .peek_by_hash(hash, |k| fields.matches_key(&clean_text, k))
+        {
             self.perf.l2_hits += 1;
             return (shaped.measured_width.ceil(), shaped.measured_height.ceil());
         }
+        let owned_text = clean_text.into_owned();
         let shaped =
-            self.resolve_styled_layout(&sanitized_text, style, max_width, eff_align, 1.0, epoch);
+            self.resolve_styled_layout(&owned_text, style, max_width, eff_align, 1.0, epoch);
         let result = (shaped.measured_width.ceil(), shaped.measured_height.ceil());
-        self.measure_cache.insert(cache_key, result);
+        self.measure_cache
+            .insert(fields.into_owned(owned_text), result);
         result
     }
 
@@ -260,31 +260,29 @@ impl TextEngine {
         scale_factor: f32,
     ) -> ShapedTextLayout {
         let scale = scale_factor.clamp(1.0, 4.0);
-        let sanitized_text = text_wrap_ellipsis::normalize_white_space(
-            &sanitize_untrusted_text(raw_text),
-            style.white_space,
-        );
+        let clean_text =
+            text_wrap_ellipsis::sanitize_and_normalize_cow(raw_text, style.white_space);
         let eff_align = if max_width.is_some() {
             style.text_align
         } else {
             TextAlign::Left
         };
         let epoch = self.current_epoch();
-        let cache_key = TextCacheKey::from_text_style(
-            sanitized_text.clone(),
-            style,
-            max_width,
-            eff_align,
-            scale,
-            epoch,
-        );
-        if let Some(cached) = self.layout_cache.get_and_touch(&cache_key) {
+        let fields =
+            SingleTextKeyFields::from_text_style(style, max_width, eff_align, scale, epoch);
+        let hash = fields.hash_single(&clean_text);
+        if let Some(cached) = self
+            .layout_cache
+            .get_and_touch_by_hash(hash, |k| fields.matches_key(&clean_text, k))
+        {
             self.perf.l2_hits += 1;
             return cached;
         }
+        let owned_text = clean_text.into_owned();
         let result =
-            self.resolve_styled_layout(&sanitized_text, style, max_width, eff_align, scale, epoch);
-        self.layout_cache.insert(cache_key, result.clone());
+            self.resolve_styled_layout(&owned_text, style, max_width, eff_align, scale, epoch);
+        self.layout_cache
+            .insert(fields.into_owned(owned_text), result.clone());
         result
     }
 

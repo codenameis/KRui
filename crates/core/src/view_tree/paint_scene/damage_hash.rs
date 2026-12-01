@@ -392,8 +392,34 @@ fn hash_stroke_paint(h: &mut impl Hasher, paint: &crate::scene::CanvasStrokePain
     }
 }
 
+struct Fnv1a64Hasher(u64);
+
+impl Default for Fnv1a64Hasher {
+    #[inline]
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Hasher for Fnv1a64Hasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        self.0 = h;
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
 pub(super) fn hash_primitive(prim: &DrawPrimitive) -> u64 {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut h = Fnv1a64Hasher::default();
     match prim {
         DrawPrimitive::StyledBox { .. } => hash_styled_box(&mut h, prim),
         DrawPrimitive::TextGlyphs {

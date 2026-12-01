@@ -47,14 +47,20 @@ pub(crate) fn plan_damage_render(
         return DamagePlan::NoOp;
     }
 
+    let fb_area = (vw as u64) * (vh as u64);
+    merge_overlapping_rects(&mut rects);
+    let pre_area: u64 = rects.iter().map(|r| r.area()).sum();
+    if fb_area == 0 || pre_area.saturating_mul(100) >= fb_area.saturating_mul(FULL_REDRAW_AREA_PCT)
+    {
+        return DamagePlan::FullRepaint;
+    }
+
     let max_cmds = scene.primitives.len();
     expand_damage_rects(&scene.primitives[..max_cmds], &mut rects, scale, vp);
     merge_damage_rects_in_place(&mut rects);
 
-    let fb_area = (vw as u64) * (vh as u64);
     let dmg_area: u64 = rects.iter().map(|r| r.area()).sum();
-    if fb_area == 0 || dmg_area.saturating_mul(100) >= fb_area.saturating_mul(FULL_REDRAW_AREA_PCT)
-    {
+    if dmg_area.saturating_mul(100) >= fb_area.saturating_mul(FULL_REDRAW_AREA_PCT) {
         return DamagePlan::FullRepaint;
     }
     if rects.is_empty() && !scroll_shifts.is_empty() {
@@ -144,7 +150,7 @@ fn classify_prim_expansion(
     }
 }
 
-fn merge_damage_rects_in_place(rects: &mut Vec<DamageRect>) {
+fn merge_overlapping_rects(rects: &mut Vec<DamageRect>) {
     let mut i = 0;
     while i < rects.len() {
         let mut j = i + 1;
@@ -159,6 +165,10 @@ fn merge_damage_rects_in_place(rects: &mut Vec<DamageRect>) {
         }
         i += 1;
     }
+}
+
+fn merge_damage_rects_in_place(rects: &mut Vec<DamageRect>) {
+    merge_overlapping_rects(rects);
     if rects.len() > MAX_GPU_DAMAGE_RECTS {
         let mut combined = rects[0];
         for &r in &rects[1..] {
@@ -176,34 +186,47 @@ fn transform_bounds_px(
     scale: f32,
     (vw, vh): (u32, u32),
 ) -> DamageRect {
-    let pts = [
-        tx.transform_point(rect.x, rect.y),
-        tx.transform_point(rect.x + rect.width, rect.y),
-        tx.transform_point(rect.x + rect.width, rect.y + rect.height),
-        tx.transform_point(rect.x, rect.y + rect.height),
-    ];
-    let min_x = (pts[..4].iter().map(|p| p.0).fold(f32::INFINITY, f32::min) * scale - pad_phys)
-        .floor()
-        .max(0.0) as u32;
-    let min_y = (pts[..4].iter().map(|p| p.1).fold(f32::INFINITY, f32::min) * scale - pad_phys)
-        .floor()
-        .max(0.0) as u32;
-    let max_x = (pts[..4]
-        .iter()
-        .map(|p| p.0)
-        .fold(f32::NEG_INFINITY, f32::max)
-        * scale
-        + pad_phys)
-        .ceil()
-        .max(0.0) as u32;
-    let max_y = (pts[..4]
-        .iter()
-        .map(|p| p.1)
-        .fold(f32::NEG_INFINITY, f32::max)
-        * scale
-        + pad_phys)
-        .ceil()
-        .max(0.0) as u32;
+    let (min_x_f, min_y_f, max_x_f, max_y_f) = if tx.a == 1.0
+        && tx.b == 0.0
+        && tx.c == 0.0
+        && tx.d == 1.0
+        && rect.width >= 0.0
+        && rect.height >= 0.0
+    {
+        (
+            (rect.x + tx.tx) * scale - pad_phys,
+            (rect.y + tx.ty) * scale - pad_phys,
+            (rect.x + rect.width + tx.tx) * scale + pad_phys,
+            (rect.y + rect.height + tx.ty) * scale + pad_phys,
+        )
+    } else {
+        let pts = [
+            tx.transform_point(rect.x, rect.y),
+            tx.transform_point(rect.x + rect.width, rect.y),
+            tx.transform_point(rect.x + rect.width, rect.y + rect.height),
+            tx.transform_point(rect.x, rect.y + rect.height),
+        ];
+        (
+            pts[..4].iter().map(|p| p.0).fold(f32::INFINITY, f32::min) * scale - pad_phys,
+            pts[..4].iter().map(|p| p.1).fold(f32::INFINITY, f32::min) * scale - pad_phys,
+            pts[..4]
+                .iter()
+                .map(|p| p.0)
+                .fold(f32::NEG_INFINITY, f32::max)
+                * scale
+                + pad_phys,
+            pts[..4]
+                .iter()
+                .map(|p| p.1)
+                .fold(f32::NEG_INFINITY, f32::max)
+                * scale
+                + pad_phys,
+        )
+    };
+    let min_x = min_x_f.floor().max(0.0) as u32;
+    let min_y = min_y_f.floor().max(0.0) as u32;
+    let max_x = max_x_f.ceil().max(0.0) as u32;
+    let max_y = max_y_f.ceil().max(0.0) as u32;
     DamageRect::new(
         min_x,
         min_y,

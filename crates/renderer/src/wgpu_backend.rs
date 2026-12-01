@@ -1,10 +1,11 @@
 //! Primary `wgpu` GPU backend powered by shared `Arc<GpuContext>` and SDF quad instancing.
 
 use crate::gpu_context::GpuContext;
-use crate::wgpu_compositor::WgpuFrameResources;
+use crate::wgpu_compositor::{
+    scene_uses_backdrop_blur, scene_uses_stencil_clip, WgpuFrameResources,
+};
 use crate::wgpu_damage::{plan_damage_render, DamagePlan};
 use crate::wgpu_damage_exec::{composite_scene_damaged, verify_offscreen_parity_if_enabled};
-use crate::wgpu_pipeline::create_sampleable_target;
 use crate::RendererBackend;
 use krui_core::{
     ActiveBackendKind, ExternalTextureId, FrameRenderStats, GpuResourceLimits, PaintScene,
@@ -19,6 +20,7 @@ pub struct WgpuRenderer {
     resources: WgpuFrameResources,
     target_format: wgpu::TextureFormat,
     offscreen_target: Option<(wgpu::Texture, wgpu::TextureView)>,
+    offscreen_backing_size: (u32, u32),
     target_size: (u32, u32),
     limits: GpuResourceLimits,
     has_rendered: bool,
@@ -75,6 +77,7 @@ impl WgpuRenderer {
             resources,
             target_format,
             offscreen_target: None,
+            offscreen_backing_size: (0, 0),
             target_size: (vw, vh),
             limits,
             has_rendered: false,
@@ -216,22 +219,63 @@ impl WgpuRenderer {
         stats
     }
 
-    fn ensure_offscreen_target(&mut self, vw: u32, vh: u32) {
-        if self.offscreen_target.is_none() || self.target_size != (vw, vh) {
-            let (tex, view, _) = create_sampleable_target(
-                self.context.device(),
-                &self.context.aux_bgl,
-                vw,
-                vh,
-                wgpu::TextureFormat::Rgba8Unorm,
-                wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
-            );
+    fn invalidate_target_surface_state(&mut self, vw: u32, vh: u32) {
+        self.target_size = (vw, vh);
+        self.composed_valid = false;
+        self.last_composed_clear = None;
+        self.resources.invalidate_root_blur_bg();
+        self.readback_dirty = true;
+    }
+
+    fn ensure_offscreen_target(&mut self, vw: u32, vh: u32, exact_size: bool) {
+        let max_dim = self.limits.max_viewport_dimension.max(1);
+        let (bw, bh) = self.offscreen_backing_size;
+        let backing_ok = self.offscreen_target.is_some()
+            && if exact_size {
+                bw == vw && bh == vh
+            } else {
+                vw <= bw
+                    && vh <= bh
+                    && bw <= vw.saturating_mul(2).max(256)
+                    && bh <= vh.saturating_mul(2).max(256)
+            };
+        if !backing_ok {
+            let alloc_w = if exact_size {
+                vw
+            } else {
+                ((vw + 255) & !255).clamp(vw, max_dim)
+            };
+            let alloc_h = if exact_size {
+                vh
+            } else {
+                ((vh + 255) & !255).clamp(vh, max_dim)
+            };
+            let tex = self
+                .context
+                .device()
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("KRui Offscreen Color Target"),
+                    size: wgpu::Extent3d {
+                        width: alloc_w.max(1),
+                        height: alloc_h.max(1),
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC
+                        | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
             self.offscreen_target = Some((tex, view));
-            self.target_size = (vw, vh);
-            self.composed_valid = false;
-            self.last_composed_clear = None;
-            self.resources.invalidate_root_blur_bg();
-            self.readback_dirty = true;
+            self.offscreen_backing_size = (alloc_w, alloc_h);
+            self.invalidate_target_surface_state(vw, vh);
+        } else if self.target_size != (vw, vh) {
+            self.invalidate_target_surface_state(vw, vh);
         }
     }
 
@@ -402,7 +446,9 @@ impl WgpuRenderer {
             },
             DamagePlan::FullRepaint => RendererBackend::render_scene(self, scene),
             DamagePlan::Partial { rects, shifts } => {
-                self.ensure_offscreen_target(vw, vh);
+                let exact_size = scene_uses_backdrop_blur(&scene.primitives)
+                    || scene_uses_stencil_clip(&scene.primitives);
+                self.ensure_offscreen_target(vw, vh, exact_size);
                 let (tex, view) = self
                     .offscreen_target
                     .as_ref()
@@ -456,7 +502,9 @@ impl RendererBackend for WgpuRenderer {
         let scale = scene.scale_factor.clamp(1.0, 4.0);
         let vw = ((scene.width as f32 * scale).round() as u32).clamp(1, max_dim);
         let vh = ((scene.height as f32 * scale).round() as u32).clamp(1, max_dim);
-        self.ensure_offscreen_target(vw, vh);
+        let exact_size = scene_uses_backdrop_blur(&scene.primitives)
+            || scene_uses_stencil_clip(&scene.primitives);
+        self.ensure_offscreen_target(vw, vh, exact_size);
         let target_view = &self
             .offscreen_target
             .as_ref()
