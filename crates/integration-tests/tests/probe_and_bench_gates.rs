@@ -432,3 +432,26 @@ fn a_fix_4_krui_bench_stress_suite_supports_allow_missing_wgpu() {
         String::from_utf8_lossy(&allowed_out.stderr)
     );
 }
+
+#[test]
+fn stress_suite_fails_when_p99_budget_is_breached_by_slow_injection() {
+    let bench_exe = locate_or_build_krui_bench();
+    let probe = ProcessCommand::new(&bench_exe)
+        .args(["--suite", "stress", "--allow-missing-wgpu"])
+        .env("KRUI_BENCH_WARMUP_FRAMES", "2")
+        .env("KRUI_BENCH_MEASURED_FRAMES", "4")
+        .env("KRUI_BENCH_RESIZE_STEPS", "2")
+        .env("KRUI_BENCH_INJECT_SLOW_US", "9000")
+        .output()
+        .expect("spawn krui-bench --suite stress with slow p99 injection");
+    let stdout = String::from_utf8_lossy(&probe.stdout);
+    if stdout.contains("[SKIPPED]") {
+        return;
+    }
+    assert!(
+        !probe.status.success(),
+        "krui-bench --suite stress must fail when p99 exceeds 2,000/4,000 us: stdout={}, stderr={}",
+        stdout,
+        String::from_utf8_lossy(&probe.stderr)
+    );
+}

@@ -179,6 +179,22 @@ foreach ($requiredBackend in @("TinySkia", "Wgpu")) {
 }
 Write-Host "  -> Controlled release benchmark (krui-bench) PASSED (TinySkia & Wgpu p50/p99 <= 8,333us, 0 anim relayouts)." -ForegroundColor Green
 
+Write-Host "`n[3b/5] Running Strict 144Hz+ Release Stress Benchmarks (krui-bench --suite stress)..." -ForegroundColor Yellow
+$stressLines = & cargo run --release --quiet --bin krui-bench -- --suite stress
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "[Probe FAILED] Release stress benchmarks (krui-bench --suite stress) violated 144Hz+ budgets or invariants!"
+    exit 1
+}
+$stressText = ($stressLines | Out-String)
+Write-Host $stressText.TrimEnd()
+foreach ($wl in @("sparse_2500_interaction", "virtual_list_10k_scroll", "resize_2500_drag", "excel_grid_1000x20")) {
+    if ($stressText -notmatch $wl) {
+        Write-Error "[Probe FAILED] Stress benchmark output missing workload '$wl'!"
+        exit 1
+    }
+}
+Write-Host "  -> 144Hz+ Release stress benchmarks PASSED (sparse/virtual/excel p99 <= 2,000us, resize p99 <= 4,000us, 0 invariant violations)." -ForegroundColor Green
+
 # 4. Main Showcase Headless & 120Hz Budget Probe (`apps/showcase`)
 Write-Host "`n[4/5] Probing Showcase App (`krui-showcase` --headless 120 frames)..." -ForegroundColor Yellow
 $showcaseOut = (& cargo run --quiet -p krui-showcase --bin krui-showcase -- --headless | Out-String)
