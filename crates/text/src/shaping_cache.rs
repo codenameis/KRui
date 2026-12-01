@@ -92,7 +92,9 @@ pub(crate) fn extract_merged_face_meta(
             continue;
         }
         seen_chars += 1;
-        if let Some(fm) = ctx.merged_face_meta_for_char(&candidates, ch, style.font_weight, style.italic) {
+        if let Some(fm) =
+            ctx.merged_face_meta_for_char(&candidates, ch, style.font_weight, style.italic)
+        {
             merged.ascent_em = merged.ascent_em.max(fm.ascent_em);
             merged.descent_em = merged.descent_em.max(fm.descent_em);
             merged.line_gap_em = merged.line_gap_em.max(fm.line_gap_em);
@@ -174,7 +176,14 @@ impl TextEngine {
                 self.perf.l1_hits += 1;
                 self.perf.wrap_calls += 1;
                 let ellipsis = self.resolve_ellipsis_if_needed(style, max_width, scale, epoch);
-                return wrap_cached_paragraph(&l1, style, max_width, eff_align, scale, ellipsis.as_ref());
+                return wrap_cached_paragraph(
+                    &l1,
+                    style,
+                    max_width,
+                    eff_align,
+                    scale,
+                    ellipsis.as_ref(),
+                );
             }
             return self.shape_cosmic_direct(sanitized_text, style, max_width, eff_align, scale);
         }
@@ -198,7 +207,8 @@ impl TextEngine {
         scale: f32,
         epoch: u64,
     ) -> Option<(f32, Arc<[RasterizedGlyph]>)> {
-        let needed = (style.text_overflow_ellipsis && max_width.is_some()) || style.line_clamp.is_some();
+        let needed =
+            (style.text_overflow_ellipsis && max_width.is_some()) || style.line_clamp.is_some();
         if !needed {
             return None;
         }

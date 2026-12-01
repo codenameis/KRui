@@ -319,7 +319,11 @@ impl<K: Clone + Eq + Hash, V: Clone> BoundedLruCache<K, V> {
 
     fn compact_order_if_bloated(&mut self) {
         while let Some((front_k, front_t)) = self.order.front() {
-            if self.map.get(front_k).is_some_and(|e| e.last_used_tick == *front_t) {
+            if self
+                .map
+                .get(front_k)
+                .is_some_and(|e| e.last_used_tick == *front_t)
+            {
                 break;
             }
             self.order.pop_front();

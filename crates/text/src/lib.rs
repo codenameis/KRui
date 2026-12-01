@@ -25,11 +25,11 @@ mod rich_paragraph;
 mod shaping_cache;
 mod text_wrap_ellipsis;
 
-use cache::{BoundedLruCache, L1ShapingKey, TextCacheKey};
 pub use cache::{
     notdef_warning_count, record_notdef_glyph_warning, TextPerfCounters,
     DEFAULT_TEXT_CACHE_CAPACITY, MAX_FONT_WEIGHT, MAX_TEXT_CACHE_ENTRIES, MIN_FONT_WEIGHT,
 };
+use cache::{BoundedLruCache, L1ShapingKey, TextCacheKey};
 pub use editor::{
     compute_ime_visuals, next_grapheme_char_idx, prev_grapheme_char_idx,
     snap_char_to_grapheme_boundary, ImeUnderlineSegment, ImeVisualGeometry, TextEditBuffer,
@@ -202,7 +202,11 @@ impl TextEngine {
         if sanitized_text.is_empty() {
             return (0.0, 0.0);
         }
-        let eff_align = if max_width.is_some() { style.text_align } else { TextAlign::Left };
+        let eff_align = if max_width.is_some() {
+            style.text_align
+        } else {
+            TextAlign::Left
+        };
         let epoch = self.current_epoch();
         let cache_key = TextCacheKey::from_text_style(
             sanitized_text.clone(),
@@ -220,7 +224,8 @@ impl TextEngine {
             self.perf.l2_hits += 1;
             return (shaped.measured_width.ceil(), shaped.measured_height.ceil());
         }
-        let shaped = self.resolve_styled_layout(&sanitized_text, style, max_width, eff_align, 1.0, epoch);
+        let shaped =
+            self.resolve_styled_layout(&sanitized_text, style, max_width, eff_align, 1.0, epoch);
         let result = (shaped.measured_width.ceil(), shaped.measured_height.ceil());
         self.measure_cache.insert(cache_key, result);
         result
@@ -259,7 +264,11 @@ impl TextEngine {
             &sanitize_untrusted_text(raw_text),
             style.white_space,
         );
-        let eff_align = if max_width.is_some() { style.text_align } else { TextAlign::Left };
+        let eff_align = if max_width.is_some() {
+            style.text_align
+        } else {
+            TextAlign::Left
+        };
         let epoch = self.current_epoch();
         let cache_key = TextCacheKey::from_text_style(
             sanitized_text.clone(),
@@ -273,7 +282,8 @@ impl TextEngine {
             self.perf.l2_hits += 1;
             return cached;
         }
-        let result = self.resolve_styled_layout(&sanitized_text, style, max_width, eff_align, scale, epoch);
+        let result =
+            self.resolve_styled_layout(&sanitized_text, style, max_width, eff_align, scale, epoch);
         self.layout_cache.insert(cache_key, result.clone());
         result
     }

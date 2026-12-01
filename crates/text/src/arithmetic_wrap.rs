@@ -137,12 +137,23 @@ fn take_next_visual_slice(
             while next_s < hl_end && char_is_break_ws(chars, next_s) {
                 next_s += 1;
             }
-            let bw = if trim_e > line_s { (xs[trim_e] - base_x).max(0.0) } else { 0.0 };
+            let bw = if trim_e > line_s {
+                (xs[trim_e] - base_x).max(0.0)
+            } else {
+                0.0
+            };
             last_fit_break = Some((trim_e, next_s, bw));
         }
         c += 1;
     }
-    make_break_slice(hl_idx, line_s, hl_end, hl_end, (xs[hl_end] - base_x).max(0.0), base_x)
+    make_break_slice(
+        hl_idx,
+        line_s,
+        hl_end,
+        hl_end,
+        (xs[hl_end] - base_x).max(0.0),
+        base_x,
+    )
 }
 
 fn align_shift_for_line(cfg: LineLayoutConfig, line_w: f32) -> f32 {
@@ -151,7 +162,11 @@ fn align_shift_for_line(cfg: LineLayoutConfig, line_w: f32) -> f32 {
     };
     match cfg.align {
         TextAlign::Left => {
-            if cfg.direction == TextDirection::Rtl { avail_w - line_w } else { 0.0 }
+            if cfg.direction == TextDirection::Rtl {
+                avail_w - line_w
+            } else {
+                0.0
+            }
         }
         TextAlign::Center => (avail_w - line_w) * 0.5,
         TextAlign::Right => avail_w - line_w,
@@ -270,13 +285,19 @@ fn emit_single_wrapped_slice(
         &mut st.out_glyphs,
     );
     st.max_line_w = st.max_line_w.max(sl.line_width);
-    for c in sl.start_char..=sl.trimmed_end_char.min(st.x_offsets.len().saturating_sub(1)) {
+    for c in sl.start_char
+        ..=sl
+            .trimmed_end_char
+            .min(st.x_offsets.len().saturating_sub(1))
+    {
         st.x_offsets[c] = (un.char_x_offsets[c] - sl.base_x).max(0.0) + align_dx;
         st.line_indices[c] = line_idx;
         st.visited[c] = true;
     }
-    let clamped_more = cfg.line_clamp.is_some() && line_idx + 1 == max_lines && raw_count > max_lines;
-    let width_ellip = cfg.text_overflow_ellipsis && cfg.clamp_width.is_some_and(|cw| sl.line_width > cw + 0.5);
+    let clamped_more =
+        cfg.line_clamp.is_some() && line_idx + 1 == max_lines && raw_count > max_lines;
+    let width_ellip =
+        cfg.text_overflow_ellipsis && cfg.clamp_width.is_some_and(|cw| sl.line_width > cw + 0.5);
     let final_w = match (clamped_more || width_ellip, ellipsis) {
         (true, Some(el)) => apply_cached_ellipsis(
             el,

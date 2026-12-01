@@ -10,14 +10,14 @@ use crate::session::EngineSession;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
 use crate::tray::resolve_close_request_command;
 use crate::tray_host::{apply_window_command_to_host, ActiveTrayHost};
+use crate::window_helpers::{
+    active_monitor_interval, map_winit_theme, merge_resize_control_flow, mods_from_winit,
+};
 pub use crate::window_helpers::{
     apply_key_action, compute_idle_control_flow, compute_paced_idle_control_flow,
     compute_window_idle_control_flow, key_info_from_logical_key, key_info_from_winit,
     monitor_refresh_interval, touch_phase_from_winit, KruiWinitEvent, ResizeCoalescer,
     WindowEventHooks, CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
-};
-use crate::window_helpers::{
-    active_monitor_interval, map_winit_theme, merge_resize_control_flow, mods_from_winit,
 };
 use krui_core::{GpuResourceLimits, HoveredCursorKind, Mods};
 use krui_style::FramePacingMode;
@@ -361,10 +361,20 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
                 win.request_redraw();
             }
         }
-        let should_blink =
-            !occluded && is_input_focused && self.is_window_focused && idle_since_input < CARET_BLINK_IDLE_TIMEOUT;
+        let should_blink = !occluded
+            && is_input_focused
+            && self.is_window_focused
+            && idle_since_input < CARET_BLINK_IDLE_TIMEOUT;
         let flow = merge_resize_control_flow(
-            compute_paced_idle_control_flow(!occluded, has_anim, should_blink, has_watcher, pacing, interval, now),
+            compute_paced_idle_control_flow(
+                !occluded,
+                has_anim,
+                should_blink,
+                has_watcher,
+                pacing,
+                interval,
+                now,
+            ),
             &self.resize_coalescer,
             interval,
         );

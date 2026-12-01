@@ -54,7 +54,15 @@ fn summarize_samples(
     let p95_us = samples.get(p95_idx).copied().unwrap_or(0);
     let p99_us = samples.get(p99_idx).copied().unwrap_or(0);
     let max_us = samples.last().copied().unwrap_or(0);
-    StressResult { name, p50_us, p95_us, p99_us, max_us, budget_us, relayouts }
+    StressResult {
+        name,
+        p50_us,
+        p95_us,
+        p99_us,
+        max_us,
+        budget_us,
+        relayouts,
+    }
 }
 
 fn bench_sparse_2500(warmup: usize, measured: usize, inject_slow_us: u64) -> Option<StressResult> {
@@ -64,14 +72,18 @@ fn bench_sparse_2500(warmup: usize, measured: usize, inject_slow_us: u64) -> Opt
         workloads::step_sparse_2500(&mut session, &h, i);
         let _ = session.step_frame_with_gpu_wait(STRESS_DT);
     }
-    let relayout_before = session.step_frame_with_gpu_wait(STRESS_DT).total_relayout_passes;
+    let relayout_before = session
+        .step_frame_with_gpu_wait(STRESS_DT)
+        .total_relayout_passes;
     let mut samples = Vec::with_capacity(measured);
     for i in 0..measured {
         workloads::step_sparse_2500(&mut session, &h, warmup + i);
         let t = session.step_frame_with_gpu_wait(STRESS_DT);
         samples.push(t.total_frame_us.saturating_add(inject_slow_us));
     }
-    let relayout_after = session.step_frame_with_gpu_wait(STRESS_DT).total_relayout_passes;
+    let relayout_after = session
+        .step_frame_with_gpu_wait(STRESS_DT)
+        .total_relayout_passes;
     Some(summarize_samples(
         "sparse_2500_interaction",
         samples,
@@ -87,14 +99,18 @@ fn bench_virtual_list(warmup: usize, measured: usize, inject_slow_us: u64) -> Op
         workloads::step_virtual_list(&mut session, &mut h, false);
         let _ = session.step_frame_with_gpu_wait(STRESS_DT);
     }
-    let relayout_before = session.step_frame_with_gpu_wait(STRESS_DT).total_relayout_passes;
+    let relayout_before = session
+        .step_frame_with_gpu_wait(STRESS_DT)
+        .total_relayout_passes;
     let mut samples = Vec::with_capacity(measured);
     for _ in 0..measured {
         workloads::step_virtual_list(&mut session, &mut h, true);
         let t = session.step_frame_with_gpu_wait(STRESS_DT);
         samples.push(t.total_frame_us.saturating_add(inject_slow_us));
     }
-    let relayout_after = session.step_frame_with_gpu_wait(STRESS_DT).total_relayout_passes;
+    let relayout_after = session
+        .step_frame_with_gpu_wait(STRESS_DT)
+        .total_relayout_passes;
     Some(summarize_samples(
         "virtual_list_10k_scroll",
         samples,
@@ -111,7 +127,9 @@ fn bench_resize_2500(warmup: usize, inject_slow_us: u64) -> Option<StressResult>
         session.resize(w, STRESS_HEIGHT);
         let _ = session.step_frame_with_gpu_wait(STRESS_DT);
     }
-    let relayout_before = session.step_frame_with_gpu_wait(STRESS_DT).total_relayout_passes;
+    let relayout_before = session
+        .step_frame_with_gpu_wait(STRESS_DT)
+        .total_relayout_passes;
     let steps = env_u64("KRUI_BENCH_RESIZE_STEPS", RESIZE_SWEEP_WIDTHS as u64) as usize;
     let mut samples = Vec::with_capacity(steps.max(1));
     for i in 0..steps.max(1) {
@@ -120,7 +138,9 @@ fn bench_resize_2500(warmup: usize, inject_slow_us: u64) -> Option<StressResult>
         let t = session.step_frame_with_gpu_wait(STRESS_DT);
         samples.push(t.total_frame_us.saturating_add(inject_slow_us));
     }
-    let relayout_after = session.step_frame_with_gpu_wait(STRESS_DT).total_relayout_passes;
+    let relayout_after = session
+        .step_frame_with_gpu_wait(STRESS_DT)
+        .total_relayout_passes;
     Some(summarize_samples(
         "resize_2500_drag",
         samples,
@@ -136,14 +156,18 @@ fn bench_excel_grid(warmup: usize, measured: usize, inject_slow_us: u64) -> Opti
         workloads::step_excel_grid(&h, i);
         let _ = session.step_frame_with_gpu_wait(STRESS_DT);
     }
-    let relayout_before = session.step_frame_with_gpu_wait(STRESS_DT).total_relayout_passes;
+    let relayout_before = session
+        .step_frame_with_gpu_wait(STRESS_DT)
+        .total_relayout_passes;
     let mut samples = Vec::with_capacity(measured);
     for i in 0..measured {
         workloads::step_excel_grid(&h, warmup + i);
         let t = session.step_frame_with_gpu_wait(STRESS_DT);
         samples.push(t.total_frame_us.saturating_add(inject_slow_us));
     }
-    let relayout_after = session.step_frame_with_gpu_wait(STRESS_DT).total_relayout_passes;
+    let relayout_after = session
+        .step_frame_with_gpu_wait(STRESS_DT)
+        .total_relayout_passes;
     Some(summarize_samples(
         "excel_grid_1000x20",
         samples,

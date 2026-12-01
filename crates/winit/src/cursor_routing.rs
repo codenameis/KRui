@@ -2,7 +2,9 @@
 //! `CursorLeft`, multi-click timestamps, mouse wheel, and drag release).
 
 use crate::ime_adapter::sync_window_ime_cursor_area_cached_with_offset;
-use crate::window_helpers::{apply_window_cursor, active_monitor_interval, mouse_button_code, pointer_button_from_winit};
+use crate::window_helpers::{
+    active_monitor_interval, apply_window_cursor, mouse_button_code, pointer_button_from_winit,
+};
 use crate::window_loop::{StandardWindowHost, WindowEventHooks};
 use std::time::Instant;
 use winit::dpi::{PhysicalPosition, PhysicalSize};

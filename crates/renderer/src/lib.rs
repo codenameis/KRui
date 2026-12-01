@@ -81,9 +81,9 @@ pub use krui_core::{
     GpuResourceLimits, ImageId, ImageSource, PaintScene, PathSegment, RenderBackendPreference,
     Size,
 };
+pub use krui_style::FramePacingMode;
 #[cfg(feature = "gpu")]
 pub use presenter::{select_present_mode, WindowSurfacePresenter};
-pub use krui_style::FramePacingMode;
 #[cfg(feature = "gpu")]
 pub use sdf_instance::SdfQuadInstance;
 #[cfg(feature = "gpu")]

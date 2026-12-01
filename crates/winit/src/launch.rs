@@ -7,8 +7,8 @@ use crate::preview;
 use crate::session::EngineSession;
 use crate::tray_host::install_tray_event_forwarders;
 use crate::window_helpers::{
-    run_headless_window_session, KruiWinitEvent, NoopWindowHooks, ResizeCoalescer, WindowEventHooks,
-    WinitProxyUiWaker,
+    run_headless_window_session, KruiWinitEvent, NoopWindowHooks, ResizeCoalescer,
+    WindowEventHooks, WinitProxyUiWaker,
 };
 use crate::window_loop::StandardWindowHost;
 use krui_core::{HoveredCursorKind, Mods};

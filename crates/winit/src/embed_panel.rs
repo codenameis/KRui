@@ -474,7 +474,9 @@ pub fn run_embedded_panel_session<H: WindowEventHooks>(
             .enter(|| driver.session.clock.has_active_animations())
             || driver.session.tree.has_active_transitions();
         if has_anim {
-            let _ = wake_rx.recv_timeout(crate::window_helpers::monitor_refresh_interval(Some(240_000)));
+            let _ = wake_rx.recv_timeout(crate::window_helpers::monitor_refresh_interval(Some(
+                240_000,
+            )));
         } else if driver.needs_periodic_poll() {
             let _ = wake_rx.recv_timeout(Duration::from_millis(20));
         } else {

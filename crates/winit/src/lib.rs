@@ -36,6 +36,7 @@ pub use ime_adapter::{
     sync_window_ime_cursor_area_cached, ImePlatformSink, RecordedImeOp, RecordedImeSink,
     WinitImeStateCache, WinitTextInputHost,
 };
+pub use krui_style::FramePacingMode;
 pub use launch::{run_app_window, run_app_window_with_hooks, run_app_window_with_options};
 pub use multi_window::{KruiMultiWindowEvent, MultiWindowApp, WindowSpec};
 #[cfg(feature = "preview")]
@@ -48,7 +49,6 @@ pub use tray::{
 };
 #[cfg(feature = "tray")]
 pub use tray_host::build_native_menu;
-pub use krui_style::FramePacingMode;
 pub use window_helpers::{
     apply_key_action, compute_idle_control_flow, compute_paced_idle_control_flow,
     compute_window_idle_control_flow, key_info_from_logical_key, key_info_from_winit,

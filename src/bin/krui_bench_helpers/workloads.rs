@@ -54,7 +54,11 @@ fn make_virtual_rows(start: usize) -> Vec<VirtualRow> {
                 id: idx as u32 + 1,
                 label: format!("Row #{idx:05}"),
                 detail: format!("가상 스크롤 데이터 행 {idx} / 10000"),
-                tag: if idx.is_multiple_of(3) { "OK".to_string() } else { "RUN".to_string() },
+                tag: if idx.is_multiple_of(3) {
+                    "OK".to_string()
+                } else {
+                    "RUN".to_string()
+                },
             }
         })
         .collect()
@@ -74,7 +78,12 @@ pub(crate) fn mount_sparse_2500(session: &mut EngineSession, dt: f32) -> Sparse2
     let input_text = Signal::new(String::new());
     let cards = Signal::new(make_gallery_cards());
     let btn_class = Computed::new(move || {
-        if active.get() { "action-btn active" } else { "action-btn" }.to_string()
+        if active.get() {
+            "action-btn active"
+        } else {
+            "action-btn"
+        }
+        .to_string()
     });
     let status = Computed::new(move || format!("Hits: {}", hits.get()));
     let pill_state = Computed::new(move || if active.get() { "on" } else { "off" }.to_string());
@@ -82,7 +91,9 @@ pub(crate) fn mount_sparse_2500(session: &mut EngineSession, dt: f32) -> Sparse2
         active.update(|v| *v = !*v);
         hits.update(|c| *c += 1);
     });
-    mount_gallery_dom(session, cards, btn_class, status, pill_state, input_text, on_toggle);
+    mount_gallery_dom(
+        session, cards, btn_class, status, pill_state, input_text, on_toggle,
+    );
     let _ = session.step_frame_with_gpu_wait(dt);
     let btn_center = session
         .tree
@@ -91,7 +102,13 @@ pub(crate) fn mount_sparse_2500(session: &mut EngineSession, dt: f32) -> Sparse2
         .map(|r| (r.x + r.width * 0.5, r.y + r.height * 0.5))
         .unwrap_or((120.0, 36.0));
     let input_id = session.tree.find_by_id("ime-input");
-    Sparse2500Handle { active, hits, input_text, btn_center, input_id }
+    Sparse2500Handle {
+        active,
+        hits,
+        input_text,
+        btn_center,
+        input_id,
+    }
 }
 
 fn mount_gallery_dom(
@@ -144,8 +161,14 @@ fn mount_gallery_dom(
 pub(crate) fn step_sparse_2500(session: &mut EngineSession, h: &Sparse2500Handle, step: usize) {
     match step % 3 {
         0 => {
-            let offset = if (step / 3).is_multiple_of(2) { 0.0 } else { 420.0 };
-            let _ = session.tree.dispatch_pointer_move(h.btn_center.0 + offset, h.btn_center.1);
+            let offset = if (step / 3).is_multiple_of(2) {
+                0.0
+            } else {
+                420.0
+            };
+            let _ = session
+                .tree
+                .dispatch_pointer_move(h.btn_center.0 + offset, h.btn_center.1);
         }
         1 => {
             h.active.update(|v| *v = !*v);
@@ -156,9 +179,15 @@ pub(crate) fn step_sparse_2500(session: &mut EngineSession, h: &Sparse2500Handle
                 let _ = session.tree.set_focus_to_node(id);
                 let phase = (step / 3) % 4;
                 match phase {
-                    0 => { let _ = session.tree.dispatch_ime_preedit("ㅎ"); }
-                    1 => { let _ = session.tree.dispatch_ime_preedit("하"); }
-                    2 => { let _ = session.tree.dispatch_ime_preedit("한"); }
+                    0 => {
+                        let _ = session.tree.dispatch_ime_preedit("ㅎ");
+                    }
+                    1 => {
+                        let _ = session.tree.dispatch_ime_preedit("하");
+                    }
+                    2 => {
+                        let _ = session.tree.dispatch_ime_preedit("한");
+                    }
                     _ => {
                         let _ = session.tree.dispatch_text_input("한");
                         if h.input_text.get().len() > 24 {
@@ -207,11 +236,22 @@ pub(crate) fn mount_virtual_list(session: &mut EngineSession, dt: f32) -> Virtua
     });
     let _ = session.step_frame_with_gpu_wait(dt);
     let scroll_id = session.tree.find_by_id("vlist-scroll");
-    VirtualListHandle { rows, scroll_id, window_start: 0, local_scroll_y: 0.0 }
+    VirtualListHandle {
+        rows,
+        scroll_id,
+        window_start: 0,
+        local_scroll_y: 0.0,
+    }
 }
 
-pub(crate) fn step_virtual_list(session: &mut EngineSession, h: &mut VirtualListHandle, sub_row_only: bool) {
-    let Some(id) = h.scroll_id else { return; };
+pub(crate) fn step_virtual_list(
+    session: &mut EngineSession,
+    h: &mut VirtualListHandle,
+    sub_row_only: bool,
+) {
+    let Some(id) = h.scroll_id else {
+        return;
+    };
     h.local_scroll_y += 4.0;
     if !sub_row_only && h.local_scroll_y >= VIRTUAL_ROW_H_PX * 12.0 {
         h.window_start = (h.window_start + 12) % VIRTUAL_TOTAL_ROWS;
@@ -252,7 +292,13 @@ fn make_excel_draw_cb(
                 };
                 ctx.fill_rect(x + 0.5, y + 0.5, col_w - 1.0, row_h - 1.0, bg);
                 if let Some(txt) = store.get(r * EXCEL_COLS + c) {
-                    ctx.draw_text(txt.as_str(), x + 4.0, y + 6.0, 12.0, Color::rgb(226, 232, 240));
+                    ctx.draw_text(
+                        txt.as_str(),
+                        x + 4.0,
+                        y + 6.0,
+                        12.0,
+                        Color::rgb(226, 232, 240),
+                    );
                 }
             }
         }
@@ -267,7 +313,12 @@ pub(crate) fn mount_excel_grid(session: &mut EngineSession, dt: f32) -> ExcelGri
         }
     }
     let cells = Rc::new(RefCell::new(initial_cells));
-    let state = Signal::new(GridViewportState { scroll_row: 0, active_row: 2, active_col: 3, edit_seq: 0 });
+    let state = Signal::new(GridViewportState {
+        scroll_row: 0,
+        active_row: 2,
+        active_col: 3,
+        edit_seq: 0,
+    });
     let formula = Signal::new("=SUM(A1:T10)".to_string());
     let draw_grid = make_excel_draw_cb(state, Rc::clone(&cells));
     session.tree.mount_with(|| {
@@ -305,7 +356,11 @@ pub(crate) fn step_excel_grid(h: &ExcelGridHandle, step: usize) {
         st.active_row = (st.scroll_row + (step % 15)) % EXCEL_ROWS;
         st.active_col = step % EXCEL_COLS;
         st.edit_seq = st.edit_seq.wrapping_add(1);
-        if let Some(cell) = h.cells.borrow_mut().get_mut(st.active_row * EXCEL_COLS + st.active_col) {
+        if let Some(cell) = h
+            .cells
+            .borrow_mut()
+            .get_mut(st.active_row * EXCEL_COLS + st.active_col)
+        {
             *cell = format!("{}", st.edit_seq);
         }
     });

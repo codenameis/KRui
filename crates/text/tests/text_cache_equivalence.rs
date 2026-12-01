@@ -2,10 +2,10 @@
 
 #![forbid(unsafe_code)]
 
-use krui_style::{LineHeight, OverflowWrapMode, TextAlign, TextStyle, WhiteSpaceMode, WordBreakMode};
-use krui_text::{
-    compute_ime_visuals, TextEngine, DEFAULT_TEXT_CACHE_CAPACITY,
+use krui_style::{
+    LineHeight, OverflowWrapMode, TextAlign, TextStyle, WhiteSpaceMode, WordBreakMode,
 };
+use krui_text::{compute_ime_visuals, TextEngine, DEFAULT_TEXT_CACHE_CAPACITY};
 
 fn base_style(align: TextAlign) -> TextStyle {
     TextStyle {
@@ -30,7 +30,9 @@ fn width_resize_sweep_across_600_korean_cjk_latin_paragraphs_has_zero_reshapes()
     }
     engine.reset_perf_counters();
 
-    let widths = [380.0, 340.0, 290.0, 250.0, 210.0, 180.0, 160.0, 200.0, 240.0, 280.0, 320.0, 360.0];
+    let widths = [
+        380.0, 340.0, 290.0, 250.0, 210.0, 180.0, 160.0, 200.0, 240.0, 280.0, 320.0, 360.0,
+    ];
     for w in widths {
         for t in &texts {
             let _ = engine.measure_styled_text(t, &style, Some(w));
@@ -75,10 +77,20 @@ fn assert_layout_and_ime_parity(text: &str, style: &TextStyle, max_width: Option
         expected.measured_height,
         actual.measured_height
     );
-    assert_eq!(expected.lines.len(), actual.lines.len(), "line count mismatch for `{text}`");
-    assert_eq!(expected.char_line_indices.len(), actual.char_line_indices.len());
+    assert_eq!(
+        expected.lines.len(),
+        actual.lines.len(),
+        "line count mismatch for `{text}`"
+    );
+    assert_eq!(
+        expected.char_line_indices.len(),
+        actual.char_line_indices.len()
+    );
     for i in 0..expected.char_x_offsets.len() {
-        assert_eq!(expected.char_line_indices[i], actual.char_line_indices[i], "char line {i}");
+        assert_eq!(
+            expected.char_line_indices[i], actual.char_line_indices[i],
+            "char line {i}"
+        );
         assert!(
             (expected.char_x_offsets[i] - actual.char_x_offsets[i]).abs() <= 0.5,
             "caret offset {i} mismatch for `{text}`: exp={}, act={}",
@@ -87,8 +99,16 @@ fn assert_layout_and_ime_parity(text: &str, style: &TextStyle, max_width: Option
         );
     }
     let mid = text.chars().count() / 2;
-    let g_exp = compute_ime_visuals(&expected, mid..mid.saturating_add(1).min(text.chars().count()), None);
-    let g_act = compute_ime_visuals(&actual, mid..mid.saturating_add(1).min(text.chars().count()), None);
+    let g_exp = compute_ime_visuals(
+        &expected,
+        mid..mid.saturating_add(1).min(text.chars().count()),
+        None,
+    );
+    let g_act = compute_ime_visuals(
+        &actual,
+        mid..mid.saturating_add(1).min(text.chars().count()),
+        None,
+    );
     assert!((g_exp.candidate_cursor_rect.0 - g_act.candidate_cursor_rect.0).abs() <= 0.5);
     assert!((g_exp.candidate_cursor_rect.1 - g_act.candidate_cursor_rect.1).abs() <= 0.5);
 }
@@ -101,9 +121,17 @@ fn arithmetic_wrap_matches_cosmic_within_half_pixel_and_ime_carets() {
         assert_layout_and_ime_parity("안녕하세요", &s, Some(300.0));
         s.word_break = WordBreakMode::KeepAll;
         s.overflow_wrap = OverflowWrapMode::BreakWord;
-        assert_layout_and_ime_parity("한글 다중 줄 자동 줄바꿈 성능 테스트입니다", &s, Some(150.0));
+        assert_layout_and_ime_parity(
+            "한글 다중 줄 자동 줄바꿈 성능 테스트입니다",
+            &s,
+            Some(150.0),
+        );
         s.word_break = WordBreakMode::Normal;
-        assert_layout_and_ime_parity("The quick brown fox jumps over the lazy dog", &s, Some(140.0));
+        assert_layout_and_ime_parity(
+            "The quick brown fox jumps over the lazy dog",
+            &s,
+            Some(140.0),
+        );
     }
     let nowrap_ellip = TextStyle {
         white_space: WhiteSpaceMode::NoWrap,
@@ -127,6 +155,13 @@ fn wrapped_multiline_bidi_falls_back_to_cosmic_with_bit_identical_layout() {
     cached.reset_perf_counters();
     let actual = cached.shape_styled_text(bidi, &style, Some(80.0), 1.0);
 
-    assert_eq!(cached.perf_counters().shape_calls, 1, "wrapped BiDi must delegate to cosmic-text");
-    assert_eq!(expected, actual, "wrapped BiDi layout must be bit-identical to uncached cosmic-text");
+    assert_eq!(
+        cached.perf_counters().shape_calls,
+        1,
+        "wrapped BiDi must delegate to cosmic-text"
+    );
+    assert_eq!(
+        expected, actual,
+        "wrapped BiDi layout must be bit-identical to uncached cosmic-text"
+    );
 }

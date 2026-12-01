@@ -28,10 +28,9 @@ pub fn select_present_mode(
             .find(|mode| available.contains(mode))
     };
     match pacing {
-        FramePacingMode::DisplayNative => pick(&[
-            wgpu::PresentMode::AutoVsync,
-            wgpu::PresentMode::Fifo,
-        ]),
+        FramePacingMode::DisplayNative => {
+            pick(&[wgpu::PresentMode::AutoVsync, wgpu::PresentMode::Fifo])
+        }
         FramePacingMode::LowLatency => pick(&[
             wgpu::PresentMode::Mailbox,
             wgpu::PresentMode::AutoVsync,
@@ -100,7 +99,9 @@ impl WindowSurfacePresenter {
             if let (Some(inst), Some(adapter)) = (ctx.instance(), ctx.adapter()) {
                 if let Ok(surface) = inst.create_surface(target) {
                     if adapter.is_surface_supported(&surface) {
-                        return Self::configure_from_parts(surface, ctx, width, height, limits, pacing);
+                        return Self::configure_from_parts(
+                            surface, ctx, width, height, limits, pacing,
+                        );
                     }
                 }
                 return None;
