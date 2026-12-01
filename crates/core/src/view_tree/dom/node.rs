@@ -229,6 +229,10 @@ impl ElementNode {
             NodeFlags::IS_PROGRESS,
             tag == krui_style::HtmlTag::Progress.as_str(),
         );
+        flags.set(
+            NodeFlags::IS_DIALOG,
+            tag == krui_style::HtmlTag::Dialog.as_str(),
+        );
         flags.set(NodeFlags::SUBTREE_PAINT_DIRTY, true);
         Self {
             id,
@@ -293,6 +297,11 @@ impl ElementNode {
     #[inline]
     pub(crate) const fn is_anchor(&self) -> bool {
         self.flags.contains(NodeFlags::IS_ANCHOR)
+    }
+
+    #[inline]
+    pub(crate) const fn is_dialog(&self) -> bool {
+        self.flags.contains(NodeFlags::IS_DIALOG)
     }
 
     #[inline]

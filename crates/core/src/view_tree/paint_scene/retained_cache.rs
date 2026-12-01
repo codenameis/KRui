@@ -355,7 +355,7 @@ pub(crate) fn sync_node_stacking_counters_inner(inner: &mut ViewTreeInner, id: N
         return;
     };
     let alive = n.alive() && n.id.generation == id.generation;
-    let want_dialog = alive && !n.is_anchor() && n._tag == "dialog";
+    let want_dialog = alive && !n.is_anchor() && n.is_dialog();
     let want_neg_z =
         alive && !n.is_anchor() && n.style.layout.has_z_index && n.style.layout.z_index < 0;
     let was_dialog = n.flags.contains(NodeFlags::COUNTED_DIALOG);

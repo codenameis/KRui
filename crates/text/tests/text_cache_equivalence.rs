@@ -165,3 +165,37 @@ fn wrapped_multiline_bidi_falls_back_to_cosmic_with_bit_identical_layout() {
         "wrapped BiDi layout must be bit-identical to uncached cosmic-text"
     );
 }
+
+#[test]
+fn min_content_narrow_max_width_breaks_overlong_korean_and_english_lines() {
+    let mut engine = TextEngine::new_isolated();
+    let style = base_style(TextAlign::Left);
+
+    let ko = "매우 긴 한국어 설명 문장이 너비가 폭주하지 않고 줄바꿈되어야 합니다";
+    let (ko_unwrapped_w, _) = engine.measure_styled_text(ko, &style, None);
+    let (ko_min_w, _) = engine.measure_styled_text(ko, &style, Some(1.0));
+    assert!(
+        ko_min_w < 60.0 && ko_min_w < ko_unwrapped_w * 0.2,
+        "Korean min-content width must wrap per syllable under Normal, got {ko_min_w} vs {ko_unwrapped_w}"
+    );
+
+    let en = "hello world";
+    let (en_unwrapped_w, _) = engine.measure_styled_text(en, &style, None);
+    let (en_min_w, _) = engine.measure_styled_text(en, &style, Some(1.0));
+    assert!(
+        en_min_w < en_unwrapped_w * 0.7,
+        "English min-content width must wrap at whitespace, got {en_min_w} vs {en_unwrapped_w}"
+    );
+
+    let keep_all = TextStyle {
+        word_break: WordBreakMode::KeepAll,
+        ..base_style(TextAlign::Left)
+    };
+    let ko_short = "매우 긴";
+    let (ka_unwrapped_w, _) = engine.measure_styled_text(ko_short, &keep_all, None);
+    let (ka_min_w, _) = engine.measure_styled_text(ko_short, &keep_all, Some(1.0));
+    assert!(
+        ka_min_w < ka_unwrapped_w * 0.8,
+        "KeepAll min-content width must wrap at whitespace, got {ka_min_w} vs {ka_unwrapped_w}"
+    );
+}

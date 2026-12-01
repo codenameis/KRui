@@ -38,6 +38,7 @@ impl NodeFlags {
     pub(crate) const SUBTREE_PAINT_DIRTY: u32 = 1 << 14;
     pub(crate) const COUNTED_NEG_Z: u32 = 1 << 15;
     pub(crate) const COUNTED_DIALOG: u32 = 1 << 16;
+    pub(crate) const IS_DIALOG: u32 = 1 << 17;
 
     #[inline]
     pub(crate) const fn contains(self, mask: u32) -> bool {

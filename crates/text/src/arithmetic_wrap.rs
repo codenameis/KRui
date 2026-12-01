@@ -98,6 +98,28 @@ fn make_break_slice(
     }
 }
 
+fn compute_break_bounds(
+    chars: &[char],
+    xs: &[f32],
+    (line_s, c, hl_end): (usize, usize, usize),
+    base_x: f32,
+) -> (usize, usize, f32) {
+    let mut trim_e = c;
+    while trim_e > line_s && char_is_break_ws(chars, trim_e - 1) {
+        trim_e -= 1;
+    }
+    let mut next_s = c;
+    while next_s < hl_end && char_is_break_ws(chars, next_s) {
+        next_s += 1;
+    }
+    let bw = if trim_e > line_s {
+        (xs[trim_e] - base_x).max(0.0)
+    } else {
+        0.0
+    };
+    (trim_e, next_s, bw)
+}
+
 fn take_next_visual_slice(
     chars: &[char],
     xs: &[f32],
@@ -116,33 +138,34 @@ fn take_next_visual_slice(
         } else {
             (xs[c] - base_x).max(0.0)
         };
-        if trimmed_w > max_w + 0.5 && c > line_s + 1 {
-            if let Some((trim_e, next_s, bw)) = last_fit_break {
-                return make_break_slice(hl_idx, line_s, next_s, trim_e, bw, base_x);
+        if trimmed_w > max_w + 0.5 {
+            if c > line_s + 1 {
+                if let Some((trim_e, next_s, bw)) = last_fit_break {
+                    return make_break_slice(hl_idx, line_s, next_s, trim_e, bw, base_x);
+                }
+                if allow_emergency {
+                    let w = (xs[last_fit_char] - base_x).max(0.0);
+                    return make_break_slice(
+                        hl_idx,
+                        line_s,
+                        last_fit_char,
+                        last_fit_char,
+                        w,
+                        base_x,
+                    );
+                }
             }
-            if allow_emergency {
-                let w = (xs[last_fit_char] - base_x).max(0.0);
-                return make_break_slice(hl_idx, line_s, last_fit_char, last_fit_char, w, base_x);
+            if can_break_after_char(chars, c, word_break) {
+                let (trim_e, next_s, bw) =
+                    compute_break_bounds(chars, xs, (line_s, c, hl_end), base_x);
+                return make_break_slice(hl_idx, line_s, next_s, trim_e, bw, base_x);
             }
         }
         if !char_is_break_ws(chars, c - 1) && trimmed_w <= max_w + 0.5 {
             last_fit_char = c;
         }
         if can_break_after_char(chars, c, word_break) && (xs[c] - base_x).max(0.0) <= max_w + 0.5 {
-            let mut trim_e = c;
-            while trim_e > line_s && char_is_break_ws(chars, trim_e - 1) {
-                trim_e -= 1;
-            }
-            let mut next_s = c;
-            while next_s < hl_end && char_is_break_ws(chars, next_s) {
-                next_s += 1;
-            }
-            let bw = if trim_e > line_s {
-                (xs[trim_e] - base_x).max(0.0)
-            } else {
-                0.0
-            };
-            last_fit_break = Some((trim_e, next_s, bw));
+            last_fit_break = Some(compute_break_bounds(chars, xs, (line_s, c, hl_end), base_x));
         }
         c += 1;
     }

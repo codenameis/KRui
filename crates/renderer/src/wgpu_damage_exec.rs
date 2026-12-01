@@ -192,6 +192,20 @@ fn render_single_damage_rect(
     );
 }
 
+/// Returns whether `KRUI_VERIFY_DAMAGE_PARITY` enables full-frame readback parity verification.
+pub(crate) fn damage_parity_env_enabled() -> bool {
+    std::env::var("KRUI_VERIFY_DAMAGE_PARITY")
+        .ok()
+        .is_some_and(|raw| {
+            let trimmed = raw.trim();
+            trimmed.parse::<u8>() == Ok(1)
+                || trimmed
+                    .to_ascii_lowercase()
+                    .parse::<bool>()
+                    .unwrap_or(false)
+        })
+}
+
 /// Checks incremental framebuffer parity against a full render when `KRUI_VERIFY_DAMAGE_PARITY` is set.
 pub(crate) fn verify_offscreen_parity_if_enabled(
     ctx: &std::sync::Arc<GpuContext>,
@@ -199,9 +213,7 @@ pub(crate) fn verify_offscreen_parity_if_enabled(
     damaged_rgba: &[u8],
     limits: GpuResourceLimits,
 ) {
-    let enabled = std::env::var_os("KRUI_VERIFY_DAMAGE_PARITY")
-        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-    if !enabled {
+    if !damage_parity_env_enabled() {
         return;
     }
     let mut reference = crate::WgpuRenderer::from_context(

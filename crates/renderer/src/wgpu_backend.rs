@@ -5,7 +5,9 @@ use crate::wgpu_compositor::{
     scene_uses_backdrop_blur, scene_uses_stencil_clip, WgpuFrameResources,
 };
 use crate::wgpu_damage::{plan_damage_render, DamagePlan};
-use crate::wgpu_damage_exec::{composite_scene_damaged, verify_offscreen_parity_if_enabled};
+use crate::wgpu_damage_exec::{
+    composite_scene_damaged, damage_parity_env_enabled, verify_offscreen_parity_if_enabled,
+};
 use crate::RendererBackend;
 use krui_core::{
     ActiveBackendKind, ExternalTextureId, FrameRenderStats, GpuResourceLimits, PaintScene,
@@ -467,7 +469,7 @@ impl WgpuRenderer {
                 self.composed_valid = true;
                 self.last_composed_clear = Some(scene.clear_color);
                 self.readback_dirty = true;
-                if std::env::var_os("KRUI_VERIFY_DAMAGE_PARITY").is_some() {
+                if damage_parity_env_enabled() {
                     let ctx = self.context.clone();
                     let limits = self.limits;
                     if let Some(px) = self.readback_framebuffer().map(<[u8]>::to_vec) {

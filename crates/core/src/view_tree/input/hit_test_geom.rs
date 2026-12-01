@@ -288,7 +288,7 @@ fn finish_subtree_bounds_and_flags(
             return;
         };
         let f = matches!(pos, PositionMode::Fixed | PositionMode::Sticky)
-            || (!n.is_anchor() && n._tag == "dialog")
+            || (!n.is_anchor() && n.is_dialog())
             || open_popover;
         let u = n.style.paint.has_non_identity_transform()
             || n.style.paint.standalone_transform.perspective_px.is_some()

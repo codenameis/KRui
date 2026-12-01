@@ -59,8 +59,6 @@ pub(super) const LEGACY_RUNTIME_HARDCODE_BASELINE: &[&str] = &[
     "crates/core/src/view_tree/input/key_routing.rs|route_ctrl_shortcut|match_str|x",
     "crates/core/src/view_tree/input/key_routing.rs|route_ctrl_shortcut|match_str|y",
     "crates/core/src/view_tree/input/key_routing.rs|route_ctrl_shortcut|match_str|z",
-    "crates/core/src/view_tree/paint_scene/stacking.rs|scan_scene_fast_flags|str_cmp|dialog",
-    "crates/core/src/view_tree/paint_scene/stacking_toplayer.rs|collect_top_layer_entries|str_cmp|dialog",
     "crates/core/src/view_tree/style_bridge/layout_modes.rs|hovered_cursor_kind|str_cmp|label",
     "crates/core/src/view_tree/style_bridge/pointer_vars.rs|set_node_attr_inner|matches_str|hidden",
     "crates/core/src/view_tree/style_bridge/pointer_vars.rs|set_node_attr_inner|matches_str|open",
