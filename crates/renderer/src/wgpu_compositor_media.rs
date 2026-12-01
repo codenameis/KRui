@@ -9,7 +9,7 @@ use crate::wgpu_compositor::{
     WgpuFrameResources,
 };
 use crate::wgpu_compositor_emit::pop_layer_into_parent;
-use crate::wgpu_compositor_exec::submit_recorded_segment;
+use crate::wgpu_compositor_exec::submit_recorded_segment_with_scissor;
 use krui_core::ImageSource;
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color};
@@ -437,7 +437,7 @@ impl WgpuFrameResources {
             Err(AtlasPackError::InvalidOrOversized) => None,
             Err(AtlasPackError::AllLayersFull) => {
                 drop(atlas_guard.take());
-                submit_recorded_segment(
+                submit_recorded_segment_with_scissor(
                     self,
                     env.ctx,
                     env.out_view,
@@ -445,6 +445,7 @@ impl WgpuFrameResources {
                     env.vp_size,
                     env.use_swapchain_scene,
                     false,
+                    env.root_scissor,
                 );
                 self.segment.clear();
                 let mut next_guard = env.ctx.atlas.lock().expect("atlas mutex");

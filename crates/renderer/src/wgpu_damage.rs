@@ -122,23 +122,26 @@ fn classify_prim_expansion(
             backdrop_blur_px,
             ..
         } if *opacity > 0.0 => {
-            if *backdrop_blur_px > 0.5 {
+            let is_blur = *backdrop_blur_px > 0.5;
+            let blur_pad = if is_blur {
                 let r_phys = (*backdrop_blur_px * scale).clamp(0.5, 64.0);
-                let pad = (r_phys * 3.0).max(16.0) + 4.0;
-                let core = transform_bounds_px(*rect, *transform, 2.0, scale, vp);
-                let blur = transform_bounds_px(*rect, *transform, pad, scale, vp);
-                return Some((core, blur, true));
-            }
-            if let Some(sh) = box_shadow {
-                let core = transform_bounds_px(*rect, *transform, 2.0, scale, vp);
-                let pad = sh.blur_radius.max(0.0) * 3.0 * scale
+                (r_phys * 3.0).max(16.0) + 4.0
+            } else {
+                0.0
+            };
+            let shadow_pad = box_shadow.map_or(0.0, |sh| {
+                sh.blur_radius.max(0.0) * 3.0 * scale
                     + sh.spread_radius.abs() * scale
                     + sh.offset_x.abs().max(sh.offset_y.abs()) * scale
-                    + 4.0;
-                let exp = transform_bounds_px(*rect, *transform, pad, scale, vp);
-                return Some((core, exp, false));
+                    + 4.0
+            });
+            let pad = blur_pad.max(shadow_pad);
+            if pad <= 0.0 {
+                return None;
             }
-            None
+            let core = transform_bounds_px(*rect, *transform, 2.0, scale, vp);
+            let exp = transform_bounds_px(*rect, *transform, pad, scale, vp);
+            Some((core, exp, is_blur))
         }
         DrawPrimitive::PushLayer { bounds, filter, .. } if filter.blur_px > 0.5 => {
             let pad = (filter.blur_px * scale * 3.0).max(16.0) + 4.0;
@@ -373,4 +376,49 @@ pub(crate) fn filter_primitives_for_damage(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krui_style::{BoxShadow, Color};
+
+    #[test]
+    fn expand_damage_rects_preserves_large_box_shadow_with_backdrop_blur() {
+        let prims = [DrawPrimitive::StyledBox {
+            rect: LayoutRect {
+                x: 100.0,
+                y: 80.0,
+                width: 60.0,
+                height: 40.0,
+            },
+            clip: None,
+            clip_radius: 0.0,
+            clip_radii: [0.0; 4],
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            background_color: Color::WHITE,
+            background_gradient: None,
+            radial_gradient: None,
+            conic_gradient: None,
+            border_color: Color::TRANSPARENT,
+            border_width: 0.0,
+            border_radius: 0.0,
+            corner_radii: [0.0; 4],
+            box_shadow: Some(BoxShadow {
+                offset_x: 32.0,
+                offset_y: 28.0,
+                blur_radius: 12.0,
+                spread_radius: 4.0,
+                color: Color::BLACK,
+                inset: false,
+            }),
+            backdrop_blur_px: 4.0,
+        }];
+        let mut rects = [DamageRect::new(110, 90, 20, 20)];
+        expand_damage_rects(&prims, &mut rects, 1.0, (400, 300));
+        assert!(rects[0].x <= 28 && rects[0].y <= 8);
+        assert!(rects[0].x + rects[0].width >= 232);
+        assert!(rects[0].y + rects[0].height >= 192);
+    }
 }

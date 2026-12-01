@@ -319,7 +319,7 @@ fn emit_sc_prepared_body(
             );
         }
     } else {
-        emit_sc_clipped_body(inner, frame, env, child_3d, scene);
+        emit_sc_clipped_body(inner, frame, env, child_3d, start_len, scene);
     }
     if pushed_layer {
         scene.primitives.push(DrawPrimitive::PopLayer);
@@ -329,9 +329,10 @@ fn emit_sc_prepared_body(
 
 fn emit_sc_clipped_body(
     inner: &mut ViewTreeInner,
-    frame: &NodePaintFrame,
+    frame: &mut NodePaintFrame,
     env: StackEnv,
     child_3d: Option<Mat4>,
+    start_len: usize,
     scene: &mut PaintScene,
 ) {
     let (is_scroll, clips_self) = node_is_scroll_and_clip(&frame.layout, frame.role);
@@ -388,7 +389,7 @@ fn emit_sc_clipped_body(
     }
     if is_scroll {
         crate::view_tree::paint_scene::slot_patch::record_scroll_slot_and_thumb(
-            inner, frame, next_clip, local_clip, scene,
+            inner, frame, next_clip, local_clip, start_len, scene,
         );
     }
 }

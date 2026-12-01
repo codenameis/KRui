@@ -51,21 +51,14 @@ pub(crate) fn compute_hard_line_glyph_ranges(unwrapped: &ShapedTextLayout) -> Ve
     let mut g_cursor = 0_usize;
     for line in unwrapped.lines.iter() {
         let start = g_cursor;
+        if line.end_char <= line.start_char {
+            ranges.push((start, start));
+            continue;
+        }
         while g_cursor < glyphs.len() {
-            let g = &glyphs[g_cursor];
-            let gs = g.char_start as usize;
-            let ge = g.char_end as usize;
-            let in_range = (gs >= line.start_char && gs < line.end_char)
-                || (gs == ge && gs >= line.start_char && gs <= line.end_char);
-            if !in_range && g_cursor > start && gs >= line.end_char {
+            let gs = glyphs[g_cursor].char_start as usize;
+            if gs >= line.end_char {
                 break;
-            }
-            if gs >= line.end_char && line.end_char > line.start_char {
-                break;
-            }
-            if gs < line.start_char {
-                g_cursor += 1;
-                continue;
             }
             g_cursor += 1;
         }

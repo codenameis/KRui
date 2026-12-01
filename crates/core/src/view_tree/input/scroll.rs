@@ -361,6 +361,7 @@ fn apply_scroll_step_on_node(
             if let Some(cb) = inner.listeners(nid).and_then(|l| l.on_scroll.clone()) {
                 scroll_cbs.push(cb);
             }
+            inner.mark_node_structure_dirty(nid);
             return true;
         }
         return false;

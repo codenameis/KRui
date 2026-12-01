@@ -154,7 +154,8 @@ fn render_single_damage_rect(
         phys_w: vp_size.0 as f32,
         phys_h: vp_size.1 as f32,
     };
-    let env = make_record_env(
+    let scissor = [rect.x, rect.y, rect.width, rect.height];
+    let mut env = make_record_env(
         ctx,
         scene,
         None,
@@ -165,6 +166,7 @@ fn render_single_damage_rect(
         use_sc,
         limits,
     );
+    env.root_scissor = Some(scissor);
     let mut initialized_buf = [false; 1 + MAX_LAYER_POOL_DEPTH];
     initialized_buf[0] = true;
     let initialized = &mut initialized_buf[..=max_depth];
@@ -179,7 +181,6 @@ fn render_single_damage_rect(
     agg_stats.clamped += step_stats.clamped;
     agg_stats.verts += step_stats.verts;
     agg_stats.indices += step_stats.indices;
-    let scissor = [rect.x, rect.y, rect.width, rect.height];
     submit_recorded_segment_with_scissor(
         res,
         ctx,

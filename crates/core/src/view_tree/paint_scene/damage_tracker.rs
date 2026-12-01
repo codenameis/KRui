@@ -17,7 +17,7 @@ struct TrackedPrimSnap {
 #[derive(Clone, Debug, Default)]
 pub struct DamageTracker {
     mode: DamageTrackingMode,
-    prev_snaps: Vec<TrackedPrimSnap>,
+    prev_snaps: Vec<Option<TrackedPrimSnap>>,
     prev_vp: (u32, u32),
     prev_scale_bits: u32,
     prev_clear: Color,
@@ -112,13 +112,7 @@ impl DamageTracker {
             return false;
         }
         for (i, prim) in patched.iter().enumerate() {
-            if let Some((rect, tx, extra_pad)) = primitive_world_rect(prim) {
-                let bounds = transform_and_clamp(rect, tx, extra_pad, scale, phys_w, phys_h);
-                self.prev_snaps[start + i] = TrackedPrimSnap {
-                    bounds,
-                    signature: hash_primitive(prim),
-                };
-            }
+            self.prev_snaps[start + i] = snap_for_primitive(prim, scale, phys_w, phys_h);
         }
         true
     }
@@ -158,23 +152,42 @@ pub(crate) fn bounds_of_primitives_px(
     acc
 }
 
+pub(crate) fn primitive_bounds_px(
+    prim: &DrawPrimitive,
+    scale: f32,
+    phys_w: u32,
+    phys_h: u32,
+) -> Option<DamageRect> {
+    let (rect, tx, extra_pad) = primitive_world_rect(prim)?;
+    Some(transform_and_clamp(
+        rect, tx, extra_pad, scale, phys_w, phys_h,
+    ))
+}
+
+fn snap_for_primitive(
+    prim: &DrawPrimitive,
+    scale: f32,
+    phys_w: u32,
+    phys_h: u32,
+) -> Option<TrackedPrimSnap> {
+    let bounds = primitive_bounds_px(prim, scale, phys_w, phys_h)?;
+    Some(TrackedPrimSnap {
+        bounds,
+        signature: hash_primitive(prim),
+    })
+}
+
 fn collect_primitive_snaps(
     scene: &PaintScene,
     scale: f32,
     phys_w: u32,
     phys_h: u32,
-) -> Vec<TrackedPrimSnap> {
-    let mut out = Vec::with_capacity(scene.primitives.len());
-    for prim in &scene.primitives {
-        if let Some((rect, tx, extra_pad)) = primitive_world_rect(prim) {
-            let bounds = transform_and_clamp(rect, tx, extra_pad, scale, phys_w, phys_h);
-            out.push(TrackedPrimSnap {
-                bounds,
-                signature: hash_primitive(prim),
-            });
-        }
-    }
-    out
+) -> Vec<Option<TrackedPrimSnap>> {
+    scene
+        .primitives
+        .iter()
+        .map(|prim| snap_for_primitive(prim, scale, phys_w, phys_h))
+        .collect()
 }
 
 fn primitive_world_rect(prim: &DrawPrimitive) -> Option<(LayoutRect, Affine2, f32)> {
@@ -334,21 +347,26 @@ fn push_coalesced_rect(dirty: &mut Vec<DamageRect>, r: DamageRect) {
 }
 
 fn diff_snapshots(
-    prev: &[TrackedPrimSnap],
-    cur: &[TrackedPrimSnap],
+    prev: &[Option<TrackedPrimSnap>],
+    cur: &[Option<TrackedPrimSnap>],
     max_rects: u8,
 ) -> Vec<DamageRect> {
     let mut dirty = Vec::new();
     let shared = prev.len().min(cur.len());
     for i in 0..shared {
-        if prev[i] != cur[i] {
-            push_coalesced_rect(&mut dirty, prev[i].bounds.union(cur[i].bounds));
+        match (&prev[i], &cur[i]) {
+            (Some(a), Some(b)) if a != b => {
+                push_coalesced_rect(&mut dirty, a.bounds.union(b.bounds));
+            }
+            (Some(a), None) => push_coalesced_rect(&mut dirty, a.bounds),
+            (None, Some(b)) => push_coalesced_rect(&mut dirty, b.bounds),
+            _ => {}
         }
     }
-    for s in prev.iter().skip(shared) {
+    for s in prev.iter().skip(shared).flatten() {
         push_coalesced_rect(&mut dirty, s.bounds);
     }
-    for s in cur.iter().skip(shared) {
+    for s in cur.iter().skip(shared).flatten() {
         push_coalesced_rect(&mut dirty, s.bounds);
     }
     merge_damage_rects(&mut dirty, max_rects.max(1) as usize);
@@ -506,6 +524,31 @@ mod tests {
         assert_eq!(
             dt.compute_damage(&s3),
             vec![DamageRect::new(18, 28, 64, 44)]
+        );
+    }
+
+    #[test]
+    fn patch_snapshot_range_stays_aligned_after_poplayer() {
+        let mut dt = DamageTracker::default();
+        dt.set_mode(DamageTrackingMode::BoundingRects {
+            split_area_ratio_x10: 15,
+            max_rects_per_commit: 8,
+        });
+        let mut s = PaintScene::new(480, 320, Color::BLACK);
+        s.primitives.push(DrawPrimitive::PopLayer);
+        s.primitives
+            .push(mk_box(20.0, 20.0, 30.0, 20.0, Color::WHITE));
+        s.primitives
+            .push(mk_box(200.0, 200.0, 30.0, 20.0, Color::WHITE));
+        let _ = dt.compute_damage_output(&s);
+        let patched = [mk_box(20.0, 20.0, 30.0, 20.0, Color::BLACK)];
+        s.primitives[1] = patched[0].clone();
+        assert!(dt.patch_snapshot_range(1, &patched, 1.0, 480, 320));
+        assert!(dt.compute_damage_output(&s).rects.is_empty());
+        s.primitives[2] = mk_box(200.0, 200.0, 30.0, 20.0, Color::BLACK);
+        assert_eq!(
+            dt.compute_damage_output(&s).rects,
+            vec![DamageRect::new(198, 198, 34, 24)]
         );
     }
 }

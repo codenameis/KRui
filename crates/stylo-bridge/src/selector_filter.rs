@@ -279,8 +279,8 @@ impl StyloStyleEngine {
         };
         let next: Vec<AtomIdent> = classes
             .iter()
-            .filter(|s| !s.trim().is_empty())
-            .map(|s| AtomIdent::from(s.as_str()))
+            .flat_map(|s| s.split_whitespace())
+            .map(AtomIdent::from)
             .collect();
         let old = &self.dom.slots[idx as usize].classes;
         if old

@@ -13,6 +13,7 @@ pub(crate) mod paint_controls;
 pub(crate) mod paint_text;
 pub(crate) mod paint_text_decorations;
 pub(crate) mod retained_cache;
+pub(crate) mod scroll_shift_guard;
 pub(crate) mod select_popup_paint;
 pub(crate) mod slot_patch;
 pub(crate) mod stacking;

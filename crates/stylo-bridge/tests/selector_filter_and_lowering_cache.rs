@@ -261,3 +261,32 @@ fn set_viewport_with_viewport_units_restyles_even_across_consecutive_resizes() {
     assert_eq!(layout.width, krui_style::Dimension::Px(320.0));
     assert_eq!(layout.height, krui_style::Dimension::Px(200.0));
 }
+
+#[test]
+fn set_classes_with_space_separated_string_does_not_skip_referenced_class() {
+    let (mut engine, root) =
+        make_engine_with_root(".btn { color: #112233; } .btn.active { color: #ef4444; }");
+    let el = engine.alloc_element("button");
+    engine.apply_mutation(StyloDomMutation::AppendChild {
+        parent: root,
+        child: el,
+    });
+    engine.apply_mutation(StyloDomMutation::SetClasses {
+        node: el,
+        classes: vec!["btn".to_string()],
+    });
+    let _ = engine.restyle();
+
+    engine.reset_perf_counters();
+    engine.apply_mutation(StyloDomMutation::SetClasses {
+        node: el,
+        classes: vec!["foo active".to_string()],
+    });
+    assert_eq!(
+        engine.perf_counters().restyle_skipped_by_filter,
+        0,
+        "space-separated `.active` token must invalidate Stylo"
+    );
+    let r = engine.restyle();
+    assert!(r.nodes.contains_key(&el));
+}

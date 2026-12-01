@@ -199,3 +199,47 @@ fn min_content_narrow_max_width_breaks_overlong_korean_and_english_lines() {
         "KeepAll min-content width must wrap at whitespace, got {ka_min_w} vs {ka_unwrapped_w}"
     );
 }
+
+#[test]
+fn leading_and_double_empty_hard_lines_preserve_next_line_first_glyph_when_wrapped() {
+    let style = base_style(TextAlign::Left);
+    for sample in ["\nHello world", "foo\n\nbar baz"] {
+        let mut uncached = TextEngine::new_isolated();
+        let expected = uncached.shape_styled_text(sample, &style, Some(72.0), 1.0);
+        let mut cached = TextEngine::new_isolated();
+        let _warm = cached.shape_styled_text(sample, &style, None, 1.0);
+        let actual = cached.shape_styled_text(sample, &style, Some(72.0), 1.0);
+        assert_eq!(
+            actual.glyphs.len(),
+            expected.glyphs.len(),
+            "glyph count mismatch for {sample:?}"
+        );
+        assert_layout_and_ime_parity(sample, &style, Some(72.0));
+    }
+}
+
+#[test]
+fn unbounded_multiline_line_clamp_matches_cosmic_text() {
+    let style = TextStyle {
+        line_clamp: Some(2),
+        ..base_style(TextAlign::Left)
+    };
+    let text = "Line one\nLine two\nLine three\nLine four";
+    let mut uncached = TextEngine::new_isolated();
+    let expected = uncached.shape_styled_text(text, &style, None, 1.0);
+    assert_eq!(expected.lines.len(), 2);
+
+    let mut cached = TextEngine::new_isolated();
+    let _warm = cached.shape_styled_text(
+        text,
+        &TextStyle {
+            line_clamp: None,
+            ..style
+        },
+        None,
+        1.0,
+    );
+    let actual = cached.shape_styled_text(text, &style, None, 1.0);
+    assert_eq!(actual.lines.len(), 2);
+    assert!((actual.measured_height - expected.measured_height).abs() <= 0.5);
+}

@@ -1,6 +1,6 @@
 //! `PaintSlot` incremental fast-patch table, scroll-shift safety eligibility, and slot patching.
 
-use crate::scene::{DrawPrimitive, PaintScene, ScrollShiftHint};
+use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::clip_shape::{ClipState, LocalClipLayer};
 use crate::view_tree::paint::{
     emit_node_self_box_primitives, emit_node_self_content_primitives, emit_scrollbar_thumb,
@@ -26,13 +26,16 @@ pub(crate) struct PaintSlot {
 pub(crate) struct ScrollContainerSlot {
     pub(crate) clip_rect_px: DamageRect,
     pub(crate) scrollbar_strip_px: Option<DamageRect>,
+    pub(crate) prim_start: usize,
+    pub(crate) prim_end: usize,
+    pub(crate) opaque_solid_bg: bool,
     pub(crate) eligible: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct PaintSlotTable {
     slots: HashMap<NodeId, PaintSlot>,
-    scroll_slots: HashMap<NodeId, ScrollContainerSlot>,
+    pub(super) scroll_slots: HashMap<NodeId, ScrollContainerSlot>,
     last_sig: Option<(u32, u32, u32, Color, usize)>,
 }
 
@@ -109,8 +112,8 @@ impl PaintSlotTable {
         world_rect: LayoutRect,
         affine: Affine2,
         opacity: f32,
-        has_gradient: bool,
-        has_filter_or_blur: bool,
+        (has_gradient, has_filter_or_blur, opaque_solid_bg): (bool, bool, bool),
+        prim_range: (usize, usize),
         scrollbar_width: ScrollbarWidth,
         scale: f32,
         vp: (u32, u32),
@@ -160,6 +163,9 @@ impl PaintSlotTable {
             ScrollContainerSlot {
                 clip_rect_px,
                 scrollbar_strip_px,
+                prim_start: prim_range.0,
+                prim_end: prim_range.1,
+                opaque_solid_bg,
                 eligible,
             },
         );
@@ -171,26 +177,9 @@ pub(crate) fn record_scroll_slot_and_thumb(
     frame: &NodePaintFrame,
     child_clip: ClipState,
     local_clip: Option<LocalClipLayer>,
+    prim_start: usize,
     scene: &mut PaintScene,
 ) {
-    let has_grad = frame.effective_paint.background_gradient.is_some()
-        || frame.effective_paint.radial_gradient.is_some()
-        || frame.effective_paint.conic_gradient.is_some();
-    let has_fb =
-        frame.effective_paint.backdrop_blur_px > 0.0 || !frame.effective_paint.filter.is_identity();
-    inner.incremental.paint_slots.record_scroll_container(
-        frame.node_id,
-        child_clip,
-        local_clip,
-        frame.world_rect,
-        frame.effective_transform,
-        frame.effective_opacity,
-        has_grad,
-        has_fb,
-        frame.layout.scrollbar_width,
-        inner.scale_factor,
-        (scene.width, scene.height),
-    );
     emit_scrollbar_thumb(
         scene,
         frame.world_rect,
@@ -201,6 +190,35 @@ pub(crate) fn record_scroll_slot_and_thumb(
         frame.effective_opacity,
         frame.layout.scrollbar_width,
         frame.effective_paint.scrollbar_color,
+    );
+    let prim_end = scene.primitives.len();
+    let p = &frame.effective_paint;
+    let has_grad = p.background_gradient.is_some()
+        || p.radial_gradient.is_some()
+        || p.conic_gradient.is_some();
+    let has_fb = p.backdrop_blur_px > 0.0 || !p.filter.is_identity();
+    let opaque_solid_bg = p.background_color.a == 255
+        && frame.effective_opacity >= 0.999
+        && !has_grad
+        && !has_fb
+        && p.border_radius <= 0.0
+        && p.corner_radii == krui_style::CornerRadii::ZERO
+        && p.border_width <= 0.0
+        && p.box_shadow.is_none()
+        && p.secondary_shadow.is_none()
+        && p.shadow_stack.is_empty();
+    inner.incremental.paint_slots.record_scroll_container(
+        frame.node_id,
+        child_clip,
+        local_clip,
+        frame.world_rect,
+        frame.effective_transform,
+        frame.effective_opacity,
+        (has_grad, has_fb, opaque_solid_bg),
+        (prim_start, prim_end),
+        frame.layout.scrollbar_width,
+        inner.scale_factor,
+        (scene.width, scene.height),
     );
 }
 
@@ -271,9 +289,12 @@ pub(super) fn try_fast_patch_nodes(
         if let Some(slot) = inner.incremental.paint_slots.slots.get_mut(&vid) {
             slot.old_bounds_px = new_bounds;
         }
-        let _ = inner
+        if !inner
             .damage_tracker
-            .patch_snapshot_range(start, &patched, scale, phys_w, phys_h);
+            .patch_snapshot_range(start, &patched, scale, phys_w, phys_h)
+        {
+            inner.damage_tracker.invalidate_full();
+        }
         inner.incremental.perf_stats.slot_fast_patches += 1;
         if let Some(node) = inner.node_mut(vid) {
             node.set_subtree_paint_dirty(false);
@@ -328,78 +349,4 @@ fn matches_fast_patch_candidate(
         .primitives
         .iter()
         .any(|p| matches!(p, DrawPrimitive::PushLayer { .. } | DrawPrimitive::PopLayer))
-}
-
-pub(super) fn compute_safe_scroll_shift(
-    inner: &ViewTreeInner,
-    scale: f32,
-) -> Option<(ScrollShiftHint, Vec<DamageRect>)> {
-    if inner.incremental.live_dialog_count > 0
-        || !inner.open_popovers.is_empty()
-        || inner.overlay.select_popup.is_some()
-        || inner.incremental.tooltip_drawn_last_frame
-    {
-        return None;
-    }
-    let (sc_id, dx_log, dy_log) = inner.incremental.pending_scroll_shift?;
-    let node = inner.node(sc_id)?;
-    if node.has_fixed_or_top_layer_descendant() || node.has_unbounded_visual() {
-        return None;
-    }
-    let sc_slot = inner.incremental.paint_slots.scroll_slots.get(&sc_id)?;
-    if !sc_slot.eligible {
-        return None;
-    }
-    let dx_f = dx_log * scale;
-    let dy_f = dy_log * scale;
-    if (dx_f - dx_f.round()).abs() > 0.05 || (dy_f - dy_f.round()).abs() > 0.05 {
-        return None;
-    }
-    let dx_px = dx_f.round() as i32;
-    let dy_px = dy_f.round() as i32;
-    if (dx_px == 0) == (dy_px == 0) {
-        return None;
-    }
-    let clip = sc_slot.clip_rect_px;
-    if dx_px.unsigned_abs() >= clip.width || dy_px.unsigned_abs() >= clip.height {
-        return None;
-    }
-    let mut rects = Vec::with_capacity(2);
-    let aa_pad: u32 = 2;
-    if dy_px < 0 {
-        let strip_h = (dy_px.unsigned_abs() + aa_pad).min(clip.height);
-        rects.push(DamageRect::new(
-            clip.x,
-            clip.y + clip.height - strip_h,
-            clip.width,
-            strip_h,
-        ));
-    } else if dy_px > 0 {
-        let strip_h = (dy_px.unsigned_abs() + aa_pad).min(clip.height);
-        rects.push(DamageRect::new(clip.x, clip.y, clip.width, strip_h));
-    } else if dx_px < 0 {
-        let strip_w = (dx_px.unsigned_abs() + aa_pad).min(clip.width);
-        rects.push(DamageRect::new(
-            clip.x + clip.width - strip_w,
-            clip.y,
-            strip_w,
-            clip.height,
-        ));
-    } else {
-        let strip_w = (dx_px.unsigned_abs() + aa_pad).min(clip.width);
-        rects.push(DamageRect::new(clip.x, clip.y, strip_w, clip.height));
-    }
-    if let Some(sb) = sc_slot.scrollbar_strip_px {
-        if !sb.is_empty() {
-            rects.push(sb);
-        }
-    }
-    Some((
-        ScrollShiftHint {
-            clip_rect_px: clip,
-            dx_px,
-            dy_px,
-        },
-        rects,
-    ))
 }

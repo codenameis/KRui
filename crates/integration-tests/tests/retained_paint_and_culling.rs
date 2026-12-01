@@ -391,3 +391,123 @@ fn damage_tracker_coalesces_adjacent_grid_rects_and_preserves_disjoint_clusters(
         "disjoint left+right+top clusters must remain separate rather than over-merging: {d2:?}"
     );
 }
+
+fn scroll_hint_after_scroll(mut tree: ViewTree) -> Option<krui::ScrollShiftHint> {
+    tree.set_damage_tracking_mode(bounding_mode());
+    let mut scene = PaintScene::new(300, 200, Color::TRANSPARENT);
+    let _ = tree.build_paint_scene_with_damage_into(300, 200, &mut scene);
+    let sc_id = tree.find_by_id("sc").expect("sc");
+    assert!(tree.set_scroll_offsets(sc_id, 0.0, 20.0));
+    let (_, dmg) = tree.build_paint_scene_with_damage_into(300, 200, &mut scene);
+    dmg.scroll_shift
+}
+
+#[test]
+fn scroll_shift_guard_blocks_fixed_sibling_and_gradient_and_allows_solid_parent() {
+    let mut t1 = ViewTree::new();
+    t1.mount(krui!(
+        r#"
+        <style>
+            .wrap { width: 300px; height: 200px; }
+            #sc { width: 300px; height: 200px; overflow-y: scroll; background: #112233; }
+            .item { height: 120px; }
+            .badge { position: fixed; top: 8px; left: 8px; width: 60px; height: 24px; background: #ef4444; }
+        </style>
+        <div class="wrap"><div id="sc"><div class="item"></div><div class="item"></div><div class="item"></div></div><div class="badge"></div></div>
+        "#
+    ));
+    assert!(scroll_hint_after_scroll(t1).is_none());
+
+    let mut t2 = ViewTree::new();
+    t2.mount(krui!(
+        r#"
+        <style>
+            .wrap { position: relative; width: 300px; height: 200px; }
+            #sc { width: 300px; height: 200px; overflow-y: scroll; background: #112233; }
+            .item { height: 120px; }
+            .overlay { position: absolute; top: 8px; left: 8px; z-index: 5; width: 60px; height: 24px; background: #ef4444; }
+        </style>
+        <div class="wrap"><div id="sc"><div class="item"></div><div class="item"></div><div class="item"></div></div><div class="overlay"></div></div>
+        "#
+    ));
+    assert!(scroll_hint_after_scroll(t2).is_none());
+
+    let mut t3 = ViewTree::new();
+    t3.mount(krui!(
+        r#"
+        <style>
+            .grad { width: 300px; height: 200px; background: linear-gradient(180deg, #112233, #334455); }
+            #sc { width: 300px; height: 200px; overflow-y: scroll; }
+            .item { height: 120px; }
+        </style>
+        <div class="grad"><div id="sc"><div class="item"></div><div class="item"></div><div class="item"></div></div></div>
+        "#
+    ));
+    assert!(scroll_hint_after_scroll(t3).is_none());
+
+    let mut t4 = ViewTree::new();
+    t4.mount(krui!(
+        r#"
+        <style>
+            .shell { width: 300px; height: 200px; background: #0f172a; }
+            #sc { width: 300px; height: 200px; overflow-y: scroll; }
+            .item { height: 120px; }
+        </style>
+        <div class="shell"><div id="sc"><div class="item"></div><div class="item"></div><div class="item"></div></div></div>
+        "#
+    ));
+    assert!(scroll_hint_after_scroll(t4).is_some());
+}
+
+#[test]
+fn textarea_wheel_scroll_updates_when_sibling_already_set_paint_dirty() {
+    let ta_val = Signal::new("L1\nL2\nL3\nL4\nL5\nL6\nL7\nL8\nL9".to_string());
+    let mut tree = ViewTree::new();
+    tree.set_damage_tracking_mode(bounding_mode());
+    tree.mount_with(move || {
+        krui!(
+            r#"
+            <style>
+                .root { display: flex; flex-direction: column; width: 300px; height: 200px; }
+                #ta { width: 200px; height: 60px; font-size: 16px; }
+                #pill { width: 80px; height: 30px; background: #334155; }
+                #pill:hover { background: #ef4444; }
+            </style>
+            <div class="root">
+                <textarea id="ta" bind:value="{ta_val}"></textarea>
+                <button id="pill">Hover</button>
+            </div>
+            "#
+        )
+    });
+    let mut scene = PaintScene::new(300, 200, Color::TRANSPARENT);
+    let _ = tree.build_paint_scene_with_damage_into(300, 200, &mut scene);
+    let before_ys: Vec<f32> = scene
+        .primitives
+        .iter()
+        .filter_map(|p| match p {
+            DrawPrimitive::TextGlyphs {
+                origin_y, glyphs, ..
+            } if !glyphs.is_empty() => Some(*origin_y + glyphs[0].y),
+            _ => None,
+        })
+        .collect();
+
+    assert!(tree.dispatch_pointer_move(40.0, 75.0));
+    assert!(tree.dispatch_scroll(40.0, 30.0, -40.0));
+    let _ = tree.build_paint_scene_with_damage_into(300, 200, &mut scene);
+    let after_ys: Vec<f32> = scene
+        .primitives
+        .iter()
+        .filter_map(|p| match p {
+            DrawPrimitive::TextGlyphs {
+                origin_y, glyphs, ..
+            } if !glyphs.is_empty() => Some(*origin_y + glyphs[0].y),
+            _ => None,
+        })
+        .collect();
+    assert_ne!(
+        before_ys, after_ys,
+        "textarea glyphs must shift after wheel scroll even when sibling already dirtied paint"
+    );
+}

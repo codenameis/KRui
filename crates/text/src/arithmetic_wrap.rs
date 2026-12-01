@@ -375,7 +375,10 @@ pub(crate) fn wrap_cached_paragraph(
     let cfg = LineLayoutConfig::from_style(style, max_width, eff_align);
     let un = &cached.unwrapped;
     let needs_ellipsis = style.text_overflow_ellipsis && max_width.is_some();
-    if cfg.max_width.is_none() && !needs_ellipsis {
+    let needs_clamp = cfg
+        .line_clamp
+        .is_some_and(|n| un.lines.len() > (n as usize).max(1));
+    if cfg.max_width.is_none() && !needs_ellipsis && !needs_clamp {
         return un.clone();
     }
     let chars: Vec<char> = un.sanitized_text.chars().collect();

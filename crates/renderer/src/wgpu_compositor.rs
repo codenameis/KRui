@@ -203,6 +203,7 @@ pub(crate) struct RecordEnv<'a> {
     pub out_view: &'a wgpu::TextureView,
     pub out_format: wgpu::TextureFormat,
     pub use_swapchain_scene: bool,
+    pub root_scissor: Option<[u32; 4]>,
     pub limits: GpuResourceLimits,
 }
 
@@ -420,6 +421,7 @@ pub(crate) fn make_record_env<'a>(
         out_view,
         out_format,
         use_swapchain_scene,
+        root_scissor: None,
         limits,
     }
 }

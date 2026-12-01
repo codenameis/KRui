@@ -6,9 +6,8 @@ use crate::view_tree::paint_canvas::refresh_dirty_canvases;
 use crate::view_tree::paint_scene::retained_cache::{
     mark_node_dirty_ancestors, sync_node_stacking_counters_inner, RetainedPaintCache,
 };
-use crate::view_tree::paint_scene::slot_patch::{
-    compute_safe_scroll_shift, try_fast_patch_nodes, PaintSlotTable,
-};
+use crate::view_tree::paint_scene::scroll_shift_guard::compute_safe_scroll_shift;
+use crate::view_tree::paint_scene::slot_patch::{try_fast_patch_nodes, PaintSlotTable};
 use crate::view_tree::select_popup_paint::emit_select_popup_overlay;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_layout::LayoutRect;
@@ -271,7 +270,7 @@ impl ViewTree {
             && inner.incremental.dirty_paint_only_nodes.is_empty()
             && same_sig
         {
-            compute_safe_scroll_shift(&inner, scale)
+            compute_safe_scroll_shift(&inner, scene, scale)
         } else {
             None
         };

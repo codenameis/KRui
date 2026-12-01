@@ -337,6 +337,7 @@ fn emit_direct_non_sc_uncached(
             frame,
             child_env.clip,
             local_clip,
+            start_len,
             scene,
         );
     }
