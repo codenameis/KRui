@@ -48,7 +48,7 @@ impl ViewTreeInner {
         self.scrollbar_drag = None;
         self.ime_target = None;
         self.interaction.reset();
-        self.paint_dirty = true;
+        self.incremental.reset();
         (old_scope, leftover_effects, leftover_scopes)
     }
 }
@@ -89,7 +89,9 @@ pub(crate) fn release_node_slot(
     inner.a11y_engine.unregister_focusable(A11yId::from(id).0);
     inner.keyframes.purge_node(id);
     let (effects, scopes) = inner.sparse.purge_node(id);
+    inner.incremental.retained_cache.remove_node(id);
     let idx = id.index as usize;
+    crate::view_tree::paint_scene::retained_cache::dec_stacking_counters_before_unmount(inner, idx);
     let (taffy_to_remove, stylo_to_dispose, text_stylo_to_dispose) = inner
         .nodes
         .get_mut(idx)
@@ -135,7 +137,11 @@ pub(crate) fn unmount_node_inner(
         all_scopes.extend(scps);
     }
     crate::view_tree::sync::notify_children_mutation_inner(inner, parent_id);
-    inner.paint_dirty = true;
+    if let Some(pid) = parent_id {
+        inner.mark_node_structure_dirty(pid);
+    } else {
+        inner.mark_dirty();
+    }
     Some((all_effects, all_scopes))
 }
 

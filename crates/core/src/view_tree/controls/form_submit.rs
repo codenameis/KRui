@@ -122,7 +122,7 @@ pub(crate) fn step_select_option(
     });
     refresh_control_validity_if_needed(inner, nid);
     sync_node_text_context(inner, nid);
-    inner.paint_dirty = true;
+    inner.mark_dirty();
     Some(ControlActivationCallbacks {
         input_cb,
         change_cb,
@@ -202,7 +202,7 @@ pub(crate) fn refresh_control_validity_if_needed(inner: &mut ViewTreeInner, nid:
     if inner.node(nid).is_some_and(|n| n.is_invalid()) && validate_control_node(inner, nid) {
         if let Some(node) = inner.node_mut(nid) {
             node.set_invalid(false);
-            inner.paint_dirty = true;
+            inner.mark_dirty();
         }
         crate::view_tree::sync::notify_selector_state_change(inner, nid);
     }
@@ -264,7 +264,7 @@ pub(crate) fn try_submit_enclosing_form(
             first_invalid = Some(cid);
         }
     }
-    inner.paint_dirty = true;
+    inner.mark_dirty();
     if let Some(invalid_nid) = first_invalid {
         let focus_cbs = transition_focus(inner, Some(invalid_nid));
         return FormActionCallbacks {
@@ -301,7 +301,7 @@ pub(crate) fn try_reset_enclosing_form(
         reset_single_control(inner, cid, &mut out);
     }
     out.form_cb = inner.control(form_id).and_then(|c| c.on_reset.clone());
-    inner.paint_dirty = true;
+    inner.mark_dirty();
     out
 }
 

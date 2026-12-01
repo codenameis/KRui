@@ -149,7 +149,7 @@ impl ViewTree {
         if let Some((tn, lay)) = maybe_layout {
             crate::view_tree::semantics::set_effective_taffy_layout(&mut inner, node_id, tn, lay);
             sync_node_text_context(&mut inner, node_id);
-            inner.paint_dirty = true;
+            inner.mark_dirty();
         }
     }
 
@@ -182,7 +182,7 @@ impl ViewTree {
         if let Some((tn, lay)) = maybe_layout {
             crate::view_tree::semantics::set_effective_taffy_layout(&mut inner, node_id, tn, lay);
             sync_node_text_context(&mut inner, node_id);
-            inner.paint_dirty = true;
+            inner.mark_dirty();
         }
     }
 
@@ -217,7 +217,7 @@ impl ViewTree {
                 if let Some(node) = inner.node_mut(node_id) {
                     if node.is_checked() != checked {
                         node.set_checked(checked);
-                        inner.paint_dirty = true;
+                        inner.mark_dirty();
                         changed = true;
                     }
                 }
@@ -268,7 +268,7 @@ impl ViewTree {
         let changed = if let Some(node) = inner.node_mut(node_id) {
             if node.is_invalid() != invalid {
                 node.set_invalid(invalid);
-                inner.paint_dirty = true;
+                inner.mark_dirty();
                 true
             } else {
                 false
@@ -405,7 +405,7 @@ impl ViewTree {
             node.set_text_dirty(true);
         }
         sync_node_text_context(&mut inner, node_id);
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 
     /// Replaces the entire `<option>` list on a `<select>` (`SemanticRole::ComboBox`) node.
@@ -429,7 +429,7 @@ impl ViewTree {
             node.set_text_dirty(true);
         }
         sync_node_text_context(&mut inner, node_id);
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 
     /// Reactively binds the `<option>` list of a `<select>` (`SemanticRole::ComboBox`) node.

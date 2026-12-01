@@ -297,7 +297,7 @@ pub(crate) fn apply_text_selection_drag(inner: &mut ViewTreeInner, x: f32, y: f3
         ed.preferred_x = None;
         ed.needs_caret_scroll = true;
         inner.caret_visible = true;
-        inner.paint_dirty = true;
+        inner.mark_dirty();
         true
     } else {
         false

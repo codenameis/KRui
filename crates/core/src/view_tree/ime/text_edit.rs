@@ -82,7 +82,7 @@ pub(crate) fn auto_commit_ime_on_blur(
     };
     inner.ime_target = Some(target_id);
     sync_node_text_context(inner, target_id);
-    inner.paint_dirty = true;
+    inner.mark_dirty();
     Some((cb, updated_text))
 }
 
@@ -201,7 +201,7 @@ impl ViewTree {
             sync_node_text_context(&mut inner, nid);
         }
         inner.caret_visible = true;
-        inner.paint_dirty = true;
+        inner.mark_dirty();
         Some(result)
     }
 
@@ -264,7 +264,7 @@ impl ViewTree {
             }
         }
         inner.caret_visible = true;
-        inner.paint_dirty = true;
+        inner.mark_dirty();
         Some(result)
     }
 
@@ -316,7 +316,7 @@ impl ViewTree {
         edit.selection_anchor_char_idx = Some(0);
         edit.cursor_char_idx = char_count;
         edit.needs_caret_scroll = true;
-        inner.paint_dirty = true;
+        inner.mark_dirty();
         true
     }
 

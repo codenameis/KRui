@@ -372,7 +372,7 @@ impl ViewTree {
             inner.sparse.active_transitions.remove(&id);
         }
         if paint_progressed {
-            inner.paint_dirty = true;
+            inner.mark_dirty();
         }
         let layout_count =
             crate::view_tree::transitions_layout::tick_layout_transitions(&mut inner, dt_ms);
@@ -467,7 +467,7 @@ impl ViewTree {
             if paused {
                 inner.sparse.clear_transitions();
             }
-            inner.paint_dirty = true;
+            inner.mark_dirty();
         }
     }
 

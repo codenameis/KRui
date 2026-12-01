@@ -173,7 +173,7 @@ pub(crate) fn sync_semantic_visibility(inner: &mut ViewTreeInner, node_id: NodeI
             sync_details_child_recursive(inner, cid);
         }
     }
-    inner.paint_dirty = true;
+    inner.mark_dirty();
 }
 
 fn sync_details_child_recursive(inner: &mut ViewTreeInner, cid: NodeId) {
@@ -309,7 +309,7 @@ pub(crate) fn set_popover_open_state(
     }
     sync_semantic_visibility(inner, pop_id);
     notify_selector_state_change(inner, pop_id);
-    inner.paint_dirty = true;
+    inner.mark_dirty();
     true
 }
 

@@ -192,7 +192,7 @@ pub(crate) fn select_radio_in_group(
             crate::view_tree::sync::notify_selector_state_change(inner, pid);
         }
     }
-    inner.paint_dirty = true;
+    inner.mark_dirty();
     cbs
 }
 
@@ -233,7 +233,7 @@ fn activate_checkbox_node(
     let (input_cb, change_cb) = extract_input_change_cbs(inner, target_id, &val_str);
     refresh_control_validity_if_needed(inner, target_id);
     crate::view_tree::sync::notify_selector_state_change(inner, target_id);
-    inner.paint_dirty = true;
+    inner.mark_dirty();
     Some(ControlActivationCallbacks {
         focus_cbs: FocusTransitionCallbacks::default(),
         checked_cbs,
@@ -330,7 +330,7 @@ fn step_slider_control(
         ed.committed_value_on_focus = next_str.clone();
     }
     let (input_cb, change_cb) = extract_input_change_cbs(inner, focused_nid, &next_str);
-    inner.paint_dirty = true;
+    inner.mark_dirty();
     Some(ControlActivationCallbacks {
         focus_cbs: FocusTransitionCallbacks::default(),
         checked_cbs: Vec::new(),
@@ -393,7 +393,7 @@ pub(crate) fn apply_slider_pointer_at(
         ed.committed_value_on_focus = next_str.clone();
     }
     let (input_cb, change_cb) = extract_input_change_cbs(inner, nid, &next_str);
-    inner.paint_dirty = true;
+    inner.mark_dirty();
     Some(ControlActivationCallbacks {
         focus_cbs: FocusTransitionCallbacks::default(),
         checked_cbs: Vec::new(),

@@ -30,7 +30,7 @@ impl ViewTree {
         let handle = inner.stylo.add_stylesheet(StyleSheetOrigin::Author, css);
         inner.stylo_dirty = true;
         inner.fonts_keyframes_dirty = true;
-        inner.paint_dirty = true;
+        inner.mark_dirty();
         handle
     }
 
@@ -58,7 +58,7 @@ impl ViewTree {
         inner.doc_sheet_hash = Some(next_hash);
         inner.stylo_dirty = true;
         inner.fonts_keyframes_dirty = true;
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 
     /// Replaces all author stylesheets (used during live preview hot-patching) and restyles.
@@ -81,7 +81,7 @@ impl ViewTree {
         inner.sparse.clear_transitions();
         inner.stylo_dirty = true;
         inner.fonts_keyframes_dirty = true;
-        inner.paint_dirty = true;
+        inner.mark_dirty();
         let (vw, vh) = inner.last_viewport;
         let _ = sync_viewport_and_flush_restyle(&mut inner, vw, vh);
     }
@@ -91,7 +91,7 @@ impl ViewTree {
         let mut inner = self.inner.borrow_mut();
         inner.embedded_fonts.insert(path_or_key.to_string(), bytes);
         inner.fonts_keyframes_dirty = true;
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 
     /// Records `unstyled` document mode (HTML5 browser-UA baseline remains enabled in Stylo).
@@ -100,7 +100,7 @@ impl ViewTree {
         inner.stylo.set_unstyled(true);
         inner.stylo_dirty = true;
         inner.fonts_keyframes_dirty = true;
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 
     /// Sets host color-scheme preference (`System`, `Light`, or `Dark`).
@@ -113,7 +113,7 @@ impl ViewTree {
         let resolved = resolve_color_scheme(inner.color_scheme_pref, inner.system_color_scheme);
         inner.stylo.set_color_scheme(resolved);
         inner.stylo_dirty = true;
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 
     /// Updates OS-reported dark/light color scheme (effective when preference is `System`).
@@ -126,7 +126,7 @@ impl ViewTree {
         if inner.color_scheme_pref == ColorSchemePreference::System {
             inner.stylo.set_color_scheme(scheme);
             inner.stylo_dirty = true;
-            inner.paint_dirty = true;
+            inner.mark_dirty();
         }
     }
 
@@ -146,7 +146,7 @@ impl ViewTree {
             if next_eff != prev_eff {
                 sync_reduced_motion_root_attr(&mut inner, next_eff);
             }
-            inner.paint_dirty = true;
+            inner.mark_dirty();
         }
     }
 
@@ -160,7 +160,7 @@ impl ViewTree {
             if next_eff != prev_eff {
                 sync_reduced_motion_root_attr(&mut inner, next_eff);
             }
-            inner.paint_dirty = true;
+            inner.mark_dirty();
         }
     }
 
@@ -312,8 +312,9 @@ impl ViewTree {
                 state: init_state,
             });
         }
+        inner.sync_node_stacking_counters(node_id);
         inner.stylo_dirty = true;
-        inner.paint_dirty = true;
+        inner.mark_node_structure_dirty(node_id);
         node_id
     }
 }
@@ -383,8 +384,7 @@ pub(crate) fn set_element_classes_inner(
             node: stylo_id,
             classes: owned,
         });
-        inner.stylo_dirty = true;
-        inner.paint_dirty = true;
+        inner.mark_restyle_pending();
     }
 }
 
@@ -404,8 +404,7 @@ pub(crate) fn set_inline_style_inner(inner: &mut ViewTreeInner, node_id: NodeId,
                     node: stylo_id,
                     css: String::new(),
                 });
-            inner.stylo_dirty = true;
-            inner.paint_dirty = true;
+            inner.mark_restyle_pending();
         }
         return;
     }

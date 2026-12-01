@@ -109,7 +109,7 @@ impl ViewTree {
         } else {
             inner.ensure_scroll(node_id).scroll_y = scroll_y.max(0.0);
         }
-        inner.paint_dirty = true;
+        inner.mark_dirty();
         true
     }
 
@@ -355,7 +355,7 @@ fn extract_remount_snapshot(
     inner.scrollbar_drag = None;
     inner.ime_target = None;
     inner.interaction.reset();
-    inner.paint_dirty = true;
+    inner.mark_dirty();
     for m in old_media.values_mut() {
         if let Some(s) = m.load_scope.take() {
             scopes.push(s);

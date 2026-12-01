@@ -104,7 +104,7 @@ impl ViewTree {
         } else {
             sync_root_children_before_anchor(&mut inner, anchor_id, flat_nodes);
         }
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 
     /// Mounts a reactive `<if>` / `<else-if>` / `<else>` block directly into `parent` without

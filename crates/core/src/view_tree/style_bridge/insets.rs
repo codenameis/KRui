@@ -48,7 +48,7 @@ impl ViewTree {
             let mut inner = self.inner.borrow_mut();
             if inner.viewport_insets != sanitized {
                 inner.viewport_insets = sanitized;
-                inner.paint_dirty = true;
+                inner.mark_dirty();
             }
             if sanitized.ime_bottom > 0.0 {
                 scroll_focused_input_above_ime(&mut inner, sanitized, viewport_height)
@@ -120,7 +120,7 @@ fn scroll_focused_input_above_ime(
         return Vec::new();
     }
     sc.scroll_y = next_scroll;
-    inner.paint_dirty = true;
+    inner.mark_dirty();
     inner
         .listeners(anc_id)
         .and_then(|l| l.on_scroll.clone())
@@ -137,7 +137,7 @@ fn clamp_over_scrolled_containers(inner: &mut ViewTreeInner) -> Vec<std::rc::Rc<
         sc.cached_max_scroll_y = natural_max;
         if sc.scroll_y > natural_max {
             sc.scroll_y = natural_max;
-            inner.paint_dirty = true;
+            inner.mark_dirty();
             if let Some(cb) = inner.listeners(nid).and_then(|l| l.on_scroll.clone()) {
                 callbacks.push(cb);
             }

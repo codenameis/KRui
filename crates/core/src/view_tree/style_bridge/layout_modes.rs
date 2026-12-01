@@ -80,7 +80,7 @@ fn apply_rich_spans_inner(
         return;
     }
     sync_node_text_context(inner, node_id);
-    inner.paint_dirty = true;
+    inner.mark_node_structure_dirty(node_id);
 }
 
 pub(crate) fn hash_rich_spans(spans: &[StyledTextSpan]) -> u64 {

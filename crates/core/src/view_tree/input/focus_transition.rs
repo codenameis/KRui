@@ -153,7 +153,7 @@ pub(crate) fn apply_disabled_state_change(
     if !changed {
         return None;
     }
-    inner.paint_dirty = true;
+    inner.mark_dirty();
     crate::view_tree::sync::notify_selector_state_change(inner, node_id);
     if !disabled {
         return None;

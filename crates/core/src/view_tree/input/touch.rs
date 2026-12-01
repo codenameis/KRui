@@ -181,7 +181,7 @@ impl ViewTree {
                     inner.scrollbar_drag = None;
                     inner.interaction.pointer_capture = None;
                     inner.interaction.pointer_inside_captured = false;
-                    inner.paint_dirty = true;
+                    inner.mark_dirty();
                     crossed = true;
                 }
                 if inner.touch.scrolled && dt_seconds.is_finite() && dt_seconds > 0.0001 {
@@ -229,7 +229,7 @@ impl ViewTree {
                 inner.scrollbar_drag = None;
                 inner.interaction.pointer_capture = None;
                 inner.interaction.pointer_inside_captured = false;
-                inner.paint_dirty = true;
+                inner.mark_dirty();
             }
             (true, was_scrolled, v)
         };
@@ -258,7 +258,7 @@ impl ViewTree {
         inner.scrollbar_drag = None;
         inner.interaction.pointer_capture = None;
         inner.interaction.pointer_inside_captured = false;
-        inner.paint_dirty = true;
+        inner.mark_dirty();
         true
     }
 }

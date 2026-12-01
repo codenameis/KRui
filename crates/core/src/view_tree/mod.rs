@@ -127,8 +127,8 @@ pub(crate) struct ViewTreeInner {
     pub(crate) asset_loader: Option<Arc<dyn krui_ui_types::AssetLoader>>,
     pub(crate) svg_src_cache: HashMap<String, crate::SvgVectorTemplate>,
     pub(crate) scale_factor: f32,
-    pub(crate) paint_dirty: bool,
     pub(crate) damage_tracker: paint_scene::damage_tracker::DamageTracker,
+    pub(crate) incremental: paint_scene::incremental_state::IncrementalState,
     pub(crate) viewport_insets: insets::ViewportInsets,
     pub(crate) touch: touch::TouchTracker,
     pub(crate) animations_paused: bool,
@@ -234,8 +234,8 @@ impl ViewTree {
                 asset_loader: None,
                 svg_src_cache: HashMap::new(),
                 scale_factor: 1.0,
-                paint_dirty: true,
                 damage_tracker: paint_scene::damage_tracker::DamageTracker::default(),
+                incremental: paint_scene::incremental_state::IncrementalState::default(),
                 viewport_insets: insets::ViewportInsets::default(),
                 touch: touch::TouchTracker::default(),
                 animations_paused: false,
@@ -411,13 +411,14 @@ impl ViewTree {
         attach_compiled_node_to_parent(&mut inner, parent, node_id, taffy_node);
         semantics::sync_semantic_visibility(&mut inner, node_id);
         sync_node_text_context(&mut inner, node_id);
-        inner.paint_dirty = true;
+        inner.sync_node_stacking_counters(node_id);
+        inner.mark_node_structure_dirty(node_id);
         node_id
     }
 
     /// Returns `true` if any visual state changed since the last `build_paint_scene`.
     pub fn is_paint_dirty(&self) -> bool {
-        self.inner.borrow().paint_dirty
+        self.inner.borrow().is_paint_dirty()
     }
 
     /// Sets whether the focused `<input>` caret is currently in the visible phase of its blink cycle.
@@ -425,8 +426,15 @@ impl ViewTree {
         let mut inner = self.inner.borrow_mut();
         if inner.caret_visible != visible {
             inner.caret_visible = visible;
-            if inner.a11y_engine.focused_id().is_some() {
-                inner.paint_dirty = true;
+            if let Some(fid) = inner
+                .a11y_engine
+                .focused_id()
+                .and_then(|aid| NodeId::try_from(aid).ok())
+            {
+                inner.mark_node_structure_dirty(fid);
+                return true;
+            } else if inner.a11y_engine.focused_id().is_some() {
+                inner.mark_dirty();
                 return true;
             }
         }
@@ -445,7 +453,7 @@ impl ViewTree {
             for node in inner.nodes.iter_mut().filter(|n| n.alive()) {
                 node.set_text_dirty(true);
             }
-            inner.paint_dirty = true;
+            inner.mark_dirty();
         }
     }
 
@@ -488,7 +496,7 @@ impl ViewTree {
                 value: value.map(str::to_string),
             });
         inner.stylo_dirty = true;
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 
     /// Synchronizes host tier, display silhouette, color depth, and reduced-motion attributes onto `:root`.
@@ -531,7 +539,7 @@ impl ViewTree {
             }
             let cbs = focus_pointer::transition_focus(&mut inner, Some(node_id));
             inner.caret_visible = true;
-            inner.paint_dirty = true;
+            inner.mark_node_structure_dirty(node_id);
             cbs
         };
         focus_cbs.invoke();

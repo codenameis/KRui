@@ -263,3 +263,59 @@ pub fn validate_external_file_path(untrusted_path: &Path) -> Result<PathBuf, Str
     std::fs::canonicalize(untrusted_path)
         .map_err(|e| format!("Failed to canonicalize external path `{path_str}`: {e}"))
 }
+
+/// Safe rectangular region shift hint emitted on clean single-axis integer scroll frames so
+/// GPU backends can copy prior frame pixels via `ShiftScratch` and only redraw the exposed strip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScrollShiftHint {
+    /// Physical-pixel scissor/clip bounds of the scrolled region.
+    pub clip_rect_px: krui_style::DamageRect,
+    /// Horizontal pixel shift applied to prior pixels (`-delta_scroll_x`).
+    pub dx_px: i32,
+    /// Vertical pixel shift applied to prior pixels (`-delta_scroll_y`).
+    pub dy_px: i32,
+}
+
+/// Incremental damage metadata returned alongside relayout status from
+/// [`crate::ViewTree::build_paint_scene_with_damage_into`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FrameDamageOutput {
+    /// Physical-pixel rectangles needing repaint (union with any prior primitive bounds).
+    pub rects: Vec<krui_style::DamageRect>,
+    /// Optional safe GPU scroll-blit hint for pure scroll frames.
+    pub scroll_shift: Option<ScrollShiftHint>,
+    /// `true` when the entire framebuffer must be cleared and redrawn (e.g. first frame or resize).
+    pub full_repaint: bool,
+}
+
+impl FrameDamageOutput {
+    /// Returns fraction `[0.0, 1.0]` of the physical `(phys_w, phys_h)` viewport covered by damage.
+    #[must_use]
+    pub fn damage_area_ratio(&self, phys_w: u32, phys_h: u32) -> f32 {
+        if self.full_repaint {
+            return 1.0;
+        }
+        let total = (phys_w.max(1) as f64) * (phys_h.max(1) as f64);
+        let mut area = 0.0_f64;
+        for r in &self.rects {
+            let x0 = r.x.min(phys_w);
+            let y0 = r.y.min(phys_h);
+            let x1 = r.x.saturating_add(r.width).min(phys_w);
+            let y1 = r.y.saturating_add(r.height).min(phys_h);
+            area += (x1.saturating_sub(x0) as f64) * (y1.saturating_sub(y0) as f64);
+        }
+        (area / total).clamp(0.0, 1.0) as f32
+    }
+}
+
+/// Aggregated Stylo, shaping, culling, retained-cache, and fast-patch counters from [`crate::ViewTree`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SceneBuildPerfStats {
+    pub restyle_passes: u64,
+    pub text_shape_calls: u64,
+    pub restyle_skipped_by_filter: u64,
+    pub lowering_cache_hits: u64,
+    pub cached_subtree_replays: u64,
+    pub slot_fast_patches: u64,
+    pub culled_subtrees: u64,
+}

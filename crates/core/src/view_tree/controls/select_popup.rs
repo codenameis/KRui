@@ -160,13 +160,13 @@ pub(crate) fn open_select_popup(inner: &mut ViewTreeInner, select_id: NodeId) ->
         scroll_y,
         pointer_hovered: false,
     });
-    inner.paint_dirty = true;
+    inner.mark_dirty();
     true
 }
 
 pub(crate) fn close_select_popup(inner: &mut ViewTreeInner) -> bool {
     if inner.overlay.select_popup.take().is_some() {
-        inner.paint_dirty = true;
+        inner.mark_dirty();
         true
     } else {
         false
@@ -231,7 +231,7 @@ pub(crate) fn commit_select_option_index(
         refresh_control_validity_if_needed(inner, select_id);
         sync_node_text_context(inner, select_id);
     }
-    inner.paint_dirty = true;
+    inner.mark_dirty();
     Some(ControlActivationCallbacks {
         focus_cbs: FocusTransitionCallbacks::default(),
         checked_cbs: Vec::new(),
@@ -299,7 +299,7 @@ pub(crate) fn step_open_select_popup(
         geom.inner_clip.height,
         geom.max_scroll_y,
     );
-    inner.paint_dirty = true;
+    inner.mark_dirty();
     true
 }
 
@@ -317,7 +317,7 @@ pub(crate) fn try_handle_select_popup_pointer_move(
         if let Some(popup) = inner.overlay.select_popup.as_mut() {
             if popup.pointer_hovered {
                 popup.pointer_hovered = false;
-                inner.paint_dirty = true;
+                inner.mark_dirty();
             }
         }
         return None;
@@ -341,7 +341,7 @@ pub(crate) fn try_handle_select_popup_pointer_move(
         }
     }
     if changed {
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
     Some(changed)
 }
@@ -361,7 +361,7 @@ pub(crate) fn try_handle_select_popup_scroll(
     let next = (popup.scroll_y - delta_y).clamp(0.0, geom.max_scroll_y);
     if (popup.scroll_y - next).abs() > 0.01 {
         popup.scroll_y = next;
-        inner.paint_dirty = true;
+        inner.mark_dirty();
         Some(true)
     } else {
         Some(false)

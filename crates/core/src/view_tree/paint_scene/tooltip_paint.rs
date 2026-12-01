@@ -17,6 +17,13 @@ const TOOLTIP_VIEWPORT_MARGIN_PX: f32 = 6.0;
 const TOOLTIP_BORDER_WIDTH_PX: f32 = 1.0;
 const TOOLTIP_CORNER_RADIUS_PX: f32 = 6.0;
 
+/// Returns `true` when the hovered node or any ancestor carries a tooltip `title="..."`.
+pub(crate) fn has_active_hover_tooltip_target(inner: &ViewTreeInner) -> bool {
+    inner.overlay.select_popup.is_none()
+        && inner.pressed_node.is_none()
+        && find_hovered_title_anchor(inner).is_some()
+}
+
 /// Emits a viewport-clamped plain tooltip in the Top-Layer (`clip: None`) when the hovered
 /// node or any ancestor has a non-empty `title="..."` attribute.
 pub(crate) fn emit_hover_tooltip_overlay(

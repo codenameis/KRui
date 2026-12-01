@@ -106,7 +106,7 @@ impl ViewTree {
             n.set_text_dirty(true);
         }
         sync_node_text_context(&mut inner, node_id);
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 
     /// Decodes encoded PNG/JPEG/WebP bytes and binds the resulting image to `node_id`.
@@ -207,7 +207,7 @@ impl ViewTree {
         let media = inner.ensure_media(node_id);
         media.image_source = Some(next);
         media.host_mounted_image = true;
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 
     /// Attaches a compiled vector `<svg>` template to `node_id`.
@@ -223,7 +223,7 @@ impl ViewTree {
             n.set_text_dirty(true);
         }
         sync_node_text_context(&mut inner, node_id);
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 
     /// Sets the `href` target on an `<a href="...">` hyperlink node and registers it as focusable.
@@ -234,7 +234,7 @@ impl ViewTree {
             return;
         }
         inner.ensure_media(node_id).link_href = Some(clean);
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 
     /// Returns the hyperlink `href` configured on `node_id`, if any.
@@ -290,7 +290,7 @@ impl ViewTree {
             n.set_text_dirty(true);
         }
         sync_node_text_context(&mut inner, node_id);
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 }
 
@@ -321,7 +321,7 @@ fn schedule_dynamic_image_load(
                 n.set_text_dirty(true);
             }
             sync_node_text_context(&mut inner, node_id);
-            inner.paint_dirty = true;
+            inner.mark_dirty();
             (prev_scope, None)
         } else {
             let load_scope = Scope::new();
@@ -399,7 +399,7 @@ fn apply_async_image_result(
             n.set_text_dirty(true);
         }
         sync_node_text_context(&mut inner, node_id);
-        inner.paint_dirty = true;
+        inner.mark_dirty();
         sc
     };
     if let Some(s) = finished_scope {

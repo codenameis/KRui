@@ -158,7 +158,7 @@ impl ViewTreeInner {
     pub(crate) fn clear_selection_on_node(&mut self, id: NodeId) -> bool {
         if let Some(ed) = self.sparse.text_edits.get_mut(&id) {
             if ed.selection_anchor_char_idx.take().is_some() {
-                self.paint_dirty = true;
+                self.mark_dirty();
                 return true;
             }
         }
@@ -173,7 +173,7 @@ impl ViewTreeInner {
             }
         }
         if changed {
-            self.paint_dirty = true;
+            self.mark_dirty();
         }
         changed
     }
@@ -201,7 +201,7 @@ impl ViewTreeInner {
         }
         crate::view_tree::pointer_vars::update_hover_pointer_coords(self, self.hovered_node, x, y);
         if changed {
-            self.paint_dirty = true;
+            self.mark_dirty();
         }
         let cb = self
             .node(cap_id)
@@ -241,7 +241,7 @@ impl ViewTreeInner {
                     self.interaction.selection_owner = Some(nid);
                 }
             }
-            self.paint_dirty = true;
+            self.mark_dirty();
         } else if origin != FocusOrigin::Pointer {
             self.interaction.focus_origin = FocusOrigin::Programmatic;
         }
@@ -262,7 +262,7 @@ impl ViewTreeInner {
                 }
                 self.interaction.selection_owner = Some(target);
             }
-            self.paint_dirty = true;
+            self.mark_dirty();
         } else if !selectable && new_focus.is_none() {
             if let Some(prev) = self.interaction.selection_owner.take() {
                 self.clear_selection_on_node(prev);
@@ -400,7 +400,7 @@ impl ViewTree {
             if let Some(cid) = cap_opt {
                 crate::view_tree::sync::notify_selector_state_change(&mut inner, cid);
             }
-            inner.paint_dirty = true;
+            inner.mark_dirty();
         }
         had
     }
@@ -446,7 +446,11 @@ impl ViewTree {
             }
         }
         if changed {
-            inner.paint_dirty = true;
+            if inner.incremental.tooltip_drawn_last_frame {
+                inner.mark_dirty();
+            } else {
+                inner.mark_restyle_pending();
+            }
         }
         changed
     }
@@ -465,7 +469,7 @@ impl ViewTree {
         inner.interaction.pointer_inside_captured = false;
         inner.interaction.selection_granularity = SelectionGranularity::Char;
         if changed {
-            inner.paint_dirty = true;
+            inner.mark_dirty();
         }
         changed
     }
@@ -498,7 +502,7 @@ impl ViewTree {
             return false;
         }
         let _ = apply_text_selection_drag(&mut inner, px, py);
-        inner.paint_dirty = true;
+        inner.mark_dirty();
         true
     }
 }

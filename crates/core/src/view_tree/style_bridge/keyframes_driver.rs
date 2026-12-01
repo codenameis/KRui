@@ -234,7 +234,7 @@ fn apply_layout_if_changed(
         crate::view_tree::semantics::set_effective_taffy_layout(inner, node_id, tn, target);
         sync_node_text_context(inner, node_id);
     }
-    inner.paint_dirty = true;
+    inner.mark_dirty();
     true
 }
 
@@ -331,7 +331,7 @@ pub(crate) fn tick_keyframes(inner: &mut ViewTreeInner, dt_seconds: f32) -> usiz
         }
     }
     if any_paint {
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
     for nid in tier2_nodes {
         let _ = sync_node_tier2_layout(inner, nid);
@@ -382,7 +382,7 @@ pub(crate) fn set_node_animations_inner(
         },
     );
     let _ = sync_node_tier2_layout(inner, node_id);
-    inner.paint_dirty = true;
+    inner.mark_dirty();
 }
 
 pub(crate) fn resync_all_keyframes(inner: &mut ViewTreeInner) {
@@ -391,7 +391,7 @@ pub(crate) fn resync_all_keyframes(inner: &mut ViewTreeInner) {
         let _ = sync_node_tier2_layout(inner, nid);
     }
     if !inner.keyframes.nodes.is_empty() {
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 }
 

@@ -267,7 +267,7 @@ pub(crate) fn tick_layout_transitions(inner: &mut ViewTreeInner, dt_ms: f32) -> 
         apply_effective_node_layout_to_taffy(inner, id, lay, fs);
     }
     if has_updates {
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
     inner.sparse.active_layout_transitions.len()
 }

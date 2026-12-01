@@ -99,7 +99,7 @@ impl ViewTree {
             entry.is_pseudo = true;
             entry.pseudo_host = Some(host_id);
         }
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 
     /// Links `backdrop_id` (`::backdrop`) to its host `<dialog>` or `[popover]` without layout impact.
@@ -116,7 +116,7 @@ impl ViewTree {
         }
         inner.ensure_pseudo_pointer(host_id).backdrop_pseudo = Some(backdrop_id);
         crate::view_tree::semantics::sync_semantic_visibility(&mut inner, backdrop_id);
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 
     /// Configures simulated pointer hardware capabilities for `@media (hover: ...)` and `(pointer: ...)`.
@@ -129,7 +129,7 @@ impl ViewTree {
         };
         inner.stylo.set_pointer(kind);
         inner.stylo_dirty = true;
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 }
 
@@ -170,7 +170,11 @@ pub(crate) fn set_node_attr_inner(
         }
         crate::view_tree::sync::sync_node_attrs_to_stylo(inner, node_id);
         crate::view_tree::sync::notify_selector_state_change(inner, node_id);
-        inner.paint_dirty = true;
+        if is_semantic_vis_attr {
+            inner.mark_dirty();
+        } else {
+            inner.mark_restyle_pending();
+        }
     }
 }
 
@@ -242,8 +246,7 @@ pub(crate) fn sync_effective_inline_style(inner: &mut ViewTreeInner, node_id: No
             node: stylo_id,
             css,
         });
-    inner.stylo_dirty = true;
-    inner.paint_dirty = true;
+    inner.mark_restyle_pending();
 }
 
 /// Latches pointerdown-local `(lx, ly)` coordinates onto `hit` and its ancestors without affecting

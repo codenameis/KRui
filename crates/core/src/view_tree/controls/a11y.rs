@@ -325,7 +325,7 @@ impl ViewTree {
                 .map(|cb| (cb, val));
             refresh_control_validity_if_needed(&mut inner, nid);
             sync_node_text_context(&mut inner, nid);
-            inner.paint_dirty = true;
+            inner.mark_dirty();
             (icb, ccb)
         };
         if let Some((cb, v)) = input_cb {

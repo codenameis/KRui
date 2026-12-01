@@ -119,7 +119,7 @@ pub(crate) fn apply_pointer_down_at_opts(
             || dismissed_popup
             || had_sel;
         let focus_cbs = transition_focus_with_origin(inner, None, FocusOrigin::Pointer);
-        inner.paint_dirty = true;
+        inner.mark_dirty();
         return (focus_cbs, None, None, had);
     };
     apply_hit_pointer_down_opts(inner, nid, x, y, mods, timestamp_ms)
@@ -235,7 +235,7 @@ fn apply_hit_pointer_down_opts(
             mods,
         )
     });
-    inner.paint_dirty = true;
+    inner.mark_dirty();
     (focus_cbs, slider_act, ptr_down_cb.zip(ptr_down_ev), true)
 }
 
@@ -304,7 +304,13 @@ fn resolve_pointer_up_inner(
         .then(|| hit_test_hover_node(inner, x, y))
         .flatten();
     if crate::view_tree::pointer_capture::set_hovered_node_and_notify(inner, hover_hit) {
-        inner.paint_dirty = true;
+        if inner.incremental.tooltip_drawn_last_frame
+            || crate::view_tree::tooltip_paint::has_active_hover_tooltip_target(inner)
+        {
+            inner.mark_dirty();
+        } else {
+            inner.mark_restyle_pending();
+        }
     }
     crate::view_tree::pointer_vars::update_hover_pointer_coords(inner, inner.hovered_node, x, y);
     let ptr_up_cb = take_pointer_up_callback(inner, cap.or(release_hit), (x, y), mods);
@@ -329,7 +335,7 @@ fn resolve_pointer_up_inner(
         || click_cb.is_some()
         || fwd_click_cb.is_some();
     if pressed.is_some() || cap.is_some() {
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
     PointerUpPrep {
         ptr_up_cb,

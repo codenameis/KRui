@@ -9,11 +9,8 @@ pub(crate) use crate::view_tree::paint_box_layers::emit_scrollbar_thumb;
 use crate::view_tree::paint_box_layers::{
     emit_base_and_shadow_boxes, emit_extra_box_layers, paint_has_extra_box_layers,
 };
-use crate::view_tree::paint_canvas::{
-    emit_node_indicator_or_canvas_primitives, refresh_dirty_canvases,
-};
+use crate::view_tree::paint_canvas::emit_node_indicator_or_canvas_primitives;
 use crate::view_tree::paint_text::emit_node_text_primitives;
-use crate::view_tree::select_popup_paint::emit_select_popup_overlay;
 use crate::view_tree::{A11yId, NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
@@ -43,32 +40,9 @@ impl ViewTree {
         viewport_h: u32,
         scene: &mut PaintScene,
     ) -> (bool, Vec<DamageRect>) {
-        let did_relayout =
-            relayout_roots_if_dirty(&mut self.inner.borrow_mut(), viewport_w, viewport_h);
-        refresh_dirty_canvases(self);
-
-        let mut inner = self.inner.borrow_mut();
-        let (clear_color, prop_node) = crate::view_tree::sync::resolve_canvas_clear_color(&inner);
-        inner.propagated_canvas_node = prop_node;
-        scene.width = viewport_w;
-        scene.height = viewport_h;
-        scene.clear_color = clear_color;
-        scene.scale_factor = inner.scale_factor;
-        scene.primitives.clear();
-        crate::view_tree::stacking::emit_stacked_paint_scene(
-            &mut inner,
-            (viewport_w, viewport_h),
-            scene,
-        );
-        emit_select_popup_overlay(&mut inner, scene);
-        crate::view_tree::tooltip_paint::emit_hover_tooltip_overlay(
-            &mut inner,
-            (viewport_w as f32, viewport_h as f32),
-            scene,
-        );
-        inner.paint_dirty = false;
-        let dirty = inner.damage_tracker.compute_damage(scene);
-        (did_relayout, dirty)
+        let (did_relayout, out) =
+            self.build_paint_scene_with_damage_into(viewport_w, viewport_h, scene);
+        (did_relayout, out.rects)
     }
 
     /// Computes layout when the tree or viewport is dirty and assembles a `PaintScene`,
@@ -99,7 +73,11 @@ fn run_layout_pass(inner: &mut ViewTreeInner, vw: f32, vh: f32) -> bool {
     })
 }
 
-fn relayout_roots_if_dirty(inner: &mut ViewTreeInner, viewport_w: u32, viewport_h: u32) -> bool {
+pub(crate) fn relayout_roots_if_dirty(
+    inner: &mut ViewTreeInner,
+    viewport_w: u32,
+    viewport_h: u32,
+) -> bool {
     let (vw, vh) = (viewport_w as f32, viewport_h as f32);
     let _ = crate::view_tree::sync::sync_viewport_and_flush_restyle(inner, vw, vh);
     let mut did_relayout = run_layout_pass(inner, vw, vh);
@@ -248,7 +226,7 @@ fn node_has_text_or_input(inner: &ViewTreeInner, node_id: NodeId, n: &ElementNod
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct NodePaintFrame {
+pub(crate) struct NodePaintFrame {
     pub(super) node_id: NodeId,
     pub(super) layout: krui_style::LayoutStyle,
     pub(super) effective_paint: krui_style::PaintStyle,

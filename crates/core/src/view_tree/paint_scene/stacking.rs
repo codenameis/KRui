@@ -21,8 +21,8 @@ use crate::view_tree::clip_path_resolve::resolve_clip_path;
 use crate::view_tree::clip_shape::{compute_child_clip_layer, ClipState, LocalClipLayer};
 use crate::view_tree::node::ElementNode;
 use crate::view_tree::paint::{
-    emit_node_self_box_primitives, emit_node_self_content_primitives, emit_scrollbar_thumb,
-    prepare_node_paint_frame, NodePaintFrame,
+    emit_node_self_box_primitives, emit_node_self_content_primitives, prepare_node_paint_frame,
+    NodePaintFrame,
 };
 use crate::view_tree::semantics::is_node_semantically_hidden;
 use crate::view_tree::{NodeId, ViewTreeInner};
@@ -40,7 +40,7 @@ pub(super) struct HoistedClipWrap {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct StackEnv {
+pub(crate) struct StackEnv {
     pub(super) scroll: (f32, f32),
     pub(super) clip: ClipState,
     pub(super) hoisted_clip: Option<HoistedClipWrap>,
@@ -94,7 +94,7 @@ pub(super) fn emit_with_hoisted_clip(
     }
 }
 
-pub(super) fn creates_stacking_context(
+pub(crate) fn creates_stacking_context(
     n: &ElementNode,
     eff_paint: &PaintStyle,
     is_root: bool,
@@ -116,7 +116,7 @@ pub(super) fn creates_stacking_context(
         || !eff_paint.filter.is_identity()
 }
 
-pub(super) fn is_flex_or_grid(d: DisplayMode) -> bool {
+pub(crate) fn is_flex_or_grid(d: DisplayMode) -> bool {
     matches!(
         d,
         DisplayMode::Flex | DisplayMode::InlineFlex | DisplayMode::Grid | DisplayMode::InlineGrid
@@ -137,25 +137,9 @@ struct SceneFastFlags {
 }
 
 fn scan_scene_fast_flags(inner: &ViewTreeInner) -> SceneFastFlags {
-    let mut any_top_layer = !inner.open_popovers.is_empty();
-    let mut any_neg_z = false;
-    for n in &inner.nodes {
-        if !n.alive() {
-            continue;
-        }
-        if !any_top_layer && !n.is_anchor() && n._tag == "dialog" {
-            any_top_layer = true;
-        }
-        if !any_neg_z && n.style.layout.has_z_index && n.style.layout.z_index < 0 {
-            any_neg_z = true;
-        }
-        if any_top_layer && any_neg_z {
-            break;
-        }
-    }
     SceneFastFlags {
-        any_top_layer,
-        any_neg_z,
+        any_top_layer: !inner.open_popovers.is_empty() || inner.incremental.live_dialog_count > 0,
+        any_neg_z: inner.incremental.live_neg_z_count > 0,
     }
 }
 
@@ -245,6 +229,31 @@ pub(super) fn emit_stacking_context(
     if !is_top_layer && env.any_top_layer && is_top_layer_node(inner, node_id) {
         return;
     }
+    if !is_top_layer
+        && crate::view_tree::paint_scene::retained_cache::subtree_culled_by_viewport(
+            inner, node_id, &env,
+        )
+    {
+        inner.incremental.perf_stats.culled_subtrees += 1;
+        return;
+    }
+    if !is_top_layer
+        && crate::view_tree::paint_scene::retained_cache::try_replay_cached_subtree(
+            inner, node_id, &env, true, scene,
+        )
+    {
+        return;
+    }
+    let start_len = scene.primitives.len();
+    let track_cache = !is_top_layer && !inner.roots.contains(&node_id);
+    if track_cache {
+        let reusable =
+            !crate::view_tree::paint_scene::retained_cache::node_is_cache_hostile(inner, node_id);
+        inner
+            .incremental
+            .retained_cache
+            .push_capture_scope(reusable);
+    }
     let Some(mut frame) = prepare_node_paint_frame(
         inner,
         node_id,
@@ -254,8 +263,32 @@ pub(super) fn emit_stacking_context(
         (env.opacity, env.inherited_color),
         is_top_layer,
     ) else {
+        if track_cache {
+            let _ = inner.incremental.retained_cache.pop_capture_scope();
+        }
         return;
     };
+    if !emit_sc_prepared_body(inner, &mut frame, env, is_top_layer, start_len, scene) {
+        if track_cache {
+            let _ = inner.incremental.retained_cache.pop_capture_scope();
+        }
+        return;
+    }
+    if track_cache {
+        crate::view_tree::paint_scene::retained_cache::finish_subtree_capture(
+            inner, node_id, &env, true, start_len, true, scene,
+        );
+    }
+}
+
+fn emit_sc_prepared_body(
+    inner: &mut ViewTreeInner,
+    frame: &mut NodePaintFrame,
+    env: StackEnv,
+    is_top_layer: bool,
+    start_len: usize,
+    scene: &mut PaintScene,
+) -> bool {
     let resolved_clip_path = frame
         .effective_paint
         .clip_path
@@ -263,23 +296,35 @@ pub(super) fn emit_stacking_context(
     let Sc3dEnter::Continue {
         child_3d,
         pushed_layer,
-    } = paint_3d::enter_stacking_context_3d(inner, &mut frame, env, resolved_clip_path, scene)
+    } = paint_3d::enter_stacking_context_3d(inner, frame, env, resolved_clip_path, scene)
     else {
-        return;
+        return false;
     };
     if frame.self_visible {
-        emit_node_self_box_primitives(&frame, scene);
+        emit_node_self_box_primitives(frame, scene);
     }
     if frame.child_len == 0 {
         if frame.self_visible {
-            emit_node_self_content_primitives(inner, &frame, scene);
+            emit_node_self_content_primitives(inner, frame, scene);
+        }
+        if !is_top_layer && !pushed_layer {
+            crate::view_tree::paint_scene::retained_cache::record_node_slot_if_active(
+                inner,
+                frame,
+                &env,
+                start_len,
+                scene.primitives.len(),
+                true,
+                scene,
+            );
         }
     } else {
-        emit_sc_clipped_body(inner, &frame, env, child_3d, scene);
+        emit_sc_clipped_body(inner, frame, env, child_3d, scene);
     }
     if pushed_layer {
         scene.primitives.push(DrawPrimitive::PopLayer);
     }
+    true
 }
 
 fn emit_sc_clipped_body(
@@ -342,16 +387,8 @@ fn emit_sc_clipped_body(
         scene.primitives.push(DrawPrimitive::PopLayer);
     }
     if is_scroll {
-        emit_scrollbar_thumb(
-            scene,
-            frame.world_rect,
-            frame.scroll.1 .1,
-            frame.scroll.2,
-            frame.clip,
-            frame.effective_transform,
-            frame.effective_opacity,
-            frame.layout.scrollbar_width,
-            frame.effective_paint.scrollbar_color,
+        crate::view_tree::paint_scene::slot_patch::record_scroll_slot_and_thumb(
+            inner, frame, next_clip, local_clip, scene,
         );
     }
 }

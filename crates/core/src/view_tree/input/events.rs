@@ -129,7 +129,7 @@ impl ViewTree {
                 }
             }
             if changed {
-                inner.paint_dirty = true;
+                inner.mark_dirty();
             }
             (focus_cbs, changed, false)
         };
@@ -310,7 +310,7 @@ impl ViewTree {
             changed = true;
         }
         if changed {
-            inner.paint_dirty = true;
+            inner.mark_dirty();
         }
         changed
     }

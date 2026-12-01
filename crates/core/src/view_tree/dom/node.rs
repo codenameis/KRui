@@ -229,6 +229,7 @@ impl ElementNode {
             NodeFlags::IS_PROGRESS,
             tag == krui_style::HtmlTag::Progress.as_str(),
         );
+        flags.set(NodeFlags::SUBTREE_PAINT_DIRTY, true);
         Self {
             id,
             flags,
@@ -258,6 +259,7 @@ impl ElementNode {
         let mut flags = NodeFlags::default();
         flags.set(NodeFlags::ALIVE, true);
         flags.set(NodeFlags::IS_ANCHOR, true);
+        flags.set(NodeFlags::SUBTREE_PAINT_DIRTY, true);
         Self {
             id,
             flags,
@@ -383,8 +385,30 @@ impl ElementNode {
         self.flags.set(NodeFlags::HAS_DYNAMIC_TEXT_BINDING, v);
     }
 
+    #[inline]
+    pub(crate) const fn is_subtree_paint_dirty(&self) -> bool {
+        self.flags.contains(NodeFlags::SUBTREE_PAINT_DIRTY)
+    }
+
+    #[inline]
+    pub(crate) fn set_subtree_paint_dirty(&mut self, v: bool) {
+        self.flags.set(NodeFlags::SUBTREE_PAINT_DIRTY, v);
+    }
+
+    #[inline]
+    pub(crate) const fn has_fixed_or_top_layer_descendant(&self) -> bool {
+        self.flags
+            .contains(NodeFlags::HAS_FIXED_OR_TOP_LAYER_DESCENDANT)
+    }
+
+    #[inline]
+    pub(crate) const fn has_unbounded_visual(&self) -> bool {
+        self.flags.contains(NodeFlags::HAS_UNBOUNDED_VISUAL)
+    }
+
     pub(crate) fn clear_for_unmount(&mut self) -> Option<krui_layout::LayoutNodeId> {
         self.flags.set(NodeFlags::ALIVE, false);
+        self.flags.set(NodeFlags::SUBTREE_PAINT_DIRTY, true);
         #[cfg(feature = "preview")]
         self.preview_path_key.clear();
         self.text.clear();

@@ -1,0 +1,306 @@
+//! Task 5 tests: O(1) stacking flags, viewport culling, retained subtree cache,
+//! `PaintSlot` fast-patch, `FrameDamageOutput`, and `ScrollShiftHint`.
+
+#![forbid(unsafe_code)]
+
+use krui::*;
+
+#[derive(Clone, Copy, PartialEq)]
+struct ItemId {
+    id: usize,
+}
+
+fn make_items(n: usize) -> Signal<Vec<ItemId>> {
+    Signal::new((0..n).map(|id| ItemId { id }).collect())
+}
+
+fn bounding_mode() -> DamageTrackingMode {
+    DamageTrackingMode::BoundingRects {
+        split_area_ratio_x10: 15,
+        max_rects_per_commit: 32,
+    }
+}
+
+fn px_at(fb: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] {
+    let i = ((y * w + x) * 4) as usize;
+    [fb[i], fb[i + 1], fb[i + 2], fb[i + 3]]
+}
+
+#[test]
+fn o1_stacking_flags_match_behavior_across_mount_z_change_and_unmount() {
+    let show_dialog = Signal::new(false);
+    let neg_z = Signal::new(false);
+
+    let mut tree = ViewTree::new();
+    tree.mount_with(move || {
+        krui!(
+            r#"
+            <style>
+                #stage { position: relative; width: 300px; height: 200px; background: #101010; }
+                .mid { position: relative; width: 120px; height: 120px; background: #16a34a; }
+                .back { position: absolute; left: 20px; top: 20px; width: 80px; height: 80px; background: #dc2626; }
+                .back.neg-true { z-index: -1; }
+                dialog { position: fixed; left: 40px; top: 40px; width: 100px; height: 100px; background: #2563eb; border: none; }
+            </style>
+            <div id="stage">
+                <div class="mid"></div>
+                <div class="back neg-{neg_z}"></div>
+                <if test="{show_dialog}">
+                    <dialog id="dlg" open="true"></dialog>
+                </if>
+            </div>
+            "#
+        )
+    });
+
+    let (s0, _) = tree.build_paint_scene(300, 200);
+    let mut cpu = TinySkiaRenderer::new(300, 200, GpuResourceLimits::default());
+    let _ = cpu.render_scene(&s0);
+    let p0 = px_at(cpu.framebuffer_rgba().expect("fb"), 300, 40, 40);
+    assert!(
+        p0[0] > 200 && p0[1] < 60,
+        "expected red .back initially, got {p0:?}"
+    );
+
+    neg_z.set(true);
+    let (s1, _) = tree.build_paint_scene(300, 200);
+    let _ = cpu.render_scene(&s1);
+    let p1 = px_at(cpu.framebuffer_rgba().expect("fb"), 300, 40, 40);
+    assert!(
+        p1[1] > 140 && p1[0] < 60,
+        "expected green .mid over negative-z child, got {p1:?}"
+    );
+
+    show_dialog.set(true);
+    let (s2, _) = tree.build_paint_scene(300, 200);
+    let _ = cpu.render_scene(&s2);
+    let p2 = px_at(cpu.framebuffer_rgba().expect("fb"), 300, 50, 50);
+    assert!(
+        p2[2] > 200,
+        "expected blue <dialog> in top layer, got {p2:?}"
+    );
+
+    show_dialog.set(false);
+    neg_z.set(false);
+    let (s3, _) = tree.build_paint_scene(300, 200);
+    let _ = cpu.render_scene(&s3);
+    let p3 = px_at(cpu.framebuffer_rgba().expect("fb"), 300, 40, 40);
+    assert!(
+        p3[0] > 200 && p3[1] < 60,
+        "expected red .back restored after unmount, got {p3:?}"
+    );
+}
+
+#[test]
+fn viewport_culling_skips_offscreen_subtrees_but_preserves_fixed_and_shadow_protrusions() {
+    let items = make_items(120);
+    let mut tree = ViewTree::new();
+    tree.mount_with(move || {
+        krui!(
+            r#"
+            <style>
+                #page { display: flex; flex-direction: column; width: 400px; }
+                .row { width: 400px; height: 80px; background: #1e293b; flex-shrink: 0; }
+                .offscreen-host { width: 400px; height: 80px; background: #0f172a; }
+                .fixed-badge { position: fixed; left: 12px; top: 12px; width: 40px; height: 40px; background: #22c55e; }
+                .shadow-just-below { width: 100px; height: 40px; background: #ffffff; box-shadow: 0 -24px 30px 4px #ef4444; }
+            </style>
+            <div id="page">
+                <for each="{it in items}" key="{it.id}">
+                    <div class="row"><div class="inner">item</div></div>
+                </for>
+                <div class="shadow-just-below"></div>
+                <div class="offscreen-host">
+                    <div id="badge" class="fixed-badge"></div>
+                </div>
+            </div>
+            "#
+        )
+    });
+
+    tree.reset_perf_scene_stats();
+    let mut scene = PaintScene::new(400, 400, Color::TRANSPARENT);
+    let _ = tree.build_paint_scene_with_damage_into(400, 400, &mut scene);
+    let stats = tree.perf_scene_stats();
+    assert!(
+        stats.culled_subtrees >= 50,
+        "expected >= 50 offscreen subtrees culled, got {:?}",
+        stats
+    );
+
+    let mut cpu = TinySkiaRenderer::new(400, 400, GpuResourceLimits::default());
+    let _ = cpu.render_scene(&scene);
+    let badge_px = px_at(cpu.framebuffer_rgba().expect("fb"), 400, 24, 24);
+    assert!(
+        badge_px[1] > 180 && badge_px[0] < 40,
+        "fixed descendant inside offscreen host must NEVER be culled, got {badge_px:?}"
+    );
+}
+
+#[test]
+fn retained_subtree_cache_replays_clean_siblings_bit_identically() {
+    let hot = Signal::new(false);
+    let mut tree = ViewTree::new();
+    tree.set_damage_tracking_mode(bounding_mode());
+    tree.mount_with(move || {
+        krui!(
+            r#"
+            <style>
+                #list { display: flex; flex-direction: column; gap: 6px; width: 320px; padding: 8px; }
+                .card { padding: 8px; background: #1e293b; border-radius: 6px; color: #f8fafc; }
+                .card.hot-true { background: #dc2626; }
+            </style>
+            <div id="list">
+                <div class="card hot-{hot}"><span>Card Zero</span></div>
+                <div class="card"><span>Card One</span></div>
+                <div class="card"><span>Card Two</span></div>
+                <div class="card"><span>Card Three</span></div>
+            </div>
+            "#
+        )
+    });
+
+    let mut scene = PaintScene::new(320, 400, Color::TRANSPARENT);
+    let _ = tree.build_paint_scene_with_damage_into(320, 400, &mut scene);
+
+    tree.reset_perf_scene_stats();
+    hot.set(true);
+    let _ = tree.build_paint_scene_with_damage_into(320, 400, &mut scene);
+    let stats = tree.perf_scene_stats();
+    assert!(
+        stats.cached_subtree_replays >= 3 || stats.slot_fast_patches >= 1,
+        "expected retained subtree replays across clean siblings or slot fast-patch, got {:?}",
+        stats
+    );
+
+    let hot_cold = Signal::new(true);
+    let mut fresh_tree = ViewTree::new();
+    fresh_tree.mount_with(move || {
+        krui!(
+            r#"
+            <style>
+                #list { display: flex; flex-direction: column; gap: 6px; width: 320px; padding: 8px; }
+                .card { padding: 8px; background: #1e293b; border-radius: 6px; color: #f8fafc; }
+                .card.hot-true { background: #dc2626; }
+            </style>
+            <div id="list">
+                <div class="card hot-{hot_cold}"><span>Card Zero</span></div>
+                <div class="card"><span>Card One</span></div>
+                <div class="card"><span>Card Two</span></div>
+                <div class="card"><span>Card Three</span></div>
+            </div>
+            "#
+        )
+    });
+    let (cold_scene, _) = fresh_tree.build_paint_scene(320, 400);
+    assert_eq!(scene.primitives, cold_scene.primitives);
+}
+
+#[test]
+fn paint_slot_fast_patch_emits_narrow_damage_and_matches_cold_build() {
+    let hot_is_1 = Signal::new(false);
+    let mut tree = ViewTree::new();
+    tree.set_damage_tracking_mode(bounding_mode());
+    tree.mount_with(move || {
+        krui!(
+            r#"
+            <style>
+                #grid { display: flex; flex-wrap: wrap; width: 400px; height: 400px; }
+                .cell { width: 36px; height: 36px; margin: 2px; background: #334155; border-radius: 4px; }
+                .cell.hot-true { background: #ef4444; }
+            </style>
+            <div id="grid">
+                <div class="cell"></div>
+                <div id="target-cell" class="cell hot-{hot_is_1}"></div>
+                <div class="cell"></div>
+                <div class="cell"></div>
+            </div>
+            "#
+        )
+    });
+
+    let mut scene = PaintScene::new(400, 400, Color::TRANSPARENT);
+    let _ = tree.build_paint_scene_with_damage_into(400, 400, &mut scene);
+
+    tree.reset_perf_scene_stats();
+    hot_is_1.set(true);
+    let (did_relayout, dmg) = tree.build_paint_scene_with_damage_into(400, 400, &mut scene);
+    assert!(!did_relayout);
+    let stats = tree.perf_scene_stats();
+    assert!(
+        stats.slot_fast_patches >= 1,
+        "expected paint-only class toggle to use PaintSlot fast-patch, got {:?}",
+        stats
+    );
+    let ratio = dmg.damage_area_ratio(400, 400);
+    assert!(
+        ratio > 0.0 && ratio < 0.10,
+        "expected tight <10% damage ratio, got {ratio} ({dmg:?})"
+    );
+}
+
+#[test]
+fn scroll_shift_hint_is_emitted_only_without_fixed_descendants() {
+    let rows = make_items(40);
+    let mut tree = ViewTree::new();
+    tree.set_damage_tracking_mode(bounding_mode());
+    tree.mount_with(move || {
+        krui!(
+            r#"
+            <style>
+                #scroller { width: 200px; height: 200px; overflow-y: scroll; background: #0f172a; }
+                .item { width: 180px; height: 24px; background: #1e293b; }
+            </style>
+            <div id="scroller">
+                <for each="{it in rows}" key="{it.id}">
+                    <div class="item"></div>
+                </for>
+            </div>
+            "#
+        )
+    });
+
+    let scroller = tree.find_by_id("scroller").expect("scroller");
+    let mut scene = PaintScene::new(200, 200, Color::TRANSPARENT);
+    let _ = tree.build_paint_scene_with_damage_into(200, 200, &mut scene);
+
+    assert!(tree.set_scroll_offsets(scroller, 0.0, 20.0));
+    let (relayout, dmg) = tree.build_paint_scene_with_damage_into(200, 200, &mut scene);
+    assert!(!relayout);
+    let hint = dmg
+        .scroll_shift
+        .expect("expected ScrollShiftHint on simple integer vertical scroll");
+    assert_eq!(hint.dx_px, 0);
+    assert_eq!(hint.dy_px, -20);
+
+    let unsafe_rows = make_items(30);
+    let mut unsafe_tree = ViewTree::new();
+    unsafe_tree.set_damage_tracking_mode(bounding_mode());
+    unsafe_tree.mount_with(move || {
+        krui!(
+            r#"
+            <style>
+                #scroller { width: 200px; height: 200px; overflow-y: scroll; }
+                .item { width: 180px; height: 40px; }
+                .pin { position: fixed; top: 8px; left: 8px; width: 20px; height: 20px; background: #22c55e; }
+            </style>
+            <div id="scroller">
+                <div class="pin"></div>
+                <for each="{it in unsafe_rows}" key="{it.id}">
+                    <div class="item"></div>
+                </for>
+            </div>
+            "#
+        )
+    });
+    let sc2 = unsafe_tree.find_by_id("scroller").expect("sc2");
+    let mut s2 = PaintScene::new(200, 200, Color::TRANSPARENT);
+    let _ = unsafe_tree.build_paint_scene_with_damage_into(200, 200, &mut s2);
+    assert!(unsafe_tree.set_scroll_offsets(sc2, 0.0, 20.0));
+    let (_, dmg2) = unsafe_tree.build_paint_scene_with_damage_into(200, 200, &mut s2);
+    assert!(
+        dmg2.scroll_shift.is_none(),
+        "scroll container with fixed descendant must disable ScrollShiftHint, got {:?}",
+        dmg2.scroll_shift
+    );
+}

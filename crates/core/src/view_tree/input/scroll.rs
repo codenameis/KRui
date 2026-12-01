@@ -233,16 +233,16 @@ pub(crate) fn try_start_scrollbar_pointer_down(
     let ratio = ((ly - geom.track_top - grab) / geom.movable_track_height.max(1.0)).clamp(0.0, 1.0);
     let new_scroll = (ratio * geom.max_scroll_y).clamp(0.0, geom.max_scroll_y);
     inner.scrollbar_drag = Some((nid, grab));
-    let mut dirty = false;
+    let mut scroll_delta = 0.0_f32;
     {
         let sc = inner.ensure_scroll(nid);
         if (sc.scroll_y - new_scroll).abs() > 0.01 {
+            scroll_delta = new_scroll - sc.scroll_y;
             sc.scroll_y = new_scroll;
-            dirty = true;
         }
     }
-    if dirty {
-        inner.paint_dirty = true;
+    if scroll_delta.abs() > 0.01 {
+        inner.mark_scroll_dirty(nid, 0.0, scroll_delta);
         Some(inner.listeners(nid).and_then(|l| l.on_scroll.clone()))
     } else {
         Some(None)
@@ -266,16 +266,16 @@ pub(crate) fn apply_scrollbar_pointer_drag(
     let geom = compute_scrollbar_geometry(rect, scroll_y, max_scroll_y, sw)?;
     let ratio = ((ly - geom.track_top - grab) / geom.movable_track_height.max(1.0)).clamp(0.0, 1.0);
     let new_scroll = (ratio * geom.max_scroll_y).clamp(0.0, geom.max_scroll_y);
-    let mut dirty = false;
+    let mut scroll_delta = 0.0_f32;
     {
         let sc = inner.ensure_scroll(nid);
         if (sc.scroll_y - new_scroll).abs() > 0.01 {
+            scroll_delta = new_scroll - sc.scroll_y;
             sc.scroll_y = new_scroll;
-            dirty = true;
         }
     }
-    if dirty {
-        inner.paint_dirty = true;
+    if scroll_delta.abs() > 0.01 {
+        inner.mark_scroll_dirty(nid, 0.0, scroll_delta);
         let cb = inner.listeners(nid).and_then(|l| l.on_scroll.clone());
         Some((cb, true))
     } else {
@@ -383,6 +383,7 @@ fn apply_scroll_step_on_node(
             if let Some(cb) = inner.listeners(nid).and_then(|l| l.on_scroll.clone()) {
                 scroll_cbs.push(cb);
             }
+            inner.mark_scroll_dirty(nid, 0.0, applied);
             return true;
         }
     }
@@ -441,8 +442,8 @@ impl ViewTree {
                 }
                 cur = inner.node(nid).and_then(|n| n.parent);
             }
-            if any_changed {
-                inner.paint_dirty = true;
+            if any_changed && !inner.is_paint_dirty() {
+                inner.mark_dirty();
             }
             (cbs, any_changed)
         };
@@ -467,17 +468,17 @@ impl ViewTree {
                 KEYBOARD_SCROLL_LINE_STEP_PX
             };
             let signed_delta = if down { step } else { -step };
-            let mut moved = false;
+            let mut scroll_delta = 0.0_f32;
             {
                 let sc = inner.ensure_scroll(nid);
                 let next_scroll = (sc.scroll_y + signed_delta).clamp(0.0, sc.cached_max_scroll_y);
                 if (sc.scroll_y - next_scroll).abs() > 0.01 {
+                    scroll_delta = next_scroll - sc.scroll_y;
                     sc.scroll_y = next_scroll;
-                    moved = true;
                 }
             }
-            if moved {
-                inner.paint_dirty = true;
+            if scroll_delta.abs() > 0.01 {
+                inner.mark_scroll_dirty(nid, 0.0, scroll_delta);
                 (inner.listeners(nid).and_then(|l| l.on_scroll.clone()), true)
             } else {
                 (None, false)
@@ -523,10 +524,12 @@ impl ViewTree {
         sc.cached_max_scroll_y = max_y;
         let nx = scroll_x.clamp(0.0, max_x);
         let ny = scroll_y.clamp(0.0, max_y);
-        if (sc.scroll_x - nx).abs() > 0.01 || (sc.scroll_y - ny).abs() > 0.01 {
+        let dx = nx - sc.scroll_x;
+        let dy = ny - sc.scroll_y;
+        if dx.abs() > 0.01 || dy.abs() > 0.01 {
             sc.scroll_x = nx;
             sc.scroll_y = ny;
-            inner.paint_dirty = true;
+            inner.mark_scroll_dirty(node_id, dx, dy);
             true
         } else {
             false

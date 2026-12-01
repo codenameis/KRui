@@ -114,9 +114,14 @@ pub(crate) fn update_world_rects_recursive(
         (w, (w.x, w.y))
     };
     let mut size_changed = false;
+    let mut geom_changed = false;
     if let Some(node) = inner.node_mut(node_id) {
         let width_changed = (node.world_rect.width - world.width).abs() > 0.05;
-        size_changed = width_changed || (node.world_rect.height - world.height).abs() > 0.01;
+        let height_changed = (node.world_rect.height - world.height).abs() > 0.01;
+        let moved = (node.world_rect.x - world.x).abs() > 0.05
+            || (node.world_rect.y - world.y).abs() > 0.05;
+        size_changed = width_changed || height_changed;
+        geom_changed = size_changed || moved;
         let is_single_line = matches!(
             node.role,
             SemanticRole::Button | SemanticRole::TextInput | SemanticRole::PasswordInput
@@ -138,6 +143,7 @@ pub(crate) fn update_world_rects_recursive(
         };
         update_world_rects_recursive(inner, child_id, child_origin.0, child_origin.1);
     }
+    finish_subtree_bounds_and_flags(inner, node_id, disp, pos, world, geom_changed);
     if is_scroll {
         let max_scroll_x = compute_max_scroll_x(inner, node_id);
         let max_scroll_y = compute_max_scroll_y(inner, node_id);
@@ -146,5 +152,115 @@ pub(crate) fn update_world_rects_recursive(
         sc.cached_max_scroll_y = max_scroll_y;
         sc.scroll_x = sc.scroll_x.clamp(0.0, max_scroll_x);
         sc.scroll_y = sc.scroll_y.clamp(0.0, max_scroll_y);
+    }
+}
+
+fn pad_rect_for_shadow(mut acc: LayoutRect, s: krui_style::BoxShadow) -> LayoutRect {
+    let blur_spread = s.blur_radius.max(0.0) * 2.5 + s.spread_radius.max(0.0);
+    let left = (blur_spread - s.offset_x).max(0.0);
+    let right = (blur_spread + s.offset_x).max(0.0);
+    let top = (blur_spread - s.offset_y).max(0.0);
+    let bottom = (blur_spread + s.offset_y).max(0.0);
+    acc.x -= left;
+    acc.y -= top;
+    acc.width += left + right;
+    acc.height += top + bottom;
+    acc
+}
+
+fn union_rect_opt(dst: &mut Option<LayoutRect>, r: LayoutRect) {
+    *dst = Some(match *dst {
+        None => r,
+        Some(a) => {
+            let x0 = a.x.min(r.x);
+            let y0 = a.y.min(r.y);
+            let x1 = (a.x + a.width).max(r.x + r.width);
+            let y1 = (a.y + a.height).max(r.y + r.height);
+            LayoutRect {
+                x: x0,
+                y: y0,
+                width: (x1 - x0).max(0.0),
+                height: (y1 - y0).max(0.0),
+            }
+        }
+    });
+}
+
+fn finish_subtree_bounds_and_flags(
+    inner: &mut ViewTreeInner,
+    node_id: NodeId,
+    disp: DisplayMode,
+    pos: PositionMode,
+    world: LayoutRect,
+    geom_changed: bool,
+) {
+    use crate::view_tree::dom::sparse_tables::NodeFlags;
+    let open_popover = inner.open_popovers.contains(&node_id);
+    let (own_fixed_or_tl, own_unbounded, paint, children) = {
+        let Some(n) = inner.node(node_id) else {
+            return;
+        };
+        let f = matches!(pos, PositionMode::Fixed | PositionMode::Sticky)
+            || (!n.is_anchor() && n._tag == "dialog")
+            || open_popover;
+        let u = n.style.paint.has_non_identity_transform()
+            || n.style.paint.standalone_transform.perspective_px.is_some()
+            || n.style.paint.standalone_transform.preserve_3d;
+        (f, u, n.style.paint, n.children.clone())
+    };
+    let mut fixed_or_tl = own_fixed_or_tl;
+    let mut unbounded = own_unbounded;
+    let mut any_dirty = geom_changed;
+    let mut bounds_opt: Option<LayoutRect> = None;
+
+    if disp != DisplayMode::None && disp != DisplayMode::Contents {
+        let mut own_r = world;
+        let extra = paint.outline_width.max(0.0)
+            + paint.outline_offset.max(0.0)
+            + paint.filter.blur_px.max(0.0) * 2.5;
+        if extra > 0.0 {
+            own_r.x -= extra;
+            own_r.y -= extra;
+            own_r.width += extra * 2.0;
+            own_r.height += extra * 2.0;
+        }
+        if let Some(s) = paint.box_shadow {
+            union_rect_opt(&mut bounds_opt, pad_rect_for_shadow(own_r, s));
+        }
+        if let Some(s) = paint.secondary_shadow {
+            union_rect_opt(&mut bounds_opt, pad_rect_for_shadow(own_r, s));
+        }
+        for s in paint.shadow_stack.as_slice() {
+            union_rect_opt(&mut bounds_opt, pad_rect_for_shadow(own_r, *s));
+        }
+        if own_r.width > 0.0 || own_r.height > 0.0 || extra > 0.0 {
+            union_rect_opt(&mut bounds_opt, own_r);
+        }
+    }
+    for cid in children {
+        let cb = inner.subtree_visual_bounds(cid);
+        if cb.width > 0.0 || cb.height > 0.0 || cb.x != 0.0 || cb.y != 0.0 {
+            union_rect_opt(&mut bounds_opt, cb);
+        }
+        if let Some(c) = inner.node(cid) {
+            fixed_or_tl |= c.has_fixed_or_top_layer_descendant();
+            unbounded |= c.has_unbounded_visual();
+            any_dirty |= c.is_subtree_paint_dirty();
+        }
+    }
+    let final_bounds = bounds_opt.unwrap_or(LayoutRect {
+        x: world.x,
+        y: world.y,
+        width: 0.0,
+        height: 0.0,
+    });
+    inner.set_subtree_visual_bounds(node_id, final_bounds);
+    if let Some(n) = inner.node_mut(node_id) {
+        n.flags
+            .set(NodeFlags::HAS_FIXED_OR_TOP_LAYER_DESCENDANT, fixed_or_tl);
+        n.flags.set(NodeFlags::HAS_UNBOUNDED_VISUAL, unbounded);
+        if any_dirty {
+            n.set_subtree_paint_dirty(true);
+        }
     }
 }

@@ -74,7 +74,7 @@ impl ViewTree {
         crate::view_tree::sync::sync_node_text_to_stylo(&mut inner, node_id);
         crate::view_tree::sync::notify_selector_state_change(&mut inner, node_id);
         sync_node_text_context(&mut inner, node_id);
-        inner.paint_dirty = true;
+        inner.mark_node_structure_dirty(node_id);
     }
 
     /// Binds a reactive text formatting closure directly to `node_id`.
@@ -100,7 +100,7 @@ impl ViewTree {
                     crate::view_tree::sync::sync_node_text_to_stylo(&mut inner, node_id);
                     sync_node_text_context(&mut inner, node_id);
                     crate::view_tree::sync::notify_selector_state_change(&mut inner, node_id);
-                    inner.paint_dirty = true;
+                    inner.mark_node_structure_dirty(node_id);
                 }
             }
         });
@@ -115,7 +115,7 @@ impl ViewTree {
             inner.ensure_text_edit(node_id).placeholder = sanitize_untrusted_text(placeholder);
             sync_node_text_context(&mut inner, node_id);
             crate::view_tree::sync::notify_selector_state_change(&mut inner, node_id);
-            inner.paint_dirty = true;
+            inner.mark_node_structure_dirty(node_id);
         }
     }
 
@@ -167,7 +167,7 @@ impl ViewTree {
                     }
                     sync_node_text_context(&mut inner, node_id);
                     crate::view_tree::sync::notify_selector_state_change(&mut inner, node_id);
-                    inner.paint_dirty = true;
+                    inner.mark_node_structure_dirty(node_id);
                 }
             }
         });
@@ -247,10 +247,19 @@ impl ViewTree {
             last_val.set(Some(v));
             if let Some(rc) = tree_weak.upgrade() {
                 let mut inner = rc.borrow_mut();
-                if let Some(node) = inner.node_mut(node_id) {
+                let unbounded = if let Some(node) = inner.node_mut(node_id) {
                     apply(&mut node.style.paint, v);
-                    inner.paint_dirty = true;
+                    node.style.paint.has_non_identity_transform()
+                        || node.style.paint.box_shadow.is_some()
+                        || node.style.paint.shadow_stack.has_visible()
+                        || node.style.paint.filter.blur_px > 0.0
+                } else {
+                    false
+                };
+                if unbounded {
+                    inner.mark_unbounded_visual_upward(node_id);
                 }
+                inner.mark_node_paint_only_dirty(node_id);
             }
         });
         self.inner.borrow_mut().push_effect(node_id, effect);
@@ -399,7 +408,7 @@ impl ViewTree {
                             &mut inner, node_id, taffy_node, raw_lay,
                         );
                     }
-                    inner.paint_dirty = true;
+                    inner.mark_node_structure_dirty(node_id);
                 }
             }
         });
@@ -492,7 +501,7 @@ impl ViewTree {
             cv.canvas_mode = mode;
             cv.canvas_callback = Some(draw_cb);
             cv.canvas_dirty = true;
-            inner.paint_dirty = true;
+            inner.mark_node_structure_dirty(node_id);
         }
         if mode == CanvasRedrawMode::Reactive {
             let tree_weak = Rc::downgrade(&self.inner);
@@ -501,7 +510,7 @@ impl ViewTree {
                     let mut inner = rc.borrow_mut();
                     if inner.node(node_id).is_some() {
                         inner.ensure_canvas(node_id).canvas_dirty = true;
-                        inner.paint_dirty = true;
+                        inner.mark_node_structure_dirty(node_id);
                         krui_signals::wake_ui_loop();
                     }
                 }

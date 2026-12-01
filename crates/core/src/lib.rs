@@ -45,9 +45,9 @@ pub use scene::{
     validate_external_file_path, ActiveBackendKind, BatchMarker, BatchRect, BatchSegment,
     CanvasCommand, CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop,
     CanvasLineCap, CanvasLineJoin, CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint,
-    CanvasTextAlign, DrawPrimitive, ExtensibleEvent, FrameRenderStats, GpuResourceLimits,
-    PaintScene, PathSegment, RenderBackendPreference, ResolvedClipPath, ResolvedConicGradient,
-    ResolvedRadialGradient, Size,
+    CanvasTextAlign, DrawPrimitive, ExtensibleEvent, FrameDamageOutput, FrameRenderStats,
+    GpuResourceLimits, PaintScene, PathSegment, RenderBackendPreference, ResolvedClipPath,
+    ResolvedConicGradient, ResolvedRadialGradient, SceneBuildPerfStats, ScrollShiftHint, Size,
 };
 pub use scene_snapshot::{DynamicSlotBuffer, DynamicSlotOverride, PaintScenePool};
 pub use view_tree::{

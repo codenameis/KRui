@@ -13,8 +13,10 @@ use crate::view_tree::transitions_layout::{
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::{Color, DisplayMode, LayoutStyle, PaintStyle, PositionMode, TextStyle};
 use krui_stylo_bridge::{
-    DomElementState, ElementAttr, ElementNamespace, StyloDamage, StyloDomMutation, StyloNodeId,
+    ElementAttr, ElementNamespace, StyloDamage, StyloDomMutation, StyloNodeId,
 };
+
+pub(crate) use crate::view_tree::pseudo_sync::compute_dom_element_state;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -176,7 +178,7 @@ pub(crate) fn notify_selector_state_change(inner: &mut ViewTreeInner, node_id: N
                     state: next_state,
                 });
                 inner.stylo_dirty = true;
-                inner.paint_dirty = true;
+                inner.mark_restyle_pending();
             }
         }
         cur = parent;
@@ -186,7 +188,11 @@ pub(crate) fn notify_selector_state_change(inner: &mut ViewTreeInner, node_id: N
 pub(crate) fn notify_children_mutation_inner(inner: &mut ViewTreeInner, parent: Option<NodeId>) {
     sync_stylo_children_for_container(inner, parent);
     inner.stylo_dirty = true;
-    inner.paint_dirty = true;
+    if let Some(pid) = parent {
+        inner.mark_node_structure_dirty(pid);
+    } else {
+        inner.mark_dirty();
+    }
 }
 
 pub(crate) fn sync_viewport_and_flush_restyle(inner: &mut ViewTreeInner, vw: f32, vh: f32) -> bool {
@@ -197,7 +203,7 @@ pub(crate) fn sync_viewport_and_flush_restyle(inner: &mut ViewTreeInner, vw: f32
         if (prev_w - vw).abs() > f32::EPSILON || (prev_h - vh).abs() > f32::EPSILON {
             inner.last_viewport = (vw, vh);
             inner.stylo_dirty = true;
-            inner.paint_dirty = true;
+            inner.mark_dirty();
             viewport_changed = true;
         }
     }
@@ -223,14 +229,18 @@ pub(crate) fn flush_pending_restyle(inner: &mut ViewTreeInner) {
     }
 }
 
-fn apply_stylo_node_damage(inner: &mut ViewTreeInner, sid: StyloNodeId, dmg: StyloDamage) {
-    let Some(&vid) = inner.stylo_to_view.get(&sid) else {
-        return;
-    };
-    if inner.node(vid).is_none_or(|n| !n.alive() || n.is_anchor()) {
-        return;
-    }
-    let is_synthetic = inner.node(vid).is_some_and(|n| n.is_synthetic_text_run());
+fn extract_stylo_node_styles(
+    inner: &ViewTreeInner,
+    vid: NodeId,
+    sid: StyloNodeId,
+    is_synthetic: bool,
+) -> (
+    PaintStyle,
+    TextStyle,
+    LayoutStyle,
+    Option<krui_stylo_bridge::BoxMeta>,
+    bool,
+) {
     let stylo_paint_opt = inner.stylo.paint_style(sid);
     let mut paint = stylo_paint_opt.unwrap_or_default();
     let (text, _inh) = inner.stylo.text_style(sid).unwrap_or_default();
@@ -260,11 +270,43 @@ fn apply_stylo_node_damage(inner: &mut ViewTreeInner, sid: StyloNodeId, dmg: Sty
             reapply(&mut paint);
         }
     }
+    (paint, text, layout, meta, stylo_paint_opt.is_some())
+}
+
+fn apply_stylo_node_damage(inner: &mut ViewTreeInner, sid: StyloNodeId, dmg: StyloDamage) {
+    let Some(&vid) = inner.stylo_to_view.get(&sid) else {
+        return;
+    };
+    if inner.node(vid).is_none_or(|n| !n.alive() || n.is_anchor()) {
+        return;
+    }
+    let is_synthetic = inner.node(vid).is_some_and(|n| n.is_synthetic_text_run());
+    let (paint, text, layout, meta, has_stylo_paint) =
+        extract_stylo_node_styles(inner, vid, sid, is_synthetic);
 
     let is_initial = !inner.sparse.last_target_paints.contains_key(&vid);
     let has_layout_slot = inner.sparse.layout_slot_nodes.contains(&vid);
+    let parent_fg = inner
+        .node(vid)
+        .and_then(|n| n.parent)
+        .and_then(|pid| inner.node(pid))
+        .is_some_and(|p| crate::view_tree::stacking::is_flex_or_grid(p.style.layout.display));
+    let prev_dp_sc = (
+        parent_fg,
+        crate::view_tree::paint_scene::retained_cache::node_creates_sc(inner, vid, parent_fg)
+            .unwrap_or(false),
+        inner
+            .node(vid)
+            .is_some_and(|n| n.style.paint.opacity < 0.999),
+    );
+    let needs_unbounded =
+        crate::view_tree::paint_scene::incremental_state::paint_needs_unbounded_upward(&paint);
     let (prev_dp, _prev_layout, taffy_opt, text_changed) =
         write_styled_fields(inner, vid, dmg, has_layout_slot, paint, text, layout, meta);
+    inner.sync_node_stacking_counters(vid);
+    if needs_unbounded {
+        inner.mark_unbounded_visual_upward(vid);
+    }
 
     if is_initial {
         inner.sparse.last_target_paints.insert(vid, paint);
@@ -293,11 +335,19 @@ fn apply_stylo_node_damage(inner: &mut ViewTreeInner, sid: StyloNodeId, dmg: Sty
     if text_changed || dmg == StyloDamage::Relayout {
         sync_node_text_context(inner, vid);
     }
-    if stylo_paint_opt.is_some() {
+    if has_stylo_paint {
         sync_node_css_animations(inner, vid, paint.animations);
     }
-    sync_pseudo_elements_for_node(inner, vid, sid);
-    inner.paint_dirty = true;
+    let pseudo_changed = sync_pseudo_elements_for_node(inner, vid, sid);
+    crate::view_tree::paint_scene::incremental_state::finalize_stylo_node_dirty(
+        inner,
+        vid,
+        is_initial,
+        dmg,
+        text_changed,
+        pseudo_changed,
+        prev_dp_sc,
+    );
 }
 
 #[expect(
@@ -420,7 +470,7 @@ fn sync_keyframes_and_fonts(inner: &mut ViewTreeInner) {
         for tn in touched_taffy {
             inner.layout_engine.mark_dirty(tn);
         }
-        inner.paint_dirty = true;
+        inner.mark_dirty();
     }
 }
 
@@ -430,97 +480,6 @@ pub(crate) fn resolve_canvas_clear_color(inner: &ViewTreeInner) -> (Color, Optio
         .resolve_canvas_background(inner.stylo_doc_root, inner.stylo_body_root);
     let prop_node = sid_opt.and_then(|sid| inner.stylo_to_view.get(&sid).copied());
     (color, prop_node)
-}
-
-pub(crate) fn compute_dom_element_state(inner: &ViewTreeInner, node_id: NodeId) -> DomElementState {
-    let mut state = DomElementState::EMPTY;
-    if ancestor_chain_contains(inner, inner.hovered_node, node_id) {
-        state = state.union(DomElementState::HOVER);
-    }
-    let active_target = inner
-        .pressed_node
-        .filter(|&p| inner.is_node_active_visual(p));
-    if inner.is_node_active_visual(node_id)
-        || ancestor_chain_contains(inner, active_target, node_id)
-    {
-        state = state.union(DomElementState::ACTIVE);
-    }
-    let focused_id = inner
-        .a11y_engine
-        .focused_id()
-        .and_then(|aid| NodeId::try_from(aid).ok());
-    if focused_id == Some(node_id) {
-        state = state.union(DomElementState::FOCUS);
-        if inner.is_node_focus_visible(node_id) {
-            state = state.union(DomElementState::FOCUS_VISIBLE);
-        }
-    }
-    if ancestor_chain_contains(inner, focused_id, node_id) {
-        state = state.union(DomElementState::FOCUS_WITHIN);
-    }
-    state = add_node_control_states(inner, node_id, state);
-    state
-}
-
-fn add_node_control_states(
-    inner: &ViewTreeInner,
-    node_id: NodeId,
-    mut state: DomElementState,
-) -> DomElementState {
-    if let Some(n) = inner.node(node_id) {
-        state = state.union(if n.is_disabled() {
-            DomElementState::DISABLED
-        } else {
-            DomElementState::ENABLED
-        });
-        if n.is_checked() {
-            state = state.union(DomElementState::CHECKED);
-        }
-        state = state.union(if n.is_invalid() {
-            DomElementState::INVALID
-        } else {
-            DomElementState::VALID
-        });
-        if n.role.is_text_editable() && n.text.is_empty() {
-            state = state.union(DomElementState::PLACEHOLDER_SHOWN);
-        }
-    }
-    if let Some(ctrl) = inner.control(node_id) {
-        if ctrl.is_required {
-            state = state.union(DomElementState::REQUIRED);
-        }
-    }
-    let pp = inner.sparse.pseudo_pointer.get(&node_id);
-    let has_attr = |k: &str| pp.is_some_and(|p| p.attrs.iter().any(|(ak, _)| ak == k));
-    if has_attr("indeterminate") {
-        state = state.union(DomElementState::INDETERMINATE);
-    }
-    state = state.union(if has_attr("readonly") {
-        DomElementState::READ_ONLY
-    } else {
-        DomElementState::READ_WRITE
-    });
-    if pp.is_some_and(|p| p.popover_open) || has_attr("open") {
-        state = state.union(DomElementState::OPEN);
-    }
-    if has_attr("modal") {
-        state = state.union(DomElementState::MODAL);
-    }
-    state
-}
-
-fn ancestor_chain_contains(
-    inner: &ViewTreeInner,
-    mut cursor: Option<NodeId>,
-    target: NodeId,
-) -> bool {
-    while let Some(id) = cursor {
-        if id == target {
-            return true;
-        }
-        cursor = inner.node(id).and_then(|n| n.parent);
-    }
-    false
 }
 
 fn resolve_embedded_font(fonts: &HashMap<String, Arc<[u8]>>, url: &str) -> Option<Arc<[u8]>> {

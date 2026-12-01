@@ -47,6 +47,11 @@ impl DamageTracker {
 
     /// Computes minimal clamped damage rects for `scene`, or empty `Vec` under `DirtyFlagOnly`.
     pub fn compute_damage(&mut self, scene: &PaintScene) -> Vec<DamageRect> {
+        self.compute_damage_output(scene).rects
+    }
+
+    /// Computes structured damage output (rects + `full_repaint`) for `scene`.
+    pub fn compute_damage_output(&mut self, scene: &PaintScene) -> crate::scene::FrameDamageOutput {
         let DamageTrackingMode::BoundingRects {
             max_rects_per_commit,
             ..
@@ -56,7 +61,11 @@ impl DamageTracker {
             self.prev_scale_bits = scene.scale_factor.to_bits();
             self.prev_clear = scene.clear_color;
             self.force_full = false;
-            return Vec::new();
+            return crate::scene::FrameDamageOutput {
+                rects: Vec::new(),
+                scroll_shift: None,
+                full_repaint: true,
+            };
         };
 
         let scale = scene.scale_factor.clamp(1.0, 4.0);
@@ -80,8 +89,73 @@ impl DamageTracker {
         self.prev_scale_bits = scene.scale_factor.to_bits();
         self.prev_clear = scene.clear_color;
         self.force_full = false;
-        out
+        crate::scene::FrameDamageOutput {
+            rects: out,
+            scroll_shift: None,
+            full_repaint: full_invalidate,
+        }
     }
+
+    /// Updates cached snapshots for an in-place `PaintSlot` fast-patch without full O(N) scan.
+    pub(crate) fn patch_snapshot_range(
+        &mut self,
+        start: usize,
+        patched: &[DrawPrimitive],
+        scale: f32,
+        phys_w: u32,
+        phys_h: u32,
+    ) -> bool {
+        if !matches!(self.mode, DamageTrackingMode::BoundingRects { .. })
+            || self.force_full
+            || start + patched.len() > self.prev_snaps.len()
+        {
+            return false;
+        }
+        for (i, prim) in patched.iter().enumerate() {
+            if let Some((rect, tx, extra_pad)) = primitive_world_rect(prim) {
+                let bounds = transform_and_clamp(rect, tx, extra_pad, scale, phys_w, phys_h);
+                self.prev_snaps[start + i] = TrackedPrimSnap {
+                    bounds,
+                    signature: hash_primitive(prim),
+                };
+            }
+        }
+        true
+    }
+
+    /// Synchronizes stored snapshot baseline cleanly after emitting a `ScrollShiftHint`.
+    pub(crate) fn sync_without_diff(&mut self, scene: &PaintScene) {
+        self.prev_vp = (scene.width, scene.height);
+        self.prev_scale_bits = scene.scale_factor.to_bits();
+        self.prev_clear = scene.clear_color;
+        self.force_full = false;
+        if matches!(self.mode, DamageTrackingMode::BoundingRects { .. }) {
+            let scale = scene.scale_factor.clamp(1.0, 4.0);
+            let phys_w = ((scene.width as f32 * scale).round() as u32).max(1);
+            let phys_h = ((scene.height as f32 * scale).round() as u32).max(1);
+            self.prev_snaps = collect_primitive_snaps(scene, scale, phys_w, phys_h);
+        } else {
+            self.prev_snaps.clear();
+        }
+    }
+}
+
+pub(crate) fn bounds_of_primitives_px(
+    prims: &[DrawPrimitive],
+    scale: f32,
+    phys_w: u32,
+    phys_h: u32,
+) -> DamageRect {
+    let mut acc = DamageRect::default();
+    for prim in prims {
+        if let Some((rect, tx, extra_pad)) = primitive_world_rect(prim) {
+            let b = transform_and_clamp(rect, tx, extra_pad, scale, phys_w, phys_h);
+            if !b.is_empty() {
+                acc = if acc.is_empty() { b } else { acc.union(b) };
+            }
+        }
+    }
+    acc
 }
 
 fn collect_primitive_snaps(
@@ -258,7 +332,7 @@ fn diff_snapshots(
     dirty
 }
 
-fn merge_damage_rects(rects: &mut Vec<DamageRect>, cap: usize) {
+pub(crate) fn merge_damage_rects(rects: &mut Vec<DamageRect>, cap: usize) {
     let mut changed = true;
     while changed && rects.len() > 1 {
         changed = false;

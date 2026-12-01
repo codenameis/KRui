@@ -7,8 +7,8 @@ use super::{
 use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::clip_shape::{compute_child_clip_layer, LocalClipLayer};
 use crate::view_tree::paint::{
-    emit_node_self_box_primitives, emit_node_self_content_primitives, emit_scrollbar_thumb,
-    prepare_node_paint_frame, NodePaintFrame,
+    emit_node_self_box_primitives, emit_node_self_content_primitives, prepare_node_paint_frame,
+    NodePaintFrame,
 };
 use crate::view_tree::pointer_vars::is_pseudo_before_node;
 use crate::view_tree::semantics::is_node_semantically_hidden;
@@ -104,6 +104,10 @@ fn visit_direct_child(
         return;
     }
     if is_node_semantically_hidden(inner, nid) {
+        return;
+    }
+    if crate::view_tree::paint_scene::retained_cache::subtree_culled_by_viewport(inner, nid, &env) {
+        inner.incremental.perf_stats.culled_subtrees += 1;
         return;
     }
     let Some((is_contents, has_kids)) = inner.node(nid).map(|n| {
@@ -224,13 +228,42 @@ fn emit_direct_non_sc_subtree(
     scene: &mut PaintScene,
     emit_inflow: bool,
 ) {
-    let (child_env, local_clip, clip_bounds, is_scroll) = next_env_for_frame(frame, env);
     if !emit_inflow {
         if frame.child_len > 0 {
+            let (child_env, _, _, _) = next_env_for_frame(frame, env);
             emit_direct_children(inner, frame.node_id, child_env, None, queues, scene, false);
         }
         return;
     }
+    if crate::view_tree::paint_scene::retained_cache::try_replay_cached_subtree(
+        inner,
+        frame.node_id,
+        &env,
+        false,
+        scene,
+    ) {
+        return;
+    }
+    emit_direct_non_sc_uncached(inner, frame, env, queues, scene);
+}
+
+fn emit_direct_non_sc_uncached(
+    inner: &mut ViewTreeInner,
+    frame: &NodePaintFrame,
+    env: StackEnv,
+    queues: &mut DirectStepQueues,
+    scene: &mut PaintScene,
+) {
+    let (child_env, local_clip, clip_bounds, is_scroll) = next_env_for_frame(frame, env);
+    let start_len = scene.primitives.len();
+    let (z0_before, zp_before) = (queues.zero_pos.len(), queues.pos.len());
+    let reusable =
+        !crate::view_tree::paint_scene::retained_cache::node_is_cache_hostile(inner, frame.node_id);
+    inner
+        .incremental
+        .retained_cache
+        .push_capture_scope(reusable);
+
     let leading_before = frame.child_len > 0
         && inner
             .node(frame.node_id)
@@ -241,6 +274,17 @@ fn emit_direct_non_sc_subtree(
         if !leading_before {
             emit_node_self_content_primitives(inner, frame, scene);
         }
+    }
+    if frame.child_len == 0 && local_clip.is_none() && !is_scroll {
+        crate::view_tree::paint_scene::retained_cache::record_node_slot_if_active(
+            inner,
+            frame,
+            &env,
+            start_len,
+            scene.primitives.len(),
+            false,
+            scene,
+        );
     }
     if let Some(lc) = local_clip {
         scene.primitives.push(DrawPrimitive::PushLayer {
@@ -270,16 +314,22 @@ fn emit_direct_non_sc_subtree(
         scene.primitives.push(DrawPrimitive::PopLayer);
     }
     if is_scroll {
-        emit_scrollbar_thumb(
+        crate::view_tree::paint_scene::slot_patch::record_scroll_slot_and_thumb(
+            inner,
+            frame,
+            child_env.clip,
+            local_clip,
             scene,
-            frame.world_rect,
-            frame.scroll.1 .1,
-            frame.scroll.2,
-            frame.clip,
-            frame.effective_transform,
-            frame.effective_opacity,
-            frame.layout.scrollbar_width,
-            frame.effective_paint.scrollbar_color,
         );
     }
+    let queues_clean = queues.zero_pos.len() == z0_before && queues.pos.len() == zp_before;
+    crate::view_tree::paint_scene::retained_cache::finish_subtree_capture(
+        inner,
+        frame.node_id,
+        &env,
+        false,
+        start_len,
+        queues_clean,
+        scene,
+    );
 }

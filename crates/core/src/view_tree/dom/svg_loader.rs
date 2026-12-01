@@ -181,7 +181,7 @@ fn apply_template_direct(
         n.set_text_dirty(true);
     }
     sync_node_text_context(&mut inner, node_id);
-    inner.paint_dirty = true;
+    inner.mark_dirty();
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -283,7 +283,7 @@ fn apply_async_svg_result(
             n.set_text_dirty(true);
         }
         sync_node_text_context(&mut inner, node_id);
-        inner.paint_dirty = true;
+        inner.mark_dirty();
         sc
     };
     if let Some(s) = finished_scope {
