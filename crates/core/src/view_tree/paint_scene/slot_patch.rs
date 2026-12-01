@@ -222,6 +222,33 @@ pub(crate) fn record_scroll_slot_and_thumb(
     );
 }
 
+type StagedPatch = (NodeId, usize, usize, Vec<DrawPrimitive>, DamageRect);
+
+fn commit_fast_patch_entries(
+    inner: &mut ViewTreeInner,
+    scene: &mut PaintScene,
+    staged: Vec<StagedPatch>,
+    scale: f32,
+    (phys_w, phys_h): (u32, u32),
+) {
+    for (vid, start, len, patched, new_bounds) in staged {
+        scene.primitives[start..start + len].clone_from_slice(&patched);
+        if let Some(slot) = inner.incremental.paint_slots.slots.get_mut(&vid) {
+            slot.old_bounds_px = new_bounds;
+        }
+        if !inner
+            .damage_tracker
+            .patch_snapshot_range(start, &patched, scale, phys_w, phys_h)
+        {
+            inner.damage_tracker.invalidate_full();
+        }
+        inner.incremental.perf_stats.slot_fast_patches += 1;
+        if let Some(node) = inner.node_mut(vid) {
+            node.set_subtree_paint_dirty(false);
+        }
+    }
+}
+
 pub(super) fn try_fast_patch_nodes(
     inner: &mut ViewTreeInner,
     scene: &mut PaintScene,
@@ -233,8 +260,7 @@ pub(super) fn try_fast_patch_nodes(
     if nodes.is_empty() {
         return None;
     }
-    let mut staged: Vec<(NodeId, usize, usize, Vec<DrawPrimitive>, DamageRect)> =
-        Vec::with_capacity(nodes.len());
+    let mut staged: Vec<StagedPatch> = Vec::with_capacity(nodes.len());
     let mut dirty_rects: Vec<DamageRect> = Vec::with_capacity(nodes.len());
     let mut scratch = inner
         .incremental
@@ -283,23 +309,7 @@ pub(super) fn try_fast_patch_nodes(
     if !ok {
         return None;
     }
-
-    for (vid, start, len, patched, new_bounds) in staged {
-        scene.primitives[start..start + len].clone_from_slice(&patched);
-        if let Some(slot) = inner.incremental.paint_slots.slots.get_mut(&vid) {
-            slot.old_bounds_px = new_bounds;
-        }
-        if !inner
-            .damage_tracker
-            .patch_snapshot_range(start, &patched, scale, phys_w, phys_h)
-        {
-            inner.damage_tracker.invalidate_full();
-        }
-        inner.incremental.perf_stats.slot_fast_patches += 1;
-        if let Some(node) = inner.node_mut(vid) {
-            node.set_subtree_paint_dirty(false);
-        }
-    }
+    commit_fast_patch_entries(inner, scene, staged, scale, (phys_w, phys_h));
     crate::view_tree::paint_scene::damage_tracker::merge_damage_rects(&mut dirty_rects, 32);
     Some(dirty_rects)
 }
