@@ -48,8 +48,10 @@ pub use tray::{
 };
 #[cfg(feature = "tray")]
 pub use tray_host::build_native_menu;
+pub use krui_style::FramePacingMode;
 pub use window_helpers::{
-    apply_key_action, compute_idle_control_flow, compute_window_idle_control_flow,
-    key_info_from_logical_key, key_info_from_winit, touch_phase_from_winit, KruiWinitEvent,
+    apply_key_action, compute_idle_control_flow, compute_paced_idle_control_flow,
+    compute_window_idle_control_flow, key_info_from_logical_key, key_info_from_winit,
+    monitor_refresh_interval, touch_phase_from_winit, KruiWinitEvent, ResizeCoalescer,
     WindowEventHooks, CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
 };

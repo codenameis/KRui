@@ -8,17 +8,19 @@ pub use crate::launch::{run_app_window, run_app_window_with_hooks, run_app_windo
 use crate::preview;
 use crate::session::EngineSession;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
-use crate::tray::{
-    compute_tray_aware_idle_control_flow, resolve_close_request_command, TrayIdleState,
-};
+use crate::tray::resolve_close_request_command;
 use crate::tray_host::{apply_window_command_to_host, ActiveTrayHost};
 pub use crate::window_helpers::{
-    apply_key_action, compute_idle_control_flow, compute_window_idle_control_flow,
-    key_info_from_logical_key, key_info_from_winit, touch_phase_from_winit, KruiWinitEvent,
+    apply_key_action, compute_idle_control_flow, compute_paced_idle_control_flow,
+    compute_window_idle_control_flow, key_info_from_logical_key, key_info_from_winit,
+    monitor_refresh_interval, touch_phase_from_winit, KruiWinitEvent, ResizeCoalescer,
     WindowEventHooks, CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
 };
-use crate::window_helpers::{map_winit_theme, mods_from_winit};
+use crate::window_helpers::{
+    active_monitor_interval, map_winit_theme, merge_resize_control_flow, mods_from_winit,
+};
 use krui_core::{GpuResourceLimits, HoveredCursorKind, Mods};
+use krui_style::FramePacingMode;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -50,6 +52,7 @@ pub(crate) struct StandardWindowHost<H: WindowEventHooks> {
     pub(crate) last_frame: Instant,
     pub(crate) last_touch_time: Instant,
     pub(crate) last_caret_activity: Instant,
+    pub(crate) resize_coalescer: ResizeCoalescer,
     #[cfg(feature = "preview")]
     pub(crate) last_hot_reload_check: Instant,
     #[cfg(feature = "preview")]
@@ -97,10 +100,14 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
 
     fn handle_redraw(&mut self) {
         let now = Instant::now();
+        let interval = active_monitor_interval(self.window.as_deref());
+        if let Some((rw, rh)) = self.resize_coalescer.take_if_due(now, interval) {
+            self.apply_resize(rw, rh);
+        }
         let dt = now
             .duration_since(self.last_frame)
             .as_secs_f32()
-            .clamp(1.0 / 240.0, 0.05);
+            .clamp(1.0 / 2000.0, 0.05);
         self.last_frame = now;
         let frame_start = Instant::now();
         #[cfg(feature = "preview")]
@@ -224,12 +231,13 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     fn ensure_presenter_for_window(&mut self, arc_win: &Arc<Window>) {
         if self.presenter.is_none() {
             let phys = arc_win.inner_size();
-            self.presenter = DesktopWindowPresenter::try_create(
+            self.presenter = DesktopWindowPresenter::try_create_with_pacing(
                 arc_win.clone(),
                 &self.session,
                 phys.width.max(1),
                 phys.height.max(1),
                 GpuResourceLimits::default(),
+                self.options.pacing_mode,
             );
         }
     }
@@ -285,12 +293,13 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
         if !self.is_window_hidden {
             arc_win.set_visible(true);
         }
-        self.presenter = DesktopWindowPresenter::try_create(
+        self.presenter = DesktopWindowPresenter::try_create_with_pacing(
             arc_win.clone(),
             &self.session,
             phys_size.width.max(1),
             phys_size.height.max(1),
             GpuResourceLimits::default(),
+            self.options.pacing_mode,
         );
         self.a11y_adapter = Some(a11y_adapter);
         self.window = Some(arc_win);
@@ -308,21 +317,8 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
         let now = Instant::now();
         self.poll_preview_watcher_if_due(now);
 
-        let is_input_focused = self.session.tree.focused_input_rect().is_some();
+        let is_input_focused = self.update_caret_blink(now);
         let idle_since_input = now.duration_since(self.last_caret_activity);
-        if is_input_focused {
-            let blink_on = if self.is_window_focused && idle_since_input < CARET_BLINK_IDLE_TIMEOUT
-            {
-                (idle_since_input.as_millis() / 500).is_multiple_of(2)
-            } else {
-                self.is_window_focused
-            };
-            if self.session.tree.set_caret_visible(blink_on) {
-                if let Some(win) = &self.window {
-                    win.request_redraw();
-                }
-            }
-        }
 
         #[cfg(feature = "preview")]
         let has_watcher = self
@@ -332,6 +328,13 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
         #[cfg(not(feature = "preview"))]
         let has_watcher = false;
 
+        let interval = active_monitor_interval(self.window.as_deref());
+        if let Some((rw, rh)) = self.resize_coalescer.take_if_due(now, interval) {
+            self.apply_resize(rw, rh);
+            if let Some(win) = &self.window {
+                win.request_redraw();
+            }
+        }
         let is_minimized = self.window.as_ref().is_some_and(|w| {
             w.is_minimized() == Some(true)
                 || w.inner_size().width == 0
@@ -349,23 +352,21 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
                 || self.hooks.has_active_animations(&self.session)
                 || is_drag_autoscrolling);
         let paint_dirty = !occluded && self.session.tree.is_paint_dirty();
-        if paint_dirty || (has_anim && now.duration_since(self.last_frame) >= FRAME_PACE_120HZ) {
+        let pacing = self.options.pacing_mode;
+        let anim_due = has_anim
+            && (pacing != FramePacingMode::DisplayNative
+                || now.duration_since(self.last_frame) >= interval);
+        if paint_dirty || anim_due || (!occluded && pacing == FramePacingMode::Uncapped) {
             if let Some(win) = &self.window {
                 win.request_redraw();
             }
         }
-        let flow = compute_tray_aware_idle_control_flow(
-            TrayIdleState {
-                is_hidden: self.is_window_hidden,
-                is_minimized,
-                has_active_animations: has_anim,
-                is_paint_dirty: paint_dirty,
-                is_input_focused,
-                is_window_focused: self.is_window_focused,
-                idle_since_input,
-                has_preview_watcher: has_watcher,
-            },
-            now,
+        let should_blink =
+            !occluded && is_input_focused && self.is_window_focused && idle_since_input < CARET_BLINK_IDLE_TIMEOUT;
+        let flow = merge_resize_control_flow(
+            compute_paced_idle_control_flow(!occluded, has_anim, should_blink, has_watcher, pacing, interval, now),
+            &self.resize_coalescer,
+            interval,
         );
         event_loop.set_control_flow(flow);
     }
@@ -441,14 +442,14 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
                 apply_window_command_to_host(self, event_loop, cmd);
             }
             WindowEvent::Resized(size) => {
-                self.apply_resize(size.width, size.height);
-                self.sync_and_redraw();
+                self.handle_coalesced_resize(size.width, size.height);
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 self.session.set_scale_factor(scale_factor);
                 self.ime_cache.invalidate_cursor_area();
                 if let Some(size) = self.window.as_ref().map(|w| w.inner_size()) {
                     self.apply_resize(size.width, size.height);
+                    self.resize_coalescer.mark_flushed(Instant::now());
                 }
                 self.sync_and_redraw();
             }

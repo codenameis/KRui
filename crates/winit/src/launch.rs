@@ -7,7 +7,7 @@ use crate::preview;
 use crate::session::EngineSession;
 use crate::tray_host::install_tray_event_forwarders;
 use crate::window_helpers::{
-    run_headless_window_session, KruiWinitEvent, NoopWindowHooks, WindowEventHooks,
+    run_headless_window_session, KruiWinitEvent, NoopWindowHooks, ResizeCoalescer, WindowEventHooks,
     WinitProxyUiWaker,
 };
 use crate::window_loop::StandardWindowHost;
@@ -94,6 +94,7 @@ pub fn run_app_window_with_options<H: WindowEventHooks>(
         last_frame: now,
         last_touch_time: now,
         last_caret_activity: now,
+        resize_coalescer: ResizeCoalescer::new(now),
         #[cfg(feature = "preview")]
         last_hot_reload_check: now,
         #[cfg(feature = "preview")]

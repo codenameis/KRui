@@ -7,11 +7,13 @@ use crate::multi_window::{KruiMultiWindowEvent, ManagedWindow, MultiWindowApp, S
 use crate::session::EngineSession;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
 use crate::window_helpers::{
-    apply_window_cursor, compute_window_idle_control_flow, key_info_from_winit, mods_from_winit,
-    pointer_button_from_winit, CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
+    active_monitor_interval, apply_window_cursor, compute_paced_idle_control_flow,
+    key_info_from_winit, merge_resize_control_flow, mods_from_winit, pointer_button_from_winit,
+    ResizeCoalescer, CARET_BLINK_IDLE_TIMEOUT,
 };
 use krui_core::{GpuResourceLimits, HoveredCursorKind, Mods};
 use krui_signals::{RuntimeId, UiWaker};
+use krui_style::FramePacingMode;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -49,11 +51,12 @@ impl MultiWindowRunner {
                 proxy: self.proxy.clone(),
             });
             let build = spec.build;
+            let pacing_mode = spec.pacing_mode;
             session.reactive_session.clone().enter(|| {
                 krui_signals::set_ui_waker(Some(waker));
                 build(&mut session);
             });
-            self.finish_window_mount(win, session, runtime_id);
+            self.finish_window_mount(win, session, runtime_id, pacing_mode);
         }
     }
 
@@ -62,6 +65,7 @@ impl MultiWindowRunner {
         win: Window,
         mut session: EngineSession,
         runtime_id: RuntimeId,
+        pacing_mode: FramePacingMode,
     ) {
         let scale = win.scale_factor();
         session.set_scale_factor(scale);
@@ -74,12 +78,13 @@ impl MultiWindowRunner {
         let a11y_adapter =
             accesskit_winit::Adapter::with_event_loop_proxy(&arc_win, self.proxy.clone());
         arc_win.set_visible(true);
-        let presenter = DesktopWindowPresenter::try_create(
+        let presenter = DesktopWindowPresenter::try_create_with_pacing(
             arc_win.clone(),
             &session,
             phys.width.max(1),
             phys.height.max(1),
             GpuResourceLimits::default(),
+            pacing_mode,
         );
         let mut ime_cache = WinitImeStateCache::default();
         sync_window_ime_cursor_area_cached(&arc_win, &session.tree, &mut ime_cache);
@@ -103,6 +108,8 @@ impl MultiWindowRunner {
                 last_frame: now,
                 last_touch_time: now,
                 last_caret_activity: now,
+                pacing_mode,
+                resize_coalescer: ResizeCoalescer::new(now),
             },
         );
     }
@@ -133,12 +140,13 @@ impl ApplicationHandler<KruiMultiWindowEvent> for MultiWindowRunner {
         for mw in self.app.windows.values_mut() {
             if mw.presenter.is_none() {
                 let phys = mw.window.inner_size();
-                mw.presenter = DesktopWindowPresenter::try_create(
+                mw.presenter = DesktopWindowPresenter::try_create_with_pacing(
                     mw.window.clone(),
                     &mw.session,
                     phys.width.max(1),
                     phys.height.max(1),
                     GpuResourceLimits::default(),
+                    mw.pacing_mode,
                 );
                 mw.window.request_redraw();
             }
@@ -148,49 +156,23 @@ impl ApplicationHandler<KruiMultiWindowEvent> for MultiWindowRunner {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
+        let mut any_poll = false;
         let mut earliest_until: Option<Instant> = None;
         for mw in self.app.windows.values_mut() {
-            let is_input = mw.session.tree.focused_input_rect().is_some();
-            let idle = now.duration_since(mw.last_caret_activity);
-            if is_input {
-                let blink_on = if mw.is_window_focused && idle < CARET_BLINK_IDLE_TIMEOUT {
-                    (idle.as_millis() / 500).is_multiple_of(2)
-                } else {
-                    mw.is_window_focused
-                };
-                if mw.session.tree.set_caret_visible(blink_on) {
-                    mw.window.request_redraw();
+            match step_managed_window_wait(mw, now) {
+                ControlFlow::Poll => any_poll = true,
+                ControlFlow::WaitUntil(t) => {
+                    earliest_until = Some(earliest_until.map_or(t, |cur| cur.min(t)));
                 }
-            }
-            let is_min = mw.window.is_minimized() == Some(true)
-                || mw.window.inner_size().width == 0
-                || mw.window.inner_size().height == 0;
-            let drag = mw.is_left_mouse_down && mw.session.tree.is_text_drag_selecting();
-            let has_anim = !is_min
-                && (mw
-                    .session
-                    .reactive_session
-                    .enter(|| mw.session.clock.has_active_animations())
-                    || mw.session.tree.has_active_transitions()
-                    || drag);
-            let dirty = !is_min && mw.session.tree.is_paint_dirty();
-            if dirty || (has_anim && now.duration_since(mw.last_frame) >= FRAME_PACE_120HZ) {
-                mw.window.request_redraw();
-            }
-            if let ControlFlow::WaitUntil(t) = compute_window_idle_control_flow(
-                has_anim,
-                dirty,
-                is_input,
-                mw.is_window_focused,
-                idle,
-                false,
-                now,
-            ) {
-                earliest_until = Some(earliest_until.map_or(t, |cur| cur.min(t)));
+                ControlFlow::Wait => {}
             }
         }
-        event_loop
-            .set_control_flow(earliest_until.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+        let next_flow = if any_poll {
+            ControlFlow::Poll
+        } else {
+            earliest_until.map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
+        };
+        event_loop.set_control_flow(next_flow);
     }
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: KruiMultiWindowEvent) {
@@ -253,14 +235,21 @@ fn handle_accesskit_event(runner: &mut MultiWindowRunner, ak: accesskit_winit::E
 fn dispatch_managed_window_event(mw: &mut ManagedWindow, event: WindowEvent) {
     match event {
         WindowEvent::Resized(size) => {
-            mw.apply_resize(size.width, size.height);
-            mw.sync_and_redraw();
+            mw.resize_coalescer.queue(size.width, size.height);
+            let interval = active_monitor_interval(Some(&mw.window));
+            if let Some((rw, rh)) = mw.resize_coalescer.take_if_due(Instant::now(), interval) {
+                mw.apply_resize(rw, rh);
+                mw.sync_and_redraw();
+            } else {
+                mw.window.request_redraw();
+            }
         }
         WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
             mw.session.set_scale_factor(scale_factor);
             mw.ime_cache.invalidate_cursor_area();
             let phys = mw.window.inner_size();
             mw.apply_resize(phys.width, phys.height);
+            mw.resize_coalescer.mark_flushed(Instant::now());
             mw.sync_and_redraw();
         }
         WindowEvent::ModifiersChanged(mods) => mw.mods = mods_from_winit(&mods),
@@ -363,4 +352,57 @@ fn handle_managed_focus(mw: &mut ManagedWindow, focused: bool) {
     }
     let _ = mw.session.tree.set_caret_visible(focused);
     mw.sync_and_redraw();
+}
+
+fn step_managed_window_wait(mw: &mut ManagedWindow, now: Instant) -> ControlFlow {
+    let interval = active_monitor_interval(Some(&mw.window));
+    if let Some((rw, rh)) = mw.resize_coalescer.take_if_due(now, interval) {
+        mw.apply_resize(rw, rh);
+        mw.window.request_redraw();
+    }
+    let is_input = mw.session.tree.focused_input_rect().is_some();
+    let idle = now.duration_since(mw.last_caret_activity);
+    if is_input {
+        let blink_on = if mw.is_window_focused && idle < CARET_BLINK_IDLE_TIMEOUT {
+            (idle.as_millis() / 500).is_multiple_of(2)
+        } else {
+            mw.is_window_focused
+        };
+        if mw.session.tree.set_caret_visible(blink_on) {
+            mw.window.request_redraw();
+        }
+    }
+    let is_min = mw.window.is_minimized() == Some(true)
+        || mw.window.inner_size().width == 0
+        || mw.window.inner_size().height == 0;
+    let drag = mw.is_left_mouse_down && mw.session.tree.is_text_drag_selecting();
+    let has_anim = !is_min
+        && (mw
+            .session
+            .reactive_session
+            .enter(|| mw.session.clock.has_active_animations())
+            || mw.session.tree.has_active_transitions()
+            || drag);
+    let dirty = !is_min && mw.session.tree.is_paint_dirty();
+    let anim_due = has_anim
+        && (mw.pacing_mode != FramePacingMode::DisplayNative
+            || now.duration_since(mw.last_frame) >= interval);
+    if dirty || anim_due || (!is_min && mw.pacing_mode == FramePacingMode::Uncapped) {
+        mw.window.request_redraw();
+    }
+    let should_blink =
+        !is_min && is_input && mw.is_window_focused && idle < CARET_BLINK_IDLE_TIMEOUT;
+    merge_resize_control_flow(
+        compute_paced_idle_control_flow(
+            !is_min,
+            has_anim,
+            should_blink,
+            false,
+            mw.pacing_mode,
+            interval,
+            now,
+        ),
+        &mw.resize_coalescer,
+        interval,
+    )
 }

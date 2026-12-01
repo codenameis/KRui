@@ -139,20 +139,22 @@ pub(crate) enum DesktopWindowPresenter {
 }
 
 impl DesktopWindowPresenter {
-    pub(crate) fn try_create(
+    pub(crate) fn try_create_with_pacing(
         window: Arc<Window>,
         session: &EngineSession,
         width: u32,
         height: u32,
         limits: GpuResourceLimits,
+        pacing: krui_style::FramePacingMode,
     ) -> Option<Self> {
         if session.renderer.backend_kind() == ActiveBackendKind::Wgpu {
-            if let Some(wgpu_presenter) = WindowSurfacePresenter::try_new_with_context(
+            if let Some(wgpu_presenter) = WindowSurfacePresenter::try_new_with_pacing(
                 window.clone(),
                 session.renderer.gpu_context(),
                 width,
                 height,
                 limits,
+                pacing,
             ) {
                 return Some(Self::Wgpu(Box::new(wgpu_presenter)));
             }

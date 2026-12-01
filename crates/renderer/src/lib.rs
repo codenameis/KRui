@@ -82,7 +82,8 @@ pub use krui_core::{
     Size,
 };
 #[cfg(feature = "gpu")]
-pub use presenter::WindowSurfacePresenter;
+pub use presenter::{select_present_mode, WindowSurfacePresenter};
+pub use krui_style::FramePacingMode;
 #[cfg(feature = "gpu")]
 pub use sdf_instance::SdfQuadInstance;
 #[cfg(feature = "gpu")]

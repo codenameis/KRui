@@ -118,7 +118,8 @@ pub use krui_style::{
     AnimationFillMode, AnimationSpec, BoxShadow, Color, ColorDepthBits, ColorScheme,
     ColorSchemePreference, CompiledStyle, CornerRadii, CssFilterEffect, CursorStyle, DamageRect,
     DamageTrackingMode, Dimension, DisplayMode, DisplayShape, DynamicSlotId, Edges, FlexDirection,
-    FontFamilyStack, GridTrack, GridTrackList, InheritedTextProps, InsetEdges, JustifyContent,
+    FontFamilyStack, FramePacingMode, GridTrack, GridTrackList, InheritedTextProps, InsetEdges,
+    JustifyContent,
     KeyframeStop, KeyframesDef, LayoutPatchOp, LayoutStyle, LinearGradient, ObjectFit,
     OverflowMode, PaintPatchOp, PaintStyle, PositionMode, ReducedMotionPreference,
     RootProfileAttrs, TextAlign, TextDirection, TextPatchOp, TextStyle, TierProfile, Transform2D,
@@ -149,10 +150,10 @@ pub use krui_winit::preview;
 pub use krui_winit::preview as dev_hot_reload;
 #[cfg(feature = "desktop")]
 pub use krui_winit::{
-    apply_key_action, compute_idle_control_flow, compute_tray_aware_idle_control_flow,
-    compute_window_idle_control_flow, get_clipboard_text, ime_event_from_winit,
-    is_dev_hot_reload_enabled, key_info_from_logical_key, key_info_from_winit,
-    pack_premultiplied_rgba_to_softbuffer_u32, resolve_close_request_command, run_app_window,
+    apply_key_action, compute_idle_control_flow, compute_paced_idle_control_flow,
+    compute_tray_aware_idle_control_flow, compute_window_idle_control_flow, get_clipboard_text,
+    ime_event_from_winit, is_dev_hot_reload_enabled, key_info_from_logical_key,
+    key_info_from_winit, monitor_refresh_interval, pack_premultiplied_rgba_to_softbuffer_u32, resolve_close_request_command, run_app_window,
     run_app_window_with_hooks, run_app_window_with_options, set_clipboard_text,
     sync_window_ime_cursor_area, touch_phase_from_winit, AppIcon, AppIconError, CloseBehavior,
     EngineSession, FrameTelemetry, KruiMultiWindowEvent, KruiWinitEvent, MultiWindowApp,

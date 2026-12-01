@@ -33,10 +33,19 @@ pub struct FrameTelemetry {
 }
 
 impl FrameTelemetry {
+    /// 240 FPS frame budget in microseconds (4,167 us = 4.17 ms).
+    pub const BUDGET_240FPS_US: u64 = 4_167;
+    /// 144 FPS frame budget in microseconds (6,944 us = 6.94 ms).
+    pub const BUDGET_144FPS_US: u64 = 6_944;
     /// 120 FPS frame budget in microseconds (8,333 us = 8.33 ms).
     pub const BUDGET_120FPS_US: u64 = 8_333;
     /// 60 FPS frame budget in microseconds (16,667 us = 16.67 ms).
     pub const BUDGET_60FPS_US: u64 = 16_667;
+
+    /// Returns `true` if `total_frame_us` is within an arbitrary `budget_us`.
+    pub const fn meets_budget_us(&self, budget_us: u64) -> bool {
+        self.total_frame_us <= budget_us
+    }
 
     /// Returns `true` if `total_frame_us` is within the 120 FPS budget (`<= 8,333 us`).
     pub const fn meets_120fps_budget(&self) -> bool {

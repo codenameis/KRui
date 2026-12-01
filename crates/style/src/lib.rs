@@ -85,8 +85,8 @@ pub use layout_types::{
 };
 pub use paint_types::{BoxShadow, LinearGradient, ObjectFit, PaintStyle, UserSelect};
 pub use profile::{
-    ColorDepthBits, DamageRect, DamageTrackingMode, DisplayShape, DynamicSlotId, RootProfileAttrs,
-    TierProfile,
+    ColorDepthBits, DamageRect, DamageTrackingMode, DisplayShape, DynamicSlotId, FramePacingMode,
+    RootProfileAttrs, TierProfile,
 };
 pub use rich_span::{PseudoElementSpec, StyledTextSpan};
 pub use shadow_stack::{ShadowStack, MAX_BOX_SHADOW_LAYERS};

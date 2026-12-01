@@ -125,7 +125,9 @@ pub enum CloseBehavior {
     HideToTray,
 }
 
-/// Window icon, background-tray residency, and close behavior configuration for desktop windows.
+use krui_style::FramePacingMode;
+
+/// Window icon, background-tray residency, frame pacing, and close behavior configuration for desktop windows.
 #[derive(Debug, Clone, Default)]
 pub struct WindowOptions {
     /// Optional window titlebar/taskbar icon.
@@ -136,6 +138,8 @@ pub struct WindowOptions {
     pub start_hidden: bool,
     /// Optional OS system tray icon + native context menu configuration.
     pub tray: Option<TrayConfig>,
+    /// Frame pacing / swapchain presentation policy (`DisplayNative` by default).
+    pub pacing_mode: FramePacingMode,
 }
 
 impl WindowOptions {
@@ -160,6 +164,12 @@ impl WindowOptions {
     /// Attaches a cross-platform OS system tray icon and native context menu.
     pub fn with_tray(mut self, tray: TrayConfig) -> Self {
         self.tray = Some(tray);
+        self
+    }
+
+    /// Sets the frame pacing and swapchain presentation policy ([`FramePacingMode`]).
+    pub fn with_pacing_mode(mut self, pacing_mode: FramePacingMode) -> Self {
+        self.pacing_mode = pacing_mode;
         self
     }
 }

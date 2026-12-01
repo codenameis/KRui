@@ -469,3 +469,47 @@ fn multi_window_app_isolates_sessions_shares_gpu_context_and_avoids_offscreen_al
         assert!(Arc::ptr_eq(&shared, &g1));
     }
 }
+
+#[test]
+fn monitor_refresh_interval_supports_144_240_360_540hz_without_120hz_cap() {
+    use krui_winit::monitor_refresh_interval;
+    assert_eq!(monitor_refresh_interval(Some(144_000)), Duration::from_micros(6_944));
+    assert_eq!(monitor_refresh_interval(Some(240_000)), Duration::from_micros(4_167));
+    assert_eq!(monitor_refresh_interval(Some(360_000)), Duration::from_micros(2_778));
+    assert_eq!(monitor_refresh_interval(Some(540_000)), Duration::from_micros(1_852));
+    assert_eq!(monitor_refresh_interval(None), Duration::from_micros(16_667));
+}
+
+#[test]
+fn compute_paced_idle_control_flow_respects_display_native_low_latency_and_uncapped() {
+    use krui_style::FramePacingMode;
+    use krui_winit::{compute_paced_idle_control_flow, ResizeCoalescer};
+    let now = Instant::now();
+    let hz144 = Duration::from_micros(6_944);
+    assert_eq!(compute_paced_idle_control_flow(true, false, false, false, FramePacingMode::DisplayNative, hz144, now), ControlFlow::Wait);
+    assert_eq!(compute_paced_idle_control_flow(true, true, false, false, FramePacingMode::DisplayNative, hz144, now), ControlFlow::WaitUntil(now + hz144));
+    assert_eq!(compute_paced_idle_control_flow(true, false, false, false, FramePacingMode::LowLatency, hz144, now), ControlFlow::Wait);
+    assert_eq!(compute_paced_idle_control_flow(true, true, false, false, FramePacingMode::LowLatency, hz144, now), ControlFlow::Poll);
+    assert_eq!(compute_paced_idle_control_flow(true, false, false, false, FramePacingMode::Uncapped, hz144, now), ControlFlow::Poll);
+    assert_eq!(compute_paced_idle_control_flow(false, true, false, false, FramePacingMode::Uncapped, hz144, now), ControlFlow::Wait);
+    let mut rc = ResizeCoalescer::new(now);
+    rc.queue(1000, 700);
+    rc.queue(1020, 720);
+    assert_eq!(rc.take_if_due(now + Duration::from_millis(2), hz144), None);
+    assert_eq!(rc.take_if_due(now + hz144, hz144), Some((1020, 720)));
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+fn present_mode_selection_matches_frame_pacing_mode() {
+    use krui_renderer::select_present_mode;
+    use krui_style::FramePacingMode;
+    use wgpu::PresentMode;
+    let all = [PresentMode::Fifo, PresentMode::AutoVsync, PresentMode::Mailbox, PresentMode::AutoNoVsync, PresentMode::Immediate];
+    assert_eq!(select_present_mode(&all, FramePacingMode::DisplayNative), PresentMode::AutoVsync);
+    assert_eq!(select_present_mode(&all, FramePacingMode::LowLatency), PresentMode::Mailbox);
+    assert_eq!(select_present_mode(&all, FramePacingMode::Uncapped), PresentMode::Immediate);
+    let vsync_only = [PresentMode::Fifo, PresentMode::AutoVsync];
+    assert_eq!(select_present_mode(&vsync_only, FramePacingMode::LowLatency), PresentMode::AutoVsync);
+    assert_eq!(select_present_mode(&vsync_only, FramePacingMode::Uncapped), PresentMode::AutoVsync);
+}

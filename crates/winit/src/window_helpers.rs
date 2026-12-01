@@ -5,6 +5,7 @@ use crate::clipboard::{get_clipboard_text, set_clipboard_text};
 use crate::session::EngineSession;
 use krui_core::{HoveredCursorKind, KeyAction, KeyInfo, Mods, TouchPhaseKind, ViewTree};
 use krui_signals::UiWaker;
+use krui_style::FramePacingMode;
 use std::time::{Duration, Instant};
 use winit::event::{KeyEvent, Modifiers, MouseButton, TouchPhase};
 use winit::event_loop::{ControlFlow, EventLoopProxy};
@@ -110,6 +111,124 @@ pub fn compute_window_idle_control_flow(
         has_preview_watcher,
         now,
     )
+}
+
+/// Converts a display refresh rate in millihertz (from `MonitorHandle::refresh_rate_millihertz`)
+/// into a per-frame pacing duration without any 120Hz software cap (defaults to 60Hz when `None`).
+pub fn monitor_refresh_interval(monitor_millihertz: Option<u32>) -> Duration {
+    let mhz = monitor_millihertz.filter(|&v| v > 0).unwrap_or(60_000) as u64;
+    let us = (1_000_000_000_u64 + (mhz / 2)) / mhz;
+    Duration::from_micros(us.max(1))
+}
+
+pub(crate) fn active_monitor_interval(window: Option<&winit::window::Window>) -> Duration {
+    let mhz = window
+        .and_then(|w| w.current_monitor())
+        .and_then(|m| m.refresh_rate_millihertz());
+    monitor_refresh_interval(mhz)
+}
+
+/// Computes `ControlFlow` for active desktop windows honoring [`FramePacingMode`] and native monitor cadence.
+///
+/// Hidden or minimized windows (`!is_visible_active`) always suspend polling (`Wait` unless preview watcher needs 150ms poll).
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "Public paced control-flow helper takes explicit boolean activity flags"
+)]
+pub fn compute_paced_idle_control_flow(
+    is_visible_active: bool,
+    has_active_animations: bool,
+    should_blink_caret: bool,
+    has_preview_watcher: bool,
+    pacing: FramePacingMode,
+    monitor_interval: Duration,
+    now: Instant,
+) -> ControlFlow {
+    if !is_visible_active {
+        return if has_preview_watcher {
+            ControlFlow::WaitUntil(now + Duration::from_millis(150))
+        } else {
+            ControlFlow::Wait
+        };
+    }
+    match pacing {
+        FramePacingMode::Uncapped => ControlFlow::Poll,
+        FramePacingMode::LowLatency if has_active_animations => ControlFlow::Poll,
+        FramePacingMode::DisplayNative if has_active_animations => {
+            ControlFlow::WaitUntil(now + monitor_interval)
+        }
+        _ if has_preview_watcher => ControlFlow::WaitUntil(now + Duration::from_millis(150)),
+        _ if should_blink_caret => ControlFlow::WaitUntil(now + Duration::from_millis(500)),
+        _ => ControlFlow::Wait,
+    }
+}
+
+/// Coalesces high-frequency OS `WindowEvent::Resized` streams to at most one swapchain/layout flush
+/// per monitor refresh interval while guaranteeing the final requested dimensions are never dropped.
+#[derive(Debug, Clone, Copy)]
+pub struct ResizeCoalescer {
+    pending: Option<(u32, u32)>,
+    last_flush: Instant,
+}
+
+impl ResizeCoalescer {
+    /// Creates a new resize coalescer initialized at `now`.
+    pub fn new(now: Instant) -> Self {
+        Self {
+            pending: None,
+            last_flush: now,
+        }
+    }
+
+    /// Records the latest requested physical `(width, height)`.
+    pub fn queue(&mut self, width: u32, height: u32) {
+        if width > 0 && height > 0 {
+            self.pending = Some((width, height));
+        }
+    }
+
+    /// Returns `true` if an unapplied resize dimension is currently queued.
+    pub const fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Returns the earliest `Instant` when a pending resize is allowed to flush.
+    pub fn next_deadline(&self, interval: Duration) -> Option<Instant> {
+        self.pending.map(|_| self.last_flush + interval)
+    }
+
+    /// Consumes and returns the pending dimensions when `interval` has elapsed since the previous flush.
+    pub fn take_if_due(&mut self, now: Instant, interval: Duration) -> Option<(u32, u32)> {
+        let size = self.pending?;
+        if now.duration_since(self.last_flush) >= interval {
+            self.pending = None;
+            self.last_flush = now;
+            Some(size)
+        } else {
+            None
+        }
+    }
+
+    /// Clears any pending resize and updates the flush timestamp after an immediate flush.
+    pub fn mark_flushed(&mut self, now: Instant) {
+        self.pending = None;
+        self.last_flush = now;
+    }
+}
+
+pub(crate) fn merge_resize_control_flow(
+    flow: ControlFlow,
+    coalescer: &ResizeCoalescer,
+    monitor_interval: Duration,
+) -> ControlFlow {
+    let Some(resize_at) = coalescer.next_deadline(monitor_interval) else {
+        return flow;
+    };
+    match flow {
+        ControlFlow::Poll => ControlFlow::Poll,
+        ControlFlow::Wait => ControlFlow::WaitUntil(resize_at),
+        ControlFlow::WaitUntil(t) => ControlFlow::WaitUntil(t.min(resize_at)),
+    }
 }
 
 /// Converts a `winit::event::TouchPhase` to a platform-neutral [`TouchPhaseKind`].

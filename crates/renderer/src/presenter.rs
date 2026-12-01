@@ -3,6 +3,7 @@
 use crate::gpu_context::GpuContext;
 use crate::wgpu_compositor::WgpuFrameResources;
 use krui_core::{ExternalTextureId, FrameRenderStats, GpuResourceLimits, PaintScene};
+use krui_style::FramePacingMode;
 use std::sync::Arc;
 
 /// Hardware-accelerated `wgpu::Surface` presenter for desktop windows (`winit::window::Window`).
@@ -12,6 +13,40 @@ pub struct WindowSurfacePresenter {
     config: wgpu::SurfaceConfiguration,
     resources: WgpuFrameResources,
     limits: GpuResourceLimits,
+    pacing_mode: FramePacingMode,
+}
+
+/// Selects the optimal `wgpu::PresentMode` from `available` for `pacing`.
+pub fn select_present_mode(
+    available: &[wgpu::PresentMode],
+    pacing: FramePacingMode,
+) -> wgpu::PresentMode {
+    let pick = |preferred: &[wgpu::PresentMode]| -> Option<wgpu::PresentMode> {
+        preferred
+            .iter()
+            .copied()
+            .find(|mode| available.contains(mode))
+    };
+    match pacing {
+        FramePacingMode::DisplayNative => pick(&[
+            wgpu::PresentMode::AutoVsync,
+            wgpu::PresentMode::Fifo,
+        ]),
+        FramePacingMode::LowLatency => pick(&[
+            wgpu::PresentMode::Mailbox,
+            wgpu::PresentMode::AutoVsync,
+            wgpu::PresentMode::Fifo,
+        ]),
+        FramePacingMode::Uncapped => pick(&[
+            wgpu::PresentMode::Immediate,
+            wgpu::PresentMode::Mailbox,
+            wgpu::PresentMode::AutoNoVsync,
+            wgpu::PresentMode::AutoVsync,
+            wgpu::PresentMode::Fifo,
+        ]),
+    }
+    .or_else(|| available.first().copied())
+    .unwrap_or(wgpu::PresentMode::Fifo)
 }
 
 impl WindowSurfacePresenter {
@@ -40,24 +75,40 @@ impl WindowSurfacePresenter {
         height: u32,
         limits: GpuResourceLimits,
     ) -> Option<Self> {
+        Self::try_new_with_pacing(
+            window_target,
+            shared_context,
+            width,
+            height,
+            limits,
+            FramePacingMode::default(),
+        )
+    }
+
+    /// Creates a `WindowSurfacePresenter` reusing `shared_context` (when surface-compatible) with an
+    /// explicit [`FramePacingMode`].
+    pub fn try_new_with_pacing(
+        window_target: impl Into<wgpu::SurfaceTarget<'static>>,
+        shared_context: Option<Arc<GpuContext>>,
+        width: u32,
+        height: u32,
+        limits: GpuResourceLimits,
+        pacing: FramePacingMode,
+    ) -> Option<Self> {
         let target: wgpu::SurfaceTarget<'static> = window_target.into();
         if let Some(ctx) = shared_context {
             if let (Some(inst), Some(adapter)) = (ctx.instance(), ctx.adapter()) {
                 if let Ok(surface) = inst.create_surface(target) {
                     if adapter.is_surface_supported(&surface) {
-                        return Self::configure_from_parts(surface, ctx, width, height, limits);
+                        return Self::configure_from_parts(surface, ctx, width, height, limits, pacing);
                     }
                 }
                 return None;
             }
         }
-        Self::try_new_with_power_preference(
-            target,
-            width,
-            height,
-            limits,
-            wgpu::PowerPreference::HighPerformance,
-        )
+        let (ctx, surface) =
+            GpuContext::try_new_for_surface(target, wgpu::PowerPreference::HighPerformance)?;
+        Self::configure_from_parts(surface, ctx, width, height, limits, pacing)
     }
 
     /// Creates a new `WindowSurfacePresenter` with an explicit [`wgpu::PowerPreference`].
@@ -69,7 +120,14 @@ impl WindowSurfacePresenter {
         power_preference: wgpu::PowerPreference,
     ) -> Option<Self> {
         let (ctx, surface) = GpuContext::try_new_for_surface(window_target, power_preference)?;
-        Self::configure_from_parts(surface, ctx, width, height, limits)
+        Self::configure_from_parts(
+            surface,
+            ctx,
+            width,
+            height,
+            limits,
+            FramePacingMode::default(),
+        )
     }
 
     fn configure_from_parts(
@@ -78,10 +136,11 @@ impl WindowSurfacePresenter {
         width: u32,
         height: u32,
         limits: GpuResourceLimits,
+        pacing_mode: FramePacingMode,
     ) -> Option<Self> {
         let limits = limits.normalized();
         let adapter = context.adapter()?;
-        let config = build_surface_config(&surface, adapter, width, height, limits)?;
+        let config = build_surface_config(&surface, adapter, width, height, limits, pacing_mode)?;
         surface.configure(context.device(), &config);
         let _ = context.pipelines_for(config.format);
         let resources = WgpuFrameResources::new(context.device());
@@ -91,7 +150,22 @@ impl WindowSurfacePresenter {
             config,
             resources,
             limits,
+            pacing_mode,
         })
+    }
+
+    /// Updates the swapchain `PresentMode` to match `pacing` if capabilities differ.
+    pub fn set_pacing_mode(&mut self, pacing: FramePacingMode) {
+        self.pacing_mode = pacing;
+        let Some(adapter) = self.context.adapter() else {
+            return;
+        };
+        let caps = self.surface.get_capabilities(adapter);
+        let next = select_present_mode(&caps.present_modes, pacing);
+        if self.config.present_mode != next {
+            self.config.present_mode = next;
+            self.surface.configure(self.context.device(), &self.config);
+        }
     }
 
     /// Returns the shared `Arc<GpuContext>` backing this window presenter.
@@ -161,6 +235,7 @@ fn build_surface_config(
     width: u32,
     height: u32,
     limits: GpuResourceLimits,
+    pacing_mode: FramePacingMode,
 ) -> Option<wgpu::SurfaceConfiguration> {
     // CSS Color 4 blends in gamma-encoded sRGB; prefer a non-`*Srgb` surface so the
     // swapchain matches `Rgba8Unorm` offscreen targets and `TinySkiaRenderer`.
@@ -171,11 +246,7 @@ fn build_surface_config(
         .copied()
         .find(|f| !f.is_srgb())
         .or_else(|| caps.formats.first().copied())?;
-    let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
-        wgpu::PresentMode::Mailbox
-    } else {
-        wgpu::PresentMode::AutoVsync
-    };
+    let present_mode = select_present_mode(&caps.present_modes, pacing_mode);
     let usage = if caps.usages.contains(wgpu::TextureUsages::TEXTURE_BINDING) {
         wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING
     } else {

@@ -2,8 +2,9 @@
 //! `CursorLeft`, multi-click timestamps, mouse wheel, and drag release).
 
 use crate::ime_adapter::sync_window_ime_cursor_area_cached_with_offset;
-use crate::window_helpers::{apply_window_cursor, mouse_button_code, pointer_button_from_winit};
+use crate::window_helpers::{apply_window_cursor, active_monitor_interval, mouse_button_code, pointer_button_from_winit};
 use crate::window_loop::{StandardWindowHost, WindowEventHooks};
+use std::time::Instant;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{MouseButton, MouseScrollDelta};
 use winit::window::CursorGrabMode;
@@ -55,6 +56,36 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             if let Some(presenter) = &mut self.presenter {
                 presenter.resize(width, height);
             }
+        }
+    }
+
+    pub(crate) fn update_caret_blink(&mut self, now: Instant) -> bool {
+        let is_input_focused = self.session.tree.focused_input_rect().is_some();
+        if !is_input_focused {
+            return false;
+        }
+        let idle = now.duration_since(self.last_caret_activity);
+        let blink_on = if self.is_window_focused && idle < crate::CARET_BLINK_IDLE_TIMEOUT {
+            (idle.as_millis() / 500).is_multiple_of(2)
+        } else {
+            self.is_window_focused
+        };
+        if self.session.tree.set_caret_visible(blink_on) {
+            if let Some(win) = &self.window {
+                win.request_redraw();
+            }
+        }
+        true
+    }
+
+    pub(crate) fn handle_coalesced_resize(&mut self, width: u32, height: u32) {
+        self.resize_coalescer.queue(width, height);
+        let interval = active_monitor_interval(self.window.as_deref());
+        if let Some((rw, rh)) = self.resize_coalescer.take_if_due(Instant::now(), interval) {
+            self.apply_resize(rw, rh);
+            self.sync_and_redraw();
+        } else if let Some(win) = &self.window {
+            win.request_redraw();
         }
     }
     pub(crate) fn sync_window_cursor_and_pointer_lock(&mut self) {

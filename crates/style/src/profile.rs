@@ -153,6 +153,19 @@ pub struct RootProfileAttrs {
 #[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct DynamicSlotId(pub u32);
 
+/// Window surface presentation and frame-pacing policy for desktop event loops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
+pub enum FramePacingMode {
+    /// Sync animation ticks and VSync (`AutoVsync`) to the display's native refresh rate (`0%` idle CPU).
+    #[default]
+    DisplayNative,
+    /// Minimize input-to-pixel latency (`Mailbox`, immediate dirty/animation wake, `0%` idle CPU).
+    LowLatency,
+    /// Render continuously at full hardware rate (`Immediate` + `ControlFlow::Poll` when visible; `ControlFlow::Wait` when hidden/minimized).
+    Uncapped,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

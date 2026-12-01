@@ -44,6 +44,9 @@ impl UiWaker for SessionUiWaker {
     }
 }
 
+use crate::window_helpers::ResizeCoalescer;
+use krui_style::FramePacingMode;
+
 /// Declarative launch specification for one native window inside [`MultiWindowApp`].
 pub struct WindowSpec {
     /// Window title displayed in the OS title bar.
@@ -54,6 +57,8 @@ pub struct WindowSpec {
     pub height: u32,
     /// Optional native taskbar/titlebar icon for this window.
     pub icon: Option<AppIcon>,
+    /// Frame pacing / swapchain presentation policy (`DisplayNative` by default).
+    pub pacing_mode: FramePacingMode,
     pub(crate) build: Box<dyn FnOnce(&mut EngineSession)>,
 }
 
@@ -70,6 +75,7 @@ impl WindowSpec {
             width: width.max(1),
             height: height.max(1),
             icon: None,
+            pacing_mode: FramePacingMode::default(),
             build: Box::new(build),
         }
     }
@@ -77,6 +83,12 @@ impl WindowSpec {
     /// Attaches a native window/taskbar icon to this [`WindowSpec`].
     pub fn with_icon(mut self, icon: AppIcon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Sets the frame pacing and swapchain presentation policy ([`FramePacingMode`]).
+    pub fn with_pacing_mode(mut self, pacing_mode: FramePacingMode) -> Self {
+        self.pacing_mode = pacing_mode;
         self
     }
 }
@@ -96,6 +108,8 @@ pub(crate) struct ManagedWindow {
     pub(crate) last_frame: Instant,
     pub(crate) last_touch_time: Instant,
     pub(crate) last_caret_activity: Instant,
+    pub(crate) pacing_mode: FramePacingMode,
+    pub(crate) resize_coalescer: ResizeCoalescer,
 }
 
 impl ManagedWindow {
@@ -119,10 +133,14 @@ impl ManagedWindow {
 
     pub(crate) fn handle_redraw(&mut self) {
         let now = Instant::now();
+        let interval = crate::window_helpers::active_monitor_interval(Some(&self.window));
+        if let Some((rw, rh)) = self.resize_coalescer.take_if_due(now, interval) {
+            self.apply_resize(rw, rh);
+        }
         let dt = now
             .duration_since(self.last_frame)
             .as_secs_f32()
-            .clamp(1.0 / 240.0, 0.05);
+            .clamp(1.0 / 2000.0, 0.05);
         self.last_frame = now;
         let is_drag = self.is_left_mouse_down;
         let session = &mut self.session;
