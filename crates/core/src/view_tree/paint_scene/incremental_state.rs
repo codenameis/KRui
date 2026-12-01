@@ -92,6 +92,15 @@ impl ViewTreeInner {
         self.incremental.paint_dirty_flag = true;
     }
 
+    pub(crate) fn mark_hover_state_changed(&mut self) {
+        if self.incremental.tooltip_drawn_last_frame
+            || crate::view_tree::tooltip_paint::has_active_hover_tooltip_target(self)
+        {
+            self.incremental.paint_dirty_flag = true;
+            self.incremental.scene_structure_dirty = true;
+        }
+    }
+
     pub(crate) fn mark_node_structure_dirty(&mut self, id: NodeId) {
         self.incremental.paint_dirty_flag = true;
         self.incremental.scene_structure_dirty = true;
@@ -267,25 +276,42 @@ impl ViewTree {
             None
         };
 
-        rebuild_full_scene_into(&mut inner, viewport_w, viewport_h, clear_color, scene);
-        inner.clear_paint_dirty();
-        let scale_now = inner.scale_factor;
-        inner
-            .incremental
-            .paint_slots
-            .set_scene_sig(viewport_w, viewport_h, scale_now, scene);
-
-        let out = if let Some((hint, exposed_rects)) = scroll_hint {
-            inner.damage_tracker.sync_without_diff(scene);
-            FrameDamageOutput {
-                rects: exposed_rects,
-                scroll_shift: Some(hint),
-                full_repaint: false,
-            }
-        } else {
-            inner.damage_tracker.compute_damage_output(scene)
-        };
+        let out = commit_rebuilt_scene_damage(
+            &mut inner,
+            viewport_w,
+            viewport_h,
+            clear_color,
+            scroll_hint,
+            scene,
+        );
         (did_relayout, out)
+    }
+}
+
+fn commit_rebuilt_scene_damage(
+    inner: &mut ViewTreeInner,
+    viewport_w: u32,
+    viewport_h: u32,
+    clear_color: Color,
+    scroll_hint: Option<(crate::scene::ScrollShiftHint, Vec<krui_style::DamageRect>)>,
+    scene: &mut PaintScene,
+) -> FrameDamageOutput {
+    rebuild_full_scene_into(inner, viewport_w, viewport_h, clear_color, scene);
+    inner.clear_paint_dirty();
+    let scale_now = inner.scale_factor;
+    inner
+        .incremental
+        .paint_slots
+        .set_scene_sig(viewport_w, viewport_h, scale_now, scene);
+    if let Some((hint, exposed_rects)) = scroll_hint {
+        inner.damage_tracker.sync_without_diff(scene);
+        FrameDamageOutput {
+            rects: exposed_rects,
+            scroll_shift: Some(hint),
+            full_repaint: false,
+        }
+    } else {
+        inner.damage_tracker.compute_damage_output(scene)
     }
 }
 

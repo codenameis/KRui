@@ -60,6 +60,7 @@ pub struct StyloStyleEngine {
     pub(crate) selector_deps: crate::selector_filter::SelectorDepIndex,
     pub(crate) lowering_cache: std::cell::RefCell<crate::lowering_cache::LoweringCache>,
     pub(crate) perf_counters: std::cell::Cell<crate::lowering_cache::StyloPerfCounters>,
+    viewport_units_pending_restyle: bool,
 }
 
 impl StyloStyleEngine {
@@ -89,6 +90,7 @@ impl StyloStyleEngine {
             selector_deps: crate::selector_filter::SelectorDepIndex::default(),
             lowering_cache: std::cell::RefCell::new(crate::lowering_cache::LoweringCache::default()),
             perf_counters: std::cell::Cell::new(crate::lowering_cache::StyloPerfCounters::default()),
+            viewport_units_pending_restyle: false,
             container_queries: Vec::new(),
             unstyled_sheet: None,
             config,
@@ -142,6 +144,19 @@ impl StyloStyleEngine {
             self.lazy_pseudos
                 .retain(|id, _| self.dom.resolve_live(*id).is_some());
         }
+    }
+
+    /// Updates a text node's non-empty flag only when its boolean value changes, avoiding empty restyles.
+    pub fn set_text_non_empty_if_changed(&mut self, node: StyloNodeId, non_empty: bool) -> bool {
+        let Some(idx) = self.dom.resolve_live(node) else {
+            return false;
+        };
+        if self.dom.slots[idx as usize].text_non_empty == non_empty {
+            self.record_filter_skip();
+            return false;
+        }
+        self.apply_mutation(StyloDomMutation::SetTextNonEmpty { node, non_empty });
+        true
     }
 
     /// Returns `true` if any registered stylesheet defines `@container` size queries.
@@ -287,18 +302,18 @@ impl StyloStyleEngine {
         }
     }
 
-    /// Updates viewport dimensions / DPR, invalidating `@media` queries and viewport units if changed.
-    pub fn set_viewport(&mut self, width: f32, height: f32, dpr: f32) {
+    /// Updates viewport dimensions / DPR, returning `true` when media queries or viewport units invalidate styles.
+    pub fn set_viewport(&mut self, width: f32, height: f32, dpr: f32) -> bool {
         if (self.config.viewport_width - width).abs() < f32::EPSILON
             && (self.config.viewport_height - height).abs() < f32::EPSILON
             && (self.config.dpr - dpr).abs() < f32::EPSILON
         {
-            return;
+            return false;
         }
         self.config.viewport_width = width;
         self.config.viewport_height = height;
         self.config.dpr = dpr;
-        self.rebuild_device();
+        self.rebuild_device(false)
     }
 
     /// Updates the document's evaluated color scheme (`light` / `dark`), marking dirty nodes.
@@ -307,7 +322,7 @@ impl StyloStyleEngine {
             return;
         }
         self.config.color_scheme = color_scheme;
-        self.rebuild_device();
+        let _ = self.rebuild_device(true);
     }
 
     /// Updates simulated pointer hardware fidelity (`FineHover` / `CoarseTouch`), marking dirty nodes.
@@ -316,7 +331,7 @@ impl StyloStyleEngine {
             return;
         }
         self.config.pointer = pointer;
-        self.rebuild_device();
+        let _ = self.rebuild_device(true);
     }
 
     /// Flushes stylesheet changes and performs single-threaded incremental restyling.
@@ -375,6 +390,7 @@ impl StyloStyleEngine {
                     self.perf_counters.set(c);
                     style::driver::traverse_dom(&traversal, token, None);
                     collect_traversal_results(&traversal, &mut report.nodes, &mut visited);
+                    clear_visited_dirty_descendants(&self.dom, &visited);
                 }
             }
             crate::engine_queries::refresh_lazy_pseudos(
@@ -425,11 +441,16 @@ impl StyloStyleEngine {
     fn finalize_restyle_flags(&mut self) {
         self.dom.clear_all_snapshots();
         self.snapshots.clear();
+        self.viewport_units_pending_restyle = false;
     }
 
-    fn rebuild_device(&mut self) {
-        let prev_root_fs = self.stylist.device().root_font_size().px();
-        let prev_root_lh = self.stylist.device().root_line_height().px();
+    fn rebuild_device(&mut self, force_restyle: bool) -> bool {
+        let dev = self.stylist.device();
+        let prev_root_fs = dev.root_font_size().px();
+        let prev_root_lh = dev.root_line_height().px();
+        let prev_used_vp = dev.used_viewport_size()
+            || dev.used_dynamic_viewport_size()
+            || self.viewport_units_pending_restyle;
         let device = build_device(&self.config);
         device.set_root_font_size(prev_root_fs);
         device.set_root_line_height(prev_root_lh);
@@ -438,12 +459,17 @@ impl StyloStyleEngine {
             let guards = StylesheetGuards::same(&guard);
             self.stylist.set_device(device, &guards)
         };
+        let needs_restyle = force_restyle || !changed.is_empty() || prev_used_vp;
         if !changed.is_empty() {
             self.stylist.force_stylesheet_origins_dirty(changed);
         }
-        self.lowering_cache.borrow_mut().clear();
-        self.dom.mark_all_dirty();
-        self.lazy_pseudos_dirty = true;
+        if needs_restyle {
+            self.viewport_units_pending_restyle = prev_used_vp;
+            self.lowering_cache.borrow_mut().clear();
+            self.dom.mark_all_dirty();
+            self.lazy_pseudos_dirty = true;
+        }
+        needs_restyle
     }
 
     fn parse_stylesheet(&self, origin: StyleSheetOrigin, css: &str) -> DocumentStyleSheet {
@@ -466,6 +492,14 @@ impl StyloStyleEngine {
             AllowImportRules::Yes,
         );
         DocumentStyleSheet(Arc::new(sheet))
+    }
+}
+
+fn clear_visited_dirty_descendants(dom: &StyloDom, visited: &[u32]) {
+    for &idx in visited {
+        if let Some(slot) = dom.slots.get(idx as usize) {
+            slot.dirty_descendants.store(false, Ordering::Relaxed);
+        }
     }
 }
 

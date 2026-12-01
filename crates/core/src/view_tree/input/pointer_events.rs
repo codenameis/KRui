@@ -408,7 +408,7 @@ fn dispatch_unconstrained_pointer_move(
     let new_hover = hit_test_hover_node(inner, x, y);
     let hover_changed =
         if crate::view_tree::pointer_capture::set_hovered_node_and_notify(inner, new_hover) {
-            inner.mark_dirty();
+            inner.mark_hover_state_changed();
             true
         } else {
             false

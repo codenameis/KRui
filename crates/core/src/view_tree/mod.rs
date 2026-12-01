@@ -525,22 +525,10 @@ impl ViewTree {
 
     /// Programmatically sets accessibility/keyboard focus to `node_id` if it is alive, focusable, and enabled.
     pub fn set_focus_to_node(&mut self, node_id: NodeId) -> bool {
-        let focus_cbs = {
-            let mut inner = self.inner.borrow_mut();
-            let has_focus_listener = inner
-                .listeners(node_id)
-                .is_some_and(|l| l.on_focus.is_some() || l.on_blur.is_some());
-            let can_focus = a11y::is_node_a11y_visible(&inner, node_id)
-                && inner.node(node_id).is_some_and(|n| {
-                    !n.is_disabled() && (n.role.is_focusable() || has_focus_listener)
-                });
-            if !can_focus {
-                return false;
-            }
-            let cbs = focus_pointer::transition_focus(&mut inner, Some(node_id));
-            inner.caret_visible = true;
-            inner.mark_node_structure_dirty(node_id);
-            cbs
+        let Some(focus_cbs) =
+            focus_pointer::set_focus_to_node_inner(&mut self.inner.borrow_mut(), node_id)
+        else {
+            return false;
         };
         focus_cbs.invoke();
         true

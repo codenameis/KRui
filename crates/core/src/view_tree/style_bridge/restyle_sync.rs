@@ -96,24 +96,16 @@ pub(crate) fn sync_node_text_to_stylo(inner: &mut ViewTreeInner, node_id: NodeId
         return;
     };
     if is_syn {
-        inner
-            .stylo
-            .apply_mutation(StyloDomMutation::SetTextNonEmpty {
-                node: sid,
-                non_empty,
-            });
-        inner.stylo_dirty = true;
+        if inner.stylo.set_text_non_empty_if_changed(sid, non_empty) {
+            inner.stylo_dirty = true;
+        }
         return;
     }
     match prev_tid {
         Some(tid) => {
-            inner
-                .stylo
-                .apply_mutation(StyloDomMutation::SetTextNonEmpty {
-                    node: tid,
-                    non_empty,
-                });
-            inner.stylo_dirty = true;
+            if inner.stylo.set_text_non_empty_if_changed(tid, non_empty) {
+                inner.stylo_dirty = true;
+            }
         }
         None if non_empty => {
             let tid = inner.stylo.alloc_text(true);
@@ -198,11 +190,12 @@ pub(crate) fn notify_children_mutation_inner(inner: &mut ViewTreeInner, parent: 
 pub(crate) fn sync_viewport_and_flush_restyle(inner: &mut ViewTreeInner, vw: f32, vh: f32) -> bool {
     let mut viewport_changed = false;
     if vw > 0.0 && vh > 0.0 {
-        inner.stylo.set_viewport(vw, vh, inner.scale_factor);
+        if inner.stylo.set_viewport(vw, vh, inner.scale_factor) {
+            inner.stylo_dirty = true;
+        }
         let (prev_w, prev_h) = inner.last_viewport;
         if (prev_w - vw).abs() > f32::EPSILON || (prev_h - vh).abs() > f32::EPSILON {
             inner.last_viewport = (vw, vh);
-            inner.stylo_dirty = true;
             inner.mark_dirty();
             viewport_changed = true;
         }

@@ -183,3 +183,81 @@ fn identical_sibling_restyle_hits_lowering_cache_with_zero_aba_stale_hits() {
     assert_eq!(updated_paint.background_color, Color::rgb(239, 68, 68));
     assert_eq!(updated_paint.text_color, Color::rgb(0, 0, 0));
 }
+
+#[test]
+fn set_viewport_without_media_or_viewport_units_skips_restyle() {
+    let (mut engine, root) =
+        make_engine_with_root(".card { width: 140px; padding: 8px; background: #1e293b; }");
+    let card = engine.alloc_element("div");
+    engine.apply_mutation(StyloDomMutation::AppendChild {
+        parent: root,
+        child: card,
+    });
+    engine.apply_mutation(StyloDomMutation::SetClasses {
+        node: card,
+        classes: vec!["card".to_string()],
+    });
+    let _ = engine.restyle();
+
+    engine.reset_perf_counters();
+    assert!(!engine.set_viewport(960.0, 800.0, 1.0));
+    let r = engine.restyle();
+    assert!(r.nodes.is_empty());
+    assert_eq!(engine.perf_counters().restyle_passes, 0);
+}
+
+#[test]
+fn set_viewport_crossing_media_breakpoint_restyles_and_updates_style() {
+    let (mut engine, root) = make_engine_with_root(
+        ".box { color: #112233; } @media (max-width: 600px) { .box { color: #ef4444; } }",
+    );
+    let el = engine.alloc_element("div");
+    engine.apply_mutation(StyloDomMutation::AppendChild {
+        parent: root,
+        child: el,
+    });
+    engine.apply_mutation(StyloDomMutation::SetClasses {
+        node: el,
+        classes: vec!["box".to_string()],
+    });
+    let _ = engine.restyle();
+    assert_eq!(
+        engine.paint_style(el).expect("wide").text_color,
+        Color::rgb(0x11, 0x22, 0x33)
+    );
+
+    assert!(!engine.set_viewport(900.0, 800.0, 1.0));
+    assert!(engine.set_viewport(500.0, 800.0, 1.0));
+    let r = engine.restyle();
+    assert!(r.nodes.contains_key(&el));
+    assert_eq!(
+        engine.paint_style(el).expect("narrow").text_color,
+        Color::rgb(0xef, 0x44, 0x44)
+    );
+}
+
+#[test]
+fn set_viewport_with_viewport_units_restyles_even_across_consecutive_resizes() {
+    let (mut engine, root) = make_engine_with_root(".hero { width: 50vw; height: 50dvh; }");
+    let el = engine.alloc_element("div");
+    engine.apply_mutation(StyloDomMutation::AppendChild {
+        parent: root,
+        child: el,
+    });
+    engine.apply_mutation(StyloDomMutation::SetClasses {
+        node: el,
+        classes: vec!["hero".to_string()],
+    });
+    let _ = engine.restyle();
+
+    assert!(engine.set_viewport(1000.0, 600.0, 1.0));
+    assert!(
+        engine.set_viewport(640.0, 400.0, 1.0),
+        "consecutive set_viewport before restyle must preserve pending viewport-unit invalidation"
+    );
+    let r = engine.restyle();
+    assert!(r.nodes.contains_key(&el));
+    let layout = engine.layout_style(el).expect("hero layout");
+    assert_eq!(layout.width, krui_style::Dimension::Px(320.0));
+    assert_eq!(layout.height, krui_style::Dimension::Px(200.0));
+}

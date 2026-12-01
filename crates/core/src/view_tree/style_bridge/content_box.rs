@@ -132,11 +132,11 @@ fn sync_node_text_context_inner(inner: &mut ViewTreeInner, node_id: NodeId, is_i
             style.text.line_height,
             LineHeight::Normal | LineHeight::Px(_) | LineHeight::Factor(_)
         );
-    let fixed_ime_box = is_ime_preedit
-        && role.is_text_editable()
+    let fixed_editable_box = role.is_text_editable()
         && definite_w
-        && (definite_h || invariant_single_line_h);
-    if fixed_ime_box {
+        && (definite_h || invariant_single_line_h)
+        && (is_ime_preedit || inner.layout_engine.has_text_context(taffy_node));
+    if fixed_editable_box {
         return;
     }
     let ctx = krui_layout::TextContext {

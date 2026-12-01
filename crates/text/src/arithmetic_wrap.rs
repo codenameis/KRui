@@ -239,6 +239,31 @@ struct WrapEmitState {
     max_line_w: f32,
 }
 
+fn finalize_wrapped_slice_width(
+    cfg: LineLayoutConfig,
+    sl: VisualSlice,
+    (line_idx, max_lines, raw_count): (usize, usize, usize),
+    ellipsis: Option<&(f32, Arc<[RasterizedGlyph]>)>,
+    (g_start, baseline_y, scale): (usize, f32, f32),
+    out_glyphs: &mut Vec<RasterizedGlyph>,
+) -> f32 {
+    let clamped_more =
+        cfg.line_clamp.is_some() && line_idx + 1 == max_lines && raw_count > max_lines;
+    let width_ellip =
+        cfg.text_overflow_ellipsis && cfg.clamp_width.is_some_and(|cw| sl.line_width > cw + 0.5);
+    match (clamped_more || width_ellip, ellipsis) {
+        (true, Some(el)) => apply_cached_ellipsis(
+            el,
+            cfg.clamp_width.unwrap_or(sl.line_width),
+            g_start,
+            (baseline_y, scale),
+            sl.trimmed_end_char as u32,
+            out_glyphs,
+        ),
+        _ => sl.line_width,
+    }
+}
+
 fn emit_single_wrapped_slice(
     cached: &CachedShapedParagraph,
     style: &TextStyle,
@@ -294,21 +319,14 @@ fn emit_single_wrapped_slice(
         st.line_indices[c] = line_idx;
         st.visited[c] = true;
     }
-    let clamped_more =
-        cfg.line_clamp.is_some() && line_idx + 1 == max_lines && raw_count > max_lines;
-    let width_ellip =
-        cfg.text_overflow_ellipsis && cfg.clamp_width.is_some_and(|cw| sl.line_width > cw + 0.5);
-    let final_w = match (clamped_more || width_ellip, ellipsis) {
-        (true, Some(el)) => apply_cached_ellipsis(
-            el,
-            cfg.clamp_width.unwrap_or(sl.line_width),
-            g_start,
-            (baseline_y, scale),
-            sl.trimmed_end_char as u32,
-            &mut st.out_glyphs,
-        ),
-        _ => sl.line_width,
-    };
+    let final_w = finalize_wrapped_slice_width(
+        cfg,
+        sl,
+        (line_idx, max_lines, raw_count),
+        ellipsis,
+        (g_start, baseline_y, scale),
+        &mut st.out_glyphs,
+    );
     st.out_lines.push(TextLineMetrics {
         line_index: line_idx,
         line_top: st.cur_y,

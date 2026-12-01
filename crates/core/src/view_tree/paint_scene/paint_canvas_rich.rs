@@ -186,11 +186,71 @@ fn emit_interleaved_canvas_cmd(
         CanvasCommand::DrawText { .. } | CanvasCommand::DrawImage { .. } => {
             emit_interleaved_primitive_cmd(state, inner, cmd, ctx, scene);
         }
+        CanvasCommand::FillRect {
+            x,
+            y,
+            w,
+            h,
+            radius,
+            color,
+        } if clips_are_all_axis_rects(&state.clips) => {
+            emit_interleaved_fill_rect(state, ctx, (*x, *y, *w, *h, *radius, *color), scene);
+        }
         vector_cmd => {
             state.seed_if_needed();
             state.pending.push(vector_cmd.clone());
         }
     }
+}
+
+fn clips_are_all_axis_rects(clips: &[(Affine2, Vec<PathSegment>, CanvasFillRule)]) -> bool {
+    clips
+        .iter()
+        .all(|(_, segs, _)| extract_axis_rect_from_segments(segs).is_some())
+}
+
+fn emit_interleaved_fill_rect(
+    state: &mut CanvasEmitState,
+    ctx: CanvasEmitCtx,
+    (x, y, w, h, radius, color): (f32, f32, f32, f32, f32, krui_style::Color),
+    scene: &mut PaintScene,
+) {
+    state.flush_batch(
+        ctx.world_rect,
+        ctx.clip,
+        ctx.effective_transform,
+        ctx.effective_opacity,
+        scene,
+    );
+    if w <= 0.0 || h <= 0.0 || color.a == 0 || ctx.effective_opacity <= 0.0 {
+        return;
+    }
+    let eff_clip = intersect_active_rect_clips(ctx.clip, ctx.canvas_origin, &state.clips);
+    let prim_tx = ctx.canvas_origin * state.local_tx;
+    let r = radius.max(0.0);
+    scene.primitives.push(DrawPrimitive::StyledBox {
+        rect: LayoutRect {
+            x,
+            y,
+            width: w,
+            height: h,
+        },
+        clip: eff_clip.rect,
+        clip_radius: eff_clip.max_radius(),
+        clip_radii: eff_clip.radii,
+        transform: prim_tx,
+        opacity: ctx.effective_opacity,
+        background_color: color,
+        background_gradient: None,
+        radial_gradient: None,
+        conic_gradient: None,
+        border_color: krui_style::Color::TRANSPARENT,
+        border_width: 0.0,
+        border_radius: r,
+        corner_radii: [r; 4],
+        box_shadow: None,
+        backdrop_blur_px: 0.0,
+    });
 }
 
 fn emit_interleaved_primitive_cmd(

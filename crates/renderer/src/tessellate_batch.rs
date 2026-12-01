@@ -61,6 +61,17 @@ pub(crate) fn tessellate_canvas_batch_cmd(
             );
             true
         }
+        CanvasCommand::FillRect {
+            x,
+            y,
+            w,
+            h,
+            radius,
+            color,
+        } if *radius <= 0.05 || (*radius * tx_scale(phys_tx)) <= 0.05 => {
+            emit_transformed_solid_rect((*x, *y, *w, *h), *color, phys_tx, opacity, vp, mesh);
+            true
+        }
         _ => false,
     }
 }
@@ -100,6 +111,33 @@ pub(crate) fn push_colored_quad(
         .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 }
 
+fn emit_transformed_solid_rect(
+    (x, y, w, h): (f32, f32, f32, f32),
+    color: krui_style::Color,
+    phys_tx: Affine2,
+    opacity: f32,
+    vp: (f32, f32),
+    mesh: &mut VertexBuffers<GpuVertex, u32>,
+) {
+    if w <= 0.0 || h <= 0.0 || color.a == 0 {
+        return;
+    }
+    let col = apply_opacity(color, opacity);
+    if col[3] <= 0.0 {
+        return;
+    }
+    let p0 = phys_tx.transform_point(x, y);
+    let p1 = phys_tx.transform_point(x + w, y);
+    let p2 = phys_tx.transform_point(x + w, y + h);
+    let p3 = phys_tx.transform_point(x, y + h);
+    push_colored_quad(
+        mesh,
+        [[p0.0, p0.1], [p1.0, p1.1], [p2.0, p2.1], [p3.0, p3.1]],
+        [col; 4],
+        vp,
+    );
+}
+
 fn tessellate_fill_rects_batch(
     rects: &[BatchRect],
     phys_tx: Affine2,
@@ -108,23 +146,7 @@ fn tessellate_fill_rects_batch(
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
     for r in rects {
-        if r.w <= 0.0 || r.h <= 0.0 || r.color.a == 0 {
-            continue;
-        }
-        let col = apply_opacity(r.color, opacity);
-        if col[3] <= 0.0 {
-            continue;
-        }
-        let p0 = phys_tx.transform_point(r.x, r.y);
-        let p1 = phys_tx.transform_point(r.x + r.w, r.y);
-        let p2 = phys_tx.transform_point(r.x + r.w, r.y + r.h);
-        let p3 = phys_tx.transform_point(r.x, r.y + r.h);
-        push_colored_quad(
-            mesh,
-            [[p0.0, p0.1], [p1.0, p1.1], [p2.0, p2.1], [p3.0, p3.1]],
-            [col; 4],
-            vp,
-        );
+        emit_transformed_solid_rect((r.x, r.y, r.w, r.h), r.color, phys_tx, opacity, vp, mesh);
     }
 }
 

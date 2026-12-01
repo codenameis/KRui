@@ -247,6 +247,33 @@ fn emit_direct_non_sc_subtree(
     emit_direct_non_sc_uncached(inner, frame, env, queues, scene);
 }
 
+fn emit_direct_self_and_slot(
+    inner: &mut ViewTreeInner,
+    frame: &NodePaintFrame,
+    env: &StackEnv,
+    start_len: usize,
+    (local_clip, is_scroll, leading_before): (bool, bool, bool),
+    scene: &mut PaintScene,
+) {
+    if frame.self_visible {
+        emit_node_self_box_primitives(frame, scene);
+        if !leading_before {
+            emit_node_self_content_primitives(inner, frame, scene);
+        }
+    }
+    if frame.child_len == 0 && !local_clip && !is_scroll {
+        crate::view_tree::paint_scene::retained_cache::record_node_slot_if_active(
+            inner,
+            frame,
+            env,
+            start_len,
+            scene.primitives.len(),
+            false,
+            scene,
+        );
+    }
+}
+
 fn emit_direct_non_sc_uncached(
     inner: &mut ViewTreeInner,
     frame: &NodePaintFrame,
@@ -269,23 +296,14 @@ fn emit_direct_non_sc_uncached(
             .node(frame.node_id)
             .and_then(|n| n.children.first().copied())
             .is_some_and(|c| is_pseudo_before_node(inner, c));
-    if frame.self_visible {
-        emit_node_self_box_primitives(frame, scene);
-        if !leading_before {
-            emit_node_self_content_primitives(inner, frame, scene);
-        }
-    }
-    if frame.child_len == 0 && local_clip.is_none() && !is_scroll {
-        crate::view_tree::paint_scene::retained_cache::record_node_slot_if_active(
-            inner,
-            frame,
-            &env,
-            start_len,
-            scene.primitives.len(),
-            false,
-            scene,
-        );
-    }
+    emit_direct_self_and_slot(
+        inner,
+        frame,
+        &env,
+        start_len,
+        (local_clip.is_some(), is_scroll, leading_before),
+        scene,
+    );
     if let Some(lc) = local_clip {
         scene.primitives.push(DrawPrimitive::PushLayer {
             bounds: clip_bounds.unwrap_or(frame.draw_rect),

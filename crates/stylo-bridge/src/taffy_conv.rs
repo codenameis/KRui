@@ -37,6 +37,12 @@ pub trait TaffyLayoutHost {
         None
     }
 
+    /// Optional flat slice of `NodeId`s that currently require `layout_style_override`, avoiding
+    /// an O(N) full-tree scan before every layout pass.
+    fn override_node_ids(&self) -> Option<&[NodeId]> {
+        None
+    }
+
     fn layout_children(&self, node: NodeId) -> &[NodeId];
     fn layout_cache_mut(&mut self, node: NodeId) -> &mut Cache;
     fn unrounded_layout(&self, node: NodeId) -> &Layout;
@@ -103,6 +109,15 @@ fn collect_override_styles(
     host: &impl TaffyLayoutHost,
     root: NodeId,
 ) -> HashMap<NodeId, Rc<Style<Atom>>> {
+    if let Some(ids) = host.override_node_ids() {
+        let mut overrides = HashMap::with_capacity(ids.len());
+        for &node in ids {
+            if let Some(layout_style) = host.layout_style_override(node) {
+                overrides.insert(node, Rc::new(layout_style_to_taffy(layout_style)));
+            }
+        }
+        return overrides;
+    }
     let mut overrides = HashMap::new();
     let mut visited = HashSet::new();
     let mut stack = vec![root];

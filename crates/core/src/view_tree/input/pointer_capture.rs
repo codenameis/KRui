@@ -158,7 +158,7 @@ impl ViewTreeInner {
     pub(crate) fn clear_selection_on_node(&mut self, id: NodeId) -> bool {
         if let Some(ed) = self.sparse.text_edits.get_mut(&id) {
             if ed.selection_anchor_char_idx.take().is_some() {
-                self.mark_dirty();
+                self.mark_node_paint_only_dirty(id);
                 return true;
             }
         }
@@ -201,7 +201,7 @@ impl ViewTreeInner {
         }
         crate::view_tree::pointer_vars::update_hover_pointer_coords(self, self.hovered_node, x, y);
         if changed {
-            self.mark_dirty();
+            self.mark_hover_state_changed();
         }
         let cb = self
             .node(cap_id)
@@ -241,7 +241,7 @@ impl ViewTreeInner {
                     self.interaction.selection_owner = Some(nid);
                 }
             }
-            self.mark_dirty();
+            self.mark_node_paint_only_dirty(nid);
         } else if origin != FocusOrigin::Pointer {
             self.interaction.focus_origin = FocusOrigin::Programmatic;
         }

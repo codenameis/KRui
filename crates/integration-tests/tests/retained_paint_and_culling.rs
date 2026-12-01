@@ -304,3 +304,90 @@ fn scroll_shift_hint_is_emitted_only_without_fixed_descendants() {
         dmg2.scroll_shift
     );
 }
+
+#[test]
+fn canvas_interleaved_fill_rect_emits_sdf_styled_box_and_preserves_clip_fallback() {
+    let mut tree = ViewTree::new();
+    let draw = CanvasDraw::new(|ctx: &mut CanvasContext2D, _| {
+        ctx.fill_rect(10.0, 12.0, 80.0, 24.0, Color::rgb(30, 64, 175));
+        ctx.draw_text("A1", 14.0, 18.0, 12.0, Color::rgb(255, 255, 255));
+        ctx.begin_path();
+        ctx.move_to(0.0, 0.0);
+        ctx.line_to(50.0, 0.0);
+        ctx.line_to(25.0, 50.0);
+        ctx.close_path();
+        ctx.clip_path();
+        ctx.fill_rect(0.0, 0.0, 50.0, 50.0, Color::rgb(220, 38, 38));
+    });
+    tree.mount_with(move || {
+        krui!(r#"<canvas id="cv" style="width: 200px; height: 120px;" draw="{draw}" />"#)
+    });
+    let (scene, _) = tree.build_paint_scene(200, 120);
+    let box_idx = scene.primitives.iter().position(
+        |p| matches!(p, DrawPrimitive::StyledBox { rect, .. } if (rect.width - 80.0).abs() < 0.1),
+    );
+    let txt_idx = scene
+        .primitives
+        .iter()
+        .position(|p| matches!(p, DrawPrimitive::TextGlyphs { .. }));
+    let batch_idx = scene
+        .primitives
+        .iter()
+        .position(|p| matches!(p, DrawPrimitive::CanvasBatch { .. }));
+    assert!(
+        box_idx.is_some(),
+        "unclipped canvas fill_rect must emit StyledBox"
+    );
+    assert!(txt_idx.is_some(), "canvas draw_text must emit TextGlyphs");
+    assert!(
+        batch_idx.is_some(),
+        "non-rect path-clipped canvas fill_rect must fall back to CanvasBatch"
+    );
+    assert!(box_idx < txt_idx && txt_idx < batch_idx);
+}
+
+#[test]
+fn damage_tracker_coalesces_adjacent_grid_rects_and_preserves_disjoint_clusters() {
+    let phase = Signal::new(0_u8);
+    let mut tree = ViewTree::new();
+    tree.set_damage_tracking_mode(bounding_mode());
+    let draw = CanvasDraw::new(move |ctx: &mut CanvasContext2D, _| {
+        let p = phase.get();
+        ctx.draw_text(".", 480.0, 0.0, 10.0, Color::rgb(255, 255, 255));
+        for c in 0..8 {
+            let x = c as f32 * 20.0;
+            let shade = if p == 1 { 200 } else { 40 };
+            ctx.fill_rect(x, 0.0, 20.0, 20.0, Color::rgb(shade, 80, 120));
+        }
+        let far_shade = if p == 2 { 220 } else { 60 };
+        ctx.fill_rect(420.0, 320.0, 24.0, 24.0, Color::rgb(far_shade, 20, 20));
+        if p == 2 {
+            ctx.fill_rect(10.0, 320.0, 24.0, 24.0, Color::rgb(20, 220, 20));
+        }
+    });
+    tree.mount_with(move || {
+        krui!(r#"<canvas style="width: 500px; height: 400px;" draw="{draw}" />"#)
+    });
+    let mut scene = PaintScene::new(500, 400, Color::TRANSPARENT);
+    let _ = tree.build_paint_scene_with_damage_into(500, 400, &mut scene);
+
+    phase.set(1);
+    let (_, d1) = tree.build_paint_scene_with_damage_into(500, 400, &mut scene);
+    assert_eq!(
+        d1.rects.len(),
+        1,
+        "contiguous changed row must coalesce into 1 rect: {d1:?}"
+    );
+    assert!(
+        d1.rects[0].width >= 160 && d1.rects[0].height <= 30,
+        "unexpected coalesced rect: {:?}",
+        d1.rects
+    );
+
+    phase.set(2);
+    let (_, d2) = tree.build_paint_scene_with_damage_into(500, 400, &mut scene);
+    assert!(
+        d2.rects.len() >= 2,
+        "disjoint left+right+top clusters must remain separate rather than over-merging: {d2:?}"
+    );
+}

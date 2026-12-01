@@ -14,6 +14,7 @@ pub(crate) struct LayoutNodeSlot {
     pub(crate) cache: Cache,
     pub(crate) unrounded: Layout,
     pub(crate) final_layout: Layout,
+    pub(crate) last_unrounded_pass: u64,
     pub(crate) text_context: Option<TextContext>,
     pub(crate) stylo_node: Option<StyloNodeId>,
     pub(crate) fallback_style: LayoutStyle,
@@ -33,11 +34,30 @@ impl LayoutNodeSlot {
             cache: Cache::new(),
             unrounded: Layout::new(),
             final_layout: Layout::new(),
+            last_unrounded_pass: 0,
             text_context,
             stylo_node,
             fallback_style,
             override_style,
         }
+    }
+}
+
+pub(crate) fn sync_override_membership_slot(
+    slots: &SlotMap<DefaultKey, LayoutNodeSlot>,
+    override_nodes: &mut Vec<NodeId>,
+    node: NodeId,
+) {
+    let needs = slots
+        .get(node.into())
+        .is_some_and(|s| s.override_style.is_some() || s.stylo_node.is_none());
+    let pos = override_nodes.iter().position(|&id| id == node);
+    match (needs, pos) {
+        (true, None) => override_nodes.push(node),
+        (false, Some(idx)) => {
+            override_nodes.swap_remove(idx);
+        }
+        _ => {}
     }
 }
 
@@ -61,6 +81,8 @@ pub(crate) struct LayoutHost<'a, F> {
     pub(crate) measure: &'a mut F,
     pub(crate) orphan_cache: Cache,
     pub(crate) orphan_layout: Layout,
+    pub(crate) current_pass: u64,
+    pub(crate) override_nodes: &'a [NodeId],
 }
 
 impl<F> TaffyLayoutHost for LayoutHost<'_, F>
@@ -69,6 +91,10 @@ where
 {
     fn stylo_node_for_layout(&self, node: NodeId) -> Option<StyloNodeId> {
         self.slots.get(node.into()).and_then(|s| s.stylo_node)
+    }
+
+    fn override_node_ids(&self) -> Option<&[NodeId]> {
+        Some(self.override_nodes)
     }
 
     fn layout_style_override(&self, node: NodeId) -> Option<&LayoutStyle> {
@@ -103,6 +129,7 @@ where
     fn set_unrounded_layout(&mut self, node: NodeId, layout: &Layout) {
         if let Some(slot) = self.slots.get_mut(node.into()) {
             slot.unrounded = *layout;
+            slot.last_unrounded_pass = self.current_pass;
         }
     }
 

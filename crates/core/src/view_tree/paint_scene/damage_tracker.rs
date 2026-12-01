@@ -303,6 +303,19 @@ fn transform_and_clamp(
     DamageRect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
 }
 
+fn push_coalesced_rect(dirty: &mut Vec<DamageRect>, r: DamageRect) {
+    if r.is_empty() {
+        return;
+    }
+    if let Some(last) = dirty.last_mut() {
+        if last.intersects(r) {
+            *last = last.union(r);
+            return;
+        }
+    }
+    dirty.push(r);
+}
+
 fn diff_snapshots(
     prev: &[TrackedPrimSnap],
     cur: &[TrackedPrimSnap],
@@ -312,40 +325,35 @@ fn diff_snapshots(
     let shared = prev.len().min(cur.len());
     for i in 0..shared {
         if prev[i] != cur[i] {
-            let u = prev[i].bounds.union(cur[i].bounds);
-            if !u.is_empty() {
-                dirty.push(u);
-            }
+            push_coalesced_rect(&mut dirty, prev[i].bounds.union(cur[i].bounds));
         }
     }
     for s in prev.iter().skip(shared) {
-        if !s.bounds.is_empty() {
-            dirty.push(s.bounds);
-        }
+        push_coalesced_rect(&mut dirty, s.bounds);
     }
     for s in cur.iter().skip(shared) {
-        if !s.bounds.is_empty() {
-            dirty.push(s.bounds);
-        }
+        push_coalesced_rect(&mut dirty, s.bounds);
     }
     merge_damage_rects(&mut dirty, max_rects.max(1) as usize);
     dirty
 }
 
 pub(crate) fn merge_damage_rects(rects: &mut Vec<DamageRect>, cap: usize) {
-    let mut changed = true;
-    while changed && rects.len() > 1 {
-        changed = false;
-        'outer: for i in 0..rects.len() {
-            for j in (i + 1)..rects.len() {
-                if rects[i].intersects(rects[j]) {
-                    let merged = rects[i].union(rects[j]);
-                    rects[i] = merged;
-                    rects.remove(j);
-                    changed = true;
-                    break 'outer;
-                }
+    let mut i = 0;
+    while i < rects.len() {
+        let mut j = i + 1;
+        let mut grew = false;
+        while j < rects.len() {
+            if rects[i].intersects(rects[j]) {
+                rects[i] = rects[i].union(rects[j]);
+                rects.swap_remove(j);
+                grew = true;
+            } else {
+                j += 1;
             }
+        }
+        if !grew {
+            i += 1;
         }
     }
     if rects.len() > cap {

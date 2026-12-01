@@ -244,6 +244,8 @@ fn hybrid_stylo_layout_and_explicit_override_and_subtree_removal_work() {
     assert!(engine.compute_if_dirty_with_stylo(&stylo, 300.0, 200.0, |_, _| (0.0, 0.0)));
     assert_eq!(engine.local_rect(taffy_box).width, 120.0);
     assert_eq!(engine.local_rect(taffy_box).height, 40.0);
+    assert!(engine.has_ever_laid_out(taffy_box));
+    assert!(engine.was_touched_in_last_pass(taffy_box));
 
     // Override wins during Tier-2 layout transitions, then clear restores Stylo `calc()`.
     engine.set_layout_override(
@@ -263,6 +265,16 @@ fn hybrid_stylo_layout_and_explicit_override_and_subtree_removal_work() {
     assert_eq!(engine.local_rect(taffy_box).width, 120.0);
     assert_eq!(engine.local_rect(taffy_box).height, 40.0);
 
+    let sibling = engine.create_stylo_node(box_id);
+    engine.append_root(sibling);
+    assert!(!engine.has_ever_laid_out(sibling));
+    assert!(!engine.has_text_context(sibling));
+    engine.set_text_context(sibling, Some(krui_layout::TextContext::default()));
+    assert!(engine.has_text_context(sibling));
+    assert!(engine.compute_if_dirty_with_stylo(&stylo, 300.0, 200.0, |_, _| (0.0, 0.0)));
+    assert!(engine.was_touched_in_last_pass(sibling));
+
     engine.remove_subtree(taffy_box);
+    engine.remove_node(sibling);
     assert_eq!(engine.total_node_count(), 1);
 }

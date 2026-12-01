@@ -245,7 +245,7 @@ impl StyloStyleEngine {
             .rebuild(self.sheets.iter().map(|s| &s.sheet), &guard);
     }
 
-    fn record_filter_skip(&mut self) {
+    pub(crate) fn record_filter_skip(&mut self) {
         let mut c = self.perf_counters.get();
         c.restyle_skipped_by_filter += 1;
         self.perf_counters.set(c);

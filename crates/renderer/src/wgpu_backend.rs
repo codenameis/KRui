@@ -231,7 +231,6 @@ impl WgpuRenderer {
             self.composed_valid = false;
             self.last_composed_clear = None;
             self.resources.invalidate_root_blur_bg();
-            self.readback_pixels.resize((vw * vh * 4) as usize, 0);
             self.readback_dirty = true;
         }
     }
@@ -265,6 +264,7 @@ impl WgpuRenderer {
             return Some(&self.readback_pixels);
         }
         let (vw, vh) = self.target_size;
+        self.readback_pixels.resize((vw * vh * 4) as usize, 0);
         let bytes_per_row = (vw * 4 + 255) & !255;
         let required_bytes = (bytes_per_row * vh) as u64;
         self.ensure_readback_staging_buffer(required_bytes);

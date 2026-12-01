@@ -278,36 +278,78 @@ fn encode_segment_op(
             mask_base_vertex,
             sdf_inst_idx,
             aux,
-        } => {
-            let (view, pass_pipes, target_srgb) = resolve_segment_target(
-                res,
-                out_view,
-                out_format,
-                pipes,
+        } => encode_stencil_clip_op(
+            encoder,
+            res,
+            ctx,
+            pipes,
+            out_view,
+            out_format,
+            (vw, vh),
+            use_swapchain_scene,
+            root_scissor,
+            (
                 *target_id,
-                use_swapchain_scene,
-            );
-            let pass_scissor = root_scissor.filter(|_| *target_id == 0 && !use_swapchain_scene);
-            let aux_bg = resolve_aux_bg(res, ctx, *aux);
-            crate::wgpu_compositor_wave4::encode_stencil_clip_composite(
-                encoder,
-                res,
-                ctx,
-                pass_pipes,
-                view,
-                (
-                    *load_clear,
-                    mask_index_range.clone(),
-                    *mask_base_vertex,
-                    *sdf_inst_idx,
-                    aux_bg,
-                ),
-                (target_srgb, vw, vh),
-                pass_scissor,
-                premul_clear_color,
-            );
-        }
+                *load_clear,
+                mask_index_range.clone(),
+                *mask_base_vertex,
+                *sdf_inst_idx,
+                *aux,
+            ),
+        ),
     }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal render-pass helper forwards explicit stencil composite parameters"
+)]
+fn encode_stencil_clip_op(
+    encoder: &mut wgpu::CommandEncoder,
+    res: &WgpuFrameResources,
+    ctx: &GpuContext,
+    pipes: (&FormatPipelines, &FormatPipelines),
+    out_view: &wgpu::TextureView,
+    out_format: wgpu::TextureFormat,
+    (vw, vh): (u32, u32),
+    use_swapchain_scene: bool,
+    root_scissor: Option<[u32; 4]>,
+    (target_id, load_clear, mask_index_range, mask_base_vertex, sdf_inst_idx, aux): (
+        usize,
+        Option<krui_style::Color>,
+        std::ops::Range<u32>,
+        i32,
+        u32,
+        AuxBinding,
+    ),
+) {
+    let (view, pass_pipes, target_srgb) = resolve_segment_target(
+        res,
+        out_view,
+        out_format,
+        pipes,
+        target_id,
+        use_swapchain_scene,
+    );
+    let pass_scissor = root_scissor.filter(|_| target_id == 0 && !use_swapchain_scene);
+    let aux_bg = resolve_aux_bg(res, ctx, aux);
+    crate::wgpu_compositor_wave4::encode_stencil_clip_composite(
+        encoder,
+        res,
+        ctx,
+        pass_pipes,
+        view,
+        (
+            load_clear,
+            mask_index_range,
+            mask_base_vertex,
+            sdf_inst_idx,
+            aux_bg,
+        ),
+        (target_srgb, vw, vh),
+        pass_scissor,
+        premul_clear_color,
+    );
 }
 
 #[expect(

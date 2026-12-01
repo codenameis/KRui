@@ -462,3 +462,37 @@ fn try_apply_slider_drag(
     let (lx, _ly) = world_affine.inverse()?.transform_point(x, y);
     apply_slider_pointer_at(inner, nid, lx, local_rect)
 }
+
+pub(crate) fn set_focus_to_node_inner(
+    inner: &mut ViewTreeInner,
+    node_id: NodeId,
+) -> Option<FocusTransitionCallbacks> {
+    let has_focus_listener = inner
+        .listeners(node_id)
+        .is_some_and(|l| l.on_focus.is_some() || l.on_blur.is_some());
+    let can_focus = crate::view_tree::a11y::is_node_a11y_visible(inner, node_id)
+        && inner
+            .node(node_id)
+            .is_some_and(|n| !n.is_disabled() && (n.role.is_focusable() || has_focus_listener));
+    if !can_focus {
+        return None;
+    }
+    let prev_focus = inner
+        .a11y_engine
+        .focused_id()
+        .and_then(|id| NodeId::try_from(id).ok());
+    if prev_focus == Some(node_id) {
+        if !inner.caret_visible {
+            inner.caret_visible = true;
+            inner.mark_node_paint_only_dirty(node_id);
+        }
+        return Some(FocusTransitionCallbacks::default());
+    }
+    let cbs = transition_focus(inner, Some(node_id));
+    inner.caret_visible = true;
+    if let Some(prev) = prev_focus {
+        inner.mark_node_paint_only_dirty(prev);
+    }
+    inner.mark_node_paint_only_dirty(node_id);
+    Some(cbs)
+}

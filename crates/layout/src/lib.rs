@@ -15,7 +15,9 @@
 mod host;
 mod measure;
 
-use host::{synthetic_root_layout_style, LayoutHost, LayoutNodeSlot};
+use host::{
+    sync_override_membership_slot, synthetic_root_layout_style, LayoutHost, LayoutNodeSlot,
+};
 pub use krui_style::LayoutRect;
 use krui_style::LayoutStyle;
 use krui_stylo_bridge::{
@@ -51,6 +53,7 @@ pub struct LayoutEngine {
     synthetic_root: NodeId,
     last_viewport_size: (f32, f32),
     relayout_passes: u64,
+    override_nodes: Vec<NodeId>,
 }
 
 impl Default for LayoutEngine {
@@ -75,12 +78,36 @@ impl LayoutEngine {
             synthetic_root,
             last_viewport_size: (0.0, 0.0),
             relayout_passes: 0,
+            override_nodes: vec![synthetic_root],
         }
     }
 
     /// Returns the total number of Taffy layout passes executed since creation.
     pub fn relayout_passes(&self) -> u64 {
         self.relayout_passes
+    }
+
+    /// Returns `true` if `node` currently stores an explicit `TextContext`.
+    pub fn has_text_context(&self, node: NodeId) -> bool {
+        self.slots
+            .get(node.into())
+            .is_some_and(|s| s.text_context.is_some())
+    }
+
+    /// Returns `true` if `node`'s unrounded layout was updated during the latest layout pass.
+    pub fn was_touched_in_last_pass(&self, node: NodeId) -> bool {
+        self.relayout_passes > 0
+            && self
+                .slots
+                .get(node.into())
+                .is_some_and(|s| s.last_unrounded_pass == self.relayout_passes)
+    }
+
+    /// Returns `true` if `node` has completed at least one layout pass.
+    pub fn has_ever_laid_out(&self, node: NodeId) -> bool {
+        self.slots
+            .get(node.into())
+            .is_some_and(|s| s.last_unrounded_pass > 0)
     }
 
     /// Returns `true` if any node in the layout tree is dirty or if the viewport dimensions changed.
@@ -97,7 +124,9 @@ impl LayoutEngine {
     /// Allocates a new leaf node using an explicit fallback [`LayoutStyle`] (without Stylo binding).
     pub fn create_node(&mut self, style: &LayoutStyle) -> NodeId {
         let slot = LayoutNodeSlot::new(None, *style, None, None);
-        NodeId::from(self.slots.insert(slot))
+        let id = NodeId::from(self.slots.insert(slot));
+        self.override_nodes.push(id);
+        id
     }
 
     /// Allocates a new leaf node paired directly with a Stylo DOM node.
@@ -113,7 +142,9 @@ impl LayoutEngine {
         context: TextContext,
     ) -> NodeId {
         let slot = LayoutNodeSlot::new(None, *style, None, Some(context));
-        NodeId::from(self.slots.insert(slot))
+        let id = NodeId::from(self.slots.insert(slot));
+        self.override_nodes.push(id);
+        id
     }
 
     /// Associates or clears the paired [`StyloNodeId`] for `node` and marks it dirty if changed.
@@ -121,6 +152,7 @@ impl LayoutEngine {
         if let Some(slot) = self.slots.get_mut(node.into()) {
             if slot.stylo_node != stylo_node {
                 slot.stylo_node = stylo_node;
+                sync_override_membership_slot(&self.slots, &mut self.override_nodes, node);
                 self.mark_dirty(node);
             }
         }
@@ -131,6 +163,7 @@ impl LayoutEngine {
         if let Some(slot) = self.slots.get_mut(node.into()) {
             if slot.override_style.as_ref() != Some(&style) {
                 slot.override_style = Some(style);
+                sync_override_membership_slot(&self.slots, &mut self.override_nodes, node);
                 self.mark_dirty(node);
             }
         }
@@ -140,6 +173,7 @@ impl LayoutEngine {
     pub fn clear_layout_override(&mut self, node: NodeId) {
         if let Some(slot) = self.slots.get_mut(node.into()) {
             if slot.override_style.take().is_some() {
+                sync_override_membership_slot(&self.slots, &mut self.override_nodes, node);
                 self.mark_dirty(node);
             }
         }
@@ -192,6 +226,7 @@ impl LayoutEngine {
         let Some(removed) = self.slots.remove(node.into()) else {
             return;
         };
+        self.override_nodes.retain(|&id| id != node);
         if let Some(p) = removed.parent {
             self.detach_child_from_parent(p, node);
         }
@@ -222,6 +257,8 @@ impl LayoutEngine {
                 stack.extend(removed.children);
             }
         }
+        self.override_nodes
+            .retain(|id| self.slots.contains_key((*id).into()));
     }
 
     /// Returns the total number of live layout nodes (including the synthetic root).
@@ -469,18 +506,21 @@ impl LayoutEngine {
             width: AvailableSpace::Definite(viewport_width),
             height: AvailableSpace::Definite(viewport_height),
         };
+        let next_pass = self.relayout_passes + 1;
         let mut host = LayoutHost {
             slots: &mut self.slots,
             measure: &mut measure,
             orphan_cache: Cache::new(),
             orphan_layout: Layout::new(),
+            current_pass: next_pass,
+            override_nodes: &self.override_nodes,
         };
         match engine {
             Some(eng) => run_taffy_layout(eng, &mut host, self.synthetic_root, available, true),
             None => run_taffy_layout_standalone(&mut host, self.synthetic_root, available, true),
         }
         self.last_viewport_size = (viewport_width, viewport_height);
-        self.relayout_passes += 1;
+        self.relayout_passes = next_pass;
         true
     }
 }
