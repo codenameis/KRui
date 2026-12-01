@@ -516,7 +516,7 @@ fn snapshot_slot_attrs(slot: &StyloSlot) -> Vec<(AttrIdentifier, AttrValue)> {
     out
 }
 
-fn map_dom_state(state: DomElementState) -> ElementState {
+pub(crate) fn map_dom_state(state: DomElementState) -> ElementState {
     const TABLE: &[(DomElementState, ElementState)] = &[
         (DomElementState::HOVER, ElementState::HOVER),
         (DomElementState::FOCUS, ElementState::FOCUS),

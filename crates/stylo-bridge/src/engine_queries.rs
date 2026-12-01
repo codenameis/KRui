@@ -55,7 +55,7 @@ impl StyloStyleEngine {
     #[must_use]
     pub fn paint_style(&self, node: StyloNodeId) -> Option<PaintStyle> {
         let cv = self.computed_values(node)?;
-        let mut paint = extract_paint_style(&cv);
+        let mut paint = self.cached_base_paint_style(&cv);
         if let Some(sel) = self.pseudo_computed_values(node, PseudoElementKind::Selection) {
             let cur = sel.get_inherited_text().clone_color();
             let fg = absolute_color_to_krui(&cur);
@@ -82,21 +82,21 @@ impl StyloStyleEngine {
     #[must_use]
     pub fn text_style(&self, node: StyloNodeId) -> Option<(TextStyle, InheritedTextProps)> {
         let cv = self.computed_values(node)?;
-        Some(extract_text_style(&cv))
+        Some(self.cached_text_style(&cv))
     }
 
     /// Returns resolved layout/interaction [`BoxMeta`] for `node`.
     #[must_use]
     pub fn box_meta(&self, node: StyloNodeId) -> Option<BoxMeta> {
         let cv = self.computed_values(node)?;
-        Some(extract_box_meta(&cv))
+        Some(self.cached_box_meta(&cv))
     }
 
     /// Returns a pure-Rust [`LayoutStyle`] snapshot for `node`.
     #[must_use]
     pub fn layout_style(&self, node: StyloNodeId) -> Option<LayoutStyle> {
         let cv = self.computed_values(node)?;
-        Some(extract_layout_style(&cv))
+        Some(self.cached_layout_style(&cv))
     }
 
     /// Returns `(tracks_inline_size, tracks_block_size)` from CSS `container-type` on `node`.

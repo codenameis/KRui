@@ -48,7 +48,9 @@ mod hybrid_iter;
 mod hybrid_style;
 mod keyframes_extract;
 mod layout_to_taffy;
+mod lowering_cache;
 mod relative_invalidation;
+mod selector_filter;
 mod servo_ext;
 mod taffy_conv;
 
@@ -57,6 +59,7 @@ use krui_style::{
     ColorScheme, DisplayMode, Edges, ObjectFit, OverflowMode, PositionMode, ScrollbarWidth,
     UserSelect,
 };
+pub use lowering_cache::StyloPerfCounters;
 use std::collections::HashMap;
 pub use taffy_conv::{run_taffy_layout, run_taffy_layout_standalone, TaffyLayoutHost};
 

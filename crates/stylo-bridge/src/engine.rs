@@ -57,6 +57,9 @@ pub struct StyloStyleEngine {
     unstyled_sheet: Option<StyleSheetHandle>,
     pub(crate) config: DeviceConfig,
     base_url: UrlExtraData,
+    pub(crate) selector_deps: crate::selector_filter::SelectorDepIndex,
+    pub(crate) lowering_cache: std::cell::RefCell<crate::lowering_cache::LoweringCache>,
+    pub(crate) perf_counters: std::cell::Cell<crate::lowering_cache::StyloPerfCounters>,
 }
 
 impl StyloStyleEngine {
@@ -83,6 +86,9 @@ impl StyloStyleEngine {
             diagnostics: Mutex::new(Vec::new()),
             next_sheet_id: 1,
             next_cq_id: 1,
+            selector_deps: crate::selector_filter::SelectorDepIndex::default(),
+            lowering_cache: std::cell::RefCell::new(crate::lowering_cache::LoweringCache::default()),
+            perf_counters: std::cell::Cell::new(crate::lowering_cache::StyloPerfCounters::default()),
             container_queries: Vec::new(),
             unstyled_sheet: None,
             config,
@@ -120,6 +126,11 @@ impl StyloStyleEngine {
     /// Applies a DOM, attribute, inline-style, class, or interaction state mutation.
     pub fn apply_mutation(&mut self, mutation: StyloDomMutation) {
         let disposed = matches!(mutation, StyloDomMutation::DisposeSubtree(_));
+        if disposed {
+            self.lowering_cache.borrow_mut().clear();
+        } else if self.try_apply_filtered_mutation(&mutation) {
+            return;
+        }
         let reporter = DiagnosticCollector(&self.diagnostics);
         self.dom.apply_mutation(
             mutation,
@@ -177,8 +188,7 @@ impl StyloStyleEngine {
             self.container_queries.extend(new_cq);
             clear_container_caches(&mut self.dom, &mut self.snapshots, &[]);
         }
-        self.dom.mark_all_dirty();
-        self.lazy_pseudos_dirty = true;
+        self.on_stylesheets_mutated();
         handle
     }
 
@@ -211,8 +221,7 @@ impl StyloStyleEngine {
         if cq_changed {
             clear_container_caches(&mut self.dom, &mut self.snapshots, &removed_ids);
         }
-        self.dom.mark_all_dirty();
-        self.lazy_pseudos_dirty = true;
+        self.on_stylesheets_mutated();
         true
     }
 
@@ -231,8 +240,8 @@ impl StyloStyleEngine {
         }
         let guard = self.dom.shared_lock.read();
         self.stylist.remove_stylesheet(entry.sheet, &guard);
-        self.dom.mark_all_dirty();
-        self.lazy_pseudos_dirty = true;
+        drop(guard);
+        self.on_stylesheets_mutated();
         true
     }
 
@@ -312,6 +321,7 @@ impl StyloStyleEngine {
 
     /// Flushes stylesheet changes and performs single-threaded incremental restyling.
     pub fn restyle(&mut self) -> RestyleReport {
+        self.lowering_cache.borrow_mut().clear();
         {
             let _thread_guard = enter_layout_thread_state();
             let guard = self.dom.shared_lock.read();
@@ -360,6 +370,9 @@ impl StyloStyleEngine {
 
                 let token = RecalcStyleOnly::pre_traverse(root_el, traversal.shared_context());
                 if token.should_traverse() {
+                    let mut c = self.perf_counters.get();
+                    c.restyle_passes += 1;
+                    self.perf_counters.set(c);
                     style::driver::traverse_dom(&traversal, token, None);
                     collect_traversal_results(&traversal, &mut report.nodes, &mut visited);
                 }
@@ -428,6 +441,7 @@ impl StyloStyleEngine {
         if !changed.is_empty() {
             self.stylist.force_stylesheet_origins_dirty(changed);
         }
+        self.lowering_cache.borrow_mut().clear();
         self.dom.mark_all_dirty();
         self.lazy_pseudos_dirty = true;
     }
