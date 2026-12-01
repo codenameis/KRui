@@ -1,8 +1,11 @@
 //! CPU fallback desktop window presenter backed by `softbuffer` and `TinySkiaRenderer`.
 
 use crate::session::EngineSession;
-use krui_core::{ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene};
+use krui_core::{
+    ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint,
+};
 use krui_renderer::{RendererBackend, TinySkiaRenderer, WindowSurfacePresenter};
+use krui_style::DamageRect;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use winit::window::Window;
@@ -80,6 +83,28 @@ impl SoftbufferPresenter {
     /// and presents the buffer to the native OS window.
     pub fn present_scene(&mut self, scene: &PaintScene) -> Option<FrameRenderStats> {
         let stats = self.renderer.render_scene(scene);
+        self.upload_rendered_to_surface(scene)?;
+        Some(stats)
+    }
+
+    /// Incrementally rasterizes `dirty` rectangles and `scroll_shifts` on CPU and presents.
+    pub fn present_scene_damaged(
+        &mut self,
+        scene: &PaintScene,
+        dirty: &[DamageRect],
+        scroll_shifts: &[ScrollShiftHint],
+    ) -> Option<FrameRenderStats> {
+        let stats = <TinySkiaRenderer as RendererBackend>::render_scene_damaged(
+            &mut self.renderer,
+            scene,
+            dirty,
+            scroll_shifts,
+        );
+        self.upload_rendered_to_surface(scene)?;
+        Some(stats)
+    }
+
+    fn upload_rendered_to_surface(&mut self, scene: &PaintScene) -> Option<()> {
         let src_w = self.renderer.physical_width().max(1);
         let src_h = self.renderer.physical_height().max(1);
         let dst_w = self.width.max(1);
@@ -93,7 +118,7 @@ impl SoftbufferPresenter {
         let mut buffer = self.surface.buffer_mut().ok()?;
         blit_rgba_into_surface_buffer(rgba, src_w, src_h, &mut buffer, dst_w, dst_h, scene);
         buffer.present().ok()?;
-        Some(stats)
+        Some(())
     }
 }
 
@@ -170,10 +195,15 @@ impl DesktopWindowPresenter {
         }
     }
 
-    pub(crate) fn present_scene(&mut self, scene: &PaintScene) -> Option<FrameRenderStats> {
+    pub(crate) fn present_scene_damaged(
+        &mut self,
+        scene: &PaintScene,
+        dirty: &[DamageRect],
+        scroll_shifts: &[ScrollShiftHint],
+    ) -> Option<FrameRenderStats> {
         match self {
-            Self::Wgpu(p) => p.present_scene(scene),
-            Self::Softbuffer(p) => p.present_scene(scene),
+            Self::Wgpu(p) => p.present_scene_damaged(scene, dirty, scroll_shifts),
+            Self::Softbuffer(p) => p.present_scene_damaged(scene, dirty, scroll_shifts),
         }
     }
 }

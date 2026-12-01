@@ -135,15 +135,27 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             }
         });
         self.hooks.on_frame(&mut self.session, dt);
-        let mut scene = self.build_frame_scene(frame_start);
+        let mut preview_scene = self.build_frame_scene_damaged(lw, lh, frame_start);
         self.hooks.on_before_present(&mut self.session, dt);
         if self.session.tree.is_paint_dirty() {
-            scene = self.build_frame_scene(frame_start);
+            preview_scene = self.build_frame_scene_damaged(lw, lh, frame_start);
         }
+        let scene_ref = preview_scene.as_ref().unwrap_or(&self.session.cached_scene);
+        let mut full_buf = [krui_style::DamageRect::default(); 1];
+        let (dirty, shifts) = crate::session::resolve_damage_slices(
+            &self.session.last_frame_damage,
+            lw,
+            lh,
+            self.session.scale_factor,
+            &mut full_buf,
+        );
         if let Some(presenter) = &mut self.presenter {
-            let _ = presenter.present_scene(&scene);
+            let _ = presenter.present_scene_damaged(scene_ref, dirty, shifts);
         } else {
-            let _ = self.session.renderer.render_scene(&scene);
+            let _ = self
+                .session
+                .renderer
+                .render_scene_damaged(scene_ref, dirty, shifts);
         }
         self.sync_ime_only();
         if let Some(adapter) = &mut self.a11y_adapter {
@@ -152,42 +164,31 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         self.update_window_title_after_frame(frame_start.elapsed().as_micros());
     }
 
-    fn build_frame_scene(&mut self, _frame_start: Instant) -> krui_core::PaintScene {
-        #[cfg(feature = "preview")]
-        {
-            let mut scene = self.build_preview_or_standard_scene();
-            if let Some(watcher) = &mut self.hot_reloader {
-                let build_us = _frame_start.elapsed().as_micros();
-                watcher.decorate_paint_scene(&self.session.tree, &mut scene, build_us);
-            }
-            scene
-        }
-        #[cfg(not(feature = "preview"))]
-        {
-            self.session
-                .reactive_session
-                .enter(|| {
-                    self.session
-                        .tree
-                        .build_paint_scene(self.session.width, self.session.height)
-                })
-                .0
-        }
-    }
-
-    #[cfg(feature = "preview")]
-    fn build_preview_or_standard_scene(&mut self) -> krui_core::PaintScene {
-        let (lw, lh) = self
-            .hot_reloader
-            .as_ref()
-            .and_then(|w| w.device_frame())
-            .map_or((self.session.width, self.session.height), |f| {
-                f.safe_area_layout_size()
-            });
+    fn build_frame_scene_damaged(
+        &mut self,
+        lw: u32,
+        lh: u32,
+        _frame_start: Instant,
+    ) -> Option<krui_core::PaintScene> {
+        let cached = &mut self.session.cached_scene;
         let tree = &mut self.session.tree;
-        self.session
+        let damage = self
+            .session
             .reactive_session
-            .enter(|| tree.build_paint_scene(lw, lh).0)
+            .enter(|| tree.build_paint_scene_with_damage_into(lw, lh, cached).1);
+        #[cfg(feature = "preview")]
+        if let Some(watcher) = &mut self.hot_reloader {
+            let build_us = _frame_start.elapsed().as_micros();
+            let mut preview_scene = self.session.cached_scene.clone();
+            watcher.decorate_paint_scene(&self.session.tree, &mut preview_scene, build_us);
+            self.session.last_frame_damage = krui_core::FrameDamageOutput {
+                full_repaint: true,
+                ..Default::default()
+            };
+            return Some(preview_scene);
+        }
+        self.session.last_frame_damage = damage;
+        None
     }
 
     fn update_window_title_after_frame(&mut self, frame_us: u128) {

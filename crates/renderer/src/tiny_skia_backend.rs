@@ -45,6 +45,7 @@ pub struct TinySkiaRenderer {
     layer_pool: Vec<(tiny_skia::Pixmap, Option<[u32; 4]>)>,
     limits: GpuResourceLimits,
     has_rendered: bool,
+    last_clear: Option<Color>,
 }
 
 impl TinySkiaRenderer {
@@ -66,6 +67,7 @@ impl TinySkiaRenderer {
             layer_pool: Vec::new(),
             limits,
             has_rendered: false,
+            last_clear: None,
         }
     }
 
@@ -128,6 +130,7 @@ impl RendererBackend for TinySkiaRenderer {
         self.ensure_size(phys_w, phys_h);
         self.pixmap.fill(to_skia_color(scene.clear_color, 1.0));
         self.has_rendered = true;
+        self.last_clear = Some(scene.clear_color);
         let max_cmds = scene
             .primitives
             .len()
@@ -143,6 +146,26 @@ impl RendererBackend for TinySkiaRenderer {
             vertices_generated: verts_eq,
             indices_generated: idx_eq,
         }
+    }
+
+    fn render_scene_damaged(
+        &mut self,
+        scene: &PaintScene,
+        dirty: &[krui_style::DamageRect],
+        scroll_shifts: &[krui_core::ScrollShiftHint],
+    ) -> FrameRenderStats {
+        let scale = scene.scale_factor.clamp(1.0, 4.0);
+        let phys_w = ((scene.width as f32 * scale).round() as u32).max(1);
+        let phys_h = ((scene.height as f32 * scale).round() as u32).max(1);
+        if self.has_rendered
+            && self.pixmap.width() == phys_w
+            && self.pixmap.height() == phys_h
+            && self.last_clear == Some(scene.clear_color)
+            && scroll_shifts.is_empty()
+        {
+            return TinySkiaRenderer::render_scene_damaged(self, scene, dirty);
+        }
+        self.render_scene(scene)
     }
 
     fn framebuffer_dimensions(&self) -> Option<(u32, u32)> {

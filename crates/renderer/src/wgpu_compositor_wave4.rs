@@ -309,6 +309,7 @@ pub(crate) fn encode_stencil_clip_composite(
         &wgpu::BindGroup,
     ),
     (target_is_srgb, vw, vh): (bool, u32, u32),
+    scissor: Option<[u32; 4]>,
     clear_fn: impl Fn(Color, bool) -> wgpu::Color,
 ) {
     let Some((_, _, stencil_view)) = res.stencil_target.as_ref() else {
@@ -349,6 +350,7 @@ pub(crate) fn encode_stencil_clip_composite(
         pipes,
         (mask_idx_range, mask_base_v, sdf_idx, aux_bg),
         (vw, vh),
+        scissor,
     );
 }
 
@@ -359,11 +361,13 @@ fn draw_stencil_mask_and_quad<'a>(
     pipes: &'a FormatPipelines,
     (mask_idx_range, mask_base_v, sdf_idx, aux_bg): (Range<u32>, i32, u32, &'a wgpu::BindGroup),
     (vw, vh): (u32, u32),
+    scissor: Option<[u32; 4]>,
 ) {
     let sdf_bytes = (res.segment.instances.len() * std::mem::size_of::<SdfQuadInstance>()) as u64;
     let v_bytes = (res.segment.canvas_verts.len() * std::mem::size_of::<GpuVertex>()) as u64;
     let i_bytes = (res.segment.canvas_indices.len() * std::mem::size_of::<u32>()) as u64;
-    rpass.set_scissor_rect(0, 0, vw, vh);
+    let [sx, sy, sw, sh] = scissor.unwrap_or([0, 0, vw, vh]);
+    rpass.set_scissor_rect(sx, sy, sw, sh);
     rpass.set_pipeline(&pipes.stencil_write_pipeline);
     rpass.set_stencil_reference(1);
     rpass.set_bind_group(0, &ctx.atlas_bind_group, &[]);

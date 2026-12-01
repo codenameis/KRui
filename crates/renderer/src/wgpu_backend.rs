@@ -2,11 +2,15 @@
 
 use crate::gpu_context::GpuContext;
 use crate::wgpu_compositor::WgpuFrameResources;
+use crate::wgpu_damage::{plan_damage_render, DamagePlan};
+use crate::wgpu_damage_exec::{composite_scene_damaged, verify_offscreen_parity_if_enabled};
 use crate::wgpu_pipeline::create_sampleable_target;
 use crate::RendererBackend;
 use krui_core::{
     ActiveBackendKind, ExternalTextureId, FrameRenderStats, GpuResourceLimits, PaintScene,
+    ScrollShiftHint,
 };
+use krui_style::{Color, DamageRect};
 use std::sync::Arc;
 
 /// Primary GPU-accelerated renderer powered by `wgpu` (Vulkan/DX12/Metal/GLES/WebGPU).
@@ -18,6 +22,8 @@ pub struct WgpuRenderer {
     target_size: (u32, u32),
     limits: GpuResourceLimits,
     has_rendered: bool,
+    composed_valid: bool,
+    last_composed_clear: Option<Color>,
     readback_dirty: bool,
     readback_pixels: Vec<u8>,
     readback_staging_buf: Option<(wgpu::Buffer, u64)>,
@@ -72,6 +78,8 @@ impl WgpuRenderer {
             target_size: (vw, vh),
             limits,
             has_rendered: false,
+            composed_valid: false,
+            last_composed_clear: None,
             readback_dirty: true,
             readback_pixels: Vec::new(),
             readback_staging_buf: None,
@@ -216,10 +224,12 @@ impl WgpuRenderer {
                 vw,
                 vh,
                 wgpu::TextureFormat::Rgba8Unorm,
-                wgpu::TextureUsages::COPY_SRC,
+                wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
             );
             self.offscreen_target = Some((tex, view));
             self.target_size = (vw, vh);
+            self.composed_valid = false;
+            self.last_composed_clear = None;
             self.resources.invalidate_root_blur_bg();
             self.readback_pixels.resize((vw * vh * 4) as usize, 0);
             self.readback_dirty = true;
@@ -355,6 +365,73 @@ impl WgpuRenderer {
             .save_png(path)
             .map_err(|e| format!("Failed to save WGPU PNG: {e}"))
     }
+
+    /// Incrementally renders `dirty` rectangles and `scroll_shifts` onto the persistent
+    /// offscreen target, falling back cleanly to full repaint when invalid or `>= 65%` covered.
+    #[expect(
+        clippy::expect_used,
+        reason = "ensure_offscreen_target allocates offscreen_target immediately before"
+    )]
+    pub fn render_scene_damaged(
+        &mut self,
+        scene: &PaintScene,
+        dirty: &[DamageRect],
+        scroll_shifts: &[ScrollShiftHint],
+    ) -> FrameRenderStats {
+        let max_dim = self.limits.max_viewport_dimension.max(1);
+        let scale = scene.scale_factor.clamp(1.0, 4.0);
+        let vw = ((scene.width as f32 * scale).round() as u32).clamp(1, max_dim);
+        let vh = ((scene.height as f32 * scale).round() as u32).clamp(1, max_dim);
+        let size_matches = self.offscreen_target.is_some() && self.target_size == (vw, vh);
+        let plan = plan_damage_render(
+            scene,
+            dirty,
+            scroll_shifts,
+            (vw, vh),
+            scale,
+            size_matches && self.composed_valid,
+            self.last_composed_clear,
+        );
+        match plan {
+            DamagePlan::NoOp => FrameRenderStats {
+                backend_kind: ActiveBackendKind::Wgpu,
+                draw_primitives_submitted: 0,
+                draw_primitives_clamped: 0,
+                vertices_generated: 0,
+                indices_generated: 0,
+            },
+            DamagePlan::FullRepaint => RendererBackend::render_scene(self, scene),
+            DamagePlan::Partial { rects, shifts } => {
+                self.ensure_offscreen_target(vw, vh);
+                let (tex, view) = self
+                    .offscreen_target
+                    .as_ref()
+                    .expect("offscreen target allocated");
+                let stats = composite_scene_damaged(
+                    &mut self.resources,
+                    &self.context,
+                    scene,
+                    (tex, view, wgpu::TextureFormat::Rgba8Unorm),
+                    (vw, vh, scale),
+                    (&rects, &shifts),
+                    self.limits,
+                );
+                self.context.device().poll(wgpu::Maintain::Poll);
+                self.has_rendered = true;
+                self.composed_valid = true;
+                self.last_composed_clear = Some(scene.clear_color);
+                self.readback_dirty = true;
+                if std::env::var_os("KRUI_VERIFY_DAMAGE_PARITY").is_some() {
+                    let ctx = self.context.clone();
+                    let limits = self.limits;
+                    if let Some(px) = self.readback_framebuffer().map(<[u8]>::to_vec) {
+                        verify_offscreen_parity_if_enabled(&ctx, scene, &px, limits);
+                    }
+                }
+                stats
+            }
+        }
+    }
 }
 
 impl RendererBackend for WgpuRenderer {
@@ -397,8 +474,19 @@ impl RendererBackend for WgpuRenderer {
         );
         self.context.device().poll(wgpu::Maintain::Poll);
         self.has_rendered = true;
+        self.composed_valid = true;
+        self.last_composed_clear = Some(scene.clear_color);
         self.readback_dirty = true;
         stats
+    }
+
+    fn render_scene_damaged(
+        &mut self,
+        scene: &PaintScene,
+        dirty: &[DamageRect],
+        scroll_shifts: &[ScrollShiftHint],
+    ) -> FrameRenderStats {
+        WgpuRenderer::render_scene_damaged(self, scene, dirty, scroll_shifts)
     }
 
     fn framebuffer_dimensions(&self) -> Option<(u32, u32)> {

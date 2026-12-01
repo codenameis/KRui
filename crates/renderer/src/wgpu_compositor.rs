@@ -8,6 +8,7 @@ use crate::sdf_instance::{SdfQuadInstance, SurfaceFrameTransform};
 use crate::tessellate::GpuVertex;
 use crate::wgpu_compositor_exec::submit_recorded_segment;
 use crate::wgpu_pipeline::{create_sampleable_target, create_sdf_and_canvas_buffers};
+use crate::wgpu_scroll_shift::ShiftScratch;
 use krui_core::{
     ActiveBackendKind, DrawPrimitive, FrameRenderStats, GpuResourceLimits, PaintScene,
     ResolvedClipPath,
@@ -221,6 +222,7 @@ pub(crate) struct WgpuFrameResources {
     pub root_blur_src_bg: Option<(u64, wgpu::BindGroup)>,
     pub swapchain_scene: Option<OffscreenLayerTarget>,
     pub(crate) segment: EncoderSegment,
+    pub(crate) shift_scratch: ShiftScratch,
 }
 
 impl WgpuFrameResources {
@@ -246,6 +248,7 @@ impl WgpuFrameResources {
             root_blur_src_bg: None,
             swapchain_scene: None,
             segment: EncoderSegment::default(),
+            shift_scratch: ShiftScratch::default(),
         }
     }
 
@@ -343,7 +346,7 @@ impl WgpuFrameResources {
         clippy::expect_used,
         reason = "Internal compositor prep takes explicit targets and locks the atlas mutex"
     )]
-    fn prepare_scene_targets(
+    pub(crate) fn prepare_scene_targets(
         &mut self,
         ctx: &GpuContext,
         scene: &PaintScene,
@@ -393,7 +396,7 @@ impl WgpuFrameResources {
     clippy::too_many_arguments,
     reason = "Internal helper takes explicit parameters without wrapper struct"
 )]
-fn make_record_env<'a>(
+pub(crate) fn make_record_env<'a>(
     ctx: &'a GpuContext,
     scene: &PaintScene,
     clear_color: Option<Color>,
@@ -486,7 +489,7 @@ fn ensure_swapchain_scene(
     }
 }
 
-fn build_wgpu_frame_stats(
+pub(crate) fn build_wgpu_frame_stats(
     max_cmds: usize,
     skipped: usize,
     stats: &RecordCounters,

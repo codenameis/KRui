@@ -1,0 +1,132 @@
+//! Frame pacing (`DisplayNative`/`LowLatency`/`Uncapped`), `ResizeCoalescer`, and `PresentMode` tests.
+
+#![forbid(unsafe_code)]
+
+use krui_style::FramePacingMode;
+use krui_winit::{compute_paced_idle_control_flow, ResizeCoalescer};
+use std::time::{Duration, Instant};
+use winit::event_loop::ControlFlow;
+
+#[test]
+fn compute_paced_idle_control_flow_respects_display_native_low_latency_and_uncapped() {
+    let now = Instant::now();
+    let hz144 = Duration::from_micros(6_944);
+    assert_eq!(
+        compute_paced_idle_control_flow(
+            true,
+            false,
+            false,
+            false,
+            FramePacingMode::DisplayNative,
+            hz144,
+            now
+        ),
+        ControlFlow::Wait
+    );
+    assert_eq!(
+        compute_paced_idle_control_flow(
+            true,
+            true,
+            false,
+            false,
+            FramePacingMode::DisplayNative,
+            hz144,
+            now
+        ),
+        ControlFlow::WaitUntil(now + hz144)
+    );
+    assert_eq!(
+        compute_paced_idle_control_flow(
+            true,
+            false,
+            false,
+            false,
+            FramePacingMode::LowLatency,
+            hz144,
+            now
+        ),
+        ControlFlow::Wait
+    );
+    assert_eq!(
+        compute_paced_idle_control_flow(
+            true,
+            true,
+            false,
+            false,
+            FramePacingMode::LowLatency,
+            hz144,
+            now
+        ),
+        ControlFlow::Poll
+    );
+    let mut rc = ResizeCoalescer::new(now);
+    rc.queue(1000, 700);
+    rc.queue(1020, 720);
+    assert_eq!(rc.take_if_due(now + Duration::from_millis(2), hz144), None);
+    assert_eq!(rc.take_if_due(now + hz144, hz144), Some((1020, 720)));
+}
+
+#[test]
+fn compute_paced_idle_control_flow_keeps_uncapped_polling_only_when_active() {
+    let now = Instant::now();
+    let hz144 = Duration::from_micros(6_944);
+    assert_eq!(
+        compute_paced_idle_control_flow(
+            true,
+            false,
+            false,
+            false,
+            FramePacingMode::Uncapped,
+            hz144,
+            now
+        ),
+        ControlFlow::Poll
+    );
+    assert_eq!(
+        compute_paced_idle_control_flow(
+            false,
+            true,
+            false,
+            false,
+            FramePacingMode::Uncapped,
+            hz144,
+            now
+        ),
+        ControlFlow::Wait
+    );
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+fn present_mode_selection_matches_frame_pacing_mode() {
+    use krui_renderer::select_present_mode;
+    use wgpu::PresentMode;
+    let all = [
+        PresentMode::Fifo,
+        PresentMode::AutoVsync,
+        PresentMode::Mailbox,
+        PresentMode::AutoNoVsync,
+        PresentMode::Immediate,
+    ];
+    assert_eq!(
+        select_present_mode(&all, FramePacingMode::DisplayNative),
+        PresentMode::AutoVsync
+    );
+    assert_eq!(
+        select_present_mode(&all, FramePacingMode::LowLatency),
+        PresentMode::Mailbox
+    );
+    assert_eq!(
+        select_present_mode(&all, FramePacingMode::Uncapped),
+        PresentMode::Immediate
+    );
+    let vsync_only = [PresentMode::Fifo, PresentMode::AutoVsync];
+    assert_eq!(
+        select_present_mode(&vsync_only, FramePacingMode::LowLatency),
+        PresentMode::AutoVsync
+    );
+    assert_eq!(
+        select_present_mode(&vsync_only, FramePacingMode::Uncapped),
+        PresentMode::AutoVsync
+    );
+}

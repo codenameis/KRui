@@ -59,7 +59,13 @@ mod wgpu_compositor_media;
 #[cfg(feature = "gpu")]
 mod wgpu_compositor_wave4;
 #[cfg(feature = "gpu")]
+mod wgpu_damage;
+#[cfg(feature = "gpu")]
+mod wgpu_damage_exec;
+#[cfg(feature = "gpu")]
 mod wgpu_pipeline;
+#[cfg(feature = "gpu")]
+mod wgpu_scroll_shift;
 
 use std::collections::HashMap;
 #[cfg(feature = "gpu")]
@@ -289,6 +295,17 @@ pub trait RendererBackend {
     /// Renders `scene` and returns frame statistics.
     fn render_scene(&mut self, scene: &PaintScene) -> FrameRenderStats;
 
+    /// Incrementally renders damaged rectangles and GPU scroll blits when supported by the backend.
+    fn render_scene_damaged(
+        &mut self,
+        scene: &PaintScene,
+        dirty: &[krui_style::DamageRect],
+        scroll_shifts: &[krui_core::ScrollShiftHint],
+    ) -> FrameRenderStats {
+        let _ = (dirty, scroll_shifts);
+        self.render_scene(scene)
+    }
+
     /// Waits for all submitted GPU work on this backend to complete (no-op on CPU backends).
     fn finish_gpu_work(&mut self) {}
 
@@ -407,6 +424,17 @@ impl AdaptiveRenderer {
 
     pub fn render_scene(&mut self, scene: &PaintScene) -> FrameRenderStats {
         self.backend.render_scene(scene)
+    }
+
+    /// Incrementally renders `scene` limited to `dirty` rectangles and `scroll_shifts`.
+    pub fn render_scene_damaged(
+        &mut self,
+        scene: &PaintScene,
+        dirty: &[krui_style::DamageRect],
+        scroll_shifts: &[krui_core::ScrollShiftHint],
+    ) -> FrameRenderStats {
+        self.backend
+            .render_scene_damaged(scene, dirty, scroll_shifts)
     }
 
     /// Waits for all submitted GPU work on the active backend to complete.

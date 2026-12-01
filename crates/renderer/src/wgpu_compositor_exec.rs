@@ -13,9 +13,35 @@ pub(crate) fn submit_recorded_segment(
     ctx: &GpuContext,
     out_view: &wgpu::TextureView,
     out_format: wgpu::TextureFormat,
+    vp_size: (u32, u32),
+    use_swapchain_scene: bool,
+    is_final_segment: bool,
+) {
+    submit_recorded_segment_with_scissor(
+        res,
+        ctx,
+        out_view,
+        out_format,
+        vp_size,
+        use_swapchain_scene,
+        is_final_segment,
+        None,
+    );
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal GPU submission passes explicit view, format, viewport, and optional scissor"
+)]
+pub(crate) fn submit_recorded_segment_with_scissor(
+    res: &mut WgpuFrameResources,
+    ctx: &GpuContext,
+    out_view: &wgpu::TextureView,
+    out_format: wgpu::TextureFormat,
     (vw, vh): (u32, u32),
     use_swapchain_scene: bool,
     is_final_segment: bool,
+    root_scissor: Option<[u32; 4]>,
 ) {
     if res.segment.ops.is_empty() && !(is_final_segment && use_swapchain_scene) {
         return;
@@ -43,16 +69,57 @@ pub(crate) fn submit_recorded_segment(
             out_format,
             (vw, vh),
             use_swapchain_scene,
+            root_scissor,
             op_idx,
         );
     }
     if let Some(blit_idx) = final_blit_idx {
-        encode_swapchain_blit(&mut encoder, res, ctx, &out_pipes, out_view, blit_idx);
+        if let Some(sc) = res.swapchain_scene.as_ref() {
+            encode_aux_blit_to_view(
+                &mut encoder,
+                res,
+                ctx,
+                &out_pipes,
+                &sc.aux_bg,
+                out_view,
+                blit_idx,
+            );
+        }
     }
     ctx.queue().submit(std::iter::once(encoder.finish()));
-    // `out_view` may belong to a transient swapchain `SurfaceTexture` destroyed on `present()`;
-    // never retain its bind group across frames.
     res.root_blur_src_bg = None;
+}
+
+/// Blits an `aux_bg` texture full-screen into `out_view` using format `out_format`.
+pub(crate) fn blit_aux_to_view(
+    res: &mut WgpuFrameResources,
+    ctx: &GpuContext,
+    aux_bg: &wgpu::BindGroup,
+    out_view: &wgpu::TextureView,
+    out_format: wgpu::TextureFormat,
+    (vw, vh): (u32, u32),
+) {
+    res.segment.clear();
+    let Some(blit_idx) = push_swapchain_blit_instance(res, vw, vh) else {
+        return;
+    };
+    upload_atlas_and_geometry_buffers(res, ctx);
+    let out_pipes = ctx.pipelines_for(out_format);
+    let mut encoder = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("KRui Persistent Target Present Blit"),
+        });
+    encode_aux_blit_to_view(
+        &mut encoder,
+        res,
+        ctx,
+        &out_pipes,
+        aux_bg,
+        out_view,
+        blit_idx,
+    );
+    ctx.queue().submit(std::iter::once(encoder.finish()));
 }
 
 fn push_swapchain_blit_instance(res: &mut WgpuFrameResources, vw: u32, vh: u32) -> Option<u32> {
@@ -167,6 +234,7 @@ fn encode_segment_op(
     out_format: wgpu::TextureFormat,
     (vw, vh): (u32, u32),
     use_swapchain_scene: bool,
+    root_scissor: Option<[u32; 4]>,
     op_idx: usize,
 ) {
     match &res.segment.ops[op_idx] {
@@ -183,6 +251,7 @@ fn encode_segment_op(
                 *target_id,
                 use_swapchain_scene,
             );
+            let pass_scissor = root_scissor.filter(|_| *target_id == 0 && !use_swapchain_scene);
             encode_draw_pass(
                 encoder,
                 res,
@@ -193,6 +262,7 @@ fn encode_segment_op(
                 target_srgb,
                 items,
                 (vw, vh),
+                pass_scissor,
             );
         }
         SegmentOp::BlurChain { steps } => {
@@ -217,6 +287,7 @@ fn encode_segment_op(
                 *target_id,
                 use_swapchain_scene,
             );
+            let pass_scissor = root_scissor.filter(|_| *target_id == 0 && !use_swapchain_scene);
             let aux_bg = resolve_aux_bg(res, ctx, *aux);
             crate::wgpu_compositor_wave4::encode_stencil_clip_composite(
                 encoder,
@@ -232,6 +303,7 @@ fn encode_segment_op(
                     aux_bg,
                 ),
                 (target_srgb, vw, vh),
+                pass_scissor,
                 premul_clear_color,
             );
         }
@@ -252,6 +324,7 @@ fn encode_draw_pass(
     target_is_srgb: bool,
     items: &[PassDrawItem],
     (vw, vh): (u32, u32),
+    pass_scissor: Option<[u32; 4]>,
 ) {
     let load = match load_clear {
         Some(c) => wgpu::LoadOp::Clear(premul_clear_color(c, target_is_srgb)),
@@ -277,10 +350,23 @@ fn encode_draw_pass(
         (res.segment.canvas_indices.len() * std::mem::size_of::<u32>()) as u64,
     );
     for item in items {
-        encode_pass_draw_item(&mut rpass, item, res, ctx, pipes, sizes, (vw, vh));
+        encode_pass_draw_item(
+            &mut rpass,
+            item,
+            res,
+            ctx,
+            pipes,
+            sizes,
+            (vw, vh),
+            pass_scissor,
+        );
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal GPU draw item encoder takes explicit pass, buffers, and scissor bounds"
+)]
 fn encode_pass_draw_item<'a>(
     rpass: &mut wgpu::RenderPass<'a>,
     item: &PassDrawItem,
@@ -289,15 +375,17 @@ fn encode_pass_draw_item<'a>(
     pipes: &'a FormatPipelines,
     (sdf_bytes, v_bytes, i_bytes): (u64, u64, u64),
     (vw, vh): (u32, u32),
+    pass_scissor: Option<[u32; 4]>,
 ) {
     match item {
         PassDrawItem::SdfBatch { range, aux } => {
+            let [sx, sy, sw, sh] = pass_scissor.unwrap_or([0, 0, vw, vh]);
             let aux_bg = resolve_aux_bg(res, ctx, *aux);
             rpass.set_pipeline(&pipes.sdf_pipeline);
             rpass.set_bind_group(0, &ctx.atlas_bind_group, &[]);
             rpass.set_bind_group(1, aux_bg, &[]);
             rpass.set_vertex_buffer(0, res.sdf_buf.slice(0..sdf_bytes));
-            rpass.set_scissor_rect(0, 0, vw, vh);
+            rpass.set_scissor_rect(sx, sy, sw, sh);
             rpass.draw(0..6, range.clone());
         }
         PassDrawItem::Canvas {
@@ -305,7 +393,9 @@ fn encode_pass_draw_item<'a>(
             base_vertex,
             scissor,
         } => {
-            let Some([sx, sy, sw, sh]) = clamp_scissor(*scissor, vw, vh) else {
+            let Some([sx, sy, sw, sh]) =
+                intersect_scissors(clamp_scissor(*scissor, vw, vh), pass_scissor)
+            else {
                 return;
             };
             rpass.set_pipeline(&pipes.canvas_pipeline);
@@ -319,19 +409,15 @@ fn encode_pass_draw_item<'a>(
     }
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "Swapchain scene target is allocated whenever swapchain blit is emitted"
-)]
-fn encode_swapchain_blit(
+fn encode_aux_blit_to_view(
     encoder: &mut wgpu::CommandEncoder,
     res: &WgpuFrameResources,
     ctx: &GpuContext,
     pipes: &FormatPipelines,
+    aux_bg: &wgpu::BindGroup,
     out_view: &wgpu::TextureView,
     blit_idx: u32,
 ) {
-    let sc = res.swapchain_scene.as_ref().expect("swapchain scene");
     let sdf_bytes = (res.segment.instances.len() * std::mem::size_of::<SdfQuadInstance>()) as u64;
     let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("KRui Swapchain Blit"),
@@ -349,7 +435,7 @@ fn encode_swapchain_blit(
     });
     rpass.set_pipeline(&pipes.sdf_pipeline);
     rpass.set_bind_group(0, &ctx.atlas_bind_group, &[]);
-    rpass.set_bind_group(1, &sc.aux_bg, &[]);
+    rpass.set_bind_group(1, aux_bg, &[]);
     rpass.set_vertex_buffer(0, res.sdf_buf.slice(0..sdf_bytes));
     rpass.draw(0..6, blit_idx..blit_idx + 1);
 }
@@ -383,6 +469,20 @@ fn clamp_scissor(scissor: Option<[u32; 4]>, vw: u32, vh: u32) -> Option<[u32; 4]
     let y0 = sy.min(vh.saturating_sub(1));
     let w = sw.min(vw.saturating_sub(x0));
     let h = sh.min(vh.saturating_sub(y0));
+    (w > 0 && h > 0).then_some([x0, y0, w, h])
+}
+
+fn intersect_scissors(a: Option<[u32; 4]>, b: Option<[u32; 4]>) -> Option<[u32; 4]> {
+    let a = a?;
+    let Some(b) = b else {
+        return Some(a);
+    };
+    let x0 = a[0].max(b[0]);
+    let y0 = a[1].max(b[1]);
+    let x1 = a[0].saturating_add(a[2]).min(b[0].saturating_add(b[2]));
+    let y1 = a[1].saturating_add(a[3]).min(b[1].saturating_add(b[3]));
+    let w = x1.saturating_sub(x0);
+    let h = y1.saturating_sub(y0);
     (w > 0 && h > 0).then_some([x0, y0, w, h])
 }
 

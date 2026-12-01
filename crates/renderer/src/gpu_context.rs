@@ -264,7 +264,9 @@ fn request_adapter_device(adapter: &wgpu::Adapter) -> Option<(wgpu::Device, wgpu
             label: Some("KRui Shared wgpu Device"),
             required_features: wgpu::Features::empty(),
             required_limits,
-            memory_hints: wgpu::MemoryHints::Performance,
+            memory_hints: wgpu::MemoryHints::Manual {
+                suballocated_device_memory_block_size: (8 << 20)..(256 << 20),
+            },
         },
         None,
     ))

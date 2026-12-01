@@ -3,12 +3,14 @@
 #[cfg(feature = "gpu")]
 use krui_core::ExternalTextureId;
 use krui_core::{
-    FrameRenderStats, GpuResourceLimits, NodeId, RenderBackendPreference, ViewFragment, ViewTree,
+    FrameDamageOutput, FrameRenderStats, GpuResourceLimits, NodeId, PaintScene,
+    RenderBackendPreference, ScrollShiftHint, ViewFragment, ViewTree,
 };
 use krui_renderer::AdaptiveRenderer;
 #[cfg(feature = "gpu")]
 use krui_renderer::GpuContext;
 use krui_signals::FrameClock;
+use krui_style::{Color, DamageRect, DamageTrackingMode};
 #[cfg(feature = "gpu")]
 use std::sync::Arc;
 use std::time::Instant;
@@ -69,6 +71,32 @@ pub struct EngineSession {
     /// Display DPI scale factor (default `1.0`). Layout runs in logical pixels while
     /// surface rendering runs at physical resolution.
     pub scale_factor: f64,
+    /// Most recent incremental frame damage summary emitted by `build_paint_scene_with_damage_into`.
+    pub last_frame_damage: FrameDamageOutput,
+    pub(crate) cached_scene: PaintScene,
+}
+
+pub(crate) const WIN_DAMAGE_MODE: DamageTrackingMode = DamageTrackingMode::BoundingRects {
+    split_area_ratio_x10: 15,
+    max_rects_per_commit: 32,
+};
+
+pub(crate) fn resolve_damage_slices<'a>(
+    damage: &'a FrameDamageOutput,
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    full_buf: &'a mut [DamageRect; 1],
+) -> (&'a [DamageRect], &'a [ScrollShiftHint]) {
+    if damage.full_repaint {
+        let s = (scale_factor as f32).clamp(1.0, 4.0);
+        let pw = ((width.max(1) as f32 * s).round() as u32).max(1);
+        let ph = ((height.max(1) as f32 * s).round() as u32).max(1);
+        full_buf[0] = DamageRect::new(0, 0, pw, ph);
+        (full_buf, &[])
+    } else {
+        (&damage.rects, damage.scroll_shift.as_slice())
+    }
 }
 
 impl EngineSession {
@@ -78,6 +106,7 @@ impl EngineSession {
         let renderer =
             AdaptiveRenderer::new(width, height, preference, GpuResourceLimits::default());
         let mut tree = reactive_session.enter(ViewTree::new);
+        tree.set_damage_tracking_mode(WIN_DAMAGE_MODE);
         let _ = tree.sync_viewport_and_media(width.max(1) as f32, height.max(1) as f32);
         let clock = reactive_session.enter(FrameClock::new);
         Self {
@@ -88,6 +117,8 @@ impl EngineSession {
             width,
             height,
             scale_factor: 1.0,
+            last_frame_damage: FrameDamageOutput::default(),
+            cached_scene: PaintScene::new(width.max(1), height.max(1), Color::TRANSPARENT),
         }
     }
 
@@ -98,6 +129,7 @@ impl EngineSession {
             let renderer =
                 AdaptiveRenderer::new(width, height, preference, GpuResourceLimits::default());
             let mut tree = ViewTree::new();
+            tree.set_damage_tracking_mode(WIN_DAMAGE_MODE);
             let _ = tree.sync_viewport_and_media(width.max(1) as f32, height.max(1) as f32);
             Self {
                 reactive_session: reactive_session.clone(),
@@ -107,6 +139,8 @@ impl EngineSession {
                 width,
                 height,
                 scale_factor: 1.0,
+                last_frame_damage: FrameDamageOutput::default(),
+                cached_scene: PaintScene::new(width.max(1), height.max(1), Color::TRANSPARENT),
             }
         })
     }
@@ -127,6 +161,7 @@ impl EngineSession {
                 None => AdaptiveRenderer::new(width, height, fallback_preference, limits),
             };
             let mut tree = ViewTree::new();
+            tree.set_damage_tracking_mode(WIN_DAMAGE_MODE);
             let _ = tree.sync_viewport_and_media(width.max(1) as f32, height.max(1) as f32);
             Self {
                 reactive_session: reactive_session.clone(),
@@ -136,6 +171,8 @@ impl EngineSession {
                 width,
                 height,
                 scale_factor: 1.0,
+                last_frame_damage: FrameDamageOutput::default(),
+                cached_scene: PaintScene::new(width.max(1), height.max(1), Color::TRANSPARENT),
             }
         })
     }
@@ -248,13 +285,20 @@ impl EngineSession {
         let clock = &mut self.clock;
         let tree = &mut self.tree;
         let renderer = &mut self.renderer;
-        let (width, height) = (self.width, self.height);
+        let cached_scene = &mut self.cached_scene;
+        let last_damage = &mut self.last_frame_damage;
+        let (width, height, scale) = (self.width, self.height, self.scale_factor);
         self.reactive_session.enter(|| {
             let tick = clock.tick(dt_seconds);
             let _ = tree.sync_viewport_and_media(width.max(1) as f32, height.max(1) as f32);
             let _ = tree.tick_transitions(dt_seconds);
-            let (scene, layout_ran) = tree.build_paint_scene(width, height);
-            let render_stats = renderer.render_scene(&scene);
+            let (layout_ran, damage) =
+                tree.build_paint_scene_with_damage_into(width, height, cached_scene);
+            *last_damage = damage;
+            let mut full_buf = [DamageRect::default(); 1];
+            let (dirty, shifts) =
+                resolve_damage_slices(last_damage, width, height, scale, &mut full_buf);
+            let render_stats = renderer.render_scene_damaged(cached_scene, dirty, shifts);
             if wait_for_gpu {
                 renderer.finish_gpu_work();
             }

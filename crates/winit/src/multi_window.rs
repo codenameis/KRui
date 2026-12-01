@@ -145,7 +145,7 @@ impl ManagedWindow {
         let is_drag = self.is_left_mouse_down;
         let session = &mut self.session;
         let (w, h) = (session.width, session.height);
-        let scene = session.reactive_session.enter(|| {
+        let damage = session.reactive_session.enter(|| {
             if session.clock.has_active_animations() {
                 let _ = session.clock.tick(dt);
             }
@@ -155,12 +155,26 @@ impl ManagedWindow {
             if is_drag && session.tree.is_text_drag_selecting() {
                 let _ = session.tree.tick_pointer_drag_autoscroll(dt);
             }
-            session.tree.build_paint_scene(w, h).0
+            session
+                .tree
+                .build_paint_scene_with_damage_into(w, h, &mut session.cached_scene)
+                .1
         });
+        session.last_frame_damage = damage;
+        let mut full_buf = [krui_style::DamageRect::default(); 1];
+        let (dirty, shifts) = crate::session::resolve_damage_slices(
+            &session.last_frame_damage,
+            w,
+            h,
+            session.scale_factor,
+            &mut full_buf,
+        );
         if let Some(presenter) = &mut self.presenter {
-            let _ = presenter.present_scene(&scene);
+            let _ = presenter.present_scene_damaged(&session.cached_scene, dirty, shifts);
         } else {
-            let _ = session.renderer.render_scene(&scene);
+            let _ = session
+                .renderer
+                .render_scene_damaged(&session.cached_scene, dirty, shifts);
         }
         sync_window_ime_cursor_area_cached(&self.window, &session.tree, &mut self.ime_cache);
         self.a11y_adapter
