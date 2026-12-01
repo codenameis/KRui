@@ -400,3 +400,35 @@ fn a_fix_4_dev_file_watcher_without_tcp_does_not_force_periodic_ui_thread_pollin
 
     let _ = std::fs::remove_file(&temp_krui);
 }
+
+#[test]
+fn a_fix_4_krui_bench_stress_suite_supports_allow_missing_wgpu() {
+    let bench_exe = locate_or_build_krui_bench();
+
+    let missing_out = ProcessCommand::new(&bench_exe)
+        .args(["--suite", "stress"])
+        .env("KRUI_BENCH_WARMUP_FRAMES", "1")
+        .env("KRUI_BENCH_MEASURED_FRAMES", "2")
+        .env("KRUI_BENCH_FORCE_MISSING_WGPU", "1")
+        .output()
+        .expect("spawn krui-bench --suite stress with missing wgpu");
+    assert!(
+        !missing_out.status.success(),
+        "krui-bench --suite stress must exit non-zero when Wgpu is unavailable without --allow-missing-wgpu"
+    );
+
+    let allowed_out = ProcessCommand::new(&bench_exe)
+        .args(["--suite", "stress", "--allow-missing-wgpu"])
+        .env("KRUI_BENCH_WARMUP_FRAMES", "1")
+        .env("KRUI_BENCH_MEASURED_FRAMES", "2")
+        .env("KRUI_BENCH_FORCE_MISSING_WGPU", "1")
+        .output()
+        .expect("spawn krui-bench --suite stress --allow-missing-wgpu");
+    let stdout = String::from_utf8_lossy(&allowed_out.stdout);
+    assert!(
+        allowed_out.status.success() && stdout.contains("[SKIPPED]"),
+        "krui-bench --suite stress --allow-missing-wgpu must exit 0 and print [SKIPPED]: stdout={}, stderr={}",
+        stdout,
+        String::from_utf8_lossy(&allowed_out.stderr)
+    );
+}

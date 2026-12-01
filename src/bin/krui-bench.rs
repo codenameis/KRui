@@ -7,6 +7,9 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "krui_bench_helpers/stress.rs"]
+mod stress;
+
 use krui::*;
 
 const WARMUP_FRAMES: usize = 30;
@@ -222,20 +225,50 @@ fn validate_bench_result(res: &BenchResult) -> bool {
     ok
 }
 
-fn main() {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BenchSuite {
+    Core,
+    Stress,
+    All,
+}
+
+fn parse_cli_flags() -> (BenchSuite, bool, bool) {
+    let mut suite = BenchSuite::Core;
+    let mut allow_missing_wgpu = std::env::var("KRUI_BENCH_ALLOW_MISSING_WGPU")
+        .ok()
+        .is_some_and(|v| v == "1");
+    let mut baseline_only = false;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        let val_opt = if arg == "--suite" {
+            args.next()
+        } else if let Some(v) = arg.strip_prefix("--suite=") {
+            Some(v.to_string())
+        } else {
+            if arg == "--allow-missing-wgpu" {
+                allow_missing_wgpu = true;
+            } else if arg == "--baseline" {
+                baseline_only = true;
+            }
+            None
+        };
+        if let Some(val) = val_opt {
+            suite = match val.as_str() {
+                "stress" => BenchSuite::Stress,
+                "all" => BenchSuite::All,
+                _ => BenchSuite::Core,
+            };
+        }
+    }
+    (suite, allow_missing_wgpu, baseline_only)
+}
+
+fn run_core_suite(allow_missing_wgpu: bool, force_missing_wgpu: bool) -> bool {
     println!("==================================================================");
     println!(
         " [KRui Release Benchmark] warmup={WARMUP_FRAMES} frames, measured={MEASURED_FRAMES} frames"
     );
     println!("==================================================================");
-
-    let allow_missing_wgpu = std::env::args().any(|a| a == "--allow-missing-wgpu")
-        || std::env::var("KRUI_BENCH_ALLOW_MISSING_WGPU")
-            .ok()
-            .is_some_and(|v| v == "1");
-    let force_missing_wgpu = std::env::var("KRUI_BENCH_FORCE_MISSING_WGPU")
-        .ok()
-        .is_some_and(|v| v == "1");
 
     let mut failed = false;
     for (name, pref) in [
@@ -260,8 +293,23 @@ fn main() {
             println!("[{name:<8}] Backend unavailable on this machine (skipped)");
         }
     }
+    !failed
+}
 
-    if failed {
+fn main() {
+    let (suite, allow_missing_wgpu, baseline_only) = parse_cli_flags();
+    let force_missing_wgpu = std::env::var("KRUI_BENCH_FORCE_MISSING_WGPU")
+        .ok()
+        .is_some_and(|v| v == "1");
+
+    let mut ok = true;
+    if matches!(suite, BenchSuite::Core | BenchSuite::All) {
+        ok &= run_core_suite(allow_missing_wgpu, force_missing_wgpu);
+    }
+    if matches!(suite, BenchSuite::Stress | BenchSuite::All) {
+        ok &= stress::run_stress_suite(allow_missing_wgpu, force_missing_wgpu, baseline_only);
+    }
+    if !ok {
         std::process::exit(1);
     }
 }
