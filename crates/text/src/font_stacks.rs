@@ -22,7 +22,10 @@ use krui_style::{
 };
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 use swash::scale::ScaleContext;
+
+pub(crate) static SHARED_FONT_FACE_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 /// Sanitized rich-text span ready for `cosmic-text` `AttrsList` paragraph construction.
 pub(crate) struct SanitizedRichSpan {
@@ -82,7 +85,11 @@ impl FontContext {
         }
     }
 
-    pub(crate) fn register_font_faces(&mut self, rules: &[FontFaceRule]) -> bool {
+    pub(crate) fn register_font_faces_internal(
+        &mut self,
+        rules: &[FontFaceRule],
+        is_shared: bool,
+    ) -> bool {
         if rules.is_empty() {
             return false;
         }
@@ -94,8 +101,27 @@ impl FontContext {
         );
         if changed {
             self.font_face_epoch = self.font_face_epoch.wrapping_add(1);
+            if is_shared {
+                SHARED_FONT_FACE_EPOCH.fetch_add(1, Ordering::Release);
+            }
         }
         changed
+    }
+
+    pub(crate) fn merged_face_meta_for_char(
+        &mut self,
+        candidates: &[&'static str],
+        ch: char,
+        weight: u16,
+        italic: bool,
+    ) -> Option<CachedFaceMeta> {
+        let req_w = normalize_font_weight(weight);
+        for cand in candidates {
+            if let Some(m) = self.match_first_in_family(cand, Some(ch), req_w, italic) {
+                return Some(self.ensure_face_meta(m.face_id));
+            }
+        }
+        None
     }
 
     pub(crate) fn ensure_stack_resolved(&mut self, font_family: FontFamilyStack) {

@@ -1,16 +1,19 @@
-//! Bounded LRU cache, quantized cache keys, and `.notdef` warning deduplication for `krui-text`.
+//! Bounded O(1) LRU cache, quantized cache keys, perf counters, and `.notdef` deduplication for `krui-text`.
 
 use crate::MIN_SHAPING_FONT_SIZE_PX;
 use krui_style::{
     FontFamilyStack, FontVariationList, LineHeight, OverflowWrapMode, TextAlign, TextBoxEdge,
     TextBoxTrim, TextDirection, TextStyle, WhiteSpaceMode, WordBreakMode,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::sync::{Mutex, OnceLock};
 
-/// Maximum number of shaped text layouts retained in each [`TextEngine`](crate::TextEngine) LRU cache.
-pub const MAX_TEXT_CACHE_ENTRIES: usize = 512;
+/// Default L1/L2 cache capacity in [`TextEngine`](crate::TextEngine) (4,096 entries).
+pub const DEFAULT_TEXT_CACHE_CAPACITY: usize = 4_096;
+
+/// Maximum number of shaped text layouts retained in default [`TextEngine`](crate::TextEngine) caches.
+pub const MAX_TEXT_CACHE_ENTRIES: usize = DEFAULT_TEXT_CACHE_CAPACITY;
 
 /// Minimum CSS Fonts 4 numeric font weight (`1`).
 pub const MIN_FONT_WEIGHT: u16 = 1;
@@ -24,6 +27,15 @@ const SCALE_FACTOR_QUANT_SCALE: f32 = 100.0;
 
 static NOTDEF_WARNED_CODEPOINTS: OnceLock<Mutex<HashSet<(FontFamilyStack, char)>>> =
     OnceLock::new();
+
+/// Text shaping and L1/L2 cache telemetry counters exposed on [`TextEngine`](crate::TextEngine).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextPerfCounters {
+    pub shape_calls: u64,
+    pub wrap_calls: u64,
+    pub l1_hits: u64,
+    pub l2_hits: u64,
+}
 
 /// Records a missing glyph (`.notdef`) for `(font_family, ch)` and emits a diagnostic warning
 /// to `stderr` at most **once** per unique `(font_family, ch)` pair across the process lifetime.
@@ -120,6 +132,58 @@ pub(crate) struct SpanStyleKey {
     pub(crate) variations: Vec<([u8; 4], i32)>,
 }
 
+/// Width- and alignment-independent L1 paragraph shaping cache key.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct L1ShapingKey {
+    pub(crate) text: String,
+    pub(crate) norm_flavor: u8,
+    pub(crate) font_weight: u16,
+    pub(crate) italic: bool,
+    pub(crate) font_family: FontFamilyStack,
+    pub(crate) variations: Vec<([u8; 4], i32)>,
+    pub(crate) font_size_q: u32,
+    pub(crate) line_height_q: QuantizedLineHeight,
+    pub(crate) letter_spacing_q: i32,
+    pub(crate) text_box_trim: TextBoxTrim,
+    pub(crate) text_box_edge: TextBoxEdge,
+    pub(crate) direction: TextDirection,
+    pub(crate) scale_pct: u32,
+    pub(crate) font_face_epoch: u64,
+}
+
+impl L1ShapingKey {
+    pub(crate) fn from_text_style(
+        sanitized_text: String,
+        style: &TextStyle,
+        scale_factor: f32,
+        font_face_epoch: u64,
+    ) -> Self {
+        let norm_flavor = if style.white_space == WhiteSpaceMode::PreLine {
+            1
+        } else if style.white_space.collapses_spaces() {
+            0
+        } else {
+            2
+        };
+        Self {
+            text: sanitized_text,
+            norm_flavor,
+            font_weight: normalize_font_weight(style.font_weight),
+            italic: style.italic,
+            font_family: style.font_family,
+            variations: quantize_variations(style.variations),
+            font_size_q: quantize_font_size(style.font_size),
+            line_height_q: quantize_style_line_height(style.line_height, style.font_size),
+            letter_spacing_q: quantize_letter_spacing(style.letter_spacing_px),
+            text_box_trim: style.text_box_trim,
+            text_box_edge: style.text_box_edge,
+            direction: style.direction,
+            scale_pct: quantize_scale(scale_factor),
+            font_face_epoch,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TextCacheKey {
     pub(crate) spans: Vec<SpanStyleKey>,
@@ -182,16 +246,21 @@ struct LruEntry<V> {
     last_used_tick: u64,
 }
 
-/// True LRU cache bounded to `MAX_TEXT_CACHE_ENTRIES` entries.
+/// Amortized `O(1)` true LRU cache bounded to a configurable entry capacity.
 pub(crate) struct BoundedLruCache<K, V> {
     map: HashMap<K, LruEntry<V>>,
+    order: VecDeque<(K, u64)>,
+    capacity: usize,
     tick: u64,
 }
 
 impl<K: Clone + Eq + Hash, V: Clone> BoundedLruCache<K, V> {
     pub(crate) fn with_capacity(cap: usize) -> Self {
+        let capacity = cap.max(1);
         Self {
-            map: HashMap::with_capacity(cap),
+            map: HashMap::with_capacity(capacity.min(4_096)),
+            order: VecDeque::with_capacity(capacity.min(4_096)),
+            capacity,
             tick: 0,
         }
     }
@@ -205,7 +274,10 @@ impl<K: Clone + Eq + Hash, V: Clone> BoundedLruCache<K, V> {
         let tick = self.tick;
         let entry = self.map.get_mut(key)?;
         entry.last_used_tick = tick;
-        Some(entry.value.clone())
+        let val = entry.value.clone();
+        self.order.push_back((key.clone(), tick));
+        self.compact_order_if_bloated();
+        Some(val)
     }
 
     pub(crate) fn peek(&self, key: &K) -> Option<&V> {
@@ -218,19 +290,23 @@ impl<K: Clone + Eq + Hash, V: Clone> BoundedLruCache<K, V> {
         if let Some(existing) = self.map.get_mut(&key) {
             existing.value = value;
             existing.last_used_tick = tick;
+            self.order.push_back((key, tick));
+            self.compact_order_if_bloated();
             return;
         }
-        while self.map.len() >= MAX_TEXT_CACHE_ENTRIES {
-            let Some(oldest_key) = self
-                .map
-                .iter()
-                .min_by_key(|(_, entry)| entry.last_used_tick)
-                .map(|(k, _)| k.clone())
-            else {
+        while self.map.len() >= self.capacity {
+            let Some((oldest_key, oldest_tick)) = self.order.pop_front() else {
                 break;
             };
-            self.map.remove(&oldest_key);
+            if self
+                .map
+                .get(&oldest_key)
+                .is_some_and(|e| e.last_used_tick == oldest_tick)
+            {
+                self.map.remove(&oldest_key);
+            }
         }
+        self.order.push_back((key.clone(), tick));
         self.map.insert(
             key,
             LruEntry {
@@ -238,5 +314,27 @@ impl<K: Clone + Eq + Hash, V: Clone> BoundedLruCache<K, V> {
                 last_used_tick: tick,
             },
         );
+        self.compact_order_if_bloated();
+    }
+
+    fn compact_order_if_bloated(&mut self) {
+        while let Some((front_k, front_t)) = self.order.front() {
+            if self.map.get(front_k).is_some_and(|e| e.last_used_tick == *front_t) {
+                break;
+            }
+            self.order.pop_front();
+        }
+        if self.order.len() > self.capacity.saturating_mul(3).max(64) {
+            let mut pairs: Vec<(u64, K)> = self
+                .map
+                .iter()
+                .map(|(k, e)| (e.last_used_tick, k.clone()))
+                .collect();
+            pairs.sort_unstable_by_key(|(t, _)| *t);
+            self.order.clear();
+            for (t, k) in pairs {
+                self.order.push_back((k, t));
+            }
+        }
     }
 }

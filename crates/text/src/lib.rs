@@ -8,6 +8,7 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
 
+mod arithmetic_wrap;
 mod cache;
 /// Reusable grapheme-aware single-line and multiline editing buffer and IME visual geometry.
 pub mod editor;
@@ -21,36 +22,34 @@ mod ime_geometry;
 mod layout_types;
 mod rasterize;
 mod rich_paragraph;
+mod shaping_cache;
 mod text_wrap_ellipsis;
 
-use cache::{
-    normalize_font_weight, quantize_font_size, quantize_max_width, quantize_scale,
-    quantize_style_line_height, quantize_variations, BoundedLruCache, SpanStyleKey, TextCacheKey,
-};
+use cache::{BoundedLruCache, L1ShapingKey, TextCacheKey};
 pub use cache::{
-    notdef_warning_count, record_notdef_glyph_warning, MAX_FONT_WEIGHT, MAX_TEXT_CACHE_ENTRIES,
-    MIN_FONT_WEIGHT,
+    notdef_warning_count, record_notdef_glyph_warning, TextPerfCounters,
+    DEFAULT_TEXT_CACHE_CAPACITY, MAX_FONT_WEIGHT, MAX_TEXT_CACHE_ENTRIES, MIN_FONT_WEIGHT,
 };
 pub use editor::{
     compute_ime_visuals, next_grapheme_char_idx, prev_grapheme_char_idx,
     snap_char_to_grapheme_boundary, ImeUnderlineSegment, ImeVisualGeometry, TextEditBuffer,
     DEFAULT_CANDIDATE_CARET_WIDTH_PX, MAX_EDIT_UNDO_HISTORY, MIN_IME_SEGMENT_WIDTH_PX,
 };
-use fallback::{measure_fallback_dimensions, populate_fallback_glyphs};
+use fallback::populate_fallback_glyphs;
 use font_metrics::compute_w3c_line_box;
 pub use font_stacks::is_cjk_or_hangul;
-use font_stacks::{FontContext, SanitizedRichSpan};
+use font_stacks::{FontContext, SanitizedRichSpan, SHARED_FONT_FACE_EPOCH};
 use krui_style::{
-    sanitize_untrusted_text, Color, FontFaceRule, FontFamilyStack, FontVariationList, LineHeight,
-    TextAlign, TextBoxEdge, TextBoxTrim, TextDirection, TextStyle,
+    sanitize_untrusted_text, Color, FontFaceRule, FontFamilyStack, LineHeight, TextAlign,
+    TextDirection, TextStyle,
 };
 pub use layout_types::{
     build_hollow_notdef_mask, RasterizedGlyph, RichTextSpan, ShapedTextLayout, TextLineMetrics,
 };
-use rasterize::{
-    build_byte_to_char_table, measure_with_cosmic, rasterize_cosmic_runs, LineLayoutConfig,
-};
+use rasterize::{build_byte_to_char_table, rasterize_cosmic_runs, LineLayoutConfig};
 pub use rasterize::{decode_swash_image, DecodedGlyphBitmap};
+use shaping_cache::{CachedShapedParagraph, EllipsisStyleKey};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use unicode_bidi::{BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation;
@@ -77,8 +76,11 @@ enum FontBackend {
 /// BiDi-, CJK-, Color-Emoji-, `@font-face`-, and OpenType-`fvar`-aware text shaper and rasterizer.
 pub struct TextEngine {
     backend: FontBackend,
+    shaping_cache: BoundedLruCache<L1ShapingKey, CachedShapedParagraph>,
     pub(crate) layout_cache: BoundedLruCache<TextCacheKey, ShapedTextLayout>,
     pub(crate) measure_cache: BoundedLruCache<TextCacheKey, (f32, f32)>,
+    ellipsis_cache: BoundedLruCache<EllipsisStyleKey, (f32, Arc<[RasterizedGlyph]>)>,
+    perf: TextPerfCounters,
 }
 
 impl Default for TextEngine {
@@ -90,26 +92,49 @@ impl Default for TextEngine {
 impl TextEngine {
     /// Initializes `TextEngine` backed by the process-wide shared `FontSystem` and `ScaleContext` pool.
     pub fn new() -> Self {
+        Self::with_cache_capacity(DEFAULT_TEXT_CACHE_CAPACITY)
+    }
+
+    /// Initializes `TextEngine` with a custom L1/L2 cache entry capacity.
+    pub fn with_cache_capacity(capacity: usize) -> Self {
         with_shared_fonts(|_| {});
+        let cap = capacity.max(1);
         Self {
             backend: FontBackend::Shared,
-            layout_cache: BoundedLruCache::with_capacity(256),
-            measure_cache: BoundedLruCache::with_capacity(256),
+            shaping_cache: BoundedLruCache::with_capacity(cap),
+            layout_cache: BoundedLruCache::with_capacity(cap),
+            measure_cache: BoundedLruCache::with_capacity(cap),
+            ellipsis_cache: BoundedLruCache::with_capacity(64),
+            perf: TextPerfCounters::default(),
         }
     }
 
     /// Initializes `TextEngine` owning an isolated `FontSystem` and `ScaleContext` without global lock contention.
     pub fn new_isolated() -> Self {
+        let cap = DEFAULT_TEXT_CACHE_CAPACITY;
         Self {
             backend: FontBackend::Isolated(Box::new(FontContext::new())),
-            layout_cache: BoundedLruCache::with_capacity(256),
-            measure_cache: BoundedLruCache::with_capacity(256),
+            shaping_cache: BoundedLruCache::with_capacity(cap),
+            layout_cache: BoundedLruCache::with_capacity(cap),
+            measure_cache: BoundedLruCache::with_capacity(cap),
+            ellipsis_cache: BoundedLruCache::with_capacity(64),
+            perf: TextPerfCounters::default(),
         }
     }
 
     /// Returns `true` if this `TextEngine` owns an isolated `FontSystem` (`new_isolated()`).
     pub const fn is_isolated(&self) -> bool {
         matches!(self.backend, FontBackend::Isolated(_))
+    }
+
+    /// Returns L1/L2 shaping performance counters (`shape_calls`, `wrap_calls`, hits).
+    pub const fn perf_counters(&self) -> TextPerfCounters {
+        self.perf
+    }
+
+    /// Resets L1/L2 shaping performance counters to zero.
+    pub fn reset_perf_counters(&mut self) {
+        self.perf = TextPerfCounters::default();
     }
 
     /// Returns the number of cached shaped text layouts in this `TextEngine`.
@@ -124,7 +149,8 @@ impl TextEngine {
 
     /// Registers CSS `@font-face` rules idempotently into the backing font database.
     pub fn register_font_faces(&mut self, rules: &[FontFaceRule]) -> bool {
-        self.with_font_context(|ctx| ctx.register_font_faces(rules))
+        let is_shared = matches!(self.backend, FontBackend::Shared);
+        self.with_font_context(|ctx| ctx.register_font_faces_internal(rules, is_shared))
     }
 
     pub(crate) fn with_font_context<R>(&mut self, f: impl FnOnce(&mut FontContext) -> R) -> R {
@@ -134,8 +160,12 @@ impl TextEngine {
         }
     }
 
-    pub(crate) fn current_epoch(&mut self) -> u64 {
-        self.with_font_context(|ctx| ctx.font_face_epoch)
+    /// Lock-free epoch lookup via `AtomicU64` on shared engines.
+    pub(crate) fn current_epoch(&self) -> u64 {
+        match &self.backend {
+            FontBackend::Shared => SHARED_FONT_FACE_EPOCH.load(Ordering::Acquire),
+            FontBackend::Isolated(ctx) => ctx.font_face_epoch,
+        }
     }
 
     /// Computes the exact W3C strut line-box height for an empty control (`<input>` / `<button>`).
@@ -172,11 +202,7 @@ impl TextEngine {
         if sanitized_text.is_empty() {
             return (0.0, 0.0);
         }
-        let eff_align = if max_width.is_some() {
-            style.text_align
-        } else {
-            TextAlign::Left
-        };
+        let eff_align = if max_width.is_some() { style.text_align } else { TextAlign::Left };
         let epoch = self.current_epoch();
         let cache_key = TextCacheKey::from_text_style(
             sanitized_text.clone(),
@@ -187,14 +213,15 @@ impl TextEngine {
             epoch,
         );
         if let Some(cached) = self.measure_cache.get_and_touch(&cache_key) {
+            self.perf.l2_hits += 1;
             return cached;
         }
         if let Some(shaped) = self.layout_cache.peek(&cache_key) {
+            self.perf.l2_hits += 1;
             return (shaped.measured_width.ceil(), shaped.measured_height.ceil());
         }
-        let result = self.with_font_context(|ctx| {
-            compute_uncached_measure(ctx, &sanitized_text, style, max_width, eff_align)
-        });
+        let shaped = self.resolve_styled_layout(&sanitized_text, style, max_width, eff_align, 1.0, epoch);
+        let result = (shaped.measured_width.ceil(), shaped.measured_height.ceil());
         self.measure_cache.insert(cache_key, result);
         result
     }
@@ -232,11 +259,7 @@ impl TextEngine {
             &sanitize_untrusted_text(raw_text),
             style.white_space,
         );
-        let eff_align = if max_width.is_some() {
-            style.text_align
-        } else {
-            TextAlign::Left
-        };
+        let eff_align = if max_width.is_some() { style.text_align } else { TextAlign::Left };
         let epoch = self.current_epoch();
         let cache_key = TextCacheKey::from_text_style(
             sanitized_text.clone(),
@@ -247,19 +270,10 @@ impl TextEngine {
             epoch,
         );
         if let Some(cached) = self.layout_cache.get_and_touch(&cache_key) {
+            self.perf.l2_hits += 1;
             return cached;
         }
-        let spans = [SanitizedRichSpan {
-            text: sanitized_text.clone(),
-            font_weight: style.font_weight,
-            italic: style.italic,
-            font_family: style.font_family,
-            color: None,
-            variations: style.variations,
-        }];
-        let cfg = LineLayoutConfig::from_style(style, max_width, eff_align);
-        let result = self
-            .with_font_context(|ctx| build_shaped_layout(ctx, &spans, sanitized_text, cfg, scale));
+        let result = self.resolve_styled_layout(&sanitized_text, style, max_width, eff_align, scale, epoch);
         self.layout_cache.insert(cache_key, result.clone());
         result
     }
@@ -370,117 +384,6 @@ impl TextEngine {
         };
         self.shape_styled_text(raw_text, &style, max_width, scale_factor)
     }
-
-    /// Shapes and rasterizes a multi-span inline paragraph using `cosmic-text` `AttrsList`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal helper takes explicit parameters without wrapper struct"
-    )]
-    pub fn shape_rich_text(
-        &mut self,
-        spans: &[RichTextSpan],
-        base_font_size: f32,
-        line_height: f32,
-        max_width: Option<f32>,
-        align: TextAlign,
-        direction: TextDirection,
-        scale_factor: f32,
-    ) -> ShapedTextLayout {
-        let scale = scale_factor.clamp(1.0, 4.0);
-        let epoch = self.current_epoch();
-        let (clean_spans, span_keys, full_text) = sanitize_rich_spans(spans);
-        let lh = LineHeight::Factor(line_height);
-        let def_style = TextStyle {
-            font_size: base_font_size,
-            line_height: lh,
-            text_align: align,
-            direction,
-            ..TextStyle::default()
-        };
-        let cache_key = TextCacheKey {
-            spans: span_keys,
-            font_size_q: quantize_font_size(base_font_size),
-            line_height_q: quantize_style_line_height(lh, base_font_size),
-            letter_spacing_q: 0,
-            text_box_trim: TextBoxTrim::None,
-            text_box_edge: TextBoxEdge::AUTO,
-            white_space: def_style.white_space,
-            word_break: def_style.word_break,
-            overflow_wrap: def_style.overflow_wrap,
-            text_overflow_ellipsis: false,
-            line_clamp: None,
-            max_width_q: quantize_max_width(max_width),
-            text_align: align,
-            direction,
-            scale_pct: quantize_scale(scale),
-            font_face_epoch: epoch,
-        };
-        if let Some(cached) = self.layout_cache.get_and_touch(&cache_key) {
-            return cached;
-        }
-        let cfg = LineLayoutConfig::from_style(&def_style, max_width, align);
-        let result = self
-            .with_font_context(|ctx| build_shaped_layout(ctx, &clean_spans, full_text, cfg, scale));
-        self.layout_cache.insert(cache_key, result.clone());
-        result
-    }
-}
-
-fn sanitize_rich_spans(
-    spans: &[RichTextSpan],
-) -> (Vec<SanitizedRichSpan>, Vec<SpanStyleKey>, String) {
-    let mut clean_spans = Vec::with_capacity(spans.len());
-    let mut span_keys = Vec::with_capacity(spans.len());
-    let mut full_text = String::new();
-    for sp in spans {
-        let clean = sanitize_untrusted_text(&sp.text);
-        full_text.push_str(&clean);
-        span_keys.push(SpanStyleKey {
-            text: clean.clone(),
-            font_weight: normalize_font_weight(sp.font_weight),
-            italic: sp.italic,
-            font_family: sp.font_family,
-            color: sp.color.map(|c| [c.r, c.g, c.b, c.a]),
-            variations: quantize_variations(FontVariationList::EMPTY),
-        });
-        clean_spans.push(SanitizedRichSpan {
-            text: clean,
-            font_weight: sp.font_weight,
-            italic: sp.italic,
-            font_family: sp.font_family,
-            color: sp.color,
-            variations: FontVariationList::EMPTY,
-        });
-    }
-    (clean_spans, span_keys, full_text)
-}
-
-fn compute_uncached_measure(
-    ctx: &mut FontContext,
-    sanitized_text: &str,
-    style: &TextStyle,
-    max_width: Option<f32>,
-    eff_align: TextAlign,
-) -> (f32, f32) {
-    let safe_font_size = style.font_size.max(MIN_SHAPING_FONT_SIZE_PX);
-    let single = [SanitizedRichSpan {
-        text: sanitized_text.to_owned(),
-        font_weight: style.font_weight,
-        italic: style.italic,
-        font_family: style.font_family,
-        color: None,
-        variations: style.variations,
-    }];
-    let cfg = LineLayoutConfig::from_style(style, max_width, eff_align);
-    let (mut mw, mut mh) = measure_with_cosmic(ctx, &single, sanitized_text, cfg);
-    if mw == 0.0 && !sanitized_text.trim().is_empty() {
-        let fallback_lh = style
-            .line_height
-            .resolve_px(safe_font_size, safe_font_size * 1.2);
-        (mw, mh) =
-            measure_fallback_dimensions(sanitized_text, safe_font_size, fallback_lh, cfg.max_width);
-    }
-    (mw.ceil(), mh.ceil())
 }
 
 fn detect_has_rtl(sanitized_text: &str, direction: TextDirection) -> bool {

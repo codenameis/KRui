@@ -1,0 +1,132 @@
+//! Task 3 equivalence, width-independence, and BiDi fallback tests for L1/L2 text caching.
+
+#![forbid(unsafe_code)]
+
+use krui_style::{LineHeight, OverflowWrapMode, TextAlign, TextStyle, WhiteSpaceMode, WordBreakMode};
+use krui_text::{
+    compute_ime_visuals, TextEngine, DEFAULT_TEXT_CACHE_CAPACITY,
+};
+
+fn base_style(align: TextAlign) -> TextStyle {
+    TextStyle {
+        font_size: 16.0,
+        line_height: LineHeight::Factor(1.4),
+        text_align: align,
+        ..TextStyle::default()
+    }
+}
+
+#[test]
+fn width_resize_sweep_across_600_korean_cjk_latin_paragraphs_has_zero_reshapes() {
+    assert_eq!(DEFAULT_TEXT_CACHE_CAPACITY, 4_096);
+    let mut engine = TextEngine::with_cache_capacity(DEFAULT_TEXT_CACHE_CAPACITY);
+    let texts: Vec<String> = (0..600)
+        .map(|i| format!("한국어 레이아웃 테스트 문장 #{i} with English and 中文內容"))
+        .collect();
+    let style = base_style(TextAlign::Left);
+
+    for t in &texts {
+        let _ = engine.shape_styled_text(t, &style, Some(400.0), 1.0);
+    }
+    engine.reset_perf_counters();
+
+    let widths = [380.0, 340.0, 290.0, 250.0, 210.0, 180.0, 160.0, 200.0, 240.0, 280.0, 320.0, 360.0];
+    for w in widths {
+        for t in &texts {
+            let _ = engine.measure_styled_text(t, &style, Some(w));
+            let _ = engine.shape_styled_text(t, &style, Some(w), 1.0);
+        }
+    }
+    for t in &texts {
+        let _ = engine.shape_styled_text(t, &style, Some(360.0), 1.0);
+    }
+    let counters = engine.perf_counters();
+    assert_eq!(
+        counters.shape_calls, 0,
+        "width resize across 600 LTR/Korean/CJK items must produce 0 reshapes, got {:?}",
+        counters
+    );
+    assert!(counters.l1_hits > 0 && counters.l2_hits > 0);
+}
+
+fn assert_layout_and_ime_parity(text: &str, style: &TextStyle, max_width: Option<f32>) {
+    let mut uncached = TextEngine::new_isolated();
+    let expected = uncached.shape_styled_text(text, style, max_width, 1.0);
+
+    let mut cached = TextEngine::new_isolated();
+    let _warm = cached.shape_styled_text(text, style, None, 1.0);
+    cached.reset_perf_counters();
+    let actual = cached.shape_styled_text(text, style, max_width, 1.0);
+    assert_eq!(
+        cached.perf_counters().shape_calls,
+        0,
+        "expected L1 hit with arithmetic wrap for `{text}` at {max_width:?}"
+    );
+
+    assert!(
+        (expected.measured_width - actual.measured_width).abs() <= 0.5,
+        "width mismatch for `{text}`: exp={}, act={}",
+        expected.measured_width,
+        actual.measured_width
+    );
+    assert!(
+        (expected.measured_height - actual.measured_height).abs() <= 0.5,
+        "height mismatch for `{text}`: exp={}, act={}",
+        expected.measured_height,
+        actual.measured_height
+    );
+    assert_eq!(expected.lines.len(), actual.lines.len(), "line count mismatch for `{text}`");
+    assert_eq!(expected.char_line_indices.len(), actual.char_line_indices.len());
+    for i in 0..expected.char_x_offsets.len() {
+        assert_eq!(expected.char_line_indices[i], actual.char_line_indices[i], "char line {i}");
+        assert!(
+            (expected.char_x_offsets[i] - actual.char_x_offsets[i]).abs() <= 0.5,
+            "caret offset {i} mismatch for `{text}`: exp={}, act={}",
+            expected.char_x_offsets[i],
+            actual.char_x_offsets[i]
+        );
+    }
+    let mid = text.chars().count() / 2;
+    let g_exp = compute_ime_visuals(&expected, mid..mid.saturating_add(1).min(text.chars().count()), None);
+    let g_act = compute_ime_visuals(&actual, mid..mid.saturating_add(1).min(text.chars().count()), None);
+    assert!((g_exp.candidate_cursor_rect.0 - g_act.candidate_cursor_rect.0).abs() <= 0.5);
+    assert!((g_exp.candidate_cursor_rect.1 - g_act.candidate_cursor_rect.1).abs() <= 0.5);
+}
+
+#[test]
+fn arithmetic_wrap_matches_cosmic_within_half_pixel_and_ime_carets() {
+    for align in [TextAlign::Left, TextAlign::Center, TextAlign::Right] {
+        let mut s = base_style(align);
+        assert_layout_and_ime_parity("Hello world", &s, None);
+        assert_layout_and_ime_parity("안녕하세요", &s, Some(300.0));
+        s.word_break = WordBreakMode::KeepAll;
+        s.overflow_wrap = OverflowWrapMode::BreakWord;
+        assert_layout_and_ime_parity("한글 다중 줄 자동 줄바꿈 성능 테스트입니다", &s, Some(150.0));
+        s.word_break = WordBreakMode::Normal;
+        assert_layout_and_ime_parity("The quick brown fox jumps over the lazy dog", &s, Some(140.0));
+    }
+    let nowrap_ellip = TextStyle {
+        white_space: WhiteSpaceMode::NoWrap,
+        text_overflow_ellipsis: true,
+        ..base_style(TextAlign::Left)
+    };
+    assert_layout_and_ime_parity("VeryLongSingleLineTruncatedText", &nowrap_ellip, Some(90.0));
+}
+
+#[test]
+fn wrapped_multiline_bidi_falls_back_to_cosmic_with_bit_identical_layout() {
+    let bidi = "Hello שלום world مرحبا Hebrew and Arabic";
+    let style = base_style(TextAlign::Left);
+
+    let mut uncached = TextEngine::new_isolated();
+    let expected = uncached.shape_styled_text(bidi, &style, Some(80.0), 1.0);
+    assert!(expected.has_rtl && expected.lines.len() > 1);
+
+    let mut cached = TextEngine::new_isolated();
+    let _warm = cached.shape_styled_text(bidi, &style, None, 1.0);
+    cached.reset_perf_counters();
+    let actual = cached.shape_styled_text(bidi, &style, Some(80.0), 1.0);
+
+    assert_eq!(cached.perf_counters().shape_calls, 1, "wrapped BiDi must delegate to cosmic-text");
+    assert_eq!(expected, actual, "wrapped BiDi layout must be bit-identical to uncached cosmic-text");
+}

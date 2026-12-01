@@ -8,8 +8,13 @@ use crate::fallback::measure_fallback_dimensions;
 use crate::font_stacks::SanitizedRichSpan;
 use crate::rasterize::{measure_with_cosmic, LineLayoutConfig};
 use crate::text_wrap_ellipsis::normalize_spans_white_space;
-use crate::{build_shaped_layout, ShapedTextLayout, TextEngine, MIN_SHAPING_FONT_SIZE_PX};
-use krui_style::{sanitize_untrusted_text, FontFamilyStack, StyledTextSpan, TextAlign, TextStyle};
+use crate::{
+    build_shaped_layout, RichTextSpan, ShapedTextLayout, TextEngine, MIN_SHAPING_FONT_SIZE_PX,
+};
+use krui_style::{
+    sanitize_untrusted_text, FontFamilyStack, FontVariationList, LineHeight, StyledTextSpan,
+    TextAlign, TextBoxEdge, TextBoxTrim, TextDirection, TextStyle,
+};
 
 fn prepare_styled_spans(
     spans: &[StyledTextSpan],
@@ -146,4 +151,89 @@ impl TextEngine {
         self.layout_cache.insert(cache_key, result.clone());
         result
     }
+
+    /// Shapes and rasterizes a multi-span inline paragraph using `cosmic-text` `AttrsList`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Internal helper takes explicit parameters without wrapper struct"
+    )]
+    pub fn shape_rich_text(
+        &mut self,
+        spans: &[RichTextSpan],
+        base_font_size: f32,
+        line_height: f32,
+        max_width: Option<f32>,
+        align: TextAlign,
+        direction: TextDirection,
+        scale_factor: f32,
+    ) -> ShapedTextLayout {
+        let scale = scale_factor.clamp(1.0, 4.0);
+        let epoch = self.current_epoch();
+        let (clean_spans, span_keys, full_text) = sanitize_rich_spans(spans);
+        let lh = LineHeight::Factor(line_height);
+        let def_style = TextStyle {
+            font_size: base_font_size,
+            line_height: lh,
+            text_align: align,
+            direction,
+            ..TextStyle::default()
+        };
+        let cache_key = TextCacheKey {
+            spans: span_keys,
+            font_size_q: quantize_font_size(base_font_size),
+            line_height_q: quantize_style_line_height(lh, base_font_size),
+            letter_spacing_q: 0,
+            text_box_trim: TextBoxTrim::None,
+            text_box_edge: TextBoxEdge::AUTO,
+            white_space: def_style.white_space,
+            word_break: def_style.word_break,
+            overflow_wrap: def_style.overflow_wrap,
+            text_overflow_ellipsis: false,
+            line_clamp: None,
+            max_width_q: quantize_max_width(max_width),
+            text_align: align,
+            direction,
+            scale_pct: quantize_scale(scale),
+            font_face_epoch: epoch,
+        };
+        if let Some(cached) = self.layout_cache.get_and_touch(&cache_key) {
+            self.perf.l2_hits += 1;
+            return cached;
+        }
+        self.perf.shape_calls += 1;
+        let cfg = LineLayoutConfig::from_style(&def_style, max_width, align);
+        let result = self
+            .with_font_context(|ctx| build_shaped_layout(ctx, &clean_spans, full_text, cfg, scale));
+        self.layout_cache.insert(cache_key, result.clone());
+        result
+    }
+}
+
+fn sanitize_rich_spans(
+    spans: &[RichTextSpan],
+) -> (Vec<SanitizedRichSpan>, Vec<SpanStyleKey>, String) {
+    let mut clean_spans = Vec::with_capacity(spans.len());
+    let mut span_keys = Vec::with_capacity(spans.len());
+    let mut full_text = String::new();
+    for sp in spans {
+        let clean = sanitize_untrusted_text(&sp.text);
+        full_text.push_str(&clean);
+        span_keys.push(SpanStyleKey {
+            text: clean.clone(),
+            font_weight: normalize_font_weight(sp.font_weight),
+            italic: sp.italic,
+            font_family: sp.font_family,
+            color: sp.color.map(|c| [c.r, c.g, c.b, c.a]),
+            variations: quantize_variations(FontVariationList::EMPTY),
+        });
+        clean_spans.push(SanitizedRichSpan {
+            text: clean,
+            font_weight: sp.font_weight,
+            italic: sp.italic,
+            font_family: sp.font_family,
+            color: sp.color,
+            variations: FontVariationList::EMPTY,
+        });
+    }
+    (clean_spans, span_keys, full_text)
 }
