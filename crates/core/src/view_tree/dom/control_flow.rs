@@ -7,6 +7,7 @@
 use crate::view_tree::node::ElementNode;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_signals::{untracked, Effect, Scope};
+use krui_ui_types::control_flow::{reconcile_if_branch, AnchorTarget, IfBranchHost, IfBranchState};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -14,18 +15,38 @@ use std::rc::Rc;
 /// Branch mounter closure used by [`ViewTree::mount_if`] and [`ViewTree::mount_for`].
 pub type BranchMountFn = Rc<dyn Fn(&mut ViewTree, Option<NodeId>) -> Vec<NodeId>>;
 
-struct IfBranchState {
-    active_branch: Option<usize>,
-    active_scope: Option<Scope>,
-    active_nodes: Vec<NodeId>,
-    initialized: bool,
-}
+impl IfBranchHost for ViewTree {
+    type NodeId = NodeId;
 
-impl Drop for IfBranchState {
-    fn drop(&mut self) {
-        if let Some(scope) = self.active_scope.take() {
-            scope.dispose();
+    fn unmount_branch(
+        &mut self,
+        _target: AnchorTarget<Self::NodeId>,
+        scope: Option<Scope>,
+        nodes: Vec<Self::NodeId>,
+    ) {
+        for old_nid in nodes {
+            self.unmount(old_nid);
         }
+        if let Some(s) = scope {
+            s.dispose();
+        }
+    }
+
+    fn commit_branch(
+        &mut self,
+        target: AnchorTarget<Self::NodeId>,
+        nodes: &[Self::NodeId],
+        scope: Scope,
+    ) {
+        self.place_nodes_before_anchor(target.parent, target.anchor, nodes);
+        set_anchor_owned_scopes(self, target.anchor, vec![scope]);
+        self.notify_children_selector_mutation(target.parent);
+    }
+
+    fn clear_branch_empty(&mut self, target: AnchorTarget<Self::NodeId>) {
+        set_anchor_owned_scopes(self, target.anchor, Vec::new());
+        self.place_nodes_before_anchor(target.parent, target.anchor, &[]);
+        self.notify_children_selector_mutation(target.parent);
     }
 }
 
@@ -100,15 +121,11 @@ impl ViewTree {
         branch_selector: impl Fn() -> Option<usize> + 'static,
         branch_mounters: Vec<BranchMountFn>,
     ) -> NodeId {
-        let state = Rc::new(RefCell::new(IfBranchState {
-            active_branch: None,
-            active_scope: None,
-            active_nodes: Vec::new(),
-            initialized: false,
-        }));
+        let state = Rc::new(RefCell::new(IfBranchState::<NodeId>::new()));
 
         let parent_scope = Scope::current();
         let tree_weak = Rc::downgrade(&self.inner);
+        let target = AnchorTarget::new(parent, anchor_id);
         let effect = Effect::new(move || {
             let next_branch = branch_selector();
             untracked(|| {
@@ -117,14 +134,10 @@ impl ViewTree {
                         return;
                     };
                     let mut tree = ViewTree { inner: inner_rc };
-                    reconcile_if_branch(
-                        &mut tree,
-                        parent,
-                        anchor_id,
-                        &mut state.borrow_mut(),
-                        next_branch,
-                        &branch_mounters,
-                    );
+                    let next_mounter = next_branch
+                        .and_then(|idx| branch_mounters.get(idx))
+                        .map(|rc| &**rc);
+                    reconcile_if_branch(&mut tree, target, &state, next_branch, next_mounter);
                 })
             });
         });
@@ -153,41 +166,6 @@ pub(super) fn set_anchor_owned_scopes(tree: &mut ViewTree, anchor_id: NodeId, sc
     if inner.node(anchor_id).is_some() {
         inner.ensure_anchor(anchor_id).owned_scopes = scopes;
     }
-}
-
-fn reconcile_if_branch(
-    tree: &mut ViewTree,
-    parent: Option<NodeId>,
-    anchor_id: NodeId,
-    st: &mut IfBranchState,
-    next_branch: Option<usize>,
-    branch_mounters: &[BranchMountFn],
-) {
-    if st.initialized && st.active_branch == next_branch {
-        return;
-    }
-    st.initialized = true;
-    st.active_branch = next_branch;
-    let old_scope = st.active_scope.take();
-    for old_nid in std::mem::take(&mut st.active_nodes) {
-        tree.unmount(old_nid);
-    }
-    if let Some(scope) = old_scope {
-        scope.dispose();
-    }
-    if let Some(idx) = next_branch.filter(|&i| i < branch_mounters.len()) {
-        let mounter = branch_mounters[idx].clone();
-        let new_scope = Scope::new();
-        let mounted = new_scope.run(|| mounter(tree, parent));
-        tree.place_nodes_before_anchor(parent, anchor_id, &mounted);
-        set_anchor_owned_scopes(tree, anchor_id, vec![new_scope]);
-        st.active_scope = Some(new_scope);
-        st.active_nodes = mounted;
-    } else {
-        set_anchor_owned_scopes(tree, anchor_id, Vec::new());
-        tree.place_nodes_before_anchor(parent, anchor_id, &[]);
-    }
-    tree.notify_children_selector_mutation(parent);
 }
 
 pub(super) fn remove_flattened_nodes(children: &mut Vec<NodeId>, flat_nodes: &[NodeId]) {

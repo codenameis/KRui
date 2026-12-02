@@ -18,6 +18,7 @@ pub mod canvas_2d_dash;
 pub mod canvas_2d_draw;
 pub mod canvas_2d_extras;
 pub mod canvas_2d_types;
+pub mod control_flow;
 pub mod events;
 pub mod for_reconcile;
 pub mod hangul_automaton;
