@@ -19,6 +19,7 @@ pub mod canvas_2d_draw;
 pub mod canvas_2d_extras;
 pub mod canvas_2d_types;
 pub mod events;
+pub mod for_reconcile;
 pub mod hangul_automaton;
 pub mod media;
 #[cfg(feature = "preview")]
