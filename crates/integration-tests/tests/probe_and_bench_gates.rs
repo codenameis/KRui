@@ -1,5 +1,5 @@
 //! Stage `A-fix-4` regression tests for benchmark (`krui-bench`), `probe_krui.ps1` gates,
-//! source line/function length budgets (recommended `<= 500`/`<= 60`, hard `<= 560`/`<= 80`),
+//! source line/function length budgets (`<= 800`/`<= 100`),
 //! `unsafe` inventory guardrails, and background `DevFileWatcher` idle polling invariants.
 
 #![forbid(unsafe_code)]
