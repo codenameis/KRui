@@ -107,7 +107,7 @@ fn visit_direct_child(
         return;
     }
     if crate::view_tree::paint_scene::retained_cache::subtree_culled_by_viewport(inner, nid, &env) {
-        inner.incremental.perf_stats.culled_subtrees += 1;
+        inner.dirty.record_culled_subtree();
         return;
     }
     let Some((is_contents, has_kids)) = inner.node(nid).map(|n| {
@@ -286,10 +286,7 @@ fn emit_direct_non_sc_uncached(
     let (z0_before, zp_before) = (queues.zero_pos.len(), queues.pos.len());
     let reusable =
         !crate::view_tree::paint_scene::retained_cache::node_is_cache_hostile(inner, frame.node_id);
-    inner
-        .incremental
-        .retained_cache
-        .push_capture_scope(reusable);
+    inner.dirty.push_capture_scope(reusable);
 
     let leading_before = frame.child_len > 0
         && inner

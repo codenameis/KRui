@@ -1,7 +1,9 @@
 //! Retained subtree paint cache, O(1) stacking counter sync, and viewport culling checks.
 
+use super::dirty_tracker::StackingCounterDelta;
 use crate::scene::{CanvasRedrawMode, DrawPrimitive, PaintScene};
 use crate::view_tree::dom::sparse_tables::NodeFlags;
+use crate::view_tree::node::ElementNode;
 use crate::view_tree::paint::{intersect_rects, NodePaintFrame};
 use crate::view_tree::stacking::{creates_stacking_context, is_top_layer_node, StackEnv};
 use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
@@ -41,7 +43,7 @@ impl SubtreeEnvKey {
         if env.hoisted_clip.is_some() || env.parent_3d.is_some() {
             return None;
         }
-        let vp = inner.incremental.current_paint_viewport;
+        let vp = inner.dirty.current_paint_viewport();
         let mut flags_bits = 0u8;
         if is_sc_entry {
             flags_bits |= FLAG_SC_ENTRY;
@@ -221,17 +223,14 @@ pub(crate) fn try_replay_cached_subtree(
         return false;
     };
     if node_is_cache_hostile(inner, node_id) {
-        inner
-            .incremental
-            .retained_cache
-            .mark_current_capture_unreusable();
+        inner.dirty.mark_current_capture_unreusable();
         return false;
     }
-    let Some(slice) = inner.incremental.retained_cache.try_get(node_id, &env_key) else {
+    let Some(slice) = inner.dirty.try_get_cached_subtree(node_id, &env_key) else {
         return false;
     };
     scene.primitives.extend_from_slice(slice);
-    inner.incremental.perf_stats.cached_subtree_replays += 1;
+    inner.dirty.record_cached_subtree_replay();
     true
 }
 
@@ -244,26 +243,20 @@ pub(crate) fn finish_subtree_capture(
     queues_clean: bool,
     scene: &PaintScene,
 ) {
-    let scope_reusable = inner.incremental.retained_cache.pop_capture_scope();
+    let scope_reusable = inner.dirty.pop_capture_scope();
     let child_len = inner.node(node_id).map_or(0, |n| n.children.len());
     if let Some(node) = inner.node_mut(node_id) {
         node.set_subtree_paint_dirty(false);
     }
     if child_len == 0 || !queues_clean || !scope_reusable {
         if !queues_clean {
-            inner
-                .incremental
-                .retained_cache
-                .mark_current_capture_unreusable();
+            inner.dirty.mark_current_capture_unreusable();
         }
         return;
     }
     if let Some(env_key) = SubtreeEnvKey::from_env(inner, env, is_sc_entry) {
         let slice = &scene.primitives[start_len..];
-        inner
-            .incremental
-            .retained_cache
-            .insert(node_id, env_key, slice);
+        inner.dirty.insert_cached_subtree(node_id, env_key, slice);
     }
 }
 
@@ -291,7 +284,7 @@ pub(crate) fn subtree_culled_by_viewport(
     {
         return false;
     }
-    let vp = inner.incremental.current_paint_viewport;
+    let vp = inner.dirty.current_paint_viewport();
     let vis = match env.clip.rect {
         Some(c) => intersect_rects(vp, c),
         None => vp,
@@ -328,31 +321,13 @@ pub(crate) fn node_creates_sc(
     ))
 }
 
-pub(crate) fn mark_node_dirty_ancestors(inner: &mut ViewTreeInner, start: NodeId) {
-    let mut cur = Some(start);
-    let mut is_first = true;
-    while let Some(id) = cur {
-        let Some(node) = inner.nodes.get_mut(id.index as usize) else {
-            break;
-        };
-        if !node.alive() || node.id.generation != id.generation {
-            break;
-        }
-        let already_dirty = node.is_subtree_paint_dirty();
-        node.set_subtree_paint_dirty(true);
-        let next = node.parent;
-        if !is_first && already_dirty {
-            break;
-        }
-        is_first = false;
-        cur = next;
-    }
-}
-
-pub(crate) fn sync_node_stacking_counters_inner(inner: &mut ViewTreeInner, id: NodeId) {
+pub(crate) fn compute_node_stacking_delta(
+    nodes: &mut [ElementNode],
+    id: NodeId,
+) -> StackingCounterDelta {
     let idx = id.index as usize;
-    let Some(n) = inner.nodes.get_mut(idx) else {
-        return;
+    let Some(n) = nodes.get_mut(idx) else {
+        return StackingCounterDelta::default();
     };
     let alive = n.alive() && n.id.generation == id.generation;
     let want_dialog = alive && !n.is_anchor() && n.is_dialog();
@@ -362,36 +337,46 @@ pub(crate) fn sync_node_stacking_counters_inner(inner: &mut ViewTreeInner, id: N
     let was_neg_z = n.flags.contains(NodeFlags::COUNTED_NEG_Z);
     n.flags.set(NodeFlags::COUNTED_DIALOG, want_dialog);
     n.flags.set(NodeFlags::COUNTED_NEG_Z, want_neg_z);
-    if want_dialog != was_dialog {
-        if want_dialog {
-            inner.incremental.live_dialog_count += 1;
-        } else {
-            inner.incremental.live_dialog_count =
-                inner.incremental.live_dialog_count.saturating_sub(1);
-        }
-    }
-    if want_neg_z != was_neg_z {
-        if want_neg_z {
-            inner.incremental.live_neg_z_count += 1;
-        } else {
-            inner.incremental.live_neg_z_count =
-                inner.incremental.live_neg_z_count.saturating_sub(1);
-        }
-    }
+    let dialog = match (was_dialog, want_dialog) {
+        (false, true) => 1,
+        (true, false) => -1,
+        _ => 0,
+    };
+    let neg_z = match (was_neg_z, want_neg_z) {
+        (false, true) => 1,
+        (true, false) => -1,
+        _ => 0,
+    };
+    StackingCounterDelta { dialog, neg_z }
 }
 
-pub(crate) fn dec_stacking_counters_before_unmount(inner: &mut ViewTreeInner, idx: usize) {
-    let Some(n) = inner.nodes.get_mut(idx) else {
-        return;
+pub(crate) fn clear_unmounted_stacking_flags(
+    nodes: &mut [ElementNode],
+    idx: usize,
+) -> StackingCounterDelta {
+    let Some(n) = nodes.get_mut(idx) else {
+        return StackingCounterDelta::default();
     };
+    let mut delta = StackingCounterDelta::default();
     if n.flags.contains(NodeFlags::COUNTED_DIALOG) {
         n.flags.set(NodeFlags::COUNTED_DIALOG, false);
-        inner.incremental.live_dialog_count = inner.incremental.live_dialog_count.saturating_sub(1);
+        delta.dialog -= 1;
     }
     if n.flags.contains(NodeFlags::COUNTED_NEG_Z) {
         n.flags.set(NodeFlags::COUNTED_NEG_Z, false);
-        inner.incremental.live_neg_z_count = inner.incremental.live_neg_z_count.saturating_sub(1);
+        delta.neg_z -= 1;
     }
+    delta
+}
+
+pub(crate) fn sync_node_stacking_counters_inner(inner: &mut ViewTreeInner, id: NodeId) {
+    let delta = compute_node_stacking_delta(&mut inner.nodes, id);
+    inner.dirty.apply_stacking_delta(delta);
+}
+
+pub(crate) fn dec_stacking_counters_before_unmount(inner: &mut ViewTreeInner, idx: usize) {
+    let delta = clear_unmounted_stacking_flags(&mut inner.nodes, idx);
+    inner.dirty.apply_stacking_delta(delta);
 }
 
 pub(crate) fn record_node_slot_if_active(
@@ -403,14 +388,11 @@ pub(crate) fn record_node_slot_if_active(
     is_sc: bool,
     scene: &PaintScene,
 ) {
-    if !matches!(
-        inner.damage_tracker.mode(),
-        krui_style::DamageTrackingMode::BoundingRects { .. }
-    ) || end_len < start_len
+    if end_len < start_len
+        || frame.child_len > 0
+        || env.parent_3d.is_some()
+        || env.hoisted_clip.is_some()
     {
-        return;
-    }
-    if frame.child_len > 0 || env.parent_3d.is_some() || env.hoisted_clip.is_some() {
         return;
     }
     let slice = &scene.primitives[start_len..end_len];
@@ -420,14 +402,12 @@ pub(crate) fn record_node_slot_if_active(
     {
         return;
     }
-    inner.incremental.paint_slots.record_slot(
+    inner.dirty.record_paint_slot_if_bounding(
         frame.node_id,
-        start_len,
-        end_len - start_len,
+        (start_len, end_len - start_len),
         *env,
         is_sc,
         slice,
-        inner.scale_factor,
-        (scene.width, scene.height),
+        (inner.scale_factor, (scene.width, scene.height)),
     );
 }

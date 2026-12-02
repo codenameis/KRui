@@ -57,7 +57,7 @@ pub(crate) fn is_top_layer_node(inner: &ViewTreeInner, node_id: NodeId) -> bool 
 }
 
 pub(super) fn collect_top_layer_entries(inner: &ViewTreeInner) -> Vec<TopLayerEntry> {
-    let has_dialog = inner.incremental.live_dialog_count > 0;
+    let has_dialog = inner.dirty.has_live_dialogs();
     if inner.open_popovers.is_empty() && !has_dialog {
         return Vec::new();
     }

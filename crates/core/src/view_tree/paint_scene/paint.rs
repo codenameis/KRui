@@ -23,13 +23,13 @@ impl ViewTree {
     /// Configures whether [`Self::build_paint_scene_into`] tracks damaged bounding rectangles
     /// (`BoundingRects`) or skips rect diffing (`DirtyFlagOnly`, default for 120 FPS engine hosts).
     pub fn set_damage_tracking_mode(&mut self, mode: DamageTrackingMode) {
-        self.inner.borrow_mut().damage_tracker.set_mode(mode);
+        self.inner.borrow_mut().dirty.set_damage_mode(mode);
     }
 
     /// Returns the currently configured [`DamageTrackingMode`].
     #[must_use]
     pub fn damage_tracking_mode(&self) -> DamageTrackingMode {
-        self.inner.borrow().damage_tracker.mode()
+        self.inner.borrow().dirty.damage_mode()
     }
 
     /// Computes layout when dirty and refills `scene` in-place (preserving `Vec` capacity),

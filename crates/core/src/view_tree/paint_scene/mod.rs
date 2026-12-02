@@ -2,6 +2,7 @@
 
 pub(crate) mod damage_hash;
 pub mod damage_tracker;
+pub(crate) mod dirty_tracker;
 pub(crate) mod incremental_state;
 pub mod paint;
 pub(crate) mod paint_3d;

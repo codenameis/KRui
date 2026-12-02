@@ -304,7 +304,7 @@ fn resolve_pointer_up_inner(
         .then(|| hit_test_hover_node(inner, x, y))
         .flatten();
     if crate::view_tree::pointer_capture::set_hovered_node_and_notify(inner, hover_hit) {
-        if inner.incremental.tooltip_drawn_last_frame
+        if inner.dirty.tooltip_drawn_last_frame()
             || crate::view_tree::tooltip_paint::has_active_hover_tooltip_target(inner)
         {
             inner.mark_dirty();

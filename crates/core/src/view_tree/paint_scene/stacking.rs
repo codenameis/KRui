@@ -138,8 +138,8 @@ struct SceneFastFlags {
 
 fn scan_scene_fast_flags(inner: &ViewTreeInner) -> SceneFastFlags {
     SceneFastFlags {
-        any_top_layer: !inner.open_popovers.is_empty() || inner.incremental.live_dialog_count > 0,
-        any_neg_z: inner.incremental.live_neg_z_count > 0,
+        any_top_layer: !inner.open_popovers.is_empty() || inner.dirty.has_live_dialogs(),
+        any_neg_z: inner.dirty.has_live_neg_z(),
     }
 }
 
@@ -234,7 +234,7 @@ pub(super) fn emit_stacking_context(
             inner, node_id, &env,
         )
     {
-        inner.incremental.perf_stats.culled_subtrees += 1;
+        inner.dirty.record_culled_subtree();
         return;
     }
     if !is_top_layer
@@ -249,10 +249,7 @@ pub(super) fn emit_stacking_context(
     if track_cache {
         let reusable =
             !crate::view_tree::paint_scene::retained_cache::node_is_cache_hostile(inner, node_id);
-        inner
-            .incremental
-            .retained_cache
-            .push_capture_scope(reusable);
+        inner.dirty.push_capture_scope(reusable);
     }
     let Some(mut frame) = prepare_node_paint_frame(
         inner,
@@ -264,13 +261,13 @@ pub(super) fn emit_stacking_context(
         is_top_layer,
     ) else {
         if track_cache {
-            let _ = inner.incremental.retained_cache.pop_capture_scope();
+            let _ = inner.dirty.pop_capture_scope();
         }
         return;
     };
     if !emit_sc_prepared_body(inner, &mut frame, env, is_top_layer, start_len, scene) {
         if track_cache {
-            let _ = inner.incremental.retained_cache.pop_capture_scope();
+            let _ = inner.dirty.pop_capture_scope();
         }
         return;
     }

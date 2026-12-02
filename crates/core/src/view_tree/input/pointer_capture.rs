@@ -446,7 +446,7 @@ impl ViewTree {
             }
         }
         if changed {
-            if inner.incremental.tooltip_drawn_last_frame {
+            if inner.dirty.tooltip_drawn_last_frame() {
                 inner.mark_dirty();
             } else {
                 inner.mark_restyle_pending();
