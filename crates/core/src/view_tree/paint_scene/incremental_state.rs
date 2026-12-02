@@ -67,23 +67,7 @@ impl ViewTreeInner {
     }
 
     pub(crate) fn mark_unbounded_visual_upward(&mut self, start: NodeId) {
-        let mut cur = Some(start);
-        while let Some(id) = cur {
-            let Some(n) = self.dom.nodes_mut().get_mut(id.index as usize) else {
-                break;
-            };
-            if !n.alive() || n.id.generation != id.generation {
-                break;
-            }
-            if n.has_unbounded_visual() {
-                break;
-            }
-            n.flags.set(
-                crate::view_tree::dom::sparse_tables::NodeFlags::HAS_UNBOUNDED_VISUAL,
-                true,
-            );
-            cur = n.parent;
-        }
+        self.dom.mark_unbounded_visual_upward(start);
     }
 
     pub(crate) fn sync_node_stacking_counters(&mut self, id: NodeId) {

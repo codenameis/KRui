@@ -155,7 +155,7 @@ pub(crate) fn detach_node_from_parent(inner: &mut ViewTreeInner, node_id: NodeId
             pnode.children.retain(|&c| c != node_id);
         }
     } else {
-        inner.dom.roots_mut().retain(|&r| r != node_id);
+        inner.dom.remove_root(node_id);
     }
     crate::view_tree::layout_modes::sync_after_dom_detach(inner, parent_id, was_fixed);
 }

@@ -46,7 +46,7 @@ impl ViewTree {
                 pnode.children.push(node_id);
             }
         } else {
-            inner.dom.roots_mut().push(node_id);
+            inner.dom.push_root(node_id);
         }
         node_id
     }
@@ -192,7 +192,7 @@ fn reconcile_if_branch(
     tree.notify_children_selector_mutation(parent);
 }
 
-fn remove_flattened_nodes(children: &mut Vec<NodeId>, flat_nodes: &[NodeId]) {
+pub(super) fn remove_flattened_nodes(children: &mut Vec<NodeId>, flat_nodes: &[NodeId]) {
     if flat_nodes.len() > 16 {
         let remove_set: HashSet<NodeId> = flat_nodes.iter().copied().collect();
         children.retain(|cid| !remove_set.contains(cid));
@@ -228,13 +228,6 @@ fn sync_root_children_before_anchor(
     anchor_id: NodeId,
     flat_nodes: Vec<NodeId>,
 ) {
-    remove_flattened_nodes(inner.dom.roots_mut(), &flat_nodes);
-    let pos = inner
-        .dom
-        .roots()
-        .iter()
-        .position(|&c| c == anchor_id)
-        .unwrap_or(inner.dom.roots().len());
-    inner.dom.roots_mut().splice(pos..pos, flat_nodes);
+    inner.dom.splice_roots_before_anchor(anchor_id, flat_nodes);
     crate::view_tree::layout_modes::sync_root_and_fixed_taffy(inner);
 }

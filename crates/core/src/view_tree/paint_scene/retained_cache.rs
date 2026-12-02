@@ -1,9 +1,6 @@
 //! Retained subtree paint cache, O(1) stacking counter sync, and viewport culling checks.
 
-use super::dirty_tracker::StackingCounterDelta;
 use crate::scene::{CanvasRedrawMode, DrawPrimitive, PaintScene};
-use crate::view_tree::dom::sparse_tables::NodeFlags;
-use crate::view_tree::node::ElementNode;
 use crate::view_tree::paint::{intersect_rects, NodePaintFrame};
 use crate::view_tree::stacking::{creates_stacking_context, is_top_layer_node, StackEnv};
 use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
@@ -322,61 +319,13 @@ pub(crate) fn node_creates_sc(
     ))
 }
 
-pub(crate) fn compute_node_stacking_delta(
-    nodes: &mut [ElementNode],
-    id: NodeId,
-) -> StackingCounterDelta {
-    let idx = id.index as usize;
-    let Some(n) = nodes.get_mut(idx) else {
-        return StackingCounterDelta::default();
-    };
-    let alive = n.alive() && n.id.generation == id.generation;
-    let want_dialog = alive && !n.is_anchor() && n.is_dialog();
-    let want_neg_z =
-        alive && !n.is_anchor() && n.style.layout.has_z_index && n.style.layout.z_index < 0;
-    let was_dialog = n.flags.contains(NodeFlags::COUNTED_DIALOG);
-    let was_neg_z = n.flags.contains(NodeFlags::COUNTED_NEG_Z);
-    n.flags.set(NodeFlags::COUNTED_DIALOG, want_dialog);
-    n.flags.set(NodeFlags::COUNTED_NEG_Z, want_neg_z);
-    let dialog = match (was_dialog, want_dialog) {
-        (false, true) => 1,
-        (true, false) => -1,
-        _ => 0,
-    };
-    let neg_z = match (was_neg_z, want_neg_z) {
-        (false, true) => 1,
-        (true, false) => -1,
-        _ => 0,
-    };
-    StackingCounterDelta { dialog, neg_z }
-}
-
-pub(crate) fn clear_unmounted_stacking_flags(
-    nodes: &mut [ElementNode],
-    idx: usize,
-) -> StackingCounterDelta {
-    let Some(n) = nodes.get_mut(idx) else {
-        return StackingCounterDelta::default();
-    };
-    let mut delta = StackingCounterDelta::default();
-    if n.flags.contains(NodeFlags::COUNTED_DIALOG) {
-        n.flags.set(NodeFlags::COUNTED_DIALOG, false);
-        delta.dialog -= 1;
-    }
-    if n.flags.contains(NodeFlags::COUNTED_NEG_Z) {
-        n.flags.set(NodeFlags::COUNTED_NEG_Z, false);
-        delta.neg_z -= 1;
-    }
-    delta
-}
-
 pub(crate) fn sync_node_stacking_counters_inner(inner: &mut ViewTreeInner, id: NodeId) {
-    let delta = compute_node_stacking_delta(inner.dom.nodes_mut(), id);
+    let delta = inner.dom.sync_node_stacking_flags(id);
     inner.dirty.apply_stacking_delta(delta);
 }
 
 pub(crate) fn dec_stacking_counters_before_unmount(inner: &mut ViewTreeInner, idx: usize) {
-    let delta = clear_unmounted_stacking_flags(inner.dom.nodes_mut(), idx);
+    let delta = inner.dom.clear_unmounted_stacking_flags(idx);
     inner.dirty.apply_stacking_delta(delta);
 }
 

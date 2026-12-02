@@ -4,9 +4,10 @@
 #[cfg(feature = "preview")]
 use super::media_nodes::MediaData;
 use super::node::ElementNode;
-use super::sparse_tables::SparseComponents;
+use super::sparse_tables::{NodeFlags, SparseComponents};
 #[cfg(feature = "preview")]
 use super::sparse_tables::{ScrollData, TextEditData};
+use crate::view_tree::paint_scene::dirty_tracker::StackingCounterDelta;
 use crate::view_tree::NodeId;
 use krui_signals::{Effect, Scope};
 use krui_style::PositionMode;
@@ -266,8 +267,82 @@ impl DomStore {
     }
 
     #[inline]
-    pub(crate) fn roots_mut(&mut self) -> &mut Vec<NodeId> {
-        &mut self.roots
+    pub(crate) fn push_root(&mut self, id: NodeId) {
+        self.roots.push(id);
+    }
+
+    pub(crate) fn remove_root(&mut self, id: NodeId) {
+        self.roots.retain(|&r| r != id);
+    }
+
+    pub(crate) fn splice_roots_before_anchor(
+        &mut self,
+        anchor_id: NodeId,
+        flat_nodes: Vec<NodeId>,
+    ) {
+        super::control_flow::remove_flattened_nodes(&mut self.roots, &flat_nodes);
+        let pos = self
+            .roots
+            .iter()
+            .position(|&c| c == anchor_id)
+            .unwrap_or(self.roots.len());
+        self.roots.splice(pos..pos, flat_nodes);
+    }
+
+    pub(crate) fn mark_unbounded_visual_upward(&mut self, start: NodeId) {
+        let mut cur = Some(start);
+        while let Some(id) = cur {
+            let Some(n) = self.nodes.get_mut(id.index as usize) else {
+                break;
+            };
+            if !n.alive() || n.id.generation != id.generation || n.has_unbounded_visual() {
+                break;
+            }
+            n.flags.set(NodeFlags::HAS_UNBOUNDED_VISUAL, true);
+            cur = n.parent;
+        }
+    }
+
+    pub(crate) fn sync_node_stacking_flags(&mut self, id: NodeId) -> StackingCounterDelta {
+        let idx = id.index as usize;
+        let Some(n) = self.nodes.get_mut(idx) else {
+            return StackingCounterDelta::default();
+        };
+        let alive = n.alive() && n.id.generation == id.generation;
+        let want_dialog = alive && !n.is_anchor() && n.is_dialog();
+        let want_neg_z =
+            alive && !n.is_anchor() && n.style.layout.has_z_index && n.style.layout.z_index < 0;
+        let was_dialog = n.flags.contains(NodeFlags::COUNTED_DIALOG);
+        let was_neg_z = n.flags.contains(NodeFlags::COUNTED_NEG_Z);
+        n.flags.set(NodeFlags::COUNTED_DIALOG, want_dialog);
+        n.flags.set(NodeFlags::COUNTED_NEG_Z, want_neg_z);
+        let dialog = match (was_dialog, want_dialog) {
+            (false, true) => 1,
+            (true, false) => -1,
+            _ => 0,
+        };
+        let neg_z = match (was_neg_z, want_neg_z) {
+            (false, true) => 1,
+            (true, false) => -1,
+            _ => 0,
+        };
+        StackingCounterDelta { dialog, neg_z }
+    }
+
+    pub(crate) fn clear_unmounted_stacking_flags(&mut self, idx: usize) -> StackingCounterDelta {
+        let Some(n) = self.nodes.get_mut(idx) else {
+            return StackingCounterDelta::default();
+        };
+        let mut delta = StackingCounterDelta::default();
+        if n.flags.contains(NodeFlags::COUNTED_DIALOG) {
+            n.flags.set(NodeFlags::COUNTED_DIALOG, false);
+            delta.dialog -= 1;
+        }
+        if n.flags.contains(NodeFlags::COUNTED_NEG_Z) {
+            n.flags.set(NodeFlags::COUNTED_NEG_Z, false);
+            delta.neg_z -= 1;
+        }
+        delta
     }
 
     #[inline]

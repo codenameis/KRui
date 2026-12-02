@@ -474,7 +474,7 @@ pub(crate) fn attach_compiled_node_to_parent(
             inner.layout_engine.remove_node(taffy_node);
         }
     } else {
-        inner.dom.roots_mut().push(node_id);
+        inner.dom.push_root(node_id);
         crate::view_tree::layout_modes::sync_after_dom_attach(inner, None, node_id, taffy_node);
     }
 }
