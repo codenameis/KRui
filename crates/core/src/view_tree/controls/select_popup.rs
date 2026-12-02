@@ -27,7 +27,7 @@ pub const SELECT_POPUP_TEXT_INSET_X_PX: f32 = 10.0;
 pub const SELECT_POPUP_VIEWPORT_MARGIN_PX: f32 = 4.0;
 
 /// Active Top-Layer `<select>` dropdown popup state.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SelectPopupState {
     pub(crate) select_id: NodeId,
     pub(crate) highlighted_index: usize,
@@ -85,7 +85,7 @@ pub(crate) fn compute_select_popup_geometry(
     if opt_count == 0 {
         return None;
     }
-    let (vw, vh) = inner.last_viewport;
+    let (vw, vh) = inner.style.last_viewport();
     let (aff, local_rect) = effective_node_world_matrix_and_rect(inner, select_id);
     let anchor = transform_rect_aabb(aff, local_rect);
     let content_h = opt_count as f32 * SELECT_POPUP_ROW_HEIGHT_PX;
@@ -154,18 +154,18 @@ pub(crate) fn open_select_popup(inner: &mut ViewTreeInner, select_id: NodeId) ->
     };
     let cur_idx = resolve_current_select_index(inner, select_id);
     let scroll_y = scroll_row_into_view(0.0, cur_idx, geom.inner_clip.height, geom.max_scroll_y);
-    inner.overlay.select_popup = Some(SelectPopupState {
+    inner.interaction.set_select_popup(Some(SelectPopupState {
         select_id,
         highlighted_index: cur_idx,
         scroll_y,
         pointer_hovered: false,
-    });
+    }));
     inner.mark_dirty();
     true
 }
 
 pub(crate) fn close_select_popup(inner: &mut ViewTreeInner) -> bool {
-    if inner.overlay.select_popup.take().is_some() {
+    if inner.interaction.take_select_popup().is_some() {
         inner.mark_dirty();
         true
     } else {
@@ -175,9 +175,8 @@ pub(crate) fn close_select_popup(inner: &mut ViewTreeInner) -> bool {
 
 pub(crate) fn toggle_select_popup_on_click(inner: &mut ViewTreeInner, select_id: NodeId) -> bool {
     if inner
-        .overlay
-        .select_popup
-        .as_ref()
+        .interaction
+        .select_popup()
         .is_some_and(|p| p.select_id == select_id)
     {
         close_select_popup(inner)
@@ -207,7 +206,7 @@ pub(crate) fn commit_select_option_index(
             node.text = val.clone();
             node.set_text_dirty(true);
         }
-        if let Some(ed) = inner.sparse.text_edits.get_mut(&select_id) {
+        if let Some(ed) = inner.dom.text_edit_mut(select_id) {
             ed.committed_value_on_focus = val.clone();
         }
         let (icb, ccb) = if changed {
@@ -245,9 +244,8 @@ pub(crate) fn activate_select_keyboard(
     select_id: NodeId,
 ) -> Option<ControlActivationCallbacks> {
     if let Some(highlighted) = inner
-        .overlay
-        .select_popup
-        .as_ref()
+        .interaction
+        .select_popup()
         .filter(|p| p.select_id == select_id)
         .map(|p| p.highlighted_index)
     {
@@ -276,9 +274,8 @@ pub(crate) fn step_open_select_popup(
         return false;
     }
     let Some(popup) = inner
-        .overlay
-        .select_popup
-        .as_mut()
+        .interaction
+        .select_popup_mut()
         .filter(|p| p.select_id == select_id)
     else {
         return false;
@@ -308,13 +305,13 @@ pub(crate) fn try_handle_select_popup_pointer_move(
     x: f32,
     y: f32,
 ) -> Option<bool> {
-    let select_id = inner.overlay.select_popup.as_ref()?.select_id;
+    let select_id = inner.interaction.select_popup()?.select_id;
     let Some(geom) = compute_select_popup_geometry(inner, select_id) else {
         close_select_popup(inner);
         return None;
     };
     if !geom.popup_rect.contains(x, y) {
-        if let Some(popup) = inner.overlay.select_popup.as_mut() {
+        if let Some(popup) = inner.interaction.select_popup_mut() {
             if popup.pointer_hovered {
                 popup.pointer_hovered = false;
                 inner.mark_dirty();
@@ -327,10 +324,10 @@ pub(crate) fn try_handle_select_popup_pointer_move(
         .map(|c| c.select_options.len())
         .unwrap_or(0);
     let mut changed = false;
-    if inner.hovered_node.take().is_some() {
+    if inner.interaction.take_hovered_node().is_some() {
         changed = true;
     }
-    if let Some(popup) = inner.overlay.select_popup.as_mut() {
+    if let Some(popup) = inner.interaction.select_popup_mut() {
         let rel_y = (y - geom.inner_clip.y + popup.scroll_y).max(0.0);
         let row =
             ((rel_y / SELECT_POPUP_ROW_HEIGHT_PX).floor() as usize).min(opt_len.saturating_sub(1));
@@ -352,12 +349,12 @@ pub(crate) fn try_handle_select_popup_scroll(
     y: f32,
     delta_y: f32,
 ) -> Option<bool> {
-    let select_id = inner.overlay.select_popup.as_ref()?.select_id;
+    let select_id = inner.interaction.select_popup()?.select_id;
     let geom = compute_select_popup_geometry(inner, select_id)?;
     if !geom.popup_rect.contains(x, y) {
         return None;
     }
-    let popup = inner.overlay.select_popup.as_mut()?;
+    let popup = inner.interaction.select_popup_mut()?;
     let next = (popup.scroll_y - delta_y).clamp(0.0, geom.max_scroll_y);
     if (popup.scroll_y - next).abs() > 0.01 {
         popup.scroll_y = next;
@@ -373,7 +370,7 @@ pub(crate) fn hit_select_popup_row(
     x: f32,
     y: f32,
 ) -> Option<(NodeId, Option<usize>)> {
-    let popup = inner.overlay.select_popup.as_ref()?;
+    let popup = inner.interaction.select_popup()?;
     let geom = compute_select_popup_geometry(inner, popup.select_id)?;
     if !geom.popup_rect.contains(x, y) {
         return None;
@@ -395,9 +392,8 @@ impl ViewTree {
     pub fn is_select_popup_open(&self, id: NodeId) -> bool {
         self.inner
             .borrow()
-            .overlay
-            .select_popup
-            .as_ref()
+            .interaction
+            .select_popup()
             .is_some_and(|p| p.select_id == id)
     }
 
@@ -405,16 +401,15 @@ impl ViewTree {
     pub fn active_select_popup(&self) -> Option<NodeId> {
         self.inner
             .borrow()
-            .overlay
-            .select_popup
-            .as_ref()
+            .interaction
+            .select_popup()
             .map(|p| p.select_id)
     }
 
     /// Returns the screen-space `LayoutRect` of the currently open `<select>` popup, if any.
     pub fn active_select_popup_rect(&self) -> Option<LayoutRect> {
         let inner = self.inner.borrow();
-        let select_id = inner.overlay.select_popup.as_ref()?.select_id;
+        let select_id = inner.interaction.select_popup()?.select_id;
         compute_select_popup_geometry(&inner, select_id).map(|g| g.popup_rect)
     }
 }

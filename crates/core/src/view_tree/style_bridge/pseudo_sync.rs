@@ -64,8 +64,8 @@ fn sync_flow_pseudo(
     existing: Option<NodeId>,
     is_before: bool,
 ) -> bool {
-    let content = inner.stylo.pseudo_content(host_stylo, kind);
-    let layout_opt = inner.stylo.pseudo_layout_style(host_stylo, kind);
+    let content = inner.style.stylo().pseudo_content(host_stylo, kind);
+    let layout_opt = inner.style.stylo().pseudo_layout_style(host_stylo, kind);
     let active = content.is_some()
         && layout_opt
             .as_ref()
@@ -79,14 +79,16 @@ fn sync_flow_pseudo(
     }
     let mut layout = layout_opt.unwrap_or_default();
     let mut paint = inner
-        .stylo
+        .style
+        .stylo()
         .pseudo_paint_style(host_stylo, kind)
         .unwrap_or_default();
     let text = inner
-        .stylo
+        .style
+        .stylo()
         .pseudo_text_style(host_stylo, kind)
         .map_or_else(TextStyle::default, |(t, _)| t);
-    let meta = inner.stylo.pseudo_box_meta(host_stylo, kind);
+    let meta = inner.style.stylo().pseudo_box_meta(host_stylo, kind);
     apply_box_meta_fields(&mut layout, &mut paint, meta);
 
     let (pid, taffy_node, created) = match existing {
@@ -139,7 +141,7 @@ fn apply_flow_pseudo_state(
         .node(pid)
         .filter(|_| !created)
         .map(|n| (n.style.layout, n.style.text));
-    let had_prev_target = inner.sparse.last_target_paints.contains_key(&pid);
+    let had_prev_target = inner.dom.sparse().last_target_paints.contains_key(&pid);
     let mut text_changed = false;
     let CompiledStyle {
         layout,
@@ -181,7 +183,7 @@ fn apply_flow_pseudo_state(
             .node(pid)
             .map(|n| resolve_node_paint_state(inner, pid, n, false, false));
         if let Some(raw) = raw {
-            inner.sparse.last_target_paints.insert(pid, raw);
+            inner.dom.set_last_target_paint(pid, raw);
         }
     } else if had_prev_target {
         commit_node_transitions_from_style(inner, pid);
@@ -207,10 +209,12 @@ fn sync_backdrop_pseudo(
         return false;
     }
     let paint_opt = inner
-        .stylo
+        .style
+        .stylo()
         .pseudo_paint_style(host_stylo, PseudoElementKind::Backdrop);
     let meta = inner
-        .stylo
+        .style
+        .stylo()
         .pseudo_box_meta(host_stylo, PseudoElementKind::Backdrop);
     let visible = paint_opt.is_some_and(|p| {
         meta.is_none_or(|m| m.display != DisplayMode::None)
@@ -246,7 +250,7 @@ fn sync_backdrop_pseudo(
     }
     sync_semantic_visibility(inner, bd_id);
     if created {
-        inner.sparse.last_target_paints.insert(bd_id, paint);
+        inner.dom.set_last_target_paint(bd_id, paint);
     } else {
         commit_node_transitions_from_style(inner, bd_id);
     }
@@ -264,24 +268,19 @@ fn alloc_pseudo_node(
     is_backdrop: bool,
 ) -> (NodeId, TaffyNodeId, bool) {
     let taffy_node = inner.layout_engine.create_node(&style.layout);
-    let (slot_idx, generation) = inner.allocate_slot();
-    let pid = NodeId::new(slot_idx, generation);
-    let retained = ElementNode::new_element(
-        pid,
-        if is_backdrop { None } else { Some(host_id) },
-        tag,
-        None,
-        None,
-        SemanticRole::GenericContainer,
-        false,
-        taffy_node,
-        style,
-    );
-    if (slot_idx as usize) < inner.nodes.len() {
-        inner.nodes[slot_idx as usize] = retained;
-    } else {
-        inner.nodes.push(retained);
-    }
+    let pid = inner.dom.alloc_node(|pid| {
+        ElementNode::new_element(
+            pid,
+            if is_backdrop { None } else { Some(host_id) },
+            tag,
+            None,
+            None,
+            SemanticRole::GenericContainer,
+            false,
+            taffy_node,
+            style,
+        )
+    });
     let entry = inner.ensure_pseudo_pointer(pid);
     entry.is_pseudo = true;
     entry.is_before = is_before;
@@ -309,7 +308,7 @@ fn remove_pseudo_helper(inner: &mut ViewTreeInner, host_id: NodeId, pid: NodeId,
 }
 
 fn clear_backdrop_link(inner: &mut ViewTreeInner, host_id: NodeId) {
-    if let Some(entry) = inner.sparse.pseudo_pointer.get_mut(&host_id) {
+    if let Some(entry) = inner.dom.pseudo_pointer_mut(host_id) {
         entry.backdrop_pseudo = None;
     }
 }
@@ -331,11 +330,12 @@ pub(crate) fn apply_box_meta_fields(
 
 pub(crate) fn compute_dom_element_state(inner: &ViewTreeInner, node_id: NodeId) -> DomElementState {
     let mut state = DomElementState::EMPTY;
-    if ancestor_chain_contains(inner, inner.hovered_node, node_id) {
+    if ancestor_chain_contains(inner, inner.interaction.hovered_node(), node_id) {
         state = state.union(DomElementState::HOVER);
     }
     let active_target = inner
-        .pressed_node
+        .interaction
+        .pressed_node()
         .filter(|&p| inner.is_node_active_visual(p));
     if inner.is_node_active_visual(node_id)
         || ancestor_chain_contains(inner, active_target, node_id)
@@ -386,7 +386,7 @@ fn add_node_control_states(
             state = state.union(DomElementState::REQUIRED);
         }
     }
-    let pp = inner.sparse.pseudo_pointer.get(&node_id);
+    let pp = inner.dom.sparse().pseudo_pointer.get(&node_id);
     let has_attr = |k: &str| pp.is_some_and(|p| p.attrs.iter().any(|(ak, _)| ak == k));
     if has_attr("indeterminate") {
         state = state.union(DomElementState::INDETERMINATE);

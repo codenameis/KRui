@@ -5,6 +5,7 @@ pub mod focus_pointer;
 pub(crate) mod focus_transition;
 pub mod hit_test;
 pub(crate) mod hit_test_geom;
+pub(crate) mod interaction_state;
 mod key_dispatch;
 pub mod key_routing;
 pub mod pointer_capture;

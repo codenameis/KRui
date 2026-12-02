@@ -23,7 +23,7 @@ impl ViewTree {
     /// Returns `true` if `ime_target` or the focused `<input>` currently has an active IME preedit composition string.
     pub fn has_active_ime_preedit(&self) -> bool {
         let inner = self.inner.borrow();
-        let nid = inner.ime_target.or_else(|| {
+        let nid = inner.interaction.ime_target().or_else(|| {
             inner
                 .a11y_engine
                 .focused_id()
@@ -37,7 +37,7 @@ impl ViewTree {
     /// Returns the `ImeState` of `ime_target` (if pinned) or the currently focused `<input>` node, if any.
     pub fn focused_ime_state(&self) -> Option<ImeState> {
         let inner = self.inner.borrow();
-        let nid = inner.ime_target.or_else(|| {
+        let nid = inner.interaction.ime_target().or_else(|| {
             inner
                 .a11y_engine
                 .focused_id()
@@ -69,7 +69,7 @@ impl ViewTree {
     /// Updates the in-progress IME composition string (`Ime::Preedit(text, cursor_offset)`)
     /// on `ime_target` (or pins the currently focused `<input>` as `ime_target` when composition starts).
     pub fn ime_preedit(&mut self, preedit: &str, cursor_offset: Option<(usize, usize)>) -> bool {
-        let was_pinned = self.inner.borrow().ime_target.is_some();
+        let was_pinned = self.inner.borrow().interaction.ime_target().is_some();
         self.with_ime_target_or_focused_input_opts(true, |ctx, _nid| {
             if ctx.node.is_secret() {
                 return None;
@@ -242,12 +242,12 @@ pub(crate) fn resolve_ime_local_caret_rect(
     eff_rect: LayoutRect,
     caret_width: f32,
 ) -> Option<LayoutRect> {
-    let scale_pct = (inner.scale_factor.clamp(1.0, 4.0) * 100.0).round() as u32;
+    let scale_pct = (inner.style.scale_factor().clamp(1.0, 4.0) * 100.0).round() as u32;
     let (role, disp, caret_ch, style, eff_bw, max_w, shaped_key, need) =
         extract_ime_node_shape_state(inner, nid, eff_rect, scale_pct)?;
     let empty_lh = inner.text_engine.measure_empty_line_height(&style.text);
     if disp.is_empty() {
-        if let Some(ed) = inner.sparse.text_edits.get_mut(&nid) {
+        if let Some(ed) = inner.dom.text_edit_mut(nid) {
             ed.scroll_x = 0.0;
             ed.scroll_y = 0.0;
         }
@@ -349,7 +349,7 @@ fn shape_ime_node(
         .node(nid)
         .map_or(krui_a11y::SemanticRole::TextInput, |n| n.role);
     let eff_text = crate::view_tree::content_box::effective_node_text_style(role, style.text);
-    let scale = inner.scale_factor;
+    let scale = inner.style.scale_factor();
     let shaped = inner
         .text_engine
         .shape_styled_text(display_string, &eff_text, max_w, scale);

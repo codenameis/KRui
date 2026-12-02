@@ -57,9 +57,8 @@ pub(crate) fn transition_focus_with_origin(
         .and_then(|id| NodeId::try_from(id).ok());
     if old_focus != new_focus
         && inner
-            .overlay
-            .select_popup
-            .as_ref()
+            .interaction
+            .select_popup()
             .is_some_and(|p| Some(p.select_id) != new_focus)
     {
         close_select_popup(inner);
@@ -112,7 +111,7 @@ fn collect_focus_listeners(
 /// Collects live, visible, non-disabled focusable node IDs (`A11yId`) in pre-order document traversal.
 pub(crate) fn collect_enabled_focusable_order(inner: &ViewTreeInner) -> Vec<u64> {
     let mut order = Vec::new();
-    for &root_id in &inner.roots {
+    for &root_id in inner.dom.roots() {
         collect_focusable_subtree(inner, root_id, &mut order);
     }
     order
@@ -158,27 +157,17 @@ pub(crate) fn apply_disabled_state_change(
     if !disabled {
         return None;
     }
-    if let Some(ed) = inner.sparse.text_edits.get_mut(&node_id) {
+    if let Some(ed) = inner.dom.text_edit_mut(node_id) {
         ed.selection_anchor_char_idx = None;
     }
     if inner
-        .overlay
-        .select_popup
-        .as_ref()
+        .interaction
+        .select_popup()
         .is_some_and(|p| p.select_id == node_id)
     {
         close_select_popup(inner);
     }
-    if inner.hovered_node == Some(node_id) {
-        inner.hovered_node = None;
-    }
-    if inner.pressed_node == Some(node_id) {
-        inner.pressed_node = None;
-    }
-    if inner.selecting_node == Some(node_id) {
-        inner.selecting_node = None;
-    }
-    inner.interaction.release_node(node_id);
+    inner.interaction.release_disabled_node(node_id);
     if inner.a11y_engine.focused_id() == Some(A11yId::from(node_id).0) {
         Some(transition_focus(inner, None))
     } else {

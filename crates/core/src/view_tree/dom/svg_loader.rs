@@ -20,7 +20,7 @@ use std::sync::Arc;
 impl ViewTree {
     /// Registers a host-provided [`AssetLoader`] for remote `http(s)://` SVG and media URIs.
     pub fn set_asset_loader(&mut self, loader: Arc<dyn AssetLoader>) {
-        self.inner.borrow_mut().asset_loader = Some(loader);
+        self.inner.borrow_mut().style.set_asset_loader(loader);
     }
 
     /// Loads an SVG icon resource from a static path, `data:` URI, or remote URL via [`AssetLoader`].
@@ -118,8 +118,8 @@ fn prepare_svg_load(
         return (None, None, None);
     }
     let cache_key = svg_cache_key(trimmed, base_dir);
-    let cached = inner.svg_src_cache.get(&cache_key).cloned();
-    let loader = inner.asset_loader.clone();
+    let cached = inner.style.cached_svg(&cache_key);
+    let loader = inner.style.asset_loader();
     let media = inner.ensure_media(node_id);
     if media.loaded_svg_src_key.as_deref() == Some(trimmed) {
         return (None, None, None);
@@ -138,7 +138,7 @@ fn prepare_svg_load(
     if let Some(xml) = decode_svg_data_uri(trimmed) {
         let parsed = parse_svg_markup_to_template(&xml).ok();
         if let Some(ref tpl) = parsed {
-            inner.svg_src_cache.insert(cache_key, tpl.clone());
+            inner.style.cache_svg(cache_key, tpl.clone());
         }
         return (prev_scope, Some(parsed), None);
     }
@@ -277,7 +277,7 @@ fn apply_async_svg_result(
         media.svg_template = tpl_opt.clone();
         media.svg_cached = None;
         if let Some(tpl) = tpl_opt {
-            inner.svg_src_cache.insert(cache_key.to_string(), tpl);
+            inner.style.cache_svg(cache_key.to_string(), tpl);
         }
         if let Some(n) = inner.node_mut(node_id) {
             n.set_text_dirty(true);

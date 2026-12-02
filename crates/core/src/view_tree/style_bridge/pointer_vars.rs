@@ -127,8 +127,8 @@ impl ViewTree {
         } else {
             krui_stylo_bridge::PointerKind::CoarseTouch
         };
-        inner.stylo.set_pointer(kind);
-        inner.stylo_dirty = true;
+        inner.style.stylo_mut().set_pointer(kind);
+        inner.style.mark_stylo_dirty();
         inner.mark_dirty();
     }
 }
@@ -157,7 +157,7 @@ pub(crate) fn set_node_attr_inner(
             entry.attrs.push((key, val));
             true
         }
-    } else if let Some(entry) = inner.sparse.pseudo_pointer.get_mut(&node_id) {
+    } else if let Some(entry) = inner.dom.pseudo_pointer_mut(node_id) {
         let before_len = entry.attrs.len();
         entry.attrs.retain(|(k, _)| *k != key);
         entry.attrs.len() != before_len
@@ -181,7 +181,8 @@ pub(crate) fn set_node_attr_inner(
 #[inline]
 pub(crate) fn is_pseudo_node(inner: &ViewTreeInner, id: NodeId) -> bool {
     inner
-        .sparse
+        .dom
+        .sparse()
         .pseudo_pointer
         .get(&id)
         .is_some_and(|e| e.is_pseudo)
@@ -190,7 +191,8 @@ pub(crate) fn is_pseudo_node(inner: &ViewTreeInner, id: NodeId) -> bool {
 #[inline]
 pub(crate) fn is_pseudo_before_node(inner: &ViewTreeInner, id: NodeId) -> bool {
     inner
-        .sparse
+        .dom
+        .sparse()
         .pseudo_pointer
         .get(&id)
         .is_some_and(|e| e.is_pseudo && e.is_before)
@@ -198,12 +200,17 @@ pub(crate) fn is_pseudo_before_node(inner: &ViewTreeInner, id: NodeId) -> bool {
 
 #[inline]
 pub(crate) fn backdrop_pseudo_of(inner: &ViewTreeInner, host_id: NodeId) -> Option<NodeId> {
-    inner.sparse.pseudo_pointer.get(&host_id)?.backdrop_pseudo
+    inner
+        .dom
+        .sparse()
+        .pseudo_pointer
+        .get(&host_id)?
+        .backdrop_pseudo
 }
 
 #[inline]
 pub(crate) fn pseudo_host_of(inner: &ViewTreeInner, id: NodeId) -> Option<NodeId> {
-    inner.sparse.pseudo_pointer.get(&id)?.pseudo_host
+    inner.dom.sparse().pseudo_pointer.get(&id)?.pseudo_host
 }
 
 pub(crate) fn node_or_pseudo_uses_radial_gradient(inner: &ViewTreeInner, cid: NodeId) -> bool {
@@ -223,7 +230,7 @@ pub(crate) fn sync_effective_inline_style(inner: &mut ViewTreeInner, node_id: No
     };
     let inject_ptr = node_or_pseudo_uses_radial_gradient(inner, node_id);
     let mut css = String::new();
-    if let Some(entry) = inner.sparse.pseudo_pointer.get(&node_id) {
+    if let Some(entry) = inner.dom.sparse().pseudo_pointer.get(&node_id) {
         if inject_ptr {
             if let Some((lx, ly)) = entry.latched_pointer_xy {
                 css.push_str(&format!(
@@ -241,7 +248,8 @@ pub(crate) fn sync_effective_inline_style(inner: &mut ViewTreeInner, node_id: No
         }
     }
     inner
-        .stylo
+        .style
+        .stylo_mut()
         .apply_mutation(StyloDomMutation::SetInlineStyle {
             node: stylo_id,
             css,
@@ -283,15 +291,15 @@ fn snapshot_zero_transition_active_subtree(inner: &mut ViewTreeInner, host_id: N
         }
     }
     for tid in targets {
-        if !inner.sparse.last_target_paints.contains_key(&tid) {
+        if !inner.dom.sparse().last_target_paints.contains_key(&tid) {
             continue;
         }
         let Some(active_paint) = inner.node(tid).map(|n| n.style.paint) else {
             continue;
         };
         if !active_paint.transition.is_active() {
-            inner.sparse.last_target_paints.insert(tid, active_paint);
-            inner.sparse.active_transitions.remove(&tid);
+            inner.dom.set_last_target_paint(tid, active_paint);
+            inner.dom.remove_active_paint_transition(tid);
         }
     }
 }
@@ -311,7 +319,8 @@ pub(crate) fn update_hover_pointer_coords(
         cur = inner.node(cid).and_then(|n| n.parent);
     }
     let stale: Vec<NodeId> = inner
-        .sparse
+        .dom
+        .sparse()
         .pseudo_pointer
         .iter()
         .filter_map(|(&id, e)| {
@@ -319,7 +328,7 @@ pub(crate) fn update_hover_pointer_coords(
         })
         .collect();
     for id in stale {
-        if let Some(e) = inner.sparse.pseudo_pointer.get_mut(&id) {
+        if let Some(e) = inner.dom.pseudo_pointer_mut(id) {
             e.hover_pointer_xy = None;
         }
         if node_or_pseudo_uses_radial_gradient(inner, id) {
@@ -348,7 +357,7 @@ pub(crate) fn resolve_radial_gradient_for_node(
 ) -> Option<ResolvedRadialGradient> {
     let grad = paint.radial_gradient?;
     let coord_source = pseudo_host_of(inner, node_id).unwrap_or(node_id);
-    let entry = inner.sparse.pseudo_pointer.get(&coord_source);
+    let entry = inner.dom.sparse().pseudo_pointer.get(&coord_source);
     let latched_xy = entry.and_then(|e| e.latched_pointer_xy);
     let hover_xy = entry.and_then(|e| e.hover_pointer_xy);
     let (dx, dy, rx, ry) = resolve_radial_geometry(
@@ -381,7 +390,7 @@ pub(crate) fn resolve_conic_gradient_for_node(
 ) -> Option<ResolvedConicGradient> {
     let grad = paint.conic_gradient?;
     let coord_source = pseudo_host_of(inner, node_id).unwrap_or(node_id);
-    let entry = inner.sparse.pseudo_pointer.get(&coord_source);
+    let entry = inner.dom.sparse().pseudo_pointer.get(&coord_source);
     let latched = entry.and_then(|e| e.latched_pointer_xy);
     let hover = entry.and_then(|e| e.hover_pointer_xy);
     let cx = grad

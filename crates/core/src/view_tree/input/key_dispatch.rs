@@ -42,7 +42,7 @@ impl ViewTree {
             });
             let focus_cbs =
                 transition_focus_with_origin(&mut inner, next_nid, FocusOrigin::Keyboard);
-            inner.caret_visible = true;
+            let _ = inner.interaction.set_caret_visible(true);
             inner.mark_dirty();
             (focus_cbs, next_nid)
         };
@@ -62,7 +62,7 @@ impl ViewTree {
                 .filter(|&nid| inner.node(nid).is_some_and(|n| !n.is_disabled()))
                 .and_then(|nid| inner.listeners(nid)?.on_keydown.clone())
                 .or_else(|| {
-                    let rid = *inner.roots.first()?;
+                    let rid = *inner.dom.roots().first()?;
                     inner
                         .node(rid)
                         .filter(|n| !n.is_disabled())
@@ -224,13 +224,13 @@ fn prepare_enter_action(inner: &mut ViewTreeInner) -> EnterActionPrep {
             .node_edit_mut(id)
             .map(|mut ctx| insert_clean_str_at_cursor(&mut ctx, "\n"));
         sync_node_text_context(inner, id);
-        inner.caret_visible = true;
+        let _ = inner.interaction.set_caret_visible(true);
         inner.mark_dirty();
         return (Some(id), true, pair, false, None);
     }
     let is_inp = role.is_single_line_input();
     let cb = if is_inp && !is_disabled {
-        let changed = inner.sparse.text_edits.get_mut(&id).is_some_and(|ed| {
+        let changed = inner.dom.text_edit_mut(id).is_some_and(|ed| {
             if cur_text != ed.committed_value_on_focus {
                 ed.committed_value_on_focus = cur_text.clone();
                 true

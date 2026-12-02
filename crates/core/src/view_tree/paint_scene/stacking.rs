@@ -138,8 +138,8 @@ struct SceneFastFlags {
 
 fn scan_scene_fast_flags(inner: &ViewTreeInner) -> SceneFastFlags {
     SceneFastFlags {
-        any_top_layer: !inner.open_popovers.is_empty() || inner.incremental.live_dialog_count > 0,
-        any_neg_z: inner.incremental.live_neg_z_count > 0,
+        any_top_layer: !inner.dom.open_popovers().is_empty() || inner.dirty.has_live_dialogs(),
+        any_neg_z: inner.dirty.has_live_neg_z(),
     }
 }
 
@@ -162,9 +162,9 @@ pub(crate) fn emit_stacked_paint_scene(
         any_neg_z: flags.any_neg_z,
         parent_3d: None,
     };
-    let root_len = inner.roots.len();
+    let root_len = inner.dom.roots().len();
     for i in 0..root_len {
-        let Some(&root_id) = inner.roots.get(i) else {
+        let Some(&root_id) = inner.dom.roots().get(i) else {
             break;
         };
         if !flags.any_top_layer || !is_top_layer_node(inner, root_id) {
@@ -234,7 +234,7 @@ pub(super) fn emit_stacking_context(
             inner, node_id, &env,
         )
     {
-        inner.incremental.perf_stats.culled_subtrees += 1;
+        inner.dirty.record_culled_subtree();
         return;
     }
     if !is_top_layer
@@ -245,14 +245,11 @@ pub(super) fn emit_stacking_context(
         return;
     }
     let start_len = scene.primitives.len();
-    let track_cache = !is_top_layer && !inner.roots.contains(&node_id);
+    let track_cache = !is_top_layer && !inner.dom.roots().contains(&node_id);
     if track_cache {
         let reusable =
             !crate::view_tree::paint_scene::retained_cache::node_is_cache_hostile(inner, node_id);
-        inner
-            .incremental
-            .retained_cache
-            .push_capture_scope(reusable);
+        inner.dirty.push_capture_scope(reusable);
     }
     let Some(mut frame) = prepare_node_paint_frame(
         inner,
@@ -264,13 +261,13 @@ pub(super) fn emit_stacking_context(
         is_top_layer,
     ) else {
         if track_cache {
-            let _ = inner.incremental.retained_cache.pop_capture_scope();
+            let _ = inner.dirty.pop_capture_scope();
         }
         return;
     };
     if !emit_sc_prepared_body(inner, &mut frame, env, is_top_layer, start_len, scene) {
         if track_cache {
-            let _ = inner.incremental.retained_cache.pop_capture_scope();
+            let _ = inner.dirty.pop_capture_scope();
         }
         return;
     }

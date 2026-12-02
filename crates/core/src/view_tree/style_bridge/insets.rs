@@ -31,7 +31,7 @@ impl ViewportInsets {
 impl ViewTree {
     /// Returns the current [`ViewportInsets`] stored on this `ViewTree`.
     pub fn viewport_insets(&self) -> ViewportInsets {
-        self.inner.borrow().viewport_insets
+        self.inner.borrow().style.viewport_insets()
     }
 
     /// Updates safe-area and IME insets for `viewport_height` (logical px) and auto-scrolls
@@ -46,8 +46,7 @@ impl ViewTree {
         };
         let callbacks = {
             let mut inner = self.inner.borrow_mut();
-            if inner.viewport_insets != sanitized {
-                inner.viewport_insets = sanitized;
+            if inner.style.set_viewport_insets(sanitized) {
                 inner.mark_dirty();
             }
             if sanitized.ime_bottom > 0.0 {
@@ -129,7 +128,7 @@ fn scroll_focused_input_above_ime(
 }
 
 fn clamp_over_scrolled_containers(inner: &mut ViewTreeInner) -> Vec<std::rc::Rc<dyn Fn()>> {
-    let scroll_ids: Vec<NodeId> = inner.sparse.scrolls.keys().copied().collect();
+    let scroll_ids: Vec<NodeId> = inner.dom.sparse().scrolls.keys().copied().collect();
     let mut callbacks = Vec::new();
     for nid in scroll_ids {
         let natural_max = compute_max_scroll_y(inner, nid);

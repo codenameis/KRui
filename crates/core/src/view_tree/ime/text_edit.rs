@@ -61,7 +61,7 @@ pub(crate) fn auto_commit_ime_on_blur(
     if old_focus == new_focus {
         return None;
     }
-    let target_id = inner.ime_target.or(old_focus)?;
+    let target_id = inner.interaction.ime_target().or(old_focus)?;
     if new_focus == Some(target_id) {
         return None;
     }
@@ -80,7 +80,7 @@ pub(crate) fn auto_commit_ime_on_blur(
         ctx.edit.ime_state.pending_blur_commit = Some((start_char, end_char, preedit_str));
         pair
     };
-    inner.ime_target = Some(target_id);
+    inner.interaction.set_ime_target(Some(target_id));
     sync_node_text_context(inner, target_id);
     inner.mark_node_paint_only_dirty(target_id);
     Some((cb, updated_text))
@@ -200,7 +200,7 @@ impl ViewTree {
             crate::view_tree::sync::notify_selector_state_change(&mut inner, nid);
             sync_node_text_context(&mut inner, nid);
         }
-        inner.caret_visible = true;
+        let _ = inner.interaction.set_caret_visible(true);
         inner.mark_node_paint_only_dirty(nid);
         Some(result)
     }
@@ -229,7 +229,7 @@ impl ViewTree {
         f: impl FnOnce(&mut NodeEditBorrow<'_>, NodeId) -> Option<(R, bool)>,
     ) -> Option<R> {
         let mut inner = self.inner.borrow_mut();
-        let nid = inner.ime_target.or_else(|| {
+        let nid = inner.interaction.ime_target().or_else(|| {
             inner
                 .a11y_engine
                 .focused_id()
@@ -239,8 +239,8 @@ impl ViewTree {
             .node(nid)
             .is_none_or(|n| n.is_disabled() || !n.role.is_text_editable())
         {
-            if inner.ime_target == Some(nid) {
-                inner.ime_target = None;
+            if inner.interaction.ime_target() == Some(nid) {
+                inner.interaction.set_ime_target(None);
             }
             return None;
         }
@@ -249,9 +249,9 @@ impl ViewTree {
             f(&mut ctx, nid)?
         };
         if pin_target {
-            inner.ime_target = Some(nid);
-        } else if inner.ime_target == Some(nid) {
-            inner.ime_target = None;
+            inner.interaction.set_ime_target(Some(nid));
+        } else if inner.interaction.ime_target() == Some(nid) {
+            inner.interaction.set_ime_target(None);
         }
         if inner.node(nid).is_some_and(|n| n.text_dirty()) {
             crate::view_tree::sync::notify_selector_state_change(&mut inner, nid);
@@ -263,7 +263,7 @@ impl ViewTree {
                 sync_node_text_context(&mut inner, nid);
             }
         }
-        inner.caret_visible = true;
+        let _ = inner.interaction.set_caret_visible(true);
         inner.mark_node_paint_only_dirty(nid);
         Some(result)
     }
@@ -302,7 +302,7 @@ impl ViewTree {
             .a11y_engine
             .focused_id()
             .and_then(|ak_id| NodeId::try_from(ak_id).ok());
-        let Some(nid) = focused.or(inner.interaction.selection_owner) else {
+        let Some(nid) = focused.or(inner.interaction.selection_owner()) else {
             return false;
         };
         let Some(char_count) = inner.node(nid).and_then(|node| {
@@ -348,7 +348,7 @@ impl ViewTree {
             .a11y_engine
             .focused_id()
             .and_then(|id| NodeId::try_from(id).ok());
-        let nid = focused.or(inner.interaction.selection_owner)?;
+        let nid = focused.or(inner.interaction.selection_owner())?;
         let node = inner.node(nid)?;
         if node.is_secret() || !is_node_text_selectable(node) {
             return None;

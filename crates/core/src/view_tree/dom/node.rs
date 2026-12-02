@@ -464,20 +464,6 @@ pub(crate) fn resolve_tag_semantic_role(
     }
 }
 
-impl crate::view_tree::ViewTreeInner {
-    pub(crate) fn allocate_slot(&mut self) -> (u32, u32) {
-        if let Some(free_idx) = self.free_nodes.pop() {
-            (free_idx, self.generations[free_idx as usize])
-        } else {
-            let idx = self.nodes.len() as u32;
-            if (idx as usize) >= self.generations.len() {
-                self.generations.push(0);
-            }
-            (idx, self.generations[idx as usize])
-        }
-    }
-}
-
 /// Origin of the current focus assignment (`Keyboard` triggers `:focus-visible`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FocusOrigin {

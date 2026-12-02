@@ -83,12 +83,12 @@ fn promote_node_to_focusable_link(inner: &mut ViewTreeInner, node_id: NodeId) ->
 impl ViewTreeInner {
     #[inline]
     pub(crate) fn media(&self, id: NodeId) -> Option<&MediaData> {
-        self.sparse.media.get(&id)
+        self.dom.sparse().media.get(&id)
     }
 
     #[inline]
     pub(crate) fn ensure_media(&mut self, id: NodeId) -> &mut MediaData {
-        self.sparse.media.entry(id).or_default()
+        self.dom.sparse_mut().media.entry(id).or_default()
     }
 }
 
@@ -129,7 +129,14 @@ impl ViewTree {
         match read_and_decode_image_file(path.as_ref()) {
             Ok(decoded) => {
                 self.set_node_decoded_image(node_id, decoded);
-                if let Some(m) = self.inner.borrow_mut().sparse.media.get_mut(&node_id) {
+                if let Some(m) = self
+                    .inner
+                    .borrow_mut()
+                    .dom
+                    .sparse_mut()
+                    .media
+                    .get_mut(&node_id)
+                {
                     m.host_mounted_image = false;
                 }
                 Ok(())
@@ -246,12 +253,12 @@ impl ViewTree {
 
     /// Registers a host callback invoked whenever an `<a href="...">` link is activated.
     pub fn set_on_link_activate(&mut self, handler: impl Fn(String) + 'static) {
-        self.inner.borrow_mut().sparse.on_link_activate = Some(Rc::new(handler));
+        self.inner.borrow_mut().dom.sparse_mut().on_link_activate = Some(Rc::new(handler));
     }
 
     /// Returns the most recently activated `<a href="...">` URL on this `ViewTree`, if any.
     pub fn last_activated_link(&self) -> Option<String> {
-        self.inner.borrow().sparse.last_activated_link.clone()
+        self.inner.borrow().dom.sparse().last_activated_link.clone()
     }
 
     /// Binds a reactive `href` expression (`<a href="{expr}">`) directly to `node_id`.
@@ -282,7 +289,7 @@ impl ViewTree {
 
     fn clear_node_image_source(&mut self, node_id: NodeId) {
         let mut inner = self.inner.borrow_mut();
-        if let Some(media) = inner.sparse.media.get_mut(&node_id) {
+        if let Some(media) = inner.dom.sparse_mut().media.get_mut(&node_id) {
             media.image_source = None;
             media.host_mounted_image = false;
         }
@@ -421,8 +428,8 @@ pub(crate) fn invoke_post_activation_actions(tree: &ViewTree, node_id: NodeId) -
             .and_then(|m| m.link_href.clone())
             .filter(|u| !u.is_empty());
         let link_act = href.map(|url| {
-            inner.sparse.last_activated_link = Some(url.clone());
-            (url, inner.sparse.on_link_activate.clone())
+            inner.dom.sparse_mut().last_activated_link = Some(url.clone());
+            (url, inner.dom.sparse().on_link_activate.clone())
         });
         (sem_handled, form_act, link_act)
     };

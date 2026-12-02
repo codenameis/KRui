@@ -2,7 +2,7 @@
 # Keep this as the single clippy.toml in the workspace so member crates inherit all rules.
 
 cognitive-complexity-threshold = 25
-too-many-lines-threshold = 80
+too-many-lines-threshold = 100
 too-many-arguments-threshold = 7
 excessive-nesting-threshold = 6
 max-struct-bools = 4

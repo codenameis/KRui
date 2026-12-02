@@ -71,9 +71,9 @@ pub(crate) fn sync_node_text_context_for_ime_preedit(inner: &mut ViewTreeInner, 
 pub(crate) fn finish_bound_text_dirty(inner: &mut ViewTreeInner, node_id: NodeId) {
     let stylo_changed = crate::view_tree::sync::sync_node_text_to_stylo(inner, node_id);
     let layout_dirtied = sync_node_text_context(inner, node_id);
-    let has_anim =
-        inner.sparse.active_transitions.contains_key(&node_id) || inner.keyframes.has_node(node_id);
-    if !stylo_changed && !layout_dirtied && !inner.stylo_dirty && !has_anim {
+    let has_anim = inner.dom.sparse().active_transitions.contains_key(&node_id)
+        || inner.style.has_keyframe_node(node_id);
+    if !stylo_changed && !layout_dirtied && !inner.style.is_stylo_dirty() && !has_anim {
         inner.mark_node_paint_only_dirty(node_id);
     } else {
         inner.mark_node_structure_dirty(node_id);
@@ -170,7 +170,7 @@ fn sync_node_text_context_inner(
     let single_line = role.is_single_line_input() || role == SemanticRole::ComboBox;
     let min_line_height =
         role.is_text_editable() || matches!(role, SemanticRole::Button | SemanticRole::ComboBox);
-    let rich_spans = inner.sparse.rich_spans.get(&node_id).cloned();
+    let rich_spans = inner.dom.sparse().rich_spans.get(&node_id).cloned();
     let has_rich = rich_spans.as_ref().is_some_and(|s| !s.is_empty());
     if effective_text.is_empty() && !has_rich && !min_line_height {
         return inner.layout_engine.set_text_context(taffy_node, None);

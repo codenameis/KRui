@@ -8,7 +8,7 @@ use krui_layout::LayoutRect;
 use krui_style::{Affine2, DamageRect, DisplayMode};
 
 fn has_active_fixed_node(inner: &ViewTreeInner) -> bool {
-    inner.fixed_nodes.iter().any(|&fid| {
+    inner.dom.fixed_nodes().iter().any(|&fid| {
         inner
             .node(fid)
             .is_some_and(|n| n.alive() && n.style.layout.display != DisplayMode::None)
@@ -195,20 +195,20 @@ pub(crate) fn compute_safe_scroll_shift(
     prev_scene: &PaintScene,
     scale: f32,
 ) -> Option<(ScrollShiftHint, Vec<DamageRect>)> {
-    if inner.incremental.live_dialog_count > 0
-        || !inner.open_popovers.is_empty()
-        || inner.overlay.select_popup.is_some()
-        || inner.incremental.tooltip_drawn_last_frame
+    if inner.dirty.has_live_dialogs()
+        || !inner.dom.open_popovers().is_empty()
+        || inner.interaction.has_select_popup()
+        || inner.dirty.tooltip_drawn_last_frame()
         || has_active_fixed_node(inner)
     {
         return None;
     }
-    let (sc_id, dx_log, dy_log) = inner.incremental.pending_scroll_shift?;
+    let (sc_id, dx_log, dy_log) = inner.dirty.pending_scroll_shift()?;
     let node = inner.node(sc_id)?;
     if node.has_fixed_or_top_layer_descendant() || node.has_unbounded_visual() {
         return None;
     }
-    let sc_slot = inner.incremental.paint_slots.scroll_slots.get(&sc_id)?;
+    let sc_slot = inner.dirty.scroll_slot(sc_id)?;
     if !sc_slot.eligible || !scene_layers_safe_for_scroll_shift(prev_scene, sc_slot, scale) {
         return None;
     }

@@ -35,7 +35,7 @@ pub(crate) struct ScrollContainerSlot {
 #[derive(Default)]
 pub(crate) struct PaintSlotTable {
     slots: HashMap<NodeId, PaintSlot>,
-    pub(super) scroll_slots: HashMap<NodeId, ScrollContainerSlot>,
+    scroll_slots: HashMap<NodeId, ScrollContainerSlot>,
     last_sig: Option<(u32, u32, u32, Color, usize)>,
 }
 
@@ -44,6 +44,20 @@ impl PaintSlotTable {
         self.slots.clear();
         self.scroll_slots.clear();
         self.last_sig = None;
+    }
+
+    pub(crate) fn slot(&self, id: NodeId) -> Option<PaintSlot> {
+        self.slots.get(&id).copied()
+    }
+
+    pub(crate) fn update_slot_bounds(&mut self, id: NodeId, new_bounds: DamageRect) {
+        if let Some(slot) = self.slots.get_mut(&id) {
+            slot.old_bounds_px = new_bounds;
+        }
+    }
+
+    pub(crate) fn scroll_slot(&self, id: NodeId) -> Option<&ScrollContainerSlot> {
+        self.scroll_slots.get(&id)
     }
 
     pub(crate) fn matches_scene(&self, vw: u32, vh: u32, scale: f32, scene: &PaintScene) -> bool {
@@ -207,18 +221,21 @@ pub(crate) fn record_scroll_slot_and_thumb(
         && p.box_shadow.is_none()
         && p.secondary_shadow.is_none()
         && p.shadow_stack.is_empty();
-    inner.incremental.paint_slots.record_scroll_container(
+    inner.dirty.record_scroll_container(
         frame.node_id,
-        child_clip,
-        local_clip,
-        frame.world_rect,
-        frame.effective_transform,
-        frame.effective_opacity,
+        (child_clip, local_clip),
+        (
+            frame.world_rect,
+            frame.effective_transform,
+            frame.effective_opacity,
+        ),
         (has_grad, has_fb, opaque_solid_bg),
         (prim_start, prim_end),
-        frame.layout.scrollbar_width,
-        inner.scale_factor,
-        (scene.width, scene.height),
+        (
+            frame.layout.scrollbar_width,
+            inner.style.scale_factor(),
+            (scene.width, scene.height),
+        ),
     );
 }
 
@@ -233,16 +250,14 @@ fn commit_fast_patch_entries(
 ) {
     for (vid, start, len, patched, new_bounds) in staged {
         scene.primitives[start..start + len].clone_from_slice(&patched);
-        if let Some(slot) = inner.incremental.paint_slots.slots.get_mut(&vid) {
-            slot.old_bounds_px = new_bounds;
-        }
-        if !inner
-            .damage_tracker
-            .patch_snapshot_range(start, &patched, scale, phys_w, phys_h)
-        {
-            inner.damage_tracker.invalidate_full();
-        }
-        inner.incremental.perf_stats.slot_fast_patches += 1;
+        inner.dirty.patch_slot_and_damage(
+            vid,
+            start,
+            &patched,
+            new_bounds,
+            scale,
+            (phys_w, phys_h),
+        );
         if let Some(node) = inner.node_mut(vid) {
             node.set_subtree_paint_dirty(false);
         }
@@ -256,25 +271,24 @@ pub(super) fn try_fast_patch_nodes(
     phys_w: u32,
     phys_h: u32,
 ) -> Option<Vec<DamageRect>> {
-    let nodes = inner.incremental.dirty_paint_only_nodes.clone();
+    let nodes = inner.dirty.take_dirty_paint_only_nodes();
     if nodes.is_empty() {
+        inner.dirty.restore_dirty_paint_only_nodes(nodes);
         return None;
     }
     let mut staged: Vec<StagedPatch> = Vec::with_capacity(nodes.len());
     let mut dirty_rects: Vec<DamageRect> = Vec::with_capacity(nodes.len());
     let mut scratch = inner
-        .incremental
-        .scratch_scene
-        .take()
-        .unwrap_or_else(|| PaintScene::new(scene.width, scene.height, scene.clear_color));
+        .dirty
+        .take_scratch_scene(scene.width, scene.height, scene.clear_color);
     scratch.width = scene.width;
     scratch.height = scene.height;
     scratch.clear_color = scene.clear_color;
     scratch.scale_factor = scene.scale_factor;
 
     let mut ok = true;
-    for vid in nodes {
-        let Some(slot) = inner.incremental.paint_slots.slots.get(&vid).copied() else {
+    for &vid in &nodes {
+        let Some(slot) = inner.dirty.paint_slot(vid) else {
             ok = false;
             break;
         };
@@ -305,7 +319,8 @@ pub(super) fn try_fast_patch_nodes(
             new_bounds,
         ));
     }
-    inner.incremental.scratch_scene = Some(scratch);
+    inner.dirty.restore_scratch_scene(scratch);
+    inner.dirty.restore_dirty_paint_only_nodes(nodes);
     if !ok {
         return None;
     }

@@ -188,7 +188,7 @@ impl ViewTree {
 
     /// Builds and returns the current `accesskit::TreeUpdate` using the latest viewport dimensions.
     pub fn build_a11y_tree_update(&mut self) -> accesskit::TreeUpdate {
-        let (vw, vh) = self.inner.borrow().last_viewport;
+        let (vw, vh) = self.inner.borrow().style.last_viewport();
         self.build_accessibility_tree(vw, vh)
     }
 
@@ -199,10 +199,10 @@ impl ViewTree {
         viewport_h: f32,
     ) -> accesskit::TreeUpdate {
         let mut inner = self.inner.borrow_mut();
-        inner.last_viewport = (viewport_w, viewport_h);
-        let mut descriptors = Vec::with_capacity(inner.nodes.len() + 1);
+        inner.style.set_last_viewport((viewport_w, viewport_h));
+        let mut descriptors = Vec::with_capacity(inner.dom.nodes().len() + 1);
         let mut root_children = Vec::new();
-        let roots = inner.roots.clone();
+        let roots = inner.dom.roots().to_vec();
         for &r in &roots {
             collect_a11y_child_ids(&inner, r, &mut root_children);
         }
@@ -305,7 +305,7 @@ impl ViewTree {
             }
             let _ = apply_bound_text_update(&mut inner, nid, raw_val, is_focused);
             let val = inner.node(nid).map(|n| n.text.clone()).unwrap_or_default();
-            if role.is_text_editable() || inner.sparse.text_edits.contains_key(&nid) {
+            if role.is_text_editable() || inner.dom.sparse().text_edits.contains_key(&nid) {
                 let ed = inner.ensure_text_edit(nid);
                 ed.committed_value_on_focus = val.clone();
                 ed.cursor_char_idx = val.chars().count();

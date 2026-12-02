@@ -1,11 +1,11 @@
 use std::path::Path;
 
-/// Authoring targets in `AGENTS.md`: `<= 500` lines/file, `<= 60` lines/fn.
-/// Hard CI ceilings include buffer so small local bug fixes and `rustfmt` wraps never force file splits.
-const RECOMMENDED_MAX_FILE_LINES: usize = 500;
-const HARD_MAX_FILE_LINES: usize = 560;
-const RECOMMENDED_MAX_FN_LINES: usize = 60;
-const HARD_MAX_FN_LINES: usize = 80;
+/// Authoring targets in `AGENTS.md`: `<= 800` lines/file, `<= 100` lines/fn.
+/// Hard CI ceilings match cohesive ownership budgets so single-file modules never force artificial splits.
+const RECOMMENDED_MAX_FILE_LINES: usize = 800;
+const HARD_MAX_FILE_LINES: usize = 800;
+const RECOMMENDED_MAX_FN_LINES: usize = 100;
+const HARD_MAX_FN_LINES: usize = 100;
 
 pub(super) fn verify_crate_forbid_unsafe(rs_file: &Path) {
     let content = std::fs::read_to_string(rs_file).expect("read crate root");

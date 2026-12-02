@@ -325,22 +325,22 @@ pub(crate) struct NodeEditBorrow<'a> {
 impl ViewTreeInner {
     #[inline]
     pub(crate) fn text_edit(&self, id: NodeId) -> Option<&TextEditData> {
-        self.sparse.text_edits.get(&id)
+        self.dom.sparse().text_edits.get(&id)
     }
 
     #[inline]
     pub(crate) fn ensure_text_edit(&mut self, id: NodeId) -> &mut TextEditData {
-        self.sparse.text_edits.entry(id).or_default()
+        self.dom.sparse_mut().text_edits.entry(id).or_default()
     }
 
     #[inline]
     pub(crate) fn control(&self, id: NodeId) -> Option<&ControlData> {
-        self.sparse.controls.get(&id)
+        self.dom.sparse().controls.get(&id)
     }
 
     #[inline]
     pub(crate) fn ensure_control(&mut self, id: NodeId) -> &mut ControlData {
-        self.sparse.controls.entry(id).or_default()
+        self.dom.sparse_mut().controls.entry(id).or_default()
     }
 
     #[inline]
@@ -348,48 +348,53 @@ impl ViewTreeInner {
         &mut self,
         id: NodeId,
     ) -> &mut crate::view_tree::pointer_vars::PointerAndPseudoData {
-        self.sparse.pseudo_pointer.entry(id).or_default()
+        self.dom.sparse_mut().pseudo_pointer.entry(id).or_default()
     }
 
     #[inline]
     pub(crate) fn listeners(&self, id: NodeId) -> Option<&EventListeners> {
-        self.sparse.listeners.get(&id)
+        self.dom.sparse().listeners.get(&id)
     }
 
     #[inline]
     pub(crate) fn ensure_listeners(&mut self, id: NodeId) -> &mut EventListeners {
-        self.sparse.listeners.entry(id).or_default()
+        self.dom.sparse_mut().listeners.entry(id).or_default()
     }
 
     #[inline]
     pub(crate) fn scroll(&self, id: NodeId) -> Option<&ScrollData> {
-        self.sparse.scrolls.get(&id)
+        self.dom.sparse().scrolls.get(&id)
     }
 
     #[inline]
     pub(crate) fn ensure_scroll(&mut self, id: NodeId) -> &mut ScrollData {
-        self.sparse.scrolls.entry(id).or_default()
+        self.dom.sparse_mut().scrolls.entry(id).or_default()
     }
 
     #[inline]
     pub(crate) fn ensure_canvas(&mut self, id: NodeId) -> &mut CanvasData {
-        self.sparse.canvases.entry(id).or_default()
+        self.dom.sparse_mut().canvases.entry(id).or_default()
     }
 
     #[inline]
     pub(crate) fn anchor(&self, id: NodeId) -> Option<&AnchorData> {
-        self.sparse.anchors.get(&id)
+        self.dom.sparse().anchors.get(&id)
     }
 
     #[inline]
     pub(crate) fn ensure_anchor(&mut self, id: NodeId) -> &mut AnchorData {
-        self.sparse.anchors.entry(id).or_default()
+        self.dom.sparse_mut().anchors.entry(id).or_default()
     }
 
     #[inline]
     pub(crate) fn push_effect(&mut self, id: NodeId, effect: Effect) {
         if self.node(id).is_some() {
-            self.sparse.effects.entry(id).or_default().push(effect);
+            self.dom
+                .sparse_mut()
+                .effects
+                .entry(id)
+                .or_default()
+                .push(effect);
         } else {
             effect.dispose();
         }
@@ -397,17 +402,10 @@ impl ViewTreeInner {
 
     #[inline]
     pub(crate) fn node_edit_mut(&mut self, id: NodeId) -> Option<NodeEditBorrow<'_>> {
-        let idx = id.index as usize;
-        let node = self
-            .nodes
-            .get_mut(idx)
-            .filter(|n| n.alive() && n.id.generation == id.generation)?;
-        let edit = self.sparse.text_edits.entry(id).or_default();
-        let on_input = self
-            .sparse
-            .listeners
-            .get(&id)
-            .and_then(|l| l.on_input.clone());
+        let (node_opt, sparse) = self.dom.node_and_sparse_mut(id);
+        let node = node_opt?;
+        let edit = sparse.text_edits.entry(id).or_default();
+        let on_input = sparse.listeners.get(&id).and_then(|l| l.on_input.clone());
         Some(NodeEditBorrow {
             node,
             edit,
@@ -420,7 +418,7 @@ impl ViewTree {
     /// Returns the number of live entries across the 6 secondary behavior tables
     /// (`TextEditData`, `ControlData`, `EventListeners`, `ScrollData`, `CanvasData`, `AnchorData`).
     pub fn sparse_behavior_entry_count(&self) -> usize {
-        self.inner.borrow().sparse.behavior_entry_count()
+        self.inner.borrow().dom.sparse().behavior_entry_count()
     }
 }
 
@@ -467,38 +465,16 @@ pub(crate) fn attach_compiled_node_to_parent(
             inner
                 .a11y_engine
                 .unregister_focusable(crate::view_tree::A11yId::from(node_id).0);
-            let _ = inner.sparse.purge_node(node_id);
             let idx = node_id.index as usize;
             crate::view_tree::paint_scene::retained_cache::dec_stacking_counters_before_unmount(
                 inner, idx,
             );
-            let (orphan_sn, orphan_ts) = inner
-                .nodes
-                .get_mut(idx)
-                .map(|orphan| {
-                    let sn = orphan.stylo_node.take();
-                    let ts = orphan.text_stylo_node.take();
-                    let _ = orphan.clear_for_unmount();
-                    inner.generations[idx] = inner.generations[idx].wrapping_add(1);
-                    inner.free_nodes.push(node_id.index);
-                    (sn, ts)
-                })
-                .unwrap_or((None, None));
-            if let Some(ts) = orphan_ts {
-                inner
-                    .stylo
-                    .apply_mutation(krui_stylo_bridge::StyloDomMutation::DisposeSubtree(ts));
-            }
-            if let Some(sn) = orphan_sn {
-                inner.stylo_to_view.remove(&sn);
-                inner
-                    .stylo
-                    .apply_mutation(krui_stylo_bridge::StyloDomMutation::DisposeSubtree(sn));
-            }
+            let (orphan_sn, orphan_ts) = inner.dom.release_orphan_slot(node_id);
+            inner.style.dispose_stylo_subtrees(orphan_sn, orphan_ts);
             inner.layout_engine.remove_node(taffy_node);
         }
     } else {
-        inner.roots.push(node_id);
+        inner.dom.push_root(node_id);
         crate::view_tree::layout_modes::sync_after_dom_attach(inner, None, node_id, taffy_node);
     }
 }

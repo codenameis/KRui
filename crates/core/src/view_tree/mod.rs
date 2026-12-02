@@ -67,76 +67,25 @@ use krui_a11y::AccessibilityEngine;
 use krui_layout::LayoutEngine;
 use krui_signals::{FrameClock, Scope, Signal};
 use krui_style::{
-    ColorDepthBits, ColorScheme, ColorSchemePreference, CompiledStyle, DisplayShape,
-    ReducedMotionPreference, RootProfileAttrs, TierProfile,
-};
-use krui_stylo_bridge::{
-    DeviceConfig, StyleSheetHandle, StyloDomMutation, StyloNodeId, StyloStyleEngine,
+    ColorDepthBits, CompiledStyle, DisplayShape, ReducedMotionPreference, RootProfileAttrs,
+    TierProfile,
 };
 use krui_text::TextEngine;
 use node::{resolve_tag_semantic_role, sync_node_text_context, ElementNode};
-use select_popup::OverlayStack;
-use sparse_tables::{
-    attach_compiled_node_to_parent, init_sparse_for_compiled_node, SparseComponents,
-};
+use sparse_tables::{attach_compiled_node_to_parent, init_sparse_for_compiled_node};
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
 
 /// Shared interior state of a `ViewTree` so fine-grained signal `Effect`s can mutate
 /// specific node paint/layout slots in constant time without tree diffing.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Retained ViewTree state holds independent dirty/lifecycle/focus flags"
-)]
 pub(crate) struct ViewTreeInner {
-    pub(crate) nodes: Vec<ElementNode>,
-    pub(crate) sparse: SparseComponents,
-    pub(crate) overlay: OverlayStack,
-    pub(crate) generations: Vec<u32>,
-    pub(crate) free_nodes: Vec<u32>,
-    pub(crate) roots: Vec<NodeId>,
-    pub(crate) root_scope: Scope,
+    pub(crate) dom: dom::dom_store::DomStore,
     pub(crate) layout_engine: LayoutEngine,
     pub(crate) text_engine: TextEngine,
     pub(crate) a11y_engine: AccessibilityEngine,
-    pub(crate) hovered_node: Option<NodeId>,
-    pub(crate) pressed_node: Option<NodeId>,
-    pub(crate) selecting_node: Option<NodeId>,
-    pub(crate) scrollbar_drag: Option<(NodeId, f32)>,
-    pub(crate) last_pointer_pos: Option<(f32, f32)>,
-    pub(crate) last_viewport: (f32, f32),
-    pub(crate) ime_target: Option<NodeId>,
-    pub(crate) caret_visible: bool,
-    pub(crate) interaction: pointer_capture::PointerFocusState,
-    pub(crate) stylo: StyloStyleEngine,
-    pub(crate) stylo_doc_root: StyloNodeId,
-    pub(crate) stylo_body_root: StyloNodeId,
-    pub(crate) stylo_to_view: HashMap<StyloNodeId, NodeId>,
-    pub(crate) stylo_dirty: bool,
-    pub(crate) fonts_keyframes_dirty: bool,
-    pub(crate) doc_sheet_handles: Vec<StyleSheetHandle>,
-    pub(crate) doc_sheet_hash: Option<u64>,
-    pub(crate) propagated_canvas_node: Option<NodeId>,
-    pub(crate) color_scheme_pref: ColorSchemePreference,
-    pub(crate) system_color_scheme: ColorScheme,
-    pub(crate) reduced_motion_pref: ReducedMotionPreference,
-    pub(crate) os_reduced_motion: bool,
-    pub(crate) embedded_fonts: HashMap<String, Arc<[u8]>>,
-    pub(crate) asset_loader: Option<Arc<dyn krui_ui_types::AssetLoader>>,
-    pub(crate) svg_src_cache: HashMap<String, crate::SvgVectorTemplate>,
-    pub(crate) scale_factor: f32,
-    pub(crate) damage_tracker: paint_scene::damage_tracker::DamageTracker,
-    pub(crate) incremental: paint_scene::incremental_state::IncrementalState,
-    pub(crate) viewport_insets: insets::ViewportInsets,
-    pub(crate) touch: touch::TouchTracker,
-    pub(crate) animations_paused: bool,
-    pub(crate) keyframes: keyframes_driver::KeyframeDriver,
-    pub(crate) fixed_nodes: Vec<NodeId>,
-    pub(crate) open_popovers: Vec<NodeId>,
-    pub(crate) mount_batch_depth: u32,
-    pub(crate) pending_mount_selector_eval: bool,
+    pub(crate) interaction: input::interaction_state::InteractionState,
+    pub(crate) style: style_bridge::style_state::StyleSyncState,
+    pub(crate) dirty: paint_scene::dirty_tracker::DirtyTracker,
     #[cfg(feature = "preview")]
     pub(crate) preview_registry: Option<crate::registry::RegistryRef>,
 }
@@ -144,29 +93,18 @@ pub(crate) struct ViewTreeInner {
 impl ViewTreeInner {
     #[inline]
     pub(crate) fn node(&self, id: NodeId) -> Option<&ElementNode> {
-        self.nodes
-            .get(id.index as usize)
-            .filter(|n| n.alive() && n.id.generation == id.generation)
+        self.dom.node(id)
     }
 
     #[inline]
     pub(crate) fn node_mut(&mut self, id: NodeId) -> Option<&mut ElementNode> {
-        self.nodes
-            .get_mut(id.index as usize)
-            .filter(|n| n.alive() && n.id.generation == id.generation)
+        self.dom.node_mut(id)
     }
 }
 
 impl Drop for ViewTreeInner {
     fn drop(&mut self) {
-        let (effs, scopes) = self.sparse.clear_all_for_reset();
-        self.root_scope.dispose();
-        for eff in effs {
-            eff.dispose();
-        }
-        for scope in scopes {
-            scope.dispose();
-        }
+        self.dom.drop_cleanup();
     }
 }
 
@@ -185,65 +123,15 @@ impl Default for ViewTree {
 impl ViewTree {
     /// Creates an empty `ViewTree`.
     pub fn new() -> Self {
-        let mut stylo = StyloStyleEngine::new(DeviceConfig {
-            unstyled: true,
-            ..DeviceConfig::default()
-        });
-        let stylo_doc_root = stylo.alloc_element("html");
-        let stylo_body_root = stylo.alloc_element("body");
-        stylo.set_root_element(stylo_doc_root);
-        stylo.apply_mutation(StyloDomMutation::AppendChild {
-            parent: stylo_doc_root,
-            child: stylo_body_root,
-        });
         Self {
             inner: Rc::new(RefCell::new(ViewTreeInner {
-                nodes: Vec::with_capacity(64),
-                sparse: SparseComponents::default(),
-                overlay: OverlayStack::default(),
-                generations: Vec::with_capacity(64),
-                free_nodes: Vec::new(),
-                roots: Vec::new(),
-                root_scope: Scope::new(),
+                dom: dom::dom_store::DomStore::new(),
                 layout_engine: LayoutEngine::new(),
                 text_engine: TextEngine::new(),
                 a11y_engine: AccessibilityEngine::new(),
-                hovered_node: None,
-                pressed_node: None,
-                selecting_node: None,
-                scrollbar_drag: None,
-                last_pointer_pos: None,
-                last_viewport: (1024.0, 768.0),
-                ime_target: None,
-                caret_visible: true,
-                interaction: pointer_capture::PointerFocusState::default(),
-                stylo,
-                stylo_doc_root,
-                stylo_body_root,
-                stylo_to_view: HashMap::new(),
-                stylo_dirty: true,
-                fonts_keyframes_dirty: true,
-                doc_sheet_handles: Vec::new(),
-                doc_sheet_hash: None,
-                propagated_canvas_node: None,
-                color_scheme_pref: ColorSchemePreference::System,
-                system_color_scheme: ColorScheme::Light,
-                reduced_motion_pref: ReducedMotionPreference::System,
-                os_reduced_motion: false,
-                embedded_fonts: HashMap::new(),
-                asset_loader: None,
-                svg_src_cache: HashMap::new(),
-                scale_factor: 1.0,
-                damage_tracker: paint_scene::damage_tracker::DamageTracker::default(),
-                incremental: paint_scene::incremental_state::IncrementalState::default(),
-                viewport_insets: insets::ViewportInsets::default(),
-                touch: touch::TouchTracker::default(),
-                animations_paused: false,
-                keyframes: keyframes_driver::KeyframeDriver::default(),
-                fixed_nodes: Vec::new(),
-                open_popovers: Vec::new(),
-                mount_batch_depth: 0,
-                pending_mount_selector_eval: false,
+                interaction: input::interaction_state::InteractionState::default(),
+                style: style_bridge::style_state::StyleSyncState::new(),
+                dirty: paint_scene::dirty_tracker::DirtyTracker::default(),
                 #[cfg(feature = "preview")]
                 preview_registry: None,
             })),
@@ -257,23 +145,23 @@ impl ViewTree {
 
     /// Returns the total number of live entries across all sparse secondary component tables.
     pub fn sparse_component_entry_count(&self) -> usize {
-        self.inner.borrow().sparse.total_entry_count()
+        self.inner.borrow().dom.sparse().total_entry_count()
     }
 
     /// Returns the first root `NodeId` of the tree, if any.
     pub fn first_root(&self) -> Option<NodeId> {
-        self.inner.borrow().roots.first().copied()
+        self.inner.borrow().dom.roots().first().copied()
     }
 
     /// Mounts a compiled `ViewFragment` (such as the output of `krui!(...)`) into the tree.
     pub fn mount(&mut self, fragment: ViewFragment) -> Vec<NodeId> {
-        let scope = self.inner.borrow().root_scope;
+        let scope = self.inner.borrow().dom.root_scope();
         scope.run(|| fragment.mount(self, None))
     }
 
     /// Evaluates `build` and mounts the resulting `ViewFragment` inside the page's `root_scope`.
     pub fn mount_with(&mut self, build: impl FnOnce() -> ViewFragment) -> Vec<NodeId> {
-        let scope = self.inner.borrow().root_scope;
+        let scope = self.inner.borrow().dom.root_scope();
         let fragment = scope.run(build);
         scope.run(|| fragment.mount(self, None))
     }
@@ -339,7 +227,8 @@ impl ViewTree {
     pub fn node_count(&self) -> usize {
         self.inner
             .borrow()
-            .nodes
+            .dom
+            .nodes()
             .iter()
             .filter(|n| n.alive() && !n.is_anchor())
             .count()
@@ -349,7 +238,8 @@ impl ViewTree {
     pub fn retained_node_count(&self) -> usize {
         self.inner
             .borrow()
-            .nodes
+            .dom
+            .nodes()
             .iter()
             .filter(|n| n.alive())
             .count()
@@ -392,20 +282,15 @@ impl ViewTree {
         let is_scroll = style.layout.is_scroll_container();
         let mut inner = self.inner.borrow_mut();
         let taffy_node = inner.layout_engine.create_node(&style.layout);
-        let (slot_idx, generation) = inner.allocate_slot();
-        let node_id = NodeId::new(slot_idx, generation);
+        let node_id = inner.dom.alloc_node(|node_id| {
+            ElementNode::new_element(
+                node_id, parent, tag, element_id, aria_label, role, is_secret, taffy_node, style,
+            )
+        });
         if role.is_focusable() {
             inner
                 .a11y_engine
                 .register_focusable(A11yId::from(node_id).0);
-        }
-        let retained = ElementNode::new_element(
-            node_id, parent, tag, element_id, aria_label, role, is_secret, taffy_node, style,
-        );
-        if (slot_idx as usize) < inner.nodes.len() {
-            inner.nodes[slot_idx as usize] = retained;
-        } else {
-            inner.nodes.push(retained);
         }
         init_sparse_for_compiled_node(&mut inner, node_id, role, is_secret, is_canvas, is_scroll);
         attach_compiled_node_to_parent(&mut inner, parent, node_id, taffy_node);
@@ -424,8 +309,7 @@ impl ViewTree {
     /// Sets whether the focused `<input>` caret is currently in the visible phase of its blink cycle.
     pub fn set_caret_visible(&mut self, visible: bool) -> bool {
         let mut inner = self.inner.borrow_mut();
-        if inner.caret_visible != visible {
-            inner.caret_visible = visible;
+        if inner.interaction.set_caret_visible(visible) {
             if let Some(fid) = inner
                 .a11y_engine
                 .focused_id()
@@ -443,16 +327,9 @@ impl ViewTree {
 
     /// Updates the display HiDPI scale factor (`1.0..=4.0`), marking text layouts dirty when changed.
     pub fn set_scale_factor(&mut self, scale_factor: f32) {
-        let clamped = scale_factor.clamp(1.0, 4.0);
         let mut inner = self.inner.borrow_mut();
-        if (inner.scale_factor - clamped).abs() > 0.005 {
-            inner.scale_factor = clamped;
-            let (vw, vh) = inner.last_viewport;
-            inner.stylo.set_viewport(vw, vh, clamped);
-            inner.stylo_dirty = true;
-            for node in inner.nodes.iter_mut().filter(|n| n.alive()) {
-                node.set_text_dirty(true);
-            }
+        if inner.style.set_scale_factor(scale_factor) {
+            inner.dom.mark_all_alive_text_dirty();
             inner.mark_dirty();
         }
     }
@@ -461,7 +338,8 @@ impl ViewTree {
     pub fn find_by_id(&self, element_id: &str) -> Option<NodeId> {
         self.inner
             .borrow()
-            .nodes
+            .dom
+            .nodes()
             .iter()
             .find(|n| n.alive() && !n.is_anchor() && n.element_id.as_deref() == Some(element_id))
             .map(|n| n.id)
@@ -487,15 +365,7 @@ impl ViewTree {
     /// Updates CSS viewport dimensions, DPR, and media-query state on the Stylo engine.
     pub fn set_root_attribute(&mut self, name: &str, value: Option<&str>) {
         let mut inner = self.inner.borrow_mut();
-        let root_sid = inner.stylo_doc_root;
-        inner
-            .stylo
-            .apply_mutation(StyloDomMutation::SetSingleAttribute {
-                node: root_sid,
-                name: name.to_string(),
-                value: value.map(str::to_string),
-            });
-        inner.stylo_dirty = true;
+        inner.style.set_root_attribute(name, value);
         inner.mark_dirty();
     }
 

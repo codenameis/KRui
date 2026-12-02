@@ -57,7 +57,7 @@ impl ViewTree {
             }
         }
         let char_len = clean.chars().count();
-        if role.is_text_editable() || inner.sparse.text_edits.contains_key(&node_id) {
+        if role.is_text_editable() || inner.dom.sparse().text_edits.contains_key(&node_id) {
             let ed = inner.ensure_text_edit(node_id);
             ed.committed_value_on_focus = clean.clone();
             ed.cursor_char_idx = char_len;
@@ -230,7 +230,8 @@ impl ViewTree {
         let last_reapply = Rc::clone(&last_val);
         self.inner
             .borrow_mut()
-            .sparse
+            .dom
+            .sparse_mut()
             .paint_slot_reappliers
             .entry(node_id)
             .or_default()
@@ -382,7 +383,7 @@ impl ViewTree {
             let v = eval();
             if let Some(rc) = tree_weak.upgrade() {
                 let mut inner = rc.borrow_mut();
-                inner.sparse.layout_slot_nodes.insert(node_id);
+                inner.dom.sparse_mut().layout_slot_nodes.insert(node_id);
                 let maybe_update = inner.node_mut(node_id).map(|node| {
                     mutate(&mut node.style.layout, v);
                     (
@@ -528,18 +529,12 @@ impl ViewTree {
         }) else {
             return;
         };
-        if let Some(prev) = old_sid {
-            inner.stylo_to_view.remove(&prev);
-            inner
-                .stylo
-                .apply_mutation(krui_stylo_bridge::StyloDomMutation::DisposeSubtree(prev));
-        }
-        let text_sid = inner.stylo.alloc_text(non_empty);
+        let text_sid = inner
+            .style
+            .replace_synthetic_text_stylo(old_sid, node_id, non_empty);
         if let Some(node) = inner.node_mut(node_id) {
             node.stylo_node = Some(text_sid);
         }
-        inner.stylo_to_view.insert(text_sid, node_id);
         crate::view_tree::sync::sync_stylo_children_for_container(&mut inner, parent);
-        inner.stylo_dirty = true;
     }
 }

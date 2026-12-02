@@ -20,7 +20,8 @@ pub(super) fn emit_canvas_commands_to_scene(
     scene: &mut PaintScene,
 ) {
     let Some(commands) = inner
-        .sparse
+        .dom
+        .sparse()
         .canvases
         .get(&node_id)
         .map(|cv| cv.canvas_commands.clone())
@@ -317,7 +318,7 @@ fn push_canvas_text_primitive(
     if text.is_empty() || opacity <= 0.0 {
         return;
     }
-    let scale = inner.scale_factor.clamp(1.0, 4.0);
+    let scale = inner.style.scale_factor().clamp(1.0, 4.0);
     let shaped = inner.text_engine.shape_text(
         text,
         font_size,

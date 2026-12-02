@@ -20,7 +20,7 @@ pub(crate) fn node_attr_value<'a>(
     node_id: NodeId,
     name: &str,
 ) -> Option<&'a str> {
-    let entry = inner.sparse.pseudo_pointer.get(&node_id)?;
+    let entry = inner.dom.sparse().pseudo_pointer.get(&node_id)?;
     entry
         .attrs
         .iter()
@@ -44,7 +44,8 @@ pub(crate) fn is_modal_dialog_open(inner: &ViewTreeInner, node_id: NodeId) -> bo
 #[inline]
 pub(crate) fn is_popover_open(inner: &ViewTreeInner, node_id: NodeId) -> bool {
     inner
-        .sparse
+        .dom
+        .sparse()
         .pseudo_pointer
         .get(&node_id)
         .is_some_and(|e| e.popover_open)
@@ -59,8 +60,8 @@ pub(crate) fn is_node_semantically_hidden(inner: &ViewTreeInner, node_id: NodeId
     if !n.alive() || n.is_anchor() {
         return false;
     }
-    if inner.open_popovers.is_empty()
-        && inner.sparse.pseudo_pointer.is_empty()
+    if inner.dom.open_popovers().is_empty()
+        && inner.dom.sparse().pseudo_pointer.is_empty()
         && n._tag != "dialog"
         && n.parent
             .and_then(|p| inner.node(p))
@@ -68,7 +69,7 @@ pub(crate) fn is_node_semantically_hidden(inner: &ViewTreeInner, node_id: NodeId
     {
         return false;
     }
-    let pe = inner.sparse.pseudo_pointer.get(&node_id);
+    let pe = inner.dom.sparse().pseudo_pointer.get(&node_id);
     let mut is_pseudo = false;
     if let Some(entry) = pe {
         if entry.is_backdrop {
@@ -136,10 +137,11 @@ pub(crate) fn set_effective_taffy_layout(
         return;
     }
     let uses_stylo = inner.node(node_id).is_some_and(|n| n.stylo_node.is_some());
-    let has_explicit_override = inner.sparse.layout_slot_nodes.contains(&node_id)
-        || inner.keyframes.has_node(node_id)
+    let has_explicit_override = inner.dom.sparse().layout_slot_nodes.contains(&node_id)
+        || inner.style.has_keyframe_node(node_id)
         || inner
-            .sparse
+            .dom
+            .sparse()
             .active_layout_transitions
             .contains_key(&node_id);
     if uses_stylo && !has_explicit_override {
@@ -253,7 +255,8 @@ pub(crate) fn resolve_popover_trigger(
         let cid = cur?;
         if let Some(target_elem_id) = node_attr_value(inner, cid, "popovertarget") {
             let tid = inner
-                .nodes
+                .dom
+                .nodes()
                 .iter()
                 .find(|n| {
                     n.alive()
@@ -298,12 +301,11 @@ pub(crate) fn set_popover_open_state(
         return false;
     }
     if open {
-        inner.open_popovers.retain(|&id| id != pop_id);
-        inner.open_popovers.push(pop_id);
+        inner.dom.open_popover(pop_id);
         inner.ensure_pseudo_pointer(pop_id).popover_open = true;
     } else {
-        inner.open_popovers.retain(|&id| id != pop_id);
-        if let Some(e) = inner.sparse.pseudo_pointer.get_mut(&pop_id) {
+        inner.dom.close_popover(pop_id);
+        if let Some(e) = inner.dom.pseudo_pointer_mut(pop_id) {
             e.popover_open = false;
         }
     }
@@ -318,13 +320,14 @@ pub(crate) fn dismiss_light_popovers_on_pointer_down(
     inner: &mut ViewTreeInner,
     hit: Option<NodeId>,
 ) -> bool {
-    if inner.open_popovers.is_empty() {
+    if inner.dom.open_popovers().is_empty() {
         return false;
     }
     let trigger_target =
         hit.and_then(|nid| resolve_popover_trigger(inner, nid).map(|(_, tid, _)| tid));
     let to_close: Vec<NodeId> = inner
-        .open_popovers
+        .dom
+        .open_popovers()
         .iter()
         .copied()
         .filter(|&pid| {
@@ -360,15 +363,22 @@ pub(crate) fn handle_escape_top_layer(inner: &mut ViewTreeInner) -> bool {
     if close_select_popup(inner) {
         return true;
     }
-    let pop_to_close = inner.open_popovers.iter().rev().copied().find(|&pid| {
-        node_attr_value(inner, pid, "popover")
-            .is_none_or(|v| !v.trim().eq_ignore_ascii_case("manual"))
-    });
+    let pop_to_close = inner
+        .dom
+        .open_popovers()
+        .iter()
+        .rev()
+        .copied()
+        .find(|&pid| {
+            node_attr_value(inner, pid, "popover")
+                .is_none_or(|v| !v.trim().eq_ignore_ascii_case("manual"))
+        });
     if let Some(pid) = pop_to_close {
         return set_popover_open_state(inner, pid, false);
     }
     let open_dlg = inner
-        .nodes
+        .dom
+        .nodes()
         .iter()
         .rev()
         .find(|n| n.style.layout.display != DisplayMode::None && is_modal_dialog_open(inner, n.id))

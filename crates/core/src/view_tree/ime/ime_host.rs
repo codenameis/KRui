@@ -224,7 +224,7 @@ pub(crate) fn resolve_host_input_node_id(inner: &ViewTreeInner) -> Option<NodeId
             }
         }
     }
-    if let Some(target_nid) = inner.ime_target {
+    if let Some(target_nid) = inner.interaction.ime_target() {
         if let Some(node) = inner.node(target_nid) {
             let has_preedit = inner
                 .text_edit(target_nid)

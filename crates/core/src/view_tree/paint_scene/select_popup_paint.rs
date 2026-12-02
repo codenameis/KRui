@@ -22,15 +22,15 @@ const SELECT_POPUP_CORNER_RADIUS_PX: f32 = 6.0;
 
 /// Emits the active Top-Layer `<select>` dropdown popup above all DOM containers (`clip: None`).
 pub(crate) fn emit_select_popup_overlay(inner: &mut ViewTreeInner, scene: &mut PaintScene) {
-    let Some(popup) = inner.overlay.select_popup.clone() else {
+    let Some(popup) = inner.interaction.select_popup() else {
         return;
     };
     let Some(geom) = compute_select_popup_geometry(inner, popup.select_id) else {
-        inner.overlay.select_popup = None;
+        inner.interaction.set_select_popup(None);
         return;
     };
     let scroll_y = popup.scroll_y.clamp(0.0, geom.max_scroll_y);
-    if let Some(p) = inner.overlay.select_popup.as_mut() {
+    if let Some(p) = inner.interaction.select_popup_mut() {
         p.scroll_y = scroll_y;
     }
     scene.primitives.push(DrawPrimitive::StyledBox {
@@ -146,10 +146,12 @@ fn emit_single_select_popup_row(
     };
     let mut row_text_style = *text_style;
     row_text_style.text_align = krui_style::TextAlign::Left;
-    let shaped =
-        inner
-            .text_engine
-            .shape_styled_text(disp, &row_text_style, None, inner.scale_factor);
+    let shaped = inner.text_engine.shape_styled_text(
+        disp,
+        &row_text_style,
+        None,
+        inner.style.scale_factor(),
+    );
     let text_y = row_y + ((SELECT_POPUP_ROW_HEIGHT_PX - shaped.measured_height) * 0.5).max(2.0);
     scene.primitives.push(DrawPrimitive::TextGlyphs {
         origin_x: geom.popup_rect.x + SELECT_POPUP_TEXT_INSET_X_PX,

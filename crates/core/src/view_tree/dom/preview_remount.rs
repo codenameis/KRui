@@ -125,7 +125,7 @@ impl ViewTree {
 
     /// Runs `f` inside the tree's active `root_scope`.
     pub fn run_in_root_scope<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
-        let scope = self.inner.borrow().root_scope;
+        let scope = self.inner.borrow().dom.root_scope();
         scope.run(|| f(self))
     }
 
@@ -183,7 +183,7 @@ impl ViewTree {
                     dst.text = saved.is_checked.to_string();
                 }
             }
-        } else if saved.scroll_y > 0.0 || inner.sparse.scrolls.contains_key(&node_id) {
+        } else if saved.scroll_y > 0.0 || inner.dom.sparse().scrolls.contains_key(&node_id) {
             inner.ensure_scroll(node_id).scroll_y = saved.scroll_y;
         }
         restore_saved_host_image(&mut inner, node_id, saved.host_image_source);
@@ -191,7 +191,7 @@ impl ViewTree {
             inner.a11y_engine.set_focus(Some(A11yId::from(node_id).0));
         }
         if restore_ime_target && is_input {
-            inner.ime_target = Some(node_id);
+            inner.interaction.set_ime_target(Some(node_id));
         }
     }
 }
@@ -307,55 +307,26 @@ fn extract_remount_snapshot(
     inner: &mut ViewTreeInner,
     next_scope: Scope,
 ) -> (Scope, Vec<Effect>, Vec<Scope>, PreviewSavedNodes) {
-    inner.touch.reset();
     let focused_nid = inner
         .a11y_engine
         .focused_id()
         .and_then(|ak| NodeId::try_from(ak).ok());
-    let old_ime = inner.ime_target;
-    let old_scope = std::mem::replace(&mut inner.root_scope, next_scope);
-    let mut to_dispose = Vec::new();
-    for idx in 0..inner.nodes.len() {
-        if inner.nodes[idx].alive() {
-            inner.generations[idx] = inner.generations[idx].wrapping_add(1);
-            if let Some(tid) = inner.nodes[idx].text_stylo_node.take() {
-                to_dispose.push(tid);
-            }
-            if let Some(sid) = inner.nodes[idx].stylo_node.take() {
-                to_dispose.push(sid);
-            }
-        }
-    }
-    for sid in to_dispose {
-        inner
-            .stylo
-            .apply_mutation(krui_stylo_bridge::StyloDomMutation::DisposeSubtree(sid));
-    }
-    inner.stylo_to_view.clear();
-    inner.propagated_canvas_node = None;
-    inner.keyframes.clear_all();
-    inner.fixed_nodes.clear();
-    inner.open_popovers.clear();
-    inner.mount_batch_depth = 0;
-    inner.pending_mount_selector_eval = false;
-    inner.stylo_dirty = true;
-    let old_nodes = std::mem::take(&mut inner.nodes);
-    let old_edits = std::mem::take(&mut inner.sparse.text_edits);
-    let old_scrolls = std::mem::take(&mut inner.sparse.scrolls);
-    let mut old_media = std::mem::take(&mut inner.sparse.media);
-    let (effs, mut scopes) = inner.sparse.clear_all_for_reset();
-    inner.free_nodes.clear();
-    inner.roots.clear();
-    inner.overlay.select_popup = None;
+    let old_ime = inner.interaction.ime_target();
+    let crate::view_tree::dom::dom_store::PreviewRemountDomSnapshot {
+        old_scope,
+        stylo_to_dispose,
+        old_nodes,
+        old_edits,
+        old_scrolls,
+        mut old_media,
+        effects: effs,
+        mut scopes,
+    } = inner.dom.take_for_preview_remount(next_scope);
+    inner.style.reset_for_tree_replace(&stylo_to_dispose);
     inner.layout_engine = LayoutEngine::new();
     inner.a11y_engine = AccessibilityEngine::new();
-    inner.hovered_node = None;
-    inner.pressed_node = None;
-    inner.selecting_node = None;
-    inner.scrollbar_drag = None;
-    inner.ime_target = None;
-    inner.interaction.reset();
-    inner.mark_dirty();
+    inner.interaction.reset_for_tree_replace();
+    inner.dirty.reset();
     for m in old_media.values_mut() {
         if let Some(s) = m.load_scope.take() {
             scopes.push(s);
@@ -370,4 +341,36 @@ fn extract_remount_snapshot(
         old_ime,
     );
     (old_scope, effs, scopes, saved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krui_style::CompiledStyle;
+
+    #[test]
+    fn preview_remount_resets_stacking_counters_for_dialog_and_neg_z() {
+        let mut tree = ViewTree::new();
+        tree.create_compiled_node(
+            None,
+            "dialog",
+            None,
+            None,
+            CompiledStyle::default(),
+            false,
+            false,
+            false,
+            false,
+        );
+        let mut neg = CompiledStyle::default();
+        neg.layout.has_z_index = true;
+        neg.layout.z_index = -5;
+        tree.create_compiled_node(None, "div", None, None, neg, false, false, false, false);
+        assert!(tree.inner.borrow().dirty.has_live_dialogs());
+        assert!(tree.inner.borrow().dirty.has_live_neg_z());
+
+        let _saved = tree.take_nodes_for_preview_remount();
+        assert!(!tree.inner.borrow().dirty.has_live_dialogs());
+        assert!(!tree.inner.borrow().dirty.has_live_neg_z());
+    }
 }

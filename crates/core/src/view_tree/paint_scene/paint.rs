@@ -23,13 +23,13 @@ impl ViewTree {
     /// Configures whether [`Self::build_paint_scene_into`] tracks damaged bounding rectangles
     /// (`BoundingRects`) or skips rect diffing (`DirtyFlagOnly`, default for 120 FPS engine hosts).
     pub fn set_damage_tracking_mode(&mut self, mode: DamageTrackingMode) {
-        self.inner.borrow_mut().damage_tracker.set_mode(mode);
+        self.inner.borrow_mut().dirty.set_damage_mode(mode);
     }
 
     /// Returns the currently configured [`DamageTrackingMode`].
     #[must_use]
     pub fn damage_tracking_mode(&self) -> DamageTrackingMode {
-        self.inner.borrow().damage_tracker.mode()
+        self.inner.borrow().dirty.damage_mode()
     }
 
     /// Computes layout when dirty and refills `scene` in-place (preserving `Vec` capacity),
@@ -57,11 +57,11 @@ impl ViewTree {
 fn run_layout_pass(inner: &mut ViewTreeInner, vw: f32, vh: f32) -> bool {
     let ViewTreeInner {
         layout_engine,
-        stylo,
+        style,
         text_engine,
         ..
     } = inner;
-    layout_engine.compute_if_dirty_with_stylo(stylo, vw, vh, |ctx, max_w| {
+    layout_engine.compute_if_dirty_with_stylo(style.stylo(), vw, vh, |ctx, max_w| {
         let mw = if ctx.single_line { None } else { max_w };
         if let Some(spans) = ctx.rich_spans.as_deref().filter(|s| !s.is_empty()) {
             text_engine.measure_rich_text(spans, &ctx.text_style, mw)
@@ -81,7 +81,7 @@ pub(crate) fn relayout_roots_if_dirty(
     let (vw, vh) = (viewport_w as f32, viewport_h as f32);
     let _ = crate::view_tree::sync::sync_viewport_and_flush_restyle(inner, vw, vh);
     let mut did_relayout = run_layout_pass(inner, vw, vh);
-    if did_relayout || inner.stylo.has_container_queries() {
+    if did_relayout || inner.style.stylo().has_container_queries() {
         for _ in 0..4 {
             if !crate::view_tree::style_bridge::resolver::sync_container_sizes_and_restyle(inner) {
                 break;
@@ -90,7 +90,7 @@ pub(crate) fn relayout_roots_if_dirty(
         }
     }
     if did_relayout {
-        let roots = inner.roots.clone();
+        let roots = inner.dom.roots().to_vec();
         for &root_id in &roots {
             update_world_rects_recursive(inner, root_id, 0.0, 0.0);
         }
@@ -187,7 +187,7 @@ pub(super) fn node_needs_group_opacity(inner: &ViewTreeInner, f: &NodePaintFrame
             | SemanticRole::Slider
             | SemanticRole::ComboBox
             | SemanticRole::Canvas
-    ) || inner.sparse.media.contains_key(&f.node_id)
+    ) || inner.dom.sparse().media.contains_key(&f.node_id)
         || crate::view_tree::semantics::progress_fill_ratio(inner, f.node_id).is_some();
     let is_scroll = f.layout.is_scroll_container();
     paint_has_box_visuals(&f.effective_paint, &f.layout)
@@ -212,7 +212,8 @@ fn node_has_text_or_input(inner: &ViewTreeInner, node_id: NodeId, n: &ElementNod
     let has_preedit = ed.is_some_and(|e| !e.ime_state.preedit.is_empty());
     let has_placeholder = ed.is_some_and(|e| !e.placeholder.is_empty());
     let has_rich = inner
-        .sparse
+        .dom
+        .sparse()
         .rich_spans
         .get(&node_id)
         .is_some_and(|s| !s.is_empty());
@@ -435,7 +436,7 @@ fn compute_paint_and_transform(
     (parent_opacity, inherited_text_color): (f32, Option<Color>),
 ) -> Option<(krui_style::PaintStyle, Option<Color>, f32, Affine2)> {
     let mut effective_paint = inner.resolve_transitioned_node_paint(node_id, raw_paint);
-    if inner.propagated_canvas_node == Some(node_id)
+    if inner.style.propagated_canvas_node() == Some(node_id)
         && effective_paint.background_gradient.is_none()
         && effective_paint.radial_gradient.is_none()
         && effective_paint.conic_gradient.is_none()

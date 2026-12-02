@@ -206,7 +206,7 @@ fn emit_shaped_and_caret_if_needed(
         .map_or(dx0, |shaped| {
             emit_shaped_glyph_and_ime_primitives(scene, shaped, style, meta, ctx)
         });
-    if is_focused && inner.caret_visible && ctx.is_inp_role {
+    if is_focused && inner.interaction.caret_visible() && ctx.is_inp_role {
         let empty_lh = inner.text_engine.measure_empty_line_height(&style.text);
         let shaped_for_caret = (!ctx.showing_placeholder)
             .then(|| {
@@ -255,7 +255,7 @@ fn update_node_input_scroll(
         return (0.0, 0.0, 0.0);
     }
     if showing_placeholder {
-        if let Some(ed) = inner.sparse.text_edits.get_mut(&node_id) {
+        if let Some(ed) = inner.dom.text_edit_mut(node_id) {
             ed.scroll_x = 0.0;
             ed.scroll_y = 0.0;
             ed.needs_caret_scroll = false;
@@ -385,10 +385,10 @@ fn ensure_node_shaped_text_layout(
     world_rect: LayoutRect,
     showing_placeholder: bool,
 ) -> Option<ShapedNodeTextMeta> {
-    let current_scale_pct = (inner.scale_factor.clamp(1.0, 4.0) * 100.0).round() as u32;
+    let current_scale_pct = (inner.style.scale_factor().clamp(1.0, 4.0) * 100.0).round() as u32;
     let (max_w, width_key) = compute_shaped_width_key(role, style, world_rect.width);
     let rich_opt = (!showing_placeholder)
-        .then(|| inner.sparse.rich_spans.get(&node_id).cloned())
+        .then(|| inner.dom.sparse().rich_spans.get(&node_id).cloned())
         .flatten()
         .filter(|s| !s.is_empty());
     let rich_hash = rich_opt
@@ -401,7 +401,7 @@ fn ensure_node_shaped_text_layout(
         extract_node_display_and_meta(inner, node_id, showing_placeholder, shaped_key)?;
 
     if need_reshape && (rich_opt.is_some() || !display_string.is_empty()) {
-        let scale = inner.scale_factor;
+        let scale = inner.style.scale_factor();
         let shaped = match rich_opt.as_deref() {
             Some(spans) => inner
                 .text_engine

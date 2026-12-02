@@ -47,7 +47,7 @@ pub(crate) fn hit_test_stacked_scene(
         return top_res;
     }
     let root_env = StackEnv::top_layer((0.0, 0.0), Affine2::IDENTITY);
-    for &root_id in inner.roots.iter().rev() {
+    for &root_id in inner.dom.roots().iter().rev() {
         if is_top_layer_node(inner, root_id) {
             continue;
         }

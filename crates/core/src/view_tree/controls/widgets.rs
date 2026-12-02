@@ -99,7 +99,8 @@ pub(crate) fn resolve_label_target_node(inner: &ViewTreeInner, label_id: NodeId)
     }
     if let Some(target_elem_id) = label_for {
         return inner
-            .nodes
+            .dom
+            .nodes()
             .iter()
             .find(|c| {
                 c.alive() && !c.is_anchor() && c.element_id.as_deref() == Some(target_elem_id)
@@ -134,7 +135,7 @@ pub(crate) fn collect_radio_group_peers(inner: &ViewTreeInner, radio_id: NodeId)
         .filter(|s| !s.is_empty());
     let parent_id = target.parent;
     let mut order = Vec::new();
-    for &root_id in &inner.roots {
+    for &root_id in inner.dom.roots() {
         collect_radio_peers_recursive(inner, root_id, group_name.as_deref(), parent_id, &mut order);
     }
     order
@@ -326,7 +327,7 @@ fn step_slider_control(
     if let Some(node) = inner.node_mut(focused_nid) {
         node.text = next_str.clone();
     }
-    if let Some(ed) = inner.sparse.text_edits.get_mut(&focused_nid) {
+    if let Some(ed) = inner.dom.text_edit_mut(focused_nid) {
         ed.committed_value_on_focus = next_str.clone();
     }
     let (input_cb, change_cb) = extract_input_change_cbs(inner, focused_nid, &next_str);
@@ -389,7 +390,7 @@ pub(crate) fn apply_slider_pointer_at(
         node.text = formatted.clone();
         formatted
     };
-    if let Some(ed) = inner.sparse.text_edits.get_mut(&nid) {
+    if let Some(ed) = inner.dom.text_edit_mut(nid) {
         ed.committed_value_on_focus = next_str.clone();
     }
     let (input_cb, change_cb) = extract_input_change_cbs(inner, nid, &next_str);
