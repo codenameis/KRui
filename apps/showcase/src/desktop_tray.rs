@@ -33,12 +33,40 @@ pub(crate) fn build_gallery_tray_menu(dark_mode: bool, hide_on_close: bool) -> V
     ]
 }
 
+/// Parses `--uncapped` or `--pacing <display-native|low-latency|uncapped>` from CLI arguments.
+pub(crate) fn parse_gallery_pacing_mode(args: &[String]) -> FramePacingMode {
+    let mut mode = FramePacingMode::DisplayNative;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--uncapped" {
+            mode = FramePacingMode::Uncapped;
+            continue;
+        }
+        let raw = if let Some(val) = arg.strip_prefix("--pacing=") {
+            Some(val)
+        } else if arg == "--pacing" {
+            iter.next().map(String::as_str)
+        } else {
+            None
+        };
+        if let Some(val) = raw {
+            mode = match val.to_ascii_lowercase().as_str() {
+                "low-latency" | "low_latency" | "lowlatency" => FramePacingMode::LowLatency,
+                "uncapped" => FramePacingMode::Uncapped,
+                _ => FramePacingMode::DisplayNative,
+            };
+        }
+    }
+    mode
+}
+
 pub(crate) fn build_gallery_window_options(
     args: &[String],
     controller: &GalleryController,
 ) -> (WindowOptions, bool) {
     let start_hidden = args.iter().any(|a| a == "--start-hidden");
     let hide_on_close = start_hidden || args.iter().any(|a| a == "--tray" || a == "--background");
+    let pacing_mode = parse_gallery_pacing_mode(args);
     let icon = load_gallery_app_icon();
     let dark_mode = controller.dark_mode.get_untracked();
     let tray = TrayConfig::new(icon.clone(), "KRui Component Gallery")
@@ -53,7 +81,8 @@ pub(crate) fn build_gallery_window_options(
         .with_icon(icon)
         .with_close_behavior(close_behavior)
         .with_start_hidden(start_hidden)
-        .with_tray(tray);
+        .with_tray(tray)
+        .with_pacing_mode(pacing_mode);
     (options, hide_on_close)
 }
 
@@ -123,4 +152,38 @@ pub(crate) fn run_gallery_window<H: WindowEventHooks>(
         hooks,
         options,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_gallery_pacing_mode;
+    use krui::FramePacingMode;
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn parse_gallery_pacing_mode_handles_cli_variants() {
+        assert_eq!(
+            parse_gallery_pacing_mode(&args(&["krui-showcase"])),
+            FramePacingMode::DisplayNative
+        );
+        assert_eq!(
+            parse_gallery_pacing_mode(&args(&["krui-showcase", "--pacing", "low-latency"])),
+            FramePacingMode::LowLatency
+        );
+        assert_eq!(
+            parse_gallery_pacing_mode(&args(&["krui-showcase", "--pacing=uncapped"])),
+            FramePacingMode::Uncapped
+        );
+        assert_eq!(
+            parse_gallery_pacing_mode(&args(&["krui-showcase", "--uncapped"])),
+            FramePacingMode::Uncapped
+        );
+        assert_eq!(
+            parse_gallery_pacing_mode(&args(&["krui-showcase", "--pacing", "unknown-value"])),
+            FramePacingMode::DisplayNative
+        );
+    }
 }
