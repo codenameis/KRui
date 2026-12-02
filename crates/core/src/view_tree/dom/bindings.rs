@@ -97,10 +97,7 @@ impl ViewTree {
                 let mut inner = rc.borrow_mut();
                 let is_focused = inner.a11y_engine.focused_id() == Some(A11yId::from(node_id).0);
                 if apply_bound_text_update(&mut inner, node_id, &raw_text, is_focused) {
-                    crate::view_tree::sync::sync_node_text_to_stylo(&mut inner, node_id);
-                    sync_node_text_context(&mut inner, node_id);
-                    crate::view_tree::sync::notify_selector_state_change(&mut inner, node_id);
-                    inner.mark_node_structure_dirty(node_id);
+                    crate::view_tree::content_box::finish_bound_text_dirty(&mut inner, node_id);
                 }
             }
         });

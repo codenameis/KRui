@@ -453,7 +453,7 @@ pub(crate) fn try_sync_media_intrinsic_context(
     inner: &mut ViewTreeInner,
     node_id: NodeId,
     taffy_node: krui_layout::LayoutNodeId,
-) -> bool {
+) -> Option<bool> {
     let intrinsic = inner.media(node_id).and_then(|m| {
         if let Some(ImageSource::Decoded(img)) = &m.image_source {
             Some((img.width as f32, img.height as f32))
@@ -461,13 +461,10 @@ pub(crate) fn try_sync_media_intrinsic_context(
             m.svg_template.as_ref().map(|t| t.intrinsic_size)
         }
     });
-    let Some((iw, ih)) = intrinsic else {
-        return false;
-    };
+    let (iw, ih) = intrinsic?;
     let ctx = krui_layout::TextContext {
         intrinsic_size: Some((iw, ih)),
         ..Default::default()
     };
-    inner.layout_engine.set_text_context(taffy_node, Some(ctx));
-    true
+    Some(inner.layout_engine.set_text_context(taffy_node, Some(ctx)))
 }

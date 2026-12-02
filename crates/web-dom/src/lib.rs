@@ -30,6 +30,7 @@ mod browser_svg_fetch;
 mod canvas_raf;
 pub mod control_flow;
 pub mod events;
+mod for_reconcile;
 pub mod mock_backend;
 mod mock_dispatch;
 pub mod slots;

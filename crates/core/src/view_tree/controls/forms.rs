@@ -217,11 +217,11 @@ impl ViewTree {
                 if let Some(node) = inner.node_mut(node_id) {
                     if node.is_checked() != checked {
                         node.set_checked(checked);
-                        inner.mark_dirty();
                         changed = true;
                     }
                 }
                 if changed {
+                    inner.mark_node_structure_dirty(node_id);
                     crate::view_tree::sync::notify_selector_state_change(&mut inner, node_id);
                 }
                 Vec::new()

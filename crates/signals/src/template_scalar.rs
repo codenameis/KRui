@@ -297,12 +297,31 @@ pub trait KruiIterableSource {
     type Item: Clone + 'static;
     /// Reads and returns the current items list.
     fn read_krui_items(&self) -> Vec<Self::Item>;
+    /// Borrows a slice of current items without cloning when backed by contiguous storage.
+    fn with_krui_items(&self, f: &mut dyn FnMut(&[Self::Item])) {
+        let owned = self.read_krui_items();
+        f(&owned);
+    }
+}
+
+/// Invokes `cb` with a borrowed item slice from `source` without cloning `Vec` elements.
+#[inline]
+pub fn with_krui_for_source<S: KruiIterableSource + ?Sized>(
+    source: &S,
+    cb: &mut dyn FnMut(&[S::Item]),
+) {
+    source.with_krui_items(cb);
 }
 
 impl<T: Clone + 'static> KruiIterableSource for Signal<Vec<T>> {
     type Item = T;
     fn read_krui_items(&self) -> Vec<T> {
         self.try_get().unwrap_or_default()
+    }
+    fn with_krui_items(&self, f: &mut dyn FnMut(&[T])) {
+        if self.try_with(|v| f(v.as_slice())).is_none() {
+            f(&[]);
+        }
     }
 }
 
@@ -311,6 +330,11 @@ impl<T: Clone + 'static> KruiIterableSource for Computed<Vec<T>> {
     fn read_krui_items(&self) -> Vec<T> {
         self.as_signal().try_get().unwrap_or_default()
     }
+    fn with_krui_items(&self, f: &mut dyn FnMut(&[T])) {
+        if self.as_signal().try_with(|v| f(v.as_slice())).is_none() {
+            f(&[]);
+        }
+    }
 }
 
 impl<T: Clone + 'static> KruiIterableSource for Vec<T> {
@@ -318,12 +342,18 @@ impl<T: Clone + 'static> KruiIterableSource for Vec<T> {
     fn read_krui_items(&self) -> Vec<T> {
         self.clone()
     }
+    fn with_krui_items(&self, f: &mut dyn FnMut(&[T])) {
+        f(self.as_slice());
+    }
 }
 
 impl<T: Clone + 'static> KruiIterableSource for [T] {
     type Item = T;
     fn read_krui_items(&self) -> Vec<T> {
         self.to_vec()
+    }
+    fn with_krui_items(&self, f: &mut dyn FnMut(&[T])) {
+        f(self);
     }
 }
 

@@ -44,6 +44,35 @@ pub(crate) fn is_loop_var(name: &str, loop_vars: &[String]) -> bool {
     loop_vars.iter().any(|lv| lv == name)
 }
 
+pub(crate) fn try_parse_loop_var_field_path(
+    expr: &TemplateExpr,
+    span: Span,
+    loop_vars: &[String],
+) -> Result<Option<(Ident, Vec<Ident>)>, syn::Error> {
+    let TemplateExpr::Path(segments) = expr else {
+        return Ok(None);
+    };
+    let Some(first_seg) = segments.first() else {
+        return Ok(None);
+    };
+    if !is_loop_var(first_seg, loop_vars) {
+        return Ok(None);
+    }
+    let mut idents = Vec::with_capacity(segments.len());
+    for seg in segments {
+        let mut id = syn::parse_str::<Ident>(seg).map_err(|err| {
+            syn::Error::new(
+                span,
+                format!("Invalid path segment `{seg}` in template expression: {err}"),
+            )
+        })?;
+        id.set_span(span);
+        idents.push(id);
+    }
+    let fields = idents.split_off(1);
+    Ok(Some((idents.remove(0), fields)))
+}
+
 fn emit_path_expr(
     segments: &[String],
     span: Span,

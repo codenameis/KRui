@@ -25,6 +25,7 @@ use krui_stylo_bridge::{
 };
 pub use measure::MIN_MEASURED_FONT_SIZE_PX;
 use slotmap::{DefaultKey, SlotMap};
+use std::collections::HashSet;
 use std::sync::Arc;
 use taffy::prelude::{AvailableSpace, Size};
 pub use taffy::NodeId as LayoutNodeId;
@@ -92,6 +93,13 @@ impl LayoutEngine {
         self.slots
             .get(node.into())
             .is_some_and(|s| s.text_context.is_some())
+    }
+
+    /// Borrows the current [`TextContext`] on `node`, if any.
+    pub fn text_context(&self, node: NodeId) -> Option<&TextContext> {
+        self.slots
+            .get(node.into())
+            .and_then(|s| s.text_context.as_ref())
     }
 
     /// Returns `true` if `node`'s unrounded layout was updated during the latest layout pass.
@@ -300,8 +308,13 @@ impl LayoutEngine {
             return;
         }
         let old_children = slot.children.clone();
+        let next_set: Option<HashSet<NodeId>> = (old_children.len() > 16 && children.len() > 16)
+            .then(|| children.iter().copied().collect());
         for old_c in old_children {
-            if !children.contains(&old_c) {
+            let still_present = next_set
+                .as_ref()
+                .map_or_else(|| children.contains(&old_c), |s| s.contains(&old_c));
+            if !still_present {
                 if let Some(cs) = self.slots.get_mut(old_c.into()) {
                     if cs.parent == Some(p) {
                         cs.parent = None;
@@ -359,28 +372,30 @@ impl LayoutEngine {
     }
 
     /// Sets or clears the [`TextContext`] on `node` and marks `node` dirty when changed.
-    pub fn set_text_context(&mut self, node: NodeId, context: Option<TextContext>) {
-        self.set_text_context_with_dirty(node, context, true);
+    pub fn set_text_context(&mut self, node: NodeId, context: Option<TextContext>) -> bool {
+        self.set_text_context_with_dirty(node, context, true)
     }
 
-    /// Sets or clears the [`TextContext`] on `node` when it differs from the stored context.
+    /// Sets or clears the [`TextContext`] on `node`, returning `true` when `node` was marked dirty.
     pub fn set_text_context_with_dirty(
         &mut self,
         node: NodeId,
         context: Option<TextContext>,
         mark_dirty: bool,
-    ) {
+    ) -> bool {
         let Some(slot) = self.slots.get_mut(node.into()) else {
-            return;
+            return false;
         };
         let effective = context;
         if slot.text_context == effective {
-            return;
+            return false;
         }
         slot.text_context = effective;
         if mark_dirty {
             self.mark_dirty(node);
+            return true;
         }
+        false
     }
 
     /// Marks `node` and its ancestors up to the synthetic root dirty for incremental relayout.

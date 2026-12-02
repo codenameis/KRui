@@ -12,6 +12,7 @@
 
 mod arena_types;
 mod derived;
+mod for_key;
 mod frame_clock;
 mod propagation;
 mod runtime;
@@ -25,6 +26,7 @@ pub mod tokio_bridge;
 mod waker;
 
 pub use derived::{Computed, Effect};
+pub use for_key::{KruiEqProbe, KruiFallbackEq, KruiFallbackForKey, KruiForKey, KruiForKeyProbe};
 pub use frame_clock::{
     poll_async_tasks, register_async_poller, register_async_poller_with_retention,
     step_analytical_spring, FastPathTransform, FrameClock, FrameTick,
@@ -38,7 +40,8 @@ pub use session_hub::{
     current_runtime_id, current_wake_handle, ReactiveSession, RuntimeId, SessionWakeHandle,
 };
 pub use template_scalar::{
-    IntoKruiTemplateScalar, KruiBoolCondition, KruiIterableSource, KruiLoopItem, KruiTemplateScalar,
+    with_krui_for_source, IntoKruiTemplateScalar, KruiBoolCondition, KruiIterableSource,
+    KruiLoopItem, KruiTemplateScalar,
 };
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub use tokio_bridge::{

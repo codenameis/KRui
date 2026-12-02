@@ -77,7 +77,7 @@ fn collect_stylo_children_flat(
     }
 }
 
-pub(crate) fn sync_node_text_to_stylo(inner: &mut ViewTreeInner, node_id: NodeId) {
+pub(crate) fn sync_node_text_to_stylo(inner: &mut ViewTreeInner, node_id: NodeId) -> bool {
     let Some((sid_opt, prev_tid, non_empty, is_syn, is_ed)) = inner.node(node_id).map(|n| {
         (
             n.stylo_node,
@@ -87,25 +87,28 @@ pub(crate) fn sync_node_text_to_stylo(inner: &mut ViewTreeInner, node_id: NodeId
             n.role.is_text_editable(),
         )
     }) else {
-        return;
+        return false;
     };
     if is_ed {
-        return;
+        return false;
     }
     let Some(sid) = sid_opt else {
-        return;
+        return false;
     };
     if is_syn {
         if inner.stylo.set_text_non_empty_if_changed(sid, non_empty) {
             inner.stylo_dirty = true;
+            return true;
         }
-        return;
+        return false;
     }
     match prev_tid {
         Some(tid) => {
             if inner.stylo.set_text_non_empty_if_changed(tid, non_empty) {
                 inner.stylo_dirty = true;
+                return true;
             }
+            false
         }
         None if non_empty => {
             let tid = inner.stylo.alloc_text(true);
@@ -114,8 +117,9 @@ pub(crate) fn sync_node_text_to_stylo(inner: &mut ViewTreeInner, node_id: NodeId
             }
             sync_stylo_children_for_container(inner, Some(node_id));
             inner.stylo_dirty = true;
+            true
         }
-        None => {}
+        None => false,
     }
 }
 

@@ -23,6 +23,7 @@ pub struct WindowSurfacePresenter {
     composed_target: Option<OffscreenLayerTarget>,
     composed_valid: bool,
     last_composed_clear: Option<Color>,
+    consecutive_full_repaints: u32,
     limits: GpuResourceLimits,
     pacing_mode: FramePacingMode,
 }
@@ -164,6 +165,7 @@ impl WindowSurfacePresenter {
             composed_target: None,
             composed_valid: false,
             last_composed_clear: None,
+            consecutive_full_repaints: 0,
             limits,
             pacing_mode,
         })
@@ -208,6 +210,7 @@ impl WindowSurfacePresenter {
             self.composed_target = None;
             self.composed_valid = false;
             self.last_composed_clear = None;
+            self.consecutive_full_repaints = 0;
         }
     }
 
@@ -250,6 +253,23 @@ impl WindowSurfacePresenter {
         let vw = self.config.width.max(1);
         let vh = self.config.height.max(1);
         let surface_scale = scene.scale_factor.clamp(1.0, 4.0);
+        let intrinsic_plan = plan_damage_render(
+            scene,
+            dirty,
+            scroll_shifts,
+            (vw, vh),
+            surface_scale,
+            true,
+            Some(scene.clear_color),
+        );
+        if matches!(intrinsic_plan, DamagePlan::FullRepaint) {
+            self.consecutive_full_repaints = self.consecutive_full_repaints.saturating_add(1);
+            if self.consecutive_full_repaints >= 2 {
+                return self.present_scene(scene);
+            }
+        } else {
+            self.consecutive_full_repaints = 0;
+        }
         let stats =
             self.update_composed_target(scene, dirty, scroll_shifts, (vw, vh), surface_scale);
         self.present_composed_target(vw, vh)?;

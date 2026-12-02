@@ -116,7 +116,7 @@ impl ViewTreeInner {
             return;
         }
         if !self.incremental.dirty_paint_only_nodes.contains(&id) {
-            if self.incremental.dirty_paint_only_nodes.len() < 64 {
+            if self.incremental.dirty_paint_only_nodes.len() < 256 {
                 self.incremental.dirty_paint_only_nodes.push(id);
             } else {
                 self.incremental.scene_structure_dirty = true;

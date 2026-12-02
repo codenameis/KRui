@@ -60,12 +60,24 @@ pub(crate) fn text_clip_box_rect(
     }
 }
 
-pub(crate) fn sync_node_text_context(inner: &mut ViewTreeInner, node_id: NodeId) {
-    sync_node_text_context_inner(inner, node_id, false);
+pub(crate) fn sync_node_text_context(inner: &mut ViewTreeInner, node_id: NodeId) -> bool {
+    sync_node_text_context_inner(inner, node_id, false)
 }
 
 pub(crate) fn sync_node_text_context_for_ime_preedit(inner: &mut ViewTreeInner, node_id: NodeId) {
-    sync_node_text_context_inner(inner, node_id, true);
+    let _ = sync_node_text_context_inner(inner, node_id, true);
+}
+
+pub(crate) fn finish_bound_text_dirty(inner: &mut ViewTreeInner, node_id: NodeId) {
+    let stylo_changed = crate::view_tree::sync::sync_node_text_to_stylo(inner, node_id);
+    let layout_dirtied = sync_node_text_context(inner, node_id);
+    let has_anim =
+        inner.sparse.active_transitions.contains_key(&node_id) || inner.keyframes.has_node(node_id);
+    if !stylo_changed && !layout_dirtied && !inner.stylo_dirty && !has_anim {
+        inner.mark_node_paint_only_dirty(node_id);
+    } else {
+        inner.mark_node_structure_dirty(node_id);
+    }
 }
 
 fn has_in_flow_child(inner: &ViewTreeInner, children: &[NodeId]) -> bool {
@@ -82,7 +94,47 @@ fn has_in_flow_child(inner: &ViewTreeInner, children: &[NodeId]) -> bool {
     })
 }
 
-fn sync_node_text_context_inner(inner: &mut ViewTreeInner, node_id: NodeId, is_ime_preedit: bool) {
+fn is_single_token_measure_invariant(
+    inner: &mut ViewTreeInner,
+    taffy_node: krui_layout::LayoutNodeId,
+    ctx: &krui_layout::TextContext,
+) -> bool {
+    let ViewTreeInner {
+        layout_engine,
+        text_engine,
+        ..
+    } = inner;
+    let Some(old_ctx) = layout_engine.text_context(taffy_node) else {
+        return false;
+    };
+    if old_ctx.text == ctx.text
+        || old_ctx.text_style != ctx.text_style
+        || old_ctx.single_line != ctx.single_line
+        || old_ctx.min_line_height != ctx.min_line_height
+        || old_ctx.rich_spans.is_some()
+        || ctx.rich_spans.is_some()
+        || old_ctx.text.is_empty()
+        || ctx.text.is_empty()
+    {
+        return false;
+    }
+    let token_safe = ctx.single_line
+        || (!old_ctx.text.contains(char::is_whitespace)
+            && !ctx.text.contains(char::is_whitespace)
+            && ctx.text_style.word_break == krui_style::WordBreakMode::Normal
+            && ctx.text_style.overflow_wrap == krui_style::OverflowWrapMode::Normal);
+    if !token_safe {
+        return false;
+    }
+    text_engine.measure_styled_text(&old_ctx.text, &old_ctx.text_style, None)
+        == text_engine.measure_styled_text(&ctx.text, &ctx.text_style, None)
+}
+
+fn sync_node_text_context_inner(
+    inner: &mut ViewTreeInner,
+    node_id: NodeId,
+    is_ime_preedit: bool,
+) -> bool {
     let Some((taffy_node, has_children, role, style)) = inner.node(node_id).and_then(|n| {
         (!n.is_anchor()).then_some((
             n.taffy_node?,
@@ -91,10 +143,12 @@ fn sync_node_text_context_inner(inner: &mut ViewTreeInner, node_id: NodeId, is_i
             n.style,
         ))
     }) else {
-        return;
+        return false;
     };
-    if crate::view_tree::media_nodes::try_sync_media_intrinsic_context(inner, node_id, taffy_node) {
-        return;
+    if let Some(dirtied) =
+        crate::view_tree::media_nodes::try_sync_media_intrinsic_context(inner, node_id, taffy_node)
+    {
+        return dirtied;
     }
     if has_children
         || matches!(
@@ -102,8 +156,7 @@ fn sync_node_text_context_inner(inner: &mut ViewTreeInner, node_id: NodeId, is_i
             SemanticRole::Checkbox | SemanticRole::RadioButton | SemanticRole::Slider
         )
     {
-        inner.layout_engine.set_text_context(taffy_node, None);
-        return;
+        return inner.layout_engine.set_text_context(taffy_node, None);
     }
     let composed = crate::view_tree::text_edit::compose_node_display_and_ime_ranges(inner, node_id);
     let placeholder = inner
@@ -120,8 +173,7 @@ fn sync_node_text_context_inner(inner: &mut ViewTreeInner, node_id: NodeId, is_i
     let rich_spans = inner.sparse.rich_spans.get(&node_id).cloned();
     let has_rich = rich_spans.as_ref().is_some_and(|s| !s.is_empty());
     if effective_text.is_empty() && !has_rich && !min_line_height {
-        inner.layout_engine.set_text_context(taffy_node, None);
-        return;
+        return inner.layout_engine.set_text_context(taffy_node, None);
     }
     // `taffy::TaffyTree::set_node_context` unconditionally marks the node dirty.
     let definite_w = !matches!(style.layout.width, Dimension::Auto);
@@ -137,7 +189,7 @@ fn sync_node_text_context_inner(inner: &mut ViewTreeInner, node_id: NodeId, is_i
         && (definite_h || invariant_single_line_h)
         && (is_ime_preedit || inner.layout_engine.has_text_context(taffy_node));
     if fixed_editable_box {
-        return;
+        return false;
     }
     let ctx = krui_layout::TextContext {
         text: effective_text,
@@ -147,5 +199,10 @@ fn sync_node_text_context_inner(inner: &mut ViewTreeInner, node_id: NodeId, is_i
         intrinsic_size: None,
         rich_spans,
     };
-    inner.layout_engine.set_text_context(taffy_node, Some(ctx));
+    if is_single_token_measure_invariant(inner, taffy_node, &ctx) {
+        return inner
+            .layout_engine
+            .set_text_context_with_dirty(taffy_node, Some(ctx), false);
+    }
+    inner.layout_engine.set_text_context(taffy_node, Some(ctx))
 }

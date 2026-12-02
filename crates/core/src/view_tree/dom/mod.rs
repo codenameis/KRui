@@ -2,6 +2,7 @@
 
 pub mod bindings;
 pub mod control_flow;
+pub(crate) mod for_reconcile;
 pub(crate) mod lifecycle;
 pub mod media_nodes;
 pub mod node;

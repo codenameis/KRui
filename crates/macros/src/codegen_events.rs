@@ -2,7 +2,7 @@
 
 use crate::expr_vars::{
     collect_free_idents_from_template_expr, emit_binding_expr, emit_clone_lets, emit_template_expr,
-    is_loop_var,
+    is_loop_var, try_parse_loop_var_field_path,
 };
 use krui_compiler::{CompiledBoolAttr, CompiledNode, TemplateExpr};
 use proc_macro2::{Ident, Span, TokenStream as TokenStream2};
@@ -136,6 +136,16 @@ fn emit_bool_attr_binding(
         None => Ok(quote! {}),
         Some(CompiledBoolAttr::Static(val)) => Ok(quote! { __tree.#static_m(__node_id, #val); }),
         Some(CompiledBoolAttr::Dynamic { expr, .. }) => {
+            if let Some((lv, fields)) = try_parse_loop_var_field_path(expr, span, loop_vars)? {
+                return Ok(quote! {
+                    __tree.#dyn_m(__node_id, move || {
+                        #lv.try_with(|__v| {
+                            ::krui::KruiBoolCondition::eval_krui_bool(&(__v #( . #fields )*))
+                        })
+                        .unwrap_or(false)
+                    });
+                });
+            }
             let expr_toks = emit_template_expr(expr, span, loop_vars)?;
             let mut idents = Vec::new();
             collect_free_idents_from_template_expr(expr, span, loop_vars, &mut idents)?;

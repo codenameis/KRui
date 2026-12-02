@@ -114,6 +114,39 @@ pub trait ViewTreeBackend: Sized {
         T: Clone + 'static,
         K: Eq + Clone + 'static;
 
+    /// Mounts keyed `<for>` reconciliation borrowing item slices without cloning unchanged rows.
+    fn mount_for_sliced<T, K>(
+        &mut self,
+        parent: Option<Self::NodeId>,
+        with_items: impl Fn(&mut dyn FnMut(&[T])) + 'static,
+        key_fn: impl Fn(&T) -> K + 'static,
+        eq_fn: impl Fn(&T, &T) -> bool + 'static,
+        body_fn: impl Fn(&mut Self, Option<Self::NodeId>, Signal<T>) -> Vec<Self::NodeId> + 'static,
+        empty_fn: Option<BackendBranchMountFn<Self>>,
+    ) -> Self::NodeId
+    where
+        T: Clone + 'static,
+        K: Eq + std::hash::Hash + Clone + 'static;
+
+    /// Attaches sliced keyed `<for>` reconciliation to an existing control-flow `anchor`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Backend trait passes explicit closures without intermediate allocation"
+    )]
+    fn attach_for_sliced_to_anchor<T, K>(
+        &mut self,
+        parent: Option<Self::NodeId>,
+        anchor: Self::NodeId,
+        with_items: impl Fn(&mut dyn FnMut(&[T])) + 'static,
+        key_fn: impl Fn(&T) -> K + 'static,
+        eq_fn: impl Fn(&T, &T) -> bool + 'static,
+        body_fn: impl Fn(&mut Self, Option<Self::NodeId>, Signal<T>) -> Vec<Self::NodeId> + 'static,
+        empty_fn: Option<BackendBranchMountFn<Self>>,
+    ) -> Self::NodeId
+    where
+        T: Clone + 'static,
+        K: Eq + std::hash::Hash + Clone + 'static;
+
     /// Sets static text or form control value on `node_id`.
     fn set_static_text(&mut self, node_id: Self::NodeId, text: &str);
 

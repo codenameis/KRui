@@ -103,10 +103,12 @@ pub use krui_renderer::{AdaptiveRenderer, RendererBackend, TinySkiaRenderer};
 pub use krui_signals::{
     batch, current_runtime_id, current_wake_handle, debug_stats, poll_async_tasks,
     register_async_poller, reset_reactive_runtime, set_ui_waker, step_analytical_spring,
-    total_subscriber_executions, untracked, wake_ui_loop, Computed, ComputedId, Effect, EffectId,
-    FastPathTransform, FrameClock, FrameTick, IntoKruiTemplateScalar, KruiBoolCondition,
-    KruiIterableSource, KruiLoopItem, KruiTemplateScalar, ReactiveSession, RuntimeId, RuntimeStats,
-    Scope, ScopeId, SessionWakeHandle, Signal, SignalId, SubscriberId, UiWaker,
+    total_subscriber_executions, untracked, wake_ui_loop, with_krui_for_source, Computed,
+    ComputedId, Effect, EffectId, FastPathTransform, FrameClock, FrameTick, IntoKruiTemplateScalar,
+    KruiBoolCondition, KruiEqProbe, KruiFallbackEq, KruiFallbackForKey, KruiForKey,
+    KruiForKeyProbe, KruiIterableSource, KruiLoopItem, KruiTemplateScalar, ReactiveSession,
+    RuntimeId, RuntimeStats, Scope, ScopeId, SessionWakeHandle, Signal, SignalId, SubscriberId,
+    UiWaker,
 };
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub use krui_signals::{

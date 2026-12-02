@@ -178,7 +178,9 @@ pub(crate) fn apply_bound_text_update(
         node.text = new_text;
         node.set_text_dirty(true);
     }
-    crate::view_tree::sync::notify_selector_state_change(inner, node_id);
+    if role.is_text_editable() {
+        crate::view_tree::sync::notify_selector_state_change(inner, node_id);
+    }
     true
 }
 

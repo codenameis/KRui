@@ -4,10 +4,10 @@
 use crate::codegen::format_path_expr;
 use crate::expr_vars::{
     collect_free_idents_from_node, collect_free_idents_from_template_expr, emit_clone_lets,
-    emit_template_expr,
+    emit_template_expr, try_parse_loop_var_field_path,
 };
 use crate::static_codegen::emit_static_subblock_body;
-use krui_compiler::{CompiledFor, CompiledIf, CompiledNode, CompiledTextPart};
+use krui_compiler::{CompiledFor, CompiledIf, CompiledNode, CompiledTextPart, TemplateExpr};
 use proc_macro2::{Ident, Span, TokenStream as TokenStream2};
 use quote::{format_ident, quote};
 use std::path::Path;
@@ -27,9 +27,9 @@ pub(crate) fn emit_if_at_anchor(
     for (idx, br) in cif.branches.iter().enumerate() {
         if let Some(cond_expr) = &br.condition {
             collect_free_idents_from_template_expr(cond_expr, span, loop_vars, &mut cond_idents)?;
-            let cond_tokens = emit_template_expr(cond_expr, span, loop_vars)?;
+            let cond_check = emit_borrowed_bool_expr(cond_expr, span, loop_vars)?;
             cond_arms.push(quote! {
-                if ::krui::KruiBoolCondition::eval_krui_bool(&(#cond_tokens)) {
+                if #cond_check {
                     return Some(#idx);
                 }
             });
@@ -182,47 +182,129 @@ pub(crate) fn emit_for_at_anchor(
         sibling_idx,
         loop_vars,
     )?;
-    let key_closure = emit_for_key_closure(&key_clones, &item_ident, &key_tokens);
-    let mount_call = match anchor_target {
-        Some((anc, parent_opt)) => quote! {
-            __tree.attach_for_to_anchor(
-                #parent_opt,
-                #anc,
-                { #list_clones move || ::krui::KruiIterableSource::read_krui_items(&(#list_tokens)) },
-                #key_closure,
-                #body_closure,
-                #empty_opt,
-            )
-        },
-        None => quote! {
-            __tree.mount_for(
-                __parent,
-                { #list_clones move || ::krui::KruiIterableSource::read_krui_items(&(#list_tokens)) },
-                #key_closure,
-                #body_closure,
-                #empty_opt,
-            )
-        },
-    };
+    let key_closure = emit_for_key_closure(
+        &key_clones,
+        &cfor.key,
+        &cfor.item_var,
+        &item_ident,
+        &key_tokens,
+        span,
+    )?;
+    let mount_call = emit_for_mount_call(
+        anchor_target,
+        &list_clones,
+        &list_tokens,
+        &key_closure,
+        &body_closure,
+        &empty_opt,
+    );
     Ok(quote! {{
         #for_path_let
         #mount_call;
     }})
 }
 
+fn emit_borrowed_bool_expr(
+    expr: &TemplateExpr,
+    span: Span,
+    loop_vars: &[String],
+) -> Result<TokenStream2, syn::Error> {
+    if let Some((lv, fields)) = try_parse_loop_var_field_path(expr, span, loop_vars)? {
+        return Ok(quote! {
+            #lv.try_with(|__v| {
+                ::krui::KruiBoolCondition::eval_krui_bool(&(__v #( . #fields )*))
+            })
+            .unwrap_or(false)
+        });
+    }
+    let tokens = emit_template_expr(expr, span, loop_vars)?;
+    Ok(quote! { ::krui::KruiBoolCondition::eval_krui_bool(&(#tokens)) })
+}
+
+fn emit_for_mount_call(
+    anchor_target: Option<(TokenStream2, TokenStream2)>,
+    list_clones: &TokenStream2,
+    list_tokens: &TokenStream2,
+    key_closure: &TokenStream2,
+    body_closure: &TokenStream2,
+    empty_opt: &TokenStream2,
+) -> TokenStream2 {
+    let eq_closure = quote! {
+        move |__a, __b| -> bool {
+            #[allow(unused_imports)]
+            use ::krui::KruiFallbackEq as _;
+            ::krui::KruiEqProbe(__a, __b).krui_items_equal()
+        }
+    };
+    let with_items = quote! {
+        { #list_clones move |__cb| ::krui::with_krui_for_source(&(#list_tokens), __cb) }
+    };
+    match anchor_target {
+        Some((anc, parent_opt)) => quote! {
+            __tree.attach_for_sliced_to_anchor(
+                #parent_opt,
+                #anc,
+                #with_items,
+                #key_closure,
+                #eq_closure,
+                #body_closure,
+                #empty_opt,
+            )
+        },
+        None => quote! {
+            __tree.mount_for_sliced(
+                __parent,
+                #with_items,
+                #key_closure,
+                #eq_closure,
+                #body_closure,
+                #empty_opt,
+            )
+        },
+    }
+}
+
 fn emit_for_key_closure(
     key_clones: &TokenStream2,
+    key_expr: &TemplateExpr,
+    item_var: &str,
     item_ident: &Ident,
     key_tokens: &TokenStream2,
-) -> TokenStream2 {
-    quote! {{
+    span: Span,
+) -> Result<TokenStream2, syn::Error> {
+    if let TemplateExpr::Path(segments) = key_expr {
+        if !segments.is_empty() && segments[0] == item_var {
+            let mut rest = Vec::with_capacity(segments.len().saturating_sub(1));
+            for seg in &segments[1..] {
+                let mut id = syn::parse_str::<Ident>(seg).map_err(|err| {
+                    syn::Error::new(
+                        span,
+                        format!("Invalid key path segment `{seg}` in `<for key>`: {err}"),
+                    )
+                })?;
+                id.set_span(span);
+                rest.push(id);
+            }
+            return Ok(quote! {{
+                #key_clones
+                move |#item_ident| -> ::krui::KruiForKey {
+                    #[allow(unused_imports)]
+                    use ::krui::KruiFallbackForKey as _;
+                    ::krui::KruiForKeyProbe(&((#item_ident) #( . #rest )*)).to_krui_for_key()
+                }
+            }});
+        }
+    }
+    Ok(quote! {{
         #key_clones
-        move |#item_ident| -> ::std::string::String {
+        move |#item_ident| -> ::krui::KruiForKey {
             #[allow(unused_variables)]
             let #item_ident = ::krui::KruiLoopItem((#item_ident).clone());
-            ::std::format!("{}", #key_tokens)
+            #[allow(unused_imports)]
+            use ::krui::KruiFallbackForKey as _;
+            ::krui::KruiForKeyProbe(&(#key_tokens)).to_krui_for_key()
         }
-    }}
+    }})
 }
 
 fn collect_for_clone_lets(
@@ -355,6 +437,18 @@ pub(crate) fn emit_class_binding(
         let cls = &node.classes;
         return Ok(quote! { __tree.set_element_classes(__node_id, &[#(#cls),*]); });
     }
+    if node.class_parts.len() == 1 {
+        if let CompiledTextPart::Dynamic { expr, .. } = &node.class_parts[0] {
+            if let Some((lv, fields)) = try_parse_loop_var_field_path(expr, span, loop_vars)? {
+                return Ok(quote! {
+                    __tree.bind_dynamic_class(__node_id, move || {
+                        #lv.try_with(|__v| ::std::format!("{}", &(__v #( . #fields )*)))
+                            .unwrap_or_default()
+                    });
+                });
+            }
+        }
+    }
     let mut idents = Vec::new();
     let mut segment_pushers = Vec::with_capacity(node.class_parts.len());
     for part in &node.class_parts {
@@ -402,6 +496,21 @@ pub(crate) fn emit_interpolated_slot(
             }
         }
         return Ok(quote! { __tree.#static_method(__node_id, #combined); });
+    }
+    if parts.len() == 1 {
+        if let CompiledTextPart::Dynamic { expr, .. } = &parts[0] {
+            if let Some((lv, fields)) = try_parse_loop_var_field_path(expr, span, loop_vars)? {
+                return Ok(quote! {
+                    __tree.#dynamic_method(__node_id, move || {
+                        #lv.try_with(|__v| {
+                            let __raw = ::std::format!("{}", &(__v #( . #fields )*));
+                            ::krui::sanitize_untrusted_text(&__raw)
+                        })
+                        .unwrap_or_default()
+                    });
+                });
+            }
+        }
     }
     let mut idents = Vec::new();
     let mut segment_pushers = Vec::with_capacity(parts.len());

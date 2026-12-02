@@ -140,6 +140,43 @@ impl ViewTreeBackend for WebDomTree {
     }
 
     #[inline]
+    fn mount_for_sliced<T, K>(
+        &mut self,
+        parent: Option<Self::NodeId>,
+        with_items: impl Fn(&mut dyn FnMut(&[T])) + 'static,
+        key_fn: impl Fn(&T) -> K + 'static,
+        eq_fn: impl Fn(&T, &T) -> bool + 'static,
+        body_fn: impl Fn(&mut Self, Option<Self::NodeId>, Signal<T>) -> Vec<Self::NodeId> + 'static,
+        empty_fn: Option<BackendBranchMountFn<Self>>,
+    ) -> Self::NodeId
+    where
+        T: Clone + 'static,
+        K: Eq + std::hash::Hash + Clone + 'static,
+    {
+        WebDomTree::mount_for_sliced(self, parent, with_items, key_fn, eq_fn, body_fn, empty_fn)
+    }
+
+    #[inline]
+    fn attach_for_sliced_to_anchor<T, K>(
+        &mut self,
+        parent: Option<Self::NodeId>,
+        anchor: Self::NodeId,
+        with_items: impl Fn(&mut dyn FnMut(&[T])) + 'static,
+        key_fn: impl Fn(&T) -> K + 'static,
+        eq_fn: impl Fn(&T, &T) -> bool + 'static,
+        body_fn: impl Fn(&mut Self, Option<Self::NodeId>, Signal<T>) -> Vec<Self::NodeId> + 'static,
+        empty_fn: Option<BackendBranchMountFn<Self>>,
+    ) -> Self::NodeId
+    where
+        T: Clone + 'static,
+        K: Eq + std::hash::Hash + Clone + 'static,
+    {
+        WebDomTree::attach_for_sliced_to_anchor(
+            self, parent, anchor, with_items, key_fn, eq_fn, body_fn, empty_fn,
+        )
+    }
+
+    #[inline]
     fn set_static_text(&mut self, node_id: Self::NodeId, text: &str) {
         WebDomTree::set_static_text(self, node_id, text);
     }
