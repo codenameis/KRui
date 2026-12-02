@@ -85,7 +85,7 @@ pub(crate) fn compute_select_popup_geometry(
     if opt_count == 0 {
         return None;
     }
-    let (vw, vh) = inner.last_viewport;
+    let (vw, vh) = inner.style.last_viewport();
     let (aff, local_rect) = effective_node_world_matrix_and_rect(inner, select_id);
     let anchor = transform_rect_aabb(aff, local_rect);
     let content_h = opt_count as f32 * SELECT_POPUP_ROW_HEIGHT_PX;

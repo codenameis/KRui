@@ -528,18 +528,12 @@ impl ViewTree {
         }) else {
             return;
         };
-        if let Some(prev) = old_sid {
-            inner.stylo_to_view.remove(&prev);
-            inner
-                .stylo
-                .apply_mutation(krui_stylo_bridge::StyloDomMutation::DisposeSubtree(prev));
-        }
-        let text_sid = inner.stylo.alloc_text(non_empty);
+        let text_sid = inner
+            .style
+            .replace_synthetic_text_stylo(old_sid, node_id, non_empty);
         if let Some(node) = inner.node_mut(node_id) {
             node.stylo_node = Some(text_sid);
         }
-        inner.stylo_to_view.insert(text_sid, node_id);
         crate::view_tree::sync::sync_stylo_children_for_container(&mut inner, parent);
-        inner.stylo_dirty = true;
     }
 }

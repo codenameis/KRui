@@ -28,11 +28,27 @@ struct NodeKeyframeState {
 /// Retained document `@keyframes` definitions and active per-node playback tracks.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct KeyframeDriver {
-    pub(crate) definitions: HashMap<String, KeyframesDef>,
+    definitions: HashMap<String, KeyframesDef>,
     nodes: HashMap<NodeId, NodeKeyframeState>,
 }
 
 impl KeyframeDriver {
+    pub(super) fn replace_definitions(&mut self, defs: Vec<KeyframesDef>) {
+        self.definitions.clear();
+        for def in defs {
+            self.definitions.insert(def.name.clone(), def);
+        }
+    }
+
+    fn split_mut(
+        &mut self,
+    ) -> (
+        &HashMap<String, KeyframesDef>,
+        &mut HashMap<NodeId, NodeKeyframeState>,
+    ) {
+        (&self.definitions, &mut self.nodes)
+    }
+
     pub(crate) fn purge_node(&mut self, id: NodeId) {
         self.nodes.remove(&id);
     }
@@ -93,20 +109,21 @@ fn track_is_active(
 }
 
 pub(crate) fn has_active_tracks(inner: &ViewTreeInner) -> bool {
-    if inner.animations_paused || inner.keyframes.nodes.is_empty() {
+    if inner.style.animations_paused() || inner.style.keyframes().nodes.is_empty() {
         return false;
     }
-    let reduced = inner.effective_reduced_motion();
+    let reduced = inner.style.effective_reduced_motion();
     if reduced {
         return false;
     }
-    inner.keyframes.nodes.iter().any(|(&nid, st)| {
+    let kf = inner.style.keyframes();
+    kf.nodes.iter().any(|(&nid, st)| {
         let visible = is_node_animation_visible(inner, nid);
         st.specs.iter().zip(st.tracks.iter()).any(|(spec, tr)| {
             track_is_active(
                 spec,
                 tr.elapsed_ms,
-                inner.keyframes.definitions.get(&spec.name),
+                kf.definitions.get(&spec.name),
                 visible,
                 reduced,
             )
@@ -115,21 +132,22 @@ pub(crate) fn has_active_tracks(inner: &ViewTreeInner) -> bool {
 }
 
 pub(crate) fn active_track_count(inner: &ViewTreeInner) -> usize {
-    if inner.animations_paused || inner.keyframes.nodes.is_empty() {
+    if inner.style.animations_paused() || inner.style.keyframes().nodes.is_empty() {
         return 0;
     }
-    let reduced = inner.effective_reduced_motion();
+    let reduced = inner.style.effective_reduced_motion();
     if reduced {
         return 0;
     }
+    let kf = inner.style.keyframes();
     let mut total = 0usize;
-    for (&nid, st) in &inner.keyframes.nodes {
+    for (&nid, st) in &kf.nodes {
         let visible = is_node_animation_visible(inner, nid);
         for (spec, tr) in st.specs.iter().zip(st.tracks.iter()) {
             if track_is_active(
                 spec,
                 tr.elapsed_ms,
-                inner.keyframes.definitions.get(&spec.name),
+                kf.definitions.get(&spec.name),
                 visible,
                 reduced,
             ) {
@@ -145,17 +163,18 @@ pub(crate) fn resolve_node_paint(
     node_id: NodeId,
     paint: PaintStyle,
 ) -> PaintStyle {
-    let Some(st) = inner.keyframes.nodes.get(&node_id) else {
+    let kf = inner.style.keyframes();
+    let Some(st) = kf.nodes.get(&node_id) else {
         return paint;
     };
     if !is_node_animation_visible(inner, node_id) {
         return paint;
     }
-    let reduced = inner.effective_reduced_motion();
+    let reduced = inner.style.effective_reduced_motion();
     let base_layout = LayoutStyle::default();
     let mut out = paint;
     for (spec, tr) in st.specs.iter().zip(st.tracks.iter()) {
-        let Some(def) = inner.keyframes.definitions.get(&spec.name) else {
+        let Some(def) = kf.definitions.get(&spec.name) else {
             continue;
         };
         if let Some(t) = spec.sample_progress(tr.elapsed_ms, reduced) {
@@ -168,18 +187,20 @@ pub(crate) fn resolve_node_paint(
 }
 
 pub(crate) fn sync_node_tier2_layout(inner: &mut ViewTreeInner, node_id: NodeId) -> bool {
-    let needs_tier2 = inner.keyframes.nodes.get(&node_id).is_some_and(|st| {
-        st.specs.iter().any(|s| {
-            inner
-                .keyframes
-                .definitions
-                .get(&s.name)
-                .is_some_and(|d| d.touches_layout)
+    let needs_tier2 = {
+        let kf = inner.style.keyframes();
+        kf.nodes.get(&node_id).is_some_and(|st| {
+            st.specs.iter().any(|s| {
+                kf.definitions
+                    .get(&s.name)
+                    .is_some_and(|d| d.touches_layout)
+            })
         })
-    });
+    };
     if !needs_tier2 {
         let restored = inner
-            .keyframes
+            .style
+            .keyframes_mut()
             .nodes
             .get_mut(&node_id)
             .and_then(|st| st.base_layout.take());
@@ -190,9 +211,9 @@ pub(crate) fn sync_node_tier2_layout(inner: &mut ViewTreeInner, node_id: NodeId)
         _ => return false,
     };
     let visible = is_node_animation_visible(inner, node_id);
-    let reduced = inner.effective_reduced_motion();
-    let defs = &inner.keyframes.definitions;
-    let Some(st) = inner.keyframes.nodes.get_mut(&node_id) else {
+    let reduced = inner.style.effective_reduced_motion();
+    let (defs, kf_nodes) = inner.style.keyframes_mut().split_mut();
+    let Some(st) = kf_nodes.get_mut(&node_id) else {
         return false;
     };
     let base = *st.base_layout.get_or_insert(current_layout);
@@ -243,18 +264,19 @@ fn track_waiting_in_delay(spec: &AnimationSpec, elapsed_ms: f64) -> bool {
 }
 
 pub(crate) fn next_wake_ms(inner: &ViewTreeInner) -> Option<u64> {
-    if inner.animations_paused || inner.keyframes.nodes.is_empty() {
+    if inner.style.animations_paused() || inner.style.keyframes().nodes.is_empty() {
         return None;
     }
-    let reduced = inner.effective_reduced_motion();
+    let reduced = inner.style.effective_reduced_motion();
     if reduced {
         return None;
     }
+    let kf = inner.style.keyframes();
     let mut min_delay: Option<f64> = None;
-    for (&nid, st) in &inner.keyframes.nodes {
+    for (&nid, st) in &kf.nodes {
         let visible = is_node_animation_visible(inner, nid);
         for (spec, tr) in st.specs.iter().zip(st.tracks.iter()) {
-            let def = inner.keyframes.definitions.get(&spec.name);
+            let def = kf.definitions.get(&spec.name);
             if !track_is_active(spec, tr.elapsed_ms, def, visible, reduced) {
                 continue;
             }
@@ -290,7 +312,7 @@ pub(crate) fn sync_node_css_animations(
 }
 
 pub(crate) fn tick_keyframes(inner: &mut ViewTreeInner, dt_seconds: f32) -> usize {
-    if inner.animations_paused || inner.keyframes.nodes.is_empty() {
+    if inner.style.animations_paused() || inner.style.keyframes().nodes.is_empty() {
         return 0;
     }
     let dt_ms = if dt_seconds.is_finite() && dt_seconds > 0.0 {
@@ -298,15 +320,15 @@ pub(crate) fn tick_keyframes(inner: &mut ViewTreeInner, dt_seconds: f32) -> usiz
     } else {
         0.0
     };
-    let reduced = inner.effective_reduced_motion();
-    let node_ids: Vec<NodeId> = inner.keyframes.nodes.keys().copied().collect();
+    let reduced = inner.style.effective_reduced_motion();
+    let node_ids: Vec<NodeId> = inner.style.keyframes().nodes.keys().copied().collect();
     let mut active_count = 0usize;
     let mut any_paint = false;
     let mut tier2_nodes = Vec::new();
     for nid in node_ids {
         let visible = is_node_animation_visible(inner, nid);
-        let defs = &inner.keyframes.definitions;
-        let Some(st) = inner.keyframes.nodes.get_mut(&nid) else {
+        let (defs, kf_nodes) = inner.style.keyframes_mut().split_mut();
+        let Some(st) = kf_nodes.get_mut(&nid) else {
             continue;
         };
         let mut has_tier2 = st.base_layout.is_some();
@@ -351,14 +373,14 @@ pub(crate) fn set_node_animations_inner(
         return;
     }
     if specs.is_empty() {
-        if let Some(old) = inner.keyframes.nodes.remove(&node_id) {
+        if let Some(old) = inner.style.keyframes_mut().nodes.remove(&node_id) {
             if let Some(base) = old.base_layout {
                 let _ = apply_layout_if_changed(inner, node_id, base);
             }
         }
         return;
     }
-    let old = inner.keyframes.nodes.remove(&node_id);
+    let old = inner.style.keyframes_mut().nodes.remove(&node_id);
     let mut old_elapsed: HashMap<String, f64> = HashMap::new();
     let base_layout = old.as_ref().and_then(|o| o.base_layout);
     if let Some(prev) = old {
@@ -373,7 +395,7 @@ pub(crate) fn set_node_animations_inner(
             elapsed_ms: old_elapsed.get(&s.name).copied().unwrap_or(0.0),
         })
         .collect();
-    inner.keyframes.nodes.insert(
+    inner.style.keyframes_mut().nodes.insert(
         node_id,
         NodeKeyframeState {
             specs,
@@ -386,11 +408,11 @@ pub(crate) fn set_node_animations_inner(
 }
 
 pub(crate) fn resync_all_keyframes(inner: &mut ViewTreeInner) {
-    let ids: Vec<NodeId> = inner.keyframes.nodes.keys().copied().collect();
+    let ids: Vec<NodeId> = inner.style.keyframes().nodes.keys().copied().collect();
     for nid in ids {
         let _ = sync_node_tier2_layout(inner, nid);
     }
-    if !inner.keyframes.nodes.is_empty() {
+    if !inner.style.keyframes().nodes.is_empty() {
         inner.mark_dirty();
     }
 }
@@ -403,7 +425,11 @@ impl ViewTree {
         }
         let mut inner = self.inner.borrow_mut();
         for def in defs {
-            inner.keyframes.definitions.insert(def.name.clone(), def);
+            inner
+                .style
+                .keyframes_mut()
+                .definitions
+                .insert(def.name.clone(), def);
         }
         resync_all_keyframes(&mut inner);
     }
@@ -411,10 +437,7 @@ impl ViewTree {
     /// Replaces the active document `@keyframes` table (used during debug CSS hot-patch).
     pub fn replace_keyframes(&mut self, defs: Vec<KeyframesDef>) {
         let mut inner = self.inner.borrow_mut();
-        inner.keyframes.definitions.clear();
-        for def in defs {
-            inner.keyframes.definitions.insert(def.name.clone(), def);
-        }
+        inner.style.keyframes_mut().replace_definitions(defs);
         resync_all_keyframes(&mut inner);
     }
 

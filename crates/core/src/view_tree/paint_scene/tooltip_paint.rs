@@ -56,7 +56,7 @@ pub(crate) fn emit_hover_tooltip_overlay(
         &title_text,
         &tooltip_text_style,
         Some(TOOLTIP_MAX_WIDTH_PX),
-        inner.scale_factor,
+        inner.style.scale_factor(),
     );
     let box_rect = compute_tooltip_box_rect(
         anchor_aabb,

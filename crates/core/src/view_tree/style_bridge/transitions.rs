@@ -273,7 +273,7 @@ impl ViewTreeInner {
     /// Returns the unified visual `PaintStyle` (`transition` + `@keyframes`) for read-only
     /// hit-testing, stacking, A11y, and IME cursor geometry queries.
     pub(crate) fn active_transition_paint(&self, id: NodeId, fallback: PaintStyle) -> PaintStyle {
-        if self.animations_paused {
+        if self.style.animations_paused() {
             return fallback;
         }
         let trans = self
@@ -300,7 +300,7 @@ impl ViewTreeInner {
         id: NodeId,
         raw_paint: PaintStyle,
     ) -> PaintStyle {
-        if self.animations_paused {
+        if self.style.animations_paused() {
             self.sparse.last_target_paints.remove(&id);
             self.sparse.active_transitions.remove(&id);
             return raw_paint;
@@ -349,7 +349,7 @@ impl ViewTree {
         let dt_ms = dt_seconds.max(0.0) * 1000.0;
         let mut inner = self.inner.borrow_mut();
         crate::view_tree::sync::flush_pending_restyle(&mut inner);
-        if inner.animations_paused {
+        if inner.style.animations_paused() {
             return 0;
         }
         let mut finished = Vec::new();
@@ -384,7 +384,7 @@ impl ViewTree {
     pub fn has_active_transitions(&self) -> bool {
         let mut inner = self.inner.borrow_mut();
         crate::view_tree::sync::flush_pending_restyle(&mut inner);
-        !inner.animations_paused
+        !inner.style.animations_paused()
             && (!inner.sparse.active_transitions.is_empty()
                 || !inner.sparse.active_layout_transitions.is_empty()
                 || crate::view_tree::keyframes_driver::has_active_tracks(&inner))
@@ -394,7 +394,7 @@ impl ViewTree {
     /// `Some(ms)` while waiting inside positive `delay_ms`, or `None` when completely idle).
     pub fn next_animation_wake_ms(&self) -> Option<u64> {
         let inner = self.inner.borrow();
-        if inner.animations_paused {
+        if inner.style.animations_paused() {
             return None;
         }
         let mut min_delay: Option<f32> = None;
@@ -452,7 +452,7 @@ impl ViewTree {
     pub fn active_transition_count(&self) -> usize {
         let mut inner = self.inner.borrow_mut();
         crate::view_tree::sync::flush_pending_restyle(&mut inner);
-        if inner.animations_paused {
+        if inner.style.animations_paused() {
             0
         } else {
             inner.sparse.active_transitions.len() + inner.sparse.active_layout_transitions.len()
@@ -462,8 +462,7 @@ impl ViewTree {
     /// Globally pauses or resumes CSS transitions and `@keyframes`.
     pub fn set_animations_paused(&mut self, paused: bool) {
         let mut inner = self.inner.borrow_mut();
-        if inner.animations_paused != paused {
-            inner.animations_paused = paused;
+        if inner.style.set_animations_paused(paused) {
             if paused {
                 inner.sparse.clear_transitions();
             }
@@ -473,6 +472,6 @@ impl ViewTree {
 
     /// Returns whether CSS transitions and `@keyframes` are globally paused.
     pub fn animations_paused(&self) -> bool {
-        self.inner.borrow().animations_paused
+        self.inner.borrow().style.animations_paused()
     }
 }

@@ -71,9 +71,9 @@ pub(crate) fn sync_node_text_context_for_ime_preedit(inner: &mut ViewTreeInner, 
 pub(crate) fn finish_bound_text_dirty(inner: &mut ViewTreeInner, node_id: NodeId) {
     let stylo_changed = crate::view_tree::sync::sync_node_text_to_stylo(inner, node_id);
     let layout_dirtied = sync_node_text_context(inner, node_id);
-    let has_anim =
-        inner.sparse.active_transitions.contains_key(&node_id) || inner.keyframes.has_node(node_id);
-    if !stylo_changed && !layout_dirtied && !inner.stylo_dirty && !has_anim {
+    let has_anim = inner.sparse.active_transitions.contains_key(&node_id)
+        || inner.style.has_keyframe_node(node_id);
+    if !stylo_changed && !layout_dirtied && !inner.style.is_stylo_dirty() && !has_anim {
         inner.mark_node_paint_only_dirty(node_id);
     } else {
         inner.mark_node_structure_dirty(node_id);

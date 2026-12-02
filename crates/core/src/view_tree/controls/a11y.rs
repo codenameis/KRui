@@ -188,7 +188,7 @@ impl ViewTree {
 
     /// Builds and returns the current `accesskit::TreeUpdate` using the latest viewport dimensions.
     pub fn build_a11y_tree_update(&mut self) -> accesskit::TreeUpdate {
-        let (vw, vh) = self.inner.borrow().last_viewport;
+        let (vw, vh) = self.inner.borrow().style.last_viewport();
         self.build_accessibility_tree(vw, vh)
     }
 
@@ -199,7 +199,7 @@ impl ViewTree {
         viewport_h: f32,
     ) -> accesskit::TreeUpdate {
         let mut inner = self.inner.borrow_mut();
-        inner.last_viewport = (viewport_w, viewport_h);
+        inner.style.set_last_viewport((viewport_w, viewport_h));
         let mut descriptors = Vec::with_capacity(inner.nodes.len() + 1);
         let mut root_children = Vec::new();
         let roots = inner.roots.clone();

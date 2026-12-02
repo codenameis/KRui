@@ -127,8 +127,8 @@ impl ViewTree {
         } else {
             krui_stylo_bridge::PointerKind::CoarseTouch
         };
-        inner.stylo.set_pointer(kind);
-        inner.stylo_dirty = true;
+        inner.style.stylo_mut().set_pointer(kind);
+        inner.style.mark_stylo_dirty();
         inner.mark_dirty();
     }
 }
@@ -241,7 +241,8 @@ pub(crate) fn sync_effective_inline_style(inner: &mut ViewTreeInner, node_id: No
         }
     }
     inner
-        .stylo
+        .style
+        .stylo_mut()
         .apply_mutation(StyloDomMutation::SetInlineStyle {
             node: stylo_id,
             css,

@@ -36,7 +36,7 @@ impl ViewTreeInner {
     }
 
     pub(crate) fn mark_restyle_pending(&mut self) {
-        self.stylo_dirty = true;
+        self.style.mark_stylo_dirty();
         self.dirty.mark_restyle_paint_dirty();
     }
 
@@ -94,7 +94,7 @@ impl ViewTree {
     #[must_use]
     pub fn perf_scene_stats(&self) -> SceneBuildPerfStats {
         let inner = self.inner.borrow();
-        let sc = inner.stylo.perf_counters();
+        let sc = inner.style.stylo().perf_counters();
         let tc = inner.text_engine.perf_counters();
         let dc = inner.dirty.perf_stats();
         SceneBuildPerfStats {
@@ -112,7 +112,7 @@ impl ViewTree {
     pub fn reset_perf_scene_stats(&mut self) {
         let mut inner = self.inner.borrow_mut();
         inner.dirty.reset_perf_stats();
-        inner.stylo.reset_perf_counters();
+        inner.style.stylo_mut().reset_perf_counters();
         inner.text_engine.reset_perf_counters();
     }
 
@@ -129,15 +129,15 @@ impl ViewTree {
         refresh_dirty_canvases(self);
 
         let mut inner = self.inner.borrow_mut();
-        let (clear_color, prop_node) = crate::view_tree::sync::resolve_canvas_clear_color(&inner);
-        inner.propagated_canvas_node = prop_node;
+        let (clear_color, prop_node) = inner.style.resolve_canvas_clear_color();
+        inner.style.set_propagated_canvas_node(prop_node);
         inner.dirty.set_current_paint_viewport(LayoutRect {
             x: 0.0,
             y: 0.0,
             width: viewport_w as f32,
             height: viewport_h as f32,
         });
-        let scale = inner.scale_factor.clamp(1.0, 4.0);
+        let scale = inner.style.scale_factor().clamp(1.0, 4.0);
         let phys_w = ((viewport_w as f32 * scale).round() as u32).max(1);
         let phys_h = ((viewport_h as f32 * scale).round() as u32).max(1);
         let same_sig = inner
@@ -206,7 +206,7 @@ fn commit_rebuilt_scene_damage(
 ) -> FrameDamageOutput {
     rebuild_full_scene_into(inner, viewport_w, viewport_h, clear_color, scene);
     inner.clear_paint_dirty();
-    let scale_now = inner.scale_factor;
+    let scale_now = inner.style.scale_factor();
     inner
         .dirty
         .commit_rebuilt_damage(viewport_w, viewport_h, scale_now, scene, scroll_hint)
@@ -238,7 +238,7 @@ pub(crate) fn finalize_stylo_node_dirty(
         && prev_sc == next_sc
         && prev_group_op == next_group_op
         && !inner.sparse.active_transitions.contains_key(&vid)
-        && !inner.keyframes.has_node(vid)
+        && !inner.style.has_keyframe_node(vid)
     {
         inner.mark_node_paint_only_dirty(vid);
     } else {
@@ -264,7 +264,7 @@ fn rebuild_full_scene_into(
     clear_color: Color,
     scene: &mut PaintScene,
 ) {
-    let scale = inner.scale_factor;
+    let scale = inner.style.scale_factor();
     inner
         .dirty
         .begin_frame_cache(viewport_w, viewport_h, scale, clear_color);

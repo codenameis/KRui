@@ -193,7 +193,7 @@ impl ViewTree {
         let prep = {
             let mut inner = self.inner.borrow_mut();
             inner.interaction.set_last_pointer_pos(Some((x, y)));
-            if inner.stylo_dirty {
+            if inner.style.is_stylo_dirty() {
                 crate::view_tree::sync::flush_pending_restyle(&mut inner);
             }
             let target = inner
@@ -298,7 +298,7 @@ impl ViewTree {
             let prev = inner.interaction.last_pointer_pos().unwrap_or((x, y));
             let delta = (x - prev.0, y - prev.1);
             inner.interaction.set_last_pointer_pos(Some((x, y)));
-            if inner.stylo_dirty {
+            if inner.style.is_stylo_dirty() {
                 crate::view_tree::sync::flush_pending_restyle(&mut inner);
             }
             if let Some(cap_id) = inner.interaction.effective_pointer_capture() {

@@ -385,7 +385,7 @@ fn ensure_node_shaped_text_layout(
     world_rect: LayoutRect,
     showing_placeholder: bool,
 ) -> Option<ShapedNodeTextMeta> {
-    let current_scale_pct = (inner.scale_factor.clamp(1.0, 4.0) * 100.0).round() as u32;
+    let current_scale_pct = (inner.style.scale_factor().clamp(1.0, 4.0) * 100.0).round() as u32;
     let (max_w, width_key) = compute_shaped_width_key(role, style, world_rect.width);
     let rich_opt = (!showing_placeholder)
         .then(|| inner.sparse.rich_spans.get(&node_id).cloned())
@@ -401,7 +401,7 @@ fn ensure_node_shaped_text_layout(
         extract_node_display_and_meta(inner, node_id, showing_placeholder, shaped_key)?;
 
     if need_reshape && (rich_opt.is_some() || !display_string.is_empty()) {
-        let scale = inner.scale_factor;
+        let scale = inner.style.scale_factor();
         let shaped = match rich_opt.as_deref() {
             Some(spans) => inner
                 .text_engine

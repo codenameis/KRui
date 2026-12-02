@@ -67,11 +67,8 @@ use krui_a11y::AccessibilityEngine;
 use krui_layout::LayoutEngine;
 use krui_signals::{FrameClock, Scope, Signal};
 use krui_style::{
-    ColorDepthBits, ColorScheme, ColorSchemePreference, CompiledStyle, DisplayShape,
-    ReducedMotionPreference, RootProfileAttrs, TierProfile,
-};
-use krui_stylo_bridge::{
-    DeviceConfig, StyleSheetHandle, StyloDomMutation, StyloNodeId, StyloStyleEngine,
+    ColorDepthBits, CompiledStyle, DisplayShape, ReducedMotionPreference, RootProfileAttrs,
+    TierProfile,
 };
 use krui_text::TextEngine;
 use node::{resolve_tag_semantic_role, sync_node_text_context, ElementNode};
@@ -79,16 +76,10 @@ use sparse_tables::{
     attach_compiled_node_to_parent, init_sparse_for_compiled_node, SparseComponents,
 };
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
 
 /// Shared interior state of a `ViewTree` so fine-grained signal `Effect`s can mutate
 /// specific node paint/layout slots in constant time without tree diffing.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Retained ViewTree state holds independent dirty/lifecycle/focus flags"
-)]
 pub(crate) struct ViewTreeInner {
     pub(crate) nodes: Vec<ElementNode>,
     pub(crate) sparse: SparseComponents,
@@ -99,29 +90,9 @@ pub(crate) struct ViewTreeInner {
     pub(crate) layout_engine: LayoutEngine,
     pub(crate) text_engine: TextEngine,
     pub(crate) a11y_engine: AccessibilityEngine,
-    pub(crate) last_viewport: (f32, f32),
     pub(crate) interaction: input::interaction_state::InteractionState,
-    pub(crate) stylo: StyloStyleEngine,
-    pub(crate) stylo_doc_root: StyloNodeId,
-    pub(crate) stylo_body_root: StyloNodeId,
-    pub(crate) stylo_to_view: HashMap<StyloNodeId, NodeId>,
-    pub(crate) stylo_dirty: bool,
-    pub(crate) fonts_keyframes_dirty: bool,
-    pub(crate) doc_sheet_handles: Vec<StyleSheetHandle>,
-    pub(crate) doc_sheet_hash: Option<u64>,
-    pub(crate) propagated_canvas_node: Option<NodeId>,
-    pub(crate) color_scheme_pref: ColorSchemePreference,
-    pub(crate) system_color_scheme: ColorScheme,
-    pub(crate) reduced_motion_pref: ReducedMotionPreference,
-    pub(crate) os_reduced_motion: bool,
-    pub(crate) embedded_fonts: HashMap<String, Arc<[u8]>>,
-    pub(crate) asset_loader: Option<Arc<dyn krui_ui_types::AssetLoader>>,
-    pub(crate) svg_src_cache: HashMap<String, crate::SvgVectorTemplate>,
-    pub(crate) scale_factor: f32,
+    pub(crate) style: style_bridge::style_state::StyleSyncState,
     pub(crate) dirty: paint_scene::dirty_tracker::DirtyTracker,
-    pub(crate) viewport_insets: insets::ViewportInsets,
-    pub(crate) animations_paused: bool,
-    pub(crate) keyframes: keyframes_driver::KeyframeDriver,
     pub(crate) fixed_nodes: Vec<NodeId>,
     pub(crate) open_popovers: Vec<NodeId>,
     pub(crate) mount_batch_depth: u32,
@@ -174,17 +145,6 @@ impl Default for ViewTree {
 impl ViewTree {
     /// Creates an empty `ViewTree`.
     pub fn new() -> Self {
-        let mut stylo = StyloStyleEngine::new(DeviceConfig {
-            unstyled: true,
-            ..DeviceConfig::default()
-        });
-        let stylo_doc_root = stylo.alloc_element("html");
-        let stylo_body_root = stylo.alloc_element("body");
-        stylo.set_root_element(stylo_doc_root);
-        stylo.apply_mutation(StyloDomMutation::AppendChild {
-            parent: stylo_doc_root,
-            child: stylo_body_root,
-        });
         Self {
             inner: Rc::new(RefCell::new(ViewTreeInner {
                 nodes: Vec::with_capacity(64),
@@ -196,29 +156,9 @@ impl ViewTree {
                 layout_engine: LayoutEngine::new(),
                 text_engine: TextEngine::new(),
                 a11y_engine: AccessibilityEngine::new(),
-                last_viewport: (1024.0, 768.0),
                 interaction: input::interaction_state::InteractionState::default(),
-                stylo,
-                stylo_doc_root,
-                stylo_body_root,
-                stylo_to_view: HashMap::new(),
-                stylo_dirty: true,
-                fonts_keyframes_dirty: true,
-                doc_sheet_handles: Vec::new(),
-                doc_sheet_hash: None,
-                propagated_canvas_node: None,
-                color_scheme_pref: ColorSchemePreference::System,
-                system_color_scheme: ColorScheme::Light,
-                reduced_motion_pref: ReducedMotionPreference::System,
-                os_reduced_motion: false,
-                embedded_fonts: HashMap::new(),
-                asset_loader: None,
-                svg_src_cache: HashMap::new(),
-                scale_factor: 1.0,
+                style: style_bridge::style_state::StyleSyncState::new(),
                 dirty: paint_scene::dirty_tracker::DirtyTracker::default(),
-                viewport_insets: insets::ViewportInsets::default(),
-                animations_paused: false,
-                keyframes: keyframes_driver::KeyframeDriver::default(),
                 fixed_nodes: Vec::new(),
                 open_popovers: Vec::new(),
                 mount_batch_depth: 0,
@@ -421,13 +361,8 @@ impl ViewTree {
 
     /// Updates the display HiDPI scale factor (`1.0..=4.0`), marking text layouts dirty when changed.
     pub fn set_scale_factor(&mut self, scale_factor: f32) {
-        let clamped = scale_factor.clamp(1.0, 4.0);
         let mut inner = self.inner.borrow_mut();
-        if (inner.scale_factor - clamped).abs() > 0.005 {
-            inner.scale_factor = clamped;
-            let (vw, vh) = inner.last_viewport;
-            inner.stylo.set_viewport(vw, vh, clamped);
-            inner.stylo_dirty = true;
+        if inner.style.set_scale_factor(scale_factor) {
             for node in inner.nodes.iter_mut().filter(|n| n.alive()) {
                 node.set_text_dirty(true);
             }
@@ -465,15 +400,7 @@ impl ViewTree {
     /// Updates CSS viewport dimensions, DPR, and media-query state on the Stylo engine.
     pub fn set_root_attribute(&mut self, name: &str, value: Option<&str>) {
         let mut inner = self.inner.borrow_mut();
-        let root_sid = inner.stylo_doc_root;
-        inner
-            .stylo
-            .apply_mutation(StyloDomMutation::SetSingleAttribute {
-                node: root_sid,
-                name: name.to_string(),
-                value: value.map(str::to_string),
-            });
-        inner.stylo_dirty = true;
+        inner.style.set_root_attribute(name, value);
         inner.mark_dirty();
     }
 

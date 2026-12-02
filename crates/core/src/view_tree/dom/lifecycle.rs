@@ -2,7 +2,6 @@
 
 use crate::view_tree::{A11yId, NodeId, ViewTree, ViewTreeInner};
 use krui_signals::{Effect, Scope};
-use krui_stylo_bridge::StyloDomMutation;
 
 impl ViewTreeInner {
     pub(crate) fn reset_for_replace_root(
@@ -23,18 +22,11 @@ impl ViewTreeInner {
                 }
             }
         }
-        for sid in to_dispose {
-            self.stylo
-                .apply_mutation(StyloDomMutation::DisposeSubtree(sid));
-        }
-        self.stylo_to_view.clear();
-        self.propagated_canvas_node = None;
-        self.keyframes.clear_all();
+        self.style.reset_for_tree_replace(&to_dispose);
         self.fixed_nodes.clear();
         self.open_popovers.clear();
         self.mount_batch_depth = 0;
         self.pending_mount_selector_eval = false;
-        self.stylo_dirty = true;
         let (leftover_effects, leftover_scopes) = self.sparse.clear_all_for_reset();
         self.nodes.clear();
         self.free_nodes.clear();
@@ -51,14 +43,10 @@ pub(crate) fn release_node_slot(
     inner: &mut ViewTreeInner,
     id: NodeId,
 ) -> (Vec<Effect>, Vec<Scope>) {
-    if inner.propagated_canvas_node == Some(id) {
-        inner.propagated_canvas_node = None;
-    }
     inner.fixed_nodes.retain(|&fid| fid != id);
     inner.open_popovers.retain(|&pid| pid != id);
     inner.interaction.release_unmounted_node(id);
     inner.a11y_engine.unregister_focusable(A11yId::from(id).0);
-    inner.keyframes.purge_node(id);
     let (effects, scopes) = inner.sparse.purge_node(id);
     inner.dirty.remove_cached_node(id);
     let idx = id.index as usize;
@@ -75,17 +63,9 @@ pub(crate) fn release_node_slot(
             (tn, sn, ts)
         })
         .unwrap_or((None, None, None));
-    if let Some(ts) = text_stylo_to_dispose {
-        inner
-            .stylo
-            .apply_mutation(StyloDomMutation::DisposeSubtree(ts));
-    }
-    if let Some(sn) = stylo_to_dispose {
-        inner.stylo_to_view.remove(&sn);
-        inner
-            .stylo
-            .apply_mutation(StyloDomMutation::DisposeSubtree(sn));
-    }
+    inner
+        .style
+        .dispose_node_stylo(id, stylo_to_dispose, text_stylo_to_dispose);
     if let Some(tn) = taffy_to_remove {
         inner.layout_engine.remove_node(tn);
     }

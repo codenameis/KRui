@@ -484,17 +484,7 @@ pub(crate) fn attach_compiled_node_to_parent(
                     (sn, ts)
                 })
                 .unwrap_or((None, None));
-            if let Some(ts) = orphan_ts {
-                inner
-                    .stylo
-                    .apply_mutation(krui_stylo_bridge::StyloDomMutation::DisposeSubtree(ts));
-            }
-            if let Some(sn) = orphan_sn {
-                inner.stylo_to_view.remove(&sn);
-                inner
-                    .stylo
-                    .apply_mutation(krui_stylo_bridge::StyloDomMutation::DisposeSubtree(sn));
-            }
+            inner.style.dispose_stylo_subtrees(orphan_sn, orphan_ts);
             inner.layout_engine.remove_node(taffy_node);
         }
     } else {

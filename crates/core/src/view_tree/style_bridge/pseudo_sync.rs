@@ -64,8 +64,8 @@ fn sync_flow_pseudo(
     existing: Option<NodeId>,
     is_before: bool,
 ) -> bool {
-    let content = inner.stylo.pseudo_content(host_stylo, kind);
-    let layout_opt = inner.stylo.pseudo_layout_style(host_stylo, kind);
+    let content = inner.style.stylo().pseudo_content(host_stylo, kind);
+    let layout_opt = inner.style.stylo().pseudo_layout_style(host_stylo, kind);
     let active = content.is_some()
         && layout_opt
             .as_ref()
@@ -79,14 +79,16 @@ fn sync_flow_pseudo(
     }
     let mut layout = layout_opt.unwrap_or_default();
     let mut paint = inner
-        .stylo
+        .style
+        .stylo()
         .pseudo_paint_style(host_stylo, kind)
         .unwrap_or_default();
     let text = inner
-        .stylo
+        .style
+        .stylo()
         .pseudo_text_style(host_stylo, kind)
         .map_or_else(TextStyle::default, |(t, _)| t);
-    let meta = inner.stylo.pseudo_box_meta(host_stylo, kind);
+    let meta = inner.style.stylo().pseudo_box_meta(host_stylo, kind);
     apply_box_meta_fields(&mut layout, &mut paint, meta);
 
     let (pid, taffy_node, created) = match existing {
@@ -207,10 +209,12 @@ fn sync_backdrop_pseudo(
         return false;
     }
     let paint_opt = inner
-        .stylo
+        .style
+        .stylo()
         .pseudo_paint_style(host_stylo, PseudoElementKind::Backdrop);
     let meta = inner
-        .stylo
+        .style
+        .stylo()
         .pseudo_box_meta(host_stylo, PseudoElementKind::Backdrop);
     let visible = paint_opt.is_some_and(|p| {
         meta.is_none_or(|m| m.display != DisplayMode::None)

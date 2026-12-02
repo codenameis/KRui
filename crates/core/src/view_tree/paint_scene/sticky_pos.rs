@@ -86,8 +86,8 @@ fn resolve_scrollport_rect(
     LayoutRect {
         x: 0.0,
         y: 0.0,
-        width: inner.last_viewport.0.max(1.0),
-        height: inner.last_viewport.1.max(1.0),
+        width: inner.style.last_viewport().0.max(1.0),
+        height: inner.style.last_viewport().1.max(1.0),
     }
 }
 

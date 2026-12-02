@@ -115,7 +115,7 @@ impl StyleResolver for StyloRuntimeResolver<'_> {
 /// Feeds laid-out content-box dimensions of CSS `container-type` elements back into Stylo
 /// and flushes any resulting `@container` descendant restyles.
 pub(crate) fn sync_container_sizes_and_restyle(inner: &mut ViewTreeInner) -> bool {
-    if !inner.stylo.has_container_queries() {
+    if !inner.style.stylo().has_container_queries() {
         return false;
     }
     let updates: Vec<(NodeId, StyloNodeId, Option<f32>, Option<f32>)> = inner
@@ -127,7 +127,7 @@ pub(crate) fn sync_container_sizes_and_restyle(inner: &mut ViewTreeInner) -> boo
             }
             let sid = n.stylo_node?;
             let tn = n.taffy_node?;
-            let (track_inline, track_block) = inner.stylo.container_type_axes(sid);
+            let (track_inline, track_block) = inner.style.stylo().container_type_axes(sid);
             if !track_inline && !track_block {
                 return None;
             }
@@ -149,12 +149,16 @@ pub(crate) fn sync_container_sizes_and_restyle(inner: &mut ViewTreeInner) -> boo
     }
     let mut any_changed = false;
     for (_vid, sid, w_opt, h_opt) in updates {
-        if inner.stylo.set_container_size(sid, w_opt, h_opt) {
+        if inner
+            .style
+            .stylo_mut()
+            .set_container_size(sid, w_opt, h_opt)
+        {
             any_changed = true;
         }
     }
     if any_changed {
-        inner.stylo_dirty = true;
+        inner.style.mark_stylo_dirty();
         flush_pending_restyle(inner);
     }
     any_changed

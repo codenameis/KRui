@@ -57,11 +57,11 @@ impl ViewTree {
 fn run_layout_pass(inner: &mut ViewTreeInner, vw: f32, vh: f32) -> bool {
     let ViewTreeInner {
         layout_engine,
-        stylo,
+        style,
         text_engine,
         ..
     } = inner;
-    layout_engine.compute_if_dirty_with_stylo(stylo, vw, vh, |ctx, max_w| {
+    layout_engine.compute_if_dirty_with_stylo(style.stylo_mut(), vw, vh, |ctx, max_w| {
         let mw = if ctx.single_line { None } else { max_w };
         if let Some(spans) = ctx.rich_spans.as_deref().filter(|s| !s.is_empty()) {
             text_engine.measure_rich_text(spans, &ctx.text_style, mw)
@@ -81,7 +81,7 @@ pub(crate) fn relayout_roots_if_dirty(
     let (vw, vh) = (viewport_w as f32, viewport_h as f32);
     let _ = crate::view_tree::sync::sync_viewport_and_flush_restyle(inner, vw, vh);
     let mut did_relayout = run_layout_pass(inner, vw, vh);
-    if did_relayout || inner.stylo.has_container_queries() {
+    if did_relayout || inner.style.stylo().has_container_queries() {
         for _ in 0..4 {
             if !crate::view_tree::style_bridge::resolver::sync_container_sizes_and_restyle(inner) {
                 break;
@@ -435,7 +435,7 @@ fn compute_paint_and_transform(
     (parent_opacity, inherited_text_color): (f32, Option<Color>),
 ) -> Option<(krui_style::PaintStyle, Option<Color>, f32, Affine2)> {
     let mut effective_paint = inner.resolve_transitioned_node_paint(node_id, raw_paint);
-    if inner.propagated_canvas_node == Some(node_id)
+    if inner.style.propagated_canvas_node() == Some(node_id)
         && effective_paint.background_gradient.is_none()
         && effective_paint.radial_gradient.is_none()
         && effective_paint.conic_gradient.is_none()

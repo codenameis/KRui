@@ -153,7 +153,7 @@ pub(crate) fn commit_node_layout_transition(
     next_fs: f32,
 ) -> Option<(LayoutStyle, f32)> {
     let next_target = (next_layout, next_fs);
-    if inner.animations_paused || !spec.has_layout_transition() {
+    if inner.style.animations_paused() || !spec.has_layout_transition() {
         inner
             .sparse
             .last_target_layouts

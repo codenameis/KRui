@@ -233,7 +233,7 @@ pub(crate) fn record_scroll_slot_and_thumb(
         (prim_start, prim_end),
         (
             frame.layout.scrollbar_width,
-            inner.scale_factor,
+            inner.style.scale_factor(),
             (scene.width, scene.height),
         ),
     );

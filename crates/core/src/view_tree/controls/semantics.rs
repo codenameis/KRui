@@ -137,7 +137,7 @@ pub(crate) fn set_effective_taffy_layout(
     }
     let uses_stylo = inner.node(node_id).is_some_and(|n| n.stylo_node.is_some());
     let has_explicit_override = inner.sparse.layout_slot_nodes.contains(&node_id)
-        || inner.keyframes.has_node(node_id)
+        || inner.style.has_keyframe_node(node_id)
         || inner
             .sparse
             .active_layout_transitions

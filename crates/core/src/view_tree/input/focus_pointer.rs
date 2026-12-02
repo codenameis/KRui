@@ -67,7 +67,7 @@ pub(crate) fn apply_pointer_down_at_opts(
     bool,
 ) {
     inner.interaction.set_last_pointer_pos(Some((x, y)));
-    if inner.stylo_dirty {
+    if inner.style.is_stylo_dirty() {
         crate::view_tree::sync::flush_pending_restyle(inner);
     }
     if let Some((select_id, row_opt)) = hit_select_popup_row(inner, x, y) {

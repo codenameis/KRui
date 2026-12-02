@@ -25,7 +25,7 @@ impl ViewTree {
         inner.mount_batch_depth = inner.mount_batch_depth.saturating_sub(1);
         if inner.mount_batch_depth == 0 {
             inner.pending_mount_selector_eval = false;
-            let (vw, vh) = inner.last_viewport;
+            let (vw, vh) = inner.style.last_viewport();
             crate::view_tree::sync::sync_viewport_and_flush_restyle(&mut inner, vw, vh);
         }
     }
@@ -333,7 +333,7 @@ impl ViewTree {
     /// Returns the appropriate OS cursor shape for the captured or hovered element.
     pub fn hovered_cursor_kind(&self) -> HoveredCursorKind {
         let mut inner = self.inner.borrow_mut();
-        if inner.stylo_dirty {
+        if inner.style.is_stylo_dirty() {
             crate::view_tree::sync::flush_pending_restyle(&mut inner);
         }
         if let Some(cap_id) = inner.interaction.pointer_capture() {

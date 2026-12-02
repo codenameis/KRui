@@ -326,19 +326,11 @@ fn extract_remount_snapshot(
             }
         }
     }
-    for sid in to_dispose {
-        inner
-            .stylo
-            .apply_mutation(krui_stylo_bridge::StyloDomMutation::DisposeSubtree(sid));
-    }
-    inner.stylo_to_view.clear();
-    inner.propagated_canvas_node = None;
-    inner.keyframes.clear_all();
+    inner.style.reset_for_tree_replace(&to_dispose);
     inner.fixed_nodes.clear();
     inner.open_popovers.clear();
     inner.mount_batch_depth = 0;
     inner.pending_mount_selector_eval = false;
-    inner.stylo_dirty = true;
     let old_nodes = std::mem::take(&mut inner.nodes);
     let old_edits = std::mem::take(&mut inner.sparse.text_edits);
     let old_scrolls = std::mem::take(&mut inner.sparse.scrolls);

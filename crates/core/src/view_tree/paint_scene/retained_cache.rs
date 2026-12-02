@@ -84,14 +84,14 @@ impl SubtreeEnvKey {
             .map(f32::to_bits),
             opacity_bits: env.opacity.to_bits(),
             inherited_color_rgba: env.inherited_color.map(|c| [c.r, c.g, c.b, c.a]),
-            scale_factor_bits: inner.scale_factor.to_bits(),
+            scale_factor_bits: inner.style.scale_factor().to_bits(),
             viewport_bits: [
                 vp.x.to_bits(),
                 vp.y.to_bits(),
                 vp.width.to_bits(),
                 vp.height.to_bits(),
             ],
-            propagated_canvas_idx: inner.propagated_canvas_node.map(|n| n.index),
+            propagated_canvas_idx: inner.style.propagated_canvas_node().map(|n| n.index),
         })
     }
 }
@@ -192,7 +192,7 @@ pub(crate) fn node_is_cache_hostile(inner: &ViewTreeInner, id: NodeId) -> bool {
         || is_top_layer_node(inner, id)
         || inner.a11y_engine.focused_id() == Some(A11yId::from(id).0)
         || inner.sparse.active_transitions.contains_key(&id)
-        || inner.keyframes.has_node(id)
+        || inner.style.has_keyframe_node(id)
     {
         return true;
     }
@@ -408,6 +408,6 @@ pub(crate) fn record_node_slot_if_active(
         *env,
         is_sc,
         slice,
-        (inner.scale_factor, (scene.width, scene.height)),
+        (inner.style.scale_factor(), (scene.width, scene.height)),
     );
 }

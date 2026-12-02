@@ -242,7 +242,7 @@ pub(crate) fn resolve_ime_local_caret_rect(
     eff_rect: LayoutRect,
     caret_width: f32,
 ) -> Option<LayoutRect> {
-    let scale_pct = (inner.scale_factor.clamp(1.0, 4.0) * 100.0).round() as u32;
+    let scale_pct = (inner.style.scale_factor().clamp(1.0, 4.0) * 100.0).round() as u32;
     let (role, disp, caret_ch, style, eff_bw, max_w, shaped_key, need) =
         extract_ime_node_shape_state(inner, nid, eff_rect, scale_pct)?;
     let empty_lh = inner.text_engine.measure_empty_line_height(&style.text);
@@ -349,7 +349,7 @@ fn shape_ime_node(
         .node(nid)
         .map_or(krui_a11y::SemanticRole::TextInput, |n| n.role);
     let eff_text = crate::view_tree::content_box::effective_node_text_style(role, style.text);
-    let scale = inner.scale_factor;
+    let scale = inner.style.scale_factor();
     let shaped = inner
         .text_engine
         .shape_styled_text(display_string, &eff_text, max_w, scale);

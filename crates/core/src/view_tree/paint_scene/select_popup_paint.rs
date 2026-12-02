@@ -146,10 +146,12 @@ fn emit_single_select_popup_row(
     };
     let mut row_text_style = *text_style;
     row_text_style.text_align = krui_style::TextAlign::Left;
-    let shaped =
-        inner
-            .text_engine
-            .shape_styled_text(disp, &row_text_style, None, inner.scale_factor);
+    let shaped = inner.text_engine.shape_styled_text(
+        disp,
+        &row_text_style,
+        None,
+        inner.style.scale_factor(),
+    );
     let text_y = row_y + ((SELECT_POPUP_ROW_HEIGHT_PX - shaped.measured_height) * 0.5).max(2.0);
     scene.primitives.push(DrawPrimitive::TextGlyphs {
         origin_x: geom.popup_rect.x + SELECT_POPUP_TEXT_INSET_X_PX,

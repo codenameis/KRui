@@ -1,0 +1,488 @@
+//! Encapsulated Stylo CSS engine, DOM mapping, stylesheets, theme/motion preferences,
+//! embedded font/SVG assets, viewport/DPR metrics, and `@keyframes` animation driver state.
+
+use super::insets::ViewportInsets;
+use super::keyframes_driver::KeyframeDriver;
+use crate::media::SvgVectorTemplate;
+use crate::view_tree::NodeId;
+use krui_style::{
+    Color, ColorScheme, ColorSchemePreference, FontFaceRule, ReducedMotionPreference,
+};
+use krui_stylo_bridge::{
+    DeviceConfig, RestyleReport, StyleSheetHandle, StyleSheetOrigin, StyloDomMutation, StyloNodeId,
+    StyloStyleEngine,
+};
+use krui_ui_types::AssetLoader;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug)]
+struct StyloDirtyFlags {
+    style: bool,
+    fonts_keyframes: bool,
+}
+
+/// Consolidated CSS, Stylo, theme, font/SVG asset, viewport, and keyframe state owned by `ViewTreeInner`.
+pub(crate) struct StyleSyncState {
+    stylo: StyloStyleEngine,
+    stylo_doc_root: StyloNodeId,
+    stylo_body_root: StyloNodeId,
+    stylo_to_view: HashMap<StyloNodeId, NodeId>,
+    dirty: StyloDirtyFlags,
+    doc_sheet_handles: Vec<StyleSheetHandle>,
+    doc_sheet_hash: Option<u64>,
+    propagated_canvas_node: Option<NodeId>,
+    color_scheme_pref: ColorSchemePreference,
+    system_color_scheme: ColorScheme,
+    reduced_motion_pref: ReducedMotionPreference,
+    os_reduced_motion: bool,
+    embedded_fonts: HashMap<String, Arc<[u8]>>,
+    asset_loader: Option<Arc<dyn AssetLoader>>,
+    svg_src_cache: HashMap<String, SvgVectorTemplate>,
+    scale_factor: f32,
+    last_viewport: (f32, f32),
+    viewport_insets: ViewportInsets,
+    animations_paused: bool,
+    keyframes: KeyframeDriver,
+}
+
+impl Default for StyleSyncState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StyleSyncState {
+    pub(crate) fn new() -> Self {
+        let mut stylo = StyloStyleEngine::new(DeviceConfig {
+            unstyled: true,
+            ..DeviceConfig::default()
+        });
+        let stylo_doc_root = stylo.alloc_element("html");
+        let stylo_body_root = stylo.alloc_element("body");
+        stylo.set_root_element(stylo_doc_root);
+        stylo.apply_mutation(StyloDomMutation::AppendChild {
+            parent: stylo_doc_root,
+            child: stylo_body_root,
+        });
+        Self {
+            stylo,
+            stylo_doc_root,
+            stylo_body_root,
+            stylo_to_view: HashMap::new(),
+            dirty: StyloDirtyFlags {
+                style: true,
+                fonts_keyframes: true,
+            },
+            doc_sheet_handles: Vec::new(),
+            doc_sheet_hash: None,
+            propagated_canvas_node: None,
+            color_scheme_pref: ColorSchemePreference::System,
+            system_color_scheme: ColorScheme::Light,
+            reduced_motion_pref: ReducedMotionPreference::System,
+            os_reduced_motion: false,
+            embedded_fonts: HashMap::new(),
+            asset_loader: None,
+            svg_src_cache: HashMap::new(),
+            scale_factor: 1.0,
+            last_viewport: (1024.0, 768.0),
+            viewport_insets: ViewportInsets::default(),
+            animations_paused: false,
+            keyframes: KeyframeDriver::default(),
+        }
+    }
+
+    pub(crate) fn reset_for_tree_replace(&mut self, to_dispose: &[StyloNodeId]) {
+        for &sid in to_dispose {
+            self.stylo
+                .apply_mutation(StyloDomMutation::DisposeSubtree(sid));
+        }
+        self.stylo_to_view.clear();
+        self.propagated_canvas_node = None;
+        self.keyframes.clear_all();
+        self.dirty.style = true;
+    }
+
+    pub(crate) fn dispose_node_stylo(
+        &mut self,
+        id: NodeId,
+        stylo_node: Option<StyloNodeId>,
+        text_stylo_node: Option<StyloNodeId>,
+    ) {
+        if self.propagated_canvas_node == Some(id) {
+            self.propagated_canvas_node = None;
+        }
+        self.keyframes.purge_node(id);
+        self.dispose_stylo_subtrees(stylo_node, text_stylo_node);
+    }
+
+    pub(crate) fn dispose_stylo_subtrees(
+        &mut self,
+        stylo_node: Option<StyloNodeId>,
+        text_stylo_node: Option<StyloNodeId>,
+    ) {
+        if let Some(ts) = text_stylo_node {
+            self.stylo
+                .apply_mutation(StyloDomMutation::DisposeSubtree(ts));
+        }
+        if let Some(sn) = stylo_node {
+            self.stylo_to_view.remove(&sn);
+            self.stylo
+                .apply_mutation(StyloDomMutation::DisposeSubtree(sn));
+        }
+    }
+
+    pub(crate) fn replace_synthetic_text_stylo(
+        &mut self,
+        prev_sid: Option<StyloNodeId>,
+        node_id: NodeId,
+        non_empty: bool,
+    ) -> StyloNodeId {
+        if let Some(prev) = prev_sid {
+            self.stylo_to_view.remove(&prev);
+            self.stylo
+                .apply_mutation(StyloDomMutation::DisposeSubtree(prev));
+        }
+        let text_sid = self.stylo.alloc_text(non_empty);
+        self.stylo_to_view.insert(text_sid, node_id);
+        self.dirty.style = true;
+        text_sid
+    }
+
+    #[inline]
+    pub(crate) fn stylo(&self) -> &StyloStyleEngine {
+        &self.stylo
+    }
+
+    #[inline]
+    pub(crate) fn stylo_mut(&mut self) -> &mut StyloStyleEngine {
+        &mut self.stylo
+    }
+
+    #[inline]
+    pub(crate) fn stylo_body_root(&self) -> StyloNodeId {
+        self.stylo_body_root
+    }
+
+    #[inline]
+    pub(crate) fn view_for_stylo(&self, sid: StyloNodeId) -> Option<NodeId> {
+        self.stylo_to_view.get(&sid).copied()
+    }
+
+    #[inline]
+    pub(crate) fn register_stylo_node(&mut self, sid: StyloNodeId, vid: NodeId) {
+        self.stylo_to_view.insert(sid, vid);
+    }
+
+    #[inline]
+    pub(crate) fn is_stylo_dirty(&self) -> bool {
+        self.dirty.style
+    }
+
+    #[inline]
+    pub(crate) fn mark_stylo_dirty(&mut self) {
+        self.dirty.style = true;
+    }
+
+    #[inline]
+    pub(crate) fn needs_restyle(&self) -> bool {
+        self.dirty.style || self.dirty.fonts_keyframes
+    }
+
+    pub(crate) fn take_restyle_report(&mut self) -> (bool, RestyleReport) {
+        let sync_kf_fonts = self.dirty.fonts_keyframes;
+        let report = self.stylo.restyle();
+        self.dirty.style = false;
+        self.dirty.fonts_keyframes = false;
+        (sync_kf_fonts, report)
+    }
+
+    pub(crate) fn set_root_attribute(&mut self, name: &str, value: Option<&str>) {
+        self.stylo
+            .apply_mutation(StyloDomMutation::SetSingleAttribute {
+                node: self.stylo_doc_root,
+                name: name.to_string(),
+                value: value.map(str::to_string),
+            });
+        self.dirty.style = true;
+    }
+
+    pub(crate) fn add_author_stylesheet(&mut self, css: &str) -> StyleSheetHandle {
+        let handle = self.stylo.add_stylesheet(StyleSheetOrigin::Author, css);
+        self.dirty.style = true;
+        self.dirty.fonts_keyframes = true;
+        handle
+    }
+
+    pub(crate) fn set_document_stylesheets(
+        &mut self,
+        sheets: &[&str],
+        next_hash: u64,
+        prelude: &str,
+    ) -> bool {
+        if self.doc_sheet_hash == Some(next_hash) {
+            return false;
+        }
+        let old = std::mem::take(&mut self.doc_sheet_handles);
+        for h in old {
+            let _ = self.stylo.remove_stylesheet(h);
+        }
+        if !sheets.is_empty() {
+            let order_h = self.stylo.add_stylesheet(StyleSheetOrigin::Author, prelude);
+            self.doc_sheet_handles.push(order_h);
+        }
+        for s in sheets {
+            let h = self.stylo.add_stylesheet(StyleSheetOrigin::Author, s);
+            self.doc_sheet_handles.push(h);
+        }
+        self.doc_sheet_hash = Some(next_hash);
+        self.dirty.style = true;
+        self.dirty.fonts_keyframes = true;
+        true
+    }
+
+    pub(crate) fn replace_author_stylesheets(
+        &mut self,
+        sheets: &[&str],
+        next_hash: u64,
+        prelude: &str,
+    ) {
+        self.stylo.clear_author_stylesheets();
+        self.doc_sheet_handles.clear();
+        if !sheets.is_empty() {
+            let order_h = self.stylo.add_stylesheet(StyleSheetOrigin::Author, prelude);
+            self.doc_sheet_handles.push(order_h);
+        }
+        for s in sheets {
+            let h = self.stylo.add_stylesheet(StyleSheetOrigin::Author, s);
+            self.doc_sheet_handles.push(h);
+        }
+        self.doc_sheet_hash = Some(next_hash);
+        self.dirty.style = true;
+        self.dirty.fonts_keyframes = true;
+    }
+
+    pub(crate) fn set_unstyled(&mut self) {
+        self.stylo.set_unstyled(true);
+        self.dirty.style = true;
+        self.dirty.fonts_keyframes = true;
+    }
+
+    #[inline]
+    pub(crate) fn propagated_canvas_node(&self) -> Option<NodeId> {
+        self.propagated_canvas_node
+    }
+
+    #[inline]
+    pub(crate) fn set_propagated_canvas_node(&mut self, node: Option<NodeId>) {
+        self.propagated_canvas_node = node;
+    }
+
+    pub(crate) fn resolve_canvas_clear_color(&self) -> (Color, Option<NodeId>) {
+        let (color, sid_opt) = self
+            .stylo
+            .resolve_canvas_background(self.stylo_doc_root, self.stylo_body_root);
+        let prop_node = sid_opt.and_then(|sid| self.stylo_to_view.get(&sid).copied());
+        (color, prop_node)
+    }
+
+    pub(crate) fn set_color_scheme_preference(&mut self, pref: ColorSchemePreference) -> bool {
+        if self.color_scheme_pref == pref {
+            return false;
+        }
+        self.color_scheme_pref = pref;
+        let resolved = resolve_color_scheme(self.color_scheme_pref, self.system_color_scheme);
+        self.stylo.set_color_scheme(resolved);
+        self.dirty.style = true;
+        true
+    }
+
+    pub(crate) fn set_system_color_scheme(&mut self, scheme: ColorScheme) -> bool {
+        if self.system_color_scheme == scheme {
+            return false;
+        }
+        self.system_color_scheme = scheme;
+        if self.color_scheme_pref == ColorSchemePreference::System {
+            self.stylo.set_color_scheme(scheme);
+            self.dirty.style = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    #[inline]
+    pub(crate) fn effective_color_scheme(&self) -> ColorScheme {
+        resolve_color_scheme(self.color_scheme_pref, self.system_color_scheme)
+    }
+
+    pub(crate) fn set_reduced_motion_preference(&mut self, pref: ReducedMotionPreference) -> bool {
+        if self.reduced_motion_pref == pref {
+            return false;
+        }
+        let prev_eff = self.effective_reduced_motion();
+        self.reduced_motion_pref = pref;
+        let next_eff = self.effective_reduced_motion();
+        if next_eff != prev_eff {
+            self.set_root_attribute("data-krui-motion", next_eff.then_some("reduce"));
+        }
+        true
+    }
+
+    pub(crate) fn set_os_reduced_motion(&mut self, reduced: bool) -> bool {
+        if self.os_reduced_motion == reduced {
+            return false;
+        }
+        let prev_eff = self.effective_reduced_motion();
+        self.os_reduced_motion = reduced;
+        let next_eff = self.effective_reduced_motion();
+        if next_eff != prev_eff {
+            self.set_root_attribute("data-krui-motion", next_eff.then_some("reduce"));
+        }
+        true
+    }
+
+    #[inline]
+    pub(crate) fn effective_reduced_motion(&self) -> bool {
+        match self.reduced_motion_pref {
+            ReducedMotionPreference::System => self.os_reduced_motion,
+            ReducedMotionPreference::Reduce => true,
+            ReducedMotionPreference::NoPreference => false,
+        }
+    }
+
+    pub(crate) fn insert_embedded_font(&mut self, key: String, bytes: Arc<[u8]>) {
+        self.embedded_fonts.insert(key, bytes);
+        self.dirty.fonts_keyframes = true;
+    }
+
+    pub(crate) fn extract_font_face_rules(&self) -> Vec<FontFaceRule> {
+        let fonts = &self.embedded_fonts;
+        self.stylo
+            .font_face_rules_with(|url| resolve_embedded_font(fonts, url))
+    }
+
+    #[inline]
+    pub(crate) fn asset_loader(&self) -> Option<Arc<dyn AssetLoader>> {
+        self.asset_loader.clone()
+    }
+
+    #[inline]
+    pub(crate) fn set_asset_loader(&mut self, loader: Arc<dyn AssetLoader>) {
+        self.asset_loader = Some(loader);
+    }
+
+    #[inline]
+    pub(crate) fn cached_svg(&self, key: &str) -> Option<SvgVectorTemplate> {
+        self.svg_src_cache.get(key).cloned()
+    }
+
+    #[inline]
+    pub(crate) fn cache_svg(&mut self, key: String, tpl: SvgVectorTemplate) {
+        self.svg_src_cache.insert(key, tpl);
+    }
+
+    #[inline]
+    pub(crate) fn scale_factor(&self) -> f32 {
+        self.scale_factor
+    }
+
+    pub(crate) fn set_scale_factor(&mut self, scale_factor: f32) -> bool {
+        let clamped = scale_factor.clamp(1.0, 4.0);
+        if (self.scale_factor - clamped).abs() <= 0.005 {
+            return false;
+        }
+        self.scale_factor = clamped;
+        let (vw, vh) = self.last_viewport;
+        self.stylo.set_viewport(vw, vh, clamped);
+        self.dirty.style = true;
+        true
+    }
+
+    #[inline]
+    pub(crate) fn last_viewport(&self) -> (f32, f32) {
+        self.last_viewport
+    }
+
+    #[inline]
+    pub(crate) fn set_last_viewport(&mut self, vp: (f32, f32)) {
+        self.last_viewport = vp;
+    }
+
+    pub(crate) fn sync_viewport(&mut self, vw: f32, vh: f32) -> bool {
+        if vw <= 0.0 || vh <= 0.0 {
+            return false;
+        }
+        if self.stylo.set_viewport(vw, vh, self.scale_factor) {
+            self.dirty.style = true;
+        }
+        let (prev_w, prev_h) = self.last_viewport;
+        if (prev_w - vw).abs() > f32::EPSILON || (prev_h - vh).abs() > f32::EPSILON {
+            self.last_viewport = (vw, vh);
+            true
+        } else {
+            false
+        }
+    }
+
+    #[inline]
+    pub(crate) fn viewport_insets(&self) -> ViewportInsets {
+        self.viewport_insets
+    }
+
+    pub(crate) fn set_viewport_insets(&mut self, sanitized: ViewportInsets) -> bool {
+        if self.viewport_insets != sanitized {
+            self.viewport_insets = sanitized;
+            true
+        } else {
+            false
+        }
+    }
+
+    #[inline]
+    pub(crate) fn animations_paused(&self) -> bool {
+        self.animations_paused
+    }
+
+    pub(crate) fn set_animations_paused(&mut self, paused: bool) -> bool {
+        if self.animations_paused != paused {
+            self.animations_paused = paused;
+            true
+        } else {
+            false
+        }
+    }
+
+    #[inline]
+    pub(crate) fn keyframes(&self) -> &KeyframeDriver {
+        &self.keyframes
+    }
+
+    #[inline]
+    pub(crate) fn keyframes_mut(&mut self) -> &mut KeyframeDriver {
+        &mut self.keyframes
+    }
+
+    #[inline]
+    pub(crate) fn has_keyframe_node(&self, id: NodeId) -> bool {
+        self.keyframes.has_node(id)
+    }
+
+    pub(crate) fn sync_keyframe_definitions_from_stylo(&mut self) {
+        let kf_defs = self.stylo.keyframes_defs();
+        self.keyframes.replace_definitions(kf_defs);
+    }
+}
+
+fn resolve_color_scheme(pref: ColorSchemePreference, sys: ColorScheme) -> ColorScheme {
+    match pref {
+        ColorSchemePreference::System => sys,
+        ColorSchemePreference::Light => ColorScheme::Light,
+        ColorSchemePreference::Dark => ColorScheme::Dark,
+    }
+}
+
+fn resolve_embedded_font(fonts: &HashMap<String, Arc<[u8]>>, url: &str) -> Option<Arc<[u8]>> {
+    let trimmed = url.trim_start_matches("./");
+    fonts.get(url).or_else(|| fonts.get(trimmed)).cloned()
+}
