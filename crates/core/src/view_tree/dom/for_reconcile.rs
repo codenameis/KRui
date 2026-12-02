@@ -1,6 +1,8 @@
 //! Keyed `<for>` + `<empty>` reconciliation with zero-clone slice fast-paths for `ViewTree`.
 
-use crate::view_tree::control_flow::{set_anchor_owned_scopes, BranchMountFn};
+use crate::view_tree::control_flow::{
+    set_anchor_owned_scopes, BranchMountFn, ViewTreeReconcileHost,
+};
 use crate::view_tree::{NodeId, ViewTree};
 use krui_signals::{untracked, Effect, Scope, Signal};
 use krui_ui_types::for_reconcile::{
@@ -11,12 +13,13 @@ use std::cell::RefCell;
 use std::hash::Hash;
 use std::rc::Rc;
 
-impl ForReconcileHost for ViewTree {
+impl ForReconcileHost for ViewTreeReconcileHost<'_> {
     type NodeId = NodeId;
+    const TRACKS_OWNED_SCOPES: bool = true;
 
     fn unmount_entry(&mut self, scope: Option<Scope>, nodes: Vec<Self::NodeId>) {
         for nid in nodes {
-            self.unmount(nid);
+            self.0.unmount(nid);
         }
         if let Some(s) = scope {
             s.dispose();
@@ -27,17 +30,19 @@ impl ForReconcileHost for ViewTree {
         &mut self,
         target: AnchorTarget<Self::NodeId>,
         ordered_nodes: &[Self::NodeId],
-        owned_scopes: &[Scope],
+        owned_scopes: Vec<Scope>,
     ) {
-        set_anchor_owned_scopes(self, target.anchor, owned_scopes.to_vec());
-        self.place_nodes_before_anchor(target.parent, target.anchor, ordered_nodes);
-        self.notify_children_selector_mutation(target.parent);
+        set_anchor_owned_scopes(self.0, target.anchor, owned_scopes);
+        self.0
+            .place_nodes_before_anchor(target.parent, target.anchor, ordered_nodes);
+        self.0.notify_children_selector_mutation(target.parent);
     }
 
     fn clear_anchor_empty(&mut self, target: AnchorTarget<Self::NodeId>) {
-        set_anchor_owned_scopes(self, target.anchor, Vec::new());
-        self.place_nodes_before_anchor(target.parent, target.anchor, &[]);
-        self.notify_children_selector_mutation(target.parent);
+        set_anchor_owned_scopes(self.0, target.anchor, Vec::new());
+        self.0
+            .place_nodes_before_anchor(target.parent, target.anchor, &[]);
+        self.0.notify_children_selector_mutation(target.parent);
     }
 }
 
@@ -94,14 +99,20 @@ impl ViewTree {
                         return;
                     };
                     let mut tree = ViewTree { inner: inner_rc };
+                    let mut host = ViewTreeReconcileHost(&mut tree);
+                    let mount_item =
+                        |h: &mut ViewTreeReconcileHost<'_>, p, sig| item_mounter(h.0, p, sig);
+                    let mount_empty = empty_mounter
+                        .as_deref()
+                        .map(|f| move |h: &mut ViewTreeReconcileHost<'_>, p| f(h.0, p));
                     reconcile_for_list(
-                        &mut tree,
+                        &mut host,
                         target,
                         &state,
                         items,
                         &key_fn,
-                        &*item_mounter,
-                        empty_mounter.as_deref(),
+                        &mount_item,
+                        mount_empty.as_ref(),
                     );
                 });
             });
@@ -162,12 +173,12 @@ impl ViewTree {
         let tree_weak = Rc::downgrade(&self.inner);
         let target = AnchorTarget::new(parent, anchor_id);
         let effect = Effect::new(move || {
-            let mut plan = SlicedForPlan::NoOp;
+            let mut plan = SlicedForPlan::noop();
             with_items(&mut |items: &[T]| {
                 plan =
                     untracked(|| plan_sliced_for_update(&state.borrow(), items, &key_fn, &eq_fn));
             });
-            if matches!(plan, SlicedForPlan::NoOp) {
+            if plan.is_noop() {
                 return;
             }
             untracked(|| {
@@ -176,15 +187,21 @@ impl ViewTree {
                         return;
                     };
                     let mut tree = ViewTree { inner: inner_rc };
+                    let mut host = ViewTreeReconcileHost(&mut tree);
+                    let mount_item =
+                        |h: &mut ViewTreeReconcileHost<'_>, p, sig| item_mounter(h.0, p, sig);
+                    let mount_empty = empty_mounter
+                        .as_deref()
+                        .map(|f| move |h: &mut ViewTreeReconcileHost<'_>, p| f(h.0, p));
                     krui_signals::batch(|| {
                         apply_sliced_for_plan(
-                            &mut tree,
+                            &mut host,
                             target,
                             &state,
                             plan,
                             &eq_fn,
-                            &*item_mounter,
-                            empty_mounter.as_deref(),
+                            &mount_item,
+                            mount_empty.as_ref(),
                         );
                     });
                 });

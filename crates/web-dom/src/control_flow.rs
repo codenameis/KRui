@@ -7,22 +7,18 @@ use krui_ui_types::control_flow::{reconcile_if_branch, AnchorTarget, IfBranchHos
 use std::cell::RefCell;
 use std::rc::Rc;
 
-impl IfBranchHost for WebDomTree {
+pub(crate) struct WebDomReconcileHost<'a>(pub(crate) &'a mut WebDomTree);
+
+impl IfBranchHost for WebDomReconcileHost<'_> {
     type NodeId = DomNodeId;
 
-    fn unmount_branch(
-        &mut self,
-        target: AnchorTarget<Self::NodeId>,
-        scope: Option<Scope>,
-        nodes: Vec<Self::NodeId>,
-    ) {
+    fn unmount_branch(&mut self, scope: Option<Scope>, nodes: Vec<Self::NodeId>) {
         if let Some(s) = scope {
             s.dispose();
         }
         for old_id in nodes {
-            self.remove_subtree(old_id);
+            self.0.remove_subtree(old_id);
         }
-        self.clear_anchor_mounted(target.anchor);
     }
 
     fn commit_branch(
@@ -31,11 +27,12 @@ impl IfBranchHost for WebDomTree {
         nodes: &[Self::NodeId],
         _scope: Scope,
     ) {
-        self.place_nodes_before_anchor(target.parent, target.anchor, nodes);
+        self.0
+            .place_nodes_before_anchor(target.parent, target.anchor, nodes);
     }
 
     fn clear_branch_empty(&mut self, target: AnchorTarget<Self::NodeId>) {
-        self.clear_anchor_mounted(target.anchor);
+        self.0.clear_anchor_mounted(target.anchor);
     }
 }
 
@@ -78,10 +75,18 @@ impl WebDomTree {
             untracked(|| {
                 parent_scope.run(|| {
                     let mut tree_mut = tree.clone();
-                    let next_mounter = next_branch
-                        .and_then(|idx| branches_rc.get(idx))
-                        .map(|rc| &**rc);
-                    reconcile_if_branch(&mut tree_mut, target, &state, next_branch, next_mounter);
+                    let mut host = WebDomReconcileHost(&mut tree_mut);
+                    let next_entry = next_branch.and_then(|idx| {
+                        branches_rc
+                            .get(idx)
+                            .map(|rc| (idx, move |h: &mut WebDomReconcileHost<'_>, p| rc(h.0, p)))
+                    });
+                    reconcile_if_branch(
+                        &mut host,
+                        target,
+                        &state,
+                        next_entry.as_ref().map(|(idx, f)| (*idx, f)),
+                    );
                 });
             });
         });

@@ -15,17 +15,14 @@ use std::rc::Rc;
 /// Branch mounter closure used by [`ViewTree::mount_if`] and [`ViewTree::mount_for`].
 pub type BranchMountFn = Rc<dyn Fn(&mut ViewTree, Option<NodeId>) -> Vec<NodeId>>;
 
-impl IfBranchHost for ViewTree {
+pub(super) struct ViewTreeReconcileHost<'a>(pub(super) &'a mut ViewTree);
+
+impl IfBranchHost for ViewTreeReconcileHost<'_> {
     type NodeId = NodeId;
 
-    fn unmount_branch(
-        &mut self,
-        _target: AnchorTarget<Self::NodeId>,
-        scope: Option<Scope>,
-        nodes: Vec<Self::NodeId>,
-    ) {
+    fn unmount_branch(&mut self, scope: Option<Scope>, nodes: Vec<Self::NodeId>) {
         for old_nid in nodes {
-            self.unmount(old_nid);
+            self.0.unmount(old_nid);
         }
         if let Some(s) = scope {
             s.dispose();
@@ -38,15 +35,17 @@ impl IfBranchHost for ViewTree {
         nodes: &[Self::NodeId],
         scope: Scope,
     ) {
-        self.place_nodes_before_anchor(target.parent, target.anchor, nodes);
-        set_anchor_owned_scopes(self, target.anchor, vec![scope]);
-        self.notify_children_selector_mutation(target.parent);
+        self.0
+            .place_nodes_before_anchor(target.parent, target.anchor, nodes);
+        set_anchor_owned_scopes(self.0, target.anchor, vec![scope]);
+        self.0.notify_children_selector_mutation(target.parent);
     }
 
     fn clear_branch_empty(&mut self, target: AnchorTarget<Self::NodeId>) {
-        set_anchor_owned_scopes(self, target.anchor, Vec::new());
-        self.place_nodes_before_anchor(target.parent, target.anchor, &[]);
-        self.notify_children_selector_mutation(target.parent);
+        set_anchor_owned_scopes(self.0, target.anchor, Vec::new());
+        self.0
+            .place_nodes_before_anchor(target.parent, target.anchor, &[]);
+        self.0.notify_children_selector_mutation(target.parent);
     }
 }
 
@@ -134,10 +133,18 @@ impl ViewTree {
                         return;
                     };
                     let mut tree = ViewTree { inner: inner_rc };
-                    let next_mounter = next_branch
-                        .and_then(|idx| branch_mounters.get(idx))
-                        .map(|rc| &**rc);
-                    reconcile_if_branch(&mut tree, target, &state, next_branch, next_mounter);
+                    let mut host = ViewTreeReconcileHost(&mut tree);
+                    let next_entry = next_branch.and_then(|idx| {
+                        branch_mounters
+                            .get(idx)
+                            .map(|rc| (idx, move |h: &mut ViewTreeReconcileHost<'_>, p| rc(h.0, p)))
+                    });
+                    reconcile_if_branch(
+                        &mut host,
+                        target,
+                        &state,
+                        next_entry.as_ref().map(|(idx, f)| (*idx, f)),
+                    );
                 })
             });
         });

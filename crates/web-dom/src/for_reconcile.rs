@@ -1,6 +1,7 @@
 //! Keyed `<for>` + `<empty>` reconciliation with slice-borrowing fast-paths for `WebDomTree`.
 
 use crate::backend::DomNodeId;
+use crate::control_flow::WebDomReconcileHost;
 use crate::tree::{WebBranchMountFn, WebDomTree};
 use krui_signals::{untracked, Effect, Scope, Signal};
 use krui_ui_types::for_reconcile::{
@@ -11,7 +12,7 @@ use std::cell::RefCell;
 use std::hash::Hash;
 use std::rc::Rc;
 
-impl ForReconcileHost for WebDomTree {
+impl ForReconcileHost for WebDomReconcileHost<'_> {
     type NodeId = DomNodeId;
 
     fn unmount_entry(&mut self, scope: Option<Scope>, nodes: Vec<Self::NodeId>) {
@@ -19,7 +20,7 @@ impl ForReconcileHost for WebDomTree {
             s.dispose();
         }
         for nid in nodes {
-            self.remove_subtree(nid);
+            self.0.remove_subtree(nid);
         }
     }
 
@@ -27,13 +28,14 @@ impl ForReconcileHost for WebDomTree {
         &mut self,
         target: AnchorTarget<Self::NodeId>,
         ordered_nodes: &[Self::NodeId],
-        _owned_scopes: &[Scope],
+        _owned_scopes: Vec<Scope>,
     ) {
-        self.place_nodes_before_anchor(target.parent, target.anchor, ordered_nodes);
+        self.0
+            .place_nodes_before_anchor(target.parent, target.anchor, ordered_nodes);
     }
 
     fn clear_anchor_empty(&mut self, target: AnchorTarget<Self::NodeId>) {
-        self.clear_anchor_mounted(target.anchor);
+        self.0.clear_anchor_mounted(target.anchor);
     }
 }
 
@@ -82,14 +84,19 @@ impl WebDomTree {
             untracked(|| {
                 parent_scope.run(|| {
                     let mut tree_mut = tree.clone();
+                    let mut host = WebDomReconcileHost(&mut tree_mut);
+                    let mount_item = |h: &mut WebDomReconcileHost<'_>, p, sig| body_rc(h.0, p, sig);
+                    let mount_empty = empty_fn
+                        .as_deref()
+                        .map(|f| move |h: &mut WebDomReconcileHost<'_>, p| f(h.0, p));
                     reconcile_for_list(
-                        &mut tree_mut,
+                        &mut host,
                         target,
                         &state,
                         items,
                         &key_fn,
-                        &*body_rc,
-                        empty_fn.as_deref(),
+                        &mount_item,
+                        mount_empty.as_ref(),
                     );
                 });
             });
@@ -145,26 +152,31 @@ impl WebDomTree {
         let parent_scope = Scope::current();
         let target = AnchorTarget::new(parent, anchor);
         let _effect = Effect::new(move || {
-            let mut plan = SlicedForPlan::NoOp;
+            let mut plan = SlicedForPlan::noop();
             with_items(&mut |items: &[T]| {
                 plan =
                     untracked(|| plan_sliced_for_update(&state.borrow(), items, &key_fn, &eq_fn));
             });
-            if matches!(plan, SlicedForPlan::NoOp) {
+            if plan.is_noop() {
                 return;
             }
             untracked(|| {
                 parent_scope.run(|| {
                     let mut tree_mut = tree.clone();
+                    let mut host = WebDomReconcileHost(&mut tree_mut);
+                    let mount_item = |h: &mut WebDomReconcileHost<'_>, p, sig| body_rc(h.0, p, sig);
+                    let mount_empty = empty_fn
+                        .as_deref()
+                        .map(|f| move |h: &mut WebDomReconcileHost<'_>, p| f(h.0, p));
                     krui_signals::batch(|| {
                         apply_sliced_for_plan(
-                            &mut tree_mut,
+                            &mut host,
                             target,
                             &state,
                             plan,
                             &eq_fn,
-                            &*body_rc,
-                            empty_fn.as_deref(),
+                            &mount_item,
+                            mount_empty.as_ref(),
                         );
                     });
                 });
