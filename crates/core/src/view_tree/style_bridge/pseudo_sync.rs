@@ -183,7 +183,7 @@ fn apply_flow_pseudo_state(
             .node(pid)
             .map(|n| resolve_node_paint_state(inner, pid, n, false, false));
         if let Some(raw) = raw {
-            inner.dom.sparse_mut().last_target_paints.insert(pid, raw);
+            inner.dom.set_last_target_paint(pid, raw);
         }
     } else if had_prev_target {
         commit_node_transitions_from_style(inner, pid);
@@ -250,11 +250,7 @@ fn sync_backdrop_pseudo(
     }
     sync_semantic_visibility(inner, bd_id);
     if created {
-        inner
-            .dom
-            .sparse_mut()
-            .last_target_paints
-            .insert(bd_id, paint);
+        inner.dom.set_last_target_paint(bd_id, paint);
     } else {
         commit_node_transitions_from_style(inner, bd_id);
     }
@@ -272,20 +268,19 @@ fn alloc_pseudo_node(
     is_backdrop: bool,
 ) -> (NodeId, TaffyNodeId, bool) {
     let taffy_node = inner.layout_engine.create_node(&style.layout);
-    let (slot_idx, generation) = inner.dom.allocate_slot();
-    let pid = NodeId::new(slot_idx, generation);
-    let retained = ElementNode::new_element(
-        pid,
-        if is_backdrop { None } else { Some(host_id) },
-        tag,
-        None,
-        None,
-        SemanticRole::GenericContainer,
-        false,
-        taffy_node,
-        style,
-    );
-    inner.dom.insert_node_at_slot(slot_idx, retained);
+    let pid = inner.dom.alloc_node(|pid| {
+        ElementNode::new_element(
+            pid,
+            if is_backdrop { None } else { Some(host_id) },
+            tag,
+            None,
+            None,
+            SemanticRole::GenericContainer,
+            false,
+            taffy_node,
+            style,
+        )
+    });
     let entry = inner.ensure_pseudo_pointer(pid);
     entry.is_pseudo = true;
     entry.is_before = is_before;
@@ -313,7 +308,7 @@ fn remove_pseudo_helper(inner: &mut ViewTreeInner, host_id: NodeId, pid: NodeId,
 }
 
 fn clear_backdrop_link(inner: &mut ViewTreeInner, host_id: NodeId) {
-    if let Some(entry) = inner.dom.sparse_mut().pseudo_pointer.get_mut(&host_id) {
+    if let Some(entry) = inner.dom.pseudo_pointer_mut(host_id) {
         entry.backdrop_pseudo = None;
     }
 }

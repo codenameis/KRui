@@ -307,7 +307,6 @@ fn extract_remount_snapshot(
     inner: &mut ViewTreeInner,
     next_scope: Scope,
 ) -> (Scope, Vec<Effect>, Vec<Scope>, PreviewSavedNodes) {
-    inner.interaction.touch_mut().reset();
     let focused_nid = inner
         .a11y_engine
         .focused_id()
@@ -327,7 +326,7 @@ fn extract_remount_snapshot(
     inner.layout_engine = LayoutEngine::new();
     inner.a11y_engine = AccessibilityEngine::new();
     inner.interaction.reset_for_tree_replace();
-    inner.mark_dirty();
+    inner.dirty.reset();
     for m in old_media.values_mut() {
         if let Some(s) = m.load_scope.take() {
             scopes.push(s);
@@ -342,4 +341,36 @@ fn extract_remount_snapshot(
         old_ime,
     );
     (old_scope, effs, scopes, saved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krui_style::CompiledStyle;
+
+    #[test]
+    fn preview_remount_resets_stacking_counters_for_dialog_and_neg_z() {
+        let mut tree = ViewTree::new();
+        tree.create_compiled_node(
+            None,
+            "dialog",
+            None,
+            None,
+            CompiledStyle::default(),
+            false,
+            false,
+            false,
+            false,
+        );
+        let mut neg = CompiledStyle::default();
+        neg.layout.has_z_index = true;
+        neg.layout.z_index = -5;
+        tree.create_compiled_node(None, "div", None, None, neg, false, false, false, false);
+        assert!(tree.inner.borrow().dirty.has_live_dialogs());
+        assert!(tree.inner.borrow().dirty.has_live_neg_z());
+
+        let _saved = tree.take_nodes_for_preview_remount();
+        assert!(!tree.inner.borrow().dirty.has_live_dialogs());
+        assert!(!tree.inner.borrow().dirty.has_live_neg_z());
+    }
 }

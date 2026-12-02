@@ -305,7 +305,7 @@ pub(crate) fn set_popover_open_state(
         inner.ensure_pseudo_pointer(pop_id).popover_open = true;
     } else {
         inner.dom.close_popover(pop_id);
-        if let Some(e) = inner.dom.sparse_mut().pseudo_pointer.get_mut(&pop_id) {
+        if let Some(e) = inner.dom.pseudo_pointer_mut(pop_id) {
             e.popover_open = false;
         }
     }

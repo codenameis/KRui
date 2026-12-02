@@ -65,13 +65,9 @@ fn apply_rich_spans_inner(
         plain.push_str(&sp.text);
     }
     if spans.is_empty() {
-        inner.dom.sparse_mut().rich_spans.remove(&node_id);
+        inner.dom.set_rich_spans(node_id, None);
     } else {
-        inner
-            .dom
-            .sparse_mut()
-            .rich_spans
-            .insert(node_id, Arc::from(spans));
+        inner.dom.set_rich_spans(node_id, Some(Arc::from(spans)));
     }
     if let Some(node) = inner.node_mut(node_id) {
         node.text = plain;

@@ -305,11 +305,7 @@ pub(crate) fn sync_node_css_animations(
     if prev == next_ref {
         return;
     }
-    inner
-        .dom
-        .sparse_mut()
-        .last_cascaded_animations
-        .insert(node_id, next_ref);
+    inner.dom.set_last_cascaded_animations(node_id, next_ref);
     set_node_animations_inner(inner, node_id, next_ref.to_vec());
 }
 

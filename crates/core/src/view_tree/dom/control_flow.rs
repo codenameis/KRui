@@ -34,11 +34,9 @@ impl ViewTree {
     /// insertion order for `<if>` and `<for>` blocks without creating a wrapper layout box).
     pub fn create_anchor_node(&mut self, parent: Option<NodeId>) -> NodeId {
         let mut inner = self.inner.borrow_mut();
-        let (slot_idx, generation) = inner.dom.allocate_slot();
-        let node_id = NodeId::new(slot_idx, generation);
-        let retained = ElementNode::new_anchor(node_id, parent);
-
-        inner.dom.insert_node_at_slot(slot_idx, retained);
+        let node_id = inner
+            .dom
+            .alloc_node(|node_id| ElementNode::new_anchor(node_id, parent));
         let _ = inner.ensure_anchor(node_id);
 
         if let Some(pid) = parent {

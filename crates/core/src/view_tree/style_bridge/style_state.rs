@@ -16,6 +16,13 @@ use krui_ui_types::AssetLoader;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+const DEFAULT_SCALE_FACTOR: f32 = 1.0;
+const DEFAULT_VIEWPORT_WIDTH_PX: f32 = 1024.0;
+const DEFAULT_VIEWPORT_HEIGHT_PX: f32 = 768.0;
+const MIN_SCALE_FACTOR: f32 = 1.0;
+const MAX_SCALE_FACTOR: f32 = 4.0;
+const SCALE_FACTOR_CHANGE_EPSILON: f32 = 0.005;
+
 #[derive(Clone, Copy, Debug)]
 struct StyloDirtyFlags {
     style: bool,
@@ -84,8 +91,8 @@ impl StyleSyncState {
             embedded_fonts: HashMap::new(),
             asset_loader: None,
             svg_src_cache: HashMap::new(),
-            scale_factor: 1.0,
-            last_viewport: (1024.0, 768.0),
+            scale_factor: DEFAULT_SCALE_FACTOR,
+            last_viewport: (DEFAULT_VIEWPORT_WIDTH_PX, DEFAULT_VIEWPORT_HEIGHT_PX),
             viewport_insets: ViewportInsets::default(),
             animations_paused: false,
             keyframes: KeyframeDriver::default(),
@@ -155,8 +162,13 @@ impl StyleSyncState {
     }
 
     #[inline]
-    pub(crate) fn stylo_mut(&mut self) -> &mut StyloStyleEngine {
+    pub(super) fn stylo_mut(&mut self) -> &mut StyloStyleEngine {
         &mut self.stylo
+    }
+
+    #[inline]
+    pub(crate) fn reset_perf_counters(&mut self) {
+        self.stylo.reset_perf_counters();
     }
 
     #[inline]
@@ -388,8 +400,11 @@ impl StyleSyncState {
     }
 
     pub(crate) fn set_scale_factor(&mut self, scale_factor: f32) -> bool {
-        let clamped = scale_factor.clamp(1.0, 4.0);
-        if (self.scale_factor - clamped).abs() <= 0.005 {
+        if !scale_factor.is_finite() || scale_factor <= 0.0 {
+            return false;
+        }
+        let clamped = scale_factor.clamp(MIN_SCALE_FACTOR, MAX_SCALE_FACTOR);
+        if (self.scale_factor - clamped).abs() <= SCALE_FACTOR_CHANGE_EPSILON {
             return false;
         }
         self.scale_factor = clamped;
@@ -406,11 +421,13 @@ impl StyleSyncState {
 
     #[inline]
     pub(crate) fn set_last_viewport(&mut self, vp: (f32, f32)) {
-        self.last_viewport = vp;
+        if vp.0.is_finite() && vp.1.is_finite() && vp.0 > 0.0 && vp.1 > 0.0 {
+            self.last_viewport = vp;
+        }
     }
 
     pub(crate) fn sync_viewport(&mut self, vw: f32, vh: f32) -> bool {
-        if vw <= 0.0 || vh <= 0.0 {
+        if !vw.is_finite() || !vh.is_finite() || vw <= 0.0 || vh <= 0.0 {
             return false;
         }
         if self.stylo.set_viewport(vw, vh, self.scale_factor) {
@@ -459,7 +476,7 @@ impl StyleSyncState {
     }
 
     #[inline]
-    pub(crate) fn keyframes_mut(&mut self) -> &mut KeyframeDriver {
+    pub(super) fn keyframes_mut(&mut self) -> &mut KeyframeDriver {
         &mut self.keyframes
     }
 
@@ -485,4 +502,36 @@ fn resolve_color_scheme(pref: ColorSchemePreference, sys: ColorScheme) -> ColorS
 fn resolve_embedded_font(fonts: &HashMap<String, Arc<[u8]>>, url: &str) -> Option<Arc<[u8]>> {
     let trimmed = url.trim_start_matches("./");
     fonts.get(url).or_else(|| fonts.get(trimmed)).cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_and_non_positive_scale_and_viewport() {
+        let mut st = StyleSyncState::new();
+        assert!(st.set_scale_factor(2.0));
+        assert!(st.sync_viewport(1280.0, 720.0));
+        assert_eq!(st.scale_factor(), 2.0);
+        assert_eq!(st.last_viewport(), (1280.0, 720.0));
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -1.5] {
+            assert!(!st.set_scale_factor(bad));
+            assert_eq!(st.scale_factor(), 2.0);
+
+            assert!(!st.sync_viewport(bad, 720.0));
+            assert!(!st.sync_viewport(1280.0, bad));
+            assert_eq!(st.last_viewport(), (1280.0, 720.0));
+
+            st.set_last_viewport((bad, 720.0));
+            st.set_last_viewport((1280.0, bad));
+            assert_eq!(st.last_viewport(), (1280.0, 720.0));
+        }
+
+        assert!(st.set_scale_factor(6.0));
+        assert_eq!(st.scale_factor(), MAX_SCALE_FACTOR);
+        assert!(st.set_scale_factor(0.5));
+        assert_eq!(st.scale_factor(), MIN_SCALE_FACTOR);
+    }
 }

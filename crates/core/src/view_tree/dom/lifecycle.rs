@@ -8,7 +8,6 @@ impl ViewTreeInner {
         &mut self,
         next_scope: Scope,
     ) -> (Scope, Vec<Effect>, Vec<Scope>) {
-        self.interaction.touch_mut().reset();
         let out = self.dom.reset_for_replace_root(next_scope);
         self.style.reset_for_tree_replace(&out.stylo_to_dispose);
         self.layout_engine = krui_layout::LayoutEngine::new();
@@ -158,4 +157,44 @@ pub(crate) fn detach_node_from_parent(inner: &mut ViewTreeInner, node_id: NodeId
         inner.dom.remove_root(node_id);
     }
     crate::view_tree::layout_modes::sync_after_dom_detach(inner, parent_id, was_fixed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krui_style::CompiledStyle;
+
+    #[test]
+    fn reset_for_replace_root_clears_stacking_counters() {
+        let mut tree = ViewTree::new();
+        tree.create_compiled_node(
+            None,
+            "dialog",
+            None,
+            None,
+            CompiledStyle::default(),
+            false,
+            false,
+            false,
+            false,
+        );
+        let mut neg = CompiledStyle::default();
+        neg.layout.has_z_index = true;
+        neg.layout.z_index = -5;
+        tree.create_compiled_node(None, "div", None, None, neg, false, false, false, false);
+        assert!(tree.inner.borrow().dirty.has_live_dialogs());
+        assert!(tree.inner.borrow().dirty.has_live_neg_z());
+
+        let (old_scope, effects, scopes) =
+            tree.inner.borrow_mut().reset_for_replace_root(Scope::new());
+        old_scope.dispose();
+        for eff in effects {
+            eff.dispose();
+        }
+        for scope in scopes {
+            scope.dispose();
+        }
+        assert!(!tree.inner.borrow().dirty.has_live_dialogs());
+        assert!(!tree.inner.borrow().dirty.has_live_neg_z());
+    }
 }

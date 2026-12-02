@@ -47,13 +47,13 @@ impl ViewTreeInner {
     }
 
     pub(crate) fn mark_node_structure_dirty(&mut self, id: NodeId) {
-        self.dirty
-            .mark_node_structure_dirty(id, self.dom.nodes_mut());
+        self.dirty.mark_node_structure_dirty(id);
+        self.dom.mark_subtree_paint_dirty_ancestors(id);
     }
 
     pub(crate) fn mark_node_paint_only_dirty(&mut self, id: NodeId) {
-        self.dirty
-            .mark_node_paint_only_dirty(id, self.dom.nodes_mut());
+        self.dirty.mark_node_paint_only_dirty(id);
+        self.dom.mark_subtree_paint_dirty_ancestors(id);
     }
 
     pub(crate) fn mark_scroll_dirty(
@@ -63,7 +63,8 @@ impl ViewTreeInner {
         delta_scroll_y: f32,
     ) {
         self.dirty
-            .mark_scroll_dirty(id, delta_scroll_x, delta_scroll_y, self.dom.nodes_mut());
+            .mark_scroll_dirty(id, delta_scroll_x, delta_scroll_y);
+        self.dom.mark_subtree_paint_dirty_ancestors(id);
     }
 
     pub(crate) fn mark_unbounded_visual_upward(&mut self, start: NodeId) {
@@ -98,7 +99,7 @@ impl ViewTree {
     pub fn reset_perf_scene_stats(&mut self) {
         let mut inner = self.inner.borrow_mut();
         inner.dirty.reset_perf_stats();
-        inner.style.stylo_mut().reset_perf_counters();
+        inner.style.reset_perf_counters();
         inner.text_engine.reset_perf_counters();
     }
 

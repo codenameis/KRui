@@ -61,7 +61,7 @@ fn run_layout_pass(inner: &mut ViewTreeInner, vw: f32, vh: f32) -> bool {
         text_engine,
         ..
     } = inner;
-    layout_engine.compute_if_dirty_with_stylo(style.stylo_mut(), vw, vh, |ctx, max_w| {
+    layout_engine.compute_if_dirty_with_stylo(style.stylo(), vw, vh, |ctx, max_w| {
         let mw = if ctx.single_line { None } else { max_w };
         if let Some(spans) = ctx.rich_spans.as_deref().filter(|s| !s.is_empty()) {
             text_engine.measure_rich_text(spans, &ctx.text_style, mw)

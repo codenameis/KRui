@@ -157,7 +157,7 @@ pub(crate) fn set_node_attr_inner(
             entry.attrs.push((key, val));
             true
         }
-    } else if let Some(entry) = inner.dom.sparse_mut().pseudo_pointer.get_mut(&node_id) {
+    } else if let Some(entry) = inner.dom.pseudo_pointer_mut(node_id) {
         let before_len = entry.attrs.len();
         entry.attrs.retain(|(k, _)| *k != key);
         entry.attrs.len() != before_len
@@ -298,12 +298,8 @@ fn snapshot_zero_transition_active_subtree(inner: &mut ViewTreeInner, host_id: N
             continue;
         };
         if !active_paint.transition.is_active() {
-            inner
-                .dom
-                .sparse_mut()
-                .last_target_paints
-                .insert(tid, active_paint);
-            inner.dom.sparse_mut().active_transitions.remove(&tid);
+            inner.dom.set_last_target_paint(tid, active_paint);
+            inner.dom.remove_active_paint_transition(tid);
         }
     }
 }
@@ -332,7 +328,7 @@ pub(crate) fn update_hover_pointer_coords(
         })
         .collect();
     for id in stale {
-        if let Some(e) = inner.dom.sparse_mut().pseudo_pointer.get_mut(&id) {
+        if let Some(e) = inner.dom.pseudo_pointer_mut(id) {
             e.hover_pointer_xy = None;
         }
         if node_or_pseudo_uses_radial_gradient(inner, id) {

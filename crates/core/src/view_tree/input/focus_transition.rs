@@ -157,7 +157,7 @@ pub(crate) fn apply_disabled_state_change(
     if !disabled {
         return None;
     }
-    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&node_id) {
+    if let Some(ed) = inner.dom.text_edit_mut(node_id) {
         ed.selection_anchor_char_idx = None;
     }
     if inner

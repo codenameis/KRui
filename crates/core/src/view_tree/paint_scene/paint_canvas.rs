@@ -44,7 +44,7 @@ pub(crate) fn refresh_dirty_canvases(tree: &ViewTree) {
         let cmds: Arc<[CanvasCommand]> = Arc::from(ctx.into_commands());
         let mut inner = tree.inner.borrow_mut();
         if inner.node(nid).is_some() {
-            if let Some(cv) = inner.dom.sparse_mut().canvases.get_mut(&nid) {
+            if let Some(cv) = inner.dom.canvas_mut(nid) {
                 cv.canvas_commands = cmds;
                 cv.canvas_dirty = false;
             }
@@ -142,7 +142,7 @@ fn emit_node_svg_commands(
     scene: &mut PaintScene,
 ) {
     let commands = {
-        let Some(media) = inner.dom.sparse_mut().media.get_mut(&node_id) else {
+        let Some(media) = inner.dom.media_mut(node_id) else {
             return;
         };
         let Some(svg) = media.svg_template.as_ref() else {

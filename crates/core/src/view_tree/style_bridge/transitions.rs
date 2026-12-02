@@ -234,21 +234,11 @@ pub(crate) fn seed_initial_transition_baselines(inner: &mut ViewTreeInner) {
         }) else {
             continue;
         };
+        inner.dom.set_last_target_paint(nid, raw_paint);
+        inner.dom.set_last_target_layout(nid, (layout, fs));
         inner
             .dom
-            .sparse_mut()
-            .last_target_paints
-            .insert(nid, raw_paint);
-        inner
-            .dom
-            .sparse_mut()
-            .last_target_layouts
-            .insert(nid, (layout, fs));
-        inner
-            .dom
-            .sparse_mut()
-            .last_cascaded_animations
-            .insert(nid, raw_paint.animations);
+            .set_last_cascaded_animations(nid, raw_paint.animations);
     }
 }
 
@@ -312,46 +302,32 @@ impl ViewTreeInner {
         raw_paint: PaintStyle,
     ) -> PaintStyle {
         if self.style.animations_paused() {
-            self.dom.sparse_mut().last_target_paints.remove(&id);
-            self.dom.sparse_mut().active_transitions.remove(&id);
+            self.dom.remove_last_target_paint(id);
+            self.dom.remove_active_paint_transition(id);
             return raw_paint;
         }
         if !raw_paint.transition.is_active() {
-            self.dom
-                .sparse_mut()
-                .last_target_paints
-                .insert(id, raw_paint);
-            self.dom.sparse_mut().active_transitions.remove(&id);
+            self.dom.set_last_target_paint(id, raw_paint);
+            self.dom.remove_active_paint_transition(id);
             return raw_paint;
         }
         let Some(&prev_target) = self.dom.sparse().last_target_paints.get(&id) else {
-            self.dom
-                .sparse_mut()
-                .last_target_paints
-                .insert(id, raw_paint);
+            self.dom.set_last_target_paint(id, raw_paint);
             return raw_paint;
         };
         if self.dom.in_mount_batch() || self.layout_engine.relayout_passes() == 0 {
-            self.dom
-                .sparse_mut()
-                .last_target_paints
-                .insert(id, raw_paint);
+            self.dom.set_last_target_paint(id, raw_paint);
             return raw_paint;
         }
-        self.dom
-            .sparse_mut()
-            .last_target_paints
-            .insert(id, raw_paint);
+        self.dom.set_last_target_paint(id, raw_paint);
         let clauses = raw_paint.transition.collect_clauses();
-        let mut active = self
-            .dom
-            .sparse_mut()
-            .active_transitions
-            .remove(&id)
-            .unwrap_or(ActivePaintTransition {
-                latest_target: raw_paint,
-                slots: Vec::new(),
-            });
+        let mut active =
+            self.dom
+                .take_active_paint_transition(id)
+                .unwrap_or(ActivePaintTransition {
+                    latest_target: raw_paint,
+                    slots: Vec::new(),
+                });
         active.latest_target = raw_paint;
         for bit in PAINT_BITS {
             let cl = find_paint_clause(&clauses, bit);
@@ -361,7 +337,7 @@ impl ViewTreeInner {
             return raw_paint;
         }
         let sampled = active.sample_paint();
-        self.dom.sparse_mut().active_transitions.insert(id, active);
+        self.dom.set_active_paint_transition(id, active);
         sampled
     }
 }
@@ -378,7 +354,7 @@ impl ViewTree {
         }
         let mut finished = Vec::new();
         let mut paint_progressed = false;
-        for (&id, tr) in &mut inner.dom.sparse_mut().active_transitions {
+        for (&id, tr) in inner.dom.active_paint_transitions_iter_mut() {
             for slot in &mut tr.slots {
                 let was_delay = slot.timing.is_in_delay();
                 slot.timing.elapsed_ms += dt_ms;
@@ -393,7 +369,7 @@ impl ViewTree {
         }
         for id in finished {
             paint_progressed = true;
-            inner.dom.sparse_mut().active_transitions.remove(&id);
+            inner.dom.remove_active_paint_transition(id);
         }
         if paint_progressed {
             inner.mark_dirty();
@@ -489,7 +465,7 @@ impl ViewTree {
         let mut inner = self.inner.borrow_mut();
         if inner.style.set_animations_paused(paused) {
             if paused {
-                inner.dom.sparse_mut().clear_transitions();
+                inner.dom.clear_transitions();
             }
             inner.mark_dirty();
         }

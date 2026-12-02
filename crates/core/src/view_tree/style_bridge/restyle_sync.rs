@@ -323,12 +323,10 @@ fn apply_stylo_node_damage(inner: &mut ViewTreeInner, sid: StyloNodeId, dmg: Sty
     }
 
     if is_initial {
-        inner.dom.sparse_mut().last_target_paints.insert(vid, paint);
+        inner.dom.set_last_target_paint(vid, paint);
         inner
             .dom
-            .sparse_mut()
-            .last_target_layouts
-            .insert(vid, (layout, text.font_size));
+            .set_last_target_layout(vid, (layout, text.font_size));
         sync_semantic_visibility(inner, vid);
     } else {
         commit_node_transitions_from_style(inner, vid);
@@ -467,19 +465,10 @@ fn sync_keyframes_and_fonts(inner: &mut ViewTreeInner) {
 
     let ff_rules = inner.style.extract_font_face_rules();
     if inner.text_engine.register_font_faces(&ff_rules) {
-        let mut touched_taffy = Vec::new();
-        for n in inner.dom.nodes_mut() {
-            if n.alive() && !n.is_anchor() {
-                n.cached_text_layout = None;
-                n.last_shaped_key = 0;
-                if let Some(tn) = n.taffy_node {
-                    touched_taffy.push(tn);
-                }
-            }
-        }
-        for tn in touched_taffy {
-            inner.layout_engine.mark_dirty(tn);
-        }
+        let ViewTreeInner {
+            dom, layout_engine, ..
+        } = inner;
+        dom.invalidate_all_text_caches(|tn| layout_engine.mark_dirty(tn));
         inner.mark_dirty();
     }
 }

@@ -118,7 +118,7 @@ fn update_world_rects_inner(
         return;
     }
     if size_changed {
-        if let Some(cv) = inner.dom.sparse_mut().canvases.get_mut(&node_id) {
+        if let Some(cv) = inner.dom.canvas_mut(node_id) {
             cv.canvas_dirty = true;
         }
     }

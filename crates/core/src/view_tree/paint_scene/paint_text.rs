@@ -255,7 +255,7 @@ fn update_node_input_scroll(
         return (0.0, 0.0, 0.0);
     }
     if showing_placeholder {
-        if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&node_id) {
+        if let Some(ed) = inner.dom.text_edit_mut(node_id) {
             ed.scroll_x = 0.0;
             ed.scroll_y = 0.0;
             ed.needs_caret_scroll = false;

@@ -282,17 +282,16 @@ impl ViewTree {
         let is_scroll = style.layout.is_scroll_container();
         let mut inner = self.inner.borrow_mut();
         let taffy_node = inner.layout_engine.create_node(&style.layout);
-        let (slot_idx, generation) = inner.dom.allocate_slot();
-        let node_id = NodeId::new(slot_idx, generation);
+        let node_id = inner.dom.alloc_node(|node_id| {
+            ElementNode::new_element(
+                node_id, parent, tag, element_id, aria_label, role, is_secret, taffy_node, style,
+            )
+        });
         if role.is_focusable() {
             inner
                 .a11y_engine
                 .register_focusable(A11yId::from(node_id).0);
         }
-        let retained = ElementNode::new_element(
-            node_id, parent, tag, element_id, aria_label, role, is_secret, taffy_node, style,
-        );
-        inner.dom.insert_node_at_slot(slot_idx, retained);
         init_sparse_for_compiled_node(&mut inner, node_id, role, is_secret, is_canvas, is_scroll);
         attach_compiled_node_to_parent(&mut inner, parent, node_id, taffy_node);
         semantics::sync_semantic_visibility(&mut inner, node_id);
@@ -330,9 +329,7 @@ impl ViewTree {
     pub fn set_scale_factor(&mut self, scale_factor: f32) {
         let mut inner = self.inner.borrow_mut();
         if inner.style.set_scale_factor(scale_factor) {
-            for node in inner.dom.nodes_mut().iter_mut().filter(|n| n.alive()) {
-                node.set_text_dirty(true);
-            }
+            inner.dom.mark_all_alive_text_dirty();
             inner.mark_dirty();
         }
     }

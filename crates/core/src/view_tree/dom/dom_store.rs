@@ -1,19 +1,24 @@
 //! Retained DOM slot storage, secondary sparse component table ownership,
 //! root/top-layer registries, and node lifecycle state for `ViewTreeInner`.
 
-#[cfg(feature = "preview")]
 use super::media_nodes::MediaData;
 use super::node::ElementNode;
-use super::sparse_tables::{NodeFlags, SparseComponents};
 #[cfg(feature = "preview")]
-use super::sparse_tables::{ScrollData, TextEditData};
+use super::sparse_tables::ScrollData;
+use super::sparse_tables::{CanvasData, NodeFlags, SparseComponents, TextEditData};
 use crate::view_tree::paint_scene::dirty_tracker::StackingCounterDelta;
+use crate::view_tree::pointer_vars::PointerAndPseudoData;
+use crate::view_tree::transitions::ActivePaintTransition;
+use crate::view_tree::transitions_layout::ActiveLayoutTransition;
 use crate::view_tree::NodeId;
 use krui_signals::{Effect, Scope};
-use krui_style::PositionMode;
+use krui_style::{AnimationListRef, LayoutStyle, PaintStyle, PositionMode, StyledTextSpan};
 use krui_stylo_bridge::StyloNodeId;
 #[cfg(feature = "preview")]
 use std::collections::HashMap;
+use std::sync::Arc;
+
+const INITIAL_NODE_SLOT_CAPACITY: usize = 64;
 
 /// Outcome of releasing a single DOM node slot so callers can teardown Taffy/Stylo/effects.
 pub(crate) struct ReleasedNodeSlot {
@@ -57,22 +62,20 @@ pub(crate) struct DomStore {
     fixed_nodes: Vec<NodeId>,
     open_popovers: Vec<NodeId>,
     mount_batch_depth: u32,
-    pending_mount_selector_eval: bool,
 }
 
 impl DomStore {
     pub(crate) fn new() -> Self {
         Self {
-            nodes: Vec::with_capacity(64),
+            nodes: Vec::with_capacity(INITIAL_NODE_SLOT_CAPACITY),
             sparse: SparseComponents::default(),
-            generations: Vec::with_capacity(64),
+            generations: Vec::with_capacity(INITIAL_NODE_SLOT_CAPACITY),
             free_nodes: Vec::new(),
             roots: Vec::new(),
             root_scope: Scope::new(),
             fixed_nodes: Vec::new(),
             open_popovers: Vec::new(),
             mount_batch_depth: 0,
-            pending_mount_selector_eval: false,
         }
     }
 
@@ -96,22 +99,17 @@ impl DomStore {
     }
 
     #[inline]
-    pub(crate) fn nodes_mut(&mut self) -> &mut [ElementNode] {
-        &mut self.nodes
-    }
-
-    #[inline]
     pub(crate) fn sparse(&self) -> &SparseComponents {
         &self.sparse
     }
 
     #[inline]
-    pub(crate) fn sparse_mut(&mut self) -> &mut SparseComponents {
+    pub(super) fn sparse_mut(&mut self) -> &mut SparseComponents {
         &mut self.sparse
     }
 
     #[inline]
-    pub(crate) fn node_and_sparse_mut(
+    pub(super) fn node_and_sparse_mut(
         &mut self,
         id: NodeId,
     ) -> (Option<&mut ElementNode>, &mut SparseComponents) {
@@ -122,25 +120,32 @@ impl DomStore {
         (node, &mut self.sparse)
     }
 
-    pub(crate) fn allocate_slot(&mut self) -> (u32, u32) {
-        if let Some(free_idx) = self.free_nodes.pop() {
-            (free_idx, self.generations[free_idx as usize])
+    pub(crate) fn alloc_node(&mut self, build: impl FnOnce(NodeId) -> ElementNode) -> NodeId {
+        let (slot_idx, generation) = if let Some(free_idx) = self.free_nodes.pop() {
+            let gen = self
+                .generations
+                .get(free_idx as usize)
+                .copied()
+                .unwrap_or(0);
+            (free_idx, gen)
         } else {
             let idx = self.nodes.len() as u32;
             if (idx as usize) >= self.generations.len() {
                 self.generations.push(0);
             }
-            (idx, self.generations[idx as usize])
-        }
-    }
-
-    pub(crate) fn insert_node_at_slot(&mut self, slot_idx: u32, node: ElementNode) {
+            let gen = self.generations.get(idx as usize).copied().unwrap_or(0);
+            (idx, gen)
+        };
+        let node_id = NodeId::new(slot_idx, generation);
+        let node = build(node_id);
+        debug_assert_eq!(node.id, node_id);
         let idx = slot_idx as usize;
-        if idx < self.nodes.len() {
-            self.nodes[idx] = node;
+        if let Some(slot) = self.nodes.get_mut(idx) {
+            *slot = node;
         } else {
             self.nodes.push(node);
         }
+        node_id
     }
 
     pub(crate) fn release_slot(&mut self, id: NodeId) -> ReleasedNodeSlot {
@@ -209,7 +214,6 @@ impl DomStore {
         self.fixed_nodes.clear();
         self.open_popovers.clear();
         self.mount_batch_depth = 0;
-        self.pending_mount_selector_eval = false;
         self.free_nodes.clear();
         self.roots.clear();
         (old_scope, stylo_to_dispose)
@@ -405,16 +409,178 @@ impl DomStore {
 
     pub(crate) fn end_mount_batch(&mut self) -> bool {
         self.mount_batch_depth = self.mount_batch_depth.saturating_sub(1);
-        if self.mount_batch_depth == 0 {
-            self.pending_mount_selector_eval = false;
-            true
-        } else {
-            false
-        }
+        self.mount_batch_depth == 0
     }
 
     #[inline]
     pub(crate) fn in_mount_batch(&self) -> bool {
         self.mount_batch_depth > 0
+    }
+
+    pub(crate) fn mark_all_alive_text_dirty(&mut self) {
+        for node in self.nodes.iter_mut().filter(|n| n.alive()) {
+            node.set_text_dirty(true);
+        }
+    }
+
+    pub(crate) fn invalidate_all_text_caches(
+        &mut self,
+        mut on_taffy: impl FnMut(krui_layout::LayoutNodeId),
+    ) {
+        for n in &mut self.nodes {
+            if n.alive() && !n.is_anchor() {
+                n.cached_text_layout = None;
+                n.last_shaped_key = 0;
+                if let Some(tn) = n.taffy_node {
+                    on_taffy(tn);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn mark_subtree_paint_dirty_ancestors(&mut self, start: NodeId) {
+        let mut cur = Some(start);
+        let mut is_first = true;
+        while let Some(id) = cur {
+            let Some(node) = self.nodes.get_mut(id.index as usize) else {
+                break;
+            };
+            if !node.alive() || node.id.generation != id.generation {
+                break;
+            }
+            let already_dirty = node.is_subtree_paint_dirty();
+            node.set_subtree_paint_dirty(true);
+            let next = node.parent;
+            if !is_first && already_dirty {
+                break;
+            }
+            is_first = false;
+            cur = next;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn text_edit_mut(&mut self, id: NodeId) -> Option<&mut TextEditData> {
+        self.sparse.text_edits.get_mut(&id)
+    }
+
+    #[inline]
+    pub(crate) fn remove_text_edit(&mut self, id: NodeId) {
+        self.sparse.text_edits.remove(&id);
+    }
+
+    #[inline]
+    pub(crate) fn text_edits_iter_mut(
+        &mut self,
+    ) -> impl Iterator<Item = (&NodeId, &mut TextEditData)> {
+        self.sparse.text_edits.iter_mut()
+    }
+
+    #[inline]
+    pub(crate) fn pseudo_pointer_mut(&mut self, id: NodeId) -> Option<&mut PointerAndPseudoData> {
+        self.sparse.pseudo_pointer.get_mut(&id)
+    }
+
+    #[inline]
+    pub(crate) fn canvas_mut(&mut self, id: NodeId) -> Option<&mut CanvasData> {
+        self.sparse.canvases.get_mut(&id)
+    }
+
+    #[inline]
+    pub(crate) fn media_mut(&mut self, id: NodeId) -> Option<&mut MediaData> {
+        self.sparse.media.get_mut(&id)
+    }
+
+    #[inline]
+    pub(crate) fn ensure_classes_mut(&mut self, id: NodeId) -> &mut Vec<String> {
+        self.sparse.classes.entry(id).or_default()
+    }
+
+    #[inline]
+    pub(crate) fn set_rich_spans(&mut self, id: NodeId, spans: Option<Arc<[StyledTextSpan]>>) {
+        match spans {
+            Some(s) => {
+                self.sparse.rich_spans.insert(id, s);
+            }
+            None => {
+                self.sparse.rich_spans.remove(&id);
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set_last_target_paint(&mut self, id: NodeId, paint: PaintStyle) {
+        self.sparse.last_target_paints.insert(id, paint);
+    }
+
+    #[inline]
+    pub(crate) fn remove_last_target_paint(&mut self, id: NodeId) {
+        self.sparse.last_target_paints.remove(&id);
+    }
+
+    #[inline]
+    pub(crate) fn take_active_paint_transition(
+        &mut self,
+        id: NodeId,
+    ) -> Option<ActivePaintTransition> {
+        self.sparse.active_transitions.remove(&id)
+    }
+
+    #[inline]
+    pub(crate) fn set_active_paint_transition(&mut self, id: NodeId, tr: ActivePaintTransition) {
+        self.sparse.active_transitions.insert(id, tr);
+    }
+
+    #[inline]
+    pub(crate) fn remove_active_paint_transition(&mut self, id: NodeId) {
+        self.sparse.active_transitions.remove(&id);
+    }
+
+    #[inline]
+    pub(crate) fn active_paint_transitions_iter_mut(
+        &mut self,
+    ) -> impl Iterator<Item = (&NodeId, &mut ActivePaintTransition)> {
+        self.sparse.active_transitions.iter_mut()
+    }
+
+    #[inline]
+    pub(crate) fn set_last_target_layout(&mut self, id: NodeId, target: (LayoutStyle, f32)) {
+        self.sparse.last_target_layouts.insert(id, target);
+    }
+
+    #[inline]
+    pub(crate) fn take_active_layout_transition(
+        &mut self,
+        id: NodeId,
+    ) -> Option<ActiveLayoutTransition> {
+        self.sparse.active_layout_transitions.remove(&id)
+    }
+
+    #[inline]
+    pub(crate) fn set_active_layout_transition(&mut self, id: NodeId, tr: ActiveLayoutTransition) {
+        self.sparse.active_layout_transitions.insert(id, tr);
+    }
+
+    #[inline]
+    pub(crate) fn remove_active_layout_transition(&mut self, id: NodeId) {
+        self.sparse.active_layout_transitions.remove(&id);
+    }
+
+    #[inline]
+    pub(crate) fn active_layout_transition_mut(
+        &mut self,
+        id: NodeId,
+    ) -> Option<&mut ActiveLayoutTransition> {
+        self.sparse.active_layout_transitions.get_mut(&id)
+    }
+
+    #[inline]
+    pub(crate) fn set_last_cascaded_animations(&mut self, id: NodeId, anims: AnimationListRef) {
+        self.sparse.last_cascaded_animations.insert(id, anims);
+    }
+
+    #[inline]
+    pub(crate) fn clear_transitions(&mut self) {
+        self.sparse.clear_transitions();
     }
 }

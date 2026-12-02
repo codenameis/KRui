@@ -230,19 +230,14 @@ fn prepare_enter_action(inner: &mut ViewTreeInner) -> EnterActionPrep {
     }
     let is_inp = role.is_single_line_input();
     let cb = if is_inp && !is_disabled {
-        let changed = inner
-            .dom
-            .sparse_mut()
-            .text_edits
-            .get_mut(&id)
-            .is_some_and(|ed| {
-                if cur_text != ed.committed_value_on_focus {
-                    ed.committed_value_on_focus = cur_text.clone();
-                    true
-                } else {
-                    false
-                }
-            });
+        let changed = inner.dom.text_edit_mut(id).is_some_and(|ed| {
+            if cur_text != ed.committed_value_on_focus {
+                ed.committed_value_on_focus = cur_text.clone();
+                true
+            } else {
+                false
+            }
+        });
         if changed {
             inner
                 .listeners(id)

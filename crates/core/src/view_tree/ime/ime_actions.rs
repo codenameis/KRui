@@ -247,7 +247,7 @@ pub(crate) fn resolve_ime_local_caret_rect(
         extract_ime_node_shape_state(inner, nid, eff_rect, scale_pct)?;
     let empty_lh = inner.text_engine.measure_empty_line_height(&style.text);
     if disp.is_empty() {
-        if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid) {
+        if let Some(ed) = inner.dom.text_edit_mut(nid) {
             ed.scroll_x = 0.0;
             ed.scroll_y = 0.0;
         }

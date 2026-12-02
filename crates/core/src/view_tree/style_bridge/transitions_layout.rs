@@ -154,49 +154,28 @@ pub(crate) fn commit_node_layout_transition(
 ) -> Option<(LayoutStyle, f32)> {
     let next_target = (next_layout, next_fs);
     if inner.style.animations_paused() || !spec.has_layout_transition() {
-        inner
-            .dom
-            .sparse_mut()
-            .last_target_layouts
-            .insert(node_id, next_target);
-        inner
-            .dom
-            .sparse_mut()
-            .active_layout_transitions
-            .remove(&node_id);
+        inner.dom.set_last_target_layout(node_id, next_target);
+        inner.dom.remove_active_layout_transition(node_id);
         return None;
     }
     if inner.dom.in_mount_batch() || inner.layout_engine.relayout_passes() == 0 {
-        inner
-            .dom
-            .sparse_mut()
-            .last_target_layouts
-            .insert(node_id, next_target);
+        inner.dom.set_last_target_layout(node_id, next_target);
         return None;
     }
     let Some(&prev_target) = inner.dom.sparse().last_target_layouts.get(&node_id) else {
-        inner
-            .dom
-            .sparse_mut()
-            .last_target_layouts
-            .insert(node_id, next_target);
+        inner.dom.set_last_target_layout(node_id, next_target);
         return None;
     };
-    inner
-        .dom
-        .sparse_mut()
-        .last_target_layouts
-        .insert(node_id, next_target);
+    inner.dom.set_last_target_layout(node_id, next_target);
     let clauses = spec.collect_clauses();
-    let mut active = inner
-        .dom
-        .sparse_mut()
-        .active_layout_transitions
-        .remove(&node_id)
-        .unwrap_or(ActiveLayoutTransition {
-            latest_target: next_target,
-            slots: Vec::new(),
-        });
+    let mut active =
+        inner
+            .dom
+            .take_active_layout_transition(node_id)
+            .unwrap_or(ActiveLayoutTransition {
+                latest_target: next_target,
+                slots: Vec::new(),
+            });
     active.latest_target = next_target;
     for bit in LAYOUT_BITS {
         let cl = find_layout_clause(&clauses, bit);
@@ -206,11 +185,7 @@ pub(crate) fn commit_node_layout_transition(
         return None;
     }
     let eff = active.sample_layout();
-    inner
-        .dom
-        .sparse_mut()
-        .active_layout_transitions
-        .insert(node_id, active);
+    inner.dom.set_active_layout_transition(node_id, active);
     Some(eff)
 }
 
@@ -250,12 +225,7 @@ pub(crate) fn tick_layout_transitions(inner: &mut ViewTreeInner, dt_ms: f32) -> 
     let mut apply_list: Vec<(NodeId, LayoutStyle, f32)> = Vec::new();
     let mut finished = Vec::new();
     for id in ids {
-        let Some(tr) = inner
-            .dom
-            .sparse_mut()
-            .active_layout_transitions
-            .get_mut(&id)
-        else {
+        let Some(tr) = inner.dom.active_layout_transition_mut(id) else {
             continue;
         };
         let mut any_progressed = false;
@@ -276,7 +246,7 @@ pub(crate) fn tick_layout_transitions(inner: &mut ViewTreeInner, dt_ms: f32) -> 
         }
     }
     for id in finished {
-        inner.dom.sparse_mut().active_layout_transitions.remove(&id);
+        inner.dom.remove_active_layout_transition(id);
     }
     let has_updates = !apply_list.is_empty();
     for (id, lay, fs) in apply_list {

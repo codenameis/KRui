@@ -4,7 +4,6 @@ use crate::scene::{
     DrawPrimitive, FrameDamageOutput, PaintScene, SceneBuildPerfStats, ScrollShiftHint,
 };
 use crate::view_tree::clip_shape::{ClipState, LocalClipLayer};
-use crate::view_tree::node::ElementNode;
 use crate::view_tree::paint_scene::damage_tracker::DamageTracker;
 use crate::view_tree::paint_scene::retained_cache::{RetainedPaintCache, SubtreeEnvKey};
 use crate::view_tree::paint_scene::slot_patch::{PaintSlot, PaintSlotTable, ScrollContainerSlot};
@@ -12,6 +11,8 @@ use crate::view_tree::stacking::StackEnv;
 use crate::view_tree::NodeId;
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect, DamageTrackingMode, ScrollbarWidth};
+
+const MAX_PAINT_ONLY_DIRTY_NODES: usize = 256;
 
 /// Signed delta for live `<dialog>` and negative `z-index` stacking counters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -135,7 +136,9 @@ impl DirtyTracker {
             self.subtree_visual_bounds
                 .resize(idx + 1, LayoutRect::default());
         }
-        self.subtree_visual_bounds[idx] = bounds;
+        if let Some(slot) = self.subtree_visual_bounds.get_mut(idx) {
+            *slot = bounds;
+        }
     }
 
     pub(crate) fn clear_after_frame(&mut self) {
@@ -165,23 +168,21 @@ impl DirtyTracker {
         }
     }
 
-    pub(crate) fn mark_node_structure_dirty(&mut self, id: NodeId, nodes: &mut [ElementNode]) {
+    pub(crate) fn mark_node_structure_dirty(&mut self, id: NodeId) {
         self.paint_dirty_flag = true;
         self.scene_structure_dirty = true;
         self.pending_scroll_shift = None;
         self.retained_cache.remove_node(id);
-        mark_node_dirty_ancestors_in_slice(nodes, id);
     }
 
-    pub(crate) fn mark_node_paint_only_dirty(&mut self, id: NodeId, nodes: &mut [ElementNode]) {
+    pub(crate) fn mark_node_paint_only_dirty(&mut self, id: NodeId) {
         self.paint_dirty_flag = true;
         self.pending_scroll_shift = None;
-        mark_node_dirty_ancestors_in_slice(nodes, id);
         if self.scene_structure_dirty {
             return;
         }
         if !self.dirty_paint_only_nodes.contains(&id) {
-            if self.dirty_paint_only_nodes.len() < 256 {
+            if self.dirty_paint_only_nodes.len() < MAX_PAINT_ONLY_DIRTY_NODES {
                 self.dirty_paint_only_nodes.push(id);
             } else {
                 self.scene_structure_dirty = true;
@@ -195,10 +196,8 @@ impl DirtyTracker {
         id: NodeId,
         delta_scroll_x: f32,
         delta_scroll_y: f32,
-        nodes: &mut [ElementNode],
     ) {
         self.paint_dirty_flag = true;
-        mark_node_dirty_ancestors_in_slice(nodes, id);
         if !delta_scroll_x.is_finite()
             || !delta_scroll_y.is_finite()
             || self.scene_structure_dirty
@@ -428,26 +427,5 @@ impl DirtyTracker {
         slice: &[DrawPrimitive],
     ) {
         self.retained_cache.insert(id, env_key, slice);
-    }
-}
-
-fn mark_node_dirty_ancestors_in_slice(nodes: &mut [ElementNode], start: NodeId) {
-    let mut cur = Some(start);
-    let mut is_first = true;
-    while let Some(id) = cur {
-        let Some(node) = nodes.get_mut(id.index as usize) else {
-            break;
-        };
-        if !node.alive() || node.id.generation != id.generation {
-            break;
-        }
-        let already_dirty = node.is_subtree_paint_dirty();
-        node.set_subtree_paint_dirty(true);
-        let next = node.parent;
-        if !is_first && already_dirty {
-            break;
-        }
-        is_first = false;
-        cur = next;
     }
 }

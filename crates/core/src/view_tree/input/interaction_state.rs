@@ -423,7 +423,7 @@ impl InteractionState {
     }
 
     #[inline]
-    pub(crate) fn touch_mut(&mut self) -> &mut TouchTracker {
+    pub(super) fn touch_mut(&mut self) -> &mut TouchTracker {
         &mut self.touch
     }
 

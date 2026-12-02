@@ -327,7 +327,7 @@ fn step_slider_control(
     if let Some(node) = inner.node_mut(focused_nid) {
         node.text = next_str.clone();
     }
-    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&focused_nid) {
+    if let Some(ed) = inner.dom.text_edit_mut(focused_nid) {
         ed.committed_value_on_focus = next_str.clone();
     }
     let (input_cb, change_cb) = extract_input_change_cbs(inner, focused_nid, &next_str);
@@ -390,7 +390,7 @@ pub(crate) fn apply_slider_pointer_at(
         node.text = formatted.clone();
         formatted
     };
-    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid) {
+    if let Some(ed) = inner.dom.text_edit_mut(nid) {
         ed.committed_value_on_focus = next_str.clone();
     }
     let (input_cb, change_cb) = extract_input_change_cbs(inner, nid, &next_str);
