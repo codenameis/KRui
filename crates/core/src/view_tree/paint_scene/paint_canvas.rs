@@ -47,6 +47,7 @@ pub(crate) fn refresh_dirty_canvases(tree: &ViewTree) {
                 cv.canvas_commands = cmds;
                 cv.canvas_dirty = false;
             }
+            inner.mark_node_paint_only_dirty(nid);
         }
     }
 }

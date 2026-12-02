@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
-use krui_core::{DrawPrimitive, GpuResourceLimits, PaintScene, ScrollShiftHint};
+use krui_core::{
+    DrawPrimitive, ExternalTextureId, GpuResourceLimits, ImageSource, PaintScene, ScrollShiftHint,
+};
 use krui_layout::LayoutRect;
 use krui_renderer::{RendererBackend, WgpuRenderer};
 use krui_style::{Affine2, BoxShadow, Color, DamageRect};
@@ -292,4 +294,108 @@ fn wgpu_bucketed_resize_parity_matches_fresh_render() {
             "bucketed resize {w}x{h} must match fresh render"
         );
     }
+}
+
+fn write_solid_rgba64(queue: &wgpu::Queue, tex: &wgpu::Texture, rgba: [u8; 4]) {
+    let pixels: Vec<u8> = rgba.into_iter().cycle().take(64 * 64 * 4).collect();
+    queue.write_texture(
+        wgpu::ImageCopyTexture {
+            texture: tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &pixels,
+        wgpu::ImageDataLayout {
+            offset: 0,
+            bytes_per_row: Some(64 * 4),
+            rows_per_image: Some(64),
+        },
+        wgpu::Extent3d {
+            width: 64,
+            height: 64,
+            depth_or_array_layers: 1,
+        },
+    );
+}
+
+fn make_external_128_scene(ext_id: ExternalTextureId) -> PaintScene {
+    let mut scene = PaintScene::new(128, 128, Color::BLACK);
+    scene.primitives.push(DrawPrimitive::Image {
+        rect: LayoutRect {
+            x: 10.0,
+            y: 10.0,
+            width: 64.0,
+            height: 64.0,
+        },
+        uv_rect: [0.0, 0.0, 1.0, 1.0],
+        clip: None,
+        clip_radius: 0.0,
+        clip_radii: [0.0; 4],
+        transform: Affine2::IDENTITY,
+        opacity: 1.0,
+        border_radius: 0.0,
+        source: ImageSource::External {
+            id: ext_id,
+            width: 64,
+            height: 64,
+        },
+    });
+    scene
+}
+
+#[test]
+fn external_texture_repaints_on_empty_and_disjoint_damage() {
+    let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut gpu) = WgpuRenderer::try_new(128, 128, GpuResourceLimits::default()) else {
+        return;
+    };
+    let ext_id = ExternalTextureId(901);
+    let ext_tex = gpu.device().create_texture(&wgpu::TextureDescriptor {
+        label: Some("ext_damage_test_tex"),
+        size: wgpu::Extent3d {
+            width: 64,
+            height: 64,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let ext_view = ext_tex.create_view(&wgpu::TextureViewDescriptor::default());
+    gpu.register_external_texture(ext_id, &ext_view);
+    let scene = make_external_128_scene(ext_id);
+    let px_at = |fb: &[u8], x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * 128 + x) * 4) as usize;
+        [fb[i], fb[i + 1], fb[i + 2], fb[i + 3]]
+    };
+
+    write_solid_rgba64(gpu.queue(), &ext_tex, [255, 0, 0, 255]);
+    gpu.render_scene_damaged(&scene, &[DamageRect::new(0, 0, 128, 128)], &[]);
+    let p0 = px_at(gpu.framebuffer_rgba().expect("fb red"), 32, 32);
+    assert!(
+        p0[0] > 220 && p0[1] < 30 && p0[2] < 30,
+        "expected red, got {p0:?}"
+    );
+
+    write_solid_rgba64(gpu.queue(), &ext_tex, [0, 255, 0, 255]);
+    gpu.render_scene_damaged(&scene, &[], &[]);
+    let p1 = px_at(gpu.framebuffer_rgba().expect("fb green"), 32, 32);
+    assert!(
+        p1[0] < 30 && p1[1] > 220 && p1[2] < 30,
+        "expected green on empty damage, got {p1:?}"
+    );
+
+    write_solid_rgba64(gpu.queue(), &ext_tex, [0, 0, 255, 255]);
+    gpu.render_scene_damaged(&scene, &[DamageRect::new(100, 100, 20, 20)], &[]);
+    let p2 = px_at(gpu.framebuffer_rgba().expect("fb blue"), 32, 32);
+    assert!(
+        p2[0] < 30 && p2[1] < 30 && p2[2] > 220,
+        "expected blue on disjoint damage, got {p2:?}"
+    );
+
+    gpu.unregister_external_texture(ext_id);
 }

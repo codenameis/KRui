@@ -99,6 +99,38 @@ pub(crate) fn resolve_damage_slices<'a>(
     }
 }
 
+pub(crate) fn merge_frame_damage(dst: &mut FrameDamageOutput, earlier: FrameDamageOutput) {
+    if earlier.full_repaint
+        || dst.full_repaint
+        || earlier.scroll_shift.is_some()
+        || dst.scroll_shift.is_some()
+    {
+        dst.full_repaint = true;
+        dst.rects.clear();
+        dst.scroll_shift = None;
+    } else {
+        dst.rects.extend(earlier.rects);
+    }
+}
+
+pub(crate) fn clamp_display_native_deadline(
+    flow: winit::event_loop::ControlFlow,
+    pacing: krui_style::FramePacingMode,
+    has_anim: bool,
+    last_frame: Instant,
+    interval: std::time::Duration,
+    now: Instant,
+) -> winit::event_loop::ControlFlow {
+    if pacing == krui_style::FramePacingMode::DisplayNative && has_anim {
+        if let winit::event_loop::ControlFlow::WaitUntil(t) = flow {
+            return winit::event_loop::ControlFlow::WaitUntil(
+                t.min((last_frame + interval).max(now)),
+            );
+        }
+    }
+    flow
+}
+
 impl EngineSession {
     /// Creates a new `EngineSession` bound to the current active [`krui_signals::ReactiveSession`].
     pub fn new(width: u32, height: u32, preference: RenderBackendPreference) -> Self {
@@ -312,5 +344,94 @@ impl EngineSession {
                 render_stats,
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use winit::event_loop::ControlFlow;
+
+    #[test]
+    fn merge_frame_damage_combines_rects_and_promotes_full_and_scroll() {
+        let mut second = FrameDamageOutput {
+            rects: vec![DamageRect::new(20, 20, 10, 10)],
+            scroll_shift: None,
+            full_repaint: false,
+        };
+        let first = FrameDamageOutput {
+            rects: vec![DamageRect::new(0, 0, 12, 12)],
+            scroll_shift: None,
+            full_repaint: false,
+        };
+        merge_frame_damage(&mut second, first);
+        assert!(!second.full_repaint);
+        assert_eq!(second.rects.len(), 2);
+
+        let mut with_full = FrameDamageOutput {
+            rects: vec![DamageRect::new(5, 5, 5, 5)],
+            scroll_shift: None,
+            full_repaint: false,
+        };
+        merge_frame_damage(
+            &mut with_full,
+            FrameDamageOutput {
+                full_repaint: true,
+                ..Default::default()
+            },
+        );
+        assert!(with_full.full_repaint);
+        assert!(with_full.rects.is_empty());
+
+        let mut with_shift = FrameDamageOutput {
+            rects: vec![DamageRect::new(5, 5, 5, 5)],
+            scroll_shift: None,
+            full_repaint: false,
+        };
+        merge_frame_damage(
+            &mut with_shift,
+            FrameDamageOutput {
+                rects: Vec::new(),
+                scroll_shift: Some(ScrollShiftHint {
+                    clip_rect_px: DamageRect::new(0, 0, 50, 50),
+                    dx_px: 0,
+                    dy_px: -10,
+                }),
+                full_repaint: false,
+            },
+        );
+        assert!(with_shift.full_repaint);
+        assert!(with_shift.scroll_shift.is_none());
+    }
+
+    #[test]
+    fn clamp_display_native_deadline_caps_wait_to_last_frame_interval() {
+        let interval = Duration::from_millis(8);
+        let last = Instant::now();
+        let now = last + Duration::from_millis(6);
+        let flow = ControlFlow::WaitUntil(now + interval);
+        assert_eq!(
+            clamp_display_native_deadline(
+                flow,
+                krui_style::FramePacingMode::DisplayNative,
+                true,
+                last,
+                interval,
+                now,
+            ),
+            ControlFlow::WaitUntil(last + interval)
+        );
+        assert_eq!(
+            clamp_display_native_deadline(
+                flow,
+                krui_style::FramePacingMode::Uncapped,
+                true,
+                last,
+                interval,
+                now,
+            ),
+            flow
+        );
     }
 }

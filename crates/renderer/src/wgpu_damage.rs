@@ -17,6 +17,32 @@ pub(crate) enum DamagePlan {
     },
 }
 
+/// Checks primitives for live host `ExternalTexture` slots whose contents can mutate in-place on GPU.
+fn collect_external_texture_damage(
+    prims: &[DrawPrimitive],
+    scale: f32,
+    vp: (u32, u32),
+    out: &mut Vec<DamageRect>,
+) {
+    for prim in prims {
+        if let DrawPrimitive::Image {
+            rect,
+            transform,
+            opacity,
+            source: krui_core::ImageSource::External { .. },
+            ..
+        } = prim
+        {
+            if *opacity > 0.0 {
+                let bounds = transform_bounds_px(*rect, *transform, 3.0, scale, vp);
+                if !bounds.is_empty() {
+                    out.push(bounds);
+                }
+            }
+        }
+    }
+}
+
 /// Decides between Case A (`NoOp`), Case B (`FullRepaint`), and Case C (`Partial`),
 /// expanding rects for intersecting box shadows and `backdrop-filter` Dual-Kawase blur margins.
 pub(crate) fn plan_damage_render(
@@ -30,9 +56,6 @@ pub(crate) fn plan_damage_render(
 ) -> DamagePlan {
     let valid_base =
         prev_valid && prev_clear == Some(scene.clear_color) && scene.clear_color.a == 255;
-    if valid_base && dirty.is_empty() && scroll_shifts.is_empty() {
-        return DamagePlan::NoOp;
-    }
     if !valid_base {
         return DamagePlan::FullRepaint;
     }
@@ -43,6 +66,7 @@ pub(crate) fn plan_damage_render(
         .map(|r| r.clamp_to(vw, vh))
         .filter(|r| !r.is_empty())
         .collect();
+    collect_external_texture_damage(&scene.primitives, scale, vp, &mut rects);
     if rects.is_empty() && scroll_shifts.is_empty() {
         return DamagePlan::NoOp;
     }
@@ -420,5 +444,62 @@ mod tests {
         assert!(rects[0].x <= 28 && rects[0].y <= 8);
         assert!(rects[0].x + rects[0].width >= 232);
         assert!(rects[0].y + rects[0].height >= 192);
+    }
+
+    fn external_image_scene(w: u32, h: u32, img_rect: LayoutRect) -> PaintScene {
+        let mut scene = PaintScene::new(w, h, Color::BLACK);
+        scene.primitives.push(DrawPrimitive::Image {
+            rect: img_rect,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
+            clip: None,
+            clip_radius: 0.0,
+            clip_radii: [0.0; 4],
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            border_radius: 0.0,
+            source: krui_core::ImageSource::External {
+                id: krui_core::ExternalTextureId(42),
+                width: img_rect.width as u32,
+                height: img_rect.height as u32,
+            },
+        });
+        scene
+    }
+
+    #[test]
+    fn plan_damage_render_repaints_external_texture_on_empty_or_disjoint_damage() {
+        let small = external_image_scene(
+            400,
+            300,
+            LayoutRect {
+                x: 10.0,
+                y: 10.0,
+                width: 80.0,
+                height: 60.0,
+            },
+        );
+        match plan_damage_render(&small, &[], &[], (400, 300), 1.0, true, Some(Color::BLACK)) {
+            DamagePlan::Partial { rects, .. } => {
+                assert!(rects
+                    .iter()
+                    .any(|r| r.intersects(DamageRect::new(10, 10, 80, 60))));
+            }
+            _ => panic!("expected Partial damage plan for <65% ExternalTexture"),
+        }
+
+        let large = external_image_scene(
+            400,
+            300,
+            LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 380.0,
+                height: 280.0,
+            },
+        );
+        assert!(matches!(
+            plan_damage_render(&large, &[], &[], (400, 300), 1.0, true, Some(Color::BLACK)),
+            DamagePlan::FullRepaint
+        ));
     }
 }

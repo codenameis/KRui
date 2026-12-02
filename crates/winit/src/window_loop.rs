@@ -138,7 +138,9 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         let mut preview_scene = self.build_frame_scene_damaged(lw, lh, frame_start);
         self.hooks.on_before_present(&mut self.session, dt);
         if self.session.tree.is_paint_dirty() {
+            let first_damage = std::mem::take(&mut self.session.last_frame_damage);
             preview_scene = self.build_frame_scene_damaged(lw, lh, frame_start);
+            crate::session::merge_frame_damage(&mut self.session.last_frame_damage, first_damage);
         }
         let scene_ref = preview_scene.as_ref().unwrap_or(&self.session.cached_scene);
         let mut full_buf = [krui_style::DamageRect::default(); 1];
@@ -311,6 +313,7 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let tick_effect = self.hooks.on_tick(&mut self.session);
+        let tick_requested = tick_effect.is_some();
         self.apply_hook_effect(tick_effect);
         let hook_cmd = self.hooks.take_window_command(&mut self.session);
         apply_window_command_to_host(self, event_loop, hook_cmd);
@@ -357,7 +360,9 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
         let anim_due = has_anim
             && (pacing != FramePacingMode::DisplayNative
                 || now.duration_since(self.last_frame) >= interval);
-        if paint_dirty || anim_due || (!occluded && pacing == FramePacingMode::Uncapped) {
+        if !tick_requested
+            && (paint_dirty || anim_due || (!occluded && pacing == FramePacingMode::Uncapped))
+        {
             if let Some(win) = &self.window {
                 win.request_redraw();
             }
@@ -366,7 +371,7 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
             && is_input_focused
             && self.is_window_focused
             && idle_since_input < CARET_BLINK_IDLE_TIMEOUT;
-        let flow = merge_resize_control_flow(
+        let base_flow = crate::session::clamp_display_native_deadline(
             compute_paced_idle_control_flow(
                 !occluded,
                 has_anim,
@@ -376,9 +381,13 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
                 interval,
                 now,
             ),
-            &self.resize_coalescer,
+            pacing,
+            has_anim,
+            self.last_frame,
             interval,
+            now,
         );
+        let flow = merge_resize_control_flow(base_flow, &self.resize_coalescer, interval);
         event_loop.set_control_flow(flow);
     }
 
