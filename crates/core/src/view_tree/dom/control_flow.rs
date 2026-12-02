@@ -34,15 +34,11 @@ impl ViewTree {
     /// insertion order for `<if>` and `<for>` blocks without creating a wrapper layout box).
     pub fn create_anchor_node(&mut self, parent: Option<NodeId>) -> NodeId {
         let mut inner = self.inner.borrow_mut();
-        let (slot_idx, generation) = inner.allocate_slot();
+        let (slot_idx, generation) = inner.dom.allocate_slot();
         let node_id = NodeId::new(slot_idx, generation);
         let retained = ElementNode::new_anchor(node_id, parent);
 
-        if (slot_idx as usize) < inner.nodes.len() {
-            inner.nodes[slot_idx as usize] = retained;
-        } else {
-            inner.nodes.push(retained);
-        }
+        inner.dom.insert_node_at_slot(slot_idx, retained);
         let _ = inner.ensure_anchor(node_id);
 
         if let Some(pid) = parent {
@@ -50,7 +46,7 @@ impl ViewTree {
                 pnode.children.push(node_id);
             }
         } else {
-            inner.roots.push(node_id);
+            inner.dom.roots_mut().push(node_id);
         }
         node_id
     }
@@ -232,12 +228,13 @@ fn sync_root_children_before_anchor(
     anchor_id: NodeId,
     flat_nodes: Vec<NodeId>,
 ) {
-    remove_flattened_nodes(&mut inner.roots, &flat_nodes);
+    remove_flattened_nodes(inner.dom.roots_mut(), &flat_nodes);
     let pos = inner
-        .roots
+        .dom
+        .roots()
         .iter()
         .position(|&c| c == anchor_id)
-        .unwrap_or(inner.roots.len());
-    inner.roots.splice(pos..pos, flat_nodes);
+        .unwrap_or(inner.dom.roots().len());
+    inner.dom.roots_mut().splice(pos..pos, flat_nodes);
     crate::view_tree::layout_modes::sync_root_and_fixed_taffy(inner);
 }

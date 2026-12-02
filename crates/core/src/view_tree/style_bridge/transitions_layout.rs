@@ -155,33 +155,42 @@ pub(crate) fn commit_node_layout_transition(
     let next_target = (next_layout, next_fs);
     if inner.style.animations_paused() || !spec.has_layout_transition() {
         inner
-            .sparse
+            .dom
+            .sparse_mut()
             .last_target_layouts
             .insert(node_id, next_target);
-        inner.sparse.active_layout_transitions.remove(&node_id);
+        inner
+            .dom
+            .sparse_mut()
+            .active_layout_transitions
+            .remove(&node_id);
         return None;
     }
-    if inner.mount_batch_depth > 0 || inner.layout_engine.relayout_passes() == 0 {
+    if inner.dom.in_mount_batch() || inner.layout_engine.relayout_passes() == 0 {
         inner
-            .sparse
+            .dom
+            .sparse_mut()
             .last_target_layouts
             .insert(node_id, next_target);
         return None;
     }
-    let Some(&prev_target) = inner.sparse.last_target_layouts.get(&node_id) else {
+    let Some(&prev_target) = inner.dom.sparse().last_target_layouts.get(&node_id) else {
         inner
-            .sparse
+            .dom
+            .sparse_mut()
             .last_target_layouts
             .insert(node_id, next_target);
         return None;
     };
     inner
-        .sparse
+        .dom
+        .sparse_mut()
         .last_target_layouts
         .insert(node_id, next_target);
     let clauses = spec.collect_clauses();
     let mut active = inner
-        .sparse
+        .dom
+        .sparse_mut()
         .active_layout_transitions
         .remove(&node_id)
         .unwrap_or(ActiveLayoutTransition {
@@ -198,7 +207,8 @@ pub(crate) fn commit_node_layout_transition(
     }
     let eff = active.sample_layout();
     inner
-        .sparse
+        .dom
+        .sparse_mut()
         .active_layout_transitions
         .insert(node_id, active);
     Some(eff)
@@ -228,7 +238,8 @@ pub(crate) fn apply_effective_node_layout_to_taffy(
 /// Advances all active Tier-2 layout transition slots by `dt_ms`, updating only affected nodes.
 pub(crate) fn tick_layout_transitions(inner: &mut ViewTreeInner, dt_ms: f32) -> usize {
     let ids: Vec<NodeId> = inner
-        .sparse
+        .dom
+        .sparse()
         .active_layout_transitions
         .keys()
         .copied()
@@ -239,7 +250,12 @@ pub(crate) fn tick_layout_transitions(inner: &mut ViewTreeInner, dt_ms: f32) -> 
     let mut apply_list: Vec<(NodeId, LayoutStyle, f32)> = Vec::new();
     let mut finished = Vec::new();
     for id in ids {
-        let Some(tr) = inner.sparse.active_layout_transitions.get_mut(&id) else {
+        let Some(tr) = inner
+            .dom
+            .sparse_mut()
+            .active_layout_transitions
+            .get_mut(&id)
+        else {
             continue;
         };
         let mut any_progressed = false;
@@ -260,7 +276,7 @@ pub(crate) fn tick_layout_transitions(inner: &mut ViewTreeInner, dt_ms: f32) -> 
         }
     }
     for id in finished {
-        inner.sparse.active_layout_transitions.remove(&id);
+        inner.dom.sparse_mut().active_layout_transitions.remove(&id);
     }
     let has_updates = !apply_list.is_empty();
     for (id, lay, fs) in apply_list {
@@ -269,5 +285,5 @@ pub(crate) fn tick_layout_transitions(inner: &mut ViewTreeInner, dt_ms: f32) -> 
     if has_updates {
         inner.mark_dirty();
     }
-    inner.sparse.active_layout_transitions.len()
+    inner.dom.sparse().active_layout_transitions.len()
 }

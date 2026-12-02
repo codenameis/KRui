@@ -48,14 +48,19 @@ pub(crate) fn take_pending_blur_change(
     }
     let old_nid = old_focus?;
     let cur_text = inner.node(old_nid)?.text.clone();
-    let changed = inner.sparse.text_edits.get_mut(&old_nid).is_some_and(|ed| {
-        if cur_text != ed.committed_value_on_focus {
-            ed.committed_value_on_focus = cur_text.clone();
-            true
-        } else {
-            false
-        }
-    });
+    let changed = inner
+        .dom
+        .sparse_mut()
+        .text_edits
+        .get_mut(&old_nid)
+        .is_some_and(|ed| {
+            if cur_text != ed.committed_value_on_focus {
+                ed.committed_value_on_focus = cur_text.clone();
+                true
+            } else {
+                false
+            }
+        });
     if changed {
         inner
             .listeners(old_nid)
@@ -73,7 +78,7 @@ pub(crate) fn mark_focus_entered(inner: &mut ViewTreeInner, new_focus: Option<No
     let Some((role, cur_text)) = inner.node(nid).map(|n| (n.role, n.text.clone())) else {
         return;
     };
-    if role.is_text_editable() || inner.sparse.text_edits.contains_key(&nid) {
+    if role.is_text_editable() || inner.dom.sparse().text_edits.contains_key(&nid) {
         inner.ensure_text_edit(nid).committed_value_on_focus = cur_text;
     }
 }
@@ -121,7 +126,7 @@ impl ViewTree {
                 transition_focus_with_origin(&mut inner, None, FocusOrigin::Programmatic);
             let mut changed = had_focus || had_sel_owner || focus_cbs.ime_blur_input.is_some();
             inner.interaction.clear_focus_pointer_state();
-            for ed in inner.sparse.text_edits.values_mut() {
+            for ed in inner.dom.sparse_mut().text_edits.values_mut() {
                 if ed.selection_anchor_char_idx.take().is_some() {
                     changed = true;
                 }
@@ -274,7 +279,7 @@ impl ViewTree {
             changed = true;
         }
         if let Some(tid) = inner.interaction.take_ime_target() {
-            if let Some(ed) = inner.sparse.text_edits.get_mut(&tid) {
+            if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&tid) {
                 ed.ime_state.preedit.clear();
                 ed.ime_state.preedit_cursor = None;
                 ed.ime_state.pending_blur_commit = None;

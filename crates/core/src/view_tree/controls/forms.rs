@@ -132,7 +132,7 @@ impl ViewTree {
         inner
             .a11y_engine
             .register_focusable(A11yId::from(node_id).0);
-        inner.sparse.text_edits.remove(&node_id);
+        inner.dom.sparse_mut().text_edits.remove(&node_id);
         let maybe_layout = inner.node_mut(node_id).and_then(|node| {
             node.role = role;
             if node.style.layout.width == Dimension::Auto {
@@ -159,7 +159,7 @@ impl ViewTree {
         inner
             .a11y_engine
             .register_focusable(A11yId::from(node_id).0);
-        inner.sparse.text_edits.remove(&node_id);
+        inner.dom.sparse_mut().text_edits.remove(&node_id);
         let bounds = (min, max.max(min), step.max(0.000_001));
         if inner.node(node_id).is_some() {
             inner.ensure_control(node_id).range_bounds = bounds;
@@ -397,7 +397,7 @@ impl ViewTree {
             if let Some(node) = inner.node_mut(node_id) {
                 node.text = val.clone();
             }
-            if let Some(ed) = inner.sparse.text_edits.get_mut(&node_id) {
+            if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&node_id) {
                 ed.committed_value_on_focus = val;
             }
         }

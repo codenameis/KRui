@@ -138,7 +138,7 @@ struct SceneFastFlags {
 
 fn scan_scene_fast_flags(inner: &ViewTreeInner) -> SceneFastFlags {
     SceneFastFlags {
-        any_top_layer: !inner.open_popovers.is_empty() || inner.dirty.has_live_dialogs(),
+        any_top_layer: !inner.dom.open_popovers().is_empty() || inner.dirty.has_live_dialogs(),
         any_neg_z: inner.dirty.has_live_neg_z(),
     }
 }
@@ -162,9 +162,9 @@ pub(crate) fn emit_stacked_paint_scene(
         any_neg_z: flags.any_neg_z,
         parent_3d: None,
     };
-    let root_len = inner.roots.len();
+    let root_len = inner.dom.roots().len();
     for i in 0..root_len {
-        let Some(&root_id) = inner.roots.get(i) else {
+        let Some(&root_id) = inner.dom.roots().get(i) else {
             break;
         };
         if !flags.any_top_layer || !is_top_layer_node(inner, root_id) {
@@ -245,7 +245,7 @@ pub(super) fn emit_stacking_context(
         return;
     }
     let start_len = scene.primitives.len();
-    let track_cache = !is_top_layer && !inner.roots.contains(&node_id);
+    let track_cache = !is_top_layer && !inner.dom.roots().contains(&node_id);
     if track_cache {
         let reusable =
             !crate::view_tree::paint_scene::retained_cache::node_is_cache_hostile(inner, node_id);

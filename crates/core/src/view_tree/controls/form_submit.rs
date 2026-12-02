@@ -111,7 +111,7 @@ pub(crate) fn step_select_option(
         node.text = val.clone();
         node.set_text_dirty(true);
     }
-    if let Some(ed) = inner.sparse.text_edits.get_mut(&nid) {
+    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid) {
         ed.committed_value_on_focus = val.clone();
     }
     let (input_cb, change_cb) = inner.listeners(nid).map_or((None, None), |l| {
@@ -385,7 +385,7 @@ fn reset_combobox_node(
         node.text = init_val.clone();
         node.set_text_dirty(true);
     }
-    if let Some(ed) = inner.sparse.text_edits.get_mut(&cid) {
+    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&cid) {
         ed.committed_value_on_focus = init_val.clone();
     }
     if let Some(l) = inner.listeners(cid) {
@@ -424,7 +424,7 @@ fn reset_text_node(
         node.text = init_txt.clone();
         node.set_text_dirty(true);
     }
-    if let Some(ed) = inner.sparse.text_edits.get_mut(&cid) {
+    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&cid) {
         ed.committed_value_on_focus = init_txt.clone();
         ed.cursor_char_idx = char_len;
         ed.selection_anchor_char_idx = None;
@@ -501,7 +501,7 @@ pub(crate) fn sync_select_selected_option(inner: &mut ViewTreeInner, nid: NodeId
         if let Some(node) = inner.node_mut(nid) {
             node.text = val.clone();
         }
-        if let Some(ed) = inner.sparse.text_edits.get_mut(&nid) {
+        if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid) {
             ed.committed_value_on_focus = val;
         }
     }

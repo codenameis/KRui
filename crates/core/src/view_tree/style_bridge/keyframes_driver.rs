@@ -296,7 +296,8 @@ pub(crate) fn sync_node_css_animations(
     next_ref: AnimationListRef,
 ) {
     let prev = inner
-        .sparse
+        .dom
+        .sparse()
         .last_cascaded_animations
         .get(&node_id)
         .copied()
@@ -305,7 +306,8 @@ pub(crate) fn sync_node_css_animations(
         return;
     }
     inner
-        .sparse
+        .dom
+        .sparse_mut()
         .last_cascaded_animations
         .insert(node_id, next_ref);
     set_node_animations_inner(inner, node_id, next_ref.to_vec());

@@ -15,16 +15,13 @@ impl ViewTree {
     /// Begins a subtree mount batch, deferring Stylo restyle passes until
     /// the matching outermost [`ViewTree::end_mount_batch`] call completes.
     pub fn begin_mount_batch(&mut self) {
-        let mut inner = self.inner.borrow_mut();
-        inner.mount_batch_depth = inner.mount_batch_depth.saturating_add(1);
+        self.inner.borrow_mut().dom.begin_mount_batch();
     }
 
     /// Ends the active mount batch and flushes any pending Stylo cascade updates.
     pub fn end_mount_batch(&mut self) {
         let mut inner = self.inner.borrow_mut();
-        inner.mount_batch_depth = inner.mount_batch_depth.saturating_sub(1);
-        if inner.mount_batch_depth == 0 {
-            inner.pending_mount_selector_eval = false;
+        if inner.dom.end_mount_batch() {
             let (vw, vh) = inner.style.last_viewport();
             crate::view_tree::sync::sync_viewport_and_flush_restyle(&mut inner, vw, vh);
         }
@@ -68,9 +65,13 @@ fn apply_rich_spans_inner(
         plain.push_str(&sp.text);
     }
     if spans.is_empty() {
-        inner.sparse.rich_spans.remove(&node_id);
+        inner.dom.sparse_mut().rich_spans.remove(&node_id);
     } else {
-        inner.sparse.rich_spans.insert(node_id, Arc::from(spans));
+        inner
+            .dom
+            .sparse_mut()
+            .rich_spans
+            .insert(node_id, Arc::from(spans));
     }
     if let Some(node) = inner.node_mut(node_id) {
         node.text = plain;
@@ -143,31 +144,13 @@ fn collect_flow_taffy_children(
 }
 
 pub(crate) fn sync_root_and_fixed_taffy(inner: &mut ViewTreeInner) {
-    let roots = inner.roots.clone();
+    let roots = inner.dom.roots().to_vec();
     let mut flow_roots = Vec::with_capacity(roots.len());
     collect_flow_taffy_children(inner, &roots, &mut flow_roots);
-    let ViewTreeInner {
-        fixed_nodes,
-        nodes,
-        layout_engine,
-        ..
-    } = inner;
-    fixed_nodes.retain(|id| {
-        nodes
-            .get(id.index as usize)
-            .filter(|n| n.alive() && n.id.generation == id.generation)
-            .is_some_and(|n| !n.is_anchor() && n.style.layout.position == PositionMode::Fixed)
-    });
-    let fixed_taffy: Vec<krui_layout::LayoutNodeId> = fixed_nodes
-        .iter()
-        .filter_map(|id| {
-            nodes
-                .get(id.index as usize)
-                .filter(|n| n.alive() && n.id.generation == id.generation)
-                .and_then(|n| n.taffy_node)
-        })
-        .collect();
-    layout_engine.set_root_and_fixed_children(&flow_roots, &fixed_taffy);
+    let fixed_taffy = inner.dom.prune_and_collect_fixed_taffy();
+    inner
+        .layout_engine
+        .set_root_and_fixed_children(&flow_roots, &fixed_taffy);
 }
 
 pub(crate) fn sync_container_taffy_children(inner: &mut ViewTreeInner, container: Option<NodeId>) {
@@ -200,9 +183,7 @@ pub(crate) fn sync_after_dom_attach(
             (n.style.layout.display, n.style.layout.position)
         });
     if pos == PositionMode::Fixed {
-        if !inner.fixed_nodes.contains(&node_id) {
-            inner.fixed_nodes.push(node_id);
-        }
+        inner.dom.register_fixed_node(node_id);
         sync_root_and_fixed_taffy(inner);
         return;
     }
@@ -287,11 +268,9 @@ pub(crate) fn sync_node_layout_mode_if_changed(
         return;
     }
     if next_p == PositionMode::Fixed {
-        if !inner.fixed_nodes.contains(&node_id) {
-            inner.fixed_nodes.push(node_id);
-        }
+        inner.dom.register_fixed_node(node_id);
     } else {
-        inner.fixed_nodes.retain(|&id| id != node_id);
+        inner.dom.unregister_fixed_node(node_id);
     }
     let parent = inner.node(node_id).and_then(|n| n.parent);
     sync_root_and_fixed_taffy(inner);

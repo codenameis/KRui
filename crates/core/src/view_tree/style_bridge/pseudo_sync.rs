@@ -141,7 +141,7 @@ fn apply_flow_pseudo_state(
         .node(pid)
         .filter(|_| !created)
         .map(|n| (n.style.layout, n.style.text));
-    let had_prev_target = inner.sparse.last_target_paints.contains_key(&pid);
+    let had_prev_target = inner.dom.sparse().last_target_paints.contains_key(&pid);
     let mut text_changed = false;
     let CompiledStyle {
         layout,
@@ -183,7 +183,7 @@ fn apply_flow_pseudo_state(
             .node(pid)
             .map(|n| resolve_node_paint_state(inner, pid, n, false, false));
         if let Some(raw) = raw {
-            inner.sparse.last_target_paints.insert(pid, raw);
+            inner.dom.sparse_mut().last_target_paints.insert(pid, raw);
         }
     } else if had_prev_target {
         commit_node_transitions_from_style(inner, pid);
@@ -250,7 +250,11 @@ fn sync_backdrop_pseudo(
     }
     sync_semantic_visibility(inner, bd_id);
     if created {
-        inner.sparse.last_target_paints.insert(bd_id, paint);
+        inner
+            .dom
+            .sparse_mut()
+            .last_target_paints
+            .insert(bd_id, paint);
     } else {
         commit_node_transitions_from_style(inner, bd_id);
     }
@@ -268,7 +272,7 @@ fn alloc_pseudo_node(
     is_backdrop: bool,
 ) -> (NodeId, TaffyNodeId, bool) {
     let taffy_node = inner.layout_engine.create_node(&style.layout);
-    let (slot_idx, generation) = inner.allocate_slot();
+    let (slot_idx, generation) = inner.dom.allocate_slot();
     let pid = NodeId::new(slot_idx, generation);
     let retained = ElementNode::new_element(
         pid,
@@ -281,11 +285,7 @@ fn alloc_pseudo_node(
         taffy_node,
         style,
     );
-    if (slot_idx as usize) < inner.nodes.len() {
-        inner.nodes[slot_idx as usize] = retained;
-    } else {
-        inner.nodes.push(retained);
-    }
+    inner.dom.insert_node_at_slot(slot_idx, retained);
     let entry = inner.ensure_pseudo_pointer(pid);
     entry.is_pseudo = true;
     entry.is_before = is_before;
@@ -313,7 +313,7 @@ fn remove_pseudo_helper(inner: &mut ViewTreeInner, host_id: NodeId, pid: NodeId,
 }
 
 fn clear_backdrop_link(inner: &mut ViewTreeInner, host_id: NodeId) {
-    if let Some(entry) = inner.sparse.pseudo_pointer.get_mut(&host_id) {
+    if let Some(entry) = inner.dom.sparse_mut().pseudo_pointer.get_mut(&host_id) {
         entry.backdrop_pseudo = None;
     }
 }
@@ -391,7 +391,7 @@ fn add_node_control_states(
             state = state.union(DomElementState::REQUIRED);
         }
     }
-    let pp = inner.sparse.pseudo_pointer.get(&node_id);
+    let pp = inner.dom.sparse().pseudo_pointer.get(&node_id);
     let has_attr = |k: &str| pp.is_some_and(|p| p.attrs.iter().any(|(ak, _)| ak == k));
     if has_attr("indeterminate") {
         state = state.union(DomElementState::INDETERMINATE);

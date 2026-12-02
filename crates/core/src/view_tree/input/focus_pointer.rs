@@ -287,7 +287,7 @@ fn resolve_pointer_up_inner(
     let pressed = inner.interaction.take_pressed_node();
     notify_pressed_pair(inner, pressed, None);
     if let Some(nid) = inner.interaction.take_selecting_node() {
-        if let Some(ed) = inner.sparse.text_edits.get_mut(&nid) {
+        if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid) {
             if ed.selection_anchor_char_idx == Some(ed.cursor_char_idx) {
                 ed.selection_anchor_char_idx = None;
             }
@@ -446,7 +446,7 @@ impl ViewTree {
             .interaction
             .set_selection_granularity(SelectionGranularity::Char);
         if let Some(nid) = inner.interaction.take_selecting_node() {
-            if let Some(ed) = inner.sparse.text_edits.get_mut(&nid) {
+            if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid) {
                 if ed.selection_anchor_char_idx == Some(ed.cursor_char_idx) {
                     ed.selection_anchor_char_idx = None;
                 }

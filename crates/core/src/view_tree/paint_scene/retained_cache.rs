@@ -191,13 +191,14 @@ pub(crate) fn node_is_cache_hostile(inner: &ViewTreeInner, id: NodeId) -> bool {
         )
         || is_top_layer_node(inner, id)
         || inner.a11y_engine.focused_id() == Some(A11yId::from(id).0)
-        || inner.sparse.active_transitions.contains_key(&id)
+        || inner.dom.sparse().active_transitions.contains_key(&id)
         || inner.style.has_keyframe_node(id)
     {
         return true;
     }
     inner
-        .sparse
+        .dom
+        .sparse()
         .canvases
         .get(&id)
         .is_some_and(|c| c.canvas_mode == CanvasRedrawMode::PerFrame)
@@ -310,7 +311,7 @@ pub(crate) fn node_creates_sc(
     parent_is_fg: bool,
 ) -> Option<bool> {
     let n = inner.node(node_id)?;
-    let is_root = inner.roots.contains(&node_id);
+    let is_root = inner.dom.roots().contains(&node_id);
     let is_tl = is_top_layer_node(inner, node_id);
     Some(creates_stacking_context(
         n,
@@ -370,12 +371,12 @@ pub(crate) fn clear_unmounted_stacking_flags(
 }
 
 pub(crate) fn sync_node_stacking_counters_inner(inner: &mut ViewTreeInner, id: NodeId) {
-    let delta = compute_node_stacking_delta(&mut inner.nodes, id);
+    let delta = compute_node_stacking_delta(inner.dom.nodes_mut(), id);
     inner.dirty.apply_stacking_delta(delta);
 }
 
 pub(crate) fn dec_stacking_counters_before_unmount(inner: &mut ViewTreeInner, idx: usize) {
-    let delta = clear_unmounted_stacking_flags(&mut inner.nodes, idx);
+    let delta = clear_unmounted_stacking_flags(inner.dom.nodes_mut(), idx);
     inner.dirty.apply_stacking_delta(delta);
 }
 

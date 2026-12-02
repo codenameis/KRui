@@ -119,7 +119,8 @@ pub(crate) fn sync_container_sizes_and_restyle(inner: &mut ViewTreeInner) -> boo
         return false;
     }
     let updates: Vec<(NodeId, StyloNodeId, Option<f32>, Option<f32>)> = inner
-        .nodes
+        .dom
+        .nodes()
         .iter()
         .filter_map(|n| {
             if !n.alive() || n.is_anchor() {

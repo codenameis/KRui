@@ -37,7 +37,7 @@ impl ViewTree {
     pub fn inspect_nodes(&self) -> Vec<InspectedNodeInfo> {
         let inner = self.inner.borrow();
         let mut out = Vec::new();
-        for &root_id in &inner.roots {
+        for &root_id in inner.dom.roots() {
             collect_inspected_nodes(&inner, root_id, 0, &mut out);
         }
         out
@@ -54,7 +54,8 @@ impl ViewTree {
 
 fn collect_inspected_node_tokens(inner: &ViewTreeInner, node_id: NodeId) -> Vec<String> {
     inner
-        .sparse
+        .dom
+        .sparse()
         .classes
         .get(&node_id)
         .cloned()

@@ -49,7 +49,7 @@ impl ViewTree {
         inner
             .style
             .replace_author_stylesheets(sheets, next_hash, AUTHOR_LAYER_ORDER_PRELUDE);
-        inner.sparse.clear_transitions();
+        inner.dom.sparse_mut().clear_transitions();
         inner.mark_dirty();
         let (vw, vh) = inner.style.last_viewport();
         let _ = sync_viewport_and_flush_restyle(&mut inner, vw, vh);
@@ -226,7 +226,7 @@ impl ViewTree {
                 });
         }
         let taffy_node = inner.layout_engine.create_stylo_node(stylo_id);
-        let (slot_idx, generation) = inner.allocate_slot();
+        let (slot_idx, generation) = inner.dom.allocate_slot();
         let node_id = NodeId::new(slot_idx, generation);
         if role.is_focusable() {
             inner
@@ -245,11 +245,7 @@ impl ViewTree {
             CompiledStyle::default(),
         );
         retained.stylo_node = Some(stylo_id);
-        if (slot_idx as usize) < inner.nodes.len() {
-            inner.nodes[slot_idx as usize] = retained;
-        } else {
-            inner.nodes.push(retained);
-        }
+        inner.dom.insert_node_at_slot(slot_idx, retained);
         inner.style.register_stylo_node(stylo_id, node_id);
         init_sparse_for_compiled_node(&mut inner, node_id, role, is_secret, is_canvas, false);
         attach_compiled_node_to_parent(&mut inner, parent, node_id, taffy_node);
@@ -294,7 +290,7 @@ pub(crate) fn set_element_classes_inner(
     classes: &[&str],
 ) {
     let changed = {
-        let entry = inner.sparse.classes.entry(node_id).or_default();
+        let entry = inner.dom.sparse_mut().classes.entry(node_id).or_default();
         if entry.len() == classes.len() && entry.iter().zip(classes).all(|(a, b)| a == b) {
             false
         } else {
@@ -307,7 +303,8 @@ pub(crate) fn set_element_classes_inner(
     }
     if let Some(stylo_id) = inner.node(node_id).and_then(|n| n.stylo_node) {
         let owned = inner
-            .sparse
+            .dom
+            .sparse()
             .classes
             .get(&node_id)
             .cloned()
@@ -329,7 +326,7 @@ pub(crate) fn set_inline_style_inner(inner: &mut ViewTreeInner, node_id: NodeId,
     };
     let trimmed = css.trim();
     if trimmed.is_empty() {
-        if let Some(entry) = inner.sparse.pseudo_pointer.get_mut(&node_id) {
+        if let Some(entry) = inner.dom.sparse_mut().pseudo_pointer.get_mut(&node_id) {
             entry.author_inline_style = None;
             crate::view_tree::pointer_vars::sync_effective_inline_style(inner, node_id);
         } else {

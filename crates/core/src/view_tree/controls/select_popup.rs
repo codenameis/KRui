@@ -206,7 +206,7 @@ pub(crate) fn commit_select_option_index(
             node.text = val.clone();
             node.set_text_dirty(true);
         }
-        if let Some(ed) = inner.sparse.text_edits.get_mut(&select_id) {
+        if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&select_id) {
             ed.committed_value_on_focus = val.clone();
         }
         let (icb, ccb) = if changed {

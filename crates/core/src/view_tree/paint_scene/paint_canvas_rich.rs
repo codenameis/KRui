@@ -20,7 +20,8 @@ pub(super) fn emit_canvas_commands_to_scene(
     scene: &mut PaintScene,
 ) {
     let Some(commands) = inner
-        .sparse
+        .dom
+        .sparse()
         .canvases
         .get(&node_id)
         .map(|cv| cv.canvas_commands.clone())

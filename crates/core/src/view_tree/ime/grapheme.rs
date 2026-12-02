@@ -172,7 +172,7 @@ pub(crate) fn apply_bound_text_update(
     if inner.node(node_id).is_some_and(|n| n.text == new_text) {
         return false;
     }
-    if role.is_text_editable() || inner.sparse.text_edits.contains_key(&node_id) {
+    if role.is_text_editable() || inner.dom.sparse().text_edits.contains_key(&node_id) {
         apply_editable_bound_text(inner, node_id, new_text, is_focused);
     } else if let Some(node) = inner.node_mut(node_id) {
         node.text = new_text;
@@ -199,10 +199,12 @@ fn sync_bound_control_meta(
                 | SemanticRole::Slider
                 | SemanticRole::ComboBox
         );
-    if !is_focused && (role.is_text_editable() || inner.sparse.text_edits.contains_key(&node_id)) {
+    if !is_focused
+        && (role.is_text_editable() || inner.dom.sparse().text_edits.contains_key(&node_id))
+    {
         inner.ensure_text_edit(node_id).committed_value_on_focus = new_text.to_string();
     }
-    if is_form_ctrl || inner.sparse.controls.contains_key(&node_id) {
+    if is_form_ctrl || inner.dom.sparse().controls.contains_key(&node_id) {
         let ctrl = inner.ensure_control(node_id);
         if ctrl.initial_text.is_none() {
             ctrl.initial_text = Some(new_text.to_string());

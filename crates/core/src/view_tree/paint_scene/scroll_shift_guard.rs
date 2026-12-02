@@ -8,7 +8,7 @@ use krui_layout::LayoutRect;
 use krui_style::{Affine2, DamageRect, DisplayMode};
 
 fn has_active_fixed_node(inner: &ViewTreeInner) -> bool {
-    inner.fixed_nodes.iter().any(|&fid| {
+    inner.dom.fixed_nodes().iter().any(|&fid| {
         inner
             .node(fid)
             .is_some_and(|n| n.alive() && n.style.layout.display != DisplayMode::None)
@@ -196,7 +196,7 @@ pub(crate) fn compute_safe_scroll_shift(
     scale: f32,
 ) -> Option<(ScrollShiftHint, Vec<DamageRect>)> {
     if inner.dirty.has_live_dialogs()
-        || !inner.open_popovers.is_empty()
+        || !inner.dom.open_popovers().is_empty()
         || inner.interaction.has_select_popup()
         || inner.dirty.tooltip_drawn_last_frame()
         || has_active_fixed_node(inner)

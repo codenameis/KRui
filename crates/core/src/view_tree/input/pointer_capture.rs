@@ -120,7 +120,7 @@ impl ViewTreeInner {
     }
 
     pub(crate) fn clear_selection_on_node(&mut self, id: NodeId) -> bool {
-        if let Some(ed) = self.sparse.text_edits.get_mut(&id) {
+        if let Some(ed) = self.dom.sparse_mut().text_edits.get_mut(&id) {
             if ed.selection_anchor_char_idx.take().is_some() {
                 self.mark_node_paint_only_dirty(id);
                 return true;
@@ -131,7 +131,7 @@ impl ViewTreeInner {
 
     pub(crate) fn clear_other_text_selections(&mut self, keep: Option<NodeId>) -> bool {
         let mut changed = false;
-        for (&id, ed) in &mut self.sparse.text_edits {
+        for (&id, ed) in &mut self.dom.sparse_mut().text_edits {
             if Some(id) != keep && ed.selection_anchor_char_idx.take().is_some() {
                 changed = true;
             }
@@ -249,7 +249,7 @@ impl ViewTreeInner {
             last_before: None,
             first_after: None,
         };
-        for &root_id in &self.roots {
+        for &root_id in self.dom.roots() {
             scan_tab_anchor_subtree(self, root_id, &mut scan);
         }
         if !scan.seen_anchor {

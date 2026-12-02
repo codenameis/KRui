@@ -90,7 +90,7 @@ pub(crate) fn relayout_roots_if_dirty(
         }
     }
     if did_relayout {
-        let roots = inner.roots.clone();
+        let roots = inner.dom.roots().to_vec();
         for &root_id in &roots {
             update_world_rects_recursive(inner, root_id, 0.0, 0.0);
         }
@@ -187,7 +187,7 @@ pub(super) fn node_needs_group_opacity(inner: &ViewTreeInner, f: &NodePaintFrame
             | SemanticRole::Slider
             | SemanticRole::ComboBox
             | SemanticRole::Canvas
-    ) || inner.sparse.media.contains_key(&f.node_id)
+    ) || inner.dom.sparse().media.contains_key(&f.node_id)
         || crate::view_tree::semantics::progress_fill_ratio(inner, f.node_id).is_some();
     let is_scroll = f.layout.is_scroll_container();
     paint_has_box_visuals(&f.effective_paint, &f.layout)
@@ -212,7 +212,8 @@ fn node_has_text_or_input(inner: &ViewTreeInner, node_id: NodeId, n: &ElementNod
     let has_preedit = ed.is_some_and(|e| !e.ime_state.preedit.is_empty());
     let has_placeholder = ed.is_some_and(|e| !e.placeholder.is_empty());
     let has_rich = inner
-        .sparse
+        .dom
+        .sparse()
         .rich_spans
         .get(&node_id)
         .is_some_and(|s| !s.is_empty());

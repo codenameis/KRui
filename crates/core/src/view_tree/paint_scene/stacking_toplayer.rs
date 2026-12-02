@@ -58,16 +58,16 @@ pub(crate) fn is_top_layer_node(inner: &ViewTreeInner, node_id: NodeId) -> bool 
 
 pub(super) fn collect_top_layer_entries(inner: &ViewTreeInner) -> Vec<TopLayerEntry> {
     let has_dialog = inner.dirty.has_live_dialogs();
-    if inner.open_popovers.is_empty() && !has_dialog {
+    if inner.dom.open_popovers().is_empty() && !has_dialog {
         return Vec::new();
     }
     let mut out = Vec::new();
     if has_dialog {
-        for r_idx in 0..inner.roots.len() {
-            scan_dialogs_dom_order(inner, inner.roots[r_idx], &mut out);
+        for r_idx in 0..inner.dom.roots().len() {
+            scan_dialogs_dom_order(inner, inner.dom.roots()[r_idx], &mut out);
         }
     }
-    for &pid in &inner.open_popovers {
+    for &pid in inner.dom.open_popovers() {
         if is_top_layer_node(inner, pid) {
             let (scroll, affine) = compute_top_layer_env(inner, pid);
             out.push(TopLayerEntry {

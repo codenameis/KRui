@@ -111,7 +111,7 @@ fn collect_focus_listeners(
 /// Collects live, visible, non-disabled focusable node IDs (`A11yId`) in pre-order document traversal.
 pub(crate) fn collect_enabled_focusable_order(inner: &ViewTreeInner) -> Vec<u64> {
     let mut order = Vec::new();
-    for &root_id in &inner.roots {
+    for &root_id in inner.dom.roots() {
         collect_focusable_subtree(inner, root_id, &mut order);
     }
     order
@@ -157,7 +157,7 @@ pub(crate) fn apply_disabled_state_change(
     if !disabled {
         return None;
     }
-    if let Some(ed) = inner.sparse.text_edits.get_mut(&node_id) {
+    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&node_id) {
         ed.selection_anchor_char_idx = None;
     }
     if inner

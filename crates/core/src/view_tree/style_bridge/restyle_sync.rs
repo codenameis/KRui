@@ -36,7 +36,11 @@ pub(crate) fn sync_stylo_children_for_container(
             };
             (ps, pnode.children.clone(), pnode.text_stylo_node)
         }
-        None => (inner.style.stylo_body_root(), inner.roots.clone(), None),
+        None => (
+            inner.style.stylo_body_root(),
+            inner.dom.roots().to_vec(),
+            None,
+        ),
     };
     let mut stylo_children = Vec::with_capacity(child_ids.len() + 1);
     if let Some(tid) = text_child {
@@ -136,7 +140,7 @@ pub(crate) fn sync_node_attrs_to_stylo(inner: &mut ViewTreeInner, node_id: NodeI
     let Some(stylo_id) = inner.node(node_id).and_then(|n| n.stylo_node) else {
         return;
     };
-    let entry = inner.sparse.pseudo_pointer.get(&node_id);
+    let entry = inner.dom.sparse().pseudo_pointer.get(&node_id);
     if let Some(tag) = entry.and_then(|e| e.custom_tag.clone()) {
         inner
             .style
@@ -275,7 +279,7 @@ fn extract_stylo_node_styles(
     } else {
         apply_box_meta_fields(&mut layout, &mut paint, meta);
     }
-    if let Some(reappliers) = inner.sparse.paint_slot_reappliers.get(&vid) {
+    if let Some(reappliers) = inner.dom.sparse().paint_slot_reappliers.get(&vid) {
         for reapply in reappliers {
             reapply(&mut paint);
         }
@@ -294,8 +298,8 @@ fn apply_stylo_node_damage(inner: &mut ViewTreeInner, sid: StyloNodeId, dmg: Sty
     let (paint, text, layout, meta, has_stylo_paint) =
         extract_stylo_node_styles(inner, vid, sid, is_synthetic);
 
-    let is_initial = !inner.sparse.last_target_paints.contains_key(&vid);
-    let has_layout_slot = inner.sparse.layout_slot_nodes.contains(&vid);
+    let is_initial = !inner.dom.sparse().last_target_paints.contains_key(&vid);
+    let has_layout_slot = inner.dom.sparse().layout_slot_nodes.contains(&vid);
     let parent_fg = inner
         .node(vid)
         .and_then(|n| n.parent)
@@ -319,9 +323,10 @@ fn apply_stylo_node_damage(inner: &mut ViewTreeInner, sid: StyloNodeId, dmg: Sty
     }
 
     if is_initial {
-        inner.sparse.last_target_paints.insert(vid, paint);
+        inner.dom.sparse_mut().last_target_paints.insert(vid, paint);
         inner
-            .sparse
+            .dom
+            .sparse_mut()
             .last_target_layouts
             .insert(vid, (layout, text.font_size));
         sync_semantic_visibility(inner, vid);
@@ -463,7 +468,7 @@ fn sync_keyframes_and_fonts(inner: &mut ViewTreeInner) {
     let ff_rules = inner.style.extract_font_face_rules();
     if inner.text_engine.register_font_faces(&ff_rules) {
         let mut touched_taffy = Vec::new();
-        for n in &mut inner.nodes {
+        for n in inner.dom.nodes_mut() {
             if n.alive() && !n.is_anchor() {
                 n.cached_text_layout = None;
                 n.last_shaped_key = 0;

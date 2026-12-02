@@ -62,7 +62,7 @@ impl ViewTree {
                 .filter(|&nid| inner.node(nid).is_some_and(|n| !n.is_disabled()))
                 .and_then(|nid| inner.listeners(nid)?.on_keydown.clone())
                 .or_else(|| {
-                    let rid = *inner.roots.first()?;
+                    let rid = *inner.dom.roots().first()?;
                     inner
                         .node(rid)
                         .filter(|n| !n.is_disabled())
@@ -230,14 +230,19 @@ fn prepare_enter_action(inner: &mut ViewTreeInner) -> EnterActionPrep {
     }
     let is_inp = role.is_single_line_input();
     let cb = if is_inp && !is_disabled {
-        let changed = inner.sparse.text_edits.get_mut(&id).is_some_and(|ed| {
-            if cur_text != ed.committed_value_on_focus {
-                ed.committed_value_on_focus = cur_text.clone();
-                true
-            } else {
-                false
-            }
-        });
+        let changed = inner
+            .dom
+            .sparse_mut()
+            .text_edits
+            .get_mut(&id)
+            .is_some_and(|ed| {
+                if cur_text != ed.committed_value_on_focus {
+                    ed.committed_value_on_focus = cur_text.clone();
+                    true
+                } else {
+                    false
+                }
+            });
         if changed {
             inner
                 .listeners(id)

@@ -57,7 +57,7 @@ impl ViewTree {
             }
         }
         let char_len = clean.chars().count();
-        if role.is_text_editable() || inner.sparse.text_edits.contains_key(&node_id) {
+        if role.is_text_editable() || inner.dom.sparse().text_edits.contains_key(&node_id) {
             let ed = inner.ensure_text_edit(node_id);
             ed.committed_value_on_focus = clean.clone();
             ed.cursor_char_idx = char_len;
@@ -230,7 +230,8 @@ impl ViewTree {
         let last_reapply = Rc::clone(&last_val);
         self.inner
             .borrow_mut()
-            .sparse
+            .dom
+            .sparse_mut()
             .paint_slot_reappliers
             .entry(node_id)
             .or_default()
@@ -382,7 +383,7 @@ impl ViewTree {
             let v = eval();
             if let Some(rc) = tree_weak.upgrade() {
                 let mut inner = rc.borrow_mut();
-                inner.sparse.layout_slot_nodes.insert(node_id);
+                inner.dom.sparse_mut().layout_slot_nodes.insert(node_id);
                 let maybe_update = inner.node_mut(node_id).map(|node| {
                     mutate(&mut node.style.layout, v);
                     (

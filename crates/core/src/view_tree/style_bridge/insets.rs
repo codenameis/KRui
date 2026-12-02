@@ -128,7 +128,7 @@ fn scroll_focused_input_above_ime(
 }
 
 fn clamp_over_scrolled_containers(inner: &mut ViewTreeInner) -> Vec<std::rc::Rc<dyn Fn()>> {
-    let scroll_ids: Vec<NodeId> = inner.sparse.scrolls.keys().copied().collect();
+    let scroll_ids: Vec<NodeId> = inner.dom.sparse().scrolls.keys().copied().collect();
     let mut callbacks = Vec::new();
     for nid in scroll_ids {
         let natural_max = compute_max_scroll_y(inner, nid);

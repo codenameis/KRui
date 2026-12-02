@@ -210,13 +210,14 @@ fn sync_paint_slot(
 /// scrolled containers still receive entry transitions when later mutated.
 pub(crate) fn seed_initial_transition_baselines(inner: &mut ViewTreeInner) {
     let candidates: Vec<NodeId> = inner
-        .nodes
+        .dom
+        .nodes()
         .iter()
         .filter(|n| n.alive() && !n.is_anchor())
         .map(|n| n.id)
         .collect();
     for nid in candidates {
-        if inner.sparse.last_target_paints.contains_key(&nid) {
+        if inner.dom.sparse().last_target_paints.contains_key(&nid) {
             continue;
         }
         let is_focused =
@@ -233,10 +234,19 @@ pub(crate) fn seed_initial_transition_baselines(inner: &mut ViewTreeInner) {
         }) else {
             continue;
         };
-        inner.sparse.last_target_paints.insert(nid, raw_paint);
-        inner.sparse.last_target_layouts.insert(nid, (layout, fs));
         inner
-            .sparse
+            .dom
+            .sparse_mut()
+            .last_target_paints
+            .insert(nid, raw_paint);
+        inner
+            .dom
+            .sparse_mut()
+            .last_target_layouts
+            .insert(nid, (layout, fs));
+        inner
+            .dom
+            .sparse_mut()
             .last_cascaded_animations
             .insert(nid, raw_paint.animations);
     }
@@ -277,7 +287,8 @@ impl ViewTreeInner {
             return fallback;
         }
         let trans = self
-            .sparse
+            .dom
+            .sparse()
             .active_transitions
             .get(&id)
             .map_or(fallback, ActivePaintTransition::sample_paint);
@@ -301,33 +312,46 @@ impl ViewTreeInner {
         raw_paint: PaintStyle,
     ) -> PaintStyle {
         if self.style.animations_paused() {
-            self.sparse.last_target_paints.remove(&id);
-            self.sparse.active_transitions.remove(&id);
+            self.dom.sparse_mut().last_target_paints.remove(&id);
+            self.dom.sparse_mut().active_transitions.remove(&id);
             return raw_paint;
         }
         if !raw_paint.transition.is_active() {
-            self.sparse.last_target_paints.insert(id, raw_paint);
-            self.sparse.active_transitions.remove(&id);
+            self.dom
+                .sparse_mut()
+                .last_target_paints
+                .insert(id, raw_paint);
+            self.dom.sparse_mut().active_transitions.remove(&id);
             return raw_paint;
         }
-        let Some(&prev_target) = self.sparse.last_target_paints.get(&id) else {
-            self.sparse.last_target_paints.insert(id, raw_paint);
+        let Some(&prev_target) = self.dom.sparse().last_target_paints.get(&id) else {
+            self.dom
+                .sparse_mut()
+                .last_target_paints
+                .insert(id, raw_paint);
             return raw_paint;
         };
-        if self.mount_batch_depth > 0 || self.layout_engine.relayout_passes() == 0 {
-            self.sparse.last_target_paints.insert(id, raw_paint);
+        if self.dom.in_mount_batch() || self.layout_engine.relayout_passes() == 0 {
+            self.dom
+                .sparse_mut()
+                .last_target_paints
+                .insert(id, raw_paint);
             return raw_paint;
         }
-        self.sparse.last_target_paints.insert(id, raw_paint);
+        self.dom
+            .sparse_mut()
+            .last_target_paints
+            .insert(id, raw_paint);
         let clauses = raw_paint.transition.collect_clauses();
-        let mut active =
-            self.sparse
-                .active_transitions
-                .remove(&id)
-                .unwrap_or(ActivePaintTransition {
-                    latest_target: raw_paint,
-                    slots: Vec::new(),
-                });
+        let mut active = self
+            .dom
+            .sparse_mut()
+            .active_transitions
+            .remove(&id)
+            .unwrap_or(ActivePaintTransition {
+                latest_target: raw_paint,
+                slots: Vec::new(),
+            });
         active.latest_target = raw_paint;
         for bit in PAINT_BITS {
             let cl = find_paint_clause(&clauses, bit);
@@ -337,7 +361,7 @@ impl ViewTreeInner {
             return raw_paint;
         }
         let sampled = active.sample_paint();
-        self.sparse.active_transitions.insert(id, active);
+        self.dom.sparse_mut().active_transitions.insert(id, active);
         sampled
     }
 }
@@ -354,7 +378,7 @@ impl ViewTree {
         }
         let mut finished = Vec::new();
         let mut paint_progressed = false;
-        for (&id, tr) in &mut inner.sparse.active_transitions {
+        for (&id, tr) in &mut inner.dom.sparse_mut().active_transitions {
             for slot in &mut tr.slots {
                 let was_delay = slot.timing.is_in_delay();
                 slot.timing.elapsed_ms += dt_ms;
@@ -369,7 +393,7 @@ impl ViewTree {
         }
         for id in finished {
             paint_progressed = true;
-            inner.sparse.active_transitions.remove(&id);
+            inner.dom.sparse_mut().active_transitions.remove(&id);
         }
         if paint_progressed {
             inner.mark_dirty();
@@ -377,7 +401,7 @@ impl ViewTree {
         let layout_count =
             crate::view_tree::transitions_layout::tick_layout_transitions(&mut inner, dt_ms);
         let kf_count = crate::view_tree::keyframes_driver::tick_keyframes(&mut inner, dt_seconds);
-        inner.sparse.active_transitions.len() + layout_count + kf_count
+        inner.dom.sparse().active_transitions.len() + layout_count + kf_count
     }
 
     /// Returns `true` when any CSS paint/layout transition or `@keyframes` track is active.
@@ -385,8 +409,8 @@ impl ViewTree {
         let mut inner = self.inner.borrow_mut();
         crate::view_tree::sync::flush_pending_restyle(&mut inner);
         !inner.style.animations_paused()
-            && (!inner.sparse.active_transitions.is_empty()
-                || !inner.sparse.active_layout_transitions.is_empty()
+            && (!inner.dom.sparse().active_transitions.is_empty()
+                || !inner.dom.sparse().active_layout_transitions.is_empty()
                 || crate::view_tree::keyframes_driver::has_active_tracks(&inner))
     }
 
@@ -398,7 +422,7 @@ impl ViewTree {
             return None;
         }
         let mut min_delay: Option<f32> = None;
-        for tr in inner.sparse.active_transitions.values() {
+        for tr in inner.dom.sparse().active_transitions.values() {
             for slot in &tr.slots {
                 if !slot.timing.is_in_delay() {
                     return Some(0);
@@ -407,7 +431,7 @@ impl ViewTree {
                 min_delay = Some(min_delay.map_or(rem, |m| m.min(rem)));
             }
         }
-        for tr in inner.sparse.active_layout_transitions.values() {
+        for tr in inner.dom.sparse().active_layout_transitions.values() {
             for slot in &tr.slots {
                 if !slot.timing.is_in_delay() {
                     return Some(0);
@@ -455,7 +479,8 @@ impl ViewTree {
         if inner.style.animations_paused() {
             0
         } else {
-            inner.sparse.active_transitions.len() + inner.sparse.active_layout_transitions.len()
+            inner.dom.sparse().active_transitions.len()
+                + inner.dom.sparse().active_layout_transitions.len()
         }
     }
 
@@ -464,7 +489,7 @@ impl ViewTree {
         let mut inner = self.inner.borrow_mut();
         if inner.style.set_animations_paused(paused) {
             if paused {
-                inner.sparse.clear_transitions();
+                inner.dom.sparse_mut().clear_transitions();
             }
             inner.mark_dirty();
         }

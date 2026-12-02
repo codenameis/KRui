@@ -309,7 +309,7 @@ fn find_scrollable_ancestor_or_default(inner: &ViewTreeInner) -> Option<NodeId> 
     {
         return Some(found);
     }
-    let mut stack: Vec<NodeId> = inner.roots.iter().rev().copied().collect();
+    let mut stack: Vec<NodeId> = inner.dom.roots().iter().rev().copied().collect();
     while let Some(nid) = stack.pop() {
         let Some(n) = inner.node(nid) else {
             continue;

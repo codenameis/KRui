@@ -47,11 +47,13 @@ impl ViewTreeInner {
     }
 
     pub(crate) fn mark_node_structure_dirty(&mut self, id: NodeId) {
-        self.dirty.mark_node_structure_dirty(id, &mut self.nodes);
+        self.dirty
+            .mark_node_structure_dirty(id, self.dom.nodes_mut());
     }
 
     pub(crate) fn mark_node_paint_only_dirty(&mut self, id: NodeId) {
-        self.dirty.mark_node_paint_only_dirty(id, &mut self.nodes);
+        self.dirty
+            .mark_node_paint_only_dirty(id, self.dom.nodes_mut());
     }
 
     pub(crate) fn mark_scroll_dirty(
@@ -61,13 +63,13 @@ impl ViewTreeInner {
         delta_scroll_y: f32,
     ) {
         self.dirty
-            .mark_scroll_dirty(id, delta_scroll_x, delta_scroll_y, &mut self.nodes);
+            .mark_scroll_dirty(id, delta_scroll_x, delta_scroll_y, self.dom.nodes_mut());
     }
 
     pub(crate) fn mark_unbounded_visual_upward(&mut self, start: NodeId) {
         let mut cur = Some(start);
         while let Some(id) = cur {
-            let Some(n) = self.nodes.get_mut(id.index as usize) else {
+            let Some(n) = self.dom.nodes_mut().get_mut(id.index as usize) else {
                 break;
             };
             if !n.alive() || n.id.generation != id.generation {
@@ -237,7 +239,7 @@ pub(crate) fn finalize_stylo_node_dirty(
         && !pseudo_changed
         && prev_sc == next_sc
         && prev_group_op == next_group_op
-        && !inner.sparse.active_transitions.contains_key(&vid)
+        && !inner.dom.sparse().active_transitions.contains_key(&vid)
         && !inner.style.has_keyframe_node(vid)
     {
         inner.mark_node_paint_only_dirty(vid);

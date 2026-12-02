@@ -118,7 +118,7 @@ fn update_world_rects_inner(
         return;
     }
     if size_changed {
-        if let Some(cv) = inner.sparse.canvases.get_mut(&node_id) {
+        if let Some(cv) = inner.dom.sparse_mut().canvases.get_mut(&node_id) {
             cv.canvas_dirty = true;
         }
     }
@@ -282,7 +282,7 @@ fn finish_subtree_bounds_and_flags(
     child_len: usize,
 ) {
     use crate::view_tree::dom::sparse_tables::NodeFlags;
-    let open_popover = inner.open_popovers.contains(&node_id);
+    let open_popover = inner.dom.open_popovers().contains(&node_id);
     let (own_fixed_or_tl, own_unbounded, mut bounds_opt) = {
         let Some(n) = inner.node(node_id) else {
             return;
