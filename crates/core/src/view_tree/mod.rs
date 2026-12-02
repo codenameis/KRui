@@ -75,7 +75,6 @@ use krui_stylo_bridge::{
 };
 use krui_text::TextEngine;
 use node::{resolve_tag_semantic_role, sync_node_text_context, ElementNode};
-use select_popup::OverlayStack;
 use sparse_tables::{
     attach_compiled_node_to_parent, init_sparse_for_compiled_node, SparseComponents,
 };
@@ -93,7 +92,6 @@ use std::sync::Arc;
 pub(crate) struct ViewTreeInner {
     pub(crate) nodes: Vec<ElementNode>,
     pub(crate) sparse: SparseComponents,
-    pub(crate) overlay: OverlayStack,
     pub(crate) generations: Vec<u32>,
     pub(crate) free_nodes: Vec<u32>,
     pub(crate) roots: Vec<NodeId>,
@@ -101,15 +99,8 @@ pub(crate) struct ViewTreeInner {
     pub(crate) layout_engine: LayoutEngine,
     pub(crate) text_engine: TextEngine,
     pub(crate) a11y_engine: AccessibilityEngine,
-    pub(crate) hovered_node: Option<NodeId>,
-    pub(crate) pressed_node: Option<NodeId>,
-    pub(crate) selecting_node: Option<NodeId>,
-    pub(crate) scrollbar_drag: Option<(NodeId, f32)>,
-    pub(crate) last_pointer_pos: Option<(f32, f32)>,
     pub(crate) last_viewport: (f32, f32),
-    pub(crate) ime_target: Option<NodeId>,
-    pub(crate) caret_visible: bool,
-    pub(crate) interaction: pointer_capture::PointerFocusState,
+    pub(crate) interaction: input::interaction_state::InteractionState,
     pub(crate) stylo: StyloStyleEngine,
     pub(crate) stylo_doc_root: StyloNodeId,
     pub(crate) stylo_body_root: StyloNodeId,
@@ -129,7 +120,6 @@ pub(crate) struct ViewTreeInner {
     pub(crate) scale_factor: f32,
     pub(crate) dirty: paint_scene::dirty_tracker::DirtyTracker,
     pub(crate) viewport_insets: insets::ViewportInsets,
-    pub(crate) touch: touch::TouchTracker,
     pub(crate) animations_paused: bool,
     pub(crate) keyframes: keyframes_driver::KeyframeDriver,
     pub(crate) fixed_nodes: Vec<NodeId>,
@@ -199,7 +189,6 @@ impl ViewTree {
             inner: Rc::new(RefCell::new(ViewTreeInner {
                 nodes: Vec::with_capacity(64),
                 sparse: SparseComponents::default(),
-                overlay: OverlayStack::default(),
                 generations: Vec::with_capacity(64),
                 free_nodes: Vec::new(),
                 roots: Vec::new(),
@@ -207,15 +196,8 @@ impl ViewTree {
                 layout_engine: LayoutEngine::new(),
                 text_engine: TextEngine::new(),
                 a11y_engine: AccessibilityEngine::new(),
-                hovered_node: None,
-                pressed_node: None,
-                selecting_node: None,
-                scrollbar_drag: None,
-                last_pointer_pos: None,
                 last_viewport: (1024.0, 768.0),
-                ime_target: None,
-                caret_visible: true,
-                interaction: pointer_capture::PointerFocusState::default(),
+                interaction: input::interaction_state::InteractionState::default(),
                 stylo,
                 stylo_doc_root,
                 stylo_body_root,
@@ -235,7 +217,6 @@ impl ViewTree {
                 scale_factor: 1.0,
                 dirty: paint_scene::dirty_tracker::DirtyTracker::default(),
                 viewport_insets: insets::ViewportInsets::default(),
-                touch: touch::TouchTracker::default(),
                 animations_paused: false,
                 keyframes: keyframes_driver::KeyframeDriver::default(),
                 fixed_nodes: Vec::new(),
@@ -422,8 +403,7 @@ impl ViewTree {
     /// Sets whether the focused `<input>` caret is currently in the visible phase of its blink cycle.
     pub fn set_caret_visible(&mut self, visible: bool) -> bool {
         let mut inner = self.inner.borrow_mut();
-        if inner.caret_visible != visible {
-            inner.caret_visible = visible;
+        if inner.interaction.set_caret_visible(visible) {
             if let Some(fid) = inner
                 .a11y_engine
                 .focused_id()

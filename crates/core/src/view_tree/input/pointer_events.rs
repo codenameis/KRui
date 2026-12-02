@@ -50,10 +50,10 @@ pub(crate) fn build_pointer_event_for_node(
         delta_x: delta.0,
         delta_y: delta.1,
         button,
-        buttons: inner.interaction.held_buttons,
+        buttons: inner.interaction.held_buttons(),
         click_count,
         mods,
-        pointer_locked: inner.interaction.pointer_lock == Some(nid),
+        pointer_locked: inner.interaction.pointer_lock() == Some(nid),
     }
 }
 
@@ -130,7 +130,7 @@ impl ViewTree {
         {
             return false;
         }
-        inner.interaction.pointer_lock = Some(node_id);
+        inner.interaction.set_pointer_lock(Some(node_id));
         true
     }
 
@@ -139,15 +139,14 @@ impl ViewTree {
         self.inner
             .borrow_mut()
             .interaction
-            .pointer_lock
-            .take()
+            .take_pointer_lock()
             .is_some()
     }
 
     /// Returns the node currently holding pointer lock, if any.
     #[must_use]
     pub fn pointer_lock_node(&self) -> Option<NodeId> {
-        self.inner.borrow().interaction.pointer_lock
+        self.inner.borrow().interaction.pointer_lock()
     }
 
     /// Dispatches a mouse button transition (`Primary`/`Middle`/`Secondary`/`Back`/`Forward`) with modifiers.
@@ -162,11 +161,7 @@ impl ViewTree {
     ) -> bool {
         {
             let mut inner = self.inner.borrow_mut();
-            if pressed {
-                inner.interaction.held_buttons |= button.mask();
-            } else {
-                inner.interaction.held_buttons &= !button.mask();
-            }
+            inner.interaction.set_held_button(button.mask(), pressed);
         }
         if button == PointerButton::Primary {
             return if pressed {
@@ -197,18 +192,20 @@ impl ViewTree {
     ) -> bool {
         let prep = {
             let mut inner = self.inner.borrow_mut();
-            inner.last_pointer_pos = Some((x, y));
+            inner.interaction.set_last_pointer_pos(Some((x, y)));
             if inner.stylo_dirty {
                 crate::view_tree::sync::flush_pending_restyle(&mut inner);
             }
             let target = inner
                 .interaction
-                .pointer_lock
+                .pointer_lock()
                 .filter(|&id| inner.node(id).is_some_and(|n| !n.is_disabled()))
                 .or_else(|| hit_test_interactive_node(&inner, x, y));
             target.and_then(|nid| {
-                if inner.interaction.aux_button_capture.is_none() {
-                    inner.interaction.aux_button_capture = Some((nid, button));
+                if inner.interaction.aux_button_capture().is_none() {
+                    inner
+                        .interaction
+                        .set_aux_button_capture(Some((nid, button)));
                 }
                 let ev =
                     build_pointer_event_for_node(&inner, nid, (x, y), (0.0, 0.0), button, 1, mods);
@@ -237,19 +234,19 @@ impl ViewTree {
     ) -> bool {
         let (up_cb, ctx_cb) = {
             let mut inner = self.inner.borrow_mut();
-            inner.last_pointer_pos = Some((x, y));
+            inner.interaction.set_last_pointer_pos(Some((x, y)));
             let captured = inner
                 .interaction
-                .aux_button_capture
+                .aux_button_capture()
                 .filter(|(_, b)| *b == button)
                 .map(|(nid, _)| nid);
             if captured.is_some() {
-                inner.interaction.aux_button_capture = None;
+                inner.interaction.set_aux_button_capture(None);
             }
             let release_hit = hit_test_interactive_node(&inner, x, y);
             let target = inner
                 .interaction
-                .pointer_lock
+                .pointer_lock()
                 .filter(|&id| inner.node(id).is_some_and(|n| !n.is_disabled()))
                 .or(captured)
                 .or(release_hit);
@@ -270,15 +267,16 @@ impl ViewTree {
                         .and_then(|l| l.on_pointer_up.clone())
                         .map(|cb| (cb, ev))
                 });
-            let ctx_cb =
-                if button == PointerButton::Secondary && inner.interaction.pointer_lock.is_none() {
-                    let ctx_start = captured
-                        .filter(|&id| node_contains_screen_point(&inner, id, x, y))
-                        .or(release_hit);
-                    find_context_menu_handler(&inner, ctx_start, (x, y), mods)
-                } else {
-                    None
-                };
+            let ctx_cb = if button == PointerButton::Secondary
+                && inner.interaction.pointer_lock().is_none()
+            {
+                let ctx_start = captured
+                    .filter(|&id| node_contains_screen_point(&inner, id, x, y))
+                    .or(release_hit);
+                find_context_menu_handler(&inner, ctx_start, (x, y), mods)
+            } else {
+                None
+            };
             (up_cb, ctx_cb)
         };
         let mut handled = false;
@@ -297,17 +295,13 @@ impl ViewTree {
     pub fn dispatch_pointer_move_with_mods(&mut self, x: f32, y: f32, mods: Mods) -> bool {
         let (ptr_move_cb, hover_changed) = {
             let mut inner = self.inner.borrow_mut();
-            let prev = inner.last_pointer_pos.unwrap_or((x, y));
+            let prev = inner.interaction.last_pointer_pos().unwrap_or((x, y));
             let delta = (x - prev.0, y - prev.1);
-            inner.last_pointer_pos = Some((x, y));
+            inner.interaction.set_last_pointer_pos(Some((x, y)));
             if inner.stylo_dirty {
                 crate::view_tree::sync::flush_pending_restyle(&mut inner);
             }
-            if let Some(cap_id) = inner
-                .interaction
-                .pointer_capture
-                .or_else(|| inner.interaction.aux_button_capture.map(|(nid, _)| nid))
-            {
+            if let Some(cap_id) = inner.interaction.effective_pointer_capture() {
                 inner.apply_captured_pointer_move_opts(cap_id, x, y, delta, mods)
             } else if let Some(popup_changed) =
                 crate::view_tree::select_popup::try_handle_select_popup_pointer_move(
@@ -336,12 +330,12 @@ impl ViewTree {
             let inner = self.inner.borrow();
             let Some(lock_id) = inner
                 .interaction
-                .pointer_lock
+                .pointer_lock()
                 .filter(|&id| inner.node(id).is_some_and(|n| !n.is_disabled()))
             else {
                 return false;
             };
-            let (px, py) = inner.last_pointer_pos.unwrap_or((0.0, 0.0));
+            let (px, py) = inner.interaction.last_pointer_pos().unwrap_or((0.0, 0.0));
             let (local_x, local_y) = compute_node_local_coords(&inner, lock_id, px, py);
             let ev = PointerEvent {
                 x: px,
@@ -351,7 +345,7 @@ impl ViewTree {
                 delta_x: dx,
                 delta_y: dy,
                 button: PointerButton::Primary,
-                buttons: inner.interaction.held_buttons,
+                buttons: inner.interaction.held_buttons(),
                 click_count: 0,
                 mods,
                 pointer_locked: true,
@@ -378,7 +372,11 @@ impl ViewTree {
         delta_y: f32,
         mods: Mods,
     ) -> bool {
-        self.inner.borrow_mut().touch.cancel_fling();
+        self.inner
+            .borrow_mut()
+            .interaction
+            .touch_mut()
+            .cancel_fling();
         if let Some(popup_handled) =
             try_handle_select_popup_scroll(&mut self.inner.borrow_mut(), x, y, delta_y)
         {

@@ -23,7 +23,7 @@ impl ViewTree {
     /// Returns `true` if `ime_target` or the focused `<input>` currently has an active IME preedit composition string.
     pub fn has_active_ime_preedit(&self) -> bool {
         let inner = self.inner.borrow();
-        let nid = inner.ime_target.or_else(|| {
+        let nid = inner.interaction.ime_target().or_else(|| {
             inner
                 .a11y_engine
                 .focused_id()
@@ -37,7 +37,7 @@ impl ViewTree {
     /// Returns the `ImeState` of `ime_target` (if pinned) or the currently focused `<input>` node, if any.
     pub fn focused_ime_state(&self) -> Option<ImeState> {
         let inner = self.inner.borrow();
-        let nid = inner.ime_target.or_else(|| {
+        let nid = inner.interaction.ime_target().or_else(|| {
             inner
                 .a11y_engine
                 .focused_id()
@@ -69,7 +69,7 @@ impl ViewTree {
     /// Updates the in-progress IME composition string (`Ime::Preedit(text, cursor_offset)`)
     /// on `ime_target` (or pins the currently focused `<input>` as `ime_target` when composition starts).
     pub fn ime_preedit(&mut self, preedit: &str, cursor_offset: Option<(usize, usize)>) -> bool {
-        let was_pinned = self.inner.borrow().ime_target.is_some();
+        let was_pinned = self.inner.borrow().interaction.ime_target().is_some();
         self.with_ime_target_or_focused_input_opts(true, |ctx, _nid| {
             if ctx.node.is_secret() {
                 return None;

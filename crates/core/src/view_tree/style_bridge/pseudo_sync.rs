@@ -331,11 +331,12 @@ pub(crate) fn apply_box_meta_fields(
 
 pub(crate) fn compute_dom_element_state(inner: &ViewTreeInner, node_id: NodeId) -> DomElementState {
     let mut state = DomElementState::EMPTY;
-    if ancestor_chain_contains(inner, inner.hovered_node, node_id) {
+    if ancestor_chain_contains(inner, inner.interaction.hovered_node(), node_id) {
         state = state.union(DomElementState::HOVER);
     }
     let active_target = inner
-        .pressed_node
+        .interaction
+        .pressed_node()
         .filter(|&p| inner.is_node_active_visual(p));
     if inner.is_node_active_visual(node_id)
         || ancestor_chain_contains(inner, active_target, node_id)

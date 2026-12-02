@@ -9,7 +9,7 @@ impl ViewTreeInner {
         &mut self,
         next_scope: Scope,
     ) -> (Scope, Vec<Effect>, Vec<Scope>) {
-        self.touch.reset();
+        self.interaction.touch_mut().reset();
         let old_scope = std::mem::replace(&mut self.root_scope, next_scope);
         let mut to_dispose = Vec::new();
         for idx in 0..self.nodes.len() {
@@ -39,15 +39,9 @@ impl ViewTreeInner {
         self.nodes.clear();
         self.free_nodes.clear();
         self.roots.clear();
-        self.overlay.select_popup = None;
         self.layout_engine = krui_layout::LayoutEngine::new();
         self.a11y_engine = krui_a11y::AccessibilityEngine::new();
-        self.hovered_node = None;
-        self.pressed_node = None;
-        self.selecting_node = None;
-        self.scrollbar_drag = None;
-        self.ime_target = None;
-        self.interaction.reset();
+        self.interaction.reset_for_tree_replace();
         self.dirty.reset();
         (old_scope, leftover_effects, leftover_scopes)
     }
@@ -57,35 +51,12 @@ pub(crate) fn release_node_slot(
     inner: &mut ViewTreeInner,
     id: NodeId,
 ) -> (Vec<Effect>, Vec<Scope>) {
-    if inner.hovered_node == Some(id) {
-        inner.hovered_node = None;
-    }
-    if inner.pressed_node == Some(id) {
-        inner.pressed_node = None;
-    }
-    if inner.selecting_node == Some(id) {
-        inner.selecting_node = None;
-    }
-    if inner.ime_target == Some(id) {
-        inner.ime_target = None;
-    }
-    if inner.scrollbar_drag.is_some_and(|(sid, _)| sid == id) {
-        inner.scrollbar_drag = None;
-    }
     if inner.propagated_canvas_node == Some(id) {
         inner.propagated_canvas_node = None;
     }
     inner.fixed_nodes.retain(|&fid| fid != id);
     inner.open_popovers.retain(|&pid| pid != id);
-    inner.interaction.release_node(id);
-    if inner
-        .overlay
-        .select_popup
-        .as_ref()
-        .is_some_and(|p| p.select_id == id)
-    {
-        inner.overlay.select_popup = None;
-    }
+    inner.interaction.release_unmounted_node(id);
     inner.a11y_engine.unregister_focusable(A11yId::from(id).0);
     inner.keyframes.purge_node(id);
     let (effects, scopes) = inner.sparse.purge_node(id);

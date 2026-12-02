@@ -206,7 +206,7 @@ fn emit_shaped_and_caret_if_needed(
         .map_or(dx0, |shaped| {
             emit_shaped_glyph_and_ime_primitives(scene, shaped, style, meta, ctx)
         });
-    if is_focused && inner.caret_visible && ctx.is_inp_role {
+    if is_focused && inner.interaction.caret_visible() && ctx.is_inp_role {
         let empty_lh = inner.text_engine.measure_empty_line_height(&style.text);
         let shaped_for_caret = (!ctx.showing_placeholder)
             .then(|| {

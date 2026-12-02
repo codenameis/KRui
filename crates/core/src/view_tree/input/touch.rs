@@ -96,17 +96,17 @@ enum TouchDirectDrag {
 }
 
 fn classify_touch_direct_drag(inner: &crate::view_tree::ViewTreeInner) -> TouchDirectDrag {
-    if inner.scrollbar_drag.is_some() {
+    if inner.interaction.scrollbar_drag().is_some() {
         return TouchDirectDrag::PointerDrag;
     }
-    if inner.selecting_node.is_some_and(|nid| {
+    if inner.interaction.selecting_node().is_some_and(|nid| {
         inner
             .node(nid)
             .is_some_and(|n| n.role == krui_a11y::SemanticRole::Slider)
     }) {
         return TouchDirectDrag::PointerDrag;
     }
-    if inner.interaction.pointer_capture.is_some_and(|cap| {
+    if inner.interaction.pointer_capture().is_some_and(|cap| {
         inner
             .listeners(cap)
             .is_some_and(|l| l.on_pointer_move.is_some())
@@ -141,15 +141,16 @@ impl ViewTree {
     fn handle_touch_started(&mut self, pointer_id: u64, x: f32, y: f32) -> bool {
         {
             let mut inner = self.inner.borrow_mut();
-            inner.touch.cancel_fling();
-            if inner.touch.active_pointer.is_some() {
+            let touch = inner.interaction.touch_mut();
+            touch.cancel_fling();
+            if touch.active_pointer.is_some() {
                 return false;
             }
-            inner.touch.active_pointer = Some(pointer_id);
-            inner.touch.start_pos = (x, y);
-            inner.touch.last_pos = (x, y);
-            inner.touch.scrolled = false;
-            inner.touch.velocity_y = 0.0;
+            touch.active_pointer = Some(pointer_id);
+            touch.start_pos = (x, y);
+            touch.last_pos = (x, y);
+            touch.scrolled = false;
+            touch.velocity_y = 0.0;
         }
         self.dispatch_pointer_down(x, y)
     }
@@ -157,40 +158,43 @@ impl ViewTree {
     fn handle_touch_moved(&mut self, pointer_id: u64, x: f32, y: f32, dt_seconds: f32) -> bool {
         let (direct_mode, crossed_slop, dy, is_scrolling) = {
             let mut inner = self.inner.borrow_mut();
-            if inner.touch.active_pointer != Some(pointer_id) {
+            if inner.interaction.touch().active_pointer != Some(pointer_id) {
                 return false;
             }
             let direct = classify_touch_direct_drag(&inner);
             if direct != TouchDirectDrag::None {
-                inner.touch.last_pos = (x, y);
-                inner.touch.velocity_y = 0.0;
+                let touch = inner.interaction.touch_mut();
+                touch.last_pos = (x, y);
+                touch.velocity_y = 0.0;
                 (direct, false, 0.0, false)
             } else {
-                let dx_start = x - inner.touch.start_pos.0;
-                let dy_start = y - inner.touch.start_pos.1;
-                let dist = (dx_start * dx_start + dy_start * dy_start).sqrt();
-                let dy = y - inner.touch.last_pos.1;
-                inner.touch.last_pos = (x, y);
+                let (dist, dy, should_cross) = {
+                    let touch = inner.interaction.touch_mut();
+                    let dx_start = x - touch.start_pos.0;
+                    let dy_start = y - touch.start_pos.1;
+                    let dist = (dx_start * dx_start + dy_start * dy_start).sqrt();
+                    let dy = y - touch.last_pos.1;
+                    touch.last_pos = (x, y);
+                    (dist, dy, !touch.scrolled && dist > TOUCH_SLOP_PX)
+                };
+                let _ = dist;
                 let mut crossed = false;
-                if !inner.touch.scrolled && dist > TOUCH_SLOP_PX {
-                    inner.touch.scrolled = true;
-                    if let Some(pid) = inner.pressed_node.take() {
+                if should_cross {
+                    inner.interaction.touch_mut().scrolled = true;
+                    if let Some(pid) = inner.interaction.clear_on_touch_scroll() {
                         crate::view_tree::sync::notify_selector_state_change(&mut inner, pid);
                     }
-                    inner.selecting_node = None;
-                    inner.scrollbar_drag = None;
-                    inner.interaction.pointer_capture = None;
-                    inner.interaction.pointer_inside_captured = false;
                     inner.mark_dirty();
                     crossed = true;
                 }
-                if inner.touch.scrolled && dt_seconds.is_finite() && dt_seconds > 0.0001 {
+                let touch = inner.interaction.touch_mut();
+                if touch.scrolled && dt_seconds.is_finite() && dt_seconds > 0.0001 {
                     let raw_v = (dy / dt_seconds)
                         .clamp(-MAX_FLING_SPEED_PX_PER_SEC, MAX_FLING_SPEED_PX_PER_SEC);
-                    inner.touch.velocity_y = inner.touch.velocity_y * (1.0 - VELOCITY_EMA_ALPHA)
-                        + raw_v * VELOCITY_EMA_ALPHA;
+                    touch.velocity_y =
+                        touch.velocity_y * (1.0 - VELOCITY_EMA_ALPHA) + raw_v * VELOCITY_EMA_ALPHA;
                 }
-                (TouchDirectDrag::None, crossed, dy, inner.touch.scrolled)
+                (TouchDirectDrag::None, crossed, dy, touch.scrolled)
             }
         };
         match direct_mode {
@@ -213,22 +217,19 @@ impl ViewTree {
     ) -> bool {
         let (matched, was_scrolled, fling_v) = {
             let mut inner = self.inner.borrow_mut();
-            if inner.touch.active_pointer != Some(pointer_id) {
+            let touch = inner.interaction.touch_mut();
+            if touch.active_pointer != Some(pointer_id) {
                 return false;
             }
-            inner.touch.active_pointer = None;
-            let was_scrolled = inner.touch.scrolled;
-            let v = inner.touch.velocity_y;
-            inner.touch.scrolled = false;
-            inner.touch.velocity_y = 0.0;
+            touch.active_pointer = None;
+            let was_scrolled = touch.scrolled;
+            let v = touch.velocity_y;
+            touch.scrolled = false;
+            touch.velocity_y = 0.0;
             if was_scrolled {
-                if let Some(pid) = inner.pressed_node.take() {
+                if let Some(pid) = inner.interaction.clear_on_touch_scroll() {
                     crate::view_tree::sync::notify_selector_state_change(&mut inner, pid);
                 }
-                inner.selecting_node = None;
-                inner.scrollbar_drag = None;
-                inner.interaction.pointer_capture = None;
-                inner.interaction.pointer_inside_captured = false;
                 inner.mark_dirty();
             }
             (true, was_scrolled, v)
@@ -247,17 +248,13 @@ impl ViewTree {
 
     fn handle_touch_cancelled(&mut self, pointer_id: u64) -> bool {
         let mut inner = self.inner.borrow_mut();
-        if inner.touch.active_pointer != Some(pointer_id) {
+        if inner.interaction.touch().active_pointer != Some(pointer_id) {
             return false;
         }
-        inner.touch.reset();
-        if let Some(pid) = inner.pressed_node.take() {
+        inner.interaction.touch_mut().reset();
+        if let Some(pid) = inner.interaction.clear_on_touch_scroll() {
             crate::view_tree::sync::notify_selector_state_change(&mut inner, pid);
         }
-        inner.selecting_node = None;
-        inner.scrollbar_drag = None;
-        inner.interaction.pointer_capture = None;
-        inner.interaction.pointer_inside_captured = false;
         inner.mark_dirty();
         true
     }
@@ -273,8 +270,9 @@ fn spawn_touch_fling(tree: &ViewTree, clock: &mut FrameClock, x: f32, y: f32, ve
     }));
     {
         let mut inner = tree.inner.borrow_mut();
-        inner.touch.cancel_fling();
-        inner.touch.fling = Some(ActiveFling {
+        let touch = inner.interaction.touch_mut();
+        touch.cancel_fling();
+        touch.fling = Some(ActiveFling {
             scope,
             state: Rc::clone(&state),
         });
@@ -309,7 +307,8 @@ fn spawn_touch_fling(tree: &ViewTree, clock: &mut FrameClock, x: f32, y: f32, ve
                 tree_cb
                     .inner
                     .borrow_mut()
-                    .touch
+                    .interaction
+                    .touch_mut()
                     .clear_matching_fling(&st_cb);
                 scope.dispose();
             }

@@ -226,13 +226,13 @@ pub(crate) fn try_start_scrollbar_pointer_down(
     }
     if geom.hit_thumb_rect.contains(lx, ly) {
         let grab = (ly - geom.thumb_rect.y).clamp(0.0, geom.thumb_rect.height);
-        inner.scrollbar_drag = Some((nid, grab));
+        inner.interaction.set_scrollbar_drag(Some((nid, grab)));
         return Some(None);
     }
     let grab = geom.thumb_rect.height * 0.5;
     let ratio = ((ly - geom.track_top - grab) / geom.movable_track_height.max(1.0)).clamp(0.0, 1.0);
     let new_scroll = (ratio * geom.max_scroll_y).clamp(0.0, geom.max_scroll_y);
-    inner.scrollbar_drag = Some((nid, grab));
+    inner.interaction.set_scrollbar_drag(Some((nid, grab)));
     let mut scroll_delta = 0.0_f32;
     {
         let sc = inner.ensure_scroll(nid);
@@ -254,7 +254,7 @@ pub(crate) fn apply_scrollbar_pointer_drag(
     x: f32,
     y: f32,
 ) -> Option<(Option<ScrollCallback>, bool)> {
-    let (nid, grab) = inner.scrollbar_drag?;
+    let (nid, grab) = inner.interaction.scrollbar_drag()?;
     let (aff, rect) = effective_node_world_matrix_and_rect(inner, nid);
     let (_lx, ly) = aff.inverse()?.transform_point(x, y);
     let (scroll_y, max_scroll_y) = inner
@@ -304,7 +304,9 @@ fn find_scrollable_ancestor_or_default(inner: &ViewTreeInner) -> Option<NodeId> 
         .a11y_engine
         .focused_id()
         .and_then(|id| NodeId::try_from(id).ok());
-    if let Some(found) = check_chain(focused_nid).or_else(|| check_chain(inner.hovered_node)) {
+    if let Some(found) =
+        check_chain(focused_nid).or_else(|| check_chain(inner.interaction.hovered_node()))
+    {
         return Some(found);
     }
     let mut stack: Vec<NodeId> = inner.roots.iter().rev().copied().collect();
@@ -416,7 +418,11 @@ impl ViewTree {
     /// checks any open Top-Layer `<select>` popup first, then walks from the deepest hit node up
     /// its ancestor chain passing unconsumed wheel delta to outer scroll containers.
     pub fn dispatch_scroll(&mut self, x: f32, y: f32, delta_y: f32) -> bool {
-        self.inner.borrow_mut().touch.cancel_fling();
+        self.inner
+            .borrow_mut()
+            .interaction
+            .touch_mut()
+            .cancel_fling();
         self.dispatch_scroll_internal(x, y, delta_y)
     }
 

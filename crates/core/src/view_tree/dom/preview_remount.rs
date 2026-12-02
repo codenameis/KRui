@@ -191,7 +191,7 @@ impl ViewTree {
             inner.a11y_engine.set_focus(Some(A11yId::from(node_id).0));
         }
         if restore_ime_target && is_input {
-            inner.ime_target = Some(node_id);
+            inner.interaction.set_ime_target(Some(node_id));
         }
     }
 }
@@ -307,12 +307,12 @@ fn extract_remount_snapshot(
     inner: &mut ViewTreeInner,
     next_scope: Scope,
 ) -> (Scope, Vec<Effect>, Vec<Scope>, PreviewSavedNodes) {
-    inner.touch.reset();
+    inner.interaction.touch_mut().reset();
     let focused_nid = inner
         .a11y_engine
         .focused_id()
         .and_then(|ak| NodeId::try_from(ak).ok());
-    let old_ime = inner.ime_target;
+    let old_ime = inner.interaction.ime_target();
     let old_scope = std::mem::replace(&mut inner.root_scope, next_scope);
     let mut to_dispose = Vec::new();
     for idx in 0..inner.nodes.len() {
@@ -346,15 +346,9 @@ fn extract_remount_snapshot(
     let (effs, mut scopes) = inner.sparse.clear_all_for_reset();
     inner.free_nodes.clear();
     inner.roots.clear();
-    inner.overlay.select_popup = None;
     inner.layout_engine = LayoutEngine::new();
     inner.a11y_engine = AccessibilityEngine::new();
-    inner.hovered_node = None;
-    inner.pressed_node = None;
-    inner.selecting_node = None;
-    inner.scrollbar_drag = None;
-    inner.ime_target = None;
-    inner.interaction.reset();
+    inner.interaction.reset_for_tree_replace();
     inner.mark_dirty();
     for m in old_media.values_mut() {
         if let Some(s) = m.load_scope.take() {

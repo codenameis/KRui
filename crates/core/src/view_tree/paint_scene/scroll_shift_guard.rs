@@ -197,7 +197,7 @@ pub(crate) fn compute_safe_scroll_shift(
 ) -> Option<(ScrollShiftHint, Vec<DamageRect>)> {
     if inner.dirty.has_live_dialogs()
         || !inner.open_popovers.is_empty()
-        || inner.overlay.select_popup.is_some()
+        || inner.interaction.has_select_popup()
         || inner.dirty.tooltip_drawn_last_frame()
         || has_active_fixed_node(inner)
     {

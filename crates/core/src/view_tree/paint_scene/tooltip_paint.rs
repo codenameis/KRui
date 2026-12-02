@@ -19,8 +19,8 @@ const TOOLTIP_CORNER_RADIUS_PX: f32 = 6.0;
 
 /// Returns `true` when the hovered node or any ancestor carries a tooltip `title="..."`.
 pub(crate) fn has_active_hover_tooltip_target(inner: &ViewTreeInner) -> bool {
-    inner.overlay.select_popup.is_none()
-        && inner.pressed_node.is_none()
+    !inner.interaction.has_select_popup()
+        && inner.interaction.pressed_node().is_none()
         && find_hovered_title_anchor(inner).is_some()
 }
 
@@ -31,7 +31,7 @@ pub(crate) fn emit_hover_tooltip_overlay(
     (viewport_w, viewport_h): (f32, f32),
     scene: &mut PaintScene,
 ) {
-    if inner.overlay.select_popup.is_some() || inner.pressed_node.is_some() {
+    if inner.interaction.has_select_popup() || inner.interaction.pressed_node().is_some() {
         return;
     }
     let Some((anchor_id, title_text)) = find_hovered_title_anchor(inner) else {
@@ -96,7 +96,7 @@ pub(crate) fn emit_hover_tooltip_overlay(
 }
 
 fn find_hovered_title_anchor(inner: &ViewTreeInner) -> Option<(NodeId, String)> {
-    let mut cur = inner.hovered_node;
+    let mut cur = inner.interaction.hovered_node();
     while let Some(nid) = cur {
         if let Some(title) = inner
             .control(nid)

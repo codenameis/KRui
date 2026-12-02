@@ -7,7 +7,6 @@ use crate::view_tree::focus_pointer::{apply_pointer_down_at_opts, transition_foc
 use crate::view_tree::key_routing::Mods;
 use crate::view_tree::media_nodes::invoke_post_activation_actions;
 use crate::view_tree::node::FocusOrigin;
-use crate::view_tree::pointer_capture::SelectionGranularity;
 use crate::view_tree::pointer_events::{build_pointer_event_for_node, PointerButton};
 pub(crate) use crate::view_tree::scroll::compute_max_scroll_y;
 pub use crate::view_tree::scroll::{KEYBOARD_SCROLL_LINE_STEP_PX, KEYBOARD_SCROLL_PAGE_FRACTION};
@@ -117,12 +116,11 @@ impl ViewTree {
                 return true;
             }
             let had_focus = inner.a11y_engine.focused_id().is_some();
-            let had_sel_owner = inner.interaction.selection_owner.is_some();
+            let had_sel_owner = inner.interaction.selection_owner().is_some();
             let focus_cbs =
                 transition_focus_with_origin(&mut inner, None, FocusOrigin::Programmatic);
             let mut changed = had_focus || had_sel_owner || focus_cbs.ime_blur_input.is_some();
-            inner.interaction.reset();
-            inner.selecting_node = None;
+            inner.interaction.clear_focus_pointer_state();
             for ed in inner.sparse.text_edits.values_mut() {
                 if ed.selection_anchor_char_idx.take().is_some() {
                     changed = true;
@@ -193,15 +191,14 @@ fn resolve_dispatch_click_inner(
 ) {
     let (focus_cbs, slider_act, ptr_down_cb, down_changed) =
         apply_pointer_down_at_opts(inner, x, y, Mods::default(), None);
-    let pressed = inner.pressed_node.take();
+    let pressed = inner.interaction.take_pressed_node();
     for pid in crate::view_tree::semantics::collect_press_notification_pair(inner, pressed)
         .into_iter()
         .flatten()
     {
         crate::view_tree::sync::notify_selector_state_change(inner, pid);
     }
-    inner.interaction.pointer_capture = None;
-    inner.interaction.pointer_inside_captured = false;
+    inner.interaction.clear_pointer_capture_state();
     let (ctrl_act, toggled) = match pressed {
         Some(nid) => activate_control_on_pointer_release(inner, nid),
         None => (None, false),
@@ -276,7 +273,7 @@ impl ViewTree {
         if close_select_popup(&mut inner) {
             changed = true;
         }
-        if let Some(tid) = inner.ime_target.take() {
+        if let Some(tid) = inner.interaction.take_ime_target() {
             if let Some(ed) = inner.sparse.text_edits.get_mut(&tid) {
                 ed.ime_state.preedit.clear();
                 ed.ime_state.preedit_cursor = None;
@@ -287,27 +284,12 @@ impl ViewTree {
             }
             changed = true;
         }
-        let old_press = inner.pressed_node.take();
         let hover_cleared =
             crate::view_tree::pointer_capture::set_hovered_node_and_notify(&mut inner, None);
-        changed |= inner.interaction.pointer_capture.take().is_some()
-            || inner.interaction.aux_button_capture.take().is_some()
-            || inner.interaction.pointer_lock.take().is_some()
-            || inner.interaction.pointer_inside_captured
-            || old_press.is_some()
-            || hover_cleared
-            || inner.selecting_node.take().is_some()
-            || inner.scrollbar_drag.take().is_some();
-        inner.interaction.held_buttons = 0;
+        let (old_press, blur_changed) = inner.interaction.clear_on_window_blur();
+        changed |= blur_changed || hover_cleared;
         if let Some(pid) = old_press {
             crate::view_tree::sync::notify_selector_state_change(&mut inner, pid);
-        }
-        inner.interaction.pointer_inside_captured = false;
-        inner.interaction.selection_granularity = SelectionGranularity::Char;
-        inner.last_pointer_pos = None;
-        if inner.caret_visible {
-            inner.caret_visible = false;
-            changed = true;
         }
         if changed {
             inner.mark_dirty();

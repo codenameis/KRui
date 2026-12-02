@@ -42,7 +42,7 @@ impl ViewTree {
             });
             let focus_cbs =
                 transition_focus_with_origin(&mut inner, next_nid, FocusOrigin::Keyboard);
-            inner.caret_visible = true;
+            let _ = inner.interaction.set_caret_visible(true);
             inner.mark_dirty();
             (focus_cbs, next_nid)
         };
@@ -224,7 +224,7 @@ fn prepare_enter_action(inner: &mut ViewTreeInner) -> EnterActionPrep {
             .node_edit_mut(id)
             .map(|mut ctx| insert_clean_str_at_cursor(&mut ctx, "\n"));
         sync_node_text_context(inner, id);
-        inner.caret_visible = true;
+        let _ = inner.interaction.set_caret_visible(true);
         inner.mark_dirty();
         return (Some(id), true, pair, false, None);
     }

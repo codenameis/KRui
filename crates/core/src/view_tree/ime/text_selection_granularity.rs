@@ -131,8 +131,10 @@ pub(crate) fn apply_click_selection_from_local_coords(
             .unwrap_or(clicked_char)
     });
     if let Some(anchor) = prev_anchor {
-        inner.interaction.selection_granularity = SelectionGranularity::Char;
-        inner.selecting_node = Some(nid);
+        inner
+            .interaction
+            .set_selection_granularity(SelectionGranularity::Char);
+        inner.interaction.set_selecting_node(Some(nid));
         set_edit_cursor_and_anchor(inner, nid, Some(anchor), clicked_char);
         return;
     }
@@ -166,11 +168,13 @@ fn apply_unshifted_click_granularity(
 ) {
     if selectable && click_count == 2 {
         let (ws, we) = word_bounds_for_char(text, clicked_char);
-        inner.interaction.selection_granularity = SelectionGranularity::Word {
-            anchor_start: ws,
-            anchor_end: we,
-        };
-        inner.selecting_node = Some(nid);
+        inner
+            .interaction
+            .set_selection_granularity(SelectionGranularity::Word {
+                anchor_start: ws,
+                anchor_end: we,
+            });
+        inner.interaction.set_selecting_node(Some(nid));
         set_edit_cursor_and_anchor(inner, nid, Some(ws), we);
     } else if selectable && click_count >= 3 {
         let (ls, le) = if is_single_line {
@@ -178,18 +182,26 @@ fn apply_unshifted_click_granularity(
         } else {
             line_bounds_for_char(text, clicked_char)
         };
-        inner.interaction.selection_granularity = SelectionGranularity::Line {
-            anchor_start: ls,
-            anchor_end: le,
-        };
-        inner.selecting_node = Some(nid);
+        inner
+            .interaction
+            .set_selection_granularity(SelectionGranularity::Line {
+                anchor_start: ls,
+                anchor_end: le,
+            });
+        inner.interaction.set_selecting_node(Some(nid));
         set_edit_cursor_and_anchor(inner, nid, Some(ls), le);
     } else if select_all_on_click && selectable {
-        inner.interaction.selection_granularity = SelectionGranularity::Char;
+        inner
+            .interaction
+            .set_selection_granularity(SelectionGranularity::Char);
         set_edit_cursor_and_anchor(inner, nid, Some(0), char_count);
     } else {
-        inner.interaction.selection_granularity = SelectionGranularity::Char;
-        inner.selecting_node = selectable.then_some(nid);
+        inner
+            .interaction
+            .set_selection_granularity(SelectionGranularity::Char);
+        inner
+            .interaction
+            .set_selecting_node(selectable.then_some(nid));
         set_edit_cursor_and_anchor(inner, nid, selectable.then_some(clicked_char), clicked_char);
     }
 }

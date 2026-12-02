@@ -336,7 +336,7 @@ impl ViewTree {
         if inner.stylo_dirty {
             crate::view_tree::sync::flush_pending_restyle(&mut inner);
         }
-        if let Some(cap_id) = inner.interaction.pointer_capture {
+        if let Some(cap_id) = inner.interaction.pointer_capture() {
             if let Some(node) = inner.node(cap_id).filter(|n| !n.is_disabled()) {
                 if let Some(explicit) = HoveredCursorKind::from_css_cursor(node.style.paint.cursor)
                 {
@@ -345,14 +345,13 @@ impl ViewTree {
             }
         }
         if inner
-            .overlay
-            .select_popup
-            .as_ref()
+            .interaction
+            .select_popup()
             .is_some_and(|p| p.pointer_hovered)
         {
             return HoveredCursorKind::Pointer;
         }
-        let Some(hid) = inner.hovered_node else {
+        let Some(hid) = inner.interaction.hovered_node() else {
             return HoveredCursorKind::Default;
         };
         let Some(node) = inner.node(hid) else {

@@ -266,7 +266,7 @@ pub(crate) fn single_line_input_align_dx(
 }
 
 pub(crate) fn apply_text_selection_drag(inner: &mut ViewTreeInner, x: f32, y: f32) -> bool {
-    let Some(nid) = inner.selecting_node else {
+    let Some(nid) = inner.interaction.selecting_node() else {
         return false;
     };
     if !inner.node(nid).is_some_and(is_node_text_selectable) {
@@ -281,7 +281,7 @@ pub(crate) fn apply_text_selection_drag(inner: &mut ViewTreeInner, x: f32, y: f3
     else {
         return false;
     };
-    let gran = inner.interaction.selection_granularity;
+    let gran = inner.interaction.selection_granularity();
     let ed = inner.ensure_text_edit(nid);
     let (next_anchor, next_cursor) = resolve_drag_selection_range(
         gran,
@@ -296,7 +296,7 @@ pub(crate) fn apply_text_selection_drag(inner: &mut ViewTreeInner, x: f32, y: f3
         ed.cursor_char_idx = next_cursor;
         ed.preferred_x = None;
         ed.needs_caret_scroll = true;
-        inner.caret_visible = true;
+        let _ = inner.interaction.set_caret_visible(true);
         inner.mark_dirty();
         true
     } else {

@@ -57,7 +57,7 @@ impl SubtreeEnvKey {
         if env.any_neg_z {
             flags_bits |= FLAG_ANY_NEG_Z;
         }
-        if inner.caret_visible {
+        if inner.interaction.caret_visible() {
             flags_bits |= FLAG_CARET_VISIBLE;
         }
         Some(Self {

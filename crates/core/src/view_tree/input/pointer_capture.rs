@@ -35,7 +35,7 @@ pub(crate) enum SelectionGranularity {
 
 /// Platform-agnostic click cadence tracker for double- and triple-click selection.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct MultiClickTracker {
+pub(super) struct MultiClickTracker {
     last_pos: (f32, f32),
     last_ms: u64,
     last_node: Option<NodeId>,
@@ -43,11 +43,16 @@ pub(crate) struct MultiClickTracker {
 }
 
 impl MultiClickTracker {
-    pub(crate) fn reset(&mut self) {
+    #[inline]
+    pub(super) fn last_node(&self) -> Option<NodeId> {
+        self.last_node
+    }
+
+    pub(super) fn reset(&mut self) {
         *self = Self::default();
     }
 
-    pub(crate) fn record_click(
+    pub(super) fn record_click(
         &mut self,
         node: Option<NodeId>,
         x: f32,
@@ -73,50 +78,6 @@ impl MultiClickTracker {
     }
 }
 
-/// Grouped focus origin, text selection ownership, pointer capture, and multi-click state.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PointerFocusState {
-    pub(crate) focus_origin: FocusOrigin,
-    pub(crate) selection_owner: Option<NodeId>,
-    pub(crate) tab_anchor_node: Option<NodeId>,
-    pub(crate) pointer_capture: Option<NodeId>,
-    pub(crate) aux_button_capture: Option<(NodeId, PointerButton)>,
-    pub(crate) pointer_lock: Option<NodeId>,
-    pub(crate) held_buttons: u8,
-    pub(crate) pointer_inside_captured: bool,
-    pub(crate) selection_granularity: SelectionGranularity,
-    pub(crate) multi_click: MultiClickTracker,
-}
-
-impl PointerFocusState {
-    pub(crate) fn reset(&mut self) {
-        *self = Self::default();
-    }
-
-    pub(crate) fn release_node(&mut self, id: NodeId) {
-        if self.selection_owner == Some(id) {
-            self.selection_owner = None;
-        }
-        if self.tab_anchor_node == Some(id) {
-            self.tab_anchor_node = None;
-        }
-        if self.pointer_capture == Some(id) {
-            self.pointer_capture = None;
-            self.pointer_inside_captured = false;
-            self.selection_granularity = SelectionGranularity::Char;
-        }
-        if self.aux_button_capture.is_some_and(|(nid, _)| nid == id) {
-            self.aux_button_capture = None;
-        }
-        if self.pointer_lock == Some(id) {
-            self.pointer_lock = None;
-        }
-        if self.multi_click.last_node == Some(id) {
-            self.multi_click.reset();
-        }
-    }
-}
-
 impl ViewTreeInner {
     pub(crate) fn is_node_focus_visible(&self, id: NodeId) -> bool {
         if self.a11y_engine.focused_id() != Some(A11yId::from(id).0) {
@@ -124,18 +85,18 @@ impl ViewTreeInner {
         }
         self.node(id).is_some_and(|n| {
             !n.is_disabled()
-                && (self.interaction.focus_origin == FocusOrigin::Keyboard
+                && (self.interaction.focus_origin() == FocusOrigin::Keyboard
                     || n.role.is_text_editable())
         })
     }
 
     pub(crate) fn is_node_active_visual(&self, id: NodeId) -> bool {
-        let direct = self.pressed_node == Some(id);
-        let forwarded = !direct
-            && self
-                .pressed_node
-                .and_then(|pid| crate::view_tree::controls::resolve_label_target_node(self, pid))
-                == Some(id);
+        let direct = self.interaction.pressed_node() == Some(id);
+        let forwarded =
+            !direct
+                && self.interaction.pressed_node().and_then(|pid| {
+                    crate::view_tree::controls::resolve_label_target_node(self, pid)
+                }) == Some(id);
         if !direct && !forwarded {
             return false;
         }
@@ -145,11 +106,14 @@ impl ViewTreeInner {
         if n.is_disabled() {
             return false;
         }
-        if direct && self.interaction.pointer_capture == Some(id) {
-            self.interaction.pointer_inside_captured
+        if direct && self.interaction.pointer_capture() == Some(id) {
+            self.interaction.pointer_inside_captured()
                 || n.role == SemanticRole::Slider
-                || self.selecting_node == Some(id)
-                || self.scrollbar_drag.is_some_and(|(sid, _)| sid == id)
+                || self.interaction.selecting_node() == Some(id)
+                || self
+                    .interaction
+                    .scrollbar_drag()
+                    .is_some_and(|(sid, _)| sid == id)
         } else {
             true
         }
@@ -188,10 +152,10 @@ impl ViewTreeInner {
     ) -> (Option<PointerCallback>, bool) {
         let inside = node_contains_screen_point(self, cap_id, x, y);
         let mut changed = false;
-        if self.interaction.pointer_capture == Some(cap_id)
-            && self.interaction.pointer_inside_captured != inside
+        if self.interaction.pointer_capture() == Some(cap_id)
+            && self.interaction.pointer_inside_captured() != inside
         {
-            self.interaction.pointer_inside_captured = inside;
+            self.interaction.set_pointer_inside_captured(inside);
             crate::view_tree::sync::notify_selector_state_change(self, cap_id);
             changed = true;
         }
@@ -199,7 +163,12 @@ impl ViewTreeInner {
         if set_hovered_node_and_notify(self, new_hover) {
             changed = true;
         }
-        crate::view_tree::pointer_vars::update_hover_pointer_coords(self, self.hovered_node, x, y);
+        crate::view_tree::pointer_vars::update_hover_pointer_coords(
+            self,
+            self.interaction.hovered_node(),
+            x,
+            y,
+        );
         if changed {
             self.mark_hover_state_changed();
         }
@@ -231,19 +200,19 @@ impl ViewTreeInner {
         origin: FocusOrigin,
     ) {
         if let Some(nid) = new_focus {
-            self.interaction.focus_origin = origin;
-            self.interaction.tab_anchor_node = Some(nid);
-            if self.interaction.selection_owner != Some(nid) {
-                if let Some(prev_sel) = self.interaction.selection_owner.take() {
+            self.interaction.set_focus_origin(origin);
+            self.interaction.set_tab_anchor_node(Some(nid));
+            if self.interaction.selection_owner() != Some(nid) {
+                if let Some(prev_sel) = self.interaction.take_selection_owner() {
                     self.clear_selection_on_node(prev_sel);
                 }
                 if self.node(nid).is_some_and(is_node_text_selectable) {
-                    self.interaction.selection_owner = Some(nid);
+                    self.interaction.set_selection_owner(Some(nid));
                 }
             }
             self.mark_node_paint_only_dirty(nid);
         } else if origin != FocusOrigin::Pointer {
-            self.interaction.focus_origin = FocusOrigin::Programmatic;
+            self.interaction.set_focus_origin(FocusOrigin::Programmatic);
         }
     }
 
@@ -254,24 +223,24 @@ impl ViewTreeInner {
         selectable: bool,
         new_focus: Option<NodeId>,
     ) {
-        self.interaction.tab_anchor_node = Some(target);
+        self.interaction.set_tab_anchor_node(Some(target));
         if selectable && new_focus.is_none() {
-            if self.interaction.selection_owner != Some(target) {
-                if let Some(prev) = self.interaction.selection_owner.take() {
+            if self.interaction.selection_owner() != Some(target) {
+                if let Some(prev) = self.interaction.take_selection_owner() {
                     self.clear_selection_on_node(prev);
                 }
-                self.interaction.selection_owner = Some(target);
+                self.interaction.set_selection_owner(Some(target));
             }
             self.mark_dirty();
         } else if !selectable && new_focus.is_none() {
-            if let Some(prev) = self.interaction.selection_owner.take() {
+            if let Some(prev) = self.interaction.take_selection_owner() {
                 self.clear_selection_on_node(prev);
             }
         }
     }
 
     pub(crate) fn resolve_tab_target_from_anchor(&self, shift: bool) -> Option<NodeId> {
-        let anchor = self.interaction.tab_anchor_node?;
+        let anchor = self.interaction.tab_anchor_node()?;
         let mut scan = TabAnchorScan {
             anchor,
             seen_anchor: false,
@@ -341,10 +310,10 @@ pub(crate) fn run_pointer_down(
         let mut inner = tree.inner.borrow_mut();
         if hit_select_popup_row(&inner, x, y).is_none() {
             if let Some(scb) = try_start_scrollbar_pointer_down(&mut inner, x, y) {
-                inner.last_pointer_pos = Some((x, y));
-                if let Some((sid, _)) = inner.scrollbar_drag {
-                    inner.interaction.pointer_capture = Some(sid);
-                    inner.interaction.pointer_inside_captured = true;
+                inner.interaction.set_last_pointer_pos(Some((x, y)));
+                if let Some((sid, _)) = inner.interaction.scrollbar_drag() {
+                    inner.interaction.set_pointer_capture(Some(sid));
+                    inner.interaction.set_pointer_inside_captured(true);
                 }
                 scroll_cb = scb;
                 (Default::default(), None, None, true)
@@ -371,7 +340,7 @@ pub(crate) fn run_pointer_down(
 impl ViewTree {
     /// Returns the node currently holding pointer capture, if any.
     pub fn captured_pointer_node(&self) -> Option<NodeId> {
-        self.inner.borrow().interaction.pointer_capture
+        self.inner.borrow().interaction.pointer_capture()
     }
 
     /// Assigns pointer capture to `node_id` if it is live and not disabled.
@@ -383,20 +352,22 @@ impl ViewTree {
         {
             return false;
         }
-        inner.interaction.pointer_capture = Some(node_id);
-        inner.interaction.pointer_inside_captured = inner
-            .last_pointer_pos
+        inner.interaction.set_pointer_capture(Some(node_id));
+        let inside = inner
+            .interaction
+            .last_pointer_pos()
             .is_some_and(|(x, y)| node_contains_screen_point(&inner, node_id, x, y));
+        inner.interaction.set_pointer_inside_captured(inside);
         true
     }
 
     /// Releases active pointer capture without emitting a click event.
     pub fn release_pointer_capture(&mut self) -> bool {
         let mut inner = self.inner.borrow_mut();
-        let cap_opt = inner.interaction.pointer_capture.take();
+        let cap_opt = inner.interaction.take_pointer_capture();
         let had = cap_opt.is_some();
-        if inner.interaction.pointer_inside_captured || had {
-            inner.interaction.pointer_inside_captured = false;
+        if inner.interaction.pointer_inside_captured() || had {
+            inner.interaction.set_pointer_inside_captured(false);
             if let Some(cid) = cap_opt {
                 crate::view_tree::sync::notify_selector_state_change(&mut inner, cid);
             }
@@ -407,7 +378,7 @@ impl ViewTree {
 
     /// Returns the node that currently owns text selection (`<input>`, `<textarea>`, or selectable `<p>`).
     pub fn selection_owner(&self) -> Option<NodeId> {
-        self.inner.borrow().interaction.selection_owner
+        self.inner.borrow().interaction.selection_owner()
     }
 
     /// Returns `true` when `node_id` matches `:focus-visible` (keyboard `Tab` or text-editable focus).
@@ -438,9 +409,9 @@ impl ViewTree {
         crate::view_tree::pointer_vars::update_hover_pointer_coords(
             &mut inner, None, -10_000.0, -10_000.0,
         );
-        if let Some(cid) = inner.interaction.pointer_capture {
-            if inner.interaction.pointer_inside_captured {
-                inner.interaction.pointer_inside_captured = false;
+        if let Some(cid) = inner.interaction.pointer_capture() {
+            if inner.interaction.pointer_inside_captured() {
+                inner.interaction.set_pointer_inside_captured(false);
                 crate::view_tree::sync::notify_selector_state_change(&mut inner, cid);
                 changed = true;
             }
@@ -458,16 +429,7 @@ impl ViewTree {
     /// Cancels active pointer capture, pressed controls, and drag states without activating clicks.
     pub fn dispatch_pointer_cancel(&mut self) -> bool {
         let mut inner = self.inner.borrow_mut();
-        let changed = inner.interaction.pointer_capture.take().is_some()
-            || inner.interaction.aux_button_capture.take().is_some()
-            || inner.pressed_node.take().is_some()
-            || inner.hovered_node.take().is_some()
-            || inner.selecting_node.take().is_some()
-            || inner.scrollbar_drag.take().is_some()
-            || inner.interaction.pointer_inside_captured;
-        inner.interaction.held_buttons = 0;
-        inner.interaction.pointer_inside_captured = false;
-        inner.interaction.selection_granularity = SelectionGranularity::Char;
+        let changed = inner.interaction.cancel_pointer_interactions();
         if changed {
             inner.mark_dirty();
         }
@@ -477,10 +439,10 @@ impl ViewTree {
     /// Returns `true` while an active pointer-captured text selection drag is in progress.
     pub fn is_text_drag_selecting(&self) -> bool {
         let inner = self.inner.borrow();
-        let Some(nid) = inner.selecting_node else {
+        let Some(nid) = inner.interaction.selecting_node() else {
             return false;
         };
-        inner.interaction.pointer_capture == Some(nid)
+        inner.interaction.pointer_capture() == Some(nid)
             && inner.node(nid).is_some_and(is_node_text_selectable)
     }
 
@@ -491,10 +453,10 @@ impl ViewTree {
             return false;
         }
         let mut inner = self.inner.borrow_mut();
-        let Some(nid) = inner.selecting_node else {
+        let Some(nid) = inner.interaction.selecting_node() else {
             return false;
         };
-        let Some((px, py)) = inner.last_pointer_pos else {
+        let Some((px, py)) = inner.interaction.last_pointer_pos() else {
             return false;
         };
         let (dx, dy) = compute_drag_autoscroll_step(&mut inner, nid, (px, py), dt);
@@ -524,12 +486,13 @@ pub(crate) fn set_hovered_node_and_notify(
     inner: &mut ViewTreeInner,
     new_hover: Option<NodeId>,
 ) -> bool {
-    if inner.hovered_node == new_hover {
+    let prev = inner.interaction.hovered_node();
+    if prev == new_hover {
         return false;
     }
-    let old_chain = collect_hover_chain(inner, inner.hovered_node);
+    let old_chain = collect_hover_chain(inner, prev);
     let new_chain = collect_hover_chain(inner, new_hover);
-    inner.hovered_node = new_hover;
+    inner.interaction.set_hovered_node(new_hover);
     for &nid in old_chain.iter().chain(new_chain.iter()) {
         if !(old_chain.contains(&nid) && new_chain.contains(&nid)) {
             crate::view_tree::transitions::commit_node_transitions_from_style(inner, nid);
