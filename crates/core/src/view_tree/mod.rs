@@ -306,6 +306,19 @@ impl ViewTree {
         self.inner.borrow().is_paint_dirty()
     }
 
+    /// Requests a single host redraw after `delay` (used by deferred GPU viewport resize convergence).
+    pub fn schedule_deferred_redraw(&mut self, delay: std::time::Duration) {
+        self.inner
+            .borrow_mut()
+            .dirty
+            .schedule_deferred_redraw(delay);
+    }
+
+    /// Takes and clears any pending deferred redraw delay scheduled during the last frame.
+    pub fn take_deferred_redraw_delay(&mut self) -> Option<std::time::Duration> {
+        self.inner.borrow_mut().dirty.take_deferred_redraw_delay()
+    }
+
     /// Sets whether the focused `<input>` caret is currently in the visible phase of its blink cycle.
     pub fn set_caret_visible(&mut self, visible: bool) -> bool {
         let mut inner = self.inner.borrow_mut();

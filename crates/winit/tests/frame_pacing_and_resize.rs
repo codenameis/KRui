@@ -67,6 +67,22 @@ fn compute_paced_idle_control_flow_respects_display_native_low_latency_and_uncap
 }
 
 #[test]
+fn resize_coalescer_take_pending_flushes_immediately_for_redraw_requested() {
+    let now = Instant::now();
+    let hz144 = Duration::from_micros(6_944);
+    let mut rc = ResizeCoalescer::new(now);
+    rc.queue(1000, 700);
+    rc.queue(1080, 760);
+    let t1 = now + Duration::from_millis(1);
+    assert_eq!(rc.take_if_due(t1, hz144), None);
+    assert_eq!(rc.take_pending(t1), Some((1080, 760)));
+    assert!(!rc.has_pending());
+    rc.queue(1100, 780);
+    assert_eq!(rc.take_if_due(t1 + Duration::from_millis(2), hz144), None);
+    assert_eq!(rc.take_if_due(t1 + hz144, hz144), Some((1100, 780)));
+}
+
+#[test]
 fn compute_paced_idle_control_flow_keeps_uncapped_polling_only_when_active() {
     let now = Instant::now();
     let hz144 = Duration::from_micros(6_944);

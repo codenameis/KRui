@@ -124,6 +124,14 @@ impl Gallery3dHost {
         }
     }
 
+    fn active_has_pending_resize(&self, engine_mode: i32) -> bool {
+        if engine_mode == 1 {
+            self.bevy_host.viewport().has_pending_resize()
+        } else {
+            self.raw_viewport.has_pending_resize()
+        }
+    }
+
     /// Returns latest Bevy ECS entity snapshot synchronized from `bevy_app.world()`.
     pub fn bevy_entity_snapshot(&self) -> Option<krui_bevy::EntityNodeSnapshot> {
         self.bevy_host.inspector().selected_snapshot()
@@ -217,11 +225,10 @@ impl Gallery3dHost {
         let mode = input.engine_mode.clamp(0, 1);
         self.ensure_node_texture_binding(tree, viewport_node, mode);
         let key = self.compute_render_key(tree, viewport_node, scale_factor, input);
-        if self.last_render_key == Some(key) {
+        if !self.active_has_pending_resize(mode) && self.last_render_key == Some(key) {
             return String::new();
         }
-        self.last_render_key = Some(key);
-        if mode == 1 {
+        let status = if mode == 1 {
             let tr = self.draw_bevy_pass(tree, viewport_node, scale_factor, input);
             format!(
                 "Bevy 0.15 ECS (Entity #{}) · rot=({:.0}°, {:.0}°) scale={:.2} · {} ({}v/{}t)",
@@ -243,7 +250,9 @@ impl Gallery3dHost {
                 self.vertex_count,
                 self.tri_count
             )
-        }
+        };
+        self.last_render_key = (!self.active_has_pending_resize(mode)).then_some(key);
+        status
     }
 
     fn draw_bevy_pass(

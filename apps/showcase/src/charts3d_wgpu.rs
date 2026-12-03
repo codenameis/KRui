@@ -175,9 +175,9 @@ impl Charts3dWgpuHost {
         let scale = scale_factor.clamp(1.0, 4.0);
         let pw = (rect.width * scale).round().max(1.0) as u32;
         let ph = (rect.height * scale).round().max(1.0) as u32;
-        if self.bound_phys != Some((slot_node, pw, ph)) {
+        if self.viewport.has_pending_resize() || self.bound_phys != Some((slot_node, pw, ph)) {
             let _ = self.viewport.sync_with_node(tree, slot_node, scale);
-            self.bound_phys = Some((slot_node, pw, ph));
+            self.bound_phys = (!self.viewport.has_pending_resize()).then_some((slot_node, pw, ph));
             self.bound_node = Some(slot_node);
         }
 
@@ -215,10 +215,11 @@ impl Charts3dWgpuHost {
             is_dark,
             spec_bits,
         );
-        if self.last_render_key == Some(render_key) {
+        let has_pending_resize = self.viewport.has_pending_resize();
+        if !has_pending_resize && self.last_render_key == Some(render_key) {
             return;
         }
-        self.last_render_key = Some(render_key);
+        self.last_render_key = (!has_pending_resize).then_some(render_key);
 
         let logical = Size::new(rect.width.max(1.0), rect.height.max(1.0));
         let u_main = pack_chart3d_uniforms(&cam, logical, &spec, is_dark, false);

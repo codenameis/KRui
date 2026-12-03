@@ -11,7 +11,8 @@ use crate::softbuffer_presenter::DesktopWindowPresenter;
 use crate::tray::resolve_close_request_command;
 use crate::tray_host::{apply_window_command_to_host, ActiveTrayHost};
 use crate::window_helpers::{
-    active_monitor_interval, map_winit_theme, merge_resize_control_flow, mods_from_winit,
+    absorb_deferred_redraw, active_monitor_interval, map_winit_theme, merge_deadline_control_flow,
+    merge_resize_control_flow, mods_from_winit,
 };
 pub use crate::window_helpers::{
     apply_key_action, compute_idle_control_flow, compute_paced_idle_control_flow,
@@ -53,6 +54,7 @@ pub(crate) struct StandardWindowHost<H: WindowEventHooks> {
     pub(crate) last_touch_time: Instant,
     pub(crate) last_caret_activity: Instant,
     pub(crate) resize_coalescer: ResizeCoalescer,
+    pub(crate) deferred_redraw_at: Option<Instant>,
     #[cfg(feature = "preview")]
     pub(crate) last_hot_reload_check: Instant,
     #[cfg(feature = "preview")]
@@ -100,8 +102,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
 
     fn handle_redraw(&mut self) {
         let now = Instant::now();
-        let interval = active_monitor_interval(self.window.as_deref());
-        if let Some((rw, rh)) = self.resize_coalescer.take_if_due(now, interval) {
+        if let Some((rw, rh)) = self.resize_coalescer.take_pending(now) {
             self.apply_resize(rw, rh);
         }
         let dt = now
@@ -355,13 +356,21 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
                 || self.session.tree.has_active_transitions()
                 || self.hooks.has_active_animations(&self.session)
                 || is_drag_autoscrolling);
+        let deferred_due = absorb_deferred_redraw(
+            &mut self.deferred_redraw_at,
+            self.session.tree.take_deferred_redraw_delay(),
+            now,
+        );
         let paint_dirty = !occluded && self.session.tree.is_paint_dirty();
         let pacing = self.options.pacing_mode;
         let anim_due = has_anim
             && (pacing != FramePacingMode::DisplayNative
                 || now.duration_since(self.last_frame) >= interval);
         if !tick_requested
-            && (paint_dirty || anim_due || (!occluded && pacing == FramePacingMode::Uncapped))
+            && (paint_dirty
+                || anim_due
+                || (!occluded && deferred_due)
+                || (!occluded && pacing == FramePacingMode::Uncapped))
         {
             if let Some(win) = &self.window {
                 win.request_redraw();
@@ -388,6 +397,10 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
             now,
         );
         let flow = merge_resize_control_flow(base_flow, &self.resize_coalescer, interval);
+        let flow = merge_deadline_control_flow(
+            flow,
+            (!occluded).then_some(self.deferred_redraw_at).flatten(),
+        );
         event_loop.set_control_flow(flow);
     }
 

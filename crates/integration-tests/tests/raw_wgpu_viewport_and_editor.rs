@@ -453,3 +453,47 @@ fn raw_wgpu_sync_with_node_hidpi_no_feedback_loop_and_zero_relayout() {
     assert!(raw_vp.sync_with_node(&mut tree, vp_node, 1.5));
     assert_eq!(raw_vp.size(), (780, 621));
 }
+
+#[test]
+fn raw_wgpu_sync_with_node_throttles_live_resize_burst_and_converges_after_interval() {
+    use std::time::{Duration, Instant};
+
+    let Some(gpu) = GpuContext::try_new() else {
+        return;
+    };
+    let mut raw_vp = RawWgpuViewport::new(
+        gpu,
+        ExternalTextureId(89),
+        RawWgpuViewportConfig {
+            width: 320,
+            height: 240,
+            color_format: wgpu::TextureFormat::Rgba8Unorm,
+            sample_count: 1,
+            depth_format: None,
+        },
+    );
+    let mut tree = mount_hidpi_vp_tree();
+    let vp_node = tree.find_by_id("vp").expect("vp node");
+    let t0 = Instant::now();
+
+    let _ = tree.build_paint_scene(1280, 800);
+    assert!(raw_vp.sync_with_node_at(&mut tree, vp_node, 1.5, t0));
+    assert!(!raw_vp.has_pending_resize());
+    assert_eq!(raw_vp.size(), (1500, 1071));
+
+    // Back-to-back burst resize 16ms later defers GPU reallocation and schedules convergence redraw.
+    let _ = tree.build_paint_scene(800, 500);
+    assert!(!raw_vp.sync_with_node_at(&mut tree, vp_node, 1.5, t0 + Duration::from_millis(16)));
+    assert!(raw_vp.has_pending_resize());
+    assert_eq!(raw_vp.size(), (1500, 1071));
+    let wait = tree
+        .take_deferred_redraw_delay()
+        .expect("expected deferred redraw delay");
+    assert!(wait > Duration::ZERO && wait <= Duration::from_millis(120));
+
+    // After the cooldown elapses, sync reallocates once to the exact final dimensions.
+    assert!(raw_vp.sync_with_node_at(&mut tree, vp_node, 1.5, t0 + Duration::from_millis(125)));
+    assert!(!raw_vp.has_pending_resize());
+    assert_eq!(raw_vp.size(), (780, 621));
+    assert!(tree.take_deferred_redraw_delay().is_none());
+}

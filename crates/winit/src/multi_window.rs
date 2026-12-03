@@ -110,6 +110,7 @@ pub(crate) struct ManagedWindow {
     pub(crate) last_caret_activity: Instant,
     pub(crate) pacing_mode: FramePacingMode,
     pub(crate) resize_coalescer: ResizeCoalescer,
+    pub(crate) deferred_redraw_at: Option<Instant>,
 }
 
 impl ManagedWindow {
@@ -133,8 +134,7 @@ impl ManagedWindow {
 
     pub(crate) fn handle_redraw(&mut self) {
         let now = Instant::now();
-        let interval = crate::window_helpers::active_monitor_interval(Some(&self.window));
-        if let Some((rw, rh)) = self.resize_coalescer.take_if_due(now, interval) {
+        if let Some((rw, rh)) = self.resize_coalescer.take_pending(now) {
             self.apply_resize(rw, rh);
         }
         let dt = now

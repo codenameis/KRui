@@ -14,6 +14,8 @@ use krui_core::{
 use krui_style::{Color, DamageRect, FramePacingMode};
 use std::sync::Arc;
 
+const DIRECT_PRESENT_FULL_REPAINT_THRESHOLD: u32 = 2;
+
 /// Hardware-accelerated `wgpu::Surface` presenter for desktop windows (`winit::window::Window`).
 pub struct WindowSurfacePresenter {
     surface: wgpu::Surface<'static>,
@@ -210,7 +212,7 @@ impl WindowSurfacePresenter {
             self.composed_target = None;
             self.composed_valid = false;
             self.last_composed_clear = None;
-            self.consecutive_full_repaints = 0;
+            self.consecutive_full_repaints = DIRECT_PRESENT_FULL_REPAINT_THRESHOLD;
         }
     }
 
@@ -264,7 +266,7 @@ impl WindowSurfacePresenter {
         );
         if matches!(intrinsic_plan, DamagePlan::FullRepaint) {
             self.consecutive_full_repaints = self.consecutive_full_repaints.saturating_add(1);
-            if self.consecutive_full_repaints >= 2 {
+            if self.consecutive_full_repaints >= DIRECT_PRESENT_FULL_REPAINT_THRESHOLD {
                 return self.present_scene(scene);
             }
         } else {

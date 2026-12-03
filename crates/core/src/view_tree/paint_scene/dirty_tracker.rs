@@ -38,6 +38,7 @@ pub(crate) struct DirtyTracker {
     perf_stats: SceneBuildPerfStats,
     scratch_scene: Option<PaintScene>,
     subtree_visual_bounds: Vec<LayoutRect>,
+    deferred_redraw_delay: Option<std::time::Duration>,
 }
 
 impl DirtyTracker {
@@ -52,6 +53,7 @@ impl DirtyTracker {
         self.paint_slots.clear();
         self.tooltip_drawn_last_frame = false;
         self.subtree_visual_bounds.clear();
+        self.deferred_redraw_delay = None;
     }
 
     #[inline]
@@ -427,5 +429,16 @@ impl DirtyTracker {
         slice: &[DrawPrimitive],
     ) {
         self.retained_cache.insert(id, env_key, slice);
+    }
+
+    pub(crate) fn schedule_deferred_redraw(&mut self, delay: std::time::Duration) {
+        self.deferred_redraw_delay = Some(
+            self.deferred_redraw_delay
+                .map_or(delay, |cur| cur.min(delay)),
+        );
+    }
+
+    pub(crate) fn take_deferred_redraw_delay(&mut self) -> Option<std::time::Duration> {
+        self.deferred_redraw_delay.take()
     }
 }

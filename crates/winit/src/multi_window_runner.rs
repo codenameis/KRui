@@ -7,9 +7,10 @@ use crate::multi_window::{KruiMultiWindowEvent, ManagedWindow, MultiWindowApp, S
 use crate::session::EngineSession;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
 use crate::window_helpers::{
-    active_monitor_interval, apply_window_cursor, compute_paced_idle_control_flow,
-    key_info_from_winit, merge_resize_control_flow, mods_from_winit, pointer_button_from_winit,
-    ResizeCoalescer, CARET_BLINK_IDLE_TIMEOUT,
+    absorb_deferred_redraw, active_monitor_interval, apply_window_cursor,
+    compute_paced_idle_control_flow, key_info_from_winit, merge_deadline_control_flow,
+    merge_resize_control_flow, mods_from_winit, pointer_button_from_winit, ResizeCoalescer,
+    CARET_BLINK_IDLE_TIMEOUT,
 };
 use krui_core::{GpuResourceLimits, HoveredCursorKind, Mods};
 use krui_signals::{RuntimeId, UiWaker};
@@ -110,6 +111,7 @@ impl MultiWindowRunner {
                 last_caret_activity: now,
                 pacing_mode,
                 resize_coalescer: ResizeCoalescer::new(now),
+                deferred_redraw_at: None,
             },
         );
     }
@@ -383,16 +385,25 @@ fn step_managed_window_wait(mw: &mut ManagedWindow, now: Instant) -> ControlFlow
             .enter(|| mw.session.clock.has_active_animations())
             || mw.session.tree.has_active_transitions()
             || drag);
+    let deferred_due = absorb_deferred_redraw(
+        &mut mw.deferred_redraw_at,
+        mw.session.tree.take_deferred_redraw_delay(),
+        now,
+    );
     let dirty = !is_min && mw.session.tree.is_paint_dirty();
     let anim_due = has_anim
         && (mw.pacing_mode != FramePacingMode::DisplayNative
             || now.duration_since(mw.last_frame) >= interval);
-    if dirty || anim_due || (!is_min && mw.pacing_mode == FramePacingMode::Uncapped) {
+    if dirty
+        || anim_due
+        || (!is_min && deferred_due)
+        || (!is_min && mw.pacing_mode == FramePacingMode::Uncapped)
+    {
         mw.window.request_redraw();
     }
     let should_blink =
         !is_min && is_input && mw.is_window_focused && idle < CARET_BLINK_IDLE_TIMEOUT;
-    merge_resize_control_flow(
+    let flow = merge_resize_control_flow(
         compute_paced_idle_control_flow(
             !is_min,
             has_anim,
@@ -404,5 +415,6 @@ fn step_managed_window_wait(mw: &mut ManagedWindow, now: Instant) -> ControlFlow
         ),
         &mw.resize_coalescer,
         interval,
-    )
+    );
+    merge_deadline_control_flow(flow, (!is_min).then_some(mw.deferred_redraw_at).flatten())
 }

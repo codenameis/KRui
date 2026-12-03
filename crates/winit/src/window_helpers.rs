@@ -209,10 +209,48 @@ impl ResizeCoalescer {
         }
     }
 
+    /// Consumes and returns any queued dimensions immediately, updating the flush timestamp.
+    pub fn take_pending(&mut self, now: Instant) -> Option<(u32, u32)> {
+        let size = self.pending.take()?;
+        self.last_flush = now;
+        Some(size)
+    }
+
     /// Clears any pending resize and updates the flush timestamp after an immediate flush.
     pub fn mark_flushed(&mut self, now: Instant) {
         self.pending = None;
         self.last_flush = now;
+    }
+}
+
+pub(crate) fn absorb_deferred_redraw(
+    slot: &mut Option<Instant>,
+    delay: Option<Duration>,
+    now: Instant,
+) -> bool {
+    if let Some(d) = delay {
+        let candidate = now + d;
+        *slot = Some(slot.map_or(candidate, |cur| cur.min(candidate)));
+    }
+    if slot.is_some_and(|dl| now >= dl) {
+        *slot = None;
+        true
+    } else {
+        false
+    }
+}
+
+pub(crate) fn merge_deadline_control_flow(
+    flow: ControlFlow,
+    deadline: Option<Instant>,
+) -> ControlFlow {
+    let Some(target) = deadline else {
+        return flow;
+    };
+    match flow {
+        ControlFlow::Poll => ControlFlow::Poll,
+        ControlFlow::Wait => ControlFlow::WaitUntil(target),
+        ControlFlow::WaitUntil(t) => ControlFlow::WaitUntil(t.min(target)),
     }
 }
 
@@ -221,14 +259,7 @@ pub(crate) fn merge_resize_control_flow(
     coalescer: &ResizeCoalescer,
     monitor_interval: Duration,
 ) -> ControlFlow {
-    let Some(resize_at) = coalescer.next_deadline(monitor_interval) else {
-        return flow;
-    };
-    match flow {
-        ControlFlow::Poll => ControlFlow::Poll,
-        ControlFlow::Wait => ControlFlow::WaitUntil(resize_at),
-        ControlFlow::WaitUntil(t) => ControlFlow::WaitUntil(t.min(resize_at)),
-    }
+    merge_deadline_control_flow(flow, coalescer.next_deadline(monitor_interval))
 }
 
 /// Converts a `winit::event::TouchPhase` to a platform-neutral [`TouchPhaseKind`].

@@ -5,6 +5,9 @@
 use krui_core::{ExternalTextureId, NodeId, ViewTree};
 use krui_renderer::GpuContext;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const LIVE_RESIZE_REALLOC_INTERVAL: Duration = Duration::from_millis(120);
 
 /// Configuration for [`RawWgpuViewport`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +64,9 @@ pub struct RawWgpuViewport {
     color_view: wgpu::TextureView,
     msaa_tex: Option<(wgpu::Texture, wgpu::TextureView)>,
     depth_tex: Option<(wgpu::Texture, wgpu::TextureView)>,
+    last_resize_at: Option<Instant>,
+    pending_size: Option<(u32, u32)>,
+    steady_syncs_since_resize: u8,
 }
 
 impl RawWgpuViewport {
@@ -83,12 +89,16 @@ impl RawWgpuViewport {
             color_view: targets.color_view,
             msaa_tex: targets.msaa_tex,
             depth_tex: targets.depth_tex,
+            last_resize_at: None,
+            pending_size: None,
+            steady_syncs_since_resize: 0,
         }
     }
 
     /// Reallocates offscreen targets when `(width, height)` changes and re-registers `texture_id`.
     /// Returns `true` when targets were resized.
     pub fn resize(&mut self, width: u32, height: u32) -> bool {
+        self.pending_size = None;
         let nw = width.max(1);
         let nh = height.max(1);
         if self.config.width == nw && self.config.height == nh {
@@ -106,13 +116,29 @@ impl RawWgpuViewport {
         true
     }
 
+    /// Returns `true` when a deferred viewport resize convergence is still pending.
+    pub fn has_pending_resize(&self) -> bool {
+        self.pending_size.is_some()
+    }
+
     /// Synchronizes this viewport's physical size and `ExternalTexture` binding with `node_id`'s
-    /// latest laid-out bounds in `tree`. Returns `true` when the viewport was resized.
+    /// latest laid-out bounds in `tree`. Returns `true` when the GPU targets were reallocated.
     pub fn sync_with_node(
         &mut self,
         tree: &mut ViewTree,
         node_id: NodeId,
         scale_factor: f32,
+    ) -> bool {
+        self.sync_with_node_at(tree, node_id, scale_factor, Instant::now())
+    }
+
+    /// Clock-explicit variant of [`RawWgpuViewport::sync_with_node`] for deterministic resize testing.
+    pub fn sync_with_node_at(
+        &mut self,
+        tree: &mut ViewTree,
+        node_id: NodeId,
+        scale_factor: f32,
+        now: Instant,
     ) -> bool {
         let Some(rect) = tree.node_layout(node_id) else {
             return false;
@@ -122,7 +148,29 @@ impl RawWgpuViewport {
         let ph = (rect.height * scale).round().max(1.0) as u32;
         let lw = rect.width.round().max(1.0) as u32;
         let lh = rect.height.round().max(1.0) as u32;
+        if pw == self.config.width && ph == self.config.height {
+            self.pending_size = None;
+            self.steady_syncs_since_resize = self.steady_syncs_since_resize.saturating_add(1);
+            tree.mount_external_texture(node_id, self.texture_id, lw, lh);
+            return false;
+        }
+        let remaining = (self.steady_syncs_since_resize == 0)
+            .then(|| {
+                self.last_resize_at.and_then(|prev| {
+                    LIVE_RESIZE_REALLOC_INTERVAL.checked_sub(now.saturating_duration_since(prev))
+                })
+            })
+            .flatten()
+            .filter(|d| !d.is_zero());
+        if let Some(wait) = remaining {
+            self.pending_size = Some((pw, ph));
+            tree.mount_external_texture(node_id, self.texture_id, lw, lh);
+            tree.schedule_deferred_redraw(wait);
+            return false;
+        }
         let resized = self.resize(pw, ph);
+        self.last_resize_at = Some(now);
+        self.steady_syncs_since_resize = 0;
         tree.mount_external_texture(node_id, self.texture_id, lw, lh);
         resized
     }

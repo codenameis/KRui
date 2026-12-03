@@ -95,6 +95,7 @@ pub fn run_app_window_with_options<H: WindowEventHooks>(
         last_touch_time: now,
         last_caret_activity: now,
         resize_coalescer: ResizeCoalescer::new(now),
+        deferred_redraw_at: None,
         #[cfg(feature = "preview")]
         last_hot_reload_check: now,
         #[cfg(feature = "preview")]
