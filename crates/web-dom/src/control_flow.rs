@@ -3,8 +3,38 @@
 use crate::backend::DomNodeId;
 use crate::tree::{WebBranchMountFn, WebDomTree};
 use krui_signals::{untracked, Effect, Scope};
+use krui_ui_types::control_flow::{reconcile_if_branch, AnchorTarget, IfBranchHost, IfBranchState};
 use std::cell::RefCell;
 use std::rc::Rc;
+
+pub(crate) struct WebDomReconcileHost<'a>(pub(crate) &'a mut WebDomTree);
+
+impl IfBranchHost for WebDomReconcileHost<'_> {
+    type NodeId = DomNodeId;
+
+    fn unmount_branch(&mut self, scope: Option<Scope>, nodes: Vec<Self::NodeId>) {
+        if let Some(s) = scope {
+            s.dispose();
+        }
+        for old_id in nodes {
+            self.0.remove_subtree(old_id);
+        }
+    }
+
+    fn commit_branch(
+        &mut self,
+        target: AnchorTarget<Self::NodeId>,
+        nodes: &[Self::NodeId],
+        _scope: Scope,
+    ) {
+        self.0
+            .place_nodes_before_anchor(target.parent, target.anchor, nodes);
+    }
+
+    fn clear_branch_empty(&mut self, target: AnchorTarget<Self::NodeId>) {
+        self.0.clear_anchor_mounted(target.anchor);
+    }
+}
 
 impl WebDomTree {
     /// Mounts a standalone `<if>` control-flow anchor under `parent` and attaches reactive branches.
@@ -30,71 +60,36 @@ impl WebDomTree {
     ) -> DomNodeId {
         let tree = self.clone();
         let branches_rc = Rc::new(branches);
-        let state = Rc::new(RefCell::new(IfState::default()));
+        let state = Rc::new(RefCell::new(IfBranchState::<DomNodeId>::new()));
         let cleanup_state = Rc::clone(&state);
         self.set_anchor_cleanup(anchor, move || {
-            let scope = {
-                let mut st = cleanup_state.borrow_mut();
-                st.mounted_nodes.clear();
-                st.child_scope.take()
-            };
-            if let Some(scope) = scope {
-                scope.dispose();
+            let scope = cleanup_state.borrow_mut().take_scope_for_dispose();
+            if let Some(s) = scope {
+                s.dispose();
             }
         });
         let parent_scope = Scope::current();
+        let target = AnchorTarget::new(parent, anchor);
         let _effect = Effect::new(move || {
             let next_branch = branch_fn();
             untracked(|| {
                 parent_scope.run(|| {
-                    reconcile_if_branch(&tree, parent, anchor, &state, next_branch, &branches_rc);
+                    let mut tree_mut = tree.clone();
+                    let mut host = WebDomReconcileHost(&mut tree_mut);
+                    let next_entry = next_branch.and_then(|idx| {
+                        branches_rc
+                            .get(idx)
+                            .map(|rc| (idx, move |h: &mut WebDomReconcileHost<'_>, p| rc(h.0, p)))
+                    });
+                    reconcile_if_branch(
+                        &mut host,
+                        target,
+                        &state,
+                        next_entry.as_ref().map(|(idx, f)| (*idx, f)),
+                    );
                 });
             });
         });
         anchor
     }
-}
-
-#[derive(Default)]
-struct IfState {
-    initialized: bool,
-    current_branch: Option<usize>,
-    child_scope: Option<Scope>,
-    mounted_nodes: Vec<DomNodeId>,
-}
-
-fn reconcile_if_branch(
-    tree: &WebDomTree,
-    parent: Option<DomNodeId>,
-    anchor: DomNodeId,
-    state: &Rc<RefCell<IfState>>,
-    next_branch: Option<usize>,
-    branches_rc: &Rc<Vec<WebBranchMountFn>>,
-) {
-    let (old_scope, old_nodes) = {
-        let mut st = state.borrow_mut();
-        if st.initialized && st.current_branch == next_branch {
-            return;
-        }
-        st.initialized = true;
-        st.current_branch = next_branch;
-        (st.child_scope.take(), std::mem::take(&mut st.mounted_nodes))
-    };
-    if let Some(scope) = old_scope {
-        scope.dispose();
-    }
-    let mut tree_mut = tree.clone();
-    for old_id in old_nodes {
-        tree_mut.remove_subtree(old_id);
-    }
-    tree_mut.clear_anchor_mounted(anchor);
-    let Some(mount_fn) = next_branch.and_then(|idx| branches_rc.get(idx)) else {
-        return;
-    };
-    let child_scope = Scope::new();
-    let mounted = child_scope.run(|| mount_fn(&mut tree_mut, parent));
-    tree_mut.place_nodes_before_anchor(parent, anchor, &mounted);
-    let mut st = state.borrow_mut();
-    st.child_scope = Some(child_scope);
-    st.mounted_nodes = mounted;
 }
