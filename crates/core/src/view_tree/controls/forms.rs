@@ -160,7 +160,7 @@ impl ViewTree {
             .a11y_engine
             .register_focusable(A11yId::from(node_id).0);
         inner.dom.remove_text_edit(node_id);
-        let bounds = (min, max.max(min), step.max(0.000_001));
+        let bounds = crate::view_tree::controls::sanitize_range_bounds((min, max, step));
         if inner.node(node_id).is_some() {
             inner.ensure_control(node_id).range_bounds = bounds;
         }

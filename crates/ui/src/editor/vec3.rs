@@ -1,6 +1,9 @@
 //! `X / Y / Z` 3축 수치 스크러버 묶음 컨트롤러.
 
 use super::drag_float::DragFloatController;
+use krui_signals::batch;
+
+const VEC3_DEFAULT_BOUND: f32 = 100_000.0;
 
 /// `X / Y / Z` 3축 수치 스크러버 묶음 컨트롤러.
 #[derive(Clone)]
@@ -17,9 +20,27 @@ impl Vec3Controller {
     /// 초기 `[x, y, z]` 벡터와 스텝으로 생성합니다.
     pub fn new(initial: [f32; 3], step: f32, decimals: usize) -> Self {
         Self {
-            x: DragFloatController::new(initial[0], -100_000.0, 100_000.0, step, decimals),
-            y: DragFloatController::new(initial[1], -100_000.0, 100_000.0, step, decimals),
-            z: DragFloatController::new(initial[2], -100_000.0, 100_000.0, step, decimals),
+            x: DragFloatController::new(
+                initial[0],
+                -VEC3_DEFAULT_BOUND,
+                VEC3_DEFAULT_BOUND,
+                step,
+                decimals,
+            ),
+            y: DragFloatController::new(
+                initial[1],
+                -VEC3_DEFAULT_BOUND,
+                VEC3_DEFAULT_BOUND,
+                step,
+                decimals,
+            ),
+            z: DragFloatController::new(
+                initial[2],
+                -VEC3_DEFAULT_BOUND,
+                VEC3_DEFAULT_BOUND,
+                step,
+                decimals,
+            ),
         }
     }
 
@@ -34,8 +55,13 @@ impl Vec3Controller {
 
     /// `[x, y, z]` 세 축 값을 일괄 갱신합니다.
     pub fn set(&self, v: [f32; 3]) {
-        self.x.set_value(v[0]);
-        self.y.set_value(v[1]);
-        self.z.set_value(v[2]);
+        if !v.iter().all(|c| c.is_finite()) {
+            return;
+        }
+        batch(|| {
+            self.x.set_value(v[0]);
+            self.y.set_value(v[1]);
+            self.z.set_value(v[2]);
+        });
     }
 }

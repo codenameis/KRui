@@ -54,8 +54,20 @@ impl ContextMenuController {
         menu: Size,
         items: Vec<ContextMenuItem>,
     ) {
-        let cx = pos.0.clamp(0.0, (viewport.width - menu.width).max(0.0));
-        let cy = pos.1.clamp(0.0, (viewport.height - menu.height).max(0.0));
+        let max_x =
+            (sanitize_non_negative(viewport.width) - sanitize_non_negative(menu.width)).max(0.0);
+        let max_y =
+            (sanitize_non_negative(viewport.height) - sanitize_non_negative(menu.height)).max(0.0);
+        let cx = if pos.0.is_finite() {
+            pos.0.clamp(0.0, max_x)
+        } else {
+            0.0
+        };
+        let cy = if pos.1.is_finite() {
+            pos.1.clamp(0.0, max_y)
+        } else {
+            0.0
+        };
         let (op, xs, ys, it) = (self.open, self.x, self.y, self.items);
         batch(move || {
             it.set(items);
@@ -79,5 +91,13 @@ impl ContextMenuController {
             .find(|item| item.id == id && !item.disabled)?;
         self.open.set(false);
         Some(valid.id)
+    }
+}
+
+fn sanitize_non_negative(v: f32) -> f32 {
+    if v.is_finite() {
+        v.max(0.0)
+    } else {
+        0.0
     }
 }

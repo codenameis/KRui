@@ -19,6 +19,9 @@ pub(crate) const SLIDER_DEFAULT_MIN_WIDTH_PX: f32 = 120.0;
 pub(crate) const SLIDER_DEFAULT_HEIGHT_PX: f32 = 24.0;
 const SLIDER_TRACK_HEIGHT_PX: f32 = 6.0;
 const SLIDER_THUMB_SIZE_PX: f32 = 14.0;
+const RANGE_DEFAULT_MAX: f32 = 100.0;
+const RANGE_MIN_STEP: f32 = 0.000_001;
+const RANGE_DEFAULT_STEP: f32 = 1.0;
 
 pub(crate) type CheckedCallback = (Rc<dyn Fn(bool)>, bool);
 pub(crate) type StringValCallback = (Rc<dyn Fn(String)>, String);
@@ -46,19 +49,25 @@ impl ControlActivationCallbacks {
     }
 }
 
-/// Quantizes `raw` to `(min, max, step)` and clamps to `[min, max]`.
-pub(crate) fn quantize_range_value(raw: f32, (min, max, step): (f32, f32, f32)) -> f32 {
+/// Normalizes `(min, max, step)` into finite, ordered bounds with a positive step.
+pub(crate) fn sanitize_range_bounds((min, max, step): (f32, f32, f32)) -> (f32, f32, f32) {
     let lo = if min.is_finite() { min } else { 0.0 };
     let hi = if max.is_finite() {
         max.max(lo)
     } else {
-        lo.max(100.0)
+        lo.max(RANGE_DEFAULT_MAX)
     };
     let st = if step.is_finite() {
-        step.abs().max(0.000_001)
+        step.abs().max(RANGE_MIN_STEP)
     } else {
-        1.0
+        RANGE_DEFAULT_STEP
     };
+    (lo, hi, st)
+}
+
+/// Quantizes `raw` to `(min, max, step)` and clamps to `[min, max]`.
+pub(crate) fn quantize_range_value(raw: f32, bounds: (f32, f32, f32)) -> f32 {
+    let (lo, hi, st) = sanitize_range_bounds(bounds);
     let safe_raw = if raw.is_finite() { raw } else { lo };
     let clamped = safe_raw.clamp(lo, hi);
     let steps = ((clamped - lo) / st).round();
@@ -67,13 +76,14 @@ pub(crate) fn quantize_range_value(raw: f32, (min, max, step): (f32, f32, f32)) 
 
 /// Parses `text` as a range value, falling back to `min` if empty or invalid, and quantizes to `(min, max, step)`.
 pub(crate) fn parse_and_clamp_range_value(text: &str, bounds: (f32, f32, f32)) -> f32 {
+    let clean = sanitize_range_bounds(bounds);
     let raw = text
         .trim()
         .parse::<f32>()
         .ok()
         .filter(|v| v.is_finite())
-        .unwrap_or(bounds.0);
-    quantize_range_value(raw, bounds)
+        .unwrap_or(clean.0);
+    quantize_range_value(raw, clean)
 }
 
 /// Formats a quantized range `f32` value cleanly without trailing float noise.
@@ -311,15 +321,17 @@ fn step_slider_control(
     dir: i32,
     to_bound: Option<bool>,
 ) -> Option<ControlActivationCallbacks> {
-    let bounds = inner
-        .control(focused_nid)
-        .map(|c| c.range_bounds)
-        .unwrap_or((0.0, 100.0, 1.0));
+    let bounds = sanitize_range_bounds(
+        inner
+            .control(focused_nid)
+            .map(|c| c.range_bounds)
+            .unwrap_or((0.0, RANGE_DEFAULT_MAX, RANGE_DEFAULT_STEP)),
+    );
     let cur = parse_and_clamp_range_value(&inner.node(focused_nid)?.text, bounds);
     let slider_dir = if dir == 1 || dir == -2 { 1.0 } else { -1.0 };
     let next = match to_bound {
         Some(false) => bounds.0,
-        Some(true) => bounds.1.max(bounds.0),
+        Some(true) => bounds.1,
         None => quantize_range_value(cur + slider_dir * bounds.2, bounds),
     };
     let next_str = format_range_value(next);
@@ -366,10 +378,14 @@ pub(crate) fn apply_slider_pointer_at(
     lx: f32,
     local_rect: LayoutRect,
 ) -> Option<ControlActivationCallbacks> {
-    let bounds = inner
-        .control(nid)
-        .map(|c| c.range_bounds)
-        .unwrap_or((0.0, 100.0, 1.0));
+    if !lx.is_finite() {
+        return None;
+    }
+    let bounds = sanitize_range_bounds(inner.control(nid).map(|c| c.range_bounds).unwrap_or((
+        0.0,
+        RANGE_DEFAULT_MAX,
+        RANGE_DEFAULT_STEP,
+    )));
     let next_str = {
         let node = inner.node_mut(nid)?;
         if node.is_disabled() || node.role != SemanticRole::Slider {
@@ -381,7 +397,7 @@ pub(crate) fn apply_slider_pointer_at(
         let track_w = (local_rect.width - pad_l - pad_r).max(1.0);
         let ratio = ((lx - track_x) / track_w).clamp(0.0, 1.0);
         let (min, max, step) = bounds;
-        let next = quantize_range_value(min + ratio * (max.max(min) - min), (min, max, step));
+        let next = quantize_range_value(min + ratio * (max - min), (min, max, step));
         let formatted = format_range_value(next);
         if node.text == formatted {
             return Some(ControlActivationCallbacks::default());
@@ -478,7 +494,9 @@ pub(crate) fn emit_control_indicator_primitives(
         SemanticRole::Slider => {
             let bounds = inner
                 .control(node_id)
-                .map_or((0.0, 100.0, 1.0), |c| c.range_bounds);
+                .map_or((0.0, RANGE_DEFAULT_MAX, RANGE_DEFAULT_STEP), |c| {
+                    c.range_bounds
+                });
             emit_slider_primitives(&node.text, bounds, world_rect, clip, tf, op, paint, scene);
         }
         SemanticRole::ComboBox => {
@@ -637,8 +655,9 @@ fn emit_slider_primitives(
     paint: &PaintStyle,
     scene: &mut PaintScene,
 ) {
-    let val = parse_and_clamp_range_value(text, (min, max, step));
-    let ratio = ((val - min) / (max.max(min) - min).max(0.000_001)).clamp(0.0, 1.0);
+    let clean = sanitize_range_bounds((min, max, step));
+    let val = parse_and_clamp_range_value(text, clean);
+    let ratio = ((val - clean.0) / (clean.1 - clean.0).max(RANGE_MIN_STEP)).clamp(0.0, 1.0);
     let pad = (SLIDER_THUMB_SIZE_PX * 0.5).min(world_rect.width * 0.2);
     let track_x = world_rect.x + pad;
     let track_w = (world_rect.width - pad * 2.0).max(2.0);
@@ -679,4 +698,63 @@ fn emit_slider_primitives(
         accent,
         SLIDER_THUMB_SIZE_PX * 0.5,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view_tree::ViewTree;
+    use krui_style::CompiledStyle;
+
+    #[test]
+    fn slider_non_finite_bounds_stay_consistent_between_quantize_and_paint() {
+        let clean = sanitize_range_bounds((f32::NAN, f32::INFINITY, f32::NAN));
+        assert_eq!(clean, (0.0, RANGE_DEFAULT_MAX, RANGE_DEFAULT_STEP));
+
+        let mut scene = PaintScene::new(200, 24, Color::TRANSPARENT);
+        let rect = LayoutRect {
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 24.0,
+        };
+        emit_slider_primitives(
+            "50",
+            (f32::NAN, f32::INFINITY, f32::NAN),
+            rect,
+            ClipState::NONE,
+            Affine2::IDENTITY,
+            1.0,
+            &PaintStyle::default(),
+            &mut scene,
+        );
+        assert_eq!(scene.primitives.len(), 3);
+        let fill_w = match &scene.primitives[1] {
+            DrawPrimitive::StyledBox { rect, .. } => rect.width,
+            other => panic!("expected StyledBox fill primitive, got {other:?}"),
+        };
+        assert!(fill_w.is_finite() && fill_w > 10.0);
+
+        let mut tree = ViewTree::new();
+        let nid = tree.create_compiled_node(
+            None,
+            "input",
+            None,
+            None,
+            CompiledStyle::default(),
+            false,
+            false,
+            false,
+            false,
+        );
+        tree.inner.borrow_mut().node_mut(nid).unwrap().text = "50".to_string();
+        tree.set_range_bounds(nid, f32::NEG_INFINITY, f32::NAN, f32::NAN);
+        let inner = tree.inner.borrow();
+        let node = inner.node(nid).unwrap();
+        assert_eq!(node.text, "50");
+        assert_eq!(
+            inner.control(nid).unwrap().range_bounds,
+            (0.0, RANGE_DEFAULT_MAX, RANGE_DEFAULT_STEP)
+        );
+    }
 }

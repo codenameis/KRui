@@ -60,3 +60,112 @@ fn krui_ui_exposes_headless_widget_and_editor_controllers() {
     let _gizmo = krui_ui::GizmoController::new([0.0, 0.0, 0.0]);
     assert_eq!(tree.visible_count.get_untracked(), 0);
 }
+
+#[test]
+fn drag_float_guards_non_finite_bounds_and_scrub() {
+    let nan_bounds = krui_ui::DragFloatController::new(5.0, f32::NAN, f32::NAN, f32::INFINITY, 2);
+    assert!(nan_bounds.value.get_untracked().abs() <= f32::EPSILON);
+    assert_eq!(nan_bounds.formatted.get_untracked(), "0.00");
+
+    let df = krui_ui::DragFloatController::new(f32::NAN, 2.0, 10.0, 0.5, 2);
+    assert!((df.value.get_untracked() - 2.0).abs() <= f32::EPSILON);
+    assert_eq!(df.formatted.get_untracked(), "2.00");
+
+    df.begin_scrub(f32::NAN);
+    assert!(!df.dragging.get_untracked());
+    df.begin_scrub(f32::INFINITY);
+    assert!(!df.dragging.get_untracked());
+
+    let mods = krui_ui_types::Mods::default();
+    df.begin_scrub(10.0);
+    assert!(df.dragging.get_untracked());
+    df.scrub_to(f32::NAN, mods);
+    df.scrub_to(f32::INFINITY, mods);
+    assert!((df.value.get_untracked() - 2.0).abs() <= f32::EPSILON);
+    df.scrub_to(12.0, mods);
+    assert!((df.value.get_untracked() - 3.0).abs() <= f32::EPSILON);
+}
+
+#[test]
+fn color_picker_rejects_non_finite_hsva_and_preserves_color() {
+    let cp = krui_ui::ColorPickerController::from_rgba_u8([0x20, 0x80, 0xC0, 0xFF]);
+    let snap = (
+        cp.hue.get_untracked(),
+        cp.saturation.get_untracked(),
+        cp.value.get_untracked(),
+        cp.alpha.get_untracked(),
+        cp.hex.get_untracked(),
+        cp.rgba_u8(),
+    );
+    cp.set_hue(f32::NAN);
+    cp.set_hue(f32::INFINITY);
+    cp.set_sv(f32::NAN, 0.5);
+    cp.set_sv(0.5, f32::NEG_INFINITY);
+    cp.set_alpha(f32::NAN);
+    cp.set_alpha(f32::INFINITY);
+
+    assert!((cp.hue.get_untracked() - snap.0).abs() <= f32::EPSILON);
+    assert!((cp.saturation.get_untracked() - snap.1).abs() <= f32::EPSILON);
+    assert!((cp.value.get_untracked() - snap.2).abs() <= f32::EPSILON);
+    assert!((cp.alpha.get_untracked() - snap.3).abs() <= f32::EPSILON);
+    assert_eq!(cp.hex.get_untracked(), snap.4);
+    assert_eq!(cp.rgba_u8(), snap.5);
+}
+
+#[test]
+fn context_menu_clamps_non_finite_position_and_sizes() {
+    use krui_ui_types::Size;
+
+    let menu = krui_ui::ContextMenuController::new();
+    let item = krui_ui::ContextMenuItem {
+        id: "copy".to_string(),
+        label: "Copy".to_string(),
+        shortcut: "Ctrl+C".to_string(),
+        disabled: false,
+    };
+    menu.open_at(
+        (f32::NAN, f32::INFINITY),
+        Size::new(f32::INFINITY, f32::NAN),
+        Size::new(-10.0, f32::NAN),
+        vec![item.clone()],
+    );
+    assert!(menu.open.get_untracked());
+    assert!(menu.x.get_untracked().is_finite() && menu.x.get_untracked().abs() <= f32::EPSILON);
+    assert!(menu.y.get_untracked().is_finite() && menu.y.get_untracked().abs() <= f32::EPSILON);
+
+    menu.open_at(
+        (900.0, 700.0),
+        Size::new(800.0, 600.0),
+        Size::new(200.0, 150.0),
+        vec![item],
+    );
+    assert!((menu.x.get_untracked() - 600.0).abs() <= f32::EPSILON);
+    assert!((menu.y.get_untracked() - 450.0).abs() <= f32::EPSILON);
+}
+
+#[test]
+fn vec3_set_is_atomic_on_partial_nan_and_batches_effect_once() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let v = krui_ui::Vec3Controller::new([1.0, 2.0, 3.0], 0.1, 2);
+    let runs = Rc::new(Cell::new(0usize));
+    let runs_c = Rc::clone(&runs);
+    let vx = v.x.value;
+    let vy = v.y.value;
+    let vz = v.z.value;
+    let eff = krui_signals::Effect::new(move || {
+        let _ = vx.get() + vy.get() + vz.get();
+        runs_c.set(runs_c.get() + 1);
+    });
+    assert_eq!(runs.get(), 1);
+
+    v.set([10.0, f32::NAN, 30.0]);
+    assert_eq!(v.get(), [1.0, 2.0, 3.0]);
+    assert_eq!(runs.get(), 1);
+
+    v.set([4.0, 5.0, 6.0]);
+    assert_eq!(v.get(), [4.0, 5.0, 6.0]);
+    assert_eq!(runs.get(), 2);
+    eff.dispose();
+}

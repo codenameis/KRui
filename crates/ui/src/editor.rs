@@ -17,3 +17,12 @@ pub use history::{UndoEntry, UndoHistory};
 pub use split_pane::{DockLayoutController, DockPane, SplitAxis, SplitPaneController};
 pub use tree_view::{DropPlacement, TreeNodeData, TreeViewController, VisibleTreeRow};
 pub use vec3::Vec3Controller;
+
+/// 구 `krui_ui::widgets::editor::inspector::*` 경로용 하위 호환 파사드.
+#[deprecated(note = "use `krui_ui::editor::*` instead")]
+pub mod inspector {
+    pub use super::{
+        ColorPickerController, ContextMenuController, ContextMenuItem, DragFloatController,
+        Vec3Controller,
+    };
+}
