@@ -292,18 +292,21 @@ fn async_command_and_store_drop_guards_recover_on_dropped_done_or_future() {
     }
     assert!(!cmd.is_running.get_untracked());
 
-    let fut_res = Signal::new(0_i32);
-    let fut_cmd = Command::from_future(|| async { 99_i32 }, move |val| fut_res.set(val));
-    fut_cmd.execute();
-    for _ in 0..80 {
-        let _ = poll_async_tasks();
-        if fut_res.get_untracked() == 99 {
-            break;
+    #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+    {
+        let fut_res = Signal::new(0_i32);
+        let fut_cmd = Command::from_future(|| async { 99_i32 }, move |val| fut_res.set(val));
+        fut_cmd.execute();
+        for _ in 0..80 {
+            let _ = poll_async_tasks();
+            if fut_res.get_untracked() == 99 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert_eq!(fut_res.get_untracked(), 99);
+        assert!(!fut_cmd.is_running.get_untracked());
     }
-    assert_eq!(fut_res.get_untracked(), 99);
-    assert!(!fut_cmd.is_running.get_untracked());
 }
 
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]

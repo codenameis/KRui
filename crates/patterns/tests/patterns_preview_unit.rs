@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use krui_patterns::{controller, store_msg, view_model, Command, Store};
-use krui_signals::{reset_reactive_runtime, Computed, Signal};
+use krui_signals::{reset_reactive_runtime, Computed, Scope, Signal};
 use krui_ui_types::{CallError, Registry, ScopeRegistry, Value};
 
 #[expect(unused_imports, reason = "Re-exported or feature-gated import")]
@@ -155,5 +155,46 @@ fn b2_registry_reads_signals_and_invokes_commands_controller_methods_and_store_a
     assert_eq!(
         scope.get("store.tag"),
         Some(Value::Str("busan-cluster".to_string()))
+    );
+}
+
+#[test]
+fn store_preview_signal_tracks_updates_and_respects_owner_scope_lifecycle() {
+    reset_reactive_runtime();
+    let owner_scope = Scope::new();
+    let store = owner_scope.run(|| {
+        Store::from_reducer(
+            HudState {
+                nodes: 4,
+                tag: "seoul".to_string(),
+            },
+            |s, m| match m {
+                HudMsg::ScaleOut => HudState {
+                    nodes: s.nodes + 4,
+                    tag: s.tag.clone(),
+                },
+                HudMsg::Rename(new_tag) => HudState {
+                    nodes: s.nodes,
+                    tag: new_tag,
+                },
+            },
+        )
+    });
+
+    let nodes_sig = store.signal("nodes").expect("preview nodes signal");
+    assert_eq!(nodes_sig.get(), Value::Int(4));
+    assert!(store.signal("nonexistent").is_none());
+
+    store.send(HudMsg::ScaleOut);
+    assert_eq!(nodes_sig.get(), Value::Int(8));
+    assert_eq!(
+        store.signal("nodes").expect("cached preview signal").get(),
+        Value::Int(8)
+    );
+
+    owner_scope.dispose();
+    assert!(
+        store.signal("nodes").is_none(),
+        "preview signal must not be served after owner_scope disposal"
     );
 }

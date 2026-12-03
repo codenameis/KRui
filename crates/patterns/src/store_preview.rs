@@ -30,6 +30,14 @@ where
     }
 
     fn signal(&self, path: &str) -> Option<krui_ui_types::DynSignal> {
+        let scope_alive = self
+            .inner
+            .owner_session
+            .enter(|| krui_signals::is_scope_alive(self.inner.owner_scope.id()));
+        if !scope_alive {
+            self.inner.preview_signals.borrow_mut().clear();
+            return None;
+        }
         if let Some(existing) = self.inner.preview_signals.borrow().get(path).cloned() {
             return Some(existing);
         }
