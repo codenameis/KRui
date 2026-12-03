@@ -19,16 +19,10 @@ pub const SCROLLBAR_MIN_CONTAINER_HEIGHT_PX: f32 = 24.0;
 pub const SCROLLBAR_MIN_MAX_SCROLL_PX: f32 = 0.5;
 /// Top and bottom inset (logical px) of the scrollbar track inside the scroll container.
 pub const SCROLLBAR_TRACK_VERTICAL_INSET_PX: f32 = 6.0;
-/// Distance (logical px) from the right edge of the scroll container to the left edge of the thumb.
-pub const SCROLLBAR_RIGHT_INSET_PX: f32 = 9.0;
-/// Visual width (logical px) of the scrollbar thumb (`scrollbar-width: auto`).
-pub const SCROLLBAR_THUMB_WIDTH_PX: f32 = 6.0;
 /// Minimum visual height (logical px) of the scrollbar thumb.
 pub const SCROLLBAR_THUMB_MIN_HEIGHT_PX: f32 = 18.0;
 /// Opacity multiplier applied to the scrollbar thumb relative to the container's opacity.
 pub const SCROLLBAR_THUMB_OPACITY_FACTOR: f32 = 0.75;
-/// Corner border radius (logical px) of the scrollbar thumb.
-pub const SCROLLBAR_THUMB_RADIUS_PX: f32 = 3.0;
 /// Extra horizontal hit-testing slop (logical px) around the scrollbar track and thumb.
 pub const SCROLLBAR_HIT_SLOP_PX: f32 = 6.0;
 

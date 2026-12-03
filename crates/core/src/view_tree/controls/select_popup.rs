@@ -2,6 +2,8 @@
 //! `SelectPopupState`), viewport upward-flip & scroll geometry, Top-Layer pointer hit-testing,
 //! and keyboard navigation.
 
+use crate::scene::{DrawPrimitive, PaintScene};
+use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::controls::ControlActivationCallbacks;
 use crate::view_tree::focus_pointer::FocusTransitionCallbacks;
 use crate::view_tree::form_submit::refresh_control_validity_if_needed;
@@ -10,21 +12,32 @@ use crate::view_tree::node::sync_node_text_context;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
+use krui_style::{
+    Affine2, Color, ScrollbarWidth, UA_AUTO_ACCENT_COLOR, UA_POPUP_BG_COLOR, UA_POPUP_BORDER_COLOR,
+    UA_PRIMARY_TEXT_COLOR, UA_SECONDARY_TEXT_COLOR,
+};
 
-/// Logical-pixel height of each `<option>` row inside the `<select>` dropdown popup.
-pub const SELECT_POPUP_ROW_HEIGHT_PX: f32 = 30.0;
-/// Inner padding (logical px) around the option list inside the `<select>` popup card.
-pub const SELECT_POPUP_PADDING_PX: f32 = 4.0;
-/// Vertical gap (logical px) between the `<select>` control box and its popup card.
-pub const SELECT_POPUP_GAP_PX: f32 = 4.0;
-/// Maximum height (logical px) of a `<select>` popup before vertical wheel scrolling engages.
-pub const SELECT_POPUP_MAX_HEIGHT_PX: f32 = 216.0;
-/// Minimum width (logical px) of a `<select>` popup card.
-pub const SELECT_POPUP_MIN_WIDTH_PX: f32 = 96.0;
-/// Horizontal text inset (logical px) inside each popup option row.
-pub const SELECT_POPUP_TEXT_INSET_X_PX: f32 = 10.0;
-/// Minimum margin (logical px) kept from viewport edges when positioning a `<select>` popup.
-pub const SELECT_POPUP_VIEWPORT_MARGIN_PX: f32 = 4.0;
+const SELECT_POPUP_ROW_HEIGHT_PX: f32 = 30.0;
+const SELECT_POPUP_PADDING_PX: f32 = 4.0;
+const SELECT_POPUP_GAP_PX: f32 = 4.0;
+const SELECT_POPUP_MAX_HEIGHT_PX: f32 = 216.0;
+const SELECT_POPUP_MIN_WIDTH_PX: f32 = 96.0;
+const SELECT_POPUP_TEXT_INSET_X_PX: f32 = 10.0;
+const SELECT_POPUP_VIEWPORT_MARGIN_PX: f32 = 4.0;
+const SELECT_POPUP_ACTIVE_ROW_OPACITY: f32 = 0.22;
+const SELECT_POPUP_SELECTED_ROW_OPACITY: f32 = 0.11;
+const SELECT_POPUP_ROW_RADIUS_PX: f32 = 4.0;
+const SELECT_POPUP_BORDER_WIDTH_PX: f32 = 1.0;
+const SELECT_POPUP_CORNER_RADIUS_PX: f32 = 6.0;
+
+/// Scrollbar layout metadata returned to `paint_scene` after emitting the popup overlay.
+pub(crate) struct SelectPopupScrollbar {
+    pub(crate) popup_rect: LayoutRect,
+    pub(crate) scroll_y: f32,
+    pub(crate) max_scroll_y: f32,
+    pub(crate) scrollbar_width: ScrollbarWidth,
+    pub(crate) scrollbar_color: Option<(Color, Color)>,
+}
 
 /// Active Top-Layer `<select>` dropdown popup state.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,13 +56,13 @@ pub(crate) struct OverlayStack {
 
 /// Screen-space geometry for an open `<select>` dropdown popup.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct SelectPopupGeometry {
-    pub(crate) popup_rect: LayoutRect,
-    pub(crate) inner_clip: LayoutRect,
-    pub(crate) max_scroll_y: f32,
+struct SelectPopupGeometry {
+    popup_rect: LayoutRect,
+    inner_clip: LayoutRect,
+    max_scroll_y: f32,
 }
 
-pub(crate) fn resolve_current_select_index(inner: &ViewTreeInner, select_id: NodeId) -> usize {
+fn resolve_current_select_index(inner: &ViewTreeInner, select_id: NodeId) -> usize {
     let Some(node) = inner.node(select_id) else {
         return 0;
     };
@@ -71,7 +84,7 @@ pub(crate) fn resolve_current_select_index(inner: &ViewTreeInner, select_id: Nod
 
 /// Computes Top-Layer screen-space geometry for `select_id`, auto-flipping above the `<select>`
 /// box when downward placement would overflow `viewport_h` and upward space is larger.
-pub(crate) fn compute_select_popup_geometry(
+fn compute_select_popup_geometry(
     inner: &ViewTreeInner,
     select_id: NodeId,
 ) -> Option<SelectPopupGeometry> {
@@ -412,4 +425,178 @@ impl ViewTree {
         let select_id = inner.interaction.select_popup()?.select_id;
         compute_select_popup_geometry(&inner, select_id).map(|g| g.popup_rect)
     }
+}
+
+/// Emits the active Top-Layer `<select>` dropdown popup above all DOM containers (`clip: None`),
+/// returning scrollbar geometry so `paint_scene` can emit the scrollbar thumb.
+pub(crate) fn emit_select_popup_overlay(
+    inner: &mut ViewTreeInner,
+    scene: &mut PaintScene,
+) -> Option<SelectPopupScrollbar> {
+    let popup = inner.interaction.select_popup()?;
+    let Some(geom) = compute_select_popup_geometry(inner, popup.select_id) else {
+        inner.interaction.set_select_popup(None);
+        return None;
+    };
+    let scroll_y = popup.scroll_y.clamp(0.0, geom.max_scroll_y);
+    if let Some(p) = inner.interaction.select_popup_mut() {
+        p.scroll_y = scroll_y;
+    }
+    scene.primitives.push(DrawPrimitive::StyledBox {
+        rect: geom.popup_rect,
+        clip: None,
+        clip_radius: 0.0,
+        clip_radii: [0.0; 4],
+        transform: Affine2::IDENTITY,
+        opacity: 1.0,
+        background_color: UA_POPUP_BG_COLOR,
+        background_gradient: None,
+        radial_gradient: None,
+        conic_gradient: None,
+        border_color: UA_POPUP_BORDER_COLOR,
+        border_width: SELECT_POPUP_BORDER_WIDTH_PX,
+        border_radius: SELECT_POPUP_CORNER_RADIUS_PX,
+        corner_radii: [SELECT_POPUP_CORNER_RADIUS_PX; 4],
+        box_shadow: None,
+        backdrop_blur_px: 0.0,
+    });
+    emit_select_popup_rows(inner, &popup, geom, scroll_y, scene);
+    let (scrollbar_width, scrollbar_color) =
+        inner
+            .node(popup.select_id)
+            .map_or((ScrollbarWidth::Auto, None), |n| {
+                (
+                    n.style.layout.scrollbar_width,
+                    n.style.paint.scrollbar_color,
+                )
+            });
+    Some(SelectPopupScrollbar {
+        popup_rect: geom.popup_rect,
+        scroll_y,
+        max_scroll_y: geom.max_scroll_y,
+        scrollbar_width,
+        scrollbar_color,
+    })
+}
+
+fn push_popup_row_box(
+    scene: &mut PaintScene,
+    rect: LayoutRect,
+    clip: ClipState,
+    color: Color,
+    opacity: f32,
+    border_radius: f32,
+) {
+    scene.primitives.push(DrawPrimitive::StyledBox {
+        rect,
+        clip: clip.rect,
+        clip_radius: clip.max_radius(),
+        clip_radii: clip.radii,
+        transform: Affine2::IDENTITY,
+        opacity,
+        background_color: color,
+        background_gradient: None,
+        radial_gradient: None,
+        conic_gradient: None,
+        border_color: Color::TRANSPARENT,
+        border_width: 0.0,
+        border_radius,
+        corner_radii: [border_radius; 4],
+        box_shadow: None,
+        backdrop_blur_px: 0.0,
+    });
+}
+
+fn emit_select_popup_rows(
+    inner: &mut ViewTreeInner,
+    popup: &SelectPopupState,
+    geom: SelectPopupGeometry,
+    scroll_y: f32,
+    scene: &mut PaintScene,
+) {
+    let Some(text_style) = inner.node(popup.select_id).map(|n| n.style.text) else {
+        return;
+    };
+    let selected_idx = resolve_current_select_index(inner, popup.select_id);
+    let options = inner
+        .control(popup.select_id)
+        .map(|c| c.select_options.clone())
+        .unwrap_or_default();
+    for (idx, (val, label, _)) in options.iter().enumerate() {
+        let row_y = geom.inner_clip.y + idx as f32 * SELECT_POPUP_ROW_HEIGHT_PX - scroll_y;
+        if row_y + SELECT_POPUP_ROW_HEIGHT_PX <= geom.inner_clip.y
+            || row_y >= geom.inner_clip.y + geom.inner_clip.height
+        {
+            continue;
+        }
+        let disp = if label.is_empty() { val } else { label };
+        emit_single_select_popup_row(
+            inner,
+            geom,
+            row_y,
+            disp,
+            (idx == popup.highlighted_index, idx == selected_idx),
+            &text_style,
+            scene,
+        );
+    }
+}
+
+fn emit_single_select_popup_row(
+    inner: &mut ViewTreeInner,
+    geom: SelectPopupGeometry,
+    row_y: f32,
+    disp: &str,
+    (is_hi, is_sel): (bool, bool),
+    text_style: &krui_style::TextStyle,
+    scene: &mut PaintScene,
+) {
+    if is_hi || is_sel {
+        let row_alpha = if is_hi {
+            SELECT_POPUP_ACTIVE_ROW_OPACITY
+        } else {
+            SELECT_POPUP_SELECTED_ROW_OPACITY
+        };
+        push_popup_row_box(
+            scene,
+            LayoutRect {
+                x: geom.popup_rect.x + SELECT_POPUP_PADDING_PX,
+                y: row_y,
+                width: (geom.popup_rect.width - SELECT_POPUP_PADDING_PX * 2.0).max(1.0),
+                height: SELECT_POPUP_ROW_HEIGHT_PX,
+            },
+            ClipState::from_opt(Some(geom.inner_clip), 0.0, [0.0; 4]),
+            UA_AUTO_ACCENT_COLOR,
+            row_alpha,
+            SELECT_POPUP_ROW_RADIUS_PX,
+        );
+    }
+    if disp.is_empty() {
+        return;
+    }
+    let text_color = if is_hi || is_sel {
+        UA_PRIMARY_TEXT_COLOR
+    } else {
+        UA_SECONDARY_TEXT_COLOR
+    };
+    let mut row_text_style = *text_style;
+    row_text_style.text_align = krui_style::TextAlign::Left;
+    let shaped = inner.text_engine.shape_styled_text(
+        disp,
+        &row_text_style,
+        None,
+        inner.style.scale_factor(),
+    );
+    let text_y = row_y + ((SELECT_POPUP_ROW_HEIGHT_PX - shaped.measured_height) * 0.5).max(2.0);
+    scene.primitives.push(DrawPrimitive::TextGlyphs {
+        origin_x: geom.popup_rect.x + SELECT_POPUP_TEXT_INSET_X_PX,
+        origin_y: text_y,
+        clip: Some(geom.inner_clip),
+        clip_radius: 0.0,
+        clip_radii: [0.0; 4],
+        transform: Affine2::IDENTITY,
+        opacity: 1.0,
+        color: text_color,
+        glyphs: shaped.glyphs,
+    });
 }

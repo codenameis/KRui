@@ -9,7 +9,6 @@ use crate::view_tree::media_nodes::invoke_post_activation_actions;
 use crate::view_tree::node::FocusOrigin;
 use crate::view_tree::pointer_events::{build_pointer_event_for_node, PointerButton};
 pub(crate) use crate::view_tree::scroll::compute_max_scroll_y;
-pub use crate::view_tree::scroll::{KEYBOARD_SCROLL_LINE_STEP_PX, KEYBOARD_SCROLL_PAGE_FRACTION};
 use crate::view_tree::select_popup::{close_select_popup, toggle_select_popup_on_click};
 use crate::view_tree::text_selection_granularity::apply_click_selection_from_local_coords;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};

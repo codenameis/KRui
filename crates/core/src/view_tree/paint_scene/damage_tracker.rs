@@ -46,7 +46,8 @@ impl DamageTracker {
     }
 
     /// Computes minimal clamped damage rects for `scene`, or empty `Vec` under `DirtyFlagOnly`.
-    pub fn compute_damage(&mut self, scene: &PaintScene) -> Vec<DamageRect> {
+    #[cfg(test)]
+    pub(crate) fn compute_damage(&mut self, scene: &PaintScene) -> Vec<DamageRect> {
         self.compute_damage_output(scene).rects
     }
 

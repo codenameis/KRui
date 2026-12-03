@@ -60,7 +60,7 @@ pub use view_tree::{
     KeydownOutcome, Mods, NodeId, PointerButton, PointerEvent, PointerHandler, PointerTarget,
     SpatialNavDirection, TextEditSnapshot, TextInputHost, TouchCalibrationMatrix, TouchPhaseKind,
     ViewFragment, ViewTree, ViewportInsets, WheelEvent, WheelHandler, WheelTarget, A11Y_ID_OFFSET,
-    TOUCH_SLOP_PX,
+    CARET_RIGHT_MARGIN, TOUCH_SLOP_PX,
 };
 #[cfg(feature = "preview")]
 pub use view_tree::{
