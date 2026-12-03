@@ -1,15 +1,16 @@
 //! `ViewTreeInner` dirty-tracking facade and `build_paint_scene_with_damage_into` orchestration.
 
 use crate::scene::{FrameDamageOutput, PaintScene, SceneBuildPerfStats};
-use crate::view_tree::paint::relayout_roots_if_dirty;
+use crate::view_tree::clip_shape::ClipState;
+use crate::view_tree::paint::{emit_scrollbar_thumb, relayout_roots_if_dirty};
 use crate::view_tree::paint_canvas::refresh_dirty_canvases;
 use crate::view_tree::paint_scene::retained_cache::sync_node_stacking_counters_inner;
 use crate::view_tree::paint_scene::scroll_shift_guard::compute_safe_scroll_shift;
 use crate::view_tree::paint_scene::slot_patch::try_fast_patch_nodes;
-use crate::view_tree::select_popup_paint::emit_select_popup_overlay;
+use crate::view_tree::select_popup::emit_select_popup_overlay;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_layout::LayoutRect;
-use krui_style::Color;
+use krui_style::{Affine2, Color};
 
 impl ViewTreeInner {
     #[inline]
@@ -262,7 +263,19 @@ fn rebuild_full_scene_into(
     scene.scale_factor = scale;
     scene.primitives.clear();
     crate::view_tree::stacking::emit_stacked_paint_scene(inner, (viewport_w, viewport_h), scene);
-    emit_select_popup_overlay(inner, scene);
+    if let Some(sb) = emit_select_popup_overlay(inner, scene) {
+        emit_scrollbar_thumb(
+            scene,
+            sb.popup_rect,
+            sb.scroll_y,
+            sb.max_scroll_y,
+            ClipState::NONE,
+            Affine2::IDENTITY,
+            1.0,
+            sb.scrollbar_width,
+            sb.scrollbar_color,
+        );
+    }
     let before_tip = scene.primitives.len();
     crate::view_tree::tooltip_paint::emit_hover_tooltip_overlay(
         inner,

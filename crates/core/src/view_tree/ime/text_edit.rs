@@ -16,8 +16,6 @@ use krui_a11y::SemanticRole;
 use krui_signals::batch;
 use std::rc::Rc;
 
-pub use crate::view_tree::key_routing::caret_rect;
-
 pub(crate) type InputCallbackPair = (Option<Rc<dyn Fn(String)>>, String);
 
 fn insert_clean_str_at_cursor_with_range(

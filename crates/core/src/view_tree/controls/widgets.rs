@@ -1,5 +1,8 @@
 //! Interactive form controls (`<label>`, `<input type="checkbox|radio|range">`, `:checked`, `:invalid`).
 
+use crate::scene::{CanvasContext2D, DrawPrimitive, PaintScene};
+use crate::view_tree::clip_shape::ClipState;
+use crate::view_tree::content_box::content_box_rect;
 use crate::view_tree::focus_pointer::{transition_focus, FocusTransitionCallbacks};
 use crate::view_tree::form_submit::{refresh_control_validity_if_needed, step_select_option};
 use crate::view_tree::select_popup::{activate_select_keyboard, step_open_select_popup};
@@ -7,19 +10,18 @@ use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
 use krui_signals::batch;
-use krui_style::DisplayMode;
+use krui_style::{Affine2, Color, DisplayMode, LayoutStyle, PaintStyle, UA_SLIDER_TRACK_COLOR};
 use std::rc::Rc;
+use std::sync::Arc;
 
-/// Default intrinsic width/height (logical px) for `<input type="checkbox">` and `<input type="radio">`.
-pub const CHECKABLE_DEFAULT_SIZE_PX: f32 = 20.0;
-/// Default intrinsic minimum width (logical px) for `<input type="range">`.
-pub const SLIDER_DEFAULT_MIN_WIDTH_PX: f32 = 120.0;
-/// Default intrinsic height (logical px) for `<input type="range">`.
-pub const SLIDER_DEFAULT_HEIGHT_PX: f32 = 24.0;
-/// Visual height (logical px) of the `<input type="range">` track bar.
-pub const SLIDER_TRACK_HEIGHT_PX: f32 = 6.0;
-/// Visual diameter (logical px) of the `<input type="range">` thumb knob.
-pub const SLIDER_THUMB_SIZE_PX: f32 = 14.0;
+pub(crate) const CHECKABLE_DEFAULT_SIZE_PX: f32 = 20.0;
+pub(crate) const SLIDER_DEFAULT_MIN_WIDTH_PX: f32 = 120.0;
+pub(crate) const SLIDER_DEFAULT_HEIGHT_PX: f32 = 24.0;
+const SLIDER_TRACK_HEIGHT_PX: f32 = 6.0;
+const SLIDER_THUMB_SIZE_PX: f32 = 14.0;
+const RANGE_DEFAULT_MAX: f32 = 100.0;
+const RANGE_MIN_STEP: f32 = 0.000_001;
+const RANGE_DEFAULT_STEP: f32 = 1.0;
 
 pub(crate) type CheckedCallback = (Rc<dyn Fn(bool)>, bool);
 pub(crate) type StringValCallback = (Rc<dyn Fn(String)>, String);
@@ -47,19 +49,25 @@ impl ControlActivationCallbacks {
     }
 }
 
-/// Quantizes `raw` to `(min, max, step)` and clamps to `[min, max]`.
-pub(crate) fn quantize_range_value(raw: f32, (min, max, step): (f32, f32, f32)) -> f32 {
+/// Normalizes `(min, max, step)` into finite, ordered bounds with a positive step.
+pub(crate) fn sanitize_range_bounds((min, max, step): (f32, f32, f32)) -> (f32, f32, f32) {
     let lo = if min.is_finite() { min } else { 0.0 };
     let hi = if max.is_finite() {
         max.max(lo)
     } else {
-        lo.max(100.0)
+        lo.max(RANGE_DEFAULT_MAX)
     };
     let st = if step.is_finite() {
-        step.abs().max(0.000_001)
+        step.abs().max(RANGE_MIN_STEP)
     } else {
-        1.0
+        RANGE_DEFAULT_STEP
     };
+    (lo, hi, st)
+}
+
+/// Quantizes `raw` to `(min, max, step)` and clamps to `[min, max]`.
+pub(crate) fn quantize_range_value(raw: f32, bounds: (f32, f32, f32)) -> f32 {
+    let (lo, hi, st) = sanitize_range_bounds(bounds);
     let safe_raw = if raw.is_finite() { raw } else { lo };
     let clamped = safe_raw.clamp(lo, hi);
     let steps = ((clamped - lo) / st).round();
@@ -68,13 +76,14 @@ pub(crate) fn quantize_range_value(raw: f32, (min, max, step): (f32, f32, f32)) 
 
 /// Parses `text` as a range value, falling back to `min` if empty or invalid, and quantizes to `(min, max, step)`.
 pub(crate) fn parse_and_clamp_range_value(text: &str, bounds: (f32, f32, f32)) -> f32 {
+    let clean = sanitize_range_bounds(bounds);
     let raw = text
         .trim()
         .parse::<f32>()
         .ok()
         .filter(|v| v.is_finite())
-        .unwrap_or(bounds.0);
-    quantize_range_value(raw, bounds)
+        .unwrap_or(clean.0);
+    quantize_range_value(raw, clean)
 }
 
 /// Formats a quantized range `f32` value cleanly without trailing float noise.
@@ -312,15 +321,17 @@ fn step_slider_control(
     dir: i32,
     to_bound: Option<bool>,
 ) -> Option<ControlActivationCallbacks> {
-    let bounds = inner
-        .control(focused_nid)
-        .map(|c| c.range_bounds)
-        .unwrap_or((0.0, 100.0, 1.0));
+    let bounds = sanitize_range_bounds(
+        inner
+            .control(focused_nid)
+            .map(|c| c.range_bounds)
+            .unwrap_or((0.0, RANGE_DEFAULT_MAX, RANGE_DEFAULT_STEP)),
+    );
     let cur = parse_and_clamp_range_value(&inner.node(focused_nid)?.text, bounds);
     let slider_dir = if dir == 1 || dir == -2 { 1.0 } else { -1.0 };
     let next = match to_bound {
         Some(false) => bounds.0,
-        Some(true) => bounds.1.max(bounds.0),
+        Some(true) => bounds.1,
         None => quantize_range_value(cur + slider_dir * bounds.2, bounds),
     };
     let next_str = format_range_value(next);
@@ -367,10 +378,14 @@ pub(crate) fn apply_slider_pointer_at(
     lx: f32,
     local_rect: LayoutRect,
 ) -> Option<ControlActivationCallbacks> {
-    let bounds = inner
-        .control(nid)
-        .map(|c| c.range_bounds)
-        .unwrap_or((0.0, 100.0, 1.0));
+    if !lx.is_finite() {
+        return None;
+    }
+    let bounds = sanitize_range_bounds(inner.control(nid).map(|c| c.range_bounds).unwrap_or((
+        0.0,
+        RANGE_DEFAULT_MAX,
+        RANGE_DEFAULT_STEP,
+    )));
     let next_str = {
         let node = inner.node_mut(nid)?;
         if node.is_disabled() || node.role != SemanticRole::Slider {
@@ -382,7 +397,7 @@ pub(crate) fn apply_slider_pointer_at(
         let track_w = (local_rect.width - pad_l - pad_r).max(1.0);
         let ratio = ((lx - track_x) / track_w).clamp(0.0, 1.0);
         let (min, max, step) = bounds;
-        let next = quantize_range_value(min + ratio * (max.max(min) - min), (min, max, step));
+        let next = quantize_range_value(min + ratio * (max - min), (min, max, step));
         let formatted = format_range_value(next);
         if node.text == formatted {
             return Some(ControlActivationCallbacks::default());
@@ -401,4 +416,345 @@ pub(crate) fn apply_slider_pointer_at(
         input_cb,
         change_cb,
     })
+}
+
+fn push_indicator_rect(
+    scene: &mut PaintScene,
+    rect: LayoutRect,
+    clip: ClipState,
+    transform: Affine2,
+    opacity: f32,
+    color: Color,
+    border_radius: f32,
+) {
+    scene.primitives.push(DrawPrimitive::StyledBox {
+        rect,
+        clip: clip.rect,
+        clip_radius: clip.max_radius(),
+        clip_radii: clip.radii,
+        transform,
+        opacity,
+        background_color: color,
+        background_gradient: None,
+        radial_gradient: None,
+        conic_gradient: None,
+        border_color: Color::TRANSPARENT,
+        border_width: 0.0,
+        border_radius,
+        corner_radii: [border_radius; 4],
+        box_shadow: None,
+        backdrop_blur_px: 0.0,
+    });
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
+pub(crate) fn emit_control_indicator_primitives(
+    inner: &ViewTreeInner,
+    node_id: NodeId,
+    world_rect: LayoutRect,
+    layout: &LayoutStyle,
+    clip: ClipState,
+    tf: Affine2,
+    op: f32,
+    paint: &PaintStyle,
+    scene: &mut PaintScene,
+) {
+    if paint.appearance_none {
+        return;
+    }
+    let Some(node) = inner.node(node_id) else {
+        return;
+    };
+    let cb = content_box_rect(world_rect, layout);
+    let has_checked_bg = paint.background_color.a > 0;
+    match node.role {
+        SemanticRole::Checkbox if node.is_checked() => {
+            let mark_color = if paint.author_accent_color || !has_checked_bg {
+                push_indicator_rect(
+                    scene,
+                    world_rect,
+                    clip,
+                    tf,
+                    op,
+                    paint.resolve_accent_color(),
+                    paint.effective_corner_radii().max_radius(),
+                );
+                paint.resolve_accent_foreground()
+            } else {
+                paint.text_color
+            };
+            emit_checkbox_indicator(world_rect, cb, clip, tf, op, mark_color, scene);
+        }
+        SemanticRole::RadioButton if node.is_checked() => {
+            emit_radio_indicator(world_rect, cb, has_checked_bg, clip, tf, op, paint, scene);
+        }
+        SemanticRole::Slider => {
+            let bounds = inner
+                .control(node_id)
+                .map_or((0.0, RANGE_DEFAULT_MAX, RANGE_DEFAULT_STEP), |c| {
+                    c.range_bounds
+                });
+            emit_slider_primitives(&node.text, bounds, world_rect, clip, tf, op, paint, scene);
+        }
+        SemanticRole::ComboBox => {
+            emit_combo_chevron(world_rect, clip, tf, op, paint.text_color, scene);
+        }
+        _ => emit_progress_indicator(inner, node_id, cb, clip, tf, op, paint, scene),
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
+fn emit_radio_indicator(
+    world_rect: LayoutRect,
+    cb: LayoutRect,
+    has_checked_bg: bool,
+    clip: ClipState,
+    tf: Affine2,
+    op: f32,
+    paint: &PaintStyle,
+    scene: &mut PaintScene,
+) {
+    let diam = (cb.width.min(cb.height) * 0.78).max(2.0);
+    let rect = LayoutRect {
+        x: cb.x + (cb.width - diam) * 0.5,
+        y: cb.y + (cb.height - diam) * 0.5,
+        width: diam,
+        height: diam,
+    };
+    let dot_color = if has_checked_bg && paint.author_accent_color {
+        push_indicator_rect(
+            scene,
+            world_rect,
+            clip,
+            tf,
+            op,
+            paint.resolve_accent_color(),
+            paint.effective_corner_radii().max_radius(),
+        );
+        paint.resolve_accent_foreground()
+    } else if !has_checked_bg || paint.author_accent_color {
+        paint.resolve_accent_color()
+    } else {
+        paint.text_color
+    };
+    push_indicator_rect(scene, rect, clip, tf, op, dot_color, diam * 0.5);
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
+fn emit_progress_indicator(
+    inner: &ViewTreeInner,
+    node_id: NodeId,
+    cb: LayoutRect,
+    clip: ClipState,
+    tf: Affine2,
+    op: f32,
+    paint: &PaintStyle,
+    scene: &mut PaintScene,
+) {
+    if let Some(ratio) = crate::view_tree::semantics::progress_fill_ratio(inner, node_id) {
+        let fill_w = cb.width * ratio;
+        if fill_w > 0.5 {
+            let fill_rect = LayoutRect {
+                width: fill_w,
+                ..cb
+            };
+            push_indicator_rect(
+                scene,
+                fill_rect,
+                clip,
+                tf,
+                op,
+                paint.resolve_accent_color(),
+                paint.effective_corner_radii().max_radius(),
+            );
+        }
+    }
+}
+
+fn emit_checkbox_indicator(
+    world_rect: LayoutRect,
+    cb: LayoutRect,
+    clip: ClipState,
+    tf: Affine2,
+    op: f32,
+    color: Color,
+    scene: &mut PaintScene,
+) {
+    let (w, h) = (world_rect.width, world_rect.height);
+    let (ox, oy) = (cb.x - world_rect.x, cb.y - world_rect.y);
+    let (cw, ch) = (cb.width.max(2.0), cb.height.max(2.0));
+    let mut ctx = CanvasContext2D::with_size(w, h);
+    ctx.set_line_cap(crate::scene::CanvasLineCap::Round);
+    ctx.set_line_join(crate::scene::CanvasLineJoin::Round);
+    ctx.begin_path();
+    ctx.move_to(ox + cw * 0.14, oy + ch * 0.52);
+    ctx.line_to(ox + cw * 0.40, oy + ch * 0.78);
+    ctx.line_to(ox + cw * 0.86, oy + ch * 0.22);
+    ctx.stroke_path((cw.min(ch) * 0.16).max(1.5), color);
+    scene.primitives.push(DrawPrimitive::CanvasBatch {
+        viewport: world_rect,
+        clip: clip.rect,
+        clip_radius: clip.max_radius(),
+        clip_radii: clip.radii,
+        transform: tf,
+        opacity: op,
+        commands: Arc::from(ctx.into_commands()),
+    });
+}
+
+fn emit_combo_chevron(
+    world_rect: LayoutRect,
+    clip: ClipState,
+    tf: Affine2,
+    op: f32,
+    color: Color,
+    scene: &mut PaintScene,
+) {
+    let (w, h) = (world_rect.width, world_rect.height);
+    let cx = (w - 11.0).max(w * 0.5);
+    let cy = h * 0.5;
+    let mut ctx = CanvasContext2D::with_size(w, h);
+    ctx.set_line_cap(crate::scene::CanvasLineCap::Round);
+    ctx.set_line_join(crate::scene::CanvasLineJoin::Round);
+    ctx.begin_path();
+    ctx.move_to(cx - 3.5, cy - 1.5);
+    ctx.line_to(cx, cy + 2.5);
+    ctx.line_to(cx + 3.5, cy - 1.5);
+    ctx.stroke_path(1.5, color);
+    scene.primitives.push(DrawPrimitive::CanvasBatch {
+        viewport: world_rect,
+        clip: clip.rect,
+        clip_radius: clip.max_radius(),
+        clip_radii: clip.radii,
+        transform: tf,
+        opacity: op * 0.78,
+        commands: Arc::from(ctx.into_commands()),
+    });
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper takes explicit parameters without wrapper struct"
+)]
+fn emit_slider_primitives(
+    text: &str,
+    (min, max, step): (f32, f32, f32),
+    world_rect: LayoutRect,
+    clip: ClipState,
+    tf: Affine2,
+    op: f32,
+    paint: &PaintStyle,
+    scene: &mut PaintScene,
+) {
+    let clean = sanitize_range_bounds((min, max, step));
+    let val = parse_and_clamp_range_value(text, clean);
+    let ratio = ((val - clean.0) / (clean.1 - clean.0).max(RANGE_MIN_STEP)).clamp(0.0, 1.0);
+    let pad = (SLIDER_THUMB_SIZE_PX * 0.5).min(world_rect.width * 0.2);
+    let track_x = world_rect.x + pad;
+    let track_w = (world_rect.width - pad * 2.0).max(2.0);
+    let tr = SLIDER_TRACK_HEIGHT_PX * 0.5;
+    let track_color = if paint.background_color.a > 0 {
+        paint.background_color
+    } else {
+        UA_SLIDER_TRACK_COLOR
+    };
+    let accent = paint.resolve_accent_color();
+    let track_rect = LayoutRect {
+        x: track_x,
+        y: world_rect.y + (world_rect.height - SLIDER_TRACK_HEIGHT_PX) * 0.5,
+        width: track_w,
+        height: SLIDER_TRACK_HEIGHT_PX,
+    };
+    push_indicator_rect(scene, track_rect, clip, tf, op, track_color, tr);
+    let fill_w = (track_w * ratio).max(0.0);
+    if fill_w > 0.5 {
+        let fill_rect = LayoutRect {
+            width: fill_w,
+            ..track_rect
+        };
+        push_indicator_rect(scene, fill_rect, clip, tf, op, accent, tr);
+    }
+    let thumb_rect = LayoutRect {
+        x: track_x + fill_w - SLIDER_THUMB_SIZE_PX * 0.5,
+        y: world_rect.y + (world_rect.height - SLIDER_THUMB_SIZE_PX) * 0.5,
+        width: SLIDER_THUMB_SIZE_PX,
+        height: SLIDER_THUMB_SIZE_PX,
+    };
+    push_indicator_rect(
+        scene,
+        thumb_rect,
+        clip,
+        tf,
+        op,
+        accent,
+        SLIDER_THUMB_SIZE_PX * 0.5,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view_tree::ViewTree;
+    use krui_style::CompiledStyle;
+
+    #[test]
+    fn slider_non_finite_bounds_stay_consistent_between_quantize_and_paint() {
+        let clean = sanitize_range_bounds((f32::NAN, f32::INFINITY, f32::NAN));
+        assert_eq!(clean, (0.0, RANGE_DEFAULT_MAX, RANGE_DEFAULT_STEP));
+
+        let mut scene = PaintScene::new(200, 24, Color::TRANSPARENT);
+        let rect = LayoutRect {
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 24.0,
+        };
+        emit_slider_primitives(
+            "50",
+            (f32::NAN, f32::INFINITY, f32::NAN),
+            rect,
+            ClipState::NONE,
+            Affine2::IDENTITY,
+            1.0,
+            &PaintStyle::default(),
+            &mut scene,
+        );
+        assert_eq!(scene.primitives.len(), 3);
+        let fill_w = match &scene.primitives[1] {
+            DrawPrimitive::StyledBox { rect, .. } => rect.width,
+            other => panic!("expected StyledBox fill primitive, got {other:?}"),
+        };
+        assert!(fill_w.is_finite() && fill_w > 10.0);
+
+        let mut tree = ViewTree::new();
+        let nid = tree.create_compiled_node(
+            None,
+            "input",
+            None,
+            None,
+            CompiledStyle::default(),
+            false,
+            false,
+            false,
+            false,
+        );
+        tree.inner.borrow_mut().node_mut(nid).unwrap().text = "50".to_string();
+        tree.set_range_bounds(nid, f32::NEG_INFINITY, f32::NAN, f32::NAN);
+        let inner = tree.inner.borrow();
+        let node = inner.node(nid).unwrap();
+        assert_eq!(node.text, "50");
+        assert_eq!(
+            inner.control(nid).unwrap().range_bounds,
+            (0.0, RANGE_DEFAULT_MAX, RANGE_DEFAULT_STEP)
+        );
+    }
 }

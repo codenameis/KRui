@@ -6,7 +6,7 @@ use crate::scene::{
 };
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::content_box::content_box_rect;
-pub(crate) use crate::view_tree::paint_scene::paint_controls::emit_control_indicator_primitives;
+use crate::view_tree::controls::emit_control_indicator_primitives;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, BoxShadow, Color, LayoutStyle, PaintStyle};

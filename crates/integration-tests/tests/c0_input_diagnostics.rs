@@ -311,8 +311,7 @@ fn verify_long_input_wrap_and_caret_clamp(tree: &mut ViewTree, long_id: NodeId) 
     assert!(tree.set_focus_to_node(long_id));
     let long_chars = LONG_TEXT.chars().count();
     let box_rect = tree.node_layout(long_id).expect("long-input layout");
-    let clamp_max_x =
-        box_rect.x + box_rect.width - krui_core::view_tree::key_routing::CARET_RIGHT_MARGIN;
+    let clamp_max_x = box_rect.x + box_rect.width - krui_core::CARET_RIGHT_MARGIN;
 
     let (idx_end, _, painted_end, ime_end) = step_and_measure_caret(tree, long_id);
     assert_eq!(idx_end, long_chars);

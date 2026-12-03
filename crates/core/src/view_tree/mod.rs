@@ -1,37 +1,37 @@
 //! Retained `ViewTree` core structure, node lifecycle, Stylo cascade, and dev-preview helpers.
 
 mod backend_impl;
-pub mod controls;
-pub mod dom;
-pub mod ime;
-pub mod input;
-pub mod paint_scene;
+pub(crate) mod controls;
+pub(crate) mod dom;
+pub(crate) mod ime;
+pub(crate) mod input;
+pub(crate) mod paint_scene;
 pub mod static_ir;
-pub mod style_bridge;
+pub(crate) mod style_bridge;
 
-pub use controls::{a11y, forms, select_popup};
+pub(crate) use controls::{a11y, select_popup};
 pub(crate) use controls::{form_submit, semantics};
-pub use dom::{bindings, control_flow, media_nodes, node};
+pub(crate) use dom::{control_flow, media_nodes, node};
 pub(crate) use dom::{lifecycle::unmount_node_subtree, sparse_tables};
 #[cfg(feature = "preview")]
-pub use dom::{preview_inspect, preview_remount};
-pub use ime::{cursor_nav, hangul_automaton, ime_host, text_edit};
+pub(crate) use dom::{preview_inspect, preview_remount};
 pub(crate) use ime::{grapheme, ime_actions, text_selection_granularity};
-pub use input::{
+pub(crate) use ime::{hangul_automaton, ime_host, text_edit};
+pub(crate) use input::{
     events, focus_pointer, hit_test, key_routing, pointer_capture, pointer_events, pointer_types,
     scroll, spatial_focus, touch, touch_calib,
 };
 pub(crate) use input::{focus_transition, hit_test_geom};
-pub use paint_scene::paint;
+pub(crate) use paint_scene::paint;
 pub(crate) use paint_scene::{
-    paint_box_layers, paint_canvas, paint_text, paint_text_decorations, select_popup_paint,
-    stacking, sticky_pos, tooltip_paint,
+    paint_box_layers, paint_canvas, paint_text, paint_text_decorations, stacking, sticky_pos,
+    tooltip_paint,
 };
 pub(crate) use style_bridge::{
     clip_path_resolve, clip_shape, content_box, keyframes_driver, layout_modes, pointer_vars,
     pseudo_sync, transitions, transitions_layout,
 };
-pub use style_bridge::{insets, sync};
+pub(crate) use style_bridge::{insets, sync};
 
 pub use a11y::{A11yId, A11Y_ID_OFFSET};
 pub use control_flow::BranchMountFn;
@@ -45,7 +45,7 @@ pub use ime_host::{
 pub use insets::ViewportInsets;
 pub use key_routing::{
     caret_rect, key_name_for_keydown, prevent_default_key, route_key, route_key_with_repeat,
-    FocusState, KeyAction, KeyInfo, KeydownOutcome, Mods,
+    FocusState, KeyAction, KeyInfo, KeydownOutcome, Mods, CARET_RIGHT_MARGIN,
 };
 pub use node::{
     ClickBinding, ClickTarget, FocusOrigin, HoveredCursorKind, ImeState, InputTarget, NodeId,

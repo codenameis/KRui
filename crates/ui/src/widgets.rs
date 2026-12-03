@@ -2,7 +2,7 @@
 
 pub mod carousel;
 pub mod date_picker;
-pub mod editor;
+pub use crate::editor;
 pub mod snackbar;
 pub mod time_picker;
 pub mod virtual_keyboard;

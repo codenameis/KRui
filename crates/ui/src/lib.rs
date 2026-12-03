@@ -15,6 +15,7 @@ pub mod __krui_shim {
     pub use krui_ui_types::*;
 }
 
+pub mod editor;
 pub mod widgets;
 
 pub use krui_charts as charts;
