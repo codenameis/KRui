@@ -1,12 +1,17 @@
 //! Generic Unidirectional Flux / Elm / MVI Store (`Store<State, Msg>`) and declarative `Effects<Msg>`.
 
 use crate::mvvm::{Command, InputCommand};
+#[cfg(any(
+    feature = "preview",
+    all(feature = "tokio", not(target_arch = "wasm32"))
+))]
+use krui_signals::Scope;
 use krui_signals::{
     batch, current_wake_handle, poll_async_tasks, register_async_poller_with_retention, Computed,
     ReactiveSession, SessionWakeHandle, Signal,
 };
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-use krui_signals::{spawn_tokio_stream, spawn_tokio_task_with_status, Scope, StreamSink};
+use krui_signals::{spawn_tokio_stream, spawn_tokio_task_with_status, StreamSink};
 use std::cell::Cell;
 #[cfg(feature = "preview")]
 use std::cell::RefCell;
@@ -168,7 +173,10 @@ type StoreUpdateFn<State, Msg> = Box<dyn Fn(&mut State, Msg) -> Effects<Msg>>;
 
 pub(crate) struct StoreInner<State: Clone + 'static, Msg: Clone + Send + 'static> {
     pub(crate) owner_session: ReactiveSession,
-    #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+    #[cfg(any(
+        feature = "preview",
+        all(feature = "tokio", not(target_arch = "wasm32"))
+    ))]
     pub(crate) owner_scope: Scope,
     pub(crate) state: Signal<State>,
     update: StoreUpdateFn<State, Msg>,
@@ -282,7 +290,10 @@ impl<State: Clone + 'static, Msg: Clone + Send + 'static> Store<State, Msg> {
     ) -> Self {
         let inner = Rc::new(StoreInner {
             owner_session: ReactiveSession::current(),
-            #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+            #[cfg(any(
+                feature = "preview",
+                all(feature = "tokio", not(target_arch = "wasm32"))
+            ))]
             owner_scope: Scope::current(),
             state: Signal::new(initial_state),
             update: Box::new(update),

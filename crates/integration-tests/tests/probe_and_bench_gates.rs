@@ -455,3 +455,68 @@ fn stress_suite_fails_when_p99_budget_is_breached_by_slow_injection() {
         String::from_utf8_lossy(&probe.stderr)
     );
 }
+
+const MAX_VIEW_TREE_INNER_FIELDS: usize = 8;
+
+fn collect_legacy_mod_rs_files(dir: &Path, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_legacy_mod_rs_files(&p, out);
+        } else if p.file_name().and_then(|n| n.to_str()) == Some("mod.rs") {
+            out.push(p.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+#[test]
+fn module_boundary_invariants_hold_for_view_tree_and_ui_crate() {
+    let root_buf = krui_integration_tests::workspace_root();
+    let root = root_buf.as_path();
+    let view_tree_mod = root.join("crates/core/src/view_tree/mod.rs");
+    let src = std::fs::read_to_string(&view_tree_mod).expect("read view_tree/mod.rs");
+    let ast = syn::parse_file(&src).expect("syn parse view_tree/mod.rs");
+
+    let mut inner_fields: Option<Vec<String>> = None;
+    let mut public_mods = Vec::new();
+    for item in &ast.items {
+        if let syn::Item::Struct(st) = item {
+            if st.ident == "ViewTreeInner" {
+                let names = st
+                    .fields
+                    .iter()
+                    .filter_map(|f| f.ident.as_ref().map(|id| id.to_string()))
+                    .collect::<Vec<_>>();
+                inner_fields = Some(names);
+            }
+        } else if let syn::Item::Mod(md) = item {
+            if matches!(md.vis, syn::Visibility::Public(_)) {
+                public_mods.push(md.ident.to_string());
+            }
+        }
+    }
+    let fields = inner_fields.expect("ViewTreeInner struct must exist in view_tree/mod.rs");
+    assert!(
+        fields.len() <= MAX_VIEW_TREE_INNER_FIELDS,
+        "ViewTreeInner exceeded {MAX_VIEW_TREE_INNER_FIELDS} fields ({}): [{}] (place new state in owning subsystems)",
+        fields.len(),
+        fields.join(", ")
+    );
+    public_mods.sort();
+    assert_eq!(
+        public_mods,
+        vec!["static_ir".to_string()],
+        "crates/core/src/view_tree/mod.rs must expose only `pub mod static_ir;`"
+    );
+
+    let mut legacy_mod_rs = Vec::new();
+    collect_legacy_mod_rs_files(&root.join("crates/ui/src"), &mut legacy_mod_rs);
+    assert!(
+        legacy_mod_rs.is_empty(),
+        "Legacy `mod.rs` files are forbidden under crates/ui/src/: {}",
+        legacy_mod_rs.join(", ")
+    );
+}

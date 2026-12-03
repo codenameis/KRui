@@ -67,7 +67,12 @@ Slint를 벤치마크 삼되, 웹 개발자와 Rust 입문자가 **바로 읽고
 ## 2. 클린 코드 · 설계 경계 · 린트 가드레일 (입문자 기준)
 
 - **작업 전 파악 및 과잉 추상화 금지**: 코드를 수정하기 전에 관련 모듈의 기존 구조, 타입 정의, 에러 전파 방식을 먼저 확인합니다. 실제 중복이나 확장 요구가 확인되기 전에는 단일 구현체용 트레이트, 쓰지 않는 제네릭 파라미터, 의미 없는 래퍼 타입을 만들지 않습니다.
-- **변경 영향 반경(Blast Radius) 최소화**: 아키텍처 오류가 아닌 버그·보완은 원인 파일 내부(원칙적 1~3개 소스 파일 + 회귀 테스트)에서만 국소 수정합니다. 요청과 무관한 파일의 포맷 변경·이름 일괄 수정·부수 리팩터링을 섞지 않으며, 크레이트 간 시그니처/IR 변경이나 **5개 이상 소스 파일**을 건드리는 작업은 먼저 대상 파일 목록과 사유를 제안해 합의한 뒤 진행합니다.
+- **코어 소유권 경계 (`ViewTreeInner` & 서브시스템 캡슐화)**: `ViewTreeInner`에 원시 필드를 직접 추가하거나(조건부 필드 포함 최대 8개, `tests/probe_and_bench_gates.rs` 강제) `DomStore`·`DirtyTracker`·`InteractionState`·`StyleSyncState`에 내부 컬렉션의 날것 `&mut` 접근자를 노출하지 않습니다. 모든 상태 변이는 각 소유 서브시스템의 불변식 보존 메서드를 통해서만 수행하며, `crates/core/src/view_tree/mod.rs`에는 `pub mod static_ir;` 외 신규 `pub mod`를 노출하지 않습니다.
+- **이중 백엔드 공유 원칙 (`krui-core` ↔ `krui-web`)**: `krui-core`와 `krui-web` 양쪽에 동일한 제어 흐름·상태 머신 알고리즘을 복제하지 말고 `krui-ui-types`의 제로코스트 정적 제네릭(`Sized` 트레이트, `dyn` 디스패치 금지)으로 단일 구현합니다.
+- **변경 영향 반경(Blast Radius) 최소화 & 엔진 기능 추가 시 재검토 게이트 (Hard Stop)**: 아키텍처 오류가 아닌 버그·보완은 원인 파일 내부(원칙적 1~3개 소스 파일 + 회귀 테스트)에서만 국소 수정하며, 무관한 파일의 포맷 변경·이름 일괄 수정·부수 리팩터링을 섞지 않습니다. 특히 엔진 계층(`core`, `renderer`, `compiler`, `macros`, `preview`, `web-dom`, `style`, `layout`)에 기능을 추가·수정할 때 **(a) 단일 서브시스템 내 4개 이상 파일 수정, (b) 전체 5개 이상 파일 수정, (c) 3개 이상 크레이트 횡단 수정** 중 하나라도 예상되면 **코드를 수정하기 전에 즉시 멈추고(Hard Stop)** 다음 3가지를 먼저 브리핑해 사용자 승인을 받습니다:
+  1. 수정 대상 파일 목록 및 각 파일이 열리는 구조적 이유(필수 파이프라인 배선 vs 캡슐화·추상화 미흡)
+  2. 데이터 드리븐 테이블, 공통 제네릭 추출, 또는 서브시스템 내부 단일 진입점으로 수정 파일 수를 줄일 수 있는 아키텍처 대안
+  3. 렌더링 패스트패스(`slot_patch`, `stacking_direct`, `retained_cache`) 및 호스트/WASM 양쪽 피처 게이트 영향도
 - **모듈 경계 · 단일 책임 · 단방향 의존성**: 한 모듈에 도메인 로직, 외부 I/O(파일·네트워크·OS·DOM·GPU), 직렬화, 설정 로딩을 함께 넣지 않습니다. 의존 방향은 항상 `플랫폼/I/O 계층 → 핵심 도메인` 단방향만 허용하며, `utils.rs`, `helpers.rs`, `common.rs` 같은 잡동사니 모듈은 금지합니다.
 - **가시성 최소화 & 파일/함수 크기**: 기본은 private, 크레이트 내부 공유는 `pub(crate)`, 외부 계약만 `pub`을 씁니다. 매크로 코드젠(`krui-macros`) 내부 전용 타입·헬퍼는 `::krui::__private::<crate>::*` 경로를 우선 사용합니다. **파일 ≤ 800줄, 함수 ≤ 100줄** 을 지키며, 한 모듈이 서로 다른 책임을 떠안기 시작하면 먼저 책임 단위로 하위 모듈을 나눕니다.
 - **타입 모델링 · 제어 흐름 · 에러 처리**: 배타적 `bool` 플래그 여러 개나 느슨한 `String` 대신 `enum`과 newtype으로 유효한 상태만 표현합니다. 중첩 `if`/`match` 대신 `?`, `let ... else`, 가드 절로 조기 반환합니다. 프로덕션 경로에서 `unwrap`/`expect`/`panic!`/`todo!`/`unimplemented!`/`dbg!`를 금지하며(각 크레이트 루트 `#![cfg_attr(not(test), deny(...))]` + `[workspace.lints.clippy]` 강제), 호출자가 분기해야 하는 에러는 도메인별 `enum`으로 반환하고 경계에서 문맥을 붙입니다.
@@ -166,3 +171,4 @@ Slint를 벤치마크 삼되, 웹 개발자와 Rust 입문자가 **바로 읽고
 | 전역 Clippy · 패닉 · 복잡도 · 잡동사니 모듈 이탈 | 워크스페이스 린트 + 게이트 (`Cargo.toml` `[workspace.lints.clippy]`, 루트 `clippy.toml`, `tests/probe_and_bench_gates.rs`) | 단일 루트 `clippy.toml` + 전 크레이트 `[lints] workspace = true`, 프로덕션 `unwrap`/`expect`/`panic` `deny`, `#[allow]` 금지(`#[expect(..., reason = "...")]` 강제), 복잡도/줄수/중첩/bool 상한, `utils`/`helpers`/`common.rs` 금지 |
 | 런타임 `if ==` / 문자열·색상·프리셋 하드코딩 | `syn` AST 래칫 + 게이트 (`tests/probe_and_bench_gates.rs`, `tests/anti_hardcode_lint_gate.rs`, `probe_krui.ps1`) | `crates/{core,layout,renderer,stylo-bridge,web-dom}/src`의 `Color::rgb/rgba`·`ThemePreset` 차단, Tier A(`renderer`/`layout`/`a11y`/`signals`/`android-ffi`) 문자열/`ThemePreset` 분기 0건, Tier B(`core`/`winit`/`patterns`) 신규 하드코딩 차단 및 기존 목록 양방향 축소 강제 |
 | `kiosk-spi` 최저 티어 공존·부팅·부분 손상 게이트 | CPU 전용 피처 게이트 + `krui-kms` 모의 게이트 (`cargo check -p krui-renderer --no-default-features`, `cargo test -p krui-kms`, `crates/engine-host`) | `kiosk-spi` 빌드에서 `wgpu`/`naga`/`winit` 완전 제외, `hx8357d` 외접 사각형 분할 커밋 및 플러시 스레드 비블로킹, 엔진 `DirtyFlagOnly` 0-alloc 불변식 강제 |
+| 코어 구조 비대화·과노출·레거시 `mod.rs` 회귀 | `syn` AST·구조 게이트 (`tests/probe_and_bench_gates.rs`) | `ViewTreeInner` 필드 ≤ 8개(조건부 포함), `view_tree/mod.rs` `pub mod static_ir` 단독 허용, `crates/ui/src/**/mod.rs` 0건 강제 |
