@@ -14,7 +14,7 @@ const WEEKDAY_NAMES_KO: [&str; 7] = ["일", "월", "화", "수", "목", "금", "
 #[state_holder(readonly)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CalendarDayCell {
-    /// 42칸 격자 내 고정 인덱스 (`0..42`, `<for key="{cell.index}">`용).
+    /// 42칸 격자 내 고정 인덱스 (`0..42`, `<for key={cell.index}>`용).
     pub index: i32,
     /// 해당 월의 일(1..=31).
     pub day: i32,

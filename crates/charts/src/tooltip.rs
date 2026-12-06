@@ -11,7 +11,7 @@ use crate::viewport::HoverHit;
 use krui_style::Color;
 use krui_ui_types::Size;
 
-/// Legend pill entry bound in `.krui` UI via `<for each="{item in chart.legend_items}" key="{item.id}">`.
+/// Legend pill entry bound in `.krui` UI via `<for each={item in chart.legend_items} key={item.id}>`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LegendItem {
     /// Stable series slot index.

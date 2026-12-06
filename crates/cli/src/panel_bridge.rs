@@ -5,6 +5,7 @@ use crate::panel_codec::{
     format_compile_ok_json, format_jump_to_source_json, format_state_sync_json, PanelEditorCmd,
     PanelSocketConn,
 };
+use crate::panel_json::format_jump_to_source_range_json;
 use crate::panel_studio::StandalonePanelStudioHost;
 use crate::panel_studio_json::{format_studio_sync_json, parse_studio_cmd_json};
 use crate::{
@@ -21,6 +22,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const VIRTUAL_COMPILE_COOLDOWN: Duration = Duration::from_millis(16);
+const ACTIVE_PANEL_LOOP_SLEEP: Duration = Duration::from_millis(3);
+const IDLE_PANEL_LOOP_SLEEP: Duration = Duration::from_millis(12);
 const PANEL_LOOP_SLEEP: Duration = Duration::from_millis(12);
 const BUILD_POLL_SLEEP: Duration = Duration::from_millis(30);
 const RUST_POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -123,6 +126,33 @@ impl PanelBridgeServer {
         id: Option<&str>,
     ) {
         let json = format_jump_to_source_json(file, line, column, tag, id);
+        self.broadcast_raw(&encode_json_packet(&json));
+    }
+
+    /// Broadcasts a `jumpToSource` JSON event including closing span metadata.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Flat range coordinates avoid adding a one-off wire struct"
+    )]
+    pub fn broadcast_jump_to_source_range(
+        &mut self,
+        file: &str,
+        line: usize,
+        column: usize,
+        end_line: usize,
+        end_column: usize,
+        tag: &str,
+        id: Option<&str>,
+    ) {
+        let json = format_jump_to_source_range_json(
+            file,
+            line,
+            column,
+            end_line,
+            end_column,
+            tag,
+            id,
+        );
         self.broadcast_raw(&encode_json_packet(&json));
     }
 
@@ -290,8 +320,7 @@ impl PanelBridgeServer {
         }
         self.dirty_virtual_since = None;
         self.last_virtual_compile = Some(Instant::now());
-        let res = session.compile_and_broadcast();
-        session.refresh_file_fingerprints();
+        let res = session.compile_virtual_and_broadcast();
         let target = session.watched_krui_path().to_path_buf();
         self.broadcast_compile_result(&target, &res);
     }
@@ -345,10 +374,16 @@ impl PanelBridgeServer {
             .max_by_key(|(idx, n)| (n.depth, *idx))
             .map(|(_, n)| n);
         if let Some(node) = best {
-            let json = format_jump_to_source_json(
-                &session.watched_krui_path().to_string_lossy(),
+            let file = node
+                .source_file
+                .clone()
+                .unwrap_or_else(|| session.watched_krui_path().to_string_lossy().into_owned());
+            let json = format_jump_to_source_range_json(
+                &file,
                 node.source_line as usize,
                 node.source_column.max(1) as usize,
+                node.end_line as usize,
+                node.end_column as usize,
                 &node.tag,
                 node.element_id.as_deref(),
             );
@@ -466,7 +501,8 @@ fn parse_color_scheme_slug(slug: &str) -> Option<krui_style::ColorSchemePreferen
     }
 }
 
-fn should_run_standalone_studio(opts: &ServeOptions, watch_path: &Path) -> bool {
+/// Returns `true` when `opts` should launch the in-process standalone `.krui` studio host.
+pub fn should_run_standalone_studio(opts: &ServeOptions, _watch_path: &Path) -> bool {
     if opts
         .studio
         .as_ref()
@@ -474,17 +510,10 @@ fn should_run_standalone_studio(opts: &ServeOptions, watch_path: &Path) -> bool 
     {
         return true;
     }
-    if opts.example.is_some()
-        || opts.app.is_some()
-        || crate::args::infer_app_package_from_opts(opts).is_some()
-    {
+    if opts.example.is_some() || opts.app.is_some() {
         return false;
     }
-    let norm = watch_path.to_string_lossy().replace('\\', "/");
-    !norm.starts_with("apps/")
-        && !norm.contains("/apps/")
-        && !norm.starts_with("crates/ui/")
-        && !norm.contains("/crates/ui/")
+    opts.panel
 }
 
 fn run_standalone_panel_studio(opts: &ServeOptions, watch_path: PathBuf) -> Result<(), String> {
@@ -505,9 +534,12 @@ fn run_standalone_panel_studio(opts: &ServeOptions, watch_path: PathBuf) -> Resu
     println!("[krui serve] PANEL_ADDR={}", bridge.local_addr());
     let _ = std::io::stdout().flush();
     while !host.should_exit(&bridge) {
-        if !host.step_with_bridge(&mut bridge) {
-            std::thread::sleep(PANEL_LOOP_SLEEP);
-        }
+        let active = host.step_with_bridge(&mut bridge);
+        std::thread::sleep(if active {
+            ACTIVE_PANEL_LOOP_SLEEP
+        } else {
+            IDLE_PANEL_LOOP_SLEEP
+        });
     }
     Ok(())
 }

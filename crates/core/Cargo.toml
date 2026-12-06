@@ -8,6 +8,7 @@ description = "Platform-agnostic ViewTree, layout/input dispatch, accessibility,
 [features]
 default = []
 preview = ["krui-ui-types/preview"]
+studio-host = ["krui-ui-types/preview"]
 
 [dependencies]
 krui-signals = { workspace = true, features = ["tokio"] }

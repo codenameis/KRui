@@ -19,6 +19,7 @@ const OP = {
   BUFFER_UPDATE: 0x10,
   BUFFER_SAVED: 0x11,
   STUDIO_JSON: 0x12,
+  SWITCH_TARGET: 0x13,
   SHUTDOWN: 0xff,
 };
 
@@ -43,6 +44,10 @@ function encodeBufferUpdatePayload(filePath, content) {
   pathBuf.copy(payload, 4);
   contentBuf.copy(payload, 4 + pathBuf.length);
   return payload;
+}
+
+function encodeSwitchTargetPayload(filePath) {
+  return Buffer.from(String(filePath || ""), "utf8");
 }
 
 function f32Pair(x, y) {
@@ -132,6 +137,11 @@ function encodeWebviewCommand(msg) {
         opcode: OP.STUDIO_JSON,
         body: Buffer.from(JSON.stringify(msg.payload || {}), "utf8"),
       };
+    case "switchTarget":
+      return {
+        opcode: OP.SWITCH_TARGET,
+        body: encodeSwitchTargetPayload(msg.path),
+      };
     default:
       return null;
   }
@@ -164,6 +174,7 @@ module.exports = {
   MAX_PACKET_BYTES,
   buildFramedPacket,
   encodeBufferUpdatePayload,
+  encodeSwitchTargetPayload,
   encodeWebviewCommand,
   forwardWebviewCommand,
   terminateChildProcessTree,

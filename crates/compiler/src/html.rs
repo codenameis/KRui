@@ -1,5 +1,6 @@
 //! Build-time HTML, `<template>` / `<Card>` component, `<slot/>`, and control-flow parser.
 
+use crate::source_span::SourceSpan;
 use crate::html_control_flow::{
     is_component_def_open_at, is_template_open_at, parse_component_definition,
     parse_component_node, parse_element_body_and_close, parse_for_construct, parse_if_construct,
@@ -26,7 +27,7 @@ pub type RawAttr = (String, String, AttrSyntax, usize);
 /// Raw parsed opening tag tuple: `(raw_tag_name, attributes, self_closing, byte_offset)`.
 pub type ParsedTagOpen = (String, Vec<RawAttr>, bool, usize);
 
-/// Inline `<template name="Card">...</template>` component definition inside a `.krui` file.
+/// Inline `<component name="Card">...</component>` markup component definition inside a `.krui` file.
 #[derive(Clone, Debug)]
 pub struct RawTemplateDef {
     pub name: String,
@@ -50,6 +51,8 @@ pub enum RawHtmlNode {
         tag: HtmlTag,
         custom_tag: Option<String>,
         tag_offset: usize,
+        end_offset: usize,
+        resolved_span: Option<SourceSpan>,
         attributes: Vec<RawAttr>,
         text_content: String,
         text_offset: usize,
@@ -58,10 +61,14 @@ pub enum RawHtmlNode {
     TextRun {
         text: String,
         offset: usize,
+        end_offset: usize,
+        resolved_span: Option<SourceSpan>,
     },
     Component {
         name: String,
         tag_offset: usize,
+        end_offset: usize,
+        resolved_span: Option<SourceSpan>,
         attributes: Vec<RawAttr>,
         children: Vec<RawHtmlNode>,
     },
@@ -69,13 +76,19 @@ pub enum RawHtmlNode {
         name: Option<String>,
         fallback: Vec<RawHtmlNode>,
         tag_offset: usize,
+        end_offset: usize,
+        resolved_span: Option<SourceSpan>,
     },
     If {
         tag_offset: usize,
+        end_offset: usize,
+        resolved_span: Option<SourceSpan>,
         branches: Vec<RawIfBranch>,
     },
     For {
         tag_offset: usize,
+        end_offset: usize,
+        resolved_span: Option<SourceSpan>,
         item_var: String,
         list_expr: String,
         key_expr: String,
@@ -88,7 +101,7 @@ pub(crate) fn err_at(input: &str, offset: usize, msg: impl Into<String>) -> Comp
     CompileError::at_offset(input, offset, msg)
 }
 
-/// Parses a `.krui` HTML body into inline `<template name="...">` definitions and root `RawHtmlNode`s.
+/// Parses a `.krui` HTML body into inline `<component name="...">` definitions and root `RawHtmlNode`s.
 pub fn parse_html_document(
     input: &str,
 ) -> Result<(Vec<RawTemplateDef>, Vec<RawHtmlNode>), CompileError> {
@@ -182,12 +195,18 @@ fn push_or_merge_text_run(nodes: &mut Vec<RawHtmlNode>, slice: &str, offset: usi
     if slice.is_empty() {
         return;
     }
-    if let Some(RawHtmlNode::TextRun { text, .. }) = nodes.last_mut() {
+    if let Some(RawHtmlNode::TextRun {
+        text, end_offset, ..
+    }) = nodes.last_mut()
+    {
         text.push_str(slice);
+        *end_offset = (*end_offset).max(offset + slice.len());
     } else {
         nodes.push(RawHtmlNode::TextRun {
             text: slice.to_string(),
             offset,
+            end_offset: offset + slice.len(),
+            resolved_span: None,
         });
     }
 }
@@ -497,6 +516,8 @@ fn parse_standard_element(
             tag,
             custom_tag,
             tag_offset,
+            end_offset: *cursor,
+            resolved_span: None,
             attributes,
             text_content: String::new(),
             text_offset: *cursor,
@@ -510,6 +531,8 @@ fn parse_standard_element(
             tag,
             custom_tag,
             tag_offset,
+            end_offset: *cursor,
+            resolved_span: None,
             attributes,
             text_content,
             text_offset,
@@ -523,6 +546,8 @@ fn parse_standard_element(
         tag,
         custom_tag,
         tag_offset,
+        end_offset: *cursor,
+        resolved_span: None,
         attributes,
         text_content,
         text_offset,

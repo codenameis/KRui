@@ -66,7 +66,7 @@ pub enum CompiledTextPart {
     Dynamic { raw: String, expr: TemplateExpr },
 }
 
-/// Compiled boolean attribute (`disabled`, `disabled="true"`, or `disabled="{!vm.can_save}"`).
+/// Compiled boolean attribute (`disabled`, `disabled="true"`, or `disabled={!state.can_save}`).
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum CompiledBoolAttr {
@@ -118,7 +118,7 @@ pub struct CompiledDynamicSelectOption {
     pub selected: bool,
 }
 
-/// Compiled `<for each="{opt in list}" key="{opt.value}"><option ...>...</option></for>` inside `<select>`.
+/// Compiled `<for each={opt in list} key={opt.value}><option ...>...</option></for>` inside `<select>`.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct CompiledSelectFor {
@@ -147,14 +147,14 @@ pub struct CompiledIfBranch {
     pub children: Vec<CompiledNode>,
 }
 
-/// Compiled `<if test="{...}"> ... <else-if test="{...}"> ... <else> ... </if>` construct.
+/// Compiled `<if test={...}> ... <else-if test={...}> ... <else> ... </if>` construct.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct CompiledIf {
     pub branches: Vec<CompiledIfBranch>,
 }
 
-/// Compiled `<for each="{item in list}" key="{item.id}"> ... </for><empty>...</empty>` construct.
+/// Compiled `<for each={item in list} key={item.id}> ... </for><empty>...</empty>` construct.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct CompiledFor {
@@ -167,7 +167,7 @@ pub struct CompiledFor {
     pub empty_body: Vec<CompiledNode>,
 }
 
-/// Dynamic runtime-interpolated HTML attribute binding (`open="{...}"`, `data-*="{...}"`, `aria-*="{...}"`).
+/// Dynamic runtime-interpolated HTML attribute binding (`open={...}`, `data-*={...}`, `aria-*={...}`).
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct CompiledAttrBinding {
@@ -273,8 +273,17 @@ pub struct CompiledNode {
     pub custom_tag: Option<String>,
     /// 1-based source line of this element's opening tag (`0` for virtual control-flow nodes).
     pub source_line: u32,
-    /// 1-based source column of this element's opening tag (`0` for virtual control-flow nodes).
+    /// 1-based UTF-16 source column of this element's opening tag (`0` for virtual control-flow nodes).
     pub source_column: u32,
+    /// 1-based closing line covering through the closing tag or `/>` (`0` if unknown).
+    #[cfg_attr(feature = "preview", serde(default))]
+    pub end_line: u32,
+    /// 1-based exclusive UTF-16 closing column right after closing `>` (`0` if unknown).
+    #[cfg_attr(feature = "preview", serde(default))]
+    pub end_column: u32,
+    /// Canonical/normalized originating `.krui` file path, when known.
+    #[cfg_attr(feature = "preview", serde(default))]
+    pub source_file: Option<String>,
     /// `true` for compiler-synthesized inline `<span>` text-run wrappers.
     #[cfg_attr(feature = "preview", serde(default))]
     pub is_synthetic_text_run: bool,
@@ -358,6 +367,9 @@ impl CompiledNode {
             custom_tag: None,
             source_line: 0,
             source_column: 0,
+            end_line: 0,
+            end_column: 0,
+            source_file: None,
             is_synthetic_text_run: false,
             component_scope: None,
             directives: Vec::new(),

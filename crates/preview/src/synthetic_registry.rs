@@ -1,8 +1,11 @@
 //! IR-driven `SyntheticRegistry` backing standalone `.krui` and isolated `<component>` preview mounts
-//! without a compiled Rust backend `ViewModel`/`Store`.
+//! without a compiled Rust backend `#[state_holder]` or `#[component]`.
 
 use crate::synthetic_scan::{collect_doc_requirements, SyntheticListSchema};
-pub use crate::synthetic_scan::{compile_studio_krui_source, list_declared_components, SyntheticFieldKind};
+pub use crate::synthetic_scan::{
+    compile_studio_krui_source, compile_studio_krui_with_context, list_declared_components,
+    SyntheticFieldKind,
+};
 use krui_compiler::CompiledDocument;
 use krui_core::registry::{ActionMeta, FieldMeta, FieldRole};
 use krui_core::{

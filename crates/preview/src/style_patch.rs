@@ -38,6 +38,20 @@ pub(crate) fn apply_document_styles(
     }
 }
 
+pub(crate) fn apply_studio_style_patch_in_place(
+    tree: &mut ViewTree,
+    old_doc: &CompiledDocument,
+    new_doc: &CompiledDocument,
+    registry: &RegistryRef,
+) -> Result<Option<usize>, CompileError> {
+    validate_compiled_document_against_registry(new_doc, registry.as_ref())?;
+    if tree.node_count() == 0 || !can_hot_patch_styles_only(old_doc, new_doc) {
+        return Ok(None);
+    }
+    apply_document_styles(tree, new_doc, true);
+    Ok(Some(tree.node_count()))
+}
+
 /// Attempts to hot-patch `new_doc`'s stylesheets and `@font-face` assets onto `tree` in place
 /// without unmounting DOM nodes.
 ///
@@ -53,12 +67,7 @@ pub fn try_hot_patch_compiled_styles_in_place(
     if !cfg!(debug_assertions) {
         return Ok(None);
     }
-    validate_compiled_document_against_registry(new_doc, registry.as_ref())?;
-    if tree.node_count() == 0 || !can_hot_patch_styles_only(old_doc, new_doc) {
-        return Ok(None);
-    }
-    apply_document_styles(tree, new_doc, true);
-    Ok(Some(tree.node_count()))
+    apply_studio_style_patch_in_place(tree, old_doc, new_doc, registry)
 }
 
 /// Returns `true` if `old_doc` and `new_doc` have identical HTML element hierarchies, attributes,

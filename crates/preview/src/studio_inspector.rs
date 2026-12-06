@@ -5,10 +5,14 @@ use crate::inspector::InspectorNodeMeta;
 use crate::overlay_draw::decorate_preview_paint_scene;
 use crate::protocol::PreviewOverlayFlags;
 use crate::studio_artboard::DiagnosticBannerState;
+use crate::studio_source_sync::{
+    draw_secondary_match_outlines, draw_selected_dimension_badge, flatten_doc_meta_refs,
+    match_node_meta, push_overlay_box,
+};
 use krui_compiler::CompileError;
-use krui_core::{DrawPrimitive, InspectedNodeInfo, NodeId, PaintScene, ViewTree};
+use krui_core::{InspectedNodeInfo, NodeId, PaintScene, ViewTree};
 use krui_layout::LayoutRect;
-use krui_style::{Affine2, Color, FontFamilyStack};
+use krui_style::Color;
 use krui_text::TextEngine;
 use serde::{Deserialize, Serialize};
 
@@ -19,9 +23,6 @@ const BORDER_FILL_COLOR: Color = Color::rgba(234, 179, 8, 52);
 const PADDING_FILL_COLOR: Color = Color::rgba(34, 197, 94, 54);
 const CONTENT_FILL_COLOR: Color = Color::rgba(59, 130, 246, 72);
 const CONTENT_BORDER_COLOR: Color = Color::rgb(59, 130, 246);
-const COMPONENT_SCOPE_BORDER: Color = Color::rgb(168, 85, 247);
-const COMPONENT_PILL_BG: Color = Color::rgba(88, 28, 135, 232);
-const COMPONENT_PILL_FG: Color = Color::rgb(243, 232, 255);
 
 /// Taffy-resolved box-model edge geometry (`(x, y, width, height)`) for a selected node.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -110,6 +111,12 @@ pub struct VisualTreeRow {
     pub source_line: u32,
     /// 1-based source column in the originating `.krui` document.
     pub source_column: u32,
+    /// 1-based closing line covering `</tag>` or `/>` (`0` if unknown).
+    pub end_line: u32,
+    /// 1-based exclusive closing UTF-16 column after `>` (`0` if unknown).
+    pub end_column: u32,
+    /// Normalized originating `.krui` file path, when known.
+    pub source_file: Option<String>,
     /// Enclosing `<component name="...">` scope if expanded from a component template.
     pub component_scope: Option<String>,
     /// Whether this node is currently selected in the studio inspector.
@@ -133,6 +140,12 @@ pub struct SelectedNodeDetail {
     pub source_line: u32,
     /// 1-based `.krui` source column.
     pub source_column: u32,
+    /// 1-based closing line covering `</tag>` or `/>` (`0` if unknown).
+    pub end_line: u32,
+    /// 1-based exclusive closing UTF-16 column after `>` (`0` if unknown).
+    pub end_column: u32,
+    /// Normalized originating `.krui` file path, when known.
+    pub source_file: Option<String>,
     /// Enclosing `<component name="...">` scope, if any.
     pub component_scope: Option<String>,
     /// Reactive `{...}` binding paths referenced on this element.
@@ -154,6 +167,8 @@ pub struct StudioInspectorState {
     pub selected_node: Option<NodeId>,
     /// Structural `path_key` retained across DOM remounts to keep selection synchronized.
     pub selected_path_key: Option<String>,
+    /// Additional repeated live nodes (`<for>` / `<component>`) matching an editor cursor span.
+    pub secondary_selected_nodes: Vec<NodeId>,
 }
 
 impl StudioInspectorState {
@@ -177,11 +192,13 @@ impl StudioInspectorState {
         let hit = tree.hit_test_preview_node(x, y);
         self.selected_node = hit;
         self.selected_path_key = hit.and_then(|nid| tree.node_preview_path_key(nid));
+        self.secondary_selected_nodes.clear();
         hit
     }
 
     /// Selects a node from the visual tree panel by its structural `path_key`.
     pub fn select_by_path_key(&mut self, tree: &ViewTree, path_key: Option<&str>) -> bool {
+        self.secondary_selected_nodes.clear();
         let Some(target) = path_key.filter(|s| !s.is_empty()) else {
             self.selected_node = None;
             self.selected_path_key = None;
@@ -198,9 +215,38 @@ impl StudioInspectorState {
         false
     }
 
+    /// Selects the innermost live node (and repeated siblings) matching `(file, line, column)`.
+    pub fn select_at_source(
+        &mut self,
+        doc_meta: &[InspectorNodeMeta],
+        tree: &ViewTree,
+        watched_file: Option<&str>,
+        file: Option<&str>,
+        line: u32,
+        column: u32,
+    ) -> bool {
+        let (primary, secondary) = crate::studio_source_sync::find_live_nodes_at_source(
+            doc_meta,
+            tree,
+            watched_file,
+            file,
+            line,
+            column,
+        );
+        let next_path = primary.and_then(|nid| tree.node_preview_path_key(nid));
+        let changed = self.selected_node != primary
+            || self.selected_path_key != next_path
+            || self.secondary_selected_nodes != secondary;
+        self.selected_node = primary;
+        self.selected_path_key = next_path;
+        self.secondary_selected_nodes = secondary;
+        changed
+    }
+
     /// Rebinds `selected_node` after a full DOM remount using the preserved `selected_path_key`.
     pub fn rebind_after_reload(&mut self, tree: &ViewTree) {
         self.hovered_node = None;
+        self.secondary_selected_nodes.clear();
         let Some(path) = self.selected_path_key.as_deref() else {
             self.selected_node = None;
             return;
@@ -219,7 +265,7 @@ impl StudioInspectorState {
         tree: &ViewTree,
         doc_meta: &[InspectorNodeMeta],
     ) -> Vec<VisualTreeRow> {
-        let flat_meta = flatten_doc_meta(doc_meta);
+        let flat_meta = flatten_doc_meta_refs(doc_meta);
         tree.inspect_nodes()
             .into_iter()
             .map(|n| {
@@ -233,6 +279,19 @@ impl StudioInspectorState {
                     depth: n.depth,
                     source_line: n.source_line,
                     source_column: n.source_column,
+                    end_line: if n.end_line > 0 {
+                        n.end_line
+                    } else {
+                        matched.map_or(0, |m| m.end_line)
+                    },
+                    end_column: if n.end_column > 0 {
+                        n.end_column
+                    } else {
+                        matched.map_or(0, |m| m.end_column)
+                    },
+                    source_file: n
+                        .source_file
+                        .or_else(|| matched.and_then(|m| m.source_file.clone())),
                     component_scope: matched.and_then(|m| m.component_scope.clone()),
                     selected,
                     hovered: self.hovered_node == Some(n.id),
@@ -253,7 +312,7 @@ impl StudioInspectorState {
             self.selected_node == Some(n.id)
                 || self.selected_path_key.as_deref() == Some(n.path_key.as_str())
         })?;
-        let flat_meta = flatten_doc_meta(doc_meta);
+        let flat_meta = flatten_doc_meta_refs(doc_meta);
         let matched = match_node_meta(node, &flat_meta);
         Some(SelectedNodeDetail {
             path_key: node.path_key.clone(),
@@ -262,6 +321,20 @@ impl StudioInspectorState {
             classes: node.tokens.clone(),
             source_line: node.source_line,
             source_column: node.source_column,
+            end_line: if node.end_line > 0 {
+                node.end_line
+            } else {
+                matched.map_or(0, |m| m.end_line)
+            },
+            end_column: if node.end_column > 0 {
+                node.end_column
+            } else {
+                matched.map_or(0, |m| m.end_column)
+            },
+            source_file: node
+                .source_file
+                .clone()
+                .or_else(|| matched.and_then(|m| m.source_file.clone())),
             component_scope: matched.and_then(|m| m.component_scope.clone()),
             binding_paths: matched.map(|m| m.binding_paths.clone()).unwrap_or_default(),
             box_model: BoxModelGeometry::from_inspected(node),
@@ -289,6 +362,7 @@ impl StudioOverlayPainter {
         if inspector.hovered_node.is_none()
             && inspector.selected_node.is_none()
             && inspector.selected_path_key.is_none()
+            && inspector.secondary_selected_nodes.is_empty()
             && banner.is_none()
         {
             return;
@@ -312,10 +386,23 @@ pub fn draw_studio_overlays(
     if let Some(hovered_id) = inspector.hovered_node {
         if inspector.selected_node != Some(hovered_id) {
             if let Some(hov) = nodes.iter().find(|n| n.id == hovered_id) {
-                push_overlay_box(scene, hov.world_rect, Color::TRANSPARENT, HOVER_BORDER_COLOR, 1.5);
+                push_overlay_box(
+                    scene,
+                    hov.world_rect,
+                    Color::TRANSPARENT,
+                    HOVER_BORDER_COLOR,
+                    1.5,
+                    0.0,
+                );
             }
         }
     }
+    draw_secondary_match_outlines(
+        scene,
+        &nodes,
+        inspector.selected_node,
+        &inspector.secondary_selected_nodes,
+    );
     if let Some(detail) = inspector.selected_detail(tree, doc_meta) {
         draw_selected_box_gizmo(scene, text_engine, &detail);
     }
@@ -341,109 +428,11 @@ fn draw_selected_box_gizmo(
     detail: &SelectedNodeDetail,
 ) {
     let bm = detail.box_model;
-    push_overlay_box(scene, tuple_to_rect(bm.margin_rect), MARGIN_FILL_COLOR, MARGIN_BORDER_COLOR, 1.0);
-    push_overlay_box(scene, tuple_to_rect(bm.border_rect), BORDER_FILL_COLOR, Color::TRANSPARENT, 0.0);
-    push_overlay_box(scene, tuple_to_rect(bm.padding_rect), PADDING_FILL_COLOR, Color::TRANSPARENT, 0.0);
-    push_overlay_box(scene, tuple_to_rect(bm.content_rect), CONTENT_FILL_COLOR, CONTENT_BORDER_COLOR, 1.5);
-
-    if let Some(scope) = &detail.component_scope {
-        let br = tuple_to_rect(bm.border_rect);
-        push_overlay_box(scene, br, Color::TRANSPARENT, COMPONENT_SCOPE_BORDER, 2.0);
-        let label = format!("<{scope}> {}:{}", detail.source_line, detail.source_column);
-        let pill_y = if br.y >= 22.0 { br.y - 20.0 } else { br.y + 2.0 };
-        let pill_rect = LayoutRect {
-            x: br.x.max(2.0),
-            y: pill_y,
-            width: 180.0,
-            height: 18.0,
-        };
-        push_overlay_box(scene, pill_rect, COMPONENT_PILL_BG, COMPONENT_SCOPE_BORDER, 1.0);
-        let shaped = text_engine.shape_and_rasterize_with_scale(
-            &label,
-            11.0,
-            1.2,
-            600,
-            FontFamilyStack::default(),
-            COMPONENT_PILL_FG,
-            Some(172.0),
-            scene.scale_factor,
-        );
-        scene.primitives.push(DrawPrimitive::TextGlyphs {
-            origin_x: pill_rect.x + 5.0,
-            origin_y: pill_rect.y + 3.0,
-            clip: Some(pill_rect),
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
-            transform: Affine2::IDENTITY,
-            opacity: 1.0,
-            color: COMPONENT_PILL_FG,
-            glyphs: shaped.glyphs,
-        });
-    }
-}
-
-fn push_overlay_box(
-    scene: &mut PaintScene,
-    rect: LayoutRect,
-    background_color: Color,
-    border_color: Color,
-    border_width: f32,
-) {
-    if rect.width <= 0.0 || rect.height <= 0.0 {
-        return;
-    }
-    scene.primitives.push(DrawPrimitive::StyledBox {
-        rect,
-        clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
-        transform: Affine2::IDENTITY,
-        opacity: 1.0,
-        background_color,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
-        border_color,
-        border_width,
-        border_radius: 0.0,
-        corner_radii: [0.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
-    });
-}
-
-fn flatten_doc_meta(roots: &[InspectorNodeMeta]) -> Vec<&InspectorNodeMeta> {
-    let mut out = Vec::new();
-    let mut stack: Vec<&InspectorNodeMeta> = roots.iter().collect();
-    while let Some(cur) = stack.pop() {
-        out.push(cur);
-        for child in &cur.children {
-            stack.push(child);
-        }
-    }
-    out
-}
-
-fn match_node_meta<'a>(
-    node: &InspectedNodeInfo,
-    flat: &[&'a InspectorNodeMeta],
-) -> Option<&'a InspectorNodeMeta> {
-    if node.source_line > 0 {
-        if let Some(m) = flat.iter().copied().find(|m| {
-            m.source_line == node.source_line
-                && m.source_column == node.source_column
-                && m.tag == node.tag
-        }) {
-            return Some(m);
-        }
-    }
-    if let Some(eid) = node.element_id.as_deref() {
-        return flat
-            .iter()
-            .copied()
-            .find(|m| m.element_id.as_deref() == Some(eid) && m.tag == node.tag);
-    }
-    None
+    push_overlay_box(scene, tuple_to_rect(bm.margin_rect), MARGIN_FILL_COLOR, MARGIN_BORDER_COLOR, 1.0, 0.0);
+    push_overlay_box(scene, tuple_to_rect(bm.border_rect), BORDER_FILL_COLOR, Color::TRANSPARENT, 0.0, 0.0);
+    push_overlay_box(scene, tuple_to_rect(bm.padding_rect), PADDING_FILL_COLOR, Color::TRANSPARENT, 0.0, 0.0);
+    push_overlay_box(scene, tuple_to_rect(bm.content_rect), CONTENT_FILL_COLOR, CONTENT_BORDER_COLOR, 1.5, 0.0);
+    draw_selected_dimension_badge(scene, text_engine, detail);
 }
 
 fn inset_tuple_rect(r: (f32, f32, f32, f32), e: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {

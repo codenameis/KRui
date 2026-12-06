@@ -18,7 +18,7 @@ pub(crate) struct ScopedAsyncPoller {
     pub(crate) poll: Box<dyn Fn() -> (bool, bool)>,
 }
 
-/// Registers a UI-thread poller for `Effects::task` or `Command::new_async` that drains
+/// Registers a UI-thread poller for `Resource<T>` or background async tasks that drains
 /// completed background callbacks on each frame tick.
 ///
 /// Automatically removed when its owning `Scope` is disposed or when the poller returns `false`

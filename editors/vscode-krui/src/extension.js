@@ -9,16 +9,31 @@ const {
   MAX_PACKET_BYTES,
   buildFramedPacket,
   encodeBufferUpdatePayload,
+  encodeSwitchTargetPayload,
   forwardWebviewCommand,
   terminateChildProcessTree,
 } = require("./panel_protocol");
+const {
+  normalizeFsPath,
+  toCompilerPosition,
+  createSelectionDispatcher,
+  createEchoGuard,
+  createSourceHighlighter,
+} = require("./source_sync");
 
 let activeSession = null;
 
 function activate(context) {
   const diagnostics = vscode.languages.createDiagnosticCollection("krui");
   const output = vscode.window.createOutputChannel("KRui Live Preview");
-  context.subscriptions.push(diagnostics, output);
+  const echoGuard = createEchoGuard(180);
+  const highlighter = createSourceHighlighter(vscode, echoGuard, output);
+  const selectionDispatcher = createSelectionDispatcher((pos) => {
+    if (activeSession && !activeSession.isExited()) {
+      activeSession.sendSelectAtSource(pos.file, pos.line, pos.column);
+    }
+  }, 16);
+  context.subscriptions.push(diagnostics, output, highlighter, selectionDispatcher);
 
   const openCmd = vscode.commands.registerCommand("krui.openLivePreview", () => {
     const editor = vscode.window.activeTextEditor;
@@ -31,15 +46,28 @@ function activate(context) {
       vscode.window.showWarningMessage("KRui Live Preview supports .krui and .css files.");
       return;
     }
-    if (activeSession && activeSession.targetPath === targetPath && !activeSession.isExited()) {
-      activeSession.panel.reveal(vscode.ViewColumn.Beside);
+    if (activeSession && !activeSession.isExited()) {
+      if (
+        targetPath.endsWith(".krui") &&
+        normalizeFsPath(activeSession.targetPath) !== normalizeFsPath(targetPath)
+      ) {
+        activeSession.switchTarget(
+          targetPath,
+          editor.document.isDirty ? editor.document.getText() : null,
+          toCompilerPosition(editor.selection.active)
+        );
+      }
+      activeSession.panel.reveal(vscode.ViewColumn.Beside, true);
       return;
     }
-    if (activeSession) {
-      activeSession.dispose();
-      activeSession = null;
-    }
-    activeSession = createPreviewSession(context, diagnostics, output, targetPath);
+    activeSession = createPreviewSession(
+      context,
+      diagnostics,
+      output,
+      highlighter,
+      selectionDispatcher,
+      targetPath
+    );
   });
 
   const changeSub = vscode.workspace.onDidChangeTextDocument((e) => {
@@ -57,7 +85,38 @@ function activate(context) {
     }
   });
 
-  context.subscriptions.push(openCmd, changeSub, saveSub);
+  const selSub = vscode.window.onDidChangeTextEditorSelection((e) => {
+    if (!activeSession || activeSession.isExited()) return;
+    const editor = e.textEditor;
+    if (!editor || editor.document.uri.scheme !== "file") return;
+    if (!editor.document.fileName.endsWith(".krui")) return;
+    const { line, column } = toCompilerPosition(editor.selection.active);
+    if (echoGuard.shouldIgnoreEditorEvent(editor.document.fileName, line, column)) return;
+    selectionDispatcher.trigger({ file: editor.document.fileName, line, column });
+  });
+
+  const editorSub = vscode.window.onDidChangeActiveTextEditor((editor) => {
+    if (!activeSession || activeSession.isExited()) return;
+    if (!editor || editor.document.uri.scheme !== "file") return;
+    const fileName = editor.document.fileName;
+    if (!fileName.endsWith(".krui")) return;
+    if (
+      !activeSession.isPinned() &&
+      normalizeFsPath(fileName) !== normalizeFsPath(activeSession.targetPath)
+    ) {
+      activeSession.switchTarget(
+        fileName,
+        editor.document.isDirty ? editor.document.getText() : null,
+        toCompilerPosition(editor.selection.active)
+      );
+      return;
+    }
+    const { line, column } = toCompilerPosition(editor.selection.active);
+    if (echoGuard.shouldIgnoreEditorEvent(fileName, line, column)) return;
+    selectionDispatcher.trigger({ file: fileName, line, column });
+  });
+
+  context.subscriptions.push(openCmd, changeSub, saveSub, selSub, editorSub);
 }
 
 function deactivate() {
@@ -72,18 +131,18 @@ function isLiveSourceFile(filePath) {
 }
 
 function findWorkspaceRoot(filePath) {
-  const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(filePath));
-  if (folder && fs.existsSync(path.join(folder.uri.fsPath, "Cargo.toml"))) {
-    return folder.uri.fsPath;
-  }
   let dir = path.dirname(filePath);
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 12; i++) {
     if (fs.existsSync(path.join(dir, "crates", "cli", "Cargo.toml"))) {
       return dir;
     }
     const parent = path.dirname(dir);
     if (parent === dir) break;
     dir = parent;
+  }
+  const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(filePath));
+  if (folder && fs.existsSync(path.join(folder.uri.fsPath, "Cargo.toml"))) {
+    return folder.uri.fsPath;
   }
   return folder ? folder.uri.fsPath : path.dirname(filePath);
 }
@@ -95,9 +154,13 @@ function buildCliCommand(workspaceRoot, serveArgs) {
     return { cmd: cliPath, args: serveArgs };
   }
   const binName = process.platform === "win32" ? "krui.exe" : "krui";
-  const prebuilt = path.join(workspaceRoot, "target", "debug", binName);
-  if (fs.existsSync(prebuilt)) {
-    return { cmd: prebuilt, args: serveArgs };
+  const releaseBin = path.join(workspaceRoot, "target", "release", binName);
+  if (fs.existsSync(releaseBin)) {
+    return { cmd: releaseBin, args: serveArgs };
+  }
+  const debugBin = path.join(workspaceRoot, "target", "debug", binName);
+  if (fs.existsSync(debugBin)) {
+    return { cmd: debugBin, args: serveArgs };
   }
   const hasWorkspaceCli = fs.existsSync(path.join(workspaceRoot, "crates", "cli", "Cargo.toml"));
   if (hasWorkspaceCli) {
@@ -188,7 +251,8 @@ function handleServerJson(ctx, msg) {
     return;
   }
   if (msg.kind === "jumpToSource") {
-    jumpToSource(ctx.resolveDocPath(msg.file), msg.line, msg.column);
+    ctx.selectionDispatcher.clearDedupe();
+    ctx.highlighter.revealAndHighlight(ctx.resolveDocPath(msg.file), msg, false);
     return;
   }
   ctx.postToWebview(msg);
@@ -207,7 +271,7 @@ function drainIncomingFrames(ctx, sock) {
     const payload = ctx.rxBuf.subarray(5, 4 + bodyLen);
     ctx.rxBuf = ctx.rxBuf.subarray(4 + bodyLen);
     if (opcode === 0x01) {
-      ctx.postToWebview({ type: "krfr", data: payload.toString("base64") });
+      ctx.postToWebview({ type: "krfr", data: new Uint8Array(payload) });
     } else if (opcode === 0x02) {
       try {
         handleServerJson(ctx, JSON.parse(payload.toString("utf8")));
@@ -239,7 +303,17 @@ function connectBridgeSocket(ctx, hostPort) {
         ctx.sendBufferUpdate(doc.fileName, doc.getText());
       }
     }
+    ctx.sendPacket(
+      OP.STUDIO_JSON,
+      Buffer.from(JSON.stringify({ cmd: "setPickMode", enabled: true }), "utf8")
+    );
     ctx.sendPacket(OP.STUDIO_JSON, Buffer.from(JSON.stringify({ cmd: "requestSync" }), "utf8"));
+    const active = vscode.window.activeTextEditor;
+    if (active && active.document.uri.scheme === "file" && active.document.fileName.endsWith(".krui")) {
+      const { line, column } = toCompilerPosition(active.selection.active);
+      ctx.selectionDispatcher.reset();
+      ctx.sendSelectAtSource(active.document.fileName, line, column);
+    }
   });
   sock.on("data", (chunk) => {
     ctx.rxBuf = Buffer.concat([ctx.rxBuf, chunk]);
@@ -250,7 +324,7 @@ function connectBridgeSocket(ctx, hostPort) {
   });
 }
 
-function createPreviewSession(context, diagnostics, output, targetPath) {
+function createPreviewSession(context, diagnostics, output, highlighter, selectionDispatcher, targetPath) {
   const workspaceRoot = findWorkspaceRoot(targetPath);
   const config = vscode.workspace.getConfiguration("krui");
   const defaultTheme = String(config.get("defaultColorScheme") || "system");
@@ -259,34 +333,44 @@ function createPreviewSession(context, diagnostics, output, targetPath) {
 
   const relWatch = path.relative(workspaceRoot, targetPath);
   const watchArg = relWatch && !relWatch.startsWith("..") ? relWatch : targetPath;
-  const serveArgs = ["serve", "--panel", "--port", "0", "--watch", watchArg];
+  const serveArgs = ["serve", "--panel", "--studio", "--port", "0", "--watch", watchArg];
   if (defaultFrame && defaultFrame !== "none") serveArgs.push("--frame", defaultFrame);
   const { cmd, args } = buildCliCommand(workspaceRoot, serveArgs);
   output.appendLine(`[spawn] (${workspaceRoot}) ${cmd} ${args.join(" ")}`);
 
   const child = spawn(cmd, args, { cwd: workspaceRoot, shell: false, windowsHide: true });
-  const ctx = buildSessionContext(panel, diagnostics, output, workspaceRoot, targetPath, defaultTheme, child);
+  const deps = { panel, diagnostics, output, highlighter, selectionDispatcher };
+  const ctx = buildSessionContext(deps, workspaceRoot, targetPath, defaultTheme, child);
   attachChildStreams(ctx);
   attachWebviewBridge(ctx);
   panel.onDidDispose(() => ctx.dispose());
 
   return {
-    targetPath,
+    get targetPath() {
+      return ctx.targetPath;
+    },
     panel,
     isExited: () => ctx.childExited,
+    isPinned: () => ctx.pinned,
+    switchTarget: ctx.switchTarget,
     sendBufferUpdate: ctx.sendBufferUpdate,
     sendBufferSaved: ctx.sendBufferSaved,
+    sendSelectAtSource: ctx.sendSelectAtSource,
     dispose: ctx.dispose,
   };
 }
 
-function buildSessionContext(panel, diagnostics, output, workspaceRoot, targetPath, defaultTheme, child) {
+function buildSessionContext(deps, workspaceRoot, targetPath, defaultTheme, child) {
+  const { panel, diagnostics, output, highlighter, selectionDispatcher } = deps;
   const ctx = {
     panel,
     diagnostics,
     output,
+    highlighter,
+    selectionDispatcher,
     workspaceRoot,
     targetPath,
+    pinned: false,
     defaultTheme,
     child,
     childExited: false,
@@ -309,14 +393,51 @@ function buildSessionContext(panel, diagnostics, output, workspaceRoot, targetPa
       ctx.socket.write(buildFramedPacket(opcode, body));
     },
     resolveDocPath(fileStr) {
-      if (!fileStr) return targetPath;
+      if (!fileStr) return ctx.targetPath;
       return path.isAbsolute(fileStr) ? fileStr : path.join(workspaceRoot, fileStr);
+    },
+    postTargetState() {
+      ctx.postToWebview({
+        type: "targetChanged",
+        path: ctx.targetPath,
+        fileName: path.basename(ctx.targetPath),
+        pinned: ctx.pinned,
+      });
+    },
+    switchTarget(newTargetPath, initialText, cursorPos) {
+      if (ctx.disposed || ctx.childExited) return;
+      if (normalizeFsPath(ctx.targetPath) === normalizeFsPath(newTargetPath)) return;
+      ctx.targetPath = newTargetPath;
+      ctx.panel.title = `KRui: ${path.basename(newTargetPath)}`;
+      ctx.diagnostics.clear();
+      ctx.highlighter.clear();
+      ctx.selectionDispatcher.clearDedupe();
+      if (typeof initialText === "string") {
+        ctx.sendBufferUpdate(newTargetPath, initialText);
+      }
+      ctx.sendPacket(OP.SWITCH_TARGET, encodeSwitchTargetPayload(newTargetPath));
+      ctx.postTargetState();
+      if (cursorPos) {
+        ctx.selectionDispatcher.reset();
+        ctx.sendSelectAtSource(newTargetPath, cursorPos.line, cursorPos.column);
+      }
     },
     sendBufferUpdate(filePath, content) {
       if (!ctx.disposed) ctx.sendPacket(OP.BUFFER_UPDATE, encodeBufferUpdatePayload(filePath, content));
     },
     sendBufferSaved(filePath) {
       if (!ctx.disposed) ctx.sendPacket(OP.BUFFER_SAVED, Buffer.from(filePath, "utf8"));
+    },
+    sendSelectAtSource(filePath, line, column) {
+      if (!ctx.disposed) {
+        ctx.sendPacket(
+          OP.STUDIO_JSON,
+          Buffer.from(
+            JSON.stringify({ cmd: "selectAtSource", file: filePath || "", line, column }),
+            "utf8"
+          )
+        );
+      }
     },
     dispose: () => disposeSession(ctx),
   };
@@ -332,10 +453,26 @@ function attachWebviewBridge(ctx) {
         ctx.panel.webview.postMessage(item);
       }
       ctx.pendingToWebview = [];
+      ctx.postTargetState();
+      return;
+    }
+    if (msg.type === "setPinned") {
+      ctx.pinned = Boolean(msg.pinned);
+      ctx.postTargetState();
       return;
     }
     if (msg.type === "jumpToSource") {
-      jumpToSource(ctx.resolveDocPath(msg.file), msg.line, msg.column);
+      ctx.selectionDispatcher.clearDedupe();
+      ctx.highlighter.revealAndHighlight(ctx.resolveDocPath(msg.file), msg, false);
+      return;
+    }
+    if (msg.type === "syncSource") {
+      ctx.selectionDispatcher.clearDedupe();
+      ctx.highlighter.revealAndHighlight(
+        ctx.resolveDocPath(msg.file),
+        msg,
+        msg.preserveFocus !== false
+      );
       return;
     }
     forwardWebviewCommand(msg, ctx.sendPacket);
@@ -346,6 +483,8 @@ function disposeSession(ctx) {
   if (ctx.disposed) return;
   ctx.disposed = true;
   ctx.diagnostics.clear();
+  ctx.highlighter.clear();
+  ctx.selectionDispatcher.dispose();
   const sock = ctx.socket;
   if (sock && !sock.destroyed) {
     try {
@@ -367,24 +506,6 @@ function disposeSession(ctx) {
   } catch (_) {}
   if (activeSession && activeSession.targetPath === ctx.targetPath) {
     activeSession = null;
-  }
-}
-
-async function jumpToSource(filePath, lineNum, colNum) {
-  try {
-    const uri = vscode.Uri.file(filePath);
-    const doc = await vscode.workspace.openTextDocument(uri);
-    const editor = await vscode.window.showTextDocument(doc, {
-      viewColumn: vscode.ViewColumn.One,
-      preserveFocus: false,
-    });
-    const line = Math.max(0, Number(lineNum || 1) - 1);
-    const col = Math.max(0, Number(colNum || 1) - 1);
-    const pos = new vscode.Position(line, col);
-    editor.selection = new vscode.Selection(pos, pos);
-    editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
-  } catch (err) {
-    vscode.window.showErrorMessage(`Failed to open ${filePath}: ${err.message}`);
   }
 }
 

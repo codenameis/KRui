@@ -10,10 +10,34 @@ use crate::inline_style_slots::analyze_element_inline_style;
 use crate::interpolation::parse_interpolated_text_strict;
 use crate::line_col_at;
 use crate::rich_inline::maybe_collapse_rich_inline_paragraph;
+use crate::source_span::{line_col_utf16_at, SourceSpan};
 use crate::{
     CompileError, CompileWarning, CompileWarningKind, CompiledComponentCall, CompiledComponentProp,
     CompiledFor, CompiledIf, CompiledIfBranch, CompiledNode, CompiledNodeKind, HtmlTag,
 };
+
+fn apply_node_span(
+    node: &mut CompiledNode,
+    source: &str,
+    start_offset: usize,
+    end_offset: usize,
+    resolved: Option<SourceSpan>,
+) {
+    if let Some(sp) = resolved {
+        node.source_line = sp.start_line;
+        node.source_column = sp.start_column;
+        node.end_line = sp.end_line;
+        node.end_column = sp.end_column;
+        node.source_file = sp.file;
+    } else {
+        let (sl, sc) = line_col_utf16_at(source, start_offset);
+        let (el, ec) = line_col_utf16_at(source, end_offset.max(start_offset));
+        node.source_line = sl;
+        node.source_column = sc;
+        node.end_line = el;
+        node.end_column = ec;
+    }
+}
 
 pub(crate) fn compile_expanded_roots(
     source: &str,
@@ -36,37 +60,51 @@ fn compile_node_list(
                 tag,
                 custom_tag,
                 tag_offset,
+                end_offset,
+                resolved_span,
                 attributes,
                 text_content,
                 text_offset,
                 children,
             } => out.push(compile_element_node(
                 source,
-                (tag, custom_tag, tag_offset),
+                (tag, custom_tag, tag_offset, end_offset, resolved_span),
                 attributes,
                 (text_content, text_offset),
                 children,
                 warnings,
                 in_keyed_for_direct_item,
             )?),
-            RawHtmlNode::TextRun { text, offset } => {
+            RawHtmlNode::TextRun {
+                text,
+                offset,
+                end_offset,
+                resolved_span,
+            } => {
                 let mut span = CompiledNode::from_kind(CompiledNodeKind::Element);
                 span.tag = HtmlTag::Span;
                 span.is_synthetic_text_run = true;
                 span.text_parts = parse_interpolated_text_strict(source, offset, &text)?;
-                let (sl, sc) = line_col_at(source, offset);
-                span.source_line = sl as u32;
-                span.source_column = sc as u32;
+                apply_node_span(&mut span, source, offset, end_offset, resolved_span);
                 out.push(span);
             }
             RawHtmlNode::If {
                 tag_offset,
+                end_offset,
+                resolved_span,
                 branches,
             } => {
-                out.push(compile_if_node(source, tag_offset, branches, warnings)?);
+                out.push(compile_if_node(
+                    source,
+                    (tag_offset, end_offset, resolved_span),
+                    branches,
+                    warnings,
+                )?);
             }
             RawHtmlNode::For {
                 tag_offset,
+                end_offset,
+                resolved_span,
                 item_var,
                 list_expr,
                 key_expr,
@@ -75,7 +113,7 @@ fn compile_node_list(
             } => {
                 out.push(compile_for_node(
                     source,
-                    tag_offset,
+                    (tag_offset, end_offset, resolved_span),
                     (item_var, list_expr, key_expr),
                     body,
                     empty_body,
@@ -85,12 +123,13 @@ fn compile_node_list(
             RawHtmlNode::Component {
                 name,
                 tag_offset,
+                end_offset,
+                resolved_span,
                 attributes,
                 children,
             } => out.push(compile_rust_component_node(
                 source,
-                name,
-                tag_offset,
+                (name, tag_offset, end_offset, resolved_span),
                 attributes,
                 children,
                 warnings,
@@ -109,7 +148,13 @@ fn compile_node_list(
 
 fn compile_element_node(
     source: &str,
-    (tag, custom_tag, tag_offset): (HtmlTag, Option<String>, usize),
+    (tag, custom_tag, tag_offset, end_offset, resolved_span): (
+        HtmlTag,
+        Option<String>,
+        usize,
+        usize,
+        Option<SourceSpan>,
+    ),
     attributes: Vec<RawAttr>,
     (text_content, text_offset): (String, usize),
     mut raw_children: Vec<RawHtmlNode>,
@@ -182,8 +227,7 @@ fn compile_element_node(
     }
     node.custom_tag = custom_tag;
     node.svg_data = svg_data;
-    node.source_line = sl as u32;
-    node.source_column = sc as u32;
+    apply_node_span(&mut node, source, tag_offset, end_offset, resolved_span);
     node.component_scope = attributes
         .iter()
         .find(|(k, _, _, _)| k.eq_ignore_ascii_case("data-krui-scope"))
@@ -194,8 +238,7 @@ fn compile_element_node(
 
 fn compile_rust_component_node(
     source: &str,
-    name: String,
-    tag_offset: usize,
+    (name, tag_offset, end_offset, resolved_span): (String, usize, usize, Option<SourceSpan>),
     attributes: Vec<RawAttr>,
     children: Vec<RawHtmlNode>,
     warnings: &mut Vec<CompileWarning>,
@@ -225,7 +268,6 @@ fn compile_rust_component_node(
         }
     }
     let compiled_children = compile_node_list(source, children, warnings, false)?;
-    let (sl, sc) = line_col_at(source, tag_offset);
     let mut node = CompiledNode::from_kind(CompiledNodeKind::ComponentCall(Box::new(
         CompiledComponentCall {
             name: name.clone(),
@@ -233,19 +275,17 @@ fn compile_rust_component_node(
             children: compiled_children,
         },
     )));
-    node.source_line = sl as u32;
-    node.source_column = sc as u32;
+    apply_node_span(&mut node, source, tag_offset, end_offset, resolved_span);
     node.component_scope = Some(name);
     Ok(node)
 }
 
 fn compile_if_node(
     source: &str,
-    tag_offset: usize,
+    (tag_offset, end_offset, resolved_span): (usize, usize, Option<SourceSpan>),
     branches: Vec<RawIfBranch>,
     warnings: &mut Vec<CompileWarning>,
 ) -> Result<CompiledNode, CompileError> {
-    let (sl, sc) = line_col_at(source, tag_offset);
     let mut compiled = Vec::with_capacity(branches.len());
     for br in branches {
         let (condition_expr, condition) = match br.condition {
@@ -265,20 +305,18 @@ fn compile_if_node(
     let mut out = CompiledNode::from_kind(CompiledNodeKind::If(CompiledIf {
         branches: compiled,
     }));
-    out.source_line = sl as u32;
-    out.source_column = sc as u32;
+    apply_node_span(&mut out, source, tag_offset, end_offset, resolved_span);
     Ok(out)
 }
 
 fn compile_for_node(
     source: &str,
-    tag_offset: usize,
+    (tag_offset, end_offset, resolved_span): (usize, usize, Option<SourceSpan>),
     (item_var, list_expr, key_expr): (String, String, String),
     raw_body: Vec<RawHtmlNode>,
     raw_empty: Vec<RawHtmlNode>,
     warnings: &mut Vec<CompileWarning>,
 ) -> Result<CompiledNode, CompileError> {
-    let (sl, sc) = line_col_at(source, tag_offset);
     let list = parse_template_expr(source, tag_offset, &list_expr)?;
     let key = parse_template_expr(source, tag_offset, &key_expr)?;
     let body = compile_node_list(source, raw_body, warnings, true)?;
@@ -292,7 +330,6 @@ fn compile_for_node(
         body,
         empty_body,
     })));
-    out.source_line = sl as u32;
-    out.source_column = sc as u32;
+    apply_node_span(&mut out, source, tag_offset, end_offset, resolved_span);
     Ok(out)
 }

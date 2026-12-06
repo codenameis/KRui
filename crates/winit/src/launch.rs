@@ -2,7 +2,7 @@
 
 use crate::app_icon::WindowOptions;
 use crate::ime_adapter::WinitImeStateCache;
-#[cfg(feature = "preview")]
+#[cfg(all(feature = "preview", debug_assertions))]
 use crate::preview;
 use crate::session::EngineSession;
 use crate::tray_host::install_tray_event_forwarders;
@@ -50,7 +50,7 @@ pub fn run_app_window_with_options<H: WindowEventHooks>(
         run_headless_window_session(title, &mut session);
         return;
     }
-    #[cfg(feature = "preview")]
+    #[cfg(all(feature = "preview", debug_assertions))]
     if crate::embed_panel::is_embed_panel_mode() {
         use crate::embed_panel::run_embedded_panel_session as run_panel;
         run_panel(title, session, _hot_reload_krui_path, hooks);
@@ -67,7 +67,7 @@ pub fn run_app_window_with_options<H: WindowEventHooks>(
     session.reactive_session.enter(|| {
         krui_signals::set_ui_waker(Some(Arc::new(WinitProxyUiWaker::new(proxy.clone()))));
     });
-    #[cfg(feature = "preview")]
+    #[cfg(all(feature = "preview", debug_assertions))]
     let hot_reloader = preview::init_window_hot_reloader(_hot_reload_krui_path, &proxy);
     let now = Instant::now();
     let start_hidden = options.start_hidden;
@@ -96,9 +96,9 @@ pub fn run_app_window_with_options<H: WindowEventHooks>(
         last_caret_activity: now,
         resize_coalescer: ResizeCoalescer::new(now),
         deferred_redraw_at: None,
-        #[cfg(feature = "preview")]
+        #[cfg(all(feature = "preview", debug_assertions))]
         last_hot_reload_check: now,
-        #[cfg(feature = "preview")]
+        #[cfg(all(feature = "preview", debug_assertions))]
         hot_reloader,
     };
     let _ = event_loop.run_app(&mut host);

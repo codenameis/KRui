@@ -184,6 +184,25 @@ pub(crate) struct AnchorData {
 /// Secondary component storage indexed by generational [`NodeId`].
 pub(crate) type PaintSlotReapplier = Rc<dyn Fn(&mut PaintStyle)>;
 
+/// Full originating `.krui` source span stored sparsely under `preview`/`studio-host`.
+#[cfg(any(feature = "preview", feature = "studio-host"))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PreviewSourceSpan {
+    pub(crate) file: Option<String>,
+    pub(crate) line: u32,
+    pub(crate) column: u32,
+    pub(crate) end_line: u32,
+    pub(crate) end_column: u32,
+}
+
+/// Sparse structural path key and `.krui` source span kept off `ElementNode` so release node layout stays identical.
+#[cfg(any(feature = "preview", feature = "studio-host"))]
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PreviewNodeMeta {
+    pub(crate) path_key: String,
+    pub(crate) source_span: Option<Box<PreviewSourceSpan>>,
+}
+
 #[derive(Default)]
 pub(crate) struct SparseComponents {
     pub(crate) text_edits: HashMap<NodeId, TextEditData>,
@@ -208,6 +227,8 @@ pub(crate) struct SparseComponents {
         HashMap<NodeId, crate::view_tree::pointer_vars::PointerAndPseudoData>,
     pub(crate) directive_scopes: HashMap<NodeId, Vec<Scope>>,
     pub(crate) pending_flip_origins: HashMap<NodeId, (f32, f32)>,
+    #[cfg(any(feature = "preview", feature = "studio-host"))]
+    pub(crate) preview_meta: HashMap<NodeId, PreviewNodeMeta>,
     pub(crate) on_link_activate: Option<Rc<dyn Fn(String)>>,
     pub(crate) last_activated_link: Option<String>,
 }
@@ -244,6 +265,8 @@ impl SparseComponents {
         self.rich_spans.remove(&id);
         self.pseudo_pointer.remove(&id);
         self.pending_flip_origins.remove(&id);
+        #[cfg(any(feature = "preview", feature = "studio-host"))]
+        self.preview_meta.remove(&id);
         let dir_scopes = self.directive_scopes.remove(&id).unwrap_or_default();
         let effects = self.effects.remove(&id).unwrap_or_default();
         let mut scopes = self
@@ -285,6 +308,8 @@ impl SparseComponents {
         self.clear_transitions();
         self.last_cascaded_animations.clear();
         self.last_activated_link = None;
+        #[cfg(any(feature = "preview", feature = "studio-host"))]
+        self.preview_meta.clear();
         let effects = self
             .effects
             .drain()
@@ -318,6 +343,10 @@ impl SparseComponents {
 
     /// Returns the total number of live entries across all sparse secondary component tables.
     pub(crate) fn total_entry_count(&self) -> usize {
+        #[cfg(any(feature = "preview", feature = "studio-host"))]
+        let preview_entries = self.preview_meta.len();
+        #[cfg(not(any(feature = "preview", feature = "studio-host")))]
+        let preview_entries = 0_usize;
         self.behavior_entry_count()
             + self.effects.len()
             + self.layout_slot_nodes.len()
@@ -327,6 +356,7 @@ impl SparseComponents {
             + self.pseudo_pointer.len()
             + self.directive_scopes.len()
             + self.pending_flip_origins.len()
+            + preview_entries
     }
 }
 

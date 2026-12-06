@@ -388,11 +388,20 @@ pub fn resolve_effective_target(opts: &ServeOptions) -> (Option<String>, PathBuf
             default_krui_path_for_target(example.as_deref()),
         );
     };
-    if opts
-        .studio
-        .as_ref()
-        .is_some_and(|s| s.explicit_studio || s.isolate_component.is_some())
-    {
+    let is_panel_studio = (opts.panel || opts.studio.is_some())
+        && opts.app.is_none()
+        && opts.example.is_none();
+    if is_panel_studio {
+        if raw.extension().and_then(|e| e.to_str()) == Some("css") {
+            let sibling = raw.with_extension("krui");
+            if sibling.is_file() {
+                return (example, sibling);
+            }
+            return (
+                example.clone(),
+                fallback_krui_for_path(example.as_deref(), opts.app.as_deref(), raw),
+            );
+        }
         return (example, raw.clone());
     }
     let normalized = raw.to_string_lossy().replace('\\', "/");

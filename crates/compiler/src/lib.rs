@@ -37,6 +37,7 @@ mod media_attrs;
 mod pkg_resolver;
 mod rich_inline;
 mod source_loader;
+pub mod source_span;
 pub mod svg_compile;
 mod svg_shapes;
 
@@ -65,6 +66,10 @@ pub use ir::{
 use kit_loader::KitRegistry;
 pub use source_loader::VirtualBufferMap;
 use source_loader::{load_linked_and_companion_css, read_text_with_virtual};
+pub use source_span::{
+    find_innermost_node_at_source, line_col_utf16_at, normalize_source_path, source_paths_match,
+    span_contains, SourceSpan,
+};
 pub use svg_compile::{
     CompiledFillRule, CompiledLineCap, CompiledLineJoin, CompiledPathSegment, CompiledSvgColor,
     CompiledSvgData, CompiledSvgOp,
@@ -336,7 +341,11 @@ fn compile_krui_with_options_inner(
         virtual_buffers,
         &mut external_component_paths,
     )?;
-    let (inline_templates, unexpanded_roots) = parse_html_document(&html_text)?;
+    let (mut inline_templates, mut unexpanded_roots) = parse_html_document(&html_text)?;
+    source_span::stamp_raw_node_spans(&mut unexpanded_roots, source, krui_path);
+    for tpl in &mut inline_templates {
+        source_span::stamp_raw_node_spans(&mut tpl.body, source, krui_path);
+    }
     for (css_text, start) in &inline_styles {
         if let Some(tpl) = inline_templates
             .iter()

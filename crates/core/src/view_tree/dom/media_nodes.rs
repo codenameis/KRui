@@ -148,7 +148,7 @@ impl ViewTree {
         }
     }
 
-    /// Binds a reactive image file path (`<img src="{expr}">`) directly to `node_id`.
+    /// Binds a reactive image file path (`<img src={expr}>`) directly to `node_id`.
     pub fn bind_dynamic_image_src(
         &mut self,
         node_id: NodeId,
@@ -261,7 +261,7 @@ impl ViewTree {
         self.inner.borrow().dom.sparse().last_activated_link.clone()
     }
 
-    /// Binds a reactive `href` expression (`<a href="{expr}">`) directly to `node_id`.
+    /// Binds a reactive `href` expression (`<a href={expr}>`) directly to `node_id`.
     pub fn bind_dynamic_link_href(
         &mut self,
         node_id: NodeId,

@@ -51,7 +51,7 @@ impl ForReconcileHost for ViewTreeReconcileHost<'_> {
 }
 
 impl ViewTree {
-    /// Mounts a reactive keyed `<for each="{item in list}" key="{item.id}">` list (plus optional
+    /// Mounts a reactive keyed `<for each={item in list} key={item.id}>` list (plus optional
     /// `<empty>` fallback) directly into `parent` without creating a wrapper layout box.
     pub fn mount_for<T, K>(
         &mut self,

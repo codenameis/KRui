@@ -441,7 +441,13 @@ pub fn normalize_inline_children(nodes: Vec<RawHtmlNode>, in_text_flow: bool) ->
     let len = nodes.len();
     let mut out = Vec::with_capacity(len);
     for (idx, node) in nodes.into_iter().enumerate() {
-        let RawHtmlNode::TextRun { text, offset } = node else {
+        let RawHtmlNode::TextRun {
+            text,
+            offset,
+            end_offset,
+            resolved_span,
+        } = node
+        else {
             out.push(node);
             continue;
         };
@@ -460,6 +466,8 @@ pub fn normalize_inline_children(nodes: Vec<RawHtmlNode>, in_text_flow: bool) ->
             out.push(RawHtmlNode::TextRun {
                 text: collapsed,
                 offset,
+                end_offset,
+                resolved_span,
             });
         }
     }

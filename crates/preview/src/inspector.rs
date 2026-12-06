@@ -21,6 +21,12 @@ pub struct InspectorNodeMeta {
     pub source_line: u32,
     /// 1-based source column in the originating `.krui` document (`0` for virtual nodes).
     pub source_column: u32,
+    /// 1-based closing line covering `</tag>` or `/>` (`0` if unknown).
+    pub end_line: u32,
+    /// 1-based exclusive closing UTF-16 column after `>` (`0` if unknown).
+    pub end_column: u32,
+    /// Normalized originating `.krui` file path, when known.
+    pub source_file: Option<String>,
     /// Enclosing component scope (`Some("SuperCard")`) if expanded/invoked inside a component.
     pub component_scope: Option<String>,
     /// Unique reactive binding paths referenced by this node's attributes, text, events, or props.
@@ -138,6 +144,9 @@ fn collect_node_meta(node: &CompiledNode) -> InspectorNodeMeta {
     let binding_paths = node.collect_binding_paths();
     let source_line = node.source_line;
     let source_column = node.source_column;
+    let end_line = node.end_line;
+    let end_column = node.end_column;
+    let source_file = node.source_file.clone();
     let element_id = node.id.clone();
     let component_scope = node.component_scope.clone();
     match &node.kind {
@@ -153,6 +162,9 @@ fn collect_node_meta(node: &CompiledNode) -> InspectorNodeMeta {
                 element_id,
                 source_line,
                 source_column,
+                end_line,
+                end_column,
+                source_file,
                 component_scope,
                 binding_paths,
                 children,
@@ -170,6 +182,9 @@ fn collect_node_meta(node: &CompiledNode) -> InspectorNodeMeta {
                 element_id,
                 source_line,
                 source_column,
+                end_line,
+                end_column,
+                source_file,
                 component_scope,
                 binding_paths,
                 children,
@@ -182,6 +197,9 @@ fn collect_node_meta(node: &CompiledNode) -> InspectorNodeMeta {
                 element_id,
                 source_line,
                 source_column,
+                end_line,
+                end_column,
+                source_file,
                 component_scope: component_scope.or_else(|| Some(call.name.clone())),
                 binding_paths,
                 children,
@@ -198,6 +216,9 @@ fn collect_node_meta(node: &CompiledNode) -> InspectorNodeMeta {
                 element_id,
                 source_line,
                 source_column,
+                end_line,
+                end_column,
+                source_file,
                 component_scope,
                 binding_paths,
                 children,

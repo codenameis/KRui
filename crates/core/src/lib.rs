@@ -17,7 +17,7 @@ pub mod canvas_2d;
 pub mod canvas_2d_draw;
 pub mod canvas_2d_extras;
 pub mod media;
-#[cfg(feature = "preview")]
+#[cfg(any(feature = "preview", feature = "studio-host"))]
 pub use krui_ui_types::registry;
 pub mod scene;
 pub mod scene_snapshot;
@@ -35,7 +35,7 @@ pub use media::{
     compute_object_fit_placement, DecodedImage, ExternalTextureId, ImageId, ImageSource, SvgColor,
     SvgVectorOp, SvgVectorTemplate,
 };
-#[cfg(feature = "preview")]
+#[cfg(any(feature = "preview", feature = "studio-host"))]
 pub use registry::{
     CallError, DynCommand, DynInputHandler, DynSignal, IntoRegistryValue, Registry,
     RegistryFieldExt, RegistryFieldFallback, RegistryMethodDispatchFallback, RegistryRef,
@@ -63,7 +63,7 @@ pub use view_tree::{
     TextInputHost, TouchCalibrationMatrix, TouchPhaseKind, ViewFragment, ViewTree, ViewportInsets,
     WheelEvent, WheelHandler, WheelTarget, A11Y_ID_OFFSET, CARET_RIGHT_MARGIN, TOUCH_SLOP_PX,
 };
-#[cfg(feature = "preview")]
+#[cfg(any(feature = "preview", feature = "studio-host"))]
 pub use view_tree::{
     normalize_preview_path_key, InspectedNodeInfo, PreviewSavedNodes, SavedPreviewNode,
 };

@@ -66,7 +66,7 @@ impl fmt::Display for Value {
 }
 
 impl Value {
-    /// Evaluates truthiness for `<if test="{...}">`, `disabled="{...}"`, and logical operators.
+    /// Evaluates truthiness for `<if test={...}>`, `disabled={...}`, and logical operators.
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Self::Bool(b) => Some(*b),

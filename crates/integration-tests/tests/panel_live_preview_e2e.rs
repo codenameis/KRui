@@ -11,12 +11,14 @@ use krui::*;
 use krui_cli::panel_codec::{
     OP_CMD_BUFFER_UPDATE, OP_CMD_IME_COMMIT, OP_CMD_IME_PREEDIT, OP_CMD_INSPECT_CLICK,
     OP_CMD_POINTER_DOWN, OP_CMD_POINTER_UP, OP_CMD_SET_COLOR_SCHEME, OP_CMD_SHUTDOWN,
-    OP_SERVER_JSON, OP_SERVER_KRFR,
+    OP_CMD_STUDIO_JSON, OP_CMD_SWITCH_TARGET, OP_SERVER_JSON, OP_SERVER_KRFR,
 };
 use krui_cli::{
-    parse_cli_args, preview_binary_path_for_opts, resolve_effective_target, PanelBridgeServer,
-    ServeOptions, ServeSession,
+    parse_cli_args, preview_binary_path_for_opts, resolve_effective_target,
+    should_run_standalone_studio, PanelBridgeServer, ServeOptions, ServeSession,
+    StandalonePanelStudioHost,
 };
+use krui_preview::{ArtboardPreset, ALL_COMPONENTS_ISOLATE_KEY};
 use krui_winit::embed_panel::EmbeddedPanelDriver;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -193,6 +195,48 @@ fn resolve_effective_target_infers_example_and_host_page() {
         path_nav,
         PathBuf::from("apps/showcase/views/component_gallery.krui")
     );
+
+    let panel_comp = parse_cli_args([
+        "serve",
+        "--panel",
+        "--watch",
+        "apps/showcase/views/components/GalleryActions.krui",
+    ])
+    .expect("--panel component target");
+    let (panel_ex, panel_path) = resolve_effective_target(&panel_comp);
+    assert_eq!(panel_ex, None);
+    assert_eq!(
+        panel_path,
+        PathBuf::from("apps/showcase/views/components/GalleryActions.krui")
+    );
+    assert!(should_run_standalone_studio(&panel_comp, &panel_path));
+
+    let studio_icon = parse_cli_args([
+        "serve",
+        "--studio",
+        "--watch",
+        "apps/showcase/views/icons/IconSearch.krui",
+    ])
+    .expect("--studio icon target");
+    let (icon_ex, icon_path) = resolve_effective_target(&studio_icon);
+    assert_eq!(icon_ex, None);
+    assert_eq!(
+        icon_path,
+        PathBuf::from("apps/showcase/views/icons/IconSearch.krui")
+    );
+    assert!(should_run_standalone_studio(&studio_icon, &icon_path));
+
+    let forced_app = parse_cli_args([
+        "serve",
+        "--panel",
+        "--app",
+        "showcase",
+        "--watch",
+        "apps/showcase/views/components/GalleryActions.krui",
+    ])
+    .expect("--panel --app override");
+    let (_, forced_path) = resolve_effective_target(&forced_app);
+    assert!(!should_run_standalone_studio(&forced_app, &forced_path));
 }
 
 #[test]
@@ -422,6 +466,15 @@ fn verify_korean_ime_and_password(
     });
 }
 
+fn build_buffer_update_payload(path: &std::path::Path, content: &str) -> Vec<u8> {
+    let path_str = path.to_string_lossy();
+    let mut payload = Vec::with_capacity(4 + path_str.len() + content.len());
+    payload.extend_from_slice(&(path_str.len() as u32).to_le_bytes());
+    payload.extend_from_slice(path_str.as_bytes());
+    payload.extend_from_slice(content.as_bytes());
+    payload
+}
+
 fn verify_virtual_reload_error_and_shutdown(
     driver: &mut EmbeddedPanelDriver<NoopHooks>,
     bridge: &mut PanelBridgeServer,
@@ -431,11 +484,7 @@ fn verify_virtual_reload_error_and_shutdown(
     temp_krui: &std::path::Path,
 ) {
     let edited = INITIAL_KRUISRC.replace("Bump</button>", "Bump Live</button>");
-    let path_str = temp_krui.to_string_lossy();
-    let mut payload = Vec::new();
-    payload.extend_from_slice(&(path_str.len() as u32).to_le_bytes());
-    payload.extend_from_slice(path_str.as_bytes());
-    payload.extend_from_slice(edited.as_bytes());
+    let payload = build_buffer_update_payload(temp_krui, &edited);
     editor.jsons.clear();
     editor.send_cmd(OP_CMD_BUFFER_UPDATE, &payload);
     std::thread::sleep(Duration::from_millis(45));
@@ -448,10 +497,8 @@ fn verify_virtual_reload_error_and_shutdown(
         "한글"
     );
 
-    let mut bad_payload = Vec::new();
-    bad_payload.extend_from_slice(&(path_str.len() as u32).to_le_bytes());
-    bad_payload.extend_from_slice(path_str.as_bytes());
-    bad_payload.extend_from_slice(b"<BogusComponent>invalid</BogusComponent>");
+    let bad_payload =
+        build_buffer_update_payload(temp_krui, "<BogusComponent>invalid</BogusComponent>");
     editor.jsons.clear();
     editor.send_cmd(OP_CMD_BUFFER_UPDATE, &bad_payload);
     std::thread::sleep(Duration::from_millis(45));
@@ -517,4 +564,145 @@ fn panel_color_scheme_command_updates_scheme_without_disconnect() {
         |_, _, br, _| br.should_exit(),
     );
     assert!(h.bridge.should_exit());
+}
+
+fn pump_studio_until<F>(
+    host: &mut StandalonePanelStudioHost,
+    bridge: &mut PanelBridgeServer,
+    client: &mut TestEditorClient,
+    mut cond: F,
+) where
+    F: FnMut(&StandalonePanelStudioHost, &TestEditorClient) -> bool,
+{
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let _ = host.step_with_bridge(bridge);
+        client.drain();
+        if cond(host, client) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    panic!("Timed out waiting for studio E2E condition; jsons={:?}", client.jsons);
+}
+
+#[test]
+fn standalone_panel_isolates_showcase_subcomponent_with_inherited_theme() {
+    let nav_path = krui_integration_tests::workspace_root()
+        .join("apps/showcase/views/components/GalleryNavigation.krui");
+    let mut host =
+        StandalonePanelStudioHost::start(&nav_path, ArtboardPreset::Desktop1280x800, None)
+            .expect("start GalleryNavigation studio");
+    let mut bridge = PanelBridgeServer::bind("127.0.0.1:0").expect("bind");
+    host.seed_bridge_state(&mut bridge);
+    let mut client = TestEditorClient::connect(bridge.local_addr());
+    pump_studio_until(&mut host, &mut bridge, &mut client, |_, ed| {
+        !ed.frames.is_empty()
+            && ed.jsons.iter().any(|j| j.contains(r#""kind":"studioSync""#))
+    });
+    assert!(host.studio().diagnostic_banner().is_none());
+    assert!(host.studio().tree().find_by_id("main-site-rail").is_none());
+    assert!(host.studio().tree().node_count() > 3);
+    let (_, w, h, rgba) =
+        decode_rle_rgba_frame(client.frames.last().expect("frame")).expect("decode");
+    assert_eq!((w, h), (1280, 800));
+    let distinct = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .collect::<std::collections::HashSet<_>>();
+    assert!(distinct.len() > 2);
+}
+
+#[test]
+fn standalone_panel_previews_ui_kit_multicomponent_file() {
+    let actions_path =
+        krui_integration_tests::workspace_root().join("crates/ui/components/actions.krui");
+    let src = std::fs::read_to_string(&actions_path).expect("read actions.krui");
+    let fab_line = src
+        .lines()
+        .position(|l| l.contains("<component name=\"Fab\""))
+        .map(|i| (i + 1) as u32)
+        .expect("Fab component line");
+    let mut host =
+        StandalonePanelStudioHost::start(&actions_path, ArtboardPreset::Desktop1280x800, None)
+            .expect("start actions.krui studio");
+    let mut bridge = PanelBridgeServer::bind("127.0.0.1:0").expect("bind");
+    host.seed_bridge_state(&mut bridge);
+    let mut client = TestEditorClient::connect(bridge.local_addr());
+    pump_studio_until(&mut host, &mut bridge, &mut client, |_, ed| {
+        !ed.frames.is_empty() && ed.jsons.iter().any(|j| j.contains(r#""kind":"studioSync""#))
+    });
+    assert!(host.studio().diagnostic_banner().is_none());
+    assert!(host.studio().snapshot().available_components.len() > 1);
+
+    let sel_cmd = format!(
+        r#"{{"cmd":"selectAtSource","file":"{}","line":{fab_line},"column":1}}"#,
+        krui_cli::panel_codec::json_escape(&actions_path.to_string_lossy()),
+    );
+    client.send_cmd(OP_CMD_STUDIO_JSON, sel_cmd.as_bytes());
+    pump_studio_until(&mut host, &mut bridge, &mut client, |h, _| {
+        h.studio().artboard().isolated_component.as_deref() == Some("Fab")
+    });
+
+    let sheet_cmd = format!(r#"{{"cmd":"isolate","name":"{ALL_COMPONENTS_ISOLATE_KEY}"}}"#);
+    client.send_cmd(OP_CMD_STUDIO_JSON, sheet_cmd.as_bytes());
+    pump_studio_until(&mut host, &mut bridge, &mut client, |h, _| {
+        h.studio().artboard().isolated_component.as_deref() == Some(ALL_COMPONENTS_ISOLATE_KEY)
+    });
+    assert!(host.studio().diagnostic_banner().is_none());
+    assert!(host.studio().tree().node_count() > 3);
+}
+
+#[test]
+fn standalone_panel_switches_target_and_coalesces_buffer_bursts() {
+    let root = krui_integration_tests::workspace_root();
+    let home_path = root.join("apps/showcase/views/components/GalleryHome.krui");
+    let inputs_path = root.join("apps/showcase/views/components/GalleryTextInputs.krui");
+    let orig_home = std::fs::read_to_string(&home_path).expect("read GalleryHome");
+
+    let mut host =
+        StandalonePanelStudioHost::start(&home_path, ArtboardPreset::Desktop1280x800, None)
+            .expect("start GalleryHome studio");
+    let mut bridge = PanelBridgeServer::bind("127.0.0.1:0").expect("bind");
+    host.seed_bridge_state(&mut bridge);
+    let mut client = TestEditorClient::connect(bridge.local_addr());
+    pump_studio_until(&mut host, &mut bridge, &mut client, |_, ed| {
+        !ed.frames.is_empty() && ed.jsons.iter().any(|j| j.contains(r#""kind":"studioSync""#))
+    });
+    assert!(host.studio().tree().find_by_id("hero-get-started-btn").is_some());
+
+    let baseline_reloads = host.studio().snapshot().reload_count;
+    client.jsons.clear();
+    for i in 0..10 {
+        let updated = format!("{orig_home}\n<div id=\"burst-sentinel-{i}\">v{i}</div>\n");
+        client.send_cmd(
+            OP_CMD_BUFFER_UPDATE,
+            &build_buffer_update_payload(&home_path, &updated),
+        );
+    }
+    std::thread::sleep(Duration::from_millis(5));
+    pump_studio_until(&mut host, &mut bridge, &mut client, |h, _| {
+        h.studio().tree().find_by_id("burst-sentinel-9").is_some()
+    });
+    let after_reloads = host.studio().snapshot().reload_count;
+    assert!(
+        after_reloads - baseline_reloads <= 2,
+        "10-packet burst must coalesce (reloads: {baseline_reloads} -> {after_reloads})"
+    );
+    assert!(host.studio().tree().find_by_id("burst-sentinel-0").is_none());
+
+    client.jsons.clear();
+    client.frames.clear();
+    client.send_cmd(
+        OP_CMD_SWITCH_TARGET,
+        inputs_path.to_string_lossy().as_bytes(),
+    );
+    pump_studio_until(&mut host, &mut bridge, &mut client, |h, ed| {
+        !ed.frames.is_empty()
+            && ed.jsons.iter().any(|j| j.contains(r#""kind":"compileOk""#))
+            && h.studio().tree().find_by_id("tf-name-filled").is_some()
+    });
+    assert!(host.studio().tree().find_by_id("hero-get-started-btn").is_none());
+    assert!(host.studio().diagnostic_banner().is_none());
 }

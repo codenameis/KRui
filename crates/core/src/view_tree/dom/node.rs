@@ -234,10 +234,6 @@ pub(crate) struct ElementNode {
     pub(crate) text: String,
     pub(crate) cached_text_layout: Option<ShapedTextLayout>,
     pub(crate) last_shaped_key: u64,
-    #[cfg(feature = "preview")]
-    pub(crate) preview_path_key: String,
-    #[cfg(feature = "preview")]
-    pub(crate) preview_source_span: (u32, u32),
     pub(crate) stylo_node: Option<krui_stylo_bridge::StyloNodeId>,
     pub(crate) text_stylo_node: Option<krui_stylo_bridge::StyloNodeId>,
     pub(crate) last_stylo_state: krui_stylo_bridge::DomElementState,
@@ -286,10 +282,6 @@ impl ElementNode {
             text: String::new(),
             cached_text_layout: None,
             last_shaped_key: 0,
-            #[cfg(feature = "preview")]
-            preview_path_key: String::new(),
-            #[cfg(feature = "preview")]
-            preview_source_span: (0, 0),
             stylo_node: None,
             text_stylo_node: None,
             last_stylo_state: krui_stylo_bridge::DomElementState::EMPTY,
@@ -316,10 +308,6 @@ impl ElementNode {
             text: String::new(),
             cached_text_layout: None,
             last_shaped_key: 0,
-            #[cfg(feature = "preview")]
-            preview_path_key: String::new(),
-            #[cfg(feature = "preview")]
-            preview_source_span: (0, 0),
             stylo_node: None,
             text_stylo_node: None,
             last_stylo_state: krui_stylo_bridge::DomElementState::EMPTY,
@@ -466,8 +454,6 @@ impl ElementNode {
         self.flags.set(NodeFlags::ALIVE, false);
         self.flags.set(NodeFlags::ANIMATE_FLIP, false);
         self.flags.set(NodeFlags::SUBTREE_PAINT_DIRTY, true);
-        #[cfg(feature = "preview")]
-        self.preview_path_key.clear();
         self.text.clear();
         self.cached_text_layout = None;
         self.children.clear();
@@ -526,5 +512,21 @@ pub(crate) fn is_node_text_selectable(node: &ElementNode) -> bool {
         UserSelect::None => false,
         UserSelect::Text | UserSelect::All => true,
         UserSelect::Auto => node.role.is_text_editable(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ElementNode;
+
+    #[test]
+    fn element_node_size_is_independent_of_preview_features() {
+        let size = std::mem::size_of::<ElementNode>();
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(
+            size, 2384,
+            "ElementNode size must stay identical across release/preview/studio-host"
+        );
+        assert!(size > 0);
     }
 }

@@ -450,6 +450,9 @@ impl PreviewTcpClient {
                 text: n.text,
                 source_line: n.source_line,
                 source_column: n.source_column,
+                end_line: n.end_line,
+                end_column: n.end_column,
+                source_file: n.source_file,
                 padding: n.padding,
                 tokens: n.tokens,
             })

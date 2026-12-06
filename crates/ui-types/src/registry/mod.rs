@@ -24,7 +24,7 @@ use std::rc::Rc;
 /// Reference-counted handle to a [`Registry`] object inside [`Value::Record`].
 pub type RegistryRef = Rc<dyn Registry>;
 
-/// Executable click command stored inside [`Value::Command`].
+/// Executable click action (`Callback<()>` or closure) stored inside [`Value::Command`].
 #[derive(Clone)]
 pub struct DynCommand {
     execute_fn: Rc<dyn Fn()>,
@@ -118,13 +118,13 @@ pub enum Value {
     Float(f64),
     /// UTF-8 string scalar.
     Str(String),
-    /// Homogeneous or heterogeneous list of values (used by `<for each="{item in list}">`).
+    /// Homogeneous or heterogeneous list of values (used by `<for each={item in list}>`).
     List(Vec<Value>),
     /// Nested object/struct/service implementing [`Registry`].
     Record(RegistryRef),
-    /// Executable click command (`Command` or `store.on(Msg::...)`).
+    /// Executable click action (`Callback<()>` or registered method/closure).
     Command(DynCommand),
-    /// Executable text-input handler (`InputCommand` or `store.on_input(Msg::...)`).
+    /// Executable text-input handler (`Callback<String>` or registered input closure).
     InputHandler(DynInputHandler),
     /// 2D canvas drawing callback (`CanvasDraw`).
     CanvasDraw(CanvasDraw),
@@ -376,7 +376,7 @@ impl ScopeRegistry {
         self.registries.is_empty() && self.signals.is_empty() && self.values.is_empty()
     }
 
-    /// Registers a named sub-registry (such as a ViewModel, Controller, or Store).
+    /// Registers a named sub-registry (such as a `#[state_holder]` or `#[component]`).
     pub fn insert_registry(&mut self, name: impl Into<String>, reg: impl Registry + 'static) {
         self.registries.insert(name.into(), Rc::new(reg));
     }

@@ -12,7 +12,7 @@
 3. **Real HTML + CSS syntax (`krui!`, `include_krui!`)**: Familiar authoring syntax compiled into a slim DOM IR, styled by a single CSS owner crate (`krui-stylo-bridge`) via Stylo (`0.22.0`) + `stylo_taffy` + Taffy (`0.15.1`), with state-preserving TCP hot-reload (`krui serve` / `krui serve --panel`).
 4. **Zero runtime markup/preview parser in release**: No HTML parser, no preview interpreter, and no `lightningcss` dependency ship in release binaries.
 5. **No webview in app runtime**: Every pixel is drawn by KRui's own `wgpu` (GPU) or `tiny-skia` (CPU fallback) renderer using pure CSS `[data-theme]` / `@media (prefers-color-scheme)` / `light-dark()` stylesheets.
-6. **Integrated reactive + pattern library**: Use `Signal<T>` / `Computed<T>` / `Effect` + `tokio` async tasks directly, or opt-in `krui-patterns` (`#[view_model]`, `Command`, `#[controller]`, `Store<State, Msg>`).
+6. **Two official reactive tracks + core primitives**: Use Track 1 (`#[state_holder]` for `FromAppState` service DI & domain state + `#[component]` with `#[prop]` isolation & `#[on_frame]`) or Track 2 (`#[krui_fn] pub fn` / `#[component] pub fn` Setup-Once function components with scope hooks `signal`, `computed`, `effect`, `resource`, `on_frame`, `provide_service`/`use_service`, `provide_shared`/`use_shared`, `use_navigator`), backed by `Callback<T>`, `Resource<T>`, and Keep-Alive `Router<R>` / `Navigator<R>` / `<RouterOutlet router={router} />`.
 7. **Measured pure-CSS conformance**: Target 100% unmodified external CSS compatibility. Current measured conformance on the real `@tailwindcss/cli@4.3.5` fixture suite (`tests/fixtures/real_css/tailwind_v4/app.krui` — 12 app nodes + 9 edge-case probes vs headless Chromium oracle, `tests/real_css_conformance.rs`): **229/229 (100.0%, measured 2026-11-25)** with zero remaining known gaps (`tests/fixtures/real_css/KNOWN_GAPS.toml`); complex `clip-path`, `conic-gradient()`, and 3D perspective remain tracked in `docs/ENGINE_LIMITS.toml`.
 
 ---
@@ -63,8 +63,8 @@ let mut session = EngineSession::new(960, 640, RenderBackendPreference::Auto);
 let count = Signal::new(0);
 let (shake_tx, trigger_shake) = session.clock.shake(10.0, 22.0, 0.35);
 
-// 구체 타입 Command로 이벤트 연결 (트레이트 객체 노출 없음)
-let on_press = Command::new(move || {
+// Copy 핸들 Callback<()>로 단방향 이벤트 연결 (트레이트 객체 노출 없음)
+let on_press = Callback::new(move |()| {
     count.update(|n| *n += 1);
     trigger_shake.set(true);
 });
@@ -81,9 +81,9 @@ session.tree.mount_with(|| {
                 border-radius: 12px;
             }
         </style>
-        <div class="card" style="transform: {shake_tx}">
+        <div class="card" style:transform={shake_tx}>
             <h1>안녕하세요 KRui!</h1>
-            <button onclick="{on_press}">클릭 횟수: {count}</button>
+            <button onclick={on_press}>클릭 횟수: {count}</button>
         </div>
     "#)
 });

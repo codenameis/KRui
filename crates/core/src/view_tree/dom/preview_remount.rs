@@ -4,7 +4,7 @@ use crate::media::ImageSource;
 use crate::view_tree::grapheme::TextEditSnapshot;
 use crate::view_tree::media_nodes::MediaData;
 use crate::view_tree::node::{sync_node_text_context, ElementNode, ImeState};
-use crate::view_tree::sparse_tables::{ScrollData, TextEditData};
+use crate::view_tree::sparse_tables::{PreviewNodeMeta, ScrollData, TextEditData};
 use crate::view_tree::{A11yId, NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::{AccessibilityEngine, SemanticRole};
 use krui_layout::LayoutEngine;
@@ -80,20 +80,42 @@ fn parent_id_key_from_path(path_key: &str, element_id: Option<&str>) -> Option<S
 }
 
 impl ViewTree {
-    /// Sets the structural path key on `node_id` (`#[cfg(feature = "preview")]`).
+    /// Sets the structural path key on `node_id` (`#[cfg(any(feature = "preview", feature = "studio-host"))]`).
     pub fn set_node_preview_path_key(&mut self, node_id: NodeId, path_key: impl Into<String>) {
         let mut inner = self.inner.borrow_mut();
-        if let Some(node) = inner.node_mut(node_id) {
-            node.preview_path_key = path_key.into();
+        if inner.node(node_id).is_none() {
+            return;
         }
+        let key = path_key.into();
+        let meta = &mut inner.dom.sparse_mut().preview_meta;
+        if key.is_empty() {
+            let remove_entry = if let Some(entry) = meta.get_mut(&node_id) {
+                entry.path_key.clear();
+                entry.source_span.is_none()
+            } else {
+                false
+            };
+            if remove_entry {
+                meta.remove(&node_id);
+            }
+            return;
+        }
+        meta.entry(node_id).or_default().path_key = key;
     }
 
     /// Returns the structural path key of `node_id`, if alive.
     pub fn node_preview_path_key(&self, node_id: NodeId) -> Option<String> {
-        self.inner
-            .borrow()
-            .node(node_id)
-            .map(|n| n.preview_path_key.clone())
+        let inner = self.inner.borrow();
+        let _ = inner.node(node_id)?;
+        Some(
+            inner
+                .dom
+                .sparse()
+                .preview_meta
+                .get(&node_id)
+                .map(|m| m.path_key.clone())
+                .unwrap_or_default(),
+        )
     }
 
     /// Sets the vertical scroll offset (`scroll_y`) of `node_id` in logical pixels.
@@ -247,6 +269,7 @@ fn collect_saved_preview_nodes(
     old_edits: &HashMap<NodeId, TextEditData>,
     old_scrolls: &HashMap<NodeId, ScrollData>,
     old_media: &HashMap<NodeId, MediaData>,
+    old_preview_meta: &mut HashMap<NodeId, PreviewNodeMeta>,
     focused_nid: Option<NodeId>,
     old_ime_target: Option<NodeId>,
 ) -> PreviewSavedNodes {
@@ -288,13 +311,15 @@ fn collect_saved_preview_nodes(
             was_ime_target,
             host_image_source,
         };
-        if !node.preview_path_key.is_empty() {
-            if let Some(pk) =
-                parent_id_key_from_path(&node.preview_path_key, node.element_id.as_deref())
-            {
+        if let Some(path_key) = old_preview_meta
+            .remove(&node.id)
+            .map(|m| m.path_key)
+            .filter(|k| !k.is_empty())
+        {
+            if let Some(pk) = parent_id_key_from_path(&path_key, node.element_id.as_deref()) {
                 by_parent_id.insert(pk, saved.clone());
             }
-            by_path.insert(node.preview_path_key, saved);
+            by_path.insert(path_key, saved);
         }
     }
     PreviewSavedNodes {
@@ -319,6 +344,7 @@ fn extract_remount_snapshot(
         old_edits,
         old_scrolls,
         mut old_media,
+        mut old_preview_meta,
         effects: effs,
         mut scopes,
     } = inner.dom.take_for_preview_remount(next_scope);
@@ -337,6 +363,7 @@ fn extract_remount_snapshot(
         &old_edits,
         &old_scrolls,
         &old_media,
+        &mut old_preview_meta,
         focused_nid,
         old_ime,
     );

@@ -173,7 +173,7 @@ impl Default for WebDomTree {
 }
 
 impl WebDomTree {
-    /// Creates a `WebDomTree` using [`crate::BrowserDomBackend`] on DOM targets or [`MockDomBackend`].
+    /// Creates a `WebDomTree` using `BrowserDomBackend` on `wasm32` DOM targets or [`MockDomBackend`].
     pub fn new() -> Self {
         #[cfg(target_arch = "wasm32")]
         {

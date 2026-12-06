@@ -125,9 +125,16 @@ fn mount_static_element(
         desc.is_canvas,
         desc.is_secret_input,
     );
-    #[cfg(feature = "preview")]
-    if desc.source_line != 0 || desc.source_column != 0 {
-        tree.set_node_source_span(nid, desc.source_line, desc.source_column);
+    #[cfg(all(feature = "preview", debug_assertions))]
+    if desc.source_line != 0 || desc.source_column != 0 || desc.source_file.is_some() {
+        tree.set_node_source_span_full(
+            nid,
+            desc.source_file,
+            desc.source_line,
+            desc.source_column,
+            desc.end_line,
+            desc.end_column,
+        );
     }
     if desc.is_synthetic_text_run {
         tree.mark_synthetic_text_run(nid);

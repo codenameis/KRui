@@ -3,7 +3,7 @@ name = "krui-macros"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Proc-macros for compile-time HTML+CSS compilation (krui!, include_krui!) and optional #[view_model] ergonomics"
+description = "Proc-macros for compile-time KRui DSL v1 compilation (krui!, include_krui!) and #[state_holder] / #[component] / #[krui_fn] / #[on_frame]"
 
 [features]
 default = []

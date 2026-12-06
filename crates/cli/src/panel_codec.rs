@@ -52,6 +52,8 @@ pub const OP_CMD_BUFFER_UPDATE: u8 = 0x10;
 pub const OP_CMD_BUFFER_SAVED: u8 = 0x11;
 /// Editor -> Server opcode: JSON studio command payload (`{"cmd":...}`).
 pub const OP_CMD_STUDIO_JSON: u8 = 0x12;
+/// Editor -> Server opcode: switch active previewed `.krui` target file in-process.
+pub const OP_CMD_SWITCH_TARGET: u8 = 0x13;
 /// Editor -> Server opcode: gracefully close panel bridge and preview child.
 pub const OP_CMD_SHUTDOWN: u8 = 0xFF;
 
@@ -112,6 +114,8 @@ pub enum PanelEditorCmd {
     BufferSaved { path: String },
     /// Carries a UTF-8 JSON studio command payload (`{"cmd":...}`).
     StudioJson { json: String },
+    /// Switches the active standalone previewed `.krui` file without restarting the process.
+    SwitchTarget { path: String },
     /// Terminates the panel bridge and preview child process cleanly.
     Shutdown,
 }
@@ -350,6 +354,13 @@ fn decode_control_cmd(opcode: u8, payload: &[u8]) -> Result<PanelEditorCmd, Stri
         OP_CMD_STUDIO_JSON => Ok(PanelEditorCmd::StudioJson {
             json: read_utf8(payload)?,
         }),
+        OP_CMD_SWITCH_TARGET => {
+            let path = read_utf8(payload)?;
+            if path.trim().is_empty() {
+                return Err("Empty path in SwitchTarget".to_string());
+            }
+            Ok(PanelEditorCmd::SwitchTarget { path })
+        }
         OP_CMD_SHUTDOWN => Ok(PanelEditorCmd::Shutdown),
         other => Err(format!("Unknown panel editor opcode 0x{other:02x}")),
     }

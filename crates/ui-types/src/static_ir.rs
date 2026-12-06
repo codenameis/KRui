@@ -131,8 +131,14 @@ pub struct StaticNodeDesc {
     pub animate_flip: bool,
     /// Source `.krui` line number (1-based, preview metadata).
     pub source_line: u32,
-    /// Source `.krui` column number (1-based, preview metadata).
+    /// Source `.krui` UTF-16 column number (1-based, preview metadata).
     pub source_column: u32,
+    /// Source `.krui` closing line covering `</tag>` or `/>` (1-based, preview metadata).
+    pub end_line: u32,
+    /// Source `.krui` exclusive UTF-16 closing column after `>` (1-based, preview metadata).
+    pub end_column: u32,
+    /// Originating normalized `.krui` file path, when known (preview metadata).
+    pub source_file: Option<&'static str>,
 }
 
 impl StaticNodeDesc {
@@ -168,6 +174,9 @@ impl StaticNodeDesc {
         animate_flip: false,
         source_line: 0,
         source_column: 0,
+        end_line: 0,
+        end_column: 0,
+        source_file: None,
     };
 
     /// Blank control-flow anchor descriptor for concise `StaticNodeDesc::ANCHOR` codegen.

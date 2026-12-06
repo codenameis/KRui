@@ -113,7 +113,7 @@ impl Scope {
         });
     }
 
-    /// Creates a reactive asynchronous [`Resource<T>`] owned by this `Scope`.
+    /// Creates a reactive asynchronous [`Resource<T>`](crate::Resource) owned by this `Scope`.
     pub fn resource<S, T, Fut>(
         self,
         source: impl Fn() -> S + 'static,

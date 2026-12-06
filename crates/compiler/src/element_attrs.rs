@@ -576,6 +576,7 @@ fn push_select_child(
             key_expr,
             body,
             empty_body,
+            ..
         } => {
             select_children.push(CompiledSelectChild::For(parse_select_for_child(
                 source,

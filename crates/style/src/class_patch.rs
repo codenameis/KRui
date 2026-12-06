@@ -259,7 +259,7 @@ impl LayoutPatchOp {
     }
 }
 
-/// Typography field mutation inside a [`StylePatchOp`].
+/// Typography field mutation used by `@keyframes` and style transitions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum TextPatchOp {
@@ -303,7 +303,7 @@ impl TextPatchOp {
     }
 }
 
-/// Paint/compositing field mutation inside a [`StylePatchOp`].
+/// Paint/compositing field mutation used by `@keyframes` and style transitions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum PaintPatchOp {

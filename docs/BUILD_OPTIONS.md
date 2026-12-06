@@ -38,7 +38,7 @@ All Cargo profiles, feature flags, executable targets, platform host crates, `kr
 
 | Target / Crate | Command | Notes |
 |---|---|---|
-| `krui-showcase` | `cargo run -p krui --bin krui-showcase [-- --headless]` | Desktop application shell (`required-features = ["desktop"]`) |
+| `krui-showcase` | `cargo run -p krui-showcase --bin krui-showcase [-- --headless]` | Desktop application shell (`required-features = ["desktop"]`) |
 | `krui-bench` | `cargo run --release --bin krui-bench [-- --allow-missing-wgpu]` | Controlled 30-warmup + 300-frame benchmark (`TinySkia` & `Wgpu` `p50`/`p99 <= 8,333us`) |
 | `component_gallery` | `cargo run [--release] --example component_gallery [-- --headless \| --screenshots [DIR] \| --snapshot <PATH>]` | 47 starter built-ins + Material 3 / Tailwind v4 pure CSS showcase & Gates 1–5 |
 | `krui` CLI | `cargo run -p krui-cli -- serve [OPTIONS]` | Hot-reload TCP server & IDE `--panel` bridge |
@@ -63,7 +63,10 @@ krui serve [--example <NAME> | --app <NAME>] [--frame iphone-15|pixel-8|rpi-800x
 | `-p, --port <PORT>` | `41731` | Local TCP port (`0` for ephemeral OS-assigned port) |
 | `--host <ADDR>` | `127.0.0.1` | TCP bind interface |
 | `--overlay <KIND>` | None | Enable diagnostic overlay (`relayout`, `fps`, `hit`; repeatable) |
-| `--panel` | Off | Launch IDE side-panel TCP bridge (`PANEL_ADDR=127.0.0.1:<port>`) |
+| `--panel` | Off | Launch integrated IDE side-panel Studio TCP bridge (`PANEL_ADDR=127.0.0.1:<port>`) |
+| `--studio` | Off | Run standalone `.krui` / `<component>` visual studio (`SyntheticRegistry` mount) |
+| `--preset <PRESET>` | None | Initial studio artboard preset (`hmi-800x480`, `hmi-1024x600`, `desktop-1280x800`, `desktop-1920x1080`, or `<W>x<H>`) |
+| `--isolate <COMPONENT>` | None | Isolate a single `<component name="...">` inside the preview studio |
 | `--android` | Off | Run `adb reverse tcp:<port> tcp:<port>` and skip desktop spawn |
 | `--no-spawn` | Off | Run TCP server without spawning `cargo build`/`cargo run` |
 

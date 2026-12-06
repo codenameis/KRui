@@ -203,6 +203,15 @@ pub struct InspectedNodeWire {
     pub source_line: u32,
     /// 1-based source column of the originating `.krui` opening tag.
     pub source_column: u32,
+    /// 1-based closing line covering `</tag>` or `/>` (`0` if unknown).
+    #[serde(default)]
+    pub end_line: u32,
+    /// 1-based exclusive closing UTF-16 column after `>` (`0` if unknown).
+    #[serde(default)]
+    pub end_column: u32,
+    /// Normalized originating `.krui` file path, when known.
+    #[serde(default)]
+    pub source_file: Option<String>,
     /// Computed padding `(top, right, bottom, left)` in logical pixels.
     pub padding: (f32, f32, f32, f32),
     /// Bound CSS custom property names (`--krui-*`).

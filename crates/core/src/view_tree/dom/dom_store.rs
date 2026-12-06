@@ -3,8 +3,8 @@
 
 use super::media_nodes::MediaData;
 use super::node::ElementNode;
-#[cfg(feature = "preview")]
-use super::sparse_tables::ScrollData;
+#[cfg(any(feature = "preview", feature = "studio-host"))]
+use super::sparse_tables::{PreviewNodeMeta, ScrollData};
 use super::sparse_tables::{CanvasData, NodeFlags, SparseComponents, TextEditData};
 use crate::view_tree::paint_scene::dirty_tracker::StackingCounterDelta;
 use crate::view_tree::pointer_vars::PointerAndPseudoData;
@@ -14,7 +14,7 @@ use crate::view_tree::NodeId;
 use krui_signals::{Effect, Scope};
 use krui_style::{AnimationListRef, LayoutStyle, PaintStyle, PositionMode, StyledTextSpan};
 use krui_stylo_bridge::StyloNodeId;
-#[cfg(feature = "preview")]
+#[cfg(any(feature = "preview", feature = "studio-host"))]
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -38,7 +38,7 @@ pub(crate) struct ResetDomOutput {
 }
 
 /// Snapshot extracted from `DomStore` when hot-reloading a preview tree.
-#[cfg(feature = "preview")]
+#[cfg(any(feature = "preview", feature = "studio-host"))]
 pub(crate) struct PreviewRemountDomSnapshot {
     pub(crate) old_scope: Scope,
     pub(crate) stylo_to_dispose: Vec<StyloNodeId>,
@@ -46,6 +46,7 @@ pub(crate) struct PreviewRemountDomSnapshot {
     pub(crate) old_edits: HashMap<NodeId, TextEditData>,
     pub(crate) old_scrolls: HashMap<NodeId, ScrollData>,
     pub(crate) old_media: HashMap<NodeId, MediaData>,
+    pub(crate) old_preview_meta: HashMap<NodeId, PreviewNodeMeta>,
     pub(crate) effects: Vec<Effect>,
     pub(crate) scopes: Vec<Scope>,
 }
@@ -231,7 +232,7 @@ impl DomStore {
         }
     }
 
-    #[cfg(feature = "preview")]
+    #[cfg(any(feature = "preview", feature = "studio-host"))]
     pub(crate) fn take_for_preview_remount(
         &mut self,
         next_scope: Scope,
@@ -241,6 +242,7 @@ impl DomStore {
         let old_edits = std::mem::take(&mut self.sparse.text_edits);
         let old_scrolls = std::mem::take(&mut self.sparse.scrolls);
         let old_media = std::mem::take(&mut self.sparse.media);
+        let old_preview_meta = std::mem::take(&mut self.sparse.preview_meta);
         let (effects, scopes) = self.sparse.clear_all_for_reset();
         PreviewRemountDomSnapshot {
             old_scope,
@@ -249,6 +251,7 @@ impl DomStore {
             old_edits,
             old_scrolls,
             old_media,
+            old_preview_meta,
             effects,
             scopes,
         }

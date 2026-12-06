@@ -5,12 +5,15 @@
   const encoder = new TextEncoder();
 
   const toolbarPill = document.getElementById("renderer-pill");
+  const targetFilePill = document.getElementById("target-file-pill");
   const themeSelect = document.getElementById("theme-select");
   const frameSelect = document.getElementById("frame-select");
   const ovRelayout = document.getElementById("ov-relayout");
   const ovFps = document.getElementById("ov-fps");
   const ovHit = document.getElementById("ov-hit");
-  const btnInspect = document.getElementById("btn-inspect");
+  const btnModeDesign = document.getElementById("btn-mode-design");
+  const btnModeRun = document.getElementById("btn-mode-run");
+  const btnPin = document.getElementById("btn-pin");
   const btnRestart = document.getElementById("btn-restart");
   const errorBanner = document.getElementById("banner-error");
   const stage = document.getElementById("stage");
@@ -27,7 +30,8 @@
   const ctx = canvas.getContext("2d", { alpha: true });
 
   const state = {
-    inspectMode: false,
+    mode: "design",
+    pinned: false,
     colorSchemePref: (window.__KRUI_INIT__ && window.__KRUI_INIT__.theme) || "system",
     deviceFrame: (window.__KRUI_INIT__ && window.__KRUI_INIT__.deviceFrame) || "none",
     imeFocused: false,
@@ -49,19 +53,30 @@
     vscode.postMessage(Object.assign({ type }, extra || {}));
   }
 
-  function decodeBase64Bytes(b64) {
-    const bin = atob(b64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) {
-      bytes[i] = bin.charCodeAt(i);
+  function toUint8Array(frameData) {
+    if (frameData instanceof Uint8Array) return frameData;
+    if (frameData instanceof ArrayBuffer) return new Uint8Array(frameData);
+    if (ArrayBuffer.isView(frameData)) {
+      return new Uint8Array(frameData.buffer, frameData.byteOffset, frameData.byteLength);
     }
-    return bytes;
+    if (frameData && frameData.type === "Buffer" && Array.isArray(frameData.data)) {
+      return Uint8Array.from(frameData.data);
+    }
+    if (typeof frameData === "string") {
+      const bin = atob(frameData);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+      return bytes;
+    }
+    return null;
   }
 
-  function paintKrfrFrame(b64Data) {
+  function paintKrfrFrame(frameData) {
     if (!ctx) return;
-    const bytes = decodeBase64Bytes(b64Data);
-    if (bytes.length < 12) return;
+    const bytes = toUint8Array(frameData);
+    if (!bytes || bytes.length < 12) return;
     if (bytes[0] !== 0x4b || bytes[1] !== 0x52 || bytes[2] !== 0x46 || bytes[3] !== 0x52) {
       return;
     }
@@ -189,9 +204,8 @@
     statReloads.textContent = `Reloads: ${msg.reloadCount}`;
 
     const cursorMap = { text: "text", pointer: "pointer", default: "default" };
-    canvas.style.cursor = state.inspectMode
-      ? "crosshair"
-      : cursorMap[msg.cursor] || "default";
+    canvas.style.cursor =
+      state.mode === "design" ? "crosshair" : cursorMap[msg.cursor] || "default";
 
     updateToolbarFromState(msg);
     positionAndSyncIme(msg);
@@ -291,15 +305,13 @@
   canvas.addEventListener("pointerdown", (e) => {
     state.userInteractedCanvas = true;
     const pt = canvasCoordsFromEvent(e);
-    if (state.inspectMode || e.altKey) {
+    if (state.mode === "design" || e.altKey) {
       e.preventDefault();
-      post("inspectClick", pt);
-      if (studio) studio.send({ cmd: "pickAt", x: pt.x, y: pt.y });
-      if (state.inspectMode) {
-        state.inspectMode = false;
-        btnInspect.classList.remove("active");
-        stage.classList.remove("inspecting");
-        if (studio) studio.send({ cmd: "setPickMode", enabled: false });
+      if (studio) {
+        studio.markCanvasPickPending();
+        studio.send({ cmd: "pickAt", x: pt.x, y: pt.y });
+      } else {
+        post("inspectClick", pt);
       }
       return;
     }
@@ -320,13 +332,21 @@
     });
   });
 
+  canvas.addEventListener("dblclick", (e) => {
+    if (state.mode !== "design" && !e.altKey) return;
+    e.preventDefault();
+    const pt = canvasCoordsFromEvent(e);
+    post("inspectClick", pt);
+  });
+
   canvas.addEventListener("pointermove", (e) => {
     const now = performance.now();
     if (now - state.lastMoveAt < 8 && (e.buttons || 0) === 0) return;
     state.lastMoveAt = now;
     const pt = canvasCoordsFromEvent(e);
-    if (state.inspectMode && studio) {
-      studio.send({ cmd: "hoverAt", x: pt.x, y: pt.y });
+    if (state.mode === "design") {
+      if (studio) studio.send({ cmd: "hoverAt", x: pt.x, y: pt.y });
+      return;
     }
     post("pointerMove", pt);
   });
@@ -337,7 +357,9 @@
         canvas.releasePointerCapture(e.pointerId);
       }
     } catch (_) {}
-    post("pointerUp", canvasCoordsFromEvent(e));
+    if (state.mode !== "design") {
+      post("pointerUp", canvasCoordsFromEvent(e));
+    }
   });
 
   canvas.addEventListener("pointerleave", () => {
@@ -382,12 +404,26 @@
   bindOverlayButton(ovFps, "fps");
   bindOverlayButton(ovHit, "hit");
 
-  btnInspect.addEventListener("click", () => {
-    state.inspectMode = !state.inspectMode;
-    btnInspect.classList.toggle("active", state.inspectMode);
-    stage.classList.toggle("inspecting", state.inspectMode);
-    if (studio) studio.send({ cmd: "setPickMode", enabled: state.inspectMode });
-  });
+  function setInteractionMode(nextMode) {
+    state.mode = nextMode === "run" ? "run" : "design";
+    const isDesign = state.mode === "design";
+    if (btnModeDesign) btnModeDesign.classList.toggle("active", isDesign);
+    if (btnModeRun) btnModeRun.classList.toggle("active", !isDesign);
+    stage.classList.toggle("inspecting", isDesign);
+    canvas.style.cursor = isDesign ? "crosshair" : "default";
+    if (studio) studio.send({ cmd: "setPickMode", enabled: isDesign });
+  }
+
+  if (btnModeDesign) btnModeDesign.addEventListener("click", () => setInteractionMode("design"));
+  if (btnModeRun) btnModeRun.addEventListener("click", () => setInteractionMode("run"));
+
+  if (btnPin) {
+    btnPin.addEventListener("click", () => {
+      state.pinned = !state.pinned;
+      btnPin.classList.toggle("active", state.pinned);
+      post("setPinned", { pinned: state.pinned });
+    });
+  }
 
   btnRestart.addEventListener("click", () => {
     post("restart");
@@ -401,6 +437,7 @@
 
   const studio = window.__KRUI_STUDIO__ ? window.__KRUI_STUDIO__.create(post, scheduleResize) : null;
   if (studio) studio.setDeviceFrame(state.deviceFrame);
+  setInteractionMode("design");
 
   function scheduleResize() {
     if (state.deviceFrame !== "none") return;
@@ -427,6 +464,15 @@
       paintKrfrFrame(msg.data);
       return;
     }
+    if (msg.type === "targetChanged") {
+      if (targetFilePill) {
+        targetFilePill.textContent = msg.fileName || "--";
+        targetFilePill.title = msg.path || "";
+      }
+      state.pinned = Boolean(msg.pinned);
+      if (btnPin) btnPin.classList.toggle("active", state.pinned);
+      return;
+    }
     switch (msg.kind) {
       case "building":
         toolbarPill.textContent = `Building ${msg.target || ""}...`;
@@ -450,5 +496,6 @@
   });
 
   post("webviewReady");
+  if (studio) studio.send({ cmd: "setPickMode", enabled: state.mode === "design" });
   scheduleResize();
 })();

@@ -1,7 +1,7 @@
-//! MVVM dependency extraction primitives (`FromAppState`, `AppStateExt`).
+//! State-holder dependency extraction primitives (`FromAppState`, `AppStateExt`).
 //!
 //! Business/service holders declare `#[state_holder]` or `#[state_holder(from = AppState)]`
-//! with transparent `Signal<T>`, `Computed<T>`, and `Callback<T>` fields instead of `Command`.
+//! with transparent `Signal<T>`, `Computed<T>`, `Resource<T>`, and `Callback<T>` fields.
 
 use krui_ui_types::AllowFromAppState;
 

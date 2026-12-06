@@ -3,7 +3,7 @@
 use crate::panel_bridge::PanelBridgeServer;
 use crate::panel_codec::PanelEditorCmd;
 use crate::panel_studio_json::parse_studio_cmd_json;
-use crate::{collect_path_fingerprints, normalize_virtual_key, tracked_doc_paths};
+use crate::{normalize_virtual_key, tracked_doc_paths};
 use krui_compiler::VirtualBufferMap;
 use krui_core::{
     ActiveBackendKind, GpuResourceLimits, KeyInfo, Mods, RenderBackendPreference,
@@ -15,7 +15,9 @@ use krui_renderer::AdaptiveRenderer;
 use krui_style::{ColorScheme, ColorSchemePreference};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
+
+const DISK_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Standalone `.krui` / component studio host streaming `"KRFR"`, `stateSync`, and `studioSync`
 /// directly over [`PanelBridgeServer`] without spawning a workspace Rust binary.
@@ -24,7 +26,8 @@ pub struct StandalonePanelStudioHost {
     renderer: AdaptiveRenderer,
     watched_krui: PathBuf,
     virtual_buffers: VirtualBufferMap,
-    fingerprints: HashMap<PathBuf, (Option<SystemTime>, u64)>,
+    disk_meta: HashMap<PathBuf, (Option<SystemTime>, u64)>,
+    last_disk_poll: Instant,
     frame_seq: u32,
     last_krfr_bytes: Vec<u8>,
     scheme_pref: ColorSchemePreference,
@@ -69,17 +72,19 @@ impl StandalonePanelStudioHost {
         let renderer = AdaptiveRenderer::new(
             w.max(1),
             h.max(1),
-            RenderBackendPreference::ForceTinySkia,
+            RenderBackendPreference::Auto,
             GpuResourceLimits::default(),
         );
+        let virtual_buffers = HashMap::new();
         let tracked = collect_studio_tracked_paths(&watched_krui, &studio);
-        let fingerprints = collect_path_fingerprints(&tracked);
+        let disk_meta = collect_disk_meta(&tracked, &virtual_buffers);
         let host = Self {
             studio,
             renderer,
             watched_krui,
-            virtual_buffers: HashMap::new(),
-            fingerprints,
+            virtual_buffers,
+            disk_meta,
+            last_disk_poll: Instant::now(),
             frame_seq: 0,
             last_krfr_bytes: Vec::new(),
             scheme_pref: ColorSchemePreference::System,
@@ -118,14 +123,14 @@ impl StandalonePanelStudioHost {
         bridge.broadcast_studio_sync(&self.studio.snapshot());
     }
 
-    /// Executes one non-blocking host step: accepts clients, applies editor/studio commands,
-    /// checks disk fingerprint changes, renders `"KRFR"`, and broadcasts frames + `studioSync`.
+    /// Executes one non-blocking host step: accepts clients, applies coalesced editor/studio
+    /// commands, checks disk metadata changes, renders `"KRFR"`, and broadcasts frames + `studioSync`.
     pub fn step_with_bridge(&mut self, bridge: &mut PanelBridgeServer) -> bool {
         bridge.accept_and_flush();
         let cmds = bridge.poll_client_cmds();
         let had_cmds = !cmds.is_empty();
-        for cmd in cmds {
-            self.handle_editor_cmd(bridge, cmd);
+        if had_cmds {
+            self.apply_coalesced_cmds(bridge, cmds);
         }
         let disk_changed = self.poll_disk_changes(bridge);
         if self.emit_pending || !self.has_rendered() {
@@ -141,18 +146,114 @@ impl StandalonePanelStudioHost {
         self.frame_seq > 0
     }
 
-    fn handle_editor_cmd(&mut self, bridge: &mut PanelBridgeServer, cmd: PanelEditorCmd) {
+    fn apply_coalesced_cmds(&mut self, bridge: &mut PanelBridgeServer, cmds: Vec<PanelEditorCmd>) {
+        let mut batch = CoalescedBatch::default();
+        for cmd in cmds {
+            self.queue_or_apply_cmd(bridge, cmd, &mut batch);
+        }
+        self.flush_pending_batch(bridge, &mut batch);
+    }
+
+    fn queue_or_apply_cmd(
+        &mut self,
+        bridge: &mut PanelBridgeServer,
+        cmd: PanelEditorCmd,
+        batch: &mut CoalescedBatch,
+    ) {
+        match cmd {
+            PanelEditorCmd::Resize { width, height } => {
+                batch.pending_resize = Some((width, height));
+            }
+            PanelEditorCmd::PointerMove { x, y } => {
+                batch.pending_pointer_move = Some((x, y));
+            }
+            PanelEditorCmd::BufferUpdate { path, content } => {
+                let p = Path::new(&path);
+                set_normalized_virtual(&mut self.virtual_buffers, p, content);
+                remove_normalized_meta(&mut self.disk_meta, p);
+                batch.needs_reload = true;
+            }
+            PanelEditorCmd::BufferSaved { path } => {
+                remove_normalized_virtual(&mut self.virtual_buffers, Path::new(&path));
+                batch.needs_meta_refresh = true;
+                batch.needs_reload = true;
+            }
+            PanelEditorCmd::SwitchTarget { path } => {
+                batch.pending_switch = Some(PathBuf::from(path));
+                batch.needs_reload = false;
+                batch.needs_meta_refresh = true;
+            }
+            PanelEditorCmd::Restart => {
+                batch.needs_reload = true;
+            }
+            other => {
+                self.flush_pending_source(bridge, batch);
+                if matches!(
+                    other,
+                    PanelEditorCmd::InspectClick { .. }
+                        | PanelEditorCmd::PointerDown { .. }
+                        | PanelEditorCmd::PointerUp { .. }
+                        | PanelEditorCmd::PointerLeave
+                        | PanelEditorCmd::Wheel { .. }
+                ) {
+                    self.flush_pending_viewport_and_pointer(batch);
+                }
+                self.apply_immediate_cmd(bridge, other);
+            }
+        }
+    }
+
+    fn flush_pending_source(
+        &mut self,
+        bridge: &mut PanelBridgeServer,
+        batch: &mut CoalescedBatch,
+    ) {
+        if let Some(new_path) = batch.pending_switch.take() {
+            batch.needs_reload = false;
+            batch.needs_meta_refresh = false;
+            let _ = self.switch_target(bridge, &new_path);
+            return;
+        }
+        if batch.needs_meta_refresh {
+            batch.needs_meta_refresh = false;
+            self.refresh_disk_meta();
+        }
+        if batch.needs_reload {
+            batch.needs_reload = false;
+            let _ = self.reload_from_active_source(bridge);
+            self.refresh_disk_meta();
+            self.emit_pending = true;
+            self.force_krfr = true;
+        }
+    }
+
+    fn flush_pending_viewport_and_pointer(&mut self, batch: &mut CoalescedBatch) {
+        if let Some((width, height)) = batch.pending_resize.take() {
+            if matches!(
+                self.studio.artboard().preset,
+                krui_preview::ArtboardPreset::Custom { .. }
+            ) {
+                self.studio
+                    .set_custom_size(u32::from(width), u32::from(height));
+                self.emit_pending = true;
+            }
+        }
+        if let Some((x, y)) = batch.pending_pointer_move.take() {
+            self.dispatch_input_cmd(PanelEditorCmd::PointerMove { x, y });
+        }
+    }
+
+    fn flush_pending_batch(&mut self, bridge: &mut PanelBridgeServer, batch: &mut CoalescedBatch) {
+        self.flush_pending_source(bridge, batch);
+        self.flush_pending_viewport_and_pointer(batch);
+    }
+
+    fn apply_immediate_cmd(&mut self, bridge: &mut PanelBridgeServer, cmd: PanelEditorCmd) {
         match cmd {
             PanelEditorCmd::Shutdown => self.shutdown_requested = true,
             PanelEditorCmd::RequestRefresh => {
                 self.emit_pending = true;
                 self.force_krfr = true;
-            }
-            PanelEditorCmd::Resize { width, height } => {
-                if matches!(self.studio.artboard().preset, krui_preview::ArtboardPreset::Custom { .. }) {
-                    self.studio.set_custom_size(u32::from(width), u32::from(height));
-                    self.emit_pending = true;
-                }
             }
             PanelEditorCmd::SetColorScheme { slug } => {
                 self.scheme_pref = parse_scheme(&slug);
@@ -162,37 +263,25 @@ impl StandalonePanelStudioHost {
                 self.emit_pending = true;
                 self.force_krfr = true;
             }
-            PanelEditorCmd::Restart => {
-                let _ = self.reload_from_active_source(bridge);
-                self.emit_pending = true;
-                self.force_krfr = true;
-            }
             PanelEditorCmd::InspectClick { x, y } => {
                 if let Some(detail) = self.studio.pick_artboard(x, y) {
                     if detail.source_line > 0 {
-                        bridge.broadcast_jump_to_source(
-                            &self.watched_krui.to_string_lossy(),
+                        let file = detail
+                            .source_file
+                            .as_deref()
+                            .map(str::to_string)
+                            .unwrap_or_else(|| self.watched_krui.to_string_lossy().into_owned());
+                        bridge.broadcast_jump_to_source_range(
+                            &file,
                             detail.source_line as usize,
                             detail.source_column.max(1) as usize,
+                            detail.end_line as usize,
+                            detail.end_column as usize,
                             &detail.tag,
                             detail.element_id.as_deref(),
                         );
                     }
                 }
-                self.emit_pending = true;
-                self.force_krfr = true;
-            }
-            PanelEditorCmd::BufferUpdate { path, content } => {
-                set_normalized_virtual(&mut self.virtual_buffers, Path::new(&path), content);
-                let _ = self.reload_from_active_source(bridge);
-                self.emit_pending = true;
-                self.force_krfr = true;
-            }
-            PanelEditorCmd::BufferSaved { path } => {
-                remove_normalized_virtual(&mut self.virtual_buffers, Path::new(&path));
-                self.refresh_fingerprints();
-                let _ = self.reload_from_active_source(bridge);
-                self.refresh_fingerprints();
                 self.emit_pending = true;
                 self.force_krfr = true;
             }
@@ -307,6 +396,39 @@ impl StandalonePanelStudioHost {
         self.emit_pending = true;
     }
 
+    fn switch_target(&mut self, bridge: &mut PanelBridgeServer, new_path: &Path) -> bool {
+        self.watched_krui = new_path.to_path_buf();
+        let res = self
+            .studio
+            .switch_target_file(new_path, Some(&self.virtual_buffers), None);
+        self.studio
+            .tree_mut()
+            .set_color_scheme_preference(self.scheme_pref);
+        self.refresh_disk_meta();
+        self.emit_pending = true;
+        self.force_krfr = true;
+        match res {
+            Ok(_) => {
+                let len = lookup_virtual(&self.virtual_buffers, &self.watched_krui).map_or_else(
+                    || std::fs::metadata(&self.watched_krui).map_or(0, |m| m.len() as usize),
+                    str::len,
+                );
+                bridge.broadcast_compile_result(&self.watched_krui, &Ok(len));
+                true
+            }
+            Err(banner) => {
+                let ce = krui_compiler::CompileError::new(
+                    banner.line as usize,
+                    banner.column as usize,
+                    banner.message,
+                )
+                .with_file(PathBuf::from(banner.file));
+                bridge.broadcast_compile_result(&self.watched_krui, &Err(ce));
+                false
+            }
+        }
+    }
+
     fn reload_from_active_source(&mut self, bridge: &mut PanelBridgeServer) -> bool {
         let src = lookup_virtual(&self.virtual_buffers, &self.watched_krui)
             .map(str::to_string)
@@ -331,22 +453,27 @@ impl StandalonePanelStudioHost {
     }
 
     fn poll_disk_changes(&mut self, bridge: &mut PanelBridgeServer) -> bool {
-        let tracked = collect_studio_tracked_paths(&self.watched_krui, &self.studio);
-        let cur = collect_path_fingerprints(&tracked);
-        if cur == self.fingerprints {
+        if self.last_disk_poll.elapsed() < DISK_POLL_INTERVAL {
             return false;
         }
-        self.fingerprints = cur;
+        self.last_disk_poll = Instant::now();
+        let tracked = collect_studio_tracked_paths(&self.watched_krui, &self.studio);
+        let cur = collect_disk_meta(&tracked, &self.virtual_buffers);
+        if cur == self.disk_meta {
+            return false;
+        }
+        self.disk_meta = cur;
         let _ = self.reload_from_active_source(bridge);
-        self.refresh_fingerprints();
+        self.refresh_disk_meta();
         self.emit_pending = true;
         self.force_krfr = true;
         true
     }
 
-    fn refresh_fingerprints(&mut self) {
+    fn refresh_disk_meta(&mut self) {
         let tracked = collect_studio_tracked_paths(&self.watched_krui, &self.studio);
-        self.fingerprints = collect_path_fingerprints(&tracked);
+        self.disk_meta = collect_disk_meta(&tracked, &self.virtual_buffers);
+        self.last_disk_poll = Instant::now();
     }
 
     fn render_and_push(&mut self, bridge: &mut PanelBridgeServer) {
@@ -410,6 +537,36 @@ fn collect_studio_tracked_paths(watched_krui: &Path, studio: &StudioSession) -> 
         )
     });
     tracked_doc_paths(watched_krui, css, comps)
+}
+
+#[derive(Default)]
+struct CoalescedBatch {
+    pending_switch: Option<PathBuf>,
+    pending_resize: Option<(u16, u16)>,
+    pending_pointer_move: Option<(f32, f32)>,
+    needs_reload: bool,
+    needs_meta_refresh: bool,
+}
+
+fn collect_disk_meta(
+    paths: &[PathBuf],
+    vbufs: &VirtualBufferMap,
+) -> HashMap<PathBuf, (Option<SystemTime>, u64)> {
+    paths
+        .iter()
+        .filter(|p| lookup_virtual(vbufs, p).is_none())
+        .map(|p| {
+            let meta = std::fs::metadata(p).ok();
+            let modified = meta.as_ref().and_then(|m| m.modified().ok());
+            let len = meta.map_or(0, |m| m.len());
+            (p.clone(), (modified, len))
+        })
+        .collect()
+}
+
+fn remove_normalized_meta(map: &mut HashMap<PathBuf, (Option<SystemTime>, u64)>, path: &Path) {
+    let needle = normalize_virtual_key(path);
+    map.retain(|k, _| normalize_virtual_key(k) != needle);
 }
 
 fn set_normalized_virtual(map: &mut VirtualBufferMap, path: &Path, content: String) {

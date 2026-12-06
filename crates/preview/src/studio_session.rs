@@ -6,6 +6,7 @@ pub use crate::studio_shell::{
     StudioInspectorShellRegistry, StudioReloadKind, StudioSnapshot,
 };
 
+use crate::design_context::{component_at_line, has_only_component_declarations, DesignContext};
 use crate::inspector::{
     collect_document_node_metadata, invoke_registry_action, mutate_registry_field,
     InspectorNodeMeta,
@@ -15,11 +16,11 @@ use crate::studio_artboard::{
     ArtboardPreset, ArtboardViewport, DiagnosticBannerState, ResizeHandleKind,
 };
 use crate::studio_inspector::{draw_studio_overlays, SelectedNodeDetail, StudioInspectorState};
-use crate::style_patch::try_hot_patch_compiled_styles_in_place;
+use crate::style_patch::apply_studio_style_patch_in_place;
 use crate::synthetic_registry::{
-    compile_studio_krui_source, list_declared_components, SyntheticRegistry,
+    compile_studio_krui_with_context, list_declared_components, SyntheticRegistry,
 };
-use crate::{mount_compiled_document_with_registry, try_reload_compiled_document_with_registry};
+use crate::{mount_compiled_document_with_registry, reload_studio_document_unchecked};
 use krui_compiler::{CompiledDocument, VirtualBufferMap};
 use krui_core::{CallError, PaintScene, RegistryRef, Value, ViewTree};
 use krui_text::TextEngine;
@@ -39,6 +40,8 @@ pub struct StudioSession {
     diagnostic: Option<DiagnosticBannerState>,
     source_path: Option<PathBuf>,
     last_source: String,
+    default_theme: Option<String>,
+    manual_isolate: bool,
     reload_count: u64,
     style_patch_count: u64,
     text_engine: Option<TextEngine>,
@@ -52,8 +55,9 @@ impl StudioSession {
         preset: ArtboardPreset,
         isolate_component: Option<String>,
     ) -> Result<Self, DiagnosticBannerState> {
-        let doc = compile_studio_krui_source(path, source, None, isolate_component.as_deref())
-            .map_err(|e| DiagnosticBannerState::from_compile_error(&e, path))?;
+        let (doc, ctx) =
+            compile_studio_krui_with_context(path, source, None, isolate_component.as_deref())
+                .map_err(|e| DiagnosticBannerState::from_compile_error(&e, path))?;
         let syn = Rc::new(SyntheticRegistry::from_document(&doc));
         let reg: RegistryRef = syn.clone();
         let mut session = Self::mount_compiled(
@@ -62,8 +66,7 @@ impl StudioSession {
             doc,
             reg,
             Some(syn),
-            preset,
-            isolate_component,
+            (preset, isolate_component, ctx),
         );
         session.relayout_now();
         Ok(session)
@@ -77,10 +80,17 @@ impl StudioSession {
         preset: ArtboardPreset,
         isolate_component: Option<String>,
     ) -> Result<Self, DiagnosticBannerState> {
-        let doc = compile_studio_krui_source(path, source, None, isolate_component.as_deref())
-            .map_err(|e| DiagnosticBannerState::from_compile_error(&e, path))?;
-        let mut session =
-            Self::mount_compiled(path, source, doc, registry, None, preset, isolate_component);
+        let (doc, ctx) =
+            compile_studio_krui_with_context(path, source, None, isolate_component.as_deref())
+                .map_err(|e| DiagnosticBannerState::from_compile_error(&e, path))?;
+        let mut session = Self::mount_compiled(
+            path,
+            source,
+            doc,
+            registry,
+            None,
+            (preset, isolate_component, ctx),
+        );
         session.relayout_now();
         Ok(session)
     }
@@ -107,13 +117,17 @@ impl StudioSession {
         doc: CompiledDocument,
         registry: RegistryRef,
         synthetic: Option<Rc<SyntheticRegistry>>,
-        preset: ArtboardPreset,
-        isolate_component: Option<String>,
+        config: (ArtboardPreset, Option<String>, DesignContext),
     ) -> Self {
+        let (preset, isolate_component, ctx) = config;
         let mut tree = ViewTree::new();
+        tree.set_root_attribute("data-theme", ctx.default_theme.as_deref());
         let _ = mount_compiled_document_with_registry(&mut tree, &doc, registry.clone());
         let doc_meta = collect_document_node_metadata(&doc);
         let available_components = list_declared_components(source);
+        let manual_isolate = isolate_component
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
         let mut artboard = ArtboardViewport::new(preset);
         artboard.set_isolated_component(isolate_component);
         Self {
@@ -128,6 +142,8 @@ impl StudioSession {
             diagnostic: None,
             source_path: path.map(Path::to_path_buf),
             last_source: source.to_string(),
+            default_theme: ctx.default_theme,
+            manual_isolate,
             reload_count: 0,
             style_patch_count: 0,
             text_engine: None,
@@ -141,7 +157,7 @@ impl StudioSession {
         source: &str,
         vbufs: Option<&VirtualBufferMap>,
     ) -> Result<StudioReloadKind, DiagnosticBannerState> {
-        let doc = compile_studio_krui_source(
+        let (doc, ctx) = compile_studio_krui_with_context(
             self.source_path.as_deref(),
             source,
             vbufs,
@@ -153,7 +169,62 @@ impl StudioSession {
             self.diagnostic = Some(banner.clone());
             banner
         })?;
+        if self.default_theme != ctx.default_theme {
+            self.default_theme = ctx.default_theme;
+            self.tree
+                .set_root_attribute("data-theme", self.default_theme.as_deref());
+        }
         self.apply_compiled_doc(doc, Some(source.to_string()))
+    }
+
+    /// Switches this studio session to a new `.krui` file without recreating the process or renderer.
+    pub fn switch_target_file(
+        &mut self,
+        new_path: &Path,
+        vbufs: Option<&VirtualBufferMap>,
+        isolate_component: Option<String>,
+    ) -> Result<StudioReloadKind, DiagnosticBannerState> {
+        let src = read_target_with_virtual(new_path, vbufs).map_err(|e| {
+            let banner = DiagnosticBannerState {
+                file: new_path.to_string_lossy().into_owned(),
+                line: 1,
+                column: 1,
+                message: format!("Failed to read `{}`: {e}", new_path.display()),
+                recovery_active: false,
+            };
+            self.source_path = Some(new_path.to_path_buf());
+            self.diagnostic = Some(banner.clone());
+            banner
+        })?;
+        self.source_path = Some(new_path.to_path_buf());
+        self.manual_isolate = isolate_component
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+        self.artboard.set_isolated_component(isolate_component);
+        self.inspector = StudioInspectorState::default();
+        let (doc, ctx) = compile_studio_krui_with_context(
+            Some(new_path),
+            &src,
+            vbufs,
+            self.artboard.isolated_component.as_deref(),
+        )
+        .map_err(|err| {
+            let banner = DiagnosticBannerState::from_compile_error(&err, Some(new_path));
+            self.last_source = src.clone();
+            self.available_components = list_declared_components(&src);
+            self.diagnostic = Some(banner.clone());
+            banner
+        })?;
+        if self.synthetic.is_some() {
+            let fresh = Rc::new(SyntheticRegistry::from_document(&doc));
+            self.registry = fresh.clone();
+            self.synthetic = Some(fresh);
+        }
+        self.default_theme = ctx.default_theme;
+        self.tree
+            .set_root_attribute("data-theme", self.default_theme.as_deref());
+        self.last_doc = None;
+        self.apply_compiled_doc(doc, Some(src))
     }
 
     /// Applies an already-compiled document, preserving synthetic values and clearing diagnostics.
@@ -190,8 +261,7 @@ impl StudioSession {
         doc: &CompiledDocument,
     ) -> Result<StudioReloadKind, DiagnosticBannerState> {
         if let Some(prev) = &self.last_doc {
-            match try_hot_patch_compiled_styles_in_place(&mut self.tree, prev, doc, &self.registry)
-            {
+            match apply_studio_style_patch_in_place(&mut self.tree, prev, doc, &self.registry) {
                 Ok(Some(_)) => {
                     self.style_patch_count += 1;
                     return Ok(StudioReloadKind::CssFastPatch);
@@ -205,10 +275,9 @@ impl StudioSession {
                 }
             }
         }
-        try_reload_compiled_document_with_registry(&mut self.tree, doc, self.registry.clone())
-            .map_err(|err| {
-                DiagnosticBannerState::from_compile_error(&err, self.source_path.as_deref())
-            })?;
+        reload_studio_document_unchecked(&mut self.tree, doc, self.registry.clone()).map_err(
+            |err| DiagnosticBannerState::from_compile_error(&err, self.source_path.as_deref()),
+        )?;
         Ok(StudioReloadKind::FullRemount)
     }
 
@@ -237,7 +306,9 @@ impl StudioSession {
                 Ok(true)
             }
             StudioCommand::IsolateComponent { name } => {
-                self.artboard.set_isolated_component(name);
+                let normalized = name.filter(|s| !s.trim().is_empty());
+                self.manual_isolate = normalized.is_some();
+                self.artboard.set_isolated_component(normalized);
                 let src = self.last_source.clone();
                 self.reload_source(&src, vbufs)
                     .map(|_| true)
@@ -251,6 +322,9 @@ impl StudioSession {
             StudioCommand::PickAt { x, y } => Ok(self.pick_artboard(x, y).is_some()),
             StudioCommand::SelectNodePath { path_key } => {
                 Ok(self.select_tree_node(path_key.as_deref()))
+            }
+            StudioCommand::SelectAtSource { file, line, column } => {
+                Ok(self.select_at_source_with_vbufs(file.as_deref(), line, column, vbufs))
             }
             StudioCommand::MutateField { path, kind, value } => {
                 let parsed = parse_studio_field_value(&kind, &value)?;
@@ -307,6 +381,58 @@ impl StudioSession {
     /// Selects a node in reverse from the visual tree panel by its structural `path_key`.
     pub fn select_tree_node(&mut self, path_key: Option<&str>) -> bool {
         self.inspector.select_by_path_key(&self.tree, path_key)
+    }
+
+    /// Selects the innermost live node (and repeated siblings) matching `(file, line, column)`,
+    /// automatically isolating the component under the cursor in multi-`<component>` files unless pinned.
+    pub fn select_at_source(&mut self, file: Option<&str>, line: u32, column: u32) -> bool {
+        self.select_at_source_with_vbufs(file, line, column, None)
+    }
+
+    /// Cursor-source synchronization with optional unsaved editor `vbufs` for automatic component isolation.
+    pub fn select_at_source_with_vbufs(
+        &mut self,
+        file: Option<&str>,
+        line: u32,
+        column: u32,
+        vbufs: Option<&VirtualBufferMap>,
+    ) -> bool {
+        let mut switched_component = false;
+        let same_target = match (self.source_path.as_deref(), file) {
+            (Some(watched), Some(f)) => {
+                let w_str = watched.to_string_lossy();
+                krui_compiler::source_paths_match(Some(w_str.as_ref()), Some(f))
+            }
+            (_, None) | (None, Some(_)) => true,
+        };
+        if same_target
+            && !self.manual_isolate
+            && self.available_components.len() > 1
+            && has_only_component_declarations(&self.last_source)
+        {
+            let desired = component_at_line(&self.last_source, line);
+            if desired != self.artboard.isolated_component {
+                self.artboard.set_isolated_component(desired);
+                let src = self.last_source.clone();
+                if self.reload_source(&src, vbufs).is_ok() {
+                    switched_component = true;
+                }
+            }
+        }
+        let watched = self
+            .source_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned());
+        self.relayout_now();
+        let selected = self.inspector.select_at_source(
+            &self.doc_meta,
+            &self.tree,
+            watched.as_deref(),
+            file,
+            line,
+            column,
+        );
+        switched_component || selected
     }
 
     /// Mutates a writable field in the active `Registry` and flushes reactive updates/layout.
@@ -438,4 +564,20 @@ impl StudioSession {
             .as_ref()
             .map_or_else(Vec::new, |s| s.action_log())
     }
+}
+
+fn read_target_with_virtual(
+    path: &Path,
+    vbufs: Option<&VirtualBufferMap>,
+) -> std::io::Result<String> {
+    if let Some(map) = vbufs {
+        let target_str = path.to_string_lossy();
+        for (k, v) in map {
+            let key_str = k.to_string_lossy();
+            if krui_compiler::source_paths_match(Some(key_str.as_ref()), Some(target_str.as_ref())) {
+                return Ok(v.clone());
+            }
+        }
+    }
+    std::fs::read_to_string(path)
 }

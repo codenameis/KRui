@@ -13,14 +13,14 @@ use winit::window::CursorGrabMode;
 
 impl<H: WindowEventHooks> StandardWindowHost<H> {
     fn current_ime_content_origin(&self) -> (f32, f32) {
-        #[cfg(feature = "preview")]
+        #[cfg(all(feature = "preview", debug_assertions))]
         {
             self.hot_reloader
                 .as_ref()
                 .and_then(|w| w.device_frame())
                 .map_or((0.0, 0.0), |f| f.content_origin())
         }
-        #[cfg(not(feature = "preview"))]
+        #[cfg(not(all(feature = "preview", debug_assertions)))]
         {
             (0.0, 0.0)
         }
@@ -132,7 +132,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         }
     }
     pub(crate) fn map_logical_point_to_tree(&self, x: f32, y: f32) -> Option<(f32, f32)> {
-        #[cfg(feature = "preview")]
+        #[cfg(all(feature = "preview", debug_assertions))]
         if let Some(frame) = self.hot_reloader.as_ref().and_then(|w| w.device_frame()) {
             return frame.map_window_to_screen_point(x, y);
         }
@@ -150,7 +150,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
 
     pub(crate) fn map_cursor_for_capture_or_hover(&self) -> Option<(f32, f32)> {
         if self.hook_has_pointer_capture() || self.session.tree.captured_pointer_node().is_some() {
-            #[cfg(feature = "preview")]
+            #[cfg(all(feature = "preview", debug_assertions))]
             if let Some(frame) = self.hot_reloader.as_ref().and_then(|w| w.device_frame()) {
                 return Some(
                     frame

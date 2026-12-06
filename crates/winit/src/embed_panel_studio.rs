@@ -110,6 +110,14 @@ impl EmbeddedPanelStudioState {
                     .select_by_path_key(&session.tree, path_key.as_deref());
                 true
             }
+            StudioCommand::SelectAtSource { file, line, column } => self.inspector.select_at_source(
+                &self.doc_meta,
+                &session.tree,
+                None,
+                file.as_deref(),
+                line,
+                column,
+            ),
             StudioCommand::MutateField { path, kind, value } => {
                 session.reactive_session.enter(|| {
                     if let Ok(parsed) = parse_studio_field_value(&kind, &value) {

@@ -27,6 +27,12 @@ pub struct InspectedNodeInfo {
     pub source_line: u32,
     /// 1-based source column of the originating `.krui` opening tag (`0` if unknown).
     pub source_column: u32,
+    /// 1-based closing line covering `</tag>` or `/>` (`0` if unknown).
+    pub end_line: u32,
+    /// 1-based exclusive closing UTF-16 column after `>` (`0` if unknown).
+    pub end_column: u32,
+    /// Normalized originating `.krui` file path, when known.
+    pub source_file: Option<String>,
     /// Computed padding `(top, right, bottom, left)` in logical pixels.
     pub padding: (f32, f32, f32, f32),
     /// Resolved or authored margin `(top, right, bottom, left)` in logical pixels.
@@ -70,10 +76,46 @@ impl ViewTree {
 
     /// Sets the 1-based `.krui` source line and column on `node_id` (`#[cfg(feature = "preview")]`).
     pub fn set_node_source_span(&mut self, node_id: NodeId, line: u32, column: u32) {
+        self.set_node_source_span_full(node_id, None, line, column, 0, 0);
+    }
+
+    /// Sets the full originating `.krui` source span on `node_id` (`#[cfg(any(feature = "preview", feature = "studio-host"))]`).
+    pub fn set_node_source_span_full(
+        &mut self,
+        node_id: NodeId,
+        file: Option<&str>,
+        line: u32,
+        column: u32,
+        end_line: u32,
+        end_column: u32,
+    ) {
         let mut inner = self.inner.borrow_mut();
-        if let Some(node) = inner.node_mut(node_id) {
-            node.preview_source_span = (line, column);
+        if inner.node(node_id).is_none() {
+            return;
         }
+        let is_empty =
+            file.is_none() && line == 0 && column == 0 && end_line == 0 && end_column == 0;
+        let meta = &mut inner.dom.sparse_mut().preview_meta;
+        if is_empty {
+            let remove_entry = if let Some(entry) = meta.get_mut(&node_id) {
+                entry.source_span = None;
+                entry.path_key.is_empty()
+            } else {
+                false
+            };
+            if remove_entry {
+                meta.remove(&node_id);
+            }
+            return;
+        }
+        meta.entry(node_id).or_default().source_span =
+            Some(Box::new(crate::view_tree::sparse_tables::PreviewSourceSpan {
+                file: file.map(str::to_owned),
+                line,
+                column,
+                end_line,
+                end_column,
+            }));
     }
 }
 
@@ -144,17 +186,22 @@ fn collect_inspected_nodes(
         let mar = node.style.layout.margin;
         let bg = node.style.paint.background_color;
         let tc = node.style.paint.text_color;
+        let meta = inner.dom.sparse().preview_meta.get(&node_id);
+        let span = meta.and_then(|m| m.source_span.as_deref());
         out.push(InspectedNodeInfo {
             id: node.id,
             tag: node._tag.to_string(),
             element_id: node.element_id.clone(),
-            path_key: node.preview_path_key.clone(),
+            path_key: meta.map(|m| m.path_key.clone()).unwrap_or_default(),
             depth,
             world_rect: node.world_rect,
             text: node.text.clone(),
             is_interactive: node.role == SemanticRole::Button || node.role.is_focusable(),
-            source_line: node.preview_source_span.0,
-            source_column: node.preview_source_span.1,
+            source_line: span.map_or(0, |s| s.line),
+            source_column: span.map_or(0, |s| s.column),
+            end_line: span.map_or(0, |s| s.end_line),
+            end_column: span.map_or(0, |s| s.end_column),
+            source_file: span.and_then(|s| s.file.clone()),
             padding,
             margin: (mar.top, mar.right, mar.bottom, mar.left),
             border,

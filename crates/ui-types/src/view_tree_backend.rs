@@ -342,14 +342,14 @@ pub trait ViewTreeBackend: Sized {
     /// Sets a static `<svg src="...">` path resolved relative to `base_dir` on `node_id`.
     fn set_node_svg_src_in_dir(&mut self, node_id: Self::NodeId, base_dir: PathBuf, src: &str);
 
-    /// Reactively binds `<svg src="{expr}">` on `node_id`.
+    /// Reactively binds `<svg src={expr}>` on `node_id`.
     fn bind_dynamic_svg_src(
         &mut self,
         node_id: Self::NodeId,
         src_fn: impl Fn() -> String + 'static,
     );
 
-    /// Reactively binds `<svg src="{expr}">` resolved relative to `base_dir` on `node_id`.
+    /// Reactively binds `<svg src={expr}>` resolved relative to `base_dir` on `node_id`.
     fn bind_dynamic_svg_src_in_dir(
         &mut self,
         node_id: Self::NodeId,
@@ -357,14 +357,14 @@ pub trait ViewTreeBackend: Sized {
         src_fn: impl Fn() -> String + 'static,
     );
 
-    /// Reactively binds `<img src="{expr}">` on `node_id`.
+    /// Reactively binds `<img src={expr}>` on `node_id`.
     fn bind_dynamic_image_src(
         &mut self,
         node_id: Self::NodeId,
         src_fn: impl Fn() -> String + 'static,
     );
 
-    /// Reactively binds `<img src="{expr}">` resolved relative to `base_dir` on `node_id`.
+    /// Reactively binds `<img src={expr}>` resolved relative to `base_dir` on `node_id`.
     fn bind_dynamic_image_src_in_dir(
         &mut self,
         node_id: Self::NodeId,

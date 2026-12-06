@@ -4,7 +4,7 @@
 use crate::app_icon::WindowOptions;
 use crate::ime_adapter::{ime_event_from_winit, WinitImeStateCache};
 pub use crate::launch::{run_app_window, run_app_window_with_hooks, run_app_window_with_options};
-#[cfg(feature = "preview")]
+#[cfg(all(feature = "preview", debug_assertions))]
 use crate::preview;
 use crate::session::EngineSession;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
@@ -55,9 +55,9 @@ pub(crate) struct StandardWindowHost<H: WindowEventHooks> {
     pub(crate) last_caret_activity: Instant,
     pub(crate) resize_coalescer: ResizeCoalescer,
     pub(crate) deferred_redraw_at: Option<Instant>,
-    #[cfg(feature = "preview")]
+    #[cfg(all(feature = "preview", debug_assertions))]
     pub(crate) last_hot_reload_check: Instant,
-    #[cfg(feature = "preview")]
+    #[cfg(all(feature = "preview", debug_assertions))]
     pub(crate) hot_reloader: Option<preview::DevFileWatcher>,
 }
 
@@ -66,7 +66,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         let Some(_new_path_opt) = effect else {
             return;
         };
-        #[cfg(feature = "preview")]
+        #[cfg(all(feature = "preview", debug_assertions))]
         if let Some(new_path) = _new_path_opt {
             if new_path == "__force_reload__" {
                 if let Some(w) = &mut self.hot_reloader {
@@ -111,7 +111,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             .clamp(1.0 / 2000.0, 0.05);
         self.last_frame = now;
         let frame_start = Instant::now();
-        #[cfg(feature = "preview")]
+        #[cfg(all(feature = "preview", debug_assertions))]
         let (lw, lh) = self
             .hot_reloader
             .as_ref()
@@ -119,7 +119,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             .map_or((self.session.width, self.session.height), |f| {
                 f.safe_area_layout_size()
             });
-        #[cfg(not(feature = "preview"))]
+        #[cfg(not(all(feature = "preview", debug_assertions)))]
         let (lw, lh) = (self.session.width, self.session.height);
         let is_drag_sel = self.is_left_mouse_down;
         let session = &mut self.session;
@@ -179,7 +179,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             .session
             .reactive_session
             .enter(|| tree.build_paint_scene_with_damage_into(lw, lh, cached).1);
-        #[cfg(feature = "preview")]
+        #[cfg(all(feature = "preview", debug_assertions))]
         if let Some(watcher) = &mut self.hot_reloader {
             let build_us = _frame_start.elapsed().as_micros();
             let mut preview_scene = self.session.cached_scene.clone();
@@ -195,9 +195,9 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     }
 
     fn update_window_title_after_frame(&mut self, frame_us: u128) {
-        #[cfg(feature = "preview")]
+        #[cfg(all(feature = "preview", debug_assertions))]
         let reload_count = self.hot_reloader.as_ref().map_or(0, |w| w.reload_count());
-        #[cfg(not(feature = "preview"))]
+        #[cfg(not(all(feature = "preview", debug_assertions)))]
         let reload_count = 0_u64;
         if let Some(new_title) = self
             .hooks
@@ -210,7 +210,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     }
 
     fn poll_preview_watcher_if_due(&mut self, _now: Instant) {
-        #[cfg(feature = "preview")]
+        #[cfg(all(feature = "preview", debug_assertions))]
         if _now.duration_since(self.last_hot_reload_check).as_millis() >= 150 {
             self.last_hot_reload_check = _now;
             if let Some(watcher) = &mut self.hot_reloader {
@@ -258,7 +258,7 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
             arc_win.request_redraw();
             return;
         }
-        #[cfg(feature = "preview")]
+        #[cfg(all(feature = "preview", debug_assertions))]
         if let Some(frame) = self.hot_reloader.as_ref().and_then(|w| w.device_frame()) {
             let (ow, oh) = frame.outer_window_size();
             self.session.width = ow;
@@ -325,12 +325,12 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
         let is_input_focused = self.update_caret_blink(now);
         let idle_since_input = now.duration_since(self.last_caret_activity);
 
-        #[cfg(feature = "preview")]
+        #[cfg(all(feature = "preview", debug_assertions))]
         let has_watcher = self
             .hot_reloader
             .as_ref()
             .is_some_and(|w| w.needs_periodic_poll());
-        #[cfg(not(feature = "preview"))]
+        #[cfg(not(all(feature = "preview", debug_assertions)))]
         let has_watcher = false;
 
         let interval = active_monitor_interval(self.window.as_deref());
@@ -418,7 +418,7 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
                 self.session.reactive_session.enter(|| {
                     let _ = krui_signals::poll_async_tasks();
                 });
-                #[cfg(feature = "preview")]
+                #[cfg(all(feature = "preview", debug_assertions))]
                 if let Some(watcher) = &mut self.hot_reloader {
                     let tree = &mut self.session.tree;
                     let reloaded = self

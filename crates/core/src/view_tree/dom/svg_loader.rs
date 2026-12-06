@@ -33,12 +33,12 @@ impl ViewTree {
         self.apply_svg_src_once(node_id, Some(&base_dir), src);
     }
 
-    /// Reactively binds `<svg src="{expr}">` onto `node_id`.
+    /// Reactively binds `<svg src={expr}>` onto `node_id`.
     pub fn bind_dynamic_svg_src(&mut self, node_id: NodeId, getter: impl Fn() -> String + 'static) {
         self.bind_dynamic_svg_src_rc(node_id, None, Rc::new(getter));
     }
 
-    /// Reactively binds `<svg src="{expr}">` onto `node_id` resolving relative paths via `base_dir`.
+    /// Reactively binds `<svg src={expr}>` onto `node_id` resolving relative paths via `base_dir`.
     pub fn bind_dynamic_svg_src_in_dir(
         &mut self,
         node_id: NodeId,

@@ -178,3 +178,29 @@ fn assert_dynamic_class_patch_outcome(
         );
     }
 }
+
+#[cfg(feature = "preview")]
+struct ReleaseCheckHooks;
+#[cfg(feature = "preview")]
+impl WindowEventHooks for ReleaseCheckHooks {}
+
+#[cfg(feature = "preview")]
+#[test]
+fn embed_panel_driver_and_mode_are_inert_in_release() {
+    if cfg!(debug_assertions) {
+        assert!(!krui_winit::embed_panel::is_embed_panel_mode());
+    } else {
+        assert!(!krui_winit::embed_panel::is_embed_panel_mode());
+        let engine = EngineSession::new_isolated(320, 240, RenderBackendPreference::Auto);
+        assert!(
+            krui_winit::embed_panel::EmbeddedPanelDriver::new_connected(
+                engine,
+                None,
+                ReleaseCheckHooks,
+                "127.0.0.1:0",
+            )
+            .is_none(),
+            "release build must never connect EmbeddedPanelDriver even with `--features preview`"
+        );
+    }
+}

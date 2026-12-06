@@ -88,15 +88,30 @@ pub fn format_jump_to_source_json(
     tag: &str,
     id: Option<&str>,
 ) -> String {
+    format_jump_to_source_range_json(file, line, column, 0, 0, tag, id)
+}
+
+/// Formats `{"kind":"jumpToSource",...}` JSON including inclusive closing line/column span metadata.
+pub fn format_jump_to_source_range_json(
+    file: &str,
+    line: usize,
+    column: usize,
+    end_line: usize,
+    end_column: usize,
+    tag: &str,
+    id: Option<&str>,
+) -> String {
     let id_json = id.map_or_else(
         || "null".to_string(),
         |v| format!(r#""{}""#, json_escape(v)),
     );
     format!(
-        r#"{{"kind":"jumpToSource","file":"{}","line":{},"column":{},"tag":"{}","id":{}}}"#,
+        r#"{{"kind":"jumpToSource","file":"{}","line":{},"column":{},"endLine":{},"endColumn":{},"tag":"{}","id":{}}}"#,
         json_escape(file),
         line,
         column,
+        end_line,
+        end_column,
         json_escape(tag),
         id_json
     )

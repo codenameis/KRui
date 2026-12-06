@@ -530,13 +530,13 @@ impl ViewTreeBackend for ViewTree {
         ViewTree::set_node_animate_flip(self, node_id, enabled);
     }
 
-    #[cfg(feature = "preview")]
+    #[cfg(any(feature = "preview", feature = "studio-host"))]
     #[inline]
     fn set_node_preview_path_key(&mut self, node_id: Self::NodeId, path_key: impl Into<String>) {
         ViewTree::set_node_preview_path_key(self, node_id, path_key);
     }
 
-    #[cfg(feature = "preview")]
+    #[cfg(any(feature = "preview", feature = "studio-host"))]
     #[inline]
     fn set_preview_registry(&mut self, registry: krui_ui_types::RegistryRef) {
         ViewTree::set_preview_registry(self, registry);

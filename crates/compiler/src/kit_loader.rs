@@ -109,8 +109,11 @@ impl KitRegistry {
             extract_style_and_typed_links(&raw_source).map_err(|e| attach_kit_file(e, kit_path))?;
         let sub_kits =
             self.index_child_kits(&raw_source, &links, kit_path, crate_root, depth, ctx)?;
-        let (tpls, roots) =
+        let (mut tpls, roots) =
             parse_html_document(&html_text).map_err(|e| attach_kit_file(e, kit_path))?;
+        for tpl in &mut tpls {
+            crate::source_span::stamp_raw_node_spans(&mut tpl.body, &raw_source, Some(kit_path));
+        }
         if roots
             .iter()
             .any(|n| !matches!(n, RawHtmlNode::TextRun { text, .. } if text.trim().is_empty()))

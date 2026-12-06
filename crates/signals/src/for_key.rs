@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-/// Typed key extracted from `<for each="{...}" key="{...}">` without string formatting on integer or boolean keys.
+/// Typed key extracted from `<for each={...} key={...}>` without string formatting on integer or boolean keys.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum KruiForKey {
     /// Signed integer key.

@@ -285,9 +285,15 @@ fn collect_element_desc_fields(n: &CompiledNode, parent_tok: TokenStream2) -> Ve
     let slh = static_only_parts(&n.link_href);
     push_opt_str(&mut f, "link_href", slh.as_deref());
     if cfg!(feature = "preview") {
-        let (line, col) = (n.source_line, n.source_column);
-        f.push(quote!(source_line: #line));
-        f.push(quote!(source_column: #col));
+        let (line, col, end_line, end_col) =
+            (n.source_line, n.source_column, n.end_line, n.end_column);
+        f.push(quote!(#[cfg(all(debug_assertions, not(target_arch = "wasm32")))] source_line: #line));
+        f.push(quote!(#[cfg(all(debug_assertions, not(target_arch = "wasm32")))] source_column: #col));
+        f.push(quote!(#[cfg(all(debug_assertions, not(target_arch = "wasm32")))] end_line: #end_line));
+        f.push(quote!(#[cfg(all(debug_assertions, not(target_arch = "wasm32")))] end_column: #end_col));
+        if let Some(sf) = n.source_file.as_deref() {
+            f.push(quote!(#[cfg(all(debug_assertions, not(target_arch = "wasm32")))] source_file: ::std::option::Option::Some(#sf)));
+        }
     }
     f
 }
@@ -514,8 +520,15 @@ fn emit_element_dynamic_stmts(
             "",
         );
         out.push(quote! {
-            let #p_ident = #p_expr;
-            __tree.set_node_preview_path_key(__slots[#slot_idx], #p_ident.clone());
+            #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+            let #p_ident = {
+                let __p = #p_expr;
+                __tree.set_node_preview_path_key(__slots[#slot_idx], __p.clone());
+                __p
+            };
+            #[cfg(not(all(debug_assertions, not(target_arch = "wasm32"))))]
+            let #p_ident = "";
+            let _ = &#p_ident;
         });
     }
     let dyn_attrs = emit_dynamic_attr_bindings(n, span, loop_vars)?;

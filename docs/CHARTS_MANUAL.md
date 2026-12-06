@@ -64,10 +64,10 @@
 
     <!-- 클릭 토글 가능한 범례 알약 -->
     <div class="krui-chart-legend">
-        <for each="{item in ctrl.legend_items}" key="{item.id}">
+        <for each={item in ctrl.legend_items} key={item.id}>
             <button
                 class="krui-chart-legend-pill krui-chart-legend-pill-{item.visible}"
-                onclick="{vm.toggle_series(item.id)}"
+                onclick={state.toggle_series(item.id)}
             >
                 <div class="krui-chart-swatch" style="background-color: {item.color_css};"></div>
                 <span>{item.name}</span>
@@ -77,21 +77,21 @@
 
     <!-- 3계층 차트 무대 (400px: .krui-chart-stage / 300px: .krui-chart-stage-compact) -->
     <div class="krui-chart-stage">
-        <canvas class="krui-chart-layer-data" draw="{ctrl.data_draw}" />
+        <canvas class="krui-chart-layer-data" draw={ctrl.data_draw} />
         <canvas
             class="krui-chart-layer-overlay"
-            draw="{ctrl.overlay_draw}"
-            onpointerdown="{ctrl.on_pointer_down}"
-            onpointermove="{ctrl.on_pointer_move}"
-            onpointerup="{ctrl.on_pointer_up}"
-            onwheel="{ctrl.on_wheel}"
+            draw={ctrl.overlay_draw}
+            onpointerdown={ctrl.on_pointer_down}
+            onpointermove={ctrl.on_pointer_move}
+            onpointerup={ctrl.on_pointer_up}
+            onwheel={ctrl.on_wheel}
         />
         <div
             class="krui-chart-tooltip"
             style="transform: translateX({ctrl.tooltip_x}px) translateY({ctrl.tooltip_y}px); opacity: {ctrl.tooltip_opacity};"
         >
             <span class="krui-chart-tooltip-title">{ctrl.tooltip_title}</span>
-            <for each="{row in ctrl.tooltip_items}" key="{row.id}">
+            <for each={row in ctrl.tooltip_items} key={row.id}>
                 <div class="krui-chart-tooltip-row">
                     <span class="krui-chart-tooltip-name">{row.label}</span>
                     <span class="krui-chart-tooltip-val">{row.value}</span>
@@ -690,18 +690,18 @@ pivot.toggle_axis_flip(); // Vertical <-> Horizontal 전환
         <!-- 3면 XYZ 축, 바닥 그리드, 호버 헤일로, 드롭라인을 그리는 오버레이 캔버스 -->
         <canvas
             class="krui-chart-layer-overlay"
-            draw="{ctrl3d.overlay_draw}"
-            onpointerdown="{ctrl3d.on_pointer_down}"
-            onpointermove="{ctrl3d.on_pointer_move}"
-            onpointerup="{ctrl3d.on_pointer_up}"
-            onwheel="{ctrl3d.on_wheel}"
+            draw={ctrl3d.overlay_draw}
+            onpointerdown={ctrl3d.on_pointer_down}
+            onpointermove={ctrl3d.on_pointer_move}
+            onpointerup={ctrl3d.on_pointer_up}
+            onwheel={ctrl3d.on_wheel}
         />
         <div
             class="krui-chart-tooltip krui-chart-tooltip-dark"
             style="transform: translateX({ctrl3d.tooltip_x}px) translateY({ctrl3d.tooltip_y}px); opacity: {ctrl3d.tooltip_opacity};"
         >
             <span class="krui-chart-tooltip-title">{ctrl3d.tooltip_title}</span>
-            <for each="{row in ctrl3d.tooltip_items}" key="{row.id}">
+            <for each={row in ctrl3d.tooltip_items} key={row.id}>
                 <div class="krui-chart-tooltip-row">
                     <span class="krui-chart-tooltip-name">{row.label}</span>
                     <span class="krui-chart-tooltip-val">{row.value}</span>

@@ -38,7 +38,7 @@ impl fmt::Display for EvalError {
 
 impl std::error::Error for EvalError {}
 
-/// Scope overlay that binds the `<for each="{item in list}">` item variable `item_var` to a
+/// Scope overlay that binds the `<for each={item in list}>` item variable `item_var` to a
 /// reactive `Signal<Value>` while delegating all other lookups and calls to `parent`.
 pub struct ForItemScopeRegistry {
     parent: RegistryRef,

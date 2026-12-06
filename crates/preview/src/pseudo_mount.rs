@@ -134,7 +134,14 @@ pub(crate) fn mount_component_call_node(
     );
     tree.set_custom_tag(node_id, &call.name);
     tree.set_node_preview_path_key(node_id, path_str.clone());
-    tree.set_node_source_span(node_id, node.source_line, node.source_column);
+    tree.set_node_source_span_full(
+        node_id,
+        node.source_file.as_deref(),
+        node.source_line,
+        node.source_column,
+        node.end_line,
+        node.end_column,
+    );
     for (ch_idx, child) in call.children.iter().enumerate() {
         crate::mount_node_with_ctx(
             tree,

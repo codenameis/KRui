@@ -42,6 +42,8 @@ pub(crate) fn parse_if_construct(
     if sc {
         return Ok(RawHtmlNode::If {
             tag_offset,
+            end_offset: *cursor,
+            resolved_span: None,
             branches: vec![RawIfBranch {
                 condition: Some(first_cond),
                 children: Vec::new(),
@@ -65,6 +67,8 @@ pub(crate) fn parse_if_construct(
     consume_closing_tag(input, cursor, "if", false)?;
     Ok(RawHtmlNode::If {
         tag_offset,
+        end_offset: *cursor,
+        resolved_span: None,
         branches,
     })
 }
@@ -124,6 +128,8 @@ pub(crate) fn parse_for_construct(
     let empty_body = parse_optional_empty_block(input, cursor, in_text_flow)?;
     Ok(RawHtmlNode::For {
         tag_offset,
+        end_offset: *cursor,
+        resolved_span: None,
         item_var,
         list_expr,
         key_expr,
@@ -372,6 +378,8 @@ pub(crate) fn parse_component_node(
     Ok(RawHtmlNode::Component {
         name,
         tag_offset,
+        end_offset: *cursor,
+        resolved_span: None,
         attributes,
         children,
     })
@@ -416,6 +424,8 @@ pub(crate) fn parse_slot_node(
         name,
         fallback,
         tag_offset,
+        end_offset: *cursor,
+        resolved_span: None,
     })
 }
 

@@ -30,7 +30,7 @@ pub use args::{
     default_krui_path_for_target, parse_cli_args, resolve_effective_target, usage_text,
     CliParseError, ServeOptions, StudioServeConfig,
 };
-pub use panel_bridge::PanelBridgeServer;
+pub use panel_bridge::{should_run_standalone_studio, PanelBridgeServer};
 pub use panel_studio::StandalonePanelStudioHost;
 pub use process_stage::*;
 
@@ -154,8 +154,18 @@ impl ServeSession {
     }
 
     /// Compiles `watched_krui` (using unsaved `virtual_buffers` first, then disk) and broadcasts
-    /// either `PreviewCommand::Reload(ir_bytes)` or `PreviewCommand::CompileError(err)`.
+    /// either `PreviewCommand::Reload(ir_bytes)` or `PreviewCommand::CompileError(err)`,
+    /// refreshing disk fingerprints afterward.
     pub fn compile_and_broadcast(&mut self) -> Result<usize, CompileError> {
+        self.compile_and_broadcast_inner(true)
+    }
+
+    /// Compiles `watched_krui` from unsaved `virtual_buffers` without re-hashing disk files.
+    pub fn compile_virtual_and_broadcast(&mut self) -> Result<usize, CompileError> {
+        self.compile_and_broadcast_inner(false)
+    }
+
+    fn compile_and_broadcast_inner(&mut self, refresh_disk: bool) -> Result<usize, CompileError> {
         let src = read_text_with_vbuf_retry(&self.watched_krui, &self.virtual_buffers).map_err(
             |e| {
                 CompileError::new(
@@ -179,13 +189,17 @@ impl ServeSession {
                     .map_err(|e| CompileError::new(1, 1, e.to_string()))?;
                 let byte_len = bytes.len();
                 self.server.broadcast(&PreviewCommand::Reload(bytes));
-                self.refresh_file_fingerprints();
+                if refresh_disk {
+                    self.refresh_file_fingerprints();
+                }
                 Ok(byte_len)
             }
             Err(err) => {
                 self.server
                     .broadcast(&PreviewCommand::CompileError(err.clone()));
-                self.refresh_file_fingerprints();
+                if refresh_disk {
+                    self.refresh_file_fingerprints();
+                }
                 Err(err)
             }
         }

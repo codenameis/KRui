@@ -94,9 +94,15 @@ fn emit_if_branch_closure(
             None,
             &br_suffix,
         );
-        quote! { #[allow(unused_variables)] let #br_path_ident = #br_path_expr; }
+        quote! {
+            #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+            let #br_path_ident = #br_path_expr;
+            #[cfg(not(all(debug_assertions, not(target_arch = "wasm32"))))]
+            let #br_path_ident = "";
+            let _ = &#br_path_ident;
+        }
     } else {
-        quote! { #[allow(unused_variables)] let #br_path_ident = ""; }
+        quote! { let #br_path_ident = ""; let _ = &#br_path_ident; }
     };
     let mut br_idents = Vec::new();
     for ch in children {
@@ -136,9 +142,15 @@ fn emit_for_path_let(
             None,
             "",
         );
-        quote! { #[allow(unused_variables)] let #for_path_ident = #expr; }
+        quote! {
+            #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+            let #for_path_ident = #expr;
+            #[cfg(not(all(debug_assertions, not(target_arch = "wasm32"))))]
+            let #for_path_ident = "";
+            let _ = &#for_path_ident;
+        }
     } else {
-        quote! { #[allow(unused_variables)] let #for_path_ident = ""; }
+        quote! { let #for_path_ident = ""; let _ = &#for_path_ident; }
     }
 }
 
@@ -345,13 +357,25 @@ fn emit_for_body_closure(
     for ch in &cfor.body {
         collect_free_idents_from_node(ch, span, inner_vars, &mut body_idents)?;
     }
-    if cfg!(feature = "preview") {
-        for kid in key_idents {
-            if !body_idents.iter().any(|existing| existing == kid) {
-                body_idents.push(kid.clone());
-            }
-        }
-    }
+    let key_only_clones = if cfg!(feature = "preview") {
+        let key_only: Vec<Ident> = key_idents
+            .iter()
+            .filter(|kid| !body_idents.iter().any(|existing| existing == *kid))
+            .cloned()
+            .collect();
+        let stmts: Vec<TokenStream2> = key_only
+            .iter()
+            .map(|id| {
+                quote! {
+                    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+                    let #id = #id.clone();
+                }
+            })
+            .collect();
+        quote! { #(#stmts)* }
+    } else {
+        quote! {}
+    };
     let body_clones = emit_clone_lets(&body_idents);
     let (sub_body, root_slots) = emit_static_subblock_body(
         &cfor.body,
@@ -362,14 +386,21 @@ fn emit_for_body_closure(
         inner_vars,
     )?;
     let item_key_let = if cfg!(feature = "preview") {
-        quote! { #[allow(unused_variables)] let #item_for_key_ident = ::std::format!("{}", #key_tokens); }
+        quote! {
+            #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+            let #item_for_key_ident = ::std::format!("{}", #key_tokens);
+            #[cfg(not(all(debug_assertions, not(target_arch = "wasm32"))))]
+            let #item_for_key_ident = "";
+            let _ = &#item_for_key_ident;
+        }
     } else {
-        quote! { #[allow(unused_variables)] let #item_for_key_ident = ""; }
+        quote! { let #item_for_key_ident = ""; let _ = &#item_for_key_ident; }
     };
     Ok(quote! {{
         #body_clones
-        #[allow(unused_variables)]
+        #key_only_clones
         let #for_path_ident = #for_path_ident.clone();
+        let _ = &#for_path_ident;
         move |__tree: &mut ::krui::ViewTree, __parent: Option<::krui::NodeId>, #item_ident| -> ::std::vec::Vec<::krui::NodeId> {
             let _ = &#item_ident;
             #item_key_let
@@ -392,9 +423,15 @@ fn emit_for_empty_branch(
     }
     let empty_path_ident = format_ident!("__for_empty_path_{sibling_idx}");
     let empty_path_let = if cfg!(feature = "preview") {
-        quote! { #[allow(unused_variables)] let #empty_path_ident = ::std::format!("{}/empty", #for_path_ident); }
+        quote! {
+            #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+            let #empty_path_ident = ::std::format!("{}/empty", #for_path_ident);
+            #[cfg(not(all(debug_assertions, not(target_arch = "wasm32"))))]
+            let #empty_path_ident = "";
+            let _ = &#empty_path_ident;
+        }
     } else {
-        quote! { #[allow(unused_variables)] let #empty_path_ident = ""; }
+        quote! { let #empty_path_ident = ""; let _ = &#empty_path_ident; }
     };
     let mut empty_idents = Vec::new();
     for ch in empty_body {

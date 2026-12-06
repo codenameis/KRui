@@ -1,5 +1,9 @@
 //! Source wrapper and IR requirement scanner powering [`SyntheticRegistry`](crate::synthetic_registry::SyntheticRegistry).
 
+use crate::design_context::{
+    build_all_components_sheet_source, resolve_design_context, DesignContext,
+    ALL_COMPONENTS_ISOLATE_KEY,
+};
 use krui_compiler::{
     compile_krui_source, compile_krui_source_from_path, compile_krui_source_with_virtual_buffers,
     BinaryOp, CompileError, CompiledBoolAttr, CompiledDocument, CompiledNode, CompiledNodeKind,
@@ -49,12 +53,16 @@ pub fn list_declared_components(source: &str) -> Vec<String> {
     let mut idx = 0_usize;
     let bytes = source.as_bytes();
     while idx < bytes.len() {
+        if bytes[idx] != b'<' {
+            let step = source[idx..].chars().next().map_or(1, char::len_utf8);
+            idx += step;
+            continue;
+        }
         if let Some(next) = skip_comment_or_raw_block(source, idx) {
             idx = next;
             continue;
         }
-        if bytes[idx] == b'<'
-            && source[idx..].starts_with("<component")
+        if source[idx..].starts_with("<component")
             && bytes.get(idx + 10).is_some_and(u8::is_ascii_whitespace)
         {
             if let Some((tag_end, tag_slice)) = read_opening_tag_slice(source, idx) {
@@ -73,15 +81,29 @@ pub fn list_declared_components(source: &str) -> Vec<String> {
 }
 
 /// Compiles a standalone `.krui` page or component-only `.krui` file (optionally isolating one
-/// `<component name="...">`) into a [`CompiledDocument`].
-pub fn compile_studio_krui_source(
+/// `<component name="...">` or `"__all__"` sheet) and returns the compiled document alongside its
+/// inherited [`DesignContext`].
+pub fn compile_studio_krui_with_context(
     path: Option<&Path>,
     source: &str,
     vbufs: Option<&VirtualBufferMap>,
     isolate_component: Option<&str>,
-) -> Result<CompiledDocument, CompileError> {
+) -> Result<(CompiledDocument, DesignContext), CompileError> {
+    let ctx = path
+        .map(|p| resolve_design_context(p, source, vbufs))
+        .unwrap_or_default();
     if let Some(target_name) = isolate_component.map(str::trim).filter(|s| !s.is_empty()) {
         let declared = list_declared_components(source);
+        if target_name == ALL_COMPONENTS_ISOLATE_KEY {
+            let sheet_src = if declared.is_empty() {
+                source.to_string()
+            } else {
+                build_all_components_sheet_source(source, &declared)
+            };
+            let augmented = ctx.append_to_source(&sheet_src);
+            let doc = compile_rewritten_source(path, &augmented, vbufs)?;
+            return Ok((doc, ctx));
+        }
         if !declared.iter().any(|c| c == target_name) {
             let mut err = CompileError::new(
                 1,
@@ -94,17 +116,39 @@ pub fn compile_studio_krui_source(
             return Err(err);
         }
         let rewritten = build_isolated_component_source(source, target_name);
-        return compile_rewritten_source(path, &rewritten, vbufs);
+        let augmented = ctx.append_to_source(&rewritten);
+        let doc = compile_rewritten_source(path, &augmented, vbufs)?;
+        return Ok((doc, ctx));
     }
-    let doc = compile_rewritten_source(path, source, vbufs)?;
+    let augmented = ctx.append_to_source(source);
+    let doc = compile_rewritten_source(path, &augmented, vbufs)?;
     if doc.roots.is_empty() {
         let declared = list_declared_components(source);
+        if declared.len() > 1 {
+            let sheet_src = build_all_components_sheet_source(source, &declared);
+            let final_src = ctx.append_to_source(&sheet_src);
+            let sheet_doc = compile_rewritten_source(path, &final_src, vbufs)?;
+            return Ok((sheet_doc, ctx));
+        }
         if let Some(first) = declared.first() {
             let appended = format!("{source}\n<{first} />\n");
-            return compile_rewritten_source(path, &appended, vbufs);
+            let final_src = ctx.append_to_source(&appended);
+            let single_doc = compile_rewritten_source(path, &final_src, vbufs)?;
+            return Ok((single_doc, ctx));
         }
     }
-    Ok(doc)
+    Ok((doc, ctx))
+}
+
+/// Compiles a standalone `.krui` page or component-only `.krui` file (optionally isolating one
+/// `<component name="...">`) into a [`CompiledDocument`].
+pub fn compile_studio_krui_source(
+    path: Option<&Path>,
+    source: &str,
+    vbufs: Option<&VirtualBufferMap>,
+    isolate_component: Option<&str>,
+) -> Result<CompiledDocument, CompileError> {
+    compile_studio_krui_with_context(path, source, vbufs, isolate_component).map(|(doc, _)| doc)
 }
 
 fn compile_rewritten_source(
@@ -243,29 +287,48 @@ fn is_void_html_tag(tag_lower: &str) -> bool {
     matches!(tag_lower, "link" | "img" | "input" | "br" | "hr" | "meta")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HintStrength {
+    Heuristic,
+    Hard,
+}
+
+#[derive(Default)]
+struct ScanCollector {
+    out: CollectedRequirements,
+    strengths: BTreeMap<String, HintStrength>,
+}
+
 pub(crate) fn collect_doc_requirements(roots: &[CompiledNode]) -> CollectedRequirements {
-    let mut out = CollectedRequirements::default();
+    let mut collector = ScanCollector::default();
     let scope_vars = Vec::new();
     for node in roots {
-        scan_node(node, &scope_vars, None, &mut out);
+        scan_node(node, &scope_vars, None, &mut collector);
     }
-    out
+    collector.out
 }
 
 fn scan_node(
     node: &CompiledNode,
     loop_vars: &[String],
     mut item_col: Option<&mut SyntheticListSchema>,
-    out: &mut CollectedRequirements,
+    collector: &mut ScanCollector,
 ) {
     match &node.kind {
         CompiledNodeKind::If(cif) => {
             for br in &cif.branches {
                 if let Some(cond) = &br.condition {
-                    scan_expr(cond, SyntheticFieldKind::Bool, loop_vars, item_col.as_deref_mut(), out);
+                    scan_expr(
+                        cond,
+                        SyntheticFieldKind::Bool,
+                        HintStrength::Hard,
+                        loop_vars,
+                        item_col.as_deref_mut(),
+                        collector,
+                    );
                 }
                 for child in &br.children {
-                    scan_node(child, loop_vars, item_col.as_deref_mut(), out);
+                    scan_node(child, loop_vars, item_col.as_deref_mut(), collector);
                 }
             }
         }
@@ -284,26 +347,40 @@ fn scan_node(
                     };
                     let mut next_vars = loop_vars.to_vec();
                     next_vars.push(cfor.item_var.clone());
-                    scan_expr(&cfor.key, SyntheticFieldKind::String, loop_vars, Some(&mut schema), out);
+                    scan_expr(
+                        &cfor.key,
+                        SyntheticFieldKind::String,
+                        HintStrength::Heuristic,
+                        loop_vars,
+                        Some(&mut schema),
+                        collector,
+                    );
                     for child in &cfor.body {
-                        scan_node(child, &next_vars, Some(&mut schema), out);
+                        scan_node(child, &next_vars, Some(&mut schema), collector);
                     }
-                    out.lists.insert(list_path, schema);
+                    collector.out.lists.insert(list_path, schema);
                 }
             }
             for child in &cfor.empty_body {
-                scan_node(child, loop_vars, item_col.as_deref_mut(), out);
+                scan_node(child, loop_vars, item_col.as_deref_mut(), collector);
             }
         }
         CompiledNodeKind::ComponentCall(call) => {
             for prop in &call.props {
-                scan_expr(&prop.expr, SyntheticFieldKind::String, loop_vars, item_col.as_deref_mut(), out);
+                scan_expr(
+                    &prop.expr,
+                    SyntheticFieldKind::String,
+                    HintStrength::Heuristic,
+                    loop_vars,
+                    item_col.as_deref_mut(),
+                    collector,
+                );
             }
             for child in &call.children {
-                scan_node(child, loop_vars, item_col.as_deref_mut(), out);
+                scan_node(child, loop_vars, item_col.as_deref_mut(), collector);
             }
         }
-        CompiledNodeKind::Element => scan_element_node(node, loop_vars, item_col, out),
+        CompiledNodeKind::Element => scan_element_node(node, loop_vars, item_col, collector),
     }
 }
 
@@ -311,7 +388,7 @@ fn scan_element_node(
     node: &CompiledNode,
     loop_vars: &[String],
     mut item_col: Option<&mut SyntheticListSchema>,
-    out: &mut CollectedRequirements,
+    collector: &mut ScanCollector,
 ) {
     for part_list in [
         &node.text_parts,
@@ -321,10 +398,10 @@ fn scan_element_node(
         &node.class_parts,
         &node.dynamic_inline_style_parts,
     ] {
-        scan_parts(part_list, loop_vars, item_col.as_deref_mut(), out);
+        scan_parts(part_list, loop_vars, item_col.as_deref_mut(), collector);
     }
     for attr in &node.dynamic_attrs {
-        scan_parts(&attr.parts, loop_vars, item_col.as_deref_mut(), out);
+        scan_parts(&attr.parts, loop_vars, item_col.as_deref_mut(), collector);
     }
     for pb in &node.paint_bindings {
         let kind = match pb.slot {
@@ -334,14 +411,28 @@ fn scan_element_node(
             }
             _ => SyntheticFieldKind::Float,
         };
-        scan_expr(&pb.expr, kind, loop_vars, item_col.as_deref_mut(), out);
+        scan_expr(
+            &pb.expr,
+            kind,
+            HintStrength::Hard,
+            loop_vars,
+            item_col.as_deref_mut(),
+            collector,
+        );
     }
     for lb in &node.layout_bindings {
-        scan_expr(&lb.expr, SyntheticFieldKind::SizeFloat, loop_vars, item_col.as_deref_mut(), out);
+        scan_expr(
+            &lb.expr,
+            SyntheticFieldKind::SizeFloat,
+            HintStrength::Hard,
+            loop_vars,
+            item_col.as_deref_mut(),
+            collector,
+        );
     }
-    scan_element_events_and_controls(node, loop_vars, item_col.as_deref_mut(), out);
+    scan_element_events_and_controls(node, loop_vars, item_col.as_deref_mut(), collector);
     for child in &node.children {
-        scan_node(child, loop_vars, item_col.as_deref_mut(), out);
+        scan_node(child, loop_vars, item_col.as_deref_mut(), collector);
     }
 }
 
@@ -349,11 +440,18 @@ fn scan_element_events_and_controls(
     node: &CompiledNode,
     loop_vars: &[String],
     mut item_col: Option<&mut SyntheticListSchema>,
-    out: &mut CollectedRequirements,
+    collector: &mut ScanCollector,
 ) {
     for b_attr in [&node.disabled, &node.required, &node.checked].into_iter().flatten() {
         if let CompiledBoolAttr::Dynamic { expr, .. } = b_attr {
-            scan_expr(expr, SyntheticFieldKind::Bool, loop_vars, item_col.as_deref_mut(), out);
+            scan_expr(
+                expr,
+                SyntheticFieldKind::Bool,
+                HintStrength::Hard,
+                loop_vars,
+                item_col.as_deref_mut(),
+                collector,
+            );
         }
     }
     for (opt, kind) in [
@@ -363,23 +461,51 @@ fn scan_element_events_and_controls(
         (&node.canvas_draw, SyntheticFieldKind::CanvasDraw),
     ] {
         if let Some(expr) = opt {
-            scan_expr(expr, kind, loop_vars, item_col.as_deref_mut(), out);
+            scan_expr(
+                expr,
+                kind,
+                HintStrength::Hard,
+                loop_vars,
+                item_col.as_deref_mut(),
+                collector,
+            );
         }
     }
     for expr in [&node.on_click, &node.on_focus, &node.on_blur, &node.on_scroll, &node.on_submit, &node.on_reset]
         .into_iter()
         .flatten()
     {
-        scan_expr(expr, SyntheticFieldKind::Command, loop_vars, item_col.as_deref_mut(), out);
+        scan_expr(
+            expr,
+            SyntheticFieldKind::Command,
+            HintStrength::Hard,
+            loop_vars,
+            item_col.as_deref_mut(),
+            collector,
+        );
     }
     for expr in [&node.on_input, &node.on_change, &node.on_keydown].into_iter().flatten() {
-        scan_expr(expr, SyntheticFieldKind::InputHandler, loop_vars, item_col.as_deref_mut(), out);
+        scan_expr(
+            expr,
+            SyntheticFieldKind::InputHandler,
+            HintStrength::Hard,
+            loop_vars,
+            item_col.as_deref_mut(),
+            collector,
+        );
     }
     for expr in [&node.on_pointer_down, &node.on_pointer_up, &node.on_pointer_move, &node.on_context_menu]
         .into_iter()
         .flatten()
     {
-        scan_expr(expr, SyntheticFieldKind::PointerHandler, loop_vars, item_col.as_deref_mut(), out);
+        scan_expr(
+            expr,
+            SyntheticFieldKind::PointerHandler,
+            HintStrength::Hard,
+            loop_vars,
+            item_col.as_deref_mut(),
+            collector,
+        );
     }
 }
 
@@ -387,11 +513,18 @@ fn scan_parts(
     parts: &[CompiledTextPart],
     loop_vars: &[String],
     mut item_col: Option<&mut SyntheticListSchema>,
-    out: &mut CollectedRequirements,
+    collector: &mut ScanCollector,
 ) {
     for part in parts {
         if let CompiledTextPart::Dynamic { expr, .. } = part {
-            scan_expr(expr, SyntheticFieldKind::TextCall, loop_vars, item_col.as_deref_mut(), out);
+            scan_expr(
+                expr,
+                SyntheticFieldKind::TextCall,
+                HintStrength::Heuristic,
+                loop_vars,
+                item_col.as_deref_mut(),
+                collector,
+            );
         }
     }
 }
@@ -399,9 +532,10 @@ fn scan_parts(
 fn scan_expr(
     expr: &TemplateExpr,
     hint: SyntheticFieldKind,
+    strength: HintStrength,
     loop_vars: &[String],
     mut item_col: Option<&mut SyntheticListSchema>,
-    out: &mut CollectedRequirements,
+    collector: &mut ScanCollector,
 ) {
     match expr {
         TemplateExpr::Path(segs) if !segs.is_empty() => {
@@ -416,26 +550,27 @@ fn scan_expr(
                 return;
             }
             let path = segs.join(".");
-            insert_with_priority(&mut out.fields, normalize_hint(&path, hint), path);
+            let kind = normalize_hint(&path, hint);
+            insert_with_priority(&mut collector.out.fields, &mut collector.strengths, kind, strength, path);
         }
         TemplateExpr::Unary { op, expr: inner } => {
             let next_hint = if matches!(op, UnaryOp::Not) { SyntheticFieldKind::Bool } else { SyntheticFieldKind::Int };
-            scan_expr(inner, next_hint, loop_vars, item_col, out);
+            scan_expr(inner, next_hint, HintStrength::Hard, loop_vars, item_col, collector);
         }
         TemplateExpr::Binary { op, left, right } => {
-            let child_hint = infer_binary_hint(*op, left, right);
-            scan_expr(left, child_hint, loop_vars, item_col.as_deref_mut(), out);
-            scan_expr(right, child_hint, loop_vars, item_col, out);
+            let (child_hint, child_strength) = infer_binary_hint(*op, left, right);
+            scan_expr(left, child_hint, child_strength, loop_vars, item_col.as_deref_mut(), collector);
+            scan_expr(right, child_hint, child_strength, loop_vars, item_col, collector);
         }
         TemplateExpr::Call { receiver, method, args } => {
             let full = if receiver.is_empty() { method.clone() } else { format!("{}.{}", receiver.join("."), method) };
             if hint == SyntheticFieldKind::TextCall {
-                out.text_calls.insert(full);
+                collector.out.text_calls.insert(full);
             } else {
-                out.actions.insert(full);
+                collector.out.actions.insert(full);
             }
             for arg in args {
-                scan_expr(arg, SyntheticFieldKind::Int, loop_vars, item_col.as_deref_mut(), out);
+                scan_expr(arg, SyntheticFieldKind::Int, HintStrength::Heuristic, loop_vars, item_col.as_deref_mut(), collector);
             }
         }
         _ => {}
@@ -456,33 +591,89 @@ fn normalize_hint(path: &str, hint: SyntheticFieldKind) -> SyntheticFieldKind {
     }
 }
 
-fn infer_binary_hint(op: BinaryOp, left: &TemplateExpr, right: &TemplateExpr) -> SyntheticFieldKind {
-    if matches!(op, BinaryOp::And | BinaryOp::Or) {
-        return SyntheticFieldKind::Bool;
+fn infer_binary_hint(op: BinaryOp, left: &TemplateExpr, right: &TemplateExpr) -> (SyntheticFieldKind, HintStrength) {
+    if matches!(op, BinaryOp::And | BinaryOp::Or)
+        || matches!(left, TemplateExpr::Literal(TemplateLit::Bool(_)))
+        || matches!(right, TemplateExpr::Literal(TemplateLit::Bool(_)))
+    {
+        return (SyntheticFieldKind::Bool, HintStrength::Hard);
+    }
+    if matches!(left, TemplateExpr::Literal(TemplateLit::Str(_)))
+        || matches!(right, TemplateExpr::Literal(TemplateLit::Str(_)))
+    {
+        return (SyntheticFieldKind::String, HintStrength::Hard);
     }
     if matches!(left, TemplateExpr::Literal(TemplateLit::Float(_)))
         || matches!(right, TemplateExpr::Literal(TemplateLit::Float(_)))
     {
-        return SyntheticFieldKind::Float;
+        return (SyntheticFieldKind::Float, HintStrength::Hard);
     }
     if matches!(left, TemplateExpr::Literal(TemplateLit::Int(_)))
         || matches!(right, TemplateExpr::Literal(TemplateLit::Int(_)))
-        || matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge)
+        || matches!(
+            op,
+            BinaryOp::Add
+                | BinaryOp::Sub
+                | BinaryOp::Mul
+                | BinaryOp::Div
+                | BinaryOp::Rem
+                | BinaryOp::Lt
+                | BinaryOp::Le
+                | BinaryOp::Gt
+                | BinaryOp::Ge
+        )
     {
-        return SyntheticFieldKind::Int;
+        return (SyntheticFieldKind::Int, HintStrength::Hard);
     }
-    SyntheticFieldKind::String
+    (SyntheticFieldKind::String, HintStrength::Heuristic)
 }
 
-fn insert_with_priority(map: &mut BTreeMap<String, SyntheticFieldKind>, kind: SyntheticFieldKind, path: String) {
-    match map.get(&path).copied() {
-        Some(prev) if prev == kind => {}
-        Some(SyntheticFieldKind::String) if kind != SyntheticFieldKind::String => {
-            map.insert(path, kind);
+fn insert_with_priority(
+    fields: &mut BTreeMap<String, SyntheticFieldKind>,
+    strengths: &mut BTreeMap<String, HintStrength>,
+    kind: SyntheticFieldKind,
+    strength: HintStrength,
+    path: String,
+) {
+    match (fields.get(&path).copied(), strengths.get(&path).copied()) {
+        (Some(_), Some(HintStrength::Hard)) if strength == HintStrength::Heuristic => {}
+        (Some(_), Some(HintStrength::Heuristic)) if strength == HintStrength::Hard => {
+            fields.insert(path.clone(), kind);
+            strengths.insert(path, strength);
         }
-        None => {
-            map.insert(path, kind);
+        (Some(prev), _) if prev == kind => {}
+        (Some(SyntheticFieldKind::String), _) if kind != SyntheticFieldKind::String => {
+            fields.insert(path.clone(), kind);
+            strengths.insert(path, strength);
         }
-        Some(_) => {}
+        (None, _) => {
+            fields.insert(path.clone(), kind);
+            strengths.insert(path, strength);
+        }
+        (Some(_), _) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hard_string_comparison_beats_counter_name_heuristic() {
+        let src = r#"
+        <div>
+            <span>{controller.name_counter}</span>
+            <if test={controller.name_counter != ''}>
+                <span>{controller.name_counter}</span>
+            </if>
+        </div>
+        "#;
+        let doc = compile_krui_source(src).expect("compile sample");
+        let reqs = collect_doc_requirements(&doc.roots);
+        assert_eq!(
+            reqs.fields.get("controller.name_counter").copied(),
+            Some(SyntheticFieldKind::String),
+            "explicit `!= ''` string constraint must override `.contains(\"count\")` heuristic"
+        );
     }
 }

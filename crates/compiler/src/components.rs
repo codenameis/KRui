@@ -108,12 +108,14 @@ impl<'a> ComponentExpander<'a> {
                 RawHtmlNode::Component {
                     name,
                     tag_offset,
+                    end_offset,
+                    resolved_span,
                     attributes,
                     children,
                 } => {
                     let expanded = self.expand_single_component(
                         caller_source,
-                        (name, tag_offset, attributes, children),
+                        (name, tag_offset, end_offset, resolved_span, attributes, children),
                         cur_dir,
                         active_stack,
                     )?;
@@ -142,6 +144,8 @@ impl<'a> ComponentExpander<'a> {
                 tag,
                 custom_tag,
                 tag_offset,
+                end_offset,
+                resolved_span,
                 attributes,
                 text_content,
                 text_offset,
@@ -150,6 +154,8 @@ impl<'a> ComponentExpander<'a> {
                 tag,
                 custom_tag,
                 tag_offset,
+                end_offset,
+                resolved_span,
                 attributes,
                 text_content,
                 text_offset,
@@ -157,9 +163,13 @@ impl<'a> ComponentExpander<'a> {
             }),
             RawHtmlNode::If {
                 tag_offset,
+                end_offset,
+                resolved_span,
                 branches,
             } => Ok(RawHtmlNode::If {
                 tag_offset,
+                end_offset,
+                resolved_span,
                 branches: self.expand_if_branches(
                     caller_source,
                     branches,
@@ -169,6 +179,8 @@ impl<'a> ComponentExpander<'a> {
             }),
             RawHtmlNode::For {
                 tag_offset,
+                end_offset,
+                resolved_span,
                 item_var,
                 list_expr,
                 key_expr,
@@ -176,6 +188,8 @@ impl<'a> ComponentExpander<'a> {
                 empty_body,
             } => Ok(RawHtmlNode::For {
                 tag_offset,
+                end_offset,
+                resolved_span,
                 item_var,
                 list_expr,
                 key_expr,
@@ -216,9 +230,11 @@ impl<'a> ComponentExpander<'a> {
     fn expand_single_component(
         &mut self,
         caller_source: &str,
-        (name, tag_offset, attributes, caller_children): (
+        (name, tag_offset, end_offset, resolved_span, attributes, caller_children): (
             String,
             usize,
+            usize,
+            Option<crate::source_span::SourceSpan>,
             Vec<RawAttr>,
             Vec<RawHtmlNode>,
         ),
@@ -252,6 +268,8 @@ impl<'a> ComponentExpander<'a> {
                 return Ok(vec![RawHtmlNode::Component {
                     name,
                     tag_offset,
+                    end_offset,
+                    resolved_span,
                     attributes,
                     children: expanded_children,
                 }]);
@@ -373,9 +391,11 @@ impl<'a> ComponentExpander<'a> {
             err
         };
         let (sub_templates, mut body) = parse_html_document(&html_text).map_err(attach)?;
+        crate::source_span::stamp_raw_node_spans(&mut body, &comp_src, Some(&canonical));
         stamp_component_scope_on_nodes(&mut body, name);
         let comp_dir = canonical.parent().map(Path::to_path_buf);
         for mut sub in sub_templates {
+            crate::source_span::stamp_raw_node_spans(&mut sub.body, &comp_src, Some(&canonical));
             stamp_component_scope_on_nodes(&mut sub.body, name);
             let schema_defaults = compile_schema_defaults(&comp_src, &sub.name, &sub.default_props)
                 .map_err(attach)?;
@@ -513,7 +533,24 @@ fn find_external_component_file(
     virtual_buffers: Option<&VirtualBufferMap>,
 ) -> Option<PathBuf> {
     let filename = format!("{name}.krui");
+    let mut dirs: Vec<&Path> = Vec::with_capacity(4);
     for dir in [cur_dir, root_dir].into_iter().flatten() {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+        let is_sub = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| matches!(n, "components" | "icons" | "pages"));
+        if is_sub {
+            if let Some(parent) = dir.parent() {
+                if !dirs.contains(&parent) {
+                    dirs.push(parent);
+                }
+            }
+        }
+    }
+    for dir in dirs {
         let direct = dir.join(&filename);
         if component_file_exists(&direct, virtual_buffers) {
             return Some(direct);

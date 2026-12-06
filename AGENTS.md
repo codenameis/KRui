@@ -15,7 +15,7 @@ Slint를 벤치마크 삼되, 웹 개발자와 Rust 입문자가 **바로 읽고
 | 4 | **어디서나 동작 (티어 구분 명시)**: **Primary Production Tier**는 데스크탑(`krui-winit` `Win/Mac/Linux` + `wgpu`/`TinySkia` + 멀티윈도우·터치)과 `krui-engine-host`(게임 엔진 `ExternalTexture`/인패스 통합)이며, `krui-kms`(트레이트 기반 DRM/evdev 어댑터)·`krui-android-ffi`(CPU `SurfaceView` JNI 브리지)·`krui-web`(독립 DOM 프로토타입)은 **Experimental / Adapter Preview** 단계로 정직하게 표기합니다(`iOS` 예정). |
 | 5 | **고성능**: 정적 UI와 비활성 창은 유휴 시 0% CPU, 컴포지터 애니메이션(transform/opacity/색상 등)은 레이아웃 없이 동작하며 레이아웃 속성 애니메이션만 변경 노드를 국소 dirty 처리합니다. |
 | 6 | **순수 CSS 호환(목표 100%) & 헤드리스 위젯**: `krui-stylo-bridge`(`stylo 0.22.0` + `stylo_taffy` + `taffy 0.15.1`) 단일 CSS 소유 계층으로 외부 순수 `.css` 프레임워크 무수정 적용을 목표로 합니다(현재 `@tailwindcss/cli@4.3.5` 픽스처 스위트[`tests/fixtures/real_css/tailwind_v4/app.krui` 12개 앱 노드 + 9개 엣지 프로브] 실제 출력 속성 일치율 **229/229 [100.0%]**, 측정일 `2026-11-25`, `tests/real_css_conformance.rs`). 헤드리스 동작 코어(`unstyled` 옵션 포함) 위에 순수 CSS 테마/디자인 시스템을 결합합니다. |
-| 7 | **통합 반응형 + 비동기**: 표준 반응형 상태(`Signal`/`Computed`/`Effect` + 일반 메서드 호출 + 내장 `tokio` 비동기)를 기본으로 하고, `Store<State, Msg>` 등 아키텍처 패턴은 `krui-patterns`로 제공합니다. |
+| 7 | **2대 공식 반응형 트랙 + 비동기·라우터 코어**: 분리형 `#[state_holder]`/`#[component]` 트랙과 Setup-Once 함수형 `#[krui_fn]`/`#[component] pub fn` 트랙을 공식 표준으로 제공하며, `Signal`/`Computed`/`Effect`, `Callback<T>`, `Resource<T>`, Keep-Alive `Router<R>`/`Navigator<R>`/`<RouterOutlet>` 및 내장 `tokio` 비동기를 통합합니다. |
 
 ---
 
@@ -81,32 +81,32 @@ Slint를 벤치마크 삼되, 웹 개발자와 Rust 입문자가 **바로 읽고
 
 ---
 
-## 3. DSL 원칙 (`.krui`)
+## 3. DSL 원칙 (KRui DSL v1 — `.krui` / `krui!`)
 
 - 문법: HTML 태그 + `<style>` CSS + `{expr}` 바인딩. **HTML을 아는 사람이 처음 봐도 읽을 수 있어야 합니다.**
-  - 속성값은 HTML처럼 **항상 따옴표**로 감쌉니다. 바인딩은 따옴표 안에 `{}`를 씁니다: `class="card"`, `value="{vm.name}"`
-  - 이벤트는 HTML과 같은 이름을 씁니다: `onclick`, `oninput`, `onchange`, `onkeydown`. `on:click`은 별칭으로만 허용합니다.
-  - 양방향 바인딩: `<input bind:value="{vm.name}">`
-  - 불리언 속성은 HTML과 같습니다: `<button disabled="{!vm.can_save}">`, `<input type="password">`
-  - 텍스트 보간: `<p>안녕하세요, {vm.name}님</p>`. 중괄호 문자 자체를 쓰려면 `{{`, `}}`를 씁니다.
+  - 정적 문자열 속성은 따옴표(`class="card"`, `type="password"`), 단일 표현식 속성은 **무따옴표 `{expr}`** 를 씁니다: `value={state.name}`, `disabled={!state.can_save}` (단일 표현식 따옴표 바인딩 `attr="{expr}"` 금지).
+  - 이벤트는 소문자 HTML 이름을 씁니다: `onclick={...}`, `oninput={...}`, `onchange={...}`, `onkeydown={...}` (`on:*` 표기 금지).
+  - 양방향 바인딩: `<input bind:value={sig} />`, `<input type="checkbox" bind:checked={flag} />` (`bind_value`/`bind-value` 금지).
+  - 디렉티브: 조건부 클래스 `class:active={is_active}`, 단일 스타일 바인딩 `style:transform={tx}`, 액션 훅 `use:action={arg}`, 그리고 키 `<for each={...} key={...}>` 직계 항목 전용 `animate:flip`.
+  - 텍스트 보간: `<p>안녕하세요, {state.name}님</p>`. 중괄호 문자 자체를 쓰려면 `{{`, `}}`를 씁니다.
   - 주석: `<!-- ... -->`
-- **템플릿 식(`{...}`)은 작은 식 언어로 제한합니다.** 매크로(릴리즈)와 미리보기 인터프리터가 **똑같이** 해석해야 하기 때문입니다.
-  - 허용: 경로(`vm.cart.total`), 리터럴(문자열, 숫자, 불리언), `! && || == != < <= > >= + - * /`, 괄호, `<for>`의 항목 변수, 등록된 메서드·명령 호출(`ctrl.buy(5)`, `store.on(Msg::Add)`), enum 경로(`Msg::Add`).
-  - 금지: 클로저, 블록, `match`, 임의의 Rust 함수 호출. 복잡한 로직은 ViewModel의 `Computed`나 메서드로 옮기고, 템플릿에는 이름만 씁니다.
-  - `#[view_model]`과 Store·Controller 매크로는 "이름 → Signal/Command/메서드" 레지스트리를 생성합니다. 인터프리터는 이 레지스트리로 바인딩합니다.
+- **템플릿 식(`{...}`) 규칙:**
+  - `.krui` 파일(`include_krui!`)과 프리뷰 인터프리터는 동일한 식 언어(경로 `state.cart.total`, 리터럴, `! && || == != < <= > >= + - * /`, 괄호, `<for>` 항목 변수, `Callback<T>`·등록된 메서드 호출, enum 경로)로 해석됩니다.
+  - 트랙 2 인라인 `krui! { ... }` 매크로에서는 `on*={move || ...}` 클로저 바인딩을 직접 사용할 수 있습니다.
+  - `#[state_holder]`와 `#[component]` 매크로는 `preview` 피처 활성화 시 `ScopeRegistry` 메타데이터를 생성하여 프리뷰 인터프리터와 스튜디오 조작기가 동일하게 바인딩합니다.
 - 제어 흐름은 **HTML 태그 형태**로 씁니다(템플릿 기호 `{#if}` 같은 것은 쓰지 않습니다).
   ```html
-  <if test="{vm.is_logged_in}">
-    <p>환영합니다, {vm.user_name}님</p>
-  <else-if test="{vm.is_loading}">
+  <if test={state.is_logged_in}>
+    <p>환영합니다, {state.user_name}님</p>
+  <else-if test={state.is_loading}>
     <p>로그인 중...</p>
   <else>
-    <button onclick="{vm.login}">로그인</button>
+    <button onclick={state.on_login}>로그인</button>
   </if>
 
   <ul>
-    <for each="{item in vm.items}" key="{item.id}">
-      <li class="row">{item.title}</li>
+    <for each={item in state.items} key={item.id}>
+      <li class="row" animate:flip>{item.title}</li>
     </for>
     <empty>
       <li>항목이 없습니다</li>
@@ -117,27 +117,24 @@ Slint를 벤치마크 삼되, 웹 개발자와 Rust 입문자가 **바로 읽고
   - `<for>`의 `key`는 필수입니다. 키가 없으면 컴파일 에러를 냅니다(목록 갱신 성능과 입력 포커스 보존을 위해).
   - `<for>` 바로 뒤에 오는 `<empty>`는 목록이 비었을 때 표시됩니다.
   - `<if>`/`<for>`는 레이아웃 박스를 만들지 않습니다(자식이 부모에 직접 배치됨).
-- 컴포넌트: 파일 하나가 컴포넌트 하나입니다. `Card.krui` → `<Card title="{..}">…</Card>`. 대문자로 시작하는 태그는 컴포넌트입니다. 컴포넌트의 `<style>`은 클래스명 해싱(mangling) 없이 원본 태그·클래스·속성명을 보존한 채 `:where()` 또는 `@scope`와 스타일시트 최상단(외부 `.css` 로드 이전)에 선언되는 암묵적 하위 레이어(`@layer preset, component;`)로 스코핑하여 외부 `.css`가 항상 우선 덮어쓸 수 있게 합니다. 외부 프레임워크 전체 적용을 위한 내장 기본 스타일 비활성화(`unstyled`) 옵션과 `<slot/>`/`<slot name="..."/>`을 지원합니다.
+- 컴포넌트: 순수 마크업 컴포넌트는 `<component name="Card">…</component>` 또는 파일 단위(`Card.krui` → `<Card title={...}>…</Card>`)로 선언합니다(대문자 시작 태그). Rust `#[component]` 구조체는 `#[prop]` / `#[prop(default = ...)]` 필드만 외부 태그 속성으로 노출하고 나머지 필드는 내부 전용으로 캡슐화합니다. 컴포넌트 스타일은 클래스명 해싱 없이 `:where()`/`@scope`와 표준 CSS 캐스케이드 계층 `@layer tokens, base, components, utilities;`로 정렬해 외부 `.css`가 예측 가능하게 덮어쓸 수 있게 합니다. `unstyled` 옵션과 `<slot/>`/`<slot name="..."/>`을 지원합니다.
 - **표준 순수 CSS 호환(목표 100%, 현행 실측 229/229 [100.0%]) + 자동 Fast-Path 최적화 원칙**:
   - **셀렉터**: 태그·`.class`·`#id`·`*`, 후손(`A B`)·자식(`A > B`)·인접/일반 형제(`+`, `~`) 결합자, 속성 부분 일치(`[attr^=.../$=.../*=...]`), `:hover`, `:focus`, `:focus-within`, `:placeholder-shown`, `:active`, `:disabled`, `:checked`, `:nth-child`, `:not()`, `:is()`, `:where()`, `:has()` 의사 클래스, 그리고 독립 레이아웃·페인트·애니메이션 박스로 동작하는 `::before`/`::after` 및 `::placeholder`·`::selection`·모달 `::backdrop`을 지원합니다. 컴파일 타임에 **셀렉터 의존성 플래그(Invalidation Map)** 를 생성해 일반 노드는 Fast-Path를 유지하고 동적 상태가 걸린 부모·형제 노드만 런타임에 선택적으로 재평가합니다.
-  - **규칙·색상·레이아웃·타이포 스펙**: `@media`(색상 스킴·모션 감소[`prefers-reduced-motion`는 웹 외 타깃에서 컴파일러가 `:root:where([data-krui-motion="reduce"])`로 재작성]·뷰포트·`hover`/`pointer`), `@layer`, `@import`(파일 기반 시트; 외부 링크 시트 내 중첩 `@import`는 엔진 백로그), `@supports`(선언 컴파일러 판정), `@property`, `@keyframes`, CSS Color 4/5(`oklch`/`oklab`/`hwb`, 공백·슬래시 알파, `color-mix`, 상대 색상 `from`, `light-dark()`, `currentColor`, wgpu 선형/sRGB 이중 감마 보정 방지), 단위·수식(`rem`/`em`/`vw`/`vh`/`vmin`/`vmax`/`dvh`/`svh`/`%`, `calc`/`min`/`max`/`clamp`), `block`/`inline-block`/`contents`(`display: table` 계열→Grid/Flex 매핑, `float`/`clear`→비차단 경고+폴백), `fixed`/`sticky`, `overflow-x`/`overflow-y`, `appearance: none`, `aspect-ratio`, 타이포그래피(`line-height`, `word-break`/`overflow-wrap`, `line-clamp`/`-webkit-line-clamp`, `font-variation-settings`, OpenType `liga`), `@container` 크기 쿼리, CSS `filter`를 구현하며, 복합 `clip-path`·`conic-gradient`·원근 3D 투영은 `docs/ENGINE_LIMITS.toml`에 추적합니다.
-- 테마 프리셋은 **토큰(CSS 변수)과 태그 기본값**만 정의합니다. `.row` 같은 앱 클래스를 넣지 않습니다.
+  - **규칙·색상·레이아웃·타이포 스펙**: `@media`(색상 스킴·모션 감소[`prefers-reduced-motion`는 웹 외 타깃에서 컴파일러가 `:root:where([data-krui-motion="reduce"])`로 재작성]·뷰포트·`hover`/`pointer`), `@layer tokens, base, components, utilities;`, `@import`(파일 기반 시트; 외부 링크 시트 내 중첩 `@import`는 엔진 백로그), `@supports`(선언 컴파일러 판정), `@property`, `@keyframes`, CSS Color 4/5(`oklch`/`oklab`/`hwb`, 공백·슬래시 알파, `color-mix`, 상대 색상 `from`, `light-dark()`, `currentColor`, wgpu 선형/sRGB 이중 감마 보정 방지), 단위·수식(`rem`/`em`/`vw`/`vh`/`vmin`/`vmax`/`dvh`/`svh`/`%`, 컨테이너 단위 `cqw`/`cqh`/`cqi`/`cqb`, `calc`/`min`/`max`/`clamp`), `block`/`inline-block`/`contents`(`display: table` 계열→Grid/Flex 매핑, `float`/`clear`→비차단 경고+폴백), `fixed`/`sticky`, `overflow-x`/`overflow-y`, `content-visibility: auto` + `contain-intrinsic-size`(오프스크린 스킵), `appearance: none`, `aspect-ratio`, 타이포그래피(`line-height`, `word-break`/`overflow-wrap`, `line-clamp`/`-webkit-line-clamp`, `font-variation-settings`, OpenType `liga`), `@container` 크기 쿼리, CSS `filter`를 구현하며, 복합 `clip-path`·`conic-gradient`·원근 3D 투영은 `docs/ENGINE_LIMITS.toml`에 추적합니다.
+- 테마 스타일시트는 **토큰(CSS 변수)과 태그 기본값**만 정의합니다. `.row` 같은 앱 클래스를 넣지 않습니다.
 
 ---
 
-## 4. 아키텍처 패턴
+## 4. 아키텍처 패턴 (KRui DSL v1 2대 공식 트랙)
 
-- 기본 표준은 **통합 반응형 모델(`Signal`/`Computed`/`Effect` + 일반 메서드 호출 + `bind:value` + `tokio` 비동기)** 입니다.
-- 아래 확장 패턴은 선택형 라이브러리(`krui-patterns`)로 제공합니다.
+KRui는 상태·로직 아키텍처를 아래 **2대 공식 트랙**과 **공통 런타임 코어**로 일원화합니다.
 
-| 패턴 | 제공 API | 예제 |
+| 트랙 / 코어 | 제공 API | 책임 및 컴파일 타임 불변식 |
 |---|---|---|
-| MVVM | `#[view_model]`, `Command`(+`can_execute`, `tokio` async), `bind:value` | `02_mvvm` |
-| MVC | Controller의 일반 메서드 + `onclick="{ctrl.buy(5)}"`. Controller에 그리기 코드 금지 | `03_mvc` |
-| Flux/Elm | `Store<State, Msg>` + `update(&mut State, Msg) -> Effects<Msg>` + `select` | `04_elm` |
-| MVI | 같은 `Store`를 Intent → Reducer → State 흐름으로 사용, Effects로 부수효과 처리 | `05_mvi` |
-
-- 단방향 패턴 예제에서 `bind:value` + Effect 안의 dispatch는 금지합니다. `oninput="{store.on_input(Msg::X)}"`를 씁니다.
+| **트랙 1 (분리형 State Holder)** | `#[state_holder] struct`, `FromAppState`, `Signal<T>`, `Computed<T>`, `Resource<T>`, `Callback<T>` | `Service` 주입(`FromAppState` / 정적 제네릭) 및 도메인 상태 중재·비동기 투영 전담. **`#[on_frame]` 사용 금지(컴파일 에러)**. |
+| **트랙 1 (재사용 UI 부품)** | `#[component] struct`, `#[prop]`, `#[prop(default = ...)]`, `#[on_frame]` | 물리·시각 보간 UI 부품 전담. **`#[on_frame]` 허용, `FromAppState` 서비스 주입 금지(컴파일 에러)**. `#[prop]` 필드만 외부 태그 속성으로 노출하고 비-`#[prop]` 필드는 내부 캡슐화. |
+| **트랙 2 (통합 반응형 함수)** | `#[krui_fn] pub fn` (또는 `#[component] pub fn`), 스코프 훅(`signal`, `computed`, `effect`, `resource`, `on_frame`, `provide_service`/`use_service`, `provide_shared`/`use_shared`, `use_navigator`) | 단일 `.rs` 파일 기반 **Setup-Once**(마운트 시 1회 실행, 상태 갱신 시 재실행 0회) 함수 컴포넌트. 인라인 `krui! { ... }` + `on*={move || ...}` 클로저 바인딩 지원. |
+| **이벤트 · 비동기 · 라우터 코어** | `Callback<T>` (`Copy`, `.emit(...)`), `Resource<T>` (`Scope::resource`/`resource`, 세대 번호 기반 응답 역전 차단), `Router<R>` / `create_router`, `Navigator<R>` (`push`/`replace`/`back`), `<RouterOutlet router={router} />` | 단방향 이벤트 포트, 선언적 비동기 파생, Keep-Alive 라우팅(`route_scope` 보존 + 비활성 페이지 `mount_scope` 즉시 언마운트 및 `on_frame` 일시정지). |
 
 ---
 

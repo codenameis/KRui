@@ -2,7 +2,7 @@
 //!
 //! Verifies:
 //! 1. Cycling across 4 distinct reactive pages 100 times via `EngineSession::transition_to_view_with`
-//!    (including `<if>`/`<else>`, `<for>`/`<empty>`, and `Command::new_async` on pages)
+//!    (including `<if>`/`<else>`, `<for>`/`<empty>`, and async task pollers on pages)
 //!    has **zero** leak tolerance (`after == baseline`) across ALL runtime counters:
 //!    `live_signals`, `live_computed`, `live_effects`, `live_scopes`, `total_subscriber_entries`,
 //!    `live_async_pollers`, `FrameClock::active_callback_count()`, `ViewTree::taffy_node_count()`,

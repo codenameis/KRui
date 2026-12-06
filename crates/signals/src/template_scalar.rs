@@ -3,7 +3,7 @@
 use crate::{Computed, Signal};
 use std::fmt;
 
-/// Trait allowing `.krui` boolean conditions (`test="{...}"`, `disabled="{...}"`) to accept `bool`, `Signal<bool>`, or `Computed<bool>`.
+/// Trait allowing `.krui` boolean conditions (`test={...}`, `disabled={...}`) to accept `bool`, `Signal<bool>`, or `Computed<bool>`.
 pub trait KruiBoolCondition {
     /// Evaluates the boolean condition (subscribing if reactive).
     fn eval_krui_bool(&self) -> bool;
@@ -291,7 +291,7 @@ impl<T: IntoKruiTemplateScalar + Clone + 'static> IntoKruiTemplateScalar for Com
     }
 }
 
-/// Trait allowing `.krui` `<for each="{item in list}">` to iterate over `Signal<Vec<T>>`, `Computed<Vec<T>>`, or `Vec<T>`.
+/// Trait allowing `.krui` `<for each={item in list}>` to iterate over `Signal<Vec<T>>`, `Computed<Vec<T>>`, or `Vec<T>`.
 pub trait KruiIterableSource {
     /// Cloned element item type.
     type Item: Clone + 'static;

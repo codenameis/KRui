@@ -7,7 +7,7 @@ description = "Runtime CompiledDocument interpreter, TemplateExpr evaluator, and
 
 [dependencies]
 krui-compiler = { workspace = true, features = ["preview"] }
-krui-core = { workspace = true, features = ["preview"] }
+krui-core = { workspace = true, features = ["studio-host"] }
 krui-layout = { workspace = true }
 krui-signals = { workspace = true }
 krui-style = { workspace = true, features = ["preview"] }

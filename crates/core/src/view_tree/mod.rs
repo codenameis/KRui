@@ -13,7 +13,7 @@ pub(crate) use controls::{a11y, select_popup};
 pub(crate) use controls::{form_submit, semantics};
 pub(crate) use dom::{control_flow, directives, media_nodes, node, router_outlet};
 pub(crate) use dom::{lifecycle::unmount_node_subtree, sparse_tables};
-#[cfg(feature = "preview")]
+#[cfg(any(feature = "preview", feature = "studio-host"))]
 pub(crate) use dom::{preview_inspect, preview_remount};
 pub(crate) use ime::{grapheme, ime_actions, text_selection_granularity};
 pub(crate) use ime::{hangul_automaton, ime_host, text_edit};
@@ -57,9 +57,9 @@ pub use pointer_events::{
     prevent_default_wheel, PointerButton, PointerEvent, PointerHandler, PointerTarget, WheelEvent,
     WheelHandler, WheelTarget,
 };
-#[cfg(feature = "preview")]
+#[cfg(any(feature = "preview", feature = "studio-host"))]
 pub use preview_inspect::InspectedNodeInfo;
-#[cfg(feature = "preview")]
+#[cfg(any(feature = "preview", feature = "studio-host"))]
 pub use preview_remount::{normalize_preview_path_key, PreviewSavedNodes, SavedPreviewNode};
 pub use spatial_focus::{next_spatial_focus, FocusableCandidate, SpatialNavDirection};
 pub use touch::{TouchPhaseKind, TOUCH_SLOP_PX};
@@ -88,7 +88,7 @@ pub(crate) struct ViewTreeInner {
     pub(crate) interaction: input::interaction_state::InteractionState,
     pub(crate) style: style_bridge::style_state::StyleSyncState,
     pub(crate) dirty: paint_scene::dirty_tracker::DirtyTracker,
-    #[cfg(feature = "preview")]
+    #[cfg(any(feature = "preview", feature = "studio-host"))]
     pub(crate) preview_registry: Option<crate::registry::RegistryRef>,
 }
 
@@ -134,7 +134,7 @@ impl ViewTree {
                 interaction: input::interaction_state::InteractionState::default(),
                 style: style_bridge::style_state::StyleSyncState::new(),
                 dirty: paint_scene::dirty_tracker::DirtyTracker::default(),
-                #[cfg(feature = "preview")]
+                #[cfg(any(feature = "preview", feature = "studio-host"))]
                 preview_registry: None,
             })),
         }

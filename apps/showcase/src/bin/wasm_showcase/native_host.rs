@@ -70,7 +70,7 @@ impl WasmShowcaseHost {
         self.tree.set_scale_factor(scale_factor);
     }
 
-    /// Returns a reference to the shared gallery MVC controller.
+    /// Returns a reference to the shared gallery state holder (`GalleryController`).
     pub fn controller(&self) -> &GalleryController {
         &self.controller
     }

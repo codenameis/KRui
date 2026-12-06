@@ -100,6 +100,15 @@ pub fn parse_studio_cmd_json(raw: &str) -> Result<StudioCommand, String> {
                 .map(str::to_string)
                 .filter(|s| !s.is_empty()),
         }),
+        "selectAtSource" => Ok(StudioCommand::SelectAtSource {
+            file: map
+                .get("file")
+                .and_then(JsonVal::as_str)
+                .map(str::to_string)
+                .filter(|s| !s.is_empty()),
+            line: req_u32(&map, "line")?,
+            column: map.get("column").and_then(JsonVal::as_u32).unwrap_or(1).max(1),
+        }),
         "mutateField" => Ok(StudioCommand::MutateField {
             path: req_str(&map, "path")?,
             kind: req_str(&map, "kind")?,
@@ -192,15 +201,19 @@ fn append_visual_tree(out: &mut String, snapshot: &StudioSnapshot) {
         }
         let eid = opt_str_json(row.element_id.as_deref());
         let scope = opt_str_json(row.component_scope.as_deref());
+        let sfile = opt_str_json(row.source_file.as_deref());
         let _ = write!(
             out,
-            r#"{{"pathKey":"{}","tag":"{}","id":{},"depth":{},"line":{},"column":{},"component":{},"selected":{},"hovered":{}}}"#,
+            r#"{{"pathKey":"{}","tag":"{}","id":{},"depth":{},"line":{},"column":{},"endLine":{},"endColumn":{},"sourceFile":{},"component":{},"selected":{},"hovered":{}}}"#,
             json_escape(&row.path_key),
             json_escape(&row.tag),
             eid,
             row.depth,
             row.source_line,
             row.source_column,
+            row.end_line,
+            row.end_column,
+            sfile,
             scope,
             row.selected,
             row.hovered
@@ -215,15 +228,19 @@ fn append_selected_detail(out: &mut String, detail: Option<&SelectedNodeDetail>)
     };
     let eid = opt_str_json(d.element_id.as_deref());
     let scope = opt_str_json(d.component_scope.as_deref());
+    let sfile = opt_str_json(d.source_file.as_deref());
     let bm = format_box_model_json(&d.box_model);
     let _ = write!(
         out,
-        r#"{{"pathKey":"{}","tag":"{}","id":{},"line":{},"column":{},"component":{},"classes":["#,
+        r#"{{"pathKey":"{}","tag":"{}","id":{},"line":{},"column":{},"endLine":{},"endColumn":{},"sourceFile":{},"component":{},"classes":["#,
         json_escape(&d.path_key),
         json_escape(&d.tag),
         eid,
         d.source_line,
         d.source_column,
+        d.end_line,
+        d.end_column,
+        sfile,
         scope,
     );
     append_str_array(out, &d.classes);
@@ -447,6 +464,14 @@ mod tests {
                 path: "vm.name".to_string(),
                 kind: "string".to_string(),
                 value: "hello\nworld".to_string(),
+            })
+        );
+        assert_eq!(
+            parse_studio_cmd_json(r#"{"cmd":"selectAtSource","file":"C:\\src\\App.krui","line":12,"column":8}"#).ok(),
+            Some(StudioCommand::SelectAtSource {
+                file: Some(r"C:\src\App.krui".to_string()),
+                line: 12,
+                column: 8,
             })
         );
     }

@@ -114,6 +114,12 @@ pub enum StudioCommand {
     PickAt { x: f32, y: f32 },
     /// Selects or clears a node from the visual hierarchy tree by structural `path_key`.
     SelectNodePath { path_key: Option<String> },
+    /// Selects the innermost live node (and repeated siblings) matching `.krui` source `(file, line, column)`.
+    SelectAtSource {
+        file: Option<String>,
+        line: u32,
+        column: u32,
+    },
     /// Mutates a reactive registry field addressed by `path` (`kind`: `bool|int|float|string`).
     MutateField {
         path: String,

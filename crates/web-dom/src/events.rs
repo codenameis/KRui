@@ -208,7 +208,7 @@ impl WebDomTree {
         self.set_node_svg_src(id, src);
     }
 
-    /// Reactively binds dynamic `<svg src="{expr}">` onto `id`.
+    /// Reactively binds dynamic `<svg src={expr}>` onto `id`.
     pub fn bind_dynamic_svg_src(&mut self, id: DomNodeId, src_fn: impl Fn() -> String + 'static) {
         let tree_rc = Rc::clone(&self.inner);
         let _ = Effect::new(move || {
@@ -217,7 +217,7 @@ impl WebDomTree {
         });
     }
 
-    /// Reactively binds dynamic `<svg src="{expr}">` onto `id` (uses web-relative paths).
+    /// Reactively binds dynamic `<svg src={expr}>` onto `id` (uses web-relative paths).
     pub fn bind_dynamic_svg_src_in_dir(
         &mut self,
         id: DomNodeId,

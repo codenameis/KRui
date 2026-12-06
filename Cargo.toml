@@ -30,7 +30,7 @@ native-engine = [
 http-assets = ["native-engine", "dep:ureq"]
 web-dom = ["dep:krui-web"]
 web-gpu-3d = ["web-dom"]
-desktop = ["native-engine", "krui-renderer/gpu", "dep:krui-winit", "dep:krui-engine-host", "dep:pollster", "dep:wgpu", "dep:winit"]
+desktop = ["native-engine", "krui-renderer/gpu", "dep:krui-winit", "dep:pollster", "dep:wgpu", "dep:winit"]
 bevy = ["desktop", "dep:krui-bevy"]
 tray = ["desktop", "krui-winit/tray"]
 kiosk = ["native-engine"]
@@ -50,7 +50,6 @@ krui-layout = { workspace = true, optional = true }
 krui-text = { workspace = true, optional = true }
 krui-a11y = { workspace = true, optional = true }
 krui-renderer = { workspace = true, optional = true }
-krui-engine-host = { workspace = true, optional = true }
 krui-bevy = { workspace = true, features = ["bevy-ecs"], optional = true }
 krui-preview = { workspace = true, optional = true }
 accesskit = { workspace = true, optional = true }
@@ -97,8 +96,6 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-authors = ["KRui Contributors"]
-repository = "https://github.com/krui-rs/krui"
 rust-version = "1.91"
 
 [workspace.dependencies]
@@ -117,7 +114,6 @@ krui-winit = { path = "crates/winit" }
 krui-patterns = { path = "crates/patterns" }
 krui-preview = { path = "crates/preview" }
 krui-cli = { path = "crates/cli" }
-krui-kms = { path = "crates/kms" }
 krui-engine-host = { path = "crates/engine-host" }
 krui-bevy = { path = "crates/bevy" }
 krui-web = { path = "crates/web-dom" }
@@ -145,7 +141,6 @@ unicode-segmentation = "1.12.0"
 arboard = "3.4.1"
 serde = { version = "1.0", features = ["derive"] }
 postcard = { version = "1.1", features = ["use-std"] }
-cssparser = "0.37.0"
 softbuffer = "0.4.8"
 accesskit_winit = "0.23.1"
 slotmap = "1.0"

@@ -13,7 +13,7 @@
 
 | 영역 | 주요 구현 및 검증 내용 |
 |---|---|
-| 순수 CSS / `krui-stylo-bridge` | `ThemePreset`·`TokenId`·`TokenTable`·`lightningcss` 완전 제거 후 Stylo 0.22 단일 계층으로 통합, `@layer preset, component;` 캐스케이드 순서 정규화, `@property`/`light-dark()`/`@container`/CSS `filter`/`:has()` 229/229 100.0% 달성. |
+| 순수 CSS / `krui-stylo-bridge` | `ThemePreset`·`TokenId`·`TokenTable`·`lightningcss` 완전 제거 후 Stylo 0.22 단일 계층으로 통합, `@layer tokens, base, components, utilities;` 캐스케이드 순서 정규화, `@property`/`light-dark()`/`@container`/컨테이너 단위(`cqw`/`cqh`/`cqi`/`cqb`)/`content-visibility: auto`/CSS `filter`/`:has()` 229/229 100.0% 달성. |
 | Material 3 갤러리 & 내장 위젯 | `examples/component_gallery` 47종 기본 컴포넌트(77개 SVG 아이콘 포함) 동작 복구(Switch 썸, Slider, Radio, Modal NavigationDrawer, `<progress>` 비율 바, `arboard` 실 클립보드 JSON 복사), `[data-open]` + `.krui-ui-open-true` 0-relayout 오버레이 모션 및 Windows 릴리즈 GUI 서브시스템(`windows_subsystem = "windows"`) 적용. |
 | v3.1 티어 공존 & 입력 하드닝 | `krui-core::static_ir` 정적 IR, `Hangul2BulsikAutomaton` + OSK, `krui-kms`(DRM/evdev 플래너), `krui-engine-host`(공유 `wgpu::Device` 120FPS 인패스), `krui-web`(`DomBackend`) 추가. 닫힌/퇴장 중 `pointer-events: none` 오버레이의 스크롤/클릭 통과 및 `Tab`/AccessKit 포커스 격리. |
 | VS Code 라이브 미리보기 | `editors/vscode-krui` · `krui-cli` · `krui-winit`의 `0x0B` 옵코드를 순수 CSS `OP_CMD_SET_COLOR_SCHEME` (`system`/`light`/`dark`)로 통일, `views/icons/*.krui` 루트 추론, 비밀번호 붙여넣기, JS↔Rust 프로토콜 패리티 테스트 추가. |

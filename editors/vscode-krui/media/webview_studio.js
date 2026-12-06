@@ -44,11 +44,17 @@
 
   function syncIsolateOptions(isolateSelect, components, isolated) {
     const current = isolated || "";
+    const list = Array.isArray(components) ? components : [];
     clearEl(isolateSelect);
     const fullOpt = makeEl("option", "", "Full Document");
     fullOpt.value = "";
     isolateSelect.appendChild(fullOpt);
-    (Array.isArray(components) ? components : []).forEach((name) => {
+    if (list.length > 1) {
+      const allOpt = makeEl("option", "", "All Components (Sheet)");
+      allOpt.value = "__all__";
+      isolateSelect.appendChild(allOpt);
+    }
+    list.forEach((name) => {
       const opt = makeEl("option", "", "<" + name + ">");
       opt.value = name;
       isolateSelect.appendChild(opt);
@@ -56,7 +62,17 @@
     isolateSelect.value = current;
   }
 
-  function renderSelectedSummary(summaryEl, boxEl, sel) {
+  function buildSpanPayload(item) {
+    return {
+      file: item.sourceFile || "",
+      line: item.line,
+      column: item.column || 1,
+      endLine: item.endLine || 0,
+      endColumn: item.endColumn || 0,
+    };
+  }
+
+  function renderSelectedSummary(summaryEl, boxEl, sel, post) {
     clearEl(summaryEl);
     clearEl(boxEl);
     if (!sel) {
@@ -73,6 +89,14 @@
     }
     if (Array.isArray(sel.bindings) && sel.bindings.length > 0) {
       summaryEl.appendChild(makeEl("div", "", "bind: " + sel.bindings.join(", ")));
+    }
+    if (sel.line > 0 && post) {
+      const actions = makeEl("div", "selected-actions", null);
+      const jumpBtn = makeEl("button", "tool-btn", "Go to Source");
+      jumpBtn.type = "button";
+      jumpBtn.addEventListener("click", () => post("jumpToSource", buildSpanPayload(sel)));
+      actions.appendChild(jumpBtn);
+      summaryEl.appendChild(actions);
     }
     const bm = sel.boxModel || {};
     const c = bm.content || [0, 0, 0, 0];
@@ -98,10 +122,13 @@
       item.appendChild(makeEl("span", "tree-loc", row.line > 0 ? ":" + String(row.line) : ""));
       item.addEventListener("click", () => {
         send({ cmd: "selectNode", pathKey: row.pathKey });
+        if (row.line > 0) {
+          post("syncSource", Object.assign({ preserveFocus: true }, buildSpanPayload(row)));
+        }
       });
       item.addEventListener("dblclick", () => {
         if (row.line > 0) {
-          post("jumpToSource", { line: row.line, column: row.column || 1 });
+          post("jumpToSource", buildSpanPayload(row));
         }
       });
       listEl.appendChild(item);
@@ -246,6 +273,7 @@
       zoom: 1.0,
       isSynthetic: false,
       pickMode: false,
+      pendingCanvasPickSync: false,
       lastResizeAt: 0,
     };
     function send(payload) {
@@ -257,6 +285,9 @@
     attachResizeHandle(els.handles[2], true, true, state, send);
     return {
       send,
+      markCanvasPickPending: () => {
+        state.pendingCanvasPickSync = true;
+      },
       isCustomPreset: () => state.preset !== "panel-fit" && !state.panelFitPinned,
       setDeviceFrame: (slug) => {
         state.deviceFrame = slug || "none";
@@ -341,7 +372,13 @@
       const mode = state.isSynthetic ? "Studio" : "Live";
       els.meta.textContent = mode + " R:" + String(msg.reloadCount || 0) + " P:" + String(msg.stylePatchCount || 0);
     }
-    if (els.summary && els.boxModel) renderSelectedSummary(els.summary, els.boxModel, msg.selected);
+    if (els.summary && els.boxModel) renderSelectedSummary(els.summary, els.boxModel, msg.selected, post);
+    if (state.pendingCanvasPickSync) {
+      state.pendingCanvasPickSync = false;
+      if (msg.selected && msg.selected.line > 0) {
+        post("syncSource", Object.assign({ preserveFocus: true }, buildSpanPayload(msg.selected)));
+      }
+    }
     if (els.tree) renderVisualTree(els.tree, msg.visualTree, post, send);
     if (els.fields) renderFieldsList(els.fields, msg.fields, send);
     if (els.actions) renderActionsList(els.actions, msg.actions, send);

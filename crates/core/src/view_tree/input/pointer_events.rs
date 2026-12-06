@@ -85,7 +85,7 @@ impl ViewTree {
         self.set_on_pointer_move(node_id, PointerHandler::new(callback));
     }
 
-    /// Attaches a `oncontextmenu` callback (`PointerHandler` or zero-arg closure/`Command`) to `node_id`.
+    /// Attaches an `oncontextmenu` callback (`PointerHandler` or `Callback<()>` / zero-arg closure) to `node_id`.
     pub fn set_on_context_menu(&mut self, node_id: NodeId, callback: impl PointerTarget) {
         let cb = callback.into_pointer_fn();
         let mut inner = self.inner.borrow_mut();
@@ -103,7 +103,7 @@ impl ViewTree {
         self.set_on_context_menu(node_id, PointerHandler::new(callback));
     }
 
-    /// Attaches an `onwheel` callback (`WheelHandler` or zero-arg closure/`Command`) to `node_id`.
+    /// Attaches an `onwheel` callback (`WheelHandler` or `Callback<()>` / zero-arg closure) to `node_id`.
     pub fn set_on_wheel(&mut self, node_id: NodeId, callback: impl WheelTarget) {
         let cb = callback.into_wheel_fn();
         let mut inner = self.inner.borrow_mut();

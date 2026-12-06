@@ -12,6 +12,8 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
 
+/// Automatic host-shell and UI-kit design context inheritance for standalone `.krui` previews.
+pub mod design_context;
 /// Device bezel frame wrapper for interactive mobile/tablet preview viewports.
 pub mod device_frame;
 /// Runtime expression evaluator and `<for>` scope registry for compiled `.krui` templates.
@@ -43,6 +45,9 @@ pub mod studio_artboard;
 pub mod studio_inspector;
 /// Unified visual studio session orchestrating standalone and live-registry previews.
 pub mod studio_session;
+/// Bidirectional editor cursor <-> preview node resolution, secondary match outlines, and badge rendering.
+pub mod studio_source_sync;
+
 mod studio_shell;
 /// Auto-synthesized `SyntheticRegistry` and standalone `<component>` compiler wrapper.
 pub mod synthetic_registry;
@@ -51,6 +56,10 @@ mod synthetic_scan;
 pub mod watcher;
 mod watcher_fs;
 
+pub use design_context::{
+    build_all_components_sheet_source, component_at_line, has_only_component_declarations,
+    resolve_design_context, DesignContext, ALL_COMPONENTS_ISOLATE_KEY,
+};
 pub use eval::{
     eval_interpolated_parts, eval_template_expr, eval_truthy, resolve_signal_from_expr,
     try_eval_bool, try_eval_template_expr, validate_template_expr, EvalError, ForItemScopeRegistry,
@@ -88,9 +97,11 @@ pub use studio_session::{
     build_studio_snapshot, collect_field_snapshots, parse_studio_field_value, StudioFieldSnapshot,
     StudioInspectorShellRegistry, StudioReloadKind, StudioSession, StudioSnapshot,
 };
+pub use studio_source_sync::find_live_nodes_at_source;
 pub use style_patch::{can_hot_patch_styles_only, try_hot_patch_compiled_styles_in_place};
 pub use synthetic_registry::{
-    compile_studio_krui_source, list_declared_components, SyntheticFieldKind, SyntheticRegistry,
+    compile_studio_krui_source, compile_studio_krui_with_context, list_declared_components,
+    SyntheticFieldKind, SyntheticRegistry,
 };
 pub use watcher::{format_structural_key, resolve_krui_path, DevFileWatcher};
 
@@ -112,7 +123,7 @@ pub struct StructuralPathKey<'a> {
     pub tag: &'a str,
     /// Optional HTML `id="..."` attribute.
     pub element_id: Option<&'a str>,
-    /// Optional `<for key="{...}">` item key when inside a keyed loop.
+    /// Optional `<for key={...}>` item key when inside a keyed loop.
     pub for_key: Option<&'a str>,
     /// 0-based index among siblings under the same parent/branch.
     pub sibling_index: usize,
@@ -169,7 +180,7 @@ pub fn mount_compiled_document(tree: &mut ViewTree, doc: &CompiledDocument) -> V
 }
 
 /// Mounts a `CompiledDocument` IR onto `tree`, evaluating all `{...}` template expressions,
-/// `<if>`/`<else-if>`/`<else>` branches, and `<for each="{item in list}" key="{item.id}">` loops
+/// `<if>`/`<else-if>`/`<else>` branches, and `<for each={item in list} key={item.id}>` loops
 /// against `registry` inside `tree`'s `root_scope`.
 pub fn mount_compiled_document_with_registry(
     tree: &mut ViewTree,
@@ -201,6 +212,15 @@ pub fn mount_compiled_document_with_registry(
 ///
 /// If validation fails, returns `Err(CompileError)` with the previous `ViewTree`, `root_scope`,
 /// and reactive `Effect`s completely untouched.
+pub(crate) fn reload_studio_document_unchecked(
+    tree: &mut ViewTree,
+    doc: &CompiledDocument,
+    registry: RegistryRef,
+) -> Result<usize, CompileError> {
+    validate_compiled_document_against_registry(doc, registry.as_ref())?;
+    Ok(reload_compiled_document_unchecked(tree, doc, registry))
+}
+
 pub fn try_reload_compiled_document_with_registry(
     tree: &mut ViewTree,
     doc: &CompiledDocument,
@@ -209,8 +229,7 @@ pub fn try_reload_compiled_document_with_registry(
     if !cfg!(debug_assertions) {
         return Ok(tree.node_count());
     }
-    validate_compiled_document_against_registry(doc, registry.as_ref())?;
-    Ok(reload_compiled_document_unchecked(tree, doc, registry))
+    reload_studio_document_unchecked(tree, doc, registry)
 }
 
 /// Reloads a `CompiledDocument` IR into `tree`, disposing the old page `Scope` and all previous
@@ -357,7 +376,14 @@ pub(crate) fn spawn_and_bind_element_node(
         node.is_secret_input,
     );
     tree.set_node_preview_path_key(node_id, path_str.clone());
-    tree.set_node_source_span(node_id, node.source_line, node.source_column);
+    tree.set_node_source_span_full(
+        node_id,
+        node.source_file.as_deref(),
+        node.source_line,
+        node.source_column,
+        node.end_line,
+        node.end_column,
+    );
     bind_text_and_class_slots(tree, node_id, node, registry);
     bind_paint_and_layout_slots(tree, node_id, node, registry);
     bind_event_slots(tree, node_id, node, registry);

@@ -11,9 +11,9 @@ path = "src/main.rs"
 
 [dependencies]
 krui-compiler = { workspace = true, features = ["preview"] }
-krui-core = { workspace = true, features = ["preview"] }
+krui-core = { workspace = true, features = ["studio-host"] }
 krui-preview = { workspace = true }
-krui-renderer = { workspace = true }
+krui-renderer = { workspace = true, features = ["gpu"] }
 krui-signals = { workspace = true }
 krui-style = { workspace = true, features = ["preview"] }
 krui-text = { workspace = true }

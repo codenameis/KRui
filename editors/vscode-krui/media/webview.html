@@ -13,6 +13,7 @@
 <body>
   <header id="toolbar">
     <span id="renderer-pill" class="pill">Connecting...</span>
+    <span id="target-file-pill" class="pill target-pill" title="Active previewed .krui file">--</span>
 
     <span class="toolbar-group">
       <label class="ctrl-label" for="theme-select">Scheme</label>
@@ -66,7 +67,11 @@
     <span class="spacer"></span>
 
     <span class="toolbar-group">
-      <button id="btn-inspect" class="tool-btn" type="button" title="Click any widget (or Alt+Click) to inspect or jump to .krui source">Inspect</button>
+      <span class="mode-toggle" role="group" aria-label="Interaction Mode">
+        <button id="btn-mode-design" class="tool-btn mode-btn active" type="button" title="Design mode: click to select &amp; highlight source, double-click to focus editor">Design</button>
+        <button id="btn-mode-run" class="tool-btn mode-btn" type="button" title="Run mode: interact with app (Alt+Click to inspect)">Run</button>
+      </span>
+      <button id="btn-pin" class="tool-btn" type="button" title="Pin preview to current .krui file (stop auto-switching on tab change)">Pin</button>
       <button id="btn-studio" class="tool-btn active" type="button" title="Toggle Studio Inspector &amp; Reactive State drawer">Studio</button>
       <button id="btn-restart" class="tool-btn" type="button" title="Remount preview tree">Restart</button>
     </span>

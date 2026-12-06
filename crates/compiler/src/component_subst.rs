@@ -3,6 +3,7 @@
 use crate::component_slots::SlotBindings;
 use crate::expr::{is_closure_expr_syntax, parse_template_expr, BinaryOp, TemplateExpr, TemplateLit};
 use crate::html::{AttrSyntax, RawAttr, RawHtmlNode, RawIfBranch};
+use crate::source_span::SourceSpan;
 use crate::html_lexer::scan_template_expr_hole;
 use crate::interpolation::{
     ensure_no_pure_braced_in_quotes, extract_braced_inner, is_valid_rust_ident,
@@ -212,6 +213,8 @@ fn try_instantiate_element(
     let RawHtmlNode::Element {
         tag,
         custom_tag,
+        end_offset,
+        resolved_span,
         attributes,
         text_content,
         children,
@@ -239,6 +242,8 @@ fn try_instantiate_element(
         tag: *tag,
         custom_tag: custom_tag.clone(),
         tag_offset: call_offset,
+        end_offset: *end_offset,
+        resolved_span: resolved_span.clone(),
         attributes: rewrite_attrs(
             attributes,
             props,
@@ -261,7 +266,13 @@ fn instantiate_single_node(
     call_offset: usize,
 ) -> RawHtmlNode {
     match node {
-        RawHtmlNode::Slot { name, fallback, .. } => {
+        RawHtmlNode::Slot {
+            name,
+            fallback,
+            end_offset,
+            resolved_span,
+            ..
+        } => {
             let empty_slots = SlotBindings::default();
             RawHtmlNode::Slot {
                 name: name.clone(),
@@ -273,62 +284,66 @@ fn instantiate_single_node(
                     call_offset,
                 ),
                 tag_offset: call_offset,
+                end_offset: *end_offset,
+                resolved_span: resolved_span.clone(),
             }
         }
-        RawHtmlNode::TextRun { text, .. } => RawHtmlNode::TextRun {
+        RawHtmlNode::TextRun {
+            text,
+            end_offset,
+            resolved_span,
+            ..
+        } => RawHtmlNode::TextRun {
             text: rewrite_interpolated(text, props, false, true),
             offset: call_offset,
+            end_offset: *end_offset,
+            resolved_span: resolved_span.clone(),
         },
-        RawHtmlNode::Element {
-            tag,
-            custom_tag,
-            attributes,
-            text_content,
-            children,
-            ..
-        } => RawHtmlNode::Element {
-            tag: *tag,
-            custom_tag: custom_tag.clone(),
-            tag_offset: call_offset,
-            attributes: rewrite_attrs(
-                attributes,
-                props,
-                two_way_props,
-                call_offset,
-                false,
-                matches!(
-                    tag,
-                    crate::HtmlTag::Input | crate::HtmlTag::Textarea | crate::HtmlTag::Select
-                ),
-            ),
-            text_content: rewrite_interpolated(text_content, props, false, true),
-            text_offset: call_offset,
-            children: instantiate_component_body(children, props, two_way_props, slots, call_offset),
-        },
+        RawHtmlNode::Element { .. } => {
+            try_instantiate_element(node, props, two_way_props, slots, call_offset)
+                .unwrap_or_else(|| node.clone())
+        }
         RawHtmlNode::Component {
             name,
+            end_offset,
+            resolved_span,
             attributes,
             children,
             ..
         } => RawHtmlNode::Component {
             name: name.clone(),
             tag_offset: call_offset,
+            end_offset: *end_offset,
+            resolved_span: resolved_span.clone(),
             attributes: rewrite_attrs(attributes, props, two_way_props, call_offset, true, true),
             children: instantiate_component_body(children, props, two_way_props, slots, call_offset),
         },
-        RawHtmlNode::If { branches, .. } => {
-            instantiate_if_node(branches, props, two_way_props, slots, call_offset)
-        }
+        RawHtmlNode::If {
+            end_offset,
+            resolved_span,
+            branches,
+            ..
+        } => instantiate_if_node(
+            branches,
+            (*end_offset, resolved_span.clone()),
+            props,
+            two_way_props,
+            slots,
+            call_offset,
+        ),
         RawHtmlNode::For {
             item_var,
             list_expr,
             key_expr,
             body,
             empty_body,
+            end_offset,
+            resolved_span,
             ..
         } => instantiate_for_node(
             (item_var, list_expr, key_expr),
             (body, empty_body),
+            (*end_offset, resolved_span.clone()),
             props,
             two_way_props,
             slots,
@@ -339,6 +354,7 @@ fn instantiate_single_node(
 
 fn instantiate_if_node(
     branches: &[RawIfBranch],
+    (end_offset, resolved_span): (usize, Option<SourceSpan>),
     props: &HashMap<String, TemplateExpr>,
     two_way_props: &HashSet<String>,
     slots: &SlotBindings,
@@ -362,6 +378,8 @@ fn instantiate_if_node(
         .collect();
     RawHtmlNode::If {
         tag_offset: call_offset,
+        end_offset,
+        resolved_span,
         branches: new_branches,
     }
 }
@@ -369,6 +387,7 @@ fn instantiate_if_node(
 fn instantiate_for_node(
     (item_var, list_expr, key_expr): (&str, &str, &str),
     (body, empty_body): (&[RawHtmlNode], &[RawHtmlNode]),
+    (end_offset, resolved_span): (usize, Option<SourceSpan>),
     props: &HashMap<String, TemplateExpr>,
     two_way_props: &HashSet<String>,
     slots: &SlotBindings,
@@ -379,6 +398,8 @@ fn instantiate_for_node(
     body_props.remove(item_var);
     RawHtmlNode::For {
         tag_offset: call_offset,
+        end_offset,
+        resolved_span,
         item_var: item_var.to_string(),
         list_expr: new_list,
         key_expr: rewrite_raw_expr(key_expr, &body_props),

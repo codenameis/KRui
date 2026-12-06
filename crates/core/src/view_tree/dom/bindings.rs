@@ -427,8 +427,8 @@ impl ViewTree {
         }
     }
 
-    /// Binds a [`ClickBinding`] (such as an MVVM `Command` with optional `can_execute` `:disabled`
-    /// synchronization or a click callback) to `node_id`.
+    /// Binds a [`ClickBinding`] (such as a `Callback<()>` or action closure with optional
+    /// `:disabled` synchronization) to `node_id`.
     pub fn bind_click(&mut self, node_id: NodeId, binding: impl Into<ClickBinding>) {
         let b: ClickBinding = binding.into();
         if self.inner.borrow().node(node_id).is_none() {

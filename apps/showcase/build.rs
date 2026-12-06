@@ -4,8 +4,9 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=../../assets/krui_icon.ico");
-    #[cfg(all(windows, feature = "desktop"))]
+    #[cfg(windows)]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var_os("CARGO_FEATURE_DESKTOP").is_some()
         && std::path::Path::new("../../assets/krui_icon.ico").is_file()
     {
         if let Err(err) = compile_windows_icon() {
@@ -14,7 +15,7 @@ fn main() {
     }
 }
 
-#[cfg(all(windows, feature = "desktop"))]
+#[cfg(windows)]
 fn compile_windows_icon() -> std::io::Result<()> {
     let mut res = winresource::WindowsResource::new();
     res.set_icon("../../assets/krui_icon.ico");

@@ -27,8 +27,11 @@ impl UiWaker for ChannelUiWaker {
     }
 }
 
-/// Returns `true` when `krui serve --panel` launched this app with `KRUI_EMBED_PANEL=1`.
+/// Returns `true` when `krui serve --panel` launched this app with `KRUI_EMBED_PANEL=1` (Debug only).
 pub fn is_embed_panel_mode() -> bool {
+    if !cfg!(debug_assertions) {
+        return false;
+    }
     std::env::var(KRUI_EMBED_PANEL_ENV)
         .ok()
         .is_some_and(|v| v.trim() == "1")
@@ -74,11 +77,10 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
         hooks: H,
         addr: &str,
     ) -> Option<Self> {
-        let mut watcher = if cfg!(debug_assertions) {
-            hot_reload_krui_path.and_then(DevFileWatcher::new)
-        } else {
-            None
-        };
+        if !cfg!(debug_assertions) {
+            return None;
+        }
+        let mut watcher = hot_reload_krui_path.and_then(DevFileWatcher::new);
         let fallback_client = match &mut watcher {
             Some(w) => {
                 if !w.has_tcp_client() {
@@ -520,6 +522,9 @@ pub fn run_embedded_panel_session<H: WindowEventHooks>(
     hot_reload_krui_path: Option<&str>,
     hooks: H,
 ) {
+    if !cfg!(debug_assertions) {
+        return;
+    }
     let Some(mut driver) = EmbeddedPanelDriver::from_env(session, hot_reload_krui_path, hooks)
     else {
         return;

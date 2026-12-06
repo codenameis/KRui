@@ -8,9 +8,9 @@ pub(crate) mod for_reconcile;
 pub(crate) mod lifecycle;
 pub(crate) mod media_nodes;
 pub(crate) mod node;
-#[cfg(feature = "preview")]
+#[cfg(any(feature = "preview", feature = "studio-host"))]
 pub(crate) mod preview_inspect;
-#[cfg(feature = "preview")]
+#[cfg(any(feature = "preview", feature = "studio-host"))]
 pub(crate) mod preview_remount;
 pub(crate) mod router_outlet;
 pub(crate) mod sparse_tables;
