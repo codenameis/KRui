@@ -1,0 +1,3 @@
+<component name="PillButton" id="" active={false} onclick="">
+    <button id={id} class="m3-subroute-pill" data-active={active} onclick={onclick}><slot/></button>
+</component>

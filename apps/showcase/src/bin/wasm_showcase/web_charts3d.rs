@@ -3,7 +3,7 @@
 #[path = "web_charts3d_gpu.rs"]
 mod gpu;
 
-use crate::controller::GalleryController;
+use crate::state::ShowcaseState;
 use gpu::{init_wgpu_state, WebCharts3dGpuState};
 use krui::charts::Chart3dController;
 use krui::{wake_ui_loop, Effect, NodeId, ReactiveSession, ViewTree};
@@ -26,11 +26,11 @@ pub struct WebCharts3dHandle {
 
 impl WebCharts3dHandle {
     /// Renders pending 3D camera, wave, palette, or viewport updates at most once per `rAF`.
-    pub fn flush_if_dirty(&self, controller: &GalleryController) {
+    pub fn flush_if_dirty(&self, state: &ShowcaseState) {
         if !self.dirty.replace(false) {
             return;
         }
-        let ctrl = &controller.w4.studio.charts.chart3d;
+        let ctrl = &state.charts.chart3d.controller;
         let sessions = &self.sessions;
         self.effect.run_tracked(|| {
             track_chart3d_signals(ctrl);
@@ -44,14 +44,14 @@ impl WebCharts3dHandle {
 }
 
 /// Registers lazy mount/unmount hooks for `#charts-3d-gpu-slot` and arms deferred tracking.
-pub fn register(tree: &mut ViewTree, controller: &GalleryController) -> WebCharts3dHandle {
+pub fn register(tree: &mut ViewTree, state: &ShowcaseState) -> WebCharts3dHandle {
     let session = ReactiveSession::current();
     let sessions: Rc<RefCell<Option<SlotSession>>> = Rc::new(RefCell::new(None));
     let dirty = Rc::new(Cell::new(false));
     let (sessions_mount, sessions_unmount) = (Rc::clone(&sessions), Rc::clone(&sessions));
     let dirty_mount = Rc::clone(&dirty);
     let tree_for_mount = tree.clone();
-    let ctrl_mount = controller.clone();
+    let st_mount = state.clone();
     let sess_mount = session.clone();
 
     tree.register_slot_host(
@@ -60,7 +60,7 @@ pub fn register(tree: &mut ViewTree, controller: &GalleryController) -> WebChart
             if let Some(slot_el) = tree_for_mount.browser_element(node_id) {
                 mount_charts3d_slot(
                     &slot_el,
-                    &ctrl_mount,
+                    &st_mount,
                     &sessions_mount,
                     &dirty_mount,
                     &sess_mount,
@@ -80,7 +80,7 @@ pub fn register(tree: &mut ViewTree, controller: &GalleryController) -> WebChart
         dirty_cb.set(true);
         wake_ui_loop();
     });
-    let ctrl_arm = controller.w4.studio.charts.chart3d.clone();
+    let ctrl_arm = state.charts.chart3d.controller.clone();
     effect.run_tracked(|| track_chart3d_signals(&ctrl_arm));
     WebCharts3dHandle {
         sessions,
@@ -98,7 +98,7 @@ fn track_chart3d_signals(ctrl: &Chart3dController) {
 
 fn mount_charts3d_slot(
     slot_el: &web_sys::Element,
-    controller: &GalleryController,
+    state: &ShowcaseState,
     sessions: &Rc<RefCell<Option<SlotSession>>>,
     dirty: &Rc<Cell<bool>>,
     session: &ReactiveSession,
@@ -121,7 +121,7 @@ fn mount_charts3d_slot(
         alive,
         gpu_slot,
         Rc::clone(dirty),
-        controller.clone(),
+        state.clone(),
         session.clone(),
     );
 }
@@ -147,7 +147,7 @@ fn spawn_gpu_mount(
     alive: Rc<Cell<bool>>,
     gpu_slot: Rc<RefCell<Option<WebCharts3dGpuState>>>,
     dirty: Rc<Cell<bool>>,
-    ctrl: GalleryController,
+    showcase: ShowcaseState,
     sess_async: ReactiveSession,
 ) {
     wasm_bindgen_futures::spawn_local(async move {
@@ -159,7 +159,7 @@ fn spawn_gpu_mount(
         }
         attach_resize_observer(&mut state, &gpu_slot, &dirty);
         sess_async.enter(|| {
-            state.sync_and_render(&ctrl.w4.studio.charts.chart3d);
+            state.sync_and_render(&showcase.charts.chart3d.controller);
         });
         *gpu_slot.borrow_mut() = Some(state);
         dirty.set(true);

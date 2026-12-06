@@ -1,0 +1,20 @@
+<component name="Viewport3dStage" vp="">
+    <div class="gallery-col">
+        <div class="dev-3d-stage">
+            <div id="dev-3d-viewport-slot" class="dev-3d-slot"></div>
+            <div
+                id="dev-3d-viewport-hit"
+                class="dev-3d-hit"
+                onpointerdown={vp.on_3d_down}
+                onpointermove={vp.on_3d_move}
+                onpointerup={vp.on_3d_up}
+                onwheel={vp.on_3d_wheel}
+            ></div>
+        </div>
+
+        <div class="dev-3d-telemetry">
+            <span id="vp3d-camera-readout" class="m3-spec-token">{vp.camera_readout}</span>
+            <span id="vp3d-ecs-telemetry" class="m3-spec-role">{vp.ecs_telemetry}</span>
+        </div>
+    </div>
+</component>

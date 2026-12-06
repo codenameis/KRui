@@ -6,7 +6,7 @@ use crate::panel_studio_json::parse_studio_cmd_json;
 use crate::{normalize_virtual_key, tracked_doc_paths};
 use krui_compiler::VirtualBufferMap;
 use krui_core::{
-    ActiveBackendKind, GpuResourceLimits, KeyInfo, Mods, RenderBackendPreference,
+    ActiveBackendKind, GpuResourceLimits, KeyAction, KeyInfo, Mods, RenderBackendPreference,
 };
 use krui_preview::{
     encode_rle_rgba_frame, ArtboardPreset, PanelFrameState, PreviewOverlayFlags, StudioSession,
@@ -286,12 +286,25 @@ impl StandalonePanelStudioHost {
                 self.force_krfr = true;
             }
             PanelEditorCmd::StudioJson { json } => {
-                match parse_studio_cmd_json(&json)
-                    .and_then(|c| self.studio.apply_studio_command(c, Some(&self.virtual_buffers)))
-                {
-                    Ok(_) => {
-                        self.emit_pending = true;
-                        self.force_krfr = true;
+                match parse_studio_cmd_json(&json) {
+                    Ok(cmd) => {
+                        let is_source_sync =
+                            matches!(cmd, krui_preview::StudioCommand::SelectAtSource { .. });
+                        match self
+                            .studio
+                            .apply_studio_command(cmd, Some(&self.virtual_buffers))
+                        {
+                            Ok(changed) => {
+                                if changed || !is_source_sync {
+                                    self.emit_pending = true;
+                                    self.force_krfr = true;
+                                }
+                            }
+                            Err(msg) => {
+                                let ce = krui_compiler::CompileError::new(1, 1, msg);
+                                bridge.broadcast_compile_result(&self.watched_krui, &Err(ce));
+                            }
+                        }
                     }
                     Err(msg) => {
                         let ce = krui_compiler::CompileError::new(1, 1, msg);
@@ -367,10 +380,9 @@ impl StandalonePanelStudioHost {
                     shift,
                     super_key: false,
                 };
-                let _ = self
-                    .studio
-                    .tree_mut()
-                    .dispatch_routed_key(&map_panel_key(&key), mods, repeat);
+                let tree = self.studio.tree_mut();
+                let action = tree.dispatch_routed_key(&map_panel_key(&key), mods, repeat);
+                let _ = apply_studio_key_action(tree, action);
             }
             PanelEditorCmd::ImePreedit {
                 cursor_start,
@@ -498,10 +510,12 @@ impl StandalonePanelStudioHost {
         });
         let snap = self.studio.snapshot();
         let tree = self.studio.tree();
+        let logical_w = snap.artboard.width.clamp(1, u16::MAX as u32) as u16;
+        let logical_h = snap.artboard.height.clamp(1, u16::MAX as u32) as u16;
         let state = PanelFrameState {
             seq: self.frame_seq,
-            width: phys_w,
-            height: phys_h,
+            width: logical_w,
+            height: logical_h,
             backend_name: match self.renderer.backend_kind() {
                 ActiveBackendKind::Wgpu => "Wgpu".to_string(),
                 ActiveBackendKind::TinySkiaCpuFallback => "TinySkia".to_string(),
@@ -596,6 +610,45 @@ fn parse_scheme(slug: &str) -> ColorSchemePreference {
     }
 }
 
+fn apply_studio_key_action(tree: &mut krui_core::ViewTree, action: KeyAction) -> bool {
+    match action {
+        KeyAction::None | KeyAction::Copy | KeyAction::Paste => false,
+        KeyAction::ClearFocus => tree.clear_focus(),
+        KeyAction::FocusTab { shift } => tree.dispatch_key_tab(shift).is_some(),
+        KeyAction::Backspace => tree.dispatch_backspace(),
+        KeyAction::Delete => tree.dispatch_delete(),
+        KeyAction::DeleteWordBackward => tree.dispatch_delete_word_backward(),
+        KeyAction::DeleteWordForward => tree.dispatch_delete_word_forward(),
+        KeyAction::CursorLeft => tree.dispatch_cursor_left(),
+        KeyAction::CursorRight => tree.dispatch_cursor_right(),
+        KeyAction::CursorUp => tree.dispatch_cursor_up(),
+        KeyAction::CursorDown => tree.dispatch_cursor_down(),
+        KeyAction::CursorHome => tree.dispatch_cursor_home(),
+        KeyAction::CursorEnd => tree.dispatch_cursor_end(),
+        KeyAction::SelectLeft => tree.dispatch_select_left(),
+        KeyAction::SelectRight => tree.dispatch_select_right(),
+        KeyAction::SelectUp => tree.dispatch_select_up(),
+        KeyAction::SelectDown => tree.dispatch_select_down(),
+        KeyAction::SelectHome => tree.dispatch_select_home(),
+        KeyAction::SelectEnd => tree.dispatch_select_end(),
+        KeyAction::WordLeft => tree.dispatch_word_left(),
+        KeyAction::WordRight => tree.dispatch_word_right(),
+        KeyAction::SelectWordLeft => tree.dispatch_select_word_left(),
+        KeyAction::SelectWordRight => tree.dispatch_select_word_right(),
+        KeyAction::Enter => tree.dispatch_key_enter(),
+        KeyAction::Space => tree.dispatch_key_space(),
+        KeyAction::InsertText(txt) => tree.dispatch_text_input(&txt),
+        KeyAction::SelectAll => tree.select_all(),
+        KeyAction::Cut => tree.cut_selected_text().is_some(),
+        KeyAction::Undo => tree.dispatch_undo(),
+        KeyAction::Redo => tree.dispatch_redo(),
+        KeyAction::PageUp => tree.dispatch_page_up(),
+        KeyAction::PageDown => tree.dispatch_page_down(),
+        KeyAction::ScrollUp => tree.dispatch_scroll_up(),
+        KeyAction::ScrollDown => tree.dispatch_scroll_down(),
+    }
+}
+
 fn map_panel_key(key: &str) -> KeyInfo {
     match key {
         "Escape" => KeyInfo::Escape,
@@ -608,8 +661,58 @@ fn map_panel_key(key: &str) -> KeyInfo {
         "ArrowDown" => KeyInfo::ArrowDown,
         "Home" => KeyInfo::Home,
         "End" => KeyInfo::End,
+        "PageUp" => KeyInfo::PageUp,
+        "PageDown" => KeyInfo::PageDown,
         "Enter" => KeyInfo::Enter,
         " " | "Spacebar" => KeyInfo::Space,
-        other => KeyInfo::Other(other.to_string()),
+        other => single_printable_or_other(other),
+    }
+}
+
+fn single_printable_or_other(key: &str) -> KeyInfo {
+    let mut chars = key.chars();
+    if let (Some(ch), None) = (chars.next(), chars.next()) {
+        if !ch.is_control() {
+            return KeyInfo::Character {
+                logical: key.to_string(),
+                text: Some(key.to_string()),
+            };
+        }
+    }
+    KeyInfo::Other(key.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_studio_key_action_supports_ctrl_shift_word_selection_and_map_panel_key() {
+        assert_eq!(
+            map_panel_key("a"),
+            KeyInfo::Character {
+                logical: "a".to_string(),
+                text: Some("a".to_string()),
+            }
+        );
+        assert_eq!(map_panel_key("PageUp"), KeyInfo::PageUp);
+
+        let src = r#"<input id="inp" style="width:240px;height:36px;" value="alpha beta gamma" />"#;
+        let mut studio =
+            StudioSession::from_source(None, src, ArtboardPreset::Desktop1280x800, None)
+                .expect("mount input");
+        studio.relayout_now();
+        let tree = studio.tree_mut();
+        assert!(tree.dispatch_key_tab(false).is_some());
+        assert!(apply_studio_key_action(tree, KeyAction::SelectAll));
+        assert_eq!(tree.selected_text().as_deref(), Some("alpha beta gamma"));
+        assert!(apply_studio_key_action(tree, KeyAction::SelectWordLeft));
+        assert_eq!(tree.selected_text().as_deref(), Some("alpha beta "));
+        assert!(apply_studio_key_action(tree, KeyAction::SelectWordRight));
+        assert_eq!(tree.selected_text().as_deref(), Some("alpha beta gamma"));
+        assert!(apply_studio_key_action(tree, KeyAction::SelectWordLeft));
+        assert!(apply_studio_key_action(tree, KeyAction::Backspace));
+        let nid = tree.find_by_id("inp").expect("inp");
+        assert_eq!(tree.node_text(nid).as_deref(), Some("gamma"));
     }
 }

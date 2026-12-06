@@ -304,6 +304,7 @@ impl StudioSession {
                 Ok(true)
             }
             StudioCommand::SetZoom { zoom } => Ok(self.artboard.set_zoom(zoom)),
+            StudioCommand::SetRenderScale { scale } => Ok(self.set_render_scale(scale)),
             StudioCommand::Pan { dx, dy } => Ok(self.artboard.pan_by(dx, dy)),
             StudioCommand::ResetView => {
                 self.artboard.reset_view();
@@ -354,6 +355,16 @@ impl StudioSession {
     pub fn set_custom_size(&mut self, width: u32, height: u32) {
         self.artboard.set_custom_size(width, height);
         self.relayout_now();
+    }
+
+    /// Sets Hi-Res physical rasterization scale factor and updates `ViewTree` glyph/cache scaling.
+    pub fn set_render_scale(&mut self, scale: f32) -> bool {
+        let changed = self.artboard.set_render_scale(scale);
+        if changed {
+            self.tree.set_scale_factor(self.artboard.render_scale);
+            self.relayout_now();
+        }
+        changed
     }
 
     /// Applies handle drag resize and immediately relayouts `ViewTree` if size changed.
@@ -485,6 +496,7 @@ impl StudioSession {
 
     /// Synchronizes Stylo viewport, flushes Taffy layout, and updates `world_rect`s immediately.
     pub fn relayout_now(&mut self) {
+        self.tree.set_scale_factor(self.artboard.render_scale);
         let _ = self
             .tree
             .build_paint_scene(self.artboard.width, self.artboard.height);
@@ -492,6 +504,7 @@ impl StudioSession {
 
     /// Renders target `ViewTree` plus active studio overlays and returns the composed `PaintScene`.
     pub fn render_paint_scene(&mut self) -> PaintScene {
+        self.tree.set_scale_factor(self.artboard.render_scale);
         let (mut scene, _) = self
             .tree
             .build_paint_scene(self.artboard.width, self.artboard.height);

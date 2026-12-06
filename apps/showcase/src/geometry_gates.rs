@@ -3,11 +3,14 @@
 //! `session.tree.node_layout`과 `PaintScene` 프리미티브를 직접 읽어 레일·탭·FAB·버튼·칩·모달의
 //! 중심 정렬(`<= 1px`), 텍스트 무잘림, 그리고 `reference/m3_core_spec.json` 대비 핵심 치수(`+-2px`)를 검증합니다.
 
-use super::GalleryController;
+use super::state::app_state::{ColorSchemeMode, ComponentCategory};
+use super::state::enums::ActiveOverlay;
+use super::state::ShowcaseState;
 use krui::*;
 
 const CENTER_TOL_PX: f32 = 1.0;
 const REF_TOL_PX: f32 = 2.0;
+const TAB_HORIZONTAL_PAD_PX: f32 = 8.0;
 
 struct ReferenceCoreSpec {
     measured_sections: usize,
@@ -99,7 +102,7 @@ fn verify_rail_alignment(session: &EngineSession) {
     let rail = rect_of(session, "main-site-rail");
     let (rail_cx, _) = center_of(rail);
     let mut max_dx = 0.0_f32;
-    for idx in 0..=6 {
+    for idx in 0..=2 {
         let pill = rect_of(session, &format!("rail-pill-{idx}"));
         let label = rect_of(session, &format!("rail-label-{idx}"));
         let (pill_cx, _) = center_of(pill);
@@ -118,12 +121,20 @@ fn verify_rail_alignment(session: &EngineSession) {
     println!("[component_gallery] Gate 1 (Rail center): max |label_cx - pill_cx| = {max_dx:.2}px");
 }
 
-fn verify_doc_tabs_alignment_and_padding(session: &mut EngineSession) {
+fn verify_category_tabs_alignment_and_padding(session: &mut EngineSession) {
     let (scene, _) = session.tree.build_paint_scene(1280, 840);
     let mut max_err = 0.0_f32;
-    for idx in 0..=3 {
-        let tab_id = format!("doc-tab-{idx}");
-        let lbl_id = format!("doc-tab-label-{idx}");
+    let slugs = [
+        "actions",
+        "communication",
+        "containment",
+        "navigation",
+        "selection",
+        "text-inputs",
+    ];
+    for (idx, slug) in slugs.iter().enumerate() {
+        let tab_id = format!("cat-tab-{slug}");
+        let lbl_id = format!("cat-tab-label-{idx}");
         let tab = rect_of(session, &tab_id);
         let lbl = rect_of(session, &lbl_id);
         let svg = find_inner_svg_rect(&scene, tab)
@@ -146,15 +157,18 @@ fn verify_doc_tabs_alignment_and_padding(session: &mut EngineSession) {
             "{tab_id}: |group_cx({group_cx:.2}) - tab_cx({tab_cx:.2})| > {CENTER_TOL_PX}px"
         );
         assert!(
-            svg.x >= tab.x + 16.0 - 0.5 && lbl.x + lbl.width <= tab.x + tab.width - 16.0 + 0.5,
+            svg.x >= tab.x + TAB_HORIZONTAL_PAD_PX - 0.5
+                && lbl.x + lbl.width <= tab.x + tab.width - TAB_HORIZONTAL_PAD_PX + 0.5,
             "{tab_id} content [{:.1}..{:.1}] overflows tab content box [{:.1}..{:.1}]",
             svg.x,
             lbl.x + lbl.width,
-            tab.x + 16.0,
-            tab.x + tab.width - 16.0
+            tab.x + TAB_HORIZONTAL_PAD_PX,
+            tab.x + tab.width - TAB_HORIZONTAL_PAD_PX
         );
     }
-    println!("[component_gallery] Gate 2 (Doc tabs center): max center delta = {max_err:.2}px");
+    println!(
+        "[component_gallery] Gate 2 (Category tabs center): max center delta = {max_err:.2}px"
+    );
 }
 
 fn assert_svg_centered_in(scene: &PaintScene, session: &EngineSession, id: &str) -> f32 {
@@ -171,11 +185,8 @@ fn assert_svg_centered_in(scene: &PaintScene, session: &EngineSession, id: &str)
     err
 }
 
-fn verify_fab_and_icon_button_centering(
-    session: &mut EngineSession,
-    controller: &GalleryController,
-) {
-    controller.select_doc_page(27);
+fn verify_fab_and_icon_button_centering(session: &mut EngineSession, state: &ShowcaseState) {
+    state.nav.select_category(ComponentCategory::Actions);
     let _ = session.step_frame(1.0 / 120.0);
     let (scene, _) = session.tree.build_paint_scene(1280, 840);
     let mut max_err = 0.0_f32;
@@ -186,6 +197,10 @@ fn verify_fab_and_icon_button_centering(
         "fab-sm-primary",
         "fab-md-secondary",
         "fab-lg-tertiary",
+        "icon-fav-standard",
+        "icon-fav-filled",
+        "icon-bm-tonal",
+        "icon-bm-outlined",
     ] {
         max_err = max_err.max(assert_svg_centered_in(&scene, session, id));
     }
@@ -196,18 +211,6 @@ fn verify_fab_and_icon_button_centering(
         lg_fab.width,
         lg_fab.height
     );
-
-    controller.select_doc_page(29);
-    let _ = session.step_frame(1.0 / 120.0);
-    let (ib_scene, _) = session.tree.build_paint_scene(1280, 840);
-    for id in [
-        "icon-fav-standard",
-        "icon-fav-filled",
-        "icon-bm-tonal",
-        "icon-bm-outlined",
-    ] {
-        max_err = max_err.max(assert_svg_centered_in(&ib_scene, session, id));
-    }
     println!(
         "[component_gallery] Gate 3 (FAB & IconButton center): max center delta = {max_err:.2}px"
     );
@@ -238,9 +241,19 @@ fn glyph_run_bounds(
 }
 
 fn assert_glyphs_inside_box(scene: &PaintScene, id: &str, r: LayoutRect, pad_x: f32) {
+    assert_glyphs_inside_box_from(scene, id, r, pad_x, 0);
+}
+
+fn assert_glyphs_inside_box_from(
+    scene: &PaintScene,
+    id: &str,
+    r: LayoutRect,
+    pad_x: f32,
+    start_idx: usize,
+) {
     let scale = scene.scale_factor.max(1.0);
     let mut found_text = false;
-    for prim in &scene.primitives {
+    for prim in &scene.primitives[start_idx..] {
         let DrawPrimitive::TextGlyphs {
             origin_x,
             origin_y,
@@ -280,54 +293,84 @@ fn assert_glyphs_inside_box(scene: &PaintScene, id: &str, r: LayoutRect, pad_x: 
     );
 }
 
-fn verify_text_unclipped_across_controls(
-    session: &mut EngineSession,
-    controller: &GalleryController,
-) {
-    controller.select_doc_page(3);
+fn ensure_control_in_viewport(session: &mut EngineSession, id: &str) {
+    let vp_id = session
+        .tree
+        .find_by_id("m3-doc-viewport")
+        .expect("missing #m3-doc-viewport");
+    let vp = session
+        .tree
+        .node_layout(vp_id)
+        .expect("missing #m3-doc-viewport layout");
+    let r = rect_of(session, id);
+    let cy = r.y + 0.5 * r.height;
+    if cy < vp.y + 8.0 || cy > vp.y + vp.height - 8.0 {
+        let cur_scroll = session.tree.scroll_offset_y(vp_id).unwrap_or(0.0);
+        let desired = (cy + cur_scroll - (vp.y + vp.height * 0.5)).max(0.0);
+        let _ = session.tree.set_scroll_offsets(vp_id, 0.0, desired);
+        let _ = session.step_frame(1.0 / 120.0);
+    }
+}
+
+fn verify_text_unclipped_across_controls(session: &mut EngineSession, state: &ShowcaseState) {
+    state.nav.select_category(ComponentCategory::Actions);
+    let vp_id = session
+        .tree
+        .find_by_id("m3-doc-viewport")
+        .expect("missing #m3-doc-viewport");
+    let _ = session.tree.set_scroll_offsets(vp_id, 0.0, 0.0);
     let _ = session.step_frame(1.0 / 120.0);
-    let (scene, _) = session.tree.build_paint_scene(1280, 840);
     for (id, pad_x) in [
         ("btn-demo-filled", 12.0),
         ("btn-demo-tonal", 12.0),
         ("btn-demo-outlined", 12.0),
         ("fab-ext-primary", 12.0),
+        ("rail-scheme-mode-btn", 6.0),
+        ("toc-theme-material", 8.0),
+        ("toc-theme-tailwind", 8.0),
         ("seg-density-0", 8.0),
         ("seg-density-1", 8.0),
         ("seg-density-2", 8.0),
         ("micl-seg-day", 10.0),
         ("micl-seg-week", 10.0),
         ("micl-seg-month", 10.0),
-        ("rail-scheme-mode-btn", 6.0),
-        ("toc-theme-material", 8.0),
-        ("toc-theme-tailwind", 8.0),
     ] {
+        ensure_control_in_viewport(session, id);
+        let (scene, _) = session.tree.build_paint_scene(1280, 840);
         assert_glyphs_inside_box(&scene, id, rect_of(session, id), pad_x);
     }
 
-    controller.set_dialog_open(true);
+    state.overlays.open(ActiveOverlay::SyncDialog);
     let _ = session.step_frame(1.0 / 120.0);
     let _ = session.step_frame(0.45);
     let (dlg_scene, _) = session.tree.build_paint_scene(1280, 840);
-    assert_glyphs_inside_box(
-        &dlg_scene,
-        "sync-dialog",
-        rect_of(session, "sync-dialog"),
-        16.0,
-    );
-    controller.set_dialog_open(false);
+    let dlg_rect = rect_of(session, "sync-dialog");
+    let dlg_bg_idx = dlg_scene
+        .primitives
+        .iter()
+        .position(|p| {
+            matches!(
+                p,
+                DrawPrimitive::StyledBox { rect, .. }
+                    if (rect.x - dlg_rect.x).abs() <= 1.0
+                        && (rect.y - dlg_rect.y).abs() <= 1.0
+                        && (rect.width - dlg_rect.width).abs() <= 1.0
+                        && (rect.height - dlg_rect.height).abs() <= 1.0
+            )
+        })
+        .expect("missing StyledBox for sync-dialog");
+    assert_glyphs_inside_box_from(&dlg_scene, "sync-dialog", dlg_rect, 16.0, dlg_bg_idx + 1);
+    state.overlays.close();
     let _ = session.step_frame(1.0 / 120.0);
     let _ = session.step_frame(0.30);
-    verify_before_state_layer_and_category4(session, controller);
+    verify_before_state_layer_and_selection(session, state);
     println!(
         "[component_gallery] Gate 4 (Text unclipped + ::before state layer): 14 controls + modal verified"
     );
 }
 
-fn verify_before_state_layer_and_category4(
-    session: &mut EngineSession,
-    controller: &GalleryController,
-) {
+fn verify_before_state_layer_and_selection(session: &mut EngineSession, state: &ShowcaseState) {
+    ensure_control_in_viewport(session, "micl-seg-day");
     let seg = rect_of(session, "micl-seg-day");
     let _ = session
         .tree
@@ -348,20 +391,18 @@ fn verify_before_state_layer_and_category4(
         !relayout && has_before_state_layer,
         "D10 ::before state layer must render without relayout"
     );
-    controller.select_category(4);
+    state.nav.select_category(ComponentCategory::Selection);
     let _ = session.step_frame(1.0 / 120.0);
-    assert_eq!(
-        controller.active_doc_page.get_untracked(),
-        6,
-        "Category 4 (Selection) must open first Selection drawer item Checkbox(6), not Switch(20)"
-    );
+    assert!(session.tree.find_by_id("chk-auto-save").is_some());
+    assert!(session.tree.find_by_id("gallery-date-picker").is_some());
+    assert!(session.tree.find_by_id("slider-master-vol").is_some());
     assert!(
-        !controller.section_title.get_untracked().is_empty(),
-        "section_title signal must stay populated"
+        !state.nav.category_title.get_untracked().is_empty(),
+        "category_title signal must stay populated"
     );
 }
 
-fn verify_reference_dimensions(session: &mut EngineSession, controller: &GalleryController) {
+fn verify_reference_dimensions(session: &mut EngineSession, state: &ShowcaseState) {
     let spec = load_reference_core_spec();
     let unmeasured = (spec.total_sections - spec.measured_sections)
         + (spec.total_doc_pages - spec.measured_doc_pages);
@@ -376,13 +417,12 @@ fn verify_reference_dimensions(session: &mut EngineSession, controller: &Gallery
     assert_eq!(unmeasured, 0, "expected 0 unmeasured m3.material.io pages");
     assert!((spec.rail_label_font_px - 12.0).abs() <= REF_TOL_PX);
 
-    controller.select_section(3);
-    controller.select_doc_page(4);
+    state.nav.select_category(ComponentCategory::Containment);
     let _ = session.step_frame(1.0 / 120.0);
 
     let rail = rect_of(session, "main-site-rail");
-    let pill = rect_of(session, "rail-pill-3");
-    let lbl = rect_of(session, "rail-label-3");
+    let pill = rect_of(session, "rail-pill-0");
+    let lbl = rect_of(session, "rail-label-0");
     let header = rect_of(session, "m3-doc-header");
     let title = rect_of(session, "m3-doc-title");
     let tabs = rect_of(session, "m3-doc-tabs");
@@ -419,29 +459,24 @@ fn verify_reference_dimensions(session: &mut EngineSession, controller: &Gallery
 }
 
 /// 모든 갤러리 기하·정렬·레퍼런스 치수 게이트를 실행합니다.
-pub(crate) fn verify_gallery_geometry_gates(
-    session: &mut EngineSession,
-    controller: &GalleryController,
-) {
+pub(crate) fn verify_gallery_geometry_gates(session: &mut EngineSession, state: &ShowcaseState) {
     session.resize(super::WINDOW_WIDTH, super::WINDOW_HEIGHT);
-    controller.select_theme(0);
-    controller.set_color_scheme_mode(1);
+    state.theme.select_material();
+    state.theme.set_color_scheme_mode(ColorSchemeMode::Light);
     session
         .tree
-        .set_color_scheme_preference(controller.current_color_scheme_pref());
-    controller.select_section(3);
-    controller.select_doc_page(4);
-    controller.set_doc_tab(0);
+        .set_color_scheme_preference(state.theme.current_color_scheme_pref());
+    state.nav.select_category(ComponentCategory::Containment);
     let _ = session.step_frame(1.0 / 120.0);
 
-    verify_reference_dimensions(session, controller);
+    verify_reference_dimensions(session, state);
     verify_rail_alignment(session);
-    verify_doc_tabs_alignment_and_padding(session);
-    verify_fab_and_icon_button_centering(session, controller);
-    verify_text_unclipped_across_controls(session, controller);
+    verify_category_tabs_alignment_and_padding(session);
+    verify_fab_and_icon_button_centering(session, state);
+    verify_text_unclipped_across_controls(session, state);
 
-    controller.set_color_scheme_mode(0);
+    state.theme.set_color_scheme_mode(ColorSchemeMode::System);
     session
         .tree
-        .set_color_scheme_preference(controller.current_color_scheme_pref());
+        .set_color_scheme_preference(state.theme.current_color_scheme_pref());
 }

@@ -1,5 +1,6 @@
 //! Minimal on-demand `requestAnimationFrame` driver for `krui-web` (`0%` idle CPU).
 
+use crate::state::app_state::{ChartDemoTab, ShowcasePage};
 use crate::WasmShowcaseHost;
 use krui::{set_ui_waker, Effect, UiWaker};
 use std::any::Any;
@@ -50,16 +51,14 @@ impl UiWaker for WasmRafWaker {
 }
 
 /// Launches the browser native-DOM showcase loop without touching any full-screen canvas.
-#[expect(
-    clippy::expect_used,
-    reason = "Browser showcase entrypoint requires a live DOM window"
-)]
 pub fn run_browser_showcase() {
     std::panic::set_hook(Box::new(|info| {
         web_sys::console::error_1(&format!("KRUI WASM PANIC: {info}").into());
     }));
+    let Some(win) = web_sys::window() else {
+        return;
+    };
     let host = Rc::new(RefCell::new(WasmShowcaseHost::new()));
-    let win = web_sys::window().expect("browser window");
     let raf_scheduled = Rc::new(RefCell::new(false));
     let raf_cb: RafClosureSlot = Rc::new(RefCell::new(None));
     let schedule_raf = RafScheduler {
@@ -89,54 +88,34 @@ fn bind_navigation_and_spin_effects(
 ) {
     host.borrow().enter(|| {
         set_ui_waker(Some(Arc::new(WasmRafWaker)));
-        let sec_sig = host.borrow().controller().active_section;
-        let doc_sig = host.borrow().controller().active_doc_page;
-        let sub_sig = host.borrow().controller().w4.studio.develop_subroute;
-        let spin_sig = host.borrow().controller().w4.studio.auto_spin;
-        let demo_sig = host.borrow().controller().w4.studio.charts.active_demo;
-        let live_sig = host
-            .borrow()
-            .controller()
-            .w4
-            .studio
-            .charts
-            .stock_live_streaming;
-        let orbit3d_sig = host
-            .borrow()
-            .controller()
-            .w4
-            .studio
-            .charts
-            .chart3d_auto_orbit;
-        let wave3d_sig = host
-            .borrow()
-            .controller()
-            .w4
-            .studio
-            .charts
-            .chart3d_live_wave;
+        let st = host.borrow().state().clone();
+        let page_sig = st.nav.page;
+        let cat_sig = st.nav.category;
+        let spin_sig = st.viewport3d.auto_spin;
+        let demo_sig = st.charts.active_demo;
+        let live_sig = st.charts.stock.live_streaming;
+        let orbit3d_sig = st.charts.chart3d.auto_orbit;
+        let wave3d_sig = st.charts.chart3d.live_wave;
         let sched = schedule_raf.clone();
         let _ = Effect::new(move || {
-            let sec = sec_sig.get();
-            let sub = sub_sig.get();
+            let page = page_sig.get();
             let demo = demo_sig.get();
             let spin = spin_sig.get();
             let live = live_sig.get();
             let orbit3d = orbit3d_sig.get();
             let wave3d = wave3d_sig.get();
-            if (sec == 4 && sub == 2 && spin)
-                || (sec == 4
-                    && sub == 3
-                    && ((demo == 0 && live) || (demo == 3 && (orbit3d || wave3d))))
+            if (page == ShowcasePage::Viewport3d && spin)
+                || (page == ShowcasePage::Charts
+                    && ((demo == ChartDemoTab::Stock50k && live)
+                        || (demo == ChartDemoTab::Charts3d && (orbit3d || wave3d))))
             {
                 sched.schedule();
             }
         });
         let doc_el_win = win.clone();
         let _ = Effect::new(move || {
-            let _ = sec_sig.get();
-            let _ = doc_sig.get();
-            let _ = sub_sig.get();
+            let _ = page_sig.get();
+            let _ = cat_sig.get();
             if let Some(vp) = doc_el_win
                 .document()
                 .and_then(|d| d.get_element_by_id("m3-doc-viewport"))

@@ -281,13 +281,56 @@
     });
   }
 
+  const RENDER_SCALE_DEBOUNCE_MS = 140;
+
   function getArtboardDims(els, state) {
-    const aw = Math.max(1, els.canvas && els.canvas.width > 0 ? els.canvas.width : state.width);
-    const ah = Math.max(1, els.canvas && els.canvas.height > 0 ? els.canvas.height : state.height);
+    const aw = Math.max(1, Number(state.width || 900));
+    const ah = Math.max(1, Number(state.height || 600));
     return { aw, ah };
   }
 
-  function applyCameraTransform(els, state) {
+  function syncCanvasLogicalSize(els, state) {
+    if (!els.canvas) return;
+    const { aw, ah } = getArtboardDims(els, state);
+    const wPx = String(Math.round(aw)) + "px";
+    const hPx = String(Math.round(ah)) + "px";
+    if (els.canvas.style.width !== wPx) els.canvas.style.width = wPx;
+    if (els.canvas.style.height !== hPx) els.canvas.style.height = hPx;
+  }
+
+  function updatePixelInspectClass(els, state) {
+    if (!els.canvas) return;
+    const dpr = typeof window !== "undefined" && Number(window.devicePixelRatio) > 0 ? Number(window.devicePixelRatio) : 1.0;
+    const effectiveZoom = (state.cam ? state.cam.zoom : state.zoom) * dpr;
+    const overSampled = effectiveZoom > Math.max(1.0, Number(state.renderScale || 1.0)) + 0.05;
+    els.canvas.classList.toggle("pixel-inspect", overSampled);
+  }
+
+  function scheduleRenderScaleSync(state, send, camLib, immediate) {
+    if (!camLib || typeof camLib.computeDesiredRenderScale !== "function") return;
+    const dpr = typeof window !== "undefined" && Number(window.devicePixelRatio) > 0 ? Number(window.devicePixelRatio) : 1.0;
+    const desired = camLib.computeDesiredRenderScale(
+      state.cam ? state.cam.zoom : state.zoom,
+      dpr,
+      state.width,
+      state.height
+    );
+    if (state.renderScaleTimer) {
+      clearTimeout(state.renderScaleTimer);
+      state.renderScaleTimer = null;
+    }
+    if (Math.abs(desired - state.sentRenderScale) < 0.01) return;
+    const flush = () => {
+      state.renderScaleTimer = null;
+      if (Math.abs(desired - state.sentRenderScale) < 0.01) return;
+      state.sentRenderScale = desired;
+      send({ cmd: "setRenderScale", scale: desired });
+    };
+    if (immediate) flush();
+    else state.renderScaleTimer = setTimeout(flush, RENDER_SCALE_DEBOUNCE_MS);
+  }
+
+  function applyCameraTransform(els, state, immediateScale) {
     const cam = state.cam;
     state.zoom = cam.zoom;
     if (els.artboardFrame) {
@@ -300,6 +343,8 @@
     if (els.btnZoomFit) {
       els.btnZoomFit.classList.toggle("active", Boolean(cam.fitMode));
     }
+    updatePixelInspectClass(els, state);
+    if (state.onRenderScaleNeeded) state.onRenderScaleNeeded(Boolean(immediateScale));
   }
 
   function fitCameraToStage(els, state, camLib) {
@@ -308,7 +353,7 @@
     const sh = els.stage ? els.stage.clientHeight : state.height;
     const { aw, ah } = getArtboardDims(els, state);
     state.cam = camLib.computeFitCamera(sw, sh, aw, ah);
-    applyCameraTransform(els, state);
+    applyCameraTransform(els, state, true);
   }
 
   function resetCameraActualSize(els, state, camLib) {
@@ -317,14 +362,14 @@
     const sh = els.stage ? els.stage.clientHeight : state.height;
     const { aw, ah } = getArtboardDims(els, state);
     state.cam = camLib.computeCenteredCamera(sw, sh, aw, ah, 1.0);
-    applyCameraTransform(els, state);
+    applyCameraTransform(els, state, true);
   }
 
   function zoomCameraAtClientPoint(els, state, camLib, clientX, clientY, factor) {
     if (!camLib || !els.stage) return;
     const rect = els.stage.getBoundingClientRect();
     state.cam = camLib.zoomAtPoint(state.cam, clientX - rect.left, clientY - rect.top, factor);
-    applyCameraTransform(els, state);
+    applyCameraTransform(els, state, false);
   }
 
   function createStudioController(post, onRequestPanelFit) {
@@ -360,6 +405,10 @@
       width: 900,
       height: 600,
       zoom: 1.0,
+      renderScale: 1.0,
+      sentRenderScale: 1.0,
+      renderScaleTimer: null,
+      onRenderScaleNeeded: null,
       cam: { zoom: 1.0, panX: 0, panY: 0, fitMode: true },
       isSynthetic: false,
       pickMode: false,
@@ -370,6 +419,7 @@
     function send(payload) {
       post("studioCmd", { payload });
     }
+    state.onRenderScaleNeeded = (immediate) => scheduleRenderScaleSync(state, send, camLib, immediate);
     bindToolbarControls(els, state, send, onRequestPanelFit, camLib);
     attachResizeHandle(els.handles[0], true, false, state, send);
     attachResizeHandle(els.handles[1], false, true, state, send);
@@ -389,6 +439,9 @@
       },
       isCustomPreset: () => state.preset !== "panel-fit" && !state.panelFitPinned,
       getZoom: () => state.cam.zoom,
+      getLogicalDims: () => getArtboardDims(els, state),
+      getRenderScale: () => state.renderScale,
+      syncRenderScaleNow: () => scheduleRenderScaleSync(state, send, camLib, true),
       fitToStage: () => fitCameraToStage(els, state, camLib),
       resetToActualSize: () => resetCameraActualSize(els, state, camLib),
       zoomAtClientPoint: (cx, cy, factor) => zoomCameraAtClientPoint(els, state, camLib, cx, cy, factor),
@@ -398,9 +451,12 @@
         applyCameraTransform(els, state);
       },
       onArtboardSizeChanged: (w, h) => {
+        const changed = (w > 0 && w !== state.width) || (h > 0 && h !== state.height);
         if (w > 0) state.width = w;
         if (h > 0) state.height = h;
+        syncCanvasLogicalSize(els, state);
         if (state.cam.fitMode) fitCameraToStage(els, state, camLib);
+        else if (changed) scheduleRenderScaleSync(state, send, camLib, false);
       },
       onStageResized: () => {
         if (state.cam.fitMode) fitCameraToStage(els, state, camLib);
@@ -486,13 +542,21 @@
     const dimsChanged = nextW !== state.width || nextH !== state.height;
     state.width = nextW;
     state.height = nextH;
+    const rawScale = Number(art.renderScale);
+    if (Number.isFinite(rawScale) && rawScale >= 1.0) {
+      state.renderScale = rawScale;
+    }
     state.isSynthetic = Boolean(msg.isSynthetic);
     state.pickMode = Boolean(msg.pickMode);
     state.lastSelected = msg.selected || null;
+    syncCanvasLogicalSize(els, state);
+    updatePixelInspectClass(els, state);
     if (els.presetSelect) syncPresetOptions(els.presetSelect, art, state);
     if (els.isolateSelect) syncIsolateOptions(els.isolateSelect, msg.components, art.isolated);
     if (dimsChanged && state.cam.fitMode) {
       fitCameraToStage(els, state, camLib);
+    } else if (dimsChanged) {
+      scheduleRenderScaleSync(state, send, camLib, false);
     }
     if (els.meta) {
       const mode = state.isSynthetic ? "Studio" : "Live";

@@ -17,12 +17,12 @@ use krui_text::TextEngine;
 use serde::{Deserialize, Serialize};
 
 const HOVER_BORDER_COLOR: Color = Color::rgb(56, 189, 248);
-const MARGIN_FILL_COLOR: Color = Color::rgba(249, 115, 22, 46);
-const MARGIN_BORDER_COLOR: Color = Color::rgba(249, 115, 22, 180);
-const BORDER_FILL_COLOR: Color = Color::rgba(234, 179, 8, 52);
-const PADDING_FILL_COLOR: Color = Color::rgba(34, 197, 94, 54);
-const CONTENT_FILL_COLOR: Color = Color::rgba(59, 130, 246, 72);
-const CONTENT_BORDER_COLOR: Color = Color::rgb(59, 130, 246);
+const MARGIN_FILL_COLOR: Color = Color::rgba(249, 115, 22, 26);
+const MARGIN_BORDER_COLOR: Color = Color::rgba(249, 115, 22, 140);
+const BORDER_FILL_COLOR: Color = Color::rgba(234, 179, 8, 30);
+const PADDING_FILL_COLOR: Color = Color::rgba(34, 197, 94, 26);
+const CONTENT_FILL_COLOR: Color = Color::rgba(59, 130, 246, 18);
+const CONTENT_BORDER_COLOR: Color = Color::rgba(59, 130, 246, 220);
 
 /// Taffy-resolved box-model edge geometry (`(x, y, width, height)`) for a selected node.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -428,15 +428,41 @@ pub fn draw_studio_overlays(
     }
 }
 
+fn push_hollow_ring(
+    scene: &mut PaintScene,
+    outer: (f32, f32, f32, f32),
+    inner: (f32, f32, f32, f32),
+    fill: Color,
+) {
+    let ox2 = outer.0 + outer.2.max(0.0);
+    let oy2 = outer.1 + outer.3.max(0.0);
+    let ix1 = inner.0.clamp(outer.0, ox2);
+    let iy1 = inner.1.clamp(outer.1, oy2);
+    let ix2 = (inner.0 + inner.2.max(0.0)).clamp(ix1, ox2);
+    let iy2 = (inner.1 + inner.3.max(0.0)).clamp(iy1, oy2);
+    let bands = [
+        (outer.0, outer.1, ox2 - outer.0, iy1 - outer.1),
+        (outer.0, iy2, ox2 - outer.0, oy2 - iy2),
+        (outer.0, iy1, ix1 - outer.0, iy2 - iy1),
+        (ix2, iy1, ox2 - ix2, iy2 - iy1),
+    ];
+    for band in bands {
+        if band.2 > 0.0 && band.3 > 0.0 {
+            push_overlay_box(scene, tuple_to_rect(band), fill, Color::TRANSPARENT, 0.0, 0.0);
+        }
+    }
+}
+
 fn draw_selected_box_gizmo(
     scene: &mut PaintScene,
     text_engine: &mut TextEngine,
     detail: &SelectedNodeDetail,
 ) {
     let bm = detail.box_model;
-    push_overlay_box(scene, tuple_to_rect(bm.margin_rect), MARGIN_FILL_COLOR, MARGIN_BORDER_COLOR, 1.0, 0.0);
-    push_overlay_box(scene, tuple_to_rect(bm.border_rect), BORDER_FILL_COLOR, Color::TRANSPARENT, 0.0, 0.0);
-    push_overlay_box(scene, tuple_to_rect(bm.padding_rect), PADDING_FILL_COLOR, Color::TRANSPARENT, 0.0, 0.0);
+    push_hollow_ring(scene, bm.margin_rect, bm.border_rect, MARGIN_FILL_COLOR);
+    push_overlay_box(scene, tuple_to_rect(bm.margin_rect), Color::TRANSPARENT, MARGIN_BORDER_COLOR, 1.0, 0.0);
+    push_hollow_ring(scene, bm.border_rect, bm.padding_rect, BORDER_FILL_COLOR);
+    push_hollow_ring(scene, bm.padding_rect, bm.content_rect, PADDING_FILL_COLOR);
     push_overlay_box(scene, tuple_to_rect(bm.content_rect), CONTENT_FILL_COLOR, CONTENT_BORDER_COLOR, 1.5, 0.0);
     draw_selected_dimension_badge(scene, text_engine, detail);
 }

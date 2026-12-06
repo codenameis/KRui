@@ -93,7 +93,7 @@
 .krui-ui-seg-item:hover {
     background-color: var(--krui-state-hover-overlay);
 }
-.krui-ui-seg-item.krui-ui-selected-true {
+.krui-ui-seg-item[data-selected="true"] {
     background-color: var(--krui-secondary-bg);
     color: var(--krui-secondary-fg);
     border: 0px solid transparent;

@@ -100,6 +100,8 @@ pub enum StudioCommand {
     SetCustomSize { width: u32, height: u32 },
     /// Sets outer canvas zoom scale factor (`0.25..=4.0`).
     SetZoom { zoom: f32 },
+    /// Sets physical rasterization scale factor (`1.0..=3.0`, bounded by pixel budget) for Hi-Res zoom.
+    SetRenderScale { scale: f32 },
     /// Applies an outer canvas pan delta `(dx, dy)`.
     Pan { dx: f32, dy: f32 },
     /// Resets artboard zoom (`1.0`) and pan (`(0, 0)`).

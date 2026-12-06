@@ -1,0 +1,37 @@
+<component name="InteractiveChartStage" overlay_id="" stage_class="krui-chart-stage" tooltip_class="krui-chart-tooltip" with_wheel={true} chart="">
+    <div class={stage_class}>
+        <canvas class="krui-chart-layer-data" draw={chart.data_draw} />
+        <if test={with_wheel}>
+            <canvas
+                id={overlay_id}
+                class="krui-chart-layer-overlay"
+                draw={chart.overlay_draw}
+                onpointerdown={chart.on_pointer_down}
+                onpointermove={chart.on_pointer_move}
+                onpointerup={chart.on_pointer_up}
+                onwheel={chart.on_wheel}
+            />
+        <else>
+            <canvas
+                id={overlay_id}
+                class="krui-chart-layer-overlay"
+                draw={chart.overlay_draw}
+                onpointerdown={chart.on_pointer_down}
+                onpointermove={chart.on_pointer_move}
+                onpointerup={chart.on_pointer_up}
+            />
+        </if>
+        <div
+            class={tooltip_class}
+            style="transform: translateX({chart.tooltip_x}px) translateY({chart.tooltip_y}px); opacity: {chart.tooltip_opacity};"
+        >
+            <span class="krui-chart-tooltip-title">{chart.tooltip_title}</span>
+            <for each={row in chart.tooltip_items} key={row.id}>
+                <div class="krui-chart-tooltip-row">
+                    <span class="krui-chart-tooltip-name">{row.label}</span>
+                    <span class="krui-chart-tooltip-val">{row.value}</span>
+                </div>
+            </for>
+        </div>
+    </div>
+</component>

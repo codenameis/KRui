@@ -143,6 +143,11 @@ button.tool-btn.active {
   background: #0d1016;
 }
 
+#krui-canvas.pixel-inspect {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
 #stage.inspecting #krui-canvas {
   outline: 2px dashed #38bdf8;
   cursor: crosshair;

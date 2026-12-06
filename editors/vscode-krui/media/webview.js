@@ -114,18 +114,22 @@
       }
     }
     ctx.putImageData(state.imageData, 0, 0);
-    if (resized && studio) studio.onArtboardSizeChanged(width, height);
+    if (resized && !canvas.style.width) {
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+    }
     loadingOverlay.classList.remove("visible");
   }
 
   function canvasCoordsFromEvent(e) {
     const rect = canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height || !canvas.width || !canvas.height) {
+    const dims = studio && studio.getLogicalDims ? studio.getLogicalDims() : { aw: canvas.width, ah: canvas.height };
+    if (!rect.width || !rect.height || !dims.aw || !dims.ah) {
       return { x: 0, y: 0 };
     }
     return {
-      x: ((e.clientX - rect.left) * canvas.width) / rect.width,
-      y: ((e.clientY - rect.top) * canvas.height) / rect.height,
+      x: ((e.clientX - rect.left) * dims.aw) / rect.width,
+      y: ((e.clientY - rect.top) * dims.ah) / rect.height,
     };
   }
 
@@ -142,17 +146,20 @@
     }
 
     if (state.imeFocused) {
+      const hasFocus = typeof document.hasFocus === "function" ? document.hasFocus() : true;
       const rect = canvas.getBoundingClientRect();
-      const sx = canvas.width > 0 ? rect.width / canvas.width : 1;
-      const sy = canvas.height > 0 ? rect.height / canvas.height : 1;
+      const dims = studio && studio.getLogicalDims ? studio.getLogicalDims() : { aw: canvas.width, ah: canvas.height };
+      const sx = dims.aw > 0 ? rect.width / dims.aw : 1;
+      const sy = dims.ah > 0 ? rect.height / dims.ah : 1;
       const caret = Array.isArray(msg.caretRect) ? msg.caretRect : [0, 0, 2, 18];
       imeBridge.style.left = `${Math.round(rect.left + caret[0] * sx)}px`;
       imeBridge.style.top = `${Math.round(rect.top + caret[1] * sy)}px`;
       imeBridge.style.height = `${Math.max(12, Math.round((caret[3] || 18) * sy))}px`;
-      if (state.userInteractedCanvas && document.activeElement !== imeBridge) {
+      if (hasFocus && state.userInteractedCanvas && document.activeElement !== imeBridge) {
         imeBridge.focus({ preventScroll: true });
       }
     } else {
+      const hasFocus = typeof document.hasFocus === "function" ? document.hasFocus() : true;
       if (document.activeElement === imeBridge) {
         imeBridge.blur();
         state.isComposing = false;
@@ -161,6 +168,7 @@
       imeBridge.style.left = "-9999px";
       imeBridge.style.top = "-9999px";
       if (
+        hasFocus &&
         state.userInteractedCanvas &&
         document.activeElement !== stage &&
         !isToolbarControl(document.activeElement)
@@ -201,10 +209,22 @@
     }
   }
 
+  function refreshStatSize(w, h) {
+    const dims = studio && studio.getLogicalDims ? studio.getLogicalDims() : { aw: canvas.width, ah: canvas.height };
+    const lw = w > 0 ? w : dims.aw;
+    const lh = h > 0 ? h : dims.ah;
+    const scale = studio && studio.getRenderScale ? studio.getRenderScale() : 1;
+    const scaleTag = scale > 1.01 ? ` @${Number(scale.toFixed(2))}x` : "";
+    statSize.textContent = `${lw}x${lh}${scaleTag}`;
+  }
+
   function handleStateSync(msg) {
     const ms = (Number(msg.frameUs || 0) / 1000).toFixed(2);
     toolbarPill.textContent = `${msg.backend || "Renderer"} Live`;
-    statSize.textContent = `${msg.width}x${msg.height}`;
+    if (studio && msg.width > 0 && msg.height > 0) {
+      studio.onArtboardSizeChanged(msg.width, msg.height);
+    }
+    refreshStatSize(msg.width, msg.height);
     statPerf.textContent = `${ms} ms`;
     statNodes.textContent = `Nodes: ${msg.nodeCount} (relayout: ${msg.relayoutPasses})`;
     statReloads.textContent = `Reloads: ${msg.reloadCount}`;
@@ -333,6 +353,7 @@
     }
   });
   window.addEventListener("blur", () => {
+    state.userInteractedCanvas = false;
     state.spaceHeld = false;
     stage.classList.remove("pan-ready");
   });
@@ -648,7 +669,12 @@
         handleStateSync(msg);
         break;
       case "studioSync":
-        if (studio) studio.sync(msg);
+        if (studio) {
+          studio.sync(msg);
+          if (msg.artboard) {
+            refreshStatSize(Number(msg.artboard.width || 0), Number(msg.artboard.height || 0));
+          }
+        }
         break;
       case "compileOk":
         clearCompileError();
@@ -661,6 +687,9 @@
   });
 
   post("webviewReady");
-  if (studio) studio.send({ cmd: "setPickMode", enabled: state.mode === "design" });
+  if (studio) {
+    studio.send({ cmd: "setPickMode", enabled: state.mode === "design" });
+    studio.syncRenderScaleNow();
+  }
   scheduleResize();
 })();

@@ -3,14 +3,13 @@
 #![cfg(feature = "preview")]
 #![forbid(unsafe_code)]
 
-#[path = "../../../apps/showcase/src/controller/mod.rs"]
+#[path = "../../../apps/showcase/src/state/mod.rs"]
 #[expect(
     dead_code,
     reason = "Shared module or feature-gated item unused in this target"
 )]
-mod controller;
+mod state;
 
-use controller::GalleryController;
 use krui::dev_hot_reload::{
     compile_krui_source_from_path, decode_rle_rgba_frame, mount_compiled_document_with_registry,
 };
@@ -20,6 +19,7 @@ use krui_cli::panel_codec::{
 };
 use krui_cli::{resolve_effective_target, PanelBridgeServer, ServeOptions, ServeSession};
 use krui_winit::embed_panel::EmbeddedPanelDriver;
+use state::ShowcaseState;
 use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -136,8 +136,8 @@ fn verify_target_resolution_for_component_gallery() {
         "apps/showcase/views/component_gallery.css",
         "crates/ui/themes/material.css",
         "crates/ui/themes/tailwind.css",
-        "apps/showcase/views/components/GalleryActions.krui",
-        "apps/showcase/views/components/GalleryDrawer.krui",
+        "apps/showcase/views/components/ActionsPanel.krui",
+        "apps/showcase/views/components/ComponentsPage.krui",
         "apps/showcase/views/icons/IconHome.krui",
     ] {
         let opts = ServeOptions {
@@ -160,9 +160,9 @@ fn run_component_gallery_panel_roundtrip_on_current_thread() {
     bridge.seed_initial_compile_state(&session);
 
     let mut engine = EngineSession::new_isolated(1280, 840, RenderBackendPreference::Auto);
-    let ctrl = engine.reactive_session.enter(GalleryController::new);
+    let st = engine.reactive_session.enter(ShowcaseState::new);
     let mut reg = ScopeRegistry::new();
-    reg.insert_registry("controller", ctrl);
+    reg.insert_registry("state", st);
     let src = std::fs::read_to_string(watch_path).expect("read component_gallery.krui");
     let doc =
         compile_krui_source_from_path(watch_path, &src).expect("compile component_gallery.krui");

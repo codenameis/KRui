@@ -11,8 +11,10 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
 
-#[path = "../controller/mod.rs"]
-mod controller;
+#[path = "../frame_driver.rs"]
+mod frame_driver;
+#[path = "../state/mod.rs"]
+mod state;
 
 #[cfg(all(
     target_arch = "wasm32",
@@ -54,7 +56,12 @@ mod native_impl;
     )
 ))]
 mod web_dom_impl {
-    use super::controller::GalleryController;
+    use super::frame_driver::ShowcaseFrameDriver;
+    use super::state::app_state::{
+        ChartDemoTab, ComponentCategory, EngineMode3d, ShowcasePage, ThemePack,
+    };
+    use super::state::enums::*;
+    use super::state::ShowcaseState;
     use krui::*;
 
     #[cfg(all(target_arch = "wasm32", feature = "web-gpu-3d"))]
@@ -67,7 +74,8 @@ mod web_dom_impl {
         reactive_session: ReactiveSession,
         clock: FrameClock,
         tree: ViewTree,
-        controller: GalleryController,
+        state: ShowcaseState,
+        frame_driver: ShowcaseFrameDriver,
         #[cfg_attr(
             not(all(target_arch = "wasm32", feature = "web-gpu-3d")),
             expect(
@@ -88,44 +96,43 @@ mod web_dom_impl {
         /// Mounts `component_gallery.krui` and connects reactive color-scheme, motion, and 3D hooks.
         pub fn new() -> Self {
             let reactive_session = ReactiveSession::new();
-            let (clock, tree, controller, charts_3d) = reactive_session.enter(|| {
+            let (clock, tree, state, frame_driver, charts_3d) = reactive_session.enter(|| {
                 let clock = FrameClock::new();
                 let mut tree = ViewTree::new();
-                let controller = GalleryController::new();
+                let state = ShowcaseState::new();
+                let frame_driver = ShowcaseFrameDriver::new(state.clone());
                 #[cfg(all(target_arch = "wasm32", feature = "web-gpu-3d"))]
-                super::web_viewport3d::register(&mut tree, &controller);
+                super::web_viewport3d::register(&mut tree, &state);
                 #[cfg(all(target_arch = "wasm32", feature = "web-gpu-3d"))]
-                let charts_3d: Charts3dHandle =
-                    super::web_charts3d::register(&mut tree, &controller);
+                let charts_3d: Charts3dHandle = super::web_charts3d::register(&mut tree, &state);
                 #[cfg(not(all(target_arch = "wasm32", feature = "web-gpu-3d")))]
                 let charts_3d: Charts3dHandle = ();
-                let ctrl_for_view = controller.clone();
+                let state_for_view = state.clone();
                 tree.mount_with(move || {
-                    let controller = ctrl_for_view;
+                    let state = state_for_view;
                     include_krui!("views/component_gallery.krui")
                 });
                 let tree_scheme = tree.clone();
-                let ctrl_scheme = controller.clone();
+                let theme_scheme = state.theme.clone();
                 let _ = Effect::new(move || {
-                    let _ = ctrl_scheme.color_scheme_mode.get();
+                    let _ = theme_scheme.color_scheme_mode.get();
                     tree_scheme
                         .clone()
-                        .set_color_scheme_preference(ctrl_scheme.current_color_scheme_pref());
+                        .set_color_scheme_preference(theme_scheme.current_color_scheme_pref());
                 });
                 let tree_pause = tree.clone();
-                let ctrl_pause = controller.clone();
+                let paused_sig = state.theme.animations_paused;
                 let _ = Effect::new(move || {
-                    tree_pause
-                        .clone()
-                        .set_animations_paused(ctrl_pause.animations_paused.get());
+                    tree_pause.clone().set_animations_paused(paused_sig.get());
                 });
-                (clock, tree, controller, charts_3d)
+                (clock, tree, state, frame_driver, charts_3d)
             });
             Self {
                 reactive_session,
                 clock,
                 tree,
-                controller,
+                state,
+                frame_driver,
                 charts_3d,
             }
         }
@@ -135,9 +142,9 @@ mod web_dom_impl {
             &self.tree
         }
 
-        /// Returns shared [`GalleryController`].
-        pub fn controller(&self) -> &GalleryController {
-            &self.controller
+        /// Returns shared [`ShowcaseState`].
+        pub fn state(&self) -> &ShowcaseState {
+            &self.state
         }
 
         /// Executes `f` within this host's isolated [`ReactiveSession`].
@@ -148,13 +155,7 @@ mod web_dom_impl {
         /// Returns `true` when reactive springs, 3D turntable, or live chart streaming need frames.
         pub fn needs_spin_tick(&self) -> bool {
             self.reactive_session.enter(|| {
-                let sec = self.controller.active_section.get_untracked();
-                let sub = self.controller.w4.studio.develop_subroute.get_untracked();
-                self.clock.has_active_animations()
-                    || (sec == 4 && sub == 2 && self.controller.w4.studio.is_auto_spinning())
-                    || (sec == 4
-                        && sub == 3
-                        && self.controller.w4.studio.charts.has_active_stream_or_3d())
+                self.clock.has_active_animations() || self.frame_driver.has_active_animations()
             })
         }
 
@@ -162,19 +163,9 @@ mod web_dom_impl {
         pub fn tick(&mut self, dt_secs: f32) -> bool {
             self.reactive_session.enter(|| {
                 self.clock.tick(dt_secs);
-                if self.controller.active_section.get_untracked() == 4 {
-                    match self.controller.w4.studio.develop_subroute.get_untracked() {
-                        2 => {
-                            self.controller.w4.studio.tick_auto_spin(dt_secs);
-                        }
-                        3 => {
-                            self.controller.w4.studio.charts.tick_live_stream(dt_secs);
-                        }
-                        _ => {}
-                    }
-                }
+                let _ = self.frame_driver.tick(dt_secs);
                 #[cfg(all(target_arch = "wasm32", feature = "web-gpu-3d"))]
-                self.charts_3d.flush_if_dirty(&self.controller);
+                self.charts_3d.flush_if_dirty(&self.state);
                 self.tree.flush_dirty_canvases();
             });
             self.needs_spin_tick()
@@ -224,15 +215,6 @@ mod tests {
         )
     ))]
     use super::{DEFAULT_HEIGHT, DEFAULT_WIDTH, FRAME_DT_SECONDS};
-    #[cfg(any(
-        all(target_arch = "wasm32", feature = "web-dom"),
-        all(
-            not(target_arch = "wasm32"),
-            feature = "web-dom",
-            not(feature = "native-engine")
-        )
-    ))]
-    use krui::{PointerButton, PointerEvent};
 
     #[cfg(any(
         all(not(target_arch = "wasm32"), feature = "native-engine"),
@@ -244,6 +226,8 @@ mod tests {
     ))]
     #[test]
     fn wasm_showcase_mounts_renders_and_switches_pure_css_themes_with_zero_relayout() {
+        use super::state::app_state::{ColorSchemeMode, ComponentCategory};
+
         let mut host = WasmShowcaseHost::new();
         assert!(host.needs_frame(), "initial frame must be dirty");
         let stats = host.step_frame(FRAME_DT_SECONDS);
@@ -255,25 +239,30 @@ mod tests {
         assert_eq!(fb_len, (DEFAULT_WIDTH * DEFAULT_HEIGHT * 4) as usize);
 
         host.reactive_session.enter(|| {
-            host.controller().select_doc_page(3);
-            host.controller().set_color_scheme_mode(1);
+            host.state().nav.select_category(ComponentCategory::Actions);
+            host.state()
+                .theme
+                .set_color_scheme_mode(ColorSchemeMode::Light);
         });
         let _ = host.step_frame(FRAME_DT_SECONDS);
         let _ = host.step_frame(0.5);
         let relayout_light = host.tree.relayout_passes();
         host.reactive_session
-            .enter(|| host.controller().select_theme(1));
+            .enter(|| host.state().theme.select_tailwind());
         let _ = host.step_frame(FRAME_DT_SECONDS);
         let _ = host.step_frame(0.5);
         assert_eq!(host.tree.relayout_passes() - relayout_light, 0);
 
-        host.reactive_session
-            .enter(|| host.controller().set_color_scheme_mode(2));
+        host.reactive_session.enter(|| {
+            host.state()
+                .theme
+                .set_color_scheme_mode(ColorSchemeMode::Dark)
+        });
         let _ = host.step_frame(FRAME_DT_SECONDS);
         let _ = host.step_frame(0.5);
         let relayout_dark = host.tree.relayout_passes();
         host.reactive_session
-            .enter(|| host.controller().select_theme(0));
+            .enter(|| host.state().theme.select_material());
         let _ = host.step_frame(FRAME_DT_SECONDS);
         let _ = host.step_frame(0.5);
         assert_eq!(host.tree.relayout_passes() - relayout_dark, 0);
@@ -289,6 +278,8 @@ mod tests {
     ))]
     #[test]
     fn wasm_showcase_web_dom_canvas_and_3d_spin() {
+        use super::state::app_state::ShowcasePage;
+
         let mut host = WasmShowcaseHost::new();
         let mock_roots = host.tree().with_backend_ref(|b| {
             b.as_any()
@@ -301,42 +292,37 @@ mod tests {
         assert!(mock_roots > 0);
         dispatch_mock_click(
             &host,
-            find_mock_id(&host, "nav-sec-develop").expect("#nav-sec-develop"),
+            find_mock_id(&host, "nav-page-3d").expect("#nav-page-3d"),
         );
-        host.enter(|| assert_eq!(host.controller().active_section.get_untracked(), 4));
-
-        dispatch_mock_click(&host, find_mock_id(&host, "dev-sub-1").expect("#dev-sub-1"));
-        let add_btn = find_mock_id(&host, "canvas-add-rect").expect("#canvas-add-rect");
-        let canvas_id = find_mock_id(&host, "studio-2d-canvas").expect("#studio-2d-canvas");
-        dispatch_mock_click(&host, add_btn);
-        let cmds_after_add = host.tree().with_backend_ref(|b| {
-            b.as_any()
-                .unwrap()
-                .downcast_ref::<krui::MockDomBackend>()
-                .unwrap()
-                .node(canvas_id)
-                .unwrap()
-                .canvas_commands
-                .len()
-        });
-        dispatch_canvas_drag(&host, canvas_id);
-        assert!(cmds_after_add > 0);
-
-        dispatch_mock_click(&host, find_mock_id(&host, "dev-sub-2").expect("#dev-sub-2"));
         host.enter(|| {
             assert_eq!(
-                host.controller().w4.studio.develop_subroute.get_untracked(),
-                2
+                host.state().nav.page.get_untracked(),
+                ShowcasePage::Viewport3d
             );
             assert!(host.needs_spin_tick());
         });
-        let yaw_before = host.enter(|| host.controller().w4.studio.orbit_yaw.get_untracked());
+        let yaw_before = host.enter(|| host.state().viewport3d.orbit_yaw.get_untracked());
         assert!(host.tick(0.05));
-        let yaw_after = host.enter(|| host.controller().w4.studio.orbit_yaw.get_untracked());
+        let yaw_after = host.enter(|| host.state().viewport3d.orbit_yaw.get_untracked());
         assert!(
             yaw_after > yaw_before,
             "auto-spin tick must advance orbit_yaw"
         );
+
+        dispatch_mock_click(
+            &host,
+            find_mock_id(&host, "nav-page-charts").expect("#nav-page-charts"),
+        );
+        host.enter(|| assert_eq!(host.state().nav.page.get_untracked(), ShowcasePage::Charts));
+        dispatch_mock_click(
+            &host,
+            find_mock_id(&host, "charts-tab-pivot").expect("#charts-tab-pivot"),
+        );
+        dispatch_mock_click(
+            &host,
+            find_mock_id(&host, "pivot-axis-flip").expect("#pivot-axis-flip"),
+        );
+        host.enter(|| assert!(host.state().charts.pivot.axis_flipped.get_untracked()));
     }
 
     #[cfg(any(
@@ -352,13 +338,16 @@ mod tests {
         let host = WasmShowcaseHost::new();
         dispatch_mock_click(
             &host,
-            find_mock_id(&host, "nav-sec-components").expect("#nav-sec-components"),
+            find_mock_id(&host, "nav-page-components").expect("#nav-page-components"),
         );
-        assert!(find_mock_id(&host, "ov-card-dialogs").is_some());
-        host.enter(|| host.controller().select_doc_page(22));
+        assert!(find_mock_id(&host, "btn-demo-filled").is_some());
+        dispatch_mock_click(
+            &host,
+            find_mock_id(&host, "cat-tab-text-inputs").expect("#cat-tab-text-inputs"),
+        );
         assert!(
-            find_mock_id(&host, "ov-card-dialogs").is_none(),
-            "Nested <if> overview card must unmount when switching to Text fields"
+            find_mock_id(&host, "btn-demo-filled").is_none(),
+            "Nested <if> Actions panel must unmount when switching to Text inputs"
         );
         let tf_filled = find_mock_id(&host, "tf-name-filled").expect("#tf-name-filled");
         let tf_outlined = find_mock_id(&host, "tf-name-outlined").expect("#tf-name-outlined");
@@ -384,10 +373,17 @@ mod tests {
         }
         host.enter(|| {
             assert_eq!(
-                host.controller().user_name_text.get_untracked(),
+                host.state()
+                    .components
+                    .inputs
+                    .user_name_text
+                    .get_untracked(),
                 "한글 입력 테스트"
             );
-            assert_eq!(host.controller().name_counter.get_untracked(), "9 / 32자");
+            assert_eq!(
+                host.state().components.inputs.name_counter.get_untracked(),
+                "9 / 32자"
+            );
         });
         host.tree().with_backend_ref(|b| {
             let mock = b
@@ -399,42 +395,9 @@ mod tests {
         });
         dispatch_mock_click(
             &host,
-            find_mock_id(&host, "nav-sec-develop").expect("#nav-sec-develop"),
+            find_mock_id(&host, "nav-page-3d").expect("#nav-page-3d"),
         );
         assert!(find_mock_id(&host, "tf-name-filled").is_none());
-    }
-
-    #[cfg(any(
-        all(target_arch = "wasm32", feature = "web-dom"),
-        all(
-            not(target_arch = "wasm32"),
-            feature = "web-dom",
-            not(feature = "native-engine")
-        )
-    ))]
-    fn dispatch_canvas_drag(host: &WasmShowcaseHost, canvas_id: krui::NodeId) {
-        let fire = |kind: krui_web::DomEventKind, ev: PointerEvent| {
-            host.tree()
-                .with_backend_ref(|b| {
-                    b.as_any()
-                        .unwrap()
-                        .downcast_ref::<krui::MockDomBackend>()
-                        .unwrap()
-                        .pointer_handlers(canvas_id, kind)
-                })
-                .into_iter()
-                .for_each(|cb| cb(ev));
-        };
-        let drag_pt = |x, y| PointerEvent {
-            local_x: x,
-            local_y: y,
-            button: PointerButton::Primary,
-            buttons: 1,
-            ..PointerEvent::default()
-        };
-        fire(krui_web::DomEventKind::PointerDown, drag_pt(220.0, 180.0));
-        fire(krui_web::DomEventKind::PointerMove, drag_pt(260.0, 210.0));
-        fire(krui_web::DomEventKind::PointerUp, PointerEvent::default());
     }
 
     #[cfg(any(

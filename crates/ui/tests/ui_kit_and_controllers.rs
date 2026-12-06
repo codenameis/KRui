@@ -169,3 +169,76 @@ fn vec3_set_is_atomic_on_partial_nan_and_batches_effect_once() {
     assert_eq!(runs.get(), 2);
     eff.dispose();
 }
+
+#[test]
+fn colors_css_pack_and_custom_hue_directive_compile_cleanly() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let app_krui = manifest_dir.join("tests/virtual_app.krui");
+    let src = r#"
+<link rel="krui-preset" href="krui://preset/unstyled" />
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="stylesheet" href="pkg://krui-ui/themes/material.css" />
+<link rel="stylesheet" href="pkg://krui-ui/themes/colors.css" />
+<div data-theme={state.theme} data-color={state.color} style:--krui-seed-hue={state.hue}>
+    <Button variant="filled">Apply</Button>
+</div>
+"#;
+    let doc =
+        compile_krui_source_from_path(&app_krui, src).expect("compile colors.css + data-color");
+    assert!(
+        doc.warnings.is_empty(),
+        "colors.css + style:--krui-seed-hue must compile without warnings, got: {:?}",
+        doc.warnings
+    );
+    let joined = doc.stylesheets.join("\n");
+    assert!(joined.contains(r#"[data-color="ocean"]"#));
+    assert!(joined.contains(r#"[data-color="custom"]"#));
+}
+
+#[test]
+fn krui_kit_uses_data_and_aria_state_selectors_without_boolean_class_concats() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let components_dir = manifest_dir.join("components");
+    for entry in std::fs::read_dir(&components_dir).expect("read components dir") {
+        let path = entry.expect("dir entry").path();
+        if path.extension().and_then(|s| s.to_str()) != Some("krui") {
+            continue;
+        }
+        let raw = std::fs::read_to_string(&path).expect("read component krui");
+        for banned in [
+            "krui-ui-selected-",
+            "krui-ui-open-",
+            "krui-ui-switch-track-",
+            "krui-ui-switch-thumb-",
+            "krui-ui-div-v-",
+            "krui-ui-div-inset-",
+            "krui-chart-legend-pill-false",
+        ] {
+            assert!(
+                !raw.contains(banned),
+                "{} must not contain legacy boolean class concat `{banned}`",
+                path.display()
+            );
+        }
+    }
+
+    let app_krui = manifest_dir.join("tests/virtual_app.krui");
+    let src = r#"
+<link rel="krui-preset" href="krui://preset/unstyled" />
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="stylesheet" href="pkg://krui-ui/themes/material.css" />
+<div>
+    <IconButton variant="filled" selected={state.sel} label="Fav">★</IconButton>
+    <Switch label="Mode" checked={state.sw} />
+    <Chip variant="filter" label="IME" selected={state.chip} />
+    <Dialog open={state.open} title="Dlg">Body</Dialog>
+    <NavigationBar><NavigationBarItem label="Home" selected={state.nav} /></NavigationBar>
+</div>
+"#;
+    let doc = compile_krui_source_from_path(&app_krui, src)
+        .expect("compile modernized data-*/aria-* kit components");
+    let joined = doc.stylesheets.join("\n");
+    assert!(joined.contains(r#"[data-selected="true"]"#));
+    assert!(joined.contains(r#"[data-checked="true"]"#));
+    assert!(joined.contains(r#"[data-open="true"]"#));
+}

@@ -1,0 +1,34 @@
+<ChartCard title="Interactive BI Pivot Engine (DataPivotEngine)" subtitle="Row/Col 차원 선택 · 6종 집계 · 1-Click Transpose · 축 뒤집기(X↔Y) · 7종 차트 전환">
+    <div class="dev-canvas-toolbar">
+        <span class="m3-spec-val">Rows:</span>
+        <for each={opt in state.charts.pivot.row_options} key={opt.id}>
+            <PillButton active={state.charts.pivot.row_preset == opt.value} onclick={state.charts.pivot.set_row_preset(opt.value)}>{opt.label}</PillButton>
+        </for>
+        <span class="m3-spec-val">Col Split:</span>
+        <for each={opt in state.charts.pivot.col_options} key={opt.id}>
+            <PillButton active={state.charts.pivot.col_preset == opt.value} onclick={state.charts.pivot.set_col_preset(opt.value)}>{opt.label}</PillButton>
+        </for>
+    </div>
+    <div class="dev-canvas-toolbar">
+        <span class="m3-spec-val">Agg:</span>
+        <for each={opt in state.charts.pivot.agg_options} key={opt.id}>
+            <PillButton active={state.charts.pivot.agg == opt.value} onclick={state.charts.pivot.set_agg(opt.value)}>{opt.label}</PillButton>
+        </for>
+        <PillButton onclick={state.charts.pivot.transpose()}>Transpose</PillButton>
+        <PillButton id="pivot-axis-flip" active={state.charts.pivot.axis_flipped} onclick={state.charts.pivot.toggle_axis_flip()}>축 뒤집기 (X↔Y)</PillButton>
+        <PillButton onclick={state.charts.pivot.drill_down()}>Drill Down</PillButton>
+        <PillButton onclick={state.charts.pivot.roll_up()}>Roll Up</PillButton>
+    </div>
+    <div class="dev-canvas-toolbar">
+        <for each={opt in state.charts.pivot.norm_options} key={opt.id}>
+            <PillButton active={state.charts.pivot.norm == opt.value} onclick={state.charts.pivot.set_normalize(opt.value)}>{opt.label}</PillButton>
+        </for>
+        <for each={opt in state.charts.pivot.view_options} key={opt.id}>
+            <PillButton active={state.charts.pivot.view == opt.value} onclick={state.charts.pivot.set_view(opt.value)}>{opt.label}</PillButton>
+        </for>
+    </div>
+
+    <ChartDockedBar left="Rows: {state.charts.pivot.controller.row_dim_label} · Cols: {state.charts.pivot.controller.col_dim_label} · {state.charts.pivot.controller.drill_label}" right={state.charts.pivot.controller.summary_label} />
+    <ChartLegendBar items={state.charts.pivot.controller.chart.legend_items} owner={state.charts.pivot} />
+    <InteractiveChartStage overlay_id="charts-pivot-overlay" chart={state.charts.pivot.controller.chart} />
+</ChartCard>

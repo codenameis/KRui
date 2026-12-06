@@ -49,7 +49,7 @@
     border: 2px solid var(--krui-border);
     transition: background-color 200ms cubic-bezier(0.2, 0, 0, 1), border-color 200ms cubic-bezier(0.2, 0, 0, 1);
 }
-.krui-ui-switch-track-true {
+.krui-ui-switch-btn[data-checked="true"] .krui-ui-switch-track {
     background-color: var(--krui-accent);
     border-color: transparent;
 }
@@ -63,7 +63,7 @@
     transform: translateX(0px);
     transition: background-color 180ms cubic-bezier(0.2, 0, 0, 1), transform 280ms cubic-bezier(0.34, 1.25, 0.64, 1);
 }
-.krui-ui-switch-thumb-true {
+.krui-ui-switch-btn[data-checked="true"] .krui-ui-switch-thumb {
     background-color: var(--krui-accent-fg);
     transform: translateX(22px);
 }
@@ -103,7 +103,7 @@
     font-size: 12px;
     font-weight: 600;
 }
-.krui-ui-chip.krui-ui-selected-true {
+.krui-ui-chip[data-selected="true"] {
     background-color: var(--krui-secondary-bg);
     border-color: transparent;
 }
@@ -211,10 +211,10 @@
 </component>
 
 <component name="Switch" label="" checked={false} disabled={false} onclick="" id="" thumb_id="" class="" title="">
-    <button type="button" id={id} class="krui-ui-switch-btn {class}" aria-label={label} title={title} disabled={disabled} onclick={onclick}>
+    <button type="button" id={id} class="krui-ui-switch-btn {class}" role="switch" aria-checked={checked} data-checked={checked} aria-label={label} title={title} disabled={disabled} onclick={onclick}>
         <span class="krui-ui-field-lbl">{label}<slot/></span>
-        <span class="krui-ui-switch-track krui-ui-switch-track-{checked}">
-            <span id={thumb_id} class="krui-ui-switch-thumb krui-ui-switch-thumb-{checked}"></span>
+        <span class="krui-ui-switch-track">
+            <span id={thumb_id} class="krui-ui-switch-thumb"></span>
         </span>
     </button>
 </component>
@@ -230,8 +230,8 @@
 </component>
 
 <component name="Chip" variant="assist" label="" leading="" selected={false} removable={false} disabled={false} onclick="" on_remove="" id="" class="" title="">
-    <div id={id} class="krui-ui-chip krui-ui-chip-{variant} krui-ui-selected-{selected} {class}" title={title}>
-        <button type="button" class="krui-ui-chip-btn" disabled={disabled} onclick={onclick}>
+    <div id={id} class="krui-ui-chip krui-ui-chip-{variant} {class}" data-selected={selected} title={title}>
+        <button type="button" class="krui-ui-chip-btn" aria-pressed={selected} disabled={disabled} onclick={onclick}>
             <slot name="icon"/>
             <if test={leading != ''}><span>{leading}</span></if>
             <span>{label}<slot/></span>
@@ -312,8 +312,8 @@
             </div>
             <if test={!is_24h}>
                 <div class="krui-ui-check-labels">
-                    <button type="button" class="krui-ui-seg-item krui-ui-selected-{!is_pm}" onclick={on_set_am}>AM</button>
-                    <button type="button" class="krui-ui-seg-item krui-ui-selected-{is_pm}" onclick={on_set_pm}>PM</button>
+                    <button type="button" class="krui-ui-seg-item" data-selected={!is_pm} aria-pressed={!is_pm} onclick={on_set_am}>AM</button>
+                    <button type="button" class="krui-ui-seg-item" data-selected={is_pm} aria-pressed={is_pm} onclick={on_set_pm}>PM</button>
                 </div>
             </if>
         </div>

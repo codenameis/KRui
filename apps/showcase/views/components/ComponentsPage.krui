@@ -1,0 +1,44 @@
+<div class="gallery-col">
+    <ShowcasePageHeader title={state.nav.category_title} summary={state.nav.category_summary} />
+
+    <div id="m3-doc-tabs" class="md-pill-tab-bar">
+        <button id="cat-tab-actions" class="md-pill-tab" data-active={state.nav.category == ComponentCategory::Actions} onclick={state.nav.select_category(ComponentCategory::Actions)}>
+            <IconTouchApp class="m3-icon-sm" />
+            <span id="cat-tab-label-0">Actions</span>
+        </button>
+        <button id="cat-tab-communication" class="md-pill-tab" data-active={state.nav.category == ComponentCategory::Communication} onclick={state.nav.select_category(ComponentCategory::Communication)}>
+            <IconChat class="m3-icon-sm" />
+            <span id="cat-tab-label-1">Communication</span>
+        </button>
+        <button id="cat-tab-containment" class="md-pill-tab" data-active={state.nav.category == ComponentCategory::Containment} onclick={state.nav.select_category(ComponentCategory::Containment)}>
+            <IconLayers class="m3-icon-sm" />
+            <span id="cat-tab-label-2">Containment</span>
+        </button>
+        <button id="cat-tab-navigation" class="md-pill-tab" data-active={state.nav.category == ComponentCategory::Navigation} onclick={state.nav.select_category(ComponentCategory::Navigation)}>
+            <IconNavigation class="m3-icon-sm" />
+            <span id="cat-tab-label-3">Navigation</span>
+        </button>
+        <button id="cat-tab-selection" class="md-pill-tab" data-active={state.nav.category == ComponentCategory::Selection} onclick={state.nav.select_category(ComponentCategory::Selection)}>
+            <IconCheckBox class="m3-icon-sm" />
+            <span id="cat-tab-label-4">Selection</span>
+        </button>
+        <button id="cat-tab-text-inputs" class="md-pill-tab" data-active={state.nav.category == ComponentCategory::TextInputs} onclick={state.nav.select_category(ComponentCategory::TextInputs)}>
+            <IconTextFields class="m3-icon-sm" />
+            <span id="cat-tab-label-5">Text inputs</span>
+        </button>
+    </div>
+
+    <if test={state.nav.category == ComponentCategory::Actions}>
+        <ActionsPanel />
+    <else-if test={state.nav.category == ComponentCategory::Communication}>
+        <CommunicationPanel />
+    <else-if test={state.nav.category == ComponentCategory::Containment}>
+        <ContainmentPanel />
+    <else-if test={state.nav.category == ComponentCategory::Navigation}>
+        <NavigationPanel />
+    <else-if test={state.nav.category == ComponentCategory::Selection}>
+        <SelectionPanel />
+    <else>
+        <TextInputsPanel />
+    </if>
+</div>

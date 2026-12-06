@@ -80,6 +80,7 @@ impl EmbeddedPanelStudioState {
                 true
             }
             StudioCommand::SetZoom { zoom } => self.viewport.set_zoom(zoom),
+            StudioCommand::SetRenderScale { scale } => self.viewport.set_render_scale(scale),
             StudioCommand::Pan { dx, dy } => self.viewport.pan_by(dx, dy),
             StudioCommand::ResetView => {
                 self.viewport.reset_view();

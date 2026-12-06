@@ -1,5 +1,6 @@
 //! Semantic theme tokens, 6 built-in themes, and KR/US financial color conventions.
 
+use crate::color_pack::ChartColorPack;
 use crate::ids::{MarkerShape, MarketConvention, ThemePresetKind};
 use krui_style::{Color, ColorScheme};
 
@@ -345,6 +346,24 @@ impl ChartTheme {
             ColorScheme::Dark => Self::dark(),
             ColorScheme::Light => Self::light(),
         }
+    }
+
+    /// Builds a [`ChartTheme`] matching a [`ChartColorPack`] and [`ColorScheme`].
+    pub fn from_color_pack(pack: ChartColorPack, scheme: ColorScheme) -> Self {
+        Self::from_color_scheme(scheme).with_color_pack(pack)
+    }
+
+    /// Applies [`ChartColorPack`] surface, axis, series palette, and interaction colors while
+    /// preserving the active `preset`, `is_dark`, and financial `MarketConvention`.
+    pub fn with_color_pack(mut self, pack: ChartColorPack) -> Self {
+        if matches!(pack, ChartColorPack::Default) {
+            return Self::from_preset(self.preset).with_market_convention(self.financial.convention);
+        }
+        self.surface = pack.surface_tokens(self.is_dark);
+        self.axis = pack.axis_tokens(self.is_dark);
+        self.palette = pack.series_palette(self.is_dark);
+        self.interaction = pack.interaction_tokens(self.is_dark);
+        self
     }
 
     /// Returns a copy with an overridden 10-color series palette.

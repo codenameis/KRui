@@ -1,0 +1,6 @@
+<component name="ChartDockedBar" left="" right="">
+    <div class="krui-chart-docked">
+        <span>{left}</span>
+        <span>{right}</span>
+    </div>
+</component>

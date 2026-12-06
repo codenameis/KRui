@@ -1,0 +1,8 @@
+<component name="ShowcaseStage" title="">
+    <div class="m3-cards-stage">
+        <if test={title != ''}>
+            <span class="m3-stage-label">{title}</span>
+        </if>
+        <slot/>
+    </div>
+</component>

@@ -439,25 +439,25 @@ fn unstyled_ua_display_flex_row_default_and_flex_col_order_independence() {
 }
 
 #[cfg(feature = "preview")]
-#[path = "../../../apps/showcase/src/controller/mod.rs"]
+#[path = "../../../apps/showcase/src/state/mod.rs"]
 #[expect(
     dead_code,
     reason = "Shared module or feature-gated item unused in this target"
 )]
-mod gallery_controller;
+mod showcase_state;
 
 #[cfg(feature = "preview")]
 fn verify_tailwind_disables_ripple(
     tree: &mut ViewTree,
-    ctrl: &gallery_controller::GalleryController,
+    st: &showcase_state::ShowcaseState,
     elev_r: LayoutRect,
 ) {
     let switch_relayouts = tree.relayout_passes();
-    ctrl.select_theme(1);
+    st.theme.select_tailwind();
     let (_, rel_switch) = tree.build_paint_scene(1280, 840);
     assert!(
         !rel_switch && tree.relayout_passes() == switch_relayouts,
-        "Material -> Tailwind switch on doc page 25 must stay 0-relayout"
+        "Material -> Tailwind switch on Actions panel must stay 0-relayout"
     );
     let _ = tree.dispatch_pointer_down(elev_r.x + 12.0, elev_r.y + 14.0);
     let (tw_scene, rel_tw_press) = tree.build_paint_scene(1280, 840);
@@ -473,20 +473,36 @@ fn verify_tailwind_disables_ripple(
 }
 
 #[cfg(feature = "preview")]
+fn ensure_control_in_doc_viewport(tree: &mut ViewTree, id: &str) {
+    let vp_id = tree
+        .find_by_id("m3-doc-viewport")
+        .expect("#m3-doc-viewport");
+    let vp = tree.node_layout(vp_id).expect("viewport layout");
+    let r = tree.node_layout(tree.find_by_id(id).unwrap()).unwrap();
+    let cy = r.y + 0.5 * r.height;
+    if cy < vp.y + 8.0 || cy > vp.y + vp.height - 8.0 {
+        let cur_scroll = tree.scroll_offset_y(vp_id).unwrap_or(0.0);
+        let desired = (cy + cur_scroll - (vp.y + vp.height * 0.5)).max(0.0);
+        let _ = tree.set_scroll_offsets(vp_id, 0.0, desired);
+        let _ = tree.build_paint_scene(1280, 840);
+    }
+}
+
+#[cfg(feature = "preview")]
 #[test]
 fn gallery_08_component_micl_and_elevated_button_pure_css_ripples_and_tailwind_toggle() {
     let handle = std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)
         .spawn(|| {
-            use gallery_controller::GalleryController;
             use krui::dev_hot_reload::{
                 compile_krui_source_from_path, mount_compiled_document_with_registry,
             };
+            use showcase_state::{app_state::ComponentCategory, ShowcaseState};
 
             reset_reactive_runtime();
-            let ctrl = GalleryController::new();
+            let st = ShowcaseState::new();
             let mut reg = ScopeRegistry::new();
-            reg.insert_registry("controller", ctrl.clone());
+            reg.insert_registry("state", st.clone());
             let mut tree = ViewTree::new();
             let path_buf = krui_integration_tests::workspace_root()
                 .join("apps/showcase/views/component_gallery.krui");
@@ -495,9 +511,9 @@ fn gallery_08_component_micl_and_elevated_button_pure_css_ripples_and_tailwind_t
             let doc = compile_krui_source_from_path(path, &src).expect("compile component_gallery");
             let _ = mount_compiled_document_with_registry(&mut tree, &doc, std::rc::Rc::new(reg));
 
-            ctrl.select_section(3);
-            ctrl.select_doc_page(3);
+            st.nav.select_category(ComponentCategory::Actions);
             let _ = tree.build_paint_scene(1280, 840);
+            ensure_control_in_doc_viewport(&mut tree, "micl-seg-day");
             let seg_r = tree
                 .node_layout(tree.find_by_id("micl-seg-day").unwrap())
                 .unwrap();
@@ -509,9 +525,10 @@ fn gallery_08_component_micl_and_elevated_button_pure_css_ripples_and_tailwind_t
                     && tree.relayout_passes() == base_rel
                     && find_radial_near_box(&micl_scene, seg_r).is_some()
             );
-
-            ctrl.select_doc_page(25);
+            let _ = tree.dispatch_pointer_up();
             let _ = tree.build_paint_scene(1280, 840);
+
+            ensure_control_in_doc_viewport(&mut tree, "btn-demo-elevated");
             let elev_r = tree
                 .node_layout(tree.find_by_id("btn-demo-elevated").unwrap())
                 .unwrap();
@@ -529,7 +546,7 @@ fn gallery_08_component_micl_and_elevated_button_pure_css_ripples_and_tailwind_t
             let (elev_scene, _) = tree.build_paint_scene(1280, 840);
             assert!(find_radial_near_box(&elev_scene, elev_r).is_some());
 
-            verify_tailwind_disables_ripple(&mut tree, &ctrl, elev_r);
+            verify_tailwind_disables_ripple(&mut tree, &st, elev_r);
         })
         .expect("spawn 2mb gallery test");
     handle.join().expect("gallery ripple e2e");

@@ -6,6 +6,7 @@ const net = require("node:net");
 const Module = require("node:module");
 const { EventEmitter } = require("node:events");
 const { PassThrough } = require("node:stream");
+const vm = require("node:vm");
 const cp = require("node:child_process");
 const { OP, buildFramedPacket, encodeWebviewCommand, encodeSwitchTargetPayload } = require("../src/panel_protocol");
 const {
@@ -22,6 +23,7 @@ const {
   resolveComponentDefinition,
   createKruiDefinitionProvider,
 } = require("../src/definition_provider");
+const { computeDesiredRenderScale } = require("../media/viewport_camera");
 
 test("VS Code OP constants match Rust panel_codec.rs OP_CMD_* 1-to-1", () => {
   const codecPath = path.resolve(__dirname, "../../../crates/cli/src/panel_codec.rs");
@@ -40,8 +42,8 @@ test("VS Code OP constants match Rust panel_codec.rs OP_CMD_* 1-to-1", () => {
 });
 
 test("encodeSwitchTargetPayload and switchTarget command encode OP.SWITCH_TARGET (0x13)", () => {
-  const raw = encodeSwitchTargetPayload("apps/showcase/views/components/GalleryHome.krui");
-  assert.strictEqual(raw.toString("utf8"), "apps/showcase/views/components/GalleryHome.krui");
+  const raw = encodeSwitchTargetPayload("apps/showcase/views/components/ComponentsPage.krui");
+  assert.strictEqual(raw.toString("utf8"), "apps/showcase/views/components/ComponentsPage.krui");
   const pkt = encodeWebviewCommand({
     type: "switchTarget",
     path: "crates/ui/components/actions.krui",
@@ -360,8 +362,8 @@ function waitForCondition(predicate, timeoutMs, label) {
 test("extension.js connects over loopback TCP, delivers stateSync + krfr, and switches target without throwing", async (t) => {
   const extPath = path.resolve(__dirname, "../src/extension.js");
   const repoRoot = path.resolve(__dirname, "../../..");
-  const firstFile = path.join(repoRoot, "apps", "showcase", "views", "components", "GalleryHome.krui");
-  const secondFile = path.join(repoRoot, "apps", "showcase", "views", "components", "GalleryActions.krui");
+  const firstFile = path.join(repoRoot, "apps", "showcase", "views", "components", "ComponentsPage.krui");
+  const secondFile = path.join(repoRoot, "apps", "showcase", "views", "components", "ActionsPanel.krui");
 
   const rxPackets = [];
   let serverRxBuf = Buffer.alloc(0);
@@ -495,6 +497,25 @@ test("extension.js connects over loopback TCP, delivers stateSync + krfr, and sw
   env.emitWebviewMessage({ type: "jumpToSource", file: firstFile, line: 2, column: 1 });
   await waitForCondition(() => env.openedDocs.length === 1, 500, "explicit jumpToSource opens definition");
 
+  const rangeEd = env.makeEditor(secondFile, 2, 10);
+  rangeEd.selection = { anchor: { line: 2, character: 3 }, active: { line: 2, character: 10 }, isEmpty: false };
+  env.windowObj.activeTextEditor = rangeEd;
+  const beforeRangePkts = rxPackets.filter((p) => p.op === OP.STUDIO_JSON).length;
+  env.emitSelection(rangeEd);
+  await new Promise((r) => setTimeout(r, 35));
+  assert.strictEqual(
+    rxPackets.filter((p) => p.op === OP.STUDIO_JSON).length,
+    beforeRangePkts,
+    "drag or Ctrl+Shift+Arrow range selection must not fire selectAtSource storm"
+  );
+  rangeEd.selection = { anchor: { line: 2, character: 3 }, active: { line: 2, character: 3 }, isEmpty: true };
+  env.emitSelection(rangeEd);
+  await waitForCondition(
+    () => rxPackets.filter((p) => p.op === OP.STUDIO_JSON).length > beforeRangePkts,
+    1500,
+    "collapsed caret selection resumes selectAtSource"
+  );
+
   assert.strictEqual(env.providers.length, 1, "expected KRui DefinitionProvider registration");
   for (const s of subs) {
     if (s && typeof s.dispose === "function") s.dispose();
@@ -503,7 +524,7 @@ test("extension.js connects over loopback TCP, delivers stateSync + krfr, and sw
 
 test("definition_provider resolves inline, external, and kit components and ignores HTML tags", () => {
   const repoRoot = path.resolve(__dirname, "../../..");
-  const actionsView = path.join(repoRoot, "apps", "showcase", "views", "components", "GalleryActions.krui");
+  const actionsView = path.join(repoRoot, "apps", "showcase", "views", "components", "ActionsPanel.krui");
   const actionsViewSrc = fs.readFileSync(actionsView, "utf8");
   const buttonLine = '<Button variant="filled">';
   const tag = extractTagAtPosition(buttonLine, 3);
@@ -521,8 +542,8 @@ test("definition_provider resolves inline, external, and kit components and igno
 
   const galleryPath = path.join(repoRoot, "apps", "showcase", "views", "component_gallery.krui");
   const gallerySrc = fs.readFileSync(galleryPath, "utf8");
-  const homeDef = resolveComponentDefinition(galleryPath, gallerySrc, "GalleryHome", repoRoot);
-  assert.ok(homeDef && homeDef.file.endsWith(path.join("components", "GalleryHome.krui")));
+  const homeDef = resolveComponentDefinition(galleryPath, gallerySrc, "ComponentsPage", repoRoot);
+  assert.ok(homeDef && homeDef.file.endsWith(path.join("components", "ComponentsPage.krui")));
 
   const linkRef = extractLinkHrefAtPosition('<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />', 35);
   assert.ok(linkRef && linkRef.href === "pkg://krui-ui/kit.krui");
@@ -565,4 +586,132 @@ test("createSourceHighlighter skips setDecorations on closed editors and studio 
   const studioJs = fs.readFileSync(path.resolve(__dirname, "../media/webview_studio.js"), "utf8");
   assert.ok(jsonSrc.includes("callSiteFile") && jsonSrc.includes("callSiteLine"));
   assert.ok(studioJs.includes("buildCallSitePayload") && studioJs.includes("jumpToSelectedDefinition"));
+});
+
+test("computeDesiredRenderScale scales with zoom*dpr within 3840x2160 physical budget", () => {
+  assert.strictEqual(computeDesiredRenderScale(0.5, 1, 1280, 800), 1.0);
+  assert.strictEqual(computeDesiredRenderScale(1.0, 1, 1280, 800), 1.0);
+  assert.strictEqual(computeDesiredRenderScale(1.0, 2, 1280, 800), 2.0);
+  assert.strictEqual(computeDesiredRenderScale(1.6, 1, 1280, 800), 1.75);
+  assert.strictEqual(computeDesiredRenderScale(4.0, 1, 1280, 800), 2.84);
+  assert.strictEqual(computeDesiredRenderScale(3.0, 1, 1920, 1080), 2.0);
+  assert.strictEqual(computeDesiredRenderScale(4.0, 2, 3840, 2160), 1.0);
+  assert.strictEqual(computeDesiredRenderScale(Number.NaN, 1, 1280, 800), 1.0);
+});
+
+test("Hi-Res canvas logical decoupling, readable source highlight, and renderScale wire keys", () => {
+  let capturedDecoStyle = null;
+  const ed = {
+    document: { fileName: "a.krui", lineCount: 1, lineAt: () => ({ text: "<div/>", range: { end: { line: 0, character: 6, isBeforeOrEqual: () => false } } }) },
+    selection: null,
+    setDecorations: () => {},
+    revealRange: () => {},
+  };
+  const win = {
+    visibleTextEditors: [ed],
+    createTextEditorDecorationType: (opts) => {
+      capturedDecoStyle = opts;
+      return { dispose: () => {} };
+    },
+    showTextDocument: async () => ed,
+    showErrorMessage: () => {},
+  };
+  const api = {
+    window: win,
+    workspace: { openTextDocument: async () => ed.document },
+    Uri: { file: (p) => ({ fsPath: p }) },
+    ViewColumn: { One: 1 },
+    Position: class { constructor(l, c) { this.l = l; this.c = c; } isBeforeOrEqual() { return false; } },
+    Range: class { constructor(a, b) { this.a = a; this.b = b; } },
+    Selection: class { constructor(a, b) { this.a = a; this.b = b; } },
+    TextEditorRevealType: { InCenterIfOutsideViewport: 1 },
+  };
+  createSourceHighlighter(api, createEchoGuard(), null);
+  assert.strictEqual(capturedDecoStyle.backgroundColor, "rgba(56, 189, 248, 0.10)");
+  assert.strictEqual(capturedDecoStyle.border, "1px solid rgba(56, 189, 248, 0.55)");
+
+  const webviewJs = fs.readFileSync(path.resolve(__dirname, "../media/webview.js"), "utf8");
+  const studioJs = fs.readFileSync(path.resolve(__dirname, "../media/webview_studio.js"), "utf8");
+  const webviewCss = fs.readFileSync(path.resolve(__dirname, "../media/webview.css"), "utf8");
+  const jsonSrc = fs.readFileSync(path.resolve(__dirname, "../../../crates/cli/src/panel_studio_json.rs"), "utf8");
+
+  assert.ok(webviewJs.includes("getLogicalDims") && webviewJs.includes("syncRenderScaleNow"));
+  assert.ok(!webviewJs.includes("studio.onArtboardSizeChanged(width, height)"));
+  assert.ok(studioJs.includes("syncCanvasLogicalSize") && studioJs.includes('"setRenderScale"'));
+  assert.ok(webviewCss.includes("#krui-canvas.pixel-inspect"));
+  assert.ok(jsonSrc.includes('"setRenderScale"') && jsonSrc.includes('"renderScale":'));
+});
+
+test("webview.js never steals focus when unfocused or after window blur", () => {
+  const webviewPath = path.resolve(__dirname, "../media/webview.js");
+  const webviewSrc = fs.readFileSync(webviewPath, "utf8");
+  const winListeners = {};
+  const elsById = {};
+  const focusCalls = [];
+  let docHasFocus = true;
+
+  function makeEl(id) {
+    const ls = {};
+    return {
+      id,
+      style: {},
+      tagName: id === "krui-canvas" ? "CANVAS" : "DIV",
+      clientWidth: 640,
+      clientHeight: 480,
+      value: "",
+      classList: { add: () => {}, remove: () => {}, toggle: () => {} },
+      addEventListener: (ev, cb) => { (ls[ev] = ls[ev] || []).push(cb); },
+      dispatch: (ev, payload) => (ls[ev] || []).forEach((cb) => cb(payload || {})),
+      getContext: () => ({ createImageData: () => ({ data: new Uint8ClampedArray(4) }), putImageData: () => {} }),
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 640, height: 480 }),
+      setPointerCapture: () => {},
+      hasPointerCapture: () => false,
+      releasePointerCapture: () => {},
+      focus: () => { focusCalls.push(id); },
+      blur: () => {},
+    };
+  }
+
+  const sandbox = {
+    acquireVsCodeApi: () => ({ postMessage: () => {} }),
+    TextEncoder,
+    document: {
+      activeElement: null,
+      body: makeEl("body"),
+      hasFocus: () => docHasFocus,
+      getElementById: (id) => (elsById[id] = elsById[id] || makeEl(id)),
+    },
+    window: {
+      __KRUI_INIT__: { theme: "system", deviceFrame: "none" },
+      addEventListener: (ev, cb) => { (winListeners[ev] = winListeners[ev] || []).push(cb); },
+    },
+    ResizeObserver: class { observe() {} },
+    performance,
+    setTimeout,
+    clearTimeout,
+  };
+  sandbox.window.window = sandbox.window;
+  vm.runInNewContext(webviewSrc, sandbox, { filename: webviewPath });
+
+  const canvasEl = elsById["krui-canvas"];
+  const stageEl = elsById["stage"];
+  const emitMsg = (data) => (winListeners.message || []).forEach((cb) => cb({ data }));
+  const emitBlur = () => (winListeners.blur || []).forEach((cb) => cb({}));
+
+  stageEl.dispatch("pointerdown", { button: 0, target: canvasEl, clientX: 10, clientY: 10, pointerId: 1, preventDefault: () => {} });
+  focusCalls.length = 0;
+
+  docHasFocus = false;
+  emitMsg({ kind: "stateSync", width: 320, height: 240, imeFocused: false, isPassword: false, frameUs: 50 });
+  assert.strictEqual(focusCalls.length, 0, "stateSync must not focus stage while document is unfocused");
+
+  docHasFocus = true;
+  emitBlur();
+  emitMsg({ kind: "stateSync", width: 320, height: 240, imeFocused: true, isPassword: false, caretRect: [4, 4, 2, 16], frameUs: 50 });
+  assert.strictEqual(focusCalls.length, 0, "window blur clears userInteractedCanvas so later stateSync cannot steal focus");
+
+  stageEl.dispatch("pointerdown", { button: 0, target: canvasEl, clientX: 12, clientY: 12, pointerId: 2, preventDefault: () => {} });
+  focusCalls.length = 0;
+  emitMsg({ kind: "stateSync", width: 320, height: 240, imeFocused: true, isPassword: false, caretRect: [4, 4, 2, 16], frameUs: 50 });
+  assert.ok(focusCalls.includes("ime-bridge"), "IME input still focuses ime-bridge when webview has active user click and focus");
 });

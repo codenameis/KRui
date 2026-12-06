@@ -106,8 +106,17 @@ function handleActiveEditorFocus(deps, echoGuard, selectionDispatcher, editor) {
   openOrSwitchForTarget(deps, fileName, editor, { explicit: false, preserveFocus: true });
 }
 
+function isRangeSelection(sel) {
+  if (!sel) return false;
+  if (typeof sel.isEmpty === "boolean") return !sel.isEmpty;
+  if (sel.anchor && sel.active) {
+    return sel.anchor.line !== sel.active.line || sel.anchor.character !== sel.active.character;
+  }
+  return false;
+}
+
 function registerEditorSubscriptions(deps, echoGuard) {
-  const { context, selectionDispatcher } = deps;
+  const { context, selectionDispatcher, highlighter } = deps;
   const changeSub = vscode.workspace.onDidChangeTextDocument((e) => {
     if (activeSession && e.document.uri.scheme === "file" && isLiveSourceFile(e.document.fileName)) {
       activeSession.sendBufferUpdate(e.document.fileName, e.document.getText());
@@ -125,9 +134,10 @@ function registerEditorSubscriptions(deps, echoGuard) {
     if (editor !== vscode.window.activeTextEditor) return;
     if (!editor.document.fileName.endsWith(".krui")) return;
     const { line, column } = toCompilerPosition(editor.selection.active);
-    if (!echoGuard.shouldIgnoreEditorEvent(editor.document.fileName, line, column)) {
-      selectionDispatcher.trigger({ file: editor.document.fileName, line, column });
-    }
+    if (echoGuard.shouldIgnoreEditorEvent(editor.document.fileName, line, column)) return;
+    highlighter.clear();
+    if (isRangeSelection(editor.selection)) return;
+    selectionDispatcher.trigger({ file: editor.document.fileName, line, column });
   });
   const editorSub = vscode.window.onDidChangeActiveTextEditor((ed) => {
     handleActiveEditorFocus(deps, echoGuard, selectionDispatcher, ed);

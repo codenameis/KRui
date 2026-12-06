@@ -143,8 +143,8 @@ function createEchoGuard(windowMs = 180) {
 
 function createSourceHighlighter(vscodeApi, echoGuard, output) {
   const decoration = vscodeApi.window.createTextEditorDecorationType({
-    backgroundColor: "rgba(56, 189, 248, 0.22)",
-    border: "1px solid rgba(56, 189, 248, 0.85)",
+    backgroundColor: "rgba(56, 189, 248, 0.10)",
+    border: "1px solid rgba(56, 189, 248, 0.55)",
     borderRadius: "2px",
     isWholeLine: false,
   });

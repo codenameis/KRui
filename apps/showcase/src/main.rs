@@ -14,9 +14,9 @@
 )]
 
 mod charts3d_wgpu;
-mod controller;
 mod desktop_3d;
 mod desktop_tray;
+mod frame_driver;
 #[cfg_attr(
     not(test),
     expect(
@@ -29,7 +29,6 @@ mod geometry_gates;
 #[cfg_attr(
     not(test),
     expect(
-        clippy::unwrap_used,
         clippy::expect_used,
         clippy::panic,
         reason = "Headless gallery interaction verification harness intentionally fails fast on invariant breaches"
@@ -54,9 +53,10 @@ mod runner;
     )
 )]
 mod screenshots;
+mod state;
 mod viewport3d;
 
-pub(crate) use controller::GalleryController;
+pub(crate) use frame_driver::ShowcaseFrameDriver;
 pub(crate) use runner::{build_gallery_session, WINDOW_HEIGHT, WINDOW_WIDTH};
 
 fn main() {

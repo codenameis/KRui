@@ -1,0 +1,36 @@
+<ChartCard title="Threshold Color Split · Dashed Curves · 9 Markers · 6 Theme Packs" subtitle="단일 패스 임계값 그라데이션 · 120fps Hover Halo · 6종 테마 실시간 전환">
+    <div class="dev-canvas-toolbar">
+        <span class="m3-spec-val">Theme:</span>
+        <for each={opt in state.charts.style.theme_options} key={opt.id}>
+            <PillButton active={state.charts.style.theme_preset == opt.value} onclick={state.charts.style.set_theme(opt.value)}>{opt.label}</PillButton>
+        </for>
+    </div>
+    <div class="dev-canvas-toolbar">
+        <for each={opt in state.charts.style.curve_options} key={opt.id}>
+            <PillButton active={state.charts.style.curve == opt.value} onclick={state.charts.style.set_curve(opt.value)}>{opt.label}</PillButton>
+        </for>
+        <for each={opt in state.charts.style.marker_options} key={opt.id}>
+            <PillButton active={state.charts.style.marker_mode == opt.value} onclick={state.charts.style.set_marker_vis(opt.value)}>{opt.label}</PillButton>
+        </for>
+        <PillButton onclick={state.charts.style.threshold_down()}>Thresh -5</PillButton>
+        <PillButton onclick={state.charts.style.threshold_up()}>Thresh +5</PillButton>
+    </div>
+    <div class="dev-canvas-toolbar">
+        <span class="m3-spec-val">Tooltip:</span>
+        <for each={opt in state.charts.style.tooltip_options} key={opt.id}>
+            <PillButton active={state.charts.style.tooltip_mode == opt.value} onclick={state.charts.style.set_tooltip_mode(opt.value)}>{opt.label}</PillButton>
+        </for>
+        <span class="m3-spec-val">Minimap:</span>
+        <PillButton id="style-minimap-off" active={state.charts.style.minimap_mode == ChartMinimapMode::Off} onclick={state.charts.style.set_minimap_mode(ChartMinimapMode::Off)}>Off</PillButton>
+        <PillButton id="style-minimap-auto" active={state.charts.style.minimap_mode == ChartMinimapMode::Auto} onclick={state.charts.style.set_minimap_mode(ChartMinimapMode::Auto)}>Auto</PillButton>
+        <PillButton id="style-minimap-always" active={state.charts.style.minimap_mode == ChartMinimapMode::Always} onclick={state.charts.style.set_minimap_mode(ChartMinimapMode::Always)}>Always</PillButton>
+    </div>
+
+    <ChartDockedBar left={state.charts.style.main_chart.docked_summary} right={state.charts.style.main_chart.viewport_status} />
+    <InteractiveChartStage overlay_id="charts-style-overlay" stage_class="krui-chart-stage-compact" chart={state.charts.style.main_chart} />
+
+    <div class="krui-chart-pair">
+        <InteractiveChartStage stage_class="krui-chart-half krui-chart-stage-compact" with_wheel={false} chart={state.charts.style.donut_chart} />
+        <InteractiveChartStage stage_class="krui-chart-half krui-chart-stage-compact" with_wheel={false} chart={state.charts.style.radar_chart} />
+    </div>
+</ChartCard>

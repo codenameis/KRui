@@ -80,7 +80,7 @@
     background-color: var(--krui-state-hover-overlay);
 }
 
-.m3-rail-pill.m3-rail-pill-true {
+.m3-rail-btn[data-active="true"] .m3-rail-pill {
     background-color: var(--gallery-active-pill-bg);
     color: var(--gallery-active-pill-fg);
 }
@@ -95,7 +95,7 @@
     text-align: center;
 }
 
-.m3-rail-label.m3-rail-label-true {
+.m3-rail-btn[data-active="true"] .m3-rail-label {
     font-weight: 600;
     color: var(--gallery-active-pill-fg);
 }
@@ -167,4 +167,9 @@
     border: 0px solid transparent;
     font-size: var(--gallery-type-label-medium-size);
     font-weight: 600;
+}
+
+.m3-compact-nav-btn[data-active="true"] {
+    background-color: var(--gallery-active-pill-bg);
+    color: var(--gallery-active-pill-fg);
 }

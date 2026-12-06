@@ -1,0 +1,6 @@
+<component name="ShowcasePageHeader" title="" summary="">
+    <div id="m3-doc-header" class="m3-doc-page-header">
+        <h1 id="m3-doc-title" class="m3-doc-page-title">{title}</h1>
+        <span id="m3-doc-summary" class="m3-doc-page-summary">{summary}</span>
+    </div>
+</component>

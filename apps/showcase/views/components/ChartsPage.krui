@@ -1,0 +1,20 @@
+<div class="gallery-col">
+    <ShowcasePageHeader title={state.nav.page_title} summary="Stock 50K Financial · Style Packs · Interactive BI Pivot · 3D Surface / Bar / Scatter" />
+
+    <div class="m3-subroute-bar">
+        <PillButton id="charts-tab-stock" active={state.charts.active_demo == ChartDemoTab::Stock50k} onclick={state.charts.set_tab(ChartDemoTab::Stock50k)}>1. Stock 50K Multi-Pane</PillButton>
+        <PillButton id="charts-tab-style" active={state.charts.active_demo == ChartDemoTab::StylePacks} onclick={state.charts.set_tab(ChartDemoTab::StylePacks)}>2. Style Packs &amp; Markers</PillButton>
+        <PillButton id="charts-tab-pivot" active={state.charts.active_demo == ChartDemoTab::BiPivot} onclick={state.charts.set_tab(ChartDemoTab::BiPivot)}>3. BI Pivot Studio</PillButton>
+        <PillButton id="charts-tab-3d" active={state.charts.active_demo == ChartDemoTab::Charts3d} onclick={state.charts.set_tab(ChartDemoTab::Charts3d)}>4. 3D Surface · Bar · Scatter</PillButton>
+    </div>
+
+    <if test={state.charts.active_demo == ChartDemoTab::Stock50k}>
+        <ChartsStockTab />
+    <else-if test={state.charts.active_demo == ChartDemoTab::StylePacks}>
+        <ChartsStyleTab />
+    <else-if test={state.charts.active_demo == ChartDemoTab::BiPivot}>
+        <ChartsPivotTab />
+    <else>
+        <Charts3dTab />
+    </if>
+</div>

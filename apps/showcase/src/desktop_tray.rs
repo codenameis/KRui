@@ -1,6 +1,6 @@
 //! `component_gallery` / `krui-showcase`용 앱 아이콘, 백그라운드 트레이 및 OS 컨텍스트 메뉴 설정.
 
-use super::controller::GalleryController;
+use super::state::ShowcaseState;
 use krui::*;
 
 pub(crate) const MENU_TOGGLE_WINDOW: u32 = 1;
@@ -10,13 +10,8 @@ pub(crate) const MENU_QUIT: u32 = 99;
 
 const ICON_PNG_BYTES: &[u8] = include_bytes!("../../../assets/krui_icon.png");
 
-#[expect(
-    clippy::expect_used,
-    reason = "Compile-time embedded krui_icon.png asset must remain valid PNG"
-)]
-pub(crate) fn load_gallery_app_icon() -> AppIcon {
-    AppIcon::from_png_bytes(ICON_PNG_BYTES)
-        .expect("embedded assets/krui_icon.png must remain valid RGBA PNG")
+pub(crate) fn load_gallery_app_icon() -> Option<AppIcon> {
+    AppIcon::from_png_bytes(ICON_PNG_BYTES).ok()
 }
 
 pub(crate) fn build_gallery_tray_menu(dark_mode: bool, hide_on_close: bool) -> Vec<TrayMenuItem> {
@@ -62,32 +57,32 @@ pub(crate) fn parse_gallery_pacing_mode(args: &[String]) -> FramePacingMode {
 
 pub(crate) fn build_gallery_window_options(
     args: &[String],
-    controller: &GalleryController,
+    state: &ShowcaseState,
 ) -> (WindowOptions, bool) {
     let start_hidden = args.iter().any(|a| a == "--start-hidden");
     let hide_on_close = start_hidden || args.iter().any(|a| a == "--tray" || a == "--background");
     let pacing_mode = parse_gallery_pacing_mode(args);
-    let icon = load_gallery_app_icon();
-    let dark_mode = controller.dark_mode.get_untracked();
-    let tray = TrayConfig::new(icon.clone(), "KRui Component Gallery")
-        .with_menu(build_gallery_tray_menu(dark_mode, hide_on_close))
-        .with_template_icon(true);
+    let dark_mode = state.theme.dark_mode.get_untracked();
     let close_behavior = if hide_on_close {
         CloseBehavior::HideToTray
     } else {
         CloseBehavior::Exit
     };
-    let options = WindowOptions::default()
-        .with_icon(icon)
+    let mut options = WindowOptions::default()
         .with_close_behavior(close_behavior)
         .with_start_hidden(start_hidden)
-        .with_tray(tray)
         .with_pacing_mode(pacing_mode);
+    if let Some(icon) = load_gallery_app_icon() {
+        let tray = TrayConfig::new(icon.clone(), "KRui Component Gallery")
+            .with_menu(build_gallery_tray_menu(dark_mode, hide_on_close))
+            .with_template_icon(true);
+        options = options.with_icon(icon).with_tray(tray);
+    }
     (options, hide_on_close)
 }
 
 pub(crate) fn handle_gallery_tray_event(
-    controller: &GalleryController,
+    state: &ShowcaseState,
     hide_on_close: &mut bool,
     session: &mut EngineSession,
     event: &TrayEvent,
@@ -100,12 +95,12 @@ pub(crate) fn handle_gallery_tray_event(
         | TrayEvent::MenuSelected(MENU_TOGGLE_WINDOW) => WindowCommand::ToggleWindowVisibility,
         TrayEvent::MenuSelected(MENU_TOGGLE_DARK) => {
             session.reactive_session.clone().enter(|| {
-                controller.toggle_dark_mode();
+                state.theme.toggle_dark_mode();
             });
-            let dark = controller.dark_mode.get_untracked();
+            let dark = state.theme.dark_mode.get_untracked();
             session
                 .tree
-                .set_color_scheme_preference(controller.current_color_scheme_pref());
+                .set_color_scheme_preference(state.theme.current_color_scheme_pref());
             WindowCommand::RebuildTrayMenu(build_gallery_tray_menu(dark, *hide_on_close))
         }
         TrayEvent::MenuSelected(MENU_TOGGLE_HIDE_ON_CLOSE) => {
@@ -115,7 +110,7 @@ pub(crate) fn handle_gallery_tray_event(
             } else {
                 CloseBehavior::Exit
             };
-            let dark = controller.dark_mode.get_untracked();
+            let dark = state.theme.dark_mode.get_untracked();
             WindowCommand::UpdateCloseBehaviorAndMenu {
                 close_behavior: behavior,
                 menu_items: build_gallery_tray_menu(dark, *hide_on_close),
@@ -127,16 +122,16 @@ pub(crate) fn handle_gallery_tray_event(
 }
 
 pub(crate) fn take_gallery_window_command(
-    controller: &GalleryController,
+    state: &ShowcaseState,
     session: &mut EngineSession,
 ) -> WindowCommand {
-    if !controller.tray_hide_requested.get_untracked() {
+    if !state.tray_hide_requested.get_untracked() {
         return WindowCommand::None;
     }
     session
         .reactive_session
         .clone()
-        .enter(|| controller.tray_hide_requested.set(false));
+        .enter(|| state.tray_hide_requested.set(false));
     WindowCommand::HideToTray
 }
 

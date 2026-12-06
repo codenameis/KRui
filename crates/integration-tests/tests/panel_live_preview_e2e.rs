@@ -163,7 +163,7 @@ fn resolve_effective_target_infers_example_and_host_page() {
 
     let comp = ServeOptions {
         watch_path: Some(PathBuf::from(
-            "apps/showcase/views/components/GalleryActions.krui",
+            "apps/showcase/views/components/ActionsPanel.krui",
         )),
         ..Default::default()
     };
@@ -200,14 +200,14 @@ fn resolve_effective_target_infers_example_and_host_page() {
         "serve",
         "--panel",
         "--watch",
-        "apps/showcase/views/components/GalleryActions.krui",
+        "apps/showcase/views/components/ActionsPanel.krui",
     ])
     .expect("--panel component target");
     let (panel_ex, panel_path) = resolve_effective_target(&panel_comp);
     assert_eq!(panel_ex, None);
     assert_eq!(
         panel_path,
-        PathBuf::from("apps/showcase/views/components/GalleryActions.krui")
+        PathBuf::from("apps/showcase/views/components/ActionsPanel.krui")
     );
     assert!(should_run_standalone_studio(&panel_comp, &panel_path));
 
@@ -232,7 +232,7 @@ fn resolve_effective_target_infers_example_and_host_page() {
         "--app",
         "showcase",
         "--watch",
-        "apps/showcase/views/components/GalleryActions.krui",
+        "apps/showcase/views/components/ActionsPanel.krui",
     ])
     .expect("--panel --app override");
     let (_, forced_path) = resolve_effective_target(&forced_app);
@@ -583,22 +583,28 @@ fn pump_studio_until<F>(
         }
         std::thread::sleep(Duration::from_millis(8));
     }
-    panic!("Timed out waiting for studio E2E condition; jsons={:?}", client.jsons);
+    panic!(
+        "Timed out waiting for studio E2E condition; jsons={:?}",
+        client.jsons
+    );
 }
 
 #[test]
 fn standalone_panel_isolates_showcase_subcomponent_with_inherited_theme() {
     let nav_path = krui_integration_tests::workspace_root()
-        .join("apps/showcase/views/components/GalleryNavigation.krui");
+        .join("apps/showcase/views/components/NavigationPanel.krui");
     let mut host =
         StandalonePanelStudioHost::start(&nav_path, ArtboardPreset::Desktop1280x800, None)
-            .expect("start GalleryNavigation studio");
+            .expect("start NavigationPanel studio");
     let mut bridge = PanelBridgeServer::bind("127.0.0.1:0").expect("bind");
     host.seed_bridge_state(&mut bridge);
     let mut client = TestEditorClient::connect(bridge.local_addr());
     pump_studio_until(&mut host, &mut bridge, &mut client, |_, ed| {
         !ed.frames.is_empty()
-            && ed.jsons.iter().any(|j| j.contains(r#""kind":"studioSync""#))
+            && ed
+                .jsons
+                .iter()
+                .any(|j| j.contains(r#""kind":"studioSync""#))
     });
     assert!(host.studio().diagnostic_banner().is_none());
     assert!(host.studio().tree().find_by_id("main-site-rail").is_none());
@@ -631,7 +637,11 @@ fn standalone_panel_previews_ui_kit_multicomponent_file() {
     host.seed_bridge_state(&mut bridge);
     let mut client = TestEditorClient::connect(bridge.local_addr());
     pump_studio_until(&mut host, &mut bridge, &mut client, |_, ed| {
-        !ed.frames.is_empty() && ed.jsons.iter().any(|j| j.contains(r#""kind":"studioSync""#))
+        !ed.frames.is_empty()
+            && ed
+                .jsons
+                .iter()
+                .any(|j| j.contains(r#""kind":"studioSync""#))
     });
     assert!(host.studio().diagnostic_banner().is_none());
     assert!(host.studio().snapshot().available_components.len() > 1);
@@ -657,20 +667,24 @@ fn standalone_panel_previews_ui_kit_multicomponent_file() {
 #[test]
 fn standalone_panel_switches_target_and_coalesces_buffer_bursts() {
     let root = krui_integration_tests::workspace_root();
-    let home_path = root.join("apps/showcase/views/components/GalleryHome.krui");
-    let inputs_path = root.join("apps/showcase/views/components/GalleryTextInputs.krui");
-    let orig_home = std::fs::read_to_string(&home_path).expect("read GalleryHome");
+    let home_path = root.join("apps/showcase/views/components/ComponentsPage.krui");
+    let inputs_path = root.join("apps/showcase/views/components/TextInputsPanel.krui");
+    let orig_home = std::fs::read_to_string(&home_path).expect("read ComponentsPage");
 
     let mut host =
         StandalonePanelStudioHost::start(&home_path, ArtboardPreset::Desktop1280x800, None)
-            .expect("start GalleryHome studio");
+            .expect("start ComponentsPage studio");
     let mut bridge = PanelBridgeServer::bind("127.0.0.1:0").expect("bind");
     host.seed_bridge_state(&mut bridge);
     let mut client = TestEditorClient::connect(bridge.local_addr());
     pump_studio_until(&mut host, &mut bridge, &mut client, |_, ed| {
-        !ed.frames.is_empty() && ed.jsons.iter().any(|j| j.contains(r#""kind":"studioSync""#))
+        !ed.frames.is_empty()
+            && ed
+                .jsons
+                .iter()
+                .any(|j| j.contains(r#""kind":"studioSync""#))
     });
-    assert!(host.studio().tree().find_by_id("hero-get-started-btn").is_some());
+    assert!(host.studio().tree().find_by_id("cat-tab-actions").is_some());
 
     let baseline_reloads = host.studio().snapshot().reload_count;
     client.jsons.clear();
@@ -690,7 +704,11 @@ fn standalone_panel_switches_target_and_coalesces_buffer_bursts() {
         after_reloads - baseline_reloads <= 2,
         "10-packet burst must coalesce (reloads: {baseline_reloads} -> {after_reloads})"
     );
-    assert!(host.studio().tree().find_by_id("burst-sentinel-0").is_none());
+    assert!(host
+        .studio()
+        .tree()
+        .find_by_id("burst-sentinel-0")
+        .is_none());
 
     client.jsons.clear();
     client.frames.clear();
@@ -703,6 +721,6 @@ fn standalone_panel_switches_target_and_coalesces_buffer_bursts() {
             && ed.jsons.iter().any(|j| j.contains(r#""kind":"compileOk""#))
             && h.studio().tree().find_by_id("tf-name-filled").is_some()
     });
-    assert!(host.studio().tree().find_by_id("hero-get-started-btn").is_none());
+    assert!(host.studio().tree().find_by_id("cat-tab-actions").is_none());
     assert!(host.studio().diagnostic_banner().is_none());
 }

@@ -1,0 +1,10 @@
+<component name="ChartLegendBar" items="" owner="">
+    <div class="krui-chart-legend">
+        <for each={item in items} key={item.id}>
+            <button class="krui-chart-legend-pill" data-visible={item.visible} onclick={owner.toggle_series(item.id)}>
+                <div class="krui-chart-swatch" style="background-color: {item.color_css};"></div>
+                <span>{item.name}</span>
+            </button>
+        </for>
+    </div>
+</component>

@@ -1,7 +1,6 @@
 /* ==========================================================================
  * component_gallery Base & Responsive Shell Stylesheet
- * Paired with `styles/{rail,drawer,doc_page,toc,home,overview}.css` grounded
- * in `reference/README.md` tokens.
+ * Paired with `styles/{rail,components_page,toc}.css`.
  * ========================================================================== */
 
 @layer base {
@@ -240,9 +239,6 @@
     .m3-doc-toc {
         display: none;
     }
-    .m3-doc-drawer {
-        width: var(--gallery-drawer-width-compact);
-    }
     .m3-doc-canvas {
         padding: 16px clamp(12px, 2vw, 24px);
     }
@@ -250,9 +246,6 @@
 
 /* M3 Window Size Class: Medium (600px .. 839px) */
 @media (max-width: 839px) {
-    .m3-doc-drawer {
-        display: none;
-    }
     .m3-site-rail {
         width: var(--gallery-rail-width-compact);
     }
@@ -267,9 +260,6 @@
         flex-direction: column;
     }
     .m3-site-rail {
-        display: none;
-    }
-    .m3-doc-drawer {
         display: none;
     }
     .m3-compact-bottom-bar {
@@ -330,8 +320,5 @@
     .krui-ui-dialog-card,
     .krui-ui-sheet {
         transition: none;
-    }
-    .m3-drawer-sub-group {
-        animation: none;
     }
 }

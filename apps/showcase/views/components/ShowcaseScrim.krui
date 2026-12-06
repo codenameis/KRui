@@ -1,0 +1,6 @@
+<component name="ShowcaseScrim" id="" backdrop_id="" align_class="" open={false} on_dismiss="">
+    <div id={id} class="m3-scrim {align_class}" data-open={open}>
+        <div id={backdrop_id} class="m3-scrim-backdrop" onclick={on_dismiss}></div>
+        <slot/>
+    </div>
+</component>

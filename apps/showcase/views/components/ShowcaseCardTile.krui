@@ -1,0 +1,12 @@
+<component name="ShowcaseCardTile" id="" variant_class="" label="" selected={false} onclick="" on_more="">
+    <div class="m3-cards-trio-col">
+        <div id={id} class="m3-doc-card {variant_class}" data-selected={selected} onclick={onclick}>
+            <div class="m3-doc-card-top">
+                <button class="m3-doc-card-more" onclick={on_more}>
+                    <IconMoreVert class="m3-icon-sm" />
+                </button>
+            </div>
+            <span class="m3-doc-card-label">{label}</span>
+        </div>
+    </div>
+</component>

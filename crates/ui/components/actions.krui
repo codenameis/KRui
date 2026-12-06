@@ -40,7 +40,7 @@
     color: var(--krui-text);
     border: 1px solid var(--krui-border);
 }
-.krui-ui-icon-btn.krui-ui-selected-true {
+.krui-ui-icon-btn[data-selected="true"] {
     background-color: var(--krui-accent);
     color: var(--krui-accent-fg);
     border: 0px solid transparent;
@@ -175,7 +175,7 @@
 </component>
 
 <component name="IconButton" variant="standard" selected={false} disabled={false} label="" onclick="" id="" class="" title="">
-    <button type="button" id={id} class="krui-ui-icon-btn krui-ui-icon-btn-{variant} krui-ui-selected-{selected} {class}" aria-label={label} title={title} disabled={disabled} onclick={onclick}><slot/></button>
+    <button type="button" id={id} class="krui-ui-icon-btn krui-ui-icon-btn-{variant} {class}" data-selected={selected} aria-pressed={selected} aria-label={label} title={title} disabled={disabled} onclick={onclick}><slot/></button>
 </component>
 
 <component name="SegmentedButton" id="" class="">
@@ -183,7 +183,7 @@
 </component>
 
 <component name="SegmentItem" selected={false} disabled={false} onclick="" id="" class="" title="">
-    <button type="button" id={id} class="krui-ui-seg-item krui-ui-selected-{selected} {class}" title={title} disabled={disabled} onclick={onclick}><slot/></button>
+    <button type="button" id={id} class="krui-ui-seg-item {class}" data-selected={selected} aria-pressed={selected} title={title} disabled={disabled} onclick={onclick}><slot/></button>
 </component>
 
 <component name="SplitButton" label="" variant="filled" leading_icon="" disabled={false} menu_open={false} menu_label="메뉴 열기" onclick="" on_menu_click="" id="" class="" title="">

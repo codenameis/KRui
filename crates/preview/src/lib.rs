@@ -87,7 +87,9 @@ pub use protocol::{
     PREVIEW_PROTOCOL_VERSION,
 };
 pub use studio_artboard::{
-    ArtboardPreset, ArtboardViewport, DiagnosticBannerState, ResizeHandleKind,
+    clamp_studio_render_scale, ArtboardPreset, ArtboardViewport, DiagnosticBannerState,
+    ResizeHandleKind, DEFAULT_STUDIO_RENDER_SCALE, MAX_STUDIO_PHYSICAL_DIM,
+    MAX_STUDIO_PHYSICAL_PIXELS, MAX_STUDIO_RENDER_SCALE, MIN_STUDIO_RENDER_SCALE,
 };
 pub use studio_inspector::{
     draw_studio_overlays, BoxModelGeometry, ComputedStyleSummary, SelectedNodeDetail,

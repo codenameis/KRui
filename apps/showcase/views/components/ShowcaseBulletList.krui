@@ -1,0 +1,12 @@
+<component name="ShowcaseBulletList" first="" second="">
+    <div class="m3-bullet-list">
+        <div class="m3-bullet-item">
+            <IconCheckCircle class="m3-bullet-icon" />
+            <span class="m3-bullet-text">{first}</span>
+        </div>
+        <div class="m3-bullet-item">
+            <IconCheckCircle class="m3-bullet-icon" />
+            <span class="m3-bullet-text">{second}</span>
+        </div>
+    </div>
+</component>

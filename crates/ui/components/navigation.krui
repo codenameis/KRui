@@ -109,7 +109,7 @@
 .krui-ui-nav-item:active {
     background-image: linear-gradient(var(--krui-state-pressed-overlay), var(--krui-state-pressed-overlay));
 }
-.krui-ui-nav-item.krui-ui-selected-true {
+.krui-ui-nav-item[data-selected="true"] {
     background-color: var(--krui-secondary-bg);
     color: var(--krui-secondary-fg);
     border: 0px solid transparent;
@@ -145,7 +145,7 @@
     font-weight: 600;
     transition: color 180ms cubic-bezier(0.2, 0, 0, 1);
 }
-.krui-ui-tab.krui-ui-selected-true {
+.krui-ui-tab[data-selected="true"] {
     color: var(--krui-accent-border);
     border-bottom: 2px solid var(--krui-accent-border);
 }
@@ -179,7 +179,7 @@
 .krui-ui-menu-item:hover {
     background-color: var(--krui-state-hover-overlay);
 }
-.krui-ui-menu-item.krui-ui-selected-true {
+.krui-ui-menu-item[data-selected="true"] {
     background-color: var(--krui-selection-bg);
     color: var(--krui-accent-border);
 }
@@ -227,7 +227,7 @@
 </component>
 
 <component name="NavigationBarItem" label="" icon="" badge="" selected={false} onclick="" id="" class="" title="">
-    <button type="button" id={id} class="krui-ui-nav-item krui-ui-selected-{selected} {class}" title={title} onclick={onclick}>
+    <button type="button" id={id} class="krui-ui-nav-item {class}" data-selected={selected} aria-selected={selected} title={title} onclick={onclick}>
         <span class="krui-ui-nav-main">
             <slot name="icon"/>
             <if test={icon != ''}><span>{icon}</span></if>
@@ -247,7 +247,7 @@
 </component>
 
 <component name="NavigationRailItem" label="" icon="" badge="" selected={false} onclick="" id="" class="" title="">
-    <button type="button" id={id} class="krui-ui-nav-item krui-ui-selected-{selected} {class}" title={title} onclick={onclick}>
+    <button type="button" id={id} class="krui-ui-nav-item {class}" data-selected={selected} aria-selected={selected} title={title} onclick={onclick}>
         <span class="krui-ui-nav-main">
             <slot name="icon"/>
             <if test={icon != ''}><span>{icon}</span></if>
@@ -267,7 +267,7 @@
 </component>
 
 <component name="NavigationDrawerItem" label="" icon="" badge="" selected={false} onclick="" id="" class="" title="">
-    <button type="button" id={id} class="krui-ui-nav-item krui-ui-selected-{selected} {class}" title={title} onclick={onclick}>
+    <button type="button" id={id} class="krui-ui-nav-item {class}" data-selected={selected} aria-selected={selected} title={title} onclick={onclick}>
         <span class="krui-ui-nav-main">
             <slot name="icon"/>
             <if test={icon != ''}><span>{icon}</span></if>
@@ -283,7 +283,7 @@
 </component>
 
 <component name="Tab" label="" icon="" variant="primary" selected={false} onclick="" id="" class="" title="">
-    <button type="button" id={id} class="krui-ui-tab krui-ui-tab-{variant} krui-ui-selected-{selected} {class}" title={title} onclick={onclick}>
+    <button type="button" id={id} class="krui-ui-tab krui-ui-tab-{variant} {class}" data-selected={selected} aria-selected={selected} title={title} onclick={onclick}>
         <slot name="icon"/>
         <if test={icon != ''}><span>{icon}</span></if>
         <span>{label}<slot/></span>
@@ -297,7 +297,7 @@
 </component>
 
 <component name="MenuItem" label="" leading="" trailing="" selected={false} disabled={false} onclick="" id="" class="" title="">
-    <button type="button" id={id} class="krui-ui-menu-item krui-ui-selected-{selected} {class}" title={title} disabled={disabled} onclick={onclick}>
+    <button type="button" id={id} class="krui-ui-menu-item {class}" data-selected={selected} aria-selected={selected} title={title} disabled={disabled} onclick={onclick}>
         <span class="krui-ui-nav-main">
             <slot name="icon"/>
             <if test={leading != ''}><span>{leading}</span></if>

@@ -19,6 +19,42 @@ pub const MIN_ARTBOARD_ZOOM: f32 = 0.25;
 pub const MAX_ARTBOARD_ZOOM: f32 = 4.0;
 /// Default artboard canvas zoom factor (`100%`).
 pub const DEFAULT_ARTBOARD_ZOOM: f32 = 1.0;
+/// Minimum allowed Hi-Res physical rasterization scale factor.
+pub const MIN_STUDIO_RENDER_SCALE: f32 = 1.0;
+/// Maximum allowed Hi-Res physical rasterization scale factor.
+pub const MAX_STUDIO_RENDER_SCALE: f32 = 3.0;
+/// Default Hi-Res physical rasterization scale factor (`1x`).
+pub const DEFAULT_STUDIO_RENDER_SCALE: f32 = 1.0;
+/// Maximum allowed physical framebuffer edge (pixels) under the 4096 GPU viewport limit.
+pub const MAX_STUDIO_PHYSICAL_DIM: u32 = 3840;
+/// Maximum allowed physical framebuffer area (pixels) within the 32 MiB frame packet budget.
+pub const MAX_STUDIO_PHYSICAL_PIXELS: u64 = 3840 * 2160;
+const RENDER_SCALE_EPSILON: f32 = 1e-4;
+const RENDER_SCALE_QUANTUM: f64 = 100.0;
+
+const fn default_render_scale() -> f32 {
+    DEFAULT_STUDIO_RENDER_SCALE
+}
+
+/// Clamps `requested` raster scale to `[1.0, 3.0]` and within physical pixel edge/area budgets.
+#[must_use]
+pub fn clamp_studio_render_scale(requested: f32, width: u32, height: u32) -> f32 {
+    if !requested.is_finite() || requested <= 0.0 {
+        return MIN_STUDIO_RENDER_SCALE;
+    }
+    let w = f64::from(width.max(1));
+    let h = f64::from(height.max(1));
+    let max_by_w = f64::from(MAX_STUDIO_PHYSICAL_DIM) / w;
+    let max_by_h = f64::from(MAX_STUDIO_PHYSICAL_DIM) / h;
+    let max_by_area = (MAX_STUDIO_PHYSICAL_PIXELS as f64 / (w * h)).sqrt();
+    let raw_cap = f64::from(MAX_STUDIO_RENDER_SCALE)
+        .min(max_by_w)
+        .min(max_by_h)
+        .min(max_by_area);
+    let safe_cap = ((raw_cap * RENDER_SCALE_QUANTUM).floor() / RENDER_SCALE_QUANTUM)
+        .max(f64::from(MIN_STUDIO_RENDER_SCALE));
+    requested.clamp(MIN_STUDIO_RENDER_SCALE, safe_cap as f32)
+}
 
 /// Interactive artboard resolution preset (`HMI` and `Desktop` form factors plus `Custom`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +150,9 @@ pub struct ArtboardViewport {
     pub pan_x: f32,
     /// Vertical pan offset in outer canvas pixels.
     pub pan_y: f32,
+    /// Hi-Res physical rasterization scale factor (`1.0..=3.0`, bounded by physical pixel budget).
+    #[serde(default = "default_render_scale")]
+    pub render_scale: f32,
     /// Optional `<component name="...">` currently isolated on the artboard.
     pub isolated_component: Option<String>,
     #[serde(skip)]
@@ -138,6 +177,7 @@ impl ArtboardViewport {
             zoom: DEFAULT_ARTBOARD_ZOOM,
             pan_x: 0.0,
             pan_y: 0.0,
+            render_scale: DEFAULT_STUDIO_RENDER_SCALE,
             isolated_component: None,
             active_resize: None,
         }
@@ -149,6 +189,7 @@ impl ArtboardViewport {
         self.preset = preset;
         self.width = width;
         self.height = height;
+        self.render_scale = clamp_studio_render_scale(self.render_scale, self.width, self.height);
     }
 
     /// Sets custom clamped dimensions and marks `preset` as `ArtboardPreset::Custom`.
@@ -161,6 +202,20 @@ impl ArtboardViewport {
             width: cw,
             height: ch,
         };
+        self.render_scale = clamp_studio_render_scale(self.render_scale, self.width, self.height);
+    }
+
+    /// Updates Hi-Res physical rasterization scale factor, returning `true` when changed.
+    pub fn set_render_scale(&mut self, scale: f32) -> bool {
+        if !scale.is_finite() || scale <= 0.0 {
+            return false;
+        }
+        let next = clamp_studio_render_scale(scale, self.width, self.height);
+        if (next - self.render_scale).abs() <= RENDER_SCALE_EPSILON {
+            return false;
+        }
+        self.render_scale = next;
+        true
     }
 
     /// Begins dragging a resize handle (`Right`, `Bottom`, or `Corner`).
@@ -241,11 +296,12 @@ impl ArtboardViewport {
         true
     }
 
-    /// Resets zoom back to `1.0` and pan back to `(0.0, 0.0)`.
+    /// Resets zoom back to `1.0`, pan back to `(0.0, 0.0)`, and render scale to `1.0`.
     pub fn reset_view(&mut self) {
         self.zoom = DEFAULT_ARTBOARD_ZOOM;
         self.pan_x = 0.0;
         self.pan_y = 0.0;
+        self.render_scale = DEFAULT_STUDIO_RENDER_SCALE;
     }
 
     /// Sets or clears single-component isolation name.

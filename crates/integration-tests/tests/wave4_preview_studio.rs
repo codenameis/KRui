@@ -4,10 +4,10 @@
 use krui::*;
 use krui_cli::panel_codec::{OP_CMD_STUDIO_JSON, OP_SERVER_JSON, OP_SERVER_KRFR};
 use krui_cli::{parse_cli_args, PanelBridgeServer, ServeSession, StudioServeConfig};
-use krui_core::Value;
+use krui_core::{DrawPrimitive, Value};
 use krui_preview::{
-    compile_krui_source, mount_compiled_document_with_registry, ArtboardPreset, DeviceFramePreset,
-    ResizeHandleKind, StudioCommand, StudioSession,
+    clamp_studio_render_scale, compile_krui_source, mount_compiled_document_with_registry,
+    ArtboardPreset, DeviceFramePreset, ResizeHandleKind, StudioCommand, StudioSession,
 };
 use krui_winit::embed_panel::EmbeddedPanelDriver;
 use std::io::{Read, Write};
@@ -425,4 +425,113 @@ fn live_state_holder_panel_studio_commands_work_over_bridge() {
         },
     );
     let _ = std::fs::remove_file(&temp_krui);
+}
+
+#[test]
+fn hi_res_render_scale_renders_physical_framebuffer_and_respects_pixel_budget() {
+    let src = r#"
+<style>
+  .box { width: 320px; height: 120px; font-size: 20px; background-color: #1e293b; color: #f8fafc; }
+</style>
+<div id="box" class="box">Hi-Res Zoom Crisp Text</div>
+"#;
+    let mut session = StudioSession::from_source(None, src, ArtboardPreset::Desktop1280x800, None)
+        .expect("mount session");
+
+    assert!(!session
+        .apply_studio_command(StudioCommand::SetRenderScale { scale: f32::NAN }, None)
+        .expect("reject NaN render scale"));
+    assert!(!session
+        .apply_studio_command(StudioCommand::SetRenderScale { scale: f32::INFINITY }, None)
+        .expect("reject inf render scale"));
+    assert!(!session
+        .apply_studio_command(StudioCommand::SetRenderScale { scale: -1.0 }, None)
+        .expect("reject negative render scale"));
+
+    assert!(session
+        .apply_studio_command(StudioCommand::SetRenderScale { scale: 2.0 }, None)
+        .expect("apply 2x render scale"));
+    assert!((session.snapshot().artboard.render_scale - 2.0).abs() < 0.01);
+
+    let scene_2x = session.render_paint_scene();
+    assert_eq!((scene_2x.width, scene_2x.height), (1280, 800));
+    assert!((scene_2x.scale_factor - 2.0).abs() < 0.01);
+
+    let mut renderer = AdaptiveRenderer::new(
+        1280,
+        800,
+        RenderBackendPreference::ForceTinySkia,
+        GpuResourceLimits::default(),
+    );
+    let _ = renderer.render_scene(&scene_2x);
+    assert_eq!(renderer.framebuffer_dimensions(), Some((2560, 1600)));
+
+    assert!(session
+        .apply_studio_command(StudioCommand::SetRenderScale { scale: 3.0 }, None)
+        .expect("apply clamped 3x on 1280x800"));
+    assert!((session.artboard().render_scale - clamp_studio_render_scale(3.0, 1280, 800)).abs() < 0.01);
+
+    session.set_preset(ArtboardPreset::Desktop1920x1080);
+    assert!((session.artboard().render_scale - 2.0).abs() < 0.01);
+    let scene_1080p_2x = session.render_paint_scene();
+    let _ = renderer.render_scene(&scene_1080p_2x);
+    assert_eq!(renderer.framebuffer_dimensions(), Some((3840, 2160)));
+
+    assert!(session
+        .apply_studio_command(StudioCommand::ResetView, None)
+        .expect("reset view"));
+    assert!((session.artboard().render_scale - 1.0).abs() < 0.01);
+    let scene_1x = session.render_paint_scene();
+    assert!((scene_1x.scale_factor - 1.0).abs() < 0.01);
+}
+
+#[test]
+fn selected_box_gizmo_uses_non_overlapping_hollow_rings_and_soft_content_alpha() {
+    let src = r#"
+<style>
+  .card { margin: 16px; border: 4px solid #ffffff; padding: 12px; width: 140px; height: 80px; }
+  .txt { color: #ffffff; }
+</style>
+<div id="card" class="card"><span class="txt">Readable Content</span></div>
+"#;
+    let mut session = StudioSession::from_source(None, src, ArtboardPreset::Desktop1280x800, None)
+        .expect("mount gizmo test");
+    let (base_scene, _) = session.tree_mut().build_paint_scene(1280, 800);
+    let base_len = base_scene.primitives.len();
+
+    let card_path = session
+        .snapshot()
+        .visual_tree
+        .into_iter()
+        .find(|row| row.element_id.as_deref() == Some("card"))
+        .expect("card row")
+        .path_key;
+    assert!(session.select_tree_node(Some(&card_path)));
+
+    let selected = session.snapshot().selected.expect("selected card");
+    let c = selected.box_model.content_rect;
+    let cx = c.0 + c.2 * 0.5;
+    let cy = c.1 + c.3 * 0.5;
+
+    let gizmo_scene = session.render_paint_scene();
+    let filled_center_alphas: Vec<u8> = gizmo_scene.primitives[base_len..]
+        .iter()
+        .filter_map(|prim| match prim {
+            DrawPrimitive::StyledBox {
+                rect,
+                background_color,
+                ..
+            } if background_color.a > 0
+                && cx >= rect.x
+                && cx <= rect.x + rect.width
+                && cy >= rect.y
+                && cy <= rect.y + rect.height =>
+            {
+                Some(background_color.a)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(filled_center_alphas.len(), 1, "hollow rings must not stack over content center");
+    assert!(filled_center_alphas[0] <= 24, "content fill must stay soft (alpha={})", filled_center_alphas[0]);
 }

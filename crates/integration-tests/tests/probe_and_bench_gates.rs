@@ -219,7 +219,7 @@ fn correct_agents_md_maintains_rule_enforcement_table_and_m3_gallery_respects_st
         "pkg://krui-ui/kit.krui",
         "pkg://krui-ui/themes/material.css",
         "pkg://krui-ui/themes/tailwind.css",
-        r#"data-theme={controller.theme_slug}"#,
+        r#"data-theme={state.theme.theme_slug}"#,
     ] {
         assert!(
             component_krui.contains(required),

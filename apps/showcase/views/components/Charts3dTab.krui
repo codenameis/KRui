@@ -1,0 +1,29 @@
+<ChartCard title="SciChart-Grade 3D Surface · 3D Bars · 3D Scatter" subtitle="Hardware 4× MSAA wgpu · PBR 음영 · 등고선 · 바닥 투영 · 3면 XYZ 크로스헤어">
+    <div class="dev-canvas-toolbar">
+        <PillButton id="chart3d-kind-surface" active={state.charts.chart3d.kind == Chart3dModeKind::Surface} onclick={state.charts.chart3d.set_kind(Chart3dModeKind::Surface)}>3D Surface</PillButton>
+        <PillButton id="chart3d-kind-bars" active={state.charts.chart3d.kind == Chart3dModeKind::Bars} onclick={state.charts.chart3d.set_kind(Chart3dModeKind::Bars)}>3D Bars</PillButton>
+        <PillButton id="chart3d-kind-scatter" active={state.charts.chart3d.kind == Chart3dModeKind::Scatter} onclick={state.charts.chart3d.set_kind(Chart3dModeKind::Scatter)}>3D Scatter</PillButton>
+        <span class="m3-spec-val">Palette:</span>
+        <for each={opt in state.charts.chart3d.colormap_options} key={opt.id}>
+            <PillButton active={state.charts.chart3d.colormap == opt.value} onclick={state.charts.chart3d.set_colormap(opt.value)}>{opt.label}</PillButton>
+        </for>
+    </div>
+    <div class="dev-canvas-toolbar">
+        <span class="m3-spec-val">View:</span>
+        <for each={opt in state.charts.chart3d.camera_options} key={opt.id}>
+            <PillButton onclick={state.charts.chart3d.set_camera(opt.value)}>{opt.label}</PillButton>
+        </for>
+        <if test={state.charts.chart3d.kind == Chart3dModeKind::Surface}>
+            <PillButton id="chart3d-contours" active={state.charts.chart3d.contours} onclick={state.charts.chart3d.toggle_contours()}>Contours</PillButton>
+            <PillButton id="chart3d-floor" active={state.charts.chart3d.floor_map} onclick={state.charts.chart3d.toggle_floor_map()}>Floor Map</PillButton>
+        </if>
+        <if test={state.charts.chart3d.kind != Chart3dModeKind::Scatter}>
+            <PillButton id="chart3d-wireframe" active={state.charts.chart3d.wireframe} onclick={state.charts.chart3d.toggle_wireframe()}>Wireframe</PillButton>
+        </if>
+        <PillButton id="chart3d-live-wave" active={state.charts.chart3d.live_wave} onclick={state.charts.chart3d.toggle_live_wave()}>Live Wave</PillButton>
+        <PillButton id="chart3d-auto-orbit" active={state.charts.chart3d.auto_orbit} onclick={state.charts.chart3d.toggle_orbit()}>Auto Orbit</PillButton>
+    </div>
+
+    <ChartDockedBar left={state.charts.chart3d.controller.docked_summary} right={state.charts.chart3d.controller.camera_status} />
+    <Chart3dStage chart3d={state.charts.chart3d.controller} />
+</ChartCard>

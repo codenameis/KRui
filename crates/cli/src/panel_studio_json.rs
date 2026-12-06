@@ -69,6 +69,9 @@ pub fn parse_studio_cmd_json(raw: &str) -> Result<StudioCommand, String> {
         "setZoom" => Ok(StudioCommand::SetZoom {
             zoom: req_f32(&map, "zoom")?,
         }),
+        "setRenderScale" => Ok(StudioCommand::SetRenderScale {
+            scale: req_f32(&map, "scale")?,
+        }),
         "pan" => Ok(StudioCommand::Pan {
             dx: req_f32(&map, "dx")?,
             dy: req_f32(&map, "dy")?,
@@ -158,11 +161,12 @@ pub fn format_studio_sync_json(snapshot: &StudioSnapshot) -> String {
     );
     let _ = write!(
         out,
-        r#"{{"kind":"studioSync","artboard":{{"preset":"{}","width":{},"height":{},"zoom":{:.3},"panX":{:.2},"panY":{:.2},"isolated":{}}},"diagnostic":{},"pickMode":{},"reloadCount":{},"stylePatchCount":{},"isSynthetic":{},"components":["#,
+        r#"{{"kind":"studioSync","artboard":{{"preset":"{}","width":{},"height":{},"zoom":{:.3},"renderScale":{:.2},"panX":{:.2},"panY":{:.2},"isolated":{}}},"diagnostic":{},"pickMode":{},"reloadCount":{},"stylePatchCount":{},"isSynthetic":{},"components":["#,
         json_escape(&snapshot.artboard.preset.slug()),
         snapshot.artboard.width,
         snapshot.artboard.height,
         finite_f32(snapshot.artboard.zoom),
+        finite_f32(snapshot.artboard.render_scale),
         finite_f32(snapshot.artboard.pan_x),
         finite_f32(snapshot.artboard.pan_y),
         iso,
@@ -494,6 +498,10 @@ mod tests {
                 line: 12,
                 column: 8,
             })
+        );
+        assert_eq!(
+            parse_studio_cmd_json(r#"{"cmd":"setRenderScale","scale":2.5}"#).ok(),
+            Some(StudioCommand::SetRenderScale { scale: 2.5 })
         );
     }
 }

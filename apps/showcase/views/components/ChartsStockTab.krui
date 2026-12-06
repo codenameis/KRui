@@ -1,0 +1,27 @@
+<ChartCard title="Multi-Pane 50,000-Bar OHLCV · Bollinger Bands · Volume · RSI(14)" subtitle="휠 줌 · Shift+휠 / 가로 스크롤 팬 · 미니맵 드래그 · 더블클릭 전체보기">
+    <div class="dev-canvas-toolbar">
+        <for each={opt in state.charts.stock.candle_options} key={opt.id}>
+            <PillButton active={state.charts.stock.candle_kind == opt.value} onclick={state.charts.stock.set_candle_kind(opt.value)}>{opt.label}</PillButton>
+        </for>
+        <for each={opt in state.charts.stock.market_options} key={opt.id}>
+            <PillButton active={state.charts.stock.market_conv == opt.value} onclick={state.charts.stock.set_market_conv(opt.value)}>{opt.label}</PillButton>
+        </for>
+    </div>
+    <div class="dev-canvas-toolbar">
+        <span class="m3-spec-val">Market Pivot:</span>
+        <for each={opt in state.charts.stock.pivot_options} key={opt.id}>
+            <PillButton active={state.charts.stock.pivot_method == opt.value} onclick={state.charts.stock.set_pivot_method(opt.value)}>{opt.label}</PillButton>
+        </for>
+        <PillButton active={state.charts.stock.live_streaming} onclick={state.charts.stock.toggle_live_stream()}>Live Tick</PillButton>
+        <PillButton onclick={state.charts.stock.step_live_tick()}>+1 Tick</PillButton>
+        <PillButton onclick={state.charts.stock.reset_zoom()}>Reset Zoom</PillButton>
+        <span class="m3-spec-val">Minimap:</span>
+        <PillButton id="stock-minimap-off" active={state.charts.stock.minimap_mode == ChartMinimapMode::Off} onclick={state.charts.stock.set_minimap_mode(ChartMinimapMode::Off)}>Off</PillButton>
+        <PillButton id="stock-minimap-auto" active={state.charts.stock.minimap_mode == ChartMinimapMode::Auto} onclick={state.charts.stock.set_minimap_mode(ChartMinimapMode::Auto)}>Auto</PillButton>
+        <PillButton id="stock-minimap-always" active={state.charts.stock.minimap_mode == ChartMinimapMode::Always} onclick={state.charts.stock.set_minimap_mode(ChartMinimapMode::Always)}>Always</PillButton>
+    </div>
+
+    <ChartDockedBar left={state.charts.stock.chart.docked_summary} right={state.charts.stock.chart.viewport_status} />
+    <ChartLegendBar items={state.charts.stock.chart.legend_items} owner={state.charts.stock} />
+    <InteractiveChartStage overlay_id="charts-stock-overlay" tooltip_class="krui-chart-tooltip krui-chart-tooltip-dark" chart={state.charts.stock.chart} />
+</ChartCard>

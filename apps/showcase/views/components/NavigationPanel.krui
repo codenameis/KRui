@@ -1,0 +1,112 @@
+<div class="gallery-section">
+    <ShowcaseBulletList first="Top and bottom app bars pair contextual actions, popup menus, and anchored FAB triggers" second="Navigation bars, rails, inline/modal drawers, and primary tabs share reactive destination state" />
+
+    <ShowcaseStage title="Top &amp; Bottom App Bars · Menus">
+        <div class="gallery-col">
+            <TopAppBar id="appbar-top-demo" variant="center" title="Center TopAppBar" subtitle="Selected menu: {state.components.nav.nav_menu_label}">
+                <IconButton id="appbar-hamburger-btn" slot="navigation" variant="standard" label="Open menu" onclick={state.components.nav.toggle_nav_menu()}>
+                    <IconMenu />
+                </IconButton>
+                <div slot="actions" class="gallery-row">
+                    <Button id="appbar-menu-btn" variant="tonal" onclick={state.components.nav.toggle_nav_menu()}>Menu</Button>
+                </div>
+            </TopAppBar>
+            <Menu id="appbar-popup-menu" open={state.components.nav.nav_menu_open}>
+                <MenuItem id="appbar-menu-item-0" label="기본 보기" trailing="Ctrl+1" selected={state.components.nav.nav_menu == NavMenuPreset::DefaultView} onclick={state.components.nav.pick_nav_menu_item(NavMenuPreset::DefaultView)}>
+                    <IconViewAgenda slot="icon" class="m3-icon-sm" />
+                </MenuItem>
+                <MenuItem id="appbar-menu-item-1" label="확장 레이아웃" trailing="Ctrl+2" selected={state.components.nav.nav_menu == NavMenuPreset::ExpandedLayout} onclick={state.components.nav.pick_nav_menu_item(NavMenuPreset::ExpandedLayout)}>
+                    <IconViewColumn slot="icon" class="m3-icon-sm" />
+                </MenuItem>
+                <MenuItem id="appbar-menu-item-2" label="토큰 인스펙터" trailing="Ctrl+3" selected={state.components.nav.nav_menu == NavMenuPreset::TokenInspector} onclick={state.components.nav.pick_nav_menu_item(NavMenuPreset::TokenInspector)}>
+                    <IconSettings slot="icon" class="m3-icon-sm" />
+                </MenuItem>
+            </Menu>
+            <Toolbar variant="docked">
+                <Button variant="text" onclick={state.record_action(DemoActionKind::Filled)}>Undo</Button>
+                <Button variant="text" onclick={state.record_action(DemoActionKind::Elevated)}>Redo</Button>
+                <Button id="nav-menu-trigger" variant="tonal" onclick={state.components.nav.toggle_nav_menu()}>View ({state.components.nav.nav_menu_label})</Button>
+            </Toolbar>
+            <BottomAppBar id="bottom-app-bar">
+                <Button variant="text" onclick={state.overlays.open(ActiveOverlay::SearchOverlay)}>Search</Button>
+                <Button variant="text" onclick={state.record_action(DemoActionKind::Text)}>Filter</Button>
+                <Fab slot="fab" variant="primary" size="sm" label="Quick add" onclick={state.record_action(DemoActionKind::FabSm)}>
+                    <IconAdd slot="icon" />
+                </Fab>
+            </BottomAppBar>
+        </div>
+    </ShowcaseStage>
+
+    <ShowcaseStage title="Navigation Rail · Navigation Drawer · Modal Drawer">
+        <div class="m3-drawer-demo-grid">
+            <NavigationRail id="mini-nav-rail">
+                <span slot="header" class="gallery-note">Rail</span>
+                <NavigationRailItem label="홈" selected={state.components.nav.bottom_nav == BottomNavDest::Primary} onclick={state.components.nav.set_bottom_nav(BottomNavDest::Primary)}>
+                    <IconHome slot="icon" class="m3-icon-sm" />
+                </NavigationRailItem>
+                <NavigationRailItem label="알림" badge={state.components.comm.unread_text} selected={state.components.nav.bottom_nav == BottomNavDest::Alerts} onclick={state.components.nav.set_bottom_nav(BottomNavDest::Alerts)}>
+                    <IconNotifications slot="icon" class="m3-icon-sm" />
+                </NavigationRailItem>
+                <NavigationRailItem label="설정" selected={state.components.nav.bottom_nav == BottomNavDest::Settings} onclick={state.components.nav.set_bottom_nav(BottomNavDest::Settings)}>
+                    <IconSettings slot="icon" class="m3-icon-sm" />
+                </NavigationRailItem>
+            </NavigationRail>
+            <NavigationDrawer id="mini-nav-drawer" title="워크스페이스 탐색">
+                <DrawerNavItems
+                    id_root="nav-drawer-item-0"
+                    id_pack="nav-drawer-item-1"
+                    id_theme="nav-drawer-item-2"
+                    on_pick_root={state.set_drawer_item(DrawerSection::ProjectRoot)}
+                    on_pick_pack={state.set_drawer_item(DrawerSection::ComponentPack)}
+                    on_pick_theme={state.set_drawer_item(DrawerSection::ThemeConfig)}
+                />
+            </NavigationDrawer>
+            <div class="m3-drawer-detail-pane">
+                <if test={state.components.nav.drawer_section == DrawerSection::ProjectRoot}>
+                    <span id="nav-drawer-detail-0" class="m3-bullet-text">프로젝트 루트 (4개 활성 워크스페이스 대상): Cargo.toml · src/ · crates/ · views/</span>
+                <else-if test={state.components.nav.drawer_section == DrawerSection::ComponentPack}>
+                    <span id="nav-drawer-detail-1" class="m3-bullet-text">기본 컴포넌트 팩: `@layer component` 기반 47개 M3 헤드리스/CSS 컴포넌트</span>
+                <else>
+                    <span id="nav-drawer-detail-2" class="m3-bullet-text">테마 프리셋 설정: 현재 테마 `{state.theme.theme_name}` ({state.theme.theme_shape_spec})</span>
+                </if>
+                <div class="gallery-row">
+                    <Button id="open-modal-drawer-btn" variant="tonal" onclick={state.overlays.open(ActiveOverlay::ModalDrawer)}>Modal drawer 열기</Button>
+                </div>
+            </div>
+        </div>
+        <NavigationBar id="bottom-nav-bar">
+            <NavigationBarItem label="탐색" selected={state.components.nav.bottom_nav == BottomNavDest::Primary} onclick={state.components.nav.set_bottom_nav(BottomNavDest::Primary)}>
+                <IconExplore slot="icon" class="m3-icon-sm" />
+            </NavigationBarItem>
+            <NavigationBarItem label="즐겨찾기" badge={state.components.comm.unread_text} selected={state.components.nav.bottom_nav == BottomNavDest::Alerts} onclick={state.components.nav.set_bottom_nav(BottomNavDest::Alerts)}>
+                <IconStar slot="icon" class="m3-icon-sm" />
+            </NavigationBarItem>
+            <NavigationBarItem label="설정" selected={state.components.nav.bottom_nav == BottomNavDest::Settings} onclick={state.components.nav.set_bottom_nav(BottomNavDest::Settings)}>
+                <IconSettings slot="icon" class="m3-icon-sm" />
+            </NavigationBarItem>
+        </NavigationBar>
+    </ShowcaseStage>
+
+    <ShowcaseStage title="Primary Tabs">
+        <Tabs id="nav-tabs-demo" variant="primary">
+            <Tab id="nav-tab-0" label="개요" selected={state.components.nav.active_tab == NavTabKind::Overview} onclick={state.components.nav.set_active_tab(NavTabKind::Overview)}>
+                <IconInfo slot="icon" class="m3-icon-sm" />
+            </Tab>
+            <Tab id="nav-tab-1" label="토큰 매핑" selected={state.components.nav.active_tab == NavTabKind::TokenMap} onclick={state.components.nav.set_active_tab(NavTabKind::TokenMap)}>
+                <IconPalette slot="icon" class="m3-icon-sm" />
+            </Tab>
+            <Tab id="nav-tab-2" label="레이아웃 로그" selected={state.components.nav.active_tab == NavTabKind::LayoutLog} onclick={state.components.nav.set_active_tab(NavTabKind::LayoutLog)}>
+                <IconViewAgenda slot="icon" class="m3-icon-sm" />
+            </Tab>
+        </Tabs>
+        <div class="m3-tab-panel">
+            <if test={state.components.nav.active_tab == NavTabKind::Overview}>
+                <span id="nav-tab-panel-0" class="m3-bullet-text">개요 탭: Primary/Secondary Tabs는 키보드 포커스와 컴포지터 색 전환을 공유합니다.</span>
+            <else-if test={state.components.nav.active_tab == NavTabKind::TokenMap}>
+                <span id="nav-tab-panel-1" class="m3-bullet-text">토큰 매핑 탭: 활성 테마 `{state.theme.theme_name}` ({state.theme.theme_shape_spec})</span>
+            <else>
+                <span id="nav-tab-panel-2" class="m3-bullet-text">레이아웃 로그 탭: {state.status_banner}</span>
+            </if>
+        </div>
+    </ShowcaseStage>
+</div>

@@ -10,8 +10,8 @@ use krui_style::{Affine2, Color, FontFamilyStack};
 use krui_text::TextEngine;
 use std::cmp::Reverse;
 
-const SECONDARY_FILL_COLOR: Color = Color::rgba(168, 85, 247, 26);
-const SECONDARY_BORDER_COLOR: Color = Color::rgb(168, 85, 247);
+const SECONDARY_FILL_COLOR: Color = Color::rgba(168, 85, 247, 16);
+const SECONDARY_BORDER_COLOR: Color = Color::rgba(168, 85, 247, 160);
 const SCOPE_BORDER_COLOR: Color = Color::rgb(168, 85, 247);
 const BADGE_BG_COLOR: Color = Color::rgba(15, 23, 42, 238);
 const BADGE_BORDER_COLOR: Color = Color::rgb(59, 130, 246);

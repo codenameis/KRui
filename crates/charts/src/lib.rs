@@ -12,6 +12,7 @@
 pub mod chart3d_controller;
 pub mod chart3d_data;
 mod chart3d_interaction;
+pub mod color_pack;
 pub mod controller;
 mod controller_ops;
 pub mod data;
@@ -95,6 +96,7 @@ pub use style::{
     PieStyle, PointMarker, RadarStyle, ReferenceLine, ReferenceZone, ScatterStyle, SeriesSpec,
     SeriesStyle,
 };
+pub use color_pack::ChartColorPack;
 pub use theme::{
     color_to_css, rgba, AxisTokens, ChartTheme, FinancialTokens, InteractionTokens, SurfaceTokens,
 };

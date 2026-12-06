@@ -17,6 +17,11 @@
   const MAX_WHEEL_DELTA_CLAMP = 240;
   const LINE_DELTA_PX = 16;
   const PAGE_DELTA_PX = 120;
+  const MIN_RENDER_SCALE = 1.0;
+  const MAX_RENDER_SCALE = 3.0;
+  const MAX_PHYSICAL_DIM = 3840;
+  const MAX_PHYSICAL_PIXELS = 3840 * 2160;
+  const RENDER_SCALE_STEP = 0.25;
 
   function clampZoom(z) {
     if (!Number.isFinite(z) || z <= 0) return 1.0;
@@ -89,6 +94,20 @@
     return Math.exp(-clamped * ZOOM_WHEEL_SENSITIVITY);
   }
 
+  function computeDesiredRenderScale(zoom, dpr, artW, artH) {
+    const z = Number.isFinite(zoom) && zoom > 0 ? zoom : 1.0;
+    const d = Number.isFinite(dpr) && dpr > 0 ? dpr : 1.0;
+    const w = Math.max(1, finiteOr(artW, 1280));
+    const h = Math.max(1, finiteOr(artH, 800));
+    const maxByDim = Math.min(MAX_PHYSICAL_DIM / w, MAX_PHYSICAL_DIM / h);
+    const maxByArea = Math.sqrt(MAX_PHYSICAL_PIXELS / (w * h));
+    const rawCap = Math.min(MAX_RENDER_SCALE, maxByDim, maxByArea);
+    const safeCap = Math.max(MIN_RENDER_SCALE, Math.floor(rawCap * 100) / 100);
+    const quantized = Math.ceil((z * d) / RENDER_SCALE_STEP) * RENDER_SCALE_STEP;
+    const clamped = Math.max(MIN_RENDER_SCALE, Math.min(safeCap, quantized));
+    return Math.round(clamped * 100) / 100;
+  }
+
   return {
     MIN_ZOOM,
     MAX_ZOOM,
@@ -96,11 +115,16 @@
     ZOOM_STEP_FACTOR,
     FIT_PADDING_PX,
     PAN_DRAG_THRESHOLD_PX,
+    MIN_RENDER_SCALE,
+    MAX_RENDER_SCALE,
+    MAX_PHYSICAL_DIM,
+    MAX_PHYSICAL_PIXELS,
     clampZoom,
     zoomAtPoint,
     computeCenteredCamera,
     computeFitCamera,
     panBy,
     wheelDeltaToZoomFactor,
+    computeDesiredRenderScale,
   };
 });

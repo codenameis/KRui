@@ -61,11 +61,11 @@
     background-color: var(--krui-border-subtle);
     height: 1px;
 }
-.krui-ui-div-v-true {
+.krui-ui-divider[data-vertical="true"] {
     width: 1px;
     height: 28px;
 }
-.krui-ui-div-inset-true {
+.krui-ui-divider[data-inset="true"] {
     margin-left: 16px;
     margin-right: 16px;
 }
@@ -102,7 +102,7 @@
 .krui-ui-list-btn:hover {
     background-image: linear-gradient(var(--krui-state-hover-overlay), var(--krui-state-hover-overlay));
 }
-.krui-ui-list-btn.krui-ui-selected-true {
+.krui-ui-list-btn[data-selected="true"] {
     background-color: var(--krui-secondary-bg);
     border: 0px solid transparent;
 }
@@ -204,7 +204,7 @@
         transform var(--krui-motion-dialog-dur-exit, 150ms) var(--krui-motion-ease-exit, cubic-bezier(0.3, 0, 0.8, 0.15)),
         opacity var(--krui-motion-dialog-dur-exit, 150ms) var(--krui-motion-ease-exit, cubic-bezier(0.3, 0, 0.8, 0.15));
 }
-.krui-ui-dialog-card.krui-ui-open-true {
+.krui-ui-dialog-card[data-open="true"] {
     opacity: 1;
     pointer-events: auto;
     transform: scale(1) translateY(0px);
@@ -259,7 +259,7 @@
 .krui-ui-sheet.krui-ui-side-start {
     transform: translateX(-100%);
 }
-.krui-ui-sheet.krui-ui-open-true {
+.krui-ui-sheet[data-open="true"] {
     opacity: 1;
     pointer-events: auto;
     transform: translateY(0px);
@@ -267,8 +267,8 @@
         transform var(--krui-motion-sheet-dur-enter, 400ms) var(--krui-motion-ease-enter, cubic-bezier(0.05, 0.7, 0.1, 1)),
         opacity var(--krui-motion-dialog-dur-enter, 220ms) var(--krui-motion-ease-enter, cubic-bezier(0.05, 0.7, 0.1, 1));
 }
-.krui-ui-sheet.krui-ui-side-end.krui-ui-open-true,
-.krui-ui-sheet.krui-ui-side-start.krui-ui-open-true {
+.krui-ui-sheet.krui-ui-side-end[data-open="true"],
+.krui-ui-sheet.krui-ui-side-start[data-open="true"] {
     transform: translateX(0px);
 }
 .krui-ui-sheet-handle-row {
@@ -311,7 +311,7 @@
 </component>
 
 <component name="Divider" vertical={false} inset={false} id="" class="">
-    <div id={id} class="krui-ui-divider krui-ui-div-v-{vertical} krui-ui-div-inset-{inset} {class}"></div>
+    <div id={id} class="krui-ui-divider {class}" data-vertical={vertical} data-inset={inset}></div>
 </component>
 
 <component name="List" id="" class="">
@@ -320,7 +320,7 @@
 
 <component name="ListItem" headline="" supporting="" trailing="" selected={false} disabled={false} onclick="" id="" class="" title="">
     <li id={id} class="krui-ui-list-item {class}" title={title}>
-        <button type="button" class="krui-ui-list-btn krui-ui-selected-{selected}" disabled={disabled} onclick={onclick}>
+        <button type="button" class="krui-ui-list-btn" data-selected={selected} aria-selected={selected} disabled={disabled} onclick={onclick}>
             <slot name="leading"/>
             <div class="krui-ui-list-text">
                 <if test={headline != ''}><span class="krui-ui-list-headline">{headline}</span></if>
@@ -357,7 +357,7 @@
 </component>
 
 <component name="Dialog" open={false} title="" icon="" confirm_label="확인" dismiss_label="취소" on_confirm="" on_dismiss="" id="" class="">
-    <section id={id} class="krui-ui-dialog-card krui-ui-open-{open} {class}" data-open={open}>
+    <section id={id} class="krui-ui-dialog-card {class}" data-open={open}>
         <div class="krui-ui-sheet-head">
             <span class="krui-ui-dialog-title-row">
                 <slot name="icon"/>
@@ -379,7 +379,7 @@
 </component>
 
 <component name="BottomSheet" open={false} title="" dismiss_label="닫기" on_dismiss="" id="" class="">
-    <section id={id} class="krui-ui-sheet krui-ui-open-{open} {class}" data-open={open}>
+    <section id={id} class="krui-ui-sheet {class}" data-open={open}>
         <div class="krui-ui-sheet-handle-row"><div class="krui-ui-sheet-handle"></div></div>
         <div class="krui-ui-sheet-head">
             <span class="krui-ui-sheet-title">{title}</span>
@@ -392,7 +392,7 @@
 </component>
 
 <component name="SideSheet" open={false} title="" position="end" dismiss_label="닫기" on_dismiss="" id="" class="">
-    <section id={id} class="krui-ui-sheet krui-ui-side-{position} krui-ui-open-{open} {class}" data-open={open}>
+    <section id={id} class="krui-ui-sheet krui-ui-side-{position} {class}" data-open={open}>
         <div class="krui-ui-sheet-head">
             <span class="krui-ui-sheet-title">{title}</span>
             <if test={dismiss_label != ''}>

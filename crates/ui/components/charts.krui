@@ -59,7 +59,7 @@
     font-size: 12px;
     font-weight: 600;
 }
-.krui-chart-legend-pill-false {
+.krui-chart-legend-pill[data-visible="false"] {
     opacity: 0.45;
 }
 .krui-chart-swatch {

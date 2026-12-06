@@ -1,0 +1,26 @@
+<component name="Chart3dStage" chart3d="">
+    <div class="krui-chart-stage-3d">
+        <div id="charts-3d-gpu-slot" class="krui-chart-layer-data"></div>
+        <canvas
+            id="charts-3d-overlay"
+            class="krui-chart-layer-overlay"
+            draw={chart3d.overlay_draw}
+            onpointerdown={chart3d.on_pointer_down}
+            onpointermove={chart3d.on_pointer_move}
+            onpointerup={chart3d.on_pointer_up}
+            onwheel={chart3d.on_wheel}
+        />
+        <div
+            class="krui-chart-tooltip krui-chart-tooltip-dark"
+            style="transform: translateX({chart3d.tooltip_x}px) translateY({chart3d.tooltip_y}px); opacity: {chart3d.tooltip_opacity};"
+        >
+            <span class="krui-chart-tooltip-title">{chart3d.tooltip_title}</span>
+            <for each={row in chart3d.tooltip_items} key={row.id}>
+                <div class="krui-chart-tooltip-row">
+                    <span class="krui-chart-tooltip-name">{row.label}</span>
+                    <span class="krui-chart-tooltip-val">{row.value}</span>
+                </div>
+            </for>
+        </div>
+    </div>
+</component>
