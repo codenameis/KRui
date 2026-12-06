@@ -380,6 +380,8 @@ fn attach_element_events_and_attrs(node: &mut CompiledNode, attrs: ParsedElement
     node.required = attrs.required_attr;
     node.checked = attrs.checked_attr;
     node.bind_checked = attrs.bind_checked;
+    node.directives = attrs.directives;
+    node.animate_flip = attrs.animate_flip.is_some();
     node.static_attrs = attrs.static_attrs;
     node.dynamic_attrs = attrs.dynamic_attrs;
 }

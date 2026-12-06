@@ -6,7 +6,7 @@ use krui_compiler::{
     CompiledTextPart, TemplateExpr, TemplateLit, UnaryOp,
 };
 use proc_macro2::{Ident, Span, TokenStream as TokenStream2};
-use quote::quote;
+use quote::{format_ident, quote};
 
 /// Lowers a `TemplateExpr` AST into a `proc_macro2::TokenStream`, parsing only leaf identifiers via `syn::parse_str::<Ident>`.
 pub fn emit_template_expr(
@@ -371,6 +371,11 @@ fn collect_free_idents_from_element(
         }
     }
     collect_free_idents_from_element_events(node, span, loop_vars, out)?;
+    for dir in &node.directives {
+        if let Some(expr) = &dir.expr {
+            collect_free_idents_from_template_expr(expr, span, loop_vars, out)?;
+        }
+    }
     collect_free_idents_from_select_children(&node.select_children, span, loop_vars, out)?;
     for ch in &node.children {
         collect_free_idents_from_node(ch, span, loop_vars, out)?;
@@ -431,4 +436,62 @@ pub fn emit_clone_lets(idents: &[Ident]) -> TokenStream2 {
     quote! {
         #( let #idents = #idents.clone(); )*
     }
+}
+
+/// Hoists top-level `InlineClosure` expressions out of `ViewFragment::repeatable` so outer
+/// `Clone` (non-`Copy`) bindings stay cloneable across remounts without moving on first mount.
+pub(crate) struct InlineClosureHoister {
+    doc_free_idents: Vec<Ident>,
+    hoisted_stmts: Vec<TokenStream2>,
+}
+
+impl InlineClosureHoister {
+    pub(crate) fn new(doc_free_idents: Vec<Ident>) -> Self {
+        Self {
+            doc_free_idents,
+            hoisted_stmts: Vec::new(),
+        }
+    }
+
+    pub(crate) fn hoist(&mut self, source: &str, span: Span) -> Result<TokenStream2, syn::Error> {
+        let closure: syn::Expr = syn::parse_str(source).map_err(|err| {
+            syn::Error::new(
+                span,
+                format!("Invalid inline closure expression `{source}`: {err}"),
+            )
+        })?;
+        let ident = format_ident!("__krui_ic_{}", self.hoisted_stmts.len());
+        let cl: Vec<&Ident> = self
+            .doc_free_idents
+            .iter()
+            .filter(|id| source_mentions_ident(source, &id.to_string()))
+            .collect();
+        self.hoisted_stmts.push(quote! {
+            let #ident = {
+                #( let #cl = #cl.clone(); let _ = &#cl; )*
+                (#closure)
+            };
+        });
+        Ok(quote! { (#ident).clone() })
+    }
+
+    pub(crate) fn into_stmts(self) -> Vec<TokenStream2> {
+        self.hoisted_stmts
+    }
+}
+
+fn is_rust_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn source_mentions_ident(source: &str, name: &str) -> bool {
+    let bytes = source.as_bytes();
+    source.match_indices(name).any(|(idx, _)| {
+        let before_ok =
+            idx == 0 || (!is_rust_ident_byte(bytes[idx - 1]) && bytes[idx - 1] != b'.');
+        let end = idx + name.len();
+        let after_ok =
+            end == bytes.len() || (!is_rust_ident_byte(bytes[end]) && bytes[end] != b':');
+        before_ok && after_ok
+    })
 }

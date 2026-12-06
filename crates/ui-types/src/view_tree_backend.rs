@@ -423,6 +423,9 @@ pub trait ViewTreeBackend: Sized {
     /// Sets a `<form>` `reset` event handler on `node_id`.
     fn set_on_reset(&mut self, node_id: Self::NodeId, handler: impl ClickTarget);
 
+    /// Marks whether `node_id` participates in keyed `<for>` FLIP reorder transitions.
+    fn set_node_animate_flip(&mut self, node_id: Self::NodeId, enabled: bool);
+
     /// Records a stable structural preview path key for state-preserving hot reload.
     #[cfg(feature = "preview")]
     fn set_node_preview_path_key(&mut self, _node_id: Self::NodeId, _path_key: impl Into<String>) {}

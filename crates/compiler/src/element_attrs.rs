@@ -6,11 +6,12 @@ use crate::control_attrs::{
 use crate::expr::{parse_template_expr, TemplateExpr};
 use crate::html::{AttrSyntax, RawAttr, RawHtmlNode};
 use crate::interpolation::{
-    ensure_no_pure_braced_in_quotes, parse_event_or_closure_expr, parse_interpolated_text_strict,
-    require_unquoted_braced_template_expr,
+    ensure_no_pure_braced_in_quotes, is_valid_rust_ident, parse_event_or_closure_expr,
+    parse_interpolated_text_strict, require_unquoted_braced_template_expr,
 };
 use crate::ir::{
-    CompiledAttrBinding, CompiledDynamicSelectOption, CompiledSelectChild, CompiledSelectFor,
+    CompiledAttrBinding, CompiledDirective, CompiledDynamicSelectOption, CompiledSelectChild,
+    CompiledSelectFor,
 };
 use crate::{
     CompileError, CompiledBoolAttr, CompiledButtonType, CompiledInputType, CompiledSelectOption,
@@ -63,6 +64,8 @@ pub(crate) struct ParsedElementAttrs {
     pub(crate) selectable_attr: Option<UserSelect>,
     pub(crate) html_layout_attrs: Vec<(String, String, usize)>,
     pub(crate) style_directives: Vec<(String, String, usize)>,
+    pub(crate) directives: Vec<CompiledDirective>,
+    pub(crate) animate_flip: Option<usize>,
     pub(crate) static_attrs: Vec<(String, String)>,
     pub(crate) dynamic_attrs: Vec<CompiledAttrBinding>,
 }
@@ -125,6 +128,7 @@ fn apply_single_element_attr(
 ) -> Result<(), CompileError> {
     if apply_event_or_binding_attr(source, k, v, syntax, attr_offset, out)?
         || apply_style_directive_attr(source, k, v, syntax, attr_offset, out)?
+        || apply_use_or_animate_directive_attr(source, k, v, syntax, attr_offset, out)?
     {
         return Ok(());
     }
@@ -363,6 +367,71 @@ fn apply_style_directive_attr(
     out.style_directives
         .push((raw_prop.to_ascii_lowercase(), v.trim().to_string(), attr_offset));
     Ok(true)
+}
+
+fn apply_use_or_animate_directive_attr(
+    source: &str,
+    k: &str,
+    v: &str,
+    syntax: AttrSyntax,
+    attr_offset: usize,
+    out: &mut ParsedElementAttrs,
+) -> Result<bool, CompileError> {
+    if let Some(action_name) = k.strip_prefix("use:") {
+        if !is_valid_rust_ident(action_name) {
+            return Err(CompileError::at_offset(
+                source,
+                attr_offset,
+                format!("Invalid directive action name in `{k}`; expected a Rust identifier"),
+            ));
+        }
+        let directive = match syntax {
+            AttrSyntax::BareBool => CompiledDirective {
+                name: action_name.to_string(),
+                raw_expr: None,
+                expr: None,
+            },
+            AttrSyntax::Braced => {
+                let (raw, expr) =
+                    require_unquoted_braced_template_expr(source, attr_offset, k, v, syntax)?;
+                CompiledDirective {
+                    name: action_name.to_string(),
+                    raw_expr: Some(raw),
+                    expr: Some(expr),
+                }
+            }
+            AttrSyntax::Quoted => {
+                return Err(CompileError::at_offset(
+                    source,
+                    attr_offset,
+                    format!(
+                        "Directive `{k}` cannot use a quoted string value; use `{k}` or `{k}={{expr}}`"
+                    ),
+                ));
+            }
+        };
+        out.directives.push(directive);
+        return Ok(true);
+    }
+    if let Some(anim_name) = k.strip_prefix("animate:") {
+        if anim_name != "flip" {
+            return Err(CompileError::at_offset(
+                source,
+                attr_offset,
+                format!("Unsupported animation directive `{k}`; only `animate:flip` is supported"),
+            ));
+        }
+        if syntax != AttrSyntax::BareBool {
+            return Err(CompileError::at_offset(
+                source,
+                attr_offset,
+                "`animate:flip` does not take an attribute value; write bare `animate:flip`",
+            ));
+        }
+        out.animate_flip = Some(attr_offset);
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 fn apply_aria_label_attr(

@@ -32,6 +32,10 @@ impl ForReconcileHost for ViewTreeReconcileHost<'_> {
         ordered_nodes: &[Self::NodeId],
         owned_scopes: Vec<Scope>,
     ) {
+        crate::view_tree::flip::capture_flip_first_positions(
+            &mut self.0.inner.borrow_mut(),
+            ordered_nodes,
+        );
         set_anchor_owned_scopes(self.0, target.anchor, owned_scopes);
         self.0
             .place_nodes_before_anchor(target.parent, target.anchor, ordered_nodes);

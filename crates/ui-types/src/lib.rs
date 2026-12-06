@@ -20,6 +20,7 @@ pub mod canvas_2d_extras;
 pub mod canvas_2d_types;
 pub mod component;
 pub mod control_flow;
+pub mod directive;
 pub mod events;
 pub mod for_reconcile;
 pub mod hangul_automaton;
@@ -52,6 +53,10 @@ pub use canvas_2d_extras::{CanvasGradient, CanvasGradientStop, CanvasTextAlign};
 pub use component::{
     assert_allow_from_app_state, assert_allow_on_frame, AllowFromAppState, AllowOnFrame,
     KruiComponent,
+};
+pub use directive::{
+    BareDirectiveUnitArg, BareDirectiveZeroArg, DirectiveControl, IntoDirectiveControl,
+    InvokeBareDirective,
 };
 pub use events::{
     clear_prevent_default_key, clear_prevent_default_wheel, prevent_default_key,

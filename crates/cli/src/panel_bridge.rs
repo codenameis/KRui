@@ -5,27 +5,29 @@ use crate::panel_codec::{
     format_compile_ok_json, format_jump_to_source_json, format_state_sync_json, PanelEditorCmd,
     PanelSocketConn,
 };
+use crate::panel_studio::StandalonePanelStudioHost;
+use crate::panel_studio_json::{format_studio_sync_json, parse_studio_cmd_json};
 use crate::{
     build_preview_app_target, spawn_staged_after_build, try_setup_adb_reverse, ChildKillGuard,
     ServeOptions, ServeSession,
 };
 use krui_compiler::CompileError;
 use krui_preview::{
-    DeviceFramePreset, InspectedNodeWire, PanelFrameState, PanelInputEvent, PreviewCommand,
-    PreviewOverlayKind, PreviewResponse,
+    ArtboardPreset, DeviceFramePreset, InspectedNodeWire, PanelFrameState, PanelInputEvent,
+    PreviewCommand, PreviewOverlayKind, PreviewResponse, StudioSnapshot,
 };
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const VIRTUAL_COMPILE_DEBOUNCE: Duration = Duration::from_millis(30);
+const VIRTUAL_COMPILE_COOLDOWN: Duration = Duration::from_millis(16);
 const PANEL_LOOP_SLEEP: Duration = Duration::from_millis(12);
 const BUILD_POLL_SLEEP: Duration = Duration::from_millis(30);
 const RUST_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Non-blocking TCP bridge server accepting IDE side-panel hosts (`extension.js`) and
-/// multiplexing `"KRFR"` binary framebuffers, `stateSync` / diagnostic JSON, input events,
-/// and unsaved editor buffer updates onto an active [`ServeSession`].
+/// multiplexing `"KRFR"` binary framebuffers, `stateSync`/`studioSync` JSON, input events,
+/// and unsaved editor buffer updates onto a live [`ServeSession`] or standalone studio host.
 pub struct PanelBridgeServer {
     listener: TcpListener,
     local_addr: SocketAddr,
@@ -35,8 +37,10 @@ pub struct PanelBridgeServer {
     active_frame: Option<DeviceFramePreset>,
     pending_inspect_click: Option<(f32, f32)>,
     dirty_virtual_since: Option<Instant>,
+    last_virtual_compile: Option<Instant>,
     last_status_packet: Option<Vec<u8>>,
     last_compile_packet: Option<Vec<u8>>,
+    last_studio_packet: Option<Vec<u8>>,
     last_krfr_packet: Option<Vec<u8>>,
 }
 
@@ -55,8 +59,10 @@ impl PanelBridgeServer {
             active_frame: None,
             pending_inspect_click: None,
             dirty_virtual_since: None,
+            last_virtual_compile: None,
             last_status_packet: None,
             last_compile_packet: None,
+            last_studio_packet: None,
             last_krfr_packet: None,
         })
     }
@@ -79,6 +85,45 @@ impl PanelBridgeServer {
     /// Sets the tracked device frame preset used when mapping inspect-click coordinates.
     pub fn set_active_frame(&mut self, frame: Option<DeviceFramePreset>) {
         self.active_frame = frame;
+    }
+
+    /// Accepts waiting TCP clients and flushes pending socket outbound buffers.
+    pub fn accept_and_flush(&mut self) {
+        self.accept_clients();
+        self.flush_client_writes();
+    }
+
+    /// Drains any decoded [`PanelEditorCmd`] items queued from connected panel clients.
+    pub fn poll_client_cmds(&mut self) -> Vec<PanelEditorCmd> {
+        self.poll_client_commands()
+    }
+
+    /// Flushes all pending outbound bytes onto connected panel sockets immediately.
+    pub fn flush_all_clients(&mut self) {
+        self.flush_client_writes();
+    }
+
+    /// Broadcasts `stateSync` + optional `"KRFR"` binary frame directly onto panel clients.
+    pub fn broadcast_panel_frame(&mut self, state: PanelFrameState) {
+        self.emit_panel_frame(state);
+    }
+
+    /// Broadcasts and caches a `studioSync` JSON packet to all connected panel clients.
+    pub fn broadcast_studio_sync(&mut self, snapshot: &StudioSnapshot) {
+        self.emit_studio_sync(snapshot);
+    }
+
+    /// Broadcasts a `jumpToSource` JSON event to connected panel clients.
+    pub fn broadcast_jump_to_source(
+        &mut self,
+        file: &str,
+        line: usize,
+        column: usize,
+        tag: &str,
+        id: Option<&str>,
+    ) {
+        let json = format_jump_to_source_json(file, line, column, tag, id);
+        self.broadcast_raw(&encode_json_packet(&json));
     }
 
     /// Broadcasts `{"kind":"building",...}` to connected clients and caches it for late joiners.
@@ -150,6 +195,7 @@ impl PanelBridgeServer {
                     for cached in [
                         &self.last_status_packet,
                         &self.last_compile_packet,
+                        &self.last_studio_packet,
                         &self.last_krfr_packet,
                     ]
                     .into_iter()
@@ -202,15 +248,30 @@ impl PanelBridgeServer {
             }
             PanelEditorCmd::BufferUpdate { path, content } => {
                 session.set_virtual_buffer(path, content);
+                let immediate = self
+                    .last_virtual_compile
+                    .is_none_or(|t| t.elapsed() >= VIRTUAL_COMPILE_COOLDOWN);
                 self.dirty_virtual_since = Some(Instant::now());
+                if immediate {
+                    self.flush_virtual_buffers(session, true);
+                }
             }
             PanelEditorCmd::BufferSaved { path } => {
                 session.remove_virtual_buffer(Path::new(&path));
                 self.dirty_virtual_since = None;
+                self.last_virtual_compile = Some(Instant::now());
                 let res = session.compile_and_broadcast();
+                session.refresh_file_fingerprints();
                 let target = session.watched_krui_path().to_path_buf();
                 self.broadcast_compile_result(&target, &res);
             }
+            PanelEditorCmd::StudioJson { json } => match parse_studio_cmd_json(&json) {
+                Ok(studio_cmd) => session.send_command(&PreviewCommand::Studio(studio_cmd)),
+                Err(msg) => {
+                    let target = session.watched_krui_path().to_path_buf();
+                    self.broadcast_compile_result(&target, &Err(CompileError::new(1, 1, msg)));
+                }
+            },
             PanelEditorCmd::Shutdown => self.shutdown_requested = true,
             other => {
                 if let Some(ev) = editor_cmd_to_panel_input(other) {
@@ -224,11 +285,13 @@ impl PanelBridgeServer {
         let Some(since) = self.dirty_virtual_since else {
             return;
         };
-        if !force && since.elapsed() < VIRTUAL_COMPILE_DEBOUNCE {
+        if !force && since.elapsed() < VIRTUAL_COMPILE_COOLDOWN {
             return;
         }
         self.dirty_virtual_since = None;
+        self.last_virtual_compile = Some(Instant::now());
         let res = session.compile_and_broadcast();
+        session.refresh_file_fingerprints();
         let target = session.watched_krui_path().to_path_buf();
         self.broadcast_compile_result(&target, &res);
     }
@@ -237,8 +300,19 @@ impl PanelBridgeServer {
         match resp {
             PreviewResponse::PanelFrame(state) => self.emit_panel_frame(state),
             PreviewResponse::TreeInspection(nodes) => self.resolve_inspect_click(session, &nodes),
+            PreviewResponse::StudioSync(snap) => self.emit_studio_sync(&snap),
+            PreviewResponse::Error(msg) => {
+                let target = session.watched_krui_path().to_path_buf();
+                self.broadcast_compile_result(&target, &Err(CompileError::new(1, 1, msg)));
+            }
             _ => {}
         }
+    }
+
+    fn emit_studio_sync(&mut self, snap: &StudioSnapshot) {
+        let pkt = encode_json_packet(&format_studio_sync_json(snap));
+        self.last_studio_packet = Some(pkt.clone());
+        self.broadcast_raw(&pkt);
     }
 
     fn emit_panel_frame(&mut self, mut state: PanelFrameState) {
@@ -392,10 +466,62 @@ fn parse_color_scheme_slug(slug: &str) -> Option<krui_style::ColorSchemePreferen
     }
 }
 
+fn should_run_standalone_studio(opts: &ServeOptions, watch_path: &Path) -> bool {
+    if opts
+        .studio
+        .as_ref()
+        .is_some_and(|s| s.explicit_studio || s.isolate_component.is_some())
+    {
+        return true;
+    }
+    if opts.example.is_some()
+        || opts.app.is_some()
+        || crate::args::infer_app_package_from_opts(opts).is_some()
+    {
+        return false;
+    }
+    let norm = watch_path.to_string_lossy().replace('\\', "/");
+    !norm.starts_with("apps/")
+        && !norm.contains("/apps/")
+        && !norm.starts_with("crates/ui/")
+        && !norm.contains("/crates/ui/")
+}
+
+fn run_standalone_panel_studio(opts: &ServeOptions, watch_path: PathBuf) -> Result<(), String> {
+    use std::io::Write;
+    let preset = opts
+        .studio
+        .as_ref()
+        .map_or_else(ArtboardPreset::default, |s| s.preset);
+    let isolate = opts
+        .studio
+        .as_ref()
+        .and_then(|s| s.isolate_component.clone());
+    let mut host = StandalonePanelStudioHost::start(&watch_path, preset, isolate)?;
+    let mut bridge = PanelBridgeServer::bind(&format!("{}:0", opts.host))
+        .map_err(|e| format!("Failed to bind panel bridge socket: {e}"))?;
+    bridge.set_active_frame(opts.frame);
+    host.seed_bridge_state(&mut bridge);
+    println!("[krui serve] PANEL_ADDR={}", bridge.local_addr());
+    let _ = std::io::stdout().flush();
+    while !host.should_exit(&bridge) {
+        if !host.step_with_bridge(&mut bridge) {
+            std::thread::sleep(PANEL_LOOP_SLEEP);
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn run_panel_serve(opts: ServeOptions, watch_path: PathBuf) -> Result<(), String> {
     use std::io::Write;
+    if should_run_standalone_studio(&opts, &watch_path) {
+        return run_standalone_panel_studio(&opts, watch_path);
+    }
     let mut session = ServeSession::start_with_host(&watch_path, &opts.host, opts.port, opts.frame)
         .map_err(|e| format!("Failed to start `krui serve --panel`: {e}"))?;
+    if let Some(st) = &opts.studio {
+        session.set_isolate_component(st.isolate_component.clone());
+    }
     let mut bridge = PanelBridgeServer::bind("127.0.0.1:0")
         .map_err(|e| format!("Failed to bind panel bridge socket: {e}"))?;
     bridge.set_active_frame(opts.frame);
@@ -421,6 +547,11 @@ pub(crate) fn run_panel_serve(opts: ServeOptions, watch_path: PathBuf) -> Result
         &mut child_guard,
         true,
     )?;
+    if let Some(st) = &opts.studio {
+        session.send_command(&PreviewCommand::Studio(krui_preview::StudioCommand::SetPreset {
+            slug: st.preset.slug(),
+        }));
+    }
     let mut last_rust_poll = Instant::now();
 
     while !bridge.should_exit() {

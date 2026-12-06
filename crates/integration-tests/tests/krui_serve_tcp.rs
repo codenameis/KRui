@@ -324,6 +324,7 @@ fn b6_krui_cli_argument_parsing_supports_serve_example_frame_and_overlays() {
             host: "127.0.0.1".to_string(),
             android: false,
             panel: false,
+            studio: None,
         }
     );
 

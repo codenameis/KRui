@@ -157,26 +157,63 @@ impl HoveredCursorKind {
     }
 }
 
-pub(crate) type MountFn = Box<dyn FnOnce(&mut ViewTree, Option<NodeId>) -> Vec<NodeId>>;
+type OnceFragmentFn = Box<dyn FnOnce(&mut ViewTree, Option<NodeId>) -> Vec<NodeId>>;
+type RepeatableFragmentFn = std::rc::Rc<dyn Fn(&mut ViewTree, Option<NodeId>) -> Vec<NodeId>>;
+
+enum FragmentMountInner {
+    Once(OnceFragmentFn),
+    Repeatable(RepeatableFragmentFn),
+}
 
 /// Composable view fragment returned by `krui! { ... }` and widget builders.
 pub struct ViewFragment {
-    mount_fn: MountFn,
+    mount_fn: FragmentMountInner,
 }
 
 impl ViewFragment {
-    /// Creates a new `ViewFragment` from a mount closure.
+    /// Creates a one-shot `ViewFragment` from an `FnOnce` mount closure.
     pub fn new(
         mount_fn: impl FnOnce(&mut ViewTree, Option<NodeId>) -> Vec<NodeId> + 'static,
     ) -> Self {
         Self {
-            mount_fn: Box::new(mount_fn),
+            mount_fn: FragmentMountInner::Once(Box::new(mount_fn)),
         }
+    }
+
+    /// Creates a reusable Keep-Alive `ViewFragment` from an `Fn` mount closure (`RouterOutlet` remounts).
+    pub fn repeatable(
+        mount_fn: impl Fn(&mut ViewTree, Option<NodeId>) -> Vec<NodeId> + 'static,
+    ) -> Self {
+        Self {
+            mount_fn: FragmentMountInner::Repeatable(std::rc::Rc::new(mount_fn)),
+        }
+    }
+
+    /// Returns `true` when this fragment can be remounted across Keep-Alive navigation without
+    /// re-running setup code.
+    #[must_use]
+    pub fn is_repeatable(&self) -> bool {
+        matches!(self.mount_fn, FragmentMountInner::Repeatable(_))
     }
 
     /// Mounts this fragment into `tree` under `parent`.
     pub fn mount(self, tree: &mut ViewTree, parent: Option<NodeId>) -> Vec<NodeId> {
-        (self.mount_fn)(tree, parent)
+        match self.mount_fn {
+            FragmentMountInner::Once(f) => f(tree, parent),
+            FragmentMountInner::Repeatable(f) => f(tree, parent),
+        }
+    }
+
+    /// Remounts a `Repeatable` fragment without consuming `self`; returns `None` for one-shot fragments.
+    pub fn mount_retained(
+        &self,
+        tree: &mut ViewTree,
+        parent: Option<NodeId>,
+    ) -> Option<Vec<NodeId>> {
+        match &self.mount_fn {
+            FragmentMountInner::Once(_) => None,
+            FragmentMountInner::Repeatable(f) => Some(f(tree, parent)),
+        }
     }
 }
 
@@ -415,8 +452,19 @@ impl ElementNode {
         self.flags.contains(NodeFlags::HAS_UNBOUNDED_VISUAL)
     }
 
+    #[inline]
+    pub(crate) const fn animate_flip(&self) -> bool {
+        self.flags.contains(NodeFlags::ANIMATE_FLIP)
+    }
+
+    #[inline]
+    pub(crate) fn set_animate_flip(&mut self, v: bool) {
+        self.flags.set(NodeFlags::ANIMATE_FLIP, v);
+    }
+
     pub(crate) fn clear_for_unmount(&mut self) -> Option<krui_layout::LayoutNodeId> {
         self.flags.set(NodeFlags::ALIVE, false);
+        self.flags.set(NodeFlags::ANIMATE_FLIP, false);
         self.flags.set(NodeFlags::SUBTREE_PAINT_DIRTY, true);
         #[cfg(feature = "preview")]
         self.preview_path_key.clear();

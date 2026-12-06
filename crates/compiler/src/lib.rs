@@ -57,10 +57,10 @@ use html_lexer::{extract_style_and_typed_links, LinkKind};
 pub use interpolation::parse_interpolated_text_strict;
 pub use ir::{
     CompiledAttrBinding, CompiledBoolAttr, CompiledButtonType, CompiledComponentCall,
-    CompiledComponentProp, CompiledDocument, CompiledDynamicSelectOption, CompiledFor, CompiledIf,
-    CompiledIfBranch, CompiledInputType, CompiledNode, CompiledNodeKind, CompiledRichSpan,
-    CompiledSelectChild, CompiledSelectFor, CompiledSelectOption, CompiledTextPart, HtmlTag,
-    LayoutSlot, LayoutSlotBinding, PaintSlot, PaintSlotBinding,
+    CompiledComponentProp, CompiledDirective, CompiledDocument, CompiledDynamicSelectOption,
+    CompiledFor, CompiledIf, CompiledIfBranch, CompiledInputType, CompiledNode, CompiledNodeKind,
+    CompiledRichSpan, CompiledSelectChild, CompiledSelectFor, CompiledSelectOption,
+    CompiledTextPart, HtmlTag, LayoutSlot, LayoutSlotBinding, PaintSlot, PaintSlotBinding,
 };
 use kit_loader::KitRegistry;
 pub use source_loader::VirtualBufferMap;

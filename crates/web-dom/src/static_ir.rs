@@ -101,6 +101,9 @@ fn instantiate_static_node(
     };
     tree.record_created_node(id, parent, desc.tag, is_value_control, desc.id);
     apply_static_node_properties(tree, id, desc, is_value_control);
+    if desc.animate_flip {
+        tree.set_node_animate_flip(id, true);
+    }
     tree.inner.borrow_mut().backend.append_child(parent, id);
     if let Some(html_id) = desc.id {
         pending_slots.push((id, html_id.to_string()));

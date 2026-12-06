@@ -2,9 +2,43 @@
 
 use crate::frame_clock::register_session_frame_callback;
 use crate::runtime::{ScopeId, RUNTIME};
-use crate::{Computed, Effect, Scope, Signal};
+use crate::{Computed, Effect, Navigator, Resource, Scope, Signal};
 use std::any::{Any, TypeId};
+use std::future::Future;
 use std::rc::Rc;
+
+/// Creates a declarative asynchronous [`Resource<T>`] owned by the currently active `Scope`.
+pub fn resource<S, T, Fut>(
+    source: impl Fn() -> S + 'static,
+    fetcher: impl Fn(S) -> Fut + 'static,
+) -> Resource<T>
+where
+    S: PartialEq + Clone + 'static,
+    T: 'static,
+    Fut: Future<Output = T> + 'static,
+{
+    Resource::new(source, fetcher)
+}
+
+/// Provides a shared state or service value `T` across pages under the active `Scope`.
+pub fn provide_shared<T: Clone + 'static>(service: T) {
+    provide_service(service);
+}
+
+/// Looks up the nearest ancestor shared state `T` provided via [`provide_shared`] or [`provide_service`].
+pub fn try_use_shared<T: Clone + 'static>() -> Option<T> {
+    try_use_service::<T>()
+}
+
+/// Retrieves the nearest ancestor shared state `T` provided via [`provide_shared`].
+pub fn use_shared<T: Clone + 'static>() -> Option<T> {
+    try_use_service::<T>()
+}
+
+/// Retrieves the nearest typed [`Navigator<R>`] provided by an enclosing `Router<R>`.
+pub fn use_navigator<R: Clone + PartialEq + 'static>() -> Option<Navigator<R>> {
+    try_use_service::<Navigator<R>>()
+}
 
 /// Creates a fine-grained [`Signal<T>`] owned by the currently active `Scope`.
 pub fn signal<T: 'static>(initial: T) -> Signal<T> {

@@ -526,4 +526,9 @@ impl ViewTreeBackend for WebDomTree {
     fn set_on_reset(&mut self, node_id: Self::NodeId, handler: impl ClickTarget) {
         WebDomTree::set_on_reset(self, node_id, handler);
     }
+
+    #[inline]
+    fn set_node_animate_flip(&mut self, node_id: Self::NodeId, enabled: bool) {
+        WebDomTree::set_node_animate_flip(self, node_id, enabled);
+    }
 }

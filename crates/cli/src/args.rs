@@ -1,7 +1,18 @@
 //! CLI arguments and target path resolution for `krui serve`.
 
-use krui_preview::{DeviceFramePreset, PreviewOverlayKind, DEFAULT_PREVIEW_PORT};
+use krui_preview::{ArtboardPreset, DeviceFramePreset, PreviewOverlayKind, DEFAULT_PREVIEW_PORT};
 use std::path::{Path, PathBuf};
+
+/// Visual preview studio configuration parsed from `--studio`, `--preset`, and `--isolate`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StudioServeConfig {
+    /// Initial artboard resolution preset or custom dimensions.
+    pub preset: ArtboardPreset,
+    /// Optional single `<component name="...">` to preview in isolation.
+    pub isolate_component: Option<String>,
+    /// `true` when `--studio` was explicitly supplied on the command line.
+    pub explicit_studio: bool,
+}
 
 /// Error or help-exit produced by [`parse_cli_args`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +54,8 @@ pub struct ServeOptions {
     pub android: bool,
     /// Launches embedded IDE side-panel TCP frame bridge (`PANEL_ADDR=...`).
     pub panel: bool,
+    /// Optional visual preview studio preset / single-component isolation configuration.
+    pub studio: Option<StudioServeConfig>,
 }
 
 impl Default for ServeOptions {
@@ -58,6 +71,7 @@ impl Default for ServeOptions {
             host: "127.0.0.1".to_string(),
             android: false,
             panel: false,
+            studio: None,
         }
     }
 }
@@ -140,6 +154,27 @@ fn apply_cli_flag(
         "--overlay" => apply_overlay_flag(raw, idx, opts)?,
         "--no-spawn" => opts.no_spawn = true,
         "--panel" => opts.panel = true,
+        "--studio" => {
+            opts.studio
+                .get_or_insert_with(StudioServeConfig::default)
+                .explicit_studio = true;
+        }
+        "--preset" => {
+            let slug = next_arg_value(
+                raw,
+                idx,
+                "Missing preset after `--preset` (expected hmi-800x480|hmi-1024x600|desktop-1280x800|desktop-1920x1080|WxH)",
+            )?;
+            opts.studio
+                .get_or_insert_with(StudioServeConfig::default)
+                .preset = parse_artboard_preset(&slug)?;
+        }
+        "--isolate" => {
+            let comp = next_arg_value(raw, idx, "Missing component name after `--isolate`")?;
+            opts.studio
+                .get_or_insert_with(StudioServeConfig::default)
+                .isolate_component = Some(parse_component_ident(&comp)?);
+        }
         other => apply_inline_cli_flag(other, opts)?,
     }
     Ok(())
@@ -217,6 +252,14 @@ fn apply_inline_cli_flag(other: &str, opts: &mut ServeOptions) -> Result<(), Cli
         opts.frame = Some(parse_frame_preset(val)?);
     } else if let Some(val) = other.strip_prefix("--host=") {
         opts.host = parse_non_empty_host(val)?;
+    } else if let Some(val) = other.strip_prefix("--preset=") {
+        opts.studio
+            .get_or_insert_with(StudioServeConfig::default)
+            .preset = parse_artboard_preset(val)?;
+    } else if let Some(val) = other.strip_prefix("--isolate=") {
+        opts.studio
+            .get_or_insert_with(StudioServeConfig::default)
+            .isolate_component = Some(parse_component_ident(val)?);
     } else {
         return Err(CliParseError::InvalidArgs(format!(
             "Unrecognized argument `{other}`.\n\n{}",
@@ -224,6 +267,28 @@ fn apply_inline_cli_flag(other: &str, opts: &mut ServeOptions) -> Result<(), Cli
         )));
     }
     Ok(())
+}
+
+fn parse_artboard_preset(val: &str) -> Result<ArtboardPreset, CliParseError> {
+    ArtboardPreset::parse(val).ok_or_else(|| {
+        CliParseError::InvalidArgs(format!(
+            "Unknown `--preset {val}` (expected `hmi-800x480`, `hmi-1024x600`, `desktop-1280x800`, `desktop-1920x1080`, or `<W>x<H>`)"
+        ))
+    })
+}
+
+fn parse_component_ident(val: &str) -> Result<String, CliParseError> {
+    let trimmed = val.trim();
+    if trimmed.is_empty()
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Err(CliParseError::InvalidArgs(format!(
+            "Invalid component name `{val}` after `--isolate`"
+        )));
+    }
+    Ok(trimmed.to_string())
 }
 
 fn parse_frame_preset(val: &str) -> Result<DeviceFramePreset, CliParseError> {
@@ -251,6 +316,9 @@ pub fn usage_text() -> String {
         "        --overlay <relayout|fps|hit>     Enable a live diagnostic overlay",
         "        --no-spawn                       Start TCP server without spawning `cargo run`",
         "        --panel                          Run embedded IDE side-panel TCP frame bridge",
+        "        --studio                         Run standalone `.krui`/component visual studio",
+        "        --preset <PRESET>                Initial studio artboard preset (e.g. `hmi-800x480`, `desktop-1280x800`)",
+        "        --isolate <COMPONENT>            Isolate a single `<component name=\"...\">` in studio view",
         "        --host <ADDR>                    Bind TCP preview server interface (default: 127.0.0.1)",
         "        --android                        Run `adb reverse tcp:<port>` and skip desktop spawn",
     ]
@@ -320,6 +388,13 @@ pub fn resolve_effective_target(opts: &ServeOptions) -> (Option<String>, PathBuf
             default_krui_path_for_target(example.as_deref()),
         );
     };
+    if opts
+        .studio
+        .as_ref()
+        .is_some_and(|s| s.explicit_studio || s.isolate_component.is_some())
+    {
+        return (example, raw.clone());
+    }
     let normalized = raw.to_string_lossy().replace('\\', "/");
     let is_component = matches!(
         raw.parent()

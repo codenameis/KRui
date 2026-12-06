@@ -194,6 +194,15 @@ pub struct CompiledComponentCall {
     pub children: Vec<CompiledNode>,
 }
 
+/// Compiled `use:<action>` or `use:<action>={expr}` directive attached to an HTML element.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
+pub struct CompiledDirective {
+    pub name: String,
+    pub raw_expr: Option<String>,
+    pub expr: Option<TemplateExpr>,
+}
+
 /// Discriminates between standard HTML elements, `<if>`/`<for>` control-flow, and Rust component calls.
 #[derive(Clone, Debug, PartialEq, Default)]
 #[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
@@ -272,6 +281,12 @@ pub struct CompiledNode {
     /// Enclosing component scope tag when expanded from `<component>` or invoked as `<ComponentCall>`.
     #[cfg_attr(feature = "preview", serde(default))]
     pub component_scope: Option<String>,
+    /// Compiled `use:*` element directives attached in declaration order.
+    #[cfg_attr(feature = "preview", serde(default))]
+    pub directives: Vec<CompiledDirective>,
+    /// Enables keyed `<for>` FLIP reorder transitions (`animate:flip`).
+    #[cfg_attr(feature = "preview", serde(default))]
+    pub animate_flip: bool,
     pub children: Vec<CompiledNode>,
     pub rich_spans: Vec<CompiledRichSpan>,
 }
@@ -345,6 +360,8 @@ impl CompiledNode {
             source_column: 0,
             is_synthetic_text_run: false,
             component_scope: None,
+            directives: Vec::new(),
+            animate_flip: false,
             children: Vec::new(),
             rich_spans: Vec::new(),
         }
@@ -390,6 +407,11 @@ impl CompiledNode {
         .flatten()
         {
             push_expr_binding_paths(expr, &mut paths);
+        }
+        for dir in &self.directives {
+            if let Some(ref expr) = dir.expr {
+                push_expr_binding_paths(expr, &mut paths);
+            }
         }
         if let CompiledNodeKind::ComponentCall(call) = &self.kind {
             for prop in &call.props {

@@ -34,6 +34,30 @@
     </span>
 
     <span class="toolbar-group">
+      <label class="ctrl-label" for="preset-select">Artboard</label>
+      <select id="preset-select" title="Artboard resolution preset">
+        <option value="panel-fit" selected>Panel Fit</option>
+        <option value="hmi-800x480">HMI 800x480</option>
+        <option value="hmi-1024x600">HMI 1024x600</option>
+        <option value="desktop-1280x800">Desktop 1280x800</option>
+        <option value="desktop-1920x1080">Desktop 1920x1080</option>
+      </select>
+    </span>
+
+    <span class="toolbar-group">
+      <label class="ctrl-label" for="isolate-select">View</label>
+      <select id="isolate-select" title="Isolate component or preview full document">
+        <option value="">Full Document</option>
+      </select>
+    </span>
+
+    <span class="toolbar-group">
+      <button id="btn-zoom-out" class="tool-btn" type="button" title="Zoom out">-</button>
+      <button id="btn-zoom-reset" class="tool-btn" type="button" title="Reset zoom and pan">100%</button>
+      <button id="btn-zoom-in" class="tool-btn" type="button" title="Zoom in">+</button>
+    </span>
+
+    <span class="toolbar-group">
       <button id="ov-relayout" class="tool-btn" type="button" title="Toggle relayout heat counter">Relayout</button>
       <button id="ov-fps" class="tool-btn" type="button" title="Toggle frame timing overlay">FPS</button>
       <button id="ov-hit" class="tool-btn" type="button" title="Toggle layout bounds hitboxes">Hit</button>
@@ -42,28 +66,60 @@
     <span class="spacer"></span>
 
     <span class="toolbar-group">
-      <button id="btn-inspect" class="tool-btn" type="button" title="Click any widget (or Alt+Click) to jump to .krui source">Inspect</button>
+      <button id="btn-inspect" class="tool-btn" type="button" title="Click any widget (or Alt+Click) to inspect or jump to .krui source">Inspect</button>
+      <button id="btn-studio" class="tool-btn active" type="button" title="Toggle Studio Inspector &amp; Reactive State drawer">Studio</button>
       <button id="btn-restart" class="tool-btn" type="button" title="Remount preview tree">Restart</button>
     </span>
   </header>
 
   <div id="banner-error" title="Click to jump to error line in source"></div>
 
-  <main id="stage" tabindex="0">
-    <canvas id="krui-canvas" width="900" height="600"></canvas>
-    <div id="loading-overlay" class="visible">
-      <div class="spinner"></div>
-      <div id="loading-text">Starting KRui Live Preview...</div>
-    </div>
-    <input
-      id="ime-bridge"
-      type="text"
-      autocomplete="off"
-      autocapitalize="off"
-      spellcheck="false"
-      aria-label="KRui IME Bridge"
-    />
-  </main>
+  <div id="workspace">
+    <main id="stage" tabindex="0">
+      <div id="artboard-frame">
+        <canvas id="krui-canvas" width="900" height="600"></canvas>
+        <div id="resize-right" class="artboard-handle handle-r" title="Drag width"></div>
+        <div id="resize-bottom" class="artboard-handle handle-b" title="Drag height"></div>
+        <div id="resize-corner" class="artboard-handle handle-rb" title="Drag artboard size"></div>
+      </div>
+      <div id="loading-overlay" class="visible">
+        <div class="spinner"></div>
+        <div id="loading-text">Starting KRui Live Preview...</div>
+      </div>
+      <input
+        id="ime-bridge"
+        type="text"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        aria-label="KRui IME Bridge"
+      />
+    </main>
+
+    <aside id="studio-drawer" class="open" aria-label="KRui Studio Drawer">
+      <div class="studio-tabs">
+        <button id="tab-inspector" class="studio-tab active" type="button">Inspector</button>
+        <button id="tab-state" class="studio-tab" type="button">State</button>
+        <span id="studio-meta" class="studio-meta">--</span>
+      </div>
+
+      <section id="pane-inspector" class="studio-pane active">
+        <div class="studio-section-title">Selected Node</div>
+        <div id="studio-selected-summary" class="studio-card">Click or inspect a widget on the canvas.</div>
+        <div class="studio-section-title">Box Model &amp; Style</div>
+        <div id="studio-box-model" class="studio-card">No selection</div>
+        <div class="studio-section-title">Visual Tree</div>
+        <div id="studio-visual-tree" class="studio-list"></div>
+      </section>
+
+      <section id="pane-state" class="studio-pane">
+        <div class="studio-section-title">Reactive Fields</div>
+        <div id="studio-fields-list" class="studio-list"></div>
+        <div class="studio-section-title">Actions</div>
+        <div id="studio-actions-list" class="studio-actions"></div>
+      </section>
+    </aside>
+  </div>
 
   <footer id="statusbar">
     <span id="stat-size">--</span>
@@ -79,6 +135,7 @@
       deviceFrame: "{{initialFrame}}"
     };
   </script>
+  <script nonce="{{nonce}}" src="{{studioJsUri}}"></script>
   <script nonce="{{nonce}}" src="{{jsUri}}"></script>
 </body>
 </html>

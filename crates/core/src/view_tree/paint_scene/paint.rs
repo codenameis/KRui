@@ -122,6 +122,9 @@ pub(crate) fn relayout_roots_if_dirty(
     if did_relayout {
         crate::view_tree::transitions::seed_initial_transition_baselines(inner);
     }
+    if inner.dom.has_pending_flip_origins() {
+        crate::view_tree::flip::commit_pending_flip_transitions(inner);
+    }
     did_relayout
 }
 

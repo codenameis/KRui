@@ -2,7 +2,7 @@
 
 use crate::expr_vars::{
     collect_free_idents_from_template_expr, emit_binding_expr, emit_clone_lets, emit_template_expr,
-    is_loop_var, try_parse_loop_var_field_path,
+    is_loop_var, try_parse_loop_var_field_path, InlineClosureHoister,
 };
 use krui_compiler::{CompiledBoolAttr, CompiledNode, TemplateExpr};
 use proc_macro2::{Ident, Span, TokenStream as TokenStream2};
@@ -13,6 +13,7 @@ pub(crate) fn emit_dynamic_element_event_bindings(
     node: &CompiledNode,
     span: Span,
     loop_vars: &[String],
+    mut hoister: Option<&mut InlineClosureHoister>,
 ) -> Result<TokenStream2, syn::Error> {
     let dyn_only = |opt: &Option<CompiledBoolAttr>| -> Option<CompiledBoolAttr> {
         match opt {
@@ -42,26 +43,29 @@ pub(crate) fn emit_dynamic_element_event_bindings(
         loop_vars,
     )?;
     let bind_checked_stmt = emit_bind_checked_stmt(node, span, loop_vars)?;
-    let input_stmt = emit_input_value_binding(node, span, loop_vars)?;
+    let input_stmt = emit_input_value_binding(node, span, loop_vars, hoister.as_deref_mut())?;
     let change_stmt = emit_opt_binding(
         &node.on_change,
         span,
         format_ident!("set_on_change"),
         loop_vars,
+        hoister.as_deref_mut(),
     )?;
     let keydown_stmt = emit_opt_binding(
         &node.on_keydown,
         span,
         format_ident!("set_on_keydown"),
         loop_vars,
+        hoister.as_deref_mut(),
     )?;
     let canvas_stmt = emit_opt_binding(
         &node.canvas_draw,
         span,
         format_ident!("set_canvas_draw"),
         loop_vars,
+        hoister.as_deref_mut(),
     )?;
-    let lifecycle_stmt = emit_focus_and_pointer_event_bindings(node, span, loop_vars)?;
+    let lifecycle_stmt = emit_focus_and_pointer_event_bindings(node, span, loop_vars, hoister)?;
     Ok(quote! {
         #disabled_stmt #required_stmt #checked_stmt #bind_checked_stmt #lifecycle_stmt
         #input_stmt #change_stmt #keydown_stmt #canvas_stmt
@@ -99,26 +103,29 @@ pub(crate) fn emit_element_event_bindings(
         loop_vars,
     )?;
     let bind_checked_stmt = emit_bind_checked_stmt(node, span, loop_vars)?;
-    let input_stmt = emit_input_value_binding(node, span, loop_vars)?;
+    let input_stmt = emit_input_value_binding(node, span, loop_vars, None)?;
     let change_stmt = emit_opt_binding(
         &node.on_change,
         span,
         format_ident!("set_on_change"),
         loop_vars,
+        None,
     )?;
     let keydown_stmt = emit_opt_binding(
         &node.on_keydown,
         span,
         format_ident!("set_on_keydown"),
         loop_vars,
+        None,
     )?;
     let canvas_stmt = emit_opt_binding(
         &node.canvas_draw,
         span,
         format_ident!("set_canvas_draw"),
         loop_vars,
+        None,
     )?;
-    let lifecycle_stmt = emit_focus_and_pointer_event_bindings(node, span, loop_vars)?;
+    let lifecycle_stmt = emit_focus_and_pointer_event_bindings(node, span, loop_vars, None)?;
     Ok(quote! {
         #disabled_stmt #required_stmt #checked_stmt #bind_checked_stmt #lifecycle_stmt
         #input_stmt #change_stmt #keydown_stmt #canvas_stmt
@@ -192,6 +199,7 @@ fn emit_input_value_binding(
     node: &CompiledNode,
     span: Span,
     loop_vars: &[String],
+    hoister: Option<&mut InlineClosureHoister>,
 ) -> Result<TokenStream2, syn::Error> {
     if let Some(bind_val_expr) = &node.bind_value {
         let bind_expr = emit_binding_expr(bind_val_expr, span, loop_vars)?;
@@ -215,8 +223,11 @@ fn emit_input_value_binding(
         }})
     } else if let Some(input_expr_ast) = &node.on_input {
         match input_expr_ast {
-            TemplateExpr::InlineClosure { .. } => {
-                let input_expr = emit_binding_expr(input_expr_ast, span, loop_vars)?;
+            TemplateExpr::InlineClosure { source } => {
+                let input_expr = match hoister {
+                    Some(h) if loop_vars.is_empty() => h.hoist(source, span)?,
+                    _ => emit_binding_expr(input_expr_ast, span, loop_vars)?,
+                };
                 Ok(quote! { __tree.set_on_input(__node_id, #input_expr); })
             }
             _ => {
@@ -233,6 +244,7 @@ fn emit_focus_and_pointer_event_bindings(
     node: &CompiledNode,
     span: Span,
     loop_vars: &[String],
+    mut hoister: Option<&mut InlineClosureHoister>,
 ) -> Result<TokenStream2, syn::Error> {
     let click_stmt = emit_action_binding(
         &node.on_click,
@@ -240,6 +252,7 @@ fn emit_focus_and_pointer_event_bindings(
         format_ident!("bind_click"),
         format_ident!("set_on_click"),
         loop_vars,
+        hoister.as_deref_mut(),
     )?;
     let mut stmts = vec![click_stmt];
     for (expr, method_name) in [
@@ -255,7 +268,14 @@ fn emit_focus_and_pointer_event_bindings(
         (&node.on_reset, "set_on_reset"),
     ] {
         let m = format_ident!("{method_name}");
-        stmts.push(emit_action_binding(expr, span, m.clone(), m, loop_vars)?);
+        stmts.push(emit_action_binding(
+            expr,
+            span,
+            m.clone(),
+            m,
+            loop_vars,
+            hoister.as_deref_mut(),
+        )?);
     }
     Ok(quote! { #(#stmts)* })
 }
@@ -266,19 +286,29 @@ fn emit_action_binding(
     path_method: Ident,
     closure_method: Ident,
     loop_vars: &[String],
+    hoister: Option<&mut InlineClosureHoister>,
 ) -> Result<TokenStream2, syn::Error> {
     let Some(expr) = opt_expr else {
         return Ok(quote! {});
     };
-    let expr_tokens = emit_template_expr(expr, span, loop_vars)?;
     match expr {
-        TemplateExpr::Path(segs) if !is_loop_var(&segs[0], loop_vars) => Ok(quote! {
-            __tree.#path_method(__node_id, (#expr_tokens).clone());
-        }),
-        TemplateExpr::InlineClosure { .. } => Ok(quote! {
-            __tree.#path_method(__node_id, #expr_tokens);
-        }),
+        TemplateExpr::Path(segs) if !is_loop_var(&segs[0], loop_vars) => {
+            let expr_tokens = emit_template_expr(expr, span, loop_vars)?;
+            Ok(quote! {
+                __tree.#path_method(__node_id, (#expr_tokens).clone());
+            })
+        }
+        TemplateExpr::InlineClosure { source } => {
+            let expr_tokens = match hoister {
+                Some(h) if loop_vars.is_empty() => h.hoist(source, span)?,
+                _ => emit_template_expr(expr, span, loop_vars)?,
+            };
+            Ok(quote! {
+                __tree.#path_method(__node_id, #expr_tokens);
+            })
+        }
         _ => {
+            let expr_tokens = emit_template_expr(expr, span, loop_vars)?;
             let mut idents = Vec::new();
             collect_free_idents_from_template_expr(expr, span, loop_vars, &mut idents)?;
             let clone_stmts = emit_clone_lets(&idents);
@@ -299,10 +329,20 @@ fn emit_opt_binding(
     span: Span,
     method: Ident,
     loop_vars: &[String],
+    hoister: Option<&mut InlineClosureHoister>,
 ) -> Result<TokenStream2, syn::Error> {
     match opt_expr {
-        Some(s @ TemplateExpr::InlineClosure { .. }) => {
-            let e = emit_binding_expr(s, span, loop_vars)?;
+        Some(TemplateExpr::InlineClosure { source }) => {
+            let e = match hoister {
+                Some(h) if loop_vars.is_empty() => h.hoist(source, span)?,
+                _ => emit_binding_expr(
+                    &TemplateExpr::InlineClosure {
+                        source: source.clone(),
+                    },
+                    span,
+                    loop_vars,
+                )?,
+            };
             Ok(quote! { __tree.#method(__node_id, #e); })
         }
         Some(s) => {

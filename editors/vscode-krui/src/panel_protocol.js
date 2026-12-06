@@ -18,6 +18,7 @@ const OP = {
   INSPECT_CLICK: 0x0f,
   BUFFER_UPDATE: 0x10,
   BUFFER_SAVED: 0x11,
+  STUDIO_JSON: 0x12,
   SHUTDOWN: 0xff,
 };
 
@@ -126,6 +127,11 @@ function encodeWebviewCommand(msg) {
     }
     case "restart":
       return { opcode: OP.RESTART, body: null };
+    case "studioCmd":
+      return {
+        opcode: OP.STUDIO_JSON,
+        body: Buffer.from(JSON.stringify(msg.payload || {}), "utf8"),
+      };
     default:
       return null;
   }
@@ -158,6 +164,7 @@ module.exports = {
   MAX_PACKET_BYTES,
   buildFramedPacket,
   encodeBufferUpdatePayload,
+  encodeWebviewCommand,
   forwardWebviewCommand,
   terminateChildProcessTree,
 };

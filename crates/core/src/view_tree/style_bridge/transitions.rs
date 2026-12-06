@@ -145,7 +145,10 @@ impl ActivePaintTransition {
     }
 }
 
-fn find_paint_clause(clauses: &[TransitionClause], bit: u16) -> Option<TransitionClause> {
+pub(crate) fn find_paint_clause(
+    clauses: &[TransitionClause],
+    bit: u16,
+) -> Option<TransitionClause> {
     clauses
         .iter()
         .rev()

@@ -297,6 +297,11 @@ fn validate_element_node(
     validate_select_children(&node.select_children, registry, untyped_vars, source_path)?;
     validate_paint_and_layout_slots(node, registry, untyped_vars, source_path)?;
     validate_event_and_binding_slots(node, registry, untyped_vars, source_path)?;
+    for dir in &node.directives {
+        if let Some(expr) = &dir.expr {
+            let _ = validate_any_expr(expr, registry, untyped_vars, source_path)?;
+        }
+    }
 
     for child in &node.children {
         validate_node(child, registry, untyped_vars, source_path)?;

@@ -39,6 +39,7 @@ impl NodeFlags {
     pub(crate) const COUNTED_NEG_Z: u32 = 1 << 15;
     pub(crate) const COUNTED_DIALOG: u32 = 1 << 16;
     pub(crate) const IS_DIALOG: u32 = 1 << 17;
+    pub(crate) const ANIMATE_FLIP: u32 = 1 << 18;
 
     #[inline]
     pub(crate) const fn contains(self, mask: u32) -> bool {
@@ -205,6 +206,8 @@ pub(crate) struct SparseComponents {
     pub(crate) rich_spans: HashMap<NodeId, Arc<[krui_style::StyledTextSpan]>>,
     pub(crate) pseudo_pointer:
         HashMap<NodeId, crate::view_tree::pointer_vars::PointerAndPseudoData>,
+    pub(crate) directive_scopes: HashMap<NodeId, Vec<Scope>>,
+    pub(crate) pending_flip_origins: HashMap<NodeId, (f32, f32)>,
     pub(crate) on_link_activate: Option<Rc<dyn Fn(String)>>,
     pub(crate) last_activated_link: Option<String>,
 }
@@ -216,6 +219,7 @@ impl SparseComponents {
         self.active_transitions.clear();
         self.last_target_layouts.clear();
         self.active_layout_transitions.clear();
+        self.pending_flip_origins.clear();
     }
 
     /// Removes every secondary component entry for `id`, returning its owned `Effect`s and `Scope`s.
@@ -239,12 +243,15 @@ impl SparseComponents {
         self.last_cascaded_animations.remove(&id);
         self.rich_spans.remove(&id);
         self.pseudo_pointer.remove(&id);
+        self.pending_flip_origins.remove(&id);
+        let dir_scopes = self.directive_scopes.remove(&id).unwrap_or_default();
         let effects = self.effects.remove(&id).unwrap_or_default();
         let mut scopes = self
             .anchors
             .remove(&id)
             .map(|a| a.owned_scopes)
             .unwrap_or_default();
+        scopes.extend(dir_scopes);
         if let Some(s) = media_scope {
             scopes.push(s);
         }
@@ -288,6 +295,12 @@ impl SparseComponents {
             .drain()
             .flat_map(|(_, a)| a.owned_scopes.into_iter())
             .collect();
+        let dir_scopes: Vec<Scope> = self
+            .directive_scopes
+            .drain()
+            .flat_map(|(_, sc)| sc.into_iter())
+            .collect();
+        scopes.extend(dir_scopes);
         scopes.extend(media_scopes);
         (effects, scopes)
     }
@@ -312,6 +325,8 @@ impl SparseComponents {
             + self.classes.len()
             + self.rich_spans.len()
             + self.pseudo_pointer.len()
+            + self.directive_scopes.len()
+            + self.pending_flip_origins.len()
     }
 }
 

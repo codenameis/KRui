@@ -13,7 +13,9 @@ use crate::codegen_slots::{
     emit_dynamic_attr_bindings, emit_dynamic_inline_style_binding, emit_layout_slot_bindings,
     emit_paint_slot_bindings,
 };
-use crate::expr_vars::{collect_free_idents_from_node, emit_clone_lets, emit_template_expr};
+use crate::expr_vars::{
+    collect_free_idents_from_node, emit_clone_lets, emit_template_expr, InlineClosureHoister,
+};
 use crate::media_codegen::emit_dynamic_media_slots;
 use crate::select_bindings::emit_select_children_binding;
 use krui_compiler::{
@@ -32,6 +34,13 @@ struct FlatSlot<'a> {
     node: &'a CompiledNode,
 }
 
+struct FlatEmitCtx<'a> {
+    source_base_dir: Option<&'a Path>,
+    span: Span,
+    loop_vars: &'a [String],
+    hoister: Option<&'a mut InlineClosureHoister>,
+}
+
 /// Lowers a [`CompiledDocument`] into static `.rdata` descriptors + flat slot attachments.
 pub(crate) fn expand_compiled_doc_static(
     doc: &CompiledDocument,
@@ -48,14 +57,20 @@ pub(crate) fn expand_compiled_doc_static(
     let preview_registry_stmt = emit_preview_registry_stmt(&doc.roots, span)?;
     let font_stmts = emit_embedded_font_stmts(doc);
     let source_base_dir = doc.source_path.as_deref().and_then(Path::parent);
-    let (node_descs, runtime_stmts, root_slots) = build_flat_block(
-        &doc.roots,
+    let mut doc_free_idents = Vec::new();
+    for root in &doc.roots {
+        collect_free_idents_from_node(root, span, &[], &mut doc_free_idents)?;
+    }
+    let mut hoister = InlineClosureHoister::new(doc_free_idents);
+    let mut emit_ctx = FlatEmitCtx {
         source_base_dir,
         span,
-        &quote!("root"),
-        None,
-        &[],
-    )?;
+        loop_vars: &[],
+        hoister: Some(&mut hoister),
+    };
+    let (node_descs, runtime_stmts, root_slots) =
+        build_flat_block(&doc.roots, &mut emit_ctx, &quote!("root"), None)?;
+    let hoisted_stmts = hoister.into_stmts();
     let unstyled = doc.unstyled;
     let sheets = &doc.stylesheets;
     let compact_sheets: Vec<String> = doc
@@ -78,26 +93,29 @@ pub(crate) fn expand_compiled_doc_static(
                 stylesheets: __KRUI_SHEETS,
                 nodes: __KRUI_NODES,
             };
-        ::krui::ViewFragment::new(move |__tree: &mut ::krui::ViewTree, __parent: Option<::krui::NodeId>| {
-            let __is_top_mount = __parent.is_none()
-                && !::krui::__private::ui_types::component::in_component_mount();
-            if __is_top_mount {
-                __tree.begin_mount_batch();
-                #(#font_stmts)*
-            }
-            #preview_registry_stmt
-            let __slots = ::krui::__private::core::static_ir::mount_static_document(
-                __tree,
-                __parent,
-                &__KRUI_DOC,
-                __is_top_mount,
-            );
-            #(#runtime_stmts)*
-            if __is_top_mount {
-                __tree.end_mount_batch();
-            }
-            ::std::vec![#(__slots[#root_slots]),*]
-        })
+        #(#hoisted_stmts)*
+        ::krui::ViewFragment::repeatable(
+            move |__tree: &mut ::krui::ViewTree, __parent: ::std::option::Option<::krui::NodeId>| -> ::std::vec::Vec<::krui::NodeId> {
+                let __is_top_mount = __parent.is_none()
+                    && !::krui::__private::ui_types::component::in_component_mount();
+                if __is_top_mount {
+                    __tree.begin_mount_batch();
+                    #(#font_stmts)*
+                }
+                #preview_registry_stmt
+                let __slots = ::krui::__private::core::static_ir::mount_static_document(
+                    __tree,
+                    __parent,
+                    &__KRUI_DOC,
+                    __is_top_mount,
+                );
+                #(#runtime_stmts)*
+                if __is_top_mount {
+                    __tree.end_mount_batch();
+                }
+                ::std::vec![#(__slots[#root_slots]),*]
+            },
+        )
     }})
 }
 
@@ -110,14 +128,14 @@ pub(crate) fn emit_static_subblock_body(
     for_key_ident: Option<&Ident>,
     loop_vars: &[String],
 ) -> Result<(TokenStream2, Vec<usize>), syn::Error> {
-    let (node_descs, runtime_stmts, root_slots) = build_flat_block(
-        nodes,
+    let mut emit_ctx = FlatEmitCtx {
         source_base_dir,
         span,
-        parent_path_expr,
-        for_key_ident,
         loop_vars,
-    )?;
+        hoister: None,
+    };
+    let (node_descs, runtime_stmts, root_slots) =
+        build_flat_block(nodes, &mut emit_ctx, parent_path_expr, for_key_ident)?;
     let body = quote! {
         static __KRUI_SUB_NODES: &[::krui::__private::core::static_ir::StaticNodeDesc] = &[
             #(#node_descs),*
@@ -151,11 +169,9 @@ type FlatBlockOutput = (Vec<TokenStream2>, Vec<TokenStream2>, Vec<usize>);
 
 fn build_flat_block(
     roots: &[CompiledNode],
-    source_base_dir: Option<&Path>,
-    span: Span,
+    ctx: &mut FlatEmitCtx<'_>,
     root_path_expr: &TokenStream2,
     for_key_ident: Option<&Ident>,
-    loop_vars: &[String],
 ) -> Result<FlatBlockOutput, syn::Error> {
     let mut flat = Vec::new();
     for (idx, root) in roots.iter().enumerate() {
@@ -169,15 +185,7 @@ fn build_flat_block(
     let descs = flat.iter().map(emit_static_node_desc).collect();
     let mut runtime = Vec::new();
     for entry in &flat {
-        emit_slot_runtime_stmts(
-            entry,
-            source_base_dir,
-            span,
-            root_path_expr,
-            for_key_ident,
-            loop_vars,
-            &mut runtime,
-        )?;
+        emit_slot_runtime_stmts(entry, ctx, root_path_expr, for_key_ident, &mut runtime)?;
     }
     Ok((descs, runtime, root_slots))
 }
@@ -247,6 +255,9 @@ fn collect_element_desc_fields(n: &CompiledNode, parent_tok: TokenStream2) -> Ve
     }
     if n.is_synthetic_text_run {
         f.push(quote!(is_synthetic_text_run: true));
+    }
+    if n.animate_flip {
+        f.push(quote!(animate_flip: true));
     }
     push_static_bool(&mut f, "disabled", &n.disabled);
     push_static_bool(&mut f, "required", &n.required);
@@ -341,11 +352,9 @@ fn push_control_desc_fields(f: &mut Vec<TokenStream2>, n: &CompiledNode) {
 
 fn emit_slot_runtime_stmts(
     entry: &FlatSlot<'_>,
-    source_base_dir: Option<&Path>,
-    span: Span,
+    ctx: &mut FlatEmitCtx<'_>,
     root_path_expr: &TokenStream2,
     for_key_ident: Option<&Ident>,
-    loop_vars: &[String],
     out: &mut Vec<TokenStream2>,
 ) -> Result<(), syn::Error> {
     let parent_path_expr = match entry.parent_slot {
@@ -370,10 +379,10 @@ fn emit_slot_runtime_stmts(
             let anchor_tok = quote!(__slots[#slot_idx]);
             out.push(emit_if_at_anchor(
                 cif,
-                source_base_dir,
-                span,
+                ctx.source_base_dir,
+                ctx.span,
                 (&parent_path_expr, fk, entry.sibling_idx),
-                loop_vars,
+                ctx.loop_vars,
                 Some((anchor_tok, parent_node_expr)),
             )?);
             return Ok(());
@@ -382,10 +391,10 @@ fn emit_slot_runtime_stmts(
             let anchor_tok = quote!(__slots[#slot_idx]);
             out.push(emit_for_at_anchor(
                 cfor,
-                source_base_dir,
-                span,
+                ctx.source_base_dir,
+                ctx.span,
                 (&parent_path_expr, fk, entry.sibling_idx),
-                loop_vars,
+                ctx.loop_vars,
                 Some((anchor_tok, parent_node_expr)),
             )?);
             return Ok(());
@@ -393,35 +402,25 @@ fn emit_slot_runtime_stmts(
         CompiledNodeKind::ComponentCall(call) => {
             out.push(emit_component_call_at_anchor(
                 call,
-                source_base_dir,
-                span,
+                ctx,
                 (&parent_path_expr, slot_idx),
                 parent_node_expr,
-                loop_vars,
             )?);
             return Ok(());
         }
         CompiledNodeKind::Element => {}
     }
-    emit_element_dynamic_stmts(
-        entry,
-        source_base_dir,
-        span,
-        &parent_path_expr,
-        fk,
-        loop_vars,
-        out,
-    )
+    emit_element_dynamic_stmts(entry, ctx, &parent_path_expr, fk, out)
 }
 
 fn emit_component_call_at_anchor(
     call: &CompiledComponentCall,
-    source_base_dir: Option<&Path>,
-    span: Span,
+    ctx: &mut FlatEmitCtx<'_>,
     (parent_path_expr, slot_idx): (&TokenStream2, usize),
     parent_node_expr: TokenStream2,
-    loop_vars: &[String],
 ) -> Result<TokenStream2, syn::Error> {
+    let span = ctx.span;
+    let loop_vars = ctx.loop_vars;
     let comp_ident = syn::parse_str::<Ident>(&call.name).map_err(|e| {
         syn::Error::new(span, format!("Invalid component identifier `{}`: {e}", call.name))
     })?;
@@ -431,7 +430,10 @@ fn emit_component_call_at_anchor(
             syn::Error::new(span, format!("Invalid prop identifier `{}`: {e}", prop.name))
         })?;
         let val_toks = match &prop.expr {
-            TemplateExpr::InlineClosure { .. } => emit_template_expr(&prop.expr, span, loop_vars)?,
+            TemplateExpr::InlineClosure { source } => match ctx.hoister.as_deref_mut() {
+                Some(h) if loop_vars.is_empty() => h.hoist(source, span)?,
+                _ => emit_template_expr(&prop.expr, span, loop_vars)?,
+            },
             TemplateExpr::Literal(lit) => emit_template_expr(&TemplateExpr::Literal(lit.clone()), span, loop_vars)?,
             _ => {
                 let raw = emit_template_expr(&prop.expr, span, loop_vars)?;
@@ -450,7 +452,7 @@ fn emit_component_call_at_anchor(
         let child_clones = emit_clone_lets(&child_idents);
         let (sub_body, root_slots) = emit_static_subblock_body(
             &call.children,
-            source_base_dir,
+            ctx.source_base_dir,
             span,
             parent_path_expr,
             None,
@@ -491,13 +493,14 @@ fn emit_component_call_at_anchor(
 
 fn emit_element_dynamic_stmts(
     entry: &FlatSlot<'_>,
-    source_base_dir: Option<&Path>,
-    span: Span,
+    ctx: &mut FlatEmitCtx<'_>,
     parent_path_expr: &TokenStream2,
     fk: Option<&Ident>,
-    loop_vars: &[String],
     out: &mut Vec<TokenStream2>,
 ) -> Result<(), syn::Error> {
+    let source_base_dir = ctx.source_base_dir;
+    let span = ctx.span;
+    let loop_vars = ctx.loop_vars;
     let n = entry.node;
     let slot_idx = entry.slot;
     if cfg!(feature = "preview") {
@@ -555,11 +558,18 @@ fn emit_element_dynamic_stmts(
         quote! {}
     };
     let media = emit_dynamic_media_slots(n, source_base_dir, span, loop_vars)?;
-    let events = emit_dynamic_element_event_bindings(n, span, loop_vars)?;
+    let events =
+        emit_dynamic_element_event_bindings(n, span, loop_vars, ctx.hoister.as_deref_mut())?;
+    let directives = crate::codegen_directives::emit_directive_bindings(
+        n,
+        span,
+        loop_vars,
+        ctx.hoister.as_deref_mut(),
+    )?;
     let all_tokens = quote! {
         #(#dyn_attrs)* #dyn_style #dyn_select #rich
         #dyn_text #dyn_ph #dyn_aria #dyn_title #dyn_class #media
-        #(#paint)* #(#layout)* #events
+        #(#paint)* #(#layout)* #events #directives
     };
     if !all_tokens.is_empty() {
         out.push(quote! {{

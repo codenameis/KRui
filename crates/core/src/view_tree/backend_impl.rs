@@ -525,6 +525,11 @@ impl ViewTreeBackend for ViewTree {
         ViewTree::set_on_reset(self, node_id, handler);
     }
 
+    #[inline]
+    fn set_node_animate_flip(&mut self, node_id: Self::NodeId, enabled: bool) {
+        ViewTree::set_node_animate_flip(self, node_id, enabled);
+    }
+
     #[cfg(feature = "preview")]
     #[inline]
     fn set_node_preview_path_key(&mut self, node_id: Self::NodeId, path_key: impl Into<String>) {

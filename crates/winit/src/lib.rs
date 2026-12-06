@@ -16,6 +16,8 @@ mod cursor_routing;
 pub mod embed_panel;
 #[cfg(feature = "preview")]
 mod embed_panel_input;
+#[cfg(feature = "preview")]
+mod embed_panel_studio;
 pub mod ime_adapter;
 pub mod launch;
 pub mod multi_window;

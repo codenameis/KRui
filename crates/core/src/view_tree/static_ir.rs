@@ -155,6 +155,9 @@ fn mount_static_element(
     if let Some(v) = desc.checked {
         tree.set_checked(nid, v);
     }
+    if desc.animate_flip {
+        tree.set_node_animate_flip(nid, true);
+    }
     nid
 }
 

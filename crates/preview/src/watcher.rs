@@ -4,9 +4,11 @@ use crate::overlay::{decorate_tree_with_engine, PreviewTcpClient};
 use crate::protocol::{DeviceFramePreset, PreviewOverlayFlags, PreviewOverlayKind};
 use crate::style_patch::try_hot_patch_compiled_styles_in_place;
 pub use crate::watcher_fs::resolve_krui_path;
+use crate::panel_wire::StudioCommand;
+use crate::studio_session::StudioSnapshot;
 use crate::watcher_fs::{
-    collect_timestamps, combine_extra_paths, compile_worker_event, hash_str, read_initial_doc,
-    WorkerFileEvent,
+    collect_fingerprints, combine_extra_paths, compile_worker_event, read_initial_doc,
+    read_text_with_atomic_retry, WorkerFileEvent,
 };
 use crate::{try_reload_compiled_document_with_registry, StructuralPathKey};
 use krui_compiler::{compile_krui_source_from_path, CompileError, CompiledDocument};
@@ -26,8 +28,7 @@ pub struct DevFileWatcher {
     watched_css_paths: Vec<PathBuf>,
     watched_component_paths: Vec<PathBuf>,
     shared_extra_paths: Arc<Mutex<Vec<PathBuf>>>,
-    last_timestamps: Vec<Option<SystemTime>>,
-    last_source_hash: u64,
+    last_fingerprints: Vec<(Option<SystemTime>, u64)>,
     registry: RegistryRef,
     has_explicit_registry: bool,
     observed_tree_registry: Option<RegistryRef>,
@@ -65,7 +66,7 @@ impl DevFileWatcher {
             return None;
         }
         let canonical_path = resolve_krui_path(local_krui_path)?;
-        let (last_source_hash, parsed_doc, last_compile_error) = read_initial_doc(&canonical_path);
+        let (parsed_doc, last_compile_error) = read_initial_doc(&canonical_path);
         let watched_css_paths = parsed_doc
             .as_ref()
             .map(|d| d.external_css_paths.clone())
@@ -75,7 +76,7 @@ impl DevFileWatcher {
             .map(|d| d.external_component_paths.clone())
             .unwrap_or_default();
         let extra = combine_extra_paths(&watched_css_paths, &watched_component_paths);
-        let last_timestamps = collect_timestamps(&canonical_path, &extra);
+        let last_fingerprints = collect_fingerprints(&canonical_path, &extra);
         let shared_extra_paths = Arc::new(Mutex::new(extra));
         let mut tcp_client = PreviewTcpClient::from_env();
         if let (Some(client), Some(doc)) = (&mut tcp_client, parsed_doc.clone()) {
@@ -86,8 +87,7 @@ impl DevFileWatcher {
             watched_css_paths,
             watched_component_paths,
             shared_extra_paths,
-            last_timestamps,
-            last_source_hash,
+            last_fingerprints,
             registry,
             has_explicit_registry: explicit,
             observed_tree_registry: None,
@@ -121,14 +121,13 @@ impl DevFileWatcher {
         self.worker_rx = Some(rx);
         let krui_path = self.canonical_path.clone();
         let shared_extra = self.shared_extra_paths.clone();
-        let mut prev_ts = self.last_timestamps.clone();
-        let mut prev_hash = self.last_source_hash;
+        let mut prev_fp = self.last_fingerprints.clone();
 
         let Ok(handle) = std::thread::Builder::new()
             .name("krui-preview-watcher".to_string())
             .stack_size(WATCHER_STACK_BYTES)
             .spawn(move || loop {
-                for _ in 0..6 {
+                for _ in 0..4 {
                     if stop_flag.load(Ordering::Relaxed) {
                         return;
                     }
@@ -138,16 +137,14 @@ impl DevFileWatcher {
                     return;
                 }
                 let extra_list = shared_extra.lock().map(|g| g.clone()).unwrap_or_default();
-                let cur_ts = collect_timestamps(&krui_path, &extra_list);
-                let cur_src_res = std::fs::read_to_string(&krui_path);
-                let cur_hash = cur_src_res.as_ref().map(|s| hash_str(s)).unwrap_or(0);
-                if cur_ts == prev_ts && cur_hash == prev_hash {
+                let cur_fp = collect_fingerprints(&krui_path, &extra_list);
+                if cur_fp == prev_fp {
                     continue;
                 }
-                prev_ts = cur_ts;
-                prev_hash = cur_hash;
+                prev_fp = cur_fp;
+                let cur_src_res = read_text_with_atomic_retry(&krui_path);
                 let evt =
-                    compile_worker_event(&krui_path, cur_src_res, &shared_extra, &mut prev_ts);
+                    compile_worker_event(&krui_path, cur_src_res, &shared_extra, &mut prev_fp);
                 if tx.send(evt).is_err() {
                     break;
                 }
@@ -270,7 +267,18 @@ impl DevFileWatcher {
 
     /// Returns the number of reloads that took the in-place CSS-only fast path without unmounting DOM nodes.
     pub fn style_patch_count(&self) -> u64 {
-        self.style_patch_count
+        self.tcp_client
+            .as_ref()
+            .map_or(self.style_patch_count, |c| {
+                self.style_patch_count + c.style_patch_count()
+            })
+    }
+
+    /// Returns the latest compiled document received locally or via TCP.
+    pub fn last_document(&self) -> Option<&CompiledDocument> {
+        self.last_doc
+            .as_ref()
+            .or_else(|| self.tcp_client.as_ref().and_then(PreviewTcpClient::last_document))
     }
 
     /// Returns the most recent `CompileError` if a hot-reload failed to compile or read.
@@ -352,7 +360,7 @@ impl DevFileWatcher {
         if !cfg!(debug_assertions) {
             return None;
         }
-        let source = match std::fs::read_to_string(&self.canonical_path) {
+        let source = match read_text_with_atomic_retry(&self.canonical_path) {
             Ok(s) => s,
             Err(io_err) => {
                 self.last_compile_error = Some(
@@ -369,7 +377,6 @@ impl DevFileWatcher {
                 return None;
             }
         };
-        self.last_source_hash = hash_str(&source);
         let doc = match compile_krui_source_from_path(&self.canonical_path, &source) {
             Ok(d) => d,
             Err(err) => {
@@ -383,7 +390,7 @@ impl DevFileWatcher {
         if let Ok(mut g) = self.shared_extra_paths.lock() {
             *g = extra.clone();
         }
-        self.last_timestamps = collect_timestamps(&self.canonical_path, &extra);
+        self.last_fingerprints = collect_fingerprints(&self.canonical_path, &extra);
         self.try_apply_compiled_doc(tree, &doc)
     }
 
@@ -407,10 +414,26 @@ impl DevFileWatcher {
             .unwrap_or_default()
     }
 
+    /// Drains any pending studio commands queued over the `krui serve --panel` TCP channel.
+    pub fn drain_studio_commands(&mut self) -> Vec<StudioCommand> {
+        self.tcp_client
+            .as_mut()
+            .map(PreviewTcpClient::drain_studio_commands)
+            .unwrap_or_default()
+    }
+
     /// Streams a rendered framebuffer + state packet back to `krui serve --panel`.
     pub fn send_panel_frame(&mut self, state: crate::panel_wire::PanelFrameState) -> bool {
         self.tcp_client.as_mut().is_some_and(|c| {
             c.send_response(&crate::PreviewResponse::PanelFrame(state))
+                .is_ok()
+        })
+    }
+
+    /// Streams an updated [`StudioSnapshot`] back to `krui serve --panel`.
+    pub fn send_studio_sync(&mut self, snapshot: StudioSnapshot) -> bool {
+        self.tcp_client.as_mut().is_some_and(|c| {
+            c.send_response(&crate::PreviewResponse::StudioSync(Box::new(snapshot)))
                 .is_ok()
         })
     }
@@ -432,15 +455,11 @@ impl DevFileWatcher {
             return changed.then(|| tree.node_count());
         }
         let extra = combine_extra_paths(&self.watched_css_paths, &self.watched_component_paths);
-        let current_timestamps = collect_timestamps(&self.canonical_path, &extra);
-        let current_hash = std::fs::read_to_string(&self.canonical_path)
-            .ok()
-            .map(|s| hash_str(&s))
-            .unwrap_or(0);
-        if current_timestamps == self.last_timestamps && current_hash == self.last_source_hash {
+        let current_fp = collect_fingerprints(&self.canonical_path, &extra);
+        if current_fp == self.last_fingerprints {
             return changed.then(|| tree.node_count());
         }
-        self.last_timestamps = current_timestamps;
+        self.last_fingerprints = current_fp;
         let prev_err = self.last_compile_error.clone();
         let res = self.force_reload(tree);
         if res.is_none() && self.last_compile_error != prev_err {
@@ -462,6 +481,9 @@ impl DevFileWatcher {
                 WorkerFileEvent::Compiled(doc) => {
                     self.watched_css_paths = doc.external_css_paths.clone();
                     self.watched_component_paths = doc.external_component_paths.clone();
+                    let extra =
+                        combine_extra_paths(&self.watched_css_paths, &self.watched_component_paths);
+                    self.last_fingerprints = collect_fingerprints(&self.canonical_path, &extra);
                     let _ = self.apply_compiled_document(tree, &doc);
                     changed = true;
                 }

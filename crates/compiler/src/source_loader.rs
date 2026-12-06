@@ -31,9 +31,19 @@ pub(crate) fn lexical_clean_path(path: &Path) -> PathBuf {
     out
 }
 
+fn strip_windows_verbatim_prefix(s: String) -> String {
+    if s.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("//?/unc/")) {
+        format!("//{}", &s[8..])
+    } else if s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("//?/")) {
+        s[4..].to_string()
+    } else {
+        s
+    }
+}
+
 fn normalize_virtual_key(path: &Path) -> String {
     let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| lexical_clean_path(path));
-    let s = resolved.to_string_lossy().replace('\\', "/");
+    let s = strip_windows_verbatim_prefix(resolved.to_string_lossy().replace('\\', "/"));
     if cfg!(windows) {
         s.to_ascii_lowercase()
     } else {
@@ -335,4 +345,16 @@ fn load_companion_css(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_virtual_key_strips_windows_verbatim_prefix() {
+        let verbatim = Path::new(r"\\?\C:\Work\demo\app.css");
+        let plain = Path::new(r"C:\Work\demo\app.css");
+        assert_eq!(normalize_virtual_key(verbatim), normalize_virtual_key(plain));
+    }
 }

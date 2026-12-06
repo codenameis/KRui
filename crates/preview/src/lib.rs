@@ -37,6 +37,16 @@ mod slots;
 mod slots_events;
 /// Stylesheet diff detection for in-place CSS hot-patching.
 pub mod style_patch;
+/// Artboard viewport presets, drag resize, zoom/pan, and diagnostic banner models.
+pub mod studio_artboard;
+/// Canvas element picking, box-model geometry, and bidirectional inspector overlays.
+pub mod studio_inspector;
+/// Unified visual studio session orchestrating standalone and live-registry previews.
+pub mod studio_session;
+mod studio_shell;
+/// Auto-synthesized `SyntheticRegistry` and standalone `<component>` compiler wrapper.
+pub mod synthetic_registry;
+mod synthetic_scan;
 /// File-system watcher for live `.krui` and `.css` reload loops.
 pub mod watcher;
 mod watcher_fs;
@@ -55,11 +65,11 @@ pub use krui_compiler::{
     compile_krui_source_strict, compile_krui_source_with_options,
     compile_krui_source_with_virtual_buffers, decode_compiled_document, encode_compiled_document,
     encode_compiled_document_with_version, CompileError, CompileOptions, CompileWarning,
-    CompileWarningKind, CompiledDocument, CompiledInputType, IrCodecError, VersionedIrBundle,
-    VirtualBufferMap, IR_FORMAT_VERSION, IR_WIRE_MAGIC, UnknownComponentPolicy,
+    CompileWarningKind, CompiledDirective, CompiledDocument, CompiledInputType, IrCodecError,
+    VersionedIrBundle, VirtualBufferMap, IR_FORMAT_VERSION, IR_WIRE_MAGIC, UnknownComponentPolicy,
 };
 pub use overlay::{decorate_preview_paint_scene, PreviewTcpClient};
-pub use panel_wire::{PanelFrameState, PanelInputEvent, KRUI_EMBED_PANEL_ENV};
+pub use panel_wire::{PanelFrameState, PanelInputEvent, StudioCommand, KRUI_EMBED_PANEL_ENV};
 pub use preflight::validate_compiled_document_against_registry;
 pub use protocol::{
     encode_length_prefixed_vec, write_length_prefixed, DeviceFramePreset, FramedTcpConnection,
@@ -67,17 +77,27 @@ pub use protocol::{
     PreviewTcpServer, DEFAULT_PREVIEW_PORT, KRUI_DEVICE_FRAME_ENV, KRUI_SERVE_ADDR_ENV,
     PREVIEW_PROTOCOL_VERSION,
 };
+pub use studio_artboard::{
+    ArtboardPreset, ArtboardViewport, DiagnosticBannerState, ResizeHandleKind,
+};
+pub use studio_inspector::{
+    draw_studio_overlays, BoxModelGeometry, ComputedStyleSummary, SelectedNodeDetail,
+    StudioInspectorState, StudioOverlayPainter, VisualTreeRow,
+};
+pub use studio_session::{
+    build_studio_snapshot, collect_field_snapshots, parse_studio_field_value, StudioFieldSnapshot,
+    StudioInspectorShellRegistry, StudioReloadKind, StudioSession, StudioSnapshot,
+};
 pub use style_patch::{can_hot_patch_styles_only, try_hot_patch_compiled_styles_in_place};
+pub use synthetic_registry::{
+    compile_studio_krui_source, list_declared_components, SyntheticFieldKind, SyntheticRegistry,
+};
 pub use watcher::{format_structural_key, resolve_krui_path, DevFileWatcher};
 
-use krui_compiler::{
-    CompiledFor, CompiledIf, CompiledNode, CompiledNodeKind, HtmlTag, TemplateExpr,
-};
-use krui_core::{
-    BranchMountFn, NodeId, PreviewSavedNodes, RegistryRef, ScopeRegistry, Value, ViewTree,
-};
+use krui_compiler::{CompiledNode, CompiledNodeKind, HtmlTag};
+use krui_core::{NodeId, PreviewSavedNodes, RegistryRef, ScopeRegistry, ViewTree};
 use krui_style::Color;
-use select_slots::eval_with_temp_item;
+use pseudo_mount::{mount_for_node, mount_if_node};
 use slots::{bind_event_slots, bind_paint_and_layout_slots, bind_text_and_class_slots};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -299,177 +319,6 @@ pub(crate) fn mount_node_with_ctx(
             saved,
         ),
     }
-}
-
-fn mount_if_node(
-    tree: &mut ViewTree,
-    parent: Option<NodeId>,
-    cif: &CompiledIf,
-    registry: &RegistryRef,
-    if_path: &str,
-    saved: Option<&Rc<RefCell<PreviewSavedNodes>>>,
-) -> NodeId {
-    let conditions: Vec<Option<TemplateExpr>> =
-        cif.branches.iter().map(|b| b.condition.clone()).collect();
-    let reg_for_cond = registry.clone();
-    let branch_selector = move || -> Option<usize> {
-        for (idx, cond_opt) in conditions.iter().enumerate() {
-            match cond_opt {
-                Some(expr) => {
-                    if eval_truthy(&eval_template_expr(expr, reg_for_cond.as_ref())) {
-                        return Some(idx);
-                    }
-                }
-                None => return Some(idx),
-            }
-        }
-        None
-    };
-
-    let doc_base = media_slots::current_preview_doc_base_dir();
-    let mut branch_mounters: Vec<BranchMountFn> = Vec::with_capacity(cif.branches.len());
-    for (br_idx, br) in cif.branches.iter().enumerate() {
-        let children = krui_compiler::ir::clone_compiled_nodes_stack_safe(&br.children);
-        let reg_br = registry.clone();
-        let br_path = format!("{if_path}/branch[{br_idx}]");
-        let saved_br = saved.cloned();
-        let br_base = doc_base.clone();
-        branch_mounters.push(Rc::new(
-            move |tree: &mut ViewTree, parent: Option<NodeId>| {
-                media_slots::with_preview_doc_base_dir(br_base.as_deref(), || {
-                    let mut ids = Vec::with_capacity(children.len());
-                    for (ch_idx, ch) in children.iter().enumerate() {
-                        ids.push(mount_node_with_ctx(
-                            tree,
-                            parent,
-                            ch,
-                            &reg_br,
-                            &br_path,
-                            None,
-                            ch_idx,
-                            saved_br.as_ref(),
-                        ));
-                    }
-                    ids
-                })
-            },
-        ));
-    }
-
-    tree.mount_if(parent, branch_selector, branch_mounters)
-}
-
-fn mount_for_node(
-    tree: &mut ViewTree,
-    parent: Option<NodeId>,
-    cfor: &CompiledFor,
-    registry: &RegistryRef,
-    for_path: &str,
-    saved: Option<&Rc<RefCell<PreviewSavedNodes>>>,
-) -> NodeId {
-    let list_expr = cfor.list.clone();
-    let reg_list = registry.clone();
-    let items_fn = move || -> Vec<Value> {
-        match eval_template_expr(&list_expr, reg_list.as_ref()) {
-            Value::List(items) => items,
-            _ => Vec::new(),
-        }
-    };
-
-    let key_expr = cfor.key.clone();
-    let item_var_key = cfor.item_var.clone();
-    let reg_key = registry.clone();
-    let key_fn = move |item_val: &Value| -> String {
-        eval_with_temp_item(&key_expr, reg_key.as_ref(), &item_var_key, item_val).to_string()
-    };
-
-    let doc_base = media_slots::current_preview_doc_base_dir();
-    let item_mounter = build_for_item_mounter(cfor, registry, for_path, saved, doc_base.clone());
-    let empty_mounter =
-        build_for_empty_mounter(&cfor.empty_body, registry, for_path, saved, doc_base);
-    tree.mount_for(parent, items_fn, key_fn, item_mounter, empty_mounter)
-}
-
-type ForItemMountFn =
-    Box<dyn Fn(&mut ViewTree, Option<NodeId>, krui_signals::Signal<Value>) -> Vec<NodeId>>;
-
-fn build_for_item_mounter(
-    cfor: &CompiledFor,
-    registry: &RegistryRef,
-    for_path: &str,
-    saved: Option<&Rc<RefCell<PreviewSavedNodes>>>,
-    item_base: Option<std::path::PathBuf>,
-) -> ForItemMountFn {
-    let body_nodes = krui_compiler::ir::clone_compiled_nodes_stack_safe(&cfor.body);
-    let item_var_body = cfor.item_var.clone();
-    let key_expr_body = cfor.key.clone();
-    let reg_body = registry.clone();
-    let for_path_body = for_path.to_string();
-    let saved_body = saved.cloned();
-    Box::new(
-        move |tree: &mut ViewTree,
-              parent: Option<NodeId>,
-              item_sig: krui_signals::Signal<Value>| {
-            media_slots::with_preview_doc_base_dir(item_base.as_deref(), || {
-                let item_reg: RegistryRef = std::rc::Rc::new(ForItemScopeRegistry::new(
-                    reg_body.clone(),
-                    item_var_body.clone(),
-                    item_sig,
-                ));
-                let k_str = eval_template_expr(&key_expr_body, item_reg.as_ref()).to_string();
-                let mut ids = Vec::with_capacity(body_nodes.len());
-                for (ch_idx, ch) in body_nodes.iter().enumerate() {
-                    ids.push(mount_node_with_ctx(
-                        tree,
-                        parent,
-                        ch,
-                        &item_reg,
-                        &for_path_body,
-                        Some(&k_str),
-                        ch_idx,
-                        saved_body.as_ref(),
-                    ));
-                }
-                ids
-            })
-        },
-    )
-}
-
-fn build_for_empty_mounter(
-    empty_body: &[CompiledNode],
-    registry: &RegistryRef,
-    for_path: &str,
-    saved: Option<&Rc<RefCell<PreviewSavedNodes>>>,
-    doc_base: Option<std::path::PathBuf>,
-) -> Option<BranchMountFn> {
-    if empty_body.is_empty() {
-        return None;
-    }
-    let empty_children = krui_compiler::ir::clone_compiled_nodes_stack_safe(empty_body);
-    let reg_empty = registry.clone();
-    let empty_path = format!("{for_path}/empty");
-    let saved_empty = saved.cloned();
-    Some(Rc::new(
-        move |tree: &mut ViewTree, parent: Option<NodeId>| {
-            media_slots::with_preview_doc_base_dir(doc_base.as_deref(), || {
-                let mut ids = Vec::with_capacity(empty_children.len());
-                for (ch_idx, ch) in empty_children.iter().enumerate() {
-                    ids.push(mount_node_with_ctx(
-                        tree,
-                        parent,
-                        ch,
-                        &reg_empty,
-                        &empty_path,
-                        None,
-                        ch_idx,
-                        saved_empty.as_ref(),
-                    ));
-                }
-                ids
-            })
-        },
-    ))
 }
 
 #[cfg_attr(debug_assertions, inline(never))]

@@ -111,7 +111,9 @@ impl StyleSyncState {
         self.propagated_canvas_node = None;
         self.keyframes.clear_all();
         self.content_visibility.clear();
+        self.doc_sheet_hash = None;
         self.dirty.style = true;
+        self.dirty.fonts_keyframes = true;
     }
 
     pub(crate) fn dispose_node_stylo(

@@ -20,13 +20,14 @@ pub(crate) fn compile_expanded_roots(
     raw_nodes: Vec<RawHtmlNode>,
     warnings: &mut Vec<CompileWarning>,
 ) -> Result<Vec<CompiledNode>, CompileError> {
-    compile_node_list(source, raw_nodes, warnings)
+    compile_node_list(source, raw_nodes, warnings, false)
 }
 
 fn compile_node_list(
     source: &str,
     raw_nodes: Vec<RawHtmlNode>,
     warnings: &mut Vec<CompileWarning>,
+    in_keyed_for_direct_item: bool,
 ) -> Result<Vec<CompiledNode>, CompileError> {
     let mut out = Vec::with_capacity(raw_nodes.len());
     for raw in raw_nodes {
@@ -46,6 +47,7 @@ fn compile_node_list(
                 (text_content, text_offset),
                 children,
                 warnings,
+                in_keyed_for_direct_item,
             )?),
             RawHtmlNode::TextRun { text, offset } => {
                 let mut span = CompiledNode::from_kind(CompiledNodeKind::Element);
@@ -112,8 +114,18 @@ fn compile_element_node(
     (text_content, text_offset): (String, usize),
     mut raw_children: Vec<RawHtmlNode>,
     warnings: &mut Vec<CompileWarning>,
+    in_keyed_for_direct_item: bool,
 ) -> Result<CompiledNode, CompileError> {
     let attrs = parse_element_attributes(source, tag, &attributes)?;
+    if let Some(flip_off) = attrs.animate_flip {
+        if !in_keyed_for_direct_item {
+            return Err(CompileError::at_offset(
+                source,
+                flip_off,
+                "`animate:flip` is only valid on direct item elements inside a keyed `<for each={...} key={...}>`",
+            ));
+        }
+    }
     let (sl, sc) = line_col_at(source, tag_offset);
     if !matches!(tag, HtmlTag::Input | HtmlTag::Textarea | HtmlTag::Select)
         && attrs.bind_value.is_some()
@@ -149,7 +161,7 @@ fn compile_element_node(
     let mut analysis = analyze_element_inline_style(source, tag, &attrs)?;
     let flow_hints = (analysis.explicit_flex_dir, analysis.explicit_align_items);
     warnings.append(&mut analysis.warnings);
-    let children = compile_node_list(source, raw_children, warnings)?;
+    let children = compile_node_list(source, raw_children, warnings, false)?;
 
     let mut node =
         build_compiled_element_node(tag, attrs, analysis, text_parts, select_spec, children);
@@ -212,7 +224,7 @@ fn compile_rust_component_node(
             });
         }
     }
-    let compiled_children = compile_node_list(source, children, warnings)?;
+    let compiled_children = compile_node_list(source, children, warnings, false)?;
     let (sl, sc) = line_col_at(source, tag_offset);
     let mut node = CompiledNode::from_kind(CompiledNodeKind::ComponentCall(Box::new(
         CompiledComponentCall {
@@ -243,7 +255,7 @@ fn compile_if_node(
             }
             None => (None, None),
         };
-        let children = compile_node_list(source, br.children, warnings)?;
+        let children = compile_node_list(source, br.children, warnings, false)?;
         compiled.push(CompiledIfBranch {
             condition_expr,
             condition,
@@ -269,8 +281,8 @@ fn compile_for_node(
     let (sl, sc) = line_col_at(source, tag_offset);
     let list = parse_template_expr(source, tag_offset, &list_expr)?;
     let key = parse_template_expr(source, tag_offset, &key_expr)?;
-    let body = compile_node_list(source, raw_body, warnings)?;
-    let empty_body = compile_node_list(source, raw_empty, warnings)?;
+    let body = compile_node_list(source, raw_body, warnings, true)?;
+    let empty_body = compile_node_list(source, raw_empty, warnings, false)?;
     let mut out = CompiledNode::from_kind(CompiledNodeKind::For(Box::new(CompiledFor {
         item_var,
         list_expr,

@@ -143,6 +143,7 @@ pub(crate) struct CallbackSlot {
 pub(crate) struct ScopeSlot {
     pub(crate) generation: u32,
     pub(crate) alive: bool,
+    pub(crate) paused: bool,
     pub(crate) parent: Option<ScopeId>,
     pub(crate) owned_signals: Vec<SignalId>,
     pub(crate) owned_subscribers: Vec<SubscriberId>,
@@ -156,6 +157,7 @@ impl ScopeSlot {
         Self {
             generation,
             alive: true,
+            paused: false,
             parent,
             owned_signals: Vec::new(),
             owned_subscribers: Vec::new(),

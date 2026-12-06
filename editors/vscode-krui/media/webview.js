@@ -150,7 +150,13 @@
   }
 
   function isToolbarControl(el) {
-    return Boolean(el && (el.tagName === "SELECT" || el.tagName === "BUTTON"));
+    if (!el || el === imeBridge) return false;
+    return (
+      el.tagName === "SELECT" ||
+      el.tagName === "BUTTON" ||
+      el.tagName === "INPUT" ||
+      Boolean(el.closest && el.closest("#studio-drawer"))
+    );
   }
 
   function updateToolbarFromState(msg) {
@@ -288,10 +294,12 @@
     if (state.inspectMode || e.altKey) {
       e.preventDefault();
       post("inspectClick", pt);
+      if (studio) studio.send({ cmd: "pickAt", x: pt.x, y: pt.y });
       if (state.inspectMode) {
         state.inspectMode = false;
         btnInspect.classList.remove("active");
         stage.classList.remove("inspecting");
+        if (studio) studio.send({ cmd: "setPickMode", enabled: false });
       }
       return;
     }
@@ -316,7 +324,11 @@
     const now = performance.now();
     if (now - state.lastMoveAt < 8 && (e.buttons || 0) === 0) return;
     state.lastMoveAt = now;
-    post("pointerMove", canvasCoordsFromEvent(e));
+    const pt = canvasCoordsFromEvent(e);
+    if (state.inspectMode && studio) {
+      studio.send({ cmd: "hoverAt", x: pt.x, y: pt.y });
+    }
+    post("pointerMove", pt);
   });
 
   canvas.addEventListener("pointerup", (e) => {
@@ -350,6 +362,7 @@
   frameSelect.addEventListener("change", () => {
     const slug = frameSelect.value;
     state.deviceFrame = slug;
+    if (studio) studio.setDeviceFrame(slug);
     post("setDeviceFrame", { slug });
     if (slug === "none") {
       scheduleResize();
@@ -373,6 +386,7 @@
     state.inspectMode = !state.inspectMode;
     btnInspect.classList.toggle("active", state.inspectMode);
     stage.classList.toggle("inspecting", state.inspectMode);
+    if (studio) studio.send({ cmd: "setPickMode", enabled: state.inspectMode });
   });
 
   btnRestart.addEventListener("click", () => {
@@ -385,11 +399,16 @@
     }
   });
 
+  const studio = window.__KRUI_STUDIO__ ? window.__KRUI_STUDIO__.create(post, scheduleResize) : null;
+  if (studio) studio.setDeviceFrame(state.deviceFrame);
+
   function scheduleResize() {
     if (state.deviceFrame !== "none") return;
+    if (studio && studio.isCustomPreset()) return;
     clearTimeout(state.resizeTimer);
     state.resizeTimer = setTimeout(() => {
       if (state.deviceFrame !== "none") return;
+      if (studio && studio.isCustomPreset()) return;
       const w = Math.max(240, Math.min(1920, Math.floor(stage.clientWidth - 24)));
       const h = Math.max(200, Math.min(1200, Math.floor(stage.clientHeight - 24)));
       if (w === state.lastSentSize.w && h === state.lastSentSize.h) return;
@@ -416,6 +435,9 @@
         break;
       case "stateSync":
         handleStateSync(msg);
+        break;
+      case "studioSync":
+        if (studio) studio.sync(msg);
         break;
       case "compileOk":
         clearCompileError();

@@ -3,7 +3,7 @@
 pub use crate::overlay_draw::decorate_preview_paint_scene;
 pub(crate) use crate::overlay_draw::decorate_tree_with_engine;
 
-use crate::panel_wire::PanelInputEvent;
+use crate::panel_wire::{PanelInputEvent, StudioCommand};
 use crate::protocol::{
     encode_length_prefixed_vec, read_blocking_frame, DeviceFramePreset, FramedTcpConnection,
     InspectedNodeWire, PreviewCommand, PreviewOverlayFlags, PreviewResponse, KRUI_SERVE_ADDR_ENV,
@@ -47,6 +47,8 @@ pub struct PreviewTcpClient {
     overlays: PreviewOverlayFlags,
     device_frame: Option<DeviceFramePreset>,
     pending_panel_inputs: Vec<PanelInputEvent>,
+    pending_studio_cmds: Vec<StudioCommand>,
+    style_patch_count: u64,
     disconnected: bool,
     overlay_text_engine: Option<TextEngine>,
 }
@@ -64,6 +66,8 @@ impl PreviewTcpClient {
             overlays: PreviewOverlayFlags::default(),
             device_frame: DeviceFramePreset::from_env_or_args(),
             pending_panel_inputs: Vec::new(),
+            pending_studio_cmds: Vec::new(),
+            style_patch_count: 0,
             disconnected: false,
             overlay_text_engine: None,
         })
@@ -151,6 +155,21 @@ impl PreviewTcpClient {
     /// Drains any pending [`PanelInputEvent`] items queued from the embedded panel.
     pub fn drain_panel_inputs(&mut self) -> Vec<PanelInputEvent> {
         std::mem::take(&mut self.pending_panel_inputs)
+    }
+
+    /// Drains any pending [`StudioCommand`] items queued from the embedded panel.
+    pub fn drain_studio_commands(&mut self) -> Vec<StudioCommand> {
+        std::mem::take(&mut self.pending_studio_cmds)
+    }
+
+    /// Returns cumulative CSS in-place fast-patch count applied over TCP.
+    pub fn style_patch_count(&self) -> u64 {
+        self.style_patch_count
+    }
+
+    /// Returns the latest applied [`CompiledDocument`], if any.
+    pub fn last_document(&self) -> Option<&CompiledDocument> {
+        self.last_doc.as_ref()
     }
 
     /// Sends a [`PreviewResponse`] back to `krui serve`, marking disconnected on broken sockets.
@@ -288,6 +307,10 @@ impl PreviewTcpClient {
                 self.pending_panel_inputs.push(ev);
                 true
             }
+            PreviewCommand::Studio(cmd) => {
+                self.pending_studio_cmds.push(cmd);
+                true
+            }
         }
     }
 
@@ -348,9 +371,13 @@ impl PreviewTcpClient {
         let reg = tree
             .preview_registry()
             .unwrap_or_else(|| Rc::new(ScopeRegistry::new()));
+        let mut patched_in_place = false;
         let outcome = match &self.last_doc {
             Some(prev) => match try_hot_patch_compiled_styles_in_place(tree, prev, &doc, &reg) {
-                Ok(Some(cnt)) => Ok(cnt),
+                Ok(Some(cnt)) => {
+                    patched_in_place = true;
+                    Ok(cnt)
+                }
                 Ok(None) => try_reload_compiled_document_with_registry(tree, &doc, reg),
                 Err(err) => Err(err),
             },
@@ -361,6 +388,9 @@ impl PreviewTcpClient {
                 *compile_error = None;
                 self.last_doc = Some(doc);
                 *reload_count += 1;
+                if patched_in_place {
+                    self.style_patch_count += 1;
+                }
                 let _ = self.send_response(&PreviewResponse::Reloaded {
                     node_count,
                     reload_count: *reload_count,

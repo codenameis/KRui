@@ -51,16 +51,17 @@ pub use scene::{
 };
 pub use scene_snapshot::{DynamicSlotBuffer, DynamicSlotOverride, PaintScenePool};
 pub use view_tree::{
-    caret_rect, key_name_for_keydown, next_spatial_focus, prevent_default_key,
+    caret_rect, create_router, key_name_for_keydown, next_spatial_focus, prevent_default_key,
     prevent_default_wheel, route_key, route_key_with_repeat, utf16_to_utf8_offset,
     utf16_to_utf8_range, utf8_to_utf16_offset, utf8_to_utf16_range, A11yId, BranchMountFn,
-    ButtonKind, CalibrationPair, ClickBinding, ClickTarget, EditingState, EditorActionKind,
-    FocusOrigin, FocusState, FocusableCandidate, Hangul2BulsikAutomaton, HangulStep,
-    HoveredCursorKind, ImeEvent, ImeState, InputKind, InputTarget, KeyAction, KeyInfo,
-    KeydownOutcome, Mods, NodeId, PointerButton, PointerEvent, PointerHandler, PointerTarget,
-    SpatialNavDirection, TextEditSnapshot, TextInputHost, TouchCalibrationMatrix, TouchPhaseKind,
-    ViewFragment, ViewTree, ViewportInsets, WheelEvent, WheelHandler, WheelTarget, A11Y_ID_OFFSET,
-    CARET_RIGHT_MARGIN, TOUCH_SLOP_PX,
+    ButtonKind, CalibrationPair, ClickBinding, ClickTarget, DirectiveArgProbe, DirectiveContext,
+    EditingState, EditorActionKind, ElementHandle, FallbackDirectiveArg, FocusOrigin, FocusState,
+    FocusableCandidate,
+    Hangul2BulsikAutomaton, HangulStep, HoveredCursorKind, ImeEvent, ImeState, InputKind,
+    InputTarget, KeyAction, KeyInfo, KeydownOutcome, Mods, NodeId, PointerButton, PointerEvent,
+    PointerHandler, PointerTarget, Router, RouterOutlet, SpatialNavDirection, TextEditSnapshot,
+    TextInputHost, TouchCalibrationMatrix, TouchPhaseKind, ViewFragment, ViewTree, ViewportInsets,
+    WheelEvent, WheelHandler, WheelTarget, A11Y_ID_OFFSET, CARET_RIGHT_MARGIN, TOUCH_SLOP_PX,
 };
 #[cfg(feature = "preview")]
 pub use view_tree::{

@@ -127,6 +127,8 @@ pub struct StaticNodeDesc {
     pub title: Option<&'static str>,
     /// Static `<a href="...">` URL.
     pub link_href: Option<&'static str>,
+    /// Enables FLIP layout reorder animation when inside a keyed `<for>` item.
+    pub animate_flip: bool,
     /// Source `.krui` line number (1-based, preview metadata).
     pub source_line: u32,
     /// Source `.krui` column number (1-based, preview metadata).
@@ -163,6 +165,7 @@ impl StaticNodeDesc {
         placeholder: None,
         title: None,
         link_href: None,
+        animate_flip: false,
         source_line: 0,
         source_column: 0,
     };

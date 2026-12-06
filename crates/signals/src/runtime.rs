@@ -15,6 +15,9 @@ use std::sync::Arc;
 
 pub(crate) type ScopeCleanupEntry = (ScopeId, Option<Arc<AtomicBool>>, Rc<dyn Fn()>);
 
+const MAX_SCOPE_PAUSE_WALK_DEPTH: usize = 1024;
+const CLEANUP_PRUNE_THRESHOLD: usize = 32;
+
 pub(crate) struct ReactiveRuntime {
     pub(crate) runtime_id: crate::session_hub::RuntimeId,
     pub(crate) runtime_tag_bits: u32,
@@ -130,6 +133,33 @@ impl ReactiveRuntime {
             .is_some_and(|s| s.alive && s.generation == id.generation)
     }
 
+    pub(crate) fn is_scope_paused(&self, id: ScopeId) -> bool {
+        if id == ScopeId::ROOT {
+            return false;
+        }
+        let mut cur = Some(id);
+        for _ in 0..MAX_SCOPE_PAUSE_WALK_DEPTH {
+            let Some(sid) = cur else {
+                return false;
+            };
+            if sid == ScopeId::ROOT {
+                return false;
+            }
+            let Some(slot) = self
+                .scopes
+                .get(sid.index as usize)
+                .filter(|s| s.alive && s.generation == sid.generation)
+            else {
+                return false;
+            };
+            if slot.paused {
+                return true;
+            }
+            cur = slot.parent;
+        }
+        false
+    }
+
     pub(crate) fn is_signal_alive(&self, id: SignalId) -> bool {
         self.signals
             .get(id.index as usize)
@@ -227,6 +257,7 @@ impl ReactiveRuntime {
         let (index, generation) = if let Some(idx) = self.free_scopes.pop() {
             let slot = &mut self.scopes[idx as usize];
             slot.alive = true;
+            slot.paused = false;
             slot.parent = effective_parent;
             slot.owned_signals.clear();
             slot.owned_subscribers.clear();
@@ -260,6 +291,7 @@ impl ReactiveRuntime {
             return;
         }
         scope_slot.alive = false;
+        scope_slot.paused = false;
         let (next_scope_gen, scope_saturated) =
             crate::session_hub::bump_preserving_tag(scope_slot.generation);
         scope_slot.generation = next_scope_gen;
@@ -347,7 +379,38 @@ impl ReactiveRuntime {
     }
 }
 
-#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+pub(crate) fn set_scope_paused(scope_id: ScopeId, paused: bool) {
+    if scope_id == ScopeId::ROOT {
+        return;
+    }
+    let Some(sess) = crate::session_hub::session_for_generation(scope_id.generation) else {
+        return;
+    };
+    if let Ok(mut rt) = sess.inner.runtime.try_borrow_mut() {
+        if let Some(slot) = rt
+            .scopes
+            .get_mut(scope_id.index as usize)
+            .filter(|s| s.alive && s.generation == scope_id.generation)
+        {
+            slot.paused = paused;
+        }
+    };
+}
+
+/// Returns `true` if `scope_id` or any live ancestor `Scope` is currently paused (Keep-Alive inactive route).
+pub fn is_scope_paused(scope_id: ScopeId) -> bool {
+    if scope_id == ScopeId::ROOT {
+        return false;
+    }
+    let Some(sess) = crate::session_hub::session_for_generation(scope_id.generation) else {
+        return false;
+    };
+    sess.inner
+        .runtime
+        .try_borrow()
+        .is_ok_and(|rt| rt.is_scope_paused(scope_id))
+}
+
 pub(crate) fn register_scope_cleanup(
     scope_id: ScopeId,
     active_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -355,7 +418,7 @@ pub(crate) fn register_scope_cleanup(
 ) {
     RUNTIME.with(|rt| {
         let mut rt_mut = rt.borrow_mut();
-        if rt_mut.scope_cleanups.len() >= 32 {
+        if rt_mut.scope_cleanups.len() >= CLEANUP_PRUNE_THRESHOLD {
             rt_mut.scope_cleanups.retain(|(_, act, _)| {
                 act.as_ref()
                     .is_none_or(|a| a.load(std::sync::atomic::Ordering::Acquire))

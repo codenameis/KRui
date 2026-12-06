@@ -318,7 +318,7 @@ fn parse_single_tag_attr(
     if attr_raw.is_empty() {
         return Err(err_at(input, attr_start, "Invalid attribute syntax"));
     }
-    let attr_name = if preserve_attr_case {
+    let attr_name = if preserve_attr_case || attr_raw.starts_with("use:") {
         attr_raw.to_string()
     } else {
         attr_raw.to_ascii_lowercase()
@@ -346,6 +346,8 @@ fn parse_single_tag_attr(
                     | "inert"
             )
             || attr_name.starts_with("data-")
+            || attr_name.starts_with("use:")
+            || attr_name.starts_with("animate:")
         {
             return Ok((attr_name, "true".to_string(), AttrSyntax::BareBool, attr_start));
         }

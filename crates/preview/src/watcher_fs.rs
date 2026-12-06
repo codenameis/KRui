@@ -3,18 +3,51 @@
 use krui_compiler::{compile_krui_source_from_path, CompileError, CompiledDocument};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
+
+const ATOMIC_READ_MAX_ATTEMPTS: usize = 4;
+const ATOMIC_READ_RETRY_SLEEP: Duration = Duration::from_millis(5);
 
 pub(crate) enum WorkerFileEvent {
     Compiled(Box<CompiledDocument>),
     Error(CompileError),
 }
 
+pub(crate) fn read_text_with_atomic_retry(path: &Path) -> std::io::Result<String> {
+    let mut last_err = None;
+    for attempt in 0..ATOMIC_READ_MAX_ATTEMPTS {
+        let meta_len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        match std::fs::read_to_string(path) {
+            Ok(s) => {
+                if !s.is_empty() || meta_len == 0 || attempt + 1 >= ATOMIC_READ_MAX_ATTEMPTS {
+                    return Ok(s);
+                }
+            }
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
+                ) && attempt + 1 < ATOMIC_READ_MAX_ATTEMPTS =>
+            {
+                last_err = Some(err);
+            }
+            Err(err) => return Err(err),
+        }
+        std::thread::sleep(ATOMIC_READ_RETRY_SLEEP);
+    }
+    Err(last_err.unwrap_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("Failed to read `{}` after retries", path.display()),
+        )
+    }))
+}
+
 pub(crate) fn compile_worker_event(
     krui_path: &Path,
     cur_src_res: std::io::Result<String>,
     shared_extra: &Arc<Mutex<Vec<PathBuf>>>,
-    prev_ts: &mut Vec<Option<SystemTime>>,
+    prev_fp: &mut Vec<(Option<SystemTime>, u64)>,
 ) -> WorkerFileEvent {
     match cur_src_res {
         Ok(src) => match compile_krui_source_from_path(krui_path, &src) {
@@ -24,7 +57,7 @@ pub(crate) fn compile_worker_event(
                 if let Ok(mut g) = shared_extra.lock() {
                     *g = next_extra.clone();
                 }
-                *prev_ts = collect_timestamps(krui_path, &next_extra);
+                *prev_fp = collect_fingerprints(krui_path, &next_extra);
                 WorkerFileEvent::Compiled(Box::new(doc))
             }
             Err(err) => WorkerFileEvent::Error(err),
@@ -40,17 +73,12 @@ pub(crate) fn compile_worker_event(
     }
 }
 
-pub(crate) fn read_initial_doc(
-    path: &Path,
-) -> (u64, Option<CompiledDocument>, Option<CompileError>) {
-    match std::fs::read_to_string(path) {
-        Ok(src) => {
-            let hash = hash_str(&src);
-            match compile_krui_source_from_path(path, &src) {
-                Ok(doc) => (hash, Some(doc), None),
-                Err(err) => (hash, None, Some(err)),
-            }
-        }
+pub(crate) fn read_initial_doc(path: &Path) -> (Option<CompiledDocument>, Option<CompileError>) {
+    match read_text_with_atomic_retry(path) {
+        Ok(src) => match compile_krui_source_from_path(path, &src) {
+            Ok(doc) => (Some(doc), None),
+            Err(err) => (None, Some(err)),
+        },
         Err(io_err) => {
             let err = CompileError::new(
                 1,
@@ -58,7 +86,7 @@ pub(crate) fn read_initial_doc(
                 format!("Failed to read `{}`: {io_err}", path.display()),
             )
             .with_file(path.to_path_buf());
-            (0, None, Some(err))
+            (None, Some(err))
         }
     }
 }
@@ -70,36 +98,35 @@ pub(crate) fn combine_extra_paths(css: &[PathBuf], components: &[PathBuf]) -> Ve
     out
 }
 
-pub(crate) fn hash_str(s: &str) -> u64 {
+pub(crate) fn hash_bytes(bytes: &[u8]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    s.hash(&mut h);
+    bytes.hash(&mut h);
     h.finish()
 }
 
-pub(crate) fn collect_timestamps(
+fn file_fingerprint(path: &Path) -> (Option<SystemTime>, u64) {
+    let ts = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+    let hash = match std::fs::read(path) {
+        Ok(bytes) if !bytes.is_empty() || ts.is_some() => hash_bytes(&bytes),
+        _ => read_text_with_atomic_retry(path).map_or(0, |s| hash_bytes(s.as_bytes())),
+    };
+    (ts, hash)
+}
+
+/// Computes `(mtime, content_hash)` fingerprints for `.krui`, every linked/imported CSS & component,
+/// and companion `.css` so edits within identical filesystem timestamp granularity never slip through.
+pub(crate) fn collect_fingerprints(
     krui_path: &Path,
-    watched_css_paths: &[PathBuf],
-) -> Vec<Option<SystemTime>> {
-    let mut out = Vec::with_capacity(watched_css_paths.len() + 2);
-    out.push(
-        std::fs::metadata(krui_path)
-            .ok()
-            .and_then(|m| m.modified().ok()),
-    );
-    for css_p in watched_css_paths {
-        out.push(
-            std::fs::metadata(css_p)
-                .ok()
-                .and_then(|m| m.modified().ok()),
-        );
+    extra_paths: &[PathBuf],
+) -> Vec<(Option<SystemTime>, u64)> {
+    let mut out = Vec::with_capacity(extra_paths.len() + 2);
+    out.push(file_fingerprint(krui_path));
+    for extra in extra_paths {
+        out.push(file_fingerprint(extra));
     }
     let companion = krui_path.with_extension("css");
-    out.push(
-        std::fs::metadata(companion)
-            .ok()
-            .and_then(|m| m.modified().ok()),
-    );
+    out.push(file_fingerprint(&companion));
     out
 }
 

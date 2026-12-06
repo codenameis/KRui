@@ -17,6 +17,8 @@ mod derived;
 mod for_key;
 mod frame_clock;
 mod propagation;
+mod resource;
+mod router;
 mod runtime;
 mod scope;
 pub mod session_hub;
@@ -29,8 +31,9 @@ mod waker;
 
 pub use callback::Callback;
 pub use context::{
-    computed, effect, on_frame, provide_service, signal, try_use_service, use_service,
-    use_service_or_default, with_service,
+    computed, effect, on_frame, provide_service, provide_shared, resource, signal,
+    try_use_service, try_use_shared, use_navigator, use_service, use_service_or_default,
+    use_shared, with_service,
 };
 pub use derived::{Computed, Effect};
 pub use for_key::{KruiEqProbe, KruiFallbackEq, KruiFallbackForKey, KruiForKey, KruiForKeyProbe};
@@ -38,8 +41,10 @@ pub use frame_clock::{
     poll_async_tasks, register_async_poller, register_async_poller_with_retention,
     step_analytical_spring, FastPathTransform, FrameClock, FrameTick,
 };
+pub use resource::{register_local_future_spawner, LocalFutureSpawner, Resource};
+pub use router::{Navigator, RouteEntryMeta};
 pub use runtime::{
-    batch, current_scope_id, debug_stats, is_scope_alive, reset_reactive_runtime,
+    batch, current_scope_id, debug_stats, is_scope_alive, is_scope_paused, reset_reactive_runtime,
     total_subscriber_executions, untracked, CallbackId, ComputedId, EffectId, RuntimeStats, Scope,
     ScopeId, SignalId, SubscriberId,
 };

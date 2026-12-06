@@ -44,3 +44,14 @@ pub use browser_backend::BrowserDomBackend;
 pub use krui_ui_types::{CanvasFillRule, CanvasLineCap, CanvasLineJoin};
 pub use mock_backend::{MockDomBackend, MockDomNode};
 pub use tree::{WebBranchMountFn, WebDomTree, WebMount, WebViewFragment};
+
+#[cfg(target_arch = "wasm32")]
+fn spawn_wasm_local_future(fut: std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>) {
+    wasm_bindgen_futures::spawn_local(fut);
+}
+
+/// Registers the `wasm-bindgen-futures` local future executor for `krui_signals::Resource<T>`.
+#[cfg(target_arch = "wasm32")]
+pub fn init_wasm_resource_spawner() {
+    krui_signals::register_local_future_spawner(spawn_wasm_local_future);
+}

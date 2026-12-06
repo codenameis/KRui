@@ -52,6 +52,7 @@ function activate(context) {
   const saveSub = vscode.workspace.onDidSaveTextDocument((doc) => {
     if (!activeSession || doc.uri.scheme !== "file") return;
     if (isLiveSourceFile(doc.fileName)) {
+      activeSession.sendBufferUpdate(doc.fileName, doc.getText());
       activeSession.sendBufferSaved(doc.fileName);
     }
   });
@@ -238,6 +239,7 @@ function connectBridgeSocket(ctx, hostPort) {
         ctx.sendBufferUpdate(doc.fileName, doc.getText());
       }
     }
+    ctx.sendPacket(OP.STUDIO_JSON, Buffer.from(JSON.stringify({ cmd: "requestSync" }), "utf8"));
   });
   sock.on("data", (chunk) => {
     ctx.rxBuf = Buffer.concat([ctx.rxBuf, chunk]);
@@ -390,6 +392,7 @@ function renderWebviewHtml(context, webview, initialTheme, initialFrame) {
   const mediaRoot = path.join(context.extensionPath, "media");
   const htmlPath = path.join(mediaRoot, "webview.html");
   const cssUri = webview.asWebviewUri(vscode.Uri.file(path.join(mediaRoot, "webview.css")));
+  const studioJsUri = webview.asWebviewUri(vscode.Uri.file(path.join(mediaRoot, "webview_studio.js")));
   const jsUri = webview.asWebviewUri(vscode.Uri.file(path.join(mediaRoot, "webview.js")));
   const nonce = crypto.randomBytes(16).toString("hex");
   return fs
@@ -397,6 +400,7 @@ function renderWebviewHtml(context, webview, initialTheme, initialFrame) {
     .replaceAll("{{cspSource}}", webview.cspSource)
     .replaceAll("{{nonce}}", nonce)
     .replaceAll("{{cssUri}}", String(cssUri))
+    .replaceAll("{{studioJsUri}}", String(studioJsUri))
     .replaceAll("{{jsUri}}", String(jsUri))
     .replaceAll("{{initialTheme}}", escapeHtmlAttr(initialTheme))
     .replaceAll("{{initialFrame}}", escapeHtmlAttr(initialFrame));

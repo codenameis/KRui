@@ -11,7 +11,7 @@ pub(crate) mod style_bridge;
 
 pub(crate) use controls::{a11y, select_popup};
 pub(crate) use controls::{form_submit, semantics};
-pub(crate) use dom::{control_flow, media_nodes, node};
+pub(crate) use dom::{control_flow, directives, media_nodes, node, router_outlet};
 pub(crate) use dom::{lifecycle::unmount_node_subtree, sparse_tables};
 #[cfg(feature = "preview")]
 pub(crate) use dom::{preview_inspect, preview_remount};
@@ -28,13 +28,14 @@ pub(crate) use paint_scene::{
     tooltip_paint,
 };
 pub(crate) use style_bridge::{
-    clip_path_resolve, clip_shape, content_box, keyframes_driver, layout_modes, pointer_vars,
-    pseudo_sync, transitions, transitions_layout,
+    clip_path_resolve, clip_shape, content_box, flip, keyframes_driver, layout_modes,
+    pointer_vars, pseudo_sync, transitions, transitions_layout,
 };
 pub(crate) use style_bridge::{insets, sync};
 
 pub use a11y::{A11yId, A11Y_ID_OFFSET};
 pub use control_flow::BranchMountFn;
+pub use directives::{DirectiveArgProbe, DirectiveContext, ElementHandle, FallbackDirectiveArg};
 pub use form_submit::ButtonKind;
 pub use grapheme::TextEditSnapshot;
 pub use hangul_automaton::{Hangul2BulsikAutomaton, HangulStep};
@@ -51,6 +52,7 @@ pub use node::{
     ClickBinding, ClickTarget, FocusOrigin, HoveredCursorKind, ImeState, InputTarget, NodeId,
     ViewFragment,
 };
+pub use router_outlet::{create_router, Router, RouterOutlet};
 pub use pointer_events::{
     prevent_default_wheel, PointerButton, PointerEvent, PointerHandler, PointerTarget, WheelEvent,
     WheelHandler, WheelTarget,

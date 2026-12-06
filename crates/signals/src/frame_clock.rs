@@ -189,7 +189,7 @@ fn run_session_frame_callbacks(dt_seconds: f32) {
         return;
     }
     for entry in &mut taken {
-        if is_scope_alive(entry.scope_id) {
+        if is_scope_alive(entry.scope_id) && !crate::is_scope_paused(entry.scope_id) {
             let scope = crate::Scope::from_id(entry.scope_id);
             let cb = &mut entry.callback;
             scope.run(|| cb(dt_seconds));
@@ -281,7 +281,11 @@ impl FrameClock {
         let _ = poll_async_tasks();
         self.active_checks
             .iter()
-            .any(|entry| is_scope_alive(entry.scope_id) && (entry.check)())
+            .any(|entry| {
+                is_scope_alive(entry.scope_id)
+                    && !crate::is_scope_paused(entry.scope_id)
+                    && (entry.check)()
+            })
     }
 
     /// Advances the frame clock by `dt_seconds`, draining completed async tasks, pruning disposed
@@ -306,7 +310,7 @@ impl FrameClock {
 
         batch(|| {
             for entry in &mut self.callbacks {
-                if is_scope_alive(entry.scope_id) {
+                if is_scope_alive(entry.scope_id) && !crate::is_scope_paused(entry.scope_id) {
                     let scope = crate::Scope::from_id(entry.scope_id);
                     let cb = &mut entry.callback;
                     scope.run(|| cb(tick_info));

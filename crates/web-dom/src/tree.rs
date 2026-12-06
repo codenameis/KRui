@@ -15,26 +15,61 @@ use std::sync::Arc;
 pub type WebBranchMountFn =
     std::rc::Rc<dyn Fn(&mut WebDomTree, Option<DomNodeId>) -> Vec<DomNodeId>>;
 
-type FragmentBuilder = Box<dyn FnOnce(&mut WebDomTree, Option<DomNodeId>) -> Vec<DomNodeId>>;
+type WebOnceFragmentFn = Box<dyn FnOnce(&mut WebDomTree, Option<DomNodeId>) -> Vec<DomNodeId>>;
+
+enum WebFragmentMountInner {
+    Once(WebOnceFragmentFn),
+    Repeatable(WebBranchMountFn),
+}
 
 /// Compiled UI fragment produced by `krui!` / `include_krui!` for `WebDomTree`.
 pub struct WebViewFragment {
-    builder: FragmentBuilder,
+    builder: WebFragmentMountInner,
 }
 
 impl WebViewFragment {
-    /// Creates a [`WebViewFragment`] wrapping a macro-emitted node builder closure.
+    /// Creates a [`WebViewFragment`] wrapping a one-shot node builder closure.
     pub fn new(
         f: impl FnOnce(&mut WebDomTree, Option<DomNodeId>) -> Vec<DomNodeId> + 'static,
     ) -> Self {
         Self {
-            builder: Box::new(f),
+            builder: WebFragmentMountInner::Once(Box::new(f)),
         }
+    }
+
+    /// Creates a reusable [`WebViewFragment`] from an `Fn` mount closure (`RouterOutlet` parity).
+    pub fn repeatable(
+        f: impl Fn(&mut WebDomTree, Option<DomNodeId>) -> Vec<DomNodeId> + 'static,
+    ) -> Self {
+        Self {
+            builder: WebFragmentMountInner::Repeatable(Rc::new(f)),
+        }
+    }
+
+    /// Returns `true` when this fragment can be remounted repeatedly without re-running setup.
+    #[must_use]
+    pub fn is_repeatable(&self) -> bool {
+        matches!(self.builder, WebFragmentMountInner::Repeatable(_))
     }
 
     /// Mounts this fragment into `tree` under `parent`, returning top-level DOM node ids.
     pub fn mount(self, tree: &mut WebDomTree, parent: Option<DomNodeId>) -> Vec<DomNodeId> {
-        (self.builder)(tree, parent)
+        match self.builder {
+            WebFragmentMountInner::Once(f) => f(tree, parent),
+            WebFragmentMountInner::Repeatable(f) => f(tree, parent),
+        }
+    }
+
+    /// Remounts a `Repeatable` fragment without consuming `self`; returns `None` for one-shot fragments.
+    pub fn mount_retained(
+        &self,
+        tree: &mut WebDomTree,
+        parent: Option<DomNodeId>,
+    ) -> Option<Vec<DomNodeId>> {
+        match &self.builder {
+            WebFragmentMountInner::Once(_) => None,
+            WebFragmentMountInner::Repeatable(f) => Some(f(tree, parent)),
+        }
     }
 }
 
@@ -90,6 +125,7 @@ pub(crate) struct NodeMeta {
     pub(crate) html_id: Option<String>,
     pub(crate) paint_translate: [f32; 3],
     pub(crate) paint_scale: [f32; 2],
+    pub(crate) animate_flip: bool,
 }
 
 impl Default for NodeMeta {
@@ -106,6 +142,7 @@ impl Default for NodeMeta {
             html_id: None,
             paint_translate: [0.0, 0.0, 0.0],
             paint_scale: [1.0, 1.0],
+            animate_flip: false,
         }
     }
 }
@@ -149,6 +186,8 @@ impl WebDomTree {
 
     /// Creates a `WebDomTree` backed by an explicit [`DomBackend`] (useful for unit tests).
     pub fn with_backend(backend: Box<dyn DomBackend>) -> Self {
+        #[cfg(target_arch = "wasm32")]
+        crate::init_wasm_resource_spawner();
         Self {
             inner: Rc::new(RefCell::new(WebDomInner {
                 backend,
@@ -175,6 +214,12 @@ impl WebDomTree {
     pub fn with_backend_mut<R>(&mut self, f: impl FnOnce(&mut dyn DomBackend) -> R) -> R {
         let mut guard = self.inner.borrow_mut();
         f(guard.backend.as_mut())
+    }
+
+    /// Marks `id` as participating in keyed `<for>` FLIP reorder animations.
+    pub fn set_node_animate_flip(&mut self, id: DomNodeId, enabled: bool) {
+        let mut guard = self.inner.borrow_mut();
+        guard.nodes.entry(id).or_default().animate_flip = enabled;
     }
 
     /// Returns the live browser `web_sys::Element` for `id`, if mounted under [`crate::BrowserDomBackend`].
@@ -317,6 +362,7 @@ impl WebDomTree {
                 html_id: html_id.map(str::to_string),
                 paint_translate: [0.0, 0.0, 0.0],
                 paint_scale: [1.0, 1.0],
+                animate_flip: false,
             },
         );
         match parent {

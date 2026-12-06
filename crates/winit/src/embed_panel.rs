@@ -1,10 +1,12 @@
 //! Embedded IDE side-panel runner streaming real `krui-renderer` framebuffers over TCP.
 
 use crate::embed_panel_input::apply_panel_input_event;
+use crate::embed_panel_studio::EmbeddedPanelStudioState;
 use crate::ime_adapter::{sync_ime_host_with_sink, RecordedImeSink, WinitImeStateCache};
 use crate::preview::{
     encode_rle_rgba_frame, CompileError, DevFileWatcher, DeviceFramePreset, PanelFrameState,
-    PanelInputEvent, PreviewResponse, PreviewTcpClient, KRUI_EMBED_PANEL_ENV, KRUI_SERVE_ADDR_ENV,
+    PanelInputEvent, PreviewResponse, PreviewTcpClient, StudioCommand, StudioSnapshot,
+    KRUI_EMBED_PANEL_ENV, KRUI_SERVE_ADDR_ENV,
 };
 use crate::session::EngineSession;
 use crate::window_helpers::WindowEventHooks;
@@ -61,6 +63,7 @@ pub struct EmbeddedPanelDriver<H: WindowEventHooks> {
     has_emitted_first_frame: bool,
     force_refresh: bool,
     last_tick: Instant,
+    studio: EmbeddedPanelStudioState,
 }
 
 impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
@@ -93,6 +96,13 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
             return None;
         }
         let base_size = (session.width.max(1), session.height.max(1));
+        let mut studio = EmbeddedPanelStudioState::default();
+        studio
+            .viewport
+            .set_custom_size(base_size.0, base_size.1);
+        if let Some(w) = &watcher {
+            studio.sync_doc_meta(w.last_document());
+        }
         Some(Self {
             session,
             hooks,
@@ -108,6 +118,7 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
             has_emitted_first_frame: false,
             force_refresh: true,
             last_tick: Instant::now(),
+            studio,
         })
     }
 
@@ -150,15 +161,18 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
         false
     }
 
-    fn poll_tcp_and_inputs(&mut self) -> (bool, Vec<PanelInputEvent>) {
+    fn poll_tcp_and_inputs(&mut self) -> (bool, Vec<PanelInputEvent>, Vec<StudioCommand>) {
         if let Some(w) = &mut self.watcher {
             let tree = &mut self.session.tree;
             let changed = self
                 .session
                 .reactive_session
                 .enter(|| w.poll_and_patch(tree).is_some());
-            let inputs = w.drain_panel_inputs();
-            return (changed, inputs);
+            if changed {
+                self.studio.sync_doc_meta(w.last_document());
+                self.studio.inspector.rebind_after_reload(tree);
+            }
+            return (changed, w.drain_panel_inputs(), w.drain_studio_commands());
         }
         if let Some(c) = &mut self.fallback_client {
             let tree = &mut self.session.tree;
@@ -168,10 +182,13 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
                 .session
                 .reactive_session
                 .enter(|| c.poll(tree, err_slot, cnt_slot));
-            let inputs = c.drain_panel_inputs();
-            return (changed, inputs);
+            if changed {
+                self.studio.sync_doc_meta(c.last_document());
+                self.studio.inspector.rebind_after_reload(tree);
+            }
+            return (changed, c.drain_panel_inputs(), c.drain_studio_commands());
         }
-        (false, Vec::new())
+        (false, Vec::new(), Vec::new())
     }
 
     fn active_device_frame(&self) -> Option<DeviceFramePreset> {
@@ -230,6 +247,7 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
                 build_us,
             );
         }
+        self.studio.decorate_overlays(&self.session.tree, scene);
     }
 
     fn send_panel_frame(&mut self, state: PanelFrameState) -> bool {
@@ -238,6 +256,18 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
         }
         if let Some(c) = &mut self.fallback_client {
             return c.send_response(&PreviewResponse::PanelFrame(state)).is_ok();
+        }
+        false
+    }
+
+    fn send_studio_sync(&mut self, snapshot: StudioSnapshot) -> bool {
+        if let Some(w) = &mut self.watcher {
+            return w.send_studio_sync(snapshot);
+        }
+        if let Some(c) = &mut self.fallback_client {
+            return c
+                .send_response(&PreviewResponse::StudioSync(Box::new(snapshot)))
+                .is_ok();
         }
         false
     }
@@ -369,11 +399,20 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
             .session
             .reactive_session
             .enter(krui_signals::poll_async_tasks);
-        let (tcp_changed, inputs) = self.poll_tcp_and_inputs();
+        let (tcp_changed, inputs, studio_cmds) = self.poll_tcp_and_inputs();
         if self.is_disconnected() {
             return Err(PanelDisconnectedError);
         }
         let active_frame = self.active_device_frame();
+        let has_studio_cmds = !studio_cmds.is_empty();
+        if self.studio.apply_commands(
+            studio_cmds,
+            &mut self.session,
+            &mut self.base_size,
+            active_frame.is_some(),
+        ) {
+            self.force_refresh = true;
+        }
         let had_inputs = !inputs.is_empty();
         for ev in inputs {
             let outcome = apply_panel_input_event(
@@ -391,6 +430,12 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
         }
         let tick_effect = self.hooks.on_tick(&mut self.session);
         self.apply_hook_effect(tick_effect);
+        if tcp_changed || has_studio_cmds || !self.has_emitted_first_frame {
+            self.force_refresh = true;
+            self.studio.dirty_sync = true;
+        } else if had_inputs || async_active {
+            self.studio.dirty_sync = true;
+        }
 
         let has_anim = self
             .session
@@ -401,11 +446,31 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
             || self.force_refresh
             || tcp_changed
             || had_inputs
+            || has_studio_cmds
             || async_active
             || has_anim
             || self.session.tree.is_paint_dirty();
         if dirty {
             self.render_and_emit_frame(dt);
+        }
+        if self.studio.dirty_sync {
+            let compile_err = self
+                .watcher
+                .as_ref()
+                .and_then(DevFileWatcher::last_compile_error)
+                .or(self.fallback_compile_error.as_ref());
+            let style_patches = self
+                .watcher
+                .as_ref()
+                .map_or(0, DevFileWatcher::style_patch_count);
+            let snap = self.studio.build_snapshot(
+                &self.session,
+                compile_err,
+                self.active_reload_count(),
+                style_patches,
+            );
+            self.studio.dirty_sync = false;
+            let _ = self.send_studio_sync(snap);
         }
         Ok(dirty)
     }

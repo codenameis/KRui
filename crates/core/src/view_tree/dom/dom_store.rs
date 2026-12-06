@@ -583,4 +583,31 @@ impl DomStore {
     pub(crate) fn clear_transitions(&mut self) {
         self.sparse.clear_transitions();
     }
+
+    #[inline]
+    pub(crate) fn clear_container_unit_cache(&mut self) {
+        for entry in self.sparse.pseudo_pointer.values_mut() {
+            entry.container_unit_px = (None, None);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn push_directive_scope(&mut self, id: NodeId, scope: Scope) {
+        self.sparse.directive_scopes.entry(id).or_default().push(scope);
+    }
+
+    #[inline]
+    pub(crate) fn record_flip_origin(&mut self, id: NodeId, origin: (f32, f32)) {
+        self.sparse.pending_flip_origins.insert(id, origin);
+    }
+
+    #[inline]
+    pub(crate) fn has_pending_flip_origins(&self) -> bool {
+        !self.sparse.pending_flip_origins.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn take_pending_flip_origins(&mut self) -> Vec<(NodeId, (f32, f32))> {
+        self.sparse.pending_flip_origins.drain().collect()
+    }
 }

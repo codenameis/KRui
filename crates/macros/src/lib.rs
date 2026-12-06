@@ -17,6 +17,7 @@
 
 mod codegen;
 mod codegen_control_flow;
+mod codegen_directives;
 mod codegen_events;
 mod codegen_rich_text;
 mod codegen_slots;

@@ -42,13 +42,15 @@ pub use krui_charts as charts;
 pub use krui_ui_types::{
     apply_color_alpha, assert_allow_from_app_state, assert_allow_on_frame,
     assert_view_tree_backend, prevent_default_key, prevent_default_wheel, AllowFromAppState,
-    AllowOnFrame, BackendBranchMountFn, BatchMarker, BatchRect, BatchSegment, ButtonKind,
-    CanvasCommand, CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop,
-    CanvasLineCap, CanvasLineJoin, CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint,
-    CanvasTextAlign, ClickBinding, ClickTarget, DecodedImage, ExternalTextureId, ImageId,
-    ImageSource, InputKind, InputTarget, KeydownOutcome, KruiComponent, LayoutRect, Mods,
-    PathSegment, PointerButton, PointerEvent, PointerHandler, PointerTarget, Size, SvgColor,
-    SvgVectorOp, SvgVectorTemplate, ViewTreeBackend, WheelEvent, WheelHandler, WheelTarget,
+    AllowOnFrame, BackendBranchMountFn, BareDirectiveUnitArg, BareDirectiveZeroArg, BatchMarker,
+    BatchRect, BatchSegment, ButtonKind, CanvasCommand, CanvasContext2D, CanvasDraw,
+    CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
+    CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign, ClickBinding,
+    ClickTarget, DecodedImage, DirectiveControl, ExternalTextureId, ImageId, ImageSource,
+    InputKind, InputTarget, IntoDirectiveControl, InvokeBareDirective, KeydownOutcome,
+    KruiComponent, LayoutRect, Mods, PathSegment, PointerButton, PointerEvent, PointerHandler,
+    PointerTarget, Size, SvgColor, SvgVectorOp, SvgVectorTemplate, ViewTreeBackend, WheelEvent,
+    WheelHandler, WheelTarget,
 };
 #[cfg(feature = "preview")]
 pub use krui_ui_types::{ActionMeta, FieldMeta, FieldRole, FieldValueKind};
@@ -57,13 +59,14 @@ pub use krui_ui_types::{ActionMeta, FieldMeta, FieldRole, FieldValueKind};
 pub use krui_a11y::{A11yNodeDescriptor, AccessibilityEngine, SemanticRole};
 #[cfg(feature = "native-engine")]
 pub use krui_core::{
-    caret_rect, collect_widget_hotspots, key_name_for_keydown, next_spatial_focus, route_key,
-    route_key_with_repeat, utf16_to_utf8_offset, utf16_to_utf8_range, utf8_to_utf16_offset,
-    utf8_to_utf16_range, validate_external_file_path, A11yId, ActiveBackendKind, CalibrationPair,
-    DrawPrimitive, DynamicSlotBuffer, DynamicSlotOverride, EditingState, EditorActionKind,
-    ExtensibleEvent, FocusOrigin, FocusState, FocusableCandidate, FrameDamageOutput,
-    FrameRenderStats, GpuResourceLimits, Hangul2BulsikAutomaton, HangulStep, HoveredCursorKind,
-    ImeEvent, ImeState, KeyAction, KeyInfo, PaintScene, PaintScenePool, RenderBackendPreference,
+    caret_rect, collect_widget_hotspots, create_router, key_name_for_keydown, next_spatial_focus,
+    route_key, route_key_with_repeat, utf16_to_utf8_offset, utf16_to_utf8_range,
+    utf8_to_utf16_offset, utf8_to_utf16_range, validate_external_file_path, A11yId,
+    ActiveBackendKind, CalibrationPair, DirectiveContext, DrawPrimitive, DynamicSlotBuffer,
+    DynamicSlotOverride, EditingState, EditorActionKind, ElementHandle, ExtensibleEvent,
+    FocusOrigin, FocusState, FocusableCandidate, FrameDamageOutput, FrameRenderStats,
+    GpuResourceLimits, Hangul2BulsikAutomaton, HangulStep, HoveredCursorKind, ImeEvent, ImeState,
+    KeyAction, KeyInfo, PaintScene, PaintScenePool, RenderBackendPreference, Router, RouterOutlet,
     SceneBuildPerfStats, ScrollShiftHint, SpatialNavDirection, TextEditSnapshot, TextInputHost,
     TouchCalibrationMatrix, TouchPhaseKind, ViewportInsets, WidgetActionBinding, WidgetHotspot,
     WidgetRenderConfig, WidgetSizeClass, WidgetSnapshot, A11Y_ID_OFFSET, MAX_WIDGET_EDGE_PX,
@@ -99,14 +102,16 @@ pub use krui_renderer::{
 #[cfg(all(feature = "native-engine", not(feature = "desktop")))]
 pub use krui_renderer::{AdaptiveRenderer, RendererBackend, TinySkiaRenderer};
 pub use krui_signals::{
-    batch, computed, current_runtime_id, current_wake_handle, debug_stats, effect, on_frame,
-    poll_async_tasks, provide_service, register_async_poller, reset_reactive_runtime, set_ui_waker,
-    signal, step_analytical_spring, total_subscriber_executions, try_use_service, untracked,
-    use_service, use_service_or_default, wake_ui_loop, with_krui_for_source, with_service,
-    Callback, CallbackId, Computed, ComputedId, Effect, EffectId, FastPathTransform, FrameClock,
-    FrameTick, IntoKruiTemplateScalar, KruiBoolCondition, KruiEqProbe, KruiFallbackEq,
-    KruiFallbackForKey, KruiForKey, KruiForKeyProbe, KruiIterableSource, KruiLoopItem,
-    KruiTemplateScalar, ReactiveSession, RuntimeId, RuntimeStats, Scope, ScopeId,
+    batch, computed, current_runtime_id, current_wake_handle, debug_stats, effect, is_scope_paused,
+    on_frame, poll_async_tasks, provide_service, provide_shared, register_async_poller,
+    register_local_future_spawner, reset_reactive_runtime, resource, set_ui_waker, signal,
+    step_analytical_spring, total_subscriber_executions, try_use_service, try_use_shared,
+    untracked, use_navigator, use_service, use_service_or_default, use_shared, wake_ui_loop,
+    with_krui_for_source, with_service, Callback, CallbackId, Computed, ComputedId, Effect,
+    EffectId, FastPathTransform, FrameClock, FrameTick, IntoKruiTemplateScalar,
+    KruiBoolCondition, KruiEqProbe, KruiFallbackEq, KruiFallbackForKey, KruiForKey, KruiForKeyProbe,
+    KruiIterableSource, KruiLoopItem, KruiTemplateScalar, LocalFutureSpawner, Navigator,
+    ReactiveSession, Resource, RouteEntryMeta, RuntimeId, RuntimeStats, Scope, ScopeId,
     SessionWakeHandle, Signal, SignalId, SubscriberId, UiWaker,
 };
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
@@ -403,4 +408,40 @@ pub mod __wave2_compile_fail_guards {
     /// }
     /// ```
     pub fn mixed_quoted_bindings() {}
+}
+
+#[doc(hidden)]
+pub mod __wave3_compile_fail_guards {
+    /// Rejects quoted `use:*` directive bindings (`use:foo="{bar}"`).
+    ///
+    /// ```compile_fail
+    /// use krui::*;
+    /// fn foo(_ctx: DirectiveContext, _val: i32) {}
+    /// fn main() {
+    ///     let bar = Signal::new(1_i32);
+    ///     let _a = krui!(r#"<div use:foo="{bar}" />"#);
+    /// }
+    /// ```
+    pub fn quoted_use_directive_forbidden() {}
+
+    /// Rejects `animate:flip` outside a keyed `<for>` item (`<div><span animate:flip /></div>`).
+    ///
+    /// ```compile_fail
+    /// use krui::*;
+    /// fn main() {
+    ///     let _a = krui!(r#"<div><span animate:flip /></div>"#);
+    /// }
+    /// ```
+    pub fn animate_flip_outside_for_forbidden() {}
+
+    /// Rejects `animate:flip` inside a keyless `<for each={items}>` loop.
+    ///
+    /// ```compile_fail
+    /// use krui::*;
+    /// fn main() {
+    ///     let items = Signal::new(vec![1_i32, 2]);
+    ///     let _a = krui!(r#"<ul><for each={item in items}><li animate:flip>{item}</li></for></ul>"#);
+    /// }
+    /// ```
+    pub fn animate_flip_keyless_for_forbidden() {}
 }

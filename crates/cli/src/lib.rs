@@ -21,21 +21,24 @@ mod args;
 mod panel_bridge;
 pub mod panel_codec;
 mod panel_json;
+pub mod panel_studio;
+pub mod panel_studio_json;
 mod process_stage;
 
 pub use adb::{try_setup_adb_reverse, try_setup_adb_reverse_with_bin};
 pub use args::{
     default_krui_path_for_target, parse_cli_args, resolve_effective_target, usage_text,
-    CliParseError, ServeOptions,
+    CliParseError, ServeOptions, StudioServeConfig,
 };
 pub use panel_bridge::PanelBridgeServer;
+pub use panel_studio::StandalonePanelStudioHost;
 pub use process_stage::*;
 
-use krui_compiler::{
-    compile_krui_source_with_virtual_buffers, encode_compiled_document, CompileError,
-    VirtualBufferMap,
+use krui_compiler::{encode_compiled_document, CompileError, VirtualBufferMap};
+use krui_preview::{
+    compile_studio_krui_source, DeviceFramePreset, PreviewCommand, PreviewResponse,
+    PreviewTcpServer,
 };
-use krui_preview::{DeviceFramePreset, PreviewCommand, PreviewResponse, PreviewTcpServer};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -49,10 +52,11 @@ pub struct ServeSession {
     watched_css: Vec<PathBuf>,
     watched_components: Vec<PathBuf>,
     watched_rust_root: PathBuf,
-    timestamps: HashMap<PathBuf, Option<SystemTime>>,
+    fingerprints: HashMap<PathBuf, (Option<SystemTime>, u64)>,
     rust_timestamps: HashMap<PathBuf, Option<SystemTime>>,
     virtual_buffers: VirtualBufferMap,
     last_initial_error: Option<CompileError>,
+    isolate_component: Option<String>,
 }
 
 impl ServeSession {
@@ -98,17 +102,23 @@ impl ServeSession {
             watched_css: Vec::new(),
             watched_components: Vec::new(),
             watched_rust_root,
-            timestamps: HashMap::new(),
+            fingerprints: HashMap::new(),
             rust_timestamps: HashMap::new(),
             virtual_buffers: HashMap::new(),
             last_initial_error: None,
+            isolate_component: None,
         };
         if let Err(err) = session.compile_and_broadcast() {
             session.last_initial_error = Some(err);
         }
-        session.refresh_timestamps();
+        session.refresh_file_fingerprints();
         session.refresh_rust_timestamps();
         Ok(session)
+    }
+
+    /// Configures an optional `<component name="...">` isolation override for compilations.
+    pub fn set_isolate_component(&mut self, component: Option<String>) {
+        self.isolate_component = component.filter(|s| !s.trim().is_empty());
     }
 
     /// Returns the watched root `.krui` path for this `ServeSession`.
@@ -146,10 +156,21 @@ impl ServeSession {
     /// Compiles `watched_krui` (using unsaved `virtual_buffers` first, then disk) and broadcasts
     /// either `PreviewCommand::Reload(ir_bytes)` or `PreviewCommand::CompileError(err)`.
     pub fn compile_and_broadcast(&mut self) -> Result<usize, CompileError> {
-        match compile_krui_source_with_virtual_buffers(
-            &self.watched_krui,
-            None,
-            &self.virtual_buffers,
+        let src = read_text_with_vbuf_retry(&self.watched_krui, &self.virtual_buffers).map_err(
+            |e| {
+                CompileError::new(
+                    1,
+                    1,
+                    format!("Failed to read `{}`: {e}", self.watched_krui.display()),
+                )
+                .with_file(self.watched_krui.clone())
+            },
+        )?;
+        match compile_studio_krui_source(
+            Some(&self.watched_krui),
+            &src,
+            Some(&self.virtual_buffers),
+            self.isolate_component.as_deref(),
         ) {
             Ok(doc) => {
                 self.watched_css = doc.external_css_paths.clone();
@@ -158,11 +179,13 @@ impl ServeSession {
                     .map_err(|e| CompileError::new(1, 1, e.to_string()))?;
                 let byte_len = bytes.len();
                 self.server.broadcast(&PreviewCommand::Reload(bytes));
+                self.refresh_file_fingerprints();
                 Ok(byte_len)
             }
             Err(err) => {
                 self.server
                     .broadcast(&PreviewCommand::CompileError(err.clone()));
+                self.refresh_file_fingerprints();
                 Err(err)
             }
         }
@@ -179,17 +202,31 @@ impl ServeSession {
         self.server.poll_responses()
     }
 
-    /// Checks watched `.krui` and `.css` files for timestamp changes and triggers `compile_and_broadcast`
-    /// when a file is saved or removed.
+    /// Checks watched `.krui` and `.css` files for mtime or content changes and broadcasts updates.
     pub fn poll_file_changes(&mut self) -> Option<Result<usize, CompileError>> {
         self.server.accept_pending();
-        if !self.has_timestamp_changed() {
+        let tracked = tracked_doc_paths(
+            &self.watched_krui,
+            &self.watched_css,
+            &self.watched_components,
+        );
+        let cur = collect_path_fingerprints(&tracked);
+        if cur == self.fingerprints {
             return None;
         }
-        self.refresh_timestamps();
+        self.fingerprints = cur;
         let res = self.compile_and_broadcast();
-        self.refresh_timestamps();
         Some(res)
+    }
+
+    /// Recomputes disk `(mtime, content_hash)` fingerprints for all tracked `.krui` and `.css` files.
+    pub fn refresh_file_fingerprints(&mut self) {
+        let tracked = tracked_doc_paths(
+            &self.watched_krui,
+            &self.watched_css,
+            &self.watched_components,
+        );
+        self.fingerprints = collect_path_fingerprints(&tracked);
     }
 
     /// Checks watched `.rs` / `Cargo.toml` files under the target directory and returns `true`
@@ -203,37 +240,89 @@ impl ServeSession {
         true
     }
 
-    fn tracked_paths(&self) -> Vec<PathBuf> {
-        let cap = self.watched_css.len() + self.watched_components.len() + 2;
-        let mut paths = Vec::with_capacity(cap);
-        paths.push(self.watched_krui.clone());
-        paths.extend(self.watched_css.iter().cloned());
-        paths.extend(self.watched_components.iter().cloned());
-        paths.push(self.watched_krui.with_extension("css"));
-        paths
-    }
-
-    fn has_timestamp_changed(&self) -> bool {
-        for p in self.tracked_paths() {
-            let current = std::fs::metadata(&p).ok().and_then(|m| m.modified().ok());
-            if self.timestamps.get(&p).copied().flatten() != current {
-                return true;
-            }
-        }
-        false
-    }
-
-    fn refresh_timestamps(&mut self) {
-        self.timestamps.clear();
-        for p in self.tracked_paths() {
-            let current = std::fs::metadata(&p).ok().and_then(|m| m.modified().ok());
-            self.timestamps.insert(p, current);
-        }
-    }
-
     fn refresh_rust_timestamps(&mut self) {
         self.rust_timestamps = collect_rust_timestamps(&self.watched_rust_root);
     }
+}
+
+pub(crate) fn tracked_doc_paths(
+    watched_krui: &Path,
+    watched_css: &[PathBuf],
+    watched_components: &[PathBuf],
+) -> Vec<PathBuf> {
+    let cap = watched_css.len() + watched_components.len() + 2;
+    let mut paths = Vec::with_capacity(cap);
+    paths.push(watched_krui.to_path_buf());
+    paths.extend(watched_css.iter().cloned());
+    paths.extend(watched_components.iter().cloned());
+    paths.push(watched_krui.with_extension("css"));
+    paths
+}
+
+pub(crate) fn collect_path_fingerprints(
+    paths: &[PathBuf],
+) -> HashMap<PathBuf, (Option<SystemTime>, u64)> {
+    let mut map = HashMap::with_capacity(paths.len());
+    for p in paths {
+        map.insert(p.clone(), file_fingerprint_with_retry(p));
+    }
+    map
+}
+
+fn file_fingerprint_with_retry(path: &Path) -> (Option<SystemTime>, u64) {
+    let ts = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+    let mut hash = 0_u64;
+    for attempt in 0..4 {
+        match std::fs::read(path) {
+            Ok(bytes) if !bytes.is_empty() || ts.is_some() => {
+                hash = hash_bytes(&bytes);
+                break;
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
+                ) && attempt < 3 =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            _ => break,
+        }
+    }
+    (ts, hash)
+}
+
+fn hash_bytes(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
+}
+
+fn read_text_with_vbuf_retry(path: &Path, vbufs: &VirtualBufferMap) -> std::io::Result<String> {
+    let needle = normalize_virtual_key(path);
+    if let Some((_, content)) = vbufs.iter().find(|(k, _)| normalize_virtual_key(k) == needle) {
+        return Ok(content.clone());
+    }
+    let mut last_err = None;
+    for attempt in 0..4 {
+        let meta_len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        match std::fs::read_to_string(path) {
+            Ok(s) if !s.is_empty() || meta_len == 0 || attempt == 3 => return Ok(s),
+            Ok(_) => std::thread::sleep(Duration::from_millis(5)),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
+                ) && attempt < 3 =>
+            {
+                last_err = Some(e);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "unreadable")))
 }
 
 fn infer_rust_watch_root(krui_path: &Path) -> PathBuf {
@@ -311,13 +400,20 @@ fn visit_rs_files(dir: &Path, depth: usize, out: &mut HashMap<PathBuf, Option<Sy
     }
 }
 
-fn normalize_virtual_key(path: &Path) -> String {
+pub(crate) fn normalize_virtual_key(path: &Path) -> String {
     let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let s = resolved.to_string_lossy().replace('\\', "/");
-    if cfg!(windows) {
-        s.to_ascii_lowercase()
+    let raw = resolved.to_string_lossy().replace('\\', "/");
+    let clean = if raw.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("//?/unc/")) {
+        format!("//{}", &raw[8..])
+    } else if raw.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("//?/")) {
+        raw[4..].to_string()
     } else {
-        s
+        raw
+    };
+    if cfg!(windows) {
+        clean.to_ascii_lowercase()
+    } else {
+        clean
     }
 }
 
@@ -325,7 +421,7 @@ fn normalize_virtual_key(path: &Path) -> String {
 pub fn run_serve(mut opts: ServeOptions) -> Result<(), String> {
     let (inferred_example, watch_path) = resolve_effective_target(&opts);
     opts.example = inferred_example;
-    if opts.panel {
+    if opts.panel || opts.studio.as_ref().is_some_and(|s| s.explicit_studio) {
         return panel_bridge::run_panel_serve(opts, watch_path);
     }
     let mut session = ServeSession::start_with_host(&watch_path, &opts.host, opts.port, opts.frame)

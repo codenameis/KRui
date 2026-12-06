@@ -1,4 +1,4 @@
-//! Embedded IDE panel input events and streamed `krui-renderer` framebuffer state payloads.
+//! Embedded IDE panel input events, studio commands, and streamed framebuffer state payloads.
 
 use crate::device_frame::PreviewOverlayFlags;
 use serde::{Deserialize, Serialize};
@@ -87,4 +87,43 @@ pub struct PanelFrameState {
     pub caret_rect: Option<(f32, f32, f32, f32)>,
     /// Compressed `"KRFR"` RGBA8 frame payload (empty when unchanged since previous non-forced frame).
     pub krfr_bytes: Vec<u8>,
+}
+
+/// Interactive preview studio command sent from VS Code panel or test harness.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum StudioCommand {
+    /// Requests an immediate `StudioSnapshot` synchronization packet.
+    RequestSync,
+    /// Switches artboard preset by slug (`hmi-800x480`, `hmi-1024x600`, `desktop-1280x800`, `desktop-1920x1080`).
+    SetPreset { slug: String },
+    /// Sets custom artboard width and height in logical CSS pixels.
+    SetCustomSize { width: u32, height: u32 },
+    /// Sets outer canvas zoom scale factor (`0.25..=4.0`).
+    SetZoom { zoom: f32 },
+    /// Applies an outer canvas pan delta `(dx, dy)`.
+    Pan { dx: f32, dy: f32 },
+    /// Resets artboard zoom (`1.0`) and pan (`(0, 0)`).
+    ResetView,
+    /// Sets or clears single `<component name="...">` isolation mode.
+    IsolateComponent { name: Option<String> },
+    /// Enables or disables canvas element pick mode.
+    SetPickMode { enabled: bool },
+    /// Reports canvas pointer hover in outer coordinates.
+    HoverAt { x: f32, y: f32 },
+    /// Picks the node under outer canvas coordinates `(x, y)`.
+    PickAt { x: f32, y: f32 },
+    /// Selects or clears a node from the visual hierarchy tree by structural `path_key`.
+    SelectNodePath { path_key: Option<String> },
+    /// Mutates a reactive registry field addressed by `path` (`kind`: `bool|int|float|string`).
+    MutateField {
+        path: String,
+        kind: String,
+        value: String,
+    },
+    /// Appends a synthesized item to a `<for>` list field.
+    PushListItem { path: String },
+    /// Removes the last synthesized item from a `<for>` list field.
+    PopListItem { path: String },
+    /// Invokes a zero-arg command or action method on the active `Registry`.
+    InvokeAction { path: String },
 }

@@ -2,6 +2,7 @@
 
 pub(crate) mod bindings;
 pub(crate) mod control_flow;
+pub(crate) mod directives;
 pub(crate) mod dom_store;
 pub(crate) mod for_reconcile;
 pub(crate) mod lifecycle;
@@ -11,5 +12,6 @@ pub(crate) mod node;
 pub(crate) mod preview_inspect;
 #[cfg(feature = "preview")]
 pub(crate) mod preview_remount;
+pub(crate) mod router_outlet;
 pub(crate) mod sparse_tables;
 pub(crate) mod svg_loader;

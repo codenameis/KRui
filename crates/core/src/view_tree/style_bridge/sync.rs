@@ -49,10 +49,28 @@ impl ViewTree {
         inner
             .style
             .replace_author_stylesheets(sheets, next_hash, &prelude);
+        inner.style.content_visibility_mut().clear();
+        inner.dom.clear_container_unit_cache();
         inner.dom.clear_transitions();
-        inner.mark_dirty();
+        inner.dirty.clear_paint_slots();
         let (vw, vh) = inner.style.last_viewport();
         let _ = sync_viewport_and_flush_restyle(&mut inner, vw, vh);
+        if inner.style.stylo().has_container_queries()
+            || inner.style.stylo().has_size_containers()
+            || inner.style.has_content_visibility_auto()
+        {
+            let taffy_nodes: Vec<_> = inner
+                .dom
+                .nodes()
+                .iter()
+                .filter(|n| n.alive())
+                .filter_map(|n| n.taffy_node)
+                .collect();
+            for tn in taffy_nodes {
+                inner.layout_engine.mark_dirty(tn);
+            }
+        }
+        inner.mark_dirty();
     }
 
     /// Registers compile-time embedded `@font-face` font bytes under `path_or_key`.

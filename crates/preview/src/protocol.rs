@@ -53,6 +53,8 @@ pub enum PreviewCommand {
     SetDeviceFrame(Option<DeviceFramePreset>),
     /// Forwards an interactive input or host control event from an embedded IDE panel.
     PanelInput(crate::panel_wire::PanelInputEvent),
+    /// Forwards a studio artboard, picking, state-mutation, or action command from IDE panel.
+    Studio(crate::panel_wire::StudioCommand),
 }
 
 /// Response sent from the preview client back to `krui serve`.
@@ -78,6 +80,8 @@ pub enum PreviewResponse {
     TreeInspection(Vec<InspectedNodeWire>),
     /// Streams a rendered framebuffer (`"KRFR"`) and live engine/IME state back to an embedded IDE panel.
     PanelFrame(crate::panel_wire::PanelFrameState),
+    /// Streams a synchronized studio inspector/artboard/field/action snapshot to the IDE panel.
+    StudioSync(Box<crate::studio_session::StudioSnapshot>),
     /// Acknowledges an overlay or device frame update.
     Ack,
 }
