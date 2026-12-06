@@ -54,8 +54,9 @@
 
     <span class="toolbar-group">
       <button id="btn-zoom-out" class="tool-btn" type="button" title="Zoom out">-</button>
-      <button id="btn-zoom-reset" class="tool-btn" type="button" title="Reset zoom and pan">100%</button>
+      <button id="btn-zoom-reset" class="tool-btn" type="button" title="Reset to 100% centered">100%</button>
       <button id="btn-zoom-in" class="tool-btn" type="button" title="Zoom in">+</button>
+      <button id="btn-zoom-fit" class="tool-btn active" type="button" title="Fit artboard to panel">Fit</button>
     </span>
 
     <span class="toolbar-group">
@@ -71,6 +72,7 @@
         <button id="btn-mode-design" class="tool-btn mode-btn active" type="button" title="Design mode: click to select &amp; highlight source, double-click to focus editor">Design</button>
         <button id="btn-mode-run" class="tool-btn mode-btn" type="button" title="Run mode: interact with app (Alt+Click to inspect)">Run</button>
       </span>
+      <button id="btn-auto" class="tool-btn active" type="button" title="Auto-open preview when opening .krui files">Auto</button>
       <button id="btn-pin" class="tool-btn" type="button" title="Pin preview to current .krui file (stop auto-switching on tab change)">Pin</button>
       <button id="btn-studio" class="tool-btn active" type="button" title="Toggle Studio Inspector &amp; Reactive State drawer">Studio</button>
       <button id="btn-restart" class="tool-btn" type="button" title="Remount preview tree">Restart</button>
@@ -140,6 +142,7 @@
       deviceFrame: "{{initialFrame}}"
     };
   </script>
+  <script nonce="{{nonce}}" src="{{cameraJsUri}}"></script>
   <script nonce="{{nonce}}" src="{{studioJsUri}}"></script>
   <script nonce="{{nonce}}" src="{{jsUri}}"></script>
 </body>

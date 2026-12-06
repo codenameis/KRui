@@ -2,14 +2,26 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { OP, encodeWebviewCommand, encodeSwitchTargetPayload } = require("../src/panel_protocol");
+const net = require("node:net");
+const Module = require("node:module");
+const { EventEmitter } = require("node:events");
+const { PassThrough } = require("node:stream");
+const cp = require("node:child_process");
+const { OP, buildFramedPacket, encodeWebviewCommand, encodeSwitchTargetPayload } = require("../src/panel_protocol");
 const {
   normalizeFsPath,
   toCompilerPosition,
   toEditorRangeCoords,
   createSelectionDispatcher,
   createEchoGuard,
+  createSourceHighlighter,
 } = require("../src/source_sync");
+const {
+  extractTagAtPosition,
+  extractLinkHrefAtPosition,
+  resolveComponentDefinition,
+  createKruiDefinitionProvider,
+} = require("../src/definition_provider");
 
 test("VS Code OP constants match Rust panel_codec.rs OP_CMD_* 1-to-1", () => {
   const codecPath = path.resolve(__dirname, "../../../crates/cli/src/panel_codec.rs");
@@ -69,7 +81,10 @@ test("webview.html uses pure-CSS System/Light/Dark scheme options and Studio UI"
     'id="btn-mode-design"',
     'id="btn-mode-run"',
     'id="target-file-pill"',
+    'id="btn-auto"',
     'id="btn-pin"',
+    'id="btn-zoom-fit"',
+    'nonce="{{nonce}}" src="{{cameraJsUri}}"',
     'nonce="{{nonce}}" src="{{studioJsUri}}"',
   ]) {
     assert.ok(html.includes(expected), `missing ${expected} in webview.html`);
@@ -149,4 +164,405 @@ test("createEchoGuard blocks only matching canvas echo within TTL and permits ed
 
   guard.markFromCanvas("C:\\Repo\\App.krui", 7, 5);
   assert.strictEqual(guard.shouldIgnoreEditorEvent("c:/repo/app.krui", 8, 1), false);
+});
+
+test("viewport_camera zoomAtPoint keeps cursor pivot artboard coordinates invariant", () => {
+  const camLib = require("../media/viewport_camera");
+  const start = { zoom: 1.0, panX: 40, panY: 25, fitMode: false };
+  const pivotX = 310;
+  const pivotY = 215;
+  const artBeforeX = (pivotX - start.panX) / start.zoom;
+  const artBeforeY = (pivotY - start.panY) / start.zoom;
+  const zoomed = camLib.zoomAtPoint(start, pivotX, pivotY, 1.75);
+  const artAfterX = (pivotX - zoomed.panX) / zoomed.zoom;
+  const artAfterY = (pivotY - zoomed.panY) / zoomed.zoom;
+  assert.ok(Math.abs(artAfterX - artBeforeX) < 1e-6);
+  assert.ok(Math.abs(artAfterY - artBeforeY) < 1e-6);
+  assert.strictEqual(zoomed.fitMode, false);
+
+  assert.ok(camLib.wheelDeltaToZoomFactor(-120, 0) > 1.0);
+  assert.ok(camLib.wheelDeltaToZoomFactor(120, 0) < 1.0);
+
+  const fitted = camLib.computeFitCamera(600, 400, 1280, 800);
+  assert.strictEqual(fitted.fitMode, true);
+  assert.ok(fitted.zoom <= 1.0 && fitted.zoom > 0.4);
+});
+
+test("package.json enables krui.autoOpenPreview by default with explorer menu", () => {
+  const pkgPath = path.resolve(__dirname, "../package.json");
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  assert.strictEqual(pkg.contributes.configuration.properties["krui.autoOpenPreview"].default, true);
+  assert.ok(Array.isArray(pkg.contributes.menus["explorer/context"]));
+});
+
+function collectHelperMethodCalls(src, identifier) {
+  const re = new RegExp(`\\b${identifier}\\.([A-Za-z0-9_]+)\\s*\\(`, "g");
+  const names = new Set();
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    names.add(m[1]);
+  }
+  return [...names];
+}
+
+test("extension.js only calls exported methods on selectionDispatcher and echoGuard", () => {
+  const extSrc = fs.readFileSync(path.resolve(__dirname, "../src/extension.js"), "utf8");
+  const dispatcher = createSelectionDispatcher(() => {});
+  const guard = createEchoGuard();
+  try {
+    const dispatcherCalls = collectHelperMethodCalls(extSrc, "selectionDispatcher");
+    const guardCalls = collectHelperMethodCalls(extSrc, "echoGuard");
+    assert.ok(dispatcherCalls.length >= 2, "expected selectionDispatcher method calls in extension.js");
+    assert.ok(guardCalls.length >= 1, "expected echoGuard method calls in extension.js");
+    for (const method of dispatcherCalls) {
+      assert.strictEqual(
+        typeof dispatcher[method],
+        "function",
+        `selectionDispatcher.${method} is missing from source_sync.js`
+      );
+    }
+    for (const method of guardCalls) {
+      assert.strictEqual(
+        typeof guard[method],
+        "function",
+        `echoGuard.${method} is missing from source_sync.js`
+      );
+    }
+  } finally {
+    dispatcher.dispose();
+  }
+});
+
+function buildSampleKrfrPacket() {
+  const buf = Buffer.alloc(17);
+  buf.write("KRFR", 0, "ascii");
+  buf.writeUInt32LE(1, 4);
+  buf.writeUInt16LE(1, 8);
+  buf.writeUInt16LE(1, 10);
+  buf[12] = 0;
+  buf[13] = 255;
+  buf[14] = 0;
+  buf[15] = 0;
+  buf[16] = 255;
+  return buildFramedPacket(0x01, buf);
+}
+
+function createWindowMock(firstFile, state) {
+  let selectionListener = null;
+  let activeEditorListener = null;
+  let webviewMsgListener = null;
+  let panelDisposeListener = null;
+  const makeEditor = (fileName, line = 0, character = 0) => ({
+    document: {
+      uri: { scheme: "file", fsPath: fileName, toString: () => `file://${fileName}` },
+      fileName,
+      isDirty: false,
+      getText: () => "",
+    },
+    selection: { active: { line, character } },
+    viewColumn: 1,
+  });
+  const windowObj = {
+    activeTextEditor: makeEditor(firstFile, 1, 2),
+    visibleTextEditors: [],
+    createOutputChannel: () => ({ append: () => {}, appendLine: (l) => state.outputLines.push(l), dispose: () => {} }),
+    showWarningMessage: () => {},
+    showErrorMessage: () => {},
+    setStatusBarMessage: () => {},
+    createTextEditorDecorationType: () => ({ dispose: () => {} }),
+    onDidChangeTextEditorSelection: (cb) => { selectionListener = cb; return { dispose: () => {} }; },
+    onDidChangeActiveTextEditor: (cb) => { activeEditorListener = cb; return { dispose: () => {} }; },
+    onDidChangeVisibleTextEditors: () => ({ dispose: () => {} }),
+    createWebviewPanel: () => {
+      const panel = {
+        title: "KRui Live Preview",
+        webview: {
+          html: "",
+          cspSource: "vscode-webview://test",
+          asWebviewUri: (u) => u,
+          postMessage: (m) => state.postedToWebview.push(m),
+          onDidReceiveMessage: (cb) => { webviewMsgListener = cb; return { dispose: () => {} }; },
+        },
+        reveal: () => {},
+        onDidDispose: (cb) => { panelDisposeListener = cb; return { dispose: () => {} }; },
+        dispose: () => {
+          if (panelDisposeListener) {
+            const fn = panelDisposeListener;
+            panelDisposeListener = null;
+            fn();
+          }
+        },
+      };
+      queueMicrotask(() => { if (webviewMsgListener) webviewMsgListener({ type: "webviewReady" }); });
+      return panel;
+    },
+  };
+  return {
+    windowObj,
+    makeEditor,
+    emitSelection: (ed) => { if (selectionListener) selectionListener({ textEditor: ed }); },
+    emitWebviewMessage: (msg) => { if (webviewMsgListener) webviewMsgListener(msg); },
+    triggerActiveEditorChange: (ed) => { windowObj.activeTextEditor = ed; if (activeEditorListener) activeEditorListener(ed); },
+  };
+}
+
+function createFakeVscodeEnv(firstFile) {
+  const state = { postedToWebview: [], outputLines: [], openedDocs: [], commands: {}, providers: [] };
+  const win = createWindowMock(firstFile, state);
+  const mockVscode = {
+    workspace: {
+      textDocuments: [],
+      getConfiguration: () => ({ get: (k, d) => (k === "autoOpenPreview" ? true : d), inspect: () => ({}), update: async () => {} }),
+      openTextDocument: async (u) => {
+        state.openedDocs.push(u.fsPath);
+        return { fileName: u.fsPath, lineCount: 1, lineAt: () => ({ text: "", range: { end: { line: 0, character: 0 } } }) };
+      },
+      onDidChangeTextDocument: () => ({ dispose: () => {} }),
+      onDidSaveTextDocument: () => ({ dispose: () => {} }),
+      onDidChangeConfiguration: () => ({ dispose: () => {} }),
+      getWorkspaceFolder: (u) => ({ uri: { fsPath: path.dirname(u.fsPath) } }),
+    },
+    languages: {
+      createDiagnosticCollection: () => ({ set: () => {}, clear: () => {}, dispose: () => {} }),
+      registerDefinitionProvider: (sel, provider) => {
+        state.providers.push({ sel, provider });
+        return { dispose: () => {} };
+      },
+    },
+    window: win.windowObj,
+    commands: { registerCommand: (id, cb) => { state.commands[id] = cb; return { dispose: () => {} }; } },
+    Uri: { file: (fsPath) => ({ scheme: "file", fsPath, toString: () => `file://${fsPath}` }) },
+    ViewColumn: { One: 1, Beside: -2 },
+    ConfigurationTarget: { Global: 1, Workspace: 2 },
+    DiagnosticSeverity: { Error: 0 },
+    Location: class Location { constructor(uri, rangeOrPos) { this.uri = uri; this.range = rangeOrPos; } },
+    Position: class Position { constructor(line, character) { this.line = line; this.character = character; } isBeforeOrEqual() { return false; } },
+    Range: class Range { constructor(a, b) { this.start = a; this.end = b; } },
+    Selection: class Selection { constructor(a, b) { this.anchor = a; this.active = b; } },
+    Diagnostic: class Diagnostic { constructor(range, message, severity) { this.range = range; this.message = message; this.severity = severity; } },
+    TextEditorRevealType: { InCenterIfOutsideViewport: 1 },
+  };
+  return { mockVscode, ...state, ...win };
+}
+
+function waitForCondition(predicate, timeoutMs, label) {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolve, reject) => {
+    const tick = () => {
+      if (predicate()) return resolve();
+      if (Date.now() >= deadline) return reject(new Error(`Timed out waiting for ${label}`));
+      setTimeout(tick, 10);
+    };
+    tick();
+  });
+}
+
+test("extension.js connects over loopback TCP, delivers stateSync + krfr, and switches target without throwing", async (t) => {
+  const extPath = path.resolve(__dirname, "../src/extension.js");
+  const repoRoot = path.resolve(__dirname, "../../..");
+  const firstFile = path.join(repoRoot, "apps", "showcase", "views", "components", "GalleryHome.krui");
+  const secondFile = path.join(repoRoot, "apps", "showcase", "views", "components", "GalleryActions.krui");
+
+  const rxPackets = [];
+  let serverRxBuf = Buffer.alloc(0);
+  let serverSocket = null;
+  const srv = net.createServer((sock) => {
+    serverSocket = sock;
+    sock.setNoDelay(true);
+    sock.on("data", (chunk) => {
+      serverRxBuf = Buffer.concat([serverRxBuf, chunk]);
+      while (serverRxBuf.length >= 4) {
+        const bodyLen = serverRxBuf.readUInt32LE(0);
+        if (serverRxBuf.length < 4 + bodyLen) break;
+        const op = serverRxBuf[4];
+        const body = serverRxBuf.subarray(5, 4 + bodyLen);
+        serverRxBuf = serverRxBuf.subarray(4 + bodyLen);
+        rxPackets.push({ op, body });
+      }
+    });
+    const syncJson = JSON.stringify({
+      kind: "stateSync",
+      seq: 1,
+      width: 320,
+      height: 240,
+      backend: "Test",
+      nodeCount: 1,
+      relayoutPasses: 1,
+      reloadCount: 0,
+    });
+    sock.write(buildFramedPacket(0x02, Buffer.from(syncJson, "utf8")));
+    sock.write(buildSampleKrfrPacket());
+  });
+
+  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  const { port } = srv.address();
+
+  const env = createFakeVscodeEnv(firstFile);
+  const origLoad = Module._load;
+  const origSpawn = cp.spawn;
+  const spawnedChildren = [];
+
+  Module._load = function patchedLoad(request, parent, isMain) {
+    if (request === "vscode") return env.mockVscode;
+    return origLoad.apply(this, arguments);
+  };
+  cp.spawn = function mockSpawn() {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.exitCode = null;
+    child.killed = false;
+    child.pid = 999999;
+    child.kill = () => {
+      child.exitCode = 0;
+      child.killed = true;
+      child.emit("exit", 0);
+    };
+    spawnedChildren.push(child);
+    queueMicrotask(() => {
+      child.stdout.write(`[krui serve] PANEL_ADDR=127.0.0.1:${port}\n`);
+    });
+    return child;
+  };
+
+  let ext = null;
+  t.after(async () => {
+    try {
+      if (ext && typeof ext.deactivate === "function") ext.deactivate();
+    } finally {
+      Module._load = origLoad;
+      cp.spawn = origSpawn;
+      delete require.cache[extPath];
+      for (const ch of spawnedChildren) {
+        if (ch.exitCode === null) ch.kill();
+      }
+      if (serverSocket && !serverSocket.destroyed) serverSocket.destroy();
+      await new Promise((resolve) => srv.close(() => resolve()));
+    }
+  });
+
+  delete require.cache[extPath];
+  ext = require(extPath);
+  const subs = [];
+  ext.activate({
+    extensionPath: path.resolve(__dirname, ".."),
+    subscriptions: { push: (...items) => subs.push(...items) },
+  });
+
+  await waitForCondition(
+    () =>
+      env.postedToWebview.some((m) => m && m.kind === "stateSync") &&
+      env.postedToWebview.some((m) => m && m.type === "krfr"),
+    1500,
+    "stateSync and krfr webview messages"
+  );
+
+  assert.ok(env.postedToWebview.some((m) => m && m.kind === "stateSync"));
+  assert.ok(env.postedToWebview.some((m) => m && m.type === "krfr"));
+
+  env.triggerActiveEditorChange(env.makeEditor(secondFile, 2, 3));
+  await waitForCondition(
+    () => rxPackets.some((p) => p.op === OP.SWITCH_TARGET),
+    1500,
+    "OP.SWITCH_TARGET packet after tab switch"
+  );
+  const switchPkt = rxPackets.find((p) => p.op === OP.SWITCH_TARGET);
+  assert.ok(switchPkt);
+  assert.strictEqual(switchPkt.body.toString("utf8"), secondFile);
+
+  const sameTargetEd = env.windowObj.activeTextEditor;
+  const beforeRefocus = rxPackets.filter((p) => p.op === OP.STUDIO_JSON).length;
+  env.triggerActiveEditorChange(sameTargetEd);
+  await waitForCondition(
+    () => rxPackets.filter((p) => p.op === OP.STUDIO_JSON).length > beforeRefocus,
+    1500,
+    "refocus on same target re-emits selectAtSource"
+  );
+
+  const countBeforeNonActive = rxPackets.length;
+  env.emitSelection(env.makeEditor(secondFile, 9, 4));
+  await new Promise((r) => setTimeout(r, 30));
+  env.windowObj.activeTextEditor = env.makeEditor(firstFile, 0, 0);
+  env.emitSelection(env.makeEditor(secondFile, 8, 1));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.strictEqual(rxPackets.length, countBeforeNonActive, "non-active Peek editor must not trigger sync");
+
+  env.openedDocs.length = 0;
+  env.emitWebviewMessage({ type: "syncSource", file: firstFile, line: 2, column: 1, preserveFocus: true });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(env.openedDocs.length, 0, "cross-file syncSource must never open external file");
+
+  env.emitWebviewMessage({ type: "jumpToSource", file: firstFile, line: 2, column: 1 });
+  await waitForCondition(() => env.openedDocs.length === 1, 500, "explicit jumpToSource opens definition");
+
+  assert.strictEqual(env.providers.length, 1, "expected KRui DefinitionProvider registration");
+  for (const s of subs) {
+    if (s && typeof s.dispose === "function") s.dispose();
+  }
+});
+
+test("definition_provider resolves inline, external, and kit components and ignores HTML tags", () => {
+  const repoRoot = path.resolve(__dirname, "../../..");
+  const actionsView = path.join(repoRoot, "apps", "showcase", "views", "components", "GalleryActions.krui");
+  const actionsViewSrc = fs.readFileSync(actionsView, "utf8");
+  const buttonLine = '<Button variant="filled">';
+  const tag = extractTagAtPosition(buttonLine, 3);
+  assert.deepStrictEqual(tag, { name: "Button", startChar: 1, endChar: 7 });
+  assert.deepStrictEqual(extractTagAtPosition("<div>", 2), { name: "div", startChar: 1, endChar: 4 });
+  assert.strictEqual(resolveComponentDefinition(actionsView, actionsViewSrc, "div", repoRoot), null);
+
+  const btnDef = resolveComponentDefinition(actionsView, actionsViewSrc, "Button", repoRoot);
+  assert.ok(btnDef);
+  assert.ok(btnDef.file.endsWith(path.join("crates", "ui", "components", "actions.krui")));
+  assert.ok(btnDef.line >= 0);
+
+  const badgeDef = resolveComponentDefinition(actionsView, '<component name="Badge"><span/></component><Badge />', "Badge", repoRoot);
+  assert.ok(badgeDef && badgeDef.file === actionsView);
+
+  const galleryPath = path.join(repoRoot, "apps", "showcase", "views", "component_gallery.krui");
+  const gallerySrc = fs.readFileSync(galleryPath, "utf8");
+  const homeDef = resolveComponentDefinition(galleryPath, gallerySrc, "GalleryHome", repoRoot);
+  assert.ok(homeDef && homeDef.file.endsWith(path.join("components", "GalleryHome.krui")));
+
+  const linkRef = extractLinkHrefAtPosition('<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />', 35);
+  assert.ok(linkRef && linkRef.href === "pkg://krui-ui/kit.krui");
+});
+
+test("createSourceHighlighter skips setDecorations on closed editors and studio JSON exposes callSite fields", async () => {
+  let clears = 0;
+  const ed = {
+    document: {
+      fileName: "a.krui",
+      lineCount: 1,
+      lineAt: () => ({ text: "<div/>", range: { end: { line: 0, character: 6, isBeforeOrEqual: () => false } } }),
+    },
+    selection: null,
+    setDecorations: () => { clears += 1; },
+    revealRange: () => {},
+  };
+  const win = { visibleTextEditors: [ed], createTextEditorDecorationType: () => ({ dispose: () => {} }), showTextDocument: async () => ed, showErrorMessage: () => {} };
+  const api = {
+    window: win,
+    workspace: { openTextDocument: async () => ed.document },
+    Uri: { file: (p) => ({ fsPath: p }) },
+    ViewColumn: { One: 1 },
+    Position: class { constructor(l, c) { this.l = l; this.c = c; } isBeforeOrEqual() { return false; } },
+    Range: class { constructor(a, b) { this.a = a; this.b = b; } },
+    Selection: class { constructor(a, b) { this.a = a; this.b = b; } },
+    TextEditorRevealType: { InCenterIfOutsideViewport: 1 },
+  };
+  const hl = createSourceHighlighter(api, createEchoGuard(), null);
+  await hl.revealAndHighlight("a.krui", { line: 1, column: 1 }, true);
+  assert.strictEqual(clears, 1, "initial highlight sets decoration once");
+  win.visibleTextEditors = [];
+  hl.clear();
+  assert.strictEqual(clears, 1, "clear() must not call setDecorations on closed editor");
+  await hl.revealAndHighlight("a.krui", { line: 1, column: 1 }, true);
+  win.visibleTextEditors = [ed];
+  hl.clear();
+  assert.strictEqual(clears, 3, "clear() resets decoration when editor remains visible");
+  const jsonSrc = fs.readFileSync(path.resolve(__dirname, "../../../crates/cli/src/panel_studio_json.rs"), "utf8");
+  const studioJs = fs.readFileSync(path.resolve(__dirname, "../media/webview_studio.js"), "utf8");
+  assert.ok(jsonSrc.includes("callSiteFile") && jsonSrc.includes("callSiteLine"));
+  assert.ok(studioJs.includes("buildCallSitePayload") && studioJs.includes("jumpToSelectedDefinition"));
 });

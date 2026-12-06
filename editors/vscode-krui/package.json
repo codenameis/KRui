@@ -18,7 +18,8 @@
   ],
   "main": "./src/extension.js",
   "scripts": {
-    "test": "node --test test/protocol_parity.test.js"
+    "test": "node --test test/protocol_parity.test.js",
+    "sync-local": "node scripts/sync_installed_extension.js"
   },
   "contributes": {
     "languages": [
@@ -49,6 +50,10 @@
         "command": "krui.openLivePreview",
         "title": "KRui: Open Live Preview",
         "icon": "$(open-preview)"
+      },
+      {
+        "command": "krui.toggleAutoOpenPreview",
+        "title": "KRui: Toggle Auto-Open Live Preview"
       }
     ],
     "keybindings": [
@@ -66,11 +71,23 @@
           "when": "editorLangId == krui || resourceExtname == .css",
           "group": "navigation"
         }
+      ],
+      "explorer/context": [
+        {
+          "command": "krui.openLivePreview",
+          "when": "resourceExtname == .krui || resourceExtname == .css",
+          "group": "navigation"
+        }
       ]
     },
     "configuration": {
       "title": "KRui Live Preview",
       "properties": {
+        "krui.autoOpenPreview": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically open KRui Live Preview beside newly opened .krui files when no preview session is active."
+        },
         "krui.cliPath": {
           "type": "string",
           "default": "",

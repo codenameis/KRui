@@ -194,6 +194,23 @@ fn append_str_array(out: &mut String, items: &[String]) {
     }
 }
 
+fn append_call_site_fields(out: &mut String, cs: Option<&krui_compiler::SourceSpan>) {
+    let (file, line, col, el, ec) = match cs {
+        Some(sp) => (
+            opt_str_json(sp.file.as_deref()),
+            sp.start_line,
+            sp.start_column,
+            sp.end_line,
+            sp.end_column,
+        ),
+        None => ("null".to_string(), 0, 0, 0, 0),
+    };
+    let _ = write!(
+        out,
+        r#","callSiteFile":{file},"callSiteLine":{line},"callSiteColumn":{col},"callSiteEndLine":{el},"callSiteEndColumn":{ec}"#,
+    );
+}
+
 fn append_visual_tree(out: &mut String, snapshot: &StudioSnapshot) {
     for (i, row) in snapshot.visual_tree.iter().enumerate() {
         if i > 0 {
@@ -204,7 +221,7 @@ fn append_visual_tree(out: &mut String, snapshot: &StudioSnapshot) {
         let sfile = opt_str_json(row.source_file.as_deref());
         let _ = write!(
             out,
-            r#"{{"pathKey":"{}","tag":"{}","id":{},"depth":{},"line":{},"column":{},"endLine":{},"endColumn":{},"sourceFile":{},"component":{},"selected":{},"hovered":{}}}"#,
+            r#"{{"pathKey":"{}","tag":"{}","id":{},"depth":{},"line":{},"column":{},"endLine":{},"endColumn":{},"sourceFile":{},"component":{},"selected":{},"hovered":{}"#,
             json_escape(&row.path_key),
             json_escape(&row.tag),
             eid,
@@ -218,6 +235,8 @@ fn append_visual_tree(out: &mut String, snapshot: &StudioSnapshot) {
             row.selected,
             row.hovered
         );
+        append_call_site_fields(out, row.call_site.as_ref());
+        out.push('}');
     }
 }
 
@@ -232,7 +251,7 @@ fn append_selected_detail(out: &mut String, detail: Option<&SelectedNodeDetail>)
     let bm = format_box_model_json(&d.box_model);
     let _ = write!(
         out,
-        r#"{{"pathKey":"{}","tag":"{}","id":{},"line":{},"column":{},"endLine":{},"endColumn":{},"sourceFile":{},"component":{},"classes":["#,
+        r#"{{"pathKey":"{}","tag":"{}","id":{},"line":{},"column":{},"endLine":{},"endColumn":{},"sourceFile":{},"component":{}"#,
         json_escape(&d.path_key),
         json_escape(&d.tag),
         eid,
@@ -243,6 +262,8 @@ fn append_selected_detail(out: &mut String, detail: Option<&SelectedNodeDetail>)
         sfile,
         scope,
     );
+    append_call_site_fields(out, d.call_site.as_ref());
+    out.push_str(r#","classes":["#);
     append_str_array(out, &d.classes);
     out.push_str(r#"],"bindings":["#);
     append_str_array(out, &d.binding_paths);

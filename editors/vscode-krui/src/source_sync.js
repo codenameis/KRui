@@ -152,9 +152,15 @@ function createSourceHighlighter(vscodeApi, echoGuard, output) {
 
   function clear() {
     if (lastEditor) {
-      try {
-        lastEditor.setDecorations(decoration, []);
-      } catch (_) {}
+      const visible =
+        vscodeApi.window && Array.isArray(vscodeApi.window.visibleTextEditors)
+          ? vscodeApi.window.visibleTextEditors
+          : [];
+      if (visible.includes(lastEditor)) {
+        try {
+          lastEditor.setDecorations(decoration, []);
+        } catch (_) {}
+      }
       lastEditor = null;
     }
   }

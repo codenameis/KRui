@@ -125,7 +125,7 @@ fn mount_static_element(
         desc.is_canvas,
         desc.is_secret_input,
     );
-    #[cfg(all(feature = "preview", debug_assertions))]
+    #[cfg(all(feature = "preview", debug_assertions, not(target_arch = "wasm32")))]
     if desc.source_line != 0 || desc.source_column != 0 || desc.source_file.is_some() {
         tree.set_node_source_span_full(
             nid,

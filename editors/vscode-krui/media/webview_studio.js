@@ -72,6 +72,28 @@
     };
   }
 
+  function buildCallSitePayload(item) {
+    if (item && Number(item.callSiteLine || 0) > 0) {
+      return {
+        file: item.callSiteFile || item.sourceFile || "",
+        line: item.callSiteLine,
+        column: item.callSiteColumn || 1,
+        endLine: item.callSiteEndLine || 0,
+        endColumn: item.callSiteEndColumn || 0,
+      };
+    }
+    return buildSpanPayload(item);
+  }
+
+  function hasExternalDefinition(item) {
+    return Boolean(
+      item &&
+        Number(item.callSiteLine || 0) > 0 &&
+        Number(item.line || 0) > 0 &&
+        (item.sourceFile !== item.callSiteFile || item.line !== item.callSiteLine)
+    );
+  }
+
   function renderSelectedSummary(summaryEl, boxEl, sel, post) {
     clearEl(summaryEl);
     clearEl(boxEl);
@@ -80,7 +102,10 @@
       boxEl.textContent = "No selection";
       return;
     }
-    const loc = sel.line > 0 ? "L" + String(sel.line) + ":" + String(sel.column || 1) : "";
+    const hasCall = hasExternalDefinition(sel);
+    const displayLine = hasCall ? sel.callSiteLine : sel.line;
+    const displayCol = hasCall ? (sel.callSiteColumn || 1) : (sel.column || 1);
+    const loc = displayLine > 0 ? "L" + String(displayLine) + ":" + String(displayCol) : "";
     const scope = sel.component ? " <" + sel.component + ">" : "";
     const idTxt = sel.id ? "#" + sel.id : "";
     summaryEl.appendChild(makeEl("div", "", "<" + sel.tag + idTxt + "> " + scope + " " + loc));
@@ -92,10 +117,21 @@
     }
     if (sel.line > 0 && post) {
       const actions = makeEl("div", "selected-actions", null);
-      const jumpBtn = makeEl("button", "tool-btn", "Go to Source");
-      jumpBtn.type = "button";
-      jumpBtn.addEventListener("click", () => post("jumpToSource", buildSpanPayload(sel)));
-      actions.appendChild(jumpBtn);
+      if (hasCall) {
+        const callBtn = makeEl("button", "tool-btn", "Go to Call Site");
+        callBtn.type = "button";
+        callBtn.addEventListener("click", () => post("jumpToSource", buildCallSitePayload(sel)));
+        actions.appendChild(callBtn);
+        const defBtn = makeEl("button", "tool-btn", "Go to Definition (F12)");
+        defBtn.type = "button";
+        defBtn.addEventListener("click", () => post("jumpToSource", buildSpanPayload(sel)));
+        actions.appendChild(defBtn);
+      } else {
+        const jumpBtn = makeEl("button", "tool-btn", "Go to Source");
+        jumpBtn.type = "button";
+        jumpBtn.addEventListener("click", () => post("jumpToSource", buildSpanPayload(sel)));
+        actions.appendChild(jumpBtn);
+      }
       summaryEl.appendChild(actions);
     }
     const bm = sel.boxModel || {};
@@ -119,11 +155,15 @@
       item.style.paddingLeft = String(6 + Math.min(8, Number(row.depth || 0)) * 10) + "px";
       const labelTxt = "<" + row.tag + ">" + (row.id ? "#" + row.id : "") + (row.component ? " [" + row.component + "]" : "");
       item.appendChild(makeEl("span", "", labelTxt));
-      item.appendChild(makeEl("span", "tree-loc", row.line > 0 ? ":" + String(row.line) : ""));
+      const treeLine = row.callSiteLine > 0 ? row.callSiteLine : row.line;
+      item.appendChild(makeEl("span", "tree-loc", treeLine > 0 ? ":" + String(treeLine) : ""));
+      if (hasExternalDefinition(row)) {
+        item.title = "Click: highlight call site · Double-click / F12: open component definition";
+      }
       item.addEventListener("click", () => {
         send({ cmd: "selectNode", pathKey: row.pathKey });
-        if (row.line > 0) {
-          post("syncSource", Object.assign({ preserveFocus: true }, buildSpanPayload(row)));
+        if (treeLine > 0) {
+          post("syncSource", Object.assign({ preserveFocus: true }, buildCallSitePayload(row)));
         }
       });
       item.addEventListener("dblclick", () => {
@@ -221,7 +261,7 @@
         const now = performance.now();
         if (now - state.lastResizeAt < 32) return;
         state.lastResizeAt = now;
-        const scale = Math.max(0.25, state.zoom);
+        const scale = Math.max(0.1, state.cam ? state.cam.zoom : state.zoom);
         const w = axisX ? Math.round(clampNum(startW + (ev.clientX - startX) / scale, 240, 3840)) : startW;
         const h = axisY ? Math.round(clampNum(startH + (ev.clientY - startY) / scale, 200, 2160)) : startH;
         state.panelFitPinned = false;
@@ -230,7 +270,7 @@
       const onUp = (ev) => {
         handle.removeEventListener("pointermove", onMove);
         handle.removeEventListener("pointerup", onUp);
-        const scale = Math.max(0.25, state.zoom);
+        const scale = Math.max(0.1, state.cam ? state.cam.zoom : state.zoom);
         const w = axisX ? Math.round(clampNum(startW + (ev.clientX - startX) / scale, 240, 3840)) : startW;
         const h = axisY ? Math.round(clampNum(startH + (ev.clientY - startY) / scale, 200, 2160)) : startH;
         state.panelFitPinned = false;
@@ -241,15 +281,64 @@
     });
   }
 
+  function getArtboardDims(els, state) {
+    const aw = Math.max(1, els.canvas && els.canvas.width > 0 ? els.canvas.width : state.width);
+    const ah = Math.max(1, els.canvas && els.canvas.height > 0 ? els.canvas.height : state.height);
+    return { aw, ah };
+  }
+
+  function applyCameraTransform(els, state) {
+    const cam = state.cam;
+    state.zoom = cam.zoom;
+    if (els.artboardFrame) {
+      els.artboardFrame.style.transform =
+        "translate3d(" + cam.panX.toFixed(2) + "px, " + cam.panY.toFixed(2) + "px, 0) scale(" + cam.zoom.toFixed(4) + ")";
+    }
+    if (els.btnZoomReset) {
+      els.btnZoomReset.textContent = String(Math.round(cam.zoom * 100)) + "%";
+    }
+    if (els.btnZoomFit) {
+      els.btnZoomFit.classList.toggle("active", Boolean(cam.fitMode));
+    }
+  }
+
+  function fitCameraToStage(els, state, camLib) {
+    if (!camLib) return;
+    const sw = els.stage ? els.stage.clientWidth : state.width;
+    const sh = els.stage ? els.stage.clientHeight : state.height;
+    const { aw, ah } = getArtboardDims(els, state);
+    state.cam = camLib.computeFitCamera(sw, sh, aw, ah);
+    applyCameraTransform(els, state);
+  }
+
+  function resetCameraActualSize(els, state, camLib) {
+    if (!camLib) return;
+    const sw = els.stage ? els.stage.clientWidth : state.width;
+    const sh = els.stage ? els.stage.clientHeight : state.height;
+    const { aw, ah } = getArtboardDims(els, state);
+    state.cam = camLib.computeCenteredCamera(sw, sh, aw, ah, 1.0);
+    applyCameraTransform(els, state);
+  }
+
+  function zoomCameraAtClientPoint(els, state, camLib, clientX, clientY, factor) {
+    if (!camLib || !els.stage) return;
+    const rect = els.stage.getBoundingClientRect();
+    state.cam = camLib.zoomAtPoint(state.cam, clientX - rect.left, clientY - rect.top, factor);
+    applyCameraTransform(els, state);
+  }
+
   function createStudioController(post, onRequestPanelFit) {
+    const camLib = window.__KRUI_CAMERA__;
     const els = {
       stage: byId("stage"),
       artboardFrame: byId("artboard-frame"),
+      canvas: byId("krui-canvas"),
       presetSelect: byId("preset-select"),
       isolateSelect: byId("isolate-select"),
       btnZoomOut: byId("btn-zoom-out"),
       btnZoomReset: byId("btn-zoom-reset"),
       btnZoomIn: byId("btn-zoom-in"),
+      btnZoomFit: byId("btn-zoom-fit"),
       btnStudio: byId("btn-studio"),
       drawer: byId("studio-drawer"),
       tabInspector: byId("tab-inspector"),
@@ -271,24 +360,51 @@
       width: 900,
       height: 600,
       zoom: 1.0,
+      cam: { zoom: 1.0, panX: 0, panY: 0, fitMode: true },
       isSynthetic: false,
       pickMode: false,
       pendingCanvasPickSync: false,
+      lastSelected: null,
       lastResizeAt: 0,
     };
     function send(payload) {
       post("studioCmd", { payload });
     }
-    bindToolbarControls(els, state, send, onRequestPanelFit);
+    bindToolbarControls(els, state, send, onRequestPanelFit, camLib);
     attachResizeHandle(els.handles[0], true, false, state, send);
     attachResizeHandle(els.handles[1], false, true, state, send);
     attachResizeHandle(els.handles[2], true, true, state, send);
+    fitCameraToStage(els, state, camLib);
     return {
       send,
       markCanvasPickPending: () => {
         state.pendingCanvasPickSync = true;
       },
+      jumpToSelectedDefinition: () => {
+        if (state.lastSelected && state.lastSelected.line > 0) {
+          post("jumpToSource", buildSpanPayload(state.lastSelected));
+          return true;
+        }
+        return false;
+      },
       isCustomPreset: () => state.preset !== "panel-fit" && !state.panelFitPinned,
+      getZoom: () => state.cam.zoom,
+      fitToStage: () => fitCameraToStage(els, state, camLib),
+      resetToActualSize: () => resetCameraActualSize(els, state, camLib),
+      zoomAtClientPoint: (cx, cy, factor) => zoomCameraAtClientPoint(els, state, camLib, cx, cy, factor),
+      panBy: (dx, dy) => {
+        if (!camLib) return;
+        state.cam = camLib.panBy(state.cam, dx, dy);
+        applyCameraTransform(els, state);
+      },
+      onArtboardSizeChanged: (w, h) => {
+        if (w > 0) state.width = w;
+        if (h > 0) state.height = h;
+        if (state.cam.fitMode) fitCameraToStage(els, state, camLib);
+      },
+      onStageResized: () => {
+        if (state.cam.fitMode) fitCameraToStage(els, state, camLib);
+      },
       setDeviceFrame: (slug) => {
         state.deviceFrame = slug || "none";
         const show = state.deviceFrame === "none" ? "block" : "none";
@@ -296,11 +412,11 @@
           if (h) h.style.display = show;
         });
       },
-      sync: (msg) => applyStudioSync(els, state, msg, post, send),
+      sync: (msg) => applyStudioSync(els, state, msg, post, send, camLib),
     };
   }
 
-  function bindToolbarControls(els, state, send, onRequestPanelFit) {
+  function bindToolbarControls(els, state, send, onRequestPanelFit, camLib) {
     if (els.presetSelect) {
       els.presetSelect.addEventListener("change", () => {
         const slug = els.presetSelect.value;
@@ -323,18 +439,26 @@
         send({ cmd: "isolate", name: els.isolateSelect.value || "" });
       });
     }
+    const step = camLib ? camLib.ZOOM_STEP_FACTOR : 1.25;
     if (els.btnZoomOut) {
       els.btnZoomOut.addEventListener("click", () => {
-        send({ cmd: "setZoom", zoom: clampNum(state.zoom - 0.15, 0.25, 4.0) });
+        if (!camLib || !els.stage) return;
+        const r = els.stage.getBoundingClientRect();
+        zoomCameraAtClientPoint(els, state, camLib, r.left + r.width * 0.5, r.top + r.height * 0.5, 1 / step);
       });
     }
     if (els.btnZoomIn) {
       els.btnZoomIn.addEventListener("click", () => {
-        send({ cmd: "setZoom", zoom: clampNum(state.zoom + 0.15, 0.25, 4.0) });
+        if (!camLib || !els.stage) return;
+        const r = els.stage.getBoundingClientRect();
+        zoomCameraAtClientPoint(els, state, camLib, r.left + r.width * 0.5, r.top + r.height * 0.5, step);
       });
     }
     if (els.btnZoomReset) {
-      els.btnZoomReset.addEventListener("click", () => send({ cmd: "resetView" }));
+      els.btnZoomReset.addEventListener("click", () => resetCameraActualSize(els, state, camLib));
+    }
+    if (els.btnZoomFit) {
+      els.btnZoomFit.addEventListener("click", () => fitCameraToStage(els, state, camLib));
     }
     if (els.btnStudio && els.drawer) {
       els.btnStudio.addEventListener("click", () => {
@@ -355,18 +479,20 @@
     els.paneState.classList.toggle("active", !showInspector);
   }
 
-  function applyStudioSync(els, state, msg, post, send) {
+  function applyStudioSync(els, state, msg, post, send, camLib) {
     const art = msg.artboard || {};
-    state.width = Number(art.width || state.width);
-    state.height = Number(art.height || state.height);
-    state.zoom = clampNum(Number(art.zoom || 1.0), 0.25, 4.0);
+    const nextW = Number(art.width || state.width);
+    const nextH = Number(art.height || state.height);
+    const dimsChanged = nextW !== state.width || nextH !== state.height;
+    state.width = nextW;
+    state.height = nextH;
     state.isSynthetic = Boolean(msg.isSynthetic);
     state.pickMode = Boolean(msg.pickMode);
+    state.lastSelected = msg.selected || null;
     if (els.presetSelect) syncPresetOptions(els.presetSelect, art, state);
     if (els.isolateSelect) syncIsolateOptions(els.isolateSelect, msg.components, art.isolated);
-    if (els.btnZoomReset) els.btnZoomReset.textContent = String(Math.round(state.zoom * 100)) + "%";
-    if (els.artboardFrame) {
-      els.artboardFrame.style.transform = Math.abs(state.zoom - 1.0) > 0.01 ? "scale(" + state.zoom.toFixed(3) + ")" : "";
+    if (dimsChanged && state.cam.fitMode) {
+      fitCameraToStage(els, state, camLib);
     }
     if (els.meta) {
       const mode = state.isSynthetic ? "Studio" : "Live";
@@ -375,8 +501,8 @@
     if (els.summary && els.boxModel) renderSelectedSummary(els.summary, els.boxModel, msg.selected, post);
     if (state.pendingCanvasPickSync) {
       state.pendingCanvasPickSync = false;
-      if (msg.selected && msg.selected.line > 0) {
-        post("syncSource", Object.assign({ preserveFocus: true }, buildSpanPayload(msg.selected)));
+      if (msg.selected && (msg.selected.callSiteLine > 0 || msg.selected.line > 0)) {
+        post("syncSource", Object.assign({ preserveFocus: true }, buildCallSitePayload(msg.selected)));
       }
     }
     if (els.tree) renderVisualTree(els.tree, msg.visualTree, post, send);

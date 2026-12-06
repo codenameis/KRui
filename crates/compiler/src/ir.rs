@@ -6,7 +6,7 @@
 
 pub use krui_style::HtmlTag;
 
-use crate::{CompileWarning, TemplateExpr};
+use crate::{CompileWarning, SourceSpan, TemplateExpr};
 use std::path::PathBuf;
 
 /// Direct compositor-only paint slot targeted by a `{signal}` interpolation hole.
@@ -284,6 +284,9 @@ pub struct CompiledNode {
     /// Canonical/normalized originating `.krui` file path, when known.
     #[cfg_attr(feature = "preview", serde(default))]
     pub source_file: Option<String>,
+    /// Enclosing caller `.krui` tag span when expanded from a `<Component />` invocation.
+    #[cfg_attr(feature = "preview", serde(default))]
+    pub call_site: Option<SourceSpan>,
     /// `true` for compiler-synthesized inline `<span>` text-run wrappers.
     #[cfg_attr(feature = "preview", serde(default))]
     pub is_synthetic_text_run: bool,
@@ -370,6 +373,7 @@ impl CompiledNode {
             end_line: 0,
             end_column: 0,
             source_file: None,
+            call_site: None,
             is_synthetic_text_run: false,
             component_scope: None,
             directives: Vec::new(),

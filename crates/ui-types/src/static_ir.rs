@@ -129,15 +129,20 @@ pub struct StaticNodeDesc {
     pub link_href: Option<&'static str>,
     /// Enables FLIP layout reorder animation when inside a keyed `<for>` item.
     pub animate_flip: bool,
-    /// Source `.krui` line number (1-based, preview metadata).
+    /// Source `.krui` line number (1-based, debug native preview metadata only).
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
     pub source_line: u32,
-    /// Source `.krui` UTF-16 column number (1-based, preview metadata).
+    /// Source `.krui` UTF-16 column number (1-based, debug native preview metadata only).
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
     pub source_column: u32,
-    /// Source `.krui` closing line covering `</tag>` or `/>` (1-based, preview metadata).
+    /// Source `.krui` closing line covering `</tag>` or `/>` (1-based, debug native preview metadata only).
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
     pub end_line: u32,
-    /// Source `.krui` exclusive UTF-16 closing column after `>` (1-based, preview metadata).
+    /// Source `.krui` exclusive UTF-16 closing column after `>` (1-based, debug native preview metadata only).
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
     pub end_column: u32,
-    /// Originating normalized `.krui` file path, when known (preview metadata).
+    /// Originating normalized `.krui` file path, when known (debug native preview metadata only).
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
     pub source_file: Option<&'static str>,
 }
 
@@ -172,10 +177,15 @@ impl StaticNodeDesc {
         title: None,
         link_href: None,
         animate_flip: false,
+        #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
         source_line: 0,
+        #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
         source_column: 0,
+        #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
         end_line: 0,
+        #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
         end_column: 0,
+        #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
         source_file: None,
     };
 

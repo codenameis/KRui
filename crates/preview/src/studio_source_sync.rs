@@ -18,9 +18,10 @@ const BADGE_BORDER_COLOR: Color = Color::rgb(59, 130, 246);
 const BADGE_FG_COLOR: Color = Color::rgb(241, 245, 249);
 
 type SpanRank = (bool, bool, u32, u32, Reverse<usize>, usize);
+type CallSiteRank = (bool, bool, u32, u32, usize, usize);
 
 /// Resolves the innermost live `NodeId` and any repeated `<for>`/`<component>` sibling
-/// matches whose source span contains 1-based UTF-16 `(file, line, column)`.
+/// matches whose source span or `call_site` contains 1-based UTF-16 `(file, line, column)`.
 #[must_use]
 pub fn find_live_nodes_at_source(
     doc_meta: &[InspectorNodeMeta],
@@ -36,6 +37,38 @@ pub fn find_live_nodes_at_source(
     let inspected = tree.inspect_nodes();
     let req_file = file.map(str::trim).filter(|s| !s.is_empty());
     let eff_file = req_file.or(watched_file);
+    let best_direct = find_best_direct_match(&inspected, eff_file, req_file, line, column);
+    let best_call = find_best_call_site_meta(doc_meta, eff_file, req_file, line, column);
+    match (best_direct, best_call) {
+        (Some((d_rank, win_idx)), Some((c_rank, win_meta)))
+            if call_site_beats_direct(&c_rank, &d_rank) =>
+        {
+            let res = collect_call_site_live_matches(&inspected, win_meta);
+            if res.0.is_some() {
+                return res;
+            }
+            collect_sibling_matches(&inspected, &inspected[win_idx])
+        }
+        (Some((_, win_idx)), _) => collect_sibling_matches(&inspected, &inspected[win_idx]),
+        (None, Some((_, win_meta))) => {
+            let res = collect_call_site_live_matches(&inspected, win_meta);
+            if res.0.is_some() {
+                res
+            } else {
+                fallback_from_doc_meta(doc_meta, &inspected, eff_file, req_file, line, column)
+            }
+        }
+        (None, None) => fallback_from_doc_meta(doc_meta, &inspected, eff_file, req_file, line, column),
+    }
+}
+
+fn find_best_direct_match(
+    inspected: &[InspectedNodeInfo],
+    eff_file: Option<&str>,
+    req_file: Option<&str>,
+    line: u32,
+    column: u32,
+) -> Option<(SpanRank, usize)> {
     let mut best: Option<(SpanRank, usize)> = None;
     for (idx, info) in inspected.iter().enumerate() {
         if !source_paths_match(info.source_file.as_deref(), eff_file)
@@ -55,10 +88,71 @@ pub fn find_live_nodes_at_source(
             best = Some((rank, idx));
         }
     }
-    if let Some((_, win_idx)) = best {
-        return collect_sibling_matches(&inspected, &inspected[win_idx]);
+    best
+}
+
+fn call_site_beats_direct(call: &CallSiteRank, direct: &SpanRank) -> bool {
+    (call.0, call.1, call.2, call.3) <= (direct.0, direct.1, direct.2, direct.3)
+}
+
+fn find_best_call_site_meta<'a>(
+    doc_meta: &'a [InspectorNodeMeta],
+    eff_file: Option<&str>,
+    req_file: Option<&str>,
+    line: u32,
+    column: u32,
+) -> Option<(CallSiteRank, &'a InspectorNodeMeta)> {
+    if doc_meta.is_empty() {
+        return None;
     }
-    fallback_from_doc_meta(doc_meta, &inspected, eff_file, req_file, line, column)
+    let mut best: Option<(CallSiteRank, &'a InspectorNodeMeta)> = None;
+    for (idx, (depth, meta)) in flatten_doc_meta_with_depth(doc_meta).into_iter().enumerate() {
+        let Some(cs) = meta.call_site.as_ref() else {
+            continue;
+        };
+        if !source_paths_match(cs.file.as_deref(), eff_file)
+            || !span_contains(cs.start_line, cs.start_column, cs.end_line, cs.end_column, line, column)
+        {
+            continue;
+        }
+        let exact = cs.file.is_some()
+            && req_file.is_some_and(|f| source_paths_match(cs.file.as_deref(), Some(f)));
+        let base = compute_span_rank(exact, cs.start_line, cs.start_column, cs.end_line, cs.end_column, depth, idx);
+        let rank = (base.0, base.1, base.2, base.3, depth, idx);
+        if best.is_none_or(|(prev, _)| rank < prev) {
+            best = Some((rank, meta));
+        }
+    }
+    best
+}
+
+fn collect_call_site_live_matches(
+    inspected: &[InspectedNodeInfo],
+    win_meta: &InspectorNodeMeta,
+) -> (Option<NodeId>, Vec<NodeId>) {
+    let mut matches: Vec<NodeId> = inspected
+        .iter()
+        .filter(|n| normalize_template_path_key(&n.path_key) == win_meta.path_key)
+        .map(|n| n.id)
+        .collect();
+    if matches.is_empty() {
+        return (None, Vec::new());
+    }
+    let primary = matches.remove(0);
+    (Some(primary), matches)
+}
+
+fn flatten_doc_meta_with_depth(roots: &[InspectorNodeMeta]) -> Vec<(usize, &InspectorNodeMeta)> {
+    let mut flat = Vec::new();
+    let mut stack: Vec<(usize, &InspectorNodeMeta)> =
+        roots.iter().rev().map(|m| (0usize, m)).collect();
+    while let Some((depth, cur)) = stack.pop() {
+        flat.push((depth, cur));
+        for ch in cur.children.iter().rev() {
+            stack.push((depth + 1, ch));
+        }
+    }
+    flat
 }
 
 fn inspected_rank(info: &InspectedNodeInfo, req_file: Option<&str>, idx: usize) -> SpanRank {
@@ -347,10 +441,34 @@ pub(crate) fn flatten_doc_meta_refs(roots: &[InspectorNodeMeta]) -> Vec<&Inspect
     out
 }
 
+pub(crate) fn normalize_template_path_key(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut rest = path;
+    while let Some(pos) = rest.find("/for[") {
+        out.push_str(&rest[..pos]);
+        let after_start = &rest[pos + 5..];
+        if let Some(close) = after_start.find("]/") {
+            out.push('/');
+            rest = &after_start[close + 2..];
+        } else {
+            rest = &rest[pos..];
+            break;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 pub(crate) fn match_node_meta<'a>(
     node: &InspectedNodeInfo,
     flat: &[&'a InspectorNodeMeta],
 ) -> Option<&'a InspectorNodeMeta> {
+    if !node.path_key.is_empty() {
+        let norm_path = normalize_template_path_key(&node.path_key);
+        if let Some(m) = flat.iter().copied().find(|m| m.path_key == norm_path) {
+            return Some(m);
+        }
+    }
     if node.source_line > 0 {
         if let Some(m) = flat.iter().copied().find(|m| {
             m.source_line == node.source_line

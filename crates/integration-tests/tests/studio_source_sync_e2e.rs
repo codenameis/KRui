@@ -255,6 +255,12 @@ fn canvas_to_editor_nested_external_component_and_standalone_offset_zero() {
         picked.source_file.as_deref(),
         Some(&card_path.to_string_lossy())
     ));
+    let call_site = picked.call_site.as_ref().expect("picked call_site");
+    assert_eq!(call_site.start_line, 2);
+    assert!(source_paths_match(
+        call_site.file.as_deref(),
+        Some(&app_path.to_string_lossy())
+    ));
 
     let mut standalone =
         StudioSession::from_file(&card_path, ArtboardPreset::Desktop1280x800, None)
@@ -329,6 +335,77 @@ fn live_krui_macro_static_ir_and_embedded_panel_select_at_source() {
                 && j.contains(r#""endColumn":"#)
         })
     });
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn component_call_site_dual_span_tracks_per_instance_and_preserves_slots_and_pick_mode() {
+    let dir = make_temp_dir("dual_span");
+    let comp_dir = dir.join("components");
+    std::fs::create_dir_all(&comp_dir).expect("create components dir");
+    let card_path = comp_dir.join("Card.krui");
+    let card_src = concat!(
+        "<component name=\"Card\">\n",
+        "  <div id=\"card-root\" style=\"display:flex; padding:6px;\">\n",
+        "    <button class=\"card-btn\">카드</button>\n",
+        "    <slot />\n",
+        "  </div>\n",
+        "</component>\n",
+    );
+    std::fs::write(&card_path, card_src).expect("write Card.krui");
+
+    let app_path = dir.join("app.krui");
+    let app_src = concat!(
+        "<div id=\"app-root\" style=\"display:flex; flex-direction:column;\">\n",
+        "  <Card>\n",
+        "    <span id=\"slot-child\">슬롯</span>\n",
+        "  </Card>\n",
+        "  <Card />\n",
+        "</div>\n",
+    );
+    std::fs::write(&app_path, app_src).expect("write app.krui");
+
+    let mut session = StudioSession::from_file(&app_path, ArtboardPreset::Desktop1280x800, None)
+        .expect("mount app");
+    session
+        .apply_studio_command(krui_preview::StudioCommand::SetPickMode { enabled: true }, None)
+        .expect("enable pick mode");
+    let snap = session.snapshot();
+    let card_roots: Vec<_> = snap
+        .visual_tree
+        .iter()
+        .filter(|r| r.element_id.as_deref() == Some("card-root"))
+        .collect();
+    assert_eq!(card_roots.len(), 2, "two Card invocations expected");
+    assert_eq!(card_roots[0].call_site.as_ref().map(|c| c.start_line), Some(2));
+    assert_eq!(card_roots[1].call_site.as_ref().map(|c| c.start_line), Some(5));
+    assert!(source_paths_match(
+        card_roots[0].source_file.as_deref(),
+        Some(&card_path.to_string_lossy())
+    ));
+    let slot_row = snap
+        .visual_tree
+        .iter()
+        .find(|r| r.element_id.as_deref() == Some("slot-child"))
+        .expect("slot-child row");
+    assert_eq!(slot_row.source_line, 3);
+    assert!(slot_row.call_site.is_none());
+
+    let app_str = app_path.to_string_lossy().into_owned();
+    assert!(session.select_at_source(Some(&app_str), 5, 4));
+    let picked_second = session.snapshot().selected.expect("second card selected");
+    assert_eq!(picked_second.element_id.as_deref(), Some("card-root"));
+    assert_eq!(picked_second.call_site.as_ref().map(|c| c.start_line), Some(5));
+
+    assert!(session.select_at_source(Some(&app_str), 3, 6));
+    let picked_slot = session.snapshot().selected.expect("slot child selected");
+    assert_eq!(picked_slot.element_id.as_deref(), Some("slot-child"));
+
+    session
+        .switch_target_file(&card_path, None, None)
+        .expect("switch target preserves pick mode");
+    assert!(session.snapshot().pick_mode);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

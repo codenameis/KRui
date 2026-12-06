@@ -119,65 +119,60 @@ fn parts_to_prop_expr(parts: Vec<CompiledTextPart>) -> TemplateExpr {
     })
 }
 
+#[derive(Clone, Copy)]
+struct SubstCtx<'a> {
+    props: &'a HashMap<String, TemplateExpr>,
+    two_way_props: &'a HashSet<String>,
+    slots: &'a SlotBindings,
+    call_offset: usize,
+    call_span: &'a SourceSpan,
+}
+
 pub(crate) fn instantiate_component_body(
     nodes: &[RawHtmlNode],
     props: &HashMap<String, TemplateExpr>,
     two_way_props: &HashSet<String>,
     slots: &SlotBindings,
     call_offset: usize,
+    call_span: &SourceSpan,
 ) -> Vec<RawHtmlNode> {
+    instantiate_nodes_ctx(
+        nodes,
+        SubstCtx {
+            props,
+            two_way_props,
+            slots,
+            call_offset,
+            call_span,
+        },
+    )
+}
+
+fn instantiate_nodes_ctx(nodes: &[RawHtmlNode], ctx: SubstCtx<'_>) -> Vec<RawHtmlNode> {
     let mut out = Vec::with_capacity(nodes.len());
     for node in nodes {
         match node {
-            RawHtmlNode::Slot {
-                name: None,
-                fallback,
-                ..
-            } => {
-                if slots.default.is_empty() {
+            RawHtmlNode::Slot { name: None, fallback, .. } => {
+                if ctx.slots.default.is_empty() {
                     let empty_slots = SlotBindings::default();
-                    out.extend(instantiate_component_body(
-                        fallback,
-                        props,
-                        two_way_props,
-                        &empty_slots,
-                        call_offset,
-                    ));
+                    out.extend(instantiate_nodes_ctx(fallback, SubstCtx { slots: &empty_slots, ..ctx }));
                 } else {
-                    out.extend(slots.default.iter().cloned());
+                    out.extend(ctx.slots.default.iter().cloned());
                 }
             }
-            RawHtmlNode::Slot {
-                name: Some(n),
-                fallback,
-                ..
-            } => match slots.named.get(n) {
+            RawHtmlNode::Slot { name: Some(n), fallback, .. } => match ctx.slots.named.get(n) {
                 Some(list) if !list.is_empty() => out.extend(list.iter().cloned()),
                 _ => {
                     let empty_slots = SlotBindings::default();
-                    out.extend(instantiate_component_body(
-                        fallback,
-                        props,
-                        two_way_props,
-                        &empty_slots,
-                        call_offset,
-                    ));
+                    out.extend(instantiate_nodes_ctx(fallback, SubstCtx { slots: &empty_slots, ..ctx }));
                 }
             },
             RawHtmlNode::Element { .. } => {
-                if let Some(elem) =
-                    try_instantiate_element(node, props, two_way_props, slots, call_offset)
-                {
+                if let Some(elem) = try_instantiate_element(node, ctx) {
                     out.push(elem);
                 }
             }
-            other => out.push(instantiate_single_node(
-                other,
-                props,
-                two_way_props,
-                slots,
-                call_offset,
-            )),
+            other => out.push(instantiate_single_node(other, ctx)),
         }
     }
     out
@@ -203,13 +198,7 @@ fn is_pure_slot_wrapper_tree(node: &RawHtmlNode) -> bool {
     }
 }
 
-fn try_instantiate_element(
-    node: &RawHtmlNode,
-    props: &HashMap<String, TemplateExpr>,
-    two_way_props: &HashSet<String>,
-    slots: &SlotBindings,
-    call_offset: usize,
-) -> Option<RawHtmlNode> {
+fn try_instantiate_element(node: &RawHtmlNode, ctx: SubstCtx<'_>) -> Option<RawHtmlNode> {
     let RawHtmlNode::Element {
         tag,
         custom_tag,
@@ -221,16 +210,9 @@ fn try_instantiate_element(
         ..
     } = node
     else {
-        return Some(instantiate_single_node(
-            node,
-            props,
-            two_way_props,
-            slots,
-            call_offset,
-        ));
+        return Some(instantiate_single_node(node, ctx));
     };
-    let instantiated_children =
-        instantiate_component_body(children, props, two_way_props, slots, call_offset);
+    let instantiated_children = instantiate_nodes_ctx(children, ctx);
     if instantiated_children.is_empty() && is_pure_slot_wrapper_tree(node) {
         return None;
     }
@@ -241,124 +223,78 @@ fn try_instantiate_element(
     Some(RawHtmlNode::Element {
         tag: *tag,
         custom_tag: custom_tag.clone(),
-        tag_offset: call_offset,
+        tag_offset: ctx.call_offset,
         end_offset: *end_offset,
-        resolved_span: resolved_span.clone(),
+        resolved_span: stamp_call_site_opt(resolved_span.as_ref(), ctx.call_span),
         attributes: rewrite_attrs(
             attributes,
-            props,
-            two_way_props,
-            call_offset,
+            ctx.props,
+            ctx.two_way_props,
+            ctx.call_offset,
             false,
             can_promote_bind,
         ),
-        text_content: rewrite_interpolated(text_content, props, false, true),
-        text_offset: call_offset,
+        text_content: rewrite_interpolated(text_content, ctx.props, false, true),
+        text_offset: ctx.call_offset,
         children: instantiated_children,
     })
 }
 
-fn instantiate_single_node(
-    node: &RawHtmlNode,
-    props: &HashMap<String, TemplateExpr>,
-    two_way_props: &HashSet<String>,
-    slots: &SlotBindings,
-    call_offset: usize,
-) -> RawHtmlNode {
+fn stamp_call_site_opt(span: Option<&SourceSpan>, call_span: &SourceSpan) -> Option<SourceSpan> {
+    Some(crate::source_span::stamp_call_site(span, call_span))
+}
+
+fn instantiate_single_node(node: &RawHtmlNode, ctx: SubstCtx<'_>) -> RawHtmlNode {
     match node {
-        RawHtmlNode::Slot {
-            name,
-            fallback,
-            end_offset,
-            resolved_span,
-            ..
-        } => {
+        RawHtmlNode::Slot { name, fallback, end_offset, resolved_span, .. } => {
             let empty_slots = SlotBindings::default();
             RawHtmlNode::Slot {
                 name: name.clone(),
-                fallback: instantiate_component_body(
-                    fallback,
-                    props,
-                    two_way_props,
-                    &empty_slots,
-                    call_offset,
-                ),
-                tag_offset: call_offset,
+                fallback: instantiate_nodes_ctx(fallback, SubstCtx { slots: &empty_slots, ..ctx }),
+                tag_offset: ctx.call_offset,
                 end_offset: *end_offset,
-                resolved_span: resolved_span.clone(),
+                resolved_span: stamp_call_site_opt(resolved_span.as_ref(), ctx.call_span),
             }
         }
-        RawHtmlNode::TextRun {
-            text,
-            end_offset,
-            resolved_span,
-            ..
-        } => RawHtmlNode::TextRun {
-            text: rewrite_interpolated(text, props, false, true),
-            offset: call_offset,
+        RawHtmlNode::TextRun { text, end_offset, resolved_span, .. } => RawHtmlNode::TextRun {
+            text: rewrite_interpolated(text, ctx.props, false, true),
+            offset: ctx.call_offset,
             end_offset: *end_offset,
-            resolved_span: resolved_span.clone(),
+            resolved_span: stamp_call_site_opt(resolved_span.as_ref(), ctx.call_span),
         },
         RawHtmlNode::Element { .. } => {
-            try_instantiate_element(node, props, two_way_props, slots, call_offset)
-                .unwrap_or_else(|| node.clone())
+            try_instantiate_element(node, ctx).unwrap_or_else(|| node.clone())
         }
-        RawHtmlNode::Component {
-            name,
-            end_offset,
-            resolved_span,
-            attributes,
-            children,
-            ..
-        } => RawHtmlNode::Component {
-            name: name.clone(),
-            tag_offset: call_offset,
-            end_offset: *end_offset,
-            resolved_span: resolved_span.clone(),
-            attributes: rewrite_attrs(attributes, props, two_way_props, call_offset, true, true),
-            children: instantiate_component_body(children, props, two_way_props, slots, call_offset),
-        },
-        RawHtmlNode::If {
-            end_offset,
-            resolved_span,
+        RawHtmlNode::Component { name, end_offset, resolved_span, attributes, children, .. } => {
+            RawHtmlNode::Component {
+                name: name.clone(),
+                tag_offset: ctx.call_offset,
+                end_offset: *end_offset,
+                resolved_span: stamp_call_site_opt(resolved_span.as_ref(), ctx.call_span),
+                attributes: rewrite_attrs(attributes, ctx.props, ctx.two_way_props, ctx.call_offset, true, true),
+                children: instantiate_nodes_ctx(children, ctx),
+            }
+        }
+        RawHtmlNode::If { end_offset, resolved_span, branches, .. } => instantiate_if_node(
             branches,
-            ..
-        } => instantiate_if_node(
-            branches,
-            (*end_offset, resolved_span.clone()),
-            props,
-            two_way_props,
-            slots,
-            call_offset,
+            (*end_offset, stamp_call_site_opt(resolved_span.as_ref(), ctx.call_span)),
+            ctx,
         ),
-        RawHtmlNode::For {
-            item_var,
-            list_expr,
-            key_expr,
-            body,
-            empty_body,
-            end_offset,
-            resolved_span,
-            ..
-        } => instantiate_for_node(
-            (item_var, list_expr, key_expr),
-            (body, empty_body),
-            (*end_offset, resolved_span.clone()),
-            props,
-            two_way_props,
-            slots,
-            call_offset,
-        ),
+        RawHtmlNode::For { item_var, list_expr, key_expr, body, empty_body, end_offset, resolved_span, .. } => {
+            instantiate_for_node(
+                (item_var, list_expr, key_expr),
+                (body, empty_body),
+                (*end_offset, stamp_call_site_opt(resolved_span.as_ref(), ctx.call_span)),
+                ctx,
+            )
+        }
     }
 }
 
 fn instantiate_if_node(
     branches: &[RawIfBranch],
     (end_offset, resolved_span): (usize, Option<SourceSpan>),
-    props: &HashMap<String, TemplateExpr>,
-    two_way_props: &HashSet<String>,
-    slots: &SlotBindings,
-    call_offset: usize,
+    ctx: SubstCtx<'_>,
 ) -> RawHtmlNode {
     let new_branches = branches
         .iter()
@@ -366,18 +302,12 @@ fn instantiate_if_node(
             condition: br
                 .condition
                 .as_ref()
-                .map(|(c, _)| (rewrite_raw_expr(c, props), call_offset)),
-            children: instantiate_component_body(
-                &br.children,
-                props,
-                two_way_props,
-                slots,
-                call_offset,
-            ),
+                .map(|(c, _)| (rewrite_raw_expr(c, ctx.props), ctx.call_offset)),
+            children: instantiate_nodes_ctx(&br.children, ctx),
         })
         .collect();
     RawHtmlNode::If {
-        tag_offset: call_offset,
+        tag_offset: ctx.call_offset,
         end_offset,
         resolved_span,
         branches: new_branches,
@@ -388,29 +318,20 @@ fn instantiate_for_node(
     (item_var, list_expr, key_expr): (&str, &str, &str),
     (body, empty_body): (&[RawHtmlNode], &[RawHtmlNode]),
     (end_offset, resolved_span): (usize, Option<SourceSpan>),
-    props: &HashMap<String, TemplateExpr>,
-    two_way_props: &HashSet<String>,
-    slots: &SlotBindings,
-    call_offset: usize,
+    ctx: SubstCtx<'_>,
 ) -> RawHtmlNode {
-    let new_list = rewrite_raw_expr(list_expr, props);
-    let mut body_props = props.clone();
+    let new_list = rewrite_raw_expr(list_expr, ctx.props);
+    let mut body_props = ctx.props.clone();
     body_props.remove(item_var);
     RawHtmlNode::For {
-        tag_offset: call_offset,
+        tag_offset: ctx.call_offset,
         end_offset,
         resolved_span,
         item_var: item_var.to_string(),
         list_expr: new_list,
         key_expr: rewrite_raw_expr(key_expr, &body_props),
-        body: instantiate_component_body(body, &body_props, two_way_props, slots, call_offset),
-        empty_body: instantiate_component_body(
-            empty_body,
-            props,
-            two_way_props,
-            slots,
-            call_offset,
-        ),
+        body: instantiate_nodes_ctx(body, SubstCtx { props: &body_props, ..ctx }),
+        empty_body: instantiate_nodes_ctx(empty_body, ctx),
     }
 }
 

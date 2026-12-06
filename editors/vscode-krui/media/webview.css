@@ -117,11 +117,7 @@ button.tool-btn.active {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 12px;
-  overflow: auto;
+  overflow: hidden;
   outline: none;
   background:
     radial-gradient(circle at 20% 20%, rgba(99, 102, 241, 0.08), transparent 48%),
@@ -130,21 +126,18 @@ button.tool-btn.active {
 }
 
 #artboard-frame {
-  position: relative;
+  position: absolute;
+  left: 0;
+  top: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  max-width: 100%;
-  max-height: 100%;
-  transform-origin: center center;
+  transform-origin: 0 0;
+  will-change: transform;
 }
 
 #krui-canvas {
   display: block;
-  max-width: 100%;
-  max-height: 100%;
-  width: auto;
-  height: auto;
   border-radius: 6px;
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
   background: #0d1016;
@@ -152,7 +145,17 @@ button.tool-btn.active {
 
 #stage.inspecting #krui-canvas {
   outline: 2px dashed #38bdf8;
-  cursor: crosshair !important;
+  cursor: crosshair;
+}
+
+#stage.pan-ready,
+#stage.pan-ready #krui-canvas {
+  cursor: grab !important;
+}
+
+#stage.panning,
+#stage.panning #krui-canvas {
+  cursor: grabbing !important;
 }
 
 .artboard-handle {

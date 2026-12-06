@@ -201,7 +201,11 @@ impl StudioSession {
             .as_deref()
             .is_some_and(|s| !s.trim().is_empty());
         self.artboard.set_isolated_component(isolate_component);
-        self.inspector = StudioInspectorState::default();
+        let prev_pick_mode = self.inspector.pick_mode;
+        self.inspector = StudioInspectorState {
+            pick_mode: prev_pick_mode,
+            ..StudioInspectorState::default()
+        };
         let (doc, ctx) = compile_studio_krui_with_context(
             Some(new_path),
             &src,

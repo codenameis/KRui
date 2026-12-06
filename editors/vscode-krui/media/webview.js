@@ -13,6 +13,7 @@
   const ovHit = document.getElementById("ov-hit");
   const btnModeDesign = document.getElementById("btn-mode-design");
   const btnModeRun = document.getElementById("btn-mode-run");
+  const btnAuto = document.getElementById("btn-auto");
   const btnPin = document.getElementById("btn-pin");
   const btnRestart = document.getElementById("btn-restart");
   const errorBanner = document.getElementById("banner-error");
@@ -28,10 +29,13 @@
   const imeBadge = document.getElementById("ime-badge");
 
   const ctx = canvas.getContext("2d", { alpha: true });
+  const camLib = window.__KRUI_CAMERA__;
 
   const state = {
     mode: "design",
+    autoOpen: true,
     pinned: false,
+    spaceHeld: false,
     colorSchemePref: (window.__KRUI_INIT__ && window.__KRUI_INIT__.theme) || "system",
     deviceFrame: (window.__KRUI_INIT__ && window.__KRUI_INIT__.deviceFrame) || "none",
     imeFocused: false,
@@ -85,7 +89,8 @@
     const height = view.getUint16(10, true);
     if (!width || !height) return;
 
-    if (canvas.width !== width || canvas.height !== height || !state.imageData) {
+    const resized = canvas.width !== width || canvas.height !== height || !state.imageData;
+    if (resized) {
       canvas.width = width;
       canvas.height = height;
       state.imageData = ctx.createImageData(width, height);
@@ -109,6 +114,7 @@
       }
     }
     ctx.putImageData(state.imageData, 0, 0);
+    if (resized && studio) studio.onArtboardSizeChanged(width, height);
     loadingOverlay.classList.remove("visible");
   }
 
@@ -284,6 +290,14 @@
     if (e.target !== imeBridge && e.target !== stage && e.target !== document.body) {
       return;
     }
+    if (state.mode === "design" && e.code === "Space" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      if (!state.spaceHeld) {
+        state.spaceHeld = true;
+        stage.classList.add("pan-ready");
+      }
+      return;
+    }
     const viaBridge = document.activeElement === imeBridge;
     const hasMod = e.ctrlKey || e.metaKey || e.altKey;
     if (viaBridge && !hasMod && e.key.length === 1) {
@@ -301,18 +315,103 @@
 
   imeBridge.addEventListener("keydown", handleKeyDown);
   stage.addEventListener("keydown", handleKeyDown);
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key === "F12" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (studio) studio.jumpToSelectedDefinition();
+      }
+    },
+    true
+  );
+  window.addEventListener("keyup", (e) => {
+    if (e.code === "Space" && state.spaceHeld) {
+      state.spaceHeld = false;
+      stage.classList.remove("pan-ready");
+    }
+  });
+  window.addEventListener("blur", () => {
+    state.spaceHeld = false;
+    stage.classList.remove("pan-ready");
+  });
 
-  canvas.addEventListener("pointerdown", (e) => {
+  const panState = {
+    active: false,
+    pendingDesignPick: false,
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+    startPt: { x: 0, y: 0 },
+  };
+
+  function resetPanState(e) {
+    panState.active = false;
+    panState.pendingDesignPick = false;
+    panState.pointerId = null;
+    stage.classList.remove("panning");
+    if (e) {
+      try {
+        if (stage.hasPointerCapture(e.pointerId)) stage.releasePointerCapture(e.pointerId);
+      } catch (_) {}
+    }
+  }
+
+  function triggerPickAtPoint(pt) {
+    if (studio) {
+      studio.markCanvasPickPending();
+      studio.send({ cmd: "pickAt", x: pt.x, y: pt.y });
+    } else {
+      post("inspectClick", pt);
+    }
+  }
+
+  stage.addEventListener("pointerdown", (e) => {
+    if (e.target && e.target.closest && e.target.closest("#banner-error, #loading-overlay, .artboard-handle")) {
+      return;
+    }
+    const isMiddlePan = e.button === 1;
+    const isDesignPan =
+      state.mode === "design" && e.button === 0 && !e.altKey && (state.spaceHeld || e.target !== canvas);
+    if (isMiddlePan || isDesignPan) {
+      e.preventDefault();
+      if (document.activeElement !== stage) stage.focus({ preventScroll: true });
+      panState.active = true;
+      panState.pendingDesignPick = false;
+      panState.pointerId = e.pointerId;
+      panState.startX = e.clientX;
+      panState.startY = e.clientY;
+      panState.lastX = e.clientX;
+      panState.lastY = e.clientY;
+      stage.classList.add("panning");
+      try {
+        stage.setPointerCapture(e.pointerId);
+      } catch (_) {}
+      return;
+    }
+    if (e.target !== canvas) return;
     state.userInteractedCanvas = true;
     const pt = canvasCoordsFromEvent(e);
-    if (state.mode === "design" || e.altKey) {
+    if ((state.mode === "design" || e.altKey) && e.button === 0) {
       e.preventDefault();
-      if (studio) {
-        studio.markCanvasPickPending();
-        studio.send({ cmd: "pickAt", x: pt.x, y: pt.y });
-      } else {
-        post("inspectClick", pt);
+      if (document.activeElement !== stage) stage.focus({ preventScroll: true });
+      if (e.altKey) {
+        triggerPickAtPoint(pt);
+        return;
       }
+      panState.pendingDesignPick = true;
+      panState.pointerId = e.pointerId;
+      panState.startX = e.clientX;
+      panState.startY = e.clientY;
+      panState.lastX = e.clientX;
+      panState.lastY = e.clientY;
+      panState.startPt = pt;
+      try {
+        stage.setPointerCapture(e.pointerId);
+      } catch (_) {}
       return;
     }
     try {
@@ -332,14 +431,40 @@
     });
   });
 
-  canvas.addEventListener("dblclick", (e) => {
-    if (state.mode !== "design" && !e.altKey) return;
+  stage.addEventListener("dblclick", (e) => {
+    if (e.target === stage) {
+      if (studio) studio.fitToStage();
+      return;
+    }
+    if (e.target !== canvas || (state.mode !== "design" && !e.altKey)) return;
     e.preventDefault();
-    const pt = canvasCoordsFromEvent(e);
-    post("inspectClick", pt);
+    post("inspectClick", canvasCoordsFromEvent(e));
   });
 
-  canvas.addEventListener("pointermove", (e) => {
+  stage.addEventListener("pointermove", (e) => {
+    if (panState.active) {
+      const dx = e.clientX - panState.lastX;
+      const dy = e.clientY - panState.lastY;
+      panState.lastX = e.clientX;
+      panState.lastY = e.clientY;
+      if (studio) studio.panBy(dx, dy);
+      return;
+    }
+    if (panState.pendingDesignPick) {
+      const threshold = camLib ? camLib.PAN_DRAG_THRESHOLD_PX : 4;
+      if (Math.hypot(e.clientX - panState.startX, e.clientY - panState.startY) >= threshold) {
+        panState.pendingDesignPick = false;
+        panState.active = true;
+        stage.classList.add("panning");
+        const dx = e.clientX - panState.lastX;
+        const dy = e.clientY - panState.lastY;
+        panState.lastX = e.clientX;
+        panState.lastY = e.clientY;
+        if (studio) studio.panBy(dx, dy);
+      }
+      return;
+    }
+    if (e.target !== canvas && state.mode === "design") return;
     const now = performance.now();
     if (now - state.lastMoveAt < 8 && (e.buttons || 0) === 0) return;
     state.lastMoveAt = now;
@@ -351,27 +476,52 @@
     post("pointerMove", pt);
   });
 
-  canvas.addEventListener("pointerup", (e) => {
+  function onStagePointerEnd(e) {
+    if (panState.active || panState.pendingDesignPick) {
+      const shouldPick = panState.pendingDesignPick && e.type === "pointerup";
+      const pickPt = panState.startPt;
+      resetPanState(e);
+      if (shouldPick) triggerPickAtPoint(pickPt);
+      return;
+    }
     try {
       if (canvas.hasPointerCapture(e.pointerId)) {
         canvas.releasePointerCapture(e.pointerId);
       }
     } catch (_) {}
-    if (state.mode !== "design") {
+    if (state.mode !== "design" && e.target === canvas) {
       post("pointerUp", canvasCoordsFromEvent(e));
+    }
+  }
+
+  stage.addEventListener("pointerup", onStagePointerEnd);
+  stage.addEventListener("pointercancel", onStagePointerEnd);
+
+  canvas.addEventListener("pointerleave", () => {
+    if (!panState.active && !panState.pendingDesignPick) {
+      post("pointerLeave");
     }
   });
 
-  canvas.addEventListener("pointerleave", () => {
-    post("pointerLeave");
-  });
-
-  canvas.addEventListener(
+  stage.addEventListener(
     "wheel",
     (e) => {
-      e.preventDefault();
-      const pt = canvasCoordsFromEvent(e);
-      post("wheel", { x: pt.x, y: pt.y, deltaY: e.deltaY });
+      if (state.mode === "design" || e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        if (!studio || !camLib) return;
+        if (e.shiftKey && !e.ctrlKey && !e.metaKey) {
+          const panStep = e.deltaY !== 0 ? -e.deltaY : -e.deltaX;
+          studio.panBy(panStep, 0);
+        } else {
+          studio.zoomAtClientPoint(e.clientX, e.clientY, camLib.wheelDeltaToZoomFactor(e.deltaY, e.deltaMode));
+        }
+        return;
+      }
+      if (e.target === canvas) {
+        e.preventDefault();
+        const pt = canvasCoordsFromEvent(e);
+        post("wheel", { x: pt.x, y: pt.y, deltaY: e.deltaY });
+      }
     },
     { passive: false }
   );
@@ -417,6 +567,14 @@
   if (btnModeDesign) btnModeDesign.addEventListener("click", () => setInteractionMode("design"));
   if (btnModeRun) btnModeRun.addEventListener("click", () => setInteractionMode("run"));
 
+  if (btnAuto) {
+    btnAuto.addEventListener("click", () => {
+      state.autoOpen = !state.autoOpen;
+      btnAuto.classList.toggle("active", state.autoOpen);
+      post("setAutoOpen", { enabled: state.autoOpen });
+    });
+  }
+
   if (btnPin) {
     btnPin.addEventListener("click", () => {
       state.pinned = !state.pinned;
@@ -454,7 +612,10 @@
     }, 120);
   }
 
-  const observer = new ResizeObserver(scheduleResize);
+  const observer = new ResizeObserver(() => {
+    if (studio) studio.onStageResized();
+    scheduleResize();
+  });
   observer.observe(stage);
 
   window.addEventListener("message", (event) => {
@@ -468,6 +629,10 @@
       if (targetFilePill) {
         targetFilePill.textContent = msg.fileName || "--";
         targetFilePill.title = msg.path || "";
+      }
+      if (typeof msg.autoOpen === "boolean") {
+        state.autoOpen = msg.autoOpen;
+        if (btnAuto) btnAuto.classList.toggle("active", state.autoOpen);
       }
       state.pinned = Boolean(msg.pinned);
       if (btnPin) btnPin.classList.toggle("active", state.pinned);

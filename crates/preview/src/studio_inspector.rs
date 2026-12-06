@@ -9,7 +9,7 @@ use crate::studio_source_sync::{
     draw_secondary_match_outlines, draw_selected_dimension_badge, flatten_doc_meta_refs,
     match_node_meta, push_overlay_box,
 };
-use krui_compiler::CompileError;
+use krui_compiler::{CompileError, SourceSpan};
 use krui_core::{InspectedNodeInfo, NodeId, PaintScene, ViewTree};
 use krui_layout::LayoutRect;
 use krui_style::Color;
@@ -117,6 +117,8 @@ pub struct VisualTreeRow {
     pub end_column: u32,
     /// Normalized originating `.krui` file path, when known.
     pub source_file: Option<String>,
+    /// Caller `.krui` tag span when expanded from a `<Component />` invocation.
+    pub call_site: Option<SourceSpan>,
     /// Enclosing `<component name="...">` scope if expanded from a component template.
     pub component_scope: Option<String>,
     /// Whether this node is currently selected in the studio inspector.
@@ -146,6 +148,8 @@ pub struct SelectedNodeDetail {
     pub end_column: u32,
     /// Normalized originating `.krui` file path, when known.
     pub source_file: Option<String>,
+    /// Caller `.krui` tag span when expanded from a `<Component />` invocation.
+    pub call_site: Option<SourceSpan>,
     /// Enclosing `<component name="...">` scope, if any.
     pub component_scope: Option<String>,
     /// Reactive `{...}` binding paths referenced on this element.
@@ -292,6 +296,7 @@ impl StudioInspectorState {
                     source_file: n
                         .source_file
                         .or_else(|| matched.and_then(|m| m.source_file.clone())),
+                    call_site: matched.and_then(|m| m.call_site.clone()),
                     component_scope: matched.and_then(|m| m.component_scope.clone()),
                     selected,
                     hovered: self.hovered_node == Some(n.id),
@@ -335,6 +340,7 @@ impl StudioInspectorState {
                 .source_file
                 .clone()
                 .or_else(|| matched.and_then(|m| m.source_file.clone())),
+            call_site: matched.and_then(|m| m.call_site.clone()),
             component_scope: matched.and_then(|m| m.component_scope.clone()),
             binding_paths: matched.map(|m| m.binding_paths.clone()).unwrap_or_default(),
             box_model: BoxModelGeometry::from_inspected(node),

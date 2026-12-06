@@ -282,12 +282,16 @@ impl<'a> ComponentExpander<'a> {
             merge_and_validate_props(caller_source, &name, &loaded.schema_defaults, &attributes)?;
         let slot_bindings =
             self.expand_slot_bindings(caller_source, raw_slots, cur_dir, active_stack)?;
+        let call_span = resolved_span.unwrap_or_else(|| {
+            crate::source_span::build_span_from_offsets(caller_source, tag_offset, end_offset, None)
+        });
         let instantiated = instantiate_component_body(
             &loaded.body,
             &props,
             &two_way_props,
             &slot_bindings,
             tag_offset,
+            &call_span,
         );
         self.expanded_node_count = self.expanded_node_count.saturating_add(instantiated.len());
         if self.expanded_node_count > MAX_EXPANDED_COMPONENT_NODES {

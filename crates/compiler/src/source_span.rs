@@ -20,6 +20,9 @@ pub struct SourceSpan {
     pub end_line: u32,
     /// 1-based exclusive UTF-16 code-unit column right after closing `>` (`0` if unknown).
     pub end_column: u32,
+    /// Enclosing caller `.krui` tag span when expanded from a `<Component />` invocation.
+    #[cfg_attr(feature = "preview", serde(default))]
+    pub call_site: Option<Box<SourceSpan>>,
 }
 
 /// Computes `(1-based line, 1-based UTF-16 code-unit column)` at `byte_offset` in `source`.
@@ -140,6 +143,32 @@ pub(crate) fn stamp_raw_node_spans(nodes: &mut [RawHtmlNode], source: &str, file
     }
 }
 
+/// Builds a [`SourceSpan`] from raw byte offsets inside `source` when no resolved span exists.
+pub(crate) fn build_span_from_offsets(
+    source: &str,
+    start_off: usize,
+    end_off: usize,
+    file: Option<&str>,
+) -> SourceSpan {
+    build_span(source, start_off, end_off, file)
+}
+
+/// Attaches the caller `call_site` (flattened to outermost caller) while preserving the template definition span.
+pub(crate) fn stamp_call_site(span: Option<&SourceSpan>, call_site: &SourceSpan) -> SourceSpan {
+    let outer = call_site.call_site.as_deref().unwrap_or(call_site);
+    let flat_outer = SourceSpan {
+        call_site: None,
+        ..outer.clone()
+    };
+    match span {
+        Some(tpl) => SourceSpan {
+            call_site: Some(Box::new(flat_outer)),
+            ..tpl.clone()
+        },
+        None => flat_outer,
+    }
+}
+
 fn build_span(source: &str, start_off: usize, end_off: usize, file: Option<&str>) -> SourceSpan {
     let (sl, sc) = line_col_utf16_at(source, start_off);
     let (el, ec) = line_col_utf16_at(source, end_off.max(start_off));
@@ -149,6 +178,7 @@ fn build_span(source: &str, start_off: usize, end_off: usize, file: Option<&str>
         start_column: sc,
         end_line: el,
         end_column: ec,
+        call_site: None,
     }
 }
 

@@ -29,6 +29,7 @@ fn apply_node_span(
         node.end_line = sp.end_line;
         node.end_column = sp.end_column;
         node.source_file = sp.file;
+        node.call_site = sp.call_site.map(|b| *b);
     } else {
         let (sl, sc) = line_col_utf16_at(source, start_offset);
         let (el, ec) = line_col_utf16_at(source, end_offset.max(start_offset));
