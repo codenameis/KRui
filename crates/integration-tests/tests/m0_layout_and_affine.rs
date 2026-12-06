@@ -75,13 +75,13 @@ fn rotated_and_scaled_parent_button_hit_testing_and_center_origin_scale() {
 
     let mut session = EngineSession::new(800, 600, RenderBackendPreference::ForceTinySkia);
     let clicked = Signal::new(0_i32);
-    let on_btn = Command::new(move || clicked.update(|c| *c += 1));
+    let on_btn = Callback::new(move |()| clicked.update(|c| *c += 1));
 
     let fragment = krui!(
         r#"
         <div style="display: flex; flex-direction: column; width: 800px; height: 600px">
             <div id="rot-parent" style="display: flex; flex-direction: column; margin-left: 100px; margin-top: 100px; width: 300px; height: 200px; transform: scale(1.5) rotate(30deg); background-color: #1e293b">
-                <button id="rot-btn" style="width: 120px; height: 44px; background-color: #ef4444" onclick="{on_btn}">회전버튼</button>
+                <button id="rot-btn" style="width: 120px; height: 44px; background-color: #ef4444" onclick={on_btn}>회전버튼</button>
             </div>
             <button id="scaled-btn" style="width: 160px; height: 50px; transform: scale(1.1); background-color: #22c55e">스케일버튼</button>
         </div>
@@ -163,7 +163,7 @@ fn verify_clip_button_hit_test_and_hover_reuse(
         let sig = clicked_outside_clip;
         session
             .tree
-            .set_on_click(btn_id, Command::new(move || sig.update(|v| *v += 1)));
+            .set_on_click(btn_id, Callback::new(move |()| sig.update(|v| *v += 1)));
     }
     session.tree.dispatch_click(100.0, 20.0);
     assert_eq!(clicked_outside_clip.get(), 0);
@@ -188,7 +188,7 @@ fn hover_transform_and_unmount_taffy_count_stay_consistent() {
     let mut session = EngineSession::new(300, 200, RenderBackendPreference::ForceTinySkia);
     let show_extra = Signal::new(true);
     let hover_clicked = Signal::new(0_i32);
-    let on_hover_btn = Command::new(move || hover_clicked.update(|v| *v += 1));
+    let on_hover_btn = Callback::new(move |()| hover_clicked.update(|v| *v += 1));
 
     let fragment = krui!(
         r#"
@@ -199,8 +199,8 @@ fn hover_transform_and_unmount_taffy_count_stay_consistent() {
             .extra-box { width: 100px; height: 50px; padding: 10px; border-width: 2px; }
         </style>
         <div class="stage">
-            <button id="hover-btn" class="hover-move" onclick="{on_hover_btn}">Move</button>
-            <if test="{show_extra}">
+            <button id="hover-btn" class="hover-move" onclick={on_hover_btn}>Move</button>
+            <if test={show_extra}>
                 <div class="extra-box">
                     <span>Child 1</span>
                     <span>Child 2</span>
@@ -237,7 +237,7 @@ fn translated_clip_and_transform_into_clip_keep_paint_and_hit_test_in_sync() {
 
     let mut session = EngineSession::new(300, 200, RenderBackendPreference::ForceTinySkia);
     let hit_inside = Signal::new(0_i32);
-    let on_inside = Command::new(move || hit_inside.update(|v| *v += 1));
+    let on_inside = Callback::new(move |()| hit_inside.update(|v| *v += 1));
 
     let fragment = krui!(
         r#"
@@ -248,7 +248,7 @@ fn translated_clip_and_transform_into_clip_keep_paint_and_hit_test_in_sync() {
         </style>
         <div class="stage">
             <div class="clip-owner">
-                <button id="outside-brought-in" class="brought-in" onclick="{on_inside}">In</button>
+                <button id="outside-brought-in" class="brought-in" onclick={on_inside}>In</button>
             </div>
         </div>
         "#
@@ -289,7 +289,7 @@ fn wheel_scroll_respects_ancestor_clip_and_paint_order_after_slot_reuse() {
                     <div style="width: 100px; min-height: 240px">Tall Clipped</div>
                 </div>
             </div>
-            <if test="{show_first}">
+            <if test={show_first}>
                 <div id="slot-holder" style="width: 10px; height: 10px">Slot</div>
             </if>
             <div id="back-scroll" style="width: 100px; height: 60px; overflow: scroll">
@@ -327,7 +327,7 @@ fn dpi_change_followed_by_ime_caret_query_then_paint_rasterizes_glyphs_at_new_dp
     let fragment = krui!(
         r#"
         <div style="width: 240px; height: 120px">
-            <input id="dpi-input" width="180" height="36" bind:value="{val}" />
+            <input id="dpi-input" width="180" height="36" bind:value={val} />
         </div>
         "#
     );

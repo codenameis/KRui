@@ -268,7 +268,7 @@ pub fn default_doc_page_for_category(cat: i32) -> i32 {
 }
 
 /// `Get started` 페이지의 대화형 온보딩 체크리스트 컨트롤러입니다.
-#[controller]
+#[state_holder]
 #[derive(Clone)]
 pub struct OnboardingGuideController {
     /// 1단계: 4대 테마 토큰 이해 여부.
@@ -281,7 +281,7 @@ pub struct OnboardingGuideController {
     pub progress_label: Computed<String>,
 }
 
-#[controller]
+#[state_holder]
 impl OnboardingGuideController {
     /// 기본 상태의 `OnboardingGuideController`를 생성합니다.
     pub fn new() -> Self {

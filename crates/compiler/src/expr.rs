@@ -12,6 +12,18 @@ mod parser;
 
 pub use parser::parse_template_expr;
 
+/// Returns `true` if `trimmed` begins like a Rust closure expression (`move |...|` or `|...|`).
+pub fn is_closure_expr_syntax(trimmed: &str) -> bool {
+    let t = trimmed.trim_start();
+    if let Some(after_move) = t.strip_prefix("move") {
+        let rest = after_move.trim_start();
+        return rest.starts_with('|')
+            && after_move.len() != rest.len()
+            || after_move.starts_with('|');
+    }
+    t.starts_with('|')
+}
+
 use std::collections::HashMap;
 use std::fmt;
 
@@ -76,12 +88,14 @@ pub enum TemplateExpr {
         left: Box<TemplateExpr>,
         right: Box<TemplateExpr>,
     },
-    /// Method or command invocation on a receiver path (`ctrl.buy(5)`, `store.on(Msg::Add)`).
+    /// Method or command invocation on a receiver path (`ctrl.buy(5)`).
     Call {
         receiver: Vec<String>,
         method: String,
         args: Vec<TemplateExpr>,
     },
+    /// Inline Rust closure permitted on event attributes (`onclick={move || ...}`) and callback props.
+    InlineClosure { source: String },
 }
 
 impl TemplateExpr {
@@ -99,7 +113,7 @@ impl TemplateExpr {
                     push_root(root);
                 }
             }
-            Self::EnumVariant(_) | Self::Literal(_) => {}
+            Self::EnumVariant(_) | Self::Literal(_) | Self::InlineClosure { .. } => {}
             Self::Unary { expr, .. } => expr.collect_free_root_idents(exclude_vars, out),
             Self::Binary { left, right, .. } => {
                 left.collect_free_root_idents(exclude_vars, out);
@@ -120,7 +134,7 @@ impl TemplateExpr {
     pub fn substitute_props(&self, props: &HashMap<String, TemplateExpr>) -> Self {
         match self {
             Self::Path(segs) => substitute_path_segs(segs, props),
-            Self::EnumVariant(_) | Self::Literal(_) => self.clone(),
+            Self::EnumVariant(_) | Self::Literal(_) | Self::InlineClosure { .. } => self.clone(),
             Self::Unary { op, expr } => Self::Unary {
                 op: *op,
                 expr: Box::new(expr.substitute_props(props)),
@@ -255,6 +269,7 @@ impl fmt::Display for TemplateExpr {
                 }
                 f.write_str(")")
             }
+            Self::InlineClosure { source } => f.write_str(source),
         }
     }
 }

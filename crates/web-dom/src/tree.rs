@@ -88,7 +88,7 @@ pub(crate) struct NodeMeta {
     pub(crate) canvas_watcher: Option<krui_signals::Effect>,
     pub(crate) is_value_control: bool,
     pub(crate) html_id: Option<String>,
-    pub(crate) paint_translate: [f32; 2],
+    pub(crate) paint_translate: [f32; 3],
     pub(crate) paint_scale: [f32; 2],
 }
 
@@ -104,7 +104,7 @@ impl Default for NodeMeta {
             canvas_watcher: None,
             is_value_control: false,
             html_id: None,
-            paint_translate: [0.0, 0.0],
+            paint_translate: [0.0, 0.0, 0.0],
             paint_scale: [1.0, 1.0],
         }
     }
@@ -315,7 +315,7 @@ impl WebDomTree {
                 canvas_watcher: None,
                 is_value_control,
                 html_id: html_id.map(str::to_string),
-                paint_translate: [0.0, 0.0],
+                paint_translate: [0.0, 0.0, 0.0],
                 paint_scale: [1.0, 1.0],
             },
         );

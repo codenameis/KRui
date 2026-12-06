@@ -1,8 +1,8 @@
 //! 헤드리스 달력 날짜 선택기 반응형 컨트롤러 (`DatePickerController`).
 
 use crate::__krui_shim as krui;
-use krui_patterns::{controller, view_model, InputCommand};
-use krui_signals::{batch, Signal};
+use krui_patterns::state_holder;
+use krui_signals::{batch, Callback, Signal};
 
 const _: fn() = || {
     let _ = std::mem::size_of::<krui::Signal<()>>();
@@ -11,7 +11,7 @@ const _: fn() = || {
 const WEEKDAY_NAMES_KO: [&str; 7] = ["일", "월", "화", "수", "목", "금", "토"];
 
 /// 달력의 6×7(42칸) 격자에 바인딩되는 단일 날짜 셀 뷰 모델.
-#[view_model(readonly)]
+#[state_holder(readonly)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CalendarDayCell {
     /// 42칸 격자 내 고정 인덱스 (`0..42`, `<for key="{cell.index}">`용).
@@ -82,7 +82,7 @@ fn parse_iso_ymd(raw: &str) -> Option<(i32, i32, i32)> {
 }
 
 /// M3 `DatePicker`의 달력 격자·윤년·월 이동·ISO 직접 입력 상태를 관리하는 헤드리스 컨트롤러.
-#[controller]
+#[state_holder]
 #[derive(Clone)]
 pub struct DatePickerController {
     /// 현재 달력 뷰의 연도.
@@ -111,11 +111,11 @@ pub struct DatePickerController {
     pub headline: Signal<String>,
     /// 42칸 달력 셀 목록.
     pub cells: Signal<Vec<CalendarDayCell>>,
-    /// ISO 날짜 `<input oninput="...">`용 `InputCommand`.
-    pub on_iso_input_cmd: InputCommand,
+    /// ISO 날짜 `<input oninput={...}>`용 `Callback<String>`.
+    pub on_iso_input_cmd: Callback<String>,
 }
 
-#[controller]
+#[state_holder]
 impl DatePickerController {
     /// 초기 날짜 `(year, month, day)`로 새 `DatePickerController`를 생성합니다.
     pub fn new(year: i32, month: i32, day: i32) -> Self {
@@ -131,7 +131,7 @@ impl DatePickerController {
         let selected_label = Signal::new(String::new());
         let headline = Signal::new(String::new());
         let cells = Signal::new(Vec::new());
-        let dummy_cmd = InputCommand::new(|_| {});
+        let dummy_cmd = Callback::noop();
 
         let mut ctrl = Self {
             view_year,
@@ -150,7 +150,7 @@ impl DatePickerController {
             on_iso_input_cmd: dummy_cmd,
         };
         let clone_for_input = ctrl.clone();
-        ctrl.on_iso_input_cmd = InputCommand::new(move |raw| {
+        ctrl.on_iso_input_cmd = Callback::new(move |raw: String| {
             let _ = clone_for_input.apply_iso_input(&raw);
         });
         ctrl.rebuild_grid();

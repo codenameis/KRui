@@ -37,6 +37,15 @@ pub fn emit_template_expr(
             method,
             args,
         } => emit_call_expr(receiver, method, args, span, loop_vars),
+        TemplateExpr::InlineClosure { source } => {
+            let closure: syn::Expr = syn::parse_str(source).map_err(|err| {
+                syn::Error::new(
+                    span,
+                    format!("Invalid inline closure expression `{source}`: {err}"),
+                )
+            })?;
+            Ok(quote! { (#closure) })
+        }
     }
 }
 
@@ -279,6 +288,16 @@ pub fn collect_free_idents_from_node(
                 collect_free_idents_from_node(ch, span, &inner_vars, out)?;
             }
             for ch in &cfor.empty_body {
+                collect_free_idents_from_node(ch, span, loop_vars, out)?;
+            }
+        }
+        CompiledNodeKind::ComponentCall(call) => {
+            for prop in &call.props {
+                if !matches!(prop.expr, TemplateExpr::InlineClosure { .. }) {
+                    collect_free_idents_from_template_expr(&prop.expr, span, loop_vars, out)?;
+                }
+            }
+            for ch in &call.children {
                 collect_free_idents_from_node(ch, span, loop_vars, out)?;
             }
         }

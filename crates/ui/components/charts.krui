@@ -181,14 +181,14 @@
 }
 </style>
 
-<template name="ChartCard" title="" subtitle="" id="" class="">
-    <section id="{id}" class="krui-chart-card {class}">
-        <if test="{title != ''}">
+<component name="ChartCard" title="" subtitle="" id="" class="">
+    <section id={id} class="krui-chart-card {class}">
+        <if test={title != ''}>
             <div class="krui-ui-card-head">
                 <span class="krui-ui-card-title">{title}</span>
-                <if test="{subtitle != ''}"><span class="krui-ui-card-sub">{subtitle}</span></if>
+                <if test={subtitle != ''}><span class="krui-ui-card-sub">{subtitle}</span></if>
             </div>
         </if>
         <slot/>
     </section>
-</template>
+</component>

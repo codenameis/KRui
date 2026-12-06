@@ -142,66 +142,66 @@
 }
 </style>
 
-<template name="Badge" text="" dot="{false}" variant="error" id="" class="" title="">
-    <div id="{id}" class="krui-ui-badge-host {class}" title="{title}">
+<component name="Badge" text="" dot={false} variant="error" id="" class="" title="">
+    <div id={id} class="krui-ui-badge-host {class}" title={title}>
         <slot/>
-        <if test="{dot}">
+        <if test={dot}>
             <span class="krui-ui-badge-dot"></span>
-        <else-if test="{text != ''}">
+        <else-if test={text != ''}>
             <span class="krui-ui-badge-pill">{text}</span>
         </if>
     </div>
-</template>
+</component>
 
-<template name="LinearProgress" value_px="140" track_width="220" label="" id="" class="" title="">
-    <div id="{id}" class="krui-ui-progress-wrap {class}" title="{title}">
-        <if test="{label != ''}"><span class="krui-ui-progress-lbl">{label}</span></if>
+<component name="LinearProgress" value_px="140" track_width="220" label="" id="" class="" title="">
+    <div id={id} class="krui-ui-progress-wrap {class}" title={title}>
+        <if test={label != ''}><span class="krui-ui-progress-lbl">{label}</span></if>
         <div class="krui-ui-linear-track" style="width: {track_width}px;">
             <div class="krui-ui-linear-fill" style="width: {value_px}px;"></div>
         </div>
     </div>
-</template>
+</component>
 
-<template name="CircularProgress" rotate_deg="0" label="" id="" class="" title="">
-    <div id="{id}" class="krui-ui-circular-wrap {class}" title="{title}">
+<component name="CircularProgress" rotate_deg="0" label="" id="" class="" title="">
+    <div id={id} class="krui-ui-circular-wrap {class}" title={title}>
         <div class="krui-ui-circular-rot" style="transform: rotate({rotate_deg}deg);">
             <svg width="36" height="36" viewBox="0 0 36 36">
                 <circle cx="18" cy="18" r="14" fill="none" stroke="#64748b44" stroke-width="3" />
                 <path d="M 18 4 A 14 14 0 1 1 5.88 25" fill="none" stroke="currentColor" stroke-width="3.5" />
             </svg>
         </div>
-        <if test="{label != ''}"><span class="krui-ui-progress-lbl">{label}</span></if>
+        <if test={label != ''}><span class="krui-ui-progress-lbl">{label}</span></if>
     </div>
-</template>
+</component>
 
-<template name="Snackbar" open="{true}" message="" action_label="" dismiss_label="닫기" on_action="" on_dismiss="" id="" action_id="" dismiss_id="" class="" title="">
-    <if test="{open}">
-        <div id="{id}" class="krui-ui-snackbar {class}" title="{title}">
+<component name="Snackbar" open={true} message="" action_label="" dismiss_label="닫기" on_action="" on_dismiss="" id="" action_id="" dismiss_id="" class="" title="">
+    <if test={open}>
+        <div id={id} class="krui-ui-snackbar {class}" title={title}>
             <span class="krui-ui-snackbar-msg">{message}<slot/></span>
             <div class="krui-ui-snackbar-actions">
-                <if test="{action_label != ''}">
-                    <button type="button" id="{action_id}" class="krui-ui-snackbar-btn" onclick="{on_action}">{action_label}</button>
+                <if test={action_label != ''}>
+                    <button type="button" id={action_id} class="krui-ui-snackbar-btn" onclick={on_action}>{action_label}</button>
                 </if>
-                <if test="{dismiss_label != ''}">
-                    <button type="button" id="{dismiss_id}" class="krui-ui-snackbar-dismiss" onclick="{on_dismiss}">{dismiss_label}</button>
+                <if test={dismiss_label != ''}>
+                    <button type="button" id={dismiss_id} class="krui-ui-snackbar-dismiss" onclick={on_dismiss}>{dismiss_label}</button>
                 </if>
             </div>
         </div>
     </if>
-</template>
+</component>
 
-<template name="Tooltip" text="" supporting="" action_label="" open="{false}" on_action="" id="" class="">
-    <div id="{id}" class="krui-ui-tooltip-host {class}">
+<component name="Tooltip" text="" supporting="" action_label="" open={false} on_action="" id="" class="">
+    <div id={id} class="krui-ui-tooltip-host {class}">
         <slot name="anchor"/>
-        <if test="{open}">
+        <if test={open}>
             <div class="krui-ui-rich-tooltip">
-                <if test="{text != ''}"><span class="krui-ui-rich-tooltip-title">{text}</span></if>
-                <if test="{supporting != ''}"><span class="krui-ui-rich-tooltip-body">{supporting}</span></if>
+                <if test={text != ''}><span class="krui-ui-rich-tooltip-title">{text}</span></if>
+                <if test={supporting != ''}><span class="krui-ui-rich-tooltip-body">{supporting}</span></if>
                 <slot/>
-                <if test="{action_label != ''}">
-                    <button type="button" class="krui-ui-btn krui-ui-btn-text" onclick="{on_action}">{action_label}</button>
+                <if test={action_label != ''}>
+                    <button type="button" class="krui-ui-btn krui-ui-btn-text" onclick={on_action}>{action_label}</button>
                 </if>
             </div>
         </if>
     </div>
-</template>
+</component>

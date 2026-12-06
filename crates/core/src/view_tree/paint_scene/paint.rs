@@ -81,7 +81,10 @@ pub(crate) fn relayout_roots_if_dirty(
     let (vw, vh) = (viewport_w as f32, viewport_h as f32);
     let _ = crate::view_tree::sync::sync_viewport_and_flush_restyle(inner, vw, vh);
     let mut did_relayout = run_layout_pass(inner, vw, vh);
-    if did_relayout || inner.style.stylo().has_container_queries() {
+    if did_relayout
+        || inner.style.stylo().has_container_queries()
+        || inner.style.stylo().has_size_containers()
+    {
         for _ in 0..4 {
             if !crate::view_tree::style_bridge::resolver::sync_container_sizes_and_restyle(inner) {
                 break;
@@ -89,11 +92,34 @@ pub(crate) fn relayout_roots_if_dirty(
             did_relayout |= run_layout_pass(inner, vw, vh);
         }
     }
+    let check_cv = inner.style.has_content_visibility_auto()
+        && (did_relayout
+            || inner.dirty.pending_scroll_shift().is_some()
+            || inner.dirty.is_scene_structure_dirty());
     if did_relayout {
         let roots = inner.dom.roots().to_vec();
         for &root_id in &roots {
             update_world_rects_recursive(inner, root_id, 0.0, 0.0);
         }
+    }
+    if check_cv {
+        for _ in 0..3 {
+            if !crate::view_tree::style_bridge::content_visibility::sync_content_visibility_for_viewport(
+                inner, vw, vh,
+            ) {
+                break;
+            }
+            if run_layout_pass(inner, vw, vh) {
+                did_relayout = true;
+                let roots = inner.dom.roots().to_vec();
+                for &root_id in &roots {
+                    update_world_rects_recursive(inner, root_id, 0.0, 0.0);
+                }
+            }
+        }
+        crate::view_tree::style_bridge::content_visibility::capture_visible_remembered_sizes(inner);
+    }
+    if did_relayout {
         crate::view_tree::transitions::seed_initial_transition_baselines(inner);
     }
     did_relayout
@@ -327,7 +353,7 @@ pub(super) fn prepare_node_paint_frame(
         scroll_offset.0 - sticky_delta.0,
         scroll_offset.1 - sticky_delta.1,
     );
-    let (layout, role, child_len) = (n.style.layout, n.role, n.children.len());
+    let (layout, role, raw_child_len) = (n.style.layout, n.role, n.children.len());
     let (is_focused, raw_paint) = {
         let is_f =
             inner.a11y_engine.focused_id() == Some(A11yId::from(node_id).0) && !n.is_disabled();
@@ -336,6 +362,9 @@ pub(super) fn prepare_node_paint_frame(
             resolve_node_paint_state(inner, node_id, n, n.is_disabled(), is_f),
         )
     };
+    let cv_skipped =
+        crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, node_id);
+    let child_len = if cv_skipped { 0 } else { raw_child_len };
     let (effective_paint, next_inherited_text_color, effective_opacity, effective_transform) =
         compute_paint_and_transform(
             inner,
@@ -352,7 +381,11 @@ pub(super) fn prepare_node_paint_frame(
         world_rect,
         clip,
         child_scroll_offset,
-        (has_text && !vis_hidden, showing_placeholder, is_focused),
+        (
+            has_text && !vis_hidden && !cv_skipped,
+            showing_placeholder && !cv_skipped,
+            is_focused && !cv_skipped,
+        ),
         vis_hidden,
         (
             effective_paint,
@@ -494,6 +527,9 @@ pub(super) fn emit_node_self_content_primitives(
     f: &NodePaintFrame,
     scene: &mut PaintScene,
 ) {
+    if crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, f.node_id) {
+        return;
+    }
     let (has_text, showing_placeholder, is_focused) = f.flags;
     if has_text {
         let tc = if showing_placeholder {

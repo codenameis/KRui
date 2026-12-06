@@ -20,7 +20,7 @@ fn render_cpu_and_optional_gpu(scene: &PaintScene, check: impl Fn(&str, &[u8], u
 }
 
 fn tailwind_v4_test_view(shift_clicks: Signal<u32>) -> ViewFragment {
-    let on_shift = Command::new(move || shift_clicks.update(|n| *n += 1));
+    let on_shift = Callback::new(move |()| shift_clicks.update(|n| *n += 1));
     krui!(
         r#"
         <link rel="krui-preset" href="krui://preset/unstyled" />
@@ -62,7 +62,7 @@ fn tailwind_v4_test_view(shift_clicks: Signal<u32>) -> ViewFragment {
             <input id="peer-cb" type="checkbox" class="peer appearance-none" />
             <div id="peer-ring" class="ring-and-shadow peer-checked:ring-green"></div>
             <div id="knob" class="knob peer-checked:move"></div>
-            <button id="shift-btn" class="shift-btn" onclick="{on_shift}">Shift</button>
+            <button id="shift-btn" class="shift-btn" onclick={on_shift}>Shift</button>
             <div id="oklab-bar" class="oklab-bar"></div>
         </div>
         "#

@@ -19,7 +19,7 @@ fn stylesheet_order_and_import_font_face_collection_work() {
     let src = r#"
         <link rel="krui-preset" href="krui://preset/unstyled" />
         <link rel="stylesheet" href="tokens.css" />
-        <template name="Button"><style>.local-btn { padding: 8px; }</style><button class="local-btn"><slot/></button></template>
+        <component name="Button"><style>.local-btn { padding: 8px; }</style><button class="local-btn"><slot/></button></component>
         <style>.box { font-family: "UI"; color: var(--accent); }</style>
         <div class="box"><Button>확인</Button></div>
     "#;
@@ -30,7 +30,7 @@ fn stylesheet_order_and_import_font_face_collection_work() {
         .external_css_paths
         .iter()
         .any(|p| p.ends_with("tokens.css")));
-    assert!(doc.stylesheets[0].starts_with("@layer component"));
+    assert!(doc.stylesheets[0].starts_with("@layer components"));
     assert!(doc
         .stylesheets
         .iter()

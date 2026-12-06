@@ -1,17 +1,18 @@
 //! Recursively lowers expanded [`RawHtmlNode`] AST subtrees into slim [`CompiledNode`] IR
 //! with Stylo-ready attributes/classes/inline styles, SVG vector ops, and slot bindings.
 
+use crate::component_subst::parse_component_props;
 use crate::control_attrs::{build_compiled_element_node, parse_element_text_and_placeholder};
 use crate::element_attrs::{extract_select_options, parse_element_attributes};
 use crate::expr::parse_template_expr;
-use crate::html::{RawAttr, RawHtmlNode, RawIfBranch};
+use crate::html::{AttrSyntax, RawAttr, RawHtmlNode, RawIfBranch};
 use crate::inline_style_slots::analyze_element_inline_style;
 use crate::interpolation::parse_interpolated_text_strict;
 use crate::line_col_at;
 use crate::rich_inline::maybe_collapse_rich_inline_paragraph;
 use crate::{
-    CompileError, CompileWarning, CompileWarningKind, CompiledFor, CompiledIf, CompiledIfBranch,
-    CompiledNode, CompiledNodeKind, HtmlTag,
+    CompileError, CompileWarning, CompileWarningKind, CompiledComponentCall, CompiledComponentProp,
+    CompiledFor, CompiledIf, CompiledIfBranch, CompiledNode, CompiledNodeKind, HtmlTag,
 };
 
 pub(crate) fn compile_expanded_roots(
@@ -80,19 +81,23 @@ fn compile_node_list(
                 )?);
             }
             RawHtmlNode::Component {
-                tag_offset, name, ..
-            } => {
-                return Err(CompileError::at_offset(
-                    source,
-                    tag_offset,
-                    format!("Unexpanded component `<{name}>` encountered during IR lowering"),
-                ));
-            }
+                name,
+                tag_offset,
+                attributes,
+                children,
+            } => out.push(compile_rust_component_node(
+                source,
+                name,
+                tag_offset,
+                attributes,
+                children,
+                warnings,
+            )?),
             RawHtmlNode::Slot { tag_offset, .. } => {
                 return Err(CompileError::at_offset(
                     source,
                     tag_offset,
-                    "`<slot/>` is only valid inside a component `<template>` definition",
+                    "`<slot/>` is only valid inside a `<component>` definition",
                 ));
             }
         }
@@ -167,16 +172,68 @@ fn compile_element_node(
     node.svg_data = svg_data;
     node.source_line = sl as u32;
     node.source_column = sc as u32;
+    node.component_scope = attributes
+        .iter()
+        .find(|(k, _, _, _)| k.eq_ignore_ascii_case("data-krui-scope"))
+        .and_then(|(_, v, _, _)| v.split_whitespace().next_back().map(str::to_string));
     maybe_collapse_rich_inline_paragraph(&mut node, flow_hints);
+    Ok(node)
+}
+
+fn compile_rust_component_node(
+    source: &str,
+    name: String,
+    tag_offset: usize,
+    attributes: Vec<RawAttr>,
+    children: Vec<RawHtmlNode>,
+    warnings: &mut Vec<CompileWarning>,
+) -> Result<CompiledNode, CompileError> {
+    let parsed = parse_component_props(source, &name, &attributes)?;
+    let mut props = Vec::with_capacity(attributes.len());
+    for (raw_name, raw_val, syntax, _) in &attributes {
+        let is_two_way = raw_name.starts_with("bind:");
+        let prop_name = raw_name.strip_prefix("bind:").unwrap_or(raw_name.as_str());
+        if let Some(expr) = parsed.values.get(prop_name) {
+            let clean_raw = if *syntax == AttrSyntax::Braced {
+                raw_val
+                    .trim()
+                    .trim_start_matches('{')
+                    .trim_end_matches('}')
+                    .trim()
+                    .to_string()
+            } else {
+                expr.to_string()
+            };
+            props.push(CompiledComponentProp {
+                name: prop_name.to_string(),
+                is_two_way,
+                raw_expr: clean_raw,
+                expr: expr.clone(),
+            });
+        }
+    }
+    let compiled_children = compile_node_list(source, children, warnings)?;
+    let (sl, sc) = line_col_at(source, tag_offset);
+    let mut node = CompiledNode::from_kind(CompiledNodeKind::ComponentCall(Box::new(
+        CompiledComponentCall {
+            name: name.clone(),
+            props,
+            children: compiled_children,
+        },
+    )));
+    node.source_line = sl as u32;
+    node.source_column = sc as u32;
+    node.component_scope = Some(name);
     Ok(node)
 }
 
 fn compile_if_node(
     source: &str,
-    _tag_offset: usize,
+    tag_offset: usize,
     branches: Vec<RawIfBranch>,
     warnings: &mut Vec<CompileWarning>,
 ) -> Result<CompiledNode, CompileError> {
+    let (sl, sc) = line_col_at(source, tag_offset);
     let mut compiled = Vec::with_capacity(branches.len());
     for br in branches {
         let (condition_expr, condition) = match br.condition {
@@ -193,9 +250,12 @@ fn compile_if_node(
             children,
         });
     }
-    Ok(CompiledNode::from_kind(CompiledNodeKind::If(CompiledIf {
+    let mut out = CompiledNode::from_kind(CompiledNodeKind::If(CompiledIf {
         branches: compiled,
-    })))
+    }));
+    out.source_line = sl as u32;
+    out.source_column = sc as u32;
+    Ok(out)
 }
 
 fn compile_for_node(
@@ -206,19 +266,21 @@ fn compile_for_node(
     raw_empty: Vec<RawHtmlNode>,
     warnings: &mut Vec<CompileWarning>,
 ) -> Result<CompiledNode, CompileError> {
+    let (sl, sc) = line_col_at(source, tag_offset);
     let list = parse_template_expr(source, tag_offset, &list_expr)?;
     let key = parse_template_expr(source, tag_offset, &key_expr)?;
     let body = compile_node_list(source, raw_body, warnings)?;
     let empty_body = compile_node_list(source, raw_empty, warnings)?;
-    Ok(CompiledNode::from_kind(CompiledNodeKind::For(Box::new(
-        CompiledFor {
-            item_var,
-            list_expr,
-            list,
-            key_expr,
-            key,
-            body,
-            empty_body,
-        },
-    ))))
+    let mut out = CompiledNode::from_kind(CompiledNodeKind::For(Box::new(CompiledFor {
+        item_var,
+        list_expr,
+        list,
+        key_expr,
+        key,
+        body,
+        empty_body,
+    })));
+    out.source_line = sl as u32;
+    out.source_column = sc as u32;
+    Ok(out)
 }

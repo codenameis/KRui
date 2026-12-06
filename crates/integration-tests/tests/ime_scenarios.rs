@@ -35,7 +35,7 @@ fn mount_single_input_session(text_sig: Signal<String>) -> EngineSession {
             }
         </style>
         <div>
-            <input id="ime-input" bind:value="{text_sig}" />
+            <input id="ime-input" bind:value={text_sig} />
         </div>
         "#
     );
@@ -79,15 +79,15 @@ fn korean_ime_focus_move_via_button_click_and_tab_commits_to_original_input() {
     let input1_sig = Signal::new(String::new());
     let input2_sig = Signal::new(String::new());
     let btn_clicks = Signal::new(0_i32);
-    let on_btn = Command::new(move || btn_clicks.update(|n| *n += 1));
+    let on_btn = Callback::new(move |()| btn_clicks.update(|n| *n += 1));
 
     let mut session = EngineSession::new(800, 300, RenderBackendPreference::ForceTinySkia);
     let fragment = krui!(
         r#"
         <div style="display: flex; flex-direction: column; width: 800px; height: 300px; padding: 20px; gap: 12px">
-            <input id="input-1" style="width: 300px; height: 40px" bind:value="{input1_sig}" />
-            <input id="input-2" style="width: 300px; height: 40px" bind:value="{input2_sig}" />
-            <button id="submit-btn" style="width: 140px; height: 40px" onclick="{on_btn}">확인</button>
+            <input id="input-1" style="width: 300px; height: 40px" bind:value={input1_sig} />
+            <input id="input-2" style="width: 300px; height: 40px" bind:value={input2_sig} />
+            <button id="submit-btn" style="width: 140px; height: 40px" onclick={on_btn}>확인</button>
         </div>
         "#
     );

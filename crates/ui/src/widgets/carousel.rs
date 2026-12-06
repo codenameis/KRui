@@ -1,7 +1,7 @@
 //! 헤드리스 M3 캐러셀 수평 슬라이드 반응형 컨트롤러 (`CarouselController`).
 
 use crate::__krui_shim as krui;
-use krui_patterns::controller;
+use krui_patterns::state_holder;
 use krui_signals::{batch, Signal};
 
 const _: fn() = || {
@@ -9,7 +9,7 @@ const _: fn() = || {
 };
 
 /// M3 `Carousel`의 0-relayout `translateX` 오프셋과 페이지 인덱스를 관리하는 헤드리스 컨트롤러.
-#[controller]
+#[state_holder]
 #[derive(Clone)]
 pub struct CarouselController {
     /// 현재 활성 슬라이드 인덱스 (`0..item_count`).
@@ -24,7 +24,7 @@ pub struct CarouselController {
     pub indicator_label: Signal<String>,
 }
 
-#[controller]
+#[state_holder]
 impl CarouselController {
     /// 전체 항목 수 `item_count`와 슬라이드 이동 폭 `step_px`로 새 `CarouselController`를 생성합니다.
     pub fn new(item_count: i32, step_px: f32) -> Self {

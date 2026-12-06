@@ -18,6 +18,8 @@ pub mod device_frame;
 pub mod eval;
 /// Run-length encoded framebuffer delta serializer for preview streaming.
 pub mod frame_rle;
+/// Preview inspector metadata & live `Registry` introspection helpers.
+pub mod inspector;
 mod media_slots;
 /// Interactive inspector overlay rendering inside the preview canvas.
 pub mod overlay;
@@ -44,13 +46,17 @@ pub use eval::{
     try_eval_bool, try_eval_template_expr, validate_template_expr, EvalError, ForItemScopeRegistry,
 };
 pub use frame_rle::{decode_rle_rgba_frame, encode_rle_rgba_frame, FRAME_RLE_MAGIC};
+pub use inspector::{
+    collect_document_node_metadata, inspect_registry_actions, inspect_registry_fields,
+    invoke_registry_action, mutate_registry_field, InspectorNodeMeta,
+};
 pub use krui_compiler::{
     compile_krui_source, compile_krui_source_from_path, compile_krui_source_from_path_with_options,
     compile_krui_source_strict, compile_krui_source_with_options,
     compile_krui_source_with_virtual_buffers, decode_compiled_document, encode_compiled_document,
     encode_compiled_document_with_version, CompileError, CompileOptions, CompileWarning,
     CompileWarningKind, CompiledDocument, CompiledInputType, IrCodecError, VersionedIrBundle,
-    VirtualBufferMap, IR_FORMAT_VERSION, IR_WIRE_MAGIC,
+    VirtualBufferMap, IR_FORMAT_VERSION, IR_WIRE_MAGIC, UnknownComponentPolicy,
 };
 pub use overlay::{decorate_preview_paint_scene, PreviewTcpClient};
 pub use panel_wire::{PanelFrameState, PanelInputEvent, KRUI_EMBED_PANEL_ENV};
@@ -271,6 +277,17 @@ pub(crate) fn mount_node_with_ctx(
             .to_path_string();
             mount_for_node(tree, parent, cfor, registry, &path, saved)
         }
+        CompiledNodeKind::ComponentCall(call) => pseudo_mount::mount_component_call_node(
+            tree,
+            parent,
+            node,
+            call,
+            registry,
+            parent_path,
+            for_key,
+            sibling_index,
+            saved,
+        ),
         CompiledNodeKind::Element => pseudo_mount::mount_element_node(
             tree,
             parent,

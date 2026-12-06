@@ -12,6 +12,8 @@ pub struct Transform2D {
     pub translate_x: f32,
     /// Vertical translation in logical pixels.
     pub translate_y: f32,
+    /// Depth translation (`translate3d(..., z)`) in logical pixels.
+    pub translate_z: f32,
     /// Horizontal scale factor (`1.0` = identity).
     pub scale_x: f32,
     /// Vertical scale factor (`1.0` = identity).
@@ -37,6 +39,7 @@ impl Transform2D {
     pub const IDENTITY: Self = Self {
         translate_x: 0.0,
         translate_y: 0.0,
+        translate_z: 0.0,
         scale_x: 1.0,
         scale_y: 1.0,
         rotate_deg: 0.0,
@@ -50,6 +53,7 @@ impl Transform2D {
         Self {
             translate_x: x,
             translate_y: y,
+            translate_z: 0.0,
             scale_x: 1.0,
             scale_y: 1.0,
             rotate_deg: 0.0,
@@ -64,6 +68,7 @@ impl Transform2D {
         Self {
             translate_x: 0.0,
             translate_y: 0.0,
+            translate_z: 0.0,
             scale_x: sx,
             scale_y: sy,
             rotate_deg: 0.0,
@@ -83,6 +88,7 @@ impl Transform2D {
         Self {
             translate_x,
             translate_y,
+            translate_z: 0.0,
             scale_x,
             scale_y,
             rotate_deg,

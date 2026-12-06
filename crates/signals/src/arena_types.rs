@@ -23,6 +23,21 @@ pub type ComputedId = SubscriberId;
 /// Type alias for an `Effect` subscriber identifier.
 pub type EffectId = SubscriberId;
 
+/// Generational identifier for a `Callback<T>` closure handle in the reactive arena.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct CallbackId {
+    pub index: u32,
+    pub generation: u32,
+}
+
+impl CallbackId {
+    /// Sentinel identifier representing an inert no-op callback handle.
+    pub const NOOP: Self = Self {
+        index: u32::MAX,
+        generation: u32::MAX,
+    };
+}
+
 /// Generational identifier for a reactive ownership `Scope`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ScopeId {
@@ -119,13 +134,21 @@ pub(crate) struct SubscriberSlot {
     pub(crate) callback: Option<Rc<dyn Fn()>>,
 }
 
+pub(crate) struct CallbackSlot {
+    pub(crate) generation: u32,
+    pub(crate) alive: bool,
+    pub(crate) invoker: Rc<dyn Any>,
+}
+
 pub(crate) struct ScopeSlot {
     pub(crate) generation: u32,
     pub(crate) alive: bool,
     pub(crate) parent: Option<ScopeId>,
     pub(crate) owned_signals: Vec<SignalId>,
     pub(crate) owned_subscribers: Vec<SubscriberId>,
+    pub(crate) owned_callbacks: Vec<CallbackId>,
     pub(crate) owned_children: Vec<ScopeId>,
+    pub(crate) contexts: Vec<(std::any::TypeId, Rc<dyn Any>)>,
 }
 
 impl ScopeSlot {
@@ -136,7 +159,9 @@ impl ScopeSlot {
             parent,
             owned_signals: Vec::new(),
             owned_subscribers: Vec::new(),
+            owned_callbacks: Vec::new(),
             owned_children: Vec::new(),
+            contexts: Vec::new(),
         }
     }
 }

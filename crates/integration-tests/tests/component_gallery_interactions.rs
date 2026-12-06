@@ -2,7 +2,7 @@
 //! - Transformed child stacking contexts inside `<button>` / `<Switch>` still activate parent click
 //! - `<progress value max>` renders proportional fill bar without literal value text
 //! - Overlay `#scrim-backdrop` closes on outside click while modal body shields clicks
-//! - `@layer preset` checkables & range inputs keep circular radios and draggable transparent sliders
+//! - `@layer base` checkables & range inputs keep circular radios and draggable transparent sliders
 
 #![forbid(unsafe_code)]
 
@@ -21,8 +21,8 @@ fn switch_transformed_thumb_still_toggles_without_pointer_events_none() {
     let (rc, bc) = (raw_checked, builtin_sw);
     let mut tree = ViewTree::new();
     tree.mount_with(move || {
-        let on_raw = Command::new(move || rc.update(|v| *v = !*v));
-        let on_sw = Command::new(move || bc.update(|v| *v = !*v));
+        let on_raw = Callback::new(move |()| rc.update(|v| *v = !*v));
+        let on_sw = Callback::new(move |()| bc.update(|v| *v = !*v));
         krui!(
             r#"
             <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
@@ -32,11 +32,11 @@ fn switch_transformed_thumb_still_toggles_without_pointer_events_none() {
                 #raw-thumb { width: 22px; height: 22px; background-color: #ffffff; transform: translateX(22px); }
             </style>
             <div style="display: flex; flex-direction: column; gap: 12px; padding: 12px; width: 260px;">
-                <button id="raw-btn" type="button" onclick="{on_raw}">
+                <button id="raw-btn" type="button" onclick={on_raw}>
                     <span>Raw</span>
                     <span id="raw-track"><span id="raw-thumb"></span></span>
                 </button>
-                <Switch id="builtin-sw" label="Dark" checked="{bc}" onclick="{on_sw}" />
+                <Switch id="builtin-sw" label="Dark" checked={bc} onclick={on_sw} />
             </div>
         "#
         )
@@ -77,7 +77,7 @@ fn progress_element_renders_fill_bar_without_literal_value_text() {
                 }
             </style>
             <div style="padding: 16px;">
-                <progress id="p1" value="{pc}" max="100"></progress>
+                <progress id="p1" value={pc} max="100"></progress>
             </div>
         "#
         )
@@ -132,7 +132,7 @@ fn scrim_backdrop_closes_on_outside_click_while_modal_padding_shields() {
     let cc = closed_count;
     let mut tree = ViewTree::new();
     tree.mount_with(move || {
-        let on_backdrop = Command::new(move || cc.update(|v| *v += 1));
+        let on_backdrop = Callback::new(move |()| cc.update(|v| *v += 1));
         krui!(
             r#"
             <style>
@@ -141,7 +141,7 @@ fn scrim_backdrop_closes_on_outside_click_while_modal_padding_shields() {
                 #card { position: relative; z-index: 1; width: 200px; height: 100px; background-color: #ffffff; }
             </style>
             <div id="scrim">
-                <div id="backdrop" onclick="{on_backdrop}"></div>
+                <div id="backdrop" onclick={on_backdrop}></div>
                 <div id="card"></div>
             </div>
         "#
@@ -180,16 +180,16 @@ fn gallery_preset_rules_keep_circular_radios_and_draggable_transparent_range() {
             <link rel="krui-preset" href="krui://preset/unstyled" />
             <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
             <style>
-                @layer preset {
+                @layer base {
                     input { padding: 8px 14px; background-color: #ffffff; border: 1px solid #79747e; border-radius: 6px; }
                     input[type="radio"] { padding: 4px; border-radius: 999px; accent-color: #6750a4; }
                     input[type="range"] { width: 100%; min-width: 160px; min-height: 28px; padding: 0px; background-color: transparent; border: 0px solid transparent; accent-color: #6750a4; }
                 }
             </style>
             <div style="display: flex; flex-direction: column; gap: 12px; width: 240px; padding: 12px;">
-                <RadioField id="rf-1" label="One" group="g" value="1" bind_checked="{r1c}" />
-                <RadioField id="rf-2" label="Two" group="g" value="2" bind_checked="{r2c}" />
-                <SliderField id="sf" label="Vol" min="0" max="100" step="5" bind_value="{pctc}" />
+                <RadioField id="rf-1" label="One" group="g" value="1" bind:checked={r1c} />
+                <RadioField id="rf-2" label="Two" group="g" value="2" bind:checked={r2c} />
+                <SliderField id="sf" label="Vol" min="0" max="100" step="5" bind:value={pctc} />
             </div>
         "#
         )
@@ -220,8 +220,8 @@ fn preset_layer_never_overrides_component_layer_navigation_drawer_selection() {
     let s1 = Computed::new(move || idxc.get() == 1);
     let mut tree = ViewTree::new();
     tree.mount_with(move || {
-        let pick_0 = Command::new(move || idxc.set(0));
-        let pick_1 = Command::new(move || idxc.set(1));
+        let pick_0 = Callback::new(move |()| idxc.set(0));
+        let pick_1 = Callback::new(move |()| idxc.set(1));
         krui!(
             r#"
             <link rel="krui-preset" href="krui://preset/unstyled" />
@@ -243,7 +243,7 @@ fn preset_layer_never_overrides_component_layer_navigation_drawer_selection() {
                     --krui-btn-radius: 999px;
                     --krui-border-width: 1px;
                 }
-                @layer preset {
+                @layer base {
                     button {
                         background-color: var(--krui-accent);
                         color: var(--krui-accent-fg);
@@ -253,8 +253,8 @@ fn preset_layer_never_overrides_component_layer_navigation_drawer_selection() {
                 }
             </style>
             <NavigationDrawer id="nd" title="Explore">
-                <NavigationDrawerItem id="nd-0" label="Root" selected="{s0}" onclick="{pick_0}" />
-                <NavigationDrawerItem id="nd-1" label="Packs" selected="{s1}" onclick="{pick_1}" />
+                <NavigationDrawerItem id="nd-0" label="Root" selected={s0} onclick={pick_0} />
+                <NavigationDrawerItem id="nd-1" label="Packs" selected={s1} onclick={pick_1} />
             </NavigationDrawer>
         "#
         )
@@ -299,8 +299,8 @@ fn build_overlay_motion_tree() -> (ViewTree, Signal<bool>, Signal<i32>) {
     let (open_c, clicks_c) = (open, clicks);
     let mut tree = ViewTree::new();
     tree.mount_with(move || {
-        let on_under = Command::new(move || clicks_c.update(|v| *v += 1));
-        let on_close = Command::new(move || open_c.set(false));
+        let on_under = Callback::new(move |()| clicks_c.update(|v| *v += 1));
+        let on_close = Callback::new(move |()| open_c.set(false));
         krui!(
             r#"
             <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
@@ -321,10 +321,10 @@ fn build_overlay_motion_tree() -> (ViewTree, Signal<bool>, Signal<i32>) {
                 }
             </style>
             <div id="root">
-                <div id="vp"><button id="under-btn" onclick="{on_under}">Under</button><div id="spacer"></div></div>
+                <div id="vp"><button id="under-btn" onclick={on_under}>Under</button><div id="spacer"></div></div>
                 <div id="portal">
-                    <div id="scrim" data-open="{open_c}">
-                        <Dialog id="dlg" open="{open_c}" title="Motion" confirm_label="Close" dismiss_label="" on_confirm="{on_close}"><span>Body</span></Dialog>
+                    <div id="scrim" data-open={open_c}>
+                        <Dialog id="dlg" open={open_c} title="Motion" confirm_label="Close" dismiss_label="" on_confirm={on_close}><span>Body</span></Dialog>
                     </div>
                 </div>
             </div>

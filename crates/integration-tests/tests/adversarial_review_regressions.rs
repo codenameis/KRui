@@ -130,7 +130,7 @@ fn dialog_backdrop_pseudo_unmounts_without_leaking_nodes_or_taffy_slots() {
                 dialog.modal-box::backdrop { background-color: rgba(0, 0, 0, 0.55); }
             </style>
             <div>
-                <if test="{show}">
+                <if test={show}>
                     <dialog id="dlg" class="modal-box">모달 본문</dialog>
                 </if>
             </div>
@@ -181,7 +181,7 @@ fn damage_tracker_detects_in_place_canvas_command_color_change() {
     tree.mount(krui!(
         r#"
         <link rel="krui-preset" href="krui://preset/unstyled" />
-        <canvas style="width: 120px; height: 80px;" ondraw="{draw}" />
+        <canvas style="width: 120px; height: 80px;" ondraw={draw} />
         "#
     ));
     let mut scene = PaintScene::new(300, 200, Color::TRANSPARENT);
@@ -226,7 +226,7 @@ fn component_css_comment_containing_apostrophe_does_not_leak_global_styles() {
     tree.mount(krui!(
         r#"
         <link rel="krui-preset" href="krui://preset/unstyled" />
-        <template name="ScopedBadge">
+        <component name="ScopedBadge">
             <style>
                 .badge-box {
                     /* author's scoped note */
@@ -239,7 +239,7 @@ fn component_css_comment_containing_apostrophe_does_not_leak_global_styles() {
                 }
             </style>
             <div class="badge-box"><slot /></div>
-        </template>
+        </component>
         <div>
             <ScopedBadge>배지</ScopedBadge>
             <div id="outside" class="leak-target" style="width: 60px; height: 24px;">외부</div>
@@ -284,8 +284,8 @@ fn preview_preflight_accepts_empty_for_list_with_bool_numeric_and_item_fields() 
         r#"
         <link rel="krui-preset" href="krui://preset/unstyled" />
         <div>
-            <for each="{item in items}" key="{item.id}">
-                <button disabled="{!item.enabled}" style="opacity: {item.alpha};">
+            <for each={item in items} key={item.id}>
+                <button disabled={!item.enabled} style="opacity: {item.alpha};">
                     {item.title}
                 </button>
             </for>

@@ -1,6 +1,7 @@
 //! Single-pass HTML entity decoder and `{expr}` / `{{` / `}}` text interpolation parser.
 
-use crate::expr::{parse_template_expr, TemplateExpr};
+use crate::expr::{is_closure_expr_syntax, parse_template_expr, TemplateExpr};
+use crate::html::AttrSyntax;
 use crate::html_lexer::scan_template_expr_hole;
 use crate::{CompileError, CompiledTextPart};
 
@@ -62,9 +63,38 @@ pub fn is_valid_rust_ident(ident: &str) -> bool {
     )
 }
 
-/// Extracts a required `{expr}` binding from an attribute value (`onclick="{...}"`, `bind:value="{...}"`).
-/// Rejects unbraced attribute values (`onclick="vm.save"`).
-pub fn require_braced_binding<'a>(
+/// Returns `true` when `raw` is a single `{...}` expression hole with no surrounding static text.
+pub fn is_single_braced_hole(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if !trimmed.starts_with('{') || trimmed.starts_with("{{") || !trimmed.ends_with('}') {
+        return false;
+    }
+    matches!(scan_template_expr_hole(trimmed, 0), Ok(close) if close + 1 == trimmed.len())
+}
+
+/// Rejects mixed quoted single-expression bindings such as `value="{x}"` or `disabled="{flag}"`.
+pub(crate) fn ensure_no_pure_braced_in_quotes(
+    source: &str,
+    attr_offset: usize,
+    attr_name: &str,
+    raw: &str,
+    syntax: AttrSyntax,
+) -> Result<(), CompileError> {
+    if syntax == AttrSyntax::Quoted && is_single_braced_hole(raw) {
+        let trimmed = raw.trim();
+        return Err(CompileError::at_offset(
+            source,
+            attr_offset,
+            format!(
+                "Mixed quoted binding `{attr_name}=\"{raw}\"` is forbidden; use unquoted `{attr_name}={trimmed}`"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Extracts inner expression source from `{expr}`, enforcing balanced braces.
+pub(crate) fn extract_braced_inner<'a>(
     source: &str,
     attr_offset: usize,
     attr_name: &str,
@@ -76,7 +106,7 @@ pub fn require_braced_binding<'a>(
             source,
             attr_offset,
             format!(
-                "Attribute `{attr_name}=\"{raw}\"` requires `{{...}}` braces (use `{attr_name}=\"{{{trimmed}}}\"`)"
+                "Attribute `{attr_name}` requires `{{...}}` braces (use `{attr_name}={{{trimmed}}}`)"
             ),
         ));
     }
@@ -86,27 +116,66 @@ pub fn require_braced_binding<'a>(
         return Err(CompileError::at_offset(
             source,
             attr_offset,
-            format!(
-                "Attribute `{attr_name}=\"{raw}\"` must contain a single `{{...}}` binding expression"
-            ),
+            format!("Attribute `{attr_name}` must contain a single `{{...}}` binding expression"),
         ));
     }
-    let inner = &trimmed[1..close_idx];
-    let clean = inner.trim();
-    let _ = parse_template_expr(source, attr_offset, clean)?;
-    Ok(clean)
+    Ok(trimmed[1..close_idx].trim())
 }
 
-/// Extracts and parses a required `{expr}` attribute binding into a [`TemplateExpr`].
-pub fn require_braced_template_expr(
+/// Extracts and parses a required unquoted `{expr}` attribute binding into `(clean_expr, ast)`.
+pub(crate) fn require_unquoted_braced_template_expr(
     source: &str,
     attr_offset: usize,
     attr_name: &str,
     raw: &str,
+    syntax: AttrSyntax,
 ) -> Result<(String, TemplateExpr), CompileError> {
-    let clean = require_braced_binding(source, attr_offset, attr_name, raw)?;
+    if syntax != AttrSyntax::Braced {
+        return Err(CompileError::at_offset(
+            source,
+            attr_offset,
+            format!(
+                "Binding attribute `{attr_name}` must use unquoted `{attr_name}={{expr}}` syntax without quotes"
+            ),
+        ));
+    }
+    let clean = extract_braced_inner(source, attr_offset, attr_name, raw)?;
     let ast = parse_template_expr(source, attr_offset, clean)?;
     Ok((clean.to_string(), ast))
+}
+
+/// Parses an event attribute (`on*={...}`) allowing either restricted template expressions
+/// or inline Rust closures (`move |...| ...` / `|...| ...`).
+pub(crate) fn parse_event_or_closure_expr(
+    source: &str,
+    attr_offset: usize,
+    attr_name: &str,
+    raw: &str,
+    syntax: AttrSyntax,
+) -> Result<TemplateExpr, CompileError> {
+    if syntax != AttrSyntax::Braced {
+        return Err(CompileError::at_offset(
+            source,
+            attr_offset,
+            format!(
+                "Event attribute `{attr_name}` must use unquoted `{attr_name}={{expr}}` syntax without quotes"
+            ),
+        ));
+    }
+    let clean = extract_braced_inner(source, attr_offset, attr_name, raw)?;
+    if clean.is_empty() {
+        return Err(CompileError::at_offset(
+            source,
+            attr_offset,
+            "Empty `{}` event expression is not allowed",
+        ));
+    }
+    if is_closure_expr_syntax(clean) {
+        return Ok(TemplateExpr::InlineClosure {
+            source: clean.to_string(),
+        });
+    }
+    parse_template_expr(source, attr_offset, clean)
 }
 
 /// Decodes HTML character entities in a single pass so `&amp;lt;` decodes to `&lt;` (never `<`).

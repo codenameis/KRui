@@ -25,7 +25,7 @@ fn mount_vertical_slice_tree() -> ViewTree {
                     <circle cx="12" cy="12" r="9" />
                     <path d="M5 12 L10 17 L19 7" />
                 </svg>
-                <img id="raster-img" class="media-thumb" src="{img_path}" alt="Thumb" />
+                <img id="raster-img" class="media-thumb" src={img_path} alt="Thumb" />
                 <div id="ext-slot" class="ext-slot"></div>
                 <a id="doc-link" href="https://krui.dev/docs">Read Docs</a>
             </div>

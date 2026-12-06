@@ -43,24 +43,23 @@ fn make_page(page_idx: usize) -> ViewFragment {
         },
     ]);
     let summary = Computed::new(move || format!("{} — 카운트: {}", label.get(), counter.get()));
-    let inc_cmd = Command::new(move || counter.update(|c| *c += 1));
-    let async_cmd = Command::new_async(move |done| {
+    let inc_cmd = Callback::new(move |()| counter.update(|c| *c += 1));
+    let async_cmd = Callback::new(move |()| {
         counter.update(|c| *c += 5);
-        done();
     });
 
     match page_idx % 4 {
         0 => krui!(
-            r#"<div direction="column" width="760" height="520" gap="12" style="padding: 16px; background-color: #0f172a"><h1 id="page-title">01 비즈니스 뷰: {summary}</h1><input id="page-input" width="320" height="40" bind:value="{label}" /><button id="page-btn" width="160" height="42" onclick="{inc_cmd}">증가 ({counter})</button><button id="async-btn" width="160" height="42" onclick="{async_cmd}">비동기 승인</button><if test="{show_detail}"><span id="detail-badge">상세 활성: {label}</span><else><span id="detail-fallback">상세 대기</span></if></div>"#
+            r#"<div direction="column" width="760" height="520" gap="12" style="padding: 16px; background-color: #0f172a"><h1 id="page-title">01 비즈니스 뷰: {summary}</h1><input id="page-input" width="320" height="40" bind:value={label} /><button id="page-btn" width="160" height="42" onclick={inc_cmd}>증가 ({counter})</button><button id="async-btn" width="160" height="42" onclick={async_cmd}>비동기 승인</button><if test={show_detail}><span id="detail-badge">상세 활성: {label}</span><else><span id="detail-fallback">상세 대기</span></if></div>"#
         ),
         1 => krui!(
-            r#"<section direction="column" width="760" height="520" gap="14" style="padding: 20px; background-color: #1e293b"><h2 id="page-title">02 MVVM 뷰: {summary}</h2><div direction="row" gap="10"><button id="page-btn" width="180" height="44" onclick="{inc_cmd}">장바구니 추가: {counter}</button><button id="async-btn" width="160" height="44" onclick="{async_cmd}">비동기 결제</button><span>상태: {label}</span></div><ul><for each="{row in rows}" key="{row.id}"><li>{row.text}</li></for><empty><li>목록 비어 있음</li></empty></ul></section>"#
+            r#"<section direction="column" width="760" height="520" gap="14" style="padding: 20px; background-color: #1e293b"><h2 id="page-title">02 MVVM 뷰: {summary}</h2><div direction="row" gap="10"><button id="page-btn" width="180" height="44" onclick={inc_cmd}>장바구니 추가: {counter}</button><button id="async-btn" width="160" height="44" onclick={async_cmd}>비동기 결제</button><span>상태: {label}</span></div><ul><for each={row in rows} key={row.id}><li>{row.text}</li></for><empty><li>목록 비어 있음</li></empty></ul></section>"#
         ),
         2 => krui!(
-            r#"<main direction="column" width="760" height="520" gap="10" style="padding: 18px; background-color: #111827"><h1 id="page-title">03 MVC 뷰: {summary}</h1><p selectable="true">포트폴리오 요약: {label}</p><button id="page-btn" width="160" height="40" onclick="{inc_cmd}">매수 실행 ({counter})</button><button id="async-btn" width="160" height="40" onclick="{async_cmd}">비동기 리밸런싱</button><if test="{show_detail}"><span>헷지 활성</span><else><span>기본 배분</span></if></main>"#
+            r#"<main direction="column" width="760" height="520" gap="10" style="padding: 18px; background-color: #111827"><h1 id="page-title">03 MVC 뷰: {summary}</h1><p selectable="true">포트폴리오 요약: {label}</p><button id="page-btn" width="160" height="40" onclick={inc_cmd}>매수 실행 ({counter})</button><button id="async-btn" width="160" height="40" onclick={async_cmd}>비동기 리밸런싱</button><if test={show_detail}><span>헷지 활성</span><else><span>기본 배분</span></if></main>"#
         ),
         _ => krui!(
-            r#"<div direction="column" width="760" height="520" gap="12" style="padding: 16px; background-color: #090d16"><header direction="row" gap="12"><h2 id="page-title">04 Elm/Flux 뷰: {summary}</h2><button id="page-btn" width="150" height="38" onclick="{inc_cmd}">디스패치 ({counter})</button><button id="async-btn" width="150" height="38" onclick="{async_cmd}">비동기 태스크</button></header><input id="page-input" width="300" height="38" bind:value="{label}" /><ul><for each="{row in rows}" key="{row.id}"><li>{row.text}</li></for></ul></div>"#
+            r#"<div direction="column" width="760" height="520" gap="12" style="padding: 16px; background-color: #090d16"><header direction="row" gap="12"><h2 id="page-title">04 Elm/Flux 뷰: {summary}</h2><button id="page-btn" width="150" height="38" onclick={inc_cmd}>디스패치 ({counter})</button><button id="async-btn" width="150" height="38" onclick={async_cmd}>비동기 태스크</button></header><input id="page-input" width="300" height="38" bind:value={label} /><ul><for each={row in rows} key={row.id}><li>{row.text}</li></for></ul></div>"#
         ),
     }
 }
@@ -118,7 +117,7 @@ fn store_created_after_view_tree_new_survives_replace_root_and_nested_effects_cl
     reset_reactive_runtime();
 
     let mut tree = ViewTree::new();
-    let app_store = Store::from_reducer(10_i32, |state, delta: i32| *state + delta);
+    let app_state = Signal::new(10_i32);
 
     tree.mount_with(|| {
         let local_sig = Signal::new("1페이지".to_string());
@@ -130,9 +129,9 @@ fn store_created_after_view_tree_new_survives_replace_root_and_nested_effects_cl
         krui!(r#"<div><span id="p2">{local_sig2}</span></div>"#)
     });
 
-    assert!(app_store.state().is_alive());
-    app_store.send(5);
-    assert_eq!(app_store.get(), 15);
+    assert!(app_state.is_alive());
+    app_state.update(|v| *v += 5);
+    assert_eq!(app_state.get(), 15);
 
     verify_nested_effect_rerun_cleanup();
 }
@@ -345,11 +344,8 @@ fn verify_root_poller_completion_and_reentrant_update() {
     assert_eq!(debug_stats().live_async_pollers, 0);
 
     {
-        let temp_store = Store::from_reducer(0_i32, |s, d: i32| *s + d);
-        temp_store.send(1);
-        let temp_cmd = Command::new_async(|done| done());
-        temp_cmd.execute();
-        assert!(debug_stats().live_async_pollers >= 2);
+        register_async_poller(|| true);
+        assert!(debug_stats().live_async_pollers >= 1);
     }
     let _ = poll_async_tasks();
     reset_reactive_runtime();
@@ -456,7 +452,7 @@ fn verify_1000_cycle_if_and_for_stress() {
     let toggle = Signal::new(true);
     let items = Signal::new(two_stress_rows((1, "1".into()), (2, "2".into())));
     stress_tree.mount_with(|| {
-        krui!(r#"<div direction="column" width="400" height="300"><if test="{toggle}"><span>켜짐</span><else><span>꺼짐</span></if><ul><for each="{it in items}" key="{it.id}"><li>{it.text}</li></for><empty><li>비어 있음</li></empty></ul></div>"#)
+        krui!(r#"<div direction="column" width="400" height="300"><if test={toggle}><span>켜짐</span><else><span>꺼짐</span></if><ul><for each={it in items} key={it.id}><li>{it.text}</li></for><empty><li>비어 있음</li></empty></ul></div>"#)
     });
     let stress_baseline = debug_stats();
     let taffy_baseline = stress_tree.taffy_node_count();

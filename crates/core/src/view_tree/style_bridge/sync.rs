@@ -19,8 +19,6 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
-const AUTHOR_LAYER_ORDER_PRELUDE: &str = "@layer preset, component;";
-
 impl ViewTree {
     /// Registers an additional author CSS stylesheet and schedules a Stylo restyle pass.
     pub fn add_author_stylesheet(&mut self, css: &str) -> StyleSheetHandle {
@@ -33,10 +31,11 @@ impl ViewTree {
     /// Replaces document stylesheets, skipping re-parsing when `sheets` are unchanged.
     pub fn set_document_stylesheets(&mut self, sheets: &[&str]) {
         let next_hash = hash_stylesheets(sheets);
+        let prelude = krui_stylo_bridge::build_effective_layer_prelude(sheets);
         let mut inner = self.inner.borrow_mut();
         if inner
             .style
-            .set_document_stylesheets(sheets, next_hash, AUTHOR_LAYER_ORDER_PRELUDE)
+            .set_document_stylesheets(sheets, next_hash, &prelude)
         {
             inner.mark_dirty();
         }
@@ -45,10 +44,11 @@ impl ViewTree {
     /// Replaces all author stylesheets (used during live preview hot-patching) and restyles.
     pub fn replace_author_stylesheets(&mut self, sheets: &[&str]) {
         let next_hash = hash_stylesheets(sheets);
+        let prelude = krui_stylo_bridge::build_effective_layer_prelude(sheets);
         let mut inner = self.inner.borrow_mut();
         inner
             .style
-            .replace_author_stylesheets(sheets, next_hash, AUTHOR_LAYER_ORDER_PRELUDE);
+            .replace_author_stylesheets(sheets, next_hash, &prelude);
         inner.dom.clear_transitions();
         inner.mark_dirty();
         let (vw, vh) = inner.style.last_viewport();

@@ -1,7 +1,7 @@
 //! Per-session reactive runtime isolation, wakeup queues, and scoped async pollers.
 
 use crate::arena_types::ScopeId;
-use crate::frame_clock::ScopedAsyncPoller;
+use crate::frame_clock::{ScopedAsyncPoller, ScopedDtCallback};
 use crate::runtime::ReactiveRuntime;
 use crate::waker::UiWaker;
 use std::cell::RefCell;
@@ -176,6 +176,7 @@ pub(crate) struct ReactiveSessionInner {
     pub(crate) tag_slot_index: usize,
     pub(crate) runtime: RefCell<ReactiveRuntime>,
     pub(crate) async_pollers: RefCell<Vec<ScopedAsyncPoller>>,
+    pub(crate) frame_callbacks: RefCell<Vec<ScopedDtCallback>>,
     pub(crate) pending_disposals: RefCell<Vec<ScopeId>>,
     pub(crate) waker_state: Arc<SessionWakerState>,
 }
@@ -223,6 +224,7 @@ impl ReactiveSession {
             tag_slot_index: slot_idx,
             runtime: RefCell::new(ReactiveRuntime::new_with_tag(id, tag_bits, initial_gen)),
             async_pollers: RefCell::new(Vec::new()),
+            frame_callbacks: RefCell::new(Vec::new()),
             pending_disposals: RefCell::new(Vec::new()),
             waker_state: Arc::new(SessionWakerState::new(id)),
         });
@@ -282,6 +284,7 @@ impl ReactiveSession {
     pub fn reset(&self) {
         self.inner.pending_disposals.borrow_mut().clear();
         self.inner.async_pollers.borrow_mut().clear();
+        self.inner.frame_callbacks.borrow_mut().clear();
         self.inner.waker_state.clear_tasks();
         let mut rt = self.inner.runtime.borrow_mut();
         rt.reset_in_place();

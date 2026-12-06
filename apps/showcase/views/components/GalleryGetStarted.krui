@@ -2,8 +2,8 @@
     <Card variant="filled" title="Get started with Material 3 in KRui" subtitle="HTML/CSS 개발자와 Rust 입문자 모두가 5분 만에 읽고 고치는 선언형 GUI 프레임워크">
         <span>M3 디자인 가이드라인(m3.material.io/get-started)의 설계 원칙을 순수 Rust 매크로 IR과 Debug 전용 라이브 프리뷰 워크플로에 그대로 통합했습니다.</span>
         <div slot="actions" class="gallery-row">
-            <Button variant="filled" onclick="{controller.select_section(2)}">Styles 토큰 보기</Button>
-            <Button variant="outlined" onclick="{controller.select_section(3)}">47종 컴포넌트 바로가기</Button>
+            <Button variant="filled" onclick={controller.select_section(2)}>Styles 토큰 보기</Button>
+            <Button variant="outlined" onclick={controller.select_section(3)}>47종 컴포넌트 바로가기</Button>
         </div>
     </Card>
 
@@ -22,15 +22,15 @@
         </Card>
     </div>
 
-    <Card variant="outlined" title="프로젝트 시작 온보딩 체크리스트" subtitle="{controller.guide.progress_label}">
+    <Card variant="outlined" title="프로젝트 시작 온보딩 체크리스트" subtitle={controller.guide.progress_label}>
         <div class="gallery-col">
-            <CheckboxField id="guide-chk-tokens" label="1단계: 순수 CSS 테마 토큰(--krui-*)과 0-relayout 스위칭 확인" supporting="모든 색상·둥글기·그림자·물결 효과는 외부 순수 CSS 테마팩이 전담합니다." bind_checked="{controller.guide.step_tokens}" />
-            <CheckboxField id="guide-chk-dsl" label="2단계: 선언형 제어 흐름(if / for-key) 및 양방향 bind:value 확인" supporting="목록 갱신 성능과 IME 포커스 보존을 위해 반복 목록에는 필수 key를 지정합니다." bind_checked="{controller.guide.step_dsl}" />
-            <CheckboxField id="guide-chk-preview" label="3단계: Debug 빌드 라이브 프리뷰 및 Release 파서 분리 검증" supporting="cargo test --release --features preview로 릴리즈 핫패치 차단을 검증합니다." bind_checked="{controller.guide.step_preview}" />
+            <CheckboxField id="guide-chk-tokens" label="1단계: 순수 CSS 테마 토큰(--krui-*)과 0-relayout 스위칭 확인" supporting="모든 색상·둥글기·그림자·물결 효과는 외부 순수 CSS 테마팩이 전담합니다." bind:checked={controller.guide.step_tokens} />
+            <CheckboxField id="guide-chk-dsl" label="2단계: 선언형 제어 흐름(if / for-key) 및 양방향 bind:value 확인" supporting="목록 갱신 성능과 IME 포커스 보존을 위해 반복 목록에는 필수 key를 지정합니다." bind:checked={controller.guide.step_dsl} />
+            <CheckboxField id="guide-chk-preview" label="3단계: Debug 빌드 라이브 프리뷰 및 Release 파서 분리 검증" supporting="cargo test --release --features preview로 릴리즈 핫패치 차단을 검증합니다." bind:checked={controller.guide.step_preview} />
         </div>
         <div slot="actions" class="gallery-row">
-            <Button variant="tonal" onclick="{controller.guide.complete_all()}">모두 완료 표시</Button>
-            <Button variant="filled" onclick="{controller.select_category(0)}">Actions 예제로 이동</Button>
+            <Button variant="tonal" onclick={controller.guide.complete_all()}>모두 완료 표시</Button>
+            <Button variant="filled" onclick={controller.select_category(0)}>Actions 예제로 이동</Button>
         </div>
     </Card>
 </div>

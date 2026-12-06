@@ -1,11 +1,13 @@
 //! # `krui-macros`
 //!
 //! Compile-time procedural macros for KRui:
-//! - `krui!("...")`: Compiles HTML + `<style>` CSS at build time into direct Rust struct literals
-//!   and fine-grained signal slot bindings. Zero runtime CSS parser or selector matching ships in release binaries.
+//! - `krui!("...")` / `krui! { ... }`: Compiles HTML + `<style>` CSS at build time into direct
+//!   Rust static descriptors and fine-grained signal slot bindings. Zero runtime CSS parser or
+//!   selector matching ships in release binaries.
 //! - `include_krui!("relative/path.krui")`: Compiles an external `.krui` file at build time.
-//! - `#[view_model]`: Optional MVVM helper macro that generates a companion `*Signals` struct wrapping
-//!   each model field in a `krui_signals::Signal<T>`.
+//! - `#[state_holder]`: Transparent reactive business/service holder (`Signal`/`Computed`/`Callback`).
+//! - `#[component]`: UI struct or Track 2 Setup-Once function component with `#[prop]` isolation.
+//! - `#[on_frame]`: Per-frame animation callback allowed exclusively on `#[component]`.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -18,33 +20,50 @@ mod codegen_control_flow;
 mod codegen_events;
 mod codegen_rich_text;
 mod codegen_slots;
+mod component_macro;
 mod expr_vars;
+mod fn_component;
+mod krui_tokens;
 mod media_codegen;
+mod prop_builder;
+mod registry_codegen;
 mod select_bindings;
+mod state_holder;
 mod static_codegen;
 mod svg_codegen;
-mod view_model;
 
 use codegen::expand_compiled_doc;
-use krui_compiler::{compile_krui_source, compile_krui_source_from_path};
+use krui_compiler::{
+    compile_krui_source_from_path_with_options, compile_krui_source_with_options, CompileOptions,
+    UnknownComponentPolicy,
+};
 use proc_macro::TokenStream;
 use syn::{parse_macro_input, LitStr};
 
-/// Compiles inline HTML + CSS markup at build time into a `krui::ViewFragment` closure
-/// that mounts pre-resolved `CompiledStyle` nodes and direct reactive slot bindings onto a `ViewTree`.
+/// Compiles inline HTML + CSS markup (`krui!("...")` or `krui! { ... }`) at build time into a
+/// `krui::ViewFragment` (`Element`) builder with fine-grained reactive slot bindings.
 #[proc_macro]
 pub fn krui(input: TokenStream) -> TokenStream {
-    let lit = parse_macro_input!(input as LitStr);
-    let source = lit.value();
-    let doc = match compile_krui_source(&source) {
-        Ok(d) => d,
-        Err(e) => {
-            return syn::Error::new(lit.span(), e.to_string())
-                .to_compile_error()
-                .into()
-        }
+    let (span, source) = if let Ok(lit) = syn::parse::<LitStr>(input.clone()) {
+        (lit.span(), lit.value())
+    } else {
+        let tokens = proc_macro2::TokenStream::from(input);
+        (
+            proc_macro2::Span::call_site(),
+            krui_tokens::tokens_to_krui_markup(tokens),
+        )
     };
-    match expand_compiled_doc(&doc, lit.span()) {
+    let doc = match compile_krui_source_with_options(
+        &source,
+        CompileOptions {
+            unknown_components: UnknownComponentPolicy::LowerToRustComponentCall,
+            ..CompileOptions::default()
+        },
+    ) {
+        Ok(d) => d,
+        Err(e) => return syn::Error::new(span, e.to_string()).to_compile_error().into(),
+    };
+    match expand_compiled_doc(&doc, span) {
         Ok(ts) => ts.into(),
         Err(e) => e.to_compile_error().into(),
     }
@@ -70,7 +89,14 @@ pub fn include_krui(input: TokenStream) -> TokenStream {
         }
     };
 
-    let doc = match compile_krui_source_from_path(&full_path, &source) {
+    let doc = match compile_krui_source_from_path_with_options(
+        &full_path,
+        &source,
+        CompileOptions {
+            unknown_components: UnknownComponentPolicy::LowerToRustComponentCall,
+            ..CompileOptions::default()
+        },
+    ) {
         Ok(d) => d,
         Err(e) => {
             return syn::Error::new(lit.span(), e.to_string())
@@ -85,26 +111,31 @@ pub fn include_krui(input: TokenStream) -> TokenStream {
     }
 }
 
-/// MVVM Ergonomics Macro `#[view_model]`.
+/// State-holder attribute macro (`#[state_holder]`) for business/service state and actions.
 #[proc_macro_attribute]
-pub fn view_model(attr: TokenStream, item: TokenStream) -> TokenStream {
-    view_model::expand_view_model(attr, item)
+pub fn state_holder(attr: TokenStream, item: TokenStream) -> TokenStream {
+    state_holder::expand_state_holder(attr, item)
 }
 
-/// MVC / Store Controller Registry Macro `#[controller]`.
-///
-/// Can be applied to a `struct` (exposing its fields to `krui::Registry` when `preview` is enabled)
-/// and/or to an `impl` block (exposing `&self` methods to `Registry::call` when `preview` is enabled).
+/// Component attribute macro (`#[component]`) supporting both Track 1 `struct` components
+/// (with `#[prop]` isolation and `#[on_frame]`) and Track 2 Setup-Once `pub fn` components.
 #[proc_macro_attribute]
-pub fn controller(attr: TokenStream, item: TokenStream) -> TokenStream {
-    view_model::expand_controller(attr, item)
+pub fn component(attr: TokenStream, item: TokenStream) -> TokenStream {
+    component_macro::expand_component(attr, item)
 }
 
-/// Store Message / Intent Registry Macro `#[store_msg]`.
-///
-/// Generates `StoreMsgRegistry` under `#[cfg(feature = "preview")]` so `store.on(Msg::Variant)`
-/// and `store.on_input(Msg::Variant)` can be invoked dynamically by the live preview interpreter.
+/// Explicit alias for Track 2 Setup-Once function components (`#[krui_fn] pub fn ... -> Element`).
 #[proc_macro_attribute]
-pub fn store_msg(attr: TokenStream, item: TokenStream) -> TokenStream {
-    view_model::expand_store_msg(attr, item)
+pub fn krui_fn(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    let item_fn = parse_macro_input!(item as syn::ItemFn);
+    match fn_component::expand_fn_component(item_fn) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.to_compile_error().into(),
+    }
+}
+
+/// Marks a per-frame animation handler inside a `#[component]` `impl` block.
+#[proc_macro_attribute]
+pub fn on_frame(attr: TokenStream, item: TokenStream) -> TokenStream {
+    component_macro::expand_on_frame(attr, item)
 }

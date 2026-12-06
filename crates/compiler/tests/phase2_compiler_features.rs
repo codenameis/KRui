@@ -8,7 +8,7 @@ use krui_style::{Color, FontFamilyStack};
 const EXPR_TAG_BOUNDARY_SRC: &str = r#"
 <div>
     <p id="lt-check">{a < b}</p>
-    <if test="{count < 10 && ratio > 0.5}">
+    <if test={count < 10 && ratio > 0.5}>
         <button id="next-btn" title="Next >">계속</button>
     </if>
 </div>
@@ -23,7 +23,7 @@ const INLINE_FLOW_SRC: &str = r#"
 "#;
 
 const INLINE_TEMPLATE_COMPONENT_SRC: &str = r#"
-<template name="Card">
+<component name="Card">
     <style>
         .card-shell { padding: 18px; border-radius: 10px; }
     </style>
@@ -31,9 +31,9 @@ const INLINE_TEMPLATE_COMPONENT_SRC: &str = r#"
         <h2>{title}</h2>
         <div class="card-body"><slot/></div>
     </section>
-</template>
+</component>
 <div>
-    <Card title="{vm.heading}">
+    <Card title={vm.heading}>
         <p id="slotted-p">내부 콘텐츠</p>
     </Card>
 </div>
@@ -119,10 +119,10 @@ fn expands_inline_and_external_components_with_layer_scope_and_cycle_detection()
         .static_attrs
         .iter()
         .any(|(k, v)| k == "data-krui-scope" && v == "Badge"));
-    assert!(ext_doc.stylesheets[0].contains("@layer component"));
+    assert!(ext_doc.stylesheets[0].contains("@layer components"));
     assert!(ext_doc.stylesheets[0].contains(":where([data-krui-scope~=\"Badge\"])"));
 
-    let cycle_src = "<template name=\"Loop\"><Loop/></template><div><Loop/></div>";
+    let cycle_src = "<component name=\"Loop\"><Loop/></component><div><Loop/></div>";
     let err = compile_krui_source(cycle_src).expect_err("recursive cycle must fail");
     assert!(err.message.contains("Recursive component cycle"));
     let _ = std::fs::remove_dir_all(&tmp_dir);

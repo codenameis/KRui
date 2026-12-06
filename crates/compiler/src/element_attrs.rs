@@ -4,8 +4,11 @@ use crate::control_attrs::{
     apply_control_or_state_attr, apply_input_type_attr, ExtractedSelectSpec,
 };
 use crate::expr::{parse_template_expr, TemplateExpr};
-use crate::html::{RawAttr, RawHtmlNode};
-use crate::interpolation::{parse_interpolated_text_strict, require_braced_template_expr};
+use crate::html::{AttrSyntax, RawAttr, RawHtmlNode};
+use crate::interpolation::{
+    ensure_no_pure_braced_in_quotes, parse_event_or_closure_expr, parse_interpolated_text_strict,
+    require_unquoted_braced_template_expr,
+};
 use crate::ir::{
     CompiledAttrBinding, CompiledDynamicSelectOption, CompiledSelectChild, CompiledSelectFor,
 };
@@ -59,6 +62,7 @@ pub(crate) struct ParsedElementAttrs {
     pub(crate) range_bounds: Option<(f32, f32, f32)>,
     pub(crate) selectable_attr: Option<UserSelect>,
     pub(crate) html_layout_attrs: Vec<(String, String, usize)>,
+    pub(crate) style_directives: Vec<(String, String, usize)>,
     pub(crate) static_attrs: Vec<(String, String)>,
     pub(crate) dynamic_attrs: Vec<CompiledAttrBinding>,
 }
@@ -70,13 +74,13 @@ pub(crate) fn parse_element_attributes(
 ) -> Result<ParsedElementAttrs, CompileError> {
     let mut out = ParsedElementAttrs::default();
     let mut explicit_value_offset: Option<usize> = None;
-    for (k, v, had_equals, attr_offset) in attributes {
+    for (k, v, syntax, attr_offset) in attributes {
         apply_single_element_attr(
             source,
             tag,
             k,
             v,
-            *had_equals,
+            *syntax,
             *attr_offset,
             &mut explicit_value_offset,
             &mut out,
@@ -114,13 +118,18 @@ fn apply_single_element_attr(
     tag: HtmlTag,
     k: &str,
     v: &str,
-    had_equals: bool,
+    syntax: AttrSyntax,
     attr_offset: usize,
     explicit_value_offset: &mut Option<usize>,
     out: &mut ParsedElementAttrs,
 ) -> Result<(), CompileError> {
-    if apply_event_or_binding_attr(source, k, v, attr_offset, out)?
-        || apply_control_or_state_attr(source, tag, k, v, had_equals, attr_offset, out)?
+    if apply_event_or_binding_attr(source, k, v, syntax, attr_offset, out)?
+        || apply_style_directive_attr(source, k, v, syntax, attr_offset, out)?
+    {
+        return Ok(());
+    }
+    ensure_no_pure_braced_in_quotes(source, attr_offset, k, v, syntax)?;
+    if apply_control_or_state_attr(source, tag, k, v, syntax, attr_offset, out)?
         || crate::media_attrs::apply_media_attr(source, tag, k, v, attr_offset, out)?
     {
         return Ok(());
@@ -162,7 +171,7 @@ fn apply_single_element_attr(
                 attr_offset,
                 k,
                 v,
-                had_equals,
+                syntax,
                 out,
             )? {
                 return Err(CompileError::at_offset(
@@ -252,38 +261,71 @@ fn apply_event_or_binding_attr(
     source: &str,
     k: &str,
     v: &str,
+    syntax: AttrSyntax,
     attr_offset: usize,
     out: &mut ParsedElementAttrs,
 ) -> Result<bool, CompileError> {
+    if k.starts_with("on:") {
+        let suggested = k.strip_prefix("on:").unwrap_or("");
+        return Err(CompileError::at_offset(
+            source,
+            attr_offset,
+            format!(
+                "Legacy event attribute `{k}` is removed; use lowercase `on{suggested}={{...}}`"
+            ),
+        ));
+    }
+    if matches!(k, "bind-value" | "bind_value" | "bind-checked" | "bind_checked") {
+        let canonical = if k.contains("value") {
+            "bind:value"
+        } else {
+            "bind:checked"
+        };
+        return Err(CompileError::at_offset(
+            source,
+            attr_offset,
+            format!(
+                "Legacy binding syntax `{k}` is removed; use `{canonical}={{...}}`"
+            ),
+        ));
+    }
     if let Some(slot) = match k {
-        "onclick" | "on:click" => Some(&mut out.on_click),
-        "onfocus" | "on:focus" => Some(&mut out.on_focus),
-        "onblur" | "on:blur" => Some(&mut out.on_blur),
-        "onpointerdown" | "on:pointerdown" => Some(&mut out.on_pointer_down),
-        "onpointerup" | "on:pointerup" => Some(&mut out.on_pointer_up),
-        "onpointermove" | "on:pointermove" => Some(&mut out.on_pointer_move),
-        "oncontextmenu" | "on:contextmenu" => Some(&mut out.on_context_menu),
-        "onwheel" | "on:wheel" => Some(&mut out.on_wheel),
-        "onscroll" | "on:scroll" => Some(&mut out.on_scroll),
-        "oninput" | "on:input" => Some(&mut out.on_input),
-        "onchange" | "on:change" => Some(&mut out.on_change),
-        "onkeydown" | "on:keydown" => Some(&mut out.on_keydown),
-        "onsubmit" | "on:submit" => Some(&mut out.on_submit),
-        "onreset" | "on:reset" => Some(&mut out.on_reset),
-        "ondraw" | "on:draw" | "draw" => Some(&mut out.canvas_draw),
+        "onclick" => Some(&mut out.on_click),
+        "onfocus" => Some(&mut out.on_focus),
+        "onblur" => Some(&mut out.on_blur),
+        "onpointerdown" => Some(&mut out.on_pointer_down),
+        "onpointerup" => Some(&mut out.on_pointer_up),
+        "onpointermove" => Some(&mut out.on_pointer_move),
+        "oncontextmenu" => Some(&mut out.on_context_menu),
+        "onwheel" => Some(&mut out.on_wheel),
+        "onscroll" => Some(&mut out.on_scroll),
+        "oninput" => Some(&mut out.on_input),
+        "onchange" => Some(&mut out.on_change),
+        "onkeydown" => Some(&mut out.on_keydown),
+        "onsubmit" => Some(&mut out.on_submit),
+        "onreset" => Some(&mut out.on_reset),
+        "ondraw" | "draw" => Some(&mut out.canvas_draw),
         _ => None,
     } {
-        *slot = Some(require_braced_template_expr(source, attr_offset, k, v)?.1);
+        *slot = Some(parse_event_or_closure_expr(
+            source,
+            attr_offset,
+            k,
+            v,
+            syntax,
+        )?);
         return Ok(true);
     }
     match k {
-        "bind:value" | "bind-value" => {
-            let (sig, ast) = require_braced_template_expr(source, attr_offset, k, v)?;
+        "bind:value" => {
+            let (sig, ast) =
+                require_unquoted_braced_template_expr(source, attr_offset, k, v, syntax)?;
             out.value_attr = Some((format!("{{{sig}}}"), attr_offset));
             out.bind_value = Some(ast);
         }
-        "bind:checked" | "bind-checked" => {
-            let (raw, expr) = require_braced_template_expr(source, attr_offset, k, v)?;
+        "bind:checked" => {
+            let (raw, expr) =
+                require_unquoted_braced_template_expr(source, attr_offset, k, v, syntax)?;
             out.checked_attr = Some(CompiledBoolAttr::Dynamic {
                 raw,
                 expr: expr.clone(),
@@ -292,6 +334,34 @@ fn apply_event_or_binding_attr(
         }
         _ => return Ok(false),
     }
+    Ok(true)
+}
+
+fn apply_style_directive_attr(
+    source: &str,
+    k: &str,
+    v: &str,
+    syntax: AttrSyntax,
+    attr_offset: usize,
+    out: &mut ParsedElementAttrs,
+) -> Result<bool, CompileError> {
+    let Some(raw_prop) = k.strip_prefix("style:") else {
+        return Ok(false);
+    };
+    let valid_prop = !raw_prop.is_empty()
+        && raw_prop
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    if !valid_prop {
+        return Err(CompileError::at_offset(
+            source,
+            attr_offset,
+            format!("Invalid CSS property name in style directive `{k}`"),
+        ));
+    }
+    let _ = require_unquoted_braced_template_expr(source, attr_offset, k, v, syntax)?;
+    out.style_directives
+        .push((raw_prop.to_ascii_lowercase(), v.trim().to_string(), attr_offset));
     Ok(true)
 }
 
@@ -322,27 +392,42 @@ pub(crate) fn parse_bool_attr(
     source: &str,
     attr_offset: usize,
     attr_name: &str,
-    had_equals: bool,
+    syntax: AttrSyntax,
     v: &str,
 ) -> Result<CompiledBoolAttr, CompileError> {
     let trimmed = v.trim();
-    if !had_equals
-        || trimmed.is_empty()
-        || trimmed.eq_ignore_ascii_case("true")
-        || trimmed.eq_ignore_ascii_case(attr_name)
-    {
-        Ok(CompiledBoolAttr::Static(true))
-    } else if trimmed.eq_ignore_ascii_case("false") {
-        Ok(CompiledBoolAttr::Static(false))
-    } else if trimmed.starts_with("{") && trimmed.ends_with("}") {
-        let (raw, expr) = require_braced_template_expr(source, attr_offset, attr_name, trimmed)?;
-        Ok(CompiledBoolAttr::Dynamic { raw, expr })
-    } else {
-        Err(CompileError::at_offset(
-            source,
-            attr_offset,
-            format!("Invalid `{attr_name}` attribute value `{v}`"),
-        ))
+    match syntax {
+        AttrSyntax::BareBool => Ok(CompiledBoolAttr::Static(true)),
+        AttrSyntax::Braced => {
+            let (raw, expr) =
+                require_unquoted_braced_template_expr(source, attr_offset, attr_name, v, syntax)?;
+            Ok(CompiledBoolAttr::Dynamic { raw, expr })
+        }
+        AttrSyntax::Quoted => {
+            if trimmed.contains('{') || trimmed.contains('}') {
+                return Err(CompileError::at_offset(
+                    source,
+                    attr_offset,
+                    format!(
+                        "Mixed quoted binding `{attr_name}=\"{v}\"` is forbidden; use unquoted `{attr_name}={trimmed}`"
+                    ),
+                ));
+            }
+            if trimmed.is_empty()
+                || trimmed.eq_ignore_ascii_case("true")
+                || trimmed.eq_ignore_ascii_case(attr_name)
+            {
+                Ok(CompiledBoolAttr::Static(true))
+            } else if trimmed.eq_ignore_ascii_case("false") {
+                Ok(CompiledBoolAttr::Static(false))
+            } else {
+                Err(CompileError::at_offset(
+                    source,
+                    attr_offset,
+                    format!("Invalid `{attr_name}` attribute value `{v}`"),
+                ))
+            }
+        }
     }
 }
 

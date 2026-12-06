@@ -22,6 +22,8 @@ pub(crate) struct LayoutNodeSlot {
     pub(crate) stylo_node: Option<StyloNodeId>,
     pub(crate) fallback_style: LayoutStyle,
     pub(crate) override_style: Option<LayoutStyle>,
+    pub(crate) content_visibility_skipped: bool,
+    pub(crate) intrinsic_skip_size: (Option<f32>, Option<f32>),
 }
 
 impl LayoutNodeSlot {
@@ -45,6 +47,8 @@ impl LayoutNodeSlot {
             stylo_node,
             fallback_style,
             override_style,
+            content_visibility_skipped: false,
+            intrinsic_skip_size: (None, None),
         }
     }
 }
@@ -117,6 +121,7 @@ where
     fn layout_children(&self, node: NodeId) -> &[NodeId] {
         self.slots
             .get(node.into())
+            .filter(|s| !s.content_visibility_skipped)
             .map_or(&[], |s| s.children.as_slice())
     }
 
@@ -177,10 +182,23 @@ where
         available_space: Size<AvailableSpace>,
         _run_mode: RunMode,
     ) -> Size<f32> {
-        let ctx = self
-            .slots
-            .get(node.into())
-            .and_then(|s| s.text_context.as_ref());
+        let slot = self.slots.get(node.into());
+        if let Some(s) = slot.filter(|s| s.content_visibility_skipped) {
+            let (iw, ih) = s.intrinsic_skip_size;
+            let w = known_dimensions
+                .width
+                .unwrap_or_else(|| iw.unwrap_or(0.0))
+                .max(0.0);
+            let h = known_dimensions
+                .height
+                .unwrap_or_else(|| ih.unwrap_or(0.0))
+                .max(0.0);
+            return Size {
+                width: if w.is_finite() { w } else { 0.0 },
+                height: if h.is_finite() { h } else { 0.0 },
+            };
+        }
+        let ctx = slot.and_then(|s| s.text_context.as_ref());
         measure_taffy_leaf(known_dimensions, available_space, ctx, self.measure)
     }
 }

@@ -305,7 +305,7 @@ const PSEUDO_KRUI_SRC: &str = r#"
         <button id="none-btn" class="btn suppressed">B</button>
         <button id="normal-btn" class="btn normal-off">C</button>
         <div class="grp">
-            <if test="{show_grp}">
+            <if test={show_grp}>
                 <button id="grp-btn" class="btn">D</button>
             </if>
         </div>

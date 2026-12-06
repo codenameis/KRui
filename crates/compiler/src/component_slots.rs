@@ -1,8 +1,8 @@
 //! Component prop schema validation, default-prop merging, and named `<slot name="...">` partitioning.
 
-use crate::component_subst::parse_component_props;
+use crate::component_subst::{parse_component_props, ParsedComponentProps};
 use crate::expr::TemplateExpr;
-use crate::html::{RawAttr, RawHtmlNode, RawIfBranch};
+use crate::html::{AttrSyntax, RawAttr, RawHtmlNode, RawIfBranch};
 use crate::html_control_flow::is_valid_slot_name;
 use crate::CompileError;
 use std::collections::{HashMap, HashSet};
@@ -21,7 +21,7 @@ pub(crate) struct RawSlotChildren {
     pub(crate) named: Vec<(String, usize, Vec<RawHtmlNode>)>,
 }
 
-/// Pre-parses `<template>` header default props into deterministic `(name, TemplateExpr)` pairs.
+/// Pre-parses `<component>` header default props into deterministic `(name, TemplateExpr)` pairs.
 pub(crate) fn compile_schema_defaults(
     source: &str,
     comp_name: &str,
@@ -30,27 +30,35 @@ pub(crate) fn compile_schema_defaults(
     if default_props.is_empty() {
         return Ok(Vec::new());
     }
-    let map = parse_component_props(source, comp_name, default_props)?;
+    let parsed = parse_component_props(source, comp_name, default_props)?;
     Ok(default_props
         .iter()
-        .filter_map(|(k, _, _, _)| map.get(k).map(|expr| (k.clone(), expr.clone())))
+        .filter_map(|(k, _, _, _)| parsed.values.get(k).map(|expr| (k.clone(), expr.clone())))
         .collect())
 }
 
-/// Validates caller props against `schema_defaults` (when declared on `<template>`) and fills omitted defaults.
+/// Validates caller props against `schema_defaults` (when declared on `<component>`) and fills omitted defaults.
 pub(crate) fn merge_and_validate_props(
     caller_source: &str,
     comp_name: &str,
     schema_defaults: &[(String, TemplateExpr)],
     caller_attrs: &[RawAttr],
-) -> Result<HashMap<String, TemplateExpr>, CompileError> {
-    let mut map = parse_component_props(caller_source, comp_name, caller_attrs)?;
+) -> Result<(HashMap<String, TemplateExpr>, HashSet<String>), CompileError> {
+    let ParsedComponentProps {
+        mut values,
+        two_way_props,
+    } = parse_component_props(caller_source, comp_name, caller_attrs)?;
     if schema_defaults.is_empty() {
-        return Ok(map);
+        return Ok((values, two_way_props));
     }
     let allowed: HashSet<&str> = schema_defaults.iter().map(|(k, _)| k.as_str()).collect();
     for (k, _, _, attr_offset) in caller_attrs {
-        if !allowed.contains(k.as_str()) {
+        let canonical = match k.as_str() {
+            "bind:value" => "value",
+            "bind:checked" => "checked",
+            other => other,
+        };
+        if !allowed.contains(canonical) {
             let mut names: Vec<&str> = schema_defaults.iter().map(|(n, _)| n.as_str()).collect();
             names.sort_unstable();
             return Err(CompileError::at_offset(
@@ -64,9 +72,9 @@ pub(crate) fn merge_and_validate_props(
         }
     }
     for (dk, dexpr) in schema_defaults {
-        map.entry(dk.clone()).or_insert_with(|| dexpr.clone());
+        values.entry(dk.clone()).or_insert_with(|| dexpr.clone());
     }
-    Ok(map)
+    Ok((values, two_way_props))
 }
 
 /// Separates direct caller children with a `slot="name"` attribute into named buckets and strips the `slot` attr.
@@ -109,16 +117,18 @@ fn extract_slot_attr_from_node(
     let Some(pos) = attrs.iter().position(|(k, _, _, _)| k == "slot") else {
         return Ok(None);
     };
-    let (_, raw_val, had_eq, attr_off) = attrs.remove(pos);
-    let trimmed = raw_val.trim();
-    if !had_eq || !is_valid_slot_name(trimmed) {
+    let (_, raw_val, syntax, attr_off) = attrs.remove(pos);
+    if syntax != AttrSyntax::Quoted || !is_valid_slot_name(raw_val.trim()) {
         return Err(CompileError::at_offset(
             source,
             attr_off,
-            format!("Invalid `slot=\"{trimmed}\"` attribute; expected a non-empty slot name"),
+            format!(
+                "Invalid `slot=\"{}\"` attribute; expected a non-empty slot name",
+                raw_val.trim()
+            ),
         ));
     }
-    Ok(Some((trimmed.to_string(), attr_off)))
+    Ok(Some((raw_val.trim().to_string(), attr_off)))
 }
 
 /// Ensures every `slot="..."` passed by the caller matches a `<slot name="..."/>` in the component body.

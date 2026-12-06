@@ -47,7 +47,7 @@ fn mount_bench_view(tree: &mut ViewTree, clock: &mut FrameClock) -> BenchViewSta
         }
     })
     .into();
-    let on_activate = Command::new(move || pulse_count.update(|c| *c += 1));
+    let on_activate = Callback::new(move |()| pulse_count.update(|c| *c += 1));
     let summary = Computed::new(move || format!("Pulse #{} · 120Hz Fast-Path", pulse_count.get()));
 
     tree.mount_with(move || {
@@ -66,7 +66,7 @@ fn mount_bench_view(tree: &mut ViewTree, clock: &mut FrameClock) -> BenchViewSta
             <div class="bench-shell">
                 <div class="bench-header">
                     <span class="bench-title">KRui Stylo + Taffy 0.15 Release Benchmark</span>
-                    <button id="bench-btn" class="bench-btn" onclick="{on_activate}">{summary}</button>
+                    <button id="bench-btn" class="bench-btn" onclick={on_activate}>{summary}</button>
                 </div>
                 <div class="bench-grid">
                     <div class="bench-card" style="transform: {shake_tx}; opacity: {card_opacity}">

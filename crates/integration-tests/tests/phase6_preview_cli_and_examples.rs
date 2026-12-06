@@ -83,7 +83,7 @@ mod preview_tests {
     };
     use krui::*;
 
-    #[controller]
+    #[state_holder]
     #[derive(Clone)]
     struct StandalonePreviewVm {
         pub heading: Signal<String>,

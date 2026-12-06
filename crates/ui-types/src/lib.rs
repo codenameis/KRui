@@ -18,6 +18,7 @@ pub mod canvas_2d_dash;
 pub mod canvas_2d_draw;
 pub mod canvas_2d_extras;
 pub mod canvas_2d_types;
+pub mod component;
 pub mod control_flow;
 pub mod events;
 pub mod for_reconcile;
@@ -48,6 +49,10 @@ pub use canvas_2d_batch::{
     apply_color_alpha, BatchMarker, BatchRect, BatchSegment, CanvasMarkerShape, CanvasStrokePaint,
 };
 pub use canvas_2d_extras::{CanvasGradient, CanvasGradientStop, CanvasTextAlign};
+pub use component::{
+    assert_allow_from_app_state, assert_allow_on_frame, AllowFromAppState, AllowOnFrame,
+    KruiComponent,
+};
 pub use events::{
     clear_prevent_default_key, clear_prevent_default_wheel, prevent_default_key,
     prevent_default_wheel, scope_prevent_default_key, scope_prevent_default_wheel,
@@ -64,9 +69,10 @@ pub use media::{
 };
 #[cfg(feature = "preview")]
 pub use registry::{
-    CallError, DynCommand, DynInputHandler, DynSignal, IntoRegistryValue, Registry,
-    RegistryFieldExt, RegistryFieldFallback, RegistryMethodDispatchFallback, RegistryRef,
-    ScopeFieldProbe, ScopeRegistry, TryFromRegistryValue, Value,
+    ActionMeta, CallError, DynCommand, DynInputHandler, DynSignal, FieldMeta, FieldRole,
+    FieldValueKind, IntoRegistryValue, Registry, RegistryFieldExt, RegistryFieldFallback,
+    RegistryMethodDispatchFallback, RegistryRef, ScopeFieldProbe, ScopeRegistry,
+    TryFromRegistryValue, Value,
 };
 pub use static_ir::{
     StaticAttrDesc, StaticButtonKind, StaticDocumentDesc, StaticInputKind, StaticNodeDesc,

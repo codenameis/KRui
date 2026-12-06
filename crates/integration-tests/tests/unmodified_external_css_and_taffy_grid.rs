@@ -278,7 +278,7 @@ fn display_contents_promotes_grid_items_and_position_fixed_ignores_parent_scroll
                     </div>
                 </div>
                 <div id="tall-spacer">spacer</div>
-                <button id="hud" onclick="{on_hud}">HUD</button>
+                <button id="hud" onclick={on_hud}>HUD</button>
             </div>
         "#
         )

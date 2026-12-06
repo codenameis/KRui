@@ -1,12 +1,25 @@
 //! `StyleResolver` boundary trait and W3C `@container` size feedback synchronization.
 
 use super::restyle_sync::flush_pending_restyle;
+use crate::view_tree::pointer_vars::{sync_effective_inline_style, update_container_unit_px};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::{ColorScheme, CompiledStyle, LayoutStyle, PaintStyle, TextStyle};
 use krui_stylo_bridge::{
     PointerKind, RestyleReport, StyleSheetHandle, StyleSheetOrigin, StyloDomMutation, StyloNodeId,
     StyloStyleEngine,
 };
+
+const CQ_PERCENT_DIVISOR: f32 = 100.0;
+const CQ_UNIT_EPSILON: f32 = 1e-4;
+
+#[inline]
+fn opt_unit_approx_eq(a: Option<f32>, b: Option<f32>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => (x - y).abs() <= CQ_UNIT_EPSILON,
+        _ => false,
+    }
+}
 
 /// Internal style engine abstraction isolating `ViewTree` from direct `StyloStyleEngine` calls.
 #[expect(
@@ -112,13 +125,10 @@ impl StyleResolver for StyloRuntimeResolver<'_> {
     }
 }
 
-/// Feeds laid-out content-box dimensions of CSS `container-type` elements back into Stylo
-/// and flushes any resulting `@container` descendant restyles.
-pub(crate) fn sync_container_sizes_and_restyle(inner: &mut ViewTreeInner) -> bool {
-    if !inner.style.stylo().has_container_queries() {
-        return false;
-    }
-    let updates: Vec<(NodeId, StyloNodeId, Option<f32>, Option<f32>)> = inner
+type ContainerUpdate = (NodeId, StyloNodeId, Option<f32>, Option<f32>, bool);
+
+fn collect_container_updates(inner: &ViewTreeInner) -> Vec<ContainerUpdate> {
+    inner
         .dom
         .nodes()
         .iter()
@@ -129,7 +139,13 @@ pub(crate) fn sync_container_sizes_and_restyle(inner: &mut ViewTreeInner) -> boo
             let sid = n.stylo_node?;
             let tn = n.taffy_node?;
             let (track_inline, track_block) = inner.style.stylo().container_type_axes(sid);
-            if !track_inline && !track_block {
+            let had_prev = inner
+                .dom
+                .sparse()
+                .pseudo_pointer
+                .get(&n.id)
+                .is_some_and(|e| e.container_unit_px != (None, None));
+            if !track_inline && !track_block && !had_prev {
                 return None;
             }
             let rect = inner.layout_engine.local_rect(tn);
@@ -142,19 +158,62 @@ pub(crate) fn sync_container_sizes_and_restyle(inner: &mut ViewTreeInner) -> boo
                 sid,
                 track_inline.then_some(cw),
                 track_block.then_some(ch),
+                track_inline || track_block,
             ))
         })
-        .collect();
+        .collect()
+}
+
+/// Feeds laid-out content-box dimensions of CSS `container-type` elements back into Stylo,
+/// updates `--krui-cqw`/`--krui-cqh` inherited custom properties, and flushes descendant restyles.
+pub(crate) fn sync_container_sizes_and_restyle(inner: &mut ViewTreeInner) -> bool {
+    let has_cq_rules = inner.style.stylo().has_container_queries();
+    let has_size_containers = inner.style.stylo().has_size_containers();
+    let has_prev_units = inner
+        .dom
+        .sparse()
+        .pseudo_pointer
+        .values()
+        .any(|e| e.container_unit_px != (None, None));
+    if !has_cq_rules && !has_size_containers && !has_prev_units {
+        return false;
+    }
+    let updates = collect_container_updates(inner);
     if updates.is_empty() {
         return false;
     }
     let mut any_changed = false;
-    for (_vid, sid, w_opt, h_opt) in updates {
+    for (vid, sid, w_opt, h_opt, is_container) in updates {
         if inner
             .style
             .stylo_mut()
             .set_container_size(sid, w_opt, h_opt)
         {
+            any_changed = true;
+        }
+        let next_units = if is_container {
+            (
+                w_opt
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .map(|w| w / CQ_PERCENT_DIVISOR),
+                h_opt
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .map(|h| h / CQ_PERCENT_DIVISOR),
+            )
+        } else {
+            (None, None)
+        };
+        let prev_units = inner
+            .dom
+            .sparse()
+            .pseudo_pointer
+            .get(&vid)
+            .map_or((None, None), |e| e.container_unit_px);
+        if !opt_unit_approx_eq(prev_units.0, next_units.0)
+            || !opt_unit_approx_eq(prev_units.1, next_units.1)
+        {
+            update_container_unit_px(inner, vid, next_units);
+            sync_effective_inline_style(inner, vid);
             any_changed = true;
         }
     }

@@ -234,7 +234,7 @@ fn raw_wgpu_viewport_msaa_depth_and_gizmo_canvas_overlay() {
         </style>
         <div class="vp-stack">
             <div id="vp" class="vp-slot" />
-            <canvas id="gizmo" class="vp-gizmo" draw="{overlay_draw}" />
+            <canvas id="gizmo" class="vp-gizmo" draw={overlay_draw} />
         </div>
         "#
     )

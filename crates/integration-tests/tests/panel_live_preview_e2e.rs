@@ -27,15 +27,12 @@ use std::time::{Duration, Instant};
 struct NoopHooks;
 impl WindowEventHooks for NoopHooks {}
 
-#[view_model]
+#[state_holder]
 #[derive(Clone)]
 struct PanelE2eVm {
-    #[state]
-    name: String,
-    #[state]
-    count: i32,
-    #[command]
-    bump: Command,
+    name: Signal<String>,
+    count: Signal<i32>,
+    bump: Callback<()>,
 }
 
 impl PanelE2eVm {
@@ -43,7 +40,7 @@ impl PanelE2eVm {
         let name = Signal::new(String::new());
         let count = Signal::new(0_i32);
         let c = count;
-        let bump = Command::new(move || c.update(|v| *v += 1));
+        let bump = Callback::new(move |()| c.update(|v| *v += 1));
         Self { name, count, bump }
     }
 }
@@ -259,9 +256,9 @@ const INITIAL_KRUISRC: &str = r#"
 </style>
 <div class="root">
   <h2 id="hdr">Count: {vm.count} | {vm.name}</h2>
-  <input id="name" class="field" bind:value="{vm.name}" />
+  <input id="name" class="field" bind:value={vm.name} />
   <input id="secret" class="field" type="password" />
-  <button id="inc" class="btn" onclick="{vm.bump}">Bump</button>
+  <button id="inc" class="btn" onclick={vm.bump}>Bump</button>
 </div>
 "#;
 

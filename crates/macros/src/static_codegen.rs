@@ -13,11 +13,13 @@ use crate::codegen_slots::{
     emit_dynamic_attr_bindings, emit_dynamic_inline_style_binding, emit_layout_slot_bindings,
     emit_paint_slot_bindings,
 };
+use crate::expr_vars::{collect_free_idents_from_node, emit_clone_lets, emit_template_expr};
 use crate::media_codegen::emit_dynamic_media_slots;
 use crate::select_bindings::emit_select_children_binding;
 use krui_compiler::{
-    CompileWarningKind, CompiledBoolAttr, CompiledButtonType, CompiledDocument, CompiledInputType,
-    CompiledNode, CompiledNodeKind, CompiledTextPart, HtmlTag,
+    CompileWarningKind, CompiledBoolAttr, CompiledButtonType, CompiledComponentCall,
+    CompiledDocument, CompiledInputType, CompiledNode, CompiledNodeKind, CompiledTextPart,
+    HtmlTag, TemplateExpr,
 };
 use proc_macro2::{Ident, Span, TokenStream as TokenStream2};
 use quote::{format_ident, quote};
@@ -77,7 +79,8 @@ pub(crate) fn expand_compiled_doc_static(
                 nodes: __KRUI_NODES,
             };
         ::krui::ViewFragment::new(move |__tree: &mut ::krui::ViewTree, __parent: Option<::krui::NodeId>| {
-            let __is_top_mount = __parent.is_none();
+            let __is_top_mount = __parent.is_none()
+                && !::krui::__private::ui_types::component::in_component_mount();
             if __is_top_mount {
                 __tree.begin_mount_batch();
                 #(#font_stmts)*
@@ -387,6 +390,17 @@ fn emit_slot_runtime_stmts(
             )?);
             return Ok(());
         }
+        CompiledNodeKind::ComponentCall(call) => {
+            out.push(emit_component_call_at_anchor(
+                call,
+                source_base_dir,
+                span,
+                (&parent_path_expr, slot_idx),
+                parent_node_expr,
+                loop_vars,
+            )?);
+            return Ok(());
+        }
         CompiledNodeKind::Element => {}
     }
     emit_element_dynamic_stmts(
@@ -398,6 +412,81 @@ fn emit_slot_runtime_stmts(
         loop_vars,
         out,
     )
+}
+
+fn emit_component_call_at_anchor(
+    call: &CompiledComponentCall,
+    source_base_dir: Option<&Path>,
+    span: Span,
+    (parent_path_expr, slot_idx): (&TokenStream2, usize),
+    parent_node_expr: TokenStream2,
+    loop_vars: &[String],
+) -> Result<TokenStream2, syn::Error> {
+    let comp_ident = syn::parse_str::<Ident>(&call.name).map_err(|e| {
+        syn::Error::new(span, format!("Invalid component identifier `{}`: {e}", call.name))
+    })?;
+    let mut prop_setters = Vec::with_capacity(call.props.len());
+    for prop in &call.props {
+        let p_ident = syn::parse_str::<Ident>(&prop.name).map_err(|e| {
+            syn::Error::new(span, format!("Invalid prop identifier `{}`: {e}", prop.name))
+        })?;
+        let val_toks = match &prop.expr {
+            TemplateExpr::InlineClosure { .. } => emit_template_expr(&prop.expr, span, loop_vars)?,
+            TemplateExpr::Literal(lit) => emit_template_expr(&TemplateExpr::Literal(lit.clone()), span, loop_vars)?,
+            _ => {
+                let raw = emit_template_expr(&prop.expr, span, loop_vars)?;
+                quote! { (#raw).clone() }
+            }
+        };
+        prop_setters.push(quote! { let __builder = __builder.#p_ident(#val_toks); });
+    }
+    let children_setter = if call.children.is_empty() {
+        quote! {}
+    } else {
+        let mut child_idents = Vec::new();
+        for ch in &call.children {
+            collect_free_idents_from_node(ch, span, loop_vars, &mut child_idents)?;
+        }
+        let child_clones = emit_clone_lets(&child_idents);
+        let (sub_body, root_slots) = emit_static_subblock_body(
+            &call.children,
+            source_base_dir,
+            span,
+            parent_path_expr,
+            None,
+            loop_vars,
+        )?;
+        quote! {
+            let __children_frag = {
+                #child_clones
+                ::krui::ViewFragment::new(move |__tree: &mut ::krui::ViewTree, __parent: ::std::option::Option<::krui::NodeId>| {
+                    #sub_body
+                    ::std::vec![#(__slots[#root_slots]),*]
+                })
+            };
+            let __builder = __builder.children(__children_frag);
+        }
+    };
+    let anchor_tok = quote!(__slots[#slot_idx]);
+    Ok(quote! {{
+        let __builder = #comp_ident::__krui_props_builder();
+        #(#prop_setters)*
+        #children_setter
+        let __one_shot_builder = ::std::cell::RefCell::new(::std::option::Option::Some(__builder));
+        let __branch_fn = || -> ::std::option::Option<usize> { ::std::option::Option::Some(0) };
+        let __mount_cb: ::krui::BranchMountFn = ::std::rc::Rc::new(
+            move |__tree: &mut ::krui::ViewTree, __p: ::std::option::Option<::krui::NodeId>| {
+                let ::std::option::Option::Some(__b) = __one_shot_builder.borrow_mut().take() else {
+                    return ::std::vec::Vec::new();
+                };
+                let __frag = <#comp_ident as ::krui::KruiComponent>::render_with_props(__b.build_props());
+                ::krui::__private::ui_types::component::with_component_mount(|| {
+                    ::krui::ViewFragment::mount(__frag, __tree, __p)
+                })
+            },
+        );
+        __tree.attach_if_to_anchor(#parent_node_expr, #anchor_tok, __branch_fn, ::std::vec![__mount_cb]);
+    }})
 }
 
 fn emit_element_dynamic_stmts(

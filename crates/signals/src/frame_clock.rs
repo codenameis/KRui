@@ -162,6 +162,51 @@ pub struct FrameTick {
     pub elapsed_seconds: f32,
 }
 
+pub(crate) struct ScopedDtCallback {
+    pub(crate) scope_id: ScopeId,
+    pub(crate) callback: Box<dyn FnMut(f32)>,
+}
+
+pub(crate) fn register_session_frame_callback(callback: impl FnMut(f32) + 'static) {
+    let scope_id = current_scope_id();
+    let sess = active_session();
+    let mut list = sess.inner.frame_callbacks.borrow_mut();
+    list.retain(|entry| is_scope_alive(entry.scope_id));
+    list.push(ScopedDtCallback {
+        scope_id,
+        callback: Box::new(callback),
+    });
+}
+
+fn run_session_frame_callbacks(dt_seconds: f32) {
+    let sess = active_session();
+    let mut taken = {
+        let mut list = std::mem::take(&mut *sess.inner.frame_callbacks.borrow_mut());
+        list.retain(|entry| is_scope_alive(entry.scope_id));
+        list
+    };
+    if taken.is_empty() {
+        return;
+    }
+    for entry in &mut taken {
+        if is_scope_alive(entry.scope_id) {
+            let scope = crate::Scope::from_id(entry.scope_id);
+            let cb = &mut entry.callback;
+            scope.run(|| cb(dt_seconds));
+        }
+    }
+    if let Ok(mut list) = sess.inner.frame_callbacks.try_borrow_mut() {
+        let newly_added = std::mem::take(&mut *list);
+        taken.retain(|entry| is_scope_alive(entry.scope_id));
+        taken.extend(
+            newly_added
+                .into_iter()
+                .filter(|entry| is_scope_alive(entry.scope_id)),
+        );
+        *list = taken;
+    };
+}
+
 struct ScopedFrameCallback {
     scope_id: ScopeId,
     callback: Box<dyn FnMut(FrameTick)>,
@@ -267,6 +312,7 @@ impl FrameClock {
                     scope.run(|| cb(tick_info));
                 }
             }
+            run_session_frame_callbacks(safe_dt);
         });
 
         tick_info

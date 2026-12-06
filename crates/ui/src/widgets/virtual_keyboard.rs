@@ -2,7 +2,7 @@
 //! Hangul 2-bulsik composition, English QWERTY, and symbols for bare kiosk panels without OS IME.
 
 use crate::__krui_shim as krui;
-use krui_patterns::controller;
+use krui_patterns::state_holder;
 use krui_signals::{batch, Signal};
 use krui_ui_types::{Hangul2BulsikAutomaton, HangulStep};
 
@@ -51,7 +51,7 @@ pub enum VirtualKeyKind {
 }
 
 /// Pure-Rust headless OSK controller combining primitive `Signal`s with [`Hangul2BulsikAutomaton`].
-#[controller]
+#[state_holder]
 #[derive(Clone)]
 pub struct VirtualKeyboardController {
     /// Active keymap layer index (`0`=Hangul, `1`=English, `2`=Symbols).
@@ -72,7 +72,7 @@ impl Default for VirtualKeyboardController {
     }
 }
 
-#[controller]
+#[state_holder]
 impl VirtualKeyboardController {
     /// Processes a single-character or string key press (`"".krui` template-bindable).
     pub fn press_text(&self, text: String) {

@@ -1,15 +1,15 @@
 //! Integration tests for M0 `P0-9`:
 //! - `<if>` / `<else-if>` / `<else>` reactive control flow without layout wrapper boxes
-//! - `<for each="{item in items}" key="{item.id}">` + `<empty>` keyed reconciliation & focus preservation
+//! - `<for each={item in items} key={item.id}>` + `<empty>` keyed reconciliation & focus preservation
 //! - Compound CSS selectors (`button.primary`, `.a.b`, `#id.cls`) and `(id, class, tag)` specificity
 //! - Compile-time `:hover`, `:focus`, `:active`, `:disabled` state style tables
 //! - `:root` CSS variables (`var(--*)`), extended CSS colors (`hsl`, `rgba`, `#RGB`, named)
-//! - Separate `placeholder` vs `value`, `onchange`, `onkeydown`, boolean `disabled="{!can_save}"`
+//! - Separate `placeholder` vs `value`, `onchange`, `onkeydown`, boolean `disabled={!can_save}`
 //! - Single-pass HTML entity decoding and `{{` / `}}` brace escaping
 
 #![forbid(unsafe_code)]
 
-use krui::{krui, Color, DrawPrimitive, InputCommand, Signal, ViewTree};
+use krui::{krui, Callback, Color, DrawPrimitive, Signal, ViewTree};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -29,9 +29,9 @@ fn if_else_if_else_switches_branches_reactively_without_wrapper_boxes() {
         r#"
         <div id="container" style="width: 400px; height: 200px; gap: 8px">
             <span>헤더</span>
-            <if test="{is_logged_in}">
+            <if test={is_logged_in}>
                 <p id="welcome">환영합니다, {user_name}님</p>
-            <else-if test="{is_loading}">
+            <else-if test={is_loading}>
                 <p id="loading">로그인 중...</p>
             <else>
                 <button id="login-btn">로그인</button>
@@ -80,10 +80,10 @@ fn for_loop_with_empty_reconciles_by_key_and_preserves_input_focus() {
     let fragment = krui!(
         r#"
         <ul id="list" style="width: 400px; height: 300px">
-            <for each="{item in items}" key="{item.id}">
+            <for each={item in items} key={item.id}>
                 <li class="row">
                     <span>{item.title}</span>
-                    <input value="{item.title}" placeholder="할 일 입력" />
+                    <input value={item.title} placeholder="할 일 입력" />
                 </li>
             </for>
             <empty>
@@ -153,7 +153,7 @@ fn compound_selectors_css_variables_and_state_pseudo_classes_work_end_to_end() {
             }
         </style>
         <div style="width: 300px; height: 120px">
-            <button id="save-btn" class="primary" style="width: 160px; height: 44px" disabled="{!can_save}">
+            <button id="save-btn" class="primary" style="width: 160px; height: 44px" disabled={!can_save}>
                 저장 ({{Ctrl+S}}) &amp;lt;OK&amp;gt;
             </button>
         </div>
@@ -238,11 +238,11 @@ fn input_placeholder_onchange_and_onkeydown_work_distinctly_from_value_and_oninp
     let keydown_log: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
 
     let live_clone = live_log.clone();
-    let on_input = InputCommand::new(move |val: String| live_clone.borrow_mut().push(val));
+    let on_input = Callback::new(move |val: String| live_clone.borrow_mut().push(val));
     let commit_clone = committed_log.clone();
-    let on_change = InputCommand::new(move |val: String| commit_clone.borrow_mut().push(val));
+    let on_change = Callback::new(move |val: String| commit_clone.borrow_mut().push(val));
     let kd_clone = keydown_log.clone();
-    let on_keydown = InputCommand::new(move |key: String| kd_clone.borrow_mut().push(key));
+    let on_keydown = Callback::new(move |key: String| kd_clone.borrow_mut().push(key));
 
     let fragment = krui!(
         r#"
@@ -251,9 +251,9 @@ fn input_placeholder_onchange_and_onkeydown_work_distinctly_from_value_and_oninp
                 id="search-box"
                 style="width: 240px; height: 36px"
                 placeholder="검색어를 입력하세요"
-                oninput="{on_input}"
-                onchange="{on_change}"
-                onkeydown="{on_keydown}" />
+                oninput={on_input}
+                onchange={on_change}
+                onkeydown={on_keydown} />
         </div>
     "#
     );
@@ -288,16 +288,16 @@ fn input_placeholder_onchange_and_onkeydown_work_distinctly_from_value_and_oninp
 
 #[test]
 fn two_page_navigation_preserves_state_and_toggles_message_box_modal() {
-    use krui::{Command, Computed};
+    use krui::{Callback, Computed};
 
     let (is_page_1, is_msgbox_open) = (Signal::new(true), Signal::new(false));
     let (page1_title, page1_qty) = (Signal::new("초기 상품명".to_string()), Signal::new(2_i32));
     let page2_memo = Signal::new("초기 배송 메모".to_string());
-    let go_page_1 = Command::new(move || is_page_1.set(true));
-    let go_page_2 = Command::new(move || is_page_1.set(false));
-    let inc_qty = Command::new(move || page1_qty.update(|q| *q += 1));
-    let open_msgbox = Command::new(move || is_msgbox_open.set(true));
-    let close_msgbox = Command::new(move || is_msgbox_open.set(false));
+    let go_page_1 = Callback::new(move |()| is_page_1.set(true));
+    let go_page_2 = Callback::new(move |()| is_page_1.set(false));
+    let inc_qty = Callback::new(move |()| page1_qty.update(|q| *q += 1));
+    let open_msgbox = Callback::new(move |()| is_msgbox_open.set(true));
+    let close_msgbox = Callback::new(move |()| is_msgbox_open.set(false));
     let msgbox_summary = Computed::new(move || {
         let (t, q, m) = (page1_title.get(), page1_qty.get(), page2_memo.get());
         format!("{t} ({q}개) / {m}")
@@ -306,24 +306,24 @@ fn two_page_navigation_preserves_state_and_toggles_message_box_modal() {
     let fragment = krui!(
         r#"
         <div style="width: 600px; height: 400px; gap: 10px">
-            <if test="{is_page_1}">
+            <if test={is_page_1}>
                 <section id="page-1">
-                    <input id="p1-input" style="width: 240px; height: 36px" bind:value="{page1_title}" />
-                    <button id="p1-inc" style="width: 100px; height: 36px" onclick="{inc_qty}">+1</button>
-                    <button id="to-p2" style="width: 120px; height: 36px" onclick="{go_page_2}">2페이지로</button>
-                    <button id="open-msgbox" style="width: 140px; height: 36px" onclick="{open_msgbox}">메시지 박스 열기</button>
+                    <input id="p1-input" style="width: 240px; height: 36px" bind:value={page1_title} />
+                    <button id="p1-inc" style="width: 100px; height: 36px" onclick={inc_qty}>+1</button>
+                    <button id="to-p2" style="width: 120px; height: 36px" onclick={go_page_2}>2페이지로</button>
+                    <button id="open-msgbox" style="width: 140px; height: 36px" onclick={open_msgbox}>메시지 박스 열기</button>
                 </section>
             <else>
                 <section id="page-2">
-                    <input id="p2-input" style="width: 240px; height: 36px" bind:value="{page2_memo}" />
+                    <input id="p2-input" style="width: 240px; height: 36px" bind:value={page2_memo} />
                     <span id="p2-preserved">{page1_title} ({page1_qty}개)</span>
-                    <button id="to-p1" style="width: 120px; height: 36px" onclick="{go_page_1}">1페이지로</button>
+                    <button id="to-p1" style="width: 120px; height: 36px" onclick={go_page_1}>1페이지로</button>
                 </section>
             </if>
-            <if test="{is_msgbox_open}">
+            <if test={is_msgbox_open}>
                 <div id="msgbox-modal">
                     <span id="msgbox-content">{msgbox_summary}</span>
-                    <button id="close-msgbox" style="width: 120px; height: 36px" onclick="{close_msgbox}">닫기</button>
+                    <button id="close-msgbox" style="width: 120px; height: 36px" onclick={close_msgbox}>닫기</button>
                 </div>
             </if>
         </div>

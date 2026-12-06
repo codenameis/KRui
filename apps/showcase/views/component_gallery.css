@@ -4,7 +4,7 @@
  * in `reference/README.md` tokens.
  * ========================================================================== */
 
-@layer preset {
+@layer base {
     *, *::before, *::after {
         box-sizing: border-box;
     }

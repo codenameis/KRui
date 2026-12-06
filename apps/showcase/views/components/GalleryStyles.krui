@@ -1,22 +1,22 @@
 <div class="gallery-section">
     <div class="m3-subroute-bar">
-        <button id="styles-sub-0" class="m3-subroute-pill m3-subroute-pill-{controller.w4.styles_subroute == 0}" onclick="{controller.w4.set_styles_subroute(0)}">All Styles</button>
-        <button id="styles-sub-1" class="m3-subroute-pill m3-subroute-pill-{controller.w4.styles_subroute == 1}" onclick="{controller.w4.set_styles_subroute(1)}">Color</button>
-        <button id="styles-sub-2" class="m3-subroute-pill m3-subroute-pill-{controller.w4.styles_subroute == 2}" onclick="{controller.w4.set_styles_subroute(2)}">Typography</button>
-        <button id="styles-sub-3" class="m3-subroute-pill m3-subroute-pill-{controller.w4.styles_subroute == 3}" onclick="{controller.w4.set_styles_subroute(3)}">Shape</button>
-        <button id="styles-sub-4" class="m3-subroute-pill m3-subroute-pill-{controller.w4.styles_subroute == 4}" onclick="{controller.w4.set_styles_subroute(4)}">Elevation &amp; Motion</button>
-        <button id="styles-sub-5" class="m3-subroute-pill m3-subroute-pill-{controller.w4.styles_subroute == 5}" onclick="{controller.w4.set_styles_subroute(5)}">CSS Engine Showcase</button>
+        <button id="styles-sub-0" class="m3-subroute-pill m3-subroute-pill-{controller.w4.styles_subroute == 0}" onclick={controller.w4.set_styles_subroute(0)}>All Styles</button>
+        <button id="styles-sub-1" class="m3-subroute-pill m3-subroute-pill-{controller.w4.styles_subroute == 1}" onclick={controller.w4.set_styles_subroute(1)}>Color</button>
+        <button id="styles-sub-2" class="m3-subroute-pill m3-subroute-pill-{controller.w4.styles_subroute == 2}" onclick={controller.w4.set_styles_subroute(2)}>Typography</button>
+        <button id="styles-sub-3" class="m3-subroute-pill m3-subroute-pill-{controller.w4.styles_subroute == 3}" onclick={controller.w4.set_styles_subroute(3)}>Shape</button>
+        <button id="styles-sub-4" class="m3-subroute-pill m3-subroute-pill-{controller.w4.styles_subroute == 4}" onclick={controller.w4.set_styles_subroute(4)}>Elevation &amp; Motion</button>
+        <button id="styles-sub-5" class="m3-subroute-pill m3-subroute-pill-{controller.w4.styles_subroute == 5}" onclick={controller.w4.set_styles_subroute(5)}>CSS Engine Showcase</button>
     </div>
 
     <Card variant="filled" title="Styles · Color, Shape, Typography &amp; Elevation" subtitle="활성 테마: {controller.theme_name} ({controller.theme_shape_spec})">
         <span>테마 스위처나 아래 칩을 누르면 모든 색상 스와치, 모서리 반경(Shape), 그림자·물결 효과가 0-relayout으로 즉시 전환됩니다.</span>
         <div slot="actions" class="gallery-row">
-            <Chip variant="filter" label="Material 3" selected="{controller.theme_index == 0}" onclick="{controller.select_theme(0)}" />
-            <Chip variant="filter" label="Tailwind v4" selected="{controller.theme_index == 1}" onclick="{controller.select_theme(1)}" />
+            <Chip variant="filter" label="Material 3" selected={controller.theme_index == 0} onclick={controller.select_theme(0)} />
+            <Chip variant="filter" label="Tailwind v4" selected={controller.theme_index == 1} onclick={controller.select_theme(1)} />
         </div>
     </Card>
 
-    <if test="{controller.w4.styles_subroute == 0 || controller.w4.styles_subroute == 1}">
+    <if test={controller.w4.styles_subroute == 0 || controller.w4.styles_subroute == 1}>
         <Card variant="elevated" title="Color System Tokens (--krui-*)" subtitle="테마별 Primary · Secondary · Tertiary · Error · Surface 역할 매핑">
             <div class="m3-swatch-grid">
                 <div class="m3-swatch m3-swatch-primary">
@@ -47,7 +47,7 @@
         </Card>
     </if>
 
-    <if test="{controller.w4.styles_subroute == 0 || controller.w4.styles_subroute == 2 || controller.w4.styles_subroute == 3}">
+    <if test={controller.w4.styles_subroute == 0 || controller.w4.styles_subroute == 2 || controller.w4.styles_subroute == 3}>
         <div class="gallery-grid-2">
             <Card variant="outlined" title="Shape Scale Tokens" subtitle="디자인 시스템별 모서리 둥글기 계층">
                 <div class="m3-swatch-grid">
@@ -69,7 +69,7 @@
         </div>
     </if>
 
-    <if test="{controller.w4.styles_subroute == 0 || controller.w4.styles_subroute == 4}">
+    <if test={controller.w4.styles_subroute == 0 || controller.w4.styles_subroute == 4}>
         <Card variant="outlined" title="Tailwind v4 Conformance · 229/229 (100.0%)" subtitle="@container 크기 쿼리 · CSS filter · prefers-reduced-motion · 0-Relayout 순수 CSS">
             <div class="tw-cq-showcase">
                 <div class="m3-swatch-grid tw-cq-panel">
@@ -90,7 +90,7 @@
         </Card>
     </if>
 
-    <if test="{controller.w4.styles_subroute == 0 || controller.w4.styles_subroute == 5}">
+    <if test={controller.w4.styles_subroute == 0 || controller.w4.styles_subroute == 5}>
         <Card variant="elevated" title="CSS Engine Showcase · Wave 4 Renderer Parity" subtitle="conic-gradient() · 5-stop gradient · clip-path polygon() · perspective 3D">
             <div class="w4-showcase-grid">
                 <div class="w4-showcase-tile">

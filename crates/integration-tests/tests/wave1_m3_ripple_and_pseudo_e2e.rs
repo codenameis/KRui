@@ -231,7 +231,7 @@ fn elevated_button_renders_outer_box_shadow_and_clipped_ripple_on_cpu_and_gpu() 
     });
 }
 
-#[controller]
+#[state_holder]
 #[derive(Clone)]
 struct ClipClickCtrl {
     count: Signal<i32>,
@@ -267,7 +267,7 @@ fn asymmetric_four_corner_padding_box_clip_and_hit_test_isolation() {
             </style>
             <div class="root">
                 <div id="card" class="card">
-                    <div id="fill" class="fill" onclick="{ctrl.hit()}"></div>
+                    <div id="fill" class="fill" onclick={ctrl.hit()}></div>
                 </div>
             </div>
             "#

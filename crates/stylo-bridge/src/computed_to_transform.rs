@@ -15,33 +15,64 @@ use style::values::generics::transform::{
     TransformStyle,
 };
 
-const BASIS_PCT_PX: f32 = 100.0;
+const CALC_PCT_SAMPLE_SPAN_PX: f32 = 100.0;
+const PCT_TO_PERCENT_UNITS: f32 = 100.0;
+
+#[inline]
+fn finite_or_zero(val: f32) -> f32 {
+    if val.is_finite() {
+        val
+    } else {
+        0.0
+    }
+}
+
+/// Decomposes a Stylo `LengthPercentage` (`calc(px + %)`) into linear `(px, pct)` components
+/// so box-size percentages resolve lazily against actual laid-out box dimensions.
+fn decompose_linear_calc_px_pct(lp: &LengthPercentage) -> (f32, f32) {
+    let px = finite_or_zero(lp.to_pixel_length(Au::from_f32_px(0.0)).px());
+    let at_sample = finite_or_zero(
+        lp.to_pixel_length(Au::from_f32_px(CALC_PCT_SAMPLE_SPAN_PX))
+            .px(),
+    );
+    let pct = finite_or_zero(at_sample - px);
+    (px, pct)
+}
 
 fn lp_to_transform_length(lp: &LengthPercentage) -> TransformLength {
     match lp.unpack() {
-        Unpacked::Length(l) => TransformLength::px(l.px()),
-        Unpacked::Percentage(p) => TransformLength::percent(p.0 * 100.0),
+        Unpacked::Length(l) => TransformLength::px(finite_or_zero(l.px())),
+        Unpacked::Percentage(p) => {
+            TransformLength::percent(finite_or_zero(p.0 * PCT_TO_PERCENT_UNITS))
+        }
         Unpacked::Calc(_) => {
-            TransformLength::px(lp.to_pixel_length(Au::from_f32_px(BASIS_PCT_PX)).px())
+            let (px, pct) = decompose_linear_calc_px_pct(lp);
+            TransformLength { px, pct }
         }
     }
 }
 
 fn lp_to_translate_axis(lp: &LengthPercentage) -> TranslateAxis {
     match lp.unpack() {
-        Unpacked::Length(l) => TranslateAxis::Px(l.px()),
-        Unpacked::Percentage(p) => TranslateAxis::Percent(p.0 * 100.0),
+        Unpacked::Length(l) => TranslateAxis::Px(finite_or_zero(l.px())),
+        Unpacked::Percentage(p) => {
+            TranslateAxis::Percent(finite_or_zero(p.0 * PCT_TO_PERCENT_UNITS))
+        }
         Unpacked::Calc(_) => {
-            TranslateAxis::Px(lp.to_pixel_length(Au::from_f32_px(BASIS_PCT_PX)).px())
+            let (px, pct) = decompose_linear_calc_px_pct(lp);
+            TranslateAxis::Calc { px, pct }
         }
     }
 }
 
 fn lp_to_origin_axis(lp: &LengthPercentage) -> OriginAxis {
     match lp.unpack() {
-        Unpacked::Length(l) => OriginAxis::Px(l.px()),
-        Unpacked::Percentage(p) => OriginAxis::Percent(p.0 * 100.0),
-        Unpacked::Calc(_) => OriginAxis::Px(lp.to_pixel_length(Au::from_f32_px(BASIS_PCT_PX)).px()),
+        Unpacked::Length(l) => OriginAxis::Px(finite_or_zero(l.px())),
+        Unpacked::Percentage(p) => OriginAxis::Percent(finite_or_zero(p.0 * PCT_TO_PERCENT_UNITS)),
+        Unpacked::Calc(_) => {
+            let (px, pct) = decompose_linear_calc_px_pct(lp);
+            OriginAxis::Calc { px, pct }
+        }
     }
 }
 
@@ -149,4 +180,75 @@ pub(crate) fn extract_transforms(
         .collect();
     let transform_list = TransformListRef::from_ops(&ops);
     (Transform2D::IDENTITY, transform_list, standalone)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{DeviceConfig, PointerKind, StyleSheetOrigin, StyloDomMutation, StyloStyleEngine};
+    use krui_style::ColorScheme;
+
+    #[test]
+    fn deferred_calc_in_transform_and_standalone_translate_resolves_against_box_size() {
+        let mut engine = StyloStyleEngine::new(DeviceConfig {
+            viewport_width: 1000.0,
+            viewport_height: 800.0,
+            dpr: 1.0,
+            color_scheme: ColorScheme::Light,
+            pointer: PointerKind::FineHover,
+            unstyled: true,
+        });
+        engine.add_stylesheet(
+            StyleSheetOrigin::Author,
+            r#"
+            .box-list { width: 400px; height: 200px; transform: translateX(calc(0.5 * (100% - 56px))); }
+            .box-t3d { width: 400px; height: 200px; transform: translate3d(calc(50% + 10px), calc(25% - 5px), 12px); }
+            .box-standalone { width: 400px; height: 200px; translate: calc(50% - 20px) calc(100% - 10px); transform-origin: calc(50% + 10px) calc(25% + 5px); }
+            "#,
+        );
+        let root = engine.alloc_element("div");
+        let n_list = engine.alloc_element("div");
+        let n_t3d = engine.alloc_element("div");
+        let n_st = engine.alloc_element("div");
+        engine.set_root_element(root);
+        for &(node, cls) in &[
+            (n_list, "box-list"),
+            (n_t3d, "box-t3d"),
+            (n_st, "box-standalone"),
+        ] {
+            engine.apply_mutation(StyloDomMutation::AppendChild {
+                parent: root,
+                child: node,
+            });
+            engine.apply_mutation(StyloDomMutation::SetClasses {
+                node,
+                classes: vec![cls.to_string()],
+            });
+        }
+        engine.restyle();
+
+        let p_list = engine.paint_style(n_list).expect("n_list paint");
+        let m_list = p_list.effective_affine_for_rect(0.0, 0.0, 400.0, 200.0);
+        assert!(
+            (m_list.tx - 172.0).abs() < 1e-3,
+            "expected calc(0.5 * (100% - 56px)) at 400px -> 172.0px, got {}",
+            m_list.tx
+        );
+
+        let p_t3d = engine.paint_style(n_t3d).expect("n_t3d paint");
+        let m_t3d = p_t3d.effective_mat4_for_rect(0.0, 0.0, 400.0, 200.0);
+        assert!((m_t3d.0[12] - 210.0).abs() < 1e-3, "tx={}", m_t3d.0[12]);
+        assert!((m_t3d.0[13] - 45.0).abs() < 1e-3, "ty={}", m_t3d.0[13]);
+        assert!((m_t3d.0[14] - 12.0).abs() < 1e-3, "tz={}", m_t3d.0[14]);
+
+        let p_st = engine.paint_style(n_st).expect("n_st paint");
+        let m_st = p_st.effective_affine_for_rect(0.0, 0.0, 400.0, 200.0);
+        assert!((m_st.tx - 180.0).abs() < 1e-3, "st tx={}", m_st.tx);
+        assert!((m_st.ty - 190.0).abs() < 1e-3, "st ty={}", m_st.ty);
+        assert!(
+            (p_st.standalone_transform.origin_x.resolve(0.0, 400.0) - 210.0).abs() < 1e-3
+        );
+        assert!(
+            (p_st.standalone_transform.origin_y.resolve(0.0, 200.0) - 55.0).abs() < 1e-3
+        );
+    }
 }

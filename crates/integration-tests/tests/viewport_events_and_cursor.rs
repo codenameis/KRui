@@ -31,10 +31,10 @@ fn pointer_buttons_local_coords_mods_and_context_menu() {
             <canvas
                 id="vp"
                 style="width: 120px; height: 80px;"
-                onpointerdown="{on_down}"
-                onpointermove="{on_move}"
-                onpointerup="{on_up}"
-                oncontextmenu="{on_ctx}"
+                onpointerdown={on_down}
+                onpointermove={on_move}
+                onpointerup={on_up}
+                oncontextmenu={on_ctx}
             />
         </div>
         "#
@@ -98,7 +98,7 @@ fn wheel_handler_intercepts_ancestor_scroll_and_passes_delta() {
     krui!(
         r#"
         <div id="scroller" style="width: 200px; height: 100px; overflow-y: scroll; flex-direction: column;">
-            <canvas id="vp" style="width: 180px; height: 80px;" onwheel="{on_wheel}" />
+            <canvas id="vp" style="width: 180px; height: 80px;" onwheel={on_wheel} />
             <div style="width: 180px; height: 220px;" />
         </div>
         "#
@@ -134,7 +134,7 @@ fn pointer_lock_routes_relative_motion_and_exits_on_escape_and_blur() {
     });
 
     let mut tree = ViewTree::new();
-    krui!(r#"<canvas id="vp3d" style="width: 160px; height: 120px;" onpointermove="{on_move}" />"#)
+    krui!(r#"<canvas id="vp3d" style="width: 160px; height: 120px;" onpointermove={on_move} />"#)
         .mount(&mut tree, None);
     let _ = tree.build_paint_scene(160, 120);
     let vp = tree.find_by_id("vp3d").expect("vp3d");
@@ -166,7 +166,7 @@ fn css_cursor_property_and_active_capture_override_semantic_fallback() {
             #fallback { width: 80px; height: 40px; }
         </style>
         <div style="display: flex; flex-direction: row;">
-            <div id="tool" onpointerdown="{noop}" />
+            <div id="tool" onpointerdown={noop} />
             <div id="splitter" />
             <button id="fallback">OK</button>
         </div>
@@ -241,9 +241,9 @@ fn preview_interpreter_binds_pointer_and_wheel_handlers() {
         <canvas
             id="pvp"
             style="width: 120px; height: 80px;"
-            onpointerdown="{vm.on_down}"
-            oncontextmenu="{vm.on_ctx}"
-            onwheel="{vm.on_wheel}"
+            onpointerdown={vm.on_down}
+            oncontextmenu={vm.on_ctx}
+            onwheel={vm.on_wheel}
         />
     "#;
     let doc = krui_compiler::compile_krui_source(src).expect("compile");

@@ -87,7 +87,7 @@ pub(crate) fn mount_sparse_2500(session: &mut EngineSession, dt: f32) -> Sparse2
     });
     let status = Computed::new(move || format!("Hits: {}", hits.get()));
     let pill_state = Computed::new(move || if active.get() { "on" } else { "off" }.to_string());
-    let on_toggle = Command::new(move || {
+    let on_toggle = Callback::new(move |()| {
         active.update(|v| *v = !*v);
         hits.update(|c| *c += 1);
     });
@@ -118,7 +118,7 @@ fn mount_gallery_dom(
     status: Computed<String>,
     pill_state: Computed<String>,
     input_text: Signal<String>,
-    on_toggle: Command,
+    on_toggle: Callback<()>,
 ) {
     session.tree.mount_with(|| {
         krui!(
@@ -138,12 +138,12 @@ fn mount_gallery_dom(
             </style>
             <div class="shell">
                 <div class="bar">
-                    <button id="toggle-btn" class="{btn_class}" onclick="{on_toggle}">{status}</button>
-                    <span id="pill-badge" class="pill" data-active="{pill_state}">Mode</span>
-                    <input id="ime-input" type="text" style="width: 240px; height: 32px; background: #0f172a; color: #f8fafc;" bind:value="{input_text}" />
+                    <button id="toggle-btn" class={btn_class} onclick={on_toggle}>{status}</button>
+                    <span id="pill-badge" class="pill" data-active={pill_state}>Mode</span>
+                    <input id="ime-input" type="text" style="width: 240px; height: 32px; background: #0f172a; color: #f8fafc;" bind:value={input_text} />
                 </div>
                 <ul class="gallery">
-                    <for each="{card in cards}" key="{card.id}">
+                    <for each={card in cards} key={card.id}>
                         <li class="gcard">
                             <span class="gtitle">{card.title}</span>
                             <span class="gsub">{card.subtitle}</span>
@@ -222,7 +222,7 @@ pub(crate) fn mount_virtual_list(session: &mut EngineSession, dt: f32) -> Virtua
             </style>
             <div class="vshell">
                 <ul id="vlist-scroll" class="vscroll">
-                    <for each="{row in rows}" key="{row.id}">
+                    <for each={row in rows} key={row.id}>
                         <li class="vrow">
                             <span class="vlabel">{row.label}</span>
                             <span class="vdetail">{row.detail}</span>
@@ -333,7 +333,7 @@ pub(crate) fn mount_excel_grid(session: &mut EngineSession, dt: f32) -> ExcelGri
             <div class="xshell">
                 <div class="xbar">
                     <span>fx</span>
-                    <input style="width: 360px; height: 26px; background: #0f172a; color: #f8fafc;" bind:value="{formula}" />
+                    <input style="width: 360px; height: 26px; background: #0f172a; color: #f8fafc;" bind:value={formula} />
                 </div>
                 <div class="xheaders">
                     <span class="xhdr">A</span><span class="xhdr">B</span><span class="xhdr">C</span><span class="xhdr">D</span><span class="xhdr">E</span>
@@ -341,7 +341,7 @@ pub(crate) fn mount_excel_grid(session: &mut EngineSession, dt: f32) -> ExcelGri
                     <span class="xhdr">K</span><span class="xhdr">L</span><span class="xhdr">M</span><span class="xhdr">N</span><span class="xhdr">O</span>
                     <span class="xhdr">P</span><span class="xhdr">Q</span><span class="xhdr">R</span><span class="xhdr">S</span><span class="xhdr">T</span>
                 </div>
-                <canvas id="grid-canvas" style="width: 1280px; height: 720px; background: #0f172a;" draw="{draw_grid}" />
+                <canvas id="grid-canvas" style="width: 1280px; height: 720px; background: #0f172a;" draw={draw_grid} />
             </div>
             "#
         )

@@ -1,7 +1,7 @@
 //! 헤드리스 M3 스낵바 알림 상태 반응형 컨트롤러 (`SnackbarController`).
 
 use crate::__krui_shim as krui;
-use krui_patterns::controller;
+use krui_patterns::state_holder;
 use krui_signals::{batch, Signal};
 
 const _: fn() = || {
@@ -9,7 +9,7 @@ const _: fn() = || {
 };
 
 /// M3 `Snackbar`의 표시·메시지·액션 실행 횟수 상태를 관리하는 헤드리스 컨트롤러.
-#[controller]
+#[state_holder]
 #[derive(Clone)]
 pub struct SnackbarController {
     /// 스낵바 표시 여부.
@@ -28,7 +28,7 @@ impl Default for SnackbarController {
     }
 }
 
-#[controller]
+#[state_holder]
 impl SnackbarController {
     /// 초기 메시지, 액션 레이블, 초기 열림 상태로 새 `SnackbarController`를 생성합니다.
     pub fn new(

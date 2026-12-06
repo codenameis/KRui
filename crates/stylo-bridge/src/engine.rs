@@ -3,7 +3,7 @@
 
 use krui_style::ColorScheme;
 use selectors::matching::QuirksMode;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use style::animation::DocumentAnimationSet;
@@ -21,7 +21,7 @@ use style::traversal_flags::TraversalFlags;
 
 use crate::container_queries::{
     clear_container_caches, preprocess_container_rules, sync_container_node,
-    RegisteredContainerQuery,
+    update_size_containers_from_visited, RegisteredContainerQuery,
 };
 use crate::device::{build_device, init_stylo_prefs, DiagnosticCollector, NoopPainters};
 use crate::dom_node::{build_traverse_arena, link_traverse_arena, RecalcStyleOnly, StyloDocument};
@@ -54,6 +54,7 @@ pub struct StyloStyleEngine {
     next_sheet_id: u64,
     next_cq_id: u32,
     container_queries: Vec<RegisteredContainerQuery>,
+    size_container_nodes: HashSet<StyloNodeId>,
     unstyled_sheet: Option<StyleSheetHandle>,
     pub(crate) config: DeviceConfig,
     base_url: UrlExtraData,
@@ -92,6 +93,7 @@ impl StyloStyleEngine {
             perf_counters: std::cell::Cell::new(crate::lowering_cache::StyloPerfCounters::default()),
             viewport_units_pending_restyle: false,
             container_queries: Vec::new(),
+            size_container_nodes: HashSet::new(),
             unstyled_sheet: None,
             config,
             base_url,
@@ -143,6 +145,8 @@ impl StyloStyleEngine {
         if disposed {
             self.lazy_pseudos
                 .retain(|id, _| self.dom.resolve_live(*id).is_some());
+            self.size_container_nodes
+                .retain(|id| self.dom.resolve_live(*id).is_some());
         }
     }
 
@@ -163,6 +167,12 @@ impl StyloStyleEngine {
     #[must_use]
     pub fn has_container_queries(&self) -> bool {
         !self.container_queries.is_empty()
+    }
+
+    /// Returns `true` if any live styled element defines `container-type: inline-size | size`.
+    #[must_use]
+    pub fn has_size_containers(&self) -> bool {
+        !self.size_container_nodes.is_empty()
     }
 
     /// Updates a node's laid-out container box size (CSS px) for `@container` size queries.
@@ -391,6 +401,11 @@ impl StyloStyleEngine {
                     style::driver::traverse_dom(&traversal, token, None);
                     collect_traversal_results(&traversal, &mut report.nodes, &mut visited);
                     clear_visited_dirty_descendants(&self.dom, &visited);
+                    update_size_containers_from_visited(
+                        &self.dom,
+                        &visited,
+                        &mut self.size_container_nodes,
+                    );
                 }
             }
             crate::engine_queries::refresh_lazy_pseudos(

@@ -2,6 +2,7 @@
 //! and `CompiledNode` construction.
 
 use crate::element_attrs::{parse_bool_attr, ParsedElementAttrs};
+use crate::html::AttrSyntax;
 use crate::inline_style_slots::InlineStyleAnalysis;
 use crate::interpolation::parse_interpolated_text_strict;
 use crate::ir::CompiledSelectChild;
@@ -17,31 +18,19 @@ pub(crate) fn apply_control_or_state_attr(
     tag: HtmlTag,
     k: &str,
     v: &str,
-    had_equals: bool,
+    syntax: AttrSyntax,
     attr_offset: usize,
     out: &mut ParsedElementAttrs,
 ) -> Result<bool, CompileError> {
     match k {
         "disabled" => {
-            out.disabled_attr = Some(parse_bool_attr(
-                source,
-                attr_offset,
-                "disabled",
-                had_equals,
-                v,
-            )?);
+            out.disabled_attr = Some(parse_bool_attr(source, attr_offset, "disabled", syntax, v)?);
         }
-        "required" => apply_required_attr(source, tag, v, had_equals, attr_offset, out)?,
+        "required" => apply_required_attr(source, tag, v, syntax, attr_offset, out)?,
         "checked" => {
-            out.checked_attr = Some(parse_bool_attr(
-                source,
-                attr_offset,
-                "checked",
-                had_equals,
-                v,
-            )?);
+            out.checked_attr = Some(parse_bool_attr(source, attr_offset, "checked", syntax, v)?);
         }
-        "selected" => apply_selected_attr(source, tag, v, had_equals, attr_offset, out)?,
+        "selected" => apply_selected_attr(source, tag, v, syntax, attr_offset, out)?,
         "for" => out.label_for = Some(v.trim().to_string()),
         "name" => out.control_name = Some(v.trim().to_string()),
         "min" | "max" | "step" => apply_range_num_attr(source, k, v, attr_offset, out)?,
@@ -56,7 +45,7 @@ fn apply_required_attr(
     source: &str,
     tag: HtmlTag,
     v: &str,
-    had_equals: bool,
+    syntax: AttrSyntax,
     attr_offset: usize,
     out: &mut ParsedElementAttrs,
 ) -> Result<(), CompileError> {
@@ -74,7 +63,7 @@ fn apply_required_attr(
         source,
         attr_offset,
         "required",
-        had_equals,
+        syntax,
         v,
     )?);
     Ok(())
@@ -84,7 +73,7 @@ fn apply_selected_attr(
     source: &str,
     tag: HtmlTag,
     v: &str,
-    had_equals: bool,
+    syntax: AttrSyntax,
     attr_offset: usize,
     out: &mut ParsedElementAttrs,
 ) -> Result<(), CompileError> {
@@ -98,7 +87,7 @@ fn apply_selected_attr(
             ),
         ));
     }
-    match parse_bool_attr(source, attr_offset, "selected", had_equals, v)? {
+    match parse_bool_attr(source, attr_offset, "selected", syntax, v)? {
         CompiledBoolAttr::Static(b) => out.selected_attr = Some(b),
         CompiledBoolAttr::Dynamic { .. } => {
             return Err(CompileError::at_offset(
@@ -241,7 +230,7 @@ pub(crate) fn apply_extra_html5_attr(
     attr_offset: usize,
     k: &str,
     v: &str,
-    had_equals: bool,
+    syntax: AttrSyntax,
     out: &mut ParsedElementAttrs,
 ) -> Result<bool, CompileError> {
     let lower = k.to_ascii_lowercase();
@@ -267,6 +256,7 @@ pub(crate) fn apply_extra_html5_attr(
     if !is_html5 {
         return Ok(false);
     }
+    let had_equals = syntax != AttrSyntax::BareBool;
     let stored = if !had_equals {
         String::new()
     } else {

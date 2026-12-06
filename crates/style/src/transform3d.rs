@@ -368,14 +368,8 @@ impl TransformListRef {
         ox: OriginAxis,
         oy: OriginAxis,
     ) -> Mat4 {
-        let px = match ox {
-            OriginAxis::Px(v) => x + v,
-            OriginAxis::Percent(p) => x + w * (p * 0.01),
-        };
-        let py = match oy {
-            OriginAxis::Px(v) => y + v,
-            OriginAxis::Percent(p) => y + h * (p * 0.01),
-        };
+        let px = ox.resolve(x, w);
+        let py = oy.resolve(y, h);
         self.with_ops(|ops| {
             let mut m = Mat4::translation(px, py, 0.0);
             for &op in ops {

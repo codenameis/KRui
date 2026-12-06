@@ -1,14 +1,28 @@
 //! Build-time HTML, `<template>` / `<Card>` component, `<slot/>`, and control-flow parser.
 
 use crate::html_control_flow::{
-    is_template_open_at, parse_component_node, parse_element_body_and_close, parse_for_construct,
-    parse_if_construct, parse_slot_node, parse_template_definition,
+    is_component_def_open_at, is_template_open_at, parse_component_definition,
+    parse_component_node, parse_element_body_and_close, parse_for_construct, parse_if_construct,
+    parse_slot_node,
 };
-use crate::html_lexer::{normalize_inline_children, scan_quoted_attr_value, scan_text_until_tag};
+use crate::html_lexer::{
+    normalize_inline_children, scan_quoted_attr_value, scan_template_expr_hole, scan_text_until_tag,
+};
 use crate::{CompileError, HtmlTag};
 
-/// Raw parsed attribute tuple: `(name, value, had_equals, byte_offset)`.
-pub type RawAttr = (String, String, bool, usize);
+/// Syntactic form of an attribute value in `.krui` markup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttrSyntax {
+    /// Standalone flag without `=` (e.g. `disabled`, `<Card active />`).
+    BareBool,
+    /// Quoted string value (e.g. `class="card"`, `placeholder="총 {n}건"`).
+    Quoted,
+    /// Unquoted Rust/template expression braces (e.g. `onclick={vm.save}`, `disabled={flag}`).
+    Braced,
+}
+
+/// Raw parsed attribute tuple: `(name, value, syntax, byte_offset)`.
+pub type RawAttr = (String, String, AttrSyntax, usize);
 /// Raw parsed opening tag tuple: `(raw_tag_name, attributes, self_closing, byte_offset)`.
 pub type ParsedTagOpen = (String, Vec<RawAttr>, bool, usize);
 
@@ -96,7 +110,14 @@ pub fn parse_html_document(
             ));
         }
         if is_template_open_at(input, cursor) {
-            let tpl = parse_template_definition(input, &mut cursor)?;
+            return Err(err_at(
+                input,
+                cursor,
+                "Legacy `<template name=\"...\">` syntax is removed; use `<component name=\"...\">` instead",
+            ));
+        }
+        if is_component_def_open_at(input, cursor) {
+            let tpl = parse_component_definition(input, &mut cursor)?;
             if templates
                 .iter()
                 .any(|t: &RawTemplateDef| t.name == tpl.name)
@@ -104,7 +125,7 @@ pub fn parse_html_document(
                 return Err(err_at(
                     input,
                     tpl.tag_offset,
-                    format!("Duplicate `<template name=\"{}\">` definition", tpl.name),
+                    format!("Duplicate `<component name=\"{}\">` definition", tpl.name),
                 ));
             }
             templates.push(tpl);
@@ -326,27 +347,50 @@ fn parse_single_tag_attr(
             )
             || attr_name.starts_with("data-")
         {
-            return Ok((attr_name, "true".to_string(), false, attr_start));
+            return Ok((attr_name, "true".to_string(), AttrSyntax::BareBool, attr_start));
         }
         return Err(err_at(
             input,
             attr_start,
-            format!("Attribute `{attr_raw}` must have a quoted value"),
+            format!("Attribute `{attr_raw}` must have a quoted or braced value"),
         ));
     }
     *cursor += 1;
     skip_ws(input, cursor);
     let val_offset = *cursor;
+    if input[*cursor..].starts_with('{') {
+        let close_idx = scan_template_expr_hole(input, val_offset)
+            .map_err(|msg| err_at(input, val_offset, msg))?;
+        let attr_val = input[val_offset..=close_idx].to_string();
+        *cursor = close_idx + 1;
+        return Ok((attr_name, attr_val, AttrSyntax::Braced, attr_start));
+    }
+    if attr_name.starts_with("style:") {
+        if input[*cursor..].starts_with('"') || input[*cursor..].starts_with('\'') {
+            return Err(err_at(
+                input,
+                val_offset,
+                format!(
+                    "Style directive `{attr_raw}` must use unquoted brace syntax `{attr_raw}={{expr}}` without quotes"
+                ),
+            ));
+        }
+        return Err(err_at(
+            input,
+            val_offset,
+            format!("Style directive `{attr_raw}` requires a `{{expr}}` value"),
+        ));
+    }
     let Some(quote_ch @ ('"' | '\'')) = input[*cursor..].chars().next() else {
         return Err(err_at(
             input,
             val_offset,
-            format!("Unquoted attribute value for `{attr_raw}`; must use quotes"),
+            format!("Unquoted attribute value for `{attr_raw}`; must use quotes or `{{expr}}`"),
         ));
     };
     let (attr_val, next_pos) = scan_quoted_attr_value(input, val_offset, quote_ch)?;
     *cursor = next_pos;
-    Ok((attr_name, attr_val, true, attr_start))
+    Ok((attr_name, attr_val, AttrSyntax::Quoted, attr_start))
 }
 
 pub(crate) fn consume_closing_tag(
@@ -413,7 +457,12 @@ fn parse_single_node(
         "template" => Err(err_at(
             input,
             off,
-            "`<template>` component definitions are only valid at document root level",
+            "Legacy `<template name=\"...\">` syntax is removed; use `<component name=\"...\">` instead",
+        )),
+        "component" => Err(err_at(
+            input,
+            off,
+            "`<component>` definitions are only valid at document root level",
         )),
         _ => parse_standard_element(input, cursor, &lower, attrs, sc, off),
     }

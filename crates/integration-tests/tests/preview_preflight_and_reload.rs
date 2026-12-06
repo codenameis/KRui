@@ -10,7 +10,7 @@ use krui::preview::compile_krui_source;
 use krui::*;
 use std::rc::Rc;
 
-#[view_model]
+#[state_holder]
 #[derive(Clone, PartialEq)]
 struct ParityItem {
     id: i32,
@@ -29,23 +29,16 @@ impl TryFromRegistryValue for ParityItem {
     }
 }
 
-#[view_model]
+#[state_holder]
 #[derive(Clone)]
 struct ParityViewModel {
-    #[state]
-    count: i32,
-    #[state]
-    is_logged_in: bool,
-    #[state]
-    is_loading: bool,
-    #[state]
-    user_name: String,
-    #[state]
-    items: Vec<ParityItem>,
-    #[computed]
-    can_save: bool,
-    #[command]
-    increment_cmd: Command,
+    count: Signal<i32>,
+    is_logged_in: Signal<bool>,
+    is_loading: Signal<bool>,
+    user_name: Signal<String>,
+    items: Signal<Vec<ParityItem>>,
+    can_save: Computed<bool>,
+    increment_cmd: Callback<()>,
 }
 
 impl ParityViewModel {
@@ -65,8 +58,11 @@ impl ParityViewModel {
             },
         ]);
         let can_save = Computed::new(move || count.get() < 4);
-        let increment_cmd =
-            Command::new(move || count.update(|v| *v += 1)).with_can_execute(can_save);
+        let increment_cmd = Callback::new(move |()| {
+            if can_save.get_untracked() {
+                count.update(|v| *v += 1);
+            }
+        });
         Self {
             count,
             is_logged_in,
@@ -79,13 +75,13 @@ impl ParityViewModel {
     }
 }
 
-#[controller]
+#[state_holder]
 #[derive(Clone)]
 struct BFix2Controller {
     buy_calls: Signal<i32>,
 }
 
-#[controller]
+#[state_holder]
 impl BFix2Controller {
     fn buy(&self, qty: i32) {
         self.buy_calls.update(|v| *v += qty);
@@ -101,12 +97,12 @@ const PARITY_KRUI_SRC: &str = r#"
 </style>
 <div class="root-card">
     <h2 id="header">카운트: {vm.count}</h2>
-    <if test="{vm.is_logged_in}">
+    <if test={vm.is_logged_in}>
         <p id="status-msg" class="badge">환영합니다, {vm.user_name}님</p>
     <else>
         <p id="status-msg" class="badge">게스트 모드</p>
     </if>
-    <button id="inc-btn" class="action-btn" onclick="{vm.increment_cmd}">증가 (+1)</button>
+    <button id="inc-btn" class="action-btn" disabled={!vm.can_save} onclick={vm.increment_cmd}>증가 (+1)</button>
 </div>
 "#;
 
@@ -132,8 +128,8 @@ fn b_fix_2_eval_parity_signal_arithmetic_checked_overflow_div_zero_and_strict_ty
                 r#"
                 <div style="display: flex; flex-direction: column; width: 400px; height: 220px">
                     <span id="arith">{vm.count + 3} / {vm.count * 2}</span>
-                    <if test="{vm.is_logged_in && !vm.is_loading}">
-                        <button id="buy-btn" disabled="{vm.count >= 10 || vm.is_loading}" onclick="{ctrl.buy(5)}">구매</button>
+                    <if test={vm.is_logged_in && !vm.is_loading}>
+                        <button id="buy-btn" disabled={vm.count >= 10 || vm.is_loading} onclick={ctrl.buy(5)}>구매</button>
                     </if>
                 </div>
                 "#
@@ -145,8 +141,8 @@ fn b_fix_2_eval_parity_signal_arithmetic_checked_overflow_div_zero_and_strict_ty
         r#"
         <div style="display: flex; flex-direction: column; width: 400px; height: 220px">
             <span id="arith">{vm.count + 3} / {vm.count * 2}</span>
-            <if test="{vm.is_logged_in && !vm.is_loading}">
-                <button id="buy-btn" disabled="{vm.count >= 10 || vm.is_loading}" onclick="{ctrl.buy(5)}">구매</button>
+            <if test={vm.is_logged_in && !vm.is_loading}>
+                <button id="buy-btn" disabled={vm.count >= 10 || vm.is_loading} onclick={ctrl.buy(5)}>구매</button>
             </if>
         </div>
         "#,
@@ -213,7 +209,7 @@ fn assert_checked_overflow_div_zero_and_strict_types() {
         "<span>{-min_i64}</span>",
         "<span>{min_i64 - 1}</span>",
         "<span>{max_i64 + 1}</span>",
-        r#"<if test="{num}"><span>bad</span></if>"#,
+        r#"<if test={num}><span>bad</span></if>"#,
         "<span>{!num}</span>",
     ] {
         let doc = compile_krui_source(bad_expr).unwrap();
@@ -254,17 +250,17 @@ fn b_fix_2_atomic_preflight_rollback_preserves_tree_and_reactivity_on_any_invali
 
     let bad_sources = [
         r#"<div><span>{vm.non_existent_field}</span></div>"#,
-        r#"<div><if test="{vm.is_logged_in}"><span>OK</span><else><span>{vm.missing_in_inactive_else}</span></if></div>"#,
+        r#"<div><if test={vm.is_logged_in}><span>OK</span><else><span>{vm.missing_in_inactive_else}</span></if></div>"#,
         r#"<div><span style="opacity: {vm.user_name}">bad paint</span></div>"#,
-        r#"<div><span width="{vm.user_name}">bad layout</span></div>"#,
-        r#"<div><button disabled="{vm.count}">bad disabled</button></div>"#,
-        r#"<div><button onclick="{ctrl.unregistered_method(1)}">bad click</button></div>"#,
-        r#"<div><input bind:value="{vm.can_save}" /></div>"#,
-        r#"<div><input oninput="{vm.can_save}" /></div>"#,
-        r#"<div><input onchange="{vm.missing_handler}" /></div>"#,
-        r#"<div><input onkeydown="{vm.missing_keydown}" /></div>"#,
-        r#"<div><canvas ondraw="{vm.user_name}" /></div>"#,
-        r#"<ul><for each="{item in vm.items}" key="{item.id}"><li>{vm.missing_in_for}</li></for></ul>"#,
+        r#"<div><span width={vm.user_name}>bad layout</span></div>"#,
+        r#"<div><button disabled={vm.count}>bad disabled</button></div>"#,
+        r#"<div><button onclick={ctrl.unregistered_method(1)}>bad click</button></div>"#,
+        r#"<div><input bind:value={vm.can_save} /></div>"#,
+        r#"<div><input oninput={vm.can_save} /></div>"#,
+        r#"<div><input onchange={vm.missing_handler} /></div>"#,
+        r#"<div><input onkeydown={vm.missing_keydown} /></div>"#,
+        r#"<div><canvas ondraw={vm.user_name} /></div>"#,
+        r#"<ul><for each={item in vm.items} key={item.id}><li>{vm.missing_in_for}</li></for></ul>"#,
     ];
 
     for src in bad_sources {
@@ -379,7 +375,7 @@ fn mount_macro_for_list_tree(vm: &ParityViewModel) -> ViewTree {
                     <input id="shared-input" />
                 </div>
                 <ul id="list">
-                    <for each="{item in vm.items}" key="{item.id}">
+                    <for each={item in vm.items} key={item.id}>
                         <li class="row">
                             <input />
                             <span>{item.title}</span>
@@ -401,7 +397,7 @@ fn verify_macro_to_preview_reloaded_state(tree: &mut ViewTree, captured_reg: Reg
                 <span>이전 입력칸이 있던 자리</span>
             </div>
             <ul id="list">
-                <for each="{item in vm.items}" key="{item.id}">
+                <for each={item in vm.items} key={item.id}>
                     <li class="row">
                         <input />
                         <span>{item.title}</span>

@@ -1,8 +1,8 @@
 //! 헤드리스 M3 시각 선택기 반응형 컨트롤러 (`TimePickerController`).
 
 use crate::__krui_shim as krui;
-use krui_patterns::{controller, InputCommand};
-use krui_signals::{batch, Signal};
+use krui_patterns::state_holder;
+use krui_signals::{batch, Callback, Signal};
 
 const _: fn() = || {
     let _ = std::mem::size_of::<krui::Signal<()>>();
@@ -19,7 +19,7 @@ fn parse_hm(raw: &str) -> Option<(i32, i32)> {
 }
 
 /// M3 `TimePicker`의 시·분·12h/24h 모드·직접 `HH:MM` 입력을 관리하는 헤드리스 컨트롤러.
-#[controller]
+#[state_holder]
 #[derive(Clone)]
 pub struct TimePickerController {
     /// 현재 시 (`0..=23`).
@@ -40,11 +40,11 @@ pub struct TimePickerController {
     pub hm_value: Signal<String>,
     /// 현재 시각의 한국어 요약 레이블.
     pub formatted_label: Signal<String>,
-    /// `<input oninput="...">`용 `InputCommand`.
-    pub on_hm_input_cmd: InputCommand,
+    /// `<input oninput={...}>`용 `Callback<String>`.
+    pub on_hm_input_cmd: Callback<String>,
 }
 
-#[controller]
+#[state_holder]
 impl TimePickerController {
     /// 초기 시(`0..=23`), 분(`0..=59`), 24시간제 여부로 새 `TimePickerController`를 생성합니다.
     pub fn new(hour24: i32, minute: i32, is_24h: bool) -> Self {
@@ -60,10 +60,10 @@ impl TimePickerController {
             period_text: Signal::new(String::new()),
             hm_value: Signal::new(format!("{h:02}:{m:02}")),
             formatted_label: Signal::new(String::new()),
-            on_hm_input_cmd: InputCommand::new(|_| {}),
+            on_hm_input_cmd: Callback::noop(),
         };
         let clone_for_input = ctrl.clone();
-        ctrl.on_hm_input_cmd = InputCommand::new(move |raw| {
+        ctrl.on_hm_input_cmd = Callback::new(move |raw: String| {
             let _ = clone_for_input.apply_hm_input(&raw);
         });
         ctrl.sync_formatted();

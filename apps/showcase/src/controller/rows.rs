@@ -1,12 +1,12 @@
 //! `SearchView` 실시간 컴포넌트 카탈로그 검색용 뷰 모델 행 (`examples/08_m3_gallery`).
 
-use krui::view_model;
+use krui::state_holder;
 
 /// M3 컴포넌트 카탈로그 검색 결과 한 행.
-#[view_model]
+#[state_holder]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchCatalogRow {
-    /// 고유 식별 번호 (`<for key="{item.id}">`용).
+    /// 고유 식별 번호 (`<for key={item.id}>`용).
     pub id: i32,
     /// 컴포넌트 태그 이름 (예: `"DatePicker"`).
     pub name: String,

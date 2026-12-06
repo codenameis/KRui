@@ -214,8 +214,16 @@ fn emit_input_value_binding(
             });
         }})
     } else if let Some(input_expr_ast) = &node.on_input {
-        let input_expr = emit_binding_expr(input_expr_ast, span, loop_vars)?;
-        Ok(quote! { __tree.set_on_input(__node_id, (#input_expr).clone()); })
+        match input_expr_ast {
+            TemplateExpr::InlineClosure { .. } => {
+                let input_expr = emit_binding_expr(input_expr_ast, span, loop_vars)?;
+                Ok(quote! { __tree.set_on_input(__node_id, #input_expr); })
+            }
+            _ => {
+                let input_expr = emit_binding_expr(input_expr_ast, span, loop_vars)?;
+                Ok(quote! { __tree.set_on_input(__node_id, (#input_expr).clone()); })
+            }
+        }
     } else {
         Ok(quote! {})
     }
@@ -267,6 +275,9 @@ fn emit_action_binding(
         TemplateExpr::Path(segs) if !is_loop_var(&segs[0], loop_vars) => Ok(quote! {
             __tree.#path_method(__node_id, (#expr_tokens).clone());
         }),
+        TemplateExpr::InlineClosure { .. } => Ok(quote! {
+            __tree.#path_method(__node_id, #expr_tokens);
+        }),
         _ => {
             let mut idents = Vec::new();
             collect_free_idents_from_template_expr(expr, span, loop_vars, &mut idents)?;
@@ -290,6 +301,10 @@ fn emit_opt_binding(
     loop_vars: &[String],
 ) -> Result<TokenStream2, syn::Error> {
     match opt_expr {
+        Some(s @ TemplateExpr::InlineClosure { .. }) => {
+            let e = emit_binding_expr(s, span, loop_vars)?;
+            Ok(quote! { __tree.#method(__node_id, #e); })
+        }
         Some(s) => {
             let e = emit_binding_expr(s, span, loop_vars)?;
             Ok(quote! { __tree.#method(__node_id, (#e).clone()); })

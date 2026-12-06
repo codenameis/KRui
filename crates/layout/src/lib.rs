@@ -95,6 +95,41 @@ impl LayoutEngine {
             .is_some_and(|s| s.text_context.is_some())
     }
 
+    /// Configures `content-visibility` offscreen child-skipping state and fallback intrinsic size.
+    /// Returns `true` when the skip state or intrinsic placeholder size changed.
+    pub fn set_content_visibility_skip(
+        &mut self,
+        node: NodeId,
+        skipped: bool,
+        intrinsic_size: (Option<f32>, Option<f32>),
+    ) -> bool {
+        let Some(slot) = self.slots.get_mut(node.into()) else {
+            return false;
+        };
+        let norm = (
+            intrinsic_size.0.filter(|v| v.is_finite()).map(|v| v.max(0.0)),
+            intrinsic_size.1.filter(|v| v.is_finite()).map(|v| v.max(0.0)),
+        );
+        let unchanged = slot.content_visibility_skipped == skipped
+            && opt_f32_eq(slot.intrinsic_skip_size.0, norm.0)
+            && opt_f32_eq(slot.intrinsic_skip_size.1, norm.1);
+        if unchanged {
+            return false;
+        }
+        slot.content_visibility_skipped = skipped;
+        slot.intrinsic_skip_size = norm;
+        self.mark_dirty(node);
+        true
+    }
+
+    /// Returns `true` when `node`'s child subtree is skipped by `content-visibility`.
+    #[inline]
+    pub fn is_content_visibility_skipped(&self, node: NodeId) -> bool {
+        self.slots
+            .get(node.into())
+            .is_some_and(|s| s.content_visibility_skipped)
+    }
+
     /// Borrows the current [`TextContext`] on `node`, if any.
     pub fn text_context(&self, node: NodeId) -> Option<&TextContext> {
         self.slots
@@ -547,5 +582,15 @@ impl LayoutEngine {
         self.last_viewport_size = (viewport_width, viewport_height);
         self.relayout_passes = next_pass;
         true
+    }
+}
+
+#[inline]
+fn opt_f32_eq(a: Option<f32>, b: Option<f32>) -> bool {
+    const EPS: f32 = 1e-4;
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => (x - y).abs() <= EPS,
+        _ => false,
     }
 }

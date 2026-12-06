@@ -122,8 +122,13 @@ fn update_world_rects_inner(
             cv.canvas_dirty = true;
         }
     }
+    let cv_skipped = inner
+        .node(node_id)
+        .and_then(|n| n.taffy_node)
+        .is_some_and(|tn| inner.layout_engine.is_content_visibility_skipped(tn));
+    let effective_child_len = if cv_skipped { 0 } else { child_len };
     let child_origin_changed = parent_origin_changed || geom_changed;
-    for i in 0..child_len {
+    for i in 0..effective_child_len {
         let Some(child_id) = inner.node(node_id).and_then(|n| n.children.get(i).copied()) else {
             break;
         };
@@ -135,7 +140,15 @@ fn update_world_rects_inner(
             child_origin_changed,
         );
     }
-    finish_subtree_bounds_and_flags(inner, node_id, disp, pos, world, geom_changed, child_len);
+    finish_subtree_bounds_and_flags(
+        inner,
+        node_id,
+        disp,
+        pos,
+        world,
+        geom_changed,
+        effective_child_len,
+    );
     if is_scroll {
         sync_scroll_container_bounds(inner, node_id);
     }

@@ -40,15 +40,18 @@ pub use krui_ui_types::{decode_svg_data_uri, is_data_uri, is_remote_url, AssetLo
 
 pub use krui_charts as charts;
 pub use krui_ui_types::{
-    apply_color_alpha, assert_view_tree_backend, prevent_default_key, prevent_default_wheel,
-    BackendBranchMountFn, BatchMarker, BatchRect, BatchSegment, ButtonKind, CanvasCommand,
-    CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap,
-    CanvasLineJoin, CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign,
-    ClickBinding, ClickTarget, DecodedImage, ExternalTextureId, ImageId, ImageSource, InputKind,
-    InputTarget, KeydownOutcome, LayoutRect, Mods, PathSegment, PointerButton, PointerEvent,
-    PointerHandler, PointerTarget, Size, SvgColor, SvgVectorOp, SvgVectorTemplate, ViewTreeBackend,
-    WheelEvent, WheelHandler, WheelTarget,
+    apply_color_alpha, assert_allow_from_app_state, assert_allow_on_frame,
+    assert_view_tree_backend, prevent_default_key, prevent_default_wheel, AllowFromAppState,
+    AllowOnFrame, BackendBranchMountFn, BatchMarker, BatchRect, BatchSegment, ButtonKind,
+    CanvasCommand, CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop,
+    CanvasLineCap, CanvasLineJoin, CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint,
+    CanvasTextAlign, ClickBinding, ClickTarget, DecodedImage, ExternalTextureId, ImageId,
+    ImageSource, InputKind, InputTarget, KeydownOutcome, KruiComponent, LayoutRect, Mods,
+    PathSegment, PointerButton, PointerEvent, PointerHandler, PointerTarget, Size, SvgColor,
+    SvgVectorOp, SvgVectorTemplate, ViewTreeBackend, WheelEvent, WheelHandler, WheelTarget,
 };
+#[cfg(feature = "preview")]
+pub use krui_ui_types::{ActionMeta, FieldMeta, FieldRole, FieldValueKind};
 
 #[cfg(feature = "native-engine")]
 pub use krui_a11y::{A11yNodeDescriptor, AccessibilityEngine, SemanticRole};
@@ -84,13 +87,8 @@ pub use krui_core::{
 pub use krui_core::{BranchMountFn, NodeId, ViewFragment, ViewTree};
 #[cfg(feature = "native-engine")]
 pub use krui_layout::{LayoutEngine, TextContext};
-pub use krui_macros::{controller, include_krui, krui, store_msg};
-#[cfg(feature = "preview")]
-pub use krui_patterns::StoreMsgRegistry;
-pub use krui_patterns::{
-    view_model, AppStateExt, AsyncCommandDone, ClickActionResult, Command, EffectDoneCallback,
-    Effects, FromAppState, InputCommand, Store,
-};
+pub use krui_macros::{component, include_krui, krui, krui_fn, on_frame, state_holder};
+pub use krui_patterns::{AppStateExt, ClickActionResult, FromAppState};
 #[cfg(feature = "native-engine")]
 pub use krui_renderer::convert_rgba8_to_rgb565_le_dithered;
 #[cfg(all(feature = "native-engine", feature = "desktop"))]
@@ -101,14 +99,15 @@ pub use krui_renderer::{
 #[cfg(all(feature = "native-engine", not(feature = "desktop")))]
 pub use krui_renderer::{AdaptiveRenderer, RendererBackend, TinySkiaRenderer};
 pub use krui_signals::{
-    batch, current_runtime_id, current_wake_handle, debug_stats, poll_async_tasks,
-    register_async_poller, reset_reactive_runtime, set_ui_waker, step_analytical_spring,
-    total_subscriber_executions, untracked, wake_ui_loop, with_krui_for_source, Computed,
-    ComputedId, Effect, EffectId, FastPathTransform, FrameClock, FrameTick, IntoKruiTemplateScalar,
-    KruiBoolCondition, KruiEqProbe, KruiFallbackEq, KruiFallbackForKey, KruiForKey,
-    KruiForKeyProbe, KruiIterableSource, KruiLoopItem, KruiTemplateScalar, ReactiveSession,
-    RuntimeId, RuntimeStats, Scope, ScopeId, SessionWakeHandle, Signal, SignalId, SubscriberId,
-    UiWaker,
+    batch, computed, current_runtime_id, current_wake_handle, debug_stats, effect, on_frame,
+    poll_async_tasks, provide_service, register_async_poller, reset_reactive_runtime, set_ui_waker,
+    signal, step_analytical_spring, total_subscriber_executions, try_use_service, untracked,
+    use_service, use_service_or_default, wake_ui_loop, with_krui_for_source, with_service,
+    Callback, CallbackId, Computed, ComputedId, Effect, EffectId, FastPathTransform, FrameClock,
+    FrameTick, IntoKruiTemplateScalar, KruiBoolCondition, KruiEqProbe, KruiFallbackEq,
+    KruiFallbackForKey, KruiForKey, KruiForKeyProbe, KruiIterableSource, KruiLoopItem,
+    KruiTemplateScalar, ReactiveSession, RuntimeId, RuntimeStats, Scope, ScopeId,
+    SessionWakeHandle, Signal, SignalId, SubscriberId, UiWaker,
 };
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub use krui_signals::{
@@ -146,6 +145,9 @@ pub use krui_web::{
     DomNodeId as NodeId, WebBranchMountFn as BranchMountFn, WebDomTree as ViewTree,
     WebViewFragment as ViewFragment,
 };
+
+/// Mounted UI fragment returned by KRui `#[component]` / `krui! { ... }` components.
+pub type Element = ViewFragment;
 #[cfg(feature = "preview")]
 pub use krui_winit::preview;
 #[cfg(feature = "preview")]
@@ -263,6 +265,7 @@ pub mod __private {
     pub use krui_style as style;
     #[cfg(feature = "native-engine")]
     pub use krui_text as text;
+    pub use krui_ui_types as ui_types;
     #[cfg(any(
         all(target_arch = "wasm32", feature = "web-dom"),
         all(
@@ -280,3 +283,124 @@ pub mod __private {
 
 // Compile-time guard: guarantees the active `ViewTree` backend satisfies `ViewTreeBackend`.
 const _: () = assert_view_tree_backend::<ViewTree>();
+
+#[doc(hidden)]
+pub mod __wave2_compile_fail_guards {
+    /// Rejects `#[on_frame]` inside `#[state_holder] impl`.
+    ///
+    /// ```compile_fail
+    /// use krui::*;
+    /// #[state_holder]
+    /// #[derive(Clone)]
+    /// struct BadHolder { val: Signal<f32> }
+    /// #[state_holder]
+    /// impl BadHolder {
+    ///     #[on_frame]
+    ///     fn tick(&self, dt: f32) { self.val.update(|v| *v += dt); }
+    /// }
+    /// ```
+    pub fn state_holder_impl_on_frame() {}
+
+    /// Rejects `#[on_frame]` in a plain `impl` block of a `#[state_holder]` via `AllowOnFrame` (`E0277`).
+    ///
+    /// ```compile_fail,E0277
+    /// use krui::*;
+    /// #[state_holder]
+    /// #[derive(Clone)]
+    /// struct BadHolder { val: Signal<f32> }
+    /// impl BadHolder {
+    ///     #[on_frame]
+    ///     fn tick(&self, dt: f32) { self.val.update(|v| *v += dt); }
+    /// }
+    /// ```
+    pub fn state_holder_plain_impl_on_frame() {}
+
+    /// Rejects `#[inject]` service fields inside a `#[component]`.
+    ///
+    /// ```compile_fail
+    /// use krui::*;
+    /// #[derive(Clone)]
+    /// struct AppState;
+    /// #[component]
+    /// struct InjectedComp {
+    ///     #[inject]
+    ///     app: AppState,
+    /// }
+    /// ```
+    pub fn component_inject_forbidden() {}
+
+    /// Rejects `impl FromAppState<...>` inside `#[component]`.
+    ///
+    /// ```compile_fail
+    /// use krui::*;
+    /// #[derive(Clone)]
+    /// struct AppState;
+    /// #[component]
+    /// struct PlainComp { #[prop] title: String }
+    /// #[component]
+    /// impl FromAppState<AppState> for PlainComp {
+    ///     fn from_app_state(_: &AppState) -> Self { Self { title: String::new() } }
+    /// }
+    /// ```
+    pub fn component_from_app_state_forbidden() {}
+
+    /// Rejects passing an undeclared prop to a `#[component]` (`E0599`).
+    ///
+    /// ```compile_fail,E0599
+    /// use krui::*;
+    /// #[component(template_inline = r#"<div class="badge">{title}</div>"#)]
+    /// pub struct Badge { #[prop] pub title: String }
+    /// fn main() {
+    ///     let _el = krui! { <div><Badge title="ok" non_prop={123} /></div> };
+    /// }
+    /// ```
+    pub fn unknown_component_prop() {}
+
+    /// Rejects deprecated `<template name="...">` in favor of `<component name="...">`.
+    ///
+    /// ```compile_fail
+    /// use krui::*;
+    /// fn main() {
+    ///     let _el = krui!(r#"<template name="OldCard"><div><slot/></div></template><OldCard />"#);
+    /// }
+    /// ```
+    pub fn deprecated_template_tag() {}
+
+    /// Rejects deprecated `bind_value` and `on:click` attributes.
+    ///
+    /// ```compile_fail
+    /// use krui::*;
+    /// fn main() {
+    ///     let text = Signal::new(String::new());
+    ///     let _a = krui!(r#"<input bind_value={text} />"#);
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use krui::*;
+    /// fn main() {
+    ///     let cb = Callback::noop();
+    ///     let _b = krui!(r#"<button on:click={cb}>Tap</button>"#);
+    /// }
+    /// ```
+    pub fn deprecated_bind_and_on_colon() {}
+
+    /// Rejects mixed quoted single-hole bindings (`disabled="{flag}"`, `bind:value="{text}"`).
+    ///
+    /// ```compile_fail
+    /// use krui::*;
+    /// fn main() {
+    ///     let flag = Signal::new(false);
+    ///     let _a = krui!(r#"<button disabled="{flag}">A</button>"#);
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use krui::*;
+    /// fn main() {
+    ///     let text = Signal::new(String::new());
+    ///     let _b = krui!(r#"<input bind:value="{text}" />"#);
+    /// }
+    /// ```
+    pub fn mixed_quoted_bindings() {}
+}

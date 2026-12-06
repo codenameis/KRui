@@ -14,17 +14,13 @@ const LONG_TEXT: &str =
     "This is a very long text string designed to overflow the 200px single-line input box cleanly";
 const DISABLED_TEXT: &str = "Disabled input (immutable)";
 
-#[view_model]
+#[state_holder]
 #[derive(Clone)]
 struct ControlsLabViewModel {
-    #[state]
-    short_text: String,
-    #[state]
-    long_text: String,
-    #[state]
-    disabled_text: String,
-    #[state]
-    is_locked: bool,
+    short_text: Signal<String>,
+    long_text: Signal<String>,
+    disabled_text: Signal<String>,
+    is_locked: Signal<bool>,
 }
 
 impl ControlsLabViewModel {
@@ -236,9 +232,9 @@ fn example_07_control_acceptance() {
                 .selectable-box { width: 320px; height: 72px; padding: 6px 10px; }
             </style>
             <div class="root-shell">
-                <input id="short-input" class="short-box" required bind:value="{vm.short_text}" />
-                <input id="long-input" class="long-box" bind:value="{vm.long_text}" />
-                <input id="disabled-input" class="disabled-box" bind:value="{vm.disabled_text}" disabled="{vm.is_locked}" />
+                <input id="short-input" class="short-box" required bind:value={vm.short_text} />
+                <input id="long-input" class="long-box" bind:value={vm.long_text} />
+                <input id="disabled-input" class="disabled-box" bind:value={vm.disabled_text} disabled={vm.is_locked} />
                 <p id="selectable-paragraph" class="selectable-box" selectable="true">Selectable paragraph text for focus separation verification.</p>
             </div>
             "#

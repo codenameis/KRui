@@ -1,12 +1,12 @@
-//! MVC action dispatch helpers (`ClickActionResult`).
+//! Action dispatch helpers (`ClickActionResult`).
 
-use crate::mvvm::Command;
+use krui_signals::Callback;
 use std::rc::Rc;
 
 /// Trait that unifies inline click expressions in `.krui` templates:
-/// - Controller method calls returning `()`: `onclick="{controller.buy_equity(5)}"`
-/// - Store action emitters returning `Command`: `onclick="{store.emit(Action::ScaleOut)}"`
-/// - Closure expressions returning `Rc<dyn Fn()>`
+/// - State-holder method calls returning `()`: `onclick={controller.buy_equity(5)}`
+/// - Transparent `Callback<()>` handles: `onclick={controller.on_save}`
+/// - Closure expressions returning `Rc<dyn Fn()>` or `Callback<()>`
 pub trait ClickActionResult {
     /// Invokes the result of an inline click expression.
     fn invoke_click_result(self);
@@ -16,9 +16,9 @@ impl ClickActionResult for () {
     fn invoke_click_result(self) {}
 }
 
-impl ClickActionResult for Command {
+impl ClickActionResult for Callback<()> {
     fn invoke_click_result(self) {
-        self.execute();
+        self.emit(());
     }
 }
 

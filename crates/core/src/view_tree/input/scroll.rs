@@ -128,7 +128,9 @@ pub(crate) fn compute_max_scroll_y(inner: &ViewTreeInner, nid: NodeId) -> f32 {
             0.0
         };
         max_bottom = max_bottom.max(ch.world_rect.y + ch.world_rect.height + child_mb + trail_y);
-        stack.extend_from_slice(&ch.children);
+        if !crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, cid) {
+            stack.extend_from_slice(&ch.children);
+        }
     }
     (max_bottom - (top + vh)).max(0.0)
 }
@@ -159,7 +161,9 @@ pub(crate) fn compute_max_scroll_x(inner: &ViewTreeInner, nid: NodeId) -> f32 {
             0.0
         };
         max_right = max_right.max(ch.world_rect.x + ch.world_rect.width + child_mr + trail_x);
-        stack.extend_from_slice(&ch.children);
+        if !crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, cid) {
+            stack.extend_from_slice(&ch.children);
+        }
     }
     (max_right - (left + vw)).max(0.0)
 }

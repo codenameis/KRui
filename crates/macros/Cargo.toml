@@ -7,7 +7,7 @@ description = "Proc-macros for compile-time HTML+CSS compilation (krui!, include
 
 [features]
 default = []
-preview = []
+preview = ["krui-ui-types/preview"]
 
 [lib]
 proc-macro = true

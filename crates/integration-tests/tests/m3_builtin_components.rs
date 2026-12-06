@@ -25,46 +25,46 @@ with_all_47_doc!(
     <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
     <div style="display: flex; flex-direction: column; gap: 8px; padding: 12px;">
         <TopAppBar title="상단 앱바" subtitle="M3" />
-        <Tabs variant="primary"><Tab label="탭1" selected="{true}" /><Tab label="탭2" /></Tabs>
+        <Tabs variant="primary"><Tab label="탭1" selected={true} /><Tab label="탭2" /></Tabs>
         <Toolbar variant="docked"><Button variant="filled">실행</Button></Toolbar>
         <div style="display: flex; flex-direction: row; gap: 8px;">
             <Button variant="filled" title="기본 버튼 툴팁">확인</Button>
-            <IconButton variant="tonal" selected="{true}" label="별">★</IconButton>
-            <SegmentedButton><SegmentItem selected="{true}">A</SegmentItem><SegmentItem>B</SegmentItem></SegmentedButton>
-            <SplitButton label="저장" menu_open="{true}"><MenuItem label="보관" /></SplitButton>
+            <IconButton variant="tonal" selected={true} label="별">★</IconButton>
+            <SegmentedButton><SegmentItem selected={true}>A</SegmentItem><SegmentItem>B</SegmentItem></SegmentedButton>
+            <SplitButton label="저장" menu_open={true}><MenuItem label="보관" /></SplitButton>
             <Fab size="md" variant="primary" icon="＋" label="추가" />
             <ExtendedFab icon="＋" label="새 작업" />
-            <FabMenu open="{true}"><Button slot="trigger">열기</Button><FabMenuItem label="메뉴항목" /></FabMenu>
+            <FabMenu open={true}><Button slot="trigger">열기</Button><FabMenuItem label="메뉴항목" /></FabMenu>
         </div>
         <div style="display: flex; flex-direction: row; gap: 8px;">
             <Badge text="4"><Button variant="tonal">알림</Button></Badge>
             <LinearProgress value_px="120" track_width="220" label="60%" />
             <CircularProgress rotate_deg="45" label="로딩" />
-            <Snackbar open="{true}" message="저장됨" action_label="취소" />
-            <Tooltip text="리치 툴팁" open="{true}"><Button slot="anchor">기준</Button></Tooltip>
+            <Snackbar open={true} message="저장됨" action_label="취소" />
+            <Tooltip text="리치 툴팁" open={true}><Button slot="anchor">기준</Button></Tooltip>
         </div>
-        <Card variant="elevated" title="카드"><Divider /><List><ListItem headline="목록항목" selected="{true}" /></List></Card>
+        <Card variant="elevated" title="카드"><Divider /><List><ListItem headline="목록항목" selected={true} /></List></Card>
         <Carousel title="캐러셀"><CarouselItem title="슬라이드1" /></Carousel>
-        <Dialog open="{true}" title="대화상자"><span>본문</span></Dialog>
-        <BottomSheet open="{true}" title="하단시트"><span>내용</span></BottomSheet>
-        <SideSheet open="{true}" title="측면시트"><span>세부</span></SideSheet>
+        <Dialog open={true} title="대화상자"><span>본문</span></Dialog>
+        <BottomSheet open={true} title="하단시트"><span>내용</span></BottomSheet>
+        <SideSheet open={true} title="측면시트"><span>세부</span></SideSheet>
         <NavigationRail><NavigationRailItem label="레일" /></NavigationRail>
         <NavigationDrawer title="드로어"><NavigationDrawerItem label="문서" /></NavigationDrawer>
-        <NavigationBar><NavigationBarItem label="홈" selected="{true}" /></NavigationBar>
+        <NavigationBar><NavigationBarItem label="홈" selected={true} /></NavigationBar>
         <BottomAppBar><span>하단바</span></BottomAppBar>
-        <Menu open="{true}"><MenuItem label="팝업메뉴" /></Menu>
+        <Menu open={true}><MenuItem label="팝업메뉴" /></Menu>
         <div style="display: flex; flex-direction: column; gap: 6px;">
             <CheckboxField label="동의" />
             <RadioField group="plan" label="Pro" />
-            <Switch label="다크모드" checked="{true}" />
+            <Switch label="다크모드" checked={true} />
             <SliderField label="볼륨" value_text="50%" />
-            <Chip variant="filter" label="필터" selected="{true}" />
+            <Chip variant="filter" label="필터" selected={true} />
             <SelectField label="리전"><option value="kr">KR</option></SelectField>
             <DatePicker month_label="2026년 5월"><button type="button">15</button></DatePicker>
             <TimePicker />
             <TextField label="이름" />
             <SearchBar />
-            <SearchView open="{true}" title="검색"><span>결과</span></SearchView>
+            <SearchView open={true} title="검색"><span>결과</span></SearchView>
         </div>
     </div>
     "#
@@ -105,9 +105,9 @@ fn m3_local_inline_template_overrides_builtin_card() {
     let mut tree = ViewTree::new();
     tree.mount(krui!(
         r#"
-        <template name="Card" title="">
+        <component name="Card" title="">
             <div id="custom-card-override"><span>{title}</span><slot/></div>
-        </template>
+        </component>
         <Card title="로컬 재정의 카드"><span>본문</span></Card>
         "#
     ));
@@ -179,7 +179,7 @@ fn m3_four_themes_cosmic_zero_fx_and_top_layer_tooltip_zero_relayout() {
         </style>
         <div id="theme-host" data-theme="fluent" style="display: flex; flex-direction: column; gap: 12px; padding: 16px; width: 420px; height: 260px; overflow: hidden;">
             <Button id="tip-btn" variant="elevated" title="Top-Layer 툴팁입니다">호버 대상</Button>
-            <Dialog open="{true}" title="토큰 대화상자"><span>내용</span></Dialog>
+            <Dialog open={true} title="토큰 대화상자"><span>내용</span></Dialog>
         </div>
         "#
     ));
@@ -265,11 +265,11 @@ fn m3_carousel_and_spinner_fast_path_zero_relayout() {
             r#"
             <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
             <div style="display: flex; flex-direction: column; gap: 12px; padding: 12px;">
-                <Carousel offset_px="{carousel.offset_px}" title="FastPath" indicator="{carousel.indicator_label}">
+                <Carousel offset_px={carousel.offset_px} title="FastPath" indicator={carousel.indicator_label}>
                     <CarouselItem title="A" />
                     <CarouselItem title="B" />
                 </Carousel>
-                <CircularProgress rotate_deg="{spin_deg}" label="스핀" />
+                <CircularProgress rotate_deg={spin_deg} label="스핀" />
             </div>
             "#
         )
@@ -297,18 +297,18 @@ fn m3_builtin_widget_click_interactions_and_dialog() {
     let (sw_c, chip_c, dlg_c) = (sw, chip_sel, dlg_open);
     session.tree.mount_with(move || {
         let (sw, chip_sel, dlg_open) = (sw_c, chip_c, dlg_c);
-        let on_sw = Command::new(move || sw.update(|v| *v = !*v));
-        let on_chip = Command::new(move || chip_sel.update(|v| *v = !*v));
-        let on_open_dlg = Command::new(move || dlg_open.set(true));
-        let on_ok_dlg = Command::new(move || dlg_open.set(false));
+        let on_sw = Callback::new(move |()| sw.update(|v| *v = !*v));
+        let on_chip = Callback::new(move |()| chip_sel.update(|v| *v = !*v));
+        let on_open_dlg = Callback::new(move |()| dlg_open.set(true));
+        let on_ok_dlg = Callback::new(move |()| dlg_open.set(false));
         krui!(
             r#"
             <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
             <div style="display: flex; flex-direction: column; gap: 10px; padding: 12px;">
-                <Switch id="sw-btn" label="알림" checked="{sw}" onclick="{on_sw}" />
-                <Chip id="chip-btn" variant="filter" label="칩" selected="{chip_sel}" onclick="{on_chip}" />
-                <Button id="open-dlg" variant="filled" onclick="{on_open_dlg}">열기</Button>
-                <Dialog open="{dlg_open}" title="확인" confirm_label="닫기" on_confirm="{on_ok_dlg}"><span>본문</span></Dialog>
+                <Switch id="sw-btn" label="알림" checked={sw} onclick={on_sw} />
+                <Chip id="chip-btn" variant="filter" label="칩" selected={chip_sel} onclick={on_chip} />
+                <Button id="open-dlg" variant="filled" onclick={on_open_dlg}>열기</Button>
+                <Dialog open={dlg_open} title="확인" confirm_label="닫기" on_confirm={on_ok_dlg}><span>본문</span></Dialog>
             </div>
             "#
         )
@@ -332,13 +332,13 @@ fn m3_korean_ime_in_builtin_textfield_and_searchbar_preserves_target_on_focus_mo
     let (name_c, query_c) = (name_sig, query_sig);
     session.tree.mount_with(move || {
         let name_sig = name_c;
-        let search_cmd = InputCommand::new(move |val| query_c.set(val));
+        let search_cmd = Callback::new(move |val: String| query_c.set(val));
         krui!(
             r#"
             <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
             <div style="display: flex; flex-direction: column; gap: 10px; padding: 12px;">
-                <TextField id="tf-kor" label="이름" bind_value="{name_sig}" />
-                <SearchBar id="sb-kor" placeholder="검색" oninput="{search_cmd}" />
+                <TextField id="tf-kor" label="이름" bind:value={name_sig} />
+                <SearchBar id="sb-kor" placeholder="검색" oninput={search_cmd} />
             </div>
             "#
         )

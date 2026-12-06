@@ -20,7 +20,7 @@ pub(super) fn build_scheme_signals() -> SchemePair {
 
 fn attach_bundle_search_cmd(mut ctrl: GalleryController) -> GalleryController {
     let cs = ctrl.clone();
-    ctrl.on_search_input_cmd = InputCommand::new(move |q| cs.apply_search(&q));
+    ctrl.on_search_input_cmd = Callback::new(move |q: String| cs.apply_search(&q));
     ctrl
 }
 
@@ -100,7 +100,7 @@ fn finish_gallery_init(b: GalleryInitBundle, scheme: SchemePair) -> GalleryContr
         search_query: Signal::new(String::new()),
         search_open: Signal::new(false),
         search_results: Signal::new(filter_catalog_rows("")),
-        on_search_input_cmd: InputCommand::new(|_| {}),
+        on_search_input_cmd: Callback::noop(),
         w4: super::Wave4RoutesController::new(),
     })
 }

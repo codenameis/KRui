@@ -5,9 +5,9 @@ pub(crate) fn wrap_component_scope(scope: &str, css: &str) -> String {
     let scoped = scope_css_rule_block(scope, css.trim());
     let trimmed = scoped.trim();
     if trimmed.is_empty() {
-        String::from("@layer component {\n}")
+        String::from("@layer components {\n}")
     } else {
-        format!("@layer component {{\n{trimmed}\n}}")
+        format!("@layer components {{\n{trimmed}\n}}")
     }
 }
 

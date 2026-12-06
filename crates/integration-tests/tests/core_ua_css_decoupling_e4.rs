@@ -25,7 +25,7 @@ fn ul_overflow_visible_does_not_clip_or_scroll_until_css_sets_overflow_scroll() 
     let hv = hits_vis;
     let mut tree = ViewTree::new();
     tree.mount_with(move || {
-        let on_btn = Command::new(move || hv.update(|n| *n += 1));
+        let on_btn = Callback::new(move |()| hv.update(|n| *n += 1));
         krui!(
             r#"
             <link rel="krui-preset" href="krui://preset/unstyled" />
@@ -37,7 +37,7 @@ fn ul_overflow_visible_does_not_clip_or_scroll_until_css_sets_overflow_scroll() 
             <div>
                 <ul id="u-vis">
                     <li class="row">Row 1</li>
-                    <li class="row"><button id="overflow-btn" onclick="{on_btn}">Hit</button></li>
+                    <li class="row"><button id="overflow-btn" onclick={on_btn}>Hit</button></li>
                 </ul>
             </div>
             "#

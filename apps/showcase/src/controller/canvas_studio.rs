@@ -274,7 +274,7 @@ fn draw_artboard(ctx: &mut CanvasContext2D, size: Size, shapes: &[CanvasShape], 
 }
 
 /// Interactive Canva-style 2D canvas shape editor controller.
-#[controller]
+#[state_holder]
 #[derive(Clone)]
 pub struct CanvasStudioController {
     shapes: Signal<Vec<CanvasShape>>,
@@ -289,7 +289,7 @@ pub struct CanvasStudioController {
     next_id: Signal<u32>,
 }
 
-#[controller]
+#[state_holder]
 impl CanvasStudioController {
     /// Adds a new shape (`0=Rect, 1=RoundedCard, 2=Circle, 3=Triangle, 4=Star, 5=Badge`) and selects it.
     pub fn add_shape(&self, kind_code: i32) {

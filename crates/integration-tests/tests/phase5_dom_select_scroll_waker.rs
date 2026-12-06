@@ -2,7 +2,7 @@
 //! 1. Lean `ElementNode` + sparse secondary tables & zero-leak 100x nested `<if><for>` stress test
 //! 2. Real Top-Layer `<select>` dropdown overlay (`overflow: hidden` escape, option click, outside dismiss, upward flip)
 //! 3. `<textarea>` vertical scrolling, caret auto-scroll, strict inner-box clipping, resize re-wrap, & scroll chaining
-//! 4. `UiWaker` background wakeup (`Command::new_async` + `Effects::task`), `ControlFlow::Wait` 0% idle CPU, & `softbuffer` pixel packing
+//! 4. `UiWaker` background wakeup (`SessionWakeHandle::post_to_ui`), `ControlFlow::Wait` 0% idle CPU, & `softbuffer` pixel packing
 //! 5. Zero global `"1"`~`"4"` / `F5`~`F8` theme shortcut hijacking
 
 #![forbid(unsafe_code)]
@@ -89,13 +89,13 @@ fn phase5_sparse_dom_and_nested_if_for_zero_leak_100x() {
         krui!(
             r#"
             <div style="display: flex; flex-direction: column; width: 460px; height: 300px;">
-                <if test="{show_outer}">
+                <if test={show_outer}>
                     <ul style="display: flex; flex-direction: column; gap: 4px;">
-                        <for each="{item in rows}" key="{item.id}">
+                        <for each={item in rows} key={item.id}>
                             <li style="display: flex; gap: 6px;">
                                 <span>{item.title}</span>
-                                <if test="{item.flagged}">
-                                    <button onclick="{on_hit}">Flag</button>
+                                <if test={item.flagged}>
+                                    <button onclick={on_hit}>Flag</button>
                                 </if>
                             </li>
                         </for>
@@ -157,7 +157,7 @@ fn phase5_select_top_layer_escapes_overflow_hidden_and_flips_upward() {
             </style>
             <div style="display: flex; flex-direction: column; width: 400px; height: 260px;">
                 <div id="clip-card">
-                    <select id="top-sel" bind:value="{chosen}" onchange="{on_sel_change}">
+                    <select id="top-sel" bind:value={chosen} onchange={on_sel_change}>
                         <option value="opt1" selected>Option One</option>
                         <option value="opt2">Option Two</option>
                         <option value="opt3">Option Three</option>
@@ -385,30 +385,40 @@ fn phase5_ui_waker_async_wakeup_and_zero_poll_idle_control_flow() {
     let (tx, rx) = mpsc::channel();
     set_ui_waker(Some(Arc::new(CountingWaker(wake_count.clone(), tx))));
 
-    let cmd = Command::new_async(|done| {
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(15));
-            done();
-        });
-    });
-    let store = Store::new(0_i32, |state, msg: i32| {
-        if msg == 0 {
-            Effects::task(|done| {
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(15));
-                    done(42);
-                });
-            })
+    let mut session = EngineSession::new(320, 200, RenderBackendPreference::CpuFallback);
+
+    let done_one = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done_two = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let result_val = Signal::new(0_i32);
+
+    let d2_poll = done_two.clone();
+    register_async_poller(move || {
+        if d2_poll.load(Ordering::SeqCst) {
+            result_val.set(42);
+            false
         } else {
-            *state = msg;
-            Effects::none()
+            true
         }
     });
 
-    let mut session = EngineSession::new(320, 200, RenderBackendPreference::CpuFallback);
-    cmd.execute();
-    store.send(0);
-    assert!(cmd.is_running.get_untracked() && !session.clock.has_active_animations());
+    let wake_one = current_wake_handle();
+    let d1 = done_one.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(15));
+        wake_one.post_to_ui(move || {
+            d1.store(true, Ordering::SeqCst);
+        });
+    });
+
+    let wake_two = current_wake_handle();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(15));
+        wake_two.post_to_ui(move || {
+            done_two.store(true, Ordering::SeqCst);
+        });
+    });
+
+    assert!(!session.clock.has_active_animations());
     let idle_flow = compute_idle_control_flow(
         session.clock.has_active_animations(),
         false,
@@ -423,7 +433,8 @@ fn phase5_ui_waker_async_wakeup_and_zero_poll_idle_control_flow() {
     rx.recv_timeout(Duration::from_secs(2))
         .expect("second background wakeup");
     assert!(wake_count.load(Ordering::SeqCst) >= 2 && poll_async_tasks());
-    assert!(!cmd.is_running.get_untracked() && store.get() == 42);
+    assert!(done_one.load(Ordering::SeqCst));
+    assert_eq!(result_val.get_untracked(), 42);
     set_ui_waker(None);
 
     assert_cpu_fallback_and_softbuffer_packing(&mut session);

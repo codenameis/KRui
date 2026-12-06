@@ -357,6 +357,7 @@ impl ViewTreeBackend for WebDomTree {
     forward_f32_signals!(
         bind_paint_translate_x,
         bind_paint_translate_y,
+        bind_paint_translate_z,
         bind_paint_scale_x,
         bind_paint_scale_y,
         bind_paint_scale_uniform,

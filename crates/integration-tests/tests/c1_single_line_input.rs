@@ -55,7 +55,7 @@ fn long_input_does_not_wrap_and_caret_stays_visible() {
         krui!(
             r#"
             <div direction="column" style="padding: 16px; gap: 8px; width: 240px;">
-                <input id="inp" style="width: 180px;" bind:value="{text_sig}" />
+                <input id="inp" style="width: 180px;" bind:value={text_sig} />
             </div>
         "#
         )
@@ -109,7 +109,7 @@ fn shift_arrow_extends_selection() {
     tree.mount_with(|| {
         krui!(
             r#"
-            <input id="inp" bind:value="{text_sig}" />
+            <input id="inp" bind:value={text_sig} />
         "#
         )
     });
@@ -167,7 +167,7 @@ fn shift_arrow_extends_selection() {
 fn ctrl_word_navigation_and_deletion() {
     let text_sig = Signal::new("hello world 한국어 테스트".to_string());
     let mut tree = ViewTree::new();
-    tree.mount_with(|| krui!(r#"<input id="inp" bind:value="{text_sig}" />"#));
+    tree.mount_with(|| krui!(r#"<input id="inp" bind:value={text_sig} />"#));
     let inp_id = tree.find_by_id("inp").expect("inp");
     assert!(tree.set_focus_to_node(inp_id));
 
@@ -221,7 +221,7 @@ fn ctrl_word_navigation_and_deletion() {
 fn undo_redo_text_transactions() {
     let text_sig = Signal::new(String::new());
     let mut tree = ViewTree::new();
-    tree.mount_with(|| krui!(r#"<input id="inp" bind:value="{text_sig}" />"#));
+    tree.mount_with(|| krui!(r#"<input id="inp" bind:value={text_sig} />"#));
     let inp_id = tree.find_by_id("inp").expect("inp");
     assert!(tree.set_focus_to_node(inp_id));
 
@@ -282,7 +282,7 @@ fn single_line_rejects_newline_tabs() {
     tree.mount_with(|| {
         krui!(
             r#"
-            <input id="inp" bind:value="{text_sig}" />
+            <input id="inp" bind:value={text_sig} />
         "#
         )
     });
@@ -368,7 +368,7 @@ fn external_bind_preserves_caret_selection() {
     tree.mount_with(|| {
         krui!(
             r#"
-            <input id="inp" bind:value="{text_sig}" />
+            <input id="inp" bind:value={text_sig} />
         "#
         )
     });

@@ -12,7 +12,7 @@
             <button id="open-popover-btn" popovertarget="filter-popover" class="px-4 py-2 rounded-full bg-[#1e293b] text-slate-100 border border-slate-700 transition hover:-translate-y-0.5 hover:bg-indigo-500">
                 필터 팝오버
             </button>
-            <button id="open-dialog-btn" onclick="{open_dialog_cmd}" class="px-4 py-2 rounded-full bg-indigo-600 text-slate-100 ring-2 ring-indigo-500 shadow-lg transition hover:-translate-y-0.5 hover:scale-102">
+            <button id="open-dialog-btn" onclick={open_dialog_cmd} class="px-4 py-2 rounded-full bg-indigo-600 text-slate-100 ring-2 ring-indigo-500 shadow-lg transition hover:-translate-y-0.5 hover:scale-102">
                 설정 다이얼로그
             </button>
         </div>
@@ -22,7 +22,7 @@
     <div class="grid grid-cols-2 gap-6 w-full">
         <div class="p-6 rounded-2xl bg-[#1e293b] border border-slate-700 shadow-lg flex flex-col gap-4">
             <h2 class="text-base font-bold text-slate-100">검색 및 한국어 IME 입력</h2>
-            <input id="tw-search" type="text" placeholder="검색어를 입력하세요 (한글 IME 조합 지원)..." bind:value="{search_query}" class="w-full h-10 px-3 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm" />
+            <input id="tw-search" type="text" placeholder="검색어를 입력하세요 (한글 IME 조합 지원)..." bind:value={search_query} class="w-full h-10 px-3 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm" />
             <p id="tw-search-echo" class="text-sm text-slate-300">현재 검색어: {search_query}</p>
 
             <!-- peer-checked: 순수 HTML+CSS만으로 스위치 이동 및 카드 링 하이라이트 -->
@@ -59,11 +59,11 @@
         <p class="text-sm text-slate-300">바깥 영역 클릭 또는 ESC 키로 닫힙니다.</p>
     </div>
 
-    <dialog id="settings-dialog" open="{dialog_open}" class="p-6 flex flex-col gap-4">
+    <dialog id="settings-dialog" open={dialog_open} class="p-6 flex flex-col gap-4">
         <h3 class="text-base font-bold text-slate-100">Tailwind v4 Top-Layer 다이얼로그</h3>
         <p class="text-sm text-slate-300">::backdrop 스크림과 함께 최상단 레이어에서 렌더링됩니다.</p>
         <div class="flex justify-end gap-3">
-            <button id="close-dialog-btn" onclick="{close_dialog_cmd}" class="px-4 py-2 rounded-full bg-indigo-600 text-slate-100">
+            <button id="close-dialog-btn" onclick={close_dialog_cmd} class="px-4 py-2 rounded-full bg-indigo-600 text-slate-100">
                 닫기
             </button>
         </div>

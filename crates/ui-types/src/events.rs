@@ -1,7 +1,7 @@
 //! Pattern-neutral UI event payloads, handler wrappers, and form control kind enums
 //! shared across `krui-core`, `krui-web`, and `krui-patterns`.
 
-use krui_signals::Computed;
+use krui_signals::{Callback, Computed};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -328,7 +328,49 @@ impl WheelHandler {
     }
 }
 
-/// Pattern-neutral click handler trait implemented by MVVM `Command`, plain closures, and `Rc<dyn Fn()>`.
+impl ClickTarget for Callback<()> {
+    fn into_click_fn(self) -> Rc<dyn Fn()> {
+        Rc::new(move || self.emit(()))
+    }
+}
+
+impl InputTarget for Callback<String> {
+    fn into_input_fn(self) -> Rc<dyn Fn(String)> {
+        Rc::new(move |val: String| self.emit(val))
+    }
+}
+
+impl PointerTarget for Callback<PointerEvent> {
+    fn into_pointer_fn(self) -> Rc<dyn Fn(PointerEvent)> {
+        Rc::new(move |ev: PointerEvent| self.emit(ev))
+    }
+}
+
+impl PointerTarget for Callback<()> {
+    fn into_pointer_fn(self) -> Rc<dyn Fn(PointerEvent)> {
+        Rc::new(move |_ev| self.emit(()))
+    }
+}
+
+impl WheelTarget for Callback<WheelEvent> {
+    fn into_wheel_fn(self) -> Rc<dyn Fn(WheelEvent) -> bool> {
+        Rc::new(move |ev: WheelEvent| {
+            self.emit(ev);
+            false
+        })
+    }
+}
+
+impl WheelTarget for Callback<()> {
+    fn into_wheel_fn(self) -> Rc<dyn Fn(WheelEvent) -> bool> {
+        Rc::new(move |_ev| {
+            self.emit(());
+            false
+        })
+    }
+}
+
+/// Pattern-neutral click handler trait implemented by `Callback<()>`, plain closures, and `Rc<dyn Fn()>`.
 pub trait ClickTarget {
     /// Converts `self` into an executable click callback (`Rc<dyn Fn()>`).
     fn into_click_fn(self) -> Rc<dyn Fn()>;

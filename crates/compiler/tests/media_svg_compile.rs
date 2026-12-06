@@ -13,7 +13,7 @@ fn img_supports_void_and_self_closing_alt_and_hero_class() {
         </style>
         <div>
             <img class="hero" src="logo.png" alt="App Logo">
-            <img src="{vm.avatar}" />
+            <img src={vm.avatar} />
         </div>
     "#;
     let doc = compile_krui_source(src).expect("<img> should compile");
@@ -158,7 +158,7 @@ fn svg_supports_static_and_dynamic_src_without_inline_children() {
     let src = r#"
         <div>
             <svg class="m3-icon" src="icons/svg/home.svg" />
-            <svg class="m3-icon" src="{vm.remote_icon}"></svg>
+            <svg class="m3-icon" src={vm.remote_icon}></svg>
             <svg width="24" height="24" viewBox="0 0 24 24"><path d="M2 2 L10 10" /></svg>
         </div>
     "#;

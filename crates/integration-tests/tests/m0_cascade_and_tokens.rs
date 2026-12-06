@@ -127,12 +127,12 @@ fn for_unused_item_var_three_branch_if_and_dynamic_placeholder_compile_cleanly()
     let fragment = krui!(
         r#"
         <div style="width: 480px; height: 240px; gap: 8px">
-            <for each="{unused_item in items}" key="{fixed_key}">
+            <for each={unused_item in items} key={fixed_key}>
                 <span id="static-row">고정 행</span>
             </for>
-            <if test="{is_first}">
+            <if test={is_first}>
                 <span id="branch-1">분기 1</span>
-            <else-if test="{is_second}">
+            <else-if test={is_second}>
                 <span id="branch-2">분기 2</span>
             <else>
                 <span id="branch-3">분기 3</span>

@@ -102,11 +102,11 @@ fn ancestor_sibling_combinator_and_control_flow_unmount_invalidate_selectors() {
                     <label class="lbl"><span id="badge" class="badge">ok</span></label>
                 </div>
                 <ul id="list">
-                    <for each="{it in items}" key="{it}">
+                    <for each={it in items} key={it}>
                         <li>item</li>
                     </for>
                 </ul>
-                <div id="has-host"><if test="{show_flag}"><span class="flag">F</span></if></div>
+                <div id="has-host"><if test={show_flag}><span class="flag">F</span></if></div>
             </div>
             "#
         )

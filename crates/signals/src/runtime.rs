@@ -1,8 +1,10 @@
 //! Thread-local reactive arena, generational IDs, and ownership `Scope`.
 
 pub(crate) use crate::arena_types::ComputedState;
-pub use crate::arena_types::{ComputedId, EffectId, RuntimeStats, ScopeId, SignalId, SubscriberId};
-use crate::arena_types::{ScopeSlot, SignalSlot, SubscriberSlot, TrackingFrame};
+pub use crate::arena_types::{
+    CallbackId, ComputedId, EffectId, RuntimeStats, ScopeId, SignalId, SubscriberId,
+};
+use crate::arena_types::{CallbackSlot, ScopeSlot, SignalSlot, SubscriberSlot, TrackingFrame};
 pub(crate) use crate::propagation::{ensure_signal_up_to_date, flush_pending_subscribers};
 pub use crate::scope::{batch, current_scope_id, is_scope_alive, untracked, Scope};
 
@@ -22,6 +24,8 @@ pub(crate) struct ReactiveRuntime {
     pub(crate) free_signals: Vec<u32>,
     pub(crate) subscribers: Vec<SubscriberSlot>,
     pub(crate) free_subscribers: Vec<u32>,
+    pub(crate) callbacks: Vec<CallbackSlot>,
+    pub(crate) free_callbacks: Vec<u32>,
     pub(crate) scopes: Vec<ScopeSlot>,
     pub(crate) free_scopes: Vec<u32>,
     pub(crate) scope_stack: Vec<ScopeId>,
@@ -65,6 +69,8 @@ impl ReactiveRuntime {
             free_signals: Vec::new(),
             subscribers: Vec::with_capacity(256),
             free_subscribers: Vec::new(),
+            callbacks: Vec::with_capacity(64),
+            free_callbacks: Vec::new(),
             scopes: vec![root_scope],
             free_scopes: Vec::new(),
             scope_stack: vec![ScopeId::ROOT],
@@ -134,6 +140,14 @@ impl ReactiveRuntime {
         self.subscribers
             .get(id.index as usize)
             .is_some_and(|s| s.alive && s.generation == id.generation)
+    }
+
+    pub(crate) fn is_callback_alive(&self, id: CallbackId) -> bool {
+        id != CallbackId::NOOP
+            && self
+                .callbacks
+                .get(id.index as usize)
+                .is_some_and(|c| c.alive && c.generation == id.generation)
     }
 
     pub(crate) fn clear_subscriber_dependencies(&mut self, sub_id: SubscriberId) {
@@ -216,7 +230,9 @@ impl ReactiveRuntime {
             slot.parent = effective_parent;
             slot.owned_signals.clear();
             slot.owned_subscribers.clear();
+            slot.owned_callbacks.clear();
             slot.owned_children.clear();
+            slot.contexts.clear();
             (idx, slot.generation)
         } else {
             let idx = self.scopes.len() as u32;
@@ -250,7 +266,9 @@ impl ReactiveRuntime {
         let parent_id = scope_slot.parent.take();
         let children = std::mem::take(&mut scope_slot.owned_children);
         let subs = std::mem::take(&mut scope_slot.owned_subscribers);
+        let cbs = std::mem::take(&mut scope_slot.owned_callbacks);
         let sigs = std::mem::take(&mut scope_slot.owned_signals);
+        scope_slot.contexts.clear();
         self.record_bumped_gen(next_scope_gen);
         if !scope_saturated {
             self.free_scopes.push(scope_id.index);
@@ -272,7 +290,28 @@ impl ReactiveRuntime {
         for sub_id in subs {
             self.dispose_subscriber(sub_id);
         }
+        self.dispose_owned_callbacks(cbs);
         self.dispose_owned_signals_and_cleanups(scope_id, sigs);
+    }
+
+    fn dispose_owned_callbacks(&mut self, cbs: Vec<CallbackId>) {
+        let mut bumped = Vec::new();
+        for cb_id in cbs {
+            if let Some(slot) = self
+                .callbacks
+                .get_mut(cb_id.index as usize)
+                .filter(|c| c.alive && c.generation == cb_id.generation)
+            {
+                let (next_gen, saturated) = crate::callback::dispose_callback_slot(slot);
+                bumped.push(next_gen);
+                if !saturated {
+                    self.free_callbacks.push(cb_id.index);
+                }
+            }
+        }
+        for next_gen in bumped {
+            self.record_bumped_gen(next_gen);
+        }
     }
 
     fn dispose_owned_signals_and_cleanups(&mut self, scope_id: ScopeId, sigs: Vec<SignalId>) {

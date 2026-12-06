@@ -4,11 +4,13 @@
 //! zero code-size or runtime overhead.
 
 mod conversions;
+mod metadata;
 
 pub use conversions::{
     IntoRegistryValue, RegistryFieldExt, RegistryFieldFallback, RegistryMethodDispatchFallback,
     ScopeFieldProbe, TryFromRegistryValue,
 };
+pub use metadata::{infer_value_kind, ActionMeta, FieldMeta, FieldRole, FieldValueKind};
 
 use crate::{
     CanvasDraw, ClickTarget, InputTarget, PointerEvent, PointerHandler, PointerTarget, WheelEvent,
@@ -318,10 +320,39 @@ pub trait Registry {
     /// with dynamically evaluated arguments `args`.
     fn call(&self, name: &str, args: &[Value]) -> Result<Value, CallError>;
 
-    /// Validates that a method or command at `name` exists and accepts `args` without executing
-    /// side-effecting controller mutations during preflight validation.
+    /// Evaluates side-effect-free method validation at `name` with `args`.
     fn validate_call(&self, name: &str, args: &[Value]) -> Result<Value, CallError> {
         self.call(name, args)
+    }
+
+    /// Returns inspector field descriptors for this registry object.
+    fn list_fields(&self) -> Vec<FieldMeta> {
+        Vec::new()
+    }
+
+    /// Mutates a reactive signal field addressed by `path` (supports dotted nested paths).
+    fn set_field_value(&self, path: &str, value: Value) -> Result<(), CallError> {
+        let trimmed = path.trim();
+        if let Some((head, tail)) = trimmed.split_once('.') {
+            if let Some(Value::Record(sub)) = self.get(head) {
+                return sub.set_field_value(tail, value);
+            }
+            return Err(CallError::UnknownMethod(trimmed.to_string()));
+        }
+        let Some(sig) = self.signal(trimmed) else {
+            return Err(CallError::ReadOnlySignal(trimmed.to_string()));
+        };
+        sig.set(value)
+    }
+
+    /// Returns 0-argument action descriptors callable via [`Self::invoke_action`].
+    fn list_actions(&self) -> Vec<ActionMeta> {
+        Vec::new()
+    }
+
+    /// Invokes a 0-argument action by name.
+    fn invoke_action(&self, name: &str) -> Result<Value, CallError> {
+        self.call(name, &[])
     }
 }
 
@@ -427,17 +458,112 @@ impl Registry for ScopeRegistry {
 
     fn signal(&self, path: &str) -> Option<DynSignal> {
         let trimmed = path.trim();
+        let Some((head, tail)) = trimmed.split_once('.') else {
+            return self.signals.get(trimmed).cloned();
+        };
+        if let Some(sub) = self.registries.get(head) {
+            return sub.signal(tail);
+        }
+        if let Some(Value::Record(sub)) = self.values.get(head) {
+            return sub.signal(tail);
+        }
+        if let Some(sig) = self.signals.get(head) {
+            if let Value::Record(sub) = sig.get() {
+                return sub.signal(tail);
+            }
+        }
+        None
+    }
+
+    fn list_fields(&self) -> Vec<FieldMeta> {
+        let mut fields = Vec::new();
+        for (name, sig) in &self.signals {
+            let val = sig.get();
+            let role = if matches!(val, Value::Record(_)) {
+                FieldRole::Nested
+            } else if sig.is_writable() {
+                FieldRole::Signal
+            } else {
+                FieldRole::Computed
+            };
+            fields.push(FieldMeta {
+                name: name.clone(),
+                role,
+                value_kind: infer_value_kind(&val),
+                writable: sig.is_writable(),
+            });
+        }
+        for name in self.registries.keys() {
+            fields.push(FieldMeta {
+                name: name.clone(),
+                role: FieldRole::Nested,
+                value_kind: FieldValueKind::Record,
+                writable: false,
+            });
+        }
+        for (name, val) in &self.values {
+            let role = match val {
+                Value::Record(_) => FieldRole::Nested,
+                Value::Command(_) | Value::InputHandler(_) => FieldRole::Callback,
+                _ => FieldRole::Plain,
+            };
+            let value_kind = match val {
+                Value::Command(_) | Value::InputHandler(_) => FieldValueKind::Callback,
+                other => infer_value_kind(other),
+            };
+            fields.push(FieldMeta {
+                name: name.clone(),
+                role,
+                value_kind,
+                writable: false,
+            });
+        }
+        fields.sort_by(|a, b| a.name.cmp(&b.name));
+        fields
+    }
+
+    fn set_field_value(&self, path: &str, value: Value) -> Result<(), CallError> {
+        let trimmed = path.trim();
         if let Some((head, tail)) = trimmed.split_once('.') {
             if let Some(sub) = self.registries.get(head) {
-                return sub.signal(tail);
+                return sub.set_field_value(tail, value);
             }
             if let Some(Value::Record(sub)) = self.values.get(head) {
-                return sub.signal(tail);
+                return sub.set_field_value(tail, value);
             }
-            None
-        } else {
-            self.signals.get(trimmed).cloned()
+            if let Some(sig) = self.signals.get(head) {
+                if let Value::Record(sub) = sig.get() {
+                    return sub.set_field_value(tail, value);
+                }
+            }
+            return Err(CallError::UnknownMethod(trimmed.to_string()));
         }
+        let Some(sig) = self.signals.get(trimmed) else {
+            return Err(CallError::ReadOnlySignal(trimmed.to_string()));
+        };
+        sig.set(value)
+    }
+
+    fn list_actions(&self) -> Vec<ActionMeta> {
+        let mut actions = Vec::new();
+        for (name, val) in &self.values {
+            if matches!(val, Value::Command(_)) {
+                actions.push(ActionMeta {
+                    name: name.clone(),
+                    arg_count: 0,
+                });
+            }
+        }
+        for (prefix, sub) in &self.registries {
+            for act in sub.list_actions() {
+                actions.push(ActionMeta {
+                    name: format!("{prefix}.{}", act.name),
+                    arg_count: act.arg_count,
+                });
+            }
+        }
+        actions.sort_by(|a, b| a.name.cmp(&b.name));
+        actions
     }
 
     fn call(&self, name: &str, args: &[Value]) -> Result<Value, CallError> {

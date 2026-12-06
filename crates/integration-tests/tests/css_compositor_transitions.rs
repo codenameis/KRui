@@ -83,7 +83,7 @@ fn build_hover_and_slide_session() -> (EngineSession, Signal<bool>, Signal<u32>)
             </style>
             <div id="root">
                 <button id="card">Hover Card</button>
-                <button id="mover" class="slid-{moved}" onclick="{on_move_click}">Move Me</button>
+                <button id="mover" class="slid-{moved}" onclick={on_move_click}>Move Me</button>
             </div>
         "#
         )
@@ -257,8 +257,8 @@ fn hovering_child_button_preserves_ancestor_card_hover_without_jitter() {
                     background-color: rgba(29, 27, 32, 0.08);
                 }
             </style>
-            <div id="outer-card" onclick="{noop}">
-                <button id="inner-more" onclick="{noop}">...</button>
+            <div id="outer-card" onclick={noop}>
+                <button id="inner-more" onclick={noop}>...</button>
             </div>
         "#
         )
@@ -373,10 +373,10 @@ fn setup_temp_swap_session(
         &krui_path,
         r#"<link rel="stylesheet" href="theme.css" />
         <div id="root-shell" class="shell">
-            <if test="{vm.tab == 0}">
-                <button id="tab0-btn" class="card" onclick="{vm.noop}">T0</button>
+            <if test={vm.tab == 0}>
+                <button id="tab0-btn" class="card" onclick={vm.noop}>T0</button>
             <else>
-                <button id="tab1-btn" class="card" onclick="{vm.noop}">T1</button>
+                <button id="tab1-btn" class="card" onclick={vm.noop}>T1</button>
             </if>
         </div>"#,
     )

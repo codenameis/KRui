@@ -3,8 +3,9 @@
 use crate::eval::{try_eval_bool, validate_template_expr, EvalError};
 use crate::preflight_slots::{validate_event_and_binding_slots, validate_paint_and_layout_slots};
 use krui_compiler::{
-    CompileError, CompiledDocument, CompiledDynamicSelectOption, CompiledFor, CompiledIf,
-    CompiledNode, CompiledNodeKind, CompiledSelectChild, CompiledTextPart, TemplateExpr,
+    CompileError, CompiledComponentCall, CompiledDocument, CompiledDynamicSelectOption,
+    CompiledFor, CompiledIf, CompiledNode, CompiledNodeKind, CompiledSelectChild,
+    CompiledTextPart, TemplateExpr,
 };
 use krui_core::{CallError, DynSignal, Registry, Value};
 
@@ -41,6 +42,7 @@ pub(crate) fn expr_uses_untyped_var(expr: &TemplateExpr, untyped_vars: &[&str]) 
                 .is_some_and(|h| untyped_vars.contains(&h.as_str()))
                 || args.iter().any(|a| expr_uses_untyped_var(a, untyped_vars))
         }
+        TemplateExpr::InlineClosure { .. } => false,
     }
 }
 
@@ -69,7 +71,10 @@ fn validate_outer_subexprs_when_untyped(
             }
             Ok(())
         }
-        TemplateExpr::Path(_) | TemplateExpr::EnumVariant(_) | TemplateExpr::Literal(_) => Ok(()),
+        TemplateExpr::Path(_)
+        | TemplateExpr::EnumVariant(_)
+        | TemplateExpr::Literal(_)
+        | TemplateExpr::InlineClosure { .. } => Ok(()),
     }
 }
 
@@ -109,10 +114,31 @@ fn validate_node(
     match &node.kind {
         CompiledNodeKind::If(cif) => validate_if_node(cif, registry, untyped_vars, source_path),
         CompiledNodeKind::For(cfor) => validate_for_node(cfor, registry, untyped_vars, source_path),
+        CompiledNodeKind::ComponentCall(call) => {
+            validate_component_call_node(call, registry, untyped_vars, source_path)
+        }
         CompiledNodeKind::Element => {
             validate_element_node(node, registry, untyped_vars, source_path)
         }
     }
+}
+
+fn validate_component_call_node(
+    call: &CompiledComponentCall,
+    registry: &dyn Registry,
+    untyped_vars: &[&str],
+    source_path: Option<&std::path::Path>,
+) -> Result<(), CompileError> {
+    for prop in &call.props {
+        if matches!(prop.expr, TemplateExpr::InlineClosure { .. }) {
+            continue;
+        }
+        let _ = validate_any_expr(&prop.expr, registry, untyped_vars, source_path)?;
+    }
+    for child in &call.children {
+        validate_node(child, registry, untyped_vars, source_path)?;
+    }
+    Ok(())
 }
 
 fn validate_if_node(

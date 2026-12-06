@@ -11,7 +11,7 @@ use std::fmt;
 pub const IR_WIRE_MAGIC: [u8; 4] = *b"KRUI";
 
 /// Wire format version for [`CompiledDocument`] binary bundles.
-pub const IR_FORMAT_VERSION: u32 = 8;
+pub const IR_FORMAT_VERSION: u32 = 9;
 
 /// Versioned envelope wrapping a [`CompiledDocument`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

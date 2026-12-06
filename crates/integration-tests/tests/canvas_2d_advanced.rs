@@ -49,7 +49,7 @@ fn canvas_transforms_save_restore_and_global_alpha() {
     });
     let mut tree = ViewTree::new();
     let frag = krui!(
-        r#"<canvas style="width: 200px; height: 120px; background: #000000;" draw="{draw}" />"#
+        r#"<canvas style="width: 200px; height: 120px; background: #000000;" draw={draw} />"#
     );
     frag.mount(&mut tree, None);
     let px = render_tree_pixels(&mut tree, 200, 120, RenderBackendPreference::ForceTinySkia)
@@ -75,7 +75,7 @@ fn canvas_dashed_stroke_leaves_alternating_gaps() {
         ctx.set_line_dash(&[]);
     });
     let mut tree = ViewTree::new();
-    krui!(r#"<canvas style="width: 140px; height: 60px; background: #000000;" draw="{draw}" />"#)
+    krui!(r#"<canvas style="width: 140px; height: 60px; background: #000000;" draw={draw} />"#)
         .mount(&mut tree, None);
     let px = render_tree_pixels(&mut tree, 140, 60, RenderBackendPreference::ForceTinySkia)
         .expect("TinySkia pixels");
@@ -106,7 +106,7 @@ fn canvas_linear_and_radial_gradients_on_both_backends() {
         ctx.fill_circle_gradient(60.0, 80.0, 28.0, rad);
     });
     let mut tree = ViewTree::new();
-    krui!(r#"<canvas style="width: 140px; height: 120px; background: #000000;" draw="{draw}" />"#)
+    krui!(r#"<canvas style="width: 140px; height: 120px; background: #000000;" draw={draw} />"#)
         .mount(&mut tree, None);
     for pref in [
         RenderBackendPreference::ForceTinySkia,
@@ -150,7 +150,7 @@ fn canvas_clip_path_and_restore_parity_across_backends() {
         ctx.fill_rect(105.0, 10.0, 20.0, 20.0, Color::rgb(0, 255, 0));
     });
     let mut tree = ViewTree::new();
-    krui!(r#"<canvas style="width: 140px; height: 120px; background: #000000;" draw="{draw}" />"#)
+    krui!(r#"<canvas style="width: 140px; height: 120px; background: #000000;" draw={draw} />"#)
         .mount(&mut tree, None);
     for pref in [
         RenderBackendPreference::ForceTinySkia,
@@ -196,7 +196,7 @@ fn canvas_interleaved_vector_text_and_image_rendering() {
         ctx.fill_rect(10.0, 65.0, 20.0, 15.0, Color::rgb(255, 0, 0));
     });
     let mut tree = ViewTree::new();
-    krui!(r#"<canvas style="width: 180px; height: 100px; background: #000000;" draw="{draw}" />"#)
+    krui!(r#"<canvas style="width: 180px; height: 100px; background: #000000;" draw={draw} />"#)
         .mount(&mut tree, None);
     let px = render_tree_pixels(&mut tree, 180, 100, RenderBackendPreference::ForceTinySkia)
         .expect("TinySkia pixels");

@@ -94,6 +94,11 @@ fn same_node_structure(old: &CompiledNode, new: &CompiledNode) -> bool {
                 && same_element_events_and_controls(old, new)
                 && same_node_slice(&old.children, &new.children)
         }
+        (CompiledNodeKind::ComponentCall(oc), CompiledNodeKind::ComponentCall(nc)) => {
+            oc.name == nc.name
+                && oc.props == nc.props
+                && same_node_slice(&oc.children, &nc.children)
+        }
         _ => false,
     }
 }

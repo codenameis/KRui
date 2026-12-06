@@ -27,8 +27,8 @@ fn non_sc_wrapper_escape_beats_later_sibling_in_paint_and_hit_testing() {
 
     let mut tree = ViewTree::new();
     tree.mount_with(move || {
-        let on_pop = Command::new(move || ph.update(|n| *n += 1));
-        let on_sib = Command::new(move || sh.update(|n| *n += 1));
+        let on_pop = Callback::new(move |()| ph.update(|n| *n += 1));
+        let on_sib = Callback::new(move |()| sh.update(|n| *n += 1));
         krui!(
             r#"
             <style>
@@ -39,9 +39,9 @@ fn non_sc_wrapper_escape_beats_later_sibling_in_paint_and_hit_testing() {
             </style>
             <div id="root">
                 <div class="wrapper">
-                    <button id="pop" onclick="{on_pop}">Pop</button>
+                    <button id="pop" onclick={on_pop}>Pop</button>
                 </div>
-                <button id="sib" onclick="{on_sib}">Sib</button>
+                <button id="sib" onclick={on_sib}>Sib</button>
             </div>
             "#
         )
@@ -68,7 +68,7 @@ fn negative_z_index_paints_behind_parent_text_and_keeps_button_clickable() {
 
     let mut tree = ViewTree::new();
     tree.mount_with(move || {
-        let on_btn = Command::new(move || c.update(|n| *n += 1));
+        let on_btn = Callback::new(move |()| c.update(|n| *n += 1));
         krui!(
             r#"
             <style>
@@ -77,7 +77,7 @@ fn negative_z_index_paints_behind_parent_text_and_keeps_button_clickable() {
                 #under { position: absolute; inset: 0px; z-index: -1; background: #18c858; }
             </style>
             <div id="stage">
-                <button id="btn" onclick="{on_btn}">AAAA<span id="under"></span></button>
+                <button id="btn" onclick={on_btn}>AAAA<span id="under"></span></button>
             </div>
             "#
         )
@@ -120,8 +120,8 @@ fn dialog_open_top_layer_escapes_clip_traps_backdrop_and_closes_on_escape() {
 
     let mut tree = ViewTree::new();
     tree.mount_with(move || {
-        let on_high = Command::new(move || hh.update(|n| *n += 1));
-        let on_dlg_btn = Command::new(move || dh.update(|n| *n += 1));
+        let on_high = Callback::new(move |()| hh.update(|n| *n += 1));
+        let on_dlg_btn = Callback::new(move |()| dh.update(|n| *n += 1));
         krui!(
             r#"
             <style>
@@ -135,10 +135,10 @@ fn dialog_open_top_layer_escapes_clip_traps_backdrop_and_closes_on_escape() {
             <div id="stage">
                 <div id="clipbox">
                     <dialog id="dlg" open="true" modal="true">
-                        <button id="dlg-ok" onclick="{on_dlg_btn}">OK</button>
+                        <button id="dlg-ok" onclick={on_dlg_btn}>OK</button>
                     </dialog>
                 </div>
-                <button id="high" onclick="{on_high}">High</button>
+                <button id="high" onclick={on_high}>High</button>
             </div>
             "#
         )
@@ -232,7 +232,7 @@ fn details_summary_toggles_body_and_label_forwards_active_and_click() {
     let cc = chk_clicks;
     let mut tree = ViewTree::new();
     tree.mount_with(move || {
-        let on_chk = Command::new(move || cc.update(|n| *n += 1));
+        let on_chk = Callback::new(move |()| cc.update(|n| *n += 1));
         krui!(
             r#"
             <style>
@@ -248,7 +248,7 @@ fn details_summary_toggles_body_and_label_forwards_active_and_click() {
                     <summary id="sum">Toggle</summary>
                     <div id="body">Content</div>
                 </details>
-                <input id="chk" type="checkbox" onclick="{on_chk}" />
+                <input id="chk" type="checkbox" onclick={on_chk} />
                 <label id="lbl" for="chk">Click me</label>
             </div>
             "#
@@ -385,8 +385,8 @@ fn horizontal_scroll_x_shifts_child_hit_testing() {
 
     let mut tree = ViewTree::new();
     tree.mount_with(move || {
-        let c1 = Command::new(move || h1.update(|n| *n += 1));
-        let c2 = Command::new(move || h2.update(|n| *n += 1));
+        let c1 = Callback::new(move |()| h1.update(|n| *n += 1));
+        let c2 = Callback::new(move |()| h2.update(|n| *n += 1));
         krui!(
             r#"
             <style>
@@ -397,8 +397,8 @@ fn horizontal_scroll_x_shifts_child_hit_testing() {
                 #b1, #b2 { min-width: 100px; height: 50px; background: #4477aa; }
             </style>
             <div id="scroller">
-                <button id="b1" onclick="{c1}">First</button>
-                <button id="b2" onclick="{c2}">Second</button>
+                <button id="b1" onclick={c1}>First</button>
+                <button id="b2" onclick={c2}>Second</button>
             </div>
             "#
         )

@@ -60,14 +60,14 @@ edition = "2021"
         "my-kit/components/actions.krui",
         r#"<link rel="stylesheet" href="shared_base.css" />
 <style>.kit-action-only { color: #aa0000; }</style>
-<template name="KitBtn"><button class="shared-btn kit-action-only"><slot/></button></template>
+<component name="KitBtn"><button class="shared-btn kit-action-only"><slot/></button></component>
 "#,
     );
     ws.write(
         "my-kit/components/dialogs.krui",
         r#"<link rel="stylesheet" href="shared_base.css" />
 <style>.kit-dialog-card { padding-top: 16px; }</style>
-<template name="KitDialog"><div class="kit-dialog-card"><button class="shared-btn">OK</button></div></template>
+<component name="KitDialog"><div class="kit-dialog-card"><button class="shared-btn">OK</button></div></component>
 "#,
     );
     ws.write(
@@ -144,8 +144,8 @@ fn pkg_kit_loads_on_demand_deduplicates_shared_css_and_preserves_cascade() {
         .find(".shared-btn { padding-left: 12px;")
         .expect("shared base css present");
     let layer_pos = joined
-        .find("@layer component")
-        .expect("pack css wrapped in @layer component");
+        .find("@layer components")
+        .expect("pack css wrapped in @layer components");
     let theme_pos = joined
         .find(".shared-btn { background-color: #445566; }")
         .expect("theme author css present");
@@ -179,7 +179,7 @@ fn kit_component_override_precedence_works() {
     );
     ws.write(
         "kit2/kit.krui",
-        r#"<template name="KitBtn"><span id="from-kit2"><slot/></span></template>"#,
+        r#"<component name="KitBtn"><span id="from-kit2"><slot/></span></component>"#,
     );
     ws.write(
         "app/Cargo.toml",
@@ -212,7 +212,7 @@ kit2 = { path = "../kit2" }
 
     let src_inline = r#"
 <link rel="krui-kit" href="pkg://my-kit/kit.krui" />
-<template name="KitBtn"><section id="from-inline"><slot/></section></template>
+<component name="KitBtn"><section id="from-inline"><slot/></section></component>
 <KitBtn>Go</KitBtn>
 "#;
     let doc_inline =
@@ -232,7 +232,7 @@ fn kit_virtual_buffers_and_cycle_rejection_work() {
     let mut vbufs = VirtualBufferMap::new();
     vbufs.insert(
         dialogs_path,
-        r#"<template name="KitDialog"><article id="from-vbuf-dlg"></article></template>"#
+        r#"<component name="KitDialog"><article id="from-vbuf-dlg"></article></component>"#
             .to_string(),
     );
     vbufs.insert(theme_path, ".shared-btn { color: #abcdef; }\n".to_string());
@@ -266,13 +266,13 @@ fn kit_blocks_relative_parent_escapes_top_level_markup_and_supports_pkg_font_url
     ws.write("outside.css", ".leaked { color: #ff0000; }\n");
     ws.write(
         "outside_kit.krui",
-        r#"<template name="Leaked"><div/></template>"#,
+        r#"<component name="Leaked"><div/></component>"#,
     );
     ws.write("my-kit/assets/demo.ttf", "DUMMY_FONT_BYTES");
 
     ws.write(
         "my-kit/escape_subkit.krui",
-        r#"<link rel="krui-kit" href="../outside_kit.krui" /><template name="Ok"><div/></template>"#,
+        r#"<link rel="krui-kit" href="../outside_kit.krui" /><component name="Ok"><div/></component>"#,
     );
     let esc_kit_src = r#"<link rel="krui-kit" href="pkg://my-kit/escape_subkit.krui" /><Ok/>"#;
     let esc_kit_err = compile_krui_source_from_path(&app_krui, esc_kit_src)
@@ -285,7 +285,7 @@ fn kit_blocks_relative_parent_escapes_top_level_markup_and_supports_pkg_font_url
 
     ws.write(
         "my-kit/escape_css.krui",
-        r#"<link rel="stylesheet" href="../outside.css" /><template name="BadCss"><div/></template>"#,
+        r#"<link rel="stylesheet" href="../outside.css" /><component name="BadCss"><div/></component>"#,
     );
     let esc_css_src = r#"<link rel="krui-kit" href="pkg://my-kit/escape_css.krui" /><BadCss/>"#;
     let esc_css_err = compile_krui_source_from_path(&app_krui, esc_css_src)
@@ -298,12 +298,12 @@ fn kit_blocks_relative_parent_escapes_top_level_markup_and_supports_pkg_font_url
 
     ws.write(
         "my-kit/bad_root_markup.krui",
-        "<template name=\"OnlyTpl\"><div/></template>\n<div id=\"stray-root\">bad</div>\n",
+        "<component name=\"OnlyTpl\"><div/></component>\n<div id=\"stray-root\">bad</div>\n",
     );
     let stray_src = r#"<link rel="krui-kit" href="pkg://my-kit/bad_root_markup.krui" /><OnlyTpl/>"#;
     assert!(
         compile_krui_source_from_path(&app_krui, stray_src).is_err(),
-        "kit with stray top-level markup outside <template> must fail"
+        "kit with stray top-level markup outside <component> must fail"
     );
 
     let font_src = r#"

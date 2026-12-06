@@ -11,8 +11,13 @@
 
 #[doc(hidden)]
 pub mod __krui_shim {
-    pub use krui_signals::Signal;
+    pub use krui_signals::{Callback, Computed, Signal};
     pub use krui_ui_types::*;
+
+    #[doc(hidden)]
+    pub mod __private {
+        pub use krui_ui_types as ui_types;
+    }
 }
 
 pub mod editor;

@@ -262,6 +262,82 @@ pub enum OverflowMode {
     Scroll,
 }
 
+/// CSS `content-visibility` layout and paint skipping mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
+pub enum ContentVisibility {
+    /// Normal layout and painting (`content-visibility: visible`).
+    #[default]
+    Visible,
+    /// Skips child layout and subtree shaping while offscreen (`content-visibility: auto`).
+    Auto,
+    /// Skips child layout and content painting regardless of viewport (`content-visibility: hidden`).
+    Hidden,
+}
+
+/// Single axis sizing constraint for CSS `contain-intrinsic-size` / `width` / `height`.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
+pub enum ContainIntrinsicAxis {
+    /// No intrinsic placeholder dimension (`none`).
+    #[default]
+    None,
+    /// Fixed fallback dimension in logical pixels (`<length>`).
+    Length(f32),
+    /// Remember last rendered dimension when available, else fallback to `<length>` (`auto <length>`).
+    AutoLength(f32),
+}
+
+impl ContainIntrinsicAxis {
+    /// Resolves fallback content dimension when `content-visibility` skips child layout.
+    #[inline]
+    #[must_use]
+    pub fn resolve_skip_extent(self, remembered: Option<f32>) -> Option<f32> {
+        match self {
+            Self::None => None,
+            Self::Length(px) => px.is_finite().then(|| px.max(0.0)),
+            Self::AutoLength(px) => {
+                let raw = remembered.filter(|v| v.is_finite()).unwrap_or(px);
+                raw.is_finite().then(|| raw.max(0.0))
+            }
+        }
+    }
+
+    /// Returns `true` when `auto` size remembering is enabled on this axis.
+    #[inline]
+    #[must_use]
+    pub const fn remembers_last_size(self) -> bool {
+        matches!(self, Self::AutoLength(_))
+    }
+}
+
+/// 2D CSS `contain-intrinsic-size` configuration applied when `content-visibility` skips children.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
+pub struct ContainIntrinsicSize {
+    pub width: ContainIntrinsicAxis,
+    pub height: ContainIntrinsicAxis,
+}
+
+impl ContainIntrinsicSize {
+    /// Resolves `(width, height)` fallback content extents given optional remembered size.
+    #[inline]
+    #[must_use]
+    pub fn resolve_skip_size(self, remembered: Option<(f32, f32)>) -> (Option<f32>, Option<f32>) {
+        (
+            self.width.resolve_skip_extent(remembered.map(|r| r.0)),
+            self.height.resolve_skip_extent(remembered.map(|r| r.1)),
+        )
+    }
+
+    /// Returns `true` if either axis remembers last rendered dimensions (`auto <length>`).
+    #[inline]
+    #[must_use]
+    pub const fn remembers_last_size(self) -> bool {
+        self.width.remembers_last_size() || self.height.remembers_last_size()
+    }
+}
+
 /// Box inset edges (`top`, `right`, `bottom`, `left`) defaulting to `Dimension::Auto`.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 #[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]

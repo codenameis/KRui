@@ -19,7 +19,7 @@ fn disabled_nodes_are_skipped_by_tab() {
         r#"
         <div class="col">
             <button id="first">First</button>
-            <input id="mid" disabled="{is_mid_disabled}" value="mid" />
+            <input id="mid" disabled={is_mid_disabled} value="mid" />
             <button id="last">Last</button>
         </div>
         <style>
@@ -50,9 +50,9 @@ fn disabled_nodes_are_skipped_by_tab() {
     assert_eq!(tree.focused_node_id(), None);
 }
 
-fn push_cmd(events: &Rc<RefCell<Vec<String>>>, label: &'static str) -> Command {
+fn push_cmd(events: &Rc<RefCell<Vec<String>>>, label: &'static str) -> Callback<()> {
     let ev = events.clone();
-    Command::new(move || ev.borrow_mut().push(label.to_string()))
+    Callback::new(move |()| ev.borrow_mut().push(label.to_string()))
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn focus_blur_order_on_click_and_tab() {
     let log_in_blur = push_cmd(&events, "input:blur");
     let log_in_change = {
         let ev = events.clone();
-        InputCommand::new(move |v: String| ev.borrow_mut().push(format!("input:change:{v}")))
+        Callback::new(move |v: String| ev.borrow_mut().push(format!("input:change:{v}")))
     };
     let log_btn_focus = push_cmd(&events, "btn:focus");
     let log_btn_blur = push_cmd(&events, "btn:blur");
@@ -70,8 +70,8 @@ fn focus_blur_order_on_click_and_tab() {
     let view = krui!(
         r#"
         <div class="col">
-            <input id="inp" onfocus="{log_in_focus}" onblur="{log_in_blur}" onchange="{log_in_change}" />
-            <button id="btn" onfocus="{log_btn_focus}" onblur="{log_btn_blur}">Action</button>
+            <input id="inp" onfocus={log_in_focus} onblur={log_in_blur} onchange={log_in_change} />
+            <button id="btn" onfocus={log_btn_focus} onblur={log_btn_blur}>Action</button>
         </div>
         <style>
             div.col { display: flex; flex-direction: column; width: 300px; height: 200px; padding: 10px; gap: 10px; }
@@ -112,29 +112,29 @@ fn press_outside_release_does_not_click() {
     let log: Rc<RefCell<Vec<&'static str>>> = Rc::new(RefCell::new(Vec::new()));
     let on_down = {
         let l = log.clone();
-        Command::new(move || l.borrow_mut().push("down"))
+        Callback::new(move |()| l.borrow_mut().push("down"))
     };
     let on_move = {
         let l = log.clone();
-        Command::new(move || l.borrow_mut().push("move"))
+        Callback::new(move |()| l.borrow_mut().push("move"))
     };
     let on_up = {
         let l = log.clone();
-        Command::new(move || l.borrow_mut().push("up"))
+        Callback::new(move |()| l.borrow_mut().push("up"))
     };
     let on_click = {
         let l = log.clone();
-        Command::new(move || l.borrow_mut().push("click"))
+        Callback::new(move |()| l.borrow_mut().push("click"))
     };
 
     let view = krui!(
         r#"
         <div class="wrap">
             <button id="btn"
-                onpointerdown="{on_down}"
-                onpointermove="{on_move}"
-                onpointerup="{on_up}"
-                onclick="{on_click}">Press</button>
+                onpointerdown={on_down}
+                onpointermove={on_move}
+                onpointerup={on_up}
+                onclick={on_click}>Press</button>
         </div>
         <style>
             div.wrap { display: flex; width: 300px; height: 200px; padding: 10px; }
@@ -166,12 +166,12 @@ fn held_space_activates_once() {
     let clicks = Signal::new(0_i32);
     let on_click = {
         let c = clicks;
-        Command::new(move || c.update(|v| *v += 1))
+        Callback::new(move |()| c.update(|v| *v += 1))
     };
     let view = krui!(
         r#"
         <div class="row">
-            <button id="btn" onclick="{on_click}">Activate</button>
+            <button id="btn" onclick={on_click}>Activate</button>
             <input id="inp" value="" />
         </div>
         <style>
@@ -208,19 +208,17 @@ fn onkeydown_can_prevent_default() {
     let intercepted = Signal::new(String::new());
     let on_kd = {
         let ic = intercepted;
-        InputCommand::with_prevent_default(move |key: String| {
+        Callback::new(move |key: String| {
             if key == "Tab" || key == "a" {
                 ic.set(key);
-                true
-            } else {
-                false
+                prevent_default_key();
             }
         })
     };
     let view = krui!(
         r#"
         <div class="row">
-            <input id="first" onkeydown="{on_kd}" value="" />
+            <input id="first" onkeydown={on_kd} value="" />
             <button id="second">Next</button>
         </div>
         <style>
@@ -262,13 +260,13 @@ fn window_focus_loss_clears_ime_and_mods() {
     let clicks = Signal::new(0_i32);
     let on_click = {
         let c = clicks;
-        Command::new(move || c.update(|v| *v += 1))
+        Callback::new(move |()| c.update(|v| *v += 1))
     };
     let view = krui!(
         r#"
         <div class="row">
             <input id="inp" value="초기" />
-            <button id="btn" onclick="{on_click}">Btn</button>
+            <button id="btn" onclick={on_click}>Btn</button>
         </div>
         <style>
             div.row { display: flex; width: 300px; height: 100px; padding: 10px; gap: 10px; }

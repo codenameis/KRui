@@ -1,11 +1,9 @@
 //! # `krui-patterns`
 //!
-//! Compile-Time Type-Safe Architectural Patterns for KRui:
-//! - **MVVM (`mvvm`)**: `#[view_model]`, `Command` (`new_async` & `from_future` + `can_execute`),
-//!   `InputCommand`, `FromAppState`, and `AppStateExt`.
-//! - **MVC (`mvc`)**: Direct controller method invocation via `ClickActionResult`.
-//! - **Flux / Elm / MVI (`store`)**: Generic `Store<State, Msg>`, `Effects::future`/`stream`/`task`,
-//!   and memoized `store.select(|s| ...)`.
+//! Compile-time type-safe reactive architecture helpers for KRui:
+//! - `#[state_holder]` (`FromAppState`, `AppStateExt`) for business/service state and `Callback<T>`.
+//! - `#[component]` / `#[krui_fn]` / `#[on_frame]` for prop-isolated UI components.
+//! - `ClickActionResult` for unifying inline event expressions.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -15,15 +13,8 @@
 
 pub mod mvc;
 pub mod mvvm;
-pub mod store;
-#[cfg(feature = "preview")]
-mod store_preview;
 
-pub use krui_macros::{controller, store_msg, view_model};
+pub use krui_macros::{component, krui_fn, on_frame, state_holder};
+pub use krui_signals::Callback;
 pub use mvc::ClickActionResult;
-pub use mvvm::{
-    AppStateExt, AsyncCommandDone, Command, FromAppState, InputCommand, IntoCanExecute,
-};
-pub use store::{EffectDoneCallback, Effects, Store};
-#[cfg(feature = "preview")]
-pub use store_preview::StoreMsgRegistry;
+pub use mvvm::{AppStateExt, FromAppState};

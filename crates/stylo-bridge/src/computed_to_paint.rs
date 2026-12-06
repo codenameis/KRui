@@ -390,6 +390,8 @@ pub(crate) fn extract_box_meta(style: &ComputedValues) -> BoxMeta {
         pointer_events_none: inh_ui.pointer_events == PointerEvents::None,
         object_fit: map_object_fit(pos.object_fit),
         user_select: map_user_select(ui.user_select),
+        content_visibility: crate::servo_ext::extract_content_visibility(style),
+        contain_intrinsic_size: crate::servo_ext::extract_contain_intrinsic_size(style),
     }
 }
 

@@ -80,8 +80,9 @@ pub use keyframes::{
 };
 pub use layout_rect::LayoutRect;
 pub use layout_types::{
-    AlignItems, BoxSizing, CornerRadii, Dimension, DisplayMode, Edges, FlexDirection, InsetEdges,
-    JustifyContent, LayoutStyle, OverflowMode, PositionMode,
+    AlignItems, BoxSizing, ContainIntrinsicAxis, ContainIntrinsicSize, ContentVisibility,
+    CornerRadii, Dimension, DisplayMode, Edges, FlexDirection, InsetEdges, JustifyContent,
+    LayoutStyle, OverflowMode, PositionMode,
 };
 pub use paint_types::{BoxShadow, LinearGradient, ObjectFit, PaintStyle, UserSelect};
 pub use profile::{

@@ -168,6 +168,9 @@ fn eval_template_expr_inner(
             method,
             args,
         } => eval_call_expr(receiver, method, args, registry, validate_only),
+        TemplateExpr::InlineClosure { source } => Err(EvalError::TypeError(format!(
+            "Inline Rust closure `{source}` requires compile-time execution and cannot be dynamically interpreted in preview"
+        ))),
     }
 }
 

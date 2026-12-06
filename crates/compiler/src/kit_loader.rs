@@ -119,7 +119,7 @@ impl KitRegistry {
                 1,
                 1,
                 format!(
-                    "Kit file `{}` may only declare `<template>`, `<style>`, and `<link>` items",
+                    "Kit file `{}` may only declare `<component>`, `<style>`, and `<link>` items",
                     kit_path.display()
                 ),
             )

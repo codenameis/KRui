@@ -64,6 +64,7 @@ pub fn lerp_transform(a: Transform2D, b: Transform2D, t: f32) -> Transform2D {
     Transform2D {
         translate_x: lerp_f32(a.translate_x, b.translate_x, t),
         translate_y: lerp_f32(a.translate_y, b.translate_y, t),
+        translate_z: lerp_f32(a.translate_z, b.translate_z, t),
         scale_x: lerp_f32(a.scale_x, b.scale_x, t),
         scale_y: lerp_f32(a.scale_y, b.scale_y, t),
         rotate_deg: lerp_f32(a.rotate_deg, b.rotate_deg, t),

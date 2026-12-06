@@ -18,6 +18,26 @@
     inherits: false;
 }
 
+@property --krui-content-visibility {
+    syntax: "*";
+    inherits: false;
+}
+
+@property --krui-contain-intrinsic-size {
+    syntax: "*";
+    inherits: false;
+}
+
+@property --krui-contain-intrinsic-width {
+    syntax: "*";
+    inherits: false;
+}
+
+@property --krui-contain-intrinsic-height {
+    syntax: "*";
+    inherits: false;
+}
+
 *, *::before, *::after {
     box-sizing: border-box;
 }

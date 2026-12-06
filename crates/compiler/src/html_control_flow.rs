@@ -2,10 +2,13 @@
 
 use crate::html::{
     consume_closing_tag, err_at, is_if_separator_at, parse_html_nodes, parse_tag_open,
-    skip_whitespace_and_comments, RawAttr, RawHtmlNode, RawIfBranch, RawTemplateDef,
+    skip_whitespace_and_comments, AttrSyntax, RawAttr, RawHtmlNode, RawIfBranch, RawTemplateDef,
 };
 use crate::html_lexer::{collapse_ascii_ws, scan_template_expr_hole, scan_text_until_tag};
-use crate::interpolation::{is_valid_rust_ident, require_braced_binding, validate_binding_expr};
+use crate::interpolation::{
+    ensure_no_pure_braced_in_quotes, is_valid_rust_ident, require_unquoted_braced_template_expr,
+    validate_binding_expr,
+};
 use crate::{CompileError, HtmlTag};
 
 fn extract_test_cond(
@@ -18,11 +21,13 @@ fn extract_test_cond(
         return Err(err_at(
             input,
             off,
-            format!("`<{tag}>` requires `test=\"{{...}}\"`"),
+            format!("`<{tag}>` requires `test={{...}}`"),
         ));
     }
-    let expr = require_braced_binding(input, attrs[0].3, "test", &attrs[0].1)?;
-    Ok((expr.to_string(), attrs[0].3))
+    let (_, raw, syntax, attr_off) = &attrs[0];
+    let (clean, _) =
+        require_unquoted_braced_template_expr(input, *attr_off, "test", raw, *syntax)?;
+    Ok((clean, *attr_off))
 }
 
 pub(crate) fn parse_if_construct(
@@ -133,27 +138,34 @@ fn extract_for_header_attrs(
     attrs: Vec<RawAttr>,
 ) -> Result<(String, String, String), CompileError> {
     let (mut each_attr, mut key_attr) = (None, None);
-    for (k, v, _, off) in attrs {
+    for (k, v, syntax, off) in attrs {
         match k.as_str() {
-            "each" => each_attr = Some((v, off)),
-            "key" => key_attr = Some((v, off)),
+            "each" => each_attr = Some((v, syntax, off)),
+            "key" => key_attr = Some((v, syntax, off)),
             o => return Err(err_at(input, off, format!("Unknown `<for>` attr `{o}`"))),
         }
     }
-    let Some((each_raw, each_off)) = each_attr else {
+    let Some((each_raw, each_syntax, each_off)) = each_attr else {
         return Err(err_at(
             input,
             tag_offset,
-            "`<for>` requires `each=\"{item in list}\"`",
+            "`<for>` requires `each={item in list}`",
         ));
     };
-    let Some((key_raw, key_off)) = key_attr else {
+    let Some((key_raw, key_syntax, key_off)) = key_attr else {
         return Err(err_at(
             input,
             tag_offset,
-            "`<for>` requires `key=\"{item.id}\"` attribute",
+            "`<for>` requires `key={item.id}` attribute",
         ));
     };
+    if each_syntax != AttrSyntax::Braced {
+        return Err(err_at(
+            input,
+            each_off,
+            "Attribute `each` on `<for>` must use unquoted brace syntax `each={item in list}`",
+        ));
+    }
     let trimmed_each = each_raw.trim();
     if !trimmed_each.starts_with('{') || !trimmed_each.ends_with('}') {
         return Err(err_at(
@@ -180,7 +192,8 @@ fn extract_for_header_attrs(
         ));
     }
     validate_binding_expr(input, each_off, &list_expr)?;
-    let key_expr = require_braced_binding(input, key_off, "key", &key_raw)?.to_string();
+    let (key_expr, _) =
+        require_unquoted_braced_template_expr(input, key_off, "key", &key_raw, key_syntax)?;
     Ok((item_var, list_expr, key_expr))
 }
 
@@ -222,6 +235,16 @@ pub(crate) fn is_template_open_at(input: &str, pos: usize) -> bool {
             .is_some_and(|c| c.is_whitespace() || c == '>' || c == '/')
 }
 
+pub(crate) fn is_component_def_open_at(input: &str, pos: usize) -> bool {
+    let rest = &input[pos..];
+    rest.len() >= 10
+        && rest.as_bytes()[..10].eq_ignore_ascii_case(b"<component")
+        && rest[10..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_whitespace() || c == '>' || c == '/')
+}
+
 pub(crate) fn is_valid_component_name(name: &str) -> bool {
     name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) && is_valid_rust_ident(name)
 }
@@ -233,17 +256,17 @@ pub(crate) fn is_valid_slot_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-pub(crate) fn parse_template_definition(
+pub(crate) fn parse_component_definition(
     input: &str,
     cursor: &mut usize,
 ) -> Result<RawTemplateDef, CompileError> {
     let (_, attrs, sc, tag_offset) = parse_tag_open(input, cursor)?;
-    let (comp_name, default_props) = extract_template_header_attrs(input, tag_offset, attrs)?;
+    let (comp_name, default_props) = extract_component_header_attrs(input, tag_offset, attrs)?;
     let body = if sc {
         Vec::new()
     } else {
-        let ch = parse_html_nodes(input, cursor, Some(("template", tag_offset)), false, false)?;
-        consume_closing_tag(input, cursor, "template", false)?;
+        let ch = parse_html_nodes(input, cursor, Some(("component", tag_offset)), false, false)?;
+        consume_closing_tag(input, cursor, "component", false)?;
         ch
     };
     Ok(RawTemplateDef {
@@ -255,46 +278,54 @@ pub(crate) fn parse_template_definition(
     })
 }
 
-fn extract_template_header_attrs(
+fn extract_component_header_attrs(
     input: &str,
     tag_offset: usize,
     attrs: Vec<RawAttr>,
 ) -> Result<(String, Vec<RawAttr>), CompileError> {
     let mut name_attr: Option<(String, usize)> = None;
     let mut default_props: Vec<RawAttr> = Vec::with_capacity(attrs.len());
-    for (k, v, had_eq, attr_off) in attrs {
+    for (k, v, syntax, attr_off) in attrs {
         if k == "name" {
             if name_attr.is_some() {
                 return Err(err_at(
                     input,
                     attr_off,
-                    "Duplicate `name` attribute on `<template>`",
+                    "Duplicate `name` attribute on `<component>`",
+                ));
+            }
+            if syntax != AttrSyntax::Quoted {
+                return Err(err_at(
+                    input,
+                    attr_off,
+                    "`<component name=\"...\">` requires a quoted component name string",
                 ));
             }
             name_attr = Some((v.trim().to_string(), attr_off));
             continue;
         }
+        ensure_no_pure_braced_in_quotes(input, attr_off, &k, &v, syntax)?;
         if !is_valid_rust_ident(&k) {
             return Err(err_at(
                 input,
                 attr_off,
-                format!("Invalid prop `{k}` in `<template>` (expected a Rust identifier)"),
+                format!("Invalid prop `{k}` in `<component>` (expected a Rust identifier)"),
             ));
         }
         if default_props.iter().any(|(prev, _, _, _)| prev == &k) {
             return Err(err_at(
                 input,
                 attr_off,
-                format!("Duplicate default prop `{k}` on `<template>`"),
+                format!("Duplicate default prop `{k}` on `<component>`"),
             ));
         }
-        default_props.push((k, v, had_eq, attr_off));
+        default_props.push((k, v, syntax, attr_off));
     }
     let Some((comp_name, name_off)) = name_attr else {
         return Err(err_at(
             input,
             tag_offset,
-            "`<template>` requires a `name=\"ComponentName\"` attribute",
+            "`<component>` requires a `name=\"ComponentName\"` attribute",
         ));
     };
     if !is_valid_component_name(&comp_name) {
@@ -302,7 +333,7 @@ fn extract_template_header_attrs(
             input,
             name_off,
             format!(
-                "Component `<template name=\"{comp_name}\">` must start with an uppercase ASCII letter"
+                "Component `<component name=\"{comp_name}\">` must start with an uppercase ASCII letter"
             ),
         ));
     }
@@ -355,7 +386,7 @@ pub(crate) fn parse_slot_node(
 ) -> Result<RawHtmlNode, CompileError> {
     let name = match attrs.as_slice() {
         [] => None,
-        [(k, v, true, attr_off)] if k == "name" => {
+        [(k, v, AttrSyntax::Quoted, attr_off)] if k == "name" => {
             let trimmed = v.trim();
             if !is_valid_slot_name(trimmed) {
                 return Err(err_at(

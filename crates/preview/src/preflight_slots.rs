@@ -66,6 +66,14 @@ fn validate_event_slot(
     allow_pointer: bool,
     allow_wheel: bool,
 ) -> Result<(), CompileError> {
+    if let TemplateExpr::InlineClosure { source } = expr {
+        return Err(to_compile_err(
+            EvalError::TypeError(format!(
+                "`{slot_name}` inline Rust closure `{source}` requires compile-time execution"
+            )),
+            source_path,
+        ));
+    }
     let Some(val) = validate_any_expr(expr, registry, untyped_vars, source_path)? else {
         return Ok(());
     };

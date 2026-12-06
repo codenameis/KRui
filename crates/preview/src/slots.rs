@@ -239,6 +239,7 @@ fn bind_single_paint_slot(
         match &b.slot {
             PaintSlot::TranslateX => tree.bind_paint_translate_x(node_id, sig),
             PaintSlot::TranslateY => tree.bind_paint_translate_y(node_id, sig),
+            PaintSlot::TranslateZ => tree.bind_paint_translate_z(node_id, sig),
             PaintSlot::ScaleX => tree.bind_paint_scale_x(node_id, sig),
             PaintSlot::ScaleY => tree.bind_paint_scale_y(node_id, sig),
             PaintSlot::ScaleUniform => tree.bind_paint_scale_uniform(node_id, sig),
@@ -271,6 +272,7 @@ fn bind_single_paint_slot(
             let apply: fn(&mut krui_style::PaintStyle, f32) = match slot {
                 PaintSlot::TranslateX => |p, v| p.transform.translate_x = v,
                 PaintSlot::TranslateY => |p, v| p.transform.translate_y = v,
+                PaintSlot::TranslateZ => |p, v| p.transform.translate_z = v,
                 PaintSlot::ScaleX => |p, v| p.transform.scale_x = v,
                 PaintSlot::ScaleY => |p, v| p.transform.scale_y = v,
                 PaintSlot::ScaleUniform => |p, v| {

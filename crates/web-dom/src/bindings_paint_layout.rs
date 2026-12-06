@@ -47,10 +47,16 @@ impl WebDomTree {
         let _ = Effect::new(move || update_translate_axis(&tree, id, 0, sig.get()));
     }
 
-    /// Reactively binds CSS `translate` Y coordinate without resetting X.
+    /// Reactively binds CSS `translate` Y coordinate without resetting X/Z.
     pub fn bind_paint_translate_y(&mut self, id: DomNodeId, sig: Signal<f32>) {
         let tree = self.clone();
         let _ = Effect::new(move || update_translate_axis(&tree, id, 1, sig.get()));
+    }
+
+    /// Reactively binds CSS `translate` Z coordinate without resetting X/Y.
+    pub fn bind_paint_translate_z(&mut self, id: DomNodeId, sig: Signal<f32>) {
+        let tree = self.clone();
+        let _ = Effect::new(move || update_translate_axis(&tree, id, 2, sig.get()));
     }
 
     /// Reactively binds CSS `scale` X axis without resetting Y.
@@ -223,10 +229,13 @@ fn update_translate_axis(tree: &WebDomTree, id: DomNodeId, axis: usize, val: f32
         return;
     };
     meta.paint_translate[axis] = val;
-    let [tx, ty] = meta.paint_translate;
-    guard
-        .backend
-        .set_style_property(id, "translate", &format!("{tx:.2}px {ty:.2}px"));
+    let [tx, ty, tz] = meta.paint_translate;
+    let css = if tz.abs() > 1e-6 {
+        format!("{tx:.2}px {ty:.2}px {tz:.2}px")
+    } else {
+        format!("{tx:.2}px {ty:.2}px")
+    };
+    guard.backend.set_style_property(id, "translate", &css);
 }
 
 fn update_scale_axes(tree: &WebDomTree, id: DomNodeId, sx: Option<f32>, sy: Option<f32>) {

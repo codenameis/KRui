@@ -277,6 +277,9 @@ pub trait ViewTreeBackend: Sized {
     /// Reactively binds `transform: translateY(...)` on `node_id`.
     fn bind_paint_translate_y(&mut self, node_id: Self::NodeId, sig: Signal<f32>);
 
+    /// Reactively binds `transform: translate3d(..., z)` depth axis on `node_id`.
+    fn bind_paint_translate_z(&mut self, node_id: Self::NodeId, sig: Signal<f32>);
+
     /// Reactively binds `transform: scaleX(...)` on `node_id`.
     fn bind_paint_scale_x(&mut self, node_id: Self::NodeId, sig: Signal<f32>);
 

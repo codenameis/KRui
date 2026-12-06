@@ -1,5 +1,5 @@
 //! Regression tests for Stage E5b:
-//! 1. External component discovery in `icons/<Name>.krui` (including `<template name="...">` default props).
+//! 1. External component discovery in `icons/<Name>.krui` (including `<component name="...">` default props).
 //! 2. Named `<slot name="icon">fallback</slot>` rendering fallback children when omitted and overriding when supplied.
 
 #![forbid(unsafe_code)]
@@ -18,11 +18,11 @@ fn external_icon_component_resolves_from_icons_subdir_with_template_props() {
 
     fs::write(
         icons_dir.join("IconAdd.krui"),
-        r#"<template name="IconAdd" class="">
+        r#"<component name="IconAdd" class="">
     <svg class="m3-icon {class}" viewBox="0 -960 960 960" fill="currentColor">
         <path d="M440-440H200v-80h240v-240h80v240h240v80H520v240h-80v-240Z"/>
     </svg>
-</template>"#,
+</component>"#,
     )
     .expect("write IconAdd.krui");
 
@@ -64,12 +64,12 @@ fn external_icon_component_resolves_from_icons_subdir_with_template_props() {
 #[test]
 fn slot_fallback_renders_when_omitted_and_is_replaced_when_provided() {
     let src = r#"<link rel="krui-preset" href="krui://preset/unstyled" />
-<template name="DemoBox" id="">
-    <div id="{id}">
+<component name="DemoBox" id="">
+    <div id={id}>
         <slot name="icon"><span class="fallback-icon">FB</span></slot>
         <slot/>
     </div>
-</template>
+</component>
 <div>
     <DemoBox id="with-fallback"><span>Body A</span></DemoBox>
     <DemoBox id="with-override"><span slot="icon" class="custom-icon">CU</span><span>Body B</span></DemoBox>

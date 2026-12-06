@@ -1,6 +1,7 @@
 //! Encapsulated Stylo CSS engine, DOM mapping, stylesheets, theme/motion preferences,
 //! embedded font/SVG assets, viewport/DPR metrics, and `@keyframes` animation driver state.
 
+use super::content_visibility::ContentVisibilityTracker;
 use super::insets::ViewportInsets;
 use super::keyframes_driver::KeyframeDriver;
 use crate::media::SvgVectorTemplate;
@@ -51,6 +52,7 @@ pub(crate) struct StyleSyncState {
     viewport_insets: ViewportInsets,
     animations_paused: bool,
     keyframes: KeyframeDriver,
+    content_visibility: ContentVisibilityTracker,
 }
 
 impl Default for StyleSyncState {
@@ -96,6 +98,7 @@ impl StyleSyncState {
             viewport_insets: ViewportInsets::default(),
             animations_paused: false,
             keyframes: KeyframeDriver::default(),
+            content_visibility: ContentVisibilityTracker::default(),
         }
     }
 
@@ -107,6 +110,7 @@ impl StyleSyncState {
         self.stylo_to_view.clear();
         self.propagated_canvas_node = None;
         self.keyframes.clear_all();
+        self.content_visibility.clear();
         self.dirty.style = true;
     }
 
@@ -120,6 +124,7 @@ impl StyleSyncState {
             self.propagated_canvas_node = None;
         }
         self.keyframes.purge_node(id);
+        self.content_visibility.remove_node(id);
         self.dispose_stylo_subtrees(stylo_node, text_stylo_node);
     }
 
@@ -488,6 +493,21 @@ impl StyleSyncState {
     pub(crate) fn sync_keyframe_definitions_from_stylo(&mut self) {
         let kf_defs = self.stylo.keyframes_defs();
         self.keyframes.replace_definitions(kf_defs);
+    }
+
+    #[inline]
+    pub(crate) fn has_content_visibility_auto(&self) -> bool {
+        self.content_visibility.has_auto()
+    }
+
+    #[inline]
+    pub(super) fn content_visibility(&self) -> &ContentVisibilityTracker {
+        &self.content_visibility
+    }
+
+    #[inline]
+    pub(super) fn content_visibility_mut(&mut self) -> &mut ContentVisibilityTracker {
+        &mut self.content_visibility
     }
 }
 

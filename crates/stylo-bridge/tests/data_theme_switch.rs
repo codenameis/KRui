@@ -164,10 +164,14 @@ fn gallery_stylesheets_switch_btn_filled_background_via_data_theme() {
     let mut engine = new_engine(true);
     let (root, child) = setup_theme_tree(&mut engine);
 
+    engine.add_stylesheet(
+        StyleSheetOrigin::Author,
+        "@layer tokens, base, components, utilities;",
+    );
     let actions_base = include_str!("../../../crates/ui/components/actions_base.css");
     engine.add_stylesheet(
         StyleSheetOrigin::Author,
-        &format!("@layer component {{\n{actions_base}\n}}"),
+        &format!("@layer components {{\n{actions_base}\n}}"),
     );
     engine.add_stylesheet(
         StyleSheetOrigin::Author,

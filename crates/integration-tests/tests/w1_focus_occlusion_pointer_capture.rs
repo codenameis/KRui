@@ -4,7 +4,7 @@
 
 #![forbid(unsafe_code)]
 
-use krui::{krui, Color, Command, DrawPrimitive, ImeEvent, Signal, ViewTree};
+use krui::{krui, Callback, Color, DrawPrimitive, ImeEvent, Signal, ViewTree};
 use krui_winit::{sync_ime_host_with_sink, RecordedImeOp, RecordedImeSink, WinitImeStateCache};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -31,20 +31,20 @@ fn modal_backdrop_shields_clicks_while_button_child_span_still_activates() {
     let show_modal = Signal::new(true);
     let on_behind = {
         let c = behind_clicks.clone();
-        Command::new(move || c.set(c.get() + 1))
+        Callback::new(move |()| c.set(c.get() + 1))
     };
     let on_fg = {
         let c = fg_clicks.clone();
-        Command::new(move || c.set(c.get() + 1))
+        Callback::new(move |()| c.set(c.get() + 1))
     };
     let view = krui!(
         r#"
         <div style="width: 400px; height: 240px;">
-            <button id="behind-btn" onclick="{on_behind}" style="position: absolute; left: 20px; top: 20px; width: 120px; height: 40px;">Behind</button>
+            <button id="behind-btn" onclick={on_behind} style="position: absolute; left: 20px; top: 20px; width: 120px; height: 40px;">Behind</button>
             <input id="behind-inp" value="bg" style="position: absolute; left: 20px; top: 80px; width: 160px; height: 36px;" />
-            <if test="{show_modal}">
+            <if test={show_modal}>
                 <div id="backdrop" style="position: absolute; left: 0px; top: 0px; width: 400px; height: 240px; background: rgba(0, 0, 0, 0.7);">
-                    <button id="fg-btn" onclick="{on_fg}" style="position: absolute; left: 220px; top: 40px; width: 140px; height: 44px;">
+                    <button id="fg-btn" onclick={on_fg} style="position: absolute; left: 220px; top: 40px; width: 140px; height: 44px;">
                         <span style="background: #ff00ff; width: 60px; height: 20px;">Badge</span>
                     </button>
                 </div>
@@ -173,7 +173,7 @@ fn pointer_capture_drags_outside_input_and_autoscrolls_without_hovering_neighbor
     let adj_clicks = Rc::new(Cell::new(0_u32));
     let on_adj = {
         let c = adj_clicks.clone();
-        Command::new(move || c.set(c.get() + 1))
+        Callback::new(move |()| c.set(c.get() + 1))
     };
     let view = krui!(
         r#"
@@ -183,7 +183,7 @@ fn pointer_capture_drags_outside_input_and_autoscrolls_without_hovering_neighbor
         </style>
         <div style="display: flex; flex-direction: row; width: 480px; height: 120px; gap: 16px;">
             <input id="inp" style="width: 140px; height: 36px; padding: 6px 10px;" value="0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" />
-            <button id="adj" onclick="{on_adj}">Neighbor</button>
+            <button id="adj" onclick={on_adj}>Neighbor</button>
         </div>
         "#
     );
@@ -224,7 +224,7 @@ fn button_active_suspends_outside_capture_and_restores_on_reentry() {
     let clicks = Rc::new(Cell::new(0_u32));
     let on_click = {
         let c = clicks.clone();
-        Command::new(move || c.set(c.get() + 1))
+        Callback::new(move |()| c.set(c.get() + 1))
     };
     let view = krui!(
         r#"
@@ -234,7 +234,7 @@ fn button_active_suspends_outside_capture_and_restores_on_reentry() {
             #btn:active { background-color: #ef4444; }
         </style>
         <div style="width: 300px; height: 120px;">
-            <button id="btn" onclick="{on_click}">Hold</button>
+            <button id="btn" onclick={on_click}>Hold</button>
         </div>
         "#
     );

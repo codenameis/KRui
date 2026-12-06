@@ -1,12 +1,16 @@
-//! Compile/parse-time `@container` size-query adapter for Stylo Servo mode.
+//! Compile/parse-time `@container` size-query adapter and container-query unit (`cqw`, `cqh`,
+//! `cqi`, `cqb`) preprocessor for Stylo Servo mode.
 //!
 //! Translates W3C `@container` size rules into Stylo-native `@scope` boundaries keyed by internal
-//! `data-krui-cq-<id>` attributes updated after layout passes (`StyleResolver`), preserving
-//! selector specificity, `@layer`/`@media` cascade order, and non-matching container isolation.
+//! `data-krui-cq-<id>` attributes updated after layout passes (`StyleResolver`), and rewrites
+//! container query length units (`<n>cqw`/`cqh`/`cqi`/`cqb`) into `calc(<n> * var(--krui-cq*))`.
 
 use crate::container_query_parse::{parse_container_prelude, ContainerQuerySpec};
 use crate::dom_store::StyloDom;
 use crate::StyloNodeId;
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::sync::atomic::Ordering;
 use style::properties::ComputedValues;
 use style::selector_parser::SnapshotMap;
 use style::stylist::Stylist;
@@ -317,4 +321,235 @@ fn skip_comment_or_string(bytes: &[u8], pos: usize) -> Option<usize> {
         return Some(bytes.len());
     }
     None
+}
+
+fn is_unit_suffix_disallowed(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')
+}
+
+fn is_number_prefix_disallowed(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'#' | b'$' | b'@')
+}
+
+fn is_unary_sign_delimiter(b: u8) -> bool {
+    b.is_ascii_whitespace()
+        || matches!(
+            b,
+            b'(' | b',' | b':' | b';' | b'{' | b'+' | b'-' | b'*' | b'/'
+        )
+}
+
+fn match_cq_unit_at(bytes: &[u8], pos: usize) -> Option<&'static str> {
+    if pos + 3 > bytes.len() {
+        return None;
+    }
+    if pos + 3 < bytes.len() && is_unit_suffix_disallowed(bytes[pos + 3]) {
+        return None;
+    }
+    let slice = &bytes[pos..pos + 3];
+    if slice.eq_ignore_ascii_case(b"cqw") || slice.eq_ignore_ascii_case(b"cqi") {
+        Some("var(--krui-cqw, 1vw)")
+    } else if slice.eq_ignore_ascii_case(b"cqh") || slice.eq_ignore_ascii_case(b"cqb") {
+        Some("var(--krui-cqh, 1vh)")
+    } else {
+        None
+    }
+}
+
+fn scan_cq_number_start(bytes: &[u8], unit_pos: usize, min_start: usize) -> Option<usize> {
+    let mut k = unit_pos;
+    let mut has_digits = false;
+    while k > min_start && bytes[k - 1].is_ascii_digit() {
+        k -= 1;
+        has_digits = true;
+    }
+    if !has_digits {
+        return None;
+    }
+    let mut num_start = k;
+    if k > min_start && bytes[k - 1] == b'.' {
+        let mut before_dot = k - 1;
+        while before_dot > min_start && bytes[before_dot - 1].is_ascii_digit() {
+            before_dot -= 1;
+        }
+        if before_dot == k - 1
+            && before_dot > 0
+            && !is_unary_sign_delimiter(bytes[before_dot - 1])
+        {
+            return None;
+        }
+        num_start = before_dot;
+    }
+    if num_start > min_start && matches!(bytes[num_start - 1], b'-' | b'+') {
+        let sign_pos = num_start - 1;
+        if sign_pos == 0 || is_unary_sign_delimiter(bytes[sign_pos - 1]) {
+            num_start = sign_pos;
+        } else {
+            return None;
+        }
+    } else if num_start > 0 && is_number_prefix_disallowed(bytes[num_start - 1]) {
+        return None;
+    }
+    Some(num_start)
+}
+
+/// Rewrites CSS container-query length units (`cqw`, `cqh`, `cqi`, `cqb`) into
+/// `calc(<num> * var(--krui-cqw, 1vw))` / `calc(<num> * var(--krui-cqh, 1vh))` expressions.
+pub(crate) fn rewrite_cq_units(css: &str) -> Cow<'_, str> {
+    if !contains_ascii_ci(css.as_bytes(), b"cq") {
+        return Cow::Borrowed(css);
+    }
+    let bytes = css.as_bytes();
+    let mut out: Option<String> = None;
+    let mut cursor = 0_usize;
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        if let Some(next_i) = skip_comment_or_string(bytes, i) {
+            i = next_i;
+            continue;
+        }
+        if let Some(var_expr) = match_cq_unit_at(bytes, i) {
+            if let Some(num_start) = scan_cq_number_start(bytes, i, cursor) {
+                let buf = out.get_or_insert_with(|| String::with_capacity(css.len() + 64));
+                buf.push_str(&css[cursor..num_start]);
+                buf.push_str("calc(");
+                buf.push_str(&css[num_start..i]);
+                buf.push_str(" * ");
+                buf.push_str(var_expr);
+                buf.push(')');
+                cursor = i + 3;
+                i += 3;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    match out {
+        Some(mut buf) => {
+            buf.push_str(&css[cursor..]);
+            Cow::Owned(buf)
+        }
+        None => Cow::Borrowed(css),
+    }
+}
+
+/// Updates tracked `container-type` (`inline-size` | `size`) nodes from traversed DOM indices.
+pub(crate) fn update_size_containers_from_visited(
+    dom: &StyloDom,
+    visited: &[u32],
+    tracked: &mut HashSet<StyloNodeId>,
+) {
+    for &idx in visited {
+        let Some(slot) = dom.slots.get(idx as usize) else {
+            continue;
+        };
+        if !slot.occupied || !slot.is_element {
+            continue;
+        }
+        let id = StyloNodeId::new(idx, slot.generation);
+        let is_size_container = slot.has_style_data.load(Ordering::Relaxed)
+            && slot.style_data.borrow().styles.get_primary().is_some_and(|cv| {
+                cv.get_box()
+                    .clone_container_type()
+                    .intersects(ContainerType::INLINE_SIZE | ContainerType::SIZE)
+            });
+        if is_size_container {
+            tracked.insert(id);
+        } else {
+            tracked.remove(&id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rewrite_cq_units;
+
+    #[test]
+    fn rewrites_cq_units_safely_without_corrupting_strings_comments_or_idents() {
+        assert_eq!(
+            rewrite_cq_units("width: 50cqw; height: 25cqh;"),
+            "width: calc(50 * var(--krui-cqw, 1vw)); height: calc(25 * var(--krui-cqh, 1vh));"
+        );
+        assert_eq!(
+            rewrite_cq_units("padding: 0.5cqi 1.25cqb; transform: translateX(-50cqw);"),
+            "padding: calc(0.5 * var(--krui-cqw, 1vw)) calc(1.25 * var(--krui-cqh, 1vh)); transform: translateX(calc(-50 * var(--krui-cqw, 1vw)));"
+        );
+        assert_eq!(
+            rewrite_cq_units("transform: translate3d(calc(0.5 * (100cqw - 56px)), 0, 0);"),
+            "transform: translate3d(calc(0.5 * (calc(100 * var(--krui-cqw, 1vw)) - 56px)), 0, 0);"
+        );
+        let unchanged = r#"content: "50cqw"; /* 10cqw */ .card-50cqw { --my-100cqw-x: 1; } .50cqw-tag {}"#;
+        assert_eq!(rewrite_cq_units(unchanged), unchanged);
+    }
+
+    #[test]
+    fn stylo_resolves_rewritten_cqw_width_and_nested_calc_transform() {
+        use crate::{DeviceConfig, PointerKind, StyleSheetOrigin, StyloDomMutation, StyloStyleEngine};
+        use krui_style::ColorScheme;
+
+        let mut engine = StyloStyleEngine::new(DeviceConfig {
+            viewport_width: 1000.0,
+            viewport_height: 800.0,
+            dpr: 1.0,
+            color_scheme: ColorScheme::Light,
+            pointer: PointerKind::FineHover,
+            unstyled: true,
+        });
+        engine.add_stylesheet(
+            StyleSheetOrigin::Author,
+            r#"
+            .parent { container-type: inline-size; width: 400px; height: 200px; }
+            .cw { width: 50cqw; height: 20px; }
+            .tx { transform: translateX(50cqw); }
+            .t3d { transform: translate3d(calc(0.5 * (100cqw - 56px)), 0, 0); }
+            "#,
+        );
+        let root = engine.alloc_element("div");
+        let parent = engine.alloc_element("div");
+        let cw = engine.alloc_element("div");
+        let tx = engine.alloc_element("div");
+        let t3d = engine.alloc_element("div");
+        engine.set_root_element(root);
+        engine.apply_mutation(StyloDomMutation::AppendChild {
+            parent: root,
+            child: parent,
+        });
+        engine.apply_mutation(StyloDomMutation::SetClasses {
+            node: parent,
+            classes: vec!["parent".to_string()],
+        });
+        for &(node, cls) in &[(cw, "cw"), (tx, "tx"), (t3d, "t3d")] {
+            engine.apply_mutation(StyloDomMutation::AppendChild {
+                parent,
+                child: node,
+            });
+            engine.apply_mutation(StyloDomMutation::SetClasses {
+                node,
+                classes: vec![cls.to_string()],
+            });
+        }
+        engine.restyle();
+        assert!(engine.take_diagnostics().is_empty());
+        assert!(engine.has_size_containers());
+
+        engine.apply_mutation(StyloDomMutation::SetInlineStyle {
+            node: parent,
+            css: "--krui-cqw: 4.0000px; --krui-cqh: 2.0000px;".to_string(),
+        });
+        engine.restyle();
+
+        let cw_paint = engine.layout_style(cw).expect("cw layout");
+        assert_eq!(cw_paint.width, krui_style::Dimension::Px(200.0));
+        let tx_m = engine
+            .paint_style(tx)
+            .expect("tx paint")
+            .effective_affine_for_rect(0.0, 0.0, 100.0, 20.0);
+        assert!((tx_m.tx - 200.0).abs() < 1e-3, "tx={}", tx_m.tx);
+        let t3d_m = engine
+            .paint_style(t3d)
+            .expect("t3d paint")
+            .effective_affine_for_rect(0.0, 0.0, 100.0, 20.0);
+        assert!((t3d_m.tx - 172.0).abs() < 1e-3, "t3d tx={}", t3d_m.tx);
+    }
 }

@@ -161,7 +161,7 @@ pub fn build_ua_stylesheet(include_unstyled: bool) -> String {
     let mut out = String::with_capacity(
         UA_SHARED_CSS.len() + UA_UNSTYLED_CSS.len() + BROWSER_NORMALIZE_CSS.len() + 512,
     );
-    out.push_str("@layer krui-ua, preset, component, micl;\n");
+    out.push_str("@layer krui-ua, tokens, base, components, utilities, micl;\n");
     out.push_str(&props_shared);
     out.push_str("@layer krui-ua {\n");
     out.push_str(BROWSER_NORMALIZE_CSS);

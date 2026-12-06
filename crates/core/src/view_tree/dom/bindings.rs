@@ -273,6 +273,11 @@ impl ViewTree {
         self.bind_paint(node_id, sig, |p, v| p.transform.translate_y = v);
     }
 
+    /// Binds `transform.translate_z` to `sig` on the compositor fast-path.
+    pub fn bind_paint_translate_z(&mut self, node_id: NodeId, sig: Signal<f32>) {
+        self.bind_paint(node_id, sig, |p, v| p.transform.translate_z = v);
+    }
+
     /// Binds `transform.scale_x` to `sig` on the compositor fast-path.
     pub fn bind_paint_scale_x(&mut self, node_id: NodeId, sig: Signal<f32>) {
         self.bind_paint(node_id, sig, |p, v| p.transform.scale_x = v);

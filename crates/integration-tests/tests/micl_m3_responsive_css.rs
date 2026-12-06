@@ -156,8 +156,8 @@ fn micl_complex_selectors_has_focus_within_placeholder_and_where_specificity() {
                 <div id="where_el" class="high low direct anchor"></div>
                 <div id="adj_el" class="adj chip alpha" data-role="nav-chip"></div>
                 <div id="sib_el" class="sib chip beta muted" data-role="nav-chip"></div>
-                <div id="card_el" class="card"><input id="chk_el" class="chk" type="checkbox" bind:checked="{checked}" /></div>
-                <div id="field_el" class="field"><input id="txt_el" class="txt" placeholder="Name" bind:value="{text_sig}" /></div>
+                <div id="card_el" class="card"><input id="chk_el" class="chk" type="checkbox" bind:checked={checked} /></div>
+                <div id="field_el" class="field"><input id="txt_el" class="txt" placeholder="Name" bind:value={text_sig} /></div>
             </div>
         "#
         )
@@ -353,7 +353,7 @@ fn two_tier_keyframes_budget_and_halt_conditions() {
                 .hide-false { display: none; }
             </style>
             <div class="hide-{show_wrap}">
-                <if test="{show_if}"><div id="spinner" class="spin"></div></if>
+                <if test={show_if}><div id="spinner" class="spin"></div></if>
                 <div id="finite" class="once"></div>
             </div>
         "#
@@ -456,7 +456,7 @@ fn mount_leak_screen(sess: &mut EngineSession, flag: Signal<bool>, alt: bool) {
                     .scr:has(input:checked) { background-color: #406080; }
                     .anim { width: 20px; height: 20px; animation: pulse 400ms linear infinite; }
                 </style>
-                <div class="scr"><input type="checkbox" bind:checked="{flag}" /><div class="anim"></div></div>
+                <div class="scr"><input type="checkbox" bind:checked={flag} /><div class="anim"></div></div>
             "#
             )
         } else {
@@ -469,7 +469,7 @@ fn mount_leak_screen(sess: &mut EngineSession, flag: Signal<bool>, alt: bool) {
                     .alt:has(input:checked) { border: 2px solid #90a0b0; }
                     .rot { width: 16px; height: 16px; animation: drift 300ms linear infinite; }
                 </style>
-                <div class="alt"><input type="checkbox" bind:checked="{flag}" /><div class="rot"></div></div>
+                <div class="alt"><input type="checkbox" bind:checked={flag} /><div class="rot"></div></div>
             "#
             )
         }

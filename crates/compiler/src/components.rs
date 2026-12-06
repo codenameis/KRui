@@ -8,7 +8,7 @@ use crate::component_slots::{
 use crate::component_subst::instantiate_component_body;
 use crate::css_collect::CollectedStylesheets;
 use crate::expr::TemplateExpr;
-use crate::html::{parse_html_document, RawAttr, RawHtmlNode, RawIfBranch, RawTemplateDef};
+use crate::html::{parse_html_document, AttrSyntax, RawAttr, RawHtmlNode, RawIfBranch, RawTemplateDef};
 use crate::html_lexer::extract_style_and_link_blocks;
 use crate::kit_loader::KitRegistry;
 use crate::source_loader::{
@@ -37,11 +37,16 @@ pub(crate) struct ComponentExpander<'a> {
     root_dir: Option<PathBuf>,
     virtual_buffers: Option<&'a VirtualBufferMap>,
     expanded_node_count: usize,
+    allow_rust_components: bool,
     pub(crate) collector: &'a mut CollectedStylesheets,
     pub(crate) external_component_paths: &'a mut Vec<PathBuf>,
 }
 
 impl<'a> ComponentExpander<'a> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Build-time expander wires compiler collector state without extra allocation"
+    )]
     pub(crate) fn new(
         source: &str,
         inline_templates: Vec<RawTemplateDef>,
@@ -50,6 +55,7 @@ impl<'a> ComponentExpander<'a> {
         virtual_buffers: Option<&'a VirtualBufferMap>,
         collector: &'a mut CollectedStylesheets,
         external_component_paths: &'a mut Vec<PathBuf>,
+        allow_rust_components: bool,
     ) -> Result<Self, CompileError> {
         let root_dir = krui_path.and_then(|p| p.parent()).map(Path::to_path_buf);
         let mut templates = HashMap::with_capacity(inline_templates.len());
@@ -72,6 +78,7 @@ impl<'a> ComponentExpander<'a> {
             root_dir,
             virtual_buffers,
             expanded_node_count: 0,
+            allow_rust_components,
             collector,
             external_component_paths,
         })
@@ -237,15 +244,33 @@ impl<'a> ComponentExpander<'a> {
                 ),
             ));
         }
+        let loaded = match self.resolve_or_load_component(caller_source, &name, tag_offset, cur_dir) {
+            Ok(loaded) => loaded,
+            Err(err) if self.allow_rust_components && err.message.starts_with("Unknown component") => {
+                let expanded_children =
+                    self.expand_node_list(caller_source, caller_children, cur_dir, active_stack)?;
+                return Ok(vec![RawHtmlNode::Component {
+                    name,
+                    tag_offset,
+                    attributes,
+                    children: expanded_children,
+                }]);
+            }
+            Err(err) => return Err(err),
+        };
         let raw_slots = partition_slot_children(caller_source, caller_children)?;
-        let loaded = self.resolve_or_load_component(caller_source, &name, tag_offset, cur_dir)?;
         validate_caller_slots(caller_source, &name, &raw_slots.named, &loaded.body)?;
-        let props =
+        let (props, two_way_props) =
             merge_and_validate_props(caller_source, &name, &loaded.schema_defaults, &attributes)?;
         let slot_bindings =
             self.expand_slot_bindings(caller_source, raw_slots, cur_dir, active_stack)?;
-        let instantiated =
-            instantiate_component_body(&loaded.body, &props, &slot_bindings, tag_offset);
+        let instantiated = instantiate_component_body(
+            &loaded.body,
+            &props,
+            &two_way_props,
+            &slot_bindings,
+            tag_offset,
+        );
         self.expanded_node_count = self.expanded_node_count.saturating_add(instantiated.len());
         if self.expanded_node_count > MAX_EXPANDED_COMPONENT_NODES {
             return Err(CompileError::at_offset(
@@ -323,7 +348,7 @@ impl<'a> ComponentExpander<'a> {
             caller_source,
             tag_offset,
             format!(
-                "Unknown component `<{name}>` (define `<template name=\"{name}\">`, create `components/{name}.krui`, or link `<link rel=\"krui-kit\" href=\"pkg://krui-ui/kit.krui\" />`)"
+                "Unknown component `<{name}>` (define `<component name=\"{name}\">`, create `components/{name}.krui`, or link `<link rel=\"krui-kit\" href=\"pkg://krui-ui/kit.krui\" />`)"
             ),
         ))
     }
@@ -427,7 +452,12 @@ fn stamp_component_scope_on_nodes(nodes: &mut [RawHtmlNode], scope: &str) {
                         val.push_str(scope);
                     }
                 } else {
-                    attributes.push(("data-krui-scope".to_string(), scope.to_string(), true, 0));
+                    attributes.push((
+                        "data-krui-scope".to_string(),
+                        scope.to_string(),
+                        AttrSyntax::Quoted,
+                        0,
+                    ));
                 }
                 stamp_component_scope_on_nodes(children, scope);
             }

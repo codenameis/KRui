@@ -5,11 +5,11 @@
 #![forbid(unsafe_code)]
 
 use krui::{
-    controller, krui, GpuResourceLimits, PaintScene, RendererBackend, Signal, TinySkiaRenderer,
+    krui, state_holder, GpuResourceLimits, PaintScene, RendererBackend, Signal, TinySkiaRenderer,
     ViewTree, WgpuRenderer,
 };
 
-#[controller]
+#[state_holder]
 #[derive(Clone)]
 struct HitCounter {
     hits_a: Signal<i32>,
@@ -212,7 +212,7 @@ fn clip_path_polygon_and_path_clips_pixels_and_hit_testing() {
             }
         </style>
         <div class="root">
-            <button id="tri-btn" class="tri" onclick="{controller.hit_a()}"></button>
+            <button id="tri-btn" class="tri" onclick={controller.hit_a()}></button>
             <div class="path-half"></div>
         </div>
         "#
@@ -288,8 +288,8 @@ fn perspective_trapezoid_and_backface_visibility_hidden() {
             }
         </style>
         <div class="root">
-            <button id="persp-card" class="trapezoid" onclick="{controller.hit_a()}"></button>
-            <button id="backface-card" class="backside" onclick="{controller.hit_b()}"></button>
+            <button id="persp-card" class="trapezoid" onclick={controller.hit_a()}></button>
+            <button id="backface-card" class="backside" onclick={controller.hit_b()}></button>
         </div>
         "#
     )
@@ -344,8 +344,8 @@ fn preserve_3d_sorts_closer_translate_z_in_front_of_later_dom_child() {
         </style>
         <div class="root">
             <div class="stage">
-                <button id="front-z" class="front-first" onclick="{controller.hit_a()}"></button>
-                <button id="back-z" class="back-second" onclick="{controller.hit_b()}"></button>
+                <button id="front-z" class="front-first" onclick={controller.hit_a()}></button>
+                <button id="back-z" class="back-second" onclick={controller.hit_b()}></button>
             </div>
         </div>
         "#

@@ -8,7 +8,7 @@ use krui::charts::*;
 use krui::*;
 
 /// Interactive showcase controller powering all 3 high-performance chart & pivot studios.
-#[controller]
+#[state_holder]
 #[derive(Clone)]
 pub struct ChartsStudioController {
     /// Active chart studio demo (`0=Stock 50K Multi-Pane`, `1=Style & Commercial`, `2=BI Pivot`).
@@ -77,7 +77,7 @@ pub struct ChartsStudioController {
     live_accum: Signal<f32>,
 }
 
-#[controller]
+#[state_holder]
 impl ChartsStudioController {
     /// Switches showcase studio demo tab (`0=Stock 50K`, `1=Style`, `2=BI Pivot`, `3=3D Charts`).
     pub fn set_active_demo(&self, idx: i32) {

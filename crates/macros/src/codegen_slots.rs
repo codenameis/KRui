@@ -44,6 +44,7 @@ fn emit_direct_paint_slot_stmt(slot: &PaintSlot, sig_expr: &TokenStream2) -> Tok
     match slot {
         PaintSlot::TranslateX => quote!(__tree.bind_paint_translate_x(__node_id, #sig_expr);),
         PaintSlot::TranslateY => quote!(__tree.bind_paint_translate_y(__node_id, #sig_expr);),
+        PaintSlot::TranslateZ => quote!(__tree.bind_paint_translate_z(__node_id, #sig_expr);),
         PaintSlot::ScaleX => quote!(__tree.bind_paint_scale_x(__node_id, #sig_expr);),
         PaintSlot::ScaleY => quote!(__tree.bind_paint_scale_y(__node_id, #sig_expr);),
         PaintSlot::ScaleUniform => quote!(__tree.bind_paint_scale_uniform(__node_id, #sig_expr);),
@@ -57,6 +58,7 @@ fn emit_paint_eval_mutator(slot: &PaintSlot) -> TokenStream2 {
     match slot {
         PaintSlot::TranslateX => quote!(|p, v| p.transform.translate_x = v),
         PaintSlot::TranslateY => quote!(|p, v| p.transform.translate_y = v),
+        PaintSlot::TranslateZ => quote!(|p, v| p.transform.translate_z = v),
         PaintSlot::ScaleX => quote!(|p, v| p.transform.scale_x = v),
         PaintSlot::ScaleY => quote!(|p, v| p.transform.scale_y = v),
         PaintSlot::ScaleUniform => quote!(|p, v| {

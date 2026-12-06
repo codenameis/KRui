@@ -170,69 +170,69 @@
 }
 </style>
 
-<template name="Button" variant="filled" btn_type="button" disabled="{false}" onclick="" id="" class="" title="">
-    <button type="{btn_type}" id="{id}" class="krui-ui-btn krui-ui-btn-{variant} {class}" title="{title}" disabled="{disabled}" onclick="{onclick}"><slot/></button>
-</template>
+<component name="Button" variant="filled" btn_type="button" disabled={false} onclick="" id="" class="" title="">
+    <button type={btn_type} id={id} class="krui-ui-btn krui-ui-btn-{variant} {class}" title={title} disabled={disabled} onclick={onclick}><slot/></button>
+</component>
 
-<template name="IconButton" variant="standard" selected="{false}" disabled="{false}" label="" onclick="" id="" class="" title="">
-    <button type="button" id="{id}" class="krui-ui-icon-btn krui-ui-icon-btn-{variant} krui-ui-selected-{selected} {class}" aria-label="{label}" title="{title}" disabled="{disabled}" onclick="{onclick}"><slot/></button>
-</template>
+<component name="IconButton" variant="standard" selected={false} disabled={false} label="" onclick="" id="" class="" title="">
+    <button type="button" id={id} class="krui-ui-icon-btn krui-ui-icon-btn-{variant} krui-ui-selected-{selected} {class}" aria-label={label} title={title} disabled={disabled} onclick={onclick}><slot/></button>
+</component>
 
-<template name="SegmentedButton" id="" class="">
-    <div id="{id}" class="krui-ui-seg-group {class}"><slot/></div>
-</template>
+<component name="SegmentedButton" id="" class="">
+    <div id={id} class="krui-ui-seg-group {class}"><slot/></div>
+</component>
 
-<template name="SegmentItem" selected="{false}" disabled="{false}" onclick="" id="" class="" title="">
-    <button type="button" id="{id}" class="krui-ui-seg-item krui-ui-selected-{selected} {class}" title="{title}" disabled="{disabled}" onclick="{onclick}"><slot/></button>
-</template>
+<component name="SegmentItem" selected={false} disabled={false} onclick="" id="" class="" title="">
+    <button type="button" id={id} class="krui-ui-seg-item krui-ui-selected-{selected} {class}" title={title} disabled={disabled} onclick={onclick}><slot/></button>
+</component>
 
-<template name="SplitButton" label="" variant="filled" leading_icon="" disabled="{false}" menu_open="{false}" menu_label="메뉴 열기" onclick="" on_menu_click="" id="" class="" title="">
-    <div id="{id}" class="krui-ui-split-wrap {class}">
+<component name="SplitButton" label="" variant="filled" leading_icon="" disabled={false} menu_open={false} menu_label="메뉴 열기" onclick="" on_menu_click="" id="" class="" title="">
+    <div id={id} class="krui-ui-split-wrap {class}">
         <div class="krui-ui-split-row">
-            <button type="button" class="krui-ui-btn krui-ui-btn-{variant} krui-ui-split-lead" title="{title}" disabled="{disabled}" onclick="{onclick}">
+            <button type="button" class="krui-ui-btn krui-ui-btn-{variant} krui-ui-split-lead" title={title} disabled={disabled} onclick={onclick}>
                 <slot name="icon"/>
-                <if test="{leading_icon != ''}"><span>{leading_icon}</span></if>
+                <if test={leading_icon != ''}><span>{leading_icon}</span></if>
                 <span>{label}</span>
             </button>
-            <button type="button" class="krui-ui-btn krui-ui-btn-{variant} krui-ui-split-drop" aria-label="{menu_label}" disabled="{disabled}" onclick="{on_menu_click}">
+            <button type="button" class="krui-ui-btn krui-ui-btn-{variant} krui-ui-split-drop" aria-label={menu_label} disabled={disabled} onclick={on_menu_click}>
                 <slot name="trailing_icon"><svg class="krui-ui-split-arrow" width="20" height="20" viewBox="0 -960 960 960" fill="currentColor"><path d="M480-360 280-559h400L480-360Z"/></svg></slot>
             </button>
         </div>
-        <if test="{menu_open}">
+        <if test={menu_open}>
             <div class="krui-ui-split-menu"><slot/></div>
         </if>
     </div>
-</template>
+</component>
 
-<template name="Fab" variant="primary" size="md" icon="" disabled="{false}" label="" onclick="" id="" class="" title="">
-    <button type="button" id="{id}" class="krui-ui-fab krui-ui-fab-{variant} krui-ui-fab-size-{size} {class}" aria-label="{label}" title="{title}" disabled="{disabled}" onclick="{onclick}">
+<component name="Fab" variant="primary" size="md" icon="" disabled={false} label="" onclick="" id="" class="" title="">
+    <button type="button" id={id} class="krui-ui-fab krui-ui-fab-{variant} krui-ui-fab-size-{size} {class}" aria-label={label} title={title} disabled={disabled} onclick={onclick}>
         <slot name="icon"/>
-        <if test="{icon != ''}"><span>{icon}</span></if>
+        <if test={icon != ''}><span>{icon}</span></if>
         <slot/>
     </button>
-</template>
+</component>
 
-<template name="ExtendedFab" variant="primary" icon="" label="" disabled="{false}" onclick="" id="" class="" title="">
-    <button type="button" id="{id}" class="krui-ui-fab krui-ui-fab-extended krui-ui-fab-{variant} {class}" title="{title}" disabled="{disabled}" onclick="{onclick}">
+<component name="ExtendedFab" variant="primary" icon="" label="" disabled={false} onclick="" id="" class="" title="">
+    <button type="button" id={id} class="krui-ui-fab krui-ui-fab-extended krui-ui-fab-{variant} {class}" title={title} disabled={disabled} onclick={onclick}>
         <slot name="icon"/>
-        <if test="{icon != ''}"><span>{icon}</span></if>
+        <if test={icon != ''}><span>{icon}</span></if>
         <span>{label}<slot/></span>
     </button>
-</template>
+</component>
 
-<template name="FabMenu" open="{false}" id="" class="">
-    <div id="{id}" class="krui-ui-fab-menu {class}">
-        <if test="{open}">
+<component name="FabMenu" open={false} id="" class="">
+    <div id={id} class="krui-ui-fab-menu {class}">
+        <if test={open}>
             <div class="krui-ui-fab-menu-items"><slot/></div>
         </if>
         <slot name="trigger"/>
     </div>
-</template>
+</component>
 
-<template name="FabMenuItem" label="" icon="" disabled="{false}" onclick="" id="" class="" title="">
-    <button type="button" id="{id}" class="krui-ui-fab-menu-item {class}" title="{title}" disabled="{disabled}" onclick="{onclick}">
+<component name="FabMenuItem" label="" icon="" disabled={false} onclick="" id="" class="" title="">
+    <button type="button" id={id} class="krui-ui-fab-menu-item {class}" title={title} disabled={disabled} onclick={onclick}>
         <slot name="icon"/>
-        <if test="{icon != ''}"><span>{icon}</span></if>
+        <if test={icon != ''}><span>{icon}</span></if>
         <span>{label}<slot/></span>
     </button>
-</template>
+</component>

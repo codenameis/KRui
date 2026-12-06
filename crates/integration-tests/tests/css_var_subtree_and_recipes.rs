@@ -17,7 +17,7 @@ fn subtree_scoped_custom_props_and_nested_data_theme_update_children_independent
                 .card { width: 120px; height: 40px; background-color: var(--card-bg); color: var(--fg); }
             </style>
             <div style="width: 300px; height: 200px;">
-                <section id="sec" class="panel" data-theme="{panel_theme}">
+                <section id="sec" class="panel" data-theme={panel_theme}>
                     <div id="inner-card" class="card">Inside</div>
                 </section>
                 <div id="outer-card" class="card">Outside</div>

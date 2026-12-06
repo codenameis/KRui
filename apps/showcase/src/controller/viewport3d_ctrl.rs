@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 /// Combined controller for the `Develop` section (`Overview | 2D Canvas Studio | 3D Viewport`).
-#[controller]
+#[state_holder]
 #[derive(Clone)]
 pub struct StudioController {
     /// Active `Develop` sub-tab (`0=Overview, 1=2D Canvas Studio, 2=3D Viewport`).
@@ -41,7 +41,7 @@ pub struct StudioController {
     dragging_flag: Signal<bool>,
 }
 
-#[controller]
+#[state_holder]
 impl StudioController {
     /// Switches between `0=Overview`, `1=2D Canvas Studio`, `2=3D Viewport`, and `3=Charts & Pivot`.
     pub fn set_develop_subroute(&self, idx: i32) {

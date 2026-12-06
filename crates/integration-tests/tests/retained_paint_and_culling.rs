@@ -45,7 +45,7 @@ fn o1_stacking_flags_match_behavior_across_mount_z_change_and_unmount() {
             <div id="stage">
                 <div class="mid"></div>
                 <div class="back neg-{neg_z}"></div>
-                <if test="{show_dialog}">
+                <if test={show_dialog}>
                     <dialog id="dlg" open="true"></dialog>
                 </if>
             </div>
@@ -106,7 +106,7 @@ fn viewport_culling_skips_offscreen_subtrees_but_preserves_fixed_and_shadow_prot
                 .shadow-just-below { width: 100px; height: 40px; background: #ffffff; box-shadow: 0 -24px 30px 4px #ef4444; }
             </style>
             <div id="page">
-                <for each="{it in items}" key="{it.id}">
+                <for each={it in items} key={it.id}>
                     <div class="row"><div class="inner">item</div></div>
                 </for>
                 <div class="shadow-just-below"></div>
@@ -252,7 +252,7 @@ fn scroll_shift_hint_is_emitted_only_without_fixed_descendants() {
                 .item { width: 180px; height: 24px; background: #1e293b; }
             </style>
             <div id="scroller">
-                <for each="{it in rows}" key="{it.id}">
+                <for each={it in rows} key={it.id}>
                     <div class="item"></div>
                 </for>
             </div>
@@ -286,7 +286,7 @@ fn scroll_shift_hint_is_emitted_only_without_fixed_descendants() {
             </style>
             <div id="scroller">
                 <div class="pin"></div>
-                <for each="{it in unsafe_rows}" key="{it.id}">
+                <for each={it in unsafe_rows} key={it.id}>
                     <div class="item"></div>
                 </for>
             </div>
@@ -320,7 +320,7 @@ fn canvas_interleaved_fill_rect_emits_sdf_styled_box_and_preserves_clip_fallback
         ctx.fill_rect(0.0, 0.0, 50.0, 50.0, Color::rgb(220, 38, 38));
     });
     tree.mount_with(move || {
-        krui!(r#"<canvas id="cv" style="width: 200px; height: 120px;" draw="{draw}" />"#)
+        krui!(r#"<canvas id="cv" style="width: 200px; height: 120px;" draw={draw} />"#)
     });
     let (scene, _) = tree.build_paint_scene(200, 120);
     let box_idx = scene.primitives.iter().position(
@@ -366,7 +366,7 @@ fn damage_tracker_coalesces_adjacent_grid_rects_and_preserves_disjoint_clusters(
         }
     });
     tree.mount_with(move || {
-        krui!(r#"<canvas style="width: 500px; height: 400px;" draw="{draw}" />"#)
+        krui!(r#"<canvas style="width: 500px; height: 400px;" draw={draw} />"#)
     });
     let mut scene = PaintScene::new(500, 400, Color::TRANSPARENT);
     let _ = tree.build_paint_scene_with_damage_into(500, 400, &mut scene);
@@ -474,7 +474,7 @@ fn textarea_wheel_scroll_updates_when_sibling_already_set_paint_dirty() {
                 #pill:hover { background: #ef4444; }
             </style>
             <div class="root">
-                <textarea id="ta" bind:value="{ta_val}"></textarea>
+                <textarea id="ta" bind:value={ta_val}></textarea>
                 <button id="pill">Hover</button>
             </div>
             "#

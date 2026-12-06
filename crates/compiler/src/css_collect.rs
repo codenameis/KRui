@@ -1,5 +1,5 @@
 //! Stylesheet collection, recursive `@import` resolution, relative `@font-face` embedding,
-//! and `@layer component` / `@scope` wrapping for built-in and external component stylesheets.
+//! and `@layer components` / `@scope` wrapping for built-in and external component stylesheets.
 
 use crate::css_collect_scan::{
     advance_css_string, find_ci, find_ci_at_boundary, find_closing_quote, find_matching_brace,
@@ -54,7 +54,7 @@ impl CollectedStylesheets {
         }
         let wrapped = match comp_scope {
             Some(scope) if !scope.is_empty() => wrap_component_scope(scope, trimmed),
-            _ => format!("@layer component {{\n{trimmed}\n}}"),
+            _ => format!("@layer components {{\n{trimmed}\n}}"),
         };
         self.component_sheets.push(wrapped);
         Ok(())

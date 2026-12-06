@@ -259,14 +259,16 @@ fn hit_test_stacking_context(
         }
         return (inside_self && prep.is_shielding).then_some(PointerHit::Occluded(node_id));
     }
+    let cv_skipped =
+        crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, node_id);
     let mut parts = HitScParts::default();
-    if prep.in_child_clip {
+    if prep.in_child_clip && !cv_skipped {
         collect_hit_sc_parts(inner, &n.children, child_env, &mut parts);
     }
     resolve_sc_reverse_hit(
         inner,
         node_id,
-        &n.children,
+        if cv_skipped { &[] } else { &n.children },
         &prep,
         child_env,
         &mut parts,
@@ -512,7 +514,9 @@ fn hit_test_non_sc_inflow_node(
             && eff_paint.clip_path.is_none_or(|cp| {
                 point_in_resolved_clip_path(pt.0, pt.1, &resolve_clip_path(cp, w_rect, eff_tf))
             });
-    let child_occ = if in_child_clip {
+    let cv_skipped =
+        crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, nid);
+    let child_occ = if in_child_clip && !cv_skipped {
         let next_env = StackEnv {
             scroll: (env.scroll.0 + self_scroll.0, env.scroll.1 + self_scroll.1),
             clip: next_clip,

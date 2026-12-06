@@ -13,8 +13,8 @@ fn z_index_orders_paint_and_hit_testing_above_later_siblings() {
 
     let mut tree = ViewTree::new();
     tree.mount_with(move || {
-        let front_cmd = Command::new(move || fh.update(|n| *n += 1));
-        let back_cmd = Command::new(move || bh.update(|n| *n += 1));
+        let front_cmd = Callback::new(move |()| fh.update(|n| *n += 1));
+        let back_cmd = Callback::new(move |()| bh.update(|n| *n += 1));
         krui!(
             r#"
             <style>
@@ -23,8 +23,8 @@ fn z_index_orders_paint_and_hit_testing_above_later_siblings() {
                 #back-btn { position: absolute; top: 10px; left: 10px; width: 100px; height: 60px; background: #445566; z-index: 1; }
             </style>
             <div id="stack">
-                <button id="front-btn" onclick="{front_cmd}">앞</button>
-                <button id="back-btn" onclick="{back_cmd}">뒤</button>
+                <button id="front-btn" onclick={front_cmd}>앞</button>
+                <button id="back-btn" onclick={back_cmd}>뒤</button>
             </div>
             "#
         )
@@ -56,7 +56,7 @@ fn switch_dynamic_checked_class_does_not_corrupt_scale_sentinel() {
     let checked = Signal::new(true);
     let mut tree = ViewTree::new();
     tree.mount_with(move || {
-        krui!(r#"<link rel="krui-kit" href="pkg://krui-ui/kit.krui" /><div style="width: 320px; height: 80px;"><Switch id="sw" label="알림" checked="{checked}" /></div>"#)
+        krui!(r#"<link rel="krui-kit" href="pkg://krui-ui/kit.krui" /><div style="width: 320px; height: 80px;"><Switch id="sw" label="알림" checked={checked} /></div>"#)
     });
     let (scene, _) = tree.build_paint_scene(320, 80);
     let max_box_dim = scene
@@ -113,7 +113,7 @@ fn disabled_button_propagates_text_color_to_child_span_at_runtime() {
                 #btn { background: #112233; color: #ffffff; width: 160px; height: 44px; }
                 #btn:disabled { background: #333333; color: #99aabb; }
             </style>
-            <button id="btn" disabled="{disabled}"><span id="lbl">라벨텍스트</span></button>
+            <button id="btn" disabled={disabled}><span id="lbl">라벨텍스트</span></button>
             "#
         )
     });

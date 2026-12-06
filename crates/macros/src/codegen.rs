@@ -43,18 +43,22 @@ pub(crate) fn emit_preview_registry_stmt(
         collect_free_idents_from_node(node, span, &[], &mut root_idents)?;
     }
     let root_ident_strs: Vec<String> = root_idents.iter().map(ToString::to_string).collect();
-    Ok(quote! {{
-        #[allow(unused_imports)]
-        use ::krui::RegistryFieldFallback as _;
-        let mut __reg = ::krui::ScopeRegistry::new();
-        #(
-            __reg.insert_probed_field(
-                #root_ident_strs,
-                (&::krui::ScopeFieldProbe(&#root_idents)).probe_field(),
-            );
-        )*
-        __tree.set_preview_registry(::std::rc::Rc::new(__reg));
-    }})
+    Ok(quote! {
+        #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+        {
+            use ::krui::__private::ui_types::RegistryFieldFallback as _;
+            struct __KruiRootProbeMarker;
+            let _ = ::krui::__private::ui_types::ScopeFieldProbe(&__KruiRootProbeMarker).probe_field();
+            let mut __reg = ::krui::__private::ui_types::ScopeRegistry::new();
+            #(
+                __reg.insert_probed_field(
+                    #root_ident_strs,
+                    (&::krui::__private::ui_types::ScopeFieldProbe(&#root_idents)).probe_field(),
+                );
+            )*
+            __tree.set_preview_registry(::std::rc::Rc::new(__reg));
+        }
+    })
 }
 
 pub(crate) fn emit_compile_warning_tokens(
@@ -64,7 +68,7 @@ pub(crate) fn emit_compile_warning_tokens(
 ) -> TokenStream2 {
     let fn_ident = Ident::new(&format!("__krui_performance_cliff_warning_{idx}"), span);
     let note = &warning.message;
-    quote! { #[deprecated(note = #note)] #[allow(non_snake_case)] fn #fn_ident() {} #fn_ident(); }
+    quote! { #[deprecated(note = #note)] fn #fn_ident() {} #fn_ident(); }
 }
 
 pub(crate) fn format_path_expr(

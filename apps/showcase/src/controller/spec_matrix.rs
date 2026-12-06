@@ -3,10 +3,10 @@
 use krui::*;
 
 /// M3 `/specs` 토큰 매트릭스의 단일 행 뷰모델.
-#[view_model]
+#[state_holder]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpecTokenRow {
-    /// `<for key="{row.id}">`용 안정 식별자.
+    /// `<for key={row.id}>`용 안정 식별자.
     pub id: i32,
     /// 토큰 분류 (`Color` | `Shape` | `Typography` | `Spacing/Elevation`).
     pub group: String,
@@ -319,7 +319,7 @@ pub fn drawer_group_for_page(doc_page: i32) -> i32 {
 }
 
 /// Wave 4 `/specs` 필터 및 `/styles` · `/foundations` 하위 문서 라우트 상태 컨트롤러.
-#[controller]
+#[state_holder]
 #[derive(Clone)]
 pub struct Wave4RoutesController {
     /// Specs 탭 토큰 필터 (`0=All, 1=Color, 2=Shape, 3=Typography, 4=Spacing/Elevation`).
@@ -338,7 +338,7 @@ pub struct Wave4RoutesController {
     pub studio: super::viewport3d_ctrl::StudioController,
 }
 
-#[controller]
+#[state_holder]
 impl Wave4RoutesController {
     /// Styles 섹션 하위 문서 라우트(`0..=5`)를 선택합니다.
     pub fn set_styles_subroute(&self, idx: i32) {

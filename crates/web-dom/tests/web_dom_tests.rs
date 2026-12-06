@@ -83,7 +83,7 @@ fn synthetic_text_run_mounts_text_node_and_injects_ua_layers() {
             assert!(mock.stylesheets()[0].0);
             assert!(mock.stylesheets()[0]
                 .1
-                .contains("@layer krui-ua, preset, component, micl;"));
+                .contains("@layer krui-ua, tokens, base, components, utilities, micl;"));
             assert!(mock.stylesheets()[0].1.contains("@layer krui-ua {"));
         });
     });

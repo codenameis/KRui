@@ -15,6 +15,7 @@ use std::path::PathBuf;
 pub enum PaintSlot {
     TranslateX,
     TranslateY,
+    TranslateZ,
     ScaleX,
     ScaleY,
     ScaleUniform,
@@ -174,7 +175,26 @@ pub struct CompiledAttrBinding {
     pub parts: Vec<CompiledTextPart>,
 }
 
-/// Discriminates between standard HTML elements and virtual `<if>` / `<for>` control-flow constructs.
+/// Property passed to a compiled Rust component call (`<MyComp prop={expr} />`).
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
+pub struct CompiledComponentProp {
+    pub name: String,
+    pub is_two_way: bool,
+    pub raw_expr: String,
+    pub expr: TemplateExpr,
+}
+
+/// Compiled invocation of a Rust `#[component]` struct or function (`<MyComp ...>...</MyComp>`).
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
+pub struct CompiledComponentCall {
+    pub name: String,
+    pub props: Vec<CompiledComponentProp>,
+    pub children: Vec<CompiledNode>,
+}
+
+/// Discriminates between standard HTML elements, `<if>`/`<for>` control-flow, and Rust component calls.
 #[derive(Clone, Debug, PartialEq, Default)]
 #[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum CompiledNodeKind {
@@ -182,6 +202,7 @@ pub enum CompiledNodeKind {
     Element,
     If(CompiledIf),
     For(Box<CompiledFor>),
+    ComponentCall(Box<CompiledComponentCall>),
 }
 
 /// Compiled DOM node representation emitted at build time for Stylo + `ViewTree`.
@@ -248,6 +269,9 @@ pub struct CompiledNode {
     /// `true` for compiler-synthesized inline `<span>` text-run wrappers.
     #[cfg_attr(feature = "preview", serde(default))]
     pub is_synthetic_text_run: bool,
+    /// Enclosing component scope tag when expanded from `<component>` or invoked as `<ComponentCall>`.
+    #[cfg_attr(feature = "preview", serde(default))]
+    pub component_scope: Option<String>,
     pub children: Vec<CompiledNode>,
     pub rich_spans: Vec<CompiledRichSpan>,
 }
@@ -320,9 +344,87 @@ impl CompiledNode {
             source_line: 0,
             source_column: 0,
             is_synthetic_text_run: false,
+            component_scope: None,
             children: Vec::new(),
             rich_spans: Vec::new(),
         }
+    }
+
+    /// Collects all unique reactive binding root/member paths referenced directly by this node.
+    pub fn collect_binding_paths(&self) -> Vec<String> {
+        let mut paths = Vec::new();
+        for part in self
+            .text_parts
+            .iter()
+            .chain(&self.class_parts)
+            .chain(&self.placeholder_parts)
+            .chain(&self.title_parts)
+            .chain(&self.aria_label_parts)
+            .chain(&self.dynamic_inline_style_parts)
+        {
+            if let CompiledTextPart::Dynamic { expr, .. } = part {
+                push_expr_binding_paths(expr, &mut paths);
+            }
+        }
+        for b in &self.paint_bindings {
+            push_expr_binding_paths(&b.expr, &mut paths);
+        }
+        for b in &self.layout_bindings {
+            push_expr_binding_paths(&b.expr, &mut paths);
+        }
+        for b in &self.dynamic_attrs {
+            for part in &b.parts {
+                if let CompiledTextPart::Dynamic { expr, .. } = part {
+                    push_expr_binding_paths(expr, &mut paths);
+                }
+            }
+        }
+        for expr in [
+            &self.on_click,
+            &self.on_input,
+            &self.on_change,
+            &self.bind_value,
+            &self.bind_checked,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            push_expr_binding_paths(expr, &mut paths);
+        }
+        if let CompiledNodeKind::ComponentCall(call) = &self.kind {
+            for prop in &call.props {
+                push_expr_binding_paths(&prop.expr, &mut paths);
+            }
+        }
+        paths
+    }
+}
+
+fn push_expr_binding_paths(expr: &TemplateExpr, out: &mut Vec<String>) {
+    match expr {
+        TemplateExpr::Path(segs) if !segs.is_empty() => {
+            let joined = segs.join(".");
+            if !out.contains(&joined) {
+                out.push(joined);
+            }
+        }
+        TemplateExpr::Unary { expr, .. } => push_expr_binding_paths(expr, out),
+        TemplateExpr::Binary { left, right, .. } => {
+            push_expr_binding_paths(left, out);
+            push_expr_binding_paths(right, out);
+        }
+        TemplateExpr::Call { receiver, args, .. } => {
+            if !receiver.is_empty() {
+                let joined = receiver.join(".");
+                if !out.contains(&joined) {
+                    out.push(joined);
+                }
+            }
+            for arg in args {
+                push_expr_binding_paths(arg, out);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -341,6 +443,7 @@ fn node_exceeds_depth(node: &CompiledNode, remaining_depth: usize) -> bool {
         CompiledNodeKind::For(cfor) => {
             nodes_exceed_depth(&cfor.body, next) || nodes_exceed_depth(&cfor.empty_body, next)
         }
+        CompiledNodeKind::ComponentCall(call) => nodes_exceed_depth(&call.children, next),
         CompiledNodeKind::Element => nodes_exceed_depth(&node.children, next),
     }
 }
@@ -375,7 +478,7 @@ pub fn clone_compiled_nodes_stack_safe(nodes: &[CompiledNode]) -> Vec<CompiledNo
 pub struct CompiledDocument {
     /// Whether `<link rel="krui-preset" href="krui://preset/unstyled">` or `CompileOptions::unstyled` was requested.
     pub unstyled: bool,
-    /// Ordered CSS stylesheets to register in Stylo (`@layer component` sheets first, then author sheets).
+    /// Ordered CSS stylesheets to register in Stylo (`@layer components` sheets first, then author sheets).
     pub stylesheets: Vec<String>,
     /// Local `@font-face` files rewritten to `"krui://inline/<key>"` for compile-time `include_bytes!`.
     pub embedded_font_files: Vec<(String, PathBuf)>,
@@ -418,6 +521,9 @@ impl Drop for CompiledDocument {
                 CompiledNodeKind::For(cfor) => {
                     stack.append(&mut cfor.body);
                     stack.append(&mut cfor.empty_body);
+                }
+                CompiledNodeKind::ComponentCall(call) => {
+                    stack.append(&mut call.children);
                 }
                 CompiledNodeKind::Element => {}
             }

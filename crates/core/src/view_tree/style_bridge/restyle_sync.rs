@@ -317,6 +317,9 @@ fn apply_stylo_node_damage(inner: &mut ViewTreeInner, sid: StyloNodeId, dmg: Sty
         crate::view_tree::paint_scene::incremental_state::paint_needs_unbounded_upward(&paint);
     let (prev_dp, _prev_layout, taffy_opt, text_changed) =
         write_styled_fields(inner, vid, dmg, has_layout_slot, paint, text, layout, meta);
+    crate::view_tree::style_bridge::content_visibility::sync_node_content_visibility_meta(
+        inner, vid, meta,
+    );
     inner.sync_node_stacking_counters(vid);
     if needs_unbounded {
         inner.mark_unbounded_visual_upward(vid);

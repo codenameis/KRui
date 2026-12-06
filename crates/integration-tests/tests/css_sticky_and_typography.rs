@@ -230,7 +230,7 @@ fn position_sticky_clamps_during_scroll_with_zero_relayouts_and_accurate_hit_tes
         <div id="scroller" style="width: 200px; height: 120px; overflow-y: scroll;">
             <div style="height: 24px;">상단 배너</div>
             <div id="section" style="height: 220px;">
-                <button id="sticky_hdr" onclick="{on_hdr_click}"
+                <button id="sticky_hdr" onclick={on_hdr_click}
                         style="position: sticky; top: 10px; width: 180px; height: 30px; background-color: #2563eb; border: none;">
                     고정 헤더
                 </button>

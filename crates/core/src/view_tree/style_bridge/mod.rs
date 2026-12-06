@@ -3,6 +3,7 @@
 pub(crate) mod clip_path_resolve;
 pub(crate) mod clip_shape;
 pub(crate) mod content_box;
+pub(crate) mod content_visibility;
 pub(crate) mod insets;
 pub(crate) mod keyframes_driver;
 pub(crate) mod layout_modes;

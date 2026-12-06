@@ -47,6 +47,7 @@ mod font_face_extract;
 mod hybrid_iter;
 mod hybrid_style;
 mod keyframes_extract;
+mod layer_prelude;
 mod layout_to_taffy;
 mod lowering_cache;
 mod relative_invalidation;
@@ -56,9 +57,10 @@ mod taffy_cache;
 mod taffy_conv;
 
 pub use engine::StyloStyleEngine;
+pub use layer_prelude::build_effective_layer_prelude;
 use krui_style::{
-    ColorScheme, DisplayMode, Edges, ObjectFit, OverflowMode, PositionMode, ScrollbarWidth,
-    UserSelect,
+    ColorScheme, ContainIntrinsicSize, ContentVisibility, DisplayMode, Edges, ObjectFit,
+    OverflowMode, PositionMode, ScrollbarWidth, UserSelect,
 };
 pub use lowering_cache::StyloPerfCounters;
 use std::collections::HashMap;
@@ -79,6 +81,8 @@ pub struct BoxMeta {
     pub pointer_events_none: bool,
     pub object_fit: ObjectFit,
     pub user_select: UserSelect,
+    pub content_visibility: ContentVisibility,
+    pub contain_intrinsic_size: ContainIntrinsicSize,
 }
 
 /// Generational node handle inside [`StyloStyleEngine`]'s mirrored DOM tree.

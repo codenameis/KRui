@@ -1,9 +1,13 @@
 //! Type conversion and duck-typed field extension traits for [`super::Registry`].
 
-use super::{CallError, DynSignal, Value};
-use crate::{CanvasDraw, PointerHandler, WheelHandler};
-use krui_signals::{Computed, FastPathTransform, Signal};
+use super::{
+    infer_value_kind, ActionMeta, CallError, DynCommand, DynInputHandler, DynSignal, FieldMeta,
+    FieldRole, FieldValueKind, Value,
+};
+use crate::{CanvasDraw, PointerEvent, PointerHandler, WheelEvent, WheelHandler};
+use krui_signals::{Callback, Computed, FastPathTransform, Signal};
 use std::fmt;
+use std::rc::Rc;
 
 impl fmt::Debug for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -114,9 +118,9 @@ pub trait TryFromRegistryValue: Sized {
     fn try_from_registry_value(value: &Value) -> Option<Self>;
 }
 
-/// Duck-typed extension trait used by `#[view_model]` and `#[controller]` under `preview`
-/// to convert arbitrary struct fields (`Signal<T>`, `Computed<T>`, `Command`, nested `Registry`,
-/// `[Signal<f32>; N]`, or plain values) into [`Value`] and [`DynSignal`].
+/// Duck-typed extension trait used by `#[state_holder]` and `#[component]` under `preview`
+/// to convert arbitrary struct fields (`Signal<T>`, `Computed<T>`, `Callback<T>`, nested `Registry`,
+/// or plain values) into [`Value`], [`DynSignal`], and [`FieldMeta`].
 pub trait RegistryFieldExt {
     /// Reads the field as a [`Value`] if supported.
     fn registry_field_get(&self) -> Option<Value>;
@@ -125,10 +129,32 @@ pub trait RegistryFieldExt {
     fn registry_field_signal(&self) -> Option<DynSignal> {
         None
     }
+
+    /// Describes this field's role, value kind, and mutability for preview inspector tooling.
+    fn registry_field_meta(&self, name: &str, is_prop: bool) -> FieldMeta {
+        let val = self.registry_field_get();
+        let sig = self.registry_field_signal();
+        let role = if is_prop {
+            FieldRole::Prop
+        } else if matches!(val, Some(Value::Record(_))) {
+            FieldRole::Nested
+        } else if sig.is_some() {
+            FieldRole::Signal
+        } else {
+            FieldRole::Plain
+        };
+        let value_kind = val.as_ref().map_or(FieldValueKind::Unknown, infer_value_kind);
+        FieldMeta {
+            name: name.to_string(),
+            role,
+            value_kind,
+            writable: sig.is_some_and(|s| s.is_writable()),
+        }
+    }
 }
 
-/// Fallback method-dispatch trait so `#[controller]` on a `struct` works whether or not
-/// an accompanying `#[controller] impl` block is annotated.
+/// Fallback method-dispatch trait so `#[state_holder]` / `#[component]` on a `struct` works
+/// whether or not an accompanying annotated `impl` block exists.
 pub trait RegistryMethodDispatchFallback {
     /// Fallback method dispatch returning `None`.
     fn __krui_dispatch_method(
@@ -147,18 +173,28 @@ pub trait RegistryMethodDispatchFallback {
     ) -> Option<Result<Value, CallError>> {
         None
     }
+
+    /// Fallback inspector action list returning an empty list.
+    fn __krui_list_actions(&self) -> Vec<ActionMeta> {
+        Vec::new()
+    }
 }
 
 impl<T> RegistryMethodDispatchFallback for T {}
 
-/// Autoref-specialized probe wrapper used by `krui!` / `include_krui!` to register root variables
-/// in `ScopeRegistry` when `T: RegistryFieldExt` while ignoring raw local test closures.
+/// Autoref-specialized probe wrapper used by macros to extract registry handles and field metadata
+/// while gracefully ignoring uninspectable local helper fields or closures.
 pub struct ScopeFieldProbe<'a, T>(pub &'a T);
 
 impl<'a, T: RegistryFieldExt> ScopeFieldProbe<'a, T> {
     /// Extracts `(Option<DynSignal>, Option<Value>)` when `T: RegistryFieldExt`.
     pub fn probe_field(&self) -> (Option<DynSignal>, Option<Value>) {
         (self.0.registry_field_signal(), self.0.registry_field_get())
+    }
+
+    /// Extracts preview inspector metadata when `T: RegistryFieldExt`.
+    pub fn probe_field_meta(&self, name: &str, is_prop: bool) -> FieldMeta {
+        self.0.registry_field_meta(name, is_prop)
     }
 }
 
@@ -167,6 +203,20 @@ pub trait RegistryFieldFallback {
     /// Fallback returning `(None, None)`.
     fn probe_field(&self) -> (Option<DynSignal>, Option<Value>) {
         (None, None)
+    }
+
+    /// Fallback returning an opaque plain/prop [`FieldMeta`].
+    fn probe_field_meta(&self, name: &str, is_prop: bool) -> FieldMeta {
+        FieldMeta {
+            name: name.to_string(),
+            role: if is_prop {
+                FieldRole::Prop
+            } else {
+                FieldRole::Plain
+            },
+            value_kind: FieldValueKind::Unknown,
+            writable: false,
+        }
     }
 }
 
@@ -183,6 +233,19 @@ where
     fn registry_field_signal(&self) -> Option<DynSignal> {
         Some(DynSignal::from_signal(*self))
     }
+
+    fn registry_field_meta(&self, name: &str, is_prop: bool) -> FieldMeta {
+        FieldMeta {
+            name: name.to_string(),
+            role: if is_prop {
+                FieldRole::Prop
+            } else {
+                FieldRole::Signal
+            },
+            value_kind: infer_value_kind(&self.get().into_registry_value()),
+            writable: true,
+        }
+    }
 }
 
 impl<T> RegistryFieldExt for Computed<T>
@@ -195,6 +258,109 @@ where
 
     fn registry_field_signal(&self) -> Option<DynSignal> {
         Some(DynSignal::from_computed(*self))
+    }
+
+    fn registry_field_meta(&self, name: &str, is_prop: bool) -> FieldMeta {
+        FieldMeta {
+            name: name.to_string(),
+            role: if is_prop {
+                FieldRole::Prop
+            } else {
+                FieldRole::Computed
+            },
+            value_kind: infer_value_kind(&self.get().into_registry_value()),
+            writable: false,
+        }
+    }
+}
+
+impl RegistryFieldExt for Callback<()> {
+    fn registry_field_get(&self) -> Option<Value> {
+        let cb = *self;
+        Some(Value::Command(DynCommand::new(
+            Rc::new(move || cb.emit(())),
+            None,
+        )))
+    }
+
+    fn registry_field_meta(&self, name: &str, is_prop: bool) -> FieldMeta {
+        FieldMeta {
+            name: name.to_string(),
+            role: if is_prop {
+                FieldRole::Prop
+            } else {
+                FieldRole::Callback
+            },
+            value_kind: FieldValueKind::Callback,
+            writable: false,
+        }
+    }
+}
+
+impl RegistryFieldExt for Callback<String> {
+    fn registry_field_get(&self) -> Option<Value> {
+        let cb = *self;
+        Some(Value::InputHandler(DynInputHandler(Rc::new(
+            move |s: String| cb.emit(s),
+        ))))
+    }
+
+    fn registry_field_meta(&self, name: &str, is_prop: bool) -> FieldMeta {
+        FieldMeta {
+            name: name.to_string(),
+            role: if is_prop {
+                FieldRole::Prop
+            } else {
+                FieldRole::Callback
+            },
+            value_kind: FieldValueKind::Callback,
+            writable: false,
+        }
+    }
+}
+
+impl RegistryFieldExt for Callback<PointerEvent> {
+    fn registry_field_get(&self) -> Option<Value> {
+        let cb = *self;
+        Some(Value::PointerHandler(PointerHandler::new(move |ev| {
+            cb.emit(ev)
+        })))
+    }
+
+    fn registry_field_meta(&self, name: &str, is_prop: bool) -> FieldMeta {
+        FieldMeta {
+            name: name.to_string(),
+            role: if is_prop {
+                FieldRole::Prop
+            } else {
+                FieldRole::Callback
+            },
+            value_kind: FieldValueKind::Callback,
+            writable: false,
+        }
+    }
+}
+
+impl RegistryFieldExt for Callback<WheelEvent> {
+    fn registry_field_get(&self) -> Option<Value> {
+        let cb = *self;
+        Some(Value::WheelHandler(WheelHandler(Rc::new(move |ev| {
+            cb.emit(ev);
+            false
+        }))))
+    }
+
+    fn registry_field_meta(&self, name: &str, is_prop: bool) -> FieldMeta {
+        FieldMeta {
+            name: name.to_string(),
+            role: if is_prop {
+                FieldRole::Prop
+            } else {
+                FieldRole::Callback
+            },
+            value_kind: FieldValueKind::Callback,
+            writable: false,
+        }
     }
 }
 

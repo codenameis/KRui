@@ -11,9 +11,9 @@ struct OrderDeskViewModel {
     item_name: Signal<String>,
     quantity: Signal<i32>,
     final_total_text: Computed<String>,
-    approve_order_cmd: Command,
-    qty_dec_cmd: Command,
-    qty_inc_cmd: Command,
+    approve_order_cmd: Callback<()>,
+    qty_dec_cmd: Callback<()>,
+    qty_inc_cmd: Callback<()>,
 }
 
 impl OrderDeskViewModel {
@@ -37,9 +37,9 @@ impl OrderDeskViewModel {
                 .collect();
             format!("{}원", rev.chars().rev().collect::<String>())
         });
-        let approve_order_cmd = Command::new(move || approved_orders.update(|n| *n += 1));
-        let qty_dec_cmd = Command::new(move || quantity.update(|q| *q = (*q - 1).max(1)));
-        let qty_inc_cmd = Command::new(move || quantity.update(|q| *q += 1));
+        let approve_order_cmd = Callback::new(move |()| approved_orders.update(|n| *n += 1));
+        let qty_dec_cmd = Callback::new(move |()| quantity.update(|q| *q = (*q - 1).max(1)));
+        let qty_inc_cmd = Callback::new(move |()| quantity.update(|q| *q += 1));
         (
             (),
             Self {
@@ -70,10 +70,10 @@ impl OrderDeskViewModel {
                 r#"
                 <div style="display: flex; flex-direction: column; width: 900px; padding: 16px; gap: 10px">
                     <div style="display: flex; flex-direction: row; gap: 8px; align-items: center; transform: translate({spring_x}px, 0px)">
-                        <button id="increment-btn" onclick="{vm.approve_order_cmd}">승인: {vm.approved_orders}</button>
-                        <input id="live-input" bind:value="{vm.item_name}" style="width: 240px; height: 34px" />
-                        <button id="btn-qty-dec" onclick="{vm.qty_dec_cmd}">-1</button>
-                        <button id="btn-qty-inc" onclick="{vm.qty_inc_cmd}">+1</button>
+                        <button id="increment-btn" onclick={vm.approve_order_cmd}>승인: {vm.approved_orders}</button>
+                        <input id="live-input" bind:value={vm.item_name} style="width: 240px; height: 34px" />
+                        <button id="btn-qty-dec" onclick={vm.qty_dec_cmd}>-1</button>
+                        <button id="btn-qty-inc" onclick={vm.qty_inc_cmd}>+1</button>
                         <span>{vm.final_total_text}</span>
                     </div>
                     <input id="approver-pin" type="password" value="1234" style="width: 180px; height: 32px" />
@@ -201,15 +201,17 @@ fn transform_and_opacity_animation_120_frames_runs_zero_relayouts() {
 fn pattern_agnostic_core_supports_mvvm_mvc_and_elm_flux_equally() {
     reset_reactive_runtime();
 
-    #[view_model]
+    #[state_holder]
     #[derive(Clone, Debug, PartialEq)]
     struct TodoViewModelState {
-        completed_count: i32,
+        completed_count: Signal<i32>,
     }
-    let vm = TodoViewModelState { completed_count: 2 }.into_view_model();
-    let complete_cmd = Command::new({
+    let vm = TodoViewModelState {
+        completed_count: Signal::new(2),
+    };
+    let complete_cmd = Callback::new({
         let count_sig = vm.completed_count;
-        move || count_sig.update(|n| *n += 1)
+        move |()| count_sig.update(|n| *n += 1)
     });
     let on_mvvm_click = complete_cmd;
     let mvvm_count = vm.completed_count;
@@ -236,9 +238,9 @@ fn pattern_agnostic_core_supports_mvvm_mvc_and_elm_flux_equally() {
     let fragment = krui!(
         r#"
         <div style="display: flex; flex-direction: row; gap: 12px; width: 600px; height: 120px">
-            <button onclick="{on_mvvm_click}">MVVM: {mvvm_count}</button>
-            <button onclick="{on_mvc_click}">MVC: {mvc_balance}</button>
-            <button onclick="{on_elm_click}">Elm: {elm_state}</button>
+            <button onclick={on_mvvm_click}>MVVM: {mvvm_count}</button>
+            <button onclick={on_mvc_click}>MVC: {mvc_balance}</button>
+            <button onclick={on_elm_click}>Elm: {elm_state}</button>
         </div>
         "#
     );
@@ -266,7 +268,7 @@ fn m1_cursor_navigation_focus_clearing_and_live_hot_reload() {
         r#"
         <div style="display: flex; flex-direction: column; width: 600px; height: 400px; padding: 20px; background-color: #0f172a">
             <h1 id="title">원래 제목</h1>
-            <input id="edit-box" value="가나다라" oninput="{on_text_change}" />
+            <input id="edit-box" value="가나다라" oninput={on_text_change} />
         </div>
         "#
     );
@@ -355,7 +357,7 @@ fn developer_controlled_text_selection() {
         <div style="display: flex; flex-direction: column; width: 600px; height: 400px; padding: 20px">
             <span id="sel-span" selectable="true" style="height: 36px">선택가능한텍스트</span>
             <span id="lock-span" selectable="false" style="height: 36px">선택잠금텍스트</span>
-            <input id="inp" value="드래그복사테스트" oninput="{on_inp}" style="width: 300px; height: 40px" />
+            <input id="inp" value="드래그복사테스트" oninput={on_inp} style="width: 300px; height: 40px" />
         </div>
         "#
     );
@@ -393,14 +395,14 @@ fn phase6_bindings_transform_inheritance_and_page_transitions() {
     let text_sig = Signal::new("초기값".to_string());
     let qty_sig = Signal::new(1_i32);
 
-    let dec_cmd = Command::new(move || qty_sig.update(|q| *q -= 1)).when(move || qty_sig.get() > 1);
+    let dec_cmd = Callback::new(move |()| qty_sig.update(|q| *q -= 1));
 
-    #[controller]
+    #[state_holder]
     #[derive(Clone, Copy)]
     struct InlineController {
         qty: Signal<i32>,
     }
-    #[controller]
+    #[state_holder]
     impl InlineController {
         fn add_amount(&self, delta: i32) {
             self.qty.update(|q| *q += delta);
@@ -411,9 +413,9 @@ fn phase6_bindings_transform_inheritance_and_page_transitions() {
     let fragment = krui!(
         r#"
         <div direction="row" gap="16" width="760" height="240" style="transform: translate({parent_tx}px, 0px); opacity: {parent_opacity}">
-            <input id="twoway-input" width="220" height="44" bind:value="{text_sig}" />
-            <button id="dec-btn" width="120" height="44" onclick="{dec_cmd}">감소</button>
-            <button id="add-btn" width="120" height="44" onclick="{controller.add_amount(5)}">증가</button>
+            <input id="twoway-input" width="220" height="44" bind:value={text_sig} />
+            <button id="dec-btn" width="120" height="44" disabled={qty_sig <= 1} onclick={dec_cmd}>감소</button>
+            <button id="add-btn" width="120" height="44" onclick={controller.add_amount(5)}>증가</button>
         </div>
         "#
     );
@@ -510,7 +512,7 @@ fn a8_idle_control_flow_canvas_draw_size_and_external_wgpu_view() {
     let fragment = krui!(
         r#"
         <div direction="column" width="400" height="240">
-            <canvas id="c" width="280" height="140" ondraw="{draw}" />
+            <canvas id="c" width="280" height="140" ondraw={draw} />
         </div>
         "#
     );

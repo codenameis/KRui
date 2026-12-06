@@ -26,8 +26,8 @@ const INIT_BANNER: &str = "Material 3 기준 · 6개 카테고리 47개 기본 �
 const INIT_SNACK_MSG: &str = "기본 스낵바 알림이 표시되었습니다.";
 const INIT_PROGRESS_LABEL: &str = "진행률 64% (140 / 220px)";
 
-/// 4개 디자인 시스템과 6개 M3 컴포넌트 카테고리를 통합 제어하는 MVC 컨트롤러.
-#[controller]
+/// 4개 디자인 시스템과 6개 M3 컴포넌트 카테고리를 통합 제어하는 상태 홀더 컨트롤러.
+#[state_holder]
 #[derive(Clone)]
 pub struct GalleryController {
     /// 활성 사이트 섹션 (`0=Home, 1=Get started, 2=Styles, 3=Components, 4=Develop, 5=Foundations, 6=Blog`).
@@ -185,13 +185,13 @@ pub struct GalleryController {
     pub search_open: Signal<bool>,
     /// SearchView 필터링된 컴포넌트 목록.
     pub search_results: Signal<Vec<SearchCatalogRow>>,
-    /// SearchBar `<input oninput="...">`용 `InputCommand`.
-    pub on_search_input_cmd: InputCommand,
+    /// SearchBar `<input oninput={...}>`용 `Callback<String>`.
+    pub on_search_input_cmd: Callback<String>,
     /// Wave 4 `/specs` 필터 · `/styles` · `/foundations` 하위 라우트 컨트롤러.
     pub w4: Wave4RoutesController,
 }
 
-#[controller]
+#[state_holder]
 impl GalleryController {
     /// 좌측 `NavigationRail`로 사이트 최상위 섹션(`0..=6`)을 전환합니다.
     pub fn select_section(&self, sec: i32) {

@@ -50,7 +50,7 @@ fn mount_ime_test_tree(val: Signal<String>) -> ViewTree {
             <div direction="column" style="gap: 12px; padding: 12px;">
                 <div id="sc" class="scroller">
                     <div class="wide-pad">
-                        <input id="styled-inp" bind:value="{val}" />
+                        <input id="styled-inp" bind:value={val} />
                     </div>
                 </div>
                 <input id="tight-inp" />
@@ -304,7 +304,7 @@ fn mount_textarea_and_flex_align_tree(notes: Signal<String>) -> ViewTree {
             </style>
             <div direction="column" style="gap: 10px; padding: 12px;">
                 <input id="auto-h-inp" />
-                <textarea id="multi-ta" bind:value="{notes}"></textarea>
+                <textarea id="multi-ta" bind:value={notes}></textarea>
                 <div id="flex-left-box" class="flex-left">좌측</div>
             </div>
         "#

@@ -49,16 +49,18 @@ use compile_nodes::compile_expanded_roots;
 use components::ComponentExpander;
 use css_collect::CollectedStylesheets;
 pub use css_compact::compact_css_for_release;
-pub use expr::{parse_template_expr, BinaryOp, TemplateExpr, TemplateLit, UnaryOp};
+pub use expr::{
+    is_closure_expr_syntax, parse_template_expr, BinaryOp, TemplateExpr, TemplateLit, UnaryOp,
+};
 use html::parse_html_document;
 use html_lexer::{extract_style_and_typed_links, LinkKind};
 pub use interpolation::parse_interpolated_text_strict;
 pub use ir::{
-    CompiledAttrBinding, CompiledBoolAttr, CompiledButtonType, CompiledDocument,
-    CompiledDynamicSelectOption, CompiledFor, CompiledIf, CompiledIfBranch, CompiledInputType,
-    CompiledNode, CompiledNodeKind, CompiledRichSpan, CompiledSelectChild, CompiledSelectFor,
-    CompiledSelectOption, CompiledTextPart, HtmlTag, LayoutSlot, LayoutSlotBinding, PaintSlot,
-    PaintSlotBinding,
+    CompiledAttrBinding, CompiledBoolAttr, CompiledButtonType, CompiledComponentCall,
+    CompiledComponentProp, CompiledDocument, CompiledDynamicSelectOption, CompiledFor, CompiledIf,
+    CompiledIfBranch, CompiledInputType, CompiledNode, CompiledNodeKind, CompiledRichSpan,
+    CompiledSelectChild, CompiledSelectFor, CompiledSelectOption, CompiledTextPart, HtmlTag,
+    LayoutSlot, LayoutSlotBinding, PaintSlot, PaintSlotBinding,
 };
 use kit_loader::KitRegistry;
 pub use source_loader::VirtualBufferMap;
@@ -87,6 +89,16 @@ pub enum CompileWarningKind {
     CpuTierHeavyEffect,
 }
 
+/// Controls how unresolved uppercase component tags (`<MyComp />`) are handled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UnknownComponentPolicy {
+    /// Reject unresolved component tags at `.krui` compile time (default for standalone `.krui` validation).
+    #[default]
+    Reject,
+    /// Lower unresolved component tags into [`CompiledNodeKind::ComponentCall`] for Rust component resolution.
+    LowerToRustComponentCall,
+}
+
 /// Optional compiler behavior toggles.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CompileOptions {
@@ -100,6 +112,8 @@ pub struct CompileOptions {
     pub target_profile: Option<krui_style::TierProfile>,
     /// Preserves raw `@media (prefers-reduced-motion)` rules without attribute rewriting (`web` DOM).
     pub preserve_raw_media_queries: bool,
+    /// Controls unresolved uppercase `<Component>` tags (`Reject` vs `LowerToRustComponentCall`).
+    pub unknown_components: UnknownComponentPolicy,
 }
 
 /// Compile-time diagnostic emitted by the KRui markup/slot compiler.
@@ -349,6 +363,7 @@ fn compile_krui_with_options_inner(
             virtual_buffers,
             &mut collector,
             &mut external_component_paths,
+            options.unknown_components == UnknownComponentPolicy::LowerToRustComponentCall,
         )?;
         expander.expand_root_nodes(source, unexpanded_roots)?
     };

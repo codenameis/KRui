@@ -298,7 +298,7 @@ fn ordered_transforms_move_hit_test_and_korean_ime_cursor_during_keyframes() {
             <div id="root">
                 <div id="ord_a"></div>
                 <div id="ord_b"></div>
-                <button id="btn" onclick="{on_btn}">Hit</button>
+                <button id="btn" onclick={on_btn}>Hit</button>
                 <input id="edt" value="가" />
             </div>
             "#

@@ -11,6 +11,8 @@
 )]
 
 mod arena_types;
+mod callback;
+mod context;
 mod derived;
 mod for_key;
 mod frame_clock;
@@ -25,6 +27,11 @@ mod template_scalar;
 pub mod tokio_bridge;
 mod waker;
 
+pub use callback::Callback;
+pub use context::{
+    computed, effect, on_frame, provide_service, signal, try_use_service, use_service,
+    use_service_or_default, with_service,
+};
 pub use derived::{Computed, Effect};
 pub use for_key::{KruiEqProbe, KruiFallbackEq, KruiFallbackForKey, KruiForKey, KruiForKeyProbe};
 pub use frame_clock::{
@@ -33,8 +40,8 @@ pub use frame_clock::{
 };
 pub use runtime::{
     batch, current_scope_id, debug_stats, is_scope_alive, reset_reactive_runtime,
-    total_subscriber_executions, untracked, ComputedId, EffectId, RuntimeStats, Scope, ScopeId,
-    SignalId, SubscriberId,
+    total_subscriber_executions, untracked, CallbackId, ComputedId, EffectId, RuntimeStats, Scope,
+    ScopeId, SignalId, SubscriberId,
 };
 pub use session_hub::{
     current_runtime_id, current_wake_handle, ReactiveSession, RuntimeId, SessionWakeHandle,
@@ -95,6 +102,12 @@ impl<T: 'static> Copy for Signal<T> {}
 impl<T: 'static> PartialEq for Signal<T> {
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
+    }
+}
+
+impl<T: Default + 'static> Default for Signal<T> {
+    fn default() -> Self {
+        Self::new(T::default())
     }
 }
 

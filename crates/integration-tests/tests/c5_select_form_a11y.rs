@@ -35,7 +35,7 @@ fn select_keyboard_and_option_value() {
                 select { width: 220px; height: 34px; }
             </style>
             <div>
-                <select id="role-select" bind:value="{role_val}" onchange="{on_role_change}">
+                <select id="role-select" bind:value={role_val} onchange={on_role_change}>
                     <option value="design">Product Designer</option>
                     <option value="eng" selected>Systems Engineer</option>
                     <option value="pm">Technical PM</option>
@@ -99,10 +99,10 @@ fn form_required_validation_and_submit_once() {
                 form { display: flex; flex-direction: column; width: 420px; height: 320px; padding: 12px; gap: 8px; }
                 input, button { width: 200px; height: 32px; }
             </style>
-            <form id="signup-form" onsubmit="{on_form_submit}" onreset="{on_form_reset}">
-                <input id="name-inp" required bind:value="{user_name}" />
-                <input id="email-inp" type="email" required bind:value="{user_email}" />
-                <input id="terms-chk" type="checkbox" required bind:checked="{agreed}" />
+            <form id="signup-form" onsubmit={on_form_submit} onreset={on_form_reset}>
+                <input id="name-inp" required bind:value={user_name} />
+                <input id="email-inp" type="email" required bind:value={user_email} />
+                <input id="terms-chk" type="checkbox" required bind:checked={agreed} />
                 <button id="submit-btn" type="submit">제출</button>
                 <button id="reset-btn" type="reset">초기화</button>
             </form>
@@ -154,9 +154,9 @@ fn accesskit_adapter_handles_action_request() {
                 input, button { width: 200px; height: 32px; }
             </style>
             <div>
-                <input id="ak-input" bind:value="{title}" />
-                <input id="ak-slider" type="range" min="0" max="100" step="5" bind:value="{slider_val}" />
-                <button id="ak-btn" onclick="{on_btn_click}">실행</button>
+                <input id="ak-input" bind:value={title} />
+                <input id="ak-slider" type="range" min="0" max="100" step="5" bind:value={slider_val} />
+                <button id="ak-btn" onclick={on_btn_click}>실행</button>
             </div>
         "#
         )
@@ -338,7 +338,7 @@ fn password_drag_selection_delete_and_clipboard_block() {
                 input { width: 220px; height: 34px; }
             </style>
             <div>
-                <input id="pw-inp" type="password" bind:value="{pw}" />
+                <input id="pw-inp" type="password" bind:value={pw} />
             </div>
         "#
         )
@@ -406,7 +406,7 @@ fn textarea_multiline_ime_cursor_area_tracks_line_top() {
                 textarea { width: 260px; height: 96px; }
             </style>
             <div>
-                <textarea id="memo-area" bind:value="{memo}"></textarea>
+                <textarea id="memo-area" bind:value={memo}></textarea>
             </div>
         "#
         )

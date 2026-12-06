@@ -140,7 +140,7 @@ fn rtl_caret_matches_visual_order() {
 fn scrollbar_drag_updates_scroll_y() {
     let scroll_fires = Rc::new(Cell::new(0u32));
     let sc = scroll_fires.clone();
-    let on_scroll = Command::new(move || sc.set(sc.get() + 1));
+    let on_scroll = Callback::new(move |()| sc.set(sc.get() + 1));
 
     let view = krui!(
         r#"
@@ -148,7 +148,7 @@ fn scrollbar_drag_updates_scroll_y() {
             div.viewport { width: 200px; height: 100px; overflow-y: scroll; padding: 4px; }
             div.row { width: 160px; height: 50px; margin: 4px; }
         </style>
-        <div id="vp" class="viewport" onscroll="{on_scroll}">
+        <div id="vp" class="viewport" onscroll={on_scroll}>
             <div class="row">Row 1</div>
             <div class="row">Row 2</div>
             <div class="row">Row 3</div>
@@ -249,7 +249,7 @@ fn css_flex_wrap_and_textarea_multiline_ime_underline_end_to_end() {
                 <span id="c2" class="chip">B</span>
                 <span id="c3" class="chip">C</span>
             </div>
-            <textarea id="ed" bind:value="{notes}"></textarea>
+            <textarea id="ed" bind:value={notes}></textarea>
         </div>
         "#
     );

@@ -124,15 +124,15 @@ fn p0_9_dsl_parses_if_else_for_empty_escaped_braces_and_single_pass_entities() {
     let src = r#"
         <div>
             <span>중괄호 이스케이프: {{hello}} &amp;lt; &nbsp;</span>
-            <if test="{vm.is_logged_in}">
+            <if test={vm.is_logged_in}>
                 <p>환영합니다</p>
-            <else-if test="{vm.is_loading}">
+            <else-if test={vm.is_loading}>
                 <p>로딩 중...</p>
             <else>
                 <button disabled>로그인</button>
             </if>
             <ul>
-                <for each="{item in vm.items}" key="{item.id}">
+                <for each={item in vm.items} key={item.id}>
                     <li>{item.title}</li>
                 </for>
                 <empty>
@@ -178,7 +178,7 @@ fn p0_9_dsl_parses_if_else_for_empty_escaped_braces_and_single_pass_entities() {
 #[test]
 fn a7_rejects_missing_for_key_invalid_var_unclosed_comments_and_attr_conflicts() {
     let err_for =
-        compile_krui_source(r#"<ul><for each="{item in items}"><li>{item}</li></for></ul>"#)
+        compile_krui_source(r#"<ul><for each={item in items}><li>{item}</li></for></ul>"#)
             .expect_err("missing key must fail");
     assert!(err_for.message.contains("key"));
 
@@ -187,7 +187,7 @@ fn a7_rejects_missing_for_key_invalid_var_unclosed_comments_and_attr_conflicts()
     assert!(compile_krui_source(r#"<!-- unclosed comment <div></div>"#).is_err());
 
     let err_for_var = compile_krui_source(
-        r#"<ul><for each="{123 in items}" key="{item.id}"><li>x</li></for></ul>"#,
+        r#"<ul><for each={123 in items} key={item.id}><li>x</li></for></ul>"#,
     )
     .expect_err("invalid item_var must fail");
     assert!(err_for_var
@@ -203,14 +203,14 @@ fn a7_rejects_missing_for_key_invalid_var_unclosed_comments_and_attr_conflicts()
 
     let err_unbraced = compile_krui_source(r#"<button onclick="vm.save">Save</button>"#)
         .expect_err("unbraced onclick must fail");
-    assert!(err_unbraced.message.contains("requires `{...}` braces"));
+    assert!(err_unbraced.message.contains("must use unquoted `onclick={expr}`"));
 
     for bad_src in [
         r#"<div selectable="banana"></div>"#,
         r#"<input type="color" />"#,
         r#"<div type="text"></div>"#,
         r#"<div class="a" class="b"></div>"#,
-        r#"<input bind:value="{vm.x}" value="hi" />"#,
+        r#"<input bind:value={vm.x} value="hi" />"#,
     ] {
         assert!(
             compile_krui_source(bad_src).is_err(),
@@ -303,19 +303,19 @@ fn b1_template_expr_allows_and_forbids_grammar_table() {
             "Closures are forbidden",
         ),
         (
-            "<div>\n  <button onclick=\"{match x}\">x</button>\n</div>",
+            "<div>\n  <button onclick={match x}>x</button>\n</div>",
             "Rust keyword `match` is forbidden",
         ),
         (
-            "<div>\n  <button onclick=\"{if a}\">x</button>\n</div>",
+            "<div>\n  <button onclick={if a}>x</button>\n</div>",
             "Rust keyword `if` is forbidden",
         ),
         (
-            "<div>\n  <button onclick=\"{{ let a = 1; a }}\">x</button>\n</div>",
+            "<div>\n  <button onclick={{ let a = 1; a }}>x</button>\n</div>",
             "Block expressions are forbidden",
         ),
         (
-            "<div>\n  <button onclick=\"{foo(1)}\">x</button>\n</div>",
+            "<div>\n  <button onclick={foo(1)}>x</button>\n</div>",
             "Standalone function call `foo(...)` is forbidden",
         ),
         (
@@ -357,8 +357,8 @@ fn b3_compiled_document_round_trips_gallery_and_rejects_version_mismatch() {
     assert_eq!(compiled, decoded, "round-trip IR mismatch");
 
     let cf_src = r#"<style>:root { --app-gap: 14px; } .row { gap: var(--app-gap); }</style>
-        <div class="row"><if test="{vm.ok}"><p>{vm.name}</p><else><button onclick="{vm.login}">Go</button></if>
-        <ul><for each="{item in vm.items}" key="{item.id}"><li>{item.title}</li></for><empty><li>Empty</li></empty></ul></div>"#;
+        <div class="row"><if test={vm.ok}><p>{vm.name}</p><else><button onclick={vm.login}>Go</button></if>
+        <ul><for each={item in vm.items} key={item.id}><li>{item.title}</li></for><empty><li>Empty</li></empty></ul></div>"#;
     let cf_doc = compile_krui_source(cf_src).expect("compile control flow");
     let cf_bytes = encode_compiled_document(&cf_doc).expect("encode control flow");
     assert_eq!(decode_compiled_document(&cf_bytes).expect("decode"), cf_doc);

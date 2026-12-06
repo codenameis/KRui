@@ -22,7 +22,7 @@ fn krui_kit_dialog_loads_shared_buttons_css_once_without_selection_css() {
 <link rel="krui-preset" href="krui://preset/unstyled" />
 <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
 <link rel="stylesheet" href="pkg://krui-ui/themes/material.css" />
-<Dialog open="{true}" title="Confirm">Body</Dialog>
+<Dialog open={true} title="Confirm">Body</Dialog>
 "#;
     let doc = compile_krui_source_from_path(&app_krui, src).expect("compile Dialog with krui-ui");
     let joined = doc.stylesheets.join("\n");

@@ -70,23 +70,34 @@ pub(crate) fn analyze_element_inline_style(
                 continue;
             }
             let decl_off = *attr_off + rel_off + colon + 1;
-            if try_classify_fast_slot(
+            process_dynamic_style_decl(
                 source,
                 decl_off,
                 tag,
                 (&prop, val),
+                &mut dynamic_decls,
                 &mut paint_bindings,
                 &mut layout_bindings,
                 &mut warnings,
-            )? {
-                continue;
-            }
-            let _ = parse_interpolated_text_strict(source, decl_off, val)?;
-            if is_layout_cliff_prop(&prop) && is_frame_driven_signal(val, val) {
-                warnings.push(build_layout_cliff_warning(tag, &prop, val));
-            }
-            dynamic_decls.push((decl_off, format!("{prop}: {val}")));
+            )?;
         }
+    }
+    for (prop, val, decl_off) in &attrs.style_directives {
+        if prop == "flex-direction" {
+            explicit_flex_dir = true;
+        } else if prop == "align-items" {
+            explicit_align_items = true;
+        }
+        process_dynamic_style_decl(
+            source,
+            *decl_off,
+            tag,
+            (prop.as_str(), val.as_str()),
+            &mut dynamic_decls,
+            &mut paint_bindings,
+            &mut layout_bindings,
+            &mut warnings,
+        )?;
     }
 
     let (static_inline_style, dynamic_inline_style_parts) =
@@ -402,8 +413,77 @@ fn push_transform_fn_slots(
                     && push_single(extract_px_hole(parts[1])?, PaintSlot::TranslateY, out),
             )
         }
+        "translate3d" => push_translate3d_slots(arg, out),
         _ => Ok(false),
     }
+}
+
+fn is_static_zero_px(part: &str) -> bool {
+    let trimmed = part.trim();
+    let num = trimmed.strip_suffix("px").unwrap_or(trimmed).trim();
+    num.parse::<f32>().ok().is_some_and(|v| v == 0.0)
+}
+
+fn push_translate3d_slots(arg: &str, out: &mut Vec<PaintSlotBinding>) -> Result<bool, CompileError> {
+    let parts: Vec<&str> = arg.split(',').map(str::trim).collect();
+    if parts.len() != 3 {
+        return Ok(false);
+    }
+    let start_len = out.len();
+    let mut has_dynamic = false;
+    for (part, slot) in [
+        (parts[0], PaintSlot::TranslateX),
+        (parts[1], PaintSlot::TranslateY),
+        (parts[2], PaintSlot::TranslateZ),
+    ] {
+        if is_static_zero_px(part) {
+            continue;
+        }
+        if push_single(extract_px_hole(part)?, slot, out) {
+            has_dynamic = true;
+            continue;
+        }
+        out.truncate(start_len);
+        return Ok(false);
+    }
+    if !has_dynamic {
+        out.truncate(start_len);
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper shares dynamic inline style & style:* directive pipeline"
+)]
+fn process_dynamic_style_decl(
+    source: &str,
+    decl_off: usize,
+    tag: HtmlTag,
+    (prop, val): (&str, &str),
+    dynamic_decls: &mut Vec<(usize, String)>,
+    paint_bindings: &mut Vec<PaintSlotBinding>,
+    layout_bindings: &mut Vec<LayoutSlotBinding>,
+    warnings: &mut Vec<CompileWarning>,
+) -> Result<(), CompileError> {
+    if try_classify_fast_slot(
+        source,
+        decl_off,
+        tag,
+        (prop, val),
+        paint_bindings,
+        layout_bindings,
+        warnings,
+    )? {
+        return Ok(());
+    }
+    let _ = parse_interpolated_text_strict(source, decl_off, val)?;
+    if is_layout_cliff_prop(prop) && is_frame_driven_signal(val, val) {
+        warnings.push(build_layout_cliff_warning(tag, prop, val));
+    }
+    dynamic_decls.push((decl_off, format!("{prop}: {val}")));
+    Ok(())
 }
 
 fn push_single(

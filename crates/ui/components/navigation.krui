@@ -203,111 +203,111 @@
 }
 </style>
 
-<template name="TopAppBar" variant="small" title="" subtitle="" id="" class="">
-    <header id="{id}" class="krui-ui-topbar krui-ui-topbar-{variant} {class}">
+<component name="TopAppBar" variant="small" title="" subtitle="" id="" class="">
+    <header id={id} class="krui-ui-topbar krui-ui-topbar-{variant} {class}">
         <div class="krui-ui-bar-actions"><slot name="navigation"/></div>
         <div class="krui-ui-bar-titles">
-            <if test="{title != ''}"><span class="krui-ui-bar-title">{title}</span></if>
-            <if test="{subtitle != ''}"><span class="krui-ui-bar-sub">{subtitle}</span></if>
+            <if test={title != ''}><span class="krui-ui-bar-title">{title}</span></if>
+            <if test={subtitle != ''}><span class="krui-ui-bar-sub">{subtitle}</span></if>
             <slot/>
         </div>
         <div class="krui-ui-bar-actions"><slot name="actions"/></div>
     </header>
-</template>
+</component>
 
-<template name="BottomAppBar" id="" class="">
-    <footer id="{id}" class="krui-ui-bottombar {class}">
+<component name="BottomAppBar" id="" class="">
+    <footer id={id} class="krui-ui-bottombar {class}">
         <div class="krui-ui-bar-actions"><slot/></div>
         <div class="krui-ui-bar-actions"><slot name="fab"/></div>
     </footer>
-</template>
+</component>
 
-<template name="NavigationBar" id="" class="">
-    <div id="{id}" class="krui-ui-navbar {class}"><slot/></div>
-</template>
+<component name="NavigationBar" id="" class="">
+    <div id={id} class="krui-ui-navbar {class}"><slot/></div>
+</component>
 
-<template name="NavigationBarItem" label="" icon="" badge="" selected="{false}" onclick="" id="" class="" title="">
-    <button type="button" id="{id}" class="krui-ui-nav-item krui-ui-selected-{selected} {class}" title="{title}" onclick="{onclick}">
+<component name="NavigationBarItem" label="" icon="" badge="" selected={false} onclick="" id="" class="" title="">
+    <button type="button" id={id} class="krui-ui-nav-item krui-ui-selected-{selected} {class}" title={title} onclick={onclick}>
         <span class="krui-ui-nav-main">
             <slot name="icon"/>
-            <if test="{icon != ''}"><span>{icon}</span></if>
+            <if test={icon != ''}><span>{icon}</span></if>
             <span>{label}</span>
             <slot/>
         </span>
-        <if test="{badge != ''}"><span class="krui-ui-nav-badge">{badge}</span></if>
+        <if test={badge != ''}><span class="krui-ui-nav-badge">{badge}</span></if>
     </button>
-</template>
+</component>
 
-<template name="NavigationRail" id="" class="">
-    <section id="{id}" class="krui-ui-navrail {class}">
+<component name="NavigationRail" id="" class="">
+    <section id={id} class="krui-ui-navrail {class}">
         <slot name="header"/>
         <slot/>
         <slot name="footer"/>
     </section>
-</template>
+</component>
 
-<template name="NavigationRailItem" label="" icon="" badge="" selected="{false}" onclick="" id="" class="" title="">
-    <button type="button" id="{id}" class="krui-ui-nav-item krui-ui-selected-{selected} {class}" title="{title}" onclick="{onclick}">
+<component name="NavigationRailItem" label="" icon="" badge="" selected={false} onclick="" id="" class="" title="">
+    <button type="button" id={id} class="krui-ui-nav-item krui-ui-selected-{selected} {class}" title={title} onclick={onclick}>
         <span class="krui-ui-nav-main">
             <slot name="icon"/>
-            <if test="{icon != ''}"><span>{icon}</span></if>
+            <if test={icon != ''}><span>{icon}</span></if>
             <span>{label}</span>
             <slot/>
         </span>
-        <if test="{badge != ''}"><span class="krui-ui-nav-badge">{badge}</span></if>
+        <if test={badge != ''}><span class="krui-ui-nav-badge">{badge}</span></if>
     </button>
-</template>
+</component>
 
-<template name="NavigationDrawer" title="" id="" class="">
-    <section id="{id}" class="krui-ui-navdrawer {class}">
-        <if test="{title != ''}"><span class="krui-ui-bar-title">{title}</span></if>
+<component name="NavigationDrawer" title="" id="" class="">
+    <section id={id} class="krui-ui-navdrawer {class}">
+        <if test={title != ''}><span class="krui-ui-bar-title">{title}</span></if>
         <slot name="header"/>
         <slot/>
     </section>
-</template>
+</component>
 
-<template name="NavigationDrawerItem" label="" icon="" badge="" selected="{false}" onclick="" id="" class="" title="">
-    <button type="button" id="{id}" class="krui-ui-nav-item krui-ui-selected-{selected} {class}" title="{title}" onclick="{onclick}">
+<component name="NavigationDrawerItem" label="" icon="" badge="" selected={false} onclick="" id="" class="" title="">
+    <button type="button" id={id} class="krui-ui-nav-item krui-ui-selected-{selected} {class}" title={title} onclick={onclick}>
         <span class="krui-ui-nav-main">
             <slot name="icon"/>
-            <if test="{icon != ''}"><span>{icon}</span></if>
+            <if test={icon != ''}><span>{icon}</span></if>
             <span>{label}</span>
             <slot/>
         </span>
-        <if test="{badge != ''}"><span class="krui-ui-nav-badge">{badge}</span></if>
+        <if test={badge != ''}><span class="krui-ui-nav-badge">{badge}</span></if>
     </button>
-</template>
+</component>
 
-<template name="Tabs" variant="primary" id="" class="">
-    <div id="{id}" class="krui-ui-tabs krui-ui-tabs-{variant} {class}"><slot/></div>
-</template>
+<component name="Tabs" variant="primary" id="" class="">
+    <div id={id} class="krui-ui-tabs krui-ui-tabs-{variant} {class}"><slot/></div>
+</component>
 
-<template name="Tab" label="" icon="" variant="primary" selected="{false}" onclick="" id="" class="" title="">
-    <button type="button" id="{id}" class="krui-ui-tab krui-ui-tab-{variant} krui-ui-selected-{selected} {class}" title="{title}" onclick="{onclick}">
+<component name="Tab" label="" icon="" variant="primary" selected={false} onclick="" id="" class="" title="">
+    <button type="button" id={id} class="krui-ui-tab krui-ui-tab-{variant} krui-ui-selected-{selected} {class}" title={title} onclick={onclick}>
         <slot name="icon"/>
-        <if test="{icon != ''}"><span>{icon}</span></if>
+        <if test={icon != ''}><span>{icon}</span></if>
         <span>{label}<slot/></span>
     </button>
-</template>
+</component>
 
-<template name="Menu" open="{false}" id="" class="">
-    <if test="{open}">
-        <div id="{id}" class="krui-ui-menu {class}"><slot/></div>
+<component name="Menu" open={false} id="" class="">
+    <if test={open}>
+        <div id={id} class="krui-ui-menu {class}"><slot/></div>
     </if>
-</template>
+</component>
 
-<template name="MenuItem" label="" leading="" trailing="" selected="{false}" disabled="{false}" onclick="" id="" class="" title="">
-    <button type="button" id="{id}" class="krui-ui-menu-item krui-ui-selected-{selected} {class}" title="{title}" disabled="{disabled}" onclick="{onclick}">
+<component name="MenuItem" label="" leading="" trailing="" selected={false} disabled={false} onclick="" id="" class="" title="">
+    <button type="button" id={id} class="krui-ui-menu-item krui-ui-selected-{selected} {class}" title={title} disabled={disabled} onclick={onclick}>
         <span class="krui-ui-nav-main">
             <slot name="icon"/>
-            <if test="{leading != ''}"><span>{leading}</span></if>
+            <if test={leading != ''}><span>{leading}</span></if>
             <span>{label}</span>
             <slot/>
         </span>
-        <if test="{trailing != ''}"><span class="krui-ui-bar-sub">{trailing}</span></if>
+        <if test={trailing != ''}><span class="krui-ui-bar-sub">{trailing}</span></if>
     </button>
-</template>
+</component>
 
-<template name="Toolbar" variant="docked" id="" class="">
-    <div id="{id}" class="krui-ui-toolbar krui-ui-toolbar-{variant} {class}"><slot/></div>
-</template>
+<component name="Toolbar" variant="docked" id="" class="">
+    <div id={id} class="krui-ui-toolbar krui-ui-toolbar-{variant} {class}"><slot/></div>
+</component>

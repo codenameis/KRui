@@ -296,110 +296,110 @@
 }
 </style>
 
-<template name="Card" variant="elevated" title="" subtitle="" onclick="" id="" class="">
-    <section id="{id}" class="krui-ui-card krui-ui-card-{variant} {class}" onclick="{onclick}">
-        <if test="{title != ''}">
+<component name="Card" variant="elevated" title="" subtitle="" onclick="" id="" class="">
+    <section id={id} class="krui-ui-card krui-ui-card-{variant} {class}" onclick={onclick}>
+        <if test={title != ''}>
             <div class="krui-ui-card-head">
                 <span class="krui-ui-card-title">{title}</span>
-                <if test="{subtitle != ''}"><span class="krui-ui-card-sub">{subtitle}</span></if>
+                <if test={subtitle != ''}><span class="krui-ui-card-sub">{subtitle}</span></if>
             </div>
         </if>
         <slot name="header"/>
         <div class="krui-ui-card-body"><slot/></div>
         <div class="krui-ui-card-actions"><slot name="actions"/></div>
     </section>
-</template>
+</component>
 
-<template name="Divider" vertical="{false}" inset="{false}" id="" class="">
-    <div id="{id}" class="krui-ui-divider krui-ui-div-v-{vertical} krui-ui-div-inset-{inset} {class}"></div>
-</template>
+<component name="Divider" vertical={false} inset={false} id="" class="">
+    <div id={id} class="krui-ui-divider krui-ui-div-v-{vertical} krui-ui-div-inset-{inset} {class}"></div>
+</component>
 
-<template name="List" id="" class="">
-    <ul id="{id}" class="krui-ui-list {class}"><slot/></ul>
-</template>
+<component name="List" id="" class="">
+    <ul id={id} class="krui-ui-list {class}"><slot/></ul>
+</component>
 
-<template name="ListItem" headline="" supporting="" trailing="" selected="{false}" disabled="{false}" onclick="" id="" class="" title="">
-    <li id="{id}" class="krui-ui-list-item {class}" title="{title}">
-        <button type="button" class="krui-ui-list-btn krui-ui-selected-{selected}" disabled="{disabled}" onclick="{onclick}">
+<component name="ListItem" headline="" supporting="" trailing="" selected={false} disabled={false} onclick="" id="" class="" title="">
+    <li id={id} class="krui-ui-list-item {class}" title={title}>
+        <button type="button" class="krui-ui-list-btn krui-ui-selected-{selected}" disabled={disabled} onclick={onclick}>
             <slot name="leading"/>
             <div class="krui-ui-list-text">
-                <if test="{headline != ''}"><span class="krui-ui-list-headline">{headline}</span></if>
-                <if test="{supporting != ''}"><span class="krui-ui-list-sub">{supporting}</span></if>
+                <if test={headline != ''}><span class="krui-ui-list-headline">{headline}</span></if>
+                <if test={supporting != ''}><span class="krui-ui-list-sub">{supporting}</span></if>
                 <slot/>
             </div>
-            <if test="{trailing != ''}"><span class="krui-ui-list-trailing">{trailing}</span></if>
+            <if test={trailing != ''}><span class="krui-ui-list-trailing">{trailing}</span></if>
             <slot name="trailing"/>
         </button>
     </li>
-</template>
+</component>
 
-<template name="Carousel" offset_px="0" title="" indicator="" prev_label="이전" next_label="다음" on_prev="" on_next="" id="" class="">
-    <section id="{id}" class="krui-ui-carousel {class}">
+<component name="Carousel" offset_px="0" title="" indicator="" prev_label="이전" next_label="다음" on_prev="" on_next="" id="" class="">
+    <section id={id} class="krui-ui-carousel {class}">
         <div class="krui-ui-carousel-bar">
             <span class="krui-ui-carousel-title">{title} {indicator}</span>
             <div class="krui-ui-carousel-nav">
-                <button type="button" class="krui-ui-btn krui-ui-btn-outlined" onclick="{on_prev}">{prev_label}</button>
-                <button type="button" class="krui-ui-btn krui-ui-btn-outlined" onclick="{on_next}">{next_label}</button>
+                <button type="button" class="krui-ui-btn krui-ui-btn-outlined" onclick={on_prev}>{prev_label}</button>
+                <button type="button" class="krui-ui-btn krui-ui-btn-outlined" onclick={on_next}>{next_label}</button>
             </div>
         </div>
         <div class="krui-ui-carousel-viewport">
             <div class="krui-ui-carousel-track" style="transform: translateX({offset_px}px);"><slot/></div>
         </div>
     </section>
-</template>
+</component>
 
-<template name="CarouselItem" title="" subtitle="" onclick="" id="" class="">
-    <section id="{id}" class="krui-ui-carousel-item {class}" onclick="{onclick}">
-        <if test="{title != ''}"><span class="krui-ui-card-title">{title}</span></if>
-        <if test="{subtitle != ''}"><span class="krui-ui-card-sub">{subtitle}</span></if>
+<component name="CarouselItem" title="" subtitle="" onclick="" id="" class="">
+    <section id={id} class="krui-ui-carousel-item {class}" onclick={onclick}>
+        <if test={title != ''}><span class="krui-ui-card-title">{title}</span></if>
+        <if test={subtitle != ''}><span class="krui-ui-card-sub">{subtitle}</span></if>
         <slot/>
     </section>
-</template>
+</component>
 
-<template name="Dialog" open="{false}" title="" icon="" confirm_label="확인" dismiss_label="취소" on_confirm="" on_dismiss="" id="" class="">
-    <section id="{id}" class="krui-ui-dialog-card krui-ui-open-{open} {class}" data-open="{open}">
+<component name="Dialog" open={false} title="" icon="" confirm_label="확인" dismiss_label="취소" on_confirm="" on_dismiss="" id="" class="">
+    <section id={id} class="krui-ui-dialog-card krui-ui-open-{open} {class}" data-open={open}>
         <div class="krui-ui-sheet-head">
             <span class="krui-ui-dialog-title-row">
                 <slot name="icon"/>
-                <if test="{icon != ''}"><span>{icon}</span></if>
+                <if test={icon != ''}><span>{icon}</span></if>
                 <span class="krui-ui-dialog-title">{title}</span>
             </span>
         </div>
         <div class="krui-ui-card-body"><slot/></div>
         <div class="krui-ui-dialog-actions">
             <slot name="actions"/>
-            <if test="{dismiss_label != ''}">
-                <button type="button" class="krui-ui-btn krui-ui-btn-text" onclick="{on_dismiss}">{dismiss_label}</button>
+            <if test={dismiss_label != ''}>
+                <button type="button" class="krui-ui-btn krui-ui-btn-text" onclick={on_dismiss}>{dismiss_label}</button>
             </if>
-            <if test="{confirm_label != ''}">
-                <button type="button" class="krui-ui-btn krui-ui-btn-filled" onclick="{on_confirm}">{confirm_label}</button>
+            <if test={confirm_label != ''}>
+                <button type="button" class="krui-ui-btn krui-ui-btn-filled" onclick={on_confirm}>{confirm_label}</button>
             </if>
         </div>
     </section>
-</template>
+</component>
 
-<template name="BottomSheet" open="{false}" title="" dismiss_label="닫기" on_dismiss="" id="" class="">
-    <section id="{id}" class="krui-ui-sheet krui-ui-open-{open} {class}" data-open="{open}">
+<component name="BottomSheet" open={false} title="" dismiss_label="닫기" on_dismiss="" id="" class="">
+    <section id={id} class="krui-ui-sheet krui-ui-open-{open} {class}" data-open={open}>
         <div class="krui-ui-sheet-handle-row"><div class="krui-ui-sheet-handle"></div></div>
         <div class="krui-ui-sheet-head">
             <span class="krui-ui-sheet-title">{title}</span>
-            <if test="{dismiss_label != ''}">
-                <button type="button" class="krui-ui-btn krui-ui-btn-text" onclick="{on_dismiss}">{dismiss_label}</button>
+            <if test={dismiss_label != ''}>
+                <button type="button" class="krui-ui-btn krui-ui-btn-text" onclick={on_dismiss}>{dismiss_label}</button>
             </if>
         </div>
         <div class="krui-ui-card-body"><slot/></div>
     </section>
-</template>
+</component>
 
-<template name="SideSheet" open="{false}" title="" position="end" dismiss_label="닫기" on_dismiss="" id="" class="">
-    <section id="{id}" class="krui-ui-sheet krui-ui-side-{position} krui-ui-open-{open} {class}" data-open="{open}">
+<component name="SideSheet" open={false} title="" position="end" dismiss_label="닫기" on_dismiss="" id="" class="">
+    <section id={id} class="krui-ui-sheet krui-ui-side-{position} krui-ui-open-{open} {class}" data-open={open}>
         <div class="krui-ui-sheet-head">
             <span class="krui-ui-sheet-title">{title}</span>
-            <if test="{dismiss_label != ''}">
-                <button type="button" class="krui-ui-btn krui-ui-btn-text" onclick="{on_dismiss}">{dismiss_label}</button>
+            <if test={dismiss_label != ''}>
+                <button type="button" class="krui-ui-btn krui-ui-btn-text" onclick={on_dismiss}>{dismiss_label}</button>
             </if>
         </div>
         <div class="krui-ui-card-body"><slot/></div>
         <div class="krui-ui-card-actions"><slot name="actions"/></div>
     </section>
-</template>
+</component>

@@ -1,20 +1,73 @@
 //! Component prop parsing, `<slot/>` splicing, and `{prop}` expression substitution.
 
 use crate::component_slots::SlotBindings;
-use crate::expr::{parse_template_expr, BinaryOp, TemplateExpr, TemplateLit};
-use crate::html::{RawAttr, RawHtmlNode, RawIfBranch};
+use crate::expr::{is_closure_expr_syntax, parse_template_expr, BinaryOp, TemplateExpr, TemplateLit};
+use crate::html::{AttrSyntax, RawAttr, RawHtmlNode, RawIfBranch};
 use crate::html_lexer::scan_template_expr_hole;
-use crate::interpolation::{is_valid_rust_ident, parse_interpolated_text_strict};
+use crate::interpolation::{
+    ensure_no_pure_braced_in_quotes, extract_braced_inner, is_valid_rust_ident,
+    parse_interpolated_text_strict,
+};
 use crate::{CompileError, CompiledTextPart};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ParsedComponentProps {
+    pub(crate) values: HashMap<String, TemplateExpr>,
+    pub(crate) two_way_props: HashSet<String>,
+}
 
 pub(crate) fn parse_component_props(
     source: &str,
     comp_name: &str,
     attrs: &[RawAttr],
-) -> Result<HashMap<String, TemplateExpr>, CompileError> {
-    let mut map = HashMap::with_capacity(attrs.len());
-    for (k, v, had_equals, attr_offset) in attrs {
+) -> Result<ParsedComponentProps, CompileError> {
+    let mut out = ParsedComponentProps::default();
+    for (k, v, syntax, attr_offset) in attrs {
+        if matches!(
+            k.as_str(),
+            "bind_value" | "bind-value" | "bind_checked" | "bind-checked"
+        ) {
+            let canonical = if k.contains("value") {
+                "bind:value"
+            } else {
+                "bind:checked"
+            };
+            return Err(CompileError::at_offset(
+                source,
+                *attr_offset,
+                format!("Legacy prop `{k}` on `<{comp_name}>` is removed; use `{canonical}={{...}}`"),
+            ));
+        }
+        if k.starts_with("on:") {
+            let suggested = k.strip_prefix("on:").unwrap_or("");
+            return Err(CompileError::at_offset(
+                source,
+                *attr_offset,
+                format!("Legacy event prop `{k}` on `<{comp_name}>` is removed; use `on{suggested}={{...}}`"),
+            ));
+        }
+        if let Some(target_prop) = k.strip_prefix("bind:") {
+            if *syntax != AttrSyntax::Braced {
+                return Err(CompileError::at_offset(
+                    source,
+                    *attr_offset,
+                    format!("Two-way prop `{k}` on `<{comp_name}>` must use `{k}={{expr}}` without quotes"),
+                ));
+            }
+            if !is_valid_rust_ident(target_prop) {
+                return Err(CompileError::at_offset(
+                    source,
+                    *attr_offset,
+                    format!("Invalid prop name `{k}` on component `<{comp_name}>`"),
+                ));
+            }
+            let inner = extract_braced_inner(source, *attr_offset, k, v)?;
+            let expr = parse_template_expr(source, *attr_offset, inner)?;
+            out.two_way_props.insert(target_prop.to_string());
+            out.values.insert(target_prop.to_string(), expr);
+            continue;
+        }
         if !is_valid_rust_ident(k) {
             return Err(CompileError::at_offset(
                 source,
@@ -24,15 +77,27 @@ pub(crate) fn parse_component_props(
                 ),
             ));
         }
-        let expr = if !*had_equals {
-            TemplateExpr::Literal(TemplateLit::Bool(true))
-        } else {
-            let parts = parse_interpolated_text_strict(source, *attr_offset, v)?;
-            parts_to_prop_expr(parts)
+        ensure_no_pure_braced_in_quotes(source, *attr_offset, k, v, *syntax)?;
+        let expr = match *syntax {
+            AttrSyntax::BareBool => TemplateExpr::Literal(TemplateLit::Bool(true)),
+            AttrSyntax::Braced => {
+                let inner = extract_braced_inner(source, *attr_offset, k, v)?;
+                if is_closure_expr_syntax(inner) {
+                    TemplateExpr::InlineClosure {
+                        source: inner.to_string(),
+                    }
+                } else {
+                    parse_template_expr(source, *attr_offset, inner)?
+                }
+            }
+            AttrSyntax::Quoted => {
+                let parts = parse_interpolated_text_strict(source, *attr_offset, v)?;
+                parts_to_prop_expr(parts)
+            }
         };
-        map.insert(k.clone(), expr);
+        out.values.insert(k.clone(), expr);
     }
-    Ok(map)
+    Ok(out)
 }
 
 fn parts_to_prop_expr(parts: Vec<CompiledTextPart>) -> TemplateExpr {
@@ -56,6 +121,7 @@ fn parts_to_prop_expr(parts: Vec<CompiledTextPart>) -> TemplateExpr {
 pub(crate) fn instantiate_component_body(
     nodes: &[RawHtmlNode],
     props: &HashMap<String, TemplateExpr>,
+    two_way_props: &HashSet<String>,
     slots: &SlotBindings,
     call_offset: usize,
 ) -> Vec<RawHtmlNode> {
@@ -72,6 +138,7 @@ pub(crate) fn instantiate_component_body(
                     out.extend(instantiate_component_body(
                         fallback,
                         props,
+                        two_way_props,
                         &empty_slots,
                         call_offset,
                     ));
@@ -90,17 +157,26 @@ pub(crate) fn instantiate_component_body(
                     out.extend(instantiate_component_body(
                         fallback,
                         props,
+                        two_way_props,
                         &empty_slots,
                         call_offset,
                     ));
                 }
             },
             RawHtmlNode::Element { .. } => {
-                if let Some(elem) = try_instantiate_element(node, props, slots, call_offset) {
+                if let Some(elem) =
+                    try_instantiate_element(node, props, two_way_props, slots, call_offset)
+                {
                     out.push(elem);
                 }
             }
-            other => out.push(instantiate_single_node(other, props, slots, call_offset)),
+            other => out.push(instantiate_single_node(
+                other,
+                props,
+                two_way_props,
+                slots,
+                call_offset,
+            )),
         }
     }
     out
@@ -129,6 +205,7 @@ fn is_pure_slot_wrapper_tree(node: &RawHtmlNode) -> bool {
 fn try_instantiate_element(
     node: &RawHtmlNode,
     props: &HashMap<String, TemplateExpr>,
+    two_way_props: &HashSet<String>,
     slots: &SlotBindings,
     call_offset: usize,
 ) -> Option<RawHtmlNode> {
@@ -141,17 +218,35 @@ fn try_instantiate_element(
         ..
     } = node
     else {
-        return Some(instantiate_single_node(node, props, slots, call_offset));
+        return Some(instantiate_single_node(
+            node,
+            props,
+            two_way_props,
+            slots,
+            call_offset,
+        ));
     };
-    let instantiated_children = instantiate_component_body(children, props, slots, call_offset);
+    let instantiated_children =
+        instantiate_component_body(children, props, two_way_props, slots, call_offset);
     if instantiated_children.is_empty() && is_pure_slot_wrapper_tree(node) {
         return None;
     }
+    let can_promote_bind = matches!(
+        tag,
+        crate::HtmlTag::Input | crate::HtmlTag::Textarea | crate::HtmlTag::Select
+    );
     Some(RawHtmlNode::Element {
         tag: *tag,
         custom_tag: custom_tag.clone(),
         tag_offset: call_offset,
-        attributes: rewrite_attrs(attributes, props, call_offset, false),
+        attributes: rewrite_attrs(
+            attributes,
+            props,
+            two_way_props,
+            call_offset,
+            false,
+            can_promote_bind,
+        ),
         text_content: rewrite_interpolated(text_content, props, false, true),
         text_offset: call_offset,
         children: instantiated_children,
@@ -161,6 +256,7 @@ fn try_instantiate_element(
 fn instantiate_single_node(
     node: &RawHtmlNode,
     props: &HashMap<String, TemplateExpr>,
+    two_way_props: &HashSet<String>,
     slots: &SlotBindings,
     call_offset: usize,
 ) -> RawHtmlNode {
@@ -169,7 +265,13 @@ fn instantiate_single_node(
             let empty_slots = SlotBindings::default();
             RawHtmlNode::Slot {
                 name: name.clone(),
-                fallback: instantiate_component_body(fallback, props, &empty_slots, call_offset),
+                fallback: instantiate_component_body(
+                    fallback,
+                    props,
+                    two_way_props,
+                    &empty_slots,
+                    call_offset,
+                ),
                 tag_offset: call_offset,
             }
         }
@@ -188,10 +290,20 @@ fn instantiate_single_node(
             tag: *tag,
             custom_tag: custom_tag.clone(),
             tag_offset: call_offset,
-            attributes: rewrite_attrs(attributes, props, call_offset, false),
+            attributes: rewrite_attrs(
+                attributes,
+                props,
+                two_way_props,
+                call_offset,
+                false,
+                matches!(
+                    tag,
+                    crate::HtmlTag::Input | crate::HtmlTag::Textarea | crate::HtmlTag::Select
+                ),
+            ),
             text_content: rewrite_interpolated(text_content, props, false, true),
             text_offset: call_offset,
-            children: instantiate_component_body(children, props, slots, call_offset),
+            children: instantiate_component_body(children, props, two_way_props, slots, call_offset),
         },
         RawHtmlNode::Component {
             name,
@@ -201,11 +313,11 @@ fn instantiate_single_node(
         } => RawHtmlNode::Component {
             name: name.clone(),
             tag_offset: call_offset,
-            attributes: rewrite_attrs(attributes, props, call_offset, true),
-            children: instantiate_component_body(children, props, slots, call_offset),
+            attributes: rewrite_attrs(attributes, props, two_way_props, call_offset, true, true),
+            children: instantiate_component_body(children, props, two_way_props, slots, call_offset),
         },
         RawHtmlNode::If { branches, .. } => {
-            instantiate_if_node(branches, props, slots, call_offset)
+            instantiate_if_node(branches, props, two_way_props, slots, call_offset)
         }
         RawHtmlNode::For {
             item_var,
@@ -218,6 +330,7 @@ fn instantiate_single_node(
             (item_var, list_expr, key_expr),
             (body, empty_body),
             props,
+            two_way_props,
             slots,
             call_offset,
         ),
@@ -227,6 +340,7 @@ fn instantiate_single_node(
 fn instantiate_if_node(
     branches: &[RawIfBranch],
     props: &HashMap<String, TemplateExpr>,
+    two_way_props: &HashSet<String>,
     slots: &SlotBindings,
     call_offset: usize,
 ) -> RawHtmlNode {
@@ -237,7 +351,13 @@ fn instantiate_if_node(
                 .condition
                 .as_ref()
                 .map(|(c, _)| (rewrite_raw_expr(c, props), call_offset)),
-            children: instantiate_component_body(&br.children, props, slots, call_offset),
+            children: instantiate_component_body(
+                &br.children,
+                props,
+                two_way_props,
+                slots,
+                call_offset,
+            ),
         })
         .collect();
     RawHtmlNode::If {
@@ -250,6 +370,7 @@ fn instantiate_for_node(
     (item_var, list_expr, key_expr): (&str, &str, &str),
     (body, empty_body): (&[RawHtmlNode], &[RawHtmlNode]),
     props: &HashMap<String, TemplateExpr>,
+    two_way_props: &HashSet<String>,
     slots: &SlotBindings,
     call_offset: usize,
 ) -> RawHtmlNode {
@@ -261,40 +382,96 @@ fn instantiate_for_node(
         item_var: item_var.to_string(),
         list_expr: new_list,
         key_expr: rewrite_raw_expr(key_expr, &body_props),
-        body: instantiate_component_body(body, &body_props, slots, call_offset),
-        empty_body: instantiate_component_body(empty_body, props, slots, call_offset),
+        body: instantiate_component_body(body, &body_props, two_way_props, slots, call_offset),
+        empty_body: instantiate_component_body(
+            empty_body,
+            props,
+            two_way_props,
+            slots,
+            call_offset,
+        ),
     }
 }
 
 fn rewrite_attrs(
     attrs: &[RawAttr],
     props: &HashMap<String, TemplateExpr>,
+    two_way_props: &HashSet<String>,
     call_offset: usize,
     target_is_component: bool,
+    can_promote_bind: bool,
 ) -> Vec<RawAttr> {
     let mut out = Vec::with_capacity(attrs.len());
-    for (k, v, had_eq, _) in attrs {
-        if !target_is_component && should_omit_empty_optional_attr(k, v, *had_eq, props) {
+    for (k, v, syntax, _) in attrs {
+        if can_promote_bind {
+            if let Some(promoted_name) =
+                promoted_two_way_attr_name(k, v, *syntax, props, two_way_props)
+            {
+                let new_v = rewrite_interpolated(v, props, true, false);
+                out.push((promoted_name, new_v, AttrSyntax::Braced, call_offset));
+                continue;
+            }
+        }
+        if !target_is_component && should_omit_empty_optional_attr(k, v, *syntax, props) {
             continue;
         }
         let force_braces = attr_requires_braces(k);
-        let new_v = if *had_eq {
-            rewrite_interpolated(v, props, force_braces, !target_is_component)
-        } else {
-            v.clone()
+        let (new_v, new_syntax) = match *syntax {
+            AttrSyntax::BareBool => (v.clone(), AttrSyntax::BareBool),
+            AttrSyntax::Braced => {
+                let rewritten = rewrite_interpolated(v, props, force_braces, !target_is_component);
+                let next_syntax = if rewritten.trim().starts_with('{') {
+                    AttrSyntax::Braced
+                } else {
+                    AttrSyntax::Quoted
+                };
+                (rewritten, next_syntax)
+            }
+            AttrSyntax::Quoted => (
+                rewrite_interpolated(v, props, force_braces, !target_is_component),
+                AttrSyntax::Quoted,
+            ),
         };
-        out.push((k.clone(), new_v, *had_eq, call_offset));
+        out.push((k.clone(), new_v, new_syntax, call_offset));
     }
     out
+}
+
+fn promoted_two_way_attr_name(
+    k: &str,
+    v: &str,
+    syntax: AttrSyntax,
+    props: &HashMap<String, TemplateExpr>,
+    two_way_props: &HashSet<String>,
+) -> Option<String> {
+    if syntax == AttrSyntax::BareBool {
+        return None;
+    }
+    let prop_ref = v
+        .trim()
+        .strip_prefix('{')
+        .and_then(|s| s.strip_suffix('}'))
+        .map(str::trim)?;
+    if !matches!(prop_ref, "value" | "checked") {
+        return None;
+    }
+    if (k == "value" || k == "checked")
+        && prop_ref == k
+        && two_way_props.contains(k)
+        && props.contains_key(k)
+    {
+        return Some(format!("bind:{k}"));
+    }
+    None
 }
 
 fn should_omit_empty_optional_attr(
     k: &str,
     v: &str,
-    had_eq: bool,
+    syntax: AttrSyntax,
     props: &HashMap<String, TemplateExpr>,
 ) -> bool {
-    if !had_eq || !is_omittable_optional_attr(k) {
+    if syntax == AttrSyntax::BareBool || !is_omittable_optional_attr(k) {
         return false;
     }
     let trimmed = v.trim();
@@ -316,6 +493,7 @@ fn is_omittable_optional_attr(k: &str) -> bool {
     kl.starts_with("on")
         || kl.starts_with("bind:")
         || kl.starts_with("bind-")
+        || kl.starts_with("style:")
         || matches!(
             kl.as_str(),
             "id" | "title"
@@ -336,7 +514,11 @@ fn is_omittable_optional_attr(k: &str) -> bool {
 
 fn attr_requires_braces(k: &str) -> bool {
     let kl = k.to_ascii_lowercase();
-    kl.starts_with("on") || kl.starts_with("bind:") || kl.starts_with("bind-") || kl == "draw"
+    kl.starts_with("on")
+        || kl.starts_with("bind:")
+        || kl.starts_with("bind-")
+        || kl.starts_with("style:")
+        || kl == "draw"
 }
 
 fn rewrite_raw_expr(raw: &str, props: &HashMap<String, TemplateExpr>) -> String {

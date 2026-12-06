@@ -12,7 +12,7 @@ fn mount_single_input_session(text_sig: Signal<String>) -> EngineSession {
     let fragment = krui!(
         r#"
         <div style="padding: 20px; background-color: #0f172a">
-            <input id="ime-input" style="width: 480px; height: 44px; padding: 8px 12px" bind:value="{text_sig}" />
+            <input id="ime-input" style="width: 480px; height: 44px; padding: 8px 12px" bind:value={text_sig} />
         </div>
         "#
     );
@@ -144,8 +144,8 @@ fn b_fix_1_programmatic_focus_converted_late_commit_empty_commit_and_host_sync()
     let fragment = krui!(
         r#"
         <div style="width: 800px; height: 300px; padding: 20px; gap: 12px">
-            <input id="inp-1" style="width: 300px; height: 40px" bind:value="{inp1_sig}" />
-            <input id="inp-2" type="password" style="width: 300px; height: 40px" bind:value="{inp2_sig}" />
+            <input id="inp-1" style="width: 300px; height: 40px" bind:value={inp1_sig} />
+            <input id="inp-2" type="password" style="width: 300px; height: 40px" bind:value={inp2_sig} />
         </div>
         "#
     );
@@ -216,14 +216,14 @@ fn b_fix_1_mobile_ime_events_finish_composing_delete_surrounding_selection_and_e
     let inp1_sig = Signal::new("가나다라마".to_string());
     let inp2_sig = Signal::new(String::new());
     let changed_log = Signal::new(String::new());
-    let on_chg = InputCommand::new(move |val: String| changed_log.set(val));
+    let on_chg = Callback::new(move |val: String| changed_log.set(val));
 
     let mut session = EngineSession::new(800, 300, RenderBackendPreference::ForceTinySkia);
     let fragment = krui!(
         r#"
         <div style="width: 800px; height: 300px; padding: 20px; gap: 12px">
-            <input id="inp-1" style="width: 300px; height: 40px" bind:value="{inp1_sig}" onchange="{on_chg}" />
-            <input id="inp-2" style="width: 300px; height: 40px" bind:value="{inp2_sig}" />
+            <input id="inp-1" style="width: 300px; height: 40px" bind:value={inp1_sig} onchange={on_chg} />
+            <input id="inp-2" style="width: 300px; height: 40px" bind:value={inp2_sig} />
         </div>
         "#
     );

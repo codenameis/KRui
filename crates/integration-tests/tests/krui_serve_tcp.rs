@@ -21,15 +21,12 @@ use krui_preview::{
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-#[view_model]
+#[state_holder]
 #[derive(Clone)]
 struct ServeTestVm {
-    #[state]
-    title: String,
-    #[state]
-    clicks: i32,
-    #[command]
-    bump: Command,
+    title: Signal<String>,
+    clicks: Signal<i32>,
+    bump: Callback<()>,
 }
 
 impl ServeTestVm {
@@ -37,7 +34,7 @@ impl ServeTestVm {
         let title = Signal::new("라이브 서버 초기".to_string());
         let clicks = Signal::new(0_i32);
         let clicks_cb = clicks;
-        let bump = Command::new(move || {
+        let bump = Callback::new(move |()| {
             clicks_cb.update(|c| *c += 1);
         });
         Self {
@@ -75,7 +72,7 @@ fn b6_krui_serve_tcp_reload_error_overlay_inspect_tree_and_device_frame() {
         <div class="root">
             <h2 id="hdr">{vm.title} ({vm.clicks})</h2>
             <input id="editor" width="240" height="38" />
-            <button id="act-btn" class="btn" onclick="{vm.bump}">증가</button>
+            <button id="act-btn" class="btn" onclick={vm.bump}>증가</button>
         </div>
     "#;
     let doc_v1 = compile_krui_source(initial_src).expect("compile v1");
@@ -133,7 +130,7 @@ fn verify_tcp_reload_and_error_overlay(
             <h2 id="hdr">[핫리로드됨] {vm.title} ({vm.clicks})</h2>
             <span id="badge">새 배지 노드</span>
             <input id="editor" width="240" height="38" />
-            <button id="act-btn" class="btn" onclick="{vm.bump}">증가 v2</button>
+            <button id="act-btn" class="btn" onclick={vm.bump}>증가 v2</button>
         </div>
     "#;
     let doc_v2 = compile_krui_source(updated_src).expect("compile v2");

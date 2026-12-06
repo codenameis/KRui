@@ -38,13 +38,13 @@ fn label_click_focuses_control() {
             </style>
             <div>
                 <label id="email-label" for="email-input">이메일 주소</label>
-                <input id="email-input" type="email" bind:value="{email}" />
+                <input id="email-input" type="email" bind:value={email} />
                 <label id="nested-label">
                     <span>중첩 라벨</span>
-                    <input id="nested-input" bind:value="{nested}" />
+                    <input id="nested-input" bind:value={nested} />
                 </label>
                 <label id="chk-label" for="agree-chk">약관 동의</label>
-                <input id="agree-chk" type="checkbox" bind:checked="{agreed}" />
+                <input id="agree-chk" type="checkbox" bind:checked={agreed} />
             </div>
         "#
         )
@@ -86,7 +86,7 @@ fn checkbox_space_toggles() {
                 input:checked { background-color: #107c41; }
             </style>
             <div>
-                <input id="terms-chk" type="checkbox" bind:checked="{agreed}" />
+                <input id="terms-chk" type="checkbox" bind:checked={agreed} />
             </div>
         "#
         )
@@ -163,9 +163,9 @@ fn radio_group_single_selection() {
                 div { display: flex; flex-direction: row; width: 360px; height: 120px; padding: 12px; gap: 12px; }
             </style>
             <div>
-                <input id="r-free" type="radio" name="tier" value="free" bind:checked="{free_sel}" />
-                <input id="r-pro" type="radio" name="tier" value="pro" bind:checked="{pro_sel}" />
-                <input id="r-ent" type="radio" name="tier" value="ent" bind:checked="{ent_sel}" />
+                <input id="r-free" type="radio" name="tier" value="free" bind:checked={free_sel} />
+                <input id="r-pro" type="radio" name="tier" value="pro" bind:checked={pro_sel} />
+                <input id="r-ent" type="radio" name="tier" value="ent" bind:checked={ent_sel} />
             </div>
         "#
         )
@@ -209,7 +209,7 @@ fn range_arrow_step() {
                 input { width: 200px; height: 24px; }
             </style>
             <div>
-                <input id="vol-slider" type="range" min="10" max="50" step="5" bind:value="{volume}" />
+                <input id="vol-slider" type="range" min="10" max="50" step="5" bind:value={volume} />
             </div>
         "#
         )
@@ -270,7 +270,7 @@ fn textarea_multiline_editing() {
                 textarea:invalid { border-color: #d83b01; }
             </style>
             <div>
-                <textarea id="memo-area" rows="4" bind:value="{notes}" placeholder="메모를 입력하세요" />
+                <textarea id="memo-area" rows="4" bind:value={notes} placeholder="메모를 입력하세요" />
             </div>
         "#
         )

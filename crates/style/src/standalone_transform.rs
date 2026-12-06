@@ -5,7 +5,20 @@ use crate::transform3d::{Mat4, TransformListRef};
 use crate::transition_lerp::lerp_f32;
 use std::ops::Mul;
 
-/// Single axis of CSS `translate` (`px` or element-size `%`).
+const PCT_TO_RATIO: f32 = 0.01;
+const ZERO_AXIS_EPSILON: f32 = 1e-6;
+
+#[inline]
+fn resolve_px_pct(px: f32, pct: f32, box_span: f32) -> f32 {
+    let resolved = px + box_span * (pct * PCT_TO_RATIO);
+    if resolved.is_finite() {
+        resolved
+    } else {
+        0.0
+    }
+}
+
+/// Single axis of CSS `translate` (`px`, element-size `%`, or affine `calc(px + %)`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum TranslateAxis {
@@ -13,6 +26,8 @@ pub enum TranslateAxis {
     Px(f32),
     /// Percentage of the element's own border-box width (for X) or height (for Y).
     Percent(f32),
+    /// Linear `px + pct%` expression evaluated against the element's laid-out box dimension.
+    Calc { px: f32, pct: f32 },
 }
 
 impl Default for TranslateAxis {
@@ -26,32 +41,38 @@ impl TranslateAxis {
     pub const ZERO: Self = Self::Px(0.0);
 
     #[inline]
-    fn is_zero(self) -> bool {
+    fn as_px_pct(self) -> (f32, f32) {
         match self {
-            Self::Px(v) | Self::Percent(v) => v.abs() <= 1e-6,
+            Self::Px(v) => (v, 0.0),
+            Self::Percent(p) => (0.0, p),
+            Self::Calc { px, pct } => (px, pct),
         }
     }
 
     #[inline]
+    fn is_zero(self) -> bool {
+        let (px, pct) = self.as_px_pct();
+        px.abs() <= ZERO_AXIS_EPSILON && pct.abs() <= ZERO_AXIS_EPSILON
+    }
+
+    #[inline]
     fn resolve(self, box_span: f32) -> f32 {
-        match self {
-            Self::Px(v) => v,
-            Self::Percent(p) => box_span * (p * 0.01),
-        }
+        let (px, pct) = self.as_px_pct();
+        resolve_px_pct(px, pct, box_span)
     }
 
     fn lerp(self, other: Self, t: f32) -> Self {
         match (self, other) {
             (Self::Px(a), Self::Px(b)) => Self::Px(lerp_f32(a, b, t)),
             (Self::Percent(a), Self::Percent(b)) => Self::Percent(lerp_f32(a, b, t)),
-            (Self::Px(a), Self::Percent(b)) if a.abs() <= 1e-6 => {
-                Self::Percent(lerp_f32(0.0, b, t))
+            _ => {
+                let (ax, ap) = self.as_px_pct();
+                let (bx, bp) = other.as_px_pct();
+                Self::Calc {
+                    px: lerp_f32(ax, bx, t),
+                    pct: lerp_f32(ap, bp, t),
+                }
             }
-            (Self::Percent(a), Self::Px(b)) if b.abs() <= 1e-6 => {
-                Self::Percent(lerp_f32(a, 0.0, t))
-            }
-            _ if t < 0.5 => self,
-            _ => other,
         }
     }
 }
@@ -64,6 +85,8 @@ pub enum OriginAxis {
     Px(f32),
     /// Percentage of border-box width/height (`50%` = box center).
     Percent(f32),
+    /// Linear `px + pct%` expression evaluated against the element's laid-out box dimension.
+    Calc { px: f32, pct: f32 },
 }
 
 impl Default for OriginAxis {
@@ -76,28 +99,35 @@ impl OriginAxis {
     /// Default CSS `transform-origin` axis (`50%`).
     pub const CENTER: Self = Self::Percent(50.0);
 
+    #[inline]
+    fn as_px_pct(self) -> (f32, f32) {
+        match self {
+            Self::Px(v) => (v, 0.0),
+            Self::Percent(p) => (0.0, p),
+            Self::Calc { px, pct } => (px, pct),
+        }
+    }
+
     /// Resolves this axis against `[box_start, box_start + box_span]` in logical pixels.
     #[inline]
     #[must_use]
     pub fn resolve(self, box_start: f32, box_span: f32) -> f32 {
-        match self {
-            Self::Px(v) => box_start + v,
-            Self::Percent(p) => box_start + box_span * (p * 0.01),
-        }
+        let (px, pct) = self.as_px_pct();
+        box_start + resolve_px_pct(px, pct, box_span)
     }
 
     fn lerp(self, other: Self, t: f32) -> Self {
         match (self, other) {
             (Self::Px(a), Self::Px(b)) => Self::Px(lerp_f32(a, b, t)),
             (Self::Percent(a), Self::Percent(b)) => Self::Percent(lerp_f32(a, b, t)),
-            (Self::Px(a), Self::Percent(b)) if a.abs() <= 1e-6 => {
-                Self::Percent(lerp_f32(0.0, b, t))
+            _ => {
+                let (ax, ap) = self.as_px_pct();
+                let (bx, bp) = other.as_px_pct();
+                Self::Calc {
+                    px: lerp_f32(ax, bx, t),
+                    pct: lerp_f32(ap, bp, t),
+                }
             }
-            (Self::Percent(a), Self::Px(b)) if b.abs() <= 1e-6 => {
-                Self::Percent(lerp_f32(a, 0.0, t))
-            }
-            _ if t < 0.5 => self,
-            _ => other,
         }
     }
 }
@@ -254,7 +284,12 @@ impl StandaloneTransform {
             Mat4::IDENTITY
         } else {
             let af = Affine2::from_transform2d_at_origin(tf, ox, oy);
-            Mat4::from_matrix2d([af.a, af.b, af.c, af.d, af.tx, af.ty])
+            let m2d = Mat4::from_matrix2d([af.a, af.b, af.c, af.d, af.tx, af.ty]);
+            if tf.translate_z.abs() > ZERO_AXIS_EPSILON {
+                m2d.mul(Mat4::translation(0.0, 0.0, tf.translate_z))
+            } else {
+                m2d
+            }
         };
         let combined = list_m.mul(slot_m);
         if self.is_identity() {

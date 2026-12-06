@@ -177,6 +177,9 @@ pub(crate) fn emit_stacked_paint_scene(
 }
 
 fn sc_has_negative_z_descendant(inner: &ViewTreeInner, parent_id: NodeId, is_fg: bool) -> bool {
+    if crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, parent_id) {
+        return false;
+    }
     let len = inner.node(parent_id).map_or(0, |n| n.children.len());
     for i in 0..len {
         let Some(cid) = inner
@@ -211,6 +214,7 @@ fn sc_has_negative_z_descendant(inner: &ViewTreeInner, parent_id: NodeId, is_fg:
             || !n.style.paint.filter.is_identity();
         if !stops_here
             && !n.children.is_empty()
+            && !crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, cid)
             && sc_has_negative_z_descendant(inner, cid, is_flex_or_grid(l.display))
         {
             return true;

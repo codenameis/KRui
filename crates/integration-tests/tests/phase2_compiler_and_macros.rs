@@ -9,7 +9,7 @@
 
 use krui::*;
 
-#[view_model]
+#[state_holder]
 #[derive(Clone, PartialEq)]
 struct LeafTask {
     id: i32,
@@ -29,7 +29,7 @@ impl TryFromRegistryValue for LeafTask {
     }
 }
 
-#[view_model]
+#[state_holder]
 #[derive(Clone, PartialEq)]
 struct TaskGroup {
     id: i32,
@@ -58,7 +58,7 @@ impl TryFromRegistryValue for TaskGroup {
     }
 }
 
-#[view_model]
+#[state_holder]
 #[derive(Clone, PartialEq)]
 struct SelectOptItem {
     value: String,
@@ -78,27 +78,18 @@ impl TryFromRegistryValue for SelectOptItem {
     }
 }
 
-#[view_model]
+#[state_holder]
 #[derive(Clone)]
 struct Phase2Vm {
-    #[state]
-    a: i32,
-    #[state]
-    b: i32,
-    #[state]
-    denom: i32,
-    #[state]
-    fdenom: f64,
-    #[state]
-    ratio: f64,
-    #[state]
-    name: String,
-    #[state]
-    selected_role: String,
-    #[state]
-    groups: Vec<TaskGroup>,
-    #[state]
-    options: Vec<SelectOptItem>,
+    a: Signal<i32>,
+    b: Signal<i32>,
+    denom: Signal<i32>,
+    fdenom: Signal<f64>,
+    ratio: Signal<f64>,
+    name: Signal<String>,
+    selected_role: Signal<String>,
+    groups: Signal<Vec<TaskGroup>>,
+    options: Signal<Vec<SelectOptItem>>,
 }
 
 impl Phase2Vm {
@@ -151,7 +142,7 @@ impl Phase2Vm {
 
 #[cfg(feature = "preview")]
 const PARITY_PHASE2_SRC: &str = r#"
-<template name="Card">
+<component name="Card">
     <style>
         .card-box { padding: 12px; border-radius: 10px; }
     </style>
@@ -159,26 +150,26 @@ const PARITY_PHASE2_SRC: &str = r#"
         <h3 id="card-title">{title}</h3>
         <slot/>
     </section>
-</template>
+</component>
 <div style="width: 640px; height: 480px">
     <p id="cmp-p">{vm.a < vm.b}</p>
-    <if test="{vm.a < 10 && vm.ratio > 0.5}">
+    <if test={vm.a < 10 && vm.ratio > 0.5}>
         <button id="next-btn" title="Next >">진행</button>
     </if>
     <p id="safe-math">{vm.b / vm.denom} | {vm.b % vm.denom} | {vm.ratio / vm.fdenom}</p>
     <p id="inline-p">안녕 <span id="hl-span">{vm.name}</span>님</p>
     <Card title="팀: {vm.name}">
         <ul id="nested-list">
-            <for each="{grp in vm.groups}" key="{grp.id}">
-                <for each="{item in grp.items}" key="{item.id}">
+            <for each={grp in vm.groups} key={grp.id}>
+                <for each={item in grp.items} key={item.id}>
                     <li>{grp.name}:{item.label}</li>
                 </for>
             </for>
         </ul>
     </Card>
-    <select id="role-select" bind:value="{vm.selected_role}">
-        <for each="{opt in vm.options}" key="{opt.value}">
-            <option value="{opt.value}">{opt.label}</option>
+    <select id="role-select" bind:value={vm.selected_role}>
+        <for each={opt in vm.options} key={opt.value}>
+            <option value={opt.value}>{opt.label}</option>
         </for>
     </select>
 </div>
@@ -187,7 +178,7 @@ const PARITY_PHASE2_SRC: &str = r#"
 fn mount_phase2_macro_tree(vm: Phase2Vm) -> ViewTree {
     let fragment = krui!(
         r#"
-        <template name="Card">
+        <component name="Card">
             <style>
                 .card-box { padding: 12px; border-radius: 10px; }
             </style>
@@ -195,26 +186,26 @@ fn mount_phase2_macro_tree(vm: Phase2Vm) -> ViewTree {
                 <h3 id="card-title">{title}</h3>
                 <slot/>
             </section>
-        </template>
+        </component>
         <div style="width: 640px; height: 480px">
             <p id="cmp-p">{vm.a < vm.b}</p>
-            <if test="{vm.a < 10 && vm.ratio > 0.5}">
+            <if test={vm.a < 10 && vm.ratio > 0.5}>
                 <button id="next-btn" title="Next >">진행</button>
             </if>
             <p id="safe-math">{vm.b / vm.denom} | {vm.b % vm.denom} | {vm.ratio / vm.fdenom}</p>
             <p id="inline-p">안녕 <span id="hl-span">{vm.name}</span>님</p>
             <Card title="팀: {vm.name}">
                 <ul id="nested-list">
-                    <for each="{grp in vm.groups}" key="{grp.id}">
-                        <for each="{item in grp.items}" key="{item.id}">
+                    <for each={grp in vm.groups} key={grp.id}>
+                        <for each={item in grp.items} key={item.id}>
                             <li>{grp.name}:{item.label}</li>
                         </for>
                     </for>
                 </ul>
             </Card>
-            <select id="role-select" bind:value="{vm.selected_role}">
-                <for each="{opt in vm.options}" key="{opt.value}">
-                    <option value="{opt.value}">{opt.label}</option>
+            <select id="role-select" bind:value={vm.selected_role}>
+                <for each={opt in vm.options} key={opt.value}>
+                    <option value={opt.value}>{opt.label}</option>
                 </for>
             </select>
         </div>
@@ -325,7 +316,7 @@ fn runtime_hover_cascade_inheritance_scoped_vars_and_linear_dynamic_classes_work
             <button id="pri-btn" class="primary" style="width: 140px; height: 40px">주 버튼</button>
             <p id="inh-p">상속 텍스트</p>
             <div class="danger-scope"><span id="danger-span" class="scoped-text">경고</span></div>
-            <div id="patch-box" class="{dyn_cls}" style="width: 180px; height: 40px; background-color: #333333"></div>
+            <div id="patch-box" class={dyn_cls} style="width: 180px; height: 40px; background-color: #333333"></div>
         </div>
         "#
     );
