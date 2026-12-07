@@ -10,6 +10,7 @@ default = []
 tokio = ["dep:tokio"]
 
 [dependencies]
+futures-core = "0.3"
 slotmap = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

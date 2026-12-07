@@ -1,0 +1,25 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<ShowcaseStage title="Primary Tabs">
+    <Tabs id="nav-tabs-demo" variant="primary">
+        <Tab id="nav-tab-0" label="개요" selected={state.active_tab == NavTabKind::Overview} onclick={state.set_active_tab(NavTabKind::Overview)}>
+            <IconInfo slot="icon" class="m3-icon-sm" />
+        </Tab>
+        <Tab id="nav-tab-1" label="토큰 매핑" selected={state.active_tab == NavTabKind::TokenMap} onclick={state.set_active_tab(NavTabKind::TokenMap)}>
+            <IconPalette slot="icon" class="m3-icon-sm" />
+        </Tab>
+        <Tab id="nav-tab-2" label="레이아웃 로그" selected={state.active_tab == NavTabKind::LayoutLog} onclick={state.set_active_tab(NavTabKind::LayoutLog)}>
+            <IconViewAgenda slot="icon" class="m3-icon-sm" />
+        </Tab>
+    </Tabs>
+    <div class="m3-tab-panel">
+        <if test={state.active_tab == NavTabKind::Overview}>
+            <span id="nav-tab-panel-0" class="m3-bullet-text">개요 탭: Primary/Secondary Tabs는 키보드 포커스와 컴포지터 색 전환을 공유합니다.</span>
+        <else-if test={state.active_tab == NavTabKind::TokenMap}>
+            <span id="nav-tab-panel-1" class="m3-bullet-text">토큰 매핑 탭: 활성 테마 {state.theme_summary}</span>
+        <else>
+            <span id="nav-tab-panel-2" class="m3-bullet-text">레이아웃 로그 탭: {state.status_banner}</span>
+        </if>
+    </div>
+</ShowcaseStage>

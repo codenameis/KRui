@@ -357,7 +357,8 @@ impl ChartTheme {
     /// preserving the active `preset`, `is_dark`, and financial `MarketConvention`.
     pub fn with_color_pack(mut self, pack: ChartColorPack) -> Self {
         if matches!(pack, ChartColorPack::Default) {
-            return Self::from_preset(self.preset).with_market_convention(self.financial.convention);
+            return Self::from_preset(self.preset)
+                .with_market_convention(self.financial.convention);
         }
         self.surface = pack.surface_tokens(self.is_dark);
         self.axis = pack.axis_tokens(self.is_dark);

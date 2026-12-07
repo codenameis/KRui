@@ -57,9 +57,9 @@ impl TokenSerializer<'_> {
             }
             TokenTree::Punct(p)
                 if p.as_char() == '/'
-                    && trees
-                        .get(idx + 1)
-                        .is_some_and(|next| matches!(next, TokenTree::Punct(np) if np.as_char() == '>')) =>
+                    && trees.get(idx + 1).is_some_and(
+                        |next| matches!(next, TokenTree::Punct(np) if np.as_char() == '>'),
+                    ) =>
             {
                 if self.just_opened_lt {
                     self.out.push('/');

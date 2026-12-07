@@ -17,8 +17,7 @@ pub fn is_closure_expr_syntax(trimmed: &str) -> bool {
     let t = trimmed.trim_start();
     if let Some(after_move) = t.strip_prefix("move") {
         let rest = after_move.trim_start();
-        return rest.starts_with('|')
-            && after_move.len() != rest.len()
+        return rest.starts_with('|') && after_move.len() != rest.len()
             || after_move.starts_with('|');
     }
     t.starts_with('|')

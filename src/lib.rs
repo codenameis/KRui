@@ -90,7 +90,7 @@ pub use krui_core::{
 pub use krui_core::{BranchMountFn, NodeId, ViewFragment, ViewTree};
 #[cfg(feature = "native-engine")]
 pub use krui_layout::{LayoutEngine, TextContext};
-pub use krui_macros::{component, include_krui, krui, krui_fn, on_frame, state_holder};
+pub use krui_macros::{component, include_krui, krui, krui_fn, on_frame, state_holder, KruiValue};
 pub use krui_patterns::{AppStateExt, ClickActionResult, FromAppState};
 #[cfg(feature = "native-engine")]
 pub use krui_renderer::convert_rgba8_to_rgb565_le_dithered;
@@ -107,12 +107,13 @@ pub use krui_signals::{
     register_local_future_spawner, reset_reactive_runtime, resource, set_ui_waker, signal,
     step_analytical_spring, total_subscriber_executions, try_use_service, try_use_shared,
     untracked, use_navigator, use_service, use_service_or_default, use_shared, wake_ui_loop,
-    with_krui_for_source, with_service, Callback, CallbackId, Computed, ComputedId, Effect,
-    EffectId, FastPathTransform, FrameClock, FrameTick, IntoKruiTemplateScalar,
-    KruiBoolCondition, KruiEqProbe, KruiFallbackEq, KruiFallbackForKey, KruiForKey, KruiForKeyProbe,
-    KruiIterableSource, KruiLoopItem, KruiTemplateScalar, LocalFutureSpawner, Navigator,
-    ReactiveSession, Resource, RouteEntryMeta, RuntimeId, RuntimeStats, Scope, ScopeId,
-    SessionWakeHandle, Signal, SignalId, SubscriberId, UiWaker,
+    with_krui_for_source, with_service, AsyncCommand, AsyncQuery, AsyncStatus, AsyncSubscription,
+    AsyncWatch, Callback, CallbackId, CommandPolicy, Computed, ComputedId, Effect, EffectId,
+    FastPathTransform, FrameClock, FrameTick, IntoKruiTemplateScalar, KruiBindingField,
+    KruiBoolCondition, KruiEqProbe, KruiFallbackEq, KruiFallbackForKey, KruiForKey,
+    KruiForKeyProbe, KruiIterableSource, KruiLoopItem, KruiTemplateScalar, LocalFutureSpawner,
+    Navigator, PreviewDefault, ReactiveSession, ReadSignal, Resource, RouteEntryMeta, RuntimeId,
+    RuntimeStats, Scope, ScopeId, SessionWakeHandle, Signal, SignalId, SubscriberId, UiWaker,
 };
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub use krui_signals::{
@@ -296,8 +297,7 @@ pub mod __wave2_compile_fail_guards {
     /// ```compile_fail
     /// use krui::*;
     /// #[state_holder]
-    /// #[derive(Clone)]
-    /// struct BadHolder { val: Signal<f32> }
+    /// struct BadHolder { pub val: Signal<f32> }
     /// #[state_holder]
     /// impl BadHolder {
     ///     #[on_frame]
@@ -311,8 +311,7 @@ pub mod __wave2_compile_fail_guards {
     /// ```compile_fail,E0277
     /// use krui::*;
     /// #[state_holder]
-    /// #[derive(Clone)]
-    /// struct BadHolder { val: Signal<f32> }
+    /// struct BadHolder { pub val: Signal<f32> }
     /// impl BadHolder {
     ///     #[on_frame]
     ///     fn tick(&self, dt: f32) { self.val.update(|v| *v += dt); }
@@ -409,6 +408,10 @@ pub mod __wave2_compile_fail_guards {
     /// ```
     pub fn mixed_quoted_bindings() {}
 }
+
+#[path = "step3_doc_guards.rs"]
+#[doc(hidden)]
+pub mod __step3_compile_fail_guards;
 
 #[doc(hidden)]
 pub mod __wave3_compile_fail_guards {

@@ -448,7 +448,14 @@ fn push_hollow_ring(
     ];
     for band in bands {
         if band.2 > 0.0 && band.3 > 0.0 {
-            push_overlay_box(scene, tuple_to_rect(band), fill, Color::TRANSPARENT, 0.0, 0.0);
+            push_overlay_box(
+                scene,
+                tuple_to_rect(band),
+                fill,
+                Color::TRANSPARENT,
+                0.0,
+                0.0,
+            );
         }
     }
 }
@@ -460,10 +467,24 @@ fn draw_selected_box_gizmo(
 ) {
     let bm = detail.box_model;
     push_hollow_ring(scene, bm.margin_rect, bm.border_rect, MARGIN_FILL_COLOR);
-    push_overlay_box(scene, tuple_to_rect(bm.margin_rect), Color::TRANSPARENT, MARGIN_BORDER_COLOR, 1.0, 0.0);
+    push_overlay_box(
+        scene,
+        tuple_to_rect(bm.margin_rect),
+        Color::TRANSPARENT,
+        MARGIN_BORDER_COLOR,
+        1.0,
+        0.0,
+    );
     push_hollow_ring(scene, bm.border_rect, bm.padding_rect, BORDER_FILL_COLOR);
     push_hollow_ring(scene, bm.padding_rect, bm.content_rect, PADDING_FILL_COLOR);
-    push_overlay_box(scene, tuple_to_rect(bm.content_rect), CONTENT_FILL_COLOR, CONTENT_BORDER_COLOR, 1.5, 0.0);
+    push_overlay_box(
+        scene,
+        tuple_to_rect(bm.content_rect),
+        CONTENT_FILL_COLOR,
+        CONTENT_BORDER_COLOR,
+        1.5,
+        0.0,
+    );
     draw_selected_dimension_badge(scene, text_engine, detail);
 }
 

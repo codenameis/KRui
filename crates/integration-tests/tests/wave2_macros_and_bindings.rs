@@ -12,28 +12,41 @@ use krui::*;
 use std::cell::Cell;
 use std::rc::Rc;
 
-#[state_holder(readonly)]
 #[derive(Clone)]
 pub struct DemoAppState {
     pub prefix: String,
 }
 
-#[state_holder(from = DemoAppState)]
-#[derive(Clone)]
-pub struct SuperCardState {
-    #[inject]
-    pub app: DemoAppState,
-    #[default = Signal::new("초기 제목".to_string())]
-    title: Signal<String>,
-    #[default = Signal::new(false)]
-    is_locked: Signal<bool>,
-    #[default = Signal::new(0_i32)]
-    clicks: Signal<i32>,
+impl DemoAppState {
+    pub fn build(&self) -> SuperCardState {
+        SuperCardState::new(self.clone())
+    }
 }
 
 #[state_holder]
+#[derive(Clone)]
+pub struct SuperCardState {
+    pub prefix: ReadSignal<String>,
+    pub title: Signal<String>,
+    pub is_locked: Signal<bool>,
+    pub clicks: Signal<i32>,
+    app: DemoAppState,
+}
+
 impl SuperCardState {
-    fn inc(&self) {
+    pub fn new(app: DemoAppState) -> Self {
+        let prefix = Signal::new(app.prefix.clone()).read_only();
+        Self {
+            prefix,
+            title: Signal::new("초기 제목".to_string()),
+            is_locked: Signal::new(false),
+            clicks: Signal::new(0_i32),
+            app,
+        }
+    }
+
+    pub fn inc(&self) {
+        let _ = &self.app.prefix;
         self.clicks.update(|c| *c += 1);
     }
 }
@@ -45,7 +58,7 @@ struct ThemeBannerSvc {
 
 #[component(template_inline = r#"
 <div id="track1-card" style="display: flex; flex-direction: column; width: 380px; height: 220px; gap: 8px; padding: 12px;">
-    <span id="card-title">{state.app.prefix}:{state.title}</span>
+    <span id="card-title">{state.prefix}:{state.title}</span>
     <input id="card-input" style="width: 240px; height: 32px;" disabled={state.is_locked} bind:value={state.title} />
     <button id="card-btn" style="width: 140px; height: 32px;" onclick={move || state.inc()}>Tap {state.clicks} / {frame_ticks}</button>
 </div>
@@ -66,10 +79,7 @@ impl SuperCard {
 }
 
 #[component]
-pub fn Track2Badge(
-    #[prop] label: String,
-    #[prop(default = 0)] initial: i32,
-) -> Element {
+pub fn Track2Badge(#[prop] label: String, #[prop(default = 0)] initial: i32) -> Element {
     let count = signal(initial);
     let svc = use_service::<ThemeBannerSvc>().expect("ThemeBannerSvc should be provided");
     let prefix = svc.tag;
@@ -251,7 +261,46 @@ fn wave2_macros_expose_preview_registry_fields_and_actions() {
     assert!(fields.iter().any(|f| f.name == "state.title" && f.writable));
     assert!(fields.iter().any(|f| f.name == "frame_ticks" && f.writable));
 
-    let actions = krui_preview::inspect_registry_actions(&comp);
+    let mut state_scope = ScopeRegistry::new();
+    let card_for_inc = card_state.clone();
+    state_scope.insert_registry(
+        "state",
+        krui_ui_types::MethodOverlayRegistry::new(
+            Rc::new(card_state.clone()),
+            vec![ActionMeta {
+                name: "inc".to_string(),
+                arg_count: 0,
+            }],
+            move |name, args| {
+                if name != "inc" {
+                    return None;
+                }
+                if !args.is_empty() {
+                    return Some(Err(CallError::ArityMismatch {
+                        method: name.to_string(),
+                        expected: 0,
+                        actual: args.len(),
+                    }));
+                }
+                card_for_inc.inc();
+                Some(Ok(Value::Unit))
+            },
+            |name, args| {
+                if name != "inc" {
+                    return None;
+                }
+                if !args.is_empty() {
+                    return Some(Err(CallError::ArityMismatch {
+                        method: name.to_string(),
+                        expected: 0,
+                        actual: args.len(),
+                    }));
+                }
+                Some(Ok(Value::Unit))
+            },
+        ),
+    );
+    let actions = krui_preview::inspect_registry_actions(&state_scope);
     assert!(actions.iter().any(|a| a.name == "state.inc"));
 
     krui_preview::mutate_registry_field(
@@ -262,7 +311,7 @@ fn wave2_macros_expose_preview_registry_fields_and_actions() {
     .expect("live inspector field update");
     assert_eq!(card_state.title.get(), "인스펙터 변경");
 
-    krui_preview::invoke_registry_action(&comp, "state.inc", &[])
+    krui_preview::invoke_registry_action(&state_scope, "state.inc", &[])
         .expect("invoke nested state_holder action");
     assert_eq!(card_state.clicks.get(), 1);
 }

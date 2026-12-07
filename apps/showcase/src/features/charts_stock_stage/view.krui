@@ -1,0 +1,13 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<Chart2dControl
+    spec={state.spec}
+    dataset={state.dataset}
+    theme={state.theme}
+    overlay_id="charts-stock-overlay"
+    tooltip_class="krui-chart-tooltip krui-chart-tooltip-dark"
+    reset_zoom_seq={state.reset_seq_arg()}
+    live_append={state.live_append_arg()}
+    test_id="charts-stock-control"
+/>

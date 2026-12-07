@@ -1,11 +1,11 @@
 <component name="DrawerNavItems" id_root="" id_pack="" id_theme="" on_pick_root="" on_pick_pack="" on_pick_theme="">
-    <NavigationDrawerItem id={id_root} label="프로젝트 루트" badge="4" selected={state.components.nav.drawer_section == DrawerSection::ProjectRoot} onclick={on_pick_root}>
+    <NavigationDrawerItem id={id_root} label="프로젝트 루트" badge="4" selected={nav_demo.drawer_section == DrawerSection::ProjectRoot} onclick={on_pick_root}>
         <IconFolder slot="icon" class="m3-icon-sm" />
     </NavigationDrawerItem>
-    <NavigationDrawerItem id={id_pack} label="기본 컴포넌트 팩" selected={state.components.nav.drawer_section == DrawerSection::ComponentPack} onclick={on_pick_pack}>
+    <NavigationDrawerItem id={id_pack} label="기본 컴포넌트 팩" selected={nav_demo.drawer_section == DrawerSection::ComponentPack} onclick={on_pick_pack}>
         <IconExtension slot="icon" class="m3-icon-sm" />
     </NavigationDrawerItem>
-    <NavigationDrawerItem id={id_theme} label="테마 프리셋 설정" selected={state.components.nav.drawer_section == DrawerSection::ThemeConfig} onclick={on_pick_theme}>
+    <NavigationDrawerItem id={id_theme} label="테마 프리셋 설정" selected={nav_demo.drawer_section == DrawerSection::ThemeConfig} onclick={on_pick_theme}>
         <IconSettings slot="icon" class="m3-icon-sm" />
     </NavigationDrawerItem>
 </component>

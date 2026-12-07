@@ -274,6 +274,7 @@
 }
 
 .m3-doc-card[data-selected="true"] {
+    outline-style: solid;
     outline-width: 2px;
     outline-color: var(--krui-accent);
     outline-offset: 2px;

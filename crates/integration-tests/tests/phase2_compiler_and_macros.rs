@@ -9,135 +9,95 @@
 
 use krui::*;
 
-#[state_holder]
-#[derive(Clone, PartialEq)]
+#[derive(KruiValue, Clone, PartialEq)]
 struct LeafTask {
-    id: i32,
-    label: String,
+    pub id: i32,
+    pub label: String,
 }
 
-#[cfg(feature = "preview")]
-impl TryFromRegistryValue for LeafTask {
-    fn try_from_registry_value(value: &Value) -> Option<Self> {
-        let Value::Record(rec) = value else {
-            return None;
-        };
-        Some(Self {
-            id: rec.get("id")?.as_i64()? as i32,
-            label: rec.get("label")?.as_str()?.to_string(),
-        })
-    }
-}
-
-#[state_holder]
-#[derive(Clone, PartialEq)]
+#[derive(KruiValue, Clone, PartialEq)]
 struct TaskGroup {
-    id: i32,
-    name: String,
-    items: Vec<LeafTask>,
+    pub id: i32,
+    pub name: String,
+    pub items: Vec<LeafTask>,
 }
 
-#[cfg(feature = "preview")]
-impl TryFromRegistryValue for TaskGroup {
-    fn try_from_registry_value(value: &Value) -> Option<Self> {
-        let Value::Record(rec) = value else {
-            return None;
-        };
-        let Value::List(raw_items) = rec.get("items")? else {
-            return None;
-        };
-        let mut items = Vec::with_capacity(raw_items.len());
-        for v in &raw_items {
-            items.push(LeafTask::try_from_registry_value(v)?);
-        }
-        Some(Self {
-            id: rec.get("id")?.as_i64()? as i32,
-            name: rec.get("name")?.as_str()?.to_string(),
-            items,
-        })
-    }
-}
-
-#[state_holder]
-#[derive(Clone, PartialEq)]
+#[derive(KruiValue, Clone, PartialEq)]
 struct SelectOptItem {
-    value: String,
-    label: String,
-}
-
-#[cfg(feature = "preview")]
-impl TryFromRegistryValue for SelectOptItem {
-    fn try_from_registry_value(value: &Value) -> Option<Self> {
-        let Value::Record(rec) = value else {
-            return None;
-        };
-        Some(Self {
-            value: rec.get("value")?.as_str()?.to_string(),
-            label: rec.get("label")?.as_str()?.to_string(),
-        })
-    }
+    pub value: String,
+    pub label: String,
 }
 
 #[state_holder]
 #[derive(Clone)]
-struct Phase2Vm {
-    a: Signal<i32>,
-    b: Signal<i32>,
-    denom: Signal<i32>,
-    fdenom: Signal<f64>,
-    ratio: Signal<f64>,
-    name: Signal<String>,
-    selected_role: Signal<String>,
-    groups: Signal<Vec<TaskGroup>>,
-    options: Signal<Vec<SelectOptItem>>,
+struct Phase2MathVm {
+    pub a: Signal<i32>,
+    pub b: Signal<i32>,
+    pub denom: Signal<i32>,
+    pub fdenom: Signal<f64>,
+    pub ratio: Signal<f64>,
 }
 
-impl Phase2Vm {
-    fn sample() -> Self {
-        Self {
-            a: Signal::new(3),
-            b: Signal::new(8),
-            denom: Signal::new(0),
-            fdenom: Signal::new(0.0),
-            ratio: Signal::new(0.75),
-            name: Signal::new("보현".to_string()),
-            selected_role: Signal::new("editor".to_string()),
-            groups: Signal::new(vec![
-                TaskGroup {
-                    id: 1,
-                    name: "백엔드".to_string(),
-                    items: vec![
-                        LeafTask {
-                            id: 101,
-                            label: "파서".to_string(),
-                        },
-                        LeafTask {
-                            id: 102,
-                            label: "캐스케이드".to_string(),
-                        },
-                    ],
+#[state_holder]
+#[derive(Clone)]
+struct Phase2ListVm {
+    pub name: Signal<String>,
+    pub selected_role: Signal<String>,
+    pub groups: Signal<Vec<TaskGroup>>,
+    pub options: Signal<Vec<SelectOptItem>>,
+}
+
+fn sample_phase2_vms() -> (Phase2MathVm, Phase2ListVm) {
+    let math = Phase2MathVm {
+        a: Signal::new(3),
+        b: Signal::new(8),
+        denom: Signal::new(0),
+        fdenom: Signal::new(0.0),
+        ratio: Signal::new(0.75),
+    };
+    let list = Phase2ListVm {
+        name: Signal::new("보현".to_string()),
+        selected_role: Signal::new("editor".to_string()),
+        groups: Signal::new(sample_phase2_groups()),
+        options: Signal::new(vec![
+            SelectOptItem {
+                value: "viewer".to_string(),
+                label: "열람자".to_string(),
+            },
+            SelectOptItem {
+                value: "editor".to_string(),
+                label: "편집자".to_string(),
+            },
+        ]),
+    };
+    (math, list)
+}
+
+fn sample_phase2_groups() -> Vec<TaskGroup> {
+    vec![
+        TaskGroup {
+            id: 1,
+            name: "백엔드".to_string(),
+            items: vec![
+                LeafTask {
+                    id: 101,
+                    label: "파서".to_string(),
                 },
-                TaskGroup {
-                    id: 2,
-                    name: "런타임".to_string(),
-                    items: vec![LeafTask {
-                        id: 201,
-                        label: "시그널".to_string(),
-                    }],
+                LeafTask {
+                    id: 102,
+                    label: "캐스케이드".to_string(),
                 },
-            ]),
-            options: Signal::new(vec![
-                SelectOptItem {
-                    value: "viewer".to_string(),
-                    label: "열람자".to_string(),
-                },
-                SelectOptItem {
-                    value: "editor".to_string(),
-                    label: "편집자".to_string(),
-                },
-            ]),
-        }
-    }
+            ],
+        },
+        TaskGroup {
+            id: 2,
+            name: "런타임".to_string(),
+            items: vec![LeafTask {
+                id: 201,
+                label: "시그널".to_string(),
+            }],
+        },
+    ]
 }
 
 #[cfg(feature = "preview")]
@@ -152,30 +112,30 @@ const PARITY_PHASE2_SRC: &str = r#"
     </section>
 </component>
 <div style="width: 640px; height: 480px">
-    <p id="cmp-p">{vm.a < vm.b}</p>
-    <if test={vm.a < 10 && vm.ratio > 0.5}>
+    <p id="cmp-p">{math.a < math.b}</p>
+    <if test={math.a < 10 && math.ratio > 0.5}>
         <button id="next-btn" title="Next >">진행</button>
     </if>
-    <p id="safe-math">{vm.b / vm.denom} | {vm.b % vm.denom} | {vm.ratio / vm.fdenom}</p>
-    <p id="inline-p">안녕 <span id="hl-span">{vm.name}</span>님</p>
-    <Card title="팀: {vm.name}">
+    <p id="safe-math">{math.b / math.denom} | {math.b % math.denom} | {math.ratio / math.fdenom}</p>
+    <p id="inline-p">안녕 <span id="hl-span">{list.name}</span>님</p>
+    <Card title="팀: {list.name}">
         <ul id="nested-list">
-            <for each={grp in vm.groups} key={grp.id}>
+            <for each={grp in list.groups} key={grp.id}>
                 <for each={item in grp.items} key={item.id}>
                     <li>{grp.name}:{item.label}</li>
                 </for>
             </for>
         </ul>
     </Card>
-    <select id="role-select" bind:value={vm.selected_role}>
-        <for each={opt in vm.options} key={opt.value}>
+    <select id="role-select" bind:value={list.selected_role}>
+        <for each={opt in list.options} key={opt.value}>
             <option value={opt.value}>{opt.label}</option>
         </for>
     </select>
 </div>
 "#;
 
-fn mount_phase2_macro_tree(vm: Phase2Vm) -> ViewTree {
+fn mount_phase2_macro_tree(math: Phase2MathVm, list: Phase2ListVm) -> ViewTree {
     let fragment = krui!(
         r#"
         <component name="Card">
@@ -188,23 +148,23 @@ fn mount_phase2_macro_tree(vm: Phase2Vm) -> ViewTree {
             </section>
         </component>
         <div style="width: 640px; height: 480px">
-            <p id="cmp-p">{vm.a < vm.b}</p>
-            <if test={vm.a < 10 && vm.ratio > 0.5}>
+            <p id="cmp-p">{math.a < math.b}</p>
+            <if test={math.a < 10 && math.ratio > 0.5}>
                 <button id="next-btn" title="Next >">진행</button>
             </if>
-            <p id="safe-math">{vm.b / vm.denom} | {vm.b % vm.denom} | {vm.ratio / vm.fdenom}</p>
-            <p id="inline-p">안녕 <span id="hl-span">{vm.name}</span>님</p>
-            <Card title="팀: {vm.name}">
+            <p id="safe-math">{math.b / math.denom} | {math.b % math.denom} | {math.ratio / math.fdenom}</p>
+            <p id="inline-p">안녕 <span id="hl-span">{list.name}</span>님</p>
+            <Card title="팀: {list.name}">
                 <ul id="nested-list">
-                    <for each={grp in vm.groups} key={grp.id}>
+                    <for each={grp in list.groups} key={grp.id}>
                         <for each={item in grp.items} key={item.id}>
                             <li>{grp.name}:{item.label}</li>
                         </for>
                     </for>
                 </ul>
             </Card>
-            <select id="role-select" bind:value={vm.selected_role}>
-                <for each={opt in vm.options} key={opt.value}>
+            <select id="role-select" bind:value={list.selected_role}>
+                <for each={opt in list.options} key={opt.value}>
                     <option value={opt.value}>{opt.label}</option>
                 </for>
             </select>
@@ -216,7 +176,7 @@ fn mount_phase2_macro_tree(vm: Phase2Vm) -> ViewTree {
     tree
 }
 
-fn verify_phase2_tree_behavior(tree: &mut ViewTree, vm: &Phase2Vm) {
+fn verify_phase2_tree_behavior(tree: &mut ViewTree, math: &Phase2MathVm, list: &Phase2ListVm) {
     let _ = tree.build_paint_scene(640, 480);
 
     let cmp_id = tree.find_by_id("cmp-p").expect("#cmp-p");
@@ -227,8 +187,8 @@ fn verify_phase2_tree_behavior(tree: &mut ViewTree, vm: &Phase2Vm) {
 
     let math_id = tree.find_by_id("safe-math").expect("#safe-math");
     assert_eq!(tree.node_text(math_id).as_deref(), Some("0 | 0 | 0"));
-    vm.denom.set(3);
-    vm.fdenom.set(0.25);
+    math.denom.set(3);
+    math.fdenom.set(0.25);
     assert_eq!(tree.node_text(math_id).as_deref(), Some("2 | 2 | 3"));
 
     let hl_id = tree.find_by_id("hl-span").expect("#hl-span");
@@ -240,10 +200,10 @@ fn verify_phase2_tree_behavior(tree: &mut ViewTree, vm: &Phase2Vm) {
     let card_title = tree.find_by_id("card-title").expect("#card-title");
     assert_eq!(tree.node_text(card_title).as_deref(), Some("팀: 보현"));
 
-    verify_nested_for_and_dynamic_select(tree, vm);
+    verify_nested_for_and_dynamic_select(tree, list);
 }
 
-fn verify_nested_for_and_dynamic_select(tree: &mut ViewTree, vm: &Phase2Vm) {
+fn verify_nested_for_and_dynamic_select(tree: &mut ViewTree, list: &Phase2ListVm) {
     let sel_id = tree.find_by_id("role-select").expect("#role-select");
     assert_eq!(
         tree.select_options(sel_id),
@@ -254,13 +214,13 @@ fn verify_nested_for_and_dynamic_select(tree: &mut ViewTree, vm: &Phase2Vm) {
     );
     assert_eq!(tree.node_selected_label(sel_id).as_deref(), Some("편집자"));
 
-    vm.options.update(|opts| {
+    list.options.update(|opts| {
         opts.push(SelectOptItem {
             value: "admin".to_string(),
             label: "관리자".to_string(),
         });
     });
-    vm.selected_role.set("admin".to_string());
+    list.selected_role.set("admin".to_string());
     let _ = tree.build_paint_scene(640, 480);
     assert_eq!(tree.select_options(sel_id).len(), 3);
     assert_eq!(tree.node_selected_label(sel_id).as_deref(), Some("관리자"));
@@ -274,17 +234,18 @@ fn verify_nested_for_and_dynamic_select(tree: &mut ViewTree, vm: &Phase2Vm) {
 
 #[test]
 fn macro_codegen_handles_expressions_components_nested_for_select_and_safe_math() {
-    let vm = Phase2Vm::sample();
-    let mut tree = mount_phase2_macro_tree(vm.clone());
-    verify_phase2_tree_behavior(&mut tree, &vm);
+    let (math, list) = sample_phase2_vms();
+    let mut tree = mount_phase2_macro_tree(math.clone(), list.clone());
+    verify_phase2_tree_behavior(&mut tree, &math, &list);
 }
 
 #[cfg(feature = "preview")]
 #[test]
 fn preview_interpreter_matches_macro_on_components_nested_for_select_and_safe_math() {
-    let vm = Phase2Vm::sample();
+    let (math, list) = sample_phase2_vms();
     let mut scope_reg = ScopeRegistry::new();
-    scope_reg.insert_registry("vm", vm.clone());
+    scope_reg.insert_registry("math", math.clone());
+    scope_reg.insert_registry("list", list.clone());
     let reg: RegistryRef = std::rc::Rc::new(scope_reg);
 
     let doc = preview::compile_krui_source(PARITY_PHASE2_SRC).expect("compile parity doc");
@@ -292,7 +253,7 @@ fn preview_interpreter_matches_macro_on_components_nested_for_select_and_safe_ma
         .expect("preflight must succeed including / 0 and <select><for>");
     let mut tree = ViewTree::new();
     preview::mount_compiled_document_with_registry(&mut tree, &doc, reg);
-    verify_phase2_tree_behavior(&mut tree, &vm);
+    verify_phase2_tree_behavior(&mut tree, &math, &list);
 }
 
 #[test]

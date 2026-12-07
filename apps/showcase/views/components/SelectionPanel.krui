@@ -4,58 +4,58 @@
     <ShowcaseStage>
         <div class="m3-stage-duo-grid">
             <ShowcaseBox title="Checkboxes &amp; Switches">
-                <CheckboxField id="chk-auto-save" label="자동 저장" supporting="편집 시 프리뷰 상태 유지" bind:checked={state.components.selection.chk_auto_save} />
-                <CheckboxField id="chk-analytics" label="익명 진단 로그" bind:checked={state.components.selection.chk_analytics} />
-                <Switch id="switch-dark-mode" thumb_id="switch-dark-thumb" label="고대비 미리보기" checked={state.components.selection.switch_dark} onclick={state.components.selection.toggle_switch_dark()} />
-                <Switch id="switch-haptic-mode" label="입력 포커스 하이라이트" checked={state.components.selection.switch_haptic} onclick={state.components.selection.toggle_switch_haptic()} />
+                <CheckboxField id="chk-auto-save" label="자동 저장" supporting="편집 시 프리뷰 상태 유지" bind:checked={sel_toggles.chk_auto_save} />
+                <CheckboxField id="chk-analytics" label="익명 진단 로그" bind:checked={sel_toggles.chk_analytics} />
+                <Switch id="switch-dark-mode" thumb_id="switch-dark-thumb" label="고대비 미리보기" checked={sel_toggles.switch_dark} onclick={sel_toggles.toggle_switch_dark()} />
+                <Switch id="switch-haptic-mode" label="입력 포커스 하이라이트" checked={sel_toggles.switch_haptic} onclick={sel_toggles.toggle_switch_haptic()} />
             </ShowcaseBox>
 
             <ShowcaseBox title="Radio Buttons · Select · Slider">
-                <RadioField id="radio-plan-free" input_id="radio-plan-free-input" label="Standard" group="gallery_plan" value="free" bind:checked={state.components.selection.plan_free} />
-                <RadioField id="radio-plan-pro" label="Pro (권장)" group="gallery_plan" value="pro" bind:checked={state.components.selection.plan_pro} />
-                <RadioField id="radio-plan-ent" label="Enterprise" group="gallery_plan" value="enterprise" bind:checked={state.components.selection.plan_ent} />
-                <SelectField id="select-region-field" select_id="select-region-control" label="배포 리전" supporting="현재 리전 코드: {state.components.selection.select_region}" bind:value={state.components.selection.select_region}>
+                <RadioField id="radio-plan-free" input_id="radio-plan-free-input" label="Standard" group="gallery_plan" value="free" bind:checked={sel_controls.plan_free} />
+                <RadioField id="radio-plan-pro" label="Pro (권장)" group="gallery_plan" value="pro" bind:checked={sel_controls.plan_pro} />
+                <RadioField id="radio-plan-ent" label="Enterprise" group="gallery_plan" value="enterprise" bind:checked={sel_controls.plan_ent} />
+                <SelectField id="select-region-field" select_id="select-region-control" label="배포 리전" supporting="현재 리전 코드: {sel_controls.select_region}" bind:value={sel_controls.select_region}>
                     <option value="kr">서울 (ap-northeast-2)</option>
                     <option value="jp">도쿄 (ap-northeast-1)</option>
                     <option value="us">오리건 (us-west-2)</option>
                 </SelectField>
-                <SliderField id="slider-master-vol" input_id="slider-master-vol-input" label="마스터 볼륨" value_text={state.components.selection.slider_label} min="0" max="100" step="5" bind:value={state.components.selection.slider_pct} />
+                <SliderField id="slider-master-vol" input_id="slider-master-vol-input" label="마스터 볼륨" value_text={sel_controls.slider_label} min="0" max="100" step="5" bind:value={sel_controls.slider_pct} />
             </ShowcaseBox>
         </div>
     </ShowcaseStage>
 
     <ShowcaseStage title="Assist · Filter · Input · Suggestion Chips">
         <div class="m3-stage-row-center">
-            <Chip variant="assist" label="도움말 칩" onclick={state.record_action(DemoActionKind::Filled)}>
+            <Chip variant="assist" label="도움말 칩" onclick={sel_chips.record_assist_chip()}>
                 <IconLightbulb slot="icon" class="m3-icon-sm" />
             </Chip>
-            <Chip variant="filter" label="접근성" selected={state.components.selection.chip_filter_a11y} onclick={state.components.selection.toggle_chip_a11y()}>
+            <Chip variant="filter" label="접근성" selected={sel_chips.chip_filter_a11y} onclick={sel_chips.toggle_chip_a11y()}>
                 <IconCheck slot="icon" class="m3-icon-sm" />
             </Chip>
-            <Chip variant="filter" label="IME 지원" selected={state.components.selection.chip_filter_ime} onclick={state.components.selection.toggle_chip_ime()}>
+            <Chip variant="filter" label="IME 지원" selected={sel_chips.chip_filter_ime} onclick={sel_chips.toggle_chip_ime()}>
                 <IconTranslate slot="icon" class="m3-icon-sm" />
             </Chip>
-            <if test={state.components.selection.chip_input_visible}>
-                <Chip variant="input" label="제거 가능 칩" removable={true} onclick={state.components.selection.restore_input_chip()} on_remove={state.components.selection.remove_input_chip()} />
+            <if test={sel_chips.chip_input_visible}>
+                <Chip variant="input" label="제거 가능 칩" removable={true} onclick={sel_chips.restore_input_chip()} on_remove={sel_chips.remove_input_chip()} />
             <else>
-                <Button variant="text" onclick={state.components.selection.restore_input_chip()}>입력 칩 복구</Button>
+                <Button variant="text" onclick={sel_chips.restore_input_chip()}>입력 칩 복구</Button>
             </if>
-            <Chip variant="suggestion" label="Material 추천" onclick={state.theme.select_theme(ThemePack::Material)} />
+            <Chip variant="suggestion" label="Material 추천" onclick={sel_chips.select_material_theme()} />
         </div>
     </ShowcaseStage>
 
     <ShowcaseStage title="Date Picker &amp; Time Picker">
         <div class="m3-stage-duo-grid">
-            <DatePicker id="gallery-date-picker" title="출시 예정일 선택 (윤년 지원)" headline={state.components.selection.date_picker.headline} month_label={state.components.selection.date_picker.month_label} selected_label={state.components.selection.picker_summary} iso_value={state.components.selection.date_picker.iso_input} on_prev_month={state.components.selection.date_picker.prev_month()} on_next_month={state.components.selection.date_picker.next_month()} on_iso_input={state.components.selection.date_picker.on_iso_input_cmd} on_confirm={state.confirm_date_picker()} on_cancel={state.components.selection.cancel_date_picker()}>
-                <for each={cell in state.components.selection.date_picker.cells} key={cell.index}>
-                    <button type="button" class="cal-day" data-in-month={cell.in_month} data-selected={cell.is_selected} onclick={state.components.selection.date_picker.select_cell(cell.index)}>{cell.label}</button>
+            <DatePicker id="gallery-date-picker" title="출시 예정일 선택 (윤년 지원)" headline={preview_date.headline} month_label={preview_date.month_label} selected_label={sel_pickers.picker_summary} iso_value={preview_date.iso_input} on_prev_month={sel_pickers.cancel_date_picker()} on_next_month={sel_pickers.cancel_date_picker()} on_iso_input={sel_pickers.cancel_date_picker()} on_confirm={sel_pickers.cancel_date_picker()} on_cancel={sel_pickers.cancel_date_picker()}>
+                <for each={cell in preview_date.cells} key={cell.index}>
+                    <button type="button" class="cal-day" data-in-month={cell.in_month} data-selected={cell.is_selected} onclick={sel_pickers.cancel_date_picker()}>{cell.label}</button>
                 </for>
             </DatePicker>
-            <TimePicker id="gallery-time-picker" title="배포 알림 시각 ({state.components.selection.time_picker.formatted_label})" hour_text={state.components.selection.time_picker.hour_text} minute_text={state.components.selection.time_picker.minute_text} period_text={state.components.selection.time_picker.period_text} is_pm={state.components.selection.time_picker.is_pm} is_24h={state.components.selection.time_picker.is_24h} hm_value={state.components.selection.time_picker.hm_value} on_hour_inc={state.components.selection.time_picker.inc_hour()} on_hour_dec={state.components.selection.time_picker.dec_hour()} on_min_inc={state.components.selection.time_picker.inc_minute()} on_min_dec={state.components.selection.time_picker.dec_minute()} on_set_am={state.components.selection.time_picker.set_am()} on_set_pm={state.components.selection.time_picker.set_pm()} on_toggle_mode={state.components.selection.time_picker.toggle_24h()} on_hm_input={state.components.selection.time_picker.on_hm_input_cmd}>
+            <TimePicker id="gallery-time-picker" title="배포 알림 시각 ({preview_time.formatted_label})" hour_text={preview_time.hour_text} minute_text={preview_time.minute_text} period_text={preview_time.period_text} is_pm={preview_time.is_pm} is_24h={preview_time.is_24h} hm_value={preview_time.hm_value} on_hour_inc={sel_pickers.preset_time_morning()} on_hour_dec={sel_pickers.preset_time_morning()} on_min_inc={sel_pickers.preset_time_afternoon()} on_min_dec={sel_pickers.preset_time_afternoon()} on_set_am={sel_pickers.preset_time_morning()} on_set_pm={sel_pickers.preset_time_afternoon()} on_toggle_mode={sel_pickers.preset_time_evening()} on_hm_input={sel_pickers.preset_time_evening()}>
                 <div class="gallery-row">
-                    <Chip variant="suggestion" label="09:00" onclick={state.components.selection.preset_time_morning()} />
-                    <Chip variant="suggestion" label="14:30" onclick={state.components.selection.preset_time_afternoon()} />
-                    <Chip variant="suggestion" label="18:45" onclick={state.components.selection.preset_time_evening()} />
+                    <Chip variant="suggestion" label="09:00" onclick={sel_pickers.preset_time_morning()} />
+                    <Chip variant="suggestion" label="14:30" onclick={sel_pickers.preset_time_afternoon()} />
+                    <Chip variant="suggestion" label="18:45" onclick={sel_pickers.preset_time_evening()} />
                 </div>
             </TimePicker>
         </div>

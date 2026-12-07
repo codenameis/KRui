@@ -424,7 +424,10 @@ fn is_static_zero_px(part: &str) -> bool {
     num.parse::<f32>().ok().is_some_and(|v| v == 0.0)
 }
 
-fn push_translate3d_slots(arg: &str, out: &mut Vec<PaintSlotBinding>) -> Result<bool, CompileError> {
+fn push_translate3d_slots(
+    arg: &str,
+    out: &mut Vec<PaintSlotBinding>,
+) -> Result<bool, CompileError> {
     let parts: Vec<&str> = arg.split(',').map(str::trim).collect();
     if parts.len() != 3 {
         return Ok(false);

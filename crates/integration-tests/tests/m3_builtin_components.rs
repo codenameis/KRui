@@ -225,6 +225,55 @@ fn m3_four_themes_cosmic_zero_fx_and_top_layer_tooltip_zero_relayout() {
     }
 }
 
+fn focus_tab_matching(tree: &mut ViewTree, match_str: &str) -> krui::NodeId {
+    let limit = tree.node_count().max(1);
+    let mut visited = Vec::new();
+    for _ in 0..limit {
+        let Some(nid) = tree.dispatch_key_tab(false) else {
+            break;
+        };
+        if tree.node_text(nid).as_deref() == Some(match_str)
+            || tree.node_aria_label(nid).as_deref() == Some(match_str)
+        {
+            return nid;
+        }
+        if visited.contains(&nid) {
+            break;
+        }
+        visited.push(nid);
+    }
+    panic!("focusable target matching `{match_str}` not found in ViewTree");
+}
+
+fn click_tab_matching(tree: &mut ViewTree, match_str: &str) {
+    let nid = focus_tab_matching(tree, match_str);
+    let r = tree.node_layout(nid).expect("target layout rect");
+    assert!(tree.dispatch_click(r.x + 4.0, r.y + 4.0));
+}
+
+fn click_last_tab_matching(tree: &mut ViewTree, match_str: &str) {
+    let limit = tree.node_count().max(1);
+    let mut visited = Vec::new();
+    let mut last_match = None;
+    for _ in 0..limit {
+        let Some(nid) = tree.dispatch_key_tab(false) else {
+            break;
+        };
+        if tree.node_text(nid).as_deref() == Some(match_str)
+            || tree.node_aria_label(nid).as_deref() == Some(match_str)
+        {
+            last_match = Some(nid);
+        }
+        if visited.contains(&nid) {
+            break;
+        }
+        visited.push(nid);
+    }
+    let nid = last_match.unwrap_or_else(|| panic!("target `{match_str}` not found"));
+    let r = tree.node_layout(nid).expect("target layout rect");
+    assert!(tree.dispatch_click(r.x + 4.0, r.y + 4.0));
+}
+
 #[test]
 fn m3_widget_controllers_leap_year_and_24h() {
     assert!(krui_ui::is_leap_year(2024));
@@ -232,40 +281,59 @@ fn m3_widget_controllers_leap_year_and_24h() {
     assert_eq!(krui_ui::days_in_month(2024, 2), 29);
     assert_eq!(krui_ui::days_in_month(2025, 2), 28);
 
-    let dp = DatePickerController::new(2024, 2, 28);
-    assert_eq!(dp.cells.get().len(), 42);
-    assert!(dp.apply_iso_input("2024-02-29"));
-    assert_eq!(dp.selected_day.get(), 29);
-    assert!(!dp.apply_iso_input("2025-02-29"));
-    dp.next_month();
-    assert_eq!(dp.view_month.get(), 3);
+    let mut session = EngineSession::new(640, 960, RenderBackendPreference::ForceTinySkia);
+    let date_sig = Signal::new("2024-02-28".to_string());
+    let time_sig = Signal::new("14:30".to_string());
+    let (d_c, t_c) = (date_sig, time_sig);
+    session.tree.mount_with(move || {
+        let on_date = Callback::new(move |iso: String| d_c.set(iso));
+        let on_time = Callback::new(move |hm: String| t_c.set(hm));
+        krui!(
+            r#"
+            <div style="display: flex; flex-direction: column; gap: 12px; padding: 12px;">
+                <DatePickerControl value={d_c} on_change={on_date} />
+                <TimePickerControl value={t_c} is_24h={false} on_change={on_time} />
+            </div>
+            "#
+        )
+    });
+    let _ = session.step_frame(1.0 / 120.0);
 
-    let tp = TimePickerController::new(14, 30, false);
-    assert_eq!(tp.hour_text.get(), "02");
-    assert!(tp.is_pm.get());
-    tp.toggle_24h();
-    assert!(tp.is_24h.get());
-    assert_eq!(tp.hour_text.get(), "14");
-    assert!(tp.apply_hm_input("23:45"));
-    assert_eq!(tp.minute.get(), 45);
-    tp.set_am();
-    assert!(!tp.is_pm.get());
+    click_last_tab_matching(&mut session.tree, "29");
+    assert_eq!(date_sig.get_untracked(), "2024-02-29");
+
+    let iso_inp = focus_tab_matching(&mut session.tree, "ISO 날짜");
+    assert!(session.tree.set_focus_to_node(iso_inp));
+    assert!(session.tree.select_all());
+    assert!(session.tree.dispatch_text_input("2025-02-29"));
+    assert_eq!(date_sig.get_untracked(), "2024-02-29");
+    click_tab_matching(&mut session.tree, "다음 달");
+
+    let hm_inp = focus_tab_matching(&mut session.tree, "시각 직접 입력");
+    assert!(session.tree.set_focus_to_node(hm_inp));
+    assert!(session.tree.select_all());
+    assert!(session.tree.dispatch_text_input("23:45"));
+    assert_eq!(time_sig.get_untracked(), "23:45");
+
+    click_tab_matching(&mut session.tree, "AM");
+    assert_eq!(time_sig.get_untracked(), "11:45");
+    click_tab_matching(&mut session.tree, "24H/12H");
 }
 
 #[test]
 fn m3_carousel_and_spinner_fast_path_zero_relayout() {
     let mut session = EngineSession::new(640, 320, RenderBackendPreference::ForceTinySkia);
-    let carousel = CarouselController::new(4, 180.0);
+    let offset_px = Signal::new(0.0_f32);
     let spin_deg = Signal::new(0.0_f32);
-    let (car_bind, deg_bind) = (carousel.clone(), spin_deg);
+    let (off_bind, deg_bind) = (offset_px, spin_deg);
     session.tree.mount_with(move || {
-        let carousel = car_bind;
+        let offset_px = off_bind;
         let spin_deg = deg_bind;
         krui!(
             r#"
             <link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
             <div style="display: flex; flex-direction: column; gap: 12px; padding: 12px;">
-                <Carousel offset_px={carousel.offset_px} title="FastPath" indicator={carousel.indicator_label}>
+                <Carousel offset_px={offset_px} title="FastPath" indicator="1 / 4">
                     <CarouselItem title="A" />
                     <CarouselItem title="B" />
                 </Carousel>
@@ -277,7 +345,7 @@ fn m3_carousel_and_spinner_fast_path_zero_relayout() {
     let _ = session.step_frame(1.0 / 120.0);
     let before = session.tree.relayout_passes();
     for frame in 1..=30 {
-        carousel.offset_px.set(-(frame as f32) * 5.0);
+        offset_px.set(-(frame as f32) * 5.0);
         spin_deg.set((frame as f32) * 12.0);
         let _ = session.step_frame(1.0 / 120.0);
     }

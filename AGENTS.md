@@ -15,7 +15,7 @@ Slint를 벤치마크 삼되, 웹 개발자와 Rust 입문자가 **바로 읽고
 | 4 | **어디서나 동작 (티어 구분 명시)**: **Primary Production Tier**는 데스크탑(`krui-winit` `Win/Mac/Linux` + `wgpu`/`TinySkia` + 멀티윈도우·터치)과 `krui-engine-host`(게임 엔진 `ExternalTexture`/인패스 통합)이며, `krui-kms`(트레이트 기반 DRM/evdev 어댑터)·`krui-android-ffi`(CPU `SurfaceView` JNI 브리지)·`krui-web`(독립 DOM 프로토타입)은 **Experimental / Adapter Preview** 단계로 정직하게 표기합니다(`iOS` 예정). |
 | 5 | **고성능**: 정적 UI와 비활성 창은 유휴 시 0% CPU, 컴포지터 애니메이션(transform/opacity/색상 등)은 레이아웃 없이 동작하며 레이아웃 속성 애니메이션만 변경 노드를 국소 dirty 처리합니다. |
 | 6 | **순수 CSS 호환(목표 100%) & 헤드리스 위젯**: `krui-stylo-bridge`(`stylo 0.22.0` + `stylo_taffy` + `taffy 0.15.1`) 단일 CSS 소유 계층으로 외부 순수 `.css` 프레임워크 무수정 적용을 목표로 합니다(현재 `@tailwindcss/cli@4.3.5` 픽스처 스위트[`tests/fixtures/real_css/tailwind_v4/app.krui` 12개 앱 노드 + 9개 엣지 프로브] 실제 출력 속성 일치율 **229/229 [100.0%]**, 측정일 `2026-11-25`, `tests/real_css_conformance.rs`). 헤드리스 동작 코어(`unstyled` 옵션 포함) 위에 순수 CSS 테마/디자인 시스템을 결합합니다. |
-| 7 | **2대 공식 반응형 트랙 + 비동기·라우터 코어**: 분리형 `#[state_holder]`/`#[component]` 트랙과 Setup-Once 함수형 `#[krui_fn]`/`#[component] pub fn` 트랙을 공식 표준으로 제공하며, `Signal`/`Computed`/`Effect`, `Callback<T>`, `Resource<T>`, Keep-Alive `Router<R>`/`Navigator<R>`/`<RouterOutlet>` 및 내장 `tokio` 비동기를 통합합니다. |
+| 7 | **Slim `#[state_holder]` 4계층 + 비동기·라우터 코어**: `View` ↔ `crates/ui` 순수 부품 ↔ 구역 진입점(`mod.rs`) ↔ Slim `#[state_holder]`(`state.rs`, `KruiBindingField` 6종·`pub` ≤ 6·비공개 `Service` ≤ 1) ↔ 순수 `Service` 및 `#[derive(KruiValue)]` DTO 분리, Setup-Once 트랙 2(`#[krui_fn]`/`#[component] pub fn`), `Signal`/`ReadSignal`/`Computed`/`Effect`/`Callback<T>`/`AsyncQuery`/`AsyncCommand`/`AsyncWatch`, Keep-Alive `Router<R>`/`Navigator<R>`/`<RouterOutlet>` 및 내장 `tokio` 비동기를 통합합니다. |
 
 ---
 
@@ -67,6 +67,7 @@ Slint를 벤치마크 삼되, 웹 개발자와 Rust 입문자가 **바로 읽고
 ## 2. 클린 코드 · 설계 경계 · 린트 가드레일 (입문자 기준)
 
 - **작업 전 파악 및 과잉 추상화 금지**: 코드를 수정하기 전에 관련 모듈의 기존 구조, 타입 정의, 에러 전파 방식을 먼저 확인합니다. 실제 중복이나 확장 요구가 확인되기 전에는 단일 구현체용 트레이트, 쓰지 않는 제네릭 파라미터, 의미 없는 래퍼 타입을 만들지 않습니다.
+- **수정 금지 동결 코어 (변경 0개 유지)**: `krui-core`, `krui-layout`, `krui-stylo-bridge`, `krui-renderer`는 아키텍처 개편 중 변경 0개를 유지합니다. 상태 홀더·비동기·프리뷰·UI 부품 개편은 `krui-signals`, `krui-macros`, `krui-compiler`, `krui-preview`, `crates/ui`, `features/*` 내부에서만 완결합니다.
 - **코어 소유권 경계 (`ViewTreeInner` & 서브시스템 캡슐화)**: `ViewTreeInner`에 원시 필드를 직접 추가하거나(조건부 필드 포함 최대 8개, `tests/probe_and_bench_gates.rs` 강제) `DomStore`·`DirtyTracker`·`InteractionState`·`StyleSyncState`에 내부 컬렉션의 날것 `&mut` 접근자를 노출하지 않습니다. 모든 상태 변이는 각 소유 서브시스템의 불변식 보존 메서드를 통해서만 수행하며, `crates/core/src/view_tree/mod.rs`에는 `pub mod static_ir;` 외 신규 `pub mod`를 노출하지 않습니다.
 - **이중 백엔드 공유 원칙 (`krui-core` ↔ `krui-web`)**: `krui-core`와 `krui-web` 양쪽에 동일한 제어 흐름·상태 머신 알고리즘을 복제하지 말고 `krui-ui-types`의 제로코스트 정적 제네릭(`Sized` 트레이트, `dyn` 디스패치 금지)으로 단일 구현합니다.
 - **변경 영향 반경(Blast Radius) 최소화 & 엔진 기능 추가 시 재검토 게이트 (Hard Stop)**: 아키텍처 오류가 아닌 버그·보완은 원인 파일 내부(원칙적 1~3개 소스 파일 + 회귀 테스트)에서만 국소 수정하며, 무관한 파일의 포맷 변경·이름 일괄 수정·부수 리팩터링을 섞지 않습니다. 특히 엔진 계층(`core`, `renderer`, `compiler`, `macros`, `preview`, `web-dom`, `style`, `layout`)에 기능을 추가·수정할 때 **(a) 단일 서브시스템 내 4개 이상 파일 수정, (b) 전체 5개 이상 파일 수정, (c) 3개 이상 크레이트 횡단 수정** 중 하나라도 예상되면 **코드를 수정하기 전에 즉시 멈추고(Hard Stop)** 다음 3가지를 먼저 브리핑해 사용자 승인을 받습니다:
@@ -91,9 +92,9 @@ Slint를 벤치마크 삼되, 웹 개발자와 Rust 입문자가 **바로 읽고
   - 텍스트 보간: `<p>안녕하세요, {state.name}님</p>`. 중괄호 문자 자체를 쓰려면 `{{`, `}}`를 씁니다.
   - 주석: `<!-- ... -->`
 - **템플릿 식(`{...}`) 규칙:**
-  - `.krui` 파일(`include_krui!`)과 프리뷰 인터프리터는 동일한 식 언어(경로 `state.cart.total`, 리터럴, `! && || == != < <= > >= + - * /`, 괄호, `<for>` 항목 변수, `Callback<T>`·등록된 메서드 호출, enum 경로)로 해석됩니다.
+  - `.krui` 파일(`include_krui!`)과 프리뷰 인터프리터는 동일한 식 언어(경로 `state.cart.total`, 리터럴, `! && || == != < <= > >= + - * /`, 괄호, `<for>` 항목 변수, `Callback<T>`·등록된 메서드 호출, enum 경로)로 해석됩니다. 템플릿 내 `.set()` 상태 직접 변이와 비즈니스 분기는 금지합니다.
   - 트랙 2 인라인 `krui! { ... }` 매크로에서는 `on*={move || ...}` 클로저 바인딩을 직접 사용할 수 있습니다.
-  - `#[state_holder]`와 `#[component]` 매크로는 `preview` 피처 활성화 시 `ScopeRegistry` 메타데이터를 생성하여 프리뷰 인터프리터와 스튜디오 조작기가 동일하게 바인딩합니다.
+  - **무서비스 독립 프리뷰 & 일반 `impl` 핫패치 브리지**: `#[state_holder]`는 비공개 `service` 필드를 건너뛰고 `pub` 바인딩 필드 기본값(`PreviewDefault`)만으로 프리뷰 필드 레지스트리를 구성합니다(`Service` 목업·`State::new` 없이 단독 프리뷰 구동). `include_krui!`/`krui-compiler`는 동일 슬라이스 폴더 `state.rs` 일반 `impl`의 `pub fn(&self, ...)` 메서드를 정적 스캔해 핫패치 메서드 레지스트리를 자동 생성합니다(독립 프리뷰는 No-op 디버그 로거 연결).
 - 제어 흐름은 **HTML 태그 형태**로 씁니다(템플릿 기호 `{#if}` 같은 것은 쓰지 않습니다).
   ```html
   <if test={state.is_logged_in}>
@@ -125,16 +126,29 @@ Slint를 벤치마크 삼되, 웹 개발자와 Rust 입문자가 **바로 읽고
 
 ---
 
-## 4. 아키텍처 패턴 (KRui DSL v1 2대 공식 트랙)
+## 4. 아키텍처 패턴 (Slim `#[state_holder]` 4계층 규약 · 상세 SSOT: `ARCHITECTURE.md` §3)
 
-KRui는 상태·로직 아키텍처를 아래 **2대 공식 트랙**과 **공통 런타임 코어**로 일원화합니다.
-
-| 트랙 / 코어 | 제공 API | 책임 및 컴파일 타임 불변식 |
-|---|---|---|
-| **트랙 1 (분리형 State Holder)** | `#[state_holder] struct`, `FromAppState`, `Signal<T>`, `Computed<T>`, `Resource<T>`, `Callback<T>` | `Service` 주입(`FromAppState` / 정적 제네릭) 및 도메인 상태 중재·비동기 투영 전담. **`#[on_frame]` 사용 금지(컴파일 에러)**. |
-| **트랙 1 (재사용 UI 부품)** | `#[component] struct`, `#[prop]`, `#[prop(default = ...)]`, `#[on_frame]` | 물리·시각 보간 UI 부품 전담. **`#[on_frame]` 허용, `FromAppState` 서비스 주입 금지(컴파일 에러)**. `#[prop]` 필드만 외부 태그 속성으로 노출하고 비-`#[prop]` 필드는 내부 캡슐화. |
-| **트랙 2 (통합 반응형 함수)** | `#[krui_fn] pub fn` (또는 `#[component] pub fn`), 스코프 훅(`signal`, `computed`, `effect`, `resource`, `on_frame`, `provide_service`/`use_service`, `provide_shared`/`use_shared`, `use_navigator`) | 단일 `.rs` 파일 기반 **Setup-Once**(마운트 시 1회 실행, 상태 갱신 시 재실행 0회) 함수 컴포넌트. 인라인 `krui! { ... }` + `on*={move || ...}` 클로저 바인딩 지원. |
-| **이벤트 · 비동기 · 라우터 코어** | `Callback<T>` (`Copy`, `.emit(...)`), `Resource<T>` (`Scope::resource`/`resource`, 세대 번호 기반 응답 역전 차단), `Router<R>` / `create_router`, `Navigator<R>` (`push`/`replace`/`back`), `<RouterOutlet router={router} />` | 단방향 이벤트 포트, 선언적 비동기 파생, Keep-Alive 라우팅(`route_scope` 보존 + 비활성 페이지 `mount_scope` 즉시 언마운트 및 `on_frame` 일시정지). |
+- **북극성 & 동결 코어**: `.krui`는 Rust 재컴파일 없는 즉시 핫패치·라이브 프리뷰와 수십 개 독립 패널의 수평 확장을 목표로 합니다. **`krui-core`, `krui-layout`, `krui-stylo-bridge`, `krui-renderer`는 변경 0개 동결**하며 모든 개편은 `krui-signals`, `krui-macros`, `krui-compiler`, `krui-preview`, `crates/ui`, `features/*` 내부에서만 완결합니다.
+- **불변 4계층(+ 구역 조립 진입점)**:
+  1. **View (`src/features/<name>/view.krui`)**: 레이아웃, `{state.*}` 바인딩, 순수 부품 및 데이터 조건 기반 하위 구역 마운트만 담당(`.set()` 변이·비즈니스 분기 금지).
+  2. **Component 순수 부품 (`crates/ui/`, `src/ui/`)**: 범용 컨트롤(`Switch`, `Button` 등). 로컬 UI 상태(호버·포커스·애니메이션)와 외부 값 구독만 허용하며, **외부 바인딩 값 코드 갱신 시 이벤트를 재발생시키지 않고 실제 사용자 직접 조작 시에만 이벤트 발생**. `Service`·`#[state_holder]`·도메인 DTO 금지.
+  3. **구역 진입점 (`src/features/<name>/mod.rs`)**: 현행 `#[component]`를 유지하되 `crates/ui`와 엄격 분리. DI(`use_service`)에서 단일 조합 `Service`를 꺼내 `State::new`에 주입 후 `include_krui!("./view.krui")`로 마운트하며 `mod state;`는 항상 비공개(상위 대시보드 레이아웃은 `state.rs` 없이 조립만 가능).
+  4. **정통 Slim `#[state_holder]` (`src/features/<name>/state.rs`)**: MVU `Action` enum·`Callback` 나열형 배선판 기각. **`pub` 반응형 필드 + 일반 `impl` `pub fn(&self, ...)` + 비공개 단일 조합 `Service`(≤ 1)** 로 구성하고 독립 구역(섹션·패널) 단위로 수평 분할("1 화면 = 1 거대 홀더" 금지).
+  5. **Service (`src/services/`)**: 순수 표준 Rust(`std::future::Future`, `futures_core::Stream`) 인터페이스만 노출(`tokio`는 인프라 구현체 내부 격리). `!Send + !Sync` 8바이트 창-세션 핸들인 `Signal`/`ReadSignal`을 `Send + Sync` `Service`가 보유·반환하는 것을 전면 금지.
+- **God Presenter 원천 차단 6대 물리 강제 장치**:
+  1. `pub` 필드 화이트리스트(`KruiBindingField`): `Signal`, `ReadSignal`, `Computed`, `AsyncQuery`, `AsyncCommand`, `AsyncWatch` 6종만 허용(중첩 홀더·`Vec`/`HashMap` 캐시 금지).
+  2. 단일 홀더 `pub` 필드 하드 상한 **최대 6개** 초과 시 컴파일 에러.
+  3. 비공개 `Service` 필드 **최대 1개**(`Arc<dyn ...>`) 초과 시 컴파일 차단.
+  4. **단일 어트리뷰트화 & 레거시 폐기**: `#[state_holder]`는 `struct`에만 1줄 부착(`Clone` 자동 도출). `#[state_holder] impl`, `#[inject]`, `#[default = ...]`, `#[state_holder(from = ...)]`, `FromAppState` 주입, 행 DTO `#[state_holder]` 부착은 전면 폐기하고 `<for>` 행 DTO·도메인 Enum은 `#[derive(KruiValue)]` 전용으로 분리.
+  5. 외부 Props 상태 변이 차단: 읽기 전용 `ReadSignal<T>`(`Copy`, 0-alloc)만 전달 허용.
+  6. 정적 게이트(`tests/probe_and_bench_gates.rs`): `features/*/state.rs` 내 `spawn_tokio_task` 직접 호출, `crates/ui`의 `services`/`features` import·`use_service` 호출, `AppServices` 통째 보유, 전역 God-Object(`ShowcaseState` 형태) 금지.
+- **홀더 간 통신 3대 허용 경로 & 무서비스 프리뷰/핫패치**:
+  - (1) 1~2단계 구역은 Props로 `ReadSignal<T>`/`Callback<T>`/원시 ID만 전달(부모의 자식 홀더 소유 금지), (2) 3단계+ 트리는 좁은 Scoped 핸들만 서브트리 `Scope`에 지역 제공, (3) 다중 패널 공유 시 홀더 간 직접 참조 대신 공유 서비스 스트림을 각 세션에서 `AsyncWatch`(최신값 병합) / `AsyncSubscription`(단발 알림)으로 구독.
+  - `#[state_holder]`는 비공개 `service`를 스킵하고 `PreviewDefault`로 무서비스 독립 프리뷰를 구동하며, `include_krui!`/`krui-compiler`는 동일 폴더 `state.rs` 일반 `impl` `pub fn(&self, ...)`를 정적 스캔해 핫패치 메서드 레지스트리를 자동 브리지합니다.
+- **트랙 2 · 비동기(Step 2 계약) · 라우터 코어**:
+  - **트랙 2 (`#[krui_fn] pub fn` / `#[component] pub fn`)**: Setup-Once 함수 컴포넌트(`signal`/`computed`/`effect`/`resource`/`on_frame`/`provide_service`/`use_service`/`provide_shared`/`use_shared`/`use_navigator`, 인라인 `krui! { ... }`).
+  - **비동기 프리미티브 계약**: `ReadSignal<T>`, `AsyncQuery<T, E>`(Latest-Wins 세대 토큰·즉시 Abort·`refetch`), `AsyncCommand<T, E>`(`DropWhilePending`/`CancelPrevious`·UI 로컬 `!Send` `on_done`), `AsyncWatch<T>`(최신값 1개 병합·`Scope` 해제 시 스트림 Drop), `AsyncSubscription`은 모두 `Copy + !Send + !Sync` 핸들. 생성 시 `ScopeId`·`SessionWakeHandle`을 캡처해 프리미티브당 단일 취소 슬롯만 재사용하고 `scope.dispose()` 후 지연 결과의 죽은 `SignalId` 갱신을 차단하며 `tokio` + `wasm32` 양쪽 호환.
+  - **라우터**: Keep-Alive `Router<R>` / `Navigator<R>` / `<RouterOutlet router={router} />`.
 
 ---
 
@@ -169,3 +183,4 @@ KRui는 상태·로직 아키텍처를 아래 **2대 공식 트랙**과 **공통
 | 런타임 `if ==` / 문자열·색상·프리셋 하드코딩 | `syn` AST 래칫 + 게이트 (`tests/probe_and_bench_gates.rs`, `tests/anti_hardcode_lint_gate.rs`, `probe_krui.ps1`) | `crates/{core,layout,renderer,stylo-bridge,web-dom}/src`의 `Color::rgb/rgba`·`ThemePreset` 차단, Tier A(`renderer`/`layout`/`a11y`/`signals`/`android-ffi`) 문자열/`ThemePreset` 분기 0건, Tier B(`core`/`winit`/`patterns`) 신규 하드코딩 차단 및 기존 목록 양방향 축소 강제 |
 | `kiosk-spi` 최저 티어 공존·부팅·부분 손상 게이트 | CPU 전용 피처 게이트 + `krui-kms` 모의 게이트 (`cargo check -p krui-renderer --no-default-features`, `cargo test -p krui-kms`, `crates/engine-host`) | `kiosk-spi` 빌드에서 `wgpu`/`naga`/`winit` 완전 제외, `hx8357d` 외접 사각형 분할 커밋 및 플러시 스레드 비블로킹, 엔진 `DirtyFlagOnly` 0-alloc 불변식 강제 |
 | 코어 구조 비대화·과노출·레거시 `mod.rs` 회귀 | `syn` AST·구조 게이트 (`tests/probe_and_bench_gates.rs`) | `ViewTreeInner` 필드 ≤ 8개(조건부 포함), `view_tree/mod.rs` `pub mod static_ir` 단독 허용, `crates/ui/src/**/mod.rs` 0건 강제 |
+| Slim `#[state_holder]` 비대화·계층 침범·수동 스폰 | 매크로 컴파일 체크 + 정적 게이트 (`tests/probe_and_bench_gates.rs`) | `KruiBindingField` 6종 화이트리스트, `pub` 필드 ≤ 6개, 비공개 `Service` ≤ 1개, `ReadSignal<T>` 읽기 전용 Props, `#[derive(KruiValue)]` 분리(레거시 `#[state_holder] impl`/`#[inject]`/`#[default]`/`#[state_holder(from)]` 금지), `features/*/state.rs` `spawn_tokio_task`·`crates/ui` `services`/`features`/`use_service`·`AppServices`·전역 God-Object 차단, 동결 코어 4개(`core`/`layout`/`stylo-bridge`/`renderer`) 변경 0개 |

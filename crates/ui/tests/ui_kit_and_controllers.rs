@@ -31,34 +31,127 @@ fn krui_kit_dialog_loads_shared_buttons_css_once_without_selection_css() {
     assert!(!joined.contains(".krui-ui-check-row"));
 }
 
+fn click_button_with_text(tree: &mut krui::ViewTree, label: &str) {
+    let limit = tree.node_count().max(1);
+    let mut visited = Vec::new();
+    for _ in 0..limit {
+        let Some(nid) = tree.dispatch_key_tab(false) else {
+            break;
+        };
+        if tree.node_text(nid).as_deref() == Some(label)
+            || tree.node_aria_label(nid).as_deref() == Some(label)
+        {
+            let r = tree.node_layout(nid).expect("button layout");
+            assert!(tree.dispatch_click(r.x + r.width * 0.5, r.y + r.height * 0.5));
+            return;
+        }
+        if visited.contains(&nid) {
+            break;
+        }
+        visited.push(nid);
+    }
+    panic!("missing focusable button `{label}`");
+}
+
 #[test]
 fn krui_ui_exposes_headless_widget_and_editor_controllers() {
-    let dp = krui_ui::DatePickerController::new(2026, 11, 29);
-    assert!(dp.selected_label.get_untracked().contains("2026-11-29"));
+    use krui_ui::{
+        CarouselControl, DatePickerControl, SnackbarControl, TimePickerControl,
+        VirtualKeyboardControl,
+    };
+    krui::reset_reactive_runtime();
+    assert!(krui_ui::is_leap_year(2024));
+    assert_eq!(krui_ui::days_in_month(2026, 2), 28);
+    let _cell = krui_ui::CalendarDayCell {
+        index: 0,
+        day: 1,
+        month_offset: 0,
+        label: "1".to_string(),
+        in_month: true,
+        is_selected: false,
+        is_today: false,
+    };
+
+    let (date_val, time_val, date_confirmed) = (
+        krui::Signal::new("2026-11-29".to_string()),
+        krui::Signal::new("14:30".to_string()),
+        krui::Signal::new(String::new()),
+    );
+    let (slide_idx, snack_msg, kb_val) = (
+        krui::Signal::new(0_i32),
+        krui::Signal::new(Some("Saved".to_string())),
+        krui::Signal::new(String::new()),
+    );
+    let (kb_changes, car_changes, snack_acts) = (
+        krui::Signal::new(0_i32),
+        krui::Signal::new(0_i32),
+        krui::Signal::new(0_i32),
+    );
+
+    let mut tree = krui::ViewTree::new();
+    tree.mount_with(move || {
+        let on_dp_confirm = krui::Callback::new(move |iso: String| date_confirmed.set(iso));
+        let on_car = krui::Callback::new(move |idx: i32| {
+            slide_idx.set(idx);
+            car_changes.update(|n| *n += 1);
+        });
+        let on_snack = krui::Callback::new(move |()| {
+            snack_acts.update(|n| *n += 1);
+            snack_msg.set(None);
+        });
+        let on_kb = krui::Callback::new(move |txt: String| {
+            kb_val.set(txt);
+            kb_changes.update(|n| *n += 1);
+        });
+        krui::krui! {
+            <div style="display: flex; flex-direction: column; width: 640px; height: 1400px; gap: 8px;">
+                <DatePickerControl value={date_val} on_confirm={on_dp_confirm} />
+                <TimePickerControl value={time_val} is_24h={true} />
+                <CarouselControl active_index={slide_idx} item_count={4} step_px={180.0} on_index_change={on_car} />
+                <SnackbarControl message={snack_msg} action_label="Retry" on_action={on_snack} />
+                <VirtualKeyboardControl value={kb_val} on_change={on_kb} />
+            </div>
+        }
+    });
+    let _ = tree.build_paint_scene(640, 1400);
+
     #[cfg(feature = "preview")]
     {
-        use krui_ui_types::Registry as _;
-        assert!(dp.get("selected_label").is_some());
+        let texts: Vec<String> = tree.inspect_nodes().into_iter().map(|n| n.text).collect();
+        assert!(texts.iter().any(|t| t.contains("2026-11-29")));
+        assert!(texts.iter().any(|t| t == "14:30 (24H)"));
+        assert!(texts.iter().any(|t| t == "Saved"));
     }
 
-    let tp = krui_ui::TimePickerController::new(14, 30, true);
-    assert_eq!(tp.formatted_label.get_untracked(), "14:30 (24H)");
-
-    let cb = krui_ui::CarouselController::new(4, 220.0);
-    cb.next();
-    assert_eq!(cb.active_index.get_untracked(), 1);
-
-    let sb = krui_ui::SnackbarController::new("Saved", "Undo", false);
-    sb.show("Updated".to_string(), "Retry".to_string());
-    assert!(sb.open.get_untracked());
-
-    let vk = krui_ui::VirtualKeyboardController::new(krui_ui::KeyboardLayer::Hangul, "");
-    vk.press_text("gks".to_string());
-    assert_eq!(vk.live_text(), "한");
-
-    let tree = krui_ui::TreeViewController::new();
+    click_button_with_text(&mut tree, "적용");
+    assert_eq!(date_confirmed.get_untracked(), "2026-11-29");
+    click_button_with_text(&mut tree, "다음");
+    assert_eq!(
+        (slide_idx.get_untracked(), car_changes.get_untracked()),
+        (1, 1)
+    );
+    click_button_with_text(&mut tree, "Retry");
+    assert_eq!(
+        (
+            snack_acts.get_untracked(),
+            snack_msg.get_untracked().is_none()
+        ),
+        (1, true)
+    );
+    for k in ["ㅎ", "ㅏ", "ㄴ"] {
+        click_button_with_text(&mut tree, k);
+    }
+    assert_eq!(
+        (kb_val.get_untracked().as_str(), kb_changes.get_untracked()),
+        ("한", 3)
+    );
+    assert_eq!(
+        krui_ui::TreeViewController::new()
+            .visible_count
+            .get_untracked(),
+        0
+    );
     let _gizmo = krui_ui::GizmoController::new([0.0, 0.0, 0.0]);
-    assert_eq!(tree.visible_count.get_untracked(), 0);
 }
 
 #[test]

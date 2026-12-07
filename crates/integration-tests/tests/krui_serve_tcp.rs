@@ -24,25 +24,58 @@ use std::time::{Duration, Instant};
 #[state_holder]
 #[derive(Clone)]
 struct ServeTestVm {
-    title: Signal<String>,
-    clicks: Signal<i32>,
-    bump: Callback<()>,
+    pub title: Signal<String>,
+    pub clicks: Signal<i32>,
 }
 
 impl ServeTestVm {
     pub fn new() -> Self {
         let title = Signal::new("라이브 서버 초기".to_string());
         let clicks = Signal::new(0_i32);
-        let clicks_cb = clicks;
-        let bump = Callback::new(move |()| {
-            clicks_cb.update(|c| *c += 1);
-        });
-        Self {
-            title,
-            clicks,
-            bump,
-        }
+        Self { title, clicks }
     }
+
+    pub fn bump(&self) {
+        self.clicks.update(|c| *c += 1);
+    }
+}
+
+fn wrap_serve_vm_registry(vm: ServeTestVm) -> krui_ui_types::MethodOverlayRegistry {
+    let vm_call = vm.clone();
+    krui_ui_types::MethodOverlayRegistry::new(
+        Rc::new(vm),
+        vec![ActionMeta {
+            name: "bump".to_string(),
+            arg_count: 0,
+        }],
+        move |name, args| {
+            if name != "bump" {
+                return None;
+            }
+            if !args.is_empty() {
+                return Some(Err(CallError::ArityMismatch {
+                    method: name.to_string(),
+                    expected: 0,
+                    actual: args.len(),
+                }));
+            }
+            vm_call.bump();
+            Some(Ok(Value::Unit))
+        },
+        |name, args| {
+            if name != "bump" {
+                return None;
+            }
+            if !args.is_empty() {
+                return Some(Err(CallError::ArityMismatch {
+                    method: name.to_string(),
+                    expected: 0,
+                    actual: args.len(),
+                }));
+            }
+            Some(Ok(Value::Unit))
+        },
+    )
 }
 
 fn wait_for_responses(server: &mut PreviewTcpServer, min_count: usize) -> Vec<PreviewResponse> {
@@ -61,7 +94,7 @@ fn wait_for_responses(server: &mut PreviewTcpServer, min_count: usize) -> Vec<Pr
 fn b6_krui_serve_tcp_reload_error_overlay_inspect_tree_and_device_frame() {
     let vm = ServeTestVm::new();
     let mut scope_reg = ScopeRegistry::new();
-    scope_reg.insert_registry("vm", vm.clone());
+    scope_reg.insert_registry("vm", wrap_serve_vm_registry(vm.clone()));
     let reg: RegistryRef = Rc::new(scope_reg);
 
     let initial_src = r#"

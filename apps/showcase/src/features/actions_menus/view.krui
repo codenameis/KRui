@@ -1,0 +1,29 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<ShowcaseBox title="SplitButton &amp; FAB Menu Speed Dial">
+    <SplitButton id="split-save-btn" label={state.split_mode_label} menu_open={state.split_menu_open} onclick={state.trigger_split_primary()} on_menu_click={state.toggle_split_menu()}>
+        <IconAdd slot="icon" class="m3-icon-sm" />
+        <MenuItem label="즉시 저장" selected={state.split_mode == SplitSaveMode::SaveNow} onclick={state.pick_split_mode(SplitSaveMode::SaveNow)}>
+            <IconCheck slot="icon" class="m3-icon-sm" />
+        </MenuItem>
+        <MenuItem label="임시 보관" selected={state.split_mode == SplitSaveMode::Draft} onclick={state.pick_split_mode(SplitSaveMode::Draft)}>
+            <IconArchive slot="icon" class="m3-icon-sm" />
+        </MenuItem>
+        <MenuItem label="새 버전 내보내기" selected={state.split_mode == SplitSaveMode::ExportVersion} onclick={state.pick_split_mode(SplitSaveMode::ExportVersion)}>
+            <IconOpenInNew slot="icon" class="m3-icon-sm" />
+        </MenuItem>
+    </SplitButton>
+    <FabMenu id="fab-speed-dial" open={state.fab_menu_open}>
+        <Button id="fab-menu-trigger" slot="trigger" variant="filled" onclick={state.toggle_fab_menu()}>Quick actions menu</Button>
+        <FabMenuItem label="새 문서 작성" onclick={state.pick_fab_action(FabQuickAction::NewDoc)}>
+            <IconDescription slot="icon" class="m3-icon-sm" />
+        </FabMenuItem>
+        <FabMenuItem label="ROI 이미지 불러오기" onclick={state.pick_fab_action(FabQuickAction::LoadRoi)}>
+            <IconImage slot="icon" class="m3-icon-sm" />
+        </FabMenuItem>
+        <FabMenuItem label="테마 토큰 내보내기" onclick={state.pick_fab_action(FabQuickAction::ExportTokens)}>
+            <IconPalette slot="icon" class="m3-icon-sm" />
+        </FabMenuItem>
+    </FabMenu>
+</ShowcaseBox>

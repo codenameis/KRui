@@ -59,13 +59,7 @@ fn apply_required_attr(
             ),
         ));
     }
-    out.required_attr = Some(parse_bool_attr(
-        source,
-        attr_offset,
-        "required",
-        syntax,
-        v,
-    )?);
+    out.required_attr = Some(parse_bool_attr(source, attr_offset, "required", syntax, v)?);
     Ok(())
 }
 

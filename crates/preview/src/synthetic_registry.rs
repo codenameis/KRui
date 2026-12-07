@@ -106,9 +106,10 @@ impl SyntheticRegistry {
         let seq = st.next_item_seq;
         st.next_item_seq += 1;
         let schema = st.list_schemas.get(trimmed).cloned();
-        let next_item = schema
-            .as_ref()
-            .map_or_else(|| Value::Str(format!("item #{seq}")), |s| build_sample_item(s, seq));
+        let next_item = schema.as_ref().map_or_else(
+            || Value::Str(format!("item #{seq}")),
+            |s| build_sample_item(s, seq),
+        );
         drop(st);
         let mut new_len = 0_usize;
         sig.update(|cur| {
@@ -319,7 +320,11 @@ fn prettify_label(path: &str) -> String {
 }
 
 fn build_sample_list(schema: &SyntheticListSchema, count: usize) -> Value {
-    Value::List((1..=count).map(|idx| build_sample_item(schema, idx)).collect())
+    Value::List(
+        (1..=count)
+            .map(|idx| build_sample_item(schema, idx))
+            .collect(),
+    )
 }
 
 fn build_sample_item(schema: &SyntheticListSchema, seq: usize) -> Value {

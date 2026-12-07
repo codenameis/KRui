@@ -388,9 +388,8 @@ pub fn resolve_effective_target(opts: &ServeOptions) -> (Option<String>, PathBuf
             default_krui_path_for_target(example.as_deref()),
         );
     };
-    let is_panel_studio = (opts.panel || opts.studio.is_some())
-        && opts.app.is_none()
-        && opts.example.is_none();
+    let is_panel_studio =
+        (opts.panel || opts.studio.is_some()) && opts.app.is_none() && opts.example.is_none();
     if is_panel_studio {
         if raw.extension().and_then(|e| e.to_str()) == Some("css") {
             let sibling = raw.with_extension("krui");

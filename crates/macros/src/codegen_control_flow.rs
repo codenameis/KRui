@@ -6,6 +6,7 @@ use crate::expr_vars::{
     collect_free_idents_from_node, collect_free_idents_from_template_expr, emit_clone_lets,
     emit_template_expr, try_parse_loop_var_field_path,
 };
+use crate::plain_impl_scan::ScannedStateFile;
 use crate::static_codegen::emit_static_subblock_body;
 use krui_compiler::{CompiledFor, CompiledIf, CompiledNode, CompiledTextPart, TemplateExpr};
 use proc_macro2::{Ident, Span, TokenStream as TokenStream2};
@@ -14,7 +15,7 @@ use std::path::Path;
 
 pub(crate) fn emit_if_at_anchor(
     cif: &CompiledIf,
-    source_base_dir: Option<&Path>,
+    (source_base_dir, scanned_state): (Option<&Path>, Option<(&ScannedStateFile, &[CompiledNode])>),
     span: Span,
     (parent_path_expr, for_key_ident, sibling_idx): (&TokenStream2, Option<&Ident>, usize),
     loop_vars: &[String],
@@ -38,7 +39,7 @@ pub(crate) fn emit_if_at_anchor(
         }
         branch_closures.push(emit_if_branch_closure(
             &br.children,
-            source_base_dir,
+            (source_base_dir, scanned_state),
             span,
             (parent_path_expr, for_key_ident, sibling_idx, idx),
             loop_vars,
@@ -73,7 +74,7 @@ pub(crate) fn emit_if_at_anchor(
 
 fn emit_if_branch_closure(
     children: &[CompiledNode],
-    source_base_dir: Option<&Path>,
+    (source_base_dir, scanned_state): (Option<&Path>, Option<(&ScannedStateFile, &[CompiledNode])>),
     span: Span,
     (parent_path_expr, for_key_ident, sibling_idx, idx): (
         &TokenStream2,
@@ -111,7 +112,7 @@ fn emit_if_branch_closure(
     let br_clones = emit_clone_lets(&br_idents);
     let (sub_body, root_slots) = emit_static_subblock_body(
         children,
-        source_base_dir,
+        (source_base_dir, scanned_state),
         span,
         &quote! { #br_path_ident },
         None,
@@ -156,7 +157,7 @@ fn emit_for_path_let(
 
 pub(crate) fn emit_for_at_anchor(
     cfor: &CompiledFor,
-    source_base_dir: Option<&Path>,
+    (source_base_dir, scanned_state): (Option<&Path>, Option<(&ScannedStateFile, &[CompiledNode])>),
     span: Span,
     (parent_path_expr, for_key_ident, sibling_idx): (&TokenStream2, Option<&Ident>, usize),
     loop_vars: &[String],
@@ -180,7 +181,7 @@ pub(crate) fn emit_for_at_anchor(
         collect_for_clone_lets(cfor, span, loop_vars, &inner_vars)?;
     let body_closure = emit_for_body_closure(
         cfor,
-        source_base_dir,
+        (source_base_dir, scanned_state),
         span,
         (&for_path_ident, &item_ident, &item_for_key_ident),
         (&key_tokens, &key_idents),
@@ -188,7 +189,7 @@ pub(crate) fn emit_for_at_anchor(
     )?;
     let empty_opt = emit_for_empty_branch(
         &cfor.empty_body,
-        source_base_dir,
+        (source_base_dir, scanned_state),
         span,
         &for_path_ident,
         sibling_idx,
@@ -347,7 +348,7 @@ fn parse_for_item_ident(item_var: &str, span: Span) -> Result<Ident, syn::Error>
 
 fn emit_for_body_closure(
     cfor: &CompiledFor,
-    source_base_dir: Option<&Path>,
+    (source_base_dir, scanned_state): (Option<&Path>, Option<(&ScannedStateFile, &[CompiledNode])>),
     span: Span,
     (for_path_ident, item_ident, item_for_key_ident): (&Ident, &Ident, &Ident),
     (key_tokens, key_idents): (&TokenStream2, &[Ident]),
@@ -379,7 +380,7 @@ fn emit_for_body_closure(
     let body_clones = emit_clone_lets(&body_idents);
     let (sub_body, root_slots) = emit_static_subblock_body(
         &cfor.body,
-        source_base_dir,
+        (source_base_dir, scanned_state),
         span,
         &quote! { #for_path_ident },
         Some(item_for_key_ident),
@@ -412,7 +413,7 @@ fn emit_for_body_closure(
 
 fn emit_for_empty_branch(
     empty_body: &[CompiledNode],
-    source_base_dir: Option<&Path>,
+    (source_base_dir, scanned_state): (Option<&Path>, Option<(&ScannedStateFile, &[CompiledNode])>),
     span: Span,
     for_path_ident: &Ident,
     sibling_idx: usize,
@@ -440,7 +441,7 @@ fn emit_for_empty_branch(
     let empty_clones = emit_clone_lets(&empty_idents);
     let (sub_body, root_slots) = emit_static_subblock_body(
         empty_body,
-        source_base_dir,
+        (source_base_dir, scanned_state),
         span,
         &quote! { #empty_path_ident },
         None,

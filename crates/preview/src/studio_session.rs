@@ -333,7 +333,8 @@ impl StudioSession {
             }
             StudioCommand::MutateField { path, kind, value } => {
                 let parsed = parse_studio_field_value(&kind, &value)?;
-                self.mutate_field(&path, parsed).map_err(|e| e.to_string())?;
+                self.mutate_field(&path, parsed)
+                    .map_err(|e| e.to_string())?;
                 Ok(true)
             }
             StudioCommand::PushListItem { path } => self.push_list_item(&path).map(|_| true),
@@ -591,7 +592,8 @@ fn read_target_with_virtual(
         let target_str = path.to_string_lossy();
         for (k, v) in map {
             let key_str = k.to_string_lossy();
-            if krui_compiler::source_paths_match(Some(key_str.as_ref()), Some(target_str.as_ref())) {
+            if krui_compiler::source_paths_match(Some(key_str.as_ref()), Some(target_str.as_ref()))
+            {
                 return Ok(v.clone());
             }
         }

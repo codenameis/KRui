@@ -1,8 +1,8 @@
 //! Desktop `wgpu` 4× MSAA viewport/chart orchestration helpers for `GalleryWindowHooks`.
 
 use super::charts3d_wgpu::Charts3dWgpuHost;
-use super::state::app_state::{ChartDemoTab, ShowcasePage};
-use super::state::{ShowcaseState, Viewport3dState};
+use super::features::ShowcaseRuntimeBridge;
+use super::services::{ChartDemoTab, ShowcasePage, ShowcaseServices};
 use super::viewport3d::{Gallery3dHost, Viewport3dFrameInput};
 use super::ShowcaseFrameDriver;
 use krui::*;
@@ -11,14 +11,14 @@ const TEST_FRAME_DT_SECS: f32 = 1.0 / 120.0;
 const ORBIT_VERIFY_FRAMES: usize = 60;
 const MIN_EXPECTED_YAW_DELTA_DEG: f32 = 1.0;
 
-fn viewport3d_active(state: &ShowcaseState) -> Option<(Viewport3dState, i32)> {
-    if state.nav.page.get_untracked() != ShowcasePage::Viewport3d {
+fn active_viewport_mode(
+    services: &ShowcaseServices,
+    bridge: &ShowcaseRuntimeBridge,
+) -> Option<i32> {
+    if services.shell.page() != ShowcasePage::Viewport3d {
         return None;
     }
-    Some((
-        state.viewport3d.clone(),
-        state.viewport3d.engine_mode_code(),
-    ))
+    bridge.viewport_engine_mode().map(|m| m.as_code())
 }
 
 /// Lazily initializes and advances the `3D` page `Raw wgpu` / `Bevy` viewport.
@@ -26,9 +26,10 @@ pub(crate) fn tick_studio_3d_viewport(
     slot: &mut Option<Gallery3dHost>,
     last_mode: &mut Option<i32>,
     session: &mut EngineSession,
-    state: &ShowcaseState,
+    services: &ShowcaseServices,
+    bridge: &ShowcaseRuntimeBridge,
 ) -> bool {
-    let Some((vp3d, mode)) = viewport3d_active(state) else {
+    let Some(mode) = active_viewport_mode(services, bridge) else {
         return false;
     };
     let Some(vp_node) = session.tree.find_by_id("dev-3d-viewport-slot") else {
@@ -44,10 +45,14 @@ pub(crate) fn tick_studio_3d_viewport(
         if host.ensure_bound(&mut session.tree, vp_node, mode) || *last_mode != Some(mode) {
             *last_mode = Some(mode);
             let summary = host.mode_summary(mode);
-            session
-                .reactive_session
-                .clone()
-                .enter(|| vp3d.ecs_telemetry.set(summary));
+            let b = bridge.clone();
+            session.reactive_session.clone().enter(|| {
+                if let Some(h) = b.viewport3d_handles() {
+                    if h.ecs_telemetry.is_alive() {
+                        h.ecs_telemetry.set(summary);
+                    }
+                }
+            });
             redraw = true;
         }
     }
@@ -58,9 +63,10 @@ pub(crate) fn tick_studio_3d_viewport(
 pub(crate) fn render_studio_3d_before_present(
     slot: &mut Option<Gallery3dHost>,
     session: &mut EngineSession,
-    state: &ShowcaseState,
+    services: &ShowcaseServices,
+    bridge: &ShowcaseRuntimeBridge,
 ) {
-    let Some((vp3d, mode)) = viewport3d_active(state) else {
+    let Some(mode) = active_viewport_mode(services, bridge) else {
         return;
     };
     let Some(vp_node) = session.tree.find_by_id("dev-3d-viewport-slot") else {
@@ -75,10 +81,10 @@ pub(crate) fn render_studio_3d_before_present(
         session.scale_factor as f32,
         Viewport3dFrameInput {
             engine_mode: mode,
-            yaw_deg: vp3d.orbit_yaw.get_untracked(),
-            pitch_deg: vp3d.orbit_pitch.get_untracked(),
-            distance: vp3d.orbit_dist.get_untracked(),
-            model_scale: vp3d.model_scale.get_untracked(),
+            yaw_deg: bridge.viewport_yaw_deg(),
+            pitch_deg: bridge.viewport_pitch_deg(),
+            distance: bridge.viewport_dist(),
+            model_scale: bridge.viewport_model_scale(),
         },
     );
 }
@@ -87,20 +93,23 @@ pub(crate) fn render_studio_3d_before_present(
 pub(crate) fn sync_charts3d_slot(
     slot: &mut Option<Charts3dWgpuHost>,
     session: &mut EngineSession,
-    state: &ShowcaseState,
+    services: &ShowcaseServices,
+    bridge: &ShowcaseRuntimeBridge,
 ) -> bool {
-    if state.nav.page.get_untracked() == ShowcasePage::Charts
-        && state.charts.active_demo.get_untracked() == ChartDemoTab::Charts3d
+    if services.shell.page() != ShowcasePage::Charts
+        || services.shell.active_chart_tab() != ChartDemoTab::Charts3d
+        || bridge.chart3d_controller().is_none()
     {
-        if let Some(slot_node) = session.tree.find_by_id("charts-3d-gpu-slot") {
-            if slot.is_none() {
-                if let Some(gpu) = session.gpu_context() {
-                    *slot = Some(Charts3dWgpuHost::new(gpu));
-                }
+        return false;
+    }
+    if let Some(slot_node) = session.tree.find_by_id("charts-3d-gpu-slot") {
+        if slot.is_none() {
+            if let Some(gpu) = session.gpu_context() {
+                *slot = Some(Charts3dWgpuHost::new(gpu));
             }
-            if let Some(host) = slot.as_mut() {
-                return host.ensure_bound(&mut session.tree, slot_node);
-            }
+        }
+        if let Some(host) = slot.as_mut() {
+            return host.ensure_bound(&mut session.tree, slot_node);
         }
     }
     false
@@ -110,13 +119,17 @@ pub(crate) fn sync_charts3d_slot(
 pub(crate) fn render_charts3d_before_present(
     slot: &mut Option<Charts3dWgpuHost>,
     session: &mut EngineSession,
-    state: &ShowcaseState,
+    services: &ShowcaseServices,
+    bridge: &ShowcaseRuntimeBridge,
 ) {
-    if state.nav.page.get_untracked() != ShowcasePage::Charts
-        || state.charts.active_demo.get_untracked() != ChartDemoTab::Charts3d
+    if services.shell.page() != ShowcasePage::Charts
+        || services.shell.active_chart_tab() != ChartDemoTab::Charts3d
     {
         return;
     }
+    let Some(ctrl) = bridge.chart3d_controller() else {
+        return;
+    };
     if slot.is_none() {
         if let Some(gpu) = session.gpu_context() {
             *slot = Some(Charts3dWgpuHost::new(gpu));
@@ -132,41 +145,40 @@ pub(crate) fn render_charts3d_before_present(
         &mut session.tree,
         slot_node,
         session.scale_factor as f32,
-        &state.charts.chart3d.controller,
+        &ctrl,
     );
 }
 
 /// Verifies 60 frames of simultaneous 3D Live Wave + Auto Orbit incur 0 layout passes via `#[on_frame]`.
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::expect_used,
+        reason = "Headless 3D verification requires an active Chart3dController on ShowcaseRuntimeBridge"
+    )
+)]
 pub(crate) fn verify_3d_live_orbit_zero_relayout(
     session: &mut EngineSession,
-    state: &ShowcaseState,
+    services: &ShowcaseServices,
+    bridge: &ShowcaseRuntimeBridge,
     driver: &ShowcaseFrameDriver,
 ) {
-    session.reactive_session.clone().enter(|| {
-        state.nav.select_page(ShowcasePage::Charts);
-        state.charts.set_tab(ChartDemoTab::Charts3d);
-        if !state.charts.chart3d.auto_orbit.get_untracked() {
-            state.charts.chart3d.toggle_orbit();
-        }
-        if !state.charts.chart3d.live_wave.get_untracked() {
-            state.charts.chart3d.toggle_live_wave();
-        }
-    });
-    let _ = session.step_frame(TEST_FRAME_DT_SECS);
+    services.shell.select_page(ShowcasePage::Charts);
+    services.shell.select_chart_tab(ChartDemoTab::Charts3d);
+    let _ = super::step_showcase_frame(session, TEST_FRAME_DT_SECS);
 
-    let yaw_0 = state
-        .charts
-        .chart3d
-        .controller
-        .camera
-        .get_untracked()
-        .yaw_deg;
-    let rev_0 = state
-        .charts
-        .chart3d
-        .controller
-        .scene_revision
-        .get_untracked();
+    let ctrl = bridge
+        .chart3d_controller()
+        .expect("Chart3dControl must register controller on ShowcaseRuntimeBridge");
+    if !ctrl.auto_orbit.get_untracked() {
+        super::dom_probe::click_id(session, "chart3d-auto-orbit");
+    }
+    if !ctrl.live_wave.get_untracked() {
+        super::dom_probe::click_id(session, "chart3d-live-wave");
+    }
+
+    let yaw_0 = ctrl.camera.get_untracked().yaw_deg;
+    let rev_0 = ctrl.scene_revision.get_untracked();
     let relayout_0 = session.tree.relayout_passes();
     for _ in 0..ORBIT_VERIFY_FRAMES {
         let ticked = session
@@ -177,26 +189,15 @@ pub(crate) fn verify_3d_live_orbit_zero_relayout(
             ticked,
             "ShowcaseFrameDriver::tick must advance active 3D chart frame"
         );
-        let _ = session.step_frame(TEST_FRAME_DT_SECS);
+        let _ = super::step_showcase_frame(session, TEST_FRAME_DT_SECS);
     }
     assert_eq!(
         session.tree.relayout_passes() - relayout_0,
         0,
         "3D Live Wave + Auto Orbit 60프레임 동안 Taffy relayout은 0회여야 합니다"
     );
-    let yaw_1 = state
-        .charts
-        .chart3d
-        .controller
-        .camera
-        .get_untracked()
-        .yaw_deg;
-    let rev_1 = state
-        .charts
-        .chart3d
-        .controller
-        .scene_revision
-        .get_untracked();
+    let yaw_1 = ctrl.camera.get_untracked().yaw_deg;
+    let rev_1 = ctrl.scene_revision.get_untracked();
     assert!(
         (yaw_1 - yaw_0).abs() > MIN_EXPECTED_YAW_DELTA_DEG,
         "3D Auto Orbit가 회전해야 합니다"
@@ -205,13 +206,12 @@ pub(crate) fn verify_3d_live_orbit_zero_relayout(
         rev_1 >= rev_0 + ORBIT_VERIFY_FRAMES as u64,
         "Live Wave 데이터 revision이 갱신되어야 합니다"
     );
-    session.reactive_session.clone().enter(|| {
-        if state.charts.chart3d.auto_orbit.get_untracked() {
-            state.charts.chart3d.toggle_orbit();
-        }
-        if state.charts.chart3d.live_wave.get_untracked() {
-            state.charts.chart3d.toggle_live_wave();
-        }
-        state.nav.select_page(ShowcasePage::Components);
-    });
+    if ctrl.auto_orbit.get_untracked() {
+        super::dom_probe::click_id(session, "chart3d-auto-orbit");
+    }
+    if ctrl.live_wave.get_untracked() {
+        super::dom_probe::click_id(session, "chart3d-live-wave");
+    }
+    services.shell.select_page(ShowcasePage::Components);
+    let _ = super::step_showcase_frame(session, TEST_FRAME_DT_SECS);
 }

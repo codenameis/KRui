@@ -234,7 +234,7 @@ fn elevated_button_renders_outer_box_shadow_and_clipped_ripple_on_cpu_and_gpu() 
 #[state_holder]
 #[derive(Clone)]
 struct ClipClickCtrl {
-    count: Signal<i32>,
+    pub count: Signal<i32>,
 }
 
 impl ClipClickCtrl {
@@ -243,7 +243,7 @@ impl ClipClickCtrl {
             count: Signal::new(0),
         }
     }
-    fn hit(&self) {
+    pub fn hit(&self) {
         self.count.update(|n| *n += 1);
     }
 }
@@ -439,37 +439,40 @@ fn unstyled_ua_display_flex_row_default_and_flex_col_order_independence() {
 }
 
 #[cfg(feature = "preview")]
-#[path = "../../../apps/showcase/src/state/mod.rs"]
-#[expect(
-    dead_code,
-    reason = "Shared module or feature-gated item unused in this target"
-)]
-mod showcase_state;
+#[path = "support/showcase_sync.rs"]
+mod showcase_sync;
 
 #[cfg(feature = "preview")]
 fn verify_tailwind_disables_ripple(
+    session: &krui::ReactiveSession,
     tree: &mut ViewTree,
-    st: &showcase_state::ShowcaseState,
+    services: &krui_showcase::services::ShowcaseServices,
+    sync: &mut showcase_sync::ShowcaseWakeDriver,
     elev_r: LayoutRect,
 ) {
+    use krui_showcase::services::ThemePack;
+
     let switch_relayouts = tree.relayout_passes();
-    st.theme.select_tailwind();
-    let (_, rel_switch) = tree.build_paint_scene(1280, 840);
-    assert!(
-        !rel_switch && tree.relayout_passes() == switch_relayouts,
-        "Material -> Tailwind switch on Actions panel must stay 0-relayout"
-    );
-    let _ = tree.dispatch_pointer_down(elev_r.x + 12.0, elev_r.y + 14.0);
-    let (tw_scene, rel_tw_press) = tree.build_paint_scene(1280, 840);
-    assert!(
-        !rel_tw_press && tree.relayout_passes() == switch_relayouts,
-        "Tailwind button press must stay 0-relayout"
-    );
-    assert!(
-        find_radial_near_box(&tw_scene, elev_r).is_none(),
-        "Tailwind [data-theme=\"tailwind\"] must disable Material radial ripple"
-    );
-    let _ = tree.dispatch_pointer_up();
+    services.shell.select_theme_pack(ThemePack::Tailwind);
+    sync.flush();
+    session.enter(|| {
+        let (_, rel_switch) = tree.build_paint_scene(1280, 840);
+        assert!(
+            !rel_switch && tree.relayout_passes() == switch_relayouts,
+            "Material -> Tailwind switch on Actions panel must stay 0-relayout"
+        );
+        let _ = tree.dispatch_pointer_down(elev_r.x + 12.0, elev_r.y + 14.0);
+        let (tw_scene, rel_tw_press) = tree.build_paint_scene(1280, 840);
+        assert!(
+            !rel_tw_press && tree.relayout_passes() == switch_relayouts,
+            "Tailwind button press must stay 0-relayout"
+        );
+        assert!(
+            find_radial_near_box(&tw_scene, elev_r).is_none(),
+            "Tailwind [data-theme=\"tailwind\"] must disable Material radial ripple"
+        );
+        let _ = tree.dispatch_pointer_up();
+    });
 }
 
 #[cfg(feature = "preview")]
@@ -497,56 +500,76 @@ fn gallery_08_component_micl_and_elevated_button_pure_css_ripples_and_tailwind_t
             use krui::dev_hot_reload::{
                 compile_krui_source_from_path, mount_compiled_document_with_registry,
             };
-            use showcase_state::{app_state::ComponentCategory, ShowcaseState};
+            use krui::ReactiveSession;
+            use krui_showcase::features::preview_registry::build_live_gallery_registry;
+            use krui_showcase::features::ShowcaseRuntimeBridge;
+            use krui_showcase::services::{ComponentCategory, ShowcaseServices};
 
-            reset_reactive_runtime();
-            let st = ShowcaseState::new();
-            let mut reg = ScopeRegistry::new();
-            reg.insert_registry("state", st.clone());
+            let session = ReactiveSession::new();
+            let services = ShowcaseServices::new_in_memory();
+            let bridge = ShowcaseRuntimeBridge::new();
+            let mut sync =
+                showcase_sync::ShowcaseWakeDriver::new(session.clone(), services.clone());
             let mut tree = ViewTree::new();
             let path_buf = krui_integration_tests::workspace_root()
                 .join("apps/showcase/views/component_gallery.krui");
             let path = path_buf.as_path();
             let src = std::fs::read_to_string(path).expect("read component_gallery.krui");
             let doc = compile_krui_source_from_path(path, &src).expect("compile component_gallery");
-            let _ = mount_compiled_document_with_registry(&mut tree, &doc, std::rc::Rc::new(reg));
+            session.enter(|| {
+                let reg = build_live_gallery_registry(&services, &bridge);
+                let _ =
+                    mount_compiled_document_with_registry(&mut tree, &doc, std::rc::Rc::new(reg));
+            });
 
-            st.nav.select_category(ComponentCategory::Actions);
-            let _ = tree.build_paint_scene(1280, 840);
-            ensure_control_in_doc_viewport(&mut tree, "micl-seg-day");
-            let seg_r = tree
-                .node_layout(tree.find_by_id("micl-seg-day").unwrap())
-                .unwrap();
-            let base_rel = tree.relayout_passes();
-            let _ = tree.dispatch_pointer_down(seg_r.x + 8.0, seg_r.y + 12.0);
-            let (micl_scene, rel0) = tree.build_paint_scene(1280, 840);
-            assert!(
-                !rel0
-                    && tree.relayout_passes() == base_rel
-                    && find_radial_near_box(&micl_scene, seg_r).is_some()
-            );
-            let _ = tree.dispatch_pointer_up();
-            let _ = tree.build_paint_scene(1280, 840);
+            services.shell.select_category(ComponentCategory::Actions);
+            sync.flush();
+            session.enter(|| {
+                let _ = tree.build_paint_scene(1280, 840);
+                ensure_control_in_doc_viewport(&mut tree, "micl-seg-day");
+                let seg_r = tree
+                    .node_layout(tree.find_by_id("micl-seg-day").unwrap())
+                    .unwrap();
+                let base_rel = tree.relayout_passes();
+                let _ = tree.dispatch_pointer_down(seg_r.x + 8.0, seg_r.y + 12.0);
+                let (micl_scene, rel0) = tree.build_paint_scene(1280, 840);
+                assert!(
+                    !rel0
+                        && tree.relayout_passes() == base_rel
+                        && find_radial_near_box(&micl_scene, seg_r).is_some()
+                );
+                let _ = tree.dispatch_pointer_up();
+                let _ = tree.build_paint_scene(1280, 840);
+            });
+            sync.flush();
 
-            ensure_control_in_doc_viewport(&mut tree, "btn-demo-elevated");
-            let elev_r = tree
-                .node_layout(tree.find_by_id("btn-demo-elevated").unwrap())
-                .unwrap();
-            let press_rel = tree.relayout_passes();
-            let _ = tree.dispatch_pointer_down(elev_r.x + 12.0, elev_r.y + 14.0);
-            let (press_scene, rel_p) = tree.build_paint_scene(1280, 840);
-            assert!(
-                !rel_p
-                    && tree.relayout_passes() == press_rel
-                    && find_radial_near_box(&press_scene, elev_r).is_some()
-            );
-            let _ = tree.dispatch_pointer_up();
-            let _ = tree.build_paint_scene(1280, 840);
-            let _ = tree.tick_transitions(1.0 / 60.0);
-            let (elev_scene, _) = tree.build_paint_scene(1280, 840);
-            assert!(find_radial_near_box(&elev_scene, elev_r).is_some());
+            let elev_r = session.enter(|| {
+                let _ = tree.build_paint_scene(1280, 840);
+                ensure_control_in_doc_viewport(&mut tree, "btn-demo-elevated");
+                let elev_r = tree
+                    .node_layout(tree.find_by_id("btn-demo-elevated").unwrap())
+                    .unwrap();
+                let press_rel = tree.relayout_passes();
+                let _ = tree.dispatch_pointer_down(elev_r.x + 12.0, elev_r.y + 14.0);
+                let (press_scene, rel_p) = tree.build_paint_scene(1280, 840);
+                assert!(
+                    !rel_p
+                        && tree.relayout_passes() == press_rel
+                        && find_radial_near_box(&press_scene, elev_r).is_some()
+                );
+                let _ = tree.dispatch_pointer_up();
+                let _ = tree.build_paint_scene(1280, 840);
+                let _ = tree.tick_transitions(1.0 / 60.0);
+                let (elev_scene, _) = tree.build_paint_scene(1280, 840);
+                assert!(find_radial_near_box(&elev_scene, elev_r).is_some());
+                elev_r
+            });
+            sync.flush();
+            session.enter(|| {
+                let _ = tree.build_paint_scene(1280, 840);
+            });
 
-            verify_tailwind_disables_ripple(&mut tree, &st, elev_r);
+            verify_tailwind_disables_ripple(&session, &mut tree, &services, &mut sync, elev_r);
         })
         .expect("spawn 2mb gallery test");
     handle.join().expect("gallery ripple e2e");

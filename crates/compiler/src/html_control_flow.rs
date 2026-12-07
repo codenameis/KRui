@@ -25,8 +25,7 @@ fn extract_test_cond(
         ));
     }
     let (_, raw, syntax, attr_off) = &attrs[0];
-    let (clean, _) =
-        require_unquoted_braced_template_expr(input, *attr_off, "test", raw, *syntax)?;
+    let (clean, _) = require_unquoted_braced_template_expr(input, *attr_off, "test", raw, *syntax)?;
     Ok((clean, *attr_off))
 }
 

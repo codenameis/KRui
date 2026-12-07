@@ -646,7 +646,12 @@ impl ChartColorPack {
                 (LIGHT_SERIES_L, LIGHT_SERIES_C)
             };
             let mut palette = SERIES_HUE_OFFSETS_DEG.map(|offset| {
-                oklch_to_srgb(l, c, (base + offset).rem_euclid(FULL_CIRCLE_DEG), OPAQUE_ALPHA)
+                oklch_to_srgb(
+                    l,
+                    c,
+                    (base + offset).rem_euclid(FULL_CIRCLE_DEG),
+                    OPAQUE_ALPHA,
+                )
             });
             palette[0] = self.accent_color(is_dark);
             return palette;

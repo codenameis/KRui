@@ -279,13 +279,11 @@ impl FrameClock {
     /// Returns `true` if any non-disposed animation driver is currently active.
     pub fn has_active_animations(&self) -> bool {
         let _ = poll_async_tasks();
-        self.active_checks
-            .iter()
-            .any(|entry| {
-                is_scope_alive(entry.scope_id)
-                    && !crate::is_scope_paused(entry.scope_id)
-                    && (entry.check)()
-            })
+        self.active_checks.iter().any(|entry| {
+            is_scope_alive(entry.scope_id)
+                && !crate::is_scope_paused(entry.scope_id)
+                && (entry.check)()
+        })
     }
 
     /// Advances the frame clock by `dt_seconds`, draining completed async tasks, pruning disposed

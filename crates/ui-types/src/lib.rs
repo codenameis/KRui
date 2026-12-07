@@ -67,6 +67,10 @@ pub use events::{
     WheelTarget,
 };
 pub use hangul_automaton::{Hangul2BulsikAutomaton, HangulStep};
+pub use krui_signals::{
+    AsyncCommand, AsyncQuery, AsyncStatus, AsyncSubscription, AsyncWatch, CommandPolicy,
+    IntoKruiTemplateScalar, KruiBindingField, KruiTemplateScalar, PreviewDefault, ReadSignal,
+};
 pub use krui_style::LayoutRect;
 pub use media::{
     compute_object_fit_placement, DecodedImage, ExternalTextureId, ImageId, ImageSource, SvgColor,
@@ -74,8 +78,11 @@ pub use media::{
 };
 #[cfg(feature = "preview")]
 pub use registry::{
-    ActionMeta, CallError, DynCommand, DynInputHandler, DynSignal, FieldMeta, FieldRole,
-    FieldValueKind, IntoRegistryValue, Registry, RegistryFieldExt, RegistryFieldFallback,
+    infer_value_kind, ActionMeta, AsyncCommandRecord, AsyncQueryRecord, AsyncWatchRecord,
+    CallError, DynCommand, DynInputHandler, DynSignal, FieldMeta, FieldRole, FieldValueKind,
+    IntoRegistryValue, MethodOverlayRegistry, PreviewFieldProbe, PreviewFieldSlot,
+    PreviewFieldSlotFallback, PreviewHolderRegistry, PreviewMethodCallLog, PreviewMethodSpec,
+    PreviewSlotConvertible, Registry, RegistryFieldExt, RegistryFieldFallback,
     RegistryMethodDispatchFallback, RegistryRef, ScopeFieldProbe, ScopeRegistry,
     TryFromRegistryValue, Value,
 };

@@ -1,0 +1,31 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<ChartCard title="SciChart-Grade 3D Surface · 3D Bars · 3D Scatter" subtitle="Hardware 4× MSAA wgpu · PBR 음영 · 등고선 · 바닥 투영 · 3면 XYZ 크로스헤어">
+    <div class="dev-canvas-toolbar">
+        <PillButton id="chart3d-kind-surface" active={state.kind == Chart3dModeKind::Surface} onclick={state.set_kind(Chart3dModeKind::Surface)}>3D Surface</PillButton>
+        <PillButton id="chart3d-kind-bars" active={state.kind == Chart3dModeKind::Bars} onclick={state.set_kind(Chart3dModeKind::Bars)}>3D Bars</PillButton>
+        <PillButton id="chart3d-kind-scatter" active={state.kind == Chart3dModeKind::Scatter} onclick={state.set_kind(Chart3dModeKind::Scatter)}>3D Scatter</PillButton>
+        <span class="m3-spec-val">Palette:</span>
+        <PillButton active={state.colormap == Chart3dColormapKind::SciChart} onclick={state.set_colormap(Chart3dColormapKind::SciChart)}>SciChart</PillButton>
+        <PillButton active={state.colormap == Chart3dColormapKind::Plasma} onclick={state.set_colormap(Chart3dColormapKind::Plasma)}>Plasma</PillButton>
+        <PillButton active={state.colormap == Chart3dColormapKind::Viridis} onclick={state.set_colormap(Chart3dColormapKind::Viridis)}>Viridis</PillButton>
+        <PillButton active={state.colormap == Chart3dColormapKind::Ocean} onclick={state.set_colormap(Chart3dColormapKind::Ocean)}>Ocean</PillButton>
+        <PillButton active={state.colormap == Chart3dColormapKind::Thermal} onclick={state.set_colormap(Chart3dColormapKind::Thermal)}>Thermal</PillButton>
+    </div>
+    <div class="dev-canvas-toolbar">
+        <span class="m3-spec-val">View:</span>
+        <PillButton onclick={state.set_camera(Chart3dCameraPreset::Iso)}>Iso</PillButton>
+        <PillButton onclick={state.set_camera(Chart3dCameraPreset::Top)}>Top</PillButton>
+        <PillButton onclick={state.set_camera(Chart3dCameraPreset::Side)}>Side</PillButton>
+        <if test={state.kind == Chart3dModeKind::Surface}>
+            <PillButton id="chart3d-contours" active={state.contours} onclick={state.toggle_contours()}>Contours</PillButton>
+            <PillButton id="chart3d-floor" active={state.floor_map} onclick={state.toggle_floor_map()}>Floor Map</PillButton>
+        </if>
+        <if test={state.kind != Chart3dModeKind::Scatter}>
+            <PillButton id="chart3d-wireframe" active={state.wireframe} onclick={state.toggle_wireframe()}>Wireframe</PillButton>
+        </if>
+    </div>
+
+    <Charts3dStageFeature kind={state.kind} colormap={state.colormap} wireframe={state.wireframe} contours={state.contours} floor_map={state.floor_map} camera_snap={state.camera_snap} />
+</ChartCard>

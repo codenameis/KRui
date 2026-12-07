@@ -487,8 +487,7 @@ fn is_rust_ident_byte(b: u8) -> bool {
 fn source_mentions_ident(source: &str, name: &str) -> bool {
     let bytes = source.as_bytes();
     source.match_indices(name).any(|(idx, _)| {
-        let before_ok =
-            idx == 0 || (!is_rust_ident_byte(bytes[idx - 1]) && bytes[idx - 1] != b'.');
+        let before_ok = idx == 0 || (!is_rust_ident_byte(bytes[idx - 1]) && bytes[idx - 1] != b'.');
         let end = idx + name.len();
         let after_ok =
             end == bytes.len() || (!is_rust_ident_byte(bytes[end]) && bytes[end] != b':');

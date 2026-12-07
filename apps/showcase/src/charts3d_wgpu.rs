@@ -152,7 +152,7 @@ impl Charts3dWgpuHost {
         }
     }
 
-    pub(crate) fn ensure_bound(&mut self, tree: &mut ViewTree, slot_node: NodeId) -> bool {
+    pub fn ensure_bound(&mut self, tree: &mut ViewTree, slot_node: NodeId) -> bool {
         if self.bound_node == Some(slot_node) {
             return false;
         }
@@ -162,24 +162,16 @@ impl Charts3dWgpuHost {
         true
     }
 
-    pub(crate) fn sync_and_render(
+    pub fn sync_and_render(
         &mut self,
         tree: &mut ViewTree,
         slot_node: NodeId,
         scale_factor: f32,
         ctrl: &Chart3dController,
     ) {
-        let Some(rect) = tree.node_layout(slot_node) else {
+        let Some((pw, ph, logical)) = self.sync_viewport_node(tree, slot_node, scale_factor) else {
             return;
         };
-        let scale = scale_factor.clamp(1.0, 4.0);
-        let pw = (rect.width * scale).round().max(1.0) as u32;
-        let ph = (rect.height * scale).round().max(1.0) as u32;
-        if self.viewport.has_pending_resize() || self.bound_phys != Some((slot_node, pw, ph)) {
-            let _ = self.viewport.sync_with_node(tree, slot_node, scale);
-            self.bound_phys = (!self.viewport.has_pending_resize()).then_some((slot_node, pw, ph));
-            self.bound_node = Some(slot_node);
-        }
 
         let cam: Camera3d = ctrl.camera.get_untracked();
         let rev = ctrl.scene_revision.get_untracked();
@@ -221,7 +213,6 @@ impl Charts3dWgpuHost {
         }
         self.last_render_key = (!has_pending_resize).then_some(render_key);
 
-        let logical = Size::new(rect.width.max(1.0), rect.height.max(1.0));
         let u_main = pack_chart3d_uniforms(&cam, logical, &spec, is_dark, false);
         let queue = self.viewport.queue();
         queue.write_buffer(&self.main_uniform_buf, 0, &u_main);
@@ -230,6 +221,24 @@ impl Charts3dWgpuHost {
             queue.write_buffer(&self.floor_uniform_buf, 0, &u_floor);
         }
         self.draw_cached_pass(is_dark, is_surface_floor);
+    }
+
+    fn sync_viewport_node(
+        &mut self,
+        tree: &mut ViewTree,
+        slot_node: NodeId,
+        scale_factor: f32,
+    ) -> Option<(u32, u32, Size)> {
+        let rect = tree.node_layout(slot_node)?;
+        let scale = scale_factor.clamp(1.0, 4.0);
+        let pw = (rect.width * scale).round().max(1.0) as u32;
+        let ph = (rect.height * scale).round().max(1.0) as u32;
+        if self.viewport.has_pending_resize() || self.bound_phys != Some((slot_node, pw, ph)) {
+            let _ = self.viewport.sync_with_node(tree, slot_node, scale);
+            self.bound_phys = (!self.viewport.has_pending_resize()).then_some((slot_node, pw, ph));
+            self.bound_node = Some(slot_node);
+        }
+        Some((pw, ph, Size::new(rect.width.max(1.0), rect.height.max(1.0))))
     }
 
     fn upload_walls(&mut self, wall_key: WallCacheKey, back_signs: (f32, f32)) {
@@ -417,17 +426,7 @@ fn build_pipeline(
             cull_mode: None,
             ..Default::default()
         },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Depth32Float,
-            depth_write_enabled: opaque,
-            depth_compare: if opaque {
-                wgpu::CompareFunction::Less
-            } else {
-                wgpu::CompareFunction::Always
-            },
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }),
+        depth_stencil: Some(chart3d_depth_stencil(opaque)),
         multisample: wgpu::MultisampleState {
             count: 4,
             mask: !0,
@@ -436,4 +435,18 @@ fn build_pipeline(
         multiview: None,
         cache: None,
     })
+}
+
+fn chart3d_depth_stencil(opaque: bool) -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: wgpu::TextureFormat::Depth32Float,
+        depth_write_enabled: opaque,
+        depth_compare: if opaque {
+            wgpu::CompareFunction::Less
+        } else {
+            wgpu::CompareFunction::Always
+        },
+        stencil: wgpu::StencilState::default(),
+        bias: wgpu::DepthBiasState::default(),
+    }
 }

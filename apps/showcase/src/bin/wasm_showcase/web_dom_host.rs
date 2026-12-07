@@ -1,8 +1,8 @@
 //! Minimal on-demand `requestAnimationFrame` driver for `krui-web` (`0%` idle CPU).
 
-use crate::state::app_state::{ChartDemoTab, ShowcasePage};
+use crate::services::{ChartDemoTab, ShowcasePage};
 use crate::WasmShowcaseHost;
-use krui::{set_ui_waker, Effect, UiWaker};
+use krui::{set_ui_waker, AsyncWatch, Effect, UiWaker};
 use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -86,24 +86,30 @@ fn bind_navigation_and_spin_effects(
     win: &web_sys::Window,
     schedule_raf: &RafScheduler,
 ) {
+    let services = host.borrow().services().clone();
+    let bridge = host.borrow().bridge().clone();
     host.borrow().enter(|| {
         set_ui_waker(Some(Arc::new(WasmRafWaker)));
-        let st = host.borrow().state().clone();
-        let page_sig = st.nav.page;
-        let cat_sig = st.nav.category;
-        let spin_sig = st.viewport3d.auto_spin;
-        let demo_sig = st.charts.active_demo;
-        let live_sig = st.charts.stock.live_streaming;
-        let orbit3d_sig = st.charts.chart3d.auto_orbit;
-        let wave3d_sig = st.charts.chart3d.live_wave;
+        let page_watch =
+            AsyncWatch::from_stream(services.shell.page(), services.shell.subscribe_page());
+        let cat_watch = AsyncWatch::from_stream(
+            services.shell.category(),
+            services.shell.subscribe_category(),
+        );
+        let demo_watch = AsyncWatch::from_stream(
+            services.shell.active_chart_tab(),
+            services.shell.subscribe_chart_tab(),
+        );
         let sched = schedule_raf.clone();
+        let br = bridge.clone();
         let _ = Effect::new(move || {
-            let page = page_sig.get();
-            let demo = demo_sig.get();
-            let spin = spin_sig.get();
-            let live = live_sig.get();
-            let orbit3d = orbit3d_sig.get();
-            let wave3d = wave3d_sig.get();
+            let page = page_watch.get();
+            let demo = demo_watch.get();
+            let spin = br.viewport3d_handles().is_some_and(|h| h.auto_spin.get());
+            let live = br.stock_live_signal().is_some_and(|s| s.get());
+            let (orbit3d, wave3d) = br
+                .chart3d_controller()
+                .map_or((false, false), |c| (c.auto_orbit.get(), c.live_wave.get()));
             if (page == ShowcasePage::Viewport3d && spin)
                 || (page == ShowcasePage::Charts
                     && ((demo == ChartDemoTab::Stock50k && live)
@@ -114,8 +120,8 @@ fn bind_navigation_and_spin_effects(
         });
         let doc_el_win = win.clone();
         let _ = Effect::new(move || {
-            let _ = page_sig.get();
-            let _ = cat_sig.get();
+            let _ = page_watch.get();
+            let _ = cat_watch.get();
             if let Some(vp) = doc_el_win
                 .document()
                 .and_then(|d| d.get_element_by_id("m3-doc-viewport"))

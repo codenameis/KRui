@@ -4,11 +4,10 @@ use krui::*;
 use krui_compiler::compile_krui_source;
 use krui_signals::FastPathTransform;
 
-#[state_holder]
-#[derive(Clone, PartialEq)]
+#[derive(KruiValue, Clone, PartialEq)]
 struct CardItem {
-    id: usize,
-    title: String,
+    pub id: usize,
+    pub title: String,
 }
 
 fn find_box_in_scene(scene: &PaintScene, w: f32, h: f32) -> Option<(LayoutRect, Affine2)> {
@@ -170,7 +169,9 @@ fn wave1_container_units_cqw_cqh_sync_without_at_container_and_resize() {
 
     outer_w.set(600.0);
     let _ = tree.build_paint_scene(800, 400);
-    let r1 = tree.node_layout(probe_id).expect("probe layout after resize");
+    let r1 = tree
+        .node_layout(probe_id)
+        .expect("probe layout after resize");
     let aff1 = tree
         .node_effective_paint(probe_id)
         .expect("probe paint after resize")
@@ -178,7 +179,9 @@ fn wave1_container_units_cqw_cqh_sync_without_at_container_and_resize() {
     assert!((r1.width - 300.0).abs() < 0.5 && (r1.x - 272.0).abs() < 0.5);
     assert!((aff1.tx - 272.0).abs() < 0.5);
 
-    let ir1 = tree.node_layout(inner_probe_id).expect("inner-probe unchanged");
+    let ir1 = tree
+        .node_layout(inner_probe_id)
+        .expect("inner-probe unchanged");
     assert!((ir1.width - 50.0).abs() < 0.5 && (ir1.height - 40.0).abs() < 0.5);
 }
 
@@ -253,7 +256,10 @@ fn wave1_style_directive_fast_path_updates_without_restyle() {
     let dir_id = tree.find_by_id("dir-box").expect("dir-box");
     let p0 = tree.node_effective_paint(dir_id).expect("dir paint");
     assert!((p0.transform.translate_x - 10.0).abs() < 1e-3 && (p0.opacity - 0.45).abs() < 1e-3);
-    assert_eq!(p0.background_color, Color::parse_css("#16a34a").expect("green"));
+    assert_eq!(
+        p0.background_color,
+        Color::parse_css("#16a34a").expect("green")
+    );
 
     tree.reset_perf_scene_stats();
     op.set(0.8);

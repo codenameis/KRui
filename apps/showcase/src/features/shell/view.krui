@@ -1,0 +1,99 @@
+<link rel="krui-preset" href="krui://preset/unstyled" />
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+<link rel="stylesheet" href="pkg://krui-ui/themes/kit.css" />
+<link rel="stylesheet" href="pkg://krui-ui/themes/material.css" />
+<link rel="stylesheet" href="pkg://krui-ui/themes/tailwind.css" />
+<link rel="stylesheet" href="pkg://krui-ui/themes/colors.css" />
+<link rel="stylesheet" href="pkg://krui-ui/themes/micl.css" />
+<link rel="stylesheet" href="../../../views/styles/rail.css" />
+<link rel="stylesheet" href="../../../views/styles/components_page.css" />
+<link rel="stylesheet" href="../../../views/styles/toc.css" />
+<link rel="stylesheet" href="../../../views/component_gallery.css" />
+
+<div id="component-gallery-root" class="gallery-shell" data-theme={state.theme_slug} data-color={state.color_pack_slug} style:--krui-seed-hue={state.custom_seed_hue_css}>
+    <nav id="main-site-rail" class="m3-site-rail">
+        <div class="m3-rail-top">
+            <button id="global-search-trigger" class="m3-rail-search-btn" aria-label="컴포넌트 검색 열기" onclick={state.open_search()}>
+                <IconSearch />
+            </button>
+            <div class="m3-rail-group">
+                <button id="nav-page-components" class="m3-rail-btn" data-active={state.page == ShowcasePage::Components} onclick={state.select_page(ShowcasePage::Components)}>
+                    <div id="rail-pill-0" class="m3-rail-pill">
+                        <if test={state.page == ShowcasePage::Components}>
+                            <IconAddCircleFill />
+                        <else>
+                            <IconAddCircle />
+                        </if>
+                    </div>
+                    <span id="rail-label-0" class="m3-rail-label">Component</span>
+                </button>
+                <button id="nav-page-3d" class="m3-rail-btn" data-active={state.page == ShowcasePage::Viewport3d} onclick={state.select_page(ShowcasePage::Viewport3d)}>
+                    <div id="rail-pill-1" class="m3-rail-pill">
+                        <if test={state.page == ShowcasePage::Viewport3d}>
+                            <IconCodeFill />
+                        <else>
+                            <IconCode />
+                        </if>
+                    </div>
+                    <span id="rail-label-1" class="m3-rail-label">3D</span>
+                </button>
+                <button id="nav-page-charts" class="m3-rail-btn" data-active={state.page == ShowcasePage::Charts} onclick={state.select_page(ShowcasePage::Charts)}>
+                    <div id="rail-pill-2" class="m3-rail-pill">
+                        <if test={state.page == ShowcasePage::Charts}>
+                            <IconPagesFill />
+                        <else>
+                            <IconPages />
+                        </if>
+                    </div>
+                    <span id="rail-label-2" class="m3-rail-label">Chart</span>
+                </button>
+            </div>
+        </div>
+        <div class="m3-rail-bottom">
+            <ThemeRailFeature />
+            <button id="rail-tray-btn" class="m3-scheme-pill" aria-label="시스템 트레이로 창 숨기기" onclick={state.hide_to_tray()}>
+                <span>Tray</span>
+            </button>
+        </div>
+    </nav>
+
+    <main id="m3-doc-viewport" class="m3-doc-viewport">
+        <div class="m3-doc-canvas">
+            <div class="m3-doc-main-col">
+                <if test={state.page == ShowcasePage::Components}>
+                    <ComponentsPageFeature />
+                <else-if test={state.page == ShowcasePage::Viewport3d}>
+                    <Viewport3dFeature />
+                <else>
+                    <ChartsNavFeature />
+                </if>
+            </div>
+
+            <aside id="m3-doc-toc" class="m3-doc-toc">
+                <ThemeFeature />
+                <ColorPackFeature />
+                <HueControlFeature />
+
+                <span id="m3-toc-overline" class="m3-toc-eyebrow">Showcase Pages</span>
+                <button id="toc-page-components" class="m3-toc-link" onclick={state.select_page(ShowcasePage::Components)}>Component (47개)</button>
+                <button id="toc-page-3d" class="m3-toc-link" onclick={state.select_page(ShowcasePage::Viewport3d)}>3D Viewport (wgpu · Bevy)</button>
+                <button id="toc-page-charts" class="m3-toc-link" onclick={state.select_page(ShowcasePage::Charts)}>Charts Studio (50K · Pivot · 3D)</button>
+
+                <div id="gallery-status-banner" class="m3-toc-status">
+                    <span class="m3-toc-eyebrow">Activity</span>
+                    <span id="gallery-status-text" class="gallery-note">{state.status_banner}</span>
+                </div>
+            </aside>
+        </div>
+    </main>
+
+    <nav id="compact-bottom-nav" class="m3-compact-bottom-bar">
+        <button id="compact-nav-components" class="m3-compact-nav-btn" data-active={state.page == ShowcasePage::Components} onclick={state.select_page(ShowcasePage::Components)}>Component</button>
+        <button id="compact-nav-3d" class="m3-compact-nav-btn" data-active={state.page == ShowcasePage::Viewport3d} onclick={state.select_page(ShowcasePage::Viewport3d)}>3D</button>
+        <button id="compact-nav-charts" class="m3-compact-nav-btn" data-active={state.page == ShowcasePage::Charts} onclick={state.select_page(ShowcasePage::Charts)}>Chart</button>
+        <button id="compact-nav-search" class="m3-compact-nav-btn" onclick={state.open_search()}>Search</button>
+    </nav>
+
+    <OverlaysFeature />
+</div>

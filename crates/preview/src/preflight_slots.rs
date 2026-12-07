@@ -74,6 +74,17 @@ fn validate_event_slot(
             source_path,
         ));
     }
+    if let TemplateExpr::Path(segs) = expr {
+        if segs.len() >= 2
+            && !allow_pointer
+            && !allow_wheel
+            && !expr_uses_untyped_var(expr, untyped_vars)
+            && registry.get(&segs.join(".")).is_none()
+        {
+            return probe_method_event_call(registry, &segs.join("."), &[], true)
+                .map_err(|e| to_compile_err(e, source_path));
+        }
+    }
     let Some(val) = validate_any_expr(expr, registry, untyped_vars, source_path)? else {
         return Ok(());
     };
@@ -211,6 +222,37 @@ fn validate_string_handler_expr(
     untyped_vars: &[&str],
     source_path: Option<&std::path::Path>,
 ) -> Result<(), CompileError> {
+    if expr_uses_untyped_var(expr, untyped_vars) {
+        let _ = validate_any_expr(expr, registry, untyped_vars, source_path)?;
+        return Ok(());
+    }
+    if let TemplateExpr::Path(segs) = expr {
+        if segs.len() >= 2 && registry.get(&segs.join(".")).is_none() {
+            return probe_method_event_call(registry, &segs.join("."), &[], false)
+                .map_err(|e| to_compile_err(e, source_path));
+        }
+    }
+    if let TemplateExpr::Call {
+        receiver,
+        method,
+        args,
+    } = expr
+    {
+        let mut eval_args = Vec::with_capacity(args.len());
+        for a in args {
+            eval_args.push(
+                crate::eval::validate_template_expr(a, registry)
+                    .map_err(|e| to_compile_err(e, source_path))?,
+            );
+        }
+        let mut full = receiver.join(".");
+        if !full.is_empty() {
+            full.push('.');
+        }
+        full.push_str(method);
+        return probe_method_event_call(registry, &full, &eval_args, false)
+            .map_err(|e| to_compile_err(e, source_path));
+    }
     let Some(val) = validate_any_expr(expr, registry, untyped_vars, source_path)? else {
         return Ok(());
     };
@@ -228,4 +270,36 @@ fn validate_string_handler_expr(
         )),
         source_path,
     ))
+}
+
+pub(crate) fn probe_method_event_call(
+    registry: &dyn Registry,
+    method_name: &str,
+    prefix_args: &[Value],
+    unit_action_first: bool,
+) -> Result<(), EvalError> {
+    if unit_action_first {
+        return registry
+            .validate_call(method_name, prefix_args)
+            .map(|_| ())
+            .map_err(EvalError::CallFailed);
+    }
+    let Err(first_err) = registry.validate_call(method_name, prefix_args) else {
+        return Ok(());
+    };
+    if let krui_core::CallError::ArityMismatch {
+        expected, actual, ..
+    } = &first_err
+    {
+        if *expected == *actual + 1 {
+            for sample in [Value::Str(String::new()), Value::Bool(false), Value::Int(0)] {
+                let mut cand = prefix_args.to_vec();
+                cand.push(sample);
+                if registry.validate_call(method_name, &cand).is_ok() {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Err(EvalError::CallFailed(first_err))
 }

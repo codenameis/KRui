@@ -1,6 +1,5 @@
 //! Build-time HTML, `<template>` / `<Card>` component, `<slot/>`, and control-flow parser.
 
-use crate::source_span::SourceSpan;
 use crate::html_control_flow::{
     is_component_def_open_at, is_template_open_at, parse_component_definition,
     parse_component_node, parse_element_body_and_close, parse_for_construct, parse_if_construct,
@@ -9,6 +8,7 @@ use crate::html_control_flow::{
 use crate::html_lexer::{
     normalize_inline_children, scan_quoted_attr_value, scan_template_expr_hole, scan_text_until_tag,
 };
+use crate::source_span::SourceSpan;
 use crate::{CompileError, HtmlTag};
 
 /// Syntactic form of an attribute value in `.krui` markup.
@@ -368,7 +368,12 @@ fn parse_single_tag_attr(
             || attr_name.starts_with("use:")
             || attr_name.starts_with("animate:")
         {
-            return Ok((attr_name, "true".to_string(), AttrSyntax::BareBool, attr_start));
+            return Ok((
+                attr_name,
+                "true".to_string(),
+                AttrSyntax::BareBool,
+                attr_start,
+            ));
         }
         return Err(err_at(
             input,

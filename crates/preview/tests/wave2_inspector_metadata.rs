@@ -158,7 +158,9 @@ fn inspector_lists_fields_actions_and_mutates_mounted_view_tree_live() {
         .any(|f| f.name == "card.reactive_state.is_locked" && f.writable));
 
     let actions = inspect_registry_actions(&root_scope);
-    assert!(actions.iter().any(|a| a.name == "card.state.bump" && a.arg_count == 0));
+    assert!(actions
+        .iter()
+        .any(|a| a.name == "card.state.bump" && a.arg_count == 0));
 
     let doc = compile_krui_source(
         r#"
@@ -200,7 +202,11 @@ fn inspector_lists_fields_actions_and_mutates_mounted_view_tree_live() {
     assert_eq!(tree.node_text(badge_id).as_deref(), Some("clicks:1"));
 
     assert!(matches!(
-        mutate_registry_field(reg_ref.as_ref(), "card.state.badge", Value::Str("nope".into())),
+        mutate_registry_field(
+            reg_ref.as_ref(),
+            "card.state.badge",
+            Value::Str("nope".into())
+        ),
         Err(CallError::ReadOnlySignal(_))
     ));
 }

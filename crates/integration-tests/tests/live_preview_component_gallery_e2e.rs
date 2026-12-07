@@ -3,13 +3,6 @@
 #![cfg(feature = "preview")]
 #![forbid(unsafe_code)]
 
-#[path = "../../../apps/showcase/src/state/mod.rs"]
-#[expect(
-    dead_code,
-    reason = "Shared module or feature-gated item unused in this target"
-)]
-mod state;
-
 use krui::dev_hot_reload::{
     compile_krui_source_from_path, decode_rle_rgba_frame, mount_compiled_document_with_registry,
 };
@@ -18,8 +11,10 @@ use krui_cli::panel_codec::{
     OP_CMD_BUFFER_UPDATE, OP_CMD_SHUTDOWN, OP_SERVER_JSON, OP_SERVER_KRFR,
 };
 use krui_cli::{resolve_effective_target, PanelBridgeServer, ServeOptions, ServeSession};
+use krui_showcase::features::preview_registry::build_live_gallery_registry;
+use krui_showcase::features::ShowcaseRuntimeBridge;
+use krui_showcase::services::ShowcaseServices;
 use krui_winit::embed_panel::EmbeddedPanelDriver;
-use state::ShowcaseState;
 use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -160,9 +155,11 @@ fn run_component_gallery_panel_roundtrip_on_current_thread() {
     bridge.seed_initial_compile_state(&session);
 
     let mut engine = EngineSession::new_isolated(1280, 840, RenderBackendPreference::Auto);
-    let st = engine.reactive_session.enter(ShowcaseState::new);
-    let mut reg = ScopeRegistry::new();
-    reg.insert_registry("state", st);
+    let services = ShowcaseServices::new_in_memory();
+    let runtime_bridge = ShowcaseRuntimeBridge::new();
+    let reg = engine
+        .reactive_session
+        .enter(|| build_live_gallery_registry(&services, &runtime_bridge));
     let src = std::fs::read_to_string(watch_path).expect("read component_gallery.krui");
     let doc =
         compile_krui_source_from_path(watch_path, &src).expect("compile component_gallery.krui");

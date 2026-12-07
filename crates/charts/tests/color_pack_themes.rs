@@ -22,20 +22,64 @@ fn contrast_ratio(a: Color, b: Color) -> f64 {
     (hi + 0.05) / (lo + 0.05)
 }
 
+type ColorPackCase = (&'static str, ChartColorPack, (u8, u8, u8), (u8, u8, u8));
+
+fn color_pack_cases() -> [ColorPackCase; 8] {
+    [
+        (
+            "default",
+            ChartColorPack::Default,
+            (0x25, 0x63, 0xeb),
+            (0x60, 0xa5, 0xfa),
+        ),
+        (
+            "ocean",
+            ChartColorPack::Ocean,
+            (0x25, 0x63, 0xeb),
+            (0x60, 0xa5, 0xfa),
+        ),
+        (
+            "emerald",
+            ChartColorPack::Emerald,
+            (0x04, 0x78, 0x57),
+            (0x34, 0xd3, 0x99),
+        ),
+        (
+            "rose",
+            ChartColorPack::Rose,
+            (0xbe, 0x12, 0x3c),
+            (0xfb, 0x71, 0x85),
+        ),
+        (
+            "amber",
+            ChartColorPack::Amber,
+            (0xb4, 0x53, 0x09),
+            (0xfb, 0xbf, 0x24),
+        ),
+        (
+            "violet",
+            ChartColorPack::Violet,
+            (0x6d, 0x28, 0xd9),
+            (0xa7, 0x8b, 0xfa),
+        ),
+        (
+            "cyan",
+            ChartColorPack::Cyan,
+            (0x0e, 0x74, 0x90),
+            (0x22, 0xd3, 0xee),
+        ),
+        (
+            "slate",
+            ChartColorPack::Slate,
+            (0x18, 0x18, 0x1b),
+            (0xf4, 0xf4, 0xf5),
+        ),
+    ]
+}
+
 #[test]
 fn chart_color_packs_roundtrip_slugs_and_match_css_accents() {
-    let cases = [
-        ("default", ChartColorPack::Default, (0x25, 0x63, 0xeb), (0x60, 0xa5, 0xfa)),
-        ("ocean", ChartColorPack::Ocean, (0x25, 0x63, 0xeb), (0x60, 0xa5, 0xfa)),
-        ("emerald", ChartColorPack::Emerald, (0x04, 0x78, 0x57), (0x34, 0xd3, 0x99)),
-        ("rose", ChartColorPack::Rose, (0xbe, 0x12, 0x3c), (0xfb, 0x71, 0x85)),
-        ("amber", ChartColorPack::Amber, (0xb4, 0x53, 0x09), (0xfb, 0xbf, 0x24)),
-        ("violet", ChartColorPack::Violet, (0x6d, 0x28, 0xd9), (0xa7, 0x8b, 0xfa)),
-        ("cyan", ChartColorPack::Cyan, (0x0e, 0x74, 0x90), (0x22, 0xd3, 0xee)),
-        ("slate", ChartColorPack::Slate, (0x18, 0x18, 0x1b), (0xf4, 0xf4, 0xf5)),
-    ];
-
-    for (slug, pack, light_rgb, dark_rgb) in cases {
+    for (slug, pack, light_rgb, dark_rgb) in color_pack_cases() {
         assert_eq!(ChartColorPack::from_slug(slug), pack);
         assert_eq!(pack.slug(), slug);
 
@@ -54,8 +98,14 @@ fn chart_color_packs_roundtrip_slugs_and_match_css_accents() {
 
         let light_fg_cr = contrast_ratio(light.surface.background, light.surface.foreground);
         let dark_fg_cr = contrast_ratio(dark.surface.background, dark.surface.foreground);
-        assert!(light_fg_cr >= 4.5, "pack={slug} light contrast {light_fg_cr:.2}");
-        assert!(dark_fg_cr >= 4.5, "pack={slug} dark contrast {dark_fg_cr:.2}");
+        assert!(
+            light_fg_cr >= 4.5,
+            "pack={slug} light contrast {light_fg_cr:.2}"
+        );
+        assert!(
+            dark_fg_cr >= 4.5,
+            "pack={slug} dark contrast {dark_fg_cr:.2}"
+        );
 
         let light_badge_cr = contrast_ratio(light.interaction.badge_bg, light.interaction.badge_fg);
         let dark_badge_cr = contrast_ratio(dark.interaction.badge_bg, dark.interaction.badge_fg);
@@ -69,8 +119,14 @@ fn chart_color_packs_roundtrip_slugs_and_match_css_accents() {
         );
     }
 
-    assert_eq!(ChartColorPack::from_slug("unknown-pack"), ChartColorPack::Default);
-    assert_eq!(ChartColorPack::from_slug("CUSTOM"), ChartColorPack::CustomHue(250.0));
+    assert_eq!(
+        ChartColorPack::from_slug("unknown-pack"),
+        ChartColorPack::Default
+    );
+    assert_eq!(
+        ChartColorPack::from_slug("CUSTOM"),
+        ChartColorPack::CustomHue(250.0)
+    );
 }
 
 #[test]
@@ -84,7 +140,11 @@ fn with_color_pack_preserves_financial_convention_and_restores_default() {
     assert_eq!(themed.preset, ThemePresetKind::TradingDarkUs);
     assert!(themed.is_dark);
     assert_eq!(
-        (themed.palette[0].r, themed.palette[0].g, themed.palette[0].b),
+        (
+            themed.palette[0].r,
+            themed.palette[0].g,
+            themed.palette[0].b
+        ),
         (0x34, 0xd3, 0x99)
     );
 
@@ -94,7 +154,8 @@ fn with_color_pack_preserves_financial_convention_and_restores_default() {
 
 #[test]
 fn custom_oklch_hue_handles_non_finite_and_wrapping_safely() {
-    let fallback = ChartTheme::from_color_pack(ChartColorPack::CustomHue(f32::NAN), ColorScheme::Light);
+    let fallback =
+        ChartTheme::from_color_pack(ChartColorPack::CustomHue(f32::NAN), ColorScheme::Light);
     let default_custom =
         ChartTheme::from_color_pack(ChartColorPack::CustomHue(250.0), ColorScheme::Light);
     assert_eq!(fallback.palette, default_custom.palette);

@@ -43,9 +43,7 @@ impl EmbeddedPanelStudioState {
         }
         let reg_ref = session.tree.preview_registry();
         let fallback_reg = ScopeRegistry::new();
-        let reg_dyn: &dyn Registry = reg_ref
-            .as_deref()
-            .unwrap_or(&fallback_reg as &dyn Registry);
+        let reg_dyn: &dyn Registry = reg_ref.as_deref().unwrap_or(&fallback_reg as &dyn Registry);
         let mut any_changed = false;
         for cmd in cmds {
             if self.apply_one(cmd, session, reg_dyn, base_size, has_device_frame) {
@@ -111,14 +109,16 @@ impl EmbeddedPanelStudioState {
                     .select_by_path_key(&session.tree, path_key.as_deref());
                 true
             }
-            StudioCommand::SelectAtSource { file, line, column } => self.inspector.select_at_source(
-                &self.doc_meta,
-                &session.tree,
-                None,
-                file.as_deref(),
-                line,
-                column,
-            ),
+            StudioCommand::SelectAtSource { file, line, column } => {
+                self.inspector.select_at_source(
+                    &self.doc_meta,
+                    &session.tree,
+                    None,
+                    file.as_deref(),
+                    line,
+                    column,
+                )
+            }
             StudioCommand::MutateField { path, kind, value } => {
                 session.reactive_session.enter(|| {
                     if let Ok(parsed) = parse_studio_field_value(&kind, &value) {
@@ -144,11 +144,8 @@ impl EmbeddedPanelStudioState {
     ) -> StudioSnapshot {
         let reg_ref = session.tree.preview_registry();
         let fallback_reg = ScopeRegistry::new();
-        let reg_dyn: &dyn Registry = reg_ref
-            .as_deref()
-            .unwrap_or(&fallback_reg as &dyn Registry);
-        let diagnostic =
-            compile_error.map(|e| DiagnosticBannerState::from_compile_error(e, None));
+        let reg_dyn: &dyn Registry = reg_ref.as_deref().unwrap_or(&fallback_reg as &dyn Registry);
+        let diagnostic = compile_error.map(|e| DiagnosticBannerState::from_compile_error(e, None));
         session.reactive_session.enter(|| {
             build_studio_snapshot(
                 &session.tree,

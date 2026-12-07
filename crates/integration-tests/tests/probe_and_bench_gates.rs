@@ -4,6 +4,8 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/arch_gates.rs"]
+mod arch_gates;
 #[path = "support/probe_gate_helpers.rs"]
 mod helpers;
 
@@ -219,13 +221,20 @@ fn correct_agents_md_maintains_rule_enforcement_table_and_m3_gallery_respects_st
         "pkg://krui-ui/kit.krui",
         "pkg://krui-ui/themes/material.css",
         "pkg://krui-ui/themes/tailwind.css",
-        r#"data-theme={state.theme.theme_slug}"#,
+        r#"data-theme={shell.theme_slug}"#,
     ] {
         assert!(
             component_krui.contains(required),
             "component_gallery.krui must declare `{required}` for pure-CSS theme switching"
         );
     }
+    let shell_krui =
+        std::fs::read_to_string(root.join("apps/showcase/src/features/shell/view.krui"))
+            .expect("read apps/showcase/src/features/shell/view.krui");
+    assert!(
+        shell_krui.contains(r#"data-theme={state.theme_slug}"#),
+        "shell/view.krui must declare `data-theme={{state.theme_slug}}`"
+    );
     for removed in ["Fluent", "LiquidGlass", "Cosmic"] {
         assert!(
             !component_krui.contains(removed),
@@ -470,6 +479,11 @@ fn collect_legacy_mod_rs_files(dir: &Path, out: &mut Vec<String>) {
             out.push(p.to_string_lossy().replace('\\', "/"));
         }
     }
+}
+
+#[test]
+fn slim_state_holder_six_static_architectural_gates_hold() {
+    arch_gates::verify_all_six_static_gates(&krui_integration_tests::workspace_root());
 }
 
 #[test]

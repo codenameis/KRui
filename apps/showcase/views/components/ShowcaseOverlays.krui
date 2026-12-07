@@ -1,54 +1,54 @@
 <div class="m3-overlays-root">
-    <ShowcaseScrim id="scrim-dialog" backdrop_id="scrim-dialog-backdrop" align_class="m3-scrim-center" open={state.overlays.active == ActiveOverlay::SyncDialog} on_dismiss={state.overlays.close()}>
-        <Dialog id="sync-dialog" class="m3-dialog-box" open={state.overlays.active == ActiveOverlay::SyncDialog} title="테마 프리셋 동기화" confirm_label="적용" dismiss_label="취소" on_confirm={state.confirm_dialog()} on_dismiss={state.overlays.close()}>
+    <ShowcaseScrim id="scrim-dialog" backdrop_id="scrim-dialog-backdrop" align_class="m3-scrim-center" open={overlays.active == ActiveOverlay::SyncDialog} on_dismiss={overlays.close()}>
+        <Dialog id="sync-dialog" class="m3-dialog-box" open={overlays.active == ActiveOverlay::SyncDialog} title="테마 프리셋 동기화" confirm_label="적용" dismiss_label="취소" on_confirm={overlays.confirm_dialog()} on_dismiss={overlays.close()}>
             <IconSettings slot="icon" />
             <span>현재 활성화된 디자인 테마의 CSS 변수 토큰을 하위 컴포넌트에 일괄 동기화합니다.</span>
         </Dialog>
     </ShowcaseScrim>
 
-    <ShowcaseScrim id="scrim-bottom-sheet" backdrop_id="scrim-bottom-sheet-backdrop" align_class="m3-scrim-bottom" open={state.overlays.active == ActiveOverlay::BottomSheet} on_dismiss={state.overlays.close()}>
-        <BottomSheet id="share-bottom-sheet" class="m3-bottom-sheet-box" open={state.overlays.active == ActiveOverlay::BottomSheet} title="빠른 공유 및 내보내기" on_dismiss={state.overlays.close()}>
+    <ShowcaseScrim id="scrim-bottom-sheet" backdrop_id="scrim-bottom-sheet-backdrop" align_class="m3-scrim-bottom" open={overlays.active == ActiveOverlay::BottomSheet} on_dismiss={overlays.close()}>
+        <BottomSheet id="share-bottom-sheet" class="m3-bottom-sheet-box" open={overlays.active == ActiveOverlay::BottomSheet} title="빠른 공유 및 내보내기" on_dismiss={overlays.close()}>
             <span>BottomSheet는 루트 뷰포트 하단에 앵커링되어 전체 콘텐츠 위에 딤 스크림과 함께 표시됩니다.</span>
             <div class="gallery-row">
-                <Button id="copy-theme-tokens-btn" variant="filled" onclick={state.copy_theme_tokens()}>토큰 JSON 복사</Button>
-                <Button variant="outlined" onclick={state.overlays.close()}>닫기</Button>
+                <Button id="copy-theme-tokens-btn" variant="filled" onclick={overlays.copy_theme_tokens()}>토큰 JSON 복사</Button>
+                <Button variant="outlined" onclick={overlays.close()}>닫기</Button>
             </div>
         </BottomSheet>
     </ShowcaseScrim>
 
-    <ShowcaseScrim id="scrim-side-sheet" backdrop_id="scrim-side-sheet-backdrop" align_class="m3-scrim-end" open={state.overlays.active == ActiveOverlay::SideSheet} on_dismiss={state.overlays.close()}>
-        <SideSheet id="inspector-side-sheet" class="m3-side-sheet-box" open={state.overlays.active == ActiveOverlay::SideSheet} title="속성 인스펙터 시트" position="end" on_dismiss={state.overlays.close()}>
+    <ShowcaseScrim id="scrim-side-sheet" backdrop_id="scrim-side-sheet-backdrop" align_class="m3-scrim-end" open={overlays.active == ActiveOverlay::SideSheet} on_dismiss={overlays.close()}>
+        <SideSheet id="inspector-side-sheet" class="m3-side-sheet-box" open={overlays.active == ActiveOverlay::SideSheet} title="속성 인스펙터 시트" position="end" on_dismiss={overlays.close()}>
             <span>SideSheet는 우측 화면 가장자리에 도킹되는 보조 속성 패널입니다.</span>
             <span class="gallery-note">M3·Tailwind 테마 토큰은 [data-theme] 순수 CSS 캐스케이드로 0-relayout 전환됩니다.</span>
             <div slot="actions" class="gallery-row">
-                <Button variant="filled" onclick={state.overlays.close()}>완료</Button>
+                <Button variant="filled" onclick={overlays.close()}>완료</Button>
             </div>
         </SideSheet>
     </ShowcaseScrim>
 
-    <ShowcaseScrim id="scrim-search-overlay" backdrop_id="scrim-search-backdrop" align_class="m3-scrim-top" open={state.overlays.active == ActiveOverlay::SearchOverlay} on_dismiss={state.overlays.close()}>
+    <ShowcaseScrim id="scrim-search-overlay" backdrop_id="scrim-search-backdrop" align_class="m3-scrim-top" open={overlays.active == ActiveOverlay::SearchOverlay} on_dismiss={overlays.close()}>
         <div id="global-search-modal" class="m3-search-modal">
             <div class="m3-search-modal-head">
                 <div class="m3-search-modal-input">
                     <CatalogSearchInput id="global-modal-searchbar" placeholder="컴포넌트 이름·카테고리 검색 (예: DatePicker, 캐러셀, Switch)" />
                 </div>
-                <Button id="close-search-overlay-btn" variant="tonal" onclick={state.overlays.close()}>닫기</Button>
+                <Button id="close-search-overlay-btn" variant="tonal" onclick={overlays.close()}>닫기</Button>
             </div>
             <CatalogSearchResults id="global-modal-searchview" class="m3-search-modal-list" />
         </div>
     </ShowcaseScrim>
 
-    <ShowcaseScrim id="scrim-modal-drawer" backdrop_id="scrim-modal-drawer-backdrop" align_class="m3-scrim-start" open={state.overlays.active == ActiveOverlay::ModalDrawer} on_dismiss={state.overlays.close()}>
+    <ShowcaseScrim id="scrim-modal-drawer" backdrop_id="scrim-modal-drawer-backdrop" align_class="m3-scrim-start" open={overlays.active == ActiveOverlay::ModalDrawer} on_dismiss={overlays.close()}>
         <NavigationDrawer id="modal-nav-drawer" class="m3-modal-drawer-box" title="모달 탐색 서랍">
             <DrawerNavItems
                 id_root="modal-nav-drawer-item-0"
                 id_pack="modal-nav-drawer-item-1"
                 id_theme="modal-nav-drawer-item-2"
-                on_pick_root={state.pick_modal_drawer_item(DrawerSection::ProjectRoot)}
-                on_pick_pack={state.pick_modal_drawer_item(DrawerSection::ComponentPack)}
-                on_pick_theme={state.pick_modal_drawer_item(DrawerSection::ThemeConfig)}
+                on_pick_root={overlays.pick_modal_drawer_item(DrawerSection::ProjectRoot)}
+                on_pick_pack={overlays.pick_modal_drawer_item(DrawerSection::ComponentPack)}
+                on_pick_theme={overlays.pick_modal_drawer_item(DrawerSection::ThemeConfig)}
             />
-            <Button id="close-modal-drawer-btn" variant="outlined" onclick={state.overlays.close()}>닫기</Button>
+            <Button id="close-modal-drawer-btn" variant="outlined" onclick={overlays.close()}>닫기</Button>
         </NavigationDrawer>
     </ShowcaseScrim>
 </div>

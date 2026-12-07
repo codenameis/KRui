@@ -186,10 +186,9 @@ fn a7_rejects_missing_for_key_invalid_var_unclosed_comments_and_attr_conflicts()
     assert!(compile_krui_source(r#"<span>stray } brace</span>"#).is_err());
     assert!(compile_krui_source(r#"<!-- unclosed comment <div></div>"#).is_err());
 
-    let err_for_var = compile_krui_source(
-        r#"<ul><for each={123 in items} key={item.id}><li>x</li></for></ul>"#,
-    )
-    .expect_err("invalid item_var must fail");
+    let err_for_var =
+        compile_krui_source(r#"<ul><for each={123 in items} key={item.id}><li>x</li></for></ul>"#)
+            .expect_err("invalid item_var must fail");
     assert!(err_for_var
         .message
         .contains("Invalid `<for each>` item variable"));
@@ -203,7 +202,9 @@ fn a7_rejects_missing_for_key_invalid_var_unclosed_comments_and_attr_conflicts()
 
     let err_unbraced = compile_krui_source(r#"<button onclick="vm.save">Save</button>"#)
         .expect_err("unbraced onclick must fail");
-    assert!(err_unbraced.message.contains("must use unquoted `onclick={expr}`"));
+    assert!(err_unbraced
+        .message
+        .contains("must use unquoted `onclick={expr}`"));
 
     for bad_src in [
         r#"<div selectable="banana"></div>"#,

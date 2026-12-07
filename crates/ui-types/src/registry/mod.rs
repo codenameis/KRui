@@ -3,20 +3,30 @@
 //! Compiled **only** when `#[cfg(feature = "preview")]` is active so release builds incur
 //! zero code-size or runtime overhead.
 
+mod async_records;
 mod conversions;
+mod extra_values;
 mod metadata;
+mod method_overlay;
+mod preview_holder;
 
+pub use async_records::{AsyncCommandRecord, AsyncQueryRecord, AsyncWatchRecord};
 pub use conversions::{
     IntoRegistryValue, RegistryFieldExt, RegistryFieldFallback, RegistryMethodDispatchFallback,
     ScopeFieldProbe, TryFromRegistryValue,
 };
 pub use metadata::{infer_value_kind, ActionMeta, FieldMeta, FieldRole, FieldValueKind};
+pub use method_overlay::MethodOverlayRegistry;
+pub use preview_holder::{
+    PreviewFieldProbe, PreviewFieldSlot, PreviewFieldSlotFallback, PreviewHolderRegistry,
+    PreviewMethodCallLog, PreviewMethodSpec, PreviewSlotConvertible,
+};
 
 use crate::{
     CanvasDraw, ClickTarget, InputTarget, PointerEvent, PointerHandler, PointerTarget, WheelEvent,
     WheelHandler, WheelTarget,
 };
-use krui_signals::{Computed, FastPathTransform, Signal};
+use krui_signals::{Computed, FastPathTransform, ReadSignal, Signal};
 use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
@@ -265,6 +275,29 @@ impl DynSignal {
         }
     }
 
+    /// Wraps a read-only `ReadSignal<T>` into a non-writable `DynSignal`.
+    pub fn from_read_signal<T>(sig: ReadSignal<T>) -> Self
+    where
+        T: Clone + IntoRegistryValue + 'static,
+    {
+        Self {
+            getter: Rc::new(move || sig.get().into_registry_value()),
+            setter: None,
+            f32_signal: None,
+            fast_transform: None,
+        }
+    }
+
+    /// Wraps an arbitrary read-only reactive getter closure into a `DynSignal`.
+    pub fn from_getter(getter: Rc<dyn Fn() -> Value>) -> Self {
+        Self {
+            getter,
+            setter: None,
+            f32_signal: None,
+            fast_transform: None,
+        }
+    }
+
     /// Wraps a `FastPathTransform` into a `DynSignal`.
     pub fn from_fast_transform(ft: FastPathTransform) -> Self {
         Self {
@@ -353,6 +386,13 @@ pub trait Registry {
     /// Invokes a 0-argument action by name.
     fn invoke_action(&self, name: &str) -> Result<Value, CallError> {
         self.call(name, &[])
+    }
+
+    /// Returns the primary projected value for single-value reactive wrappers such as
+    /// [`AsyncWatchRecord`] so `{state.watch}` shorthand in preview matches compiled macros.
+    /// Ordinary struct records return `None`.
+    fn primary_value(&self) -> Option<Value> {
+        None
     }
 }
 

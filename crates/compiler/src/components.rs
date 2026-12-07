@@ -8,7 +8,9 @@ use crate::component_slots::{
 use crate::component_subst::instantiate_component_body;
 use crate::css_collect::CollectedStylesheets;
 use crate::expr::TemplateExpr;
-use crate::html::{parse_html_document, AttrSyntax, RawAttr, RawHtmlNode, RawIfBranch, RawTemplateDef};
+use crate::html::{
+    parse_html_document, AttrSyntax, RawAttr, RawHtmlNode, RawIfBranch, RawTemplateDef,
+};
 use crate::html_lexer::extract_style_and_link_blocks;
 use crate::kit_loader::KitRegistry;
 use crate::source_loader::{
@@ -115,7 +117,14 @@ impl<'a> ComponentExpander<'a> {
                 } => {
                     let expanded = self.expand_single_component(
                         caller_source,
-                        (name, tag_offset, end_offset, resolved_span, attributes, children),
+                        (
+                            name,
+                            tag_offset,
+                            end_offset,
+                            resolved_span,
+                            attributes,
+                            children,
+                        ),
                         cur_dir,
                         active_stack,
                     )?;
@@ -260,9 +269,12 @@ impl<'a> ComponentExpander<'a> {
                 ),
             ));
         }
-        let loaded = match self.resolve_or_load_component(caller_source, &name, tag_offset, cur_dir) {
+        let loaded = match self.resolve_or_load_component(caller_source, &name, tag_offset, cur_dir)
+        {
             Ok(loaded) => loaded,
-            Err(err) if self.allow_rust_components && err.message.starts_with("Unknown component") => {
+            Err(err)
+                if self.allow_rust_components && err.message.starts_with("Unknown component") =>
+            {
                 let expanded_children =
                     self.expand_node_list(caller_source, caller_children, cur_dir, active_stack)?;
                 return Ok(vec![RawHtmlNode::Component {

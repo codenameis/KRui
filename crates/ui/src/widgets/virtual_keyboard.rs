@@ -1,14 +1,8 @@
 //! Headless reactive on-screen virtual keyboard (`VirtualKeyboardController`) supporting
 //! Hangul 2-bulsik composition, English QWERTY, and symbols for bare kiosk panels without OS IME.
 
-use crate::__krui_shim as krui;
-use krui_patterns::state_holder;
 use krui_signals::{batch, Signal};
 use krui_ui_types::{Hangul2BulsikAutomaton, HangulStep};
-
-const _: fn() = || {
-    let _ = std::mem::size_of::<krui::Signal<()>>();
-};
 
 /// Active keymap layout layer on the on-screen virtual keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,10 +44,9 @@ pub enum VirtualKeyKind {
     ToggleLayer(KeyboardLayer),
 }
 
-/// Pure-Rust headless OSK controller combining primitive `Signal`s with [`Hangul2BulsikAutomaton`].
-#[state_holder]
+/// Pure-Rust headless OSK internal controller combining primitive `Signal`s with [`Hangul2BulsikAutomaton`].
 #[derive(Clone)]
-pub struct VirtualKeyboardController {
+pub(crate) struct VirtualKeyboardController {
     /// Active keymap layer index (`0`=Hangul, `1`=English, `2`=Symbols).
     pub layer_index: Signal<i32>,
     /// Active Shift modifier state (tense Hangul consonants / uppercase ASCII).
@@ -72,19 +65,11 @@ impl Default for VirtualKeyboardController {
     }
 }
 
-#[state_holder]
 impl VirtualKeyboardController {
     /// Processes a single-character or string key press (`"".krui` template-bindable).
     pub fn press_text(&self, text: String) {
         for ch in text.chars() {
             self.handle_char_key(ch);
-        }
-    }
-
-    /// Processes a direct Korean compatibility jamo string (`"ㅂ"`, `"ㅏ"`, etc.).
-    pub fn press_jamo(&self, text: String) {
-        for ch in text.chars() {
-            self.apply_hangul_step(|auto| auto.push_jamo(ch));
         }
     }
 
@@ -148,6 +133,26 @@ impl VirtualKeyboardController {
         out.push_str(&self.composing_text.get());
         out
     }
+
+    /// Returns live preview text without subscribing an active reactive scope.
+    pub fn live_text_untracked(&self) -> String {
+        let mut out = self.committed_text.get_untracked();
+        out.push_str(&self.composing_text.get_untracked());
+        out
+    }
+
+    /// Silently synchronizes external text without emitting user change/submit callbacks.
+    pub fn sync_external_text(&self, raw: &str) {
+        if raw == self.live_text_untracked() {
+            return;
+        }
+        let next = raw.to_string();
+        let this = self.clone();
+        batch(move || {
+            this.committed_text.set(next);
+            this.composing_text.set(String::new());
+        });
+    }
 }
 
 impl VirtualKeyboardController {
@@ -162,12 +167,8 @@ impl VirtualKeyboardController {
         }
     }
 
-    /// Returns the currently active typed [`KeyboardLayer`].
-    pub fn layer(&self) -> KeyboardLayer {
-        KeyboardLayer::from_index(self.layer_index.get())
-    }
-
-    /// Dispatches a strongly typed [`VirtualKeyKind`] action from Rust/embedded hosts.
+    /// Dispatches a strongly typed [`VirtualKeyKind`] action in tests.
+    #[cfg(test)]
     pub fn press_key(&self, key: VirtualKeyKind) {
         match key {
             VirtualKeyKind::ToggleLayer(next_layer) => self.set_layer_index(next_layer as i32),

@@ -6,9 +6,7 @@
 
 use crate::expr_vars::collect_free_idents_from_node;
 use crate::fn_component::expand_fn_component;
-use crate::prop_builder::{
-    build_props_and_typestate_builder, parse_prop_attr, PropSpec,
-};
+use crate::prop_builder::{build_props_and_typestate_builder, parse_prop_attr, PropSpec};
 use crate::registry_codegen::{emit_impl_dispatch_helper, emit_struct_registry_impl};
 use crate::static_codegen::expand_compiled_doc_static;
 use krui_compiler::{
@@ -61,8 +59,6 @@ fn type_mentions_app_state(ty: &Type) -> bool {
     let s = quote!(#ty).to_string();
     s.contains("FromAppState") || s.contains("AppState")
 }
-
-
 
 struct ParsedComponentStruct {
     props: Vec<PropSpec>,

@@ -32,19 +32,59 @@ impl WindowEventHooks for NoopHooks {}
 #[state_holder]
 #[derive(Clone)]
 struct PanelE2eVm {
-    name: Signal<String>,
-    count: Signal<i32>,
-    bump: Callback<()>,
+    pub name: Signal<String>,
+    pub count: Signal<i32>,
 }
 
 impl PanelE2eVm {
     fn new() -> Self {
-        let name = Signal::new(String::new());
-        let count = Signal::new(0_i32);
-        let c = count;
-        let bump = Callback::new(move |()| c.update(|v| *v += 1));
-        Self { name, count, bump }
+        Self {
+            name: Signal::new(String::new()),
+            count: Signal::new(0_i32),
+        }
     }
+
+    pub fn bump(&self) {
+        self.count.update(|v| *v += 1);
+    }
+}
+
+fn wrap_panel_vm_registry(vm: PanelE2eVm) -> krui_ui_types::MethodOverlayRegistry {
+    let vm_call = vm.clone();
+    krui_ui_types::MethodOverlayRegistry::new(
+        Rc::new(vm),
+        vec![krui_ui_types::ActionMeta {
+            name: "bump".to_string(),
+            arg_count: 0,
+        }],
+        move |name, args| {
+            if name != "bump" {
+                return None;
+            }
+            if !args.is_empty() {
+                return Some(Err(krui_ui_types::CallError::ArityMismatch {
+                    method: name.to_string(),
+                    expected: 0,
+                    actual: args.len(),
+                }));
+            }
+            vm_call.bump();
+            Some(Ok(krui_ui_types::Value::Unit))
+        },
+        |name, args| {
+            if name != "bump" {
+                return None;
+            }
+            if !args.is_empty() {
+                return Some(Err(krui_ui_types::CallError::ArityMismatch {
+                    method: name.to_string(),
+                    expected: 0,
+                    actual: args.len(),
+                }));
+            }
+            Some(Ok(krui_ui_types::Value::Unit))
+        },
+    )
 }
 
 struct TestEditorClient {
@@ -331,7 +371,7 @@ fn setup_panel_e2e() -> PanelE2eHarness {
     let mut engine = EngineSession::new_isolated(420, 320, RenderBackendPreference::Auto);
     let vm = engine.reactive_session.enter(PanelE2eVm::new);
     let mut reg = ScopeRegistry::new();
-    reg.insert_registry("vm", vm.clone());
+    reg.insert_registry("vm", wrap_panel_vm_registry(vm.clone()));
     let doc = compile_krui_source(INITIAL_KRUISRC).expect("compile");
     engine.reactive_session.enter(|| {
         let _ = mount_compiled_document_with_registry(&mut engine.tree, &doc, Rc::new(reg));

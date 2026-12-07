@@ -259,7 +259,11 @@ const fn role_slug(role: FieldRole) -> &'static str {
     match role {
         FieldRole::Prop => "prop",
         FieldRole::Signal => "signal",
+        FieldRole::ReadSignal => "read_signal",
         FieldRole::Computed => "computed",
+        FieldRole::AsyncQuery => "async_query",
+        FieldRole::AsyncCommand => "async_command",
+        FieldRole::AsyncWatch => "async_watch",
         FieldRole::Nested => "nested",
         FieldRole::Callback => "callback",
         FieldRole::Plain => "plain",

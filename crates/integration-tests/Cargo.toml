@@ -9,7 +9,7 @@ description = "Workspace integration tests for KRui (isolated from root krui cra
 [features]
 default = ["desktop"]
 desktop = ["krui/desktop"]
-preview = ["desktop", "krui/preview", "krui-ui/preview", "krui-compiler/preview"]
+preview = ["desktop", "krui/preview", "krui-ui/preview", "krui-compiler/preview", "krui-showcase/preview"]
 
 [dev-dependencies]
 krui = { workspace = true }
@@ -22,6 +22,7 @@ krui-layout = { workspace = true }
 krui-patterns = { workspace = true }
 krui-preview = { workspace = true }
 krui-renderer = { workspace = true }
+krui-showcase = { path = "../../apps/showcase" }
 krui-signals = { workspace = true, features = ["tokio"] }
 krui-style = { workspace = true }
 krui-text = { workspace = true }

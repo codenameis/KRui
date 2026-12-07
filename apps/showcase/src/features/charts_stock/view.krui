@@ -1,0 +1,29 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<ChartCard title="Multi-Pane 50,000-Bar OHLCV · Bollinger Bands · Volume · RSI(14)" subtitle="휠 줌 · Shift+휠 / 가로 스크롤 팬 · 미니맵 드래그 · 더블클릭 전체보기">
+    <div class="dev-canvas-toolbar">
+        <PillButton active={state.candle_kind == StockCandleKind::Solid} onclick={state.set_candle_kind(StockCandleKind::Solid)}>Solid</PillButton>
+        <PillButton active={state.candle_kind == StockCandleKind::Hollow} onclick={state.set_candle_kind(StockCandleKind::Hollow)}>Hollow</PillButton>
+        <PillButton active={state.candle_kind == StockCandleKind::HeikinAshi} onclick={state.set_candle_kind(StockCandleKind::HeikinAshi)}>Heikin-Ashi</PillButton>
+        <PillButton active={state.market_conv == StockMarketConv::KrJp} onclick={state.set_market_conv(StockMarketConv::KrJp)}>KR (Red Up)</PillButton>
+        <PillButton active={state.market_conv == StockMarketConv::UsEu} onclick={state.set_market_conv(StockMarketConv::UsEu)}>US (Green Up)</PillButton>
+    </div>
+    <div class="dev-canvas-toolbar">
+        <span class="m3-spec-val">Market Pivot:</span>
+        <PillButton active={state.pivot_method == StockPivotMethod::Off} onclick={state.set_pivot_method(StockPivotMethod::Off)}>Off</PillButton>
+        <PillButton active={state.pivot_method == StockPivotMethod::Classic} onclick={state.set_pivot_method(StockPivotMethod::Classic)}>Classic</PillButton>
+        <PillButton active={state.pivot_method == StockPivotMethod::Fibonacci} onclick={state.set_pivot_method(StockPivotMethod::Fibonacci)}>Fibonacci</PillButton>
+        <PillButton active={state.pivot_method == StockPivotMethod::Camarilla} onclick={state.set_pivot_method(StockPivotMethod::Camarilla)}>Camarilla</PillButton>
+        <PillButton active={state.pivot_method == StockPivotMethod::Woodie} onclick={state.set_pivot_method(StockPivotMethod::Woodie)}>Woodie</PillButton>
+        <PillButton active={state.live_streaming} onclick={state.toggle_live_stream()}>Live Tick</PillButton>
+        <PillButton onclick={state.step_live_tick()}>+1 Tick</PillButton>
+        <PillButton onclick={state.reset_zoom()}>Reset Zoom</PillButton>
+        <span class="m3-spec-val">Minimap:</span>
+        <PillButton id="stock-minimap-off" active={state.minimap_mode == ChartMinimapMode::Off} onclick={state.set_minimap_mode(ChartMinimapMode::Off)}>Off</PillButton>
+        <PillButton id="stock-minimap-auto" active={state.minimap_mode == ChartMinimapMode::Auto} onclick={state.set_minimap_mode(ChartMinimapMode::Auto)}>Auto</PillButton>
+        <PillButton id="stock-minimap-always" active={state.minimap_mode == ChartMinimapMode::Always} onclick={state.set_minimap_mode(ChartMinimapMode::Always)}>Always</PillButton>
+    </div>
+
+    <ChartsStockStageFeature candle_kind={state.candle_kind} market_conv={state.market_conv} pivot_method={state.pivot_method} minimap_mode={state.minimap_mode} reset_seq={state.reset_seq} />
+</ChartCard>

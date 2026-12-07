@@ -1,0 +1,39 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<ChartCard title="Interactive BI Pivot Engine (DataPivotEngine)" subtitle="Row/Col 차원 선택 · 6종 집계 · 1-Click Transpose · 축 뒤집기(X↔Y) · 7종 차트 전환">
+    <div class="dev-canvas-toolbar">
+        <span class="m3-spec-val">Rows:</span>
+        <PillButton active={state.row_preset == PivotRowPreset::RegionQuarter} onclick={state.set_row_preset(PivotRowPreset::RegionQuarter)}>Region / Quarter</PillButton>
+        <PillButton active={state.row_preset == PivotRowPreset::CategoryRegion} onclick={state.set_row_preset(PivotRowPreset::CategoryRegion)}>Category / Region</PillButton>
+        <PillButton active={state.row_preset == PivotRowPreset::ChannelCategory} onclick={state.set_row_preset(PivotRowPreset::ChannelCategory)}>Channel / Category</PillButton>
+        <span class="m3-spec-val">Col Split:</span>
+        <PillButton active={state.col_preset == PivotColPreset::Category} onclick={state.set_col_preset(PivotColPreset::Category)}>Category</PillButton>
+        <PillButton active={state.col_preset == PivotColPreset::Quarter} onclick={state.set_col_preset(PivotColPreset::Quarter)}>Quarter</PillButton>
+        <PillButton active={state.col_preset == PivotColPreset::Channel} onclick={state.set_col_preset(PivotColPreset::Channel)}>Channel</PillButton>
+        <PillButton active={state.col_preset == PivotColPreset::None} onclick={state.set_col_preset(PivotColPreset::None)}>None</PillButton>
+    </div>
+    <div class="dev-canvas-toolbar">
+        <span class="m3-spec-val">Agg:</span>
+        <PillButton active={state.agg == PivotAggKind::Sum} onclick={state.set_agg(PivotAggKind::Sum)}>Sum</PillButton>
+        <PillButton active={state.agg == PivotAggKind::Avg} onclick={state.set_agg(PivotAggKind::Avg)}>Avg</PillButton>
+        <PillButton active={state.agg == PivotAggKind::Count} onclick={state.set_agg(PivotAggKind::Count)}>Count</PillButton>
+        <PillButton active={state.agg == PivotAggKind::Min} onclick={state.set_agg(PivotAggKind::Min)}>Min</PillButton>
+        <PillButton active={state.agg == PivotAggKind::Max} onclick={state.set_agg(PivotAggKind::Max)}>Max</PillButton>
+        <PillButton active={state.agg == PivotAggKind::Median} onclick={state.set_agg(PivotAggKind::Median)}>Median</PillButton>
+    </div>
+    <div class="dev-canvas-toolbar">
+        <PillButton active={state.norm == PivotNormKind::Raw} onclick={state.set_normalize(PivotNormKind::Raw)}>Raw</PillButton>
+        <PillButton active={state.norm == PivotNormKind::PctRow} onclick={state.set_normalize(PivotNormKind::PctRow)}>% Row</PillButton>
+        <PillButton active={state.norm == PivotNormKind::PctTotal} onclick={state.set_normalize(PivotNormKind::PctTotal)}>% Total</PillButton>
+        <PillButton active={state.view == PivotViewKind::Grouped} onclick={state.set_view(PivotViewKind::Grouped)}>Grouped</PillButton>
+        <PillButton active={state.view == PivotViewKind::Stacked} onclick={state.set_view(PivotViewKind::Stacked)}>Stacked</PillButton>
+        <PillButton active={state.view == PivotViewKind::Stacked100} onclick={state.set_view(PivotViewKind::Stacked100)}>100%</PillButton>
+        <PillButton active={state.view == PivotViewKind::Line} onclick={state.set_view(PivotViewKind::Line)}>Line</PillButton>
+        <PillButton active={state.view == PivotViewKind::Area} onclick={state.set_view(PivotViewKind::Area)}>Area</PillButton>
+        <PillButton active={state.view == PivotViewKind::Heatmap} onclick={state.set_view(PivotViewKind::Heatmap)}>Heatmap</PillButton>
+        <PillButton active={state.view == PivotViewKind::Pie} onclick={state.set_view(PivotViewKind::Pie)}>Pie</PillButton>
+    </div>
+
+    <ChartsPivotStageFeature row_preset={state.row_preset} col_preset={state.col_preset} agg={state.agg} norm={state.norm} view={state.view} />
+</ChartCard>

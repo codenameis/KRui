@@ -2,14 +2,7 @@
     <div class="gallery-col">
         <div class="dev-3d-stage">
             <div id="dev-3d-viewport-slot" class="dev-3d-slot"></div>
-            <div
-                id="dev-3d-viewport-hit"
-                class="dev-3d-hit"
-                onpointerdown={vp.on_3d_down}
-                onpointermove={vp.on_3d_move}
-                onpointerup={vp.on_3d_up}
-                onwheel={vp.on_3d_wheel}
-            ></div>
+            <div id="dev-3d-viewport-hit" class="dev-3d-hit"></div>
         </div>
 
         <div class="dev-3d-telemetry">

@@ -49,7 +49,9 @@ impl Drop for ComponentMountGuard {
 /// Returns `true` when executing inside a nested Rust component mount (disables top-level stylesheet replacement).
 #[inline]
 pub fn in_component_mount() -> bool {
-    COMPONENT_MOUNT_DEPTH.try_with(|c| c.get() > 0).unwrap_or(false)
+    COMPONENT_MOUNT_DEPTH
+        .try_with(|c| c.get() > 0)
+        .unwrap_or(false)
 }
 
 /// Runs `f` marked as a nested component mount so top-level `set_document_stylesheets` is skipped.

@@ -9,8 +9,16 @@ pub enum FieldRole {
     Prop,
     /// Writable reactive `Signal<T>` field.
     Signal,
+    /// Read-only reactive view `ReadSignal<T>` field.
+    ReadSignal,
     /// Derived read-only `Computed<T>` field.
     Computed,
+    /// Latest-Wins asynchronous query `AsyncQuery<T, E>` field.
+    AsyncQuery,
+    /// Mutation command `AsyncCommand<T, E>` field.
+    AsyncCommand,
+    /// Coalescing push-stream watch `AsyncWatch<T>` field.
+    AsyncWatch,
     /// Nested reactive state holder or sub-component implementing `Registry`.
     Nested,
     /// Event port `Callback<T>` handle.

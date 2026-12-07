@@ -1,6 +1,6 @@
 //! DSL template condition, scalar arithmetic/relational helpers, and iterable traits.
 
-use crate::{Computed, Signal};
+use crate::{AsyncStatus, AsyncWatch, Computed, ReadSignal, Signal};
 use std::fmt;
 
 /// Trait allowing `.krui` boolean conditions (`test={...}`, `disabled={...}`) to accept `bool`, `Signal<bool>`, or `Computed<bool>`.
@@ -24,6 +24,24 @@ impl KruiBoolCondition for Signal<bool> {
 impl KruiBoolCondition for Computed<bool> {
     fn eval_krui_bool(&self) -> bool {
         self.as_signal().try_get().unwrap_or(false)
+    }
+}
+
+impl KruiBoolCondition for ReadSignal<bool> {
+    fn eval_krui_bool(&self) -> bool {
+        self.try_get().unwrap_or(false)
+    }
+}
+
+impl<E: 'static> KruiBoolCondition for ReadSignal<Option<E>> {
+    fn eval_krui_bool(&self) -> bool {
+        self.try_with(Option::is_some).unwrap_or(false)
+    }
+}
+
+impl<T> KruiBoolCondition for Option<T> {
+    fn eval_krui_bool(&self) -> bool {
+        self.is_some()
     }
 }
 
@@ -249,6 +267,48 @@ impl IntoKruiTemplateScalar for usize {
     }
 }
 
+impl IntoKruiTemplateScalar for u8 {
+    fn into_krui_scalar(&self) -> KruiTemplateScalar {
+        KruiTemplateScalar::Int(i64::from(*self))
+    }
+}
+
+impl IntoKruiTemplateScalar for u16 {
+    fn into_krui_scalar(&self) -> KruiTemplateScalar {
+        KruiTemplateScalar::Int(i64::from(*self))
+    }
+}
+
+impl IntoKruiTemplateScalar for u64 {
+    fn into_krui_scalar(&self) -> KruiTemplateScalar {
+        KruiTemplateScalar::Int(i64::try_from(*self).unwrap_or(i64::MAX))
+    }
+}
+
+impl IntoKruiTemplateScalar for i8 {
+    fn into_krui_scalar(&self) -> KruiTemplateScalar {
+        KruiTemplateScalar::Int(i64::from(*self))
+    }
+}
+
+impl IntoKruiTemplateScalar for i16 {
+    fn into_krui_scalar(&self) -> KruiTemplateScalar {
+        KruiTemplateScalar::Int(i64::from(*self))
+    }
+}
+
+impl IntoKruiTemplateScalar for isize {
+    fn into_krui_scalar(&self) -> KruiTemplateScalar {
+        KruiTemplateScalar::Int(*self as i64)
+    }
+}
+
+impl IntoKruiTemplateScalar for AsyncStatus {
+    fn into_krui_scalar(&self) -> KruiTemplateScalar {
+        KruiTemplateScalar::Str(self.to_string())
+    }
+}
+
 impl IntoKruiTemplateScalar for f32 {
     fn into_krui_scalar(&self) -> KruiTemplateScalar {
         KruiTemplateScalar::Float(*self as f64)
@@ -288,6 +348,20 @@ impl<T: IntoKruiTemplateScalar + Clone + 'static> IntoKruiTemplateScalar for Sig
 impl<T: IntoKruiTemplateScalar + Clone + 'static> IntoKruiTemplateScalar for Computed<T> {
     fn into_krui_scalar(&self) -> KruiTemplateScalar {
         self.with(IntoKruiTemplateScalar::into_krui_scalar)
+    }
+}
+
+impl<T: IntoKruiTemplateScalar + Clone + 'static> IntoKruiTemplateScalar for ReadSignal<T> {
+    fn into_krui_scalar(&self) -> KruiTemplateScalar {
+        self.try_with(IntoKruiTemplateScalar::into_krui_scalar)
+            .unwrap_or(KruiTemplateScalar::Bool(false))
+    }
+}
+
+impl<T: IntoKruiTemplateScalar + Clone + 'static> IntoKruiTemplateScalar for AsyncWatch<T> {
+    fn into_krui_scalar(&self) -> KruiTemplateScalar {
+        self.try_with(IntoKruiTemplateScalar::into_krui_scalar)
+            .unwrap_or(KruiTemplateScalar::Bool(false))
     }
 }
 
@@ -332,6 +406,18 @@ impl<T: Clone + 'static> KruiIterableSource for Computed<Vec<T>> {
     }
     fn with_krui_items(&self, f: &mut dyn FnMut(&[T])) {
         if self.as_signal().try_with(|v| f(v.as_slice())).is_none() {
+            f(&[]);
+        }
+    }
+}
+
+impl<T: Clone + 'static> KruiIterableSource for ReadSignal<Vec<T>> {
+    type Item = T;
+    fn read_krui_items(&self) -> Vec<T> {
+        self.try_get().unwrap_or_default()
+    }
+    fn with_krui_items(&self, f: &mut dyn FnMut(&[T])) {
+        if self.try_with(|v| f(v.as_slice())).is_none() {
             f(&[]);
         }
     }

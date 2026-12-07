@@ -65,8 +65,7 @@ fn rejects_mixed_quoted_bindings_and_preserves_string_interpolations() {
     ] {
         let err = compile_krui_source(src).expect_err("mixed quoted binding must fail");
         assert!(
-            err.message.contains("Mixed quoted binding")
-                || err.message.contains("without quotes"),
+            err.message.contains("Mixed quoted binding") || err.message.contains("without quotes"),
             "unexpected diagnostic for `{src}`: {}",
             err.message
         );

@@ -210,9 +210,19 @@ fn embed_panel_driver_and_mode_are_inert_in_release() {
 fn static_node_desc_strips_source_spans_in_release() {
     let size = std::mem::size_of::<krui::__private::core::static_ir::StaticNodeDesc>();
     println!("StaticNodeDesc size = {size} bytes");
-    #[cfg(all(target_pointer_width = "64", debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(all(
+        target_pointer_width = "64",
+        debug_assertions,
+        not(target_arch = "wasm32")
+    ))]
     assert_eq!(size, 320, "unexpected debug StaticNodeDesc size");
-    #[cfg(all(target_pointer_width = "64", not(all(debug_assertions, not(target_arch = "wasm32")))))]
-    assert_eq!(size, 288, "release StaticNodeDesc must strip all 32B preview span fields");
+    #[cfg(all(
+        target_pointer_width = "64",
+        not(all(debug_assertions, not(target_arch = "wasm32")))
+    ))]
+    assert_eq!(
+        size, 288,
+        "release StaticNodeDesc must strip all 32B preview span fields"
+    );
     assert!(size > 0);
 }

@@ -1,18 +1,13 @@
 //! 헤드리스 달력 날짜 선택기 반응형 컨트롤러 (`DatePickerController`).
 
-use crate::__krui_shim as krui;
-use krui_patterns::state_holder;
+use krui::untracked;
+use krui_patterns::KruiValue;
 use krui_signals::{batch, Callback, Signal};
-
-const _: fn() = || {
-    let _ = std::mem::size_of::<krui::Signal<()>>();
-};
 
 const WEEKDAY_NAMES_KO: [&str; 7] = ["일", "월", "화", "수", "목", "금", "토"];
 
 /// 달력의 6×7(42칸) 격자에 바인딩되는 단일 날짜 셀 뷰 모델.
-#[state_holder(readonly)]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(KruiValue, Clone, Debug, PartialEq, Eq)]
 pub struct CalendarDayCell {
     /// 42칸 격자 내 고정 인덱스 (`0..42`, `<for key={cell.index}>`용).
     pub index: i32,
@@ -81,10 +76,9 @@ fn parse_iso_ymd(raw: &str) -> Option<(i32, i32, i32)> {
     Some((y, m, d))
 }
 
-/// M3 `DatePicker`의 달력 격자·윤년·월 이동·ISO 직접 입력 상태를 관리하는 헤드리스 컨트롤러.
-#[state_holder]
+/// M3 `DatePicker`의 달력 격자·윤년·월 이동·ISO 직접 입력 상태를 관리하는 내부 컨트롤러.
 #[derive(Clone)]
-pub struct DatePickerController {
+pub(crate) struct DatePickerController {
     /// 현재 달력 뷰의 연도.
     pub view_year: Signal<i32>,
     /// 현재 달력 뷰의 월 (`1..=12`).
@@ -111,49 +105,67 @@ pub struct DatePickerController {
     pub headline: Signal<String>,
     /// 42칸 달력 셀 목록.
     pub cells: Signal<Vec<CalendarDayCell>>,
-    /// ISO 날짜 `<input oninput={...}>`용 `Callback<String>`.
-    pub on_iso_input_cmd: Callback<String>,
 }
 
-#[state_holder]
 impl DatePickerController {
+    /// `YYYY-MM-DD` 문자열로 초기화된 내부 컨트롤러를 생성합니다.
+    pub fn from_iso(raw: &str) -> Self {
+        let (y, m, d) = parse_iso_ymd(raw).unwrap_or((2026, 5, 15));
+        Self::new(y, m, d)
+    }
+
+    /// 현재 선택된 날짜를 `YYYY-MM-DD` 문자열로 반환합니다.
+    pub fn selected_iso(&self) -> String {
+        format!(
+            "{:04}-{:02}-{:02}",
+            self.selected_year.get_untracked(),
+            self.selected_month.get_untracked(),
+            self.selected_day.get_untracked()
+        )
+    }
+
+    /// 외부 바인딩 `YYYY-MM-DD` 변경을 콜백 재발생 없이 조용히 동기화합니다.
+    pub fn sync_external_iso(&self, raw: &str) {
+        let Some((y, m, d)) = parse_iso_ymd(raw) else {
+            return;
+        };
+        let already_matches = untracked(|| {
+            self.selected_year.get_untracked() == y
+                && self.selected_month.get_untracked() == m
+                && self.selected_day.get_untracked() == d
+        });
+        if !already_matches {
+            self.commit_selection(y, m, d);
+        }
+    }
+
+    /// 42칸 격자 셀을 선택하고 유효한 경우 새 `YYYY-MM-DD` 문자열을 반환합니다.
+    pub fn select_cell_iso(&self, index: i32) -> Option<String> {
+        let ok = self.select_cell(index);
+        ok.then(|| self.selected_iso())
+    }
+
     /// 초기 날짜 `(year, month, day)`로 새 `DatePickerController`를 생성합니다.
     pub fn new(year: i32, month: i32, day: i32) -> Self {
         let m = month.clamp(1, 12);
         let d = day.clamp(1, days_in_month(year, m));
-        let view_year = Signal::new(year);
-        let view_month = Signal::new(m);
-        let selected_year = Signal::new(year);
-        let selected_month = Signal::new(m);
-        let selected_day = Signal::new(d);
-        let iso_input = Signal::new(format!("{year:04}-{m:02}-{d:02}"));
-        let month_label = Signal::new(String::new());
-        let selected_label = Signal::new(String::new());
-        let headline = Signal::new(String::new());
-        let cells = Signal::new(Vec::new());
-        let dummy_cmd = Callback::noop();
-
-        let mut ctrl = Self {
-            view_year,
-            view_month,
-            selected_year,
-            selected_month,
-            selected_day,
+        let ctrl = Self {
+            view_year: Signal::new(year),
+            view_month: Signal::new(m),
+            selected_year: Signal::new(year),
+            selected_month: Signal::new(m),
+            selected_day: Signal::new(d),
             today_year: year,
             today_month: m,
             today_day: d,
-            iso_input,
-            month_label,
-            selected_label,
-            headline,
-            cells,
-            on_iso_input_cmd: dummy_cmd,
+            iso_input: Signal::new(format!("{year:04}-{m:02}-{d:02}")),
+            month_label: Signal::new(String::new()),
+            selected_label: Signal::new(String::new()),
+            headline: Signal::new(String::new()),
+            cells: Signal::new(Vec::new()),
         };
-        let clone_for_input = ctrl.clone();
-        ctrl.on_iso_input_cmd = Callback::new(move |raw: String| {
-            let _ = clone_for_input.apply_iso_input(&raw);
-        });
         ctrl.rebuild_grid();
+        let _ = Callback::<String>::noop();
         ctrl
     }
 
@@ -181,21 +193,14 @@ impl DatePickerController {
         self.rebuild_grid();
     }
 
-    /// 현재 표시 중인 연·월에서 `day`일을 선택합니다.
-    pub fn select_day(&self, day: i32) {
-        let vy = self.view_year.get_untracked();
-        let vm = self.view_month.get_untracked();
-        let max_d = days_in_month(vy, vm);
-        if (1..=max_d).contains(&day) {
-            self.commit_selection(vy, vm, day);
-        }
-    }
-
     /// 42칸 격자 인덱스 `index`에 해당하는 날짜 셀을 선택합니다.
-    pub fn select_cell(&self, index: i32) {
+    pub fn select_cell(&self, index: i32) -> bool {
         let grid = self.cells.get_untracked();
-        let Some(cell) = grid.get(index as usize).cloned() else {
-            return;
+        let Ok(idx) = usize::try_from(index) else {
+            return false;
+        };
+        let Some(cell) = grid.get(idx).cloned() else {
+            return false;
         };
         let (ty, tm) = shift_year_month(
             self.view_year.get_untracked(),
@@ -203,11 +208,7 @@ impl DatePickerController {
             cell.month_offset,
         );
         self.commit_selection(ty, tm, cell.day);
-    }
-
-    /// ISO `YYYY-MM-DD` 문자열 입력을 반영합니다 (템플릿 호출용).
-    pub fn set_iso_date(&self, raw: String) {
-        let _ = self.apply_iso_input(&raw);
+        true
     }
 
     /// ISO `YYYY-MM-DD` 입력을 파싱·검증해 달력을 동기화하고 유효하면 `true`를 반환합니다.

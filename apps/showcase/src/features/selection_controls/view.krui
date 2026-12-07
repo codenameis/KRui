@@ -1,0 +1,14 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<ShowcaseBox title="Radio Buttons · Select · Slider">
+    <RadioField id="radio-plan-free" input_id="radio-plan-free-input" label="Standard" group="gallery_plan" value="free" bind:checked={state.plan_free} />
+    <RadioField id="radio-plan-pro" label="Pro (권장)" group="gallery_plan" value="pro" bind:checked={state.plan_pro} />
+    <RadioField id="radio-plan-ent" label="Enterprise" group="gallery_plan" value="enterprise" bind:checked={state.plan_ent} />
+    <SelectField id="select-region-field" select_id="select-region-control" label="배포 리전" supporting="현재 리전 코드: {state.select_region}" bind:value={state.select_region}>
+        <option value="kr">서울 (ap-northeast-2)</option>
+        <option value="jp">도쿄 (ap-northeast-1)</option>
+        <option value="us">오리건 (us-west-2)</option>
+    </SelectField>
+    <SliderField id="slider-master-vol" input_id="slider-master-vol-input" label="마스터 볼륨" value_text={state.slider_label} min="0" max="100" step="5" bind:value={state.slider_pct} />
+</ShowcaseBox>

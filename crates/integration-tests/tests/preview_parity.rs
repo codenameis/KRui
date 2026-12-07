@@ -13,35 +13,21 @@ use krui::preview::compile_krui_source;
 use krui::*;
 use std::rc::Rc;
 
-#[state_holder]
-#[derive(Clone, PartialEq)]
+#[derive(KruiValue, Clone, PartialEq)]
 struct ParityItem {
-    id: i32,
-    title: String,
-}
-
-impl TryFromRegistryValue for ParityItem {
-    fn try_from_registry_value(value: &Value) -> Option<Self> {
-        let Value::Record(rec) = value else {
-            return None;
-        };
-        Some(Self {
-            id: rec.get("id")?.as_i64()? as i32,
-            title: rec.get("title")?.as_str()?.to_string(),
-        })
-    }
+    pub id: i32,
+    pub title: String,
 }
 
 #[state_holder]
 #[derive(Clone)]
 struct ParityViewModel {
-    count: Signal<i32>,
-    is_logged_in: Signal<bool>,
-    is_loading: Signal<bool>,
-    user_name: Signal<String>,
-    items: Signal<Vec<ParityItem>>,
-    can_save: Computed<bool>,
-    increment_cmd: Callback<()>,
+    pub count: Signal<i32>,
+    pub is_logged_in: Signal<bool>,
+    pub is_loading: Signal<bool>,
+    pub user_name: Signal<String>,
+    pub items: Signal<Vec<ParityItem>>,
+    pub can_save: Computed<bool>,
 }
 
 impl ParityViewModel {
@@ -61,11 +47,6 @@ impl ParityViewModel {
             },
         ]);
         let can_save = Computed::new(move || count.get() < 4);
-        let increment_cmd = Callback::new(move |()| {
-            if can_save.get_untracked() {
-                count.update(|v| *v += 1);
-            }
-        });
 
         Self {
             count,
@@ -74,9 +55,52 @@ impl ParityViewModel {
             user_name,
             items,
             can_save,
-            increment_cmd,
         }
     }
+
+    pub fn increment_cmd(&self) {
+        if self.can_save.get_untracked() {
+            self.count.update(|v| *v += 1);
+        }
+    }
+}
+
+fn wrap_parity_vm_registry(vm: ParityViewModel) -> krui_ui_types::MethodOverlayRegistry {
+    let vm_call = vm.clone();
+    krui_ui_types::MethodOverlayRegistry::new(
+        Rc::new(vm),
+        vec![ActionMeta {
+            name: "increment_cmd".to_string(),
+            arg_count: 0,
+        }],
+        move |name, args| {
+            if name != "increment_cmd" {
+                return None;
+            }
+            if !args.is_empty() {
+                return Some(Err(CallError::ArityMismatch {
+                    method: name.to_string(),
+                    expected: 0,
+                    actual: args.len(),
+                }));
+            }
+            vm_call.increment_cmd();
+            Some(Ok(Value::Unit))
+        },
+        |name, args| {
+            if name != "increment_cmd" {
+                return None;
+            }
+            if !args.is_empty() {
+                return Some(Err(CallError::ArityMismatch {
+                    method: name.to_string(),
+                    expected: 0,
+                    actual: args.len(),
+                }));
+            }
+            Some(Ok(Value::Unit))
+        },
+    )
 }
 
 const PARITY_KRUI_SRC: &str = r#"
@@ -189,7 +213,7 @@ fn b4_macro_and_preview_interpreter_produce_identical_paint_scene_and_state_tran
 
     let compiled_doc = compile_krui_source(PARITY_KRUI_SRC).expect("compile parity krui");
     let mut scope_reg = ScopeRegistry::new();
-    scope_reg.insert_registry("vm", vm_interp.clone());
+    scope_reg.insert_registry("vm", wrap_parity_vm_registry(vm_interp.clone()));
     let reg_ref: RegistryRef = Rc::new(scope_reg);
 
     let mut tree_interp = ViewTree::new();
@@ -286,7 +310,7 @@ fn b4_100_consecutive_preview_reloads_have_zero_signal_subscriber_scope_or_node_
     let vm = ParityViewModel::new();
     let doc = compile_krui_source(PARITY_KRUI_SRC).expect("compile krui");
     let mut scope_reg = ScopeRegistry::new();
-    scope_reg.insert_registry("vm", vm);
+    scope_reg.insert_registry("vm", wrap_parity_vm_registry(vm));
     let reg: RegistryRef = Rc::new(scope_reg);
 
     let mut tree = ViewTree::new();

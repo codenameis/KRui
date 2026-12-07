@@ -25,7 +25,7 @@ pub fn register_local_future_spawner(spawner: LocalFutureSpawner) {
     LOCAL_FUTURE_SPAWNER.with(|slot| slot.set(Some(spawner)));
 }
 
-fn current_local_future_spawner() -> Option<LocalFutureSpawner> {
+pub(crate) fn current_local_future_spawner() -> Option<LocalFutureSpawner> {
     LOCAL_FUTURE_SPAWNER.with(Cell::get)
 }
 
@@ -290,14 +290,8 @@ fn schedule_pending_resource<T: 'static>(
             let mut cx = Context::from_waker(&waker);
             match in_flight.future.as_mut().poll(&mut cx) {
                 Poll::Ready(val) => {
-                    let committed = commit_resource_value(
-                        owner_scope,
-                        &gen_ref,
-                        next_gen,
-                        data,
-                        loading,
-                        val,
-                    );
+                    let committed =
+                        commit_resource_value(owner_scope, &gen_ref, next_gen, data, loading, val);
                     (false, committed)
                 }
                 Poll::Pending => {

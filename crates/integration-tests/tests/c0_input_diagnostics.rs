@@ -17,10 +17,10 @@ const DISABLED_TEXT: &str = "Disabled input (immutable)";
 #[state_holder]
 #[derive(Clone)]
 struct ControlsLabViewModel {
-    short_text: Signal<String>,
-    long_text: Signal<String>,
-    disabled_text: Signal<String>,
-    is_locked: Signal<bool>,
+    pub short_text: Signal<String>,
+    pub long_text: Signal<String>,
+    pub disabled_text: Signal<String>,
+    pub is_locked: Signal<bool>,
 }
 
 impl ControlsLabViewModel {

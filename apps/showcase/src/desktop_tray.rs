@@ -1,6 +1,6 @@
-//! `component_gallery` / `krui-showcase`용 앱 아이콘, 백그라운드 트레이 및 OS 컨텍스트 메뉴 설정.
+//! `krui-showcase`용 앱 아이콘, 백그라운드 트레이 및 OS 컨텍스트 메뉴 설정.
 
-use super::state::ShowcaseState;
+use super::services::{ColorSchemeMode, ShowcaseServices};
 use krui::*;
 
 pub(crate) const MENU_TOGGLE_WINDOW: u32 = 1;
@@ -57,12 +57,12 @@ pub(crate) fn parse_gallery_pacing_mode(args: &[String]) -> FramePacingMode {
 
 pub(crate) fn build_gallery_window_options(
     args: &[String],
-    state: &ShowcaseState,
+    services: &ShowcaseServices,
 ) -> (WindowOptions, bool) {
     let start_hidden = args.iter().any(|a| a == "--start-hidden");
     let hide_on_close = start_hidden || args.iter().any(|a| a == "--tray" || a == "--background");
     let pacing_mode = parse_gallery_pacing_mode(args);
-    let dark_mode = state.theme.dark_mode.get_untracked();
+    let dark_mode = services.shell.color_scheme_mode() == ColorSchemeMode::Dark;
     let close_behavior = if hide_on_close {
         CloseBehavior::HideToTray
     } else {
@@ -82,7 +82,7 @@ pub(crate) fn build_gallery_window_options(
 }
 
 pub(crate) fn handle_gallery_tray_event(
-    state: &ShowcaseState,
+    services: &ShowcaseServices,
     hide_on_close: &mut bool,
     session: &mut EngineSession,
     event: &TrayEvent,
@@ -94,13 +94,17 @@ pub(crate) fn handle_gallery_tray_event(
         }
         | TrayEvent::MenuSelected(MENU_TOGGLE_WINDOW) => WindowCommand::ToggleWindowVisibility,
         TrayEvent::MenuSelected(MENU_TOGGLE_DARK) => {
-            session.reactive_session.clone().enter(|| {
-                state.theme.toggle_dark_mode();
-            });
-            let dark = state.theme.dark_mode.get_untracked();
+            let next_mode = if services.shell.color_scheme_mode() == ColorSchemeMode::Dark {
+                ColorSchemeMode::Light
+            } else {
+                ColorSchemeMode::Dark
+            };
+            services.shell.set_color_scheme_mode(next_mode);
+            let dark = next_mode == ColorSchemeMode::Dark;
             session
                 .tree
-                .set_color_scheme_preference(state.theme.current_color_scheme_pref());
+                .set_color_scheme_preference(next_mode.preference());
+            session.reactive_session.clone().enter(poll_async_tasks);
             WindowCommand::RebuildTrayMenu(build_gallery_tray_menu(dark, *hide_on_close))
         }
         TrayEvent::MenuSelected(MENU_TOGGLE_HIDE_ON_CLOSE) => {
@@ -110,7 +114,7 @@ pub(crate) fn handle_gallery_tray_event(
             } else {
                 CloseBehavior::Exit
             };
-            let dark = state.theme.dark_mode.get_untracked();
+            let dark = services.shell.color_scheme_mode() == ColorSchemeMode::Dark;
             WindowCommand::UpdateCloseBehaviorAndMenu {
                 close_behavior: behavior,
                 menu_items: build_gallery_tray_menu(dark, *hide_on_close),
@@ -121,17 +125,10 @@ pub(crate) fn handle_gallery_tray_event(
     }
 }
 
-pub(crate) fn take_gallery_window_command(
-    state: &ShowcaseState,
-    session: &mut EngineSession,
-) -> WindowCommand {
-    if !state.tray_hide_requested.get_untracked() {
+pub(crate) fn take_gallery_window_command(services: &ShowcaseServices) -> WindowCommand {
+    if !services.shell.take_tray_hide_request() {
         return WindowCommand::None;
     }
-    session
-        .reactive_session
-        .clone()
-        .enter(|| state.tray_hide_requested.set(false));
     WindowCommand::HideToTray
 }
 

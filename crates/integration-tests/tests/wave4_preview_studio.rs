@@ -22,26 +22,61 @@ impl WindowEventHooks for NoopHooks {}
 #[state_holder]
 #[derive(Clone)]
 struct StudioLiveVm {
-    label: Signal<String>,
-    flag: Signal<bool>,
-    ticks: Signal<i32>,
-    tick: Callback<()>,
+    pub label: Signal<String>,
+    pub flag: Signal<bool>,
+    pub ticks: Signal<i32>,
 }
 
 impl StudioLiveVm {
     fn new() -> Self {
-        let label = Signal::new("Initial".to_string());
-        let flag = Signal::new(false);
-        let ticks = Signal::new(0_i32);
-        let t = ticks;
-        let tick = Callback::new(move |()| t.update(|v| *v += 1));
         Self {
-            label,
-            flag,
-            ticks,
-            tick,
+            label: Signal::new("Initial".to_string()),
+            flag: Signal::new(false),
+            ticks: Signal::new(0_i32),
         }
     }
+
+    pub fn tick(&self) {
+        self.ticks.update(|v| *v += 1);
+    }
+}
+
+fn wrap_studio_vm_registry(vm: StudioLiveVm) -> krui_ui_types::MethodOverlayRegistry {
+    let vm_call = vm.clone();
+    krui_ui_types::MethodOverlayRegistry::new(
+        Rc::new(vm),
+        vec![krui_ui_types::ActionMeta {
+            name: "tick".to_string(),
+            arg_count: 0,
+        }],
+        move |name, args| {
+            if name != "tick" {
+                return None;
+            }
+            if !args.is_empty() {
+                return Some(Err(krui_ui_types::CallError::ArityMismatch {
+                    method: name.to_string(),
+                    expected: 0,
+                    actual: args.len(),
+                }));
+            }
+            vm_call.tick();
+            Some(Ok(krui_ui_types::Value::Unit))
+        },
+        |name, args| {
+            if name != "tick" {
+                return None;
+            }
+            if !args.is_empty() {
+                return Some(Err(krui_ui_types::CallError::ArityMismatch {
+                    method: name.to_string(),
+                    expected: 0,
+                    actual: args.len(),
+                }));
+            }
+            Some(Ok(krui_ui_types::Value::Unit))
+        },
+    )
 }
 
 struct StudioPanelClient {
@@ -164,7 +199,9 @@ fn standalone_krui_and_component_isolation_with_synthetic_registry_mutations() {
     assert!(snap0.fields.iter().any(|f| f.name == "vm.items"));
     assert!(snap0.actions.iter().any(|a| a == "vm.save"));
 
-    let _ = session.toggle_bool_field("vm.enabled").expect("toggle bool");
+    let _ = session
+        .toggle_bool_field("vm.enabled")
+        .expect("toggle bool");
     session
         .mutate_field("vm.title", Value::Str("Updated".to_string()))
         .expect("mutate title");
@@ -192,7 +229,10 @@ fn standalone_krui_and_component_isolation_with_synthetic_registry_mutations() {
         )
         .expect("isolate Badge"));
     let iso_snap = session.snapshot();
-    assert_eq!(iso_snap.artboard.isolated_component.as_deref(), Some("Badge"));
+    assert_eq!(
+        iso_snap.artboard.isolated_component.as_deref(),
+        Some("Badge")
+    );
     let scene = session.render_paint_scene();
     assert!(!scene.primitives.is_empty());
 }
@@ -226,7 +266,10 @@ fn artboard_presets_drag_resize_cqw_relayout_and_zoom_guards() {
 
     session.set_preset(ArtboardPreset::Hmi800x480);
     assert!(session.drag_resize(ResizeHandleKind::Corner, 100.0, 50.0));
-    assert_eq!((session.artboard().width, session.artboard().height), (900, 530));
+    assert_eq!(
+        (session.artboard().width, session.artboard().height),
+        (900, 530)
+    );
     assert!((cqw_box_width(&session) - 450.0).abs() < 1.5);
 
     assert!(session
@@ -241,7 +284,12 @@ fn artboard_presets_drag_resize_cqw_relayout_and_zoom_guards() {
         .apply_studio_command(StudioCommand::SetZoom { zoom: f32::NAN }, None)
         .expect("reject NaN zoom"));
     assert!(!session
-        .apply_studio_command(StudioCommand::SetZoom { zoom: f32::INFINITY }, None)
+        .apply_studio_command(
+            StudioCommand::SetZoom {
+                zoom: f32::INFINITY
+            },
+            None
+        )
         .expect("reject inf zoom"));
     assert!(!session
         .apply_studio_command(
@@ -258,7 +306,10 @@ fn artboard_presets_drag_resize_cqw_relayout_and_zoom_guards() {
         .apply_studio_command(StudioCommand::ResetView, None)
         .expect("reset view"));
     assert!((session.artboard().zoom - 1.0).abs() < 0.01);
-    assert_eq!((session.artboard().pan_x, session.artboard().pan_y), (0.0, 0.0));
+    assert_eq!(
+        (session.artboard().pan_x, session.artboard().pan_y),
+        (0.0, 0.0)
+    );
 }
 
 #[test]
@@ -348,7 +399,6 @@ fn cli_studio_flags_compose_without_conflicts() {
 
 #[test]
 fn live_state_holder_panel_studio_commands_work_over_bridge() {
-
     let src = r#"
 <style>
   .root { display: flex; flex-direction: column; width: 400px; height: 280px; padding: 12px; gap: 8px; background-color: #0f172a; }
@@ -361,8 +411,10 @@ fn live_state_holder_panel_studio_commands_work_over_bridge() {
   <button id="tick" class="btn" onclick={vm.tick}>Tick</button>
 </div>
 "#;
-    let temp_krui =
-        std::env::temp_dir().join(format!("krui_wave4_live_studio_{}.krui", std::process::id()));
+    let temp_krui = std::env::temp_dir().join(format!(
+        "krui_wave4_live_studio_{}.krui",
+        std::process::id()
+    ));
     std::fs::write(&temp_krui, src).expect("write temp krui");
 
     let mut serve_session = ServeSession::start(&temp_krui, 0, None).expect("serve session");
@@ -370,7 +422,7 @@ fn live_state_holder_panel_studio_commands_work_over_bridge() {
     let mut engine = EngineSession::new_isolated(400, 280, RenderBackendPreference::ForceTinySkia);
     let vm = engine.reactive_session.enter(StudioLiveVm::new);
     let mut reg = ScopeRegistry::new();
-    reg.insert_registry("vm", vm.clone());
+    reg.insert_registry("vm", wrap_studio_vm_registry(vm.clone()));
     let doc = compile_krui_source(src).expect("compile");
     engine.reactive_session.enter(|| {
         let _ = mount_compiled_document_with_registry(&mut engine.tree, &doc, Rc::new(reg));
@@ -392,9 +444,9 @@ fn live_state_holder_panel_studio_commands_work_over_bridge() {
         &mut serve_session,
         &mut client,
         |_, c| {
-            c.jsons
-                .iter()
-                .any(|j| j.contains(r#""kind":"studioSync""#) && j.contains(r#""isSynthetic":false"#))
+            c.jsons.iter().any(|j| {
+                j.contains(r#""kind":"studioSync""#) && j.contains(r#""isSynthetic":false"#)
+            })
         },
     );
 
@@ -442,7 +494,12 @@ fn hi_res_render_scale_renders_physical_framebuffer_and_respects_pixel_budget() 
         .apply_studio_command(StudioCommand::SetRenderScale { scale: f32::NAN }, None)
         .expect("reject NaN render scale"));
     assert!(!session
-        .apply_studio_command(StudioCommand::SetRenderScale { scale: f32::INFINITY }, None)
+        .apply_studio_command(
+            StudioCommand::SetRenderScale {
+                scale: f32::INFINITY
+            },
+            None
+        )
         .expect("reject inf render scale"));
     assert!(!session
         .apply_studio_command(StudioCommand::SetRenderScale { scale: -1.0 }, None)
@@ -469,7 +526,9 @@ fn hi_res_render_scale_renders_physical_framebuffer_and_respects_pixel_budget() 
     assert!(session
         .apply_studio_command(StudioCommand::SetRenderScale { scale: 3.0 }, None)
         .expect("apply clamped 3x on 1280x800"));
-    assert!((session.artboard().render_scale - clamp_studio_render_scale(3.0, 1280, 800)).abs() < 0.01);
+    assert!(
+        (session.artboard().render_scale - clamp_studio_render_scale(3.0, 1280, 800)).abs() < 0.01
+    );
 
     session.set_preset(ArtboardPreset::Desktop1920x1080);
     assert!((session.artboard().render_scale - 2.0).abs() < 0.01);
@@ -532,6 +591,14 @@ fn selected_box_gizmo_uses_non_overlapping_hollow_rings_and_soft_content_alpha()
             _ => None,
         })
         .collect();
-    assert_eq!(filled_center_alphas.len(), 1, "hollow rings must not stack over content center");
-    assert!(filled_center_alphas[0] <= 24, "content fill must stay soft (alpha={})", filled_center_alphas[0]);
+    assert_eq!(
+        filled_center_alphas.len(),
+        1,
+        "hollow rings must not stack over content center"
+    );
+    assert!(
+        filled_center_alphas[0] <= 24,
+        "content fill must stay soft (alpha={})",
+        filled_center_alphas[0]
+    );
 }

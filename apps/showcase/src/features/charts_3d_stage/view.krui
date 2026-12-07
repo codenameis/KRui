@@ -1,0 +1,18 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<div class="gallery-col">
+    <div class="dev-canvas-toolbar">
+        <PillButton id="chart3d-live-wave" active={state.live_wave} onclick={state.toggle_live_wave()}>Live Wave</PillButton>
+        <PillButton id="chart3d-auto-orbit" active={state.auto_orbit} onclick={state.toggle_orbit()}>Auto Orbit</PillButton>
+    </div>
+
+    <Chart3dBridgeMount
+        spec={state.spec}
+        dataset={state.dataset}
+        theme={state.theme}
+        camera_snap={state.camera_snap}
+        auto_orbit={state.auto_orbit}
+        live_wave={state.live_wave}
+    />
+</div>

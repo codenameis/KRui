@@ -1,135 +1,104 @@
-//! `#[state_holder]` attribute macro for business/service state holders and action containers.
+//! Slim `#[state_holder]` attribute macro enforcing 4-layer presenter isolation.
 //!
-//! Preserves exact reactive field types (`Signal<T>`, `Computed<T>`, `Callback<T>`) without
-//! rewriting, enforces `AllowFromAppState`, rejects `#[on_frame]` (even across separate `impl` blocks),
-//! and emits `debug + preview` `Registry` metadata under `cfg!(feature = "preview")`.
+//! Only named-field `struct` items with empty attribute args are accepted:
+//! - Automatically derives `Clone` when not already present
+//! - Injects `!Send + !Sync` marker when `pub` binding fields are empty
+//! - Statically checks every `pub` field (max 6) implements `KruiBindingField`
+//! - Statically checks the optional single private field implements `Clone + Send + Sync + 'static`
+//! - Emits `preview` `Registry` + service-free `preview_registry()` skipping the private `Service`
 
-use crate::registry_codegen::{emit_impl_dispatch_helper, emit_struct_registry_impl};
+use crate::registry_codegen::emit_struct_registry_impl;
+use crate::state_holder_validate::{
+    validate_state_holder_fields, validate_state_holder_item, ValidatedStateHolder,
+};
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
-use quote::{format_ident, quote};
-use syn::{parse_macro_input, Expr, Ident, ImplItem, Item, ItemImpl, ItemStruct, Type};
+use quote::quote;
+use syn::{parse_macro_input, Ident, Item, ItemStruct, Type};
 
-enum StateHolderArgs {
-    Plain,
-    Readonly,
-    FromAppState(Box<Type>),
-}
-
-fn parse_state_holder_args(attr: TokenStream) -> Result<StateHolderArgs, syn::Error> {
-    let raw = attr.to_string();
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(StateHolderArgs::Plain);
-    }
-    if trimmed == "readonly" {
-        return Ok(StateHolderArgs::Readonly);
-    }
-    if let Some(rest) = trimmed.strip_prefix("from") {
-        let rest = rest.trim();
-        if let Some(ty_str) = rest.strip_prefix('=') {
-            let ty = syn::parse_str::<Type>(ty_str.trim()).map_err(|e| {
-                syn::Error::new(
-                    proc_macro2::Span::call_site(),
-                    format!("Invalid type in `#[state_holder(from = ...)]`: {e}"),
-                )
-            })?;
-            return Ok(StateHolderArgs::FromAppState(Box::new(ty)));
-        }
-    }
-    Err(syn::Error::new(
-        proc_macro2::Span::call_site(),
-        format!("Unsupported `#[state_holder({trimmed})]` argument; expected `#[state_holder]`, `#[state_holder(readonly)]`, or `#[state_holder(from = AppState)]`"),
-    ))
-}
-
-struct ParsedStateField {
-    ident: Ident,
-    ty: Type,
-    injected: bool,
-    default_expr: Option<Expr>,
-}
-
-fn parse_and_clean_fields(
-    item_struct: &mut ItemStruct,
-) -> Result<Vec<ParsedStateField>, syn::Error> {
-    if !matches!(item_struct.fields, syn::Fields::Named(_)) {
-        return Err(syn::Error::new_spanned(
-            &*item_struct,
-            "#[state_holder] requires a struct with named fields",
-        ));
-    }
-    let syn::Fields::Named(named) = &mut item_struct.fields else {
-        return Ok(Vec::new());
+pub(crate) fn expand_state_holder(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let attr_tokens: TokenStream2 = attr.into();
+    let parsed_item = parse_macro_input!(item as Item);
+    let item_struct = match validate_state_holder_item(attr_tokens, parsed_item) {
+        Ok(s) => s,
+        Err(e) => return e.to_compile_error().into(),
     };
-    let mut out = Vec::with_capacity(named.named.len());
-    for field in &mut named.named {
-        let mut injected = false;
-        let mut default_expr = None;
-        let mut kept = Vec::with_capacity(field.attrs.len());
-        for attr in &field.attrs {
-            if attr.path().is_ident("state")
-                || attr.path().is_ident("computed")
-                || attr.path().is_ident("command")
-            {
-                return Err(syn::Error::new_spanned(
-                    attr,
-                    "Legacy field attributes `#[state]` / `#[computed]` / `#[command]` are removed; declare transparent `Signal<T>`, `Computed<T>`, and `Callback<T>` fields directly",
-                ));
-            }
-            if attr.path().is_ident("prop") {
-                return Err(syn::Error::new_spanned(
-                    attr,
-                    "`#[prop]` is only allowed on `#[component]` structs or functions, not `#[state_holder]`",
-                ));
-            }
-            if attr.path().is_ident("on_frame") {
-                return Err(syn::Error::new_spanned(
-                    attr,
-                    "`#[on_frame]` is forbidden on `#[state_holder]`",
-                ));
-            }
-            if attr.path().is_ident("inject") || attr.path().is_ident("from_app_state") {
-                injected = true;
-                continue;
-            }
-            if attr.path().is_ident("default") {
-                if let syn::Meta::NameValue(nv) = &attr.meta {
-                    default_expr = Some(nv.value.clone());
-                }
-                continue;
-            }
-            kept.push(attr.clone());
-        }
-        field.attrs = kept;
-        let ident = field.ident.clone().ok_or_else(|| {
-            syn::Error::new_spanned(&*field, "#[state_holder] fields must be named")
-        })?;
-        out.push(ParsedStateField {
-            ident,
-            ty: field.ty.clone(),
-            injected,
-            default_expr,
-        });
+    match expand_slim_state_holder(item_struct) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.to_compile_error().into(),
     }
-    Ok(out)
 }
 
-fn expand_state_holder_struct(
-    args: StateHolderArgs,
-    mut item_struct: ItemStruct,
-) -> Result<TokenStream2, syn::Error> {
-    let readonly = matches!(args, StateHolderArgs::Readonly);
-    let from_app_ty = match &args {
-        StateHolderArgs::FromAppState(ty) => Some(ty.as_ref()),
-        _ => None,
-    };
-    let parsed_fields = parse_and_clean_fields(&mut item_struct)?;
+fn expand_slim_state_holder(mut item_struct: ItemStruct) -> Result<TokenStream2, syn::Error> {
+    let validated = validate_state_holder_fields(&item_struct)?;
+    if validated.pub_fields.is_empty() {
+        inject_empty_holder_marker(&mut item_struct)?;
+    }
+
     let struct_name = &item_struct.ident;
-    let field_specs: Vec<(&Ident, bool)> =
-        parsed_fields.iter().map(|f| (&f.ident, false)).collect();
-    let registry_tokens = emit_struct_registry_impl(struct_name, &field_specs, readonly);
-    let from_app_impl = emit_from_app_state_impl(struct_name, &parsed_fields, from_app_ty);
+    let clone_derive = if validated.has_clone_derive {
+        quote! {}
+    } else {
+        quote! { #[derive(::core::clone::Clone)] }
+    };
+    let assertions = emit_field_contract_assertions(&item_struct, &validated);
+    let empty_default = emit_empty_default_impl(&item_struct, &validated);
+    let callable_impl = emit_template_callable_impl(&item_struct);
+    let registry_tokens = emit_preview_impls(&item_struct, &validated);
+    let (impl_generics, ty_generics, where_clause) = item_struct.generics.split_for_impl();
+
+    Ok(quote! {
+        #clone_derive
+        #item_struct
+
+        impl #impl_generics krui::__private::ui_types::AllowFromAppState for #struct_name #ty_generics #where_clause {}
+        #empty_default
+        #callable_impl
+        #assertions
+        #registry_tokens
+    })
+}
+
+fn emit_empty_default_impl(
+    item_struct: &ItemStruct,
+    validated: &ValidatedStateHolder,
+) -> TokenStream2 {
+    if !validated.pub_fields.is_empty()
+        || !validated.private_fields.is_empty()
+        || crate::state_holder_validate::struct_derives_trait(&item_struct.attrs, "Default")
+    {
+        return quote! {};
+    }
+    let struct_name = &item_struct.ident;
+    let (impl_generics, ty_generics, where_clause) = item_struct.generics.split_for_impl();
+    quote! {
+        impl #impl_generics ::core::default::Default for #struct_name #ty_generics #where_clause {
+            fn default() -> Self {
+                Self {
+                    __krui_not_send_sync: ::core::marker::PhantomData,
+                }
+            }
+        }
+    }
+}
+
+fn inject_empty_holder_marker(item_struct: &mut ItemStruct) -> Result<(), syn::Error> {
+    let syn::Fields::Named(named) = &mut item_struct.fields else {
+        return Err(syn::Error::new_spanned(
+            item_struct,
+            "`#[state_holder]` requires named fields",
+        ));
+    };
+    let marker: syn::Field = syn::parse_quote! {
+        #[doc(hidden)]
+        __krui_not_send_sync: ::core::marker::PhantomData<*const ()>
+    };
+    named.named.push(marker);
+    Ok(())
+}
+
+fn emit_template_callable_impl(item_struct: &ItemStruct) -> TokenStream2 {
+    let struct_name = &item_struct.ident;
     let (impl_generics, ty_generics, where_clause) = item_struct.generics.split_for_impl();
     let callable_anchor = if item_struct.generics.params.is_empty() {
         quote! {
@@ -138,12 +107,7 @@ fn expand_state_holder_struct(
     } else {
         quote! {}
     };
-
-    Ok(quote! {
-        #item_struct
-
-        impl #impl_generics krui::__private::ui_types::AllowFromAppState for #struct_name #ty_generics #where_clause {}
-
+    quote! {
         impl #impl_generics #struct_name #ty_generics #where_clause {
             #[doc(hidden)]
             #[inline]
@@ -152,98 +116,84 @@ fn expand_state_holder_struct(
             }
         }
         #callable_anchor
-        #from_app_impl
-        #registry_tokens
-    })
+    }
 }
 
-fn emit_from_app_state_impl(
-    struct_name: &Ident,
-    fields: &[ParsedStateField],
-    app_ty: Option<&Type>,
+fn emit_field_contract_assertions(
+    item_struct: &ItemStruct,
+    validated: &ValidatedStateHolder,
 ) -> TokenStream2 {
-    let Some(app_ty) = app_ty else {
-        return quote! {};
+    let struct_name = &item_struct.ident;
+    let (impl_generics, ty_generics, where_clause) = item_struct.generics.split_for_impl();
+    let pub_tys: Vec<&Type> = validated.pub_fields.iter().map(|f| &f.ty).collect();
+    let priv_tys: Vec<&Type> = validated.private_fields.iter().map(|f| &f.ty).collect();
+    let anchor = if item_struct.generics.params.is_empty() {
+        quote! { const _: fn() = <#struct_name>::__krui_assert_field_contracts; }
+    } else {
+        quote! {}
     };
-    let app_ident = format_ident!("__app_state");
-    let field_inits: Vec<TokenStream2> = fields
-        .iter()
-        .map(|f| {
-            let id = &f.ident;
-            let ty = &f.ty;
-            if f.injected {
-                quote! { #id: <#ty as krui::FromAppState<#app_ty>>::from_app_state(#app_ident) }
-            } else if let Some(def_expr) = &f.default_expr {
-                quote! { #id: (#def_expr) }
-            } else {
-                quote! { #id: ::std::default::Default::default() }
-            }
-        })
-        .collect();
     quote! {
-        impl krui::FromAppState<#app_ty> for #struct_name {
-            fn from_app_state(#app_ident: &#app_ty) -> Self {
-                Self { #(#field_inits),* }
+        impl #impl_generics #struct_name #ty_generics #where_clause {
+            #[doc(hidden)]
+            fn __krui_assert_field_contracts() {
+                fn __assert_binding<T: krui::__private::ui_types::KruiBindingField>() {}
+                fn __assert_service<
+                    T: ::core::clone::Clone + ::core::marker::Send + ::core::marker::Sync + 'static,
+                >() {}
+                #(__assert_binding::<#pub_tys>();)*
+                #(__assert_service::<#priv_tys>();)*
             }
         }
+        #anchor
     }
 }
 
-fn expand_state_holder_impl(
-    args: StateHolderArgs,
-    item_impl: ItemImpl,
-) -> Result<TokenStream2, syn::Error> {
-    if !matches!(args, StateHolderArgs::Plain) {
-        return Err(syn::Error::new_spanned(
-            &item_impl,
-            "`#[state_holder(...)]` arguments are only supported on `struct` definitions, not `impl` blocks",
-        ));
+fn emit_preview_impls(item_struct: &ItemStruct, validated: &ValidatedStateHolder) -> TokenStream2 {
+    if !cfg!(feature = "preview") || !item_struct.generics.params.is_empty() {
+        return quote! {};
     }
-    if let Some((_, trait_path, _)) = &item_impl.trait_ {
-        if trait_path
-            .segments
-            .last()
-            .is_some_and(|s| s.ident == "AllowOnFrame")
-        {
-            return Err(syn::Error::new_spanned(
-                trait_path,
-                "`AllowOnFrame` cannot be implemented on a `#[state_holder]`",
-            ));
-        }
-    }
-    for item in &item_impl.items {
-        if let ImplItem::Fn(method) = item {
-            if let Some(bad_attr) = method.attrs.iter().find(|a| a.path().is_ident("on_frame")) {
-                return Err(syn::Error::new_spanned(
-                    bad_attr,
-                    "`#[on_frame]` is forbidden inside `#[state_holder]`; move per-frame animation logic to a `#[component]`",
-                ));
+    let struct_name = &item_struct.ident;
+    let pub_specs: Vec<(&Ident, bool)> = validated
+        .pub_fields
+        .iter()
+        .map(|f| (&f.ident, false))
+        .collect();
+    let registry_tokens = emit_struct_registry_impl(struct_name, &pub_specs, false);
+    let pub_tys: Vec<&Type> = validated.pub_fields.iter().map(|f| &f.ty).collect();
+    let pub_names: Vec<String> = validated
+        .pub_fields
+        .iter()
+        .map(|f| f.ident.to_string())
+        .collect();
+
+    quote! {
+        #registry_tokens
+
+        #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+        impl #struct_name {
+            /// Constructs a service-free standalone preview [`Registry`](krui::__private::ui_types::Registry)
+            /// from `pub` binding fields only (`PreviewDefault`), skipping any private `Service` field.
+            pub fn preview_registry() -> krui::__private::ui_types::PreviewHolderRegistry {
+                use krui::__private::ui_types::PreviewFieldSlotFallback as _;
+                struct __KruiPreviewProbeMarker;
+                let _ = krui::__private::ui_types::PreviewFieldProbe::<__KruiPreviewProbeMarker>(
+                    ::core::marker::PhantomData,
+                )
+                .build_preview_slot("__marker");
+                let __slots: ::std::vec::Vec<krui::__private::ui_types::PreviewFieldSlot> = ::std::vec![
+                    #(
+                        krui::__private::ui_types::PreviewFieldProbe::<#pub_tys>(
+                            ::core::marker::PhantomData,
+                        )
+                        .build_preview_slot(#pub_names)
+                    ),*
+                ];
+                krui::__private::ui_types::PreviewHolderRegistry::new(
+                    __slots,
+                    ::std::vec::Vec::new(),
+                )
+                .with_noop_fallback(true)
             }
         }
-    }
-    let preview_tokens = emit_impl_dispatch_helper(&item_impl);
-    Ok(quote! {
-        #item_impl
-        #preview_tokens
-    })
-}
-
-pub(crate) fn expand_state_holder(attr: TokenStream, item: TokenStream) -> TokenStream {
-    let args = match parse_state_holder_args(attr) {
-        Ok(a) => a,
-        Err(e) => return e.to_compile_error().into(),
-    };
-    let parsed = parse_macro_input!(item as Item);
-    let res = match parsed {
-        Item::Struct(item_struct) => expand_state_holder_struct(args, item_struct),
-        Item::Impl(item_impl) => expand_state_holder_impl(args, item_impl),
-        other => Err(syn::Error::new_spanned(
-            other,
-            "`#[state_holder]` can only be applied to a `struct` or `impl` block",
-        )),
-    };
-    match res {
-        Ok(ts) => ts.into(),
-        Err(e) => e.to_compile_error().into(),
     }
 }

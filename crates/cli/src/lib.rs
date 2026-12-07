@@ -166,16 +166,15 @@ impl ServeSession {
     }
 
     fn compile_and_broadcast_inner(&mut self, refresh_disk: bool) -> Result<usize, CompileError> {
-        let src = read_text_with_vbuf_retry(&self.watched_krui, &self.virtual_buffers).map_err(
-            |e| {
+        let src =
+            read_text_with_vbuf_retry(&self.watched_krui, &self.virtual_buffers).map_err(|e| {
                 CompileError::new(
                     1,
                     1,
                     format!("Failed to read `{}`: {e}", self.watched_krui.display()),
                 )
                 .with_file(self.watched_krui.clone())
-            },
-        )?;
+            })?;
         match compile_studio_krui_source(
             Some(&self.watched_krui),
             &src,
@@ -315,7 +314,10 @@ fn hash_bytes(bytes: &[u8]) -> u64 {
 
 fn read_text_with_vbuf_retry(path: &Path, vbufs: &VirtualBufferMap) -> std::io::Result<String> {
     let needle = normalize_virtual_key(path);
-    if let Some((_, content)) = vbufs.iter().find(|(k, _)| normalize_virtual_key(k) == needle) {
+    if let Some((_, content)) = vbufs
+        .iter()
+        .find(|(k, _)| normalize_virtual_key(k) == needle)
+    {
         return Ok(content.clone());
     }
     let mut last_err = None;
@@ -417,7 +419,10 @@ fn visit_rs_files(dir: &Path, depth: usize, out: &mut HashMap<PathBuf, Option<Sy
 pub(crate) fn normalize_virtual_key(path: &Path) -> String {
     let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let raw = resolved.to_string_lossy().replace('\\', "/");
-    let clean = if raw.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("//?/unc/")) {
+    let clean = if raw
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("//?/unc/"))
+    {
         format!("//{}", &raw[8..])
     } else if raw.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("//?/")) {
         raw[4..].to_string()

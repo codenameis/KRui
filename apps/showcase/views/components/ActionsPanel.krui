@@ -1,26 +1,26 @@
 <div class="gallery-section">
     <ShowcaseBulletList first="Buttons initiate actions across five emphasis tiers: elevated, filled, tonal, outlined, and text" second="Icon buttons, segmented controls, split menus, and FAB speed dials share pure CSS M3 · Tailwind tokens" />
 
-    <ShowcaseStage title="Common Buttons &amp; FABs ({state.components.actions.action_count} activations)">
+    <ShowcaseStage title="Common Buttons &amp; FABs ({actions.action_count} activations)">
         <div class="m3-stage-row-center">
-            <Button id="btn-demo-elevated" variant="elevated" onclick={state.record_action(DemoActionKind::Elevated)}>Elevated</Button>
-            <Button id="btn-demo-filled" variant="filled" onclick={state.record_action(DemoActionKind::Filled)}>Filled</Button>
-            <Button id="btn-demo-tonal" variant="tonal" onclick={state.record_action(DemoActionKind::Tonal)}>Tonal</Button>
-            <Button id="btn-demo-outlined" variant="outlined" onclick={state.record_action(DemoActionKind::Outlined)}>Outlined</Button>
-            <Button id="btn-demo-text" variant="text" onclick={state.record_action(DemoActionKind::Text)}>Text</Button>
+            <Button id="btn-demo-elevated" variant="elevated" onclick={actions.record_action(DemoActionKind::Elevated)}>Elevated</Button>
+            <Button id="btn-demo-filled" variant="filled" onclick={actions.record_action(DemoActionKind::Filled)}>Filled</Button>
+            <Button id="btn-demo-tonal" variant="tonal" onclick={actions.record_action(DemoActionKind::Tonal)}>Tonal</Button>
+            <Button id="btn-demo-outlined" variant="outlined" onclick={actions.record_action(DemoActionKind::Outlined)}>Outlined</Button>
+            <Button id="btn-demo-text" variant="text" onclick={actions.record_action(DemoActionKind::Text)}>Text</Button>
             <Button id="btn-demo-disabled" variant="filled" disabled={true}>Disabled</Button>
         </div>
         <div class="m3-stage-row-center">
-            <Fab id="fab-sm-primary" variant="primary" size="sm" label="Small FAB" onclick={state.record_action(DemoActionKind::FabSm)}>
+            <Fab id="fab-sm-primary" variant="primary" size="sm" label="Small FAB" onclick={actions.record_action(DemoActionKind::FabSm)}>
                 <IconAdd slot="icon" />
             </Fab>
-            <Fab id="fab-md-secondary" variant="secondary" size="md" label="Medium FAB" onclick={state.record_action(DemoActionKind::FabMd)}>
+            <Fab id="fab-md-secondary" variant="secondary" size="md" label="Medium FAB" onclick={actions.record_action(DemoActionKind::FabMd)}>
                 <IconAdd slot="icon" />
             </Fab>
-            <Fab id="fab-lg-tertiary" variant="tertiary" size="lg" label="Large FAB" onclick={state.record_action(DemoActionKind::FabLg)}>
+            <Fab id="fab-lg-tertiary" variant="tertiary" size="lg" label="Large FAB" onclick={actions.record_action(DemoActionKind::FabLg)}>
                 <IconAdd slot="icon" />
             </Fab>
-            <ExtendedFab id="fab-ext-primary" variant="primary" label="Compose" onclick={state.record_action(DemoActionKind::FabExt)}>
+            <ExtendedFab id="fab-ext-primary" variant="primary" label="Compose" onclick={actions.record_action(DemoActionKind::FabExt)}>
                 <IconEdit slot="icon" />
             </ExtendedFab>
         </div>
@@ -30,65 +30,65 @@
         <div class="m3-stage-duo-grid">
             <ShowcaseBox title="Icon Buttons &amp; Segmented Controls">
                 <div class="gallery-row">
-                    <IconButton id="icon-fav-standard" variant="standard" selected={state.components.actions.fav_selected} label="Favorite toggle" onclick={state.components.actions.toggle_fav()}>
-                        <if test={state.components.actions.fav_selected}>
+                    <IconButton id="icon-fav-standard" variant="standard" selected={actions.fav_selected} label="Favorite toggle" onclick={actions.toggle_fav()}>
+                        <if test={actions.fav_selected}>
                             <IconStarFill />
                         <else>
                             <IconStar />
                         </if>
                     </IconButton>
-                    <IconButton id="icon-fav-filled" variant="filled" selected={state.components.actions.fav_selected} label="Filled IconButton" onclick={state.components.actions.toggle_fav()}>
-                        <if test={state.components.actions.fav_selected}>
+                    <IconButton id="icon-fav-filled" variant="filled" selected={actions.fav_selected} label="Filled IconButton" onclick={actions.toggle_fav()}>
+                        <if test={actions.fav_selected}>
                             <IconFavoriteFill />
                         <else>
                             <IconFavorite />
                         </if>
                     </IconButton>
-                    <IconButton id="icon-bm-tonal" variant="tonal" selected={state.components.actions.bookmark_selected} label="Bookmark toggle" onclick={state.components.actions.toggle_bookmark()}>
-                        <if test={state.components.actions.bookmark_selected}>
+                    <IconButton id="icon-bm-tonal" variant="tonal" selected={actions.bookmark_selected} label="Bookmark toggle" onclick={actions.toggle_bookmark()}>
+                        <if test={actions.bookmark_selected}>
                             <IconBookmarkFill />
                         <else>
                             <IconBookmark />
                         </if>
                     </IconButton>
-                    <IconButton id="icon-bm-outlined" variant="outlined" selected={state.components.actions.bookmark_selected} label="Outlined IconButton" onclick={state.components.actions.toggle_bookmark()}>
+                    <IconButton id="icon-bm-outlined" variant="outlined" selected={actions.bookmark_selected} label="Outlined IconButton" onclick={actions.toggle_bookmark()}>
                         <IconCheck />
                     </IconButton>
                 </div>
                 <SegmentedButton id="seg-density-group">
-                    <SegmentItem id="seg-density-0" selected={state.components.actions.density == DensityMode::Standard} onclick={state.set_density(DensityMode::Standard)}>보통</SegmentItem>
-                    <SegmentItem id="seg-density-1" selected={state.components.actions.density == DensityMode::Compact} onclick={state.set_density(DensityMode::Compact)}>컴팩트</SegmentItem>
-                    <SegmentItem id="seg-density-2" selected={state.components.actions.density == DensityMode::Comfortable} onclick={state.set_density(DensityMode::Comfortable)}>여유</SegmentItem>
+                    <SegmentItem id="seg-density-0" selected={actions.density == DensityMode::Standard} onclick={actions.set_density(DensityMode::Standard)}>보통</SegmentItem>
+                    <SegmentItem id="seg-density-1" selected={actions.density == DensityMode::Compact} onclick={actions.set_density(DensityMode::Compact)}>컴팩트</SegmentItem>
+                    <SegmentItem id="seg-density-2" selected={actions.density == DensityMode::Comfortable} onclick={actions.set_density(DensityMode::Comfortable)}>여유</SegmentItem>
                 </SegmentedButton>
                 <div id="micl-connected-group" class="micl-btn-group">
-                    <button id="micl-seg-day" data-selected={state.components.actions.density == DensityMode::Standard} onclick={state.set_density(DensityMode::Standard)}>Day</button>
-                    <button id="micl-seg-week" data-selected={state.components.actions.density == DensityMode::Compact} onclick={state.set_density(DensityMode::Compact)}>Week</button>
-                    <button id="micl-seg-month" data-selected={state.components.actions.density == DensityMode::Comfortable} onclick={state.set_density(DensityMode::Comfortable)}>Month</button>
+                    <button id="micl-seg-day" data-selected={actions.density == DensityMode::Standard} onclick={actions.set_density(DensityMode::Standard)}>Day</button>
+                    <button id="micl-seg-week" data-selected={actions.density == DensityMode::Compact} onclick={actions.set_density(DensityMode::Compact)}>Week</button>
+                    <button id="micl-seg-month" data-selected={actions.density == DensityMode::Comfortable} onclick={actions.set_density(DensityMode::Comfortable)}>Month</button>
                 </div>
             </ShowcaseBox>
 
             <ShowcaseBox title="SplitButton &amp; FAB Menu Speed Dial">
-                <SplitButton id="split-save-btn" label={state.components.actions.split_mode_label} menu_open={state.components.actions.split_menu_open} onclick={state.record_action(DemoActionKind::Filled)} on_menu_click={state.components.actions.toggle_split_menu()}>
+                <SplitButton id="split-save-btn" label={actions_menus.split_mode_label} menu_open={actions_menus.split_menu_open} onclick={actions_menus.trigger_split_primary()} on_menu_click={actions_menus.toggle_split_menu()}>
                     <IconAdd slot="icon" class="m3-icon-sm" />
-                    <MenuItem label="즉시 저장" selected={state.components.actions.split_mode == SplitSaveMode::SaveNow} onclick={state.pick_split_mode(SplitSaveMode::SaveNow)}>
+                    <MenuItem label="즉시 저장" selected={actions_menus.split_mode == SplitSaveMode::SaveNow} onclick={actions_menus.pick_split_mode(SplitSaveMode::SaveNow)}>
                         <IconCheck slot="icon" class="m3-icon-sm" />
                     </MenuItem>
-                    <MenuItem label="임시 보관" selected={state.components.actions.split_mode == SplitSaveMode::Draft} onclick={state.pick_split_mode(SplitSaveMode::Draft)}>
+                    <MenuItem label="임시 보관" selected={actions_menus.split_mode == SplitSaveMode::Draft} onclick={actions_menus.pick_split_mode(SplitSaveMode::Draft)}>
                         <IconArchive slot="icon" class="m3-icon-sm" />
                     </MenuItem>
-                    <MenuItem label="새 버전 내보내기" selected={state.components.actions.split_mode == SplitSaveMode::ExportVersion} onclick={state.pick_split_mode(SplitSaveMode::ExportVersion)}>
+                    <MenuItem label="새 버전 내보내기" selected={actions_menus.split_mode == SplitSaveMode::ExportVersion} onclick={actions_menus.pick_split_mode(SplitSaveMode::ExportVersion)}>
                         <IconOpenInNew slot="icon" class="m3-icon-sm" />
                     </MenuItem>
                 </SplitButton>
-                <FabMenu id="fab-speed-dial" open={state.components.actions.fab_menu_open}>
-                    <Button id="fab-menu-trigger" slot="trigger" variant="filled" onclick={state.components.actions.toggle_fab_menu()}>Quick actions menu</Button>
-                    <FabMenuItem label="새 문서 작성" onclick={state.pick_fab_action(FabQuickAction::NewDoc)}>
+                <FabMenu id="fab-speed-dial" open={actions_menus.fab_menu_open}>
+                    <Button id="fab-menu-trigger" slot="trigger" variant="filled" onclick={actions_menus.toggle_fab_menu()}>Quick actions menu</Button>
+                    <FabMenuItem label="새 문서 작성" onclick={actions_menus.pick_fab_action(FabQuickAction::NewDoc)}>
                         <IconDescription slot="icon" class="m3-icon-sm" />
                     </FabMenuItem>
-                    <FabMenuItem label="ROI 이미지 불러오기" onclick={state.pick_fab_action(FabQuickAction::LoadRoi)}>
+                    <FabMenuItem label="ROI 이미지 불러오기" onclick={actions_menus.pick_fab_action(FabQuickAction::LoadRoi)}>
                         <IconImage slot="icon" class="m3-icon-sm" />
                     </FabMenuItem>
-                    <FabMenuItem label="테마 토큰 내보내기" onclick={state.pick_fab_action(FabQuickAction::ExportTokens)}>
+                    <FabMenuItem label="테마 토큰 내보내기" onclick={actions_menus.pick_fab_action(FabQuickAction::ExportTokens)}>
                         <IconPalette slot="icon" class="m3-icon-sm" />
                     </FabMenuItem>
                 </FabMenu>

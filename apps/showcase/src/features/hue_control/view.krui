@@ -1,0 +1,21 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<if test={state.is_custom_color}>
+    <div id="toc-hue-panel" class="m3-hue-panel">
+        <span class="m3-toc-eyebrow">Custom OKLCH Hue</span>
+        <div class="m3-hue-controls">
+            <button id="toc-hue-dec" class="m3-hue-step-btn" onclick={state.prev_custom_seed_hue()}>-30°</button>
+            <span id="toc-hue-readout" class="m3-hue-readout">{state.custom_seed_hue}°</span>
+            <button id="toc-hue-inc" class="m3-hue-step-btn" onclick={state.next_custom_seed_hue()}>+30°</button>
+        </div>
+        <input id="toc-hue-slider" class="m3-hue-slider" type="range" min="0" max="359" step="1" value={state.custom_seed_hue} oninput={state.on_seed_hue_input} />
+        <div class="m3-hue-chips">
+            <button id="toc-hue-coral" class="m3-hue-chip" data-active={state.active_hue_preset == SeedHuePreset::Coral} onclick={state.apply_hue_preset(SeedHuePreset::Coral)}>Coral</button>
+            <button id="toc-hue-mint" class="m3-hue-chip" data-active={state.active_hue_preset == SeedHuePreset::Mint} onclick={state.apply_hue_preset(SeedHuePreset::Mint)}>Mint</button>
+            <button id="toc-hue-sky" class="m3-hue-chip" data-active={state.active_hue_preset == SeedHuePreset::Sky} onclick={state.apply_hue_preset(SeedHuePreset::Sky)}>Sky</button>
+            <button id="toc-hue-iris" class="m3-hue-chip" data-active={state.active_hue_preset == SeedHuePreset::Iris} onclick={state.apply_hue_preset(SeedHuePreset::Iris)}>Iris</button>
+            <button id="toc-hue-magenta" class="m3-hue-chip" data-active={state.active_hue_preset == SeedHuePreset::Magenta} onclick={state.apply_hue_preset(SeedHuePreset::Magenta)}>Magenta</button>
+        </div>
+    </div>
+</if>

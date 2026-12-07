@@ -20,6 +20,17 @@ fn is_plain_string_type(ty: &Type) -> bool {
         })
 }
 
+fn is_read_signal_type(ty: &Type) -> bool {
+    let Type::Path(tp) = ty else {
+        return false;
+    };
+    tp.qself.is_none()
+        && tp.path.segments.last().is_some_and(|seg| {
+            seg.ident == "ReadSignal"
+                && matches!(seg.arguments, syn::PathArguments::AngleBracketed(_))
+        })
+}
+
 pub(crate) fn parse_prop_attr(attr: &syn::Attribute) -> Result<Option<Expr>, syn::Error> {
     match &attr.meta {
         syn::Meta::Path(_) => Ok(None),
@@ -127,6 +138,11 @@ fn emit_prop_setter(
             quote! { impl ::std::convert::Into<::std::string::String> },
             quote! { ::std::convert::Into::into(value) },
         )
+    } else if is_read_signal_type(p_ty) {
+        (
+            quote! { impl ::std::convert::Into<#p_ty> },
+            quote! { ::std::convert::Into::into(value) },
+        )
     } else {
         (quote! { #p_ty }, quote! { value })
     };
@@ -197,10 +213,11 @@ fn emit_required_prop_setter(
         .filter(|(i, _)| *i != req_pos)
         .map(|(_, id)| id)
         .collect();
-    let impl_args = substitute_param_slots(req_params.len(), req_pos, &quote!(#missing_ident), |i| {
-        let p = &req_params[i];
-        quote!(#p)
-    });
+    let impl_args =
+        substitute_param_slots(req_params.len(), req_pos, &quote!(#missing_ident), |i| {
+            let p = &req_params[i];
+            quote!(#p)
+        });
     let ret_args = substitute_param_slots(req_params.len(), req_pos, &quote!(#p_ty), |i| {
         let p = &req_params[i];
         quote!(#p)
@@ -217,9 +234,12 @@ fn emit_required_prop_setter(
     let fn_in: Vec<TokenStream2> = (0..req_params.len())
         .map(|_| quote!(#missing_ident))
         .collect();
-    let fn_out = substitute_param_slots(req_params.len(), req_pos, &quote!(#p_ty), |_| {
-        quote!(#missing_ident)
-    });
+    let fn_out = substitute_param_slots(
+        req_params.len(),
+        req_pos,
+        &quote!(#p_ty),
+        |_| quote!(#missing_ident),
+    );
     let s_impl = quote! {
         impl<#(#other_params),*> #builder_ident<#(#impl_args),*> {
             pub fn #p_id(self, value: #param_ty) -> #builder_ident<#(#ret_args),*> {

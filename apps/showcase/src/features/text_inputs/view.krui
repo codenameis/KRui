@@ -1,0 +1,28 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<div class="gallery-section">
+    <ShowcaseBulletList first="Filled and Outlined text fields share two-way reactive bindings with OS-native Korean/Japanese IME" second="Search bars and catalog search views filter all 47 M3 components live across categories" />
+
+    <ShowcaseStage>
+        <div class="m3-stage-duo-grid">
+            <ShowcaseBox title="Text Fields (Shared Two-Way Signal &amp; IME)">
+                <TextField id="tf-name-filled" variant="filled" label="담당자 이름 (한국어 IME 테스트)" supporting="Filled · Outlined 입력칸이 동일 시그널을 공유합니다" error={state.name_error} counter={state.name_counter} bind:value={state.user_name_text}>
+                    <IconPerson slot="icon" class="m3-icon-sm" />
+                </TextField>
+                <TextField id="tf-name-outlined" variant="outlined" label="담당자 이름 미러 (Outlined)" placeholder="이름 입력" bind:value={state.user_name_text} />
+                <TextField id="tf-password-outlined" variant="outlined" input_type="password" label="보안 액세스 토큰" supporting="데스크탑 비밀번호 필드는 OS IME 조합을 비활성화합니다" bind:value={state.password_text}>
+                    <IconLock slot="icon" class="m3-icon-sm" />
+                </TextField>
+                <div id="micl-floating-field" class="micl-textfield">
+                    <input id="micl-floating-input" type="text" placeholder="코드 또는 메모 입력" bind:value={state.micl_field_text} />
+                    <span>MICL Outline Field (:focus-within &amp; :not(:placeholder-shown))</span>
+                </div>
+            </ShowcaseBox>
+
+            <ShowcaseBox title="Inline Catalog SearchBar &amp; SearchView">
+                <CatalogSearchFeature />
+            </ShowcaseBox>
+        </div>
+    </ShowcaseStage>
+</div>

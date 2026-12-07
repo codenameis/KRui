@@ -1,0 +1,47 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<div class="gallery-col">
+    <ShowcasePageHeader title={state.category_title} summary={state.category_summary} />
+
+    <div id="m3-doc-tabs" class="md-pill-tab-bar">
+        <button id="cat-tab-actions" class="md-pill-tab" data-active={state.category == ComponentCategory::Actions} onclick={state.select_category(ComponentCategory::Actions)}>
+            <IconTouchApp class="m3-icon-sm" />
+            <span id="cat-tab-label-0">Actions</span>
+        </button>
+        <button id="cat-tab-communication" class="md-pill-tab" data-active={state.category == ComponentCategory::Communication} onclick={state.select_category(ComponentCategory::Communication)}>
+            <IconChat class="m3-icon-sm" />
+            <span id="cat-tab-label-1">Communication</span>
+        </button>
+        <button id="cat-tab-containment" class="md-pill-tab" data-active={state.category == ComponentCategory::Containment} onclick={state.select_category(ComponentCategory::Containment)}>
+            <IconLayers class="m3-icon-sm" />
+            <span id="cat-tab-label-2">Containment</span>
+        </button>
+        <button id="cat-tab-navigation" class="md-pill-tab" data-active={state.category == ComponentCategory::Navigation} onclick={state.select_category(ComponentCategory::Navigation)}>
+            <IconNavigation class="m3-icon-sm" />
+            <span id="cat-tab-label-3">Navigation</span>
+        </button>
+        <button id="cat-tab-selection" class="md-pill-tab" data-active={state.category == ComponentCategory::Selection} onclick={state.select_category(ComponentCategory::Selection)}>
+            <IconCheckBox class="m3-icon-sm" />
+            <span id="cat-tab-label-4">Selection</span>
+        </button>
+        <button id="cat-tab-text-inputs" class="md-pill-tab" data-active={state.category == ComponentCategory::TextInputs} onclick={state.select_category(ComponentCategory::TextInputs)}>
+            <IconTextFields class="m3-icon-sm" />
+            <span id="cat-tab-label-5">Text inputs</span>
+        </button>
+    </div>
+
+    <if test={state.category == ComponentCategory::Actions}>
+        <ActionsFeature />
+    <else-if test={state.category == ComponentCategory::Communication}>
+        <CommunicationFeature />
+    <else-if test={state.category == ComponentCategory::Containment}>
+        <ContainmentFeature />
+    <else-if test={state.category == ComponentCategory::Navigation}>
+        <NavigationFeature />
+    <else-if test={state.category == ComponentCategory::Selection}>
+        <SelectionFeature />
+    <else>
+        <TextInputsFeature />
+    </if>
+</div>

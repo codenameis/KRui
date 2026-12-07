@@ -1,0 +1,314 @@
+//! Shared async status types, conditional `Send` marker, and single-slot cancellation backbone.
+
+use crate::session_hub::{current_wake_handle, SessionWakeHandle};
+use crate::{batch, current_scope_id, is_scope_alive, Scope, ScopeId};
+use futures_core::Stream;
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+use std::task::{Context, Poll};
+
+#[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
+use std::task::Waker;
+
+/// Lifecycle state exposed by [`crate::AsyncQuery`] and [`crate::AsyncCommand`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AsyncStatus {
+    /// No request has run yet, or the active request was cancelled.
+    #[default]
+    Idle,
+    /// An asynchronous operation is currently in flight.
+    Pending,
+    /// The latest operation completed successfully.
+    Ready,
+    /// The latest operation completed with an error.
+    Failed,
+}
+
+impl fmt::Display for AsyncStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Idle => "Idle",
+            Self::Pending => "Pending",
+            Self::Ready => "Ready",
+            Self::Failed => "Failed",
+        })
+    }
+}
+
+/// Conditional `Send` bound required on native multi-threaded builds (`tokio`) and relaxed on `wasm32`.
+#[cfg(not(target_arch = "wasm32"))]
+pub trait MaybeSend: Send {}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Send + ?Sized> MaybeSend for T {}
+
+/// Conditional `Send` bound required on native multi-threaded builds (`tokio`) and relaxed on `wasm32`.
+#[cfg(target_arch = "wasm32")]
+pub trait MaybeSend {}
+
+#[cfg(target_arch = "wasm32")]
+impl<T: ?Sized> MaybeSend for T {}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type BoxedAsyncFuture<O> = Pin<Box<dyn Future<Output = O> + Send + 'static>>;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type BoxedAsyncFuture<O> = Pin<Box<dyn Future<Output = O> + 'static>>;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type BoxedAsyncStream<I> = Pin<Box<dyn Stream<Item = I> + Send + 'static>>;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type BoxedAsyncStream<I> = Pin<Box<dyn Stream<Item = I> + 'static>>;
+
+/// Minimal `Future` pulling one item from a pinned `Stream` without extra `futures-util` dependencies.
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+pub(crate) struct NextStreamItem<'a, S: ?Sized>(pub(crate) &'a mut Pin<Box<S>>);
+
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+impl<S> Future for NextStreamItem<'_, S>
+where
+    S: Stream + ?Sized,
+{
+    type Output = Option<S::Item>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        self.0.as_mut().poll_next(cx)
+    }
+}
+
+pub(crate) struct CancelPayload {
+    #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+    abort: Option<tokio::task::AbortHandle>,
+    #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
+    waker: Option<Waker>,
+}
+
+impl CancelPayload {
+    pub(crate) fn empty() -> Self {
+        Self {
+            #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+            abort: None,
+            #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
+            waker: None,
+        }
+    }
+
+    pub(crate) fn cancel(self) {
+        #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+        if let Some(handle) = self.abort {
+            handle.abort();
+        }
+        #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
+        if let Some(waker) = self.waker {
+            waker.wake();
+        }
+    }
+}
+
+struct ControlInner {
+    generation: u64,
+    in_flight: bool,
+    disposed: bool,
+    #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+    abort_handle: Option<tokio::task::AbortHandle>,
+    #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
+    local_waker: Option<Waker>,
+}
+
+impl ControlInner {
+    fn take_cancel(&mut self) -> CancelPayload {
+        CancelPayload {
+            #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+            abort: self.abort_handle.take(),
+            #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
+            waker: self.local_waker.take(),
+        }
+    }
+}
+
+/// Thread-safe single-slot generation & cancellation coordinator shared between the UI thread
+/// and background workers. Locks are always short-lived and dropped before external calls.
+#[derive(Clone)]
+pub(crate) struct AsyncControlSlot {
+    owner_scope: ScopeId,
+    wake: SessionWakeHandle,
+    inner: Arc<Mutex<ControlInner>>,
+}
+
+impl AsyncControlSlot {
+    pub(crate) fn new_in_current_scope() -> Self {
+        Self {
+            owner_scope: current_scope_id(),
+            wake: current_wake_handle(),
+            inner: Arc::new(Mutex::new(ControlInner {
+                generation: 0,
+                in_flight: false,
+                disposed: false,
+                #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+                abort_handle: None,
+                #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
+                local_waker: None,
+            })),
+        }
+    }
+
+    pub(crate) const fn owner_scope(&self) -> ScopeId {
+        self.owner_scope
+    }
+
+    pub(crate) fn wake(&self) -> &SessionWakeHandle {
+        &self.wake
+    }
+
+    fn lock_inner(&self) -> std::sync::MutexGuard<'_, ControlInner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn begin_generation(&self) -> Option<(u64, CancelPayload)> {
+        let mut guard = self.lock_inner();
+        if guard.disposed {
+            return None;
+        }
+        guard.generation = guard.generation.wrapping_add(1);
+        guard.in_flight = true;
+        let payload = guard.take_cancel();
+        Some((guard.generation, payload))
+    }
+
+    pub(crate) fn try_begin_if_idle(&self) -> Option<u64> {
+        let mut guard = self.lock_inner();
+        if guard.disposed || guard.in_flight {
+            return None;
+        }
+        guard.generation = guard.generation.wrapping_add(1);
+        guard.in_flight = true;
+        Some(guard.generation)
+    }
+
+    #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+    pub(crate) fn install_abort(&self, gen: u64, handle: tokio::task::AbortHandle) {
+        let abort_now = {
+            let mut guard = self.lock_inner();
+            if guard.disposed || guard.generation != gen {
+                Some(handle)
+            } else {
+                guard.abort_handle = Some(handle);
+                None
+            }
+        };
+        if let Some(h) = abort_now {
+            h.abort();
+        }
+    }
+
+    #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
+    pub(crate) fn set_local_waker(&self, gen: u64, waker: &Waker) {
+        let mut guard = self.lock_inner();
+        if !guard.disposed && guard.generation == gen {
+            guard.local_waker = Some(waker.clone());
+        }
+    }
+
+    pub(crate) fn finish_generation(&self, gen: u64) -> bool {
+        let mut guard = self.lock_inner();
+        if guard.disposed || guard.generation != gen {
+            return false;
+        }
+        guard.in_flight = false;
+        let _ = guard.take_cancel();
+        true
+    }
+
+    pub(crate) fn cancel_current(&self) -> Option<(u64, CancelPayload)> {
+        let mut guard = self.lock_inner();
+        if guard.disposed {
+            return None;
+        }
+        guard.generation = guard.generation.wrapping_add(1);
+        guard.in_flight = false;
+        let payload = guard.take_cancel();
+        Some((guard.generation, payload))
+    }
+
+    pub(crate) fn mark_disposed(&self) -> CancelPayload {
+        let mut guard = self.lock_inner();
+        guard.disposed = true;
+        guard.in_flight = false;
+        guard.generation = guard.generation.wrapping_add(1);
+        guard.take_cancel()
+    }
+
+    pub(crate) fn is_live_generation(&self, gen: u64) -> bool {
+        let guard = self.lock_inner();
+        !guard.disposed && guard.generation == gen
+    }
+
+    pub(crate) fn is_disposed(&self) -> bool {
+        self.lock_inner().disposed
+    }
+}
+
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+struct PanicOrAbortGuard<F: FnOnce()> {
+    on_unwind: Option<F>,
+}
+
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+impl<F: FnOnce()> PanicOrAbortGuard<F> {
+    fn disarm(mut self) {
+        self.on_unwind = None;
+    }
+}
+
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+impl<F: FnOnce()> Drop for PanicOrAbortGuard<F> {
+    fn drop(&mut self) {
+        if let Some(f) = self.on_unwind.take() {
+            f();
+        }
+    }
+}
+
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+pub(crate) fn spawn_cancellable_oneshot<O, OnComplete, OnAbort>(
+    slot: AsyncControlSlot,
+    gen: u64,
+    fut: BoxedAsyncFuture<O>,
+    on_complete: OnComplete,
+    on_abort: OnAbort,
+) where
+    O: Send + 'static,
+    OnComplete: FnOnce(O) + Send + 'static,
+    OnAbort: FnOnce() + Send + 'static,
+{
+    let slot_bg = slot.clone();
+    let join = crate::tokio_bridge::tokio_handle().spawn(async move {
+        let slot_guard = slot_bg.clone();
+        let guard = PanicOrAbortGuard {
+            on_unwind: Some(move || {
+                if slot_guard.finish_generation(gen) {
+                    slot_guard.wake().post_to_ui(on_abort);
+                }
+            }),
+        };
+        let output = fut.await;
+        guard.disarm();
+        if slot_bg.finish_generation(gen) {
+            slot_bg.wake().post_to_ui(move || on_complete(output));
+        }
+    });
+    slot.install_abort(gen, join.abort_handle());
+}
+
+/// Runs `f` inside `owner_scope` within a glitch-free `batch` when `owner_scope` is still alive.
+pub(crate) fn run_in_live_owner_batch(owner_scope: ScopeId, f: impl FnOnce()) {
+    if !is_scope_alive(owner_scope) {
+        return;
+    }
+    Scope::from_id(owner_scope).run(|| batch(f));
+}

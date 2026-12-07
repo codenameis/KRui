@@ -51,23 +51,24 @@ impl StandalonePanelStudioHost {
                 watched_krui.display()
             ));
         }
-        let (studio, initial_err) = match StudioSession::from_file(&watched_krui, preset, isolate.clone()) {
-            Ok(s) => (s, None),
-            Err(banner) => {
-                let mut fallback = StudioSession::from_source(
-                    Some(&watched_krui),
-                    "<div id=\"studio-error-placeholder\"></div>",
-                    preset,
-                    isolate,
-                )
-                .map_err(|e| e.message)?;
-                let _ = fallback.reload_source(
-                    &std::fs::read_to_string(&watched_krui).unwrap_or_default(),
-                    None,
-                );
-                (fallback, Some(banner))
-            }
-        };
+        let (studio, initial_err) =
+            match StudioSession::from_file(&watched_krui, preset, isolate.clone()) {
+                Ok(s) => (s, None),
+                Err(banner) => {
+                    let mut fallback = StudioSession::from_source(
+                        Some(&watched_krui),
+                        "<div id=\"studio-error-placeholder\"></div>",
+                        preset,
+                        isolate,
+                    )
+                    .map_err(|e| e.message)?;
+                    let _ = fallback.reload_source(
+                        &std::fs::read_to_string(&watched_krui).unwrap_or_default(),
+                        None,
+                    );
+                    (fallback, Some(banner))
+                }
+            };
         let (w, h) = studio.artboard().preset.dimensions();
         let renderer = AdaptiveRenderer::new(
             w.max(1),
@@ -203,11 +204,7 @@ impl StandalonePanelStudioHost {
         }
     }
 
-    fn flush_pending_source(
-        &mut self,
-        bridge: &mut PanelBridgeServer,
-        batch: &mut CoalescedBatch,
-    ) {
+    fn flush_pending_source(&mut self, bridge: &mut PanelBridgeServer, batch: &mut CoalescedBatch) {
         if let Some(new_path) = batch.pending_switch.take() {
             batch.needs_reload = false;
             batch.needs_meta_refresh = false;
@@ -285,33 +282,31 @@ impl StandalonePanelStudioHost {
                 self.emit_pending = true;
                 self.force_krfr = true;
             }
-            PanelEditorCmd::StudioJson { json } => {
-                match parse_studio_cmd_json(&json) {
-                    Ok(cmd) => {
-                        let is_source_sync =
-                            matches!(cmd, krui_preview::StudioCommand::SelectAtSource { .. });
-                        match self
-                            .studio
-                            .apply_studio_command(cmd, Some(&self.virtual_buffers))
-                        {
-                            Ok(changed) => {
-                                if changed || !is_source_sync {
-                                    self.emit_pending = true;
-                                    self.force_krfr = true;
-                                }
-                            }
-                            Err(msg) => {
-                                let ce = krui_compiler::CompileError::new(1, 1, msg);
-                                bridge.broadcast_compile_result(&self.watched_krui, &Err(ce));
+            PanelEditorCmd::StudioJson { json } => match parse_studio_cmd_json(&json) {
+                Ok(cmd) => {
+                    let is_source_sync =
+                        matches!(cmd, krui_preview::StudioCommand::SelectAtSource { .. });
+                    match self
+                        .studio
+                        .apply_studio_command(cmd, Some(&self.virtual_buffers))
+                    {
+                        Ok(changed) => {
+                            if changed || !is_source_sync {
+                                self.emit_pending = true;
+                                self.force_krfr = true;
                             }
                         }
-                    }
-                    Err(msg) => {
-                        let ce = krui_compiler::CompileError::new(1, 1, msg);
-                        bridge.broadcast_compile_result(&self.watched_krui, &Err(ce));
+                        Err(msg) => {
+                            let ce = krui_compiler::CompileError::new(1, 1, msg);
+                            bridge.broadcast_compile_result(&self.watched_krui, &Err(ce));
+                        }
                     }
                 }
-            }
+                Err(msg) => {
+                    let ce = krui_compiler::CompileError::new(1, 1, msg);
+                    bridge.broadcast_compile_result(&self.watched_krui, &Err(ce));
+                }
+            },
             other => self.dispatch_input_cmd(other),
         }
     }
@@ -389,13 +384,17 @@ impl StandalonePanelStudioHost {
                 cursor_end,
                 text,
             } => {
-                let _ = self.studio.tree_mut().dispatch_ime_event(krui_core::ImeEvent::Enabled);
-                let _ = self.studio.tree_mut().dispatch_ime_event(
-                    krui_core::ImeEvent::Preedit {
+                let _ = self
+                    .studio
+                    .tree_mut()
+                    .dispatch_ime_event(krui_core::ImeEvent::Enabled);
+                let _ = self
+                    .studio
+                    .tree_mut()
+                    .dispatch_ime_event(krui_core::ImeEvent::Preedit {
                         text,
                         cursor_offset: Some((cursor_start, cursor_end)),
-                    },
-                );
+                    });
             }
             PanelEditorCmd::ImeCommit { text } => {
                 let _ = self
@@ -499,15 +498,18 @@ impl StandalonePanelStudioHost {
         let phys_w = fb_w.clamp(1, u16::MAX as u32) as u16;
         let phys_h = fb_h.clamp(1, u16::MAX as u32) as u16;
         self.frame_seq = self.frame_seq.wrapping_add(1);
-        let krfr = self.renderer.framebuffer_rgba().map_or_else(Vec::new, |fb| {
-            let encoded = encode_rle_rgba_frame(self.frame_seq, phys_w, phys_h, fb);
-            if self.force_krfr || encoded != self.last_krfr_bytes {
-                self.last_krfr_bytes = encoded.clone();
-                encoded
-            } else {
-                Vec::new()
-            }
-        });
+        let krfr = self
+            .renderer
+            .framebuffer_rgba()
+            .map_or_else(Vec::new, |fb| {
+                let encoded = encode_rle_rgba_frame(self.frame_seq, phys_w, phys_h, fb);
+                if self.force_krfr || encoded != self.last_krfr_bytes {
+                    self.last_krfr_bytes = encoded.clone();
+                    encoded
+                } else {
+                    Vec::new()
+                }
+            });
         let snap = self.studio.snapshot();
         let tree = self.studio.tree();
         let logical_w = snap.artboard.width.clamp(1, u16::MAX as u32) as u16;
@@ -533,7 +535,9 @@ impl StandalonePanelStudioHost {
             cursor_kind: "default".to_string(),
             ime_focused: tree.focused_input_rect().is_some(),
             is_password: tree.focused_input_kind() == Some(krui_core::InputKind::Password),
-            caret_rect: tree.focused_ime_cursor_area().map(|r| (r.x, r.y, r.width, r.height)),
+            caret_rect: tree
+                .focused_ime_cursor_area()
+                .map(|r| (r.x, r.y, r.width, r.height)),
             krfr_bytes: krfr,
         };
         bridge.broadcast_panel_frame(state);

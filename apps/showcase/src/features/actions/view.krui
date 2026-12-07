@@ -1,0 +1,76 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<div class="gallery-section">
+    <ShowcaseBulletList first="Buttons initiate actions across five emphasis tiers: elevated, filled, tonal, outlined, and text" second="Icon buttons, segmented controls, split menus, and FAB speed dials share pure CSS M3 · Tailwind tokens" />
+
+    <ShowcaseStage title="Common Buttons &amp; FABs ({state.action_count} activations)">
+        <div class="m3-stage-row-center">
+            <Button id="btn-demo-elevated" variant="elevated" onclick={state.record_action(DemoActionKind::Elevated)}>Elevated</Button>
+            <Button id="btn-demo-filled" variant="filled" onclick={state.record_action(DemoActionKind::Filled)}>Filled</Button>
+            <Button id="btn-demo-tonal" variant="tonal" onclick={state.record_action(DemoActionKind::Tonal)}>Tonal</Button>
+            <Button id="btn-demo-outlined" variant="outlined" onclick={state.record_action(DemoActionKind::Outlined)}>Outlined</Button>
+            <Button id="btn-demo-text" variant="text" onclick={state.record_action(DemoActionKind::Text)}>Text</Button>
+            <Button id="btn-demo-disabled" variant="filled" disabled={true}>Disabled</Button>
+        </div>
+        <div class="m3-stage-row-center">
+            <Fab id="fab-sm-primary" variant="primary" size="sm" label="Small FAB" onclick={state.record_action(DemoActionKind::FabSm)}>
+                <IconAdd slot="icon" />
+            </Fab>
+            <Fab id="fab-md-secondary" variant="secondary" size="md" label="Medium FAB" onclick={state.record_action(DemoActionKind::FabMd)}>
+                <IconAdd slot="icon" />
+            </Fab>
+            <Fab id="fab-lg-tertiary" variant="tertiary" size="lg" label="Large FAB" onclick={state.record_action(DemoActionKind::FabLg)}>
+                <IconAdd slot="icon" />
+            </Fab>
+            <ExtendedFab id="fab-ext-primary" variant="primary" label="Compose" onclick={state.record_action(DemoActionKind::FabExt)}>
+                <IconEdit slot="icon" />
+            </ExtendedFab>
+        </div>
+    </ShowcaseStage>
+
+    <ShowcaseStage>
+        <div class="m3-stage-duo-grid">
+            <ShowcaseBox title="Icon Buttons &amp; Segmented Controls">
+                <div class="gallery-row">
+                    <IconButton id="icon-fav-standard" variant="standard" selected={state.fav_selected} label="Favorite toggle" onclick={state.toggle_fav()}>
+                        <if test={state.fav_selected}>
+                            <IconStarFill />
+                        <else>
+                            <IconStar />
+                        </if>
+                    </IconButton>
+                    <IconButton id="icon-fav-filled" variant="filled" selected={state.fav_selected} label="Filled IconButton" onclick={state.toggle_fav()}>
+                        <if test={state.fav_selected}>
+                            <IconFavoriteFill />
+                        <else>
+                            <IconFavorite />
+                        </if>
+                    </IconButton>
+                    <IconButton id="icon-bm-tonal" variant="tonal" selected={state.bookmark_selected} label="Bookmark toggle" onclick={state.toggle_bookmark()}>
+                        <if test={state.bookmark_selected}>
+                            <IconBookmarkFill />
+                        <else>
+                            <IconBookmark />
+                        </if>
+                    </IconButton>
+                    <IconButton id="icon-bm-outlined" variant="outlined" selected={state.bookmark_selected} label="Outlined IconButton" onclick={state.toggle_bookmark()}>
+                        <IconCheck />
+                    </IconButton>
+                </div>
+                <SegmentedButton id="seg-density-group">
+                    <SegmentItem id="seg-density-0" selected={state.density == DensityMode::Standard} onclick={state.set_density(DensityMode::Standard)}>보통</SegmentItem>
+                    <SegmentItem id="seg-density-1" selected={state.density == DensityMode::Compact} onclick={state.set_density(DensityMode::Compact)}>컴팩트</SegmentItem>
+                    <SegmentItem id="seg-density-2" selected={state.density == DensityMode::Comfortable} onclick={state.set_density(DensityMode::Comfortable)}>여유</SegmentItem>
+                </SegmentedButton>
+                <div id="micl-connected-group" class="micl-btn-group">
+                    <button id="micl-seg-day" data-selected={state.density == DensityMode::Standard} onclick={state.set_density(DensityMode::Standard)}>Day</button>
+                    <button id="micl-seg-week" data-selected={state.density == DensityMode::Compact} onclick={state.set_density(DensityMode::Compact)}>Week</button>
+                    <button id="micl-seg-month" data-selected={state.density == DensityMode::Comfortable} onclick={state.set_density(DensityMode::Comfortable)}>Month</button>
+                </div>
+            </ShowcaseBox>
+
+            <ActionsMenusFeature />
+        </div>
+    </ShowcaseStage>
+</div>

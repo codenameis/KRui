@@ -144,15 +144,8 @@ impl PanelBridgeServer {
         tag: &str,
         id: Option<&str>,
     ) {
-        let json = format_jump_to_source_range_json(
-            file,
-            line,
-            column,
-            end_line,
-            end_column,
-            tag,
-            id,
-        );
+        let json =
+            format_jump_to_source_range_json(file, line, column, end_line, end_column, tag, id);
         self.broadcast_raw(&encode_json_packet(&json));
     }
 
@@ -580,9 +573,11 @@ pub(crate) fn run_panel_serve(opts: ServeOptions, watch_path: PathBuf) -> Result
         true,
     )?;
     if let Some(st) = &opts.studio {
-        session.send_command(&PreviewCommand::Studio(krui_preview::StudioCommand::SetPreset {
-            slug: st.preset.slug(),
-        }));
+        session.send_command(&PreviewCommand::Studio(
+            krui_preview::StudioCommand::SetPreset {
+                slug: st.preset.slug(),
+            },
+        ));
     }
     let mut last_rust_poll = Instant::now();
 

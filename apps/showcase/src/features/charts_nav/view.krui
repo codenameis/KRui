@@ -1,0 +1,23 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<div class="gallery-col">
+    <ShowcasePageHeader title="Chart Studio (50K Financial · BI Pivot · 3D Charts)" summary="Stock 50K Financial · Style Packs · Interactive BI Pivot · 3D Surface / Bar / Scatter" />
+
+    <div class="m3-subroute-bar">
+        <PillButton id="charts-tab-stock" active={state.active_demo == ChartDemoTab::Stock50k} onclick={state.set_tab(ChartDemoTab::Stock50k)}>1. Stock 50K Multi-Pane</PillButton>
+        <PillButton id="charts-tab-style" active={state.active_demo == ChartDemoTab::StylePacks} onclick={state.set_tab(ChartDemoTab::StylePacks)}>2. Style Packs &amp; Markers</PillButton>
+        <PillButton id="charts-tab-pivot" active={state.active_demo == ChartDemoTab::BiPivot} onclick={state.set_tab(ChartDemoTab::BiPivot)}>3. BI Pivot Studio</PillButton>
+        <PillButton id="charts-tab-3d" active={state.active_demo == ChartDemoTab::Charts3d} onclick={state.set_tab(ChartDemoTab::Charts3d)}>4. 3D Surface · Bar · Scatter</PillButton>
+    </div>
+
+    <if test={state.active_demo == ChartDemoTab::Stock50k}>
+        <ChartsStockFeature />
+    <else-if test={state.active_demo == ChartDemoTab::StylePacks}>
+        <ChartsStyleFeature />
+    <else-if test={state.active_demo == ChartDemoTab::BiPivot}>
+        <ChartsPivotFeature />
+    <else>
+        <Charts3dFeature />
+    </if>
+</div>

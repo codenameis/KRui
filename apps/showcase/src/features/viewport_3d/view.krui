@@ -1,0 +1,21 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<div class="gallery-col">
+    <ShowcasePageHeader title="3D Viewport (Raw wgpu / Bevy 0.15 ECS)" summary="Raw wgpu (Direct 4× MSAA) &amp; Bevy 0.15 ECS — In-Pass ExternalTexture Integration" />
+
+    <Card variant="elevated" title="Dual 3D Viewport · Same Open Model (open_teapot.obj)" subtitle={state.model_stats}>
+        <div class="gallery-col">
+            <div class="dev-canvas-toolbar">
+                <PillButton id="vp3d-mode-wgpu" active={state.engine_mode == EngineMode3d::RawWgpu} onclick={state.set_engine_mode(EngineMode3d::RawWgpu)}>Raw wgpu (Direct 4x MSAA)</PillButton>
+                <PillButton id="vp3d-mode-bevy" active={state.engine_mode == EngineMode3d::BevyEcs} onclick={state.set_engine_mode(EngineMode3d::BevyEcs)}>Bevy 0.15 ECS (krui-bevy)</PillButton>
+                <PillButton id="vp3d-toggle-spin" active={state.auto_spin} onclick={state.toggle_auto_spin()}>자동 회전</PillButton>
+                <PillButton id="vp3d-scale-down" onclick={state.scale_down()}>크기 -</PillButton>
+                <PillButton id="vp3d-scale-up" onclick={state.scale_up()}>크기 +</PillButton>
+                <PillButton id="vp3d-reset-cam" onclick={state.reset_camera()}>시점 초기화</PillButton>
+            </div>
+
+            <Viewport3dStageFeature />
+        </div>
+    </Card>
+</div>

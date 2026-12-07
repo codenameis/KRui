@@ -1,0 +1,41 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<div class="gallery-section">
+    <ShowcaseBulletList first="Badges, determinate linear progress, and 120Hz pure-CSS spinners report live system state" second="Snackbars and plain/rich tooltips surface non-blocking contextual feedback cleanly" />
+
+    <ShowcaseStage>
+        <div class="m3-stage-duo-grid">
+            <ShowcaseBox title="Badges &amp; Linear Progress">
+                <div class="gallery-row">
+                    <Badge id="badge-counter-demo" text={state.unread_text}>
+                        <Button id="badge-bump-btn" variant="tonal" onclick={state.bump_badge()}>알림 배지 +1 ({state.unread_count})</Button>
+                    </Badge>
+                    <Badge id="badge-dot-demo" dot={true}>
+                        <Button variant="outlined" onclick={state.bump_badge()}>실시간 연결됨</Button>
+                    </Badge>
+                </div>
+                <LinearProgress id="linear-progress-demo" value_px={state.progress_px} track_width="220" label={state.progress_label} />
+                <progress id="micl-native-progress" class="micl-progress" value={state.progress_pct} max="100"></progress>
+                <div class="gallery-row">
+                    <Button id="progress-dec-btn" variant="outlined" onclick={state.step_progress(false)}>-20px</Button>
+                    <Button id="progress-inc-btn" variant="filled" onclick={state.step_progress(true)}>+20px</Button>
+                </div>
+            </ShowcaseBox>
+
+            <ShowcaseBox title="Circular Loading Spinner (0 Relayout)">
+                <div class="m3-stage-col-center">
+                    <if test={state.spinner_running}>
+                        <div id="circular-progress-spinner" class="micl-spinner-rot"></div>
+                    <else>
+                        <div id="circular-progress-paused" class="micl-spinner-idle"></div>
+                    </if>
+                    <span class="gallery-note">Pure CSS @keyframes 120Hz rotation</span>
+                    <Button id="spinner-toggle-btn" variant="outlined" onclick={state.toggle_spinner()}>스피너 회전 일시정지/재개</Button>
+                </div>
+            </ShowcaseBox>
+        </div>
+    </ShowcaseStage>
+
+    <CommunicationAlertsFeature />
+</div>

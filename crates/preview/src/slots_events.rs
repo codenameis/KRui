@@ -1,8 +1,13 @@
 //! Element event, form state, and canvas slot binding helpers for `krui-preview`.
 
-use crate::eval::{eval_template_expr, eval_truthy, resolve_signal_from_expr};
-use krui_compiler::{CompiledBoolAttr, CompiledNode, TemplateExpr};
+use crate::eval::{
+    eval_interpolated_parts, eval_template_expr, eval_truthy, resolve_signal_from_expr,
+};
+use krui_compiler::{
+    CompiledBoolAttr, CompiledInputType, CompiledNode, CompiledTextPart, HtmlTag, TemplateExpr,
+};
 use krui_core::{NodeId, RegistryRef, Value, ViewTree};
+use std::cell::Cell;
 use std::rc::Rc;
 
 fn bind_click_slot(
@@ -11,9 +16,17 @@ fn bind_click_slot(
     click_expr: &TemplateExpr,
     registry: &RegistryRef,
 ) {
-    if matches!(click_expr, TemplateExpr::Path(_)) {
+    if let TemplateExpr::Path(segs) = click_expr {
         if let Value::Command(cmd) = eval_template_expr(click_expr, registry.as_ref()) {
             tree.bind_click(node_id, cmd);
+            return;
+        }
+        if segs.len() >= 2 {
+            let joined = segs.join(".");
+            let reg = registry.clone();
+            tree.set_on_click(node_id, move || {
+                let _ = reg.call(&joined, &[]);
+            });
             return;
         }
     }
@@ -33,9 +46,18 @@ fn bind_action_slot(
     registry: &RegistryRef,
     attach: fn(&mut ViewTree, NodeId, krui_core::DynCommand),
 ) {
-    if matches!(action_expr, TemplateExpr::Path(_)) {
+    if let TemplateExpr::Path(segs) = action_expr {
         if let Value::Command(cmd) = eval_template_expr(action_expr, registry.as_ref()) {
             attach(tree, node_id, cmd);
+            return;
+        }
+        if segs.len() >= 2 {
+            let joined = segs.join(".");
+            let reg = registry.clone();
+            let cb: Rc<dyn Fn()> = Rc::new(move || {
+                let _ = reg.call(&joined, &[]);
+            });
+            attach(tree, node_id, krui_core::DynCommand::new(cb, None));
             return;
         }
     }
@@ -126,6 +148,7 @@ pub(crate) fn bind_event_slots(
     bind_bool_state_slots(tree, node_id, node, registry);
     bind_focus_and_pointer_slots(tree, node_id, node, registry);
 
+    let resync = build_controlled_text_resync(tree, node_id, node, registry);
     if let Some(bind_val_expr) = &node.bind_value {
         bind_two_way_value_slot(
             tree,
@@ -135,25 +158,38 @@ pub(crate) fn bind_event_slots(
             registry,
         );
     } else if let Some(input_expr) = &node.on_input {
-        bind_string_handler(tree, node_id, input_expr, registry, ViewTree::set_on_input);
+        attach_controlled_string_slot(
+            tree,
+            node_id,
+            input_expr,
+            registry,
+            resync.clone(),
+            ViewTree::set_on_input,
+        );
+    } else if let Some(sync_cb) = &resync {
+        tree.set_on_input(node_id, krui_core::DynInputHandler(sync_cb.clone()));
     }
 
     if let Some(change_expr) = &node.on_change {
-        bind_string_handler(
+        attach_controlled_string_slot(
             tree,
             node_id,
             change_expr,
             registry,
+            resync,
             ViewTree::set_on_change,
         );
+    } else if let Some(sync_cb) = resync {
+        tree.set_on_change(node_id, krui_core::DynInputHandler(sync_cb));
     }
 
     if let Some(keydown_expr) = &node.on_keydown {
-        bind_string_handler(
+        attach_controlled_string_slot(
             tree,
             node_id,
             keydown_expr,
             registry,
+            None,
             ViewTree::set_on_keydown,
         );
     }
@@ -162,6 +198,66 @@ pub(crate) fn bind_event_slots(
         if let Value::CanvasDraw(draw) = eval_template_expr(canvas_expr, registry.as_ref()) {
             tree.set_canvas_draw(node_id, draw);
         }
+    }
+}
+
+fn build_controlled_text_resync(
+    tree: &ViewTree,
+    node_id: NodeId,
+    node: &CompiledNode,
+    registry: &RegistryRef,
+) -> Option<Rc<dyn Fn(String)>> {
+    let controlled = matches!(
+        node.tag,
+        HtmlTag::Input | HtmlTag::Textarea | HtmlTag::Select
+    ) && !matches!(
+        node.input_type,
+        CompiledInputType::Checkbox | CompiledInputType::Radio
+    ) && node.bind_value.is_none()
+        && node
+            .text_parts
+            .iter()
+            .any(|p| matches!(p, CompiledTextPart::Dynamic { .. }));
+    if !controlled {
+        return None;
+    }
+    let parts = node.text_parts.clone();
+    let reg = registry.clone();
+    let tree_sync = tree.clone();
+    Some(Rc::new(move |raw_val: String| {
+        let expected =
+            krui_signals::untracked(|| eval_interpolated_parts(&parts, reg.as_ref(), true));
+        if expected != raw_val {
+            let mut t = tree_sync.clone();
+            t.set_static_text(node_id, &expected);
+        }
+    }))
+}
+
+fn attach_controlled_string_slot(
+    tree: &mut ViewTree,
+    node_id: NodeId,
+    expr: &TemplateExpr,
+    registry: &RegistryRef,
+    resync: Option<Rc<dyn Fn(String)>>,
+    attach: fn(&mut ViewTree, NodeId, krui_core::DynInputHandler),
+) {
+    let Some(handler) = resolve_string_handler(expr, registry) else {
+        if let Some(sync_cb) = resync {
+            attach(tree, node_id, krui_core::DynInputHandler(sync_cb));
+        }
+        return;
+    };
+    match resync {
+        None => attach(tree, node_id, handler),
+        Some(sync_cb) => attach(
+            tree,
+            node_id,
+            krui_core::DynInputHandler(Rc::new(move |val: String| {
+                (handler.0)(val.clone());
+                sync_cb(val);
+            })),
+        ),
     }
 }
 
@@ -214,6 +310,24 @@ fn bind_bool_state_slots(
                 let _ = dyn_sig.set(Value::Bool(checked));
             });
         }
+    } else if let Some(CompiledBoolAttr::Dynamic { expr, .. }) = &node.checked {
+        let expr_c = expr.clone();
+        let reg = registry.clone();
+        let tree_sync = tree.clone();
+        let sync_guard = Rc::new(Cell::new(false));
+        tree.set_on_checked_change(node_id, move |checked: bool| {
+            if sync_guard.get() {
+                return;
+            }
+            let expected =
+                krui_signals::untracked(|| eval_truthy(&eval_template_expr(&expr_c, reg.as_ref())));
+            if expected != checked {
+                sync_guard.set(true);
+                let mut t = tree_sync.clone();
+                t.set_checked(node_id, expected);
+                sync_guard.set(false);
+            }
+        });
     }
 }
 
@@ -283,22 +397,62 @@ fn bind_two_way_value_slot(
     });
 }
 
-fn bind_string_handler(
-    tree: &mut ViewTree,
-    node_id: NodeId,
+fn resolve_string_handler(
     expr: &TemplateExpr,
     registry: &RegistryRef,
-    attach: fn(&mut ViewTree, NodeId, krui_core::DynInputHandler),
-) {
+) -> Option<krui_core::DynInputHandler> {
     if let Value::InputHandler(handler) = eval_template_expr(expr, registry.as_ref()) {
-        attach(tree, node_id, handler);
-    } else if let Some(dyn_sig) = resolve_signal_from_expr(expr, registry.as_ref()) {
-        attach(
-            tree,
-            node_id,
-            krui_core::DynInputHandler(Rc::new(move |val: String| {
-                let _ = dyn_sig.set(Value::Str(val));
-            })),
-        );
+        return Some(handler);
+    }
+    if let Some(dyn_sig) = resolve_signal_from_expr(expr, registry.as_ref()) {
+        return Some(krui_core::DynInputHandler(Rc::new(move |val: String| {
+            let _ = dyn_sig.set(Value::Str(val));
+        })));
+    }
+    match expr {
+        TemplateExpr::Path(segs) if segs.len() >= 2 => {
+            let joined = segs.join(".");
+            let reg = registry.clone();
+            Some(krui_core::DynInputHandler(Rc::new(move |val: String| {
+                call_string_method_with_fallback(reg.as_ref(), &joined, &[], val);
+            })))
+        }
+        TemplateExpr::Call {
+            receiver,
+            method,
+            args,
+        } => {
+            let mut full = receiver.join(".");
+            if !full.is_empty() {
+                full.push('.');
+            }
+            full.push_str(method);
+            let args_ast = args.clone();
+            let reg = registry.clone();
+            Some(krui_core::DynInputHandler(Rc::new(move |val: String| {
+                let prefix: Vec<Value> = args_ast
+                    .iter()
+                    .map(|a| eval_template_expr(a, reg.as_ref()))
+                    .collect();
+                call_string_method_with_fallback(reg.as_ref(), &full, &prefix, val);
+            })))
+        }
+        _ => None,
+    }
+}
+
+fn call_string_method_with_fallback(
+    reg: &dyn krui_core::Registry,
+    method_name: &str,
+    prefix: &[Value],
+    val: String,
+) {
+    let mut with_payload = prefix.to_vec();
+    with_payload.push(Value::Str(val));
+    if matches!(
+        reg.call(method_name, &with_payload),
+        Err(krui_core::CallError::ArityMismatch { expected, .. }) if expected == prefix.len()
+    ) {
+        let _ = reg.call(method_name, prefix);
     }
 }

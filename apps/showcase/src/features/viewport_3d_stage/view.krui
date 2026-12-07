@@ -1,0 +1,14 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<div class="gallery-col">
+    <div class="dev-3d-stage">
+        <div id="dev-3d-viewport-slot" class="dev-3d-slot"></div>
+        <Viewport3dHitSurface />
+    </div>
+
+    <div class="dev-3d-telemetry">
+        <span id="vp3d-camera-readout" class="m3-spec-token">{state.camera_readout}</span>
+        <span id="vp3d-ecs-telemetry" class="m3-spec-role">{state.ecs_telemetry}</span>
+    </div>
+</div>

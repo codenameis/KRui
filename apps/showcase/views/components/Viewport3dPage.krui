@@ -1,18 +1,18 @@
 <div class="gallery-col">
-    <ShowcasePageHeader title={state.nav.page_title} summary="Raw wgpu (Direct 4× MSAA) &amp; Bevy 0.15 ECS — In-Pass ExternalTexture Integration" />
+    <ShowcasePageHeader title="3D Viewport (Raw wgpu / Bevy 0.15 ECS)" summary="Raw wgpu (Direct 4× MSAA) &amp; Bevy 0.15 ECS — In-Pass ExternalTexture Integration" />
 
-    <Card variant="elevated" title="Dual 3D Viewport · Same Open Model (open_teapot.obj)" subtitle={state.viewport3d.model_stats}>
+    <Card variant="elevated" title="Dual 3D Viewport · Same Open Model (open_teapot.obj)" subtitle={vp3d.model_stats}>
         <div class="gallery-col">
             <div class="dev-canvas-toolbar">
-                <PillButton id="vp3d-mode-wgpu" active={state.viewport3d.engine_mode == EngineMode3d::RawWgpu} onclick={state.viewport3d.set_engine_mode(EngineMode3d::RawWgpu)}>Raw wgpu (Direct 4x MSAA)</PillButton>
-                <PillButton id="vp3d-mode-bevy" active={state.viewport3d.engine_mode == EngineMode3d::BevyEcs} onclick={state.viewport3d.set_engine_mode(EngineMode3d::BevyEcs)}>Bevy 0.15 ECS (krui-bevy)</PillButton>
-                <PillButton id="vp3d-toggle-spin" active={state.viewport3d.auto_spin} onclick={state.viewport3d.toggle_auto_spin()}>자동 회전</PillButton>
-                <PillButton id="vp3d-scale-down" onclick={state.viewport3d.scale_down()}>크기 -</PillButton>
-                <PillButton id="vp3d-scale-up" onclick={state.viewport3d.scale_up()}>크기 +</PillButton>
-                <PillButton id="vp3d-reset-cam" onclick={state.viewport3d.reset_camera()}>시점 초기화</PillButton>
+                <PillButton id="vp3d-mode-wgpu" active={vp3d.engine_mode == EngineMode3d::RawWgpu} onclick={vp3d.set_engine_mode(EngineMode3d::RawWgpu)}>Raw wgpu (Direct 4x MSAA)</PillButton>
+                <PillButton id="vp3d-mode-bevy" active={vp3d.engine_mode == EngineMode3d::BevyEcs} onclick={vp3d.set_engine_mode(EngineMode3d::BevyEcs)}>Bevy 0.15 ECS (krui-bevy)</PillButton>
+                <PillButton id="vp3d-toggle-spin" active={vp3d.auto_spin} onclick={vp3d.toggle_auto_spin()}>자동 회전</PillButton>
+                <PillButton id="vp3d-scale-down" onclick={vp3d.scale_down()}>크기 -</PillButton>
+                <PillButton id="vp3d-scale-up" onclick={vp3d.scale_up()}>크기 +</PillButton>
+                <PillButton id="vp3d-reset-cam" onclick={vp3d.reset_camera()}>시점 초기화</PillButton>
             </div>
 
-            <Viewport3dStage vp={state.viewport3d} />
+            <Viewport3dStage vp={vp3d_stage} />
         </div>
     </Card>
 </div>

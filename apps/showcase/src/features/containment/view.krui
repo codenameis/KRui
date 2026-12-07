@@ -1,0 +1,63 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<div class="gallery-section">
+    <ShowcaseBulletList first="Cards (Elevated · Filled · Outlined), 0-relayout Carousels, Dividers, and interactive Lists" second="Modal Dialogs, Bottom Sheets, and Side Sheets mount cleanly inside KRui's Top-Layer scrim" />
+
+    <ShowcaseStage title="Cards Trio &amp; MICL Native Disclosure">
+        <div class="m3-cards-trio-grid">
+            <ShowcaseCardTile id="demo-card-elevated" variant_class="md-card-elevated" label="Elevated" selected={state.selected_card == ShowcaseCardKind::Elevated} onclick={state.select_card(ShowcaseCardKind::Elevated)} on_more={state.record_card_more()} />
+            <ShowcaseCardTile id="demo-card-filled" variant_class="md-card-filled" label="Filled" selected={state.selected_card == ShowcaseCardKind::Filled} onclick={state.select_card(ShowcaseCardKind::Filled)} on_more={state.record_card_more()} />
+            <ShowcaseCardTile id="demo-card-outlined" variant_class="md-card-outlined" label="Outlined" selected={state.selected_card == ShowcaseCardKind::Outlined} onclick={state.select_card(ShowcaseCardKind::Outlined)} on_more={state.record_card_more()} />
+        </div>
+        <div class="micl-panel">
+            <div id="micl-selectable-card" class="micl-select-card">
+                <span class="gallery-note">MICL :has(input:checked) &amp; light-dark() Selectable Card</span>
+                <input id="micl-card-checkbox" type="checkbox" bind:checked={state.micl_card_checked} />
+            </div>
+            <details id="micl-details-demo" class="micl-details" open="true">
+                <summary id="micl-summary-demo" class="micl-summary">MICL Native &lt;details&gt; &amp; &lt;summary&gt;</summary>
+                <span class="gallery-note">@layer micl 토큰 + W3C 전방 호환 스타일시트가 무수정 적용됩니다.</span>
+            </details>
+        </div>
+    </ShowcaseStage>
+
+    <ShowcaseStage title="0-Relayout Carousel">
+        <div id="showcase-carousel">
+            <CarouselControl active_index={state.carousel_index} item_count={4} step_px={220.0} title="테마 캐러셀 (0-relayout)" drag_offset_px={state.drag_offset_arg()} test_id="showcase-carousel-ctrl" on_index_change={state.on_carousel_changed} />
+        </div>
+    </ShowcaseStage>
+
+    <ShowcaseStage>
+        <div class="m3-stage-duo-grid">
+            <ShowcaseBox title="Lists &amp; Dividers">
+                <Divider />
+                <List id="containment-list">
+                    <for each={row in state.list_items} key={row.id}>
+                        <ListItem headline={row.headline} supporting={row.supporting} trailing={row.trailing} selected={state.selected_card == row.card_kind} onclick={state.select_card(row.card_kind)}>
+                            <span slot="leading">{row.leading}</span>
+                        </ListItem>
+                    </for>
+                </List>
+                <Divider inset={true} />
+            </ShowcaseBox>
+
+            <ShowcaseBox title="Dialogs &amp; Top-Layer Sheets">
+                <div class="gallery-row">
+                    <Button id="open-dialog-btn" variant="filled" onclick={state.open_overlay(ActiveOverlay::SyncDialog)}>Open basic dialog</Button>
+                    <Button id="open-micl-dialog-btn" variant="tonal" onclick={state.toggle_micl_dialog()}>Toggle MICL &lt;dialog&gt;</Button>
+                </div>
+                <div class="gallery-row">
+                    <Button id="open-bottom-sheet-btn" variant="tonal" onclick={state.open_overlay(ActiveOverlay::BottomSheet)}>Open bottom sheet</Button>
+                    <Button id="open-side-sheet-btn" variant="outlined" onclick={state.open_overlay(ActiveOverlay::SideSheet)}>Open side sheet</Button>
+                </div>
+                <if test={state.micl_dialog_open}>
+                    <dialog id="micl-native-dialog" class="micl-dialog" open="true">
+                        <span>Pure HTML &lt;dialog&gt; styled by micl.css (@supports backdrop-filter)</span>
+                        <Button variant="text" onclick={state.toggle_micl_dialog()}>닫기</Button>
+                    </dialog>
+                </if>
+            </ShowcaseBox>
+        </div>
+    </ShowcaseStage>
+</div>

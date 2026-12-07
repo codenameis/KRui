@@ -85,7 +85,10 @@ pub fn parse_studio_cmd_json(raw: &str) -> Result<StudioCommand, String> {
                 .filter(|s| !s.is_empty()),
         }),
         "setPickMode" => Ok(StudioCommand::SetPickMode {
-            enabled: map.get("enabled").and_then(JsonVal::as_bool).unwrap_or(false),
+            enabled: map
+                .get("enabled")
+                .and_then(JsonVal::as_bool)
+                .unwrap_or(false),
         }),
         "hoverAt" => Ok(StudioCommand::HoverAt {
             x: req_f32(&map, "x")?,
@@ -110,7 +113,11 @@ pub fn parse_studio_cmd_json(raw: &str) -> Result<StudioCommand, String> {
                 .map(str::to_string)
                 .filter(|s| !s.is_empty()),
             line: req_u32(&map, "line")?,
-            column: map.get("column").and_then(JsonVal::as_u32).unwrap_or(1).max(1),
+            column: map
+                .get("column")
+                .and_then(JsonVal::as_u32)
+                .unwrap_or(1)
+                .max(1),
         }),
         "mutateField" => Ok(StudioCommand::MutateField {
             path: req_str(&map, "path")?,
@@ -141,11 +148,10 @@ pub fn parse_studio_cmd_json(raw: &str) -> Result<StudioCommand, String> {
 /// Formats `snapshot` into `{"kind":"studioSync",...}` UTF-8 JSON for VS Code panel sync.
 pub fn format_studio_sync_json(snapshot: &StudioSnapshot) -> String {
     let mut out = String::with_capacity(2048);
-    let iso = snapshot
-        .artboard
-        .isolated_component
-        .as_deref()
-        .map_or_else(|| "null".to_string(), |s| format!(r#""{}""#, json_escape(s)));
+    let iso = snapshot.artboard.isolated_component.as_deref().map_or_else(
+        || "null".to_string(),
+        |s| format!(r#""{}""#, json_escape(s)),
+    );
     let diag = snapshot.diagnostic.as_ref().map_or_else(
         || "null".to_string(),
         |d| {
@@ -347,7 +353,10 @@ fn append_fields(out: &mut String, snapshot: &StudioSnapshot) {
 }
 
 fn opt_str_json(opt: Option<&str>) -> String {
-    opt.map_or_else(|| "null".to_string(), |s| format!(r#""{}""#, json_escape(s)))
+    opt.map_or_else(
+        || "null".to_string(),
+        |s| format!(r#""{}""#, json_escape(s)),
+    )
 }
 
 fn req_str(map: &HashMap<String, JsonVal>, key: &str) -> Result<String, String> {
@@ -484,7 +493,10 @@ mod tests {
             Some(StudioCommand::PickAt { x: 123.5, y: 45.0 })
         );
         assert_eq!(
-            parse_studio_cmd_json(r#"{"cmd":"mutateField","path":"vm.name","kind":"string","value":"hello\nworld"}"#).ok(),
+            parse_studio_cmd_json(
+                r#"{"cmd":"mutateField","path":"vm.name","kind":"string","value":"hello\nworld"}"#
+            )
+            .ok(),
             Some(StudioCommand::MutateField {
                 path: "vm.name".to_string(),
                 kind: "string".to_string(),
@@ -492,7 +504,10 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_studio_cmd_json(r#"{"cmd":"selectAtSource","file":"C:\\src\\App.krui","line":12,"column":8}"#).ok(),
+            parse_studio_cmd_json(
+                r#"{"cmd":"selectAtSource","file":"C:\\src\\App.krui","line":12,"column":8}"#
+            )
+            .ok(),
             Some(StudioCommand::SelectAtSource {
                 file: Some(r"C:\src\App.krui".to_string()),
                 line: 12,

@@ -13,9 +13,17 @@
     windows_subsystem = "windows"
 )]
 
-mod charts3d_wgpu;
 mod desktop_3d;
 mod desktop_tray;
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "Headless gallery DOM/a11y probe harness intentionally fails fast on missing nodes"
+    )
+)]
+mod dom_probe;
 mod frame_driver;
 #[cfg_attr(
     not(test),
@@ -31,18 +39,18 @@ mod geometry_gates;
     expect(
         clippy::expect_used,
         clippy::panic,
+        reason = "Headless gallery 120Hz suite runner intentionally fails fast on invariant breaches"
+    )
+)]
+mod headless_verify;
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::expect_used,
         reason = "Headless gallery interaction verification harness intentionally fails fast on invariant breaches"
     )
 )]
 mod interaction_gates;
-#[cfg_attr(
-    not(test),
-    expect(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        reason = "Gallery CLI runner fails fast on headless verification assertions"
-    )
-)]
 mod runner;
 #[cfg_attr(
     not(test),
@@ -53,11 +61,10 @@ mod runner;
     )
 )]
 mod screenshots;
-mod state;
-mod viewport3d;
 
 pub(crate) use frame_driver::ShowcaseFrameDriver;
-pub(crate) use runner::{build_gallery_session, WINDOW_HEIGHT, WINDOW_WIDTH};
+pub(crate) use krui_showcase::{charts3d_wgpu, features, orbit_camera, services, viewport3d};
+pub(crate) use runner::{build_gallery_session, step_showcase_frame, WINDOW_HEIGHT, WINDOW_WIDTH};
 
 fn main() {
     runner::run_cli();

@@ -4,8 +4,8 @@ use crate::eval::{try_eval_bool, validate_template_expr, EvalError};
 use crate::preflight_slots::{validate_event_and_binding_slots, validate_paint_and_layout_slots};
 use krui_compiler::{
     CompileError, CompiledComponentCall, CompiledDocument, CompiledDynamicSelectOption,
-    CompiledFor, CompiledIf, CompiledNode, CompiledNodeKind, CompiledSelectChild,
-    CompiledTextPart, TemplateExpr,
+    CompiledFor, CompiledIf, CompiledNode, CompiledNodeKind, CompiledSelectChild, CompiledTextPart,
+    TemplateExpr,
 };
 use krui_core::{CallError, DynSignal, Registry, Value};
 
@@ -123,6 +123,10 @@ fn validate_node(
     }
 }
 
+fn is_component_event_prop(name: &str) -> bool {
+    name == "onclick" || name == "oninput" || name == "onchange" || name.starts_with("on_")
+}
+
 fn validate_component_call_node(
     call: &CompiledComponentCall,
     registry: &dyn Registry,
@@ -133,12 +137,78 @@ fn validate_component_call_node(
         if matches!(prop.expr, TemplateExpr::InlineClosure { .. }) {
             continue;
         }
-        let _ = validate_any_expr(&prop.expr, registry, untyped_vars, source_path)?;
+        if is_component_event_prop(&prop.name) {
+            validate_component_event_prop(
+                &prop.name,
+                &prop.expr,
+                registry,
+                untyped_vars,
+                source_path,
+            )?;
+        } else {
+            let _ = validate_any_expr(&prop.expr, registry, untyped_vars, source_path)?;
+        }
     }
     for child in &call.children {
         validate_node(child, registry, untyped_vars, source_path)?;
     }
     Ok(())
+}
+
+fn validate_component_event_prop(
+    prop_name: &str,
+    expr: &TemplateExpr,
+    registry: &dyn Registry,
+    untyped_vars: &[&str],
+    source_path: Option<&std::path::Path>,
+) -> Result<(), CompileError> {
+    if expr_uses_untyped_var(expr, untyped_vars) {
+        return validate_outer_subexprs_when_untyped(expr, registry, untyped_vars, source_path);
+    }
+    match expr {
+        TemplateExpr::Path(segs) if segs.len() >= 2 => {
+            if validate_template_expr(expr, registry).is_ok() {
+                return Ok(());
+            }
+            let joined = segs.join(".");
+            crate::preflight_slots::probe_method_event_call(
+                registry,
+                &joined,
+                &[],
+                matches!(prop_name, "onclick" | "on_click"),
+            )
+            .map_err(|e| to_compile_err(e, source_path))
+        }
+        TemplateExpr::Call {
+            receiver,
+            method,
+            args,
+        } => {
+            let mut eval_args = Vec::with_capacity(args.len());
+            for a in args {
+                eval_args.push(
+                    validate_template_expr(a, registry)
+                        .map_err(|e| to_compile_err(e, source_path))?,
+                );
+            }
+            let mut full = receiver.join(".");
+            if !full.is_empty() {
+                full.push('.');
+            }
+            full.push_str(method);
+            crate::preflight_slots::probe_method_event_call(
+                registry,
+                &full,
+                &eval_args,
+                matches!(prop_name, "onclick" | "on_click"),
+            )
+            .map_err(|e| to_compile_err(e, source_path))
+        }
+        _ => {
+            let _ = validate_any_expr(expr, registry, untyped_vars, source_path)?;
+            Ok(())
+        }
+    }
 }
 
 fn validate_if_node(

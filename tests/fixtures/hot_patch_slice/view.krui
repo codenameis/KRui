@@ -1,0 +1,33 @@
+<style>
+  .slice-root { display: flex; flex-direction: column; width: 480px; height: 400px; }
+  .hot-btn, .sel-row-btn, .toggle-btn { width: 120px; height: 28px; }
+</style>
+<div class="slice-root">
+  <span id="banner-text">{state.banner}</span>
+  <span id="status-text">{state.orders.status}</span>
+  <span id="loading-flag">{state.orders.is_loading}</span>
+  <span id="pending-flag">{state.submit.is_pending}</span>
+  <span id="feed-val">{state.feed.value}</span>
+  <span id="selected-val">{state.selected_id}</span>
+  <span id="flag-val">{state.last_flag}</span>
+  <button id="action-btn" class="hot-btn" onclick={state.action_a}>RunA</button>
+  <button id="load-btn" class="hot-btn" onclick={state.load}>Load</button>
+  <HotPatchToggle class="root-toggle" on_user_toggle={state.set_flag} />
+  <ul id="order-list">
+    <for each={row in state.orders.data} key={row.id}>
+      <li class="order-row">
+        <span>{row.label}</span>
+        <if test={row.status == OrderStatus::Paid}>
+          <span class="badge-paid">PAID</span>
+        <else>
+          <span class="badge-pending">PENDING</span>
+        </if>
+        <button class="sel-row-btn" onclick={state.select(row.id)}>Sel</button>
+        <HotPatchToggle class="row-toggle" on_user_toggle={state.on_user_approve(row.id)} />
+      </li>
+    </for>
+    <empty>
+      <li id="empty-row">Empty</li>
+    </empty>
+  </ul>
+</div>

@@ -1,11 +1,8 @@
 //! Native-engine CPU-rendered showcase session for `krui-showcase-wasm`.
 
+use super::features::{showcase_root_element, ShowcaseRuntimeBridge};
 use super::frame_driver::ShowcaseFrameDriver;
-use super::state::app_state::{
-    ChartDemoTab, ColorSchemeMode, ComponentCategory, EngineMode3d, ShowcasePage, ThemePack,
-};
-use super::state::enums::*;
-use super::state::ShowcaseState;
+use super::services::{ColorSchemeMode, ShowcaseServices, ThemePack};
 use krui::*;
 
 /// Default showcase viewport width in logical pixels.
@@ -21,7 +18,8 @@ pub struct WasmShowcaseHost {
     clock: FrameClock,
     pub(super) tree: ViewTree,
     renderer: TinySkiaRenderer,
-    state: ShowcaseState,
+    services: ShowcaseServices,
+    bridge: ShowcaseRuntimeBridge,
     frame_driver: ShowcaseFrameDriver,
     width: u32,
     height: u32,
@@ -34,21 +32,28 @@ impl WasmShowcaseHost {
     /// Initializes the gallery reactive session, `ViewTree`, and `TinySkiaRenderer` at `1280x840`.
     pub fn new() -> Self {
         let reactive_session = ReactiveSession::new();
-        let (clock, tree, state, frame_driver, applied_scheme_mode, applied_anim_paused) =
+        let (clock, tree, services, bridge, frame_driver, applied_scheme_mode, applied_anim_paused) =
             reactive_session.enter(|| {
                 let clock = FrameClock::new();
                 let mut tree = ViewTree::new();
-                let state = ShowcaseState::new();
-                let frame_driver = ShowcaseFrameDriver::new(state.clone());
-                let state_for_view = state.clone();
-                tree.mount_with(move || {
-                    let state = state_for_view;
-                    include_krui!("views/component_gallery.krui")
-                });
-                tree.set_color_scheme_preference(state.theme.current_color_scheme_pref());
-                let scheme_mode = state.theme.color_scheme_mode.get_untracked();
-                let anim_paused = state.theme.animations_paused.get_untracked();
-                (clock, tree, state, frame_driver, scheme_mode, anim_paused)
+                let services = ShowcaseServices::new_in_memory();
+                let bridge = ShowcaseRuntimeBridge::new();
+                let frame_driver = ShowcaseFrameDriver::new(services.clone(), bridge.clone());
+                let (srv_view, br_view) = (services.clone(), bridge.clone());
+                tree.mount_with(move || showcase_root_element(srv_view, br_view));
+                let scheme_mode = services.shell.color_scheme_mode();
+                let anim_paused = services.shell.animations_paused();
+                tree.set_color_scheme_preference(scheme_mode.preference());
+                poll_async_tasks();
+                (
+                    clock,
+                    tree,
+                    services,
+                    bridge,
+                    frame_driver,
+                    scheme_mode,
+                    anim_paused,
+                )
             });
         let renderer =
             TinySkiaRenderer::new(DEFAULT_WIDTH, DEFAULT_HEIGHT, GpuResourceLimits::default());
@@ -57,7 +62,8 @@ impl WasmShowcaseHost {
             clock,
             tree,
             renderer,
-            state,
+            services,
+            bridge,
             frame_driver,
             width: DEFAULT_WIDTH,
             height: DEFAULT_HEIGHT,
@@ -78,22 +84,27 @@ impl WasmShowcaseHost {
         self.tree.set_scale_factor(scale_factor);
     }
 
-    /// Returns a reference to the shared gallery state holder (`ShowcaseState`).
-    pub fn state(&self) -> &ShowcaseState {
-        &self.state
+    /// Returns a reference to shared [`ShowcaseServices`].
+    pub fn services(&self) -> &ShowcaseServices {
+        &self.services
+    }
+
+    /// Returns a reference to [`ShowcaseRuntimeBridge`].
+    pub fn bridge(&self) -> &ShowcaseRuntimeBridge {
+        &self.bridge
     }
 
     /// Returns `true` when reactive state, transitions, animations, or initial paint require a frame.
     pub fn needs_frame(&mut self) -> bool {
-        let state = &self.state;
+        let services = &self.services;
         let clock = &self.clock;
         let frame_driver = &self.frame_driver;
         let applied_scheme_mode = self.applied_scheme_mode;
         let applied_anim_paused = self.applied_anim_paused;
         let (scheme_dirty, anim_dirty, active_clock) = self.reactive_session.enter(|| {
             (
-                applied_scheme_mode != state.theme.color_scheme_mode.get_untracked(),
-                applied_anim_paused != state.theme.animations_paused.get_untracked(),
+                applied_scheme_mode != services.shell.color_scheme_mode(),
+                applied_anim_paused != services.shell.animations_paused(),
                 clock.has_active_animations() || frame_driver.has_active_animations(),
             )
         });
@@ -108,8 +119,11 @@ impl WasmShowcaseHost {
     /// Dispatches a pointer move event in logical CSS pixels.
     pub fn dispatch_pointer_move(&mut self, x: f32, y: f32, mods: Mods) -> bool {
         let tree = &mut self.tree;
-        self.reactive_session
-            .enter(|| tree.dispatch_pointer_move_with_mods(x, y, mods))
+        self.reactive_session.enter(|| {
+            let hit = tree.dispatch_pointer_move_with_mods(x, y, mods);
+            poll_async_tasks();
+            hit
+        })
     }
 
     /// Dispatches a mouse button transition in logical CSS pixels.
@@ -123,8 +137,11 @@ impl WasmShowcaseHost {
         timestamp_ms: u64,
     ) -> bool {
         let tree = &mut self.tree;
-        self.reactive_session
-            .enter(|| tree.dispatch_pointer_button(x, y, button, pressed, mods, timestamp_ms))
+        self.reactive_session.enter(|| {
+            let hit = tree.dispatch_pointer_button(x, y, button, pressed, mods, timestamp_ms);
+            poll_async_tasks();
+            hit
+        })
     }
 
     /// Dispatches pointer leave when the cursor exits the canvas.
@@ -144,27 +161,34 @@ impl WasmShowcaseHost {
         mods: Mods,
     ) -> bool {
         let tree = &mut self.tree;
-        self.reactive_session
-            .enter(|| tree.dispatch_wheel(x, y, delta_x, delta_y, mods))
+        self.reactive_session.enter(|| {
+            let hit = tree.dispatch_wheel(x, y, delta_x, delta_y, mods);
+            poll_async_tasks();
+            hit
+        })
     }
 
     /// Dispatches a DOM `KeyboardEvent.key` string with modifiers into the showcase and `ViewTree`.
     pub fn dispatch_key(&mut self, key: &str, mods: Mods) -> bool {
         let tree = &mut self.tree;
-        let state = &self.state;
+        let services = &self.services;
         self.reactive_session.enter(|| {
             if key == "Escape" {
                 if tree.active_select_popup().is_some() {
                     return tree.dispatch_key_escape();
                 }
-                return state.dismiss_top_overlay() || tree.dispatch_key_escape();
+                let ok = services.shell.dismiss_top_overlay();
+                poll_async_tasks();
+                return ok || tree.dispatch_key_escape();
             }
-            if key == "F5" {
-                state.theme.select_material();
-                return true;
-            }
-            if key == "F6" {
-                state.theme.select_tailwind();
+            if key == "F5" || key == "F6" {
+                let pack = if key == "F5" {
+                    ThemePack::Material
+                } else {
+                    ThemePack::Tailwind
+                };
+                services.shell.select_theme_pack(pack);
+                poll_async_tasks();
                 return true;
             }
             match key {
@@ -181,7 +205,7 @@ impl WasmShowcaseHost {
 
     /// Advances animations, transitions, layout, and `TinySkiaRenderer` rasterization by `dt_seconds`.
     pub fn step_frame(&mut self, dt_seconds: f32) -> FrameRenderStats {
-        let state = &self.state;
+        let services = &self.services;
         let frame_driver = &self.frame_driver;
         let tree = &mut self.tree;
         let clock = &mut self.clock;
@@ -192,18 +216,20 @@ impl WasmShowcaseHost {
         let first = &mut self.rendered_first_frame;
 
         self.reactive_session.enter(|| {
-            let target_scheme = state.theme.color_scheme_mode.get_untracked();
+            poll_async_tasks();
+            let target_scheme = services.shell.color_scheme_mode();
             if target_scheme != *applied_scheme {
                 *applied_scheme = target_scheme;
-                tree.set_color_scheme_preference(state.theme.current_color_scheme_pref());
+                tree.set_color_scheme_preference(target_scheme.preference());
             }
-            let paused = state.theme.animations_paused.get_untracked();
+            let paused = services.shell.animations_paused();
             if paused != *applied_paused {
                 *applied_paused = paused;
                 tree.set_animations_paused(paused);
             }
             let _ = clock.tick(dt_seconds);
             let _ = frame_driver.tick(dt_seconds);
+            poll_async_tasks();
             let _ = tree.sync_viewport_and_media(width as f32, height as f32);
             let _ = tree.tick_transitions(dt_seconds);
             let (scene, _layout_ran) = tree.build_paint_scene(width, height);

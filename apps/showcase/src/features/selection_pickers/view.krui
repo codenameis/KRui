@@ -1,0 +1,19 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<ShowcaseStage title="Date Picker &amp; Time Picker">
+    <div class="m3-stage-duo-grid">
+        <div id="gallery-date-picker">
+            <DatePickerControl value={state.date_iso} title="출시 예정일 선택 (윤년 지원)" test_id="gallery-date-picker-ctrl" on_change={state.on_date_changed} on_confirm={state.on_date_confirmed} on_cancel={state.cancel_date_picker()} />
+        </div>
+        <div id="gallery-time-picker" class="gallery-col">
+            <TimePickerControl value={state.time_hm} title="배포 알림 시각 (12H/24H)" is_24h={false} test_id="gallery-time-picker-ctrl" on_change={state.on_time_changed} />
+            <div class="gallery-row">
+                <Chip variant="suggestion" label="09:00" onclick={state.preset_time_morning()} />
+                <Chip variant="suggestion" label="14:30" onclick={state.preset_time_afternoon()} />
+                <Chip variant="suggestion" label="18:45" onclick={state.preset_time_evening()} />
+            </div>
+            <span class="gallery-note">{state.picker_summary}</span>
+        </div>
+    </div>
+</ShowcaseStage>

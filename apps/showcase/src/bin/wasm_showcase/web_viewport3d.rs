@@ -5,7 +5,7 @@ mod gpu;
 #[path = "../../viewport3d/mesh_obj.rs"]
 mod mesh_obj;
 
-use crate::state::{ShowcaseState, Viewport3dState};
+use crate::features::ShowcaseRuntimeBridge;
 use gpu::{init_wgpu_state, WebGpu3dState};
 use krui::{Effect, NodeId, ReactiveSession, ViewTree};
 use mesh_obj::{load_shared_open_model, LoadedMesh, SHARED_OPEN_MODEL_NAME};
@@ -17,22 +17,23 @@ use wasm_bindgen::JsCast;
 struct SlotSession {
     alive: Rc<Cell<bool>>,
     gpu: Rc<RefCell<Option<WebGpu3dState>>>,
+    _camera_effect: Effect,
 }
 
 /// Registers lazy mount/unmount hooks for `#dev-3d-viewport-slot` on `tree`.
-pub fn register(tree: &mut ViewTree, state: &ShowcaseState) {
+pub fn register(tree: &mut ViewTree, bridge: &ShowcaseRuntimeBridge) {
     let session = ReactiveSession::current();
     let sessions: Rc<RefCell<Option<SlotSession>>> = Rc::new(RefCell::new(None));
     let (sessions_mount, sessions_unmount) = (Rc::clone(&sessions), Rc::clone(&sessions));
     let tree_for_mount = tree.clone();
-    let (st_mount, st_unmount) = (state.clone(), state.clone());
+    let (br_mount, br_unmount) = (bridge.clone(), bridge.clone());
     let (sess_mount, sess_unmount) = (session.clone(), session);
 
     tree.register_slot_host(
         "dev-3d-viewport-slot",
         move |node_id: NodeId| {
             if let Some(slot_el) = tree_for_mount.browser_element(node_id) {
-                mount_3d_slot(&slot_el, &st_mount, &sessions_mount, &sess_mount);
+                mount_3d_slot(&slot_el, &br_mount, &sessions_mount, &sess_mount);
             }
         },
         move |_node_id: NodeId| {
@@ -41,35 +42,42 @@ pub fn register(tree: &mut ViewTree, state: &ShowcaseState) {
                 *sess.gpu.borrow_mut() = None;
             }
             sess_unmount.enter(|| {
-                st_unmount
-                    .viewport3d
-                    .ecs_telemetry
-                    .set("WebGPU / WebGL2 언마운트됨 (유휴 GPU 0%)".to_string());
+                if let Some(h) = br_unmount.viewport3d_handles() {
+                    if h.ecs_telemetry.is_alive() {
+                        h.ecs_telemetry
+                            .set("WebGPU / WebGL2 언마운트됨 (유휴 GPU 0%)".to_string());
+                    }
+                }
             });
         },
     );
-    bind_camera_render_effect(state, &sessions);
 }
 
-fn bind_camera_render_effect(state: &ShowcaseState, sessions: &Rc<RefCell<Option<SlotSession>>>) {
-    let vp3d = state.viewport3d.clone();
+fn bind_camera_render_effect(
+    bridge: &ShowcaseRuntimeBridge,
+    sessions: &Rc<RefCell<Option<SlotSession>>>,
+) -> Effect {
+    let br = bridge.clone();
     let sessions_ref = Rc::clone(sessions);
-    let _ = Effect::new(move || {
-        let yaw = vp3d.orbit_yaw.get();
-        let pitch = vp3d.orbit_pitch.get();
-        let dist = vp3d.orbit_dist.get();
-        let scale = vp3d.model_scale.get();
+    Effect::new(move || {
+        let Some(h) = br.viewport3d_handles() else {
+            return;
+        };
+        let yaw = h.orbit_yaw.get();
+        let pitch = h.orbit_pitch.get();
+        let dist = h.orbit_dist.get();
+        let scale = h.model_scale.get();
         if let Some(sess) = sessions_ref.borrow().as_ref() {
             if let Some(gpu) = sess.gpu.borrow_mut().as_mut() {
                 gpu.render(yaw, pitch, dist, scale);
             }
         }
-    });
+    })
 }
 
 fn mount_3d_slot(
     slot_el: &web_sys::Element,
-    state: &ShowcaseState,
+    bridge: &ShowcaseRuntimeBridge,
     sessions: &Rc<RefCell<Option<SlotSession>>>,
     session: &ReactiveSession,
 ) {
@@ -82,28 +90,28 @@ fn mount_3d_slot(
     };
     let alive = Rc::new(Cell::new(true));
     let gpu_slot = Rc::new(RefCell::new(None));
+    let _camera_effect = bind_camera_render_effect(bridge, sessions);
     *sessions.borrow_mut() = Some(SlotSession {
         alive: Rc::clone(&alive),
         gpu: Rc::clone(&gpu_slot),
+        _camera_effect,
     });
 
     let mesh = load_shared_open_model();
     let (vcount, tcount) = (mesh.vertices.len(), mesh.indices.len() / 3);
+    let br_stats = bridge.clone();
     session.enter(|| {
-        state.viewport3d.model_stats.set(format!(
-            "Model: {SHARED_OPEN_MODEL_NAME} (Utah Teapot · {vcount}v / {tcount} tris)"
-        ));
-        state
-            .viewport3d
-            .ecs_telemetry
-            .set("WebGPU / WebGL2 어댑터 초기화 중...".to_string());
+        br_stats.update_viewport_telemetry(
+            format!("Model: {SHARED_OPEN_MODEL_NAME} (Utah Teapot · {vcount}v / {tcount} tris)"),
+            "WebGPU / WebGL2 어댑터 초기화 중...".to_string(),
+        );
     });
     spawn_gpu_mount(
         canvas,
         mesh,
         alive,
         gpu_slot,
-        state.viewport3d.clone(),
+        bridge.clone(),
         session.clone(),
     );
 }
@@ -121,38 +129,51 @@ fn create_slot_canvas(slot_el: &web_sys::Element) -> Option<web_sys::HtmlCanvasE
     Some(canvas)
 }
 
+fn set_ecs_telemetry(sess: &ReactiveSession, bridge: &ShowcaseRuntimeBridge, text: String) {
+    sess.enter(|| {
+        if let Some(h) = bridge
+            .viewport3d_handles()
+            .filter(|h| h.ecs_telemetry.is_alive())
+        {
+            h.ecs_telemetry.set(text);
+        }
+    });
+}
+
 fn spawn_gpu_mount(
     canvas: web_sys::HtmlCanvasElement,
     mesh: LoadedMesh,
     alive: Rc<Cell<bool>>,
     gpu_slot: Rc<RefCell<Option<WebGpu3dState>>>,
-    vp3d: Viewport3dState,
+    bridge: ShowcaseRuntimeBridge,
     sess_async: ReactiveSession,
 ) {
     wasm_bindgen_futures::spawn_local(async move {
         let Some((mut state, backend_label)) = init_wgpu_state(canvas, &mesh).await else {
             if alive.get() {
-                sess_async.enter(|| {
-                    vp3d.ecs_telemetry
-                        .set("3D GPU 컨텍스트 불가 (WebGPU/WebGL2 미지원)".to_string());
-                });
+                set_ecs_telemetry(
+                    &sess_async,
+                    &bridge,
+                    "3D GPU 컨텍스트 불가 (WebGPU/WebGL2 미지원)".to_string(),
+                );
             }
             return;
         };
         if !alive.get() {
             return;
         }
-        sess_async.enter(|| {
-            vp3d.ecs_telemetry
-                .set(format!("{backend_label} 활성 (Hardware Depth24Plus)"));
-        });
-        attach_resize_observer(&mut state, &gpu_slot, &vp3d, &sess_async);
+        set_ecs_telemetry(
+            &sess_async,
+            &bridge,
+            format!("{backend_label} 활성 (Hardware Depth24Plus)"),
+        );
+        attach_resize_observer(&mut state, &gpu_slot, &bridge, &sess_async);
         sess_async.enter(|| {
             state.render(
-                vp3d.orbit_yaw.get_untracked(),
-                vp3d.orbit_pitch.get_untracked(),
-                vp3d.orbit_dist.get_untracked(),
-                vp3d.model_scale.get_untracked(),
+                bridge.viewport_yaw_deg(),
+                bridge.viewport_pitch_deg(),
+                bridge.viewport_dist(),
+                bridge.viewport_model_scale(),
             );
         });
         *gpu_slot.borrow_mut() = Some(state);
@@ -162,21 +183,21 @@ fn spawn_gpu_mount(
 fn attach_resize_observer(
     state: &mut WebGpu3dState,
     gpu_slot: &Rc<RefCell<Option<WebGpu3dState>>>,
-    vp3d: &Viewport3dState,
+    bridge: &ShowcaseRuntimeBridge,
     session: &ReactiveSession,
 ) {
     let gpu_ref = Rc::clone(gpu_slot);
-    let vp3d_ref = vp3d.clone();
+    let br_ref = bridge.clone();
     let sess_ref = session.clone();
     let cb = Closure::wrap(Box::new(move |_: js_sys::Array| {
         if let Some(gpu) = gpu_ref.borrow_mut().as_mut() {
             gpu.resize_to_canvas();
             sess_ref.enter(|| {
                 gpu.render(
-                    vp3d_ref.orbit_yaw.get_untracked(),
-                    vp3d_ref.orbit_pitch.get_untracked(),
-                    vp3d_ref.orbit_dist.get_untracked(),
-                    vp3d_ref.model_scale.get_untracked(),
+                    br_ref.viewport_yaw_deg(),
+                    br_ref.viewport_pitch_deg(),
+                    br_ref.viewport_dist(),
+                    br_ref.viewport_model_scale(),
                 );
             });
         }

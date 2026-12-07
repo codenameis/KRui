@@ -1,0 +1,25 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<ShowcaseStage>
+    <div class="m3-stage-duo-grid">
+        <ShowcaseBox title="Snackbar">
+            <div class="gallery-row">
+                <Button id="reopen-snackbar-btn" variant="filled" onclick={state.reopen_snackbar()}>Show snackbar</Button>
+            </div>
+            <div id="snackbar-demo">
+                <SnackbarControl message={state.snackbar_message} action_label="확인" dismiss_label="닫기" test_id="snackbar-control" on_action={state.on_snackbar_action()} on_dismiss={state.on_snackbar_dismiss()} />
+            </div>
+            <span id="snackbar-action-count" class="gallery-note">스낵바 액션 실행: {state.action_count}회</span>
+        </ShowcaseBox>
+
+        <ShowcaseBox title="Plain &amp; Rich Tooltips">
+            <div class="gallery-row">
+                <Button id="plain-tooltip-btn" variant="outlined" title="Top-Layer(clip: None) 네이티브 호버 툴팁입니다">Hover for plain tooltip</Button>
+                <Tooltip id="rich-tooltip-demo" text="Fast-Path 합성 안내" supporting="transform과 opacity 변경은 Taffy 레이아웃을 다시 계산하지 않고 합성 단계만 갱신합니다." action_label="닫기" open={state.rich_tooltip_open} on_action={state.toggle_rich_tooltip()}>
+                    <Button id="rich-tooltip-trigger" slot="anchor" variant="tonal" onclick={state.toggle_rich_tooltip()}>리치 툴팁 열기/닫기</Button>
+                </Tooltip>
+            </div>
+        </ShowcaseBox>
+    </div>
+</ShowcaseStage>

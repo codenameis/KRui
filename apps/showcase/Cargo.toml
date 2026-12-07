@@ -18,7 +18,7 @@ path = "src/bin/krui-showcase-wasm.rs"
 
 [features]
 default = ["native-engine", "desktop", "tray", "http-assets"]
-native-engine = ["krui/native-engine", "dep:image"]
+native-engine = ["krui/native-engine", "krui-ui/native-engine", "dep:image"]
 http-assets = ["native-engine", "krui/http-assets"]
 desktop = [
     "native-engine",
@@ -30,13 +30,14 @@ desktop = [
 ]
 tray = ["desktop", "krui/tray"]
 preview = ["desktop", "krui/preview", "krui-ui/preview"]
-web-dom = ["krui/web-dom", "dep:krui-web"]
+web-dom = ["krui/web-dom", "krui-ui/web-dom", "dep:krui-web"]
 web-gpu-3d = ["web-dom", "krui/web-gpu-3d", "dep:wgpu", "wgpu/webgl", "dep:wasm-bindgen-futures"]
 
 [dependencies]
 krui = { path = "../..", default-features = false }
+futures-core = "0.3"
 bytemuck = { workspace = true }
-krui-ui = { workspace = true }
+krui-ui = { path = "../../crates/ui", default-features = false }
 krui-web = { workspace = true, optional = true }
 krui-engine-host = { workspace = true, optional = true }
 krui-bevy = { workspace = true, features = ["bevy-ecs"], optional = true }

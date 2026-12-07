@@ -18,16 +18,18 @@ impl WindowEventHooks for NoopHooks {}
 #[state_holder]
 #[derive(Clone)]
 struct SyncLiveVm {
-    label: Signal<String>,
-    save: Callback<()>,
+    pub label: Signal<String>,
 }
 
 impl SyncLiveVm {
     fn new() -> Self {
-        let label = Signal::new("초기값".to_string());
-        let l = label;
-        let save = Callback::new(move |()| l.set("저장됨".to_string()));
-        Self { label, save }
+        Self {
+            label: Signal::new("초기값".to_string()),
+        }
+    }
+
+    pub fn save(&self) {
+        self.label.set("저장됨".to_string());
     }
 }
 
@@ -369,7 +371,10 @@ fn component_call_site_dual_span_tracks_per_instance_and_preserves_slots_and_pic
     let mut session = StudioSession::from_file(&app_path, ArtboardPreset::Desktop1280x800, None)
         .expect("mount app");
     session
-        .apply_studio_command(krui_preview::StudioCommand::SetPickMode { enabled: true }, None)
+        .apply_studio_command(
+            krui_preview::StudioCommand::SetPickMode { enabled: true },
+            None,
+        )
         .expect("enable pick mode");
     let snap = session.snapshot();
     let card_roots: Vec<_> = snap
@@ -378,8 +383,14 @@ fn component_call_site_dual_span_tracks_per_instance_and_preserves_slots_and_pic
         .filter(|r| r.element_id.as_deref() == Some("card-root"))
         .collect();
     assert_eq!(card_roots.len(), 2, "two Card invocations expected");
-    assert_eq!(card_roots[0].call_site.as_ref().map(|c| c.start_line), Some(2));
-    assert_eq!(card_roots[1].call_site.as_ref().map(|c| c.start_line), Some(5));
+    assert_eq!(
+        card_roots[0].call_site.as_ref().map(|c| c.start_line),
+        Some(2)
+    );
+    assert_eq!(
+        card_roots[1].call_site.as_ref().map(|c| c.start_line),
+        Some(5)
+    );
     assert!(source_paths_match(
         card_roots[0].source_file.as_deref(),
         Some(&card_path.to_string_lossy())
@@ -396,7 +407,10 @@ fn component_call_site_dual_span_tracks_per_instance_and_preserves_slots_and_pic
     assert!(session.select_at_source(Some(&app_str), 5, 4));
     let picked_second = session.snapshot().selected.expect("second card selected");
     assert_eq!(picked_second.element_id.as_deref(), Some("card-root"));
-    assert_eq!(picked_second.call_site.as_ref().map(|c| c.start_line), Some(5));
+    assert_eq!(
+        picked_second.call_site.as_ref().map(|c| c.start_line),
+        Some(5)
+    );
 
     assert!(session.select_at_source(Some(&app_str), 3, 6));
     let picked_slot = session.snapshot().selected.expect("slot child selected");

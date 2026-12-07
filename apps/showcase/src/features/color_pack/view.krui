@@ -1,0 +1,9 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<span class="m3-toc-eyebrow">Color pack</span>
+<div id="toc-color-picker" class="m3-color-dot-grid">
+    <for each={pack in state.color_packs} key={pack.id}>
+        <button aria-label="Color pack {pack.name}" class="m3-color-dot m3-color-dot-{pack.slug}" data-active={state.color_pack_index == pack.id} onclick={state.select_color_pack(pack.id)}></button>
+    </for>
+</div>

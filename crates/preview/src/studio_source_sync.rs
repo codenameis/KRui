@@ -58,7 +58,9 @@ pub fn find_live_nodes_at_source(
                 fallback_from_doc_meta(doc_meta, &inspected, eff_file, req_file, line, column)
             }
         }
-        (None, None) => fallback_from_doc_meta(doc_meta, &inspected, eff_file, req_file, line, column),
+        (None, None) => {
+            fallback_from_doc_meta(doc_meta, &inspected, eff_file, req_file, line, column)
+        }
     }
 }
 
@@ -106,18 +108,36 @@ fn find_best_call_site_meta<'a>(
         return None;
     }
     let mut best: Option<(CallSiteRank, &'a InspectorNodeMeta)> = None;
-    for (idx, (depth, meta)) in flatten_doc_meta_with_depth(doc_meta).into_iter().enumerate() {
+    for (idx, (depth, meta)) in flatten_doc_meta_with_depth(doc_meta)
+        .into_iter()
+        .enumerate()
+    {
         let Some(cs) = meta.call_site.as_ref() else {
             continue;
         };
         if !source_paths_match(cs.file.as_deref(), eff_file)
-            || !span_contains(cs.start_line, cs.start_column, cs.end_line, cs.end_column, line, column)
+            || !span_contains(
+                cs.start_line,
+                cs.start_column,
+                cs.end_line,
+                cs.end_column,
+                line,
+                column,
+            )
         {
             continue;
         }
         let exact = cs.file.is_some()
             && req_file.is_some_and(|f| source_paths_match(cs.file.as_deref(), Some(f)));
-        let base = compute_span_rank(exact, cs.start_line, cs.start_column, cs.end_line, cs.end_column, depth, idx);
+        let base = compute_span_rank(
+            exact,
+            cs.start_line,
+            cs.start_column,
+            cs.end_line,
+            cs.end_column,
+            depth,
+            idx,
+        );
         let rank = (base.0, base.1, base.2, base.3, depth, idx);
         if best.is_none_or(|(prev, _)| rank < prev) {
             best = Some((rank, meta));

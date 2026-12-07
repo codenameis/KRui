@@ -1,0 +1,22 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<ShowcaseStage title="Assist · Filter · Input · Suggestion Chips">
+    <div class="m3-stage-row-center">
+        <Chip variant="assist" label="도움말 칩" onclick={state.record_assist_chip()}>
+            <IconLightbulb slot="icon" class="m3-icon-sm" />
+        </Chip>
+        <Chip variant="filter" label="접근성" selected={state.chip_filter_a11y} onclick={state.toggle_chip_a11y()}>
+            <IconCheck slot="icon" class="m3-icon-sm" />
+        </Chip>
+        <Chip variant="filter" label="IME 지원" selected={state.chip_filter_ime} onclick={state.toggle_chip_ime()}>
+            <IconTranslate slot="icon" class="m3-icon-sm" />
+        </Chip>
+        <if test={state.chip_input_visible}>
+            <Chip variant="input" label="제거 가능 칩" removable={true} onclick={state.restore_input_chip()} on_remove={state.remove_input_chip()} />
+        <else>
+            <Button variant="text" onclick={state.restore_input_chip()}>입력 칩 복구</Button>
+        </if>
+        <Chip variant="suggestion" label="Material 추천" onclick={state.select_material_theme()} />
+    </div>
+</ShowcaseStage>

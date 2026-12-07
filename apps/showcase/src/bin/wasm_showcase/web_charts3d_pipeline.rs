@@ -257,17 +257,7 @@ fn build_pipeline(
             cull_mode: None,
             ..Default::default()
         },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Depth24Plus,
-            depth_write_enabled: opaque,
-            depth_compare: if opaque {
-                wgpu::CompareFunction::Less
-            } else {
-                wgpu::CompareFunction::Always
-            },
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }),
+        depth_stencil: Some(pipeline_depth_stencil(opaque)),
         multisample: wgpu::MultisampleState {
             count: sample_count,
             mask: !0,
@@ -276,4 +266,18 @@ fn build_pipeline(
         multiview: None,
         cache: None,
     })
+}
+
+fn pipeline_depth_stencil(opaque: bool) -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: wgpu::TextureFormat::Depth24Plus,
+        depth_write_enabled: opaque,
+        depth_compare: if opaque {
+            wgpu::CompareFunction::Less
+        } else {
+            wgpu::CompareFunction::Always
+        },
+        stencil: wgpu::StencilState::default(),
+        bias: wgpu::DepthBiasState::default(),
+    }
 }

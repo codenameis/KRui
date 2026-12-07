@@ -5,15 +5,13 @@
 
 use krui::*;
 
+#[state_holder]
 #[derive(Clone)]
 struct OrderDeskViewModel {
-    approved_orders: Signal<i32>,
-    item_name: Signal<String>,
-    quantity: Signal<i32>,
-    final_total_text: Computed<String>,
-    approve_order_cmd: Callback<()>,
-    qty_dec_cmd: Callback<()>,
-    qty_inc_cmd: Callback<()>,
+    pub approved_orders: Signal<i32>,
+    pub item_name: Signal<String>,
+    pub quantity: Signal<i32>,
+    pub final_total_text: Computed<String>,
 }
 
 impl OrderDeskViewModel {
@@ -37,9 +35,6 @@ impl OrderDeskViewModel {
                 .collect();
             format!("{}원", rev.chars().rev().collect::<String>())
         });
-        let approve_order_cmd = Callback::new(move |()| approved_orders.update(|n| *n += 1));
-        let qty_dec_cmd = Callback::new(move |()| quantity.update(|q| *q = (*q - 1).max(1)));
-        let qty_inc_cmd = Callback::new(move |()| quantity.update(|q| *q += 1));
         (
             (),
             Self {
@@ -47,11 +42,20 @@ impl OrderDeskViewModel {
                 item_name,
                 quantity,
                 final_total_text,
-                approve_order_cmd,
-                qty_dec_cmd,
-                qty_inc_cmd,
             },
         )
+    }
+
+    pub fn approve_order_cmd(&self) {
+        self.approved_orders.update(|n| *n += 1);
+    }
+
+    pub fn qty_dec_cmd(&self) {
+        self.quantity.update(|q| *q = (*q - 1).max(1));
+    }
+
+    pub fn qty_inc_cmd(&self) {
+        self.quantity.update(|q| *q += 1);
     }
 
     fn mount_studio_view(&self, tree: &mut ViewTree, clock: &mut FrameClock) {
@@ -204,7 +208,7 @@ fn pattern_agnostic_core_supports_mvvm_mvc_and_elm_flux_equally() {
     #[state_holder]
     #[derive(Clone, Debug, PartialEq)]
     struct TodoViewModelState {
-        completed_count: Signal<i32>,
+        pub completed_count: Signal<i32>,
     }
     let vm = TodoViewModelState {
         completed_count: Signal::new(2),
@@ -400,11 +404,10 @@ fn phase6_bindings_transform_inheritance_and_page_transitions() {
     #[state_holder]
     #[derive(Clone, Copy)]
     struct InlineController {
-        qty: Signal<i32>,
+        pub qty: Signal<i32>,
     }
-    #[state_holder]
     impl InlineController {
-        fn add_amount(&self, delta: i32) {
+        pub fn add_amount(&self, delta: i32) {
             self.qty.update(|q| *q += delta);
         }
     }

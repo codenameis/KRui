@@ -37,8 +37,6 @@ mod pseudo_mount;
 mod select_slots;
 mod slots;
 mod slots_events;
-/// Stylesheet diff detection for in-place CSS hot-patching.
-pub mod style_patch;
 /// Artboard viewport presets, drag resize, zoom/pan, and diagnostic banner models.
 pub mod studio_artboard;
 /// Canvas element picking, box-model geometry, and bidirectional inspector overlays.
@@ -47,6 +45,8 @@ pub mod studio_inspector;
 pub mod studio_session;
 /// Bidirectional editor cursor <-> preview node resolution, secondary match outlines, and badge rendering.
 pub mod studio_source_sync;
+/// Stylesheet diff detection for in-place CSS hot-patching.
+pub mod style_patch;
 
 mod studio_shell;
 /// Auto-synthesized `SyntheticRegistry` and standalone `<component>` compiler wrapper.
@@ -75,7 +75,7 @@ pub use krui_compiler::{
     compile_krui_source_with_virtual_buffers, decode_compiled_document, encode_compiled_document,
     encode_compiled_document_with_version, CompileError, CompileOptions, CompileWarning,
     CompileWarningKind, CompiledDirective, CompiledDocument, CompiledInputType, IrCodecError,
-    VersionedIrBundle, VirtualBufferMap, IR_FORMAT_VERSION, IR_WIRE_MAGIC, UnknownComponentPolicy,
+    UnknownComponentPolicy, VersionedIrBundle, VirtualBufferMap, IR_FORMAT_VERSION, IR_WIRE_MAGIC,
 };
 pub use overlay::{decorate_preview_paint_scene, PreviewTcpClient};
 pub use panel_wire::{PanelFrameState, PanelInputEvent, StudioCommand, KRUI_EMBED_PANEL_ENV};

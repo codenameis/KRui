@@ -11,12 +11,21 @@
 )]
 
 mod arena_types;
+mod async_backbone;
+mod async_command;
+#[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
+mod async_local;
+mod async_query;
+mod async_subscription;
+mod async_watch;
+mod binding_field;
 mod callback;
 mod context;
 mod derived;
 mod for_key;
 mod frame_clock;
 mod propagation;
+mod read_signal;
 mod resource;
 mod router;
 mod runtime;
@@ -29,11 +38,16 @@ mod template_scalar;
 pub mod tokio_bridge;
 mod waker;
 
+pub use async_backbone::{AsyncStatus, MaybeSend};
+pub use async_command::{AsyncCommand, CommandPolicy};
+pub use async_query::AsyncQuery;
+pub use async_subscription::AsyncSubscription;
+pub use async_watch::AsyncWatch;
+pub use binding_field::{KruiBindingField, PreviewDefault};
 pub use callback::Callback;
 pub use context::{
-    computed, effect, on_frame, provide_service, provide_shared, resource, signal,
-    try_use_service, try_use_shared, use_navigator, use_service, use_service_or_default,
-    use_shared, with_service,
+    computed, effect, on_frame, provide_service, provide_shared, resource, signal, try_use_service,
+    try_use_shared, use_navigator, use_service, use_service_or_default, use_shared, with_service,
 };
 pub use derived::{Computed, Effect};
 pub use for_key::{KruiEqProbe, KruiFallbackEq, KruiFallbackForKey, KruiForKey, KruiForKeyProbe};
@@ -41,6 +55,7 @@ pub use frame_clock::{
     poll_async_tasks, register_async_poller, register_async_poller_with_retention,
     step_analytical_spring, FastPathTransform, FrameClock, FrameTick,
 };
+pub use read_signal::ReadSignal;
 pub use resource::{register_local_future_spawner, LocalFutureSpawner, Resource};
 pub use router::{Navigator, RouteEntryMeta};
 pub use runtime::{
@@ -171,6 +186,30 @@ impl<T: 'static> Signal<T> {
     /// Returns the underlying `SignalId`.
     pub const fn id(self) -> SignalId {
         self.id
+    }
+
+    /// Returns a zero-overhead read-only [`ReadSignal<T>`] handle backed by this signal.
+    pub const fn read_only(self) -> ReadSignal<T> {
+        ReadSignal::from_signal(self)
+    }
+
+    pub(crate) const fn from_id(id: SignalId) -> Self {
+        Self {
+            id,
+            _marker: PhantomData,
+        }
+    }
+
+    pub(crate) fn try_with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> Option<R> {
+        let can_read = RUNTIME.with(|rt| {
+            let rt_ref = rt.borrow();
+            rt_ref.is_signal_alive(self.id)
+                && !rt_ref.signals[self.id.index as usize].updating_in_place
+        });
+        if !can_read {
+            return None;
+        }
+        Some(self.with_untracked(f))
     }
 
     /// Returns `true` if this signal's slot is still alive (not disposed).

@@ -6,10 +6,19 @@ license.workspace = true
 description = "Official KRui UI kit: headless widget controllers, 47 M3/Tailwind starter components, and pure CSS themes"
 
 [features]
-default = []
-preview = ["krui-ui-types/preview", "krui-patterns/preview", "krui-charts/preview"]
+default = ["native-engine"]
+native-engine = ["krui/native-engine"]
+web-dom = ["krui/web-dom"]
+preview = [
+    "native-engine",
+    "krui/preview",
+    "krui-ui-types/preview",
+    "krui-patterns/preview",
+    "krui-charts/preview",
+]
 
 [dependencies]
+krui = { path = "../..", default-features = false }
 krui-signals = { workspace = true }
 krui-patterns = { workspace = true }
 krui-style = { workspace = true }

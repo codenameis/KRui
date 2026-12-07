@@ -1,0 +1,8 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<span class="m3-toc-eyebrow">Theme pack (F5-F6)</span>
+<div class="m3-theme-mini-grid">
+    <button id="toc-theme-material" class="m3-theme-pill" data-active={state.theme == ThemePack::Material} onclick={state.select_theme(ThemePack::Material)}>Material 3 (M3)</button>
+    <button id="toc-theme-tailwind" class="m3-theme-pill" data-active={state.theme == ThemePack::Tailwind} onclick={state.select_theme(ThemePack::Tailwind)}>Tailwind v4 (TW)</button>
+</div>

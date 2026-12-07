@@ -64,8 +64,7 @@ fn collect_fields_recursive(
         } else {
             format!("{prefix}.{local_name}")
         };
-        let is_nested =
-            meta.role == FieldRole::Nested || meta.value_kind == FieldValueKind::Record;
+        let is_nested = meta.role == FieldRole::Nested || meta.value_kind == FieldValueKind::Record;
         meta.name = full_name.clone();
         out.push(meta);
         if is_nested {
@@ -149,7 +148,12 @@ pub fn collect_document_node_metadata(doc: &CompiledDocument) -> Vec<InspectorNo
         .collect()
 }
 
-fn template_path_key(parent_path: &str, tag: &str, element_id: Option<&str>, sibling_index: usize) -> String {
+fn template_path_key(
+    parent_path: &str,
+    tag: &str,
+    element_id: Option<&str>,
+    sibling_index: usize,
+) -> String {
     StructuralPathKey {
         parent_path,
         tag,
@@ -168,32 +172,48 @@ fn collect_meta_children(nodes: &[CompiledNode], parent_path: &str) -> Vec<Inspe
         .collect()
 }
 
-fn collect_node_meta(node: &CompiledNode, parent_path: &str, sibling_index: usize) -> InspectorNodeMeta {
+fn collect_node_meta(
+    node: &CompiledNode,
+    parent_path: &str,
+    sibling_index: usize,
+) -> InspectorNodeMeta {
     let eid = node.id.as_deref();
     let (path_key, tag, component_scope, children) = match &node.kind {
         CompiledNodeKind::If(cif) => {
             let pk = template_path_key(parent_path, "#if", None, sibling_index);
             let mut ch_out = Vec::new();
             for (br_idx, br) in cif.branches.iter().enumerate() {
-                ch_out.extend(collect_meta_children(&br.children, &format!("{pk}/branch[{br_idx}]")));
+                ch_out.extend(collect_meta_children(
+                    &br.children,
+                    &format!("{pk}/branch[{br_idx}]"),
+                ));
             }
             (pk, "#if".to_string(), node.component_scope.clone(), ch_out)
         }
         CompiledNodeKind::For(cfor) => {
             let pk = template_path_key(parent_path, "#for", None, sibling_index);
             let mut ch_out = collect_meta_children(&cfor.body, &pk);
-            ch_out.extend(collect_meta_children(&cfor.empty_body, &format!("{pk}/empty")));
+            ch_out.extend(collect_meta_children(
+                &cfor.empty_body,
+                &format!("{pk}/empty"),
+            ));
             (pk, "#for".to_string(), node.component_scope.clone(), ch_out)
         }
         CompiledNodeKind::ComponentCall(call) => {
             let pk = template_path_key(parent_path, &call.name, eid, sibling_index);
             let ch_out = collect_meta_children(&call.children, &pk);
-            let scope = node.component_scope.clone().or_else(|| Some(call.name.clone()));
+            let scope = node
+                .component_scope
+                .clone()
+                .or_else(|| Some(call.name.clone()));
             (pk, call.name.clone(), scope, ch_out)
         }
         CompiledNodeKind::Element => {
             let pk = template_path_key(parent_path, node.tag.as_str(), eid, sibling_index);
-            let tag_name = node.custom_tag.clone().unwrap_or_else(|| node.tag.as_str().to_string());
+            let tag_name = node
+                .custom_tag
+                .clone()
+                .unwrap_or_else(|| node.tag.as_str().to_string());
             let ch_out = collect_meta_children(&node.children, &pk);
             (pk, tag_name, node.component_scope.clone(), ch_out)
         }

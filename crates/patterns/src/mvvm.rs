@@ -1,7 +1,7 @@
-//! State-holder dependency extraction primitives (`FromAppState`, `AppStateExt`).
+//! Legacy state-holder dependency extraction helpers (`FromAppState`, `AppStateExt`).
 //!
-//! Business/service holders declare `#[state_holder]` or `#[state_holder(from = AppState)]`
-//! with transparent `Signal<T>`, `Computed<T>`, `Resource<T>`, and `Callback<T>` fields.
+//! New Slim `#[state_holder]` types prefer explicit constructor injection (`State::new(service)`)
+//! and `use_service` inside feature assembly entry points (`features/*/mod.rs`).
 
 use krui_ui_types::AllowFromAppState;
 

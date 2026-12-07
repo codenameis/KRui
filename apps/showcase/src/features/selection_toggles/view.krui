@@ -1,0 +1,22 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<div class="gallery-section">
+    <ShowcaseBulletList first="Checkboxes, switches, radio groups, selects, sliders, and Assist/Filter/Input/Suggestion chips" second="Interactive leap-year calendar DatePicker and 12H/24H TimePicker share pure CSS theme styling" />
+
+    <ShowcaseStage>
+        <div class="m3-stage-duo-grid">
+            <ShowcaseBox title="Checkboxes &amp; Switches">
+                <CheckboxField id="chk-auto-save" label="자동 저장" supporting="편집 시 프리뷰 상태 유지" bind:checked={state.chk_auto_save} />
+                <CheckboxField id="chk-analytics" label="익명 진단 로그" bind:checked={state.chk_analytics} />
+                <Switch id="switch-dark-mode" thumb_id="switch-dark-thumb" label="고대비 미리보기" checked={state.switch_dark} onclick={state.toggle_switch_dark()} />
+                <Switch id="switch-haptic-mode" label="입력 포커스 하이라이트" checked={state.switch_haptic} onclick={state.toggle_switch_haptic()} />
+            </ShowcaseBox>
+
+            <SelectionControlsFeature />
+        </div>
+    </ShowcaseStage>
+
+    <SelectionChipsFeature />
+    <SelectionPickersFeature />
+</div>

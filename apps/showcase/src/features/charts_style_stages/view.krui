@@ -1,0 +1,28 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<div class="gallery-col">
+    <Chart2dControl
+        spec={state.main_spec}
+        dataset={state.main_dataset}
+        theme={state.theme}
+        overlay_id="charts-style-overlay"
+        stage_class="krui-chart-stage-compact"
+        show_legend={false}
+        test_id="charts-style-main"
+    />
+
+    <div class="krui-chart-pair">
+        <Chart2dControl
+            spec={state.donut_spec}
+            dataset={state.donut_dataset}
+            theme={state.theme}
+            stage_class="krui-chart-half krui-chart-stage-compact"
+            with_wheel={false}
+            show_docked_bar={false}
+            show_legend={false}
+            test_id="charts-style-donut"
+        />
+        <StyleRadarStage theme={state.theme} />
+    </div>
+</div>

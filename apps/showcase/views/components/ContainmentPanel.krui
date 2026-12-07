@@ -3,14 +3,14 @@
 
     <ShowcaseStage title="Cards Trio &amp; MICL Native Disclosure">
         <div class="m3-cards-trio-grid">
-            <ShowcaseCardTile id="demo-card-elevated" variant_class="md-card-elevated" label="Elevated" selected={state.components.contain.selected_card == ShowcaseCardKind::Elevated} onclick={state.components.contain.select_card(ShowcaseCardKind::Elevated)} on_more={state.record_action(DemoActionKind::Elevated)} />
-            <ShowcaseCardTile id="demo-card-filled" variant_class="md-card-filled" label="Filled" selected={state.components.contain.selected_card == ShowcaseCardKind::Filled} onclick={state.components.contain.select_card(ShowcaseCardKind::Filled)} on_more={state.record_action(DemoActionKind::Elevated)} />
-            <ShowcaseCardTile id="demo-card-outlined" variant_class="md-card-outlined" label="Outlined" selected={state.components.contain.selected_card == ShowcaseCardKind::Outlined} onclick={state.components.contain.select_card(ShowcaseCardKind::Outlined)} on_more={state.record_action(DemoActionKind::Elevated)} />
+            <ShowcaseCardTile id="demo-card-elevated" variant_class="md-card-elevated" label="Elevated" selected={contain.selected_card == ShowcaseCardKind::Elevated} onclick={contain.select_card(ShowcaseCardKind::Elevated)} on_more={contain.record_card_more()} />
+            <ShowcaseCardTile id="demo-card-filled" variant_class="md-card-filled" label="Filled" selected={contain.selected_card == ShowcaseCardKind::Filled} onclick={contain.select_card(ShowcaseCardKind::Filled)} on_more={contain.record_card_more()} />
+            <ShowcaseCardTile id="demo-card-outlined" variant_class="md-card-outlined" label="Outlined" selected={contain.selected_card == ShowcaseCardKind::Outlined} onclick={contain.select_card(ShowcaseCardKind::Outlined)} on_more={contain.record_card_more()} />
         </div>
         <div class="micl-panel">
             <div id="micl-selectable-card" class="micl-select-card">
                 <span class="gallery-note">MICL :has(input:checked) &amp; light-dark() Selectable Card</span>
-                <input id="micl-card-checkbox" type="checkbox" bind:checked={state.components.contain.micl_card_checked} />
+                <input id="micl-card-checkbox" type="checkbox" bind:checked={contain.micl_card_checked} />
             </div>
             <details id="micl-details-demo" class="micl-details" open="true">
                 <summary id="micl-summary-demo" class="micl-summary">MICL Native &lt;details&gt; &amp; &lt;summary&gt;</summary>
@@ -20,9 +20,9 @@
     </ShowcaseStage>
 
     <ShowcaseStage title="0-Relayout Carousel">
-        <Carousel id="showcase-carousel" offset_px={state.components.contain.carousel.offset_px} title="테마 캐러셀 (0-relayout)" indicator={state.components.contain.carousel.indicator_label} on_prev={state.components.contain.carousel.prev()} on_next={state.components.contain.carousel.next()}>
-            <for each={slide in state.components.contain.carousel_slides} key={slide.id}>
-                <CarouselItem class="carousel-demo-card" title={slide.title} subtitle={slide.subtitle} onclick={state.components.contain.carousel.select(slide.id)} />
+        <Carousel id="showcase-carousel" offset_px={preview_carousel.offset_px} title="테마 캐러셀 (0-relayout)" indicator={preview_carousel.indicator_label} on_prev={contain.record_card_more()} on_next={contain.record_card_more()}>
+            <for each={slide in preview_carousel.slides} key={slide.id}>
+                <CarouselItem class="carousel-demo-card" title={slide.title} subtitle={slide.subtitle} onclick={contain.record_card_more()} />
             </for>
         </Carousel>
     </ShowcaseStage>
@@ -32,8 +32,8 @@
             <ShowcaseBox title="Lists &amp; Dividers">
                 <Divider />
                 <List id="containment-list">
-                    <for each={row in state.components.contain.list_items} key={row.id}>
-                        <ListItem headline={row.headline} supporting={row.supporting} trailing={row.trailing} selected={state.components.contain.selected_card == row.card_kind} onclick={state.components.contain.select_card(row.card_kind)}>
+                    <for each={row in contain.list_items} key={row.id}>
+                        <ListItem headline={row.headline} supporting={row.supporting} trailing={row.trailing} selected={contain.selected_card == row.card_kind} onclick={contain.select_card(row.card_kind)}>
                             <span slot="leading">{row.leading}</span>
                         </ListItem>
                     </for>
@@ -43,17 +43,17 @@
 
             <ShowcaseBox title="Dialogs &amp; Top-Layer Sheets">
                 <div class="gallery-row">
-                    <Button id="open-dialog-btn" variant="filled" onclick={state.overlays.open(ActiveOverlay::SyncDialog)}>Open basic dialog</Button>
-                    <Button id="open-micl-dialog-btn" variant="tonal" onclick={state.components.contain.toggle_micl_dialog()}>Toggle MICL &lt;dialog&gt;</Button>
+                    <Button id="open-dialog-btn" variant="filled" onclick={contain.open_overlay(ActiveOverlay::SyncDialog)}>Open basic dialog</Button>
+                    <Button id="open-micl-dialog-btn" variant="tonal" onclick={contain.toggle_micl_dialog()}>Toggle MICL &lt;dialog&gt;</Button>
                 </div>
                 <div class="gallery-row">
-                    <Button id="open-bottom-sheet-btn" variant="tonal" onclick={state.overlays.open(ActiveOverlay::BottomSheet)}>Open bottom sheet</Button>
-                    <Button id="open-side-sheet-btn" variant="outlined" onclick={state.overlays.open(ActiveOverlay::SideSheet)}>Open side sheet</Button>
+                    <Button id="open-bottom-sheet-btn" variant="tonal" onclick={contain.open_overlay(ActiveOverlay::BottomSheet)}>Open bottom sheet</Button>
+                    <Button id="open-side-sheet-btn" variant="outlined" onclick={contain.open_overlay(ActiveOverlay::SideSheet)}>Open side sheet</Button>
                 </div>
-                <if test={state.components.contain.micl_dialog_open}>
+                <if test={contain.micl_dialog_open}>
                     <dialog id="micl-native-dialog" class="micl-dialog" open="true">
                         <span>Pure HTML &lt;dialog&gt; styled by micl.css (@supports backdrop-filter)</span>
-                        <Button variant="text" onclick={state.components.contain.toggle_micl_dialog()}>닫기</Button>
+                        <Button variant="text" onclick={contain.toggle_micl_dialog()}>닫기</Button>
                     </dialog>
                 </if>
             </ShowcaseBox>

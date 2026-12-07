@@ -279,7 +279,10 @@ fn apply_event_or_binding_attr(
             ),
         ));
     }
-    if matches!(k, "bind-value" | "bind_value" | "bind-checked" | "bind_checked") {
+    if matches!(
+        k,
+        "bind-value" | "bind_value" | "bind-checked" | "bind_checked"
+    ) {
         let canonical = if k.contains("value") {
             "bind:value"
         } else {
@@ -288,9 +291,7 @@ fn apply_event_or_binding_attr(
         return Err(CompileError::at_offset(
             source,
             attr_offset,
-            format!(
-                "Legacy binding syntax `{k}` is removed; use `{canonical}={{...}}`"
-            ),
+            format!("Legacy binding syntax `{k}` is removed; use `{canonical}={{...}}`"),
         ));
     }
     if let Some(slot) = match k {
@@ -364,8 +365,11 @@ fn apply_style_directive_attr(
         ));
     }
     let _ = require_unquoted_braced_template_expr(source, attr_offset, k, v, syntax)?;
-    out.style_directives
-        .push((raw_prop.to_ascii_lowercase(), v.trim().to_string(), attr_offset));
+    out.style_directives.push((
+        raw_prop.to_ascii_lowercase(),
+        v.trim().to_string(),
+        attr_offset,
+    ));
     Ok(true)
 }
 

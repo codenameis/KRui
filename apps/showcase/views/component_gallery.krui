@@ -9,16 +9,16 @@
 <link rel="stylesheet" href="styles/toc.css" />
 <link rel="stylesheet" href="component_gallery.css" />
 
-<div id="component-gallery-root" class="gallery-shell" data-theme={state.theme.theme_slug} data-color={state.theme.color_pack_slug} style:--krui-seed-hue={state.theme.custom_seed_hue_css}>
+<div id="component-gallery-root" class="gallery-shell" data-theme={shell.theme_slug} data-color={shell.color_pack_slug} style:--krui-seed-hue={shell.custom_seed_hue_css}>
     <nav id="main-site-rail" class="m3-site-rail">
         <div class="m3-rail-top">
-            <button id="global-search-trigger" class="m3-rail-search-btn" aria-label="컴포넌트 검색 열기" onclick={state.overlays.open(ActiveOverlay::SearchOverlay)}>
+            <button id="global-search-trigger" class="m3-rail-search-btn" aria-label="컴포넌트 검색 열기" onclick={overlays.open(ActiveOverlay::SearchOverlay)}>
                 <IconSearch />
             </button>
             <div class="m3-rail-group">
-                <button id="nav-page-components" class="m3-rail-btn" data-active={state.nav.page == ShowcasePage::Components} onclick={state.nav.select_page(ShowcasePage::Components)}>
+                <button id="nav-page-components" class="m3-rail-btn" data-active={shell.page == ShowcasePage::Components} onclick={shell.select_page(ShowcasePage::Components)}>
                     <div id="rail-pill-0" class="m3-rail-pill">
-                        <if test={state.nav.page == ShowcasePage::Components}>
+                        <if test={shell.page == ShowcasePage::Components}>
                             <IconAddCircleFill />
                         <else>
                             <IconAddCircle />
@@ -26,9 +26,9 @@
                     </div>
                     <span id="rail-label-0" class="m3-rail-label">Component</span>
                 </button>
-                <button id="nav-page-3d" class="m3-rail-btn" data-active={state.nav.page == ShowcasePage::Viewport3d} onclick={state.nav.select_page(ShowcasePage::Viewport3d)}>
+                <button id="nav-page-3d" class="m3-rail-btn" data-active={shell.page == ShowcasePage::Viewport3d} onclick={shell.select_page(ShowcasePage::Viewport3d)}>
                     <div id="rail-pill-1" class="m3-rail-pill">
-                        <if test={state.nav.page == ShowcasePage::Viewport3d}>
+                        <if test={shell.page == ShowcasePage::Viewport3d}>
                             <IconCodeFill />
                         <else>
                             <IconCode />
@@ -36,9 +36,9 @@
                     </div>
                     <span id="rail-label-1" class="m3-rail-label">3D</span>
                 </button>
-                <button id="nav-page-charts" class="m3-rail-btn" data-active={state.nav.page == ShowcasePage::Charts} onclick={state.nav.select_page(ShowcasePage::Charts)}>
+                <button id="nav-page-charts" class="m3-rail-btn" data-active={shell.page == ShowcasePage::Charts} onclick={shell.select_page(ShowcasePage::Charts)}>
                     <div id="rail-pill-2" class="m3-rail-pill">
-                        <if test={state.nav.page == ShowcasePage::Charts}>
+                        <if test={shell.page == ShowcasePage::Charts}>
                             <IconPagesFill />
                         <else>
                             <IconPages />
@@ -49,24 +49,24 @@
             </div>
         </div>
         <div class="m3-rail-bottom">
-            <button id="rail-motion-toggle" class="m3-rail-circle-btn" aria-label="애니메이션 일시정지 전환" onclick={state.theme.toggle_animations_paused()}>
-                <if test={state.theme.animations_paused}>
+            <button id="rail-motion-toggle" class="m3-rail-circle-btn" aria-label="애니메이션 일시정지 전환" onclick={theme.toggle_animations_paused()}>
+                <if test={theme.animations_paused}>
                     <IconPlayArrow />
                 <else>
                     <IconPause />
                 </if>
             </button>
-            <button id="rail-scheme-mode-btn" class="m3-scheme-pill" onclick={state.theme.cycle_color_scheme_mode()}>
-                <span>{state.theme.color_scheme_label}</span>
+            <button id="rail-scheme-mode-btn" class="m3-scheme-pill" onclick={theme.cycle_color_scheme_mode()}>
+                <span>{theme.color_scheme_label}</span>
             </button>
-            <button id="rail-dark-toggle" class="m3-rail-circle-btn" aria-label="라이트 다크 모드 전환" onclick={state.theme.toggle_dark_mode()}>
-                <if test={state.theme.dark_mode}>
+            <button id="rail-dark-toggle" class="m3-rail-circle-btn" aria-label="라이트 다크 모드 전환" onclick={theme.toggle_dark_mode()}>
+                <if test={theme.color_scheme_mode == ColorSchemeMode::Dark}>
                     <IconLightMode />
                 <else>
                     <IconDarkMode />
                 </if>
             </button>
-            <button id="rail-tray-btn" class="m3-scheme-pill" aria-label="시스템 트레이로 창 숨기기" onclick={state.hide_to_tray()}>
+            <button id="rail-tray-btn" class="m3-scheme-pill" aria-label="시스템 트레이로 창 숨기기" onclick={shell.hide_to_tray()}>
                 <span>Tray</span>
             </button>
         </div>
@@ -75,9 +75,9 @@
     <main id="m3-doc-viewport" class="m3-doc-viewport">
         <div class="m3-doc-canvas">
             <div class="m3-doc-main-col">
-                <if test={state.nav.page == ShowcasePage::Components}>
+                <if test={shell.page == ShowcasePage::Components}>
                     <ComponentsPage />
-                <else-if test={state.nav.page == ShowcasePage::Viewport3d}>
+                <else-if test={shell.page == ShowcasePage::Viewport3d}>
                     <Viewport3dPage />
                 <else>
                     <ChartsPage />
@@ -87,54 +87,54 @@
             <aside id="m3-doc-toc" class="m3-doc-toc">
                 <span class="m3-toc-eyebrow">Theme pack (F5-F6)</span>
                 <div class="m3-theme-mini-grid">
-                    <button id="toc-theme-material" class="m3-theme-pill" data-active={state.theme.theme == ThemePack::Material} onclick={state.theme.select_theme(ThemePack::Material)}>Material 3 (M3)</button>
-                    <button id="toc-theme-tailwind" class="m3-theme-pill" data-active={state.theme.theme == ThemePack::Tailwind} onclick={state.theme.select_theme(ThemePack::Tailwind)}>Tailwind v4 (TW)</button>
+                    <button id="toc-theme-material" class="m3-theme-pill" data-active={theme.theme == ThemePack::Material} onclick={theme.select_theme(ThemePack::Material)}>Material 3 (M3)</button>
+                    <button id="toc-theme-tailwind" class="m3-theme-pill" data-active={theme.theme == ThemePack::Tailwind} onclick={theme.select_theme(ThemePack::Tailwind)}>Tailwind v4 (TW)</button>
                 </div>
 
                 <span class="m3-toc-eyebrow">Color pack</span>
                 <div id="toc-color-picker" class="m3-color-dot-grid">
-                    <for each={pack in state.theme.color_packs} key={pack.id}>
-                        <button aria-label="Color pack {pack.name}" class="m3-color-dot m3-color-dot-{pack.slug}" data-active={state.theme.color_pack_index == pack.id} onclick={state.theme.select_color_pack(pack.id)}></button>
+                    <for each={pack in color_pack.color_packs} key={pack.id}>
+                        <button aria-label="Color pack {pack.name}" class="m3-color-dot m3-color-dot-{pack.slug}" data-active={color_pack.color_pack_index == pack.id} onclick={color_pack.select_color_pack(pack.id)}></button>
                     </for>
                 </div>
 
-                <if test={state.theme.is_custom_color}>
+                <if test={hue.is_custom_color}>
                     <div id="toc-hue-panel" class="m3-hue-panel">
                         <span class="m3-toc-eyebrow">Custom OKLCH Hue</span>
                         <div class="m3-hue-controls">
-                            <button id="toc-hue-dec" class="m3-hue-step-btn" onclick={state.theme.prev_custom_seed_hue()}>-30°</button>
-                            <span id="toc-hue-readout" class="m3-hue-readout">{state.theme.custom_seed_hue}°</span>
-                            <button id="toc-hue-inc" class="m3-hue-step-btn" onclick={state.theme.next_custom_seed_hue()}>+30°</button>
+                            <button id="toc-hue-dec" class="m3-hue-step-btn" onclick={hue.prev_custom_seed_hue()}>-30°</button>
+                            <span id="toc-hue-readout" class="m3-hue-readout">{hue.custom_seed_hue}°</span>
+                            <button id="toc-hue-inc" class="m3-hue-step-btn" onclick={hue.next_custom_seed_hue()}>+30°</button>
                         </div>
-                        <input id="toc-hue-slider" class="m3-hue-slider" type="range" min="0" max="359" step="1" value={state.theme.custom_seed_hue} oninput={state.theme.on_seed_hue_input} />
+                        <input id="toc-hue-slider" class="m3-hue-slider" type="range" min="0" max="359" step="1" value={hue.custom_seed_hue} oninput={hue.on_seed_hue_input} />
                         <div class="m3-hue-chips">
-                            <button id="toc-hue-coral" class="m3-hue-chip" data-active={state.theme.active_hue_preset == SeedHuePreset::Coral} onclick={state.theme.apply_hue_preset(SeedHuePreset::Coral)}>Coral</button>
-                            <button id="toc-hue-mint" class="m3-hue-chip" data-active={state.theme.active_hue_preset == SeedHuePreset::Mint} onclick={state.theme.apply_hue_preset(SeedHuePreset::Mint)}>Mint</button>
-                            <button id="toc-hue-sky" class="m3-hue-chip" data-active={state.theme.active_hue_preset == SeedHuePreset::Sky} onclick={state.theme.apply_hue_preset(SeedHuePreset::Sky)}>Sky</button>
-                            <button id="toc-hue-iris" class="m3-hue-chip" data-active={state.theme.active_hue_preset == SeedHuePreset::Iris} onclick={state.theme.apply_hue_preset(SeedHuePreset::Iris)}>Iris</button>
-                            <button id="toc-hue-magenta" class="m3-hue-chip" data-active={state.theme.active_hue_preset == SeedHuePreset::Magenta} onclick={state.theme.apply_hue_preset(SeedHuePreset::Magenta)}>Magenta</button>
+                            <button id="toc-hue-coral" class="m3-hue-chip" data-active={hue.active_hue_preset == SeedHuePreset::Coral} onclick={hue.apply_hue_preset(SeedHuePreset::Coral)}>Coral</button>
+                            <button id="toc-hue-mint" class="m3-hue-chip" data-active={hue.active_hue_preset == SeedHuePreset::Mint} onclick={hue.apply_hue_preset(SeedHuePreset::Mint)}>Mint</button>
+                            <button id="toc-hue-sky" class="m3-hue-chip" data-active={hue.active_hue_preset == SeedHuePreset::Sky} onclick={hue.apply_hue_preset(SeedHuePreset::Sky)}>Sky</button>
+                            <button id="toc-hue-iris" class="m3-hue-chip" data-active={hue.active_hue_preset == SeedHuePreset::Iris} onclick={hue.apply_hue_preset(SeedHuePreset::Iris)}>Iris</button>
+                            <button id="toc-hue-magenta" class="m3-hue-chip" data-active={hue.active_hue_preset == SeedHuePreset::Magenta} onclick={hue.apply_hue_preset(SeedHuePreset::Magenta)}>Magenta</button>
                         </div>
                     </div>
                 </if>
 
                 <span id="m3-toc-overline" class="m3-toc-eyebrow">Showcase Pages</span>
-                <button id="toc-page-components" class="m3-toc-link" onclick={state.nav.select_page(ShowcasePage::Components)}>Component (47개)</button>
-                <button id="toc-page-3d" class="m3-toc-link" onclick={state.nav.select_page(ShowcasePage::Viewport3d)}>3D Viewport (wgpu · Bevy)</button>
-                <button id="toc-page-charts" class="m3-toc-link" onclick={state.nav.select_page(ShowcasePage::Charts)}>Charts Studio (50K · Pivot · 3D)</button>
+                <button id="toc-page-components" class="m3-toc-link" onclick={shell.select_page(ShowcasePage::Components)}>Component (47개)</button>
+                <button id="toc-page-3d" class="m3-toc-link" onclick={shell.select_page(ShowcasePage::Viewport3d)}>3D Viewport (wgpu · Bevy)</button>
+                <button id="toc-page-charts" class="m3-toc-link" onclick={shell.select_page(ShowcasePage::Charts)}>Charts Studio (50K · Pivot · 3D)</button>
 
                 <div id="gallery-status-banner" class="m3-toc-status">
                     <span class="m3-toc-eyebrow">Activity</span>
-                    <span id="gallery-status-text" class="gallery-note">{state.status_banner}</span>
+                    <span id="gallery-status-text" class="gallery-note">{shell.status_banner}</span>
                 </div>
             </aside>
         </div>
     </main>
 
     <nav id="compact-bottom-nav" class="m3-compact-bottom-bar">
-        <button id="compact-nav-components" class="m3-compact-nav-btn" data-active={state.nav.page == ShowcasePage::Components} onclick={state.nav.select_page(ShowcasePage::Components)}>Component</button>
-        <button id="compact-nav-3d" class="m3-compact-nav-btn" data-active={state.nav.page == ShowcasePage::Viewport3d} onclick={state.nav.select_page(ShowcasePage::Viewport3d)}>3D</button>
-        <button id="compact-nav-charts" class="m3-compact-nav-btn" data-active={state.nav.page == ShowcasePage::Charts} onclick={state.nav.select_page(ShowcasePage::Charts)}>Chart</button>
-        <button id="compact-nav-search" class="m3-compact-nav-btn" onclick={state.overlays.open(ActiveOverlay::SearchOverlay)}>Search</button>
+        <button id="compact-nav-components" class="m3-compact-nav-btn" data-active={shell.page == ShowcasePage::Components} onclick={shell.select_page(ShowcasePage::Components)}>Component</button>
+        <button id="compact-nav-3d" class="m3-compact-nav-btn" data-active={shell.page == ShowcasePage::Viewport3d} onclick={shell.select_page(ShowcasePage::Viewport3d)}>3D</button>
+        <button id="compact-nav-charts" class="m3-compact-nav-btn" data-active={shell.page == ShowcasePage::Charts} onclick={shell.select_page(ShowcasePage::Charts)}>Chart</button>
+        <button id="compact-nav-search" class="m3-compact-nav-btn" onclick={overlays.open(ActiveOverlay::SearchOverlay)}>Search</button>
     </nav>
 
     <ShowcaseOverlays />

@@ -303,9 +303,7 @@ fn compile_if_node(
             children,
         });
     }
-    let mut out = CompiledNode::from_kind(CompiledNodeKind::If(CompiledIf {
-        branches: compiled,
-    }));
+    let mut out = CompiledNode::from_kind(CompiledNodeKind::If(CompiledIf { branches: compiled }));
     apply_node_span(&mut out, source, tag_offset, end_offset, resolved_span);
     Ok(out)
 }

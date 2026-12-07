@@ -1,12 +1,6 @@
 //! 헤드리스 M3 시각 선택기 반응형 컨트롤러 (`TimePickerController`).
 
-use crate::__krui_shim as krui;
-use krui_patterns::state_holder;
 use krui_signals::{batch, Callback, Signal};
-
-const _: fn() = || {
-    let _ = std::mem::size_of::<krui::Signal<()>>();
-};
 
 fn parse_hm(raw: &str) -> Option<(i32, i32)> {
     let mut parts = raw.trim().split(':');
@@ -18,10 +12,9 @@ fn parse_hm(raw: &str) -> Option<(i32, i32)> {
     Some((h, m))
 }
 
-/// M3 `TimePicker`의 시·분·12h/24h 모드·직접 `HH:MM` 입력을 관리하는 헤드리스 컨트롤러.
-#[state_holder]
+/// M3 `TimePicker`의 시·분·12h/24h 모드·직접 `HH:MM` 입력을 관리하는 내부 컨트롤러.
 #[derive(Clone)]
-pub struct TimePickerController {
+pub(crate) struct TimePickerController {
     /// 현재 시 (`0..=23`).
     pub hour24: Signal<i32>,
     /// 현재 분 (`0..=59`).
@@ -40,17 +33,39 @@ pub struct TimePickerController {
     pub hm_value: Signal<String>,
     /// 현재 시각의 한국어 요약 레이블.
     pub formatted_label: Signal<String>,
-    /// `<input oninput={...}>`용 `Callback<String>`.
-    pub on_hm_input_cmd: Callback<String>,
 }
 
-#[state_holder]
 impl TimePickerController {
+    /// `HH:MM` 문자열과 24시간제 여부로 내부 컨트롤러를 생성합니다.
+    pub fn from_hm(raw: &str, is_24h: bool) -> Self {
+        let (h, m) = parse_hm(raw).unwrap_or((9, 30));
+        Self::new(h, m, is_24h)
+    }
+
+    /// 현재 선택된 시각을 `HH:MM` 문자열로 반환합니다.
+    pub fn selected_hm(&self) -> String {
+        format!(
+            "{:02}:{:02}",
+            self.hour24.get_untracked(),
+            self.minute.get_untracked()
+        )
+    }
+
+    /// 외부 바인딩 `HH:MM` 변경을 콜백 재발생 없이 조용히 동기화합니다.
+    pub fn sync_external_hm(&self, raw: &str) {
+        let Some((h, m)) = parse_hm(raw) else {
+            return;
+        };
+        if self.hour24.get_untracked() != h || self.minute.get_untracked() != m {
+            self.set_time(h, m, true);
+        }
+    }
+
     /// 초기 시(`0..=23`), 분(`0..=59`), 24시간제 여부로 새 `TimePickerController`를 생성합니다.
     pub fn new(hour24: i32, minute: i32, is_24h: bool) -> Self {
         let h = hour24.rem_euclid(24);
         let m = minute.rem_euclid(60);
-        let mut ctrl = Self {
+        let ctrl = Self {
             hour24: Signal::new(h),
             minute: Signal::new(m),
             is_24h: Signal::new(is_24h),
@@ -60,13 +75,9 @@ impl TimePickerController {
             period_text: Signal::new(String::new()),
             hm_value: Signal::new(format!("{h:02}:{m:02}")),
             formatted_label: Signal::new(String::new()),
-            on_hm_input_cmd: Callback::noop(),
         };
-        let clone_for_input = ctrl.clone();
-        ctrl.on_hm_input_cmd = Callback::new(move |raw: String| {
-            let _ = clone_for_input.apply_hm_input(&raw);
-        });
         ctrl.sync_formatted();
+        let _ = Callback::<String>::noop();
         ctrl
     }
 
@@ -118,16 +129,6 @@ impl TimePickerController {
     pub fn toggle_24h(&self) {
         self.is_24h.update(|flag| *flag = !*flag);
         self.sync_formatted();
-    }
-
-    /// 자주 쓰는 시·분 프리셋을 한 번에 적용합니다.
-    pub fn select_preset(&self, hour24: i32, minute: i32) {
-        self.set_time(hour24.rem_euclid(24), minute.rem_euclid(60), true);
-    }
-
-    /// `HH:MM` 문자열 입력을 반영합니다 (템플릿 호출용).
-    pub fn set_hm_text(&self, raw: String) {
-        let _ = self.apply_hm_input(&raw);
     }
 
     /// `HH:MM` 입력을 파싱·검증해 시각을 동기화하고 유효하면 `true`를 반환합니다.

@@ -10,35 +10,21 @@ use krui::preview::compile_krui_source;
 use krui::*;
 use std::rc::Rc;
 
-#[state_holder]
-#[derive(Clone, PartialEq)]
+#[derive(KruiValue, Clone, PartialEq)]
 struct ParityItem {
-    id: i32,
-    title: String,
-}
-
-impl TryFromRegistryValue for ParityItem {
-    fn try_from_registry_value(value: &Value) -> Option<Self> {
-        let Value::Record(rec) = value else {
-            return None;
-        };
-        Some(Self {
-            id: rec.get("id")?.as_i64()? as i32,
-            title: rec.get("title")?.as_str()?.to_string(),
-        })
-    }
+    pub id: i32,
+    pub title: String,
 }
 
 #[state_holder]
 #[derive(Clone)]
 struct ParityViewModel {
-    count: Signal<i32>,
-    is_logged_in: Signal<bool>,
-    is_loading: Signal<bool>,
-    user_name: Signal<String>,
-    items: Signal<Vec<ParityItem>>,
-    can_save: Computed<bool>,
-    increment_cmd: Callback<()>,
+    pub count: Signal<i32>,
+    pub is_logged_in: Signal<bool>,
+    pub is_loading: Signal<bool>,
+    pub user_name: Signal<String>,
+    pub items: Signal<Vec<ParityItem>>,
+    pub can_save: Computed<bool>,
 }
 
 impl ParityViewModel {
@@ -58,11 +44,6 @@ impl ParityViewModel {
             },
         ]);
         let can_save = Computed::new(move || count.get() < 4);
-        let increment_cmd = Callback::new(move |()| {
-            if can_save.get_untracked() {
-                count.update(|v| *v += 1);
-            }
-        });
         Self {
             count,
             is_logged_in,
@@ -70,7 +51,12 @@ impl ParityViewModel {
             user_name,
             items,
             can_save,
-            increment_cmd,
+        }
+    }
+
+    pub fn increment_cmd(&self) {
+        if self.can_save.get_untracked() {
+            self.count.update(|v| *v += 1);
         }
     }
 }
@@ -78,13 +64,94 @@ impl ParityViewModel {
 #[state_holder]
 #[derive(Clone)]
 struct BFix2Controller {
-    buy_calls: Signal<i32>,
+    pub buy_calls: Signal<i32>,
 }
 
-#[state_holder]
 impl BFix2Controller {
-    fn buy(&self, qty: i32) {
+    pub fn buy(&self, qty: i32) {
         self.buy_calls.update(|v| *v += qty);
+    }
+}
+
+fn wrap_preflight_vm_registry(vm: ParityViewModel) -> krui_ui_types::MethodOverlayRegistry {
+    let vm_call = vm.clone();
+    krui_ui_types::MethodOverlayRegistry::new(
+        Rc::new(vm),
+        vec![ActionMeta {
+            name: "increment_cmd".to_string(),
+            arg_count: 0,
+        }],
+        move |name, args| {
+            if name != "increment_cmd" {
+                return None;
+            }
+            if !args.is_empty() {
+                return Some(Err(CallError::ArityMismatch {
+                    method: name.to_string(),
+                    expected: 0,
+                    actual: args.len(),
+                }));
+            }
+            vm_call.increment_cmd();
+            Some(Ok(Value::Unit))
+        },
+        |name, args| {
+            if name != "increment_cmd" {
+                return None;
+            }
+            if !args.is_empty() {
+                return Some(Err(CallError::ArityMismatch {
+                    method: name.to_string(),
+                    expected: 0,
+                    actual: args.len(),
+                }));
+            }
+            Some(Ok(Value::Unit))
+        },
+    )
+}
+
+fn wrap_preflight_ctrl_registry(ctrl: BFix2Controller) -> krui_ui_types::MethodOverlayRegistry {
+    let ctrl_call = ctrl.clone();
+    krui_ui_types::MethodOverlayRegistry::new(
+        Rc::new(ctrl),
+        vec![ActionMeta {
+            name: "buy".to_string(),
+            arg_count: 1,
+        }],
+        move |name, args| {
+            let qty = parse_single_i32_arg(name, args)?;
+            match qty {
+                Ok(v) => {
+                    ctrl_call.buy(v);
+                    Some(Ok(Value::Unit))
+                }
+                Err(err) => Some(Err(err)),
+            }
+        },
+        |name, args| parse_single_i32_arg(name, args).map(|r| r.map(|_| Value::Unit)),
+    )
+}
+
+fn parse_single_i32_arg(name: &str, args: &[Value]) -> Option<Result<i32, CallError>> {
+    if name != "buy" {
+        return None;
+    }
+    if args.len() != 1 {
+        return Some(Err(CallError::ArityMismatch {
+            method: name.to_string(),
+            expected: 1,
+            actual: args.len(),
+        }));
+    }
+    match &args[0] {
+        Value::Int(v) => Some(Ok(*v as i32)),
+        other => Some(Err(CallError::TypeMismatch {
+            method: name.to_string(),
+            arg_index: 0,
+            expected: "i32",
+            actual: format!("{other:?}"),
+        })),
     }
 }
 
@@ -149,8 +216,8 @@ fn b_fix_2_eval_parity_signal_arithmetic_checked_overflow_div_zero_and_strict_ty
     )
     .expect("compile signal arithmetic krui");
     let mut scope_reg = ScopeRegistry::new();
-    scope_reg.insert_registry("vm", vm_interp.clone());
-    scope_reg.insert_registry("ctrl", ctrl_interp.clone());
+    scope_reg.insert_registry("vm", wrap_preflight_vm_registry(vm_interp.clone()));
+    scope_reg.insert_registry("ctrl", wrap_preflight_ctrl_registry(ctrl_interp.clone()));
     let reg: RegistryRef = Rc::new(scope_reg);
 
     let mut tree_interp = ViewTree::new();
@@ -237,8 +304,8 @@ fn b_fix_2_atomic_preflight_rollback_preserves_tree_and_reactivity_on_any_invali
         buy_calls: Signal::new(0),
     };
     let mut scope_reg = ScopeRegistry::new();
-    scope_reg.insert_registry("vm", vm.clone());
-    scope_reg.insert_registry("ctrl", ctrl.clone());
+    scope_reg.insert_registry("vm", wrap_preflight_vm_registry(vm.clone()));
+    scope_reg.insert_registry("ctrl", wrap_preflight_ctrl_registry(ctrl.clone()));
     let reg: RegistryRef = Rc::new(scope_reg);
 
     let valid_doc = compile_krui_source(PARITY_KRUI_SRC).expect("valid doc");

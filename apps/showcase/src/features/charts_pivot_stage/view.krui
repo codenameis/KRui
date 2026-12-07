@@ -1,0 +1,22 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<div class="gallery-col">
+    <div class="dev-canvas-toolbar">
+        <PillButton onclick={state.transpose()}>Transpose</PillButton>
+        <PillButton id="pivot-axis-flip" active={state.axis_flipped} onclick={state.toggle_axis_flip()}>축 뒤집기 (X↔Y)</PillButton>
+        <PillButton onclick={state.drill_down()}>Drill Down</PillButton>
+        <PillButton onclick={state.roll_up()}>Roll Up</PillButton>
+        <span class="m3-spec-token">{state.dim_summary}</span>
+        <span class="gallery-note">{state.metric_summary}</span>
+    </div>
+
+    <PivotChartControl
+        table={state.table_arg()}
+        spec={state.spec}
+        theme={state.theme}
+        overlay_id="charts-pivot-overlay"
+        test_id="charts-pivot-control"
+        on_summary={state.on_summary_changed}
+    />
+</div>

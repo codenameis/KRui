@@ -1,0 +1,35 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<if test={state.in_modal}>
+    <div class="m3-search-modal-head">
+        <div class="m3-search-modal-input">
+            <SearchBar id="global-modal-searchbar" placeholder="컴포넌트 이름·카테고리 검색 (예: DatePicker, 캐러셀, Switch)" value={state.search_query} oninput={state.on_search_input} show_clear={state.search_query != ""} on_clear={state.clear_search()} />
+        </div>
+        <Button id="close-search-overlay-btn" variant="tonal" onclick={state.dismiss_modal()}>닫기</Button>
+    </div>
+    <SearchView id="global-modal-searchview" class="m3-search-modal-list" open={true} title="M3 카탈로그 검색 결과 ({state.search_query})">
+        <List>
+            <for each={row in state.search_results} key={row.id}>
+                <ListItem headline={row.name} supporting={row.summary} trailing={row.category} onclick={state.pick_category(row.category_kind)} />
+            </for>
+            <empty>
+                <span class="gallery-note">일치하는 컴포넌트가 없습니다.</span>
+            </empty>
+        </List>
+    </SearchView>
+<else>
+    <div class="gallery-col">
+        <SearchBar id="m3-catalog-searchbar" placeholder="컴포넌트 이름·카테고리 검색 (예: DatePicker, 캐러셀, 한국어)" value={state.search_query} oninput={state.on_search_input} show_clear={state.search_query != ""} on_clear={state.clear_search()} />
+        <SearchView id="m3-catalog-searchview" open={true} title="M3 카탈로그 검색 결과 ({state.search_query})">
+            <List>
+                <for each={row in state.search_results} key={row.id}>
+                    <ListItem headline={row.name} supporting={row.summary} trailing={row.category} onclick={state.pick_category(row.category_kind)} />
+                </for>
+                <empty>
+                    <span class="gallery-note">일치하는 컴포넌트가 없습니다.</span>
+                </empty>
+            </List>
+        </SearchView>
+    </div>
+</if>

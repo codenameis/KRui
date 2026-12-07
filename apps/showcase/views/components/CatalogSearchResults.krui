@@ -1,8 +1,8 @@
 <component name="CatalogSearchResults" id="" class="">
-    <SearchView id={id} class={class} open={true} title="M3 카탈로그 검색 결과 ({state.nav.search_query})">
+    <SearchView id={id} class={class} open={true} title="M3 카탈로그 검색 결과 ({search.search_query})">
         <List>
-            <for each={row in state.nav.search_results} key={row.id}>
-                <ListItem headline={row.name} supporting={row.summary} trailing={row.category} onclick={state.pick_search_category(row.category_kind)} />
+            <for each={row in search.search_results} key={row.id}>
+                <ListItem headline={row.name} supporting={row.summary} trailing={row.category} onclick={search.pick_category(row.category_kind)} />
             </for>
             <empty>
                 <span class="gallery-note">일치하는 컴포넌트가 없습니다.</span>

@@ -143,7 +143,9 @@ pub trait RegistryFieldExt {
         } else {
             FieldRole::Plain
         };
-        let value_kind = val.as_ref().map_or(FieldValueKind::Unknown, infer_value_kind);
+        let value_kind = val
+            .as_ref()
+            .map_or(FieldValueKind::Unknown, infer_value_kind);
         FieldMeta {
             name: name.to_string(),
             role,

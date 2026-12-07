@@ -112,16 +112,7 @@ pub(super) async fn init_wgpu_state(
         .await
         .ok()?;
     let config = configure_surface(&surface, &adapter, &device, pw, ph)?;
-    let sample_count = if adapter.get_info().backend == wgpu::Backend::BrowserWebGpu
-        && adapter
-            .get_texture_format_features(config.format)
-            .flags
-            .sample_count_supported(4)
-    {
-        4
-    } else {
-        1
-    };
+    let sample_count = select_sample_count(&adapter, config.format);
     let state = build_state(
         canvas,
         surface,
@@ -132,6 +123,19 @@ pub(super) async fn init_wgpu_state(
         logical,
     );
     Some((state, backend_label))
+}
+
+fn select_sample_count(adapter: &wgpu::Adapter, format: wgpu::TextureFormat) -> u32 {
+    if adapter.get_info().backend == wgpu::Backend::BrowserWebGpu
+        && adapter
+            .get_texture_format_features(format)
+            .flags
+            .sample_count_supported(4)
+    {
+        4
+    } else {
+        1
+    }
 }
 
 fn build_state(
@@ -259,16 +263,8 @@ impl WebCharts3dGpuState {
             return;
         }
 
-        let frame = match self.surface.get_current_texture() {
-            Ok(f) => f,
-            Err(wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Lost) => {
-                self.surface.configure(&self.device, &self.config);
-                let Ok(retry) = self.surface.get_current_texture() else {
-                    return;
-                };
-                retry
-            }
-            Err(_) => return,
+        let Some(frame) = self.acquire_surface_frame() else {
+            return;
         };
         self.last_render_key = Some(render_key);
         let u_main = pack_chart3d_uniforms(&cam, logical, &spec, is_dark, false);
@@ -283,6 +279,17 @@ impl WebCharts3dGpuState {
             .create_view(&wgpu::TextureViewDescriptor::default());
         self.draw_pass(&frame_view, is_dark, is_surface_floor);
         frame.present();
+    }
+
+    fn acquire_surface_frame(&self) -> Option<wgpu::SurfaceTexture> {
+        match self.surface.get_current_texture() {
+            Ok(f) => Some(f),
+            Err(wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Lost) => {
+                self.surface.configure(&self.device, &self.config);
+                self.surface.get_current_texture().ok()
+            }
+            Err(_) => None,
+        }
     }
 
     fn upload_walls(&mut self, wall_key: WallCacheKey, back_signs: (f32, f32)) {

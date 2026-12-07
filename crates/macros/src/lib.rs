@@ -16,7 +16,9 @@
 )]
 
 mod codegen;
+mod codegen_component_props;
 mod codegen_control_flow;
+mod codegen_controlled;
 mod codegen_directives;
 mod codegen_events;
 mod codegen_rich_text;
@@ -25,11 +27,14 @@ mod component_macro;
 mod expr_vars;
 mod fn_component;
 mod krui_tokens;
+mod krui_value;
 mod media_codegen;
+mod plain_impl_scan;
 mod prop_builder;
 mod registry_codegen;
 mod select_bindings;
 mod state_holder;
+mod state_holder_validate;
 mod static_codegen;
 mod svg_codegen;
 
@@ -62,7 +67,11 @@ pub fn krui(input: TokenStream) -> TokenStream {
         },
     ) {
         Ok(d) => d,
-        Err(e) => return syn::Error::new(span, e.to_string()).to_compile_error().into(),
+        Err(e) => {
+            return syn::Error::new(span, e.to_string())
+                .to_compile_error()
+                .into()
+        }
     };
     match expand_compiled_doc(&doc, span) {
         Ok(ts) => ts.into(),
@@ -106,10 +115,26 @@ pub fn include_krui(input: TokenStream) -> TokenStream {
         }
     };
 
-    match expand_compiled_doc(&doc, lit.span()) {
+    let scanned = plain_impl_scan::scan_sibling_state_file(&full_path);
+    if let Some(ref scanned_state) = scanned {
+        if let Err(err) =
+            plain_impl_scan::validate_no_mut_self_calls(&doc, scanned_state, lit.span())
+        {
+            return err.to_compile_error().into();
+        }
+    }
+
+    match codegen::expand_compiled_doc_with_state(&doc, lit.span(), scanned.as_ref()) {
         Ok(ts) => ts.into(),
         Err(e) => e.to_compile_error().into(),
     }
+}
+
+/// Derives `krui::__private::ui_types` conversion and read-only `Registry` support for `<for>`
+/// row DTO `struct`s and domain `enum`s (`preview`-gated, zero release overhead).
+#[proc_macro_derive(KruiValue)]
+pub fn derive_krui_value(input: TokenStream) -> TokenStream {
+    krui_value::expand_derive_krui_value(input)
 }
 
 /// State-holder attribute macro (`#[state_holder]`) for business/service state and actions.

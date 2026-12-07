@@ -1,11 +1,11 @@
 //! Live `.krui` + `.css` file watcher and IR re-mounter for Dev Preview Mode.
 
 use crate::overlay::{decorate_tree_with_engine, PreviewTcpClient};
+use crate::panel_wire::StudioCommand;
 use crate::protocol::{DeviceFramePreset, PreviewOverlayFlags, PreviewOverlayKind};
+use crate::studio_session::StudioSnapshot;
 use crate::style_patch::try_hot_patch_compiled_styles_in_place;
 pub use crate::watcher_fs::resolve_krui_path;
-use crate::panel_wire::StudioCommand;
-use crate::studio_session::StudioSnapshot;
 use crate::watcher_fs::{
     collect_fingerprints, combine_extra_paths, compile_worker_event, read_initial_doc,
     read_text_with_atomic_retry, WorkerFileEvent,
@@ -276,9 +276,11 @@ impl DevFileWatcher {
 
     /// Returns the latest compiled document received locally or via TCP.
     pub fn last_document(&self) -> Option<&CompiledDocument> {
-        self.last_doc
-            .as_ref()
-            .or_else(|| self.tcp_client.as_ref().and_then(PreviewTcpClient::last_document))
+        self.last_doc.as_ref().or_else(|| {
+            self.tcp_client
+                .as_ref()
+                .and_then(PreviewTcpClient::last_document)
+        })
     }
 
     /// Returns the most recent `CompileError` if a hot-reload failed to compile or read.

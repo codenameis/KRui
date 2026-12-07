@@ -145,7 +145,11 @@ fn eval_template_expr_inner(
     match expr {
         TemplateExpr::Path(segments) => {
             let joined = segments.join(".");
-            registry.get(&joined).ok_or(EvalError::UnknownPath(joined))
+            let val = registry.get(&joined).ok_or(EvalError::UnknownPath(joined))?;
+            Ok(match val {
+                Value::Record(ref rec) => rec.primary_value().unwrap_or(val),
+                other => other,
+            })
         }
         TemplateExpr::EnumVariant(segments) => {
             Ok(Value::Str(segments.last().cloned().unwrap_or_default()))

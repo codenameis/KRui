@@ -56,6 +56,7 @@ pub use chart3d_data::{
     Bar3dData, Camera3d, CameraPreset3d, Chart3dDataset, Chart3dKind, Chart3dSpec, ColorMap3d,
     Hit3d, Scatter3dData, Surface3dData,
 };
+pub use color_pack::ChartColorPack;
 pub use controller::ChartController;
 pub use data::{
     BandColumns, ChartDataset, HeatmapGrid, OhlcColumns, PieSlice, RadarData, SeriesData, XyColumns,
@@ -96,7 +97,6 @@ pub use style::{
     PieStyle, PointMarker, RadarStyle, ReferenceLine, ReferenceZone, ScatterStyle, SeriesSpec,
     SeriesStyle,
 };
-pub use color_pack::ChartColorPack;
 pub use theme::{
     color_to_css, rgba, AxisTokens, ChartTheme, FinancialTokens, InteractionTokens, SurfaceTokens,
 };

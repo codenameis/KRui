@@ -1,34 +1,42 @@
 <ChartCard title="Interactive BI Pivot Engine (DataPivotEngine)" subtitle="Row/Col 차원 선택 · 6종 집계 · 1-Click Transpose · 축 뒤집기(X↔Y) · 7종 차트 전환">
     <div class="dev-canvas-toolbar">
         <span class="m3-spec-val">Rows:</span>
-        <for each={opt in state.charts.pivot.row_options} key={opt.id}>
-            <PillButton active={state.charts.pivot.row_preset == opt.value} onclick={state.charts.pivot.set_row_preset(opt.value)}>{opt.label}</PillButton>
-        </for>
+        <PillButton active={charts_pivot.row_preset == PivotRowPreset::RegionQuarter} onclick={charts_pivot.set_row_preset(PivotRowPreset::RegionQuarter)}>Region / Quarter</PillButton>
+        <PillButton active={charts_pivot.row_preset == PivotRowPreset::CategoryRegion} onclick={charts_pivot.set_row_preset(PivotRowPreset::CategoryRegion)}>Category / Region</PillButton>
+        <PillButton active={charts_pivot.row_preset == PivotRowPreset::ChannelCategory} onclick={charts_pivot.set_row_preset(PivotRowPreset::ChannelCategory)}>Channel / Category</PillButton>
         <span class="m3-spec-val">Col Split:</span>
-        <for each={opt in state.charts.pivot.col_options} key={opt.id}>
-            <PillButton active={state.charts.pivot.col_preset == opt.value} onclick={state.charts.pivot.set_col_preset(opt.value)}>{opt.label}</PillButton>
-        </for>
+        <PillButton active={charts_pivot.col_preset == PivotColPreset::Category} onclick={charts_pivot.set_col_preset(PivotColPreset::Category)}>Category</PillButton>
+        <PillButton active={charts_pivot.col_preset == PivotColPreset::Quarter} onclick={charts_pivot.set_col_preset(PivotColPreset::Quarter)}>Quarter</PillButton>
+        <PillButton active={charts_pivot.col_preset == PivotColPreset::Channel} onclick={charts_pivot.set_col_preset(PivotColPreset::Channel)}>Channel</PillButton>
+        <PillButton active={charts_pivot.col_preset == PivotColPreset::None} onclick={charts_pivot.set_col_preset(PivotColPreset::None)}>None</PillButton>
     </div>
     <div class="dev-canvas-toolbar">
         <span class="m3-spec-val">Agg:</span>
-        <for each={opt in state.charts.pivot.agg_options} key={opt.id}>
-            <PillButton active={state.charts.pivot.agg == opt.value} onclick={state.charts.pivot.set_agg(opt.value)}>{opt.label}</PillButton>
-        </for>
-        <PillButton onclick={state.charts.pivot.transpose()}>Transpose</PillButton>
-        <PillButton id="pivot-axis-flip" active={state.charts.pivot.axis_flipped} onclick={state.charts.pivot.toggle_axis_flip()}>축 뒤집기 (X↔Y)</PillButton>
-        <PillButton onclick={state.charts.pivot.drill_down()}>Drill Down</PillButton>
-        <PillButton onclick={state.charts.pivot.roll_up()}>Roll Up</PillButton>
+        <PillButton active={charts_pivot.agg == PivotAggKind::Sum} onclick={charts_pivot.set_agg(PivotAggKind::Sum)}>Sum</PillButton>
+        <PillButton active={charts_pivot.agg == PivotAggKind::Avg} onclick={charts_pivot.set_agg(PivotAggKind::Avg)}>Avg</PillButton>
+        <PillButton active={charts_pivot.agg == PivotAggKind::Count} onclick={charts_pivot.set_agg(PivotAggKind::Count)}>Count</PillButton>
+        <PillButton active={charts_pivot.agg == PivotAggKind::Min} onclick={charts_pivot.set_agg(PivotAggKind::Min)}>Min</PillButton>
+        <PillButton active={charts_pivot.agg == PivotAggKind::Max} onclick={charts_pivot.set_agg(PivotAggKind::Max)}>Max</PillButton>
+        <PillButton active={charts_pivot.agg == PivotAggKind::Median} onclick={charts_pivot.set_agg(PivotAggKind::Median)}>Median</PillButton>
+        <PillButton onclick={charts_pivot_stage.transpose()}>Transpose</PillButton>
+        <PillButton id="pivot-axis-flip" active={charts_pivot_stage.axis_flipped} onclick={charts_pivot_stage.toggle_axis_flip()}>축 뒤집기 (X↔Y)</PillButton>
+        <PillButton onclick={charts_pivot_stage.drill_down()}>Drill Down</PillButton>
+        <PillButton onclick={charts_pivot_stage.roll_up()}>Roll Up</PillButton>
     </div>
     <div class="dev-canvas-toolbar">
-        <for each={opt in state.charts.pivot.norm_options} key={opt.id}>
-            <PillButton active={state.charts.pivot.norm == opt.value} onclick={state.charts.pivot.set_normalize(opt.value)}>{opt.label}</PillButton>
-        </for>
-        <for each={opt in state.charts.pivot.view_options} key={opt.id}>
-            <PillButton active={state.charts.pivot.view == opt.value} onclick={state.charts.pivot.set_view(opt.value)}>{opt.label}</PillButton>
-        </for>
+        <PillButton active={charts_pivot.norm == PivotNormKind::Raw} onclick={charts_pivot.set_normalize(PivotNormKind::Raw)}>Raw</PillButton>
+        <PillButton active={charts_pivot.norm == PivotNormKind::PctRow} onclick={charts_pivot.set_normalize(PivotNormKind::PctRow)}>% Row</PillButton>
+        <PillButton active={charts_pivot.norm == PivotNormKind::PctTotal} onclick={charts_pivot.set_normalize(PivotNormKind::PctTotal)}>% Total</PillButton>
+        <PillButton active={charts_pivot.view == PivotViewKind::Grouped} onclick={charts_pivot.set_view(PivotViewKind::Grouped)}>Grouped</PillButton>
+        <PillButton active={charts_pivot.view == PivotViewKind::Stacked} onclick={charts_pivot.set_view(PivotViewKind::Stacked)}>Stacked</PillButton>
+        <PillButton active={charts_pivot.view == PivotViewKind::Stacked100} onclick={charts_pivot.set_view(PivotViewKind::Stacked100)}>100%</PillButton>
+        <PillButton active={charts_pivot.view == PivotViewKind::Line} onclick={charts_pivot.set_view(PivotViewKind::Line)}>Line</PillButton>
+        <PillButton active={charts_pivot.view == PivotViewKind::Area} onclick={charts_pivot.set_view(PivotViewKind::Area)}>Area</PillButton>
+        <PillButton active={charts_pivot.view == PivotViewKind::Heatmap} onclick={charts_pivot.set_view(PivotViewKind::Heatmap)}>Heatmap</PillButton>
+        <PillButton active={charts_pivot.view == PivotViewKind::Pie} onclick={charts_pivot.set_view(PivotViewKind::Pie)}>Pie</PillButton>
     </div>
 
-    <ChartDockedBar left="Rows: {state.charts.pivot.controller.row_dim_label} · Cols: {state.charts.pivot.controller.col_dim_label} · {state.charts.pivot.controller.drill_label}" right={state.charts.pivot.controller.summary_label} />
-    <ChartLegendBar items={state.charts.pivot.controller.chart.legend_items} owner={state.charts.pivot} />
-    <InteractiveChartStage overlay_id="charts-pivot-overlay" chart={state.charts.pivot.controller.chart} />
+    <ChartDockedBar left="Rows: {preview_pivot_ctrl.row_dim_label} · Cols: {preview_pivot_ctrl.col_dim_label} · {preview_pivot_ctrl.drill_label}" right={preview_pivot_ctrl.summary_label} />
+    <ChartLegendBar items={preview_pivot_ctrl.chart.legend_items} owner={preview_pivot_ctrl.chart} />
+    <InteractiveChartStage overlay_id="charts-pivot-overlay" chart={preview_pivot_ctrl.chart} />
 </ChartCard>

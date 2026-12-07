@@ -34,7 +34,12 @@ impl Future for ControllableFuture {
     type Output = String;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let maybe_ready = self.harness.borrow().ready_values.get(&self.req_id).cloned();
+        let maybe_ready = self
+            .harness
+            .borrow()
+            .ready_values
+            .get(&self.req_id)
+            .cloned();
         if let Some(val) = maybe_ready {
             self.resolved = true;
             Poll::Ready(val)
@@ -283,7 +288,10 @@ fn keep_alive_router_preserves_state_pauses_on_frame_and_protects_unmounted_node
     assert_eq!(probe.local_snapshot.get(), 2);
     assert_eq!(probe.frame_ticks.get(), 2);
     let old_main_readout = session.tree.find_by_id("main-readout").expect("readout");
-    assert_eq!(session.tree.node_text(old_main_readout).as_deref(), Some("2:10:2"));
+    assert_eq!(
+        session.tree.node_text(old_main_readout).as_deref(),
+        Some("2:10:2")
+    );
 
     // Push Settings -> Main DOM nodes are immediately unmounted, Main route_scope is paused.
     click_id(&mut session, "go-settings");
@@ -496,7 +504,9 @@ fn animate_flip_and_pointer_capture_reorder_without_relayout_during_playback() {
     assert!((rect_b.y - 48.0).abs() < 0.5);
 
     // Drag with pointer capture: moving outside node_a still invokes its pointermove listener.
-    assert!(session.tree.dispatch_pointer_down(rect_a.x + 20.0, rect_a.y + 20.0));
+    assert!(session
+        .tree
+        .dispatch_pointer_down(rect_a.x + 20.0, rect_a.y + 20.0));
     assert!(session.tree.dispatch_pointer_move(250.0, 210.0));
     assert!(captured_moves.get() >= 1);
     let _ = session.step_frame(1.0 / 120.0);
@@ -526,6 +536,9 @@ fn animate_flip_and_pointer_capture_reorder_without_relayout_during_playback() {
     }
     assert_eq!(session.tree.relayout_passes(), relayouts_after_swap);
     assert!(!session.tree.has_active_transitions());
-    let settled_b = session.tree.node_effective_paint(node_b).expect("settled_b");
+    let settled_b = session
+        .tree
+        .node_effective_paint(node_b)
+        .expect("settled_b");
     assert!(settled_b.transform.translate_y.abs() < 0.01);
 }

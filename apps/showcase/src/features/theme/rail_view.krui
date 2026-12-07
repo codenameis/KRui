@@ -1,0 +1,20 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<button id="rail-motion-toggle" class="m3-rail-circle-btn" aria-label="애니메이션 일시정지 전환" onclick={state.toggle_animations_paused()}>
+    <if test={state.animations_paused}>
+        <IconPlayArrow />
+    <else>
+        <IconPause />
+    </if>
+</button>
+<button id="rail-scheme-mode-btn" class="m3-scheme-pill" onclick={state.cycle_color_scheme_mode()}>
+    <span>{state.color_scheme_label}</span>
+</button>
+<button id="rail-dark-toggle" class="m3-rail-circle-btn" aria-label="라이트 다크 모드 전환" onclick={state.toggle_dark_mode()}>
+    <if test={state.color_scheme_mode == ColorSchemeMode::Dark}>
+        <IconLightMode />
+    <else>
+        <IconDarkMode />
+    </if>
+</button>

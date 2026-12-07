@@ -11,8 +11,11 @@ pub const ALL_COMPONENTS_ISOLATE_KEY: &str = "__all__";
 
 const MAX_KIT_SEARCH_DEPTH: usize = 3;
 const LINK_TAG_CAPACITY_HINT: usize = 64;
+const HOST_MARKUP_SCORE_WEIGHT: usize = 200;
 const HOST_KIT_SCORE_WEIGHT: usize = 100;
 const HOST_PRESET_SCORE_WEIGHT: usize = 50;
+const HOST_STYLESHEET_SCORE_WEIGHT: usize = 50;
+const HOST_LINK_SCORE_CAP: usize = 32;
 const SHEET_ITEM_CAPACITY_HINT: usize = 180;
 const SHEET_WRAPPER_CAPACITY_HINT: usize = 160;
 const WIN_UNC_PREFIX: &str = "//?/unc/";
@@ -21,7 +24,8 @@ const HTML_COMMENT_OPEN: &str = "<!--";
 const HTML_COMMENT_CLOSE: &str = "-->";
 const SHEET_CONTAINER_STYLE: &str = "display: flex; flex-direction: column; gap: 16px; padding: 20px; width: 100%; background-color: var(--krui-bg, #fefbff); color: var(--krui-text, #1d1b20);";
 const SHEET_ITEM_STYLE: &str = "display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--krui-border-subtle, #cac4d0); border-radius: 12px; background-color: var(--krui-card, #f8f1f6);";
-const SHEET_LABEL_STYLE: &str = "font-size: 12px; font-weight: 700; color: var(--krui-text-secondary, #49454f);";
+const SHEET_LABEL_STYLE: &str =
+    "font-size: 12px; font-weight: 700; color: var(--krui-text-secondary, #49454f);";
 
 /// Inherited stylesheet/kit links and `:root` theme defaults resolved for a standalone `.krui` file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -259,9 +263,16 @@ fn collect_host_krui_candidates(
         }
         let has_kit = links.iter().any(|(r, _)| r == "krui-kit");
         let has_preset = links.iter().any(|(r, _)| r == "krui-preset");
-        let score = (usize::from(has_kit) * HOST_KIT_SCORE_WEIGHT)
+        let has_stylesheet = links.iter().any(|(r, _)| r == "stylesheet");
+        let has_markup = has_top_level_non_component_markup(&src);
+        if !has_markup && !has_preset && !has_stylesheet {
+            continue;
+        }
+        let score = (usize::from(has_markup) * HOST_MARKUP_SCORE_WEIGHT)
+            + (usize::from(has_kit) * HOST_KIT_SCORE_WEIGHT)
             + (usize::from(has_preset) * HOST_PRESET_SCORE_WEIGHT)
-            + links.len();
+            + (usize::from(has_stylesheet) * HOST_STYLESHEET_SCORE_WEIGHT)
+            + links.len().min(HOST_LINK_SCORE_CAP);
         out.push(HostShellCandidate {
             path: p,
             source: src,
@@ -373,7 +384,12 @@ fn scan_component_line_ranges(source: &str) -> Vec<ComponentLineRange> {
         }
         i = tag_end;
     }
-    push_closed_component(source, source.len().saturating_add(1), &mut current, &mut ranges);
+    push_closed_component(
+        source,
+        source.len().saturating_add(1),
+        &mut current,
+        &mut ranges,
+    );
     ranges
 }
 
@@ -401,9 +417,9 @@ fn find_slotted_components(source: &str) -> BTreeSet<String> {
     for r in ranges {
         let lo = (r.start_line as usize).saturating_sub(1);
         let hi = (r.end_line as usize).min(lines.len());
-        let has_default_slot = lines[lo..hi].iter().any(|l| {
-            l.contains("<slot/>") || l.contains("<slot />") || l.contains("<slot>")
-        });
+        let has_default_slot = lines[lo..hi]
+            .iter()
+            .any(|l| l.contains("<slot/>") || l.contains("<slot />") || l.contains("<slot>"));
         if has_default_slot {
             out.insert(r.name);
         }
@@ -424,7 +440,10 @@ fn has_top_level_non_component_markup(source: &str) -> bool {
                 let lower = tag_name_lower(tag_slice);
                 let self_closing = tag_slice.trim_end().ends_with("/>");
                 let is_closing = lower.starts_with('/');
-                if depth == 0 && !is_closing && !matches!(lower.as_str(), "component" | "style" | "link") {
+                if depth == 0
+                    && !is_closing
+                    && !matches!(lower.as_str(), "component" | "style" | "link")
+                {
                     return true;
                 }
                 if !self_closing && !is_closing && !is_void_tag(&lower) {
@@ -602,8 +621,12 @@ fn comp_eq(a: &Component<'_>, b: &Component<'_>) -> bool {
 }
 
 fn paths_match_lexical(a: &Path, b: &Path) -> bool {
-    let na = lexical_normalize_path(a).to_string_lossy().replace('\\', "/");
-    let nb = lexical_normalize_path(b).to_string_lossy().replace('\\', "/");
+    let na = lexical_normalize_path(a)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let nb = lexical_normalize_path(b)
+        .to_string_lossy()
+        .replace('\\', "/");
     if cfg!(windows) {
         na.eq_ignore_ascii_case(&nb)
     } else {

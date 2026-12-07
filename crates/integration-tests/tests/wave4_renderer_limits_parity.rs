@@ -12,8 +12,8 @@ use krui::{
 #[state_holder]
 #[derive(Clone)]
 struct HitCounter {
-    hits_a: Signal<i32>,
-    hits_b: Signal<i32>,
+    pub hits_a: Signal<i32>,
+    pub hits_b: Signal<i32>,
 }
 
 impl HitCounter {

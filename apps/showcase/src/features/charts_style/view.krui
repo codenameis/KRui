@@ -1,0 +1,36 @@
+<link rel="krui-kit" href="pkg://krui-ui/kit.krui" />
+<link rel="krui-kit" href="../../../views/showcase_kit.krui" />
+
+<ChartCard title="Threshold Color Split · Dashed Curves · 9 Markers · 6 Theme Packs" subtitle="단일 패스 임계값 그라데이션 · 120fps Hover Halo · 6종 테마 실시간 전환">
+    <div class="dev-canvas-toolbar">
+        <span class="m3-spec-val">Theme:</span>
+        <PillButton active={state.theme_preset == StyleThemePreset::Light} onclick={state.select_preset(StyleThemePreset::Light)}>Light</PillButton>
+        <PillButton active={state.theme_preset == StyleThemePreset::Dark} onclick={state.select_preset(StyleThemePreset::Dark)}>Dark</PillButton>
+        <PillButton active={state.theme_preset == StyleThemePreset::TradingKr} onclick={state.select_preset(StyleThemePreset::TradingKr)}>Trading KR</PillButton>
+        <PillButton active={state.theme_preset == StyleThemePreset::TradingUs} onclick={state.select_preset(StyleThemePreset::TradingUs)}>Trading US</PillButton>
+        <PillButton active={state.theme_preset == StyleThemePreset::MinimalPrint} onclick={state.select_preset(StyleThemePreset::MinimalPrint)}>Minimal Print</PillButton>
+        <PillButton active={state.theme_preset == StyleThemePreset::HighContrast} onclick={state.select_preset(StyleThemePreset::HighContrast)}>High Contrast</PillButton>
+    </div>
+    <div class="dev-canvas-toolbar">
+        <PillButton active={state.curve == StyleCurveKind::Linear} onclick={state.set_curve(StyleCurveKind::Linear)}>Linear</PillButton>
+        <PillButton active={state.curve == StyleCurveKind::StepAfter} onclick={state.set_curve(StyleCurveKind::StepAfter)}>StepAfter</PillButton>
+        <PillButton active={state.curve == StyleCurveKind::MonotoneCubic} onclick={state.set_curve(StyleCurveKind::MonotoneCubic)}>MonotoneCubic</PillButton>
+        <PillButton active={state.marker_mode == StyleMarkerMode::Auto} onclick={state.set_marker_vis(StyleMarkerMode::Auto)}>Markers Auto</PillButton>
+        <PillButton active={state.marker_mode == StyleMarkerMode::Always} onclick={state.set_marker_vis(StyleMarkerMode::Always)}>Always</PillButton>
+        <PillButton active={state.marker_mode == StyleMarkerMode::Extrema} onclick={state.set_marker_vis(StyleMarkerMode::Extrema)}>Extrema</PillButton>
+        <PillButton onclick={state.threshold_down()}>Thresh -5</PillButton>
+        <PillButton onclick={state.threshold_up()}>Thresh +5</PillButton>
+    </div>
+    <div class="dev-canvas-toolbar">
+        <span class="m3-spec-val">Tooltip:</span>
+        <PillButton active={state.tooltip_mode == StyleTooltipMode::Both} onclick={state.set_tooltip_mode(StyleTooltipMode::Both)}>Both</PillButton>
+        <PillButton active={state.tooltip_mode == StyleTooltipMode::Floating} onclick={state.set_tooltip_mode(StyleTooltipMode::Floating)}>Floating</PillButton>
+        <PillButton active={state.tooltip_mode == StyleTooltipMode::Docked} onclick={state.set_tooltip_mode(StyleTooltipMode::Docked)}>Docked</PillButton>
+        <span class="m3-spec-val">Minimap:</span>
+        <PillButton id="style-minimap-off" active={state.minimap_mode == ChartMinimapMode::Off} onclick={state.set_minimap_mode(ChartMinimapMode::Off)}>Off</PillButton>
+        <PillButton id="style-minimap-auto" active={state.minimap_mode == ChartMinimapMode::Auto} onclick={state.set_minimap_mode(ChartMinimapMode::Auto)}>Auto</PillButton>
+        <PillButton id="style-minimap-always" active={state.minimap_mode == ChartMinimapMode::Always} onclick={state.set_minimap_mode(ChartMinimapMode::Always)}>Always</PillButton>
+    </div>
+
+    <ChartsStyleStagesFeature theme_preset={state.theme_preset} curve={state.curve} marker_mode={state.marker_mode} tooltip_mode={state.tooltip_mode} minimap_mode={state.minimap_mode} threshold_baseline={state.threshold_baseline} />
+</ChartCard>

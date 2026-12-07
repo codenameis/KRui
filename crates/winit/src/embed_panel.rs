@@ -99,9 +99,7 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
         }
         let base_size = (session.width.max(1), session.height.max(1));
         let mut studio = EmbeddedPanelStudioState::default();
-        studio
-            .viewport
-            .set_custom_size(base_size.0, base_size.1);
+        studio.viewport.set_custom_size(base_size.0, base_size.1);
         if let Some(w) = &watcher {
             studio.sync_doc_meta(w.last_document());
         }

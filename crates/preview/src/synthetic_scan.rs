@@ -175,18 +175,17 @@ fn build_isolated_component_source(source: &str, component_name: &str) -> String
         }
         if bytes[i] == b'<' {
             if let Some((tag_end, tag_slice)) = read_opening_tag_slice(source, i) {
-                advance_tag_for_isolation(
-                    tag_slice,
-                    &mut depth,
-                    &mut keeping_component,
-                    &mut out,
-                );
+                advance_tag_for_isolation(tag_slice, &mut depth, &mut keeping_component, &mut out);
                 i = tag_end;
                 continue;
             }
         }
         let ch = source[i..].chars().next().unwrap_or(' ');
-        out.push(if depth == 0 || keeping_component || ch == '\n' { ch } else { ' ' });
+        out.push(if depth == 0 || keeping_component || ch == '\n' {
+            ch
+        } else {
+            ' '
+        });
         i += ch.len_utf8();
     }
     out.push_str(&format!("\n<{component_name} />\n"));
@@ -202,9 +201,12 @@ fn advance_tag_for_isolation(
     let lower_name = extract_tag_name_lower(tag_slice);
     let self_closing = tag_slice.trim_end().ends_with("/>");
     let is_closing = lower_name.starts_with('/');
-    let is_top_decl = *depth == 0
-        && matches!(lower_name.as_str(), "component" | "style" | "link");
-    push_kept_or_blank(tag_slice, is_top_decl || (*keeping_component && *depth > 0), out);
+    let is_top_decl = *depth == 0 && matches!(lower_name.as_str(), "component" | "style" | "link");
+    push_kept_or_blank(
+        tag_slice,
+        is_top_decl || (*keeping_component && *depth > 0),
+        out,
+    );
     if !self_closing && !is_closing && !is_void_html_tag(&lower_name) {
         if *depth == 0 && lower_name == "component" {
             *keeping_component = true;
@@ -406,9 +408,10 @@ fn scan_element_node(
     for pb in &node.paint_bindings {
         let kind = match pb.slot {
             PaintSlot::FastTransform => SyntheticFieldKind::FastTransform,
-            PaintSlot::Opacity | PaintSlot::ScaleX | PaintSlot::ScaleY | PaintSlot::ScaleUniform => {
-                SyntheticFieldKind::ScaleFloat
-            }
+            PaintSlot::Opacity
+            | PaintSlot::ScaleX
+            | PaintSlot::ScaleY
+            | PaintSlot::ScaleUniform => SyntheticFieldKind::ScaleFloat,
             _ => SyntheticFieldKind::Float,
         };
         scan_expr(
@@ -442,7 +445,10 @@ fn scan_element_events_and_controls(
     mut item_col: Option<&mut SyntheticListSchema>,
     collector: &mut ScanCollector,
 ) {
-    for b_attr in [&node.disabled, &node.required, &node.checked].into_iter().flatten() {
+    for b_attr in [&node.disabled, &node.required, &node.checked]
+        .into_iter()
+        .flatten()
+    {
         if let CompiledBoolAttr::Dynamic { expr, .. } = b_attr {
             scan_expr(
                 expr,
@@ -471,9 +477,16 @@ fn scan_element_events_and_controls(
             );
         }
     }
-    for expr in [&node.on_click, &node.on_focus, &node.on_blur, &node.on_scroll, &node.on_submit, &node.on_reset]
-        .into_iter()
-        .flatten()
+    for expr in [
+        &node.on_click,
+        &node.on_focus,
+        &node.on_blur,
+        &node.on_scroll,
+        &node.on_submit,
+        &node.on_reset,
+    ]
+    .into_iter()
+    .flatten()
     {
         scan_expr(
             expr,
@@ -484,7 +497,10 @@ fn scan_element_events_and_controls(
             collector,
         );
     }
-    for expr in [&node.on_input, &node.on_change, &node.on_keydown].into_iter().flatten() {
+    for expr in [&node.on_input, &node.on_change, &node.on_keydown]
+        .into_iter()
+        .flatten()
+    {
         scan_expr(
             expr,
             SyntheticFieldKind::InputHandler,
@@ -494,9 +510,14 @@ fn scan_element_events_and_controls(
             collector,
         );
     }
-    for expr in [&node.on_pointer_down, &node.on_pointer_up, &node.on_pointer_move, &node.on_context_menu]
-        .into_iter()
-        .flatten()
+    for expr in [
+        &node.on_pointer_down,
+        &node.on_pointer_up,
+        &node.on_pointer_move,
+        &node.on_context_menu,
+    ]
+    .into_iter()
+    .flatten()
     {
         scan_expr(
             expr,
@@ -541,7 +562,11 @@ fn scan_expr(
         TemplateExpr::Path(segs) if !segs.is_empty() => {
             if let Some(schema) = item_col.as_deref_mut() {
                 if segs[0] == schema.item_var && segs.len() >= 2 {
-                    let eff = if hint == SyntheticFieldKind::TextCall { SyntheticFieldKind::String } else { hint };
+                    let eff = if hint == SyntheticFieldKind::TextCall {
+                        SyntheticFieldKind::String
+                    } else {
+                        hint
+                    };
                     schema.fields.entry(segs[1].clone()).or_insert(eff);
                     return;
                 }
@@ -551,26 +576,72 @@ fn scan_expr(
             }
             let path = segs.join(".");
             let kind = normalize_hint(&path, hint);
-            insert_with_priority(&mut collector.out.fields, &mut collector.strengths, kind, strength, path);
+            insert_with_priority(
+                &mut collector.out.fields,
+                &mut collector.strengths,
+                kind,
+                strength,
+                path,
+            );
         }
         TemplateExpr::Unary { op, expr: inner } => {
-            let next_hint = if matches!(op, UnaryOp::Not) { SyntheticFieldKind::Bool } else { SyntheticFieldKind::Int };
-            scan_expr(inner, next_hint, HintStrength::Hard, loop_vars, item_col, collector);
+            let next_hint = if matches!(op, UnaryOp::Not) {
+                SyntheticFieldKind::Bool
+            } else {
+                SyntheticFieldKind::Int
+            };
+            scan_expr(
+                inner,
+                next_hint,
+                HintStrength::Hard,
+                loop_vars,
+                item_col,
+                collector,
+            );
         }
         TemplateExpr::Binary { op, left, right } => {
             let (child_hint, child_strength) = infer_binary_hint(*op, left, right);
-            scan_expr(left, child_hint, child_strength, loop_vars, item_col.as_deref_mut(), collector);
-            scan_expr(right, child_hint, child_strength, loop_vars, item_col, collector);
+            scan_expr(
+                left,
+                child_hint,
+                child_strength,
+                loop_vars,
+                item_col.as_deref_mut(),
+                collector,
+            );
+            scan_expr(
+                right,
+                child_hint,
+                child_strength,
+                loop_vars,
+                item_col,
+                collector,
+            );
         }
-        TemplateExpr::Call { receiver, method, args } => {
-            let full = if receiver.is_empty() { method.clone() } else { format!("{}.{}", receiver.join("."), method) };
+        TemplateExpr::Call {
+            receiver,
+            method,
+            args,
+        } => {
+            let full = if receiver.is_empty() {
+                method.clone()
+            } else {
+                format!("{}.{}", receiver.join("."), method)
+            };
             if hint == SyntheticFieldKind::TextCall {
                 collector.out.text_calls.insert(full);
             } else {
                 collector.out.actions.insert(full);
             }
             for arg in args {
-                scan_expr(arg, SyntheticFieldKind::Int, HintStrength::Heuristic, loop_vars, item_col.as_deref_mut(), collector);
+                scan_expr(
+                    arg,
+                    SyntheticFieldKind::Int,
+                    HintStrength::Heuristic,
+                    loop_vars,
+                    item_col.as_deref_mut(),
+                    collector,
+                );
             }
         }
         _ => {}
@@ -591,7 +662,11 @@ fn normalize_hint(path: &str, hint: SyntheticFieldKind) -> SyntheticFieldKind {
     }
 }
 
-fn infer_binary_hint(op: BinaryOp, left: &TemplateExpr, right: &TemplateExpr) -> (SyntheticFieldKind, HintStrength) {
+fn infer_binary_hint(
+    op: BinaryOp,
+    left: &TemplateExpr,
+    right: &TemplateExpr,
+) -> (SyntheticFieldKind, HintStrength) {
     if matches!(op, BinaryOp::And | BinaryOp::Or)
         || matches!(left, TemplateExpr::Literal(TemplateLit::Bool(_)))
         || matches!(right, TemplateExpr::Literal(TemplateLit::Bool(_)))

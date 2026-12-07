@@ -1,36 +1,39 @@
 <ChartCard title="Threshold Color Split · Dashed Curves · 9 Markers · 6 Theme Packs" subtitle="단일 패스 임계값 그라데이션 · 120fps Hover Halo · 6종 테마 실시간 전환">
     <div class="dev-canvas-toolbar">
         <span class="m3-spec-val">Theme:</span>
-        <for each={opt in state.charts.style.theme_options} key={opt.id}>
-            <PillButton active={state.charts.style.theme_preset == opt.value} onclick={state.charts.style.set_theme(opt.value)}>{opt.label}</PillButton>
-        </for>
+        <PillButton active={charts_style.theme_preset == StyleThemePreset::Light} onclick={charts_style.select_preset(StyleThemePreset::Light)}>Light</PillButton>
+        <PillButton active={charts_style.theme_preset == StyleThemePreset::Dark} onclick={charts_style.select_preset(StyleThemePreset::Dark)}>Dark</PillButton>
+        <PillButton active={charts_style.theme_preset == StyleThemePreset::TradingKr} onclick={charts_style.select_preset(StyleThemePreset::TradingKr)}>Trading KR</PillButton>
+        <PillButton active={charts_style.theme_preset == StyleThemePreset::TradingUs} onclick={charts_style.select_preset(StyleThemePreset::TradingUs)}>Trading US</PillButton>
+        <PillButton active={charts_style.theme_preset == StyleThemePreset::MinimalPrint} onclick={charts_style.select_preset(StyleThemePreset::MinimalPrint)}>Minimal Print</PillButton>
+        <PillButton active={charts_style.theme_preset == StyleThemePreset::HighContrast} onclick={charts_style.select_preset(StyleThemePreset::HighContrast)}>High Contrast</PillButton>
     </div>
     <div class="dev-canvas-toolbar">
-        <for each={opt in state.charts.style.curve_options} key={opt.id}>
-            <PillButton active={state.charts.style.curve == opt.value} onclick={state.charts.style.set_curve(opt.value)}>{opt.label}</PillButton>
-        </for>
-        <for each={opt in state.charts.style.marker_options} key={opt.id}>
-            <PillButton active={state.charts.style.marker_mode == opt.value} onclick={state.charts.style.set_marker_vis(opt.value)}>{opt.label}</PillButton>
-        </for>
-        <PillButton onclick={state.charts.style.threshold_down()}>Thresh -5</PillButton>
-        <PillButton onclick={state.charts.style.threshold_up()}>Thresh +5</PillButton>
+        <PillButton active={charts_style.curve == StyleCurveKind::Linear} onclick={charts_style.set_curve(StyleCurveKind::Linear)}>Linear</PillButton>
+        <PillButton active={charts_style.curve == StyleCurveKind::StepAfter} onclick={charts_style.set_curve(StyleCurveKind::StepAfter)}>StepAfter</PillButton>
+        <PillButton active={charts_style.curve == StyleCurveKind::MonotoneCubic} onclick={charts_style.set_curve(StyleCurveKind::MonotoneCubic)}>MonotoneCubic</PillButton>
+        <PillButton active={charts_style.marker_mode == StyleMarkerMode::Auto} onclick={charts_style.set_marker_vis(StyleMarkerMode::Auto)}>Markers Auto</PillButton>
+        <PillButton active={charts_style.marker_mode == StyleMarkerMode::Always} onclick={charts_style.set_marker_vis(StyleMarkerMode::Always)}>Always</PillButton>
+        <PillButton active={charts_style.marker_mode == StyleMarkerMode::Extrema} onclick={charts_style.set_marker_vis(StyleMarkerMode::Extrema)}>Extrema</PillButton>
+        <PillButton onclick={charts_style.threshold_down()}>Thresh -5</PillButton>
+        <PillButton onclick={charts_style.threshold_up()}>Thresh +5</PillButton>
     </div>
     <div class="dev-canvas-toolbar">
         <span class="m3-spec-val">Tooltip:</span>
-        <for each={opt in state.charts.style.tooltip_options} key={opt.id}>
-            <PillButton active={state.charts.style.tooltip_mode == opt.value} onclick={state.charts.style.set_tooltip_mode(opt.value)}>{opt.label}</PillButton>
-        </for>
+        <PillButton active={charts_style.tooltip_mode == StyleTooltipMode::Both} onclick={charts_style.set_tooltip_mode(StyleTooltipMode::Both)}>Both</PillButton>
+        <PillButton active={charts_style.tooltip_mode == StyleTooltipMode::Floating} onclick={charts_style.set_tooltip_mode(StyleTooltipMode::Floating)}>Floating</PillButton>
+        <PillButton active={charts_style.tooltip_mode == StyleTooltipMode::Docked} onclick={charts_style.set_tooltip_mode(StyleTooltipMode::Docked)}>Docked</PillButton>
         <span class="m3-spec-val">Minimap:</span>
-        <PillButton id="style-minimap-off" active={state.charts.style.minimap_mode == ChartMinimapMode::Off} onclick={state.charts.style.set_minimap_mode(ChartMinimapMode::Off)}>Off</PillButton>
-        <PillButton id="style-minimap-auto" active={state.charts.style.minimap_mode == ChartMinimapMode::Auto} onclick={state.charts.style.set_minimap_mode(ChartMinimapMode::Auto)}>Auto</PillButton>
-        <PillButton id="style-minimap-always" active={state.charts.style.minimap_mode == ChartMinimapMode::Always} onclick={state.charts.style.set_minimap_mode(ChartMinimapMode::Always)}>Always</PillButton>
+        <PillButton id="style-minimap-off" active={charts_style.minimap_mode == ChartMinimapMode::Off} onclick={charts_style.set_minimap_mode(ChartMinimapMode::Off)}>Off</PillButton>
+        <PillButton id="style-minimap-auto" active={charts_style.minimap_mode == ChartMinimapMode::Auto} onclick={charts_style.set_minimap_mode(ChartMinimapMode::Auto)}>Auto</PillButton>
+        <PillButton id="style-minimap-always" active={charts_style.minimap_mode == ChartMinimapMode::Always} onclick={charts_style.set_minimap_mode(ChartMinimapMode::Always)}>Always</PillButton>
     </div>
 
-    <ChartDockedBar left={state.charts.style.main_chart.docked_summary} right={state.charts.style.main_chart.viewport_status} />
-    <InteractiveChartStage overlay_id="charts-style-overlay" stage_class="krui-chart-stage-compact" chart={state.charts.style.main_chart} />
+    <ChartDockedBar left={preview_style_main.docked_summary} right={preview_style_main.viewport_status} />
+    <InteractiveChartStage overlay_id="charts-style-overlay" stage_class="krui-chart-stage-compact" chart={preview_style_main} />
 
     <div class="krui-chart-pair">
-        <InteractiveChartStage stage_class="krui-chart-half krui-chart-stage-compact" with_wheel={false} chart={state.charts.style.donut_chart} />
-        <InteractiveChartStage stage_class="krui-chart-half krui-chart-stage-compact" with_wheel={false} chart={state.charts.style.radar_chart} />
+        <InteractiveChartStage stage_class="krui-chart-half krui-chart-stage-compact" with_wheel={false} chart={preview_style_donut} />
+        <InteractiveChartStage stage_class="krui-chart-half krui-chart-stage-compact" with_wheel={false} chart={preview_style_radar} />
     </div>
 </ChartCard>

@@ -165,6 +165,19 @@ fn mat4_look_at_rh(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> [f32; 16] {
     ]
 }
 
+const MODEL_VERT_ATTRS: [wgpu::VertexAttribute; 2] = [
+    wgpu::VertexAttribute {
+        offset: 0,
+        shader_location: 0,
+        format: wgpu::VertexFormat::Float32x3,
+    },
+    wgpu::VertexAttribute {
+        offset: 12,
+        shader_location: 1,
+        format: wgpu::VertexFormat::Float32x3,
+    },
+];
+
 fn create_model_pipeline(
     device: &wgpu::Device,
     bg_layout: &wgpu::BindGroupLayout,
@@ -180,18 +193,6 @@ fn create_model_pipeline(
         bind_group_layouts: &[bg_layout],
         push_constant_ranges: &[],
     });
-    let attrs = [
-        wgpu::VertexAttribute {
-            offset: 0,
-            shader_location: 0,
-            format: wgpu::VertexFormat::Float32x3,
-        },
-        wgpu::VertexAttribute {
-            offset: 12,
-            shader_location: 1,
-            format: wgpu::VertexFormat::Float32x3,
-        },
-    ];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("Gallery 3D Open Model Pipeline"),
         layout: Some(&layout),
@@ -202,7 +203,7 @@ fn create_model_pipeline(
             buffers: &[wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<MeshVertex>() as wgpu::BufferAddress,
                 step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &attrs,
+                attributes: &MODEL_VERT_ATTRS,
             }],
         },
         fragment: Some(wgpu::FragmentState {
@@ -220,13 +221,7 @@ fn create_model_pipeline(
             cull_mode: None,
             ..Default::default()
         },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Depth32Float,
-            depth_write_enabled: true,
-            depth_compare: wgpu::CompareFunction::Less,
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }),
+        depth_stencil: Some(model_depth_stencil()),
         multisample: wgpu::MultisampleState {
             count: sample_count.max(1),
             mask: !0,
@@ -235,6 +230,16 @@ fn create_model_pipeline(
         multiview: None,
         cache: None,
     })
+}
+
+fn model_depth_stencil() -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: wgpu::TextureFormat::Depth32Float,
+        depth_write_enabled: true,
+        depth_compare: wgpu::CompareFunction::Less,
+        stencil: wgpu::StencilState::default(),
+        bias: wgpu::DepthBiasState::default(),
+    }
 }
 
 fn create_index_bytes(indices: &[u32]) -> Vec<u8> {

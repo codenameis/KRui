@@ -136,14 +136,12 @@ fn sample_large_box_rgba(scene: &PaintScene) -> Option<[u8; 4]> {
             rect,
             background_color,
             ..
-        } if rect.width >= 150.0 && rect.height >= 60.0 && background_color.a > 0 => {
-            Some([
-                background_color.r,
-                background_color.g,
-                background_color.b,
-                background_color.a,
-            ])
-        }
+        } if rect.width >= 150.0 && rect.height >= 60.0 && background_color.a > 0 => Some([
+            background_color.r,
+            background_color.g,
+            background_color.b,
+            background_color.a,
+        ]),
         _ => None,
     })
 }
@@ -266,9 +264,8 @@ fn single_shot_panel_bridge_buffer_update_streams_immediate_krfr_and_studio_sync
     .expect("write studio krui");
 
     let mut bridge = PanelBridgeServer::bind("127.0.0.1:0").expect("bind bridge");
-    let mut host =
-        StandalonePanelStudioHost::start(&krui_path, ArtboardPreset::Hmi800x480, None)
-            .expect("start standalone studio host");
+    let mut host = StandalonePanelStudioHost::start(&krui_path, ArtboardPreset::Hmi800x480, None)
+        .expect("start standalone studio host");
     host.seed_bridge_state(&mut bridge);
 
     let mut client = BridgeTestClient::connect(bridge.local_addr());
@@ -290,7 +287,9 @@ fn single_shot_panel_bridge_buffer_update_streams_immediate_krfr_and_studio_sync
     pump_studio_until(&mut host, &mut bridge, &mut client, |c| {
         !c.frames.is_empty()
             && c.jsons.iter().any(|j| j.contains(r#""kind":"compileOk""#))
-            && c.jsons.iter().any(|j| j.contains(r#""kind":"studioSync""#) && j.contains(r#""reloadCount":1"#))
+            && c.jsons
+                .iter()
+                .any(|j| j.contains(r#""kind":"studioSync""#) && j.contains(r#""reloadCount":1"#))
     });
     let (_, w1, h1, rgba1) = decode_rle_rgba_frame(&client.frames[0]).expect("decode updated krfr");
     assert_eq!((w1, h1), (800, 480));
