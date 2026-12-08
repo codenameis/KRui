@@ -28,8 +28,8 @@ pub(crate) use paint_scene::{
     tooltip_paint,
 };
 pub(crate) use style_bridge::{
-    clip_path_resolve, clip_shape, content_box, flip, keyframes_driver, layout_modes,
-    pointer_vars, pseudo_sync, transitions, transitions_layout,
+    clip_path_resolve, clip_shape, content_box, flip, keyframes_driver, layout_modes, pointer_vars,
+    pseudo_sync, transitions, transitions_layout,
 };
 pub(crate) use style_bridge::{insets, sync};
 
@@ -52,7 +52,6 @@ pub use node::{
     ClickBinding, ClickTarget, FocusOrigin, HoveredCursorKind, ImeState, InputTarget, NodeId,
     ViewFragment,
 };
-pub use router_outlet::{create_router, Router, RouterOutlet};
 pub use pointer_events::{
     prevent_default_wheel, PointerButton, PointerEvent, PointerHandler, PointerTarget, WheelEvent,
     WheelHandler, WheelTarget,
@@ -61,6 +60,7 @@ pub use pointer_events::{
 pub use preview_inspect::InspectedNodeInfo;
 #[cfg(any(feature = "preview", feature = "studio-host"))]
 pub use preview_remount::{normalize_preview_path_key, PreviewSavedNodes, SavedPreviewNode};
+pub use router_outlet::{create_router, Router, RouterOutlet};
 pub use spatial_focus::{next_spatial_focus, FocusableCandidate, SpatialNavDirection};
 pub use touch::{TouchPhaseKind, TOUCH_SLOP_PX};
 pub use touch_calib::{CalibrationPair, TouchCalibrationMatrix};

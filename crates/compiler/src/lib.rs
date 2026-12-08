@@ -57,6 +57,7 @@ use html::parse_html_document;
 use html_lexer::{extract_style_and_typed_links, LinkKind};
 pub use interpolation::parse_interpolated_text_strict;
 pub use ir::{
+    visit_node_template_exprs, visit_nodes_template_exprs, visit_select_children_exprs,
     CompiledAttrBinding, CompiledBoolAttr, CompiledButtonType, CompiledComponentCall,
     CompiledComponentProp, CompiledDirective, CompiledDocument, CompiledDynamicSelectOption,
     CompiledFor, CompiledIf, CompiledIfBranch, CompiledInputType, CompiledNode, CompiledNodeKind,
@@ -65,7 +66,9 @@ pub use ir::{
 };
 use kit_loader::KitRegistry;
 pub use source_loader::VirtualBufferMap;
-use source_loader::{load_linked_and_companion_css, read_text_with_virtual};
+use source_loader::{
+    load_linked_and_companion_css, normalize_virtual_buffers, read_text_with_virtual,
+};
 pub use source_span::{
     find_innermost_node_at_source, line_col_utf16_at, normalize_source_path, source_paths_match,
     span_contains, SourceSpan,
@@ -260,9 +263,12 @@ pub fn compile_krui_source_with_virtual_buffers(
     source: Option<&str>,
     virtual_buffers: &VirtualBufferMap,
 ) -> Result<CompiledDocument, CompileError> {
+    let normalized_vbufs =
+        (!virtual_buffers.is_empty()).then(|| normalize_virtual_buffers(virtual_buffers));
+    let active_vbufs = normalized_vbufs.as_ref().unwrap_or(virtual_buffers);
     let loaded = match source {
         Some(s) => s.to_string(),
-        None => read_text_with_virtual(krui_path, Some(virtual_buffers)).map_err(|e| {
+        None => read_text_with_virtual(krui_path, Some(active_vbufs)).map_err(|e| {
             CompileError::new(
                 1,
                 1,
@@ -274,7 +280,7 @@ pub fn compile_krui_source_with_virtual_buffers(
     compile_krui_with_options(
         &loaded,
         Some(krui_path),
-        Some(virtual_buffers),
+        Some(active_vbufs),
         CompileOptions::default(),
     )
     .map_err(|mut err| {

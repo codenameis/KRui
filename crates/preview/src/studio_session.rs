@@ -169,12 +169,23 @@ impl StudioSession {
             self.diagnostic = Some(banner.clone());
             banner
         })?;
-        if self.default_theme != ctx.default_theme {
+        let prev_theme = self.default_theme.clone();
+        if prev_theme != ctx.default_theme {
             self.default_theme = ctx.default_theme;
             self.tree
                 .set_root_attribute("data-theme", self.default_theme.as_deref());
         }
-        self.apply_compiled_doc(doc, Some(source.to_string()))
+        match self.apply_compiled_doc(doc, Some(source.to_string())) {
+            Ok(kind) => Ok(kind),
+            Err(banner) => {
+                if self.default_theme != prev_theme {
+                    self.default_theme = prev_theme;
+                    self.tree
+                        .set_root_attribute("data-theme", self.default_theme.as_deref());
+                }
+                Err(banner)
+            }
+        }
     }
 
     /// Switches this studio session to a new `.krui` file without recreating the process or renderer.
@@ -192,43 +203,62 @@ impl StudioSession {
                 message: format!("Failed to read `{}`: {e}", new_path.display()),
                 recovery_active: false,
             };
-            self.source_path = Some(new_path.to_path_buf());
             self.diagnostic = Some(banner.clone());
             banner
         })?;
-        self.source_path = Some(new_path.to_path_buf());
-        self.manual_isolate = isolate_component
+        let next_manual_isolate = isolate_component
             .as_deref()
             .is_some_and(|s| !s.trim().is_empty());
+        let (doc, ctx) = compile_studio_krui_with_context(
+            Some(new_path),
+            &src,
+            vbufs,
+            isolate_component.as_deref(),
+        )
+        .map_err(|err| {
+            let banner = DiagnosticBannerState::from_compile_error(&err, Some(new_path));
+            self.diagnostic = Some(banner.clone());
+            banner
+        })?;
+        let next_syn = self
+            .synthetic
+            .as_ref()
+            .map(|_| Rc::new(SyntheticRegistry::from_document(&doc)));
+        let next_reg = next_syn
+            .as_ref()
+            .map_or_else(|| self.registry.clone(), |s| s.clone() as RegistryRef);
+        let prev_theme = self.default_theme.clone();
+        self.tree
+            .set_root_attribute("data-theme", ctx.default_theme.as_deref());
+        if let Err(err) = reload_studio_document_unchecked(&mut self.tree, &doc, next_reg.clone()) {
+            self.tree
+                .set_root_attribute("data-theme", prev_theme.as_deref());
+            let banner = DiagnosticBannerState::from_compile_error(&err, Some(new_path));
+            self.diagnostic = Some(banner.clone());
+            return Err(banner);
+        }
+        self.source_path = Some(new_path.to_path_buf());
+        self.manual_isolate = next_manual_isolate;
         self.artboard.set_isolated_component(isolate_component);
         let prev_pick_mode = self.inspector.pick_mode;
         self.inspector = StudioInspectorState {
             pick_mode: prev_pick_mode,
             ..StudioInspectorState::default()
         };
-        let (doc, ctx) = compile_studio_krui_with_context(
-            Some(new_path),
-            &src,
-            vbufs,
-            self.artboard.isolated_component.as_deref(),
-        )
-        .map_err(|err| {
-            let banner = DiagnosticBannerState::from_compile_error(&err, Some(new_path));
-            self.last_source = src.clone();
-            self.available_components = list_declared_components(&src);
-            self.diagnostic = Some(banner.clone());
-            banner
-        })?;
-        if self.synthetic.is_some() {
-            let fresh = Rc::new(SyntheticRegistry::from_document(&doc));
-            self.registry = fresh.clone();
+        if let Some(fresh) = next_syn {
+            self.registry = next_reg;
             self.synthetic = Some(fresh);
         }
         self.default_theme = ctx.default_theme;
-        self.tree
-            .set_root_attribute("data-theme", self.default_theme.as_deref());
-        self.last_doc = None;
-        self.apply_compiled_doc(doc, Some(src))
+        self.reload_count += 1;
+        self.diagnostic = None;
+        self.doc_meta = collect_document_node_metadata(&doc);
+        self.available_components = list_declared_components(&src);
+        self.last_source = src;
+        self.last_doc = Some(doc);
+        self.inspector.rebind_after_reload(&self.tree);
+        self.relayout_now();
+        Ok(StudioReloadKind::FullRemount)
     }
 
     /// Applies an already-compiled document, preserving synthetic values and clearing diagnostics.

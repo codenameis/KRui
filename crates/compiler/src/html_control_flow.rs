@@ -2,7 +2,8 @@
 
 use crate::html::{
     consume_closing_tag, err_at, is_if_separator_at, parse_html_nodes, parse_tag_open,
-    skip_whitespace_and_comments, AttrSyntax, RawAttr, RawHtmlNode, RawIfBranch, RawTemplateDef,
+    skip_whitespace_and_comments, AttrSyntax, HtmlParseState, RawAttr, RawHtmlNode, RawIfBranch,
+    RawTemplateDef,
 };
 use crate::html_lexer::{collapse_ascii_ws, scan_template_expr_hole, scan_text_until_tag};
 use crate::interpolation::{
@@ -35,7 +36,7 @@ pub(crate) fn parse_if_construct(
     attrs: Vec<RawAttr>,
     sc: bool,
     tag_offset: usize,
-    in_text_flow: bool,
+    state: HtmlParseState,
 ) -> Result<RawHtmlNode, CompileError> {
     let first_cond = extract_test_cond(input, "if", tag_offset, &attrs)?;
     if sc {
@@ -51,8 +52,9 @@ pub(crate) fn parse_if_construct(
     }
     let (mut branches, mut current_cond, mut seen_else) = (Vec::new(), Some(first_cond), false);
     let ptag = Some(("if", tag_offset));
+    let child_state = state.child(state.in_text_flow);
     loop {
-        let children = parse_html_nodes(input, cursor, ptag, true, in_text_flow)?;
+        let children = parse_html_nodes(input, cursor, ptag, true, child_state)?;
         branches.push(RawIfBranch {
             condition: current_cond.take(),
             children,
@@ -108,23 +110,18 @@ pub(crate) fn parse_for_construct(
     attrs: Vec<RawAttr>,
     sc: bool,
     tag_offset: usize,
-    in_text_flow: bool,
+    state: HtmlParseState,
 ) -> Result<RawHtmlNode, CompileError> {
     let (item_var, list_expr, key_expr) = extract_for_header_attrs(input, tag_offset, attrs)?;
+    let child_state = state.child(state.in_text_flow);
     let body = if sc {
         Vec::new()
     } else {
-        let ch = parse_html_nodes(
-            input,
-            cursor,
-            Some(("for", tag_offset)),
-            false,
-            in_text_flow,
-        )?;
+        let ch = parse_html_nodes(input, cursor, Some(("for", tag_offset)), false, child_state)?;
         consume_closing_tag(input, cursor, "for", false)?;
         ch
     };
-    let empty_body = parse_optional_empty_block(input, cursor, in_text_flow)?;
+    let empty_body = parse_optional_empty_block(input, cursor, child_state)?;
     Ok(RawHtmlNode::For {
         tag_offset,
         end_offset: *cursor,
@@ -205,7 +202,7 @@ fn extract_for_header_attrs(
 fn parse_optional_empty_block(
     input: &str,
     cursor: &mut usize,
-    in_text_flow: bool,
+    child_state: HtmlParseState,
 ) -> Result<Vec<RawHtmlNode>, CompileError> {
     let saved = *cursor;
     skip_whitespace_and_comments(input, cursor)?;
@@ -220,7 +217,7 @@ fn parse_optional_empty_block(
         }
         if !e_sc {
             let empty_body =
-                parse_html_nodes(input, cursor, Some(("empty", e_off)), false, in_text_flow)?;
+                parse_html_nodes(input, cursor, Some(("empty", e_off)), false, child_state)?;
             consume_closing_tag(input, cursor, "empty", false)?;
             return Ok(empty_body);
         }
@@ -264,13 +261,20 @@ pub(crate) fn is_valid_slot_name(name: &str) -> bool {
 pub(crate) fn parse_component_definition(
     input: &str,
     cursor: &mut usize,
+    state: HtmlParseState,
 ) -> Result<RawTemplateDef, CompileError> {
     let (_, attrs, sc, tag_offset) = parse_tag_open(input, cursor)?;
     let (comp_name, default_props) = extract_component_header_attrs(input, tag_offset, attrs)?;
     let body = if sc {
         Vec::new()
     } else {
-        let ch = parse_html_nodes(input, cursor, Some(("component", tag_offset)), false, false)?;
+        let ch = parse_html_nodes(
+            input,
+            cursor,
+            Some(("component", tag_offset)),
+            false,
+            state.child(false),
+        )?;
         consume_closing_tag(input, cursor, "component", false)?;
         ch
     };
@@ -352,7 +356,7 @@ pub(crate) fn parse_component_node(
     attributes: Vec<RawAttr>,
     sc: bool,
     tag_offset: usize,
-    in_text_flow: bool,
+    state: HtmlParseState,
 ) -> Result<RawHtmlNode, CompileError> {
     if !is_valid_component_name(&name) {
         return Err(err_at(
@@ -369,7 +373,7 @@ pub(crate) fn parse_component_node(
             cursor,
             Some((&name, tag_offset)),
             false,
-            in_text_flow,
+            state.child(state.in_text_flow),
         )?;
         consume_closing_tag(input, cursor, &name, true)?;
         ch
@@ -390,6 +394,7 @@ pub(crate) fn parse_slot_node(
     attrs: Vec<RawAttr>,
     sc: bool,
     tag_offset: usize,
+    state: HtmlParseState,
 ) -> Result<RawHtmlNode, CompileError> {
     let name = match attrs.as_slice() {
         [] => None,
@@ -415,7 +420,13 @@ pub(crate) fn parse_slot_node(
     let fallback = if sc {
         Vec::new()
     } else {
-        let ch = parse_html_nodes(input, cursor, Some(("slot", tag_offset)), false, false)?;
+        let ch = parse_html_nodes(
+            input,
+            cursor,
+            Some(("slot", tag_offset)),
+            false,
+            state.child(false),
+        )?;
         consume_closing_tag(input, cursor, "slot", false)?;
         ch
     };
@@ -434,12 +445,14 @@ pub(crate) fn parse_element_body_and_close(
     tag: HtmlTag,
     close_tag_name: &str,
     tag_offset: usize,
+    state: HtmlParseState,
 ) -> Result<(String, usize, Vec<RawHtmlNode>), CompileError> {
     let (content_start, elem_tf, ptag) = (
         *cursor,
         tag.is_text_flow_container(),
         Some((close_tag_name, tag_offset)),
     );
+    let child_state = state.child(elem_tf);
     let (mut text_content, mut text_offset, mut children) =
         (String::new(), content_start, Vec::new());
     skip_whitespace_and_comments(input, cursor)?;
@@ -449,7 +462,7 @@ pub(crate) fn parse_element_body_and_close(
         let mut after_text = next_lt;
         skip_whitespace_and_comments(input, &mut after_text)?;
         if input[after_text..].starts_with("</") {
-            let trimmed = input[content_start..next_lt].trim();
+            let trimmed = input[text_offset..next_lt].trim();
             text_content = if matches!(tag, HtmlTag::Textarea | HtmlTag::Pre) {
                 trimmed.to_string()
             } else {
@@ -458,11 +471,11 @@ pub(crate) fn parse_element_body_and_close(
             *cursor = after_text;
         } else {
             *cursor = content_start;
-            children = parse_html_nodes(input, cursor, ptag, false, elem_tf)?;
+            children = parse_html_nodes(input, cursor, ptag, false, child_state)?;
         }
     } else if !input[*cursor..].starts_with("</") {
         *cursor = content_start;
-        children = parse_html_nodes(input, cursor, ptag, false, elem_tf)?;
+        children = parse_html_nodes(input, cursor, ptag, false, child_state)?;
     }
     consume_closing_tag(input, cursor, close_tag_name, false)?;
     Ok((text_content, text_offset, children))

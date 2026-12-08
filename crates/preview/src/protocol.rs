@@ -330,7 +330,12 @@ impl PreviewTcpServer {
     /// Accepts any pending incoming client connections and replays the latest protocol handshake,
     /// device frame, active debug overlays, and IR/error state.
     pub fn accept_pending(&mut self) {
+        const MAX_PREVIEW_CLIENTS: usize = 32;
         while let Ok((stream, _)) = self.listener.accept() {
+            if self.clients.len() >= MAX_PREVIEW_CLIENTS {
+                drop(stream);
+                continue;
+            }
             let mut conn = FramedTcpConnection::new(stream);
             let _ = conn.send(&PreviewCommand::Hello {
                 protocol_version: PREVIEW_PROTOCOL_VERSION,

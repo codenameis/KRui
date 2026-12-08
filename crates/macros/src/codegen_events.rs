@@ -348,7 +348,9 @@ fn emit_action_binding(
     };
     match expr {
         TemplateExpr::Path(segs)
-            if segs.len() >= 2 && !is_loop_var(&segs[0], loop_vars) && is_unit_action =>
+            if segs.len() >= 2
+                && segs.first().is_some_and(|s| !is_loop_var(s, loop_vars))
+                && is_unit_action =>
         {
             let split = segs.len() - 1;
             let recv_expr = TemplateExpr::Path(segs[..split].to_vec());
@@ -370,7 +372,7 @@ fn emit_action_binding(
                 });
             }})
         }
-        TemplateExpr::Path(segs) if !is_loop_var(&segs[0], loop_vars) => {
+        TemplateExpr::Path(segs) if segs.first().is_some_and(|s| !is_loop_var(s, loop_vars)) => {
             let expr_tokens = emit_template_expr(expr, span, loop_vars)?;
             Ok(quote! {
                 __tree.#path_method(__node_id, (#expr_tokens).clone());

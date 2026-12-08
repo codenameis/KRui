@@ -37,21 +37,31 @@ impl EmbeddedPanelStudioState {
         session: &mut EngineSession,
         base_size: &mut (u32, u32),
         has_device_frame: bool,
-    ) -> bool {
+    ) -> Result<bool, String> {
         if cmds.is_empty() {
-            return false;
+            return Ok(false);
         }
         let reg_ref = session.tree.preview_registry();
         let fallback_reg = ScopeRegistry::new();
         let reg_dyn: &dyn Registry = reg_ref.as_deref().unwrap_or(&fallback_reg as &dyn Registry);
         let mut any_changed = false;
+        let mut first_err: Option<String> = None;
         for cmd in cmds {
-            if self.apply_one(cmd, session, reg_dyn, base_size, has_device_frame) {
-                any_changed = true;
+            match self.apply_one(cmd, session, reg_dyn, base_size, has_device_frame) {
+                Ok(true) => any_changed = true,
+                Ok(false) => {}
+                Err(err) => {
+                    if first_err.is_none() {
+                        first_err = Some(err);
+                    }
+                }
             }
             self.dirty_sync = true;
         }
-        any_changed
+        if let Some(err) = first_err {
+            return Err(err);
+        }
+        Ok(any_changed)
     }
 
     fn apply_one(
@@ -61,77 +71,77 @@ impl EmbeddedPanelStudioState {
         reg: &dyn Registry,
         base_size: &mut (u32, u32),
         has_device_frame: bool,
-    ) -> bool {
+    ) -> Result<bool, String> {
         match cmd {
-            StudioCommand::RequestSync => true,
+            StudioCommand::RequestSync => Ok(true),
             StudioCommand::SetPreset { slug } => {
-                let Some(preset) = ArtboardPreset::parse(&slug) else {
-                    return false;
-                };
+                let preset = ArtboardPreset::parse(&slug)
+                    .ok_or_else(|| format!("Unknown artboard preset `{slug}`"))?;
                 self.viewport.set_preset(preset);
                 apply_viewport_size(&self.viewport, session, base_size, has_device_frame);
-                true
+                Ok(true)
             }
             StudioCommand::SetCustomSize { width, height } => {
                 self.viewport.set_custom_size(width, height);
                 apply_viewport_size(&self.viewport, session, base_size, has_device_frame);
-                true
+                Ok(true)
             }
-            StudioCommand::SetZoom { zoom } => self.viewport.set_zoom(zoom),
-            StudioCommand::SetRenderScale { scale } => self.viewport.set_render_scale(scale),
-            StudioCommand::Pan { dx, dy } => self.viewport.pan_by(dx, dy),
+            StudioCommand::SetZoom { zoom } => Ok(self.viewport.set_zoom(zoom)),
+            StudioCommand::SetRenderScale { scale } => Ok(self.viewport.set_render_scale(scale)),
+            StudioCommand::Pan { dx, dy } => Ok(self.viewport.pan_by(dx, dy)),
             StudioCommand::ResetView => {
                 self.viewport.reset_view();
-                true
+                Ok(true)
             }
             StudioCommand::IsolateComponent { name } => {
                 self.viewport.set_isolated_component(name);
-                true
+                Ok(true)
             }
             StudioCommand::SetPickMode { enabled } => {
                 self.inspector.set_pick_mode(enabled);
-                true
+                Ok(true)
             }
-            StudioCommand::HoverAt { x, y } => self
+            StudioCommand::HoverAt { x, y } => Ok(self
                 .viewport
                 .canvas_to_artboard(x, y)
-                .is_some_and(|(ax, ay)| self.inspector.hover_at(&session.tree, ax, ay).is_some()),
+                .is_some_and(|(ax, ay)| self.inspector.hover_at(&session.tree, ax, ay).is_some())),
             StudioCommand::PickAt { x, y } => {
                 if let Some((ax, ay)) = self.viewport.canvas_to_artboard(x, y) {
                     let _ = self.inspector.pick_at(&session.tree, ax, ay);
-                    true
+                    Ok(true)
                 } else {
-                    false
+                    Ok(false)
                 }
             }
             StudioCommand::SelectNodePath { path_key } => {
                 self.inspector
                     .select_by_path_key(&session.tree, path_key.as_deref());
-                true
+                Ok(true)
             }
             StudioCommand::SelectAtSource { file, line, column } => {
-                self.inspector.select_at_source(
+                Ok(self.inspector.select_at_source(
                     &self.doc_meta,
                     &session.tree,
                     None,
                     file.as_deref(),
                     line,
                     column,
-                )
+                ))
             }
             StudioCommand::MutateField { path, kind, value } => {
-                session.reactive_session.enter(|| {
-                    if let Ok(parsed) = parse_studio_field_value(&kind, &value) {
-                        mutate_registry_field(reg, &path, parsed).is_ok()
-                    } else {
-                        false
-                    }
-                })
+                let parsed = parse_studio_field_value(&kind, &value)?;
+                session
+                    .reactive_session
+                    .enter(|| mutate_registry_field(reg, &path, parsed).map(|_| true))
+                    .map_err(|e| e.to_string())
             }
             StudioCommand::InvokeAction { path } => session
                 .reactive_session
-                .enter(|| invoke_registry_action(reg, &path, &[]).is_ok()),
-            StudioCommand::PushListItem { .. } | StudioCommand::PopListItem { .. } => false,
+                .enter(|| invoke_registry_action(reg, &path, &[]).map(|_| true))
+                .map_err(|e| e.to_string()),
+            StudioCommand::PushListItem { .. } | StudioCommand::PopListItem { .. } => {
+                Err("List item synthesis is not supported in live Rust preview hosts".to_string())
+            }
         }
     }
 

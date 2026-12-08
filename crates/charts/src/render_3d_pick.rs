@@ -99,22 +99,6 @@ pub(crate) fn pick_3d_from_buffer_with_bounds(
     }
 }
 
-/// Analytical nearest-sample fallback when no rendered raster buffer is available.
-pub fn pick_3d_point(
-    dataset: &Chart3dDataset,
-    camera: &Camera3d,
-    size: Size,
-    cursor_px: [f32; 2],
-) -> Option<Hit3d> {
-    pick_3d_point_with_bounds(
-        dataset,
-        dataset_value_bounds(dataset),
-        camera,
-        size,
-        cursor_px,
-    )
-}
-
 /// Analytical nearest-sample pick evaluated against explicit `(v_min, v_max)` bounds.
 pub(crate) fn pick_3d_point_with_bounds(
     dataset: &Chart3dDataset,

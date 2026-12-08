@@ -404,32 +404,56 @@ fn parse_flat_json_object(raw: &str) -> Result<HashMap<String, JsonVal>, String>
         let (val, after_val) = parse_json_val(raw, i)?;
         out.insert(key, val);
         i = skip_ws(bytes, after_val);
-        if bytes.get(i) == Some(&b',') {
-            i = skip_ws(bytes, i + 1);
-        } else {
-            break;
+        match bytes.get(i) {
+            Some(&b',') => {
+                i = skip_ws(bytes, i + 1);
+                if bytes.get(i) == Some(&b'}') || i >= bytes.len() {
+                    return Err("Trailing `,` in JSON object".to_string());
+                }
+            }
+            Some(&b'}') => break,
+            _ => return Err(format!("Expected `,` or `}}` at byte {i}")),
         }
     }
+    if bytes.get(i) != Some(&b'}') {
+        return Err("Expected closing `}` in JSON object".to_string());
+    }
+    let end = skip_ws(bytes, i + 1);
+    if end != bytes.len() {
+        return Err(format!("Unexpected trailing data at byte {end}"));
+    }
     Ok(out)
+}
+
+fn is_json_delim(bytes: &[u8], idx: usize) -> bool {
+    bytes
+        .get(idx)
+        .is_none_or(|b| matches!(b, b',' | b'}' | b' ' | b'\t' | b'\r' | b'\n'))
 }
 
 fn parse_json_val(raw: &str, start: usize) -> Result<(JsonVal, usize), String> {
     let bytes = raw.as_bytes();
     match bytes.get(start) {
         Some(&b'"') => parse_json_string(raw, start).map(|(s, n)| (JsonVal::Str(s), n)),
-        Some(_) if raw[start..].starts_with("true") => Ok((JsonVal::Bool(true), start + 4)),
-        Some(_) if raw[start..].starts_with("false") => Ok((JsonVal::Bool(false), start + 5)),
-        Some(_) if raw[start..].starts_with("null") => Ok((JsonVal::Null, start + 4)),
+        Some(_) if raw[start..].starts_with("true") && is_json_delim(bytes, start + 4) => {
+            Ok((JsonVal::Bool(true), start + 4))
+        }
+        Some(_) if raw[start..].starts_with("false") && is_json_delim(bytes, start + 5) => {
+            Ok((JsonVal::Bool(false), start + 5))
+        }
+        Some(_) if raw[start..].starts_with("null") && is_json_delim(bytes, start + 4) => {
+            Ok((JsonVal::Null, start + 4))
+        }
         Some(&b) if b == b'-' || b.is_ascii_digit() => {
             let mut end = start;
-            while end < bytes.len()
-                && !matches!(bytes[end], b',' | b'}' | b' ' | b'\t' | b'\r' | b'\n')
-            {
+            while end < bytes.len() && !is_json_delim(bytes, end) {
                 end += 1;
             }
             let num: f64 = raw[start..end]
                 .parse()
-                .map_err(|_| format!("Invalid number `{}`", &raw[start..end]))?;
+                .ok()
+                .filter(|v: &f64| v.is_finite())
+                .ok_or_else(|| format!("Invalid number `{}`", &raw[start..end]))?;
             Ok((JsonVal::Num(num), end))
         }
         _ => Err(format!("Unexpected JSON token at byte {start}")),
@@ -518,5 +542,9 @@ mod tests {
             parse_studio_cmd_json(r#"{"cmd":"setRenderScale","scale":2.5}"#).ok(),
             Some(StudioCommand::SetRenderScale { scale: 2.5 })
         );
+        assert!(parse_studio_cmd_json(r#"{"cmd":"resetView""#).is_err());
+        assert!(parse_studio_cmd_json(r#"{"cmd":"resetView"} extra"#).is_err());
+        assert!(parse_studio_cmd_json(r#"{"cmd":"setPickMode","enabled":trueish}"#).is_err());
+        assert!(parse_studio_cmd_json(r#"{"cmd":"resetView",}"#).is_err());
     }
 }

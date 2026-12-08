@@ -180,7 +180,7 @@ pub(crate) fn register_session_frame_callback(callback: impl FnMut(f32) + 'stati
 
 fn run_session_frame_callbacks(dt_seconds: f32) {
     let sess = active_session();
-    let mut taken = {
+    let taken = {
         let mut list = std::mem::take(&mut *sess.inner.frame_callbacks.borrow_mut());
         list.retain(|entry| is_scope_alive(entry.scope_id));
         list
@@ -188,23 +188,49 @@ fn run_session_frame_callbacks(dt_seconds: f32) {
     if taken.is_empty() {
         return;
     }
-    for entry in &mut taken {
-        if is_scope_alive(entry.scope_id) && !crate::is_scope_paused(entry.scope_id) {
-            let scope = crate::Scope::from_id(entry.scope_id);
-            let cb = &mut entry.callback;
-            scope.run(|| cb(dt_seconds));
+
+    struct FrameCallbackRestoreGuard<'a> {
+        sess: &'a crate::session_hub::ReactiveSession,
+        remaining: std::vec::IntoIter<ScopedDtCallback>,
+        processed: Vec<ScopedDtCallback>,
+    }
+    impl Drop for FrameCallbackRestoreGuard<'_> {
+        fn drop(&mut self) {
+            if let Ok(mut list) = self.sess.inner.frame_callbacks.try_borrow_mut() {
+                let newly_added = std::mem::take(&mut *list);
+                self.processed.extend(
+                    self.remaining
+                        .by_ref()
+                        .filter(|e| is_scope_alive(e.scope_id)),
+                );
+                self.processed.extend(
+                    newly_added
+                        .into_iter()
+                        .filter(|e| is_scope_alive(e.scope_id)),
+                );
+                *list = std::mem::take(&mut self.processed);
+            }
         }
     }
-    if let Ok(mut list) = sess.inner.frame_callbacks.try_borrow_mut() {
-        let newly_added = std::mem::take(&mut *list);
-        taken.retain(|entry| is_scope_alive(entry.scope_id));
-        taken.extend(
-            newly_added
-                .into_iter()
-                .filter(|entry| is_scope_alive(entry.scope_id)),
-        );
-        *list = taken;
+
+    let cap = taken.len();
+    let mut guard = FrameCallbackRestoreGuard {
+        sess: &sess,
+        remaining: taken.into_iter(),
+        processed: Vec::with_capacity(cap),
     };
+    for mut entry in guard.remaining.by_ref() {
+        if is_scope_alive(entry.scope_id) {
+            if !crate::is_scope_paused(entry.scope_id) {
+                let scope = crate::Scope::from_id(entry.scope_id);
+                let cb = &mut entry.callback;
+                scope.run(|| cb(dt_seconds));
+            }
+            if is_scope_alive(entry.scope_id) {
+                guard.processed.push(entry);
+            }
+        }
+    }
 }
 
 struct ScopedFrameCallback {
@@ -278,7 +304,6 @@ impl FrameClock {
 
     /// Returns `true` if any non-disposed animation driver is currently active.
     pub fn has_active_animations(&self) -> bool {
-        let _ = poll_async_tasks();
         self.active_checks.iter().any(|entry| {
             is_scope_alive(entry.scope_id)
                 && !crate::is_scope_paused(entry.scope_id)
@@ -328,6 +353,21 @@ impl FrameClock {
         frequency_hz: f32,
         duration_seconds: f32,
     ) -> (Signal<FastPathTransform>, Signal<bool>) {
+        let amp = if amplitude_px.is_finite() {
+            amplitude_px
+        } else {
+            0.0
+        };
+        let freq = if frequency_hz.is_finite() {
+            frequency_hz
+        } else {
+            0.0
+        };
+        let dur = if duration_seconds.is_finite() {
+            duration_seconds.max(MIN_ANIM_DURATION_SECONDS)
+        } else {
+            MIN_ANIM_DURATION_SECONDS
+        };
         let transform_sig = Signal::new_frame_driven(FastPathTransform::IDENTITY);
         let trigger_sig = Signal::new(false);
         let remaining_cell = Rc::new(Cell::new(0.0_f32));
@@ -342,7 +382,7 @@ impl FrameClock {
         self.on_frame(move |tick| {
             let mut remaining = remaining_cell.get();
             if trigger_sig.get_untracked() {
-                remaining = duration_seconds.max(MIN_ANIM_DURATION_SECONDS);
+                remaining = dur;
                 trigger_sig.set(false);
             }
 
@@ -353,13 +393,12 @@ impl FrameClock {
                     transform_sig.set_if_changed(FastPathTransform::IDENTITY);
                     return;
                 }
-                let dur = duration_seconds.max(MIN_ANIM_DURATION_SECONDS);
                 let progress = 1.0 - (remaining / dur);
                 let decay = (1.0 - progress).powi(2);
-                let phase = progress * duration_seconds * frequency_hz * std::f32::consts::TAU;
-                let dx = phase.sin() * amplitude_px * decay;
+                let phase = progress * dur * freq * std::f32::consts::TAU;
+                let dx = phase.sin() * amp * decay;
                 let dy = (phase * SHAKE_VERTICAL_FREQ_RATIO).cos()
-                    * (amplitude_px * SHAKE_VERTICAL_AMP_RATIO)
+                    * (amp * SHAKE_VERTICAL_AMP_RATIO)
                     * decay;
                 transform_sig.set(FastPathTransform {
                     translate_x: dx,
@@ -383,6 +422,13 @@ impl FrameClock {
         offset_y: f32,
         duration_seconds: f32,
     ) -> (Signal<FastPathTransform>, Signal<bool>) {
+        let ox = if offset_x.is_finite() { offset_x } else { 0.0 };
+        let oy = if offset_y.is_finite() { offset_y } else { 0.0 };
+        let dur = if duration_seconds.is_finite() {
+            duration_seconds.max(MIN_ANIM_DURATION_SECONDS)
+        } else {
+            MIN_ANIM_DURATION_SECONDS
+        };
         let transform_sig = Signal::new_frame_driven(FastPathTransform::IDENTITY);
         let trigger_sig = Signal::new(false);
         let remaining_cell = Rc::new(Cell::new(0.0_f32));
@@ -397,7 +443,7 @@ impl FrameClock {
         self.on_frame(move |tick| {
             let mut remaining = remaining_cell.get();
             if trigger_sig.get_untracked() {
-                remaining = duration_seconds.max(MIN_ANIM_DURATION_SECONDS);
+                remaining = dur;
                 trigger_sig.set(false);
             }
 
@@ -408,11 +454,11 @@ impl FrameClock {
                     transform_sig.set_if_changed(FastPathTransform::IDENTITY);
                     return;
                 }
-                let t = 1.0 - (remaining / duration_seconds.max(MIN_ANIM_DURATION_SECONDS));
+                let t = 1.0 - (remaining / dur);
                 let envelope = (t * std::f32::consts::PI).sin();
                 transform_sig.set(FastPathTransform {
-                    translate_x: offset_x * envelope,
-                    translate_y: offset_y * envelope,
+                    translate_x: ox * envelope,
+                    translate_y: oy * envelope,
                     ..FastPathTransform::IDENTITY
                 });
             } else {

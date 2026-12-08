@@ -9,47 +9,47 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
 
-pub mod chart3d_controller;
-pub mod chart3d_data;
+mod chart3d_controller;
+mod chart3d_data;
 mod chart3d_interaction;
-pub mod color_pack;
-pub mod controller;
+mod color_pack;
+mod controller;
 mod controller_ops;
-pub mod data;
-pub mod decimate;
-pub mod hit_test;
-pub mod ids;
-pub mod indicators;
-pub mod market_pivot;
-pub mod mesh3d;
+mod data;
+mod decimate;
+mod hit_test;
+mod ids;
+mod indicators;
+mod market_pivot;
+mod mesh3d;
 mod mesh3d_primitives;
-pub mod pane;
-pub mod pivot_controller;
-pub mod pivot_data;
-pub mod pivot_engine;
+mod pane;
+mod pivot_controller;
+mod pivot_data;
+mod pivot_engine;
 #[cfg(feature = "preview")]
-pub mod preview;
+mod preview;
 mod raster3d;
 mod raster3d_tri;
-pub mod render_3d;
+mod render_3d;
 mod render_3d_chrome;
 mod render_3d_pick;
 mod render_3d_scene;
-pub mod render_axes;
-pub mod render_bars_candles;
-pub mod render_cartesian;
+mod render_axes;
+mod render_bars_candles;
+mod render_cartesian;
 mod render_heatmap;
 mod render_minimap;
-pub mod render_non_cartesian;
-pub mod render_overlay;
-pub mod scale;
-pub mod scratch;
-pub mod shader3d_wgsl;
+mod render_non_cartesian;
+mod render_overlay;
+mod scale;
+mod scratch;
+mod shader3d_wgsl;
 mod shading3d;
-pub mod style;
-pub mod theme;
-pub mod tooltip;
-pub mod viewport;
+mod style;
+mod theme;
+mod tooltip;
+mod viewport;
 
 pub use chart3d_controller::Chart3dController;
 pub use chart3d_data::{

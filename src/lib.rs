@@ -32,7 +32,7 @@ pub mod web {
 }
 
 #[cfg(all(feature = "http-assets", not(target_arch = "wasm32")))]
-pub mod http_asset_loader;
+mod http_asset_loader;
 
 #[cfg(all(feature = "http-assets", not(target_arch = "wasm32")))]
 pub use http_asset_loader::HttpAssetLoader;

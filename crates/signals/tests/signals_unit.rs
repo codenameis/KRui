@@ -478,3 +478,62 @@ fn deferred_effect_coalesces_dirty_notifications_and_disposes_cleanly() {
     assert_eq!(dirty_hits.get(), 10);
     assert_eq!(debug_stats(), baseline);
 }
+
+#[test]
+fn frame_clock_shake_nan_and_negative_duration_do_not_spin() {
+    reset_reactive_runtime();
+    let mut clock = FrameClock::new();
+    let (tx, trigger) = clock.shake(f32::NAN, f32::INFINITY, -5.0);
+    trigger.set(true);
+    assert!(clock.has_active_animations());
+    let _ = clock.tick(1.0 / 60.0);
+    let val = tx.get_untracked();
+    assert!(val.translate_x.is_finite() && val.translate_y.is_finite());
+    assert!(!clock.has_active_animations());
+}
+
+#[test]
+fn signal_read_signal_and_computed_disposed_debug_display_and_try_with() {
+    struct NoClone(i32);
+
+    impl std::fmt::Debug for NoClone {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "NoClone({})", self.0)
+        }
+    }
+
+    impl std::fmt::Display for NoClone {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{}", self.0)
+        }
+    }
+
+    reset_reactive_runtime();
+    let scope = Scope::new();
+    let (sig, ro, comp, status_sig) = scope.run(|| {
+        let s = Signal::new(NoClone(42));
+        let r = s.read_only();
+        let c = Computed::new(|| 7_i32);
+        let st = Signal::new(AsyncStatus::Ready);
+        (s, r, c, st)
+    });
+
+    assert_eq!(format!("{sig}"), "42");
+    assert_eq!(format!("{ro}"), "42");
+    assert_eq!(format!("{comp}"), "7");
+    assert!(format!("{sig:?}").contains("NoClone(42)"));
+
+    scope.dispose();
+    assert!(sig.try_with(|_| 1).is_none());
+    assert!(ro.try_with(|_| 1).is_none());
+    assert!(ro.try_with_untracked(|_| 1).is_none());
+    assert!(comp.try_with(|_| 1).is_none());
+    assert!(status_sig.try_with(|s| *s).is_none());
+    assert_eq!(format!("{sig}"), "<disposed>");
+    assert_eq!(format!("{ro}"), "<disposed>");
+    assert_eq!(format!("{comp}"), "<disposed>");
+    assert!(format!("{sig:?}").contains("disposed"));
+    assert!(format!("{ro:?}").contains("disposed"));
+    assert!(format!("{comp:?}").contains("disposed"));
+    assert!(format!("{status_sig:?}").contains("disposed"));
+}

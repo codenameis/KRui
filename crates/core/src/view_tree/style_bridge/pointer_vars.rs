@@ -252,10 +252,18 @@ pub(crate) fn sync_effective_inline_style(inner: &mut ViewTreeInner, node_id: No
     let inject_ptr = node_or_pseudo_uses_radial_gradient(inner, node_id);
     let mut css = String::new();
     if let Some(entry) = inner.dom.sparse().pseudo_pointer.get(&node_id) {
-        if let Some(cqw) = entry.container_unit_px.0.filter(|v| v.is_finite() && *v >= 0.0) {
+        if let Some(cqw) = entry
+            .container_unit_px
+            .0
+            .filter(|v| v.is_finite() && *v >= 0.0)
+        {
             css.push_str(&format!("--krui-cqw: {cqw:.4}px; "));
         }
-        if let Some(cqh) = entry.container_unit_px.1.filter(|v| v.is_finite() && *v >= 0.0) {
+        if let Some(cqh) = entry
+            .container_unit_px
+            .1
+            .filter(|v| v.is_finite() && *v >= 0.0)
+        {
             css.push_str(&format!("--krui-cqh: {cqh:.4}px; "));
         }
         if inject_ptr {

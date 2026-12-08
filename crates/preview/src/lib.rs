@@ -64,7 +64,9 @@ pub use eval::{
     eval_interpolated_parts, eval_template_expr, eval_truthy, resolve_signal_from_expr,
     try_eval_bool, try_eval_template_expr, validate_template_expr, EvalError, ForItemScopeRegistry,
 };
-pub use frame_rle::{decode_rle_rgba_frame, encode_rle_rgba_frame, FRAME_RLE_MAGIC};
+pub use frame_rle::{
+    decode_rle_rgba_frame, encode_rle_rgba_frame, FRAME_RLE_MAGIC, KRFR_PAYLOAD_OFFSET,
+};
 pub use inspector::{
     collect_document_node_metadata, inspect_registry_actions, inspect_registry_fields,
     invoke_registry_action, mutate_registry_field, InspectorNodeMeta,
@@ -78,7 +80,9 @@ pub use krui_compiler::{
     UnknownComponentPolicy, VersionedIrBundle, VirtualBufferMap, IR_FORMAT_VERSION, IR_WIRE_MAGIC,
 };
 pub use overlay::{decorate_preview_paint_scene, PreviewTcpClient};
-pub use panel_wire::{PanelFrameState, PanelInputEvent, StudioCommand, KRUI_EMBED_PANEL_ENV};
+pub use panel_wire::{
+    panel_key_to_key_info, PanelFrameState, PanelInputEvent, StudioCommand, KRUI_EMBED_PANEL_ENV,
+};
 pub use preflight::validate_compiled_document_against_registry;
 pub use protocol::{
     encode_length_prefixed_vec, write_length_prefixed, DeviceFramePreset, FramedTcpConnection,

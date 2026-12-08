@@ -83,13 +83,14 @@ pub fn build_studio_snapshot(
         .into_iter()
         .map(|a| a.name)
         .collect();
+    let inspected_nodes = tree.inspect_nodes();
     StudioSnapshot {
         artboard: artboard.clone(),
         available_components,
         diagnostic,
         pick_mode: inspector.pick_mode,
-        visual_tree: inspector.build_visual_tree(tree, doc_meta),
-        selected: inspector.selected_detail(tree, doc_meta),
+        visual_tree: inspector.build_visual_tree_from_nodes(&inspected_nodes, doc_meta),
+        selected: inspector.selected_detail_from_nodes(&inspected_nodes, doc_meta),
         fields,
         actions,
         reload_count: counters.0,

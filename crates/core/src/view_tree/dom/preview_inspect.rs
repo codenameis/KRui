@@ -108,14 +108,15 @@ impl ViewTree {
             }
             return;
         }
-        meta.entry(node_id).or_default().source_span =
-            Some(Box::new(crate::view_tree::sparse_tables::PreviewSourceSpan {
+        meta.entry(node_id).or_default().source_span = Some(Box::new(
+            crate::view_tree::sparse_tables::PreviewSourceSpan {
                 file: file.map(str::to_owned),
                 line,
                 column,
                 end_line,
                 end_column,
-            }));
+            },
+        ));
     }
 }
 

@@ -9,7 +9,10 @@ const ATOMIC_READ_MAX_ATTEMPTS: usize = 4;
 const ATOMIC_READ_RETRY_SLEEP: Duration = Duration::from_millis(5);
 
 pub(crate) enum WorkerFileEvent {
-    Compiled(Box<CompiledDocument>),
+    Compiled {
+        doc: Box<CompiledDocument>,
+        fingerprints: Vec<(Option<SystemTime>, u64)>,
+    },
     Error(CompileError),
 }
 
@@ -54,11 +57,15 @@ pub(crate) fn compile_worker_event(
             Ok(doc) => {
                 let next_extra =
                     combine_extra_paths(&doc.external_css_paths, &doc.external_component_paths);
-                if let Ok(mut g) = shared_extra.lock() {
-                    *g = next_extra.clone();
+                *shared_extra
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = next_extra.clone();
+                let next_fp = collect_fingerprints(krui_path, &next_extra);
+                *prev_fp = next_fp.clone();
+                WorkerFileEvent::Compiled {
+                    doc: Box::new(doc),
+                    fingerprints: next_fp,
                 }
-                *prev_fp = collect_fingerprints(krui_path, &next_extra);
-                WorkerFileEvent::Compiled(Box::new(doc))
             }
             Err(err) => WorkerFileEvent::Error(err),
         },
@@ -106,9 +113,12 @@ pub(crate) fn hash_bytes(bytes: &[u8]) -> u64 {
 }
 
 fn file_fingerprint(path: &Path) -> (Option<SystemTime>, u64) {
-    let ts = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+    let Ok(meta) = std::fs::metadata(path) else {
+        return (None, 0);
+    };
+    let ts = meta.modified().ok();
     let hash = match std::fs::read(path) {
-        Ok(bytes) if !bytes.is_empty() || ts.is_some() => hash_bytes(&bytes),
+        Ok(bytes) if !bytes.is_empty() || meta.len() == 0 => hash_bytes(&bytes),
         _ => read_text_with_atomic_retry(path).map_or(0, |s| hash_bytes(s.as_bytes())),
     };
     (ts, hash)

@@ -6,7 +6,7 @@ use crate::ime_adapter::{sync_ime_host_with_sink, RecordedImeSink, WinitImeState
 use crate::preview::{
     encode_rle_rgba_frame, CompileError, DevFileWatcher, DeviceFramePreset, PanelFrameState,
     PanelInputEvent, PreviewResponse, PreviewTcpClient, StudioCommand, StudioSnapshot,
-    KRUI_EMBED_PANEL_ENV, KRUI_SERVE_ADDR_ENV,
+    KRFR_PAYLOAD_OFFSET, KRUI_EMBED_PANEL_ENV, KRUI_SERVE_ADDR_ENV,
 };
 use crate::session::EngineSession;
 use crate::window_helpers::WindowEventHooks;
@@ -272,6 +272,16 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
         false
     }
 
+    fn send_preview_error(&mut self, msg: String) -> bool {
+        if let Some(w) = &mut self.watcher {
+            return w.send_error(msg);
+        }
+        if let Some(c) = &mut self.fallback_client {
+            return c.send_response(&PreviewResponse::Error(msg)).is_ok();
+        }
+        false
+    }
+
     fn render_and_emit_frame(&mut self, dt: f32) {
         let frame_start = Instant::now();
         let active_frame = self.active_device_frame();
@@ -330,7 +340,10 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
             return Vec::new();
         };
         let encoded = encode_rle_rgba_frame(self.frame_seq, phys_w, phys_h, fb);
-        if self.has_emitted_first_frame && !self.force_refresh && encoded == self.last_krfr_bytes {
+        if self.has_emitted_first_frame
+            && !self.force_refresh
+            && self.last_krfr_bytes.get(KRFR_PAYLOAD_OFFSET..) == encoded.get(KRFR_PAYLOAD_OFFSET..)
+        {
             Vec::new()
         } else {
             self.last_krfr_bytes = encoded.clone();
@@ -405,13 +418,17 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
         }
         let active_frame = self.active_device_frame();
         let has_studio_cmds = !studio_cmds.is_empty();
-        if self.studio.apply_commands(
+        match self.studio.apply_commands(
             studio_cmds,
             &mut self.session,
             &mut self.base_size,
             active_frame.is_some(),
         ) {
-            self.force_refresh = true;
+            Ok(true) => self.force_refresh = true,
+            Ok(false) => {}
+            Err(msg) => {
+                let _ = self.send_preview_error(msg);
+            }
         }
         let had_inputs = !inputs.is_empty();
         for ev in inputs {
@@ -469,8 +486,9 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
                 self.active_reload_count(),
                 style_patches,
             );
-            self.studio.dirty_sync = false;
-            let _ = self.send_studio_sync(snap);
+            if self.send_studio_sync(snap) {
+                self.studio.dirty_sync = false;
+            }
         }
         Ok(dirty)
     }
@@ -513,6 +531,8 @@ fn cursor_slug(kind: HoveredCursorKind) -> &'static str {
     }
 }
 
+const PANEL_ANIMATION_REFRESH_MILLIHZ: u32 = 240_000;
+
 /// Runs the real application headlessly in embedded IDE panel mode (`KRUI_EMBED_PANEL=1`).
 pub fn run_embedded_panel_session<H: WindowEventHooks>(
     _title: &str,
@@ -543,7 +563,7 @@ pub fn run_embedded_panel_session<H: WindowEventHooks>(
             || driver.session.tree.has_active_transitions();
         if has_anim {
             let _ = wake_rx.recv_timeout(crate::window_helpers::monitor_refresh_interval(Some(
-                240_000,
+                PANEL_ANIMATION_REFRESH_MILLIHZ,
             )));
         } else if driver.needs_periodic_poll() {
             let _ = wake_rx.recv_timeout(Duration::from_millis(20));

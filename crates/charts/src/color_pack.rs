@@ -50,8 +50,8 @@ const BADGE_ALPHA_LIGHT: u8 = 0xf2;
 const BADGE_ALPHA_DARK: u8 = 0xf5;
 const HALO_ALPHA_LIGHT: f32 = 0.25;
 const HALO_ALPHA_DARK: f32 = 0.28;
-const OPAQUE_ALPHA: u8 = 0xff;
-const RGB_SCALE_MAX: f32 = 255.0;
+const OPAQUE_ALPHA: u8 = u8::MAX;
+const RGB_SCALE_MAX: f32 = u8::MAX as f32;
 
 // OKLab -> LMS matrix coefficients (Bjorn Ottosson's OKLab specification).
 const OKLAB_L_TO_A: f32 = 0.396_337_78;
@@ -147,6 +147,35 @@ const PACK_TAIL_DARK_DEFAULT: [Color; 9] = [
     rgba(0xfb, 0x92, 0x3c, OPAQUE_ALPHA),
     rgba(0xcb, 0xd5, 0xe1, OPAQUE_ALPHA),
 ];
+
+const DEFAULT_SPEC: PackColorSpec = PackColorSpec {
+    light_accent: rgba(0x25, 0x63, 0xeb, OPAQUE_ALPHA),
+    dark_accent: rgba(0x60, 0xa5, 0xfa, OPAQUE_ALPHA),
+    light_surface: SurfaceTokens {
+        background: rgba(0xff, 0xff, 0xff, OPAQUE_ALPHA),
+        plot_background: rgba(0xf8, 0xfa, 0xfc, OPAQUE_ALPHA),
+        pane_border: rgba(0xe2, 0xe8, 0xf0, OPAQUE_ALPHA),
+        foreground: rgba(0x0f, 0x17, 0x2a, OPAQUE_ALPHA),
+        muted_foreground: rgba(0x64, 0x74, 0x8b, OPAQUE_ALPHA),
+    },
+    dark_surface: SurfaceTokens {
+        background: rgba(0x11, 0x18, 0x27, OPAQUE_ALPHA),
+        plot_background: rgba(0x0f, 0x17, 0x2a, OPAQUE_ALPHA),
+        pane_border: rgba(0x33, 0x41, 0x55, OPAQUE_ALPHA),
+        foreground: rgba(0xf1, 0xf5, 0xf9, OPAQUE_ALPHA),
+        muted_foreground: rgba(0x94, 0xa3, 0xb8, OPAQUE_ALPHA),
+    },
+    light_axis_label: rgba(0x47, 0x55, 0x69, OPAQUE_ALPHA),
+    dark_axis_label: rgba(0x94, 0xa3, 0xb8, OPAQUE_ALPHA),
+    light_axis_line: rgba(0xcb, 0xd5, 0xe1, OPAQUE_ALPHA),
+    dark_axis_line: rgba(0x47, 0x55, 0x69, OPAQUE_ALPHA),
+    light_grid: rgba(0xe2, 0xe8, 0xf0, LIGHT_GRID_ALPHA),
+    dark_grid: rgba(0x1e, 0x29, 0x3b, DARK_GRID_ALPHA),
+    light_badge_fg: rgba(0xff, 0xff, 0xff, OPAQUE_ALPHA),
+    dark_badge_fg: rgba(0x09, 0x15, 0x2b, OPAQUE_ALPHA),
+    light_palette_tail: PACK_TAIL_LIGHT_DEFAULT,
+    dark_palette_tail: PACK_TAIL_DARK_DEFAULT,
+};
 
 const OCEAN_SPEC: PackColorSpec = PackColorSpec {
     light_accent: rgba(0x25, 0x63, 0xeb, OPAQUE_ALPHA),
@@ -504,28 +533,20 @@ impl ChartColorPack {
 
     /// Returns the primary accent color matching `colors.css` `--krui-accent`.
     pub fn accent_color(self, is_dark: bool) -> Color {
-        match self {
-            Self::CustomHue(hue) => {
-                let h = sanitize_hue(hue);
-                if is_dark {
-                    oklch_to_srgb(DARK_ACCENT_L, DARK_ACCENT_C, h, OPAQUE_ALPHA)
-                } else {
-                    oklch_to_srgb(LIGHT_ACCENT_L, LIGHT_ACCENT_C, h, OPAQUE_ALPHA)
-                }
-            }
-            Self::Default => {
-                if is_dark {
-                    OCEAN_SPEC.dark_accent
-                } else {
-                    OCEAN_SPEC.light_accent
-                }
-            }
-            other => {
-                let spec = static_spec_for_pack(other);
+        match static_spec_for_pack(self) {
+            Some(spec) => {
                 if is_dark {
                     spec.dark_accent
                 } else {
                     spec.light_accent
+                }
+            }
+            None => {
+                let h = custom_hue_or_default(self);
+                if is_dark {
+                    oklch_to_srgb(DARK_ACCENT_L, DARK_ACCENT_C, h, OPAQUE_ALPHA)
+                } else {
+                    oklch_to_srgb(LIGHT_ACCENT_L, LIGHT_ACCENT_C, h, OPAQUE_ALPHA)
                 }
             }
         }
@@ -533,68 +554,89 @@ impl ChartColorPack {
 
     /// Returns surface, plot backdrop, border, and foreground tokens for this color pack.
     pub fn surface_tokens(self, is_dark: bool) -> SurfaceTokens {
-        if let Self::CustomHue(hue) = self {
-            let h = sanitize_hue(hue);
-            return if is_dark {
-                SurfaceTokens {
-                    background: oklch_to_srgb(DARK_SURFACE_L, DARK_SURFACE_C, h, OPAQUE_ALPHA),
-                    plot_background: oklch_to_srgb(DARK_PLOT_L, DARK_PLOT_C, h, OPAQUE_ALPHA),
-                    pane_border: oklch_to_srgb(DARK_BORDER_L, DARK_BORDER_C, h, OPAQUE_ALPHA),
-                    foreground: oklch_to_srgb(DARK_FG_L, DARK_FG_C, h, OPAQUE_ALPHA),
-                    muted_foreground: oklch_to_srgb(DARK_MUTED_L, DARK_MUTED_C, h, OPAQUE_ALPHA),
+        match static_spec_for_pack(self) {
+            Some(spec) => {
+                if is_dark {
+                    spec.dark_surface
+                } else {
+                    spec.light_surface
                 }
-            } else {
-                SurfaceTokens {
-                    background: oklch_to_srgb(LIGHT_SURFACE_L, LIGHT_SURFACE_C, h, OPAQUE_ALPHA),
-                    plot_background: oklch_to_srgb(LIGHT_PLOT_L, LIGHT_PLOT_C, h, OPAQUE_ALPHA),
-                    pane_border: oklch_to_srgb(LIGHT_BORDER_L, LIGHT_BORDER_C, h, OPAQUE_ALPHA),
-                    foreground: oklch_to_srgb(LIGHT_FG_L, LIGHT_FG_C, h, OPAQUE_ALPHA),
-                    muted_foreground: oklch_to_srgb(LIGHT_MUTED_L, LIGHT_MUTED_C, h, OPAQUE_ALPHA),
+            }
+            None => {
+                let h = custom_hue_or_default(self);
+                if is_dark {
+                    SurfaceTokens {
+                        background: oklch_to_srgb(DARK_SURFACE_L, DARK_SURFACE_C, h, OPAQUE_ALPHA),
+                        plot_background: oklch_to_srgb(DARK_PLOT_L, DARK_PLOT_C, h, OPAQUE_ALPHA),
+                        pane_border: oklch_to_srgb(DARK_BORDER_L, DARK_BORDER_C, h, OPAQUE_ALPHA),
+                        foreground: oklch_to_srgb(DARK_FG_L, DARK_FG_C, h, OPAQUE_ALPHA),
+                        muted_foreground: oklch_to_srgb(
+                            DARK_MUTED_L,
+                            DARK_MUTED_C,
+                            h,
+                            OPAQUE_ALPHA,
+                        ),
+                    }
+                } else {
+                    SurfaceTokens {
+                        background: oklch_to_srgb(
+                            LIGHT_SURFACE_L,
+                            LIGHT_SURFACE_C,
+                            h,
+                            OPAQUE_ALPHA,
+                        ),
+                        plot_background: oklch_to_srgb(LIGHT_PLOT_L, LIGHT_PLOT_C, h, OPAQUE_ALPHA),
+                        pane_border: oklch_to_srgb(LIGHT_BORDER_L, LIGHT_BORDER_C, h, OPAQUE_ALPHA),
+                        foreground: oklch_to_srgb(LIGHT_FG_L, LIGHT_FG_C, h, OPAQUE_ALPHA),
+                        muted_foreground: oklch_to_srgb(
+                            LIGHT_MUTED_L,
+                            LIGHT_MUTED_C,
+                            h,
+                            OPAQUE_ALPHA,
+                        ),
+                    }
                 }
-            };
-        }
-        let spec = static_spec_for_pack(self);
-        if is_dark {
-            spec.dark_surface
-        } else {
-            spec.light_surface
+            }
         }
     }
 
     /// Returns axis baseline, grid, and tick label tokens for this color pack.
     pub fn axis_tokens(self, is_dark: bool) -> AxisTokens {
-        if let Self::CustomHue(hue) = self {
-            let h = sanitize_hue(hue);
-            return if is_dark {
-                AxisTokens {
-                    line: oklch_to_srgb(DARK_BORDER_L, DARK_BORDER_C, h, OPAQUE_ALPHA),
-                    grid: oklch_to_srgb(DARK_GRID_L, DARK_GRID_C, h, DARK_GRID_ALPHA),
-                    label: oklch_to_srgb(DARK_MUTED_L, DARK_MUTED_C, h, OPAQUE_ALPHA),
-                    font_size: DEFAULT_AXIS_FONT_SIZE_PX,
+        match static_spec_for_pack(self) {
+            Some(spec) => {
+                if is_dark {
+                    AxisTokens {
+                        line: spec.dark_axis_line,
+                        grid: spec.dark_grid,
+                        label: spec.dark_axis_label,
+                        font_size: DEFAULT_AXIS_FONT_SIZE_PX,
+                    }
+                } else {
+                    AxisTokens {
+                        line: spec.light_axis_line,
+                        grid: spec.light_grid,
+                        label: spec.light_axis_label,
+                        font_size: DEFAULT_AXIS_FONT_SIZE_PX,
+                    }
                 }
-            } else {
-                AxisTokens {
-                    line: oklch_to_srgb(LIGHT_BORDER_L, LIGHT_BORDER_C, h, OPAQUE_ALPHA),
-                    grid: oklch_to_srgb(LIGHT_GRID_L, LIGHT_GRID_C, h, LIGHT_GRID_ALPHA),
-                    label: oklch_to_srgb(LIGHT_MUTED_L, LIGHT_MUTED_C, h, OPAQUE_ALPHA),
-                    font_size: DEFAULT_AXIS_FONT_SIZE_PX,
-                }
-            };
-        }
-        let spec = static_spec_for_pack(self);
-        if is_dark {
-            AxisTokens {
-                line: spec.dark_axis_line,
-                grid: spec.dark_grid,
-                label: spec.dark_axis_label,
-                font_size: DEFAULT_AXIS_FONT_SIZE_PX,
             }
-        } else {
-            AxisTokens {
-                line: spec.light_axis_line,
-                grid: spec.light_grid,
-                label: spec.light_axis_label,
-                font_size: DEFAULT_AXIS_FONT_SIZE_PX,
+            None => {
+                let h = custom_hue_or_default(self);
+                if is_dark {
+                    AxisTokens {
+                        line: oklch_to_srgb(DARK_BORDER_L, DARK_BORDER_C, h, OPAQUE_ALPHA),
+                        grid: oklch_to_srgb(DARK_GRID_L, DARK_GRID_C, h, DARK_GRID_ALPHA),
+                        label: oklch_to_srgb(DARK_MUTED_L, DARK_MUTED_C, h, OPAQUE_ALPHA),
+                        font_size: DEFAULT_AXIS_FONT_SIZE_PX,
+                    }
+                } else {
+                    AxisTokens {
+                        line: oklch_to_srgb(LIGHT_BORDER_L, LIGHT_BORDER_C, h, OPAQUE_ALPHA),
+                        grid: oklch_to_srgb(LIGHT_GRID_L, LIGHT_GRID_C, h, LIGHT_GRID_ALPHA),
+                        label: oklch_to_srgb(LIGHT_MUTED_L, LIGHT_MUTED_C, h, OPAQUE_ALPHA),
+                        font_size: DEFAULT_AXIS_FONT_SIZE_PX,
+                    }
+                }
             }
         }
     }
@@ -602,20 +644,20 @@ impl ChartColorPack {
     /// Returns crosshair, tooltip badge, and hover halo tokens for this color pack.
     pub fn interaction_tokens(self, is_dark: bool) -> InteractionTokens {
         let accent = self.accent_color(is_dark);
-        let badge_fg = match self {
-            Self::CustomHue(hue) => {
-                if is_dark {
-                    oklch_to_srgb(LIGHT_FG_L, LIGHT_FG_C, sanitize_hue(hue), OPAQUE_ALPHA)
-                } else {
-                    rgba(0xff, 0xff, 0xff, OPAQUE_ALPHA)
-                }
-            }
-            _ => {
-                let spec = static_spec_for_pack(self);
+        let badge_fg = match static_spec_for_pack(self) {
+            Some(spec) => {
                 if is_dark {
                     spec.dark_badge_fg
                 } else {
                     spec.light_badge_fg
+                }
+            }
+            None => {
+                let h = custom_hue_or_default(self);
+                if is_dark {
+                    oklch_to_srgb(LIGHT_FG_L, LIGHT_FG_C, h, OPAQUE_ALPHA)
+                } else {
+                    rgba(0xff, 0xff, 0xff, OPAQUE_ALPHA)
                 }
             }
         };
@@ -638,8 +680,8 @@ impl ChartColorPack {
 
     /// Returns a 10-slot distinguishable multi-series color cycle anchored on the pack accent.
     pub fn series_palette(self, is_dark: bool) -> [Color; 10] {
-        if let Self::CustomHue(hue) = self {
-            let base = sanitize_hue(hue);
+        let Some(spec) = static_spec_for_pack(self) else {
+            let base = custom_hue_or_default(self);
             let (l, c) = if is_dark {
                 (DARK_SERIES_L, DARK_SERIES_C)
             } else {
@@ -655,8 +697,7 @@ impl ChartColorPack {
             });
             palette[0] = self.accent_color(is_dark);
             return palette;
-        }
-        let spec = static_spec_for_pack(self);
+        };
         let first = if is_dark {
             spec.dark_accent
         } else {
@@ -673,17 +714,24 @@ impl ChartColorPack {
     }
 }
 
-const fn static_spec_for_pack(pack: ChartColorPack) -> &'static PackColorSpec {
+const fn static_spec_for_pack(pack: ChartColorPack) -> Option<&'static PackColorSpec> {
     match pack {
-        ChartColorPack::Default | ChartColorPack::Ocean | ChartColorPack::CustomHue(_) => {
-            &OCEAN_SPEC
-        }
-        ChartColorPack::Emerald => &EMERALD_SPEC,
-        ChartColorPack::Rose => &ROSE_SPEC,
-        ChartColorPack::Amber => &AMBER_SPEC,
-        ChartColorPack::Violet => &VIOLET_SPEC,
-        ChartColorPack::Cyan => &CYAN_SPEC,
-        ChartColorPack::Slate => &SLATE_SPEC,
+        ChartColorPack::Default => Some(&DEFAULT_SPEC),
+        ChartColorPack::Ocean => Some(&OCEAN_SPEC),
+        ChartColorPack::Emerald => Some(&EMERALD_SPEC),
+        ChartColorPack::Rose => Some(&ROSE_SPEC),
+        ChartColorPack::Amber => Some(&AMBER_SPEC),
+        ChartColorPack::Violet => Some(&VIOLET_SPEC),
+        ChartColorPack::Cyan => Some(&CYAN_SPEC),
+        ChartColorPack::Slate => Some(&SLATE_SPEC),
+        ChartColorPack::CustomHue(_) => None,
+    }
+}
+
+fn custom_hue_or_default(pack: ChartColorPack) -> f32 {
+    match pack {
+        ChartColorPack::CustomHue(hue) => sanitize_hue(hue),
+        _ => DEFAULT_SEED_HUE_DEG,
     }
 }
 

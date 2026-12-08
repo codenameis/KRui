@@ -22,6 +22,8 @@ pub fn Chart3dControl(
     #[prop] camera_snap: ReadSignal<(u64, CameraPreset3d)>,
     #[prop] auto_orbit: ReadSignal<bool>,
     #[prop] live_wave: ReadSignal<bool>,
+    #[prop(default = "charts-3d-gpu-slot".to_string())] gpu_slot_id: String,
+    #[prop(default = "charts-3d-overlay".to_string())] overlay_id: String,
     #[prop(default)] test_id: String,
     #[prop(default)] class: String,
     #[prop(default = Callback::noop())] on_controller_mount: Callback<Option<Chart3dController>>,
@@ -37,7 +39,7 @@ pub fn Chart3dControl(
 
     wire_chart3d_model_effects(&ctrl, spec, dataset, theme, init_kind);
     wire_chart3d_camera_and_motion(&ctrl, camera_snap, auto_orbit, live_wave);
-    render_chart3d_view(&ctrl, test_id, class)
+    render_chart3d_view(&ctrl, test_id, class, gpu_slot_id, overlay_id)
 }
 
 fn sync_orbit_and_wave(ctrl: &Chart3dController, want_orbit: bool, want_wave: bool) {
@@ -49,6 +51,20 @@ fn sync_orbit_and_wave(ctrl: &Chart3dController, want_orbit: bool, want_wave: bo
     }
 }
 
+fn apply_same_kind_spec_updates(ctrl: &Chart3dController, next_spec: &Chart3dSpec) {
+    let prev = ctrl.spec.get_untracked();
+    ctrl.set_color_map(next_spec.color_map);
+    if prev.wireframe != next_spec.wireframe {
+        ctrl.toggle_wireframe();
+    }
+    if prev.contours != next_spec.contours {
+        ctrl.toggle_contours();
+    }
+    if prev.floor_projection != next_spec.floor_projection {
+        ctrl.toggle_floor_projection();
+    }
+}
+
 fn wire_chart3d_model_effects(
     ctrl: &Chart3dController,
     spec: ReadSignal<Chart3dSpec>,
@@ -56,31 +72,34 @@ fn wire_chart3d_model_effects(
     theme: ReadSignal<ChartTheme>,
     init_kind: krui::charts::Chart3dKind,
 ) {
-    let ctrl_model = ctrl.clone();
+    let ctrl_spec = ctrl.clone();
     let last_kind = Rc::new(Cell::new(init_kind));
-    let first_model = Rc::new(Cell::new(true));
+    let last_kind_ds = Rc::clone(&last_kind);
+    let first_spec = Rc::new(Cell::new(true));
     let _ = Effect::new(move || {
         let next_spec = spec.get();
-        let next_ds = dataset.get();
-        if first_model.replace(false) {
+        if first_spec.replace(false) {
             return;
         }
         if next_spec.kind != last_kind.get() {
             last_kind.set(next_spec.kind);
-            ctrl_model.set_model(next_spec, next_ds);
+            ctrl_spec.set_model(next_spec, dataset.get_untracked());
         } else {
-            let prev = ctrl_model.spec.get_untracked();
-            ctrl_model.set_color_map(next_spec.color_map);
-            if prev.wireframe != next_spec.wireframe {
-                ctrl_model.toggle_wireframe();
-            }
-            if prev.contours != next_spec.contours {
-                ctrl_model.toggle_contours();
-            }
-            if prev.floor_projection != next_spec.floor_projection {
-                ctrl_model.toggle_floor_projection();
-            }
+            apply_same_kind_spec_updates(&ctrl_spec, &next_spec);
         }
+    });
+
+    let ctrl_ds = ctrl.clone();
+    let first_ds = Rc::new(Cell::new(true));
+    let _ = Effect::new(move || {
+        let next_ds = dataset.get();
+        if first_ds.replace(false) {
+            return;
+        }
+        if spec.with_untracked(|sp| sp.kind) != last_kind_ds.get() {
+            return;
+        }
+        ctrl_ds.set_dataset(next_ds);
     });
 
     let ctrl_theme = ctrl.clone();
@@ -121,7 +140,13 @@ fn wire_chart3d_camera_and_motion(
     });
 }
 
-fn render_chart3d_view(ctrl: &Chart3dController, test_id: String, class: String) -> Element {
+fn render_chart3d_view(
+    ctrl: &Chart3dController,
+    test_id: String,
+    class: String,
+    gpu_slot_id: String,
+    overlay_id: String,
+) -> Element {
     let docked_summary = ctrl.docked_summary;
     let camera_status = ctrl.camera_status;
     let overlay_draw = ctrl.overlay_draw.clone();
@@ -142,8 +167,8 @@ fn render_chart3d_view(ctrl: &Chart3dController, test_id: String, class: String)
                 <span>{camera_status}</span>
             </div>
             <div class="krui-chart-stage-3d" style="position: relative; width: 100%; min-height: 240px;">
-                <div id="charts-3d-gpu-slot" class="krui-chart-layer-data" style="position: absolute; left: 0px; top: 0px; width: 100%; height: 100%; pointer-events: none;"></div>
-                <canvas id="charts-3d-overlay" class="krui-chart-layer-overlay" style="position: absolute; left: 0px; top: 0px; width: 100%; height: 100%;" draw={overlay_draw} onpointerdown={on_pointer_down} onpointermove={on_pointer_move} onpointerup={on_pointer_up} onwheel={on_wheel} />
+                <div id="charts-3d-gpu-slot" data-gpu-slot={gpu_slot_id} class="krui-chart-layer-data" style="position: absolute; left: 0px; top: 0px; width: 100%; height: 100%; pointer-events: none;"></div>
+                <canvas id="charts-3d-overlay" data-overlay={overlay_id} class="krui-chart-layer-overlay" style="position: absolute; left: 0px; top: 0px; width: 100%; height: 100%;" draw={overlay_draw} onpointerdown={on_pointer_down} onpointermove={on_pointer_move} onpointerup={on_pointer_up} onwheel={on_wheel} />
                 <div class="krui-chart-tooltip krui-chart-tooltip-dark" style="transform: translateX({tooltip_x}px) translateY({tooltip_y}px); opacity: {tooltip_opacity};">
                     <span class="krui-chart-tooltip-title">{tooltip_title}</span>
                     <for each={row in tooltip_items} key={row.id}>

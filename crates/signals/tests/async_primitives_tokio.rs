@@ -406,3 +406,117 @@ fn repeating_over_cleanup_prune_threshold_preserves_scope_cancellation() {
     let stats = debug_stats();
     assert_eq!(stats.live_scopes, 0);
 }
+
+struct NotifyReadyFuture<F> {
+    inner: F,
+    ready: Arc<AtomicBool>,
+}
+
+impl<F: Future + Unpin> Future for NotifyReadyFuture<F> {
+    type Output = F::Output;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let out = Pin::new(&mut self.inner).poll(cx);
+        if out.is_ready() {
+            self.ready.store(true, Ordering::Release);
+        }
+        out
+    }
+}
+
+#[test]
+fn tokio_drop_while_pending_rejects_overlap_until_ui_drain_commits() {
+    reset_reactive_runtime();
+    let scope = Scope::new();
+    let cmd = scope.run(AsyncCommand::<i32, String>::drop_while_pending);
+    let (tx, rx) = tokio::sync::oneshot::channel::<i32>();
+    let worker_finished = Arc::new(AtomicBool::new(false));
+    let fut = NotifyReadyFuture {
+        inner: Box::pin(async move { Ok(rx.await.unwrap_or(0)) }),
+        ready: Arc::clone(&worker_finished),
+    };
+    assert!(cmd.execute(fut));
+    let _ = tx.send(41);
+
+    let start = Instant::now();
+    while !worker_finished.load(Ordering::Acquire) {
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "worker future timed out"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!cmd.execute(async { Ok(99) }));
+
+    assert!(wait_until(Duration::from_secs(2), || {
+        cmd.last_value.get_untracked() == Some(41) && !cmd.is_pending.get_untracked()
+    }));
+    assert!(cmd.execute(async { Ok(99) }));
+    assert!(wait_until(Duration::from_secs(2), || {
+        cmd.last_value.get_untracked() == Some(99)
+    }));
+    scope.dispose();
+}
+
+#[test]
+fn tokio_async_subscription_bounds_drain_per_tick_and_continues() {
+    reset_reactive_runtime();
+    let scope = Scope::new();
+    let (tx, rx) = tokio::sync::mpsc::channel::<i32>(512);
+    for i in 0..300_i32 {
+        tx.try_send(i).expect("capacity fits 300 items");
+    }
+    drop(tx);
+
+    let received = Rc::new(std::cell::RefCell::new(Vec::<i32>::new()));
+    let recv_c = Rc::clone(&received);
+    let _sub = scope.run(|| {
+        AsyncSubscription::bind_in_scope(TokioStreamAdapter(rx), move |v| {
+            recv_c.borrow_mut().push(v);
+        })
+    });
+
+    let mut max_per_tick = 0_usize;
+    let start = Instant::now();
+    loop {
+        let before = received.borrow().len();
+        let _ = poll_async_tasks();
+        let after = received.borrow().len();
+        max_per_tick = max_per_tick.max(after - before);
+        if after == 300 {
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "subscription drain timed out"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(max_per_tick <= 256);
+    assert_eq!(received.borrow().len(), 300);
+    scope.dispose();
+}
+
+#[test]
+fn tokio_async_watch_delivers_batched_updates() {
+    reset_reactive_runtime();
+    let scope = Scope::new();
+    let (tx, rx) = tokio::sync::mpsc::channel::<i32>(8);
+    tx.try_send(10).expect("send 10");
+    tx.try_send(20).expect("send 20");
+    drop(tx);
+
+    let (watch, seen) = scope.run(|| {
+        let w = AsyncWatch::from_stream(0_i32, TokioStreamAdapter(rx));
+        let seen = Rc::new(std::cell::RefCell::new(Vec::<i32>::new()));
+        let seen_c = Rc::clone(&seen);
+        let _eff = Effect::new(move || seen_c.borrow_mut().push(w.get()));
+        (w, seen)
+    });
+
+    assert!(wait_until(Duration::from_secs(2), || {
+        watch.get_untracked() == 20 && seen.borrow().last().copied() == Some(20)
+    }));
+    assert_eq!(watch.value.get_untracked(), 20);
+    scope.dispose();
+}

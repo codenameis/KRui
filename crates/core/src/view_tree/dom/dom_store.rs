@@ -3,9 +3,9 @@
 
 use super::media_nodes::MediaData;
 use super::node::ElementNode;
+use super::sparse_tables::{CanvasData, NodeFlags, SparseComponents, TextEditData};
 #[cfg(any(feature = "preview", feature = "studio-host"))]
 use super::sparse_tables::{PreviewNodeMeta, ScrollData};
-use super::sparse_tables::{CanvasData, NodeFlags, SparseComponents, TextEditData};
 use crate::view_tree::paint_scene::dirty_tracker::StackingCounterDelta;
 use crate::view_tree::pointer_vars::PointerAndPseudoData;
 use crate::view_tree::transitions::ActivePaintTransition;
@@ -596,7 +596,11 @@ impl DomStore {
 
     #[inline]
     pub(crate) fn push_directive_scope(&mut self, id: NodeId, scope: Scope) {
-        self.sparse.directive_scopes.entry(id).or_default().push(scope);
+        self.sparse
+            .directive_scopes
+            .entry(id)
+            .or_default()
+            .push(scope);
     }
 
     #[inline]

@@ -32,7 +32,14 @@ pub use args::{
 };
 pub use panel_bridge::{should_run_standalone_studio, PanelBridgeServer};
 pub use panel_studio::StandalonePanelStudioHost;
-pub use process_stage::*;
+pub(crate) use process_stage::ChildKillGuard;
+pub use process_stage::{
+    build_preview_app_target, build_preview_app_target_with_cancel, built_preview_binary_path,
+    preview_binary_path_for_opts, rebuild_and_restart_child, resolve_cargo_target_dir,
+    spawn_preview_app_process, spawn_staged_after_build, stage_built_preview_binary,
+};
+
+const MAX_VIRTUAL_BUFFERS: usize = 256;
 
 use krui_compiler::{encode_compiled_document, CompileError, VirtualBufferMap};
 use krui_preview::{
@@ -133,6 +140,17 @@ impl ServeSession {
         let needle = normalize_virtual_key(&canonical);
         self.virtual_buffers
             .retain(|k, _| normalize_virtual_key(k) != needle);
+        if self.virtual_buffers.len() >= MAX_VIRTUAL_BUFFERS {
+            if let Some(evict_key) = self
+                .virtual_buffers
+                .keys()
+                .find(|k| k.as_path() != self.watched_krui.as_path())
+                .cloned()
+                .or_else(|| self.virtual_buffers.keys().next().cloned())
+            {
+                self.virtual_buffers.remove(&evict_key);
+            }
+        }
         self.virtual_buffers.insert(canonical, content);
     }
 

@@ -32,8 +32,8 @@ pub use krui_preview::{
     StudioInspectorShellRegistry, StudioInspectorState, StudioOverlayPainter, StudioReloadKind,
     StudioSession, StudioSnapshot, SyntheticFieldKind, SyntheticRegistry, VersionedIrBundle,
     VisualTreeRow, ALL_COMPONENTS_ISOLATE_KEY, DEFAULT_PREVIEW_PORT, FRAME_RLE_MAGIC,
-    IR_FORMAT_VERSION, IR_WIRE_MAGIC, KRUI_DEVICE_FRAME_ENV, KRUI_EMBED_PANEL_ENV,
-    KRUI_SERVE_ADDR_ENV, PREVIEW_PROTOCOL_VERSION,
+    IR_FORMAT_VERSION, IR_WIRE_MAGIC, KRFR_PAYLOAD_OFFSET, KRUI_DEVICE_FRAME_ENV,
+    KRUI_EMBED_PANEL_ENV, KRUI_SERVE_ADDR_ENV, PREVIEW_PROTOCOL_VERSION,
 };
 #[cfg(debug_assertions)]
 use winit::event_loop::EventLoopProxy;

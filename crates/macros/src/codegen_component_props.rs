@@ -44,7 +44,9 @@ fn emit_event_prop_value(
     scanned_state: Option<(&ScannedStateFile, &[CompiledNode])>,
 ) -> Result<TokenStream2, syn::Error> {
     match &prop.expr {
-        TemplateExpr::Path(segs) if segs.len() >= 2 && !is_loop_var(&segs[0], loop_vars) => {
+        TemplateExpr::Path(segs)
+            if segs.len() >= 2 && segs.first().is_some_and(|s| !is_loop_var(s, loop_vars)) =>
+        {
             let split = segs.len() - 1;
             let receiver = &segs[..split];
             let method = &segs[split];
@@ -105,10 +107,9 @@ fn emit_wrapped_method_callback(
         arg_toks.push(emit_template_expr(arg, span, loop_vars)?);
     }
 
-    let scanned_arity = scanned_state.and_then(|(file, roots)| {
-        receiver
-            .first()
-            .and_then(|r| file.find_method_arity(r, method, roots))
+    let scanned_arity = scanned_state.and_then(|(file, roots)| match receiver {
+        [root] => file.find_method_arity(root, method, roots),
+        _ => None,
     });
     let takes_payload = match scanned_arity {
         Some(n) => n > args.len(),

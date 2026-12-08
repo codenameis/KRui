@@ -93,21 +93,19 @@ fn build_untracked_text_eval(
     span: Span,
     loop_vars: &[String],
 ) -> Result<(TokenStream2, TokenStream2), syn::Error> {
-    if parts.len() == 1 {
-        if let CompiledTextPart::Dynamic { expr, .. } = &parts[0] {
-            if let Some((lv, fields)) = try_parse_loop_var_field_path(expr, span, loop_vars)? {
-                let clones = quote! { let #lv = #lv.clone(); };
-                let eval = quote! {
-                    ::krui::untracked(|| {
-                        #lv.try_with(|__v| {
-                            let __raw = ::std::format!("{}", &(__v #( . #fields )*));
-                            ::krui::sanitize_untrusted_text(&__raw)
-                        })
-                        .unwrap_or_default()
+    if let [CompiledTextPart::Dynamic { expr, .. }] = parts {
+        if let Some((lv, fields)) = try_parse_loop_var_field_path(expr, span, loop_vars)? {
+            let clones = quote! { let #lv = #lv.clone(); };
+            let eval = quote! {
+                ::krui::untracked(|| {
+                    #lv.try_with(|__v| {
+                        let __raw = ::std::format!("{}", &(__v #( . #fields )*));
+                        ::krui::sanitize_untrusted_text(&__raw)
                     })
-                };
-                return Ok((clones, eval));
-            }
+                    .unwrap_or_default()
+                })
+            };
+            return Ok((clones, eval));
         }
     }
     let mut idents = Vec::new();
@@ -198,7 +196,9 @@ pub(crate) fn emit_value_handler_binding(
             Some(h) if loop_vars.is_empty() => h.hoist(source, span)?,
             _ => emit_binding_expr(expr, span, loop_vars)?,
         },
-        TemplateExpr::Path(segs) if segs.len() >= 2 && !is_loop_var(&segs[0], loop_vars) => {
+        TemplateExpr::Path(segs)
+            if segs.len() >= 2 && segs.first().is_some_and(|s| !is_loop_var(s, loop_vars)) =>
+        {
             let split = segs.len() - 1;
             build_method_value_closure(
                 &segs[..split],
@@ -249,10 +249,9 @@ fn build_method_value_closure(
     for arg in args {
         arg_toks.push(emit_template_expr(arg, span, loop_vars)?);
     }
-    let scanned_arity = scanned_state.and_then(|(file, roots)| {
-        receiver
-            .first()
-            .and_then(|r| file.find_method_arity(r, method, roots))
+    let scanned_arity = scanned_state.and_then(|(file, roots)| match receiver {
+        [root] => file.find_method_arity(root, method, roots),
+        _ => None,
     });
     if scanned_arity == Some(args.len()) {
         return Ok(quote! {{

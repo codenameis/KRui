@@ -7,10 +7,10 @@ use crate::render_3d_chrome::{
     compute_axis_3d_meta, draw_colormap_bar, draw_orientation_triad, flush_deferred_texts,
     Axis3dMeta, DeferredText3d,
 };
+use crate::render_3d_pick::render_3d_overlay_layer;
 pub(crate) use crate::render_3d_pick::{
     pick_3d_from_buffer_with_bounds, pick_3d_point_with_bounds,
 };
-pub use crate::render_3d_pick::{pick_3d_point, render_3d_overlay_layer};
 use crate::render_axes::apply_line_dash;
 use crate::scale::{format_tick_value, generate_ticks, nice_tick_step, Domain};
 use crate::theme::{rgba, ChartTheme};
@@ -18,19 +18,6 @@ use krui_style::Color;
 use krui_ui_types::{
     apply_color_alpha, BatchSegment, CanvasContext2D, CanvasGradient, CanvasTextAlign, Size,
 };
-
-/// Renders the dynamic 3-wall axis cube, Z-buffered 3D scene raster, non-occluded ticks, colorbar, and triad.
-pub fn render_3d_data_layer(
-    ctx: &mut CanvasContext2D,
-    spec: &Chart3dSpec,
-    dataset: &Chart3dDataset,
-    camera: &Camera3d,
-    size: Size,
-    theme: &ChartTheme,
-) {
-    let mut scratch = RasterBuffer3d::default();
-    render_3d_data_layer_with_buffer(ctx, spec, dataset, camera, size, theme, &mut scratch);
-}
 
 pub(crate) fn render_3d_data_layer_with_buffer(
     ctx: &mut CanvasContext2D,
@@ -55,20 +42,6 @@ pub(crate) fn render_3d_data_layer_with_buffer(
     draw_colormap_bar(ctx, spec, meta.y_bounds, size, theme, &mut texts);
     draw_orientation_triad(ctx, camera, size, theme, &mut texts);
     flush_deferred_texts(ctx, &texts);
-}
-
-/// Renders front 3D axis ticks/titles, ColorBar legend, orientation triad, and active hover guides.
-pub fn render_3d_chrome_and_overlay(
-    ctx: &mut CanvasContext2D,
-    spec: &Chart3dSpec,
-    dataset: &Chart3dDataset,
-    hit: Option<&Hit3d>,
-    cam: &Camera3d,
-    size: Size,
-    theme: &ChartTheme,
-) {
-    let meta = compute_axis_3d_meta(spec, dataset);
-    render_3d_chrome_with_meta(ctx, spec, &meta, hit, cam, size, theme);
 }
 
 pub(crate) fn render_3d_chrome_with_meta(

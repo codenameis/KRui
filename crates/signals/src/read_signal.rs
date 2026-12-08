@@ -56,18 +56,18 @@ impl<T: 'static> From<Signal<T>> for ReadSignal<T> {
     }
 }
 
-impl<T: 'static + fmt::Debug + Clone> fmt::Debug for ReadSignal<T> {
+impl<T: 'static + fmt::Debug> fmt::Debug for ReadSignal<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ReadSignal")
             .field("id", &self.inner.id())
-            .field("value", &self.get_untracked())
+            .field("value", &self.inner.debug_value())
             .finish()
     }
 }
 
 impl<T: 'static + fmt::Display> fmt::Display for ReadSignal<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.inner.with(|v| fmt::Display::fmt(v, f))
+        self.inner.fmt(f)
     }
 }
 
@@ -98,10 +98,19 @@ impl<T: 'static> ReadSignal<T> {
         self.inner.is_frame_driven()
     }
 
+    pub(crate) const fn debug_value(self) -> crate::DebugSignalAdapter<T> {
+        self.inner.debug_value()
+    }
+
     /// Borrows a live signal's value without cloning, returning `None` if disposed or
     /// exclusively borrowed during an in-place update.
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Option<R> {
         self.inner.try_with(f)
+    }
+
+    /// Borrows a live signal's value without subscribing, returning `None` if disposed.
+    pub fn try_with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> Option<R> {
+        self.inner.try_with_untracked(f)
     }
 
     /// Reads the signal's value via a closure and subscribes the active `Computed` or `Effect`.

@@ -49,18 +49,18 @@ impl<T: 'static> From<Computed<T>> for Signal<T> {
     }
 }
 
-impl<T: 'static + fmt::Debug + Clone> fmt::Debug for Computed<T> {
+impl<T: 'static + fmt::Debug> fmt::Debug for Computed<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Computed")
             .field("id", &self.subscriber_id)
-            .field("value", &self.get_untracked())
+            .field("value", &self.inner.debug_value())
             .finish()
     }
 }
 
 impl<T: 'static + fmt::Display> fmt::Display for Computed<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.inner.with(|v| fmt::Display::fmt(v, f))
+        self.inner.fmt(f)
     }
 }
 
@@ -68,6 +68,33 @@ impl std::ops::Not for Computed<bool> {
     type Output = bool;
     fn not(self) -> bool {
         !self.get()
+    }
+}
+
+impl<T: 'static> Computed<T> {
+    /// Returns the subscriber ID of this computed signal.
+    pub fn id(self) -> ComputedId {
+        self.subscriber_id
+    }
+
+    /// Returns `true` if this computed signal's producer and backing signal are still alive.
+    pub fn is_alive(self) -> bool {
+        self.inner.is_alive()
+    }
+
+    /// Reads the derived value by reference if still alive, returning `None` after scope disposal.
+    pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Option<R> {
+        self.inner.try_with(f)
+    }
+
+    /// Reads the derived value by reference via a closure (pulling fresh state if dirty) and subscribes the caller.
+    pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
+        self.inner.with(f)
+    }
+
+    /// Returns the underlying `Signal<T>`.
+    pub fn as_signal(self) -> Signal<T> {
+        self.inner
     }
 }
 
@@ -123,29 +150,9 @@ impl<T: Clone + 'static> Computed<T> {
         }
     }
 
-    /// Returns the subscriber ID of this computed signal.
-    pub fn id(self) -> ComputedId {
-        self.subscriber_id
-    }
-
-    /// Returns `true` if this computed signal's producer and backing signal are still alive.
-    pub fn is_alive(self) -> bool {
-        self.inner.is_alive()
-    }
-
-    /// Reads the derived value by reference if still alive, returning `None` after scope disposal.
-    pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Option<R> {
-        self.inner.try_with(f)
-    }
-
     /// Reads and clones the current derived value if still alive, returning `None` after disposal.
     pub fn try_get(self) -> Option<T> {
         self.inner.try_get()
-    }
-
-    /// Reads the derived value by reference via a closure (pulling fresh state if dirty) and subscribes the caller.
-    pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
-        self.inner.with(f)
     }
 
     /// Reads and clones the current derived value (pulling fresh state if dirty), subscribing the caller.
@@ -156,11 +163,6 @@ impl<T: Clone + 'static> Computed<T> {
     /// Reads and clones the current derived value (pulling fresh state if dirty) without subscribing.
     pub fn get_untracked(self) -> T {
         self.inner.get_untracked()
-    }
-
-    /// Returns the underlying `Signal<T>`.
-    pub fn as_signal(self) -> Signal<T> {
-        self.inner
     }
 }
 

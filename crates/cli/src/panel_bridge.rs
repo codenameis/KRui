@@ -9,8 +9,8 @@ use crate::panel_json::format_jump_to_source_range_json;
 use crate::panel_studio::StandalonePanelStudioHost;
 use crate::panel_studio_json::{format_studio_sync_json, parse_studio_cmd_json};
 use crate::{
-    build_preview_app_target, spawn_staged_after_build, try_setup_adb_reverse, ChildKillGuard,
-    ServeOptions, ServeSession,
+    build_preview_app_target_with_cancel, spawn_staged_after_build, try_setup_adb_reverse,
+    ChildKillGuard, ServeOptions, ServeSession,
 };
 use krui_compiler::CompileError;
 use krui_preview::{
@@ -19,7 +19,11 @@ use krui_preview::{
 };
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+const MAX_PANEL_CLIENTS: usize = 16;
 
 const VIRTUAL_COMPILE_COOLDOWN: Duration = Duration::from_millis(16);
 const ACTIVE_PANEL_LOOP_SLEEP: Duration = Duration::from_millis(3);
@@ -212,6 +216,10 @@ impl PanelBridgeServer {
         loop {
             match self.listener.accept() {
                 Ok((stream, _)) => {
+                    if self.clients.len() >= MAX_PANEL_CLIENTS {
+                        drop(stream);
+                        continue;
+                    }
                     let Ok(mut conn) = PanelSocketConn::new(stream) else {
                         continue;
                     };
@@ -634,10 +642,15 @@ fn rebuild_panel_child_async(
     };
     bridge.broadcast_building(target, &msg);
     let build_opts = opts.clone();
-    let handle = std::thread::spawn(move || build_preview_app_target(&build_opts));
+    let cancel_build = Arc::new(AtomicBool::new(false));
+    let cancel_worker = Arc::clone(&cancel_build);
+    let handle = std::thread::spawn(move || {
+        build_preview_app_target_with_cancel(&build_opts, &cancel_worker)
+    });
     while !handle.is_finished() {
         bridge.accept_and_poll_during_build(session);
         if bridge.should_exit() {
+            cancel_build.store(true, Ordering::Relaxed);
             break;
         }
         std::thread::sleep(BUILD_POLL_SLEEP);

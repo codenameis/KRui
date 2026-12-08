@@ -223,7 +223,8 @@ fn curated_packs_override_both_themes_with_zero_relayout_zero_diags_and_wcag_aa(
         );
 
         for &(slug, expected_light, expected_dark) in CURATED_PACKS {
-            let mat_btn = assert_curated_pack_material_light(&mut engine, &dom, slug, expected_light);
+            let mat_btn =
+                assert_curated_pack_material_light(&mut engine, &dom, slug, expected_light);
             assert_curated_pack_tailwind_and_dark(&mut engine, &dom, slug, mat_btn, expected_dark);
         }
         let _ = dom.micl_check;
@@ -242,7 +243,10 @@ fn assert_curated_pack_material_light(
     let diags = engine.take_diagnostics();
     assert!(diags.is_empty(), "{slug} material diags: {diags:?}");
     assert!(
-        !mat_report.nodes.values().any(|d| *d == StyloDamage::Relayout),
+        !mat_report
+            .nodes
+            .values()
+            .any(|d| *d == StyloDamage::Relayout),
         "{slug} material switch caused Relayout: {:?}",
         mat_report.nodes
     );
@@ -290,7 +294,10 @@ fn assert_curated_pack_tailwind_and_dark(
     set_root_theme_and_color(engine, dom.root, "tailwind", slug, None);
     let tw_report = engine.restyle();
     assert!(
-        !tw_report.nodes.values().any(|d| *d == StyloDamage::Relayout),
+        !tw_report
+            .nodes
+            .values()
+            .any(|d| *d == StyloDamage::Relayout),
         "{slug} tailwind switch caused Relayout: {:?}",
         tw_report.nodes
     );
@@ -305,7 +312,10 @@ fn assert_curated_pack_tailwind_and_dark(
     engine.set_color_scheme(ColorScheme::Dark);
     let dark_report = engine.restyle();
     assert!(
-        !dark_report.nodes.values().any(|d| *d == StyloDamage::Relayout),
+        !dark_report
+            .nodes
+            .values()
+            .any(|d| *d == StyloDamage::Relayout),
         "{slug} dark switch caused Relayout"
     );
     let dark_btn = engine.paint_style(dom.nested_btn).expect("dark btn");

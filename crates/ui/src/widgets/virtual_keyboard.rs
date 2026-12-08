@@ -2,42 +2,29 @@
 //! Hangul 2-bulsik composition, English QWERTY, and symbols for bare kiosk panels without OS IME.
 
 use krui_signals::{batch, Signal};
-use krui_ui_types::{Hangul2BulsikAutomaton, HangulStep};
+use krui_ui_types::Hangul2BulsikAutomaton;
 
 /// Active keymap layout layer on the on-screen virtual keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyboardLayer {
     /// Korean 2-bulsik Hangul keyboard backed by [`Hangul2BulsikAutomaton`].
-    Hangul = 0,
+    Hangul,
     /// US-QWERTY English alphabetic layer.
-    English = 1,
+    English,
     /// Numeric and punctuation symbol layer.
-    Symbols = 2,
+    Symbols,
 }
 
-impl KeyboardLayer {
-    const fn from_index(idx: i32) -> Self {
-        match idx {
-            1 => Self::English,
-            2 => Self::Symbols,
-            _ => Self::Hangul,
-        }
-    }
-}
-
-/// Key press input emitted by on-screen keyboard key buttons.
+/// Key press input emitted by on-screen keyboard key buttons in unit tests.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VirtualKeyKind {
+enum VirtualKeyKind {
     /// US-QWERTY key (mapped via 2-bulsik in Hangul mode) or direct character.
     Char(char),
-    /// Direct Hangul compatibility jamo tap (used by explicit jamo buttons).
-    Jamo(char),
     /// Delete composing jamo step-by-step or the last committed scalar.
     Backspace,
     /// Commit any composing Hangul syllable and insert an ASCII space.
     Space,
-    /// Flush composition and increment submission count.
-    Enter,
     /// Toggle uppercase / tense consonant shift state (`ㅂ->ㅃ`, `a->A`).
     Shift,
     /// Switch active keyboard layout layer.
@@ -47,8 +34,8 @@ pub enum VirtualKeyKind {
 /// Pure-Rust headless OSK internal controller combining primitive `Signal`s with [`Hangul2BulsikAutomaton`].
 #[derive(Clone)]
 pub(crate) struct VirtualKeyboardController {
-    /// Active keymap layer index (`0`=Hangul, `1`=English, `2`=Symbols).
-    pub layer_index: Signal<i32>,
+    /// Active keymap layer (`Hangul`, `English`, `Symbols`).
+    pub layer: Signal<KeyboardLayer>,
     /// Active Shift modifier state (tense Hangul consonants / uppercase ASCII).
     pub shift: Signal<bool>,
     /// Committed text buffer synchronized as keys commit.
@@ -73,13 +60,18 @@ impl VirtualKeyboardController {
         }
     }
 
-    /// Switches keyboard layer by index (`0`=Hangul, `1`=English, `2`=Symbols).
-    pub fn set_layer_index(&self, next_layer: i32) {
-        self.flush();
-        let clamped = next_layer.clamp(0, 2);
-        batch(|| {
-            self.layer_index.set(clamped);
-            self.shift.set(false);
+    /// Switches active keyboard layer in a single transaction, flushing any composing Hangul.
+    pub fn set_layer(&self, next_layer: KeyboardLayer) {
+        let mut auto = self.load_automaton();
+        let tail = auto.flush();
+        let this = self.clone();
+        batch(move || {
+            if let Some(ch) = tail {
+                this.committed_text.update(|s| s.push(ch));
+            }
+            this.composing_text.set(String::new());
+            this.layer.set(next_layer);
+            this.shift.set(false);
         });
     }
 
@@ -159,7 +151,7 @@ impl VirtualKeyboardController {
     /// Creates a virtual keyboard controller with initial `layer` and `initial_text`.
     pub fn new(initial_layer: KeyboardLayer, initial_text: impl Into<String>) -> Self {
         Self {
-            layer_index: Signal::new(initial_layer as i32),
+            layer: Signal::new(initial_layer),
             shift: Signal::new(false),
             committed_text: Signal::new(initial_text.into()),
             composing_text: Signal::new(String::new()),
@@ -169,15 +161,13 @@ impl VirtualKeyboardController {
 
     /// Dispatches a strongly typed [`VirtualKeyKind`] action in tests.
     #[cfg(test)]
-    pub fn press_key(&self, key: VirtualKeyKind) {
+    fn press_key(&self, key: VirtualKeyKind) {
         match key {
-            VirtualKeyKind::ToggleLayer(next_layer) => self.set_layer_index(next_layer as i32),
+            VirtualKeyKind::ToggleLayer(next_layer) => self.set_layer(next_layer),
             VirtualKeyKind::Shift => self.toggle_shift(),
             VirtualKeyKind::Space => self.press_space(),
-            VirtualKeyKind::Enter => self.press_enter(),
             VirtualKeyKind::Backspace => self.press_backspace(),
             VirtualKeyKind::Char(ch) => self.handle_char_key(ch),
-            VirtualKeyKind::Jamo(jamo) => self.apply_hangul_step(|auto| auto.push_jamo(jamo)),
         }
     }
 
@@ -198,31 +188,39 @@ impl VirtualKeyboardController {
     }
 
     fn handle_char_key(&self, ch: char) {
-        let shifted = if self.shift.get_untracked() {
+        let was_shifted = self.shift.get_untracked();
+        let shifted = if was_shifted {
             ch.to_ascii_uppercase()
         } else {
             ch
         };
-        if KeyboardLayer::from_index(self.layer_index.get_untracked()) == KeyboardLayer::Hangul {
-            self.apply_hangul_step(|auto| auto.push_ascii_key(shifted));
-        } else {
-            self.flush();
-            self.committed_text.update(|s| s.push(shifted));
-        }
-        if self.shift.get_untracked() {
-            self.shift.set(false);
-        }
-    }
-
-    fn apply_hangul_step(&self, f: impl FnOnce(&mut Hangul2BulsikAutomaton) -> HangulStep) {
+        let layer = self.layer.get_untracked();
         let mut auto = self.load_automaton();
-        let step = f(&mut auto);
-        batch(|| {
-            if let Some(ch) = step.committed {
-                self.committed_text.update(|s| s.push(ch));
-            }
-            self.store_composing(step.composing);
-        });
+        let this = self.clone();
+        if layer == KeyboardLayer::Hangul {
+            let step = auto.push_ascii_key(shifted);
+            batch(move || {
+                if let Some(committed) = step.committed {
+                    this.committed_text.update(|s| s.push(committed));
+                }
+                this.store_composing(step.composing);
+                if was_shifted {
+                    this.shift.set(false);
+                }
+            });
+        } else {
+            let tail = auto.flush();
+            batch(move || {
+                if let Some(committed) = tail {
+                    this.committed_text.update(|s| s.push(committed));
+                }
+                this.composing_text.set(String::new());
+                this.committed_text.update(|s| s.push(shifted));
+                if was_shifted {
+                    this.shift.set(false);
+                }
+            });
+        }
     }
 }
 

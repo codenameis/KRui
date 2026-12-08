@@ -135,3 +135,38 @@ pub enum StudioCommand {
     /// Invokes a zero-arg command or action method on the active `Registry`.
     InvokeAction { path: String },
 }
+
+/// Converts a browser DOM `KeyboardEvent.key` string into a platform-neutral [`krui_core::KeyInfo`].
+#[must_use]
+pub fn panel_key_to_key_info(key: &str) -> krui_core::KeyInfo {
+    match key {
+        "Escape" => krui_core::KeyInfo::Escape,
+        "Tab" => krui_core::KeyInfo::Tab,
+        "Backspace" => krui_core::KeyInfo::Backspace,
+        "Delete" => krui_core::KeyInfo::Delete,
+        "ArrowLeft" => krui_core::KeyInfo::ArrowLeft,
+        "ArrowRight" => krui_core::KeyInfo::ArrowRight,
+        "ArrowUp" => krui_core::KeyInfo::ArrowUp,
+        "ArrowDown" => krui_core::KeyInfo::ArrowDown,
+        "Home" => krui_core::KeyInfo::Home,
+        "End" => krui_core::KeyInfo::End,
+        "PageUp" => krui_core::KeyInfo::PageUp,
+        "PageDown" => krui_core::KeyInfo::PageDown,
+        "Enter" => krui_core::KeyInfo::Enter,
+        " " | "Spacebar" => krui_core::KeyInfo::Space,
+        other => single_printable_or_other(other),
+    }
+}
+
+fn single_printable_or_other(key: &str) -> krui_core::KeyInfo {
+    let mut chars = key.chars();
+    if let (Some(ch), None) = (chars.next(), chars.next()) {
+        if !ch.is_control() {
+            return krui_core::KeyInfo::Character {
+                logical: key.to_string(),
+                text: Some(key.to_string()),
+            };
+        }
+    }
+    krui_core::KeyInfo::Other(key.to_string())
+}

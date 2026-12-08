@@ -43,12 +43,11 @@ pub(crate) fn set_global_fallback_waker(next: Option<Arc<dyn UiWaker>>) {
 }
 
 pub(crate) fn wake_global_fallback_waker() {
-    if let Some(lock) = GLOBAL_FALLBACK_WAKER.get() {
-        if let Ok(guard) = lock.read() {
-            if let Some(waker) = guard.as_ref() {
-                waker.wake();
-            }
-        }
+    let waker_opt = GLOBAL_FALLBACK_WAKER
+        .get()
+        .and_then(|lock| lock.read().ok().and_then(|guard| guard.clone()));
+    if let Some(waker) = waker_opt {
+        waker.wake();
     }
 }
 
@@ -70,11 +69,10 @@ impl SessionWakerState {
     }
 
     pub(crate) fn try_wake(&self) -> bool {
-        if let Ok(guard) = self.waker.read() {
-            if let Some(waker) = guard.as_ref() {
-                waker.wake();
-                return true;
-            }
+        let waker_opt = self.waker.read().ok().and_then(|guard| guard.clone());
+        if let Some(waker) = waker_opt {
+            waker.wake();
+            return true;
         }
         false
     }
@@ -96,8 +94,8 @@ impl SessionWakerState {
         }
     }
 
-    fn has_tasks(&self) -> bool {
-        self.ui_tasks.lock().is_ok_and(|q| !q.is_empty())
+    fn task_len(&self) -> usize {
+        self.ui_tasks.lock().map_or(0, |q| q.len())
     }
 
     fn pop_task(&self) -> Option<UiTask> {
@@ -291,12 +289,16 @@ impl ReactiveSession {
     }
 
     pub(crate) fn drain_ui_tasks(&self) -> bool {
-        if !self.inner.waker_state.has_tasks() {
+        let limit = self.inner.waker_state.task_len();
+        if limit == 0 {
             return false;
         }
         let mut ran = false;
         crate::batch(|| {
-            while let Some(task) = self.inner.waker_state.pop_task() {
+            for _ in 0..limit {
+                let Some(task) = self.inner.waker_state.pop_task() else {
+                    break;
+                };
                 ran = true;
                 task();
             }

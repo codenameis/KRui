@@ -244,11 +244,7 @@ mod tests {
         let m_st = p_st.effective_affine_for_rect(0.0, 0.0, 400.0, 200.0);
         assert!((m_st.tx - 180.0).abs() < 1e-3, "st tx={}", m_st.tx);
         assert!((m_st.ty - 190.0).abs() < 1e-3, "st ty={}", m_st.ty);
-        assert!(
-            (p_st.standalone_transform.origin_x.resolve(0.0, 400.0) - 210.0).abs() < 1e-3
-        );
-        assert!(
-            (p_st.standalone_transform.origin_y.resolve(0.0, 200.0) - 55.0).abs() < 1e-3
-        );
+        assert!((p_st.standalone_transform.origin_x.resolve(0.0, 400.0) - 210.0).abs() < 1e-3);
+        assert!((p_st.standalone_transform.origin_y.resolve(0.0, 200.0) - 55.0).abs() < 1e-3);
     }
 }

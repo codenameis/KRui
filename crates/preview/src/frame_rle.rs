@@ -3,6 +3,9 @@
 /// 4-byte wire header magic identifying a compressed `KRFR` RGBA8 frame.
 pub const FRAME_RLE_MAGIC: [u8; 4] = *b"KRFR";
 
+/// Byte offset after `[magic: 4B][seq: 4B]` where frame dimensions and RLE payload start.
+pub const KRFR_PAYLOAD_OFFSET: usize = 8;
+
 /// Encodes `width x height` tightly packed RGBA8 pixels into `"KRFR"` RLE binary format:
 /// `[magic: "KRFR"][seq: u32 LE][width: u16 LE][height: u16 LE][runs: (count_minus_1: u8, r, g, b, a)...]`.
 pub fn encode_rle_rgba_frame(seq: u32, width: u16, height: u16, rgba: &[u8]) -> Vec<u8> {
@@ -107,5 +110,9 @@ mod tests {
     #[test]
     fn rle_decoder_rejects_bad_magic() {
         assert!(decode_rle_rgba_frame(b"BAD!00000000").is_err());
+        let px = [10_u8, 20, 30, 255];
+        let a = encode_rle_rgba_frame(1, 1, 1, &px);
+        let b = encode_rle_rgba_frame(2, 1, 1, &px);
+        assert_eq!(&a[KRFR_PAYLOAD_OFFSET..], &b[KRFR_PAYLOAD_OFFSET..]);
     }
 }

@@ -16,7 +16,7 @@ pub(crate) fn emit_paint_slot_bindings(
     let mut out = Vec::with_capacity(node.paint_bindings.len());
     for b in &node.paint_bindings {
         let is_direct_sig = match &b.expr {
-            TemplateExpr::Path(segs) => !is_loop_var(&segs[0], loop_vars),
+            TemplateExpr::Path(segs) => segs.first().is_some_and(|s| !is_loop_var(s, loop_vars)),
             _ => false,
         };
         if is_direct_sig || b.slot == PaintSlot::FastTransform {
@@ -80,7 +80,7 @@ pub(crate) fn emit_layout_slot_bindings(
     let mut out = Vec::with_capacity(node.layout_bindings.len());
     for b in &node.layout_bindings {
         let is_direct_sig = match &b.expr {
-            TemplateExpr::Path(segs) => !is_loop_var(&segs[0], loop_vars),
+            TemplateExpr::Path(segs) => segs.first().is_some_and(|s| !is_loop_var(s, loop_vars)),
             _ => false,
         };
         if is_direct_sig {

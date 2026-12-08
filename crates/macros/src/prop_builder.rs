@@ -34,29 +34,27 @@ fn is_read_signal_type(ty: &Type) -> bool {
 pub(crate) fn parse_prop_attr(attr: &syn::Attribute) -> Result<Option<Expr>, syn::Error> {
     match &attr.meta {
         syn::Meta::Path(_) => Ok(None),
-        syn::Meta::List(list) => {
-            let tokens_str = list.tokens.to_string();
-            let trimmed = tokens_str.trim();
-            if trimmed == "default" {
-                let expr: Expr = syn::parse_str("::std::default::Default::default()")?;
-                return Ok(Some(expr));
-            }
-            if let Some(rhs) = trimmed.strip_prefix("default") {
-                if let Some(expr_str) = rhs.trim().strip_prefix('=') {
-                    let expr: Expr = syn::parse_str(expr_str.trim()).map_err(|e| {
-                        syn::Error::new_spanned(
-                            attr,
-                            format!("Invalid `#[prop(default = ...)]` expression: {e}"),
-                        )
-                    })?;
-                    return Ok(Some(expr));
+        syn::Meta::List(_) => attr
+            .parse_args_with(|input: syn::parse::ParseStream<'_>| {
+                let kw: Ident = input.parse()?;
+                if kw != "default" {
+                    return Err(syn::Error::new_spanned(
+                        kw,
+                        "Unsupported `#[prop(...)]` syntax; use `#[prop]`, `#[prop(default)]`, or `#[prop(default = expr)]`",
+                    ));
                 }
-            }
-            Err(syn::Error::new_spanned(
-                attr,
-                "Unsupported `#[prop(...)]` syntax; use `#[prop]`, `#[prop(default)]`, or `#[prop(default = expr)]`",
-            ))
-        }
+                if input.is_empty() {
+                    return Ok(Some(syn::parse_quote!(
+                        ::std::default::Default::default()
+                    )));
+                }
+                input.parse::<syn::Token![=]>()?;
+                let expr: Expr = input.parse()?;
+                if !input.is_empty() {
+                    return Err(input.error("Unexpected trailing tokens after `#[prop(default = ...)]`"));
+                }
+                Ok(Some(expr))
+            }),
         syn::Meta::NameValue(_) => Err(syn::Error::new_spanned(
             attr,
             "Use `#[prop]` or `#[prop(default = expr)]`",

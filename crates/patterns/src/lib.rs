@@ -12,8 +12,8 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
 
-pub mod mvc;
-pub mod mvvm;
+mod mvc;
+mod mvvm;
 
 pub use krui_macros::{component, krui_fn, on_frame, state_holder, KruiValue};
 pub use krui_signals::Callback;

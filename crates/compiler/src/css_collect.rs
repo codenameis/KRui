@@ -11,7 +11,7 @@ use crate::css_profile_lint::collect_css_profile_warnings;
 use crate::source_loader::{read_text_with_virtual, resolve_path_with_virtual, VirtualBufferMap};
 use crate::{CompileError, CompileWarning};
 use krui_style::TierProfile;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Collects component and author CSS stylesheets in W3C cascade order for Stylo evaluation.
@@ -25,12 +25,28 @@ pub(crate) struct CollectedStylesheets {
     pub(crate) author_sheets: Vec<String>,
     pub(crate) embedded_font_files: Vec<(String, PathBuf)>,
     pub(crate) external_css_paths: Vec<PathBuf>,
+    loaded_css_scopes: HashSet<(PathBuf, Option<String>)>,
     font_key_by_path: HashMap<PathBuf, String>,
     import_stack: Vec<PathBuf>,
     next_font_id: usize,
 }
 
 impl CollectedStylesheets {
+    pub(crate) fn record_loaded_css_scope(
+        &mut self,
+        canonical: &Path,
+        comp_scope: Option<&str>,
+    ) -> bool {
+        let key = (canonical.to_path_buf(), comp_scope.map(str::to_string));
+        if !self.loaded_css_scopes.insert(key) {
+            return false;
+        }
+        if !self.external_css_paths.iter().any(|p| p == canonical) {
+            self.external_css_paths.push(canonical.to_path_buf());
+        }
+        true
+    }
+
     pub(crate) fn into_stylesheets(self) -> (Vec<String>, Vec<(String, PathBuf)>, Vec<PathBuf>) {
         let mut all = Vec::with_capacity(self.component_sheets.len() + self.author_sheets.len());
         all.extend(self.component_sheets);

@@ -1,6 +1,5 @@
 //! Scratch buffer pool reused across rendered frames to minimize hot-path heap allocations.
 
-use krui_style::Color;
 use krui_ui_types::{BatchMarker, BatchRect, BatchSegment};
 
 /// Pixel-bucket merged OHLCV candle ready for batched rectangle & wick emission.
@@ -70,9 +69,4 @@ impl RenderScratch {
         self.lower_points.clear();
         self.poly_runs.clear();
     }
-}
-
-/// Returns neutral zero-allocation color helper unused fallback checker.
-pub const fn transparent_color() -> Color {
-    Color::TRANSPARENT
 }

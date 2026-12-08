@@ -133,18 +133,39 @@ impl<T: Default + 'static> Default for Signal<T> {
 
 impl<T: 'static> Eq for Signal<T> {}
 
-impl<T: 'static + fmt::Debug + Clone> fmt::Debug for Signal<T> {
+#[derive(Clone, Copy)]
+struct DisposedDebug;
+
+impl fmt::Debug for DisposedDebug {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("<disposed>")
+    }
+}
+
+pub(crate) struct DebugSignalAdapter<T: 'static>(Signal<T>);
+
+impl<T: 'static + fmt::Debug> fmt::Debug for DebugSignalAdapter<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0.try_with_untracked(|v| fmt::Debug::fmt(v, f)) {
+            Some(res) => res,
+            None => DisposedDebug.fmt(f),
+        }
+    }
+}
+
+impl<T: 'static + fmt::Debug> fmt::Debug for Signal<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Signal")
             .field("id", &self.id)
-            .field("value", &self.get_untracked())
+            .field("value", &self.debug_value())
             .finish()
     }
 }
 
 impl<T: 'static + fmt::Display> fmt::Display for Signal<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.with(|v| fmt::Display::fmt(v, f))
+        self.try_with(|v| fmt::Display::fmt(v, f))
+            .unwrap_or_else(|| f.write_str("<disposed>"))
     }
 }
 
@@ -200,16 +221,12 @@ impl<T: 'static> Signal<T> {
         }
     }
 
+    pub(crate) const fn debug_value(self) -> DebugSignalAdapter<T> {
+        DebugSignalAdapter(self)
+    }
+
     pub(crate) fn try_with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> Option<R> {
-        let can_read = RUNTIME.with(|rt| {
-            let rt_ref = rt.borrow();
-            rt_ref.is_signal_alive(self.id)
-                && !rt_ref.signals[self.id.index as usize].updating_in_place
-        });
-        if !can_read {
-            return None;
-        }
-        Some(self.with_untracked(f))
+        self.try_with_inner(false, f)
     }
 
     /// Returns `true` if this signal's slot is still alive (not disposed).
@@ -238,15 +255,36 @@ impl<T: 'static> Signal<T> {
     /// Borrows a live signal's value without cloning, returning `None` if its `Scope` was disposed
     /// or if it is currently exclusively borrowed by an in-place [`Self::update`].
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Option<R> {
-        let can_read = RUNTIME.with(|rt| {
-            let rt_ref = rt.borrow();
-            rt_ref.is_signal_alive(self.id)
-                && !rt_ref.signals[self.id.index as usize].updating_in_place
-        });
-        if !can_read {
-            return None;
-        }
-        Some(self.with(f))
+        self.try_with_inner(true, f)
+    }
+
+    fn try_with_inner<R>(self, track: bool, f: impl FnOnce(&T) -> R) -> Option<R> {
+        ensure_signal_up_to_date(self.id);
+        let val_rc = RUNTIME.with(|rt| {
+            let mut rt = rt.borrow_mut();
+            if !rt.is_signal_alive(self.id) {
+                return None;
+            }
+            if rt.signals[self.id.index as usize].updating_in_place {
+                return None;
+            }
+            if track {
+                record_active_subscription(&mut rt, self.id);
+            }
+            let slot = &mut rt.signals[self.id.index as usize];
+            slot.borrow_depth += 1;
+            Some(slot.value.clone())
+        })?;
+
+        let _read_guard = SignalReadGuard { id: self.id };
+        #[expect(
+            clippy::expect_used,
+            reason = "Signal<T> handle enforces slot type T at creation time"
+        )]
+        let val_ref = val_rc
+            .downcast_ref::<T>()
+            .expect("Signal type mismatch in arena");
+        Some(f(val_ref))
     }
 
     /// Reads the signal's value via a closure and subscribes the currently executing `Computed` or `Effect`.

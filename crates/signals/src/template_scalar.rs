@@ -69,14 +69,18 @@ impl fmt::Display for KruiTemplateScalar {
     }
 }
 
+fn approx_f64_eq(a: f64, b: f64) -> bool {
+    a == b || (a.is_finite() && b.is_finite() && (a - b).abs() <= f64::EPSILON)
+}
+
 impl PartialEq for KruiTemplateScalar {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Bool(a), Self::Bool(b)) => a == b,
             (Self::Int(a), Self::Int(b)) => a == b,
-            (Self::Float(a), Self::Float(b)) => (a - b).abs() <= f64::EPSILON,
-            (Self::Int(a), Self::Float(b)) => (*a as f64 - *b).abs() <= f64::EPSILON,
-            (Self::Float(a), Self::Int(b)) => (*a - *b as f64).abs() <= f64::EPSILON,
+            (Self::Float(a), Self::Float(b)) => approx_f64_eq(*a, *b),
+            (Self::Int(a), Self::Float(b)) => approx_f64_eq(*a as f64, *b),
+            (Self::Float(a), Self::Int(b)) => approx_f64_eq(*a, *b as f64),
             (Self::Str(a), Self::Str(b)) => a == b,
             _ => false,
         }
@@ -263,7 +267,7 @@ impl IntoKruiTemplateScalar for u32 {
 
 impl IntoKruiTemplateScalar for usize {
     fn into_krui_scalar(&self) -> KruiTemplateScalar {
-        KruiTemplateScalar::Int(*self as i64)
+        KruiTemplateScalar::Int(i64::try_from(*self).unwrap_or(i64::MAX))
     }
 }
 
@@ -339,26 +343,29 @@ impl IntoKruiTemplateScalar for &str {
     }
 }
 
-impl<T: IntoKruiTemplateScalar + Clone + 'static> IntoKruiTemplateScalar for Signal<T> {
-    fn into_krui_scalar(&self) -> KruiTemplateScalar {
-        self.with(IntoKruiTemplateScalar::into_krui_scalar)
-    }
-}
-
-impl<T: IntoKruiTemplateScalar + Clone + 'static> IntoKruiTemplateScalar for Computed<T> {
-    fn into_krui_scalar(&self) -> KruiTemplateScalar {
-        self.with(IntoKruiTemplateScalar::into_krui_scalar)
-    }
-}
-
-impl<T: IntoKruiTemplateScalar + Clone + 'static> IntoKruiTemplateScalar for ReadSignal<T> {
+impl<T: IntoKruiTemplateScalar + 'static> IntoKruiTemplateScalar for Signal<T> {
     fn into_krui_scalar(&self) -> KruiTemplateScalar {
         self.try_with(IntoKruiTemplateScalar::into_krui_scalar)
             .unwrap_or(KruiTemplateScalar::Bool(false))
     }
 }
 
-impl<T: IntoKruiTemplateScalar + Clone + 'static> IntoKruiTemplateScalar for AsyncWatch<T> {
+impl<T: IntoKruiTemplateScalar + 'static> IntoKruiTemplateScalar for Computed<T> {
+    fn into_krui_scalar(&self) -> KruiTemplateScalar {
+        self.as_signal()
+            .try_with(IntoKruiTemplateScalar::into_krui_scalar)
+            .unwrap_or(KruiTemplateScalar::Bool(false))
+    }
+}
+
+impl<T: IntoKruiTemplateScalar + 'static> IntoKruiTemplateScalar for ReadSignal<T> {
+    fn into_krui_scalar(&self) -> KruiTemplateScalar {
+        self.try_with(IntoKruiTemplateScalar::into_krui_scalar)
+            .unwrap_or(KruiTemplateScalar::Bool(false))
+    }
+}
+
+impl<T: IntoKruiTemplateScalar + 'static> IntoKruiTemplateScalar for AsyncWatch<T> {
     fn into_krui_scalar(&self) -> KruiTemplateScalar {
         self.try_with(IntoKruiTemplateScalar::into_krui_scalar)
             .unwrap_or(KruiTemplateScalar::Bool(false))
@@ -468,7 +475,7 @@ impl<T: Clone> KruiLoopItem<T> {
     }
 }
 
-impl<T: IntoKruiTemplateScalar + Clone> IntoKruiTemplateScalar for KruiLoopItem<T> {
+impl<T: IntoKruiTemplateScalar> IntoKruiTemplateScalar for KruiLoopItem<T> {
     fn into_krui_scalar(&self) -> KruiTemplateScalar {
         self.0.into_krui_scalar()
     }

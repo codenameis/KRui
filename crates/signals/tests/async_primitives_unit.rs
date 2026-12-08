@@ -270,3 +270,53 @@ fn local_poller_scope_isolation_and_cleanup_prune_threshold() {
     assert!(drop_final.load(Ordering::Acquire));
     assert_eq!(debug_stats().live_scopes, 0);
 }
+
+#[test]
+fn async_subscription_drain_caps_batch_per_tick() {
+    reset_reactive_runtime();
+    let scope = Scope::new();
+    let items: VecDeque<i32> = (0..300_i32).collect();
+    let stream = VecQueueStream {
+        items,
+        close_on_empty: true,
+    };
+    let seen = Rc::new(std::cell::RefCell::new(Vec::<i32>::new()));
+    let seen_c = Rc::clone(&seen);
+    let _sub = scope.run(|| {
+        AsyncSubscription::bind_in_scope(stream, move |item| {
+            seen_c.borrow_mut().push(item);
+        })
+    });
+
+    #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
+    {
+        let _ = poll_async_tasks();
+        assert_eq!(seen.borrow().len(), 256);
+        let _ = poll_async_tasks();
+        assert_eq!(seen.borrow().len(), 300);
+    }
+
+    #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+    {
+        let mut max_tick_delta = 0_usize;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            let before = seen.borrow().len();
+            let _ = poll_async_tasks();
+            let after = seen.borrow().len();
+            max_tick_delta = max_tick_delta.max(after - before);
+            if after == 300 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for 300 items"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(max_tick_delta <= 256);
+    }
+
+    assert_eq!(seen.borrow().last().copied(), Some(299));
+    scope.dispose();
+}

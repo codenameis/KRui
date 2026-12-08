@@ -11,6 +11,8 @@ use krui::{component, krui, Callback, Effect, Element, ReadSignal, Signal};
 use std::cell::Cell;
 use std::rc::Rc;
 
+const MAX_LIVE_SERIES_POINTS: usize = 100_000;
+
 /// 증분 OHLCV + 보조지표 1틱 데이터 (`Chart2dControl` 라이브 스트리밍용).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChartLiveTickBatch {
@@ -26,6 +28,27 @@ pub struct ChartLiveTickBatch {
     pub sma: f64,
     pub ema: f64,
     pub rsi: f64,
+}
+
+impl ChartLiveTickBatch {
+    /// Returns `true` when every numeric value in the batch is finite (`!NaN && !Infinity`).
+    pub fn all_finite(&self) -> bool {
+        [
+            self.time,
+            self.open,
+            self.high,
+            self.low,
+            self.close,
+            self.volume,
+            self.bb_upper,
+            self.bb_lower,
+            self.sma,
+            self.ema,
+            self.rsi,
+        ]
+        .into_iter()
+        .all(f64::is_finite)
+    }
 }
 
 /// 50K OHLCV·스타일·도넛/레이더 차트를 캡슐화한 자족적 `Chart2dControl` 부품.
@@ -137,7 +160,7 @@ fn wire_chart2d_action_effects(
         ));
         let _ = Effect::new(move || {
             if let Some(batch) = live_sig.get() {
-                if batch.seq != last_seq.replace(batch.seq) {
+                if batch.seq != last_seq.replace(batch.seq) && batch.all_finite() {
                     ctrl_live.update_dataset(|ds| apply_live_tick_batch(ds, &batch));
                 }
             }
@@ -146,6 +169,13 @@ fn wire_chart2d_action_effects(
 }
 
 fn apply_live_tick_batch(ds: &mut ChartDataset, batch: &ChartLiveTickBatch) {
+    apply_live_tick_batch_capped(ds, batch, MAX_LIVE_SERIES_POINTS);
+}
+
+fn apply_live_tick_batch_capped(ds: &mut ChartDataset, batch: &ChartLiveTickBatch, cap: usize) {
+    if !batch.all_finite() {
+        return;
+    }
     if let Some(SeriesData::Ohlc(ohlc)) = ds.series.first_mut() {
         ohlc.append(
             batch.time,
@@ -155,18 +185,17 @@ fn apply_live_tick_batch(ds: &mut ChartDataset, batch: &ChartLiveTickBatch) {
             batch.close,
             batch.volume,
         );
+        ohlc.retain_latest(cap);
     }
     if let Some(SeriesData::Band(bb)) = ds.series.get_mut(1) {
         bb.append(batch.time, batch.bb_upper, batch.bb_lower);
+        bb.retain_latest(cap);
     }
-    if let Some(SeriesData::Xy(sma_col)) = ds.series.get_mut(2) {
-        sma_col.append(batch.time, batch.sma);
-    }
-    if let Some(SeriesData::Xy(ema_col)) = ds.series.get_mut(3) {
-        ema_col.append(batch.time, batch.ema);
-    }
-    if let Some(SeriesData::Xy(rsi_col)) = ds.series.get_mut(4) {
-        rsi_col.append(batch.time, batch.rsi);
+    for (idx, val) in [(2, batch.sma), (3, batch.ema), (4, batch.rsi)] {
+        if let Some(SeriesData::Xy(col)) = ds.series.get_mut(idx) {
+            col.append(batch.time, val);
+            col.retain_latest(cap);
+        }
     }
     ds.revision = ds.revision.wrapping_add(1);
 }
@@ -244,5 +273,61 @@ fn render_chart2d_view(
                 </div>
             </div>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krui::charts::{BandColumns, OhlcColumns, XyColumns};
+
+    fn sample_tick(seq: u64, time: f64) -> ChartLiveTickBatch {
+        ChartLiveTickBatch {
+            seq,
+            time,
+            open: 10.0,
+            high: 12.0,
+            low: 9.0,
+            close: 11.0,
+            volume: 100.0,
+            bb_upper: 13.0,
+            bb_lower: 8.0,
+            sma: 10.5,
+            ema: 10.7,
+            rsi: 55.0,
+        }
+    }
+
+    #[test]
+    fn live_tick_batch_rejects_non_finite_and_caps_rolling_history() {
+        let mut bad = sample_tick(1, f64::NAN);
+        assert!(!bad.all_finite());
+        bad.time = 1.0;
+        bad.rsi = f64::INFINITY;
+        assert!(!bad.all_finite());
+
+        let mut ds = ChartDataset::new();
+        ds.push_series(SeriesData::Ohlc(OhlcColumns::default()));
+        ds.push_series(SeriesData::Band(BandColumns::default()));
+        ds.push_series(SeriesData::Xy(XyColumns::default()));
+        ds.push_series(SeriesData::Xy(XyColumns::default()));
+        ds.push_series(SeriesData::Xy(XyColumns::default()));
+
+        let rev_before = ds.revision;
+        apply_live_tick_batch_capped(&mut ds, &bad, 3);
+        assert_eq!(ds.revision, rev_before);
+        assert_eq!(ds.series[0].len(), 0);
+
+        for i in 1..=5_u64 {
+            apply_live_tick_batch_capped(&mut ds, &sample_tick(i, i as f64), 3);
+        }
+        assert_eq!(
+            ds.series.iter().map(SeriesData::len).collect::<Vec<_>>(),
+            vec![3; 5]
+        );
+        let SeriesData::Ohlc(ohlc) = &ds.series[0] else {
+            panic!("expected ohlc");
+        };
+        assert_eq!(ohlc.time, vec![3.0, 4.0, 5.0]);
     }
 }

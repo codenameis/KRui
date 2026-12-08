@@ -106,14 +106,12 @@ impl<T: 'static, E: 'static> PartialEq for AsyncQuery<T, E> {
 
 impl<T: 'static, E: 'static> Eq for AsyncQuery<T, E> {}
 
-impl<T: fmt::Debug + Clone + 'static, E: fmt::Debug + Clone + 'static> fmt::Debug
-    for AsyncQuery<T, E>
-{
+impl<T: fmt::Debug + 'static, E: fmt::Debug + 'static> fmt::Debug for AsyncQuery<T, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AsyncQuery")
-            .field("status", &self.status.get_untracked())
-            .field("is_loading", &self.is_loading.get_untracked())
-            .field("data", &self.data.get_untracked())
+            .field("status", &self.status.debug_value())
+            .field("is_loading", &self.is_loading.debug_value())
+            .field("data", &self.data.debug_value())
             .finish()
     }
 }
@@ -231,7 +229,7 @@ impl<T: 'static, E: 'static> AsyncQuery<T, E> {
         let Some(ctrl) = self.ctrl.try_with_untracked(Rc::clone) else {
             return;
         };
-        let maybe_factory = ctrl.factory.borrow().clone();
+        let maybe_factory = ctrl.factory.try_borrow().ok().and_then(|f| f.clone());
         if let Some(factory) = maybe_factory {
             let fut = factory();
             self.launch_boxed(&ctrl, fut);
@@ -338,7 +336,7 @@ fn commit_query_result<T: 'static, E: 'static>(
     res: Result<T, E>,
 ) {
     let owner_scope = slot.owner_scope();
-    if slot.is_disposed() || !slot.is_live_generation(gen) || !is_scope_alive(owner_scope) {
+    if !is_scope_alive(owner_scope) || !slot.finish_generation(gen) {
         return;
     }
     run_in_live_owner_batch(owner_scope, move || {
@@ -368,7 +366,7 @@ fn commit_query_result<T: 'static, E: 'static>(
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 fn commit_query_abort(slot: &AsyncControlSlot, gen: u64, ids: QuerySignalIds) {
     let owner_scope = slot.owner_scope();
-    if slot.is_disposed() || !slot.is_live_generation(gen) || !is_scope_alive(owner_scope) {
+    if !is_scope_alive(owner_scope) || !slot.finish_generation(gen) {
         return;
     }
     run_in_live_owner_batch(owner_scope, move || {

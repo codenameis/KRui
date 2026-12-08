@@ -51,6 +51,60 @@ struct InFlightFuture<T> {
 }
 
 type ActiveFutureSlot<T> = Rc<RefCell<Option<InFlightFuture<T>>>>;
+type LocalWakeSlot = Rc<RefCell<Option<Waker>>>;
+
+struct CancellableResourceFuture<T: 'static> {
+    owner_scope: Scope,
+    gen_ref: Rc<Cell<u64>>,
+    expected_gen: u64,
+    local_waker: LocalWakeSlot,
+    fut: Option<Pin<Box<dyn Future<Output = T>>>>,
+    data: Signal<Option<T>>,
+    loading: Signal<bool>,
+}
+
+impl<T: 'static> Future for CancellableResourceFuture<T> {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let this = self.as_mut().get_mut();
+        if this.gen_ref.get() != this.expected_gen || !is_scope_alive(this.owner_scope.id()) {
+            this.fut = None;
+            return Poll::Ready(());
+        }
+        if let Ok(mut slot) = this.local_waker.try_borrow_mut() {
+            *slot = Some(cx.waker().clone());
+        }
+        let Some(fut) = this.fut.as_mut() else {
+            return Poll::Ready(());
+        };
+        match fut.as_mut().poll(cx) {
+            Poll::Ready(val) => {
+                if let Ok(mut slot) = this.local_waker.try_borrow_mut() {
+                    *slot = None;
+                }
+                this.fut = None;
+                let _ = commit_resource_value(
+                    this.owner_scope,
+                    &this.gen_ref,
+                    this.expected_gen,
+                    this.data,
+                    this.loading,
+                    val,
+                );
+                Poll::Ready(())
+            }
+            Poll::Pending => {
+                if this.gen_ref.get() != this.expected_gen || !is_scope_alive(this.owner_scope.id())
+                {
+                    this.fut = None;
+                    return Poll::Ready(());
+                }
+                Poll::Pending
+            }
+        }
+    }
+}
 
 /// Read-only reactive handle representing a tracked asynchronous computation.
 ///
@@ -68,21 +122,16 @@ pub struct Resource<T: 'static> {
     data: Signal<Option<T>>,
     loading: Signal<bool>,
     refetch_tick: Signal<u64>,
-    generation: Rc<Cell<u64>>,
     _marker: PhantomData<*const T>,
 }
 
 impl<T: 'static> Clone for Resource<T> {
     fn clone(&self) -> Self {
-        Self {
-            data: self.data,
-            loading: self.loading,
-            refetch_tick: self.refetch_tick,
-            generation: Rc::clone(&self.generation),
-            _marker: PhantomData,
-        }
+        *self
     }
 }
+
+impl<T: 'static> Copy for Resource<T> {}
 
 impl<T: 'static> Resource<T> {
     /// Creates a new [`Resource<T>`] owned by the currently active [`Scope`].
@@ -106,19 +155,27 @@ impl<T: 'static> Resource<T> {
         let refetch_tick = Signal::new(0_u64);
         let generation = Rc::new(Cell::new(0_u64));
         let active_future: ActiveFutureSlot<T> = Rc::new(RefCell::new(None));
+        let local_waker: LocalWakeSlot = Rc::new(RefCell::new(None));
         let last_inputs: Rc<RefCell<Option<(S, u64)>>> = Rc::new(RefCell::new(None));
 
         let gen_cleanup = Rc::clone(&generation);
         let active_cleanup = Rc::clone(&active_future);
+        let waker_cleanup = Rc::clone(&local_waker);
         owner_scope.on_cleanup(move || {
             gen_cleanup.set(gen_cleanup.get().wrapping_add(1));
             if let Ok(mut slot) = active_cleanup.try_borrow_mut() {
                 *slot = None;
             }
+            if let Ok(mut w_slot) = waker_cleanup.try_borrow_mut() {
+                if let Some(w) = w_slot.take() {
+                    w.wake();
+                }
+            }
         });
 
         let gen_eff = Rc::clone(&generation);
         let active_eff = Rc::clone(&active_future);
+        let waker_eff = Rc::clone(&local_waker);
         let _effect = owner_scope.run(|| {
             Effect::new(move || {
                 let src = source();
@@ -132,6 +189,7 @@ impl<T: 'static> Resource<T> {
                         owner_scope,
                         &gen_eff,
                         &active_eff,
+                        &waker_eff,
                         fetcher(src),
                         data,
                         loading,
@@ -144,7 +202,6 @@ impl<T: 'static> Resource<T> {
             data,
             loading,
             refetch_tick,
-            generation,
             _marker: PhantomData,
         }
     }
@@ -213,6 +270,7 @@ fn launch_resource_fetch<T: 'static, Fut: Future<Output = T> + 'static>(
     owner_scope: Scope,
     gen_ref: &Rc<Cell<u64>>,
     active_slot: &ActiveFutureSlot<T>,
+    local_waker: &LocalWakeSlot,
     raw_fut: Fut,
     data: Signal<Option<T>>,
     loading: Signal<bool>,
@@ -220,6 +278,11 @@ fn launch_resource_fetch<T: 'static, Fut: Future<Output = T> + 'static>(
     let next_gen = gen_ref.get().wrapping_add(1);
     gen_ref.set(next_gen);
     *active_slot.borrow_mut() = None;
+    if let Ok(mut w_slot) = local_waker.try_borrow_mut() {
+        if let Some(w) = w_slot.take() {
+            w.wake();
+        }
+    }
 
     let mut fut: Pin<Box<dyn Future<Output = T>>> = Box::pin(raw_fut);
     let waker_state = Arc::new(ResourceWaker {
@@ -234,12 +297,16 @@ fn launch_resource_fetch<T: 'static, Fut: Future<Output = T> + 'static>(
             let _ = commit_resource_value(owner_scope, gen_ref, next_gen, data, loading, val);
         }
         Poll::Pending => {
+            if gen_ref.get() != next_gen || !is_scope_alive(owner_scope.id()) {
+                return;
+            }
             loading.set_if_changed(true);
             schedule_pending_resource(
                 owner_scope,
                 next_gen,
                 Rc::clone(gen_ref),
                 Rc::clone(active_slot),
+                Rc::clone(local_waker),
                 fut,
                 waker_state,
                 data,
@@ -258,15 +325,21 @@ fn schedule_pending_resource<T: 'static>(
     next_gen: u64,
     gen_ref: Rc<Cell<u64>>,
     active_slot: ActiveFutureSlot<T>,
+    local_waker: LocalWakeSlot,
     fut: Pin<Box<dyn Future<Output = T>>>,
     waker_state: Arc<ResourceWaker>,
     data: Signal<Option<T>>,
     loading: Signal<bool>,
 ) {
     if let Some(spawn_local) = current_local_future_spawner() {
-        spawn_local(Box::pin(async move {
-            let val = fut.await;
-            let _ = commit_resource_value(owner_scope, &gen_ref, next_gen, data, loading, val);
+        spawn_local(Box::pin(CancellableResourceFuture {
+            owner_scope,
+            gen_ref,
+            expected_gen: next_gen,
+            local_waker,
+            fut: Some(fut),
+            data,
+            loading,
         }));
         return;
     }

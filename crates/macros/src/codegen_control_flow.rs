@@ -286,9 +286,12 @@ fn emit_for_key_closure(
     span: Span,
 ) -> Result<TokenStream2, syn::Error> {
     if let TemplateExpr::Path(segments) = key_expr {
-        if !segments.is_empty() && segments[0] == item_var {
-            let mut rest = Vec::with_capacity(segments.len().saturating_sub(1));
-            for seg in &segments[1..] {
+        if let Some((_, tail)) = segments
+            .split_first()
+            .filter(|(first, _)| *first == item_var)
+        {
+            let mut rest = Vec::with_capacity(tail.len());
+            for seg in tail {
                 let mut id = syn::parse_str::<Ident>(seg).map_err(|err| {
                     syn::Error::new(
                         span,
@@ -475,16 +478,14 @@ pub(crate) fn emit_class_binding(
         let cls = &node.classes;
         return Ok(quote! { __tree.set_element_classes(__node_id, &[#(#cls),*]); });
     }
-    if node.class_parts.len() == 1 {
-        if let CompiledTextPart::Dynamic { expr, .. } = &node.class_parts[0] {
-            if let Some((lv, fields)) = try_parse_loop_var_field_path(expr, span, loop_vars)? {
-                return Ok(quote! {
-                    __tree.bind_dynamic_class(__node_id, move || {
-                        #lv.try_with(|__v| ::std::format!("{}", &(__v #( . #fields )*)))
-                            .unwrap_or_default()
-                    });
+    if let [CompiledTextPart::Dynamic { expr, .. }] = node.class_parts.as_slice() {
+        if let Some((lv, fields)) = try_parse_loop_var_field_path(expr, span, loop_vars)? {
+            return Ok(quote! {
+                __tree.bind_dynamic_class(__node_id, move || {
+                    #lv.try_with(|__v| ::std::format!("{}", &(__v #( . #fields )*)))
+                        .unwrap_or_default()
                 });
-            }
+            });
         }
     }
     let mut idents = Vec::new();
@@ -535,19 +536,17 @@ pub(crate) fn emit_interpolated_slot(
         }
         return Ok(quote! { __tree.#static_method(__node_id, #combined); });
     }
-    if parts.len() == 1 {
-        if let CompiledTextPart::Dynamic { expr, .. } = &parts[0] {
-            if let Some((lv, fields)) = try_parse_loop_var_field_path(expr, span, loop_vars)? {
-                return Ok(quote! {
-                    __tree.#dynamic_method(__node_id, move || {
-                        #lv.try_with(|__v| {
-                            let __raw = ::std::format!("{}", &(__v #( . #fields )*));
-                            ::krui::sanitize_untrusted_text(&__raw)
-                        })
-                        .unwrap_or_default()
-                    });
+    if let [CompiledTextPart::Dynamic { expr, .. }] = parts {
+        if let Some((lv, fields)) = try_parse_loop_var_field_path(expr, span, loop_vars)? {
+            return Ok(quote! {
+                __tree.#dynamic_method(__node_id, move || {
+                    #lv.try_with(|__v| {
+                        let __raw = ::std::format!("{}", &(__v #( . #fields )*));
+                        ::krui::sanitize_untrusted_text(&__raw)
+                    })
+                    .unwrap_or_default()
                 });
-            }
+            });
         }
     }
     let mut idents = Vec::new();

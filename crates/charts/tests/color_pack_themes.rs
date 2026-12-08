@@ -150,6 +150,23 @@ fn with_color_pack_preserves_financial_convention_and_restores_default() {
 
     let restored = themed.with_color_pack(ChartColorPack::Default);
     assert_eq!(restored, base);
+
+    assert_ne!(
+        ChartColorPack::Default.surface_tokens(false),
+        ChartColorPack::Ocean.surface_tokens(false)
+    );
+    assert_eq!(
+        ChartColorPack::Default.surface_tokens(false),
+        ChartTheme::light().surface
+    );
+    assert_eq!(
+        ChartColorPack::Default.surface_tokens(true),
+        ChartTheme::dark().surface
+    );
+    assert_eq!(
+        ChartColorPack::Default.series_palette(false),
+        ChartTheme::light().palette
+    );
 }
 
 #[test]

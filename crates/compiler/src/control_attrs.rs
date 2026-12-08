@@ -180,6 +180,9 @@ fn apply_range_num_attr(
     Ok(())
 }
 
+const TEXTAREA_LINE_HEIGHT_PX: u32 = 22;
+const TEXTAREA_VERTICAL_PADDING_PX: u32 = 16;
+
 fn apply_rows_attr(
     source: &str,
     tag: HtmlTag,
@@ -209,9 +212,19 @@ fn apply_rows_attr(
                 format!("Invalid `rows=\"{v}\"` on `<textarea>`; expected a positive integer"),
             )
         })?;
+    let Some(min_height_px) = rows
+        .checked_mul(TEXTAREA_LINE_HEIGHT_PX)
+        .and_then(|h| h.checked_add(TEXTAREA_VERTICAL_PADDING_PX))
+    else {
+        return Err(CompileError::at_offset(
+            source,
+            attr_offset,
+            format!("`rows=\"{v}\"` on `<textarea>` exceeds supported height range"),
+        ));
+    };
     out.html_layout_attrs.push((
         "min-height".to_string(),
-        format!("{}px", rows * 22 + 16),
+        format!("{min_height_px}px"),
         attr_offset,
     ));
     Ok(())

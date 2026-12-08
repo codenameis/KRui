@@ -31,6 +31,15 @@ impl XyColumns {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    /// Trims oldest samples in-place so at most `max_len` latest points remain.
+    pub fn retain_latest(&mut self, max_len: usize) {
+        let mut trimmed = trim_to_max(&mut self.x, max_len);
+        trimmed |= trim_to_max(&mut self.y, max_len);
+        if trimmed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
     /// Updates the final point in-place (ideal for live tick streaming on the latest bar).
     pub fn update_last(&mut self, y: f64) {
         if let Some(last) = self.y.last_mut() {
@@ -128,6 +137,19 @@ impl OhlcColumns {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    /// Trims oldest bars in-place so at most `max_len` latest bars remain.
+    pub fn retain_latest(&mut self, max_len: usize) {
+        let mut trimmed = trim_to_max(&mut self.time, max_len);
+        trimmed |= trim_to_max(&mut self.open, max_len);
+        trimmed |= trim_to_max(&mut self.high, max_len);
+        trimmed |= trim_to_max(&mut self.low, max_len);
+        trimmed |= trim_to_max(&mut self.close, max_len);
+        trimmed |= trim_to_max(&mut self.volume, max_len);
+        if trimmed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
     /// Updates the current open bar's `high`, `low`, `close`, and `volume` on a live market tick.
     pub fn update_last(&mut self, price: f64, delta_volume: f64) {
         let Some(last_c) = self.close.last_mut() else {
@@ -219,6 +241,16 @@ impl BandColumns {
         self.upper.push(upper);
         self.lower.push(lower);
         self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Trims oldest band samples in-place so at most `max_len` latest points remain.
+    pub fn retain_latest(&mut self, max_len: usize) {
+        let mut trimmed = trim_to_max(&mut self.x, max_len);
+        trimmed |= trim_to_max(&mut self.upper, max_len);
+        trimmed |= trim_to_max(&mut self.lower, max_len);
+        if trimmed {
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     /// Number of band points.
@@ -392,4 +424,13 @@ fn slice_bounds_range(slice: &[f64], range: std::ops::Range<usize>) -> Option<(f
         }
     }
     (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
+}
+
+fn trim_to_max(vec: &mut Vec<f64>, max_len: usize) -> bool {
+    if vec.len() > max_len {
+        let excess = vec.len() - max_len;
+        vec.drain(..excess);
+        return true;
+    }
+    false
 }

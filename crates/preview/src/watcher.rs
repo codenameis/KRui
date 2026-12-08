@@ -118,7 +118,6 @@ impl DevFileWatcher {
         self.worker_stop.store(false, Ordering::Relaxed);
         let stop_flag = Arc::clone(&self.worker_stop);
         let (tx, rx) = mpsc::channel();
-        self.worker_rx = Some(rx);
         let krui_path = self.canonical_path.clone();
         let shared_extra = self.shared_extra_paths.clone();
         let mut prev_fp = self.last_fingerprints.clone();
@@ -136,7 +135,10 @@ impl DevFileWatcher {
                 if stop_flag.load(Ordering::Relaxed) {
                     return;
                 }
-                let extra_list = shared_extra.lock().map(|g| g.clone()).unwrap_or_default();
+                let extra_list = shared_extra
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
                 let cur_fp = collect_fingerprints(&krui_path, &extra_list);
                 if cur_fp == prev_fp {
                     continue;
@@ -154,6 +156,7 @@ impl DevFileWatcher {
         else {
             return;
         };
+        self.worker_rx = Some(rx);
         self.worker_handle = Some(handle);
     }
 
@@ -389,9 +392,10 @@ impl DevFileWatcher {
         self.watched_css_paths = doc.external_css_paths.clone();
         self.watched_component_paths = doc.external_component_paths.clone();
         let extra = combine_extra_paths(&self.watched_css_paths, &self.watched_component_paths);
-        if let Ok(mut g) = self.shared_extra_paths.lock() {
-            *g = extra.clone();
-        }
+        *self
+            .shared_extra_paths
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = extra.clone();
         self.last_fingerprints = collect_fingerprints(&self.canonical_path, &extra);
         self.try_apply_compiled_doc(tree, &doc)
     }
@@ -440,6 +444,13 @@ impl DevFileWatcher {
         })
     }
 
+    /// Streams a non-fatal runtime/studio error message back to `krui serve --panel`.
+    pub fn send_error(&mut self, msg: String) -> bool {
+        self.tcp_client
+            .as_mut()
+            .is_some_and(|c| c.send_response(&crate::PreviewResponse::Error(msg)).is_ok())
+    }
+
     /// Polls any connected `krui serve` TCP stream, background worker events, or local `.krui`/`.css` files.
     pub fn poll_and_patch(&mut self, tree: &mut ViewTree) -> Option<usize> {
         if !cfg!(debug_assertions) {
@@ -480,12 +491,10 @@ impl DevFileWatcher {
         let mut changed = false;
         for evt in events {
             match evt {
-                WorkerFileEvent::Compiled(doc) => {
+                WorkerFileEvent::Compiled { doc, fingerprints } => {
                     self.watched_css_paths = doc.external_css_paths.clone();
                     self.watched_component_paths = doc.external_component_paths.clone();
-                    let extra =
-                        combine_extra_paths(&self.watched_css_paths, &self.watched_component_paths);
-                    self.last_fingerprints = collect_fingerprints(&self.canonical_path, &extra);
+                    self.last_fingerprints = fingerprints;
                     let _ = self.apply_compiled_document(tree, &doc);
                     changed = true;
                 }

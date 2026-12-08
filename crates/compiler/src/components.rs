@@ -269,12 +269,14 @@ impl<'a> ComponentExpander<'a> {
                 ),
             ));
         }
-        let loaded = match self.resolve_or_load_component(caller_source, &name, tag_offset, cur_dir)
-        {
-            Ok(loaded) => loaded,
-            Err(err)
-                if self.allow_rust_components && err.message.starts_with("Unknown component") =>
-            {
+        let loaded = match self.resolve_or_load_component(
+            caller_source,
+            tag_offset,
+            &name,
+            cur_dir,
+        )? {
+            Some(loaded) => loaded,
+            None if self.allow_rust_components => {
                 let expanded_children =
                     self.expand_node_list(caller_source, caller_children, cur_dir, active_stack)?;
                 return Ok(vec![RawHtmlNode::Component {
@@ -286,7 +288,15 @@ impl<'a> ComponentExpander<'a> {
                     children: expanded_children,
                 }]);
             }
-            Err(err) => return Err(err),
+            None => {
+                return Err(CompileError::at_offset(
+                        caller_source,
+                        tag_offset,
+                        format!(
+                            "Unknown component `<{name}>` (define `<component name=\"{name}\">`, create `components/{name}.krui`, or link `<link rel=\"krui-kit\" href=\"pkg://krui-ui/kit.krui\" />`)"
+                        ),
+                    ));
+            }
         };
         let raw_slots = partition_slot_children(caller_source, caller_children)?;
         validate_caller_slots(caller_source, &name, &raw_slots.named, &loaded.body)?;
@@ -305,7 +315,10 @@ impl<'a> ComponentExpander<'a> {
             tag_offset,
             &call_span,
         );
-        self.expanded_node_count = self.expanded_node_count.saturating_add(instantiated.len());
+        let remaining_budget =
+            MAX_EXPANDED_COMPONENT_NODES.saturating_sub(self.expanded_node_count);
+        let added_nodes = count_raw_nodes_bounded(&instantiated, remaining_budget);
+        self.expanded_node_count = self.expanded_node_count.saturating_add(added_nodes);
         if self.expanded_node_count > MAX_EXPANDED_COMPONENT_NODES {
             return Err(CompileError::at_offset(
                 caller_source,
@@ -342,12 +355,12 @@ impl<'a> ComponentExpander<'a> {
     fn resolve_or_load_component(
         &mut self,
         caller_source: &str,
-        name: &str,
         tag_offset: usize,
+        name: &str,
         cur_dir: Option<&Path>,
-    ) -> Result<LoadedComponent, CompileError> {
+    ) -> Result<Option<LoadedComponent>, CompileError> {
         if let Some(existing) = self.templates.get(name) {
-            return Ok(existing.clone());
+            return Ok(Some(existing.clone()));
         }
         if let Some(comp_path) = find_external_component_file(
             name,
@@ -355,10 +368,12 @@ impl<'a> ComponentExpander<'a> {
             self.root_dir.as_deref(),
             self.virtual_buffers,
         ) {
-            return self.load_external_component_file(caller_source, tag_offset, name, &comp_path);
+            return self
+                .load_external_component_file(caller_source, tag_offset, name, &comp_path)
+                .map(Some);
         }
         if let Some(kit_tpl) = self.loaded_kit_templates.get(name) {
-            return Ok(kit_tpl.clone());
+            return Ok(Some(kit_tpl.clone()));
         }
         if let Some(mut kit_data) = self.kit_registry.activate_for_component(
             name,
@@ -376,15 +391,9 @@ impl<'a> ComponentExpander<'a> {
             };
             self.loaded_kit_templates
                 .insert(name.to_string(), loaded.clone());
-            return Ok(loaded);
+            return Ok(Some(loaded));
         }
-        Err(CompileError::at_offset(
-            caller_source,
-            tag_offset,
-            format!(
-                "Unknown component `<{name}>` (define `<component name=\"{name}\">`, create `components/{name}.krui`, or link `<link rel=\"krui-kit\" href=\"pkg://krui-ui/kit.krui\" />`)"
-            ),
-        ))
+        Ok(None)
     }
 
     fn load_external_component_file(
@@ -469,6 +478,36 @@ impl<'a> ComponentExpander<'a> {
         }
         Ok(html_text)
     }
+}
+
+fn count_raw_nodes_bounded(nodes: &[RawHtmlNode], limit: usize) -> usize {
+    let mut stack: Vec<&RawHtmlNode> = nodes.iter().collect();
+    let mut count = 0_usize;
+    while let Some(node) = stack.pop() {
+        count += 1;
+        if count > limit {
+            return count;
+        }
+        match node {
+            RawHtmlNode::Element { children, .. } | RawHtmlNode::Component { children, .. } => {
+                stack.extend(children.iter())
+            }
+            RawHtmlNode::Slot { fallback, .. } => stack.extend(fallback.iter()),
+            RawHtmlNode::If { branches, .. } => {
+                for br in branches {
+                    stack.extend(br.children.iter());
+                }
+            }
+            RawHtmlNode::For {
+                body, empty_body, ..
+            } => {
+                stack.extend(body.iter());
+                stack.extend(empty_body.iter());
+            }
+            RawHtmlNode::TextRun { .. } => {}
+        }
+    }
+    count
 }
 
 fn stamp_component_scope_on_nodes(nodes: &mut [RawHtmlNode], scope: &str) {

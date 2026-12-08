@@ -98,6 +98,12 @@ fn preview_bounds_for_generics(
     (impl_gen, ty_gen, where_clause)
 }
 
+fn extend_where_clause(base: &syn::WhereClause, extra: syn::WherePredicate) -> syn::WhereClause {
+    let mut out = base.clone();
+    out.predicates.push(extra);
+    out
+}
+
 fn emit_struct_krui_value(input: &DeriveInput, fields: &Fields) -> TokenStream2 {
     match fields {
         Fields::Unit => emit_unit_struct_krui_value(input),
@@ -120,6 +126,10 @@ fn emit_unit_struct_krui_value(input: &DeriveInput) -> TokenStream2 {
     let ident = &input.ident;
     let name_str = ident.to_string();
     let (impl_gen, ty_gen, where_clause) = preview_bounds_for_generics(&input.generics);
+    let reg_where = extend_where_clause(
+        &where_clause,
+        syn::parse_quote!(Self: ::std::clone::Clone + 'static),
+    );
     quote! {
         #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
         impl #impl_gen krui::__private::ui_types::IntoRegistryValue for #ident #ty_gen #where_clause {
@@ -134,8 +144,7 @@ fn emit_unit_struct_krui_value(input: &DeriveInput) -> TokenStream2 {
             }
         }
         #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-        impl #impl_gen krui::__private::ui_types::RegistryFieldExt for #ident #ty_gen #where_clause
-        where Self: ::std::clone::Clone + 'static {
+        impl #impl_gen krui::__private::ui_types::RegistryFieldExt for #ident #ty_gen #reg_where {
             fn registry_field_get(&self) -> ::std::option::Option<krui::__private::ui_types::Value> {
                 ::std::option::Option::Some(krui::__private::ui_types::Value::Str(#name_str.to_string()))
             }
@@ -146,8 +155,11 @@ fn emit_unit_struct_krui_value(input: &DeriveInput) -> TokenStream2 {
 fn emit_tuple_struct_krui_value(input: &DeriveInput, tys: &[&Type]) -> TokenStream2 {
     let ident = &input.ident;
     let (impl_gen, ty_gen, where_clause) = preview_bounds_for_generics(&input.generics);
-    if tys.len() == 1 {
-        let ty0 = tys[0];
+    let reg_where = extend_where_clause(
+        &where_clause,
+        syn::parse_quote!(Self: ::std::clone::Clone + 'static),
+    );
+    if let [ty0] = tys {
         return quote! {
             #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
             impl #impl_gen krui::__private::ui_types::IntoRegistryValue for #ident #ty_gen #where_clause {
@@ -162,8 +174,7 @@ fn emit_tuple_struct_krui_value(input: &DeriveInput, tys: &[&Type]) -> TokenStre
                 }
             }
             #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-            impl #impl_gen krui::__private::ui_types::RegistryFieldExt for #ident #ty_gen #where_clause
-            where Self: ::std::clone::Clone + 'static {
+            impl #impl_gen krui::__private::ui_types::RegistryFieldExt for #ident #ty_gen #reg_where {
                 fn registry_field_get(&self) -> ::std::option::Option<krui::__private::ui_types::Value> {
                     ::std::option::Option::Some(
                         krui::__private::ui_types::IntoRegistryValue::into_registry_value(
@@ -195,8 +206,7 @@ fn emit_tuple_struct_krui_value(input: &DeriveInput, tys: &[&Type]) -> TokenStre
             }
         }
         #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-        impl #impl_gen krui::__private::ui_types::RegistryFieldExt for #ident #ty_gen #where_clause
-        where Self: ::std::clone::Clone + 'static {
+        impl #impl_gen krui::__private::ui_types::RegistryFieldExt for #ident #ty_gen #reg_where {
             fn registry_field_get(&self) -> ::std::option::Option<krui::__private::ui_types::Value> {
                 ::std::option::Option::Some(krui::__private::ui_types::IntoRegistryValue::into_registry_value(
                     ::std::clone::Clone::clone(self),
@@ -209,13 +219,17 @@ fn emit_tuple_struct_krui_value(input: &DeriveInput, tys: &[&Type]) -> TokenStre
 fn emit_named_struct_krui_value(input: &DeriveInput, fields: &[(&Ident, &Type)]) -> TokenStream2 {
     let ident = &input.ident;
     let (impl_gen, ty_gen, where_clause) = preview_bounds_for_generics(&input.generics);
+    let static_where = extend_where_clause(&where_clause, syn::parse_quote!(Self: 'static));
+    let reg_where = extend_where_clause(
+        &where_clause,
+        syn::parse_quote!(Self: ::std::clone::Clone + 'static),
+    );
     let f_idents: Vec<&Ident> = fields.iter().map(|(id, _)| *id).collect();
     let f_tys: Vec<&Type> = fields.iter().map(|(_, ty)| *ty).collect();
     let f_strs: Vec<String> = f_idents.iter().map(|id| id.to_string()).collect();
     quote! {
         #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-        impl #impl_gen krui::__private::ui_types::Registry for #ident #ty_gen #where_clause
-        where Self: 'static {
+        impl #impl_gen krui::__private::ui_types::Registry for #ident #ty_gen #static_where {
             fn get(&self, path: &str) -> ::std::option::Option<krui::__private::ui_types::Value> {
                 let (head, tail) = match path.trim().split_once(".") {
                     ::std::option::Option::Some((h, t)) => (h, ::std::option::Option::Some(t)),
@@ -253,8 +267,7 @@ fn emit_named_struct_krui_value(input: &DeriveInput, fields: &[(&Ident, &Type)])
             }
         }
         #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-        impl #impl_gen krui::__private::ui_types::IntoRegistryValue for #ident #ty_gen #where_clause
-        where Self: 'static {
+        impl #impl_gen krui::__private::ui_types::IntoRegistryValue for #ident #ty_gen #static_where {
             fn into_registry_value(self) -> krui::__private::ui_types::Value {
                 krui::__private::ui_types::Value::Record(::std::rc::Rc::new(self))
             }
@@ -269,8 +282,7 @@ fn emit_named_struct_krui_value(input: &DeriveInput, fields: &[(&Ident, &Type)])
             }
         }
         #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-        impl #impl_gen krui::__private::ui_types::RegistryFieldExt for #ident #ty_gen #where_clause
-        where Self: ::std::clone::Clone + 'static {
+        impl #impl_gen krui::__private::ui_types::RegistryFieldExt for #ident #ty_gen #reg_where {
             fn registry_field_get(&self) -> ::std::option::Option<krui::__private::ui_types::Value> {
                 ::std::option::Option::Some(krui::__private::ui_types::Value::Record(::std::rc::Rc::new(::std::clone::Clone::clone(self))))
             }
@@ -288,6 +300,10 @@ fn emit_enum_krui_value(input: &DeriveInput, variants: &[&Variant]) -> TokenStre
 fn emit_unit_only_enum_krui_value(input: &DeriveInput, variants: &[&Variant]) -> TokenStream2 {
     let ident = &input.ident;
     let (impl_gen, ty_gen, where_clause) = preview_bounds_for_generics(&input.generics);
+    let reg_where = extend_where_clause(
+        &where_clause,
+        syn::parse_quote!(Self: ::std::clone::Clone + 'static),
+    );
     let v_idents: Vec<&Ident> = variants.iter().map(|v| &v.ident).collect();
     let v_strs: Vec<String> = v_idents.iter().map(|id| id.to_string()).collect();
     quote! {
@@ -307,8 +323,7 @@ fn emit_unit_only_enum_krui_value(input: &DeriveInput, variants: &[&Variant]) ->
             }
         }
         #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-        impl #impl_gen krui::__private::ui_types::RegistryFieldExt for #ident #ty_gen #where_clause
-        where Self: ::std::clone::Clone + 'static {
+        impl #impl_gen krui::__private::ui_types::RegistryFieldExt for #ident #ty_gen #reg_where {
             fn registry_field_get(&self) -> ::std::option::Option<krui::__private::ui_types::Value> {
                 ::std::option::Option::Some(krui::__private::ui_types::IntoRegistryValue::into_registry_value(::std::clone::Clone::clone(self)))
             }
@@ -319,6 +334,10 @@ fn emit_unit_only_enum_krui_value(input: &DeriveInput, variants: &[&Variant]) ->
 fn emit_data_enum_krui_value(input: &DeriveInput, variants: &[&Variant]) -> TokenStream2 {
     let ident = &input.ident;
     let (impl_gen, ty_gen, where_clause) = preview_bounds_for_generics(&input.generics);
+    let reg_where = extend_where_clause(
+        &where_clause,
+        syn::parse_quote!(Self: ::std::clone::Clone + 'static),
+    );
     let (into_arms, from_rec_arms, from_str_arms) = build_data_enum_arms(variants);
     quote! {
         #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
@@ -341,8 +360,7 @@ fn emit_data_enum_krui_value(input: &DeriveInput, variants: &[&Variant]) -> Toke
             }
         }
         #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-        impl #impl_gen krui::__private::ui_types::RegistryFieldExt for #ident #ty_gen #where_clause
-        where Self: ::std::clone::Clone + 'static {
+        impl #impl_gen krui::__private::ui_types::RegistryFieldExt for #ident #ty_gen #reg_where {
             fn registry_field_get(&self) -> ::std::option::Option<krui::__private::ui_types::Value> {
                 ::std::option::Option::Some(krui::__private::ui_types::IntoRegistryValue::into_registry_value(::std::clone::Clone::clone(self)))
             }
@@ -396,4 +414,26 @@ fn build_data_enum_arms(
         }
     }
     (into_arms, from_rec_arms, from_str_arms)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generic_krui_value_merges_single_where_clause_per_impl() {
+        let input: DeriveInput = syn::parse_quote!(
+            pub struct GenericBox<T> {
+                pub item: T,
+                pub count: i32,
+            }
+        );
+        let Data::Struct(ds) = &input.data else {
+            panic!("expected struct");
+        };
+        let tokens = emit_struct_krui_value(&input, &ds.fields);
+        let parsed: syn::File =
+            syn::parse2(tokens).expect("generated generic derive tokens must parse as valid Rust");
+        assert_eq!(parsed.items.len(), 4);
+    }
 }

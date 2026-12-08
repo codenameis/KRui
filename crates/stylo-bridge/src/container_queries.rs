@@ -372,9 +372,7 @@ fn scan_cq_number_start(bytes: &[u8], unit_pos: usize, min_start: usize) -> Opti
         while before_dot > min_start && bytes[before_dot - 1].is_ascii_digit() {
             before_dot -= 1;
         }
-        if before_dot == k - 1
-            && before_dot > 0
-            && !is_unary_sign_delimiter(bytes[before_dot - 1])
+        if before_dot == k - 1 && before_dot > 0 && !is_unary_sign_delimiter(bytes[before_dot - 1])
         {
             return None;
         }
@@ -448,11 +446,16 @@ pub(crate) fn update_size_containers_from_visited(
         }
         let id = StyloNodeId::new(idx, slot.generation);
         let is_size_container = slot.has_style_data.load(Ordering::Relaxed)
-            && slot.style_data.borrow().styles.get_primary().is_some_and(|cv| {
-                cv.get_box()
-                    .clone_container_type()
-                    .intersects(ContainerType::INLINE_SIZE | ContainerType::SIZE)
-            });
+            && slot
+                .style_data
+                .borrow()
+                .styles
+                .get_primary()
+                .is_some_and(|cv| {
+                    cv.get_box()
+                        .clone_container_type()
+                        .intersects(ContainerType::INLINE_SIZE | ContainerType::SIZE)
+                });
         if is_size_container {
             tracked.insert(id);
         } else {
@@ -479,13 +482,16 @@ mod tests {
             rewrite_cq_units("transform: translate3d(calc(0.5 * (100cqw - 56px)), 0, 0);"),
             "transform: translate3d(calc(0.5 * (calc(100 * var(--krui-cqw, 1vw)) - 56px)), 0, 0);"
         );
-        let unchanged = r#"content: "50cqw"; /* 10cqw */ .card-50cqw { --my-100cqw-x: 1; } .50cqw-tag {}"#;
+        let unchanged =
+            r#"content: "50cqw"; /* 10cqw */ .card-50cqw { --my-100cqw-x: 1; } .50cqw-tag {}"#;
         assert_eq!(rewrite_cq_units(unchanged), unchanged);
     }
 
     #[test]
     fn stylo_resolves_rewritten_cqw_width_and_nested_calc_transform() {
-        use crate::{DeviceConfig, PointerKind, StyleSheetOrigin, StyloDomMutation, StyloStyleEngine};
+        use crate::{
+            DeviceConfig, PointerKind, StyleSheetOrigin, StyloDomMutation, StyloStyleEngine,
+        };
         use krui_style::ColorScheme;
 
         let mut engine = StyloStyleEngine::new(DeviceConfig {

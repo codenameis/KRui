@@ -89,6 +89,19 @@ fn chart_2d_pivot_and_3d_user_controls_sync_and_cleanup() {
     assert!(summary_sig.with_untracked(|s| s.axis_flipped));
 
     assert!(mounted_3d.with_untracked(Option::is_some));
+    let ctrl_3d = mounted_3d
+        .get_untracked()
+        .expect("mounted Chart3dController");
+    assert_eq!(ctrl_3d.y_bounds(), (1.0, 4.0));
+    ds3_sig.set(Chart3dDataset::Surface(Surface3dData {
+        nx: 2,
+        nz: 2,
+        x_labels: vec!["0".into(), "1".into()],
+        z_labels: vec!["0".into(), "1".into()],
+        y_values: vec![10.0, 20.0, 30.0, 40.0],
+    }));
+    assert_eq!(ctrl_3d.y_bounds(), (10.0, 40.0));
+
     show_3d.set(false);
     let _ = tree.build_paint_scene(640, 1400);
     assert!(mounted_3d.with_untracked(Option::is_none));

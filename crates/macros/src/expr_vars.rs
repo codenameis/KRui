@@ -2,8 +2,8 @@
 //! so closures clone captured variables (`vm`, `store`, `ctrl`) and read `<for>` loop scopes.
 
 use krui_compiler::{
-    BinaryOp, CompiledBoolAttr, CompiledNode, CompiledNodeKind, CompiledSelectChild,
-    CompiledTextPart, TemplateExpr, TemplateLit, UnaryOp,
+    visit_node_template_exprs, visit_select_children_exprs, BinaryOp, CompiledNode,
+    CompiledSelectChild, TemplateExpr, TemplateLit, UnaryOp,
 };
 use proc_macro2::{Ident, Span, TokenStream as TokenStream2};
 use quote::{format_ident, quote};
@@ -98,9 +98,13 @@ fn emit_path_expr(
         id.set_span(span);
         idents.push(id);
     }
-    let first = &idents[0];
-    let rest = &idents[1..];
-    if is_loop_var(&segments[0], loop_vars) {
+    let Some((first, rest)) = idents.split_first() else {
+        return Err(syn::Error::new(
+            span,
+            "Empty path expression in template expression",
+        ));
+    };
+    if segments.first().is_some_and(|s| is_loop_var(s, loop_vars)) {
         Ok(quote! { (#first.get()) #( . #rest )* })
     } else {
         Ok(quote! { #first #( . #rest )* })
@@ -119,8 +123,12 @@ fn emit_enum_variant_expr(segments: &[String], span: Span) -> Result<TokenStream
         id.set_span(span);
         idents.push(id);
     }
-    let first = &idents[0];
-    let rest = &idents[1..];
+    let Some((first, rest)) = idents.split_first() else {
+        return Err(syn::Error::new(
+            span,
+            "Empty enum path expression in template expression",
+        ));
+    };
     Ok(quote! { #first #( :: #rest )* })
 }
 
@@ -268,44 +276,16 @@ pub fn collect_free_idents_from_node(
     loop_vars: &[String],
     out: &mut Vec<Ident>,
 ) -> Result<(), syn::Error> {
-    match &node.kind {
-        CompiledNodeKind::If(cif) => {
-            for br in &cif.branches {
-                if let Some(cond) = &br.condition {
-                    collect_free_idents_from_template_expr(cond, span, loop_vars, out)?;
-                }
-                for ch in &br.children {
-                    collect_free_idents_from_node(ch, span, loop_vars, out)?;
-                }
+    visit_node_template_exprs(
+        node,
+        loop_vars,
+        &mut |expr, active_loop_vars, is_component_prop| {
+            if is_component_prop && matches!(expr, TemplateExpr::InlineClosure { .. }) {
+                return Ok(());
             }
-        }
-        CompiledNodeKind::For(cfor) => {
-            collect_free_idents_from_template_expr(&cfor.list, span, loop_vars, out)?;
-            let mut inner_vars = loop_vars.to_vec();
-            inner_vars.push(cfor.item_var.clone());
-            collect_free_idents_from_template_expr(&cfor.key, span, &inner_vars, out)?;
-            for ch in &cfor.body {
-                collect_free_idents_from_node(ch, span, &inner_vars, out)?;
-            }
-            for ch in &cfor.empty_body {
-                collect_free_idents_from_node(ch, span, loop_vars, out)?;
-            }
-        }
-        CompiledNodeKind::ComponentCall(call) => {
-            for prop in &call.props {
-                if !matches!(prop.expr, TemplateExpr::InlineClosure { .. }) {
-                    collect_free_idents_from_template_expr(&prop.expr, span, loop_vars, out)?;
-                }
-            }
-            for ch in &call.children {
-                collect_free_idents_from_node(ch, span, loop_vars, out)?;
-            }
-        }
-        CompiledNodeKind::Element => {
-            collect_free_idents_from_element(node, span, loop_vars, out)?;
-        }
-    }
-    Ok(())
+            collect_free_idents_from_template_expr(expr, span, active_loop_vars, out)
+        },
+    )
 }
 
 pub(crate) fn collect_free_idents_from_select_children(
@@ -314,121 +294,9 @@ pub(crate) fn collect_free_idents_from_select_children(
     loop_vars: &[String],
     out: &mut Vec<Ident>,
 ) -> Result<(), syn::Error> {
-    for child in children {
-        match child {
-            CompiledSelectChild::Option(opt) => {
-                for p in opt.value_parts.iter().chain(opt.label_parts.iter()) {
-                    if let CompiledTextPart::Dynamic { expr, .. } = p {
-                        collect_free_idents_from_template_expr(expr, span, loop_vars, out)?;
-                    }
-                }
-            }
-            CompiledSelectChild::For(sfor) => {
-                collect_free_idents_from_template_expr(&sfor.list, span, loop_vars, out)?;
-                let mut inner_vars = loop_vars.to_vec();
-                inner_vars.push(sfor.item_var.clone());
-                collect_free_idents_from_template_expr(&sfor.key, span, &inner_vars, out)?;
-                for opt in &sfor.options {
-                    for p in opt.value_parts.iter().chain(opt.label_parts.iter()) {
-                        if let CompiledTextPart::Dynamic { expr, .. } = p {
-                            collect_free_idents_from_template_expr(expr, span, &inner_vars, out)?;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-fn collect_free_idents_from_element(
-    node: &CompiledNode,
-    span: Span,
-    loop_vars: &[String],
-    out: &mut Vec<Ident>,
-) -> Result<(), syn::Error> {
-    for b in &node.paint_bindings {
-        collect_free_idents_from_template_expr(&b.expr, span, loop_vars, out)?;
-    }
-    for b in &node.layout_bindings {
-        collect_free_idents_from_template_expr(&b.expr, span, loop_vars, out)?;
-    }
-    for p in node
-        .text_parts
-        .iter()
-        .chain(node.placeholder_parts.iter())
-        .chain(node.aria_label_parts.iter())
-        .chain(node.title_parts.iter())
-        .chain(node.img_src.iter())
-        .chain(node.img_alt.iter())
-        .chain(node.link_href.iter())
-        .chain(node.class_parts.iter())
-        .chain(node.dynamic_inline_style_parts.iter())
-        .chain(node.dynamic_attrs.iter().flat_map(|a| a.parts.iter()))
-    {
-        if let CompiledTextPart::Dynamic { expr, .. } = p {
-            collect_free_idents_from_template_expr(expr, span, loop_vars, out)?;
-        }
-    }
-    collect_free_idents_from_element_events(node, span, loop_vars, out)?;
-    for dir in &node.directives {
-        if let Some(expr) = &dir.expr {
-            collect_free_idents_from_template_expr(expr, span, loop_vars, out)?;
-        }
-    }
-    collect_free_idents_from_select_children(&node.select_children, span, loop_vars, out)?;
-    for ch in &node.children {
-        collect_free_idents_from_node(ch, span, loop_vars, out)?;
-    }
-    for sp in &node.rich_spans {
-        for p in &sp.parts {
-            if let CompiledTextPart::Dynamic { expr, .. } = p {
-                collect_free_idents_from_template_expr(expr, span, loop_vars, out)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn collect_free_idents_from_element_events(
-    node: &CompiledNode,
-    span: Span,
-    loop_vars: &[String],
-    out: &mut Vec<Ident>,
-) -> Result<(), syn::Error> {
-    for opt in [
-        &node.on_click,
-        &node.on_focus,
-        &node.on_blur,
-        &node.on_pointer_down,
-        &node.on_pointer_up,
-        &node.on_pointer_move,
-        &node.on_context_menu,
-        &node.on_wheel,
-        &node.on_scroll,
-        &node.on_input,
-        &node.on_change,
-        &node.on_keydown,
-        &node.on_submit,
-        &node.on_reset,
-        &node.bind_value,
-        &node.bind_checked,
-        &node.canvas_draw,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        collect_free_idents_from_template_expr(opt, span, loop_vars, out)?;
-    }
-    for bool_attr in [&node.disabled, &node.required, &node.checked]
-        .into_iter()
-        .flatten()
-    {
-        if let CompiledBoolAttr::Dynamic { expr, .. } = bool_attr {
-            collect_free_idents_from_template_expr(expr, span, loop_vars, out)?;
-        }
-    }
-    Ok(())
+    visit_select_children_exprs(children, loop_vars, &mut |expr, active_loop_vars, _| {
+        collect_free_idents_from_template_expr(expr, span, active_loop_vars, out)
+    })
 }
 
 /// Emits `let ident = ident.clone();` bindings for closure captures.

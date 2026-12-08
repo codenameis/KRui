@@ -107,8 +107,14 @@ impl LayoutEngine {
             return false;
         };
         let norm = (
-            intrinsic_size.0.filter(|v| v.is_finite()).map(|v| v.max(0.0)),
-            intrinsic_size.1.filter(|v| v.is_finite()).map(|v| v.max(0.0)),
+            intrinsic_size
+                .0
+                .filter(|v| v.is_finite())
+                .map(|v| v.max(0.0)),
+            intrinsic_size
+                .1
+                .filter(|v| v.is_finite())
+                .map(|v| v.max(0.0)),
         );
         let unchanged = slot.content_visibility_skipped == skipped
             && opt_f32_eq(slot.intrinsic_skip_size.0, norm.0)

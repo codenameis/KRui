@@ -9,6 +9,7 @@ use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color, FontFamilyStack};
 use krui_text::TextEngine;
 use std::cmp::Reverse;
+use std::collections::HashMap;
 
 const SECONDARY_FILL_COLOR: Color = Color::rgba(168, 85, 247, 16);
 const SECONDARY_BORDER_COLOR: Color = Color::rgba(168, 85, 247, 160);
@@ -449,6 +450,65 @@ pub(crate) fn push_overlay_box(
     });
 }
 
+pub(crate) struct MetaLookup<'a> {
+    by_path: HashMap<&'a str, &'a InspectorNodeMeta>,
+    by_loc_tag: HashMap<(u32, u32, &'a str), Vec<&'a InspectorNodeMeta>>,
+    by_id_tag: HashMap<(&'a str, &'a str), &'a InspectorNodeMeta>,
+}
+
+impl<'a> MetaLookup<'a> {
+    pub(crate) fn from_roots(roots: &'a [InspectorNodeMeta]) -> Self {
+        let flat = flatten_doc_meta_refs(roots);
+        let mut by_path = HashMap::with_capacity(flat.len());
+        let mut by_loc_tag: HashMap<(u32, u32, &'a str), Vec<&'a InspectorNodeMeta>> =
+            HashMap::with_capacity(flat.len());
+        let mut by_id_tag = HashMap::new();
+        for m in flat {
+            if !m.path_key.is_empty() {
+                by_path.entry(m.path_key.as_str()).or_insert(m);
+            }
+            if m.source_line > 0 {
+                by_loc_tag
+                    .entry((m.source_line, m.source_column, m.tag.as_str()))
+                    .or_default()
+                    .push(m);
+            }
+            if let Some(eid) = m.element_id.as_deref() {
+                by_id_tag.entry((eid, m.tag.as_str())).or_insert(m);
+            }
+        }
+        Self {
+            by_path,
+            by_loc_tag,
+            by_id_tag,
+        }
+    }
+
+    pub(crate) fn find(&self, node: &InspectedNodeInfo) -> Option<&'a InspectorNodeMeta> {
+        if !node.path_key.is_empty() {
+            let norm_path = normalize_template_path_key(&node.path_key);
+            if let Some(m) = self.by_path.get(norm_path.as_str()) {
+                return Some(*m);
+            }
+        }
+        if node.source_line > 0 {
+            if let Some(bucket) =
+                self.by_loc_tag
+                    .get(&(node.source_line, node.source_column, node.tag.as_str()))
+            {
+                if let Some(m) = bucket.iter().copied().find(|m| {
+                    source_paths_match(m.source_file.as_deref(), node.source_file.as_deref())
+                }) {
+                    return Some(m);
+                }
+            }
+        }
+        node.element_id
+            .as_deref()
+            .and_then(|eid| self.by_id_tag.get(&(eid, node.tag.as_str())).copied())
+    }
+}
+
 pub(crate) fn flatten_doc_meta_refs(roots: &[InspectorNodeMeta]) -> Vec<&InspectorNodeMeta> {
     let mut out = Vec::new();
     let mut stack: Vec<&InspectorNodeMeta> = roots.iter().collect();
@@ -477,33 +537,4 @@ pub(crate) fn normalize_template_path_key(path: &str) -> String {
     }
     out.push_str(rest);
     out
-}
-
-pub(crate) fn match_node_meta<'a>(
-    node: &InspectedNodeInfo,
-    flat: &[&'a InspectorNodeMeta],
-) -> Option<&'a InspectorNodeMeta> {
-    if !node.path_key.is_empty() {
-        let norm_path = normalize_template_path_key(&node.path_key);
-        if let Some(m) = flat.iter().copied().find(|m| m.path_key == norm_path) {
-            return Some(m);
-        }
-    }
-    if node.source_line > 0 {
-        if let Some(m) = flat.iter().copied().find(|m| {
-            m.source_line == node.source_line
-                && m.source_column == node.source_column
-                && m.tag == node.tag
-                && source_paths_match(m.source_file.as_deref(), node.source_file.as_deref())
-        }) {
-            return Some(m);
-        }
-    }
-    if let Some(eid) = node.element_id.as_deref() {
-        return flat
-            .iter()
-            .copied()
-            .find(|m| m.element_id.as_deref() == Some(eid) && m.tag == node.tag);
-    }
-    None
 }

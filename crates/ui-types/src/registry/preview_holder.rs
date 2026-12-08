@@ -8,9 +8,11 @@ use krui_signals::{
     AsyncCommand, AsyncQuery, AsyncStatus, AsyncWatch, Computed, ReadSignal, Signal,
 };
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::marker::PhantomData;
 use std::rc::Rc;
+
+const MAX_PREVIEW_CALL_LOGS: usize = 512;
 
 /// Static method descriptor passed into [`PreviewHolderRegistry`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,18 +96,20 @@ impl Registry for PreviewSubRecord {
     }
 
     fn list_fields(&self) -> Vec<FieldMeta> {
-        let mut out: Vec<FieldMeta> = self
-            .fields
-            .iter()
-            .map(|(name, leaf)| FieldMeta {
-                name: name.clone(),
-                role: leaf.role,
-                value_kind: infer_value_kind(&leaf.signal.get()),
-                writable: leaf.signal.is_writable(),
-            })
-            .collect();
-        out.sort_by(|a, b| a.name.cmp(&b.name));
-        out
+        krui_signals::untracked(|| {
+            let mut out: Vec<FieldMeta> = self
+                .fields
+                .iter()
+                .map(|(name, leaf)| FieldMeta {
+                    name: name.clone(),
+                    role: leaf.role,
+                    value_kind: infer_value_kind(&leaf.signal.get()),
+                    writable: leaf.signal.is_writable(),
+                })
+                .collect();
+            out.sort_by(|a, b| a.name.cmp(&b.name));
+            out
+        })
     }
 }
 
@@ -144,7 +148,7 @@ impl PreviewFieldSlot {
     }
 
     fn meta(&self) -> FieldMeta {
-        match &self.kind {
+        krui_signals::untracked(|| match &self.kind {
             PreviewSlotKind::Signal { role, sig } => FieldMeta {
                 name: self.name.clone(),
                 role: *role,
@@ -163,7 +167,7 @@ impl PreviewFieldSlot {
                 value_kind: FieldValueKind::Unknown,
                 writable: false,
             },
-        }
+        })
     }
 }
 
@@ -335,7 +339,7 @@ pub struct PreviewHolderRegistry {
     slots: HashMap<String, PreviewFieldSlot>,
     methods: HashMap<String, usize>,
     noop_fallback: bool,
-    calls: Rc<RefCell<Vec<PreviewMethodCallLog>>>,
+    calls: Rc<RefCell<VecDeque<PreviewMethodCallLog>>>,
 }
 
 impl PreviewHolderRegistry {
@@ -347,7 +351,7 @@ impl PreviewHolderRegistry {
             slots: slot_map,
             methods: method_map,
             noop_fallback: false,
-            calls: Rc::new(RefCell::new(Vec::new())),
+            calls: Rc::new(RefCell::new(VecDeque::new())),
         }
     }
 
@@ -359,7 +363,7 @@ impl PreviewHolderRegistry {
 
     /// Returns a clone of all No-op calls recorded by this preview registry.
     pub fn recorded_calls(&self) -> Vec<PreviewMethodCallLog> {
-        self.calls.borrow().clone()
+        self.calls.borrow().iter().cloned().collect()
     }
 
     fn check_method_arity(&self, name: &str, args: &[Value]) -> Result<(), CallError> {
@@ -427,7 +431,11 @@ impl Registry for PreviewHolderRegistry {
         self.check_method_arity(trimmed, args)?;
         let arg_strs: Vec<String> = args.iter().map(ToString::to_string).collect();
         let formatted = format!("[preview noop] {trimmed}({})", arg_strs.join(", "));
-        self.calls.borrow_mut().push(PreviewMethodCallLog {
+        let mut calls = self.calls.borrow_mut();
+        if calls.len() >= MAX_PREVIEW_CALL_LOGS {
+            calls.pop_front();
+        }
+        calls.push_back(PreviewMethodCallLog {
             name: trimmed.to_string(),
             args: arg_strs,
             formatted,

@@ -56,6 +56,53 @@ impl Wake for SessionTaskWaker {
     }
 }
 
+struct LocalPollGuard<'a, O: 'static> {
+    slot: &'a AsyncControlSlot,
+    gen: u64,
+    reg_flag: Option<&'a Rc<Cell<bool>>>,
+    local_active: Option<&'a LocalActiveSlot<O>>,
+    disarmed: bool,
+}
+
+impl<'a, O: 'static> LocalPollGuard<'a, O> {
+    fn new(
+        slot: &'a AsyncControlSlot,
+        gen: u64,
+        reg_flag: Option<&'a Rc<Cell<bool>>>,
+        local_active: Option<&'a LocalActiveSlot<O>>,
+    ) -> Self {
+        Self {
+            slot,
+            gen,
+            reg_flag,
+            local_active,
+            disarmed: false,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.disarmed = true;
+    }
+}
+
+impl<O: 'static> Drop for LocalPollGuard<'_, O> {
+    fn drop(&mut self) {
+        if self.disarmed {
+            return;
+        }
+        let _ = self.slot.finish_generation(self.gen);
+        if let Some(flag) = self.reg_flag {
+            let has_newer = self
+                .local_active
+                .and_then(|la| la.try_borrow().ok().map(|g| g.is_some()))
+                .unwrap_or(false);
+            if !has_newer {
+                flag.set(false);
+            }
+        }
+    }
+}
+
 struct CancellableLocalFuture<O> {
     slot: AsyncControlSlot,
     gen: u64,
@@ -73,9 +120,12 @@ impl<O: 'static> Future for CancellableLocalFuture<O> {
             return Poll::Ready(());
         }
         this.slot.set_local_waker(this.gen, cx.waker());
-        match this.fut.as_mut().poll(cx) {
+        let mut guard = LocalPollGuard::<O>::new(&this.slot, this.gen, None, None);
+        let polled = this.fut.as_mut().poll(cx);
+        guard.disarm();
+        match polled {
             Poll::Ready(val) => {
-                if this.slot.finish_generation(this.gen) {
+                if this.slot.clear_abort_if_gen(this.gen) {
                     if let Some(cb) = this.on_complete.take() {
                         run_in_live_owner_batch(this.slot.owner_scope(), || cb(val));
                     }
@@ -113,9 +163,13 @@ pub(crate) fn spawn_cancellable_local<O, OnComplete>(
     let mut boxed_fut = fut;
     let waker = waker_state.reset_and_as_waker();
     let mut cx = Context::from_waker(&waker);
-    match boxed_fut.as_mut().poll(&mut cx) {
+    let mut guard = LocalPollGuard::new(&slot, gen, Some(poller_registered), Some(local_active));
+    let polled = boxed_fut.as_mut().poll(&mut cx);
+    guard.disarm();
+    drop(guard);
+    match polled {
         Poll::Ready(val) => {
-            if slot.finish_generation(gen) {
+            if slot.clear_abort_if_gen(gen) {
                 run_in_live_owner_batch(owner_scope, || on_complete(val));
             }
             return;
@@ -168,14 +222,20 @@ fn poll_local_active_slot<O: 'static>(
     }
     let waker = waker_state.reset_and_as_waker();
     let mut cx = Context::from_waker(&waker);
-    match fut.as_mut().poll(&mut cx) {
+    let mut guard = LocalPollGuard::new(slot, gen, Some(reg_flag), Some(local_active));
+    let polled = fut.as_mut().poll(&mut cx);
+    guard.disarm();
+    match polled {
         Poll::Ready(val) => {
-            reg_flag.set(false);
-            if slot.finish_generation(gen) {
-                run_in_live_owner_batch(owner_scope, || cb(val));
-                return (false, true);
+            let has_newer = local_active.try_borrow().ok().is_some_and(|g| g.is_some());
+            if !has_newer {
+                reg_flag.set(false);
             }
-            (false, false)
+            if slot.clear_abort_if_gen(gen) {
+                run_in_live_owner_batch(owner_scope, || cb(val));
+                return (has_newer, true);
+            }
+            (has_newer, false)
         }
         Poll::Pending => {
             if slot.is_live_generation(gen) && is_scope_alive(owner_scope) {
@@ -185,8 +245,13 @@ fn poll_local_active_slot<O: 'static>(
                 }
                 (true, false)
             } else {
-                reg_flag.set(false);
-                (false, false)
+                let has_newer = local_active.try_borrow().ok().is_some_and(|g| g.is_some())
+                    && !slot.is_disposed()
+                    && is_scope_alive(owner_scope);
+                if !has_newer {
+                    reg_flag.set(false);
+                }
+                (has_newer, false)
             }
         }
     }

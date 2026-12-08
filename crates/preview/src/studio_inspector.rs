@@ -6,8 +6,7 @@ use crate::overlay_draw::decorate_preview_paint_scene;
 use crate::protocol::PreviewOverlayFlags;
 use crate::studio_artboard::DiagnosticBannerState;
 use crate::studio_source_sync::{
-    draw_secondary_match_outlines, draw_selected_dimension_badge, flatten_doc_meta_refs,
-    match_node_meta, push_overlay_box,
+    draw_secondary_match_outlines, draw_selected_dimension_badge, push_overlay_box, MetaLookup,
 };
 use krui_compiler::{CompileError, SourceSpan};
 use krui_core::{InspectedNodeInfo, NodeId, PaintScene, ViewTree};
@@ -269,17 +268,26 @@ impl StudioInspectorState {
         tree: &ViewTree,
         doc_meta: &[InspectorNodeMeta],
     ) -> Vec<VisualTreeRow> {
-        let flat_meta = flatten_doc_meta_refs(doc_meta);
-        tree.inspect_nodes()
-            .into_iter()
+        let nodes = tree.inspect_nodes();
+        self.build_visual_tree_from_nodes(&nodes, doc_meta)
+    }
+
+    pub(crate) fn build_visual_tree_from_nodes(
+        &self,
+        nodes: &[InspectedNodeInfo],
+        doc_meta: &[InspectorNodeMeta],
+    ) -> Vec<VisualTreeRow> {
+        let meta_lookup = MetaLookup::from_roots(doc_meta);
+        nodes
+            .iter()
             .map(|n| {
-                let matched = match_node_meta(&n, &flat_meta);
+                let matched = meta_lookup.find(n);
                 let selected = self.selected_node == Some(n.id)
                     || self.selected_path_key.as_deref() == Some(n.path_key.as_str());
                 VisualTreeRow {
-                    path_key: n.path_key,
-                    tag: n.tag,
-                    element_id: n.element_id,
+                    path_key: n.path_key.clone(),
+                    tag: n.tag.clone(),
+                    element_id: n.element_id.clone(),
                     depth: n.depth,
                     source_line: n.source_line,
                     source_column: n.source_column,
@@ -295,6 +303,7 @@ impl StudioInspectorState {
                     },
                     source_file: n
                         .source_file
+                        .clone()
                         .or_else(|| matched.and_then(|m| m.source_file.clone())),
                     call_site: matched.and_then(|m| m.call_site.clone()),
                     component_scope: matched.and_then(|m| m.component_scope.clone()),
@@ -313,12 +322,20 @@ impl StudioInspectorState {
         doc_meta: &[InspectorNodeMeta],
     ) -> Option<SelectedNodeDetail> {
         let nodes = tree.inspect_nodes();
+        self.selected_detail_from_nodes(&nodes, doc_meta)
+    }
+
+    pub(crate) fn selected_detail_from_nodes(
+        &self,
+        nodes: &[InspectedNodeInfo],
+        doc_meta: &[InspectorNodeMeta],
+    ) -> Option<SelectedNodeDetail> {
         let node = nodes.iter().find(|n| {
             self.selected_node == Some(n.id)
                 || self.selected_path_key.as_deref() == Some(n.path_key.as_str())
         })?;
-        let flat_meta = flatten_doc_meta_refs(doc_meta);
-        let matched = match_node_meta(node, &flat_meta);
+        let meta_lookup = MetaLookup::from_roots(doc_meta);
+        let matched = meta_lookup.find(node);
         Some(SelectedNodeDetail {
             path_key: node.path_key.clone(),
             tag: node.tag.clone(),
@@ -409,7 +426,7 @@ pub fn draw_studio_overlays(
         inspector.selected_node,
         &inspector.secondary_selected_nodes,
     );
-    if let Some(detail) = inspector.selected_detail(tree, doc_meta) {
+    if let Some(detail) = inspector.selected_detail_from_nodes(&nodes, doc_meta) {
         draw_selected_box_gizmo(scene, text_engine, &detail);
     }
     if let Some(b) = banner {
@@ -434,6 +451,14 @@ fn push_hollow_ring(
     inner: (f32, f32, f32, f32),
     fill: Color,
 ) {
+    let all_finite = [
+        outer.0, outer.1, outer.2, outer.3, inner.0, inner.1, inner.2, inner.3,
+    ]
+    .into_iter()
+    .all(f32::is_finite);
+    if !all_finite {
+        return;
+    }
     let ox2 = outer.0 + outer.2.max(0.0);
     let oy2 = outer.1 + outer.3.max(0.0);
     let ix1 = inner.0.clamp(outer.0, ox2);

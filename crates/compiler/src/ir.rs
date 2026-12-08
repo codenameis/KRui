@@ -386,49 +386,10 @@ impl CompiledNode {
     /// Collects all unique reactive binding root/member paths referenced directly by this node.
     pub fn collect_binding_paths(&self) -> Vec<String> {
         let mut paths = Vec::new();
-        for part in self
-            .text_parts
-            .iter()
-            .chain(&self.class_parts)
-            .chain(&self.placeholder_parts)
-            .chain(&self.title_parts)
-            .chain(&self.aria_label_parts)
-            .chain(&self.dynamic_inline_style_parts)
-        {
-            if let CompiledTextPart::Dynamic { expr, .. } = part {
-                push_expr_binding_paths(expr, &mut paths);
-            }
-        }
-        for b in &self.paint_bindings {
-            push_expr_binding_paths(&b.expr, &mut paths);
-        }
-        for b in &self.layout_bindings {
-            push_expr_binding_paths(&b.expr, &mut paths);
-        }
-        for b in &self.dynamic_attrs {
-            for part in &b.parts {
-                if let CompiledTextPart::Dynamic { expr, .. } = part {
-                    push_expr_binding_paths(expr, &mut paths);
-                }
-            }
-        }
-        for expr in [
-            &self.on_click,
-            &self.on_input,
-            &self.on_change,
-            &self.bind_value,
-            &self.bind_checked,
-        ]
-        .into_iter()
-        .flatten()
-        {
+        let _ = visit_direct_element_exprs::<()>(self, &mut |expr| {
             push_expr_binding_paths(expr, &mut paths);
-        }
-        for dir in &self.directives {
-            if let Some(ref expr) = dir.expr {
-                push_expr_binding_paths(expr, &mut paths);
-            }
-        }
+            Ok(())
+        });
         if let CompiledNodeKind::ComponentCall(call) = &self.kind {
             for prop in &call.props {
                 push_expr_binding_paths(&prop.expr, &mut paths);
@@ -436,6 +397,174 @@ impl CompiledNode {
         }
         paths
     }
+}
+
+/// Visits every reactive [`TemplateExpr`] directly attached to an element node (non-recursive).
+fn visit_direct_element_exprs<E>(
+    node: &CompiledNode,
+    f: &mut impl FnMut(&TemplateExpr) -> Result<(), E>,
+) -> Result<(), E> {
+    for part in node
+        .text_parts
+        .iter()
+        .chain(&node.class_parts)
+        .chain(&node.placeholder_parts)
+        .chain(&node.title_parts)
+        .chain(&node.aria_label_parts)
+        .chain(&node.img_src)
+        .chain(&node.img_alt)
+        .chain(&node.link_href)
+        .chain(&node.svg_src)
+        .chain(&node.dynamic_inline_style_parts)
+        .chain(node.dynamic_attrs.iter().flat_map(|b| b.parts.iter()))
+    {
+        if let CompiledTextPart::Dynamic { expr, .. } = part {
+            f(expr)?;
+        }
+    }
+    for b in &node.paint_bindings {
+        f(&b.expr)?;
+    }
+    for b in &node.layout_bindings {
+        f(&b.expr)?;
+    }
+    visit_element_event_and_bool_exprs(node, f)?;
+    for dir in &node.directives {
+        if let Some(expr) = &dir.expr {
+            f(expr)?;
+        }
+    }
+    for sp in &node.rich_spans {
+        for part in &sp.parts {
+            if let CompiledTextPart::Dynamic { expr, .. } = part {
+                f(expr)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn visit_element_event_and_bool_exprs<E>(
+    node: &CompiledNode,
+    f: &mut impl FnMut(&TemplateExpr) -> Result<(), E>,
+) -> Result<(), E> {
+    for expr in [
+        &node.on_click,
+        &node.on_focus,
+        &node.on_blur,
+        &node.on_pointer_down,
+        &node.on_pointer_up,
+        &node.on_pointer_move,
+        &node.on_context_menu,
+        &node.on_wheel,
+        &node.on_scroll,
+        &node.on_input,
+        &node.on_change,
+        &node.on_keydown,
+        &node.on_submit,
+        &node.on_reset,
+        &node.bind_value,
+        &node.bind_checked,
+        &node.canvas_draw,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        f(expr)?;
+    }
+    for bool_attr in [&node.disabled, &node.required, &node.checked]
+        .into_iter()
+        .flatten()
+    {
+        if let CompiledBoolAttr::Dynamic { expr, .. } = bool_attr {
+            f(expr)?;
+        }
+    }
+    Ok(())
+}
+
+/// Visits every [`TemplateExpr`] inside a `<select>` child subtree.
+pub fn visit_select_children_exprs<E>(
+    children: &[CompiledSelectChild],
+    loop_vars: &[String],
+    f: &mut impl FnMut(&TemplateExpr, &[String], bool) -> Result<(), E>,
+) -> Result<(), E> {
+    for child in children {
+        match child {
+            CompiledSelectChild::Option(opt) => {
+                for p in opt.value_parts.iter().chain(&opt.label_parts) {
+                    if let CompiledTextPart::Dynamic { expr, .. } = p {
+                        f(expr, loop_vars, false)?;
+                    }
+                }
+            }
+            CompiledSelectChild::For(sfor) => {
+                f(&sfor.list, loop_vars, false)?;
+                let mut inner = loop_vars.to_vec();
+                inner.push(sfor.item_var.clone());
+                f(&sfor.key, &inner, false)?;
+                for opt in &sfor.options {
+                    for p in opt.value_parts.iter().chain(&opt.label_parts) {
+                        if let CompiledTextPart::Dynamic { expr, .. } = p {
+                            f(expr, &inner, false)?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Recursively walks every [`TemplateExpr`] in `nodes`, passing `(expr, active_loop_vars, is_component_prop)`.
+pub fn visit_nodes_template_exprs<E>(
+    nodes: &[CompiledNode],
+    loop_vars: &[String],
+    f: &mut impl FnMut(&TemplateExpr, &[String], bool) -> Result<(), E>,
+) -> Result<(), E> {
+    for node in nodes {
+        visit_node_template_exprs(node, loop_vars, f)?;
+    }
+    Ok(())
+}
+
+/// Recursively walks every [`TemplateExpr`] in `node` and its descendants, passing
+/// `(expr, active_loop_vars, is_component_prop)`.
+pub fn visit_node_template_exprs<E>(
+    node: &CompiledNode,
+    loop_vars: &[String],
+    f: &mut impl FnMut(&TemplateExpr, &[String], bool) -> Result<(), E>,
+) -> Result<(), E> {
+    match &node.kind {
+        CompiledNodeKind::If(cif) => {
+            for br in &cif.branches {
+                if let Some(cond) = &br.condition {
+                    f(cond, loop_vars, false)?;
+                }
+                visit_nodes_template_exprs(&br.children, loop_vars, f)?;
+            }
+        }
+        CompiledNodeKind::For(cfor) => {
+            f(&cfor.list, loop_vars, false)?;
+            let mut inner = loop_vars.to_vec();
+            inner.push(cfor.item_var.clone());
+            f(&cfor.key, &inner, false)?;
+            visit_nodes_template_exprs(&cfor.body, &inner, f)?;
+            visit_nodes_template_exprs(&cfor.empty_body, loop_vars, f)?;
+        }
+        CompiledNodeKind::ComponentCall(call) => {
+            for prop in &call.props {
+                f(&prop.expr, loop_vars, true)?;
+            }
+            visit_nodes_template_exprs(&call.children, loop_vars, f)?;
+        }
+        CompiledNodeKind::Element => {
+            visit_direct_element_exprs(node, &mut |expr| f(expr, loop_vars, false))?;
+            visit_select_children_exprs(&node.select_children, loop_vars, f)?;
+            visit_nodes_template_exprs(&node.children, loop_vars, f)?;
+        }
+    }
+    Ok(())
 }
 
 fn push_expr_binding_paths(expr: &TemplateExpr, out: &mut Vec<String>) {

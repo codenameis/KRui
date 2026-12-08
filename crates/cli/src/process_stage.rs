@@ -38,9 +38,7 @@ pub(crate) fn poll_exited_preview_child(child_slot: &mut Option<Child>) -> Optio
     }
 }
 
-/// Builds the preview target (`cargo build --features preview ...`) and returns `Ok(())` on success
-/// or `Err(String)` if compilation fails (so the existing child process can stay alive).
-pub fn build_preview_app_target(opts: &ServeOptions) -> Result<(), String> {
+fn cargo_build_preview_command(opts: &ServeOptions) -> Command {
     let mut cmd = Command::new("cargo");
     cmd.arg("build").arg("--features").arg("preview");
     if let Some(ex) = &opts.example {
@@ -54,6 +52,13 @@ pub fn build_preview_app_target(opts: &ServeOptions) -> Result<(), String> {
             .arg("--bin")
             .arg("krui-showcase");
     }
+    cmd
+}
+
+/// Builds the preview target (`cargo build --features preview ...`) and returns `Ok(())` on success
+/// or `Err(String)` if compilation fails (so the existing child process can stay alive).
+pub fn build_preview_app_target(opts: &ServeOptions) -> Result<(), String> {
+    let mut cmd = cargo_build_preview_command(opts);
     let status = cmd
         .status()
         .map_err(|e| format!("Failed to invoke `cargo build`: {e}"))?;
@@ -63,6 +68,34 @@ pub fn build_preview_app_target(opts: &ServeOptions) -> Result<(), String> {
         Err(format!(
             "`cargo build --features preview` failed with {status}"
         ))
+    }
+}
+
+/// Builds the preview target cancellably when `cancel` turns `true` (e.g., panel shutdown).
+pub fn build_preview_app_target_with_cancel(
+    opts: &ServeOptions,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    let mut cmd = cargo_build_preview_command(opts);
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to invoke `cargo build`: {e}"))?;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Preview build cancelled".to_string());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => {
+                return Err(format!(
+                    "`cargo build --features preview` failed with {status}"
+                ))
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+            Err(e) => return Err(format!("Failed while waiting for `cargo build`: {e}")),
+        }
     }
 }
 

@@ -214,6 +214,15 @@ impl AsyncControlSlot {
         }
     }
 
+    pub(crate) fn clear_abort_if_gen(&self, gen: u64) -> bool {
+        let mut guard = self.lock_inner();
+        if guard.disposed || guard.generation != gen {
+            return false;
+        }
+        let _ = guard.take_cancel();
+        true
+    }
+
     pub(crate) fn finish_generation(&self, gen: u64) -> bool {
         let mut guard = self.lock_inner();
         if guard.disposed || guard.generation != gen {
@@ -243,6 +252,7 @@ impl AsyncControlSlot {
         guard.take_cancel()
     }
 
+    #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
     pub(crate) fn is_live_generation(&self, gen: u64) -> bool {
         let guard = self.lock_inner();
         !guard.disposed && guard.generation == gen
@@ -291,14 +301,14 @@ pub(crate) fn spawn_cancellable_oneshot<O, OnComplete, OnAbort>(
         let slot_guard = slot_bg.clone();
         let guard = PanicOrAbortGuard {
             on_unwind: Some(move || {
-                if slot_guard.finish_generation(gen) {
+                if slot_guard.clear_abort_if_gen(gen) {
                     slot_guard.wake().post_to_ui(on_abort);
                 }
             }),
         };
         let output = fut.await;
         guard.disarm();
-        if slot_bg.finish_generation(gen) {
+        if slot_bg.clear_abort_if_gen(gen) {
             slot_bg.wake().post_to_ui(move || on_complete(output));
         }
     });

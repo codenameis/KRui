@@ -230,7 +230,10 @@ impl DynSignal {
     {
         let f32_signal = T::try_as_f32_signal(sig);
         Self {
-            getter: Rc::new(move || sig.get().into_registry_value()),
+            getter: Rc::new(move || {
+                sig.try_get()
+                    .map_or(Value::Unit, IntoRegistryValue::into_registry_value)
+            }),
             setter: Some(Rc::new(move |val: Value| {
                 let parsed =
                     T::try_from_registry_value(&val).ok_or_else(|| CallError::TypeMismatch {
@@ -254,7 +257,10 @@ impl DynSignal {
     {
         let f32_signal = T::try_as_f32_signal(sig);
         Self {
-            getter: Rc::new(move || sig.get().into_registry_value()),
+            getter: Rc::new(move || {
+                sig.try_get()
+                    .map_or(Value::Unit, IntoRegistryValue::into_registry_value)
+            }),
             setter: None,
             f32_signal,
             fast_transform: None,
@@ -268,7 +274,11 @@ impl DynSignal {
     {
         let f32_signal = T::try_as_f32_signal(comp.as_signal());
         Self {
-            getter: Rc::new(move || comp.get().into_registry_value()),
+            getter: Rc::new(move || {
+                comp.as_signal()
+                    .try_get()
+                    .map_or(Value::Unit, IntoRegistryValue::into_registry_value)
+            }),
             setter: None,
             f32_signal,
             fast_transform: None,
@@ -281,7 +291,10 @@ impl DynSignal {
         T: Clone + IntoRegistryValue + 'static,
     {
         Self {
-            getter: Rc::new(move || sig.get().into_registry_value()),
+            getter: Rc::new(move || {
+                sig.try_get()
+                    .map_or(Value::Unit, IntoRegistryValue::into_registry_value)
+            }),
             setter: None,
             f32_signal: None,
             fast_transform: None,
@@ -396,13 +409,52 @@ pub trait Registry {
     }
 }
 
+#[derive(Clone)]
+enum ScopeEntry {
+    Registry(RegistryRef),
+    Signal(DynSignal),
+    RecordWithSignal { reg: RegistryRef, sig: DynSignal },
+    Value(Value),
+}
+
+impl ScopeEntry {
+    fn resolve_record(&self) -> Option<RegistryRef> {
+        match self {
+            Self::Registry(r) | Self::RecordWithSignal { reg: r, .. } => Some(r.clone()),
+            Self::Value(Value::Record(r)) => Some(r.clone()),
+            Self::Signal(sig) => match sig.get() {
+                Value::Record(r) => Some(r),
+                _ => None,
+            },
+            Self::Value(_) => None,
+        }
+    }
+}
+
+fn call_or_validate_command(
+    cmd: &DynCommand,
+    name: &str,
+    args: &[Value],
+    execute: bool,
+) -> Result<Value, CallError> {
+    if !args.is_empty() {
+        return Err(CallError::ArityMismatch {
+            method: name.to_string(),
+            expected: 0,
+            actual: args.len(),
+        });
+    }
+    if execute {
+        cmd.execute();
+    }
+    Ok(Value::Unit)
+}
+
 /// Composite root registry that maps template root variable names (e.g., `"catalog_vm"`, `"cart_vm"`,
 /// `"controller"`, `"store"`) to their respective [`Registry`] or [`DynSignal`] instances.
 #[derive(Default, Clone)]
 pub struct ScopeRegistry {
-    registries: HashMap<String, RegistryRef>,
-    signals: HashMap<String, DynSignal>,
-    values: HashMap<String, Value>,
+    entries: HashMap<String, ScopeEntry>,
 }
 
 impl ScopeRegistry {
@@ -413,41 +465,64 @@ impl ScopeRegistry {
 
     /// Returns `true` if no sub-registries, signals, or values have been registered.
     pub fn is_empty(&self) -> bool {
-        self.registries.is_empty() && self.signals.is_empty() && self.values.is_empty()
+        self.entries.is_empty()
     }
 
     /// Registers a named sub-registry (such as a `#[state_holder]` or `#[component]`).
     pub fn insert_registry(&mut self, name: impl Into<String>, reg: impl Registry + 'static) {
-        self.registries.insert(name.into(), Rc::new(reg));
+        self.entries
+            .insert(name.into(), ScopeEntry::Registry(Rc::new(reg)));
     }
 
     /// Registers a shared [`RegistryRef`] under `name`.
     pub fn insert_registry_ref(&mut self, name: impl Into<String>, reg: RegistryRef) {
-        self.registries.insert(name.into(), reg);
+        self.entries.insert(name.into(), ScopeEntry::Registry(reg));
     }
 
     /// Registers a standalone [`DynSignal`] under `name` (e.g. local signals like `x_pos` or `header_shake`).
     pub fn insert_signal(&mut self, name: impl Into<String>, sig: DynSignal) {
-        self.signals.insert(name.into(), sig);
+        self.entries.insert(name.into(), ScopeEntry::Signal(sig));
     }
 
     /// Registers a constant or callback [`Value`] under `name`.
     pub fn insert_value(&mut self, name: impl Into<String>, val: Value) {
-        self.values.insert(name.into(), val);
+        self.entries.insert(name.into(), ScopeEntry::Value(val));
     }
+
+    fn insert_entry_pair(
+        &mut self,
+        name: String,
+        sig_opt: Option<DynSignal>,
+        val_opt: Option<Value>,
+    ) {
+        match (sig_opt, val_opt) {
+            (Some(sig), Some(Value::Record(reg)))
+                if !sig.is_writable()
+                    && krui_signals::untracked(|| reg.primary_value().is_some()) =>
+            {
+                self.entries
+                    .insert(name, ScopeEntry::RecordWithSignal { reg, sig });
+            }
+            (Some(sig), _) => {
+                self.entries.insert(name, ScopeEntry::Signal(sig));
+            }
+            (None, Some(Value::Record(reg))) => {
+                self.entries.insert(name, ScopeEntry::Registry(reg));
+            }
+            (None, Some(val)) => {
+                self.entries.insert(name, ScopeEntry::Value(val));
+            }
+            (None, None) => {}
+        }
+    }
+
     /// Inserts a root template variable (`Signal<T>`, `Computed<T>`, `Registry` struct, `CanvasDraw`, etc.)
     /// using [`RegistryFieldExt`].
     pub fn insert_field<F: RegistryFieldExt>(&mut self, name: impl Into<String>, field: &F) {
         let name = name.into();
-        if let Some(sig) = field.registry_field_signal() {
-            self.signals.insert(name, sig);
-        } else if let Some(val) = field.registry_field_get() {
-            if let Value::Record(rec) = val {
-                self.registries.insert(name, rec);
-            } else {
-                self.values.insert(name, val);
-            }
-        }
+        let sig_opt = field.registry_field_signal();
+        let val_opt = krui_signals::untracked(|| field.registry_field_get());
+        self.insert_entry_pair(name, sig_opt, val_opt);
     }
 
     /// Inserts an already extracted `(Option<DynSignal>, Option<Value>)` pair into this `ScopeRegistry`.
@@ -456,16 +531,7 @@ impl ScopeRegistry {
         name: impl Into<String>,
         probed: (Option<DynSignal>, Option<Value>),
     ) {
-        let name = name.into();
-        if let Some(sig) = probed.0 {
-            self.signals.insert(name, sig);
-        } else if let Some(val) = probed.1 {
-            if let Value::Record(rec) = val {
-                self.registries.insert(name, rec);
-            } else {
-                self.values.insert(name, val);
-            }
-        }
+        self.insert_entry_pair(name.into(), probed.0, probed.1);
     }
 }
 
@@ -473,112 +539,95 @@ impl Registry for ScopeRegistry {
     fn get(&self, path: &str) -> Option<Value> {
         let trimmed = path.trim();
         if let Some((head, tail)) = trimmed.split_once('.') {
-            if let Some(sub) = self.registries.get(head) {
-                return sub.get(tail);
+            return self.entries.get(head)?.resolve_record()?.get(tail);
+        }
+        match self.entries.get(trimmed)? {
+            ScopeEntry::Signal(sig) => Some(sig.get()),
+            ScopeEntry::Value(val) => Some(val.clone()),
+            ScopeEntry::Registry(r) | ScopeEntry::RecordWithSignal { reg: r, .. } => {
+                Some(Value::Record(r.clone()))
             }
-            if let Some(Value::Record(sub)) = self.values.get(head) {
-                return sub.get(tail);
-            }
-            if let Some(sig) = self.signals.get(head) {
-                if let Value::Record(sub) = sig.get() {
-                    return sub.get(tail);
-                }
-            }
-            None
-        } else if let Some(sig) = self.signals.get(trimmed) {
-            Some(sig.get())
-        } else if let Some(val) = self.values.get(trimmed) {
-            Some(val.clone())
-        } else {
-            self.registries
-                .get(trimmed)
-                .map(|r| Value::Record(r.clone()))
         }
     }
 
     fn signal(&self, path: &str) -> Option<DynSignal> {
         let trimmed = path.trim();
-        let Some((head, tail)) = trimmed.split_once('.') else {
-            return self.signals.get(trimmed).cloned();
-        };
-        if let Some(sub) = self.registries.get(head) {
-            return sub.signal(tail);
+        if let Some((head, tail)) = trimmed.split_once('.') {
+            return self.entries.get(head)?.resolve_record()?.signal(tail);
         }
-        if let Some(Value::Record(sub)) = self.values.get(head) {
-            return sub.signal(tail);
+        match self.entries.get(trimmed)? {
+            ScopeEntry::Signal(sig) | ScopeEntry::RecordWithSignal { sig, .. } => Some(sig.clone()),
+            ScopeEntry::Registry(_) | ScopeEntry::Value(_) => None,
         }
-        if let Some(sig) = self.signals.get(head) {
-            if let Value::Record(sub) = sig.get() {
-                return sub.signal(tail);
-            }
-        }
-        None
     }
 
     fn list_fields(&self) -> Vec<FieldMeta> {
-        let mut fields = Vec::new();
-        for (name, sig) in &self.signals {
-            let val = sig.get();
-            let role = if matches!(val, Value::Record(_)) {
-                FieldRole::Nested
-            } else if sig.is_writable() {
-                FieldRole::Signal
-            } else {
-                FieldRole::Computed
-            };
-            fields.push(FieldMeta {
-                name: name.clone(),
-                role,
-                value_kind: infer_value_kind(&val),
-                writable: sig.is_writable(),
-            });
-        }
-        for name in self.registries.keys() {
-            fields.push(FieldMeta {
-                name: name.clone(),
-                role: FieldRole::Nested,
-                value_kind: FieldValueKind::Record,
-                writable: false,
-            });
-        }
-        for (name, val) in &self.values {
-            let role = match val {
-                Value::Record(_) => FieldRole::Nested,
-                Value::Command(_) | Value::InputHandler(_) => FieldRole::Callback,
-                _ => FieldRole::Plain,
-            };
-            let value_kind = match val {
-                Value::Command(_) | Value::InputHandler(_) => FieldValueKind::Callback,
-                other => infer_value_kind(other),
-            };
-            fields.push(FieldMeta {
-                name: name.clone(),
-                role,
-                value_kind,
-                writable: false,
-            });
-        }
-        fields.sort_by(|a, b| a.name.cmp(&b.name));
-        fields
+        krui_signals::untracked(|| {
+            let mut fields = Vec::with_capacity(self.entries.len());
+            for (name, entry) in &self.entries {
+                let meta = match entry {
+                    ScopeEntry::Signal(sig) => {
+                        let val = sig.get();
+                        let role = if matches!(val, Value::Record(_)) {
+                            FieldRole::Nested
+                        } else if sig.is_writable() {
+                            FieldRole::Signal
+                        } else {
+                            FieldRole::Computed
+                        };
+                        FieldMeta {
+                            name: name.clone(),
+                            role,
+                            value_kind: infer_value_kind(&val),
+                            writable: sig.is_writable(),
+                        }
+                    }
+                    ScopeEntry::Registry(_) => FieldMeta {
+                        name: name.clone(),
+                        role: FieldRole::Nested,
+                        value_kind: FieldValueKind::Record,
+                        writable: false,
+                    },
+                    ScopeEntry::RecordWithSignal { .. } => FieldMeta {
+                        name: name.clone(),
+                        role: FieldRole::AsyncWatch,
+                        value_kind: FieldValueKind::Record,
+                        writable: false,
+                    },
+                    ScopeEntry::Value(val) => {
+                        let role = match val {
+                            Value::Record(_) => FieldRole::Nested,
+                            Value::Command(_) | Value::InputHandler(_) => FieldRole::Callback,
+                            _ => FieldRole::Plain,
+                        };
+                        let value_kind = match val {
+                            Value::Command(_) | Value::InputHandler(_) => FieldValueKind::Callback,
+                            other => infer_value_kind(other),
+                        };
+                        FieldMeta {
+                            name: name.clone(),
+                            role,
+                            value_kind,
+                            writable: false,
+                        }
+                    }
+                };
+                fields.push(meta);
+            }
+            fields.sort_by(|a, b| a.name.cmp(&b.name));
+            fields
+        })
     }
 
     fn set_field_value(&self, path: &str, value: Value) -> Result<(), CallError> {
         let trimmed = path.trim();
         if let Some((head, tail)) = trimmed.split_once('.') {
-            if let Some(sub) = self.registries.get(head) {
-                return sub.set_field_value(tail, value);
-            }
-            if let Some(Value::Record(sub)) = self.values.get(head) {
-                return sub.set_field_value(tail, value);
-            }
-            if let Some(sig) = self.signals.get(head) {
-                if let Value::Record(sub) = sig.get() {
-                    return sub.set_field_value(tail, value);
-                }
-            }
-            return Err(CallError::UnknownMethod(trimmed.to_string()));
+            let Some(sub) = self.entries.get(head).and_then(ScopeEntry::resolve_record) else {
+                return Err(CallError::UnknownMethod(trimmed.to_string()));
+            };
+            return sub.set_field_value(tail, value);
         }
-        let Some(sig) = self.signals.get(trimmed) else {
+        let Some(ScopeEntry::Signal(sig)) = self.entries.get(trimmed) else {
             return Err(CallError::ReadOnlySignal(trimmed.to_string()));
         };
         sig.set(value)
@@ -586,20 +635,21 @@ impl Registry for ScopeRegistry {
 
     fn list_actions(&self) -> Vec<ActionMeta> {
         let mut actions = Vec::new();
-        for (name, val) in &self.values {
-            if matches!(val, Value::Command(_)) {
-                actions.push(ActionMeta {
+        for (name, entry) in &self.entries {
+            match entry {
+                ScopeEntry::Value(Value::Command(_)) => actions.push(ActionMeta {
                     name: name.clone(),
                     arg_count: 0,
-                });
-            }
-        }
-        for (prefix, sub) in &self.registries {
-            for act in sub.list_actions() {
-                actions.push(ActionMeta {
-                    name: format!("{prefix}.{}", act.name),
-                    arg_count: act.arg_count,
-                });
+                }),
+                ScopeEntry::Registry(sub) | ScopeEntry::RecordWithSignal { reg: sub, .. } => {
+                    for act in sub.list_actions() {
+                        actions.push(ActionMeta {
+                            name: format!("{name}.{}", act.name),
+                            arg_count: act.arg_count,
+                        });
+                    }
+                }
+                _ => {}
             }
         }
         actions.sort_by(|a, b| a.name.cmp(&b.name));
@@ -609,23 +659,12 @@ impl Registry for ScopeRegistry {
     fn call(&self, name: &str, args: &[Value]) -> Result<Value, CallError> {
         let trimmed = name.trim();
         if let Some((head, tail)) = trimmed.split_once('.') {
-            if let Some(sub) = self.registries.get(head) {
-                return sub.call(tail, args);
-            }
-            if let Some(Value::Record(sub)) = self.values.get(head) {
+            if let Some(sub) = self.entries.get(head).and_then(ScopeEntry::resolve_record) {
                 return sub.call(tail, args);
             }
         }
         if let Some(Value::Command(cmd)) = self.get(trimmed) {
-            if !args.is_empty() {
-                return Err(CallError::ArityMismatch {
-                    method: trimmed.to_string(),
-                    expected: 0,
-                    actual: args.len(),
-                });
-            }
-            cmd.execute();
-            return Ok(Value::Unit);
+            return call_or_validate_command(&cmd, trimmed, args, true);
         }
         Err(CallError::UnknownMethod(trimmed.to_string()))
     }
@@ -633,22 +672,12 @@ impl Registry for ScopeRegistry {
     fn validate_call(&self, name: &str, args: &[Value]) -> Result<Value, CallError> {
         let trimmed = name.trim();
         if let Some((head, tail)) = trimmed.split_once('.') {
-            if let Some(sub) = self.registries.get(head) {
-                return sub.validate_call(tail, args);
-            }
-            if let Some(Value::Record(sub)) = self.values.get(head) {
+            if let Some(sub) = self.entries.get(head).and_then(ScopeEntry::resolve_record) {
                 return sub.validate_call(tail, args);
             }
         }
-        if let Some(Value::Command(_)) = self.get(trimmed) {
-            if !args.is_empty() {
-                return Err(CallError::ArityMismatch {
-                    method: trimmed.to_string(),
-                    expected: 0,
-                    actual: args.len(),
-                });
-            }
-            return Ok(Value::Unit);
+        if let Some(Value::Command(cmd)) = self.get(trimmed) {
+            return call_or_validate_command(&cmd, trimmed, args, false);
         }
         Err(CallError::UnknownMethod(trimmed.to_string()))
     }

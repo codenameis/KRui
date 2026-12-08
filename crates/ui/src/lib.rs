@@ -23,5 +23,5 @@ pub use widgets::{
     DragFloatController, DropPlacement, GizmoAxis, GizmoController, GizmoMode, GizmoPalette,
     KeyboardLayer, PivotChartControl, PivotSummarySnapshot, SnackbarControl, SplitAxis,
     SplitPaneController, TimePickerControl, TreeNodeData, TreeViewController, UndoEntry,
-    UndoHistory, Vec3Controller, VirtualKeyKind, VirtualKeyboardControl, VisibleTreeRow,
+    UndoHistory, Vec3Controller, VirtualKeyboardControl, VisibleTreeRow,
 };

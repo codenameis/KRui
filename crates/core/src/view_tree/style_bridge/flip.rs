@@ -1,7 +1,9 @@
 //! FLIP (First-Last-Invert-Play) layout reorder animation integration over Tier-1
 //! `ActivePaintTransition` `Transform` slots without extra layout passes during playback.
 
-use crate::view_tree::transitions::{find_paint_clause, ActivePaintTransition, RunningPaintSlot, SlotTiming};
+use crate::view_tree::transitions::{
+    find_paint_clause, ActivePaintTransition, RunningPaintSlot, SlotTiming,
+};
 use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
 use krui_style::TransitionMask;
 
@@ -102,13 +104,14 @@ pub(crate) fn commit_pending_flip_transitions(inner: &mut ViewTreeInner) {
         from_paint.transform.translate_x += dx;
         from_paint.transform.translate_y += dy;
 
-        let mut active = inner
-            .dom
-            .take_active_paint_transition(nid)
-            .unwrap_or(ActivePaintTransition {
-                latest_target: raw_paint,
-                slots: Vec::new(),
-            });
+        let mut active =
+            inner
+                .dom
+                .take_active_paint_transition(nid)
+                .unwrap_or(ActivePaintTransition {
+                    latest_target: raw_paint,
+                    slots: Vec::new(),
+                });
         active.latest_target = raw_paint;
         active
             .slots

@@ -169,3 +169,24 @@ fn method_overlay_registry_merges_actions_and_dispatches_overlay() {
     assert_eq!(overlay.call("action_b", &[Value::Int(5)]), Ok(Value::Unit));
     assert_eq!(hits.get(), 5);
 }
+
+#[test]
+fn scope_registry_routes_async_watch_dotted_paths_and_disposal() {
+    reset_reactive_runtime();
+    let scope = krui_signals::Scope::new();
+    let watch = scope.run(|| AsyncWatch::constant(42_i32));
+    let mut reg = ScopeRegistry::new();
+    reg.insert_field("feed", &watch);
+
+    assert!(matches!(reg.get("feed"), Some(Value::Record(_))));
+    assert_eq!(
+        reg.signal("feed").expect("watch signal").get(),
+        Value::Int(42)
+    );
+    assert_eq!(reg.get("feed.value"), Some(Value::Int(42)));
+    assert_eq!(reg.get("feed.status"), Some(Value::Str("Ready".into())));
+
+    scope.dispose();
+    let _ = reg.get("feed.value");
+    let _ = reg.list_fields();
+}

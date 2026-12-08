@@ -209,11 +209,42 @@ fn start_subscription_driver<T: MaybeSend + 'static>(
 }
 
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+fn drain_tokio_batch<T: 'static>(
+    state: &mut SubUiState<T>,
+    slot: &AsyncControlSlot,
+    owner_scope: crate::ScopeId,
+) -> (bool, bool) {
+    let mut disconnected = false;
+    let mut hit_cap = true;
+    run_in_live_owner_batch(owner_scope, || {
+        for _ in 0..SUBSCRIPTION_BUFFER_CAPACITY {
+            if slot.is_disposed() || !is_scope_alive(owner_scope) {
+                hit_cap = false;
+                break;
+            }
+            match state.rx.try_recv() {
+                Ok(item) => (state.on_event)(item),
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {
+                    hit_cap = false;
+                    break;
+                }
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                    disconnected = true;
+                    hit_cap = false;
+                    break;
+                }
+            }
+        }
+    });
+    (disconnected, hit_cap)
+}
+
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 fn drain_tokio_subscription<T: 'static>(
     ui_sig_id: SignalId,
-    drain_scheduled: &AtomicBool,
+    drain_scheduled: &Arc<AtomicBool>,
     slot: &AsyncControlSlot,
-    alive: &AtomicBool,
+    alive: &Arc<AtomicBool>,
 ) {
     let owner_scope = slot.owner_scope();
     if slot.is_disposed() || !is_scope_alive(owner_scope) {
@@ -229,22 +260,17 @@ fn drain_tokio_subscription<T: 'static>(
     let Some(mut state) = ui_rc.borrow_mut().take() else {
         return;
     };
-    let mut disconnected = false;
-    run_in_live_owner_batch(owner_scope, || loop {
-        if slot.is_disposed() || !is_scope_alive(owner_scope) {
-            break;
-        }
-        match state.rx.try_recv() {
-            Ok(item) => (state.on_event)(item),
-            Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
-            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
-                disconnected = true;
-                break;
-            }
-        }
-    });
+    let (disconnected, hit_cap) = drain_tokio_batch(&mut state, slot, owner_scope);
     if !disconnected && !slot.is_disposed() && is_scope_alive(owner_scope) {
         *ui_rc.borrow_mut() = Some(state);
+        if hit_cap && !drain_scheduled.swap(true, Ordering::SeqCst) {
+            let sched_ui = Arc::clone(drain_scheduled);
+            let slot_ui = slot.clone();
+            let alive_ui = Arc::clone(alive);
+            slot.wake().post_to_ui(move || {
+                drain_tokio_subscription::<T>(ui_sig_id, &sched_ui, &slot_ui, &alive_ui);
+            });
+        }
     } else {
         state.rx.close();
         alive.store(false, Ordering::Release);

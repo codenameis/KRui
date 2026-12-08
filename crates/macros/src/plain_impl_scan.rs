@@ -4,9 +4,7 @@
 //! never fail with `UnknownMethod` when rebinding to previously unreferenced actions, and
 //! rejects `.krui` template calls targeting `&mut self` methods at compile time.
 
-use krui_compiler::{
-    CompiledDocument, CompiledNode, CompiledNodeKind, CompiledTextPart, TemplateExpr,
-};
+use krui_compiler::{visit_nodes_template_exprs, CompiledDocument, CompiledNode, TemplateExpr};
 use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::{format_ident, quote};
 use std::collections::{HashMap, HashSet};
@@ -85,12 +83,35 @@ impl ScannedStateFile {
     }
 }
 
-/// Scans a sibling `state.rs` or `<stem>_state.rs` next to `krui_path`, returning `None` if absent.
-pub(crate) fn scan_sibling_state_file(krui_path: &Path) -> Option<ScannedStateFile> {
-    let dir = krui_path.parent()?;
-    let state_path = resolve_candidate_state_path(dir, krui_path)?;
-    let src = std::fs::read_to_string(&state_path).ok()?;
-    let ast = syn::parse_file(&src).ok()?;
+/// Scans a sibling `state.rs` or `<stem>_state.rs` next to `krui_path`, returning `Ok(None)` if absent.
+pub(crate) fn scan_sibling_state_file(
+    krui_path: &Path,
+    span: Span,
+) -> Result<Option<ScannedStateFile>, syn::Error> {
+    let Some(dir) = krui_path.parent() else {
+        return Ok(None);
+    };
+    let Some(state_path) = resolve_candidate_state_path(dir, krui_path) else {
+        return Ok(None);
+    };
+    let src = std::fs::read_to_string(&state_path).map_err(|e| {
+        syn::Error::new(
+            span,
+            format!(
+                "Failed to read sibling state file `{}`: {e}",
+                state_path.display()
+            ),
+        )
+    })?;
+    let ast = syn::parse_file(&src).map_err(|e| {
+        syn::Error::new(
+            span,
+            format!(
+                "Failed to parse sibling state file `{}`: {e}",
+                state_path.display()
+            ),
+        )
+    })?;
     let mut holders: Vec<ScannedHolder> = Vec::new();
     let mut impl_methods: HashMap<String, Vec<ScannedMethod>> = HashMap::new();
     collect_from_items(&ast.items, &mut holders, &mut impl_methods);
@@ -109,10 +130,14 @@ pub(crate) fn scan_sibling_state_file(krui_path: &Path) -> Option<ScannedStateFi
             }
         }
     }
-    (!holders.is_empty()).then_some(ScannedStateFile {
+    Ok(Some(ScannedStateFile {
         path: state_path,
         holders,
-    })
+    }))
+}
+
+fn has_cfg_attr(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|a| a.path().is_ident("cfg"))
 }
 
 fn resolve_candidate_state_path(dir: &Path, krui_path: &Path) -> Option<PathBuf> {
@@ -137,13 +162,13 @@ fn collect_from_items(
 ) {
     for item in items {
         match item {
-            Item::Struct(st) if has_state_holder_attr(&st.attrs) => {
+            Item::Struct(st) if !has_cfg_attr(&st.attrs) && has_state_holder_attr(&st.attrs) => {
                 holders.push(extract_holder_struct(st));
             }
-            Item::Impl(imp) if imp.trait_.is_none() => {
+            Item::Impl(imp) if imp.trait_.is_none() && !has_cfg_attr(&imp.attrs) => {
                 collect_impl_methods(imp, impl_methods);
             }
-            Item::Mod(m) => {
+            Item::Mod(m) if !has_cfg_attr(&m.attrs) => {
                 if let Some((_, inner)) = &m.content {
                     collect_from_items(inner, holders, impl_methods);
                 }
@@ -165,8 +190,13 @@ fn collect_impl_methods(
         let ImplItem::Fn(m) = impl_item else {
             continue;
         };
+        if has_cfg_attr(&m.attrs) {
+            continue;
+        }
         if let Some(scanned) = extract_scanned_method(m) {
-            list.push(scanned);
+            if !list.iter().any(|existing| existing.name == scanned.name) {
+                list.push(scanned);
+            }
         }
     }
 }
@@ -373,98 +403,14 @@ fn build_overlay_arms(m: &ScannedMethod, span: Span) -> (TokenStream2, TokenStre
 
 fn collect_root_member_accesses(roots: &[CompiledNode]) -> HashMap<String, HashSet<String>> {
     let mut map = HashMap::new();
-    for node in roots {
-        scan_node_accesses(node, &[], &mut map);
-    }
+    let _ =
+        visit_nodes_template_exprs::<()>(roots, &[], &mut |expr, loop_vars, is_component_prop| {
+            if !(is_component_prop && matches!(expr, TemplateExpr::InlineClosure { .. })) {
+                scan_expr_accesses(expr, loop_vars, &mut map);
+            }
+            Ok(())
+        });
     map
-}
-
-fn scan_node_accesses(
-    node: &CompiledNode,
-    loop_vars: &[String],
-    out: &mut HashMap<String, HashSet<String>>,
-) {
-    match &node.kind {
-        CompiledNodeKind::If(cif) => {
-            for br in &cif.branches {
-                if let Some(cond) = &br.condition {
-                    scan_expr_accesses(cond, loop_vars, out);
-                }
-                for ch in &br.children {
-                    scan_node_accesses(ch, loop_vars, out);
-                }
-            }
-        }
-        CompiledNodeKind::For(cfor) => {
-            scan_expr_accesses(&cfor.list, loop_vars, out);
-            let mut inner = loop_vars.to_vec();
-            inner.push(cfor.item_var.clone());
-            scan_expr_accesses(&cfor.key, &inner, out);
-            for ch in &cfor.body {
-                scan_node_accesses(ch, &inner, out);
-            }
-            for ch in &cfor.empty_body {
-                scan_node_accesses(ch, loop_vars, out);
-            }
-        }
-        CompiledNodeKind::ComponentCall(call) => {
-            for prop in &call.props {
-                if !matches!(prop.expr, TemplateExpr::InlineClosure { .. }) {
-                    scan_expr_accesses(&prop.expr, loop_vars, out);
-                }
-            }
-            for ch in &call.children {
-                scan_node_accesses(ch, loop_vars, out);
-            }
-        }
-        CompiledNodeKind::Element => scan_element_accesses(node, loop_vars, out),
-    }
-}
-
-fn scan_element_accesses(
-    node: &CompiledNode,
-    loop_vars: &[String],
-    out: &mut HashMap<String, HashSet<String>>,
-) {
-    for part in node
-        .text_parts
-        .iter()
-        .chain(&node.class_parts)
-        .chain(&node.placeholder_parts)
-        .chain(&node.aria_label_parts)
-        .chain(&node.title_parts)
-    {
-        if let CompiledTextPart::Dynamic { expr, .. } = part {
-            scan_expr_accesses(expr, loop_vars, out);
-        }
-    }
-    for e in [
-        &node.on_click,
-        &node.on_focus,
-        &node.on_blur,
-        &node.on_pointer_down,
-        &node.on_pointer_up,
-        &node.on_pointer_move,
-        &node.on_context_menu,
-        &node.on_wheel,
-        &node.on_scroll,
-        &node.on_input,
-        &node.on_change,
-        &node.on_keydown,
-        &node.on_submit,
-        &node.on_reset,
-        &node.bind_value,
-        &node.bind_checked,
-        &node.canvas_draw,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        scan_expr_accesses(e, loop_vars, out);
-    }
-    for ch in &node.children {
-        scan_node_accesses(ch, loop_vars, out);
-    }
 }
 
 fn scan_expr_accesses(
@@ -473,12 +419,15 @@ fn scan_expr_accesses(
     out: &mut HashMap<String, HashSet<String>>,
 ) {
     match expr {
-        TemplateExpr::Path(segs)
-            if !segs.is_empty() && !loop_vars.iter().any(|v| v == &segs[0]) =>
-        {
-            let entry = out.entry(segs[0].clone()).or_default();
-            if let Some(member) = segs.get(1) {
-                entry.insert(member.clone());
+        TemplateExpr::Path(segs) => {
+            let Some(root) = segs.first() else {
+                return;
+            };
+            if !loop_vars.iter().any(|v| v == root) {
+                let entry = out.entry(root.clone()).or_default();
+                if let Some(member) = segs.get(1) {
+                    entry.insert(member.clone());
+                }
             }
         }
         TemplateExpr::Call {
@@ -547,5 +496,42 @@ mod tests {
         let err = validate_no_mut_self_calls(&doc, &scanned, Span::call_site())
             .expect_err("&mut self template call must be rejected");
         assert!(err.to_string().contains("&mut self"));
+    }
+
+    #[test]
+    fn skips_cfg_items_dedups_methods_and_propagates_parse_errors() {
+        let ast = syn::parse_file(
+            r#"
+            #[state_holder]
+            pub struct DemoState {}
+            impl DemoState {
+                pub fn act(&self) {}
+                pub fn act(&self) {}
+                #[cfg(test)]
+                pub fn mut_only_in_tests(&mut self) {}
+            }
+            #[cfg(test)]
+            impl DemoState {
+                pub fn test_only(&mut self) {}
+            }
+            "#,
+        )
+        .expect("parse ast");
+        let mut holders = Vec::new();
+        let mut methods = HashMap::new();
+        collect_from_items(&ast.items, &mut holders, &mut methods);
+        assert_eq!(methods["DemoState"].len(), 1);
+        assert_eq!(methods["DemoState"][0].name, "act");
+
+        let tmp = std::env::temp_dir().join(format!("krui_scan_err_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).expect("mkdir");
+        std::fs::write(tmp.join("state.rs"), "pub struct Broken { ::: }").expect("write broken");
+        let err = scan_sibling_state_file(&tmp.join("view.krui"), Span::call_site())
+            .expect_err("broken state.rs must surface syn::Error");
+        assert!(err
+            .to_string()
+            .contains("Failed to parse sibling state file"));
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

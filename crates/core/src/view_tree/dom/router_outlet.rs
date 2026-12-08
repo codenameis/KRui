@@ -110,9 +110,7 @@ struct OutletRuntimeState {
     reconciling: bool,
 }
 
-fn mount_router_outlet_fragment<R: Clone + PartialEq + 'static>(
-    router: Router<R>,
-) -> ViewFragment {
+fn mount_router_outlet_fragment<R: Clone + PartialEq + 'static>(router: Router<R>) -> ViewFragment {
     ViewFragment::new(move |tree: &mut ViewTree, parent: Option<NodeId>| {
         let anchor_id = tree.create_anchor_node(parent);
         let outlet_scope = Scope::current();
@@ -163,11 +161,7 @@ fn dispose_all_kept_routes(state: &Rc<RefCell<OutletRuntimeState>>) {
     }
 }
 
-fn unmount_entry_nodes(
-    tree: &mut ViewTree,
-    entry: &mut KeptRouteEntry,
-    pause_route_scope: bool,
-) {
+fn unmount_entry_nodes(tree: &mut ViewTree, entry: &mut KeptRouteEntry, pause_route_scope: bool) {
     let nodes = std::mem::take(&mut entry.mounted_nodes);
     for nid in nodes {
         tree.unmount(nid);
@@ -194,15 +188,13 @@ fn reconcile_outlet<R: Clone + PartialEq + 'static>(
     state: &Rc<RefCell<OutletRuntimeState>>,
     snapshot: &[RouteEntryMeta<R>],
 ) {
-    let Some(top_meta) = snapshot.last() else {
-        return;
-    };
+    const MAX_REDIRECT_HOPS: usize = 8;
     let Some(tree_rc) = tree_weak.upgrade() else {
         return;
     };
     {
         let st = state.borrow();
-        if st.reconciling || st.active_entry_id == Some(top_meta.entry_id) {
+        if st.reconciling {
             return;
         }
     }
@@ -215,13 +207,34 @@ fn reconcile_outlet<R: Clone + PartialEq + 'static>(
     }
     let _guard = ReconcileGuard(state);
     let mut tree = ViewTree { inner: tree_rc };
-    let live_ids: Vec<u64> = snapshot.iter().map(|e| e.entry_id).collect();
-
-    teardown_outgoing_and_popped_routes(&mut tree, state, &live_ids);
-    let mounted = activate_top_route(&mut tree, navigator, factory, outlet_scope, parent, state, top_meta);
-    tree.place_nodes_before_anchor(parent, anchor_id, &mounted);
-    tree.notify_children_selector_mutation(parent);
-    state.borrow_mut().active_entry_id = Some(top_meta.entry_id);
+    let mut cur_snapshot: Vec<RouteEntryMeta<R>> = snapshot.to_vec();
+    for _ in 0..MAX_REDIRECT_HOPS {
+        let Some(top_meta) = cur_snapshot.last() else {
+            break;
+        };
+        if state.borrow().active_entry_id == Some(top_meta.entry_id) {
+            break;
+        }
+        let live_ids: Vec<u64> = cur_snapshot.iter().map(|e| e.entry_id).collect();
+        teardown_outgoing_and_popped_routes(&mut tree, state, &live_ids);
+        let mounted = activate_top_route(
+            &mut tree,
+            navigator,
+            factory,
+            outlet_scope,
+            parent,
+            state,
+            top_meta,
+        );
+        tree.place_nodes_before_anchor(parent, anchor_id, &mounted);
+        tree.notify_children_selector_mutation(parent);
+        state.borrow_mut().active_entry_id = Some(top_meta.entry_id);
+        let latest = navigator.entries_snapshot();
+        if latest.last().map(|e| e.entry_id) == Some(top_meta.entry_id) {
+            break;
+        }
+        cur_snapshot = latest;
+    }
 }
 
 fn teardown_outgoing_and_popped_routes(

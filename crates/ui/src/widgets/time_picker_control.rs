@@ -91,15 +91,29 @@ fn make_step_cb(
     step: TimeStep,
 ) -> Callback<()> {
     Callback::new(move |()| {
-        match step {
-            TimeStep::IncHour => ctrl.inc_hour(),
-            TimeStep::DecHour => ctrl.dec_hour(),
-            TimeStep::IncMin => ctrl.inc_minute(),
-            TimeStep::DecMin => ctrl.dec_minute(),
+        let changed = match step {
+            TimeStep::IncHour => {
+                ctrl.inc_hour();
+                true
+            }
+            TimeStep::DecHour => {
+                ctrl.dec_hour();
+                true
+            }
+            TimeStep::IncMin => {
+                ctrl.inc_minute();
+                true
+            }
+            TimeStep::DecMin => {
+                ctrl.dec_minute();
+                true
+            }
             TimeStep::SetAm => ctrl.set_am(),
             TimeStep::SetPm => ctrl.set_pm(),
+        };
+        if changed {
+            on_change.emit(ctrl.selected_hm());
         }
-        on_change.emit(ctrl.selected_hm());
     })
 }
 

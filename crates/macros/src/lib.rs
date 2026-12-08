@@ -115,7 +115,10 @@ pub fn include_krui(input: TokenStream) -> TokenStream {
         }
     };
 
-    let scanned = plain_impl_scan::scan_sibling_state_file(&full_path);
+    let scanned = match plain_impl_scan::scan_sibling_state_file(&full_path, lit.span()) {
+        Ok(s) => s,
+        Err(err) => return err.to_compile_error().into(),
+    };
     if let Some(ref scanned_state) = scanned {
         if let Err(err) =
             plain_impl_scan::validate_no_mut_self_calls(&doc, scanned_state, lit.span())

@@ -7,36 +7,7 @@ use krui_preview::{DeviceFramePreset, PanelInputEvent};
 
 /// Converts a browser DOM `KeyboardEvent.key` string into a platform-neutral [`KeyInfo`].
 pub(crate) fn key_info_from_panel_key(key: &str) -> KeyInfo {
-    match key {
-        "Escape" => KeyInfo::Escape,
-        "Tab" => KeyInfo::Tab,
-        "Backspace" => KeyInfo::Backspace,
-        "Delete" => KeyInfo::Delete,
-        "ArrowLeft" => KeyInfo::ArrowLeft,
-        "ArrowRight" => KeyInfo::ArrowRight,
-        "ArrowUp" => KeyInfo::ArrowUp,
-        "ArrowDown" => KeyInfo::ArrowDown,
-        "Home" => KeyInfo::Home,
-        "End" => KeyInfo::End,
-        "PageUp" => KeyInfo::PageUp,
-        "PageDown" => KeyInfo::PageDown,
-        "Enter" => KeyInfo::Enter,
-        " " | "Spacebar" => KeyInfo::Space,
-        other => single_printable_or_other(other),
-    }
-}
-
-fn single_printable_or_other(key: &str) -> KeyInfo {
-    let mut chars = key.chars();
-    if let (Some(ch), None) = (chars.next(), chars.next()) {
-        if !ch.is_control() {
-            return KeyInfo::Character {
-                logical: key.to_string(),
-                text: Some(key.to_string()),
-            };
-        }
-    }
-    KeyInfo::Other(key.to_string())
+    krui_preview::panel_key_to_key_info(key)
 }
 
 fn map_panel_point(

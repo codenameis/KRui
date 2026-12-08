@@ -43,6 +43,19 @@ fn strip_windows_verbatim_prefix(s: String) -> String {
     }
 }
 
+fn fast_lexical_key(path: &Path) -> String {
+    let s = strip_windows_verbatim_prefix(
+        lexical_clean_path(path)
+            .to_string_lossy()
+            .replace('\\', "/"),
+    );
+    if cfg!(windows) {
+        s.to_ascii_lowercase()
+    } else {
+        s
+    }
+}
+
 fn normalize_virtual_key(path: &Path) -> String {
     let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| lexical_clean_path(path));
     let s = strip_windows_verbatim_prefix(resolved.to_string_lossy().replace('\\', "/"));
@@ -51,6 +64,16 @@ fn normalize_virtual_key(path: &Path) -> String {
     } else {
         s
     }
+}
+
+pub(crate) fn normalize_virtual_buffers(map: &VirtualBufferMap) -> VirtualBufferMap {
+    let mut out = VirtualBufferMap::with_capacity(map.len() * 2);
+    for (k, v) in map {
+        let norm = PathBuf::from(normalize_virtual_key(k));
+        out.entry(norm).or_insert_with(|| v.clone());
+        out.entry(k.clone()).or_insert_with(|| v.clone());
+    }
+    out
 }
 
 /// Looks up `path` inside an optional [`VirtualBufferMap`] using exact or normalized path matching.
@@ -62,9 +85,13 @@ pub(crate) fn lookup_virtual_buffer<'a>(
     if let Some(direct) = map.get(path) {
         return Some(direct.as_str());
     }
-    let needle = normalize_virtual_key(path);
+    let needle_norm = normalize_virtual_key(path);
+    if let Some(norm_hit) = map.get(Path::new(&needle_norm)) {
+        return Some(norm_hit.as_str());
+    }
+    let needle_lex = fast_lexical_key(path);
     for (k, v) in map {
-        if normalize_virtual_key(k) == needle {
+        if fast_lexical_key(k) == needle_lex {
             return Some(v.as_str());
         }
     }
@@ -162,7 +189,7 @@ fn load_single_linked_css(
         ));
     }
     let canonical = resolve_link_target(source, href, link_offset, krui_path, virtual_buffers)?;
-    if !collector.external_css_paths.contains(&canonical) {
+    if collector.record_loaded_css_scope(&canonical, comp_scope) {
         let file_css = read_text_with_virtual(&canonical, virtual_buffers).map_err(|e| {
             CompileError::at_offset(
                 source,
@@ -170,27 +197,36 @@ fn load_single_linked_css(
                 format!("Failed to read CSS file `{}`: {e}", canonical.display()),
             )
         })?;
-        collector.external_css_paths.push(canonical.clone());
-        if let Some(scope) = comp_scope {
-            collector.push_component_css(
-                &file_css,
-                0,
-                &file_css,
-                Some(&canonical),
-                Some(scope),
-                virtual_buffers,
-            )?;
-        } else {
-            collector.push_author_css(
-                &file_css,
-                0,
-                &file_css,
-                Some(&canonical),
-                virtual_buffers,
-            )?;
-        }
+        push_css_file_scoped(
+            collector,
+            &file_css,
+            &canonical,
+            comp_scope,
+            virtual_buffers,
+        )?;
     }
     Ok(())
+}
+
+fn push_css_file_scoped(
+    collector: &mut CollectedStylesheets,
+    file_css: &str,
+    canonical: &Path,
+    comp_scope: Option<&str>,
+    virtual_buffers: Option<&VirtualBufferMap>,
+) -> Result<(), CompileError> {
+    if let Some(scope) = comp_scope {
+        collector.push_component_css(
+            file_css,
+            0,
+            file_css,
+            Some(canonical),
+            Some(scope),
+            virtual_buffers,
+        )
+    } else {
+        collector.push_author_css(file_css, 0, file_css, Some(canonical), virtual_buffers)
+    }
 }
 
 pub(crate) fn resolve_link_target(
@@ -269,7 +305,7 @@ pub(crate) fn load_kit_pack_stylesheets(
             crate_root,
             virtual_buffers,
         )?;
-        if !collector.external_css_paths.contains(&canonical) {
+        if collector.record_loaded_css_scope(&canonical, None) {
             let file_css = read_text_with_virtual(&canonical, virtual_buffers).map_err(|e| {
                 CompileError::at_offset(
                     source,
@@ -277,7 +313,6 @@ pub(crate) fn load_kit_pack_stylesheets(
                     format!("Failed to read CSS file `{}`: {e}", canonical.display()),
                 )
             })?;
-            collector.external_css_paths.push(canonical.clone());
             collector.push_component_css(
                 &file_css,
                 0,
@@ -312,7 +347,7 @@ fn load_companion_css(
                 ),
             )
         })?;
-    if !collector.external_css_paths.contains(&canonical_companion) {
+    if collector.record_loaded_css_scope(&canonical_companion, comp_scope) {
         let file_css =
             read_text_with_virtual(&canonical_companion, virtual_buffers).map_err(|e| {
                 CompileError::new(
@@ -324,27 +359,13 @@ fn load_companion_css(
                     ),
                 )
             })?;
-        collector
-            .external_css_paths
-            .push(canonical_companion.clone());
-        if let Some(scope) = comp_scope {
-            collector.push_component_css(
-                &file_css,
-                0,
-                &file_css,
-                Some(&canonical_companion),
-                Some(scope),
-                virtual_buffers,
-            )?;
-        } else {
-            collector.push_author_css(
-                &file_css,
-                0,
-                &file_css,
-                Some(&canonical_companion),
-                virtual_buffers,
-            )?;
-        }
+        push_css_file_scoped(
+            collector,
+            &file_css,
+            &canonical_companion,
+            comp_scope,
+            virtual_buffers,
+        )?;
     }
     Ok(())
 }

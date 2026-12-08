@@ -301,7 +301,9 @@ pub(crate) fn capture_visible_remembered_sizes(inner: &mut ViewTreeInner) {
         .entries
         .iter()
         .filter(|(_, e)| {
-            e.mode == ContentVisibility::Auto && !e.skipped && e.intrinsic_size.remembers_last_size()
+            e.mode == ContentVisibility::Auto
+                && !e.skipped
+                && e.intrinsic_size.remembers_last_size()
         })
         .filter_map(|(&id, _)| inner.node(id).map(|n| (id, n.taffy_node)))
         .collect();
@@ -398,7 +400,10 @@ fn rect_intersects_expanded_clip(rect: LayoutRect, clip: LayoutRect, margin: f32
     let min_y = clip.y - margin;
     let max_x = clip.x + clip.width + margin;
     let max_y = clip.y + clip.height + margin;
-    rect.x <= max_x && rect.x + rect.width >= min_x && rect.y <= max_y && rect.y + rect.height >= min_y
+    rect.x <= max_x
+        && rect.x + rect.width >= min_x
+        && rect.y <= max_y
+        && rect.y + rect.height >= min_y
 }
 
 fn read_content_box_size(

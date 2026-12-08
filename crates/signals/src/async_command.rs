@@ -136,14 +136,12 @@ impl<T: 'static, E: 'static> PartialEq for AsyncCommand<T, E> {
 
 impl<T: 'static, E: 'static> Eq for AsyncCommand<T, E> {}
 
-impl<T: fmt::Debug + Clone + 'static, E: fmt::Debug + Clone + 'static> fmt::Debug
-    for AsyncCommand<T, E>
-{
+impl<T: fmt::Debug + 'static, E: fmt::Debug + 'static> fmt::Debug for AsyncCommand<T, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AsyncCommand")
             .field("policy", &self.policy())
-            .field("status", &self.status.get_untracked())
-            .field("is_pending", &self.is_pending.get_untracked())
+            .field("status", &self.status.debug_value())
+            .field("is_pending", &self.is_pending.debug_value())
             .finish()
     }
 }
@@ -410,7 +408,7 @@ fn validate_and_take_callback<T: 'static, E: 'static>(
     gen: u64,
 ) -> Option<Option<DoneCallback<T, E>>> {
     let owner_scope = slot.owner_scope();
-    if slot.is_disposed() || !slot.is_live_generation(gen) || !is_scope_alive(owner_scope) {
+    if !is_scope_alive(owner_scope) || !slot.finish_generation(gen) {
         return None;
     }
     let ctrl_sig = Signal::<Rc<CommandCtrl<T, E>>>::from_id(ctrl_id);
@@ -460,7 +458,7 @@ fn commit_command_abort<T: 'static, E: 'static>(
     ids: CommandSignalIds,
 ) {
     let owner_scope = slot.owner_scope();
-    if slot.is_disposed() || !slot.is_live_generation(gen) || !is_scope_alive(owner_scope) {
+    if !is_scope_alive(owner_scope) || !slot.finish_generation(gen) {
         return;
     }
     let ctrl_sig = Signal::<Rc<CommandCtrl<T, E>>>::from_id(ctrl_id);

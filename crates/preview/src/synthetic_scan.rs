@@ -65,8 +65,8 @@ pub fn list_declared_components(source: &str) -> Vec<String> {
         if source[idx..].starts_with("<component")
             && bytes.get(idx + 10).is_some_and(u8::is_ascii_whitespace)
         {
-            if let Some((tag_end, tag_slice)) = read_opening_tag_slice(source, idx) {
-                if let Some(name) = extract_attr_value(tag_slice, "name") {
+            if let Some((tag_end, tag_slice)) = crate::design_context::read_tag_slice(source, idx) {
+                if let Some(name) = crate::design_context::extract_quoted_attr(tag_slice, "name") {
                     if !out.contains(&name) {
                         out.push(name);
                     }
@@ -174,7 +174,7 @@ fn build_isolated_component_source(source: &str, component_name: &str) -> String
             continue;
         }
         if bytes[i] == b'<' {
-            if let Some((tag_end, tag_slice)) = read_opening_tag_slice(source, i) {
+            if let Some((tag_end, tag_slice)) = crate::design_context::read_tag_slice(source, i) {
                 advance_tag_for_isolation(tag_slice, &mut depth, &mut keeping_component, &mut out);
                 i = tag_end;
                 continue;
@@ -198,7 +198,7 @@ fn advance_tag_for_isolation(
     keeping_component: &mut bool,
     out: &mut String,
 ) {
-    let lower_name = extract_tag_name_lower(tag_slice);
+    let lower_name = crate::design_context::tag_name_lower(tag_slice);
     let self_closing = tag_slice.trim_end().ends_with("/>");
     let is_closing = lower_name.starts_with('/');
     let is_top_decl = *depth == 0 && matches!(lower_name.as_str(), "component" | "style" | "link");
@@ -240,49 +240,6 @@ fn skip_comment_or_raw_block(source: &str, idx: usize) -> Option<usize> {
         return Some(idx + end + "</style>".len());
     }
     None
-}
-
-fn read_opening_tag_slice(source: &str, start: usize) -> Option<(usize, &str)> {
-    let bytes = source.as_bytes();
-    let (mut i, mut quote, mut brace_depth) = (start + 1, None::<u8>, 0_usize);
-    while i < bytes.len() {
-        let b = bytes[i];
-        match quote {
-            Some(q) if b == q => quote = None,
-            Some(_) => {}
-            None if b == b'"' || b == b'\'' => quote = Some(b),
-            None if b == b'{' => brace_depth += 1,
-            None if b == b'}' => brace_depth = brace_depth.saturating_sub(1),
-            None if b == b'>' && brace_depth == 0 => return Some((i + 1, &source[start..=i])),
-            _ => {}
-        }
-        i += 1;
-    }
-    None
-}
-
-fn extract_tag_name_lower(tag_slice: &str) -> String {
-    tag_slice
-        .trim_start_matches('<')
-        .trim_end_matches('>')
-        .trim_end_matches('/')
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase()
-}
-
-fn extract_attr_value(tag_slice: &str, attr_name: &str) -> Option<String> {
-    let pattern = format!("{attr_name}=");
-    let pos = tag_slice.find(&pattern)?;
-    let rest = tag_slice[pos + pattern.len()..].trim_start();
-    let quote = rest.as_bytes().first().copied()?;
-    if quote != b'"' && quote != b'\'' {
-        return None;
-    }
-    let after = &rest[1..];
-    let end = after.find(quote as char)?;
-    Some(after[..end].to_string())
 }
 
 fn is_void_html_tag(tag_lower: &str) -> bool {

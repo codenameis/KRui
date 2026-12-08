@@ -147,19 +147,38 @@ impl DirectiveContext {
         let mut inner = rc.borrow_mut();
         if !self.reapplier_installed.get() && inner.node(self.node_id).is_some() {
             let slot = Rc::clone(&self.transform_override);
+            let reapplier: Rc<dyn Fn(&mut krui_style::PaintStyle)> = Rc::new(move |paint| {
+                if let Some((ox, oy, oz)) = slot.get() {
+                    paint.transform.translate_x = ox;
+                    paint.transform.translate_y = oy;
+                    paint.transform.translate_z = oz;
+                }
+            });
             inner
                 .dom
                 .sparse_mut()
                 .paint_slot_reappliers
                 .entry(self.node_id)
                 .or_default()
-                .push(Rc::new(move |paint| {
-                    if let Some((ox, oy, oz)) = slot.get() {
-                        paint.transform.translate_x = ox;
-                        paint.transform.translate_y = oy;
-                        paint.transform.translate_z = oz;
-                    }
-                }));
+                .push(Rc::clone(&reapplier));
+            let tree_cleanup = Weak::clone(&self.tree_weak);
+            let nid_cleanup = self.node_id;
+            self.directive_scope.on_cleanup(move || {
+                let Some(tree_rc) = tree_cleanup.upgrade() else {
+                    return;
+                };
+                let Ok(mut tree_inner) = tree_rc.try_borrow_mut() else {
+                    return;
+                };
+                let map = &mut tree_inner.dom.sparse_mut().paint_slot_reappliers;
+                let Some(list) = map.get_mut(&nid_cleanup) else {
+                    return;
+                };
+                list.retain(|entry| !Rc::ptr_eq(entry, &reapplier));
+                if list.is_empty() {
+                    map.remove(&nid_cleanup);
+                }
+            });
             self.reapplier_installed.set(true);
         }
         if let Some(node) = inner.node_mut(self.node_id) {
@@ -297,7 +316,10 @@ impl ViewTree {
             return;
         }
         let dir_scope = Scope::new();
-        self.inner.borrow_mut().dom.push_directive_scope(node_id, dir_scope);
+        self.inner
+            .borrow_mut()
+            .dom
+            .push_directive_scope(node_id, dir_scope);
         let tree_weak = Rc::downgrade(&self.inner);
         let ctx = new_directive_context(&tree_weak, node_id, dir_scope);
         let control = dir_scope.run(|| action.invoke_bare(ctx));
@@ -312,12 +334,8 @@ impl ViewTree {
 
     /// Attaches a parameterized `use:<action>={expr}` directive onto `node_id`, re-running or calling
     /// `DirectiveControl::on_update` whenever `opts_fn()` updates reactively.
-    pub fn attach_directive<T, OptsFn, F, R>(
-        &mut self,
-        node_id: NodeId,
-        opts_fn: OptsFn,
-        action: F,
-    ) where
+    pub fn attach_directive<T, OptsFn, F, R>(&mut self, node_id: NodeId, opts_fn: OptsFn, action: F)
+    where
         T: 'static,
         OptsFn: Fn() -> T + 'static,
         F: FnMut(DirectiveContext, T) -> R + 'static,
@@ -375,22 +393,43 @@ fn update_or_remount_directive<T, F, R>(
     F: FnMut(DirectiveContext, T) -> R + 'static,
     R: IntoDirectiveControl<T> + 'static,
 {
-    if let Some(ref mut entry) = *active.borrow_mut() {
+    let existing = active.try_borrow_mut().ok().and_then(|mut g| g.take());
+    if let Some(mut entry) = existing {
         if entry.control.has_update() {
             entry.control.call_update(next_opts);
+            if krui_signals::is_scope_alive(owner_scope.id()) {
+                if let Ok(mut g) = active.try_borrow_mut() {
+                    *g = Some(entry);
+                    return;
+                }
+            }
+            entry.control.destroy();
+            entry.instance_scope.dispose();
             return;
         }
+        entry.control.destroy();
+        entry.instance_scope.dispose();
     }
-    if let Some(prev) = active.borrow_mut().take() {
-        prev.control.destroy();
-        prev.instance_scope.dispose();
+    if !krui_signals::is_scope_alive(owner_scope.id()) {
+        return;
     }
     let instance_scope = owner_scope.run(Scope::new);
     let ctx = new_directive_context(tree_weak, node_id, instance_scope);
-    let control =
-        instance_scope.run(|| (action.borrow_mut())(ctx, next_opts).into_directive_control());
-    *active.borrow_mut() = Some(ActiveDirectiveEntry {
-        instance_scope,
-        control,
-    });
+    let Ok(mut action_ref) = action.try_borrow_mut() else {
+        instance_scope.dispose();
+        return;
+    };
+    let control = instance_scope.run(|| (*action_ref)(ctx, next_opts).into_directive_control());
+    drop(action_ref);
+    if krui_signals::is_scope_alive(owner_scope.id()) {
+        if let Ok(mut g) = active.try_borrow_mut() {
+            *g = Some(ActiveDirectiveEntry {
+                instance_scope,
+                control,
+            });
+            return;
+        }
+    }
+    control.destroy();
+    instance_scope.dispose();
 }

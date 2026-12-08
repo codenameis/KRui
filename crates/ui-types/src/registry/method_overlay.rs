@@ -59,29 +59,33 @@ impl Registry for MethodOverlayRegistry {
         out
     }
 
+    fn primary_value(&self) -> Option<Value> {
+        self.base.primary_value()
+    }
+
     fn call(&self, name: &str, args: &[Value]) -> Result<Value, CallError> {
-        if let Some((head, tail)) = name.trim().split_once('.') {
+        let trimmed = name.trim();
+        if let Some((head, tail)) = trimmed.split_once('.') {
             if let Some(Value::Record(sub)) = self.base.get(head) {
                 return sub.call(tail, args);
             }
-            return Err(CallError::UnknownMethod(name.trim().to_string()));
         }
-        if let Some(res) = (self.dispatch)(name.trim(), args) {
+        if let Some(res) = (self.dispatch)(trimmed, args) {
             return res;
         }
-        self.base.call(name, args)
+        self.base.call(trimmed, args)
     }
 
     fn validate_call(&self, name: &str, args: &[Value]) -> Result<Value, CallError> {
-        if let Some((head, tail)) = name.trim().split_once('.') {
+        let trimmed = name.trim();
+        if let Some((head, tail)) = trimmed.split_once('.') {
             if let Some(Value::Record(sub)) = self.base.get(head) {
                 return sub.validate_call(tail, args);
             }
-            return Err(CallError::UnknownMethod(name.trim().to_string()));
         }
-        if let Some(res) = (self.validate)(name.trim(), args) {
+        if let Some(res) = (self.validate)(trimmed, args) {
             return res;
         }
-        self.base.validate_call(name, args)
+        self.base.validate_call(trimmed, args)
     }
 }

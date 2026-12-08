@@ -100,10 +100,10 @@ impl<T: 'static> PartialEq for AsyncWatch<T> {
 
 impl<T: 'static> Eq for AsyncWatch<T> {}
 
-impl<T: fmt::Debug + Clone + 'static> fmt::Debug for AsyncWatch<T> {
+impl<T: fmt::Debug + 'static> fmt::Debug for AsyncWatch<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AsyncWatch")
-            .field("value", &self.value.get_untracked())
+            .field("value", &self.value.debug_value())
             .finish()
     }
 }
@@ -200,21 +200,23 @@ fn start_watch_stream<T: MaybeSend + 'static>(
         let _alive_guard = AliveFlagGuard(alive_bg);
         let mut pinned = stream;
         while let Some(item) = NextStreamItem(&mut pinned).await {
-            let should_post = {
+            let (dropped_prev, should_post) = {
                 let mut mb = mb_bg
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if mb.disposed {
                     break;
                 }
-                mb.latest = Some(item);
-                if mb.ui_scheduled {
+                let prev = mb.latest.replace(item);
+                let post = if mb.ui_scheduled {
                     false
                 } else {
                     mb.ui_scheduled = true;
                     true
-                }
+                };
+                (prev, post)
             };
+            drop(dropped_prev);
             if should_post {
                 let mb_ui = Arc::clone(&mb_bg);
                 let slot_ui = slot_bg.clone();
@@ -229,13 +231,14 @@ fn start_watch_stream<T: MaybeSend + 'static>(
     let mb_cleanup = mailbox;
     let alive_cleanup = Arc::clone(&stream_alive);
     crate::runtime::register_scope_cleanup(owner_scope, Some(stream_alive), move || {
-        {
+        let dropped_latest = {
             let mut mb = mb_cleanup
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             mb.disposed = true;
-            mb.latest = None;
-        }
+            mb.latest.take()
+        };
+        drop(dropped_latest);
         alive_cleanup.store(false, Ordering::Release);
         slot.mark_disposed().cancel();
     });
@@ -259,11 +262,14 @@ fn flush_watch_mailbox<T: 'static>(
         mb.latest.take()
     };
     if let Some(val) = val_opt {
-        if !slot.is_disposed() && is_scope_alive(slot.owner_scope()) {
-            let sig = Signal::<T>::from_id(sig_id);
-            if sig.is_alive() {
-                sig.set(val);
-            }
+        let owner_scope = slot.owner_scope();
+        if !slot.is_disposed() && is_scope_alive(owner_scope) {
+            crate::async_backbone::run_in_live_owner_batch(owner_scope, || {
+                let sig = Signal::<T>::from_id(sig_id);
+                if sig.is_alive() {
+                    sig.set(val);
+                }
+            });
         }
     }
 }

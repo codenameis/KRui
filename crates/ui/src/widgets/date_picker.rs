@@ -2,8 +2,14 @@
 
 use krui::untracked;
 use krui_patterns::KruiValue;
-use krui_signals::{batch, Callback, Signal};
+use krui_signals::{batch, Signal};
 
+const MIN_CALENDAR_YEAR: i32 = 1900;
+const MAX_CALENDAR_YEAR: i32 = 2200;
+const MONTHS_PER_YEAR: i64 = 12;
+const CALENDAR_GRID_CELLS: i32 = 42;
+const DAYS_PER_WEEK: i64 = 7;
+const DEFAULT_ISO_YMD: (i32, i32, i32) = (2026, 5, 15);
 const WEEKDAY_NAMES_KO: [&str; 7] = ["일", "월", "화", "수", "목", "금", "토"];
 
 /// 달력의 6×7(42칸) 격자에 바인딩되는 단일 날짜 셀 뷰 모델.
@@ -48,16 +54,24 @@ pub fn days_in_month(year: i32, month: i32) -> i32 {
 
 /// 그레고리력 날짜의 요일을 일요일=0 .. 토요일=6 정수로 계산합니다 (사카모토 알고리즘).
 pub fn weekday_sun0(year: i32, month: i32, day: i32) -> i32 {
-    const TABLE: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    const TABLE: [i64; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
     let m = month.clamp(1, 12);
-    let y = if m < 3 { year - 1 } else { year };
-    (y + y / 4 - y / 100 + y / 400 + TABLE[(m - 1) as usize] + day).rem_euclid(7)
+    let y = i64::from(year) - i64::from(m < 3);
+    (y + y.div_euclid(4) - y.div_euclid(100)
+        + y.div_euclid(400)
+        + TABLE[(m - 1) as usize]
+        + i64::from(day))
+    .rem_euclid(DAYS_PER_WEEK) as i32
 }
 
 fn shift_year_month(year: i32, month: i32, delta: i32) -> (i32, i32) {
-    let zero_based = year * 12 + (month - 1) + delta;
-    let ny = zero_based.div_euclid(12);
-    let nm = zero_based.rem_euclid(12) + 1;
+    let m = i64::from(month.clamp(1, MONTHS_PER_YEAR as i32));
+    let zero_based = i64::from(year) * MONTHS_PER_YEAR + (m - 1) + i64::from(delta);
+    let min_zero = i64::from(MIN_CALENDAR_YEAR) * MONTHS_PER_YEAR;
+    let max_zero = i64::from(MAX_CALENDAR_YEAR) * MONTHS_PER_YEAR + (MONTHS_PER_YEAR - 1);
+    let clamped = zero_based.clamp(min_zero, max_zero);
+    let ny = clamped.div_euclid(MONTHS_PER_YEAR) as i32;
+    let nm = (clamped.rem_euclid(MONTHS_PER_YEAR) + 1) as i32;
     (ny, nm)
 }
 
@@ -66,7 +80,10 @@ fn parse_iso_ymd(raw: &str) -> Option<(i32, i32, i32)> {
     let y: i32 = parts.next()?.parse().ok()?;
     let m: i32 = parts.next()?.parse().ok()?;
     let d: i32 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() || !(1900..=2200).contains(&y) || !(1..=12).contains(&m) {
+    if parts.next().is_some()
+        || !(MIN_CALENDAR_YEAR..=MAX_CALENDAR_YEAR).contains(&y)
+        || !(1..=12).contains(&m)
+    {
         return None;
     }
     let max_d = days_in_month(y, m);
@@ -110,7 +127,7 @@ pub(crate) struct DatePickerController {
 impl DatePickerController {
     /// `YYYY-MM-DD` 문자열로 초기화된 내부 컨트롤러를 생성합니다.
     pub fn from_iso(raw: &str) -> Self {
-        let (y, m, d) = parse_iso_ymd(raw).unwrap_or((2026, 5, 15));
+        let (y, m, d) = parse_iso_ymd(raw).unwrap_or(DEFAULT_ISO_YMD);
         Self::new(y, m, d)
     }
 
@@ -147,6 +164,7 @@ impl DatePickerController {
 
     /// 초기 날짜 `(year, month, day)`로 새 `DatePickerController`를 생성합니다.
     pub fn new(year: i32, month: i32, day: i32) -> Self {
+        let year = year.clamp(MIN_CALENDAR_YEAR, MAX_CALENDAR_YEAR);
         let m = month.clamp(1, 12);
         let d = day.clamp(1, days_in_month(year, m));
         let ctrl = Self {
@@ -165,32 +183,33 @@ impl DatePickerController {
             cells: Signal::new(Vec::new()),
         };
         ctrl.rebuild_grid();
-        let _ = Callback::<String>::noop();
         ctrl
     }
 
     /// 이전 달로 이동합니다.
     pub fn prev_month(&self) {
-        let (ny, nm) = shift_year_month(
-            self.view_year.get_untracked(),
-            self.view_month.get_untracked(),
-            -1,
-        );
-        self.view_year.set(ny);
-        self.view_month.set(nm);
-        self.rebuild_grid();
+        self.step_month(-1);
     }
 
     /// 다음 달로 이동합니다.
     pub fn next_month(&self) {
-        let (ny, nm) = shift_year_month(
-            self.view_year.get_untracked(),
-            self.view_month.get_untracked(),
-            1,
-        );
-        self.view_year.set(ny);
-        self.view_month.set(nm);
-        self.rebuild_grid();
+        self.step_month(1);
+    }
+
+    fn step_month(&self, delta: i32) {
+        let (ny, nm) = untracked(|| {
+            shift_year_month(
+                self.view_year.get_untracked(),
+                self.view_month.get_untracked(),
+                delta,
+            )
+        });
+        let this = self.clone();
+        batch(move || {
+            this.view_year.set(ny);
+            this.view_month.set(nm);
+            this.rebuild_grid();
+        });
     }
 
     /// 42칸 격자 인덱스 `index`에 해당하는 날짜 셀을 선택합니다.
@@ -245,11 +264,15 @@ impl DatePickerController {
     }
 
     fn rebuild_grid(&self) {
-        let vy = self.view_year.get_untracked();
-        let vm = self.view_month.get_untracked();
-        let sy = self.selected_year.get_untracked();
-        let sm = self.selected_month.get_untracked();
-        let sd = self.selected_day.get_untracked();
+        let (vy, vm, sy, sm, sd) = untracked(|| {
+            (
+                self.view_year.get_untracked(),
+                self.view_month.get_untracked(),
+                self.selected_year.get_untracked(),
+                self.selected_month.get_untracked(),
+                self.selected_day.get_untracked(),
+            )
+        });
 
         let (py, pm) = shift_year_month(vy, vm, -1);
         let (ny, nm) = shift_year_month(vy, vm, 1);
@@ -257,8 +280,8 @@ impl DatePickerController {
         let cur_days = days_in_month(vy, vm);
         let start_wd = weekday_sun0(vy, vm, 1);
 
-        let mut grid = Vec::with_capacity(42);
-        for idx in 0..42_i32 {
+        let mut grid = Vec::with_capacity(CALENDAR_GRID_CELLS as usize);
+        for idx in 0..CALENDAR_GRID_CELLS {
             let rel = idx - start_wd;
             let (cy, cm, cd, offset, in_month) = if rel < 0 {
                 (py, pm, prev_days + rel + 1, -1, false)
@@ -286,5 +309,30 @@ impl DatePickerController {
             this.headline.set(format!("{sm}월 {sd}일 ({wd_name})"));
             this.cells.set(grid);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn date_picker_handles_extreme_years_without_overflow_and_batches_month_step() {
+        let w_max = weekday_sun0(i32::MAX, 12, 31);
+        let w_min = weekday_sun0(i32::MIN, 1, 1);
+        assert!((0..7).contains(&w_max));
+        assert!((0..7).contains(&w_min));
+
+        let hi = DatePickerController::new(i32::MAX, 12, 31);
+        assert_eq!(hi.selected_year.get_untracked(), MAX_CALENDAR_YEAR);
+        hi.next_month();
+        assert_eq!(hi.view_year.get_untracked(), MAX_CALENDAR_YEAR);
+        assert_eq!(hi.view_month.get_untracked(), 12);
+
+        let lo = DatePickerController::new(i32::MIN, 1, 1);
+        assert_eq!(lo.selected_year.get_untracked(), MIN_CALENDAR_YEAR);
+        lo.prev_month();
+        assert_eq!(lo.view_year.get_untracked(), MIN_CALENDAR_YEAR);
+        assert_eq!(lo.view_month.get_untracked(), 1);
     }
 }

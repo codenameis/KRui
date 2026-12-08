@@ -5,11 +5,10 @@ use crate::panel_codec::PanelEditorCmd;
 use crate::panel_studio_json::parse_studio_cmd_json;
 use crate::{normalize_virtual_key, tracked_doc_paths};
 use krui_compiler::VirtualBufferMap;
-use krui_core::{
-    ActiveBackendKind, GpuResourceLimits, KeyAction, KeyInfo, Mods, RenderBackendPreference,
-};
+use krui_core::{ActiveBackendKind, GpuResourceLimits, KeyAction, Mods, RenderBackendPreference};
 use krui_preview::{
-    encode_rle_rgba_frame, ArtboardPreset, PanelFrameState, PreviewOverlayFlags, StudioSession,
+    encode_rle_rgba_frame, panel_key_to_key_info, ArtboardPreset, PanelFrameState,
+    PreviewOverlayFlags, StudioSession, KRFR_PAYLOAD_OFFSET,
 };
 use krui_renderer::AdaptiveRenderer;
 use krui_style::{ColorScheme, ColorSchemePreference};
@@ -18,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 const DISK_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const MAX_VIRTUAL_BUFFERS: usize = 256;
 
 /// Standalone `.krui` / component studio host streaming `"KRFR"`, `stateSync`, and `studioSync`
 /// directly over [`PanelBridgeServer`] without spawning a workspace Rust binary.
@@ -376,7 +376,7 @@ impl StandalonePanelStudioHost {
                     super_key: false,
                 };
                 let tree = self.studio.tree_mut();
-                let action = tree.dispatch_routed_key(&map_panel_key(&key), mods, repeat);
+                let action = tree.dispatch_routed_key(&panel_key_to_key_info(&key), mods, repeat);
                 let _ = apply_studio_key_action(tree, action);
             }
             PanelEditorCmd::ImePreedit {
@@ -503,7 +503,10 @@ impl StandalonePanelStudioHost {
             .framebuffer_rgba()
             .map_or_else(Vec::new, |fb| {
                 let encoded = encode_rle_rgba_frame(self.frame_seq, phys_w, phys_h, fb);
-                if self.force_krfr || encoded != self.last_krfr_bytes {
+                if self.force_krfr
+                    || self.last_krfr_bytes.get(KRFR_PAYLOAD_OFFSET..)
+                        != encoded.get(KRFR_PAYLOAD_OFFSET..)
+                {
                     self.last_krfr_bytes = encoded.clone();
                     encoded
                 } else {
@@ -591,6 +594,11 @@ fn set_normalized_virtual(map: &mut VirtualBufferMap, path: &Path, content: Stri
     let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let needle = normalize_virtual_key(&canonical);
     map.retain(|k, _| normalize_virtual_key(k) != needle);
+    if map.len() >= MAX_VIRTUAL_BUFFERS {
+        if let Some(evict_key) = map.keys().next().cloned() {
+            map.remove(&evict_key);
+        }
+    }
     map.insert(canonical, content);
 }
 
@@ -653,39 +661,6 @@ fn apply_studio_key_action(tree: &mut krui_core::ViewTree, action: KeyAction) ->
     }
 }
 
-fn map_panel_key(key: &str) -> KeyInfo {
-    match key {
-        "Escape" => KeyInfo::Escape,
-        "Tab" => KeyInfo::Tab,
-        "Backspace" => KeyInfo::Backspace,
-        "Delete" => KeyInfo::Delete,
-        "ArrowLeft" => KeyInfo::ArrowLeft,
-        "ArrowRight" => KeyInfo::ArrowRight,
-        "ArrowUp" => KeyInfo::ArrowUp,
-        "ArrowDown" => KeyInfo::ArrowDown,
-        "Home" => KeyInfo::Home,
-        "End" => KeyInfo::End,
-        "PageUp" => KeyInfo::PageUp,
-        "PageDown" => KeyInfo::PageDown,
-        "Enter" => KeyInfo::Enter,
-        " " | "Spacebar" => KeyInfo::Space,
-        other => single_printable_or_other(other),
-    }
-}
-
-fn single_printable_or_other(key: &str) -> KeyInfo {
-    let mut chars = key.chars();
-    if let (Some(ch), None) = (chars.next(), chars.next()) {
-        if !ch.is_control() {
-            return KeyInfo::Character {
-                logical: key.to_string(),
-                text: Some(key.to_string()),
-            };
-        }
-    }
-    KeyInfo::Other(key.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -693,13 +668,13 @@ mod tests {
     #[test]
     fn apply_studio_key_action_supports_ctrl_shift_word_selection_and_map_panel_key() {
         assert_eq!(
-            map_panel_key("a"),
-            KeyInfo::Character {
+            panel_key_to_key_info("a"),
+            krui_core::KeyInfo::Character {
                 logical: "a".to_string(),
                 text: Some("a".to_string()),
             }
         );
-        assert_eq!(map_panel_key("PageUp"), KeyInfo::PageUp);
+        assert_eq!(panel_key_to_key_info("PageUp"), krui_core::KeyInfo::PageUp);
 
         let src = r#"<input id="inp" style="width:240px;height:36px;" value="alpha beta gamma" />"#;
         let mut studio =

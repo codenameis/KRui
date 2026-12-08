@@ -21,7 +21,10 @@ const EXT_MAPPINGS: [(&str, &str); 12] = [
     ("content-visibility", "--krui-content-visibility"),
     ("contain-intrinsic-size", "--krui-contain-intrinsic-size"),
     ("contain-intrinsic-width", "--krui-contain-intrinsic-width"),
-    ("contain-intrinsic-height", "--krui-contain-intrinsic-height"),
+    (
+        "contain-intrinsic-height",
+        "--krui-contain-intrinsic-height",
+    ),
     (
         "contain-intrinsic-inline-size",
         "--krui-contain-intrinsic-width",

@@ -251,10 +251,11 @@ fn compile_rust_component_node(
         let prop_name = raw_name.strip_prefix("bind:").unwrap_or(raw_name.as_str());
         if let Some(expr) = parsed.values.get(prop_name) {
             let clean_raw = if *syntax == AttrSyntax::Braced {
-                raw_val
-                    .trim()
-                    .trim_start_matches('{')
-                    .trim_end_matches('}')
+                let trimmed = raw_val.trim();
+                trimmed
+                    .strip_prefix('{')
+                    .and_then(|s| s.strip_suffix('}'))
+                    .unwrap_or(trimmed)
                     .trim()
                     .to_string()
             } else {

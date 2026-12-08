@@ -681,7 +681,7 @@ fn skip_comment_or_style(source: &str, idx: usize) -> Option<usize> {
     None
 }
 
-fn read_tag_slice(source: &str, start: usize) -> Option<(usize, &str)> {
+pub(crate) fn read_tag_slice(source: &str, start: usize) -> Option<(usize, &str)> {
     let bytes = source.as_bytes();
     let (mut i, mut quote, mut brace_depth) = (start + 1, None::<u8>, 0_usize);
     while i < bytes.len() {
@@ -700,7 +700,7 @@ fn read_tag_slice(source: &str, start: usize) -> Option<(usize, &str)> {
     None
 }
 
-fn tag_name_lower(tag_slice: &str) -> String {
+pub(crate) fn tag_name_lower(tag_slice: &str) -> String {
     tag_slice
         .trim_start_matches('<')
         .trim_end_matches('>')
@@ -711,17 +711,23 @@ fn tag_name_lower(tag_slice: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn extract_quoted_attr(tag_slice: &str, attr_name: &str) -> Option<String> {
+pub(crate) fn extract_quoted_attr(tag_slice: &str, attr_name: &str) -> Option<String> {
     let pattern = format!("{attr_name}=");
-    let pos = tag_slice.find(&pattern)?;
-    let rest = tag_slice[pos + pattern.len()..].trim_start();
-    let quote = rest.as_bytes().first().copied()?;
-    if quote != b'"' && quote != b'\'' {
-        return None;
+    let bytes = tag_slice.as_bytes();
+    for (pos, _) in tag_slice.match_indices(&pattern) {
+        if pos == 0 || !bytes[pos - 1].is_ascii_whitespace() {
+            continue;
+        }
+        let rest = tag_slice[pos + pattern.len()..].trim_start();
+        let quote = rest.as_bytes().first().copied()?;
+        if quote != b'"' && quote != b'\'' {
+            return None;
+        }
+        let after = &rest[1..];
+        let end = after.find(quote as char)?;
+        return Some(after[..end].to_string());
     }
-    let after = &rest[1..];
-    let end = after.find(quote as char)?;
-    Some(after[..end].to_string())
+    None
 }
 
 fn is_void_tag(tag_lower: &str) -> bool {

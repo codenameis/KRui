@@ -4,6 +4,8 @@ use super::{BinaryOp, TemplateExpr, TemplateLit, UnaryOp};
 use crate::interpolation::is_valid_rust_ident;
 use crate::CompileError;
 
+const MAX_EXPR_DEPTH: usize = 64;
+
 /// Parses and validates a `.krui` template expression string into a [`TemplateExpr`] AST.
 ///
 /// Any syntax outside KRui's template expression grammar returns a [`CompileError`] with the
@@ -27,6 +29,7 @@ pub fn parse_template_expr(
         base_offset: base_offset + lead_ws,
         input: trimmed,
         pos: 0,
+        depth: 0,
     };
     let expr = parser.parse_or()?;
     parser.skip_ws();
@@ -44,9 +47,22 @@ struct ExprParser<'a> {
     base_offset: usize,
     input: &'a str,
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> ExprParser<'a> {
+    fn parse_nested_or(&mut self, offset: usize) -> Result<TemplateExpr, CompileError> {
+        if self.depth >= MAX_EXPR_DEPTH {
+            return Err(self.err_at(
+                offset,
+                format!("Template expression nesting exceeded maximum depth of {MAX_EXPR_DEPTH}"),
+            ));
+        }
+        self.depth += 1;
+        let res = self.parse_or();
+        self.depth -= 1;
+        res
+    }
     fn err_at(&self, rel_pos: usize, msg: impl Into<String>) -> CompileError {
         CompileError::at_offset(self.source, self.base_offset + rel_pos, msg)
     }
@@ -178,18 +194,39 @@ impl<'a> ExprParser<'a> {
 
     fn parse_unary(&mut self) -> Result<TemplateExpr, CompileError> {
         self.skip_ws();
+        let unary_pos = self.pos;
         if !self.rest().starts_with("!=") && self.eat("!") {
-            let expr = self.parse_unary()?;
+            if self.depth >= MAX_EXPR_DEPTH {
+                return Err(self.err_at(
+                    unary_pos,
+                    format!(
+                        "Template expression nesting exceeded maximum depth of {MAX_EXPR_DEPTH}"
+                    ),
+                ));
+            }
+            self.depth += 1;
+            let expr = self.parse_unary();
+            self.depth -= 1;
             return Ok(TemplateExpr::Unary {
                 op: UnaryOp::Not,
-                expr: Box::new(expr),
+                expr: Box::new(expr?),
             });
         }
         if !self.rest().starts_with("->") && self.eat("-") {
-            let expr = self.parse_unary()?;
+            if self.depth >= MAX_EXPR_DEPTH {
+                return Err(self.err_at(
+                    unary_pos,
+                    format!(
+                        "Template expression nesting exceeded maximum depth of {MAX_EXPR_DEPTH}"
+                    ),
+                ));
+            }
+            self.depth += 1;
+            let expr = self.parse_unary();
+            self.depth -= 1;
             return Ok(TemplateExpr::Unary {
                 op: UnaryOp::Neg,
-                expr: Box::new(expr),
+                expr: Box::new(expr?),
             });
         }
         self.parse_primary()
@@ -218,7 +255,7 @@ impl<'a> ExprParser<'a> {
         if ch == '(' {
             let open_pos = self.pos;
             self.pos += 1;
-            let inner = self.parse_or()?;
+            let inner = self.parse_nested_or(open_pos)?;
             if !self.eat(")") {
                 return Err(self.err_at(
                     open_pos,
@@ -293,7 +330,9 @@ impl<'a> ExprParser<'a> {
         if is_float {
             let v = clean
                 .parse::<f64>()
-                .map_err(|_| self.err_at(start, format!("Invalid float literal `{clean}`")))?;
+                .ok()
+                .filter(|val| val.is_finite())
+                .ok_or_else(|| self.err_at(start, format!("Invalid float literal `{clean}`")))?;
             Ok(TemplateExpr::Literal(TemplateLit::Float(v)))
         } else {
             let n = clean
@@ -433,7 +472,7 @@ impl<'a> ExprParser<'a> {
         self.skip_ws();
         if !self.eat(")") {
             loop {
-                args.push(self.parse_or()?);
+                args.push(self.parse_nested_or(self.pos)?);
                 if self.eat(",") {
                     if self.eat(")") {
                         break;

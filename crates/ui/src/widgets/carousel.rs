@@ -4,6 +4,9 @@ use krui::{component, krui, Callback, Effect, Element, ReadSignal};
 use krui_patterns::KruiValue;
 use krui_signals::{batch, Signal};
 
+const MIN_CAROUSEL_STEP_PX: f32 = 1.0;
+const DEFAULT_CAROUSEL_STEP_PX: f32 = 220.0;
+
 #[derive(KruiValue, Clone, Debug, PartialEq, Eq)]
 struct CarouselSlideItem {
     pub index: i32,
@@ -39,7 +42,10 @@ pub fn CarouselControl(
     let ctrl_off = ctrl.offset_px;
     let _ = Effect::new(move || {
         let ctrl_val = ctrl_off.get();
-        let next = drag_offset_px.and_then(|s| s.get()).unwrap_or(ctrl_val);
+        let next = drag_offset_px
+            .and_then(|s| s.get())
+            .filter(|v| v.is_finite())
+            .unwrap_or(ctrl_val);
         display_offset.set(next);
     });
     let offset_px = display_offset;
@@ -97,7 +103,11 @@ impl CarouselController {
     /// 전체 항목 수 `item_count`와 슬라이드 이동 폭 `step_px`로 새 `CarouselController`를 생성합니다.
     pub fn new(item_count: i32, step_px: f32) -> Self {
         let count = item_count.max(1);
-        let step = step_px.max(1.0);
+        let step = if step_px.is_finite() {
+            step_px.max(MIN_CAROUSEL_STEP_PX)
+        } else {
+            DEFAULT_CAROUSEL_STEP_PX
+        };
         Self {
             active_index: Signal::new(0),
             item_count: Signal::new(count),
@@ -144,5 +154,43 @@ impl CarouselController {
             this.indicator_label
                 .set(format!("({} / {count})", clamped + 1));
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn carousel_guards_non_finite_step_and_drag_offset() {
+        let nan_step = CarouselController::new(4, f32::NAN);
+        assert!(
+            (nan_step.step_px.get_untracked() - DEFAULT_CAROUSEL_STEP_PX).abs() <= f32::EPSILON
+        );
+
+        let neg_step = CarouselController::new(4, -10.0);
+        assert!((neg_step.step_px.get_untracked() - MIN_CAROUSEL_STEP_PX).abs() <= f32::EPSILON);
+
+        let idx = Signal::new(0_i32);
+        let drag = Signal::new(Some(f32::NAN));
+        let mut tree = krui::ViewTree::new();
+        tree.mount_with(move || {
+            CarouselControl(
+                idx.read_only(),
+                4,
+                220.0,
+                String::new(),
+                "Prev".to_string(),
+                "Next".to_string(),
+                Some(drag.read_only()),
+                "car-test".to_string(),
+                Callback::noop(),
+            )
+        });
+        let _ = tree.build_paint_scene(360, 200);
+        drag.set(Some(f32::INFINITY));
+        let _ = tree.build_paint_scene(360, 200);
+        drag.set(Some(-42.5));
+        let _ = tree.build_paint_scene(360, 200);
     }
 }

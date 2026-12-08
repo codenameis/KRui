@@ -69,6 +69,13 @@ pub(crate) fn parse_component_props(
             }
             let inner = extract_braced_inner(source, *attr_offset, k, v)?;
             let expr = parse_template_expr(source, *attr_offset, inner)?;
+            if out.values.contains_key(target_prop) {
+                return Err(CompileError::at_offset(
+                    source,
+                    *attr_offset,
+                    format!("Duplicate prop `{target_prop}` on component `<{comp_name}>`"),
+                ));
+            }
             out.two_way_props.insert(target_prop.to_string());
             out.values.insert(target_prop.to_string(), expr);
             continue;
@@ -100,6 +107,13 @@ pub(crate) fn parse_component_props(
                 parts_to_prop_expr(parts)
             }
         };
+        if out.values.contains_key(k) {
+            return Err(CompileError::at_offset(
+                source,
+                *attr_offset,
+                format!("Duplicate prop `{k}` on component `<{comp_name}>`"),
+            ));
+        }
         out.values.insert(k.clone(), expr);
     }
     Ok(out)

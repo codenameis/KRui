@@ -14,10 +14,19 @@ use krui_core::{
 };
 use krui_signals::{FastPathTransform, Signal};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
 
 const DEFAULT_SAMPLE_LIST_LEN: usize = 2;
+const MAX_ACTION_LOG_ENTRIES: usize = 512;
+
+fn push_bounded_log(log: &Rc<RefCell<VecDeque<String>>>, entry: String) {
+    let mut guard = log.borrow_mut();
+    if guard.len() >= MAX_ACTION_LOG_ENTRIES {
+        let _ = guard.pop_front();
+    }
+    guard.push_back(entry);
+}
 
 struct SyntheticState {
     signals: BTreeMap<String, Signal<Value>>,
@@ -27,7 +36,7 @@ struct SyntheticState {
     text_calls: BTreeSet<String>,
     list_schemas: HashMap<String, SyntheticListSchema>,
     next_item_seq: usize,
-    action_log: Rc<RefCell<Vec<String>>>,
+    action_log: Rc<RefCell<VecDeque<String>>>,
 }
 
 /// Pure-KRui reactive `Registry` automatically synthesized from a compiled `.krui` document IR.
@@ -50,7 +59,7 @@ impl SyntheticRegistry {
                 text_calls: BTreeSet::new(),
                 list_schemas: HashMap::new(),
                 next_item_seq: DEFAULT_SAMPLE_LIST_LEN + 1,
-                action_log: Rc::new(RefCell::new(Vec::new())),
+                action_log: Rc::new(RefCell::new(VecDeque::new())),
             }),
         }
     }
@@ -145,7 +154,13 @@ impl SyntheticRegistry {
     /// Returns a snapshot of action/event invocations triggered via Studio or canvas clicks.
     #[must_use]
     pub fn action_log(&self) -> Vec<String> {
-        self.inner.borrow().action_log.borrow().clone()
+        self.inner
+            .borrow()
+            .action_log
+            .borrow()
+            .iter()
+            .cloned()
+            .collect()
     }
 
     /// Clears recorded action log entries.
@@ -184,7 +199,7 @@ impl Registry for SyntheticRegistry {
             return Ok(Value::Unit);
         }
         if st.actions.contains(trimmed) {
-            st.action_log.borrow_mut().push(entry);
+            push_bounded_log(&st.action_log, entry);
             return Ok(Value::Unit);
         }
         if st.text_calls.contains(trimmed) {
@@ -289,17 +304,17 @@ fn default_value_for_kind(path: &str, kind: SyntheticFieldKind) -> Value {
 fn default_handler_value(
     path: &str,
     kind: SyntheticFieldKind,
-    log: Rc<RefCell<Vec<String>>>,
+    log: Rc<RefCell<VecDeque<String>>>,
 ) -> Value {
     let name = path.to_string();
     match kind {
         SyntheticFieldKind::Command => Value::Command(DynCommand::new(
-            Rc::new(move || log.borrow_mut().push(name.clone())),
+            Rc::new(move || push_bounded_log(&log, name.clone())),
             None,
         )),
         SyntheticFieldKind::InputHandler => {
             Value::InputHandler(DynInputHandler(Rc::new(move |text| {
-                log.borrow_mut().push(format!("{name}({text})"));
+                push_bounded_log(&log, format!("{name}({text})"));
             })))
         }
         SyntheticFieldKind::PointerHandler => Value::PointerHandler(PointerHandler::new(|_| {})),

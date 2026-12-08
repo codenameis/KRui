@@ -97,6 +97,30 @@ pub enum RawHtmlNode {
     },
 }
 
+const MAX_HTML_NESTING_DEPTH: usize = 128;
+
+#[derive(Clone, Copy)]
+pub(crate) struct HtmlParseState {
+    pub(crate) in_text_flow: bool,
+    pub(crate) depth: usize,
+}
+
+impl HtmlParseState {
+    pub(crate) const fn root() -> Self {
+        Self {
+            in_text_flow: false,
+            depth: 0,
+        }
+    }
+
+    pub(crate) const fn child(self, in_text_flow: bool) -> Self {
+        Self {
+            in_text_flow,
+            depth: self.depth + 1,
+        }
+    }
+}
+
 pub(crate) fn err_at(input: &str, offset: usize, msg: impl Into<String>) -> CompileError {
     CompileError::at_offset(input, offset, msg)
 }
@@ -108,6 +132,7 @@ pub fn parse_html_document(
     let mut cursor = 0;
     let mut templates = Vec::new();
     let mut raw_roots = Vec::new();
+    let root_state = HtmlParseState::root();
 
     loop {
         skip_comments_only(input, &mut cursor)?;
@@ -130,7 +155,7 @@ pub fn parse_html_document(
             ));
         }
         if is_component_def_open_at(input, cursor) {
-            let tpl = parse_component_definition(input, &mut cursor)?;
+            let tpl = parse_component_definition(input, &mut cursor, root_state)?;
             if templates
                 .iter()
                 .any(|t: &RawTemplateDef| t.name == tpl.name)
@@ -143,7 +168,7 @@ pub fn parse_html_document(
             }
             templates.push(tpl);
         } else if input[cursor..].starts_with('<') {
-            raw_roots.push(parse_single_node(input, &mut cursor, false)?);
+            raw_roots.push(parse_single_node(input, &mut cursor, root_state)?);
         } else {
             let text_offset = cursor;
             let next_lt = scan_text_until_tag(input, cursor)?;
@@ -216,8 +241,15 @@ pub(crate) fn parse_html_nodes(
     cursor: &mut usize,
     parent_tag: Option<(&str, usize)>,
     stop_on_if_separators: bool,
-    in_text_flow: bool,
+    state: HtmlParseState,
 ) -> Result<Vec<RawHtmlNode>, CompileError> {
+    if state.depth > MAX_HTML_NESTING_DEPTH {
+        return Err(err_at(
+            input,
+            *cursor,
+            format!("HTML template nesting exceeded maximum depth of {MAX_HTML_NESTING_DEPTH}"),
+        ));
+    }
     let mut nodes = Vec::new();
     loop {
         skip_comments_only(input, cursor)?;
@@ -238,7 +270,7 @@ pub(crate) fn parse_html_nodes(
             break;
         }
         if input[*cursor..].starts_with('<') {
-            nodes.push(parse_single_node(input, cursor, in_text_flow)?);
+            nodes.push(parse_single_node(input, cursor, state)?);
         } else {
             let text_offset = *cursor;
             let next_lt = scan_text_until_tag(input, *cursor)?;
@@ -246,7 +278,7 @@ pub(crate) fn parse_html_nodes(
             *cursor = next_lt;
         }
     }
-    Ok(normalize_inline_children(nodes, in_text_flow))
+    Ok(normalize_inline_children(nodes, state.in_text_flow))
 }
 
 pub(crate) fn is_if_separator_at(input: &str, pos: usize) -> bool {
@@ -455,7 +487,7 @@ pub(crate) fn consume_closing_tag(
 fn parse_single_node(
     input: &str,
     cursor: &mut usize,
-    in_text_flow: bool,
+    state: HtmlParseState,
 ) -> Result<RawHtmlNode, CompileError> {
     let (raw_tag, attrs, sc, off) = parse_tag_open(input, cursor)?;
     if raw_tag
@@ -463,23 +495,23 @@ fn parse_single_node(
         .next()
         .is_some_and(|c| c.is_ascii_uppercase())
     {
-        return parse_component_node(input, cursor, raw_tag, attrs, sc, off, in_text_flow);
+        return parse_component_node(input, cursor, raw_tag, attrs, sc, off, state);
     }
     let lower = raw_tag.to_ascii_lowercase();
     match lower.as_str() {
-        "if" => parse_if_construct(input, cursor, attrs, sc, off, in_text_flow),
+        "if" => parse_if_construct(input, cursor, attrs, sc, off, state),
         "else" | "else-if" => Err(err_at(
             input,
             off,
             format!("`<{lower}>` is only valid inside `<if>`"),
         )),
-        "for" => parse_for_construct(input, cursor, attrs, sc, off, in_text_flow),
+        "for" => parse_for_construct(input, cursor, attrs, sc, off, state),
         "empty" => Err(err_at(
             input,
             off,
             "`<empty>` is only valid immediately after `<for>`",
         )),
-        "slot" => parse_slot_node(input, cursor, attrs, sc, off),
+        "slot" => parse_slot_node(input, cursor, attrs, sc, off, state),
         "template" => Err(err_at(
             input,
             off,
@@ -490,7 +522,7 @@ fn parse_single_node(
             off,
             "`<component>` definitions are only valid at document root level",
         )),
-        _ => parse_standard_element(input, cursor, &lower, attrs, sc, off),
+        _ => parse_standard_element(input, cursor, &lower, attrs, sc, off, state),
     }
 }
 
@@ -501,6 +533,7 @@ fn parse_standard_element(
     attributes: Vec<RawAttr>,
     self_closing: bool,
     tag_offset: usize,
+    state: HtmlParseState,
 ) -> Result<RawHtmlNode, CompileError> {
     let (tag, is_custom_fallback) =
         HtmlTag::parse_element_tag(tag_name).map_err(|e| err_at(input, tag_offset, e))?;
@@ -546,7 +579,7 @@ fn parse_standard_element(
     }
     let close_name = custom_tag.as_deref().unwrap_or(tag.as_str());
     let (text_content, text_offset, children) =
-        parse_element_body_and_close(input, cursor, tag, close_name, tag_offset)?;
+        parse_element_body_and_close(input, cursor, tag, close_name, tag_offset, state)?;
     Ok(RawHtmlNode::Element {
         tag,
         custom_tag,

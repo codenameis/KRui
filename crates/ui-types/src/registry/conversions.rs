@@ -29,14 +29,18 @@ impl fmt::Debug for Value {
     }
 }
 
+fn approx_f64_eq(a: f64, b: f64) -> bool {
+    a == b || (a.is_finite() && b.is_finite() && (a - b).abs() <= f64::EPSILON)
+}
+
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Bool(a), Self::Bool(b)) => a == b,
             (Self::Int(a), Self::Int(b)) => a == b,
-            (Self::Float(a), Self::Float(b)) => (a - b).abs() <= f64::EPSILON,
-            (Self::Int(a), Self::Float(b)) => (*a as f64 - *b).abs() <= f64::EPSILON,
-            (Self::Float(a), Self::Int(b)) => (*a - *b as f64).abs() <= f64::EPSILON,
+            (Self::Float(a), Self::Float(b)) => approx_f64_eq(*a, *b),
+            (Self::Int(a), Self::Float(b)) => approx_f64_eq(*a as f64, *b),
+            (Self::Float(a), Self::Int(b)) => approx_f64_eq(*a, *b as f64),
             (Self::Str(a), Self::Str(b)) => a == b,
             (Self::List(a), Self::List(b)) => a == b,
             (Self::Unit, Self::Unit) => true,
@@ -229,7 +233,10 @@ where
     T: Clone + IntoRegistryValue + TryFromRegistryValue + 'static,
 {
     fn registry_field_get(&self) -> Option<Value> {
-        Some(self.get().into_registry_value())
+        Some(
+            self.try_get()
+                .map_or(Value::Unit, IntoRegistryValue::into_registry_value),
+        )
     }
 
     fn registry_field_signal(&self) -> Option<DynSignal> {
@@ -237,6 +244,10 @@ where
     }
 
     fn registry_field_meta(&self, name: &str, is_prop: bool) -> FieldMeta {
+        let val = krui_signals::untracked(|| {
+            self.try_get()
+                .map_or(Value::Unit, IntoRegistryValue::into_registry_value)
+        });
         FieldMeta {
             name: name.to_string(),
             role: if is_prop {
@@ -244,7 +255,7 @@ where
             } else {
                 FieldRole::Signal
             },
-            value_kind: infer_value_kind(&self.get().into_registry_value()),
+            value_kind: infer_value_kind(&val),
             writable: true,
         }
     }
@@ -255,7 +266,11 @@ where
     T: Clone + IntoRegistryValue + 'static,
 {
     fn registry_field_get(&self) -> Option<Value> {
-        Some(self.get().into_registry_value())
+        Some(
+            self.as_signal()
+                .try_get()
+                .map_or(Value::Unit, IntoRegistryValue::into_registry_value),
+        )
     }
 
     fn registry_field_signal(&self) -> Option<DynSignal> {
@@ -263,6 +278,11 @@ where
     }
 
     fn registry_field_meta(&self, name: &str, is_prop: bool) -> FieldMeta {
+        let val = krui_signals::untracked(|| {
+            self.as_signal()
+                .try_get()
+                .map_or(Value::Unit, IntoRegistryValue::into_registry_value)
+        });
         FieldMeta {
             name: name.to_string(),
             role: if is_prop {
@@ -270,7 +290,7 @@ where
             } else {
                 FieldRole::Computed
             },
-            value_kind: infer_value_kind(&self.get().into_registry_value()),
+            value_kind: infer_value_kind(&val),
             writable: false,
         }
     }
@@ -416,7 +436,7 @@ impl RegistryFieldExt for u32 {
 }
 impl RegistryFieldExt for usize {
     fn registry_field_get(&self) -> Option<Value> {
-        Some(Value::Int(*self as i64))
+        Some(Value::Int(i64::try_from(*self).unwrap_or(i64::MAX)))
     }
 }
 impl RegistryFieldExt for f32 {
@@ -502,7 +522,7 @@ impl TryFromRegistryValue for u32 {
 
 impl IntoRegistryValue for usize {
     fn into_registry_value(self) -> Value {
-        Value::Int(self as i64)
+        Value::Int(i64::try_from(self).unwrap_or(i64::MAX))
     }
 }
 impl TryFromRegistryValue for usize {

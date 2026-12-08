@@ -47,10 +47,11 @@ fn read_only_meta(name: &str, value: &Value) -> FieldMeta {
 }
 
 fn read_display_error<E: fmt::Display + 'static>(sig: ReadSignal<Option<E>>) -> Value {
-    sig.with(|opt| match opt {
+    sig.try_with(|opt| match opt {
         Some(err) => Value::Str(err.to_string()),
         None => Value::Unit,
     })
+    .unwrap_or(Value::Unit)
 }
 
 impl<T> RegistryFieldExt for ReadSignal<T>
@@ -58,7 +59,10 @@ where
     T: Clone + IntoRegistryValue + 'static,
 {
     fn registry_field_get(&self) -> Option<Value> {
-        Some(self.get().into_registry_value())
+        Some(
+            self.try_get()
+                .map_or(Value::Unit, IntoRegistryValue::into_registry_value),
+        )
     }
 
     fn registry_field_signal(&self) -> Option<DynSignal> {
@@ -66,7 +70,10 @@ where
     }
 
     fn registry_field_meta(&self, name: &str, is_prop: bool) -> FieldMeta {
-        let val = self.get().into_registry_value();
+        let val = krui_signals::untracked(|| {
+            self.try_get()
+                .map_or(Value::Unit, IntoRegistryValue::into_registry_value)
+        });
         FieldMeta {
             name: name.to_string(),
             role: if is_prop {
@@ -91,10 +98,18 @@ where
     fn get(&self, path: &str) -> Option<Value> {
         let (head, tail) = split_dotted(path);
         let val = match head {
-            "data" => self.0.data.get().into_registry_value(),
-            "is_loading" => Value::Bool(self.0.is_loading.get()),
+            "data" => self
+                .0
+                .data
+                .try_get()
+                .map_or(Value::Unit, IntoRegistryValue::into_registry_value),
+            "is_loading" => self.0.is_loading.try_get().map_or(Value::Unit, Value::Bool),
             "error" => read_display_error(self.0.error),
-            "status" => self.0.status.get().into_registry_value(),
+            "status" => self
+                .0
+                .status
+                .try_get()
+                .map_or(Value::Unit, IntoRegistryValue::into_registry_value),
             _ => return None,
         };
         delegate_get(val, tail)
@@ -122,12 +137,31 @@ where
     }
 
     fn list_fields(&self) -> Vec<FieldMeta> {
-        vec![
-            read_only_meta("data", &self.0.data.get().into_registry_value()),
-            read_only_meta("error", &read_display_error(self.0.error)),
-            read_only_meta("is_loading", &Value::Bool(self.0.is_loading.get())),
-            read_only_meta("status", &self.0.status.get().into_registry_value()),
-        ]
+        krui_signals::untracked(|| {
+            vec![
+                read_only_meta(
+                    "data",
+                    &self
+                        .0
+                        .data
+                        .try_get()
+                        .map_or(Value::Unit, IntoRegistryValue::into_registry_value),
+                ),
+                read_only_meta("error", &read_display_error(self.0.error)),
+                read_only_meta(
+                    "is_loading",
+                    &self.0.is_loading.try_get().map_or(Value::Unit, Value::Bool),
+                ),
+                read_only_meta(
+                    "status",
+                    &self
+                        .0
+                        .status
+                        .try_get()
+                        .map_or(Value::Unit, IntoRegistryValue::into_registry_value),
+                ),
+            ]
+        })
     }
 }
 
@@ -165,10 +199,18 @@ where
     fn get(&self, path: &str) -> Option<Value> {
         let (head, tail) = split_dotted(path);
         let val = match head {
-            "is_pending" => Value::Bool(self.0.is_pending.get()),
+            "is_pending" => self.0.is_pending.try_get().map_or(Value::Unit, Value::Bool),
             "error" => read_display_error(self.0.error),
-            "last_value" => self.0.last_value.get().into_registry_value(),
-            "status" => self.0.status.get().into_registry_value(),
+            "last_value" => self
+                .0
+                .last_value
+                .try_get()
+                .map_or(Value::Unit, IntoRegistryValue::into_registry_value),
+            "status" => self
+                .0
+                .status
+                .try_get()
+                .map_or(Value::Unit, IntoRegistryValue::into_registry_value),
             _ => return None,
         };
         delegate_get(val, tail)
@@ -196,12 +238,31 @@ where
     }
 
     fn list_fields(&self) -> Vec<FieldMeta> {
-        vec![
-            read_only_meta("error", &read_display_error(self.0.error)),
-            read_only_meta("is_pending", &Value::Bool(self.0.is_pending.get())),
-            read_only_meta("last_value", &self.0.last_value.get().into_registry_value()),
-            read_only_meta("status", &self.0.status.get().into_registry_value()),
-        ]
+        krui_signals::untracked(|| {
+            vec![
+                read_only_meta("error", &read_display_error(self.0.error)),
+                read_only_meta(
+                    "is_pending",
+                    &self.0.is_pending.try_get().map_or(Value::Unit, Value::Bool),
+                ),
+                read_only_meta(
+                    "last_value",
+                    &self
+                        .0
+                        .last_value
+                        .try_get()
+                        .map_or(Value::Unit, IntoRegistryValue::into_registry_value),
+                ),
+                read_only_meta(
+                    "status",
+                    &self
+                        .0
+                        .status
+                        .try_get()
+                        .map_or(Value::Unit, IntoRegistryValue::into_registry_value),
+                ),
+            ]
+        })
     }
 }
 
@@ -248,7 +309,11 @@ where
     fn get(&self, path: &str) -> Option<Value> {
         let (head, tail) = split_dotted(path);
         let val = match head {
-            "value" => self.0.value.get().into_registry_value(),
+            "value" => self
+                .0
+                .value
+                .try_get()
+                .map_or(Value::Unit, IntoRegistryValue::into_registry_value),
             "status" => self.watch_status().into_registry_value(),
             _ => return None,
         };
@@ -279,14 +344,28 @@ where
     }
 
     fn primary_value(&self) -> Option<Value> {
-        Some(self.0.value.get().into_registry_value())
+        Some(
+            self.0
+                .value
+                .try_get()
+                .map_or(Value::Unit, IntoRegistryValue::into_registry_value),
+        )
     }
 
     fn list_fields(&self) -> Vec<FieldMeta> {
-        vec![
-            read_only_meta("status", &self.watch_status().into_registry_value()),
-            read_only_meta("value", &self.0.value.get().into_registry_value()),
-        ]
+        krui_signals::untracked(|| {
+            vec![
+                read_only_meta("status", &self.watch_status().into_registry_value()),
+                read_only_meta(
+                    "value",
+                    &self
+                        .0
+                        .value
+                        .try_get()
+                        .map_or(Value::Unit, IntoRegistryValue::into_registry_value),
+                ),
+            ]
+        })
     }
 }
 
