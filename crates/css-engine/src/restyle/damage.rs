@@ -1,0 +1,140 @@
+//! `StyleDamage` classification, visual computed-style equality (ignoring `--*` maps), and cache keys.
+
+use crate::calc_expr::CssDimValue;
+use crate::computed_style::{ComputedInherited, ComputedNodeStyle};
+use crate::StyleDamage;
+use krui_style::BoxSizing;
+use std::rc::Rc;
+
+/// Compares all rendered/layout/text fields while ignoring inherited `--*` custom property maps.
+pub(crate) fn computed_visually_eq(a: &ComputedNodeStyle, b: &ComputedNodeStyle) -> bool {
+    a.layout == b.layout
+        && a.paint == b.paint
+        && a.text == b.text
+        && inherited_visually_eq(&a.inherited, &b.inherited)
+        && a.container == b.container
+        && a.content_visibility == b.content_visibility
+        && a.contain_intrinsic_size == b.contain_intrinsic_size
+        && a.deferred == b.deferred
+        && a.has_deferred_calc == b.has_deferred_calc
+        && a.border_color_explicit_mask == b.border_color_explicit_mask
+        && a.content == b.content
+        && a.selection_bg == b.selection_bg
+        && a.selection_fg == b.selection_fg
+        && a.placeholder_color == b.placeholder_color
+        && a.placeholder_opacity == b.placeholder_opacity
+}
+
+#[inline]
+fn inherited_visually_eq(a: &ComputedInherited, b: &ComputedInherited) -> bool {
+    a.color == b.color
+        && a.text == b.text
+        && a.font_size_px == b.font_size_px
+        && a.visibility_hidden == b.visibility_hidden
+        && a.pointer_events_none == b.pointer_events_none
+        && a.cursor == b.cursor
+        && a.color_scheme == b.color_scheme
+}
+
+/// Returns `true` when any pseudo-element slot visibly differs (ignoring `inherited.custom_props`).
+pub(crate) fn pseudos_visibly_differ(
+    old_p: &[Option<Rc<ComputedNodeStyle>>; 5],
+    new_p: &[Option<Rc<ComputedNodeStyle>>; 5],
+) -> bool {
+    old_p.iter().zip(new_p.iter()).any(|(a, b)| match (a, b) {
+        (None, None) => false,
+        (Some(sa), Some(sb)) => !(Rc::ptr_eq(sa, sb) || computed_visually_eq(sa, sb)),
+        _ => true,
+    })
+}
+
+fn is_fixed_border_box(s: &ComputedNodeStyle) -> bool {
+    s.layout.box_sizing == BoxSizing::BorderBox
+        && !matches!(s.deferred.width, CssDimValue::Auto | CssDimValue::None)
+        && !matches!(s.deferred.height, CssDimValue::Auto | CssDimValue::None)
+}
+
+fn layout_change_requires_relayout(
+    old: &ComputedNodeStyle,
+    new: &ComputedNodeStyle,
+    has_element_children: bool,
+) -> bool {
+    if old.layout == new.layout {
+        return false;
+    }
+    let mut old_no_border = old.layout;
+    old_no_border.border_width = new.layout.border_width;
+    old_no_border.border_edges = new.layout.border_edges;
+    old_no_border.border_style_mask = new.layout.border_style_mask;
+    if old_no_border != new.layout {
+        return true;
+    }
+    has_element_children || !(is_fixed_border_box(old) && is_fixed_border_box(new))
+}
+
+/// Classifies the minimal engine damage between old and new computed node + pseudo styles.
+pub(crate) fn classify_damage(
+    old_opt: Option<&ComputedNodeStyle>,
+    new: &ComputedNodeStyle,
+    old_p: &[Option<Rc<ComputedNodeStyle>>; 5],
+    new_p: &[Option<Rc<ComputedNodeStyle>>; 5],
+    has_element_children: bool,
+) -> StyleDamage {
+    let Some(old) = old_opt else {
+        return StyleDamage::Relayout;
+    };
+    if layout_change_requires_relayout(old, new, has_element_children)
+        || old.text != new.text
+        || old.deferred != new.deferred
+        || old.content_visibility != new.content_visibility
+        || old.contain_intrinsic_size != new.contain_intrinsic_size
+        || old.container != new.container
+    {
+        return StyleDamage::Relayout;
+    }
+    if old.paint != new.paint
+        || old.inherited.visibility_hidden != new.inherited.visibility_hidden
+        || old.inherited.pointer_events_none != new.inherited.pointer_events_none
+        || pseudos_visibly_differ(old_p, new_p)
+    {
+        return StyleDamage::Repaint;
+    }
+    StyleDamage::None
+}
+
+/// Computes a fast key for lowering cache bucketing and invalidation.
+pub(crate) fn compute_style_key(
+    epoch: u64,
+    rule_ids: &[u32],
+    parent_inh: Option<&ComputedInherited>,
+    inline_css: &str,
+    container_size: (Option<f32>, Option<f32>),
+) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325_u64 ^ epoch;
+    let mut mix = |v: u64| {
+        h ^= v;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    };
+    for &rid in rule_ids {
+        mix(u64::from(rid));
+    }
+    for &b in inline_css.as_bytes() {
+        mix(u64::from(b));
+    }
+    if let Some(cw) = container_size.0 {
+        mix(u64::from(cw.to_bits()));
+    }
+    if let Some(ch) = container_size.1 {
+        mix(u64::from(ch.to_bits()));
+    }
+    if let Some(inh) = parent_inh {
+        mix(u64::from(inh.font_size_px.to_bits()));
+        if let Some(c) = inh.color {
+            mix(u64::from(u32::from_le_bytes([c.r, c.g, c.b, c.a])));
+        }
+        mix(u64::from(inh.visibility_hidden));
+        mix(u64::from(inh.pointer_events_none));
+        mix(Rc::as_ptr(&inh.custom_props) as usize as u64);
+    }
+    h
+}

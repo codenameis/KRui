@@ -11,9 +11,9 @@ use crate::view_tree::pointer_vars::PointerAndPseudoData;
 use crate::view_tree::transitions::ActivePaintTransition;
 use crate::view_tree::transitions_layout::ActiveLayoutTransition;
 use crate::view_tree::NodeId;
+use krui_css_engine::CssNodeId;
 use krui_signals::{Effect, Scope};
 use krui_style::{AnimationListRef, LayoutStyle, PaintStyle, PositionMode, StyledTextSpan};
-use krui_stylo_bridge::StyloNodeId;
 #[cfg(any(feature = "preview", feature = "studio-host"))]
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -23,8 +23,8 @@ const INITIAL_NODE_SLOT_CAPACITY: usize = 64;
 /// Outcome of releasing a single DOM node slot so callers can teardown Taffy/Stylo/effects.
 pub(crate) struct ReleasedNodeSlot {
     pub(crate) taffy_node: Option<krui_layout::LayoutNodeId>,
-    pub(crate) stylo_node: Option<StyloNodeId>,
-    pub(crate) text_stylo_node: Option<StyloNodeId>,
+    pub(crate) stylo_node: Option<CssNodeId>,
+    pub(crate) text_stylo_node: Option<CssNodeId>,
     pub(crate) effects: Vec<Effect>,
     pub(crate) scopes: Vec<Scope>,
 }
@@ -32,7 +32,7 @@ pub(crate) struct ReleasedNodeSlot {
 /// Outcome of resetting the entire DOM for `replace_root` / `transition_to`.
 pub(crate) struct ResetDomOutput {
     pub(crate) old_scope: Scope,
-    pub(crate) stylo_to_dispose: Vec<StyloNodeId>,
+    pub(crate) stylo_to_dispose: Vec<CssNodeId>,
     pub(crate) leftover_effects: Vec<Effect>,
     pub(crate) leftover_scopes: Vec<Scope>,
 }
@@ -41,7 +41,7 @@ pub(crate) struct ResetDomOutput {
 #[cfg(any(feature = "preview", feature = "studio-host"))]
 pub(crate) struct PreviewRemountDomSnapshot {
     pub(crate) old_scope: Scope,
-    pub(crate) stylo_to_dispose: Vec<StyloNodeId>,
+    pub(crate) stylo_to_dispose: Vec<CssNodeId>,
     pub(crate) old_nodes: Vec<ElementNode>,
     pub(crate) old_edits: HashMap<NodeId, TextEditData>,
     pub(crate) old_scrolls: HashMap<NodeId, ScrollData>,
@@ -180,7 +180,7 @@ impl DomStore {
     pub(crate) fn release_orphan_slot(
         &mut self,
         id: NodeId,
-    ) -> (Option<StyloNodeId>, Option<StyloNodeId>) {
+    ) -> (Option<CssNodeId>, Option<CssNodeId>) {
         let _ = self.sparse.purge_node(id);
         let idx = id.index as usize;
         self.nodes
@@ -198,7 +198,7 @@ impl DomStore {
             .unwrap_or((None, None))
     }
 
-    fn prepare_reset(&mut self, next_scope: Scope) -> (Scope, Vec<StyloNodeId>) {
+    fn prepare_reset(&mut self, next_scope: Scope) -> (Scope, Vec<CssNodeId>) {
         let old_scope = std::mem::replace(&mut self.root_scope, next_scope);
         let mut stylo_to_dispose = Vec::new();
         for (node, gen) in self.nodes.iter_mut().zip(self.generations.iter_mut()) {

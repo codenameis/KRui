@@ -214,9 +214,9 @@ fn flex_wrap_wraps_overflowing_row_items_onto_multiple_lines() {
 
 #[test]
 fn hybrid_stylo_layout_and_explicit_override_and_subtree_removal_work() {
-    use krui_stylo_bridge::{StyleSheetOrigin, StyloDomMutation, StyloStyleEngine};
+    use krui_css_engine::{CssDomMutation, CssEngine, StyleSheetOrigin};
 
-    let mut stylo = StyloStyleEngine::new(Default::default());
+    let mut stylo = CssEngine::new(Default::default());
     stylo.add_stylesheet(
         StyleSheetOrigin::Author,
         "html, body { margin: 0; } .box { width: calc(100px + 20px); height: 40px; }",
@@ -224,11 +224,11 @@ fn hybrid_stylo_layout_and_explicit_override_and_subtree_removal_work() {
     let html_id = stylo.alloc_element("html");
     let box_id = stylo.alloc_element("div");
     stylo.set_root_element(html_id);
-    stylo.apply_mutation(StyloDomMutation::AppendChild {
+    stylo.apply_mutation(CssDomMutation::AppendChild {
         parent: html_id,
         child: box_id,
     });
-    stylo.apply_mutation(StyloDomMutation::SetClasses {
+    stylo.apply_mutation(CssDomMutation::SetClasses {
         node: box_id,
         classes: vec!["box".to_string()],
     });

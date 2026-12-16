@@ -81,57 +81,6 @@ pub(super) fn verify_android_ffi_unsafe_budget(crate_dir: &Path) {
     );
 }
 
-pub(super) fn verify_stylo_bridge_unsafe_budget(crate_dir: &Path, root: &Path) {
-    let lib_src = std::fs::read_to_string(crate_dir.join("src/lib.rs")).unwrap();
-    assert!(
-        lib_src.contains("#![deny(unsafe_code)]"),
-        "krui-stylo-bridge must declare `#![deny(unsafe_code)]`"
-    );
-    let root_readme = std::fs::read_to_string(root.join("README.md")).unwrap();
-    assert!(
-        root_readme.contains("krui-stylo-bridge"),
-        "Root README.md `## unsafe 목록` must document `krui-stylo-bridge`"
-    );
-    let mut unsafe_fn_count = 0usize;
-    for entry in std::fs::read_dir(crate_dir.join("src")).unwrap().flatten() {
-        if entry.path().extension().and_then(|e| e.to_str()) == Some("rs") {
-            unsafe_fn_count += audit_stylo_bridge_src_file(&entry.path());
-        }
-    }
-    assert!(
-        unsafe_fn_count <= 10,
-        "krui-stylo-bridge exceeds <= 10 trait-mandated unsafe fn budget: found {unsafe_fn_count}"
-    );
-}
-
-fn audit_stylo_bridge_src_file(path: &Path) -> usize {
-    let text = std::fs::read_to_string(path).unwrap();
-    let lines: Vec<&str> = text.lines().collect();
-    let mut count = 0usize;
-    for (idx, line) in lines.iter().enumerate() {
-        let code = line.split("//").next().unwrap_or("").trim();
-        assert!(
-            !code.contains("unsafe {") && !code.contains("unsafe impl"),
-            "Forbidden `unsafe` block/impl in `{}:{}`",
-            path.display(),
-            idx + 1
-        );
-        if code.starts_with("unsafe fn ") || code.contains(" unsafe fn ") {
-            count += 1;
-            let lo = idx.saturating_sub(4);
-            let hi = (idx + 2).min(lines.len().saturating_sub(1));
-            let has_safety = (lo..=hi).any(|i| lines[i].trim_start().starts_with("// SAFETY:"));
-            assert!(
-                has_safety,
-                "`unsafe fn` at `{}:{}` is missing a nearby `// SAFETY:` comment",
-                path.display(),
-                idx + 1
-            );
-        }
-    }
-    count
-}
-
 pub(super) fn verify_dir_line_and_fn_limits(dir: &Path, violations: &mut Vec<String>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;

@@ -1,0 +1,7 @@
+{
+  "consecutive_failures": 18,
+  "last_head_oid": "nogit",
+  "last_tree_sha256": "",
+  "last_failed_rule": "BOUNDARY_ERROR",
+  "escalated": false
+}

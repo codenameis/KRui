@@ -1,0 +1,426 @@
+//! CSS color, typography, BiDi direction, text-box trim/edge, line-clamp, and `content` parser.
+
+use crate::calc_expr::{parse_dim_value, parse_length_px, CalcEvalCtx, CssDimValue};
+use crate::color_parse::{parse_color_with_ctx, ColorCtx};
+use crate::computed_style::ComputedNodeStyle;
+use crate::prop_layout::grid::split_top_level_ws;
+use krui_style::{
+    parse_css_font_weight, parse_text_box_shorthand, ColorScheme, FontFamilyStack,
+    FontVariationList, LineHeight, OverflowWrapMode, TextAlign, TextBoxEdge, TextBoxTrim,
+    TextDirection, WhiteSpaceMode, WordBreakMode,
+};
+
+pub(crate) fn apply_text_prop(
+    name: &str,
+    value: &str,
+    parent_font_size: f32,
+    calc_ctx: CalcEvalCtx,
+    color_ctx: ColorCtx,
+    style: &mut ComputedNodeStyle,
+) -> bool {
+    let v = value.trim();
+    match name {
+        "color" => parse_color_with_ctx(v, color_ctx).is_some_and(|c| {
+            style.paint.text_color = c;
+            style.paint.inherits_text_color = false;
+            style.paint.provides_inherited_text_color = true;
+            style.inherited.color = Some(c);
+            style.inherited.text.color = Some(c);
+            true
+        }),
+        "color-scheme" => parse_color_scheme(v).is_some_and(|cs| {
+            style.inherited.color_scheme = cs;
+            true
+        }),
+        "direction" => apply_direction_prop(v, style),
+        "content" => apply_content_prop(v, style),
+        _ => {
+            apply_font_prop(name, v, parent_font_size, calc_ctx, style)
+                || apply_text_layout_prop(name, v, style)
+        }
+    }
+}
+
+fn apply_direction_prop(v: &str, style: &mut ComputedNodeStyle) -> bool {
+    let dir = match v.to_ascii_lowercase().as_str() {
+        "ltr" => TextDirection::Ltr,
+        "rtl" => TextDirection::Rtl,
+        _ => return false,
+    };
+    style.text.direction = dir;
+    style.inherited.text.direction = Some(dir);
+    true
+}
+
+fn apply_content_prop(v: &str, style: &mut ComputedNodeStyle) -> bool {
+    if v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("normal") {
+        style.content = None;
+        return true;
+    }
+    parse_css_content_string(v).is_some_and(|s| {
+        style.content = Some(s);
+        true
+    })
+}
+
+fn apply_font_prop(
+    name: &str,
+    v: &str,
+    parent_font_size: f32,
+    calc_ctx: CalcEvalCtx,
+    style: &mut ComputedNodeStyle,
+) -> bool {
+    match name {
+        "font-size" => parse_font_size(v, parent_font_size, calc_ctx).is_some_and(|sz| {
+            let clamped = sz.max(0.0);
+            style.text.font_size = clamped;
+            style.inherited.font_size_px = clamped;
+            style.inherited.text.font_size = Some(clamped);
+            true
+        }),
+        "font-weight" => parse_font_weight(v, style.text.font_weight).is_some_and(|w| {
+            style.text.font_weight = w;
+            style.inherited.text.font_weight = Some(w);
+            true
+        }),
+        "font-style" => {
+            let italic = match v
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "normal" => false,
+                "italic" | "oblique" => true,
+                _ => return false,
+            };
+            style.text.italic = italic;
+            style.inherited.text.italic = Some(italic);
+            true
+        }
+        "font-family" => {
+            let stack = FontFamilyStack::parse_css(v);
+            style.text.font_family = stack;
+            style.inherited.text.font_family = Some(stack);
+            true
+        }
+        "font-variation-settings" => apply_font_variations_prop(v, style),
+        "font" => apply_font_shorthand(v, parent_font_size, calc_ctx, style),
+        "line-height" => parse_line_height(v, calc_ctx).is_some_and(|lh| {
+            let resolved = lh.resolve_on_element(style.text.font_size);
+            style.text.line_height = resolved;
+            style.inherited.text.line_height = Some(resolved);
+            true
+        }),
+        "letter-spacing" => {
+            let px = if v.eq_ignore_ascii_case("normal") {
+                Some(0.0)
+            } else {
+                parse_length_px(v, calc_ctx)
+            };
+            px.is_some_and(|px| {
+                style.text.letter_spacing_px = px;
+                style.inherited.text.letter_spacing_px = Some(px);
+                true
+            })
+        }
+        _ => false,
+    }
+}
+
+fn apply_font_variations_prop(v: &str, style: &mut ComputedNodeStyle) -> bool {
+    let vars = if v.eq_ignore_ascii_case("normal") {
+        Some(FontVariationList::EMPTY)
+    } else {
+        FontVariationList::parse_css(v)
+    };
+    vars.is_some_and(|vars| {
+        style.text.variations = vars;
+        style.inherited.text.variations = Some(vars);
+        true
+    })
+}
+
+fn apply_text_layout_prop(name: &str, v: &str, style: &mut ComputedNodeStyle) -> bool {
+    match name {
+        "text-align" => parse_text_align(v, style.text.direction).is_some_and(|ta| {
+            style.text.text_align = ta;
+            style.text.text_align_explicit = true;
+            style.inherited.text.text_align = Some(ta);
+            true
+        }),
+        "white-space" => parse_white_space(v).is_some_and(|ws| {
+            style.text.white_space = ws;
+            style.inherited.text.white_space = Some(ws);
+            true
+        }),
+        "word-break" => parse_word_break(v, style),
+        "overflow-wrap" | "word-wrap" => parse_overflow_wrap(v).is_some_and(|ow| {
+            style.text.overflow_wrap = ow;
+            style.inherited.text.overflow_wrap = Some(ow);
+            true
+        }),
+        "text-overflow" => match v.to_ascii_lowercase().as_str() {
+            "clip" => {
+                style.text.text_overflow_ellipsis = false;
+                true
+            }
+            "ellipsis" => {
+                style.text.text_overflow_ellipsis = true;
+                true
+            }
+            _ => false,
+        },
+        "line-clamp" | "-webkit-line-clamp" | "--krui-line-clamp" => {
+            if v.eq_ignore_ascii_case("none") {
+                style.text.line_clamp = None;
+                true
+            } else {
+                v.parse::<u16>().ok().filter(|n| *n > 0).is_some_and(|n| {
+                    style.text.line_clamp = Some(n);
+                    true
+                })
+            }
+        }
+        "text-box-trim" | "--krui-text-box-trim" => TextBoxTrim::parse_css(v).is_some_and(|tb| {
+            style.text.text_box_trim = tb;
+            true
+        }),
+        "text-box-edge" | "--krui-text-box-edge" => TextBoxEdge::parse_css(v).is_some_and(|edge| {
+            style.text.text_box_edge = edge;
+            style.inherited.text.text_box_edge = Some(edge);
+            true
+        }),
+        "text-box" | "--krui-text-box" => parse_text_box_shorthand(v).is_some_and(|(t, edge)| {
+            style.text.text_box_trim = t;
+            style.text.text_box_edge = edge;
+            style.inherited.text.text_box_edge = Some(edge);
+            true
+        }),
+        "text-decoration"
+        | "text-decoration-line"
+        | "text-decoration-color"
+        | "text-transform"
+        | "tab-size" => true,
+        _ => false,
+    }
+}
+
+fn parse_color_scheme(v: &str) -> Option<Option<ColorScheme>> {
+    let toks: Vec<String> = v.split_whitespace().map(str::to_ascii_lowercase).collect();
+    if toks.is_empty() {
+        return None;
+    }
+    if toks.len() == 1 && toks[0] == "normal" {
+        return Some(None);
+    }
+    let has_light = toks.iter().any(|t| t == "light");
+    let has_dark = toks.iter().any(|t| t == "dark");
+    let valid_tokens = toks
+        .iter()
+        .all(|t| matches!(t.as_str(), "light" | "dark" | "only"));
+    if !valid_tokens || (!has_light && !has_dark) {
+        return None;
+    }
+    match (has_light, has_dark) {
+        (true, true) => Some(None),
+        (true, false) => Some(Some(ColorScheme::Light)),
+        (false, true) => Some(Some(ColorScheme::Dark)),
+        (false, false) => None,
+    }
+}
+
+fn parse_font_size(v: &str, parent_font_size: f32, calc_ctx: CalcEvalCtx) -> Option<f32> {
+    match v.to_ascii_lowercase().as_str() {
+        "xx-small" => return Some(9.0),
+        "x-small" => return Some(10.0),
+        "small" => return Some(13.0),
+        "medium" => return Some(16.0),
+        "large" => return Some(18.0),
+        "x-large" => return Some(24.0),
+        "xx-large" => return Some(32.0),
+        "smaller" => return Some(parent_font_size / 1.2),
+        "larger" => return Some(parent_font_size * 1.2),
+        _ => {}
+    }
+    let ctx = CalcEvalCtx {
+        em_px: parent_font_size,
+        ..calc_ctx
+    };
+    match parse_dim_value(v, ctx)? {
+        CssDimValue::Px(px) => Some(px),
+        CssDimValue::Percent(pct) => Some(parent_font_size * (pct * 0.01)),
+        CssDimValue::Calc(e) => Some(e.eval(parent_font_size)),
+        CssDimValue::Auto | CssDimValue::None => None,
+    }
+}
+
+fn parse_font_weight(v: &str, parent_w: u16) -> Option<u16> {
+    if v.eq_ignore_ascii_case("lighter") {
+        return Some(match parent_w {
+            0..=549 => 100,
+            550..=749 => 400,
+            _ => 700,
+        });
+    }
+    if v.eq_ignore_ascii_case("bolder") {
+        return Some(match parent_w {
+            0..=349 => 400,
+            350..=549 => 700,
+            _ => 900,
+        });
+    }
+    parse_css_font_weight(v)
+}
+
+fn apply_font_shorthand(
+    v: &str,
+    parent_font_size: f32,
+    calc_ctx: CalcEvalCtx,
+    style: &mut ComputedNodeStyle,
+) -> bool {
+    let toks = split_top_level_ws(v);
+    let mut size_idx = None;
+    for (idx, tok) in toks.iter().enumerate() {
+        let size_part = tok.split('/').next().unwrap_or(tok);
+        if parse_font_size(size_part, parent_font_size, calc_ctx).is_some() {
+            size_idx = Some(idx);
+            break;
+        }
+    }
+    let Some(s_idx) = size_idx else {
+        return false;
+    };
+    if s_idx + 1 >= toks.len() {
+        return false;
+    }
+    for prefix in &toks[..s_idx] {
+        if prefix.eq_ignore_ascii_case("italic") || prefix.eq_ignore_ascii_case("oblique") {
+            style.text.italic = true;
+            style.inherited.text.italic = Some(true);
+        } else if let Some(w) = parse_css_font_weight(prefix) {
+            style.text.font_weight = w;
+            style.inherited.text.font_weight = Some(w);
+        }
+    }
+    let mut split = toks[s_idx].splitn(2, '/');
+    let sz_raw = split.next().unwrap_or("");
+    let Some(sz) = parse_font_size(sz_raw, parent_font_size, calc_ctx) else {
+        return false;
+    };
+    style.text.font_size = sz.max(0.0);
+    style.inherited.font_size_px = sz.max(0.0);
+    style.inherited.text.font_size = Some(sz.max(0.0));
+    if let Some(lh_raw) = split.next() {
+        if let Some(lh) = parse_line_height(lh_raw, calc_ctx) {
+            let resolved = lh.resolve_on_element(style.text.font_size);
+            style.text.line_height = resolved;
+            style.inherited.text.line_height = Some(resolved);
+        }
+    }
+    let fam_str = toks[s_idx + 1..].join(" ");
+    let stack = FontFamilyStack::parse_css(&fam_str);
+    style.text.font_family = stack;
+    style.inherited.text.font_family = Some(stack);
+    true
+}
+
+fn parse_line_height(v: &str, calc_ctx: CalcEvalCtx) -> Option<LineHeight> {
+    if let Some(lh) = LineHeight::parse_css_simple(v, calc_ctx.rem_px) {
+        return Some(lh);
+    }
+    parse_length_px(v, calc_ctx).map(|px| LineHeight::Px(px.max(0.0)))
+}
+
+fn parse_text_align(v: &str, dir: TextDirection) -> Option<TextAlign> {
+    match v.to_ascii_lowercase().as_str() {
+        "left" => Some(TextAlign::Left),
+        "center" | "-webkit-center" => Some(TextAlign::Center),
+        "right" => Some(TextAlign::Right),
+        "start" => Some(if matches!(dir, TextDirection::Rtl) {
+            TextAlign::Right
+        } else {
+            TextAlign::Left
+        }),
+        "end" => Some(if matches!(dir, TextDirection::Rtl) {
+            TextAlign::Left
+        } else {
+            TextAlign::Right
+        }),
+        "justify" => Some(TextAlign::Left),
+        _ => None,
+    }
+}
+
+fn parse_white_space(v: &str) -> Option<WhiteSpaceMode> {
+    match v.to_ascii_lowercase().as_str() {
+        "normal" => Some(WhiteSpaceMode::Normal),
+        "nowrap" => Some(WhiteSpaceMode::NoWrap),
+        "pre" => Some(WhiteSpaceMode::Pre),
+        "pre-wrap" => Some(WhiteSpaceMode::PreWrap),
+        "pre-line" => Some(WhiteSpaceMode::PreLine),
+        "break-spaces" => Some(WhiteSpaceMode::BreakSpaces),
+        _ => None,
+    }
+}
+
+fn parse_word_break(v: &str, style: &mut ComputedNodeStyle) -> bool {
+    match v.to_ascii_lowercase().as_str() {
+        "normal" => {
+            style.text.word_break = WordBreakMode::Normal;
+            style.inherited.text.word_break = Some(WordBreakMode::Normal);
+            true
+        }
+        "break-all" => {
+            style.text.word_break = WordBreakMode::BreakAll;
+            style.inherited.text.word_break = Some(WordBreakMode::BreakAll);
+            true
+        }
+        "keep-all" => {
+            style.text.word_break = WordBreakMode::KeepAll;
+            style.inherited.text.word_break = Some(WordBreakMode::KeepAll);
+            true
+        }
+        "break-word" => {
+            style.text.overflow_wrap = OverflowWrapMode::BreakWord;
+            style.inherited.text.overflow_wrap = Some(OverflowWrapMode::BreakWord);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn parse_overflow_wrap(v: &str) -> Option<OverflowWrapMode> {
+    match v.to_ascii_lowercase().as_str() {
+        "normal" => Some(OverflowWrapMode::Normal),
+        "break-word" => Some(OverflowWrapMode::BreakWord),
+        "anywhere" => Some(OverflowWrapMode::Anywhere),
+        _ => None,
+    }
+}
+
+fn parse_css_content_string(v: &str) -> Option<String> {
+    let t = v.trim();
+    if t.len() >= 2
+        && ((t.starts_with('"') && t.ends_with('"')) || (t.starts_with('\'') && t.ends_with('\'')))
+    {
+        let inner = &t[1..t.len() - 1];
+        if !inner.contains('\\') {
+            return Some(inner.to_owned());
+        }
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                if let Some(esc) = chars.next() {
+                    out.push(esc);
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        return Some(out);
+    }
+    None
+}

@@ -14,7 +14,7 @@ studio-host = ["krui-ui-types/preview"]
 krui-signals = { workspace = true, features = ["tokio"] }
 krui-style = { workspace = true }
 krui-ui-types = { workspace = true, features = ["image-decode", "svg-runtime"] }
-krui-stylo-bridge = { workspace = true }
+krui-css-engine = { workspace = true }
 krui-layout = { workspace = true }
 krui-text = { workspace = true }
 krui-a11y = { workspace = true }

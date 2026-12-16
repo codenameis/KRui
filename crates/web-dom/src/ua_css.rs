@@ -1,12 +1,12 @@
 //! KRui UA CSS baseline and `@layer` cascade parity rules for native browser DOM rendering.
 //!
-//! Embeds KRui's canonical `ua_shared.css` and `unstyled.css` directly from `crates/stylo-bridge/ua/`
-//! without adding `krui-stylo-bridge` or `stylo` to `krui-web`'s dependency graph.
+//! Embeds KRui's canonical `ua_shared.css` and `unstyled.css` directly from `crates/css-engine/ua/`
+//! without adding `krui-css-engine` or `stylo` to `krui-web`'s dependency graph.
 
 use std::collections::HashMap;
 
-const UA_SHARED_CSS: &str = include_str!("../../stylo-bridge/ua/ua_shared.css");
-const UA_UNSTYLED_CSS: &str = include_str!("../../stylo-bridge/ua/unstyled.css");
+const UA_SHARED_CSS: &str = include_str!("../../css-engine/ua/ua_shared.css");
+const UA_UNSTYLED_CSS: &str = include_str!("../../css-engine/ua/unstyled.css");
 
 const BROWSER_NORMALIZE_CSS: &str = r#"
 html {

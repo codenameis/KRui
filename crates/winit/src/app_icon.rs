@@ -140,6 +140,17 @@ pub struct WindowOptions {
     pub tray: Option<TrayConfig>,
     /// Frame pacing / swapchain presentation policy (`DisplayNative` by default).
     pub pacing_mode: FramePacingMode,
+    /// Optional initial logical window position `(x, y)` applied on window creation.
+    pub initial_position: Option<(i32, i32)>,
+}
+
+impl WindowOptions {
+    /// Sets the initial window position `(x, y)` in logical screen coordinates.
+    #[must_use]
+    pub const fn with_position(mut self, x: i32, y: i32) -> Self {
+        self.initial_position = Some((x, y));
+        self
+    }
 }
 
 impl WindowOptions {

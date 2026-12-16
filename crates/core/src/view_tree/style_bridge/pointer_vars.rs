@@ -5,10 +5,10 @@
 use crate::scene::{ResolvedConicGradient, ResolvedRadialGradient};
 use crate::view_tree::hit_test::effective_node_world_matrix_and_rect;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
+use krui_css_engine::CssDomMutation;
 use krui_layout::LayoutRect;
 use krui_signals::Effect;
 use krui_style::{resolve_radial_geometry, PaintStyle};
-use krui_stylo_bridge::StyloDomMutation;
 use std::rc::Rc;
 
 /// Sparse per-node pseudo-element, custom-tag, HTML attribute, and pointer-variable state.
@@ -124,9 +124,9 @@ impl ViewTree {
     pub fn set_pointer_capabilities(&mut self, can_hover: bool, pointer_fine: bool) {
         let mut inner = self.inner.borrow_mut();
         let kind = if can_hover && pointer_fine {
-            krui_stylo_bridge::PointerKind::FineHover
+            krui_css_engine::PointerKind::FineHover
         } else {
-            krui_stylo_bridge::PointerKind::CoarseTouch
+            krui_css_engine::PointerKind::CoarseTouch
         };
         inner.style.stylo_mut().set_pointer(kind);
         inner.style.mark_stylo_dirty();
@@ -214,15 +214,48 @@ pub(crate) fn pseudo_host_of(inner: &ViewTreeInner, id: NodeId) -> Option<NodeId
     inner.dom.sparse().pseudo_pointer.get(&id)?.pseudo_host
 }
 
-pub(crate) fn node_or_pseudo_uses_radial_gradient(inner: &ViewTreeInner, cid: NodeId) -> bool {
-    let uses = |p: &PaintStyle| p.radial_gradient.is_some() || p.conic_gradient.is_some();
+fn paint_uses_latched_pointer(p: &PaintStyle) -> bool {
+    p.radial_gradient
+        .as_ref()
+        .is_some_and(|g| g.uses_latched_pointer())
+        || p.conic_gradient
+            .as_ref()
+            .is_some_and(|g| g.uses_latched_pointer())
+        || p.bg_position
+            .is_some_and(|(x, y)| x.uses_latched_pointer() || y.uses_latched_pointer())
+}
+
+fn paint_uses_hover_pointer(p: &PaintStyle) -> bool {
+    p.radial_gradient
+        .as_ref()
+        .is_some_and(|g| g.uses_hover_pointer())
+        || p.conic_gradient
+            .as_ref()
+            .is_some_and(|g| g.uses_hover_pointer())
+        || p.bg_position
+            .is_some_and(|(x, y)| x.uses_hover_pointer() || y.uses_hover_pointer())
+}
+
+fn node_or_pseudo_uses_pointer(
+    inner: &ViewTreeInner,
+    cid: NodeId,
+    pred: fn(&PaintStyle) -> bool,
+) -> bool {
     let Some(n) = inner.node(cid) else {
         return false;
     };
-    uses(&n.style.paint)
+    pred(&n.style.paint)
         || n.children.iter().any(|&pid| {
-            is_pseudo_node(inner, pid) && inner.node(pid).is_some_and(|pn| uses(&pn.style.paint))
+            is_pseudo_node(inner, pid) && inner.node(pid).is_some_and(|pn| pred(&pn.style.paint))
         })
+}
+
+pub(crate) fn node_or_pseudo_uses_latched_pointer(inner: &ViewTreeInner, cid: NodeId) -> bool {
+    node_or_pseudo_uses_pointer(inner, cid, paint_uses_latched_pointer)
+}
+
+pub(crate) fn node_or_pseudo_uses_hover_pointer(inner: &ViewTreeInner, cid: NodeId) -> bool {
+    node_or_pseudo_uses_pointer(inner, cid, paint_uses_hover_pointer)
 }
 
 pub(crate) fn update_container_unit_px(
@@ -249,7 +282,8 @@ pub(crate) fn sync_effective_inline_style(inner: &mut ViewTreeInner, node_id: No
     let Some(stylo_id) = inner.node(node_id).and_then(|n| n.stylo_node) else {
         return;
     };
-    let inject_ptr = node_or_pseudo_uses_radial_gradient(inner, node_id);
+    let inject_latched = node_or_pseudo_uses_latched_pointer(inner, node_id);
+    let inject_hover = node_or_pseudo_uses_hover_pointer(inner, node_id);
     let mut css = String::new();
     if let Some(entry) = inner.dom.sparse().pseudo_pointer.get(&node_id) {
         if let Some(cqw) = entry
@@ -266,12 +300,14 @@ pub(crate) fn sync_effective_inline_style(inner: &mut ViewTreeInner, node_id: No
         {
             css.push_str(&format!("--krui-cqh: {cqh:.4}px; "));
         }
-        if inject_ptr {
+        if inject_latched {
             if let Some((lx, ly)) = entry.latched_pointer_xy {
                 css.push_str(&format!(
                     "--krui-pointer-x: {lx:.3}px; --krui-pointer-y: {ly:.3}px; "
                 ));
             }
+        }
+        if inject_hover {
             if let Some((hx, hy)) = entry.hover_pointer_xy {
                 css.push_str(&format!(
                     "--krui-hover-x: {hx:.3}px; --krui-hover-y: {hy:.3}px; "
@@ -285,7 +321,7 @@ pub(crate) fn sync_effective_inline_style(inner: &mut ViewTreeInner, node_id: No
     inner
         .style
         .stylo_mut()
-        .apply_mutation(StyloDomMutation::SetInlineStyle {
+        .apply_mutation(CssDomMutation::SetInlineStyle {
             node: stylo_id,
             css,
         });
@@ -307,7 +343,7 @@ pub(crate) fn latch_pointer_down_ancestors(inner: &mut ViewTreeInner, hit: NodeI
         if let Some(inv) = aff.inverse() {
             let (lx, ly) = inv.transform_point(x, y);
             inner.ensure_pseudo_pointer(cid).latched_pointer_xy = Some((lx - rect.x, ly - rect.y));
-            if node_or_pseudo_uses_radial_gradient(inner, cid) {
+            if node_or_pseudo_uses_latched_pointer(inner, cid) {
                 sync_effective_inline_style(inner, cid);
             }
         }
@@ -366,7 +402,7 @@ pub(crate) fn update_hover_pointer_coords(
         if let Some(e) = inner.dom.pseudo_pointer_mut(id) {
             e.hover_pointer_xy = None;
         }
-        if node_or_pseudo_uses_radial_gradient(inner, id) {
+        if node_or_pseudo_uses_hover_pointer(inner, id) {
             sync_effective_inline_style(inner, id);
         }
     }
@@ -376,7 +412,7 @@ pub(crate) fn update_hover_pointer_coords(
             let (lx, ly) = inv.transform_point(x, y);
             let next_xy = (lx - rect.x, ly - rect.y);
             inner.ensure_pseudo_pointer(cid).hover_pointer_xy = Some(next_xy);
-            if node_or_pseudo_uses_radial_gradient(inner, cid) {
+            if node_or_pseudo_uses_hover_pointer(inner, cid) {
                 sync_effective_inline_style(inner, cid);
             }
         }

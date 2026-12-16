@@ -72,7 +72,7 @@ members = [
     "crates/ui-types",
     "crates/ui",
     "crates/charts",
-    "crates/stylo-bridge",
+    "crates/css-engine",
     "crates/compiler",
     "crates/macros",
     "crates/layout",
@@ -102,13 +102,13 @@ rust-version = "1.91"
 krui-signals = { path = "crates/signals" }
 krui-style = { path = "crates/style" }
 krui-ui-types = { path = "crates/ui-types" }
-krui-stylo-bridge = { path = "crates/stylo-bridge" }
+krui-css-engine = { path = "crates/css-engine" }
 krui-compiler = { path = "crates/compiler" }
 krui-macros = { path = "crates/macros" }
-krui-layout = { path = "crates/layout" }
+krui-layout = { path = "crates/layout", default-features = false }
 krui-text = { path = "crates/text" }
 krui-a11y = { path = "crates/a11y" }
-krui-core = { path = "crates/core" }
+krui-core = { path = "crates/core", default-features = false }
 krui-renderer = { path = "crates/renderer", default-features = false }
 krui-winit = { path = "crates/winit" }
 krui-patterns = { path = "crates/patterns" }
@@ -119,7 +119,7 @@ krui-bevy = { path = "crates/bevy" }
 krui-web = { path = "crates/web-dom" }
 krui-ui = { path = "crates/ui" }
 krui-charts = { path = "crates/charts" }
-krui = { path = "." }
+krui = { path = ".", default-features = false }
 
 # External pinned dependencies (Section 6: minimal, auditable, pure-Rust preferred)
 taffy = { version = "0.15", default-features = false, features = ["std", "taffy_tree", "flexbox", "flexbox_balance", "grid", "block_layout", "content_size", "calc", "detailed_layout_info"] }
@@ -157,6 +157,10 @@ toml = "1"
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.dev.package.krui-css-engine]
 opt-level = 2
 debug = 0
 

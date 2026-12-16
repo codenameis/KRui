@@ -264,10 +264,13 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
             self.session.width = ow;
             self.session.height = oh;
         }
-        let attrs = Window::default_attributes()
+        let mut attrs = Window::default_attributes()
             .with_title(&self.base_title)
             .with_visible(false)
             .with_inner_size(LogicalSize::new(self.session.width, self.session.height));
+        if let Some((x, y)) = self.options.initial_position {
+            attrs = attrs.with_position(winit::dpi::LogicalPosition::new(x, y));
+        }
         let attrs = crate::app_icon::apply_window_icon(attrs, self.options.icon.as_ref());
         let Ok(win) = event_loop.create_window(attrs) else {
             return;

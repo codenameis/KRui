@@ -2,8 +2,8 @@
 
 use crate::measure::measure_taffy_leaf;
 use crate::TextContext;
+use krui_css_engine::{CssNodeId, TaffyLayoutHost};
 use krui_style::{AlignItems, Dimension, DisplayMode, FlexDirection, LayoutStyle, PositionMode};
-use krui_stylo_bridge::{StyloNodeId, TaffyLayoutHost};
 use slotmap::{DefaultKey, SlotMap};
 use taffy::prelude::{AvailableSpace, Size};
 use taffy::{Cache, Layout, NodeId, RunMode};
@@ -19,7 +19,7 @@ pub(crate) struct LayoutNodeSlot {
     pub(crate) unrounded_changed: bool,
     pub(crate) last_round_origin: Option<(f32, f32)>,
     pub(crate) text_context: Option<TextContext>,
-    pub(crate) stylo_node: Option<StyloNodeId>,
+    pub(crate) stylo_node: Option<CssNodeId>,
     pub(crate) fallback_style: LayoutStyle,
     pub(crate) override_style: Option<LayoutStyle>,
     pub(crate) content_visibility_skipped: bool,
@@ -28,7 +28,7 @@ pub(crate) struct LayoutNodeSlot {
 
 impl LayoutNodeSlot {
     pub(crate) fn new(
-        stylo_node: Option<StyloNodeId>,
+        stylo_node: Option<CssNodeId>,
         fallback_style: LayoutStyle,
         override_style: Option<LayoutStyle>,
         text_context: Option<TextContext>,
@@ -99,7 +99,7 @@ impl<F> TaffyLayoutHost for LayoutHost<'_, F>
 where
     F: FnMut(&TextContext, Option<f32>) -> (f32, f32),
 {
-    fn stylo_node_for_layout(&self, node: NodeId) -> Option<StyloNodeId> {
+    fn css_node_for_layout(&self, node: NodeId) -> Option<CssNodeId> {
         self.slots.get(node.into()).and_then(|s| s.stylo_node)
     }
 

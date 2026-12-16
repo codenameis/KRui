@@ -11,9 +11,9 @@ use crate::view_tree::sparse_tables::{
     attach_compiled_node_to_parent, init_sparse_for_compiled_node,
 };
 use crate::view_tree::{A11yId, NodeId, ViewTree, ViewTreeInner};
+use krui_css_engine::{CssDomMutation, CssNodeId, DomElementState, StyleSheetHandle};
 use krui_signals::Effect;
 use krui_style::{ColorScheme, ColorSchemePreference, CompiledStyle, ReducedMotionPreference};
-use krui_stylo_bridge::{DomElementState, StyleSheetHandle, StyloDomMutation, StyloNodeId};
 use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -31,7 +31,7 @@ impl ViewTree {
     /// Replaces document stylesheets, skipping re-parsing when `sheets` are unchanged.
     pub fn set_document_stylesheets(&mut self, sheets: &[&str]) {
         let next_hash = hash_stylesheets(sheets);
-        let prelude = krui_stylo_bridge::build_effective_layer_prelude(sheets);
+        let prelude = krui_css_engine::build_effective_layer_prelude(sheets);
         let mut inner = self.inner.borrow_mut();
         if inner
             .style
@@ -44,7 +44,7 @@ impl ViewTree {
     /// Replaces all author stylesheets (used during live preview hot-patching) and restyles.
     pub fn replace_author_stylesheets(&mut self, sheets: &[&str]) {
         let next_hash = hash_stylesheets(sheets);
-        let prelude = krui_stylo_bridge::build_effective_layer_prelude(sheets);
+        let prelude = krui_css_engine::build_effective_layer_prelude(sheets);
         let mut inner = self.inner.borrow_mut();
         inner
             .style
@@ -230,7 +230,7 @@ impl ViewTree {
         inner
             .style
             .stylo_mut()
-            .apply_mutation(StyloDomMutation::AppendChild {
+            .apply_mutation(CssDomMutation::AppendChild {
                 parent: stylo_parent,
                 child: stylo_id,
             });
@@ -238,7 +238,7 @@ impl ViewTree {
             inner
                 .style
                 .stylo_mut()
-                .apply_mutation(StyloDomMutation::SetId {
+                .apply_mutation(CssDomMutation::SetId {
                     node: stylo_id,
                     id: Some(id_val.to_string()),
                 });
@@ -275,7 +275,7 @@ impl ViewTree {
             inner
                 .style
                 .stylo_mut()
-                .apply_mutation(StyloDomMutation::SetState {
+                .apply_mutation(CssDomMutation::SetState {
                     node: stylo_id,
                     state: init_state,
                 });
@@ -287,7 +287,7 @@ impl ViewTree {
     }
 }
 
-fn resolve_stylo_parent(inner: &ViewTreeInner, mut cur: Option<NodeId>) -> StyloNodeId {
+fn resolve_stylo_parent(inner: &ViewTreeInner, mut cur: Option<NodeId>) -> CssNodeId {
     while let Some(pid) = cur {
         let Some(pnode) = inner.node(pid) else {
             break;
@@ -330,7 +330,7 @@ pub(crate) fn set_element_classes_inner(
         inner
             .style
             .stylo_mut()
-            .apply_mutation(StyloDomMutation::SetClasses {
+            .apply_mutation(CssDomMutation::SetClasses {
                 node: stylo_id,
                 classes: owned,
             });
@@ -351,7 +351,7 @@ pub(crate) fn set_inline_style_inner(inner: &mut ViewTreeInner, node_id: NodeId,
             inner
                 .style
                 .stylo_mut()
-                .apply_mutation(StyloDomMutation::SetInlineStyle {
+                .apply_mutation(CssDomMutation::SetInlineStyle {
                     node: stylo_id,
                     css: String::new(),
                 });

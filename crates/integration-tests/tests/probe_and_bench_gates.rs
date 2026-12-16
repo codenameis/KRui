@@ -157,8 +157,6 @@ fn a_fix_4_unsafe_guardrail_forbid_everywhere_and_android_ffi_budget() {
         let lib_rs = crate_dir.join("src/lib.rs");
         if name == "android-ffi" {
             helpers::verify_android_ffi_unsafe_budget(&crate_dir);
-        } else if name == "stylo-bridge" {
-            helpers::verify_stylo_bridge_unsafe_budget(&crate_dir, root);
         } else if lib_rs.is_file() {
             helpers::verify_crate_forbid_unsafe(&lib_rs);
         }
@@ -374,7 +372,7 @@ fn workspace_lints_clippy_toml_catchall_modules_and_runtime_pure_css_gates_hold(
         "crates/core/src",
         "crates/layout/src",
         "crates/renderer/src",
-        "crates/stylo-bridge/src",
+        "crates/css-engine/src",
         "crates/web-dom/src",
     ] {
         color_violations.extend(scan_dir_with_pure_css_ast(root, sub));

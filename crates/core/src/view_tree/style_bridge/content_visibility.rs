@@ -4,11 +4,11 @@ use crate::view_tree::clip_shape::compute_padding_box_clip;
 use crate::view_tree::hit_test::transform_rect_aabb;
 use crate::view_tree::paint::intersect_rects;
 use crate::view_tree::{NodeId, ViewTreeInner};
+use krui_css_engine::BoxMeta;
 use krui_layout::{LayoutNodeId, LayoutRect};
 use krui_style::{
     Affine2, ContainIntrinsicSize, ContentVisibility, DisplayMode, PositionMode, Transform2D,
 };
-use krui_stylo_bridge::BoxMeta;
 use std::collections::HashMap;
 
 /// Viewport wake-up hysteresis margin (logical px) for entering `content-visibility: auto` subtrees.

@@ -3,9 +3,12 @@ name = "krui-layout"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+default = []
+
 [dependencies]
 krui-style = { workspace = true }
-krui-stylo-bridge = { workspace = true }
+krui-css-engine = { workspace = true }
 slotmap = { workspace = true }
 taffy = { workspace = true }
 

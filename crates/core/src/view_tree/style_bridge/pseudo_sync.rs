@@ -10,14 +10,14 @@ use crate::view_tree::semantics::sync_semantic_visibility;
 use crate::view_tree::transitions::commit_node_transitions_from_style;
 use crate::view_tree::{unmount_node_subtree, NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
+use krui_css_engine::{BoxMeta, CssNodeId, DomElementState, PseudoElementKind};
 use krui_layout::LayoutNodeId as TaffyNodeId;
 use krui_style::{sanitize_untrusted_text, CompiledStyle, DisplayMode, PaintStyle, TextStyle};
-use krui_stylo_bridge::{BoxMeta, DomElementState, PseudoElementKind, StyloNodeId};
 
 pub(crate) fn sync_pseudo_elements_for_node(
     inner: &mut ViewTreeInner,
     host_id: NodeId,
-    host_stylo: StyloNodeId,
+    host_stylo: CssNodeId,
 ) -> bool {
     let Some(host) = inner.node(host_id) else {
         return false;
@@ -59,7 +59,7 @@ pub(crate) fn sync_pseudo_elements_for_node(
 fn sync_flow_pseudo(
     inner: &mut ViewTreeInner,
     host_id: NodeId,
-    host_stylo: StyloNodeId,
+    host_stylo: CssNodeId,
     kind: PseudoElementKind,
     existing: Option<NodeId>,
     is_before: bool,
@@ -125,8 +125,7 @@ fn sync_flow_pseudo(
         meta,
         &sanitized,
         created,
-    );
-    true
+    )
 }
 
 fn apply_flow_pseudo_state(
@@ -136,7 +135,20 @@ fn apply_flow_pseudo_state(
     meta: Option<BoxMeta>,
     sanitized: &str,
     created: bool,
-) {
+) -> bool {
+    if !created {
+        let unchanged = inner.node(pid).is_some_and(|n| {
+            n.style == style
+                && n.text == sanitized
+                && meta.is_none_or(|m| {
+                    n.is_visibility_hidden() == m.visibility_hidden
+                        && n.is_pointer_events_none() == m.pointer_events_none
+                })
+        });
+        if unchanged {
+            return false;
+        }
+    }
     let prev_styles = inner
         .node(pid)
         .filter(|_| !created)
@@ -191,12 +203,13 @@ fn apply_flow_pseudo_state(
     sync_node_css_animations(inner, pid, paint.animations);
     inner.sync_node_stacking_counters(pid);
     inner.mark_node_structure_dirty(host_id);
+    true
 }
 
 fn sync_backdrop_pseudo(
     inner: &mut ViewTreeInner,
     host_id: NodeId,
-    host_stylo: StyloNodeId,
+    host_stylo: CssNodeId,
     existing: Option<NodeId>,
 ) -> bool {
     let is_top_layer_candidate = crate::view_tree::stacking::is_top_layer_node(inner, host_id);

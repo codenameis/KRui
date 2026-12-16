@@ -204,7 +204,7 @@ pub(crate) fn finalize_stylo_node_dirty(
     inner: &mut ViewTreeInner,
     vid: NodeId,
     is_initial: bool,
-    dmg: krui_stylo_bridge::StyloDamage,
+    dmg: krui_css_engine::StyleDamage,
     text_changed: bool,
     pseudo_changed: bool,
     prev_state: (bool, bool, bool),
@@ -220,7 +220,7 @@ pub(crate) fn finalize_stylo_node_dirty(
         .node(vid)
         .is_some_and(|n| n.style.paint.opacity < 0.999);
     if !is_initial
-        && dmg == krui_stylo_bridge::StyloDamage::Repaint
+        && dmg == krui_css_engine::StyleDamage::Repaint
         && !text_changed
         && !pseudo_changed
         && prev_sc == next_sc

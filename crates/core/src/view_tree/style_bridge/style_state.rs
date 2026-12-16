@@ -6,12 +6,12 @@ use super::insets::ViewportInsets;
 use super::keyframes_driver::KeyframeDriver;
 use crate::media::SvgVectorTemplate;
 use crate::view_tree::NodeId;
+use krui_css_engine::{
+    CssDomMutation, CssEngine, CssNodeId, DeviceConfig, RestyleReport, StyleSheetHandle,
+    StyleSheetOrigin,
+};
 use krui_style::{
     Color, ColorScheme, ColorSchemePreference, FontFaceRule, ReducedMotionPreference,
-};
-use krui_stylo_bridge::{
-    DeviceConfig, RestyleReport, StyleSheetHandle, StyleSheetOrigin, StyloDomMutation, StyloNodeId,
-    StyloStyleEngine,
 };
 use krui_ui_types::AssetLoader;
 use std::collections::HashMap;
@@ -32,10 +32,10 @@ struct StyloDirtyFlags {
 
 /// Consolidated CSS, Stylo, theme, font/SVG asset, viewport, and keyframe state owned by `ViewTreeInner`.
 pub(crate) struct StyleSyncState {
-    stylo: StyloStyleEngine,
-    stylo_doc_root: StyloNodeId,
-    stylo_body_root: StyloNodeId,
-    stylo_to_view: HashMap<StyloNodeId, NodeId>,
+    stylo: CssEngine,
+    stylo_doc_root: CssNodeId,
+    stylo_body_root: CssNodeId,
+    stylo_to_view: HashMap<CssNodeId, NodeId>,
     dirty: StyloDirtyFlags,
     doc_sheet_handles: Vec<StyleSheetHandle>,
     doc_sheet_hash: Option<u64>,
@@ -63,14 +63,14 @@ impl Default for StyleSyncState {
 
 impl StyleSyncState {
     pub(crate) fn new() -> Self {
-        let mut stylo = StyloStyleEngine::new(DeviceConfig {
+        let mut stylo = CssEngine::new(DeviceConfig {
             unstyled: true,
             ..DeviceConfig::default()
         });
         let stylo_doc_root = stylo.alloc_element("html");
         let stylo_body_root = stylo.alloc_element("body");
         stylo.set_root_element(stylo_doc_root);
-        stylo.apply_mutation(StyloDomMutation::AppendChild {
+        stylo.apply_mutation(CssDomMutation::AppendChild {
             parent: stylo_doc_root,
             child: stylo_body_root,
         });
@@ -102,10 +102,10 @@ impl StyleSyncState {
         }
     }
 
-    pub(crate) fn reset_for_tree_replace(&mut self, to_dispose: &[StyloNodeId]) {
+    pub(crate) fn reset_for_tree_replace(&mut self, to_dispose: &[CssNodeId]) {
         for &sid in to_dispose {
             self.stylo
-                .apply_mutation(StyloDomMutation::DisposeSubtree(sid));
+                .apply_mutation(CssDomMutation::DisposeSubtree(sid));
         }
         self.stylo_to_view.clear();
         self.propagated_canvas_node = None;
@@ -119,8 +119,8 @@ impl StyleSyncState {
     pub(crate) fn dispose_node_stylo(
         &mut self,
         id: NodeId,
-        stylo_node: Option<StyloNodeId>,
-        text_stylo_node: Option<StyloNodeId>,
+        stylo_node: Option<CssNodeId>,
+        text_stylo_node: Option<CssNodeId>,
     ) {
         if self.propagated_canvas_node == Some(id) {
             self.propagated_canvas_node = None;
@@ -132,30 +132,30 @@ impl StyleSyncState {
 
     pub(crate) fn dispose_stylo_subtrees(
         &mut self,
-        stylo_node: Option<StyloNodeId>,
-        text_stylo_node: Option<StyloNodeId>,
+        stylo_node: Option<CssNodeId>,
+        text_stylo_node: Option<CssNodeId>,
     ) {
         if let Some(ts) = text_stylo_node {
             self.stylo
-                .apply_mutation(StyloDomMutation::DisposeSubtree(ts));
+                .apply_mutation(CssDomMutation::DisposeSubtree(ts));
         }
         if let Some(sn) = stylo_node {
             self.stylo_to_view.remove(&sn);
             self.stylo
-                .apply_mutation(StyloDomMutation::DisposeSubtree(sn));
+                .apply_mutation(CssDomMutation::DisposeSubtree(sn));
         }
     }
 
     pub(crate) fn replace_synthetic_text_stylo(
         &mut self,
-        prev_sid: Option<StyloNodeId>,
+        prev_sid: Option<CssNodeId>,
         node_id: NodeId,
         non_empty: bool,
-    ) -> StyloNodeId {
+    ) -> CssNodeId {
         if let Some(prev) = prev_sid {
             self.stylo_to_view.remove(&prev);
             self.stylo
-                .apply_mutation(StyloDomMutation::DisposeSubtree(prev));
+                .apply_mutation(CssDomMutation::DisposeSubtree(prev));
         }
         let text_sid = self.stylo.alloc_text(non_empty);
         self.stylo_to_view.insert(text_sid, node_id);
@@ -164,12 +164,12 @@ impl StyleSyncState {
     }
 
     #[inline]
-    pub(crate) fn stylo(&self) -> &StyloStyleEngine {
+    pub(crate) fn stylo(&self) -> &CssEngine {
         &self.stylo
     }
 
     #[inline]
-    pub(super) fn stylo_mut(&mut self) -> &mut StyloStyleEngine {
+    pub(super) fn stylo_mut(&mut self) -> &mut CssEngine {
         &mut self.stylo
     }
 
@@ -179,17 +179,17 @@ impl StyleSyncState {
     }
 
     #[inline]
-    pub(crate) fn stylo_body_root(&self) -> StyloNodeId {
+    pub(crate) fn stylo_body_root(&self) -> CssNodeId {
         self.stylo_body_root
     }
 
     #[inline]
-    pub(crate) fn view_for_stylo(&self, sid: StyloNodeId) -> Option<NodeId> {
+    pub(crate) fn view_for_stylo(&self, sid: CssNodeId) -> Option<NodeId> {
         self.stylo_to_view.get(&sid).copied()
     }
 
     #[inline]
-    pub(crate) fn register_stylo_node(&mut self, sid: StyloNodeId, vid: NodeId) {
+    pub(crate) fn register_stylo_node(&mut self, sid: CssNodeId, vid: NodeId) {
         self.stylo_to_view.insert(sid, vid);
     }
 
@@ -218,7 +218,7 @@ impl StyleSyncState {
 
     pub(crate) fn set_root_attribute(&mut self, name: &str, value: Option<&str>) {
         self.stylo
-            .apply_mutation(StyloDomMutation::SetSingleAttribute {
+            .apply_mutation(CssDomMutation::SetSingleAttribute {
                 node: self.stylo_doc_root,
                 name: name.to_string(),
                 value: value.map(str::to_string),

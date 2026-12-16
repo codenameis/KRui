@@ -1,14 +1,28 @@
-# Workspace-wide Clippy thresholds and test allowances.
-# Keep this as the single clippy.toml in the workspace so member crates inherit all rules.
-
-cognitive-complexity-threshold = 25
-too-many-lines-threshold = 100
-too-many-arguments-threshold = 7
-excessive-nesting-threshold = 6
-max-struct-bools = 4
-max-fn-params-bools = 3
-
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
-allow-dbg-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-dbg-in-tests = false
+allow-print-in-tests = true
+
+cognitive-complexity-threshold = 15
+too-many-lines-threshold = 80
+too-many-arguments-threshold = 6
+max-fn-params-bools = 1
+max-struct-bools = 2
+future-size-threshold = 10000
+
+disallowed-macros = [
+    { path = "std::dbg", reason = "Remove dbg!() before completion; use structured tracing in adapters." },
+]
+
+disallowed-methods = [
+    { path = "std::process::exit", reason = "Return Result or ExitCode instead of calling std::process::exit." },
+    { path = "std::mem::forget", reason = "Avoid silent resource leaks; use ManuallyDrop with explicit justification." },
+    { path = "tokio::sync::mpsc::unbounded_channel", reason = "Use bounded tokio::sync::mpsc::channel(cap) to enforce backpressure." },
+    { path = "std::sync::mpsc::channel", reason = "Use bounded sync_channel(cap) or flume/crossbeam bounded channels." },
+    { path = "std::time::SystemTime::now", reason = "Use std::time::Instant for elapsed durations or inject a Clock boundary in adapters." },
+    { path = "std::env::set_var", reason = "Process-global env mutation is forbidden; inject typed config." },
+    { path = "std::env::remove_var", reason = "Process-global env mutation is forbidden; inject typed config." },
+    { path = "std::thread::sleep", reason = "Avoid arbitrary sleeps; synchronize deterministically." },
+]

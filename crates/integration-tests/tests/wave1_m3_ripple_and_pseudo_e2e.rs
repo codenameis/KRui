@@ -574,3 +574,80 @@ fn gallery_08_component_micl_and_elevated_button_pure_css_ripples_and_tailwind_t
         .expect("spawn 2mb gallery test");
     handle.join().expect("gallery ripple e2e");
 }
+
+#[test]
+fn ripple_does_not_conflict_or_restart_during_cursor_move_hover() {
+    let mut tree = ViewTree::new();
+    tree.mount_with(|| {
+        krui!(
+            r#"
+            <style>
+                .stage { padding: 24px; background-color: #0f172a; }
+                .rbtn {
+                    position: relative; width: 220px; height: 56px;
+                    background-color: #1e293b; overflow: hidden;
+                }
+                .rbtn::before {
+                    content: ""; position: absolute; inset: 0; pointer-events: none;
+                }
+                .rbtn:hover { background-color: #334155; }
+                .rbtn::after {
+                    content: ""; position: absolute; inset: 0; pointer-events: none;
+                    opacity: 0;
+                    background-image: radial-gradient(circle at var(--krui-pointer-x, 50%) var(--krui-pointer-y, 50%), currentColor 18%, transparent 19%);
+                    background-size: 100% 100%;
+                    color: #ffffff;
+                    transition: opacity 250ms linear, background-size 400ms ease-out;
+                }
+                .rbtn:active::after {
+                    opacity: 0.4;
+                    background-size: 300% 300%;
+                }
+            </style>
+            <div class="stage">
+                <button id="rbtn" class="rbtn">Press</button>
+            </div>
+            "#
+        )
+    });
+
+    let _ = tree.build_paint_scene(400, 200);
+    let r = tree
+        .node_layout(tree.find_by_id("rbtn").expect("rbtn"))
+        .expect("rbtn layout");
+    let base_relayouts = tree.relayout_passes();
+
+    let _ = tree.dispatch_pointer_down(r.x + 28.0, r.y + 24.0);
+    let _ = tree.tick_transitions(1.0 / 60.0);
+    let (init_scene, rel0) = tree.build_paint_scene(400, 200);
+    assert!(!rel0);
+    let (init_dx, init_dy, mut prev_rx, _) =
+        find_radial_near_box(&init_scene, r).expect("initial latched radial ripple");
+
+    for step in 0..20 {
+        let mx = r.x + 32.0 + (step as f32) * 8.0;
+        let my = r.y + 12.0 + ((step % 5) as f32) * 7.0;
+        let _ = tree.dispatch_pointer_move(mx, my);
+        let _ = tree.tick_transitions(1.0 / 60.0);
+        let (scene, relayout) = tree.build_paint_scene(400, 200);
+        assert!(
+            !relayout && tree.relayout_passes() == base_relayouts,
+            "cursor move frame {step} must not cause relayout"
+        );
+        let (dx, dy, rx, _) = find_radial_near_box(&scene, r)
+            .unwrap_or_else(|| panic!("radial ripple disappeared at cursor move step {step}"));
+        assert!(
+            (dx - init_dx).abs() < 1e-2 && (dy - init_dy).abs() < 1e-2,
+            "latched center must remain locked across cursor move {step}: ({dx}, {dy}) vs ({init_dx}, {init_dy})"
+        );
+        assert!(
+            rx >= prev_rx - 1e-3,
+            "ripple radius must grow monotonically during cursor move {step}: {rx} < {prev_rx}"
+        );
+        prev_rx = rx;
+    }
+    assert!(
+        prev_rx > 10.0,
+        "expected radial ripple radius growth across 20 frames, got {prev_rx}"
+    );
+}

@@ -125,7 +125,7 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host "  -> fmt, clippy (default + preview), and workspace tests (default + preview) PASSED." -ForegroundColor Green
 
 # 1b. Verify Zero Hardcoded Color::rgb( or Color::rgba( Literals in runtime crates
-$rgbMatches = Get-ChildItem -Path crates/core/src, crates/layout/src, crates/renderer/src, crates/stylo-bridge/src, crates/web-dom/src -Recurse -Include *.rs | Select-String -Pattern "Color::rgba?\("
+$rgbMatches = Get-ChildItem -Path crates/core/src, crates/layout/src, crates/renderer/src, crates/css-engine/src, crates/web-dom/src -Recurse -Include *.rs | Select-String -Pattern "Color::rgba?\("
 if ($rgbMatches) {
     Write-Error "[Probe FAILED] Found forbidden Color::rgb( or Color::rgba( literals in runtime crates:`n$($rgbMatches | Out-String)"
     exit 1

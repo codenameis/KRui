@@ -1,0 +1,30 @@
+{
+  "rust-ste-ironclad": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          { "type": "command", "command": "archgate hook pre-edit", "timeout": 10 }
+        ]
+      },
+      {
+        "matcher": "run_command",
+        "hooks": [
+          { "type": "command", "command": "archgate hook pre-cmd", "timeout": 10 }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content|run_command",
+        "hooks": [
+          { "type": "command", "command": "archgate hook post-audit", "timeout": 10 }
+        ]
+      }
+    ],
+    "Stop": [
+      { "type": "command", "command": "archgate hook stop", "timeout": 120 }
+    ]
+  }
+}

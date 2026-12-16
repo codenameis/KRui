@@ -14,16 +14,16 @@ KRui는 **HTML/CSS 문법을 닮은 선언형 DSL(`.krui`)** 로 UI를 작성하
 | 3 | **라이브 미리보기**: `krui serve`로 상태를 유지한 채 데스크탑/모바일 실기기 TCP 핫리로드 |
 | 4 | **티어 구분 명시**: Primary Production(`krui-winit`, `krui-engine-host`), Experimental Preview(`krui-kms`, `krui-android-ffi`, `krui-web`, `iOS` 예정) |
 | 5 | **고성능**: 정적 UI 유휴 0% CPU, 컴포지터 Fast-Path 0-relayout, 레이아웃 애니메이션 국소 dirty |
-| 6 | **순수 CSS 호환 & 헤드리스 위젯**: `krui-stylo-bridge`(`stylo 0.22.0` + `stylo_taffy` + `taffy 0.15.1`) 단일 CSS 소유 계층, `@tailwindcss/cli@4.3.5` 실측 일치율 **229/229 [100.0%]** (`2026-11-25`) |
+| 6 | **순수 CSS 호환 & 헤드리스 위젯**: `krui-css-engine`(`cssparser 0.38` + `taffy 0.15.1`, `#![forbid(unsafe_code)]`) 단일 CSS 소유 계층, `@tailwindcss/cli@4.3.5` 실측 일치율 **229/229 [100.0%]** |
 | 7 | **Slim `#[state_holder]` 4계층 + 비동기/라우터 코어**: `View` ↔ `crates/ui` ↔ `mod.rs` ↔ Slim `#[state_holder]`(`pub` ≤ 6 · `Service` ≤ 1) ↔ `Service`/`KruiValue`, Track 2, `tokio` 내장 비동기, Keep-Alive `Router` |
 
 ---
 
 ## 1. 절대 규칙 (Guardrails)
 
-1. **`unsafe` 최소화**: 전 크레이트 `#![forbid(unsafe_code)]`. 예외는 `krui-android-ffi`·`krui-stylo-bridge`뿐이며 둘 다 `#![deny(unsafe_code)]`, 직접 `unsafe {}` 0줄, 트레이트/FFI `unsafe` ≤ 10개(`// SAFETY:` + 루트 `README.md` `## unsafe 목록` 기록).
+1. **`unsafe` 최소화**: 전 크레이트 `#![forbid(unsafe_code)]`. 유일한 예외는 `krui-android-ffi`뿐이며 `#![deny(unsafe_code)]`, 직접 `unsafe {}` 0줄, FFI `#[no_mangle]` ≤ 10개(`// SAFETY:` + 루트 `README.md` `## unsafe 목록` 기록).
 2. **릴리즈 파서 부재**: `.krui`는 컴파일 타임에 정적 슬라이스(`StaticDocumentDesc`/`StaticNodeDesc`)로 컴파일되며, `preview` 인터프리터(`dev` 전용)도 동일 IR(`CompiledDocument`)을 사용합니다(`.kruitheme` 바이너리 테이블 로더만 예외).
-3. **단일 CSS 소유 & 비차단 진단**: CSS 파싱·캐스케이드·변수는 `krui-stylo-bridge` 단독 담당(실측 229/229). 미지원 선언은 W3C drop + `Diagnostic`, 마크업/바인딩 오류는 `CompileError`/`syn::Error`(패닉 금지). 공식 UI 킷(`krui-ui`)과 쇼케이스는 순수 엔진 `krui`와 분리합니다.
+3. **단일 CSS 소유 & 비차단 진단**: CSS 파싱·캐스케이드·변수는 `krui-css-engine` 단독 담당(실측 229/229). 미지원 선언은 W3C drop + `Diagnostic`, 마크업/바인딩 오류는 `CompileError`/`syn::Error`(패닉 금지). 공식 UI 킷(`krui-ui`)과 쇼케이스는 순수 엔진 `krui`와 분리합니다.
 4. **매크로 위생**: 파일 쓰기(`std::fs::write`) 금지. 읽은 외부 파일(`.krui`/`.css`/형제 `state.rs`)은 모두 `include_bytes!`로 Cargo 변경 추적을 겁니다.
 5. **2계층 Fast-Path 불변식**:
    - Tier-1(`transform` 2D/4×4 z=0 아핀 투영, `opacity`, 색상, `border-radius`, `border`, 선형 3-stop/방사형 2-stop 그라데이션, 다중/inset `box-shadow`): 0-relayout WGSL SDF 배칭(`backdrop-filter`/`filter`/그룹 `opacity`만 오프스크린).
@@ -41,7 +41,7 @@ KRui는 **HTML/CSS 문법을 닮은 선언형 DSL(`.krui`)** 로 UI를 작성하
 
 ## 2. 클린 코드 · 설계 경계 · 린트 가드레일
 
-- **동결 코어 & 소유권 경계**: 아키텍처 개편 중 `krui-core`, `krui-layout`, `krui-stylo-bridge`, `krui-renderer`는 변경 0개 유지. `ViewTreeInner` 필드 ≤ 8개, `view_tree/mod.rs`는 `pub mod static_ir;` 외 추가 `pub mod` 금지, `crates/ui/src/**/mod.rs` 금지.
+- **동결 코어 & 소유권 경계**: 아키텍처 개편 중 `krui-core`, `krui-layout`, `krui-css-engine`, `krui-renderer`는 변경 0개 유지. `ViewTreeInner` 필드 ≤ 8개, `view_tree/mod.rs`는 `pub mod static_ir;` 외 추가 `pub mod` 금지, `crates/ui/src/**/mod.rs` 금지.
 - **이중 백엔드 공유**: `krui-core` ↔ `krui-web` 동일 상태 머신/제어흐름은 `krui-ui-types`의 `Sized` 정적 제네릭(`dyn` 금지)으로 단일 구현합니다.
 - **Blast Radius Hard Stop**: 엔진 계층(`core`, `renderer`, `compiler`, `macros`, `preview`, `web-dom`, `style`, `layout`) 수정 시 **(a) 단일 서브시스템 ≥ 4파일, (b) 전체 ≥ 5파일, (c) ≥ 3크레이트 횡단**이면 수정 전 중단하고 ① 파일별 구조 사유, ② 아키텍처 대안, ③ 패스트패스/WASM 영향도를 브리핑해 승인을 받습니다.
 - **모듈·가시성·크기**: 단방향 의존(`플랫폼/I/O → 도메인`), `utils`/`helpers`/`common.rs` 금지. `pub(crate)` 기본, 매크로 코드젠은 `::krui::__private::<crate>::*` 우선. **파일 ≤ 800줄, 함수 ≤ 100줄**.

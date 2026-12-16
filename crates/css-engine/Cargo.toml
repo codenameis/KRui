@@ -1,0 +1,32 @@
+[package]
+name = "krui-css-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Pure-Rust CSS engine built on cssparser 0.38 and KRui style types with optional Taffy 0.15 layout integration"
+
+[features]
+default = ["taffy"]
+taffy = ["dep:taffy"]
+
+[dependencies]
+krui-style = { workspace = true }
+cssparser = "0.38"
+smallvec = "1.15"
+taffy = { workspace = true, optional = true }
+
+[[test]]
+name = "bridge_basics"
+required-features = ["taffy"]
+
+[[test]]
+name = "oof_leaf_sizing"
+required-features = ["taffy"]
+
+[[test]]
+name = "resize_cache_equivalence"
+required-features = ["taffy"]
+
+[lints]
+workspace = true

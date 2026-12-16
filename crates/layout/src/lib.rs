@@ -2,8 +2,8 @@
 //!
 //! Taffy 0.15 Flexbox, Block, and CSS Grid solver integration for KRui.
 //!
-//! Backs each layout node in a `SlotMap` slot that implements [`krui_stylo_bridge::TaffyLayoutHost`],
-//! reading CSS properties zero-copy from [`StyloStyleEngine`] while allowing explicit [`LayoutStyle`]
+//! Backs each layout node in a `SlotMap` slot that implements [`krui_css_engine::TaffyLayoutHost`],
+//! reading CSS properties zero-copy from [`CssEngine`] while allowing explicit [`LayoutStyle`]
 //! overrides for the synthetic root, `LayoutSlot` bindings, Tier-2 transitions, and standalone tests.
 
 #![forbid(unsafe_code)]
@@ -18,11 +18,9 @@ mod measure;
 use host::{
     sync_override_membership_slot, synthetic_root_layout_style, LayoutHost, LayoutNodeSlot,
 };
+use krui_css_engine::{run_taffy_layout, run_taffy_layout_standalone, CssEngine, CssNodeId};
 pub use krui_style::LayoutRect;
 use krui_style::LayoutStyle;
-use krui_stylo_bridge::{
-    run_taffy_layout, run_taffy_layout_standalone, StyloNodeId, StyloStyleEngine,
-};
 pub use measure::MIN_MEASURED_FONT_SIZE_PX;
 use slotmap::{DefaultKey, SlotMap};
 use std::collections::HashSet;
@@ -188,7 +186,7 @@ impl LayoutEngine {
     }
 
     /// Allocates a new leaf node paired directly with a Stylo DOM node.
-    pub fn create_stylo_node(&mut self, stylo_node: StyloNodeId) -> NodeId {
+    pub fn create_stylo_node(&mut self, stylo_node: CssNodeId) -> NodeId {
         let slot = LayoutNodeSlot::new(Some(stylo_node), LayoutStyle::default(), None, None);
         NodeId::from(self.slots.insert(slot))
     }
@@ -205,8 +203,8 @@ impl LayoutEngine {
         id
     }
 
-    /// Associates or clears the paired [`StyloNodeId`] for `node` and marks it dirty if changed.
-    pub fn set_stylo_node(&mut self, node: NodeId, stylo_node: Option<StyloNodeId>) {
+    /// Associates or clears the paired [`CssNodeId`] for `node` and marks it dirty if changed.
+    pub fn set_stylo_node(&mut self, node: NodeId, stylo_node: Option<CssNodeId>) {
         if let Some(slot) = self.slots.get_mut(node.into()) {
             if slot.stylo_node != stylo_node {
                 slot.stylo_node = stylo_node;
@@ -454,10 +452,10 @@ impl LayoutEngine {
         }
     }
 
-    /// Computes layout against [`StyloStyleEngine`] and any explicit overrides when dirty.
+    /// Computes layout against [`CssEngine`] and any explicit overrides when dirty.
     pub fn compute_if_dirty_with_stylo(
         &mut self,
-        engine: &StyloStyleEngine,
+        engine: &CssEngine,
         viewport_width: f32,
         viewport_height: f32,
         measure: impl FnMut(&TextContext, Option<f32>) -> (f32, f32),
@@ -548,7 +546,7 @@ impl LayoutEngine {
 
     fn compute_if_dirty_inner(
         &mut self,
-        engine: Option<&StyloStyleEngine>,
+        engine: Option<&CssEngine>,
         viewport_width: f32,
         viewport_height: f32,
         mut measure: impl FnMut(&TextContext, Option<f32>) -> (f32, f32),

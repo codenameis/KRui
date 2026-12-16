@@ -234,9 +234,9 @@ pub(crate) struct ElementNode {
     pub(crate) text: String,
     pub(crate) cached_text_layout: Option<ShapedTextLayout>,
     pub(crate) last_shaped_key: u64,
-    pub(crate) stylo_node: Option<krui_stylo_bridge::StyloNodeId>,
-    pub(crate) text_stylo_node: Option<krui_stylo_bridge::StyloNodeId>,
-    pub(crate) last_stylo_state: krui_stylo_bridge::DomElementState,
+    pub(crate) stylo_node: Option<krui_css_engine::CssNodeId>,
+    pub(crate) text_stylo_node: Option<krui_css_engine::CssNodeId>,
+    pub(crate) last_stylo_state: krui_css_engine::DomElementState,
 }
 
 impl ElementNode {
@@ -284,7 +284,7 @@ impl ElementNode {
             last_shaped_key: 0,
             stylo_node: None,
             text_stylo_node: None,
-            last_stylo_state: krui_stylo_bridge::DomElementState::EMPTY,
+            last_stylo_state: krui_css_engine::DomElementState::EMPTY,
         }
     }
 
@@ -310,7 +310,7 @@ impl ElementNode {
             last_shaped_key: 0,
             stylo_node: None,
             text_stylo_node: None,
-            last_stylo_state: krui_stylo_bridge::DomElementState::EMPTY,
+            last_stylo_state: krui_css_engine::DomElementState::EMPTY,
         }
     }
 
@@ -459,7 +459,7 @@ impl ElementNode {
         self.children.clear();
         self.stylo_node = None;
         self.text_stylo_node = None;
-        self.last_stylo_state = krui_stylo_bridge::DomElementState::EMPTY;
+        self.last_stylo_state = krui_css_engine::DomElementState::EMPTY;
         self.taffy_node.take()
     }
 }

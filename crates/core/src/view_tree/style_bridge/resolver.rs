@@ -3,11 +3,11 @@
 use super::restyle_sync::flush_pending_restyle;
 use crate::view_tree::pointer_vars::{sync_effective_inline_style, update_container_unit_px};
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_style::{ColorScheme, CompiledStyle, LayoutStyle, PaintStyle, TextStyle};
-use krui_stylo_bridge::{
-    PointerKind, RestyleReport, StyleSheetHandle, StyleSheetOrigin, StyloDomMutation, StyloNodeId,
-    StyloStyleEngine,
+use krui_css_engine::{
+    CssDomMutation, CssEngine, CssNodeId, PointerKind, RestyleReport, StyleSheetHandle,
+    StyleSheetOrigin,
 };
+use krui_style::{ColorScheme, CompiledStyle, LayoutStyle, PaintStyle, TextStyle};
 
 const CQ_PERCENT_DIVISOR: f32 = 100.0;
 const CQ_UNIT_EPSILON: f32 = 1e-4;
@@ -21,7 +21,7 @@ fn opt_unit_approx_eq(a: Option<f32>, b: Option<f32>) -> bool {
     }
 }
 
-/// Internal style engine abstraction isolating `ViewTree` from direct `StyloStyleEngine` calls.
+/// Internal style engine abstraction isolating `ViewTree` from direct `CssEngine` calls.
 #[expect(
     dead_code,
     reason = "Shared module or feature-gated item unused in this target"
@@ -29,23 +29,23 @@ fn opt_unit_approx_eq(a: Option<f32>, b: Option<f32>) -> bool {
 pub(crate) trait StyleResolver {
     fn add_stylesheet(&mut self, origin: StyleSheetOrigin, css: &str) -> StyleSheetHandle;
     fn remove_stylesheet(&mut self, handle: StyleSheetHandle) -> bool;
-    fn apply_mutation(&mut self, mutation: StyloDomMutation);
+    fn apply_mutation(&mut self, mutation: CssDomMutation);
     fn set_viewport(&mut self, width: f32, height: f32, dpr: f32);
     fn set_color_scheme(&mut self, color_scheme: ColorScheme);
     fn set_pointer(&mut self, pointer: PointerKind);
     fn has_container_queries(&self) -> bool;
     fn set_container_size(
         &mut self,
-        node: StyloNodeId,
+        node: CssNodeId,
         width: Option<f32>,
         height: Option<f32>,
     ) -> bool;
-    fn container_type_axes(&self, node: StyloNodeId) -> (bool, bool);
+    fn container_type_axes(&self, node: CssNodeId) -> (bool, bool);
     fn restyle(&mut self) -> RestyleReport;
-    fn layout_style(&self, node: StyloNodeId) -> Option<LayoutStyle>;
-    fn paint_style(&self, node: StyloNodeId) -> Option<PaintStyle>;
-    fn text_style(&self, node: StyloNodeId) -> Option<(TextStyle, krui_style::InheritedTextProps)>;
-    fn compiled_style(&self, node: StyloNodeId) -> Option<CompiledStyle>;
+    fn layout_style(&self, node: CssNodeId) -> Option<LayoutStyle>;
+    fn paint_style(&self, node: CssNodeId) -> Option<PaintStyle>;
+    fn text_style(&self, node: CssNodeId) -> Option<(TextStyle, krui_style::InheritedTextProps)>;
+    fn compiled_style(&self, node: CssNodeId) -> Option<CompiledStyle>;
 }
 
 /// Default runtime Stylo resolver backing desktop, kiosk, and Wear OS hosts.
@@ -53,7 +53,7 @@ pub(crate) trait StyleResolver {
     dead_code,
     reason = "Shared module or feature-gated item unused in this target"
 )]
-pub(crate) struct StyloRuntimeResolver<'a>(pub(crate) &'a mut StyloStyleEngine);
+pub(crate) struct StyloRuntimeResolver<'a>(pub(crate) &'a mut CssEngine);
 
 impl StyleResolver for StyloRuntimeResolver<'_> {
     fn add_stylesheet(&mut self, origin: StyleSheetOrigin, css: &str) -> StyleSheetHandle {
@@ -64,7 +64,7 @@ impl StyleResolver for StyloRuntimeResolver<'_> {
         self.0.remove_stylesheet(handle)
     }
 
-    fn apply_mutation(&mut self, mutation: StyloDomMutation) {
+    fn apply_mutation(&mut self, mutation: CssDomMutation) {
         self.0.apply_mutation(mutation);
     }
 
@@ -86,14 +86,14 @@ impl StyleResolver for StyloRuntimeResolver<'_> {
 
     fn set_container_size(
         &mut self,
-        node: StyloNodeId,
+        node: CssNodeId,
         width: Option<f32>,
         height: Option<f32>,
     ) -> bool {
         self.0.set_container_size(node, width, height)
     }
 
-    fn container_type_axes(&self, node: StyloNodeId) -> (bool, bool) {
+    fn container_type_axes(&self, node: CssNodeId) -> (bool, bool) {
         self.0.container_type_axes(node)
     }
 
@@ -101,19 +101,19 @@ impl StyleResolver for StyloRuntimeResolver<'_> {
         self.0.restyle()
     }
 
-    fn layout_style(&self, node: StyloNodeId) -> Option<LayoutStyle> {
+    fn layout_style(&self, node: CssNodeId) -> Option<LayoutStyle> {
         self.0.layout_style(node)
     }
 
-    fn paint_style(&self, node: StyloNodeId) -> Option<PaintStyle> {
+    fn paint_style(&self, node: CssNodeId) -> Option<PaintStyle> {
         self.0.paint_style(node)
     }
 
-    fn text_style(&self, node: StyloNodeId) -> Option<(TextStyle, krui_style::InheritedTextProps)> {
+    fn text_style(&self, node: CssNodeId) -> Option<(TextStyle, krui_style::InheritedTextProps)> {
         self.0.text_style(node)
     }
 
-    fn compiled_style(&self, node: StyloNodeId) -> Option<CompiledStyle> {
+    fn compiled_style(&self, node: CssNodeId) -> Option<CompiledStyle> {
         let layout = self.0.layout_style(node)?;
         let (text, _) = self.0.text_style(node)?;
         let paint = self.0.paint_style(node)?;
@@ -125,7 +125,7 @@ impl StyleResolver for StyloRuntimeResolver<'_> {
     }
 }
 
-type ContainerUpdate = (NodeId, StyloNodeId, Option<f32>, Option<f32>, bool);
+type ContainerUpdate = (NodeId, CssNodeId, Option<f32>, Option<f32>, bool);
 
 fn collect_container_updates(inner: &ViewTreeInner) -> Vec<ContainerUpdate> {
     inner

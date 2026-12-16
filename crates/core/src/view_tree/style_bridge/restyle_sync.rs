@@ -11,10 +11,8 @@ use crate::view_tree::transitions_layout::{
     apply_effective_node_layout_to_taffy, commit_node_layout_transition,
 };
 use crate::view_tree::{NodeId, ViewTreeInner};
+use krui_css_engine::{CssDomMutation, CssNodeId, ElementAttr, ElementNamespace, StyleDamage};
 use krui_style::{DisplayMode, LayoutStyle, PaintStyle, PositionMode, TextStyle};
-use krui_stylo_bridge::{
-    ElementAttr, ElementNamespace, StyloDamage, StyloDomMutation, StyloNodeId,
-};
 
 pub(crate) use crate::view_tree::pseudo_sync::compute_dom_element_state;
 
@@ -52,7 +50,7 @@ pub(crate) fn sync_stylo_children_for_container(
         inner
             .style
             .stylo_mut()
-            .apply_mutation(StyloDomMutation::InsertBefore {
+            .apply_mutation(CssDomMutation::InsertBefore {
                 parent: stylo_parent,
                 child,
                 before: next_sibling,
@@ -64,7 +62,7 @@ pub(crate) fn sync_stylo_children_for_container(
 fn collect_stylo_children_flat(
     inner: &ViewTreeInner,
     child_ids: &[NodeId],
-    out: &mut Vec<StyloNodeId>,
+    out: &mut Vec<CssNodeId>,
 ) {
     for &cid in child_ids {
         let Some(cn) = inner.node(cid) else {
@@ -145,7 +143,7 @@ pub(crate) fn sync_node_attrs_to_stylo(inner: &mut ViewTreeInner, node_id: NodeI
         inner
             .style
             .stylo_mut()
-            .apply_mutation(StyloDomMutation::SetTag {
+            .apply_mutation(CssDomMutation::SetTag {
                 node: stylo_id,
                 tag_name: tag,
                 namespace: ElementNamespace::Html,
@@ -165,7 +163,7 @@ pub(crate) fn sync_node_attrs_to_stylo(inner: &mut ViewTreeInner, node_id: NodeI
     inner
         .style
         .stylo_mut()
-        .apply_mutation(StyloDomMutation::SetAttributes {
+        .apply_mutation(CssDomMutation::SetAttributes {
             node: stylo_id,
             attrs,
         });
@@ -191,7 +189,7 @@ pub(crate) fn notify_selector_state_change(inner: &mut ViewTreeInner, node_id: N
                 inner
                     .style
                     .stylo_mut()
-                    .apply_mutation(StyloDomMutation::SetState {
+                    .apply_mutation(CssDomMutation::SetState {
                         node: sid,
                         state: next_state,
                     });
@@ -246,13 +244,13 @@ pub(crate) fn flush_pending_restyle(inner: &mut ViewTreeInner) {
 fn extract_stylo_node_styles(
     inner: &ViewTreeInner,
     vid: NodeId,
-    sid: StyloNodeId,
+    sid: CssNodeId,
     is_synthetic: bool,
 ) -> (
     PaintStyle,
     TextStyle,
     LayoutStyle,
-    Option<krui_stylo_bridge::BoxMeta>,
+    Option<krui_css_engine::BoxMeta>,
     bool,
 ) {
     let stylo_paint_opt = inner.style.stylo().paint_style(sid);
@@ -287,7 +285,7 @@ fn extract_stylo_node_styles(
     (paint, text, layout, meta, stylo_paint_opt.is_some())
 }
 
-fn apply_stylo_node_damage(inner: &mut ViewTreeInner, sid: StyloNodeId, dmg: StyloDamage) {
+fn apply_stylo_node_damage(inner: &mut ViewTreeInner, sid: CssNodeId, dmg: StyleDamage) {
     let Some(vid) = inner.style.view_for_stylo(sid) else {
         return;
     };
@@ -335,7 +333,7 @@ fn apply_stylo_node_damage(inner: &mut ViewTreeInner, sid: StyloNodeId, dmg: Sty
         commit_node_transitions_from_style(inner, vid);
     }
 
-    if dmg == StyloDamage::Relayout {
+    if dmg == StyleDamage::Relayout {
         commit_relayout_damage(
             inner,
             vid,
@@ -348,7 +346,7 @@ fn apply_stylo_node_damage(inner: &mut ViewTreeInner, sid: StyloNodeId, dmg: Sty
             has_layout_slot,
         );
     }
-    if text_changed || dmg == StyloDamage::Relayout {
+    if text_changed || dmg == StyleDamage::Relayout {
         sync_node_text_context(inner, vid);
     }
     if has_stylo_paint {
@@ -373,12 +371,12 @@ fn apply_stylo_node_damage(inner: &mut ViewTreeInner, sid: StyloNodeId, dmg: Sty
 fn write_styled_fields(
     inner: &mut ViewTreeInner,
     vid: NodeId,
-    dmg: StyloDamage,
+    dmg: StyleDamage,
     has_layout_slot: bool,
     paint: PaintStyle,
     text: TextStyle,
     layout: LayoutStyle,
-    meta: Option<krui_stylo_bridge::BoxMeta>,
+    meta: Option<krui_css_engine::BoxMeta>,
 ) -> (
     (DisplayMode, PositionMode),
     LayoutStyle,
@@ -403,7 +401,7 @@ fn write_styled_fields(
     }
     node.style.paint = paint;
     node.style.text = text;
-    if dmg == StyloDamage::Relayout && !has_layout_slot {
+    if dmg == StyleDamage::Relayout && !has_layout_slot {
         node.style.layout = layout;
     } else {
         if let (Some(prev_edges), Some(next_edges)) =

@@ -6,15 +6,14 @@ use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 #[cfg(not(target_arch = "wasm32"))]
 use krui_signals::{spawn_tokio_task, tokio_handle};
 use krui_signals::{Effect, Scope};
+#[cfg(not(target_arch = "wasm32"))]
+use krui_ui_types::MAX_SVG_ASSET_BYTES;
 use krui_ui_types::{
     decode_svg_data_uri, is_remote_url, parse_svg_markup_to_template, AssetLoader,
-    MAX_SVG_ASSET_BYTES,
 };
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
-#[cfg(not(target_arch = "wasm32"))]
-use std::rc::Weak;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 impl ViewTree {
@@ -222,9 +221,13 @@ fn spawn_svg_load_task(
     _node_id: NodeId,
     _req_seq: u64,
     _trimmed: String,
-    _target: SvgFetchTarget,
+    target: SvgFetchTarget,
     _loader: Option<Arc<dyn AssetLoader>>,
 ) {
+    match target {
+        SvgFetchTarget::Remote(_url) => {}
+        SvgFetchTarget::Local(_path) => {}
+    }
     load_scope.dispose();
 }
 
