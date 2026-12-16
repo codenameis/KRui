@@ -126,6 +126,39 @@ fn compute_sc_in_child_clip(
         }))
 }
 
+fn subtree_culled_by_point(
+    inner: &ViewTreeInner,
+    node_id: NodeId,
+    env: &StackEnv,
+    pt: (f32, f32),
+) -> bool {
+    if env.parent_3d.is_some() || env.affine != Affine2::IDENTITY {
+        return false;
+    }
+    let Some(node) = inner.node(node_id) else {
+        return false;
+    };
+    if !node.alive()
+        || node.is_anchor()
+        || node.has_fixed_or_top_layer_descendant()
+        || node.has_unbounded_visual()
+        || matches!(
+            node.style.layout.position,
+            PositionMode::Fixed | PositionMode::Sticky
+        )
+        || (env.any_top_layer && is_top_layer_node(inner, node_id))
+    {
+        return false;
+    }
+    let b = inner.subtree_visual_bounds(node_id);
+    if b.width == 0.0 && b.height == 0.0 && b.x == 0.0 && b.y == 0.0 {
+        return false;
+    }
+    let sx = b.x - env.scroll.0;
+    let sy = b.y - env.scroll.1;
+    pt.0 < sx - 2.0 || pt.0 > sx + b.width + 2.0 || pt.1 < sy - 2.0 || pt.1 > sy + b.height + 2.0
+}
+
 fn prepare_sc_hit_node(
     inner: &ViewTreeInner,
     node_id: NodeId,
@@ -207,6 +240,9 @@ fn hit_test_stacking_context(
     pt: (f32, f32),
     filter: HitFilter,
 ) -> Option<PointerHit> {
+    if !is_top_layer && subtree_culled_by_point(inner, node_id, &env, pt) {
+        return None;
+    }
     let prep = prepare_sc_hit_node(inner, node_id, env, is_top_layer, pt)?;
     let n = inner.node(node_id)?;
     let child_base_scroll = (
@@ -263,7 +299,7 @@ fn hit_test_stacking_context(
         crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, node_id);
     let mut parts = HitScParts::default();
     if prep.in_child_clip && !cv_skipped {
-        collect_hit_sc_parts(inner, &n.children, child_env, &mut parts);
+        collect_hit_sc_parts(inner, &n.children, child_env, pt, &mut parts);
     }
     resolve_sc_reverse_hit(
         inner,
@@ -358,10 +394,14 @@ fn collect_hit_sc_parts(
     inner: &ViewTreeInner,
     children: &[NodeId],
     env: StackEnv,
+    pt: (f32, f32),
     parts: &mut HitScParts,
 ) {
     for &cid in children {
         if is_top_layer_node(inner, cid) || is_node_semantically_hidden(inner, cid) {
+            continue;
+        }
+        if subtree_culled_by_point(inner, cid, &env, pt) {
             continue;
         }
         let Some(n) = inner.node(cid) else { continue };
@@ -369,9 +409,7 @@ fn collect_hit_sc_parts(
             continue;
         }
         if n.is_anchor() || n.style.layout.display == DisplayMode::Contents {
-            if n.is_anchor() || n.style.layout.display == DisplayMode::Contents {
-                collect_hit_sc_parts(inner, &n.children, env, parts);
-            }
+            collect_hit_sc_parts(inner, &n.children, env, pt, parts);
             continue;
         }
         if n.style.layout.display == DisplayMode::None {
@@ -431,7 +469,7 @@ fn collect_hit_sc_parts(
             parent_is_flex_or_grid: is_flex_or_grid(n.style.layout.display),
             ..env
         };
-        collect_hit_sc_parts(inner, &n.children, next_env, parts);
+        collect_hit_sc_parts(inner, &n.children, next_env, pt, parts);
     }
 }
 
@@ -442,7 +480,10 @@ fn hit_test_non_sc_inflow_child(
     pt: (f32, f32),
     filter: HitFilter,
 ) -> Option<PointerHit> {
-    if is_top_layer_node(inner, nid) || is_node_semantically_hidden(inner, nid) {
+    if is_top_layer_node(inner, nid)
+        || is_node_semantically_hidden(inner, nid)
+        || subtree_culled_by_point(inner, nid, &env, pt)
+    {
         return None;
     }
     let n = inner.node(nid)?;
@@ -494,6 +535,9 @@ fn hit_test_non_sc_inflow_node(
     pt: (f32, f32),
     filter: HitFilter,
 ) -> Option<PointerHit> {
+    if subtree_culled_by_point(inner, nid, &env, pt) {
+        return None;
+    }
     let n = inner.node(nid)?;
     let (eff_op, eff_tf, w_rect, eff_paint, is_shielding) = compute_node_hit_geometry(
         inner,
@@ -543,4 +587,98 @@ fn hit_test_non_sc_inflow_node(
         (is_scroll, is_shielding, child_occ),
         (env.clip, eff_tf, w_rect, &eff_paint),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::PaintScene;
+    use crate::view_tree::ViewTree;
+    use krui_style::{BoxShadow, Color, CompiledStyle, Dimension};
+
+    fn abs_card_style(x: f32, y: f32, pos: PositionMode) -> CompiledStyle {
+        let mut s = CompiledStyle::default();
+        s.layout.position = pos;
+        s.layout.width = Dimension::Px(80.0);
+        s.layout.height = Dimension::Px(40.0);
+        s.layout.inset.left = krui_style::Dimension::Px(x);
+        s.layout.inset.top = krui_style::Dimension::Px(y);
+        s.paint.background_color = Color::WHITE;
+        s.paint.box_shadow = Some(BoxShadow {
+            offset_x: 0.0,
+            offset_y: 4.0,
+            blur_radius: 12.0,
+            spread_radius: 0.0,
+            color: Color::BLACK,
+            inset: false,
+        });
+        s
+    }
+
+    #[test]
+    fn hit_test_culls_offscreen_shadow_subtrees_but_preserves_fixed_descendants() {
+        let mut tree = ViewTree::new();
+        let mut root_s = CompiledStyle::default();
+        root_s.layout.width = Dimension::Px(300.0);
+        root_s.layout.height = Dimension::Px(300.0);
+        let root =
+            tree.create_compiled_node(None, "div", None, None, root_s, false, false, false, false);
+        let off_plain = tree.create_compiled_node(
+            Some(root),
+            "button",
+            None,
+            None,
+            abs_card_style(2000.0, 2000.0, PositionMode::Absolute),
+            true,
+            false,
+            false,
+            false,
+        );
+        let off_with_fixed = tree.create_compiled_node(
+            Some(root),
+            "button",
+            None,
+            None,
+            abs_card_style(2200.0, 2200.0, PositionMode::Absolute),
+            true,
+            false,
+            false,
+            false,
+        );
+        let fixed = tree.create_compiled_node(
+            Some(off_with_fixed),
+            "button",
+            None,
+            None,
+            abs_card_style(10.0, 10.0, PositionMode::Fixed),
+            true,
+            false,
+            false,
+            false,
+        );
+        let mut scene = PaintScene::new(300, 300, Color::TRANSPARENT);
+        let _ = tree.build_paint_scene_with_damage_into(300, 300, &mut scene);
+        let inner = tree.inner.borrow();
+        let root_env = StackEnv::top_layer((0.0, 0.0), Affine2::IDENTITY);
+        assert!(!inner
+            .node(off_plain)
+            .expect("off_plain")
+            .has_unbounded_visual());
+        assert!(subtree_culled_by_point(
+            &inner,
+            off_plain,
+            &root_env,
+            (20.0, 20.0)
+        ));
+        assert!(!subtree_culled_by_point(
+            &inner,
+            off_with_fixed,
+            &root_env,
+            (20.0, 20.0)
+        ));
+        assert_eq!(
+            hit_test_stacked_scene(&inner, 20.0, 20.0, HitFilter::Interactive),
+            Some(fixed)
+        );
+    }
 }

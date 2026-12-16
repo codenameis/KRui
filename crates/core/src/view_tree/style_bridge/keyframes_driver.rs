@@ -247,7 +247,7 @@ fn apply_layout_if_changed(
         if node.style.layout == target {
             return false;
         }
-        node.style.layout = target;
+        std::rc::Rc::make_mut(&mut node.style).layout = target;
         node.set_text_dirty(true);
         taffy_upd = node.taffy_node;
     }

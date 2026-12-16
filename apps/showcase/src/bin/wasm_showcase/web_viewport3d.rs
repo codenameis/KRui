@@ -63,6 +63,13 @@ fn bind_camera_render_effect(
         let Some(h) = br.viewport3d_handles() else {
             return;
         };
+        if !h.orbit_yaw.is_alive()
+            || !h.orbit_pitch.is_alive()
+            || !h.orbit_dist.is_alive()
+            || !h.model_scale.is_alive()
+        {
+            return;
+        }
         let yaw = h.orbit_yaw.get();
         let pitch = h.orbit_pitch.get();
         let dist = h.orbit_dist.get();
@@ -123,7 +130,10 @@ fn create_slot_canvas(slot_el: &web_sys::Element) -> Option<web_sys::HtmlCanvasE
         .ok()?
         .dyn_into::<web_sys::HtmlCanvasElement>()
         .ok()?;
-    let _ = canvas.set_attribute("style", "width:100%;height:100%;display:block;");
+    let _ = canvas.set_attribute(
+        "style",
+        "width:100%;height:100%;display:block;pointer-events:none;",
+    );
     slot_el.set_inner_html("");
     let _ = slot_el.append_child(&canvas);
     Some(canvas)

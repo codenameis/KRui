@@ -53,7 +53,11 @@ impl ShowcaseRuntimeBridge {
     /// Returns a cloned handle to the currently mounted [`Chart3dController`], if any.
     #[must_use]
     pub fn chart3d_controller(&self) -> Option<Chart3dController> {
-        self.active_chart3d.borrow().clone()
+        self.active_chart3d
+            .borrow()
+            .as_ref()
+            .filter(|c| c.camera.is_alive() && c.spec.is_alive() && c.theme.is_alive())
+            .cloned()
     }
 
     /// Registers the active 3D viewport signal bundle when the 3D stage mounts.
@@ -220,4 +224,31 @@ fn sync_camera_readout_signal(h: &Viewport3dHostHandles, yaw: f32) {
     h.camera_readout.set(format!(
         "Yaw {yaw:.0}° · Pitch {pitch:.0}° · Zoom {dist:.2} · Scale {scale:.2}x (드래그 회전 / 휠 줌)"
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krui::charts::{Chart3dDataset, Chart3dSpec, ChartTheme};
+    use krui::{ReactiveSession, Scope};
+
+    #[test]
+    fn chart3d_controller_returns_none_after_owner_scope_disposal() {
+        let sess = ReactiveSession::new();
+        sess.enter(|| {
+            let bridge = ShowcaseRuntimeBridge::new();
+            let scope = Scope::new();
+            scope.run(|| {
+                let ctrl = Chart3dController::new(
+                    Chart3dSpec::default(),
+                    Chart3dDataset::default(),
+                    ChartTheme::default(),
+                );
+                bridge.set_chart3d_controller(Some(ctrl));
+            });
+            assert!(bridge.chart3d_controller().is_some());
+            scope.dispose();
+            assert!(bridge.chart3d_controller().is_none());
+        });
+    }
 }

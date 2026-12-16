@@ -4,8 +4,9 @@ use crate::backend::{DomEventCallback, DomEventKind, DomNodeId};
 use crate::tree::WebDomTree;
 use krui_signals::{Effect, ReactiveSession};
 use krui_ui_types::{
-    CanvasDraw, ClickBinding, ClickTarget, InputTarget, PointerTarget, SvgVectorTemplate,
-    WheelTarget,
+    CanvasDraw, ClickBinding, ClickTarget, InputTarget, KeydownOutcome, LongPressEvent,
+    LongPressHandler, LongPressTarget, PinchEvent, PinchHandler, PinchTarget, PointerTarget,
+    SvgVectorTemplate, SwipeEvent, SwipeHandler, SwipeTarget, WheelTarget,
 };
 use std::rc::Rc;
 
@@ -150,6 +151,75 @@ impl WebDomTree {
                 session.enter(move || f(ev))
             })),
         );
+    }
+
+    /// Attaches an `onswipe` gesture handler on `id`.
+    pub fn set_on_swipe(&mut self, id: DomNodeId, handler: impl SwipeTarget) {
+        let session = session_of(self);
+        let cb = handler.into_swipe_fn();
+        self.inner.borrow_mut().backend.add_event_listener(
+            id,
+            DomEventKind::Swipe,
+            DomEventCallback::Swipe(Rc::new(move |ev| {
+                let f = Rc::clone(&cb);
+                session.enter(move || f(ev))
+            })),
+        );
+    }
+
+    /// Attaches an event-receiving `onswipe` handler (`Fn(SwipeEvent) -> R`).
+    pub fn set_on_swipe_event<F, R>(&mut self, id: DomNodeId, callback: F)
+    where
+        F: Fn(SwipeEvent) -> R + 'static,
+        R: KeydownOutcome + 'static,
+    {
+        self.set_on_swipe(id, SwipeHandler::new(callback));
+    }
+
+    /// Attaches an `onpinch` gesture handler on `id`.
+    pub fn set_on_pinch(&mut self, id: DomNodeId, handler: impl PinchTarget) {
+        let session = session_of(self);
+        let cb = handler.into_pinch_fn();
+        self.inner.borrow_mut().backend.add_event_listener(
+            id,
+            DomEventKind::Pinch,
+            DomEventCallback::Pinch(Rc::new(move |ev| {
+                let f = Rc::clone(&cb);
+                session.enter(move || f(ev))
+            })),
+        );
+    }
+
+    /// Attaches an event-receiving `onpinch` handler (`Fn(PinchEvent) -> R`).
+    pub fn set_on_pinch_event<F, R>(&mut self, id: DomNodeId, callback: F)
+    where
+        F: Fn(PinchEvent) -> R + 'static,
+        R: KeydownOutcome + 'static,
+    {
+        self.set_on_pinch(id, PinchHandler::new(callback));
+    }
+
+    /// Attaches an `onlongpress` gesture handler on `id`.
+    pub fn set_on_long_press(&mut self, id: DomNodeId, handler: impl LongPressTarget) {
+        let session = session_of(self);
+        let cb = handler.into_long_press_fn();
+        self.inner.borrow_mut().backend.add_event_listener(
+            id,
+            DomEventKind::LongPress,
+            DomEventCallback::LongPress(Rc::new(move |ev| {
+                let f = Rc::clone(&cb);
+                session.enter(move || f(ev))
+            })),
+        );
+    }
+
+    /// Attaches an event-receiving `onlongpress` handler (`Fn(LongPressEvent) -> R`).
+    pub fn set_on_long_press_event<F, R>(&mut self, id: DomNodeId, callback: F)
+    where
+        F: Fn(LongPressEvent) -> R + 'static,
+        R: KeydownOutcome + 'static,
+    {
+        self.set_on_long_press(id, LongPressHandler::new(callback));
     }
 
     /// Attaches a `scroll` handler on `id`.

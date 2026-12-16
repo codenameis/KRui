@@ -1,7 +1,12 @@
 //! Touch gesture recognition (slop threshold vs tap, drag scrolling, and inertial fling).
 
+use crate::view_tree::dom::sparse_tables::EventListeners;
+use crate::view_tree::pointer_events::compute_node_local_coords;
 use crate::view_tree::ViewTree;
-use krui_signals::{FrameClock, Scope};
+use krui_signals::{batch, FrameClock, Scope};
+use krui_ui_types::{
+    LongPressEvent, Mods, MultiTouchRecognizer, PinchEvent, RecognizedGesture, SwipeEvent,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -40,7 +45,7 @@ struct ActiveFling {
     state: Rc<RefCell<FlingState>>,
 }
 
-/// Per-`ViewTree` single-pointer touch drag & inertial fling tracker.
+/// Per-`ViewTree` single- and multi-pointer touch drag, fling, swipe, pinch, and long-press tracker.
 #[derive(Default)]
 pub(crate) struct TouchTracker {
     active_pointer: Option<u64>,
@@ -49,6 +54,8 @@ pub(crate) struct TouchTracker {
     scrolled: bool,
     velocity_y: f32,
     fling: Option<ActiveFling>,
+    recognizer: MultiTouchRecognizer,
+    clock_ms: u64,
 }
 
 impl Drop for TouchTracker {
@@ -74,7 +81,16 @@ impl TouchTracker {
         self.active_pointer = None;
         self.scrolled = false;
         self.velocity_y = 0.0;
+        self.recognizer.reset();
         self.cancel_fling();
+    }
+
+    fn advance_clock_ms(&mut self, dt_seconds: f32) -> u64 {
+        if dt_seconds.is_finite() && dt_seconds > 0.0 {
+            let delta = (dt_seconds * 1000.0).round().max(1.0) as u64;
+            self.clock_ms = self.clock_ms.saturating_add(delta);
+        }
+        self.clock_ms
     }
 
     fn clear_matching_fling(&mut self, target: &Rc<RefCell<FlingState>>) {
@@ -131,31 +147,94 @@ impl ViewTree {
             return false;
         }
         match phase {
-            TouchPhaseKind::Started => self.handle_touch_started(pointer_id, x, y),
+            TouchPhaseKind::Started => self.handle_touch_started(pointer_id, x, y, dt_seconds),
             TouchPhaseKind::Moved => self.handle_touch_moved(pointer_id, x, y, dt_seconds),
-            TouchPhaseKind::Ended => self.handle_touch_ended(clock, pointer_id, x, y),
+            TouchPhaseKind::Ended => self.handle_touch_ended(clock, pointer_id, x, y, dt_seconds),
             TouchPhaseKind::Cancelled => self.handle_touch_cancelled(pointer_id),
         }
     }
 
-    fn handle_touch_started(&mut self, pointer_id: u64, x: f32, y: f32) -> bool {
-        {
+    /// Polls elapsed stationary touch time `dt_seconds` and dispatches `onlongpress` when threshold is met.
+    pub fn poll_touch_long_press(&mut self, dt_seconds: f32) -> bool {
+        let lp = {
+            let mut inner = self.inner.borrow_mut();
+            let touch = inner.interaction.touch_mut();
+            let now_ms = touch.advance_clock_ms(dt_seconds);
+            touch.recognizer.poll_long_press(now_ms, Mods::default())
+        };
+        if let Some(RecognizedGesture::LongPress(ev)) = lp {
+            return dispatch_long_press_event(self, ev);
+        }
+        false
+    }
+
+    fn handle_touch_started(&mut self, pointer_id: u64, x: f32, y: f32, dt_seconds: f32) -> bool {
+        let (is_primary, gesture) = {
             let mut inner = self.inner.borrow_mut();
             let touch = inner.interaction.touch_mut();
             touch.cancel_fling();
-            if touch.active_pointer.is_some() {
-                return false;
+            let now_ms = touch.advance_clock_ms(dt_seconds);
+            let gesture = touch
+                .recognizer
+                .pointer_down(pointer_id, x, y, now_ms, Mods::default());
+            if matches!(gesture, Some(RecognizedGesture::Pinch(_))) {
+                touch.active_pointer = None;
+                touch.scrolled = false;
+                touch.velocity_y = 0.0;
+                (false, gesture)
+            } else if touch.active_pointer.is_some() {
+                (false, gesture)
+            } else {
+                touch.active_pointer = Some(pointer_id);
+                touch.start_pos = (x, y);
+                touch.last_pos = (x, y);
+                touch.scrolled = false;
+                touch.velocity_y = 0.0;
+                (true, gesture)
             }
-            touch.active_pointer = Some(pointer_id);
-            touch.start_pos = (x, y);
-            touch.last_pos = (x, y);
-            touch.scrolled = false;
-            touch.velocity_y = 0.0;
+        };
+        if let Some(RecognizedGesture::Pinch(ev)) = gesture {
+            return dispatch_pinch_event(self, ev);
         }
-        self.dispatch_pointer_down(x, y)
+        if is_primary {
+            self.dispatch_pointer_down(x, y)
+        } else {
+            false
+        }
     }
 
     fn handle_touch_moved(&mut self, pointer_id: u64, x: f32, y: f32, dt_seconds: f32) -> bool {
+        let gesture = {
+            let mut inner = self.inner.borrow_mut();
+            let touch = inner.interaction.touch_mut();
+            let now_ms = touch.advance_clock_ms(dt_seconds);
+            touch
+                .recognizer
+                .pointer_move(pointer_id, x, y, now_ms, Mods::default())
+        };
+        if let Some(RecognizedGesture::Pinch(ev)) = gesture {
+            return dispatch_pinch_event(self, ev);
+        }
+        if self
+            .inner
+            .borrow()
+            .interaction
+            .touch()
+            .recognizer
+            .is_pinching()
+        {
+            return false;
+        }
+        self.handle_single_touch_drag_move(pointer_id, x, y, dt_seconds)
+    }
+
+    fn handle_single_touch_drag_move(
+        &mut self,
+        pointer_id: u64,
+        x: f32,
+        y: f32,
+        dt_seconds: f32,
+    ) -> bool {
         let (direct_mode, crossed_slop, dy, is_scrolling) = {
             let mut inner = self.inner.borrow_mut();
             if inner.interaction.touch().active_pointer != Some(pointer_id) {
@@ -214,50 +293,150 @@ impl ViewTree {
         pointer_id: u64,
         x: f32,
         y: f32,
+        dt_seconds: f32,
     ) -> bool {
-        let (matched, was_scrolled, fling_v) = {
+        let (gesture, matched, was_scrolled, fling_v) = {
             let mut inner = self.inner.borrow_mut();
             let touch = inner.interaction.touch_mut();
+            let now_ms = touch.advance_clock_ms(dt_seconds);
+            let gesture = touch
+                .recognizer
+                .pointer_up(pointer_id, x, y, now_ms, Mods::default());
             if touch.active_pointer != Some(pointer_id) {
-                return false;
-            }
-            touch.active_pointer = None;
-            let was_scrolled = touch.scrolled;
-            let v = touch.velocity_y;
-            touch.scrolled = false;
-            touch.velocity_y = 0.0;
-            if was_scrolled {
-                if let Some(pid) = inner.interaction.clear_on_touch_scroll() {
-                    crate::view_tree::sync::notify_selector_state_change(&mut inner, pid);
+                (gesture, false, false, 0.0)
+            } else {
+                touch.active_pointer = None;
+                let was_scrolled = touch.scrolled;
+                let v = touch.velocity_y;
+                touch.scrolled = false;
+                touch.velocity_y = 0.0;
+                if was_scrolled {
+                    if let Some(pid) = inner.interaction.clear_on_touch_scroll() {
+                        crate::view_tree::sync::notify_selector_state_change(&mut inner, pid);
+                    }
+                    inner.mark_dirty();
                 }
-                inner.mark_dirty();
+                (gesture, true, was_scrolled, v)
             }
-            (true, was_scrolled, v)
         };
+        let mut swipe_consumed = false;
+        match gesture {
+            Some(RecognizedGesture::Pinch(ev)) => return dispatch_pinch_event(self, ev),
+            Some(RecognizedGesture::Swipe(ev)) => {
+                swipe_consumed = dispatch_swipe_event(self, ev);
+            }
+            _ => {}
+        }
         if !matched {
-            return false;
+            return swipe_consumed;
         }
         if !was_scrolled {
-            return self.dispatch_pointer_up_at(x, y);
+            return self.dispatch_pointer_up_at(x, y) || swipe_consumed;
         }
-        if fling_v.abs() >= MIN_FLING_SPEED_PX_PER_SEC {
+        if !swipe_consumed && fling_v.abs() >= MIN_FLING_SPEED_PX_PER_SEC {
             spawn_touch_fling(self, clock, x, y, fling_v);
         }
         true
     }
 
     fn handle_touch_cancelled(&mut self, pointer_id: u64) -> bool {
-        let mut inner = self.inner.borrow_mut();
-        if inner.interaction.touch().active_pointer != Some(pointer_id) {
+        let (gesture, primary_cancelled) = {
+            let mut inner = self.inner.borrow_mut();
+            let touch = inner.interaction.touch_mut();
+            let gesture = touch.recognizer.pointer_cancel(pointer_id, Mods::default());
+            if touch.active_pointer == Some(pointer_id) {
+                touch.reset();
+                if let Some(pid) = inner.interaction.clear_on_touch_scroll() {
+                    crate::view_tree::sync::notify_selector_state_change(&mut inner, pid);
+                }
+                inner.mark_dirty();
+                (gesture, true)
+            } else {
+                (gesture, false)
+            }
+        };
+        if let Some(RecognizedGesture::Pinch(ev)) = gesture {
+            let _ = dispatch_pinch_event(self, ev);
+            return true;
+        }
+        primary_cancelled
+    }
+}
+
+fn dispatch_bubble_gesture<E: Copy>(
+    tree: &ViewTree,
+    (x, y): (f32, f32),
+    has_any: fn(&EventListeners) -> bool,
+    extract: fn(&EventListeners) -> Option<Rc<dyn Fn(E) -> bool>>,
+    with_local: impl Fn(f32, f32) -> E,
+) -> bool {
+    let chain: Vec<(Rc<dyn Fn(E) -> bool>, E)> = {
+        let inner = tree.inner.borrow();
+        if !inner.dom.sparse().listeners.values().any(has_any) {
             return false;
         }
-        inner.interaction.touch_mut().reset();
-        if let Some(pid) = inner.interaction.clear_on_touch_scroll() {
-            crate::view_tree::sync::notify_selector_state_change(&mut inner, pid);
+        let mut out = Vec::new();
+        let mut cur = crate::view_tree::hit_test::hit_test_any_node(&inner, x, y);
+        while let Some(nid) = cur {
+            let Some(node) = inner.node(nid) else { break };
+            if !node.is_disabled() {
+                if let Some(cb) = inner.listeners(nid).and_then(extract) {
+                    let (lx, ly) = compute_node_local_coords(&inner, nid, x, y);
+                    out.push((cb, with_local(lx, ly)));
+                }
+            }
+            cur = node.parent;
         }
-        inner.mark_dirty();
-        true
+        out
+    };
+    for (cb, ev) in chain {
+        if batch(|| cb(ev)) {
+            return true;
+        }
     }
+    false
+}
+
+fn dispatch_swipe_event(tree: &ViewTree, ev: SwipeEvent) -> bool {
+    dispatch_bubble_gesture(
+        tree,
+        (ev.x, ev.y),
+        |l| l.on_swipe.is_some(),
+        |l| l.on_swipe.clone(),
+        |lx, ly| SwipeEvent {
+            local_x: lx,
+            local_y: ly,
+            ..ev
+        },
+    )
+}
+
+fn dispatch_pinch_event(tree: &ViewTree, ev: PinchEvent) -> bool {
+    dispatch_bubble_gesture(
+        tree,
+        (ev.center_x, ev.center_y),
+        |l| l.on_pinch.is_some(),
+        |l| l.on_pinch.clone(),
+        |lx, ly| PinchEvent {
+            local_center_x: lx,
+            local_center_y: ly,
+            ..ev
+        },
+    )
+}
+
+fn dispatch_long_press_event(tree: &ViewTree, ev: LongPressEvent) -> bool {
+    dispatch_bubble_gesture(
+        tree,
+        (ev.x, ev.y),
+        |l| l.on_long_press.is_some(),
+        |l| l.on_long_press.clone(),
+        |lx, ly| LongPressEvent {
+            local_x: lx,
+            local_y: ly,
+            ..ev
+        },
+    )
 }
 
 fn spawn_touch_fling(tree: &ViewTree, clock: &mut FrameClock, x: f32, y: f32, velocity_y: f32) {
@@ -314,4 +493,85 @@ fn spawn_touch_fling(tree: &ViewTree, clock: &mut FrameClock, x: f32, y: f32, ve
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krui_style::{CompiledStyle, Dimension, DisplayMode, FlexDirection};
+    use krui_ui_types::events::{LongPressHandler, PinchHandler, SwipeHandler};
+    use krui_ui_types::gestures::{GesturePhase, SwipeDirection};
+    use std::cell::Cell;
+
+    fn make_gesture_tree() -> (ViewTree, crate::NodeId, FrameClock) {
+        let mut tree = ViewTree::new();
+        let mut style = CompiledStyle::default();
+        style.layout.display = DisplayMode::Flex;
+        style.layout.flex_direction = FlexDirection::Column;
+        style.layout.width = Dimension::Px(400.0);
+        style.layout.height = Dimension::Px(400.0);
+        let root =
+            tree.create_compiled_node(None, "div", None, None, style, false, false, false, false);
+        let _ = tree.build_paint_scene(400, 400);
+        (tree, root, FrameClock::new())
+    }
+
+    #[test]
+    fn touch_dispatches_pinch_swipe_and_long_press_with_local_coords() {
+        let _sess = krui_signals::ReactiveSession::new().enter(|| {
+            let (mut tree, root, mut clock) = make_gesture_tree();
+            let pinch_phases: Rc<RefCell<Vec<(GesturePhase, f32)>>> =
+                Rc::new(RefCell::new(Vec::new()));
+            let swipes: Rc<RefCell<Vec<SwipeDirection>>> = Rc::new(RefCell::new(Vec::new()));
+            let long_presses = Rc::new(Cell::new(0u32));
+
+            let p_log = Rc::clone(&pinch_phases);
+            tree.set_on_pinch(
+                root,
+                PinchHandler::new(move |ev: PinchEvent| {
+                    p_log.borrow_mut().push((ev.phase, ev.scale));
+                    true
+                }),
+            );
+            let s_log = Rc::clone(&swipes);
+            tree.set_on_swipe(
+                root,
+                SwipeHandler::new(move |ev: SwipeEvent| {
+                    s_log.borrow_mut().push(ev.direction);
+                    true
+                }),
+            );
+            let lp_cnt = Rc::clone(&long_presses);
+            tree.set_on_long_press(
+                root,
+                LongPressHandler::new(move |ev: LongPressEvent| {
+                    assert!((ev.local_x - 150.0).abs() < 1.0);
+                    lp_cnt.set(lp_cnt.get() + 1);
+                    true
+                }),
+            );
+
+            tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Started, 100.0, 200.0, 0.01);
+            tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Started, 200.0, 200.0, 0.01);
+            tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Moved, 300.0, 200.0, 0.02);
+            tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Ended, 300.0, 200.0, 0.02);
+            tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Ended, 100.0, 200.0, 0.02);
+            let phases = pinch_phases.borrow();
+            assert_eq!(phases.first().map(|p| p.0), Some(GesturePhase::Start));
+            assert!(phases
+                .iter()
+                .any(|p| p.0 == GesturePhase::Update && p.1 > 1.5));
+            assert_eq!(phases.last().map(|p| p.0), Some(GesturePhase::End));
+
+            tree.dispatch_touch(&mut clock, 3, TouchPhaseKind::Started, 40.0, 120.0, 0.05);
+            tree.dispatch_touch(&mut clock, 3, TouchPhaseKind::Moved, 180.0, 120.0, 0.03);
+            tree.dispatch_touch(&mut clock, 3, TouchPhaseKind::Ended, 260.0, 120.0, 0.02);
+            assert_eq!(&*swipes.borrow(), &[SwipeDirection::Right]);
+
+            tree.dispatch_touch(&mut clock, 4, TouchPhaseKind::Started, 150.0, 150.0, 0.05);
+            assert!(tree.poll_touch_long_press(0.6));
+            assert_eq!(long_presses.get(), 1);
+            tree.dispatch_touch(&mut clock, 4, TouchPhaseKind::Cancelled, 150.0, 150.0, 0.01);
+        });
+    }
 }

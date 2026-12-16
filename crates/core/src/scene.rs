@@ -9,6 +9,116 @@ use std::path::{Path, PathBuf};
 
 /// Clamps per-scene GPU/CPU resource usage so adversarial or pathological content
 /// degrades gracefully instead of exhausting memory or hanging the driver (Section 6).
+/// Host memory tier used to size GPU atlases, caches, and runtime LRU bounds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MemoryBudgetProfile {
+    /// Selects low-memory limits on `KRUI_LOW_MEMORY`, ARM Linux, or weak GPUs; desktop otherwise.
+    #[default]
+    Auto,
+    /// Full desktop limits (up to 6 mask layers, 4 color layers, 128 MB image cache).
+    Desktop,
+    /// Reduced limits tailored for Raspberry Pi / constrained UMA hardware.
+    LowMemory,
+}
+
+/// Concrete resource limits resolved from a [`MemoryBudgetProfile`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResolvedMemoryBudget {
+    pub is_low_memory: bool,
+    pub max_mask_atlas_layers: u32,
+    pub max_color_atlas_layers: u32,
+    pub max_image_cache_bytes: usize,
+    pub text_glyph_cache_capacity: usize,
+    pub max_cached_text_layouts: usize,
+    pub max_lowering_cache_entries: usize,
+}
+
+impl ResolvedMemoryBudget {
+    /// Default desktop memory limits.
+    pub const DESKTOP: Self = Self {
+        is_low_memory: false,
+        max_mask_atlas_layers: 6,
+        max_color_atlas_layers: 4,
+        max_image_cache_bytes: 128 * 1024 * 1024,
+        text_glyph_cache_capacity: 4_096,
+        max_cached_text_layouts: 4_096,
+        max_lowering_cache_entries: 2_048,
+    };
+
+    /// Reduced memory limits for embedded / UMA GPUs.
+    pub const LOW_MEMORY: Self = Self {
+        is_low_memory: true,
+        max_mask_atlas_layers: 2,
+        max_color_atlas_layers: 1,
+        max_image_cache_bytes: 16 * 1024 * 1024,
+        text_glyph_cache_capacity: 768,
+        max_cached_text_layouts: 512,
+        max_lowering_cache_entries: 256,
+    };
+}
+
+impl MemoryBudgetProfile {
+    /// Reads `KRUI_LOW_MEMORY` when set to a recognized boolean literal.
+    #[must_use]
+    pub fn env_override() -> Option<bool> {
+        env_low_memory_override()
+    }
+
+    /// Resolves this profile into concrete atlas, cache, and LRU bounds.
+    #[must_use]
+    pub fn resolve(self) -> ResolvedMemoryBudget {
+        match self {
+            Self::Desktop => ResolvedMemoryBudget::DESKTOP,
+            Self::LowMemory => ResolvedMemoryBudget::LOW_MEMORY,
+            Self::Auto => {
+                if Self::env_override().unwrap_or_else(is_constrained_host) {
+                    ResolvedMemoryBudget::LOW_MEMORY
+                } else {
+                    ResolvedMemoryBudget::DESKTOP
+                }
+            }
+        }
+    }
+}
+
+const fn is_constrained_host() -> bool {
+    cfg!(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "arm")
+    ))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const LOW_MEMORY_ENV_VAR: &str = "KRUI_LOW_MEMORY";
+#[cfg(not(target_arch = "wasm32"))]
+const LOW_MEMORY_TRUTHY_TOKENS: &[&str] = &["1", "true", "yes", "on"];
+#[cfg(not(target_arch = "wasm32"))]
+const LOW_MEMORY_FALSY_TOKENS: &[&str] = &["0", "false", "no", "off"];
+
+#[cfg(not(target_arch = "wasm32"))]
+fn env_low_memory_override() -> Option<bool> {
+    let val = std::env::var(LOW_MEMORY_ENV_VAR).ok()?;
+    let trimmed = val.trim();
+    if LOW_MEMORY_TRUTHY_TOKENS
+        .iter()
+        .any(|token| trimmed.eq_ignore_ascii_case(token))
+    {
+        Some(true)
+    } else if LOW_MEMORY_FALSY_TOKENS
+        .iter()
+        .any(|token| trimmed.eq_ignore_ascii_case(token))
+    {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn env_low_memory_override() -> Option<bool> {
+    None
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GpuResourceLimits {
     pub max_viewport_dimension: u32,

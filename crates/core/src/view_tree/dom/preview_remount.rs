@@ -211,6 +211,7 @@ impl ViewTree {
         restore_saved_host_image(&mut inner, node_id, saved.host_image_source);
         if saved.was_focused && is_focusable {
             inner.a11y_engine.set_focus(Some(A11yId::from(node_id).0));
+            inner.dirty.mark_a11y_dirty();
         }
         if restore_ime_target && is_input {
             inner.interaction.set_ime_target(Some(node_id));

@@ -82,7 +82,7 @@ pub(crate) fn commit_pending_flip_transitions(inner: &mut ViewTreeInner) {
             find_paint_clause(&clauses, TransitionMask::TRANSFORM).filter(|c| c.duration_ms > 0);
         let Some(cl) = tr_clause else {
             clear_transform_slot(inner, nid);
-            inner.dom.set_last_target_paint(nid, raw_paint);
+            inner.dom.sync_last_target_style(nid);
             continue;
         };
         let target_tx = if raw_paint.transform.translate_x.is_finite() {
@@ -123,8 +123,8 @@ pub(crate) fn commit_pending_flip_transitions(inner: &mut ViewTreeInner) {
             reversing_adjusted_start: from_paint,
             timing: SlotTiming::new(cl.duration_ms, cl.delay_ms, cl.curve),
         });
-        inner.dom.set_last_target_paint(nid, raw_paint);
         inner.dom.set_active_paint_transition(nid, active);
+        inner.dom.sync_last_target_style(nid);
         inner.mark_unbounded_visual_upward(nid);
         started_any = true;
     }

@@ -53,8 +53,10 @@ pub use node::{
     ViewFragment,
 };
 pub use pointer_events::{
-    prevent_default_wheel, PointerButton, PointerEvent, PointerHandler, PointerTarget, WheelEvent,
-    WheelHandler, WheelTarget,
+    prevent_default_wheel, GestureConfig, GesturePhase, LongPressEvent, LongPressHandler,
+    LongPressTarget, PinchEvent, PinchHandler, PinchTarget, PointerButton, PointerEvent,
+    PointerHandler, PointerTarget, SwipeDirection, SwipeEvent, SwipeHandler, SwipeTarget,
+    WheelEvent, WheelHandler, WheelTarget,
 };
 #[cfg(any(feature = "preview", feature = "studio-host"))]
 pub use preview_inspect::InspectedNodeInfo;
@@ -125,19 +127,39 @@ impl Default for ViewTree {
 impl ViewTree {
     /// Creates an empty `ViewTree`.
     pub fn new() -> Self {
+        let budget = crate::scene::MemoryBudgetProfile::Auto.resolve();
+        let mut style = style_bridge::style_state::StyleSyncState::new();
+        style.set_lowering_cache_limit(budget.max_lowering_cache_entries);
         Self {
             inner: Rc::new(RefCell::new(ViewTreeInner {
-                dom: dom::dom_store::DomStore::new(),
+                dom: dom::dom_store::DomStore::new_with_text_layout_cap(
+                    budget.max_cached_text_layouts,
+                ),
                 layout_engine: LayoutEngine::new(),
-                text_engine: TextEngine::new(),
+                text_engine: TextEngine::with_cache_capacity(budget.text_glyph_cache_capacity),
                 a11y_engine: AccessibilityEngine::new(),
                 interaction: input::interaction_state::InteractionState::default(),
-                style: style_bridge::style_state::StyleSyncState::new(),
+                style,
                 dirty: paint_scene::dirty_tracker::DirtyTracker::default(),
                 #[cfg(any(feature = "preview", feature = "studio-host"))]
                 preview_registry: None,
             })),
         }
+    }
+
+    /// Updates runtime text/style/cache memory bounds from an explicit [`crate::scene::MemoryBudgetProfile`].
+    pub fn set_memory_budget_profile(&mut self, profile: crate::scene::MemoryBudgetProfile) {
+        let budget = profile.resolve();
+        let mut inner = self.inner.borrow_mut();
+        inner
+            .dom
+            .set_max_cached_text_layouts(budget.max_cached_text_layouts);
+        inner
+            .text_engine
+            .set_cache_capacity(budget.text_glyph_cache_capacity);
+        inner
+            .style
+            .set_lowering_cache_limit(budget.max_lowering_cache_entries);
     }
 
     /// Returns the in-memory byte size of a single core `ElementNode` slot.
@@ -247,6 +269,11 @@ impl ViewTree {
             .count()
     }
 
+    /// Returns the allocated slot capacity of the internal retained DOM arena.
+    pub fn retained_node_arena_capacity(&self) -> usize {
+        self.inner.borrow().dom.node_arena_capacity()
+    }
+
     /// Returns the total number of live Taffy layout nodes in the internal `LayoutEngine`.
     pub fn taffy_node_count(&self) -> usize {
         self.inner.borrow().layout_engine.total_node_count()
@@ -260,6 +287,11 @@ impl ViewTree {
     /// Returns the number of shaped text layouts currently cached in the `TextEngine`.
     pub fn cached_text_layout_count(&self) -> usize {
         self.inner.borrow().text_engine.cached_layout_count()
+    }
+
+    /// Returns the number of retained nodes currently holding a cached [`ShapedTextLayout`].
+    pub fn node_cached_text_layout_count(&self) -> usize {
+        self.inner.borrow().dom.node_cached_text_layout_count()
     }
 
     /// Called by compiled `krui!` code to allocate a node with pre-resolved `CompiledStyle`.
@@ -284,11 +316,15 @@ impl ViewTree {
         let is_scroll = style.layout.is_scroll_container();
         let mut inner = self.inner.borrow_mut();
         let taffy_node = inner.layout_engine.create_node(&style.layout);
+        let style_rc = Rc::new(style);
         let node_id = inner.dom.alloc_node(|node_id| {
             ElementNode::new_element(
-                node_id, parent, tag, element_id, aria_label, role, is_secret, taffy_node, style,
+                node_id, parent, tag, element_id, role, is_secret, taffy_node, style_rc,
             )
         });
+        if let Some(label) = aria_label {
+            inner.dom.set_aria_label(node_id, label);
+        }
         if role.is_focusable() {
             inner
                 .a11y_engine
@@ -299,6 +335,7 @@ impl ViewTree {
         semantics::sync_semantic_visibility(&mut inner, node_id);
         sync_node_text_context(&mut inner, node_id);
         inner.sync_node_stacking_counters(node_id);
+        inner.dirty.push_unseeded_transition_node(node_id);
         inner.mark_node_structure_dirty(node_id);
         node_id
     }
@@ -330,7 +367,7 @@ impl ViewTree {
                 .focused_id()
                 .and_then(|aid| NodeId::try_from(aid).ok())
             {
-                inner.mark_node_structure_dirty(fid);
+                inner.mark_node_paint_only_dirty(fid);
                 return true;
             } else if inner.a11y_engine.focused_id().is_some() {
                 inner.mark_dirty();

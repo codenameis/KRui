@@ -139,6 +139,99 @@ fn bind_wheel_slot(
     );
 }
 
+fn bind_swipe_slot(
+    tree: &mut ViewTree,
+    node_id: NodeId,
+    expr: &TemplateExpr,
+    registry: &RegistryRef,
+) {
+    if matches!(expr, TemplateExpr::Path(_)) {
+        match eval_template_expr(expr, registry.as_ref()) {
+            Value::SwipeHandler(h) => {
+                tree.set_on_swipe(node_id, h);
+                return;
+            }
+            Value::Command(cmd) => {
+                tree.set_on_swipe(node_id, cmd);
+                return;
+            }
+            _ => {}
+        }
+    }
+    let expr = expr.clone();
+    let reg = registry.clone();
+    tree.set_on_swipe(
+        node_id,
+        krui_core::SwipeHandler::new(move |_| {
+            if let Value::Command(cmd) = eval_template_expr(&expr, reg.as_ref()) {
+                cmd.execute();
+            }
+        }),
+    );
+}
+
+fn bind_pinch_slot(
+    tree: &mut ViewTree,
+    node_id: NodeId,
+    expr: &TemplateExpr,
+    registry: &RegistryRef,
+) {
+    if matches!(expr, TemplateExpr::Path(_)) {
+        match eval_template_expr(expr, registry.as_ref()) {
+            Value::PinchHandler(h) => {
+                tree.set_on_pinch(node_id, h);
+                return;
+            }
+            Value::Command(cmd) => {
+                tree.set_on_pinch(node_id, cmd);
+                return;
+            }
+            _ => {}
+        }
+    }
+    let expr = expr.clone();
+    let reg = registry.clone();
+    tree.set_on_pinch(
+        node_id,
+        krui_core::PinchHandler::new(move |_| {
+            if let Value::Command(cmd) = eval_template_expr(&expr, reg.as_ref()) {
+                cmd.execute();
+            }
+        }),
+    );
+}
+
+fn bind_long_press_slot(
+    tree: &mut ViewTree,
+    node_id: NodeId,
+    expr: &TemplateExpr,
+    registry: &RegistryRef,
+) {
+    if matches!(expr, TemplateExpr::Path(_)) {
+        match eval_template_expr(expr, registry.as_ref()) {
+            Value::LongPressHandler(h) => {
+                tree.set_on_long_press(node_id, h);
+                return;
+            }
+            Value::Command(cmd) => {
+                tree.set_on_long_press(node_id, cmd);
+                return;
+            }
+            _ => {}
+        }
+    }
+    let expr = expr.clone();
+    let reg = registry.clone();
+    tree.set_on_long_press(
+        node_id,
+        krui_core::LongPressHandler::new(move |_| {
+            if let Value::Command(cmd) = eval_template_expr(&expr, reg.as_ref()) {
+                cmd.execute();
+            }
+        }),
+    );
+}
+
 pub(crate) fn bind_event_slots(
     tree: &mut ViewTree,
     node_id: NodeId,
@@ -360,6 +453,15 @@ fn bind_focus_and_pointer_slots(
     }
     if let Some(expr) = &node.on_wheel {
         bind_wheel_slot(tree, node_id, expr, registry);
+    }
+    if let Some(expr) = &node.on_swipe {
+        bind_swipe_slot(tree, node_id, expr, registry);
+    }
+    if let Some(expr) = &node.on_pinch {
+        bind_pinch_slot(tree, node_id, expr, registry);
+    }
+    if let Some(expr) = &node.on_long_press {
+        bind_long_press_slot(tree, node_id, expr, registry);
     }
     if let Some(expr) = &node.on_scroll {
         bind_action_slot(tree, node_id, expr, registry, ViewTree::set_on_scroll);

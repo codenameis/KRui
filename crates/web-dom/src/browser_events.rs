@@ -6,10 +6,14 @@ use krui_ui_types::{
     scope_prevent_default_key, scope_prevent_default_wheel, Mods, PointerButton, PointerEvent,
     WheelEvent,
 };
-use std::cell::Cell;
+use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
+
+type PtrPosMap = Rc<RefCell<HashMap<i32, (f32, f32)>>>;
 
 pub(crate) struct RegisteredListener {
     pub(crate) id: ListenerId,
@@ -17,6 +21,7 @@ pub(crate) struct RegisteredListener {
     pub(crate) event_name: &'static str,
     pub(crate) listener: ListenerClosure,
     pub(crate) extra_closures: Vec<(&'static str, ListenerClosure)>,
+    pub(crate) _cleanup: Option<Box<dyn Any>>,
 }
 
 pub(crate) enum ListenerClosure {
@@ -70,7 +75,7 @@ fn read_element_checked(node: &web_sys::Node) -> bool {
         .unwrap_or(false)
 }
 
-fn read_local_xy(target: &web_sys::Node, client_x: f32, client_y: f32) -> (f32, f32) {
+pub(crate) fn read_local_xy(target: &web_sys::Node, client_x: f32, client_y: f32) -> (f32, f32) {
     let Some(el) = target.dyn_ref::<web_sys::Element>() else {
         return (client_x, client_y);
     };
@@ -78,7 +83,7 @@ fn read_local_xy(target: &web_sys::Node, client_x: f32, client_y: f32) -> (f32, 
     (client_x - rect.left() as f32, client_y - rect.top() as f32)
 }
 
-fn mods_from_pointer(ev: &web_sys::PointerEvent) -> Mods {
+pub(crate) fn mods_from_pointer(ev: &web_sys::PointerEvent) -> Mods {
     Mods {
         ctrl: ev.ctrl_key(),
         alt: ev.alt_key(),
@@ -87,7 +92,7 @@ fn mods_from_pointer(ev: &web_sys::PointerEvent) -> Mods {
     }
 }
 
-fn mods_from_mouse(ev: &web_sys::MouseEvent) -> Mods {
+pub(crate) fn mods_from_mouse(ev: &web_sys::MouseEvent) -> Mods {
     Mods {
         ctrl: ev.ctrl_key(),
         alt: ev.alt_key(),
@@ -96,7 +101,45 @@ fn mods_from_mouse(ev: &web_sys::MouseEvent) -> Mods {
     }
 }
 
-fn to_pointer_event(target: &web_sys::Node, ev: &web_sys::PointerEvent) -> PointerEvent {
+const DOUBLE_TAP_WINDOW_MS: f64 = 300.0;
+const DOUBLE_TAP_MAX_DIST_PX: f32 = 24.0;
+
+fn resolve_pointer_click_count(
+    last_tap: &Cell<(f64, f32, f32, u8)>,
+    kind: DomEventKind,
+    ev: &web_sys::PointerEvent,
+) -> u8 {
+    if kind != DomEventKind::PointerDown {
+        return ev.detail().clamp(1, 255) as u8;
+    }
+    let detail = ev.detail();
+    let now_ms = ev.time_stamp();
+    let x = ev.client_x() as f32;
+    let y = ev.client_y() as f32;
+    let count = if detail >= 2 {
+        detail.clamp(1, 255) as u8
+    } else {
+        let (prev_ms, px, py, prev_cnt) = last_tap.get();
+        let elapsed = now_ms - prev_ms;
+        if elapsed >= 0.0
+            && elapsed <= DOUBLE_TAP_WINDOW_MS
+            && (x - px).hypot(y - py) <= DOUBLE_TAP_MAX_DIST_PX
+        {
+            prev_cnt.saturating_add(1).max(2)
+        } else {
+            1
+        }
+    };
+    last_tap.set((now_ms, x, y, count));
+    count
+}
+
+fn to_pointer_event_with_deltas(
+    target: &web_sys::Node,
+    ev: &web_sys::PointerEvent,
+    delta_xy: (f32, f32),
+    click_count: u8,
+) -> PointerEvent {
     let x = ev.client_x() as f32;
     let y = ev.client_y() as f32;
     let (local_x, local_y) = read_local_xy(target, x, y);
@@ -106,13 +149,45 @@ fn to_pointer_event(target: &web_sys::Node, ev: &web_sys::PointerEvent) -> Point
         y,
         local_x,
         local_y,
-        delta_x: ev.movement_x() as f32,
-        delta_y: ev.movement_y() as f32,
+        delta_x: delta_xy.0,
+        delta_y: delta_xy.1,
         button,
         buttons: ev.buttons() as u8,
-        click_count: ev.detail().clamp(1, 255) as u8,
+        click_count,
         mods: mods_from_pointer(ev),
         pointer_locked: false,
+    }
+}
+
+fn update_pointer_delta(
+    positions: &PtrPosMap,
+    kind: DomEventKind,
+    ev: &web_sys::PointerEvent,
+) -> (f32, f32) {
+    let pid = ev.pointer_id();
+    let x = ev.client_x() as f32;
+    let y = ev.client_y() as f32;
+    let mut map = positions.borrow_mut();
+    match kind {
+        DomEventKind::PointerDown => {
+            map.insert(pid, (x, y));
+            (0.0, 0.0)
+        }
+        DomEventKind::PointerMove => {
+            let prev = map.insert(pid, (x, y));
+            let mx = ev.movement_x() as f32;
+            let my = ev.movement_y() as f32;
+            if mx == 0.0 && my == 0.0 {
+                prev.map_or((0.0, 0.0), |(px, py)| (x - px, y - py))
+            } else {
+                (mx, my)
+            }
+        }
+        DomEventKind::PointerUp => {
+            map.remove(&pid);
+            (0.0, 0.0)
+        }
+        _ => (ev.movement_x() as f32, ev.movement_y() as f32),
     }
 }
 
@@ -130,6 +205,15 @@ pub(crate) fn attach_listener(
             attach_ime_input(id, node, target, is_composing, cb)
         }
         (DomEventKind::Wheel, DomEventCallback::Wheel(cb)) => attach_wheel(id, node, target, cb),
+        (DomEventKind::Swipe, DomEventCallback::Swipe(cb)) => {
+            super::browser_gestures::attach_swipe_listener(id, node, target, cb)
+        }
+        (DomEventKind::Pinch, DomEventCallback::Pinch(cb)) => {
+            super::browser_gestures::attach_pinch_listener(id, node, target, cb)
+        }
+        (DomEventKind::LongPress, DomEventCallback::LongPress(cb)) => {
+            super::browser_gestures::attach_long_press_listener(id, node, target, cb)
+        }
         (DomEventKind::KeyDown, DomEventCallback::Text(cb)) => attach_keydown(id, target, cb),
         (
             DomEventKind::PointerDown
@@ -211,7 +295,16 @@ fn attach_ime_input(
             ),
             ("compositionend", ListenerClosure::Composition(on_comp_end)),
         ],
+        _cleanup: None,
     })
+}
+
+pub(crate) fn wheel_delta_scale(ev: &web_sys::WheelEvent) -> f32 {
+    match ev.delta_mode() {
+        1 => 16.0,
+        2 => 800.0,
+        _ => 1.0,
+    }
 }
 
 fn attach_wheel(
@@ -225,14 +318,15 @@ fn attach_wheel(
         let x = ev.client_x() as f32;
         let y = ev.client_y() as f32;
         let (local_x, local_y) = read_local_xy(&node_ref, x, y);
+        let scale = wheel_delta_scale(&ev);
         // Browser WheelEvent: deltaY < 0 is scroll UP; KRui WheelEvent: delta_y > 0 is scroll UP.
         let payload = WheelEvent {
             x,
             y,
             local_x,
             local_y,
-            delta_x: ev.delta_x() as f32,
-            delta_y: -(ev.delta_y() as f32),
+            delta_x: (ev.delta_x() as f32) * scale,
+            delta_y: -((ev.delta_y() as f32) * scale),
             mods: mods_from_mouse(ev.unchecked_ref()),
         };
         let (ret, flag_prevented) = scope_prevent_default_wheel(|| cb(payload));
@@ -254,6 +348,7 @@ fn attach_wheel(
         event_name: "wheel",
         listener: ListenerClosure::Wheel(closure),
         extra_closures: Vec::new(),
+        _cleanup: None,
     })
 }
 
@@ -278,6 +373,7 @@ fn attach_keydown(
         event_name: "keydown",
         listener: ListenerClosure::Keyboard(closure),
         extra_closures: Vec::new(),
+        _cleanup: None,
     })
 }
 
@@ -297,6 +393,9 @@ fn attach_pointer(
     };
     let node_ref = node.clone();
     let cb_main = Rc::clone(&cb);
+    let positions: PtrPosMap = Rc::new(RefCell::new(HashMap::new()));
+    let positions_main = Rc::clone(&positions);
+    let last_tap = Rc::new(Cell::new((f64::NEG_INFINITY, 0.0_f32, 0.0_f32, 0_u8)));
     let closure = Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
         if kind == DomEventKind::PointerDown {
             if let Some(el) = node_ref.dyn_ref::<web_sys::Element>() {
@@ -311,16 +410,24 @@ fn attach_pointer(
         } else if kind == DomEventKind::ContextMenu {
             ev.prevent_default();
         }
-        cb_main(to_pointer_event(&node_ref, &ev));
+        let dxy = update_pointer_delta(&positions_main, kind, &ev);
+        let click_count = resolve_pointer_click_count(&last_tap, kind, &ev);
+        cb_main(to_pointer_event_with_deltas(
+            &node_ref,
+            &ev,
+            dxy,
+            click_count,
+        ));
     }) as Box<dyn FnMut(web_sys::PointerEvent)>);
     let _ = target.add_event_listener_with_callback(event_name, closure.as_ref().unchecked_ref());
-    let extra_closures = attach_pointer_companion(node, &target, kind, cb);
+    let extra_closures = attach_pointer_companion(node, &target, kind, cb, positions);
     Some(RegisteredListener {
         id,
         target,
         event_name,
         listener: ListenerClosure::Pointer(closure),
         extra_closures,
+        _cleanup: None,
     })
 }
 
@@ -329,13 +436,21 @@ fn attach_pointer_companion(
     target: &web_sys::EventTarget,
     kind: DomEventKind,
     cb: Rc<dyn Fn(PointerEvent)>,
+    positions: PtrPosMap,
 ) -> Vec<(&'static str, ListenerClosure)> {
     let mut extra = Vec::new();
     let node_ref = node.clone();
     if kind == DomEventKind::PointerMove {
+        let pos_leave = positions;
         let leave_cb = Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
+            pos_leave.borrow_mut().remove(&ev.pointer_id());
             if ev.buttons() == 0 {
-                let mut out = to_pointer_event(&node_ref, &ev);
+                let mut out = to_pointer_event_with_deltas(
+                    &node_ref,
+                    &ev,
+                    (0.0, 0.0),
+                    ev.detail().clamp(1, 255) as u8,
+                );
                 out.local_x = -1.0;
                 out.local_y = -1.0;
                 out.buttons = 0;
@@ -346,13 +461,20 @@ fn attach_pointer_companion(
             .add_event_listener_with_callback("pointerleave", leave_cb.as_ref().unchecked_ref());
         extra.push(("pointerleave", ListenerClosure::Pointer(leave_cb)));
     } else if kind == DomEventKind::PointerUp {
+        let pos_cancel = positions;
         let cancel_cb = Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
+            pos_cancel.borrow_mut().remove(&ev.pointer_id());
             if let Some(el) = node_ref.dyn_ref::<web_sys::Element>() {
                 if el.has_pointer_capture(ev.pointer_id()) {
                     let _ = el.release_pointer_capture(ev.pointer_id());
                 }
             }
-            cb(to_pointer_event(&node_ref, &ev));
+            cb(to_pointer_event_with_deltas(
+                &node_ref,
+                &ev,
+                (0.0, 0.0),
+                ev.detail().clamp(1, 255) as u8,
+            ));
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = target
             .add_event_listener_with_callback("pointercancel", cancel_cb.as_ref().unchecked_ref());
@@ -378,6 +500,7 @@ fn attach_checked_change(
         event_name: "change",
         listener: ListenerClosure::Event(closure),
         extra_closures: Vec::new(),
+        _cleanup: None,
     })
 }
 
@@ -398,6 +521,7 @@ fn attach_value_change(
         event_name: "change",
         listener: ListenerClosure::Event(closure),
         extra_closures: Vec::new(),
+        _cleanup: None,
     })
 }
 
@@ -430,6 +554,7 @@ fn attach_notify(
         event_name,
         listener: ListenerClosure::Event(closure),
         extra_closures: Vec::new(),
+        _cleanup: None,
     })
 }
 
@@ -467,5 +592,6 @@ pub(crate) fn attach_delegated_ripple_listener(
         event_name: "pointerdown",
         listener: ListenerClosure::Pointer(closure),
         extra_closures: Vec::new(),
+        _cleanup: None,
     })
 }

@@ -4,7 +4,8 @@ use crate::chart3d_data::{
     advance_live_wave, Camera3d, CameraPreset3d, Chart3dDataset, Chart3dSpec, ColorMap3d, Hit3d,
 };
 use crate::chart3d_interaction::{
-    build_3d_handlers, format_cam_badge, format_idle_3d, refresh_hovered_readout,
+    build_3d_handlers, build_3d_pinch_handler, format_cam_badge, format_idle_3d,
+    refresh_hovered_readout,
 };
 use crate::raster3d::RasterBuffer3d;
 use crate::render_3d::{render_3d_chrome_with_meta, render_3d_data_layer_with_buffer};
@@ -12,7 +13,7 @@ use crate::render_3d_chrome::{compute_axis_3d_meta, Axis3dMeta};
 use crate::theme::ChartTheme;
 use crate::tooltip::TooltipItem;
 use krui_signals::{batch, Effect, Signal};
-use krui_ui_types::{CanvasDraw, PointerHandler, Size, WheelHandler};
+use krui_ui_types::{CanvasDraw, PinchHandler, PointerHandler, Size, WheelHandler};
 use std::cell::Cell;
 
 pub(crate) type Drag3dState = Option<([f32; 2], Camera3d, bool)>;
@@ -57,6 +58,8 @@ pub struct Chart3dController {
     pub on_pointer_up: PointerHandler,
     /// Wheel camera distance zoom handler.
     pub on_wheel: WheelHandler,
+    /// Two-finger pinch zoom and centroid pan/orbit handler.
+    pub on_pinch: PinchHandler,
     /// Floating tooltip visibility.
     pub tooltip_visible: Signal<bool>,
     /// Floating tooltip CSS opacity (`0.0` or `1.0`).
@@ -133,6 +136,7 @@ impl Chart3dController {
         };
         let (data_draw, overlay_draw) = build_3d_draws(refs);
         let (on_pointer_down, on_pointer_move, on_pointer_up, on_wheel) = build_3d_handlers(refs);
+        let on_pinch = build_3d_pinch_handler(refs);
 
         Self {
             spec: refs.spec,
@@ -147,6 +151,7 @@ impl Chart3dController {
             on_pointer_move,
             on_pointer_up,
             on_wheel,
+            on_pinch,
             tooltip_visible: refs.tt_vis,
             tooltip_opacity: refs.tt_op,
             tooltip_x: refs.tt_x,

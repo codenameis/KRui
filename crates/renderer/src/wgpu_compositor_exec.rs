@@ -1,12 +1,13 @@
 //! GPU command encoder submission for `WgpuFrameResources` recorded segments.
 
-use crate::gpu_context::{GpuContext, SharedGpuAtlas};
+use crate::gpu_context::GpuContext;
 use crate::sdf_instance::{SdfQuadInstance, SurfaceFrameTransform};
 use crate::tessellate::GpuVertex;
 use crate::wgpu_blur_exec::{encode_blur_step, prepare_blur_resources};
 use crate::wgpu_compositor::{AuxBinding, PassDrawItem, SegmentOp, WgpuFrameResources};
 use crate::wgpu_pipeline::{create_sdf_and_canvas_buffers, FormatPipelines};
 use krui_style::Color;
+use std::sync::Arc;
 
 pub(crate) fn submit_recorded_segment(
     res: &mut WgpuFrameResources,
@@ -49,7 +50,7 @@ pub(crate) fn submit_recorded_segment_with_scissor(
     let final_blit_idx = (is_final_segment && use_swapchain_scene)
         .then(|| push_swapchain_blit_instance(res, vw, vh))
         .flatten();
-    upload_atlas_and_geometry_buffers(res, ctx);
+    let atlas_bg = upload_atlas_and_geometry_buffers(res, ctx);
     prepare_blur_resources(res, ctx, out_view, (vw, vh), use_swapchain_scene);
     crate::wgpu_compositor_wave4::ensure_stencil_target_if_needed(res, ctx, (vw, vh));
 
@@ -64,7 +65,7 @@ pub(crate) fn submit_recorded_segment_with_scissor(
             &mut encoder,
             res,
             ctx,
-            (&out_pipes, &layer_pipes),
+            (&out_pipes, &layer_pipes, &atlas_bg),
             out_view,
             out_format,
             (vw, vh),
@@ -78,7 +79,7 @@ pub(crate) fn submit_recorded_segment_with_scissor(
             encode_aux_blit_to_view(
                 &mut encoder,
                 res,
-                ctx,
+                &atlas_bg,
                 &out_pipes,
                 &sc.aux_bg,
                 out_view,
@@ -103,7 +104,7 @@ pub(crate) fn blit_aux_to_view(
     let Some(blit_idx) = push_swapchain_blit_instance(res, vw, vh) else {
         return;
     };
-    upload_atlas_and_geometry_buffers(res, ctx);
+    let atlas_bg = upload_atlas_and_geometry_buffers(res, ctx);
     let out_pipes = ctx.pipelines_for(out_format);
     let mut encoder = ctx
         .device()
@@ -113,7 +114,7 @@ pub(crate) fn blit_aux_to_view(
     encode_aux_blit_to_view(
         &mut encoder,
         res,
-        ctx,
+        &atlas_bg,
         &out_pipes,
         aux_bg,
         out_view,
@@ -147,21 +148,21 @@ fn push_swapchain_blit_instance(res: &mut WgpuFrameResources, vw: u32, vh: u32) 
 }
 
 #[expect(clippy::expect_used, reason = "Internal GPU atlas mutex invariant")]
-fn upload_atlas_and_geometry_buffers(res: &mut WgpuFrameResources, ctx: &GpuContext) {
-    {
+fn upload_atlas_and_geometry_buffers(
+    res: &mut WgpuFrameResources,
+    ctx: &GpuContext,
+) -> Arc<wgpu::BindGroup> {
+    let atlas_bg = {
         let mut guard = ctx.atlas.lock().expect("atlas mutex");
-        let SharedGpuAtlas {
-            packer,
-            mask_tex,
-            color_tex,
-            ..
-        } = &mut *guard;
-        packer.upload_dirty_pages(ctx.queue(), mask_tex, color_tex);
-    }
+        guard.sync_and_upload(ctx.device(), ctx.queue(), &ctx.atlas_bgl)
+    };
     let need_sdf = res.segment.instances.len();
     let need_v = res.segment.canvas_verts.len();
     let need_i = res.segment.canvas_indices.len();
     if need_sdf > res.sdf_cap || need_v > res.canvas_v_cap || need_i > res.canvas_i_cap {
+        res.sdf_buf.destroy();
+        res.canvas_vbuf.destroy();
+        res.canvas_ibuf.destroy();
         res.sdf_cap = res.sdf_cap.max(need_sdf.next_power_of_two()).max(64);
         res.canvas_v_cap = res.canvas_v_cap.max(need_v.next_power_of_two()).max(64);
         res.canvas_i_cap = res.canvas_i_cap.max(need_i.next_power_of_two()).max(64);
@@ -194,6 +195,7 @@ fn upload_atlas_and_geometry_buffers(res: &mut WgpuFrameResources, ctx: &GpuCont
             bytemuck::cast_slice(&res.segment.canvas_indices),
         );
     }
+    atlas_bg
 }
 
 #[expect(
@@ -229,7 +231,7 @@ fn encode_segment_op(
     encoder: &mut wgpu::CommandEncoder,
     res: &WgpuFrameResources,
     ctx: &GpuContext,
-    pipes: (&FormatPipelines, &FormatPipelines),
+    (out_pipes, layer_pipes, atlas_bg): (&FormatPipelines, &FormatPipelines, &wgpu::BindGroup),
     out_view: &wgpu::TextureView,
     out_format: wgpu::TextureFormat,
     (vw, vh): (u32, u32),
@@ -237,6 +239,7 @@ fn encode_segment_op(
     root_scissor: Option<[u32; 4]>,
     op_idx: usize,
 ) {
+    let pipes = (out_pipes, layer_pipes);
     match &res.segment.ops[op_idx] {
         SegmentOp::DrawPass {
             target_id,
@@ -256,7 +259,7 @@ fn encode_segment_op(
                 encoder,
                 res,
                 ctx,
-                pass_pipes,
+                (pass_pipes, atlas_bg),
                 view,
                 *load_clear,
                 target_srgb,
@@ -282,7 +285,7 @@ fn encode_segment_op(
             encoder,
             res,
             ctx,
-            pipes,
+            (out_pipes, layer_pipes, atlas_bg),
             out_view,
             out_format,
             (vw, vh),
@@ -308,7 +311,7 @@ fn encode_stencil_clip_op(
     encoder: &mut wgpu::CommandEncoder,
     res: &WgpuFrameResources,
     ctx: &GpuContext,
-    pipes: (&FormatPipelines, &FormatPipelines),
+    (out_pipes, layer_pipes, atlas_bg): (&FormatPipelines, &FormatPipelines, &wgpu::BindGroup),
     out_view: &wgpu::TextureView,
     out_format: wgpu::TextureFormat,
     (vw, vh): (u32, u32),
@@ -327,7 +330,7 @@ fn encode_stencil_clip_op(
         res,
         out_view,
         out_format,
-        pipes,
+        (out_pipes, layer_pipes),
         target_id,
         use_swapchain_scene,
     );
@@ -344,6 +347,7 @@ fn encode_stencil_clip_op(
             mask_index_range,
             mask_base_vertex,
             sdf_inst_idx,
+            atlas_bg,
             aux_bg,
         ),
         (target_srgb, vw, vh),
@@ -360,7 +364,7 @@ fn encode_draw_pass(
     encoder: &mut wgpu::CommandEncoder,
     res: &WgpuFrameResources,
     ctx: &GpuContext,
-    pipes: &FormatPipelines,
+    (pipes, atlas_bg): (&FormatPipelines, &wgpu::BindGroup),
     view: &wgpu::TextureView,
     load_clear: Option<Color>,
     target_is_srgb: bool,
@@ -398,7 +402,7 @@ fn encode_draw_pass(
             item,
             res,
             ctx,
-            pipes,
+            (pipes, atlas_bg),
             sizes,
             (vw, vh),
             pass_scissor,
@@ -415,7 +419,7 @@ fn encode_pass_draw_item<'a>(
     item: &PassDrawItem,
     res: &'a WgpuFrameResources,
     ctx: &'a GpuContext,
-    pipes: &'a FormatPipelines,
+    (pipes, atlas_bg): (&'a FormatPipelines, &'a wgpu::BindGroup),
     (sdf_bytes, v_bytes, i_bytes): (u64, u64, u64),
     (vw, vh): (u32, u32),
     pass_scissor: Option<[u32; 4]>,
@@ -425,7 +429,7 @@ fn encode_pass_draw_item<'a>(
             let [sx, sy, sw, sh] = pass_scissor.unwrap_or([0, 0, vw, vh]);
             let aux_bg = resolve_aux_bg(res, ctx, *aux);
             rpass.set_pipeline(&pipes.sdf_pipeline);
-            rpass.set_bind_group(0, &ctx.atlas_bind_group, &[]);
+            rpass.set_bind_group(0, atlas_bg, &[]);
             rpass.set_bind_group(1, aux_bg, &[]);
             rpass.set_vertex_buffer(0, res.sdf_buf.slice(0..sdf_bytes));
             rpass.set_scissor_rect(sx, sy, sw, sh);
@@ -442,7 +446,7 @@ fn encode_pass_draw_item<'a>(
                 return;
             };
             rpass.set_pipeline(&pipes.canvas_pipeline);
-            rpass.set_bind_group(0, &ctx.atlas_bind_group, &[]);
+            rpass.set_bind_group(0, atlas_bg, &[]);
             rpass.set_bind_group(1, &ctx.dummy_aux_bg, &[]);
             rpass.set_vertex_buffer(0, res.canvas_vbuf.slice(0..v_bytes));
             rpass.set_index_buffer(res.canvas_ibuf.slice(0..i_bytes), wgpu::IndexFormat::Uint32);
@@ -455,7 +459,7 @@ fn encode_pass_draw_item<'a>(
 fn encode_aux_blit_to_view(
     encoder: &mut wgpu::CommandEncoder,
     res: &WgpuFrameResources,
-    ctx: &GpuContext,
+    atlas_bg: &wgpu::BindGroup,
     pipes: &FormatPipelines,
     aux_bg: &wgpu::BindGroup,
     out_view: &wgpu::TextureView,
@@ -477,7 +481,7 @@ fn encode_aux_blit_to_view(
         occlusion_query_set: None,
     });
     rpass.set_pipeline(&pipes.sdf_pipeline);
-    rpass.set_bind_group(0, &ctx.atlas_bind_group, &[]);
+    rpass.set_bind_group(0, atlas_bg, &[]);
     rpass.set_bind_group(1, aux_bg, &[]);
     rpass.set_vertex_buffer(0, res.sdf_buf.slice(0..sdf_bytes));
     rpass.draw(0..6, blit_idx..blit_idx + 1);

@@ -232,6 +232,7 @@ impl Registry for Chart3dController {
             "on_pointer_move" => Some(Value::PointerHandler(self.on_pointer_move.clone())),
             "on_pointer_up" => Some(Value::PointerHandler(self.on_pointer_up.clone())),
             "on_wheel" => Some(Value::WheelHandler(self.on_wheel.clone())),
+            "on_pinch" => Some(Value::PinchHandler(self.on_pinch.clone())),
             "auto_orbit" => Some(Value::Bool(self.auto_orbit.get())),
             "live_wave" => Some(Value::Bool(self.live_wave.get())),
             "tooltip_visible" => Some(Value::Bool(self.tooltip_visible.get())),

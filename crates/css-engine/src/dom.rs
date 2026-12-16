@@ -1,7 +1,9 @@
 //! Generational DOM arena mirroring `ViewTree` nodes, attributes, states, and ancestor Bloom filters.
 
+mod attrs;
+
 use crate::atoms::{AtomId, AtomPool};
-use crate::{CssNodeId, DomElementState, ElementAttr, ElementNamespace};
+use crate::{CssNodeId, DomElementState, ElementNamespace};
 use smallvec::SmallVec;
 use std::collections::HashSet;
 
@@ -9,6 +11,9 @@ const SLOT_ALIVE: u8 = 1 << 0;
 const SLOT_ELEMENT: u8 = 1 << 1;
 const SLOT_TEXT_NON_EMPTY: u8 = 1 << 2;
 const SLOT_DIRTY: u8 = 1 << 3;
+pub(super) const SLOT_USES_VW: u8 = 1 << 4;
+pub(super) const SLOT_USES_VH: u8 = 1 << 5;
+pub(super) const SLOT_USES_CQ: u8 = 1 << 6;
 
 enum SlotKind {
     Element(AtomId),
@@ -55,6 +60,21 @@ impl DomSlot {
     #[inline]
     pub(crate) const fn is_dirty(&self) -> bool {
         (self.flags & SLOT_DIRTY) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn uses_vw(&self) -> bool {
+        (self.flags & SLOT_USES_VW) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn uses_vh(&self) -> bool {
+        (self.flags & SLOT_USES_VH) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn uses_cq(&self) -> bool {
+        (self.flags & SLOT_USES_CQ) != 0
     }
 
     #[inline]
@@ -106,8 +126,13 @@ impl DomSlot {
 /// Generational DOM store managing node linkage, attribute sync, and subtree disposal.
 pub(crate) struct DomArena {
     pub(crate) slots: Vec<DomSlot>,
-    free_list: Vec<u32>,
+    pub(super) free_list: Vec<u32>,
     active_count: usize,
+    pub(super) next_fresh_generation: u32,
+    pub(crate) active_container_count: usize,
+    pub(crate) vw_dep_count: usize,
+    pub(crate) vh_dep_count: usize,
+    pub(crate) cq_dep_count: usize,
     pub(crate) root_element: Option<u32>,
     pub(crate) orphan_roots: HashSet<u32>,
 }
@@ -124,6 +149,11 @@ impl DomArena {
             slots: Vec::with_capacity(64),
             free_list: Vec::new(),
             active_count: 0,
+            next_fresh_generation: 0,
+            active_container_count: 0,
+            vw_dep_count: 0,
+            vh_dep_count: 0,
+            cq_dep_count: 0,
             root_element: None,
             orphan_roots: HashSet::new(),
         }
@@ -176,7 +206,7 @@ impl DomArena {
             let idx = self.slots.len() as u32;
             self.slots.push(DomSlot {
                 flags,
-                generation: 0,
+                generation: self.next_fresh_generation,
                 tag,
                 namespace: ElementNamespace::Html,
                 id_attr: None,
@@ -312,6 +342,18 @@ impl DomArena {
                 stack.push(cid);
                 child = self.slots.get(cid as usize).and_then(|c| c.next_sibling);
             }
+            if self.slots[cur as usize].container_size != (None, None) {
+                self.active_container_count = self.active_container_count.saturating_sub(1);
+            }
+            if self.slots[cur as usize].uses_vw() {
+                self.vw_dep_count = self.vw_dep_count.saturating_sub(1);
+            }
+            if self.slots[cur as usize].uses_vh() {
+                self.vh_dep_count = self.vh_dep_count.saturating_sub(1);
+            }
+            if self.slots[cur as usize].uses_cq() {
+                self.cq_dep_count = self.cq_dep_count.saturating_sub(1);
+            }
             let next_gen = self.slots[cur as usize].generation.wrapping_add(1);
             self.slots[cur as usize].reset_slot(next_gen);
             if self.root_element == Some(cur) {
@@ -323,173 +365,6 @@ impl DomArena {
             disposed.push(cur);
         }
         disposed
-    }
-
-    pub(crate) fn set_tag(
-        &mut self,
-        idx: u32,
-        atoms: &mut AtomPool,
-        tag_name: &str,
-        namespace: ElementNamespace,
-    ) -> bool {
-        let new_tag = atoms.intern_ascii_lower(tag_name);
-        let slot = &mut self.slots[idx as usize];
-        if slot.tag == new_tag && slot.namespace == namespace {
-            return false;
-        }
-        slot.tag = new_tag;
-        slot.namespace = namespace;
-        self.refresh_bloom_subtree(idx, atoms);
-        true
-    }
-
-    pub(crate) fn set_classes(
-        &mut self,
-        idx: u32,
-        atoms: &mut AtomPool,
-        classes: &[String],
-    ) -> bool {
-        let mut parsed: SmallVec<[AtomId; 4]> = SmallVec::new();
-        for item in classes {
-            for tok in item.split_ascii_whitespace() {
-                if !tok.is_empty() {
-                    let atom = atoms.intern(tok);
-                    if !parsed.contains(&atom) {
-                        parsed.push(atom);
-                    }
-                }
-            }
-        }
-        if self.slots[idx as usize].classes == parsed {
-            return false;
-        }
-        self.slots[idx as usize].classes = parsed;
-        self.refresh_bloom_subtree(idx, atoms);
-        true
-    }
-
-    pub(crate) fn set_id(&mut self, idx: u32, atoms: &mut AtomPool, id: Option<&str>) -> bool {
-        let next_id = id.filter(|s| !s.is_empty()).map(|s| atoms.intern(s));
-        if self.slots[idx as usize].id_attr == next_id {
-            return false;
-        }
-        self.slots[idx as usize].id_attr = next_id;
-        self.refresh_bloom_subtree(idx, atoms);
-        true
-    }
-
-    pub(crate) fn set_attributes(
-        &mut self,
-        idx: u32,
-        atoms: &mut AtomPool,
-        attrs: &[ElementAttr],
-    ) -> bool {
-        let mut new_id = None;
-        let mut new_classes: Option<Vec<String>> = None;
-        let mut next_attrs = Vec::with_capacity(attrs.len());
-        for a in attrs {
-            let key = atoms.intern_ascii_lower(&a.name);
-            if key == atoms.wk.id {
-                new_id = (!a.value.is_empty()).then(|| atoms.intern(&a.value));
-            } else if key == atoms.wk.class {
-                new_classes = Some(vec![a.value.clone()]);
-            }
-            if let Some(pos) = next_attrs
-                .iter()
-                .position(|(k, _): &(AtomId, String)| *k == key)
-            {
-                next_attrs[pos].1.clone_from(&a.value);
-            } else {
-                next_attrs.push((key, a.value.clone()));
-            }
-        }
-        let had_id_attr = self.slots[idx as usize].attr_value(atoms.wk.id).is_some();
-        let next_id_attr = match new_id {
-            Some(id) => Some(id),
-            None if had_id_attr => None,
-            None => self.slots[idx as usize].id_attr,
-        };
-        let changed = self.slots[idx as usize].attrs != next_attrs
-            || self.slots[idx as usize].id_attr != next_id_attr;
-        self.slots[idx as usize].attrs = next_attrs;
-        self.slots[idx as usize].id_attr = next_id_attr;
-        let cls_changed = if let Some(c) = new_classes {
-            self.set_classes(idx, atoms, &c)
-        } else if !self.slots[idx as usize].classes.is_empty() {
-            // Preserve classes set via `SetClasses` unless `class` attribute was explicitly managed?
-            // Notice `SetAttributes` in `sync.rs` passes `entry.attrs` which does NOT store `class`.
-            // Wait: in `data_theme_switch.rs`, `SetAttributes` includes `id` and `data-theme`, NOT `class`,
-            // while preserving classes set via `SetClasses`!
-            false
-        } else {
-            false
-        };
-        if changed && !cls_changed {
-            self.refresh_bloom_subtree(idx, atoms);
-        }
-        changed || cls_changed
-    }
-
-    pub(crate) fn set_single_attribute(
-        &mut self,
-        idx: u32,
-        atoms: &mut AtomPool,
-        name: &str,
-        value: Option<&str>,
-    ) -> bool {
-        let key = atoms.intern_ascii_lower(name);
-        if key == atoms.wk.id {
-            self.set_id(idx, atoms, value);
-        } else if key == atoms.wk.class {
-            let cls = value.map_or_else(Vec::new, |v| vec![v.to_string()]);
-            self.set_classes(idx, atoms, &cls);
-        }
-        let attrs = &mut self.slots[idx as usize].attrs;
-        let changed = match (attrs.iter().position(|(k, _)| *k == key), value) {
-            (Some(pos), Some(val)) if attrs[pos].1 == val => false,
-            (Some(pos), Some(val)) => {
-                attrs[pos].1 = val.to_string();
-                true
-            }
-            (Some(pos), None) => {
-                attrs.swap_remove(pos);
-                true
-            }
-            (None, Some(val)) => {
-                attrs.push((key, val.to_string()));
-                true
-            }
-            (None, None) => false,
-        };
-        if changed {
-            self.refresh_bloom_subtree(idx, atoms);
-        }
-        changed
-    }
-
-    pub(crate) fn refresh_bloom_subtree(&mut self, start_idx: u32, atoms: &AtomPool) {
-        let parent_bloom = self
-            .slots
-            .get(start_idx as usize)
-            .and_then(|s| s.parent)
-            .and_then(|p| self.slots.get(p as usize))
-            .map_or(0, |p| p.ancestor_bloom | self_bloom_mask(p, atoms));
-        let mut stack = vec![(start_idx, parent_bloom)];
-        while let Some((idx, anc_mask)) = stack.pop() {
-            let Some(slot) = self.slots.get_mut(idx as usize) else {
-                continue;
-            };
-            if !slot.is_alive() {
-                continue;
-            }
-            slot.ancestor_bloom = anc_mask;
-            let next_mask = anc_mask | self_bloom_mask(slot, atoms);
-            let mut child = slot.first_child;
-            while let Some(cid) = child {
-                stack.push((cid, next_mask));
-                child = self.slots.get(cid as usize).and_then(|c| c.next_sibling);
-            }
-        }
     }
 
     fn is_ancestor(&self, candidate: u32, mut cur: u32) -> bool {
@@ -506,18 +381,4 @@ impl DomArena {
         }
         false
     }
-}
-
-fn self_bloom_mask(slot: &DomSlot, atoms: &AtomPool) -> u64 {
-    if !slot.is_element() {
-        return 0;
-    }
-    let mut m = atoms.bloom_mask(slot.tag);
-    if let Some(id) = slot.id_attr {
-        m |= atoms.bloom_mask(id);
-    }
-    for &cls in &slot.classes {
-        m |= atoms.bloom_mask(cls);
-    }
-    m
 }

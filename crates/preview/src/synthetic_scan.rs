@@ -26,6 +26,9 @@ pub enum SyntheticFieldKind {
     InputHandler,
     PointerHandler,
     WheelHandler,
+    SwipeHandler,
+    PinchHandler,
+    LongPressHandler,
     CanvasDraw,
     FastTransform,
     TextCall,
@@ -421,6 +424,9 @@ fn scan_element_events_and_controls(
         (&node.bind_checked, SyntheticFieldKind::Bool),
         (&node.bind_value, SyntheticFieldKind::String),
         (&node.on_wheel, SyntheticFieldKind::WheelHandler),
+        (&node.on_swipe, SyntheticFieldKind::SwipeHandler),
+        (&node.on_pinch, SyntheticFieldKind::PinchHandler),
+        (&node.on_long_press, SyntheticFieldKind::LongPressHandler),
         (&node.canvas_draw, SyntheticFieldKind::CanvasDraw),
     ] {
         if let Some(expr) = opt {

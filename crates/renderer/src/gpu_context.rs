@@ -6,9 +6,10 @@ use crate::dual_atlas::DualGlyphAtlas;
 use crate::image_cache::{ExternalTextureRegistry, ImageGpuCache};
 use crate::wgpu_pipeline::{
     compile_format_pipelines, create_atlas_bind_group_layout, create_aux_bind_group_layout,
-    create_dual_atlas_textures, create_dummy_aux_bind_group, FormatPipelines,
+    create_color_atlas_texture, create_dual_atlas_bind_group, create_dual_atlas_sampler,
+    create_dummy_aux_bind_group, create_mask_atlas_texture, AtlasTextureViewSpec, FormatPipelines,
 };
-use krui_core::{DecodedImage, ExternalTextureId};
+use krui_core::{DecodedImage, ExternalTextureId, MemoryBudgetProfile, ResolvedMemoryBudget};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -17,8 +18,54 @@ static GPU_INIT_LOCK: Mutex<()> = Mutex::new(());
 pub(crate) struct SharedGpuAtlas {
     pub packer: DualGlyphAtlas,
     pub mask_tex: wgpu::Texture,
+    pub mask_gpu_layers: u32,
     pub color_tex: wgpu::Texture,
-    pub _sampler: wgpu::Sampler,
+    pub color_gpu_layers: u32,
+    pub sampler: wgpu::Sampler,
+    pub bind_group: Arc<wgpu::BindGroup>,
+}
+
+impl SharedGpuAtlas {
+    pub(crate) fn sync_and_upload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        atlas_bgl: &wgpu::BindGroupLayout,
+    ) -> Arc<wgpu::BindGroup> {
+        let need_mask = self.packer.active_mask_layers();
+        let need_color = self.packer.active_color_layers();
+        let mut rebuilt = false;
+        if need_mask > self.mask_gpu_layers {
+            self.mask_tex = create_mask_atlas_texture(device, need_mask);
+            self.mask_gpu_layers = need_mask;
+            self.packer.mark_allocated_layers_dirty(false);
+            rebuilt = true;
+        }
+        if need_color > self.color_gpu_layers {
+            self.color_tex = create_color_atlas_texture(device, need_color);
+            self.color_gpu_layers = need_color;
+            self.packer.mark_allocated_layers_dirty(true);
+            rebuilt = true;
+        }
+        if rebuilt {
+            self.bind_group = Arc::new(create_dual_atlas_bind_group(
+                device,
+                atlas_bgl,
+                AtlasTextureViewSpec {
+                    texture: &self.mask_tex,
+                    layers: self.mask_gpu_layers,
+                },
+                AtlasTextureViewSpec {
+                    texture: &self.color_tex,
+                    layers: self.color_gpu_layers,
+                },
+                &self.sampler,
+            ));
+        }
+        self.packer
+            .upload_dirty_pages(queue, &self.mask_tex, &self.color_tex);
+        Arc::clone(&self.bind_group)
+    }
 }
 
 /// Shared GPU context (`Arc<GpuContext>`) reused across `WgpuRenderer`, `AdaptiveRenderer`,
@@ -30,7 +77,8 @@ pub struct GpuContext {
     queue: wgpu::Queue,
     shader: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
-    pub(crate) atlas_bind_group: wgpu::BindGroup,
+    pub(crate) atlas_bgl: wgpu::BindGroupLayout,
+    budget: ResolvedMemoryBudget,
     pub(crate) aux_bgl: wgpu::BindGroupLayout,
     pub(crate) _dummy_aux_tex: wgpu::Texture,
     pub(crate) dummy_aux_bg: wgpu::BindGroup,
@@ -51,14 +99,24 @@ impl GpuContext {
     pub fn try_new_with_power_preference(
         power_preference: wgpu::PowerPreference,
     ) -> Option<Arc<Self>> {
+        Self::try_new_with_memory_budget(power_preference, MemoryBudgetProfile::Auto)
+    }
+
+    /// Probes the system for a `wgpu` adapter with explicit [`wgpu::PowerPreference`] and [`MemoryBudgetProfile`].
+    pub fn try_new_with_memory_budget(
+        power_preference: wgpu::PowerPreference,
+        profile: MemoryBudgetProfile,
+    ) -> Option<Arc<Self>> {
         let _guard = GPU_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        Self::probe_headless_backends(wgpu::Backends::PRIMARY, power_preference)
-            .or_else(|| Self::probe_headless_backends(wgpu::Backends::GL, power_preference))
+        Self::probe_headless_backends(wgpu::Backends::PRIMARY, power_preference, profile).or_else(
+            || Self::probe_headless_backends(wgpu::Backends::GL, power_preference, profile),
+        )
     }
 
     fn probe_headless_backends(
         backends: wgpu::Backends,
         power_preference: wgpu::PowerPreference,
+        profile: MemoryBudgetProfile,
     ) -> Option<Arc<Self>> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends,
@@ -70,7 +128,13 @@ impl GpuContext {
             force_fallback_adapter: false,
         }))?;
         let (device, queue) = request_adapter_device(&adapter)?;
-        Some(Self::build(Some(instance), Some(adapter), device, queue))
+        Some(Self::build(
+            Some(instance),
+            Some(adapter),
+            device,
+            queue,
+            profile,
+        ))
     }
 
     /// Creates a `GpuContext` + `wgpu::Surface` guaranteed compatible with `window_target`.
@@ -90,13 +154,28 @@ impl GpuContext {
             force_fallback_adapter: false,
         }))?;
         let (device, queue) = request_adapter_device(&adapter)?;
-        let ctx = Self::build(Some(instance), Some(adapter), device, queue);
+        let ctx = Self::build(
+            Some(instance),
+            Some(adapter),
+            device,
+            queue,
+            MemoryBudgetProfile::Auto,
+        );
         Some((ctx, surface))
     }
 
     /// Wraps an external host's `wgpu::Device` and `wgpu::Queue` in a shared `Arc<GpuContext>`.
     pub fn from_device(device: wgpu::Device, queue: wgpu::Queue) -> Arc<Self> {
-        Self::build(None, None, device, queue)
+        Self::from_device_with_memory_budget(device, queue, MemoryBudgetProfile::Auto)
+    }
+
+    /// Wraps an external host's `wgpu::Device` and `wgpu::Queue` with an explicit [`MemoryBudgetProfile`].
+    pub fn from_device_with_memory_budget(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        profile: MemoryBudgetProfile,
+    ) -> Arc<Self> {
+        Self::build(None, None, device, queue, profile)
     }
 
     fn build(
@@ -104,12 +183,33 @@ impl GpuContext {
         adapter: Option<wgpu::Adapter>,
         device: wgpu::Device,
         queue: wgpu::Queue,
+        profile: MemoryBudgetProfile,
     ) -> Arc<Self> {
+        let budget = resolve_adapter_budget(profile, adapter.as_ref());
         let atlas_bgl = create_atlas_bind_group_layout(&device);
         let aux_bgl = create_aux_bind_group_layout(&device);
-        let (mask_tex, color_tex, sampler, atlas_bg) =
-            create_dual_atlas_textures(&device, &atlas_bgl);
-        let mut packer = DualGlyphAtlas::new();
+        let mut packer = DualGlyphAtlas::with_layer_caps(
+            budget.max_mask_atlas_layers,
+            budget.max_color_atlas_layers,
+        );
+        let mask_gpu_layers = packer.active_mask_layers();
+        let color_gpu_layers = packer.active_color_layers();
+        let mask_tex = create_mask_atlas_texture(&device, mask_gpu_layers);
+        let color_tex = create_color_atlas_texture(&device, color_gpu_layers);
+        let sampler = create_dual_atlas_sampler(&device);
+        let atlas_bg = Arc::new(create_dual_atlas_bind_group(
+            &device,
+            &atlas_bgl,
+            AtlasTextureViewSpec {
+                texture: &mask_tex,
+                layers: mask_gpu_layers,
+            },
+            AtlasTextureViewSpec {
+                texture: &color_tex,
+                layers: color_gpu_layers,
+            },
+            &sampler,
+        ));
         packer.upload_dirty_pages(&queue, &mask_tex, &color_tex);
         let (dummy_tex, dummy_bg) = create_dummy_aux_bind_group(&device, &aux_bgl);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -138,7 +238,8 @@ impl GpuContext {
             queue,
             shader,
             pipeline_layout,
-            atlas_bind_group: atlas_bg,
+            atlas_bgl,
+            budget,
             aux_bgl,
             _dummy_aux_tex: dummy_tex,
             dummy_aux_bg: dummy_bg,
@@ -146,13 +247,21 @@ impl GpuContext {
             atlas: Mutex::new(SharedGpuAtlas {
                 packer,
                 mask_tex,
+                mask_gpu_layers,
                 color_tex,
-                _sampler: sampler,
+                color_gpu_layers,
+                sampler,
+                bind_group: atlas_bg,
             }),
-            image_cache: Mutex::new(ImageGpuCache::default()),
+            image_cache: Mutex::new(ImageGpuCache::with_max_bytes(budget.max_image_cache_bytes)),
             external_textures: Mutex::new(ExternalTextureRegistry::default()),
             format_pipelines: Mutex::new(map),
         })
+    }
+
+    /// Returns the resolved [`ResolvedMemoryBudget`] active on this GPU context.
+    pub const fn memory_budget(&self) -> ResolvedMemoryBudget {
+        self.budget
     }
 
     /// Returns the `wgpu::Instance` if owned by this context.
@@ -257,6 +366,27 @@ impl GpuContext {
     }
 }
 
+fn resolve_adapter_budget(
+    profile: MemoryBudgetProfile,
+    adapter: Option<&wgpu::Adapter>,
+) -> ResolvedMemoryBudget {
+    let mut budget = profile.resolve();
+    if matches!(profile, MemoryBudgetProfile::Auto)
+        && MemoryBudgetProfile::env_override() != Some(false)
+    {
+        if let Some(ad) = adapter {
+            let info = ad.get_info();
+            let limits = ad.limits();
+            if matches!(info.device_type, wgpu::DeviceType::Cpu)
+                || limits.max_texture_array_layers < 8
+            {
+                budget = ResolvedMemoryBudget::LOW_MEMORY;
+            }
+        }
+    }
+    budget
+}
+
 fn request_adapter_device(adapter: &wgpu::Adapter) -> Option<(wgpu::Device, wgpu::Queue)> {
     let required_limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
     pollster::block_on(adapter.request_device(
@@ -264,9 +394,7 @@ fn request_adapter_device(adapter: &wgpu::Adapter) -> Option<(wgpu::Device, wgpu
             label: Some("KRui Shared wgpu Device"),
             required_features: wgpu::Features::empty(),
             required_limits,
-            memory_hints: wgpu::MemoryHints::Manual {
-                suballocated_device_memory_block_size: (8 << 20)..(256 << 20),
-            },
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
         },
         None,
     ))

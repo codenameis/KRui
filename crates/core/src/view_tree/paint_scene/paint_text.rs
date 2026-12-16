@@ -202,7 +202,7 @@ fn emit_shaped_and_caret_if_needed(
     let dx0 = single_line_input_align_dx(style, ctx.role, ctx.world_rect, 0.0);
     let cursor_x = inner
         .node(node_id)
-        .and_then(|n| n.cached_text_layout.as_ref())
+        .and_then(|n| n.cached_text_layout.as_deref())
         .map_or(dx0, |shaped| {
             emit_shaped_glyph_and_ime_primitives(scene, shaped, style, meta, ctx)
         });
@@ -212,7 +212,7 @@ fn emit_shaped_and_caret_if_needed(
             .then(|| {
                 inner
                     .node(node_id)
-                    .and_then(|n| n.cached_text_layout.as_ref())
+                    .and_then(|n| n.cached_text_layout.as_deref())
             })
             .flatten();
         let crect = resolve_editable_line_caret_rect(
@@ -410,17 +410,13 @@ fn ensure_node_shaped_text_layout(
                 .text_engine
                 .shape_styled_text(&display_string, &eff_text, max_w, scale),
         };
-        if let Some(node) = inner.node_mut(node_id) {
-            node.cached_text_layout = Some(shaped);
-            node.last_shaped_key = shaped_key;
-            node.set_text_dirty(false);
-        }
+        inner
+            .dom
+            .set_cached_text_layout(node_id, shaped, shaped_key);
     } else if display_string.is_empty() && rich_opt.is_none() {
-        if let Some(node) = inner.node_mut(node_id) {
-            node.cached_text_layout = None;
-            node.last_shaped_key = shaped_key;
-            node.set_text_dirty(false);
-        }
+        inner
+            .dom
+            .clear_cached_text_layout(node_id, Some(shaped_key), false);
     }
     Some(meta)
 }

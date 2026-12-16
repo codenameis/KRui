@@ -14,6 +14,18 @@ pub(crate) fn prepare_blur_resources(
     if res.segment.blur_count == 0 {
         return;
     }
+    if res
+        .blur_targets
+        .needs_rebuild((vw, vh), res.segment.blur_count)
+    {
+        res.root_blur_src_bg = None;
+        if let Some(sc) = &mut res.swapchain_scene {
+            sc.blur_src_bg = None;
+        }
+        for layer in &mut res.layer_pool.layers {
+            layer.blur_src_bg = None;
+        }
+    }
     let chain = res.blur_targets.ensure(
         ctx.device(),
         &ctx.blur,

@@ -495,7 +495,7 @@ pub(crate) fn set_hovered_node_and_notify(
     inner.interaction.set_hovered_node(new_hover);
     for &nid in old_chain.iter().chain(new_chain.iter()) {
         if !(old_chain.contains(&nid) && new_chain.contains(&nid)) {
-            crate::view_tree::transitions::commit_node_transitions_from_style(inner, nid);
+            crate::view_tree::transitions::commit_node_transitions_from_style(inner, nid, None);
         }
     }
     for &nid in &old_chain {

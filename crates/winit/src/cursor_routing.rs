@@ -70,6 +70,11 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
 
     pub(crate) fn sync_and_redraw(&mut self) {
         self.sync_ime_only();
+        self.request_redraw_only();
+    }
+
+    #[inline]
+    pub(crate) fn request_redraw_only(&self) {
         if let Some(win) = &self.window {
             win.request_redraw();
         }
@@ -81,10 +86,6 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
                 PhysicalSize::new(width, height).to_logical::<u32>(self.session.scale_factor);
             self.session.width = logical.width.max(1);
             self.session.height = logical.height.max(1);
-            let _ = self
-                .session
-                .tree
-                .sync_viewport_and_media(self.session.width as f32, self.session.height as f32);
             if let Some(presenter) = &mut self.presenter {
                 presenter.resize(width, height);
             }
@@ -113,11 +114,8 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     pub(crate) fn handle_coalesced_resize(&mut self, width: u32, height: u32) {
         self.resize_coalescer.queue(width, height);
         let interval = active_monitor_interval(self.window.as_deref());
-        if let Some((rw, rh)) = self.resize_coalescer.take_if_due(Instant::now(), interval) {
-            self.apply_resize(rw, rh);
-            self.sync_and_redraw();
-        } else if let Some(win) = &self.window {
-            win.request_redraw();
+        if self.resize_coalescer.is_due(Instant::now(), interval) {
+            self.request_redraw_only();
         }
     }
     pub(crate) fn sync_window_cursor_and_pointer_lock(&mut self) {
@@ -489,7 +487,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         });
         let tick_effect = self.hooks.on_tick(&mut self.session);
         self.apply_hook_effect(tick_effect);
-        self.sync_and_redraw();
+        self.request_redraw_only();
     }
 }
 

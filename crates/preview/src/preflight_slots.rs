@@ -57,14 +57,41 @@ pub(crate) fn validate_paint_and_layout_slots(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum EventSlotExpectation {
+    Action,
+    Pointer,
+    Wheel,
+    Swipe,
+    Pinch,
+    LongPress,
+}
+
+impl EventSlotExpectation {
+    const fn is_rich_handler(self) -> bool {
+        !matches!(self, Self::Action)
+    }
+
+    fn matches_value(self, val: &Value) -> bool {
+        match (self, val) {
+            (_, Value::Command(_)) => true,
+            (Self::Pointer, Value::PointerHandler(_)) => true,
+            (Self::Wheel, Value::WheelHandler(_)) => true,
+            (Self::Swipe, Value::SwipeHandler(_)) => true,
+            (Self::Pinch, Value::PinchHandler(_)) => true,
+            (Self::LongPress, Value::LongPressHandler(_)) => true,
+            _ => false,
+        }
+    }
+}
+
 fn validate_event_slot(
     expr: &TemplateExpr,
     registry: &dyn Registry,
     untyped_vars: &[&str],
     source_path: Option<&std::path::Path>,
     slot_name: &str,
-    allow_pointer: bool,
-    allow_wheel: bool,
+    expectation: EventSlotExpectation,
 ) -> Result<(), CompileError> {
     if let TemplateExpr::InlineClosure { source } = expr {
         return Err(to_compile_err(
@@ -76,8 +103,7 @@ fn validate_event_slot(
     }
     if let TemplateExpr::Path(segs) = expr {
         if segs.len() >= 2
-            && !allow_pointer
-            && !allow_wheel
+            && !expectation.is_rich_handler()
             && !expr_uses_untyped_var(expr, untyped_vars)
             && registry.get(&segs.join(".")).is_none()
         {
@@ -89,12 +115,12 @@ fn validate_event_slot(
         return Ok(());
     };
     let msg = match expr {
-        TemplateExpr::Path(_) => match val {
-            Value::Command(_) => return Ok(()),
-            Value::PointerHandler(_) if allow_pointer => return Ok(()),
-            Value::WheelHandler(_) if allow_wheel => return Ok(()),
-            _ => format!("`{slot_name}` path requires handler or Command, got {val:?}"),
-        },
+        TemplateExpr::Path(_) => {
+            if expectation.matches_value(&val) {
+                return Ok(());
+            }
+            format!("`{slot_name}` path requires handler or Command, got {val:?}")
+        }
         TemplateExpr::Call { .. } => match val {
             Value::Command(_) | Value::Unit => return Ok(()),
             _ => format!("`{slot_name}` call requires Command or `()` return, got {val:?}"),
@@ -137,8 +163,7 @@ pub(crate) fn validate_event_and_binding_slots(
             untyped_vars,
             source_path,
             "event",
-            false,
-            false,
+            EventSlotExpectation::Action,
         )?;
     }
     for ptr_expr in [
@@ -156,20 +181,22 @@ pub(crate) fn validate_event_and_binding_slots(
             untyped_vars,
             source_path,
             "onpointer*",
-            true,
-            false,
+            EventSlotExpectation::Pointer,
         )?;
     }
-    if let Some(wheel_expr) = &node.on_wheel {
-        validate_event_slot(
-            wheel_expr,
-            registry,
-            untyped_vars,
-            source_path,
-            "onwheel",
-            false,
-            true,
-        )?;
+    for (opt, name, exp) in [
+        (&node.on_wheel, "onwheel", EventSlotExpectation::Wheel),
+        (&node.on_swipe, "onswipe", EventSlotExpectation::Swipe),
+        (&node.on_pinch, "onpinch", EventSlotExpectation::Pinch),
+        (
+            &node.on_long_press,
+            "onlongpress",
+            EventSlotExpectation::LongPress,
+        ),
+    ] {
+        if let Some(expr) = opt {
+            validate_event_slot(expr, registry, untyped_vars, source_path, name, exp)?;
+        }
     }
     validate_two_way_and_handler_slots(node, registry, untyped_vars, source_path)
 }

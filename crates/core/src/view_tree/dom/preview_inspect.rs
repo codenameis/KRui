@@ -157,11 +157,9 @@ fn resolve_inspected_edges(
 
 fn collect_inspected_node_tokens(inner: &ViewTreeInner, node_id: NodeId) -> Vec<String> {
     inner
-        .dom
-        .sparse()
-        .classes
-        .get(&node_id)
-        .cloned()
+        .node(node_id)
+        .and_then(|n| n.stylo_node)
+        .map(|sid| inner.style.stylo().element_classes(sid))
         .unwrap_or_default()
 }
 
@@ -192,7 +190,7 @@ fn collect_inspected_nodes(
         out.push(InspectedNodeInfo {
             id: node.id,
             tag: node._tag.to_string(),
-            element_id: node.element_id.clone(),
+            element_id: node.element_id.as_deref().map(str::to_string),
             path_key: meta.map(|m| m.path_key.clone()).unwrap_or_default(),
             depth,
             world_rect: node.world_rect,

@@ -4,7 +4,8 @@ mod state;
 
 use crate::features::runtime_bridge::ShowcaseRuntimeBridge;
 use crate::orbit_camera::{
-    build_orbit_handlers, DEFAULT_ORBIT_DIST, DEFAULT_ORBIT_PITCH_DEG, DEFAULT_ORBIT_YAW_DEG,
+    build_orbit_handlers, build_orbit_pinch_handler, DEFAULT_ORBIT_DIST, DEFAULT_ORBIT_PITCH_DEG,
+    DEFAULT_ORBIT_YAW_DEG,
 };
 use krui::*;
 use state::Viewport3dStageState;
@@ -52,6 +53,7 @@ fn Viewport3dHitSurface() -> Element {
         |h| (h.orbit_yaw, h.orbit_pitch, h.orbit_dist, h.dragging),
     );
     let (on_down, on_move, on_up, on_wheel) = build_orbit_handlers(yaw, pitch, dist, dragging);
+    let on_pinch = build_orbit_pinch_handler(yaw, pitch, dist, dragging);
     krui! {
         <div
             id="dev-3d-viewport-hit"
@@ -60,6 +62,7 @@ fn Viewport3dHitSurface() -> Element {
             onpointermove={on_move}
             onpointerup={on_up}
             onwheel={on_wheel}
+            onpinch={on_pinch}
         ></div>
     }
 }

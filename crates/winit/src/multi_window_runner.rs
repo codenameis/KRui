@@ -239,10 +239,7 @@ fn dispatch_managed_window_event(mw: &mut ManagedWindow, event: WindowEvent) {
         WindowEvent::Resized(size) => {
             mw.resize_coalescer.queue(size.width, size.height);
             let interval = active_monitor_interval(Some(&mw.window));
-            if let Some((rw, rh)) = mw.resize_coalescer.take_if_due(Instant::now(), interval) {
-                mw.apply_resize(rw, rh);
-                mw.sync_and_redraw();
-            } else {
+            if mw.resize_coalescer.is_due(Instant::now(), interval) {
                 mw.window.request_redraw();
             }
         }

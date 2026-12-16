@@ -484,6 +484,10 @@ fn ensure_swapchain_scene(
         .as_ref()
         .is_none_or(|s| s.size != size || s.format != format)
     {
+        if let Some(old) = slot.take() {
+            old.destroy();
+            ctx.device().poll(wgpu::Maintain::Poll);
+        }
         let (tex, view, aux_bg) = create_sampleable_target(
             ctx.device(),
             &ctx.aux_bgl,

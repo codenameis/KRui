@@ -7,8 +7,10 @@ use crate::view_tree::hit_test::{
 use crate::view_tree::key_routing::{KeydownOutcome, Mods};
 use crate::view_tree::pointer_types::scope_prevent_default_wheel;
 pub use crate::view_tree::pointer_types::{
-    prevent_default_wheel, PointerButton, PointerEvent, PointerHandler, PointerTarget, WheelEvent,
-    WheelHandler, WheelTarget,
+    prevent_default_wheel, GestureConfig, GesturePhase, LongPressEvent, LongPressHandler,
+    LongPressTarget, PinchEvent, PinchHandler, PinchTarget, PointerButton, PointerEvent,
+    PointerHandler, PointerTarget, SwipeDirection, SwipeEvent, SwipeHandler, SwipeTarget,
+    WheelEvent, WheelHandler, WheelTarget,
 };
 use crate::view_tree::select_popup::try_handle_select_popup_scroll;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
@@ -119,6 +121,60 @@ impl ViewTree {
         R: KeydownOutcome + 'static,
     {
         self.set_on_wheel(node_id, WheelHandler::new(callback));
+    }
+
+    /// Attaches an `onswipe` callback (`SwipeHandler` or zero-arg closure) to `node_id`.
+    pub fn set_on_swipe(&mut self, node_id: NodeId, callback: impl SwipeTarget) {
+        let cb = callback.into_swipe_fn();
+        let mut inner = self.inner.borrow_mut();
+        if inner.node(node_id).is_some() {
+            inner.ensure_listeners(node_id).on_swipe = Some(cb);
+        }
+    }
+
+    /// Attaches an event-receiving `onswipe` handler (`Fn(SwipeEvent) -> R`).
+    pub fn set_on_swipe_event<F, R>(&mut self, node_id: NodeId, callback: F)
+    where
+        F: Fn(SwipeEvent) -> R + 'static,
+        R: KeydownOutcome + 'static,
+    {
+        self.set_on_swipe(node_id, SwipeHandler::new(callback));
+    }
+
+    /// Attaches an `onpinch` callback (`PinchHandler` or zero-arg closure) to `node_id`.
+    pub fn set_on_pinch(&mut self, node_id: NodeId, callback: impl PinchTarget) {
+        let cb = callback.into_pinch_fn();
+        let mut inner = self.inner.borrow_mut();
+        if inner.node(node_id).is_some() {
+            inner.ensure_listeners(node_id).on_pinch = Some(cb);
+        }
+    }
+
+    /// Attaches an event-receiving `onpinch` handler (`Fn(PinchEvent) -> R`).
+    pub fn set_on_pinch_event<F, R>(&mut self, node_id: NodeId, callback: F)
+    where
+        F: Fn(PinchEvent) -> R + 'static,
+        R: KeydownOutcome + 'static,
+    {
+        self.set_on_pinch(node_id, PinchHandler::new(callback));
+    }
+
+    /// Attaches an `onlongpress` callback (`LongPressHandler` or zero-arg closure) to `node_id`.
+    pub fn set_on_long_press(&mut self, node_id: NodeId, callback: impl LongPressTarget) {
+        let cb = callback.into_long_press_fn();
+        let mut inner = self.inner.borrow_mut();
+        if inner.node(node_id).is_some() {
+            inner.ensure_listeners(node_id).on_long_press = Some(cb);
+        }
+    }
+
+    /// Attaches an event-receiving `onlongpress` handler (`Fn(LongPressEvent) -> R`).
+    pub fn set_on_long_press_event<F, R>(&mut self, node_id: NodeId, callback: F)
+    where
+        F: Fn(LongPressEvent) -> R + 'static,
+        R: KeydownOutcome + 'static,
+    {
+        self.set_on_long_press(node_id, LongPressHandler::new(callback));
     }
 
     /// Requests OS pointer lock routing relative motion deltas exclusively to `node_id`.

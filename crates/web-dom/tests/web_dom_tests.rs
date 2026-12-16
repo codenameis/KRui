@@ -3,8 +3,9 @@
 use krui_signals::{ReactiveSession, Signal};
 use krui_style::Color;
 use krui_ui_types::{
-    prevent_default_wheel, CanvasCommand, CanvasDraw, StaticDocumentDesc, StaticNodeDesc,
-    WheelEvent, WheelHandler,
+    prevent_default_wheel, CanvasCommand, CanvasDraw, GesturePhase, LongPressEvent,
+    LongPressHandler, PinchEvent, PinchHandler, StaticDocumentDesc, StaticNodeDesc, SwipeDirection,
+    SwipeEvent, SwipeHandler, WheelEvent, WheelHandler,
 };
 use krui_web::static_ir::{mount_static_document, mount_static_nodes};
 use krui_web::{MockDomBackend, WebDomTree, WebMount, WebViewFragment};
@@ -476,5 +477,73 @@ fn view_tree_backend_contract_mounts_generically_on_web_dom() {
                 Some("icons/test.svg")
             );
         });
+    });
+}
+
+#[test]
+fn gesture_handlers_register_and_dispatch_on_web_dom() {
+    use krui_ui_types::ViewTreeBackend;
+
+    let session = ReactiveSession::new();
+    session.enter(|| {
+        let mut tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
+        let node = tree.mount_static_nodes(
+            None,
+            &[StaticNodeDesc {
+                tag: "div",
+                ..StaticNodeDesc::BLANK
+            }],
+        )[0];
+        let log: Rc<RefCell<Vec<&'static str>>> = Rc::new(RefCell::new(Vec::new()));
+        let l1 = Rc::clone(&log);
+        tree.set_on_swipe(
+            node,
+            SwipeHandler::new(move |ev: SwipeEvent| {
+                assert_eq!(ev.direction, SwipeDirection::Left);
+                l1.borrow_mut().push("swipe");
+                true
+            }),
+        );
+        let l2 = Rc::clone(&log);
+        tree.set_on_pinch(
+            node,
+            PinchHandler::new(move |ev: PinchEvent| {
+                assert_eq!(ev.phase, GesturePhase::Update);
+                assert!((ev.scale - 1.5).abs() < 0.01);
+                l2.borrow_mut().push("pinch");
+                true
+            }),
+        );
+        let l3 = Rc::clone(&log);
+        tree.set_on_long_press(
+            node,
+            LongPressHandler::new(move |ev: LongPressEvent| {
+                assert_eq!(ev.duration_ms, 520);
+                l3.borrow_mut().push("longpress");
+                true
+            }),
+        );
+
+        let swipe_ev = SwipeEvent {
+            direction: SwipeDirection::Left,
+            ..Default::default()
+        };
+        let pinch_ev = PinchEvent {
+            phase: GesturePhase::Update,
+            scale: 1.5,
+            delta_scale: 1.5,
+            ..Default::default()
+        };
+        let lp_ev = LongPressEvent {
+            duration_ms: 520,
+            ..Default::default()
+        };
+        let ok = with_mock(&tree, |m| {
+            m.dispatch_swipe(node, swipe_ev)
+                && m.dispatch_pinch(node, pinch_ev)
+                && m.dispatch_long_press(node, lp_ev)
+        });
+        assert!(ok);
+        assert_eq!(&*log.borrow(), &["swipe", "pinch", "longpress"]);
     });
 }

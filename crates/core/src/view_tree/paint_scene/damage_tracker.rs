@@ -97,7 +97,43 @@ impl DamageTracker {
         }
     }
 
+    /// Updates cached snapshots for a possibly variable-length `PaintSlot` splice without full O(N) scan.
+    pub(crate) fn splice_snapshot_range(
+        &mut self,
+        start: usize,
+        old_len: usize,
+        patched: &[DrawPrimitive],
+        scale: f32,
+        phys_w: u32,
+        phys_h: u32,
+    ) -> bool {
+        if !matches!(self.mode, DamageTrackingMode::BoundingRects { .. })
+            || self.force_full
+            || start + old_len > self.prev_snaps.len()
+        {
+            return false;
+        }
+        if patched.len() == old_len {
+            for (i, prim) in patched.iter().enumerate() {
+                self.prev_snaps[start + i] = snap_for_primitive(prim, scale, phys_w, phys_h);
+            }
+        } else {
+            let replacement = patched
+                .iter()
+                .map(|prim| snap_for_primitive(prim, scale, phys_w, phys_h));
+            self.prev_snaps.splice(start..start + old_len, replacement);
+        }
+        true
+    }
+
     /// Updates cached snapshots for an in-place `PaintSlot` fast-patch without full O(N) scan.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Preserved for fixed-length patch callers and regression tests"
+        )
+    )]
     pub(crate) fn patch_snapshot_range(
         &mut self,
         start: usize,

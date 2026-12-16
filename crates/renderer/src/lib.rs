@@ -84,8 +84,8 @@ pub use krui_core::{
     ActiveBackendKind, CanvasCommand, CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasGradient,
     CanvasGradientStop, CanvasLineCap, CanvasLineJoin, CanvasRedrawMode, CanvasTextAlign,
     DecodedImage, DrawPrimitive, ExtensibleEvent, ExternalTextureId, FrameRenderStats,
-    GpuResourceLimits, ImageId, ImageSource, PaintScene, PathSegment, RenderBackendPreference,
-    Size,
+    GpuResourceLimits, ImageId, ImageSource, MemoryBudgetProfile, PaintScene, PathSegment,
+    RenderBackendPreference, ResolvedMemoryBudget, Size,
 };
 pub use krui_style::FramePacingMode;
 #[cfg(feature = "gpu")]

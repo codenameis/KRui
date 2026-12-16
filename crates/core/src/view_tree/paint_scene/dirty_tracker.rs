@@ -14,6 +14,14 @@ use krui_style::{Affine2, Color, DamageRect, DamageTrackingMode, ScrollbarWidth}
 
 const MAX_PAINT_ONLY_DIRTY_NODES: usize = 256;
 
+/// Tracks whether AccessKit accessibility descriptors and focus order need regeneration.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum A11ySyncState {
+    #[default]
+    Dirty,
+    Clean,
+}
+
 /// Signed delta for live `<dialog>` and negative `z-index` stacking counters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct StackingCounterDelta {
@@ -30,6 +38,7 @@ pub(crate) struct DirtyTracker {
     paint_dirty_flag: bool,
     scene_structure_dirty: bool,
     tooltip_drawn_last_frame: bool,
+    a11y_sync: A11ySyncState,
     dirty_paint_only_nodes: Vec<NodeId>,
     pending_scroll_shift: Option<(NodeId, f32, f32)>,
     current_paint_viewport: LayoutRect,
@@ -38,6 +47,7 @@ pub(crate) struct DirtyTracker {
     perf_stats: SceneBuildPerfStats,
     scratch_scene: Option<PaintScene>,
     subtree_visual_bounds: Vec<LayoutRect>,
+    unseeded_transition_nodes: Vec<NodeId>,
     deferred_redraw_delay: Option<std::time::Duration>,
 }
 
@@ -52,7 +62,9 @@ impl DirtyTracker {
         self.retained_cache.invalidate_all();
         self.paint_slots.clear();
         self.tooltip_drawn_last_frame = false;
+        self.a11y_sync = A11ySyncState::Dirty;
         self.subtree_visual_bounds.clear();
+        self.unseeded_transition_nodes.clear();
         self.deferred_redraw_delay = None;
     }
 
@@ -153,6 +165,7 @@ impl DirtyTracker {
     pub(crate) fn mark_full_dirty(&mut self) {
         self.paint_dirty_flag = true;
         self.scene_structure_dirty = true;
+        self.a11y_sync = A11ySyncState::Dirty;
         self.pending_scroll_shift = None;
         self.dirty_paint_only_nodes.clear();
         self.retained_cache.invalidate_all();
@@ -173,8 +186,24 @@ impl DirtyTracker {
     pub(crate) fn mark_node_structure_dirty(&mut self, id: NodeId) {
         self.paint_dirty_flag = true;
         self.scene_structure_dirty = true;
+        self.a11y_sync = A11ySyncState::Dirty;
         self.pending_scroll_shift = None;
         self.retained_cache.remove_node(id);
+    }
+
+    #[inline]
+    pub(crate) fn mark_a11y_dirty(&mut self) {
+        self.a11y_sync = A11ySyncState::Dirty;
+    }
+
+    #[inline]
+    pub(crate) fn clear_a11y_dirty(&mut self) {
+        self.a11y_sync = A11ySyncState::Clean;
+    }
+
+    #[inline]
+    pub(crate) const fn is_a11y_dirty(&self) -> bool {
+        matches!(self.a11y_sync, A11ySyncState::Dirty)
     }
 
     pub(crate) fn mark_node_paint_only_dirty(&mut self, id: NodeId) {
@@ -326,23 +355,34 @@ impl DirtyTracker {
         );
     }
 
-    pub(crate) fn patch_slot_and_damage(
+    pub(crate) fn splice_damage_snapshot_range(
         &mut self,
-        vid: NodeId,
         start: usize,
+        old_len: usize,
         patched: &[DrawPrimitive],
-        new_bounds: DamageRect,
         scale: f32,
-        (phys_w, phys_h): (u32, u32),
+        phys_w: u32,
+        phys_h: u32,
     ) {
-        self.paint_slots.update_slot_bounds(vid, new_bounds);
         if !self
             .damage
-            .patch_snapshot_range(start, patched, scale, phys_w, phys_h)
+            .splice_snapshot_range(start, old_len, patched, scale, phys_w, phys_h)
         {
             self.damage.invalidate_full();
         }
-        self.perf_stats.slot_fast_patches += 1;
+    }
+
+    pub(crate) fn commit_spliced_slots(
+        &mut self,
+        splices: &[(usize, usize, usize)],
+        updated: &[(NodeId, usize, usize, DamageRect)],
+        scene: &PaintScene,
+        scale: f32,
+    ) {
+        self.paint_slots.apply_splices(splices, updated);
+        self.paint_slots
+            .set_scene_sig(scene.width, scene.height, scale, scene);
+        self.perf_stats.slot_fast_patches += updated.len() as u64;
     }
 
     pub(crate) fn commit_rebuilt_damage(
@@ -436,6 +476,14 @@ impl DirtyTracker {
             self.deferred_redraw_delay
                 .map_or(delay, |cur| cur.min(delay)),
         );
+    }
+
+    pub(crate) fn push_unseeded_transition_node(&mut self, id: NodeId) {
+        self.unseeded_transition_nodes.push(id);
+    }
+
+    pub(crate) fn take_unseeded_transition_nodes(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.unseeded_transition_nodes)
     }
 
     pub(crate) fn take_deferred_redraw_delay(&mut self) -> Option<std::time::Duration> {

@@ -92,7 +92,7 @@ pub(crate) struct BoundedLruCache<K, V> {
 impl<K: Eq + Hash, V: Clone> BoundedLruCache<K, V> {
     pub(crate) fn with_capacity(cap: usize) -> Self {
         let capacity = cap.max(1);
-        let init = capacity.min(4_096);
+        let init = capacity.min(64);
         Self {
             nodes: Vec::with_capacity(init),
             free: Vec::new(),
@@ -101,6 +101,23 @@ impl<K: Eq + Hash, V: Clone> BoundedLruCache<K, V> {
             tail: None,
             len: 0,
             capacity,
+        }
+    }
+
+    pub(crate) fn set_capacity(&mut self, cap: usize) {
+        self.capacity = cap.max(1);
+        while self.len > self.capacity {
+            if !self.pop_lru() {
+                break;
+            }
+        }
+        if self.len == 0 {
+            self.nodes.clear();
+            self.nodes.shrink_to_fit();
+            self.free.clear();
+            self.free.shrink_to_fit();
+            self.buckets.clear();
+            self.buckets.shrink_to_fit();
         }
     }
 
@@ -122,6 +139,16 @@ impl<K: Eq + Hash, V: Clone> BoundedLruCache<K, V> {
         let idx = self.find_idx(hash, &mut matches)?;
         self.move_to_front(idx);
         self.nodes[idx].as_ref().map(|n| n.value.clone())
+    }
+
+    pub(crate) fn touch_by_hash_ref(
+        &mut self,
+        hash: u64,
+        mut matches: impl FnMut(&K) -> bool,
+    ) -> Option<&V> {
+        let idx = self.find_idx(hash, &mut matches)?;
+        self.move_to_front(idx);
+        self.nodes[idx].as_ref().map(|n| &n.value)
     }
 
     pub(crate) fn peek(&self, key: &K) -> Option<&V> {
@@ -349,5 +376,21 @@ mod tests {
         );
         assert_eq!(cache.peek_by_hash(h, |k| k.id == "first"), Some(&10));
         assert_eq!(cache.peek_by_hash(h, |k| k.id == "third"), Some(&30));
+    }
+
+    #[test]
+    fn lazy_lru_starts_compact_and_respects_set_capacity() {
+        let mut cache: BoundedLruCache<u32, u32> = BoundedLruCache::with_capacity(4_096);
+        assert!(cache.nodes.capacity() <= 64);
+        assert!(cache.buckets.capacity() <= 128);
+        for i in 0..100 {
+            cache.insert(i, i * 10);
+        }
+        assert_eq!(cache.len, 100);
+        cache.set_capacity(8);
+        assert_eq!(cache.len, 8);
+        assert_eq!(cache.capacity, 8);
+        assert_eq!(cache.peek(&99), Some(&990));
+        assert_eq!(cache.peek(&0), None);
     }
 }

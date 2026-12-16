@@ -396,14 +396,14 @@ fn collect_pseudo(
                 collect_complex_with_mode(c, atoms, deps, mode);
             }
         }
-        PseudoClass::Has(rels) => {
+        PseudoClass::Has(has) => {
             deps.mark_has();
             record_has_anchor(host_comp, &mut deps.has_deps);
             if sibling_after {
                 deps.has_deps.mark_anchor_sibling_after();
             }
             let has_mode = CollectMode::has_seed();
-            for r in rels {
+            for r in &has.rels {
                 let leading_sib = matches!(
                     r.leading,
                     Combinator::NextSibling | Combinator::SubsequentSibling

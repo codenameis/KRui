@@ -18,6 +18,7 @@ use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
 use krui_signals::batch;
 use krui_style::CompiledStyle;
+use std::rc::Rc;
 
 impl ViewTree {
     /// Returns `true` if `ime_target` or the focused `<input>` currently has an active IME preedit composition string.
@@ -202,7 +203,7 @@ type ImeNodeShapeState = (
     SemanticRole,
     String,
     usize,
-    CompiledStyle,
+    Rc<CompiledStyle>,
     f32,
     Option<f32>,
     u64,
@@ -228,7 +229,7 @@ fn extract_ime_node_shape_state(
         node.role,
         c.display_string,
         c.active_caret_char,
-        node.style,
+        Rc::clone(&node.style),
         eff_bw,
         max_w,
         s_key,
@@ -280,7 +281,7 @@ pub(crate) fn resolve_ime_local_caret_rect(
 fn compute_ime_scrolled_caret_rect(
     inner: &mut ViewTreeInner,
     nid: NodeId,
-    (role, style, eff_bw, empty_lh, caret_width): (SemanticRole, CompiledStyle, f32, f32, f32),
+    (role, style, eff_bw, empty_lh, caret_width): (SemanticRole, Rc<CompiledStyle>, f32, f32, f32),
     caret_ch: usize,
     eff_rect: LayoutRect,
 ) -> Option<LayoutRect> {
@@ -322,7 +323,9 @@ fn compute_ime_scrolled_caret_rect(
             ((raw_x - ed.scroll_x + dx).max(0.0), 0.0)
         }
     };
-    let shaped = inner.node(nid).and_then(|n| n.cached_text_layout.as_ref());
+    let shaped = inner
+        .node(nid)
+        .and_then(|n| n.cached_text_layout.as_deref());
     Some(resolve_editable_line_caret_rect(
         eff_rect,
         &style,
@@ -353,9 +356,5 @@ fn shape_ime_node(
     let shaped = inner
         .text_engine
         .shape_styled_text(display_string, &eff_text, max_w, scale);
-    if let Some(node) = inner.node_mut(nid) {
-        node.cached_text_layout = Some(shaped);
-        node.last_shaped_key = shaped_key;
-        node.set_text_dirty(false);
-    }
+    inner.dom.set_cached_text_layout(nid, shaped, shaped_key);
 }

@@ -43,7 +43,8 @@
     background-color: var(--krui-bg);
     border-radius: var(--gallery-corner-extra-large);
     padding: var(--gallery-viewport-padding);
-    overflow-y: scroll;
+    overflow-y: auto;
+    overflow-x: hidden;
 }
 
 .m3-doc-canvas {
@@ -96,6 +97,9 @@
     width: 100%;
     height: var(--gallery-tabbar-height);
     flex-shrink: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
     padding: 0px;
     border-radius: var(--gallery-corner-tabbar);
     background-color: var(--gallery-hero-bg);
@@ -110,6 +114,7 @@
     justify-content: center;
     flex-grow: 1;
     flex-basis: 0px;
+    flex-shrink: 0;
     height: var(--gallery-tabbar-height);
     gap: 6px;
     padding: 0px 8px;
@@ -485,6 +490,7 @@
     display: flex;
     flex-direction: column;
     width: 680px;
+    max-width: calc(100vw - 32px);
     max-height: 520px;
     gap: 10px;
     padding: 16px;
@@ -516,7 +522,7 @@
 
 .m3-search-modal-list {
     max-height: 390px;
-    overflow-y: scroll;
+    overflow-y: auto;
 }
 
 .m3-modal-drawer-box {
@@ -625,6 +631,7 @@
     height: 100%;
     background-color: transparent;
     cursor: grab;
+    touch-action: none;
 }
 
 .dev-3d-hit:active {
@@ -669,4 +676,17 @@
 
 .carousel-demo-card {
     background-color: var(--krui-surface);
+}
+
+@media (max-width: 600px) {
+    .m3-doc-viewport {
+        padding: 16px;
+    }
+    .m3-doc-page-header {
+        padding: 20px 18px;
+    }
+    .m3-doc-page-title {
+        font-size: 28px;
+        line-height: 34px;
+    }
 }

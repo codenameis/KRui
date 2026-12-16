@@ -30,7 +30,7 @@ pub use cache::{
     notdef_warning_count, record_notdef_glyph_warning, TextPerfCounters,
     DEFAULT_TEXT_CACHE_CAPACITY, MAX_FONT_WEIGHT, MAX_TEXT_CACHE_ENTRIES, MIN_FONT_WEIGHT,
 };
-use cache::{BoundedLruCache, L1ShapingKey, SingleTextKeyFields, TextCacheKey};
+use cache::{BoundedLruCache, L1MeasureKey, L1ShapingKey, SingleTextKeyFields, TextCacheKey};
 pub use editor::{
     compute_ime_visuals, next_grapheme_char_idx, prev_grapheme_char_idx,
     snap_char_to_grapheme_boundary, ImeUnderlineSegment, ImeVisualGeometry, TextEditBuffer,
@@ -48,7 +48,7 @@ pub use layout_types::{
 };
 use rasterize::{build_byte_to_char_table, rasterize_cosmic_runs, LineLayoutConfig};
 pub use rasterize::{decode_swash_image, DecodedGlyphBitmap};
-use shaping_cache::{CachedShapedParagraph, EllipsisStyleKey};
+use shaping_cache::{CachedMeasuredParagraph, CachedShapedParagraph, EllipsisStyleKey};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use unicode_bidi::{BidiInfo, Level};
@@ -77,6 +77,7 @@ enum FontBackend {
 pub struct TextEngine {
     backend: FontBackend,
     shaping_cache: BoundedLruCache<L1ShapingKey, CachedShapedParagraph>,
+    measure_l1_cache: BoundedLruCache<L1MeasureKey, CachedMeasuredParagraph>,
     pub(crate) layout_cache: BoundedLruCache<TextCacheKey, ShapedTextLayout>,
     pub(crate) measure_cache: BoundedLruCache<TextCacheKey, (f32, f32)>,
     ellipsis_cache: BoundedLruCache<EllipsisStyleKey, (f32, Arc<[RasterizedGlyph]>)>,
@@ -90,6 +91,28 @@ impl Default for TextEngine {
 }
 
 impl TextEngine {
+    fn compute_measure_l1_cap(cap: usize) -> usize {
+        if cap >= DEFAULT_TEXT_CACHE_CAPACITY {
+            cap.max(8_192)
+        } else {
+            cap
+        }
+    }
+
+    fn build_with_backend(backend: FontBackend, capacity: usize) -> Self {
+        let cap = capacity.max(1);
+        let measure_l1_cap = Self::compute_measure_l1_cap(cap);
+        Self {
+            backend,
+            shaping_cache: BoundedLruCache::with_capacity(cap),
+            measure_l1_cache: BoundedLruCache::with_capacity(measure_l1_cap),
+            layout_cache: BoundedLruCache::with_capacity(cap),
+            measure_cache: BoundedLruCache::with_capacity(cap),
+            ellipsis_cache: BoundedLruCache::with_capacity(64),
+            perf: TextPerfCounters::default(),
+        }
+    }
+
     /// Initializes `TextEngine` backed by the process-wide shared `FontSystem` and `ScaleContext` pool.
     pub fn new() -> Self {
         Self::with_cache_capacity(DEFAULT_TEXT_CACHE_CAPACITY)
@@ -97,29 +120,33 @@ impl TextEngine {
 
     /// Initializes `TextEngine` with a custom L1/L2 cache entry capacity.
     pub fn with_cache_capacity(capacity: usize) -> Self {
-        with_shared_fonts(|_| {});
-        let cap = capacity.max(1);
-        Self {
-            backend: FontBackend::Shared,
-            shaping_cache: BoundedLruCache::with_capacity(cap),
-            layout_cache: BoundedLruCache::with_capacity(cap),
-            measure_cache: BoundedLruCache::with_capacity(cap),
-            ellipsis_cache: BoundedLruCache::with_capacity(64),
-            perf: TextPerfCounters::default(),
-        }
+        Self::build_with_backend(FontBackend::Shared, capacity)
     }
 
     /// Initializes `TextEngine` owning an isolated `FontSystem` and `ScaleContext` without global lock contention.
     pub fn new_isolated() -> Self {
-        let cap = DEFAULT_TEXT_CACHE_CAPACITY;
-        Self {
-            backend: FontBackend::Isolated(Box::new(FontContext::new())),
-            shaping_cache: BoundedLruCache::with_capacity(cap),
-            layout_cache: BoundedLruCache::with_capacity(cap),
-            measure_cache: BoundedLruCache::with_capacity(cap),
-            ellipsis_cache: BoundedLruCache::with_capacity(64),
-            perf: TextPerfCounters::default(),
-        }
+        Self::build_with_backend(
+            FontBackend::Isolated(Box::new(FontContext::new())),
+            DEFAULT_TEXT_CACHE_CAPACITY,
+        )
+    }
+
+    /// Initializes an isolated `TextEngine` loading only fonts found inside `dirs` (embedded/Pi deployments).
+    pub fn new_isolated_with_font_dirs(dirs: &[&std::path::Path]) -> Self {
+        Self::build_with_backend(
+            FontBackend::Isolated(Box::new(FontContext::new_from_dirs(dirs))),
+            DEFAULT_TEXT_CACHE_CAPACITY,
+        )
+    }
+
+    /// Resizes shaping, layout, and measurement LRU cache capacities cleanly, evicting excess entries.
+    pub fn set_cache_capacity(&mut self, capacity: usize) {
+        let cap = capacity.max(1);
+        self.shaping_cache.set_capacity(cap);
+        self.measure_l1_cache
+            .set_capacity(Self::compute_measure_l1_cap(cap));
+        self.layout_cache.set_capacity(cap);
+        self.measure_cache.set_capacity(cap);
     }
 
     /// Returns `true` if this `TextEngine` owns an isolated `FontSystem` (`new_isolated()`).
@@ -222,12 +249,14 @@ impl TextEngine {
             self.perf.l2_hits += 1;
             return (shaped.measured_width.ceil(), shaped.measured_height.ceil());
         }
-        let owned_text = clean_text.into_owned();
-        let shaped =
-            self.resolve_styled_layout(&owned_text, style, max_width, eff_align, 1.0, epoch);
-        let result = (shaped.measured_width.ceil(), shaped.measured_height.ceil());
-        self.measure_cache
-            .insert(fields.into_owned(owned_text), result);
+        let (mw, mh) = self.measure_styled_metrics(&clean_text, style, max_width, epoch);
+        let result = (mw.ceil(), mh.ceil());
+        if max_width.is_none() || (result.0 > 0.0 && max_width.is_some_and(|w| result.0 > w - 1.0))
+        {
+            let owned_text = clean_text.into_owned();
+            self.measure_cache
+                .insert(fields.into_owned(owned_text), result);
+        }
         result
     }
 
@@ -394,7 +423,7 @@ impl TextEngine {
     }
 }
 
-fn detect_has_rtl(sanitized_text: &str, direction: TextDirection) -> bool {
+pub(crate) fn detect_has_rtl(sanitized_text: &str, direction: TextDirection) -> bool {
     let default_level = match direction {
         TextDirection::Auto => None,
         TextDirection::Ltr => Some(Level::ltr()),

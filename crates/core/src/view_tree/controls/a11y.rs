@@ -122,17 +122,19 @@ impl ViewTree {
     /// Sets a static `aria-label` string on `node_id`.
     pub fn set_aria_label(&mut self, node_id: NodeId, label: &str) {
         let mut inner = self.inner.borrow_mut();
-        if let Some(node) = inner.node_mut(node_id) {
-            node.aria_label = Some(sanitize_untrusted_text(label));
+        if inner.node(node_id).is_some() {
+            inner
+                .dom
+                .set_aria_label(node_id, sanitize_untrusted_text(label));
+            inner.dirty.mark_a11y_dirty();
         }
     }
 
     /// Returns the current `aria-label` string on `node_id`, or `None` if unset or `node_id` is stale.
     pub fn node_aria_label(&self, node_id: NodeId) -> Option<String> {
-        self.inner
-            .borrow()
-            .node(node_id)
-            .and_then(|n| n.aria_label.clone())
+        let inner = self.inner.borrow();
+        let _ = inner.node(node_id)?;
+        inner.dom.sparse().aria_labels.get(&node_id).cloned()
     }
 
     /// Binds a reactive `aria-label` formatting closure directly to `node_id`.
@@ -153,8 +155,9 @@ impl ViewTree {
             let new_label = sanitize_untrusted_text(&formatter());
             if let Some(rc) = tree_weak.upgrade() {
                 let mut inner = rc.borrow_mut();
-                if let Some(node) = inner.node_mut(node_id) {
-                    node.aria_label = Some(new_label);
+                if inner.node(node_id).is_some() {
+                    inner.dom.set_aria_label(node_id, new_label);
+                    inner.dirty.mark_a11y_dirty();
                 }
             }
         });
@@ -184,6 +187,12 @@ impl ViewTree {
             }
         });
         self.inner.borrow_mut().push_effect(node_id, effect);
+    }
+
+    /// Returns `true` when accessibility structure, labels, values, or bounds changed since the last build.
+    #[must_use]
+    pub fn needs_a11y_update(&self) -> bool {
+        self.inner.borrow().dirty.is_a11y_dirty()
     }
 
     /// Builds and returns the current `accesskit::TreeUpdate` using the latest viewport dimensions.
@@ -231,6 +240,7 @@ impl ViewTree {
             .build_tree_update(&descriptors, AccessibilityEngine::ROOT_A11Y_ID);
         let order = crate::view_tree::focus_pointer::collect_enabled_focusable_order(&inner);
         inner.a11y_engine.sync_focusable_order(order);
+        inner.dirty.clear_a11y_dirty();
         update
     }
 
@@ -407,19 +417,25 @@ fn build_node_a11y_descriptor(inner: &ViewTreeInner, node: &ElementNode) -> A11y
         .media(node.id)
         .and_then(|m| m.link_href.clone())
         .filter(|u| !u.is_empty());
-    let label = node.aria_label.clone().or_else(|| {
-        if node.role == SemanticRole::ComboBox {
-            let lbl = select_display_label(inner, node.id);
-            (!lbl.is_empty()).then_some(lbl)
-        } else if !node.text.is_empty() && !node.role.is_text_editable() {
-            Some(node.text.clone())
-        } else if matches!(node.role, SemanticRole::Link | SemanticRole::Button) {
-            crate::view_tree::layout_modes::collect_visible_subtree_text(inner, node.id)
-                .or_else(|| url.clone())
-        } else {
-            None
-        }
-    });
+    let label = inner
+        .dom
+        .sparse()
+        .aria_labels
+        .get(&node.id)
+        .cloned()
+        .or_else(|| {
+            if node.role == SemanticRole::ComboBox {
+                let lbl = select_display_label(inner, node.id);
+                (!lbl.is_empty()).then_some(lbl)
+            } else if !node.text.is_empty() && !node.role.is_text_editable() {
+                Some(node.text.clone())
+            } else if matches!(node.role, SemanticRole::Link | SemanticRole::Button) {
+                crate::view_tree::layout_modes::collect_visible_subtree_text(inner, node.id)
+                    .or_else(|| url.clone())
+            } else {
+                None
+            }
+        });
     let value = (node.role.is_text_editable() || !node.text.is_empty()).then(|| node.text.clone());
     let is_checked = matches!(
         node.role,

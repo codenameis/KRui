@@ -513,6 +513,25 @@ impl ViewTreeBackend for WebDomTree {
     }
 
     #[inline]
+    fn set_on_swipe(&mut self, node_id: Self::NodeId, handler: impl krui_ui_types::SwipeTarget) {
+        WebDomTree::set_on_swipe(self, node_id, handler);
+    }
+
+    #[inline]
+    fn set_on_pinch(&mut self, node_id: Self::NodeId, handler: impl krui_ui_types::PinchTarget) {
+        WebDomTree::set_on_pinch(self, node_id, handler);
+    }
+
+    #[inline]
+    fn set_on_long_press(
+        &mut self,
+        node_id: Self::NodeId,
+        handler: impl krui_ui_types::LongPressTarget,
+    ) {
+        WebDomTree::set_on_long_press(self, node_id, handler);
+    }
+
+    #[inline]
     fn set_on_scroll(&mut self, node_id: Self::NodeId, handler: impl ClickTarget) {
         WebDomTree::set_on_scroll(self, node_id, handler);
     }

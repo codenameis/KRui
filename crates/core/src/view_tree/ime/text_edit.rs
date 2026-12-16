@@ -197,6 +197,7 @@ impl ViewTree {
             refresh_control_validity_if_needed(&mut inner, nid);
             crate::view_tree::sync::notify_selector_state_change(&mut inner, nid);
             sync_node_text_context(&mut inner, nid);
+            inner.dirty.mark_a11y_dirty();
         }
         let _ = inner.interaction.set_caret_visible(true);
         inner.mark_node_paint_only_dirty(nid);
@@ -259,6 +260,7 @@ impl ViewTree {
                 );
             } else {
                 sync_node_text_context(&mut inner, nid);
+                inner.dirty.mark_a11y_dirty();
             }
         }
         let _ = inner.interaction.set_caret_visible(true);

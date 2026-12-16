@@ -35,6 +35,13 @@ pub trait ForReconcileHost: Sized {
     /// Unmounts a row or `<empty>` branch in backend-specific teardown order.
     fn unmount_entry(&mut self, scope: Option<Scope>, nodes: Vec<Self::NodeId>);
 
+    /// Batch-unmounts multiple removed rows in one structural pass before disposing their scopes.
+    fn unmount_entries_batch(&mut self, entries: Vec<(Option<Scope>, Vec<Self::NodeId>)>) {
+        for (scope, nodes) in entries {
+            self.unmount_entry(scope, nodes);
+        }
+    }
+
     /// Places `ordered_nodes` before `target.anchor` and synchronizes backend metadata.
     fn commit_anchor_nodes(
         &mut self,
@@ -457,15 +464,19 @@ fn prune_removed_entries<H: ForReconcileHost, T: 'static, K: Eq>(
     old_slots: &mut [Option<KeyedForEntry<T, K, H::NodeId>>],
     keyed_new: &[(K, T)],
 ) {
+    let mut removed = Vec::new();
     for slot in old_slots {
         let should_prune = slot
             .as_ref()
             .is_some_and(|e| !keyed_new.iter().any(|(k, _)| *k == e.key));
         if should_prune {
-            if let Some(removed) = slot.take() {
-                host.unmount_entry(Some(removed.scope), removed.nodes);
+            if let Some(entry) = slot.take() {
+                removed.push((Some(entry.scope), entry.nodes));
             }
         }
+    }
+    if !removed.is_empty() {
+        host.unmount_entries_batch(removed);
     }
 }
 
@@ -573,7 +584,11 @@ fn dispose_entries<H: ForReconcileHost, T: 'static, K>(
     host: &mut H,
     entries: impl IntoIterator<Item = KeyedForEntry<T, K, H::NodeId>>,
 ) {
-    for entry in entries {
-        host.unmount_entry(Some(entry.scope), entry.nodes);
+    let batch: Vec<(Option<Scope>, Vec<H::NodeId>)> = entries
+        .into_iter()
+        .map(|entry| (Some(entry.scope), entry.nodes))
+        .collect();
+    if !batch.is_empty() {
+        host.unmount_entries_batch(batch);
     }
 }

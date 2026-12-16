@@ -242,6 +242,12 @@ impl WgpuRenderer {
                     && bh <= vh.saturating_mul(2).max(256)
             };
         if !backing_ok {
+            if let Some((old_tex, old_view)) = self.offscreen_target.take() {
+                drop(old_view);
+                old_tex.destroy();
+                self.resources.invalidate_root_blur_bg();
+                self.context.device().poll(wgpu::Maintain::Poll);
+            }
             let alloc_w = if exact_size {
                 vw
             } else {
@@ -287,6 +293,9 @@ impl WgpuRenderer {
             None => true,
         };
         if needs_new_buf {
+            if let Some((old_buf, _)) = self.readback_staging_buf.take() {
+                old_buf.destroy();
+            }
             let new_buf = self
                 .context
                 .device()

@@ -11,7 +11,7 @@ use crate::view_tree::transitions::ActivePaintTransition;
 use crate::view_tree::{InputKind, NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_signals::{Effect, Scope};
-use krui_style::PaintStyle;
+use krui_style::CompiledStyle;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -40,6 +40,7 @@ impl NodeFlags {
     pub(crate) const COUNTED_DIALOG: u32 = 1 << 16;
     pub(crate) const IS_DIALOG: u32 = 1 << 17;
     pub(crate) const ANIMATE_FLIP: u32 = 1 << 18;
+    pub(crate) const STYLE_INITIALIZED: u32 = 1 << 19;
 
     #[inline]
     pub(crate) const fn contains(self, mask: u32) -> bool {
@@ -124,6 +125,9 @@ pub(crate) struct EventListeners {
     pub(crate) on_pointer_move: Option<Rc<dyn Fn(crate::view_tree::PointerEvent)>>,
     pub(crate) on_context_menu: Option<Rc<dyn Fn(crate::view_tree::PointerEvent)>>,
     pub(crate) on_wheel: Option<Rc<dyn Fn(crate::view_tree::WheelEvent) -> bool>>,
+    pub(crate) on_swipe: Option<Rc<dyn Fn(crate::view_tree::SwipeEvent) -> bool>>,
+    pub(crate) on_pinch: Option<Rc<dyn Fn(crate::view_tree::PinchEvent) -> bool>>,
+    pub(crate) on_long_press: Option<Rc<dyn Fn(crate::view_tree::LongPressEvent) -> bool>>,
     pub(crate) on_scroll: Option<Rc<dyn Fn()>>,
     pub(crate) on_input: Option<Rc<dyn Fn(String)>>,
     pub(crate) on_change: Option<Rc<dyn Fn(String)>>,
@@ -141,6 +145,9 @@ impl EventListeners {
             || self.on_pointer_move.is_some()
             || self.on_context_menu.is_some()
             || self.on_wheel.is_some()
+            || self.on_swipe.is_some()
+            || self.on_pinch.is_some()
+            || self.on_long_press.is_some()
     }
 }
 
@@ -182,7 +189,7 @@ pub(crate) struct AnchorData {
 }
 
 /// Secondary component storage indexed by generational [`NodeId`].
-pub(crate) type PaintSlotReapplier = Rc<dyn Fn(&mut PaintStyle)>;
+pub(crate) type PaintSlotReapplier = Rc<dyn Fn(&mut krui_style::PaintStyle)>;
 
 /// Full originating `.krui` source span stored sparsely under `preview`/`studio-host`.
 #[cfg(any(feature = "preview", feature = "studio-host"))]
@@ -215,10 +222,9 @@ pub(crate) struct SparseComponents {
     pub(crate) effects: HashMap<NodeId, Vec<Effect>>,
     pub(crate) layout_slot_nodes: HashSet<NodeId>,
     pub(crate) paint_slot_reappliers: HashMap<NodeId, Vec<PaintSlotReapplier>>,
-    pub(crate) classes: HashMap<NodeId, Vec<String>>,
-    pub(crate) last_target_paints: HashMap<NodeId, PaintStyle>,
+    pub(crate) aria_labels: HashMap<NodeId, String>,
+    pub(crate) last_target_styles: HashMap<NodeId, Rc<CompiledStyle>>,
     pub(crate) active_transitions: HashMap<NodeId, ActivePaintTransition>,
-    pub(crate) last_target_layouts: HashMap<NodeId, (krui_style::LayoutStyle, f32)>,
     pub(crate) active_layout_transitions:
         HashMap<NodeId, crate::view_tree::transitions_layout::ActiveLayoutTransition>,
     pub(crate) last_cascaded_animations: HashMap<NodeId, krui_style::AnimationListRef>,
@@ -234,11 +240,10 @@ pub(crate) struct SparseComponents {
 }
 
 impl SparseComponents {
-    /// Clears cached target paints/layouts and running transitions so state snaps immediately.
+    /// Clears cached target styles and running transitions so state snaps immediately.
     pub(crate) fn clear_transitions(&mut self) {
-        self.last_target_paints.clear();
+        self.last_target_styles.clear();
         self.active_transitions.clear();
-        self.last_target_layouts.clear();
         self.active_layout_transitions.clear();
         self.pending_flip_origins.clear();
     }
@@ -256,10 +261,9 @@ impl SparseComponents {
         };
         self.layout_slot_nodes.remove(&id);
         self.paint_slot_reappliers.remove(&id);
-        self.classes.remove(&id);
-        self.last_target_paints.remove(&id);
+        self.aria_labels.remove(&id);
+        self.last_target_styles.remove(&id);
         self.active_transitions.remove(&id);
-        self.last_target_layouts.remove(&id);
         self.active_layout_transitions.remove(&id);
         self.last_cascaded_animations.remove(&id);
         self.rich_spans.remove(&id);
@@ -302,7 +306,7 @@ impl SparseComponents {
         }
         self.layout_slot_nodes.clear();
         self.paint_slot_reappliers.clear();
-        self.classes.clear();
+        self.aria_labels.clear();
         self.rich_spans.clear();
         self.pseudo_pointer.clear();
         self.clear_transitions();
@@ -330,6 +334,31 @@ impl SparseComponents {
         (effects, scopes)
     }
 
+    /// Shrinks over-provisioned sparse component hash tables after mass unmounts or resets.
+    pub(crate) fn shrink_after_unmount(&mut self) {
+        shrink_map(&mut self.text_edits);
+        shrink_map(&mut self.controls);
+        shrink_map(&mut self.listeners);
+        shrink_map(&mut self.scrolls);
+        shrink_map(&mut self.canvases);
+        shrink_map(&mut self.media);
+        shrink_map(&mut self.anchors);
+        shrink_map(&mut self.effects);
+        shrink_set(&mut self.layout_slot_nodes);
+        shrink_map(&mut self.paint_slot_reappliers);
+        shrink_map(&mut self.aria_labels);
+        shrink_map(&mut self.last_target_styles);
+        shrink_map(&mut self.active_transitions);
+        shrink_map(&mut self.active_layout_transitions);
+        shrink_map(&mut self.last_cascaded_animations);
+        shrink_map(&mut self.rich_spans);
+        shrink_map(&mut self.pseudo_pointer);
+        shrink_map(&mut self.directive_scopes);
+        shrink_map(&mut self.pending_flip_origins);
+        #[cfg(any(feature = "preview", feature = "studio-host"))]
+        shrink_map(&mut self.preview_meta);
+    }
+
     /// Returns the number of live entries across secondary component tables.
     pub(crate) fn behavior_entry_count(&self) -> usize {
         self.text_edits.len()
@@ -351,7 +380,7 @@ impl SparseComponents {
             + self.effects.len()
             + self.layout_slot_nodes.len()
             + self.paint_slot_reappliers.len()
-            + self.classes.len()
+            + self.aria_labels.len()
             + self.rich_spans.len()
             + self.pseudo_pointer.len()
             + self.directive_scopes.len()
@@ -521,5 +550,17 @@ pub(crate) fn attach_compiled_node_to_parent(
     } else {
         inner.dom.push_root(node_id);
         crate::view_tree::layout_modes::sync_after_dom_attach(inner, None, node_id, taffy_node);
+    }
+}
+
+fn shrink_map<K: Eq + std::hash::Hash, V>(m: &mut HashMap<K, V>) {
+    if m.capacity() > 256 && m.len() * 4 < m.capacity() {
+        m.shrink_to((m.len() * 2).max(64));
+    }
+}
+
+fn shrink_set<K: Eq + std::hash::Hash>(s: &mut HashSet<K>) {
+    if s.capacity() > 256 && s.len() * 4 < s.capacity() {
+        s.shrink_to((s.len() * 2).max(64));
     }
 }

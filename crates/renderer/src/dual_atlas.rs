@@ -1,6 +1,11 @@
 //! Multi-page `DualGlyphAtlas` (`R8Unorm` 2DArray + premultiplied `Rgba8Unorm` 2DArray)
 //! with LRU layer eviction so glyphs are never silently dropped when an atlas page fills up.
 
+mod page;
+
+use page::{
+    blit_mask_r8, blit_premultiplied_rgba, fnv1a_glyph_hash, upload_layer_rows, AtlasLayerPage,
+};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -56,118 +61,6 @@ pub enum AtlasPackError {
     AllLayersFull,
 }
 
-struct AtlasLayerPage {
-    pixels: Vec<u8>,
-    bytes_per_px: u32,
-    reserve_white_corner: bool,
-    cursor_x: u32,
-    cursor_y: u32,
-    row_height: u32,
-    dirty_min_y: u32,
-    dirty_max_y: u32,
-    uploaded_rows: u32,
-    last_used_epoch: u64,
-}
-
-impl AtlasLayerPage {
-    fn new(bytes_per_px: u32, reserve_white_corner: bool) -> Self {
-        let len = (DUAL_ATLAS_SIZE * DUAL_ATLAS_SIZE * bytes_per_px) as usize;
-        let mut pixels = vec![0_u8; len];
-        let (cursor_x, row_height, dirty_max_y) = if reserve_white_corner {
-            fill_white_4x4(&mut pixels, bytes_per_px);
-            (6, 6, 6)
-        } else {
-            (0, 0, 0)
-        };
-        Self {
-            pixels,
-            bytes_per_px,
-            reserve_white_corner,
-            cursor_x,
-            cursor_y: 0,
-            row_height,
-            dirty_min_y: 0,
-            dirty_max_y,
-            uploaded_rows: 0,
-            last_used_epoch: 0,
-        }
-    }
-
-    fn reset(&mut self, epoch: u64) {
-        let rows = self
-            .dirty_max_y
-            .max(self.uploaded_rows)
-            .min(DUAL_ATLAS_SIZE);
-        let clear_bytes = (rows * DUAL_ATLAS_SIZE * self.bytes_per_px) as usize;
-        self.pixels[..clear_bytes].fill(0);
-        if self.reserve_white_corner {
-            fill_white_4x4(&mut self.pixels, self.bytes_per_px);
-            self.cursor_x = 6;
-            self.cursor_y = 0;
-            self.row_height = 6;
-            self.dirty_min_y = 0;
-            self.dirty_max_y = 6;
-        } else {
-            self.cursor_x = 0;
-            self.cursor_y = 0;
-            self.row_height = 0;
-            self.dirty_min_y = 0;
-            self.dirty_max_y = 0;
-        }
-        self.uploaded_rows = 0;
-        self.last_used_epoch = epoch;
-    }
-
-    fn try_allocate(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
-        let mut next_x = self.cursor_x;
-        let mut next_y = self.cursor_y;
-        let mut next_row_h = self.row_height;
-        if next_x + w + 2 > DUAL_ATLAS_SIZE {
-            next_x = 0;
-            next_y = next_y + next_row_h + 2;
-            next_row_h = 0;
-        }
-        if next_y + h + 2 > DUAL_ATLAS_SIZE {
-            return None;
-        }
-        self.cursor_x = next_x + w + 2;
-        self.cursor_y = next_y;
-        self.row_height = next_row_h.max(h);
-        let bottom = (next_y + h + 2).min(DUAL_ATLAS_SIZE);
-        if self.dirty_max_y <= self.dirty_min_y {
-            self.dirty_min_y = next_y;
-            self.dirty_max_y = bottom;
-        } else {
-            self.dirty_min_y = self.dirty_min_y.min(next_y);
-            self.dirty_max_y = self.dirty_max_y.max(bottom);
-        }
-        Some((next_x + 1, next_y + 1))
-    }
-}
-
-fn fill_white_4x4(pixels: &mut [u8], bpp: u32) {
-    for y in 0..4 {
-        let start = (y * DUAL_ATLAS_SIZE * bpp) as usize;
-        let len = (4 * bpp) as usize;
-        pixels[start..start + len].fill(255);
-    }
-}
-
-fn fnv1a_glyph_hash(w: u32, h: u32, is_color: bool, data: &[u8]) -> u64 {
-    let mut hash: u64 = if is_color {
-        0xcbf2_9ce4_8422_2325 ^ 0x9e37_79b9
-    } else {
-        0xcbf2_9ce4_8422_2325
-    };
-    for &b in w.to_le_bytes().iter().chain(h.to_le_bytes().iter()) {
-        hash = (hash ^ b as u64).wrapping_mul(0x0100_0000_01b3);
-    }
-    for &b in data {
-        hash = (hash ^ b as u64).wrapping_mul(0x0100_0000_01b3);
-    }
-    hash
-}
-
 /// Multi-page `R8Unorm` + `Rgba8Unorm` texture-array glyph packer and LRU cache.
 pub struct DualGlyphAtlas {
     mask_pages: Vec<AtlasLayerPage>,
@@ -185,22 +78,77 @@ impl Default for DualGlyphAtlas {
 }
 
 impl DualGlyphAtlas {
-    /// Creates a new `DualGlyphAtlas` with `MASK_ATLAS_LAYERS` `R8` pages and `COLOR_ATLAS_LAYERS` `RGBA8` pages.
+    /// Creates a new `DualGlyphAtlas` with lazy-allocated pages up to default caps.
     pub fn new() -> Self {
-        let mask_pages = (0..MASK_ATLAS_LAYERS)
+        Self::with_layer_caps(MASK_ATLAS_LAYERS, COLOR_ATLAS_LAYERS)
+    }
+
+    /// Creates a `DualGlyphAtlas` capped at `mask_layers` R8 pages and `color_layers` RGBA8 pages.
+    /// Mask layer 0 is pre-allocated immediately so the `(0..4, 0..4)` white corner is reserved.
+    pub fn with_layer_caps(mask_layers: u32, color_layers: u32) -> Self {
+        let mask_cap = mask_layers.clamp(1, MASK_ATLAS_LAYERS);
+        let color_cap = color_layers.clamp(1, COLOR_ATLAS_LAYERS);
+        let mut mask_pages: Vec<AtlasLayerPage> = (0..mask_cap)
             .map(|idx| AtlasLayerPage::new(1, idx == 0))
             .collect();
-        let color_pages = (0..COLOR_ATLAS_LAYERS)
+        mask_pages[0].ensure_allocated();
+        let color_pages = (0..color_cap)
             .map(|_| AtlasLayerPage::new(4, false))
             .collect();
         Self {
             mask_pages,
             color_pages,
-            mask_cache: HashMap::with_capacity_and_hasher(1024, BuildHasherDefault::default()),
-            color_cache: HashMap::with_capacity_and_hasher(256, BuildHasherDefault::default()),
+            mask_cache: HashMap::with_capacity_and_hasher(128, BuildHasherDefault::default()),
+            color_cache: HashMap::with_capacity_and_hasher(16, BuildHasherDefault::default()),
             epoch: 1,
             evictions: 0,
         }
+    }
+
+    /// Active GPU array layer count needed to cover all allocated `R8Unorm` mask pages.
+    pub fn active_mask_layers(&self) -> u32 {
+        self.mask_pages
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, p)| p.is_allocated())
+            .map_or(1, |(idx, _)| idx as u32 + 1)
+    }
+
+    /// Active GPU array layer count needed to cover all allocated `Rgba8Unorm` color pages (`0` until first color glyph).
+    pub fn active_color_layers(&self) -> u32 {
+        self.color_pages
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, p)| p.is_allocated())
+            .map_or(0, |(idx, _)| idx as u32 + 1)
+    }
+
+    /// Returns `true` once at least one color glyph page has been allocated.
+    pub fn has_color_glyphs(&self) -> bool {
+        self.color_pages.iter().any(AtlasLayerPage::is_allocated)
+    }
+
+    /// Marks every allocated page dirty so its contents re-upload after recreating a resized GPU texture.
+    pub fn mark_allocated_layers_dirty(&mut self, is_color: bool) {
+        let pages = if is_color {
+            &mut self.color_pages
+        } else {
+            &mut self.mask_pages
+        };
+        for page in pages {
+            page.mark_all_resident_dirty();
+        }
+    }
+
+    /// Total CPU backing buffer bytes currently allocated across mask and color pages.
+    pub fn allocated_cpu_bytes(&self) -> usize {
+        self.mask_pages
+            .iter()
+            .chain(self.color_pages.iter())
+            .map(|p| p.pixels.len())
+            .sum()
     }
 
     /// Advances the LRU usage epoch at the start of a frame or mid-frame flush.
@@ -275,6 +223,7 @@ impl DualGlyphAtlas {
             let Some((gx, gy)) = page.try_allocate(w, h) else {
                 continue;
             };
+            page.ensure_allocated();
             page.last_used_epoch = self.epoch;
             if is_color {
                 blit_premultiplied_rgba(&mut page.pixels, gx, gy, w, h, raw_bytes);
@@ -343,75 +292,36 @@ impl DualGlyphAtlas {
     }
 }
 
-fn blit_mask_r8(dst: &mut [u8], gx: u32, gy: u32, w: u32, h: u32, src: &[u8]) {
-    for row in 0..h {
-        let src_off = (row * w) as usize;
-        let dst_off = ((gy + row) * DUAL_ATLAS_SIZE + gx) as usize;
-        let copy_len = (src_off + w as usize)
-            .min(src.len())
-            .saturating_sub(src_off);
-        if copy_len > 0 {
-            dst[dst_off..dst_off + copy_len].copy_from_slice(&src[src_off..src_off + copy_len]);
-        }
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn blit_premultiplied_rgba(dst: &mut [u8], gx: u32, gy: u32, w: u32, h: u32, src: &[u8]) {
-    for row in 0..h {
-        for col in 0..w {
-            let s_idx = ((row * w + col) * 4) as usize;
-            let Some(px) = src.get(s_idx..s_idx + 4) else {
-                break;
-            };
-            let a = px[3] as u16;
-            let d_idx = (((gy + row) * DUAL_ATLAS_SIZE + gx + col) * 4) as usize;
-            dst[d_idx] = ((px[0] as u16 * a + 127) / 255) as u8;
-            dst[d_idx + 1] = ((px[1] as u16 * a + 127) / 255) as u8;
-            dst[d_idx + 2] = ((px[2] as u16 * a + 127) / 255) as u8;
-            dst[d_idx + 3] = px[3];
-        }
+    #[test]
+    fn lazy_atlas_allocates_only_first_mask_page_initially() {
+        let atlas = DualGlyphAtlas::new();
+        assert_eq!(atlas.active_mask_layers(), 1);
+        assert_eq!(atlas.active_color_layers(), 0);
+        assert!(!atlas.has_color_glyphs());
+        assert_eq!(
+            atlas.allocated_cpu_bytes(),
+            (DUAL_ATLAS_SIZE * DUAL_ATLAS_SIZE) as usize
+        );
     }
-}
 
-fn upload_layer_rows(
-    queue: &wgpu::Queue,
-    tex: &wgpu::Texture,
-    layer: u32,
-    page: &mut AtlasLayerPage,
-) {
-    if page.dirty_max_y <= page.dirty_min_y {
-        return;
+    #[test]
+    fn lazy_color_atlas_grows_only_on_first_color_glyph() {
+        let mut atlas = DualGlyphAtlas::with_layer_caps(2, 2);
+        let rgba = [255_u8; 4 * 4 * 4];
+        let slot = atlas
+            .try_pack_glyph(11, 4, 4, true, &rgba)
+            .expect("pack first color glyph");
+        assert!(slot.is_color);
+        assert_eq!(slot.layer, 0);
+        assert!(atlas.has_color_glyphs());
+        assert_eq!(atlas.active_color_layers(), 1);
+        assert_eq!(
+            atlas.allocated_cpu_bytes(),
+            (DUAL_ATLAS_SIZE * DUAL_ATLAS_SIZE * 5) as usize
+        );
     }
-    let y0 = page.dirty_min_y.min(DUAL_ATLAS_SIZE - 1);
-    let y1 = page.dirty_max_y.clamp(y0 + 1, DUAL_ATLAS_SIZE);
-    let rows = y1 - y0;
-    let row_bytes = DUAL_ATLAS_SIZE * page.bytes_per_px;
-    let start = (y0 * row_bytes) as usize;
-    let end = (y1 * row_bytes) as usize;
-    queue.write_texture(
-        wgpu::ImageCopyTexture {
-            texture: tex,
-            mip_level: 0,
-            origin: wgpu::Origin3d {
-                x: 0,
-                y: y0,
-                z: layer,
-            },
-            aspect: wgpu::TextureAspect::All,
-        },
-        &page.pixels[start..end],
-        wgpu::ImageDataLayout {
-            offset: 0,
-            bytes_per_row: Some(row_bytes),
-            rows_per_image: Some(rows),
-        },
-        wgpu::Extent3d {
-            width: DUAL_ATLAS_SIZE,
-            height: rows,
-            depth_or_array_layers: 1,
-        },
-    );
-    page.uploaded_rows = page.uploaded_rows.max(y1);
-    page.dirty_min_y = 0;
-    page.dirty_max_y = 0;
 }

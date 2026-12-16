@@ -1,8 +1,8 @@
 //! Minimal on-demand `requestAnimationFrame` driver for `krui-web` (`0%` idle CPU).
 
-use crate::services::{ChartDemoTab, ShowcasePage};
+use crate::services::{ChartDemoTab, ShowcasePage, ThemePack};
 use crate::WasmShowcaseHost;
-use krui::{set_ui_waker, AsyncWatch, Effect, UiWaker};
+use krui::{poll_async_tasks, set_ui_waker, AsyncWatch, Effect, UiWaker};
 use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -59,6 +59,12 @@ pub fn run_browser_showcase() {
         return;
     };
     let host = Rc::new(RefCell::new(WasmShowcaseHost::new()));
+    if let Some(el) = win
+        .document()
+        .and_then(|d| d.get_element_by_id("krui-splash"))
+    {
+        el.remove();
+    }
     let raf_scheduled = Rc::new(RefCell::new(false));
     let raf_cb: RafClosureSlot = Rc::new(RefCell::new(None));
     let schedule_raf = RafScheduler {
@@ -72,13 +78,85 @@ pub fn run_browser_showcase() {
     });
     bind_navigation_and_spin_effects(&host, &win, &schedule_raf);
     install_raf_tick_closure(&host, &raf_scheduled, &raf_cb, &schedule_raf);
+    let key_cb = install_global_shortcuts(&host, &win, &schedule_raf);
 
     if host.borrow().needs_spin_tick() {
         schedule_raf.schedule();
     }
     SHOWCASE_KEEPALIVE.with(|cell| {
-        *cell.borrow_mut() = Some(Box::new((host, raf_cb)));
+        *cell.borrow_mut() = Some(Box::new((host, raf_cb, key_cb)));
     });
+}
+
+fn is_editable_active_element(win: &web_sys::Window) -> bool {
+    let Some(el) = win.document().and_then(|d| d.active_element()) else {
+        return false;
+    };
+    let tag = el.tag_name();
+    if tag.eq_ignore_ascii_case("INPUT")
+        || tag.eq_ignore_ascii_case("TEXTAREA")
+        || tag.eq_ignore_ascii_case("SELECT")
+    {
+        return true;
+    }
+    el.get_attribute("contenteditable")
+        .is_some_and(|v| !v.eq_ignore_ascii_case("false"))
+}
+
+fn install_global_shortcuts(
+    host: &Rc<RefCell<WasmShowcaseHost>>,
+    win: &web_sys::Window,
+    schedule_raf: &RafScheduler,
+) -> Option<Closure<dyn FnMut(web_sys::KeyboardEvent)>> {
+    let host_cb = Rc::clone(host);
+    let win_cb = win.clone();
+    let sched = schedule_raf.clone();
+    let closure = Closure::wrap(Box::new(move |ev: web_sys::KeyboardEvent| {
+        if ev.is_composing() {
+            return;
+        }
+        let key = ev.key();
+        if key == "Escape" {
+            if let Ok(h) = host_cb.try_borrow() {
+                let dismissed = h.enter(|| {
+                    let ok = h.services().shell.dismiss_top_overlay();
+                    poll_async_tasks();
+                    ok
+                });
+                if dismissed {
+                    ev.prevent_default();
+                    sched.schedule();
+                }
+            }
+            return;
+        }
+        let target_pack = match key.as_str() {
+            "F5" => Some(ThemePack::Material),
+            "F6" => Some(ThemePack::Tailwind),
+            _ => None,
+        };
+        let Some(pack) = target_pack else {
+            return;
+        };
+        if is_editable_active_element(&win_cb) {
+            return;
+        }
+        ev.prevent_default();
+        if let Ok(h) = host_cb.try_borrow() {
+            h.enter(|| {
+                h.services().shell.select_theme_pack(pack);
+                poll_async_tasks();
+            });
+            sched.schedule();
+        }
+    }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
+    if win
+        .add_event_listener_with_callback("keydown", closure.as_ref().unchecked_ref())
+        .is_err()
+    {
+        return None;
+    }
+    Some(closure)
 }
 
 fn bind_navigation_and_spin_effects(
@@ -105,11 +183,17 @@ fn bind_navigation_and_spin_effects(
         let _ = Effect::new(move || {
             let page = page_watch.get();
             let demo = demo_watch.get();
-            let spin = br.viewport3d_handles().is_some_and(|h| h.auto_spin.get());
-            let live = br.stock_live_signal().is_some_and(|s| s.get());
-            let (orbit3d, wave3d) = br
-                .chart3d_controller()
-                .map_or((false, false), |c| (c.auto_orbit.get(), c.live_wave.get()));
+            let spin = br
+                .viewport3d_handles()
+                .is_some_and(|h| h.auto_spin.is_alive() && h.auto_spin.get());
+            let live = br
+                .stock_live_signal()
+                .is_some_and(|s| s.is_alive() && s.get());
+            let (orbit3d, wave3d) = br.chart3d_controller().map_or((false, false), |c| {
+                let orbit = c.auto_orbit.is_alive() && c.auto_orbit.get();
+                let wave = c.live_wave.is_alive() && c.live_wave.get();
+                (orbit, wave)
+            });
             if (page == ShowcasePage::Viewport3d && spin)
                 || (page == ShowcasePage::Charts
                     && ((demo == ChartDemoTab::Stock50k && live)

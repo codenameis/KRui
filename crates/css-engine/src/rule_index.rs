@@ -9,6 +9,7 @@ use crate::selector_parse::{
     collect_selector_deps, collect_selector_deps_as_ancestor, ComplexSelector, SelectorDeps,
 };
 use crate::{CssDiagnostic, DeviceConfig, PseudoElementKind, StyleSheetHandle, StyleSheetOrigin};
+use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -81,6 +82,9 @@ pub(crate) struct RawFontFaceRule {
 const SF_CONTAINER_QUERIES: u8 = 1 << 0;
 const SF_SIZE_CONTAINERS: u8 = 1 << 1;
 const SF_VIEWPORT_UNITS: u8 = 1 << 2;
+const SF_CONTAINER_UNITS: u8 = 1 << 3;
+const SF_VIEWPORT_W: u8 = 1 << 4;
+const SF_VIEWPORT_H: u8 = 1 << 5;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SheetFlags(pub(crate) u8);
@@ -98,7 +102,12 @@ impl SheetFlags {
 
     #[inline]
     pub(crate) const fn uses_viewport_units(self) -> bool {
-        (self.0 & SF_VIEWPORT_UNITS) != 0
+        (self.0 & (SF_VIEWPORT_UNITS | SF_VIEWPORT_W | SF_VIEWPORT_H)) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn uses_container_units(self) -> bool {
+        (self.0 & SF_CONTAINER_UNITS) != 0
     }
 
     #[inline]
@@ -112,8 +121,18 @@ impl SheetFlags {
     }
 
     #[inline]
-    pub(crate) fn set_viewport_units(&mut self) {
-        self.0 |= SF_VIEWPORT_UNITS;
+    pub(crate) fn set_viewport_w(&mut self) {
+        self.0 |= SF_VIEWPORT_W | SF_VIEWPORT_UNITS;
+    }
+
+    #[inline]
+    pub(crate) fn set_viewport_h(&mut self) {
+        self.0 |= SF_VIEWPORT_H | SF_VIEWPORT_UNITS;
+    }
+
+    #[inline]
+    pub(crate) fn set_container_units(&mut self) {
+        self.0 |= SF_CONTAINER_UNITS;
     }
 
     #[inline]
@@ -174,7 +193,6 @@ struct RuleBucketSet {
     class_buckets: HashMap<AtomId, Vec<IndexedRule>>,
     tag_buckets: HashMap<AtomId, Vec<IndexedRule>>,
     universal_rules: Vec<IndexedRule>,
-    rule_count: usize,
 }
 
 impl RuleBucketSet {
@@ -183,16 +201,9 @@ impl RuleBucketSet {
         self.class_buckets.clear();
         self.tag_buckets.clear();
         self.universal_rules.clear();
-        self.rule_count = 0;
-    }
-
-    #[inline]
-    const fn is_empty(&self) -> bool {
-        self.rule_count == 0
     }
 
     fn insert(&mut self, rule: IndexedRule) {
-        self.rule_count = self.rule_count.saturating_add(1);
         let Some(rightmost) = rule.selector.components.last() else {
             self.universal_rules.push(rule);
             return;
@@ -212,12 +223,12 @@ impl RuleBucketSet {
         &'a self,
         slot: &DomSlot,
         cfg: DeviceConfig,
-        out: &mut Vec<&'a IndexedRule>,
+        out: &mut SmallVec<[&'a IndexedRule; 32]>,
     ) {
         out.clear();
-        let push_bucket = |bucket: &'a [IndexedRule], out: &mut Vec<&'a IndexedRule>| {
+        let push_bucket = |bucket: &'a [IndexedRule], out: &mut SmallVec<[&'a IndexedRule; 32]>| {
             for r in bucket {
-                if r.block.media.iter().all(|mq| mq.matches(cfg)) {
+                if r.block.media.is_empty() || r.block.media.iter().all(|mq| mq.matches(cfg)) {
                     out.push(r);
                 }
             }
@@ -249,6 +260,7 @@ pub(crate) struct RuleIndex {
     pub(crate) font_faces: Vec<RawFontFaceRule>,
     base_buckets: RuleBucketSet,
     pseudo_buckets: [RuleBucketSet; 5],
+    has_effective_pseudo: [bool; 5],
     pub(crate) selector_deps: SelectorDeps,
     pub(crate) media_deps: MediaDeps,
     pub(crate) flags: SheetFlags,
@@ -266,6 +278,7 @@ impl RuleIndex {
         for b in &mut self.pseudo_buckets {
             b.clear();
         }
+        self.has_effective_pseudo = [false; 5];
         self.selector_deps = SelectorDeps::default();
         self.media_deps = MediaDeps::default();
         self.flags = SheetFlags::default();
@@ -285,6 +298,7 @@ impl RuleIndex {
 
         let mut source_order = 0_u32;
         let mut rule_id = 0_u32;
+        let mut eff_pseudo = [false; 5];
         for origin in [StyleSheetOrigin::UserAgent, StyleSheetOrigin::Author] {
             for sheet in &sheets {
                 if sheet.origin != origin || (sheet.is_unstyled_ua && !unstyled) {
@@ -312,6 +326,15 @@ impl RuleIndex {
                             atoms,
                             &mut self.selector_deps,
                         );
+                        if let Some(pe) = sel.pseudo_element {
+                            let idx = pseudo_bucket_idx(pe);
+                            eff_pseudo[idx] |=
+                                !matches!(pe, PseudoElementKind::Before | PseudoElementKind::After)
+                                    || shared_block
+                                        .decls
+                                        .iter()
+                                        .any(|d| d.name == "content" || d.name == "all");
+                        }
                         let item = IndexedRule {
                             rule_id,
                             selector: sel.clone(),
@@ -323,6 +346,7 @@ impl RuleIndex {
                 }
             }
         }
+        self.has_effective_pseudo = eff_pseudo;
         self.sheets = sheets;
         self.epoch = self.epoch.wrapping_add(1);
     }
@@ -356,15 +380,15 @@ impl RuleIndex {
         &'a self,
         slot: &DomSlot,
         cfg: DeviceConfig,
-        out: &mut Vec<&'a IndexedRule>,
+        out: &mut SmallVec<[&'a IndexedRule; 32]>,
     ) {
         self.base_buckets.collect_for_slot(slot, cfg, out);
     }
 
-    /// Returns `true` if any stylesheet defines at least one rule targeting `pseudo`.
+    /// Returns `true` if any rule targeting `pseudo` can actually materialize a pseudo-element.
     #[inline]
-    pub(crate) fn has_pseudo_rules(&self, pseudo: PseudoElementKind) -> bool {
-        !self.pseudo_buckets[pseudo_bucket_idx(pseudo)].is_empty()
+    pub(crate) const fn has_effective_pseudo_rules(&self, pseudo: PseudoElementKind) -> bool {
+        self.has_effective_pseudo[pseudo_bucket_idx(pseudo)]
     }
 
     /// Returns candidate rules targeting `pseudo` filtered by `slot`'s originating rightmost key and `@media`.
@@ -373,7 +397,7 @@ impl RuleIndex {
         slot: &DomSlot,
         pseudo: PseudoElementKind,
         cfg: DeviceConfig,
-        out: &mut Vec<&'a IndexedRule>,
+        out: &mut SmallVec<[&'a IndexedRule; 32]>,
     ) {
         self.pseudo_buckets[pseudo_bucket_idx(pseudo)].collect_for_slot(slot, cfg, out);
     }
@@ -394,6 +418,33 @@ impl RuleIndex {
                     .media
                     .iter()
                     .any(|mq| mq.matches(old_cfg) != mq.matches(new_cfg))
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Returns `true` if any active `@container` query condition flips across container resize.
+    pub(crate) fn any_container_query_flipped(
+        &self,
+        unstyled: bool,
+        prev: (Option<f32>, Option<f32>),
+        next: (Option<f32>, Option<f32>),
+    ) -> bool {
+        if !self.flags.has_container_queries() {
+            return false;
+        }
+        for sheet in &self.sheets {
+            if sheet.is_unstyled_ua && !unstyled {
+                continue;
+            }
+            for (_, block) in &sheet.parsed.rules {
+                if block
+                    .containers
+                    .iter()
+                    .any(|cq| cq.matches(prev.0, prev.1) != cq.matches(next.0, next.1))
                 {
                     return true;
                 }

@@ -23,6 +23,7 @@ pub mod control_flow;
 pub mod directive;
 pub mod events;
 pub mod for_reconcile;
+pub mod gestures;
 pub mod hangul_automaton;
 pub mod media;
 #[cfg(feature = "preview")]
@@ -62,9 +63,14 @@ pub use events::{
     clear_prevent_default_key, clear_prevent_default_wheel, prevent_default_key,
     prevent_default_wheel, scope_prevent_default_key, scope_prevent_default_wheel,
     take_prevent_default_key, take_prevent_default_wheel, ButtonKind, ClickBinding, ClickTarget,
-    InputKind, InputTarget, KeydownOutcome, Mods, PointerButton, PointerEvent, PointerHandler,
-    PointerTarget, PreventDefaultKeyGuard, PreventDefaultWheelGuard, WheelEvent, WheelHandler,
-    WheelTarget,
+    InputKind, InputTarget, KeydownOutcome, LongPressHandler, LongPressTarget, Mods, PinchHandler,
+    PinchTarget, PointerButton, PointerEvent, PointerHandler, PointerTarget,
+    PreventDefaultKeyGuard, PreventDefaultWheelGuard, SwipeHandler, SwipeTarget, WheelEvent,
+    WheelHandler, WheelTarget,
+};
+pub use gestures::{
+    GestureConfig, GesturePhase, LongPressEvent, MultiTouchRecognizer, PinchEvent,
+    RecognizedGesture, SwipeDirection, SwipeEvent,
 };
 pub use hangul_automaton::{Hangul2BulsikAutomaton, HangulStep};
 pub use krui_signals::{

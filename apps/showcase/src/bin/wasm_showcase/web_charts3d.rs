@@ -33,9 +33,15 @@ impl WebCharts3dHandle {
         let Some(ctrl) = bridge.chart3d_controller() else {
             return;
         };
+        if !ctrl.camera.is_alive() || !ctrl.spec.is_alive() || !ctrl.theme.is_alive() {
+            return;
+        }
         let sessions = &self.sessions;
         self.effect.run_tracked(|| {
             track_chart3d_signals(&ctrl);
+            if !ctrl.camera.is_alive() || !ctrl.spec.is_alive() || !ctrl.theme.is_alive() {
+                return;
+            }
             if let Some(sess) = sessions.borrow().as_ref() {
                 if let Some(gpu) = sess.gpu.borrow_mut().as_mut() {
                     gpu.sync_and_render(&ctrl);
@@ -93,10 +99,10 @@ pub fn register(tree: &mut ViewTree, bridge: &ShowcaseRuntimeBridge) -> WebChart
 }
 
 fn track_chart3d_signals(ctrl: &Chart3dController) {
-    let _ = ctrl.camera.get();
-    let _ = ctrl.scene_revision.get();
-    ctrl.spec.with(|_| {});
-    ctrl.theme.with(|_| {});
+    let _ = ctrl.camera.try_with(|_| {});
+    let _ = ctrl.scene_revision.try_with(|_| {});
+    let _ = ctrl.spec.try_with(|_| {});
+    let _ = ctrl.theme.try_with(|_| {});
 }
 
 fn mount_charts3d_slot(
@@ -163,7 +169,9 @@ fn spawn_gpu_mount(
         attach_resize_observer(&mut state, &gpu_slot, &dirty);
         sess_async.enter(|| {
             if let Some(ctrl) = bridge.chart3d_controller() {
-                state.sync_and_render(&ctrl);
+                if ctrl.camera.is_alive() && ctrl.spec.is_alive() && ctrl.theme.is_alive() {
+                    state.sync_and_render(&ctrl);
+                }
             }
         });
         *gpu_slot.borrow_mut() = Some(state);

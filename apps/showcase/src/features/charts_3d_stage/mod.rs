@@ -54,6 +54,8 @@ fn Chart3dBridgeMount(
     #[prop] live_wave: ReadSignal<bool>,
 ) -> Element {
     let bridge = try_use_service::<ShowcaseRuntimeBridge>().unwrap_or_default();
+    let bridge_clean = bridge.clone();
+    Scope::current().on_cleanup(move || bridge_clean.set_chart3d_controller(None));
     let on_mount = Callback::new(move |ctrl| bridge.set_chart3d_controller(ctrl));
     krui! {
         <Chart3dControl

@@ -46,8 +46,9 @@ pub use scene::{
     CanvasCommand, CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop,
     CanvasLineCap, CanvasLineJoin, CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint,
     CanvasTextAlign, DrawPrimitive, ExtensibleEvent, FrameDamageOutput, FrameRenderStats,
-    GpuResourceLimits, PaintScene, PathSegment, RenderBackendPreference, ResolvedClipPath,
-    ResolvedConicGradient, ResolvedRadialGradient, SceneBuildPerfStats, ScrollShiftHint, Size,
+    GpuResourceLimits, MemoryBudgetProfile, PaintScene, PathSegment, RenderBackendPreference,
+    ResolvedClipPath, ResolvedConicGradient, ResolvedMemoryBudget, ResolvedRadialGradient,
+    SceneBuildPerfStats, ScrollShiftHint, Size,
 };
 pub use scene_snapshot::{DynamicSlotBuffer, DynamicSlotOverride, PaintScenePool};
 pub use view_tree::{
@@ -56,9 +57,11 @@ pub use view_tree::{
     utf16_to_utf8_range, utf8_to_utf16_offset, utf8_to_utf16_range, A11yId, BranchMountFn,
     ButtonKind, CalibrationPair, ClickBinding, ClickTarget, DirectiveArgProbe, DirectiveContext,
     EditingState, EditorActionKind, ElementHandle, FallbackDirectiveArg, FocusOrigin, FocusState,
-    FocusableCandidate, Hangul2BulsikAutomaton, HangulStep, HoveredCursorKind, ImeEvent, ImeState,
-    InputKind, InputTarget, KeyAction, KeyInfo, KeydownOutcome, Mods, NodeId, PointerButton,
-    PointerEvent, PointerHandler, PointerTarget, Router, RouterOutlet, SpatialNavDirection,
+    FocusableCandidate, GestureConfig, GesturePhase, Hangul2BulsikAutomaton, HangulStep,
+    HoveredCursorKind, ImeEvent, ImeState, InputKind, InputTarget, KeyAction, KeyInfo,
+    KeydownOutcome, LongPressEvent, LongPressHandler, LongPressTarget, Mods, NodeId, PinchEvent,
+    PinchHandler, PinchTarget, PointerButton, PointerEvent, PointerHandler, PointerTarget, Router,
+    RouterOutlet, SpatialNavDirection, SwipeDirection, SwipeEvent, SwipeHandler, SwipeTarget,
     TextEditSnapshot, TextInputHost, TouchCalibrationMatrix, TouchPhaseKind, ViewFragment,
     ViewTree, ViewportInsets, WheelEvent, WheelHandler, WheelTarget, A11Y_ID_OFFSET,
     CARET_RIGHT_MARGIN, TOUCH_SLOP_PX,

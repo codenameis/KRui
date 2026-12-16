@@ -71,12 +71,13 @@ pub(crate) fn transition_focus_with_origin(
     let blur_change = take_pending_blur_change(inner, old_focus, new_focus);
     let (on_blur, on_focus) = collect_focus_listeners(inner, old_focus, new_focus);
     if old_focus != new_focus {
+        inner.dirty.mark_a11y_dirty();
         if let Some(old_id) = old_focus {
-            crate::view_tree::transitions::commit_node_transitions_from_style(inner, old_id);
+            crate::view_tree::transitions::commit_node_transitions_from_style(inner, old_id, None);
             crate::view_tree::sync::notify_selector_state_change(inner, old_id);
         }
         if let Some(new_id) = new_focus {
-            crate::view_tree::transitions::commit_node_transitions_from_style(inner, new_id);
+            crate::view_tree::transitions::commit_node_transitions_from_style(inner, new_id, None);
             crate::view_tree::sync::notify_selector_state_change(inner, new_id);
         }
     }

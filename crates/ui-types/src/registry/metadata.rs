@@ -70,6 +70,9 @@ pub fn infer_value_kind(value: &Value) -> FieldValueKind {
         Value::CanvasDraw(_)
         | Value::PointerHandler(_)
         | Value::WheelHandler(_)
+        | Value::SwipeHandler(_)
+        | Value::PinchHandler(_)
+        | Value::LongPressHandler(_)
         | Value::FastTransform(_)
         | Value::Unit => FieldValueKind::Unknown,
     }

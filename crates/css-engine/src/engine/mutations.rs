@@ -193,8 +193,12 @@ impl CssEngine {
         if !self.dom.set_classes(idx, &mut self.atoms, classes) {
             return;
         }
+        let _ = self.mark_class_diff_dirty(idx, &old_cls);
+    }
+
+    fn mark_class_diff_dirty(&mut self, idx: u32, old_cls: &[AtomId]) -> bool {
         let new_cls = &self.dom.slots[idx as usize].classes;
-        let changed = collect_changed_classes(&old_cls, new_cls);
+        let changed = collect_changed_classes(old_cls, new_cls);
         if classes_watched(&changed, &self.rules) {
             self.restyle.mark_mutation(
                 &mut self.dom,
@@ -202,9 +206,70 @@ impl CssEngine {
                 idx,
                 MutationKind::Class { changed: &changed },
             );
+            true
         } else {
             self.restyle.record_skip();
+            false
         }
+    }
+
+    /// Replaces `node`'s CSS class tokens without allocating `Vec<String>`, returning `true` when restyle work was queued.
+    pub fn set_element_classes_if_changed(&mut self, node: CssNodeId, classes: &[&str]) -> bool {
+        let Some(idx) = self.dom.resolve_live(node) else {
+            return false;
+        };
+        let old_cls = self.dom.slots[idx as usize].classes.clone();
+        if !self
+            .dom
+            .set_classes_iter(idx, &mut self.atoms, classes.iter().copied())
+        {
+            return false;
+        }
+        self.mark_class_diff_dirty(idx, &old_cls)
+    }
+
+    /// Toggles a single CSS class token on `node`, returning `true` when restyle work was queued.
+    pub fn toggle_element_class(
+        &mut self,
+        node: CssNodeId,
+        class_name: &str,
+        enabled: bool,
+    ) -> bool {
+        let Some(idx) = self.dom.resolve_live(node) else {
+            return false;
+        };
+        let Some(atom) = self
+            .dom
+            .toggle_class(idx, &mut self.atoms, class_name, enabled)
+        else {
+            return false;
+        };
+        let changed = [atom];
+        if classes_watched(&changed, &self.rules) {
+            self.restyle.mark_mutation(
+                &mut self.dom,
+                &self.rules,
+                idx,
+                MutationKind::Class { changed: &changed },
+            );
+            true
+        } else {
+            self.restyle.record_skip();
+            false
+        }
+    }
+
+    /// Returns the resolved CSS class token strings currently stored on `node`.
+    #[must_use]
+    pub fn element_classes(&self, node: CssNodeId) -> Vec<String> {
+        let Some(idx) = self.dom.resolve_live(node) else {
+            return Vec::new();
+        };
+        self.dom.slots[idx as usize]
+            .classes
+            .iter()
+            .map(|&atom| self.atoms.as_str(atom).to_string())
+            .collect()
     }
 
     fn apply_attributes_mutation(&mut self, node: CssNodeId, attrs: &[crate::ElementAttr]) {
@@ -412,6 +477,14 @@ impl CssEngine {
         self.rules.flags.has_size_containers()
     }
 
+    #[must_use]
+    #[inline]
+    pub fn has_container_size(&self, node: CssNodeId) -> bool {
+        self.dom
+            .resolve_live(node)
+            .is_some_and(|idx| self.dom.slots[idx as usize].container_size != (None, None))
+    }
+
     pub fn set_container_size(
         &mut self,
         node: CssNodeId,
@@ -422,12 +495,31 @@ impl CssEngine {
             return false;
         };
         let next = (width_px, height_px);
-        if self.dom.slots[idx as usize].container_size == next {
+        let prev = self.dom.slots[idx as usize].container_size;
+        if prev == next {
             return false;
         }
+        let had = prev != (None, None);
+        let has = next != (None, None);
+        if had != has {
+            if has {
+                self.dom.active_container_count += 1;
+            } else {
+                self.dom.active_container_count = self.dom.active_container_count.saturating_sub(1);
+            }
+        }
         self.dom.slots[idx as usize].container_size = next;
-        self.restyle.mark_subtree(&mut self.dom, idx);
-        true
+        let needs_restyle = self.rules.flags.uses_container_units()
+            || self.dom.cq_dep_count > 0
+            || self
+                .rules
+                .any_container_query_flipped(self.config.unstyled, prev, next);
+        if needs_restyle {
+            self.restyle.mark_subtree(&mut self.dom, idx);
+        } else {
+            self.restyle.record_skip();
+        }
+        needs_restyle
     }
 }
 

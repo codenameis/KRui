@@ -43,14 +43,29 @@ struct CachedGpuImage {
 }
 
 /// Bounded LRU GPU texture cache for raster `<img>` [`DecodedImage`] payloads.
-#[derive(Default)]
 pub(crate) struct ImageGpuCache {
     entries: Vec<CachedGpuImage>,
     total_bytes: usize,
+    max_bytes: usize,
     tick: u64,
 }
 
+impl Default for ImageGpuCache {
+    fn default() -> Self {
+        Self::with_max_bytes(MAX_IMAGE_CACHE_BYTES)
+    }
+}
+
 impl ImageGpuCache {
+    pub(crate) fn with_max_bytes(max_bytes: usize) -> Self {
+        Self {
+            entries: Vec::new(),
+            total_bytes: 0,
+            max_bytes: max_bytes.max(1),
+            tick: 0,
+        }
+    }
+
     /// Uploads or returns a cached `BindGroup` (matching `aux_bgl`) for `img`.
     pub(crate) fn get_or_upload(
         &mut self,
@@ -76,7 +91,7 @@ impl ImageGpuCache {
         }));
         while !self.entries.is_empty()
             && (self.entries.len() >= MAX_IMAGE_CACHE_ENTRIES
-                || self.total_bytes.saturating_add(byte_size) > MAX_IMAGE_CACHE_BYTES)
+                || self.total_bytes.saturating_add(byte_size) > self.max_bytes)
         {
             if let Some((victim, _)) = self
                 .entries

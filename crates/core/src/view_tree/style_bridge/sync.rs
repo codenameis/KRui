@@ -50,7 +50,6 @@ impl ViewTree {
             .style
             .replace_author_stylesheets(sheets, next_hash, &prelude);
         inner.style.content_visibility_mut().clear();
-        inner.dom.clear_container_unit_cache();
         inner.dom.clear_transitions();
         inner.dirty.clear_paint_slots();
         let (vw, vh) = inner.style.last_viewport();
@@ -175,7 +174,7 @@ impl ViewTree {
     pub fn node_computed_style(&self, node_id: NodeId) -> Option<CompiledStyle> {
         let mut inner = self.inner.borrow_mut();
         flush_pending_restyle(&mut inner);
-        inner.node(node_id).map(|n| n.style)
+        inner.node(node_id).map(|n| (*n.style).clone())
     }
 
     /// Drains accumulated non-fatal CSS parse diagnostics reported during stylesheet loads.
@@ -244,21 +243,24 @@ impl ViewTree {
                 });
         }
         let taffy_node = inner.layout_engine.create_stylo_node(stylo_id);
+        let default_style = crate::view_tree::node::default_compiled_style();
         let node_id = inner.dom.alloc_node(|node_id| {
             let mut retained = ElementNode::new_element(
                 node_id,
                 parent,
                 tag,
                 element_id,
-                aria_label,
                 role,
                 is_secret,
                 taffy_node,
-                CompiledStyle::default(),
+                default_style,
             );
             retained.stylo_node = Some(stylo_id);
             retained
         });
+        if let Some(label) = aria_label {
+            inner.dom.set_aria_label(node_id, label);
+        }
         if role.is_focusable() {
             inner
                 .a11y_engine
@@ -281,6 +283,7 @@ impl ViewTree {
                 });
         }
         inner.sync_node_stacking_counters(node_id);
+        inner.dirty.push_unseeded_transition_node(node_id);
         inner.style.mark_stylo_dirty();
         inner.mark_node_structure_dirty(node_id);
         node_id
@@ -307,33 +310,32 @@ pub(crate) fn set_element_classes_inner(
     node_id: NodeId,
     classes: &[&str],
 ) {
-    let changed = {
-        let entry = inner.dom.ensure_classes_mut(node_id);
-        if entry.len() == classes.len() && entry.iter().zip(classes).all(|(a, b)| a == b) {
-            false
-        } else {
-            *entry = classes.iter().map(|s| (*s).to_string()).collect();
-            true
-        }
-    };
-    if !changed {
+    let Some(stylo_id) = inner.node(node_id).and_then(|n| n.stylo_node) else {
         return;
+    };
+    if inner
+        .style
+        .stylo_mut()
+        .set_element_classes_if_changed(stylo_id, classes)
+    {
+        inner.mark_restyle_pending();
     }
-    if let Some(stylo_id) = inner.node(node_id).and_then(|n| n.stylo_node) {
-        let owned = inner
-            .dom
-            .sparse()
-            .classes
-            .get(&node_id)
-            .cloned()
-            .unwrap_or_default();
-        inner
-            .style
-            .stylo_mut()
-            .apply_mutation(CssDomMutation::SetClasses {
-                node: stylo_id,
-                classes: owned,
-            });
+}
+
+pub(crate) fn toggle_element_class_inner(
+    inner: &mut ViewTreeInner,
+    node_id: NodeId,
+    class_name: &str,
+    enabled: bool,
+) {
+    let Some(stylo_id) = inner.node(node_id).and_then(|n| n.stylo_node) else {
+        return;
+    };
+    if inner
+        .style
+        .stylo_mut()
+        .toggle_element_class(stylo_id, class_name, enabled)
+    {
         inner.mark_restyle_pending();
     }
 }

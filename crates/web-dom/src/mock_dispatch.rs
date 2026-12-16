@@ -3,7 +3,8 @@
 use crate::backend::{DomEventCallback, DomEventKind, DomNodeId};
 use crate::mock_backend::{MockDomBackend, MockDomNode};
 use krui_ui_types::{
-    scope_prevent_default_key, scope_prevent_default_wheel, PointerEvent, WheelEvent,
+    scope_prevent_default_key, scope_prevent_default_wheel, LongPressEvent, PinchEvent,
+    PointerEvent, SwipeEvent, WheelEvent,
 };
 
 impl MockDomBackend {
@@ -187,6 +188,63 @@ impl MockDomBackend {
             }
         }
         prevented
+    }
+
+    /// Dispatches a synthetic `onswipe` event on `id`.
+    pub fn dispatch_swipe(&self, id: DomNodeId, ev: SwipeEvent) -> bool {
+        let handlers: Vec<_> = self
+            .listeners
+            .iter()
+            .filter(|((nid, _), (k, _))| *nid == id && *k == DomEventKind::Swipe)
+            .map(|(_, (_, cb))| cb.clone())
+            .collect();
+        let mut consumed = false;
+        for cb in handlers {
+            if let DomEventCallback::Swipe(f) = cb {
+                if f(ev) {
+                    consumed = true;
+                }
+            }
+        }
+        consumed
+    }
+
+    /// Dispatches a synthetic `onpinch` event on `id`.
+    pub fn dispatch_pinch(&self, id: DomNodeId, ev: PinchEvent) -> bool {
+        let handlers: Vec<_> = self
+            .listeners
+            .iter()
+            .filter(|((nid, _), (k, _))| *nid == id && *k == DomEventKind::Pinch)
+            .map(|(_, (_, cb))| cb.clone())
+            .collect();
+        let mut consumed = false;
+        for cb in handlers {
+            if let DomEventCallback::Pinch(f) = cb {
+                if f(ev) {
+                    consumed = true;
+                }
+            }
+        }
+        consumed
+    }
+
+    /// Dispatches a synthetic `onlongpress` event on `id`.
+    pub fn dispatch_long_press(&self, id: DomNodeId, ev: LongPressEvent) -> bool {
+        let handlers: Vec<_> = self
+            .listeners
+            .iter()
+            .filter(|((nid, _), (k, _))| *nid == id && *k == DomEventKind::LongPress)
+            .map(|(_, (_, cb))| cb.clone())
+            .collect();
+        let mut consumed = false;
+        for cb in handlers {
+            if let DomEventCallback::LongPress(f) = cb {
+                if f(ev) {
+                    consumed = true;
+                }
+            }
+        }
+        consumed
     }
 
     fn fire_text_handlers(&self, id: DomNodeId, kind: DomEventKind, payload: &str) {

@@ -4,9 +4,10 @@
 
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_style::{
-    apply_masked_lerp, paint_differs_on_mask, PaintStyle, TransitionClause, TransitionCurve,
-    TransitionMask,
+    apply_masked_lerp, paint_differs_on_mask, CompiledStyle, PaintStyle, TransitionClause,
+    TransitionCurve, TransitionMask,
 };
+use std::rc::Rc;
 
 const PAINT_BITS: [u16; 11] = [
     TransitionMask::TRANSFORM,
@@ -212,41 +213,52 @@ fn sync_paint_slot(
 /// Seeds initial baselines once after initial layout/mount so children inside `opacity: 0` or
 /// scrolled containers still receive entry transitions when later mutated.
 pub(crate) fn seed_initial_transition_baselines(inner: &mut ViewTreeInner) {
-    let candidates: Vec<NodeId> = inner
-        .dom
-        .nodes()
-        .iter()
-        .filter(|n| n.alive() && !n.is_anchor())
-        .map(|n| n.id)
-        .collect();
+    let candidates = inner.dirty.take_unseeded_transition_nodes();
+    if candidates.is_empty() {
+        return;
+    }
     for nid in candidates {
-        if inner.dom.sparse().last_target_paints.contains_key(&nid) {
+        if inner
+            .node(nid)
+            .is_none_or(|n| !n.alive() || n.is_anchor() || n.is_style_initialized())
+        {
             continue;
         }
-        let is_focused =
-            inner.a11y_engine.focused_id() == Some(crate::view_tree::A11yId::from(nid).0);
-        let Some((raw_paint, layout, fs)) = inner.node(nid).map(|n| {
-            let rp = crate::view_tree::paint::resolve_node_paint_state(
-                inner,
-                nid,
-                n,
-                n.is_disabled(),
-                is_focused && !n.is_disabled(),
-            );
-            (rp, n.style.layout, n.style.text.font_size)
-        }) else {
-            continue;
-        };
-        inner.dom.set_last_target_paint(nid, raw_paint);
-        inner.dom.set_last_target_layout(nid, (layout, fs));
-        inner
-            .dom
-            .set_last_cascaded_animations(nid, raw_paint.animations);
+        let anims = inner
+            .node(nid)
+            .map_or(Default::default(), |n| n.style.paint.animations);
+        if let Some(n) = inner.node_mut(nid) {
+            n.set_style_initialized(true);
+        }
+        inner.dom.sync_last_target_style(nid);
+        inner.dom.set_last_cascaded_animations(nid, anims);
     }
 }
 
 /// Commits state/style/animation transitions on `node_id` immediately upon style change.
-pub(crate) fn commit_node_transitions_from_style(inner: &mut ViewTreeInner, node_id: NodeId) {
+pub(crate) fn commit_node_transitions_from_style(
+    inner: &mut ViewTreeInner,
+    node_id: NodeId,
+    prev_style_fallback: Option<&CompiledStyle>,
+) {
+    commit_node_paint_transition_internal(inner, node_id, prev_style_fallback.map(|s| &s.paint));
+    inner.dom.sync_last_target_style(node_id);
+}
+
+/// Evaluates paint transitions without overwriting `last_target_styles` so callers can read layout targets first.
+pub(crate) fn commit_node_paint_transition_from_prev(
+    inner: &mut ViewTreeInner,
+    node_id: NodeId,
+    prev_paint_fallback: &PaintStyle,
+) {
+    commit_node_paint_transition_internal(inner, node_id, Some(prev_paint_fallback));
+}
+
+fn commit_node_paint_transition_internal(
+    inner: &mut ViewTreeInner,
+    node_id: NodeId,
+    prev_paint_fallback: Option<&PaintStyle>,
+) {
     let is_focused =
         inner.a11y_engine.focused_id() == Some(crate::view_tree::A11yId::from(node_id).0);
     let Some(raw_paint) = inner
@@ -269,7 +281,12 @@ pub(crate) fn commit_node_transitions_from_style(inner: &mut ViewTreeInner, node
         node_id,
         raw_paint.animations,
     );
-    let _ = inner.resolve_css_transition_paint(node_id, raw_paint);
+    let _ = inner.resolve_css_transition_paint_with_prev(
+        node_id,
+        raw_paint,
+        prev_paint_fallback,
+        false,
+    );
 }
 
 impl ViewTreeInner {
@@ -295,34 +312,51 @@ impl ViewTreeInner {
         id: NodeId,
         raw_paint: PaintStyle,
     ) -> PaintStyle {
-        let trans_paint = self.resolve_css_transition_paint(id, raw_paint);
+        let trans_paint = self.resolve_css_transition_paint_with_prev(id, raw_paint, None, true);
         crate::view_tree::keyframes_driver::resolve_node_paint(self, id, trans_paint)
     }
 
-    pub(crate) fn resolve_css_transition_paint(
+    fn resolve_css_transition_paint_with_prev(
         &mut self,
         id: NodeId,
         raw_paint: PaintStyle,
+        prev_paint_fallback: Option<&PaintStyle>,
+        sync_target_map: bool,
     ) -> PaintStyle {
         if self.style.animations_paused() {
-            self.dom.remove_last_target_paint(id);
+            self.dom.remove_last_target_style(id);
             self.dom.remove_active_paint_transition(id);
             return raw_paint;
         }
         if !raw_paint.transition.is_active() {
-            self.dom.set_last_target_paint(id, raw_paint);
             self.dom.remove_active_paint_transition(id);
+            if sync_target_map {
+                self.dom.sync_last_target_style(id);
+            }
             return raw_paint;
         }
-        let Some(&prev_target) = self.dom.sparse().last_target_paints.get(&id) else {
-            self.dom.set_last_target_paint(id, raw_paint);
+        let prev_owned = self
+            .dom
+            .sparse()
+            .last_target_styles
+            .get(&id)
+            .map(|s| s.paint)
+            .or_else(|| prev_paint_fallback.copied());
+        let Some(prev_target) = prev_owned else {
+            if sync_target_map {
+                self.update_last_target_paint_entry(id, raw_paint);
+            }
             return raw_paint;
         };
         if self.dom.in_mount_batch() || self.layout_engine.relayout_passes() == 0 {
-            self.dom.set_last_target_paint(id, raw_paint);
+            if sync_target_map {
+                self.update_last_target_paint_entry(id, raw_paint);
+            }
             return raw_paint;
         }
-        self.dom.set_last_target_paint(id, raw_paint);
+        if sync_target_map && prev_target != raw_paint {
+            self.update_last_target_paint_entry(id, raw_paint);
+        }
         let clauses = raw_paint.transition.collect_clauses();
         let mut active =
             self.dom
@@ -342,6 +376,21 @@ impl ViewTreeInner {
         let sampled = active.sample_paint();
         self.dom.set_active_paint_transition(id, active);
         sampled
+    }
+
+    fn update_last_target_paint_entry(&mut self, id: NodeId, raw_paint: PaintStyle) {
+        let Some(next_rc) = self.dom.node(id).map(|n| {
+            if n.style.paint == raw_paint {
+                Rc::clone(&n.style)
+            } else {
+                let mut cloned = (*n.style).clone();
+                cloned.paint = raw_paint;
+                Rc::new(cloned)
+            }
+        }) else {
+            return;
+        };
+        self.dom.set_last_target_style(id, next_rc);
     }
 }
 

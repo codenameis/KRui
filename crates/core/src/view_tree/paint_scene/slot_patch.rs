@@ -50,9 +50,50 @@ impl PaintSlotTable {
         self.slots.get(&id).copied()
     }
 
-    pub(crate) fn update_slot_bounds(&mut self, id: NodeId, new_bounds: DamageRect) {
-        if let Some(slot) = self.slots.get_mut(&id) {
-            slot.old_bounds_px = new_bounds;
+    pub(crate) fn apply_splices(
+        &mut self,
+        splices: &[(usize, usize, usize)],
+        updated: &[(NodeId, usize, usize, DamageRect)],
+    ) {
+        if !splices.is_empty() {
+            for (slot_id, slot) in &mut self.slots {
+                if updated.iter().any(|(vid, _, _, _)| vid == slot_id) {
+                    continue;
+                }
+                let mut shift = 0_isize;
+                for &(old_start, old_len, new_len) in splices {
+                    let old_end = old_start + old_len;
+                    if old_end <= slot.start && (old_len > 0 || old_start < slot.start) {
+                        shift += new_len as isize - old_len as isize;
+                    }
+                }
+                slot.start = slot.start.saturating_add_signed(shift);
+            }
+            for sc_slot in self.scroll_slots.values_mut() {
+                let mut start_shift = 0_isize;
+                let mut end_shift = 0_isize;
+                for &(old_start, old_len, new_len) in splices {
+                    let old_end = old_start + old_len;
+                    let delta = new_len as isize - old_len as isize;
+                    if old_end <= sc_slot.prim_start
+                        && (old_len > 0 || old_start < sc_slot.prim_start)
+                    {
+                        start_shift += delta;
+                        end_shift += delta;
+                    } else if old_start >= sc_slot.prim_start && old_end <= sc_slot.prim_end {
+                        end_shift += delta;
+                    }
+                }
+                sc_slot.prim_start = sc_slot.prim_start.saturating_add_signed(start_shift);
+                sc_slot.prim_end = sc_slot.prim_end.saturating_add_signed(end_shift);
+            }
+        }
+        for &(vid, new_start, new_len, new_bounds) in updated {
+            if let Some(slot) = self.slots.get_mut(&vid) {
+                slot.start = new_start;
+                slot.len = new_len;
+                slot.old_bounds_px = new_bounds;
+            }
         }
     }
 
@@ -244,24 +285,45 @@ type StagedPatch = (NodeId, usize, usize, Vec<DrawPrimitive>, DamageRect);
 fn commit_fast_patch_entries(
     inner: &mut ViewTreeInner,
     scene: &mut PaintScene,
-    staged: Vec<StagedPatch>,
+    mut staged: Vec<StagedPatch>,
     scale: f32,
     (phys_w, phys_h): (u32, u32),
-) {
-    for (vid, start, len, patched, new_bounds) in staged {
-        scene.primitives[start..start + len].clone_from_slice(&patched);
-        inner.dirty.patch_slot_and_damage(
-            vid,
-            start,
-            &patched,
-            new_bounds,
-            scale,
-            (phys_w, phys_h),
-        );
+) -> bool {
+    staged.sort_by_key(|entry| (entry.1, entry.2));
+    for pair in staged.windows(2) {
+        let (_, s0, l0, _, _) = &pair[0];
+        let (_, s1, _, _, _) = &pair[1];
+        if s0 + l0 > *s1 {
+            return false;
+        }
+    }
+    let mut shift = 0_isize;
+    let mut splices = Vec::new();
+    let mut updated = Vec::with_capacity(staged.len());
+    for (vid, old_start, old_len, patched, new_bounds) in staged {
+        let cur_start = old_start.saturating_add_signed(shift);
+        let new_len = patched.len();
+        if new_len == old_len {
+            scene.primitives[cur_start..cur_start + old_len].clone_from_slice(&patched);
+        } else {
+            scene
+                .primitives
+                .splice(cur_start..cur_start + old_len, patched.iter().cloned());
+            shift += new_len as isize - old_len as isize;
+            splices.push((old_start, old_len, new_len));
+        }
+        inner
+            .dirty
+            .splice_damage_snapshot_range(cur_start, old_len, &patched, scale, phys_w, phys_h);
+        updated.push((vid, cur_start, new_len, new_bounds));
         if let Some(node) = inner.node_mut(vid) {
             node.set_subtree_paint_dirty(false);
         }
     }
+    inner
+        .dirty
+        .commit_spliced_slots(&splices, &updated, scene, scale);
+    true
 }
 
 pub(super) fn try_fast_patch_nodes(
@@ -324,7 +386,9 @@ pub(super) fn try_fast_patch_nodes(
     if !ok {
         return None;
     }
-    commit_fast_patch_entries(inner, scene, staged, scale, (phys_w, phys_h));
+    if !commit_fast_patch_entries(inner, scene, staged, scale, (phys_w, phys_h)) {
+        return None;
+    }
     crate::view_tree::paint_scene::damage_tracker::merge_damage_rects(&mut dirty_rects, 32);
     Some(dirty_rects)
 }
@@ -367,11 +431,99 @@ fn matches_fast_patch_candidate(
         emit_node_self_box_primitives(&frame, scratch);
         emit_node_self_content_primitives(inner, &frame, scratch);
     }
-    if scratch.primitives.len() != slot.len {
-        return false;
-    }
     !scratch
         .primitives
         .iter()
         .any(|p| matches!(p, DrawPrimitive::PushLayer { .. } | DrawPrimitive::PopLayer))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::scene::PaintScene;
+    use crate::view_tree::ViewTree;
+    use krui_style::{Color, CompiledStyle, DamageTrackingMode, Dimension};
+
+    fn make_input_style() -> CompiledStyle {
+        let mut s = CompiledStyle::default();
+        s.layout.width = Dimension::Px(180.0);
+        s.layout.height = Dimension::Px(32.0);
+        s.paint.background_color = Color::WHITE;
+        s.paint.text_color = Color::BLACK;
+        s
+    }
+
+    #[test]
+    fn variable_length_fast_patch_handles_typing_ime_and_caret_blink() {
+        let mut tree = ViewTree::new();
+        tree.set_damage_tracking_mode(DamageTrackingMode::BoundingRects {
+            split_area_ratio_x10: 15,
+            max_rects_per_commit: 32,
+        });
+        let root = tree.create_compiled_node(
+            None,
+            "div",
+            None,
+            None,
+            CompiledStyle::default(),
+            false,
+            false,
+            false,
+            false,
+        );
+        let inp = tree.create_compiled_node(
+            Some(root),
+            "input",
+            None,
+            None,
+            make_input_style(),
+            false,
+            true,
+            false,
+            false,
+        );
+        let sibling = tree.create_compiled_node(
+            Some(root),
+            "div",
+            None,
+            None,
+            make_input_style(),
+            false,
+            false,
+            false,
+            false,
+        );
+        let mut scene = PaintScene::new(400, 200, Color::TRANSPARENT);
+        let _ = tree.build_paint_scene_with_damage_into(400, 200, &mut scene);
+        assert!(tree.set_focus_to_node(inp));
+        let _ = tree.build_paint_scene_with_damage_into(400, 200, &mut scene);
+        tree.reset_perf_scene_stats();
+
+        assert!(tree.ime_preedit("한", Some((0, 3))));
+        let (relayout1, _) = tree.build_paint_scene_with_damage_into(400, 200, &mut scene);
+        assert!(!relayout1);
+        assert!(tree.perf_scene_stats().slot_fast_patches >= 1);
+
+        let _ = tree.set_caret_visible(false);
+        let (relayout2, _) = tree.build_paint_scene_with_damage_into(400, 200, &mut scene);
+        assert!(!relayout2);
+        assert!(tree.perf_scene_stats().slot_fast_patches >= 2);
+
+        assert!(tree.ime_commit("한"));
+        let _ = tree.build_paint_scene_with_damage_into(400, 200, &mut scene);
+        let before_sib = tree.perf_scene_stats().slot_fast_patches;
+        {
+            let mut inner = tree.inner.borrow_mut();
+            if let Some(n) = inner.node_mut(sibling) {
+                std::rc::Rc::make_mut(&mut n.style).paint.background_color = Color {
+                    r: 12,
+                    g: 34,
+                    b: 56,
+                    a: 255,
+                };
+            }
+            inner.mark_node_paint_only_dirty(sibling);
+        }
+        let _ = tree.build_paint_scene_with_damage_into(400, 200, &mut scene);
+        assert!(tree.perf_scene_stats().slot_fast_patches > before_sib);
+    }
 }

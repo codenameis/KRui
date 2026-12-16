@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>KRui Showcase (WebAssembly + Native DOM)</title>
     <link rel="icon" type="image/png" sizes="256x256" href="./krui_icon.png" />
     <link rel="icon" type="image/x-icon" href="./favicon.ico" />
@@ -19,13 +19,34 @@
             position: fixed;
             inset: 0;
         }
+        #krui-splash {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            background: #f8fafc;
+            color: #0f172a;
+            font: 600 15px/1.4 system-ui, -apple-system, sans-serif;
+            z-index: 9999;
+        }
+        @media (prefers-color-scheme: dark) {
+            #krui-splash {
+                background: #0f172a;
+                color: #f8fafc;
+            }
+        }
     </style>
 </head>
 <body>
+    <div id="krui-splash" role="status" aria-live="polite">KRui Showcase 로딩 중...</div>
     <div id="krui-root"></div>
     <script type="module">
         import init from "./pkg/krui_showcase_wasm.js";
         await init();
+        document.getElementById("krui-splash")?.remove();
     </script>
 </body>
 </html>

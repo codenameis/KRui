@@ -1,6 +1,9 @@
 //! Dual-Kawase multi-pass GPU backdrop blur pipeline and pooled offscreen `PushLayer` targets.
 
+mod layer_pool;
+
 use crate::wgpu_pipeline::create_sampleable_target;
+pub(crate) use layer_pool::{LayerTargetPool, OffscreenLayerTarget};
 use std::num::NonZeroU64;
 
 /// Device-shared Dual-Kawase downsample + upsample pipelines (`blur.wgsl`).
@@ -183,6 +186,36 @@ pub(crate) struct AllocatedBlurChain {
     pub uniform_buf_epoch: u64,
 }
 
+impl AllocatedBlurChain {
+    pub(crate) fn destroy(self) {
+        let Self {
+            _half_a_tex,
+            half_a_view,
+            half_a_src_bg,
+            _half_b_tex,
+            half_b_view,
+            half_b_src_bg,
+            half_b_aux_bg,
+            _quarter_tex,
+            quarter_view,
+            quarter_src_bg,
+            uniform_buf,
+            ..
+        } = self;
+        drop(half_a_src_bg);
+        drop(half_b_src_bg);
+        drop(half_b_aux_bg);
+        drop(quarter_src_bg);
+        drop(half_a_view);
+        drop(half_b_view);
+        drop(quarter_view);
+        _half_a_tex.destroy();
+        _half_b_tex.destroy();
+        _quarter_tex.destroy();
+        uniform_buf.destroy();
+    }
+}
+
 /// Lazily allocated Dual-Kawase ping-pong render targets (`0` bytes allocated on non-blur themes).
 #[derive(Default)]
 pub(crate) struct BlurChainTargets {
@@ -191,6 +224,14 @@ pub(crate) struct BlurChainTargets {
 }
 
 impl BlurChainTargets {
+    pub fn needs_rebuild(&self, (vw, vh): (u32, u32), required_slots: usize) -> bool {
+        let slots = required_slots.max(16).next_power_of_two();
+        match &self.chain {
+            Some(c) => c.full_size != (vw, vh) || c.uniform_slot_cap < slots,
+            None => true,
+        }
+    }
+
     pub fn ensure(
         &mut self,
         device: &wgpu::Device,
@@ -200,26 +241,17 @@ impl BlurChainTargets {
         required_slots: usize,
     ) -> &AllocatedBlurChain {
         let slots = required_slots.max(16).next_power_of_two();
-        let needs_rebuild = match &self.chain {
-            Some(c) => c.full_size != (vw, vh) || c.uniform_slot_cap < slots,
-            None => true,
-        };
-        if needs_rebuild {
+        if self.needs_rebuild((vw, vh), required_slots) {
+            if let Some(old) = self.chain.take() {
+                old.destroy();
+                device.poll(wgpu::Maintain::Poll);
+            }
             self.epoch_counter = self.epoch_counter.wrapping_add(1);
-            self.chain = Some(allocate_blur_chain(
-                device,
-                shared,
-                aux_bgl,
-                (vw, vh),
-                slots,
-                self.epoch_counter,
-            ));
         }
-        #[expect(
-            clippy::expect_used,
-            reason = "Blur chain is guaranteed initialized above"
-        )]
-        self.chain.as_ref().expect("blur chain initialized")
+        let epoch = self.epoch_counter;
+        self.chain.get_or_insert_with(|| {
+            allocate_blur_chain(device, shared, aux_bgl, (vw, vh), slots, epoch)
+        })
     }
 }
 
@@ -362,76 +394,4 @@ fn push_blur_uniform(buf: &mut Vec<u8>, align: u32, tx: f32, ty: f32, scale: f32
     slot[8..12].copy_from_slice(&scale.to_ne_bytes());
     slot[12..16].copy_from_slice(&0.0_f32.to_ne_bytes());
     offset
-}
-
-/// Pooled offscreen color attachment used for `PushLayer`/`PopLayer` group opacity and swapchain blur.
-pub(crate) struct OffscreenLayerTarget {
-    pub size: (u32, u32),
-    pub format: wgpu::TextureFormat,
-    pub _tex: wgpu::Texture,
-    pub view: wgpu::TextureView,
-    pub aux_bg: wgpu::BindGroup,
-    pub blur_src_bg: Option<(u64, wgpu::BindGroup)>,
-}
-
-/// Pool of reusable offscreen layer textures for nested `PushLayer`/`PopLayer` scopes.
-#[derive(Default)]
-pub(crate) struct LayerTargetPool {
-    pub layers: Vec<OffscreenLayerTarget>,
-}
-
-impl LayerTargetPool {
-    pub fn ensure_count(
-        &mut self,
-        device: &wgpu::Device,
-        aux_bgl: &wgpu::BindGroupLayout,
-        count: usize,
-        size: (u32, u32),
-        format: wgpu::TextureFormat,
-    ) {
-        for slot in self.layers.iter_mut().take(count) {
-            if slot.size != size || slot.format != format {
-                let (tex, view, aux_bg) = create_sampleable_target(
-                    device,
-                    aux_bgl,
-                    size.0,
-                    size.1,
-                    format,
-                    wgpu::TextureUsages::empty(),
-                );
-                *slot = OffscreenLayerTarget {
-                    size,
-                    format,
-                    _tex: tex,
-                    view,
-                    aux_bg,
-                    blur_src_bg: None,
-                };
-            }
-        }
-        while self.layers.len() < count {
-            let (tex, view, aux_bg) = create_sampleable_target(
-                device,
-                aux_bgl,
-                size.0,
-                size.1,
-                format,
-                wgpu::TextureUsages::empty(),
-            );
-            self.layers.push(OffscreenLayerTarget {
-                size,
-                format,
-                _tex: tex,
-                view,
-                aux_bg,
-                blur_src_bg: None,
-            });
-        }
-    }
-
-    pub fn trim_idle(&mut self, max_idle_count: usize) {
-        if self.layers.len() > max_idle_count {
-            self.layers.truncate(max_idle_count);
-        }
-    }
 }

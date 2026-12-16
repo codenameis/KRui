@@ -414,6 +414,19 @@ pub trait ViewTreeBackend: Sized {
     /// Sets a `wheel` event handler on `node_id`.
     fn set_on_wheel(&mut self, node_id: Self::NodeId, handler: impl WheelTarget);
 
+    /// Sets a `swipe` gesture handler (`onswipe`) on `node_id`.
+    fn set_on_swipe(&mut self, node_id: Self::NodeId, handler: impl crate::events::SwipeTarget);
+
+    /// Sets a `pinch` gesture handler (`onpinch`) on `node_id`.
+    fn set_on_pinch(&mut self, node_id: Self::NodeId, handler: impl crate::events::PinchTarget);
+
+    /// Sets a `longpress` gesture handler (`onlongpress`) on `node_id`.
+    fn set_on_long_press(
+        &mut self,
+        node_id: Self::NodeId,
+        handler: impl crate::events::LongPressTarget,
+    );
+
     /// Sets a `scroll` event handler on `node_id`.
     fn set_on_scroll(&mut self, node_id: Self::NodeId, handler: impl ClickTarget);
 

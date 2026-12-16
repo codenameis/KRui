@@ -37,12 +37,3 @@ desktop.ini
 
 # Generated reference screenshots
 /examples/component_gallery/reference/screens/
-
-# ArchGate / agent runtime state
-/.archgate/ast_cache.json
-/.archgate/last_fail.log
-/.archgate/stop_state.json
-/.archgate/verified_receipt.json
-/.agents/.state/audit_log.jsonl
-/.agents/.state/scope_contract.json
-/.agents/.state/ESCALATION.json

@@ -1,6 +1,6 @@
 //! `wgpu` bind group layouts, dual-array glyph atlas GPU textures, and compiled SDF + Canvas pipelines.
 
-use crate::dual_atlas::{COLOR_ATLAS_LAYERS, DUAL_ATLAS_SIZE, MASK_ATLAS_LAYERS};
+use crate::dual_atlas::DUAL_ATLAS_SIZE;
 use crate::sdf_instance::{SdfQuadInstance, SDF_INSTANCE_ATTRIBUTES};
 use crate::tessellate::GpuVertex;
 
@@ -80,31 +80,42 @@ pub(crate) fn create_aux_bind_group_layout(device: &wgpu::Device) -> wgpu::BindG
     })
 }
 
-pub(crate) fn create_dual_atlas_textures(
-    device: &wgpu::Device,
-    atlas_bgl: &wgpu::BindGroupLayout,
-) -> (wgpu::Texture, wgpu::Texture, wgpu::Sampler, wgpu::BindGroup) {
-    let mask_tex = create_array_texture(
+pub(crate) fn create_mask_atlas_texture(device: &wgpu::Device, layers: u32) -> wgpu::Texture {
+    create_array_texture(
         device,
         "KRui R8 Mask Atlas Array",
-        MASK_ATLAS_LAYERS,
+        layers.max(1),
         wgpu::TextureFormat::R8Unorm,
-    );
-    let color_tex = create_array_texture(
+    )
+}
+
+pub(crate) fn create_color_atlas_texture(device: &wgpu::Device, layers: u32) -> wgpu::Texture {
+    if layers == 0 {
+        return device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("KRui RGBA8 Color Atlas Dummy 1x1x1"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+    }
+    create_array_texture(
         device,
         "KRui RGBA8 Color Atlas Array",
-        COLOR_ATLAS_LAYERS,
+        layers,
         wgpu::TextureFormat::Rgba8Unorm,
-    );
-    let mask_view = mask_tex.create_view(&wgpu::TextureViewDescriptor {
-        dimension: Some(wgpu::TextureViewDimension::D2Array),
-        ..Default::default()
-    });
-    let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor {
-        dimension: Some(wgpu::TextureViewDimension::D2Array),
-        ..Default::default()
-    });
-    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+    )
+}
+
+pub(crate) fn create_dual_atlas_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("KRui Trilinear Clamp Sampler"),
         address_mode_u: wgpu::AddressMode::ClampToEdge,
         address_mode_v: wgpu::AddressMode::ClampToEdge,
@@ -112,8 +123,34 @@ pub(crate) fn create_dual_atlas_textures(
         min_filter: wgpu::FilterMode::Linear,
         mipmap_filter: wgpu::FilterMode::Linear,
         ..Default::default()
+    })
+}
+
+pub(crate) struct AtlasTextureViewSpec<'a> {
+    pub(crate) texture: &'a wgpu::Texture,
+    pub(crate) layers: u32,
+}
+
+pub(crate) fn create_dual_atlas_bind_group(
+    device: &wgpu::Device,
+    atlas_bgl: &wgpu::BindGroupLayout,
+    mask: AtlasTextureViewSpec<'_>,
+    color: AtlasTextureViewSpec<'_>,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    let mask_view = mask.texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        base_array_layer: 0,
+        array_layer_count: Some(mask.layers.max(1)),
+        ..Default::default()
     });
-    let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+    let color_view = color.texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        base_array_layer: 0,
+        array_layer_count: Some(color.layers.max(1)),
+        ..Default::default()
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("KRui DualAtlas BindGroup"),
         layout: atlas_bgl,
         entries: &[
@@ -127,11 +164,10 @@ pub(crate) fn create_dual_atlas_textures(
             },
             wgpu::BindGroupEntry {
                 binding: 2,
-                resource: wgpu::BindingResource::Sampler(&sampler),
+                resource: wgpu::BindingResource::Sampler(sampler),
             },
         ],
-    });
-    (mask_tex, color_tex, sampler, bg)
+    })
 }
 
 fn create_array_texture(

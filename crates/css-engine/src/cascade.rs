@@ -19,7 +19,7 @@ use crate::prop_paint::apply_paint_prop;
 use crate::prop_paint::borders::sync_border_colors_current_color;
 use crate::prop_text::apply_text_prop;
 use crate::rule_index::{IndexedRule, RawDeclaration, RuleIndex};
-use crate::selector_match::match_complex_selector;
+use crate::selector_match::{match_complex_selector_cached, MatchCache};
 use crate::sheet_parse::parse_inline_declarations;
 use crate::{DeviceConfig, PseudoElementKind, StyleSheetOrigin};
 use krui_style::DisplayMode;
@@ -46,11 +46,13 @@ struct CascadeKey {
 }
 
 #[derive(Clone)]
-struct MatchedDecl<'a> {
+pub(crate) struct MatchedDecl<'a> {
     key: CascadeKey,
     name: &'a str,
-    value: &'a str,
+    pub(crate) value: &'a str,
 }
+
+pub(crate) type MatchedRuleKey = (u32, u16);
 
 /// Shared immutable cascade environment passed across element/pseudo evaluations.
 pub(crate) struct CascadeEnv<'a> {
@@ -60,6 +62,7 @@ pub(crate) struct CascadeEnv<'a> {
     pub(crate) empty_custom_props: &'a Rc<CustomPropMap>,
     pub(crate) root_font_size_px: f32,
     pub(crate) cfg: DeviceConfig,
+    pub(crate) match_cache: Option<&'a MatchCache>,
 }
 
 /// Computes the complete [`ComputedNodeStyle`] for an element `node_idx` and returns
@@ -78,26 +81,22 @@ pub(crate) fn compute_element_style(
             Vec::new()
         }
     };
-    let (matched_rule_ids, effective_decls) =
+    let (matched_rule_keys, effective_decls) =
         collect_effective_decls(env, atoms, node_idx, None, &inline_parsed);
     let style = build_computed_style(env, atoms, node_idx, None, parent_style, &effective_decls);
+    let matched_rule_ids = matched_rule_keys.into_iter().map(|(id, _)| id).collect();
     (style, matched_rule_ids)
 }
 
-/// Computes the [`ComputedNodeStyle`] for an active pseudo-element, returning `None`
-/// when no rules match or when `::before`/`::after` has no effective `content` declaration.
-pub(crate) fn compute_pseudo_style(
+/// Completes pseudo-element cascade from pre-collected declarations.
+pub(crate) fn finish_pseudo_style_from_decls(
     env: &CascadeEnv<'_>,
     atoms: &mut AtomPool,
     node_idx: u32,
     pseudo: PseudoElementKind,
     host_style: &ComputedNodeStyle,
+    effective_decls: &[MatchedDecl<'_>],
 ) -> Option<ComputedNodeStyle> {
-    let (matched_rule_ids, effective_decls) =
-        collect_effective_decls(env, atoms, node_idx, Some(pseudo), &[]);
-    if matched_rule_ids.is_empty() {
-        return None;
-    }
     if matches!(pseudo, PseudoElementKind::Before | PseudoElementKind::After)
         && !effective_decls
             .iter()
@@ -111,7 +110,7 @@ pub(crate) fn compute_pseudo_style(
         node_idx,
         Some(pseudo),
         Some(host_style),
-        &effective_decls,
+        effective_decls,
     );
     if matches!(pseudo, PseudoElementKind::Before | PseudoElementKind::After)
         && style.content.is_none()
@@ -121,7 +120,7 @@ pub(crate) fn compute_pseudo_style(
     Some(style)
 }
 
-fn build_computed_style(
+pub(crate) fn build_computed_style(
     env: &CascadeEnv<'_>,
     atoms: &mut AtomPool,
     node_idx: u32,
@@ -157,6 +156,9 @@ fn build_computed_style(
     apply_pass2_decls(&pass_in, env, atoms, &mut style);
 
     style.sync_layout_dims(env.cfg.viewport_width);
+    if style.has_deferred_calc {
+        crate::calc_expr::record_vp_unit_mask(crate::calc_expr::VP_UNIT_W);
+    }
     sync_border_colors_current_color(&mut style);
     style.paint.sync_computed_border_width();
     style.layout.border_style_mask = style.paint.border_style_mask;
@@ -178,7 +180,7 @@ fn build_computed_style(
     style
 }
 
-fn ancestor_is_flex_or_grid(
+pub(crate) fn ancestor_is_flex_or_grid(
     env: &CascadeEnv<'_>,
     node_idx: u32,
     parent_style: Option<&ComputedNodeStyle>,
@@ -207,18 +209,21 @@ fn ancestor_is_flex_or_grid(
     false
 }
 
-fn collect_effective_decls<'env, 'decls>(
+pub(crate) fn collect_effective_decls<'env, 'decls>(
     env: &CascadeEnv<'env>,
     atoms: &mut AtomPool,
     node_idx: u32,
     target_pseudo: Option<PseudoElementKind>,
     inline_parsed: &'decls [RawDeclaration],
-) -> (Vec<u32>, Vec<MatchedDecl<'decls>>)
+) -> (
+    SmallVec<[MatchedRuleKey; 16]>,
+    SmallVec<[MatchedDecl<'decls>; 16]>,
+)
 where
     'env: 'decls,
 {
     let slot = &env.dom.slots[node_idx as usize];
-    let mut cand_buf: Vec<&IndexedRule> = Vec::new();
+    let mut cand_buf: SmallVec<[&IndexedRule; 32]> = SmallVec::new();
     match target_pseudo {
         None => env.rules.collect_candidates(slot, env.cfg, &mut cand_buf),
         Some(pe) => env
@@ -226,24 +231,31 @@ where
             .collect_pseudo_candidates(slot, pe, env.cfg, &mut cand_buf),
     }
 
-    let mut matched_rule_ids = Vec::new();
-    let mut all_decls: Vec<MatchedDecl<'decls>> = Vec::new();
+    let mut matched_rule_keys: SmallVec<[MatchedRuleKey; 16]> = SmallVec::new();
+    let mut all_decls: SmallVec<[MatchedDecl<'decls>; 16]> = SmallVec::new();
 
     for rule in cand_buf {
-        if !matches_container_stack(env.dom, node_idx, &rule.block.containers, env.computed) {
+        if !rule.block.containers.is_empty()
+            && !matches_container_stack(env.dom, node_idx, &rule.block.containers, env.computed)
+        {
             continue;
         }
-        let Some(scope_prox) = match_complex_selector(
+        let Some(scope_prox) = match_complex_selector_cached(
             env.dom,
             atoms,
             node_idx,
             &rule.selector,
-            target_pseudo,
-            &rule.block.scopes,
+            (target_pseudo, &rule.block.scopes),
+            env.match_cache,
         ) else {
             continue;
         };
-        matched_rule_ids.push(rule.rule_id);
+        let prox_key = if rule.block.scopes.is_empty() {
+            0
+        } else {
+            scope_prox
+        };
+        matched_rule_keys.push((rule.rule_id, prox_key));
         let inv_prox = u16::MAX.saturating_sub(scope_prox);
         for (d_idx, decl) in rule.block.decls.iter().enumerate() {
             let key = build_rule_cascade_key(rule, decl, inv_prox, d_idx as u32);
@@ -273,8 +285,8 @@ where
 
     all_decls.sort_by_key(|d| d.key);
     let effective = resolve_cascade_reverts(all_decls);
-    matched_rule_ids.sort_unstable();
-    (matched_rule_ids, effective)
+    matched_rule_keys.sort_unstable();
+    (matched_rule_keys, effective)
 }
 
 struct ElementPassInput<'a> {
@@ -525,7 +537,19 @@ fn is_krui_bridge_custom_prop(name: &str) -> bool {
     )
 }
 
-fn resolve_cascade_reverts<'a>(all_decls: Vec<MatchedDecl<'a>>) -> Vec<MatchedDecl<'a>> {
+fn resolve_cascade_reverts<'a>(
+    all_decls: SmallVec<[MatchedDecl<'a>; 16]>,
+) -> SmallVec<[MatchedDecl<'a>; 16]> {
+    let any_revert = all_decls.iter().any(|d| {
+        !(d.name.starts_with("--") && !is_krui_bridge_custom_prop(d.name)) && {
+            let kw = d.value.trim();
+            kw.len() <= 12
+                && (kw.eq_ignore_ascii_case("revert") || kw.eq_ignore_ascii_case("revert-layer"))
+        }
+    });
+    if !any_revert {
+        return all_decls;
+    }
     let mut out: Vec<Option<MatchedDecl<'a>>> = Vec::with_capacity(all_decls.len());
     let mut by_prop: HashMap<&'a str, Vec<usize>> = HashMap::new();
     for d in all_decls {
@@ -695,7 +719,13 @@ fn matches_container_stack(
     true
 }
 
-fn find_ancestor_container_dims(dom: &DomArena, node_idx: u32) -> (Option<f32>, Option<f32>) {
+pub(crate) fn find_ancestor_container_dims(
+    dom: &DomArena,
+    node_idx: u32,
+) -> (Option<f32>, Option<f32>) {
+    if dom.active_container_count == 0 {
+        return (None, None);
+    }
     let mut cur = dom.slots[node_idx as usize].parent;
     while let Some(anc_idx) = cur {
         let slot = &dom.slots[anc_idx as usize];

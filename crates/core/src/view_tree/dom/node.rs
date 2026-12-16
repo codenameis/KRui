@@ -12,6 +12,16 @@ use krui_style::{CompiledStyle, TextStyle, UserSelect};
 use krui_text::ShapedTextLayout;
 pub use krui_ui_types::{ClickBinding, ClickTarget, InputTarget};
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
+
+thread_local! {
+    static DEFAULT_COMPILED_STYLE: Rc<CompiledStyle> = Rc::new(CompiledStyle::default());
+}
+
+#[inline]
+pub(crate) fn default_compiled_style() -> Rc<CompiledStyle> {
+    DEFAULT_COMPILED_STYLE.with(Rc::clone)
+}
 
 pub(crate) fn compute_node_shaped_key(style: &TextStyle, scale_pct: u32, width_key: u32) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -227,12 +237,11 @@ pub(crate) struct ElementNode {
     pub(crate) children: Vec<NodeId>,
     pub(crate) taffy_node: Option<krui_layout::LayoutNodeId>,
     pub(crate) _tag: &'static str,
-    pub(crate) element_id: Option<String>,
-    pub(crate) aria_label: Option<String>,
-    pub(crate) style: CompiledStyle,
+    pub(crate) element_id: Option<Box<str>>,
+    pub(crate) style: Rc<CompiledStyle>,
     pub(crate) world_rect: LayoutRect,
     pub(crate) text: String,
-    pub(crate) cached_text_layout: Option<ShapedTextLayout>,
+    pub(crate) cached_text_layout: Option<Box<ShapedTextLayout>>,
     pub(crate) last_shaped_key: u64,
     pub(crate) stylo_node: Option<krui_css_engine::CssNodeId>,
     pub(crate) text_stylo_node: Option<krui_css_engine::CssNodeId>,
@@ -249,11 +258,10 @@ impl ElementNode {
         parent: Option<NodeId>,
         tag: &'static str,
         element_id: Option<String>,
-        aria_label: Option<String>,
         role: SemanticRole,
         is_secret: bool,
         taffy_node: krui_layout::LayoutNodeId,
-        style: CompiledStyle,
+        style: Rc<CompiledStyle>,
     ) -> Self {
         let mut flags = NodeFlags::default();
         flags.set(NodeFlags::ALIVE, true);
@@ -275,8 +283,7 @@ impl ElementNode {
             children: Vec::new(),
             taffy_node: Some(taffy_node),
             _tag: tag,
-            element_id,
-            aria_label,
+            element_id: element_id.map(String::into_boxed_str),
             style,
             world_rect: LayoutRect::default(),
             text: String::new(),
@@ -302,8 +309,7 @@ impl ElementNode {
             taffy_node: None,
             _tag: "#anchor",
             element_id: None,
-            aria_label: None,
-            style: CompiledStyle::default(),
+            style: default_compiled_style(),
             world_rect: LayoutRect::default(),
             text: String::new(),
             cached_text_layout: None,
@@ -450,10 +456,23 @@ impl ElementNode {
         self.flags.set(NodeFlags::ANIMATE_FLIP, v);
     }
 
+    #[inline]
+    pub(crate) const fn is_style_initialized(&self) -> bool {
+        self.flags.contains(NodeFlags::STYLE_INITIALIZED)
+    }
+
+    #[inline]
+    pub(crate) fn set_style_initialized(&mut self, v: bool) {
+        self.flags.set(NodeFlags::STYLE_INITIALIZED, v);
+    }
+
     pub(crate) fn clear_for_unmount(&mut self) -> Option<krui_layout::LayoutNodeId> {
         self.flags.set(NodeFlags::ALIVE, false);
         self.flags.set(NodeFlags::ANIMATE_FLIP, false);
+        self.flags.set(NodeFlags::STYLE_INITIALIZED, false);
         self.flags.set(NodeFlags::SUBTREE_PAINT_DIRTY, true);
+        self.element_id = None;
+        self.style = default_compiled_style();
         self.text.clear();
         self.cached_text_layout = None;
         self.children.clear();
@@ -524,7 +543,7 @@ mod tests {
         let size = std::mem::size_of::<ElementNode>();
         #[cfg(target_pointer_width = "64")]
         assert_eq!(
-            size, 2384,
+            size, 192,
             "ElementNode size must stay identical across release/preview/studio-host"
         );
         assert!(size > 0);

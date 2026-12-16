@@ -1,14 +1,21 @@
 //! Width-independent L1 paragraph shaping cache and per-style ellipsis cache helpers.
 
-use crate::arithmetic_wrap::wrap_cached_paragraph;
+use crate::arithmetic_wrap::{measure_paragraph_metrics, wrap_cached_paragraph};
 use crate::cache::{
-    quantize_font_size, quantize_scale, quantize_variations, BoundedLruCache, L1ShapingKey,
-    QuantizedVariations,
+    quantize_font_size, quantize_scale, quantize_variations, BoundedLruCache, L1MeasureKeyFields,
+    L1ShapingKey, L1ShapingKeyFields, QuantizedVariations,
 };
+use crate::fallback::populate_fallback_unwrapped_metrics;
 use crate::font_metrics::CachedFaceMeta;
 use crate::font_stacks::{shape_rich_cosmic_buffer, FontContext, SanitizedRichSpan};
-use crate::rasterize::{rasterize_single_cosmic_glyph, LineLayoutConfig};
-use crate::{build_shaped_layout, RasterizedGlyph, ShapedTextLayout, TextEngine};
+use crate::rasterize::{
+    build_byte_to_char_table, measure_with_cosmic, rasterize_single_cosmic_glyph,
+    shape_cosmic_runs_inner, LineLayoutConfig,
+};
+use crate::{
+    build_shaped_layout, detect_has_rtl, RasterizedGlyph, ShapedTextLayout, TextEngine,
+    TextLineMetrics,
+};
 use krui_style::{FontFamilyStack, TextAlign, TextDirection, TextStyle, WhiteSpaceMode};
 use std::sync::Arc;
 
@@ -43,6 +50,19 @@ pub(crate) struct CachedShapedParagraph {
     pub(crate) strut_meta: CachedFaceMeta,
     pub(crate) line_meta: CachedFaceMeta,
     pub(crate) hard_line_glyph_ranges: Vec<(usize, usize)>,
+}
+
+/// Metrics-only unwrapped paragraph cache entry (stores zero glyph bitmaps).
+#[derive(Clone)]
+pub(crate) struct CachedMeasuredParagraph {
+    pub(crate) sanitized_text: String,
+    pub(crate) has_rtl: bool,
+    pub(crate) measured_width: f32,
+    pub(crate) measured_height: f32,
+    pub(crate) char_x_offsets: Arc<[f32]>,
+    pub(crate) lines: Arc<[TextLineMetrics]>,
+    pub(crate) strut_meta: CachedFaceMeta,
+    pub(crate) line_meta: CachedFaceMeta,
 }
 
 pub(crate) fn compute_hard_line_glyph_ranges(unwrapped: &ShapedTextLayout) -> Vec<(usize, usize)> {
@@ -273,5 +293,177 @@ impl TextEngine {
         self.with_font_context(|ctx| {
             build_shaped_layout(ctx, &spans, sanitized_text.to_owned(), cfg, scale)
         })
+    }
+
+    pub(crate) fn measure_styled_metrics(
+        &mut self,
+        sanitized_text: &str,
+        style: &TextStyle,
+        max_width: Option<f32>,
+        epoch: u64,
+    ) -> (f32, f32) {
+        let l1_m = L1MeasureKeyFields::from_text_style(style, epoch);
+        let l1_m_hash = l1_m.hash_single(sanitized_text);
+        let Self {
+            measure_l1_cache,
+            shaping_cache,
+            perf,
+            ..
+        } = self;
+        let mut needs_bidi = false;
+        if let Some(m) =
+            measure_l1_cache.touch_by_hash_ref(l1_m_hash, |k| l1_m.matches_key(sanitized_text, k))
+        {
+            if m.has_rtl
+                && style.white_space.allows_wrap()
+                && max_width.is_some_and(|w| m.measured_width > w + 0.5)
+            {
+                needs_bidi = true;
+            } else {
+                perf.l1_hits += 1;
+                return measure_paragraph_metrics(
+                    &m.sanitized_text,
+                    &m.lines,
+                    &m.char_x_offsets,
+                    (m.measured_width, m.measured_height),
+                    (&m.strut_meta, &m.line_meta),
+                    style,
+                    max_width,
+                );
+            }
+        }
+        if needs_bidi {
+            return self.measure_bidi_cosmic_direct(sanitized_text, style, max_width);
+        }
+        let l1_s = L1ShapingKeyFields::from_text_style(style, 1.0, epoch);
+        let l1_s_hash = l1_s.hash_single(sanitized_text);
+        if let Some(l1) =
+            shaping_cache.touch_by_hash_ref(l1_s_hash, |k| l1_s.matches_key(sanitized_text, k))
+        {
+            if l1.unwrapped.has_rtl
+                && style.white_space.allows_wrap()
+                && max_width.is_some_and(|w| l1.unwrapped.measured_width > w + 0.5)
+            {
+                needs_bidi = true;
+            } else {
+                perf.l1_hits += 1;
+                return measure_paragraph_metrics(
+                    &l1.unwrapped.sanitized_text,
+                    &l1.unwrapped.lines,
+                    &l1.unwrapped.char_x_offsets,
+                    (l1.unwrapped.measured_width, l1.unwrapped.measured_height),
+                    (&l1.strut_meta, &l1.line_meta),
+                    style,
+                    max_width,
+                );
+            }
+        }
+        if needs_bidi {
+            return self.measure_bidi_cosmic_direct(sanitized_text, style, max_width);
+        }
+        let entry = self.populate_l1_measure_paragraph(sanitized_text, style);
+        let out = if entry.has_rtl
+            && style.white_space.allows_wrap()
+            && max_width.is_some_and(|w| entry.measured_width > w + 0.5)
+        {
+            self.measure_bidi_cosmic_direct(sanitized_text, style, max_width)
+        } else {
+            measure_paragraph_metrics(
+                &entry.sanitized_text,
+                &entry.lines,
+                &entry.char_x_offsets,
+                (entry.measured_width, entry.measured_height),
+                (&entry.strut_meta, &entry.line_meta),
+                style,
+                max_width,
+            )
+        };
+        self.measure_l1_cache
+            .insert(l1_m.into_owned(sanitized_text.to_owned()), entry);
+        out
+    }
+
+    fn populate_l1_measure_paragraph(
+        &mut self,
+        sanitized_text: &str,
+        style: &TextStyle,
+    ) -> CachedMeasuredParagraph {
+        self.perf.shape_calls += 1;
+        let spans = [SanitizedRichSpan {
+            text: sanitized_text.to_owned(),
+            font_weight: style.font_weight,
+            italic: style.italic,
+            font_family: style.font_family,
+            color: None,
+            variations: style.variations,
+        }];
+        let mut un_style = *style;
+        un_style.text_align = TextAlign::Left;
+        un_style.text_overflow_ellipsis = false;
+        un_style.line_clamp = None;
+        let cfg = LineLayoutConfig::from_style(&un_style, None, TextAlign::Left);
+        let has_rtl = detect_has_rtl(sanitized_text, style.direction);
+        let (byte_to_char, char_count) = build_byte_to_char_table(sanitized_text);
+        let (mut runs_out, strut_meta, line_meta, glyph_count) = self.with_font_context(|ctx| {
+            shape_cosmic_runs_inner(
+                ctx,
+                &spans,
+                sanitized_text,
+                &byte_to_char,
+                char_count,
+                cfg,
+                1.0,
+                false,
+            )
+        });
+        if glyph_count == 0 && !sanitized_text.trim().is_empty() {
+            let fallback_lh = cfg
+                .line_height
+                .resolve_px(cfg.font_size, cfg.font_size * 1.2);
+            let (mw, mh) = populate_fallback_unwrapped_metrics(
+                sanitized_text,
+                cfg.font_size,
+                fallback_lh,
+                has_rtl,
+                &mut runs_out.char_x_offsets,
+                &mut runs_out.lines,
+            );
+            runs_out.measured_width = mw;
+            runs_out.measured_height = mh;
+        }
+        CachedMeasuredParagraph {
+            sanitized_text: sanitized_text.to_owned(),
+            has_rtl,
+            measured_width: runs_out.measured_width,
+            measured_height: runs_out.measured_height,
+            char_x_offsets: Arc::from(runs_out.char_x_offsets),
+            lines: Arc::from(runs_out.lines),
+            strut_meta,
+            line_meta,
+        }
+    }
+
+    fn measure_bidi_cosmic_direct(
+        &mut self,
+        sanitized_text: &str,
+        style: &TextStyle,
+        max_width: Option<f32>,
+    ) -> (f32, f32) {
+        self.perf.shape_calls += 1;
+        let spans = [SanitizedRichSpan {
+            text: sanitized_text.to_owned(),
+            font_weight: style.font_weight,
+            italic: style.italic,
+            font_family: style.font_family,
+            color: None,
+            variations: style.variations,
+        }];
+        let eff_align = if max_width.is_some() {
+            style.text_align
+        } else {
+            TextAlign::Left
+        };
+        let cfg = LineLayoutConfig::from_style(style, max_width, eff_align);
+        self.with_font_context(|ctx| measure_with_cosmic(ctx, &spans, sanitized_text, cfg))
     }
 }

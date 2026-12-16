@@ -41,14 +41,14 @@ fn can_break_after_char(chars: &[char], c_end: usize, word_break: WordBreakMode)
 }
 
 fn split_hard_line_slices(
-    unwrapped: &ShapedTextLayout,
+    lines: &[TextLineMetrics],
+    char_x_offsets: &[f32],
     chars: &[char],
     hl_idx: usize,
     max_w: f32,
     style: &TextStyle,
 ) -> Vec<VisualSlice> {
-    let hl = &unwrapped.lines[hl_idx];
-    let xs = &unwrapped.char_x_offsets;
+    let hl = &lines[hl_idx];
     if hl.start_char >= hl.end_char || !style.white_space.allows_wrap() {
         return vec![VisualSlice {
             hard_line_idx: hl_idx,
@@ -56,7 +56,7 @@ fn split_hard_line_slices(
             end_char: hl.end_char,
             trimmed_end_char: hl.end_char,
             line_width: hl.line_width,
-            base_x: xs[hl.start_char],
+            base_x: char_x_offsets[hl.start_char],
         }];
     }
     let allow_emergency = matches!(
@@ -68,7 +68,7 @@ fn split_hard_line_slices(
     while line_s < hl.end_char {
         let slice = take_next_visual_slice(
             chars,
-            xs,
+            char_x_offsets,
             (hl_idx, line_s, hl.end_char),
             max_w,
             style.word_break,
@@ -385,7 +385,14 @@ pub(crate) fn wrap_cached_paragraph(
     let max_w = max_width.unwrap_or(f32::INFINITY).max(0.0);
     let mut slices = Vec::new();
     for hl_idx in 0..un.lines.len() {
-        slices.extend(split_hard_line_slices(un, &chars, hl_idx, max_w, style));
+        slices.extend(split_hard_line_slices(
+            &un.lines,
+            &un.char_x_offsets,
+            &chars,
+            hl_idx,
+            max_w,
+            style,
+        ));
     }
     if slices.is_empty() {
         return un.clone();
@@ -432,4 +439,68 @@ pub(crate) fn wrap_cached_paragraph(
         lines: Arc::from(st.out_lines),
         glyphs: Arc::from(st.out_glyphs),
     }
+}
+
+/// Computes wrapped `(width, height)` from a cached unwrapped paragraph with zero glyph allocation.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Metrics-only helper passes borrowed slices directly to avoid wrapper allocation"
+)]
+pub(crate) fn measure_paragraph_metrics(
+    sanitized_text: &str,
+    lines: &[TextLineMetrics],
+    char_x_offsets: &[f32],
+    (unwrapped_w, unwrapped_h): (f32, f32),
+    (strut_meta, line_meta): (&CachedFaceMeta, &CachedFaceMeta),
+    style: &TextStyle,
+    max_width: Option<f32>,
+) -> (f32, f32) {
+    let max_lines = style.line_clamp.map_or(usize::MAX, |n| (n as usize).max(1));
+    let wraps =
+        style.white_space.allows_wrap() && max_width.is_some_and(|mw| unwrapped_w > mw + 0.5);
+    let clamps = lines.len() > max_lines;
+    let ellipsizes =
+        style.text_overflow_ellipsis && max_width.is_some_and(|mw| unwrapped_w > mw + 0.5);
+    if !wraps && !clamps && !ellipsizes {
+        return (unwrapped_w, unwrapped_h);
+    }
+    let chars: Vec<char> = sanitized_text.chars().collect();
+    let max_w = max_width.unwrap_or(f32::INFINITY).max(0.0);
+    let mut slices = Vec::new();
+    for hl_idx in 0..lines.len() {
+        slices.extend(split_hard_line_slices(
+            lines,
+            char_x_offsets,
+            &chars,
+            hl_idx,
+            max_w,
+            style,
+        ));
+    }
+    if slices.is_empty() {
+        return (unwrapped_w, unwrapped_h);
+    }
+    let kept_count = slices.len().min(max_lines);
+    let safe_fs = style.font_size.max(MIN_SHAPING_FONT_SIZE_PX);
+    let mut cur_y = 0.0_f32;
+    let mut max_line_w = 0.0_f32;
+    for (line_idx, &sl) in slices.iter().take(kept_count).enumerate() {
+        let meta = if sl.trimmed_end_char > sl.start_char {
+            line_meta
+        } else {
+            strut_meta
+        };
+        let lbox = compute_w3c_line_box(
+            meta,
+            safe_fs,
+            style.line_height,
+            style.text_box_trim,
+            style.text_box_edge,
+            line_idx == 0,
+            line_idx + 1 == kept_count.max(1),
+        );
+        max_line_w = max_line_w.max(sl.line_width);
+        cur_y += lbox.line_height;
+    }
+    (max_line_w, cur_y)
 }

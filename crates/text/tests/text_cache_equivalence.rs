@@ -243,3 +243,88 @@ fn unbounded_multiline_line_clamp_matches_cosmic_text() {
     assert_eq!(actual.lines.len(), 2);
     assert!((actual.measured_height - expected.measured_height).abs() <= 0.5);
 }
+
+#[test]
+fn measure_styled_text_matches_shape_styled_text_without_rasterization_and_handles_width_jitter() {
+    let cases: [(&str, TextStyle, Option<f32>); 7] = [
+        ("Card #0042", base_style(TextAlign::Left), Some(180.0)),
+        (
+            "The quick brown fox jumps over the lazy dog",
+            base_style(TextAlign::Left),
+            Some(140.0),
+        ),
+        (
+            "한글 다중 줄 자동 줄바꿈 성능 테스트입니다",
+            base_style(TextAlign::Left),
+            Some(150.0),
+        ),
+        (
+            "한글 단어 단위 줄바꿈 테스트",
+            TextStyle {
+                word_break: WordBreakMode::KeepAll,
+                overflow_wrap: OverflowWrapMode::BreakWord,
+                ..base_style(TextAlign::Left)
+            },
+            Some(110.0),
+        ),
+        (
+            "First\nSecond\nThird\nFourth",
+            TextStyle {
+                line_clamp: Some(2),
+                ..base_style(TextAlign::Left)
+            },
+            None,
+        ),
+        (
+            "VeryLongSingleLineTruncatedText",
+            TextStyle {
+                white_space: WhiteSpaceMode::NoWrap,
+                text_overflow_ellipsis: true,
+                ..base_style(TextAlign::Left)
+            },
+            Some(90.0),
+        ),
+        (
+            "Hello שלום world مرحبا Hebrew and Arabic",
+            base_style(TextAlign::Left),
+            Some(80.0),
+        ),
+    ];
+    for (sample, style, mw) in cases {
+        let mut meas_engine = TextEngine::new_isolated();
+        let (actual_w, actual_h) = meas_engine.measure_styled_text(sample, &style, mw);
+        let mut shape_engine = TextEngine::new_isolated();
+        let shaped = shape_engine.shape_styled_text(sample, &style, mw, 1.0);
+        assert!(
+            (actual_w - shaped.measured_width.ceil()).abs() <= 1.0,
+            "width mismatch for {sample:?}: got {actual_w}, exp {}",
+            shaped.measured_width.ceil()
+        );
+        assert!(
+            (actual_h - shaped.measured_height.ceil()).abs() <= 1.0,
+            "height mismatch for {sample:?}: got {actual_h}, exp {}",
+            shaped.measured_height.ceil()
+        );
+    }
+
+    let mut engine = TextEngine::new_isolated();
+    let style = base_style(TextAlign::Left);
+    let labels: Vec<String> = (0..3_000).map(|i| format!("Card #{i:04}")).collect();
+    for t in &labels {
+        let _ = engine.measure_styled_text(t, &style, Some(220.0));
+    }
+    engine.reset_perf_counters();
+    for step in 0..20 {
+        let w = 190.0 + (step as f32) * 0.9;
+        for t in &labels {
+            let _ = engine.measure_styled_text(t, &style, Some(w));
+        }
+    }
+    let counters = engine.perf_counters();
+    assert_eq!(
+        counters.shape_calls, 0,
+        "width jitter across 3000 labels must incur 0 reshapes, got {:?}",
+        counters
+    );
+    assert!(counters.l1_hits >= 3_000 * 20);
+}

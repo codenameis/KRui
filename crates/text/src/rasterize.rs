@@ -188,6 +188,33 @@ pub(crate) fn rasterize_cosmic_runs(
     cfg: LineLayoutConfig,
     scale: f32,
 ) -> ShapedRunsOutput {
+    shape_cosmic_runs_inner(
+        ctx,
+        spans,
+        sanitized_text,
+        byte_to_char,
+        char_count,
+        cfg,
+        scale,
+        true,
+    )
+    .0
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal shared shaping loop separates metrics-only vs glyph rasterization by flag"
+)]
+pub(crate) fn shape_cosmic_runs_inner(
+    ctx: &mut FontContext,
+    spans: &[SanitizedRichSpan],
+    sanitized_text: &str,
+    byte_to_char: &[usize],
+    char_count: usize,
+    cfg: LineLayoutConfig,
+    scale: f32,
+    rasterize_glyphs: bool,
+) -> (ShapedRunsOutput, CachedFaceMeta, CachedFaceMeta, usize) {
     let mut out = ShapedRunsOutput {
         char_x_offsets: vec![0.0; char_count + 1],
         char_line_indices: vec![0; char_count + 1],
@@ -199,6 +226,8 @@ pub(crate) fn rasterize_cosmic_runs(
     let mut visited = vec![false; char_count + 1];
     let ((buffer, line_offsets), strut_meta) =
         shape_rich_cosmic_buffer(ctx, spans, sanitized_text, cfg);
+    let mut merged_line_meta = strut_meta.clone();
+    let mut glyph_count = 0_usize;
     let max_lines = cfg.line_clamp.map_or(usize::MAX, |n| (n as usize).max(1));
     let runs_count = buffer.layout_runs().count();
     let kept_runs = runs_count.min(max_lines);
@@ -211,6 +240,9 @@ pub(crate) fn rasterize_cosmic_runs(
     for (line_idx, run) in buffer.layout_runs().take(max_lines).enumerate() {
         let base_b = line_offsets.get(run.line_i).copied().unwrap_or(0);
         let line_meta = merge_run_face_meta(ctx, &strut_meta, &run);
+        merged_line_meta.ascent_em = merged_line_meta.ascent_em.max(line_meta.ascent_em);
+        merged_line_meta.descent_em = merged_line_meta.descent_em.max(line_meta.descent_em);
+        merged_line_meta.line_gap_em = merged_line_meta.line_gap_em.max(line_meta.line_gap_em);
         let lbox = compute_w3c_line_box(
             &line_meta,
             cfg.font_size,
@@ -221,6 +253,7 @@ pub(crate) fn rasterize_cosmic_runs(
             line_idx + 1 == total_lines,
         );
         let glyph_start = out.glyphs.len();
+        glyph_count += run.glyphs.len();
         rasterize_single_cosmic_run(
             ctx,
             spans,
@@ -228,18 +261,20 @@ pub(crate) fn rasterize_cosmic_runs(
             byte_to_char,
             (char_count, line_idx, base_b),
             &run,
-            (cur_y, lbox, cfg, scale, base_fam),
+            (cur_y, lbox, cfg, scale, base_fam, rasterize_glyphs),
             &mut visited,
             &mut out,
         );
-        maybe_apply_line_ellipsis(
-            ctx,
-            spans,
-            cfg,
-            (line_idx, max_lines, runs_count, glyph_start),
-            (cur_y + lbox.baseline_offset, scale, base_fam),
-            &mut out,
-        );
+        if rasterize_glyphs {
+            maybe_apply_line_ellipsis(
+                ctx,
+                spans,
+                cfg,
+                (line_idx, max_lines, runs_count, glyph_start),
+                (cur_y + lbox.baseline_offset, scale, base_fam),
+                &mut out,
+            );
+        }
         cur_y += lbox.line_height;
     }
     finalize_cosmic_runs(
@@ -249,7 +284,7 @@ pub(crate) fn rasterize_cosmic_runs(
         &mut visited,
         &mut out,
     );
-    out
+    (out, strut_meta, merged_line_meta, glyph_count)
 }
 
 fn finalize_cosmic_runs(
@@ -315,12 +350,13 @@ fn rasterize_single_cosmic_run(
     byte_to_char: &[usize],
     (char_count, line_idx, base_b): (usize, usize, usize),
     run: &cosmic_text::LayoutRun<'_>,
-    (line_top, lbox, cfg, scale, default_family): (
+    (line_top, lbox, cfg, scale, default_family, rasterize_glyphs): (
         f32,
         LineBoxMetrics,
         LineLayoutConfig,
         f32,
         FontFamilyStack,
+        bool,
     ),
     visited: &mut [bool],
     out: &mut ShapedRunsOutput,
@@ -344,18 +380,20 @@ fn rasterize_single_cosmic_run(
             out,
             visited,
         );
-        let span_fam = spans
-            .get(g.metadata)
-            .map_or(default_family, |sp| sp.font_family);
-        let (req_w, span_vars) = span_weight_and_vars(spans, g.metadata);
-        if let Some(rg) = rasterize_single_cosmic_glyph(
-            ctx,
-            text,
-            g,
-            (adj_x, adj_w, sb, eb, cs as u32, ce as u32),
-            (cfg.font_size, baseline_y, scale, span_fam, req_w, span_vars),
-        ) {
-            out.glyphs.push(rg);
+        if rasterize_glyphs {
+            let span_fam = spans
+                .get(g.metadata)
+                .map_or(default_family, |sp| sp.font_family);
+            let (req_w, span_vars) = span_weight_and_vars(spans, g.metadata);
+            if let Some(rg) = rasterize_single_cosmic_glyph(
+                ctx,
+                text,
+                g,
+                (adj_x, adj_w, sb, eb, cs as u32, ce as u32),
+                (cfg.font_size, baseline_y, scale, span_fam, req_w, span_vars),
+            ) {
+                out.glyphs.push(rg);
+            }
         }
     }
     if sc > ec {

@@ -14,7 +14,7 @@ use krui_style::{
     Color, ColorScheme, ColorSchemePreference, FontFaceRule, ReducedMotionPreference,
 };
 use krui_ui_types::AssetLoader;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 const DEFAULT_SCALE_FACTOR: f32 = 1.0;
@@ -51,6 +51,8 @@ pub(crate) struct StyleSyncState {
     last_viewport: (f32, f32),
     viewport_insets: ViewportInsets,
     animations_paused: bool,
+    container_type_changed: bool,
+    size_container_nodes: HashSet<NodeId>,
     keyframes: KeyframeDriver,
     content_visibility: ContentVisibilityTracker,
 }
@@ -97,6 +99,8 @@ impl StyleSyncState {
             last_viewport: (DEFAULT_VIEWPORT_WIDTH_PX, DEFAULT_VIEWPORT_HEIGHT_PX),
             viewport_insets: ViewportInsets::default(),
             animations_paused: false,
+            container_type_changed: false,
+            size_container_nodes: HashSet::new(),
             keyframes: KeyframeDriver::default(),
             content_visibility: ContentVisibilityTracker::default(),
         }
@@ -108,7 +112,10 @@ impl StyleSyncState {
                 .apply_mutation(CssDomMutation::DisposeSubtree(sid));
         }
         self.stylo_to_view.clear();
+        self.compact_after_unmount();
         self.propagated_canvas_node = None;
+        self.container_type_changed = false;
+        self.size_container_nodes.clear();
         self.keyframes.clear_all();
         self.content_visibility.clear();
         self.doc_sheet_hash = None;
@@ -127,6 +134,7 @@ impl StyleSyncState {
         }
         self.keyframes.purge_node(id);
         self.content_visibility.remove_node(id);
+        self.size_container_nodes.remove(&id);
         self.dispose_stylo_subtrees(stylo_node, text_stylo_node);
     }
 
@@ -178,6 +186,26 @@ impl StyleSyncState {
         self.stylo.reset_perf_counters();
     }
 
+    pub(crate) fn set_lowering_cache_limit(&mut self, max_entries: usize) {
+        self.stylo.set_lowering_cache_limit(max_entries);
+    }
+
+    pub(crate) fn compact_after_unmount(&mut self) {
+        self.stylo.compact_after_unmount();
+        if self.stylo_to_view.capacity() > 256
+            && self.stylo_to_view.len() * 4 < self.stylo_to_view.capacity()
+        {
+            self.stylo_to_view
+                .shrink_to((self.stylo_to_view.len() * 2).max(64));
+        }
+        if self.size_container_nodes.capacity() > 256
+            && self.size_container_nodes.len() * 4 < self.size_container_nodes.capacity()
+        {
+            self.size_container_nodes
+                .shrink_to((self.size_container_nodes.len() * 2).max(64));
+        }
+    }
+
     #[inline]
     pub(crate) fn stylo_body_root(&self) -> CssNodeId {
         self.stylo_body_root
@@ -196,6 +224,32 @@ impl StyleSyncState {
     #[inline]
     pub(crate) fn is_stylo_dirty(&self) -> bool {
         self.dirty.style
+    }
+
+    pub(crate) fn sync_size_container_tracking(&mut self, id: NodeId, is_size_container: bool) {
+        let changed = if is_size_container {
+            self.size_container_nodes.insert(id)
+        } else {
+            self.size_container_nodes.remove(&id)
+        };
+        if changed {
+            self.container_type_changed = true;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn size_container_nodes(&self) -> &HashSet<NodeId> {
+        &self.size_container_nodes
+    }
+
+    #[inline]
+    pub(crate) fn has_tracked_size_containers(&self) -> bool {
+        !self.size_container_nodes.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn take_container_type_changed(&mut self) -> bool {
+        std::mem::replace(&mut self.container_type_changed, false)
     }
 
     #[inline]
@@ -242,21 +296,7 @@ impl StyleSyncState {
         if self.doc_sheet_hash == Some(next_hash) {
             return false;
         }
-        let old = std::mem::take(&mut self.doc_sheet_handles);
-        for h in old {
-            let _ = self.stylo.remove_stylesheet(h);
-        }
-        if !sheets.is_empty() {
-            let order_h = self.stylo.add_stylesheet(StyleSheetOrigin::Author, prelude);
-            self.doc_sheet_handles.push(order_h);
-        }
-        for s in sheets {
-            let h = self.stylo.add_stylesheet(StyleSheetOrigin::Author, s);
-            self.doc_sheet_handles.push(h);
-        }
-        self.doc_sheet_hash = Some(next_hash);
-        self.dirty.style = true;
-        self.dirty.fonts_keyframes = true;
+        self.replace_author_stylesheets(sheets, next_hash, prelude);
         true
     }
 
@@ -266,16 +306,12 @@ impl StyleSyncState {
         next_hash: u64,
         prelude: &str,
     ) {
-        self.stylo.clear_author_stylesheets();
-        self.doc_sheet_handles.clear();
+        let mut all_sheets = Vec::with_capacity(sheets.len() + 1);
         if !sheets.is_empty() {
-            let order_h = self.stylo.add_stylesheet(StyleSheetOrigin::Author, prelude);
-            self.doc_sheet_handles.push(order_h);
+            all_sheets.push(prelude);
         }
-        for s in sheets {
-            let h = self.stylo.add_stylesheet(StyleSheetOrigin::Author, s);
-            self.doc_sheet_handles.push(h);
-        }
+        all_sheets.extend_from_slice(sheets);
+        self.doc_sheet_handles = self.stylo.replace_author_stylesheets_batch(&all_sheets);
         self.doc_sheet_hash = Some(next_hash);
         self.dirty.style = true;
         self.dirty.fonts_keyframes = true;

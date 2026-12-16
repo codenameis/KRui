@@ -124,6 +124,11 @@ pub(crate) fn ensure_stencil_target_if_needed(
     {
         return;
     }
+    if let Some((_, old_tex, old_view)) = res.stencil_target.take() {
+        drop(old_view);
+        old_tex.destroy();
+        ctx.device().poll(wgpu::Maintain::Poll);
+    }
     let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
         label: Some("KRui Stencil Clip Depth24PlusStencil8"),
         size: wgpu::Extent3d {
@@ -301,11 +306,12 @@ pub(crate) fn encode_stencil_clip_composite(
     ctx: &GpuContext,
     pipes: &FormatPipelines,
     view: &wgpu::TextureView,
-    (load_clear, mask_idx_range, mask_base_v, sdf_idx, aux_bg): (
+    (load_clear, mask_idx_range, mask_base_v, sdf_idx, atlas_bg, aux_bg): (
         Option<Color>,
         Range<u32>,
         i32,
         u32,
+        &wgpu::BindGroup,
         &wgpu::BindGroup,
     ),
     (target_is_srgb, vw, vh): (bool, u32, u32),
@@ -348,7 +354,7 @@ pub(crate) fn encode_stencil_clip_composite(
         res,
         ctx,
         pipes,
-        (mask_idx_range, mask_base_v, sdf_idx, aux_bg),
+        (mask_idx_range, mask_base_v, sdf_idx, atlas_bg, aux_bg),
         (vw, vh),
         scissor,
     );
@@ -359,7 +365,13 @@ fn draw_stencil_mask_and_quad<'a>(
     res: &'a WgpuFrameResources,
     ctx: &'a GpuContext,
     pipes: &'a FormatPipelines,
-    (mask_idx_range, mask_base_v, sdf_idx, aux_bg): (Range<u32>, i32, u32, &'a wgpu::BindGroup),
+    (mask_idx_range, mask_base_v, sdf_idx, atlas_bg, aux_bg): (
+        Range<u32>,
+        i32,
+        u32,
+        &'a wgpu::BindGroup,
+        &'a wgpu::BindGroup,
+    ),
     (vw, vh): (u32, u32),
     scissor: Option<[u32; 4]>,
 ) {
@@ -371,7 +383,7 @@ fn draw_stencil_mask_and_quad<'a>(
     rpass.set_scissor_rect(sx, sy, sw, sh);
     rpass.set_pipeline(&pipes.stencil_write_pipeline);
     rpass.set_stencil_reference(1);
-    rpass.set_bind_group(0, &ctx.atlas_bind_group, &[]);
+    rpass.set_bind_group(0, atlas_bg, &[]);
     rpass.set_bind_group(1, &ctx.dummy_aux_bg, &[]);
     rpass.set_vertex_buffer(0, res.canvas_vbuf.slice(0..v_bytes));
     rpass.set_index_buffer(res.canvas_ibuf.slice(0..i_bytes), wgpu::IndexFormat::Uint32);
@@ -379,7 +391,7 @@ fn draw_stencil_mask_and_quad<'a>(
 
     rpass.set_pipeline(&pipes.sdf_stencil_test_pipeline);
     rpass.set_stencil_reference(1);
-    rpass.set_bind_group(0, &ctx.atlas_bind_group, &[]);
+    rpass.set_bind_group(0, atlas_bg, &[]);
     rpass.set_bind_group(1, aux_bg, &[]);
     rpass.set_vertex_buffer(0, res.sdf_buf.slice(0..sdf_bytes));
     rpass.draw(0..6, sdf_idx..sdf_idx + 1);

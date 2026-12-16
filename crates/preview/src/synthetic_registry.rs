@@ -9,8 +9,8 @@ pub use crate::synthetic_scan::{
 use krui_compiler::CompiledDocument;
 use krui_core::registry::{ActionMeta, FieldMeta, FieldRole};
 use krui_core::{
-    CallError, CanvasDraw, DynCommand, DynInputHandler, DynSignal, PointerHandler, Registry,
-    RegistryRef, ScopeRegistry, Value, WheelHandler,
+    CallError, CanvasDraw, DynCommand, DynInputHandler, DynSignal, LongPressHandler, PinchHandler,
+    PointerHandler, Registry, RegistryRef, ScopeRegistry, SwipeHandler, Value, WheelHandler,
 };
 use krui_signals::{FastPathTransform, Signal};
 use std::cell::RefCell;
@@ -270,6 +270,9 @@ const fn is_signal_backed(kind: SyntheticFieldKind) -> bool {
             | SyntheticFieldKind::InputHandler
             | SyntheticFieldKind::PointerHandler
             | SyntheticFieldKind::WheelHandler
+            | SyntheticFieldKind::SwipeHandler
+            | SyntheticFieldKind::PinchHandler
+            | SyntheticFieldKind::LongPressHandler
             | SyntheticFieldKind::CanvasDraw
             | SyntheticFieldKind::FastTransform
             | SyntheticFieldKind::TextCall
@@ -319,6 +322,11 @@ fn default_handler_value(
         }
         SyntheticFieldKind::PointerHandler => Value::PointerHandler(PointerHandler::new(|_| {})),
         SyntheticFieldKind::WheelHandler => Value::WheelHandler(WheelHandler::new(|_| false)),
+        SyntheticFieldKind::SwipeHandler => Value::SwipeHandler(SwipeHandler::new(|_| false)),
+        SyntheticFieldKind::PinchHandler => Value::PinchHandler(PinchHandler::new(|_| false)),
+        SyntheticFieldKind::LongPressHandler => {
+            Value::LongPressHandler(LongPressHandler::new(|_| false))
+        }
         SyntheticFieldKind::CanvasDraw => Value::CanvasDraw(CanvasDraw::new(|_, _| {})),
         SyntheticFieldKind::FastTransform => Value::FastTransform(FastPathTransform::default()),
         _ => Value::Str(name),

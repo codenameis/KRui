@@ -14,7 +14,6 @@ const FLAG_SC_ENTRY: u8 = 1 << 0;
 const FLAG_PARENT_FLEX_GRID: u8 = 1 << 1;
 const FLAG_ANY_TOP_LAYER: u8 = 1 << 2;
 const FLAG_ANY_NEG_Z: u8 = 1 << 3;
-const FLAG_CARET_VISIBLE: u8 = 1 << 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SubtreeEnvKey {
@@ -53,9 +52,6 @@ impl SubtreeEnvKey {
         }
         if env.any_neg_z {
             flags_bits |= FLAG_ANY_NEG_Z;
-        }
-        if inner.interaction.caret_visible() {
-            flags_bits |= FLAG_CARET_VISIBLE;
         }
         Some(Self {
             flags_bits,
@@ -360,4 +356,80 @@ pub(crate) fn record_node_slot_if_active(
         slice,
         (inner.style.scale_factor(), (scene.width, scene.height)),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::PaintScene;
+    use crate::view_tree::ViewTree;
+    use krui_style::{Color, CompiledStyle, DamageTrackingMode, Dimension};
+
+    fn test_box_style() -> CompiledStyle {
+        let mut s = CompiledStyle::default();
+        s.layout.width = Dimension::Px(80.0);
+        s.layout.height = Dimension::Px(24.0);
+        s.paint.background_color = Color::WHITE;
+        s
+    }
+
+    fn mount_card_and_input(tree: &mut ViewTree) -> (NodeId, NodeId) {
+        let def = CompiledStyle::default();
+        let st = test_box_style();
+        let r = tree.create_compiled_node(None, "div", None, None, def, false, false, false, false);
+        let c =
+            tree.create_compiled_node(Some(r), "div", None, None, def, false, false, false, false);
+        let _ =
+            tree.create_compiled_node(Some(c), "div", None, None, st, false, false, false, false);
+        let inp =
+            tree.create_compiled_node(Some(r), "input", None, None, st, false, true, false, false);
+        (c, inp)
+    }
+
+    fn sibling_env_key(tree: &ViewTree) -> SubtreeEnvKey {
+        let env = StackEnv {
+            scroll: (0.0, 0.0),
+            clip: crate::view_tree::clip_shape::ClipState::NONE,
+            hoisted_clip: None,
+            affine: Affine2::IDENTITY,
+            opacity: 1.0,
+            inherited_color: None,
+            parent_is_flex_or_grid: true,
+            any_top_layer: false,
+            any_neg_z: false,
+            parent_3d: None,
+        };
+        SubtreeEnvKey::from_env(&tree.inner.borrow(), &env, false).expect("sibling env key")
+    }
+
+    #[test]
+    fn caret_blink_does_not_invalidate_sibling_retained_subtree_cache() {
+        let mut tree = ViewTree::new();
+        tree.set_damage_tracking_mode(DamageTrackingMode::BoundingRects {
+            split_area_ratio_x10: 15,
+            max_rects_per_commit: 32,
+        });
+        let (card, inp) = mount_card_and_input(&mut tree);
+        let mut scene = PaintScene::new(400, 200, Color::TRANSPARENT);
+        let _ = tree.build_paint_scene_with_damage_into(400, 200, &mut scene);
+        assert!(tree.set_focus_to_node(inp));
+        let _ = tree.build_paint_scene_with_damage_into(400, 200, &mut scene);
+        let key = sibling_env_key(&tree);
+        assert!(tree
+            .inner
+            .borrow()
+            .dirty
+            .try_get_cached_subtree(card, &key)
+            .is_some());
+        tree.reset_perf_scene_stats();
+        let _ = tree.set_caret_visible(false);
+        let _ = tree.build_paint_scene_with_damage_into(400, 200, &mut scene);
+        assert!(tree
+            .inner
+            .borrow()
+            .dirty
+            .try_get_cached_subtree(card, &key)
+            .is_some());
+        assert!(tree.perf_scene_stats().slot_fast_patches >= 1);
+    }
 }

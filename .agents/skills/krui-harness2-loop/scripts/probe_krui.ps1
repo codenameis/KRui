@@ -1,3 +1,5 @@
+param([switch]$SkipArchgate)
+
 $ErrorActionPreference = "Stop"
 
 if ([string]::IsNullOrWhiteSpace($env:PYTHON3)) {
@@ -76,7 +78,7 @@ function Assert-PackagePresentInTree {
 }
 
 # 1. Formatting, Clippy (default + preview), and Workspace Tests (default + preview)
-Write-Host "`n[1/5] Running Formatting, Clippy & Workspace Tests (default + preview)..." -ForegroundColor Yellow
+Write-Host "`n[1/6] Running Formatting, Clippy & Workspace Tests (default + preview)..." -ForegroundColor Yellow
 cargo fmt --all -- --check
 if ($LASTEXITCODE -ne 0) {
     Write-Error "[Probe FAILED] cargo fmt --check failed!"
@@ -142,7 +144,7 @@ if ($rcFnMatches -or $readmeRcMatches) {
 Write-Host "  -> Zero Rc<dyn Fn in apps/showcase/src and README.md PASSED." -ForegroundColor Green
 
 # 2. Release & Preview Dependency Graph Check via `cargo tree`
-Write-Host "`n[2/5] Verifying Release & Preview Dependency Graphs (cargo tree)..." -ForegroundColor Yellow
+Write-Host "`n[2/6] Verifying Release & Preview Dependency Graphs (cargo tree)..." -ForegroundColor Yellow
 Assert-PackageExcludedFromTree -Package "krui" -Edges "normal,no-proc-macro" -InvertedTarget "krui-ui"
 Assert-PackageExcludedFromTree -Package "krui" -Edges "normal,no-proc-macro" -InvertedTarget "krui-compiler"
 Assert-PackageExcludedFromTree -Package "krui" -Edges "normal,no-proc-macro" -InvertedTarget "krui-preview"
@@ -156,7 +158,7 @@ Assert-PackagePresentInTree -Package "krui" -Features "preview" -Edges "normal,n
 Write-Host "  -> Dependency graph check PASSED (release excludes krui-compiler/krui-preview/lightningcss; preview includes compiler+preview; krui-core independent of krui-patterns)." -ForegroundColor Green
 
 # 3. Controlled Release Benchmark (`krui-bench`: 30 warmup + 300 measured frames on TinySkia & Wgpu, p50/p99 <= 8,333us)
-Write-Host "`n[3/5] Running Controlled Release Benchmark (cargo run --release --bin krui-bench)..." -ForegroundColor Yellow
+Write-Host "`n[3/6] Running Controlled Release Benchmark (cargo run --release --bin krui-bench)..." -ForegroundColor Yellow
 $benchLines = & cargo run --release --quiet --bin krui-bench
 if ($LASTEXITCODE -ne 0) {
     Write-Error "[Probe FAILED] Controlled release benchmark (krui-bench) failed budget or relayout invariants!"
@@ -179,7 +181,7 @@ foreach ($requiredBackend in @("TinySkia", "Wgpu")) {
 }
 Write-Host "  -> Controlled release benchmark (krui-bench) PASSED (TinySkia & Wgpu p50/p99 <= 8,333us, 0 anim relayouts)." -ForegroundColor Green
 
-Write-Host "`n[3b/5] Running Strict 144Hz+ Release Stress Benchmarks (krui-bench --suite stress)..." -ForegroundColor Yellow
+Write-Host "`n[3b/6] Running Strict 144Hz+ Release Stress Benchmarks (krui-bench --suite stress)..." -ForegroundColor Yellow
 $stressLines = & cargo run --release --quiet --bin krui-bench -- --suite stress
 if ($LASTEXITCODE -ne 0) {
     Write-Error "[Probe FAILED] Release stress benchmarks (krui-bench --suite stress) violated 144Hz+ budgets or invariants!"
@@ -196,7 +198,7 @@ foreach ($wl in @("sparse_2500_interaction", "virtual_list_10k_scroll", "resize_
 Write-Host "  -> 144Hz+ Release stress benchmarks PASSED (sparse/virtual/excel p99 <= 2,000us, resize p99 <= 4,000us, 0 invariant violations)." -ForegroundColor Green
 
 # 4. Main Showcase Headless & 120Hz Budget Probe (`apps/showcase`)
-Write-Host "`n[4/5] Probing Showcase App (`krui-showcase` --headless 120 frames)..." -ForegroundColor Yellow
+Write-Host "`n[4/6] Probing Showcase App (`krui-showcase` --headless 120 frames)..." -ForegroundColor Yellow
 $showcaseOut = (& cargo run --quiet -p krui-showcase --bin krui-showcase -- --headless | Out-String)
 if ($LASTEXITCODE -ne 0) {
     Write-Error "[Probe FAILED] Showcase headless verification failed!"
@@ -209,7 +211,7 @@ if ($showcaseOut -notmatch "120(-frame|-Frame| frames)") {
 }
 
 # 5. Probe Web DOM Runtime Tests (`krui-showcase-wasm` + `krui-web`)
-Write-Host "`n[5/5] Probing Web DOM Runtime Tests (krui-showcase-wasm & krui-web)..." -ForegroundColor Yellow
+Write-Host "`n[5/6] Probing Web DOM Runtime Tests (krui-showcase-wasm & krui-web)..." -ForegroundColor Yellow
 cargo test -p krui-showcase --no-default-features --features web-dom --bin krui-showcase-wasm --quiet
 if ($LASTEXITCODE -ne 0) {
     Write-Error "[Probe FAILED] krui-showcase-wasm (--features web-dom) tests failed!"
@@ -219,6 +221,35 @@ cargo test -p krui-web --quiet
 if ($LASTEXITCODE -ne 0) {
     Write-Error "[Probe FAILED] krui-web tests failed!"
     exit 1
+}
+
+# 6. Optional Standalone ArchGate Architecture & Signal Scan (Default ON when installed; disable via -SkipArchgate or KRUI_ARCHGATE=0|off|false)
+Write-Host "`n[6/6] Running Optional Standalone ArchGate Scan (diff scope, zero repo writes)..." -ForegroundColor Yellow
+$archgateEnv = if ($null -ne $env:KRUI_ARCHGATE) { $env:KRUI_ARCHGATE.Trim().ToLowerInvariant() } else { "" }
+$archgateDisabled = $SkipArchgate -or ($archgateEnv -in @("0", "false", "off", "no"))
+$archgateCmd = Get-Command archgate -ErrorAction SilentlyContinue
+if ($archgateDisabled) {
+    Write-Host "  -> [SKIPPED] ArchGate scan disabled for this run (-SkipArchgate / KRUI_ARCHGATE=$archgateEnv)." -ForegroundColor DarkGray
+} elseif ($null -eq $archgateCmd) {
+    Write-Host "  -> [SKIPPED] 'archgate' not found on PATH (KRui remains zero-dependency)." -ForegroundColor DarkGray
+} else {
+    $oldPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $scanOut = (& archgate scan . --diff --no-cache --format text 2>&1 | Out-String)
+    $scanExit = $LASTEXITCODE
+    $ErrorActionPreference = $oldPref
+    if (-not [string]::IsNullOrWhiteSpace($scanOut)) {
+        Write-Host $scanOut.TrimEnd()
+    }
+    if ($scanExit -ne 0) {
+        Write-Error "[Probe FAILED] archgate scan --diff detected boundary violations (exit $scanExit)! Fix the reported file:line issues and re-run."
+        exit 1
+    }
+    if ($scanOut -match "status=issues") {
+        Write-Host "  -> [INFO] archgate scan reported non-blocking audit coordinates above; review & self-repair changed files before Compose." -ForegroundColor Yellow
+    } else {
+        Write-Host "  -> Standalone archgate scan PASSED (boundary=0, zero repo writes)." -ForegroundColor Green
+    }
 }
 
 Write-Host "`n==================================================================" -ForegroundColor Cyan

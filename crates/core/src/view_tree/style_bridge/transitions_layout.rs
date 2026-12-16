@@ -5,8 +5,8 @@ use crate::view_tree::content_box::sync_node_text_context;
 use crate::view_tree::transitions::SlotTiming;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::{
-    apply_layout_masked_lerp, layout_differs_on_mask, LayoutStyle, LayoutTransitionMask,
-    TransitionClause, TransitionSpec,
+    apply_layout_masked_lerp, layout_differs_on_mask, CompiledStyle, LayoutStyle,
+    LayoutTransitionMask, TransitionClause, TransitionSpec,
 };
 
 const LAYOUT_BITS: [u16; 13] = [
@@ -151,22 +151,26 @@ pub(crate) fn commit_node_layout_transition(
     spec: TransitionSpec,
     next_layout: LayoutStyle,
     next_fs: f32,
+    prev_style_fallback: Option<&CompiledStyle>,
 ) -> Option<(LayoutStyle, f32)> {
     let next_target = (next_layout, next_fs);
     if inner.style.animations_paused() || !spec.has_layout_transition() {
-        inner.dom.set_last_target_layout(node_id, next_target);
         inner.dom.remove_active_layout_transition(node_id);
         return None;
     }
     if inner.dom.in_mount_batch() || inner.layout_engine.relayout_passes() == 0 {
-        inner.dom.set_last_target_layout(node_id, next_target);
         return None;
     }
-    let Some(&prev_target) = inner.dom.sparse().last_target_layouts.get(&node_id) else {
-        inner.dom.set_last_target_layout(node_id, next_target);
+    let Some(prev_target) = inner
+        .dom
+        .sparse()
+        .last_target_styles
+        .get(&node_id)
+        .map(|s| (s.layout, s.text.font_size))
+        .or_else(|| prev_style_fallback.map(|s| (s.layout, s.text.font_size)))
+    else {
         return None;
     };
-    inner.dom.set_last_target_layout(node_id, next_target);
     let clauses = spec.collect_clauses();
     let mut active =
         inner
@@ -199,7 +203,7 @@ pub(crate) fn apply_effective_node_layout_to_taffy(
     let mut taffy_upd = None;
     if let Some(node) = inner.node_mut(node_id) {
         if (node.style.text.font_size - eff_fs).abs() > 1e-3 {
-            node.style.text.font_size = eff_fs;
+            std::rc::Rc::make_mut(&mut node.style).text.font_size = eff_fs;
             node.set_text_dirty(true);
         }
         taffy_upd = node.taffy_node;

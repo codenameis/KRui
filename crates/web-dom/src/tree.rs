@@ -441,13 +441,32 @@ impl WebDomTree {
     }
 
     pub(crate) fn remove_subtree(&mut self, root_id: DomNodeId) {
-        let (subtree, parent, slots) = {
+        self.remove_subtrees_batch(&[root_id]);
+    }
+
+    pub(crate) fn remove_subtrees_batch(&mut self, root_ids: &[DomNodeId]) {
+        if root_ids.is_empty() {
+            return;
+        }
+        let mut top_set = std::collections::HashSet::with_capacity(root_ids.len());
+        let (all_nodes, parents, slots) = {
             let guard = self.inner.borrow();
-            let mut order = Vec::new();
-            collect_subtree_ids(&guard.nodes, root_id, &mut order);
-            let parent = guard.nodes.get(&root_id).and_then(|m| m.parent);
-            (order, parent, Rc::clone(&guard.slots))
+            let mut order = Vec::with_capacity(root_ids.len());
+            let mut parent_ids = std::collections::HashSet::new();
+            let mut root_dirty = false;
+            for &rid in root_ids {
+                top_set.insert(rid);
+                collect_subtree_ids(&guard.nodes, rid, &mut order);
+                match guard.nodes.get(&rid).and_then(|m| m.parent) {
+                    Some(pid) => {
+                        parent_ids.insert(pid);
+                    }
+                    None => root_dirty = true,
+                }
+            }
+            ((order, root_dirty), parent_ids, Rc::clone(&guard.slots))
         };
+        let (subtree, root_dirty) = all_nodes;
         for &nid in subtree.iter().rev() {
             crate::slots::notify_slot_unmounting(&slots, nid);
         }
@@ -455,13 +474,13 @@ impl WebDomTree {
         let mut watchers_to_dispose = Vec::new();
         {
             let mut guard = self.inner.borrow_mut();
-            match parent {
-                Some(pid) => {
-                    if let Some(p) = guard.nodes.get_mut(&pid) {
-                        p.children.retain(|&c| c != root_id);
-                    }
+            for pid in parents {
+                if let Some(p) = guard.nodes.get_mut(&pid) {
+                    p.children.retain(|c| !top_set.contains(c));
                 }
-                None => guard.roots.retain(|&r| r != root_id),
+            }
+            if root_dirty {
+                guard.roots.retain(|r| !top_set.contains(r));
             }
             for &nid in &subtree {
                 if let Some(meta) = guard.nodes.remove(&nid) {

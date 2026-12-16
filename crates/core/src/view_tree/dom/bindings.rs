@@ -246,11 +246,15 @@ impl ViewTree {
             if let Some(rc) = tree_weak.upgrade() {
                 let mut inner = rc.borrow_mut();
                 let unbounded = if let Some(node) = inner.node_mut(node_id) {
-                    apply(&mut node.style.paint, v);
+                    apply(&mut Rc::make_mut(&mut node.style).paint, v);
                     node.style.paint.has_non_identity_transform()
-                        || node.style.paint.box_shadow.is_some()
-                        || node.style.paint.shadow_stack.has_visible()
-                        || node.style.paint.filter.blur_px > 0.0
+                        || node
+                            .style
+                            .paint
+                            .standalone_transform
+                            .perspective_px
+                            .is_some()
+                        || node.style.paint.standalone_transform.preserve_3d
                 } else {
                     false
                 };
@@ -389,8 +393,9 @@ impl ViewTree {
             if let Some(rc) = tree_weak.upgrade() {
                 let mut inner = rc.borrow_mut();
                 inner.dom.sparse_mut().layout_slot_nodes.insert(node_id);
+                let prev_style = inner.node(node_id).map(|n| Rc::clone(&n.style));
                 let maybe_update = inner.node_mut(node_id).map(|node| {
-                    mutate(&mut node.style.layout, v);
+                    mutate(&mut Rc::make_mut(&mut node.style).layout, v);
                     (
                         node.style.paint.transition,
                         node.style.layout,
@@ -400,8 +405,14 @@ impl ViewTree {
                 });
                 if let Some((spec, raw_lay, raw_fs, taffy_opt)) = maybe_update {
                     let eff = crate::view_tree::transitions_layout::commit_node_layout_transition(
-                        &mut inner, node_id, spec, raw_lay, raw_fs,
+                        &mut inner,
+                        node_id,
+                        spec,
+                        raw_lay,
+                        raw_fs,
+                        prev_style.as_deref(),
                     );
+                    inner.dom.sync_last_target_style(node_id);
                     if let Some((eff_lay, eff_fs)) = eff {
                         crate::view_tree::transitions_layout::apply_effective_node_layout_to_taffy(
                             &mut inner, node_id, eff_lay, eff_fs,

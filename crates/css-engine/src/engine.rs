@@ -3,9 +3,9 @@
 
 mod font_face;
 mod mutations;
+mod queries;
 
 use crate::atoms::AtomPool;
-use crate::computed_style::pseudo_idx;
 #[cfg(feature = "taffy")]
 use crate::computed_style::ComputedNodeStyle;
 use crate::dom::DomArena;
@@ -15,13 +15,14 @@ use crate::rule_index::{RawFontFaceRule, RuleIndex, SheetEntry};
 use crate::sheet_parse::parse_stylesheet;
 use crate::{
     BoxMeta, CssDiagnostic, CssDomMutation, CssNodeId, CssPerfCounters, DeviceConfig, PointerKind,
-    PseudoElementKind, RestyleReport, StyleSheetHandle, StyleSheetOrigin,
+    RestyleReport, StyleSheetHandle, StyleSheetOrigin,
 };
 use krui_style::{
-    Color, ColorScheme, FontFaceRule, InheritedTextProps, KeyframesDef, LayoutStyle, PaintStyle,
-    TextStyle,
+    ColorScheme, CompiledStyle, FontFaceRule, InheritedTextProps, KeyframesDef, LayoutStyle,
+    PaintStyle, TextStyle,
 };
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 const UA_SHARED_CSS: &str = include_str!("../ua/ua_shared.css");
@@ -178,11 +179,40 @@ impl CssEngine {
         self.restyle.all_dirty = true;
     }
 
+    /// Replaces all author stylesheets in a single `RuleIndex::rebuild()` pass.
+    pub fn replace_author_stylesheets_batch(&mut self, sheets: &[&str]) -> Vec<StyleSheetHandle> {
+        self.rules
+            .sheets
+            .retain(|s| s.origin == StyleSheetOrigin::UserAgent);
+        let mut handles = Vec::with_capacity(sheets.len());
+        for css in sheets {
+            let parsed = parse_stylesheet(css, StyleSheetOrigin::Author, &mut self.atoms);
+            if !parsed.diagnostics.is_empty() {
+                self.diagnostics
+                    .borrow_mut()
+                    .extend(parsed.diagnostics.iter().cloned());
+            }
+            let handle = StyleSheetHandle(self.next_sheet_id);
+            self.next_sheet_id = self.next_sheet_id.saturating_add(1);
+            self.rules.sheets.push(SheetEntry {
+                handle,
+                origin: StyleSheetOrigin::Author,
+                is_unstyled_ua: false,
+                parsed,
+            });
+            handles.push(handle);
+        }
+        self.rules.rebuild(&self.atoms, self.config.unstyled);
+        self.restyle.invalidate_lowering_cache();
+        self.restyle.all_dirty = true;
+        handles
+    }
+
     pub fn set_viewport(&mut self, width: f32, height: f32, dpr: f32) -> bool {
-        if (self.config.viewport_width - width).abs() <= f32::EPSILON
-            && (self.config.viewport_height - height).abs() <= f32::EPSILON
-            && (self.config.dpr - dpr).abs() <= f32::EPSILON
-        {
+        let w_changed = (self.config.viewport_width - width).abs() > f32::EPSILON;
+        let h_changed = (self.config.viewport_height - height).abs() > f32::EPSILON;
+        let dpr_changed = (self.config.dpr - dpr).abs() > f32::EPSILON;
+        if !w_changed && !h_changed && !dpr_changed {
             return false;
         }
         let prev = self.config;
@@ -193,16 +223,50 @@ impl CssEngine {
             && self
                 .rules
                 .any_media_flipped(self.config.unstyled, prev, self.config);
-        if !self.pending_viewport_restyle
-            && !self.rules.flags.uses_viewport_units()
-            && !media_flipped
-        {
-            self.restyle.record_skip();
-            return false;
+        if media_flipped {
+            self.pending_viewport_restyle = true;
+            self.restyle.all_dirty = true;
+            return true;
         }
-        self.pending_viewport_restyle = true;
-        self.restyle.all_dirty = true;
-        true
+        if self.restyle.all_dirty {
+            if self.rules.flags.uses_viewport_units() {
+                self.pending_viewport_restyle = true;
+                return true;
+            }
+            if !self.pending_viewport_restyle {
+                self.restyle.record_skip();
+            }
+            return self.pending_viewport_restyle;
+        }
+        let need_w = w_changed && self.dom.vw_dep_count > 0;
+        let need_h = h_changed && self.dom.vh_dep_count > 0;
+        if !need_w && !need_h {
+            if !self.pending_viewport_restyle {
+                self.restyle.record_skip();
+            }
+            return self.pending_viewport_restyle;
+        }
+        let match_mask = if need_w && need_h {
+            crate::dom::SLOT_USES_VW | crate::dom::SLOT_USES_VH
+        } else if need_w {
+            crate::dom::SLOT_USES_VW
+        } else {
+            crate::dom::SLOT_USES_VH
+        };
+        let mut marked = 0_usize;
+        for idx in 0..self.dom.slots.len() {
+            let slot = &self.dom.slots[idx];
+            if slot.is_alive() && (slot.flags & match_mask) != 0 {
+                self.restyle.mark_single(&mut self.dom, idx as u32);
+                marked += 1;
+            }
+        }
+        if marked > 0 {
+            self.pending_viewport_restyle = true;
+        } else if !self.pending_viewport_restyle {
+            self.restyle.record_skip();
+        }
+        self.pending_viewport_restyle
     }
 
     pub fn set_color_scheme(&mut self, color_scheme: ColorScheme) {
@@ -237,7 +301,7 @@ impl CssEngine {
         let idx = self.dom.resolve_live(node)?;
         self.restyle
             .query_lowered(idx, self.rules.epoch)
-            .map(|o| o.paint)
+            .map(|o| o.compiled.paint)
     }
 
     #[must_use]
@@ -245,7 +309,7 @@ impl CssEngine {
         let idx = self.dom.resolve_live(node)?;
         self.restyle
             .query_lowered(idx, self.rules.epoch)
-            .map(|o| o.text)
+            .map(|o| (o.compiled.text, o.inherited_text))
     }
 
     #[must_use]
@@ -261,7 +325,61 @@ impl CssEngine {
         let idx = self.dom.resolve_live(node)?;
         self.restyle
             .query_lowered(idx, self.rules.epoch)
-            .map(|o| o.layout)
+            .map(|o| o.compiled.layout)
+    }
+
+    /// Queries paint, text, layout, and box metadata in a single live-node + lowering lookup.
+    #[must_use]
+    pub fn lowered_node_styles(
+        &self,
+        node: CssNodeId,
+    ) -> Option<(
+        PaintStyle,
+        (TextStyle, InheritedTextProps),
+        LayoutStyle,
+        BoxMeta,
+    )> {
+        let idx = self.dom.resolve_live(node)?;
+        let o = self.restyle.query_lowered(idx, self.rules.epoch)?;
+        Some((
+            o.compiled.paint,
+            (o.compiled.text, o.inherited_text),
+            o.compiled.layout,
+            o.box_meta,
+        ))
+    }
+
+    /// Queries a shared `Rc<CompiledStyle>` along with inherited typography and box metadata.
+    #[must_use]
+    pub fn lowered_compiled_style(
+        &self,
+        node: CssNodeId,
+    ) -> Option<(Rc<CompiledStyle>, InheritedTextProps, BoxMeta)> {
+        let idx = self.dom.resolve_live(node)?;
+        let o = self.restyle.query_lowered(idx, self.rules.epoch)?;
+        Some((Rc::clone(&o.compiled), o.inherited_text, o.box_meta))
+    }
+
+    /// Sets the maximum number of entries retained in the epoch-scoped lowering cache.
+    pub fn set_lowering_cache_limit(&mut self, max_entries: usize) {
+        self.restyle.set_lowering_cache_limit(max_entries);
+    }
+
+    /// Reclaims trailing dead DOM/restyle capacity after large subtree unmounts.
+    pub fn compact_after_unmount(&mut self) {
+        let active = self.dom.active_slot_count();
+        let len = self.dom.slots.len();
+        let cap = self.dom.slots.capacity();
+        if (len > 256 && active * 4 < len) || (cap > 512 && active * 4 < cap) {
+            let new_len = self.dom.compact_trailing_dead_slots();
+            self.restyle.compact_to_len(new_len);
+        }
+    }
+
+    /// Current allocated capacity of the internal CSS DOM arena.
+    #[must_use]
+    pub fn arena_capacity(&self) -> usize {
+        self.dom.slots.capacity()
     }
 
     #[must_use]
@@ -288,58 +406,6 @@ impl CssEngine {
             return None;
         }
         self.restyle.computed.get(idx as usize)?.as_deref()
-    }
-
-    #[must_use]
-    pub fn pseudo_paint_style(
-        &self,
-        node: CssNodeId,
-        pseudo: PseudoElementKind,
-    ) -> Option<PaintStyle> {
-        let idx = self.dom.resolve_live(node)?;
-        self.restyle.pseudos.get(idx as usize)?[pseudo_idx(pseudo)]
-            .as_ref()
-            .map(|c| c.paint_style())
-    }
-
-    #[must_use]
-    pub fn pseudo_layout_style(
-        &self,
-        node: CssNodeId,
-        pseudo: PseudoElementKind,
-    ) -> Option<LayoutStyle> {
-        let idx = self.dom.resolve_live(node)?;
-        self.restyle.pseudos.get(idx as usize)?[pseudo_idx(pseudo)]
-            .as_ref()
-            .map(|c| c.layout_style())
-    }
-
-    #[must_use]
-    pub fn pseudo_box_meta(&self, node: CssNodeId, pseudo: PseudoElementKind) -> Option<BoxMeta> {
-        let idx = self.dom.resolve_live(node)?;
-        self.restyle.pseudos.get(idx as usize)?[pseudo_idx(pseudo)]
-            .as_ref()
-            .map(|c| c.box_meta())
-    }
-
-    #[must_use]
-    pub fn pseudo_text_style(
-        &self,
-        node: CssNodeId,
-        pseudo: PseudoElementKind,
-    ) -> Option<(TextStyle, InheritedTextProps)> {
-        let idx = self.dom.resolve_live(node)?;
-        self.restyle.pseudos.get(idx as usize)?[pseudo_idx(pseudo)]
-            .as_ref()
-            .map(|c| c.text_style())
-    }
-
-    #[must_use]
-    pub fn pseudo_content(&self, node: CssNodeId, pseudo: PseudoElementKind) -> Option<String> {
-        let idx = self.dom.resolve_live(node)?;
-        self.restyle.pseudos.get(idx as usize)?[pseudo_idx(pseudo)]
-            .as_ref()
-            .and_then(|c| c.content.clone())
     }
 
     #[must_use]
@@ -381,89 +447,6 @@ impl CssEngine {
             .iter()
             .filter_map(|raw| convert_font_face(raw, &resolve_embedded))
             .collect()
-    }
-
-    #[must_use]
-    pub fn canvas_background(&self, root_node: CssNodeId) -> Color {
-        if let Some(bg) = self.paint_style(root_node).map(|p| p.background_color) {
-            if bg.a > 0 {
-                return bg;
-            }
-        }
-        let Some(root_idx) = self.dom.resolve_live(root_node) else {
-            return Color::TRANSPARENT;
-        };
-        let mut child = self.dom.slots[root_idx as usize].first_child;
-        while let Some(c_idx) = child {
-            if self.dom.slots[c_idx as usize].tag == self.atoms.wk.body {
-                if let Some(bg) = self.slot_opaque_bg(c_idx).map(|(c, _)| c) {
-                    return bg;
-                }
-            }
-            child = self.dom.slots[c_idx as usize].next_sibling;
-        }
-        Color::TRANSPARENT
-    }
-
-    fn slot_opaque_bg(&self, idx: u32) -> Option<(Color, CssNodeId)> {
-        let id = self.dom.node_id_at(idx)?;
-        let bg = self.paint_style(id).map(|p| p.background_color)?;
-        (bg.a > 0).then_some((bg, id))
-    }
-
-    fn find_body_child_bg(&self, parent_idx: u32) -> Option<(Color, CssNodeId)> {
-        let mut inner = self.dom.slots[parent_idx as usize].first_child;
-        while let Some(ic) = inner {
-            let islot = &self.dom.slots[ic as usize];
-            if islot.is_alive() && islot.is_element() && islot.tag == self.atoms.wk.body {
-                if let Some(hit) = self.slot_opaque_bg(ic) {
-                    return Some(hit);
-                }
-            }
-            inner = islot.next_sibling;
-        }
-        None
-    }
-
-    fn find_author_canvas_bg(&self, container_idx: u32) -> Option<(Color, CssNodeId)> {
-        let mut child = self.dom.slots[container_idx as usize].first_child;
-        while let Some(c_idx) = child {
-            let slot = &self.dom.slots[c_idx as usize];
-            if slot.is_alive() && slot.is_element() {
-                if slot.tag == self.atoms.wk.html {
-                    return self
-                        .slot_opaque_bg(c_idx)
-                        .or_else(|| self.find_body_child_bg(c_idx));
-                }
-                if slot.tag == self.atoms.wk.body {
-                    return self.slot_opaque_bg(c_idx);
-                }
-            }
-            child = slot.next_sibling;
-        }
-        None
-    }
-
-    /// Resolves CSS root canvas background across author `<html>`/`<body>` and fallback `doc_html`/`doc_body`.
-    #[must_use]
-    pub fn resolve_canvas_background(
-        &self,
-        doc_html: CssNodeId,
-        doc_body: CssNodeId,
-    ) -> (Color, Option<CssNodeId>) {
-        if let Some(body_idx) = self.dom.resolve_live(doc_body) {
-            if let Some((bg, id)) = self.find_author_canvas_bg(body_idx) {
-                return (bg, Some(id));
-            }
-        }
-        for candidate in [doc_html, doc_body] {
-            if let Some(bg) = self.paint_style(candidate).map(|p| p.background_color) {
-                if bg.a > 0 {
-                    return (bg, Some(candidate));
-                }
-            }
-        }
-        (Color::WHITE, None)
     }
 
     #[must_use]

@@ -22,7 +22,6 @@ pub(crate) struct PointerAndPseudoData {
     pub(crate) popover_open: bool,
     pub(crate) custom_tag: Option<String>,
     pub(crate) author_inline_style: Option<String>,
-    pub(crate) container_unit_px: (Option<f32>, Option<f32>),
     pub(crate) latched_pointer_xy: Option<(f32, f32)>,
     pub(crate) hover_pointer_xy: Option<(f32, f32)>,
     pub(crate) attrs: Vec<(String, String)>,
@@ -258,26 +257,6 @@ pub(crate) fn node_or_pseudo_uses_hover_pointer(inner: &ViewTreeInner, cid: Node
     node_or_pseudo_uses_pointer(inner, cid, paint_uses_hover_pointer)
 }
 
-pub(crate) fn update_container_unit_px(
-    inner: &mut ViewTreeInner,
-    vid: NodeId,
-    units: (Option<f32>, Option<f32>),
-) {
-    if units == (None, None) {
-        if inner
-            .dom
-            .sparse()
-            .pseudo_pointer
-            .get(&vid)
-            .is_some_and(|e| e.container_unit_px != (None, None))
-        {
-            inner.ensure_pseudo_pointer(vid).container_unit_px = (None, None);
-        }
-    } else {
-        inner.ensure_pseudo_pointer(vid).container_unit_px = units;
-    }
-}
-
 pub(crate) fn sync_effective_inline_style(inner: &mut ViewTreeInner, node_id: NodeId) {
     let Some(stylo_id) = inner.node(node_id).and_then(|n| n.stylo_node) else {
         return;
@@ -286,20 +265,6 @@ pub(crate) fn sync_effective_inline_style(inner: &mut ViewTreeInner, node_id: No
     let inject_hover = node_or_pseudo_uses_hover_pointer(inner, node_id);
     let mut css = String::new();
     if let Some(entry) = inner.dom.sparse().pseudo_pointer.get(&node_id) {
-        if let Some(cqw) = entry
-            .container_unit_px
-            .0
-            .filter(|v| v.is_finite() && *v >= 0.0)
-        {
-            css.push_str(&format!("--krui-cqw: {cqw:.4}px; "));
-        }
-        if let Some(cqh) = entry
-            .container_unit_px
-            .1
-            .filter(|v| v.is_finite() && *v >= 0.0)
-        {
-            css.push_str(&format!("--krui-cqh: {cqh:.4}px; "));
-        }
         if inject_latched {
             if let Some((lx, ly)) = entry.latched_pointer_xy {
                 css.push_str(&format!(
@@ -362,15 +327,15 @@ fn snapshot_zero_transition_active_subtree(inner: &mut ViewTreeInner, host_id: N
         }
     }
     for tid in targets {
-        if !inner.dom.sparse().last_target_paints.contains_key(&tid) {
-            continue;
-        }
-        let Some(active_paint) = inner.node(tid).map(|n| n.style.paint) else {
+        let Some(node) = inner.node(tid) else {
             continue;
         };
-        if !active_paint.transition.is_active() {
-            inner.dom.set_last_target_paint(tid, active_paint);
+        if !node.is_style_initialized() {
+            continue;
+        }
+        if !node.style.paint.transition.is_active() {
             inner.dom.remove_active_paint_transition(tid);
+            inner.dom.sync_last_target_style(tid);
         }
     }
 }

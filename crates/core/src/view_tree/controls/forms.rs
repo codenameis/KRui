@@ -135,14 +135,20 @@ impl ViewTree {
         inner.dom.remove_text_edit(node_id);
         let maybe_layout = inner.node_mut(node_id).and_then(|node| {
             node.role = role;
-            if node.style.layout.width == Dimension::Auto {
-                node.style.layout.width = Dimension::Px(CHECKABLE_DEFAULT_SIZE_PX);
-            }
-            if node.style.layout.height == Dimension::Auto {
-                node.style.layout.height = Dimension::Px(CHECKABLE_DEFAULT_SIZE_PX);
-            }
-            if !node.style.paint.appearance_none && !node.style.layout.padding_explicit {
-                node.style.layout.padding = Edges::all(fallback_pad_px);
+            let need_w = node.style.layout.width == Dimension::Auto;
+            let need_h = node.style.layout.height == Dimension::Auto;
+            let need_pad = !node.style.paint.appearance_none && !node.style.layout.padding_explicit;
+            if need_w || need_h || need_pad {
+                let st = std::rc::Rc::make_mut(&mut node.style);
+                if need_w {
+                    st.layout.width = Dimension::Px(CHECKABLE_DEFAULT_SIZE_PX);
+                }
+                if need_h {
+                    st.layout.height = Dimension::Px(CHECKABLE_DEFAULT_SIZE_PX);
+                }
+                if need_pad {
+                    st.layout.padding = Edges::all(fallback_pad_px);
+                }
             }
             node.taffy_node.map(|tn| (tn, node.style.layout))
         });
@@ -167,15 +173,18 @@ impl ViewTree {
         let maybe_layout = inner.node_mut(node_id).and_then(|node| {
             node.role = SemanticRole::Slider;
             node.text = format_range_value(parse_and_clamp_range_value(&node.text, bounds));
-            if node.style.layout.width == Dimension::Auto
-                && node.style.layout.min_width == Dimension::Auto
-            {
-                node.style.layout.min_width = Dimension::Px(SLIDER_DEFAULT_MIN_WIDTH_PX);
-            }
-            if node.style.layout.height == Dimension::Auto
-                && node.style.layout.min_height == Dimension::Auto
-            {
-                node.style.layout.min_height = Dimension::Px(SLIDER_DEFAULT_HEIGHT_PX);
+            let need_mw = node.style.layout.width == Dimension::Auto
+                && node.style.layout.min_width == Dimension::Auto;
+            let need_mh = node.style.layout.height == Dimension::Auto
+                && node.style.layout.min_height == Dimension::Auto;
+            if need_mw || need_mh {
+                let st = std::rc::Rc::make_mut(&mut node.style);
+                if need_mw {
+                    st.layout.min_width = Dimension::Px(SLIDER_DEFAULT_MIN_WIDTH_PX);
+                }
+                if need_mh {
+                    st.layout.min_height = Dimension::Px(SLIDER_DEFAULT_HEIGHT_PX);
+                }
             }
             node.taffy_node.map(|tn| (tn, node.style.layout))
         });
@@ -478,9 +487,9 @@ impl ViewTree {
     pub fn set_title(&mut self, node_id: NodeId, title: &str) {
         let mut inner = self.inner.borrow_mut();
         let clean = sanitize_untrusted_text(title);
-        if let Some(node) = inner.node_mut(node_id) {
-            if node.aria_label.is_none() && !clean.is_empty() {
-                node.aria_label = Some(clean.clone());
+        if inner.node(node_id).is_some() {
+            if !inner.dom.sparse().aria_labels.contains_key(&node_id) && !clean.is_empty() {
+                inner.dom.set_aria_label(node_id, clean.clone());
             }
             inner.ensure_control(node_id).title = Some(clean);
         }

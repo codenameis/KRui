@@ -24,6 +24,8 @@ mod browser_canvas2d_batch;
 #[cfg(target_arch = "wasm32")]
 mod browser_events;
 #[cfg(target_arch = "wasm32")]
+mod browser_gestures;
+#[cfg(target_arch = "wasm32")]
 mod browser_svg;
 #[cfg(target_arch = "wasm32")]
 mod browser_svg_fetch;

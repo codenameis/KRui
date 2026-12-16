@@ -2,7 +2,7 @@
 //! separated from Track 1 `Viewport3dState` domain signals.
 
 use krui::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Initial camera yaw angle in degrees.
@@ -46,6 +46,16 @@ pub fn build_orbit_handlers(
         if !ev.local_x.is_finite() || !ev.local_y.is_finite() {
             return;
         }
+        if ev.click_count >= 2 {
+            *pt_down.borrow_mut() = None;
+            batch(move || {
+                orbit_yaw.set(DEFAULT_ORBIT_YAW_DEG);
+                orbit_pitch.set(DEFAULT_ORBIT_PITCH_DEG);
+                orbit_dist.set(DEFAULT_ORBIT_DIST);
+                dragging_flag.set(false);
+            });
+            return;
+        }
         *pt_down.borrow_mut() = Some((ev.local_x, ev.local_y));
         dragging_flag.set(true);
     });
@@ -82,4 +92,49 @@ pub fn build_orbit_handlers(
         true
     });
     (on_down, on_move, on_up, on_wheel)
+}
+
+/// Builds a two-finger pinch/pan handler that zooms and orbits camera signals cleanly.
+pub fn build_orbit_pinch_handler(
+    orbit_yaw: Signal<f32>,
+    orbit_pitch: Signal<f32>,
+    orbit_dist: Signal<f32>,
+    dragging_flag: Signal<bool>,
+) -> PinchHandler {
+    let last_center: Rc<Cell<Option<(f32, f32)>>> = Rc::new(Cell::new(None));
+    PinchHandler::new(move |ev: PinchEvent| {
+        match ev.phase {
+            GesturePhase::Start => {
+                last_center.set(Some((ev.center_x, ev.center_y)));
+                dragging_flag.set(false);
+            }
+            GesturePhase::Update => {
+                let prev = last_center.get();
+                let next_c = if ev.center_x.is_finite() && ev.center_y.is_finite() {
+                    last_center.set(Some((ev.center_x, ev.center_y)));
+                    Some((ev.center_x, ev.center_y))
+                } else {
+                    None
+                };
+                batch(move || {
+                    if ev.delta_scale.is_finite() && ev.delta_scale > 0.01 {
+                        orbit_dist.update(|d| {
+                            *d = (*d / ev.delta_scale).clamp(MIN_ORBIT_DIST, MAX_ORBIT_DIST)
+                        });
+                    }
+                    if let (Some((px, py)), Some((cx, cy))) = (prev, next_c) {
+                        let (dx, dy) = (cx - px, cy - py);
+                        orbit_yaw.update(|y| {
+                            *y = (*y + dx * 0.45).rem_euclid(FULL_CIRCLE_DEG);
+                        });
+                        orbit_pitch.update(|p| {
+                            *p = (*p + dy * 0.40).clamp(MIN_ORBIT_PITCH_DEG, MAX_ORBIT_PITCH_DEG);
+                        });
+                    }
+                });
+            }
+            GesturePhase::End | GesturePhase::Cancel => last_center.set(None),
+        }
+        true
+    })
 }

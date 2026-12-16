@@ -11,7 +11,7 @@ use cssparser::{ParseError, Parser, Token};
 use pseudo::{parse_pseudo_class, parse_pseudo_element};
 use smallvec::SmallVec;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Combinator {
     Descendant,
     Child,
@@ -19,7 +19,7 @@ pub(crate) enum Combinator {
     SubsequentSibling,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum AttrOp {
     Exists,
     Exact,
@@ -30,7 +30,7 @@ pub(crate) enum AttrOp {
     Substring,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct AttrSelector {
     pub(crate) name: AtomId,
     pub(crate) op: AttrOp,
@@ -38,13 +38,38 @@ pub(crate) struct AttrSelector {
     pub(crate) case_insensitive: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct RelativeSelector {
     pub(crate) leading: Combinator,
     pub(crate) complex: ComplexSelector,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Relative selector list for `:has(...)` paired with a structural 128-bit digest for cross-rule memoization.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct HasSelectorList {
+    pub(crate) rels: Vec<RelativeSelector>,
+    pub(crate) hash: u128,
+}
+
+impl HasSelectorList {
+    pub(crate) fn new(rels: Vec<RelativeSelector>) -> Self {
+        use std::hash::{Hash, Hasher};
+        let mut h1 = std::collections::hash_map::DefaultHasher::new();
+        0x9e37_79b9_7f4a_7c15_u64.hash(&mut h1);
+        rels.hash(&mut h1);
+        let hi = h1.finish();
+        let mut h2 = std::collections::hash_map::DefaultHasher::new();
+        0xc2b2_ae3d_27d4_eb4f_u64.hash(&mut h2);
+        rels.hash(&mut h2);
+        let lo = h2.finish();
+        Self {
+            rels,
+            hash: (u128::from(hi) << 64) | u128::from(lo),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PseudoClass {
     State(DomElementState),
     Root,
@@ -73,11 +98,11 @@ pub(crate) enum PseudoClass {
     Is(SelectorList),
     Where(SelectorList),
     Not(SelectorList),
-    Has(Vec<RelativeSelector>),
+    Has(HasSelectorList),
     NeverMatches,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct CompoundSelector {
     pub(crate) tag: Option<AtomId>,
     pub(crate) id: Option<AtomId>,
@@ -98,7 +123,7 @@ impl CompoundSelector {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ComplexSelector {
     /// Ordered left-to-right; `combinators[i]` links `components[i]` and `components[i + 1]`.
     pub(crate) components: Vec<CompoundSelector>,
@@ -108,7 +133,7 @@ pub(crate) struct ComplexSelector {
     pub(crate) specificity: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct SelectorList(pub(crate) SmallVec<[ComplexSelector; 1]>);
 
 pub(crate) fn parse_selector_list_str(css: &str, atoms: &mut AtomPool) -> Result<SelectorList, ()> {
@@ -505,8 +530,9 @@ fn compound_specificity(c: &CompoundSelector) -> (u32, u32, u32) {
                 cls_c += (best >> 8) & 0xff;
                 tag_c += best & 0xff;
             }
-            PseudoClass::Has(rels) => {
-                let best = rels
+            PseudoClass::Has(has) => {
+                let best = has
+                    .rels
                     .iter()
                     .map(|r| r.complex.specificity)
                     .max()

@@ -238,11 +238,6 @@ pub(crate) fn paint_needs_unbounded_upward(paint: &krui_style::PaintStyle) -> bo
     paint.has_non_identity_transform()
         || paint.standalone_transform.perspective_px.is_some()
         || paint.standalone_transform.preserve_3d
-        || paint.box_shadow.is_some()
-        || paint.secondary_shadow.is_some()
-        || paint.shadow_stack.has_visible()
-        || paint.outline_width > 0.0
-        || paint.filter.blur_px > 0.0
 }
 
 fn rebuild_full_scene_into(

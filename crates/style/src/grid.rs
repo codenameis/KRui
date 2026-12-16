@@ -1,7 +1,14 @@
 //! CSS Grid track sizing and placement (`GridTrack`, `GridTrackList`, `GridLinePair`) for `LayoutStyle`.
 
-/// Maximum number of explicit CSS Grid tracks stored inline in a [`GridTrackList`].
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::{OnceLock, RwLock};
+
+/// Maximum number of explicit CSS Grid tracks stored in a [`GridTrackList`].
 pub const MAX_GRID_TRACKS: usize = 16;
+
+const HAS_NAN_FLAG: u32 = 1 << 31;
+const INDEX_MASK: u32 = !HAS_NAN_FLAG;
 
 /// CSS Grid `repeat(...)` auto-placement mode (`auto-fit` vs `auto-fill`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -138,15 +145,207 @@ pub enum GridTrack {
     },
 }
 
-/// Fixed-capacity inline list of up to [`MAX_GRID_TRACKS`] CSS Grid track definitions.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub struct GridTrackList {
-    /// Inline array of track definitions (`tracks[..len as usize]` are active).
-    pub tracks: [GridTrack; MAX_GRID_TRACKS],
-    /// Number of active tracks (`0..=16`).
-    pub len: u8,
+fn norm_f32(v: f32) -> f32 {
+    if v == 0.0 {
+        0.0
+    } else {
+        v
+    }
 }
+
+fn canonicalize_track(track: GridTrack) -> GridTrack {
+    match track {
+        GridTrack::Px(v) => GridTrack::Px(norm_f32(v)),
+        GridTrack::Percent(v) => GridTrack::Percent(norm_f32(v)),
+        GridTrack::Fr(v) => GridTrack::Fr(norm_f32(v)),
+        GridTrack::MinMaxPxFr { min_px, max_fr } => GridTrack::MinMaxPxFr {
+            min_px: norm_f32(min_px),
+            max_fr: norm_f32(max_fr),
+        },
+        GridTrack::MinMax { min, max } => GridTrack::MinMax {
+            min: match min {
+                GridMinTrack::Px(v) => GridMinTrack::Px(norm_f32(v)),
+                GridMinTrack::Percent(v) => GridMinTrack::Percent(norm_f32(v)),
+                other => other,
+            },
+            max: match max {
+                GridMaxTrack::Px(v) => GridMaxTrack::Px(norm_f32(v)),
+                GridMaxTrack::Percent(v) => GridMaxTrack::Percent(norm_f32(v)),
+                GridMaxTrack::Fr(v) => GridMaxTrack::Fr(norm_f32(v)),
+                other => other,
+            },
+        },
+        GridTrack::AutoRepeat { mode, min, max } => GridTrack::AutoRepeat {
+            mode,
+            min: match min {
+                GridMinTrack::Px(v) => GridMinTrack::Px(norm_f32(v)),
+                GridMinTrack::Percent(v) => GridMinTrack::Percent(norm_f32(v)),
+                other => other,
+            },
+            max: match max {
+                GridMaxTrack::Px(v) => GridMaxTrack::Px(norm_f32(v)),
+                GridMaxTrack::Percent(v) => GridMaxTrack::Percent(norm_f32(v)),
+                GridMaxTrack::Fr(v) => GridMaxTrack::Fr(norm_f32(v)),
+                other => other,
+            },
+        },
+        other => other,
+    }
+}
+
+fn track_has_nan(track: &GridTrack) -> bool {
+    match track {
+        GridTrack::Px(v) | GridTrack::Percent(v) | GridTrack::Fr(v) => v.is_nan(),
+        GridTrack::MinMaxPxFr { min_px, max_fr } => min_px.is_nan() || max_fr.is_nan(),
+        GridTrack::MinMax { min, max } | GridTrack::AutoRepeat { min, max, .. } => {
+            let m_nan = matches!(min, GridMinTrack::Px(v) | GridMinTrack::Percent(v) if v.is_nan());
+            let x_nan = matches!(
+                max,
+                GridMaxTrack::Px(v) | GridMaxTrack::Percent(v) | GridMaxTrack::Fr(v) if v.is_nan()
+            );
+            m_nan || x_nan
+        }
+        _ => false,
+    }
+}
+
+fn hash_tracks(tracks: &[GridTrack]) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    tracks.len().hash(&mut h);
+    for t in tracks {
+        match *t {
+            GridTrack::Auto => 0_u8.hash(&mut h),
+            GridTrack::MinContent => 1_u8.hash(&mut h),
+            GridTrack::MaxContent => 2_u8.hash(&mut h),
+            GridTrack::Px(v) => {
+                3_u8.hash(&mut h);
+                v.to_bits().hash(&mut h);
+            }
+            GridTrack::Percent(v) => {
+                4_u8.hash(&mut h);
+                v.to_bits().hash(&mut h);
+            }
+            GridTrack::Fr(v) => {
+                5_u8.hash(&mut h);
+                v.to_bits().hash(&mut h);
+            }
+            GridTrack::MinMaxPxFr { min_px, max_fr } => {
+                6_u8.hash(&mut h);
+                min_px.to_bits().hash(&mut h);
+                max_fr.to_bits().hash(&mut h);
+            }
+            GridTrack::MinMax { min, max } => {
+                7_u8.hash(&mut h);
+                hash_min_max(&mut h, min, max);
+            }
+            GridTrack::AutoRepeat { mode, min, max } => {
+                8_u8.hash(&mut h);
+                (mode == AutoRepeatMode::AutoFill).hash(&mut h);
+                hash_min_max(&mut h, min, max);
+            }
+        }
+    }
+    h.finish()
+}
+
+fn hash_min_max(h: &mut impl Hasher, min: GridMinTrack, max: GridMaxTrack) {
+    match min {
+        GridMinTrack::Auto => 0_u8.hash(h),
+        GridMinTrack::MinContent => 1_u8.hash(h),
+        GridMinTrack::MaxContent => 2_u8.hash(h),
+        GridMinTrack::Px(v) => {
+            3_u8.hash(h);
+            v.to_bits().hash(h);
+        }
+        GridMinTrack::Percent(v) => {
+            4_u8.hash(h);
+            v.to_bits().hash(h);
+        }
+    }
+    match max {
+        GridMaxTrack::Auto => 0_u8.hash(h),
+        GridMaxTrack::MinContent => 1_u8.hash(h),
+        GridMaxTrack::MaxContent => 2_u8.hash(h),
+        GridMaxTrack::Px(v) => {
+            3_u8.hash(h);
+            v.to_bits().hash(h);
+        }
+        GridMaxTrack::Percent(v) => {
+            4_u8.hash(h);
+            v.to_bits().hash(h);
+        }
+        GridMaxTrack::Fr(v) => {
+            5_u8.hash(h);
+            v.to_bits().hash(h);
+        }
+    }
+}
+
+#[derive(Default)]
+struct GridTrackInterner {
+    slices: Vec<&'static [GridTrack]>,
+    buckets: HashMap<u64, Vec<u32>>,
+}
+
+static GRID_TRACK_INTERNER: OnceLock<RwLock<GridTrackInterner>> = OnceLock::new();
+
+fn grid_interner() -> &'static RwLock<GridTrackInterner> {
+    GRID_TRACK_INTERNER.get_or_init(|| RwLock::new(GridTrackInterner::default()))
+}
+
+fn intern_track_slice(slice: &[GridTrack]) -> u32 {
+    if slice.is_empty() {
+        return 0;
+    }
+    let capped: Vec<GridTrack> = slice
+        .iter()
+        .take(MAX_GRID_TRACKS)
+        .copied()
+        .map(canonicalize_track)
+        .collect();
+    let has_nan = capped.iter().any(track_has_nan);
+    let key_hash = hash_tracks(&capped);
+
+    if !has_nan {
+        if let Ok(read) = grid_interner().read() {
+            if let Some(indices) = read.buckets.get(&key_hash) {
+                if let Some(&id) = indices
+                    .iter()
+                    .find(|&&id| read.slices[(id - 1) as usize] == capped.as_slice())
+                {
+                    return id;
+                }
+            }
+        }
+    }
+
+    let mut write = grid_interner()
+        .write()
+        .unwrap_or_else(|poison| poison.into_inner());
+    if !has_nan {
+        if let Some(indices) = write.buckets.get(&key_hash) {
+            if let Some(&id) = indices
+                .iter()
+                .find(|&&id| write.slices[(id - 1) as usize] == capped.as_slice())
+            {
+                return id;
+            }
+        }
+    }
+    let next_slot = (write.slices.len() + 1) as u32;
+    let leaked: &'static [GridTrack] = Box::leak(capped.into_boxed_slice());
+    write.slices.push(leaked);
+    if has_nan {
+        next_slot | HAS_NAN_FLAG
+    } else {
+        write.buckets.entry(key_hash).or_default().push(next_slot);
+        next_slot
+    }
+}
+
+/// Compact 4-byte `Copy` handle to up to [`MAX_GRID_TRACKS`] CSS Grid track definitions.
+#[derive(Clone, Copy, Debug)]
+pub struct GridTrackList(u32);
 
 impl Default for GridTrackList {
     fn default() -> Self {
@@ -154,65 +353,108 @@ impl Default for GridTrackList {
     }
 }
 
+impl PartialEq for GridTrackList {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        if ((self.0 | other.0) & HAS_NAN_FLAG) == 0 && self.0 == other.0 {
+            return true;
+        }
+        if (self.0 == 0) != (other.0 == 0) {
+            return false;
+        }
+        self.as_slice() == other.as_slice()
+    }
+}
+
+#[cfg(feature = "preview")]
+impl serde::Serialize for GridTrackList {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.as_slice().serialize(serializer)
+    }
+}
+
+#[cfg(feature = "preview")]
+impl<'de> serde::Deserialize<'de> for GridTrackList {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let tracks = Vec::<GridTrack>::deserialize(deserializer)?;
+        Ok(Self::from_slice(&tracks))
+    }
+}
+
 impl GridTrackList {
     /// Empty track list (`0` explicit tracks).
-    pub const EMPTY: Self = Self {
-        tracks: [GridTrack::Auto; MAX_GRID_TRACKS],
-        len: 0,
-    };
+    pub const EMPTY: Self = Self(0);
 
     /// Builds a [`GridTrackList`] from up to [`MAX_GRID_TRACKS`] tracks (clamping excess tracks to 16).
     pub fn from_slice(slice: &[GridTrack]) -> Self {
-        let count = slice.len().min(MAX_GRID_TRACKS);
-        let mut tracks = [GridTrack::Auto; MAX_GRID_TRACKS];
-        tracks[..count].copy_from_slice(&slice[..count]);
-        Self {
-            tracks,
-            len: count as u8,
-        }
+        Self(intern_track_slice(slice))
     }
 
     /// Builds `count` (`0..=16`) identical tracks of `track`.
-    pub const fn repeat_track(count: u8, track: GridTrack) -> Self {
-        let clamped = if (count as usize) > MAX_GRID_TRACKS {
-            MAX_GRID_TRACKS
-        } else {
-            count as usize
-        };
-        let mut tracks = [GridTrack::Auto; MAX_GRID_TRACKS];
-        let mut i = 0;
-        while i < clamped {
-            tracks[i] = track;
-            i += 1;
+    pub fn repeat_track(count: u8, track: GridTrack) -> Self {
+        let clamped = (count as usize).min(MAX_GRID_TRACKS);
+        if clamped == 0 {
+            return Self::EMPTY;
         }
-        Self {
-            tracks,
-            len: clamped as u8,
-        }
+        let tracks = [track; MAX_GRID_TRACKS];
+        Self::from_slice(&tracks[..clamped])
     }
 
     /// Builds `repeat(count, <fr_value>fr)` up to [`MAX_GRID_TRACKS`] tracks.
-    pub const fn repeat_fr(count: u8, fr_value: f32) -> Self {
+    pub fn repeat_fr(count: u8, fr_value: f32) -> Self {
         Self::repeat_track(count, GridTrack::Fr(fr_value))
     }
 
     /// Returns the active slice of [`GridTrack`] definitions.
+    #[inline]
     pub fn as_slice(&self) -> &[GridTrack] {
-        let n = (self.len as usize).min(MAX_GRID_TRACKS);
-        &self.tracks[..n]
+        let idx = self.0 & INDEX_MASK;
+        if idx == 0 {
+            return &[];
+        }
+        let slot = (idx - 1) as usize;
+        grid_interner()
+            .read()
+            .ok()
+            .and_then(|read| read.slices.get(slot).copied())
+            .unwrap_or(&[])
     }
 
     /// Number of active tracks (`0..=16`).
-    pub const fn len(&self) -> usize {
-        if (self.len as usize) > MAX_GRID_TRACKS {
-            MAX_GRID_TRACKS
+    #[inline]
+    pub fn len(&self) -> usize {
+        if self.0 == 0 {
+            0
         } else {
-            self.len as usize
+            self.as_slice().len()
         }
     }
 
     /// Returns `true` when no explicit grid tracks are configured.
+    #[inline]
     pub const fn is_empty(&self) -> bool {
-        self.len == 0
+        (self.0 & INDEX_MASK) == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::LayoutStyle;
+
+    #[test]
+    fn grid_track_list_is_four_bytes_and_shrinks_layout_style() {
+        assert_eq!(std::mem::size_of::<GridTrackList>(), 4);
+        assert!(
+            std::mem::size_of::<LayoutStyle>() <= 420,
+            "LayoutStyle size should stay <= 420B after GridTrackList interning, got {}",
+            std::mem::size_of::<LayoutStyle>()
+        );
+        let a = GridTrackList::from_slice(&[GridTrack::Fr(1.0), GridTrack::Px(-0.0)]);
+        let b = GridTrackList::from_slice(&[GridTrack::Fr(1.0), GridTrack::Px(0.0)]);
+        assert_eq!(a, b);
+        assert_eq!(a.0, b.0);
+        assert_eq!(GridTrackList::EMPTY.as_slice(), &[]);
+        assert!(GridTrackList::EMPTY.is_empty());
     }
 }

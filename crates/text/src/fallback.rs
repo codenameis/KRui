@@ -222,3 +222,68 @@ fn push_fallback_line(
     });
     out.measured_width = out.measured_width.max(cx);
 }
+
+/// Populates unwrapped fallback `char_x_offsets` and `lines` without rasterizing `.notdef` masks.
+pub(crate) fn populate_fallback_unwrapped_metrics(
+    sanitized_text: &str,
+    safe_font_size: f32,
+    line_height_px: f32,
+    has_rtl: bool,
+    char_x_offsets: &mut [f32],
+    lines: &mut Vec<TextLineMetrics>,
+) -> (f32, f32) {
+    let adv = safe_font_size * FALLBACK_LATIN_ADVANCE_RATIO;
+    let (mut cx, mut line_idx, mut line_start, mut max_w) = (0.0_f32, 0_usize, 0_usize, 0.0_f32);
+    lines.clear();
+    let total_chars = sanitized_text.chars().count();
+    let mut dummy = ShapedRunsOutput {
+        char_x_offsets: Vec::new(),
+        char_line_indices: Vec::new(),
+        lines: Vec::new(),
+        glyphs: Vec::new(),
+        measured_width: 0.0,
+        measured_height: 0.0,
+    };
+    for (idx, g) in sanitized_text.chars().enumerate() {
+        let step = if is_cjk_or_hangul(g) {
+            adv * FALLBACK_CJK_ADVANCE_MULTIPLIER
+        } else {
+            adv
+        };
+        if g == '\n' {
+            push_fallback_line(
+                &mut dummy,
+                line_idx,
+                safe_font_size,
+                line_height_px,
+                cx,
+                line_start,
+                idx,
+            );
+            max_w = max_w.max(cx);
+            (line_idx, line_start, cx) = (line_idx + 1, idx + 1, 0.0);
+            (char_x_offsets[idx], char_x_offsets[idx + 1]) = (0.0, 0.0);
+            continue;
+        }
+        char_x_offsets[idx] = cx;
+        cx += step;
+        char_x_offsets[idx + 1] = cx;
+    }
+    push_fallback_line(
+        &mut dummy,
+        line_idx,
+        safe_font_size,
+        line_height_px,
+        cx,
+        line_start,
+        total_chars,
+    );
+    max_w = max_w.max(cx);
+    if has_rtl && line_idx == 0 && cx > 0.0 {
+        for x in char_x_offsets.iter_mut() {
+            *x = (cx - *x).max(0.0);
+        }
+    }
+    *lines = dummy.lines;
+    (max_w, (line_idx + 1) as f32 * line_height_px)
+}

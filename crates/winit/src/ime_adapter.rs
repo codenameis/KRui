@@ -139,6 +139,13 @@ impl<'a, S: ImePlatformSink> WinitTextInputHost<'a, S> {
     }
 }
 
+fn ime_cursor_area_close(a: LayoutRect, b: LayoutRect) -> bool {
+    (a.x - b.x).abs() < 1.0
+        && (a.y - b.y).abs() < 1.0
+        && (a.width - b.width).abs() < 1.0
+        && (a.height - b.height).abs() < 1.0
+}
+
 impl<S: ImePlatformSink> TextInputHost for WinitTextInputHost<'_, S> {
     fn set_focused_node_identity(&mut self, node_key: Option<u64>) {
         if let Some(cache) = &mut self.cache {
@@ -181,7 +188,10 @@ impl<S: ImePlatformSink> TextInputHost for WinitTextInputHost<'_, S> {
             height: rect.height,
         };
         if let Some(cache) = &mut self.cache {
-            if cache.cursor_area == Some(translated) {
+            if cache
+                .cursor_area
+                .is_some_and(|prev| ime_cursor_area_close(prev, translated))
+            {
                 return;
             }
             cache.cursor_area = Some(translated);

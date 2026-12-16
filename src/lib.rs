@@ -46,11 +46,13 @@ pub use krui_ui_types::{
     BatchRect, BatchSegment, ButtonKind, CanvasCommand, CanvasContext2D, CanvasDraw,
     CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
     CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign, ClickBinding,
-    ClickTarget, DecodedImage, DirectiveControl, ExternalTextureId, ImageId, ImageSource,
-    InputKind, InputTarget, IntoDirectiveControl, InvokeBareDirective, KeydownOutcome,
-    KruiComponent, LayoutRect, Mods, PathSegment, PointerButton, PointerEvent, PointerHandler,
-    PointerTarget, Size, SvgColor, SvgVectorOp, SvgVectorTemplate, ViewTreeBackend, WheelEvent,
-    WheelHandler, WheelTarget,
+    ClickTarget, DecodedImage, DirectiveControl, ExternalTextureId, GestureConfig, GesturePhase,
+    ImageId, ImageSource, InputKind, InputTarget, IntoDirectiveControl, InvokeBareDirective,
+    KeydownOutcome, KruiComponent, LayoutRect, LongPressEvent, LongPressHandler, LongPressTarget,
+    Mods, MultiTouchRecognizer, PathSegment, PinchEvent, PinchHandler, PinchTarget, PointerButton,
+    PointerEvent, PointerHandler, PointerTarget, RecognizedGesture, Size, SvgColor, SvgVectorOp,
+    SvgVectorTemplate, SwipeDirection, SwipeEvent, SwipeHandler, SwipeTarget, ViewTreeBackend,
+    WheelEvent, WheelHandler, WheelTarget,
 };
 #[cfg(feature = "preview")]
 pub use krui_ui_types::{ActionMeta, FieldMeta, FieldRole, FieldValueKind};

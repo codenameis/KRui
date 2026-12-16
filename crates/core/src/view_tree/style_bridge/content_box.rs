@@ -6,6 +6,7 @@ use krui_layout::LayoutRect;
 use krui_style::{
     Dimension, DisplayMode, LayoutStyle, LineHeight, PositionMode, TextStyle, WhiteSpaceMode,
 };
+use std::rc::Rc;
 
 pub(crate) const CARET_RIGHT_RESERVE_PX: f32 = 2.0;
 
@@ -140,7 +141,7 @@ fn sync_node_text_context_inner(
             n.taffy_node?,
             has_in_flow_child(inner, &n.children),
             n.role,
-            n.style,
+            Rc::clone(&n.style),
         ))
     }) else {
         return false;
@@ -176,7 +177,9 @@ fn sync_node_text_context_inner(
         return inner.layout_engine.set_text_context(taffy_node, None);
     }
     // `taffy::TaffyTree::set_node_context` unconditionally marks the node dirty.
-    let definite_w = !matches!(style.layout.width, Dimension::Auto);
+    let definite_w = !matches!(style.layout.width, Dimension::Auto)
+        || style.layout.flex_grow > 0.0
+        || !matches!(style.layout.flex_basis, Dimension::Auto);
     let definite_h = !matches!(style.layout.height, Dimension::Auto);
     let invariant_single_line_h = role.is_single_line_input()
         && style.text.text_box_trim == krui_style::TextBoxTrim::None

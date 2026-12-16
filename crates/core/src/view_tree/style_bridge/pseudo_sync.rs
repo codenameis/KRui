@@ -4,7 +4,6 @@ use crate::view_tree::content_box::sync_node_text_context;
 use crate::view_tree::keyframes_driver::sync_node_css_animations;
 use crate::view_tree::layout_modes::sync_container_taffy_children;
 use crate::view_tree::node::ElementNode;
-use crate::view_tree::paint::resolve_node_paint_state;
 use crate::view_tree::pointer_vars::{backdrop_pseudo_of, is_pseudo_before_node, is_pseudo_node};
 use crate::view_tree::semantics::sync_semantic_visibility;
 use crate::view_tree::transitions::commit_node_transitions_from_style;
@@ -13,6 +12,7 @@ use krui_a11y::SemanticRole;
 use krui_css_engine::{BoxMeta, CssNodeId, DomElementState, PseudoElementKind};
 use krui_layout::LayoutNodeId as TaffyNodeId;
 use krui_style::{sanitize_untrusted_text, CompiledStyle, DisplayMode, PaintStyle, TextStyle};
+use std::rc::Rc;
 
 pub(crate) fn sync_pseudo_elements_for_node(
     inner: &mut ViewTreeInner,
@@ -25,6 +25,12 @@ pub(crate) fn sync_pseudo_elements_for_node(
     if !host.alive() || host.is_anchor() || is_pseudo_node(inner, host_id) {
         return false;
     }
+    let has_pseudo = inner.style.stylo().node_has_any_pseudo(host_stylo);
+    let existing_backdrop = backdrop_pseudo_of(inner, host_id);
+    let has_existing_flow = host.children.iter().any(|&cid| is_pseudo_node(inner, cid));
+    if !has_pseudo && existing_backdrop.is_none() && !has_existing_flow {
+        return false;
+    }
     let children = host.children.clone();
     let existing_before = children
         .iter()
@@ -34,7 +40,6 @@ pub(crate) fn sync_pseudo_elements_for_node(
         .iter()
         .copied()
         .find(|&cid| is_pseudo_node(inner, cid) && !is_pseudo_before_node(inner, cid));
-    let existing_backdrop = backdrop_pseudo_of(inner, host_id);
 
     let b = sync_flow_pseudo(
         inner,
@@ -91,23 +96,24 @@ fn sync_flow_pseudo(
     let meta = inner.style.stylo().pseudo_box_meta(host_stylo, kind);
     apply_box_meta_fields(&mut layout, &mut paint, meta);
 
+    let style_rc = Rc::new(CompiledStyle {
+        layout,
+        text,
+        paint,
+    });
     let (pid, taffy_node, created) = match existing {
         Some(id) => {
             let tn = inner
                 .node(id)
                 .and_then(|n| n.taffy_node)
-                .unwrap_or_else(|| inner.layout_engine.create_node(&layout));
+                .unwrap_or_else(|| inner.layout_engine.create_node(&style_rc.layout));
             (id, tn, false)
         }
         None => alloc_pseudo_node(
             inner,
             host_id,
             if is_before { "::before" } else { "::after" },
-            CompiledStyle {
-                layout,
-                text,
-                paint,
-            },
+            Rc::clone(&style_rc),
             is_before,
             false,
         ),
@@ -117,11 +123,7 @@ fn sync_flow_pseudo(
     apply_flow_pseudo_state(
         inner,
         (host_id, pid, taffy_node),
-        CompiledStyle {
-            layout,
-            text,
-            paint,
-        },
+        style_rc,
         meta,
         &sanitized,
         created,
@@ -131,14 +133,14 @@ fn sync_flow_pseudo(
 fn apply_flow_pseudo_state(
     inner: &mut ViewTreeInner,
     (host_id, pid, taffy_node): (NodeId, NodeId, TaffyNodeId),
-    style: CompiledStyle,
+    style: Rc<CompiledStyle>,
     meta: Option<BoxMeta>,
     sanitized: &str,
     created: bool,
 ) -> bool {
     if !created {
         let unchanged = inner.node(pid).is_some_and(|n| {
-            n.style == style
+            *n.style == *style
                 && n.text == sanitized
                 && meta.is_none_or(|m| {
                     n.is_visibility_hidden() == m.visibility_hidden
@@ -153,19 +155,24 @@ fn apply_flow_pseudo_state(
         .node(pid)
         .filter(|_| !created)
         .map(|n| (n.style.layout, n.style.text));
-    let had_prev_target = inner.dom.sparse().last_target_paints.contains_key(&pid);
+    let prev_node_style = inner
+        .node(pid)
+        .filter(|_| !created)
+        .map(|n| Rc::clone(&n.style));
+    let had_prev_target = inner.node(pid).is_some_and(|n| n.is_style_initialized());
     let mut text_changed = false;
     let CompiledStyle {
         layout,
         text,
         paint,
-    } = style;
+    } = *style;
     if let Some(node) = inner.node_mut(pid) {
         if let Some(m) = meta {
             node.set_visibility_hidden(m.visibility_hidden);
             node.set_pointer_events_none(m.pointer_events_none);
         }
         node.style = style;
+        node.set_style_initialized(true);
         if node.text != sanitized {
             node.text = sanitized.to_string();
             node.set_text_dirty(true);
@@ -191,14 +198,9 @@ fn apply_flow_pseudo_state(
     }
     if created {
         sync_container_taffy_children(inner, Some(host_id));
-        let raw = inner
-            .node(pid)
-            .map(|n| resolve_node_paint_state(inner, pid, n, false, false));
-        if let Some(raw) = raw {
-            inner.dom.set_last_target_paint(pid, raw);
-        }
+        inner.dom.sync_last_target_style(pid);
     } else if had_prev_target {
-        commit_node_transitions_from_style(inner, pid);
+        commit_node_transitions_from_style(inner, pid, prev_node_style.as_deref());
     }
     sync_node_css_animations(inner, pid, paint.animations);
     inner.sync_node_stacking_counters(pid);
@@ -245,27 +247,33 @@ fn sync_backdrop_pseudo(
         return false;
     }
     let paint = paint_opt.unwrap_or_default();
-    let style = CompiledStyle {
+    let style = Rc::new(CompiledStyle {
         layout: Default::default(),
         text: Default::default(),
         paint,
-    };
+    });
     let (bd_id, _, created) = match existing {
         Some(id) => (id, inner.node(id).and_then(|n| n.taffy_node), false),
         None => {
-            let (id, tn, c) = alloc_pseudo_node(inner, host_id, "::backdrop", style, false, true);
+            let (id, tn, c) =
+                alloc_pseudo_node(inner, host_id, "::backdrop", Rc::clone(&style), false, true);
             inner.ensure_pseudo_pointer(host_id).backdrop_pseudo = Some(id);
             (id, Some(tn), c)
         }
     };
+    let prev_style = inner
+        .node(bd_id)
+        .filter(|_| !created)
+        .map(|n| Rc::clone(&n.style));
     if let Some(node) = inner.node_mut(bd_id) {
         node.style = style;
+        node.set_style_initialized(true);
     }
     sync_semantic_visibility(inner, bd_id);
     if created {
-        inner.dom.set_last_target_paint(bd_id, paint);
+        inner.dom.sync_last_target_style(bd_id);
     } else {
-        commit_node_transitions_from_style(inner, bd_id);
+        commit_node_transitions_from_style(inner, bd_id, prev_style.as_deref());
     }
     inner.sync_node_stacking_counters(bd_id);
     inner.mark_node_structure_dirty(bd_id);
@@ -276,7 +284,7 @@ fn alloc_pseudo_node(
     inner: &mut ViewTreeInner,
     host_id: NodeId,
     tag: &'static str,
-    style: CompiledStyle,
+    style: Rc<CompiledStyle>,
     is_before: bool,
     is_backdrop: bool,
 ) -> (NodeId, TaffyNodeId, bool) {
@@ -286,7 +294,6 @@ fn alloc_pseudo_node(
             pid,
             if is_backdrop { None } else { Some(host_id) },
             tag,
-            None,
             None,
             SemanticRole::GenericContainer,
             false,
@@ -308,6 +315,7 @@ fn alloc_pseudo_node(
             }
         }
     }
+    inner.dirty.push_unseeded_transition_node(pid);
     (pid, taffy_node, true)
 }
 

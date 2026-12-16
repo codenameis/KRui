@@ -45,6 +45,8 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .agents/skills/krui-harness2-loop/
 5. `cargo tree -p krui -e normal,no-proc-macro -i krui-compiler`로 릴리즈 의존성 그래프에 `krui-compiler`가 없는지 검사
 6. 통제된 release 벤치마크(`cargo run --release --bin krui-bench`: 30 워밍업 + 300 측정 프레임, TinySkia·Wgpu 각각 웜/콜드 첫 프레임 및 p50 <= 8,333us, p99 <= 8,333us 검증)
 7. 쇼케이스 및 전 예제 `--headless` 120프레임 + 입력 시뮬레이션 실행
+8. (기본 ON·무종속·런타임 토글) `PATH`에 `archgate`가 있으면 `archgate scan . --diff --no-cache --format text` 단독 실행(미설치 시 오류 없이 스킵, 저장소 내부에 파일 생성 없음). 중간에 사용자가 끄도록 지시한 경우 `-SkipArchgate` 스위치 또는 `$env:KRUI_ARCHGATE = "0"`(`off`/`false`)으로 스킵
 
 ### Step 3: Compose (합성 및 회귀 방지)
-1. 통과한 변경만 커밋하고, 발견한 엣지 케이스는 회귀 테스트로 고정합니다.
+1. 기본 ON 상태에서 `archgate scan . --diff --no-cache --format text`가 변경 파일에 경계 위반(Exit 1) 또는 조치가 필요한 `cohesion`/`shotgun`/`hygiene`/`signals` 좌표를 보고하면 원인을 자가 수리한 뒤 `probe_krui.ps1`(또는 `archgate scan . --diff --no-cache --format text` + `cargo fmt`/`clippy`/`test`)를 재실행합니다. 사용자가 중간에 ArchGate를 끄고 진행하라고 지시하면 저장소 파일 변경 없이 `-SkipArchgate` 또는 `KRUI_ARCHGATE=0`으로 해당 단계만 건너뛰고 진행합니다(KRui 저장소에 `boundaries.toml`·`.archgate/`·`.agents/hooks.json`·`justfile` 등 ArchGate 설정/상태 파일은 절대 생성하지 않음).
+2. 통과한 변경만 커밋하고, 발견한 엣지 케이스는 회귀 테스트로 고정합니다.

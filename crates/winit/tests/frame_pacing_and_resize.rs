@@ -146,3 +146,22 @@ fn present_mode_selection_matches_frame_pacing_mode() {
         PresentMode::AutoVsync
     );
 }
+
+#[test]
+fn resize_coalescer_is_due_throttles_bursts_and_preserves_latest_size() {
+    let t0 = Instant::now();
+    let hz144 = Duration::from_micros(6_944);
+    let mut rc = ResizeCoalescer::new(t0);
+    assert!(!rc.is_due(t0 + hz144, hz144));
+
+    rc.queue(1000, 700);
+    assert!(!rc.is_due(t0 + Duration::from_millis(1), hz144));
+    rc.queue(1060, 740);
+    assert!(!rc.is_due(t0 + Duration::from_millis(2), hz144));
+    rc.queue(1120, 790);
+    assert!(!rc.is_due(t0 + Duration::from_millis(3), hz144));
+
+    assert!(rc.is_due(t0 + hz144, hz144));
+    assert_eq!(rc.take_pending(t0 + hz144), Some((1120, 790)));
+    assert!(!rc.is_due(t0 + hz144, hz144));
+}

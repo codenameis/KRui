@@ -51,6 +51,8 @@ cargo test --workspace
 pwsh -NoProfile -ExecutionPolicy Bypass -File .agents/skills/krui-harness2-loop/scripts/probe_krui.ps1
 ```
 
+KRui remains **zero-dependency**: if standalone `archgate` is installed on `PATH`, `probe_krui.ps1` runs `archgate scan . --diff --no-cache --format text` as optional step `[6/6]` (writing zero files into KRui) for post-edit self-repair; if `archgate` is absent, step `[6/6]` is skipped cleanly. To skip it mid-session when installed, pass `-SkipArchgate` or set `$env:KRUI_ARCHGATE = "0"`.
+
 ---
 
 ## Example Usage

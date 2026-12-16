@@ -4,7 +4,7 @@ use krui_css_engine::{
     run_taffy_layout, CssDomMutation, CssEngine, CssNodeId, DeviceConfig, PointerKind,
     StyleSheetOrigin, TaffyLayoutHost,
 };
-use krui_style::ColorScheme;
+use krui_style::{Color, ColorScheme, Dimension};
 use taffy::{AvailableSpace, Cache, Layout, NodeId, RunMode, Size};
 
 struct ResizeTestNode {
@@ -221,4 +221,80 @@ fn cached_resize_layouts_are_bit_identical_to_cold_layouts() {
 
         assert_eq!(warm, cold, "cached vs cold mismatch at width={width}");
     }
+}
+
+fn assert_dim_px(actual: Option<Dimension>, expected: f32) {
+    assert!(
+        matches!(actual, Some(Dimension::Px(px)) if (px - expected).abs() < 0.01),
+        "expected {expected}px, got {actual:?}"
+    );
+}
+
+#[test]
+fn set_viewport_only_dirties_matching_axis_dependent_nodes() {
+    let mut eng = CssEngine::new(DeviceConfig::default());
+    let _ = eng.add_stylesheet(
+        StyleSheetOrigin::Author,
+        ".vw-box { width: 10vw; } .vh-box { height: 20vh; } .plain { width: 100px; }",
+    );
+    let root = spawn_cls(&mut eng, "div", "plain");
+    let vw_node = spawn_cls(&mut eng, "div", "vw-box");
+    let vh_node = spawn_cls(&mut eng, "div", "vh-box");
+    let plain_child = spawn_cls(&mut eng, "div", "plain");
+    for child in [vw_node, vh_node, plain_child] {
+        eng.apply_mutation(CssDomMutation::AppendChild {
+            parent: root,
+            child,
+        });
+    }
+    eng.set_root_element(root);
+    let _ = eng.restyle();
+
+    assert!(eng.set_viewport(1280.0, 900.0, 1.0));
+    let h_report = eng.restyle();
+    assert!(h_report.nodes.contains_key(&vh_node));
+    assert!(!h_report.nodes.contains_key(&vw_node));
+    assert!(!h_report.nodes.contains_key(&plain_child));
+    assert_dim_px(eng.layout_style(vh_node).map(|s| s.height), 180.0);
+
+    assert!(eng.set_viewport(1000.0, 900.0, 1.0));
+    let w_report = eng.restyle();
+    assert!(w_report.nodes.contains_key(&vw_node));
+    assert!(!w_report.nodes.contains_key(&vh_node));
+    assert!(!w_report.nodes.contains_key(&plain_child));
+    assert_dim_px(eng.layout_style(vw_node).map(|s| s.width), 100.0);
+}
+
+#[test]
+fn set_container_size_skips_restyle_until_container_query_flips() {
+    let mut eng = CssEngine::new(DeviceConfig::default());
+    let _ = eng.add_stylesheet(
+        StyleSheetOrigin::Author,
+        ".box { container-type: inline-size; } .inner { color: #000000; } \
+         @container (min-width: 200px) { .inner { color: #112233; } }",
+    );
+    let box_node = spawn_cls(&mut eng, "div", "box");
+    let inner_node = spawn_cls(&mut eng, "span", "inner");
+    eng.apply_mutation(CssDomMutation::AppendChild {
+        parent: box_node,
+        child: inner_node,
+    });
+    eng.set_root_element(box_node);
+    let _ = eng.restyle();
+
+    assert!(!eng.set_container_size(box_node, Some(150.0), None));
+    assert!(!eng.set_container_size(box_node, Some(190.0), None));
+    assert!(eng.set_container_size(box_node, Some(220.0), None));
+    let flip_report = eng.restyle();
+    assert!(flip_report.nodes.contains_key(&inner_node));
+    assert_eq!(
+        eng.paint_style(inner_node).map(|p| p.text_color),
+        Some(Color {
+            r: 0x11,
+            g: 0x22,
+            b: 0x33,
+            a: 255,
+        })
+    );
+    assert!(!eng.set_container_size(box_node, Some(260.0), None));
 }

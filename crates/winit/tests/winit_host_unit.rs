@@ -494,3 +494,56 @@ fn monitor_refresh_interval_supports_144_240_360_540hz_without_120hz_cap() {
         Duration::from_micros(16_667)
     );
 }
+
+#[test]
+fn ime_cursor_area_cache_skips_subpixel_jitter_and_a11y_gates_preedit() {
+    use krui_core::{ImeEvent, LayoutRect, TextInputHost, ViewTree};
+    use krui_winit::WinitTextInputHost;
+
+    let mut tree = ViewTree::new();
+    let mut style = box_style(160.0, 32.0);
+    style.paint.background_color = krui_style::Color::WHITE;
+    let inp =
+        tree.create_compiled_node(None, "input", None, None, style, false, true, false, false);
+    assert!(tree.set_focus_to_node(inp));
+    assert!(tree.needs_a11y_update());
+    let _ = tree.build_a11y_tree_update();
+    assert!(!tree.needs_a11y_update());
+
+    assert!(tree.dispatch_ime_event(ImeEvent::Preedit {
+        text: "ㅎ".into(),
+        cursor_offset: Some((0, 3)),
+    }));
+    assert!(tree.has_active_ime_preedit());
+    assert!(!tree.needs_a11y_update());
+
+    let _ = tree.set_caret_visible(false);
+    assert!(!tree.needs_a11y_update());
+
+    assert!(tree.dispatch_ime_event(ImeEvent::Commit("하".into())));
+    assert!(!tree.has_active_ime_preedit());
+    assert!(tree.needs_a11y_update());
+
+    let mut sink = RecordedImeSink::default();
+    let mut cache = WinitImeStateCache::default();
+    let mut host = WinitTextInputHost::with_sink(&mut sink, Some(&mut cache));
+    host.set_ime_cursor_area(LayoutRect {
+        x: 10.0,
+        y: 20.0,
+        width: 2.0,
+        height: 18.0,
+    });
+    host.set_ime_cursor_area(LayoutRect {
+        x: 10.4,
+        y: 20.3,
+        width: 2.0,
+        height: 18.0,
+    });
+    host.set_ime_cursor_area(LayoutRect {
+        x: 12.0,
+        y: 20.0,
+        width: 2.0,
+        height: 18.0,
+    });
+    assert_eq!(sink.ops.len(), 2);
+}

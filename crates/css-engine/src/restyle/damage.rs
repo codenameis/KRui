@@ -102,25 +102,39 @@ pub(crate) fn classify_damage(
     StyleDamage::None
 }
 
-/// Computes a fast key for lowering cache bucketing and invalidation.
-pub(crate) fn compute_style_key(
-    epoch: u64,
-    rule_ids: &[u32],
-    parent_inh: Option<&ComputedInherited>,
+/// Hash salt for empty rule IDs and empty inline styles.
+pub(crate) const EMPTY_RULES_INLINE_HASH: u64 = 0xcbf2_9ce4_8422_2325_u64;
+
+/// Computes the deterministic FNV-1a hash of matched rule IDs and raw inline CSS.
+#[inline]
+pub(crate) fn compute_rules_inline_hash(
+    rule_ids: impl Iterator<Item = u32>,
     inline_css: &str,
+) -> u64 {
+    let mut h = EMPTY_RULES_INLINE_HASH;
+    for rid in rule_ids {
+        h ^= u64::from(rid);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    for &b in inline_css.as_bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// Computes a fast key for lowering cache bucketing and invalidation from a prehashed rule+inline token.
+pub(crate) fn compute_style_key_hashed(
+    epoch: u64,
+    rules_inline_hash: u64,
+    parent_inh: Option<&ComputedInherited>,
     container_size: (Option<f32>, Option<f32>),
 ) -> u64 {
-    let mut h = 0xcbf2_9ce4_8422_2325_u64 ^ epoch;
+    let mut h = (EMPTY_RULES_INLINE_HASH ^ epoch) ^ rules_inline_hash;
     let mut mix = |v: u64| {
         h ^= v;
         h = h.wrapping_mul(0x0100_0000_01b3);
     };
-    for &rid in rule_ids {
-        mix(u64::from(rid));
-    }
-    for &b in inline_css.as_bytes() {
-        mix(u64::from(b));
-    }
     if let Some(cw) = container_size.0 {
         mix(u64::from(cw.to_bits()));
     }

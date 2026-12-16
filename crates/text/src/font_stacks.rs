@@ -11,7 +11,7 @@ use crate::font_presets::{
 };
 use crate::rasterize::LineLayoutConfig;
 use crate::text_wrap_ellipsis::{cosmic_wrap_for_config, shape_keep_all_cosmic_buffer};
-use cosmic_text::fontdb::ID as FontId;
+use cosmic_text::fontdb::{self, ID as FontId};
 use cosmic_text::{
     Align, Attrs, AttrsList, AttrsOwned, Buffer, BufferLine, Family, FontSystem, LineEnding,
     Metrics, Shaping, Style, SwashCache, Weight,
@@ -22,7 +22,9 @@ use krui_style::{
 };
 use std::collections::HashMap;
 use std::ops::Range;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use swash::scale::ScaleContext;
 
 pub(crate) static SHARED_FONT_FACE_EPOCH: AtomicU64 = AtomicU64::new(0);
@@ -40,14 +42,14 @@ pub(crate) struct SanitizedRichSpan {
 #[derive(Clone, Debug)]
 struct SystemFaceEntry {
     face_id: FontId,
-    family_name: String,
+    family_name: Arc<str>,
     db_weight: u16,
     db_style: Style,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MatchedFace {
-    cosmic_family: String,
+    cosmic_family: Arc<str>,
     db_weight: u16,
     db_style: Style,
     face_id: FontId,
@@ -68,7 +70,21 @@ pub(crate) struct FontContext {
 
 impl FontContext {
     pub(crate) fn new() -> Self {
-        let mut font_system = FontSystem::new();
+        Self::from_font_system(FontSystem::new())
+    }
+
+    pub(crate) fn new_from_dirs(dirs: &[&Path]) -> Self {
+        let mut db = fontdb::Database::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        for dir in dirs {
+            db.load_fonts_dir(dir);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = dirs;
+        Self::from_font_system(FontSystem::new_with_locale_and_db("en-US".to_owned(), db))
+    }
+
+    fn from_font_system(mut font_system: FontSystem) -> Self {
         purge_symbol_and_dingbat_faces(&mut font_system);
         let system_families = index_system_families(&font_system);
         let resolved_stacks = resolve_builtin_multilingual_stacks();
@@ -232,7 +248,7 @@ impl FontContext {
             let rf = self.custom_faces[idx].clone();
             if ch_opt.is_none_or(|ch| self.face_covers_char(rf.face_id, ch)) {
                 return Some(MatchedFace {
-                    cosmic_family: rf.cosmic_family_name,
+                    cosmic_family: Arc::from(rf.cosmic_family_name.as_str()),
                     db_weight: rf.db_weight,
                     db_style: rf.db_style,
                     face_id: rf.face_id,
@@ -303,14 +319,20 @@ fn index_system_families(font_system: &FontSystem) -> HashMap<String, Vec<System
     let mut map: HashMap<String, Vec<SystemFaceEntry>> = HashMap::new();
     for face in font_system.db().faces() {
         for (fam_name, _) in &face.families {
-            map.entry(fam_name.to_ascii_lowercase())
-                .or_default()
-                .push(SystemFaceEntry {
-                    face_id: face.id,
-                    family_name: fam_name.clone(),
-                    db_weight: face.weight.0,
-                    db_style: face.style,
-                });
+            let bucket = map.entry(fam_name.to_ascii_lowercase()).or_default();
+            let shared_name = bucket
+                .iter()
+                .find(|entry| entry.family_name.as_ref() == fam_name.as_str())
+                .map_or_else(
+                    || Arc::from(fam_name.as_str()),
+                    |entry| Arc::clone(&entry.family_name),
+                );
+            bucket.push(SystemFaceEntry {
+                face_id: face.id,
+                family_name: shared_name,
+                db_weight: face.weight.0,
+                db_style: face.style,
+            });
         }
     }
     map

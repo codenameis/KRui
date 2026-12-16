@@ -23,6 +23,9 @@ html, body, #krui-root {
     width: 100%;
     height: 100%;
     overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
 }
 #krui-root {
     position: fixed;
@@ -37,6 +40,7 @@ html, body, #krui-root {
 }
 *, *::before, *::after {
     box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
 }
 h1, h2, h3, h4, h5, h6, p, ul, ol, li, dl, dd, figure, blockquote, pre, fieldset, form, hr {
     margin: 0;
@@ -50,6 +54,14 @@ fieldset {
     border: none;
     min-width: 0;
 }
+button, [role="button"], label, nav, header {
+    user-select: none;
+    -webkit-user-select: none;
+}
+input, textarea, select, pre, code, [data-selectable] {
+    user-select: text;
+    -webkit-user-select: text;
+}
 button, input, select, textarea {
     font-family: inherit;
     font-size: inherit;
@@ -60,12 +72,12 @@ button, input, select, textarea {
     margin: 0;
     background: transparent;
 }
-button:focus, input:focus, select:focus, textarea:focus {
+:where(button, input, select, textarea, a):focus:not(:focus-visible) {
     outline: none;
 }
-button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
-    outline: none;
-    outline-width: 0px;
+:where(button, input, select, textarea, a):focus-visible {
+    outline: 2px solid var(--krui-focus-ring-color, #2563eb);
+    outline-offset: 1px;
 }
 a {
     color: inherit;

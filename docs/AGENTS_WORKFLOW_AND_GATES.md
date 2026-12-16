@@ -19,7 +19,8 @@
    - 프레임 예산: 120프레임 애니메이션 동안 relayout 0회(애니메이션이 실제로 돌았는지도 확인). 텍스트 변경 시 relayout 정확히 1회. 화면 전환 100회 스트레스 후 **모든** 런타임 카운트(signal, subscriber, scope, poller, frame 콜백, Taffy 노드, 노드 slab)가 여유분 없이 같을 것
    - 통제된 release 성능 측정(워밍업 후 중앙값/p99)이 예산 안에 들 것
    - 예제 전체 헤드리스 다중 프레임 실행
-3. **Compose**: 통과한 변경만 반영하고, 발견한 엣지 케이스는 회귀 테스트로 고정합니다.
+   - (기본 ON·무종속·런타임 토글) 스탠드얼론 `archgate scan . --diff --no-cache --format text`(필요 시 전체 점검 `archgate scan . --no-cache --format text`; `archgate` 미설치 시 스킵하며 저장소 내부에 설정·캐시 파일을 쓰지 않음). 작업 중간에 끄려면 `probe_krui.ps1 -SkipArchgate` 또는 `$env:KRUI_ARCHGATE = "0"`(`off`/`false`) 사용
+3. **Compose (Self-Repair)**: 기본 ON 상태에서 `cargo fmt`/`clippy`/`test` 및(설치·활성 시) `archgate scan . --diff --no-cache --format text`에서 지적된 변경 파일의 경계 위반·시그널 좌표를 자가 수리하고 게이트를 재실행한 뒤 통과분만 반영하며, 발견한 엣지 케이스는 회귀 테스트로 고정합니다. 사용자가 중간에 끄도록 지시한 경우 `-SkipArchgate` / `KRUI_ARCHGATE=0`으로 건너뛰고 다시 켜면 기본 동작으로 복귀합니다(KRui는 무종속 유지 — `.archgate/`·`boundaries.toml`·`justfile`·`.agents/hooks.json` 생성 금지).
 4. **리뷰 시 수정 범위 제한**: 코드 리뷰 요청 시 자동 코드 수정은 재현 시나리오가 명확한 `Critical`/`High` 실제 버그에 한해 원인 파일 내부에서만 최소 diff로 수행합니다. `Medium`/`Low` 및 구조·가독성 개선(모듈 분리·함수 추출·리팩터링)은 보고서에 제안으로만 남기고 별도 요청 시에만 수행합니다.
 
 ---

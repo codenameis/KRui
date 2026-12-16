@@ -182,9 +182,10 @@ impl DirectiveContext {
             self.reapplier_installed.set(true);
         }
         if let Some(node) = inner.node_mut(self.node_id) {
-            node.style.paint.transform.translate_x = x;
-            node.style.paint.transform.translate_y = y;
-            node.style.paint.transform.translate_z = z;
+            let t = &mut Rc::make_mut(&mut node.style).paint.transform;
+            t.translate_x = x;
+            t.translate_y = y;
+            t.translate_z = z;
         } else {
             return;
         }
@@ -200,9 +201,10 @@ impl DirectiveContext {
         };
         let mut inner = rc.borrow_mut();
         if let Some(node) = inner.node_mut(self.node_id) {
-            node.style.paint.transform.translate_x = 0.0;
-            node.style.paint.transform.translate_y = 0.0;
-            node.style.paint.transform.translate_z = 0.0;
+            let t = &mut Rc::make_mut(&mut node.style).paint.transform;
+            t.translate_x = 0.0;
+            t.translate_y = 0.0;
+            t.translate_z = 0.0;
             inner.mark_node_paint_only_dirty(self.node_id);
             inner.mark_restyle_pending();
             inner.style.mark_stylo_dirty();
@@ -218,25 +220,12 @@ impl DirectiveContext {
             return;
         };
         let mut inner = rc.borrow_mut();
-        if inner.node(self.node_id).is_none() {
-            return;
-        }
-        let mut next_classes = inner
-            .dom
-            .sparse()
-            .classes
-            .get(&self.node_id)
-            .cloned()
-            .unwrap_or_default();
-        if enabled {
-            if !next_classes.iter().any(|c| c == class_name) {
-                next_classes.push(class_name.to_string());
-            }
-        } else {
-            next_classes.retain(|c| c != class_name);
-        }
-        let refs: Vec<&str> = next_classes.iter().map(String::as_str).collect();
-        crate::view_tree::sync::set_element_classes_inner(&mut inner, self.node_id, &refs);
+        crate::view_tree::sync::toggle_element_class_inner(
+            &mut inner,
+            self.node_id,
+            class_name,
+            enabled,
+        );
     }
 
     /// Registers a one-shot cleanup callback run when this directive unmounts or re-runs on update.

@@ -18,10 +18,23 @@ impl ForReconcileHost for ViewTreeReconcileHost<'_> {
     const TRACKS_OWNED_SCOPES: bool = true;
 
     fn unmount_entry(&mut self, scope: Option<Scope>, nodes: Vec<Self::NodeId>) {
-        for nid in nodes {
-            self.0.unmount(nid);
-        }
+        self.0.unmount_batch(&nodes);
         if let Some(s) = scope {
+            s.dispose();
+        }
+    }
+
+    fn unmount_entries_batch(&mut self, entries: Vec<(Option<Scope>, Vec<Self::NodeId>)>) {
+        let mut all_nodes = Vec::with_capacity(entries.len());
+        let mut scopes = Vec::with_capacity(entries.len());
+        for (scope, nodes) in entries {
+            all_nodes.extend(nodes);
+            if let Some(s) = scope {
+                scopes.push(s);
+            }
+        }
+        self.0.unmount_batch(&all_nodes);
+        for s in scopes {
             s.dispose();
         }
     }

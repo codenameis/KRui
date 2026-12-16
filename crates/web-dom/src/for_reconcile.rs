@@ -19,9 +19,18 @@ impl ForReconcileHost for WebDomReconcileHost<'_> {
         if let Some(s) = scope {
             s.dispose();
         }
-        for nid in nodes {
-            self.0.remove_subtree(nid);
+        self.0.remove_subtrees_batch(&nodes);
+    }
+
+    fn unmount_entries_batch(&mut self, entries: Vec<(Option<Scope>, Vec<Self::NodeId>)>) {
+        let mut batch_nodes = Vec::with_capacity(entries.len());
+        for (scope, nodes) in entries {
+            if let Some(s) = scope {
+                s.dispose();
+            }
+            batch_nodes.extend(nodes);
         }
+        self.0.remove_subtrees_batch(&batch_nodes);
     }
 
     fn commit_anchor_nodes(

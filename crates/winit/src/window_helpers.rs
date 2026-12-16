@@ -197,6 +197,11 @@ impl ResizeCoalescer {
         self.pending.map(|_| self.last_flush + interval)
     }
 
+    /// Returns `true` when queued dimensions are eligible to flush for `interval`.
+    pub fn is_due(&self, now: Instant, interval: Duration) -> bool {
+        self.pending.is_some() && now.duration_since(self.last_flush) >= interval
+    }
+
     /// Consumes and returns the pending dimensions when `interval` has elapsed since the previous flush.
     pub fn take_if_due(&mut self, now: Instant, interval: Duration) -> Option<(u32, u32)> {
         let size = self.pending?;

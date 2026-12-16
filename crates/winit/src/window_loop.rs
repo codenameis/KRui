@@ -100,7 +100,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             .session
             .handle_key_down(&key_info, self.mods, event.repeat);
         self.sync_window_cursor_and_pointer_lock();
-        self.sync_and_redraw();
+        self.request_redraw_only();
     }
 
     fn handle_redraw(&mut self) {
@@ -166,7 +166,12 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         }
         self.sync_ime_only();
         if let Some(adapter) = &mut self.a11y_adapter {
-            adapter.update_if_active(|| self.session.tree.build_a11y_tree_update());
+            if !self.resize_coalescer.has_pending()
+                && self.session.tree.needs_a11y_update()
+                && !self.session.tree.has_active_ime_preedit()
+            {
+                adapter.update_if_active(|| self.session.tree.build_a11y_tree_update());
+            }
         }
         self.update_window_title_after_frame(frame_start.elapsed().as_micros());
     }
@@ -528,7 +533,7 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
                 self.session.reactive_session.enter(|| {
                     let _ = tree.dispatch_ime_event(ime_event_from_winit(ime_ev));
                 });
-                self.sync_and_redraw();
+                self.request_redraw_only();
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 self.handle_key_pressed(event)

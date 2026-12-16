@@ -202,11 +202,11 @@ fn apply_node_world_rect(
         node.role,
         SemanticRole::Button | SemanticRole::TextInput | SemanticRole::PasswordInput
     );
-    if width_changed && !is_single_line && node.cached_text_layout.is_some() {
-        node.cached_text_layout = None;
-        node.set_text_dirty(true);
-    }
+    let clear_text = width_changed && !is_single_line && node.cached_text_layout.is_some();
     node.world_rect = world;
+    if clear_text {
+        inner.dom.clear_cached_text_layout(node_id, None, true);
+    }
     (size_changed, geom_changed)
 }
 
@@ -340,5 +340,67 @@ fn finish_subtree_bounds_and_flags(
         if any_dirty {
             n.set_subtree_paint_dirty(true);
         }
+    }
+}
+
+/// Recomputes `node_id`'s visual bounds after a shadow/outline/blur repaint change and expands
+/// non-clipping ancestors' cached `subtree_visual_bounds` when needed.
+pub(crate) fn refresh_node_visual_bounds_upward(inner: &mut ViewTreeInner, node_id: NodeId) {
+    let Some((disp, world, paint, mut cur_parent, clips)) = inner.node(node_id).map(|n| {
+        (
+            n.style.layout.display,
+            n.world_rect,
+            n.style.paint,
+            n.parent,
+            n.style.layout.clips_overflow(),
+        )
+    }) else {
+        return;
+    };
+    let child_ids: Vec<NodeId> = inner
+        .node(node_id)
+        .map(|n| n.children.clone())
+        .unwrap_or_default();
+    let mut bounds_opt = compute_own_visual_bounds(disp, world, &paint);
+    if !clips {
+        for cid in child_ids {
+            let cb = inner.subtree_visual_bounds(cid);
+            if cb.width > 0.0 || cb.height > 0.0 || cb.x != 0.0 || cb.y != 0.0 {
+                union_rect_opt(&mut bounds_opt, cb);
+            }
+        }
+    }
+    let next_bounds = bounds_opt.unwrap_or(LayoutRect {
+        x: world.x,
+        y: world.y,
+        width: 0.0,
+        height: 0.0,
+    });
+    inner.set_subtree_visual_bounds(node_id, next_bounds);
+    let mut grow = next_bounds;
+    while let Some(pid) = cur_parent {
+        let Some((parent_clips, next_parent)) = inner
+            .node(pid)
+            .map(|p| (p.style.layout.clips_overflow(), p.parent))
+        else {
+            break;
+        };
+        if parent_clips {
+            break;
+        }
+        let pb = inner.subtree_visual_bounds(pid);
+        let mut merged = (pb.width > 0.0 || pb.height > 0.0).then_some(pb);
+        union_rect_opt(&mut merged, grow);
+        let updated = merged.unwrap_or(grow);
+        if (updated.x - pb.x).abs() < 0.01
+            && (updated.y - pb.y).abs() < 0.01
+            && (updated.width - pb.width).abs() < 0.01
+            && (updated.height - pb.height).abs() < 0.01
+        {
+            break;
+        }
+        inner.set_subtree_visual_bounds(pid, updated);
+        grow = updated;
+        cur_parent = next_parent;
     }
 }

@@ -154,6 +154,7 @@ fn render_chart3d_view(
     let on_pointer_move = ctrl.on_pointer_move.clone();
     let on_pointer_up = ctrl.on_pointer_up.clone();
     let on_wheel = ctrl.on_wheel.clone();
+    let on_pinch = ctrl.on_pinch.clone();
     let tooltip_x = ctrl.tooltip_x;
     let tooltip_y = ctrl.tooltip_y;
     let tooltip_opacity = ctrl.tooltip_opacity;
@@ -168,7 +169,7 @@ fn render_chart3d_view(
             </div>
             <div class="krui-chart-stage-3d" style="position: relative; width: 100%; min-height: 240px;">
                 <div id="charts-3d-gpu-slot" data-gpu-slot={gpu_slot_id} class="krui-chart-layer-data" style="position: absolute; left: 0px; top: 0px; width: 100%; height: 100%; pointer-events: none;"></div>
-                <canvas id="charts-3d-overlay" data-overlay={overlay_id} class="krui-chart-layer-overlay" style="position: absolute; left: 0px; top: 0px; width: 100%; height: 100%;" draw={overlay_draw} onpointerdown={on_pointer_down} onpointermove={on_pointer_move} onpointerup={on_pointer_up} onwheel={on_wheel} />
+                <canvas id="charts-3d-overlay" data-overlay={overlay_id} class="krui-chart-layer-overlay" style="position: absolute; left: 0px; top: 0px; width: 100%; height: 100%; touch-action: none;" draw={overlay_draw} onpointerdown={on_pointer_down} onpointermove={on_pointer_move} onpointerup={on_pointer_up} onwheel={on_wheel} onpinch={on_pinch} />
                 <div class="krui-chart-tooltip krui-chart-tooltip-dark" style="transform: translateX({tooltip_x}px) translateY({tooltip_y}px); opacity: {tooltip_opacity};">
                     <span class="krui-chart-tooltip-title">{tooltip_title}</span>
                     <for each={row in tooltip_items} key={row.id}>

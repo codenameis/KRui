@@ -143,7 +143,7 @@ fn parse_fn_pseudo_class<'i>(
             }) else {
                 return Err(());
             };
-            Ok(Some(PseudoClass::Has(rels)))
+            Ok(Some(PseudoClass::Has(super::HasSelectorList::new(rels))))
         }
         "nth-child" => parse_nth_child_fn(parser, atoms, false).map(Some),
         "nth-last-child" => parse_nth_child_fn(parser, atoms, true).map(Some),

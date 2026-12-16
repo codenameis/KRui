@@ -15,6 +15,7 @@ use crate::view_tree::{A11yId, NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect, DamageTrackingMode, DisplayMode, PositionMode};
+use std::rc::Rc;
 
 /// Minimum highlight box height (logical px).
 pub const MIN_TEXT_HIGHLIGHT_HEIGHT_PX: f32 = 12.0;
@@ -79,16 +80,19 @@ pub(crate) fn relayout_roots_if_dirty(
     viewport_h: u32,
 ) -> bool {
     let (vw, vh) = (viewport_w as f32, viewport_h as f32);
-    let had_pending_restyle = inner.style.needs_restyle();
     let viewport_changed = crate::view_tree::sync::sync_viewport_and_flush_restyle(inner, vw, vh);
     let mut did_relayout = run_layout_pass(inner, vw, vh);
-    if (did_relayout || viewport_changed || had_pending_restyle)
-        && (did_relayout
-            || inner.style.stylo().has_container_queries()
-            || inner.style.stylo().has_size_containers())
+    let container_type_changed = inner.style.take_container_type_changed();
+    if (did_relayout || viewport_changed || container_type_changed)
+        && (inner.style.stylo().has_container_queries()
+            || inner.style.stylo().has_size_containers()
+            || inner.style.has_tracked_size_containers())
     {
         for _ in 0..4 {
-            if !crate::view_tree::style_bridge::resolver::sync_container_sizes_and_restyle(inner) {
+            if !crate::view_tree::style_bridge::resolver::sync_container_sizes_and_restyle(
+                inner,
+                container_type_changed,
+            ) {
                 break;
             }
             did_relayout |= run_layout_pass(inner, vw, vh);
@@ -122,6 +126,7 @@ pub(crate) fn relayout_roots_if_dirty(
         crate::view_tree::style_bridge::content_visibility::capture_visible_remembered_sizes(inner);
     }
     if did_relayout {
+        inner.dirty.mark_a11y_dirty();
         crate::view_tree::transitions::seed_initial_transition_baselines(inner);
     }
     if inner.dom.has_pending_flip_origins() {
@@ -550,7 +555,7 @@ pub(super) fn emit_node_self_content_primitives(
         } else {
             f.effective_paint.text_color
         };
-        if let Some(style) = inner.node(f.node_id).map(|n| n.style) {
+        if let Some(style) = inner.node(f.node_id).map(|n| Rc::clone(&n.style)) {
             emit_node_text_primitives(
                 inner,
                 f.node_id,

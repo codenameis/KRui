@@ -22,9 +22,11 @@ pub use preview_holder::{
     PreviewMethodCallLog, PreviewMethodSpec, PreviewSlotConvertible,
 };
 
+use crate::events::{LongPressTarget, PinchTarget, SwipeTarget};
+use crate::gestures::{LongPressEvent, PinchEvent, SwipeEvent};
 use crate::{
-    CanvasDraw, ClickTarget, InputTarget, PointerEvent, PointerHandler, PointerTarget, WheelEvent,
-    WheelHandler, WheelTarget,
+    CanvasDraw, ClickTarget, InputTarget, LongPressHandler, PinchHandler, PointerEvent,
+    PointerHandler, PointerTarget, SwipeHandler, WheelEvent, WheelHandler, WheelTarget,
 };
 use krui_signals::{Computed, FastPathTransform, ReadSignal, Signal};
 use std::collections::HashMap;
@@ -107,15 +109,28 @@ impl PointerTarget for DynCommand {
     }
 }
 
-impl WheelTarget for DynCommand {
-    fn into_wheel_fn(self) -> Rc<dyn Fn(WheelEvent) -> bool> {
-        let cb = self.as_rc_fn();
-        Rc::new(move |_ev| {
-            cb();
-            false
-        })
-    }
+macro_rules! impl_bool_event_target_for_dyn_command {
+    ($($trait:ident :: $method:ident ($event:ty)),+ $(,)?) => {
+        $(
+            impl $trait for DynCommand {
+                fn $method(self) -> Rc<dyn Fn($event) -> bool> {
+                    let cb = self.as_rc_fn();
+                    Rc::new(move |_ev| {
+                        cb();
+                        false
+                    })
+                }
+            }
+        )+
+    };
 }
+
+impl_bool_event_target_for_dyn_command!(
+    WheelTarget::into_wheel_fn(WheelEvent),
+    SwipeTarget::into_swipe_fn(SwipeEvent),
+    PinchTarget::into_pinch_fn(PinchEvent),
+    LongPressTarget::into_long_press_fn(LongPressEvent),
+);
 
 /// Dynamically-typed runtime value used by the live preview interpreter (`preview` feature only).
 #[derive(Clone)]
@@ -142,6 +157,12 @@ pub enum Value {
     PointerHandler(PointerHandler),
     /// Rich viewport wheel handler (`WheelHandler`).
     WheelHandler(WheelHandler),
+    /// Gesture swipe handler (`SwipeHandler`).
+    SwipeHandler(SwipeHandler),
+    /// Gesture pinch handler (`PinchHandler`).
+    PinchHandler(PinchHandler),
+    /// Gesture long-press handler (`LongPressHandler`).
+    LongPressHandler(LongPressHandler),
     /// Compositor fast-path transform bundle (`FastPathTransform`).
     FastTransform(FastPathTransform),
     /// Unit return value (`()`).

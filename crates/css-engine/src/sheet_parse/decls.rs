@@ -388,38 +388,53 @@ fn is_known_css_property(name: &str) -> bool {
     KNOWN_CSS_PROPS.contains(&name)
 }
 
-/// Checks quickly whether a declaration value contains CSS viewport-percentage units (`vw`, `vh`, etc.).
-pub(crate) fn value_uses_viewport_units(raw: &str) -> bool {
+fn scan_value_unit_flags(raw: &str) -> (bool, bool, bool) {
     let bytes = raw.as_bytes();
-    for (i, w) in bytes.windows(2).enumerate() {
-        let is_unit_char = |a: u8, b: u8| {
-            a.eq_ignore_ascii_case(&b'v') && matches!(b.to_ascii_lowercase(), b'w' | b'h')
-        };
-        let prev_num = i > 0 && bytes[i - 1].is_ascii_digit();
-        if prev_num && is_unit_char(w[0], w[1]) {
-            let next_ok = bytes.get(i + 2).is_none_or(|b| !b.is_ascii_alphanumeric());
-            if next_ok {
-                return true;
-            }
+    let (mut has_w, mut has_h, mut has_cq) = (false, false, false);
+    for (i, b) in bytes.iter().enumerate() {
+        if i == 0 || !bytes[i - 1].is_ascii_digit() || !b.is_ascii_alphabetic() {
+            continue;
         }
-        if prev_num && matches!(w[0].to_ascii_lowercase(), b'd' | b's' | b'l') {
-            if let (Some(&b2), Some(&b3)) = (bytes.get(i + 1), bytes.get(i + 2)) {
-                if is_unit_char(b2, b3)
-                    && bytes.get(i + 3).is_none_or(|b| !b.is_ascii_alphanumeric())
-                {
-                    return true;
-                }
+        let tail = &bytes[i..];
+        let unit_len = tail.iter().take_while(|c| c.is_ascii_alphabetic()).count();
+        if !(2..=5).contains(&unit_len) {
+            continue;
+        }
+        if bytes
+            .get(i + unit_len)
+            .is_some_and(u8::is_ascii_alphanumeric)
+        {
+            continue;
+        }
+        match tail[..unit_len].to_ascii_lowercase().as_slice() {
+            b"vw" | b"dvw" | b"svw" | b"lvw" | b"vi" => has_w = true,
+            b"vh" | b"dvh" | b"svh" | b"lvh" | b"vb" => has_h = true,
+            b"vmin" | b"vmax" => {
+                has_w = true;
+                has_h = true;
             }
+            b"cqw" | b"cqi" | b"cqh" | b"cqb" | b"cqmin" | b"cqmax" => has_cq = true,
+            _ => {}
+        }
+        if has_w && has_h && has_cq {
+            break;
         }
     }
-    false
+    (has_w, has_h, has_cq)
 }
 
 /// Inspects a declaration list to update stylesheet metadata (`has_size_containers`, `uses_viewport_units`).
 pub(crate) fn scan_block_metadata(decls: &[RawDeclaration], flags: &mut SheetFlags) {
     for d in decls {
-        if !flags.uses_viewport_units() && value_uses_viewport_units(&d.value) {
-            flags.set_viewport_units();
+        let (has_w, has_h, has_cq) = scan_value_unit_flags(&d.value);
+        if has_w {
+            flags.set_viewport_w();
+        }
+        if has_h {
+            flags.set_viewport_h();
+        }
+        if has_cq {
+            flags.set_container_units();
         }
         if !flags.has_size_containers()
             && (d.name == "container-type" || d.name == "container")

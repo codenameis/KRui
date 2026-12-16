@@ -4,7 +4,10 @@ use super::{
     infer_value_kind, ActionMeta, CallError, DynCommand, DynInputHandler, DynSignal, FieldMeta,
     FieldRole, FieldValueKind, Value,
 };
-use crate::{CanvasDraw, PointerEvent, PointerHandler, WheelEvent, WheelHandler};
+use crate::{
+    CanvasDraw, LongPressEvent, LongPressHandler, PinchEvent, PinchHandler, PointerEvent,
+    PointerHandler, SwipeEvent, SwipeHandler, WheelEvent, WheelHandler,
+};
 use krui_signals::{Callback, Computed, FastPathTransform, Signal};
 use std::fmt;
 use std::rc::Rc;
@@ -23,6 +26,9 @@ impl fmt::Debug for Value {
             Self::CanvasDraw(_) => f.write_str("Value::CanvasDraw(..)"),
             Self::PointerHandler(_) => f.write_str("Value::PointerHandler(..)"),
             Self::WheelHandler(_) => f.write_str("Value::WheelHandler(..)"),
+            Self::SwipeHandler(_) => f.write_str("Value::SwipeHandler(..)"),
+            Self::PinchHandler(_) => f.write_str("Value::PinchHandler(..)"),
+            Self::LongPressHandler(_) => f.write_str("Value::LongPressHandler(..)"),
             Self::FastTransform(_) => f.write_str("Value::FastTransform(..)"),
             Self::Unit => f.write_str("Value::Unit"),
         }
@@ -63,6 +69,9 @@ impl fmt::Display for Value {
             Self::CanvasDraw(_) => f.write_str("[CanvasDraw]"),
             Self::PointerHandler(_) => f.write_str("[PointerHandler]"),
             Self::WheelHandler(_) => f.write_str("[WheelHandler]"),
+            Self::SwipeHandler(_) => f.write_str("[SwipeHandler]"),
+            Self::PinchHandler(_) => f.write_str("[PinchHandler]"),
+            Self::LongPressHandler(_) => f.write_str("[LongPressHandler]"),
             Self::FastTransform(_) => f.write_str("[FastTransform]"),
             Self::Unit => Ok(()),
         }
@@ -401,6 +410,56 @@ impl RegistryFieldExt for PointerHandler {
 impl RegistryFieldExt for WheelHandler {
     fn registry_field_get(&self) -> Option<Value> {
         Some(Value::WheelHandler(self.clone()))
+    }
+}
+
+impl RegistryFieldExt for Callback<SwipeEvent> {
+    fn registry_field_get(&self) -> Option<Value> {
+        let cb = *self;
+        Some(Value::SwipeHandler(SwipeHandler(Rc::new(move |ev| {
+            cb.emit(ev);
+            false
+        }))))
+    }
+}
+
+impl RegistryFieldExt for Callback<PinchEvent> {
+    fn registry_field_get(&self) -> Option<Value> {
+        let cb = *self;
+        Some(Value::PinchHandler(PinchHandler(Rc::new(move |ev| {
+            cb.emit(ev);
+            false
+        }))))
+    }
+}
+
+impl RegistryFieldExt for Callback<LongPressEvent> {
+    fn registry_field_get(&self) -> Option<Value> {
+        let cb = *self;
+        Some(Value::LongPressHandler(LongPressHandler(Rc::new(
+            move |ev| {
+                cb.emit(ev);
+                false
+            },
+        ))))
+    }
+}
+
+impl RegistryFieldExt for SwipeHandler {
+    fn registry_field_get(&self) -> Option<Value> {
+        Some(Value::SwipeHandler(self.clone()))
+    }
+}
+
+impl RegistryFieldExt for PinchHandler {
+    fn registry_field_get(&self) -> Option<Value> {
+        Some(Value::PinchHandler(self.clone()))
+    }
+}
+
+impl RegistryFieldExt for LongPressHandler {
+    fn registry_field_get(&self) -> Option<Value> {
+        Some(Value::LongPressHandler(self.clone()))
     }
 }
 

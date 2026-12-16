@@ -62,6 +62,7 @@ KRui는 **HTML/CSS 문법을 닮은 선언형 DSL(`.krui`)** 로 UI를 작성하
 1. **Propose**: 대상 크레이트·파일·데이터 흐름 선기술(비-아키텍처 수정은 1~3파일 이내).
 2. **Probe**: `.agents/skills/krui-harness2-loop/scripts/probe_krui.ps1` 및 `fmt`/`clippy`(default, `preview`, `web-dom`, `wasm32`)/`cargo test --workspace`/`krui-web`/`cargo tree`/IME/120fps·누수·예산 게이트 실행.
 3. **Compose**: 통과분 반영 및 회귀 테스트 고정(리뷰 시 자동 수정은 `Critical`/`High` 원인 파일 최소 diff로 제한).
+4. **Self-Repair (Zero-Dependency, Default ON / Runtime Toggle)**: 기본값은 **ON**이며 개발 후 `cargo fmt`/`clippy`/`test`(`probe_krui.ps1`)와 함께 `PATH`의 스탠드얼론 `archgate scan . --diff --no-cache --format text`를 실행해 변경 파일의 `file:line` 경계 위반 및 `audit` 시그널을 자가 수리한 뒤 완료합니다(`archgate` 미설치 시 스킵). 작업 중간에 사용자가 끄고 진행하라고 지시하면 저장소 파일을 수정·생성하지 않고 `probe_krui.ps1 -SkipArchgate` 또는 `KRUI_ARCHGATE=0`(`off`/`false`)으로 스킵하며, 다시 켜면 기본 동작으로 복귀합니다(KRui 내 `boundaries.toml`·`.archgate/`·`.agents/hooks.json`·`justfile` 생성 금지).
 
 ---
 

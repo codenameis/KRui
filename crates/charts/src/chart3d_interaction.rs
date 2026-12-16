@@ -8,9 +8,11 @@ use crate::theme::color_to_css;
 use crate::tooltip::{estimate_tooltip_card_size, TooltipItem};
 use krui_signals::batch;
 use krui_ui_types::{
-    prevent_default_wheel, PointerButton, PointerEvent, PointerHandler, Size, WheelEvent,
-    WheelHandler,
+    prevent_default_wheel, GesturePhase, PinchEvent, PinchHandler, PointerButton, PointerEvent,
+    PointerHandler, Size, WheelEvent, WheelHandler,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 
 pub(crate) fn build_3d_handlers(
     r: Refs3d,
@@ -224,4 +226,41 @@ fn compute_3d_hud_tooltip_pos(cursor: [f32; 2], size: Size, cw: f32, ch: f32) ->
 
 pub(crate) fn format_cam_badge(cam: &Camera3d) -> String {
     format!("Yaw {:.0}° · Pitch {:.0}°", cam.yaw_deg, cam.pitch_deg)
+}
+
+pub(crate) fn build_3d_pinch_handler(r: Refs3d) -> PinchHandler {
+    let last_center: Rc<Cell<Option<(f32, f32)>>> = Rc::new(Cell::new(None));
+    PinchHandler::new(move |ev: PinchEvent| {
+        match ev.phase {
+            GesturePhase::Start => {
+                last_center.set(Some((ev.center_x, ev.center_y)));
+                r.drag_state.set(None);
+            }
+            GesturePhase::Update => {
+                let mut cam = r.camera.get_untracked();
+                if ev.delta_scale.is_finite() && ev.delta_scale > 0.01 {
+                    cam.distance = (cam.distance / ev.delta_scale).clamp(1.55, 4.4);
+                }
+                if ev.center_x.is_finite() && ev.center_y.is_finite() {
+                    if let Some((px, py)) = last_center.get() {
+                        cam.yaw_deg = (cam.yaw_deg + (ev.center_x - px) * 0.35).rem_euclid(360.0);
+                        cam.pitch_deg =
+                            (cam.pitch_deg + (ev.center_y - py) * 0.35).clamp(5.0, 86.0);
+                    }
+                    last_center.set(Some((ev.center_x, ev.center_y)));
+                }
+                batch(move || {
+                    r.camera.set(cam);
+                    r.cam_status.set(format_cam_badge(&cam));
+                    r.tt_vis.set(false);
+                    r.tt_op.set(0.0);
+                    r.active_hit.set(None);
+                });
+            }
+            GesturePhase::End | GesturePhase::Cancel => {
+                last_center.set(None);
+            }
+        }
+        true
+    })
 }

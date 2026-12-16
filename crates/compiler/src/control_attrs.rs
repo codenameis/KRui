@@ -375,6 +375,9 @@ fn attach_element_events_and_attrs(node: &mut CompiledNode, attrs: ParsedElement
     node.on_pointer_move = attrs.on_pointer_move;
     node.on_context_menu = attrs.on_context_menu;
     node.on_wheel = attrs.on_wheel;
+    node.on_swipe = attrs.on_swipe;
+    node.on_pinch = attrs.on_pinch;
+    node.on_long_press = attrs.on_long_press;
     node.on_scroll = attrs.on_scroll;
     node.on_input = attrs.on_input;
     node.on_change = attrs.on_change;

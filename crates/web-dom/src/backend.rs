@@ -1,7 +1,10 @@
 //! Backend abstraction (`DomBackend`) decoupling `WebDomTree` reactivity from browser DOM APIs.
 
 use krui_style::ColorSchemePreference;
-use krui_ui_types::{CanvasCommand, PointerEvent, Size, SvgVectorTemplate, WheelEvent};
+use krui_ui_types::{
+    CanvasCommand, LongPressEvent, PinchEvent, PointerEvent, Size, SvgVectorTemplate, SwipeEvent,
+    WheelEvent,
+};
 use std::rc::Rc;
 
 /// Opaque DOM node identifier managed by a [`DomBackend`].
@@ -117,6 +120,12 @@ pub enum DomEventKind {
     ContextMenu,
     /// Wheel scroll (`wheel`, with negated Y delta matching KRui core).
     Wheel,
+    /// Multi-touch / touch fling `onswipe` gesture.
+    Swipe,
+    /// Multi-touch / Ctrl+wheel `onpinch` gesture.
+    Pinch,
+    /// Stationary hold `onlongpress` gesture.
+    LongPress,
     /// Scroll offset notification (`scroll`).
     Scroll,
     /// Form submit (`submit`, default prevented).
@@ -138,6 +147,12 @@ pub enum DomEventCallback {
     Pointer(Rc<dyn Fn(PointerEvent)>),
     /// Wheel payload callback (`wheel`), returning `true` to prevent default scrolling.
     Wheel(Rc<dyn Fn(WheelEvent) -> bool>),
+    /// Swipe gesture payload callback (`onswipe`).
+    Swipe(Rc<dyn Fn(SwipeEvent) -> bool>),
+    /// Pinch gesture payload callback (`onpinch`).
+    Pinch(Rc<dyn Fn(PinchEvent) -> bool>),
+    /// Long-press gesture payload callback (`onlongpress`).
+    LongPress(Rc<dyn Fn(LongPressEvent) -> bool>),
 }
 
 /// Platform abstraction for mutating live DOM trees, CSS rules, 2D `<canvas>`, and `<svg>` icons.

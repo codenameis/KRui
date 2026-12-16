@@ -67,7 +67,7 @@ impl LayoutEngine {
         let mut slots = SlotMap::new();
         let root_slot = LayoutNodeSlot::new(
             None,
-            LayoutStyle::default(),
+            None,
             Some(synthetic_root_layout_style(0.0, 0.0)),
             None,
         );
@@ -138,7 +138,7 @@ impl LayoutEngine {
     pub fn text_context(&self, node: NodeId) -> Option<&TextContext> {
         self.slots
             .get(node.into())
-            .and_then(|s| s.text_context.as_ref())
+            .and_then(|s| s.text_context.as_deref())
     }
 
     /// Returns `true` if `node`'s unrounded layout was updated during the latest layout pass.
@@ -179,7 +179,7 @@ impl LayoutEngine {
 
     /// Allocates a new leaf node using an explicit fallback [`LayoutStyle`] (without Stylo binding).
     pub fn create_node(&mut self, style: &LayoutStyle) -> NodeId {
-        let slot = LayoutNodeSlot::new(None, *style, None, None);
+        let slot = LayoutNodeSlot::new(None, Some(*style), None, None);
         let id = NodeId::from(self.slots.insert(slot));
         self.override_nodes.push(id);
         id
@@ -187,7 +187,7 @@ impl LayoutEngine {
 
     /// Allocates a new leaf node paired directly with a Stylo DOM node.
     pub fn create_stylo_node(&mut self, stylo_node: CssNodeId) -> NodeId {
-        let slot = LayoutNodeSlot::new(Some(stylo_node), LayoutStyle::default(), None, None);
+        let slot = LayoutNodeSlot::new(Some(stylo_node), None, None, None);
         NodeId::from(self.slots.insert(slot))
     }
 
@@ -197,7 +197,7 @@ impl LayoutEngine {
         style: &LayoutStyle,
         context: TextContext,
     ) -> NodeId {
-        let slot = LayoutNodeSlot::new(None, *style, None, Some(context));
+        let slot = LayoutNodeSlot::new(None, Some(*style), None, Some(context));
         let id = NodeId::from(self.slots.insert(slot));
         self.override_nodes.push(id);
         id
@@ -208,6 +208,9 @@ impl LayoutEngine {
         if let Some(slot) = self.slots.get_mut(node.into()) {
             if slot.stylo_node != stylo_node {
                 slot.stylo_node = stylo_node;
+                if stylo_node.is_none() && slot.fallback_style.is_none() {
+                    slot.fallback_style = Some(Box::default());
+                }
                 sync_override_membership_slot(&self.slots, &mut self.override_nodes, node);
                 self.mark_dirty(node);
             }
@@ -217,8 +220,11 @@ impl LayoutEngine {
     /// Sets an explicit [`LayoutStyle`] override on `node` (used by `LayoutSlot` and Tier-2 transitions).
     pub fn set_layout_override(&mut self, node: NodeId, style: LayoutStyle) {
         if let Some(slot) = self.slots.get_mut(node.into()) {
-            if slot.override_style.as_ref() != Some(&style) {
-                slot.override_style = Some(style);
+            if slot.override_style.as_deref() != Some(&style) {
+                match &mut slot.override_style {
+                    Some(existing) => **existing = style,
+                    None => slot.override_style = Some(Box::new(style)),
+                }
                 sync_override_membership_slot(&self.slots, &mut self.override_nodes, node);
                 self.mark_dirty(node);
             }
@@ -403,10 +409,13 @@ impl LayoutEngine {
         let Some(slot) = self.slots.get_mut(node.into()) else {
             return;
         };
-        if slot.fallback_style == *style {
+        if slot.fallback_style.as_deref() == Some(style) {
             return;
         }
-        slot.fallback_style = *style;
+        match &mut slot.fallback_style {
+            Some(existing) => **existing = *style,
+            None => slot.fallback_style = Some(Box::new(*style)),
+        }
         self.mark_dirty(node);
     }
 
@@ -425,11 +434,13 @@ impl LayoutEngine {
         let Some(slot) = self.slots.get_mut(node.into()) else {
             return false;
         };
-        let effective = context;
-        if slot.text_context == effective {
+        if slot.text_context.as_deref() == context.as_ref() {
             return false;
         }
-        slot.text_context = effective;
+        match (&mut slot.text_context, context) {
+            (Some(existing), Some(next)) => **existing = next,
+            (slot_ctx, next) => *slot_ctx = next.map(Box::new),
+        }
         if mark_dirty {
             self.mark_dirty(node);
             return true;

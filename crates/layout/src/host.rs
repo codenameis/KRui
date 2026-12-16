@@ -18,10 +18,10 @@ pub(crate) struct LayoutNodeSlot {
     pub(crate) last_recomputed_pass: u64,
     pub(crate) unrounded_changed: bool,
     pub(crate) last_round_origin: Option<(f32, f32)>,
-    pub(crate) text_context: Option<TextContext>,
+    pub(crate) text_context: Option<Box<TextContext>>,
     pub(crate) stylo_node: Option<CssNodeId>,
-    pub(crate) fallback_style: LayoutStyle,
-    pub(crate) override_style: Option<LayoutStyle>,
+    pub(crate) fallback_style: Option<Box<LayoutStyle>>,
+    pub(crate) override_style: Option<Box<LayoutStyle>>,
     pub(crate) content_visibility_skipped: bool,
     pub(crate) intrinsic_skip_size: (Option<f32>, Option<f32>),
 }
@@ -29,7 +29,7 @@ pub(crate) struct LayoutNodeSlot {
 impl LayoutNodeSlot {
     pub(crate) fn new(
         stylo_node: Option<CssNodeId>,
-        fallback_style: LayoutStyle,
+        fallback_style: Option<LayoutStyle>,
         override_style: Option<LayoutStyle>,
         text_context: Option<TextContext>,
     ) -> Self {
@@ -43,10 +43,10 @@ impl LayoutNodeSlot {
             last_recomputed_pass: 0,
             unrounded_changed: true,
             last_round_origin: None,
-            text_context,
+            text_context: text_context.map(Box::new),
             stylo_node,
-            fallback_style,
-            override_style,
+            fallback_style: fallback_style.map(Box::new),
+            override_style: override_style.map(Box::new),
             content_visibility_skipped: false,
             intrinsic_skip_size: (None, None),
         }
@@ -109,10 +109,10 @@ where
 
     fn layout_style_override(&self, node: NodeId) -> Option<&LayoutStyle> {
         let slot = self.slots.get(node.into())?;
-        if let Some(ref ov) = slot.override_style {
+        if let Some(ov) = slot.override_style.as_deref() {
             Some(ov)
         } else if slot.stylo_node.is_none() {
-            Some(&slot.fallback_style)
+            slot.fallback_style.as_deref()
         } else {
             None
         }
@@ -198,7 +198,23 @@ where
                 height: if h.is_finite() { h } else { 0.0 },
             };
         }
-        let ctx = slot.and_then(|s| s.text_context.as_ref());
+        let ctx = slot.and_then(|s| s.text_context.as_deref());
         measure_taffy_leaf(known_dimensions, available_space, ctx, self.measure)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LayoutNodeSlot;
+
+    #[test]
+    fn layout_node_slot_stays_compact() {
+        let size = std::mem::size_of::<LayoutNodeSlot>();
+        #[cfg(target_pointer_width = "64")]
+        assert!(
+            size <= 800,
+            "LayoutNodeSlot must stay compact (<= 800B), got {size}"
+        );
+        assert!(size > 0);
     }
 }

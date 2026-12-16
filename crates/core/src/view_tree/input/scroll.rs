@@ -172,7 +172,7 @@ pub(crate) fn compute_textarea_max_scroll_y(inner: &mut ViewTreeInner, nid: Node
     let Some((world_rect, style, text, cached_h)) = inner.node(nid).map(|n| {
         (
             n.world_rect,
-            n.style,
+            Rc::clone(&n.style),
             n.text.clone(),
             n.cached_text_layout.as_ref().map(|s| s.measured_height),
         )
