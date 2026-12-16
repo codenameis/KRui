@@ -55,6 +55,8 @@ pub(crate) struct StandardWindowHost<H: WindowEventHooks> {
     pub(crate) last_caret_activity: Instant,
     pub(crate) resize_coalescer: ResizeCoalescer,
     pub(crate) deferred_redraw_at: Option<Instant>,
+    pub(crate) pending_cursor_pos: Option<winit::dpi::PhysicalPosition<f64>>,
+    pub(crate) pending_wheel_delta: Option<(f32, f32)>,
     #[cfg(all(feature = "preview", debug_assertions))]
     pub(crate) last_hot_reload_check: Instant,
     #[cfg(all(feature = "preview", debug_assertions))]
@@ -83,6 +85,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     }
 
     fn handle_key_pressed(&mut self, event: KeyEvent) {
+        self.flush_pending_pointer_input();
         self.last_caret_activity = Instant::now();
         let key_info = key_info_from_winit(&event);
         let rs = self.session.reactive_session.clone();
@@ -101,6 +104,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     }
 
     fn handle_redraw(&mut self) {
+        self.flush_pending_pointer_input();
         let now = Instant::now();
         if let Some((rw, rh)) = self.resize_coalescer.take_pending(now) {
             self.apply_resize(rw, rh);
@@ -245,6 +249,96 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             );
         }
     }
+
+    fn compute_wait_flags(&mut self) -> (bool, bool, bool) {
+        let is_minimized = self.window.as_ref().is_some_and(|w| {
+            w.is_minimized() == Some(true)
+                || w.inner_size().width == 0
+                || w.inner_size().height == 0
+        });
+        let occluded = self.is_window_hidden || is_minimized;
+        let is_drag_autoscrolling =
+            self.is_left_mouse_down && self.session.tree.is_text_drag_selecting();
+        let has_anim = !occluded
+            && (self
+                .session
+                .reactive_session
+                .enter(|| self.session.clock.has_active_animations())
+                || self.session.tree.has_active_transitions()
+                || self.hooks.has_active_animations(&self.session)
+                || is_drag_autoscrolling);
+        #[cfg(all(feature = "preview", debug_assertions))]
+        let has_watcher = self
+            .hot_reloader
+            .as_ref()
+            .is_some_and(|w| w.needs_periodic_poll());
+        #[cfg(not(all(feature = "preview", debug_assertions)))]
+        let has_watcher = false;
+        (occluded, has_anim, has_watcher)
+    }
+
+    fn update_idle_pacing(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        tick_requested: bool,
+        now: Instant,
+        interval: std::time::Duration,
+    ) {
+        let is_input_focused = self.update_caret_blink(now);
+        let idle_since_input = now.duration_since(self.last_caret_activity);
+        let (occluded, has_anim, has_watcher) = self.compute_wait_flags();
+        let deferred_due = absorb_deferred_redraw(
+            &mut self.deferred_redraw_at,
+            self.session.tree.take_deferred_redraw_delay(),
+            now,
+        );
+        let paint_dirty = !occluded && self.session.tree.is_paint_dirty();
+        let pacing = self.options.pacing_mode;
+        let vsync_paced = self
+            .presenter
+            .as_ref()
+            .is_some_and(DesktopWindowPresenter::is_vsync_paced);
+        let anim_due = has_anim
+            && (pacing != FramePacingMode::DisplayNative
+                || vsync_paced
+                || now.duration_since(self.last_frame) >= interval);
+        if !tick_requested
+            && (paint_dirty
+                || anim_due
+                || (!occluded && deferred_due)
+                || (!occluded && pacing == FramePacingMode::Uncapped))
+        {
+            if let Some(win) = &self.window {
+                win.request_redraw();
+            }
+        }
+        let should_blink = !occluded
+            && is_input_focused
+            && self.is_window_focused
+            && idle_since_input < CARET_BLINK_IDLE_TIMEOUT;
+        let base_flow = crate::session::clamp_display_native_deadline(
+            compute_paced_idle_control_flow(
+                !occluded,
+                has_anim,
+                should_blink,
+                has_watcher,
+                pacing,
+                interval,
+                now,
+            ),
+            pacing,
+            has_anim,
+            self.last_frame,
+            interval,
+            now,
+        );
+        let flow = merge_resize_control_flow(base_flow, &self.resize_coalescer, interval);
+        let flow = merge_deadline_control_flow(
+            flow,
+            (!occluded).then_some(self.deferred_redraw_at).flatten(),
+        );
+        event_loop.set_control_flow(flow);
+    }
 }
 
 impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowHost<H> {
@@ -316,6 +410,7 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.flush_pending_pointer_input();
         let tick_effect = self.hooks.on_tick(&mut self.session);
         let tick_requested = tick_effect.is_some();
         self.apply_hook_effect(tick_effect);
@@ -324,18 +419,6 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
 
         let now = Instant::now();
         self.poll_preview_watcher_if_due(now);
-
-        let is_input_focused = self.update_caret_blink(now);
-        let idle_since_input = now.duration_since(self.last_caret_activity);
-
-        #[cfg(all(feature = "preview", debug_assertions))]
-        let has_watcher = self
-            .hot_reloader
-            .as_ref()
-            .is_some_and(|w| w.needs_periodic_poll());
-        #[cfg(not(all(feature = "preview", debug_assertions)))]
-        let has_watcher = false;
-
         let interval = active_monitor_interval(self.window.as_deref());
         if let Some((rw, rh)) = self.resize_coalescer.take_if_due(now, interval) {
             self.apply_resize(rw, rh);
@@ -343,68 +426,7 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
                 win.request_redraw();
             }
         }
-        let is_minimized = self.window.as_ref().is_some_and(|w| {
-            w.is_minimized() == Some(true)
-                || w.inner_size().width == 0
-                || w.inner_size().height == 0
-        });
-        let occluded = self.is_window_hidden || is_minimized;
-        let is_drag_autoscrolling =
-            self.is_left_mouse_down && self.session.tree.is_text_drag_selecting();
-        let has_anim = !occluded
-            && (self
-                .session
-                .reactive_session
-                .enter(|| self.session.clock.has_active_animations())
-                || self.session.tree.has_active_transitions()
-                || self.hooks.has_active_animations(&self.session)
-                || is_drag_autoscrolling);
-        let deferred_due = absorb_deferred_redraw(
-            &mut self.deferred_redraw_at,
-            self.session.tree.take_deferred_redraw_delay(),
-            now,
-        );
-        let paint_dirty = !occluded && self.session.tree.is_paint_dirty();
-        let pacing = self.options.pacing_mode;
-        let anim_due = has_anim
-            && (pacing != FramePacingMode::DisplayNative
-                || now.duration_since(self.last_frame) >= interval);
-        if !tick_requested
-            && (paint_dirty
-                || anim_due
-                || (!occluded && deferred_due)
-                || (!occluded && pacing == FramePacingMode::Uncapped))
-        {
-            if let Some(win) = &self.window {
-                win.request_redraw();
-            }
-        }
-        let should_blink = !occluded
-            && is_input_focused
-            && self.is_window_focused
-            && idle_since_input < CARET_BLINK_IDLE_TIMEOUT;
-        let base_flow = crate::session::clamp_display_native_deadline(
-            compute_paced_idle_control_flow(
-                !occluded,
-                has_anim,
-                should_blink,
-                has_watcher,
-                pacing,
-                interval,
-                now,
-            ),
-            pacing,
-            has_anim,
-            self.last_frame,
-            interval,
-            now,
-        );
-        let flow = merge_resize_control_flow(base_flow, &self.resize_coalescer, interval);
-        let flow = merge_deadline_control_flow(
-            flow,
-            (!occluded).then_some(self.deferred_redraw_at).flatten(),
-        );
-        event_loop.set_control_flow(flow);
+        self.update_idle_pacing(event_loop, tick_requested, now, interval);
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: KruiWinitEvent) {
@@ -481,6 +503,7 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
                 self.handle_coalesced_resize(size.width, size.height);
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.flush_pending_pointer_input();
                 self.session.set_scale_factor(scale_factor);
                 self.ime_cache.invalidate_cursor_area();
                 if let Some(size) = self.window.as_ref().map(|w| w.inner_size()) {
@@ -490,15 +513,16 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
                 self.sync_and_redraw();
             }
             WindowEvent::ModifiersChanged(mods) => self.mods = mods_from_winit(&mods),
-            WindowEvent::CursorMoved { position, .. } => self.handle_cursor_moved(position),
+            WindowEvent::CursorMoved { position, .. } => self.queue_cursor_moved(position),
             WindowEvent::CursorLeft { .. } => self.handle_cursor_left(),
-            WindowEvent::MouseWheel { delta, .. } => self.handle_mouse_wheel(delta),
+            WindowEvent::MouseWheel { delta, .. } => self.queue_mouse_wheel(delta),
             WindowEvent::MouseInput { state, button, .. } => {
                 self.handle_mouse_button(button, state == ElementState::Pressed);
             }
             WindowEvent::Touch(touch) => self.handle_touch_event(touch),
             WindowEvent::Focused(focused) => self.handle_focus_change(focused),
             WindowEvent::Ime(ime_ev) => {
+                self.flush_pending_pointer_input();
                 self.last_caret_activity = Instant::now();
                 let tree = &mut self.session.tree;
                 self.session.reactive_session.enter(|| {

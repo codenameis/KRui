@@ -206,4 +206,8 @@ impl DesktopWindowPresenter {
             Self::Softbuffer(p) => p.present_scene_damaged(scene, dirty, scroll_shifts),
         }
     }
+
+    pub(crate) fn is_vsync_paced(&self) -> bool {
+        matches!(self, Self::Wgpu(p) if p.is_vsync_paced())
+    }
 }

@@ -187,6 +187,15 @@ impl WindowSurfacePresenter {
         }
     }
 
+    /// Returns `true` when the active swapchain present mode synchronizes to display VSync.
+    #[must_use]
+    pub fn is_vsync_paced(&self) -> bool {
+        matches!(
+            self.config.present_mode,
+            wgpu::PresentMode::Fifo | wgpu::PresentMode::FifoRelaxed | wgpu::PresentMode::AutoVsync
+        )
+    }
+
     /// Returns the shared `Arc<GpuContext>` backing this window presenter.
     pub fn gpu_context(&self) -> &Arc<GpuContext> {
         &self.context
@@ -483,6 +492,6 @@ fn build_surface_config(
             .copied()
             .unwrap_or(wgpu::CompositeAlphaMode::Auto),
         view_formats: vec![],
-        desired_maximum_frame_latency: 2,
+        desired_maximum_frame_latency: 1,
     })
 }

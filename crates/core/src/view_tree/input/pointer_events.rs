@@ -384,8 +384,18 @@ impl ViewTree {
         }
         let chain = {
             let inner = self.inner.borrow();
-            let start = crate::view_tree::hit_test::hit_test_any_node(&inner, x, y);
-            collect_wheel_handlers(&inner, start, (x, y), (delta_x, delta_y), mods)
+            if inner
+                .dom
+                .sparse()
+                .listeners
+                .values()
+                .any(|l| l.on_wheel.is_some())
+            {
+                let start = crate::view_tree::hit_test::hit_test_any_node(&inner, x, y);
+                collect_wheel_handlers(&inner, start, (x, y), (delta_x, delta_y), mods)
+            } else {
+                Vec::new()
+            }
         };
         for (cb, ev) in chain {
             let (ret, flag_prevented) = scope_prevent_default_wheel(|| batch(|| cb(ev)));

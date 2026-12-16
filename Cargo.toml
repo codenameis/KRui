@@ -67,6 +67,7 @@ resolver = "2"
 members = [
     ".",
     "apps/showcase",
+    "apps/css-stress-bench",
     "crates/signals",
     "crates/style",
     "crates/ui-types",

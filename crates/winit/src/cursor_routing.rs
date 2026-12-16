@@ -11,6 +11,36 @@ use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{MouseButton, MouseScrollDelta};
 use winit::window::CursorGrabMode;
 
+pub(crate) const WHEEL_LINE_STEP_PX: f32 = 40.0;
+
+#[inline]
+pub(crate) fn wheel_delta_to_logical(delta: MouseScrollDelta, scale_factor: f64) -> (f32, f32) {
+    match delta {
+        MouseScrollDelta::LineDelta(x, y) => (x * WHEEL_LINE_STEP_PX, y * WHEEL_LINE_STEP_PX),
+        MouseScrollDelta::PixelDelta(pos) => {
+            let l = pos.to_logical::<f32>(scale_factor);
+            (l.x, l.y)
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn accumulate_wheel_delta(pending: Option<(f32, f32)>, next: (f32, f32)) -> (f32, f32) {
+    match pending {
+        Some((px, py)) => (px + next.0, py + next.1),
+        None => next,
+    }
+}
+
+#[inline]
+pub(crate) fn should_skip_redundant_cursor_move(
+    pointer_captured: bool,
+    prev_pos: (f32, f32),
+    cur_pos: (f32, f32),
+) -> bool {
+    !pointer_captured && is_same_logical_pos(prev_pos, cur_pos)
+}
+
 impl<H: WindowEventHooks> StandardWindowHost<H> {
     fn current_ime_content_origin(&self) -> (f32, f32) {
         #[cfg(all(feature = "preview", debug_assertions))]
@@ -162,11 +192,42 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         self.map_cursor_to_tree()
     }
 
+    pub(crate) fn queue_cursor_moved(&mut self, position: PhysicalPosition<f64>) {
+        self.pending_cursor_pos = Some(position);
+    }
+
+    pub(crate) fn queue_mouse_wheel(&mut self, delta: MouseScrollDelta) {
+        self.flush_pending_cursor_move();
+        let next = wheel_delta_to_logical(delta, self.session.scale_factor);
+        self.pending_wheel_delta = Some(accumulate_wheel_delta(self.pending_wheel_delta, next));
+    }
+
+    pub(crate) fn flush_pending_cursor_move(&mut self) {
+        if let Some(position) = self.pending_cursor_pos.take() {
+            self.handle_cursor_moved(position);
+        }
+    }
+
+    pub(crate) fn flush_pending_wheel(&mut self) {
+        if let Some((dx, dy)) = self.pending_wheel_delta.take() {
+            self.dispatch_wheel_delta(dx, dy);
+        }
+    }
+
+    pub(crate) fn flush_pending_pointer_input(&mut self) {
+        self.flush_pending_cursor_move();
+        self.flush_pending_wheel();
+    }
+
     pub(crate) fn handle_cursor_moved(&mut self, position: PhysicalPosition<f64>) {
         let prev_pos = self.cursor_pos;
         let logical = position.to_logical::<f32>(self.session.scale_factor);
         self.cursor_pos = (logical.x, logical.y);
         if self.pointer_lock_active {
+            return;
+        }
+        let pointer_captured = self.is_left_mouse_down || self.hook_has_pointer_capture();
+        if should_skip_redundant_cursor_move(pointer_captured, prev_pos, self.cursor_pos) {
             return;
         }
         let mapped = self.map_cursor_for_capture_or_hover();
@@ -217,6 +278,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     }
 
     pub(crate) fn handle_cursor_left(&mut self) {
+        self.flush_pending_pointer_input();
         if self.pointer_lock_active {
             return;
         }
@@ -233,14 +295,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         self.sync_window_cursor_and_pointer_lock();
     }
 
-    pub(crate) fn handle_mouse_wheel(&mut self, delta: MouseScrollDelta) {
-        let (dx, dy) = match delta {
-            MouseScrollDelta::LineDelta(x, y) => (x * 28.0, y * 28.0),
-            MouseScrollDelta::PixelDelta(pos) => {
-                let l = pos.to_logical::<f32>(self.session.scale_factor);
-                (l.x, l.y)
-            }
-        };
+    pub(crate) fn dispatch_wheel_delta(&mut self, dx: f32, dy: f32) {
         if let Some((mx, my)) = self.map_cursor_to_tree() {
             let rs = self.session.reactive_session.clone();
             if let Some(hook_effect) = rs.enter(|| {
@@ -301,6 +356,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     }
 
     pub(crate) fn handle_mouse_button(&mut self, button: MouseButton, pressed: bool) {
+        self.flush_pending_pointer_input();
         let Some(code) = mouse_button_code(button) else {
             return;
         };
@@ -385,6 +441,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     }
 
     pub(crate) fn handle_focus_change(&mut self, focused: bool) {
+        self.flush_pending_pointer_input();
         self.is_window_focused = focused;
         if focused {
             self.last_caret_activity = std::time::Instant::now();
@@ -408,6 +465,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     }
 
     pub(crate) fn handle_touch_event(&mut self, touch: winit::event::Touch) {
+        self.flush_pending_pointer_input();
         let now = std::time::Instant::now();
         let dt = now
             .duration_since(self.last_touch_time)
@@ -451,11 +509,15 @@ fn is_same_logical_pos(a: (f32, f32), b: (f32, f32)) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{button_capture_bit, is_same_logical_pos};
+    use super::{
+        accumulate_wheel_delta, button_capture_bit, is_same_logical_pos,
+        should_skip_redundant_cursor_move, wheel_delta_to_logical, WHEEL_LINE_STEP_PX,
+    };
     use crate::session::EngineSession;
     use crate::window_helpers::WindowEventHooks;
     use krui_core::RenderBackendPreference;
     use krui_signals::{ReactiveSession, Signal};
+    use winit::event::MouseScrollDelta;
 
     struct CancelHook(bool, Signal<i32>);
 
@@ -498,5 +560,24 @@ mod tests {
     fn same_logical_pos_suppresses_zero_delta_moves() {
         assert!(is_same_logical_pos((100.0, 200.0), (100.0, 200.0)));
         assert!(!is_same_logical_pos((100.0, 200.0), (100.5, 200.0)));
+    }
+
+    #[test]
+    fn wheel_line_step_and_coalescing_helpers_behave_expectedly() {
+        assert!((WHEEL_LINE_STEP_PX - 40.0).abs() < f32::EPSILON);
+        let d1 = wheel_delta_to_logical(MouseScrollDelta::LineDelta(0.0, -3.0), 1.0);
+        assert_eq!(d1, (0.0, -120.0));
+        let d2 = accumulate_wheel_delta(Some(d1), (0.0, -40.0));
+        assert_eq!(d2, (0.0, -160.0));
+        assert!(should_skip_redundant_cursor_move(
+            false,
+            (50.0, 60.0),
+            (50.0, 60.0)
+        ));
+        assert!(!should_skip_redundant_cursor_move(
+            true,
+            (50.0, 60.0),
+            (50.0, 60.0)
+        ));
     }
 }

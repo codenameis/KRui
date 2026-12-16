@@ -296,13 +296,7 @@ fn dispatch_managed_window_event(mw: &mut ManagedWindow, event: WindowEvent) {
 }
 
 fn handle_managed_wheel(mw: &mut ManagedWindow, delta: MouseScrollDelta) {
-    let (dx, dy) = match delta {
-        MouseScrollDelta::LineDelta(x, y) => (x * 28.0, y * 28.0),
-        MouseScrollDelta::PixelDelta(p) => {
-            let l = p.to_logical::<f32>(mw.session.scale_factor);
-            (l.x, l.y)
-        }
-    };
+    let (dx, dy) = crate::cursor_routing::wheel_delta_to_logical(delta, mw.session.scale_factor);
     let (cx, cy) = mw.cursor_pos;
     let mods = mw.mods;
     let tree = &mut mw.session.tree;
@@ -391,8 +385,13 @@ fn step_managed_window_wait(mw: &mut ManagedWindow, now: Instant) -> ControlFlow
         now,
     );
     let dirty = !is_min && mw.session.tree.is_paint_dirty();
+    let vsync_paced = mw
+        .presenter
+        .as_ref()
+        .is_some_and(DesktopWindowPresenter::is_vsync_paced);
     let anim_due = has_anim
         && (mw.pacing_mode != FramePacingMode::DisplayNative
+            || vsync_paced
             || now.duration_since(mw.last_frame) >= interval);
     if dirty
         || anim_due

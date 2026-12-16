@@ -1,0 +1,19 @@
+[package]
+name = "krui-css-stress-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Official cssparser CSS engine and live scroll/input stress benchmark app for KRui"
+
+[[bin]]
+name = "krui-css-stress-bench"
+path = "src/main.rs"
+
+[dependencies]
+krui = { path = "../.." }
+krui-css-engine = { workspace = true }
+krui-style = { workspace = true }
+
+[lints]
+workspace = true

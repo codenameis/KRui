@@ -20,13 +20,60 @@ thread_local! {
     static LOCAL_FUTURE_SPAWNER: Cell<Option<LocalFutureSpawner>> = const { Cell::new(None) };
 }
 
+struct SessionBoundFuture {
+    session: crate::ReactiveSession,
+    inner: Option<Pin<Box<dyn Future<Output = ()>>>>,
+}
+
+impl Future for SessionBoundFuture {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let this = self.as_mut().get_mut();
+        let session = this.session.clone();
+        session.enter(|| {
+            let Some(fut) = this.inner.as_mut() else {
+                return Poll::Ready(());
+            };
+            match fut.as_mut().poll(cx) {
+                Poll::Ready(()) => {
+                    this.inner = None;
+                    Poll::Ready(())
+                }
+                Poll::Pending => Poll::Pending,
+            }
+        })
+    }
+}
+
+impl Drop for SessionBoundFuture {
+    fn drop(&mut self) {
+        if let Some(inner) = self.inner.take() {
+            let session = self.session.clone();
+            session.enter(|| drop(inner));
+        }
+    }
+}
+
+fn spawn_in_current_session(fut: Pin<Box<dyn Future<Output = ()>>>) {
+    if let Some(spawner) = LOCAL_FUTURE_SPAWNER.with(Cell::get) {
+        let session = crate::ReactiveSession::current();
+        spawner(Box::pin(SessionBoundFuture {
+            session,
+            inner: Some(fut),
+        }));
+    }
+}
+
 /// Registers a host-provided single-threaded local future executor (used by `krui-web` on `wasm32`).
 pub fn register_local_future_spawner(spawner: LocalFutureSpawner) {
     LOCAL_FUTURE_SPAWNER.with(|slot| slot.set(Some(spawner)));
 }
 
 pub(crate) fn current_local_future_spawner() -> Option<LocalFutureSpawner> {
-    LOCAL_FUTURE_SPAWNER.with(Cell::get)
+    LOCAL_FUTURE_SPAWNER
+        .with(Cell::get)
+        .map(|_| spawn_in_current_session as LocalFutureSpawner)
 }
 
 struct ResourceWaker {
@@ -397,5 +444,135 @@ fn take_slot_if_gen<T>(slot: &ActiveFutureSlot<T>, target_gen: u64) -> Option<In
         guard.take()
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ReactiveSession;
+    use std::task::Waker;
+
+    thread_local! {
+        static TEST_SPAWNED_FUTURES: RefCell<Vec<Pin<Box<dyn Future<Output = ()>>>>> =
+            const { RefCell::new(Vec::new()) };
+    }
+
+    fn enqueue_test_future(fut: Pin<Box<dyn Future<Output = ()>>>) {
+        TEST_SPAWNED_FUTURES.with(|q| q.borrow_mut().push(fut));
+    }
+
+    struct LocalSpawnerGuard(Option<LocalFutureSpawner>);
+
+    impl LocalSpawnerGuard {
+        fn install() -> Self {
+            TEST_SPAWNED_FUTURES.with(|q| q.borrow_mut().clear());
+            let prev = LOCAL_FUTURE_SPAWNER.with(|s| s.replace(Some(enqueue_test_future)));
+            Self(prev)
+        }
+    }
+
+    impl Drop for LocalSpawnerGuard {
+        fn drop(&mut self) {
+            let prev = self.0.take();
+            LOCAL_FUTURE_SPAWNER.with(|s| s.set(prev));
+            TEST_SPAWNED_FUTURES.with(|q| q.borrow_mut().clear());
+        }
+    }
+
+    fn drain_test_futures_once() {
+        let mut futs = TEST_SPAWNED_FUTURES.with(|q| std::mem::take(&mut *q.borrow_mut()));
+        let waker = Waker::noop();
+        let mut cx = Context::from_waker(waker);
+        futs.retain_mut(|f| f.as_mut().poll(&mut cx).is_pending());
+        if !futs.is_empty() {
+            TEST_SPAWNED_FUTURES.with(|q| q.borrow_mut().extend(futs));
+        }
+    }
+
+    #[test]
+    fn local_spawner_reenters_isolated_session_for_resource_outside_enter() {
+        let _guard = LocalSpawnerGuard::install();
+        let sess = ReactiveSession::new();
+        let (root_res, child_res) = sess.enter(|| {
+            let r1 = Resource::new(
+                || (),
+                |()| {
+                    let polled = Rc::new(Cell::new(false));
+                    std::future::poll_fn(move |_| {
+                        if polled.replace(true) {
+                            Poll::Ready(42_u32)
+                        } else {
+                            Poll::Pending
+                        }
+                    })
+                },
+            );
+            let child = Scope::new();
+            let r2 = child.resource(
+                || (),
+                |()| {
+                    let polled = Rc::new(Cell::new(false));
+                    std::future::poll_fn(move |_| {
+                        if polled.replace(true) {
+                            Poll::Ready(99_u32)
+                        } else {
+                            Poll::Pending
+                        }
+                    })
+                },
+            );
+            (r1, r2)
+        });
+
+        sess.enter(|| {
+            assert_eq!(root_res.get(), None);
+            assert!(root_res.is_loading());
+            assert_eq!(child_res.get(), None);
+            assert!(child_res.is_loading());
+        });
+
+        // Simulate JS microtask polling when SESSION_STACK is empty (outside `sess.enter`).
+        drain_test_futures_once();
+
+        sess.enter(|| {
+            assert_eq!(root_res.get(), Some(42));
+            assert!(!root_res.is_loading());
+            assert_eq!(child_res.get(), Some(99));
+            assert!(!child_res.is_loading());
+        });
+    }
+
+    #[test]
+    fn local_spawner_reenters_isolated_session_for_signals_and_effects() {
+        let _guard = LocalSpawnerGuard::install();
+        let sess = ReactiveSession::new();
+        let observed = Rc::new(Cell::new(0_u32));
+        let observed_eff = Rc::clone(&observed);
+
+        let sig = sess.enter(|| {
+            let s = Signal::new(1_u32);
+            let _ = Effect::new(move || {
+                observed_eff.set(s.get());
+            });
+            let spawner = current_local_future_spawner().expect("test spawner installed");
+            let polled = Rc::new(Cell::new(false));
+            spawner(Box::pin(std::future::poll_fn(move |_| {
+                if polled.replace(true) {
+                    s.set(77);
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                }
+            })));
+            s
+        });
+
+        assert_eq!(observed.get(), 1);
+        drain_test_futures_once();
+        assert_eq!(observed.get(), 1);
+        drain_test_futures_once();
+        assert_eq!(observed.get(), 77);
+        assert_eq!(sess.enter(|| sig.get()), 77);
     }
 }

@@ -96,6 +96,8 @@ pub fn run_app_window_with_options<H: WindowEventHooks>(
         last_caret_activity: now,
         resize_coalescer: ResizeCoalescer::new(now),
         deferred_redraw_at: None,
+        pending_cursor_pos: None,
+        pending_wheel_delta: None,
         #[cfg(all(feature = "preview", debug_assertions))]
         last_hot_reload_check: now,
         #[cfg(all(feature = "preview", debug_assertions))]

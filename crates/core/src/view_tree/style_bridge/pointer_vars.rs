@@ -382,20 +382,40 @@ pub(crate) fn update_hover_pointer_coords(
     x: f32,
     y: f32,
 ) {
-    let mut active_chain = Vec::with_capacity(8);
+    let mut active_hover_users = Vec::new();
     let mut cur = hovered;
     for _ in 0..64 {
         let Some(cid) = cur else { break };
-        active_chain.push(cid);
+        if node_or_pseudo_uses_hover_pointer(inner, cid) {
+            active_hover_users.push(cid);
+        }
         cur = inner.node(cid).and_then(|n| n.parent);
     }
+    let has_any_hover_entry = inner
+        .dom
+        .sparse()
+        .pseudo_pointer
+        .values()
+        .any(|e| e.hover_pointer_xy.is_some());
+    if !has_any_hover_entry && active_hover_users.is_empty() {
+        return;
+    }
+    if has_any_hover_entry {
+        clear_stale_hover_pointer_coords(inner, &active_hover_users);
+    }
+    for cid in active_hover_users {
+        update_single_hover_pointer_coord(inner, cid, x, y);
+    }
+}
+
+fn clear_stale_hover_pointer_coords(inner: &mut ViewTreeInner, active_hover_users: &[NodeId]) {
     let stale: Vec<NodeId> = inner
         .dom
         .sparse()
         .pseudo_pointer
         .iter()
         .filter_map(|(&id, e)| {
-            (e.hover_pointer_xy.is_some() && !active_chain.contains(&id)).then_some(id)
+            (e.hover_pointer_xy.is_some() && !active_hover_users.contains(&id)).then_some(id)
         })
         .collect();
     for id in stale {
@@ -406,16 +426,25 @@ pub(crate) fn update_hover_pointer_coords(
             sync_effective_inline_style(inner, id);
         }
     }
-    for cid in active_chain {
-        let (aff, rect) = effective_node_world_matrix_and_rect(inner, cid);
-        if let Some(inv) = aff.inverse() {
-            let (lx, ly) = inv.transform_point(x, y);
-            let next_xy = (lx - rect.x, ly - rect.y);
-            inner.ensure_pseudo_pointer(cid).hover_pointer_xy = Some(next_xy);
-            if node_or_pseudo_uses_hover_pointer(inner, cid) {
-                sync_effective_inline_style(inner, cid);
-            }
-        }
+}
+
+fn update_single_hover_pointer_coord(inner: &mut ViewTreeInner, cid: NodeId, x: f32, y: f32) {
+    let (aff, rect) = effective_node_world_matrix_and_rect(inner, cid);
+    let Some(inv) = aff.inverse() else {
+        return;
+    };
+    let (lx, ly) = inv.transform_point(x, y);
+    let next_xy = (lx - rect.x, ly - rect.y);
+    let unchanged = inner
+        .dom
+        .sparse()
+        .pseudo_pointer
+        .get(&cid)
+        .and_then(|e| e.hover_pointer_xy)
+        .is_some_and(|(px, py)| (px - next_xy.0).abs() < 1e-3 && (py - next_xy.1).abs() < 1e-3);
+    if !unchanged {
+        inner.ensure_pseudo_pointer(cid).hover_pointer_xy = Some(next_xy);
+        sync_effective_inline_style(inner, cid);
     }
 }
 

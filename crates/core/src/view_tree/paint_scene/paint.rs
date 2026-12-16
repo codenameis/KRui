@@ -79,11 +79,13 @@ pub(crate) fn relayout_roots_if_dirty(
     viewport_h: u32,
 ) -> bool {
     let (vw, vh) = (viewport_w as f32, viewport_h as f32);
-    let _ = crate::view_tree::sync::sync_viewport_and_flush_restyle(inner, vw, vh);
+    let had_pending_restyle = inner.style.needs_restyle();
+    let viewport_changed = crate::view_tree::sync::sync_viewport_and_flush_restyle(inner, vw, vh);
     let mut did_relayout = run_layout_pass(inner, vw, vh);
-    if did_relayout
-        || inner.style.stylo().has_container_queries()
-        || inner.style.stylo().has_size_containers()
+    if (did_relayout || viewport_changed || had_pending_restyle)
+        && (did_relayout
+            || inner.style.stylo().has_container_queries()
+            || inner.style.stylo().has_size_containers())
     {
         for _ in 0..4 {
             if !crate::view_tree::style_bridge::resolver::sync_container_sizes_and_restyle(inner) {
