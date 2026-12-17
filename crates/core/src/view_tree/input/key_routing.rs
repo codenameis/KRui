@@ -132,6 +132,10 @@ pub enum KeyInfo {
 }
 
 /// Focus and IME snapshot passed to [`route_key`].
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Public key-routing snapshot exposes independent input focus and IME capability flags"
+)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FocusState {
     pub is_input_focused: bool,

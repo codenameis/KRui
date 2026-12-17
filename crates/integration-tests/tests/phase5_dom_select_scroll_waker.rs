@@ -370,11 +370,11 @@ fn verify_textarea_caret_and_glyphs_strictly_clipped(
     );
 }
 
-struct CountingWaker(Arc<AtomicUsize>, mpsc::Sender<()>);
+struct CountingWaker(Arc<AtomicUsize>, mpsc::SyncSender<()>);
 impl UiWaker for CountingWaker {
     fn wake(&self) {
         self.0.fetch_add(1, Ordering::SeqCst);
-        let _ = self.1.send(());
+        let _ = self.1.try_send(());
     }
 }
 
@@ -382,7 +382,7 @@ impl UiWaker for CountingWaker {
 fn phase5_ui_waker_async_wakeup_and_zero_poll_idle_control_flow() {
     reset_reactive_runtime();
     let wake_count = Arc::new(AtomicUsize::new(0));
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = mpsc::sync_channel(16);
     set_ui_waker(Some(Arc::new(CountingWaker(wake_count.clone(), tx))));
 
     let mut session = EngineSession::new(320, 200, RenderBackendPreference::CpuFallback);
@@ -401,18 +401,21 @@ fn phase5_ui_waker_async_wakeup_and_zero_poll_idle_control_flow() {
         }
     });
 
+    let gate = Arc::new(std::sync::Barrier::new(3));
     let wake_one = current_wake_handle();
     let d1 = done_one.clone();
+    let g1 = Arc::clone(&gate);
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(15));
+        g1.wait();
         wake_one.post_to_ui(move || {
             d1.store(true, Ordering::SeqCst);
         });
     });
 
     let wake_two = current_wake_handle();
+    let g2 = Arc::clone(&gate);
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(15));
+        g2.wait();
         wake_two.post_to_ui(move || {
             done_two.store(true, Ordering::SeqCst);
         });
@@ -427,6 +430,7 @@ fn phase5_ui_waker_async_wakeup_and_zero_poll_idle_control_flow() {
         Instant::now(),
     );
     assert_eq!(idle_flow, ControlFlow::Wait);
+    gate.wait();
 
     rx.recv_timeout(Duration::from_secs(2))
         .expect("first background wakeup");

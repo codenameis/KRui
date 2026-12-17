@@ -76,16 +76,20 @@ impl BevyInPassHudHost {
     /// Forwards a pointer button press or release from Bevy's window input loop.
     pub fn forward_pointer_button(
         &mut self,
-        x: f32,
-        y: f32,
+        pos: (f32, f32),
         button: PointerButton,
         pressed: bool,
         mods: Mods,
         timestamp_ms: u64,
     ) -> bool {
-        self.host
-            .tree_mut()
-            .dispatch_pointer_button(x, y, button, pressed, mods, timestamp_ms)
+        self.host.tree_mut().dispatch_pointer_button(
+            pos.0,
+            pos.1,
+            button,
+            pressed,
+            mods,
+            timestamp_ms,
+        )
     }
 
     /// Forwards cursor movement `(x, y)` from Bevy's window input loop.

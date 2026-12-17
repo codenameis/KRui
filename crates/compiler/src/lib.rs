@@ -108,6 +108,10 @@ pub enum UnknownComponentPolicy {
 }
 
 /// Optional compiler behavior toggles.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Public compiler option flags mirror independent CLI/macro toggles"
+)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CompileOptions {
     /// Kept for API compatibility; CSS diagnostics are reported by Stylo at runtime.
@@ -358,9 +362,11 @@ fn compile_krui_with_options_inner(
             .find(|t| *start >= t.tag_offset && *start < t.end_offset)
         {
             collector.push_component_css(
-                source,
-                *start,
-                css_text,
+                crate::css_collect::CssSourceSlice {
+                    full_source: source,
+                    base_offset: *start,
+                    css: css_text,
+                },
                 krui_path,
                 Some(&tpl.name),
                 virtual_buffers,

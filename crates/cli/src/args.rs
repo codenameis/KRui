@@ -32,6 +32,10 @@ impl std::fmt::Display for CliParseError {
 }
 
 /// Parsed command-line options for `krui serve`.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Public CLI option struct mirrors independent --no-spawn, --android, and --panel flags"
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServeOptions {
     /// Optional `--example <NAME>` to spawn (`None` runs the default `krui-showcase` binary).

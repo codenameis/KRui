@@ -127,6 +127,10 @@ impl OhlcColumns {
     }
 
     /// Appends a new completed or opening OHLCV bar.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Public OHLCV bar appender takes standard (time, O, H, L, C, volume) fields"
+    )]
     pub fn append(&mut self, time: f64, open: f64, high: f64, low: f64, close: f64, volume: f64) {
         self.time.push(time);
         self.open.push(open);

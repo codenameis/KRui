@@ -7,6 +7,7 @@ use crate::filter::CssFilterEffect;
 use crate::gradient_radial::{RadialCoord, RadialGradient};
 use crate::gradient_stops::{ConicGradient, GradientStopsRef};
 use crate::keyframes::AnimationListRef;
+use crate::layout_rect::LayoutRect;
 use crate::layout_types::{CornerRadii, Edges, LayoutStyle};
 use crate::shadow_stack::ShadowStack;
 use crate::standalone_transform::StandaloneTransform;
@@ -343,10 +344,12 @@ impl PaintStyle {
         self.standalone_transform.compose_with_list(
             self.transform,
             self.transform_list,
-            x,
-            y,
-            width,
-            height,
+            LayoutRect {
+                x,
+                y,
+                width,
+                height,
+            },
         )
     }
 
@@ -356,10 +359,12 @@ impl PaintStyle {
         self.standalone_transform.compose_mat4_with_list(
             self.transform,
             self.transform_list,
-            x,
-            y,
-            width,
-            height,
+            LayoutRect {
+                x,
+                y,
+                width,
+                height,
+            },
         )
     }
 

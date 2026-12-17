@@ -51,11 +51,9 @@ pub(crate) fn plan_damage_render(
     scroll_shifts: &[ScrollShiftHint],
     vp: (u32, u32),
     scale: f32,
-    prev_valid: bool,
-    prev_clear: Option<Color>,
+    prev_valid_clear: Option<Color>,
 ) -> DamagePlan {
-    let valid_base =
-        prev_valid && prev_clear == Some(scene.clear_color) && scene.clear_color.a == 255;
+    let valid_base = prev_valid_clear == Some(scene.clear_color) && scene.clear_color.a == 255;
     if !valid_base {
         return DamagePlan::FullRepaint;
     }
@@ -478,7 +476,7 @@ mod tests {
                 height: 60.0,
             },
         );
-        match plan_damage_render(&small, &[], &[], (400, 300), 1.0, true, Some(Color::BLACK)) {
+        match plan_damage_render(&small, &[], &[], (400, 300), 1.0, Some(Color::BLACK)) {
             DamagePlan::Partial { rects, .. } => {
                 assert!(rects
                     .iter()
@@ -498,7 +496,7 @@ mod tests {
             },
         );
         assert!(matches!(
-            plan_damage_render(&large, &[], &[], (400, 300), 1.0, true, Some(Color::BLACK)),
+            plan_damage_render(&large, &[], &[], (400, 300), 1.0, Some(Color::BLACK)),
             DamagePlan::FullRepaint
         ));
     }

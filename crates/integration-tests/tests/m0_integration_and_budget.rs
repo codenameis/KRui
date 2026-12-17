@@ -112,6 +112,11 @@ fn text_change_triggers_exactly_one_relayout_on_next_frame() {
     // Tab 2: focuses `#live-input` and tests Korean IME Preedit + Commit + Backspace
     let focused_input = session.tree.dispatch_key_tab(false);
     assert!(focused_input.is_some());
+    assert_ime_input_and_qty_updates(&mut session, &logic);
+    assert_relayout_and_masked_password_a11y(&mut session);
+}
+
+fn assert_ime_input_and_qty_updates(session: &mut EngineSession, logic: &OrderDeskViewModel) {
     assert!(session.tree.dispatch_ime_preedit("한"));
     assert!(session.tree.dispatch_text_input("한글"));
     assert_eq!(logic.item_name.get(), "안녕하세요 KRui M2!한글");
@@ -124,7 +129,9 @@ fn text_change_triggers_exactly_one_relayout_on_next_frame() {
     assert!(session.tree.dispatch_key_activate());
     assert_eq!(logic.quantity.get(), 4);
     assert_eq!(logic.final_total_text.get(), "448,800원");
+}
 
+fn assert_relayout_and_masked_password_a11y(session: &mut EngineSession) {
     // First frame after text changes MUST run Taffy relayout exactly once!
     let frame2 = session.step_frame(1.0 / 120.0);
     assert!(
@@ -321,7 +328,6 @@ fn verify_companion_css_and_live_hot_reload(tree: &mut ViewTree) {
     assert_eq!(watcher.reload_count(), 0);
     assert_eq!(watcher.watched_css_paths().len(), 1);
 
-    std::thread::sleep(std::time::Duration::from_millis(20));
     std::fs::write(&temp_css, ".box { background-color: #ef4444; }").expect("write updated css");
     std::fs::write(
         &temp_krui,
@@ -552,6 +558,7 @@ fn verify_external_wgpu_render_to_view(scene: &PaintScene) {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let ext_view = ext_tex.create_view(&wgpu::TextureViewDescriptor::default());
     let stats = renderer.render_to_view(scene, &ext_view, (400, 240), 1.0);

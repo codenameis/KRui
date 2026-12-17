@@ -1,7 +1,7 @@
 //! Slim `#[state_holder]` for `SplitButton` dropdown menu and `FabMenu` speed dial.
 
 use crate::services::{DemoActionKind, FabQuickAction, ShowcaseShellService, SplitSaveMode};
-use krui::*;
+use krui::{batch, state_holder, Computed, Signal};
 use std::sync::Arc;
 
 #[state_holder]

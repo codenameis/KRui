@@ -1,7 +1,10 @@
 //! Pure O(1) live OHLCV tick streaming generator and 3D demo dataset builders.
 
 use super::chart_demo_data::next_unit;
-use krui::charts::*;
+use krui::charts::{
+    Bar3dData, Chart3dDataset, Chart3dKind, Chart3dSpec, ColorMap3d, OhlcColumns, Scatter3dData,
+    Surface3dData, VisibilityMode,
+};
 use std::collections::VecDeque;
 
 const INITIAL_LIVE_PRNG_SEED: u64 = 0x1337_BEEF_9876_5432;

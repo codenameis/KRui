@@ -217,11 +217,9 @@ pub fn decimate_ohlc_buckets(
 
     if count <= max_bars {
         emit_unmerged_ohlc(
-            ohlc,
-            vis,
+            OhlcWindow { ohlc, vis, kind },
             (x_scale, x_range),
             (plot_w, ratio),
-            kind,
             &mut prev_ha,
             out,
         );
@@ -260,15 +258,20 @@ pub fn decimate_ohlc_buckets(
     }
 }
 
-fn emit_unmerged_ohlc(
-    ohlc: &OhlcColumns,
+struct OhlcWindow<'a> {
+    ohlc: &'a OhlcColumns,
     vis: Range<usize>,
+    kind: CandleKind,
+}
+
+fn emit_unmerged_ohlc(
+    win: OhlcWindow<'_>,
     (x_scale, x_range): (Scale, PixelRange),
     (plot_w, ratio): (f32, f32),
-    kind: CandleKind,
     prev_ha: &mut Option<(f64, f64)>,
     out: &mut Vec<MergedOhlc>,
 ) {
+    let OhlcWindow { ohlc, vis, kind } = win;
     let slot_px = if vis.len() >= 2 {
         let x0 = x_scale.to_px(ohlc.time[vis.start], x_range);
         let x1 = x_scale.to_px(ohlc.time[vis.start + 1], x_range);

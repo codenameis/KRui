@@ -2,7 +2,7 @@
 //! bucketing, and aggregated `SelectorDeps` for O(1) restyle skipping.
 
 use crate::atoms::{AtomId, AtomPool};
-use crate::dom::DomSlot;
+use crate::dom::DomArena;
 use crate::media_query::{ContainerQuery, MediaDeps, MediaQueryList};
 use crate::selector_match::ScopeFrame;
 use crate::selector_parse::{
@@ -22,7 +22,7 @@ pub(crate) struct RawDeclaration {
 }
 
 /// Shared metadata across selectors in one rule block.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RuleBlock {
     pub(crate) origin: StyleSheetOrigin,
     pub(crate) layer_name: Option<String>,
@@ -52,7 +52,7 @@ pub(crate) struct PropertyDef {
 }
 
 /// Raw parsed keyframe stop prior to converting paint/layout patch operations.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RawKeyframeStop {
     pub(crate) offset: f32,
     pub(crate) easing_raw: Option<String>,
@@ -60,14 +60,14 @@ pub(crate) struct RawKeyframeStop {
 }
 
 /// Raw `@keyframes <name>` rule retained per stylesheet.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RawKeyframesRule {
     pub(crate) name: String,
     pub(crate) stops: Vec<RawKeyframeStop>,
 }
 
 /// Raw `@font-face` descriptor bundle retained per stylesheet.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RawFontFaceRule {
     pub(crate) family: String,
     pub(crate) src: String,
@@ -86,7 +86,7 @@ const SF_CONTAINER_UNITS: u8 = 1 << 3;
 const SF_VIEWPORT_W: u8 = 1 << 4;
 const SF_VIEWPORT_H: u8 = 1 << 5;
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SheetFlags(pub(crate) u8);
 
 impl SheetFlags {
@@ -221,10 +221,12 @@ impl RuleBucketSet {
 
     fn collect_for_slot<'a>(
         &'a self,
-        slot: &DomSlot,
+        dom: &DomArena,
+        node_idx: u32,
         cfg: DeviceConfig,
         out: &mut SmallVec<[&'a IndexedRule; 32]>,
     ) {
+        let slot = &dom.slots[node_idx as usize];
         out.clear();
         let push_bucket = |bucket: &'a [IndexedRule], out: &mut SmallVec<[&'a IndexedRule; 32]>| {
             for r in bucket {
@@ -237,12 +239,12 @@ impl RuleBucketSet {
         if let Some(tag_rules) = self.tag_buckets.get(&slot.tag) {
             push_bucket(tag_rules, out);
         }
-        if let Some(id_atom) = slot.id_attr {
+        if let Some(id_atom) = slot.id_attr() {
             if let Some(id_rules) = self.id_buckets.get(&id_atom) {
                 push_bucket(id_rules, out);
             }
         }
-        for cls in &slot.classes {
+        for cls in dom.slot_classes(node_idx) {
             if let Some(cls_rules) = self.class_buckets.get(cls) {
                 push_bucket(cls_rules, out);
             }
@@ -375,14 +377,15 @@ impl RuleIndex {
         self.base_buckets.insert(rule);
     }
 
-    /// Collects all candidate base-element rules whose rightmost bucket matches `slot` and `@media` passes.
+    /// Collects all candidate base-element rules whose rightmost bucket matches `node_idx` and `@media` passes.
     pub(crate) fn collect_candidates<'a>(
         &'a self,
-        slot: &DomSlot,
+        dom: &DomArena,
+        node_idx: u32,
         cfg: DeviceConfig,
         out: &mut SmallVec<[&'a IndexedRule; 32]>,
     ) {
-        self.base_buckets.collect_for_slot(slot, cfg, out);
+        self.base_buckets.collect_for_slot(dom, node_idx, cfg, out);
     }
 
     /// Returns `true` if any rule targeting `pseudo` can actually materialize a pseudo-element.
@@ -391,15 +394,16 @@ impl RuleIndex {
         self.has_effective_pseudo[pseudo_bucket_idx(pseudo)]
     }
 
-    /// Returns candidate rules targeting `pseudo` filtered by `slot`'s originating rightmost key and `@media`.
+    /// Returns candidate rules targeting `pseudo` filtered by `node_idx`'s originating rightmost key and `@media`.
     pub(crate) fn collect_pseudo_candidates<'a>(
         &'a self,
-        slot: &DomSlot,
+        dom: &DomArena,
+        node_idx: u32,
         pseudo: PseudoElementKind,
         cfg: DeviceConfig,
         out: &mut SmallVec<[&'a IndexedRule; 32]>,
     ) {
-        self.pseudo_buckets[pseudo_bucket_idx(pseudo)].collect_for_slot(slot, cfg, out);
+        self.pseudo_buckets[pseudo_bucket_idx(pseudo)].collect_for_slot(dom, node_idx, cfg, out);
     }
 
     /// Returns `true` if any active `@media` block condition changes between `old_cfg` and `new_cfg`.

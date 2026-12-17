@@ -4,7 +4,9 @@
 use krui_compiler::CompileError;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
+use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 /// Current wire protocol version for `krui serve` (`PreviewCommand` / `PreviewResponse`).
 pub const PREVIEW_PROTOCOL_VERSION: u32 = 1;
@@ -15,11 +17,9 @@ pub const DEFAULT_PREVIEW_PORT: u16 = 41731;
 /// Environment variable set by `krui serve` to pass the server `127.0.0.1:<port>` address to the child app.
 pub const KRUI_SERVE_ADDR_ENV: &str = "KRUI_SERVE_ADDR";
 
-/// Environment variable set by `krui serve --frame <preset>` to activate device frame bezel rendering.
-pub const KRUI_DEVICE_FRAME_ENV: &str = "KRUI_DEVICE_FRAME";
-
 pub use crate::device_frame::{
     DeviceFramePreset, InspectedNodeWire, PreviewOverlayFlags, PreviewOverlayKind,
+    KRUI_DEVICE_FRAME_ENV,
 };
 
 /// Command sent from `krui serve` to a connected preview client (or vice versa for `InspectTree`).
@@ -210,6 +210,11 @@ impl FramedTcpConnection {
         self.stream.try_clone()
     }
 
+    /// Blocks until a complete frame is buffered or socket bytes are readable (up to `timeout`).
+    pub fn wait_readable(&self, timeout: Duration) -> bool {
+        has_complete_buffered_frame(&self.read_buf) || wait_stream_readable(&self.stream, timeout)
+    }
+
     /// Flushes outbound bytes, switches the underlying `TcpStream` back into blocking mode,
     /// and returns `(stream, pending_read_buf)` for dedicated background reader/writer threads.
     pub fn into_blocking_parts(mut self) -> io::Result<(TcpStream, Vec<u8>)> {
@@ -217,6 +222,29 @@ impl FramedTcpConnection {
         self.stream.set_nonblocking(false)?;
         Ok((self.stream, self.read_buf))
     }
+}
+
+fn has_complete_buffered_frame(read_buf: &[u8]) -> bool {
+    if read_buf.len() < 4 {
+        return false;
+    }
+    let len = u32::from_le_bytes([read_buf[0], read_buf[1], read_buf[2], read_buf[3]]) as usize;
+    len > MAX_FRAME_LEN || read_buf.len() >= 4 + len
+}
+
+/// Blocks up to `timeout` until `stream` becomes readable or closes, restoring non-blocking mode.
+pub fn wait_stream_readable(stream: &TcpStream, timeout: Duration) -> bool {
+    let wait = timeout.max(Duration::from_millis(1));
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(wait));
+    let mut buf = [0u8; 1];
+    let ready = !matches!(
+        stream.peek(&mut buf),
+        Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
+    );
+    let _ = stream.set_read_timeout(None);
+    let _ = stream.set_nonblocking(true);
+    ready
 }
 
 /// Decodes one complete `[u32 LE length][postcard payload]` frame from `read_buf` if present.
@@ -285,7 +313,7 @@ pub fn write_length_prefixed<T: Serialize>(stream: &mut TcpStream, msg: &T) -> i
 /// Non-blocking TCP server hosted by `krui serve` that accepts preview app connections and broadcasts
 /// [`PreviewCommand`]s (`reload(ir)`, `CompileError`, `restart`, `inspect_tree`, `set_overlay`).
 pub struct PreviewTcpServer {
-    listener: TcpListener,
+    listener: tokio::net::TcpListener,
     local_addr: SocketAddr,
     clients: Vec<FramedTcpConnection>,
     latest_ir_bundle: Option<Vec<u8>>,
@@ -297,9 +325,11 @@ pub struct PreviewTcpServer {
 impl PreviewTcpServer {
     /// Binds a non-blocking `PreviewTcpServer` on `addr` (e.g. `"127.0.0.1:0"` or `"127.0.0.1:41731"`).
     pub fn bind(addr: &str) -> io::Result<Self> {
-        let listener = TcpListener::bind(addr)?;
-        listener.set_nonblocking(true)?;
-        let local_addr = listener.local_addr()?;
+        let std_listener = std::net::TcpListener::bind(addr)?;
+        std_listener.set_nonblocking(true)?;
+        let local_addr = std_listener.local_addr()?;
+        let _guard = krui_signals::tokio_runtime().enter();
+        let listener = tokio::net::TcpListener::from_std(std_listener)?;
         Ok(Self {
             listener,
             local_addr,
@@ -330,39 +360,80 @@ impl PreviewTcpServer {
     /// Accepts any pending incoming client connections and replays the latest protocol handshake,
     /// device frame, active debug overlays, and IR/error state.
     pub fn accept_pending(&mut self) {
-        const MAX_PREVIEW_CLIENTS: usize = 32;
-        while let Ok((stream, _)) = self.listener.accept() {
-            if self.clients.len() >= MAX_PREVIEW_CLIENTS {
-                drop(stream);
-                continue;
+        let _guard = krui_signals::tokio_runtime().enter();
+        let mut cx = Context::from_waker(Waker::noop());
+        while let Poll::Ready(Ok((stream, _))) = self.listener.poll_accept(&mut cx) {
+            if let Ok(std_stream) = stream.into_std() {
+                self.register_accepted_stream(std_stream);
             }
-            let mut conn = FramedTcpConnection::new(stream);
-            let _ = conn.send(&PreviewCommand::Hello {
-                protocol_version: PREVIEW_PROTOCOL_VERSION,
-                ir_version: krui_compiler::IR_FORMAT_VERSION,
-            });
-            if let Some(frame) = self.latest_frame {
-                let _ = conn.send(&PreviewCommand::SetDeviceFrame(Some(frame)));
-            }
-            for (kind, enabled) in [
-                (PreviewOverlayKind::Relayout, self.latest_overlays.relayout),
-                (PreviewOverlayKind::Fps, self.latest_overlays.fps),
-                (PreviewOverlayKind::Hit, self.latest_overlays.hit),
-            ] {
-                if enabled {
-                    let _ = conn.send(&PreviewCommand::SetOverlay {
-                        kind,
-                        enabled: true,
-                    });
-                }
-            }
-            if let Some(err) = &self.latest_error {
-                let _ = conn.send(&PreviewCommand::CompileError(err.clone()));
-            } else if let Some(ir) = &self.latest_ir_bundle {
-                let _ = conn.send(&PreviewCommand::Reload(ir.clone()));
-            }
-            self.clients.push(conn);
         }
+    }
+
+    /// Waits up to `timeout` for at least one client to connect and accept cleanly.
+    pub fn wait_for_accept(&mut self, timeout: Duration) -> bool {
+        let prev_clients = self.clients.len();
+        self.accept_pending();
+        if self.clients.len() > prev_clients {
+            return true;
+        }
+        let accepted = krui_signals::tokio_runtime()
+            .block_on(tokio::time::timeout(timeout, self.listener.accept()));
+        if let Ok(Ok((stream, _))) = accepted {
+            if let Ok(std_stream) = stream.into_std() {
+                self.register_accepted_stream(std_stream);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Waits up to `timeout` until the first connected client has readable data.
+    pub fn wait_for_client_readable(&self, timeout: Duration) -> bool {
+        self.clients
+            .first()
+            .is_some_and(|c| c.wait_readable(timeout))
+    }
+
+    /// Waits up to `timeout` for either an incoming response on a client socket or a new accept.
+    pub fn wait_for_activity(&mut self, timeout: Duration) -> bool {
+        if let Some(client) = self.clients.first() {
+            return client.wait_readable(timeout);
+        }
+        self.wait_for_accept(timeout)
+    }
+
+    fn register_accepted_stream(&mut self, stream: TcpStream) {
+        const MAX_PREVIEW_CLIENTS: usize = 32;
+        if self.clients.len() >= MAX_PREVIEW_CLIENTS {
+            drop(stream);
+            return;
+        }
+        let mut conn = FramedTcpConnection::new(stream);
+        let _ = conn.send(&PreviewCommand::Hello {
+            protocol_version: PREVIEW_PROTOCOL_VERSION,
+            ir_version: krui_compiler::IR_FORMAT_VERSION,
+        });
+        if let Some(frame) = self.latest_frame {
+            let _ = conn.send(&PreviewCommand::SetDeviceFrame(Some(frame)));
+        }
+        for (kind, enabled) in [
+            (PreviewOverlayKind::Relayout, self.latest_overlays.relayout),
+            (PreviewOverlayKind::Fps, self.latest_overlays.fps),
+            (PreviewOverlayKind::Hit, self.latest_overlays.hit),
+        ] {
+            if enabled {
+                let _ = conn.send(&PreviewCommand::SetOverlay {
+                    kind,
+                    enabled: true,
+                });
+            }
+        }
+        if let Some(err) = &self.latest_error {
+            let _ = conn.send(&PreviewCommand::CompileError(err.clone()));
+        } else if let Some(ir) = &self.latest_ir_bundle {
+            let _ = conn.send(&PreviewCommand::Reload(ir.clone()));
+        }
+        self.clients.push(conn);
     }
 
     /// Broadcasts `cmd` to all connected preview clients, caching the latest `Reload`, `CompileError`,

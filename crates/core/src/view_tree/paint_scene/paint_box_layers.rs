@@ -31,20 +31,12 @@ pub(crate) fn paint_has_extra_box_layers(p: &PaintStyle, l: &LayoutStyle) -> boo
 }
 
 /// Emits per-side borders and non-layout outer ring onto `scene`.
-pub(crate) fn emit_extra_box_layers(
-    world_rect: LayoutRect,
-    clip: ClipState,
-    transform: Affine2,
-    opacity: f32,
-    p: &PaintStyle,
-    l: &LayoutStyle,
-    scene: &mut PaintScene,
-) {
-    let corners = p.effective_corner_radii().to_array();
-    if has_non_uniform_per_side_border(p, l) {
-        emit_per_side_borders(world_rect, clip, transform, opacity, p, l, scene);
+pub(crate) fn emit_extra_box_layers(f: &NodePaintFrame, scene: &mut PaintScene) {
+    let corners = f.effective_paint.effective_corner_radii().to_array();
+    if has_non_uniform_per_side_border(&f.effective_paint, &f.layout) {
+        emit_per_side_borders(f, scene);
     }
-    emit_outline_layer(world_rect, clip, transform, opacity, p, corners, scene);
+    emit_outline_layer(f, corners, scene);
 }
 
 fn normalize_box_radii(w: f32, h: f32, radii: [f32; 4]) -> [f32; 4] {
@@ -133,15 +125,15 @@ fn build_rounded_side_segments(
     s
 }
 
-fn emit_per_side_borders(
-    r: LayoutRect,
-    clip: ClipState,
-    transform: Affine2,
-    opacity: f32,
-    p: &PaintStyle,
-    l: &LayoutStyle,
-    scene: &mut PaintScene,
-) {
+fn emit_per_side_borders(f: &NodePaintFrame, scene: &mut PaintScene) {
+    let (r, clip, transform, opacity, p, l) = (
+        f.world_rect,
+        f.clip,
+        f.effective_transform,
+        f.effective_opacity,
+        &f.effective_paint,
+        &f.layout,
+    );
     if r.width <= 0.0 || r.height <= 0.0 {
         return;
     }
@@ -206,15 +198,14 @@ fn emit_per_side_borders(
     }
 }
 
-fn emit_outline_layer(
-    world_rect: LayoutRect,
-    clip: ClipState,
-    transform: Affine2,
-    opacity: f32,
-    p: &PaintStyle,
-    corners: [f32; 4],
-    scene: &mut PaintScene,
-) {
+fn emit_outline_layer(f: &NodePaintFrame, corners: [f32; 4], scene: &mut PaintScene) {
+    let (world_rect, clip, transform, opacity, p) = (
+        f.world_rect,
+        f.clip,
+        f.effective_transform,
+        f.effective_opacity,
+        &f.effective_paint,
+    );
     if p.outline_width <= 0.0 || p.outline_color.a == 0 {
         return;
     }

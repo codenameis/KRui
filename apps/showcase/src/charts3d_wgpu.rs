@@ -220,7 +220,7 @@ impl Charts3dWgpuHost {
             let u_floor = pack_chart3d_uniforms(&cam, logical, &spec, is_dark, true);
             queue.write_buffer(&self.floor_uniform_buf, 0, &u_floor);
         }
-        self.draw_cached_pass(is_dark, is_surface_floor);
+        self.draw_cached_pass(clear_color_for_theme(is_dark), is_surface_floor);
     }
 
     fn sync_viewport_node(
@@ -279,22 +279,7 @@ impl Charts3dWgpuHost {
         self.last_data_key = Some(data_key);
     }
 
-    fn draw_cached_pass(&self, is_dark: bool, is_surface_floor: bool) {
-        let clear = if is_dark {
-            wgpu::Color {
-                r: 0.03,
-                g: 0.05,
-                b: 0.08,
-                a: 1.0,
-            }
-        } else {
-            wgpu::Color {
-                r: 0.94,
-                g: 0.95,
-                b: 0.97,
-                a: 1.0,
-            }
-        };
+    fn draw_cached_pass(&self, clear: wgpu::Color, is_surface_floor: bool) {
         self.viewport
             .render_pass("Charts3d 4xMSAA Pass", clear, Some(1.0), |pass| {
                 pass.set_bind_group(0, &self.main_bind_group, &[]);
@@ -323,6 +308,24 @@ impl Charts3dWgpuHost {
                     pass.draw_indexed(0..self.opaque_count, 0, 0..1);
                 }
             });
+    }
+}
+
+fn clear_color_for_theme(is_dark: bool) -> wgpu::Color {
+    if is_dark {
+        wgpu::Color {
+            r: 0.03,
+            g: 0.05,
+            b: 0.08,
+            a: 1.0,
+        }
+    } else {
+        wgpu::Color {
+            r: 0.94,
+            g: 0.95,
+            b: 0.97,
+            a: 1.0,
+        }
     }
 }
 
@@ -372,8 +375,8 @@ fn create_uniform_resources(
     let floor_bg = make_bg("Charts3d Floor BindGroup", &floor_ubo);
     let p_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("Charts3d Pipeline Layout"),
-        bind_group_layouts: &[&bg_layout],
-        push_constant_ranges: &[],
+        bind_group_layouts: &[Some(&bg_layout)],
+        immediate_size: 0,
     });
     (main_ubo, floor_ubo, main_bg, floor_bg, p_layout)
 }
@@ -401,11 +404,11 @@ fn build_pipeline(
             module: shader,
             entry_point: Some("vs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[wgpu::VertexBufferLayout {
+            buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: CHART_3D_VERTEX_STRIDE,
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &CHART3D_VERT_ATTRS,
-            }],
+            })],
         },
         fragment: Some(wgpu::FragmentState {
             module: shader,
@@ -432,7 +435,7 @@ fn build_pipeline(
             mask: !0,
             alpha_to_coverage_enabled: false,
         },
-        multiview: None,
+        multiview_mask: None,
         cache: None,
     })
 }
@@ -440,12 +443,12 @@ fn build_pipeline(
 fn chart3d_depth_stencil(opaque: bool) -> wgpu::DepthStencilState {
     wgpu::DepthStencilState {
         format: wgpu::TextureFormat::Depth32Float,
-        depth_write_enabled: opaque,
-        depth_compare: if opaque {
+        depth_write_enabled: Some(opaque),
+        depth_compare: Some(if opaque {
             wgpu::CompareFunction::Less
         } else {
             wgpu::CompareFunction::Always
-        },
+        }),
         stencil: wgpu::StencilState::default(),
         bias: wgpu::DepthBiasState::default(),
     }

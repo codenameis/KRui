@@ -85,14 +85,50 @@ pub(crate) fn is_node_animation_visible(inner: &ViewTreeInner, node_id: NodeId) 
     true
 }
 
+fn is_node_in_animation_viewport(inner: &ViewTreeInner, node_id: NodeId) -> bool {
+    if inner.dom.node_flags_quarantined(node_id) {
+        return false;
+    }
+    let Some(node) = inner.node(node_id) else {
+        return false;
+    };
+    let r = node.world_rect;
+    if r.width <= 0.0 || r.height <= 0.0 {
+        return true;
+    }
+    let (vw, vh) = inner.style.last_viewport();
+    if vw <= 0.0 || vh <= 0.0 {
+        return true;
+    }
+    let (mut sx, mut sy) = (0.0_f32, 0.0_f32);
+    let mut cur = node.parent;
+    while let Some(pid) = cur {
+        let Some(pnode) = inner.node(pid) else {
+            break;
+        };
+        if pnode.is_quarantined() {
+            return false;
+        }
+        if pnode.style.layout.is_scroll_container() {
+            if let Some(sc) = inner.scroll(pid) {
+                sx += sc.scroll_x;
+                sy += sc.scroll_y;
+            }
+        }
+        cur = pnode.parent;
+    }
+    let vx0 = r.x - sx;
+    let vy0 = r.y - sy;
+    vx0 <= vw + 64.0 && vx0 + r.width >= -64.0 && vy0 <= vh + 64.0 && vy0 + r.height >= -64.0
+}
+
 fn track_is_active(
     spec: &AnimationSpec,
     elapsed_ms: f64,
     def: Option<&KeyframesDef>,
-    visible: bool,
-    reduced_motion: bool,
+    allowed: bool,
 ) -> bool {
-    if !visible || reduced_motion || spec.paused || !spec.is_configured() {
+    if !allowed || spec.paused || !spec.is_configured() {
         return false;
     }
     if def.is_none_or(|d| d.stops.is_empty()) {
@@ -124,8 +160,7 @@ pub(crate) fn has_active_tracks(inner: &ViewTreeInner) -> bool {
                 spec,
                 tr.elapsed_ms,
                 kf.definitions.get(&spec.name),
-                visible,
-                reduced,
+                visible && !reduced,
             )
         })
     })
@@ -148,8 +183,7 @@ pub(crate) fn active_track_count(inner: &ViewTreeInner) -> usize {
                 spec,
                 tr.elapsed_ms,
                 kf.definitions.get(&spec.name),
-                visible,
-                reduced,
+                visible && !reduced,
             ) {
                 total += 1;
             }
@@ -277,7 +311,7 @@ pub(crate) fn next_wake_ms(inner: &ViewTreeInner) -> Option<u64> {
         let visible = is_node_animation_visible(inner, nid);
         for (spec, tr) in st.specs.iter().zip(st.tracks.iter()) {
             let def = kf.definitions.get(&spec.name);
-            if !track_is_active(spec, tr.elapsed_ms, def, visible, reduced) {
+            if !track_is_active(spec, tr.elapsed_ms, def, visible && !reduced) {
                 continue;
             }
             if !track_waiting_in_delay(spec, tr.elapsed_ms) {
@@ -321,37 +355,43 @@ pub(crate) fn tick_keyframes(inner: &mut ViewTreeInner, dt_seconds: f32) -> usiz
     let reduced = inner.style.effective_reduced_motion();
     let node_ids: Vec<NodeId> = inner.style.keyframes().nodes.keys().copied().collect();
     let mut active_count = 0usize;
-    let mut any_paint = false;
+    let mut paint_only_nodes = Vec::new();
     let mut tier2_nodes = Vec::new();
     for nid in node_ids {
-        let visible = is_node_animation_visible(inner, nid);
+        let dom_visible = is_node_animation_visible(inner, nid);
+        let in_viewport = dom_visible && is_node_in_animation_viewport(inner, nid);
         let (defs, kf_nodes) = inner.style.keyframes_mut().split_mut();
         let Some(st) = kf_nodes.get_mut(&nid) else {
             continue;
         };
         let mut has_tier2 = st.base_layout.is_some();
+        let mut node_paint_dirty = false;
         for (spec, tr) in st.specs.iter().zip(st.tracks.iter_mut()) {
             let def = defs.get(&spec.name);
-            if track_is_active(spec, tr.elapsed_ms, def, visible, reduced) {
+            if track_is_active(spec, tr.elapsed_ms, def, dom_visible && !reduced) {
                 let was_wait = track_waiting_in_delay(spec, tr.elapsed_ms);
                 tr.elapsed_ms += dt_ms;
                 let now_wait = track_waiting_in_delay(spec, tr.elapsed_ms);
-                active_count += 1;
-                if !(was_wait && now_wait) {
-                    if def.is_some_and(|d| d.touches_layout) {
-                        has_tier2 = true;
-                    } else {
-                        any_paint = true;
+                if in_viewport {
+                    active_count += 1;
+                    if !(was_wait && now_wait) {
+                        if def.is_some_and(|d| d.touches_layout) {
+                            has_tier2 = true;
+                        } else {
+                            node_paint_dirty = true;
+                        }
                     }
                 }
             }
         }
-        if has_tier2 {
+        if has_tier2 && in_viewport {
             tier2_nodes.push(nid);
+        } else if node_paint_dirty {
+            paint_only_nodes.push(nid);
         }
     }
-    if any_paint {
-        inner.mark_dirty();
+    for nid in paint_only_nodes {
+        inner.mark_node_paint_only_dirty(nid);
     }
     for nid in tier2_nodes {
         let _ = sync_node_tier2_layout(inner, nid);

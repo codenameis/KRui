@@ -1,7 +1,9 @@
 //! Paint, layout, event, two-way binding, and `<canvas>` preflight slot validators for `krui-preview`.
 
 use crate::eval::{resolve_signal_from_expr, try_eval_bool, EvalError};
-use crate::preflight::{expr_uses_untyped_var, to_compile_err, validate_any_expr};
+use crate::preflight::expr_check::{
+    expr_uses_untyped_var, to_compile_err, validate_any_expr, validate_outer_subexprs_when_untyped,
+};
 use krui_compiler::{CompileError, CompiledBoolAttr, CompiledNode, PaintSlot, TemplateExpr};
 use krui_core::{Registry, Value};
 
@@ -73,15 +75,15 @@ impl EventSlotExpectation {
     }
 
     fn matches_value(self, val: &Value) -> bool {
-        match (self, val) {
-            (_, Value::Command(_)) => true,
-            (Self::Pointer, Value::PointerHandler(_)) => true,
-            (Self::Wheel, Value::WheelHandler(_)) => true,
-            (Self::Swipe, Value::SwipeHandler(_)) => true,
-            (Self::Pinch, Value::PinchHandler(_)) => true,
-            (Self::LongPress, Value::LongPressHandler(_)) => true,
-            _ => false,
-        }
+        matches!(
+            (self, val),
+            (_, Value::Command(_))
+                | (Self::Pointer, Value::PointerHandler(_))
+                | (Self::Wheel, Value::WheelHandler(_))
+                | (Self::Swipe, Value::SwipeHandler(_))
+                | (Self::Pinch, Value::PinchHandler(_))
+                | (Self::LongPress, Value::LongPressHandler(_))
+        )
     }
 }
 
@@ -250,7 +252,7 @@ fn validate_string_handler_expr(
     source_path: Option<&std::path::Path>,
 ) -> Result<(), CompileError> {
     if expr_uses_untyped_var(expr, untyped_vars) {
-        let _ = validate_any_expr(expr, registry, untyped_vars, source_path)?;
+        validate_outer_subexprs_when_untyped(expr, registry, untyped_vars, source_path)?;
         return Ok(());
     }
     if let TemplateExpr::Path(segs) = expr {
@@ -280,9 +282,8 @@ fn validate_string_handler_expr(
         return probe_method_event_call(registry, &full, &eval_args, false)
             .map_err(|e| to_compile_err(e, source_path));
     }
-    let Some(val) = validate_any_expr(expr, registry, untyped_vars, source_path)? else {
-        return Ok(());
-    };
+    let val = crate::eval::validate_template_expr(expr, registry)
+        .map_err(|e| to_compile_err(e, source_path))?;
     if matches!(val, Value::InputHandler(_)) {
         return Ok(());
     }

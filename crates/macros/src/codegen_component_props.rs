@@ -52,9 +52,11 @@ fn emit_event_prop_value(
             let method = &segs[split];
             emit_wrapped_method_callback(
                 &prop.name,
-                receiver,
-                method,
-                &[],
+                MethodCallParts {
+                    receiver,
+                    method,
+                    args: &[],
+                },
                 span,
                 loop_vars,
                 scanned_state,
@@ -66,9 +68,11 @@ fn emit_event_prop_value(
             args,
         } => emit_wrapped_method_callback(
             &prop.name,
-            receiver,
-            method,
-            args,
+            MethodCallParts {
+                receiver,
+                method,
+                args,
+            },
             span,
             loop_vars,
             scanned_state,
@@ -80,15 +84,24 @@ fn emit_event_prop_value(
     }
 }
 
+struct MethodCallParts<'a> {
+    receiver: &'a [String],
+    method: &'a str,
+    args: &'a [TemplateExpr],
+}
+
 fn emit_wrapped_method_callback(
     prop_name: &str,
-    receiver: &[String],
-    method: &str,
-    args: &[TemplateExpr],
+    call: MethodCallParts<'_>,
     span: Span,
     loop_vars: &[String],
     scanned_state: Option<(&ScannedStateFile, &[CompiledNode])>,
 ) -> Result<TokenStream2, syn::Error> {
+    let MethodCallParts {
+        receiver,
+        method,
+        args,
+    } = call;
     let mut method_id = syn::parse_str::<Ident>(method)
         .map_err(|e| syn::Error::new(span, format!("Invalid method name `{method}`: {e}")))?;
     method_id.set_span(span);

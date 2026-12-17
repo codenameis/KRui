@@ -1,7 +1,7 @@
 //! Slim `#[state_holder]` for the `Components` page category selector.
 
 use crate::services::{ComponentCategory, ShowcaseShellService};
-use krui::*;
+use krui::{state_holder, AsyncWatch, Effect, Signal};
 use std::sync::Arc;
 
 #[state_holder]

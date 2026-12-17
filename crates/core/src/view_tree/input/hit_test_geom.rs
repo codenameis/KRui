@@ -1,12 +1,15 @@
 //! Rounded-corner SDF hit-test containment, clip-shape point checks, and layout rect propagation.
 
 use crate::view_tree::clip_shape::{compute_padding_box_clip, normalize_radii_4_core, ClipState};
+use crate::view_tree::content_box::content_box_rect;
 use crate::view_tree::events::compute_max_scroll_y;
 use crate::view_tree::scroll::compute_max_scroll_x;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
-use krui_style::{Affine2, DisplayMode, LayoutStyle, PaintStyle, PositionMode};
+use krui_style::{
+    Affine2, DisplayMode, LayoutStyle, PaintStyle, PositionMode, TextAlign, TextDirection,
+};
 
 /// Returns `true` when `pt` falls inside the padding box clip rect when `clips_self` is active.
 pub(crate) fn point_inside_node_clip_pad(
@@ -143,8 +146,7 @@ fn update_world_rects_inner(
     finish_subtree_bounds_and_flags(
         inner,
         node_id,
-        disp,
-        pos,
+        (disp, pos),
         world,
         geom_changed,
         effective_child_len,
@@ -202,7 +204,18 @@ fn apply_node_world_rect(
         node.role,
         SemanticRole::Button | SemanticRole::TextInput | SemanticRole::PasswordInput
     );
-    let clear_text = width_changed && !is_single_line && node.cached_text_layout.is_some();
+    let inner_w = content_box_rect(world, &node.style.layout).width;
+    let keep_fitting = !node.text_dirty()
+        && node.style.text.text_align == TextAlign::Left
+        && node.style.text.direction != TextDirection::Rtl
+        && !node.style.text.text_overflow_ellipsis
+        && node.style.text.line_clamp.is_none()
+        && node
+            .cached_text_layout
+            .as_deref()
+            .is_some_and(|c| c.lines.len() <= 1 && !c.has_rtl && inner_w >= c.measured_width + 0.5);
+    let clear_text =
+        width_changed && !is_single_line && !keep_fitting && node.cached_text_layout.is_some();
     node.world_rect = world;
     if clear_text {
         inner.dom.clear_cached_text_layout(node_id, None, true);
@@ -288,8 +301,7 @@ fn compute_own_visual_bounds(
 fn finish_subtree_bounds_and_flags(
     inner: &mut ViewTreeInner,
     node_id: NodeId,
-    disp: DisplayMode,
-    pos: PositionMode,
+    (disp, pos): (DisplayMode, PositionMode),
     world: LayoutRect,
     geom_changed: bool,
     child_len: usize,

@@ -1,35 +1,20 @@
 //! Pure-Rust interactive 3D chart controller with zero-relayout orbit, reactive data binding, and 3-layer drawing.
 
 use crate::chart3d_data::{
-    advance_live_wave, Camera3d, CameraPreset3d, Chart3dDataset, Chart3dSpec, ColorMap3d, Hit3d,
+    advance_live_wave, Camera3d, CameraPreset3d, Chart3dDataset, Chart3dSpec, ColorMap3d,
 };
 use crate::chart3d_interaction::{
     build_3d_handlers, build_3d_pinch_handler, format_cam_badge, format_idle_3d,
-    refresh_hovered_readout,
+    refresh_hovered_readout, RasterGuard, Refs3d,
 };
 use crate::raster3d::RasterBuffer3d;
-use crate::render_3d::{render_3d_chrome_with_meta, render_3d_data_layer_with_buffer};
-use crate::render_3d_chrome::{compute_axis_3d_meta, Axis3dMeta};
+use crate::render_3d::{render_3d_chrome_with_meta, render_3d_data_layer_with_buffer, Chart3dView};
+use crate::render_3d_chrome::compute_axis_3d_meta;
 use crate::theme::ChartTheme;
 use crate::tooltip::TooltipItem;
 use krui_signals::{batch, Effect, Signal};
 use krui_ui_types::{CanvasDraw, PinchHandler, PointerHandler, Size, WheelHandler};
 use std::cell::Cell;
-
-pub(crate) type Drag3dState = Option<([f32; 2], Camera3d, bool)>;
-
-pub(crate) struct RasterGuard<'a> {
-    pub(crate) cell: &'a Cell<RasterBuffer3d>,
-    pub(crate) buf: Option<RasterBuffer3d>,
-}
-
-impl Drop for RasterGuard<'_> {
-    fn drop(&mut self) {
-        if let Some(buf) = self.buf.take() {
-            self.cell.set(buf);
-        }
-    }
-}
 
 /// Reactive controller for SciChart-grade 3D `Surface`, `Bar3d`, and `Scatter3d` (`0` `Rc<RefCell>`).
 #[derive(Clone)]
@@ -80,29 +65,6 @@ pub struct Chart3dController {
     pub scene_revision: Signal<u64>,
     refs: Refs3d,
     wave_phase: Signal<f32>,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Refs3d {
-    pub(crate) spec: Signal<Chart3dSpec>,
-    pub(crate) dataset: Signal<Chart3dDataset>,
-    pub(crate) camera: Signal<Camera3d>,
-    pub(crate) theme: Signal<ChartTheme>,
-    pub(crate) axis_meta: Signal<Axis3dMeta>,
-    pub(crate) scene_rev: Signal<u64>,
-    pub(crate) active_hit: Signal<Option<Hit3d>>,
-    pub(crate) last_hit_key: Signal<Cell<u32>>,
-    pub(crate) measured: Signal<Cell<Size>>,
-    pub(crate) drag_state: Signal<Drag3dState>,
-    pub(crate) raster: Signal<Cell<RasterBuffer3d>>,
-    pub(crate) tt_vis: Signal<bool>,
-    pub(crate) tt_op: Signal<f32>,
-    pub(crate) tt_x: Signal<f32>,
-    pub(crate) tt_y: Signal<f32>,
-    pub(crate) tt_title: Signal<String>,
-    pub(crate) tt_items: Signal<Vec<TooltipItem>>,
-    pub(crate) docked: Signal<String>,
-    pub(crate) cam_status: Signal<String>,
 }
 
 impl Chart3dController {
@@ -368,7 +330,17 @@ fn run_3d_chrome_overlay_pass(ctx: &mut krui_ui_types::CanvasContext2D, size: Si
         r.axis_meta.with(|meta| {
             r.active_hit.with(|hit| {
                 r.theme.with(|th| {
-                    render_3d_chrome_with_meta(ctx, spec, meta, hit.as_ref(), &cam, size, th);
+                    render_3d_chrome_with_meta(
+                        ctx,
+                        spec,
+                        meta,
+                        hit.as_ref(),
+                        Chart3dView {
+                            cam: &cam,
+                            size,
+                            theme: th,
+                        },
+                    );
                 });
             });
         });
@@ -387,7 +359,17 @@ fn run_3d_data_pass(ctx: &mut krui_ui_types::CanvasContext2D, size: Size, r: Ref
                         buf: Some(cell.take()),
                     };
                     if let Some(buf) = guard.buf.as_mut() {
-                        render_3d_data_layer_with_buffer(ctx, spec, ds, &cam, size, th, buf);
+                        render_3d_data_layer_with_buffer(
+                            ctx,
+                            spec,
+                            ds,
+                            Chart3dView {
+                                cam: &cam,
+                                size,
+                                theme: th,
+                            },
+                            buf,
+                        );
                     }
                 });
             });

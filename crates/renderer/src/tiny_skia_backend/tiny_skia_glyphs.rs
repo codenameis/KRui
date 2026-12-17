@@ -110,7 +110,7 @@ fn blit_translated_glyphs(
             let row_base = (row as u32 * g.width) as usize;
             for col in col_start..col_end {
                 let idx = row_base + col as usize;
-                blend_clipped_glyph_px(pixels, pw, gx + col, py, g, idx, params);
+                blend_clipped_glyph_px(pixels, pw, (gx + col, py), g, idx, params);
             }
         }
     }
@@ -152,7 +152,7 @@ fn blit_affine_glyphs(
                 let row = ((uy - ly) * params.scale).floor() as i32;
                 if col >= 0 && col < g.width as i32 && row >= 0 && row < g.height as i32 {
                     let idx = (row as u32 * g.width + col as u32) as usize;
-                    blend_clipped_glyph_px(pixels, pw, px, py, g, idx, params);
+                    blend_clipped_glyph_px(pixels, pw, (px, py), g, idx, params);
                 }
             }
         }
@@ -162,8 +162,7 @@ fn blit_affine_glyphs(
 fn blend_clipped_glyph_px(
     pixels: &mut [u8],
     pw: i32,
-    px: i32,
-    py: i32,
+    (px, py): (i32, i32),
     g: &RasterizedGlyph,
     idx: usize,
     params: &GlyphBlitParams<'_>,

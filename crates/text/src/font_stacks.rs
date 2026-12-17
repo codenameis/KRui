@@ -1,6 +1,13 @@
 //! Isolated vs shared `FontSystem` management, ordered CSS `font-family` per-character
 //! fallback (`@font-face` `unicode-range` + variable-font `wght`), strut resolution, and `Buffer` shaping.
 
+mod span_attrs;
+pub use span_attrs::is_cjk_or_hangul;
+pub(crate) use span_attrs::SanitizedRichSpan;
+use span_attrs::{
+    index_system_families, make_span_attrs, resolve_cosmic_align, MatchedFace, SystemFaceEntry,
+};
+
 use crate::cache::normalize_font_weight;
 use crate::font_metrics::{
     extract_face_meta_from_bytes, register_font_face_rules, CachedFaceMeta, RegisteredFontFace,
@@ -16,10 +23,7 @@ use cosmic_text::{
     Align, Attrs, AttrsList, AttrsOwned, Buffer, BufferLine, Family, FontSystem, LineEnding,
     Metrics, Shaping, Style, SwashCache, Weight,
 };
-use krui_style::{
-    Color, FontFaceRule, FontFamilyStack, FontStyleSlope, FontVariationList, TextAlign,
-    TextDirection, WordBreakMode,
-};
+use krui_style::{FontFaceRule, FontFamilyStack, FontStyleSlope, WordBreakMode};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
@@ -28,32 +32,6 @@ use std::sync::Arc;
 use swash::scale::ScaleContext;
 
 pub(crate) static SHARED_FONT_FACE_EPOCH: AtomicU64 = AtomicU64::new(0);
-
-/// Sanitized rich-text span ready for `cosmic-text` `AttrsList` paragraph construction.
-pub(crate) struct SanitizedRichSpan {
-    pub(crate) text: String,
-    pub(crate) font_weight: u16,
-    pub(crate) italic: bool,
-    pub(crate) font_family: FontFamilyStack,
-    pub(crate) color: Option<Color>,
-    pub(crate) variations: FontVariationList,
-}
-
-#[derive(Clone, Debug)]
-struct SystemFaceEntry {
-    face_id: FontId,
-    family_name: Arc<str>,
-    db_weight: u16,
-    db_style: Style,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct MatchedFace {
-    cosmic_family: Arc<str>,
-    db_weight: u16,
-    db_style: Style,
-    face_id: FontId,
-}
 
 /// Owns a `FontSystem`, `SwashCache`, variable-axis `ScaleContext`, and font-face caches.
 pub(crate) struct FontContext {
@@ -66,11 +44,23 @@ pub(crate) struct FontContext {
     system_families: HashMap<String, Vec<SystemFaceEntry>>,
     cmap_cache: HashMap<(FontId, char), bool>,
     pub(crate) font_face_epoch: u64,
+    remaining_system_fonts_loaded: bool,
 }
 
 impl FontContext {
     pub(crate) fn new() -> Self {
-        Self::from_font_system(FontSystem::new())
+        #[cfg(target_os = "windows")]
+        {
+            let (db, loaded_all) = crate::windows_font_loader::load_core_windows_font_db();
+            Self::from_font_system_with_flag(
+                FontSystem::new_with_locale_and_db("en-US".to_owned(), db),
+                loaded_all,
+            )
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Self::from_font_system_with_flag(FontSystem::new(), true)
+        }
     }
 
     pub(crate) fn new_from_dirs(dirs: &[&Path]) -> Self {
@@ -81,10 +71,16 @@ impl FontContext {
         }
         #[cfg(target_arch = "wasm32")]
         let _ = dirs;
-        Self::from_font_system(FontSystem::new_with_locale_and_db("en-US".to_owned(), db))
+        Self::from_font_system_with_flag(
+            FontSystem::new_with_locale_and_db("en-US".to_owned(), db),
+            true,
+        )
     }
 
-    fn from_font_system(mut font_system: FontSystem) -> Self {
+    fn from_font_system_with_flag(
+        mut font_system: FontSystem,
+        remaining_system_fonts_loaded: bool,
+    ) -> Self {
         purge_symbol_and_dingbat_faces(&mut font_system);
         let system_families = index_system_families(&font_system);
         let resolved_stacks = resolve_builtin_multilingual_stacks();
@@ -98,7 +94,28 @@ impl FontContext {
             system_families,
             cmap_cache: HashMap::new(),
             font_face_epoch: 0,
+            remaining_system_fonts_loaded,
         }
+    }
+
+    pub(crate) fn ensure_remaining_system_fonts(&mut self) -> bool {
+        if self.remaining_system_fonts_loaded {
+            return false;
+        }
+        self.remaining_system_fonts_loaded = true;
+        #[cfg(target_os = "windows")]
+        {
+            crate::windows_font_loader::load_remaining_windows_fonts(self.font_system.db_mut());
+            purge_symbol_and_dingbat_faces(&mut self.font_system);
+            self.system_families = index_system_families(&self.font_system);
+        }
+        true
+    }
+
+    fn has_loaded_family(&self, family_name: &str) -> bool {
+        let low = family_name.to_ascii_lowercase();
+        self.system_families.contains_key(&low)
+            || self.custom_faces.iter().any(|rf| rf.family_lower == low)
     }
 
     pub(crate) fn register_font_faces_internal(
@@ -186,6 +203,15 @@ impl FontContext {
         italic: bool,
     ) -> (AttrsOwned, CachedFaceMeta) {
         self.ensure_stack_resolved(font_family);
+        if !self.remaining_system_fonts_loaded {
+            if let Some(&fam) = font_family.custom_families().and_then(|f| f.first()) {
+                if crate::font_presets::expand_generic_keyword(fam).is_none()
+                    && !self.has_loaded_family(fam)
+                {
+                    let _ = self.ensure_remaining_system_fonts();
+                }
+            }
+        }
         let candidates = self
             .resolved_stacks
             .get(&font_family)
@@ -311,57 +337,14 @@ impl FontContext {
                 return Some(m);
             }
         }
-        None
-    }
-}
-
-fn index_system_families(font_system: &FontSystem) -> HashMap<String, Vec<SystemFaceEntry>> {
-    let mut map: HashMap<String, Vec<SystemFaceEntry>> = HashMap::new();
-    for face in font_system.db().faces() {
-        for (fam_name, _) in &face.families {
-            let bucket = map.entry(fam_name.to_ascii_lowercase()).or_default();
-            let shared_name = bucket
-                .iter()
-                .find(|entry| entry.family_name.as_ref() == fam_name.as_str())
-                .map_or_else(
-                    || Arc::from(fam_name.as_str()),
-                    |entry| Arc::clone(&entry.family_name),
-                );
-            bucket.push(SystemFaceEntry {
-                face_id: face.id,
-                family_name: shared_name,
-                db_weight: face.weight.0,
-                db_style: face.style,
-            });
+        if self.ensure_remaining_system_fonts() {
+            for &cand in candidates {
+                if let Some(m) = self.match_first_in_family(cand, Some(ch), req_weight, italic) {
+                    return Some(m);
+                }
+            }
         }
-    }
-    map
-}
-
-/// Returns `true` if `ch` belongs to Korean Hangul Syllables/Jamo or CJK Unified Ideographs.
-pub const fn is_cjk_or_hangul(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{AC00}'..='\u{D7AF}'
-            | '\u{1100}'..='\u{11FF}'
-            | '\u{3130}'..='\u{318F}'
-            | '\u{4E00}'..='\u{9FFF}'
-            | '\u{3040}'..='\u{30FF}'
-    )
-}
-
-fn resolve_cosmic_align(
-    align: TextAlign,
-    direction: TextDirection,
-    has_max_width: bool,
-) -> Option<Align> {
-    if !has_max_width {
-        return None;
-    }
-    match align {
-        TextAlign::Left => (direction == TextDirection::Rtl).then_some(Align::Right),
-        TextAlign::Center => Some(Align::Center),
-        TextAlign::Right => Some(Align::Right),
+        None
     }
 }
 
@@ -386,8 +369,7 @@ fn build_ranged_span_attrs(
             ctx,
             span_idx,
             span,
-            &candidates,
-            req_w,
+            (&candidates, req_w),
             &mut cursor_b,
             &mut ranged,
         );
@@ -399,8 +381,7 @@ fn append_span_runs(
     ctx: &mut FontContext,
     span_idx: usize,
     span: &SanitizedRichSpan,
-    candidates: &[&'static str],
-    req_w: u16,
+    (candidates, req_w): (&[&'static str], u16),
     cursor_b: &mut usize,
     ranged: &mut Vec<(Range<usize>, AttrsOwned)>,
 ) {
@@ -438,33 +419,6 @@ fn append_span_runs(
     }
 }
 
-fn make_span_attrs(
-    span_idx: usize,
-    span: &SanitizedRichSpan,
-    req_w: u16,
-    matched: Option<&MatchedFace>,
-) -> AttrsOwned {
-    let mut attrs = match matched {
-        Some(m) => Attrs::new()
-            .family(Family::Name(&m.cosmic_family))
-            .weight(Weight(m.db_weight))
-            .style(m.db_style),
-        None => Attrs::new()
-            .family(generic_fallback_family(span.font_family))
-            .weight(Weight(req_w))
-            .style(if span.italic {
-                Style::Italic
-            } else {
-                Style::Normal
-            }),
-    }
-    .metadata(span_idx);
-    if let Some(c) = span.color {
-        attrs = attrs.color(cosmic_text::Color::rgba(c.r, c.g, c.b, c.a));
-    }
-    AttrsOwned::new(attrs)
-}
-
 pub(crate) fn shape_rich_cosmic_buffer(
     ctx: &mut FontContext,
     spans: &[SanitizedRichSpan],
@@ -490,8 +444,7 @@ pub(crate) fn shape_rich_cosmic_buffer(
             full_text,
             cfg,
             safe_cosmic_lh,
-            &strut_attrs,
-            &ranged_attrs,
+            (&strut_attrs, &ranged_attrs),
             line_align,
         );
         return (res, strut_meta);
@@ -558,4 +511,40 @@ pub(crate) fn populate_buffer_lines(
     }
     buffer.lines = lines;
     offsets
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TextEngine;
+
+    #[test]
+    fn selective_font_db_shapes_core_scripts_without_full_scan_and_supports_lazy_fallback() {
+        let mut ctx = FontContext::new();
+        for ch in ['A', '한', '🎨'] {
+            let candidates =
+                crate::font_presets::expand_stack_candidates(FontFamilyStack::FluentUI);
+            let _ = ctx.resolve_char_face(&candidates, ch, 400, false);
+        }
+        #[cfg(target_os = "windows")]
+        if !std::env::var("KRUI_FULL_SYSTEM_FONTS").is_ok_and(|v| matches!(v.trim(), "1" | "true"))
+        {
+            assert!(
+                !ctx.remaining_system_fonts_loaded,
+                "core Latin/Korean/Emoji scripts must not trigger full system font loading"
+            );
+        }
+        let mut engine = TextEngine::new_isolated();
+        let comic = FontFamilyStack::intern_custom(&["Comic Sans MS", "sans-serif"]);
+        let shaped = engine.shape_styled_text(
+            "Fallback test مرحبا",
+            &krui_style::TextStyle {
+                font_family: comic,
+                ..krui_style::TextStyle::default()
+            },
+            None,
+            1.0,
+        );
+        assert!(shaped.measured_width > 0.0 && !shaped.glyphs.is_empty());
+    }
 }

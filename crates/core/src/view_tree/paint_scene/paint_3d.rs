@@ -6,7 +6,7 @@ use crate::scene::{DrawPrimitive, PaintScene, ResolvedClipPath};
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::paint::{
     emit_backdrop_blur_prelayer, emit_node_self_box_primitives, emit_node_self_content_primitives,
-    node_needs_group_opacity, resolve_node_paint_state, NodePaintFrame,
+    node_needs_group_opacity, NodePaintFrame,
 };
 use crate::view_tree::semantics::is_node_semantically_hidden;
 use crate::view_tree::{NodeId, ViewTreeInner};
@@ -225,8 +225,7 @@ fn node_center_z(inner: &ViewTreeInner, nid: NodeId, env: StackEnv) -> f32 {
     let mut wr = n.world_rect;
     wr.x -= eff_scroll.0;
     wr.y -= eff_scroll.1;
-    let raw = resolve_node_paint_state(inner, nid, n, n.is_disabled(), false);
-    let paint = inner.active_transition_paint(nid, raw);
+    let paint = inner.active_transition_paint(nid, n.style.paint);
     let m = compute_node_3d_mat(env.parent_3d, env.affine, &paint, wr);
     if let Some(q) = compute_projective_quad(m, wr.x, wr.y, wr.width, wr.height) {
         return q.center_z;
@@ -255,7 +254,7 @@ fn collect_preserve_3d_nodes(
         else {
             break;
         };
-        if (env.any_top_layer && is_top_layer_node(inner, cid))
+        if (env.scene_flags.any_top_layer && is_top_layer_node(inner, cid))
             || is_node_semantically_hidden(inner, cid)
         {
             continue;

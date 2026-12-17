@@ -8,6 +8,7 @@ use crate::view_tree::content_box::{
 };
 use crate::view_tree::grapheme::{
     textarea_visible_inner_height, update_input_scroll_x, update_textarea_scroll_y,
+    TextareaScrollMetrics,
 };
 use crate::view_tree::hit_test::transform_rect_aabb;
 use crate::view_tree::key_routing::resolve_editable_line_caret_rect;
@@ -22,7 +23,7 @@ use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
 use krui_style::{
     Affine2, AlignItems, Color, CompiledStyle, DisplayMode, JustifyContent, PaintStyle, TextAlign,
-    TextDirection,
+    TextAlignOrigin, TextDirection,
 };
 
 const UA_CARET_WIDTH_PX: f32 = 2.0;
@@ -41,7 +42,6 @@ pub(super) struct TextDrawContext {
     pub(super) local_clip: LayoutRect,
     pub(super) effective_border_width: f32,
     pub(super) role: SemanticRole,
-    pub(super) is_inp_role: bool,
     pub(super) showing_placeholder: bool,
     pub(super) scroll_x: f32,
     pub(super) scroll_y: f32,
@@ -55,6 +55,25 @@ pub(super) struct TextDrawContext {
     pub(super) clip_radii: [f32; 4],
     pub(super) transform: Affine2,
     pub(super) opacity: f32,
+}
+
+impl TextDrawContext {
+    pub(super) fn is_inp_role(self) -> bool {
+        self.role.is_text_editable()
+    }
+}
+
+struct TextCaretTarget {
+    node_id: NodeId,
+    is_focused: bool,
+}
+
+struct InputScrollQuery<'a> {
+    role: SemanticRole,
+    showing_placeholder: bool,
+    active_cursor_char: usize,
+    world_rect: LayoutRect,
+    style: &'a CompiledStyle,
 }
 
 pub(crate) fn compute_shaped_width_key(
@@ -118,11 +137,13 @@ pub(crate) fn emit_node_text_primitives(
     let (scroll_x, scroll_y, max_scroll_y) = update_node_input_scroll(
         inner,
         node_id,
-        role,
-        showing_placeholder,
-        meta.0,
-        world_rect,
-        style,
+        InputScrollQuery {
+            role,
+            showing_placeholder,
+            active_cursor_char: meta.0,
+            world_rect,
+            style,
+        },
     );
     let local_clip = text_clip_box_rect(world_rect, &style.layout, effective_border_width);
     let text_clip = compute_text_clip(
@@ -141,7 +162,17 @@ pub(crate) fn emit_node_text_primitives(
         effective_transform,
         effective_opacity,
     );
-    emit_shaped_and_caret_if_needed(inner, node_id, style, meta, is_focused, ctx, scene);
+    emit_shaped_and_caret_if_needed(
+        inner,
+        TextCaretTarget {
+            node_id,
+            is_focused,
+        },
+        style,
+        meta,
+        ctx,
+        scene,
+    );
     emit_textarea_scrollbar_if_needed(
         scene,
         max_scroll_y,
@@ -192,13 +223,16 @@ fn compute_text_clip(
 
 fn emit_shaped_and_caret_if_needed(
     inner: &mut ViewTreeInner,
-    node_id: NodeId,
+    target: TextCaretTarget,
     style: &CompiledStyle,
     meta: ShapedNodeTextMeta,
-    is_focused: bool,
     ctx: TextDrawContext,
     scene: &mut PaintScene,
 ) {
+    let TextCaretTarget {
+        node_id,
+        is_focused,
+    } = target;
     let dx0 = single_line_input_align_dx(style, ctx.role, ctx.world_rect, 0.0);
     let cursor_x = inner
         .node(node_id)
@@ -206,7 +240,7 @@ fn emit_shaped_and_caret_if_needed(
         .map_or(dx0, |shaped| {
             emit_shaped_glyph_and_ime_primitives(scene, shaped, style, meta, ctx)
         });
-    if is_focused && inner.interaction.caret_visible() && ctx.is_inp_role {
+    if is_focused && inner.interaction.caret_visible() && ctx.is_inp_role() {
         let empty_lh = inner.text_engine.measure_empty_line_height(&style.text);
         let shaped_for_caret = (!ctx.showing_placeholder)
             .then(|| {
@@ -245,12 +279,15 @@ fn emit_shaped_and_caret_if_needed(
 fn update_node_input_scroll(
     inner: &mut ViewTreeInner,
     node_id: NodeId,
-    role: SemanticRole,
-    showing_placeholder: bool,
-    active_cursor_char: usize,
-    world_rect: LayoutRect,
-    style: &CompiledStyle,
+    query: InputScrollQuery<'_>,
 ) -> (f32, f32, f32) {
+    let InputScrollQuery {
+        role,
+        showing_placeholder,
+        active_cursor_char,
+        world_rect,
+        style,
+    } = query;
     if !role.is_text_editable() {
         return (0.0, 0.0, 0.0);
     }
@@ -288,9 +325,11 @@ fn update_node_input_scroll(
         ed.scroll_y = update_textarea_scroll_y(
             ed.scroll_y,
             ed.needs_caret_scroll,
-            line_top,
-            line_h,
-            measured_h,
+            TextareaScrollMetrics {
+                line_top,
+                line_height: line_h,
+                measured_height: measured_h,
+            },
             world_rect,
             style,
         );
@@ -337,7 +376,9 @@ pub(crate) fn compute_text_origin_x_offset(
                 (cb.width - measured_width).max(0.0)
             }
             TextAlign::Left
-                if !style.text.text_align_explicit && is_flex && !role.is_text_editable() =>
+                if style.text.text_align_origin == TextAlignOrigin::Default
+                    && is_flex
+                    && !role.is_text_editable() =>
             {
                 match style.layout.justify_content {
                     JustifyContent::Center => ((cb.width - measured_width) * 0.5).max(0.0),
@@ -395,28 +436,46 @@ fn ensure_node_shaped_text_layout(
         .as_deref()
         .map_or(0_u64, crate::view_tree::layout_modes::hash_rich_spans);
     let eff_text = effective_node_text_style(role, style.text);
+    let zero_w_key =
+        compute_node_shaped_key(&eff_text, current_scale_pct, 0) ^ rich_hash.rotate_left(17);
     let shaped_key = compute_node_shaped_key(&eff_text, current_scale_pct, width_key)
         ^ rich_hash.rotate_left(17);
-    let (display_string, meta, need_reshape) =
-        extract_node_display_and_meta(inner, node_id, showing_placeholder, shaped_key)?;
-
+    let ltr_unclipped = eff_text.text_align == TextAlign::Left
+        && eff_text.direction != TextDirection::Rtl
+        && !eff_text.text_overflow_ellipsis
+        && eff_text.line_clamp.is_none();
+    let (display_string, meta, need_reshape) = extract_node_display_and_meta(
+        inner,
+        node_id,
+        showing_placeholder,
+        (shaped_key, zero_w_key, max_w, ltr_unclipped),
+    )?;
     if need_reshape && (rich_opt.is_some() || !display_string.is_empty()) {
         let scale = inner.style.scale_factor();
         let shaped = match rich_opt.as_deref() {
             Some(spans) => inner
                 .text_engine
-                .shape_styled_rich_text(spans, &eff_text, max_w, scale),
-            None => inner
-                .text_engine
-                .shape_styled_text(&display_string, &eff_text, max_w, scale),
+                .shape_styled_rich_text_shared(spans, &eff_text, max_w, scale),
+            None => {
+                inner
+                    .text_engine
+                    .shape_styled_text_shared(&display_string, &eff_text, max_w, scale)
+            }
         };
+        let fits_single = ltr_unclipped
+            && shaped.lines.len() <= 1
+            && !shaped.has_rtl
+            && max_w.is_none_or(|mw| shaped.measured_width + 0.5 <= mw);
+        let stored_key = if fits_single { zero_w_key } else { shaped_key };
         inner
             .dom
-            .set_cached_text_layout(node_id, shaped, shaped_key);
+            .set_cached_text_layout(node_id, shaped, stored_key);
     } else if display_string.is_empty() && rich_opt.is_none() {
         inner
             .dom
             .clear_cached_text_layout(node_id, Some(shaped_key), false);
+    } else if let Some(n) = inner.dom.node_mut(node_id) {
+        n.set_text_cache_recent(true);
     }
     Some(meta)
 }
@@ -425,7 +484,7 @@ fn extract_node_display_and_meta(
     inner: &ViewTreeInner,
     node_id: NodeId,
     showing_placeholder: bool,
-    shaped_key: u64,
+    (shaped_key, zero_w_key, max_w, ltr_unclipped): (u64, u64, Option<f32>, bool),
 ) -> Option<(String, ShapedNodeTextMeta, bool)> {
     let n = inner.node(node_id)?;
     let composed = compose_node_display_and_ime_ranges(inner, node_id);
@@ -435,8 +494,15 @@ fn extract_node_display_and_meta(
     } else {
         composed.display_string
     };
-    let reshape =
-        n.text_dirty() || n.cached_text_layout.is_none() || n.last_shaped_key != shaped_key;
+    let reuse_single = ltr_unclipped
+        && !n.text_dirty()
+        && n.last_shaped_key == zero_w_key
+        && n.cached_text_layout.as_deref().is_some_and(|c| {
+            c.lines.len() <= 1 && !c.has_rtl && max_w.is_none_or(|mw| c.measured_width + 0.5 <= mw)
+        });
+    let reshape = n.text_dirty()
+        || n.cached_text_layout.is_none()
+        || (!reuse_single && n.last_shaped_key != shaped_key);
     let meta = (
         composed.active_caret_char,
         composed.preedit_range,

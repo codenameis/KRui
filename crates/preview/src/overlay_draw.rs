@@ -1,22 +1,49 @@
 //! Visual composition for `krui serve` device frames (`--frame iphone-15|pixel-8|rpi-800x480`),
 //! non-destructive `CompileError` overlays, and debug overlays (`set_overlay(relayout|fps|hit)`).
 
-use crate::protocol::{DeviceFramePreset, PreviewOverlayFlags};
+use crate::device_frame::{DeviceFramePreset, PreviewOverlayFlags};
 use krui_compiler::CompileError;
 use krui_core::{DrawPrimitive, InspectedNodeInfo, PaintScene, ViewTree};
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color, FontFamilyStack};
 use krui_text::TextEngine;
 
+#[derive(Clone, Copy)]
+pub(crate) struct PreviewDecorateOpts<'a> {
+    pub(crate) compile_error: Option<&'a CompileError>,
+    pub(crate) overlays: PreviewOverlayFlags,
+    pub(crate) device_frame: Option<DeviceFramePreset>,
+    pub(crate) last_frame_us: u128,
+}
+
+#[derive(Clone, Copy)]
+struct BannerStyle {
+    bg: Color,
+    fg: Color,
+    font_size: f32,
+}
+
+#[derive(Clone, Copy)]
+struct ChromePillStyle {
+    bg: Color,
+    border: Color,
+    border_width: f32,
+    radius: f32,
+    opacity: f32,
+}
+
 pub(crate) fn decorate_tree_with_engine(
     tree: &ViewTree,
     scene: &mut PaintScene,
     text_engine: &mut Option<TextEngine>,
-    compile_error: Option<&CompileError>,
-    overlays: PreviewOverlayFlags,
-    device_frame: Option<DeviceFramePreset>,
-    last_frame_us: u128,
+    opts: PreviewDecorateOpts<'_>,
 ) {
+    let PreviewDecorateOpts {
+        compile_error,
+        overlays,
+        device_frame,
+        last_frame_us,
+    } = opts;
     if compile_error.is_none()
         && !overlays.relayout
         && !overlays.fps
@@ -126,10 +153,12 @@ fn push_hud_and_error_banners(
                 width: 280.0,
                 height: 28.0,
             },
-            Color::rgba(15, 23, 42, 225),
-            Color::rgb(56, 189, 248),
+            BannerStyle {
+                bg: Color::rgba(15, 23, 42, 225),
+                fg: Color::rgb(56, 189, 248),
+                font_size: 12.0,
+            },
             &badge_parts.join(" | "),
-            12.0,
         );
     }
 
@@ -163,10 +192,12 @@ fn push_compile_error_banner(
             width: (vw - 24.0).max(200.0),
             height: 52.0,
         },
-        Color::rgba(127, 29, 29, 242),
-        Color::rgb(254, 226, 226),
+        BannerStyle {
+            bg: Color::rgba(127, 29, 29, 242),
+            fg: Color::rgb(254, 226, 226),
+            font_size: 13.0,
+        },
         &banner_msg,
-        13.0,
     );
 }
 
@@ -174,11 +205,10 @@ fn push_banner_box_and_text(
     scene: &mut PaintScene,
     text_engine: &mut TextEngine,
     rect: LayoutRect,
-    bg: Color,
-    fg: Color,
+    style: BannerStyle,
     text: &str,
-    font_size: f32,
 ) {
+    let BannerStyle { bg, fg, font_size } = style;
     scene.primitives.push(DrawPrimitive::StyledBox {
         rect,
         clip: None,
@@ -305,11 +335,13 @@ fn push_top_cutout(scene: &mut PaintScene, frame: DeviceFramePreset, bezel: f32,
             width: w,
             height: h,
         },
-        Color::rgb(15, 23, 42),
-        Color::rgb(51, 65, 85),
-        1.0,
-        radius,
-        alpha,
+        ChromePillStyle {
+            bg: Color::rgb(15, 23, 42),
+            border: Color::rgb(51, 65, 85),
+            border_width: 1.0,
+            radius,
+            opacity: alpha,
+        },
     );
 }
 
@@ -339,24 +371,25 @@ fn push_safe_area_chrome(
                 width: bar_w,
                 height: 5.0,
             },
-            Color::rgb(148, 163, 184),
-            Color::TRANSPARENT,
-            0.0,
-            2.5,
-            0.75,
+            ChromePillStyle {
+                bg: Color::rgb(148, 163, 184),
+                border: Color::TRANSPARENT,
+                border_width: 0.0,
+                radius: 2.5,
+                opacity: 0.75,
+            },
         );
     }
 }
 
-fn push_chrome_pill(
-    scene: &mut PaintScene,
-    rect: LayoutRect,
-    bg: Color,
-    border: Color,
-    border_width: f32,
-    radius: f32,
-    opacity: f32,
-) {
+fn push_chrome_pill(scene: &mut PaintScene, rect: LayoutRect, style: ChromePillStyle) {
+    let ChromePillStyle {
+        bg,
+        border,
+        border_width,
+        radius,
+        opacity,
+    } = style;
     scene.primitives.push(DrawPrimitive::StyledBox {
         rect,
         clip: None,
@@ -437,9 +470,11 @@ fn apply_device_frame_bezel(
         scene,
         text_engine,
         label_rect,
-        Color::rgba(15, 23, 42, 220),
-        Color::rgb(148, 163, 184),
+        BannerStyle {
+            bg: Color::rgba(15, 23, 42, 220),
+            fg: Color::rgb(148, 163, 184),
+            font_size: 11.0,
+        },
         frame.label(),
-        11.0,
     );
 }

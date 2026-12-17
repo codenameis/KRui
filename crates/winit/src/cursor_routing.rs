@@ -2,9 +2,7 @@
 //! `CursorLeft`, multi-click timestamps, mouse wheel, and drag release).
 
 use crate::ime_adapter::sync_window_ime_cursor_area_cached_with_offset;
-use crate::window_helpers::{
-    active_monitor_interval, apply_window_cursor, mouse_button_code, pointer_button_from_winit,
-};
+use crate::window_helpers::{apply_window_cursor, mouse_button_code};
 use crate::window_loop::{StandardWindowHost, WindowEventHooks};
 use std::time::Instant;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -98,10 +96,10 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             return false;
         }
         let idle = now.duration_since(self.last_caret_activity);
-        let blink_on = if self.is_window_focused && idle < crate::CARET_BLINK_IDLE_TIMEOUT {
+        let blink_on = if self.visibility.is_focused() && idle < crate::CARET_BLINK_IDLE_TIMEOUT {
             (idle.as_millis() / 500).is_multiple_of(2)
         } else {
-            self.is_window_focused
+            self.visibility.is_focused()
         };
         if self.session.tree.set_caret_visible(blink_on) {
             if let Some(win) = &self.window {
@@ -113,13 +111,12 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
 
     pub(crate) fn handle_coalesced_resize(&mut self, width: u32, height: u32) {
         self.resize_coalescer.queue(width, height);
-        let interval = active_monitor_interval(self.window.as_deref());
-        if self.resize_coalescer.is_due(Instant::now(), interval) {
-            self.request_redraw_only();
-        }
+        self.last_resize_event = Some(Instant::now());
+        self.request_redraw_only();
     }
     pub(crate) fn sync_window_cursor_and_pointer_lock(&mut self) {
-        let want_lock = self.is_window_focused && self.session.tree.pointer_lock_node().is_some();
+        let want_lock =
+            self.visibility.is_focused() && self.session.tree.pointer_lock_node().is_some();
         if want_lock != self.pointer_lock_active {
             self.pointer_lock_active = want_lock;
             if let Some(win) = &self.window {
@@ -144,7 +141,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     }
 
     pub(crate) fn handle_device_mouse_motion(&mut self, dx: f64, dy: f64) {
-        if !self.is_window_focused || !self.pointer_lock_active {
+        if !self.visibility.is_focused() || !self.pointer_lock_active {
             return;
         }
         let mods = self.mods;
@@ -176,8 +173,8 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         self.hook_pointer_buttons != 0
     }
 
-    pub(crate) fn map_cursor_for_capture_or_hover(&self) -> Option<(f32, f32)> {
-        if self.hook_has_pointer_capture() || self.session.tree.captured_pointer_node().is_some() {
+    pub(crate) fn map_cursor_for_capture_state(&self, hook_captured: bool) -> Option<(f32, f32)> {
+        if hook_captured || self.session.tree.captured_pointer_node().is_some() {
             #[cfg(all(feature = "preview", debug_assertions))]
             if let Some(frame) = self.hot_reloader.as_ref().and_then(|w| w.device_frame()) {
                 return Some(
@@ -188,6 +185,10 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             return Some(self.cursor_pos);
         }
         self.map_cursor_to_tree()
+    }
+
+    pub(crate) fn map_cursor_for_capture_or_hover(&self) -> Option<(f32, f32)> {
+        self.map_cursor_for_capture_state(self.hook_has_pointer_capture())
     }
 
     pub(crate) fn queue_cursor_moved(&mut self, position: PhysicalPosition<f64>) {
@@ -224,13 +225,14 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         if self.pointer_lock_active {
             return;
         }
-        let pointer_captured = self.is_left_mouse_down || self.hook_has_pointer_capture();
+        let hook_captured = self.hook_has_pointer_capture();
+        let pointer_captured = self.is_left_mouse_down || hook_captured;
         if should_skip_redundant_cursor_move(pointer_captured, prev_pos, self.cursor_pos) {
             return;
         }
-        let mapped = self.map_cursor_for_capture_or_hover();
+        let mapped = self.map_cursor_for_capture_state(hook_captured);
         let rs = self.session.reactive_session.clone();
-        if self.hook_has_pointer_capture() {
+        if hook_captured {
             if is_same_logical_pos(prev_pos, self.cursor_pos) {
                 return;
             }
@@ -321,7 +323,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             if let Some((mx, my)) = pos {
                 let eff = rs.enter(|| {
                     self.hooks
-                        .on_pointer_button(&mut self.session, mx, my, code, true, self.mods)
+                        .on_pointer_button(&mut self.session, (mx, my), code, true, self.mods)
                 });
                 if let Some(hook_effect) = eff {
                     self.hook_pointer_buttons |= bit;
@@ -343,7 +345,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         if let Some((mx, my)) = release_pos {
             let eff = rs.enter(|| {
                 self.hooks
-                    .on_pointer_button(&mut self.session, mx, my, code, false, self.mods)
+                    .on_pointer_button(&mut self.session, (mx, my), code, false, self.mods)
             });
             if let Some(hook_effect) = eff {
                 self.apply_hook_effect(Some(hook_effect));
@@ -358,7 +360,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         let Some(code) = mouse_button_code(button) else {
             return;
         };
-        let Some(ptr_btn) = pointer_button_from_winit(button) else {
+        let Some(ptr_btn) = krui_core::PointerButton::from_code(code) else {
             return;
         };
         if pressed {
@@ -440,7 +442,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
 
     pub(crate) fn handle_focus_change(&mut self, focused: bool) {
         self.flush_pending_pointer_input();
-        self.is_window_focused = focused;
+        self.visibility.set_focused(focused);
         if focused {
             self.last_caret_activity = std::time::Instant::now();
         } else {

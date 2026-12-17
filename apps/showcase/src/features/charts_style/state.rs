@@ -4,7 +4,7 @@ use crate::services::{
     ChartMinimapMode, ShowcaseChartDataService, StyleCurveKind, StyleMarkerMode, StyleThemePreset,
     StyleTooltipMode,
 };
-use krui::*;
+use krui::{state_holder, Signal};
 use std::sync::Arc;
 
 const THRESHOLD_MIN: f64 = -30.0;

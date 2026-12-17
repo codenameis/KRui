@@ -14,6 +14,7 @@
 
 mod host;
 mod measure;
+mod quarantine;
 
 use host::{
     sync_override_membership_slot, synthetic_root_layout_style, LayoutHost, LayoutNodeSlot,
@@ -22,29 +23,16 @@ use krui_css_engine::{run_taffy_layout, run_taffy_layout_standalone, CssEngine, 
 pub use krui_style::LayoutRect;
 use krui_style::LayoutStyle;
 pub use measure::MIN_MEASURED_FONT_SIZE_PX;
+use quarantine::{
+    content_size_in_slot, detach_child_from_parent_in_slots, evict_subtree_caches_in_slots,
+    mark_dirty_in_slots, opt_f32_eq, resolved_border_in_slot, resolved_padding_in_slot,
+};
+pub use quarantine::{QuarantineInvalidation, TextContext};
 use slotmap::{DefaultKey, SlotMap};
 use std::collections::HashSet;
-use std::sync::Arc;
 use taffy::prelude::{AvailableSpace, Size};
 pub use taffy::NodeId as LayoutNodeId;
-use taffy::{Cache, ClearState, Layout, NodeId};
-
-/// Text and media measurement context attached to leaf nodes in [`LayoutEngine`].
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TextContext {
-    /// Measured plain text string.
-    pub text: String,
-    /// Typography configuration used for shaping and wrapping.
-    pub text_style: krui_style::TextStyle,
-    /// Reserves at least one full line height when `text` is empty.
-    pub min_line_height: bool,
-    /// Restricts measurement to a single unwrapped line.
-    pub single_line: bool,
-    /// Optional intrinsic media dimensions (`<img>`, `<svg>`, `ExternalTexture`) for aspect-preserving `Auto` layout.
-    pub intrinsic_size: Option<(f32, f32)>,
-    /// Optional multi-span rich paragraph runs for unified single-paragraph wrapping and sizing.
-    pub rich_spans: Option<Arc<[krui_style::StyledTextSpan]>>,
-}
+use taffy::{Cache, Layout, NodeId};
 
 /// Manages the Taffy 0.15 layout tree with a synthetic viewport root and incremental cache clearing.
 pub struct LayoutEngine {
@@ -101,6 +89,23 @@ impl LayoutEngine {
         skipped: bool,
         intrinsic_size: (Option<f32>, Option<f32>),
     ) -> bool {
+        self.set_quarantine_skip(
+            node,
+            skipped,
+            intrinsic_size,
+            QuarantineInvalidation::MarkDirty,
+        )
+    }
+
+    /// Configures offscreen child-skipping with explicit control over whether Taffy caches are dirtied.
+    /// Passing [`QuarantineInvalidation::PreserveLayout`] lets already-laid-out subtrees enter/exit quarantine with 0 relayouts.
+    pub fn set_quarantine_skip(
+        &mut self,
+        node: NodeId,
+        skipped: bool,
+        intrinsic_size: (Option<f32>, Option<f32>),
+        invalidation: QuarantineInvalidation,
+    ) -> bool {
         let Some(slot) = self.slots.get_mut(node.into()) else {
             return false;
         };
@@ -122,7 +127,9 @@ impl LayoutEngine {
         }
         slot.content_visibility_skipped = skipped;
         slot.intrinsic_skip_size = norm;
-        self.mark_dirty(node);
+        if invalidation == QuarantineInvalidation::MarkDirty {
+            self.mark_dirty(node);
+        }
         true
     }
 
@@ -174,7 +181,7 @@ impl LayoutEngine {
             || self
                 .slots
                 .get(self.synthetic_root.into())
-                .is_some_and(|s| s.cache.is_empty())
+                .is_some_and(|s| s.cache.as_deref().is_none_or(Cache::is_empty))
     }
 
     /// Allocates a new leaf node using an explicit fallback [`LayoutStyle`] (without Stylo binding).
@@ -450,17 +457,12 @@ impl LayoutEngine {
 
     /// Marks `node` and its ancestors up to the synthetic root dirty for incremental relayout.
     pub fn mark_dirty(&mut self, node: NodeId) {
-        let mut cur = Some(node);
-        while let Some(id) = cur {
-            let Some(slot) = self.slots.get_mut(id.into()) else {
-                break;
-            };
-            slot.last_round_origin = None;
-            if matches!(slot.cache.clear(), ClearState::AlreadyEmpty) {
-                break;
-            }
-            cur = slot.parent;
-        }
+        mark_dirty_in_slots(&mut self.slots, node);
+    }
+
+    /// Drops boxed Taffy [`Cache`] allocations on strict descendants of `root` to reclaim offscreen memory.
+    pub fn evict_subtree_caches(&mut self, root: NodeId) {
+        evict_subtree_caches_in_slots(&mut self.slots, root);
     }
 
     /// Computes layout against [`CssEngine`] and any explicit overrides when dirty.
@@ -514,45 +516,21 @@ impl LayoutEngine {
 
     /// Returns resolved `(top, right, bottom, left)` padding pixels computed by Taffy for `node`.
     pub fn resolved_padding(&self, node: NodeId) -> [f32; 4] {
-        let Some(slot) = self.slots.get(node.into()) else {
-            return [0.0; 4];
-        };
-        let p = slot.final_layout.padding;
-        [p.top, p.right, p.bottom, p.left]
+        resolved_padding_in_slot(&self.slots, node)
     }
 
     /// Returns resolved `(top, right, bottom, left)` border pixels computed by Taffy for `node`.
     pub fn resolved_border(&self, node: NodeId) -> [f32; 4] {
-        let Some(slot) = self.slots.get(node.into()) else {
-            return [0.0; 4];
-        };
-        let b = slot.final_layout.border;
-        [b.top, b.right, b.bottom, b.left]
+        resolved_border_in_slot(&self.slots, node)
     }
 
     /// Returns the scrollable content dimensions `(width, height)` computed by Taffy for `node`.
     pub fn content_size(&self, node: NodeId) -> (f32, f32) {
-        let Some(slot) = self.slots.get(node.into()) else {
-            return (0.0, 0.0);
-        };
-        let layout = &slot.final_layout;
-        (
-            layout.scrollable_overflow_rect.right.max(layout.size.width),
-            layout
-                .scrollable_overflow_rect
-                .bottom
-                .max(layout.size.height),
-        )
+        content_size_in_slot(&self.slots, node)
     }
 
     fn detach_child_from_parent(&mut self, parent: NodeId, child: NodeId) {
-        if let Some(p_slot) = self.slots.get_mut(parent.into()) {
-            let before = p_slot.children.len();
-            p_slot.children.retain(|&c| c != child);
-            if p_slot.children.len() != before {
-                self.mark_dirty(parent);
-            }
-        }
+        detach_child_from_parent_in_slots(&mut self.slots, parent, child);
     }
 
     fn compute_if_dirty_inner(
@@ -573,7 +551,7 @@ impl LayoutEngine {
         if !self
             .slots
             .get(self.synthetic_root.into())
-            .is_some_and(|s| s.cache.is_empty())
+            .is_some_and(|s| s.cache.as_deref().is_none_or(Cache::is_empty))
         {
             return false;
         }
@@ -597,15 +575,5 @@ impl LayoutEngine {
         self.last_viewport_size = (viewport_width, viewport_height);
         self.relayout_passes = next_pass;
         true
-    }
-}
-
-#[inline]
-fn opt_f32_eq(a: Option<f32>, b: Option<f32>) -> bool {
-    const EPS: f32 = 1e-4;
-    match (a, b) {
-        (None, None) => true,
-        (Some(x), Some(y)) => (x - y).abs() <= EPS,
-        _ => false,
     }
 }

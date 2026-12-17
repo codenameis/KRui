@@ -14,7 +14,12 @@ use super::chart_live_and_3d::{build_3d_demo_model, LiveOhlcSample, LiveTickGene
 use super::domain_rows::chart_color_pack_for_state;
 use super::event_stream::{LatestHub, LatestStream};
 use super::shell_service::{ColorPackSyncEvent, ShowcaseShellService};
-use krui::charts::*;
+use krui::charts::{
+    CandleKind, Chart3dDataset, Chart3dKind, Chart3dSpec, ChartColorPack, ChartDataset, ChartSpec,
+    ChartTheme, ColorMap3d, CurveKind, DataPivotEngine, MarkerVisibility, MarketConvention,
+    MarketPivotMethod, OhlcColumns, PivotSpec, PivotTable, SeriesId, ThemePresetKind, TooltipMode,
+    VisibilityMode,
+};
 use krui::ColorScheme;
 use std::future::Future;
 use std::pin::Pin;
@@ -52,6 +57,26 @@ pub struct InitialStyleBundle {
     pub theme: ChartTheme,
 }
 
+/// Style showcase chart model build request.
+#[derive(Clone, Copy, Debug)]
+pub struct StyleModelRequest {
+    pub curve: StyleCurveKind,
+    pub marker: StyleMarkerMode,
+    pub tooltip: StyleTooltipMode,
+    pub minimap: ChartMinimapMode,
+    pub baseline: f64,
+}
+
+/// 3D showcase chart model build request.
+#[derive(Clone, Copy, Debug)]
+pub struct Chart3dModelRequest {
+    pub kind: Chart3dModeKind,
+    pub cmap: Chart3dColormapKind,
+    pub wireframe: VisibilityMode,
+    pub contours: VisibilityMode,
+    pub floor_map: VisibilityMode,
+}
+
 /// Pure domain chart data service interface (`Send + Sync + 'static`).
 pub trait ShowcaseChartDataService: Send + Sync + 'static {
     fn initial_stock_bundle(
@@ -70,11 +95,7 @@ pub trait ShowcaseChartDataService: Send + Sync + 'static {
     fn initial_style_bundle(&self, pack: ChartColorPack, dark_mode: bool) -> InitialStyleBundle;
     fn build_style_model(
         &self,
-        curve: StyleCurveKind,
-        marker: StyleMarkerMode,
-        tooltip: StyleTooltipMode,
-        minimap: ChartMinimapMode,
-        baseline: f64,
+        req: StyleModelRequest,
         theme: &ChartTheme,
     ) -> (ChartSpec, ChartDataset);
     fn style_preset_theme(&self, preset: StyleThemePreset) -> ChartTheme;
@@ -84,14 +105,7 @@ pub trait ShowcaseChartDataService: Send + Sync + 'static {
     fn pivot_table(&self) -> PivotTable;
     fn evaluate_pivot_async(&self, spec: PivotSpec, revision: u64) -> PivotQueryFuture;
 
-    fn build_3d_model(
-        &self,
-        kind: Chart3dModeKind,
-        cmap: Chart3dColormapKind,
-        wireframe: bool,
-        contours: bool,
-        floor_map: bool,
-    ) -> (Chart3dSpec, Chart3dDataset);
+    fn build_3d_model(&self, req: Chart3dModelRequest) -> (Chart3dSpec, Chart3dDataset);
 
     fn latest_stock_tick(&self) -> Option<LiveOhlcSample>;
     fn push_stock_tick(&self) -> LiveOhlcSample;
@@ -246,30 +260,26 @@ impl ShowcaseChartDataService for InMemoryChartDataService {
 
     fn build_style_model(
         &self,
-        curve: StyleCurveKind,
-        marker: StyleMarkerMode,
-        tooltip: StyleTooltipMode,
-        minimap: ChartMinimapMode,
-        baseline: f64,
+        req: StyleModelRequest,
         theme: &ChartTheme,
     ) -> (ChartSpec, ChartDataset) {
-        let ck = match curve {
+        let ck = match req.curve {
             StyleCurveKind::Linear => CurveKind::Linear,
             StyleCurveKind::StepAfter => CurveKind::StepAfter,
             StyleCurveKind::MonotoneCubic => CurveKind::MonotoneCubic,
         };
-        let mv = match marker {
+        let mv = match req.marker {
             StyleMarkerMode::Always => MarkerVisibility::Always,
             StyleMarkerMode::Extrema => MarkerVisibility::ExtremaOnly,
             StyleMarkerMode::Auto => MarkerVisibility::Auto { min_gap_px: 20.0 },
         };
-        let tt = match tooltip {
+        let tt = match req.tooltip {
             StyleTooltipMode::Floating => TooltipMode::Floating,
             StyleTooltipMode::Docked => TooltipMode::Docked,
             StyleTooltipMode::Both => TooltipMode::Both,
         };
-        let (mut sp, ds) = build_style_showcase_model(ck, mv, tt, baseline, theme);
-        sp.minimap = minimap.to_chart_minimap();
+        let (mut sp, ds) = build_style_showcase_model(ck, mv, tt, req.baseline, theme);
+        sp.minimap = req.minimap.to_chart_minimap();
         (sp, ds)
     }
 
@@ -312,28 +322,14 @@ impl ShowcaseChartDataService for InMemoryChartDataService {
         Box::pin(std::future::ready(Ok(summary)))
     }
 
-    fn build_3d_model(
-        &self,
-        kind: Chart3dModeKind,
-        cmap: Chart3dColormapKind,
-        wireframe: bool,
-        contours: bool,
-        floor_map: bool,
-    ) -> (Chart3dSpec, Chart3dDataset) {
-        let k = match kind {
+    fn build_3d_model(&self, req: Chart3dModelRequest) -> (Chart3dSpec, Chart3dDataset) {
+        let k = match req.kind {
             Chart3dModeKind::Surface => Chart3dKind::Surface,
             Chart3dModeKind::Bars => Chart3dKind::Bar3d,
             Chart3dModeKind::Scatter => Chart3dKind::Scatter3d,
         };
-        let cm = ColorMap3d::from_code(cmap as u8 as i32);
-        let vis = |b: bool| {
-            if b {
-                VisibilityMode::Visible
-            } else {
-                VisibilityMode::Hidden
-            }
-        };
-        build_3d_demo_model(k, cm, vis(wireframe), vis(contours), vis(floor_map))
+        let cm = ColorMap3d::from_code(req.cmap as u8 as i32);
+        build_3d_demo_model(k, cm, req.wireframe, req.contours, req.floor_map)
     }
 
     fn latest_stock_tick(&self) -> Option<LiveOhlcSample> {

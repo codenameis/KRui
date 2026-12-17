@@ -19,15 +19,25 @@ use krui_ui_types::{
     apply_color_alpha, BatchSegment, CanvasContext2D, CanvasGradient, CanvasTextAlign, Size,
 };
 
+#[derive(Clone, Copy)]
+pub(crate) struct Chart3dView<'a> {
+    pub(crate) cam: &'a Camera3d,
+    pub(crate) size: Size,
+    pub(crate) theme: &'a ChartTheme,
+}
+
 pub(crate) fn render_3d_data_layer_with_buffer(
     ctx: &mut CanvasContext2D,
     spec: &Chart3dSpec,
     dataset: &Chart3dDataset,
-    camera: &Camera3d,
-    size: Size,
-    theme: &ChartTheme,
+    view: Chart3dView<'_>,
     raster: &mut RasterBuffer3d,
 ) {
+    let Chart3dView {
+        cam: camera,
+        size,
+        theme,
+    } = view;
     fill_studio_backdrop(ctx, size, theme);
     let meta = compute_axis_3d_meta(spec, dataset);
     draw_3d_axis_cube_back_walls(ctx, camera, size, theme);
@@ -38,7 +48,7 @@ pub(crate) fn render_3d_data_layer_with_buffer(
     }
 
     let mut texts = Vec::with_capacity(28);
-    draw_3d_front_axes_and_ticks(ctx, spec, &meta, camera, size, theme, &mut texts);
+    draw_3d_front_axes_and_ticks(ctx, spec, &meta, view, &mut texts);
     draw_colormap_bar(ctx, spec, meta.y_bounds, size, theme, &mut texts);
     draw_orientation_triad(ctx, camera, size, theme, &mut texts);
     flush_deferred_texts(ctx, &texts);
@@ -49,12 +59,11 @@ pub(crate) fn render_3d_chrome_with_meta(
     spec: &Chart3dSpec,
     meta: &Axis3dMeta,
     hit: Option<&Hit3d>,
-    cam: &Camera3d,
-    size: Size,
-    theme: &ChartTheme,
+    view: Chart3dView<'_>,
 ) {
+    let Chart3dView { cam, size, theme } = view;
     let mut texts = Vec::with_capacity(28);
-    draw_3d_front_axes_and_ticks(ctx, spec, meta, cam, size, theme, &mut texts);
+    draw_3d_front_axes_and_ticks(ctx, spec, meta, view, &mut texts);
     draw_colormap_bar(ctx, spec, meta.y_bounds, size, theme, &mut texts);
     draw_orientation_triad(ctx, cam, size, theme, &mut texts);
     render_3d_overlay_layer(ctx, hit, cam, size, theme);
@@ -216,11 +225,10 @@ fn draw_3d_front_axes_and_ticks(
     ctx: &mut CanvasContext2D,
     spec: &Chart3dSpec,
     meta: &Axis3dMeta,
-    cam: &Camera3d,
-    size: Size,
-    theme: &ChartTheme,
+    view: Chart3dView<'_>,
     texts: &mut Vec<DeferredText3d>,
 ) {
+    let Chart3dView { cam, size, theme } = view;
     let (bx, bz) = cam.back_wall_signs();
     let origin_y_label =
         draw_y_left_ticks(ctx, spec, meta.y_bounds, (bx, bz), cam, size, theme, texts);

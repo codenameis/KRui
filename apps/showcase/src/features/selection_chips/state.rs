@@ -1,7 +1,7 @@
 //! Slim `#[state_holder]` for `Selection` Assist/Filter/Input/Suggestion Chips.
 
 use crate::services::{DemoActionKind, ShowcaseShellService, ThemePack};
-use krui::*;
+use krui::{state_holder, Signal};
 use std::sync::Arc;
 
 #[state_holder]

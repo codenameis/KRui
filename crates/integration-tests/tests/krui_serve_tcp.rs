@@ -84,7 +84,7 @@ fn wait_for_responses(server: &mut PreviewTcpServer, min_count: usize) -> Vec<Pr
     while Instant::now() < deadline && collected.len() < min_count {
         collected.extend(server.poll_responses());
         if collected.len() < min_count {
-            std::thread::sleep(Duration::from_millis(10));
+            let _ = server.wait_for_client_readable(Duration::from_millis(50));
         }
     }
     collected
@@ -196,8 +196,7 @@ fn verify_tcp_reload_and_error_overlay(
         server,
         client,
         tree,
-        compile_error,
-        reload_count,
+        (compile_error, reload_count),
         vm,
         hdr_id,
     );
@@ -213,7 +212,7 @@ fn wait_until_client_reload(
     while Instant::now() < deadline && *reload_count == 0 {
         let _ = client.poll(tree, compile_error, reload_count);
         if *reload_count == 0 {
-            std::thread::sleep(Duration::from_millis(10));
+            let _ = client.wait_readable(Duration::from_millis(50));
         }
     }
 }
@@ -222,11 +221,11 @@ fn verify_tcp_error_overlay_preserves_reactivity(
     server: &mut PreviewTcpServer,
     client: &mut PreviewTcpClient,
     tree: &mut ViewTree,
-    compile_error: &mut Option<CompileError>,
-    reload_count: &mut u64,
+    state: (&mut Option<CompileError>, &mut u64),
     vm: &ServeTestVm,
     hdr_id: krui::NodeId,
 ) {
+    let (compile_error, reload_count) = state;
     let broken_src = r#"<div class="root"><UnknownComponent>문법 오류</UnknownComponent></div>"#;
     let syntax_err = compile_krui_source(broken_src).expect_err("unknown tag must fail");
     server.broadcast(&PreviewCommand::CompileError(syntax_err.clone()));
@@ -234,7 +233,7 @@ fn verify_tcp_error_overlay_preserves_reactivity(
     while Instant::now() < deadline && compile_error.is_none() {
         let _ = client.poll(tree, compile_error, reload_count);
         if compile_error.is_none() {
-            std::thread::sleep(Duration::from_millis(10));
+            let _ = client.wait_readable(Duration::from_millis(50));
         }
     }
     assert_eq!(compile_error.as_ref(), Some(&syntax_err));
@@ -267,8 +266,13 @@ fn verify_tcp_overlays_inspect_and_restart(
         DeviceFramePreset::Iphone15,
     )));
     let _ = wait_for_responses(server, 0);
-    std::thread::sleep(Duration::from_millis(25));
-    let _ = client.poll(tree, compile_error, reload_count);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline
+        && (!client.overlays().hit || client.device_frame() != Some(DeviceFramePreset::Iphone15))
+    {
+        let _ = client.wait_readable(Duration::from_millis(50));
+        let _ = client.poll(tree, compile_error, reload_count);
+    }
     let _ = wait_for_responses(server, 2);
     assert!(client.overlays().hit);
     assert_eq!(client.device_frame(), Some(DeviceFramePreset::Iphone15));
@@ -295,6 +299,23 @@ fn verify_tcp_overlays_inspect_and_restart(
     verify_tree_inspect_and_restart_commands(server, client, tree, compile_error, reload_count);
 }
 
+fn poll_client_until_responses(
+    server: &mut PreviewTcpServer,
+    client: &mut PreviewTcpClient,
+    tree: &mut ViewTree,
+    compile_error: &mut Option<CompileError>,
+    reload_count: &mut u64,
+) -> Vec<PreviewResponse> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut out = Vec::new();
+    while Instant::now() < deadline && out.is_empty() {
+        let _ = client.wait_readable(Duration::from_millis(50));
+        let _ = client.poll(tree, compile_error, reload_count);
+        out.extend(server.poll_responses());
+    }
+    out
+}
+
 fn verify_tree_inspect_and_restart_commands(
     server: &mut PreviewTcpServer,
     client: &mut PreviewTcpClient,
@@ -303,9 +324,8 @@ fn verify_tree_inspect_and_restart_commands(
     reload_count: &mut u64,
 ) {
     server.broadcast(&PreviewCommand::InspectTree);
-    std::thread::sleep(Duration::from_millis(25));
-    let _ = client.poll(tree, compile_error, reload_count);
-    let inspect_resps = wait_for_responses(server, 1);
+    let inspect_resps =
+        poll_client_until_responses(server, client, tree, compile_error, reload_count);
     match inspect_resps.first() {
         Some(PreviewResponse::TreeInspection(nodes)) => {
             assert_eq!(nodes.len(), 5);
@@ -317,9 +337,7 @@ fn verify_tree_inspect_and_restart_commands(
     }
 
     server.broadcast(&PreviewCommand::Restart);
-    std::thread::sleep(Duration::from_millis(25));
-    let _ = client.poll(tree, compile_error, reload_count);
-    let _ = wait_for_responses(server, 1);
+    let _ = poll_client_until_responses(server, client, tree, compile_error, reload_count);
     assert!(compile_error.is_none());
     let ed_id_restarted = tree.find_by_id("editor").expect("#editor after restart");
     assert_eq!(tree.node_text(ed_id_restarted).as_deref(), Some(""));
@@ -431,7 +449,6 @@ fn verify_serve_session_watch_and_read_errors() {
     std::fs::write(&temp_rs, "fn main() {}\n").unwrap();
     let mut session = ServeSession::start_with_host(&temp_krui, "127.0.0.1", 0, None).unwrap();
     assert!(!session.poll_rust_changes());
-    std::thread::sleep(Duration::from_millis(15));
     std::fs::write(&temp_rs, "fn main() { /* modified */ }\n").unwrap();
     assert!(session.poll_rust_changes());
     let mut watcher = preview::DevFileWatcher::new(&temp_krui).unwrap();

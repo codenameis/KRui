@@ -160,6 +160,95 @@ fn lerp_inset(a: InsetEdges, b: InsetEdges, t: f32) -> InsetEdges {
     }
 }
 
+fn pick_at_midpoint<T: Copy>(from: T, to: T, t: f32) -> T {
+    if t < 0.5 {
+        from
+    } else {
+        to
+    }
+}
+
+fn lerp_optional_gap(
+    a: Option<f32>,
+    b: Option<f32>,
+    fallback_a: f32,
+    fallback_b: f32,
+    t: f32,
+) -> Option<f32> {
+    match (a, b) {
+        (Some(va), Some(vb)) => Some(lerp_f32(va, vb, t).max(0.0)),
+        (Some(va), None) => Some(lerp_f32(va, fallback_b, t).max(0.0)),
+        (None, Some(vb)) => Some(lerp_f32(fallback_a, vb, t).max(0.0)),
+        (None, None) => None,
+    }
+}
+
+fn lerp_box_dimensions(
+    from: &LayoutStyle,
+    to: &LayoutStyle,
+    mask: LayoutTransitionMask,
+    t: f32,
+    out: &mut LayoutStyle,
+) {
+    if mask.contains(LayoutTransitionMask::WIDTH) {
+        out.width = lerp_dimension(from.width, to.width, t, true);
+    }
+    if mask.contains(LayoutTransitionMask::HEIGHT) {
+        out.height = lerp_dimension(from.height, to.height, t, true);
+    }
+    if mask.contains(LayoutTransitionMask::MIN_WIDTH) {
+        out.min_width = lerp_dimension(from.min_width, to.min_width, t, true);
+    }
+    if mask.contains(LayoutTransitionMask::MIN_HEIGHT) {
+        out.min_height = lerp_dimension(from.min_height, to.min_height, t, true);
+    }
+    if mask.contains(LayoutTransitionMask::MAX_WIDTH) {
+        out.max_width = lerp_dimension(from.max_width, to.max_width, t, true);
+    }
+    if mask.contains(LayoutTransitionMask::MAX_HEIGHT) {
+        out.max_height = lerp_dimension(from.max_height, to.max_height, t, true);
+    }
+    if mask.contains(LayoutTransitionMask::INSET) {
+        out.inset = lerp_inset(from.inset, to.inset, t);
+    }
+    if mask.contains(LayoutTransitionMask::FLEX) {
+        out.flex_grow = lerp_f32(from.flex_grow, to.flex_grow, t).max(0.0);
+        out.flex_shrink = lerp_f32(from.flex_shrink, to.flex_shrink, t).max(0.0);
+        out.flex_basis = lerp_dimension(from.flex_basis, to.flex_basis, t, true);
+    }
+}
+
+fn lerp_spacing_and_borders(
+    from: &LayoutStyle,
+    to: &LayoutStyle,
+    mask: LayoutTransitionMask,
+    t: f32,
+    out: &mut LayoutStyle,
+) {
+    if mask.contains(LayoutTransitionMask::PADDING) {
+        out.padding = lerp_edges(from.padding, to.padding, t, true);
+        out.padding_dims = pick_at_midpoint(from.padding_dims, to.padding_dims, t);
+    }
+    if mask.contains(LayoutTransitionMask::MARGIN) {
+        out.margin = lerp_edges(from.margin, to.margin, t, false);
+        out.margin_dims = pick_at_midpoint(from.margin_dims, to.margin_dims, t);
+    }
+    if mask.contains(LayoutTransitionMask::GAP) {
+        out.gap = lerp_f32(from.gap, to.gap, t).max(0.0);
+        out.row_gap = lerp_optional_gap(from.row_gap, to.row_gap, from.gap, to.gap, t);
+        out.column_gap = lerp_optional_gap(from.column_gap, to.column_gap, from.gap, to.gap, t);
+    }
+    if mask.contains(LayoutTransitionMask::BORDER_WIDTH) {
+        out.border_width = lerp_f32(from.border_width, to.border_width, t).max(0.0);
+        out.border_edges = match (from.border_edges, to.border_edges) {
+            (Some(a), Some(b)) => Some(lerp_edges(a, b, t, true)),
+            (Some(a), None) => Some(lerp_edges(a, Edges::all(to.border_width), t, true)),
+            (None, Some(b)) => Some(lerp_edges(Edges::all(from.border_width), b, t, true)),
+            (None, None) => None,
+        };
+    }
+}
+
 /// Applies Tier-2 layout interpolation onto `(out_layout, out_font_size)` for bits in `mask`.
 pub fn apply_layout_masked_lerp(
     (from, from_fs): (&LayoutStyle, f32),
@@ -169,74 +258,9 @@ pub fn apply_layout_masked_lerp(
     out_layout: &mut LayoutStyle,
     out_font_size: &mut f32,
 ) {
-    let t = eased_t;
-    if mask.contains(LayoutTransitionMask::WIDTH) {
-        out_layout.width = lerp_dimension(from.width, to.width, t, true);
-    }
-    if mask.contains(LayoutTransitionMask::HEIGHT) {
-        out_layout.height = lerp_dimension(from.height, to.height, t, true);
-    }
-    if mask.contains(LayoutTransitionMask::MIN_WIDTH) {
-        out_layout.min_width = lerp_dimension(from.min_width, to.min_width, t, true);
-    }
-    if mask.contains(LayoutTransitionMask::MIN_HEIGHT) {
-        out_layout.min_height = lerp_dimension(from.min_height, to.min_height, t, true);
-    }
-    if mask.contains(LayoutTransitionMask::MAX_WIDTH) {
-        out_layout.max_width = lerp_dimension(from.max_width, to.max_width, t, true);
-    }
-    if mask.contains(LayoutTransitionMask::MAX_HEIGHT) {
-        out_layout.max_height = lerp_dimension(from.max_height, to.max_height, t, true);
-    }
-    if mask.contains(LayoutTransitionMask::PADDING) {
-        out_layout.padding = lerp_edges(from.padding, to.padding, t, true);
-        out_layout.padding_dims = if t < 0.5 {
-            from.padding_dims
-        } else {
-            to.padding_dims
-        };
-    }
-    if mask.contains(LayoutTransitionMask::MARGIN) {
-        out_layout.margin = lerp_edges(from.margin, to.margin, t, false);
-        out_layout.margin_dims = if t < 0.5 {
-            from.margin_dims
-        } else {
-            to.margin_dims
-        };
-    }
-    if mask.contains(LayoutTransitionMask::GAP) {
-        out_layout.gap = lerp_f32(from.gap, to.gap, t).max(0.0);
-        out_layout.row_gap = match (from.row_gap, to.row_gap) {
-            (Some(a), Some(b)) => Some(lerp_f32(a, b, t).max(0.0)),
-            (Some(a), None) => Some(lerp_f32(a, to.gap, t).max(0.0)),
-            (None, Some(b)) => Some(lerp_f32(from.gap, b, t).max(0.0)),
-            (None, None) => None,
-        };
-        out_layout.column_gap = match (from.column_gap, to.column_gap) {
-            (Some(a), Some(b)) => Some(lerp_f32(a, b, t).max(0.0)),
-            (Some(a), None) => Some(lerp_f32(a, to.gap, t).max(0.0)),
-            (None, Some(b)) => Some(lerp_f32(from.gap, b, t).max(0.0)),
-            (None, None) => None,
-        };
-    }
-    if mask.contains(LayoutTransitionMask::INSET) {
-        out_layout.inset = lerp_inset(from.inset, to.inset, t);
-    }
-    if mask.contains(LayoutTransitionMask::BORDER_WIDTH) {
-        out_layout.border_width = lerp_f32(from.border_width, to.border_width, t).max(0.0);
-        out_layout.border_edges = match (from.border_edges, to.border_edges) {
-            (Some(a), Some(b)) => Some(lerp_edges(a, b, t, true)),
-            (Some(a), None) => Some(lerp_edges(a, Edges::all(to.border_width), t, true)),
-            (None, Some(b)) => Some(lerp_edges(Edges::all(from.border_width), b, t, true)),
-            (None, None) => None,
-        };
-    }
-    if mask.contains(LayoutTransitionMask::FLEX) {
-        out_layout.flex_grow = lerp_f32(from.flex_grow, to.flex_grow, t).max(0.0);
-        out_layout.flex_shrink = lerp_f32(from.flex_shrink, to.flex_shrink, t).max(0.0);
-        out_layout.flex_basis = lerp_dimension(from.flex_basis, to.flex_basis, t, true);
-    }
+    lerp_box_dimensions(from, to, mask, eased_t, out_layout);
+    lerp_spacing_and_borders(from, to, mask, eased_t, out_layout);
     if mask.contains(LayoutTransitionMask::FONT_SIZE) {
-        *out_font_size = lerp_f32(from_fs, to_fs, t).max(1.0);
+        *out_font_size = lerp_f32(from_fs, to_fs, eased_t).max(1.0);
     }
 }

@@ -268,6 +268,14 @@ fn verify_rejected_user_interactions_keep_dom_synced(
     assert!(ev.slider.get() >= 1 && sigs.slider.get() == "20");
     assert_eq!(tree.node_range_value(sl_id), Some(20.0));
 
+    assert_rejected_text_and_select_keep_dom_synced(tree, sigs, ev);
+}
+
+fn assert_rejected_text_and_select_keep_dom_synced(
+    tree: &mut ViewTree,
+    sigs: &KitSignals,
+    ev: &KitEventCounters,
+) {
     let tf_inp = find_tab_matching(tree, "초기").expect("textfield input");
     assert!(tree.set_focus_to_node(tf_inp));
     assert!(tree.dispatch_text_input("X"));
@@ -467,6 +475,9 @@ fn verify_pilot_preview_preflight() {
     let doc = krui_preview::compile_krui_source(src).expect("compile pilot preview");
     let mut scope = krui_ui_types::ScopeRegistry::new();
     scope.insert_registry("state", UiShowcasePilotState::preview_registry());
-    krui_preview::validate_compiled_document_against_registry(&doc, &scope)
-        .expect("Slim state_holder service-free preview must pass preflight");
+    assert_eq!(
+        krui_preview::validate_compiled_document_against_registry(&doc, &scope),
+        Ok(()),
+        "Slim state_holder service-free preview must pass preflight"
+    );
 }

@@ -1,7 +1,7 @@
 //! Slim `#[state_holder]` for the Primary Tabs demo sub-slice in `Navigation`.
 
 use crate::services::{NavTabKind, ShowcaseShellService, ThemePack};
-use krui::*;
+use krui::{state_holder, AsyncWatch, Effect, Signal};
 use std::sync::Arc;
 
 #[state_holder]

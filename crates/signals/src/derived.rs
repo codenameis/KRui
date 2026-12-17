@@ -1,9 +1,9 @@
 //! Derived reactive signals (`Computed`, `Effect`).
 
-use crate::arena_types::BatchDepthGuard;
+use crate::arena_types::{BatchDepthGuard, SubscriberKind};
 use crate::propagation::{
-    allocate_subscriber_slot, mark_subscriber_deferred, run_computed_tracking, run_effect_tracking,
-    set_subscriber_callback, EFFECT_TOPO_DEPTH,
+    allocate_subscriber_slot, run_computed_tracking, run_effect_tracking, set_subscriber_callback,
+    EFFECT_TOPO_DEPTH,
 };
 use crate::runtime::{ComputedId, EffectId, SubscriberId, RUNTIME};
 use crate::Signal;
@@ -102,7 +102,7 @@ impl<T: Clone + 'static> Computed<T> {
     /// Creates a derived signal from a pure computation closure, evaluating `compute` once initially
     /// and dynamically re-tracking dependencies on every re-evaluation.
     pub fn new(compute: impl Fn() -> T + 'static) -> Self {
-        let sub_id = allocate_subscriber_slot(1, false);
+        let sub_id = allocate_subscriber_slot(1, SubscriberKind::Computed);
         let initial_val = run_computed_tracking(sub_id, &compute);
         let inner_signal = Signal::new_produced(initial_val, sub_id);
         set_subscriber_callback(
@@ -129,7 +129,7 @@ impl<T: Clone + 'static> Computed<T> {
     where
         T: PartialEq,
     {
-        let sub_id = allocate_subscriber_slot(1, false);
+        let sub_id = allocate_subscriber_slot(1, SubscriberKind::Computed);
         let initial_val = run_computed_tracking(sub_id, &compute);
         let inner_signal = Signal::new_produced(initial_val, sub_id);
         set_subscriber_callback(
@@ -185,7 +185,7 @@ pub struct Effect {
 impl Effect {
     /// Creates and immediately runs a new reactive effect in the current `Scope`.
     pub fn new(effect_fn: impl Fn() + 'static) -> Self {
-        let sub_id = allocate_subscriber_slot(EFFECT_TOPO_DEPTH, true);
+        let sub_id = allocate_subscriber_slot(EFFECT_TOPO_DEPTH, SubscriberKind::ImmediateEffect);
         let cb: Rc<dyn Fn()> = Rc::new(effect_fn);
         set_subscriber_callback(sub_id, cb.clone());
         run_effect_tracking(sub_id, || cb());
@@ -198,8 +198,7 @@ impl Effect {
     /// Creates a deferred reactive watcher whose `on_dirty` fires without clearing dependencies;
     /// re-tracks dependencies later on [`Self::run_tracked`] at frame flush time.
     pub fn new_deferred(on_dirty: impl Fn() + 'static) -> Self {
-        let sub_id = allocate_subscriber_slot(EFFECT_TOPO_DEPTH, true);
-        mark_subscriber_deferred(sub_id);
+        let sub_id = allocate_subscriber_slot(EFFECT_TOPO_DEPTH, SubscriberKind::DeferredEffect);
         let cb: Rc<dyn Fn()> = Rc::new(on_dirty);
         set_subscriber_callback(sub_id, cb);
         Self {

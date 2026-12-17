@@ -299,6 +299,8 @@ fn async_subscription_drain_caps_batch_per_tick() {
     #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
     {
         let mut max_tick_delta = 0_usize;
+        let gate = std::sync::Mutex::new(());
+        let cv = std::sync::Condvar::new();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         loop {
             let before = seen.borrow().len();
@@ -312,7 +314,9 @@ fn async_subscription_drain_caps_batch_per_tick() {
                 std::time::Instant::now() < deadline,
                 "timed out waiting for 300 items"
             );
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            if let Ok(guard) = gate.lock() {
+                let _ = cv.wait_timeout(guard, std::time::Duration::from_millis(1));
+            }
         }
         assert!(max_tick_delta <= 256);
     }

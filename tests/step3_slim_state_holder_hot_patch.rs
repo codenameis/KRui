@@ -1,7 +1,7 @@
 #![cfg(feature = "preview")]
 #![forbid(unsafe_code)]
 
-#[path = "fixtures/hot_patch_slice/mod.rs"]
+#[path = "fixtures/hot_patch_slice.rs"]
 mod hot_patch_slice;
 
 use hot_patch_slice::{

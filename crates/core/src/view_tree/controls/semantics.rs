@@ -72,10 +72,10 @@ pub(crate) fn is_node_semantically_hidden(inner: &ViewTreeInner, node_id: NodeId
     let pe = inner.dom.sparse().pseudo_pointer.get(&node_id);
     let mut is_pseudo = false;
     if let Some(entry) = pe {
-        if entry.is_backdrop {
+        if entry.pseudo_kind == Some(crate::view_tree::pointer_vars::PseudoKind::Backdrop) {
             return true;
         }
-        is_pseudo = entry.is_pseudo;
+        is_pseudo = entry.pseudo_kind.is_some();
         let mut has_popover = false;
         for (k, _) in &entry.attrs {
             if k.eq_ignore_ascii_case("hidden") {

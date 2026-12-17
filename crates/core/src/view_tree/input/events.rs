@@ -7,13 +7,16 @@ use crate::view_tree::focus_pointer::{apply_pointer_down_at_opts, transition_foc
 use crate::view_tree::key_routing::Mods;
 use crate::view_tree::media_nodes::invoke_post_activation_actions;
 use crate::view_tree::node::FocusOrigin;
-use crate::view_tree::pointer_events::{build_pointer_event_for_node, PointerButton};
+use crate::view_tree::pointer_events::{
+    build_pointer_event_for_node, PointerButton, PointerEventMeta,
+};
 pub(crate) use crate::view_tree::scroll::compute_max_scroll_y;
 use crate::view_tree::select_popup::{close_select_popup, toggle_select_popup_on_click};
-use crate::view_tree::text_selection_granularity::apply_click_selection_from_local_coords;
+use crate::view_tree::text_selection_granularity::{
+    apply_click_selection_from_local_coords, ClickSelectionRequest,
+};
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_layout::LayoutRect;
 use krui_signals::batch;
 use std::rc::Rc;
 
@@ -77,32 +80,12 @@ pub(crate) fn mark_focus_entered(inner: &mut ViewTreeInner, new_focus: Option<No
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
 pub(crate) fn apply_click_caret_and_selection_opts(
     inner: &mut ViewTreeInner,
     nid: NodeId,
-    lx: f32,
-    ly: f32,
-    local_rect: LayoutRect,
-    selectable: bool,
-    select_all_on_click: bool,
-    preserve_shift: bool,
-    click_count: u8,
+    req: ClickSelectionRequest,
 ) {
-    apply_click_selection_from_local_coords(
-        inner,
-        nid,
-        lx,
-        ly,
-        local_rect,
-        selectable,
-        select_all_on_click,
-        preserve_shift,
-        click_count,
-    );
+    apply_click_selection_from_local_coords(inner, nid, req);
 }
 
 impl ViewTree {
@@ -214,9 +197,11 @@ fn resolve_dispatch_click_inner(
                         nid,
                         (x, y),
                         (0.0, 0.0),
-                        PointerButton::Primary,
-                        1,
-                        Mods::default(),
+                        PointerEventMeta {
+                            button: PointerButton::Primary,
+                            click_count: 1,
+                            mods: Mods::default(),
+                        },
                     );
                     (cb, ev)
                 });

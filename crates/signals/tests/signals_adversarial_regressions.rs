@@ -6,7 +6,7 @@
 use krui_signals::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 #[test]
@@ -128,22 +128,26 @@ fn effect_initial_run_signal_set_flushes_downstream_effects_immediately() {
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 #[test]
 fn root_scope_tokio_task_aborts_when_session_resets() {
+    use std::sync::atomic::AtomicUsize;
+
     let sess = ReactiveSession::new();
     let dropped = Arc::new(AtomicUsize::new(0));
-    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (started_tx, started_rx) = std::sync::mpsc::sync_channel(1);
+    let (dropped_tx, dropped_rx) = std::sync::mpsc::sync_channel(1);
     let dropped_bg = dropped.clone();
 
     sess.enter(|| {
         assert_eq!(current_scope_id(), ScopeId::ROOT);
-        struct DropCounter(Arc<AtomicUsize>);
+        struct DropCounter(Arc<AtomicUsize>, std::sync::mpsc::SyncSender<()>);
         impl Drop for DropCounter {
             fn drop(&mut self) {
                 self.0.fetch_add(1, Ordering::SeqCst);
+                let _ = self.1.try_send(());
             }
         }
         let _handle = spawn_tokio_task(
             async move {
-                let _guard = DropCounter(dropped_bg);
+                let _guard = DropCounter(dropped_bg, dropped_tx);
                 let _ = started_tx.send(());
                 tokio::time::sleep(std::time::Duration::from_secs(30)).await;
             },
@@ -154,12 +158,7 @@ fn root_scope_tokio_task_aborts_when_session_resets() {
     started_rx.recv().expect("root tokio task started");
     sess.reset();
 
-    for _ in 0..80 {
-        if dropped.load(Ordering::SeqCst) == 1 {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    let _ = dropped_rx.recv_timeout(std::time::Duration::from_secs(2));
     assert_eq!(
         dropped.load(Ordering::SeqCst),
         1,

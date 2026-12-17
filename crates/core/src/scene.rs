@@ -1,6 +1,10 @@
 //! Platform-agnostic scene primitives, 2D canvas drawing commands, and security path validation.
 
-pub use crate::canvas_2d::*;
+pub use crate::canvas_2d::{
+    BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasContext2D, CanvasDraw,
+    CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
+    CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign, PathSegment, Size,
+};
 use crate::media::ImageSource;
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color};
@@ -353,6 +357,8 @@ pub enum RenderBackendPreference {
     /// Probe `wgpu` hardware/adapter first; fall back automatically to `tiny-skia` if unavailable.
     #[default]
     Auto,
+    /// Start on CPU (`tiny-skia`) and escalate lazily to `wgpu` on heavy frames or GPU-only effects.
+    Hybrid,
     /// Explicitly require `wgpu`.
     ForceWgpu,
     /// Explicitly force the low-power `tiny-skia` CPU rasterizer (for testing and weak embedded targets).
@@ -428,4 +434,13 @@ pub struct SceneBuildPerfStats {
     pub cached_subtree_replays: u64,
     pub slot_fast_patches: u64,
     pub culled_subtrees: u64,
+}
+
+/// Microsecond phase breakdown of the latest scene-build & resize/restyle cycle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SceneBuildPhaseTimings {
+    pub restyle_us: u64,
+    pub layout_us: u64,
+    pub world_rect_us: u64,
+    pub paint_us: u64,
 }

@@ -210,41 +210,37 @@ fn verify_button_and_badge_optical_centering(scale: f32) {
     maybe_dump_alignment_png(scale, &fb, pw, ph);
 }
 
-fn assert_all_buttons_and_badges_on_fb(tree: &ViewTree, fb: &[u8], pw: u32, scale: f32) {
-    assert_cap_centered_in_node(tree, fb, pw, scale, "cap-btn", [0x67, 0x50, 0xa4], 2.0);
-    assert_cap_centered_in_node(tree, fb, pw, scale, "kr-btn", [0x67, 0x50, 0xa4], 4.0);
-    for bid in ["badge-1", "badge-2", "badge-3"] {
-        assert_cap_centered_in_node(tree, fb, pw, scale, bid, [0x32, 0x2f, 0x35], 2.5);
-    }
-    assert_top_gap_matches_cap_ref(
-        tree,
-        fb,
-        pw,
-        scale,
-        "cap-btn",
-        "open-btn",
-        [0x67, 0x50, 0xa4],
-    );
-    assert_top_gap_matches_cap_ref(
-        tree,
-        fb,
-        pw,
-        scale,
-        "cap-btn",
-        "micl-btn",
-        [0xe8, 0xde, 0xf8],
-    );
-}
-
-fn assert_cap_centered_in_node(
-    tree: &ViewTree,
-    fb: &[u8],
+#[derive(Clone, Copy)]
+struct FbView<'a> {
+    tree: &'a ViewTree,
+    fb: &'a [u8],
     pw: u32,
     scale: f32,
-    id: &str,
-    bg: [u8; 3],
-    tol_phys: f32,
-) {
+}
+
+fn assert_all_buttons_and_badges_on_fb(tree: &ViewTree, fb: &[u8], pw: u32, scale: f32) {
+    let view = FbView {
+        tree,
+        fb,
+        pw,
+        scale,
+    };
+    assert_cap_centered_in_node(view, "cap-btn", [0x67, 0x50, 0xa4], 2.0);
+    assert_cap_centered_in_node(view, "kr-btn", [0x67, 0x50, 0xa4], 4.0);
+    for bid in ["badge-1", "badge-2", "badge-3"] {
+        assert_cap_centered_in_node(view, bid, [0x32, 0x2f, 0x35], 2.5);
+    }
+    assert_top_gap_matches_cap_ref(view, "cap-btn", "open-btn", [0x67, 0x50, 0xa4]);
+    assert_top_gap_matches_cap_ref(view, "cap-btn", "micl-btn", [0xe8, 0xde, 0xf8]);
+}
+
+fn assert_cap_centered_in_node(view: FbView<'_>, id: &str, bg: [u8; 3], tol_phys: f32) {
+    let FbView {
+        tree,
+        fb,
+        pw,
+        scale,
+    } = view;
     let r = tree
         .node_layout(tree.find_by_id(id).expect(id))
         .expect("rect");
@@ -263,14 +259,17 @@ fn assert_cap_centered_in_node(
 }
 
 fn assert_top_gap_matches_cap_ref(
-    tree: &ViewTree,
-    fb: &[u8],
-    pw: u32,
-    scale: f32,
+    view: FbView<'_>,
     ref_id: &str,
     target_id: &str,
     target_bg: [u8; 3],
 ) {
+    let FbView {
+        tree,
+        fb,
+        pw,
+        scale,
+    } = view;
     let rr = tree.node_layout(tree.find_by_id(ref_id).unwrap()).unwrap();
     let tr = tree
         .node_layout(tree.find_by_id(target_id).unwrap())

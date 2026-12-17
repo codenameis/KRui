@@ -20,7 +20,7 @@ fn wait_for_responses(server: &mut PreviewTcpServer, min_count: usize) -> Vec<Pr
     while Instant::now() < deadline && collected.len() < min_count {
         collected.extend(server.poll_responses());
         if collected.len() < min_count {
-            std::thread::sleep(Duration::from_millis(10));
+            let _ = server.wait_for_client_readable(Duration::from_millis(50));
         }
     }
     collected
@@ -30,6 +30,17 @@ fn wait_for_responses(server: &mut PreviewTcpServer, min_count: usize) -> Vec<Pr
 fn b_fix_3_fragmented_and_coalesced_tcp_frames_version_mismatch_and_initial_overlay_replay() {
     verify_fragmented_and_coalesced_tcp_frames();
     verify_initial_overlay_replay_and_version_mismatch();
+}
+
+fn recv_frame_with_wait(reader: &mut krui_preview::FramedTcpConnection) -> Option<PreviewCommand> {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < deadline {
+        if let Some(cmd) = reader.try_recv::<PreviewCommand>().unwrap() {
+            return Some(cmd);
+        }
+        let _ = reader.wait_readable(Duration::from_millis(50));
+    }
+    reader.try_recv::<PreviewCommand>().unwrap()
 }
 
 fn verify_fragmented_and_coalesced_tcp_frames() {
@@ -56,12 +67,12 @@ fn verify_fragmented_and_coalesced_tcp_frames() {
 
     raw_writer.write_all(&bytes1[..2]).unwrap();
     raw_writer.flush().unwrap();
-    std::thread::sleep(Duration::from_millis(10));
+    assert!(framed_reader.wait_readable(Duration::from_secs(1)));
     assert_eq!(framed_reader.try_recv::<PreviewCommand>().unwrap(), None);
 
     raw_writer.write_all(&bytes1[2..5]).unwrap();
     raw_writer.flush().unwrap();
-    std::thread::sleep(Duration::from_millis(10));
+    assert!(framed_reader.wait_readable(Duration::from_secs(1)));
     assert_eq!(framed_reader.try_recv::<PreviewCommand>().unwrap(), None);
 
     let mut coalesced = Vec::new();
@@ -69,16 +80,9 @@ fn verify_fragmented_and_coalesced_tcp_frames() {
     coalesced.extend_from_slice(&bytes2);
     raw_writer.write_all(&coalesced).unwrap();
     raw_writer.flush().unwrap();
-    std::thread::sleep(Duration::from_millis(15));
 
-    assert_eq!(
-        framed_reader.try_recv::<PreviewCommand>().unwrap(),
-        Some(cmd1)
-    );
-    assert_eq!(
-        framed_reader.try_recv::<PreviewCommand>().unwrap(),
-        Some(cmd2)
-    );
+    assert_eq!(recv_frame_with_wait(&mut framed_reader), Some(cmd1));
+    assert_eq!(recv_frame_with_wait(&mut framed_reader), Some(cmd2));
     assert_eq!(framed_reader.try_recv::<PreviewCommand>().unwrap(), None);
 }
 
@@ -96,14 +100,22 @@ fn verify_initial_overlay_replay_and_version_mismatch() {
 
     let srv_addr = server.local_addr().to_string();
     let mut client = PreviewTcpClient::connect(&srv_addr).expect("connect client after broadcast");
-    std::thread::sleep(Duration::from_millis(15));
-    server.accept_pending();
-    std::thread::sleep(Duration::from_millis(15));
+    assert!(server.wait_for_accept(Duration::from_secs(2)));
 
     let mut tree = ViewTree::new();
     let mut err = None;
     let mut reloads = 0;
-    assert!(client.poll(&mut tree, &mut err, &mut reloads));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut polled = false;
+    while Instant::now() < deadline
+        && (client.device_frame() != Some(DeviceFramePreset::Pixel8)
+            || !client.overlays().relayout
+            || !client.overlays().hit)
+    {
+        let _ = client.wait_readable(Duration::from_millis(50));
+        polled |= client.poll(&mut tree, &mut err, &mut reloads);
+    }
+    assert!(polled);
     assert_eq!(client.device_frame(), Some(DeviceFramePreset::Pixel8));
     assert!(client.overlays().relayout && client.overlays().hit && !client.overlays().fps);
     let _ = wait_for_responses(&mut server, 3);
@@ -111,9 +123,13 @@ fn verify_initial_overlay_replay_and_version_mismatch() {
     let doc = compile_krui_source("<div><span>버전 테스트</span></div>").unwrap();
     let mismatched_ir = preview::encode_compiled_document_with_version(&doc, 999).unwrap();
     server.broadcast(&PreviewCommand::Reload(mismatched_ir));
-    std::thread::sleep(Duration::from_millis(15));
-    let _ = client.poll(&mut tree, &mut err, &mut reloads);
-    let resps = wait_for_responses(&mut server, 1);
+    let mut resps = Vec::new();
+    let resp_deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < resp_deadline && resps.is_empty() {
+        let _ = client.wait_readable(Duration::from_millis(50));
+        let _ = client.poll(&mut tree, &mut err, &mut reloads);
+        resps.extend(server.poll_responses());
+    }
     assert!(resps.iter().any(|r| matches!(
         r,
         PreviewResponse::VersionMismatch {

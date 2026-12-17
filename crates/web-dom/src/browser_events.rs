@@ -1,12 +1,16 @@
 //! Disposable browser DOM event listeners with Korean/CJK IME guard, wheel negation,
 //! and pointer capture for drag interactions (`canvas`, sliders, splitters, 3D viewports).
 
+pub(crate) mod dom_listener;
+
 use crate::backend::{DomEventCallback, DomEventKind, ListenerId};
-use krui_ui_types::{
-    scope_prevent_default_key, scope_prevent_default_wheel, Mods, PointerButton, PointerEvent,
-    WheelEvent,
+pub(crate) use dom_listener::RegisteredListener;
+use dom_listener::{
+    mods_from_mouse, mods_from_pointer, read_local_xy, wheel_delta_scale, ListenerClosure,
 };
-use std::any::Any;
+use krui_ui_types::{
+    scope_prevent_default_key, scope_prevent_default_wheel, PointerButton, PointerEvent, WheelEvent,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -14,48 +18,6 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 type PtrPosMap = Rc<RefCell<HashMap<i32, (f32, f32)>>>;
-
-pub(crate) struct RegisteredListener {
-    pub(crate) id: ListenerId,
-    pub(crate) target: web_sys::EventTarget,
-    pub(crate) event_name: &'static str,
-    pub(crate) listener: ListenerClosure,
-    pub(crate) extra_closures: Vec<(&'static str, ListenerClosure)>,
-    pub(crate) _cleanup: Option<Box<dyn Any>>,
-}
-
-pub(crate) enum ListenerClosure {
-    Event(Closure<dyn FnMut(web_sys::Event)>),
-    Pointer(Closure<dyn FnMut(web_sys::PointerEvent)>),
-    Wheel(Closure<dyn FnMut(web_sys::WheelEvent)>),
-    Keyboard(Closure<dyn FnMut(web_sys::KeyboardEvent)>),
-    Composition(Closure<dyn FnMut(web_sys::CompositionEvent)>),
-}
-
-impl ListenerClosure {
-    pub(crate) fn as_js_fn(&self) -> &js_sys::Function {
-        match self {
-            Self::Event(c) => c.as_ref().unchecked_ref(),
-            Self::Pointer(c) => c.as_ref().unchecked_ref(),
-            Self::Wheel(c) => c.as_ref().unchecked_ref(),
-            Self::Keyboard(c) => c.as_ref().unchecked_ref(),
-            Self::Composition(c) => c.as_ref().unchecked_ref(),
-        }
-    }
-}
-
-impl Drop for RegisteredListener {
-    fn drop(&mut self) {
-        let _ = self
-            .target
-            .remove_event_listener_with_callback(self.event_name, self.listener.as_js_fn());
-        for (name, extra) in &self.extra_closures {
-            let _ = self
-                .target
-                .remove_event_listener_with_callback(name, extra.as_js_fn());
-        }
-    }
-}
 
 fn read_element_text_value(node: &web_sys::Node) -> String {
     if let Some(el) = node.dyn_ref::<web_sys::HtmlInputElement>() {
@@ -73,32 +35,6 @@ fn read_element_checked(node: &web_sys::Node) -> bool {
     node.dyn_ref::<web_sys::HtmlInputElement>()
         .map(|el| el.checked())
         .unwrap_or(false)
-}
-
-pub(crate) fn read_local_xy(target: &web_sys::Node, client_x: f32, client_y: f32) -> (f32, f32) {
-    let Some(el) = target.dyn_ref::<web_sys::Element>() else {
-        return (client_x, client_y);
-    };
-    let rect = el.get_bounding_client_rect();
-    (client_x - rect.left() as f32, client_y - rect.top() as f32)
-}
-
-pub(crate) fn mods_from_pointer(ev: &web_sys::PointerEvent) -> Mods {
-    Mods {
-        ctrl: ev.ctrl_key(),
-        alt: ev.alt_key(),
-        shift: ev.shift_key(),
-        super_key: ev.meta_key(),
-    }
-}
-
-pub(crate) fn mods_from_mouse(ev: &web_sys::MouseEvent) -> Mods {
-    Mods {
-        ctrl: ev.ctrl_key(),
-        alt: ev.alt_key(),
-        shift: ev.shift_key(),
-        super_key: ev.meta_key(),
-    }
 }
 
 const DOUBLE_TAP_WINDOW_MS: f64 = 300.0;
@@ -121,8 +57,7 @@ fn resolve_pointer_click_count(
     } else {
         let (prev_ms, px, py, prev_cnt) = last_tap.get();
         let elapsed = now_ms - prev_ms;
-        if elapsed >= 0.0
-            && elapsed <= DOUBLE_TAP_WINDOW_MS
+        if (0.0..=DOUBLE_TAP_WINDOW_MS).contains(&elapsed)
             && (x - px).hypot(y - py) <= DOUBLE_TAP_MAX_DIST_PX
         {
             prev_cnt.saturating_add(1).max(2)
@@ -297,14 +232,6 @@ fn attach_ime_input(
         ],
         _cleanup: None,
     })
-}
-
-pub(crate) fn wheel_delta_scale(ev: &web_sys::WheelEvent) -> f32 {
-    match ev.delta_mode() {
-        1 => 16.0,
-        2 => 800.0,
-        _ => 1.0,
-    }
 }
 
 fn attach_wheel(

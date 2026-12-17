@@ -92,9 +92,11 @@ fn synthetic_text_run_mounts_text_node_and_injects_ua_layers() {
 
 fn attach_test_if_and_for(
     tree: &mut WebDomTree,
-    ul_id: krui_web::DomNodeId,
-    if_anchor: krui_web::DomNodeId,
-    for_anchor: krui_web::DomNodeId,
+    (ul_id, if_anchor, for_anchor): (
+        krui_web::DomNodeId,
+        krui_web::DomNodeId,
+        krui_web::DomNodeId,
+    ),
     show: Signal<bool>,
     items: Signal<Vec<(i32, &'static str)>>,
     created_ids: Rc<RefCell<Vec<krui_web::DomNodeId>>>,
@@ -160,9 +162,7 @@ fn control_flow_if_and_for_preserve_order_reuse_keys_and_leak_zero_listeners() {
         let (ul_id, if_anchor, for_anchor) = (root_ids[0], root_ids[1], root_ids[2]);
         attach_test_if_and_for(
             &mut tree,
-            ul_id,
-            if_anchor,
-            for_anchor,
+            (ul_id, if_anchor, for_anchor),
             show,
             items,
             Rc::clone(&created_ids),

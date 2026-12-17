@@ -1,7 +1,12 @@
 //! Commercial Style, Donut/Radar, and BI Pivot dataset generators.
 
 use super::chart_demo_data::next_unit;
-use krui::charts::*;
+use krui::charts::{
+    AreaStyle, AxisId, ChartDataset, ChartSpec, ChartTheme, CurveKind, LineDash, LineStyle,
+    MarkerFill, MarkerShape, MarkerVisibility, MinimapMode, PaneId, PieSlice, PieStyle, PivotCell,
+    PivotTable, PointMarker, RadarData, RadarStyle, ReferenceLine, SeriesData, SeriesId,
+    SeriesSpec, SeriesStyle, StrokeColor, TooltipMode, TooltipTrigger, VisibilityMode, XyColumns,
+};
 
 /// Builds Commercial Style showcase (`Threshold`, `Dashed`, `CurveKind`, `MarkerShape`, `TooltipMode`).
 pub fn build_style_showcase_model(

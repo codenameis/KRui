@@ -153,10 +153,16 @@ pub(crate) fn intersect_clip_states(
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum NodeClipScope {
+    ClipsSelf,
+    UnclippedWithChildren,
+    UnclippedLeaf,
+}
+
 /// Computes clipped bounding rect and whether `world_rect`'s self box/shadow overlaps `clip_bounds`.
 pub(crate) fn resolve_node_visibility(
-    clips_self: bool,
-    children_empty: bool,
+    scope: NodeClipScope,
     world_rect: LayoutRect,
     clip_bounds: Option<LayoutRect>,
     effective_transform: Affine2,
@@ -176,9 +182,12 @@ pub(crate) fn resolve_node_visibility(
         }
     };
     let box_in_clip = draw_rect.width > 0.5 && draw_rect.height > 0.5;
-    if (clips_self && !box_in_clip && !self_visible)
-        || (!clips_self && !self_visible && children_empty)
-    {
+    let culled = match scope {
+        NodeClipScope::ClipsSelf => !box_in_clip && !self_visible,
+        NodeClipScope::UnclippedLeaf => !self_visible,
+        NodeClipScope::UnclippedWithChildren => false,
+    };
+    if culled {
         return None;
     }
     Some((draw_rect, self_visible))

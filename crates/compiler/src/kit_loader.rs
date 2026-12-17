@@ -50,6 +50,20 @@ struct KitWalkCtx<'a> {
     external_component_paths: &'a mut Vec<PathBuf>,
 }
 
+#[derive(Clone, Copy)]
+struct KitLocation<'a> {
+    path: &'a Path,
+    crate_root: Option<&'a Path>,
+    depth: usize,
+}
+
+struct ParsedKitFile {
+    raw_source: String,
+    styles: Vec<(String, usize)>,
+    links: Vec<ExtractedLink>,
+    tpls: Vec<RawTemplateDef>,
+}
+
 /// Lazily indexed `<link rel="krui-kit">` packs with on-demand stylesheet activation.
 pub(crate) struct KitRegistry {
     packs: Vec<KitPackRecord>,
@@ -107,8 +121,16 @@ impl KitRegistry {
         let raw_source = read_kit_source(kit_path, ctx.virtual_buffers)?;
         let (styles, links, html_text) =
             extract_style_and_typed_links(&raw_source).map_err(|e| attach_kit_file(e, kit_path))?;
-        let sub_kits =
-            self.index_child_kits(&raw_source, &links, kit_path, crate_root, depth, ctx)?;
+        let sub_kits = self.index_child_kits(
+            &raw_source,
+            &links,
+            KitLocation {
+                path: kit_path,
+                crate_root,
+                depth,
+            },
+            ctx,
+        )?;
         let (mut tpls, roots) =
             parse_html_document(&html_text).map_err(|e| attach_kit_file(e, kit_path))?;
         for tpl in &mut tpls {
@@ -132,7 +154,16 @@ impl KitRegistry {
             record_external_path(ctx.external_component_paths, kit_path);
         }
         if !tpls.is_empty() {
-            self.register_pack(kit_path, crate_root, raw_source, styles, links, tpls)?;
+            self.register_pack(
+                kit_path,
+                crate_root,
+                ParsedKitFile {
+                    raw_source,
+                    styles,
+                    links,
+                    tpls,
+                },
+            )?;
         }
         Ok(())
     }
@@ -141,12 +172,10 @@ impl KitRegistry {
         &mut self,
         raw_source: &str,
         links: &[ExtractedLink],
-        kit_path: &Path,
-        crate_root: Option<&Path>,
-        depth: usize,
+        loc: KitLocation<'_>,
         ctx: &mut KitWalkCtx<'_>,
     ) -> Result<usize, CompileError> {
-        ctx.active_stack.push(kit_path.to_path_buf());
+        ctx.active_stack.push(loc.path.to_path_buf());
         let mut sub_kits = 0usize;
         for link in links {
             if link.kind == LinkKind::KruiKit {
@@ -155,11 +184,11 @@ impl KitRegistry {
                     raw_source,
                     &link.href,
                     link.offset,
-                    Some(kit_path),
-                    crate_root,
+                    Some(loc.path),
+                    loc.crate_root,
                     ctx.virtual_buffers,
                 )?;
-                self.index_recursive(&sub_path, sub_root.as_deref(), depth + 1, ctx)?;
+                self.index_recursive(&sub_path, sub_root.as_deref(), loc.depth + 1, ctx)?;
             }
         }
         ctx.active_stack.pop();
@@ -170,11 +199,14 @@ impl KitRegistry {
         &mut self,
         kit_path: &Path,
         crate_root: Option<&Path>,
-        raw_source: String,
-        styles: Vec<(String, usize)>,
-        links: Vec<ExtractedLink>,
-        tpls: Vec<RawTemplateDef>,
+        parsed: ParsedKitFile,
     ) -> Result<(), CompileError> {
+        let ParsedKitFile {
+            raw_source,
+            styles,
+            links,
+            tpls,
+        } = parsed;
         let (pack_styles, mut per_tpl_styles) = partition_pack_styles(styles, &tpls);
         let linked_css: Vec<(String, usize)> = links
             .into_iter()
@@ -234,9 +266,11 @@ impl KitRegistry {
             )?;
             for (css_text, start) in &pack.pack_styles {
                 collector.push_component_css(
-                    &pack.raw_source,
-                    *start,
-                    css_text,
+                    crate::css_collect::CssSourceSlice {
+                        full_source: &pack.raw_source,
+                        base_offset: *start,
+                        css: css_text,
+                    },
                     Some(&pack.canonical_path),
                     None,
                     virtual_buffers,
@@ -249,9 +283,11 @@ impl KitRegistry {
             tpl.own_styles_emitted = true;
             for (css_text, start) in &tpl.own_styles {
                 collector.push_component_css(
-                    &pack.raw_source,
-                    *start,
-                    css_text,
+                    crate::css_collect::CssSourceSlice {
+                        full_source: &pack.raw_source,
+                        base_offset: *start,
+                        css: css_text,
+                    },
                     Some(&pack.canonical_path),
                     Some(&tpl.name),
                     virtual_buffers,

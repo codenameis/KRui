@@ -4,7 +4,7 @@
 use crate::view_tree::transitions::{
     find_paint_clause, ActivePaintTransition, RunningPaintSlot, SlotTiming,
 };
-use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
+use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::TransitionMask;
 
 const FLIP_MIN_DELTA_PX: f32 = 0.5;
@@ -65,16 +65,7 @@ pub(crate) fn commit_pending_flip_transitions(inner: &mut ViewTreeInner) {
         {
             continue;
         }
-        let is_focused = inner.a11y_engine.focused_id() == Some(A11yId::from(nid).0);
-        let Some(raw_paint) = inner.node(nid).map(|n| {
-            crate::view_tree::paint::resolve_node_paint_state(
-                inner,
-                nid,
-                n,
-                n.is_disabled(),
-                is_focused && !n.is_disabled(),
-            )
-        }) else {
+        let Some(raw_paint) = inner.node(nid).map(|n| n.style.paint) else {
             continue;
         };
         let clauses = raw_paint.transition.collect_clauses();

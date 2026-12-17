@@ -1,7 +1,7 @@
 //! Slim `#[state_holder]` wrapping `DatePickerControl` & `TimePickerControl` UserControls.
 
 use crate::services::ShowcaseShellService;
-use krui::*;
+use krui::{state_holder, Signal};
 use std::sync::Arc;
 
 #[state_holder]

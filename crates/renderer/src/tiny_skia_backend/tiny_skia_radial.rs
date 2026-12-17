@@ -1,6 +1,6 @@
 //! CSS `radial-gradient(...)` rasterization parity for `TinySkiaRenderer`.
 
-use super::tiny_skia_shapes::to_skia_color;
+use super::tiny_skia_prim::{to_skia_color, SkiaPaintCtx};
 use krui_core::ResolvedRadialGradient;
 use krui_layout::LayoutRect;
 
@@ -10,10 +10,13 @@ pub(super) fn fill_radial_gradient_skia(
     outer_path: &tiny_skia::Path,
     rect: LayoutRect,
     rg: ResolvedRadialGradient,
-    opacity: f32,
-    skia_tx: tiny_skia::Transform,
-    mask: Option<&tiny_skia::Mask>,
+    ctx: SkiaPaintCtx<'_>,
 ) {
+    let SkiaPaintCtx {
+        opacity,
+        tx: skia_tx,
+        mask,
+    } = ctx;
     let cx = rect.x + 0.5 * rect.width + rg.center_dx;
     let cy = rect.y + 0.5 * rect.height + rg.center_dy;
     let rx = rg.radius_x.max(1e-3);

@@ -8,10 +8,40 @@ use crate::canvas_2d_extras::{rect_to_path_segments, scale_color_alpha, CanvasSt
 
 pub use crate::canvas_2d_extras::{CanvasGradient, CanvasGradientStop, CanvasTextAlign};
 pub use crate::canvas_2d_types::{
-    CanvasCommand, CanvasDraw, CanvasFillRule, CanvasLineCap, CanvasLineJoin, CanvasRedrawMode,
-    PathSegment, Size,
+    CanvasCommand, CanvasFillRule, CanvasLineCap, CanvasLineJoin, CanvasRedrawMode, PathSegment,
+    Size,
 };
 use krui_style::{Affine2, Color};
+use std::rc::Rc;
+
+type CanvasDrawClosure = Rc<dyn Fn(&mut CanvasContext2D, Size)>;
+
+/// Beginner-friendly `<canvas>` 2D drawing callback wrapper (`CanvasDraw::new(move |ctx, size| ...)`).
+#[derive(Clone)]
+pub struct CanvasDraw {
+    cb: CanvasDrawClosure,
+}
+
+impl CanvasDraw {
+    /// Wraps a `<canvas>` drawing closure `Fn(&mut CanvasContext2D, Size)` in a `Clone` handle.
+    pub fn new(f: impl Fn(&mut CanvasContext2D, Size) + 'static) -> Self {
+        Self { cb: Rc::new(f) }
+    }
+
+    /// Invokes the underlying drawing callback with `ctx` and its current layout `size`.
+    pub fn draw(&self, ctx: &mut CanvasContext2D, size: Size) {
+        (self.cb)(ctx, size);
+    }
+}
+
+impl<F> From<F> for CanvasDraw
+where
+    F: Fn(&mut CanvasContext2D, Size) + 'static,
+{
+    fn from(f: F) -> Self {
+        Self::new(f)
+    }
+}
 
 /// First-class 2D drawing context exposed to `<canvas>` elements, `<svg>` icons, and internal controls.
 #[derive(Clone, Debug)]
@@ -262,6 +292,10 @@ impl CanvasContext2D {
     }
 
     /// Adds a cubic Bezier curve with control points `(c1x, c1y)` and `(c2x, c2y)` to `(x, y)`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "HTML5 Canvas 2D compatible public drawing signature"
+    )]
     pub fn bezier_curve_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
         self.current_path.push(PathSegment::CubicTo {
             c1x,

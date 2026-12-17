@@ -16,14 +16,28 @@ pub(crate) enum WorkerFileEvent {
     Error(CompileError),
 }
 
-pub(crate) fn read_text_with_atomic_retry(path: &Path) -> std::io::Result<String> {
+/// Reads text from `path` with bounded backoff across OS atomic-save rename races.
+pub fn read_text_with_atomic_retry(path: &Path) -> std::io::Result<String> {
+    read_with_atomic_retry(path, |p| std::fs::read_to_string(p), String::is_empty)
+}
+
+/// Reads raw bytes from `path` with bounded backoff across OS atomic-save rename races.
+pub fn read_bytes_with_atomic_retry(path: &Path) -> std::io::Result<Vec<u8>> {
+    read_with_atomic_retry(path, |p| std::fs::read(p), Vec::is_empty)
+}
+
+fn read_with_atomic_retry<T>(
+    path: &Path,
+    mut read_fn: impl FnMut(&Path) -> std::io::Result<T>,
+    is_empty: fn(&T) -> bool,
+) -> std::io::Result<T> {
     let mut last_err = None;
     for attempt in 0..ATOMIC_READ_MAX_ATTEMPTS {
         let meta_len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        match std::fs::read_to_string(path) {
-            Ok(s) => {
-                if !s.is_empty() || meta_len == 0 || attempt + 1 >= ATOMIC_READ_MAX_ATTEMPTS {
-                    return Ok(s);
+        match read_fn(path) {
+            Ok(val) => {
+                if !is_empty(&val) || meta_len == 0 || attempt + 1 >= ATOMIC_READ_MAX_ATTEMPTS {
+                    return Ok(val);
                 }
             }
             Err(err)
@@ -36,6 +50,10 @@ pub(crate) fn read_text_with_atomic_retry(path: &Path) -> std::io::Result<String
             }
             Err(err) => return Err(err),
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Bounded 4x5ms backoff for OS atomic-save rename race in dev file watcher"
+        )]
         std::thread::sleep(ATOMIC_READ_RETRY_SLEEP);
     }
     Err(last_err.unwrap_or_else(|| {

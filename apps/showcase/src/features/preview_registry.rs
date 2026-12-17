@@ -11,11 +11,11 @@ use super::{
 use crate::features::runtime_bridge::ShowcaseRuntimeBridge;
 use crate::services::{
     build_carousel_slides, chart_color_pack_for_state, Chart3dColormapKind, Chart3dModeKind,
-    ShowcaseServices, StockMarketConv,
+    Chart3dModelRequest, ShowcaseServices, StockMarketConv,
 };
 use krui::charts::{
     CameraPreset3d, Chart3dController, ChartController, ChartTheme, PivotChartController,
-    PivotChartView, PivotSpec,
+    PivotChartView, PivotSpec, VisibilityMode,
 };
 use krui::{ColorScheme, DynSignal, IntoRegistryValue, ScopeRegistry, Signal, Value};
 
@@ -146,13 +146,13 @@ fn insert_pivot_and_3d_adapters(
     );
     reg.insert_registry("preview_pivot_ctrl", pivot_ctrl);
 
-    let (sp3, ds3) = services.charts.build_3d_model(
-        Chart3dModeKind::Surface,
-        Chart3dColormapKind::SciChart,
-        false,
-        true,
-        true,
-    );
+    let (sp3, ds3) = services.charts.build_3d_model(Chart3dModelRequest {
+        kind: Chart3dModeKind::Surface,
+        cmap: Chart3dColormapKind::SciChart,
+        wireframe: VisibilityMode::Hidden,
+        contours: VisibilityMode::Visible,
+        floor_map: VisibilityMode::Visible,
+    });
     let ctrl3d = Chart3dController::new(sp3, ds3, ChartTheme::from_color_pack(pack, scheme));
     let _ = CameraPreset3d::Isometric;
     reg.insert_registry("preview_3d_ctrl", ctrl3d);

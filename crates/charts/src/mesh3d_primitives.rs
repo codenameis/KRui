@@ -1,8 +1,9 @@
 //! Zero-allocation 3D GPU primitive builders for chamfered `Bar3d` columns and subdivided `Scatter3d` icospheres.
 
 use crate::chart3d_data::{Bar3dData, Scatter3dData};
-use crate::mesh3d::{
+use crate::mesh3d::geometry::{
     emit_floor_shadow_verts, push_quad_indices, push_quad_verts, push_vert, Chart3dMeshScratch,
+    FloorShadowQuad, MeshBuildFlags,
 };
 use crate::render_3d_pick::slice_bounds_f64;
 use crate::shader3d_wgsl::Chart3dGpuVertex;
@@ -15,8 +16,7 @@ pub(crate) fn build_bars_into(
     scratch: &mut Chart3dMeshScratch,
     b: &Bar3dData,
     (v_min, v_max): (f64, f64),
-    floor: bool,
-    rebuild_idx: bool,
+    flags: MeshBuildFlags,
 ) {
     if b.rows == 0 || b.cols == 0 {
         return;
@@ -32,11 +32,19 @@ pub(crate) fn build_bars_into(
             let t = ((val - v_min) / span).clamp(0.0, 1.0) as f32;
             let cx = ((c as f32 + 0.5) / b.cols as f32) - 0.5;
             let cz = ((r as f32 + 0.5) / b.rows as f32) - 0.5;
-            if floor {
-                emit_floor_shadow_verts(scratch, cx, cz, hw * 1.48, hd * 1.48, 0.34, rebuild_idx);
+            if flags.emit_floor_shadows {
+                emit_floor_shadow_verts(
+                    scratch,
+                    FloorShadowQuad {
+                        center: [cx, cz],
+                        radii: [hw * 1.48, hd * 1.48],
+                        alpha: 0.34,
+                    },
+                    flags.rebuild_indices,
+                );
             }
             let h = t.max(0.03) * 0.85;
-            emit_chamfered_bar(scratch, (cx, cz, hw, hd, h, cham), t, rebuild_idx);
+            emit_chamfered_bar(scratch, (cx, cz, hw, hd, h, cham), t, flags.rebuild_indices);
         }
     }
 }
@@ -184,8 +192,7 @@ pub(crate) fn build_scatter_into(
     scratch: &mut Chart3dMeshScratch,
     sc: &Scatter3dData,
     (v_min, v_max): (f64, f64),
-    floor: bool,
-    rebuild_idx: bool,
+    flags: MeshBuildFlags,
 ) {
     let (x0, x1) = slice_bounds_f64(&sc.xs);
     let (z0, z1) = slice_bounds_f64(&sc.zs);
@@ -203,15 +210,23 @@ pub(crate) fn build_scatter_into(
         let nz = ((sc.zs[i] - z0) / zs - 0.5) as f32;
         let t = ((sc.ys[i] - v_min) / span).clamp(0.0, 1.0) as f32;
         let ny = t * 0.85;
-        if floor {
-            emit_floor_shadow_verts(scratch, nx, nz, 0.028, 0.028, 0.30, rebuild_idx);
+        if flags.emit_floor_shadows {
+            emit_floor_shadow_verts(
+                scratch,
+                FloorShadowQuad {
+                    center: [nx, nz],
+                    radii: [0.028, 0.028],
+                    alpha: 0.30,
+                },
+                flags.rebuild_indices,
+            );
         }
         emit_cylinder_stem(
             scratch,
             nx,
             nz,
             (ny - sphere_r * 0.5).max(0.0041),
-            rebuild_idx,
+            flags.rebuild_indices,
         );
         let base = scratch.opaque_verts.len() as u32;
         for &nv in ico_v {
@@ -228,7 +243,7 @@ pub(crate) fn build_scatter_into(
                 },
             );
         }
-        if rebuild_idx {
+        if flags.rebuild_indices {
             for &idx in ico_i {
                 scratch.opaque_indices.push(base + idx);
             }

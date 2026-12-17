@@ -239,6 +239,10 @@ fn range_arrow_step() {
         (Some(25.0), 25.0)
     );
 
+    assert_range_home_end_clamping(&mut tree, slider_id, volume);
+}
+
+fn assert_range_home_end_clamping(tree: &mut ViewTree, slider_id: NodeId, volume: Signal<f32>) {
     assert!(tree.dispatch_cursor_end());
     assert_eq!(
         (tree.node_range_value(slider_id), volume.get()),
@@ -254,6 +258,27 @@ fn range_arrow_step() {
     );
     assert!(tree.dispatch_cursor_left());
     assert_eq!(tree.node_range_value(slider_id), Some(10.0));
+}
+
+fn assert_textarea_cursor_navigation_and_invalid_border(tree: &mut ViewTree, memo_id: NodeId) {
+    assert!(tree.dispatch_cursor_home());
+    assert_eq!(tree.node_cursor_char_idx(memo_id), Some(4));
+    assert!(tree.dispatch_cursor_end());
+    assert_eq!(tree.node_cursor_char_idx(memo_id), Some(10));
+    assert!(tree.dispatch_cursor_up());
+    assert_eq!(tree.node_cursor_char_idx(memo_id), Some(3));
+    assert!(tree.dispatch_cursor_left());
+    assert_eq!(tree.node_cursor_char_idx(memo_id), Some(2));
+    assert!(tree.dispatch_cursor_down());
+    assert_eq!(tree.node_cursor_char_idx(memo_id), Some(6));
+
+    tree.set_invalid(memo_id, true);
+    assert!(tree.is_invalid(memo_id));
+    let (scene_invalid, _) = tree.build_paint_scene(420, 260);
+    assert!(has_styled_box_border(
+        &scene_invalid,
+        Color::rgb(0xd8, 0x3b, 0x01)
+    ));
 }
 
 #[test]
@@ -288,22 +313,5 @@ fn textarea_multiline_editing() {
     assert!(tree.ime_commit("둘째줄입니다"));
     assert_eq!(notes.get(), "첫째줄\n둘째줄입니다");
 
-    assert!(tree.dispatch_cursor_home());
-    assert_eq!(tree.node_cursor_char_idx(memo_id), Some(4));
-    assert!(tree.dispatch_cursor_end());
-    assert_eq!(tree.node_cursor_char_idx(memo_id), Some(10));
-    assert!(tree.dispatch_cursor_up());
-    assert_eq!(tree.node_cursor_char_idx(memo_id), Some(3));
-    assert!(tree.dispatch_cursor_left());
-    assert_eq!(tree.node_cursor_char_idx(memo_id), Some(2));
-    assert!(tree.dispatch_cursor_down());
-    assert_eq!(tree.node_cursor_char_idx(memo_id), Some(6));
-
-    tree.set_invalid(memo_id, true);
-    assert!(tree.is_invalid(memo_id));
-    let (scene_invalid, _) = tree.build_paint_scene(420, 260);
-    assert!(has_styled_box_border(
-        &scene_invalid,
-        Color::rgb(0xd8, 0x3b, 0x01)
-    ));
+    assert_textarea_cursor_navigation_and_invalid_border(&mut tree, memo_id);
 }

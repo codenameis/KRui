@@ -1,5 +1,5 @@
-use crate::fallback::build_cosmic_notdef_glyph;
-use crate::font_metrics::{compute_w3c_line_box, CachedFaceMeta, LineBoxMetrics};
+use crate::fallback::{build_cosmic_notdef_glyph, NotdefGlyphGeom};
+use crate::font_metrics::{compute_w3c_line_box, CachedFaceMeta, LineBoxMetrics, LineEdgeRole};
 use crate::font_stacks::{shape_rich_cosmic_buffer, FontContext, SanitizedRichSpan};
 use crate::font_var_raster::{
     compute_glyph_atlas_cache_key, rasterize_variable_glyph, resolve_active_fvar_settings,
@@ -93,8 +93,7 @@ pub(crate) fn measure_with_cosmic(
             cfg.line_height,
             cfg.text_box_trim,
             cfg.text_box_edge,
-            idx == 0,
-            idx + 1 == total_lines,
+            LineEdgeRole::for_line(idx, total_lines),
         );
         let line_w = compute_run_varied_width(ctx, spans, &run, cfg.letter_spacing_px);
         mw = mw.max(line_w);
@@ -107,8 +106,11 @@ pub(crate) fn measure_with_cosmic(
             cfg.line_height,
             cfg.text_box_trim,
             cfg.text_box_edge,
-            runs_count == 0,
-            true,
+            if runs_count == 0 {
+                LineEdgeRole::Single
+            } else {
+                LineEdgeRole::Last
+            },
         );
         mh += lbox.line_height;
     }
@@ -179,42 +181,36 @@ pub(crate) fn build_byte_to_char_table(sanitized_text: &str) -> (Vec<usize>, usi
     (byte_to_char, char_count)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct PreparedShapingInput<'a> {
+    pub(crate) spans: &'a [SanitizedRichSpan],
+    pub(crate) text: &'a str,
+    pub(crate) byte_to_char: &'a [usize],
+    pub(crate) char_count: usize,
+}
+
 pub(crate) fn rasterize_cosmic_runs(
     ctx: &mut FontContext,
-    spans: &[SanitizedRichSpan],
-    sanitized_text: &str,
-    byte_to_char: &[usize],
-    char_count: usize,
+    input: PreparedShapingInput<'_>,
     cfg: LineLayoutConfig,
     scale: f32,
 ) -> ShapedRunsOutput {
-    shape_cosmic_runs_inner(
-        ctx,
-        spans,
-        sanitized_text,
-        byte_to_char,
-        char_count,
-        cfg,
-        scale,
-        true,
-    )
-    .0
+    shape_cosmic_runs_inner(ctx, input, cfg, scale, true).0
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal shared shaping loop separates metrics-only vs glyph rasterization by flag"
-)]
 pub(crate) fn shape_cosmic_runs_inner(
     ctx: &mut FontContext,
-    spans: &[SanitizedRichSpan],
-    sanitized_text: &str,
-    byte_to_char: &[usize],
-    char_count: usize,
+    input: PreparedShapingInput<'_>,
     cfg: LineLayoutConfig,
     scale: f32,
     rasterize_glyphs: bool,
 ) -> (ShapedRunsOutput, CachedFaceMeta, CachedFaceMeta, usize) {
+    let PreparedShapingInput {
+        spans,
+        text: sanitized_text,
+        byte_to_char,
+        char_count,
+    } = input;
     let mut out = ShapedRunsOutput {
         char_x_offsets: vec![0.0; char_count + 1],
         char_line_indices: vec![0; char_count + 1],
@@ -249,8 +245,7 @@ pub(crate) fn shape_cosmic_runs_inner(
             cfg.line_height,
             cfg.text_box_trim,
             cfg.text_box_edge,
-            line_idx == 0,
-            line_idx + 1 == total_lines,
+            LineEdgeRole::for_line(line_idx, total_lines),
         );
         let glyph_start = out.glyphs.len();
         glyph_count += run.glyphs.len();
@@ -278,7 +273,6 @@ pub(crate) fn shape_cosmic_runs_inner(
         cur_y += lbox.line_height;
     }
     finalize_cosmic_runs(
-        sanitized_text,
         char_count,
         (&strut_meta, cfg, cur_y, runs_count == 0, trailing_nl),
         &mut visited,
@@ -288,7 +282,6 @@ pub(crate) fn shape_cosmic_runs_inner(
 }
 
 fn finalize_cosmic_runs(
-    _text: &str,
     char_count: usize,
     (strut_meta, cfg, cur_y, was_empty, trailing_nl): (
         &CachedFaceMeta,
@@ -310,8 +303,11 @@ fn finalize_cosmic_runs(
             cfg.line_height,
             cfg.text_box_trim,
             cfg.text_box_edge,
-            idx == 0,
-            true,
+            if idx == 0 {
+                LineEdgeRole::Single
+            } else {
+                LineEdgeRole::Last
+            },
         );
         out.lines.push(TextLineMetrics {
             line_index: idx,
@@ -532,11 +528,13 @@ pub(crate) fn rasterize_single_cosmic_glyph(
             record_notdef_glyph_warning(font_family, ch);
         }
         return Some(build_cosmic_notdef_glyph(
-            adj_x,
-            adj_w,
-            safe_font_size,
-            baseline_y,
-            scale,
+            NotdefGlyphGeom {
+                x: adj_x,
+                width: adj_w,
+                font_size: safe_font_size,
+                baseline_y,
+                scale,
+            },
             glyph_key,
             (span_index, cs, ce, glyph_color),
         ));

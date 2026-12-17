@@ -45,7 +45,7 @@ impl WebDomTree {
         branches: Vec<WebBranchMountFn>,
     ) -> DomNodeId {
         let anchor = self.inner.borrow_mut().backend.create_comment("if");
-        self.record_created_node(anchor, parent, "#anchor", false, None);
+        self.record_created_node(anchor, parent, false, None);
         self.inner.borrow_mut().backend.append_child(parent, anchor);
         self.attach_if_to_anchor(parent, anchor, branch_fn, branches)
     }

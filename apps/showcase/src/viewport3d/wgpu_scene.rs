@@ -1,7 +1,7 @@
 //! Shared `wgpu` 3D pipeline rendering `open_teapot.obj` into a [`RawWgpuViewport`]
 //! (used by both Raw `wgpu` direct mode and Bevy ECS-driven mode).
 
-use super::mesh_obj::{pack_mesh_vertices_le, LoadedMesh, MeshVertex};
+use crate::mesh_obj::{pack_mesh_vertices_le, LoadedMesh, MeshVertex};
 use krui_engine_host::RawWgpuViewport;
 
 const MODEL_3D_WGSL: &str = r#"
@@ -190,8 +190,8 @@ fn create_model_pipeline(
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("Gallery 3D Pipeline Layout"),
-        bind_group_layouts: &[bg_layout],
-        push_constant_ranges: &[],
+        bind_group_layouts: &[Some(bg_layout)],
+        immediate_size: 0,
     });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("Gallery 3D Open Model Pipeline"),
@@ -200,11 +200,11 @@ fn create_model_pipeline(
             module: &shader,
             entry_point: Some("vs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[wgpu::VertexBufferLayout {
+            buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<MeshVertex>() as wgpu::BufferAddress,
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &MODEL_VERT_ATTRS,
-            }],
+            })],
         },
         fragment: Some(wgpu::FragmentState {
             module: &shader,
@@ -227,7 +227,7 @@ fn create_model_pipeline(
             mask: !0,
             alpha_to_coverage_enabled: false,
         },
-        multiview: None,
+        multiview_mask: None,
         cache: None,
     })
 }
@@ -235,8 +235,8 @@ fn create_model_pipeline(
 fn model_depth_stencil() -> wgpu::DepthStencilState {
     wgpu::DepthStencilState {
         format: wgpu::TextureFormat::Depth32Float,
-        depth_write_enabled: true,
-        depth_compare: wgpu::CompareFunction::Less,
+        depth_write_enabled: Some(true),
+        depth_compare: Some(wgpu::CompareFunction::Less),
         stencil: wgpu::StencilState::default(),
         bias: wgpu::DepthBiasState::default(),
     }

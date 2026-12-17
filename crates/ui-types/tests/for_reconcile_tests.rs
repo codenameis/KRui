@@ -3,7 +3,7 @@
 use krui_signals::{Effect, Scope, Signal};
 use krui_ui_types::for_reconcile::{
     apply_sliced_for_plan, plan_sliced_for_update, reconcile_for_list, AnchorTarget, ForListState,
-    ForReconcileHost,
+    ForMounters, ForReconcileHost,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -145,7 +145,17 @@ fn run_core_list<T: 'static, K: Eq + 'static>(
     mf: &impl Fn(&mut CoreMockHost, Option<u32>, Signal<T>) -> Vec<u32>,
 ) {
     let t = AnchorTarget::new(Some(1), 2);
-    reconcile_for_list(h, t, st, items, kf, mf, None::<&NoEmptyCore>);
+    reconcile_for_list(
+        h,
+        t,
+        st,
+        items,
+        kf,
+        ForMounters {
+            item: mf,
+            empty: None::<&NoEmptyCore>,
+        },
+    );
 }
 
 fn run_core_sliced<T: Clone + PartialEq + 'static, K: Eq + Hash + Clone>(
@@ -158,7 +168,17 @@ fn run_core_sliced<T: Clone + PartialEq + 'static, K: Eq + Hash + Clone>(
 ) {
     let t = AnchorTarget::new(Some(1), 2);
     let plan = plan_sliced_for_update(&st.borrow(), items, kf, &|a, b| a == b);
-    apply_sliced_for_plan(h, t, st, plan, &|a, b| a == b, mf, ef);
+    apply_sliced_for_plan(
+        h,
+        t,
+        st,
+        plan,
+        &|a, b| a == b,
+        ForMounters {
+            item: mf,
+            empty: ef,
+        },
+    );
 }
 
 #[test]
@@ -234,8 +254,10 @@ fn same_order_and_noop_skip_commit_anchor_nodes() {
         &state,
         plan,
         &|a, b| a == b,
-        &mount_row,
-        None::<&NoEmptyWeb>,
+        ForMounters {
+            item: &mount_row,
+            empty: None::<&NoEmptyWeb>,
+        },
     );
     assert_eq!(raw.borrow().commit_calls, 1);
 
@@ -247,8 +269,10 @@ fn same_order_and_noop_skip_commit_anchor_nodes() {
         &state,
         noop,
         &|a, b| a == b,
-        &mount_row,
-        None::<&NoEmptyWeb>,
+        ForMounters {
+            item: &mount_row,
+            empty: None::<&NoEmptyWeb>,
+        },
     );
     assert_eq!(raw.borrow().commit_calls, 1);
 
@@ -261,8 +285,10 @@ fn same_order_and_noop_skip_commit_anchor_nodes() {
         &state,
         same,
         &|a, b| a == b,
-        &mount_row,
-        None::<&NoEmptyWeb>,
+        ForMounters {
+            item: &mount_row,
+            empty: None::<&NoEmptyWeb>,
+        },
     );
     let row2_id = raw.borrow().committed_order[1];
     assert_eq!(raw.borrow().commit_calls, 1);
@@ -360,8 +386,10 @@ fn preserves_distinct_disposal_orders_and_scope_alloc_policy() {
                 &state,
                 vec![1],
                 &|k| *k,
-                &m,
-                None::<&NoEmptyCore>,
+                ForMounters {
+                    item: &m,
+                    empty: None::<&NoEmptyCore>,
+                },
             );
             reconcile_for_list(
                 &mut host,
@@ -369,8 +397,10 @@ fn preserves_distinct_disposal_orders_and_scope_alloc_policy() {
                 &state,
                 Vec::new(),
                 &|k| *k,
-                &m,
-                None::<&NoEmptyCore>,
+                ForMounters {
+                    item: &m,
+                    empty: None::<&NoEmptyCore>,
+                },
             );
         } else {
             let mut host = WebMockHost::new(Rc::clone(&raw));
@@ -386,8 +416,10 @@ fn preserves_distinct_disposal_orders_and_scope_alloc_policy() {
                 &state,
                 vec![1],
                 &|k| *k,
-                &m,
-                None::<&NoEmptyWeb>,
+                ForMounters {
+                    item: &m,
+                    empty: None::<&NoEmptyWeb>,
+                },
             );
             reconcile_for_list(
                 &mut host,
@@ -395,8 +427,10 @@ fn preserves_distinct_disposal_orders_and_scope_alloc_policy() {
                 &state,
                 Vec::new(),
                 &|k| *k,
-                &m,
-                None::<&NoEmptyWeb>,
+                ForMounters {
+                    item: &m,
+                    empty: None::<&NoEmptyWeb>,
+                },
             );
         }
         let st = raw.borrow();
@@ -454,8 +488,10 @@ fn reentrant_mount_list_update_does_not_clobber_or_leak_scopes() {
                     &st,
                     items,
                     &|k| *k,
-                    &mount_tracked_web_row,
-                    None::<&NoEmptyWeb>,
+                    ForMounters {
+                        item: &mount_tracked_web_row,
+                        empty: None::<&NoEmptyWeb>,
+                    },
                 );
             });
         });
@@ -474,8 +510,10 @@ fn reentrant_mount_list_update_does_not_clobber_or_leak_scopes() {
         &state,
         vec![1],
         &|k| *k,
-        &mount_and_trigger,
-        None::<&NoEmptyWeb>,
+        ForMounters {
+            item: &mount_and_trigger,
+            empty: None::<&NoEmptyWeb>,
+        },
     );
 
     {
@@ -531,8 +569,10 @@ fn reentrant_empty_mounter_populates_list_without_clobber_or_leak() {
                     &st,
                     plan,
                     &|a, b| a == b,
-                    &mount_tracked_core_row,
-                    None::<&NoEmptyCore>,
+                    ForMounters {
+                        item: &mount_tracked_core_row,
+                        empty: None::<&NoEmptyCore>,
+                    },
                 );
             });
         });
@@ -556,8 +596,10 @@ fn reentrant_empty_mounter_populates_list_without_clobber_or_leak() {
         &state,
         empty_plan,
         &|a, b| a == b,
-        &mount_tracked_core_row,
-        Some(&mount_empty),
+        ForMounters {
+            item: &mount_tracked_core_row,
+            empty: Some(&mount_empty),
+        },
     );
 
     let st = raw.borrow();

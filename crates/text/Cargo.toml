@@ -12,5 +12,8 @@ swash = { workspace = true }
 unicode-bidi = { workspace = true }
 unicode-segmentation = { workspace = true }
 
+[target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))'.dependencies]
+cosmic-text = { workspace = true, features = ["fontconfig"] }
+
 [lints]
 workspace = true

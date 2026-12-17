@@ -1,23 +1,18 @@
 //! Lyon 2D vector tessellation for `PaintScene` and `<canvas>` commands.
 
+pub(crate) mod vertex;
+
 use crate::tessellate_primitives::{
-    apply_opacity, build_rect_lyon_path, push_transformed_textured_quad, tessellate_canvas_cmd,
-    tessellate_fill, tessellate_stroke,
+    build_rect_lyon_path, push_transformed_textured_quad, tessellate_canvas_cmd, tessellate_fill,
+    tessellate_stroke,
 };
 use crate::GlyphAtlasPacker;
-use bytemuck::{Pod, Zeroable};
 use krui_core::{DrawPrimitive, GpuResourceLimits, PaintScene};
 use krui_layout::LayoutRect;
 use krui_style::Affine2;
 use lyon_tessellation::{FillTessellator, StrokeTessellator, VertexBuffers};
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable, PartialEq)]
-pub struct GpuVertex {
-    pub position: [f32; 2],
-    pub uv: [f32; 2],
-    pub color: [f32; 4],
-}
+use vertex::apply_opacity;
+pub use vertex::GpuVertex;
 
 /// A contiguous index range sharing the same physical scissor rectangle `[x, y, width, height]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -264,16 +259,28 @@ fn tessellate_primitive(
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct StandaloneCanvasSpec {
+    pub(crate) viewport: LayoutRect,
+    pub(crate) transform: Affine2,
+    pub(crate) opacity: f32,
+    pub(crate) surface_scale: f32,
+    pub(crate) logical_vp: (f32, f32),
+}
+
 /// Standalone `lyon` tessellator for `<canvas>` 2D vector commands used by `CanvasMeshCache`.
 pub(crate) fn tessellate_canvas_commands_standalone(
     commands: &[krui_core::CanvasCommand],
-    viewport: LayoutRect,
-    transform: Affine2,
-    opacity: f32,
-    surface_scale: f32,
-    (vw, vh): (f32, f32),
+    spec: StandaloneCanvasSpec,
     limits: GpuResourceLimits,
 ) -> (Vec<GpuVertex>, Vec<u32>, bool) {
+    let StandaloneCanvasSpec {
+        viewport,
+        transform,
+        opacity,
+        surface_scale,
+        logical_vp: (vw, vh),
+    } = spec;
     let limits = limits.normalized();
     let scale = surface_scale.clamp(1.0, 4.0);
     let mut ctx = TessellationContext {
@@ -341,8 +348,7 @@ fn tessellate_styled_box(
             &path,
             border_width,
             col,
-            ctx.vw,
-            ctx.vh,
+            (ctx.vw, ctx.vh),
             &mut ctx.stroke_tess,
             &mut ctx.scratch,
         );

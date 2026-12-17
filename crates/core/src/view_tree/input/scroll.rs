@@ -391,6 +391,24 @@ fn apply_scroll_step_on_node(
     false
 }
 
+#[derive(Clone, Copy)]
+enum KeyboardScrollStep {
+    PageDown,
+    PageUp,
+    LineDown,
+    LineUp,
+}
+
+impl KeyboardScrollStep {
+    fn is_page(self) -> bool {
+        matches!(self, Self::PageDown | Self::PageUp)
+    }
+
+    fn is_down(self) -> bool {
+        matches!(self, Self::PageDown | Self::LineDown)
+    }
+}
+
 impl ViewTree {
     /// Attaches a scroll callback (`onscroll`) to `node_id`.
     pub fn set_on_scroll(&mut self, node_id: NodeId, callback: impl ClickTarget) {
@@ -458,7 +476,7 @@ impl ViewTree {
         changed
     }
 
-    fn apply_keyboard_scroll_by(&mut self, page_mode: bool, down: bool) -> bool {
+    fn apply_keyboard_scroll_by(&mut self, step_kind: KeyboardScrollStep) -> bool {
         let (scroll_cb, changed) = {
             let mut inner = self.inner.borrow_mut();
             let Some(nid) = find_scrollable_ancestor_or_default(&inner) else {
@@ -467,12 +485,12 @@ impl ViewTree {
             let Some(rect_h) = inner.node(nid).map(|n| n.world_rect.height) else {
                 return false;
             };
-            let step = if page_mode {
+            let step = if step_kind.is_page() {
                 (rect_h * KEYBOARD_SCROLL_PAGE_FRACTION).max(KEYBOARD_SCROLL_LINE_STEP_PX)
             } else {
                 KEYBOARD_SCROLL_LINE_STEP_PX
             };
-            let signed_delta = if down { step } else { -step };
+            let signed_delta = if step_kind.is_down() { step } else { -step };
             let mut scroll_delta = 0.0_f32;
             {
                 let sc = inner.ensure_scroll(nid);
@@ -497,22 +515,22 @@ impl ViewTree {
 
     /// Scrolls the active scroll container down by one page (`PageDown`) without moving keyboard focus.
     pub fn dispatch_page_down(&mut self) -> bool {
-        self.apply_keyboard_scroll_by(true, true)
+        self.apply_keyboard_scroll_by(KeyboardScrollStep::PageDown)
     }
 
     /// Scrolls the active scroll container up by one page (`PageUp`) without moving keyboard focus.
     pub fn dispatch_page_up(&mut self) -> bool {
-        self.apply_keyboard_scroll_by(true, false)
+        self.apply_keyboard_scroll_by(KeyboardScrollStep::PageUp)
     }
 
     /// Scrolls the active scroll container down by one line (`ArrowDown`) without moving keyboard focus.
     pub fn dispatch_scroll_down(&mut self) -> bool {
-        self.apply_keyboard_scroll_by(false, true)
+        self.apply_keyboard_scroll_by(KeyboardScrollStep::LineDown)
     }
 
     /// Scrolls the active scroll container up by one line (`ArrowUp`) without moving keyboard focus.
     pub fn dispatch_scroll_up(&mut self) -> bool {
-        self.apply_keyboard_scroll_by(false, false)
+        self.apply_keyboard_scroll_by(KeyboardScrollStep::LineUp)
     }
 
     /// Programmatically sets `(scroll_x, scroll_y)` (clamped to `[0, max_scroll]`) on an

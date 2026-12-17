@@ -13,6 +13,10 @@ const DEFAULT_ISO_YMD: (i32, i32, i32) = (2026, 5, 15);
 const WEEKDAY_NAMES_KO: [&str; 7] = ["일", "월", "화", "수", "목", "금", "토"];
 
 /// 달력의 6×7(42칸) 격자에 바인딩되는 단일 날짜 셀 뷰 모델.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Public KruiValue calendar cell DTO binds independent in_month, is_selected, and is_today flags in .krui templates"
+)]
 #[derive(KruiValue, Clone, Debug, PartialEq, Eq)]
 pub struct CalendarDayCell {
     /// 42칸 격자 내 고정 인덱스 (`0..42`, `<for key={cell.index}>`용).

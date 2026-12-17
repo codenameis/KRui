@@ -48,7 +48,7 @@ pub use scene::{
     CanvasTextAlign, DrawPrimitive, ExtensibleEvent, FrameDamageOutput, FrameRenderStats,
     GpuResourceLimits, MemoryBudgetProfile, PaintScene, PathSegment, RenderBackendPreference,
     ResolvedClipPath, ResolvedConicGradient, ResolvedMemoryBudget, ResolvedRadialGradient,
-    SceneBuildPerfStats, ScrollShiftHint, Size,
+    SceneBuildPerfStats, SceneBuildPhaseTimings, ScrollShiftHint, Size,
 };
 pub use scene_snapshot::{DynamicSlotBuffer, DynamicSlotOverride, PaintScenePool};
 pub use view_tree::{

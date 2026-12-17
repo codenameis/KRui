@@ -1,7 +1,7 @@
 //! Slim `#[state_holder]` for `SnackbarControl` notifications and rich `Tooltip` state.
 
 use crate::services::ShowcaseShellService;
-use krui::*;
+use krui::{state_holder, AsyncWatch, Effect, Signal};
 use std::sync::Arc;
 
 #[state_holder]

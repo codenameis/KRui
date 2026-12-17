@@ -198,7 +198,7 @@ pub(super) fn upload_layer_rows(
     let start = (y0 * row_bytes) as usize;
     let end = (y1 * row_bytes) as usize;
     queue.write_texture(
-        wgpu::ImageCopyTexture {
+        wgpu::TexelCopyTextureInfo {
             texture: tex,
             mip_level: 0,
             origin: wgpu::Origin3d {
@@ -209,7 +209,7 @@ pub(super) fn upload_layer_rows(
             aspect: wgpu::TextureAspect::All,
         },
         &page.pixels[start..end],
-        wgpu::ImageDataLayout {
+        wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(row_bytes),
             rows_per_image: Some(rows),

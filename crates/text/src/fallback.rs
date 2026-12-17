@@ -33,21 +33,26 @@ pub(crate) fn measure_fallback_dimensions(
     (mw, mh)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct NotdefGlyphGeom {
+    pub(crate) x: f32,
+    pub(crate) width: f32,
+    pub(crate) font_size: f32,
+    pub(crate) baseline_y: f32,
+    pub(crate) scale: f32,
+}
+
 pub(crate) fn build_cosmic_notdef_glyph(
-    gx_logical: f32,
-    gw_logical: f32,
-    safe_font_size: f32,
-    baseline_y: f32,
-    scale: f32,
+    geom: NotdefGlyphGeom,
     glyph_key: u64,
     (span_index, char_start, char_end, glyph_color): (u16, u32, u32, Option<Color>),
 ) -> RasterizedGlyph {
-    let w = ((gw_logical * scale).round() as u32).max(6);
-    let h = ((safe_font_size * 0.75 * scale).round() as u32).max(8);
-    let gx_phys = (gx_logical * scale).round();
+    let w = ((geom.width * geom.scale).round() as u32).max(6);
+    let h = ((geom.font_size * 0.75 * geom.scale).round() as u32).max(8);
+    let gx_phys = (geom.x * geom.scale).round();
     RasterizedGlyph {
-        x: gx_phys / scale,
-        y: baseline_y - (h as f32) / scale,
+        x: gx_phys / geom.scale,
+        y: geom.baseline_y - (h as f32) / geom.scale,
         width: w,
         height: h,
         cache_key: glyph_key ^ 0xFFFF_0000_0000_0000,
@@ -97,8 +102,7 @@ pub(crate) fn populate_fallback_glyphs(
                 safe_font_size,
                 line_height_px,
                 cx,
-                line_start,
-                idx,
+                (line_start, idx),
             );
             (line_idx, line_start, cx) = (line_idx + 1, idx + usize::from(g == '\n'), 0.0);
             if g == '\n' {
@@ -116,8 +120,7 @@ pub(crate) fn populate_fallback_glyphs(
                 line_idx,
                 line_height_px,
                 scale,
-                w,
-                gh,
+                (w, gh),
                 idx as u32,
             ));
         }
@@ -156,8 +159,7 @@ fn finalize_fallback_runs(
         safe_font_size,
         line_height_px,
         cx,
-        line_start,
-        total_chars,
+        (line_start, total_chars),
     );
     if has_rtl && line_idx == 0 && cx > 0.0 {
         for x in &mut out.char_x_offsets {
@@ -174,8 +176,7 @@ fn build_fallback_notdef_glyph(
     line_idx: usize,
     line_height_px: f32,
     scale: f32,
-    w: u32,
-    gh: u32,
+    (w, gh): (u32, u32),
     char_idx: u32,
 ) -> RasterizedGlyph {
     let line_top = line_idx as f32 * line_height_px;
@@ -202,8 +203,7 @@ fn push_fallback_line(
     safe_font_size: f32,
     line_height_px: f32,
     cx: f32,
-    start_char: usize,
-    end_char: usize,
+    (start_char, end_char): (usize, usize),
 ) {
     let ascent = safe_font_size * 0.80;
     let descent = safe_font_size * 0.20;
@@ -257,8 +257,7 @@ pub(crate) fn populate_fallback_unwrapped_metrics(
                 safe_font_size,
                 line_height_px,
                 cx,
-                line_start,
-                idx,
+                (line_start, idx),
             );
             max_w = max_w.max(cx);
             (line_idx, line_start, cx) = (line_idx + 1, idx + 1, 0.0);
@@ -275,8 +274,7 @@ pub(crate) fn populate_fallback_unwrapped_metrics(
         safe_font_size,
         line_height_px,
         cx,
-        line_start,
-        total_chars,
+        (line_start, total_chars),
     );
     max_w = max_w.max(cx);
     if has_rtl && line_idx == 0 && cx > 0.0 {

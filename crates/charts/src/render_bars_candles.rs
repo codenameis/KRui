@@ -3,7 +3,7 @@
 use crate::data::{ChartDataset, OhlcColumns, SeriesData, XyColumns};
 use crate::decimate::{decimate_ohlc_buckets, visible_index_range};
 use crate::ids::{BarMode, CandleKind, StrokeColor};
-use crate::pane::{ChartSpec, ComputedChartLayout, PaneRects, ResolvedAxisLayout};
+use crate::pane::{ChartSpec, ComputedChartLayout, PlotRenderTarget, ResolvedAxisLayout};
 use crate::render_heatmap::draw_heatmap;
 use crate::scratch::{MergedOhlc, RenderScratch};
 use crate::style::{BarStyle, CandleStyleConfig, SeriesSpec, SeriesStyle};
@@ -35,13 +35,46 @@ pub fn render_bars_candles_heatmaps(
         };
         match (&s.style, data) {
             (SeriesStyle::Candle(style), SeriesData::Ohlc(ohlc)) => {
-                draw_candles(ctx, ohlc, style, layout, (pane, ax), theme, scratch);
+                draw_candles(
+                    ctx,
+                    ohlc,
+                    style,
+                    PlotRenderTarget {
+                        layout,
+                        pane,
+                        axis: ax,
+                    },
+                    theme,
+                    scratch,
+                );
             }
             (SeriesStyle::Bar(style), SeriesData::Ohlc(ohlc)) => {
-                draw_ohlc_volume_bars(ctx, ohlc, style, layout, (pane, ax), theme, scratch);
+                draw_ohlc_volume_bars(
+                    ctx,
+                    ohlc,
+                    style,
+                    PlotRenderTarget {
+                        layout,
+                        pane,
+                        axis: ax,
+                    },
+                    theme,
+                    scratch,
+                );
             }
             (SeriesStyle::Heatmap(style), SeriesData::Heatmap(grid)) => {
-                draw_heatmap(ctx, grid, style, layout, (pane, ax), theme, scratch);
+                draw_heatmap(
+                    ctx,
+                    grid,
+                    style,
+                    PlotRenderTarget {
+                        layout,
+                        pane,
+                        axis: ax,
+                    },
+                    theme,
+                    scratch,
+                );
             }
             _ => {}
         }
@@ -52,11 +85,15 @@ fn draw_candles(
     ctx: &mut CanvasContext2D,
     ohlc: &OhlcColumns,
     style: &CandleStyleConfig,
-    layout: &ComputedChartLayout,
-    (pane, ax): (&PaneRects, &ResolvedAxisLayout),
+    target: PlotRenderTarget<'_>,
     theme: &ChartTheme,
     scratch: &mut RenderScratch,
 ) {
+    let PlotRenderTarget {
+        layout,
+        pane,
+        axis: ax,
+    } = target;
     let vis = visible_index_range(&ohlc.time, layout.x_domain.min, layout.x_domain.max);
     if vis.is_empty() {
         return;
@@ -210,11 +247,15 @@ fn draw_ohlc_volume_bars(
     ctx: &mut CanvasContext2D,
     ohlc: &OhlcColumns,
     style: &BarStyle,
-    layout: &ComputedChartLayout,
-    (pane, ax): (&PaneRects, &ResolvedAxisLayout),
+    target: PlotRenderTarget<'_>,
     theme: &ChartTheme,
     scratch: &mut RenderScratch,
 ) {
+    let PlotRenderTarget {
+        layout,
+        pane,
+        axis: ax,
+    } = target;
     let vis = visible_index_range(&ohlc.time, layout.x_domain.min, layout.x_domain.max);
     if vis.is_empty() {
         return;
@@ -293,10 +334,17 @@ fn render_stacked_or_grouped_bars(
             bar_series_width_and_offset(cols, bs, grouped_count, &mut grouped_ordinal, layout);
         emit_xy_bar_series(
             cols,
-            bs,
-            color,
-            bw_off,
-            (pane, ax, layout),
+            XyBarDraw {
+                style: bs,
+                color,
+                bar_w: bw_off.0,
+                x_offset: bw_off.1,
+            },
+            PlotRenderTarget {
+                layout,
+                pane,
+                axis: ax,
+            },
             &mut stack,
             scratch,
         );
@@ -331,15 +379,31 @@ fn bar_series_width_and_offset(
     }
 }
 
+struct XyBarDraw<'a> {
+    style: &'a BarStyle,
+    color: Color,
+    bar_w: f32,
+    x_offset: f32,
+}
+
 fn emit_xy_bar_series(
     cols: &XyColumns,
-    bs: &BarStyle,
-    color: Color,
-    (bar_w, x_offset): (f32, f32),
-    (pane, ax, layout): (&PaneRects, &ResolvedAxisLayout, &ComputedChartLayout),
+    bar: XyBarDraw<'_>,
+    target: PlotRenderTarget<'_>,
     stack: &mut BarStackAcc<'_>,
     scratch: &mut RenderScratch,
 ) {
+    let XyBarDraw {
+        style: bs,
+        color,
+        bar_w,
+        x_offset,
+    } = bar;
+    let PlotRenderTarget {
+        layout,
+        pane,
+        axis: ax,
+    } = target;
     let vis = visible_index_range(&cols.x, layout.x_domain.min, layout.x_domain.max);
     let horiz = layout.orientation.is_horizontal();
     let (left, right) = (pane.plot.x, pane.plot.x + pane.plot.width);

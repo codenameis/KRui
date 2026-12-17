@@ -35,6 +35,10 @@ pub struct Chart3dGpuMesh {
 }
 
 /// Packs 192-byte uniform buffer (`mvp`, `cam_pos`, `style_flags`, `pass_flags`, `cmap_stops`).
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "Public GPU uniform packer exposes independent dark-theme and floor-pass toggles"
+)]
 pub fn pack_chart3d_uniforms(
     camera: &Camera3d,
     size: Size,

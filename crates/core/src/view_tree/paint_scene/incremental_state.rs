@@ -1,6 +1,6 @@
 //! `ViewTreeInner` dirty-tracking facade and `build_paint_scene_with_damage_into` orchestration.
 
-use crate::scene::{FrameDamageOutput, PaintScene, SceneBuildPerfStats};
+use crate::scene::{FrameDamageOutput, PaintScene, SceneBuildPerfStats, SceneBuildPhaseTimings};
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::paint::{emit_scrollbar_thumb, relayout_roots_if_dirty};
 use crate::view_tree::paint_canvas::refresh_dirty_canvases;
@@ -11,6 +11,32 @@ use crate::view_tree::select_popup::emit_select_popup_overlay;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type ProbeStamp = std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type ProbeStamp = ();
+
+#[inline]
+pub(crate) fn probe_now() -> ProbeStamp {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::Instant::now()
+    }
+}
+
+#[inline]
+pub(crate) fn probe_elapsed_us(t0: ProbeStamp) -> u64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        t0.elapsed().as_micros() as u64
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = t0;
+        0
+    }
+}
 
 impl ViewTreeInner {
     #[inline]
@@ -104,6 +130,12 @@ impl ViewTree {
         inner.text_engine.reset_perf_counters();
     }
 
+    /// Returns the microsecond phase timings of the most recent scene build cycle.
+    #[must_use]
+    pub fn last_phase_timings(&self) -> SceneBuildPhaseTimings {
+        self.inner.borrow().dirty.last_phase_timings()
+    }
+
     /// Computes layout when dirty and incrementally updates `scene` in-place, returning
     /// `(did_relayout, FrameDamageOutput)` with scroll-blit hints and bounding damage rectangles.
     pub fn build_paint_scene_with_damage_into(
@@ -112,76 +144,91 @@ impl ViewTree {
         viewport_h: u32,
         scene: &mut PaintScene,
     ) -> (bool, FrameDamageOutput) {
-        let did_relayout =
+        let (did_relayout, layout_us, world_rect_us) =
             relayout_roots_if_dirty(&mut self.inner.borrow_mut(), viewport_w, viewport_h);
         refresh_dirty_canvases(self);
 
         let mut inner = self.inner.borrow_mut();
-        let (clear_color, prop_node) = inner.style.resolve_canvas_clear_color();
-        inner.style.set_propagated_canvas_node(prop_node);
-        inner.dirty.set_current_paint_viewport(LayoutRect {
-            x: 0.0,
-            y: 0.0,
-            width: viewport_w as f32,
-            height: viewport_h as f32,
+        let tp = probe_now();
+        let out = assemble_scene_damage(&mut inner, did_relayout, viewport_w, viewport_h, scene);
+        let paint_us = probe_elapsed_us(tp);
+        let restyle_us = inner.dirty.take_pending_restyle_us();
+        inner.dirty.set_last_phase_timings(SceneBuildPhaseTimings {
+            restyle_us,
+            layout_us,
+            world_rect_us,
+            paint_us,
         });
-        let scale = inner.style.scale_factor().clamp(1.0, 4.0);
-        let phys_w = ((viewport_w as f32 * scale).round() as u32).max(1);
-        let phys_h = ((viewport_h as f32 * scale).round() as u32).max(1);
-        let same_sig = inner
-            .dirty
-            .matches_scene_sig(viewport_w, viewport_h, scale, scene)
-            && scene.clear_color == clear_color;
-
-        if !did_relayout
-            && !inner.dirty.is_scene_structure_dirty()
-            && !inner.dirty.has_dirty_paint_only_nodes()
-            && inner.dirty.pending_scroll_shift().is_none()
-            && same_sig
-        {
-            inner.clear_paint_dirty();
-            return (false, FrameDamageOutput::default());
-        }
-
-        if !did_relayout
-            && !inner.dirty.is_scene_structure_dirty()
-            && inner.dirty.has_dirty_paint_only_nodes()
-            && same_sig
-        {
-            if let Some(fast_rects) = try_fast_patch_nodes(&mut inner, scene, scale, phys_w, phys_h)
-            {
-                inner.clear_paint_dirty();
-                return (
-                    false,
-                    FrameDamageOutput {
-                        rects: fast_rects,
-                        scroll_shift: None,
-                        full_repaint: false,
-                    },
-                );
-            }
-        }
-
-        let scroll_hint = if !did_relayout
-            && !inner.dirty.is_scene_structure_dirty()
-            && !inner.dirty.has_dirty_paint_only_nodes()
-            && same_sig
-        {
-            compute_safe_scroll_shift(&inner, scene, scale)
-        } else {
-            None
-        };
-
-        let out = commit_rebuilt_scene_damage(
-            &mut inner,
-            viewport_w,
-            viewport_h,
-            clear_color,
-            scroll_hint,
-            scene,
-        );
         (did_relayout, out)
     }
+}
+
+fn assemble_scene_damage(
+    inner: &mut ViewTreeInner,
+    did_relayout: bool,
+    viewport_w: u32,
+    viewport_h: u32,
+    scene: &mut PaintScene,
+) -> FrameDamageOutput {
+    let (clear_color, prop_node) = inner.style.resolve_canvas_clear_color();
+    inner.style.set_propagated_canvas_node(prop_node);
+    inner.dirty.set_current_paint_viewport(LayoutRect {
+        x: 0.0,
+        y: 0.0,
+        width: viewport_w as f32,
+        height: viewport_h as f32,
+    });
+    let scale = inner.style.scale_factor().clamp(1.0, 4.0);
+    let phys_w = ((viewport_w as f32 * scale).round() as u32).max(1);
+    let phys_h = ((viewport_h as f32 * scale).round() as u32).max(1);
+    let same_sig = inner
+        .dirty
+        .matches_scene_sig(viewport_w, viewport_h, scale, scene)
+        && scene.clear_color == clear_color;
+
+    if !did_relayout
+        && !inner.dirty.is_scene_structure_dirty()
+        && !inner.dirty.has_dirty_paint_only_nodes()
+        && inner.dirty.pending_scroll_shift().is_none()
+        && same_sig
+    {
+        inner.clear_paint_dirty();
+        return FrameDamageOutput::default();
+    }
+
+    if !did_relayout
+        && !inner.dirty.is_scene_structure_dirty()
+        && inner.dirty.has_dirty_paint_only_nodes()
+        && same_sig
+    {
+        if let Some(fast_rects) = try_fast_patch_nodes(inner, scene, scale, phys_w, phys_h) {
+            inner.clear_paint_dirty();
+            return FrameDamageOutput {
+                rects: fast_rects,
+                scroll_shift: None,
+                full_repaint: false,
+            };
+        }
+    }
+
+    let scroll_hint = if !did_relayout
+        && !inner.dirty.is_scene_structure_dirty()
+        && !inner.dirty.has_dirty_paint_only_nodes()
+        && same_sig
+    {
+        compute_safe_scroll_shift(inner, scene, scale)
+    } else {
+        None
+    };
+
+    commit_rebuilt_scene_damage(
+        inner,
+        viewport_w,
+        viewport_h,
+        clear_color,
+        scroll_hint,
+        scene,
+    )
 }
 
 fn commit_rebuilt_scene_damage(
@@ -200,13 +247,19 @@ fn commit_rebuilt_scene_damage(
         .commit_rebuilt_damage(viewport_w, viewport_h, scale_now, scene, scroll_hint)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum RestyleKind {
+    Initial,
+    Incremental {
+        dmg: krui_css_engine::StyleDamage,
+        content_or_pseudo_changed: bool,
+    },
+}
+
 pub(crate) fn finalize_stylo_node_dirty(
     inner: &mut ViewTreeInner,
     vid: NodeId,
-    is_initial: bool,
-    dmg: krui_css_engine::StyleDamage,
-    text_changed: bool,
-    pseudo_changed: bool,
+    restyle: RestyleKind,
     prev_state: (bool, bool, bool),
 ) {
     let (prev_parent_is_fg, prev_sc, prev_group_op) = prev_state;
@@ -219,10 +272,14 @@ pub(crate) fn finalize_stylo_node_dirty(
     let next_group_op = inner
         .node(vid)
         .is_some_and(|n| n.style.paint.opacity < 0.999);
-    if !is_initial
-        && dmg == krui_css_engine::StyleDamage::Repaint
-        && !text_changed
-        && !pseudo_changed
+    let paint_only_eligible = matches!(
+        restyle,
+        RestyleKind::Incremental {
+            dmg: krui_css_engine::StyleDamage::Repaint,
+            content_or_pseudo_changed: false,
+        }
+    );
+    if paint_only_eligible
         && prev_sc == next_sc
         && prev_group_op == next_group_op
         && !inner.dom.sparse().active_transitions.contains_key(&vid)

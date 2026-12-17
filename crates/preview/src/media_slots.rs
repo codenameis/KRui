@@ -1,7 +1,7 @@
 //! Preview IR binding helpers for `<img>`, `<a href>`, and compiled `<svg>` elements.
 
 use crate::eval::eval_interpolated_parts;
-use crate::slots::bind_interpolated;
+use crate::slots::interpolated::bind_interpolated;
 use krui_compiler::{CompiledNode, CompiledTextPart};
 use krui_core::{NodeId, RegistryRef, ViewTree};
 use std::cell::RefCell;

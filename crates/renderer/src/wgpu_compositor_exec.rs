@@ -4,46 +4,50 @@ use crate::gpu_context::GpuContext;
 use crate::sdf_instance::{SdfQuadInstance, SurfaceFrameTransform};
 use crate::tessellate::GpuVertex;
 use crate::wgpu_blur_exec::{encode_blur_step, prepare_blur_resources};
-use crate::wgpu_compositor::{AuxBinding, PassDrawItem, SegmentOp, WgpuFrameResources};
+use crate::wgpu_compositor::frame_resources::{
+    AuxBinding, PassDrawItem, SegmentOp, WgpuFrameResources,
+};
 use crate::wgpu_pipeline::{create_sdf_and_canvas_buffers, FormatPipelines};
 use krui_style::Color;
 use std::sync::Arc;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SegmentSubmitPhase {
+    Intermediate,
+    Final,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SubmitTarget<'a> {
+    pub(crate) view: &'a wgpu::TextureView,
+    pub(crate) format: wgpu::TextureFormat,
+    pub(crate) vp_size: (u32, u32),
+}
+
 pub(crate) fn submit_recorded_segment(
     res: &mut WgpuFrameResources,
     ctx: &GpuContext,
-    out_view: &wgpu::TextureView,
-    out_format: wgpu::TextureFormat,
-    vp_size: (u32, u32),
+    target: SubmitTarget<'_>,
     use_swapchain_scene: bool,
-    is_final_segment: bool,
+    phase: SegmentSubmitPhase,
 ) {
-    submit_recorded_segment_with_scissor(
-        res,
-        ctx,
-        out_view,
-        out_format,
-        vp_size,
-        use_swapchain_scene,
-        is_final_segment,
-        None,
-    );
+    submit_recorded_segment_with_scissor(res, ctx, target, use_swapchain_scene, phase, None);
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal GPU submission passes explicit view, format, viewport, and optional scissor"
-)]
 pub(crate) fn submit_recorded_segment_with_scissor(
     res: &mut WgpuFrameResources,
     ctx: &GpuContext,
-    out_view: &wgpu::TextureView,
-    out_format: wgpu::TextureFormat,
-    (vw, vh): (u32, u32),
+    target: SubmitTarget<'_>,
     use_swapchain_scene: bool,
-    is_final_segment: bool,
+    phase: SegmentSubmitPhase,
     root_scissor: Option<[u32; 4]>,
 ) {
+    let is_final_segment = phase == SegmentSubmitPhase::Final;
+    let SubmitTarget {
+        view: out_view,
+        format: out_format,
+        vp_size: (vw, vh),
+    } = target;
     if res.segment.ops.is_empty() && !(is_final_segment && use_swapchain_scene) {
         return;
     }
@@ -54,8 +58,20 @@ pub(crate) fn submit_recorded_segment_with_scissor(
     prepare_blur_resources(res, ctx, out_view, (vw, vh), use_swapchain_scene);
     crate::wgpu_compositor_wave4::ensure_stencil_target_if_needed(res, ctx, (vw, vh));
 
+    let needs_rgba_layer = use_swapchain_scene
+        || res.segment.ops.iter().any(|op| match op {
+            SegmentOp::DrawPass { target_id, .. }
+            | SegmentOp::StencilClipComposite { target_id, .. } => *target_id != 0,
+            SegmentOp::BlurChain { .. } => true,
+        });
     let out_pipes = ctx.pipelines_for(out_format);
-    let layer_pipes = ctx.pipelines_for(wgpu::TextureFormat::Rgba8Unorm);
+    let layer_pipes = if !needs_rgba_layer {
+        None
+    } else if out_format == wgpu::TextureFormat::Rgba8Unorm {
+        Some(Arc::clone(&out_pipes))
+    } else {
+        Some(ctx.pipelines_for(wgpu::TextureFormat::Rgba8Unorm))
+    };
     let desc = wgpu::CommandEncoderDescriptor {
         label: Some("KRui Phase4 Compositor Encoder"),
     };
@@ -65,7 +81,7 @@ pub(crate) fn submit_recorded_segment_with_scissor(
             &mut encoder,
             res,
             ctx,
-            (&out_pipes, &layer_pipes, &atlas_bg),
+            (&out_pipes, layer_pipes.as_deref(), &atlas_bg),
             out_view,
             out_format,
             (vw, vh),
@@ -79,9 +95,8 @@ pub(crate) fn submit_recorded_segment_with_scissor(
             encode_aux_blit_to_view(
                 &mut encoder,
                 res,
-                &atlas_bg,
+                (&atlas_bg, &sc.aux_bg),
                 &out_pipes,
-                &sc.aux_bg,
                 out_view,
                 blit_idx,
             );
@@ -114,9 +129,8 @@ pub(crate) fn blit_aux_to_view(
     encode_aux_blit_to_view(
         &mut encoder,
         res,
-        &atlas_bg,
+        (&atlas_bg, aux_bg),
         &out_pipes,
-        aux_bg,
         out_view,
         blit_idx,
     );
@@ -147,13 +161,12 @@ fn push_swapchain_blit_instance(res: &mut WgpuFrameResources, vw: u32, vh: u32) 
     })
 }
 
-#[expect(clippy::expect_used, reason = "Internal GPU atlas mutex invariant")]
 fn upload_atlas_and_geometry_buffers(
     res: &mut WgpuFrameResources,
     ctx: &GpuContext,
 ) -> Arc<wgpu::BindGroup> {
     let atlas_bg = {
-        let mut guard = ctx.atlas.lock().expect("atlas mutex");
+        let mut guard = crate::gpu_context::lock_unpoisoned(&ctx.atlas);
         guard.sync_and_upload(ctx.device(), ctx.queue(), &ctx.atlas_bgl)
     };
     let need_sdf = res.segment.instances.len();
@@ -198,40 +211,43 @@ fn upload_atlas_and_geometry_buffers(
     atlas_bg
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "Swapchain scene target is allocated when use_swapchain_scene is true"
-)]
 fn resolve_segment_target<'a>(
     res: &'a WgpuFrameResources,
     out_view: &'a wgpu::TextureView,
     out_format: wgpu::TextureFormat,
-    (out_pipes, layer_pipes): (&'a FormatPipelines, &'a FormatPipelines),
+    (out_pipes, layer_pipes): (&'a FormatPipelines, Option<&'a FormatPipelines>),
     target_id: usize,
     use_swapchain_scene: bool,
-) -> (&'a wgpu::TextureView, &'a FormatPipelines, bool) {
+) -> Option<(&'a wgpu::TextureView, &'a FormatPipelines, bool)> {
     let direct_root = target_id == 0 && !use_swapchain_scene;
     let view = if direct_root {
         out_view
     } else if target_id == 0 {
-        &res.swapchain_scene.as_ref().expect("swapchain scene").view
+        &res.swapchain_scene.as_ref()?.view
     } else {
-        &res.layer_pool.layers[target_id - 1].view
+        &res.layer_pool.layers.get(target_id - 1)?.view
     };
-    let pipes = if direct_root { out_pipes } else { layer_pipes };
-    (view, pipes, direct_root && out_format.is_srgb())
+    let pipes = if direct_root {
+        out_pipes
+    } else {
+        layer_pipes.unwrap_or(out_pipes)
+    };
+    Some((view, pipes, direct_root && out_format.has_srgb_suffix()))
 }
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::expect_used,
-    reason = "Internal render-pass encoder assumes blur chain is prepared before BlurChain op"
+    reason = "Internal render-pass encoder delegates explicit segment state without wrapper structs"
 )]
 fn encode_segment_op(
     encoder: &mut wgpu::CommandEncoder,
     res: &WgpuFrameResources,
     ctx: &GpuContext,
-    (out_pipes, layer_pipes, atlas_bg): (&FormatPipelines, &FormatPipelines, &wgpu::BindGroup),
+    (out_pipes, layer_pipes, atlas_bg): (
+        &FormatPipelines,
+        Option<&FormatPipelines>,
+        &wgpu::BindGroup,
+    ),
     out_view: &wgpu::TextureView,
     out_format: wgpu::TextureFormat,
     (vw, vh): (u32, u32),
@@ -246,14 +262,16 @@ fn encode_segment_op(
             load_clear,
             items,
         } => {
-            let (view, pass_pipes, target_srgb) = resolve_segment_target(
+            let Some((view, pass_pipes, target_srgb)) = resolve_segment_target(
                 res,
                 out_view,
                 out_format,
                 pipes,
                 *target_id,
                 use_swapchain_scene,
-            );
+            ) else {
+                return;
+            };
             let pass_scissor = root_scissor.filter(|_| *target_id == 0 && !use_swapchain_scene);
             encode_draw_pass(
                 encoder,
@@ -269,7 +287,9 @@ fn encode_segment_op(
             );
         }
         SegmentOp::BlurChain { steps } => {
-            let chain = res.blur_targets.chain.as_ref().expect("blur chain");
+            let Some(chain) = res.blur_targets.chain.as_ref() else {
+                return;
+            };
             for step in steps {
                 encode_blur_step(encoder, res, ctx, chain, step, use_swapchain_scene);
             }
@@ -311,7 +331,11 @@ fn encode_stencil_clip_op(
     encoder: &mut wgpu::CommandEncoder,
     res: &WgpuFrameResources,
     ctx: &GpuContext,
-    (out_pipes, layer_pipes, atlas_bg): (&FormatPipelines, &FormatPipelines, &wgpu::BindGroup),
+    (out_pipes, layer_pipes, atlas_bg): (
+        &FormatPipelines,
+        Option<&FormatPipelines>,
+        &wgpu::BindGroup,
+    ),
     out_view: &wgpu::TextureView,
     out_format: wgpu::TextureFormat,
     (vw, vh): (u32, u32),
@@ -326,14 +350,16 @@ fn encode_stencil_clip_op(
         AuxBinding,
     ),
 ) {
-    let (view, pass_pipes, target_srgb) = resolve_segment_target(
+    let Some((view, pass_pipes, target_srgb)) = resolve_segment_target(
         res,
         out_view,
         out_format,
         (out_pipes, layer_pipes),
         target_id,
         use_swapchain_scene,
-    );
+    ) else {
+        return;
+    };
     let pass_scissor = root_scissor.filter(|_| target_id == 0 && !use_swapchain_scene);
     let aux_bg = resolve_aux_bg(res, ctx, aux);
     crate::wgpu_compositor_wave4::encode_stencil_clip_composite(
@@ -380,6 +406,7 @@ fn encode_draw_pass(
         label: Some("KRui DrawPass"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view,
+            depth_slice: None,
             resolve_target: None,
             ops: wgpu::Operations {
                 load,
@@ -389,6 +416,7 @@ fn encode_draw_pass(
         depth_stencil_attachment: None,
         timestamp_writes: None,
         occlusion_query_set: None,
+        multiview_mask: None,
     });
     let sizes = (
         (res.segment.instances.len() * std::mem::size_of::<SdfQuadInstance>()) as u64,
@@ -445,7 +473,9 @@ fn encode_pass_draw_item<'a>(
             else {
                 return;
             };
-            rpass.set_pipeline(&pipes.canvas_pipeline);
+            let canvas_pipe =
+                pipes.canvas_pipeline(ctx.device(), ctx.shader(), ctx.pipeline_layout());
+            rpass.set_pipeline(canvas_pipe);
             rpass.set_bind_group(0, atlas_bg, &[]);
             rpass.set_bind_group(1, &ctx.dummy_aux_bg, &[]);
             rpass.set_vertex_buffer(0, res.canvas_vbuf.slice(0..v_bytes));
@@ -459,9 +489,8 @@ fn encode_pass_draw_item<'a>(
 fn encode_aux_blit_to_view(
     encoder: &mut wgpu::CommandEncoder,
     res: &WgpuFrameResources,
-    atlas_bg: &wgpu::BindGroup,
+    (atlas_bg, aux_bg): (&wgpu::BindGroup, &wgpu::BindGroup),
     pipes: &FormatPipelines,
-    aux_bg: &wgpu::BindGroup,
     out_view: &wgpu::TextureView,
     blit_idx: u32,
 ) {
@@ -470,6 +499,7 @@ fn encode_aux_blit_to_view(
         label: Some("KRui Swapchain Blit"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view: out_view,
+            depth_slice: None,
             resolve_target: None,
             ops: wgpu::Operations {
                 load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
@@ -479,6 +509,7 @@ fn encode_aux_blit_to_view(
         depth_stencil_attachment: None,
         timestamp_writes: None,
         occlusion_query_set: None,
+        multiview_mask: None,
     });
     rpass.set_pipeline(&pipes.sdf_pipeline);
     rpass.set_bind_group(0, atlas_bg, &[]);
@@ -487,10 +518,6 @@ fn encode_aux_blit_to_view(
     rpass.draw(0..6, blit_idx..blit_idx + 1);
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "Blur chain is initialized whenever BlurredHalfB auxiliary binding is emitted"
-)]
 fn resolve_aux_bg<'a>(
     res: &'a WgpuFrameResources,
     ctx: &'a GpuContext,
@@ -498,13 +525,11 @@ fn resolve_aux_bg<'a>(
 ) -> &'a wgpu::BindGroup {
     match aux {
         AuxBinding::Dummy => &ctx.dummy_aux_bg,
-        AuxBinding::BlurredHalfB => {
-            &res.blur_targets
-                .chain
-                .as_ref()
-                .expect("blur chain")
-                .half_b_aux_bg
-        }
+        AuxBinding::BlurredHalfB => res
+            .blur_targets
+            .chain
+            .as_ref()
+            .map_or(&ctx.dummy_aux_bg, |c| &c.half_b_aux_bg),
         AuxBinding::Layer(idx) => &res.layer_pool.layers[idx].aux_bg,
         AuxBinding::Custom(idx) => &res.segment.aux_bind_groups[idx],
     }

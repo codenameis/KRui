@@ -14,12 +14,16 @@ fn px_at(fb: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
     [fb[idx], fb[idx + 1], fb[idx + 2], fb[idx + 3]]
 }
 
-fn render_on_both_backends(scene: &PaintScene, mut verify: impl FnMut(&str, &[u8], u32, u32)) {
+fn render_on_both_backends(
+    scene: &PaintScene,
+    mut verify: impl FnMut(&str, &[u8], u32, u32),
+) -> usize {
     let mut cpu = TinySkiaRenderer::new(scene.width, scene.height, GpuResourceLimits::default());
     cpu.render_scene(scene);
     let (cw, ch) = (cpu.physical_width(), cpu.physical_height());
     let cpu_fb = cpu.framebuffer_rgba().expect("cpu framebuffer").to_vec();
     verify("TinySkia", &cpu_fb, cw, ch);
+    let mut verified_backends = 1_usize;
 
     let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(mut gpu) =
@@ -29,7 +33,9 @@ fn render_on_both_backends(scene: &PaintScene, mut verify: impl FnMut(&str, &[u8
         let (gw, gh) = gpu.target_size();
         let gpu_fb = gpu.framebuffer_rgba().expect("wgpu framebuffer").to_vec();
         verify("Wgpu", &gpu_fb, gw, gh);
+        verified_backends += 1;
     }
+    verified_backends
 }
 
 fn assert_rounded_box_pixels(label: &str, fb: &[u8], w: u32, h: u32) {
@@ -96,7 +102,11 @@ fn rounded_corners_are_antialiased_and_borders_stay_strictly_inset() {
         box_shadow: None,
         backdrop_blur_px: 0.0,
     });
-    render_on_both_backends(&scene, assert_rounded_box_pixels);
+    let verified = render_on_both_backends(&scene, assert_rounded_box_pixels);
+    assert!(
+        verified >= 1,
+        "expected at least TinySkia CPU backend verification"
+    );
 }
 
 #[test]
@@ -145,7 +155,7 @@ fn rounded_clip_and_cached_tiny_skia_mask_work_without_per_primitive_alloc() {
     assert_eq!(allocs, 1, "Clip mask must be allocated once and cached");
     assert_eq!(hits, 2, "Subsequent primitives sharing clip must hit cache");
 
-    render_on_both_backends(&scene, |label, fb, w, _| {
+    let verified = render_on_both_backends(&scene, |label, fb, w, _| {
         assert_eq!(
             px_at(fb, w, 21, 21),
             [0, 0, 0, 255],
@@ -154,6 +164,10 @@ fn rounded_clip_and_cached_tiny_skia_mask_work_without_per_primitive_alloc() {
         let center = px_at(fb, w, 60, 60);
         assert!(center[1] > 190, "[{label}] center unclipped {center:?}");
     });
+    assert!(
+        verified >= 1,
+        "expected at least TinySkia CPU backend verification"
+    );
 }
 
 const fn clr(r: u8, g: u8, b: u8, a: u8) -> Color {
@@ -232,7 +246,7 @@ fn build_shadow_and_gradient_scene() -> PaintScene {
 #[test]
 fn box_shadow_outer_and_inset_plus_linear_gradient_render_accurately() {
     let scene = build_shadow_and_gradient_scene();
-    render_on_both_backends(&scene, |label, fb, w, _| {
+    let verified = render_on_both_backends(&scene, |label, fb, w, _| {
         let left_g = px_at(fb, w, 24, 40);
         let mid_g = px_at(fb, w, 50, 40);
         let right_g = px_at(fb, w, 76, 40);
@@ -274,4 +288,8 @@ fn box_shadow_outer_and_inset_plus_linear_gradient_render_accurately() {
             "[{label}] inset shadow darkens top inner edge ({inset_top} vs {inset_center})"
         );
     });
+    assert!(
+        verified >= 1,
+        "expected at least TinySkia CPU backend verification"
+    );
 }

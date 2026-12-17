@@ -1,15 +1,14 @@
 //! Circular-arc rounded paths, inset border rings, linear gradients,
 //! and `<canvas>` path helpers for `TinySkiaRenderer`.
 
-use crate::radii::effective_radii_4;
-use krui_core::{
-    CanvasCommand, CanvasLineCap, CanvasLineJoin, DrawPrimitive, ResolvedConicGradient,
-    ResolvedRadialGradient,
+use super::tiny_skia_prim::{
+    append_round_rect_4_subpath, build_skia_round_rect, build_skia_round_rect_4, fill_skia_path,
+    to_skia_color, to_skia_transform, SkiaPaintCtx,
 };
+use crate::radii::effective_radii_4;
+use krui_core::{CanvasCommand, DrawPrimitive, ResolvedConicGradient, ResolvedRadialGradient};
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, BoxShadow, Color, LinearGradient};
-
-const CIRCLE_KAPPA: f32 = 0.552_284_8;
 
 pub(super) struct StyledBoxSkiaArgs {
     pub rect: LayoutRect,
@@ -73,30 +72,18 @@ impl StyledBoxSkiaArgs {
     }
 }
 
-pub(super) fn to_skia_transform(m: Affine2) -> tiny_skia::Transform {
-    tiny_skia::Transform::from_row(m.a, m.b, m.c, m.d, m.tx, m.ty)
-}
-
-pub(super) fn to_skia_color(c: Color, opacity: f32) -> tiny_skia::Color {
-    let a = ((c.a as f32 / 255.0) * opacity.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-    tiny_skia::Color::from_rgba(
-        c.r as f32 / 255.0,
-        c.g as f32 / 255.0,
-        c.b as f32 / 255.0,
-        a,
-    )
-    .unwrap_or(tiny_skia::Color::BLACK)
-}
-
 pub(super) fn fill_gradient_skia(
     pixmap: &mut tiny_skia::Pixmap,
     path: &tiny_skia::Path,
     rect: LayoutRect,
     grad: LinearGradient,
-    opacity: f32,
-    skia_tx: tiny_skia::Transform,
-    mask: Option<&tiny_skia::Mask>,
+    ctx: SkiaPaintCtx<'_>,
 ) {
+    let SkiaPaintCtx {
+        opacity,
+        tx: skia_tx,
+        mask,
+    } = ctx;
     let (sin_a, cos_a) = grad.angle_deg.to_radians().sin_cos();
     let (dx, dy) = (sin_a, -cos_a);
     let (hw, hh) = (0.5 * rect.width, 0.5 * rect.height);
@@ -196,79 +183,6 @@ pub(super) fn fill_inset_border_skia(
     }
 }
 
-pub(super) fn append_round_rect_4_subpath(
-    pb: &mut tiny_skia::PathBuilder,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    radii: [f32; 4],
-) {
-    let [tl, tr, br, bl] = crate::radii::normalize_radii_4(w, h, radii);
-    if tl <= 0.05 && tr <= 0.05 && br <= 0.05 && bl <= 0.05 {
-        pb.move_to(x, y);
-        pb.line_to(x + w, y);
-        pb.line_to(x + w, y + h);
-        pb.line_to(x, y + h);
-        pb.close();
-        return;
-    }
-    pb.move_to(x + tl, y);
-    pb.line_to(x + w - tr, y);
-    if tr > 0.05 {
-        let k = tr * CIRCLE_KAPPA;
-        pb.cubic_to(x + w - tr + k, y, x + w, y + tr - k, x + w, y + tr);
-    }
-    pb.line_to(x + w, y + h - br);
-    if br > 0.05 {
-        let k = br * CIRCLE_KAPPA;
-        pb.cubic_to(
-            x + w,
-            y + h - br + k,
-            x + w - br + k,
-            y + h,
-            x + w - br,
-            y + h,
-        );
-    }
-    pb.line_to(x + bl, y + h);
-    if bl > 0.05 {
-        let k = bl * CIRCLE_KAPPA;
-        pb.cubic_to(x + bl - k, y + h, x, y + h - bl + k, x, y + h - bl);
-    }
-    pb.line_to(x, y + tl);
-    if tl > 0.05 {
-        let k = tl * CIRCLE_KAPPA;
-        pb.cubic_to(x, y + tl - k, x + tl - k, y, x + tl, y);
-    }
-    pb.close();
-}
-
-pub(super) fn build_skia_round_rect_4(
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    radii: [f32; 4],
-) -> Option<tiny_skia::Path> {
-    if w <= 0.0 || h <= 0.0 {
-        return None;
-    }
-    let mut pb = tiny_skia::PathBuilder::new();
-    append_round_rect_4_subpath(&mut pb, x, y, w, h, radii);
-    pb.finish()
-}
-
-pub(super) fn build_skia_round_rect(
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    radius: f32,
-) -> Option<tiny_skia::Path> {
-    build_skia_round_rect_4(x, y, w, h, [radius; 4])
-}
-
 fn try_fill_sharp_rect_skia(
     pixmap: &mut tiny_skia::Pixmap,
     mask: Option<&tiny_skia::Mask>,
@@ -344,8 +258,13 @@ pub(super) fn paint_styled_box_surfaces_skia(
                 mask,
             );
         }
+        let ctx = SkiaPaintCtx {
+            opacity: a.opacity,
+            tx: skia_tx,
+            mask,
+        };
         if let Some(grad) = a.background_gradient {
-            fill_gradient_skia(pixmap, &outer_path, a.rect, grad, a.opacity, skia_tx, mask);
+            fill_gradient_skia(pixmap, &outer_path, a.rect, grad, ctx);
         }
         if let Some(rg) = a.radial_gradient {
             super::tiny_skia_radial::fill_radial_gradient_skia(
@@ -353,21 +272,11 @@ pub(super) fn paint_styled_box_surfaces_skia(
                 &outer_path,
                 a.rect,
                 rg,
-                a.opacity,
-                skia_tx,
-                mask,
+                ctx,
             );
         }
         if let Some(cg) = a.conic_gradient {
-            super::tiny_skia_conic::fill_conic_gradient_skia(
-                pixmap,
-                &outer_path,
-                a.rect,
-                cg,
-                a.opacity,
-                skia_tx,
-                mask,
-            );
+            super::tiny_skia_conic::fill_conic_gradient_skia(pixmap, &outer_path, a.rect, cg, ctx);
         }
     }
     if a.border_width > 0.0 && a.border_color.a > 0 {
@@ -382,79 +291,6 @@ pub(super) fn paint_styled_box_surfaces_skia(
             mask,
         );
     }
-}
-
-pub(super) fn fill_skia_path(
-    pixmap: &mut tiny_skia::Pixmap,
-    path: &tiny_skia::Path,
-    color: Color,
-    opacity: f32,
-    skia_tx: tiny_skia::Transform,
-    mask: Option<&tiny_skia::Mask>,
-) {
-    fill_skia_path_with_rule(
-        pixmap,
-        path,
-        color,
-        opacity,
-        tiny_skia::FillRule::Winding,
-        skia_tx,
-        mask,
-    );
-}
-
-pub(super) fn fill_skia_path_with_rule(
-    pixmap: &mut tiny_skia::Pixmap,
-    path: &tiny_skia::Path,
-    color: Color,
-    opacity: f32,
-    rule: tiny_skia::FillRule,
-    skia_tx: tiny_skia::Transform,
-    mask: Option<&tiny_skia::Mask>,
-) {
-    let mut paint = tiny_skia::Paint {
-        anti_alias: true,
-        ..Default::default()
-    };
-    paint.set_color(to_skia_color(color, opacity));
-    pixmap.fill_path(path, &paint, rule, skia_tx, mask);
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
-pub(super) fn stroke_skia_path_styled(
-    pixmap: &mut tiny_skia::Pixmap,
-    path: &tiny_skia::Path,
-    color: Color,
-    opacity: f32,
-    line_width: f32,
-    cap: CanvasLineCap,
-    join: CanvasLineJoin,
-    skia_tx: tiny_skia::Transform,
-    mask: Option<&tiny_skia::Mask>,
-) {
-    let mut paint = tiny_skia::Paint {
-        anti_alias: true,
-        ..Default::default()
-    };
-    paint.set_color(to_skia_color(color, opacity));
-    let stroke = tiny_skia::Stroke {
-        width: line_width,
-        line_cap: match cap {
-            CanvasLineCap::Butt => tiny_skia::LineCap::Butt,
-            CanvasLineCap::Round => tiny_skia::LineCap::Round,
-            CanvasLineCap::Square => tiny_skia::LineCap::Square,
-        },
-        line_join: match join {
-            CanvasLineJoin::Miter => tiny_skia::LineJoin::Miter,
-            CanvasLineJoin::Round => tiny_skia::LineJoin::Round,
-            CanvasLineJoin::Bevel => tiny_skia::LineJoin::Bevel,
-        },
-        ..tiny_skia::Stroke::default()
-    };
-    pixmap.stroke_path(path, &paint, &stroke, skia_tx, mask);
 }
 
 pub(super) fn render_canvas_cmd_skia(

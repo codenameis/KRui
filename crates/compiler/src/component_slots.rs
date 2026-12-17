@@ -1,6 +1,6 @@
 //! Component prop schema validation, default-prop merging, and named `<slot name="...">` partitioning.
 
-use crate::component_subst::{parse_component_props, ParsedComponentProps};
+use crate::component_subst::props::{parse_component_props, ParsedComponentProps};
 use crate::expr::TemplateExpr;
 use crate::html::{AttrSyntax, RawAttr, RawHtmlNode, RawIfBranch};
 use crate::html_control_flow::is_valid_slot_name;

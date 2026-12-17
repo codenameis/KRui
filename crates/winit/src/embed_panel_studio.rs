@@ -124,8 +124,7 @@ impl EmbeddedPanelStudioState {
                     &session.tree,
                     None,
                     file.as_deref(),
-                    line,
-                    column,
+                    (line, column),
                 ))
             }
             StudioCommand::MutateField { path, kind, value } => {

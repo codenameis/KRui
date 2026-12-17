@@ -45,12 +45,6 @@ impl DamageTracker {
         self.force_full = true;
     }
 
-    /// Computes minimal clamped damage rects for `scene`, or empty `Vec` under `DirtyFlagOnly`.
-    #[cfg(test)]
-    pub(crate) fn compute_damage(&mut self, scene: &PaintScene) -> Vec<DamageRect> {
-        self.compute_damage_output(scene).rects
-    }
-
     /// Computes structured damage output (rects + `full_repaint`) for `scene`.
     pub fn compute_damage_output(&mut self, scene: &PaintScene) -> crate::scene::FrameDamageOutput {
         let DamageTrackingMode::BoundingRects {
@@ -100,12 +94,10 @@ impl DamageTracker {
     /// Updates cached snapshots for a possibly variable-length `PaintSlot` splice without full O(N) scan.
     pub(crate) fn splice_snapshot_range(
         &mut self,
-        start: usize,
-        old_len: usize,
+        (start, old_len): (usize, usize),
         patched: &[DrawPrimitive],
         scale: f32,
-        phys_w: u32,
-        phys_h: u32,
+        (phys_w, phys_h): (u32, u32),
     ) -> bool {
         if !matches!(self.mode, DamageTrackingMode::BoundingRects { .. })
             || self.force_full
@@ -486,14 +478,17 @@ mod tests {
                 a: 255,
             },
         ));
-        assert!(dt.compute_damage(&s).is_empty());
+        assert!(compute_damage(&mut dt, &s).is_empty());
 
         dt.set_mode(DamageTrackingMode::BoundingRects {
             split_area_ratio_x10: 15,
             max_rects_per_commit: 8,
         });
-        assert_eq!(dt.compute_damage(&s), vec![DamageRect::new(0, 0, 480, 320)]);
-        assert!(dt.compute_damage(&s).is_empty());
+        assert_eq!(
+            compute_damage(&mut dt, &s),
+            vec![DamageRect::new(0, 0, 480, 320)]
+        );
+        assert!(compute_damage(&mut dt, &s).is_empty());
 
         s.primitives[0] = mk_box(
             10.0,
@@ -507,8 +502,12 @@ mod tests {
                 a: 255,
             },
         );
-        let partial = dt.compute_damage(&s);
+        let partial = compute_damage(&mut dt, &s);
         assert_eq!(partial, vec![DamageRect::new(8, 8, 44, 24)]);
+    }
+
+    fn compute_damage(dt: &mut DamageTracker, scene: &PaintScene) -> Vec<DamageRect> {
+        dt.compute_damage_output(scene).rects
     }
 
     #[test]
@@ -546,20 +545,20 @@ mod tests {
         };
         let s1 = make_layered_scene(0.8, 1.0);
         assert_eq!(
-            dt.compute_damage(&s1),
+            compute_damage(&mut dt, &s1),
             vec![DamageRect::new(0, 0, 480, 320)]
         );
-        assert!(dt.compute_damage(&s1).is_empty());
+        assert!(compute_damage(&mut dt, &s1).is_empty());
 
         let s2 = make_layered_scene(0.4, 1.0);
         assert_eq!(
-            dt.compute_damage(&s2),
+            compute_damage(&mut dt, &s2),
             vec![DamageRect::new(18, 28, 64, 44)]
         );
 
         let s3 = make_layered_scene(0.4, 1.3);
         assert_eq!(
-            dt.compute_damage(&s3),
+            compute_damage(&mut dt, &s3),
             vec![DamageRect::new(18, 28, 64, 44)]
         );
     }

@@ -10,7 +10,7 @@ use crate::window_helpers::{
     run_headless_window_session, KruiWinitEvent, NoopWindowHooks, ResizeCoalescer,
     WindowEventHooks, WinitProxyUiWaker,
 };
-use crate::window_loop::StandardWindowHost;
+use crate::window_loop::host::{StandardWindowHost, WindowVisibility};
 use krui_core::{HoveredCursorKind, Mods};
 use std::sync::Arc;
 use std::time::Instant;
@@ -84,8 +84,11 @@ pub fn run_app_window_with_options<H: WindowEventHooks>(
         cursor_pos: (0.0, 0.0),
         is_left_mouse_down: false,
         hook_pointer_buttons: 0,
-        is_window_focused: !start_hidden,
-        is_window_hidden: start_hidden,
+        visibility: if start_hidden {
+            WindowVisibility::Hidden
+        } else {
+            WindowVisibility::Focused
+        },
         mods: Mods::default(),
         current_cursor_kind: HoveredCursorKind::Default,
         pointer_lock_active: false,
@@ -95,6 +98,9 @@ pub fn run_app_window_with_options<H: WindowEventHooks>(
         last_touch_time: now,
         last_caret_activity: now,
         resize_coalescer: ResizeCoalescer::new(now),
+        cached_monitor_interval: std::time::Duration::from_micros(16_667),
+        last_resize_event: None,
+        last_present_activity: Some(now),
         deferred_redraw_at: None,
         pending_cursor_pos: None,
         pending_wheel_delta: None,

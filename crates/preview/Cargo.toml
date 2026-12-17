@@ -15,6 +15,7 @@ krui-text = { workspace = true }
 krui-ui-types = { workspace = true, features = ["svg-runtime"] }
 serde = { workspace = true }
 postcard = { workspace = true }
+tokio = { workspace = true }
 
 [lints]
 workspace = true

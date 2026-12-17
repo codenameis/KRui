@@ -1,6 +1,6 @@
 //! Slim `#[state_holder]` for `Selection` Checkboxes and Switches.
 
-use krui::*;
+use krui::{state_holder, Signal};
 
 #[state_holder]
 pub struct SelectionTogglesState {

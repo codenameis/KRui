@@ -11,13 +11,18 @@ use krui_signals::Effect;
 use krui_style::{resolve_radial_geometry, PaintStyle};
 use std::rc::Rc;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PseudoKind {
+    Before,
+    After,
+    Backdrop,
+}
+
 /// Sparse per-node pseudo-element, custom-tag, HTML attribute, and pointer-variable state.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PointerAndPseudoData {
     pub(crate) pseudo_host: Option<NodeId>,
-    pub(crate) is_pseudo: bool,
-    pub(crate) is_before: bool,
-    pub(crate) is_backdrop: bool,
+    pub(crate) pseudo_kind: Option<PseudoKind>,
     pub(crate) backdrop_pseudo: Option<NodeId>,
     pub(crate) popover_open: bool,
     pub(crate) custom_tag: Option<String>,
@@ -82,7 +87,7 @@ impl ViewTree {
         {
             let mut inner = self.inner.borrow_mut();
             if inner.node(pseudo_id).is_some() {
-                inner.ensure_pseudo_pointer(pseudo_id).is_before = true;
+                inner.ensure_pseudo_pointer(pseudo_id).pseudo_kind = Some(PseudoKind::Before);
             }
         }
         self.mark_pseudo_element(pseudo_id, host_id);
@@ -96,7 +101,7 @@ impl ViewTree {
         }
         {
             let entry = inner.ensure_pseudo_pointer(pseudo_id);
-            entry.is_pseudo = true;
+            entry.pseudo_kind.get_or_insert(PseudoKind::After);
             entry.pseudo_host = Some(host_id);
         }
         inner.mark_dirty();
@@ -110,8 +115,7 @@ impl ViewTree {
         }
         {
             let entry = inner.ensure_pseudo_pointer(backdrop_id);
-            entry.is_pseudo = true;
-            entry.is_backdrop = true;
+            entry.pseudo_kind = Some(PseudoKind::Backdrop);
             entry.pseudo_host = Some(host_id);
         }
         inner.ensure_pseudo_pointer(host_id).backdrop_pseudo = Some(backdrop_id);
@@ -120,6 +124,10 @@ impl ViewTree {
     }
 
     /// Configures simulated pointer hardware capabilities for `@media (hover: ...)` and `(pointer: ...)`.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "Public media-query capability setter mirrors independent CSS hover and pointer axes"
+    )]
     pub fn set_pointer_capabilities(&mut self, can_hover: bool, pointer_fine: bool) {
         let mut inner = self.inner.borrow_mut();
         let kind = if can_hover && pointer_fine {
@@ -185,7 +193,7 @@ pub(crate) fn is_pseudo_node(inner: &ViewTreeInner, id: NodeId) -> bool {
         .sparse()
         .pseudo_pointer
         .get(&id)
-        .is_some_and(|e| e.is_pseudo)
+        .is_some_and(|e| e.pseudo_kind.is_some())
 }
 
 #[inline]
@@ -195,7 +203,7 @@ pub(crate) fn is_pseudo_before_node(inner: &ViewTreeInner, id: NodeId) -> bool {
         .sparse()
         .pseudo_pointer
         .get(&id)
-        .is_some_and(|e| e.is_pseudo && e.is_before)
+        .is_some_and(|e| e.pseudo_kind == Some(PseudoKind::Before))
 }
 
 #[inline]

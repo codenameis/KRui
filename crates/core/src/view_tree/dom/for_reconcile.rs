@@ -7,7 +7,7 @@ use crate::view_tree::{NodeId, ViewTree};
 use krui_signals::{untracked, Effect, Scope, Signal};
 use krui_ui_types::for_reconcile::{
     apply_sliced_for_plan, plan_sliced_for_update, reconcile_for_list, AnchorTarget, ForListState,
-    ForReconcileHost, SlicedForPlan,
+    ForMounters, ForReconcileHost, SlicedForPlan,
 };
 use std::cell::RefCell;
 use std::hash::Hash;
@@ -90,6 +90,10 @@ impl ViewTree {
     }
 
     /// Attaches a reactive keyed `<for>` controller to an existing pre-allocated anchor node.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Public macro-codegen mounter takes explicit closures matching WebDomTree surface"
+    )]
     pub fn attach_for_to_anchor<T, K>(
         &mut self,
         parent: Option<NodeId>,
@@ -128,8 +132,10 @@ impl ViewTree {
                         &state,
                         items,
                         &key_fn,
-                        &mount_item,
-                        mount_empty.as_ref(),
+                        ForMounters {
+                            item: &mount_item,
+                            empty: mount_empty.as_ref(),
+                        },
                     );
                 });
             });
@@ -140,6 +146,10 @@ impl ViewTree {
     }
 
     /// Mounts a reactive keyed `<for>` list using slice borrowing and optional `PartialEq` skipping.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Public macro-codegen mounter takes explicit closures matching WebDomTree surface"
+    )]
     pub fn mount_for_sliced<T, K>(
         &mut self,
         parent: Option<NodeId>,
@@ -217,8 +227,10 @@ impl ViewTree {
                             &state,
                             plan,
                             &eq_fn,
-                            &mount_item,
-                            mount_empty.as_ref(),
+                            ForMounters {
+                                item: &mount_item,
+                                empty: mount_empty.as_ref(),
+                            },
                         );
                     });
                 });

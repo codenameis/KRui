@@ -85,7 +85,7 @@ impl ContentVisibilityTracker {
 /// Fast-path check used by paint, hit-testing, and scroll bounds traversal.
 #[inline]
 pub(crate) fn is_node_cv_skipped(inner: &ViewTreeInner, id: NodeId) -> bool {
-    inner.style.content_visibility().is_skipped(id)
+    inner.style.content_visibility().is_skipped(id) || inner.dom.node_flags_quarantined(id)
 }
 
 /// Synchronizes `content-visibility` and `contain-intrinsic-size` from extracted Stylo `BoxMeta`.
@@ -191,6 +191,57 @@ struct CvViewportUpdate {
     skip_dims: (Option<f32>, Option<f32>),
 }
 
+fn evaluate_cv_candidate(
+    inner: &ViewTreeInner,
+    id: NodeId,
+    entry: CvEntry,
+    root_clip: LayoutRect,
+    parent_memo: &mut HashMap<NodeId, ParentViewClip>,
+) -> Option<CvViewportUpdate> {
+    let node = inner.node(id)?;
+    if !node.alive() || node.is_anchor() || node.style.layout.display == DisplayMode::None {
+        return None;
+    }
+    let view = if node.style.layout.position == PositionMode::Fixed {
+        ParentViewClip {
+            scroll: (0.0, 0.0),
+            clip: root_clip,
+        }
+    } else if let Some(pid) = node.parent {
+        resolve_parent_view_clip(inner, pid, root_clip, parent_memo)
+    } else {
+        ParentViewClip {
+            scroll: (0.0, 0.0),
+            clip: root_clip,
+        }
+    };
+    let screen_rect = compute_node_screen_rect(node, view.scroll);
+    let margin = if entry.skipped {
+        CV_ENTER_MARGIN_PX
+    } else {
+        CV_EXIT_MARGIN_PX
+    };
+    let next_skipped = !rect_intersects_expanded_clip(screen_rect, view.clip, margin);
+    if next_skipped == entry.skipped {
+        return None;
+    }
+    let next_remembered = if next_skipped
+        && entry.intrinsic_size.remembers_last_size()
+        && entry.remembered_content_size.is_none()
+    {
+        read_content_box_size(inner, node.taffy_node)
+    } else {
+        entry.remembered_content_size
+    };
+    let dims = entry.intrinsic_size.resolve_skip_size(next_remembered);
+    Some(CvViewportUpdate {
+        id,
+        next_skipped,
+        remembered: next_remembered,
+        skip_dims: dims,
+    })
+}
+
 /// Evaluates all `content-visibility: auto` subtrees against viewport/scroll clips with hysteresis.
 /// Returns `true` if any subtree toggled skipped state (requiring incremental relayout).
 pub(crate) fn sync_content_visibility_for_viewport(
@@ -219,54 +270,12 @@ pub(crate) fn sync_content_visibility_for_viewport(
         return false;
     }
     let mut parent_memo: HashMap<NodeId, ParentViewClip> = HashMap::new();
-    let mut updates: Vec<CvViewportUpdate> = Vec::new();
-    for (id, entry) in candidates {
-        let Some(node) = inner.node(id) else {
-            continue;
-        };
-        if !node.alive() || node.is_anchor() || node.style.layout.display == DisplayMode::None {
-            continue;
-        }
-        let view = if node.style.layout.position == PositionMode::Fixed {
-            ParentViewClip {
-                scroll: (0.0, 0.0),
-                clip: root_clip,
-            }
-        } else if let Some(pid) = node.parent {
-            resolve_parent_view_clip(inner, pid, root_clip, &mut parent_memo)
-        } else {
-            ParentViewClip {
-                scroll: (0.0, 0.0),
-                clip: root_clip,
-            }
-        };
-        let screen_rect = compute_node_screen_rect(node, view.scroll);
-        let margin = if entry.skipped {
-            CV_ENTER_MARGIN_PX
-        } else {
-            CV_EXIT_MARGIN_PX
-        };
-        let is_near = rect_intersects_expanded_clip(screen_rect, view.clip, margin);
-        let next_skipped = !is_near;
-        if next_skipped == entry.skipped {
-            continue;
-        }
-        let next_remembered = if next_skipped
-            && entry.intrinsic_size.remembers_last_size()
-            && entry.remembered_content_size.is_none()
-        {
-            read_content_box_size(inner, node.taffy_node)
-        } else {
-            entry.remembered_content_size
-        };
-        let dims = entry.intrinsic_size.resolve_skip_size(next_remembered);
-        updates.push(CvViewportUpdate {
-            id,
-            next_skipped,
-            remembered: next_remembered,
-            skip_dims: dims,
-        });
-    }
+    let updates: Vec<CvViewportUpdate> = candidates
+        .into_iter()
+        .filter_map(|(id, entry)| {
+            evaluate_cv_candidate(inner, id, entry, root_clip, &mut parent_memo)
+        })
+        .collect();
     if updates.is_empty() {
         return false;
     }
@@ -406,7 +415,7 @@ fn rect_intersects_expanded_clip(rect: LayoutRect, clip: LayoutRect, margin: f32
         && rect.y + rect.height >= min_y
 }
 
-fn read_content_box_size(
+pub(super) fn read_content_box_size(
     inner: &ViewTreeInner,
     taffy_node: Option<LayoutNodeId>,
 ) -> Option<(f32, f32)> {

@@ -2,7 +2,7 @@
 //! and Top-Layer `<select>` overlay emission).
 
 use crate::scene::{DrawPrimitive, PaintScene, ResolvedConicGradient, ResolvedRadialGradient};
-use crate::view_tree::clip_shape::{resolve_node_visibility, ClipState};
+use crate::view_tree::clip_shape::{resolve_node_visibility, ClipState, NodeClipScope};
 use crate::view_tree::hit_test::update_world_rects_recursive;
 use crate::view_tree::node::ElementNode;
 pub(crate) use crate::view_tree::paint_box_layers::emit_scrollbar_thumb;
@@ -11,6 +11,7 @@ use crate::view_tree::paint_box_layers::{
 };
 use crate::view_tree::paint_canvas::emit_node_indicator_or_canvas_primitives;
 use crate::view_tree::paint_text::emit_node_text_primitives;
+use crate::view_tree::stacking::StackEnv;
 use crate::view_tree::{A11yId, NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
@@ -74,14 +75,39 @@ fn run_layout_pass(inner: &mut ViewTreeInner, vw: f32, vh: f32) -> bool {
     })
 }
 
+fn update_all_world_rects_timed(inner: &mut ViewTreeInner) -> u64 {
+    use crate::view_tree::paint_scene::incremental_state::{probe_elapsed_us, probe_now};
+    let tw = probe_now();
+    let roots = inner.dom.roots().to_vec();
+    for &root_id in &roots {
+        update_world_rects_recursive(inner, root_id, 0.0, 0.0);
+    }
+    probe_elapsed_us(tw)
+}
+
+fn run_layout_and_world_step(inner: &mut ViewTreeInner, vw: f32, vh: f32) -> (bool, u64, u64) {
+    use crate::view_tree::paint_scene::incremental_state::{probe_elapsed_us, probe_now};
+    let tl = probe_now();
+    let ran = run_layout_pass(inner, vw, vh);
+    let lu = probe_elapsed_us(tl);
+    let wu = if ran {
+        update_all_world_rects_timed(inner)
+    } else {
+        0
+    };
+    (ran, lu, wu)
+}
+
 pub(crate) fn relayout_roots_if_dirty(
     inner: &mut ViewTreeInner,
     viewport_w: u32,
     viewport_h: u32,
-) -> bool {
+) -> (bool, u64, u64) {
+    use crate::view_tree::paint_scene::incremental_state::{probe_elapsed_us, probe_now};
     let (vw, vh) = (viewport_w as f32, viewport_h as f32);
     let viewport_changed = crate::view_tree::sync::sync_viewport_and_flush_restyle(inner, vw, vh);
-    let mut did_relayout = run_layout_pass(inner, vw, vh);
+    let (mut did_relayout, mut layout_us, mut world_rect_us) =
+        run_layout_and_world_step(inner, vw, vh);
     let container_type_changed = inner.style.take_container_type_changed();
     if (did_relayout || viewport_changed || container_type_changed)
         && (inner.style.stylo().has_container_queries()
@@ -89,25 +115,26 @@ pub(crate) fn relayout_roots_if_dirty(
             || inner.style.has_tracked_size_containers())
     {
         for _ in 0..4 {
-            if !crate::view_tree::style_bridge::resolver::sync_container_sizes_and_restyle(
-                inner,
-                container_type_changed,
-            ) {
+            let tr = probe_now();
+            let cq_changed =
+                crate::view_tree::style_bridge::resolver::sync_container_sizes_and_restyle(
+                    inner,
+                    container_type_changed,
+                );
+            inner.dirty.add_restyle_us(probe_elapsed_us(tr));
+            if !cq_changed {
                 break;
             }
-            did_relayout |= run_layout_pass(inner, vw, vh);
+            let (ran, lu, wu) = run_layout_and_world_step(inner, vw, vh);
+            did_relayout |= ran;
+            layout_us = layout_us.saturating_add(lu);
+            world_rect_us = world_rect_us.saturating_add(wu);
         }
     }
     let check_cv = inner.style.has_content_visibility_auto()
         && (did_relayout
             || inner.dirty.pending_scroll_shift().is_some()
             || inner.dirty.is_scene_structure_dirty());
-    if did_relayout {
-        let roots = inner.dom.roots().to_vec();
-        for &root_id in &roots {
-            update_world_rects_recursive(inner, root_id, 0.0, 0.0);
-        }
-    }
     if check_cv {
         for _ in 0..3 {
             if !crate::view_tree::style_bridge::content_visibility::sync_content_visibility_for_viewport(
@@ -115,15 +142,23 @@ pub(crate) fn relayout_roots_if_dirty(
             ) {
                 break;
             }
-            if run_layout_pass(inner, vw, vh) {
-                did_relayout = true;
-                let roots = inner.dom.roots().to_vec();
-                for &root_id in &roots {
-                    update_world_rects_recursive(inner, root_id, 0.0, 0.0);
-                }
-            }
+            let (cv_relayout, lu, wu) = run_layout_and_world_step(inner, vw, vh);
+            did_relayout |= cv_relayout;
+            layout_us = layout_us.saturating_add(lu);
+            world_rect_us = world_rect_us.saturating_add(wu);
         }
         crate::view_tree::style_bridge::content_visibility::capture_visible_remembered_sizes(inner);
+    }
+    if crate::view_tree::style_bridge::viewport_quarantine::sync_auto_quarantine_for_viewport(
+        inner,
+        vw,
+        vh,
+        did_relayout,
+    ) {
+        let (q_relayout, lu, wu) = run_layout_and_world_step(inner, vw, vh);
+        did_relayout |= q_relayout;
+        layout_us = layout_us.saturating_add(lu);
+        world_rect_us = world_rect_us.saturating_add(wu);
     }
     if did_relayout {
         inner.dirty.mark_a11y_dirty();
@@ -132,7 +167,7 @@ pub(crate) fn relayout_roots_if_dirty(
     if inner.dom.has_pending_flip_origins() {
         crate::view_tree::flip::commit_pending_flip_transitions(inner);
     }
-    did_relayout
+    (did_relayout, layout_us, world_rect_us)
 }
 
 pub(crate) fn intersect_rects(a: LayoutRect, b: LayoutRect) -> LayoutRect {
@@ -328,12 +363,16 @@ fn compute_frame_inherited_text_color(
 pub(super) fn prepare_node_paint_frame(
     inner: &mut ViewTreeInner,
     node_id: NodeId,
-    scroll_offset: (f32, f32),
-    clip_state: ClipState,
-    parent_affine: Affine2,
-    (parent_opacity, inherited_text_color): (f32, Option<Color>),
+    env: &StackEnv,
     ignore_parent_clip: bool,
 ) -> Option<NodePaintFrame> {
+    let (scroll_offset, clip_state, parent_affine, parent_opacity, inherited_text_color) = (
+        env.scroll,
+        env.clip,
+        env.affine,
+        env.opacity,
+        env.inherited_color,
+    );
     if crate::view_tree::semantics::is_node_semantically_hidden(inner, node_id) {
         return None;
     }
@@ -364,14 +403,9 @@ pub(super) fn prepare_node_paint_frame(
         scroll_offset.1 - sticky_delta.1,
     );
     let (layout, role, raw_child_len) = (n.style.layout, n.role, n.children.len());
-    let (is_focused, raw_paint) = {
-        let is_f =
-            inner.a11y_engine.focused_id() == Some(A11yId::from(node_id).0) && !n.is_disabled();
-        (
-            is_f,
-            resolve_node_paint_state(inner, node_id, n, n.is_disabled(), is_f),
-        )
-    };
+    let is_focused =
+        inner.a11y_engine.focused_id() == Some(A11yId::from(node_id).0) && !n.is_disabled();
+    let raw_paint = n.style.paint;
     let cv_skipped =
         crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, node_id);
     let child_len = if cv_skipped { 0 } else { raw_child_len };
@@ -426,10 +460,15 @@ fn finish_node_paint_frame(
         Option<Color>,
     ),
 ) -> Option<NodePaintFrame> {
-    let clips_self = layout.clips_overflow();
+    let clip_scope = if layout.clips_overflow() {
+        NodeClipScope::ClipsSelf
+    } else if child_len == 0 {
+        NodeClipScope::UnclippedLeaf
+    } else {
+        NodeClipScope::UnclippedWithChildren
+    };
     let (draw_rect, self_visible) = resolve_node_visibility(
-        clips_self,
-        child_len == 0,
+        clip_scope,
         world_rect,
         clip.rect,
         effective_transform,
@@ -501,16 +540,6 @@ fn compute_paint_and_transform(
     ))
 }
 
-pub(crate) fn resolve_node_paint_state(
-    _inner: &ViewTreeInner,
-    _node_id: NodeId,
-    n: &ElementNode,
-    _is_disabled: bool,
-    _is_focused: bool,
-) -> krui_style::PaintStyle {
-    n.style.paint
-}
-
 fn node_local_affine(paint: &krui_style::PaintStyle, r: LayoutRect) -> Affine2 {
     paint.effective_affine_for_rect(r.x, r.y, r.width, r.height)
 }
@@ -521,15 +550,7 @@ pub(super) fn emit_node_self_box_primitives(f: &NodePaintFrame, scene: &mut Pain
         paint_has_base_box_visuals(&f.effective_paint, &f.layout),
         scene,
     );
-    emit_extra_box_layers(
-        f.world_rect,
-        f.clip,
-        f.effective_transform,
-        f.effective_opacity,
-        &f.effective_paint,
-        &f.layout,
-        scene,
-    );
+    emit_extra_box_layers(f, scene);
 }
 
 pub(super) fn emit_node_self_content_primitives(

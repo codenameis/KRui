@@ -68,6 +68,10 @@ fn pointer_buttons_local_coords_mods_and_context_menu() {
     );
     assert!(log[0].1.mods.ctrl && log[0].1.mods.shift);
 
+    assert_move_up_and_context_menu_events(&log);
+}
+
+fn assert_move_up_and_context_menu_events(log: &[(&'static str, PointerEvent)]) {
     assert_eq!(log[1].0, "move");
     assert!((log[1].1.delta_x - 12.0).abs() < 0.1);
     assert!((log[1].1.delta_y - 10.0).abs() < 0.1);

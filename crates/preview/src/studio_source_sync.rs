@@ -2,7 +2,7 @@
 //! selected dimension/tag badge overlays for bidirectional VS Code studio sync.
 
 use crate::inspector::InspectorNodeMeta;
-use crate::studio_inspector::SelectedNodeDetail;
+use crate::studio_inspector::model::SelectedNodeDetail;
 use krui_compiler::{source_paths_match, span_contains};
 use krui_core::{DrawPrimitive, InspectedNodeInfo, NodeId, PaintScene, ViewTree};
 use krui_layout::LayoutRect;
@@ -132,10 +132,8 @@ fn find_best_call_site_meta<'a>(
             && req_file.is_some_and(|f| source_paths_match(cs.file.as_deref(), Some(f)));
         let base = compute_span_rank(
             exact,
-            cs.start_line,
-            cs.start_column,
-            cs.end_line,
-            cs.end_column,
+            (cs.start_line, cs.start_column),
+            (cs.end_line, cs.end_column),
             depth,
             idx,
         );
@@ -181,10 +179,8 @@ fn inspected_rank(info: &InspectedNodeInfo, req_file: Option<&str>, idx: usize) 
         && req_file.is_some_and(|f| source_paths_match(info.source_file.as_deref(), Some(f)));
     compute_span_rank(
         exact_file,
-        info.source_line,
-        info.source_column,
-        info.end_line,
-        info.end_column,
+        (info.source_line, info.source_column),
+        (info.end_line, info.end_column),
         info.depth,
         idx,
     )
@@ -192,10 +188,8 @@ fn inspected_rank(info: &InspectedNodeInfo, req_file: Option<&str>, idx: usize) 
 
 fn compute_span_rank(
     exact_file: bool,
-    start_line: u32,
-    start_col: u32,
-    end_line: u32,
-    end_col: u32,
+    (start_line, start_col): (u32, u32),
+    (end_line, end_col): (u32, u32),
     depth: usize,
     idx: usize,
 ) -> SpanRank {
@@ -271,10 +265,8 @@ fn fallback_from_doc_meta(
         let exact = meta.source_file.is_some() && req_file.is_some();
         let rank = compute_span_rank(
             exact,
-            meta.source_line,
-            meta.source_column,
-            meta.end_line,
-            meta.end_column,
+            (meta.source_line, meta.source_column),
+            (meta.end_line, meta.end_column),
             *depth,
             idx,
         );

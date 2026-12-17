@@ -23,6 +23,14 @@ impl<N> AnchorTarget<N> {
     }
 }
 
+/// Paired item-row and optional `<empty>` branch mounters passed to `<for>` reconciliation.
+pub struct ForMounters<'a, M: ?Sized, E: ?Sized> {
+    /// Mounts DOM nodes for a keyed `<for>` item row.
+    pub item: &'a M,
+    /// Optional fallback mounter rendered when the item collection is empty.
+    pub empty: Option<&'a E>,
+}
+
 /// Static-dispatch host contract implemented by UI tree backends (`ViewTree`, `WebDomTree`).
 pub trait ForReconcileHost: Sized {
     /// Lightweight generational or numeric node identifier owned by this backend.
@@ -194,8 +202,7 @@ pub fn apply_sliced_for_plan<H, T, K, M, E>(
     state: &RefCell<ForListState<T, K, H::NodeId>>,
     plan: SlicedForPlan<T, K>,
     eq_fn: &impl Fn(&T, &T) -> bool,
-    item_mounter: &M,
-    empty_mounter: Option<&E>,
+    mounters: ForMounters<'_, M, E>,
 ) where
     H: ForReconcileHost,
     T: 'static,
@@ -206,7 +213,7 @@ pub fn apply_sliced_for_plan<H, T, K, M, E>(
     match plan.0 {
         SlicedForPlanKind::NoOp => {}
         SlicedForPlanKind::Empty => {
-            apply_empty_for_list(host, target, state, empty_mounter);
+            apply_empty_for_list(host, target, state, mounters.empty);
         }
         SlicedForPlanKind::SameOrder(updates) => {
             let sig_updates: Vec<(Signal<T>, T)> = {
@@ -234,7 +241,7 @@ pub fn apply_sliced_for_plan<H, T, K, M, E>(
                 old_entries,
                 keyed_new,
                 eq_fn,
-                item_mounter,
+                mounters.item,
             );
             dispose_entries(host, leftovers);
             commit_entries_and_flush_signals(
@@ -256,8 +263,7 @@ pub fn reconcile_for_list<H, T, K, M, E>(
     state: &RefCell<ForListState<T, K, H::NodeId>>,
     items: Vec<T>,
     key_fn: &impl Fn(&T) -> K,
-    item_mounter: &M,
-    empty_mounter: Option<&E>,
+    mounters: ForMounters<'_, M, E>,
 ) where
     H: ForReconcileHost,
     T: 'static,
@@ -266,7 +272,7 @@ pub fn reconcile_for_list<H, T, K, M, E>(
     E: Fn(&mut H, Option<H::NodeId>) -> Vec<H::NodeId> + ?Sized,
 {
     if items.is_empty() {
-        apply_empty_for_list(host, target, state, empty_mounter);
+        apply_empty_for_list(host, target, state, mounters.empty);
         return;
     }
     let (my_epoch, old_entries, old_empty_scope, old_empty_nodes) =
@@ -284,8 +290,13 @@ pub fn reconcile_for_list<H, T, K, M, E>(
         dispose_entries(host, old_slots.into_iter().flatten());
         return;
     }
-    let (next_entries, sig_updates) =
-        collect_linear_entries(host, target.parent, &mut old_slots, keyed_new, item_mounter);
+    let (next_entries, sig_updates) = collect_linear_entries(
+        host,
+        target.parent,
+        &mut old_slots,
+        keyed_new,
+        mounters.item,
+    );
     dispose_entries(host, old_slots.into_iter().flatten());
     commit_entries_and_flush_signals(host, target, state, my_epoch, next_entries, sig_updates);
 }

@@ -53,13 +53,20 @@ fn click_button_with_text(tree: &mut krui::ViewTree, label: &str) {
     panic!("missing focusable button `{label}`");
 }
 
-#[test]
-fn krui_ui_exposes_headless_widget_and_editor_controllers() {
-    use krui_ui::{
-        CarouselControl, DatePickerControl, SnackbarControl, TimePickerControl,
-        VirtualKeyboardControl,
-    };
-    krui::reset_reactive_runtime();
+#[derive(Clone, Copy)]
+struct GalleryControlSignals {
+    date_val: krui::Signal<String>,
+    time_val: krui::Signal<String>,
+    date_confirmed: krui::Signal<String>,
+    slide_idx: krui::Signal<i32>,
+    snack_msg: krui::Signal<Option<String>>,
+    kb_val: krui::Signal<String>,
+    kb_changes: krui::Signal<i32>,
+    car_changes: krui::Signal<i32>,
+    snack_acts: krui::Signal<i32>,
+}
+
+fn assert_calendar_math_and_cell_dto() {
     assert!(krui_ui::is_leap_year(2024));
     assert_eq!(krui_ui::days_in_month(2026, 2), 28);
     let _cell = krui_ui::CalendarDayCell {
@@ -71,38 +78,32 @@ fn krui_ui_exposes_headless_widget_and_editor_controllers() {
         is_selected: false,
         is_today: false,
     };
+}
 
-    let (date_val, time_val, date_confirmed) = (
-        krui::Signal::new("2026-11-29".to_string()),
-        krui::Signal::new("14:30".to_string()),
-        krui::Signal::new(String::new()),
-    );
-    let (slide_idx, snack_msg, kb_val) = (
-        krui::Signal::new(0_i32),
-        krui::Signal::new(Some("Saved".to_string())),
-        krui::Signal::new(String::new()),
-    );
-    let (kb_changes, car_changes, snack_acts) = (
-        krui::Signal::new(0_i32),
-        krui::Signal::new(0_i32),
-        krui::Signal::new(0_i32),
-    );
-
-    let mut tree = krui::ViewTree::new();
+fn mount_control_gallery_tree(tree: &mut krui::ViewTree, s: GalleryControlSignals) {
+    use krui_ui::{
+        CarouselControl, DatePickerControl, SnackbarControl, TimePickerControl,
+        VirtualKeyboardControl,
+    };
     tree.mount_with(move || {
-        let on_dp_confirm = krui::Callback::new(move |iso: String| date_confirmed.set(iso));
+        let on_dp_confirm = krui::Callback::new(move |iso: String| s.date_confirmed.set(iso));
         let on_car = krui::Callback::new(move |idx: i32| {
-            slide_idx.set(idx);
-            car_changes.update(|n| *n += 1);
+            s.slide_idx.set(idx);
+            s.car_changes.update(|n| *n += 1);
         });
         let on_snack = krui::Callback::new(move |()| {
-            snack_acts.update(|n| *n += 1);
-            snack_msg.set(None);
+            s.snack_acts.update(|n| *n += 1);
+            s.snack_msg.set(None);
         });
         let on_kb = krui::Callback::new(move |txt: String| {
-            kb_val.set(txt);
-            kb_changes.update(|n| *n += 1);
+            s.kb_val.set(txt);
+            s.kb_changes.update(|n| *n += 1);
         });
+        let date_val = s.date_val;
+        let time_val = s.time_val;
+        let slide_idx = s.slide_idx;
+        let snack_msg = s.snack_msg;
+        let kb_val = s.kb_val;
         krui::krui! {
             <div style="display: flex; flex-direction: column; width: 640px; height: 1400px; gap: 8px;">
                 <DatePickerControl value={date_val} on_confirm={on_dp_confirm} />
@@ -114,6 +115,37 @@ fn krui_ui_exposes_headless_widget_and_editor_controllers() {
         }
     });
     let _ = tree.build_paint_scene(640, 1400);
+}
+
+#[test]
+fn krui_ui_exposes_headless_widget_and_editor_controllers() {
+    krui::reset_reactive_runtime();
+    assert_calendar_math_and_cell_dto();
+
+    let sigs = GalleryControlSignals {
+        date_val: krui::Signal::new("2026-11-29".to_string()),
+        time_val: krui::Signal::new("14:30".to_string()),
+        date_confirmed: krui::Signal::new(String::new()),
+        slide_idx: krui::Signal::new(0_i32),
+        snack_msg: krui::Signal::new(Some("Saved".to_string())),
+        kb_val: krui::Signal::new(String::new()),
+        kb_changes: krui::Signal::new(0_i32),
+        car_changes: krui::Signal::new(0_i32),
+        snack_acts: krui::Signal::new(0_i32),
+    };
+
+    let mut tree = krui::ViewTree::new();
+    mount_control_gallery_tree(&mut tree, sigs);
+    let GalleryControlSignals {
+        date_confirmed,
+        slide_idx,
+        snack_msg,
+        kb_val,
+        kb_changes,
+        car_changes,
+        snack_acts,
+        ..
+    } = sigs;
 
     #[cfg(feature = "preview")]
     {

@@ -2,7 +2,8 @@
 //! `Scope` cancellation and zero `Send` requirement on local factory closures.
 
 use crate::async_backbone::{
-    run_in_live_owner_batch, AsyncControlSlot, AsyncStatus, BoxedAsyncFuture, MaybeSend,
+    run_in_live_owner_batch, run_owner_batch, AsyncControlSlot, AsyncStatus, BoxedAsyncFuture,
+    MaybeSend,
 };
 use crate::{is_scope_alive, ReadSignal, Signal, SignalId};
 use std::cell::RefCell;
@@ -273,7 +274,7 @@ impl<T: 'static, E: 'static> AsyncQuery<T, E> {
         ctrl.clear_local_active();
 
         let ids = self.signal_ids();
-        run_in_live_owner_batch(owner_scope, move || {
+        run_owner_batch(owner_scope, move || {
             let status_sig = Signal::<AsyncStatus>::from_id(ids.status);
             let loading_sig = Signal::<bool>::from_id(ids.is_loading);
             let error_sig = Signal::<Option<E>>::from_id(ids.error);
@@ -335,11 +336,10 @@ fn commit_query_result<T: 'static, E: 'static>(
     ids: QuerySignalIds,
     res: Result<T, E>,
 ) {
-    let owner_scope = slot.owner_scope();
-    if !is_scope_alive(owner_scope) || !slot.finish_generation(gen) {
+    let Some(owner_scope) = slot.finish_if_live(gen) else {
         return;
-    }
-    run_in_live_owner_batch(owner_scope, move || {
+    };
+    run_owner_batch(owner_scope, move || {
         let data_sig = Signal::<T>::from_id(ids.data);
         let error_sig = Signal::<Option<E>>::from_id(ids.error);
         let status_sig = Signal::<AsyncStatus>::from_id(ids.status);
@@ -365,11 +365,10 @@ fn commit_query_result<T: 'static, E: 'static>(
 
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 fn commit_query_abort(slot: &AsyncControlSlot, gen: u64, ids: QuerySignalIds) {
-    let owner_scope = slot.owner_scope();
-    if !is_scope_alive(owner_scope) || !slot.finish_generation(gen) {
+    let Some(owner_scope) = slot.finish_if_live(gen) else {
         return;
-    }
-    run_in_live_owner_batch(owner_scope, move || {
+    };
+    run_owner_batch(owner_scope, move || {
         let status_sig = Signal::<AsyncStatus>::from_id(ids.status);
         let loading_sig = Signal::<bool>::from_id(ids.is_loading);
         if status_sig.is_alive() {

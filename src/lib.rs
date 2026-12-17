@@ -27,9 +27,7 @@ extern crate self as krui;
 
 /// Browser native DOM backend module (`krui-web`), always exposed when `web-dom` is enabled.
 #[cfg(feature = "web-dom")]
-pub mod web {
-    pub use krui_web::*;
-}
+pub use krui_web as web;
 
 #[cfg(all(feature = "http-assets", not(target_arch = "wasm32")))]
 mod http_asset_loader;
@@ -69,10 +67,10 @@ pub use krui_core::{
     FocusOrigin, FocusState, FocusableCandidate, FrameDamageOutput, FrameRenderStats,
     GpuResourceLimits, Hangul2BulsikAutomaton, HangulStep, HoveredCursorKind, ImeEvent, ImeState,
     KeyAction, KeyInfo, PaintScene, PaintScenePool, RenderBackendPreference, Router, RouterOutlet,
-    SceneBuildPerfStats, ScrollShiftHint, SpatialNavDirection, TextEditSnapshot, TextInputHost,
-    TouchCalibrationMatrix, TouchPhaseKind, ViewportInsets, WidgetActionBinding, WidgetHotspot,
-    WidgetRenderConfig, WidgetSizeClass, WidgetSnapshot, A11Y_ID_OFFSET, MAX_WIDGET_EDGE_PX,
-    MAX_WIDGET_SCALE, MIN_WIDGET_SCALE, TOUCH_SLOP_PX,
+    SceneBuildPerfStats, SceneBuildPhaseTimings, ScrollShiftHint, SpatialNavDirection,
+    TextEditSnapshot, TextInputHost, TouchCalibrationMatrix, TouchPhaseKind, ViewportInsets,
+    WidgetActionBinding, WidgetHotspot, WidgetRenderConfig, WidgetSizeClass, WidgetSnapshot,
+    A11Y_ID_OFFSET, MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE, TOUCH_SLOP_PX,
 };
 #[cfg(all(feature = "native-engine", feature = "preview"))]
 pub use krui_core::{
@@ -131,8 +129,9 @@ pub use krui_style::{
     FontFamilyStack, FramePacingMode, GridTrack, GridTrackList, InheritedTextProps, InsetEdges,
     JustifyContent, KeyframeStop, KeyframesDef, LayoutPatchOp, LayoutStyle, LinearGradient,
     ObjectFit, OverflowMode, PaintPatchOp, PaintStyle, PositionMode, ReducedMotionPreference,
-    RootProfileAttrs, TextAlign, TextDirection, TextPatchOp, TextStyle, TierProfile, Transform2D,
-    TransitionCurve, TransitionMask, TransitionSpec, UserSelect, MAX_GRID_TRACKS,
+    RootProfileAttrs, TextAlign, TextAlignOrigin, TextDirection, TextPatchOp, TextStyle,
+    TierProfile, Transform2D, TransitionCurve, TransitionMask, TransitionSpec, UserSelect,
+    MAX_GRID_TRACKS,
 };
 #[cfg(feature = "native-engine")]
 pub use krui_text::{
@@ -160,7 +159,7 @@ pub type Element = ViewFragment;
 pub use krui_winit::preview;
 #[cfg(feature = "preview")]
 pub use krui_winit::preview as dev_hot_reload;
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "desktop-lite"))]
 pub use krui_winit::{
     apply_key_action, compute_idle_control_flow, compute_paced_idle_control_flow,
     compute_tray_aware_idle_control_flow, compute_window_idle_control_flow, get_clipboard_text,
@@ -283,7 +282,7 @@ pub mod __private {
         )
     ))]
     pub use krui_web as core;
-    #[cfg(feature = "desktop")]
+    #[cfg(any(feature = "desktop", feature = "desktop-lite"))]
     pub use krui_winit as winit;
     #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
     pub use tokio;
@@ -411,7 +410,6 @@ pub mod __wave2_compile_fail_guards {
     pub fn mixed_quoted_bindings() {}
 }
 
-#[path = "step3_doc_guards.rs"]
 #[doc(hidden)]
 pub mod __step3_compile_fail_guards;
 

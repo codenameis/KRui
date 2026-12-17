@@ -1,6 +1,8 @@
 //! Shared `Arc<GpuContext>` owning the `wgpu::Instance`, `Adapter`, `Device`, `Queue`,
 //! compiled shader pipelines, Dual-Kawase blur pipelines, and multi-page `DualGlyphAtlas`.
 
+mod backend_select;
+
 use crate::blur_pass::BlurPipelineShared;
 use crate::dual_atlas::DualGlyphAtlas;
 use crate::image_cache::{ExternalTextureRegistry, ImageGpuCache};
@@ -9,9 +11,11 @@ use crate::wgpu_pipeline::{
     create_color_atlas_texture, create_dual_atlas_bind_group, create_dual_atlas_sampler,
     create_dummy_aux_bind_group, create_mask_atlas_texture, AtlasTextureViewSpec, FormatPipelines,
 };
+use backend_select::candidate_single_backends;
+pub(crate) use backend_select::resolve_gpu_power_preference;
 use krui_core::{DecodedImage, ExternalTextureId, MemoryBudgetProfile, ResolvedMemoryBudget};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 static GPU_INIT_LOCK: Mutex<()> = Mutex::new(());
 
@@ -82,7 +86,8 @@ pub struct GpuContext {
     pub(crate) aux_bgl: wgpu::BindGroupLayout,
     pub(crate) _dummy_aux_tex: wgpu::Texture,
     pub(crate) dummy_aux_bg: wgpu::BindGroup,
-    pub(crate) blur: BlurPipelineShared,
+    pub(crate) blur_uniform_align: u32,
+    blur: OnceLock<BlurPipelineShared>,
     pub(crate) atlas: Mutex<SharedGpuAtlas>,
     pub(crate) image_cache: Mutex<ImageGpuCache>,
     pub(crate) external_textures: Mutex<ExternalTextureRegistry>,
@@ -90,9 +95,12 @@ pub struct GpuContext {
 }
 
 impl GpuContext {
-    /// Probes the system for a `wgpu` adapter with `PowerPreference::HighPerformance`.
+    /// Probes the system for a `wgpu` adapter (defaulting to `PowerPreference::HighPerformance`,
+    /// overridable via `KRUI_GPU_PREFERENCE`).
     pub fn try_new() -> Option<Arc<Self>> {
-        Self::try_new_with_power_preference(wgpu::PowerPreference::HighPerformance)
+        Self::try_new_with_power_preference(resolve_gpu_power_preference(
+            wgpu::PowerPreference::HighPerformance,
+        ))
     }
 
     /// Probes the system for a `wgpu` adapter with an explicit [`wgpu::PowerPreference`].
@@ -102,15 +110,19 @@ impl GpuContext {
         Self::try_new_with_memory_budget(power_preference, MemoryBudgetProfile::Auto)
     }
 
-    /// Probes the system for a `wgpu` adapter with explicit [`wgpu::PowerPreference`] and [`MemoryBudgetProfile`].
+    /// Probes the system sequentially per single backend (`KRUI_WGPU_BACKEND` or OS order).
     pub fn try_new_with_memory_budget(
         power_preference: wgpu::PowerPreference,
         profile: MemoryBudgetProfile,
     ) -> Option<Arc<Self>> {
         let _guard = GPU_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        Self::probe_headless_backends(wgpu::Backends::PRIMARY, power_preference, profile).or_else(
-            || Self::probe_headless_backends(wgpu::Backends::GL, power_preference, profile),
-        )
+        let resolved_pref = resolve_gpu_power_preference(power_preference);
+        for backend in candidate_single_backends() {
+            if let Some(ctx) = Self::probe_headless_backends(backend, resolved_pref, profile) {
+                return Some(ctx);
+            }
+        }
+        None
     }
 
     fn probe_headless_backends(
@@ -120,13 +132,15 @@ impl GpuContext {
     ) -> Option<Arc<Self>> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends,
-            ..Default::default()
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference,
             compatible_surface: None,
             force_fallback_adapter: false,
-        }))?;
+            apply_limit_buckets: false,
+        }))
+        .ok()?;
         let (device, queue) = request_adapter_device(&adapter)?;
         Some(Self::build(
             Some(instance),
@@ -143,16 +157,20 @@ impl GpuContext {
         power_preference: wgpu::PowerPreference,
     ) -> Option<(Arc<Self>, wgpu::Surface<'static>)> {
         let _guard = GPU_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let backend = candidate_single_backends().into_iter().next()?;
+        let resolved_pref = resolve_gpu_power_preference(power_preference);
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::PRIMARY | wgpu::Backends::GL,
-            ..Default::default()
+            backends: backend,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let surface = instance.create_surface(window_target).ok()?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference,
+            power_preference: resolved_pref,
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
-        }))?;
+            apply_limit_buckets: false,
+        }))
+        .ok()?;
         let (device, queue) = request_adapter_device(&adapter)?;
         let ctx = Self::build(
             Some(instance),
@@ -218,18 +236,11 @@ impl GpuContext {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("KRui SDF PipelineLayout"),
-            bind_group_layouts: &[&atlas_bgl, &aux_bgl],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&atlas_bgl), Some(&aux_bgl)],
+            immediate_size: 0,
         });
-        let blur = BlurPipelineShared::new(&device);
-        let mut map = HashMap::with_capacity(2);
-        let rgba_pipes = Arc::new(compile_format_pipelines(
-            &device,
-            &shader,
-            &pipeline_layout,
-            wgpu::TextureFormat::Rgba8Unorm,
-        ));
-        map.insert(wgpu::TextureFormat::Rgba8Unorm, rgba_pipes);
+        let blur_uniform_align = device.limits().min_uniform_buffer_offset_alignment.max(256);
+        let map = HashMap::with_capacity(2);
 
         Arc::new(Self {
             instance,
@@ -243,7 +254,8 @@ impl GpuContext {
             aux_bgl,
             _dummy_aux_tex: dummy_tex,
             dummy_aux_bg: dummy_bg,
-            blur,
+            blur_uniform_align,
+            blur: OnceLock::new(),
             atlas: Mutex::new(SharedGpuAtlas {
                 packer,
                 mask_tex,
@@ -284,25 +296,30 @@ impl GpuContext {
         &self.queue
     }
 
+    pub(crate) fn shader(&self) -> &wgpu::ShaderModule {
+        &self.shader
+    }
+
+    pub(crate) fn pipeline_layout(&self) -> &wgpu::PipelineLayout {
+        &self.pipeline_layout
+    }
+
+    pub(crate) fn blur(&self) -> &BlurPipelineShared {
+        self.blur
+            .get_or_init(|| BlurPipelineShared::new(&self.device))
+    }
+
     /// Returns `(cached_glyph_count, eviction_count)` from the shared `DualGlyphAtlas`.
-    #[expect(
-        clippy::expect_used,
-        reason = "Internal GPU atlas mutex cannot be poisoned across safe operations"
-    )]
     pub fn atlas_stats(&self) -> (usize, u64) {
-        let guard = self.atlas.lock().expect("atlas mutex");
+        let guard = lock_unpoisoned(&self.atlas);
         (
             guard.packer.cached_glyph_count(),
             guard.packer.eviction_count(),
         )
     }
 
-    #[expect(
-        clippy::expect_used,
-        reason = "Internal format pipeline cache mutex invariant"
-    )]
     pub(crate) fn pipelines_for(&self, format: wgpu::TextureFormat) -> Arc<FormatPipelines> {
-        let mut guard = self.format_pipelines.lock().expect("pipelines mutex");
+        let mut guard = lock_unpoisoned(&self.format_pipelines);
         if let Some(p) = guard.get(&format) {
             return Arc::clone(p);
         }
@@ -317,53 +334,36 @@ impl GpuContext {
     }
 
     /// Registers an external host `wgpu::TextureView` for [`ExternalTextureId`] slots (`<img>`/`ExternalTexture`).
-    #[expect(
-        clippy::expect_used,
-        reason = "Internal external texture registry mutex invariant"
-    )]
     pub fn register_external_texture(&self, id: ExternalTextureId, view: &wgpu::TextureView) {
-        self.external_textures
-            .lock()
-            .expect("external textures mutex")
-            .register(&self.device, &self.aux_bgl, id, view);
+        lock_unpoisoned(&self.external_textures).register(&self.device, &self.aux_bgl, id, view);
     }
 
     /// Removes a previously registered [`ExternalTextureId`] binding.
-    #[expect(
-        clippy::expect_used,
-        reason = "Internal external texture registry mutex invariant"
-    )]
     pub fn unregister_external_texture(&self, id: ExternalTextureId) {
-        self.external_textures
-            .lock()
-            .expect("external textures mutex")
-            .unregister(id);
+        lock_unpoisoned(&self.external_textures).unregister(id);
     }
 
-    #[expect(
-        clippy::expect_used,
-        reason = "Internal GPU image cache mutex invariant"
-    )]
     pub(crate) fn resolve_image_aux_bg(&self, img: &DecodedImage) -> Arc<wgpu::BindGroup> {
-        self.image_cache
-            .lock()
-            .expect("image cache mutex")
-            .get_or_upload(&self.device, &self.queue, &self.aux_bgl, img)
+        lock_unpoisoned(&self.image_cache).get_or_upload(
+            &self.device,
+            &self.queue,
+            &self.aux_bgl,
+            img,
+        )
     }
 
-    #[expect(
-        clippy::expect_used,
-        reason = "Internal external texture registry mutex invariant"
-    )]
     pub(crate) fn resolve_external_aux_bg(
         &self,
         id: ExternalTextureId,
     ) -> Option<Arc<wgpu::BindGroup>> {
-        self.external_textures
-            .lock()
-            .expect("external textures mutex")
-            .get(id)
+        lock_unpoisoned(&self.external_textures).get(id)
     }
+}
+
+pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn resolve_adapter_budget(
@@ -389,14 +389,14 @@ fn resolve_adapter_budget(
 
 fn request_adapter_device(adapter: &wgpu::Adapter) -> Option<(wgpu::Device, wgpu::Queue)> {
     let required_limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
-    pollster::block_on(adapter.request_device(
-        &wgpu::DeviceDescriptor {
-            label: Some("KRui Shared wgpu Device"),
-            required_features: wgpu::Features::empty(),
-            required_limits,
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("KRui Shared wgpu Device"),
+        required_features: wgpu::Features::empty(),
+        required_limits,
+        memory_hints: wgpu::MemoryHints::Manual {
+            suballocated_device_memory_block_size: (2 * 1024 * 1024)..(4 * 1024 * 1024),
         },
-        None,
-    ))
+        ..Default::default()
+    }))
     .ok()
 }

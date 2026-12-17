@@ -20,12 +20,25 @@ use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{Window, WindowId};
 
 pub(crate) struct MultiWindowRunner {
     pub(crate) app: MultiWindowApp,
     pub(crate) proxy: EventLoopProxy<KruiMultiWindowEvent>,
+}
+
+impl MultiWindowApp {
+    /// Runs the native multi-window event loop until all windows are closed.
+    pub fn run(mut self) {
+        let Ok(event_loop) = EventLoop::<KruiMultiWindowEvent>::with_user_event().build() else {
+            let _ = self.build_headless_sessions();
+            return;
+        };
+        let proxy = event_loop.create_proxy();
+        let mut runner = MultiWindowRunner { app: self, proxy };
+        let _ = event_loop.run_app(&mut runner);
+    }
 }
 
 impl MultiWindowRunner {
@@ -40,12 +53,16 @@ impl MultiWindowRunner {
             let Ok(win) = event_loop.create_window(attrs) else {
                 continue;
             };
+            #[cfg(feature = "gpu")]
             let mut session = EngineSession::new_isolated_with_shared_gpu(
                 spec.width,
                 spec.height,
                 self.app.shared_gpu.clone(),
                 self.app.preference,
             );
+            #[cfg(not(feature = "gpu"))]
+            let mut session =
+                EngineSession::new_isolated(spec.width, spec.height, self.app.preference);
             let runtime_id = session.reactive_session.id();
             let waker: Arc<dyn UiWaker> = Arc::new(SessionUiWaker {
                 runtime_id,

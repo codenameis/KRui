@@ -1,16 +1,12 @@
 //! Fast-path direct vertex tessellation for batched 2D `<canvas>` chart primitives (`wgpu`).
 
-use crate::tessellate::GpuVertex;
+use crate::tessellate::vertex::{apply_opacity, push_colored_quad, tx_scale, GpuVertex};
 use crate::tessellate_batch_aa::{aa_stroke_profile, emit_aa_phys_segment, emit_aa_polyline_run};
-use crate::tessellate_primitives::{apply_opacity, to_ndc};
-use crate::ATLAS_SIZE;
 use krui_core::{
     BatchRect, BatchSegment, CanvasCommand, CanvasGradient, CanvasLineCap, CanvasStrokePaint,
 };
 use krui_style::Affine2;
 use lyon_tessellation::VertexBuffers;
-
-const SOLID_WHITE_UV: [f32; 2] = [1.5 / ATLAS_SIZE as f32, 1.5 / ATLAS_SIZE as f32];
 
 /// Tessellates batched canvas commands directly without `lyon` overhead; returns `true` if handled.
 pub(crate) fn tessellate_canvas_batch_cmd(
@@ -30,7 +26,17 @@ pub(crate) fn tessellate_canvas_batch_cmd(
             line_width,
             line_cap,
         } => {
-            tessellate_segments_batch(segments, *line_width, *line_cap, phys_tx, opacity, vp, mesh);
+            tessellate_segments_batch(
+                segments,
+                *line_width,
+                *line_cap,
+                BatchStrokeEnv {
+                    phys_tx,
+                    opacity,
+                    vp,
+                },
+                mesh,
+            );
             true
         }
         CanvasCommand::StrokePolyline {
@@ -76,41 +82,6 @@ pub(crate) fn tessellate_canvas_batch_cmd(
     }
 }
 
-pub(crate) fn push_solid_tri(
-    mesh: &mut VertexBuffers<GpuVertex, u32>,
-    pts: [[f32; 2]; 3],
-    color: [f32; 4],
-    (vw, vh): (f32, f32),
-) {
-    let base = mesh.vertices.len() as u32;
-    for p in pts {
-        mesh.vertices.push(GpuVertex {
-            position: to_ndc(p[0], p[1], vw, vh),
-            uv: SOLID_WHITE_UV,
-            color,
-        });
-    }
-    mesh.indices.extend_from_slice(&[base, base + 1, base + 2]);
-}
-
-pub(crate) fn push_colored_quad(
-    mesh: &mut VertexBuffers<GpuVertex, u32>,
-    pts: [[f32; 2]; 4],
-    cols: [[f32; 4]; 4],
-    (vw, vh): (f32, f32),
-) {
-    let base = mesh.vertices.len() as u32;
-    for (p, color) in pts.into_iter().zip(cols) {
-        mesh.vertices.push(GpuVertex {
-            position: to_ndc(p[0], p[1], vw, vh),
-            uv: SOLID_WHITE_UV,
-            color,
-        });
-    }
-    mesh.indices
-        .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-}
-
 fn emit_transformed_solid_rect(
     (x, y, w, h): (f32, f32, f32, f32),
     color: krui_style::Color,
@@ -150,37 +121,25 @@ fn tessellate_fill_rects_batch(
     }
 }
 
-pub(crate) fn tx_scale(phys_tx: Affine2) -> f32 {
-    0.5 * (phys_tx.a.hypot(phys_tx.b) + phys_tx.c.hypot(phys_tx.d)).max(1e-4)
-}
-
-pub(crate) fn emit_phys_segment(
-    mesh: &mut VertexBuffers<GpuVertex, u32>,
-    p1: [f32; 2],
-    p2: [f32; 2],
-    (half_w, extend): (f32, bool),
-    cols: ([f32; 4], [f32; 4]),
+#[derive(Clone, Copy)]
+struct BatchStrokeEnv {
+    phys_tx: Affine2,
+    opacity: f32,
     vp: (f32, f32),
-) {
-    let (core_half, alpha_scale) = if half_w < 0.55 {
-        (0.04, (half_w / 0.55).clamp(0.15, 1.0))
-    } else {
-        ((half_w - 0.5).max(0.04), 1.0)
-    };
-    let c0 = [cols.0[0], cols.0[1], cols.0[2], cols.0[3] * alpha_scale];
-    let c1 = [cols.1[0], cols.1[1], cols.1[2], cols.1[3] * alpha_scale];
-    emit_aa_phys_segment(mesh, p1, p2, (core_half, 1.0, extend), (c0, c1), vp);
 }
 
 fn tessellate_segments_batch(
     segments: &[BatchSegment],
     line_width: f32,
     line_cap: CanvasLineCap,
-    phys_tx: Affine2,
-    opacity: f32,
-    vp: (f32, f32),
+    env: BatchStrokeEnv,
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
+    let BatchStrokeEnv {
+        phys_tx,
+        opacity,
+        vp,
+    } = env;
     let scale = tx_scale(phys_tx);
     let extend = line_cap != CanvasLineCap::Butt;
     let (core_half, feather, alpha_scale) = aa_stroke_profile(line_width, scale);
@@ -236,9 +195,11 @@ fn tessellate_polyline_stroke(
             &run,
             (core_half, feather, extend),
             paint,
-            phys_tx,
-            opacity * alpha_scale,
-            vp,
+            BatchStrokeEnv {
+                phys_tx,
+                opacity: opacity * alpha_scale,
+                vp,
+            },
             mesh,
         );
     }
@@ -248,11 +209,14 @@ fn emit_polyline_run(
     run: &[[f32; 2]],
     (core_half, feather, extend): (f32, f32, bool),
     paint: &CanvasStrokePaint,
-    phys_tx: Affine2,
-    eff_opacity: f32,
-    vp: (f32, f32),
+    env: BatchStrokeEnv,
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
+    let BatchStrokeEnv {
+        phys_tx,
+        opacity: eff_opacity,
+        vp,
+    } = env;
     if run.len() < 2 || eff_opacity <= 0.0 {
         return;
     }
@@ -273,15 +237,7 @@ fn emit_polyline_run(
             emit_aa_polyline_run(mesh, &pts, &cols, (core_half, feather, extend), vp);
         }
         CanvasStrokePaint::Gradient(grad) => {
-            emit_gradient_polyline_run(
-                run,
-                (core_half, feather, extend),
-                grad,
-                phys_tx,
-                eff_opacity,
-                vp,
-                mesh,
-            );
+            emit_gradient_polyline_run(run, (core_half, feather, extend), grad, env, mesh);
         }
     }
 }
@@ -290,11 +246,14 @@ fn emit_gradient_polyline_run(
     run: &[[f32; 2]],
     (core_half, feather, extend): (f32, f32, bool),
     grad: &CanvasGradient,
-    phys_tx: Affine2,
-    eff_opacity: f32,
-    vp: (f32, f32),
+    env: BatchStrokeEnv,
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
+    let BatchStrokeEnv {
+        phys_tx,
+        opacity: eff_opacity,
+        vp,
+    } = env;
     let hard_split_t = find_hard_stop_t(grad);
     let mut sub_pts: Vec<[f32; 2]> = Vec::with_capacity(run.len());
     let mut sub_cols: Vec<[f32; 4]> = Vec::with_capacity(run.len());

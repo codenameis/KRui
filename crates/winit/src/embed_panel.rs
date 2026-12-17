@@ -18,12 +18,27 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 struct ChannelUiWaker {
-    tx: mpsc::Sender<()>,
+    tx: mpsc::SyncSender<()>,
 }
 
 impl UiWaker for ChannelUiWaker {
     fn wake(&self) {
-        let _ = self.tx.send(());
+        let _ = self.tx.try_send(());
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PanelFrameDelivery {
+    AwaitingFirstFrame,
+    ForceNextFrame,
+    Clean,
+}
+
+impl PanelFrameDelivery {
+    fn request_force_refresh(&mut self) {
+        if *self == Self::Clean {
+            *self = Self::ForceNextFrame;
+        }
     }
 }
 
@@ -63,8 +78,7 @@ pub struct EmbeddedPanelDriver<H: WindowEventHooks> {
     is_left_down: bool,
     frame_seq: u32,
     last_krfr_bytes: Vec<u8>,
-    has_emitted_first_frame: bool,
-    force_refresh: bool,
+    frame_delivery: PanelFrameDelivery,
     last_tick: Instant,
     studio: EmbeddedPanelStudioState,
 }
@@ -115,8 +129,7 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
             is_left_down: false,
             frame_seq: 0,
             last_krfr_bytes: Vec::new(),
-            has_emitted_first_frame: false,
-            force_refresh: true,
+            frame_delivery: PanelFrameDelivery::AwaitingFirstFrame,
             last_tick: Instant::now(),
             studio,
         })
@@ -224,7 +237,7 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
         let Some(opt) = effect else {
             return;
         };
-        self.force_refresh = true;
+        self.frame_delivery.request_force_refresh();
         if opt.as_deref() == Some("__force_reload__") {
             if let Some(w) = &mut self.watcher {
                 let tree = &mut self.session.tree;
@@ -331,8 +344,7 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
         sync_ime_host_with_sink(&mut ime_sink, &self.session.tree, &mut self.ime_cache);
         let state = self.build_panel_frame_state(phys_w, phys_h, frame_us, active_frame, krfr);
         let _ = self.send_panel_frame(state);
-        self.has_emitted_first_frame = true;
-        self.force_refresh = false;
+        self.frame_delivery = PanelFrameDelivery::Clean;
     }
 
     fn encode_changed_krfr(&mut self, phys_w: u16, phys_h: u16) -> Vec<u8> {
@@ -340,8 +352,7 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
             return Vec::new();
         };
         let encoded = encode_rle_rgba_frame(self.frame_seq, phys_w, phys_h, fb);
-        if self.has_emitted_first_frame
-            && !self.force_refresh
+        if self.frame_delivery == PanelFrameDelivery::Clean
             && self.last_krfr_bytes.get(KRFR_PAYLOAD_OFFSET..) == encoded.get(KRFR_PAYLOAD_OFFSET..)
         {
             Vec::new()
@@ -424,7 +435,7 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
             &mut self.base_size,
             active_frame.is_some(),
         ) {
-            Ok(true) => self.force_refresh = true,
+            Ok(true) => self.frame_delivery.request_force_refresh(),
             Ok(false) => {}
             Err(msg) => {
                 let _ = self.send_preview_error(msg);
@@ -441,14 +452,17 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
                 ev,
             );
             if outcome.force_refresh {
-                self.force_refresh = true;
+                self.frame_delivery.request_force_refresh();
             }
             self.apply_hook_effect(outcome.hook_effect);
         }
         let tick_effect = self.hooks.on_tick(&mut self.session);
         self.apply_hook_effect(tick_effect);
-        if tcp_changed || has_studio_cmds || !self.has_emitted_first_frame {
-            self.force_refresh = true;
+        if tcp_changed
+            || has_studio_cmds
+            || self.frame_delivery == PanelFrameDelivery::AwaitingFirstFrame
+        {
+            self.frame_delivery.request_force_refresh();
             self.studio.dirty_sync = true;
         } else if had_inputs || async_active {
             self.studio.dirty_sync = true;
@@ -459,8 +473,7 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
             .reactive_session
             .enter(|| self.session.clock.has_active_animations())
             || self.session.tree.has_active_transitions();
-        let dirty = !self.has_emitted_first_frame
-            || self.force_refresh
+        let dirty = self.frame_delivery != PanelFrameDelivery::Clean
             || tcp_changed
             || had_inputs
             || has_studio_cmds
@@ -470,27 +483,32 @@ impl<H: WindowEventHooks> EmbeddedPanelDriver<H> {
         if dirty {
             self.render_and_emit_frame(dt);
         }
-        if self.studio.dirty_sync {
-            let compile_err = self
-                .watcher
-                .as_ref()
-                .and_then(DevFileWatcher::last_compile_error)
-                .or(self.fallback_compile_error.as_ref());
-            let style_patches = self
-                .watcher
-                .as_ref()
-                .map_or(0, DevFileWatcher::style_patch_count);
-            let snap = self.studio.build_snapshot(
-                &self.session,
-                compile_err,
-                self.active_reload_count(),
-                style_patches,
-            );
-            if self.send_studio_sync(snap) {
-                self.studio.dirty_sync = false;
-            }
-        }
+        self.sync_studio_snapshot_if_dirty();
         Ok(dirty)
+    }
+
+    fn sync_studio_snapshot_if_dirty(&mut self) {
+        if !self.studio.dirty_sync {
+            return;
+        }
+        let compile_err = self
+            .watcher
+            .as_ref()
+            .and_then(DevFileWatcher::last_compile_error)
+            .or(self.fallback_compile_error.as_ref());
+        let style_patches = self
+            .watcher
+            .as_ref()
+            .map_or(0, DevFileWatcher::style_patch_count);
+        let snap = self.studio.build_snapshot(
+            &self.session,
+            compile_err,
+            self.active_reload_count(),
+            style_patches,
+        );
+        if self.send_studio_sync(snap) {
+            self.studio.dirty_sync = false;
+        }
     }
 }
 
@@ -547,10 +565,10 @@ pub fn run_embedded_panel_session<H: WindowEventHooks>(
     else {
         return;
     };
-    let (wake_tx, wake_rx) = mpsc::channel();
+    let (wake_tx, wake_rx) = mpsc::sync_channel(64);
     let wake_tx_tcp = wake_tx.clone();
     driver.start_wakeup_listener(move || {
-        let _ = wake_tx_tcp.send(());
+        let _ = wake_tx_tcp.try_send(());
     });
     driver.session.reactive_session.enter(|| {
         krui_signals::set_ui_waker(Some(Arc::new(ChannelUiWaker { tx: wake_tx })));

@@ -221,27 +221,22 @@ fn emit_paired_template_render(
     })
 }
 
-fn expand_component_struct(
-    tpl_source: TemplateSource,
-    mut item_struct: ItemStruct,
-) -> Result<TokenStream2, syn::Error> {
-    if !item_struct.generics.params.is_empty() {
-        for param in &item_struct.generics.params {
-            if let syn::GenericParam::Type(tp) = param {
-                if tp
-                    .bounds
-                    .iter()
-                    .any(|b| quote!(#b).to_string().contains("FromAppState"))
-                {
-                    return Err(syn::Error::new_spanned(
-                        tp,
-                        "`#[component]` cannot constrain generics with `FromAppState`",
-                    ));
-                }
+fn reject_from_app_state_generics(generics: &syn::Generics) -> Result<(), syn::Error> {
+    for param in &generics.params {
+        if let syn::GenericParam::Type(tp) = param {
+            if tp
+                .bounds
+                .iter()
+                .any(|b| quote!(#b).to_string().contains("FromAppState"))
+            {
+                return Err(syn::Error::new_spanned(
+                    tp,
+                    "`#[component]` cannot constrain generics with `FromAppState`",
+                ));
             }
         }
     }
-    if let Some(wc) = &item_struct.generics.where_clause {
+    if let Some(wc) = &generics.where_clause {
         if quote!(#wc).to_string().contains("FromAppState") {
             return Err(syn::Error::new_spanned(
                 wc,
@@ -249,6 +244,14 @@ fn expand_component_struct(
             ));
         }
     }
+    Ok(())
+}
+
+fn expand_component_struct(
+    tpl_source: TemplateSource,
+    mut item_struct: ItemStruct,
+) -> Result<TokenStream2, syn::Error> {
+    reject_from_app_state_generics(&item_struct.generics)?;
     let parsed = inspect_component_struct_fields(&mut item_struct)?;
     let struct_name = &item_struct.ident;
     let vis = &item_struct.vis;
@@ -371,7 +374,15 @@ pub(crate) fn expand_component(attr: TokenStream, item: TokenStream) -> TokenStr
     }
 }
 
-pub(crate) fn expand_on_frame(_attr: TokenStream, item: TokenStream) -> TokenStream {
+pub(crate) fn expand_on_frame(attr: TokenStream, item: TokenStream) -> TokenStream {
+    if !attr.is_empty() {
+        return syn::Error::new(
+            proc_macro2::Span::call_site(),
+            "`#[on_frame]` does not accept arguments",
+        )
+        .to_compile_error()
+        .into();
+    }
     let Ok(mut method) = syn::parse::<syn::ImplItemFn>(item.clone()) else {
         return syn::Error::new(
             proc_macro2::Span::call_site(),

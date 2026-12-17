@@ -1,16 +1,17 @@
 //! Incremental Stylo cascade restyle flushing, DOM/state/attr synchronization, and `@font-face` syncing.
 
+mod restyle_commit;
+use restyle_commit::{
+    commit_relayout_damage, sync_keyframes_and_fonts, write_styled_fields, RelayoutDamageInput,
+};
+
 use crate::view_tree::content_box::sync_node_text_context;
-use crate::view_tree::keyframes_driver::{resync_all_keyframes, sync_node_css_animations};
-use crate::view_tree::layout_modes::sync_node_layout_mode_if_changed;
+use crate::view_tree::keyframes_driver::sync_node_css_animations;
 use crate::view_tree::node::default_compiled_style;
 use crate::view_tree::pointer_vars::is_pseudo_node;
 use crate::view_tree::pseudo_sync::sync_pseudo_elements_for_node;
 use crate::view_tree::semantics::sync_semantic_visibility;
 use crate::view_tree::transitions::commit_node_paint_transition_from_prev;
-use crate::view_tree::transitions_layout::{
-    apply_effective_node_layout_to_taffy, commit_node_layout_transition,
-};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_css_engine::{CssDomMutation, CssNodeId, ElementAttr, ElementNamespace, StyleDamage};
 use krui_style::{CompiledStyle, DisplayMode, LayoutStyle, PaintStyle, PositionMode};
@@ -170,6 +171,7 @@ pub(crate) fn sync_node_attrs_to_stylo(inner: &mut ViewTreeInner, node_id: NodeI
             attrs,
         });
     inner.style.mark_stylo_dirty();
+    inner.style.auto_quarantine_mut().mark_needs_rescan();
 }
 
 pub(crate) fn notify_selector_state_change(inner: &mut ViewTreeInner, node_id: NodeId) {
@@ -206,6 +208,7 @@ pub(crate) fn notify_selector_state_change(inner: &mut ViewTreeInner, node_id: N
 pub(crate) fn notify_children_mutation_inner(inner: &mut ViewTreeInner, parent: Option<NodeId>) {
     sync_stylo_children_for_container(inner, parent);
     inner.style.mark_stylo_dirty();
+    inner.style.auto_quarantine_mut().mark_needs_rescan();
     if let Some(pid) = parent {
         inner.mark_node_structure_dirty(pid);
     } else {
@@ -214,12 +217,15 @@ pub(crate) fn notify_children_mutation_inner(inner: &mut ViewTreeInner, parent: 
 }
 
 pub(crate) fn sync_viewport_and_flush_restyle(inner: &mut ViewTreeInner, vw: f32, vh: f32) -> bool {
+    let t0 = crate::view_tree::paint_scene::incremental_state::probe_now();
     let mut viewport_changed = false;
     if inner.style.sync_viewport(vw, vh) {
         inner.mark_dirty();
         viewport_changed = true;
     }
     flush_pending_restyle(inner);
+    let elapsed = crate::view_tree::paint_scene::incremental_state::probe_elapsed_us(t0);
+    inner.dirty.add_restyle_us(elapsed);
     viewport_changed
 }
 
@@ -235,12 +241,14 @@ pub(crate) fn flush_pending_restyle(inner: &mut ViewTreeInner) {
         }
     }
     damaged.sort_by_key(|(vid, _, _)| vid.index);
-    let is_bulk = damaged.len() > 256;
-    let has_size_containers = inner.style.stylo().has_size_containers();
+    let flags = RestylePassFlags {
+        is_bulk: damaged.len() > 256,
+        has_size_containers: inner.style.stylo().has_size_containers(),
+    };
     for (vid, sid, dmg) in damaged {
-        apply_stylo_node_damage(inner, vid, sid, dmg, is_bulk, has_size_containers);
+        apply_stylo_node_damage(inner, vid, sid, dmg, flags);
     }
-    if is_bulk {
+    if flags.is_bulk {
         inner.mark_dirty();
     }
     if sync_kf_fonts {
@@ -346,32 +354,25 @@ fn visual_bounds_affecting_paint_changed(a: &PaintStyle, b: &PaintStyle) -> bool
         || (a.filter.blur_px - b.filter.blur_px).abs() > 1e-4
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal bulk-restyle handler threads resolved node IDs and bulk flags directly"
-)]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "Internal hot helper passes independent bulk/container flags without wrapper allocation"
-)]
-fn apply_stylo_node_damage(
-    inner: &mut ViewTreeInner,
-    vid: NodeId,
-    sid: CssNodeId,
-    dmg: StyleDamage,
+#[derive(Clone, Copy)]
+struct RestylePassFlags {
     is_bulk: bool,
     has_size_containers: bool,
-) {
-    if inner.node(vid).is_none_or(|n| !n.alive() || n.is_anchor()) {
-        return;
-    }
-    let is_synthetic = inner.node(vid).is_some_and(|n| n.is_synthetic_text_run());
-    let (next_compiled, meta, has_stylo_paint) =
-        extract_stylo_node_styles(inner, vid, sid, is_synthetic);
+}
 
+struct PreRestyleSnapshot {
+    prev_target_style: Option<Rc<CompiledStyle>>,
+    prev_bounds_affect: bool,
+    prev_dp_sc: (bool, bool, bool),
+    needs_unbounded: bool,
+}
+
+fn capture_pre_restyle_snapshot(
+    inner: &ViewTreeInner,
+    vid: NodeId,
+    next_paint: &PaintStyle,
+) -> PreRestyleSnapshot {
     let prev_node_style = inner.node(vid).map(|n| Rc::clone(&n.style));
-    let is_initial = !inner.node(vid).is_some_and(|n| n.is_style_initialized());
-    let has_layout_slot = inner.dom.sparse().layout_slot_nodes.contains(&vid);
     let prev_target_style = prev_node_style.map(|prev| {
         inner
             .dom
@@ -381,9 +382,9 @@ fn apply_stylo_node_damage(
             .cloned()
             .unwrap_or(prev)
     });
-    let prev_bounds_affect = inner.node(vid).is_some_and(|n| {
-        visual_bounds_affecting_paint_changed(&n.style.paint, &next_compiled.paint)
-    });
+    let prev_bounds_affect = inner
+        .node(vid)
+        .is_some_and(|n| visual_bounds_affecting_paint_changed(&n.style.paint, next_paint));
     let parent_fg = inner
         .node(vid)
         .and_then(|n| n.parent)
@@ -398,16 +399,39 @@ fn apply_stylo_node_damage(
             .is_some_and(|n| n.style.paint.opacity < 0.999),
     );
     let needs_unbounded =
-        crate::view_tree::paint_scene::incremental_state::paint_needs_unbounded_upward(
-            &next_compiled.paint,
-        );
+        crate::view_tree::paint_scene::incremental_state::paint_needs_unbounded_upward(next_paint);
+    PreRestyleSnapshot {
+        prev_target_style,
+        prev_bounds_affect,
+        prev_dp_sc,
+        needs_unbounded,
+    }
+}
+
+fn apply_stylo_node_damage(
+    inner: &mut ViewTreeInner,
+    vid: NodeId,
+    sid: CssNodeId,
+    dmg: StyleDamage,
+    flags: RestylePassFlags,
+) {
+    if inner.node(vid).is_none_or(|n| !n.alive() || n.is_anchor()) {
+        return;
+    }
+    let is_synthetic = inner.node(vid).is_some_and(|n| n.is_synthetic_text_run());
+    let (next_compiled, meta, has_stylo_paint) =
+        extract_stylo_node_styles(inner, vid, sid, is_synthetic);
+
+    let is_initial = !inner.node(vid).is_some_and(|n| n.is_style_initialized());
+    let has_layout_slot = inner.dom.sparse().layout_slot_nodes.contains(&vid);
+    let snap = capture_pre_restyle_snapshot(inner, vid, &next_compiled.paint);
     let (next_layout, next_tr, next_fs, next_anims) = (
         next_compiled.layout,
         next_compiled.paint.transition,
         next_compiled.text.font_size,
         next_compiled.paint.animations,
     );
-    let (prev_dp, _prev_layout, taffy_opt, text_changed) = write_styled_fields(
+    let Some(written) = write_styled_fields(
         inner,
         vid,
         dmg,
@@ -415,11 +439,19 @@ fn apply_stylo_node_damage(
         next_compiled,
         meta,
         is_synthetic,
+    ) else {
+        return;
+    };
+    let (prev_dp, _prev_layout, taffy_opt, text_changed) = (
+        written.prev_dp,
+        written.prev_layout,
+        written.taffy_opt,
+        written.text_changed,
     );
     crate::view_tree::style_bridge::content_visibility::sync_node_content_visibility_meta(
         inner, vid, meta,
     );
-    let is_size_container = has_size_containers && {
+    let is_size_container = flags.has_size_containers && {
         let (ti, tb) = inner.style.stylo().container_type_axes(sid);
         ti || tb
     };
@@ -427,10 +459,10 @@ fn apply_stylo_node_damage(
         .style
         .sync_size_container_tracking(vid, is_size_container);
     inner.sync_node_stacking_counters(vid);
-    if needs_unbounded {
+    if snap.needs_unbounded {
         inner.mark_unbounded_visual_upward(vid);
     }
-    if !is_bulk && dmg != StyleDamage::Relayout && prev_bounds_affect {
+    if !flags.is_bulk && dmg != StyleDamage::Relayout && snap.prev_bounds_affect {
         crate::view_tree::hit_test_geom::refresh_node_visual_bounds_upward(inner, vid);
     }
     finish_stylo_damage_transitions(
@@ -439,13 +471,13 @@ fn apply_stylo_node_damage(
         (prev_dp, next_layout, next_tr, next_fs, next_anims),
         (
             is_initial,
-            is_bulk,
+            flags.is_bulk,
             has_layout_slot,
             has_stylo_paint,
             text_changed,
         ),
-        prev_dp_sc,
-        prev_target_style.as_deref(),
+        snap.prev_dp_sc,
+        snap.prev_target_style.as_deref(),
     );
 }
 
@@ -489,14 +521,16 @@ fn finish_stylo_damage_transitions(
         commit_relayout_damage(
             inner,
             vid,
-            prev_dp,
-            next_layout,
-            next_tr,
-            next_fs,
-            taffy_opt,
-            snap_transition,
-            has_layout_slot,
-            prev_target_style,
+            RelayoutDamageInput {
+                prev_dp,
+                next_layout,
+                transition_spec: next_tr,
+                font_size: next_fs,
+                taffy_opt,
+                is_initial: snap_transition,
+                has_layout_slot,
+                prev_target_style,
+            },
         );
     }
     inner.dom.sync_last_target_style(vid);
@@ -505,156 +539,16 @@ fn finish_stylo_damage_transitions(
     }
     let pseudo_changed = sync_pseudo_elements_for_node(inner, vid, sid);
     if !is_bulk {
-        crate::view_tree::paint_scene::incremental_state::finalize_stylo_node_dirty(
-            inner,
-            vid,
-            is_initial,
-            dmg,
-            text_changed,
-            pseudo_changed,
-            prev_dp_sc,
-        );
-    }
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "Internal hot restyle writer splits independent slot and synthetic booleans"
-)]
-fn write_styled_fields(
-    inner: &mut ViewTreeInner,
-    vid: NodeId,
-    dmg: StyleDamage,
-    has_layout_slot: bool,
-    next_compiled: Rc<CompiledStyle>,
-    meta: Option<krui_css_engine::BoxMeta>,
-    is_synthetic: bool,
-) -> (
-    (DisplayMode, PositionMode),
-    LayoutStyle,
-    Option<krui_layout::LayoutNodeId>,
-    bool,
-) {
-    #[expect(
-        clippy::expect_used,
-        reason = "Caller verifies node liveness before entering apply_node_style_update"
-    )]
-    let node = inner.node_mut(vid).expect("checked alive above");
-    let prev_dp = (node.style.layout.display, node.style.layout.position);
-    let prev_l = node.style.layout;
-    let t_changed = node.style.text != next_compiled.text;
-    if t_changed {
-        node.cached_text_layout = None;
-        node.last_shaped_key = 0;
-    }
-    if let Some(m) = meta {
-        node.set_visibility_hidden(m.visibility_hidden);
-        node.set_pointer_events_none(m.pointer_events_none);
-    }
-    let border_override = if !(dmg == StyleDamage::Relayout && !has_layout_slot) {
-        match (
-            node.style.layout.border_edges,
-            next_compiled.layout.border_edges,
-        ) {
-            (Some(prev_edges), Some(next_edges))
-                if (next_edges.bottom - prev_edges.bottom).abs() > 1e-4 =>
-            {
-                Some(next_edges.bottom)
+        let restyle = if is_initial {
+            crate::view_tree::paint_scene::incremental_state::RestyleKind::Initial
+        } else {
+            crate::view_tree::paint_scene::incremental_state::RestyleKind::Incremental {
+                dmg,
+                content_or_pseudo_changed: text_changed || pseudo_changed,
             }
-            _ => None,
-        }
-    } else {
-        None
-    };
-    let can_share_directly = !is_synthetic
-        && border_override.is_none()
-        && ((dmg == StyleDamage::Relayout && !has_layout_slot)
-            || node.style.layout == next_compiled.layout);
-    if can_share_directly {
-        node.style = next_compiled;
-    } else if is_synthetic {
-        if *node.style != *next_compiled {
-            node.style = next_compiled;
-        }
-    } else {
-        let st = Rc::make_mut(&mut node.style);
-        st.paint = next_compiled.paint;
-        st.text = next_compiled.text;
-        if let Some(ov) = border_override {
-            st.paint.border_bottom_override = Some(ov);
-        }
-        st.layout.z_index = next_compiled.layout.z_index;
-        st.layout.has_z_index = next_compiled.layout.has_z_index;
-        st.layout.scrollbar_width = next_compiled.layout.scrollbar_width;
-    }
-    node.set_style_initialized(true);
-    (prev_dp, prev_l, node.taffy_node, t_changed)
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
-fn commit_relayout_damage(
-    inner: &mut ViewTreeInner,
-    vid: NodeId,
-    prev_dp: (DisplayMode, PositionMode),
-    next_layout: LayoutStyle,
-    transition_spec: krui_style::TransitionSpec,
-    font_size: f32,
-    taffy_opt: Option<krui_layout::LayoutNodeId>,
-    is_initial: bool,
-    has_layout_slot: bool,
-    prev_target_style: Option<&CompiledStyle>,
-) {
-    if !has_layout_slot {
-        inner
-            .style
-            .keyframes_mut()
-            .update_base_layout_if_tracked(vid, next_layout);
-    }
-    let next_dp = inner
-        .node(vid)
-        .map_or((DisplayMode::Flex, PositionMode::Relative), |n| {
-            (n.style.layout.display, n.style.layout.position)
-        });
-    sync_node_layout_mode_if_changed(inner, vid, prev_dp, next_dp);
-    sync_semantic_visibility(inner, vid);
-    let transition_sampled = if !is_initial {
-        commit_node_layout_transition(
-            inner,
-            vid,
-            transition_spec,
-            next_layout,
-            font_size,
-            prev_target_style,
-        )
-    } else {
-        None
-    };
-    if let Some((sampled_layout, sampled_fs)) = transition_sampled {
-        apply_effective_node_layout_to_taffy(inner, vid, sampled_layout, sampled_fs);
-    } else if let Some(tn) = taffy_opt {
-        if !has_layout_slot && !inner.style.has_keyframe_node(vid) {
-            inner.layout_engine.mark_dirty(tn);
-        }
-    }
-}
-
-fn sync_keyframes_and_fonts(inner: &mut ViewTreeInner) {
-    inner.style.sync_keyframe_definitions_from_stylo();
-    resync_all_keyframes(inner);
-
-    let ff_rules = inner.style.extract_font_face_rules();
-    if inner.text_engine.register_font_faces(&ff_rules) {
-        let ViewTreeInner {
-            dom, layout_engine, ..
-        } = inner;
-        dom.invalidate_all_text_caches(|tn| layout_engine.mark_dirty(tn));
-        inner.mark_dirty();
+        };
+        crate::view_tree::paint_scene::incremental_state::finalize_stylo_node_dirty(
+            inner, vid, restyle, prev_dp_sc,
+        );
     }
 }

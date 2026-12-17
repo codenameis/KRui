@@ -1,7 +1,7 @@
 //! Slim `#[state_holder]` for the `Actions` demo buttons, FABs, icon buttons, and density segments.
 
 use crate::services::{DemoActionKind, DensityMode, ShowcaseShellService};
-use krui::*;
+use krui::{state_holder, Signal};
 use std::sync::Arc;
 
 #[state_holder]

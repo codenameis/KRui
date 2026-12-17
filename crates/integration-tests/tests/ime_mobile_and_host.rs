@@ -65,6 +65,10 @@ fn assert_utf8_utf16_korean_and_emoji_roundtrips() {
     assert_eq!(utf8_to_utf16_offset(sample, 29), 13);
     assert_eq!(utf8_to_utf16_offset(sample, 32), 14);
 
+    assert_utf16_to_utf8_and_range_roundtrips(sample);
+}
+
+fn assert_utf16_to_utf8_and_range_roundtrips(sample: &str) {
     assert_eq!(utf16_to_utf8_offset(sample, 0), 0);
     assert_eq!(utf16_to_utf8_offset(sample, 1), 3);
     assert_eq!(utf16_to_utf8_offset(sample, 2), 6);
@@ -102,12 +106,17 @@ fn b5_text_input_host_editing_state_and_utf8_utf16_korean_emoji_conversions() {
         4..4
     );
 
+    assert_preedit_host_sync(&mut session, &mut host);
+    assert_commit_and_blur_host_sync(&mut session, &mut host);
+}
+
+fn assert_preedit_host_sync(session: &mut EngineSession, host: &mut MockImeHost) {
     assert!(session.tree.dispatch_ime_event(ImeEvent::Enabled));
     assert!(session.tree.dispatch_ime_event(ImeEvent::Preedit {
         text: "한글".to_string(),
         cursor_offset: Some((3, 6)),
     }));
-    session.tree.sync_text_input_host(&mut host);
+    session.tree.sync_text_input_host(host);
     let preedit_state = host.editing_state.clone().expect("preedit editing state");
     assert_eq!(preedit_state.text, "안녕🚀한글");
     assert_eq!(preedit_state.composing, Some(10..16));
@@ -120,18 +129,20 @@ fn b5_text_input_host_editing_state_and_utf8_utf16_korean_emoji_conversions() {
         utf8_to_utf16_range(&preedit_state.text, preedit_state.selection),
         5..6
     );
+}
 
+fn assert_commit_and_blur_host_sync(session: &mut EngineSession, host: &mut MockImeHost) {
     assert!(session
         .tree
         .dispatch_ime_event(ImeEvent::Commit("한글".to_string())));
-    session.tree.sync_text_input_host(&mut host);
+    session.tree.sync_text_input_host(host);
     let committed_state = host.editing_state.clone().expect("committed editing state");
     assert_eq!(committed_state.text, "안녕🚀한글");
     assert_eq!(committed_state.composing, None);
     assert_eq!(committed_state.selection, 16..16);
 
     session.tree.clear_focus();
-    session.tree.sync_text_input_host(&mut host);
+    session.tree.sync_text_input_host(host);
     assert!(!host.allowed);
     assert_eq!(host.input_kind, None);
 }
@@ -165,19 +176,7 @@ fn b_fix_1_programmatic_focus_converted_late_commit_empty_commit_and_host_sync()
     assert_eq!(inp1_sig.get(), "초기한");
     assert_eq!(inp2_sig.get(), "둘째");
 
-    let mut host = MockImeHost::default();
-    session.tree.sync_text_input_host(&mut host);
-    assert!(host.allowed);
-    assert_eq!(host.input_kind, Some(InputKind::Password));
-    assert_eq!(host.editing_state.as_ref().unwrap().text, "둘째");
-    let inp2_layout = session.tree.node_layout(id2).unwrap();
-    let host_caret = host.cursor_area.expect("host caret");
-    assert!(host_caret.y >= inp2_layout.y && host_caret.y <= inp2_layout.y + inp2_layout.height);
-
-    assert!(session.tree.ime_preedit("", None));
-    assert!(session.tree.ime_commit("한"));
-    assert_eq!(inp1_sig.get(), "초기한");
-    assert_eq!(inp2_sig.get(), "둘째");
+    assert_password_host_sync_and_late_hangul_commit(&mut session, id2, inp1_sig, inp2_sig);
 
     verify_japanese_late_commit_and_empty_commit(&mut session, id1, id2, inp1_sig, inp2_sig);
 }
@@ -200,6 +199,37 @@ fn verify_japanese_late_commit_and_empty_commit(
     assert_eq!(inp1_sig.get(), "초기한日本語");
     assert_eq!(inp2_sig.get(), "둘째");
 
+    assert_empty_commit_resets_target_for_second_input(session, id1, id2, inp1_sig, inp2_sig);
+}
+
+fn assert_password_host_sync_and_late_hangul_commit(
+    session: &mut EngineSession,
+    id2: NodeId,
+    inp1_sig: Signal<String>,
+    inp2_sig: Signal<String>,
+) {
+    let mut host = MockImeHost::default();
+    session.tree.sync_text_input_host(&mut host);
+    assert!(host.allowed);
+    assert_eq!(host.input_kind, Some(InputKind::Password));
+    assert_eq!(host.editing_state.as_ref().unwrap().text, "둘째");
+    let inp2_layout = session.tree.node_layout(id2).unwrap();
+    let host_caret = host.cursor_area.expect("host caret");
+    assert!(host_caret.y >= inp2_layout.y && host_caret.y <= inp2_layout.y + inp2_layout.height);
+
+    assert!(session.tree.ime_preedit("", None));
+    assert!(session.tree.ime_commit("한"));
+    assert_eq!(inp1_sig.get(), "초기한");
+    assert_eq!(inp2_sig.get(), "둘째");
+}
+
+fn assert_empty_commit_resets_target_for_second_input(
+    session: &mut EngineSession,
+    id1: NodeId,
+    id2: NodeId,
+    inp1_sig: Signal<String>,
+    inp2_sig: Signal<String>,
+) {
     assert!(session.tree.set_focus_to_node(id1));
     assert!(session.tree.ime_preedit("ㄱ", None));
     assert!(session.tree.ime_preedit("", None));
@@ -250,6 +280,15 @@ fn b_fix_1_mobile_ime_events_finish_composing_delete_surrounding_selection_and_e
         }));
     assert_eq!(inp1_sig.get(), "가라마");
 
+    assert_composing_finish_and_editor_actions(&mut session, id2, inp1_sig, changed_log);
+}
+
+fn assert_composing_finish_and_editor_actions(
+    session: &mut EngineSession,
+    id2: NodeId,
+    inp1_sig: Signal<String>,
+    changed_log: Signal<String>,
+) {
     assert!(session.tree.dispatch_ime_event(ImeEvent::SetComposing {
         text: "하".to_string(),
         cursor: Some((0, 3)),

@@ -13,15 +13,26 @@ use crate::{
 
 pub(crate) type ExtractedSelectSpec = (Vec<CompiledSelectOption>, Vec<CompiledSelectChild>);
 
+#[derive(Clone, Copy)]
+pub(crate) struct AttrSlice<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) value: &'a str,
+    pub(crate) syntax: AttrSyntax,
+    pub(crate) offset: usize,
+}
+
 pub(crate) fn apply_control_or_state_attr(
     source: &str,
     tag: HtmlTag,
-    k: &str,
-    v: &str,
-    syntax: AttrSyntax,
-    attr_offset: usize,
+    attr: AttrSlice<'_>,
     out: &mut ParsedElementAttrs,
 ) -> Result<bool, CompileError> {
+    let AttrSlice {
+        name: k,
+        value: v,
+        syntax,
+        offset: attr_offset,
+    } = attr;
     match k {
         "disabled" => {
             out.disabled_attr = Some(parse_bool_attr(source, attr_offset, "disabled", syntax, v)?);

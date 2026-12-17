@@ -8,6 +8,9 @@
 //! - Forbidden: closures (`|x| ...`), blocks (`{ ... }`), `match`, `if`, indexing (`a[0]`),
 //!   arbitrary standalone function calls (`foo(1)`), or Rust syntax outside the template grammar.
 
+use std::collections::HashMap;
+use std::fmt;
+
 mod parser;
 
 pub use parser::parse_template_expr;
@@ -22,9 +25,6 @@ pub fn is_closure_expr_syntax(trimmed: &str) -> bool {
     }
     t.starts_with('|')
 }
-
-use std::collections::HashMap;
-use std::fmt;
 
 /// Literal value inside a [`TemplateExpr`].
 #[derive(Clone, Debug, PartialEq)]

@@ -1,6 +1,6 @@
 //! Slim `#[state_holder]` for `TextInputs` (`TextField` Filled/Outlined/Password, MICL input).
 
-use krui::*;
+use krui::{state_holder, Computed, Signal};
 
 const MAX_NAME_CHAR_LIMIT: usize = 32;
 

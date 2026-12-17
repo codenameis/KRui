@@ -1,49 +1,13 @@
 //! Zero-allocation streaming 3D GPU mesh & wall builders with topology-cached index buffers.
 
+pub(crate) mod geometry;
+
 use crate::chart3d_data::{Chart3dDataset, Chart3dKind, Chart3dSpec, Surface3dData};
 use crate::mesh3d_primitives::{build_bars_into, build_scatter_into};
 use crate::render_3d_pick::dataset_value_bounds;
 use crate::shader3d_wgsl::{Chart3dGpuMesh, Chart3dGpuVertex};
-
-/// Reusable host-side vertex/index scratch buffers avoiding per-frame allocations on 120Hz streams.
-#[derive(Clone, Debug, Default)]
-pub struct Chart3dMeshScratch {
-    /// Backdrop, glass walls, grid, and axis cube frame vertices.
-    pub wall_verts: Vec<Chart3dGpuVertex>,
-    /// Triangle indices for [`Self::wall_verts`].
-    pub wall_indices: Vec<u32>,
-    /// Radial floor shadow vertices for `Bar3d` / `Scatter3d`.
-    pub floor_verts: Vec<Chart3dGpuVertex>,
-    /// Triangle indices for [`Self::floor_verts`].
-    pub floor_indices: Vec<u32>,
-    /// Opaque PBR vertices for active `Surface`, `Bar3d`, or `Scatter3d` geometry.
-    pub opaque_verts: Vec<Chart3dGpuVertex>,
-    /// Triangle indices for [`Self::opaque_verts`].
-    pub opaque_indices: Vec<u32>,
-    /// `true` when the active topology (`kind`, dims, `floor_projection`) changed and index buffers must be re-uploaded.
-    pub indices_dirty: bool,
-    heights_buf: Vec<f32>,
-    last_topology: Option<(Chart3dKind, usize, usize, bool)>,
-}
-
-#[inline]
-pub(crate) fn push_vert(out: &mut Vec<Chart3dGpuVertex>, v: Chart3dGpuVertex) -> u32 {
-    let idx = out.len() as u32;
-    out.push(v);
-    idx
-}
-
-#[inline]
-pub(crate) fn push_quad_verts(out: &mut Vec<Chart3dGpuVertex>, q: [Chart3dGpuVertex; 4]) -> u32 {
-    let base = out.len() as u32;
-    out.extend_from_slice(&q);
-    base
-}
-
-#[inline]
-pub(crate) fn push_quad_indices(indices: &mut Vec<u32>, base: u32) {
-    indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-}
+pub use geometry::Chart3dMeshScratch;
+use geometry::{push_quad_indices, push_quad_verts, push_vert, MeshBuildFlags};
 
 /// Rebuilds studio backdrop and camera-facing glass back walls/grid ribbons into `scratch`.
 pub fn rebuild_chart3d_walls_into(scratch: &mut Chart3dMeshScratch, (bx, bz): (f32, f32)) {
@@ -187,32 +151,6 @@ fn emit_ribbon(
     push_quad_indices(&mut scratch.wall_indices, base);
 }
 
-pub(crate) fn emit_floor_shadow_verts(
-    scratch: &mut Chart3dMeshScratch,
-    cx: f32,
-    cz: f32,
-    rx: f32,
-    rz: f32,
-    alpha: f32,
-    build_indices: bool,
-) {
-    let corners = [
-        ([cx - rx, 0.002, cz - rz], [0.0_f32, 0.0]),
-        ([cx + rx, 0.002, cz - rz], [1.0, 0.0]),
-        ([cx + rx, 0.002, cz + rz], [1.0, 1.0]),
-        ([cx - rx, 0.002, cz + rz], [0.0, 1.0]),
-    ];
-    let q = corners.map(|(pos, uv)| Chart3dGpuVertex {
-        pos,
-        normal: [0.0, 1.0, 0.0],
-        params: [uv[0], uv[1], alpha, -2.0],
-    });
-    let base = push_quad_verts(&mut scratch.floor_verts, q);
-    if build_indices {
-        push_quad_indices(&mut scratch.floor_indices, base);
-    }
-}
-
 /// Rebuilds only data-series vertices (and indices iff topology changed) into `scratch`.
 pub fn rebuild_chart3d_data_into(
     scratch: &mut Chart3dMeshScratch,
@@ -241,12 +179,14 @@ pub fn rebuild_chart3d_data_into(
         scratch.floor_indices.clear();
     }
 
+    let flags = MeshBuildFlags {
+        emit_floor_shadows: floor,
+        rebuild_indices: rebuild_idx,
+    };
     match dataset {
         Chart3dDataset::Surface(s) => build_surface_into(scratch, s, y_bounds, rebuild_idx),
-        Chart3dDataset::Bar3d(b) => build_bars_into(scratch, b, y_bounds, floor, rebuild_idx),
-        Chart3dDataset::Scatter3d(sc) => {
-            build_scatter_into(scratch, sc, y_bounds, floor, rebuild_idx);
-        }
+        Chart3dDataset::Bar3d(b) => build_bars_into(scratch, b, y_bounds, flags),
+        Chart3dDataset::Scatter3d(sc) => build_scatter_into(scratch, sc, y_bounds, flags),
     }
 }
 

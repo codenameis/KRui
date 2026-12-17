@@ -1,7 +1,7 @@
 //! Slim `#[state_holder]` for the Charts Studio tab switcher.
 
 use crate::services::{ChartDemoTab, ShowcaseShellService};
-use krui::*;
+use krui::{state_holder, AsyncWatch};
 use std::sync::Arc;
 
 #[state_holder]

@@ -86,14 +86,19 @@ impl SyncTestClient {
             }
         }
     }
+
+    fn wait_readable(&self, timeout: Duration) {
+        if self.buf.is_empty() {
+            let _ = krui_preview::protocol::wait_stream_readable(&self.stream, timeout);
+        }
+    }
 }
 
 fn make_temp_dir(label: &str) -> PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
-        "krui_source_sync_{label}_{}_{nanos}",
+        "krui_source_sync_{label}_{}_{seq}",
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).expect("create temp dir");
@@ -121,7 +126,7 @@ fn pump_sync_client<F>(
         if pred(client) {
             return;
         }
-        std::thread::sleep(Duration::from_millis(5));
+        client.wait_readable(Duration::from_millis(5));
     }
     panic!(
         "timed out waiting for bridge studioSync; jsons={:?}",

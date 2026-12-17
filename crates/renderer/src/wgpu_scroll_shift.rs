@@ -52,6 +52,7 @@ impl ShiftScratch {
                     format,
                     usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                 });
                 ((new_w, new_h), format, tex)
             })
@@ -63,9 +64,7 @@ impl ShiftScratch {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         device: &wgpu::Device,
-        target: &wgpu::Texture,
-        (vw, vh): (u32, u32),
-        format: wgpu::TextureFormat,
+        (target, (vw, vh), format): (&wgpu::Texture, (u32, u32), wgpu::TextureFormat),
         shifts: &[ScrollShiftHint],
     ) {
         for &hint in shifts {
@@ -90,13 +89,13 @@ impl ShiftScratch {
                 z: 0,
             };
             encoder.copy_texture_to_texture(
-                wgpu::ImageCopyTexture {
+                wgpu::TexelCopyTextureInfo {
                     texture: target,
                     mip_level: 0,
                     origin: src_origin,
                     aspect: wgpu::TextureAspect::All,
                 },
-                wgpu::ImageCopyTexture {
+                wgpu::TexelCopyTextureInfo {
                     texture: scratch,
                     mip_level: 0,
                     origin: zero,
@@ -105,13 +104,13 @@ impl ShiftScratch {
                 extent,
             );
             encoder.copy_texture_to_texture(
-                wgpu::ImageCopyTexture {
+                wgpu::TexelCopyTextureInfo {
                     texture: scratch,
                     mip_level: 0,
                     origin: zero,
                     aspect: wgpu::TextureAspect::All,
                 },
-                wgpu::ImageCopyTexture {
+                wgpu::TexelCopyTextureInfo {
                     texture: target,
                     mip_level: 0,
                     origin: dst_origin,

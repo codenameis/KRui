@@ -167,6 +167,17 @@ pub enum TextAlign {
     Right,
 }
 
+/// Source of [`TextStyle::text_align`], distinguishing authored/inherited alignment from defaults.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
+pub enum TextAlignOrigin {
+    /// Implicit default alignment subject to flex-container fallback rules.
+    #[default]
+    Default,
+    /// Explicitly authored via CSS, class patch, or inherited CSS rule.
+    Explicit,
+}
+
 /// Base paragraph direction for BiDi shaping and alignment (`dir="auto|ltr|rtl"` / `direction: ltr | rtl`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
@@ -194,8 +205,8 @@ pub struct TextStyle {
     pub font_family: FontFamilyStack,
     /// Horizontal text alignment.
     pub text_align: TextAlign,
-    /// `true` when `text-align` was explicitly authored or inherited from an authored rule.
-    pub text_align_explicit: bool,
+    /// Whether `text-align` was explicitly authored/inherited or left at its default.
+    pub text_align_origin: TextAlignOrigin,
     /// Base BiDi paragraph direction.
     pub direction: TextDirection,
     /// CSS Inline Layout 3 `text-box-trim` (not inherited).
@@ -228,7 +239,7 @@ impl Default for TextStyle {
             line_height: LineHeight::DEFAULT,
             font_family: FontFamilyStack::FluentUI,
             text_align: TextAlign::Left,
-            text_align_explicit: false,
+            text_align_origin: TextAlignOrigin::Default,
             direction: TextDirection::Auto,
             text_box_trim: TextBoxTrim::None,
             text_box_edge: TextBoxEdge::AUTO,
@@ -299,31 +310,22 @@ impl InheritedTextProps {
 
     /// Merges `self` over `parent`, preserving child overrides while filling unset fields from `parent`.
     pub const fn inherit_from(&self, parent: &Self) -> Self {
-        macro_rules! inh {
-            ($f:ident) => {
-                if self.$f.is_some() {
-                    self.$f
-                } else {
-                    parent.$f
-                }
-            };
-        }
         let own_caret = self.caret_uses_current_color.is_some() || self.caret_color.is_some();
         Self {
-            color: inh!(color),
-            font_size: inh!(font_size),
-            font_weight: inh!(font_weight),
-            line_height: inh!(line_height),
-            font_family: inh!(font_family),
-            text_align: inh!(text_align),
-            direction: inh!(direction),
-            text_box_edge: inh!(text_box_edge),
-            variations: inh!(variations),
-            italic: inh!(italic),
-            letter_spacing_px: inh!(letter_spacing_px),
-            white_space: inh!(white_space),
-            word_break: inh!(word_break),
-            overflow_wrap: inh!(overflow_wrap),
+            color: pick_opt(&self.color, &parent.color),
+            font_size: pick_opt(&self.font_size, &parent.font_size),
+            font_weight: pick_opt(&self.font_weight, &parent.font_weight),
+            line_height: pick_opt(&self.line_height, &parent.line_height),
+            font_family: pick_opt(&self.font_family, &parent.font_family),
+            text_align: pick_opt(&self.text_align, &parent.text_align),
+            direction: pick_opt(&self.direction, &parent.direction),
+            text_box_edge: pick_opt(&self.text_box_edge, &parent.text_box_edge),
+            variations: pick_opt(&self.variations, &parent.variations),
+            italic: pick_opt(&self.italic, &parent.italic),
+            letter_spacing_px: pick_opt(&self.letter_spacing_px, &parent.letter_spacing_px),
+            white_space: pick_opt(&self.white_space, &parent.white_space),
+            word_break: pick_opt(&self.word_break, &parent.word_break),
+            overflow_wrap: pick_opt(&self.overflow_wrap, &parent.overflow_wrap),
             caret_color: if own_caret {
                 self.caret_color
             } else {
@@ -334,19 +336,24 @@ impl InheritedTextProps {
             } else {
                 parent.caret_uses_current_color
             },
-            selection_background: inh!(selection_background),
-            selection_color: inh!(selection_color),
-            accent_color: inh!(accent_color),
-            author_accent_color: inh!(author_accent_color),
-            scrollbar_color: inh!(scrollbar_color),
+            selection_background: pick_opt(
+                &self.selection_background,
+                &parent.selection_background,
+            ),
+            selection_color: pick_opt(&self.selection_color, &parent.selection_color),
+            accent_color: pick_opt(&self.accent_color, &parent.accent_color),
+            author_accent_color: pick_opt(&self.author_accent_color, &parent.author_accent_color),
+            scrollbar_color: pick_opt(&self.scrollbar_color, &parent.scrollbar_color),
         }
     }
 
     /// Applies resolved inherited properties onto `text` and `paint`.
     pub fn apply_to_style(&self, text: &mut TextStyle, paint: &mut PaintStyle) {
-        if let Some(c) = self.color {
-            paint.text_color = c;
-        }
+        self.apply_text_props(text);
+        self.apply_paint_props(paint);
+    }
+
+    fn apply_text_props(&self, text: &mut TextStyle) {
         if let Some(sz) = self.font_size {
             text.font_size = sz;
         }
@@ -361,7 +368,7 @@ impl InheritedTextProps {
         }
         if let Some(ta) = self.text_align {
             text.text_align = ta;
-            text.text_align_explicit = true;
+            text.text_align_origin = TextAlignOrigin::Explicit;
         }
         if let Some(dir) = self.direction {
             text.direction = dir;
@@ -387,6 +394,12 @@ impl InheritedTextProps {
         if let Some(ow) = self.overflow_wrap {
             text.overflow_wrap = ow;
         }
+    }
+
+    fn apply_paint_props(&self, paint: &mut PaintStyle) {
+        if let Some(c) = self.color {
+            paint.text_color = c;
+        }
         if let Some(cur) = self.caret_uses_current_color {
             paint.caret_uses_current_color = cur;
             paint.caret_color = self.caret_color;
@@ -409,6 +422,14 @@ impl InheritedTextProps {
         if let Some(sc) = self.scrollbar_color {
             paint.scrollbar_color = sc;
         }
+    }
+}
+
+const fn pick_opt<T: Copy>(child: &Option<T>, parent: &Option<T>) -> Option<T> {
+    if child.is_some() {
+        *child
+    } else {
+        *parent
     }
 }
 

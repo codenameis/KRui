@@ -303,8 +303,8 @@ impl WebDomTree {
         let needs_observer = {
             let mut guard = self.inner.borrow_mut();
             if let Some(meta) = guard.nodes.get_mut(&id) {
-                let first = meta.canvas_draw.is_none();
-                meta.canvas_draw = Some(draw);
+                let first = meta.canvas.draw.is_none();
+                meta.canvas.draw = Some(draw);
                 first
             } else {
                 false

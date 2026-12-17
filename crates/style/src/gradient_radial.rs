@@ -3,62 +3,7 @@
 
 use crate::color::Color;
 use crate::gradient_stops::GradientStopsRef;
-
-/// Axis coordinate for a CSS `radial-gradient` or `background-position`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub enum RadialCoord {
-    /// Percentage of the box dimension (`0.0..=100.0`).
-    Percent(f32),
-    /// Fixed offset in logical pixels from the box origin.
-    Px(f32),
-    /// Latched at `pointerdown` (`--krui-pointer-x/y/xp/yp`).
-    PointerLatched {
-        /// Fallback percentage (`0.0..=100.0`) before any pointer press.
-        fallback_pct: f32,
-    },
-    /// Live pointer hover coordinate (`--krui-hover-x/y`).
-    PointerHover {
-        /// Fallback percentage (`0.0..=100.0`) while unhovered.
-        fallback_pct: f32,
-    },
-}
-
-impl Default for RadialCoord {
-    fn default() -> Self {
-        Self::Percent(50.0)
-    }
-}
-
-impl RadialCoord {
-    /// Center coordinate (`50%`).
-    pub const CENTER: Self = Self::Percent(50.0);
-
-    /// Resolves this coordinate to logical pixels relative to `extent` (`width` or `height`).
-    #[inline]
-    pub fn resolve_px(self, extent: f32, latched: Option<f32>, hover: Option<f32>) -> f32 {
-        match self {
-            Self::Percent(p) => extent * (p * 0.01),
-            Self::Px(px) => px,
-            Self::PointerLatched { fallback_pct } => {
-                latched.unwrap_or(extent * (fallback_pct * 0.01))
-            }
-            Self::PointerHover { fallback_pct } => hover.unwrap_or(extent * (fallback_pct * 0.01)),
-        }
-    }
-
-    /// Returns `true` when this coordinate reads a pointerdown-latched variable.
-    #[inline]
-    pub const fn uses_latched_pointer(self) -> bool {
-        matches!(self, Self::PointerLatched { .. })
-    }
-
-    /// Returns `true` when this coordinate reads a live hover pointer variable.
-    #[inline]
-    pub const fn uses_hover_pointer(self) -> bool {
-        matches!(self, Self::PointerHover { .. })
-    }
-}
+pub use crate::gradient_stops::RadialCoord;
 
 /// Two-stop CSS `radial-gradient(...)` specification with optional background scale.
 #[derive(Clone, Copy, Debug, PartialEq)]

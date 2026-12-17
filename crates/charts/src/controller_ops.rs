@@ -1,6 +1,5 @@
 //! Render pass execution and interactive pointer/wheel handler builders for [`super::ChartController`].
 
-use crate::controller::format_idle_summary;
 use crate::data::ChartDataset;
 use crate::hit_test::hit_test_chart;
 use crate::ids::TooltipMode;
@@ -66,13 +65,11 @@ struct InputSignalRefs {
 
 impl InputSignalRefs {
     fn layout(&self, size: Size) -> ComputedChartLayout {
-        let (sig_spec, sig_data, sig_vp, _, sig_theme) = self.core;
+        let (sig_spec, sig_data, sig_vp, _, _) = self.core;
         let vp = sig_vp.get_untracked();
         sig_spec.with_untracked(|spec| {
             sig_data.with_untracked(|dataset| {
-                sig_theme.with_untracked(|theme| {
-                    compute_chart_layout_for_viewport(spec, dataset, &vp, size, theme)
-                })
+                compute_chart_layout_for_viewport(spec, dataset, &vp, size)
             })
         })
     }
@@ -102,7 +99,7 @@ pub(crate) fn draw_data_layer_pass(
                         return;
                     };
                     let is_non_cart = has_non_cartesian(spec, dataset);
-                    let layout = compute_chart_layout_for_viewport(spec, dataset, &vp, size, theme);
+                    let layout = compute_chart_layout_for_viewport(spec, dataset, &vp, size);
                     render_axes_and_zones(ctx, spec, &layout, theme, scratch, is_non_cart);
                     render_scene_layers(
                         ctx,
@@ -161,7 +158,7 @@ pub(crate) fn draw_overlay_layer_pass(
         sig_spec.with(|spec| {
             sig_theme.with(|theme| {
                 sig_data.with_untracked(|dataset| {
-                    let layout = compute_chart_layout_for_viewport(spec, dataset, &vp, size, theme);
+                    let layout = compute_chart_layout_for_viewport(spec, dataset, &vp, size);
                     render_overlay_layer(ctx, spec, dataset, &layout, interaction, theme);
                 });
             });
@@ -488,7 +485,7 @@ fn probe_hover_context(
     sig_spec.with_untracked(|spec| {
         sig_data.with_untracked(|dataset| {
             sig_theme.with_untracked(|theme| {
-                let layout = compute_chart_layout_for_viewport(spec, dataset, &vp, size, theme);
+                let layout = compute_chart_layout_for_viewport(spec, dataset, &vp, size);
                 let hit = hit_test_chart(spec, dataset, &layout, cursor, theme);
                 let idle = format_idle_summary(spec, dataset, &vp);
                 let max_h = if !has_non_cartesian(spec, dataset) {
@@ -512,5 +509,34 @@ fn probe_hover_context(
 
 fn update_zoom_badge(sig_vp: Signal<ViewportState>, sig_vp_status: Signal<String>) {
     let vp = sig_vp.get_untracked();
-    sig_vp_status.set(crate::controller::format_zoom_badge(&vp));
+    sig_vp_status.set(format_zoom_badge(&vp));
+}
+
+pub(crate) fn format_zoom_badge(vp: &ViewportState) -> String {
+    let ratio = (vp.full_x_domain.span() / vp.x_domain.span().max(1e-9)).max(1.0);
+    if ratio <= 1.02 {
+        "Zoom 100%".to_string()
+    } else if ratio < 10.0 {
+        format!("Zoom {:.0}%", (ratio * 100.0).round())
+    } else {
+        format!(
+            "{:.0} bars ({ratio:.0}×)",
+            vp.x_domain.span().round().max(1.0)
+        )
+    }
+}
+
+pub(crate) fn format_idle_summary(
+    spec: &ChartSpec,
+    dataset: &ChartDataset,
+    vp: &ViewportState,
+) -> String {
+    let title = if spec.title.is_empty() {
+        "KRui Charts"
+    } else {
+        &spec.title
+    };
+    let bars = dataset.series.first().map_or(0, |s| s.len());
+    let zoom = format_zoom_badge(vp);
+    format!("{title}  |  {bars} pts  |  {zoom}")
 }

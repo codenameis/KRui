@@ -69,7 +69,7 @@ fn build_depth_triangle_pipeline(
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("Wave3 Depth Pipeline Layout"),
         bind_group_layouts: &[],
-        push_constant_ranges: &[],
+        immediate_size: 0,
     });
     let attrs = [
         wgpu::VertexAttribute {
@@ -90,11 +90,11 @@ fn build_depth_triangle_pipeline(
             module: &shader,
             entry_point: Some("vs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[wgpu::VertexBufferLayout {
+            buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: 28,
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &attrs,
-            }],
+            })],
         },
         fragment: Some(wgpu::FragmentState {
             module: &shader,
@@ -109,8 +109,8 @@ fn build_depth_triangle_pipeline(
         primitive: wgpu::PrimitiveState::default(),
         depth_stencil: Some(wgpu::DepthStencilState {
             format: depth_format,
-            depth_write_enabled: true,
-            depth_compare: wgpu::CompareFunction::Less,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
@@ -119,7 +119,7 @@ fn build_depth_triangle_pipeline(
             mask: !0,
             alpha_to_coverage_enabled: false,
         },
-        multiview: None,
+        multiview_mask: None,
         cache: None,
     })
 }
@@ -355,6 +355,10 @@ fn editor_scrubber_color_picker_context_menu_undo_and_gizmo() {
     assert_eq!(menu.select("dup").as_deref(), Some("dup"));
     assert!(!menu.open.get_untracked());
 
+    assert_undo_history_and_gizmo_drag();
+}
+
+fn assert_undo_history_and_gizmo_drag() {
     let hist = UndoHistory::new(8);
     hist.push_coalesced("Drag X", 99, [0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0]);
     hist.push_coalesced("Drag X", 99, [1.0_f32, 0.0, 0.0], [3.5, 0.0, 0.0]);

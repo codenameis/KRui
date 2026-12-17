@@ -45,12 +45,26 @@ pub(super) fn record_offscreen_prim_bounds(
     layer.drawn_bounds = union_bounds(layer.drawn_bounds, prim_bounds);
 }
 
+pub(super) struct SkiaLayerState {
+    pub(super) stack: Vec<SkiaLayerEntry>,
+    pub(super) active_offscreens: usize,
+    pub(super) inline_opacity: f32,
+}
+
+impl SkiaLayerState {
+    pub(super) fn new() -> Self {
+        Self {
+            stack: Vec::new(),
+            active_offscreens: 0,
+            inline_opacity: 1.0,
+        }
+    }
+}
+
 pub(super) fn step_layer_op_skia(
     renderer: &mut TinySkiaRenderer,
     prim: &DrawPrimitive,
-    layer_stack: &mut Vec<SkiaLayerEntry>,
-    active_offscreens: &mut usize,
-    inline_opacity: &mut f32,
+    state: &mut SkiaLayerState,
     (pw, ph): (u32, u32),
     scale: f32,
 ) -> bool {
@@ -59,9 +73,9 @@ pub(super) fn step_layer_op_skia(
             push_layer_skia(
                 renderer,
                 prim,
-                layer_stack,
-                active_offscreens,
-                inline_opacity,
+                &mut state.stack,
+                &mut state.active_offscreens,
+                &mut state.inline_opacity,
                 (pw, ph),
             );
             true
@@ -69,15 +83,21 @@ pub(super) fn step_layer_op_skia(
         DrawPrimitive::PopLayer => {
             pop_layer_skia(
                 renderer,
-                layer_stack,
-                active_offscreens,
-                inline_opacity,
+                &mut state.stack,
+                &mut state.active_offscreens,
+                &mut state.inline_opacity,
                 scale,
             );
             true
         }
         _ => false,
     }
+}
+
+fn overflow_layer_entry(inline_opacity: &mut f32, opacity: f32) -> SkiaLayerEntry {
+    let prev_op = *inline_opacity;
+    *inline_opacity = (prev_op * opacity.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    SkiaLayerEntry::Overflow(prev_op)
 }
 
 fn push_layer_skia(
@@ -102,31 +122,30 @@ fn push_layer_skia(
     else {
         return;
     };
-    let entry = if *active_offscreens < MAX_LAYER_POOL_DEPTH {
+    let entry = if *active_offscreens < MAX_LAYER_POOL_DEPTH && renderer.pixmap.is_some() {
         if let Some(fresh) = renderer.acquire_layer_pixmap(pw, ph) {
-            *active_offscreens += 1;
-            let parent_px = std::mem::replace(&mut renderer.pixmap, fresh);
-            SkiaLayerEntry::Offscreen(Box::new(SkiaOffscreenLayer {
-                parent_px,
-                clip: *clip,
-                clip_radius: *clip_radius,
-                clip_radii: *clip_radii,
-                local_clip: *local_clip,
-                clip_path: clip_path.clone(),
-                perspective: *perspective,
-                opacity: *opacity,
-                filter: *filter,
-                drawn_bounds: None,
-            }))
+            if let Some(parent_px) = renderer.pixmap.replace(fresh) {
+                *active_offscreens += 1;
+                SkiaLayerEntry::Offscreen(Box::new(SkiaOffscreenLayer {
+                    parent_px,
+                    clip: *clip,
+                    clip_radius: *clip_radius,
+                    clip_radii: *clip_radii,
+                    local_clip: *local_clip,
+                    clip_path: clip_path.clone(),
+                    perspective: *perspective,
+                    opacity: *opacity,
+                    filter: *filter,
+                    drawn_bounds: None,
+                }))
+            } else {
+                overflow_layer_entry(inline_opacity, *opacity)
+            }
         } else {
-            let prev_op = *inline_opacity;
-            *inline_opacity = (prev_op * opacity.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-            SkiaLayerEntry::Overflow(prev_op)
+            overflow_layer_entry(inline_opacity, *opacity)
         }
     } else {
-        let prev_op = *inline_opacity;
-        *inline_opacity = (prev_op * opacity.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-        SkiaLayerEntry::Overflow(prev_op)
+        overflow_layer_entry(inline_opacity, *opacity)
     };
     layer_stack.push(entry);
 }
@@ -202,9 +221,8 @@ fn composite_identity_offscreen(
         Some(c) => intersect_bounds(bounds, clip_rect_phys(c, scale, vp, 2.0)?)?,
         None => bounds,
     };
-    let mask = clip.and_then(|c| {
-        mask_cache.get_or_build_4(vp.0, vp.1, Some(c), clip_radius, clip_radii, scale)
-    });
+    let mask =
+        clip.and_then(|c| mask_cache.get_or_build_4(vp, Some(c), clip_radius, clip_radii, scale));
     composite_subrect_fast(parent_px, src_px, eff_bounds, mask, opacity);
     Some(eff_bounds)
 }
@@ -222,7 +240,11 @@ fn pop_layer_skia(
     match popped {
         SkiaLayerEntry::Offscreen(mut layer) => {
             *active_offscreens = active_offscreens.saturating_sub(1);
-            let (pw, ph) = (renderer.pixmap.width(), renderer.pixmap.height());
+            let Some(mut child_px) = renderer.pixmap.take() else {
+                renderer.pixmap = Some(layer.parent_px);
+                return;
+            };
+            let (pw, ph) = (child_px.width(), child_px.height());
             let mut written_parent_bounds = layer.drawn_bounds;
             let fast_path = layer.filter.is_identity()
                 && layer.perspective.is_none()
@@ -232,7 +254,7 @@ fn pop_layer_skia(
                 if let Some(bounds) = layer.drawn_bounds {
                     written_parent_bounds = composite_identity_offscreen(
                         &mut layer.parent_px,
-                        &renderer.pixmap,
+                        &child_px,
                         &mut renderer.mask_cache,
                         (
                             layer.clip,
@@ -245,10 +267,10 @@ fn pop_layer_skia(
                     );
                 }
             } else {
-                apply_layer_filter_skia(&mut renderer.pixmap, layer.filter, scale);
+                apply_layer_filter_skia(&mut child_px, layer.filter, scale);
                 composite_layer_skia(
                     &mut layer.parent_px,
-                    &renderer.pixmap,
+                    &child_px,
                     &mut renderer.mask_cache,
                     (
                         layer.clip,
@@ -258,8 +280,7 @@ fn pop_layer_skia(
                         layer.clip_path,
                     ),
                     layer.perspective,
-                    layer.opacity,
-                    scale,
+                    (layer.opacity, scale),
                 );
                 layer.drawn_bounds = Some([0, 0, pw, ph]);
                 written_parent_bounds = Some([0, 0, pw, ph]);
@@ -268,7 +289,7 @@ fn pop_layer_skia(
                 parent_layer.drawn_bounds =
                     union_bounds(parent_layer.drawn_bounds, written_parent_bounds);
             }
-            let child_px = std::mem::replace(&mut renderer.pixmap, layer.parent_px);
+            renderer.pixmap = Some(layer.parent_px);
             renderer.layer_pool.push((child_px, layer.drawn_bounds));
         }
         SkiaLayerEntry::Overflow(prev_op) => *inline_opacity = prev_op,

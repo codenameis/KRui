@@ -1,7 +1,11 @@
 //! `krui-showcase`용 앱 아이콘, 백그라운드 트레이 및 OS 컨텍스트 메뉴 설정.
 
 use super::services::{ColorSchemeMode, ShowcaseServices};
-use krui::*;
+use krui::{
+    poll_async_tasks, run_app_window_with_options, AppIcon, CloseBehavior, EngineSession,
+    FramePacingMode, TrayClickButton, TrayConfig, TrayEvent, TrayMenuItem, WindowCommand,
+    WindowEventHooks, WindowOptions,
+};
 
 pub(crate) const MENU_TOGGLE_WINDOW: u32 = 1;
 pub(crate) const MENU_TOGGLE_DARK: u32 = 2;
@@ -14,14 +18,20 @@ pub(crate) fn load_gallery_app_icon() -> Option<AppIcon> {
     AppIcon::from_png_bytes(ICON_PNG_BYTES).ok()
 }
 
-pub(crate) fn build_gallery_tray_menu(dark_mode: bool, hide_on_close: bool) -> Vec<TrayMenuItem> {
+#[derive(Clone, Copy)]
+pub(crate) struct GalleryTrayState {
+    pub dark_mode: bool,
+    pub hide_on_close: bool,
+}
+
+pub(crate) fn build_gallery_tray_menu(state: GalleryTrayState) -> Vec<TrayMenuItem> {
     vec![
         TrayMenuItem::action(MENU_TOGGLE_WINDOW, "창 열기 / 숨기기"),
-        TrayMenuItem::check(MENU_TOGGLE_DARK, "다크 테마 사용", dark_mode),
+        TrayMenuItem::check(MENU_TOGGLE_DARK, "다크 테마 사용", state.dark_mode),
         TrayMenuItem::check(
             MENU_TOGGLE_HIDE_ON_CLOSE,
             "닫기 시 트레이로 숨기기",
-            hide_on_close,
+            state.hide_on_close,
         ),
         TrayMenuItem::separator(),
         TrayMenuItem::action(MENU_QUIT, "KRui 종료"),
@@ -74,7 +84,10 @@ pub(crate) fn build_gallery_window_options(
         .with_pacing_mode(pacing_mode);
     if let Some(icon) = load_gallery_app_icon() {
         let tray = TrayConfig::new(icon.clone(), "KRui Component Gallery")
-            .with_menu(build_gallery_tray_menu(dark_mode, hide_on_close))
+            .with_menu(build_gallery_tray_menu(GalleryTrayState {
+                dark_mode,
+                hide_on_close,
+            }))
             .with_template_icon(true);
         options = options.with_icon(icon).with_tray(tray);
     }
@@ -105,7 +118,10 @@ pub(crate) fn handle_gallery_tray_event(
                 .tree
                 .set_color_scheme_preference(next_mode.preference());
             session.reactive_session.clone().enter(poll_async_tasks);
-            WindowCommand::RebuildTrayMenu(build_gallery_tray_menu(dark, *hide_on_close))
+            WindowCommand::RebuildTrayMenu(build_gallery_tray_menu(GalleryTrayState {
+                dark_mode: dark,
+                hide_on_close: *hide_on_close,
+            }))
         }
         TrayEvent::MenuSelected(MENU_TOGGLE_HIDE_ON_CLOSE) => {
             *hide_on_close = !*hide_on_close;
@@ -117,7 +133,10 @@ pub(crate) fn handle_gallery_tray_event(
             let dark = services.shell.color_scheme_mode() == ColorSchemeMode::Dark;
             WindowCommand::UpdateCloseBehaviorAndMenu {
                 close_behavior: behavior,
-                menu_items: build_gallery_tray_menu(dark, *hide_on_close),
+                menu_items: build_gallery_tray_menu(GalleryTrayState {
+                    dark_mode: dark,
+                    hide_on_close: *hide_on_close,
+                }),
             }
         }
         TrayEvent::MenuSelected(MENU_QUIT) => WindowCommand::Quit,

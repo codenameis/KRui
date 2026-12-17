@@ -299,14 +299,14 @@ fn wgpu_bucketed_resize_parity_matches_fresh_render() {
 fn write_solid_rgba64(queue: &wgpu::Queue, tex: &wgpu::Texture, rgba: [u8; 4]) {
     let pixels: Vec<u8> = rgba.into_iter().cycle().take(64 * 64 * 4).collect();
     queue.write_texture(
-        wgpu::ImageCopyTexture {
+        wgpu::TexelCopyTextureInfo {
             texture: tex,
             mip_level: 0,
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
         },
         &pixels,
-        wgpu::ImageDataLayout {
+        wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(64 * 4),
             rows_per_image: Some(64),
@@ -364,6 +364,7 @@ fn external_texture_repaints_on_empty_and_disjoint_damage() {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let ext_view = ext_tex.create_view(&wgpu::TextureViewDescriptor::default());
     gpu.register_external_texture(ext_id, &ext_view);

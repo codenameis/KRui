@@ -91,7 +91,7 @@ fn schedule_svg_load(
         return;
     }
     if let Some((scope, req_seq, target, loader)) = job {
-        spawn_svg_load_task(tree_weak, scope, node_id, req_seq, trimmed, target, loader);
+        spawn_svg_load_task(tree_weak, scope, node_id, req_seq, target, loader);
     }
 }
 
@@ -189,7 +189,6 @@ fn spawn_svg_load_task(
     load_scope: Scope,
     node_id: NodeId,
     req_seq: u64,
-    _trimmed: String,
     target: SvgFetchTarget,
     loader: Option<Arc<dyn AssetLoader>>,
 ) {
@@ -220,7 +219,6 @@ fn spawn_svg_load_task(
     load_scope: Scope,
     _node_id: NodeId,
     _req_seq: u64,
-    _trimmed: String,
     target: SvgFetchTarget,
     _loader: Option<Arc<dyn AssetLoader>>,
 ) {

@@ -228,7 +228,7 @@ pub(crate) fn record_active_subscription(rt: &mut ReactiveRuntime, sig_id: Signa
     }
 
     let sub_slot = &mut rt.subscribers[sub_id.index as usize];
-    if !sub_slot.is_effect {
+    if !sub_slot.kind.is_effect() {
         sub_slot.depth = sub_slot.depth.max(upstream_depth.saturating_add(1));
     }
 }

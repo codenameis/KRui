@@ -1,87 +1,25 @@
 //! Source wrapper and IR requirement scanner powering [`SyntheticRegistry`](crate::synthetic_registry::SyntheticRegistry).
 
+mod schema;
+pub use schema::SyntheticFieldKind;
+use schema::{
+    build_isolated_component_source, infer_binary_hint, insert_with_priority, normalize_hint,
+    HintStrength,
+};
+pub(crate) use schema::{CollectedRequirements, SyntheticListSchema};
+
+pub use crate::design_context::tag_scan::list_declared_components;
 use crate::design_context::{
     build_all_components_sheet_source, resolve_design_context, DesignContext,
     ALL_COMPONENTS_ISOLATE_KEY,
 };
 use krui_compiler::{
     compile_krui_source, compile_krui_source_from_path, compile_krui_source_with_virtual_buffers,
-    BinaryOp, CompileError, CompiledBoolAttr, CompiledDocument, CompiledNode, CompiledNodeKind,
-    CompiledTextPart, PaintSlot, TemplateExpr, TemplateLit, UnaryOp, VirtualBufferMap,
+    CompileError, CompiledBoolAttr, CompiledDocument, CompiledNode, CompiledNodeKind,
+    CompiledTextPart, PaintSlot, TemplateExpr, UnaryOp, VirtualBufferMap,
 };
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::BTreeMap;
 use std::path::Path;
-
-/// Inferred value category for a synthesized binding path inside [`SyntheticRegistry`](crate::synthetic_registry::SyntheticRegistry).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum SyntheticFieldKind {
-    Bool,
-    Int,
-    Float,
-    ScaleFloat,
-    SizeFloat,
-    String,
-    List,
-    Command,
-    InputHandler,
-    PointerHandler,
-    WheelHandler,
-    SwipeHandler,
-    PinchHandler,
-    LongPressHandler,
-    CanvasDraw,
-    FastTransform,
-    TextCall,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct SyntheticListSchema {
-    pub(crate) item_var: String,
-    pub(crate) scalar_key: bool,
-    pub(crate) fields: BTreeMap<String, SyntheticFieldKind>,
-}
-
-#[derive(Default)]
-pub(crate) struct CollectedRequirements {
-    pub(crate) fields: BTreeMap<String, SyntheticFieldKind>,
-    pub(crate) lists: HashMap<String, SyntheticListSchema>,
-    pub(crate) actions: BTreeSet<String>,
-    pub(crate) text_calls: BTreeSet<String>,
-}
-
-/// Lists all `<component name="...">` declarations inside `source` in declaration order.
-#[must_use]
-pub fn list_declared_components(source: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut idx = 0_usize;
-    let bytes = source.as_bytes();
-    while idx < bytes.len() {
-        if bytes[idx] != b'<' {
-            let step = source[idx..].chars().next().map_or(1, char::len_utf8);
-            idx += step;
-            continue;
-        }
-        if let Some(next) = skip_comment_or_raw_block(source, idx) {
-            idx = next;
-            continue;
-        }
-        if source[idx..].starts_with("<component")
-            && bytes.get(idx + 10).is_some_and(u8::is_ascii_whitespace)
-        {
-            if let Some((tag_end, tag_slice)) = crate::design_context::read_tag_slice(source, idx) {
-                if let Some(name) = crate::design_context::extract_quoted_attr(tag_slice, "name") {
-                    if !out.contains(&name) {
-                        out.push(name);
-                    }
-                }
-                idx = tag_end;
-                continue;
-            }
-        }
-        idx += 1;
-    }
-    out
-}
 
 /// Compiles a standalone `.krui` page or component-only `.krui` file (optionally isolating one
 /// `<component name="...">` or `"__all__"` sheet) and returns the compiled document alongside its
@@ -164,95 +102,6 @@ fn compile_rewritten_source(
         (Some(p), None) => compile_krui_source_from_path(p, source),
         (None, _) => compile_krui_source(source),
     }
-}
-
-fn build_isolated_component_source(source: &str, component_name: &str) -> String {
-    let mut out = String::with_capacity(source.len() + component_name.len() + 8);
-    let bytes = source.as_bytes();
-    let (mut i, mut depth, mut keeping_component) = (0_usize, 0_usize, false);
-    while i < bytes.len() {
-        if let Some(next) = skip_comment_or_raw_block(source, i) {
-            push_kept_or_blank(&source[i..next], depth == 0 || keeping_component, &mut out);
-            i = next;
-            continue;
-        }
-        if bytes[i] == b'<' {
-            if let Some((tag_end, tag_slice)) = crate::design_context::read_tag_slice(source, i) {
-                advance_tag_for_isolation(tag_slice, &mut depth, &mut keeping_component, &mut out);
-                i = tag_end;
-                continue;
-            }
-        }
-        let ch = source[i..].chars().next().unwrap_or(' ');
-        out.push(if depth == 0 || keeping_component || ch == '\n' {
-            ch
-        } else {
-            ' '
-        });
-        i += ch.len_utf8();
-    }
-    out.push_str(&format!("\n<{component_name} />\n"));
-    out
-}
-
-fn advance_tag_for_isolation(
-    tag_slice: &str,
-    depth: &mut usize,
-    keeping_component: &mut bool,
-    out: &mut String,
-) {
-    let lower_name = crate::design_context::tag_name_lower(tag_slice);
-    let self_closing = tag_slice.trim_end().ends_with("/>");
-    let is_closing = lower_name.starts_with('/');
-    let is_top_decl = *depth == 0 && matches!(lower_name.as_str(), "component" | "style" | "link");
-    push_kept_or_blank(
-        tag_slice,
-        is_top_decl || (*keeping_component && *depth > 0),
-        out,
-    );
-    if !self_closing && !is_closing && !is_void_html_tag(&lower_name) {
-        if *depth == 0 && lower_name == "component" {
-            *keeping_component = true;
-        }
-        *depth += 1;
-    } else if is_closing {
-        *depth = depth.saturating_sub(1);
-        if *depth == 0 {
-            *keeping_component = false;
-        }
-    }
-}
-
-fn push_kept_or_blank(slice: &str, keep: bool, out: &mut String) {
-    if keep {
-        out.push_str(slice);
-    } else {
-        for ch in slice.chars() {
-            out.push(if ch == '\n' { '\n' } else { ' ' });
-        }
-    }
-}
-
-fn skip_comment_or_raw_block(source: &str, idx: usize) -> Option<usize> {
-    if source[idx..].starts_with("<!--") {
-        let end = source[idx + 4..].find("-->")?;
-        return Some(idx + 4 + end + 3);
-    }
-    if source[idx..].starts_with("<style") {
-        let end = source[idx..].find("</style>")?;
-        return Some(idx + end + "</style>".len());
-    }
-    None
-}
-
-fn is_void_html_tag(tag_lower: &str) -> bool {
-    matches!(tag_lower, "link" | "img" | "input" | "br" | "hr" | "meta")
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum HintStrength {
-    Heuristic,
-    Hard,
 }
 
 #[derive(Default)]
@@ -399,6 +248,25 @@ fn scan_element_node(
     }
 }
 
+fn scan_hard_opt_exprs<'a>(
+    exprs: impl IntoIterator<Item = &'a Option<TemplateExpr>>,
+    kind: SyntheticFieldKind,
+    loop_vars: &[String],
+    mut item_col: Option<&mut SyntheticListSchema>,
+    collector: &mut ScanCollector,
+) {
+    for expr in exprs.into_iter().flatten() {
+        scan_expr(
+            expr,
+            kind,
+            HintStrength::Hard,
+            loop_vars,
+            item_col.as_deref_mut(),
+            collector,
+        );
+    }
+}
+
 fn scan_element_events_and_controls(
     node: &CompiledNode,
     loop_vars: &[String],
@@ -440,57 +308,39 @@ fn scan_element_events_and_controls(
             );
         }
     }
-    for expr in [
-        &node.on_click,
-        &node.on_focus,
-        &node.on_blur,
-        &node.on_scroll,
-        &node.on_submit,
-        &node.on_reset,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        scan_expr(
-            expr,
-            SyntheticFieldKind::Command,
-            HintStrength::Hard,
-            loop_vars,
-            item_col.as_deref_mut(),
-            collector,
-        );
-    }
-    for expr in [&node.on_input, &node.on_change, &node.on_keydown]
-        .into_iter()
-        .flatten()
-    {
-        scan_expr(
-            expr,
-            SyntheticFieldKind::InputHandler,
-            HintStrength::Hard,
-            loop_vars,
-            item_col.as_deref_mut(),
-            collector,
-        );
-    }
-    for expr in [
-        &node.on_pointer_down,
-        &node.on_pointer_up,
-        &node.on_pointer_move,
-        &node.on_context_menu,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        scan_expr(
-            expr,
-            SyntheticFieldKind::PointerHandler,
-            HintStrength::Hard,
-            loop_vars,
-            item_col.as_deref_mut(),
-            collector,
-        );
-    }
+    scan_hard_opt_exprs(
+        [
+            &node.on_click,
+            &node.on_focus,
+            &node.on_blur,
+            &node.on_scroll,
+            &node.on_submit,
+            &node.on_reset,
+        ],
+        SyntheticFieldKind::Command,
+        loop_vars,
+        item_col.as_deref_mut(),
+        collector,
+    );
+    scan_hard_opt_exprs(
+        [&node.on_input, &node.on_change, &node.on_keydown],
+        SyntheticFieldKind::InputHandler,
+        loop_vars,
+        item_col.as_deref_mut(),
+        collector,
+    );
+    scan_hard_opt_exprs(
+        [
+            &node.on_pointer_down,
+            &node.on_pointer_up,
+            &node.on_pointer_move,
+            &node.on_context_menu,
+        ],
+        SyntheticFieldKind::PointerHandler,
+        loop_vars,
+        item_col,
+        collector,
+    );
 }
 
 fn scan_parts(
@@ -513,6 +363,69 @@ fn scan_parts(
     }
 }
 
+fn scan_path_expr(
+    segs: &[String],
+    hint: SyntheticFieldKind,
+    strength: HintStrength,
+    loop_vars: &[String],
+    item_col: Option<&mut SyntheticListSchema>,
+    collector: &mut ScanCollector,
+) {
+    if let Some(schema) = item_col {
+        if segs[0] == schema.item_var && segs.len() >= 2 {
+            let eff = if hint == SyntheticFieldKind::TextCall {
+                SyntheticFieldKind::String
+            } else {
+                hint
+            };
+            schema.fields.entry(segs[1].clone()).or_insert(eff);
+            return;
+        }
+    }
+    if loop_vars.iter().any(|v| v == &segs[0]) {
+        return;
+    }
+    let path = segs.join(".");
+    let kind = normalize_hint(&path, hint);
+    insert_with_priority(
+        &mut collector.out.fields,
+        &mut collector.strengths,
+        kind,
+        strength,
+        path,
+    );
+}
+
+fn scan_call_expr(
+    receiver: &[String],
+    method: &str,
+    args: &[TemplateExpr],
+    (hint, loop_vars): (SyntheticFieldKind, &[String]),
+    mut item_col: Option<&mut SyntheticListSchema>,
+    collector: &mut ScanCollector,
+) {
+    let full = if receiver.is_empty() {
+        method.to_string()
+    } else {
+        format!("{}.{method}", receiver.join("."))
+    };
+    if hint == SyntheticFieldKind::TextCall {
+        collector.out.text_calls.insert(full);
+    } else {
+        collector.out.actions.insert(full);
+    }
+    for arg in args {
+        scan_expr(
+            arg,
+            SyntheticFieldKind::Int,
+            HintStrength::Heuristic,
+            loop_vars,
+            item_col.as_deref_mut(),
+            collector,
+        );
+    }
+}
+
 fn scan_expr(
     expr: &TemplateExpr,
     hint: SyntheticFieldKind,
@@ -523,29 +436,7 @@ fn scan_expr(
 ) {
     match expr {
         TemplateExpr::Path(segs) if !segs.is_empty() => {
-            if let Some(schema) = item_col.as_deref_mut() {
-                if segs[0] == schema.item_var && segs.len() >= 2 {
-                    let eff = if hint == SyntheticFieldKind::TextCall {
-                        SyntheticFieldKind::String
-                    } else {
-                        hint
-                    };
-                    schema.fields.entry(segs[1].clone()).or_insert(eff);
-                    return;
-                }
-            }
-            if loop_vars.iter().any(|v| v == &segs[0]) {
-                return;
-            }
-            let path = segs.join(".");
-            let kind = normalize_hint(&path, hint);
-            insert_with_priority(
-                &mut collector.out.fields,
-                &mut collector.strengths,
-                kind,
-                strength,
-                path,
-            );
+            scan_path_expr(segs, hint, strength, loop_vars, item_col, collector);
         }
         TemplateExpr::Unary { op, expr: inner } => {
             let next_hint = if matches!(op, UnaryOp::Not) {
@@ -586,109 +477,16 @@ fn scan_expr(
             method,
             args,
         } => {
-            let full = if receiver.is_empty() {
-                method.clone()
-            } else {
-                format!("{}.{}", receiver.join("."), method)
-            };
-            if hint == SyntheticFieldKind::TextCall {
-                collector.out.text_calls.insert(full);
-            } else {
-                collector.out.actions.insert(full);
-            }
-            for arg in args {
-                scan_expr(
-                    arg,
-                    SyntheticFieldKind::Int,
-                    HintStrength::Heuristic,
-                    loop_vars,
-                    item_col.as_deref_mut(),
-                    collector,
-                );
-            }
+            scan_call_expr(
+                receiver,
+                method,
+                args,
+                (hint, loop_vars),
+                item_col,
+                collector,
+            );
         }
         _ => {}
-    }
-}
-
-fn normalize_hint(path: &str, hint: SyntheticFieldKind) -> SyntheticFieldKind {
-    if hint != SyntheticFieldKind::TextCall {
-        return hint;
-    }
-    let leaf = path.rsplit('.').next().unwrap_or(path);
-    if leaf.starts_with("is_") || leaf.starts_with("has_") || leaf.starts_with("can_") {
-        SyntheticFieldKind::Bool
-    } else if leaf.contains("count") || leaf.contains("total") || leaf.contains("index") {
-        SyntheticFieldKind::Int
-    } else {
-        SyntheticFieldKind::String
-    }
-}
-
-fn infer_binary_hint(
-    op: BinaryOp,
-    left: &TemplateExpr,
-    right: &TemplateExpr,
-) -> (SyntheticFieldKind, HintStrength) {
-    if matches!(op, BinaryOp::And | BinaryOp::Or)
-        || matches!(left, TemplateExpr::Literal(TemplateLit::Bool(_)))
-        || matches!(right, TemplateExpr::Literal(TemplateLit::Bool(_)))
-    {
-        return (SyntheticFieldKind::Bool, HintStrength::Hard);
-    }
-    if matches!(left, TemplateExpr::Literal(TemplateLit::Str(_)))
-        || matches!(right, TemplateExpr::Literal(TemplateLit::Str(_)))
-    {
-        return (SyntheticFieldKind::String, HintStrength::Hard);
-    }
-    if matches!(left, TemplateExpr::Literal(TemplateLit::Float(_)))
-        || matches!(right, TemplateExpr::Literal(TemplateLit::Float(_)))
-    {
-        return (SyntheticFieldKind::Float, HintStrength::Hard);
-    }
-    if matches!(left, TemplateExpr::Literal(TemplateLit::Int(_)))
-        || matches!(right, TemplateExpr::Literal(TemplateLit::Int(_)))
-        || matches!(
-            op,
-            BinaryOp::Add
-                | BinaryOp::Sub
-                | BinaryOp::Mul
-                | BinaryOp::Div
-                | BinaryOp::Rem
-                | BinaryOp::Lt
-                | BinaryOp::Le
-                | BinaryOp::Gt
-                | BinaryOp::Ge
-        )
-    {
-        return (SyntheticFieldKind::Int, HintStrength::Hard);
-    }
-    (SyntheticFieldKind::String, HintStrength::Heuristic)
-}
-
-fn insert_with_priority(
-    fields: &mut BTreeMap<String, SyntheticFieldKind>,
-    strengths: &mut BTreeMap<String, HintStrength>,
-    kind: SyntheticFieldKind,
-    strength: HintStrength,
-    path: String,
-) {
-    match (fields.get(&path).copied(), strengths.get(&path).copied()) {
-        (Some(_), Some(HintStrength::Hard)) if strength == HintStrength::Heuristic => {}
-        (Some(_), Some(HintStrength::Heuristic)) if strength == HintStrength::Hard => {
-            fields.insert(path.clone(), kind);
-            strengths.insert(path, strength);
-        }
-        (Some(prev), _) if prev == kind => {}
-        (Some(SyntheticFieldKind::String), _) if kind != SyntheticFieldKind::String => {
-            fields.insert(path.clone(), kind);
-            strengths.insert(path, strength);
-        }
-        (None, _) => {
-            fields.insert(path.clone(), kind);
-            strengths.insert(path, strength);
-        }
-        (Some(_), _) => {}
     }
 }
 

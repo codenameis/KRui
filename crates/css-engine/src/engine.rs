@@ -143,10 +143,15 @@ impl CssEngine {
                 .borrow_mut()
                 .extend(parsed.diagnostics.iter().cloned());
         }
+        let root_vars_only = origin == StyleSheetOrigin::Author
+            && !self.restyle.all_dirty
+            && crate::restyle::fast_paths::is_root_custom_props_only_diff(
+                &[&self.rules.sheets[pos].parsed],
+                &[&parsed],
+                self.atoms.lookup("html"),
+            );
         self.rules.sheets[pos].parsed = parsed;
-        self.rules.rebuild(&self.atoms, self.config.unstyled);
-        self.restyle.invalidate_lowering_cache();
-        self.restyle.all_dirty = true;
+        self.finish_stylesheet_swap(root_vars_only);
         true
     }
 
@@ -181,9 +186,7 @@ impl CssEngine {
 
     /// Replaces all author stylesheets in a single `RuleIndex::rebuild()` pass.
     pub fn replace_author_stylesheets_batch(&mut self, sheets: &[&str]) -> Vec<StyleSheetHandle> {
-        self.rules
-            .sheets
-            .retain(|s| s.origin == StyleSheetOrigin::UserAgent);
+        let mut parsed_list = Vec::with_capacity(sheets.len());
         let mut handles = Vec::with_capacity(sheets.len());
         for css in sheets {
             let parsed = parse_stylesheet(css, StyleSheetOrigin::Author, &mut self.atoms);
@@ -194,18 +197,49 @@ impl CssEngine {
             }
             let handle = StyleSheetHandle(self.next_sheet_id);
             self.next_sheet_id = self.next_sheet_id.saturating_add(1);
+            parsed_list.push(parsed);
+            handles.push(handle);
+        }
+        let root_vars_only = !self.restyle.all_dirty && {
+            let old_refs: Vec<_> = self
+                .rules
+                .sheets
+                .iter()
+                .filter(|s| s.origin == StyleSheetOrigin::Author)
+                .map(|s| &s.parsed)
+                .collect();
+            let new_refs: Vec<_> = parsed_list.iter().collect();
+            crate::restyle::fast_paths::is_root_custom_props_only_diff(
+                &old_refs,
+                &new_refs,
+                self.atoms.lookup("html"),
+            )
+        };
+        self.rules
+            .sheets
+            .retain(|s| s.origin == StyleSheetOrigin::UserAgent);
+        for (handle, parsed) in handles.iter().copied().zip(parsed_list) {
             self.rules.sheets.push(SheetEntry {
                 handle,
                 origin: StyleSheetOrigin::Author,
                 is_unstyled_ua: false,
                 parsed,
             });
-            handles.push(handle);
         }
+        self.finish_stylesheet_swap(root_vars_only);
+        handles
+    }
+
+    fn finish_stylesheet_swap(&mut self, root_vars_only: bool) {
         self.rules.rebuild(&self.atoms, self.config.unstyled);
         self.restyle.invalidate_lowering_cache();
+        if root_vars_only {
+            if let Some(root_idx) = self.dom.root_element {
+                self.restyle.mark_single(&mut self.dom, root_idx);
+                return;
+            }
+        }
         self.restyle.all_dirty = true;
-        handles
     }
 
     pub fn set_viewport(&mut self, width: f32, height: f32, dpr: f32) -> bool {
@@ -267,6 +301,36 @@ impl CssEngine {
             self.restyle.record_skip();
         }
         self.pending_viewport_restyle
+    }
+
+    /// Marks or clears viewport quarantine on a subtree without discarding existing `computed` styles.
+    /// When un-quarantining (`quarantined == false`), returns `true` if deferred styles need restyle.
+    pub fn set_subtree_quarantined(&mut self, node: CssNodeId, quarantined: bool) -> bool {
+        let Some(idx) = self.dom.resolve_live(node) else {
+            return false;
+        };
+        if quarantined {
+            self.dom.slots[idx as usize].set_quarantined(true);
+            return false;
+        }
+        self.dom.slots[idx as usize].set_quarantined(false);
+        let slot = &mut self.dom.slots[idx as usize];
+        let had_deferred = slot.is_deferred_style_dirty()
+            || slot.is_dirty()
+            || self
+                .restyle
+                .has_dirty_descendant
+                .get(idx as usize)
+                .copied()
+                .unwrap_or(false)
+            || self.restyle.all_dirty;
+        slot.set_deferred_style_dirty(false);
+        if had_deferred {
+            self.restyle.mark_subtree(&mut self.dom, idx);
+            true
+        } else {
+            false
+        }
     }
 
     pub fn set_color_scheme(&mut self, color_scheme: ColorScheme) {

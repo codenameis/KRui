@@ -195,21 +195,28 @@ fn substitute_param_slots(
         .collect()
 }
 
-fn emit_required_prop_setter(
+struct RequiredSetterSlots {
+    other_params: Vec<Ident>,
+    impl_args: Vec<TokenStream2>,
+    ret_args: Vec<TokenStream2>,
+    rest_assigns: Vec<TokenStream2>,
+    fn_in: Vec<TokenStream2>,
+    fn_out: Vec<TokenStream2>,
+}
+
+fn build_required_setter_slots(
     prop: &PropSpec,
     req_pos: usize,
-    param_ty: &TokenStream2,
-    convert_val: &TokenStream2,
     ctx: &BuilderCtx<'_>,
-) -> (TokenStream2, TokenStream2) {
+) -> RequiredSetterSlots {
     let (p_id, p_ty) = (&prop.ident, &prop.ty);
-    let (builder_ident, missing_ident) = (ctx.builder_ident, ctx.missing_ident);
+    let missing_ident = ctx.missing_ident;
     let req_params = ctx.req_params;
-    let other_params: Vec<&Ident> = req_params
+    let other_params: Vec<Ident> = req_params
         .iter()
         .enumerate()
         .filter(|(i, _)| *i != req_pos)
-        .map(|(_, id)| id)
+        .map(|(_, id)| id.clone())
         .collect();
     let impl_args =
         substitute_param_slots(req_params.len(), req_pos, &quote!(#missing_ident), |i| {
@@ -238,36 +245,81 @@ fn emit_required_prop_setter(
         &quote!(#p_ty),
         |_| quote!(#missing_ident),
     );
-    let s_impl = quote! {
+    RequiredSetterSlots {
+        other_params,
+        impl_args,
+        ret_args,
+        rest_assigns,
+        fn_in,
+        fn_out,
+    }
+}
+
+fn emit_required_setter_impl(
+    p_id: &Ident,
+    param_ty: &TokenStream2,
+    convert_val: &TokenStream2,
+    builder_ident: &Ident,
+    slots: &RequiredSetterSlots,
+) -> TokenStream2 {
+    let other_params = &slots.other_params;
+    let impl_args = &slots.impl_args;
+    let ret_args = &slots.ret_args;
+    let rest_assigns = &slots.rest_assigns;
+    quote! {
         impl<#(#other_params),*> #builder_ident<#(#impl_args),*> {
             pub fn #p_id(self, value: #param_ty) -> #builder_ident<#(#ret_args),*> {
                 #builder_ident { #p_id: #convert_val, #(#rest_assigns,)* }
             }
         }
-    };
-    let s_chk = quote! {
+    }
+}
+
+fn emit_required_setter_check(
+    p_id: &Ident,
+    p_ty: &Type,
+    builder_ident: &Ident,
+    slots: &RequiredSetterSlots,
+) -> TokenStream2 {
+    let fn_in = &slots.fn_in;
+    let fn_out = &slots.fn_out;
+    quote! {
         let _: fn(#builder_ident<#(#fn_in),*>, #p_ty) -> #builder_ident<#(#fn_out),*> =
             #builder_ident::<#(#fn_in),*>::#p_id;
-    };
+    }
+}
+
+fn emit_required_prop_setter(
+    prop: &PropSpec,
+    req_pos: usize,
+    param_ty: &TokenStream2,
+    convert_val: &TokenStream2,
+    ctx: &BuilderCtx<'_>,
+) -> (TokenStream2, TokenStream2) {
+    let slots = build_required_setter_slots(prop, req_pos, ctx);
+    let s_impl = emit_required_setter_impl(
+        &prop.ident,
+        param_ty,
+        convert_val,
+        ctx.builder_ident,
+        &slots,
+    );
+    let s_chk = emit_required_setter_check(&prop.ident, &prop.ty, ctx.builder_ident, &slots);
     (s_impl, s_chk)
 }
 
-fn assemble_builder_tokens(
+fn collect_builder_field_tokens(
     ctx: &BuilderCtx<'_>,
-    setter_impls: &[TokenStream2],
-    setter_checks: &[TokenStream2],
-) -> TokenStream2 {
-    let (comp_ident, vis, props) = (ctx.comp_ident, ctx.vis, ctx.props);
-    let (props_ident, builder_ident, missing_ident) =
-        (ctx.props_ident, ctx.builder_ident, ctx.missing_ident);
-    let props_struct_fields: Vec<TokenStream2> = props
+) -> (Vec<TokenStream2>, Vec<TokenStream2>, Vec<TokenStream2>) {
+    let (props, missing_ident) = (ctx.props, ctx.missing_ident);
+    let props_struct_fields = props
         .iter()
         .map(|p| {
             let (id, ty) = (&p.ident, &p.ty);
             quote! { pub #id: #ty }
         })
         .collect();
-    let builder_fields: Vec<TokenStream2> = props
+    let builder_fields = props
         .iter()
         .enumerate()
         .map(|(i, p)| {
@@ -281,7 +333,7 @@ fn assemble_builder_tokens(
             }
         })
         .collect();
-    let init_fields: Vec<TokenStream2> = props
+    let init_fields = props
         .iter()
         .map(|p| {
             let id = &p.ident;
@@ -291,6 +343,18 @@ fn assemble_builder_tokens(
             }
         })
         .collect();
+    (props_struct_fields, builder_fields, init_fields)
+}
+
+fn assemble_builder_tokens(
+    ctx: &BuilderCtx<'_>,
+    setter_impls: &[TokenStream2],
+    setter_checks: &[TokenStream2],
+) -> TokenStream2 {
+    let (comp_ident, vis, props) = (ctx.comp_ident, ctx.vis, ctx.props);
+    let (props_ident, builder_ident, missing_ident) =
+        (ctx.props_ident, ctx.builder_ident, ctx.missing_ident);
+    let (props_struct_fields, builder_fields, init_fields) = collect_builder_field_tokens(ctx);
     let missing_tys: Vec<TokenStream2> = (0..ctx.req_indices.len())
         .map(|_| quote! { #missing_ident })
         .collect();

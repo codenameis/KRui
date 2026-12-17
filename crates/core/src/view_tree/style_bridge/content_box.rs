@@ -160,11 +160,12 @@ fn sync_node_text_context_inner(
         return inner.layout_engine.set_text_context(taffy_node, None);
     }
     let composed = crate::view_tree::text_edit::compose_node_display_and_ime_ranges(inner, node_id);
-    let placeholder = inner
-        .text_edit(node_id)
-        .map_or("", |e| e.placeholder.as_str());
-    let effective_text = if composed.display_string.is_empty() && !placeholder.is_empty() {
-        placeholder.to_string()
+    let effective_raw = if composed.display_string.is_empty() {
+        inner
+            .text_edit(node_id)
+            .filter(|e| !e.placeholder.is_empty())
+            .map(|e| e.placeholder.clone())
+            .unwrap_or_default()
     } else {
         composed.display_string
     };
@@ -173,7 +174,7 @@ fn sync_node_text_context_inner(
         role.is_text_editable() || matches!(role, SemanticRole::Button | SemanticRole::ComboBox);
     let rich_spans = inner.dom.sparse().rich_spans.get(&node_id).cloned();
     let has_rich = rich_spans.as_ref().is_some_and(|s| !s.is_empty());
-    if effective_text.is_empty() && !has_rich && !min_line_height {
+    if effective_raw.is_empty() && !has_rich && !min_line_height {
         return inner.layout_engine.set_text_context(taffy_node, None);
     }
     // `taffy::TaffyTree::set_node_context` unconditionally marks the node dirty.
@@ -195,7 +196,7 @@ fn sync_node_text_context_inner(
         return false;
     }
     let ctx = krui_layout::TextContext {
-        text: effective_text,
+        text: inner.style.intern_text(&effective_raw),
         text_style: effective_node_text_style(role, style.text),
         min_line_height,
         single_line,

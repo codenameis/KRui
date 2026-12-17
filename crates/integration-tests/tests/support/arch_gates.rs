@@ -29,7 +29,7 @@ const FORBIDDEN_SERVICE_IDENTS: &[&str] = &[
 const SHOWCASE_MAX_FILE_LINES: usize = 500;
 const SHOWCASE_MAX_FN_LINES: usize = 60;
 
-pub(super) fn verify_all_six_static_gates(root: &Path) {
+pub(super) fn verify_all_six_static_gates(root: &Path) -> Vec<String> {
     let mut violations = Vec::new();
     check_gate1_no_legacy_state(root, &mut violations);
     check_gate2_ui_pure_components(root, &mut violations);
@@ -37,11 +37,7 @@ pub(super) fn verify_all_six_static_gates(root: &Path) {
     check_gate4_showcase_private_state_mods(root, &mut violations);
     check_gate5_showcase_services_purity(root, &mut violations);
     check_gate6_showcase_cleanliness(root, &mut violations);
-    assert!(
-        violations.is_empty(),
-        "Slim #[state_holder] static architectural gate(s) failed:\n{}",
-        violations.join("\n")
-    );
+    violations
 }
 
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -318,9 +314,6 @@ fn check_gate4_showcase_private_state_mods(root: &Path, violations: &mut Vec<Str
     let mut files = Vec::new();
     collect_rs_files(&root.join("apps/showcase/src/features"), &mut files);
     for path in files {
-        if path.file_name().and_then(|n| n.to_str()) != Some("mod.rs") {
-            continue;
-        }
         let rel = rel_display(root, &path);
         let (_, ast) = parse_ast(root, &path);
         PrivateStateModVisitor {

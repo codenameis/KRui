@@ -146,8 +146,10 @@ fn a_fix_4_unsafe_guardrail_forbid_everywhere_and_android_ffi_budget() {
     let root = root_buf.as_path();
     helpers::verify_crate_forbid_unsafe(&root.join("src/lib.rs"));
     helpers::verify_crate_forbid_unsafe(&root.join("apps/showcase/src/main.rs"));
-    helpers::verify_crate_forbid_unsafe(&root.join("apps/showcase/src/bin/krui-showcase-wasm.rs"));
-    helpers::verify_crate_forbid_unsafe(&root.join("src/bin/krui-bench.rs"));
+    helpers::verify_crate_forbid_unsafe(
+        &root.join("apps/showcase/src/bin/krui-showcase-wasm/main.rs"),
+    );
+    helpers::verify_crate_forbid_unsafe(&root.join("src/bin/krui-bench/main.rs"));
     for entry in std::fs::read_dir(root.join("crates")).unwrap().flatten() {
         let crate_dir = entry.path();
         if !crate_dir.is_dir() {
@@ -481,16 +483,26 @@ fn collect_legacy_mod_rs_files(dir: &Path, out: &mut Vec<String>) {
 
 #[test]
 fn slim_state_holder_six_static_architectural_gates_hold() {
-    arch_gates::verify_all_six_static_gates(&krui_integration_tests::workspace_root());
+    let violations =
+        arch_gates::verify_all_six_static_gates(&krui_integration_tests::workspace_root());
+    assert!(
+        violations.is_empty(),
+        "Slim #[state_holder] static architectural gate(s) failed:\n{}",
+        violations.join("\n")
+    );
 }
 
 #[test]
 fn module_boundary_invariants_hold_for_view_tree_and_ui_crate() {
     let root_buf = krui_integration_tests::workspace_root();
     let root = root_buf.as_path();
-    let view_tree_mod = root.join("crates/core/src/view_tree/mod.rs");
-    let src = std::fs::read_to_string(&view_tree_mod).expect("read view_tree/mod.rs");
-    let ast = syn::parse_file(&src).expect("syn parse view_tree/mod.rs");
+    let view_tree_rs = root.join("crates/core/src/view_tree.rs");
+    assert!(
+        !root.join("crates/core/src/view_tree/mod.rs").exists(),
+        "Legacy crates/core/src/view_tree/mod.rs is forbidden"
+    );
+    let src = std::fs::read_to_string(&view_tree_rs).expect("read view_tree.rs");
+    let ast = syn::parse_file(&src).expect("syn parse view_tree.rs");
 
     let mut inner_fields: Option<Vec<String>> = None;
     let mut public_mods = Vec::new();
@@ -510,7 +522,7 @@ fn module_boundary_invariants_hold_for_view_tree_and_ui_crate() {
             }
         }
     }
-    let fields = inner_fields.expect("ViewTreeInner struct must exist in view_tree/mod.rs");
+    let fields = inner_fields.expect("ViewTreeInner struct must exist in view_tree.rs");
     assert!(
         fields.len() <= MAX_VIEW_TREE_INNER_FIELDS,
         "ViewTreeInner exceeded {MAX_VIEW_TREE_INNER_FIELDS} fields ({}): [{}] (place new state in owning subsystems)",
@@ -521,7 +533,7 @@ fn module_boundary_invariants_hold_for_view_tree_and_ui_crate() {
     assert_eq!(
         public_mods,
         vec!["static_ir".to_string()],
-        "crates/core/src/view_tree/mod.rs must expose only `pub mod static_ir;`"
+        "crates/core/src/view_tree.rs must expose only `pub mod static_ir;`"
     );
 
     let mut legacy_mod_rs = Vec::new();

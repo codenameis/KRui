@@ -159,16 +159,26 @@ fn ggx_specular_and_rim(n: [f32; 3], view: [f32; 3], n_dot_k: f32, mat: StudioMa
     (ggx + rim) * mat.specular
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct SurfaceOverlayInput {
+    pub(crate) t: f32,
+    pub(crate) uv: [f32; 2],
+    pub(crate) dt_dxy: [f32; 2],
+    pub(crate) duv_dxy: [f32; 2],
+    pub(crate) grid_cells: [f32; 2],
+    pub(crate) flags: ShadeFlags,
+}
+
 /// Applies smoothstep-antialiased scalar iso-contours and grid wireframe over shaded RGB.
-pub(crate) fn apply_surface_overlays(
-    mut rgb: [u8; 3],
-    t: f32,
-    uv: [f32; 2],
-    dt_dxy: [f32; 2],
-    duv_dxy: [f32; 2],
-    grid_cells: [f32; 2],
-    flags: ShadeFlags,
-) -> [u8; 3] {
+pub(crate) fn apply_surface_overlays(mut rgb: [u8; 3], input: SurfaceOverlayInput) -> [u8; 3] {
+    let SurfaceOverlayInput {
+        t,
+        uv,
+        dt_dxy,
+        duv_dxy,
+        grid_cells,
+        flags,
+    } = input;
     if flags.has(ShadeFlags::CONTOURS) {
         let grad = (dt_dxy[0].hypot(dt_dxy[1]) * CONTOUR_LEVELS).max(0.015);
         let scaled = t * CONTOUR_LEVELS;

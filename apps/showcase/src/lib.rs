@@ -8,6 +8,9 @@
 )]
 
 pub mod features;
+pub mod frame_driver;
+#[cfg(any(feature = "desktop", feature = "web-gpu-3d"))]
+pub mod mesh_obj;
 pub mod orbit_camera;
 pub mod services;
 

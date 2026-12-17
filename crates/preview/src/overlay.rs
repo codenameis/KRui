@@ -1,7 +1,7 @@
 //! Non-blocking TCP client (`PreviewTcpClient`) and visual overlay composition re-exports.
 
 pub use crate::overlay_draw::decorate_preview_paint_scene;
-pub(crate) use crate::overlay_draw::decorate_tree_with_engine;
+pub(crate) use crate::overlay_draw::{decorate_tree_with_engine, PreviewDecorateOpts};
 
 use crate::panel_wire::{PanelInputEvent, StudioCommand};
 use crate::protocol::{
@@ -73,6 +73,14 @@ impl PreviewTcpClient {
         })
     }
 
+    /// Waits up to `timeout` until socket bytes or buffered data are ready on a non-blocking client.
+    pub fn wait_readable(&self, timeout: Duration) -> bool {
+        match &self.transport {
+            ClientTransport::NonBlocking(conn) => conn.wait_readable(timeout),
+            _ => false,
+        }
+    }
+
     /// Returns `true` when background blocking TCP reader/writer threads are driving wakeups.
     pub fn has_wakeup_listener(&self) -> bool {
         matches!(self.transport, ClientTransport::Background { .. })
@@ -101,7 +109,7 @@ impl PreviewTcpClient {
         let _ = reader_stream.set_read_timeout(Some(Duration::from_millis(40)));
         let stop = Arc::new(AtomicBool::new(false));
         let stop_reader = Arc::clone(&stop);
-        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (cmd_tx, cmd_rx) = mpsc::sync_channel(64);
         let (out_tx, out_rx) = mpsc::sync_channel::<Vec<u8>>(32);
         let reader_handle =
             spawn_preview_reader_thread(reader_stream, read_buf, stop_reader, cmd_tx, wakeup);
@@ -140,10 +148,12 @@ impl PreviewTcpClient {
             tree,
             scene,
             &mut self.overlay_text_engine,
-            compile_error,
-            self.overlays,
-            self.device_frame,
-            last_frame_us,
+            PreviewDecorateOpts {
+                compile_error,
+                overlays: self.overlays,
+                device_frame: self.device_frame,
+                last_frame_us,
+            },
         );
     }
 
@@ -465,7 +475,7 @@ fn spawn_preview_reader_thread(
     mut reader_stream: TcpStream,
     mut read_buf: Vec<u8>,
     stop: Arc<AtomicBool>,
-    cmd_tx: mpsc::Sender<io::Result<PreviewCommand>>,
+    cmd_tx: mpsc::SyncSender<io::Result<PreviewCommand>>,
     wakeup: impl Fn() + Send + 'static,
 ) -> JoinHandle<()> {
     std::thread::spawn(move || loop {
@@ -491,21 +501,22 @@ fn spawn_preview_reader_thread(
 impl Drop for PreviewTcpClient {
     fn drop(&mut self) {
         if let ClientTransport::Background {
+            cmd_rx,
             out_tx,
             stop,
             shutdown_stream,
             reader_handle,
             writer_handle,
-            ..
-        } = &mut self.transport
+        } = std::mem::replace(&mut self.transport, ClientTransport::Closed)
         {
             stop.store(true, Ordering::Release);
-            let _ = out_tx.take();
+            drop(cmd_rx);
+            drop(out_tx);
             let _ = shutdown_stream.shutdown(Shutdown::Both);
-            if let Some(h) = reader_handle.take() {
+            if let Some(h) = reader_handle {
                 let _ = h.join();
             }
-            if let Some(h) = writer_handle.take() {
+            if let Some(h) = writer_handle {
                 let _ = h.join();
             }
         }

@@ -179,6 +179,7 @@ impl EngineSession {
 
     /// Creates an isolated `EngineSession` sharing an existing `Arc<krui_renderer::GpuContext>`
     /// (falling back to `fallback_preference` when `gpu_context` is `None`).
+    #[cfg(feature = "gpu")]
     pub fn new_isolated_with_shared_gpu(
         width: u32,
         height: u32,
@@ -257,14 +258,20 @@ impl EngineSession {
         let tree = &mut self.tree;
         self.reactive_session.enter(|| {
             let action = tree.dispatch_routed_key(key_info, mods, repeat);
-            crate::window_helpers::apply_key_action(tree, action)
+            crate::window_helpers::key_action::apply_key_action(tree, action)
         })
     }
 
-    /// Returns the shared `Arc<GpuContext>` if the active renderer is backed by `wgpu`.
+    /// Returns the shared `Arc<GpuContext>`, initializing lazily if running in Hybrid mode.
     #[cfg(feature = "gpu")]
     pub fn gpu_context(&self) -> Option<Arc<GpuContext>> {
         self.renderer.gpu_context()
+    }
+
+    /// Ensures `wgpu` is initialized and immediately promotes Hybrid sessions to `WgpuRenderer`.
+    #[cfg(feature = "gpu")]
+    pub fn ensure_gpu_context(&mut self) -> Option<Arc<GpuContext>> {
+        self.renderer.ensure_gpu_context()
     }
 
     /// Registers an external host `wgpu::TextureView` for [`ExternalTextureId`] slots.

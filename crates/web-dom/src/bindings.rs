@@ -50,7 +50,7 @@ impl WebDomTree {
         }
         for span_spec in spans {
             let span_id = self.inner.borrow_mut().backend.create_element("span");
-            self.record_created_node(span_id, Some(id), "span", false, None);
+            self.record_created_node(span_id, Some(id), false, None);
             let css = format_rich_span_css(&span_spec);
             let mut guard = self.inner.borrow_mut();
             guard.backend.set_inline_style(span_id, &css);
@@ -210,7 +210,7 @@ impl WebDomTree {
         }
         guard.backend.append_child(Some(id), opt_id);
         drop(guard);
-        self.record_created_node(opt_id, Some(id), "option", false, None);
+        self.record_created_node(opt_id, Some(id), false, None);
     }
 
     /// Reactively binds `<option>` children inside `<select>` `id`.

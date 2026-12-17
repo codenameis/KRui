@@ -233,6 +233,12 @@ impl AsyncControlSlot {
         true
     }
 
+    pub(crate) fn finish_if_live(&self, gen: u64) -> Option<ScopeId> {
+        is_scope_alive(self.owner_scope)
+            .then(|| self.finish_generation(gen).then_some(self.owner_scope))
+            .flatten()
+    }
+
     pub(crate) fn cancel_current(&self) -> Option<(u64, CancelPayload)> {
         let mut guard = self.lock_inner();
         if guard.disposed {
@@ -315,10 +321,14 @@ pub(crate) fn spawn_cancellable_oneshot<O, OnComplete, OnAbort>(
     slot.install_abort(gen, join.abort_handle());
 }
 
+/// Runs `f` inside `owner_scope` within a glitch-free `batch` when `owner_scope` was already verified live.
+pub(crate) fn run_owner_batch(owner_scope: ScopeId, f: impl FnOnce()) {
+    Scope::from_id(owner_scope).run(|| batch(f));
+}
+
 /// Runs `f` inside `owner_scope` within a glitch-free `batch` when `owner_scope` is still alive.
 pub(crate) fn run_in_live_owner_batch(owner_scope: ScopeId, f: impl FnOnce()) {
-    if !is_scope_alive(owner_scope) {
-        return;
+    if is_scope_alive(owner_scope) {
+        run_owner_batch(owner_scope, f);
     }
-    Scope::from_id(owner_scope).run(|| batch(f));
 }

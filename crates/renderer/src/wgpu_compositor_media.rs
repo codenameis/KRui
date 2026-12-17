@@ -4,12 +4,14 @@ use crate::dual_atlas::AtlasPackError;
 use crate::gpu_context::SharedGpuAtlas;
 use crate::sdf_instance::SdfQuadInstance;
 use crate::tessellate::compute_physical_scissor;
-use crate::wgpu_compositor::{
+use crate::wgpu_compositor::frame_resources::{
     ActiveLayer, AuxBinding, LayerSlotKind, PassDrawItem, RecordCounters, RecordEnv,
     WgpuFrameResources,
 };
 use crate::wgpu_compositor_emit::pop_layer_into_parent;
-use crate::wgpu_compositor_exec::submit_recorded_segment_with_scissor;
+use crate::wgpu_compositor_exec::{
+    submit_recorded_segment_with_scissor, SegmentSubmitPhase, SubmitTarget,
+};
 use krui_core::ImageSource;
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color};
@@ -362,8 +364,7 @@ impl WgpuFrameResources {
 
     #[expect(
         clippy::too_many_arguments,
-        clippy::expect_used,
-        reason = "Internal helper holds one GPU atlas lock across the glyph run and retries on page full"
+        reason = "Internal helper takes explicit glyph emission parameters without wrapper structs"
     )]
     pub(crate) fn emit_text_glyphs(
         &mut self,
@@ -381,7 +382,7 @@ impl WgpuFrameResources {
         if opacity <= 0.0 || glyphs.is_empty() {
             return;
         }
-        let mut atlas_guard = Some(env.ctx.atlas.lock().expect("atlas mutex"));
+        let mut atlas_guard = Some(crate::gpu_context::lock_unpoisoned(&env.ctx.atlas));
         for g in glyphs {
             if !counters.try_reserve(4, 6, &env.limits) {
                 break;
@@ -420,7 +421,6 @@ impl WgpuFrameResources {
         }
     }
 
-    #[expect(clippy::expect_used, reason = "Internal GPU atlas mutex invariant")]
     fn pack_glyph_with_guard<'a>(
         &mut self,
         atlas_guard: &mut Option<MutexGuard<'a, SharedGpuAtlas>>,
@@ -428,8 +428,7 @@ impl WgpuFrameResources {
         env: &RecordEnv<'a>,
     ) -> Option<crate::dual_atlas::GlyphSlot> {
         let first_try = atlas_guard
-            .as_mut()
-            .expect("atlas mutex guard")
+            .get_or_insert_with(|| crate::gpu_context::lock_unpoisoned(&env.ctx.atlas))
             .packer
             .try_pack_glyph(cache_key, w, h, is_color, raw);
         match first_try {
@@ -440,15 +439,17 @@ impl WgpuFrameResources {
                 submit_recorded_segment_with_scissor(
                     self,
                     env.ctx,
-                    env.out_view,
-                    env.out_format,
-                    env.vp_size,
+                    SubmitTarget {
+                        view: env.out_view,
+                        format: env.out_format,
+                        vp_size: env.vp_size,
+                    },
                     env.use_swapchain_scene,
-                    false,
+                    SegmentSubmitPhase::Intermediate,
                     env.root_scissor,
                 );
                 self.segment.clear();
-                let mut next_guard = env.ctx.atlas.lock().expect("atlas mutex");
+                let mut next_guard = crate::gpu_context::lock_unpoisoned(&env.ctx.atlas);
                 let _ = next_guard.packer.evict_oldest_page(is_color);
                 let retry = next_guard
                     .packer

@@ -1,7 +1,7 @@
 //! Reusable `ClipMaskCache` with dirty-row clearing and interior-unclipped bounding checks
 //! for `TinySkiaRenderer`.
 
-use super::tiny_skia_shapes::build_skia_round_rect_4;
+use super::tiny_skia_prim::build_skia_round_rect_4;
 use crate::radii::effective_radii_4;
 use krui_layout::LayoutRect;
 
@@ -37,8 +37,7 @@ impl ClipMaskCache {
 
     pub fn get_or_build_4(
         &mut self,
-        w: u32,
-        h: u32,
+        (w, h): (u32, u32),
         clip: Option<LayoutRect>,
         clip_radius: f32,
         clip_radii: [f32; 4],

@@ -1,7 +1,0 @@
-{
-  "consecutive_failures": 3,
-  "last_head_oid": "9854602255573ed8b163f6a819019b4266abd854",
-  "last_tree_sha256": "ff6e4d28ea669a32b174201d3e3865eff57542dc9510fe281622ee17b57134b0",
-  "last_failed_rule": "ARCH-001",
-  "escalated": false
-}

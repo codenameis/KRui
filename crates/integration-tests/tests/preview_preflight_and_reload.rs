@@ -350,27 +350,37 @@ fn b_fix_2_atomic_preflight_rollback_preserves_tree_and_reactivity_on_any_invali
 }
 
 fn verify_tcp_client_preflight_failure_response(tree: &mut ViewTree) {
+    use std::time::{Duration, Instant};
+
     let mut server = preview::PreviewTcpServer::bind("127.0.0.1:0").expect("bind test tcp server");
     let addr = server.local_addr().to_string();
     let mut client = preview::PreviewTcpClient::connect(&addr).expect("connect tcp client");
-    std::thread::sleep(std::time::Duration::from_millis(15));
-    server.accept_pending();
+    assert!(server.wait_for_accept(Duration::from_secs(2)));
 
     let bad_ir = preview::encode_compiled_document(
         &compile_krui_source(r#"<div><span>{vm.does_not_exist}</span></div>"#).unwrap(),
     )
     .expect("encode bad_ir");
     server.broadcast(&preview::PreviewCommand::Reload(bad_ir));
-    std::thread::sleep(std::time::Duration::from_millis(15));
 
     let mut compile_err = None;
     let mut reload_cnt = 0;
-    assert!(client.poll(tree, &mut compile_err, &mut reload_cnt));
+    let mut polled = false;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && compile_err.is_none() {
+        let _ = client.wait_readable(Duration::from_millis(50));
+        polled |= client.poll(tree, &mut compile_err, &mut reload_cnt);
+    }
+    assert!(polled);
     assert!(compile_err.is_some());
     assert_eq!(reload_cnt, 0);
 
-    std::thread::sleep(std::time::Duration::from_millis(15));
-    let responses = server.poll_responses();
+    let mut responses = Vec::new();
+    let resp_deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < resp_deadline && responses.is_empty() {
+        let _ = server.wait_for_client_readable(Duration::from_millis(50));
+        responses.extend(server.poll_responses());
+    }
     assert_eq!(responses.len(), 1);
     assert!(matches!(&responses[0], preview::PreviewResponse::Error(_)));
 }

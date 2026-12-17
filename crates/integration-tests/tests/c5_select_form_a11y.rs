@@ -66,7 +66,16 @@ fn select_keyboard_and_option_value() {
     assert!(tree.dispatch_cursor_home() && role_val.get() == "design");
     assert!(tree.dispatch_cursor_end() && role_val.get() == "pm");
 
-    let (sx, sy) = center_of(&tree, sel_id);
+    assert_select_popup_open_pick_and_dismiss(&mut tree, sel_id, role_val, committed_role);
+}
+
+fn assert_select_popup_open_pick_and_dismiss(
+    tree: &mut ViewTree,
+    sel_id: NodeId,
+    role_val: Signal<String>,
+    committed_role: Signal<String>,
+) {
+    let (sx, sy) = center_of(tree, sel_id);
     assert!(tree.dispatch_click(sx, sy) && tree.is_select_popup_open(sel_id));
     let _ = tree.build_paint_scene(360, 220);
     let popup_rect = tree.active_select_popup_rect().expect("open popup rect");

@@ -1,6 +1,9 @@
 //! High-level data-oriented [`ChartController`] uniting 3-layer Data, Overlay, and Chrome UI.
 
-use crate::controller_ops::{build_input_handlers, draw_data_layer_pass, draw_overlay_layer_pass};
+use crate::controller_ops::{
+    build_input_handlers, draw_data_layer_pass, draw_overlay_layer_pass, format_idle_summary,
+    format_zoom_badge,
+};
 use crate::data::ChartDataset;
 use crate::ids::{MinimapMode, SeriesId, ThemePresetKind};
 use crate::pane::ChartSpec;
@@ -345,33 +348,4 @@ fn build_layer_draws(s: LayerSignals) -> (CanvasDraw, CanvasDraw) {
         );
     });
     (data_draw, overlay_draw)
-}
-
-pub(crate) fn format_zoom_badge(vp: &ViewportState) -> String {
-    let ratio = (vp.full_x_domain.span() / vp.x_domain.span().max(1e-9)).max(1.0);
-    if ratio <= 1.02 {
-        "Zoom 100%".to_string()
-    } else if ratio < 10.0 {
-        format!("Zoom {:.0}%", (ratio * 100.0).round())
-    } else {
-        format!(
-            "{:.0} bars ({ratio:.0}×)",
-            vp.x_domain.span().round().max(1.0)
-        )
-    }
-}
-
-pub(crate) fn format_idle_summary(
-    spec: &ChartSpec,
-    dataset: &ChartDataset,
-    vp: &ViewportState,
-) -> String {
-    let title = if spec.title.is_empty() {
-        "KRui Charts"
-    } else {
-        &spec.title
-    };
-    let bars = dataset.series.first().map_or(0, |s| s.len());
-    let zoom = format_zoom_badge(vp);
-    format!("{title}  |  {bars} pts  |  {zoom}")
 }

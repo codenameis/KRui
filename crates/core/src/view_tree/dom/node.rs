@@ -13,6 +13,7 @@ use krui_text::ShapedTextLayout;
 pub use krui_ui_types::{ClickBinding, ClickTarget, InputTarget};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 
 thread_local! {
     static DEFAULT_COMPILED_STYLE: Rc<CompiledStyle> = Rc::new(CompiledStyle::default());
@@ -241,7 +242,7 @@ pub(crate) struct ElementNode {
     pub(crate) style: Rc<CompiledStyle>,
     pub(crate) world_rect: LayoutRect,
     pub(crate) text: String,
-    pub(crate) cached_text_layout: Option<Box<ShapedTextLayout>>,
+    pub(crate) cached_text_layout: Option<Arc<ShapedTextLayout>>,
     pub(crate) last_shaped_key: u64,
     pub(crate) stylo_node: Option<krui_css_engine::CssNodeId>,
     pub(crate) text_stylo_node: Option<krui_css_engine::CssNodeId>,
@@ -466,10 +467,32 @@ impl ElementNode {
         self.flags.set(NodeFlags::STYLE_INITIALIZED, v);
     }
 
+    #[inline]
+    pub(crate) const fn is_quarantined(&self) -> bool {
+        self.flags.contains(NodeFlags::IS_QUARANTINED)
+    }
+
+    #[inline]
+    pub(crate) fn set_quarantined(&mut self, v: bool) {
+        self.flags.set(NodeFlags::IS_QUARANTINED, v);
+    }
+
+    #[inline]
+    pub(crate) const fn text_cache_recent(&self) -> bool {
+        self.flags.contains(NodeFlags::TEXT_CACHE_RECENT)
+    }
+
+    #[inline]
+    pub(crate) fn set_text_cache_recent(&mut self, v: bool) {
+        self.flags.set(NodeFlags::TEXT_CACHE_RECENT, v);
+    }
+
     pub(crate) fn clear_for_unmount(&mut self) -> Option<krui_layout::LayoutNodeId> {
         self.flags.set(NodeFlags::ALIVE, false);
         self.flags.set(NodeFlags::ANIMATE_FLIP, false);
         self.flags.set(NodeFlags::STYLE_INITIALIZED, false);
+        self.flags.set(NodeFlags::IS_QUARANTINED, false);
+        self.flags.set(NodeFlags::TEXT_CACHE_RECENT, false);
         self.flags.set(NodeFlags::SUBTREE_PAINT_DIRTY, true);
         self.element_id = None;
         self.style = default_compiled_style();

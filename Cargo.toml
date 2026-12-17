@@ -10,7 +10,7 @@ workspace = true
 
 [[bin]]
 name = "krui-bench"
-path = "src/bin/krui-bench.rs"
+path = "src/bin/krui-bench/main.rs"
 required-features = ["desktop"]
 
 [features]
@@ -30,7 +30,8 @@ native-engine = [
 http-assets = ["native-engine", "dep:ureq"]
 web-dom = ["dep:krui-web"]
 web-gpu-3d = ["web-dom"]
-desktop = ["native-engine", "krui-renderer/gpu", "dep:krui-winit", "dep:pollster", "dep:wgpu", "dep:winit"]
+desktop = ["native-engine", "krui-renderer/gpu", "krui-winit/gpu", "dep:krui-winit", "dep:pollster", "dep:wgpu", "dep:winit"]
+desktop-lite = ["native-engine", "dep:krui-winit", "dep:winit"]
 bevy = ["desktop", "dep:krui-bevy"]
 tray = ["desktop", "krui-winit/tray"]
 kiosk = ["native-engine"]
@@ -111,7 +112,7 @@ krui-text = { path = "crates/text" }
 krui-a11y = { path = "crates/a11y" }
 krui-core = { path = "crates/core", default-features = false }
 krui-renderer = { path = "crates/renderer", default-features = false }
-krui-winit = { path = "crates/winit" }
+krui-winit = { path = "crates/winit", default-features = false }
 krui-patterns = { path = "crates/patterns" }
 krui-preview = { path = "crates/preview" }
 krui-cli = { path = "crates/cli" }
@@ -124,13 +125,13 @@ krui = { path = ".", default-features = false }
 
 # External pinned dependencies (Section 6: minimal, auditable, pure-Rust preferred)
 taffy = { version = "0.15", default-features = false, features = ["std", "taffy_tree", "flexbox", "flexbox_balance", "grid", "block_layout", "content_size", "calc", "detailed_layout_info"] }
-cosmic-text = "0.12.1"
+cosmic-text = { version = "0.12.1", default-features = false, features = ["std", "swash"] }
 swash = "0.1.19"
 accesskit = "0.17.1"
-tiny-skia = "0.11.4"
+tiny-skia = { version = "0.11.4", default-features = false, features = ["std", "simd"] }
 lyon_tessellation = "1.0.15"
 lyon_path = "1.0.6"
-wgpu = "23.0.1"
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl"] }
 winit = "0.30.8"
 pollster = "0.4.0"
 bytemuck = { version = "1.21.0", features = ["derive"] }
@@ -166,10 +167,40 @@ opt-level = 2
 debug = 0
 
 [profile.release]
-opt-level = 3
-lto = "thin"
+opt-level = "s"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"
+
+[profile.release.package.krui-css-engine]
+opt-level = 3
+
+[profile.release.package.krui-core]
+opt-level = 3
+
+[profile.release.package.krui-layout]
+opt-level = 3
+
+[profile.release.package.krui-text]
+opt-level = 3
+
+[profile.release.package.krui-renderer]
+opt-level = 3
+
+[profile.release.package.tiny-skia]
+opt-level = 3
+
+[profile.release.package.tiny-skia-path]
+opt-level = 3
+
+[profile.release.package.cosmic-text]
+opt-level = 3
+
+[profile.release.package.swash]
+opt-level = 3
+
+[profile.release.package.taffy]
+opt-level = 3
 
 [profile.kiosk]
 inherits = "release"

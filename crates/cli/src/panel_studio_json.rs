@@ -84,6 +84,15 @@ pub fn parse_studio_cmd_json(raw: &str) -> Result<StudioCommand, String> {
                 .map(str::to_string)
                 .filter(|s| !s.is_empty()),
         }),
+        other => parse_inspector_studio_cmd(other, &map),
+    }
+}
+
+fn parse_inspector_studio_cmd(
+    cmd: &str,
+    map: &HashMap<String, JsonVal>,
+) -> Result<StudioCommand, String> {
+    match cmd {
         "setPickMode" => Ok(StudioCommand::SetPickMode {
             enabled: map
                 .get("enabled")
@@ -91,12 +100,12 @@ pub fn parse_studio_cmd_json(raw: &str) -> Result<StudioCommand, String> {
                 .unwrap_or(false),
         }),
         "hoverAt" => Ok(StudioCommand::HoverAt {
-            x: req_f32(&map, "x")?,
-            y: req_f32(&map, "y")?,
+            x: req_f32(map, "x")?,
+            y: req_f32(map, "y")?,
         }),
         "pickAt" => Ok(StudioCommand::PickAt {
-            x: req_f32(&map, "x")?,
-            y: req_f32(&map, "y")?,
+            x: req_f32(map, "x")?,
+            y: req_f32(map, "y")?,
         }),
         "selectNode" => Ok(StudioCommand::SelectNodePath {
             path_key: map
@@ -112,7 +121,7 @@ pub fn parse_studio_cmd_json(raw: &str) -> Result<StudioCommand, String> {
                 .and_then(JsonVal::as_str)
                 .map(str::to_string)
                 .filter(|s| !s.is_empty()),
-            line: req_u32(&map, "line")?,
+            line: req_u32(map, "line")?,
             column: map
                 .get("column")
                 .and_then(JsonVal::as_u32)
@@ -120,8 +129,8 @@ pub fn parse_studio_cmd_json(raw: &str) -> Result<StudioCommand, String> {
                 .max(1),
         }),
         "mutateField" => Ok(StudioCommand::MutateField {
-            path: req_str(&map, "path")?,
-            kind: req_str(&map, "kind")?,
+            path: req_str(map, "path")?,
+            kind: req_str(map, "kind")?,
             value: map
                 .get("value")
                 .map(|v| match v {
@@ -133,13 +142,13 @@ pub fn parse_studio_cmd_json(raw: &str) -> Result<StudioCommand, String> {
                 .unwrap_or_default(),
         }),
         "pushListItem" => Ok(StudioCommand::PushListItem {
-            path: req_str(&map, "path")?,
+            path: req_str(map, "path")?,
         }),
         "popListItem" => Ok(StudioCommand::PopListItem {
-            path: req_str(&map, "path")?,
+            path: req_str(map, "path")?,
         }),
         "invokeAction" => Ok(StudioCommand::InvokeAction {
-            path: req_str(&map, "path")?,
+            path: req_str(map, "path")?,
         }),
         other => Err(format!("Unknown studio command `{other}`")),
     }

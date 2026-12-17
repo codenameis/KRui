@@ -3,7 +3,7 @@
 use crate::calc_expr::CssDimValue;
 use crate::computed_style::{ComputedInherited, ComputedNodeStyle};
 use crate::StyleDamage;
-use krui_style::BoxSizing;
+use krui_style::{BoxSizing, Dimension};
 use std::rc::Rc;
 
 /// Compares all rendered/layout/text fields while ignoring inherited `--*` custom property maps.
@@ -26,7 +26,7 @@ pub(crate) fn computed_visually_eq(a: &ComputedNodeStyle, b: &ComputedNodeStyle)
 }
 
 #[inline]
-fn inherited_visually_eq(a: &ComputedInherited, b: &ComputedInherited) -> bool {
+pub(crate) fn inherited_visually_eq(a: &ComputedInherited, b: &ComputedInherited) -> bool {
     a.color == b.color
         && a.text == b.text
         && a.font_size_px == b.font_size_px
@@ -49,9 +49,19 @@ pub(crate) fn pseudos_visibly_differ(
 }
 
 fn is_fixed_border_box(s: &ComputedNodeStyle) -> bool {
-    s.layout.box_sizing == BoxSizing::BorderBox
-        && !matches!(s.deferred.width, CssDimValue::Auto | CssDimValue::None)
-        && !matches!(s.deferred.height, CssDimValue::Auto | CssDimValue::None)
+    if s.layout.box_sizing != BoxSizing::BorderBox {
+        return false;
+    }
+    match s.deferred.as_deref() {
+        Some(d) => {
+            !matches!(d.width, CssDimValue::Auto | CssDimValue::None)
+                && !matches!(d.height, CssDimValue::Auto | CssDimValue::None)
+        }
+        None => {
+            !matches!(s.layout.width, Dimension::Auto)
+                && !matches!(s.layout.height, Dimension::Auto)
+        }
+    }
 }
 
 fn layout_change_requires_relayout(

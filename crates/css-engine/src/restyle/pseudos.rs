@@ -3,7 +3,7 @@ use super::sharing::StyleSharingCache;
 use super::RestyleStore;
 use crate::atoms::AtomPool;
 use crate::computed_style::{pseudo_idx, ComputedInherited, ComputedNodeStyle};
-use crate::dom::DomArena;
+use crate::dom::{DomArena, DomSlot};
 use crate::rule_index::RuleIndex;
 use crate::selector_match::MatchCache;
 use crate::{DeviceConfig, PseudoElementKind, RestyleReport, StyleDamage};
@@ -18,6 +18,7 @@ impl RestyleFlags {
     const FORCE_ALL: u8 = 1 << 0;
     const PARENT_INH: u8 = 1 << 1;
     const CHILD_BLOCKIFY: u8 = 1 << 2;
+    const PARENT_VARS_ONLY: u8 = 1 << 3;
 
     #[inline]
     pub(super) const fn from_force(force: bool) -> Self {
@@ -40,6 +41,11 @@ impl RestyleFlags {
     }
 
     #[inline]
+    pub(super) const fn parent_vars_only(self) -> bool {
+        (self.0 & Self::PARENT_VARS_ONLY) != 0
+    }
+
+    #[inline]
     pub(super) const fn with_parent_inh(self, inh: bool) -> Self {
         let bits = if inh {
             self.0 | Self::PARENT_INH
@@ -58,6 +64,16 @@ impl RestyleFlags {
         };
         Self(bits)
     }
+
+    #[inline]
+    pub(super) const fn with_parent_vars_only(self, vars_only: bool) -> Self {
+        let bits = if vars_only {
+            self.0 | Self::PARENT_VARS_ONLY
+        } else {
+            self.0 & !Self::PARENT_VARS_ONLY
+        };
+        Self(bits)
+    }
 }
 
 pub(super) struct RestylePassCtx<'a, 'b> {
@@ -70,6 +86,7 @@ pub(super) struct RestylePassCtx<'a, 'b> {
     pub(super) match_cache: MatchCache,
     pub(super) sharing: StyleSharingCache,
     pub(super) text_slot_cache: HashMap<usize, Rc<ComputedNodeStyle>>,
+    pub(super) vars_only_cache: HashMap<(usize, usize), Rc<ComputedNodeStyle>>,
 }
 
 impl RestyleStore {
@@ -143,7 +160,7 @@ pub(super) fn compute_child_blockify(
 }
 
 pub(super) fn node_has_element_children(dom: &DomArena, idx: usize) -> bool {
-    let mut child = dom.slots.get(idx).and_then(|s| s.first_child);
+    let mut child = dom.slots.get(idx).and_then(DomSlot::first_child);
     while let Some(c_idx) = child {
         let Some(slot) = dom.slots.get(c_idx as usize) else {
             break;
@@ -151,7 +168,7 @@ pub(super) fn node_has_element_children(dom: &DomArena, idx: usize) -> bool {
         if slot.is_alive() && slot.is_element() {
             return true;
         }
-        child = slot.next_sibling;
+        child = slot.next_sibling();
     }
     false
 }

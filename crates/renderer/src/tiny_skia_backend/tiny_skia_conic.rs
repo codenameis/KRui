@@ -1,5 +1,6 @@
 //! CSS `conic-gradient(...)` rasterization parity for `TinySkiaRenderer`.
 
+use super::tiny_skia_prim::SkiaPaintCtx;
 use krui_core::ResolvedConicGradient;
 use krui_layout::LayoutRect;
 use krui_style::sample_premul_rgba;
@@ -13,10 +14,13 @@ pub(super) fn fill_conic_gradient_skia(
     outer_path: &tiny_skia::Path,
     rect: LayoutRect,
     cg: ResolvedConicGradient,
-    opacity: f32,
-    skia_tx: tiny_skia::Transform,
-    mask: Option<&tiny_skia::Mask>,
+    ctx: SkiaPaintCtx<'_>,
 ) {
+    let SkiaPaintCtx {
+        opacity,
+        tx: skia_tx,
+        mask,
+    } = ctx;
     if rect.width <= 0.0 || rect.height <= 0.0 || opacity <= 0.0 {
         return;
     }

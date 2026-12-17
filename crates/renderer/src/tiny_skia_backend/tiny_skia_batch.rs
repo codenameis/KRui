@@ -1,7 +1,8 @@
 //! Batched 2D chart primitive rasterization for `TinySkiaRenderer`.
 
-use super::tiny_skia_canvas::build_skia_gradient_shader;
-use super::tiny_skia_shapes::{fill_skia_path, stroke_skia_path_styled, to_skia_color};
+use super::tiny_skia_prim::{
+    build_skia_gradient_shader, fill_skia_path, stroke_skia_path_styled, to_skia_color,
+};
 use krui_core::{
     BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasLineCap, CanvasLineJoin,
     CanvasMarkerShape, CanvasStrokePaint,

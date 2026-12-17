@@ -19,11 +19,14 @@ use crate::view_tree::media_nodes::invoke_post_activation_actions;
 use crate::view_tree::node::{is_node_text_selectable, FocusOrigin};
 use crate::view_tree::paint_text_decorations::apply_text_selection_drag;
 use crate::view_tree::pointer_capture::{run_pointer_down, SelectionGranularity};
-use crate::view_tree::pointer_events::{build_pointer_event_for_node, PointerButton, PointerEvent};
+use crate::view_tree::pointer_events::{
+    build_pointer_event_for_node, PointerButton, PointerEvent, PointerEventMeta,
+};
 use crate::view_tree::scroll::apply_scrollbar_pointer_drag;
 use crate::view_tree::select_popup::{
     close_select_popup, commit_select_option_index, hit_select_popup_row,
 };
+use crate::view_tree::text_selection_granularity::{ClickSelectionBehavior, ClickSelectionRequest};
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_signals::batch;
@@ -152,9 +155,11 @@ fn take_pointer_up_callback(
                 nid,
                 (x, y),
                 (0.0, 0.0),
-                PointerButton::Primary,
-                1,
-                mods,
+                PointerEventMeta {
+                    button: PointerButton::Primary,
+                    click_count: 1,
+                    mods,
+                },
             );
             inner
                 .listeners(nid)?
@@ -228,9 +233,11 @@ fn apply_hit_pointer_down_opts(
             nid,
             (x, y),
             (0.0, 0.0),
-            PointerButton::Primary,
-            click_count,
-            mods,
+            PointerEventMeta {
+                button: PointerButton::Primary,
+                click_count,
+                mods,
+            },
         )
     });
     inner.mark_dirty();
@@ -251,16 +258,23 @@ fn apply_hit_local_pointer_down(
         inner.interaction.set_selecting_node(Some(nid));
         return act;
     }
+    let behavior = if !selectable {
+        ClickSelectionBehavior::CaretOnly
+    } else if sel_all {
+        ClickSelectionBehavior::SelectAllOnSingleClick
+    } else {
+        ClickSelectionBehavior::Selectable
+    };
     apply_click_caret_and_selection_opts(
         inner,
         nid,
-        lx,
-        ly,
-        rect,
-        selectable,
-        sel_all,
-        same_owner_for_shift,
-        click_count,
+        ClickSelectionRequest {
+            local_xy: (lx, ly),
+            local_rect: rect,
+            behavior,
+            preserve_shift: same_owner_for_shift,
+            click_count,
+        },
     );
     None
 }

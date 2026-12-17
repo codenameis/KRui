@@ -1,8 +1,11 @@
 //! 4× RGSS MSAA triangle setup, centroid barycentric interpolation, and linear PBR fragment shading.
 
-use crate::raster3d::{RasterBuffer3d, TriShadeOpts, TriVert3d, MASK_ALL_SAMPLES, RGSS_OFFSETS};
+use crate::raster3d::{
+    MsaaFragment, RasterBuffer3d, TriShadeOpts, TriVert3d, MASK_ALL_SAMPLES, RGSS_OFFSETS,
+};
 use crate::shading3d::{
     apply_bar_bevel, apply_surface_overlays, norm3, shade_studio_pbr, ShadeFlags, StudioMaterial,
+    SurfaceOverlayInput,
 };
 
 impl RasterBuffer3d {
@@ -79,7 +82,16 @@ impl RasterBuffer3d {
         }
         let bc = setup.centroid_bary(edges, pass_mask);
         let rgba = shade_tri_fragment(&setup.v, bc, opts, dt_dxy, duv_dxy, normal_var);
-        self.commit_msaa_pixel(idx, pass_mask, z_vals, min_z, rgba, opts.pick_id);
+        self.commit_msaa_pixel(
+            idx,
+            MsaaFragment {
+                pass_mask,
+                z_vals,
+                min_z,
+                rgba,
+                pick_id: opts.pick_id,
+            },
+        );
     }
 }
 
@@ -323,7 +335,17 @@ fn shade_tri_fragment(
         bc[0] * v[0].uv[0] + bc[1] * v[1].uv[0] + bc[2] * v[2].uv[0],
         bc[0] * v[0].uv[1] + bc[1] * v[1].uv[1] + bc[2] * v[2].uv[1],
     ];
-    rgb = apply_surface_overlays(rgb, t, uv, dt_dxy, duv_dxy, opts.grid_cells, opts.flags);
+    rgb = apply_surface_overlays(
+        rgb,
+        SurfaceOverlayInput {
+            t,
+            uv,
+            dt_dxy,
+            duv_dxy,
+            grid_cells: opts.grid_cells,
+            flags: opts.flags,
+        },
+    );
     if opts.flags.has(ShadeFlags::BEVEL) {
         rgb = apply_bar_bevel(rgb, n_two, uv, duv_dxy);
     }

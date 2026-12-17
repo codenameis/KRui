@@ -212,6 +212,13 @@ fn english_channel_deduplication_and_double_l_typing() {
         "Repeated 'l' when IME is disabled must produce 'll'"
     );
 
+    assert_ime_enabled_dedup_and_preedit_commit(&mut session, text_sig);
+}
+
+fn assert_ime_enabled_dedup_and_preedit_commit(
+    session: &mut EngineSession,
+    text_sig: Signal<String>,
+) {
     // 2. IME enabled (`ime_enabled()`): both `KeyEvent.text` and `Ime::Commit` arrive for the same key press ->
     // `dispatch_key_text` is ignored while `ime_state.enabled` is true, and `ime_commit` inserts once.
     // Even if the user types the same character twice (`"l"`, `"l"`), both commits succeed!

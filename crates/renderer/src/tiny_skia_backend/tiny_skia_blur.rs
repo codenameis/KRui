@@ -1,6 +1,6 @@
 //! Multiscale separable box-blur, fixed-point bilinear upsampling, and CPU `backdrop-filter: blur()` compositing.
 
-use super::tiny_skia_effects::{
+use super::tiny_skia_prim::{
     project_aabb, row_linear_inner_skip, sd_round_rect_prenorm, smoothstep, SkiaBoxEffectCtx,
 };
 use krui_style::Affine2;
@@ -18,12 +18,9 @@ fn compute_blur_bounds(ctx: &SkiaBoxEffectCtx<'_>, pw: i32, ph: i32) -> Option<B
     let px_scale = 0.5 * (inv.a.hypot(inv.b) + inv.c.hypot(inv.d)).max(1e-4);
     let aabb = project_aabb(
         ctx.scaled_transform,
-        lcx,
-        lcy,
-        hw + 2.0 * px_scale,
-        hh + 2.0 * px_scale,
-        pw,
-        ph,
+        (lcx, lcy),
+        (hw + 2.0 * px_scale, hh + 2.0 * px_scale),
+        (pw, ph),
     )?;
     Some(BlurBounds {
         inv,
@@ -72,8 +69,13 @@ pub(super) fn render_backdrop_blur_skia(
     blend_blurred_backdrop_aabb(
         pixmap,
         ctx,
-        &blurred,
-        (sx0, sy0, bw, bh, ds),
+        BlurredSubPixmap {
+            data: &blurred,
+            origin: (sx0, sy0),
+            width: bw,
+            height: bh,
+            ds,
+        },
         inv,
         (x0, y0, x1, y1),
         0.5 * px_scale,
@@ -119,15 +121,30 @@ fn is_sub_pixmap_uniform(
     true
 }
 
+#[derive(Clone, Copy)]
+struct BlurredSubPixmap<'a> {
+    data: &'a [u8],
+    origin: (i32, i32),
+    width: usize,
+    height: usize,
+    ds: usize,
+}
+
 fn blend_blurred_backdrop_aabb(
     pixmap: &mut tiny_skia::Pixmap,
     ctx: &SkiaBoxEffectCtx<'_>,
-    sub: &[u8],
-    (sx0, sy0, bw, bh, ds): (i32, i32, usize, usize, usize),
+    sub_pix: BlurredSubPixmap<'_>,
     inv: Affine2,
     (x0, y0, x1, y1): (i32, i32, i32, i32),
     aa: f32,
 ) {
+    let BlurredSubPixmap {
+        data: sub,
+        origin: (sx0, sy0),
+        width: bw,
+        height: bh,
+        ds,
+    } = sub_pix;
     let pw = pixmap.width() as i32;
     let (hw, hh) = (0.5 * ctx.rect.width, 0.5 * ctx.rect.height);
     let (lcx, lcy) = (ctx.rect.x + hw, ctx.rect.y + hh);

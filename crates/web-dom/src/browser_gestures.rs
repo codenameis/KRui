@@ -1,6 +1,6 @@
 //! Browser DOM pointer + trackpad gesture bridge backed by shared [`MultiTouchRecognizer`].
 
-use super::browser_events::{
+use super::browser_events::dom_listener::{
     mods_from_mouse, mods_from_pointer, read_local_xy, wheel_delta_scale, ListenerClosure,
     RegisteredListener,
 };

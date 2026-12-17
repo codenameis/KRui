@@ -100,14 +100,32 @@ struct InFlightFuture<T> {
 type ActiveFutureSlot<T> = Rc<RefCell<Option<InFlightFuture<T>>>>;
 type LocalWakeSlot = Rc<RefCell<Option<Waker>>>;
 
-struct CancellableResourceFuture<T: 'static> {
+struct ResourceRuntime<T: 'static> {
     owner_scope: Scope,
     gen_ref: Rc<Cell<u64>>,
-    expected_gen: u64,
+    active_slot: ActiveFutureSlot<T>,
     local_waker: LocalWakeSlot,
-    fut: Option<Pin<Box<dyn Future<Output = T>>>>,
     data: Signal<Option<T>>,
     loading: Signal<bool>,
+}
+
+impl<T: 'static> Clone for ResourceRuntime<T> {
+    fn clone(&self) -> Self {
+        Self {
+            owner_scope: self.owner_scope,
+            gen_ref: Rc::clone(&self.gen_ref),
+            active_slot: Rc::clone(&self.active_slot),
+            local_waker: Rc::clone(&self.local_waker),
+            data: self.data,
+            loading: self.loading,
+        }
+    }
+}
+
+struct CancellableResourceFuture<T: 'static> {
+    runtime: ResourceRuntime<T>,
+    expected_gen: u64,
+    fut: Option<Pin<Box<dyn Future<Output = T>>>>,
 }
 
 impl<T: 'static> Future for CancellableResourceFuture<T> {
@@ -115,11 +133,13 @@ impl<T: 'static> Future for CancellableResourceFuture<T> {
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let this = self.as_mut().get_mut();
-        if this.gen_ref.get() != this.expected_gen || !is_scope_alive(this.owner_scope.id()) {
+        if this.runtime.gen_ref.get() != this.expected_gen
+            || !is_scope_alive(this.runtime.owner_scope.id())
+        {
             this.fut = None;
             return Poll::Ready(());
         }
-        if let Ok(mut slot) = this.local_waker.try_borrow_mut() {
+        if let Ok(mut slot) = this.runtime.local_waker.try_borrow_mut() {
             *slot = Some(cx.waker().clone());
         }
         let Some(fut) = this.fut.as_mut() else {
@@ -127,22 +147,16 @@ impl<T: 'static> Future for CancellableResourceFuture<T> {
         };
         match fut.as_mut().poll(cx) {
             Poll::Ready(val) => {
-                if let Ok(mut slot) = this.local_waker.try_borrow_mut() {
+                if let Ok(mut slot) = this.runtime.local_waker.try_borrow_mut() {
                     *slot = None;
                 }
                 this.fut = None;
-                let _ = commit_resource_value(
-                    this.owner_scope,
-                    &this.gen_ref,
-                    this.expected_gen,
-                    this.data,
-                    this.loading,
-                    val,
-                );
+                let _ = this.runtime.commit(this.expected_gen, val);
                 Poll::Ready(())
             }
             Poll::Pending => {
-                if this.gen_ref.get() != this.expected_gen || !is_scope_alive(this.owner_scope.id())
+                if this.runtime.gen_ref.get() != this.expected_gen
+                    || !is_scope_alive(this.runtime.owner_scope.id())
                 {
                     this.fut = None;
                     return Poll::Ready(());
@@ -200,29 +214,21 @@ impl<T: 'static> Resource<T> {
         let data = Signal::new(None);
         let loading = Signal::new(false);
         let refetch_tick = Signal::new(0_u64);
-        let generation = Rc::new(Cell::new(0_u64));
-        let active_future: ActiveFutureSlot<T> = Rc::new(RefCell::new(None));
-        let local_waker: LocalWakeSlot = Rc::new(RefCell::new(None));
+        let runtime = ResourceRuntime {
+            owner_scope,
+            gen_ref: Rc::new(Cell::new(0_u64)),
+            active_slot: Rc::new(RefCell::new(None)),
+            local_waker: Rc::new(RefCell::new(None)),
+            data,
+            loading,
+        };
         let last_inputs: Rc<RefCell<Option<(S, u64)>>> = Rc::new(RefCell::new(None));
 
-        let gen_cleanup = Rc::clone(&generation);
-        let active_cleanup = Rc::clone(&active_future);
-        let waker_cleanup = Rc::clone(&local_waker);
+        let cleanup_runtime = runtime.clone();
         owner_scope.on_cleanup(move || {
-            gen_cleanup.set(gen_cleanup.get().wrapping_add(1));
-            if let Ok(mut slot) = active_cleanup.try_borrow_mut() {
-                *slot = None;
-            }
-            if let Ok(mut w_slot) = waker_cleanup.try_borrow_mut() {
-                if let Some(w) = w_slot.take() {
-                    w.wake();
-                }
-            }
+            let _ = cleanup_runtime.advance_generation();
         });
 
-        let gen_eff = Rc::clone(&generation);
-        let active_eff = Rc::clone(&active_future);
-        let waker_eff = Rc::clone(&local_waker);
         let _effect = owner_scope.run(|| {
             Effect::new(move || {
                 let src = source();
@@ -231,17 +237,7 @@ impl<T: 'static> Resource<T> {
                     return;
                 }
                 *last_inputs.borrow_mut() = Some((src.clone(), tick));
-                untracked(|| {
-                    launch_resource_fetch(
-                        owner_scope,
-                        &gen_eff,
-                        &active_eff,
-                        &waker_eff,
-                        fetcher(src),
-                        data,
-                        loading,
-                    );
-                });
+                untracked(|| runtime.launch(fetcher(src)));
             })
         });
 
@@ -295,139 +291,111 @@ fn is_same_resource_input<S: PartialEq>(
         .is_some_and(|(prev_s, prev_t)| *prev_t == tick && prev_s == src)
 }
 
-fn commit_resource_value<T: 'static>(
-    owner_scope: Scope,
-    gen_ref: &Cell<u64>,
-    expected_gen: u64,
-    data: Signal<Option<T>>,
-    loading: Signal<bool>,
-    val: T,
-) -> bool {
-    if gen_ref.get() != expected_gen || !is_scope_alive(owner_scope.id()) {
-        return false;
-    }
-    batch(|| {
-        data.set(Some(val));
-        loading.set_if_changed(false);
-    });
-    true
-}
-
-fn launch_resource_fetch<T: 'static, Fut: Future<Output = T> + 'static>(
-    owner_scope: Scope,
-    gen_ref: &Rc<Cell<u64>>,
-    active_slot: &ActiveFutureSlot<T>,
-    local_waker: &LocalWakeSlot,
-    raw_fut: Fut,
-    data: Signal<Option<T>>,
-    loading: Signal<bool>,
-) {
-    let next_gen = gen_ref.get().wrapping_add(1);
-    gen_ref.set(next_gen);
-    *active_slot.borrow_mut() = None;
-    if let Ok(mut w_slot) = local_waker.try_borrow_mut() {
-        if let Some(w) = w_slot.take() {
-            w.wake();
+impl<T: 'static> ResourceRuntime<T> {
+    fn advance_generation(&self) -> u64 {
+        let next_gen = self.gen_ref.get().wrapping_add(1);
+        self.gen_ref.set(next_gen);
+        if let Ok(mut slot) = self.active_slot.try_borrow_mut() {
+            *slot = None;
         }
-    }
-
-    let mut fut: Pin<Box<dyn Future<Output = T>>> = Box::pin(raw_fut);
-    let waker_state = Arc::new(ResourceWaker {
-        woken: AtomicBool::new(false),
-        wake_handle: current_wake_handle(),
-    });
-    let waker = Waker::from(Arc::clone(&waker_state));
-    let mut cx = Context::from_waker(&waker);
-
-    match fut.as_mut().poll(&mut cx) {
-        Poll::Ready(val) => {
-            let _ = commit_resource_value(owner_scope, gen_ref, next_gen, data, loading, val);
-        }
-        Poll::Pending => {
-            if gen_ref.get() != next_gen || !is_scope_alive(owner_scope.id()) {
-                return;
+        if let Ok(mut w_slot) = self.local_waker.try_borrow_mut() {
+            if let Some(w) = w_slot.take() {
+                w.wake();
             }
-            loading.set_if_changed(true);
-            schedule_pending_resource(
-                owner_scope,
-                next_gen,
-                Rc::clone(gen_ref),
-                Rc::clone(active_slot),
-                Rc::clone(local_waker),
-                fut,
-                waker_state,
-                data,
-                loading,
-            );
         }
-    }
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Passes typed resource state explicitly without an intermediate wrapper struct"
-)]
-fn schedule_pending_resource<T: 'static>(
-    owner_scope: Scope,
-    next_gen: u64,
-    gen_ref: Rc<Cell<u64>>,
-    active_slot: ActiveFutureSlot<T>,
-    local_waker: LocalWakeSlot,
-    fut: Pin<Box<dyn Future<Output = T>>>,
-    waker_state: Arc<ResourceWaker>,
-    data: Signal<Option<T>>,
-    loading: Signal<bool>,
-) {
-    if let Some(spawn_local) = current_local_future_spawner() {
-        spawn_local(Box::pin(CancellableResourceFuture {
-            owner_scope,
-            gen_ref,
-            expected_gen: next_gen,
-            local_waker,
-            fut: Some(fut),
-            data,
-            loading,
-        }));
-        return;
+        next_gen
     }
 
-    *active_slot.borrow_mut() = Some(InFlightFuture {
-        generation: next_gen,
-        future: fut,
-    });
+    fn commit(&self, expected_gen: u64, val: T) -> bool {
+        if self.gen_ref.get() != expected_gen || !is_scope_alive(self.owner_scope.id()) {
+            return false;
+        }
+        let data = self.data;
+        let loading = self.loading;
+        batch(|| {
+            data.set(Some(val));
+            loading.set_if_changed(false);
+        });
+        true
+    }
 
-    owner_scope.run(|| {
-        register_async_poller_with_retention(move || {
-            if !is_scope_alive(owner_scope.id()) || gen_ref.get() != next_gen {
-                clear_slot_if_gen(&active_slot, next_gen);
-                return (false, false);
+    fn launch<Fut: Future<Output = T> + 'static>(&self, raw_fut: Fut) {
+        let next_gen = self.advance_generation();
+        let mut fut: Pin<Box<dyn Future<Output = T>>> = Box::pin(raw_fut);
+        let waker_state = Arc::new(ResourceWaker {
+            woken: AtomicBool::new(false),
+            wake_handle: current_wake_handle(),
+        });
+        let waker = Waker::from(Arc::clone(&waker_state));
+        let mut cx = Context::from_waker(&waker);
+
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(val) => {
+                let _ = self.commit(next_gen, val);
             }
-            let Some(mut in_flight) = take_slot_if_gen(&active_slot, next_gen) else {
-                return (false, false);
-            };
-            waker_state.woken.store(false, Ordering::Release);
-            let waker = Waker::from(Arc::clone(&waker_state));
-            let mut cx = Context::from_waker(&waker);
-            match in_flight.future.as_mut().poll(&mut cx) {
-                Poll::Ready(val) => {
-                    let committed =
-                        commit_resource_value(owner_scope, &gen_ref, next_gen, data, loading, val);
-                    (false, committed)
+            Poll::Pending => {
+                if self.gen_ref.get() != next_gen || !is_scope_alive(self.owner_scope.id()) {
+                    return;
                 }
-                Poll::Pending => {
-                    if gen_ref.get() == next_gen && is_scope_alive(owner_scope.id()) {
-                        *active_slot.borrow_mut() = Some(in_flight);
-                        if waker_state.woken.swap(false, Ordering::AcqRel) {
-                            waker_state.wake_handle.wake();
+                self.loading.set_if_changed(true);
+                self.schedule_pending(next_gen, fut, waker_state);
+            }
+        }
+    }
+
+    fn schedule_pending(
+        &self,
+        next_gen: u64,
+        fut: Pin<Box<dyn Future<Output = T>>>,
+        waker_state: Arc<ResourceWaker>,
+    ) {
+        if let Some(spawn_local) = current_local_future_spawner() {
+            spawn_local(Box::pin(CancellableResourceFuture {
+                runtime: self.clone(),
+                expected_gen: next_gen,
+                fut: Some(fut),
+            }));
+            return;
+        }
+
+        *self.active_slot.borrow_mut() = Some(InFlightFuture {
+            generation: next_gen,
+            future: fut,
+        });
+
+        let rt = self.clone();
+        self.owner_scope.run(|| {
+            register_async_poller_with_retention(move || {
+                if !is_scope_alive(rt.owner_scope.id()) || rt.gen_ref.get() != next_gen {
+                    clear_slot_if_gen(&rt.active_slot, next_gen);
+                    return (false, false);
+                }
+                let Some(mut in_flight) = take_slot_if_gen(&rt.active_slot, next_gen) else {
+                    return (false, false);
+                };
+                waker_state.woken.store(false, Ordering::Release);
+                let waker = Waker::from(Arc::clone(&waker_state));
+                let mut cx = Context::from_waker(&waker);
+                match in_flight.future.as_mut().poll(&mut cx) {
+                    Poll::Ready(val) => {
+                        let committed = rt.commit(next_gen, val);
+                        (false, committed)
+                    }
+                    Poll::Pending => {
+                        if rt.gen_ref.get() == next_gen && is_scope_alive(rt.owner_scope.id()) {
+                            *rt.active_slot.borrow_mut() = Some(in_flight);
+                            if waker_state.woken.swap(false, Ordering::AcqRel) {
+                                waker_state.wake_handle.wake();
+                            }
+                            (true, false)
+                        } else {
+                            (false, false)
                         }
-                        (true, false)
-                    } else {
-                        (false, false)
                     }
                 }
-            }
+            });
         });
-    });
+    }
 }
 
 fn clear_slot_if_gen<T>(slot: &ActiveFutureSlot<T>, target_gen: u64) {

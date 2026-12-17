@@ -1,3 +1,1 @@
-//! Re-export of 2D canvas draw helpers from `krui-ui-types`.
-#[expect(unused_imports, reason = "Re-exported or feature-gated import")]
-pub use krui_ui_types::canvas_2d_draw::*;
+//! Inherent 2D drawing methods on [`crate::canvas_2d::CanvasContext2D`] live in `krui-ui-types::canvas_2d_draw`.

@@ -70,7 +70,17 @@ fn emit_svg_rect(
     let rx_opt = opt_nonneg_f32(src, attrs, "rx")?;
     let ry_opt = opt_nonneg_f32(src, attrs, "ry")?;
     let rad = rx_opt.or(ry_opt).unwrap_or(0.0);
-    krui_ui_types::push_svg_rect_ops(ops, x, y, w, h, rad, paint);
+    krui_ui_types::push_svg_rect_ops(
+        ops,
+        krui_ui_types::LayoutRect {
+            x,
+            y,
+            width: w,
+            height: h,
+        },
+        rad,
+        paint,
+    );
     Ok(())
 }
 

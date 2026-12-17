@@ -2,6 +2,7 @@
 //! lowering cache, `StyleDamage` classification, and pseudo-element resolution.
 
 mod damage;
+pub(crate) mod fast_paths;
 pub(crate) mod invalidation;
 mod lowering_cache;
 mod pseudos;
@@ -15,7 +16,7 @@ use crate::dom::DomArena;
 use crate::rule_index::RuleIndex;
 use crate::selector_match::MatchCache;
 use crate::{CssPerfCounters, DeviceConfig, RestyleReport, StyleDamage};
-use damage::{classify_damage, compute_style_key_hashed};
+use damage::{classify_damage, compute_style_key_hashed, inherited_visually_eq};
 pub(crate) use invalidation::{
     mark_has_anchors, mark_mutation_dirty, mark_next_siblings_dirty, mark_prev_siblings_dirty,
     mark_single_node_dirty, mark_subtree_dirty, MutationKind,
@@ -148,6 +149,7 @@ impl RestyleStore {
                 match_cache: MatchCache::default(),
                 sharing: StyleSharingCache::default(),
                 text_slot_cache: HashMap::new(),
+                vars_only_cache: HashMap::new(),
             };
             self.restyle_subtree(&mut ctx, root_idx, None, base_flags);
             if let Some(st) = self
@@ -178,6 +180,7 @@ impl RestyleStore {
                 match_cache: MatchCache::default(),
                 sharing: StyleSharingCache::default(),
                 text_slot_cache: HashMap::new(),
+                vars_only_cache: HashMap::new(),
             };
             self.restyle_subtree(&mut ctx, idx, None, base_flags);
         }
@@ -242,41 +245,99 @@ impl RestyleStore {
         if !slot_ref.is_alive() {
             return;
         }
+        if slot_ref.is_quarantined() {
+            self.record_quarantined_slot(ctx, idx, flags);
+            return;
+        }
+        let var_dirty =
+            flags.parent_vars_only() && (slot_ref.uses_var() || slot_ref.defines_custom_prop());
         let self_dirty = flags.force_all()
             || slot_ref.is_dirty()
             || flags.parent_inh()
             || flags.child_blockify()
+            || var_dirty
             || self.computed[idx].is_none();
         if !slot_ref.is_element() {
-            if self_dirty {
+            if flags.force_all()
+                || slot_ref.is_dirty()
+                || flags.parent_inh()
+                || flags.child_blockify()
+                || self.computed[idx].is_none()
+            {
                 self.restyle_text_slot(ctx, node_idx, parent_style);
             }
             return;
         }
         let desc_dirty = flags.force_all()
             || flags.parent_inh()
+            || flags.parent_vars_only()
             || flags.child_blockify()
             || self.has_dirty_descendant[idx];
         if !self_dirty && !desc_dirty {
             return;
         }
 
-        let (current_style, inh_changed, child_blockify) = if self_dirty {
+        let vars_shortcut = !flags.force_all()
+            && !slot_ref.is_dirty()
+            && !flags.parent_inh()
+            && !flags.child_blockify()
+            && flags.parent_vars_only()
+            && !slot_ref.uses_var()
+            && !slot_ref.defines_custom_prop()
+            && self.computed[idx].is_some();
+
+        let (current_style, inh_changed, vars_only_changed, child_blockify) = if vars_shortcut {
+            let next = fast_paths::apply_vars_only_shortcut(
+                self.computed[idx].as_ref(),
+                parent_style,
+                &mut ctx.vars_only_cache,
+            );
+            if next.is_some() {
+                self.computed[idx] = next.as_ref().map(Rc::clone);
+                self.record_skip();
+            }
+            (next, false, true, false)
+        } else if self_dirty {
             self.recompute_element_slot(ctx, node_idx, parent_style, flags)
         } else {
-            (self.computed[idx].clone(), flags.parent_inh(), false)
+            (
+                self.computed[idx].clone(),
+                flags.parent_inh(),
+                flags.parent_vars_only(),
+                false,
+            )
         };
 
         self.has_dirty_descendant[idx] = false;
         let next_flags = flags
             .with_parent_inh(inh_changed)
+            .with_parent_vars_only(vars_only_changed)
             .with_child_blockify(child_blockify);
-        let mut child = ctx.dom.slots[idx].first_child;
+        let mut child = ctx.dom.slots[idx].first_child();
         while let Some(c_idx) = child {
-            let next_sib = ctx.dom.slots[c_idx as usize].next_sibling;
+            let next_sib = ctx.dom.slots[c_idx as usize].next_sibling();
             self.restyle_subtree(ctx, c_idx, current_style.as_ref(), next_flags);
             child = next_sib;
         }
+    }
+
+    fn record_quarantined_slot(
+        &mut self,
+        ctx: &mut RestylePassCtx<'_, '_>,
+        idx: usize,
+        flags: RestyleFlags,
+    ) {
+        let had_work = flags.force_all()
+            || ctx.dom.slots[idx].is_dirty()
+            || flags.parent_inh()
+            || flags.parent_vars_only()
+            || flags.child_blockify()
+            || self.computed[idx].is_none()
+            || self.has_dirty_descendant[idx];
+        if had_work {
+            ctx.dom.slots[idx].set_deferred_style_dirty(true);
+        }
+        self.has_dirty_descendant[idx] = false;
     }
 
     fn recompute_element_slot(
@@ -285,7 +346,7 @@ impl RestyleStore {
         node_idx: u32,
         parent_style: Option<&Rc<ComputedNodeStyle>>,
         flags: RestyleFlags,
-    ) -> (Option<Rc<ComputedNodeStyle>>, bool, bool) {
+    ) -> (Option<Rc<ComputedNodeStyle>>, bool, bool, bool) {
         let idx = node_idx as usize;
         let old_style = self.computed[idx].clone();
         let old_pseudos = self
@@ -293,12 +354,9 @@ impl RestyleStore {
             .get(&node_idx)
             .cloned()
             .unwrap_or([const { None }; 5]);
-        let inline_rc = if ctx.dom.slots[idx].inline_css.is_empty() {
-            None
-        } else {
-            let ic = ctx.dom.slots[idx].inline_css.as_str();
-            Some(ctx.sharing.parse_inline_cached(ic))
-        };
+        let inline_css = ctx.dom.slot_inline_css(node_idx);
+        let inline_rc =
+            (!inline_css.is_empty()).then(|| ctx.sharing.parse_inline_cached(inline_css));
         let inline_parsed = inline_rc.as_deref().unwrap_or(&[]);
         let env = CascadeEnv {
             dom: ctx.dom,
@@ -320,7 +378,15 @@ impl RestyleStore {
         let next_inh = flags.parent_inh()
             || old_style
                 .as_ref()
-                .is_some_and(|old| old.inherited != bundle.style.inherited);
+                .is_some_and(|old| !inherited_visually_eq(&old.inherited, &bundle.style.inherited));
+        let vars_only_changed = !next_inh
+            && (flags.parent_vars_only()
+                || old_style.as_ref().is_some_and(|old| {
+                    !Rc::ptr_eq(
+                        &old.inherited.custom_props,
+                        &bundle.style.inherited.custom_props,
+                    ) && *old.inherited.custom_props != *bundle.style.inherited.custom_props
+                }));
         let child_blockify = compute_child_blockify(old_style.as_deref(), &bundle.style, flags);
         let has_elem_kids = node_has_element_children(ctx.dom, idx);
         let dmg = classify_damage(
@@ -339,7 +405,7 @@ impl RestyleStore {
             ctx.rules.epoch,
             bundle.rules_inline_hash,
             parent_style.map(|p| &p.inherited),
-            ctx.dom.slots[idx].container_size,
+            ctx.dom.slot_container_size(node_idx),
         );
         self.computed[idx] = Some(Rc::clone(&bundle.style));
         if bundle.pseudos.iter().any(Option::is_some) {
@@ -349,8 +415,15 @@ impl RestyleStore {
         }
         ctx.dom.set_slot_unit_deps(node_idx, bundle.vp_mask);
         if let Some(s) = ctx.dom.slots.get_mut(idx) {
+            s.set_uses_var(bundle.uses_var);
+            s.set_defines_custom_prop(bundle.defines_custom_prop);
             s.set_dirty(false);
         }
-        (Some(bundle.style), next_inh, child_blockify)
+        (
+            Some(bundle.style),
+            next_inh,
+            vars_only_changed,
+            child_blockify,
+        )
     }
 }

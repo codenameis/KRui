@@ -1,0 +1,180 @@
+//! Tree mutation and disposal operations on [`DomArena`].
+
+use super::{
+    DomArena, DomSlot, CLASS_LEN_OVERFLOW, NO_SLOT, SLOT_HAS_ATTRS, SLOT_HAS_CONTAINER_SIZE,
+    SLOT_HAS_INLINE_CSS, SLOT_USES_CQ, SLOT_USES_VH, SLOT_USES_VW,
+};
+use crate::atoms::AtomPool;
+use crate::CssNodeId;
+
+impl DomArena {
+    pub(crate) fn set_root_element(&mut self, root: CssNodeId) {
+        let prev = self.root_element;
+        let next = self.resolve_live(root);
+        self.root_element = next;
+        if let Some(p) = prev {
+            let live_orphan = self
+                .slots
+                .get(p as usize)
+                .is_some_and(|s| s.is_alive() && s.is_element() && s.parent().is_none());
+            if live_orphan && next != Some(p) {
+                self.orphan_roots.insert(p);
+            }
+        }
+        if let Some(n) = next {
+            self.orphan_roots.remove(&n);
+        }
+    }
+
+    fn link_detached_as_last(&mut self, parent: u32, child: u32, atoms: &AtomPool) {
+        let prev_last = self.slots[parent as usize].last_child();
+        let child_slot = &mut self.slots[child as usize];
+        child_slot.parent = parent;
+        child_slot.prev_sibling = prev_last.unwrap_or(NO_SLOT);
+        child_slot.next_sibling = NO_SLOT;
+        if let Some(last_idx) = prev_last {
+            self.slots[last_idx as usize].next_sibling = child;
+        } else {
+            self.slots[parent as usize].first_child = child;
+        }
+        self.slots[parent as usize].last_child = child;
+        self.refresh_bloom_subtree(child, atoms);
+    }
+
+    pub(crate) fn append_child(&mut self, parent: u32, child: u32, atoms: &AtomPool) {
+        if parent == child || self.is_ancestor(child, parent) {
+            return;
+        }
+        self.detach_index(child);
+        self.orphan_roots.remove(&child);
+        self.link_detached_as_last(parent, child, atoms);
+    }
+
+    pub(crate) fn insert_before(
+        &mut self,
+        parent: u32,
+        child: u32,
+        before: Option<u32>,
+        atoms: &AtomPool,
+    ) {
+        if parent == child || self.is_ancestor(child, parent) {
+            return;
+        }
+        let valid_before = before.filter(|&b| {
+            b != child && self.slots.get(b as usize).and_then(DomSlot::parent) == Some(parent)
+        });
+        self.detach_index(child);
+        self.orphan_roots.remove(&child);
+        let Some(before_idx) = valid_before else {
+            self.link_detached_as_last(parent, child, atoms);
+            return;
+        };
+        let prev = self.slots[before_idx as usize].prev_sibling();
+        let child_slot = &mut self.slots[child as usize];
+        child_slot.parent = parent;
+        child_slot.prev_sibling = prev.unwrap_or(NO_SLOT);
+        child_slot.next_sibling = before_idx;
+        self.slots[before_idx as usize].prev_sibling = child;
+        match prev {
+            Some(p_idx) => self.slots[p_idx as usize].next_sibling = child,
+            None => self.slots[parent as usize].first_child = child,
+        }
+        self.refresh_bloom_subtree(child, atoms);
+    }
+
+    pub(crate) fn detach_index(&mut self, idx: u32) {
+        let Some(slot) = self.slots.get_mut(idx as usize) else {
+            return;
+        };
+        let Some(parent) = slot.parent() else {
+            return;
+        };
+        let prev = slot.prev_sibling();
+        let next = slot.next_sibling();
+        slot.parent = NO_SLOT;
+        slot.prev_sibling = NO_SLOT;
+        slot.next_sibling = NO_SLOT;
+        match prev {
+            Some(p) => self.slots[p as usize].next_sibling = next.unwrap_or(NO_SLOT),
+            None => self.slots[parent as usize].first_child = next.unwrap_or(NO_SLOT),
+        }
+        match next {
+            Some(n) => self.slots[n as usize].prev_sibling = prev.unwrap_or(NO_SLOT),
+            None => self.slots[parent as usize].last_child = prev.unwrap_or(NO_SLOT),
+        }
+        self.slots[idx as usize].ancestor_bloom = 0;
+        if self.slots[idx as usize].is_alive()
+            && self.slots[idx as usize].is_element()
+            && self.root_element != Some(idx)
+        {
+            self.orphan_roots.insert(idx);
+        }
+    }
+
+    pub(crate) fn dispose_subtree(&mut self, root_idx: u32) -> Vec<u32> {
+        self.detach_index(root_idx);
+        let mut stack = vec![root_idx];
+        let mut disposed = Vec::new();
+        while let Some(cur) = stack.pop() {
+            let Some(slot) = self.slots.get_mut(cur as usize) else {
+                continue;
+            };
+            if !slot.is_alive() {
+                continue;
+            }
+            let mut child = slot.first_child();
+            while let Some(cid) = child {
+                stack.push(cid);
+                child = self.slots.get(cid as usize).and_then(DomSlot::next_sibling);
+            }
+            let slot_flags = self.slots[cur as usize].flags;
+            if (slot_flags & SLOT_HAS_CONTAINER_SIZE) != 0 {
+                self.container_sizes.remove(&cur);
+                self.active_container_count = self.active_container_count.saturating_sub(1);
+            }
+            if (slot_flags & SLOT_HAS_ATTRS) != 0 {
+                self.attrs_map.remove(&cur);
+            }
+            if (slot_flags & SLOT_HAS_INLINE_CSS) != 0 {
+                self.inline_css_map.remove(&cur);
+            }
+            if self.slots[cur as usize].class_len == CLASS_LEN_OVERFLOW {
+                self.classes_overflow.remove(&cur);
+            }
+            if (slot_flags & SLOT_USES_VW) != 0 {
+                self.vw_dep_count = self.vw_dep_count.saturating_sub(1);
+            }
+            if (slot_flags & SLOT_USES_VH) != 0 {
+                self.vh_dep_count = self.vh_dep_count.saturating_sub(1);
+            }
+            if (slot_flags & SLOT_USES_CQ) != 0 {
+                self.cq_dep_count = self.cq_dep_count.saturating_sub(1);
+            }
+            let next_gen = self.slots[cur as usize].generation.wrapping_add(1);
+            self.slots[cur as usize].reset_slot(next_gen);
+            if self.root_element == Some(cur) {
+                self.root_element = None;
+            }
+            self.orphan_roots.remove(&cur);
+            self.free_list.push(cur);
+            self.active_count = self.active_count.saturating_sub(1);
+            disposed.push(cur);
+        }
+        disposed
+    }
+
+    fn is_ancestor(&self, candidate: u32, mut cur: u32) -> bool {
+        let mut hops = 0usize;
+        while let Some(p) = self.slots.get(cur as usize).and_then(DomSlot::parent) {
+            if p == candidate {
+                return true;
+            }
+            cur = p;
+            hops += 1;
+            if hops > self.slots.len() {
+                break;
+            }
+        }
+        false
+    }
+}

@@ -1,6 +1,7 @@
 //! Ordered CSS `transform` operation list, `Mat4` 4x4 matrix math, and W3C matrix/op interpolation.
 
 use crate::affine::Affine2;
+use crate::layout_rect::LayoutRect;
 use crate::standalone_transform::OriginAxis;
 use crate::transition_lerp::lerp_f32;
 use std::ops::Mul;
@@ -358,22 +359,14 @@ impl TransformListRef {
         }
     }
 
-    /// Evaluates the full ordered 4x4 matrix around `transform-origin` relative to `(x, y, w, h)`.
-    pub fn eval_mat4_at_rect(
-        self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        ox: OriginAxis,
-        oy: OriginAxis,
-    ) -> Mat4 {
-        let px = ox.resolve(x, w);
-        let py = oy.resolve(y, h);
+    /// Evaluates the full ordered 4x4 matrix around `transform-origin` relative to `rect`.
+    pub fn eval_mat4_at_rect(self, rect: LayoutRect, origin: (OriginAxis, OriginAxis)) -> Mat4 {
+        let px = origin.0.resolve(rect.x, rect.width);
+        let py = origin.1.resolve(rect.y, rect.height);
         self.with_ops(|ops| {
             let mut m = Mat4::translation(px, py, 0.0);
             for &op in ops {
-                m = m.mul(op.to_mat4(w, h));
+                m = m.mul(op.to_mat4(rect.width, rect.height));
             }
             m.mul(Mat4::translation(-px, -py, 0.0))
         })

@@ -2,8 +2,8 @@
 //! (`DropWhilePending`, `CancelPrevious`) and UI-local `!Send` completion callbacks.
 
 use crate::async_backbone::{
-    run_in_live_owner_batch, AsyncControlSlot, AsyncStatus, BoxedAsyncFuture, CancelPayload,
-    MaybeSend,
+    run_in_live_owner_batch, run_owner_batch, AsyncControlSlot, AsyncStatus, BoxedAsyncFuture,
+    CancelPayload, MaybeSend,
 };
 use crate::{is_scope_alive, ReadSignal, Signal, SignalId};
 use std::cell::RefCell;
@@ -301,7 +301,7 @@ impl<T: 'static, E: 'static> AsyncCommand<T, E> {
         ctrl.clear_local_active();
 
         let ids = self.signal_ids();
-        run_in_live_owner_batch(owner_scope, move || {
+        run_owner_batch(owner_scope, move || {
             let pending_sig = Signal::<bool>::from_id(ids.is_pending);
             let status_sig = Signal::<AsyncStatus>::from_id(ids.status);
             let error_sig = Signal::<Option<E>>::from_id(ids.error);
@@ -374,6 +374,17 @@ fn acquire_command_slot<T: 'static, E: 'static>(
     }
 }
 
+fn validate_and_take_callback<T: 'static, E: 'static>(
+    ctrl_id: SignalId,
+    slot: &AsyncControlSlot,
+    gen: u64,
+) -> Option<(crate::ScopeId, Option<DoneCallback<T, E>>)> {
+    let owner_scope = slot.finish_if_live(gen)?;
+    let ctrl_sig = Signal::<Rc<CommandCtrl<T, E>>>::from_id(ctrl_id);
+    let ctrl = ctrl_sig.try_with_untracked(Rc::clone)?;
+    Some((owner_scope, ctrl.take_on_done_for_gen(gen)))
+}
+
 fn commit_command_with_clone<T: Clone + 'static, E: Clone + 'static>(
     ctrl_id: SignalId,
     slot: &AsyncControlSlot,
@@ -381,12 +392,11 @@ fn commit_command_with_clone<T: Clone + 'static, E: Clone + 'static>(
     ids: CommandSignalIds,
     res: Result<T, E>,
 ) {
-    let cb_opt = validate_and_take_callback::<T, E>(ctrl_id, slot, gen);
-    let Some(cb_opt) = cb_opt else {
+    let Some((owner_scope, cb_opt)) = validate_and_take_callback::<T, E>(ctrl_id, slot, gen) else {
         return;
     };
     let cb_res = cb_opt.as_ref().map(|_| res.clone());
-    commit_signals_and_run_callback(slot.owner_scope(), ids, res, cb_opt, cb_res);
+    commit_signals_and_run_callback(owner_scope, ids, res, cb_opt, cb_res);
 }
 
 fn commit_command_without_clone<T: 'static, E: 'static>(
@@ -396,24 +406,11 @@ fn commit_command_without_clone<T: 'static, E: 'static>(
     ids: CommandSignalIds,
     res: Result<T, E>,
 ) {
-    let cb_opt = validate_and_take_callback::<T, E>(ctrl_id, slot, gen);
-    if cb_opt.is_some() {
-        commit_signals_and_run_callback(slot.owner_scope(), ids, res, None, None);
-    }
-}
-
-fn validate_and_take_callback<T: 'static, E: 'static>(
-    ctrl_id: SignalId,
-    slot: &AsyncControlSlot,
-    gen: u64,
-) -> Option<Option<DoneCallback<T, E>>> {
-    let owner_scope = slot.owner_scope();
-    if !is_scope_alive(owner_scope) || !slot.finish_generation(gen) {
-        return None;
-    }
-    let ctrl_sig = Signal::<Rc<CommandCtrl<T, E>>>::from_id(ctrl_id);
-    let ctrl = ctrl_sig.try_with_untracked(Rc::clone)?;
-    Some(ctrl.take_on_done_for_gen(gen))
+    let Some((owner_scope, _cb_opt)) = validate_and_take_callback::<T, E>(ctrl_id, slot, gen)
+    else {
+        return;
+    };
+    commit_signals_and_run_callback(owner_scope, ids, res, None, None);
 }
 
 fn commit_signals_and_run_callback<T: 'static, E: 'static>(
@@ -423,7 +420,7 @@ fn commit_signals_and_run_callback<T: 'static, E: 'static>(
     cb_opt: Option<DoneCallback<T, E>>,
     cb_res: Option<Result<T, E>>,
 ) {
-    run_in_live_owner_batch(owner_scope, move || {
+    run_owner_batch(owner_scope, move || {
         let pending_sig = Signal::<bool>::from_id(ids.is_pending);
         let error_sig = Signal::<Option<E>>::from_id(ids.error);
         let last_val_sig = Signal::<Option<T>>::from_id(ids.last_value);
@@ -457,15 +454,14 @@ fn commit_command_abort<T: 'static, E: 'static>(
     gen: u64,
     ids: CommandSignalIds,
 ) {
-    let owner_scope = slot.owner_scope();
-    if !is_scope_alive(owner_scope) || !slot.finish_generation(gen) {
+    let Some(owner_scope) = slot.finish_if_live(gen) else {
         return;
-    }
+    };
     let ctrl_sig = Signal::<Rc<CommandCtrl<T, E>>>::from_id(ctrl_id);
     if let Some(ctrl) = ctrl_sig.try_with_untracked(Rc::clone) {
         let _ = ctrl.take_on_done_for_gen(gen);
     }
-    run_in_live_owner_batch(owner_scope, move || {
+    run_owner_batch(owner_scope, move || {
         let pending_sig = Signal::<bool>::from_id(ids.is_pending);
         let status_sig = Signal::<AsyncStatus>::from_id(ids.status);
         if status_sig.is_alive() {

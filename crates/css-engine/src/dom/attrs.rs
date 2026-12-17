@@ -1,10 +1,146 @@
-use super::{DomArena, DomSlot, SLOT_USES_CQ, SLOT_USES_VH, SLOT_USES_VW};
+use super::{
+    DomArena, DomSlot, CLASS_LEN_OVERFLOW, SLOT_HAS_ATTRS, SLOT_HAS_CONTAINER_SIZE,
+    SLOT_HAS_INLINE_CSS, SLOT_USES_CQ, SLOT_USES_VH, SLOT_USES_VW,
+};
 use crate::atoms::{AtomId, AtomPool};
 use crate::calc_expr::{UNIT_CQ, VP_UNIT_H, VP_UNIT_W};
 use crate::{ElementAttr, ElementNamespace};
 use smallvec::SmallVec;
+use std::collections::HashMap;
+use std::hash::Hash;
 
 impl DomArena {
+    #[inline]
+    pub(crate) fn slot_classes(&self, idx: u32) -> &[AtomId] {
+        let Some(slot) = self.slots.get(idx as usize) else {
+            return &[];
+        };
+        if let Some(inline) = slot.inline_classes() {
+            inline
+        } else {
+            self.classes_overflow.get(&idx).map_or(&[], Vec::as_slice)
+        }
+    }
+
+    #[inline]
+    pub(crate) fn slot_attrs(&self, idx: u32) -> &[(AtomId, String)] {
+        let Some(slot) = self.slots.get(idx as usize) else {
+            return &[];
+        };
+        if slot.has_attrs() {
+            self.attrs_map.get(&idx).map_or(&[], Vec::as_slice)
+        } else {
+            &[]
+        }
+    }
+
+    #[inline]
+    pub(crate) fn slot_attr_value(&self, idx: u32, name: AtomId) -> Option<&str> {
+        self.slot_attrs(idx)
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    #[inline]
+    pub(crate) fn slot_inline_css(&self, idx: u32) -> &str {
+        let Some(slot) = self.slots.get(idx as usize) else {
+            return "";
+        };
+        if slot.has_inline_css() {
+            self.inline_css_map.get(&idx).map_or("", String::as_str)
+        } else {
+            ""
+        }
+    }
+
+    #[inline]
+    pub(crate) fn slot_container_size(&self, idx: u32) -> (Option<f32>, Option<f32>) {
+        let Some(slot) = self.slots.get(idx as usize) else {
+            return (None, None);
+        };
+        if slot.has_container_size() {
+            self.container_sizes
+                .get(&idx)
+                .copied()
+                .unwrap_or((None, None))
+        } else {
+            (None, None)
+        }
+    }
+
+    pub(crate) fn set_inline_css(&mut self, idx: u32, css: String) -> bool {
+        if css.is_empty() {
+            if !self.slots[idx as usize].has_inline_css() {
+                return false;
+            }
+            self.slots[idx as usize].flags &= !SLOT_HAS_INLINE_CSS;
+            self.inline_css_map.remove(&idx);
+            return true;
+        }
+        if self.slot_inline_css(idx) == css {
+            return false;
+        }
+        self.slots[idx as usize].flags |= SLOT_HAS_INLINE_CSS;
+        self.inline_css_map.insert(idx, css);
+        true
+    }
+
+    pub(crate) fn set_container_size(
+        &mut self,
+        idx: u32,
+        next: (Option<f32>, Option<f32>),
+    ) -> Option<(Option<f32>, Option<f32>)> {
+        let prev = self.slot_container_size(idx);
+        if prev == next {
+            return None;
+        }
+        let had = prev != (None, None);
+        let has = next != (None, None);
+        if had != has {
+            if has {
+                self.active_container_count += 1;
+            } else {
+                self.active_container_count = self.active_container_count.saturating_sub(1);
+            }
+        }
+        if has {
+            self.slots[idx as usize].flags |= SLOT_HAS_CONTAINER_SIZE;
+            self.container_sizes.insert(idx, next);
+        } else {
+            self.slots[idx as usize].flags &= !SLOT_HAS_CONTAINER_SIZE;
+            self.container_sizes.remove(&idx);
+        }
+        Some(prev)
+    }
+
+    fn write_classes(&mut self, idx: u32, classes: &[AtomId]) {
+        if classes.len() <= 3 {
+            if self.slots[idx as usize].class_len == CLASS_LEN_OVERFLOW {
+                self.classes_overflow.remove(&idx);
+            }
+            let slot = &mut self.slots[idx as usize];
+            slot.classes_inline = [AtomId::INVALID; 3];
+            slot.classes_inline[..classes.len()].copy_from_slice(classes);
+            slot.class_len = classes.len() as u8;
+        } else {
+            let slot = &mut self.slots[idx as usize];
+            slot.classes_inline = [AtomId::INVALID; 3];
+            slot.class_len = CLASS_LEN_OVERFLOW;
+            self.classes_overflow.insert(idx, classes.to_vec());
+        }
+    }
+
+    fn write_attrs(&mut self, idx: u32, next_attrs: Vec<(AtomId, String)>) {
+        if next_attrs.is_empty() {
+            self.slots[idx as usize].flags &= !SLOT_HAS_ATTRS;
+            self.attrs_map.remove(&idx);
+        } else {
+            self.slots[idx as usize].flags |= SLOT_HAS_ATTRS;
+            self.attrs_map.insert(idx, next_attrs);
+        }
+    }
+
     pub(crate) fn set_tag(
         &mut self,
         idx: u32,
@@ -49,10 +185,10 @@ impl DomArena {
                 }
             }
         }
-        if self.slots[idx as usize].classes == parsed {
+        if self.slot_classes(idx) == parsed.as_slice() {
             return false;
         }
-        self.slots[idx as usize].classes = parsed;
+        self.write_classes(idx, &parsed);
         self.refresh_bloom_subtree(idx, atoms);
         true
     }
@@ -64,7 +200,7 @@ impl DomArena {
         class_name: &str,
         enabled: bool,
     ) -> Option<AtomId> {
-        let cls = &mut self.slots[idx as usize].classes;
+        let mut cls: SmallVec<[AtomId; 4]> = SmallVec::from_slice(self.slot_classes(idx));
         let atom = if enabled {
             let a = atoms.intern(class_name);
             if cls.contains(&a) {
@@ -78,16 +214,17 @@ impl DomArena {
             cls.remove(pos);
             a
         };
+        self.write_classes(idx, &cls);
         self.refresh_bloom_subtree(idx, atoms);
         Some(atom)
     }
 
     pub(crate) fn set_id(&mut self, idx: u32, atoms: &mut AtomPool, id: Option<&str>) -> bool {
         let next_id = id.filter(|s| !s.is_empty()).map(|s| atoms.intern(s));
-        if self.slots[idx as usize].id_attr == next_id {
+        if self.slots[idx as usize].id_attr() == next_id {
             return false;
         }
-        self.slots[idx as usize].id_attr = next_id;
+        self.slots[idx as usize].id_attr = next_id.unwrap_or(AtomId::INVALID);
         self.refresh_bloom_subtree(idx, atoms);
         true
     }
@@ -117,16 +254,21 @@ impl DomArena {
                 next_attrs.push((key, a.value.clone()));
             }
         }
-        let had_id_attr = self.slots[idx as usize].attr_value(atoms.wk.id).is_some();
+        let had_id_attr;
+        let changed_attrs;
+        {
+            let old_attrs = self.slot_attrs(idx);
+            had_id_attr = old_attrs.iter().any(|(k, _)| *k == atoms.wk.id);
+            changed_attrs = old_attrs != next_attrs.as_slice();
+        }
         let next_id_attr = match new_id {
             Some(id) => Some(id),
             None if had_id_attr => None,
-            None => self.slots[idx as usize].id_attr,
+            None => self.slots[idx as usize].id_attr(),
         };
-        let changed = self.slots[idx as usize].attrs != next_attrs
-            || self.slots[idx as usize].id_attr != next_id_attr;
-        self.slots[idx as usize].attrs = next_attrs;
-        self.slots[idx as usize].id_attr = next_id_attr;
+        let changed = changed_attrs || self.slots[idx as usize].id_attr() != next_id_attr;
+        self.write_attrs(idx, next_attrs);
+        self.slots[idx as usize].id_attr = next_id_attr.unwrap_or(AtomId::INVALID);
         let cls_changed = new_classes.is_some_and(|c| self.set_classes(idx, atoms, &c));
         if changed && !cls_changed {
             self.refresh_bloom_subtree(idx, atoms);
@@ -148,22 +290,40 @@ impl DomArena {
             let cls = value.map_or_else(Vec::new, |v| vec![v.to_string()]);
             self.set_classes(idx, atoms, &cls);
         }
-        let attrs = &mut self.slots[idx as usize].attrs;
-        let changed = match (attrs.iter().position(|(k, _)| *k == key), value) {
-            (Some(pos), Some(val)) if attrs[pos].1 == val => false,
-            (Some(pos), Some(val)) => {
-                attrs[pos].1 = val.to_string();
-                true
+        let changed = match value {
+            None => {
+                if !self.slots[idx as usize].has_attrs() {
+                    false
+                } else if let Some(attrs) = self.attrs_map.get_mut(&idx) {
+                    if let Some(pos) = attrs.iter().position(|(k, _)| *k == key) {
+                        attrs.swap_remove(pos);
+                        if attrs.is_empty() {
+                            self.attrs_map.remove(&idx);
+                            self.slots[idx as usize].flags &= !SLOT_HAS_ATTRS;
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
             }
-            (Some(pos), None) => {
-                attrs.swap_remove(pos);
-                true
+            Some(val) => {
+                let attrs = self.attrs_map.entry(idx).or_default();
+                self.slots[idx as usize].flags |= SLOT_HAS_ATTRS;
+                if let Some(pos) = attrs.iter().position(|(k, _)| *k == key) {
+                    if attrs[pos].1 == val {
+                        false
+                    } else {
+                        attrs[pos].1 = val.to_string();
+                        true
+                    }
+                } else {
+                    attrs.push((key, val.to_string()));
+                    true
+                }
             }
-            (None, Some(val)) => {
-                attrs.push((key, val.to_string()));
-                true
-            }
-            (None, None) => false,
         };
         if changed {
             self.refresh_bloom_subtree(idx, atoms);
@@ -175,23 +335,25 @@ impl DomArena {
         let parent_bloom = self
             .slots
             .get(start_idx as usize)
-            .and_then(|s| s.parent)
-            .and_then(|p| self.slots.get(p as usize))
-            .map_or(0, |p| p.ancestor_bloom | self_bloom_mask(p, atoms));
+            .and_then(DomSlot::parent)
+            .map_or(0, |p| {
+                self.slots[p as usize].ancestor_bloom
+                    | self_bloom_mask(&self.slots[p as usize], self.slot_classes(p), atoms)
+            });
         let mut stack = vec![(start_idx, parent_bloom)];
         while let Some((idx, anc_mask)) = stack.pop() {
-            let Some(slot) = self.slots.get_mut(idx as usize) else {
+            let Some(slot) = self.slots.get(idx as usize) else {
                 continue;
             };
             if !slot.is_alive() {
                 continue;
             }
-            slot.ancestor_bloom = anc_mask;
-            let next_mask = anc_mask | self_bloom_mask(slot, atoms);
-            let mut child = slot.first_child;
+            let next_mask = anc_mask | self_bloom_mask(slot, self.slot_classes(idx), atoms);
+            let mut child = slot.first_child();
+            self.slots[idx as usize].ancestor_bloom = anc_mask;
             while let Some(cid) = child {
                 stack.push((cid, next_mask));
-                child = self.slots.get(cid as usize).and_then(|c| c.next_sibling);
+                child = self.slots.get(cid as usize).and_then(DomSlot::next_sibling);
             }
         }
     }
@@ -235,6 +397,10 @@ impl DomArena {
         self.free_list.retain(|&idx| idx < new_len);
         shrink_vec_if_sparse(&mut self.slots);
         shrink_vec_if_sparse(&mut self.free_list);
+        shrink_map_if_sparse(&mut self.classes_overflow);
+        shrink_map_if_sparse(&mut self.attrs_map);
+        shrink_map_if_sparse(&mut self.inline_css_map);
+        shrink_map_if_sparse(&mut self.container_sizes);
         if self.orphan_roots.capacity() > 256
             && self.orphan_roots.len() * 4 < self.orphan_roots.capacity()
         {
@@ -251,8 +417,14 @@ fn shrink_vec_if_sparse<T>(v: &mut Vec<T>) {
     }
 }
 
+fn shrink_map_if_sparse<K: Eq + Hash, V>(m: &mut HashMap<K, V>) {
+    if m.capacity() > 256 && m.len() * 4 < m.capacity() {
+        m.shrink_to((m.len() * 2).max(64));
+    }
+}
+
 #[inline]
-fn sync_dep_bit(flags: &mut u8, count: &mut usize, bit: u8, active: bool) {
+fn sync_dep_bit(flags: &mut u16, count: &mut usize, bit: u16, active: bool) {
     let was = (*flags & bit) != 0;
     if was == active {
         return;
@@ -266,15 +438,15 @@ fn sync_dep_bit(flags: &mut u8, count: &mut usize, bit: u8, active: bool) {
     }
 }
 
-fn self_bloom_mask(slot: &DomSlot, atoms: &AtomPool) -> u64 {
+fn self_bloom_mask(slot: &DomSlot, classes: &[AtomId], atoms: &AtomPool) -> u64 {
     if !slot.is_element() {
         return 0;
     }
     let mut m = atoms.bloom_mask(slot.tag);
-    if let Some(id) = slot.id_attr {
+    if let Some(id) = slot.id_attr() {
         m |= atoms.bloom_mask(id);
     }
-    for &cls in &slot.classes {
+    for &cls in classes {
         m |= atoms.bloom_mask(cls);
     }
     m

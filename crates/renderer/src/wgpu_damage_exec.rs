@@ -2,11 +2,13 @@
 
 use crate::gpu_context::GpuContext;
 use crate::sdf_instance::{BoxInstanceSpec, SdfQuadInstance, SurfaceFrameTransform};
-use crate::wgpu_compositor::{
+use crate::wgpu_compositor::frame_resources::{
     build_wgpu_frame_stats, make_record_env, AuxBinding, EncoderSegment, RecordCounters,
-    WgpuFrameResources, MAX_LAYER_POOL_DEPTH,
+    RootLoadOp, WgpuFrameResources, MAX_LAYER_POOL_DEPTH,
 };
-use crate::wgpu_compositor_exec::submit_recorded_segment_with_scissor;
+use crate::wgpu_compositor_exec::{
+    submit_recorded_segment_with_scissor, SegmentSubmitPhase, SubmitTarget,
+};
 use crate::wgpu_damage::filter_primitives_for_damage;
 use krui_core::{
     ActiveBackendKind, DrawPrimitive, FrameRenderStats, GpuResourceLimits, PaintScene,
@@ -56,20 +58,31 @@ fn push_damage_clear_quad(
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct DamagedRenderTarget<'a> {
+    pub(crate) texture: &'a wgpu::Texture,
+    pub(crate) view: &'a wgpu::TextureView,
+    pub(crate) format: wgpu::TextureFormat,
+    pub(crate) vp_size: (u32, u32),
+    pub(crate) surface_scale: f32,
+}
+
 /// Executes Case C partial damage rendering on `target` using `ShiftScratch` + scissored passes.
 pub(crate) fn composite_scene_damaged(
     res: &mut WgpuFrameResources,
     ctx: &GpuContext,
     scene: &PaintScene,
-    (target_tex, target_view, target_format): (
-        &wgpu::Texture,
-        &wgpu::TextureView,
-        wgpu::TextureFormat,
-    ),
-    (vw, vh, surface_scale): (u32, u32, f32),
+    target: DamagedRenderTarget<'_>,
     (rects, shifts): (&[DamageRect], &[ScrollShiftHint]),
     limits: GpuResourceLimits,
 ) -> FrameRenderStats {
+    let DamagedRenderTarget {
+        texture: target_tex,
+        format: target_format,
+        vp_size: (vw, vh),
+        surface_scale,
+        ..
+    } = target;
     let limits = limits.normalized();
     if !shifts.is_empty() {
         let mut encoder = ctx
@@ -80,9 +93,7 @@ pub(crate) fn composite_scene_damaged(
         res.shift_scratch.encode_scroll_shifts(
             &mut encoder,
             ctx.device(),
-            target_tex,
-            (vw, vh),
-            target_format,
+            (target_tex, (vw, vh), target_format),
             shifts,
         );
         ctx.queue().submit(std::iter::once(encoder.finish()));
@@ -97,7 +108,7 @@ pub(crate) fn composite_scene_damaged(
         scene,
         target_format,
         true,
-        false,
+        RootLoadOp::Preserve,
         (vw, vh),
         surface_scale,
         &limits,
@@ -115,9 +126,8 @@ pub(crate) fn composite_scene_damaged(
         render_single_damage_rect(
             res,
             ctx,
-            scene,
-            &filtered,
-            (target_view, target_format, (vw, vh), surface_scale),
+            (scene, &filtered),
+            target,
             (rect, use_sc, max_depth, limits),
             &mut agg_stats,
         );
@@ -137,17 +147,18 @@ pub(crate) fn composite_scene_damaged(
 fn render_single_damage_rect(
     res: &mut WgpuFrameResources,
     ctx: &GpuContext,
-    scene: &PaintScene,
-    filtered: &[DrawPrimitive],
-    (target_view, target_format, vp_size, surface_scale): (
-        &wgpu::TextureView,
-        wgpu::TextureFormat,
-        (u32, u32),
-        f32,
-    ),
+    (scene, filtered): (&PaintScene, &[DrawPrimitive]),
+    target: DamagedRenderTarget<'_>,
     (rect, use_sc, max_depth, limits): (DamageRect, bool, usize, GpuResourceLimits),
     agg_stats: &mut RecordCounters,
 ) {
+    let DamagedRenderTarget {
+        view: target_view,
+        format: target_format,
+        vp_size,
+        surface_scale,
+        ..
+    } = target;
     let sf = SurfaceFrameTransform {
         surface_scale,
         glyph_raster_scale: surface_scale,
@@ -184,11 +195,13 @@ fn render_single_damage_rect(
     submit_recorded_segment_with_scissor(
         res,
         ctx,
-        target_view,
-        target_format,
-        vp_size,
+        SubmitTarget {
+            view: target_view,
+            format: target_format,
+            vp_size,
+        },
         use_sc,
-        false,
+        SegmentSubmitPhase::Intermediate,
         Some(scissor),
     );
 }

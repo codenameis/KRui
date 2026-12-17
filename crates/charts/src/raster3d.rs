@@ -151,15 +151,14 @@ impl RasterBuffer3d {
         self.pick_id.get(idx).copied().unwrap_or(0)
     }
 
-    pub(super) fn commit_msaa_pixel(
-        &mut self,
-        idx: usize,
-        pass_mask: u8,
-        z_vals: [f32; 4],
-        min_z: f32,
-        rgba: [u8; 4],
-        pick_id: u32,
-    ) {
+    pub(super) fn commit_msaa_pixel(&mut self, idx: usize, frag: MsaaFragment) {
+        let MsaaFragment {
+            pass_mask,
+            z_vals,
+            min_z,
+            rgba,
+            pick_id,
+        } = frag;
         let old_mask = self.sample_mask[idx];
         let c_base = idx * 16;
         let d_base = idx * 4;
@@ -236,9 +235,11 @@ impl RasterBuffer3d {
                     idx,
                     (cx_p, cy_p),
                     (cx, cy, rx, ry),
-                    depth,
-                    base_rgb,
-                    pick_id,
+                    SphereSample {
+                        depth,
+                        base_rgb,
+                        pick_id,
+                    },
                 );
             }
         }
@@ -250,10 +251,13 @@ impl RasterBuffer3d {
         idx: usize,
         p: (f32, f32),
         (cx, cy, rx, ry): (f32, f32, f32, f32),
-        depth: f32,
-        base_rgb: [u8; 3],
-        pick_id: u32,
+        sample: SphereSample,
     ) {
+        let SphereSample {
+            depth,
+            base_rgb,
+            pick_id,
+        } = sample;
         let old_mask = self.sample_mask[idx];
         let d_base = idx * 4;
         let mut pass_mask = 0_u8;
@@ -293,11 +297,13 @@ impl RasterBuffer3d {
         let lit = shade_sphere_studio(nx, -ny, base_rgb);
         self.commit_msaa_pixel(
             idx,
-            pass_mask,
-            z_vals,
-            min_z,
-            [lit[0], lit[1], lit[2], 255],
-            pick_id,
+            MsaaFragment {
+                pass_mask,
+                z_vals,
+                min_z,
+                rgba: [lit[0], lit[1], lit[2], 255],
+                pick_id,
+            },
         );
     }
 
@@ -373,8 +379,7 @@ impl RasterBuffer3d {
                 let py1 = (mid_y + pad).ceil().min(y_hi) as i32;
                 for py in py0..=py1 {
                     self.raster_capsule_px(
-                        px,
-                        py,
+                        (px, py),
                         (x0, y0, abx, aby, len2),
                         (d0, d1),
                         (half_w, outer),
@@ -389,8 +394,7 @@ impl RasterBuffer3d {
                 let px1 = (mid_x + pad).ceil().min(x_hi) as i32;
                 for px in px0..=px1 {
                     self.raster_capsule_px(
-                        px,
-                        py,
+                        (px, py),
                         (x0, y0, abx, aby, len2),
                         (d0, d1),
                         (half_w, outer),
@@ -404,8 +408,7 @@ impl RasterBuffer3d {
 
     fn raster_capsule_px(
         &mut self,
-        px: i32,
-        py: i32,
+        (px, py): (i32, i32),
         seg: (f32, f32, f32, f32, f32),
         (d0, d1): (f32, f32),
         (half_w, outer): (f32, f32),
@@ -466,6 +469,22 @@ impl RasterBuffer3d {
             self.sample_mask[idx] = (old_mask & MASK_ALL_SAMPLES) | added;
         }
     }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct MsaaFragment {
+    pub(super) pass_mask: u8,
+    pub(super) z_vals: [f32; 4],
+    pub(super) min_z: f32,
+    pub(super) rgba: [u8; 4],
+    pub(super) pick_id: u32,
+}
+
+#[derive(Clone, Copy)]
+struct SphereSample {
+    depth: f32,
+    base_rgb: [u8; 3],
+    pick_id: u32,
 }
 
 fn resolve_four_samples(samples: &[u8], mask: u8) -> [u8; 4] {

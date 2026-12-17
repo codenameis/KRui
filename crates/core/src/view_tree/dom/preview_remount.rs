@@ -12,6 +12,10 @@ use krui_signals::{Effect, Scope};
 use std::collections::HashMap;
 
 /// Snapshot of a single node's interactive state during live preview IR remounting.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Public preview remount snapshot carries independent interactive state flags"
+)]
 #[derive(Clone, Debug)]
 pub struct SavedPreviewNode {
     /// Preserved input/label text content.
@@ -271,8 +275,7 @@ fn collect_saved_preview_nodes(
     old_scrolls: &HashMap<NodeId, ScrollData>,
     old_media: &HashMap<NodeId, MediaData>,
     old_preview_meta: &mut HashMap<NodeId, PreviewNodeMeta>,
-    focused_nid: Option<NodeId>,
-    old_ime_target: Option<NodeId>,
+    (focused_nid, old_ime_target): (Option<NodeId>, Option<NodeId>),
 ) -> PreviewSavedNodes {
     let mut by_path = HashMap::new();
     let mut by_parent_id = HashMap::new();
@@ -365,8 +368,7 @@ fn extract_remount_snapshot(
         &old_scrolls,
         &old_media,
         &mut old_preview_meta,
-        focused_nid,
-        old_ime,
+        (focused_nid, old_ime),
     );
     (old_scope, effs, scopes, saved)
 }

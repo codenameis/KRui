@@ -68,6 +68,15 @@ fn svg_src_loads_data_uri_and_http_asset_with_disk_cache() {
         .iter()
         .any(|c| matches!(c, CanvasCommand::FillRect { .. })));
 
+    struct ChannelWaker(std::sync::mpsc::SyncSender<()>);
+    impl krui::UiWaker for ChannelWaker {
+        fn wake(&self) {
+            let _ = self.0.try_send(());
+        }
+    }
+
+    let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel::<()>(16);
+    krui::set_ui_waker(Some(Arc::new(ChannelWaker(wake_tx))));
     dyn_sig.set(url.clone());
     let mut fetched = false;
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -80,8 +89,9 @@ fn svg_src_loads_data_uri_and_http_asset_with_disk_cache() {
             fetched = true;
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        let _ = wake_rx.recv_timeout(Duration::from_millis(50));
     }
+    krui::set_ui_waker(None);
     let _ = srv_handle.join();
     assert!(
         fetched,

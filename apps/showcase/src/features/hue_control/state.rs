@@ -4,7 +4,7 @@ use crate::services::{
     wrap_seed_hue_deg, ColorPackSyncEvent, SeedHuePreset, ShowcaseShellService,
     CUSTOM_COLOR_PACK_INDEX, SEED_HUE_STEP_DEG,
 };
-use krui::*;
+use krui::{state_holder, AsyncWatch, Effect, Signal};
 use std::sync::Arc;
 
 #[state_holder]

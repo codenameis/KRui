@@ -1,13 +1,13 @@
 //! Raster `<img>` drawing for `TinySkiaRenderer`.
 
 use super::tiny_skia_clip_cache::ClipMaskCache;
-use super::tiny_skia_shapes::{
-    build_skia_round_rect, build_skia_round_rect_4, fill_skia_path_with_rule,
-    stroke_skia_path_styled, to_skia_transform,
+use super::tiny_skia_prim::{
+    build_skia_path, build_skia_round_rect, build_skia_round_rect_4, fill_skia_path_with_rule,
+    stroke_skia_path_styled, to_skia_transform, SkiaPaintCtx,
 };
 use krui_core::{
     CanvasCommand, CanvasFillRule, CanvasLineCap, CanvasLineJoin, DecodedImage, ImageId,
-    ImageSource, PathSegment, ResolvedClipPath,
+    ImageSource, ResolvedClipPath,
 };
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, ClipFillRule, Mat4};
@@ -120,8 +120,7 @@ pub(super) fn render_image_skia(
         return (0, 0);
     };
     let mask = mask_cache.get_or_build_4(
-        pixmap.width(),
-        pixmap.height(),
+        (pixmap.width(), pixmap.height()),
         a.clip,
         a.clip_radius,
         a.clip_radii,
@@ -177,15 +176,14 @@ fn draw_decoded_image_pattern(
     };
     if is_opaque {
         if let Some(src_ref) = tiny_skia::PixmapRef::from_bytes(&img.rgba8, img.width, img.height) {
-            fill_with_pixmap(dst, src_ref, path, pattern_tx, path_tx, opacity, mask);
+            fill_with_pixmap(dst, src_ref, path, (pattern_tx, path_tx), opacity, mask);
         }
     } else if let Some(src_pm) = pm_opt {
         fill_with_pixmap(
             dst,
             src_pm.as_ref(),
             path,
-            pattern_tx,
-            path_tx,
+            (pattern_tx, path_tx),
             opacity,
             mask,
         );
@@ -229,15 +227,13 @@ pub(super) fn composite_layer_skia(
     mask_cache: &mut ClipMaskCache,
     (clip, clip_radius, clip_radii, local_clip, clip_path): LayerCompositeClip,
     perspective: Option<(LayoutRect, Mat4)>,
-    opacity: f32,
-    scale: f32,
+    (opacity, scale): (f32, f32),
 ) {
     if opacity <= 0.0 {
         return;
     }
     let mask = mask_cache.get_or_build_4(
-        dst.width(),
-        dst.height(),
+        (dst.width(), dst.height()),
         clip,
         clip_radius,
         clip_radii,
@@ -272,8 +268,7 @@ pub(super) fn composite_layer_skia(
             dst,
             src.as_ref(),
             &path,
-            to_skia_transform(inv_tx),
-            to_skia_transform(full_tx),
+            (to_skia_transform(inv_tx), to_skia_transform(full_tx)),
             opacity,
             eff_mask,
         );
@@ -298,8 +293,7 @@ fn fill_with_pixmap(
     dst: &mut tiny_skia::Pixmap,
     src: tiny_skia::PixmapRef<'_>,
     path: &tiny_skia::Path,
-    pattern_tx: tiny_skia::Transform,
-    path_tx: tiny_skia::Transform,
+    (pattern_tx, path_tx): (tiny_skia::Transform, tiny_skia::Transform),
     opacity: f32,
     mask: Option<&tiny_skia::Mask>,
 ) {
@@ -333,78 +327,6 @@ fn premultiply_rgba8(rgba8: &[u8]) -> Vec<u8> {
         }
     }
     out
-}
-
-pub(super) fn build_skia_path(segments: &[PathSegment]) -> Option<tiny_skia::Path> {
-    let mut pb = tiny_skia::PathBuilder::new();
-    let mut has_subpath = false;
-    for seg in segments {
-        match *seg {
-            PathSegment::MoveTo(x, y) => {
-                pb.move_to(x, y);
-                has_subpath = true;
-            }
-            PathSegment::LineTo(x, y) => {
-                pb.line_to(x, y);
-                has_subpath = true;
-            }
-            PathSegment::QuadTo { cx, cy, x, y } => {
-                pb.quad_to(cx, cy, x, y);
-                has_subpath = true;
-            }
-            PathSegment::CubicTo {
-                c1x,
-                c1y,
-                c2x,
-                c2y,
-                x,
-                y,
-            } => {
-                pb.cubic_to(c1x, c1y, c2x, c2y, x, y);
-                has_subpath = true;
-            }
-            PathSegment::Arc {
-                cx,
-                cy,
-                rx,
-                ry,
-                start_rad,
-                sweep_rad,
-                x_rotation_rad,
-            } => {
-                append_skia_arc(
-                    &mut pb,
-                    &mut has_subpath,
-                    (cx, cy, rx, ry),
-                    (start_rad, sweep_rad, x_rotation_rad),
-                );
-            }
-            PathSegment::Close => {
-                pb.close();
-                has_subpath = false;
-            }
-        }
-    }
-    pb.finish()
-}
-
-fn append_skia_arc(
-    pb: &mut tiny_skia::PathBuilder,
-    has_subpath: &mut bool,
-    (cx, cy, rx, ry): (f32, f32, f32, f32),
-    (start_rad, sweep_rad, x_rotation_rad): (f32, f32, f32),
-) {
-    let ((sx, sy), cubics) =
-        crate::radii::flatten_arc_to_cubics(cx, cy, rx, ry, start_rad, sweep_rad, x_rotation_rad);
-    if *has_subpath {
-        pb.line_to(sx, sy);
-    } else {
-        pb.move_to(sx, sy);
-        *has_subpath = true;
-    }
-    for [c1, c2, end] in cubics {
-        pb.cubic_to(c1.0, c1.1, c2.0, c2.1, end.0, end.1);
-    }
 }
 
 fn to_skia_fill_rule(rule: CanvasFillRule) -> tiny_skia::FillRule {
@@ -476,7 +398,17 @@ fn render_canvas_path_skia(
         } => {
             if let Some(p) = build_skia_path(segments) {
                 let rule = to_skia_fill_rule(fill_rule);
-                fill_skia_path_with_rule(pixmap, &p, color, opacity, rule, skia_tx, mask);
+                fill_skia_path_with_rule(
+                    pixmap,
+                    &p,
+                    color,
+                    rule,
+                    SkiaPaintCtx {
+                        opacity,
+                        tx: skia_tx,
+                        mask,
+                    },
+                );
             }
         }
         CanvasCommand::StrokePath {

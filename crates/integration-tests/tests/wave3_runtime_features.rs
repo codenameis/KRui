@@ -162,18 +162,26 @@ fn resource_cancels_stale_out_of_order_futures_refetches_and_disposes() {
     let _ = poll_async_tasks();
     assert_eq!(res.get(), Some("user-2".to_string()));
 
+    assert_resource_refetch_and_child_scope_dispose(res, user_id, &harness);
+}
+
+fn assert_resource_refetch_and_child_scope_dispose(
+    res: Resource<String>,
+    user_id: Signal<u32>,
+    harness: &Rc<RefCell<RaceHarness>>,
+) {
     // Refetch keeps last value accessible while re-entering loading state.
     res.refetch();
     assert_eq!(harness.borrow().started_ids, vec![1, 2, 3]);
     assert!(res.is_loading());
-    finish_request(&harness, 3, "user-2-refetched");
+    finish_request(harness, 3, "user-2-refetched");
     let _ = poll_async_tasks();
     assert_eq!(res.get(), Some("user-2-refetched".to_string()));
     assert!(!res.is_loading());
 
     // Disposing an owning child scope drops its in-flight future cleanly.
     let child_scope = Scope::new();
-    let h_child = Rc::clone(&harness);
+    let h_child = Rc::clone(harness);
     let child_res = child_scope.resource(
         move || user_id.get(),
         move |_id| {
@@ -313,8 +321,17 @@ fn keep_alive_router_preserves_state_pauses_on_frame_and_protects_unmounted_node
         "`on_frame` on inactive route must be paused"
     );
 
+    assert_router_back_restore_and_replace(&mut session, &nav, &probe, ticks_before_pause);
+}
+
+fn assert_router_back_restore_and_replace(
+    session: &mut EngineSession,
+    nav: &Navigator<AppRoute>,
+    probe: &RouterProbe,
+    ticks_before_pause: i32,
+) {
     // Pop Settings -> Main restores without re-running setup (setup_runs == 1), local & shared sync.
-    click_id(&mut session, "go-back");
+    click_id(session, "go-back");
     assert_eq!(probe.setup_runs.get(), 1);
     assert!(probe.settings_disposed.get());
     let _ = session.step_frame(1.0 / 60.0);

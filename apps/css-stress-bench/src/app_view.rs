@@ -55,7 +55,7 @@ pub fn mount_stress_app(
         report: Signal::new(initial_report),
         input_text: Signal::new(String::new()),
         wheel_count: Signal::new(0_u64),
-        metrics: Signal::new("FPS: -- | p50: --us | p99: --us".to_string()),
+        metrics: Signal::new("FPS: -- | work p50: --us | p99: --us".to_string()),
     };
 
     let shell = create_div(tree, None, &["stress-shell"], Some("stress-shell"));
@@ -290,6 +290,9 @@ pub struct StressBenchHooks {
     synced_wheel_count: u64,
     frame_samples: VecDeque<u64>,
     last_hud_update: Instant,
+    last_present_ts: Option<Instant>,
+    frames_in_window: u32,
+    last_hud_line: String,
 }
 
 impl StressBenchHooks {
@@ -306,6 +309,9 @@ impl StressBenchHooks {
             app,
             frame_samples: VecDeque::with_capacity(FRAME_HISTORY_CAP),
             last_hud_update: Instant::now(),
+            last_present_ts: None,
+            frames_in_window: 0,
+            last_hud_line: String::new(),
         }
     }
 }
@@ -368,18 +374,33 @@ impl WindowEventHooks for StressBenchHooks {
         self.frame_samples.push_back((frame_us as u64).max(1));
 
         let now = Instant::now();
-        if now.duration_since(self.last_hud_update).as_millis() < HUD_REFRESH_MS {
+        let resumed_after_idle = self
+            .last_present_ts
+            .is_none_or(|prev| now.duration_since(prev).as_millis() > 1_000);
+        self.last_present_ts = Some(now);
+        if resumed_after_idle {
+            self.last_hud_update = now;
+            self.frames_in_window = 1;
             return None;
         }
+        self.frames_in_window = self.frames_in_window.saturating_add(1);
+        let window_elapsed = now.duration_since(self.last_hud_update);
+        if window_elapsed.as_millis() < HUD_REFRESH_MS || self.frames_in_window < 2 {
+            return None;
+        }
+        let fps = (self.frames_in_window as f64) / window_elapsed.as_secs_f64().max(1e-6);
         self.last_hud_update = now;
+        self.frames_in_window = 0;
 
         let mut sorted: Vec<u64> = self.frame_samples.iter().copied().collect();
         sorted.sort_unstable();
         let p50 = percentile_us(&sorted, 50);
         let p99 = percentile_us(&sorted, 99);
-        let avg_us = (sorted.iter().sum::<u64>() / sorted.len().max(1) as u64).max(1);
-        let fps = 1_000_000.0 / avg_us as f64;
-        let next_line = format!("FPS: {fps:>5.1} | p50: {p50}us | p99: {p99}us");
+        let next_line = format!("FPS: {fps:>5.1} | work p50: {p50}us | p99: {p99}us");
+        if next_line == self.last_hud_line && self.total_wheel_count == self.synced_wheel_count {
+            return None;
+        }
+        self.last_hud_line = next_line.clone();
         session.reactive_session.enter(|| {
             if self.total_wheel_count != self.synced_wheel_count {
                 self.synced_wheel_count = self.total_wheel_count;

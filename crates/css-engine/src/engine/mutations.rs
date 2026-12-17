@@ -16,7 +16,7 @@ impl CssEngine {
                 if let (Some(p), Some(c)) =
                     (self.dom.resolve_live(parent), self.dom.resolve_live(child))
                 {
-                    let prev_empty_parent = self.dom.slots[p as usize].first_child.is_none();
+                    let prev_empty_parent = self.dom.slots[p as usize].first_child().is_none();
                     self.dom.append_child(p, c, &self.atoms);
                     self.restyle.mark_mutation(
                         &mut self.dom,
@@ -44,7 +44,7 @@ impl CssEngine {
                 let c = self.dom.resolve_live(child);
                 let b = before.and_then(|bid| self.dom.resolve_live(bid));
                 if let (Some(p_idx), Some(c_idx)) = (p, c) {
-                    let prev_empty_parent = self.dom.slots[p_idx as usize].first_child.is_none();
+                    let prev_empty_parent = self.dom.slots[p_idx as usize].first_child().is_none();
                     self.dom.insert_before(p_idx, c_idx, b, &self.atoms);
                     self.restyle.mark_mutation(
                         &mut self.dom,
@@ -65,9 +65,9 @@ impl CssEngine {
             }
             CssDomMutation::DetachNode(node) => {
                 if let Some(idx) = self.dom.resolve_live(node) {
-                    let parent_opt = self.dom.slots[idx as usize].parent;
-                    let prev_sib = self.dom.slots[idx as usize].prev_sibling;
-                    let next_sib = self.dom.slots[idx as usize].next_sibling;
+                    let parent_opt = self.dom.slots[idx as usize].parent();
+                    let prev_sib = self.dom.slots[idx as usize].prev_sibling();
+                    let next_sib = self.dom.slots[idx as usize].next_sibling();
                     self.dom.detach_index(idx);
                     self.restyle.clear_slot(idx);
                     self.mark_detached_neighbors(parent_opt, prev_sib, next_sib);
@@ -75,9 +75,9 @@ impl CssEngine {
             }
             CssDomMutation::DisposeSubtree(node) => {
                 if let Some(idx) = self.dom.resolve_live(node) {
-                    let parent_opt = self.dom.slots[idx as usize].parent;
-                    let prev_sib = self.dom.slots[idx as usize].prev_sibling;
-                    let next_sib = self.dom.slots[idx as usize].next_sibling;
+                    let parent_opt = self.dom.slots[idx as usize].parent();
+                    let prev_sib = self.dom.slots[idx as usize].prev_sibling();
+                    let next_sib = self.dom.slots[idx as usize].next_sibling();
                     for d_idx in self.dom.dispose_subtree(idx) {
                         self.restyle.clear_slot(d_idx);
                     }
@@ -113,7 +113,7 @@ impl CssEngine {
             }
         }
         if let Some(p) = parent_opt {
-            if deps.uses_empty() && self.dom.slots[p as usize].first_child.is_none() {
+            if deps.uses_empty() && self.dom.slots[p as usize].first_child().is_none() {
                 mark_single_node_dirty(&mut self.dom, has_dirty, p);
                 if deps.sibling_deps.tracks_empty() {
                     mark_next_siblings_dirty(&mut self.dom, has_dirty, p);
@@ -123,9 +123,11 @@ impl CssEngine {
                 if self.dom.slots.get(p as usize).is_some_and(|s| {
                     s.is_alive()
                         && s.is_element()
-                        && deps
-                            .has_deps
-                            .anchor_might_match(s.tag, s.id_attr, &s.classes)
+                        && deps.has_deps.anchor_might_match(
+                            s.tag,
+                            s.id_attr(),
+                            self.dom.slot_classes(p),
+                        )
                 }) {
                     crate::restyle::mark_subtree_dirty(&mut self.dom, has_dirty, p);
                     if deps.has_deps.anchor_has_sibling_after() {
@@ -160,9 +162,9 @@ impl CssEngine {
             }
             CssDomMutation::SetId { node, id } => {
                 if let Some(idx) = self.dom.resolve_live(node) {
-                    let old_id = self.dom.slots[idx as usize].id_attr;
+                    let old_id = self.dom.slots[idx as usize].id_attr();
                     if self.dom.set_id(idx, &mut self.atoms, id.as_deref()) {
-                        let new_id = self.dom.slots[idx as usize].id_attr;
+                        let new_id = self.dom.slots[idx as usize].id_attr();
                         self.restyle.mark_mutation(
                             &mut self.dom,
                             &self.rules,
@@ -189,7 +191,7 @@ impl CssEngine {
         let Some(idx) = self.dom.resolve_live(node) else {
             return;
         };
-        let old_cls = self.dom.slots[idx as usize].classes.clone();
+        let old_cls: SmallVec<[AtomId; 4]> = SmallVec::from_slice(self.dom.slot_classes(idx));
         if !self.dom.set_classes(idx, &mut self.atoms, classes) {
             return;
         }
@@ -197,8 +199,7 @@ impl CssEngine {
     }
 
     fn mark_class_diff_dirty(&mut self, idx: u32, old_cls: &[AtomId]) -> bool {
-        let new_cls = &self.dom.slots[idx as usize].classes;
-        let changed = collect_changed_classes(old_cls, new_cls);
+        let changed = collect_changed_classes(old_cls, self.dom.slot_classes(idx));
         if classes_watched(&changed, &self.rules) {
             self.restyle.mark_mutation(
                 &mut self.dom,
@@ -218,7 +219,7 @@ impl CssEngine {
         let Some(idx) = self.dom.resolve_live(node) else {
             return false;
         };
-        let old_cls = self.dom.slots[idx as usize].classes.clone();
+        let old_cls: SmallVec<[AtomId; 4]> = SmallVec::from_slice(self.dom.slot_classes(idx));
         if !self
             .dom
             .set_classes_iter(idx, &mut self.atoms, classes.iter().copied())
@@ -265,8 +266,8 @@ impl CssEngine {
         let Some(idx) = self.dom.resolve_live(node) else {
             return Vec::new();
         };
-        self.dom.slots[idx as usize]
-            .classes
+        self.dom
+            .slot_classes(idx)
             .iter()
             .map(|&atom| self.atoms.as_str(atom).to_string())
             .collect()
@@ -276,17 +277,15 @@ impl CssEngine {
         let Some(idx) = self.dom.resolve_live(node) else {
             return;
         };
-        let old_id = self.dom.slots[idx as usize].id_attr;
-        let old_cls = self.dom.slots[idx as usize].classes.clone();
-        let old_attrs = self.dom.slots[idx as usize].attrs.clone();
+        let old_id = self.dom.slots[idx as usize].id_attr();
+        let old_cls: SmallVec<[AtomId; 4]> = SmallVec::from_slice(self.dom.slot_classes(idx));
+        let old_attrs = self.dom.slot_attrs(idx).to_vec();
         if !self.dom.set_attributes(idx, &mut self.atoms, attrs) {
             return;
         }
-        let new_id = self.dom.slots[idx as usize].id_attr;
-        let new_cls = &self.dom.slots[idx as usize].classes;
-        let changed_cls = collect_changed_classes(&old_cls, new_cls);
-        let new_attrs = &self.dom.slots[idx as usize].attrs;
-        let changed_attrs = collect_changed_attrs(&old_attrs, new_attrs);
+        let new_id = self.dom.slots[idx as usize].id_attr();
+        let changed_cls = collect_changed_classes(&old_cls, self.dom.slot_classes(idx));
+        let changed_attrs = collect_changed_attrs(&old_attrs, self.dom.slot_attrs(idx));
 
         let mut any_marked = false;
         if old_id != new_id {
@@ -333,8 +332,8 @@ impl CssEngine {
         let Some(idx) = self.dom.resolve_live(node) else {
             return;
         };
-        let old_id = self.dom.slots[idx as usize].id_attr;
-        let old_cls = self.dom.slots[idx as usize].classes.clone();
+        let old_id = self.dom.slots[idx as usize].id_attr();
+        let old_cls: SmallVec<[AtomId; 4]> = SmallVec::from_slice(self.dom.slot_classes(idx));
         if !self
             .dom
             .set_single_attribute(idx, &mut self.atoms, name, value)
@@ -348,7 +347,7 @@ impl CssEngine {
             return;
         }
         if atom == self.atoms.wk.id {
-            let new_id = self.dom.slots[idx as usize].id_attr;
+            let new_id = self.dom.slots[idx as usize].id_attr();
             self.restyle.mark_mutation(
                 &mut self.dom,
                 &self.rules,
@@ -361,8 +360,7 @@ impl CssEngine {
             return;
         }
         if atom == self.atoms.wk.class {
-            let new_cls = &self.dom.slots[idx as usize].classes;
-            let changed = collect_changed_classes(&old_cls, new_cls);
+            let changed = collect_changed_classes(&old_cls, self.dom.slot_classes(idx));
             if classes_watched(&changed, &self.rules) {
                 self.restyle.mark_mutation(
                     &mut self.dom,
@@ -407,8 +405,7 @@ impl CssEngine {
         match mutation {
             CssDomMutation::SetInlineStyle { node, css } => {
                 if let Some(idx) = self.dom.resolve_live(node) {
-                    if self.dom.slots[idx as usize].inline_css != css {
-                        self.dom.slots[idx as usize].inline_css = css;
+                    if self.dom.set_inline_css(idx, css) {
                         self.restyle.mark_mutation(
                             &mut self.dom,
                             &self.rules,
@@ -453,7 +450,7 @@ impl CssEngine {
             return false;
         }
         self.dom.slots[idx as usize].set_text_non_empty(non_empty);
-        if let Some(p_idx) = self.dom.slots[idx as usize].parent {
+        if let Some(p_idx) = self.dom.slots[idx as usize].parent() {
             let deps = &self.rules.selector_deps;
             if deps.uses_empty() || deps.has_deps.arg_deps.tracks_empty() {
                 self.restyle.mark_mutation(
@@ -482,7 +479,7 @@ impl CssEngine {
     pub fn has_container_size(&self, node: CssNodeId) -> bool {
         self.dom
             .resolve_live(node)
-            .is_some_and(|idx| self.dom.slots[idx as usize].container_size != (None, None))
+            .is_some_and(|idx| self.dom.slots[idx as usize].has_container_size())
     }
 
     pub fn set_container_size(
@@ -495,20 +492,9 @@ impl CssEngine {
             return false;
         };
         let next = (width_px, height_px);
-        let prev = self.dom.slots[idx as usize].container_size;
-        if prev == next {
+        let Some(prev) = self.dom.set_container_size(idx, next) else {
             return false;
-        }
-        let had = prev != (None, None);
-        let has = next != (None, None);
-        if had != has {
-            if has {
-                self.dom.active_container_count += 1;
-            } else {
-                self.dom.active_container_count = self.dom.active_container_count.saturating_sub(1);
-            }
-        }
-        self.dom.slots[idx as usize].container_size = next;
+        };
         let needs_restyle = self.rules.flags.uses_container_units()
             || self.dom.cq_dep_count > 0
             || self

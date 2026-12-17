@@ -2,11 +2,19 @@
 //! `FillGradient`) for `TinySkiaRenderer` and offscreen clipped-canvas rasterization.
 
 use super::tiny_skia_clip_cache::ClipMaskCache;
-use super::tiny_skia_images::build_skia_path;
-use super::tiny_skia_shapes::{render_canvas_cmd_skia, to_skia_color, to_skia_transform};
-use krui_core::{CanvasCommand, CanvasFillRule, CanvasGradient, CanvasGradientStop};
+use super::tiny_skia_prim::{build_skia_gradient_shader, build_skia_path, to_skia_transform};
+use super::tiny_skia_shapes::render_canvas_cmd_skia;
+use krui_core::{CanvasCommand, CanvasFillRule, CanvasGradient};
 use krui_layout::LayoutRect;
 use krui_style::Affine2;
+
+#[derive(Clone, Copy)]
+pub(super) struct SkiaCanvasTransform {
+    pub(super) transform: Affine2,
+    pub(super) scale: f32,
+    pub(super) scale_tx: Affine2,
+    pub(super) opacity: f32,
+}
 
 /// Renders a `CanvasBatch` command stream onto `pixmap`, tracking local transforms and nested `PushClip`/`PopClip`.
 pub(super) fn render_canvas_batch_skia(
@@ -14,18 +22,22 @@ pub(super) fn render_canvas_batch_skia(
     mask_cache: &mut ClipMaskCache,
     viewport: LayoutRect,
     (clip, clip_radius, clip_radii): (Option<LayoutRect>, f32, [f32; 4]),
-    (transform, scale, scale_tx): (Affine2, f32, Affine2),
-    opacity: f32,
+    tx: SkiaCanvasTransform,
     commands: &[CanvasCommand],
 ) -> (usize, usize) {
+    let SkiaCanvasTransform {
+        transform,
+        scale,
+        scale_tx,
+        opacity,
+    } = tx;
     if opacity <= 0.0 {
         return (0, 0);
     }
     let base_tx = scale_tx * (transform * Affine2::translation(viewport.x, viewport.y));
     let base_mask = mask_cache
         .get_or_build_4(
-            pixmap.width(),
-            pixmap.height(),
+            (pixmap.width(), pixmap.height()),
             clip,
             clip_radius,
             clip_radii,
@@ -99,8 +111,7 @@ fn render_canvas_with_base_mask(
             } => {
                 fill_canvas_gradient_skia(
                     pixmap,
-                    segments,
-                    *fill_rule,
+                    (segments, *fill_rule),
                     gradient,
                     opacity * *alpha,
                     eff_skia_tx,
@@ -140,8 +151,7 @@ fn intersect_skia_path_mask(
 
 fn fill_canvas_gradient_skia(
     pixmap: &mut tiny_skia::Pixmap,
-    segments: &[krui_core::PathSegment],
-    fill_rule: CanvasFillRule,
+    (segments, fill_rule): (&[krui_core::PathSegment], CanvasFillRule),
     gradient: &CanvasGradient,
     opacity: f32,
     skia_tx: tiny_skia::Transform,
@@ -162,77 +172,6 @@ fn fill_canvas_gradient_skia(
         ..Default::default()
     };
     pixmap.fill_path(&path, &paint, to_skia_rule(fill_rule), skia_tx, mask);
-}
-
-pub(super) fn build_skia_gradient_shader(
-    gradient: &CanvasGradient,
-    opacity: f32,
-) -> Option<tiny_skia::Shader<'static>> {
-    match gradient {
-        CanvasGradient::Linear {
-            x0,
-            y0,
-            x1,
-            y1,
-            stops,
-        } => {
-            let skia_stops = convert_stops(stops, opacity, 0.0, 1.0);
-            tiny_skia::LinearGradient::new(
-                tiny_skia::Point::from_xy(*x0, *y0),
-                tiny_skia::Point::from_xy(*x1, *y1),
-                skia_stops,
-                tiny_skia::SpreadMode::Pad,
-                tiny_skia::Transform::identity(),
-            )
-        }
-        CanvasGradient::Radial {
-            x0,
-            y0,
-            r0,
-            x1,
-            y1,
-            r1,
-            stops,
-        } => {
-            let outer_r = r1.max(*r0).max(1e-3);
-            let inner_t = (r0 / outer_r).clamp(0.0, 1.0);
-            let skia_stops = convert_stops(stops, opacity, inner_t, 1.0);
-            tiny_skia::RadialGradient::new(
-                tiny_skia::Point::from_xy(*x0, *y0),
-                tiny_skia::Point::from_xy(*x1, *y1),
-                outer_r,
-                skia_stops,
-                tiny_skia::SpreadMode::Pad,
-                tiny_skia::Transform::identity(),
-            )
-        }
-    }
-}
-
-fn convert_stops(
-    stops: &[CanvasGradientStop],
-    opacity: f32,
-    range_start: f32,
-    range_end: f32,
-) -> Vec<tiny_skia::GradientStop> {
-    let span = (range_end - range_start).max(1e-5);
-    let mut out = Vec::with_capacity(stops.len() + 1);
-    if range_start > 0.0 {
-        if let Some(first) = stops.first() {
-            out.push(tiny_skia::GradientStop::new(
-                0.0,
-                to_skia_color(first.color, opacity),
-            ));
-        }
-    }
-    for s in stops {
-        let pos = (range_start + s.offset.clamp(0.0, 1.0) * span).clamp(0.0, 1.0);
-        out.push(tiny_skia::GradientStop::new(
-            pos,
-            to_skia_color(s.color, opacity),
-        ));
-    }
-    out
 }
 
 fn to_skia_rule(rule: CanvasFillRule) -> tiny_skia::FillRule {

@@ -372,9 +372,9 @@ fn build_scrollable_touch_tree(clicks: Rc<Cell<u32>>) -> (ViewTree, krui_core::N
 }
 
 #[test]
-fn touch_slop_distinguishes_tap_from_scroll_and_cleans_up_inertial_fling() {
+fn touch_slop_short_move_triggers_tap_and_long_drag_cancels_tap() {
     let clicks = Rc::new(Cell::new(0_u32));
-    let (mut tree, sc) = build_scrollable_touch_tree(Rc::clone(&clicks));
+    let (mut tree, _sc) = build_scrollable_touch_tree(Rc::clone(&clicks));
     let mut clock = FrameClock::new();
 
     assert!(tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Started, 50.0, 30.0, 0.016));
@@ -390,6 +390,22 @@ fn touch_slop_distinguishes_tap_from_scroll_and_cleans_up_inertial_fling() {
         1,
         "dragging past 8px slop must cancel button tap"
     );
+}
+
+#[test]
+fn touch_drag_scrolls_starts_inertial_fling_and_cleans_up_on_completion() {
+    let clicks = Rc::new(Cell::new(0_u32));
+    let (mut tree, sc) = build_scrollable_touch_tree(Rc::clone(&clicks));
+    let mut clock = FrameClock::new();
+
+    // Establish initial focused button state from a prior tap before dragging off-button.
+    let _ = tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Started, 50.0, 30.0, 0.016);
+    let _ = tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Moved, 54.0, 33.0, 0.016);
+    let _ = tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Ended, 54.0, 33.0, 0.016);
+
+    assert!(tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Started, 50.0, 120.0, 0.016));
+    assert!(tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Moved, 50.0, 40.0, 0.016));
+    assert!(tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Ended, 50.0, 40.0, 0.016));
 
     let right_after_drag = tree.scroll_offset_y(sc).unwrap_or(0.0);
     assert!(

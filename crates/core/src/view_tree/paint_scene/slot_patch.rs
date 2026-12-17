@@ -7,7 +7,7 @@ use crate::view_tree::paint::{
     prepare_node_paint_frame, NodePaintFrame,
 };
 use crate::view_tree::paint_scene::damage_tracker::bounds_of_primitives_px;
-use crate::view_tree::stacking::{creates_stacking_context, StackEnv};
+use crate::view_tree::stacking::{creates_stacking_context, StackEnv, StackingNodeRole};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect, ScrollbarWidth};
@@ -30,6 +30,32 @@ pub(crate) struct ScrollContainerSlot {
     pub(crate) prim_end: usize,
     pub(crate) opaque_solid_bg: bool,
     pub(crate) eligible: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PaintSlotRecord<'a> {
+    pub(crate) node_id: NodeId,
+    pub(crate) range: (usize, usize),
+    pub(crate) env: StackEnv,
+    pub(crate) is_sc: bool,
+    pub(crate) slice: &'a [DrawPrimitive],
+    pub(crate) scale: f32,
+    pub(crate) viewport: (u32, u32),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ScrollContainerRecord {
+    pub(crate) node_id: NodeId,
+    pub(crate) next_clip: ClipState,
+    pub(crate) local_clip: Option<LocalClipLayer>,
+    pub(crate) world_rect: LayoutRect,
+    pub(crate) affine: Affine2,
+    pub(crate) opacity: f32,
+    pub(crate) flags: (bool, bool, bool),
+    pub(crate) prim_range: (usize, usize),
+    pub(crate) scrollbar_width: ScrollbarWidth,
+    pub(crate) scale: f32,
+    pub(crate) viewport: (u32, u32),
 }
 
 #[derive(Default)]
@@ -124,21 +150,16 @@ impl PaintSlotTable {
         ));
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal slot capture passes primitive slice and metrics directly"
-    )]
-    pub(crate) fn record_slot(
-        &mut self,
-        node_id: NodeId,
-        start: usize,
-        len: usize,
-        env: StackEnv,
-        is_sc: bool,
-        slice: &[DrawPrimitive],
-        scale: f32,
-        vp: (u32, u32),
-    ) {
+    pub(crate) fn record_slot(&mut self, rec: PaintSlotRecord<'_>) {
+        let PaintSlotRecord {
+            node_id,
+            range: (start, len),
+            env,
+            is_sc,
+            slice,
+            scale,
+            viewport: vp,
+        } = rec;
         let s = scale.clamp(1.0, 4.0);
         let phys_w = ((vp.0 as f32 * s).round() as u32).max(1);
         let phys_h = ((vp.1 as f32 * s).round() as u32).max(1);
@@ -155,24 +176,20 @@ impl PaintSlotTable {
         );
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal helper records rectangular scroll clip metadata directly"
-    )]
-    pub(crate) fn record_scroll_container(
-        &mut self,
-        node_id: NodeId,
-        next_clip: ClipState,
-        local_clip: Option<LocalClipLayer>,
-        world_rect: LayoutRect,
-        affine: Affine2,
-        opacity: f32,
-        (has_gradient, has_filter_or_blur, opaque_solid_bg): (bool, bool, bool),
-        prim_range: (usize, usize),
-        scrollbar_width: ScrollbarWidth,
-        scale: f32,
-        vp: (u32, u32),
-    ) {
+    pub(crate) fn record_scroll_container(&mut self, rec: ScrollContainerRecord) {
+        let ScrollContainerRecord {
+            node_id,
+            next_clip,
+            local_clip,
+            world_rect,
+            affine,
+            opacity,
+            flags: (has_gradient, has_filter_or_blur, opaque_solid_bg),
+            prim_range,
+            scrollbar_width,
+            scale,
+            viewport: vp,
+        } = rec;
         let s = scale.clamp(1.0, 4.0);
         let phys_w = ((vp.0 as f32 * s).round() as u32).max(1);
         let phys_h = ((vp.1 as f32 * s).round() as u32).max(1);
@@ -262,22 +279,19 @@ pub(crate) fn record_scroll_slot_and_thumb(
         && p.box_shadow.is_none()
         && p.secondary_shadow.is_none()
         && p.shadow_stack.is_empty();
-    inner.dirty.record_scroll_container(
-        frame.node_id,
-        (child_clip, local_clip),
-        (
-            frame.world_rect,
-            frame.effective_transform,
-            frame.effective_opacity,
-        ),
-        (has_grad, has_fb, opaque_solid_bg),
-        (prim_start, prim_end),
-        (
-            frame.layout.scrollbar_width,
-            inner.style.scale_factor(),
-            (scene.width, scene.height),
-        ),
-    );
+    inner.dirty.record_scroll_container(ScrollContainerRecord {
+        node_id: frame.node_id,
+        next_clip: child_clip,
+        local_clip,
+        world_rect: frame.world_rect,
+        affine: frame.effective_transform,
+        opacity: frame.effective_opacity,
+        flags: (has_grad, has_fb, opaque_solid_bg),
+        prim_range: (prim_start, prim_end),
+        scrollbar_width: frame.layout.scrollbar_width,
+        scale: inner.style.scale_factor(),
+        viewport: (scene.width, scene.height),
+    });
 }
 
 type StagedPatch = (NodeId, usize, usize, Vec<DrawPrimitive>, DamageRect);
@@ -312,9 +326,12 @@ fn commit_fast_patch_entries(
             shift += new_len as isize - old_len as isize;
             splices.push((old_start, old_len, new_len));
         }
-        inner
-            .dirty
-            .splice_damage_snapshot_range(cur_start, old_len, &patched, scale, phys_w, phys_h);
+        inner.dirty.splice_damage_snapshot_range(
+            (cur_start, old_len),
+            &patched,
+            scale,
+            (phys_w, phys_h),
+        );
         updated.push((vid, cur_start, new_len, new_bounds));
         if let Some(node) = inner.node_mut(vid) {
             node.set_subtree_paint_dirty(false);
@@ -400,15 +417,7 @@ fn matches_fast_patch_candidate(
     scratch: &mut PaintScene,
 ) -> bool {
     scratch.primitives.clear();
-    let Some(frame) = prepare_node_paint_frame(
-        inner,
-        vid,
-        slot.env.scroll,
-        slot.env.clip,
-        slot.env.affine,
-        (slot.env.opacity, slot.env.inherited_color),
-        false,
-    ) else {
+    let Some(frame) = prepare_node_paint_frame(inner, vid, &slot.env, false) else {
         return false;
     };
     if frame.child_len > 0 {
@@ -420,9 +429,7 @@ fn matches_fast_patch_candidate(
     let now_sc = creates_stacking_context(
         node,
         &node.style.paint,
-        false,
-        false,
-        slot.env.parent_is_flex_or_grid,
+        StackingNodeRole::for_child(slot.env.parent_is_flex_or_grid),
     );
     if now_sc != slot.is_sc {
         return false;

@@ -1,6 +1,8 @@
 //! Batched HTML5 `<canvas>` 2D command execution minimizing WASM-JS boundary crossings.
 
-use super::browser_canvas2d::{build_js_canvas_gradient, cap_str, color_css, join_str};
+use super::browser_canvas2d::paint_style::{
+    build_js_canvas_gradient, cap_str, color_css, join_str,
+};
 use krui_style::Color;
 use krui_ui_types::{
     BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasLineCap, CanvasMarkerShape,
@@ -37,9 +39,7 @@ pub(crate) fn execute_batch_command(
             draw_polyline_batch(
                 ctx,
                 points,
-                *line_width,
-                *line_cap,
-                *line_join,
+                (*line_width, *line_cap, *line_join),
                 paint,
                 (dash, *dash_offset),
             );
@@ -101,9 +101,7 @@ fn draw_segments_batch(
 fn draw_polyline_batch(
     ctx: &web_sys::CanvasRenderingContext2d,
     points: &[[f32; 2]],
-    line_width: f32,
-    line_cap: krui_ui_types::CanvasLineCap,
-    line_join: krui_ui_types::CanvasLineJoin,
+    (line_width, line_cap, line_join): (f32, CanvasLineCap, krui_ui_types::CanvasLineJoin),
     paint: &CanvasStrokePaint,
     (dash, dash_offset): (&[f32], f32),
 ) {

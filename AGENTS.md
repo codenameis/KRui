@@ -15,7 +15,7 @@ KRui는 **HTML/CSS 문법을 닮은 선언형 DSL(`.krui`)** 로 UI를 작성하
 | 4 | **티어 구분 명시**: Primary Production(`krui-winit`, `krui-engine-host`), Experimental Preview(`krui-kms`, `krui-android-ffi`, `krui-web`, `iOS` 예정) |
 | 5 | **고성능**: 정적 UI 유휴 0% CPU, 컴포지터 Fast-Path 0-relayout, 레이아웃 애니메이션 국소 dirty |
 | 6 | **순수 CSS 호환 & 헤드리스 위젯**: `krui-css-engine`(`cssparser 0.38` + `taffy 0.15.1`, `#![forbid(unsafe_code)]`) 단일 CSS 소유 계층, `@tailwindcss/cli@4.3.5` 실측 일치율 **229/229 [100.0%]** |
-| 7 | **Slim `#[state_holder]` 4계층 + 비동기/라우터 코어**: `View` ↔ `crates/ui` ↔ `mod.rs` ↔ Slim `#[state_holder]`(`pub` ≤ 6 · `Service` ≤ 1) ↔ `Service`/`KruiValue`, Track 2, `tokio` 내장 비동기, Keep-Alive `Router` |
+| 7 | **Slim `#[state_holder]` 4계층 + 비동기/라우터 코어**: `View` ↔ `crates/ui` ↔ `features/<name>.rs` ↔ Slim `#[state_holder]`(`pub` ≤ 6 · `Service` ≤ 1) ↔ `Service`/`KruiValue`, Track 2, `tokio` 내장 비동기, Keep-Alive `Router` |
 
 ---
 
@@ -41,7 +41,7 @@ KRui는 **HTML/CSS 문법을 닮은 선언형 DSL(`.krui`)** 로 UI를 작성하
 
 ## 2. 클린 코드 · 설계 경계 · 린트 가드레일
 
-- **동결 코어 & 소유권 경계**: 아키텍처 개편 중 `krui-core`, `krui-layout`, `krui-css-engine`, `krui-renderer`는 변경 0개 유지. `ViewTreeInner` 필드 ≤ 8개, `view_tree/mod.rs`는 `pub mod static_ir;` 외 추가 `pub mod` 금지, `crates/ui/src/**/mod.rs` 금지.
+- **동결 코어 & 소유권 경계**: 아키텍처 개편 중 `krui-core`, `krui-layout`, `krui-css-engine`, `krui-renderer`는 변경 0개 유지. `ViewTreeInner` 필드 ≤ 8개, `view_tree.rs`는 `pub mod static_ir;` 외 추가 `pub mod` 금지, 레거시 `mod.rs` 금지(`crates/ui/src/**/mod.rs` 0건 및 diff 범위 `view_tree.rs`/`features/<name>.rs` Rust 2018+ 파일 모듈 전환 완료; 미변경 레거시 `mod.rs` 전량 이관은 후속 웨이브).
 - **이중 백엔드 공유**: `krui-core` ↔ `krui-web` 동일 상태 머신/제어흐름은 `krui-ui-types`의 `Sized` 정적 제네릭(`dyn` 금지)으로 단일 구현합니다.
 - **Blast Radius Hard Stop**: 엔진 계층(`core`, `renderer`, `compiler`, `macros`, `preview`, `web-dom`, `style`, `layout`) 수정 시 **(a) 단일 서브시스템 ≥ 4파일, (b) 전체 ≥ 5파일, (c) ≥ 3크레이트 횡단**이면 수정 전 중단하고 ① 파일별 구조 사유, ② 아키텍처 대안, ③ 패스트패스/WASM 영향도를 브리핑해 승인을 받습니다.
 - **모듈·가시성·크기**: 단방향 의존(`플랫폼/I/O → 도메인`), `utils`/`helpers`/`common.rs` 금지. `pub(crate)` 기본, 매크로 코드젠은 `::krui::__private::<crate>::*` 우선. **파일 ≤ 800줄, 함수 ≤ 100줄**.
@@ -52,7 +52,7 @@ KRui는 **HTML/CSS 문법을 닮은 선언형 DSL(`.krui`)** 로 UI를 작성하
 ## 3. DSL v1 & 4. Slim `#[state_holder]` 요약 (상세: `docs/AGENTS_DSL_AND_PATTERNS.md`)
 
 - **DSL v1**: HTML 태그 + `<style>` + 무따옴표 `{expr}` / 소문자 `on*` / `bind:value` / `class:`·`style:`·`use:`·`animate:flip` 디렉티브 + `<if>`/`<else-if>`/`<else>`/`<for key=...>`/`<empty>` + `Card.krui`/`#[component]` + `:where()`/`@scope`/`@layer` CSS.
-- **Slim 4계층**: `View` → `crates/ui`(순수 부품, `Service`/`use_service` 금지) → `features/<name>/mod.rs`(비공개 `mod state;`) → `state.rs`(Slim `#[state_holder]`: `KruiBindingField` 6종·`pub` ≤ 6·비공개 `Service` ≤ 1, `#[derive(KruiValue)]` DTO 분리) → `services/`(순수 Rust `Future`/`Stream`, `!Send` `Signal` 보유 금지).
+- **Slim 4계층**: `View` → `crates/ui`(순수 부품, `Service`/`use_service` 금지) → `features/<name>.rs`(비공개 `mod state;`, 기존 미변경 슬라이스는 후속 이관) → `state.rs`(Slim `#[state_holder]`: `KruiBindingField` 6종·`pub` ≤ 6·비공개 `Service` ≤ 1, `#[derive(KruiValue)]` DTO 분리) → `services/`(순수 Rust `Future`/`Stream`, `!Send` `Signal` 보유 금지).
 - **프리뷰/핫패치 & 트랙 2/비동기/라우터**: `PreviewDefault` + 일반 `impl pub fn(&self)` 정적 스캔 핫패치, Track 2 `#[krui_fn]`/`#[component]`, `Copy + !Send + !Sync` 비동기 4종(`AsyncQuery`/`AsyncCommand`/`AsyncWatch`/`AsyncSubscription`), Keep-Alive `Router<R>`/`Navigator<R>`/`<RouterOutlet>`.
 
 ---
@@ -79,5 +79,5 @@ KRui는 **HTML/CSS 문법을 닮은 선언형 DSL(`.krui`)** 로 UI를 작성하
 | Clippy · 패닉 · 잡동사니 모듈 | `Cargo.toml`, `clippy.toml`, `tests/probe_and_bench_gates.rs` | 단일 `clippy.toml`, 프로덕션 패닉·`#[allow]`·`utils/helpers/common.rs` 금지 |
 | 문자열·색상·프리셋 하드코딩 | `tests/probe_and_bench_gates.rs`, `tests/anti_hardcode_lint_gate.rs`, `probe_krui.ps1` | Tier A 분기 0건, Tier B 신규 하드코딩 차단·양방향 축소 래칫 |
 | `kiosk-spi` 공존 · 엔진 0-alloc | `krui-renderer --no-default-features`, `krui-kms`, `crates/engine-host` | GPU 크레이트 제외, `hx8357d` 사각형 분할, `DirtyFlagOnly` 0-alloc |
-| 코어 비대화 · 레거시 `mod.rs` | `tests/probe_and_bench_gates.rs` | `ViewTreeInner` ≤ 8필드, `view_tree/mod.rs` `static_ir`만 공개, `ui/**/mod.rs` 0건 |
+| 코어 비대화 · 레거시 `mod.rs` | `tests/probe_and_bench_gates.rs` | `ViewTreeInner` ≤ 8필드, `view_tree.rs` `static_ir`만 공개, `view_tree/mod.rs`·`ui/**/mod.rs` 0건 |
 | Slim `#[state_holder]` 계층 위반 | 매크로 검증 + `tests/probe_and_bench_gates.rs` | `pub` ≤ 6·`Service` ≤ 1·6종 필드, 동결 코어 4개 변경 0개, 역참조 차단 |

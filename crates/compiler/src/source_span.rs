@@ -182,6 +182,23 @@ fn build_span(source: &str, start_off: usize, end_off: usize, file: Option<&str>
     }
 }
 
+fn stamp_span_if_missing(
+    resolved_span: &mut Option<SourceSpan>,
+    source: &str,
+    (start_off, end_off): (usize, usize),
+    file: Option<&str>,
+) {
+    if resolved_span.is_none() {
+        *resolved_span = Some(build_span(source, start_off, end_off, file));
+    }
+}
+
+fn stamp_children(nodes: &mut [RawHtmlNode], source: &str, file: Option<&str>) {
+    for ch in nodes {
+        stamp_single_raw_node(ch, source, file);
+    }
+}
+
 fn stamp_single_raw_node(node: &mut RawHtmlNode, source: &str, file: Option<&str>) {
     match node {
         RawHtmlNode::Element {
@@ -190,13 +207,16 @@ fn stamp_single_raw_node(node: &mut RawHtmlNode, source: &str, file: Option<&str
             resolved_span,
             children,
             ..
+        }
+        | RawHtmlNode::Component {
+            tag_offset,
+            end_offset,
+            resolved_span,
+            children,
+            ..
         } => {
-            if resolved_span.is_none() {
-                *resolved_span = Some(build_span(source, *tag_offset, *end_offset, file));
-            }
-            for ch in children {
-                stamp_single_raw_node(ch, source, file);
-            }
+            stamp_span_if_missing(resolved_span, source, (*tag_offset, *end_offset), file);
+            stamp_children(children, source, file);
         }
         RawHtmlNode::TextRun {
             offset,
@@ -204,23 +224,7 @@ fn stamp_single_raw_node(node: &mut RawHtmlNode, source: &str, file: Option<&str
             resolved_span,
             ..
         } => {
-            if resolved_span.is_none() {
-                *resolved_span = Some(build_span(source, *offset, *end_offset, file));
-            }
-        }
-        RawHtmlNode::Component {
-            tag_offset,
-            end_offset,
-            resolved_span,
-            children,
-            ..
-        } => {
-            if resolved_span.is_none() {
-                *resolved_span = Some(build_span(source, *tag_offset, *end_offset, file));
-            }
-            for ch in children {
-                stamp_single_raw_node(ch, source, file);
-            }
+            stamp_span_if_missing(resolved_span, source, (*offset, *end_offset), file);
         }
         RawHtmlNode::Slot {
             tag_offset,
@@ -229,12 +233,8 @@ fn stamp_single_raw_node(node: &mut RawHtmlNode, source: &str, file: Option<&str
             fallback,
             ..
         } => {
-            if resolved_span.is_none() {
-                *resolved_span = Some(build_span(source, *tag_offset, *end_offset, file));
-            }
-            for ch in fallback {
-                stamp_single_raw_node(ch, source, file);
-            }
+            stamp_span_if_missing(resolved_span, source, (*tag_offset, *end_offset), file);
+            stamp_children(fallback, source, file);
         }
         RawHtmlNode::If {
             tag_offset,
@@ -242,13 +242,9 @@ fn stamp_single_raw_node(node: &mut RawHtmlNode, source: &str, file: Option<&str
             resolved_span,
             branches,
         } => {
-            if resolved_span.is_none() {
-                *resolved_span = Some(build_span(source, *tag_offset, *end_offset, file));
-            }
+            stamp_span_if_missing(resolved_span, source, (*tag_offset, *end_offset), file);
             for br in branches {
-                for ch in &mut br.children {
-                    stamp_single_raw_node(ch, source, file);
-                }
+                stamp_children(&mut br.children, source, file);
             }
         }
         RawHtmlNode::For {
@@ -259,12 +255,9 @@ fn stamp_single_raw_node(node: &mut RawHtmlNode, source: &str, file: Option<&str
             empty_body,
             ..
         } => {
-            if resolved_span.is_none() {
-                *resolved_span = Some(build_span(source, *tag_offset, *end_offset, file));
-            }
-            for ch in body.iter_mut().chain(empty_body.iter_mut()) {
-                stamp_single_raw_node(ch, source, file);
-            }
+            stamp_span_if_missing(resolved_span, source, (*tag_offset, *end_offset), file);
+            stamp_children(body, source, file);
+            stamp_children(empty_body, source, file);
         }
     }
 }

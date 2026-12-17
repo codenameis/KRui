@@ -3,15 +3,20 @@
 
 #![forbid(unsafe_code)]
 
-mod real_css_support;
+#[path = "support/gaps_toml.rs"]
+mod gaps_toml;
+#[path = "support/json_oracle.rs"]
+mod json_oracle;
+#[path = "support/probes.rs"]
+mod probes;
+#[path = "support/tailwind_eval.rs"]
+mod tailwind_eval;
 
-use real_css_support::gaps_toml::{
-    evaluate_bidirectional_ratchet, parse_known_gaps_toml, CheckOutcome, KnownGap,
-};
-use real_css_support::json_oracle::parse_oracle_json;
-use real_css_support::probes::run_all_probe_checks;
-use real_css_support::tailwind_eval::evaluate_tailwind_suite;
+use gaps_toml::{evaluate_bidirectional_ratchet, parse_known_gaps_toml, CheckOutcome, KnownGap};
+use json_oracle::{parse_oracle_json, OracleDocument};
+use probes::run_all_probe_checks;
 use std::path::Path;
+use tailwind_eval::evaluate_tailwind_suite;
 
 #[test]
 fn real_tailwind_v4_and_w3c_conformance_bidirectional_ratchet() {
@@ -74,7 +79,7 @@ fn compacted_release_css_preserves_full_tailwind_v4_conformance() {
 fn verify_tailwind_ratchet(
     normal_css: &str,
     opt_css: &str,
-    oracle: &real_css_support::json_oracle::OracleDocument,
+    oracle: &OracleDocument,
     gaps: &[KnownGap],
 ) -> (usize, usize) {
     let mut outcomes = Vec::new();

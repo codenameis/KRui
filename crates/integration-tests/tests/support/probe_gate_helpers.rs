@@ -19,7 +19,7 @@ pub(super) fn verify_crate_forbid_unsafe(rs_file: &Path) {
 pub(super) fn verify_apps_forbid_unsafe(apps_dir: &Path) {
     for app in std::fs::read_dir(apps_dir).unwrap().flatten() {
         let app_dir = app.path();
-        for rel in ["src/main.rs", "src/bin/krui-showcase-wasm.rs"] {
+        for rel in ["src/main.rs", "src/bin/krui-showcase-wasm/main.rs"] {
             let p = app_dir.join(rel);
             if p.is_file() {
                 verify_crate_forbid_unsafe(&p);
@@ -258,7 +258,7 @@ pub(super) fn verify_production_panic_guardrails(root: &Path) {
     let mut crate_roots = vec![
         root.join("src/lib.rs"),
         root.join("apps/showcase/src/main.rs"),
-        root.join("apps/showcase/src/bin/krui-showcase-wasm.rs"),
+        root.join("apps/showcase/src/bin/krui-showcase-wasm/main.rs"),
     ];
     for entry in std::fs::read_dir(root.join("crates")).unwrap().flatten() {
         let lib_rs = entry.path().join("src/lib.rs");

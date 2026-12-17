@@ -1,119 +1,23 @@
 //! Pure-Rust Taffy 0.15 layout tree adapter over `CssEngine` computed styles and `TaffyLayoutHost`.
 
-use crate::calc_expr::{CssDimValue, DeferredCalc};
-use crate::computed_style::ComputedNodeStyle;
+mod calc_table;
+use calc_table::{apply_deferred_calcs, CalcTable};
+
 use crate::layout_to_taffy::layout_style_to_taffy;
+use crate::taffy_host::style_slot::{is_inline_display, CachedTaffyStyle};
 use crate::taffy_host::{
     normalize_cache_input, resolve_lp_or_zero, round_layout_with_skip,
     style_cache_invariance_override, HostChildIter, NeutralIdent, TaffyLayoutHost,
 };
 use crate::CssEngine;
-use krui_style::DisplayMode;
-use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use taffy::{
     AlignItems, AvailableSpace, AxisStaticEdge, AxisStaticPosition, BlockContext,
-    BoxGenerationMode, CacheTree, CoreStyle, Dimension as TaffyDim, Display, FlexDirection,
-    FlexWrap, Layout, LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer,
-    LayoutGridContainer, LayoutInput, LayoutOutput, LayoutPartialTree, LengthPercentage,
-    LengthPercentageAuto, NodeId, OofCandidate, OofPositioningArea, Point, Rect, RoundTree,
-    RunMode, Size, Style, TraversePartialTree, TraverseTree,
+    BoxGenerationMode, CacheTree, CoreStyle, Display, FlexDirection, FlexWrap, Layout,
+    LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer,
+    LayoutInput, LayoutOutput, LayoutPartialTree, NodeId, OofCandidate, OofPositioningArea, Point,
+    RoundTree, RunMode, Size, Style, TraversePartialTree, TraverseTree,
 };
-
-#[derive(Default)]
-struct CalcTable {
-    entries: Vec<DeferredCalc>,
-}
-
-impl CalcTable {
-    fn alloc(&mut self, expr: DeferredCalc) -> *const () {
-        let idx = self.entries.len();
-        self.entries.push(expr);
-        ((idx + 1) << 3) as *const ()
-    }
-
-    fn resolve(&self, val: *const (), basis: f32) -> f32 {
-        let raw = val as usize;
-        if raw < 8 || (raw & 7) != 0 {
-            return 0.0;
-        }
-        let idx = (raw >> 3) - 1;
-        self.entries.get(idx).map_or(0.0, |e| e.eval(basis))
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct CachedTaffyStyle {
-    pub(crate) style: Style<NeutralIdent>,
-    pub(crate) no_shrink: Option<Style<NeutralIdent>>,
-    pub(crate) cache_invariance: (bool, bool),
-    pub(crate) is_inline: bool,
-}
-
-impl CachedTaffyStyle {
-    fn from_taffy(style: Style<NeutralIdent>, display: DisplayMode) -> Self {
-        let no_shrink = (style.flex_shrink != 0.0).then(|| {
-            let mut ns = style.clone();
-            ns.flex_shrink = 0.0;
-            ns
-        });
-        let cache_invariance = style_cache_invariance_override(&style);
-        Self {
-            style,
-            no_shrink,
-            cache_invariance,
-            is_inline: is_inline_display(display),
-        }
-    }
-
-    fn from_layout(layout: &krui_style::LayoutStyle) -> Box<Self> {
-        Box::new(Self::from_taffy(
-            layout_style_to_taffy(layout),
-            layout.display,
-        ))
-    }
-}
-
-#[inline]
-fn is_inline_display(dm: DisplayMode) -> bool {
-    matches!(
-        dm,
-        DisplayMode::Inline
-            | DisplayMode::InlineBlock
-            | DisplayMode::InlineFlex
-            | DisplayMode::InlineGrid
-    )
-}
-
-#[derive(Default)]
-pub(crate) struct TaffyStyleSlot(OnceCell<Box<CachedTaffyStyle>>);
-
-impl Clone for TaffyStyleSlot {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
-
-impl PartialEq for TaffyStyleSlot {
-    fn eq(&self, _other: &Self) -> bool {
-        true
-    }
-}
-
-impl std::fmt::Debug for TaffyStyleSlot {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("TaffyStyleSlot(..)")
-    }
-}
-
-impl TaffyStyleSlot {
-    #[inline]
-    pub(crate) fn get_or_init(&self, layout: &krui_style::LayoutStyle) -> &CachedTaffyStyle {
-        self.0
-            .get_or_init(|| CachedTaffyStyle::from_layout(layout))
-            .as_ref()
-    }
-}
 
 /// Runs Taffy 0.15 layout over the [`TaffyLayoutHost`] tree using styles computed in [`CssEngine`].
 pub(crate) fn run_engine_taffy_layout<H: TaffyLayoutHost>(
@@ -176,51 +80,6 @@ fn collect_engine_overrides<H: TaffyLayoutHost>(
         stack.extend_from_slice(host.layout_children(nid));
     }
     overrides
-}
-
-fn apply_deferred_calcs(
-    comp: &ComputedNodeStyle,
-    style: &mut Style<NeutralIdent>,
-    calc_table: &mut CalcTable,
-) {
-    let to_dim = |d: &CssDimValue, cur: TaffyDim, tbl: &mut CalcTable| match d {
-        CssDimValue::Calc(expr) => TaffyDim::calc(tbl.alloc(expr.clone())),
-        _ => cur,
-    };
-    let to_lpa = |d: &CssDimValue, cur: LengthPercentageAuto, tbl: &mut CalcTable| match d {
-        CssDimValue::Calc(expr) => LengthPercentageAuto::calc(tbl.alloc(expr.clone())),
-        _ => cur,
-    };
-    let to_lp = |d: &CssDimValue, cur: LengthPercentage, tbl: &mut CalcTable| match d {
-        CssDimValue::Calc(expr) => LengthPercentage::calc(tbl.alloc(expr.clone())),
-        _ => cur,
-    };
-    let def = &comp.deferred;
-    style.size.width = to_dim(&def.width, style.size.width, calc_table);
-    style.size.height = to_dim(&def.height, style.size.height, calc_table);
-    style.min_size.width = to_lpa(&def.min_width, style.min_size.width, calc_table);
-    style.min_size.height = to_lpa(&def.min_height, style.min_size.height, calc_table);
-    style.max_size.width = to_lpa(&def.max_width, style.max_size.width, calc_table);
-    style.max_size.height = to_lpa(&def.max_height, style.max_size.height, calc_table);
-    style.flex_basis = to_dim(&def.flex_basis, style.flex_basis, calc_table);
-    style.inset = Rect {
-        top: to_lpa(&def.inset[0], style.inset.top, calc_table),
-        right: to_lpa(&def.inset[1], style.inset.right, calc_table),
-        bottom: to_lpa(&def.inset[2], style.inset.bottom, calc_table),
-        left: to_lpa(&def.inset[3], style.inset.left, calc_table),
-    };
-    style.margin = Rect {
-        top: to_lpa(&def.margin[0], style.margin.top, calc_table),
-        right: to_lpa(&def.margin[1], style.margin.right, calc_table),
-        bottom: to_lpa(&def.margin[2], style.margin.bottom, calc_table),
-        left: to_lpa(&def.margin[3], style.margin.left, calc_table),
-    };
-    style.padding = Rect {
-        top: to_lp(&def.padding[0], style.padding.top, calc_table),
-        right: to_lp(&def.padding[1], style.padding.right, calc_table),
-        bottom: to_lp(&def.padding[2], style.padding.bottom, calc_table),
-        left: to_lp(&def.padding[3], style.padding.left, calc_table),
-    };
 }
 
 fn copy_unrounded_subtree<H: TaffyLayoutHost>(tree: &mut EngineTaffyTree<'_, H>, node_id: NodeId) {

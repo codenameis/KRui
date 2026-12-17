@@ -1,6 +1,5 @@
 //! Semantic theme tokens, 6 built-in themes, and KR/US financial color conventions.
 
-use crate::color_pack::ChartColorPack;
 use crate::ids::{MarkerShape, MarketConvention, ThemePresetKind};
 use krui_style::{Color, ColorScheme};
 
@@ -283,7 +282,6 @@ impl ChartTheme {
         t.preset = ThemePresetKind::TradingDarkKr;
         t.surface.background = rgba(0x0b, 0x0f, 0x19, 0xff);
         t.surface.plot_background = rgba(0x0d, 0x13, 0x21, 0xff);
-        t.financial = FinancialTokens::for_convention(MarketConvention::KrJp, true);
         t
     }
 
@@ -301,7 +299,7 @@ impl ChartTheme {
     pub const fn minimal_print() -> Self {
         let mut t = Self::light();
         t.preset = ThemePresetKind::MinimalPrint;
-        t.surface.plot_background = rgba(0xff, 0xff, 0xff, 0xff);
+        t.surface.plot_background = Color::WHITE;
         t.axis.grid = rgba(0xe2, 0xe8, 0xf0, 0x80);
         t
     }
@@ -346,25 +344,6 @@ impl ChartTheme {
             ColorScheme::Dark => Self::dark(),
             ColorScheme::Light => Self::light(),
         }
-    }
-
-    /// Builds a [`ChartTheme`] matching a [`ChartColorPack`] and [`ColorScheme`].
-    pub fn from_color_pack(pack: ChartColorPack, scheme: ColorScheme) -> Self {
-        Self::from_color_scheme(scheme).with_color_pack(pack)
-    }
-
-    /// Applies [`ChartColorPack`] surface, axis, series palette, and interaction colors while
-    /// preserving the active `preset`, `is_dark`, and financial `MarketConvention`.
-    pub fn with_color_pack(mut self, pack: ChartColorPack) -> Self {
-        if matches!(pack, ChartColorPack::Default) {
-            return Self::from_preset(self.preset)
-                .with_market_convention(self.financial.convention);
-        }
-        self.surface = pack.surface_tokens(self.is_dark);
-        self.axis = pack.axis_tokens(self.is_dark);
-        self.palette = pack.series_palette(self.is_dark);
-        self.interaction = pack.interaction_tokens(self.is_dark);
-        self
     }
 
     /// Returns a copy with an overridden 10-color series palette.

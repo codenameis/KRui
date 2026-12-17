@@ -1,5 +1,6 @@
 //! Width-independent L1 paragraph shaping cache and per-style ellipsis cache helpers.
 
+pub(crate) use crate::arithmetic_wrap::CachedShapedParagraph;
 use crate::arithmetic_wrap::{measure_paragraph_metrics, wrap_cached_paragraph};
 use crate::cache::{
     quantize_font_size, quantize_scale, quantize_variations, BoundedLruCache, L1MeasureKeyFields,
@@ -10,7 +11,7 @@ use crate::font_metrics::CachedFaceMeta;
 use crate::font_stacks::{shape_rich_cosmic_buffer, FontContext, SanitizedRichSpan};
 use crate::rasterize::{
     build_byte_to_char_table, measure_with_cosmic, rasterize_single_cosmic_glyph,
-    shape_cosmic_runs_inner, LineLayoutConfig,
+    shape_cosmic_runs_inner, LineLayoutConfig, PreparedShapingInput,
 };
 use crate::{
     build_shaped_layout, detect_has_rtl, RasterizedGlyph, ShapedTextLayout, TextEngine,
@@ -30,6 +31,37 @@ pub(crate) struct EllipsisStyleKey {
     pub(crate) font_face_epoch: u64,
 }
 
+struct L1ParaMetrics<'a> {
+    sanitized_text: &'a str,
+    lines: &'a [TextLineMetrics],
+    char_x_offsets: &'a [f32],
+    dims: (f32, f32),
+    meta: (&'a CachedFaceMeta, &'a CachedFaceMeta),
+    has_rtl: bool,
+}
+
+fn eval_l1_para_or_none(
+    para: L1ParaMetrics<'_>,
+    style: &TextStyle,
+    max_width: Option<f32>,
+) -> Option<((f32, f32), bool)> {
+    if para.has_rtl
+        && style.white_space.allows_wrap()
+        && max_width.is_some_and(|w| para.dims.0 > w + 0.5)
+    {
+        return None;
+    }
+    Some(measure_paragraph_metrics(
+        para.sanitized_text,
+        para.lines,
+        para.char_x_offsets,
+        para.dims,
+        para.meta,
+        style,
+        max_width,
+    ))
+}
+
 impl EllipsisStyleKey {
     pub(crate) fn from_style(style: &TextStyle, scale: f32, epoch: u64) -> Self {
         Self {
@@ -42,14 +74,6 @@ impl EllipsisStyleKey {
             font_face_epoch: epoch,
         }
     }
-}
-
-#[derive(Clone)]
-pub(crate) struct CachedShapedParagraph {
-    pub(crate) unwrapped: ShapedTextLayout,
-    pub(crate) strut_meta: CachedFaceMeta,
-    pub(crate) line_meta: CachedFaceMeta,
-    pub(crate) hard_line_glyph_ranges: Vec<(usize, usize)>,
 }
 
 /// Metrics-only unwrapped paragraph cache entry (stores zero glyph bitmaps).
@@ -171,16 +195,27 @@ pub(crate) fn shape_ellipsis_cached(
     val
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct LayoutResolveQuery {
+    pub(crate) max_width: Option<f32>,
+    pub(crate) eff_align: TextAlign,
+    pub(crate) scale: f32,
+    pub(crate) epoch: u64,
+}
+
 impl TextEngine {
     pub(crate) fn resolve_styled_layout(
         &mut self,
         sanitized_text: &str,
         style: &TextStyle,
-        max_width: Option<f32>,
-        eff_align: TextAlign,
-        scale: f32,
-        epoch: u64,
+        query: LayoutResolveQuery,
     ) -> ShapedTextLayout {
+        let LayoutResolveQuery {
+            max_width,
+            eff_align,
+            scale,
+            epoch,
+        } = query;
         let l1_key = L1ShapingKey::from_text_style(sanitized_text.to_owned(), style, scale, epoch);
         if let Some(l1) = self.shaping_cache.get_and_touch(&l1_key) {
             let needs_bidi = l1.unwrapped.has_rtl
@@ -301,86 +336,100 @@ impl TextEngine {
         style: &TextStyle,
         max_width: Option<f32>,
         epoch: u64,
-    ) -> (f32, f32) {
+    ) -> ((f32, f32), bool) {
         let l1_m = L1MeasureKeyFields::from_text_style(style, epoch);
-        let l1_m_hash = l1_m.hash_single(sanitized_text);
-        let Self {
-            measure_l1_cache,
-            shaping_cache,
-            perf,
-            ..
-        } = self;
-        let mut needs_bidi = false;
-        if let Some(m) =
-            measure_l1_cache.touch_by_hash_ref(l1_m_hash, |k| l1_m.matches_key(sanitized_text, k))
-        {
-            if m.has_rtl
-                && style.white_space.allows_wrap()
-                && max_width.is_some_and(|w| m.measured_width > w + 0.5)
-            {
-                needs_bidi = true;
-            } else {
-                perf.l1_hits += 1;
-                return measure_paragraph_metrics(
-                    &m.sanitized_text,
-                    &m.lines,
-                    &m.char_x_offsets,
-                    (m.measured_width, m.measured_height),
-                    (&m.strut_meta, &m.line_meta),
-                    style,
-                    max_width,
-                );
-            }
-        }
-        if needs_bidi {
-            return self.measure_bidi_cosmic_direct(sanitized_text, style, max_width);
-        }
-        let l1_s = L1ShapingKeyFields::from_text_style(style, 1.0, epoch);
-        let l1_s_hash = l1_s.hash_single(sanitized_text);
-        if let Some(l1) =
-            shaping_cache.touch_by_hash_ref(l1_s_hash, |k| l1_s.matches_key(sanitized_text, k))
-        {
-            if l1.unwrapped.has_rtl
-                && style.white_space.allows_wrap()
-                && max_width.is_some_and(|w| l1.unwrapped.measured_width > w + 0.5)
-            {
-                needs_bidi = true;
-            } else {
-                perf.l1_hits += 1;
-                return measure_paragraph_metrics(
-                    &l1.unwrapped.sanitized_text,
-                    &l1.unwrapped.lines,
-                    &l1.unwrapped.char_x_offsets,
-                    (l1.unwrapped.measured_width, l1.unwrapped.measured_height),
-                    (&l1.strut_meta, &l1.line_meta),
-                    style,
-                    max_width,
-                );
-            }
-        }
-        if needs_bidi {
-            return self.measure_bidi_cosmic_direct(sanitized_text, style, max_width);
+        if let Some(hit) = self.try_cached_l1_measure(sanitized_text, style, max_width, l1_m) {
+            return hit;
         }
         let entry = self.populate_l1_measure_paragraph(sanitized_text, style);
-        let out = if entry.has_rtl
-            && style.white_space.allows_wrap()
-            && max_width.is_some_and(|w| entry.measured_width > w + 0.5)
-        {
-            self.measure_bidi_cosmic_direct(sanitized_text, style, max_width)
-        } else {
-            measure_paragraph_metrics(
-                &entry.sanitized_text,
-                &entry.lines,
-                &entry.char_x_offsets,
-                (entry.measured_width, entry.measured_height),
-                (&entry.strut_meta, &entry.line_meta),
-                style,
-                max_width,
+        let out = eval_l1_para_or_none(
+            L1ParaMetrics {
+                sanitized_text: &entry.sanitized_text,
+                lines: &entry.lines,
+                char_x_offsets: &entry.char_x_offsets,
+                dims: (entry.measured_width, entry.measured_height),
+                meta: (&entry.strut_meta, &entry.line_meta),
+                has_rtl: entry.has_rtl,
+            },
+            style,
+            max_width,
+        )
+        .unwrap_or_else(|| {
+            (
+                self.measure_bidi_cosmic_direct(sanitized_text, style, max_width),
+                false,
             )
-        };
+        });
         self.measure_l1_cache
             .insert(l1_m.into_owned(sanitized_text.to_owned()), entry);
         out
+    }
+
+    fn try_cached_l1_measure(
+        &mut self,
+        sanitized_text: &str,
+        style: &TextStyle,
+        max_width: Option<f32>,
+        l1_m: L1MeasureKeyFields,
+    ) -> Option<((f32, f32), bool)> {
+        let l1_m_hash = l1_m.hash_single(sanitized_text);
+        let mut needs_bidi = false;
+        if let Some(m) = self
+            .measure_l1_cache
+            .touch_by_hash_ref(l1_m_hash, |k| l1_m.matches_key(sanitized_text, k))
+        {
+            if let Some(res) = eval_l1_para_or_none(
+                L1ParaMetrics {
+                    sanitized_text: &m.sanitized_text,
+                    lines: &m.lines,
+                    char_x_offsets: &m.char_x_offsets,
+                    dims: (m.measured_width, m.measured_height),
+                    meta: (&m.strut_meta, &m.line_meta),
+                    has_rtl: m.has_rtl,
+                },
+                style,
+                max_width,
+            ) {
+                self.perf.l1_hits += 1;
+                return Some(res);
+            }
+            needs_bidi = true;
+        }
+        if needs_bidi {
+            return Some((
+                self.measure_bidi_cosmic_direct(sanitized_text, style, max_width),
+                false,
+            ));
+        }
+        let l1_s = L1ShapingKeyFields::from_text_style(style, 1.0, l1_m.meta.font_face_epoch);
+        let l1_s_hash = l1_s.hash_single(sanitized_text);
+        if let Some(l1) = self
+            .shaping_cache
+            .touch_by_hash_ref(l1_s_hash, |k| l1_s.matches_key(sanitized_text, k))
+        {
+            if let Some(res) = eval_l1_para_or_none(
+                L1ParaMetrics {
+                    sanitized_text: &l1.unwrapped.sanitized_text,
+                    lines: &l1.unwrapped.lines,
+                    char_x_offsets: &l1.unwrapped.char_x_offsets,
+                    dims: (l1.unwrapped.measured_width, l1.unwrapped.measured_height),
+                    meta: (&l1.strut_meta, &l1.line_meta),
+                    has_rtl: l1.unwrapped.has_rtl,
+                },
+                style,
+                max_width,
+            ) {
+                self.perf.l1_hits += 1;
+                return Some(res);
+            }
+            needs_bidi = true;
+        }
+        needs_bidi.then(|| {
+            (
+                self.measure_bidi_cosmic_direct(sanitized_text, style, max_width),
+                false,
+            )
+        })
     }
 
     fn populate_l1_measure_paragraph(
@@ -407,10 +456,12 @@ impl TextEngine {
         let (mut runs_out, strut_meta, line_meta, glyph_count) = self.with_font_context(|ctx| {
             shape_cosmic_runs_inner(
                 ctx,
-                &spans,
-                sanitized_text,
-                &byte_to_char,
-                char_count,
+                PreparedShapingInput {
+                    spans: &spans,
+                    text: sanitized_text,
+                    byte_to_char: &byte_to_char,
+                    char_count,
+                },
                 cfg,
                 1.0,
                 false,

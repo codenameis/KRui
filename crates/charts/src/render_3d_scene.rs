@@ -8,6 +8,12 @@ use crate::render_3d_pick::slice_bounds_f64;
 use crate::shading3d::ShadeFlags;
 use krui_ui_types::Size;
 
+#[derive(Clone, Copy)]
+struct Viewport3d<'a> {
+    cam: &'a Camera3d,
+    size: Size,
+}
+
 /// Rasterizes and resolves the active 3D scene into `buf` with 4× RGSS MSAA and Studio PBR shading.
 pub(crate) fn rasterize_3d_scene(
     buf: &mut RasterBuffer3d,
@@ -28,7 +34,7 @@ pub(crate) fn rasterize_3d_scene(
             rasterize_bars(buf, b, spec, bounds, cam, size, &lut, cam_pos);
         }
         Chart3dDataset::Scatter3d(sc) => {
-            rasterize_scatter(buf, sc, spec, bounds, cam, size, &lut);
+            rasterize_scatter(buf, sc, spec, bounds, Viewport3d { cam, size }, &lut);
         }
     }
     buf.resolve();
@@ -55,9 +61,9 @@ fn rasterize_surface(
     let normals = compute_surface_normals(s, v_min, span);
     let ao_map = compute_surface_ao(s, v_min, span);
 
+    let view = Viewport3d { cam, size };
     if spec.floor_projection.is_visible() {
-        let floor_verts =
-            project_surface_vertices(s, (v_min, span), &normals, &ao_map, cam, size, true);
+        let floor_verts = project_surface_vertices(s, (v_min, span), &normals, &ao_map, view, true);
         let floor_opts = TriShadeOpts {
             lut,
             cam_pos,
@@ -72,7 +78,7 @@ fn rasterize_surface(
         emit_surface_grid_tris(buf, &floor_verts, s.nx, s.nz, &floor_opts, false);
     }
 
-    let verts = project_surface_vertices(s, (v_min, span), &normals, &ao_map, cam, size, false);
+    let verts = project_surface_vertices(s, (v_min, span), &normals, &ao_map, view, false);
     let surf_flags = ShadeFlags::default()
         .with(ShadeFlags::CONTOURS, spec.contours.is_visible())
         .with(ShadeFlags::WIREFRAME, spec.wireframe.is_visible());
@@ -124,10 +130,10 @@ fn project_surface_vertices(
     (v_min, span): (f64, f64),
     normals: &[[f32; 3]],
     ao_map: &[f32],
-    cam: &Camera3d,
-    size: Size,
+    view: Viewport3d<'_>,
     flatten_to_floor: bool,
 ) -> Vec<Option<TriVert3d>> {
+    let Viewport3d { cam, size } = view;
     let mut out = Vec::with_capacity(s.nx * s.nz);
     let max_ix = (s.nx - 1) as f32;
     let max_iz = (s.nz - 1) as f32;
@@ -340,7 +346,7 @@ fn emit_bar_prism_faces(
             opts.cam_pos[2] - center[2],
         ];
         if to_cam[0] * n[0] + to_cam[1] * n[1] + to_cam[2] * n[2] > -0.04 {
-            emit_world_quad(buf, quad, n, scalars, opts, cam, size);
+            emit_world_quad(buf, quad, n, scalars, opts, Viewport3d { cam, size });
         }
     }
 }
@@ -351,9 +357,9 @@ fn emit_world_quad(
     normal: [f32; 3],
     [s_lo, s_hi]: [f32; 2],
     opts: &TriShadeOpts<'_>,
-    cam: &Camera3d,
-    size: Size,
+    view: Viewport3d<'_>,
 ) {
+    let Viewport3d { cam, size } = view;
     let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     let mut tv = Vec::with_capacity(4);
     for i in 0..4 {
@@ -399,10 +405,10 @@ fn rasterize_scatter(
     sc: &Scatter3dData,
     spec: &Chart3dSpec,
     (v_min, v_max): (f64, f64),
-    cam: &Camera3d,
-    size: Size,
+    view: Viewport3d<'_>,
     lut: &[[u8; 3]; 256],
 ) {
+    let Viewport3d { cam, size } = view;
     let (x0, x1) = slice_bounds_f64(&sc.xs);
     let (z0, z1) = slice_bounds_f64(&sc.zs);
     let (xs, zs, span) = (

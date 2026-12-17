@@ -1,130 +1,18 @@
 //! Linked/companion CSS loading and in-memory `VirtualBufferMap` overrides.
 
+pub(crate) mod virtual_fs;
+
 use crate::css_collect::CollectedStylesheets;
 use crate::pkg_resolver::{ensure_contained_in_crate_root, is_pkg_uri, resolve_pkg_uri_with_root};
 use crate::CompileError;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-
-/// Map of workspace file paths to unsaved in-memory UTF-8 buffer contents for live preview.
-pub type VirtualBufferMap = HashMap<PathBuf, String>;
-
-pub(crate) fn lexical_clean_path(path: &Path) -> PathBuf {
-    use std::path::Component;
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !matches!(
-                    out.components().next_back(),
-                    None | Some(Component::ParentDir | Component::RootDir | Component::Prefix(_))
-                ) {
-                    out.pop();
-                } else {
-                    out.push(comp);
-                }
-            }
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-fn strip_windows_verbatim_prefix(s: String) -> String {
-    if s.get(..8)
-        .is_some_and(|p| p.eq_ignore_ascii_case("//?/unc/"))
-    {
-        format!("//{}", &s[8..])
-    } else if s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("//?/")) {
-        s[4..].to_string()
-    } else {
-        s
-    }
-}
-
-fn fast_lexical_key(path: &Path) -> String {
-    let s = strip_windows_verbatim_prefix(
-        lexical_clean_path(path)
-            .to_string_lossy()
-            .replace('\\', "/"),
-    );
-    if cfg!(windows) {
-        s.to_ascii_lowercase()
-    } else {
-        s
-    }
-}
-
-fn normalize_virtual_key(path: &Path) -> String {
-    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| lexical_clean_path(path));
-    let s = strip_windows_verbatim_prefix(resolved.to_string_lossy().replace('\\', "/"));
-    if cfg!(windows) {
-        s.to_ascii_lowercase()
-    } else {
-        s
-    }
-}
-
-pub(crate) fn normalize_virtual_buffers(map: &VirtualBufferMap) -> VirtualBufferMap {
-    let mut out = VirtualBufferMap::with_capacity(map.len() * 2);
-    for (k, v) in map {
-        let norm = PathBuf::from(normalize_virtual_key(k));
-        out.entry(norm).or_insert_with(|| v.clone());
-        out.entry(k.clone()).or_insert_with(|| v.clone());
-    }
-    out
-}
-
-/// Looks up `path` inside an optional [`VirtualBufferMap`] using exact or normalized path matching.
-pub(crate) fn lookup_virtual_buffer<'a>(
-    virtual_buffers: Option<&'a VirtualBufferMap>,
-    path: &Path,
-) -> Option<&'a str> {
-    let map = virtual_buffers?;
-    if let Some(direct) = map.get(path) {
-        return Some(direct.as_str());
-    }
-    let needle_norm = normalize_virtual_key(path);
-    if let Some(norm_hit) = map.get(Path::new(&needle_norm)) {
-        return Some(norm_hit.as_str());
-    }
-    let needle_lex = fast_lexical_key(path);
-    for (k, v) in map {
-        if fast_lexical_key(k) == needle_lex {
-            return Some(v.as_str());
-        }
-    }
-    None
-}
-
-/// Resolves `path` to canonical form or accepts it when an in-memory virtual buffer exists.
-pub(crate) fn resolve_path_with_virtual(
-    path: &Path,
-    virtual_buffers: Option<&VirtualBufferMap>,
-) -> Result<PathBuf, std::io::Error> {
-    match std::fs::canonicalize(path) {
-        Ok(canonical) => Ok(canonical),
-        Err(err) => {
-            if lookup_virtual_buffer(virtual_buffers, path).is_some() {
-                Ok(path.to_path_buf())
-            } else {
-                Err(err)
-            }
-        }
-    }
-}
-
-/// Reads UTF-8 source from `virtual_buffers` if present, otherwise from disk at `path`.
-pub(crate) fn read_text_with_virtual(
-    path: &Path,
-    virtual_buffers: Option<&VirtualBufferMap>,
-) -> Result<String, std::io::Error> {
-    if let Some(buf) = lookup_virtual_buffer(virtual_buffers, path) {
-        return Ok(buf.to_string());
-    }
-    std::fs::read_to_string(path)
-}
+#[cfg(test)]
+use virtual_fs::normalize_virtual_key;
+pub use virtual_fs::VirtualBufferMap;
+pub(crate) use virtual_fs::{
+    lookup_virtual_buffer, normalize_virtual_buffers, read_text_with_virtual,
+    resolve_path_with_virtual,
+};
 
 /// Returns `true` when `href` selects the minimal browser-UA unstyled preset (`krui://preset/unstyled`).
 pub(crate) fn is_unstyled_preset_uri(href: &str) -> bool {
@@ -142,16 +30,13 @@ pub(crate) fn load_linked_and_companion_css(
     comp_scope: Option<&str>,
     collector: &mut CollectedStylesheets,
 ) -> Result<(), CompileError> {
+    let scope = CssLoadScope {
+        krui_path,
+        virtual_buffers,
+        comp_scope,
+    };
     for (href, link_offset) in linked_hrefs {
-        load_single_linked_css(
-            source,
-            href,
-            *link_offset,
-            krui_path,
-            virtual_buffers,
-            comp_scope,
-            collector,
-        )?;
+        load_single_linked_css(source, href, *link_offset, scope, collector)?;
     }
     if let Some(kpath) = krui_path {
         load_companion_css(kpath, virtual_buffers, comp_scope, collector)?;
@@ -159,13 +44,18 @@ pub(crate) fn load_linked_and_companion_css(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+struct CssLoadScope<'a> {
+    krui_path: Option<&'a Path>,
+    virtual_buffers: Option<&'a VirtualBufferMap>,
+    comp_scope: Option<&'a str>,
+}
+
 fn load_single_linked_css(
     source: &str,
     href: &str,
     link_offset: usize,
-    krui_path: Option<&Path>,
-    virtual_buffers: Option<&VirtualBufferMap>,
-    comp_scope: Option<&str>,
+    scope: CssLoadScope<'_>,
     collector: &mut CollectedStylesheets,
 ) -> Result<(), CompileError> {
     if href.contains('\0') {
@@ -188,9 +78,15 @@ fn load_single_linked_css(
             ),
         ));
     }
-    let canonical = resolve_link_target(source, href, link_offset, krui_path, virtual_buffers)?;
-    if collector.record_loaded_css_scope(&canonical, comp_scope) {
-        let file_css = read_text_with_virtual(&canonical, virtual_buffers).map_err(|e| {
+    let canonical = resolve_link_target(
+        source,
+        href,
+        link_offset,
+        scope.krui_path,
+        scope.virtual_buffers,
+    )?;
+    if collector.record_loaded_css_scope(&canonical, scope.comp_scope) {
+        let file_css = read_text_with_virtual(&canonical, scope.virtual_buffers).map_err(|e| {
             CompileError::at_offset(
                 source,
                 link_offset,
@@ -201,8 +97,8 @@ fn load_single_linked_css(
             collector,
             &file_css,
             &canonical,
-            comp_scope,
-            virtual_buffers,
+            scope.comp_scope,
+            scope.virtual_buffers,
         )?;
     }
     Ok(())
@@ -215,15 +111,13 @@ fn push_css_file_scoped(
     comp_scope: Option<&str>,
     virtual_buffers: Option<&VirtualBufferMap>,
 ) -> Result<(), CompileError> {
+    let slice = crate::css_collect::CssSourceSlice {
+        full_source: file_css,
+        base_offset: 0,
+        css: file_css,
+    };
     if let Some(scope) = comp_scope {
-        collector.push_component_css(
-            file_css,
-            0,
-            file_css,
-            Some(canonical),
-            Some(scope),
-            virtual_buffers,
-        )
+        collector.push_component_css(slice, Some(canonical), Some(scope), virtual_buffers)
     } else {
         collector.push_author_css(file_css, 0, file_css, Some(canonical), virtual_buffers)
     }
@@ -314,9 +208,11 @@ pub(crate) fn load_kit_pack_stylesheets(
                 )
             })?;
             collector.push_component_css(
-                &file_css,
-                0,
-                &file_css,
+                crate::css_collect::CssSourceSlice {
+                    full_source: &file_css,
+                    base_offset: 0,
+                    css: &file_css,
+                },
                 Some(&canonical),
                 None,
                 virtual_buffers,

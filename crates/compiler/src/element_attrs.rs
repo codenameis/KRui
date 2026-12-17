@@ -1,13 +1,21 @@
 //! Element attribute parsing (`ParsedElementAttrs`, `parse_element_attributes`) for `.krui` nodes.
 
+mod simple_attrs;
+pub(crate) use simple_attrs::parse_bool_attr;
+use simple_attrs::{
+    collapse_static_parts, normalize_html_dim_attr, parse_animate_directive_attr,
+    parse_aria_label_attr, parse_class_attr, parse_id_attr, parse_selectable_attr,
+    parse_style_directive_attr, parse_use_directive_attr,
+};
+
 use crate::control_attrs::{
-    apply_control_or_state_attr, apply_input_type_attr, ExtractedSelectSpec,
+    apply_control_or_state_attr, apply_input_type_attr, AttrSlice, ExtractedSelectSpec,
 };
 use crate::expr::{parse_template_expr, TemplateExpr};
 use crate::html::{AttrSyntax, RawAttr, RawHtmlNode};
 use crate::interpolation::{
-    ensure_no_pure_braced_in_quotes, is_valid_rust_ident, parse_event_or_closure_expr,
-    parse_interpolated_text_strict, require_unquoted_braced_template_expr,
+    ensure_no_pure_braced_in_quotes, parse_event_or_closure_expr, parse_interpolated_text_strict,
+    require_unquoted_braced_template_expr,
 };
 use crate::ir::{
     CompiledAttrBinding, CompiledDirective, CompiledDynamicSelectOption, CompiledSelectChild,
@@ -130,23 +138,79 @@ fn apply_single_element_attr(
     out: &mut ParsedElementAttrs,
 ) -> Result<(), CompileError> {
     if apply_event_or_binding_attr(source, k, v, syntax, attr_offset, out)?
-        || apply_style_directive_attr(source, k, v, syntax, attr_offset, out)?
-        || apply_use_or_animate_directive_attr(source, k, v, syntax, attr_offset, out)?
+        || parse_style_directive_attr(source, k, v, syntax, attr_offset, &mut out.style_directives)?
     {
+        return Ok(());
+    }
+    if let Some(dir) = parse_use_directive_attr(source, k, v, syntax, attr_offset)? {
+        out.directives.push(dir);
+        return Ok(());
+    }
+    if let Some(flip_off) = parse_animate_directive_attr(source, k, syntax, attr_offset)? {
+        out.animate_flip = Some(flip_off);
         return Ok(());
     }
     ensure_no_pure_braced_in_quotes(source, attr_offset, k, v, syntax)?;
-    if apply_control_or_state_attr(source, tag, k, v, syntax, attr_offset, out)?
-        || crate::media_attrs::apply_media_attr(source, tag, k, v, attr_offset, out)?
+    if apply_control_or_state_attr(
+        source,
+        tag,
+        AttrSlice {
+            name: k,
+            value: v,
+            syntax,
+            offset: attr_offset,
+        },
+        out,
+    )? || crate::media_attrs::apply_media_attr(source, tag, k, v, attr_offset, out)?
     {
         return Ok(());
     }
+    apply_standard_element_attr(
+        source,
+        tag,
+        k,
+        v,
+        syntax,
+        attr_offset,
+        explicit_value_offset,
+        out,
+    )?;
+    crate::control_attrs::record_static_attr_for_selector(k, v, out);
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper forwards attribute slice without wrapper struct"
+)]
+fn apply_standard_element_attr(
+    source: &str,
+    tag: HtmlTag,
+    k: &str,
+    v: &str,
+    syntax: AttrSyntax,
+    attr_offset: usize,
+    explicit_value_offset: &mut Option<usize>,
+    out: &mut ParsedElementAttrs,
+) -> Result<(), CompileError> {
     match k {
-        "id" => apply_id_attr(source, v, attr_offset, out)?,
-        "class" => apply_class_attr(source, v, attr_offset, out)?,
+        "id" => parse_id_attr(source, v, attr_offset, &mut out.id)?,
+        "class" => parse_class_attr(
+            source,
+            v,
+            attr_offset,
+            &mut out.classes,
+            &mut out.class_parts,
+        )?,
         "style" => out.inline_style_raw = Some((v.to_string(), attr_offset)),
         "type" => apply_input_type_attr(source, tag, v, attr_offset, out)?,
-        "aria-label" => apply_aria_label_attr(source, v, attr_offset, out)?,
+        "aria-label" => parse_aria_label_attr(
+            source,
+            v,
+            attr_offset,
+            &mut out.aria_label,
+            &mut out.aria_label_parts,
+        )?,
         "title" => {
             out.title_parts = parse_interpolated_text_strict(source, attr_offset, v)?;
         }
@@ -171,7 +235,9 @@ fn apply_single_element_attr(
             v.trim().to_ascii_lowercase(),
             attr_offset,
         )),
-        "width" | "height" | "gap" => apply_html_dim_attr(k, v, attr_offset, out),
+        "width" | "height" | "gap" => {
+            normalize_html_dim_attr(k, v, attr_offset, &mut out.html_layout_attrs)
+        }
         other => {
             if !crate::control_attrs::apply_extra_html5_attr(
                 source,
@@ -191,77 +257,6 @@ fn apply_single_element_attr(
     }
     crate::control_attrs::record_static_attr_for_selector(k, v, out);
     Ok(())
-}
-
-fn apply_id_attr(
-    source: &str,
-    v: &str,
-    attr_offset: usize,
-    out: &mut ParsedElementAttrs,
-) -> Result<(), CompileError> {
-    if v.contains('{') || v.contains('}') {
-        return Err(CompileError::at_offset(
-            source,
-            attr_offset,
-            "`id` attribute must be a static string; dynamic `{...}` bindings are not allowed on `id`",
-        ));
-    }
-    out.id = Some(v.to_string());
-    Ok(())
-}
-
-fn apply_class_attr(
-    source: &str,
-    v: &str,
-    attr_offset: usize,
-    out: &mut ParsedElementAttrs,
-) -> Result<(), CompileError> {
-    let parts = parse_interpolated_text_strict(source, attr_offset, v)?;
-    out.classes = collect_static_classes(&parts);
-    out.class_parts = parts;
-    Ok(())
-}
-
-fn collect_static_classes(parts: &[CompiledTextPart]) -> Vec<String> {
-    let mut static_classes = Vec::new();
-    let mut cur = String::new();
-    let mut has_dyn = false;
-    for part in parts {
-        match part {
-            CompiledTextPart::Dynamic { .. } => {
-                has_dyn = true;
-                cur.clear();
-            }
-            CompiledTextPart::Static(s) => {
-                for ch in s.chars() {
-                    if ch.is_ascii_whitespace() {
-                        if !has_dyn && !cur.is_empty() {
-                            static_classes.push(std::mem::take(&mut cur));
-                        }
-                        cur.clear();
-                        has_dyn = false;
-                    } else if !has_dyn {
-                        cur.push(ch);
-                    }
-                }
-            }
-        }
-    }
-    if !has_dyn && !cur.is_empty() {
-        static_classes.push(cur);
-    }
-    static_classes
-}
-
-fn apply_html_dim_attr(k: &str, v: &str, attr_offset: usize, out: &mut ParsedElementAttrs) {
-    let raw_v = v.trim();
-    let normalized = if raw_v != "0" && raw_v.parse::<f32>().is_ok() {
-        format!("{raw_v}px")
-    } else {
-        raw_v.to_string()
-    };
-    out.html_layout_attrs
-        .push((k.to_string(), normalized, attr_offset));
 }
 
 fn apply_event_or_binding_attr(
@@ -346,185 +341,6 @@ fn apply_event_or_binding_attr(
         _ => return Ok(false),
     }
     Ok(true)
-}
-
-fn apply_style_directive_attr(
-    source: &str,
-    k: &str,
-    v: &str,
-    syntax: AttrSyntax,
-    attr_offset: usize,
-    out: &mut ParsedElementAttrs,
-) -> Result<bool, CompileError> {
-    let Some(raw_prop) = k.strip_prefix("style:") else {
-        return Ok(false);
-    };
-    let valid_prop = !raw_prop.is_empty()
-        && raw_prop
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-');
-    if !valid_prop {
-        return Err(CompileError::at_offset(
-            source,
-            attr_offset,
-            format!("Invalid CSS property name in style directive `{k}`"),
-        ));
-    }
-    let _ = require_unquoted_braced_template_expr(source, attr_offset, k, v, syntax)?;
-    out.style_directives.push((
-        raw_prop.to_ascii_lowercase(),
-        v.trim().to_string(),
-        attr_offset,
-    ));
-    Ok(true)
-}
-
-fn apply_use_or_animate_directive_attr(
-    source: &str,
-    k: &str,
-    v: &str,
-    syntax: AttrSyntax,
-    attr_offset: usize,
-    out: &mut ParsedElementAttrs,
-) -> Result<bool, CompileError> {
-    if let Some(action_name) = k.strip_prefix("use:") {
-        if !is_valid_rust_ident(action_name) {
-            return Err(CompileError::at_offset(
-                source,
-                attr_offset,
-                format!("Invalid directive action name in `{k}`; expected a Rust identifier"),
-            ));
-        }
-        let directive = match syntax {
-            AttrSyntax::BareBool => CompiledDirective {
-                name: action_name.to_string(),
-                raw_expr: None,
-                expr: None,
-            },
-            AttrSyntax::Braced => {
-                let (raw, expr) =
-                    require_unquoted_braced_template_expr(source, attr_offset, k, v, syntax)?;
-                CompiledDirective {
-                    name: action_name.to_string(),
-                    raw_expr: Some(raw),
-                    expr: Some(expr),
-                }
-            }
-            AttrSyntax::Quoted => {
-                return Err(CompileError::at_offset(
-                    source,
-                    attr_offset,
-                    format!(
-                        "Directive `{k}` cannot use a quoted string value; use `{k}` or `{k}={{expr}}`"
-                    ),
-                ));
-            }
-        };
-        out.directives.push(directive);
-        return Ok(true);
-    }
-    if let Some(anim_name) = k.strip_prefix("animate:") {
-        if anim_name != "flip" {
-            return Err(CompileError::at_offset(
-                source,
-                attr_offset,
-                format!("Unsupported animation directive `{k}`; only `animate:flip` is supported"),
-            ));
-        }
-        if syntax != AttrSyntax::BareBool {
-            return Err(CompileError::at_offset(
-                source,
-                attr_offset,
-                "`animate:flip` does not take an attribute value; write bare `animate:flip`",
-            ));
-        }
-        out.animate_flip = Some(attr_offset);
-        return Ok(true);
-    }
-    Ok(false)
-}
-
-fn apply_aria_label_attr(
-    source: &str,
-    v: &str,
-    attr_offset: usize,
-    out: &mut ParsedElementAttrs,
-) -> Result<(), CompileError> {
-    let parts = parse_interpolated_text_strict(source, attr_offset, v)?;
-    if parts
-        .iter()
-        .all(|p| matches!(p, CompiledTextPart::Static(_)))
-    {
-        let mut combined = String::new();
-        for p in &parts {
-            if let CompiledTextPart::Static(s) = p {
-                combined.push_str(s);
-            }
-        }
-        out.aria_label = Some(combined);
-    }
-    out.aria_label_parts = parts;
-    Ok(())
-}
-
-pub(crate) fn parse_bool_attr(
-    source: &str,
-    attr_offset: usize,
-    attr_name: &str,
-    syntax: AttrSyntax,
-    v: &str,
-) -> Result<CompiledBoolAttr, CompileError> {
-    let trimmed = v.trim();
-    match syntax {
-        AttrSyntax::BareBool => Ok(CompiledBoolAttr::Static(true)),
-        AttrSyntax::Braced => {
-            let (raw, expr) =
-                require_unquoted_braced_template_expr(source, attr_offset, attr_name, v, syntax)?;
-            Ok(CompiledBoolAttr::Dynamic { raw, expr })
-        }
-        AttrSyntax::Quoted => {
-            if trimmed.contains('{') || trimmed.contains('}') {
-                return Err(CompileError::at_offset(
-                    source,
-                    attr_offset,
-                    format!(
-                        "Mixed quoted binding `{attr_name}=\"{v}\"` is forbidden; use unquoted `{attr_name}={trimmed}`"
-                    ),
-                ));
-            }
-            if trimmed.is_empty()
-                || trimmed.eq_ignore_ascii_case("true")
-                || trimmed.eq_ignore_ascii_case(attr_name)
-            {
-                Ok(CompiledBoolAttr::Static(true))
-            } else if trimmed.eq_ignore_ascii_case("false") {
-                Ok(CompiledBoolAttr::Static(false))
-            } else {
-                Err(CompileError::at_offset(
-                    source,
-                    attr_offset,
-                    format!("Invalid `{attr_name}` attribute value `{v}`"),
-                ))
-            }
-        }
-    }
-}
-
-fn parse_selectable_attr(
-    source: &str,
-    attr_offset: usize,
-    v: &str,
-) -> Result<UserSelect, CompileError> {
-    match v.trim().to_ascii_lowercase().as_str() {
-        "" | "true" | "text" => Ok(UserSelect::Text),
-        "all" => Ok(UserSelect::All),
-        "false" | "none" => Ok(UserSelect::None),
-        other => Err(CompileError::at_offset(
-            source,
-            attr_offset,
-            format!("Invalid `selectable` attribute value `{other}`; expected `true`, `false`, `text`, `all`, or `none`"),
-        )),
-    }
 }
 
 pub(crate) fn extract_select_options(
@@ -696,15 +512,4 @@ fn parse_select_option_node(
         },
         static_opt,
     ))
-}
-
-fn collapse_static_parts(parts: &[CompiledTextPart]) -> Option<String> {
-    let mut out = String::new();
-    for p in parts {
-        match p {
-            CompiledTextPart::Static(s) => out.push_str(s),
-            CompiledTextPart::Dynamic { .. } => return None,
-        }
-    }
-    Some(out)
 }

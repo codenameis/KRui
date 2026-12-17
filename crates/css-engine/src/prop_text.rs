@@ -6,8 +6,8 @@ use crate::computed_style::ComputedNodeStyle;
 use crate::prop_layout::grid::split_top_level_ws;
 use krui_style::{
     parse_css_font_weight, parse_text_box_shorthand, ColorScheme, FontFamilyStack,
-    FontVariationList, LineHeight, OverflowWrapMode, TextAlign, TextBoxEdge, TextBoxTrim,
-    TextDirection, WhiteSpaceMode, WordBreakMode,
+    FontVariationList, LineHeight, OverflowWrapMode, TextAlign, TextAlignOrigin, TextBoxEdge,
+    TextBoxTrim, TextDirection, WhiteSpaceMode, WordBreakMode,
 };
 
 pub(crate) fn apply_text_prop(
@@ -146,7 +146,7 @@ fn apply_text_layout_prop(name: &str, v: &str, style: &mut ComputedNodeStyle) ->
     match name {
         "text-align" => parse_text_align(v, style.text.direction).is_some_and(|ta| {
             style.text.text_align = ta;
-            style.text.text_align_explicit = true;
+            style.text.text_align_origin = TextAlignOrigin::Explicit;
             style.inherited.text.text_align = Some(ta);
             true
         }),

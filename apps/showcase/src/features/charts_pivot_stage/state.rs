@@ -2,7 +2,7 @@
 
 use crate::services::{chart_color_pack_for_state, PivotQuerySummary, ShowcaseChartDataService};
 use krui::charts::{ChartOrientation, ChartTheme, PivotChartView, PivotSpec, PivotTable};
-use krui::*;
+use krui::{state_holder, AsyncQuery, ColorScheme, Effect, Signal};
 use krui_ui::PivotSummarySnapshot;
 use std::sync::Arc;
 

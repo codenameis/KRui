@@ -206,6 +206,13 @@ impl ComputedChartLayout {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct PlotRenderTarget<'a> {
+    pub(crate) layout: &'a ComputedChartLayout,
+    pub(crate) pane: &'a PaneRects,
+    pub(crate) axis: &'a ResolvedAxisLayout,
+}
+
 /// Computes full multi-pane layout and auto-fitted Y domains for visible X data.
 pub fn compute_chart_layout(
     spec: &ChartSpec,
@@ -230,7 +237,6 @@ pub(crate) fn compute_chart_layout_for_viewport(
     dataset: &ChartDataset,
     vp: &ViewportState,
     size: Size,
-    _theme: &ChartTheme,
 ) -> ComputedChartLayout {
     let norm_x = Domain::normalized(vp.x_domain.min, vp.x_domain.max);
     compute_chart_layout_inner(spec, dataset, norm_x, vp.is_zoomed(), size)

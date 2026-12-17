@@ -15,6 +15,7 @@ use krui_style::{
     sanitize_untrusted_text, FontFamilyStack, FontVariationList, LineHeight, StyledTextSpan,
     TextAlign, TextBoxEdge, TextBoxTrim, TextDirection, TextStyle,
 };
+use std::sync::Arc;
 
 fn prepare_styled_spans(
     spans: &[StyledTextSpan],
@@ -113,14 +114,14 @@ impl TextEngine {
         result
     }
 
-    /// Shapes and rasterizes a multi-span inline paragraph preserving [`TextStyle`] line box and BiDi rules.
-    pub fn shape_styled_rich_text(
+    /// Shapes and rasterizes a multi-span inline paragraph preserving [`TextStyle`], returning a shared handle.
+    pub fn shape_styled_rich_text_shared(
         &mut self,
         spans: &[StyledTextSpan],
         style: &TextStyle,
         max_width: Option<f32>,
         scale_factor: f32,
-    ) -> ShapedTextLayout {
+    ) -> Arc<ShapedTextLayout> {
         let scale = scale_factor.clamp(1.0, 4.0);
         let (clean_spans, span_keys, full_text) = prepare_styled_spans(spans, style);
         let eff_align = if max_width.is_some() {
@@ -145,11 +146,22 @@ impl TextEngine {
                 variations: style.variations,
             });
         }
-        let result = self.with_font_context(|ctx| {
+        let result = Arc::new(self.with_font_context(|ctx| {
             build_shaped_layout(ctx, &fallback_spans, full_text, cfg, scale)
-        });
-        self.layout_cache.insert(cache_key, result.clone());
+        }));
+        self.layout_cache.insert(cache_key, Arc::clone(&result));
         result
+    }
+
+    /// Shapes and rasterizes a multi-span inline paragraph preserving [`TextStyle`] line box and BiDi rules.
+    pub fn shape_styled_rich_text(
+        &mut self,
+        spans: &[StyledTextSpan],
+        style: &TextStyle,
+        max_width: Option<f32>,
+        scale_factor: f32,
+    ) -> ShapedTextLayout {
+        (*self.shape_styled_rich_text_shared(spans, style, max_width, scale_factor)).clone()
     }
 
     /// Shapes and rasterizes a multi-span inline paragraph using `cosmic-text` `AttrsList`.
@@ -198,14 +210,15 @@ impl TextEngine {
         };
         if let Some(cached) = self.layout_cache.get_and_touch(&cache_key) {
             self.perf.l2_hits += 1;
-            return cached;
+            return (*cached).clone();
         }
         self.perf.shape_calls += 1;
         let cfg = LineLayoutConfig::from_style(&def_style, max_width, align);
-        let result = self
-            .with_font_context(|ctx| build_shaped_layout(ctx, &clean_spans, full_text, cfg, scale));
-        self.layout_cache.insert(cache_key, result.clone());
-        result
+        let result = Arc::new(self.with_font_context(|ctx| {
+            build_shaped_layout(ctx, &clean_spans, full_text, cfg, scale)
+        }));
+        self.layout_cache.insert(cache_key, Arc::clone(&result));
+        (*result).clone()
     }
 }
 

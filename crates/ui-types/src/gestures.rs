@@ -1,7 +1,7 @@
 //! Shared multi-touch, swipe, pinch, long-press, and double-tap gesture recognizer
 //! (`#![forbid(unsafe_code)]`) shared across native `krui-core` and browser `krui-web`.
 
-use crate::events::Mods;
+use crate::events::input_primitives::Mods;
 
 /// Cardinal direction of a completed single-finger swipe gesture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

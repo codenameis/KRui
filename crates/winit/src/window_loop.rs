@@ -1,15 +1,19 @@
 //! Desktop `winit` window event loop (`EventLoop::<KruiWinitEvent>`), `UiWaker` registration,
 //! `softbuffer` CPU fallback presenter, and live `accesskit_winit::Adapter` integration.
 
-use crate::app_icon::WindowOptions;
-use crate::ime_adapter::{ime_event_from_winit, WinitImeStateCache};
-pub use crate::launch::{run_app_window, run_app_window_with_hooks, run_app_window_with_options};
+pub(crate) mod host;
+mod redraw_ops;
+use redraw_ops::{
+    present_scene_and_check_upgrade, refresh_window_title, sync_a11y_tree_if_ready,
+    tick_session_animations_and_hooks,
+};
+
+use crate::ime_adapter::ime_event_from_winit;
 #[cfg(all(feature = "preview", debug_assertions))]
 use crate::preview;
-use crate::session::EngineSession;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
 use crate::tray::resolve_close_request_command;
-use crate::tray_host::{apply_window_command_to_host, ActiveTrayHost};
+use crate::tray_host::apply_window_command_to_host;
 use crate::window_helpers::{
     absorb_deferred_redraw, active_monitor_interval, map_winit_theme, merge_deadline_control_flow,
     merge_resize_control_flow, mods_from_winit,
@@ -20,48 +24,16 @@ pub use crate::window_helpers::{
     monitor_refresh_interval, touch_phase_from_winit, KruiWinitEvent, ResizeCoalescer,
     WindowEventHooks, CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
 };
-use krui_core::{GpuResourceLimits, HoveredCursorKind, Mods};
+pub(crate) use host::{ActiveTrayHost, StandardWindowHost};
+use krui_core::GpuResourceLimits;
 use krui_style::FramePacingMode;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
+use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
-
-pub(crate) struct StandardWindowHost<H: WindowEventHooks> {
-    pub(crate) base_title: String,
-    pub(crate) session: EngineSession,
-    pub(crate) hooks: H,
-    pub(crate) options: WindowOptions,
-    pub(crate) window: Option<Arc<Window>>,
-    pub(crate) presenter: Option<DesktopWindowPresenter>,
-    pub(crate) a11y_adapter: Option<accesskit_winit::Adapter>,
-    pub(crate) tray_host: Option<ActiveTrayHost>,
-    pub(crate) proxy: EventLoopProxy<KruiWinitEvent>,
-    pub(crate) cursor_pos: (f32, f32),
-    pub(crate) is_left_mouse_down: bool,
-    pub(crate) hook_pointer_buttons: u8,
-    pub(crate) is_window_focused: bool,
-    pub(crate) is_window_hidden: bool,
-    pub(crate) mods: Mods,
-    pub(crate) current_cursor_kind: HoveredCursorKind,
-    pub(crate) pointer_lock_active: bool,
-    pub(crate) ime_cache: WinitImeStateCache,
-    pub(crate) epoch: Instant,
-    pub(crate) last_frame: Instant,
-    pub(crate) last_touch_time: Instant,
-    pub(crate) last_caret_activity: Instant,
-    pub(crate) resize_coalescer: ResizeCoalescer,
-    pub(crate) deferred_redraw_at: Option<Instant>,
-    pub(crate) pending_cursor_pos: Option<winit::dpi::PhysicalPosition<f64>>,
-    pub(crate) pending_wheel_delta: Option<(f32, f32)>,
-    #[cfg(all(feature = "preview", debug_assertions))]
-    pub(crate) last_hot_reload_check: Instant,
-    #[cfg(all(feature = "preview", debug_assertions))]
-    pub(crate) hot_reloader: Option<preview::DevFileWatcher>,
-}
 
 impl<H: WindowEventHooks> StandardWindowHost<H> {
     pub(crate) fn apply_hook_effect(&mut self, effect: Option<Option<String>>) {
@@ -125,21 +97,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             });
         #[cfg(not(all(feature = "preview", debug_assertions)))]
         let (lw, lh) = (self.session.width, self.session.height);
-        let is_drag_sel = self.is_left_mouse_down;
-        let session = &mut self.session;
-        session.reactive_session.enter(|| {
-            let _ = session.tree.sync_viewport_and_media(lw as f32, lh as f32);
-            if session.clock.has_active_animations() {
-                let _ = session.clock.tick(dt);
-            }
-            if session.tree.has_active_transitions() {
-                let _ = session.tree.tick_transitions(dt);
-            }
-            if is_drag_sel && session.tree.is_text_drag_selecting() {
-                let _ = session.tree.tick_pointer_drag_autoscroll(dt);
-            }
-        });
-        self.hooks.on_frame(&mut self.session, dt);
+        self.tick_frame_animations(lw, lh, dt);
         let mut preview_scene = self.build_frame_scene_damaged(lw, lh, frame_start);
         self.hooks.on_before_present(&mut self.session, dt);
         if self.session.tree.is_paint_dirty() {
@@ -147,32 +105,55 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             preview_scene = self.build_frame_scene_damaged(lw, lh, frame_start);
             crate::session::merge_frame_damage(&mut self.session.last_frame_damage, first_damage);
         }
-        let scene_ref = preview_scene.as_ref().unwrap_or(&self.session.cached_scene);
-        let mut full_buf = [krui_style::DamageRect::default(); 1];
-        let (dirty, shifts) = crate::session::resolve_damage_slices(
-            &self.session.last_frame_damage,
-            lw,
-            lh,
-            self.session.scale_factor,
-            &mut full_buf,
+        #[cfg(feature = "gpu")]
+        if self.session.renderer.poll_gpu_upgrade()
+            || (self.session.renderer.backend_kind() == krui_core::ActiveBackendKind::Wgpu
+                && self
+                    .presenter
+                    .as_ref()
+                    .is_some_and(DesktopWindowPresenter::is_softbuffer))
+        {
+            self.upgrade_presenter_to_wgpu();
+        }
+        self.present_and_sync_frame(preview_scene.as_ref(), lw, lh, frame_start);
+    }
+
+    fn tick_frame_animations(&mut self, lw: u32, lh: u32, dt: f32) {
+        tick_session_animations_and_hooks(
+            &mut self.session,
+            &mut self.hooks,
+            self.is_left_mouse_down,
+            (lw, lh),
+            dt,
         );
-        if let Some(presenter) = &mut self.presenter {
-            let _ = presenter.present_scene_damaged(scene_ref, dirty, shifts);
-        } else {
-            let _ = self
-                .session
-                .renderer
-                .render_scene_damaged(scene_ref, dirty, shifts);
+    }
+
+    fn present_and_sync_frame(
+        &mut self,
+        preview_scene: Option<&krui_core::PaintScene>,
+        lw: u32,
+        lh: u32,
+        frame_start: Instant,
+    ) {
+        let need_upgrade = present_scene_and_check_upgrade(
+            &mut self.session,
+            &mut self.presenter,
+            preview_scene,
+            (lw, lh),
+        );
+        #[cfg(feature = "gpu")]
+        if need_upgrade {
+            self.upgrade_presenter_to_wgpu();
         }
+        #[cfg(not(feature = "gpu"))]
+        let _ = need_upgrade;
+        self.last_present_activity = Some(Instant::now());
         self.sync_ime_only();
-        if let Some(adapter) = &mut self.a11y_adapter {
-            if !self.resize_coalescer.has_pending()
-                && self.session.tree.needs_a11y_update()
-                && !self.session.tree.has_active_ime_preedit()
-            {
-                adapter.update_if_active(|| self.session.tree.build_a11y_tree_update());
-            }
-        }
+        sync_a11y_tree_if_ready(
+            &mut self.session,
+            &mut self.a11y_adapter,
+            self.resize_coalescer.has_pending(),
+        );
         self.update_window_title_after_frame(frame_start.elapsed().as_micros());
     }
 
@@ -208,14 +189,14 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         let reload_count = self.hot_reloader.as_ref().map_or(0, |w| w.reload_count());
         #[cfg(not(all(feature = "preview", debug_assertions)))]
         let reload_count = 0_u64;
-        if let Some(new_title) = self
-            .hooks
-            .on_after_frame(&self.session, frame_us, reload_count)
-        {
-            if let Some(win) = &self.window {
-                win.set_title(&new_title);
-            }
-        }
+        refresh_window_title(
+            &mut self.hooks,
+            &self.session,
+            self.window.as_ref(),
+            self.last_resize_event,
+            frame_us,
+            reload_count,
+        );
     }
 
     fn poll_preview_watcher_if_due(&mut self, _now: Instant) {
@@ -255,13 +236,30 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         }
     }
 
+    #[cfg(feature = "gpu")]
+    fn upgrade_presenter_to_wgpu(&mut self) {
+        self.presenter = None;
+        if let Some(arc_win) = &self.window {
+            let phys = arc_win.inner_size();
+            self.presenter = DesktopWindowPresenter::try_create_with_pacing(
+                arc_win.clone(),
+                &self.session,
+                phys.width.max(1),
+                phys.height.max(1),
+                GpuResourceLimits::default(),
+                self.options.pacing_mode,
+            );
+            self.session.last_frame_damage.full_repaint = true;
+        }
+    }
+
     fn compute_wait_flags(&mut self) -> (bool, bool, bool) {
         let is_minimized = self.window.as_ref().is_some_and(|w| {
             w.is_minimized() == Some(true)
                 || w.inner_size().width == 0
                 || w.inner_size().height == 0
         });
-        let occluded = self.is_window_hidden || is_minimized;
+        let occluded = self.visibility.is_hidden() || is_minimized;
         let is_drag_autoscrolling =
             self.is_left_mouse_down && self.session.tree.is_text_drag_selecting();
         let has_anim = !occluded
@@ -319,7 +317,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         }
         let should_blink = !occluded
             && is_input_focused
-            && self.is_window_focused
+            && self.visibility.is_focused()
             && idle_since_input < CARET_BLINK_IDLE_TIMEOUT;
         let base_flow = crate::session::clamp_display_native_deadline(
             compute_paced_idle_control_flow(
@@ -396,7 +394,7 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
         if self.tray_host.is_none() {
             self.tray_host = self.options.tray.as_ref().and_then(ActiveTrayHost::try_new);
         }
-        if !self.is_window_hidden {
+        if !self.visibility.is_hidden() {
             arc_win.set_visible(true);
         }
         self.presenter = DesktopWindowPresenter::try_create_with_pacing(
@@ -408,8 +406,9 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
             self.options.pacing_mode,
         );
         self.a11y_adapter = Some(a11y_adapter);
+        self.cached_monitor_interval = active_monitor_interval(Some(&arc_win));
         self.window = Some(arc_win);
-        if !self.is_window_hidden {
+        if !self.visibility.is_hidden() {
             self.sync_and_redraw();
         }
     }
@@ -424,7 +423,16 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
 
         let now = Instant::now();
         self.poll_preview_watcher_if_due(now);
-        let interval = active_monitor_interval(self.window.as_deref());
+        if self
+            .last_present_activity
+            .is_some_and(|t| now.duration_since(t) >= std::time::Duration::from_secs(5))
+        {
+            self.last_present_activity = None;
+            if let Some(presenter) = &mut self.presenter {
+                presenter.trim_idle_resources();
+            }
+        }
+        let interval = self.cached_monitor_interval;
         if let Some((rw, rh)) = self.resize_coalescer.take_if_due(now, interval) {
             self.apply_resize(rw, rh);
             if let Some(win) = &self.window {
@@ -507,10 +515,14 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
             WindowEvent::Resized(size) => {
                 self.handle_coalesced_resize(size.width, size.height);
             }
+            WindowEvent::Moved(_) => {
+                self.cached_monitor_interval = active_monitor_interval(self.window.as_deref());
+            }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 self.flush_pending_pointer_input();
                 self.session.set_scale_factor(scale_factor);
                 self.ime_cache.invalidate_cursor_area();
+                self.cached_monitor_interval = active_monitor_interval(self.window.as_deref());
                 if let Some(size) = self.window.as_ref().map(|w| w.inner_size()) {
                     self.apply_resize(size.width, size.height);
                     self.resize_coalescer.mark_flushed(Instant::now());

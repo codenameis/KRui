@@ -54,7 +54,8 @@ impl ChartLiveTickBatch {
 /// 50K OHLCV·스타일·도넛/레이더 차트를 캡슐화한 자족적 `Chart2dControl` 부품.
 #[expect(
     clippy::too_many_arguments,
-    reason = "Declarative #[prop] Chart2dControl exposes spec, dataset, theme, and optional DOM/live hooks"
+    clippy::fn_params_excessive_bools,
+    reason = "Declarative #[prop] Chart2dControl exposes spec, dataset, theme, and optional DOM/toggle hooks"
 )]
 #[component]
 pub fn Chart2dControl(
@@ -85,14 +86,18 @@ pub fn Chart2dControl(
     wire_chart2d_action_effects(&ctrl, reset_zoom_seq, live_append);
     render_chart2d_view(
         &ctrl,
-        test_id,
-        class,
-        overlay_id,
-        stage_class,
-        tooltip_class,
-        with_wheel,
-        show_docked_bar,
-        show_legend,
+        Chart2dDomAttrs {
+            test_id,
+            class,
+            overlay_id,
+            stage_class,
+            tooltip_class,
+        },
+        Chart2dViewSignals {
+            show_bar: Signal::new(show_docked_bar),
+            show_legend: Signal::new(show_legend),
+            with_wheel: Signal::new(with_wheel),
+        },
     )
 }
 
@@ -200,21 +205,37 @@ fn apply_live_tick_batch_capped(ds: &mut ChartDataset, batch: &ChartLiveTickBatc
     ds.revision = ds.revision.wrapping_add(1);
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Stage view helper binds controller signals and DOM attributes directly"
-)]
-fn render_chart2d_view(
-    ctrl: &ChartController,
+struct Chart2dDomAttrs {
     test_id: String,
     class: String,
     overlay_id: String,
     stage_class: String,
     tooltip_class: String,
-    with_wheel: bool,
-    show_docked_bar: bool,
-    show_legend: bool,
+}
+
+struct Chart2dViewSignals {
+    show_bar: Signal<bool>,
+    show_legend: Signal<bool>,
+    with_wheel: Signal<bool>,
+}
+
+fn render_chart2d_view(
+    ctrl: &ChartController,
+    attrs: Chart2dDomAttrs,
+    toggles: Chart2dViewSignals,
 ) -> Element {
+    let Chart2dDomAttrs {
+        test_id,
+        class,
+        overlay_id,
+        stage_class,
+        tooltip_class,
+    } = attrs;
+    let Chart2dViewSignals {
+        show_bar: show_bar_sig,
+        show_legend: show_leg_sig,
+        with_wheel: wheel_sig,
+    } = toggles;
     let data_draw = ctrl.data_draw.clone();
     let overlay_draw = ctrl.overlay_draw.clone();
     let on_pointer_down = ctrl.on_pointer_down.clone();
@@ -229,9 +250,6 @@ fn render_chart2d_view(
     let tooltip_items = ctrl.tooltip_items;
     let docked_summary = ctrl.docked_summary;
     let viewport_status = ctrl.viewport_status;
-    let show_bar_sig = Signal::new(show_docked_bar);
-    let show_leg_sig = Signal::new(show_legend);
-    let wheel_sig = Signal::new(with_wheel);
     let on_toggle_series = Callback::new({
         let c = ctrl.clone();
         move |series_id: u32| c.toggle_series(series_id)

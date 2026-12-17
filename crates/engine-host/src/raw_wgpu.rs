@@ -280,6 +280,7 @@ impl RawWgpuViewport {
                 label: Some(label),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: targets.color_view,
+                    depth_slice: None,
                     resolve_target: targets.resolve_target,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(clear_color),
@@ -289,6 +290,7 @@ impl RawWgpuViewport {
                 depth_stencil_attachment: depth_att,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
             draw(&mut pass);
         });
@@ -336,6 +338,7 @@ fn allocate_viewport_targets(
             | wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
     let msaa_tex = (cfg.sample_count > 1).then(|| {
@@ -348,6 +351,7 @@ fn allocate_viewport_targets(
             format: cfg.color_format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
         (tex, view)
@@ -362,6 +366,7 @@ fn allocate_viewport_targets(
             format: df,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
         (tex, view)

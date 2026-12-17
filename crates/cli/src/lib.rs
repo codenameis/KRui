@@ -16,31 +16,6 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
 
-mod adb;
-mod args;
-mod panel_bridge;
-pub mod panel_codec;
-mod panel_json;
-pub mod panel_studio;
-pub mod panel_studio_json;
-mod process_stage;
-
-pub use adb::{try_setup_adb_reverse, try_setup_adb_reverse_with_bin};
-pub use args::{
-    default_krui_path_for_target, parse_cli_args, resolve_effective_target, usage_text,
-    CliParseError, ServeOptions, StudioServeConfig,
-};
-pub use panel_bridge::{should_run_standalone_studio, PanelBridgeServer};
-pub use panel_studio::StandalonePanelStudioHost;
-pub(crate) use process_stage::ChildKillGuard;
-pub use process_stage::{
-    build_preview_app_target, build_preview_app_target_with_cancel, built_preview_binary_path,
-    preview_binary_path_for_opts, rebuild_and_restart_child, resolve_cargo_target_dir,
-    spawn_preview_app_process, spawn_staged_after_build, stage_built_preview_binary,
-};
-
-const MAX_VIRTUAL_BUFFERS: usize = 256;
-
 use krui_compiler::{encode_compiled_document, CompileError, VirtualBufferMap};
 use krui_preview::{
     compile_studio_krui_source, DeviceFramePreset, PreviewCommand, PreviewResponse,
@@ -51,6 +26,34 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::{Duration, SystemTime};
 
+mod adb;
+mod args;
+mod panel_bridge;
+pub mod panel_codec;
+mod panel_json;
+mod panel_serve;
+pub mod panel_studio;
+pub mod panel_studio_json;
+mod process_stage;
+
+pub use adb::{try_setup_adb_reverse, try_setup_adb_reverse_with_bin};
+pub use args::{
+    default_krui_path_for_target, parse_cli_args, resolve_effective_target, usage_text,
+    CliParseError, ServeOptions, StudioServeConfig,
+};
+pub use panel_bridge::PanelBridgeServer;
+pub use panel_serve::should_run_standalone_studio;
+pub use panel_studio::StandalonePanelStudioHost;
+pub(crate) use process_stage::ChildKillGuard;
+pub use process_stage::{
+    build_preview_app_target, build_preview_app_target_with_cancel, built_preview_binary_path,
+    preview_binary_path_for_opts, rebuild_and_restart_child, resolve_cargo_target_dir,
+    spawn_preview_app_process, spawn_staged_after_build, stage_built_preview_binary,
+    BuildCancelToken,
+};
+
+const MAX_VIRTUAL_BUFFERS: usize = 256;
+
 /// Active `krui serve` session managing the TCP server, watched `.krui`/`.css`/`.rs` file timestamps,
 /// and compilation into `PreviewCommand::Reload` or `PreviewCommand::CompileError`.
 pub struct ServeSession {
@@ -60,7 +63,7 @@ pub struct ServeSession {
     watched_components: Vec<PathBuf>,
     watched_rust_root: PathBuf,
     fingerprints: HashMap<PathBuf, (Option<SystemTime>, u64)>,
-    rust_timestamps: HashMap<PathBuf, Option<SystemTime>>,
+    rust_timestamps: HashMap<PathBuf, (Option<SystemTime>, u64)>,
     virtual_buffers: VirtualBufferMap,
     last_initial_error: Option<CompileError>,
     isolate_component: Option<String>,
@@ -233,6 +236,11 @@ impl ServeSession {
         self.server.poll_responses()
     }
 
+    /// Waits up to `timeout` for incoming preview socket activity or a new client connection.
+    pub fn wait_for_activity(&mut self, timeout: Duration) -> bool {
+        self.server.wait_for_activity(timeout)
+    }
+
     /// Checks watched `.krui` and `.css` files for mtime or content changes and broadcasts updates.
     pub fn poll_file_changes(&mut self) -> Option<Result<usize, CompileError>> {
         self.server.accept_pending();
@@ -302,24 +310,9 @@ pub(crate) fn collect_path_fingerprints(
 
 fn file_fingerprint_with_retry(path: &Path) -> (Option<SystemTime>, u64) {
     let ts = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
-    let mut hash = 0_u64;
-    for attempt in 0..4 {
-        match std::fs::read(path) {
-            Ok(bytes) if !bytes.is_empty() || ts.is_some() => {
-                hash = hash_bytes(&bytes);
-                break;
-            }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
-                ) && attempt < 3 =>
-            {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            _ => break,
-        }
-    }
+    let hash = krui_preview::read_bytes_with_atomic_retry(path)
+        .map(|bytes| hash_bytes(&bytes))
+        .unwrap_or(0);
     (ts, hash)
 }
 
@@ -338,25 +331,7 @@ fn read_text_with_vbuf_retry(path: &Path, vbufs: &VirtualBufferMap) -> std::io::
     {
         return Ok(content.clone());
     }
-    let mut last_err = None;
-    for attempt in 0..4 {
-        let meta_len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        match std::fs::read_to_string(path) {
-            Ok(s) if !s.is_empty() || meta_len == 0 || attempt == 3 => return Ok(s),
-            Ok(_) => std::thread::sleep(Duration::from_millis(5)),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
-                ) && attempt < 3 =>
-            {
-                last_err = Some(e);
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(e) => return Err(e),
-        }
-    }
-    Err(last_err.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "unreadable")))
+    krui_preview::read_text_with_atomic_retry(path)
 }
 
 fn infer_rust_watch_root(krui_path: &Path) -> PathBuf {
@@ -391,22 +366,22 @@ fn should_skip_watch_dir(dir: &Path) -> bool {
 
 const MAX_RS_WATCH_DEPTH: usize = 32;
 
-fn collect_rust_timestamps(root: &Path) -> HashMap<PathBuf, Option<SystemTime>> {
+fn collect_rust_timestamps(root: &Path) -> HashMap<PathBuf, (Option<SystemTime>, u64)> {
     let mut map = HashMap::new();
     let manifest = PathBuf::from("Cargo.toml");
     if manifest.is_file() {
-        map.insert(
-            manifest.clone(),
-            std::fs::metadata(&manifest)
-                .ok()
-                .and_then(|m| m.modified().ok()),
+        let meta = std::fs::metadata(&manifest).ok();
+        let fp = (
+            meta.as_ref().and_then(|m| m.modified().ok()),
+            meta.map_or(0, |m| m.len()),
         );
+        map.insert(manifest, fp);
     }
     visit_rs_files(root, 0, &mut map);
     map
 }
 
-fn visit_rs_files(dir: &Path, depth: usize, out: &mut HashMap<PathBuf, Option<SystemTime>>) {
+fn visit_rs_files(dir: &Path, depth: usize, out: &mut HashMap<PathBuf, (Option<SystemTime>, u64)>) {
     if depth > MAX_RS_WATCH_DEPTH {
         return;
     }
@@ -428,8 +403,12 @@ fn visit_rs_files(dir: &Path, depth: usize, out: &mut HashMap<PathBuf, Option<Sy
         } else if p.extension().and_then(|e| e.to_str()) == Some("rs")
             || p.file_name().and_then(|n| n.to_str()) == Some("Cargo.toml")
         {
-            let ts = std::fs::metadata(&p).ok().and_then(|m| m.modified().ok());
-            out.insert(p, ts);
+            let meta = std::fs::metadata(&p).ok();
+            let fp = (
+                meta.as_ref().and_then(|m| m.modified().ok()),
+                meta.map_or(0, |m| m.len()),
+            );
+            out.insert(p, fp);
         }
     }
 }
@@ -459,7 +438,7 @@ pub fn run_serve(mut opts: ServeOptions) -> Result<(), String> {
     let (inferred_example, watch_path) = resolve_effective_target(&opts);
     opts.example = inferred_example;
     if opts.panel || opts.studio.as_ref().is_some_and(|s| s.explicit_studio) {
-        return panel_bridge::run_panel_serve(opts, watch_path);
+        return panel_serve::run_panel_serve(opts, watch_path);
     }
     let mut session = ServeSession::start_with_host(&watch_path, &opts.host, opts.port, opts.frame)
         .map_err(|e| format!("Failed to start `krui serve`: {e}"))?;
@@ -489,7 +468,7 @@ pub fn run_serve(mut opts: ServeOptions) -> Result<(), String> {
         if !step_serve_loop(&opts, &watch_path, &mut session, &mut child_guard.0)? {
             break;
         }
-        std::thread::sleep(Duration::from_millis(80));
+        let _ = session.wait_for_activity(Duration::from_millis(80));
     }
     Ok(())
 }

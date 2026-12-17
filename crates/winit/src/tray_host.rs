@@ -2,7 +2,7 @@
 
 use crate::tray::{TrayConfig, TrayMenuItem, WindowCommand};
 use crate::window_helpers::{KruiWinitEvent, WindowEventHooks};
-use crate::window_loop::StandardWindowHost;
+use crate::window_loop::host::{ActiveTrayHost, StandardWindowHost, WindowVisibility};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 
 #[cfg(feature = "tray")]
@@ -12,13 +12,7 @@ use tray_icon::menu::{
     CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
 };
 #[cfg(feature = "tray")]
-use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-
-/// Owned native system tray handle dropped cleanly on exit.
-pub(crate) struct ActiveTrayHost {
-    #[cfg(feature = "tray")]
-    tray: TrayIcon,
-}
+use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
 #[cfg(feature = "tray")]
 fn map_mouse_button(button: MouseButton) -> TrayClickButton {
@@ -170,7 +164,7 @@ impl ActiveTrayHost {
 }
 
 fn reveal_host_window<H: WindowEventHooks>(host: &mut StandardWindowHost<H>) {
-    host.is_window_hidden = false;
+    host.visibility.reveal();
     if let Some(win) = &host.window {
         win.set_visible(true);
         win.set_minimized(false);
@@ -180,8 +174,7 @@ fn reveal_host_window<H: WindowEventHooks>(host: &mut StandardWindowHost<H>) {
 }
 
 fn hide_host_window<H: WindowEventHooks>(host: &mut StandardWindowHost<H>) {
-    host.is_window_hidden = true;
-    host.is_window_focused = false;
+    host.visibility = WindowVisibility::Hidden;
     host.is_left_mouse_down = false;
     host.hook_pointer_buttons = 0;
     if let Some(win) = &host.window {
@@ -200,7 +193,7 @@ pub(crate) fn apply_window_command_to_host<H: WindowEventHooks>(
         WindowCommand::ShowWindow => reveal_host_window(host),
         WindowCommand::HideToTray => hide_host_window(host),
         WindowCommand::ToggleWindowVisibility => {
-            if host.is_window_hidden {
+            if host.visibility.is_hidden() {
                 reveal_host_window(host);
             } else {
                 hide_host_window(host);

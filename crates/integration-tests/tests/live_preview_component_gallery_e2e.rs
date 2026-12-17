@@ -89,6 +89,11 @@ impl EditorBridgeClient {
             }
         }
     }
+    fn wait_readable(&self, timeout: Duration) {
+        if self.buf.is_empty() {
+            let _ = krui_preview::protocol::wait_stream_readable(&self.stream, timeout);
+        }
+    }
 }
 
 const PUMP_TIMEOUT_SECS: u64 = 30;
@@ -116,7 +121,7 @@ fn pump_until<F>(
         if cond(driver, editor, bridge, driver_ok) {
             return;
         }
-        std::thread::sleep(Duration::from_millis(5));
+        editor.wait_readable(Duration::from_millis(5));
     }
     panic!(
         "Timed out waiting for M3 gallery live preview condition. Last JSONs: {:?}",
@@ -287,7 +292,9 @@ fn component_gallery_live_preview_survives_1mb_main_stack_and_reloads_css_and_co
         .stack_size(1024 * 1024)
         .spawn(run_component_gallery_panel_roundtrip_on_current_thread)
         .expect("spawn 1MB test thread");
-    handle
-        .join()
-        .expect("component gallery live preview must not overflow a 1 MB stack thread");
+    assert_eq!(
+        handle.join().ok(),
+        Some(()),
+        "component gallery live preview must not overflow a 1 MB stack thread"
+    );
 }

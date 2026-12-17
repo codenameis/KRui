@@ -125,7 +125,7 @@ fn snapshot_argb_conversion_and_topmost_hotspot_hit_test() {
 }
 
 #[test]
-fn directive_self_unmount_and_translate3d_reapplier_cleanup() {
+fn directive_self_unmount_triggers_on_destroy_cleanup() {
     krui_signals::reset_reactive_runtime();
     let mut tree = ViewTree::new();
     let root = tree.create_compiled_node(
@@ -177,6 +177,23 @@ fn directive_self_unmount_and_translate3d_reapplier_cleanup() {
     );
     step.set(2);
     assert!(destroyed.get());
+}
+
+#[test]
+fn directive_translate3d_reapplier_cleans_up_when_disabled() {
+    krui_signals::reset_reactive_runtime();
+    let mut tree = ViewTree::new();
+    let root = tree.create_compiled_node(
+        None,
+        "div",
+        None,
+        None,
+        rect_style(200.0, 200.0),
+        false,
+        false,
+        false,
+        false,
+    );
 
     let box_id =
         tree.create_element_node(Some(root), "div", None, None, false, false, false, false);

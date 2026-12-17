@@ -50,7 +50,7 @@ impl LayerTargetPool {
             for old in self.layers.drain(first_mismatch..) {
                 old.destroy();
             }
-            device.poll(wgpu::Maintain::Poll);
+            let _ = device.poll(wgpu::PollType::Poll);
         }
         while self.layers.len() < count {
             let (tex, view, aux_bg) = create_sampleable_target(

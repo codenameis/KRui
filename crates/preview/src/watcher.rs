@@ -1,6 +1,6 @@
 //! Live `.krui` + `.css` file watcher and IR re-mounter for Dev Preview Mode.
 
-use crate::overlay::{decorate_tree_with_engine, PreviewTcpClient};
+use crate::overlay::{decorate_tree_with_engine, PreviewDecorateOpts, PreviewTcpClient};
 use crate::panel_wire::StudioCommand;
 use crate::protocol::{DeviceFramePreset, PreviewOverlayFlags, PreviewOverlayKind};
 use crate::studio_session::StudioSnapshot;
@@ -16,9 +16,8 @@ use krui_core::{PaintScene, RegistryRef, ScopeRegistry, ViewTree};
 use krui_text::TextEngine;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
 
@@ -38,7 +37,7 @@ pub struct DevFileWatcher {
     last_compile_error: Option<CompileError>,
     tcp_client: Option<PreviewTcpClient>,
     worker_rx: Option<Receiver<WorkerFileEvent>>,
-    worker_stop: Arc<AtomicBool>,
+    worker_stop: Arc<(Mutex<bool>, Condvar)>,
     worker_handle: Option<JoinHandle<()>>,
     overlays: PreviewOverlayFlags,
     device_frame: Option<DeviceFramePreset>,
@@ -97,7 +96,7 @@ impl DevFileWatcher {
             last_compile_error,
             tcp_client,
             worker_rx: None,
-            worker_stop: Arc::new(AtomicBool::new(false)),
+            worker_stop: Arc::new((Mutex::new(false), Condvar::new())),
             worker_handle: None,
             overlays: PreviewOverlayFlags::default(),
             device_frame: DeviceFramePreset::from_env_or_args(),
@@ -115,9 +114,16 @@ impl DevFileWatcher {
         if self.worker_rx.is_some() {
             return;
         }
-        self.worker_stop.store(false, Ordering::Relaxed);
+        {
+            let mut guard = self
+                .worker_stop
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *guard = false;
+        }
         let stop_flag = Arc::clone(&self.worker_stop);
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(16);
         let krui_path = self.canonical_path.clone();
         let shared_extra = self.shared_extra_paths.clone();
         let mut prev_fp = self.last_fingerprints.clone();
@@ -126,14 +132,21 @@ impl DevFileWatcher {
             .name("krui-preview-watcher".to_string())
             .stack_size(WATCHER_STACK_BYTES)
             .spawn(move || loop {
-                for _ in 0..4 {
-                    if stop_flag.load(Ordering::Relaxed) {
+                {
+                    let (lock, cvar) = &*stop_flag;
+                    let guard = lock
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if *guard {
                         return;
                     }
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                if stop_flag.load(Ordering::Relaxed) {
-                    return;
+                    let (guard, _) = cvar
+                        .wait_timeout(guard, Duration::from_millis(80))
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if *guard {
+                        return;
+                    }
+                    drop(guard);
                 }
                 let extra_list = shared_extra
                     .lock()
@@ -239,10 +252,12 @@ impl DevFileWatcher {
             tree,
             scene,
             &mut self.overlay_text_engine,
-            err_clone.as_ref(),
-            overlays,
-            frame,
-            last_frame_us,
+            PreviewDecorateOpts {
+                compile_error: err_clone.as_ref(),
+                overlays,
+                device_frame: frame,
+                last_frame_us,
+            },
         );
     }
 
@@ -510,7 +525,15 @@ impl DevFileWatcher {
 
 impl Drop for DevFileWatcher {
     fn drop(&mut self) {
-        self.worker_stop.store(true, Ordering::Relaxed);
+        let (lock, cvar) = &*self.worker_stop;
+        {
+            let mut guard = lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *guard = true;
+        }
+        cvar.notify_all();
+        drop(self.worker_rx.take());
         if let Some(handle) = self.worker_handle.take() {
             let _ = handle.join();
         }

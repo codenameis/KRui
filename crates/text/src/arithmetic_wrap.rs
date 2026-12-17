@@ -1,12 +1,19 @@
 //! Pure arithmetic L1 -> L2 LTR/Korean/CJK line breaking, ellipsis truncation, and alignment.
 
-use crate::font_metrics::{compute_w3c_line_box, CachedFaceMeta};
+use crate::font_metrics::{compute_w3c_line_box, CachedFaceMeta, LineEdgeRole};
 use crate::font_stacks::is_cjk_or_hangul;
 use crate::rasterize::LineLayoutConfig;
-use crate::shaping_cache::CachedShapedParagraph;
 use crate::{RasterizedGlyph, ShapedTextLayout, TextLineMetrics, MIN_SHAPING_FONT_SIZE_PX};
 use krui_style::{OverflowWrapMode, TextAlign, TextDirection, TextStyle, WordBreakMode};
 use std::sync::Arc;
+
+#[derive(Clone)]
+pub(crate) struct CachedShapedParagraph {
+    pub(crate) unwrapped: ShapedTextLayout,
+    pub(crate) strut_meta: CachedFaceMeta,
+    pub(crate) line_meta: CachedFaceMeta,
+    pub(crate) hard_line_glyph_ranges: Vec<(usize, usize)>,
+}
 
 #[derive(Clone, Copy)]
 struct VisualSlice {
@@ -289,8 +296,7 @@ fn finalize_wrapped_slice_width(
 
 fn emit_single_wrapped_slice(
     cached: &CachedShapedParagraph,
-    style: &TextStyle,
-    cfg: LineLayoutConfig,
+    (style, cfg): (&TextStyle, LineLayoutConfig),
     (line_idx, kept_count, raw_count, max_lines, scale, safe_fs): (
         usize,
         usize,
@@ -315,8 +321,7 @@ fn emit_single_wrapped_slice(
         style.line_height,
         style.text_box_trim,
         style.text_box_edge,
-        line_idx == 0,
-        line_idx + 1 == kept_count.max(1),
+        LineEdgeRole::for_line(line_idx, kept_count.max(1)),
     );
     let align_dx = align_shift_for_line(cfg, sl.line_width);
     let hl = &un.lines[sl.hard_line_idx];
@@ -413,8 +418,7 @@ pub(crate) fn wrap_cached_paragraph(
     for (line_idx, &sl) in slices.iter().take(kept_count).enumerate() {
         emit_single_wrapped_slice(
             cached,
-            style,
-            cfg,
+            (style, cfg),
             (line_idx, kept_count, raw_count, max_lines, scale, safe_fs),
             sl,
             ellipsis,
@@ -454,7 +458,7 @@ pub(crate) fn measure_paragraph_metrics(
     (strut_meta, line_meta): (&CachedFaceMeta, &CachedFaceMeta),
     style: &TextStyle,
     max_width: Option<f32>,
-) -> (f32, f32) {
+) -> ((f32, f32), bool) {
     let max_lines = style.line_clamp.map_or(usize::MAX, |n| (n as usize).max(1));
     let wraps =
         style.white_space.allows_wrap() && max_width.is_some_and(|mw| unwrapped_w > mw + 0.5);
@@ -462,7 +466,7 @@ pub(crate) fn measure_paragraph_metrics(
     let ellipsizes =
         style.text_overflow_ellipsis && max_width.is_some_and(|mw| unwrapped_w > mw + 0.5);
     if !wraps && !clamps && !ellipsizes {
-        return (unwrapped_w, unwrapped_h);
+        return ((unwrapped_w, unwrapped_h), true);
     }
     let chars: Vec<char> = sanitized_text.chars().collect();
     let max_w = max_width.unwrap_or(f32::INFINITY).max(0.0);
@@ -478,7 +482,7 @@ pub(crate) fn measure_paragraph_metrics(
         ));
     }
     if slices.is_empty() {
-        return (unwrapped_w, unwrapped_h);
+        return ((unwrapped_w, unwrapped_h), false);
     }
     let kept_count = slices.len().min(max_lines);
     let safe_fs = style.font_size.max(MIN_SHAPING_FONT_SIZE_PX);
@@ -496,11 +500,10 @@ pub(crate) fn measure_paragraph_metrics(
             style.line_height,
             style.text_box_trim,
             style.text_box_edge,
-            line_idx == 0,
-            line_idx + 1 == kept_count.max(1),
+            LineEdgeRole::for_line(line_idx, kept_count.max(1)),
         );
         max_line_w = max_line_w.max(sl.line_width);
         cur_y += lbox.line_height;
     }
-    (max_line_w, cur_y)
+    ((max_line_w, cur_y), false)
 }

@@ -2,7 +2,9 @@
 //!
 //! Never spawns `cargo metadata` or any child process (`AGENTS.md` UI/macro non-blocking rule).
 
-use crate::source_loader::{lexical_clean_path, resolve_path_with_virtual, VirtualBufferMap};
+use crate::source_loader::virtual_fs::{
+    lexical_clean_path, resolve_path_with_virtual, VirtualBufferMap,
+};
 use std::path::{Component, Path, PathBuf};
 
 /// Returns `true` when `href` uses the `pkg://` crate-relative URI scheme.

@@ -17,20 +17,16 @@ use crate::expr_vars::{collect_free_idents_from_node, emit_clone_lets, InlineClo
 use crate::media_codegen::emit_dynamic_media_slots;
 use crate::plain_impl_scan::ScannedStateFile;
 use crate::select_bindings::emit_select_children_binding;
+mod node_desc;
+use node_desc::{emit_static_node_desc, flatten_preorder, has_dyn_parts, FlatSlot};
+
 use krui_compiler::{
-    CompileWarningKind, CompiledBoolAttr, CompiledButtonType, CompiledComponentCall,
-    CompiledDocument, CompiledInputType, CompiledNode, CompiledNodeKind, CompiledTextPart, HtmlTag,
+    CompileWarningKind, CompiledComponentCall, CompiledDocument, CompiledNode, CompiledNodeKind,
+    CompiledTextPart,
 };
 use proc_macro2::{Ident, Span, TokenStream as TokenStream2};
 use quote::{format_ident, quote};
 use std::path::Path;
-
-struct FlatSlot<'a> {
-    slot: usize,
-    parent_slot: Option<usize>,
-    sibling_idx: usize,
-    node: &'a CompiledNode,
-}
 
 struct FlatEmitCtx<'a> {
     source_base_dir: Option<&'a Path>,
@@ -80,6 +76,27 @@ pub(crate) fn expand_compiled_doc_static_with_state(
     let (node_descs, runtime_stmts, root_slots) =
         build_flat_block(&doc.roots, &mut emit_ctx, &quote!("root"), None)?;
     let hoisted_stmts = hoister.into_stmts();
+    let doc_statics =
+        emit_static_doc_statics(doc, &tracked_file_tokens, &warning_tokens, &node_descs);
+    let mount_fragment = emit_repeatable_mount_fragment(
+        &hoisted_stmts,
+        &font_stmts,
+        &preview_registry_stmt,
+        &runtime_stmts,
+        &root_slots,
+    );
+    Ok(quote! {{
+        #doc_statics
+        #mount_fragment
+    }})
+}
+
+fn emit_static_doc_statics(
+    doc: &CompiledDocument,
+    tracked_file_tokens: &[TokenStream2],
+    warning_tokens: &[TokenStream2],
+    node_descs: &[TokenStream2],
+) -> TokenStream2 {
     let unstyled = doc.unstyled;
     let sheets = &doc.stylesheets;
     let compact_sheets: Vec<String> = doc
@@ -87,7 +104,7 @@ pub(crate) fn expand_compiled_doc_static_with_state(
         .iter()
         .map(|s| krui_compiler::compact_css_for_release(s))
         .collect();
-    Ok(quote! {{
+    quote! {
         #(#tracked_file_tokens)* #(#warning_tokens)*
         #[cfg(debug_assertions)]
         static __KRUI_SHEETS: &[&str] = &[#(#sheets),*];
@@ -102,6 +119,17 @@ pub(crate) fn expand_compiled_doc_static_with_state(
                 stylesheets: __KRUI_SHEETS,
                 nodes: __KRUI_NODES,
             };
+    }
+}
+
+fn emit_repeatable_mount_fragment(
+    hoisted_stmts: &[TokenStream2],
+    font_stmts: &[TokenStream2],
+    preview_registry_stmt: &TokenStream2,
+    runtime_stmts: &[TokenStream2],
+    root_slots: &[usize],
+) -> TokenStream2 {
+    quote! {
         #(#hoisted_stmts)*
         ::krui::ViewFragment::repeatable(
             move |__tree: &mut ::krui::ViewTree, __parent: ::std::option::Option<::krui::NodeId>| -> ::std::vec::Vec<::krui::NodeId> {
@@ -125,7 +153,7 @@ pub(crate) fn expand_compiled_doc_static_with_state(
                 ::std::vec![#(__slots[#root_slots]),*]
             },
         )
-    }})
+    }
 }
 
 /// Emits D1 static descriptor mounting + flat dynamic attachments for a sub-block (`<if>`/`<for>`).
@@ -198,180 +226,6 @@ fn build_flat_block(
         emit_slot_runtime_stmts(entry, ctx, root_path_expr, for_key_ident, &mut runtime)?;
     }
     Ok((descs, runtime, root_slots))
-}
-
-fn flatten_preorder<'a>(
-    node: &'a CompiledNode,
-    parent_slot: Option<usize>,
-    sibling_idx: usize,
-    out: &mut Vec<FlatSlot<'a>>,
-) {
-    let slot = out.len();
-    out.push(FlatSlot {
-        slot,
-        parent_slot,
-        sibling_idx,
-        node,
-    });
-    if matches!(node.kind, CompiledNodeKind::Element) {
-        for (idx, child) in node.children.iter().enumerate() {
-            flatten_preorder(child, Some(slot), idx, out);
-        }
-    }
-}
-
-fn emit_static_node_desc(entry: &FlatSlot<'_>) -> TokenStream2 {
-    let n = entry.node;
-    let p_tok = match entry.parent_slot {
-        Some(p) => quote!(::std::option::Option::Some(#p)),
-        None => quote!(::std::option::Option::None),
-    };
-    if !matches!(n.kind, CompiledNodeKind::Element) {
-        return quote! {
-            ::krui::__private::core::static_ir::StaticNodeDesc {
-                parent_slot: #p_tok,
-                ..::krui::__private::core::static_ir::StaticNodeDesc::ANCHOR
-            }
-        };
-    }
-    let fields = collect_element_desc_fields(n, p_tok);
-    quote! {
-        ::krui::__private::core::static_ir::StaticNodeDesc {
-            #(#fields,)*
-            ..::krui::__private::core::static_ir::StaticNodeDesc::BLANK
-        }
-    }
-}
-
-fn collect_element_desc_fields(n: &CompiledNode, parent_tok: TokenStream2) -> Vec<TokenStream2> {
-    let tag_str = n.tag.as_str();
-    let mut f = vec![quote!(parent_slot: #parent_tok), quote!(tag: #tag_str)];
-    push_opt_str(&mut f, "custom_tag", n.custom_tag.as_deref());
-    push_opt_str(&mut f, "id", n.id.as_deref());
-    push_opt_str(&mut f, "aria_label", n.aria_label.as_deref());
-    let static_aria = static_only_parts(&n.aria_label_parts);
-    push_opt_str(&mut f, "static_aria_label_slot", static_aria.as_deref());
-    if n.tag == HtmlTag::Button {
-        f.push(quote!(is_button: true));
-    }
-    if n.tag == HtmlTag::Input {
-        f.push(quote!(is_input: true));
-    }
-    if n.tag == HtmlTag::Canvas {
-        f.push(quote!(is_canvas: true));
-    }
-    if n.is_secret_input {
-        f.push(quote!(is_secret_input: true));
-    }
-    if n.is_synthetic_text_run {
-        f.push(quote!(is_synthetic_text_run: true));
-    }
-    if n.animate_flip {
-        f.push(quote!(animate_flip: true));
-    }
-    push_static_bool(&mut f, "disabled", &n.disabled);
-    push_static_bool(&mut f, "required", &n.required);
-    push_static_bool(&mut f, "checked", &n.checked);
-    if !has_dyn_parts(&n.class_parts) && !n.classes.is_empty() {
-        let cls = &n.classes;
-        f.push(quote!(classes: &[#(#cls),*]));
-    }
-    if !n.static_attrs.is_empty() {
-        let pairs = n.static_attrs.iter().map(|(k, v)| {
-            quote!(::krui::__private::core::static_ir::StaticAttrDesc { name: #k, value: #v })
-        });
-        f.push(quote!(attrs: &[#(#pairs),*]));
-    }
-    if n.dynamic_inline_style_parts.is_empty() {
-        push_opt_str(&mut f, "inline_style", n.static_inline_style.as_deref());
-    }
-    push_control_desc_fields(&mut f, n);
-    let st = static_only_parts(&n.text_parts);
-    push_opt_str(&mut f, "static_text", st.as_deref());
-    let sph = static_only_parts(&n.placeholder_parts);
-    push_opt_str(&mut f, "placeholder", sph.as_deref());
-    let stl = static_only_parts(&n.title_parts);
-    push_opt_str(&mut f, "title", stl.as_deref());
-    let slh = static_only_parts(&n.link_href);
-    push_opt_str(&mut f, "link_href", slh.as_deref());
-    if cfg!(feature = "preview") {
-        let (line, col, end_line, end_col) =
-            (n.source_line, n.source_column, n.end_line, n.end_column);
-        f.push(
-            quote!(#[cfg(all(debug_assertions, not(target_arch = "wasm32")))] source_line: #line),
-        );
-        f.push(
-            quote!(#[cfg(all(debug_assertions, not(target_arch = "wasm32")))] source_column: #col),
-        );
-        f.push(
-            quote!(#[cfg(all(debug_assertions, not(target_arch = "wasm32")))] end_line: #end_line),
-        );
-        f.push(
-            quote!(#[cfg(all(debug_assertions, not(target_arch = "wasm32")))] end_column: #end_col),
-        );
-        if let Some(sf) = n.source_file.as_deref() {
-            f.push(quote!(#[cfg(all(debug_assertions, not(target_arch = "wasm32")))] source_file: ::std::option::Option::Some(#sf)));
-        }
-    }
-    f
-}
-
-fn push_control_desc_fields(f: &mut Vec<TokenStream2>, n: &CompiledNode) {
-    push_opt_str(f, "label_for", n.label_for.as_deref());
-    push_opt_str(f, "control_name", n.control_name.as_deref());
-    match n.button_type {
-        CompiledButtonType::Auto => {}
-        CompiledButtonType::Button => {
-            f.push(
-                quote!(button_kind: ::krui::__private::core::static_ir::StaticButtonKind::Button),
-            );
-        }
-        CompiledButtonType::Submit => {
-            f.push(
-                quote!(button_kind: ::krui::__private::core::static_ir::StaticButtonKind::Submit),
-            );
-        }
-        CompiledButtonType::Reset => {
-            f.push(
-                quote!(button_kind: ::krui::__private::core::static_ir::StaticButtonKind::Reset),
-            );
-        }
-    }
-    if n.select_children.is_empty() && !n.select_options.is_empty() {
-        let opts = n.select_options.iter().map(|opt| {
-            let (v, l, sel) = (&opt.value, &opt.label, opt.selected);
-            quote!(::krui::__private::core::static_ir::StaticSelectOptDesc { value: #v, label: #l, selected: #sel })
-        });
-        f.push(quote!(select_options: &[#(#opts),*]));
-    }
-    if n.tag == HtmlTag::Input {
-        let ik = match n.input_type {
-            CompiledInputType::Checkbox => {
-                quote!(::krui::__private::core::static_ir::StaticInputKind::Checkbox)
-            }
-            CompiledInputType::Radio => {
-                quote!(::krui::__private::core::static_ir::StaticInputKind::Radio)
-            }
-            CompiledInputType::Range => {
-                let (min, max, step) = n.range_bounds.unwrap_or((0.0, 100.0, 1.0));
-                quote!(::krui::__private::core::static_ir::StaticInputKind::Range(#min, #max, #step))
-            }
-            CompiledInputType::Password => {
-                quote!(::krui::__private::core::static_ir::StaticInputKind::Password)
-            }
-            CompiledInputType::Number => {
-                quote!(::krui::__private::core::static_ir::StaticInputKind::Number)
-            }
-            CompiledInputType::Email => {
-                quote!(::krui::__private::core::static_ir::StaticInputKind::Email)
-            }
-            CompiledInputType::Search => {
-                quote!(::krui::__private::core::static_ir::StaticInputKind::Search)
-            }
-            _ => quote!(::krui::__private::core::static_ir::StaticInputKind::Text),
-        };
-        f.push(quote!(input_kind: #ik));
-    }
 }
 
 fn emit_slot_runtime_stmts(
@@ -517,46 +371,44 @@ fn emit_component_call_at_anchor(
     }})
 }
 
-fn emit_element_dynamic_stmts(
+fn push_preview_slot_path_stmt(
     entry: &FlatSlot<'_>,
-    ctx: &mut FlatEmitCtx<'_>,
     parent_path_expr: &TokenStream2,
     fk: Option<&Ident>,
     out: &mut Vec<TokenStream2>,
-) -> Result<(), syn::Error> {
-    let source_base_dir = ctx.source_base_dir;
-    let span = ctx.span;
-    let loop_vars = ctx.loop_vars;
+) {
+    if !cfg!(feature = "preview") {
+        return;
+    }
     let n = entry.node;
     let slot_idx = entry.slot;
-    if cfg!(feature = "preview") {
-        let p_ident = format_ident!("__krui_slot_path_{slot_idx}");
-        let p_expr = format_path_expr(
-            parent_path_expr,
-            fk,
-            entry.sibling_idx,
-            n.tag.as_str(),
-            n.id.as_deref(),
-            "",
-        );
-        out.push(quote! {
-            #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-            let #p_ident = {
-                let __p = #p_expr;
-                __tree.set_node_preview_path_key(__slots[#slot_idx], __p.clone());
-                __p
-            };
-            #[cfg(not(all(debug_assertions, not(target_arch = "wasm32"))))]
-            let #p_ident = "";
-            let _ = &#p_ident;
-        });
-    }
-    let dyn_attrs = emit_dynamic_attr_bindings(n, span, loop_vars)?;
-    let dyn_style = emit_dynamic_inline_style_binding(n, span, loop_vars)?;
-    let paint = emit_paint_slot_bindings(n, span, loop_vars)?;
-    let layout = emit_layout_slot_bindings(n, span, loop_vars)?;
-    let dyn_select = emit_select_children_binding(n, span, loop_vars)?;
-    let rich = emit_rich_text_slot(n, span, loop_vars)?;
+    let p_ident = format_ident!("__krui_slot_path_{slot_idx}");
+    let p_expr = format_path_expr(
+        parent_path_expr,
+        fk,
+        entry.sibling_idx,
+        n.tag.as_str(),
+        n.id.as_deref(),
+        "",
+    );
+    out.push(quote! {
+        #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+        let #p_ident = {
+            let __p = #p_expr;
+            __tree.set_node_preview_path_key(__slots[#slot_idx], __p.clone());
+            __p
+        };
+        #[cfg(not(all(debug_assertions, not(target_arch = "wasm32"))))]
+        let #p_ident = "";
+        let _ = &#p_ident;
+    });
+}
+
+fn emit_element_text_interp_bindings(
+    n: &CompiledNode,
+    span: Span,
+    loop_vars: &[String],
+) -> Result<TokenStream2, syn::Error> {
     let dyn_text = emit_dyn_interp(
         n.text_parts.as_slice(),
         span,
@@ -585,6 +437,29 @@ fn emit_element_dynamic_stmts(
         "bind_dynamic_title",
         loop_vars,
     )?;
+    Ok(quote! { #dyn_text #dyn_ph #dyn_aria #dyn_title })
+}
+
+fn emit_element_dynamic_stmts(
+    entry: &FlatSlot<'_>,
+    ctx: &mut FlatEmitCtx<'_>,
+    parent_path_expr: &TokenStream2,
+    fk: Option<&Ident>,
+    out: &mut Vec<TokenStream2>,
+) -> Result<(), syn::Error> {
+    let source_base_dir = ctx.source_base_dir;
+    let span = ctx.span;
+    let loop_vars = ctx.loop_vars;
+    let n = entry.node;
+    let slot_idx = entry.slot;
+    push_preview_slot_path_stmt(entry, parent_path_expr, fk, out);
+    let dyn_attrs = emit_dynamic_attr_bindings(n, span, loop_vars)?;
+    let dyn_style = emit_dynamic_inline_style_binding(n, span, loop_vars)?;
+    let paint = emit_paint_slot_bindings(n, span, loop_vars)?;
+    let layout = emit_layout_slot_bindings(n, span, loop_vars)?;
+    let dyn_select = emit_select_children_binding(n, span, loop_vars)?;
+    let rich = emit_rich_text_slot(n, span, loop_vars)?;
+    let text_interp = emit_element_text_interp_bindings(n, span, loop_vars)?;
     let dyn_class = if has_dyn_parts(&n.class_parts) {
         emit_class_binding(n, span, loop_vars)?
     } else {
@@ -606,7 +481,7 @@ fn emit_element_dynamic_stmts(
     )?;
     let all_tokens = quote! {
         #(#dyn_attrs)* #dyn_style #dyn_select #rich
-        #dyn_text #dyn_ph #dyn_aria #dyn_title #dyn_class #media
+        #text_interp #dyn_class #media
         #(#paint)* #(#layout)* #events #directives
     };
     if !all_tokens.is_empty() {
@@ -635,37 +510,4 @@ fn emit_dyn_interp(
         format_ident!("{dyn_m}"),
         loop_vars,
     )
-}
-
-fn has_dyn_parts(parts: &[CompiledTextPart]) -> bool {
-    parts
-        .iter()
-        .any(|p| matches!(p, CompiledTextPart::Dynamic { .. }))
-}
-
-fn static_only_parts(parts: &[CompiledTextPart]) -> Option<String> {
-    if parts.is_empty() || has_dyn_parts(parts) {
-        return None;
-    }
-    let mut out = String::new();
-    for p in parts {
-        if let CompiledTextPart::Static(s) = p {
-            out.push_str(s);
-        }
-    }
-    Some(out)
-}
-
-fn push_opt_str(f: &mut Vec<TokenStream2>, field: &str, val: Option<&str>) {
-    if let Some(s) = val {
-        let ident = format_ident!("{field}");
-        f.push(quote!(#ident: ::std::option::Option::Some(#s)));
-    }
-}
-
-fn push_static_bool(f: &mut Vec<TokenStream2>, field: &str, opt: &Option<CompiledBoolAttr>) {
-    if let Some(CompiledBoolAttr::Static(b)) = opt {
-        let ident = format_ident!("{field}");
-        f.push(quote!(#ident: ::std::option::Option::Some(#b)));
-    }
 }

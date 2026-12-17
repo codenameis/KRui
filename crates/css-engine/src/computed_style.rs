@@ -150,18 +150,18 @@ pub(crate) struct ComputedNodeStyle {
     pub(crate) container: ContainerMeta,
     pub(crate) content_visibility: ContentVisibility,
     pub(crate) contain_intrinsic_size: ContainIntrinsicSize,
-    pub(crate) deferred: DeferredDims,
+    pub(crate) deferred: Option<Box<DeferredDims>>,
     pub(crate) has_deferred_calc: bool,
     pub(crate) border_color_explicit_mask: u8,
-    pub(crate) transition_lh: TransitionLonghands,
-    pub(crate) animation_lh: AnimationLonghands,
+    pub(crate) transition_lh: Option<Box<TransitionLonghands>>,
+    pub(crate) animation_lh: Option<Box<AnimationLonghands>>,
     pub(crate) content: Option<String>,
     pub(crate) selection_bg: Option<Color>,
     pub(crate) selection_fg: Option<Color>,
     pub(crate) placeholder_color: Option<Color>,
     pub(crate) placeholder_opacity: f32,
     #[cfg(feature = "taffy")]
-    pub(crate) taffy_cache: crate::taffy_adapter::TaffyStyleSlot,
+    pub(crate) taffy_cache: crate::taffy_host::style_slot::TaffyStyleSlot,
 }
 
 impl Default for ComputedNodeStyle {
@@ -184,18 +184,18 @@ impl Default for ComputedNodeStyle {
             container: ContainerMeta::default(),
             content_visibility: ContentVisibility::Visible,
             contain_intrinsic_size: ContainIntrinsicSize::default(),
-            deferred: DeferredDims::default(),
+            deferred: None,
             has_deferred_calc: false,
             border_color_explicit_mask: 0,
-            transition_lh: TransitionLonghands::default(),
-            animation_lh: AnimationLonghands::default(),
+            transition_lh: None,
+            animation_lh: None,
             content: None,
             selection_bg: None,
             selection_fg: None,
             placeholder_color: None,
             placeholder_opacity: 1.0,
             #[cfg(feature = "taffy")]
-            taffy_cache: crate::taffy_adapter::TaffyStyleSlot::default(),
+            taffy_cache: crate::taffy_host::style_slot::TaffyStyleSlot::default(),
         }
     }
 }
@@ -256,37 +256,112 @@ impl ComputedNodeStyle {
         (self.text, self.inherited.text)
     }
 
+    #[inline]
+    pub(crate) fn deferred_mut(&mut self) -> &mut DeferredDims {
+        self.deferred
+            .get_or_insert_with(|| Box::new(DeferredDims::default()))
+    }
+
+    #[inline]
+    pub(crate) fn transition_lh_mut(&mut self) -> &mut TransitionLonghands {
+        self.transition_lh
+            .get_or_insert_with(|| Box::new(TransitionLonghands::default()))
+    }
+
+    #[inline]
+    pub(crate) fn animation_lh_mut(&mut self) -> &mut AnimationLonghands {
+        self.animation_lh
+            .get_or_insert_with(|| Box::new(AnimationLonghands::default()))
+    }
+
+    #[must_use]
+    pub(crate) fn inherited_width_dim(&self) -> CssDimValue {
+        self.deferred.as_deref().map_or_else(
+            || CssDimValue::from_krui_dimension(self.layout.width),
+            |d| d.width.clone(),
+        )
+    }
+
+    #[must_use]
+    pub(crate) fn inherited_height_dim(&self) -> CssDimValue {
+        self.deferred.as_deref().map_or_else(
+            || CssDimValue::from_krui_dimension(self.layout.height),
+            |d| d.height.clone(),
+        )
+    }
+
+    #[must_use]
+    pub(crate) fn inherited_margin_dims(&self) -> [CssDimValue; 4] {
+        self.deferred.as_deref().map_or_else(
+            || edges_to_css_dims(self.layout.margin_dims.as_ref(), self.layout.margin),
+            |d| d.margin.clone(),
+        )
+    }
+
+    #[must_use]
+    pub(crate) fn inherited_padding_dims(&self) -> [CssDimValue; 4] {
+        self.deferred.as_deref().map_or_else(
+            || edges_to_css_dims(self.layout.padding_dims.as_ref(), self.layout.padding),
+            |d| d.padding.clone(),
+        )
+    }
+
     /// Synchronizes scalar `LayoutStyle` dimensions and margin/padding edges from [`DeferredDims`].
     pub(crate) fn sync_layout_dims(&mut self, vw_px: f32) {
-        self.layout.width = self.deferred.width.to_krui_dimension(vw_px);
-        self.layout.height = self.deferred.height.to_krui_dimension(vw_px);
-        self.layout.min_width = self.deferred.min_width.to_krui_dimension(vw_px);
-        self.layout.min_height = self.deferred.min_height.to_krui_dimension(vw_px);
-        self.layout.max_width = self.deferred.max_width.to_krui_dimension(vw_px);
-        self.layout.max_height = self.deferred.max_height.to_krui_dimension(vw_px);
-        self.layout.flex_basis = self.deferred.flex_basis.to_krui_dimension(vw_px);
-        self.layout.inset = InsetEdges {
-            top: self.deferred.inset[0].to_krui_dimension(vw_px),
-            right: self.deferred.inset[1].to_krui_dimension(vw_px),
-            bottom: self.deferred.inset[2].to_krui_dimension(vw_px),
-            left: self.deferred.inset[3].to_krui_dimension(vw_px),
+        let Some(def) = self.deferred.as_deref() else {
+            self.has_deferred_calc = false;
+            return;
         };
-        sync_margin_edges(&mut self.layout, &self.deferred.margin);
-        sync_padding_edges(&mut self.layout, &self.deferred.padding);
-        self.has_deferred_calc = [
-            &self.deferred.width,
-            &self.deferred.height,
-            &self.deferred.min_width,
-            &self.deferred.min_height,
-            &self.deferred.max_width,
-            &self.deferred.max_height,
-            &self.deferred.flex_basis,
+        self.layout.width = def.width.to_krui_dimension(vw_px);
+        self.layout.height = def.height.to_krui_dimension(vw_px);
+        self.layout.min_width = def.min_width.to_krui_dimension(vw_px);
+        self.layout.min_height = def.min_height.to_krui_dimension(vw_px);
+        self.layout.max_width = def.max_width.to_krui_dimension(vw_px);
+        self.layout.max_height = def.max_height.to_krui_dimension(vw_px);
+        self.layout.flex_basis = def.flex_basis.to_krui_dimension(vw_px);
+        self.layout.inset = InsetEdges {
+            top: def.inset[0].to_krui_dimension(vw_px),
+            right: def.inset[1].to_krui_dimension(vw_px),
+            bottom: def.inset[2].to_krui_dimension(vw_px),
+            left: def.inset[3].to_krui_dimension(vw_px),
+        };
+        sync_margin_edges(&mut self.layout, &def.margin);
+        sync_padding_edges(&mut self.layout, &def.padding);
+        let has_calc = [
+            &def.width,
+            &def.height,
+            &def.min_width,
+            &def.min_height,
+            &def.max_width,
+            &def.max_height,
+            &def.flex_basis,
         ]
         .into_iter()
-        .chain(self.deferred.inset.iter())
-        .chain(self.deferred.margin.iter())
-        .chain(self.deferred.padding.iter())
+        .chain(def.inset.iter())
+        .chain(def.margin.iter())
+        .chain(def.padding.iter())
         .any(|d| matches!(d, CssDimValue::Calc(_)));
+        self.has_deferred_calc = has_calc;
+        if !has_calc {
+            self.deferred = None;
+        }
+    }
+}
+
+fn edges_to_css_dims(dims: Option<&InsetEdges>, edges: Edges) -> [CssDimValue; 4] {
+    match dims {
+        Some(ie) => [
+            CssDimValue::from_krui_dimension(ie.top),
+            CssDimValue::from_krui_dimension(ie.right),
+            CssDimValue::from_krui_dimension(ie.bottom),
+            CssDimValue::from_krui_dimension(ie.left),
+        ],
+        None => [
+            CssDimValue::Px(edges.top),
+            CssDimValue::Px(edges.right),
+            CssDimValue::Px(edges.bottom),
+            CssDimValue::Px(edges.left),
+        ],
     }
 }
 
@@ -348,5 +423,45 @@ pub(crate) const fn pseudo_idx(kind: PseudoElementKind) -> usize {
         PseudoElementKind::Selection => 2,
         PseudoElementKind::Placeholder => 3,
         PseudoElementKind::Backdrop => 4,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calc_expr::DeferredCalc;
+
+    #[test]
+    fn non_calc_styles_release_cold_boxes_and_preserve_inherit_dims() {
+        let mut parent = ComputedNodeStyle::default();
+        parent.deferred_mut().width = CssDimValue::Percent(50.0);
+        parent.deferred_mut().margin = [
+            CssDimValue::Px(4.0),
+            CssDimValue::Auto,
+            CssDimValue::Px(8.0),
+            CssDimValue::Percent(10.0),
+        ];
+        parent.sync_layout_dims(1280.0);
+        assert!(parent.deferred.is_none());
+        assert!(!parent.has_deferred_calc);
+        assert_eq!(parent.inherited_width_dim(), CssDimValue::Percent(50.0));
+        assert_eq!(
+            parent.inherited_margin_dims(),
+            [
+                CssDimValue::Px(4.0),
+                CssDimValue::Auto,
+                CssDimValue::Px(8.0),
+                CssDimValue::Percent(10.0),
+            ]
+        );
+
+        let mut with_calc = ComputedNodeStyle::default();
+        with_calc.deferred_mut().width = CssDimValue::Calc(DeferredCalc::Add(
+            Box::new(DeferredCalc::PctFraction(0.5)),
+            Box::new(DeferredCalc::Px(-8.0)),
+        ));
+        with_calc.sync_layout_dims(1280.0);
+        assert!(with_calc.has_deferred_calc);
+        assert!(with_calc.deferred.is_some());
     }
 }

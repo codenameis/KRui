@@ -18,7 +18,7 @@ use crate::standalone_transform::{OriginAxis, TranslateAxis};
 use crate::transform3d::TransformListRef;
 use crate::transition::TransitionSpec;
 use crate::typography::{FontVariationList, LineHeight, TextBoxEdge, TextBoxTrim};
-use crate::{TextAlign, TextDirection, TextStyle};
+use crate::{TextAlign, TextAlignOrigin, TextDirection, TextStyle};
 
 /// Box-layout field mutation used by `@keyframes` and layout transitions.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -293,7 +293,7 @@ impl TextPatchOp {
             Self::FontFamily(v) => text.font_family = v,
             Self::TextAlign(v) => {
                 text.text_align = v;
-                text.text_align_explicit = true;
+                text.text_align_origin = TextAlignOrigin::Explicit;
             }
             Self::Direction(v) => text.direction = v,
             Self::TextBoxTrim(v) => text.text_box_trim = v,

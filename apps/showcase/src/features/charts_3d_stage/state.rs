@@ -1,10 +1,11 @@
 //! Slim `#[state_holder]` holding 3D chart spec, dataset, theme, orbit, and live wave flags.
 
 use crate::services::{
-    chart_color_pack_for_state, Chart3dColormapKind, Chart3dModeKind, ShowcaseChartDataService,
+    chart_color_pack_for_state, Chart3dColormapKind, Chart3dModeKind, Chart3dModelRequest,
+    ShowcaseChartDataService,
 };
-use krui::charts::{CameraPreset3d, Chart3dDataset, Chart3dSpec, ChartTheme};
-use krui::*;
+use krui::charts::{CameraPreset3d, Chart3dDataset, Chart3dSpec, ChartTheme, VisibilityMode};
+use krui::{state_holder, ColorScheme, Signal};
 use std::sync::Arc;
 
 #[state_holder]
@@ -28,13 +29,13 @@ impl Charts3dStageState {
         } else {
             ColorScheme::Light
         };
-        let (spec, dataset) = service.build_3d_model(
-            Chart3dModeKind::Surface,
-            Chart3dColormapKind::SciChart,
-            false,
-            true,
-            true,
-        );
+        let (spec, dataset) = service.build_3d_model(Chart3dModelRequest {
+            kind: Chart3dModeKind::Surface,
+            cmap: Chart3dColormapKind::SciChart,
+            wireframe: VisibilityMode::Hidden,
+            contours: VisibilityMode::Visible,
+            floor_map: VisibilityMode::Visible,
+        });
         Self {
             spec: Signal::new(spec),
             dataset: Signal::new(dataset),

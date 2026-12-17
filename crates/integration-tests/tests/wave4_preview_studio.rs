@@ -136,6 +136,12 @@ impl StudioPanelClient {
             }
         }
     }
+
+    fn wait_readable(&self, timeout: Duration) {
+        if self.buf.is_empty() {
+            let _ = krui_preview::protocol::wait_stream_readable(&self.stream, timeout);
+        }
+    }
 }
 
 fn pump_live_panel<F>(
@@ -155,7 +161,7 @@ fn pump_live_panel<F>(
         if cond(driver, client) {
             return;
         }
-        std::thread::sleep(Duration::from_millis(5));
+        client.wait_readable(Duration::from_millis(5));
     }
     panic!("Timed out waiting for live panel studio condition");
 }
@@ -272,6 +278,10 @@ fn artboard_presets_drag_resize_cqw_relayout_and_zoom_guards() {
     );
     assert!((cqw_box_width(&session) - 450.0).abs() < 1.5);
 
+    assert_studio_zoom_pan_guards_and_reset(&mut session);
+}
+
+fn assert_studio_zoom_pan_guards_and_reset(session: &mut StudioSession) {
     assert!(session
         .apply_studio_command(StudioCommand::SetZoom { zoom: 2.0 }, None)
         .expect("set zoom"));
@@ -476,6 +486,11 @@ fn live_state_holder_panel_studio_commands_work_over_bridge() {
                 })
         },
     );
+    let (label, ticks) = driver
+        .session
+        .reactive_session
+        .enter(|| (vm.label.get(), vm.ticks.get()));
+    assert_eq!((label.as_str(), ticks), ("HMI Ready", 1));
     let _ = std::fs::remove_file(&temp_krui);
 }
 
@@ -523,6 +538,13 @@ fn hi_res_render_scale_renders_physical_framebuffer_and_respects_pixel_budget() 
     let _ = renderer.render_scene(&scene_2x);
     assert_eq!(renderer.framebuffer_dimensions(), Some((2560, 1600)));
 
+    assert_hi_res_clamp_1080p_and_reset(&mut session, &mut renderer);
+}
+
+fn assert_hi_res_clamp_1080p_and_reset(
+    session: &mut StudioSession,
+    renderer: &mut AdaptiveRenderer,
+) {
     assert!(session
         .apply_studio_command(StudioCommand::SetRenderScale { scale: 3.0 }, None)
         .expect("apply clamped 3x on 1280x800"));

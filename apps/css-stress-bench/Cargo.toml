@@ -10,8 +10,13 @@ description = "Official cssparser CSS engine and live scroll/input stress benchm
 name = "krui-css-stress-bench"
 path = "src/main.rs"
 
+[features]
+default = ["desktop"]
+desktop = ["krui/desktop"]
+lite = ["krui/desktop-lite"]
+
 [dependencies]
-krui = { path = "../.." }
+krui = { path = "../..", default-features = false }
 krui-css-engine = { workspace = true }
 krui-style = { workspace = true }
 

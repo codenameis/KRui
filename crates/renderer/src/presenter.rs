@@ -1,11 +1,11 @@
 //! Hardware-accelerated `wgpu::Surface` presenter sharing `Arc<GpuContext>`.
 
 use crate::blur_pass::OffscreenLayerTarget;
-use crate::gpu_context::GpuContext;
+use crate::gpu_context::{resolve_gpu_power_preference, GpuContext};
 use crate::wgpu_compositor::WgpuFrameResources;
 use crate::wgpu_compositor_exec::blit_aux_to_view;
 use crate::wgpu_damage::{plan_damage_render, DamagePlan};
-use crate::wgpu_damage_exec::composite_scene_damaged;
+use crate::wgpu_damage_exec::{composite_scene_damaged, DamagedRenderTarget};
 use crate::wgpu_pipeline::create_sampleable_target;
 use krui_core::{
     ActiveBackendKind, ExternalTextureId, FrameRenderStats, GpuResourceLimits, PaintScene,
@@ -24,6 +24,7 @@ pub struct WindowSurfacePresenter {
     resources: WgpuFrameResources,
     composed_target: Option<OffscreenLayerTarget>,
     composed_valid: bool,
+    pending_surface_reconfigure: bool,
     last_composed_clear: Option<Color>,
     consecutive_full_repaints: u32,
     limits: GpuResourceLimits,
@@ -63,7 +64,7 @@ pub fn select_present_mode(
 }
 
 impl WindowSurfacePresenter {
-    /// Creates a new `WindowSurfacePresenter` with `wgpu::PowerPreference::HighPerformance`.
+    /// Creates a new `WindowSurfacePresenter` (default `PowerPreference::HighPerformance`, overridable via `KRUI_GPU_PREFERENCE`).
     pub fn try_new(
         window_target: impl Into<wgpu::SurfaceTarget<'static>>,
         width: u32,
@@ -75,7 +76,7 @@ impl WindowSurfacePresenter {
             width,
             height,
             limits,
-            wgpu::PowerPreference::HighPerformance,
+            resolve_gpu_power_preference(wgpu::PowerPreference::HighPerformance),
         )
     }
 
@@ -121,8 +122,10 @@ impl WindowSurfacePresenter {
                 return None;
             }
         }
-        let (ctx, surface) =
-            GpuContext::try_new_for_surface(target, wgpu::PowerPreference::HighPerformance)?;
+        let (ctx, surface) = GpuContext::try_new_for_surface(
+            target,
+            resolve_gpu_power_preference(wgpu::PowerPreference::HighPerformance),
+        )?;
         Self::configure_from_parts(surface, ctx, width, height, limits, pacing)
     }
 
@@ -166,6 +169,7 @@ impl WindowSurfacePresenter {
             resources,
             composed_target: None,
             composed_valid: false,
+            pending_surface_reconfigure: false,
             last_composed_clear: None,
             consecutive_full_repaints: 0,
             limits,
@@ -211,47 +215,78 @@ impl WindowSurfacePresenter {
         self.context.unregister_external_texture(id);
     }
 
-    /// Reconfigures the swapchain dimensions on window resize.
+    /// Updates target swapchain dimensions and defers `surface.configure` until next present.
     pub fn resize(&mut self, width: u32, height: u32) {
         if width > 0 && height > 0 && (self.config.width != width || self.config.height != height) {
             let max_dim = self.limits.max_viewport_dimension.max(1);
             self.config.width = width.clamp(1, max_dim);
             self.config.height = height.clamp(1, max_dim);
-            self.surface.configure(self.context.device(), &self.config);
-            self.composed_target = None;
+            self.pending_surface_reconfigure = true;
+            if let Some(old) = self.composed_target.take() {
+                old.destroy();
+                let _ = self.context.device().poll(wgpu::PollType::Poll);
+            }
             self.composed_valid = false;
             self.last_composed_clear = None;
             self.consecutive_full_repaints = DIRECT_PRESENT_FULL_REPAINT_THRESHOLD;
         }
     }
 
-    fn ensure_composed_target(&mut self, vw: u32, vh: u32) {
+    fn flush_pending_surface_configure(&mut self) {
+        if self.pending_surface_reconfigure {
+            self.pending_surface_reconfigure = false;
+            self.surface.configure(self.context.device(), &self.config);
+        }
+    }
+
+    /// Releases transient offscreen targets and pooled scratch buffers while idle.
+    pub fn trim_idle_resources(&mut self) {
+        self.resources.trim_idle_resources(self.context.device());
+        if !self.composed_valid {
+            if let Some(old) = self.composed_target.take() {
+                old.destroy();
+                let _ = self.context.device().poll(wgpu::PollType::Poll);
+            }
+        }
+    }
+
+    fn ensure_composed_target_ref<'t>(
+        composed_target: &'t mut Option<OffscreenLayerTarget>,
+        (composed_valid, last_composed_clear): (&mut bool, &mut Option<Color>),
+        resources: &mut WgpuFrameResources,
+        context: &GpuContext,
+        (vw, vh): (u32, u32),
+    ) -> &'t OffscreenLayerTarget {
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        if self
-            .composed_target
+        if composed_target
             .as_ref()
-            .is_none_or(|t| t.size != (vw, vh) || t.format != format)
+            .is_some_and(|t| t.size != (vw, vh) || t.format != format)
         {
+            *composed_target = None;
+        }
+        if composed_target.is_none() {
+            *composed_valid = false;
+            *last_composed_clear = None;
+            resources.invalidate_root_blur_bg();
+        }
+        composed_target.get_or_insert_with(|| {
             let (tex, view, aux_bg) = create_sampleable_target(
-                self.context.device(),
-                &self.context.aux_bgl,
+                context.device(),
+                &context.aux_bgl,
                 vw,
                 vh,
                 format,
                 wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
             );
-            self.composed_target = Some(OffscreenLayerTarget {
+            OffscreenLayerTarget {
                 size: (vw, vh),
                 format,
                 _tex: tex,
                 view,
                 aux_bg,
                 blur_src_bg: None,
-            });
-            self.composed_valid = false;
-            self.last_composed_clear = None;
-            self.resources.invalidate_root_blur_bg();
-        }
+            }
+        })
     }
 
     /// Incrementally updates a persistent offscreen `Rgba8Unorm` target and presents it onto the swapchain.
@@ -261,6 +296,7 @@ impl WindowSurfacePresenter {
         dirty: &[DamageRect],
         scroll_shifts: &[ScrollShiftHint],
     ) -> Option<FrameRenderStats> {
+        self.flush_pending_surface_configure();
         let vw = self.config.width.max(1);
         let vh = self.config.height.max(1);
         let surface_scale = scene.scale_factor.clamp(1.0, 4.0);
@@ -270,7 +306,6 @@ impl WindowSurfacePresenter {
             scroll_shifts,
             (vw, vh),
             surface_scale,
-            true,
             Some(scene.clear_color),
         );
         if matches!(intrinsic_plan, DamagePlan::FullRepaint) {
@@ -287,10 +322,6 @@ impl WindowSurfacePresenter {
         Some(stats)
     }
 
-    #[expect(
-        clippy::expect_used,
-        reason = "ensure_composed_target allocates composed_target immediately before"
-    )]
     fn update_composed_target(
         &mut self,
         scene: &PaintScene,
@@ -299,20 +330,23 @@ impl WindowSurfacePresenter {
         (vw, vh): (u32, u32),
         surface_scale: f32,
     ) -> FrameRenderStats {
-        self.ensure_composed_target(vw, vh);
+        let target = Self::ensure_composed_target_ref(
+            &mut self.composed_target,
+            (&mut self.composed_valid, &mut self.last_composed_clear),
+            &mut self.resources,
+            &self.context,
+            (vw, vh),
+        );
         let plan = plan_damage_render(
             scene,
             dirty,
             scroll_shifts,
             (vw, vh),
             surface_scale,
-            self.composed_valid,
-            self.last_composed_clear,
+            self.composed_valid
+                .then_some(self.last_composed_clear)
+                .flatten(),
         );
-        let target = self
-            .composed_target
-            .as_ref()
-            .expect("composed target allocated");
         match plan {
             DamagePlan::NoOp => FrameRenderStats {
                 backend_kind: ActiveBackendKind::Wgpu,
@@ -341,8 +375,13 @@ impl WindowSurfacePresenter {
                     &mut self.resources,
                     &self.context,
                     scene,
-                    (&target._tex, &target.view, target.format),
-                    (vw, vh, surface_scale),
+                    DamagedRenderTarget {
+                        texture: &target._tex,
+                        view: &target.view,
+                        format: target.format,
+                        vp_size: (vw, vh),
+                        surface_scale,
+                    },
                     (&rects, &shifts),
                     self.limits,
                 );
@@ -353,22 +392,9 @@ impl WindowSurfacePresenter {
         }
     }
 
-    #[expect(
-        clippy::expect_used,
-        reason = "composed_target is allocated before presenting"
-    )]
     fn present_composed_target(&mut self, vw: u32, vh: u32) -> Option<()> {
-        let frame = match self.surface.get_current_texture() {
-            Ok(frame) => frame,
-            Err(_) => {
-                self.surface.configure(self.context.device(), &self.config);
-                self.surface.get_current_texture().ok()?
-            }
-        };
-        let target = self
-            .composed_target
-            .as_ref()
-            .expect("composed target allocated");
+        let frame = acquire_surface_texture(&self.surface, self.context.device(), &self.config)?;
+        let target = self.composed_target.as_ref()?;
         if self.config.format == target.format
             && self.config.usage.contains(wgpu::TextureUsages::COPY_DST)
         {
@@ -379,13 +405,13 @@ impl WindowSurfacePresenter {
                         label: Some("KRui Swapchain Copy Present"),
                     });
             encoder.copy_texture_to_texture(
-                wgpu::ImageCopyTexture {
+                wgpu::TexelCopyTextureInfo {
                     texture: &target._tex,
                     mip_level: 0,
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,
                 },
-                wgpu::ImageCopyTexture {
+                wgpu::TexelCopyTextureInfo {
                     texture: &frame.texture,
                     mip_level: 0,
                     origin: wgpu::Origin3d::ZERO,
@@ -413,20 +439,15 @@ impl WindowSurfacePresenter {
                 (vw, vh),
             );
         }
-        frame.present();
+        self.context.queue().present(frame);
         Some(())
     }
 
     /// Composites and presents `scene` onto the window swapchain surface.
     pub fn present_scene(&mut self, scene: &PaintScene) -> Option<FrameRenderStats> {
+        self.flush_pending_surface_configure();
         self.composed_valid = false;
-        let frame = match self.surface.get_current_texture() {
-            Ok(frame) => frame,
-            Err(_) => {
-                self.surface.configure(self.context.device(), &self.config);
-                self.surface.get_current_texture().ok()?
-            }
-        };
+        let frame = acquire_surface_texture(&self.surface, self.context.device(), &self.config)?;
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -449,7 +470,7 @@ impl WindowSurfacePresenter {
             surface_scale,
             self.limits,
         );
-        frame.present();
+        self.context.queue().present(frame);
         Some(stats)
     }
 }
@@ -469,7 +490,7 @@ fn build_surface_config(
         .formats
         .iter()
         .copied()
-        .find(|f| !f.is_srgb())
+        .find(|f| !f.has_srgb_suffix())
         .or_else(|| caps.formats.first().copied())?;
     let present_mode = select_present_mode(&caps.present_modes, pacing_mode);
     let mut usage = if caps.usages.contains(wgpu::TextureUsages::TEXTURE_BINDING) {
@@ -483,6 +504,7 @@ fn build_surface_config(
     Some(wgpu::SurfaceConfiguration {
         usage,
         format,
+        color_space: wgpu::SurfaceColorSpace::Auto,
         width: width.clamp(1, limits.max_viewport_dimension),
         height: height.clamp(1, limits.max_viewport_dimension),
         present_mode,
@@ -492,6 +514,32 @@ fn build_surface_config(
             .copied()
             .unwrap_or(wgpu::CompositeAlphaMode::Auto),
         view_formats: vec![],
-        desired_maximum_frame_latency: 1,
+        desired_maximum_frame_latency: 2,
     })
+}
+
+fn acquire_surface_texture(
+    surface: &wgpu::Surface<'static>,
+    device: &wgpu::Device,
+    config: &wgpu::SurfaceConfiguration,
+) -> Option<wgpu::SurfaceTexture> {
+    match surface.get_current_texture() {
+        wgpu::CurrentSurfaceTexture::Success(frame)
+        | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
+        wgpu::CurrentSurfaceTexture::Outdated
+        | wgpu::CurrentSurfaceTexture::Lost
+        | wgpu::CurrentSurfaceTexture::Validation => {
+            surface.configure(device, config);
+            match surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(frame)
+                | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
+                wgpu::CurrentSurfaceTexture::Timeout
+                | wgpu::CurrentSurfaceTexture::Occluded
+                | wgpu::CurrentSurfaceTexture::Outdated
+                | wgpu::CurrentSurfaceTexture::Lost
+                | wgpu::CurrentSurfaceTexture::Validation => None,
+            }
+        }
+        wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => None,
+    }
 }

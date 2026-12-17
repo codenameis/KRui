@@ -40,13 +40,8 @@ pub(crate) fn normalize_radii_4(w: f32, h: f32, radii: [f32; 4]) -> [f32; 4] {
 
 /// Converts a center-parameterized elliptical arc into `<= 4` cubic Bezier segments.
 pub(crate) fn flatten_arc_to_cubics(
-    cx: f32,
-    cy: f32,
-    rx: f32,
-    ry: f32,
-    start_rad: f32,
-    sweep_rad: f32,
-    x_rot: f32,
+    (cx, cy, rx, ry): (f32, f32, f32, f32),
+    (start_rad, sweep_rad, x_rot): (f32, f32, f32),
 ) -> ArcCubics {
     let (rx, ry) = (rx.abs().max(1e-4), ry.abs().max(1e-4));
     let (sin_r, cos_r) = x_rot.sin_cos();

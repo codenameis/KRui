@@ -10,15 +10,26 @@ use krui_layout::LayoutRect;
 use krui_style::{Affine2, FontFamilyStack, TextAlign, TextDirection};
 use std::sync::Arc;
 
+#[derive(Clone, Copy)]
+pub(super) struct CanvasPaintTarget {
+    pub(super) world_rect: LayoutRect,
+    pub(super) clip: ClipState,
+    pub(super) transform: Affine2,
+    pub(super) opacity: f32,
+}
+
 pub(super) fn emit_canvas_commands_to_scene(
     inner: &mut ViewTreeInner,
     node_id: NodeId,
-    world_rect: LayoutRect,
-    clip: ClipState,
-    effective_transform: Affine2,
-    effective_opacity: f32,
+    target: CanvasPaintTarget,
     scene: &mut PaintScene,
 ) {
+    let CanvasPaintTarget {
+        world_rect,
+        clip,
+        transform: effective_transform,
+        opacity: effective_opacity,
+    } = target;
     let Some(commands) = inner
         .dom
         .sparse()
@@ -49,15 +60,7 @@ pub(super) fn emit_canvas_commands_to_scene(
         });
         return;
     }
-    emit_interleaved_canvas_batches(
-        inner,
-        world_rect,
-        clip,
-        effective_transform,
-        effective_opacity,
-        &commands,
-        scene,
-    );
+    emit_interleaved_canvas_batches(inner, target, &commands, scene);
 }
 
 #[derive(Default)]
@@ -127,13 +130,16 @@ struct CanvasEmitCtx {
 
 fn emit_interleaved_canvas_batches(
     inner: &mut ViewTreeInner,
-    world_rect: LayoutRect,
-    clip: ClipState,
-    effective_transform: Affine2,
-    effective_opacity: f32,
+    target: CanvasPaintTarget,
     commands: &[CanvasCommand],
     scene: &mut PaintScene,
 ) {
+    let CanvasPaintTarget {
+        world_rect,
+        clip,
+        transform: effective_transform,
+        opacity: effective_opacity,
+    } = target;
     let mut state = CanvasEmitState::default();
     let ctx = CanvasEmitCtx {
         world_rect,

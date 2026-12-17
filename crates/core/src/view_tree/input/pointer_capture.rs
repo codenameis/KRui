@@ -6,7 +6,9 @@ use crate::view_tree::hit_test::node_contains_screen_point;
 use crate::view_tree::key_routing::Mods;
 use crate::view_tree::node::{is_node_text_selectable, FocusOrigin, NodeId};
 use crate::view_tree::paint_text_decorations::apply_text_selection_drag;
-use crate::view_tree::pointer_events::{build_pointer_event_for_node, PointerButton};
+use crate::view_tree::pointer_events::{
+    build_pointer_event_for_node, PointerButton, PointerEventMeta,
+};
 use crate::view_tree::scroll::try_start_scrollbar_pointer_down;
 use crate::view_tree::select_popup::hit_select_popup_row;
 use crate::view_tree::text_selection_granularity::compute_drag_autoscroll_step;
@@ -181,9 +183,11 @@ impl ViewTreeInner {
                     cap_id,
                     (x, y),
                     delta,
-                    PointerButton::Primary,
-                    0,
-                    mods,
+                    PointerEventMeta {
+                        button: PointerButton::Primary,
+                        click_count: 0,
+                        mods,
+                    },
                 );
                 self.listeners(cap_id)
                     .and_then(|l| l.on_pointer_move.clone())

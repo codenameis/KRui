@@ -7,21 +7,23 @@ pub(crate) fn tokens_to_krui_markup(tokens: TokenStream2) -> String {
     let mut out = String::new();
     let mut state = TokenSerializer {
         out: &mut out,
-        in_tag: false,
-        just_opened_lt: false,
-        prev_was_join_punct: false,
-        needs_attr_space: false,
+        mode: TagMode::Text,
     };
     state.write_stream(tokens);
     out
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TagMode {
+    Text,
+    TagJustOpened,
+    TagNoSpace,
+    TagNeedsSpace,
+}
+
 struct TokenSerializer<'a> {
     out: &'a mut String,
-    in_tag: bool,
-    just_opened_lt: bool,
-    prev_was_join_punct: bool,
-    needs_attr_space: bool,
+    mode: TagMode,
 }
 
 impl TokenSerializer<'_> {
@@ -30,13 +32,10 @@ impl TokenSerializer<'_> {
         let mut idx = 0;
         while idx < trees.len() {
             if matches!(&trees[idx], TokenTree::Punct(p) if p.as_char() == '<') {
-                self.in_tag = true;
-                self.just_opened_lt = true;
-                self.prev_was_join_punct = true;
-                self.needs_attr_space = false;
+                self.mode = TagMode::TagJustOpened;
                 self.out.push('<');
                 idx += 1;
-            } else if self.in_tag {
+            } else if self.mode != TagMode::Text {
                 idx += self.write_tag_token(&trees, idx);
             } else {
                 self.write_text_token(&trees[idx]);
@@ -48,10 +47,7 @@ impl TokenSerializer<'_> {
     fn write_tag_token(&mut self, trees: &[TokenTree], idx: usize) -> usize {
         match &trees[idx] {
             TokenTree::Punct(p) if p.as_char() == '>' => {
-                self.in_tag = false;
-                self.just_opened_lt = false;
-                self.prev_was_join_punct = false;
-                self.needs_attr_space = false;
+                self.mode = TagMode::Text;
                 self.out.push('>');
                 1
             }
@@ -61,15 +57,12 @@ impl TokenSerializer<'_> {
                         |next| matches!(next, TokenTree::Punct(np) if np.as_char() == '>'),
                     ) =>
             {
-                if self.just_opened_lt {
+                if self.mode == TagMode::TagJustOpened {
                     self.out.push('/');
                     1
                 } else {
                     self.out.push_str("/>");
-                    self.in_tag = false;
-                    self.just_opened_lt = false;
-                    self.prev_was_join_punct = false;
-                    self.needs_attr_space = false;
+                    self.mode = TagMode::Text;
                     2
                 }
             }
@@ -93,13 +86,11 @@ impl TokenSerializer<'_> {
     }
 
     fn write_tag_atom(&mut self, token_text: &str) {
-        if self.needs_attr_space && !self.prev_was_join_punct {
+        if self.mode == TagMode::TagNeedsSpace {
             self.out.push(' ');
         }
         self.out.push_str(token_text);
-        self.just_opened_lt = false;
-        self.prev_was_join_punct = false;
-        self.needs_attr_space = true;
+        self.mode = TagMode::TagNeedsSpace;
     }
 
     fn write_text_token(&mut self, tree: &TokenTree) {
@@ -146,24 +137,20 @@ impl TokenSerializer<'_> {
     fn write_tag_punct(&mut self, p: &proc_macro2::Punct) {
         let ch = p.as_char();
         self.out.push(ch);
-        self.just_opened_lt = false;
-        self.prev_was_join_punct = matches!(ch, '/' | ':' | '-' | '=');
-        if matches!(ch, '/' | ':' | '-' | '=') {
-            self.needs_attr_space = false;
+        if matches!(ch, '/' | ':' | '-' | '=') || self.mode == TagMode::TagJustOpened {
+            self.mode = TagMode::TagNoSpace;
         }
     }
 
     fn write_tag_group(&mut self, g: &Group) {
         if g.delimiter() == Delimiter::Brace {
-            if self.needs_attr_space && !self.prev_was_join_punct {
+            if self.mode == TagMode::TagNeedsSpace {
                 self.out.push(' ');
             }
             self.out.push('{');
             self.out.push_str(&g.stream().to_string());
             self.out.push('}');
-            self.just_opened_lt = false;
-            self.prev_was_join_punct = false;
-            self.needs_attr_space = true;
+            self.mode = TagMode::TagNeedsSpace;
         } else {
             self.out.push_str(&g.to_string());
         }

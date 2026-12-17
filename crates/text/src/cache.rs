@@ -168,37 +168,40 @@ pub(crate) struct SpanStyleKey {
     pub(crate) variations: QuantizedVariations,
 }
 
+#[derive(Clone, Copy)]
+struct SpanHashFields {
+    font_weight: u16,
+    italic: bool,
+    font_family: FontFamilyStack,
+    color: Option<[u8; 4]>,
+    variations: QuantizedVariations,
+}
+
 impl Hash for SpanStyleKey {
     #[inline]
     fn hash<H: Hasher>(&self, state: &mut H) {
         hash_span_parts(
             state,
             &self.text,
-            self.font_weight,
-            self.italic,
-            self.font_family,
-            self.color,
-            self.variations,
+            SpanHashFields {
+                font_weight: self.font_weight,
+                italic: self.italic,
+                font_family: self.font_family,
+                color: self.color,
+                variations: self.variations,
+            },
         );
     }
 }
 
 #[inline]
-fn hash_span_parts<H: Hasher>(
-    h: &mut H,
-    text: &str,
-    font_weight: u16,
-    italic: bool,
-    font_family: FontFamilyStack,
-    color: Option<[u8; 4]>,
-    variations: QuantizedVariations,
-) {
+fn hash_span_parts<H: Hasher>(h: &mut H, text: &str, fields: SpanHashFields) {
     text.hash(h);
-    font_weight.hash(h);
-    italic.hash(h);
-    font_family.hash(h);
-    color.hash(h);
-    variations.hash(h);
+    fields.font_weight.hash(h);
+    fields.italic.hash(h);
+    fields.font_family.hash(h);
+    fields.color.hash(h);
+    fields.variations.hash(h);
 }
 
 /// Width- and alignment-independent L1 paragraph shaping cache key.
@@ -564,11 +567,13 @@ impl SingleTextKeyFields {
         hash_span_parts(
             &mut h,
             text,
-            self.font_weight,
-            self.italic,
-            self.font_family,
-            None,
-            self.variations,
+            SpanHashFields {
+                font_weight: self.font_weight,
+                italic: self.italic,
+                font_family: self.font_family,
+                color: None,
+                variations: self.variations,
+            },
         );
         self.font_size_q.hash(&mut h);
         self.line_height_q.hash(&mut h);

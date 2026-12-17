@@ -6,6 +6,7 @@
 
 use crate::canvas_2d::CanvasDraw;
 use crate::events::{ClickBinding, ClickTarget, InputTarget, PointerTarget, WheelTarget};
+use crate::for_reconcile::AnchorTarget;
 use crate::media::SvgVectorTemplate;
 use crate::static_ir::{StaticDocumentDesc, StaticNodeDesc};
 use krui_signals::{FastPathTransform, Signal};
@@ -100,11 +101,10 @@ pub trait ViewTreeBackend: Sized {
         T: Clone + 'static,
         K: Eq + Clone + 'static;
 
-    /// Attaches keyed `<for>` reconciliation to an existing control-flow `anchor`.
+    /// Attaches keyed `<for>` reconciliation to an existing control-flow `target.anchor`.
     fn attach_for_to_anchor<T, K>(
         &mut self,
-        parent: Option<Self::NodeId>,
-        anchor: Self::NodeId,
+        target: AnchorTarget<Self::NodeId>,
         list_fn: impl Fn() -> Vec<T> + 'static,
         key_fn: impl Fn(&T) -> K + 'static,
         body_fn: impl Fn(&mut Self, Option<Self::NodeId>, Signal<T>) -> Vec<Self::NodeId> + 'static,
@@ -119,8 +119,10 @@ pub trait ViewTreeBackend: Sized {
         &mut self,
         parent: Option<Self::NodeId>,
         with_items: impl Fn(&mut dyn FnMut(&[T])) + 'static,
-        key_fn: impl Fn(&T) -> K + 'static,
-        eq_fn: impl Fn(&T, &T) -> bool + 'static,
+        key_eq: (
+            impl Fn(&T) -> K + 'static,
+            impl Fn(&T, &T) -> bool + 'static,
+        ),
         body_fn: impl Fn(&mut Self, Option<Self::NodeId>, Signal<T>) -> Vec<Self::NodeId> + 'static,
         empty_fn: Option<BackendBranchMountFn<Self>>,
     ) -> Self::NodeId
@@ -128,18 +130,15 @@ pub trait ViewTreeBackend: Sized {
         T: Clone + 'static,
         K: Eq + std::hash::Hash + Clone + 'static;
 
-    /// Attaches sliced keyed `<for>` reconciliation to an existing control-flow `anchor`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Backend trait passes explicit closures without intermediate allocation"
-    )]
+    /// Attaches sliced keyed `<for>` reconciliation to an existing control-flow `target.anchor`.
     fn attach_for_sliced_to_anchor<T, K>(
         &mut self,
-        parent: Option<Self::NodeId>,
-        anchor: Self::NodeId,
+        target: AnchorTarget<Self::NodeId>,
         with_items: impl Fn(&mut dyn FnMut(&[T])) + 'static,
-        key_fn: impl Fn(&T) -> K + 'static,
-        eq_fn: impl Fn(&T, &T) -> bool + 'static,
+        key_eq: (
+            impl Fn(&T) -> K + 'static,
+            impl Fn(&T, &T) -> bool + 'static,
+        ),
         body_fn: impl Fn(&mut Self, Option<Self::NodeId>, Signal<T>) -> Vec<Self::NodeId> + 'static,
         empty_fn: Option<BackendBranchMountFn<Self>>,
     ) -> Self::NodeId

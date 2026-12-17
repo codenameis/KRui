@@ -44,7 +44,14 @@ pub fn render_overlay_layer(
     }
     if let Some(pane) = layout.pane_at_px(cursor[0], cursor[1]) {
         draw_crosshair_lines(ctx, layout, pane, hit.anchor_px, cursor, theme);
-        draw_crosshair_badges(ctx, spec, layout, pane, hit, cursor, theme);
+        draw_crosshair_badges(
+            ctx,
+            spec,
+            layout,
+            pane,
+            CrosshairAnchor { hit, cursor },
+            theme,
+        );
     }
     draw_hovered_marker_halo(ctx, spec, hit, theme);
 }
@@ -138,17 +145,23 @@ fn draw_crosshair_lines(
     ctx.set_line_dash(&[]);
 }
 
+#[derive(Clone, Copy)]
+struct CrosshairAnchor<'a> {
+    hit: &'a crate::viewport::HoverHit,
+    cursor: [f32; 2],
+}
+
 fn draw_crosshair_badges(
     ctx: &mut CanvasContext2D,
     spec: &ChartSpec,
     layout: &ComputedChartLayout,
     active_pane: &crate::pane::PaneRects,
-    hit: &crate::viewport::HoverHit,
-    cursor: [f32; 2],
+    anchor: CrosshairAnchor<'_>,
     theme: &ChartTheme,
 ) {
+    let CrosshairAnchor { hit, cursor } = anchor;
     if layout.orientation.is_horizontal() {
-        draw_horizontal_crosshair_badges(ctx, spec, layout, active_pane, hit, cursor, theme);
+        draw_horizontal_crosshair_badges(ctx, spec, layout, active_pane, anchor, theme);
         return;
     }
     if let Some(bottom) = layout.panes.last() {
@@ -184,10 +197,10 @@ fn draw_horizontal_crosshair_badges(
     spec: &ChartSpec,
     layout: &ComputedChartLayout,
     active_pane: &crate::pane::PaneRects,
-    hit: &crate::viewport::HoverHit,
-    cursor: [f32; 2],
+    anchor: CrosshairAnchor<'_>,
     theme: &ChartTheme,
 ) {
+    let CrosshairAnchor { hit, cursor } = anchor;
     let dom_txt = format_domain_badge(spec, hit.x_value);
     let by = (hit.anchor_px[1] - 9.0).clamp(
         active_pane.plot.y,

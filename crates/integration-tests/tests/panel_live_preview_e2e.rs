@@ -158,6 +158,12 @@ impl TestEditorClient {
             }
         }
     }
+
+    fn wait_readable(&self, timeout: Duration) {
+        if self.buf.is_empty() {
+            let _ = krui_preview::protocol::wait_stream_readable(&self.stream, timeout);
+        }
+    }
 }
 
 fn pump_until<F>(
@@ -177,7 +183,7 @@ fn pump_until<F>(
         if cond(driver, editor, bridge, driver_ok) {
             return;
         }
-        std::thread::sleep(Duration::from_millis(5));
+        editor.wait_readable(Duration::from_millis(5));
     }
     panic!("Timed out waiting for panel bridge condition");
 }
@@ -236,6 +242,10 @@ fn resolve_effective_target_infers_example_and_host_page() {
         PathBuf::from("apps/showcase/views/component_gallery.krui")
     );
 
+    assert_standalone_studio_and_app_override_targets();
+}
+
+fn assert_standalone_studio_and_app_override_targets() {
     let panel_comp = parse_cli_args([
         "serve",
         "--panel",
@@ -497,6 +507,11 @@ fn verify_korean_ime_and_password(
             .enter(|| vm.name.get() == "한글")
     });
 
+    assert_eq!(
+        driver.session.reactive_session.enter(|| vm.name.get()),
+        "한글"
+    );
+
     editor.jsons.clear();
     editor.send_click(node_center(driver, "secret"));
     pump_until(driver, bridge, session, editor, |_, ed, _, _| {
@@ -504,6 +519,10 @@ fn verify_korean_ime_and_password(
             .iter()
             .any(|j| j.contains(r#""imeFocused":false"#) && j.contains(r#""isPassword":true"#))
     });
+    assert!(editor
+        .jsons
+        .iter()
+        .any(|j| j.contains(r#""imeFocused":false"#) && j.contains(r#""isPassword":true"#)));
 }
 
 fn build_buffer_update_payload(path: &std::path::Path, content: &str) -> Vec<u8> {
@@ -527,7 +546,6 @@ fn verify_virtual_reload_error_and_shutdown(
     let payload = build_buffer_update_payload(temp_krui, &edited);
     editor.jsons.clear();
     editor.send_cmd(OP_CMD_BUFFER_UPDATE, &payload);
-    std::thread::sleep(Duration::from_millis(45));
     pump_until(driver, bridge, session, editor, |_, ed, _, _| {
         ed.jsons.iter().any(|j| j.contains(r#""kind":"compileOk""#))
             && ed.jsons.iter().any(|j| j.contains(r#""reloadCount":2"#))
@@ -541,7 +559,6 @@ fn verify_virtual_reload_error_and_shutdown(
         build_buffer_update_payload(temp_krui, "<BogusComponent>invalid</BogusComponent>");
     editor.jsons.clear();
     editor.send_cmd(OP_CMD_BUFFER_UPDATE, &bad_payload);
-    std::thread::sleep(Duration::from_millis(45));
     pump_until(driver, bridge, session, editor, |_, ed, _, driver_ok| {
         driver_ok
             && ed
@@ -621,7 +638,7 @@ fn pump_studio_until<F>(
         if cond(host, client) {
             return;
         }
-        std::thread::sleep(Duration::from_millis(8));
+        client.wait_readable(Duration::from_millis(8));
     }
     panic!(
         "Timed out waiting for studio E2E condition; jsons={:?}",
@@ -735,7 +752,7 @@ fn standalone_panel_switches_target_and_coalesces_buffer_bursts() {
             &build_buffer_update_payload(&home_path, &updated),
         );
     }
-    std::thread::sleep(Duration::from_millis(5));
+    let _ = bridge.wait_for_activity(Duration::from_millis(5));
     pump_studio_until(&mut host, &mut bridge, &mut client, |h, _| {
         h.studio().tree().find_by_id("burst-sentinel-9").is_some()
     });

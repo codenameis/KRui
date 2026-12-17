@@ -140,7 +140,9 @@ fn wait_for_zero_subscribers(services: &ShowcaseServices) {
             Instant::now() < deadline,
             "service subscribers leaked after drop: shell={shell_subs}, charts={chart_subs}"
         );
-        std::thread::sleep(Duration::from_millis(10));
+        krui::tokio_runtime().block_on(async {
+            let _ = tokio::spawn(tokio::task::yield_now()).await;
+        });
     }
 }
 

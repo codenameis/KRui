@@ -2,18 +2,19 @@
 
 use crate::app_icon::AppIcon;
 use crate::ime_adapter::{sync_window_ime_cursor_area_cached, WinitImeStateCache};
-use crate::multi_window_runner::MultiWindowRunner;
 use crate::session::EngineSession;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
-use crate::window_helpers::{apply_window_cursor, touch_phase_from_winit};
+use crate::window_helpers::{apply_window_cursor, touch_phase_from_winit, ResizeCoalescer};
 use krui_core::{HoveredCursorKind, Mods, RenderBackendPreference};
+#[cfg(feature = "gpu")]
 use krui_renderer::GpuContext;
 use krui_signals::{RuntimeId, UiWaker};
+use krui_style::FramePacingMode;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::event::Touch;
-use winit::event_loop::{EventLoop, EventLoopProxy};
+use winit::event_loop::EventLoopProxy;
 use winit::window::{Window, WindowId};
 
 /// User event envelope routing per-session async wakes and AccessKit events across multiple windows.
@@ -44,9 +45,6 @@ impl UiWaker for SessionUiWaker {
     }
 }
 
-use crate::window_helpers::ResizeCoalescer;
-use krui_style::FramePacingMode;
-
 /// Declarative launch specification for one native window inside [`MultiWindowApp`].
 pub struct WindowSpec {
     /// Window title displayed in the OS title bar.
@@ -57,7 +55,7 @@ pub struct WindowSpec {
     pub height: u32,
     /// Optional native taskbar/titlebar icon for this window.
     pub icon: Option<AppIcon>,
-    /// Frame pacing / swapchain presentation policy (`DisplayNative` by default).
+    /// Frame pacing / swapchain presentation policy (`LowLatency` by default).
     pub pacing_mode: FramePacingMode,
     pub(crate) build: Box<dyn FnOnce(&mut EngineSession)>,
 }
@@ -228,6 +226,7 @@ impl ManagedWindow {
 
 /// Multi-window desktop application host sharing one `Arc<GpuContext>` across isolated `EngineSession`s.
 pub struct MultiWindowApp {
+    #[cfg(feature = "gpu")]
     pub(crate) shared_gpu: Option<Arc<GpuContext>>,
     pub(crate) preference: RenderBackendPreference,
     pub(crate) pending_specs: Vec<WindowSpec>,
@@ -238,13 +237,24 @@ pub struct MultiWindowApp {
 impl MultiWindowApp {
     /// Creates a multi-window host probing at most one shared `Arc<GpuContext>`.
     pub fn new(preference: RenderBackendPreference) -> Self {
+        #[cfg(feature = "gpu")]
         let shared_gpu = match preference {
-            RenderBackendPreference::ForceTinySkia | RenderBackendPreference::CpuFallback => None,
-            RenderBackendPreference::Auto | RenderBackendPreference::ForceWgpu => {
-                GpuContext::try_new()
+            RenderBackendPreference::ForceTinySkia
+            | RenderBackendPreference::CpuFallback
+            | RenderBackendPreference::Hybrid => None,
+            RenderBackendPreference::ForceWgpu => GpuContext::try_new(),
+            RenderBackendPreference::Auto => {
+                if krui_renderer::HybridMode::from_env() == krui_renderer::HybridMode::ForceGpu {
+                    GpuContext::try_new()
+                } else {
+                    None
+                }
             }
         };
+        #[cfg(not(feature = "gpu"))]
+        let _ = preference;
         Self {
+            #[cfg(feature = "gpu")]
             shared_gpu,
             preference,
             pending_specs: Vec::new(),
@@ -254,6 +264,7 @@ impl MultiWindowApp {
     }
 
     /// Returns the shared `Arc<GpuContext>` if GPU initialization succeeded.
+    #[cfg(feature = "gpu")]
     pub fn shared_gpu_context(&self) -> Option<Arc<GpuContext>> {
         self.shared_gpu.clone()
     }
@@ -269,12 +280,16 @@ impl MultiWindowApp {
         specs
             .into_iter()
             .map(|spec| {
+                #[cfg(feature = "gpu")]
                 let mut session = EngineSession::new_isolated_with_shared_gpu(
                     spec.width,
                     spec.height,
                     self.shared_gpu.clone(),
                     self.preference,
                 );
+                #[cfg(not(feature = "gpu"))]
+                let mut session =
+                    EngineSession::new_isolated(spec.width, spec.height, self.preference);
                 let build = spec.build;
                 session
                     .reactive_session
@@ -283,16 +298,5 @@ impl MultiWindowApp {
                 session
             })
             .collect()
-    }
-
-    /// Runs the native multi-window event loop until all windows are closed.
-    pub fn run(mut self) {
-        let Ok(event_loop) = EventLoop::<KruiMultiWindowEvent>::with_user_event().build() else {
-            let _ = self.build_headless_sessions();
-            return;
-        };
-        let proxy = event_loop.create_proxy();
-        let mut runner = MultiWindowRunner { app: self, proxy };
-        let _ = event_loop.run_app(&mut runner);
     }
 }

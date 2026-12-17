@@ -349,9 +349,22 @@ fn signal_update_mutates_in_place_without_cloning_and_recovers_on_panic() {
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 #[test]
 fn tokio_task_and_stream_deliver_on_session_ui_thread() {
+    struct SignalWake {
+        wakes: AtomicUsize,
+        gate: (std::sync::Mutex<()>, std::sync::Condvar),
+    }
+
+    impl UiWaker for SignalWake {
+        fn wake(&self) {
+            self.wakes.fetch_add(1, Ordering::SeqCst);
+            self.gate.1.notify_all();
+        }
+    }
+
     let sess = ReactiveSession::new();
-    let waker = Arc::new(CountingWaker {
+    let waker = Arc::new(SignalWake {
         wakes: AtomicUsize::new(0),
+        gate: (std::sync::Mutex::new(()), std::sync::Condvar::new()),
     });
     sess.set_ui_waker(Some(waker.clone()));
 
@@ -377,12 +390,21 @@ fn tokio_task_and_stream_deliver_on_session_ui_thread() {
         (done, sum)
     });
 
-    for _ in 0..80 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
         let _ = sess.poll_async_tasks();
         if sess.enter(|| done_sig.get() == "ok-from-tokio" && stream_sum.get() == 42) {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        if let Ok(guard) = waker.gate.0.lock() {
+            let _ = waker
+                .gate
+                .1
+                .wait_timeout(guard, std::time::Duration::from_millis(5));
+        }
     }
 
     sess.enter(|| {
@@ -397,20 +419,22 @@ fn tokio_task_and_stream_deliver_on_session_ui_thread() {
 fn scope_disposal_aborts_in_flight_tokio_task_cleanly() {
     let sess = ReactiveSession::new();
     let aborted = Arc::new(AtomicUsize::new(0));
-    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (started_tx, started_rx) = std::sync::mpsc::sync_channel(1);
+    let (aborted_tx, aborted_rx) = std::sync::mpsc::sync_channel(1);
     let aborted_bg = aborted.clone();
     let cancel_scope = sess.enter(|| {
         let scope = Scope::new();
         scope.run(|| {
-            struct DropMark(Arc<AtomicUsize>);
+            struct DropMark(Arc<AtomicUsize>, std::sync::mpsc::SyncSender<()>);
             impl Drop for DropMark {
                 fn drop(&mut self) {
                     self.0.fetch_add(1, Ordering::SeqCst);
+                    let _ = self.1.try_send(());
                 }
             }
             let _h = spawn_tokio_task(
                 async move {
-                    let _mark = DropMark(aborted_bg);
+                    let _mark = DropMark(aborted_bg, aborted_tx);
                     let _ = started_tx.send(());
                     tokio::time::sleep(std::time::Duration::from_secs(10)).await;
                 },
@@ -421,12 +445,7 @@ fn scope_disposal_aborts_in_flight_tokio_task_cleanly() {
     });
     started_rx.recv().expect("task should start running");
     sess.enter(|| cancel_scope.dispose());
-    for _ in 0..80 {
-        if aborted.load(Ordering::SeqCst) == 1 {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    let _ = aborted_rx.recv_timeout(std::time::Duration::from_secs(2));
     assert_eq!(aborted.load(Ordering::SeqCst), 1);
 }
 
@@ -492,26 +511,26 @@ fn frame_clock_shake_nan_and_negative_duration_do_not_spin() {
     assert!(!clock.has_active_animations());
 }
 
+struct NoCloneDebugDisplay(i32);
+
+impl std::fmt::Debug for NoCloneDebugDisplay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "NoClone({})", self.0)
+    }
+}
+
+impl std::fmt::Display for NoCloneDebugDisplay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 #[test]
-fn signal_read_signal_and_computed_disposed_debug_display_and_try_with() {
-    struct NoClone(i32);
-
-    impl std::fmt::Debug for NoClone {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(f, "NoClone({})", self.0)
-        }
-    }
-
-    impl std::fmt::Display for NoClone {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(f, "{}", self.0)
-        }
-    }
-
+fn signal_read_signal_and_computed_live_and_disposed_display_debug() {
     reset_reactive_runtime();
     let scope = Scope::new();
     let (sig, ro, comp, status_sig) = scope.run(|| {
-        let s = Signal::new(NoClone(42));
+        let s = Signal::new(NoCloneDebugDisplay(42));
         let r = s.read_only();
         let c = Computed::new(|| 7_i32);
         let st = Signal::new(AsyncStatus::Ready);
@@ -524,11 +543,6 @@ fn signal_read_signal_and_computed_disposed_debug_display_and_try_with() {
     assert!(format!("{sig:?}").contains("NoClone(42)"));
 
     scope.dispose();
-    assert!(sig.try_with(|_| 1).is_none());
-    assert!(ro.try_with(|_| 1).is_none());
-    assert!(ro.try_with_untracked(|_| 1).is_none());
-    assert!(comp.try_with(|_| 1).is_none());
-    assert!(status_sig.try_with(|s| *s).is_none());
     assert_eq!(format!("{sig}"), "<disposed>");
     assert_eq!(format!("{ro}"), "<disposed>");
     assert_eq!(format!("{comp}"), "<disposed>");
@@ -536,4 +550,24 @@ fn signal_read_signal_and_computed_disposed_debug_display_and_try_with() {
     assert!(format!("{ro:?}").contains("disposed"));
     assert!(format!("{comp:?}").contains("disposed"));
     assert!(format!("{status_sig:?}").contains("disposed"));
+}
+
+#[test]
+fn signal_read_signal_and_computed_try_with_returns_none_after_disposal() {
+    reset_reactive_runtime();
+    let scope = Scope::new();
+    let (sig, ro, comp, status_sig) = scope.run(|| {
+        let s = Signal::new(NoCloneDebugDisplay(42));
+        let r = s.read_only();
+        let c = Computed::new(|| 7_i32);
+        let st = Signal::new(AsyncStatus::Ready);
+        (s, r, c, st)
+    });
+
+    scope.dispose();
+    assert!(sig.try_with(|_| 1).is_none());
+    assert!(ro.try_with(|_| 1).is_none());
+    assert!(ro.try_with_untracked(|_| 1).is_none());
+    assert!(comp.try_with(|_| 1).is_none());
+    assert!(status_sig.try_with(|s| *s).is_none());
 }

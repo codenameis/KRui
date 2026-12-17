@@ -1,8 +1,8 @@
 //! Glitch-free push-pull propagation, topological ordering, and dynamic dependency tracking.
 
 use crate::arena_types::{
-    BatchDepthGuard, ComputedState, ScopeId, SignalId, SubscriberId, SubscriberSlot, TrackingFrame,
-    TrackingFrameGuard,
+    BatchDepthGuard, ComputedState, ScopeId, SignalId, SubscriberId, SubscriberKind,
+    SubscriberSlot, TrackingFrame, TrackingFrameGuard,
 };
 use crate::runtime::{drain_deferred_drops, ReactiveRuntime, Scope, RUNTIME};
 use std::rc::Rc;
@@ -28,7 +28,7 @@ impl ReactiveRuntime {
                 continue;
             }
             let sub = &mut self.subscribers[sub_id.index as usize];
-            if sub.is_effect {
+            if sub.kind.is_effect() {
                 self.pending_subscribers.insert((EFFECT_TOPO_DEPTH, sub_id));
             } else {
                 sub.state = ComputedState::Dirty;
@@ -53,7 +53,7 @@ impl ReactiveRuntime {
                     continue;
                 }
                 let down_sub = &mut self.subscribers[down_sub_id.index as usize];
-                if !down_sub.is_effect && down_sub.state == ComputedState::Clean {
+                if !down_sub.kind.is_effect() && down_sub.state == ComputedState::Clean {
                     down_sub.state = ComputedState::Check;
                     let depth = down_sub.depth;
                     if let Some(next_sig) = down_sub.produced_signal {
@@ -175,24 +175,27 @@ pub(crate) fn flush_pending_subscribers() {
             let mut rt_mut = rt.borrow_mut();
             let sub_id = rt_mut.pending_subscribers.pop_first()?.1;
             if !rt_mut.is_subscriber_alive(sub_id) {
-                return Some((sub_id, false, false, None));
+                return Some((sub_id, None, None));
             }
             let slot = &rt_mut.subscribers[sub_id.index as usize];
-            Some((sub_id, slot.is_effect, slot.deferred, slot.callback.clone()))
+            Some((sub_id, Some(slot.kind), slot.callback.clone()))
         });
-        let Some((sub_id, is_effect, is_deferred, maybe_cb)) = next else {
+        let Some((sub_id, maybe_kind, maybe_cb)) = next else {
             break;
         };
-        if is_effect {
-            if let Some(cb) = maybe_cb {
-                if is_deferred {
-                    cb();
-                } else {
+        match maybe_kind {
+            Some(SubscriberKind::ImmediateEffect) => {
+                if let Some(cb) = maybe_cb {
                     run_effect_tracking(sub_id, || cb());
                 }
             }
-        } else {
-            ensure_computed_up_to_date(sub_id);
+            Some(SubscriberKind::DeferredEffect) => {
+                if let Some(cb) = maybe_cb {
+                    cb();
+                }
+            }
+            Some(SubscriberKind::Computed) => ensure_computed_up_to_date(sub_id),
+            None => {}
         }
     }
 }
@@ -272,15 +275,14 @@ pub(crate) fn run_effect_tracking<R>(sub_id: SubscriberId, cb: impl FnOnce() -> 
     }
 }
 
-pub(crate) fn allocate_subscriber_slot(depth: u32, is_effect: bool) -> SubscriberId {
+pub(crate) fn allocate_subscriber_slot(depth: u32, kind: SubscriberKind) -> SubscriberId {
     RUNTIME.with(|rt| {
         let mut rt = rt.borrow_mut();
         let scope_id = rt.active_scope_id();
         let (index, generation) = if let Some(idx) = rt.free_subscribers.pop() {
             let slot = &mut rt.subscribers[idx as usize];
             slot.alive = true;
-            slot.is_effect = is_effect;
-            slot.deferred = false;
+            slot.kind = kind;
             slot.state = ComputedState::Clean;
             slot.depth = depth;
             slot.owner_scope = scope_id;
@@ -295,8 +297,7 @@ pub(crate) fn allocate_subscriber_slot(depth: u32, is_effect: bool) -> Subscribe
             rt.subscribers.push(SubscriberSlot {
                 generation: gen,
                 alive: true,
-                is_effect,
-                deferred: false,
+                kind,
                 state: ComputedState::Clean,
                 depth,
                 owner_scope: scope_id,
@@ -326,15 +327,6 @@ pub(crate) fn set_subscriber_callback(sub_id: SubscriberId, callback: Rc<dyn Fn(
         let mut rt = rt.borrow_mut();
         if rt.is_subscriber_alive(sub_id) {
             rt.subscribers[sub_id.index as usize].callback = Some(callback);
-        }
-    });
-}
-
-pub(crate) fn mark_subscriber_deferred(sub_id: SubscriberId) {
-    RUNTIME.with(|rt| {
-        let mut rt = rt.borrow_mut();
-        if rt.is_subscriber_alive(sub_id) {
-            rt.subscribers[sub_id.index as usize].deferred = true;
         }
     });
 }

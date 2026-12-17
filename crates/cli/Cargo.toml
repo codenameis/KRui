@@ -17,6 +17,7 @@ krui-renderer = { workspace = true, features = ["gpu"] }
 krui-signals = { workspace = true }
 krui-style = { workspace = true, features = ["preview"] }
 krui-text = { workspace = true }
+tokio = { workspace = true, features = ["process"] }
 
 [lints]
 workspace = true

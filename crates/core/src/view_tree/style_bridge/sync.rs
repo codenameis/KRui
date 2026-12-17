@@ -8,7 +8,7 @@ pub(crate) use super::restyle_sync::{
 
 use crate::view_tree::node::{resolve_tag_semantic_role, ElementNode};
 use crate::view_tree::sparse_tables::{
-    attach_compiled_node_to_parent, init_sparse_for_compiled_node,
+    attach_compiled_node_to_parent, init_sparse_for_compiled_node, CompiledNodeSparseInit,
 };
 use crate::view_tree::{A11yId, NodeId, ViewTree, ViewTreeInner};
 use krui_css_engine::{CssDomMutation, CssNodeId, DomElementState, StyleSheetHandle};
@@ -109,6 +109,20 @@ impl ViewTree {
         self.inner.borrow().style.effective_color_scheme()
     }
 
+    /// Enables or disables automatic viewport quarantine for large scrollable containers (default ON).
+    pub fn set_auto_quarantine_enabled(&mut self, enabled: bool) {
+        let mut inner = self.inner.borrow_mut();
+        crate::view_tree::style_bridge::viewport_quarantine::set_auto_quarantine_enabled(
+            &mut inner, enabled,
+        );
+    }
+
+    /// Returns `true` when automatic viewport quarantine is active for this `ViewTree`.
+    #[must_use]
+    pub fn auto_quarantine_enabled(&self) -> bool {
+        self.inner.borrow().style.auto_quarantine().is_enabled()
+    }
+
     /// Sets host `prefers-reduced-motion` policy (`System`, `Reduce`, or `NoPreference`).
     pub fn set_reduced_motion_preference(&mut self, pref: ReducedMotionPreference) {
         let mut inner = self.inner.borrow_mut();
@@ -174,7 +188,7 @@ impl ViewTree {
     pub fn node_computed_style(&self, node_id: NodeId) -> Option<CompiledStyle> {
         let mut inner = self.inner.borrow_mut();
         flush_pending_restyle(&mut inner);
-        inner.node(node_id).map(|n| (*n.style).clone())
+        inner.node(node_id).map(|n| *n.style)
     }
 
     /// Drains accumulated non-fatal CSS parse diagnostics reported during stylesheet loads.
@@ -267,7 +281,16 @@ impl ViewTree {
                 .register_focusable(A11yId::from(node_id).0);
         }
         inner.style.register_stylo_node(stylo_id, node_id);
-        init_sparse_for_compiled_node(&mut inner, node_id, role, is_secret, is_canvas, false);
+        init_sparse_for_compiled_node(
+            &mut inner,
+            node_id,
+            CompiledNodeSparseInit {
+                role,
+                input_kind: is_secret.then_some(crate::view_tree::InputKind::Password),
+                is_canvas,
+                is_scroll: false,
+            },
+        );
         attach_compiled_node_to_parent(&mut inner, parent, node_id, taffy_node);
         let init_state = compute_dom_element_state(&inner, node_id);
         if init_state != DomElementState::EMPTY {

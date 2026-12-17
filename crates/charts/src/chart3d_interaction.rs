@@ -1,18 +1,57 @@
 //! Interactive 3D orbit/zoom handlers, Z-buffer hover picking, and tooltip positioning.
 
-use crate::chart3d_controller::{RasterGuard, Refs3d};
-use crate::chart3d_data::{Camera3d, Chart3dSpec, Hit3d};
+use crate::chart3d_data::{Camera3d, Chart3dDataset, Chart3dSpec, Hit3d};
+use crate::raster3d::RasterBuffer3d;
 use crate::render_3d::{pick_3d_from_buffer_with_bounds, pick_3d_point_with_bounds};
+use crate::render_3d_chrome::Axis3dMeta;
 use crate::render_3d_pick::hit_3d_by_key;
-use crate::theme::color_to_css;
+use crate::theme::{color_to_css, ChartTheme};
 use crate::tooltip::{estimate_tooltip_card_size, TooltipItem};
-use krui_signals::batch;
+use krui_signals::{batch, Signal};
 use krui_ui_types::{
     prevent_default_wheel, GesturePhase, PinchEvent, PinchHandler, PointerButton, PointerEvent,
     PointerHandler, Size, WheelEvent, WheelHandler,
 };
 use std::cell::Cell;
 use std::rc::Rc;
+
+pub(crate) type Drag3dState = Option<([f32; 2], Camera3d, bool)>;
+
+pub(crate) struct RasterGuard<'a> {
+    pub(crate) cell: &'a Cell<RasterBuffer3d>,
+    pub(crate) buf: Option<RasterBuffer3d>,
+}
+
+impl Drop for RasterGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(buf) = self.buf.take() {
+            self.cell.set(buf);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Refs3d {
+    pub(crate) spec: Signal<Chart3dSpec>,
+    pub(crate) dataset: Signal<Chart3dDataset>,
+    pub(crate) camera: Signal<Camera3d>,
+    pub(crate) theme: Signal<ChartTheme>,
+    pub(crate) axis_meta: Signal<Axis3dMeta>,
+    pub(crate) scene_rev: Signal<u64>,
+    pub(crate) active_hit: Signal<Option<Hit3d>>,
+    pub(crate) last_hit_key: Signal<Cell<u32>>,
+    pub(crate) measured: Signal<Cell<Size>>,
+    pub(crate) drag_state: Signal<Drag3dState>,
+    pub(crate) raster: Signal<Cell<RasterBuffer3d>>,
+    pub(crate) tt_vis: Signal<bool>,
+    pub(crate) tt_op: Signal<f32>,
+    pub(crate) tt_x: Signal<f32>,
+    pub(crate) tt_y: Signal<f32>,
+    pub(crate) tt_title: Signal<String>,
+    pub(crate) tt_items: Signal<Vec<TooltipItem>>,
+    pub(crate) docked: Signal<String>,
+    pub(crate) cam_status: Signal<String>,
+}
 
 pub(crate) fn build_3d_handlers(
     r: Refs3d,

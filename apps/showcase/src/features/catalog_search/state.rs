@@ -1,7 +1,7 @@
 //! Slim `#[state_holder]` for real-time M3 component catalog search backed by `AsyncQuery`.
 
 use crate::services::{CatalogRow, ComponentCategory, ShowcaseCatalogService};
-use krui::*;
+use krui::{batch, state_holder, AsyncQuery, Effect, Signal};
 use std::sync::Arc;
 
 #[state_holder]

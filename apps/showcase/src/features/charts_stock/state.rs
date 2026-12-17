@@ -3,7 +3,7 @@
 use crate::services::{
     ChartMinimapMode, ShowcaseChartDataService, StockCandleKind, StockMarketConv, StockPivotMethod,
 };
-use krui::*;
+use krui::{state_holder, Signal};
 use std::sync::Arc;
 
 #[state_holder]

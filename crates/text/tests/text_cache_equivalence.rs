@@ -328,3 +328,49 @@ fn measure_styled_text_matches_shape_styled_text_without_rasterization_and_handl
     );
     assert!(counters.l1_hits >= 3_000 * 20);
 }
+
+#[test]
+fn wrapped_narrow_measure_does_not_poison_unwrapped_cache_on_widen() {
+    let hero_style = TextStyle {
+        font_size: 88.0,
+        font_weight: 500,
+        line_height: LineHeight::Px(96.0),
+        overflow_wrap: OverflowWrapMode::BreakWord,
+        ..base_style(TextAlign::Left)
+    };
+    let mut reference = TextEngine::new_isolated();
+    let (unwrapped_w, unwrapped_h) =
+        reference.measure_styled_text("Containment", &hero_style, None);
+    assert!((unwrapped_h - 96.0).abs() <= 1.0);
+
+    let mut hero_engine = TextEngine::new_isolated();
+    let narrow = (unwrapped_w * 0.7).floor().max(40.0);
+    let (_, narrow_h) = hero_engine.measure_styled_text("Containment", &hero_style, Some(narrow));
+    assert!(
+        narrow_h >= 190.0,
+        "expected wrapped hero height >= 190px at width {narrow}, got {narrow_h}"
+    );
+    let (wide_w, wide_h) =
+        hero_engine.measure_styled_text("Containment", &hero_style, Some(unwrapped_w + 200.0));
+    assert!(
+        (wide_h - 96.0).abs() <= 1.0,
+        "widened hero height stayed poisoned: {wide_h} vs expected 96.0"
+    );
+    assert!(
+        (wide_w - unwrapped_w).abs() <= 1.0,
+        "widened hero width mismatch: {wide_w} vs {unwrapped_w}"
+    );
+
+    let phrase = "The quick brown fox jumps over the lazy dog";
+    let phrase_style = base_style(TextAlign::Left);
+    let mut phrase_ref = TextEngine::new_isolated();
+    let (exp_w, exp_h) = phrase_ref.measure_styled_text(phrase, &phrase_style, None);
+
+    let mut phrase_engine = TextEngine::new_isolated();
+    let (_, wrapped_h) = phrase_engine.measure_styled_text(phrase, &phrase_style, Some(140.0));
+    assert!(wrapped_h > exp_h);
+    let (widened_w, widened_h) =
+        phrase_engine.measure_styled_text(phrase, &phrase_style, Some(1200.0));
+    assert!((widened_w - exp_w).abs() <= 1.0);
+    assert!((widened_h - exp_h).abs() <= 1.0);
+}

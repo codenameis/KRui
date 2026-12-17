@@ -1,20 +1,16 @@
 //! W3C CSS 2.2 Appendix E 7-step Stacking Context painting.
-//! Reverse hit-testing lives in `stacking_hit.rs`; Top-Layer overlays in `stacking_toplayer.rs`;
-//! deferred negative `z-index` collection in `stacking_defer.rs`; direct emission in `stacking_direct.rs`.
+//! Reverse hit-testing lives in `stacking/hit.rs`; Top-Layer overlays in `stacking/toplayer.rs`;
+//! deferred negative `z-index` collection in `stacking/defer.rs`; direct emission in `stacking/direct.rs`.
 
 use super::paint_3d::{self, Sc3dEnter};
-#[path = "stacking_defer.rs"]
-mod stacking_defer;
-#[path = "stacking_direct.rs"]
-mod stacking_direct;
-#[path = "stacking_hit.rs"]
-mod stacking_hit;
-#[path = "stacking_toplayer.rs"]
-mod stacking_toplayer;
+mod defer;
+mod direct;
+pub(super) mod hit;
+mod toplayer;
 
-pub(crate) use stacking_hit::hit_test_stacked_scene;
-use stacking_toplayer::emit_top_layer_pass;
-pub(crate) use stacking_toplayer::is_top_layer_node;
+pub(crate) use hit::hit_test_stacked_scene;
+use toplayer::emit_top_layer_pass;
+pub(crate) use toplayer::is_top_layer_node;
 
 use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::clip_path_resolve::resolve_clip_path;
@@ -26,7 +22,6 @@ use crate::view_tree::paint::{
 };
 use crate::view_tree::semantics::is_node_semantically_hidden;
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
 use krui_style::{
     Affine2, Color, CssFilterEffect, DisplayMode, Mat4, PaintStyle, PositionMode, Transform2D,
@@ -40,6 +35,19 @@ pub(super) struct HoistedClipWrap {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) struct SceneFastFlags {
+    pub(crate) any_top_layer: bool,
+    pub(crate) any_neg_z: bool,
+}
+
+impl SceneFastFlags {
+    pub(crate) const ALL: Self = Self {
+        any_top_layer: true,
+        any_neg_z: true,
+    };
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct StackEnv {
     pub(super) scroll: (f32, f32),
     pub(super) clip: ClipState,
@@ -48,8 +56,7 @@ pub(crate) struct StackEnv {
     pub(super) opacity: f32,
     pub(super) inherited_color: Option<Color>,
     pub(super) parent_is_flex_or_grid: bool,
-    pub(super) any_top_layer: bool,
-    pub(super) any_neg_z: bool,
+    pub(super) scene_flags: SceneFastFlags,
     pub(super) parent_3d: Option<Mat4>,
 }
 
@@ -63,8 +70,7 @@ impl StackEnv {
             opacity: 1.0,
             inherited_color: None,
             parent_is_flex_or_grid: false,
-            any_top_layer: true,
-            any_neg_z: true,
+            scene_flags: SceneFastFlags::ALL,
             parent_3d: None,
         }
     }
@@ -94,19 +100,33 @@ pub(super) fn emit_with_hoisted_clip(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StackingNodeRole {
+    RootOrTopLayer,
+    FlexOrGridChild,
+    NormalChild,
+}
+
+impl StackingNodeRole {
+    pub(crate) const fn for_child(parent_is_flex_or_grid: bool) -> Self {
+        if parent_is_flex_or_grid {
+            Self::FlexOrGridChild
+        } else {
+            Self::NormalChild
+        }
+    }
+}
+
 pub(crate) fn creates_stacking_context(
     n: &ElementNode,
     eff_paint: &PaintStyle,
-    is_root: bool,
-    is_top_layer: bool,
-    parent_is_flex_or_grid: bool,
+    role: StackingNodeRole,
 ) -> bool {
     let l = &n.style.layout;
-    is_root
-        || is_top_layer
+    role == StackingNodeRole::RootOrTopLayer
         || matches!(l.position, PositionMode::Fixed | PositionMode::Sticky)
         || (l.position != PositionMode::Static && l.has_z_index)
-        || (parent_is_flex_or_grid && l.has_z_index)
+        || (role == StackingNodeRole::FlexOrGridChild && l.has_z_index)
         || eff_paint.opacity < 0.999
         || eff_paint.has_non_identity_transform()
         || eff_paint.standalone_transform.perspective_px.is_some()
@@ -123,17 +143,8 @@ pub(crate) fn is_flex_or_grid(d: DisplayMode) -> bool {
     )
 }
 
-pub(super) fn node_is_scroll_and_clip(
-    layout: &krui_style::LayoutStyle,
-    _role: SemanticRole,
-) -> (bool, bool) {
+pub(super) fn node_is_scroll_and_clip(layout: &krui_style::LayoutStyle) -> (bool, bool) {
     (layout.is_scroll_container(), layout.clips_overflow())
-}
-
-#[derive(Clone, Copy)]
-struct SceneFastFlags {
-    any_top_layer: bool,
-    any_neg_z: bool,
 }
 
 fn scan_scene_fast_flags(inner: &ViewTreeInner) -> SceneFastFlags {
@@ -158,8 +169,7 @@ pub(crate) fn emit_stacked_paint_scene(
         opacity: 1.0,
         inherited_color: None,
         parent_is_flex_or_grid: false,
-        any_top_layer: flags.any_top_layer,
-        any_neg_z: flags.any_neg_z,
+        scene_flags: flags,
         parent_3d: None,
     };
     let root_len = inner.dom.roots().len();
@@ -230,7 +240,7 @@ pub(super) fn emit_stacking_context(
     is_top_layer: bool,
     scene: &mut PaintScene,
 ) {
-    if !is_top_layer && env.any_top_layer && is_top_layer_node(inner, node_id) {
+    if !is_top_layer && env.scene_flags.any_top_layer && is_top_layer_node(inner, node_id) {
         return;
     }
     if !is_top_layer
@@ -255,15 +265,7 @@ pub(super) fn emit_stacking_context(
             !crate::view_tree::paint_scene::retained_cache::node_is_cache_hostile(inner, node_id);
         inner.dirty.push_capture_scope(reusable);
     }
-    let Some(mut frame) = prepare_node_paint_frame(
-        inner,
-        node_id,
-        env.scroll,
-        env.clip,
-        env.affine,
-        (env.opacity, env.inherited_color),
-        is_top_layer,
-    ) else {
+    let Some(mut frame) = prepare_node_paint_frame(inner, node_id, &env, is_top_layer) else {
         if track_cache {
             let _ = inner.dirty.pop_capture_scope();
         }
@@ -277,7 +279,16 @@ pub(super) fn emit_stacking_context(
     }
     if track_cache {
         crate::view_tree::paint_scene::retained_cache::finish_subtree_capture(
-            inner, node_id, &env, true, start_len, true, scene,
+            inner,
+            &env,
+            crate::view_tree::paint_scene::retained_cache::SubtreeCaptureSpan {
+                node_id,
+                kind:
+                    crate::view_tree::paint_scene::retained_cache::CaptureEntryKind::StackingContext,
+                start_len,
+                queues_clean: true,
+            },
+            scene,
         );
     }
 }
@@ -313,8 +324,7 @@ fn emit_sc_prepared_body(
                 inner,
                 frame,
                 &env,
-                start_len,
-                scene.primitives.len(),
+                (start_len, scene.primitives.len()),
                 true,
                 scene,
             );
@@ -336,7 +346,7 @@ fn emit_sc_clipped_body(
     start_len: usize,
     scene: &mut PaintScene,
 ) {
-    let (is_scroll, clips_self) = node_is_scroll_and_clip(&frame.layout, frame.role);
+    let (is_scroll, clips_self) = node_is_scroll_and_clip(&frame.layout);
     let next_scroll = if is_scroll {
         (
             frame.scroll.0 .0 + frame.scroll.1 .0,
@@ -374,16 +384,15 @@ fn emit_sc_clipped_body(
         opacity: frame.effective_opacity,
         inherited_color: frame.next_inherited_text_color,
         parent_is_flex_or_grid: is_flex_or_grid(frame.layout.display),
-        any_top_layer: env.any_top_layer,
-        any_neg_z: env.any_neg_z,
+        scene_flags: env.scene_flags,
         parent_3d: child_3d,
     };
-    if env.any_neg_z
+    if env.scene_flags.any_neg_z
         && sc_has_negative_z_descendant(inner, frame.node_id, child_env.parent_is_flex_or_grid)
     {
-        stacking_defer::emit_sc_body_deferred(inner, frame, child_env, scene);
+        defer::emit_sc_body_deferred(inner, frame, child_env, scene);
     } else {
-        stacking_direct::emit_sc_body_direct(inner, frame, child_env, scene);
+        direct::emit_sc_body_direct(inner, frame, child_env, scene);
     }
     if local_clip.is_some() {
         scene.primitives.push(DrawPrimitive::PopLayer);

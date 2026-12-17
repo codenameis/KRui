@@ -333,15 +333,16 @@ fn android_preview_client_applies_tcp_hot_reload() {
 
     let mut session = AndroidSession::new(600, 400, 1.0, false);
     assert!(session.connect_preview(&addr));
-    server.accept_pending();
+    assert!(server.wait_for_accept(std::time::Duration::from_secs(2)));
     server.broadcast(&PreviewCommand::Reload(ir_bytes));
-    for _ in 0..20 {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
         let _ = session.step_frame(0.016);
         let _ = server.poll_responses();
         if session.preview_reload_count() >= 1 {
             break;
         }
+        let _ = server.wait_for_client_readable(std::time::Duration::from_millis(10));
     }
     assert!(session.preview_reload_count() >= 1);
     assert!(session.tree.node_count() > 0);

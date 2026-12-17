@@ -360,6 +360,16 @@ fn verify_two_page_navigation_and_modal(
     assert_eq!(page1_title.get(), "초기 상품명-수정됨");
     assert_eq!(page1_qty.get(), 3);
 
+    assert_page2_round_trip(tree, page1_title, page1_qty, page2_memo);
+    assert_msgbox_modal_lifecycle(tree, msgbox_summary);
+}
+
+fn assert_page2_round_trip(
+    tree: &mut ViewTree,
+    page1_title: Signal<String>,
+    page1_qty: Signal<i32>,
+    page2_memo: Signal<String>,
+) {
     let _ = tree.dispatch_key_tab(false);
     assert!(tree.dispatch_key_activate());
     let _ = tree.build_paint_scene(600, 400);
@@ -377,7 +387,9 @@ fn verify_two_page_navigation_and_modal(
     assert_eq!(page1_title.get(), "초기 상품명-수정됨");
     assert_eq!(page1_qty.get(), 3);
     assert_eq!(page2_memo.get(), "초기 배송 메모-당일출고");
+}
 
+fn assert_msgbox_modal_lifecycle(tree: &mut ViewTree, msgbox_summary: krui::Computed<String>) {
     assert!(tree.find_by_id("msgbox-modal").is_none());
     for _ in 0..4 {
         let _ = tree.dispatch_key_tab(false);

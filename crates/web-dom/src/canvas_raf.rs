@@ -14,11 +14,11 @@ impl WebDomTree {
             let Some(meta) = guard.nodes.get_mut(&id) else {
                 return;
             };
-            meta.canvas_dirty = false;
-            let Some(draw) = meta.canvas_draw.clone() else {
+            meta.canvas.dirty = false;
+            let Some(draw) = meta.canvas.draw.clone() else {
                 return;
             };
-            (draw, meta.canvas_watcher, size)
+            (draw, meta.canvas.watcher, size)
         };
         let mut ctx = CanvasContext2D::with_size(size.width, size.height);
         match watcher {
@@ -38,7 +38,7 @@ impl WebDomTree {
             .borrow()
             .nodes
             .iter()
-            .filter_map(|(&id, m)| (m.canvas_dirty && m.canvas_draw.is_some()).then_some(id))
+            .filter_map(|(&id, m)| (m.canvas.dirty && m.canvas.draw.is_some()).then_some(id))
             .collect();
         for id in dirty_ids {
             self.redraw_canvas_tracked(id);
@@ -69,8 +69,8 @@ mod wasm_raf {
             schedule_node_dirty(&weak_dirty, id);
         });
         if let Some(meta) = tree.inner.borrow_mut().nodes.get_mut(&id) {
-            meta.canvas_dirty = true;
-            meta.canvas_watcher = Some(watcher);
+            meta.canvas.dirty = true;
+            meta.canvas.watcher = Some(watcher);
         }
         enqueue_raf(&weak);
     }
@@ -79,7 +79,7 @@ mod wasm_raf {
         let exists = weak.upgrade().is_some_and(|rc| {
             let mut guard = rc.borrow_mut();
             if let Some(meta) = guard.nodes.get_mut(&id) {
-                meta.canvas_dirty = true;
+                meta.canvas.dirty = true;
                 true
             } else {
                 false

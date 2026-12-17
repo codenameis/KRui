@@ -253,12 +253,14 @@ fn emit_input_value_binding(
     } else if node.on_input.is_some() {
         crate::codegen_controlled::emit_value_handler_binding(
             &node.on_input,
-            span,
             format_ident!("set_on_input"),
-            loop_vars,
-            hoister,
-            scanned_state,
             resync_ident,
+            crate::codegen_controlled::ValueHandlerCtx {
+                span,
+                loop_vars,
+                hoister,
+                scanned_state,
+            },
         )
     } else if let Some(resync) = resync_ident {
         Ok(quote! { __tree.set_on_input(__node_id, ::std::rc::Rc::clone(&#resync)); })
@@ -278,12 +280,14 @@ fn emit_change_value_binding(
     if node.on_change.is_some() {
         crate::codegen_controlled::emit_value_handler_binding(
             &node.on_change,
-            span,
             format_ident!("set_on_change"),
-            loop_vars,
-            hoister,
-            scanned_state,
             resync_ident,
+            crate::codegen_controlled::ValueHandlerCtx {
+                span,
+                loop_vars,
+                hoister,
+                scanned_state,
+            },
         )
     } else if let Some(resync) = resync_ident {
         Ok(quote! { __tree.set_on_change(__node_id, ::std::rc::Rc::clone(&#resync)); })
@@ -301,11 +305,13 @@ fn emit_focus_and_pointer_event_bindings(
     let click_stmt = emit_action_binding(
         &node.on_click,
         span,
-        format_ident!("bind_click"),
-        format_ident!("set_on_click"),
+        ActionBindingTarget {
+            path_method: format_ident!("bind_click"),
+            closure_method: format_ident!("set_on_click"),
+            is_unit_action: true,
+        },
         loop_vars,
         hoister.as_deref_mut(),
-        true,
     )?;
     let mut stmts = vec![click_stmt];
     for (expr, method_name, is_unit_action) in [
@@ -327,25 +333,36 @@ fn emit_focus_and_pointer_event_bindings(
         stmts.push(emit_action_binding(
             expr,
             span,
-            m.clone(),
-            m,
+            ActionBindingTarget {
+                path_method: m.clone(),
+                closure_method: m,
+                is_unit_action,
+            },
             loop_vars,
             hoister.as_deref_mut(),
-            is_unit_action,
         )?);
     }
     Ok(quote! { #(#stmts)* })
 }
 
+struct ActionBindingTarget {
+    path_method: Ident,
+    closure_method: Ident,
+    is_unit_action: bool,
+}
+
 fn emit_action_binding(
     opt_expr: &Option<TemplateExpr>,
     span: Span,
-    path_method: Ident,
-    closure_method: Ident,
+    target: ActionBindingTarget,
     loop_vars: &[String],
     hoister: Option<&mut InlineClosureHoister>,
-    is_unit_action: bool,
 ) -> Result<TokenStream2, syn::Error> {
+    let ActionBindingTarget {
+        path_method,
+        closure_method,
+        is_unit_action,
+    } = target;
     let Some(expr) = opt_expr else {
         return Ok(quote! {});
     };

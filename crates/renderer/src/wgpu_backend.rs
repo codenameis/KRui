@@ -1,12 +1,19 @@
 //! Primary `wgpu` GPU backend powered by shared `Arc<GpuContext>` and SDF quad instancing.
 
-use crate::gpu_context::GpuContext;
+mod readback;
+use readback::{
+    copy_mapped_staging_to_pixels, ensure_offscreen_target_ref, ensure_readback_staging_buf_ref,
+    submit_readback_copy,
+};
+
+use crate::gpu_context::{resolve_gpu_power_preference, GpuContext};
 use crate::wgpu_compositor::{
-    scene_uses_backdrop_blur, scene_uses_stencil_clip, WgpuFrameResources,
+    scene_uses_backdrop_blur, scene_uses_stencil_clip, RootLoadOp, WgpuFrameResources,
 };
 use crate::wgpu_damage::{plan_damage_render, DamagePlan};
 use crate::wgpu_damage_exec::{
     composite_scene_damaged, damage_parity_env_enabled, verify_offscreen_parity_if_enabled,
+    DamagedRenderTarget,
 };
 use crate::RendererBackend;
 use krui_core::{
@@ -19,14 +26,13 @@ use std::sync::Arc;
 /// Primary GPU-accelerated renderer powered by `wgpu` (Vulkan/DX12/Metal/GLES/WebGPU).
 pub struct WgpuRenderer {
     context: Arc<GpuContext>,
-    resources: WgpuFrameResources,
+    resources: Option<WgpuFrameResources>,
     target_format: wgpu::TextureFormat,
     offscreen_target: Option<(wgpu::Texture, wgpu::TextureView)>,
     offscreen_backing_size: (u32, u32),
     target_size: (u32, u32),
     limits: GpuResourceLimits,
     has_rendered: bool,
-    composed_valid: bool,
     last_composed_clear: Option<Color>,
     readback_dirty: bool,
     readback_pixels: Vec<u8>,
@@ -41,7 +47,7 @@ impl WgpuRenderer {
             width,
             height,
             limits,
-            wgpu::PowerPreference::HighPerformance,
+            resolve_gpu_power_preference(wgpu::PowerPreference::HighPerformance),
         )
     }
 
@@ -73,17 +79,15 @@ impl WgpuRenderer {
         let limits = limits.normalized();
         let vw = width.clamp(1, limits.max_viewport_dimension);
         let vh = height.clamp(1, limits.max_viewport_dimension);
-        let resources = WgpuFrameResources::new(context.device());
         Self {
             context,
-            resources,
+            resources: None,
             target_format,
             offscreen_target: None,
             offscreen_backing_size: (0, 0),
             target_size: (vw, vh),
             limits,
             has_rendered: false,
-            composed_valid: false,
             last_composed_clear: None,
             readback_dirty: true,
             readback_pixels: Vec::new(),
@@ -158,7 +162,9 @@ impl WgpuRenderer {
 
     /// Returns `(cache_hits, cache_misses)` for the `<canvas>` LRU mesh cache.
     pub fn canvas_cache_stats(&self) -> (u64, u64) {
-        self.resources.canvas_cache.stats()
+        self.resources
+            .as_ref()
+            .map_or((0, 0), |res| res.canvas_cache.stats())
     }
 
     /// Returns the number of GPU staging buffer allocations performed for readback.
@@ -206,108 +212,26 @@ impl WgpuRenderer {
         let vw = size.0.clamp(1, max_dim);
         let vh = size.1.clamp(1, max_dim);
         let surface_scale = scale_factor.clamp(1.0, 4.0);
-        let stats = self.resources.composite_scene_with_load(
+        let res = self
+            .resources
+            .get_or_insert_with(|| WgpuFrameResources::new(self.context.device()));
+        let stats = res.composite_scene_with_load(
             &self.context,
             scene,
             view,
             self.target_format,
             false,
-            clear_root,
+            if clear_root {
+                RootLoadOp::Clear
+            } else {
+                RootLoadOp::Preserve
+            },
             (vw, vh),
             surface_scale,
             self.limits,
         );
-        self.context.device().poll(wgpu::Maintain::Poll);
+        let _ = self.context.device().poll(wgpu::PollType::Poll);
         stats
-    }
-
-    fn invalidate_target_surface_state(&mut self, vw: u32, vh: u32) {
-        self.target_size = (vw, vh);
-        self.composed_valid = false;
-        self.last_composed_clear = None;
-        self.resources.invalidate_root_blur_bg();
-        self.readback_dirty = true;
-    }
-
-    fn ensure_offscreen_target(&mut self, vw: u32, vh: u32, exact_size: bool) {
-        let max_dim = self.limits.max_viewport_dimension.max(1);
-        let (bw, bh) = self.offscreen_backing_size;
-        let backing_ok = self.offscreen_target.is_some()
-            && if exact_size {
-                bw == vw && bh == vh
-            } else {
-                vw <= bw
-                    && vh <= bh
-                    && bw <= vw.saturating_mul(2).max(256)
-                    && bh <= vh.saturating_mul(2).max(256)
-            };
-        if !backing_ok {
-            if let Some((old_tex, old_view)) = self.offscreen_target.take() {
-                drop(old_view);
-                old_tex.destroy();
-                self.resources.invalidate_root_blur_bg();
-                self.context.device().poll(wgpu::Maintain::Poll);
-            }
-            let alloc_w = if exact_size {
-                vw
-            } else {
-                ((vw + 255) & !255).clamp(vw, max_dim)
-            };
-            let alloc_h = if exact_size {
-                vh
-            } else {
-                ((vh + 255) & !255).clamp(vh, max_dim)
-            };
-            let tex = self
-                .context
-                .device()
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some("KRui Offscreen Color Target"),
-                    size: wgpu::Extent3d {
-                        width: alloc_w.max(1),
-                        height: alloc_h.max(1),
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::Rgba8Unorm,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING
-                        | wgpu::TextureUsages::COPY_SRC
-                        | wgpu::TextureUsages::COPY_DST,
-                    view_formats: &[],
-                });
-            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-            self.offscreen_target = Some((tex, view));
-            self.offscreen_backing_size = (alloc_w, alloc_h);
-            self.invalidate_target_surface_state(vw, vh);
-        } else if self.target_size != (vw, vh) {
-            self.invalidate_target_surface_state(vw, vh);
-        }
-    }
-
-    fn ensure_readback_staging_buffer(&mut self, required_bytes: u64) {
-        let needs_new_buf = match &self.readback_staging_buf {
-            Some((_, cap)) => *cap < required_bytes,
-            None => true,
-        };
-        if needs_new_buf {
-            if let Some((old_buf, _)) = self.readback_staging_buf.take() {
-                old_buf.destroy();
-            }
-            let new_buf = self
-                .context
-                .device()
-                .create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("KRui GPU Readback Buffer"),
-                    size: required_bytes,
-                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                    mapped_at_creation: false,
-                });
-            self.readback_staging_buf = Some((new_buf, required_bytes));
-            self.readback_staging_allocations += 1;
-        }
     }
 
     /// Reads the GPU color target back into CPU RGBA8 memory and returns the pixel slice.
@@ -322,85 +246,26 @@ impl WgpuRenderer {
         self.readback_pixels.resize((vw * vh * 4) as usize, 0);
         let bytes_per_row = (vw * 4 + 255) & !255;
         let required_bytes = (bytes_per_row * vh) as u64;
-        self.ensure_readback_staging_buffer(required_bytes);
-        self.submit_readback_copy(vw, vh, bytes_per_row);
-        self.copy_mapped_staging_to_pixels(vw, vh, bytes_per_row, required_bytes);
+        let readback_buf = ensure_readback_staging_buf_ref(
+            &mut self.readback_staging_buf,
+            &mut self.readback_staging_allocations,
+            self.context.device(),
+            required_bytes,
+        );
+        submit_readback_copy(
+            &self.context,
+            self.offscreen_target.as_ref().map(|(tex, _)| tex),
+            readback_buf,
+            (vw, vh, bytes_per_row),
+        );
+        copy_mapped_staging_to_pixels(
+            &self.context,
+            &mut self.readback_pixels,
+            readback_buf,
+            (vw, vh, bytes_per_row, required_bytes),
+        );
         self.readback_dirty = false;
         Some(&self.readback_pixels)
-    }
-
-    #[expect(
-        clippy::expect_used,
-        reason = "Caller ensures staging buffer is initialized before copy"
-    )]
-    fn submit_readback_copy(&self, vw: u32, vh: u32, bytes_per_row: u32) {
-        let Some((target_tex, _)) = &self.offscreen_target else {
-            return;
-        };
-        let (readback_buf, _) = self
-            .readback_staging_buf
-            .as_ref()
-            .expect("staging buffer initialized");
-        let mut encoder =
-            self.context
-                .device()
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("KRui Readback Copy Encoder"),
-                });
-        encoder.copy_texture_to_buffer(
-            wgpu::ImageCopyTexture {
-                texture: target_tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::ImageCopyBuffer {
-                buffer: readback_buf,
-                layout: wgpu::ImageDataLayout {
-                    offset: 0,
-                    bytes_per_row: Some(bytes_per_row),
-                    rows_per_image: Some(vh),
-                },
-            },
-            wgpu::Extent3d {
-                width: vw,
-                height: vh,
-                depth_or_array_layers: 1,
-            },
-        );
-        self.context
-            .queue()
-            .submit(std::iter::once(encoder.finish()));
-    }
-
-    #[expect(
-        clippy::expect_used,
-        reason = "Caller ensures staging buffer is initialized before mapping"
-    )]
-    fn copy_mapped_staging_to_pixels(
-        &mut self,
-        vw: u32,
-        vh: u32,
-        bytes_per_row: u32,
-        required_bytes: u64,
-    ) {
-        let (readback_buf, _) = self
-            .readback_staging_buf
-            .as_ref()
-            .expect("staging buffer initialized");
-        let slice = readback_buf.slice(0..required_bytes);
-        slice.map_async(wgpu::MapMode::Read, |_| {});
-        self.context.device().poll(wgpu::Maintain::Wait);
-        let mapped = slice.get_mapped_range();
-        self.readback_pixels.resize((vw * vh * 4) as usize, 0);
-        for row in 0..vh as usize {
-            let src_start = row * bytes_per_row as usize;
-            let dst_start = row * (vw as usize * 4);
-            self.readback_pixels[dst_start..dst_start + (vw as usize * 4)]
-                .copy_from_slice(&mapped[src_start..src_start + (vw as usize * 4)]);
-        }
-        drop(mapped);
-        readback_buf.unmap();
     }
 
     /// Renders `scene` via `wgpu`, reads back the attachment, and saves it as a PNG file.
@@ -414,19 +279,11 @@ impl WgpuRenderer {
         let rgba = self
             .readback_framebuffer()
             .ok_or("No rendered framebuffer available")?;
-        let mut pixmap = tiny_skia::Pixmap::new(vw, vh).ok_or("Failed to allocate pixmap")?;
-        pixmap.data_mut().copy_from_slice(rgba);
-        pixmap
-            .save_png(path)
-            .map_err(|e| format!("Failed to save WGPU PNG: {e}"))
+        crate::tiny_skia_backend::save_premultiplied_rgba_png(vw, vh, rgba, path)
     }
 
     /// Incrementally renders `dirty` rectangles and `scroll_shifts` onto the persistent
     /// offscreen target, falling back cleanly to full repaint when invalid or `>= 65%` covered.
-    #[expect(
-        clippy::expect_used,
-        reason = "ensure_offscreen_target allocates offscreen_target immediately before"
-    )]
     pub fn render_scene_damaged(
         &mut self,
         scene: &PaintScene,
@@ -444,8 +301,7 @@ impl WgpuRenderer {
             scroll_shifts,
             (vw, vh),
             scale,
-            size_matches && self.composed_valid,
-            self.last_composed_clear,
+            size_matches.then_some(self.last_composed_clear).flatten(),
         );
         match plan {
             DamagePlan::NoOp => FrameRenderStats {
@@ -459,23 +315,36 @@ impl WgpuRenderer {
             DamagePlan::Partial { rects, shifts } => {
                 let exact_size = scene_uses_backdrop_blur(&scene.primitives)
                     || scene_uses_stencil_clip(&scene.primitives);
-                self.ensure_offscreen_target(vw, vh, exact_size);
-                let (tex, view) = self
-                    .offscreen_target
-                    .as_ref()
-                    .expect("offscreen target allocated");
-                let stats = composite_scene_damaged(
+                let (tex, view) = ensure_offscreen_target_ref(
+                    &mut self.offscreen_target,
+                    &mut self.offscreen_backing_size,
+                    (
+                        &mut self.target_size,
+                        &mut self.last_composed_clear,
+                        &mut self.readback_dirty,
+                    ),
                     &mut self.resources,
+                    (&self.context, vw, vh, max_dim, exact_size),
+                );
+                let res = self
+                    .resources
+                    .get_or_insert_with(|| WgpuFrameResources::new(self.context.device()));
+                let stats = composite_scene_damaged(
+                    res,
                     &self.context,
                     scene,
-                    (tex, view, wgpu::TextureFormat::Rgba8Unorm),
-                    (vw, vh, scale),
+                    DamagedRenderTarget {
+                        texture: tex,
+                        view,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        vp_size: (vw, vh),
+                        surface_scale: scale,
+                    },
                     (&rects, &shifts),
                     self.limits,
                 );
-                self.context.device().poll(wgpu::Maintain::Poll);
+                let _ = self.context.device().poll(wgpu::PollType::Poll);
                 self.has_rendered = true;
-                self.composed_valid = true;
                 self.last_composed_clear = Some(scene.clear_color);
                 self.readback_dirty = true;
                 if damage_parity_env_enabled() {
@@ -504,10 +373,6 @@ impl RendererBackend for WgpuRenderer {
         self.offscreen_target.is_some()
     }
 
-    #[expect(
-        clippy::expect_used,
-        reason = "ensure_offscreen_target allocates offscreen_target immediately before"
-    )]
     fn render_scene(&mut self, scene: &PaintScene) -> FrameRenderStats {
         let max_dim = self.limits.max_viewport_dimension.max(1);
         let scale = scene.scale_factor.clamp(1.0, 4.0);
@@ -515,13 +380,21 @@ impl RendererBackend for WgpuRenderer {
         let vh = ((scene.height as f32 * scale).round() as u32).clamp(1, max_dim);
         let exact_size = scene_uses_backdrop_blur(&scene.primitives)
             || scene_uses_stencil_clip(&scene.primitives);
-        self.ensure_offscreen_target(vw, vh, exact_size);
-        let target_view = &self
-            .offscreen_target
-            .as_ref()
-            .expect("offscreen target allocated")
-            .1;
-        let stats = self.resources.composite_scene(
+        let (_, target_view) = ensure_offscreen_target_ref(
+            &mut self.offscreen_target,
+            &mut self.offscreen_backing_size,
+            (
+                &mut self.target_size,
+                &mut self.last_composed_clear,
+                &mut self.readback_dirty,
+            ),
+            &mut self.resources,
+            (&self.context, vw, vh, max_dim, exact_size),
+        );
+        let res = self
+            .resources
+            .get_or_insert_with(|| WgpuFrameResources::new(self.context.device()));
+        let stats = res.composite_scene(
             &self.context,
             scene,
             target_view,
@@ -531,9 +404,8 @@ impl RendererBackend for WgpuRenderer {
             scale,
             self.limits,
         );
-        self.context.device().poll(wgpu::Maintain::Poll);
+        let _ = self.context.device().poll(wgpu::PollType::Poll);
         self.has_rendered = true;
-        self.composed_valid = true;
         self.last_composed_clear = Some(scene.clear_color);
         self.readback_dirty = true;
         stats
@@ -557,6 +429,9 @@ impl RendererBackend for WgpuRenderer {
     }
 
     fn finish_gpu_work(&mut self) {
-        self.context.device().poll(wgpu::Maintain::Wait);
+        let _ = self
+            .context
+            .device()
+            .poll(wgpu::PollType::wait_indefinitely());
     }
 }

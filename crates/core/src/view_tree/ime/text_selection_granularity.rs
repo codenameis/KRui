@@ -103,22 +103,52 @@ pub(crate) fn hit_test_node_char_at_local(
     })
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ClickSelectionBehavior {
+    CaretOnly,
+    Selectable,
+    SelectAllOnSingleClick,
+}
+
+impl ClickSelectionBehavior {
+    fn is_selectable(self) -> bool {
+        !matches!(self, Self::CaretOnly)
+    }
+
+    fn is_select_all(self) -> bool {
+        matches!(self, Self::SelectAllOnSingleClick)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ClickSelectionRequest {
+    pub(crate) local_xy: (f32, f32),
+    pub(crate) local_rect: LayoutRect,
+    pub(crate) behavior: ClickSelectionBehavior,
+    pub(crate) preserve_shift: bool,
+    pub(crate) click_count: u8,
+}
+
+struct ClickedCharHit {
+    clicked_char: usize,
+    char_count: usize,
+    text: String,
+    is_single_line: bool,
+}
+
 /// Hits text layout at local `(lx, ly)` and applies single/double/triple-click or `Shift+Click` selection.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
 pub(crate) fn apply_click_selection_from_local_coords(
     inner: &mut ViewTreeInner,
     nid: NodeId,
-    lx: f32,
-    ly: f32,
-    local_rect: LayoutRect,
-    selectable: bool,
-    select_all_on_click: bool,
-    preserve_shift: bool,
-    click_count: u8,
+    req: ClickSelectionRequest,
 ) {
+    let ClickSelectionRequest {
+        local_xy: (lx, ly),
+        local_rect,
+        behavior,
+        preserve_shift,
+        click_count,
+    } = req;
     let Some((clicked_char, char_count, text, is_single_line)) =
         hit_test_node_char_at_local(inner, nid, lx, ly, local_rect)
     else {
@@ -138,36 +168,31 @@ pub(crate) fn apply_click_selection_from_local_coords(
         set_edit_cursor_and_anchor(inner, nid, Some(anchor), clicked_char);
         return;
     }
-    apply_unshifted_click_granularity(
-        inner,
-        nid,
+    let hit = ClickedCharHit {
         clicked_char,
         char_count,
-        &text,
+        text,
         is_single_line,
-        selectable,
-        select_all_on_click,
-        click_count,
-    );
+    };
+    apply_unshifted_click_granularity(inner, nid, &hit, behavior, click_count);
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
 fn apply_unshifted_click_granularity(
     inner: &mut ViewTreeInner,
     nid: NodeId,
-    clicked_char: usize,
-    char_count: usize,
-    text: &str,
-    is_single_line: bool,
-    selectable: bool,
-    select_all_on_click: bool,
+    hit: &ClickedCharHit,
+    behavior: ClickSelectionBehavior,
     click_count: u8,
 ) {
+    let ClickedCharHit {
+        clicked_char,
+        char_count,
+        text,
+        is_single_line,
+    } = hit;
+    let selectable = behavior.is_selectable();
     if selectable && click_count == 2 {
-        let (ws, we) = word_bounds_for_char(text, clicked_char);
+        let (ws, we) = word_bounds_for_char(text, *clicked_char);
         inner
             .interaction
             .set_selection_granularity(SelectionGranularity::Word {
@@ -177,10 +202,10 @@ fn apply_unshifted_click_granularity(
         inner.interaction.set_selecting_node(Some(nid));
         set_edit_cursor_and_anchor(inner, nid, Some(ws), we);
     } else if selectable && click_count >= 3 {
-        let (ls, le) = if is_single_line {
-            (0, char_count)
+        let (ls, le) = if *is_single_line {
+            (0, *char_count)
         } else {
-            line_bounds_for_char(text, clicked_char)
+            line_bounds_for_char(text, *clicked_char)
         };
         inner
             .interaction
@@ -190,11 +215,11 @@ fn apply_unshifted_click_granularity(
             });
         inner.interaction.set_selecting_node(Some(nid));
         set_edit_cursor_and_anchor(inner, nid, Some(ls), le);
-    } else if select_all_on_click && selectable {
+    } else if selectable && behavior.is_select_all() {
         inner
             .interaction
             .set_selection_granularity(SelectionGranularity::Char);
-        set_edit_cursor_and_anchor(inner, nid, Some(0), char_count);
+        set_edit_cursor_and_anchor(inner, nid, Some(0), *char_count);
     } else {
         inner
             .interaction
@@ -202,7 +227,12 @@ fn apply_unshifted_click_granularity(
         inner
             .interaction
             .set_selecting_node(selectable.then_some(nid));
-        set_edit_cursor_and_anchor(inner, nid, selectable.then_some(clicked_char), clicked_char);
+        set_edit_cursor_and_anchor(
+            inner,
+            nid,
+            selectable.then_some(*clicked_char),
+            *clicked_char,
+        );
     }
 }
 

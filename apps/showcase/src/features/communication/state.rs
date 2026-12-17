@@ -1,6 +1,6 @@
 //! Slim `#[state_holder]` for Badges, LinearProgress, and 120Hz CircularProgress spinner.
 
-use krui::*;
+use krui::{batch, state_holder, Computed, Signal};
 
 const BADGE_CYCLE_MOD: i32 = 13;
 const INITIAL_UNREAD_COUNT: i32 = 4;

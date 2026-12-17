@@ -103,17 +103,20 @@ fn krui_bindable_signal_ignores_nan_and_infinity_strings() {
 
 #[test]
 fn canvas_dashed_stroke_with_extreme_or_non_finite_coordinates_terminates() {
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let mut ctx = CanvasContext2D::new();
         ctx.set_line_dash(&[5.0, 5.0]);
         ctx.set_line_dash_offset(1e20);
         ctx.stroke_line(0.0, 0.0, 1e9, 0.0, 2.0, Color::WHITE);
         ctx.stroke_line(0.0, 0.0, f32::INFINITY, 50.0, 2.0, Color::WHITE);
-        let _ = tx.send(());
+        let _ = tx.try_send(());
     });
-    rx.recv_timeout(Duration::from_millis(500))
-        .expect("CanvasContext2D dashed stroke hung in infinite loop on 1e9 / INF segment");
+    assert_eq!(
+        rx.recv_timeout(Duration::from_millis(500)),
+        Ok(()),
+        "CanvasContext2D dashed stroke hung in infinite loop on 1e9 / INF segment"
+    );
 }
 
 #[test]
@@ -294,8 +297,10 @@ fn preview_preflight_accepts_empty_for_list_with_bool_numeric_and_item_fields() 
     )
     .expect("compile krui");
 
-    krui_preview::validate_compiled_document_against_registry(&doc, &reg).expect(
-        "Empty `<for>` list must pass preflight validation without fake Str(\"\") type errors",
+    assert_eq!(
+        krui_preview::validate_compiled_document_against_registry(&doc, &reg),
+        Ok(()),
+        "Empty `<for>` list must pass preflight validation without fake Str(\"\") type errors"
     );
 }
 

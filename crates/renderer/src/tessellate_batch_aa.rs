@@ -1,7 +1,6 @@
 //! Physical-pixel 3-strip AA fringe ribbons for batched 2D `<canvas>` lines & polylines.
 
-use crate::tessellate::GpuVertex;
-use crate::tessellate_primitives::to_ndc;
+use crate::tessellate::vertex::{to_ndc, GpuVertex};
 use crate::ATLAS_SIZE;
 use lyon_tessellation::VertexBuffers;
 
@@ -70,18 +69,22 @@ pub(crate) fn emit_aa_phys_segment(
         a,
         ([ux, uy], n),
         (core_half, eff_feather),
-        i0,
-        cols.0,
-        vp,
+        CapStyle {
+            base: i0,
+            col: cols.0,
+            vp,
+        },
     );
     emit_cap_end(
         mesh,
         b,
         ([ux, uy], n),
         (core_half, eff_feather),
-        i1,
-        cols.1,
-        vp,
+        CapStyle {
+            base: i1,
+            col: cols.1,
+            vp,
+        },
     );
 }
 
@@ -176,9 +179,11 @@ fn emit_smooth_strip(
         p_first,
         (u_first, n0),
         (core_half, f0),
-        prev_idx,
-        cols[0],
-        vp,
+        CapStyle {
+            base: prev_idx,
+            col: cols[0],
+            vp,
+        },
     );
 
     for i in 1..last {
@@ -216,9 +221,11 @@ fn emit_smooth_strip(
         p_last,
         (u_last, nl),
         (core_half, fl),
-        end_idx,
-        cols[last],
-        vp,
+        CapStyle {
+            base: end_idx,
+            col: cols[last],
+            vp,
+        },
     );
 }
 
@@ -282,15 +289,21 @@ fn connect_stations(mesh: &mut VertexBuffers<GpuVertex, u32>, a: u32, b: u32) {
     ]);
 }
 
+#[derive(Clone, Copy)]
+struct CapStyle {
+    base: u32,
+    col: [f32; 4],
+    vp: (f32, f32),
+}
+
 fn emit_cap_start(
     mesh: &mut VertexBuffers<GpuVertex, u32>,
     p: [f32; 2],
     (u, n): ([f32; 2], [f32; 2]),
     (core_half, feather): (f32, f32),
-    base: u32,
-    col: [f32; 4],
-    vp: (f32, f32),
+    cap: CapStyle,
 ) {
+    let CapStyle { base, col, vp } = cap;
     if feather <= 1e-4 {
         return;
     }
@@ -329,10 +342,9 @@ fn emit_cap_end(
     p: [f32; 2],
     (u, n): ([f32; 2], [f32; 2]),
     (core_half, feather): (f32, f32),
-    base: u32,
-    col: [f32; 4],
-    vp: (f32, f32),
+    cap: CapStyle,
 ) {
+    let CapStyle { base, col, vp } = cap;
     if feather <= 1e-4 {
         return;
     }
@@ -364,6 +376,24 @@ fn emit_cap_end(
         cr,
         base + 3,
     ]);
+}
+
+pub(crate) fn emit_phys_segment(
+    mesh: &mut VertexBuffers<GpuVertex, u32>,
+    p1: [f32; 2],
+    p2: [f32; 2],
+    (half_w, extend): (f32, bool),
+    cols: ([f32; 4], [f32; 4]),
+    vp: (f32, f32),
+) {
+    let (core_half, alpha_scale) = if half_w < 0.55 {
+        (0.04, (half_w / 0.55).clamp(0.15, 1.0))
+    } else {
+        ((half_w - 0.5).max(0.04), 1.0)
+    };
+    let c0 = [cols.0[0], cols.0[1], cols.0[2], cols.0[3] * alpha_scale];
+    let c1 = [cols.1[0], cols.1[1], cols.1[2], cols.1[3] * alpha_scale];
+    emit_aa_phys_segment(mesh, p1, p2, (core_half, 1.0, extend), (c0, c1), vp);
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! Bounded LRU `ShadowPatchCache` for axis-aligned `BoxShadow` rasterization in `TinySkiaRenderer`.
 
-use super::tiny_skia_effects::{eval_inset_shadow_cov, eval_outer_shadow_cov, SkiaBoxEffectCtx};
+use super::tiny_skia_prim::{eval_inset_shadow_cov, eval_outer_shadow_cov, SkiaBoxEffectCtx};
 use krui_style::BoxShadow;
 
 const MAX_SHADOW_CACHE_ENTRIES: usize = 16;
@@ -227,8 +227,7 @@ fn blit_cached_patch(
                 src_data,
                 mask_bytes,
                 (ox, oy, dw, pw),
-                py,
-                (x_start, x_end),
+                (py, x_start, x_end),
                 op_256,
             );
         }
@@ -240,8 +239,7 @@ fn blit_shadow_span(
     src_data: &[u8],
     mask_bytes: Option<&[u8]>,
     (ox, oy, dw, pw): (i32, i32, i32, i32),
-    py: i32,
-    (x_start, x_end): (i32, i32),
+    (py, x_start, x_end): (i32, i32, i32),
     op_256: u32,
 ) {
     let dy_off = (oy + py) * dw;

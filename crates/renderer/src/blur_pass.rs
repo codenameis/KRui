@@ -63,8 +63,8 @@ impl BlurPipelineShared {
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("KRui DualKawase PipelineLayout"),
-            bind_group_layouts: &[&bgl],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
         });
         let downsample_pipeline = compile_blur_pass(device, &shader, &layout, "fs_downsample");
         let upsample_pipeline = compile_blur_pass(device, &shader, &layout, "fs_upsample");
@@ -139,7 +139,7 @@ fn compile_blur_pass(
         },
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
-        multiview: None,
+        multiview_mask: None,
         cache: None,
     })
 }
@@ -244,7 +244,7 @@ impl BlurChainTargets {
         if self.needs_rebuild((vw, vh), required_slots) {
             if let Some(old) = self.chain.take() {
                 old.destroy();
-                device.poll(wgpu::Maintain::Poll);
+                let _ = device.poll(wgpu::PollType::Poll);
             }
             self.epoch_counter = self.epoch_counter.wrapping_add(1);
         }
@@ -252,6 +252,12 @@ impl BlurChainTargets {
         self.chain.get_or_insert_with(|| {
             allocate_blur_chain(device, shared, aux_bgl, (vw, vh), slots, epoch)
         })
+    }
+
+    pub fn destroy_idle(&mut self) {
+        if let Some(old) = self.chain.take() {
+            old.destroy();
+        }
     }
 }
 
@@ -340,16 +346,28 @@ impl KawasePlanner<'_> {
     }
 }
 
-/// Appends the Dual-Kawase downsample + upsample steps for `blur_phys_px` into `steps` and `uniform_bytes`.
+#[derive(Clone, Copy)]
+pub(crate) struct DualKawasePlanRequest {
+    pub(crate) src_target_id: usize,
+    pub(crate) vp_size: (u32, u32),
+    pub(crate) box_bounds: [f32; 4],
+    pub(crate) blur_phys_px: f32,
+    pub(crate) uniform_align: u32,
+}
+
+/// Appends the Dual-Kawase downsample + upsample steps for `req.blur_phys_px` into `steps` and `uniform_bytes`.
 pub(crate) fn plan_dual_kawase_steps(
-    src_target_id: usize,
-    (vw, vh): (u32, u32),
-    box_bounds: [f32; 4],
-    blur_phys_px: f32,
-    uniform_align: u32,
+    req: DualKawasePlanRequest,
     uniform_bytes: &mut Vec<u8>,
     steps: &mut Vec<BlurStep>,
 ) {
+    let DualKawasePlanRequest {
+        src_target_id,
+        vp_size: (vw, vh),
+        box_bounds,
+        blur_phys_px,
+        uniform_align,
+    } = req;
     use BlurSourceKind as S;
     use BlurTargetKind as T;
     let full_tex = (1.0 / vw as f32, 1.0 / vh as f32);

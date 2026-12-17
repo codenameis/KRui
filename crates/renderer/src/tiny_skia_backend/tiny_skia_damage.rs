@@ -1,10 +1,10 @@
 //! Sub-rectangle clipped partial CPU rasterization (`render_scene_damaged`) for `TinySkiaRenderer`.
 
-use super::tiny_skia_filter::{record_offscreen_prim_bounds, step_layer_op_skia};
-use super::tiny_skia_shapes::to_skia_color;
+use super::tiny_skia_filter::{record_offscreen_prim_bounds, step_layer_op_skia, SkiaLayerState};
+use super::tiny_skia_prim::to_skia_color;
 use super::{render_primitive_skia, SkiaRenderCaches, TinySkiaRenderer};
 use crate::RendererBackend;
-use krui_core::{ActiveBackendKind, DrawPrimitive, FrameRenderStats, PaintScene};
+use krui_core::{ActiveBackendKind, DrawPrimitive, FrameRenderStats, PaintScene, ScrollShiftHint};
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect};
 
@@ -19,13 +19,27 @@ impl TinySkiaRenderer {
         scene: &PaintScene,
         dirty_rects: &[DamageRect],
     ) -> FrameRenderStats {
+        self.render_scene_damaged_with_shifts(scene, dirty_rects, &[])
+    }
+
+    /// Shifts preserved scroll regions in `self.pixmap` and rasterizes only `dirty_rects`.
+    pub fn render_scene_damaged_with_shifts(
+        &mut self,
+        scene: &PaintScene,
+        dirty_rects: &[DamageRect],
+        scroll_shifts: &[ScrollShiftHint],
+    ) -> FrameRenderStats {
         let scale = scene.scale_factor.clamp(1.0, 4.0);
         let phys_w = ((scene.width as f32 * scale).round() as u32).max(1);
         let phys_h = ((scene.height as f32 * scale).round() as u32).max(1);
-        if !self.has_rendered || self.pixmap.width() != phys_w || self.pixmap.height() != phys_h {
+        let dims_match = self
+            .pixmap
+            .as_ref()
+            .is_some_and(|pm| pm.width() == phys_w && pm.height() == phys_h);
+        if !self.has_rendered || !dims_match {
             return self.render_scene(scene);
         }
-        if dirty_rects.is_empty() {
+        if dirty_rects.is_empty() && scroll_shifts.is_empty() {
             return FrameRenderStats {
                 backend_kind: ActiveBackendKind::TinySkiaCpuFallback,
                 draw_primitives_submitted: 0,
@@ -42,6 +56,13 @@ impl TinySkiaRenderer {
         if dmg_area.saturating_mul(100) >= fb_area.saturating_mul(FULL_REDRAW_AREA_PCT) {
             return self.render_scene(scene);
         }
+        let shifted = self
+            .pixmap
+            .as_mut()
+            .is_some_and(|pm| apply_scroll_shifts_skia(pm, phys_w, phys_h, scroll_shifts));
+        if !shifted {
+            return self.render_scene(scene);
+        }
 
         let max_cmds = scene
             .primitives
@@ -54,7 +75,9 @@ impl TinySkiaRenderer {
             if rect.is_empty() {
                 continue;
             }
-            clear_pixmap_subrect(&mut self.pixmap, rect, scene.clear_color);
+            if let Some(pm) = self.pixmap.as_mut() {
+                clear_pixmap_subrect(pm, rect, scene.clear_color);
+            }
             let (c, v, i) = self.rasterize_rect_region(&scene.primitives[..max_cmds], rect, scale);
             total_clamped += c;
             total_v += v;
@@ -77,7 +100,9 @@ impl TinySkiaRenderer {
         rect: DamageRect,
         scale: f32,
     ) -> (usize, usize, usize) {
-        let vp = (self.pixmap.width(), self.pixmap.height());
+        let Some(vp) = self.pixmap.as_ref().map(|pm| (pm.width(), pm.height())) else {
+            return (0, 0, 0);
+        };
         let scale_tx = Affine2::scale(scale, scale);
         let dmg_logical = LayoutRect {
             x: rect.x as f32 / scale,
@@ -86,7 +111,7 @@ impl TinySkiaRenderer {
             height: rect.height as f32 / scale,
         };
         let (clamped, mut verts, mut idx) = (0_usize, 0_usize, 0_usize);
-        let (mut stack, mut active, mut inline_op) = (Vec::new(), 0, 1.0_f32);
+        let mut layer_state = SkiaLayerState::new();
         let mut scratch: Option<DrawPrimitive> = None;
 
         for prim in primitives {
@@ -95,20 +120,15 @@ impl TinySkiaRenderer {
                 DrawPrimitive::PushLayer { .. } | DrawPrimitive::PopLayer
             ) {
                 let clipped = clip_primitive_to_damage(prim, dmg_logical, &mut scratch);
-                let _ = step_layer_op_skia(
-                    self,
-                    clipped,
-                    &mut stack,
-                    &mut active,
-                    &mut inline_op,
-                    vp,
-                    scale,
-                );
+                let _ = step_layer_op_skia(self, clipped, &mut layer_state, vp, scale);
                 continue;
             }
             if !primitive_overlaps_damage(prim, rect, scale) {
                 continue;
             }
+            let Some(pm) = self.pixmap.as_mut() else {
+                continue;
+            };
             let clipped = clip_primitive_to_damage(prim, dmg_logical, &mut scratch);
             let mut caches = SkiaRenderCaches {
                 mask: &mut self.mask_cache,
@@ -116,28 +136,20 @@ impl TinySkiaRenderer {
                 image: &mut self.image_cache,
             };
             let (v, i) = render_primitive_skia(
-                &mut self.pixmap,
+                pm,
                 &mut caches,
                 clipped,
                 scale,
                 scale_tx,
-                inline_op,
+                layer_state.inline_opacity,
             );
-            record_offscreen_prim_bounds(&mut stack, clipped, scale, vp);
+            record_offscreen_prim_bounds(&mut layer_state.stack, clipped, scale, vp);
             verts += v;
             idx += i;
         }
-        while !stack.is_empty() {
+        while !layer_state.stack.is_empty() {
             let pop = DrawPrimitive::PopLayer;
-            let _ = step_layer_op_skia(
-                self,
-                &pop,
-                &mut stack,
-                &mut active,
-                &mut inline_op,
-                vp,
-                scale,
-            );
+            let _ = step_layer_op_skia(self, &pop, &mut layer_state, vp, scale);
         }
         (clamped, verts, idx)
     }
@@ -291,6 +303,90 @@ fn primitive_overlaps_damage(prim: &DrawPrimitive, dmg: DamageRect, scale: f32) 
     .intersects(dmg)
 }
 
+#[derive(Clone, Copy)]
+struct SkiaShiftPlan {
+    src_x: u32,
+    src_y: u32,
+    dst_x: u32,
+    dst_y: u32,
+    copy_w: u32,
+    copy_h: u32,
+}
+
+fn plan_skia_shift(hint: ScrollShiftHint, vw: u32, vh: u32) -> Result<Option<SkiaShiftPlan>, ()> {
+    if hint.dx_px != 0 && hint.dy_px != 0 {
+        return Err(());
+    }
+    let clip = hint.clip_rect_px.clamp_to(vw, vh);
+    if clip.is_empty() || (hint.dx_px == 0 && hint.dy_px == 0) {
+        return Ok(None);
+    }
+    let abs_dx = hint.dx_px.unsigned_abs();
+    let abs_dy = hint.dy_px.unsigned_abs();
+    if abs_dx >= clip.width || abs_dy >= clip.height {
+        return Ok(None);
+    }
+    let (src_x, dst_x) = if hint.dx_px < 0 {
+        (clip.x + abs_dx, clip.x)
+    } else {
+        (clip.x, clip.x + abs_dx)
+    };
+    let (src_y, dst_y) = if hint.dy_px < 0 {
+        (clip.y + abs_dy, clip.y)
+    } else {
+        (clip.y, clip.y + abs_dy)
+    };
+    Ok(Some(SkiaShiftPlan {
+        src_x,
+        src_y,
+        dst_x,
+        dst_y,
+        copy_w: clip.width - abs_dx,
+        copy_h: clip.height - abs_dy,
+    }))
+}
+
+fn apply_scroll_shifts_skia(
+    pixmap: &mut tiny_skia::Pixmap,
+    vw: u32,
+    vh: u32,
+    shifts: &[ScrollShiftHint],
+) -> bool {
+    if shifts.is_empty() {
+        return true;
+    }
+    let mut plans = Vec::with_capacity(shifts.len());
+    for &hint in shifts {
+        let Ok(plan_opt) = plan_skia_shift(hint, vw, vh) else {
+            return false;
+        };
+        if let Some(plan) = plan_opt {
+            plans.push(plan);
+        }
+    }
+    let stride = vw as usize * 4;
+    let data = pixmap.data_mut();
+    for p in plans {
+        let copy_bytes = p.copy_w as usize * 4;
+        let sx_off = p.src_x as usize * 4;
+        let dx_off = p.dst_x as usize * 4;
+        if p.dst_y <= p.src_y {
+            for row in 0..p.copy_h {
+                let s = (p.src_y + row) as usize * stride + sx_off;
+                let d = (p.dst_y + row) as usize * stride + dx_off;
+                data.copy_within(s..s + copy_bytes, d);
+            }
+        } else {
+            for row in (0..p.copy_h).rev() {
+                let s = (p.src_y + row) as usize * stride + sx_off;
+                let d = (p.dst_y + row) as usize * stride + dx_off;
+                data.copy_within(s..s + copy_bytes, d);
+            }
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -378,6 +474,68 @@ mod tests {
 
         let mut full = TinySkiaRenderer::new(160, 120, GpuResourceLimits::default());
         full.render_scene(&s);
+        assert_eq!(partial.framebuffer_rgba(), full.framebuffer_rgba());
+    }
+
+    fn swatch(r: u8, g: u8, b: u8) -> Color {
+        Color { r, g, b, a: 255 }
+    }
+
+    #[test]
+    fn scroll_shift_partial_render_matches_full_render_pixel_for_pixel() {
+        let clear = swatch(12, 16, 24);
+        let row_colors = [
+            swatch(30, 41, 59),
+            swatch(59, 130, 246),
+            swatch(34, 197, 94),
+            swatch(234, 179, 8),
+            swatch(239, 68, 68),
+        ];
+        let build_scrolled = |scroll_y: f32| {
+            let mut s = PaintScene::new(120, 100, clear);
+            let vp = LayoutRect {
+                x: 10.0,
+                y: 10.0,
+                width: 100.0,
+                height: 80.0,
+            };
+            s.primitives.push(DrawPrimitive::PushLayer {
+                bounds: vp,
+                clip: Some(vp),
+                clip_radius: 0.0,
+                clip_radii: [0.0; 4],
+                local_clip: None,
+                clip_path: None,
+                perspective: None,
+                opacity: 1.0,
+                filter: Default::default(),
+            });
+            for (idx, &col) in row_colors.iter().enumerate() {
+                let mut b = mk_box(12.0, 10.0 + idx as f32 * 30.0 - scroll_y, 96.0, 24.0, col);
+                if let DrawPrimitive::StyledBox { clip, .. } = &mut b {
+                    *clip = Some(vp);
+                }
+                s.primitives.push(b);
+            }
+            s.primitives.push(DrawPrimitive::PopLayer);
+            s
+        };
+
+        let s0 = build_scrolled(0.0);
+        let s1 = build_scrolled(20.0);
+        let mut partial = TinySkiaRenderer::new(120, 100, GpuResourceLimits::default());
+        partial.render_scene(&s0);
+        partial.render_scene_damaged_with_shifts(
+            &s1,
+            &[DamageRect::new(10, 70, 100, 20)],
+            &[ScrollShiftHint {
+                clip_rect_px: DamageRect::new(10, 10, 100, 80),
+                dx_px: 0,
+                dy_px: -20,
+            }],
+        );
+        let mut full = TinySkiaRenderer::new(120, 100, GpuResourceLimits::default());
+        full.render_scene(&s1);
         assert_eq!(partial.framebuffer_rgba(), full.framebuffer_rgba());
     }
 }

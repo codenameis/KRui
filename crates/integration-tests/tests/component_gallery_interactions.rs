@@ -8,6 +8,19 @@
 
 use krui::*;
 
+fn assert_overlay_open_transition_zero_relayout(tree: &mut ViewTree, open: Signal<bool>) {
+    let rel_open = tree.relayout_passes();
+    open.set(true);
+    let _ = tree.tick_transitions(0.08);
+    let _ = tree.build_paint_scene(400, 260);
+    assert_eq!(tree.relayout_passes() - rel_open, 0);
+    assert!(tree.active_transition_count() >= 2);
+    let mid_dlg = tree.node_effective_paint(find_id(tree, "dlg")).unwrap();
+    assert!(mid_dlg.opacity > 0.05 && mid_dlg.opacity < 0.98);
+    let _ = tree.tick_transitions(0.45);
+    assert_eq!(tree.active_transition_count(), 0);
+}
+
 fn find_id(tree: &ViewTree, id: &str) -> NodeId {
     tree.find_by_id(id)
         .unwrap_or_else(|| panic!("expected element `#{id}`"))
@@ -350,16 +363,7 @@ fn overlay_open_and_close_transitions_run_zero_relayout_and_allow_passthrough() 
     assert_eq!(t1, Some(find_id(&tree, "under-btn")));
     assert_eq!(t2, Some(find_id(&tree, "under-btn")));
 
-    let rel_open = tree.relayout_passes();
-    open.set(true);
-    let _ = tree.tick_transitions(0.08);
-    let _ = tree.build_paint_scene(400, 260);
-    assert_eq!(tree.relayout_passes() - rel_open, 0);
-    assert!(tree.active_transition_count() >= 2);
-    let mid_dlg = tree.node_effective_paint(find_id(&tree, "dlg")).unwrap();
-    assert!(mid_dlg.opacity > 0.05 && mid_dlg.opacity < 0.98);
-    let _ = tree.tick_transitions(0.45);
-    assert_eq!(tree.active_transition_count(), 0);
+    assert_overlay_open_transition_zero_relayout(&mut tree, open);
 
     let rel_close = tree.relayout_passes();
     open.set(false);

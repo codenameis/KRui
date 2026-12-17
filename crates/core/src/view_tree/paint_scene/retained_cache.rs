@@ -2,7 +2,10 @@
 
 use crate::scene::{CanvasRedrawMode, DrawPrimitive, PaintScene};
 use crate::view_tree::paint::{intersect_rects, NodePaintFrame};
-use crate::view_tree::stacking::{creates_stacking_context, is_top_layer_node, StackEnv};
+use crate::view_tree::paint_scene::slot_patch::PaintSlotRecord;
+use crate::view_tree::stacking::{
+    creates_stacking_context, is_top_layer_node, StackEnv, StackingNodeRole,
+};
 use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
 use krui_style::{Affine2, Color, DisplayMode, PositionMode};
 use std::collections::HashMap;
@@ -47,10 +50,10 @@ impl SubtreeEnvKey {
         if env.parent_is_flex_or_grid {
             flags_bits |= FLAG_PARENT_FLEX_GRID;
         }
-        if env.any_top_layer {
+        if env.scene_flags.any_top_layer {
             flags_bits |= FLAG_ANY_TOP_LAYER;
         }
-        if env.any_neg_z {
+        if env.scene_flags.any_neg_z {
             flags_bits |= FLAG_ANY_NEG_Z;
         }
         Some(Self {
@@ -228,29 +231,43 @@ pub(crate) fn try_replay_cached_subtree(
     true
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum CaptureEntryKind {
+    StackingContext,
+    NonStackingSubtree,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SubtreeCaptureSpan {
+    pub(crate) node_id: NodeId,
+    pub(crate) kind: CaptureEntryKind,
+    pub(crate) start_len: usize,
+    pub(crate) queues_clean: bool,
+}
+
 pub(crate) fn finish_subtree_capture(
     inner: &mut ViewTreeInner,
-    node_id: NodeId,
     env: &StackEnv,
-    is_sc_entry: bool,
-    start_len: usize,
-    queues_clean: bool,
+    capture: SubtreeCaptureSpan,
     scene: &PaintScene,
 ) {
     let scope_reusable = inner.dirty.pop_capture_scope();
-    let child_len = inner.node(node_id).map_or(0, |n| n.children.len());
-    if let Some(node) = inner.node_mut(node_id) {
+    let child_len = inner.node(capture.node_id).map_or(0, |n| n.children.len());
+    if let Some(node) = inner.node_mut(capture.node_id) {
         node.set_subtree_paint_dirty(false);
     }
-    if child_len == 0 || !queues_clean || !scope_reusable {
-        if !queues_clean {
+    if child_len == 0 || !capture.queues_clean || !scope_reusable {
+        if !capture.queues_clean {
             inner.dirty.mark_current_capture_unreusable();
         }
         return;
     }
+    let is_sc_entry = matches!(capture.kind, CaptureEntryKind::StackingContext);
     if let Some(env_key) = SubtreeEnvKey::from_env(inner, env, is_sc_entry) {
-        let slice = &scene.primitives[start_len..];
-        inner.dirty.insert_cached_subtree(node_id, env_key, slice);
+        let slice = &scene.primitives[capture.start_len..];
+        inner
+            .dirty
+            .insert_cached_subtree(capture.node_id, env_key, slice);
     }
 }
 
@@ -274,7 +291,7 @@ pub(crate) fn subtree_culled_by_viewport(
             node.style.layout.position,
             PositionMode::Fixed | PositionMode::Sticky
         )
-        || (env.any_top_layer && is_top_layer_node(inner, node_id))
+        || (env.scene_flags.any_top_layer && is_top_layer_node(inner, node_id))
     {
         return false;
     }
@@ -306,13 +323,12 @@ pub(crate) fn node_creates_sc(
     let n = inner.node(node_id)?;
     let is_root = inner.dom.roots().contains(&node_id);
     let is_tl = is_top_layer_node(inner, node_id);
-    Some(creates_stacking_context(
-        n,
-        &n.style.paint,
-        is_root,
-        is_tl,
-        parent_is_fg,
-    ))
+    let role = if is_root || is_tl {
+        StackingNodeRole::RootOrTopLayer
+    } else {
+        StackingNodeRole::for_child(parent_is_fg)
+    };
+    Some(creates_stacking_context(n, &n.style.paint, role))
 }
 
 pub(crate) fn sync_node_stacking_counters_inner(inner: &mut ViewTreeInner, id: NodeId) {
@@ -329,8 +345,7 @@ pub(crate) fn record_node_slot_if_active(
     inner: &mut ViewTreeInner,
     frame: &NodePaintFrame,
     env: &StackEnv,
-    start_len: usize,
-    end_len: usize,
+    (start_len, end_len): (usize, usize),
     is_sc: bool,
     scene: &PaintScene,
 ) {
@@ -348,14 +363,15 @@ pub(crate) fn record_node_slot_if_active(
     {
         return;
     }
-    inner.dirty.record_paint_slot_if_bounding(
-        frame.node_id,
-        (start_len, end_len - start_len),
-        *env,
+    inner.dirty.record_paint_slot_if_bounding(PaintSlotRecord {
+        node_id: frame.node_id,
+        range: (start_len, end_len - start_len),
+        env: *env,
         is_sc,
         slice,
-        (inner.style.scale_factor(), (scene.width, scene.height)),
-    );
+        scale: inner.style.scale_factor(),
+        viewport: (scene.width, scene.height),
+    });
 }
 
 #[cfg(test)]
@@ -395,8 +411,10 @@ mod tests {
             opacity: 1.0,
             inherited_color: None,
             parent_is_flex_or_grid: true,
-            any_top_layer: false,
-            any_neg_z: false,
+            scene_flags: crate::view_tree::stacking::SceneFastFlags {
+                any_top_layer: false,
+                any_neg_z: false,
+            },
             parent_3d: None,
         };
         SubtreeEnvKey::from_env(&tree.inner.borrow(), &env, false).expect("sibling env key")

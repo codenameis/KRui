@@ -113,14 +113,19 @@ impl WebMount {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct CanvasMeta {
+    pub(crate) draw: Option<CanvasDraw>,
+    pub(crate) dirty: bool,
+    pub(crate) watcher: Option<krui_signals::Effect>,
+}
+
 pub(crate) struct NodeMeta {
     pub(crate) parent: Option<DomNodeId>,
     pub(crate) children: Vec<DomNodeId>,
     pub(crate) anchor_mounted: Vec<DomNodeId>,
     pub(crate) anchor_cleanup: Option<Rc<dyn Fn()>>,
-    pub(crate) canvas_draw: Option<CanvasDraw>,
-    pub(crate) canvas_dirty: bool,
-    pub(crate) canvas_watcher: Option<krui_signals::Effect>,
+    pub(crate) canvas: CanvasMeta,
     pub(crate) is_value_control: bool,
     pub(crate) html_id: Option<String>,
     pub(crate) paint_translate: [f32; 3],
@@ -135,9 +140,7 @@ impl Default for NodeMeta {
             children: Vec::new(),
             anchor_mounted: Vec::new(),
             anchor_cleanup: None,
-            canvas_draw: None,
-            canvas_dirty: false,
-            canvas_watcher: None,
+            canvas: CanvasMeta::default(),
             is_value_control: false,
             html_id: None,
             paint_translate: [0.0, 0.0, 0.0],
@@ -343,7 +346,6 @@ impl WebDomTree {
         &mut self,
         id: DomNodeId,
         parent: Option<DomNodeId>,
-        _tag: &str,
         is_value_control: bool,
         html_id: Option<&str>,
     ) {
@@ -355,9 +357,7 @@ impl WebDomTree {
                 children: Vec::new(),
                 anchor_mounted: Vec::new(),
                 anchor_cleanup: None,
-                canvas_draw: None,
-                canvas_dirty: false,
-                canvas_watcher: None,
+                canvas: CanvasMeta::default(),
                 is_value_control,
                 html_id: html_id.map(str::to_string),
                 paint_translate: [0.0, 0.0, 0.0],
@@ -484,7 +484,7 @@ impl WebDomTree {
             }
             for &nid in &subtree {
                 if let Some(meta) = guard.nodes.remove(&nid) {
-                    if let Some(watcher) = meta.canvas_watcher {
+                    if let Some(watcher) = meta.canvas.watcher {
                         watchers_to_dispose.push(watcher);
                     }
                     if let Some(cleanup) = meta.anchor_cleanup {

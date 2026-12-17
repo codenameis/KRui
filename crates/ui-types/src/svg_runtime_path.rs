@@ -220,11 +220,17 @@ fn append_quad_or_arc_segment(c: &mut PathCursor, seg: SvgSeg, out: &mut Vec<Pat
             out.push(endpoint_arc_to_center(
                 c.cur,
                 p,
-                rx,
-                ry,
-                x_axis_rotation,
-                large_arc,
-                sweep,
+                SvgArcGeom {
+                    rx_raw: rx,
+                    ry_raw: ry,
+                    x_rot_deg: x_axis_rotation,
+                    flags: match (large_arc, sweep) {
+                        (false, false) => SvgArcFlags::SmallCcw,
+                        (false, true) => SvgArcFlags::SmallCw,
+                        (true, false) => SvgArcFlags::LargeCcw,
+                        (true, true) => SvgArcFlags::LargeCw,
+                    },
+                },
             ));
             c.cur = p;
             (c.last_cubic_ctrl, c.last_quad_ctrl) = (None, None);
@@ -233,15 +239,44 @@ fn append_quad_or_arc_segment(c: &mut PathCursor, seg: SvgSeg, out: &mut Vec<Pat
     }
 }
 
-fn endpoint_arc_to_center(
-    (x1, y1): (f64, f64),
-    (x2, y2): (f64, f64),
+#[derive(Clone, Copy)]
+enum SvgArcFlags {
+    SmallCcw,
+    SmallCw,
+    LargeCcw,
+    LargeCw,
+}
+
+impl SvgArcFlags {
+    fn is_large(self) -> bool {
+        matches!(self, Self::LargeCcw | Self::LargeCw)
+    }
+
+    fn is_sweep(self) -> bool {
+        matches!(self, Self::SmallCw | Self::LargeCw)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SvgArcGeom {
     rx_raw: f64,
     ry_raw: f64,
     x_rot_deg: f64,
-    large_arc: bool,
-    sweep: bool,
+    flags: SvgArcFlags,
+}
+
+fn endpoint_arc_to_center(
+    (x1, y1): (f64, f64),
+    (x2, y2): (f64, f64),
+    geom: SvgArcGeom,
 ) -> PathSegment {
+    let SvgArcGeom {
+        rx_raw,
+        ry_raw,
+        x_rot_deg,
+        flags,
+    } = geom;
+    let sweep = flags.is_sweep();
     let (mut rx, mut ry) = (rx_raw.abs(), ry_raw.abs());
     if ((x1 - x2).abs() < 1e-9 && (y1 - y2).abs() < 1e-9) || rx < 1e-9 || ry < 1e-9 {
         return PathSegment::LineTo(x2 as f32, y2 as f32);
@@ -260,7 +295,7 @@ fn endpoint_arc_to_center(
     let (rx2, ry2) = (rx * rx, ry * ry);
     let num = (rx2 * ry2 - rx2 * y1p * y1p - ry2 * x1p * x1p).max(0.0);
     let den = (rx2 * y1p * y1p + ry2 * x1p * x1p).max(1e-18);
-    let coef = if large_arc == sweep { -1.0 } else { 1.0 } * (num / den).sqrt();
+    let coef = if flags.is_large() == sweep { -1.0 } else { 1.0 } * (num / den).sqrt();
     let (cxp, cyp) = (coef * (rx * y1p / ry), coef * (-ry * x1p / rx));
     let cx = cos_p * cxp - sin_p * cyp + (x1 + x2) * 0.5;
     let cy = sin_p * cxp + cos_p * cyp + (y1 + y2) * 0.5;

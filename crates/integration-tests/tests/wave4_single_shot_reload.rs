@@ -18,9 +18,8 @@ struct TempDirGuard(PathBuf);
 
 impl TempDirGuard {
     fn new(tag: &str) -> Self {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
             "krui_wave4_{tag}_{}_{}",
             std::process::id(),
@@ -97,6 +96,12 @@ impl BridgeTestClient {
             }
         }
     }
+
+    fn wait_readable(&self, timeout: Duration) {
+        if self.buf.is_empty() {
+            let _ = krui_preview::protocol::wait_stream_readable(&self.stream, timeout);
+        }
+    }
 }
 
 fn pump_studio_until<F>(
@@ -114,7 +119,7 @@ fn pump_studio_until<F>(
         if cond(client) {
             return;
         }
-        std::thread::sleep(Duration::from_millis(4));
+        client.wait_readable(Duration::from_millis(4));
     }
     panic!("Timed out waiting for standalone studio condition");
 }

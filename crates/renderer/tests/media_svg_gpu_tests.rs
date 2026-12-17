@@ -62,6 +62,7 @@ fn make_sampleable_target(
             | wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
     (tex, view)
@@ -81,15 +82,15 @@ fn readback_gpu_texture(ctx: &GpuContext, tex: &wgpu::Texture, w: u32, h: u32) -
         .device()
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     enc.copy_texture_to_buffer(
-        wgpu::ImageCopyTexture {
+        wgpu::TexelCopyTextureInfo {
             texture: tex,
             mip_level: 0,
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
         },
-        wgpu::ImageCopyBuffer {
+        wgpu::TexelCopyBufferInfo {
             buffer: &staging,
-            layout: wgpu::ImageDataLayout {
+            layout: wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(bytes_per_row),
                 rows_per_image: Some(h),
@@ -104,8 +105,8 @@ fn readback_gpu_texture(ctx: &GpuContext, tex: &wgpu::Texture, w: u32, h: u32) -
     ctx.queue().submit(std::iter::once(enc.finish()));
     let slice = staging.slice(..);
     slice.map_async(wgpu::MapMode::Read, |_| {});
-    ctx.device().poll(wgpu::Maintain::Wait);
-    let data = slice.get_mapped_range().to_vec();
+    let _ = ctx.device().poll(wgpu::PollType::wait_indefinitely());
+    let data = slice.get_mapped_range().expect("staging readback").to_vec();
     staging.unmap();
     data
 }

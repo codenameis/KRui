@@ -1,7 +1,0 @@
-{
-  "failed_rule": "ARCH-001",
-  "defect_type": "cross_workspace_stop_hook_contradictory_spec",
-  "reproduction_command": "archgate boundary --diff",
-  "observed": "Stop hook from ArchGate/.agents/hooks.json ran against KRui and blocked on 87 pre-existing uncommitted boundary issues (starting with ARCH-001 at apps/showcase/src/bin/krui-showcase-wasm.rs:10 and including crates/core/src/view_tree/mod.rs:1, which is required by crates/integration-tests/tests/probe_and_bench_gates.rs).",
-  "expected": "Mode A (Standalone Zero-Footprint) harness cleanup in KRui should complete without modifying unrelated pre-existing Rust files or violating KRui's probe_and_bench_gates.rs test invariants."
-}

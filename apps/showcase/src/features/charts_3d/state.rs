@@ -4,7 +4,7 @@ use crate::services::{
     Chart3dCameraPreset, Chart3dColormapKind, Chart3dModeKind, ShowcaseChartDataService,
 };
 use krui::charts::CameraPreset3d;
-use krui::*;
+use krui::{state_holder, Signal};
 use std::sync::Arc;
 
 #[state_holder]

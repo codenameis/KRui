@@ -191,7 +191,17 @@ fn emit_rect(attrs: &[(String, String)], paint: SvgPaintState, ops: &mut Vec<Svg
     let rx = find_attr(attrs, "rx").and_then(|v| parse_svg_length(v).ok());
     let ry = find_attr(attrs, "ry").and_then(|v| parse_svg_length(v).ok());
     let radius = rx.or(ry).unwrap_or(0.0).max(0.0);
-    push_svg_rect_ops(ops, x, y, w, h, radius, paint);
+    push_svg_rect_ops(
+        ops,
+        krui_style::LayoutRect {
+            x,
+            y,
+            width: w,
+            height: h,
+        },
+        radius,
+        paint,
+    );
 }
 
 fn emit_circle(attrs: &[(String, String)], paint: SvgPaintState, ops: &mut Vec<SvgVectorOp>) {

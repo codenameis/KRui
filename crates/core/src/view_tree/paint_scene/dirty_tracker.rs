@@ -1,16 +1,17 @@
 //! Encapsulated dirty flags, damage tracker, retained subtree cache, paint slots, and stacking counters.
 
 use crate::scene::{
-    DrawPrimitive, FrameDamageOutput, PaintScene, SceneBuildPerfStats, ScrollShiftHint,
+    DrawPrimitive, FrameDamageOutput, PaintScene, SceneBuildPerfStats, SceneBuildPhaseTimings,
+    ScrollShiftHint,
 };
-use crate::view_tree::clip_shape::{ClipState, LocalClipLayer};
 use crate::view_tree::paint_scene::damage_tracker::DamageTracker;
 use crate::view_tree::paint_scene::retained_cache::{RetainedPaintCache, SubtreeEnvKey};
-use crate::view_tree::paint_scene::slot_patch::{PaintSlot, PaintSlotTable, ScrollContainerSlot};
-use crate::view_tree::stacking::StackEnv;
+use crate::view_tree::paint_scene::slot_patch::{
+    PaintSlot, PaintSlotRecord, PaintSlotTable, ScrollContainerRecord, ScrollContainerSlot,
+};
 use crate::view_tree::NodeId;
 use krui_layout::LayoutRect;
-use krui_style::{Affine2, Color, DamageRect, DamageTrackingMode, ScrollbarWidth};
+use krui_style::{Color, DamageRect, DamageTrackingMode};
 
 const MAX_PAINT_ONLY_DIRTY_NODES: usize = 256;
 
@@ -29,14 +30,21 @@ pub(crate) struct StackingCounterDelta {
     pub(crate) neg_z: i32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PaintDirtyLevel {
+    #[default]
+    Clean,
+    PaintOnly,
+    FullStructure,
+}
+
 /// Consolidated incremental dirty, damage, cache, slot, and stacking-counter state owned by `ViewTreeInner`.
 #[derive(Default)]
 pub(crate) struct DirtyTracker {
     damage: DamageTracker,
     live_dialog_count: u32,
     live_neg_z_count: u32,
-    paint_dirty_flag: bool,
-    scene_structure_dirty: bool,
+    paint_dirty: PaintDirtyLevel,
     tooltip_drawn_last_frame: bool,
     a11y_sync: A11ySyncState,
     dirty_paint_only_nodes: Vec<NodeId>,
@@ -45,6 +53,8 @@ pub(crate) struct DirtyTracker {
     retained_cache: RetainedPaintCache,
     paint_slots: PaintSlotTable,
     perf_stats: SceneBuildPerfStats,
+    pending_restyle_us: u64,
+    last_phase_timings: SceneBuildPhaseTimings,
     scratch_scene: Option<PaintScene>,
     subtree_visual_bounds: Vec<LayoutRect>,
     unseeded_transition_nodes: Vec<NodeId>,
@@ -55,8 +65,7 @@ impl DirtyTracker {
     pub(crate) fn reset(&mut self) {
         self.live_dialog_count = 0;
         self.live_neg_z_count = 0;
-        self.paint_dirty_flag = true;
-        self.scene_structure_dirty = true;
+        self.paint_dirty = PaintDirtyLevel::FullStructure;
         self.dirty_paint_only_nodes.clear();
         self.pending_scroll_shift = None;
         self.retained_cache.invalidate_all();
@@ -70,12 +79,12 @@ impl DirtyTracker {
 
     #[inline]
     pub(crate) fn is_paint_dirty(&self) -> bool {
-        self.paint_dirty_flag
+        self.paint_dirty != PaintDirtyLevel::Clean
     }
 
     #[inline]
     pub(crate) fn is_scene_structure_dirty(&self) -> bool {
-        self.scene_structure_dirty
+        self.paint_dirty == PaintDirtyLevel::FullStructure
     }
 
     #[inline]
@@ -156,15 +165,13 @@ impl DirtyTracker {
     }
 
     pub(crate) fn clear_after_frame(&mut self) {
-        self.paint_dirty_flag = false;
-        self.scene_structure_dirty = false;
+        self.paint_dirty = PaintDirtyLevel::Clean;
         self.dirty_paint_only_nodes.clear();
         self.pending_scroll_shift = None;
     }
 
     pub(crate) fn mark_full_dirty(&mut self) {
-        self.paint_dirty_flag = true;
-        self.scene_structure_dirty = true;
+        self.paint_dirty = PaintDirtyLevel::FullStructure;
         self.a11y_sync = A11ySyncState::Dirty;
         self.pending_scroll_shift = None;
         self.dirty_paint_only_nodes.clear();
@@ -173,19 +180,19 @@ impl DirtyTracker {
 
     #[inline]
     pub(crate) fn mark_restyle_paint_dirty(&mut self) {
-        self.paint_dirty_flag = true;
+        if self.paint_dirty == PaintDirtyLevel::Clean {
+            self.paint_dirty = PaintDirtyLevel::PaintOnly;
+        }
     }
 
     pub(crate) fn mark_hover_tooltip_dirty(&mut self, has_active_tooltip_target: bool) {
         if self.tooltip_drawn_last_frame || has_active_tooltip_target {
-            self.paint_dirty_flag = true;
-            self.scene_structure_dirty = true;
+            self.paint_dirty = PaintDirtyLevel::FullStructure;
         }
     }
 
     pub(crate) fn mark_node_structure_dirty(&mut self, id: NodeId) {
-        self.paint_dirty_flag = true;
-        self.scene_structure_dirty = true;
+        self.paint_dirty = PaintDirtyLevel::FullStructure;
         self.a11y_sync = A11ySyncState::Dirty;
         self.pending_scroll_shift = None;
         self.retained_cache.remove_node(id);
@@ -207,16 +214,16 @@ impl DirtyTracker {
     }
 
     pub(crate) fn mark_node_paint_only_dirty(&mut self, id: NodeId) {
-        self.paint_dirty_flag = true;
-        self.pending_scroll_shift = None;
-        if self.scene_structure_dirty {
+        if self.paint_dirty == PaintDirtyLevel::FullStructure {
             return;
         }
+        self.paint_dirty = PaintDirtyLevel::PaintOnly;
+        self.pending_scroll_shift = None;
         if !self.dirty_paint_only_nodes.contains(&id) {
             if self.dirty_paint_only_nodes.len() < MAX_PAINT_ONLY_DIRTY_NODES {
                 self.dirty_paint_only_nodes.push(id);
             } else {
-                self.scene_structure_dirty = true;
+                self.paint_dirty = PaintDirtyLevel::FullStructure;
                 self.dirty_paint_only_nodes.clear();
             }
         }
@@ -228,15 +235,17 @@ impl DirtyTracker {
         delta_scroll_x: f32,
         delta_scroll_y: f32,
     ) {
-        self.paint_dirty_flag = true;
+        if self.paint_dirty == PaintDirtyLevel::Clean {
+            self.paint_dirty = PaintDirtyLevel::PaintOnly;
+        }
         if !delta_scroll_x.is_finite()
             || !delta_scroll_y.is_finite()
-            || self.scene_structure_dirty
+            || self.paint_dirty == PaintDirtyLevel::FullStructure
             || !self.dirty_paint_only_nodes.is_empty()
         {
             self.pending_scroll_shift = None;
             if !delta_scroll_x.is_finite() || !delta_scroll_y.is_finite() {
-                self.scene_structure_dirty = true;
+                self.paint_dirty = PaintDirtyLevel::FullStructure;
             }
             return;
         }
@@ -249,7 +258,7 @@ impl DirtyTracker {
             }
             _ => {
                 self.pending_scroll_shift = None;
-                self.scene_structure_dirty = true;
+                self.paint_dirty = PaintDirtyLevel::FullStructure;
             }
         }
     }
@@ -315,58 +324,27 @@ impl DirtyTracker {
         self.paint_slots.scroll_slot(id)
     }
 
-    pub(crate) fn record_paint_slot_if_bounding(
-        &mut self,
-        node_id: NodeId,
-        (start, len): (usize, usize),
-        env: StackEnv,
-        is_sc: bool,
-        slice: &[DrawPrimitive],
-        (scale, vp): (f32, (u32, u32)),
-    ) {
+    pub(crate) fn record_paint_slot_if_bounding(&mut self, rec: PaintSlotRecord<'_>) {
         if !matches!(self.damage.mode(), DamageTrackingMode::BoundingRects { .. }) {
             return;
         }
-        self.paint_slots
-            .record_slot(node_id, start, len, env, is_sc, slice, scale, vp);
+        self.paint_slots.record_slot(rec);
     }
 
-    pub(crate) fn record_scroll_container(
-        &mut self,
-        node_id: NodeId,
-        (next_clip, local_clip): (ClipState, Option<LocalClipLayer>),
-        (world_rect, affine, opacity): (LayoutRect, Affine2, f32),
-        flags: (bool, bool, bool),
-        prim_range: (usize, usize),
-        (scrollbar_width, scale, vp): (ScrollbarWidth, f32, (u32, u32)),
-    ) {
-        self.paint_slots.record_scroll_container(
-            node_id,
-            next_clip,
-            local_clip,
-            world_rect,
-            affine,
-            opacity,
-            flags,
-            prim_range,
-            scrollbar_width,
-            scale,
-            vp,
-        );
+    pub(crate) fn record_scroll_container(&mut self, rec: ScrollContainerRecord) {
+        self.paint_slots.record_scroll_container(rec);
     }
 
     pub(crate) fn splice_damage_snapshot_range(
         &mut self,
-        start: usize,
-        old_len: usize,
+        range: (usize, usize),
         patched: &[DrawPrimitive],
         scale: f32,
-        phys_w: u32,
-        phys_h: u32,
+        phys_size: (u32, u32),
     ) {
         if !self
             .damage
-            .splice_snapshot_range(start, old_len, patched, scale, phys_w, phys_h)
+            .splice_snapshot_range(range, patched, scale, phys_size)
         {
             self.damage.invalidate_full();
         }
@@ -415,6 +393,28 @@ impl DirtyTracker {
     #[inline]
     pub(crate) fn reset_perf_stats(&mut self) {
         self.perf_stats = SceneBuildPerfStats::default();
+        self.pending_restyle_us = 0;
+        self.last_phase_timings = SceneBuildPhaseTimings::default();
+    }
+
+    #[inline]
+    pub(crate) fn add_restyle_us(&mut self, us: u64) {
+        self.pending_restyle_us = self.pending_restyle_us.saturating_add(us);
+    }
+
+    #[inline]
+    pub(crate) fn take_pending_restyle_us(&mut self) -> u64 {
+        std::mem::take(&mut self.pending_restyle_us)
+    }
+
+    #[inline]
+    pub(crate) fn set_last_phase_timings(&mut self, timings: SceneBuildPhaseTimings) {
+        self.last_phase_timings = timings;
+    }
+
+    #[inline]
+    pub(crate) fn last_phase_timings(&self) -> SceneBuildPhaseTimings {
+        self.last_phase_timings
     }
 
     #[inline]

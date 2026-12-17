@@ -3,14 +3,15 @@
 use std::rc::Rc;
 
 use crate::calc_expr::CssDimValue;
-use crate::computed_style::{AnimationLonghands, ComputedNodeStyle, TransitionLonghands};
+use crate::computed_style::{ComputedNodeStyle, DeferredDims};
 use krui_style::{
     AlignItems, AnimationListRef, BoxSizing, Color, ColorScheme, ContainIntrinsicSize,
     ContentVisibility, CornerRadii, CssFilterEffect, CursorStyle, DisplayMode, Edges,
     FlexDirection, FontFamilyStack, FontVariationList, GridAutoFlow, GridLinePair, GridTrackList,
     JustifyContent, LineHeight, ObjectFit, OverflowMode, OverflowWrapMode, PositionMode,
-    ScrollbarWidth, ShadowStack, StandaloneTransform, TextAlign, TextBoxEdge, TextBoxTrim,
-    TextDirection, TransformListRef, TransitionSpec, UserSelect, WhiteSpaceMode, WordBreakMode,
+    ScrollbarWidth, ShadowStack, StandaloneTransform, TextAlign, TextAlignOrigin, TextBoxEdge,
+    TextBoxTrim, TextDirection, TransformListRef, TransitionSpec, UserSelect, WhiteSpaceMode,
+    WordBreakMode,
 };
 
 /// Returns `true` if `prop` inherits by default in CSS (used by `unset` and IACVT fallback).
@@ -93,13 +94,65 @@ pub(crate) fn reset_single_property(
 }
 
 fn reset_prop_to_initial(prop: &str, default_display: DisplayMode, style: &mut ComputedNodeStyle) {
-    if reset_layout_initial(prop, default_display, style) {
-        return;
-    }
-    if reset_paint_initial(prop, style) {
+    if reset_deferred_layout_initial(prop, style)
+        || reset_layout_initial(prop, default_display, style)
+        || reset_paint_initial(prop, style)
+    {
         return;
     }
     reset_text_initial(prop, style);
+}
+
+fn reset_deferred_layout_initial(prop: &str, style: &mut ComputedNodeStyle) -> bool {
+    let apply_dim = |def: &mut DeferredDims| -> bool {
+        match prop {
+            "width" | "inline-size" => def.width = CssDimValue::Auto,
+            "height" | "block-size" => def.height = CssDimValue::Auto,
+            "min-width" | "min-inline-size" => def.min_width = CssDimValue::Auto,
+            "min-height" | "min-block-size" => def.min_height = CssDimValue::Auto,
+            "max-width" | "max-inline-size" => def.max_width = CssDimValue::None,
+            "max-height" | "max-block-size" => def.max_height = CssDimValue::None,
+            "flex-basis" => def.flex_basis = CssDimValue::Auto,
+            "inset" => def.inset = [const { CssDimValue::Auto }; 4],
+            "top" => def.inset[0] = CssDimValue::Auto,
+            "right" => def.inset[1] = CssDimValue::Auto,
+            "bottom" => def.inset[2] = CssDimValue::Auto,
+            "left" => def.inset[3] = CssDimValue::Auto,
+            "margin" => def.margin = [const { CssDimValue::Px(0.0) }; 4],
+            "padding" => def.padding = [const { CssDimValue::Px(0.0) }; 4],
+            _ => return false,
+        }
+        true
+    };
+    if prop == "padding" {
+        style.layout.padding_explicit = false;
+    }
+    if let Some(def) = style.deferred.as_deref_mut() {
+        return apply_dim(def);
+    }
+    matches!(
+        prop,
+        "width"
+            | "inline-size"
+            | "height"
+            | "block-size"
+            | "min-width"
+            | "min-inline-size"
+            | "min-height"
+            | "min-block-size"
+            | "max-width"
+            | "max-inline-size"
+            | "max-height"
+            | "max-block-size"
+            | "flex-basis"
+            | "inset"
+            | "top"
+            | "right"
+            | "bottom"
+            | "left"
+            | "margin"
+            | "padding"
+    )
 }
 
 fn reset_layout_initial(
@@ -126,13 +179,6 @@ fn reset_layout_initial(
             style.layout.has_z_index = false;
         }
         "aspect-ratio" => style.layout.aspect_ratio = None,
-        "width" | "inline-size" => style.deferred.width = CssDimValue::Auto,
-        "height" | "block-size" => style.deferred.height = CssDimValue::Auto,
-        "min-width" | "min-inline-size" => style.deferred.min_width = CssDimValue::Auto,
-        "min-height" | "min-block-size" => style.deferred.min_height = CssDimValue::Auto,
-        "max-width" | "max-inline-size" => style.deferred.max_width = CssDimValue::None,
-        "max-height" | "max-block-size" => style.deferred.max_height = CssDimValue::None,
-        "flex-basis" => style.deferred.flex_basis = CssDimValue::Auto,
         "flex-grow" => style.layout.flex_grow = 0.0,
         "flex-shrink" => style.layout.flex_shrink = 1.0,
         "flex-direction" => {
@@ -152,16 +198,6 @@ fn reset_layout_initial(
         }
         "row-gap" => style.layout.row_gap = None,
         "column-gap" => style.layout.column_gap = None,
-        "inset" => style.deferred.inset = [const { CssDimValue::Auto }; 4],
-        "top" => style.deferred.inset[0] = CssDimValue::Auto,
-        "right" => style.deferred.inset[1] = CssDimValue::Auto,
-        "bottom" => style.deferred.inset[2] = CssDimValue::Auto,
-        "left" => style.deferred.inset[3] = CssDimValue::Auto,
-        "margin" => style.deferred.margin = [const { CssDimValue::Px(0.0) }; 4],
-        "padding" => {
-            style.deferred.padding = [const { CssDimValue::Px(0.0) }; 4];
-            style.layout.padding_explicit = false;
-        }
         "grid-template-columns" => style.layout.grid_template_columns = GridTrackList::EMPTY,
         "grid-template-rows" => style.layout.grid_template_rows = GridTrackList::EMPTY,
         "grid-auto-flow" => style.layout.grid_auto_flow = GridAutoFlow::Row,
@@ -238,11 +274,11 @@ fn reset_paint_initial(prop: &str, style: &mut ComputedNodeStyle) -> bool {
         "clip-path" => style.paint.clip_path = None,
         "transition" => {
             style.paint.transition = TransitionSpec::NONE;
-            style.transition_lh = TransitionLonghands::default();
+            style.transition_lh = None;
         }
         "animation" => {
             style.paint.animations = AnimationListRef::Empty;
-            style.animation_lh = AnimationLonghands::default();
+            style.animation_lh = None;
         }
         "cursor" => {
             style.paint.cursor = CursorStyle::Auto;
@@ -294,7 +330,7 @@ fn reset_text_initial(prop: &str, style: &mut ComputedNodeStyle) {
         }
         "text-align" => {
             style.text.text_align = TextAlign::Left;
-            style.text.text_align_explicit = false;
+            style.text.text_align_origin = TextAlignOrigin::Default;
             style.inherited.text.text_align = None;
         }
         "direction" => {
@@ -362,7 +398,7 @@ fn copy_prop_from(prop: &str, src: &ComputedNodeStyle, dst: &mut ComputedNodeSty
         }
         "text-align" => {
             dst.text.text_align = src.text.text_align;
-            dst.text.text_align_explicit = src.text.text_align_explicit;
+            dst.text.text_align_origin = src.text.text_align_origin;
             dst.inherited.text.text_align = src.inherited.text.text_align;
         }
         "direction" => {
@@ -389,10 +425,10 @@ fn copy_prop_from(prop: &str, src: &ComputedNodeStyle, dst: &mut ComputedNodeSty
             dst.paint.border_color = src.paint.border_color;
             dst.paint.border_side_colors = src.paint.border_side_colors;
         }
-        "width" => dst.deferred.width = src.deferred.width.clone(),
-        "height" => dst.deferred.height = src.deferred.height.clone(),
-        "padding" => dst.deferred.padding = src.deferred.padding.clone(),
-        "margin" => dst.deferred.margin = src.deferred.margin.clone(),
+        "width" => dst.deferred_mut().width = src.inherited_width_dim(),
+        "height" => dst.deferred_mut().height = src.inherited_height_dim(),
+        "padding" => dst.deferred_mut().padding = src.inherited_padding_dims(),
+        "margin" => dst.deferred_mut().margin = src.inherited_margin_dims(),
         "display" => {
             dst.layout.display = src.layout.display;
             dst.layout.display_explicit_flex = src.layout.display_explicit_flex;

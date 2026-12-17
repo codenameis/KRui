@@ -149,7 +149,7 @@ impl DomStore {
     pub(crate) fn set_cached_text_layout(
         &mut self,
         id: NodeId,
-        shaped: ShapedTextLayout,
+        shaped: std::sync::Arc<ShapedTextLayout>,
         shaped_key: u64,
     ) {
         let already_cached = self
@@ -161,9 +161,10 @@ impl DomStore {
         }
         let inserted_new = if let Some(node) = self.node_mut(id) {
             let was_none = node.cached_text_layout.is_none();
-            node.cached_text_layout = Some(Box::new(shaped));
+            node.cached_text_layout = Some(shaped);
             node.last_shaped_key = shaped_key;
             node.set_text_dirty(false);
+            node.set_text_cache_recent(true);
             was_none
         } else {
             false
@@ -194,13 +195,35 @@ impl DomStore {
         }
     }
 
+    #[inline]
+    pub(crate) fn node_flags_quarantined(&self, id: NodeId) -> bool {
+        self.node(id).is_some_and(|n| n.is_quarantined())
+    }
+
+    pub(crate) fn clear_subtree_cached_text_layouts(&mut self, root: NodeId) {
+        let mut stack = vec![root];
+        let mut cleared = 0_usize;
+        while let Some(cur) = stack.pop() {
+            let Some(node) = self.node_mut(cur) else {
+                continue;
+            };
+            if node.cached_text_layout.take().is_some() {
+                cleared += 1;
+            }
+            node.last_shaped_key = 0;
+            stack.extend_from_slice(&node.children);
+        }
+        self.cached_text_layout_entries = self.cached_text_layout_entries.saturating_sub(cleared);
+    }
+
     fn evict_cached_text_layouts_to(&mut self, keep_at_most: usize, skip_idx: Option<usize>) {
         let len = self.nodes.len();
         if len == 0 || self.cached_text_layout_entries <= keep_at_most {
             return;
         }
         let mut checked = 0_usize;
-        while self.cached_text_layout_entries > keep_at_most && checked < len {
+        let max_checks = len.saturating_mul(2);
+        while self.cached_text_layout_entries > keep_at_most && checked < max_checks {
             let idx = self.text_layout_evict_cursor % len;
             self.text_layout_evict_cursor = idx + 1;
             checked += 1;
@@ -208,7 +231,12 @@ impl DomStore {
                 continue;
             }
             if let Some(n) = self.nodes.get_mut(idx) {
-                if n.cached_text_layout.take().is_some() {
+                if n.cached_text_layout.is_some() {
+                    if n.text_cache_recent() {
+                        n.set_text_cache_recent(false);
+                        continue;
+                    }
+                    n.cached_text_layout = None;
                     self.cached_text_layout_entries =
                         self.cached_text_layout_entries.saturating_sub(1);
                 }

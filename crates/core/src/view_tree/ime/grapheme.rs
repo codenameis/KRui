@@ -295,17 +295,27 @@ pub(crate) fn update_input_scroll_x(
     next.clamp(0.0, max_scroll)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct TextareaScrollMetrics {
+    pub(crate) line_top: f32,
+    pub(crate) line_height: f32,
+    pub(crate) measured_height: f32,
+}
+
 /// Clamps `<textarea>` `scroll_y` and, when `needs_caret_scroll` is `true`, scrolls minimally so the
 /// caret line `[line_top, line_top + line_height]` stays visible inside the inner content box.
 pub(crate) fn update_textarea_scroll_y(
     scroll_y: f32,
     needs_caret_scroll: bool,
-    line_top: f32,
-    line_height: f32,
-    measured_height: f32,
+    metrics: TextareaScrollMetrics,
     world_rect: LayoutRect,
     style: &CompiledStyle,
 ) -> f32 {
+    let TextareaScrollMetrics {
+        line_top,
+        line_height,
+        measured_height,
+    } = metrics;
     if world_rect.height <= 0.0 {
         return 0.0;
     }

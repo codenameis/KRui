@@ -34,15 +34,25 @@ pub(crate) fn compute_node_local_coords(
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct PointerEventMeta {
+    pub(crate) button: PointerButton,
+    pub(crate) click_count: u8,
+    pub(crate) mods: Mods,
+}
+
 pub(crate) fn build_pointer_event_for_node(
     inner: &ViewTreeInner,
     nid: NodeId,
     (x, y): (f32, f32),
     delta: (f32, f32),
-    button: PointerButton,
-    click_count: u8,
-    mods: Mods,
+    meta: PointerEventMeta,
 ) -> PointerEvent {
+    let PointerEventMeta {
+        button,
+        click_count,
+        mods,
+    } = meta;
     let (local_x, local_y) = compute_node_local_coords(inner, nid, x, y);
     PointerEvent {
         x,
@@ -206,6 +216,10 @@ impl ViewTree {
     }
 
     /// Dispatches a mouse button transition (`Primary`/`Middle`/`Secondary`/`Back`/`Forward`) with modifiers.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Public host adapter entry point accepts flat pointer button event fields"
+    )]
     pub fn dispatch_pointer_button(
         &mut self,
         x: f32,
@@ -263,8 +277,17 @@ impl ViewTree {
                         .interaction
                         .set_aux_button_capture(Some((nid, button)));
                 }
-                let ev =
-                    build_pointer_event_for_node(&inner, nid, (x, y), (0.0, 0.0), button, 1, mods);
+                let ev = build_pointer_event_for_node(
+                    &inner,
+                    nid,
+                    (x, y),
+                    (0.0, 0.0),
+                    PointerEventMeta {
+                        button,
+                        click_count: 1,
+                        mods,
+                    },
+                );
                 inner
                     .node(nid)
                     .is_some_and(|n| !n.is_disabled())
@@ -314,9 +337,11 @@ impl ViewTree {
                         id,
                         (x, y),
                         (0.0, 0.0),
-                        button,
-                        1,
-                        mods,
+                        PointerEventMeta {
+                            button,
+                            click_count: 1,
+                            mods,
+                        },
                     );
                     inner
                         .listeners(id)
@@ -486,9 +511,11 @@ fn dispatch_unconstrained_pointer_move(
                 nid,
                 (x, y),
                 delta,
-                PointerButton::Primary,
-                0,
-                mods,
+                PointerEventMeta {
+                    button: PointerButton::Primary,
+                    click_count: 0,
+                    mods,
+                },
             );
             inner
                 .listeners(nid)
@@ -514,9 +541,11 @@ fn find_context_menu_handler(
                     nid,
                     (x, y),
                     (0.0, 0.0),
-                    PointerButton::Secondary,
-                    1,
-                    mods,
+                    PointerEventMeta {
+                        button: PointerButton::Secondary,
+                        click_count: 1,
+                        mods,
+                    },
                 );
                 return Some((cb, ev));
             }

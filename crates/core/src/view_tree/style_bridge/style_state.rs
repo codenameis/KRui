@@ -4,6 +4,7 @@
 use super::content_visibility::ContentVisibilityTracker;
 use super::insets::ViewportInsets;
 use super::keyframes_driver::KeyframeDriver;
+use super::viewport_quarantine::AutoQuarantineState;
 use crate::media::SvgVectorTemplate;
 use crate::view_tree::NodeId;
 use krui_css_engine::{
@@ -23,11 +24,19 @@ const DEFAULT_VIEWPORT_HEIGHT_PX: f32 = 768.0;
 const MIN_SCALE_FACTOR: f32 = 1.0;
 const MAX_SCALE_FACTOR: f32 = 4.0;
 const SCALE_FACTOR_CHANGE_EPSILON: f32 = 0.005;
+const TEXT_INTERNER_MAX_ENTRIES: usize = 4096;
+const TEXT_INTERNER_MAX_BYTES: usize = 256;
 
 #[derive(Clone, Copy, Debug)]
 struct StyloDirtyFlags {
     style: bool,
     fonts_keyframes: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct MotionFlags {
+    os_reduced_motion: bool,
+    animations_paused: bool,
 }
 
 /// Consolidated CSS, Stylo, theme, font/SVG asset, viewport, and keyframe state owned by `ViewTreeInner`.
@@ -43,18 +52,19 @@ pub(crate) struct StyleSyncState {
     color_scheme_pref: ColorSchemePreference,
     system_color_scheme: ColorScheme,
     reduced_motion_pref: ReducedMotionPreference,
-    os_reduced_motion: bool,
+    motion: MotionFlags,
     embedded_fonts: HashMap<String, Arc<[u8]>>,
     asset_loader: Option<Arc<dyn AssetLoader>>,
     svg_src_cache: HashMap<String, SvgVectorTemplate>,
     scale_factor: f32,
     last_viewport: (f32, f32),
     viewport_insets: ViewportInsets,
-    animations_paused: bool,
     container_type_changed: bool,
     size_container_nodes: HashSet<NodeId>,
     keyframes: KeyframeDriver,
     content_visibility: ContentVisibilityTracker,
+    auto_quarantine: AutoQuarantineState,
+    text_interner: HashSet<Arc<str>>,
 }
 
 impl Default for StyleSyncState {
@@ -91,18 +101,19 @@ impl StyleSyncState {
             color_scheme_pref: ColorSchemePreference::System,
             system_color_scheme: ColorScheme::Light,
             reduced_motion_pref: ReducedMotionPreference::System,
-            os_reduced_motion: false,
+            motion: MotionFlags::default(),
             embedded_fonts: HashMap::new(),
             asset_loader: None,
             svg_src_cache: HashMap::new(),
             scale_factor: DEFAULT_SCALE_FACTOR,
             last_viewport: (DEFAULT_VIEWPORT_WIDTH_PX, DEFAULT_VIEWPORT_HEIGHT_PX),
             viewport_insets: ViewportInsets::default(),
-            animations_paused: false,
             container_type_changed: false,
             size_container_nodes: HashSet::new(),
             keyframes: KeyframeDriver::default(),
             content_visibility: ContentVisibilityTracker::default(),
+            auto_quarantine: AutoQuarantineState::default(),
+            text_interner: HashSet::new(),
         }
     }
 
@@ -118,6 +129,8 @@ impl StyleSyncState {
         self.size_container_nodes.clear();
         self.keyframes.clear_all();
         self.content_visibility.clear();
+        self.auto_quarantine.clear();
+        self.text_interner.clear();
         self.doc_sheet_hash = None;
         self.dirty.style = true;
         self.dirty.fonts_keyframes = true;
@@ -134,6 +147,7 @@ impl StyleSyncState {
         }
         self.keyframes.purge_node(id);
         self.content_visibility.remove_node(id);
+        self.auto_quarantine.remove_node(id);
         self.size_container_nodes.remove(&id);
         self.dispose_stylo_subtrees(stylo_node, text_stylo_node);
     }
@@ -204,6 +218,22 @@ impl StyleSyncState {
             self.size_container_nodes
                 .shrink_to((self.size_container_nodes.len() * 2).max(64));
         }
+    }
+
+    pub(crate) fn intern_text(&mut self, text: &str) -> Arc<str> {
+        if text.is_empty() {
+            return Arc::default();
+        }
+        if let Some(existing) = self.text_interner.get(text) {
+            return Arc::clone(existing);
+        }
+        let arc: Arc<str> = Arc::from(text);
+        if text.len() <= TEXT_INTERNER_MAX_BYTES
+            && self.text_interner.len() < TEXT_INTERNER_MAX_ENTRIES
+        {
+            self.text_interner.insert(Arc::clone(&arc));
+        }
+        arc
     }
 
     #[inline]
@@ -284,6 +314,7 @@ impl StyleSyncState {
         let handle = self.stylo.add_stylesheet(StyleSheetOrigin::Author, css);
         self.dirty.style = true;
         self.dirty.fonts_keyframes = true;
+        self.auto_quarantine.mark_needs_rescan();
         handle
     }
 
@@ -315,6 +346,7 @@ impl StyleSyncState {
         self.doc_sheet_hash = Some(next_hash);
         self.dirty.style = true;
         self.dirty.fonts_keyframes = true;
+        self.auto_quarantine.mark_needs_rescan();
     }
 
     pub(crate) fn set_unstyled(&mut self) {
@@ -385,11 +417,11 @@ impl StyleSyncState {
     }
 
     pub(crate) fn set_os_reduced_motion(&mut self, reduced: bool) -> bool {
-        if self.os_reduced_motion == reduced {
+        if self.motion.os_reduced_motion == reduced {
             return false;
         }
         let prev_eff = self.effective_reduced_motion();
-        self.os_reduced_motion = reduced;
+        self.motion.os_reduced_motion = reduced;
         let next_eff = self.effective_reduced_motion();
         if next_eff != prev_eff {
             self.set_root_attribute("data-krui-motion", next_eff.then_some("reduce"));
@@ -400,7 +432,7 @@ impl StyleSyncState {
     #[inline]
     pub(crate) fn effective_reduced_motion(&self) -> bool {
         match self.reduced_motion_pref {
-            ReducedMotionPreference::System => self.os_reduced_motion,
+            ReducedMotionPreference::System => self.motion.os_reduced_motion,
             ReducedMotionPreference::Reduce => true,
             ReducedMotionPreference::NoPreference => false,
         }
@@ -501,12 +533,12 @@ impl StyleSyncState {
 
     #[inline]
     pub(crate) fn animations_paused(&self) -> bool {
-        self.animations_paused
+        self.motion.animations_paused
     }
 
     pub(crate) fn set_animations_paused(&mut self, paused: bool) -> bool {
-        if self.animations_paused != paused {
-            self.animations_paused = paused;
+        if self.motion.animations_paused != paused {
+            self.motion.animations_paused = paused;
             true
         } else {
             false
@@ -547,6 +579,16 @@ impl StyleSyncState {
     pub(super) fn content_visibility_mut(&mut self) -> &mut ContentVisibilityTracker {
         &mut self.content_visibility
     }
+
+    #[inline]
+    pub(crate) fn auto_quarantine(&self) -> &AutoQuarantineState {
+        &self.auto_quarantine
+    }
+
+    #[inline]
+    pub(crate) fn auto_quarantine_mut(&mut self) -> &mut AutoQuarantineState {
+        &mut self.auto_quarantine
+    }
 }
 
 fn resolve_color_scheme(pref: ColorSchemePreference, sys: ColorScheme) -> ColorScheme {
@@ -586,7 +628,11 @@ mod tests {
             st.set_last_viewport((1280.0, bad));
             assert_eq!(st.last_viewport(), (1280.0, 720.0));
         }
+    }
 
+    #[test]
+    fn clamps_scale_factor_to_min_and_max_bounds() {
+        let mut st = StyleSyncState::new();
         assert!(st.set_scale_factor(6.0));
         assert_eq!(st.scale_factor(), MAX_SCALE_FACTOR);
         assert!(st.set_scale_factor(0.5));

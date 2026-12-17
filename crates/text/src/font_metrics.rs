@@ -208,14 +208,42 @@ pub(crate) struct LineBoxMetrics {
     pub(crate) descent: f32,
 }
 
+/// Identifies a line's position within a paragraph for CSS Inline Layout 3 `text-box-trim`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineEdgeRole {
+    Single,
+    First,
+    Middle,
+    Last,
+}
+
+impl LineEdgeRole {
+    pub(crate) const fn for_line(line_idx: usize, total_lines: usize) -> Self {
+        let last_idx = total_lines.saturating_sub(1);
+        match (line_idx == 0, line_idx >= last_idx) {
+            (true, true) => Self::Single,
+            (true, false) => Self::First,
+            (false, false) => Self::Middle,
+            (false, true) => Self::Last,
+        }
+    }
+
+    pub(crate) const fn is_first(self) -> bool {
+        matches!(self, Self::Single | Self::First)
+    }
+
+    pub(crate) const fn is_last(self) -> bool {
+        matches!(self, Self::Single | Self::Last)
+    }
+}
+
 pub(crate) fn compute_w3c_line_box(
     meta: &CachedFaceMeta,
     font_size: f32,
     line_height: LineHeight,
     trim: TextBoxTrim,
     edge: TextBoxEdge,
-    is_first_line: bool,
-    is_last_line: bool,
+    edge_role: LineEdgeRole,
 ) -> LineBoxMetrics {
     let ascent = meta.ascent_em * font_size;
     let descent = meta.descent_em * font_size;
@@ -226,7 +254,7 @@ pub(crate) fn compute_w3c_line_box(
     let mut over = half_leading + ascent;
     let mut under = descent + half_leading;
 
-    if is_first_line && matches!(trim, TextBoxTrim::TrimStart | TextBoxTrim::TrimBoth) {
+    if edge_role.is_first() && matches!(trim, TextBoxTrim::TrimStart | TextBoxTrim::TrimBoth) {
         over = match edge.over {
             TextOverEdge::Auto | TextOverEdge::Text => ascent,
             TextOverEdge::Cap => meta.cap_height_em * font_size,
@@ -236,7 +264,7 @@ pub(crate) fn compute_w3c_line_box(
             }
         };
     }
-    if is_last_line && matches!(trim, TextBoxTrim::TrimEnd | TextBoxTrim::TrimBoth) {
+    if edge_role.is_last() && matches!(trim, TextBoxTrim::TrimEnd | TextBoxTrim::TrimBoth) {
         under = match edge.under {
             TextUnderEdge::Auto | TextUnderEdge::Text => descent,
             TextUnderEdge::Alphabetic => 0.0,

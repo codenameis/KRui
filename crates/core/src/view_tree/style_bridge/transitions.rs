@@ -259,20 +259,10 @@ fn commit_node_paint_transition_internal(
     node_id: NodeId,
     prev_paint_fallback: Option<&PaintStyle>,
 ) {
-    let is_focused =
-        inner.a11y_engine.focused_id() == Some(crate::view_tree::A11yId::from(node_id).0);
     let Some(raw_paint) = inner
         .node(node_id)
         .filter(|n| n.alive() && !n.is_anchor())
-        .map(|n| {
-            crate::view_tree::paint::resolve_node_paint_state(
-                inner,
-                node_id,
-                n,
-                n.is_disabled(),
-                is_focused && !n.is_disabled(),
-            )
-        })
+        .map(|n| n.style.paint)
     else {
         return;
     };
@@ -383,7 +373,7 @@ impl ViewTreeInner {
             if n.style.paint == raw_paint {
                 Rc::clone(&n.style)
             } else {
-                let mut cloned = (*n.style).clone();
+                let mut cloned = *n.style;
                 cloned.paint = raw_paint;
                 Rc::new(cloned)
             }
@@ -482,20 +472,12 @@ impl ViewTree {
     pub fn node_effective_paint(&self, node_id: NodeId) -> Option<PaintStyle> {
         let mut inner = self.inner.borrow_mut();
         crate::view_tree::sync::flush_pending_restyle(&mut inner);
-        let is_focused =
-            inner.a11y_engine.focused_id() == Some(crate::view_tree::A11yId::from(node_id).0);
         let raw_paint = {
             let n = inner.node(node_id)?;
             if !n.alive() || n.is_anchor() {
                 return None;
             }
-            crate::view_tree::paint::resolve_node_paint_state(
-                &inner,
-                node_id,
-                n,
-                n.is_disabled(),
-                is_focused && !n.is_disabled(),
-            )
+            n.style.paint
         };
         Some(inner.resolve_transitioned_node_paint(node_id, raw_paint))
     }

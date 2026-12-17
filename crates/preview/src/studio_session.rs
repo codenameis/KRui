@@ -1,12 +1,18 @@
 //! Unified pure-KRui preview studio session orchestrating standalone/live registry binding,
 //! non-destructive error recovery, artboard viewport sizing, picking/inspector sync, and studio commands.
 
+mod source_ops;
+use source_ops::{
+    compile_studio_or_banner, file_read_diagnostic, read_target_with_virtual,
+    resolve_cursor_component_isolation, try_fast_patch_or_remount_tree,
+};
+
 pub use crate::studio_shell::{
     build_studio_snapshot, collect_field_snapshots, parse_studio_field_value, StudioFieldSnapshot,
     StudioInspectorShellRegistry, StudioReloadKind, StudioSnapshot,
 };
 
-use crate::design_context::{component_at_line, has_only_component_declarations, DesignContext};
+use crate::design_context::DesignContext;
 use crate::inspector::{
     collect_document_node_metadata, invoke_registry_action, mutate_registry_field,
     InspectorNodeMeta,
@@ -16,7 +22,6 @@ use crate::studio_artboard::{
     ArtboardPreset, ArtboardViewport, DiagnosticBannerState, ResizeHandleKind,
 };
 use crate::studio_inspector::{draw_studio_overlays, SelectedNodeDetail, StudioInspectorState};
-use crate::style_patch::apply_studio_style_patch_in_place;
 use crate::synthetic_registry::{
     compile_studio_krui_with_context, list_declared_components, SyntheticRegistry,
 };
@@ -101,13 +106,7 @@ impl StudioSession {
         preset: ArtboardPreset,
         isolate_component: Option<String>,
     ) -> Result<Self, DiagnosticBannerState> {
-        let source = std::fs::read_to_string(path).map_err(|e| DiagnosticBannerState {
-            file: path.to_string_lossy().into_owned(),
-            line: 1,
-            column: 1,
-            message: format!("Failed to read `{}`: {e}", path.display()),
-            recovery_active: false,
-        })?;
+        let source = std::fs::read_to_string(path).map_err(|e| file_read_diagnostic(path, &e))?;
         Self::from_source(Some(path), &source, preset, isolate_component)
     }
 
@@ -157,17 +156,14 @@ impl StudioSession {
         source: &str,
         vbufs: Option<&VirtualBufferMap>,
     ) -> Result<StudioReloadKind, DiagnosticBannerState> {
-        let (doc, ctx) = compile_studio_krui_with_context(
+        let (doc, ctx) = compile_studio_or_banner(
             self.source_path.as_deref(),
             source,
             vbufs,
             self.artboard.isolated_component.as_deref(),
         )
-        .map_err(|err| {
-            let banner =
-                DiagnosticBannerState::from_compile_error(&err, self.source_path.as_deref());
+        .inspect_err(|banner| {
             self.diagnostic = Some(banner.clone());
-            banner
         })?;
         let prev_theme = self.default_theme.clone();
         if prev_theme != ctx.default_theme {
@@ -196,30 +192,18 @@ impl StudioSession {
         isolate_component: Option<String>,
     ) -> Result<StudioReloadKind, DiagnosticBannerState> {
         let src = read_target_with_virtual(new_path, vbufs).map_err(|e| {
-            let banner = DiagnosticBannerState {
-                file: new_path.to_string_lossy().into_owned(),
-                line: 1,
-                column: 1,
-                message: format!("Failed to read `{}`: {e}", new_path.display()),
-                recovery_active: false,
-            };
+            let banner = file_read_diagnostic(new_path, &e);
             self.diagnostic = Some(banner.clone());
             banner
         })?;
         let next_manual_isolate = isolate_component
             .as_deref()
             .is_some_and(|s| !s.trim().is_empty());
-        let (doc, ctx) = compile_studio_krui_with_context(
-            Some(new_path),
-            &src,
-            vbufs,
-            isolate_component.as_deref(),
-        )
-        .map_err(|err| {
-            let banner = DiagnosticBannerState::from_compile_error(&err, Some(new_path));
-            self.diagnostic = Some(banner.clone());
-            banner
-        })?;
+        let (doc, ctx) =
+            compile_studio_or_banner(Some(new_path), &src, vbufs, isolate_component.as_deref())
+                .inspect_err(|banner| {
+                    self.diagnostic = Some(banner.clone());
+                })?;
         let next_syn = self
             .synthetic
             .as_ref()
@@ -294,25 +278,14 @@ impl StudioSession {
         &mut self,
         doc: &CompiledDocument,
     ) -> Result<StudioReloadKind, DiagnosticBannerState> {
-        if let Some(prev) = &self.last_doc {
-            match apply_studio_style_patch_in_place(&mut self.tree, prev, doc, &self.registry) {
-                Ok(Some(_)) => {
-                    self.style_patch_count += 1;
-                    return Ok(StudioReloadKind::CssFastPatch);
-                }
-                Ok(None) => {}
-                Err(err) => {
-                    return Err(DiagnosticBannerState::from_compile_error(
-                        &err,
-                        self.source_path.as_deref(),
-                    ));
-                }
-            }
-        }
-        reload_studio_document_unchecked(&mut self.tree, doc, self.registry.clone()).map_err(
-            |err| DiagnosticBannerState::from_compile_error(&err, self.source_path.as_deref()),
-        )?;
-        Ok(StudioReloadKind::FullRemount)
+        try_fast_patch_or_remount_tree(
+            &mut self.tree,
+            self.last_doc.as_ref(),
+            doc,
+            &self.registry,
+            self.source_path.as_deref(),
+            &mut self.style_patch_count,
+        )
     }
 
     /// Applies one [`StudioCommand`] and returns `Ok(true)` if the studio state or UI changed.
@@ -444,25 +417,21 @@ impl StudioSession {
         vbufs: Option<&VirtualBufferMap>,
     ) -> bool {
         let mut switched_component = false;
-        let same_target = match (self.source_path.as_deref(), file) {
-            (Some(watched), Some(f)) => {
-                let w_str = watched.to_string_lossy();
-                krui_compiler::source_paths_match(Some(w_str.as_ref()), Some(f))
-            }
-            (_, None) | (None, Some(_)) => true,
-        };
-        if same_target
-            && !self.manual_isolate
-            && self.available_components.len() > 1
-            && has_only_component_declarations(&self.last_source)
-        {
-            let desired = component_at_line(&self.last_source, line);
-            if desired != self.artboard.isolated_component {
-                self.artboard.set_isolated_component(desired);
-                let src = self.last_source.clone();
-                if self.reload_source(&src, vbufs).is_ok() {
-                    switched_component = true;
-                }
+        if let Some(desired) = resolve_cursor_component_isolation(
+            self.source_path.as_deref(),
+            file,
+            line,
+            (
+                &self.last_source,
+                self.available_components.len(),
+                self.manual_isolate,
+                self.artboard.isolated_component.as_deref(),
+            ),
+        ) {
+            self.artboard.set_isolated_component(desired);
+            let src = self.last_source.clone();
+            if self.reload_source(&src, vbufs).is_ok() {
+                switched_component = true;
             }
         }
         let watched = self
@@ -475,8 +444,7 @@ impl StudioSession {
             &self.tree,
             watched.as_deref(),
             file,
-            line,
-            column,
+            (line, column),
         );
         switched_component || selected
     }
@@ -612,21 +580,4 @@ impl StudioSession {
             .as_ref()
             .map_or_else(Vec::new, |s| s.action_log())
     }
-}
-
-fn read_target_with_virtual(
-    path: &Path,
-    vbufs: Option<&VirtualBufferMap>,
-) -> std::io::Result<String> {
-    if let Some(map) = vbufs {
-        let target_str = path.to_string_lossy();
-        for (k, v) in map {
-            let key_str = k.to_string_lossy();
-            if krui_compiler::source_paths_match(Some(key_str.as_ref()), Some(target_str.as_ref()))
-            {
-                return Ok(v.clone());
-            }
-        }
-    }
-    std::fs::read_to_string(path)
 }

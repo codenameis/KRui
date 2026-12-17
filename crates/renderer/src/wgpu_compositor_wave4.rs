@@ -5,10 +5,9 @@ use crate::gradient_lut_cache::GradientLutCache;
 use crate::sdf_instance::{
     encode_clip_geom, BoxInstanceSpec, SdfQuadInstance, SurfaceFrameTransform, KIND_SAMPLE_AUX_TEX,
 };
-use crate::tessellate::GpuVertex;
+use crate::tessellate::vertex::{build_custom_lyon_path, to_ndc, GpuVertex};
 use crate::tessellate_aa::AA_TOLERANCE_PHYS_PX;
-use crate::tessellate_primitives::{build_custom_lyon_path, to_ndc};
-use crate::wgpu_compositor::{
+use crate::wgpu_compositor::frame_resources::{
     ActiveLayer, AuxBinding, EncoderSegment, RecordEnv, SegmentOp, WgpuFrameResources,
 };
 use crate::wgpu_pipeline::FormatPipelines;
@@ -127,7 +126,7 @@ pub(crate) fn ensure_stencil_target_if_needed(
     if let Some((_, old_tex, old_view)) = res.stencil_target.take() {
         drop(old_view);
         old_tex.destroy();
-        ctx.device().poll(wgpu::Maintain::Poll);
+        let _ = ctx.device().poll(wgpu::PollType::Poll);
     }
     let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
         label: Some("KRui Stencil Clip Depth24PlusStencil8"),
@@ -142,6 +141,7 @@ pub(crate) fn ensure_stencil_target_if_needed(
         format: wgpu::TextureFormat::Depth24PlusStencil8,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
     res.stencil_target = Some(((vw, vh), tex, view));
@@ -188,9 +188,7 @@ pub(crate) fn tessellate_clip_path_mask(
 
 /// Builds a non-affine projective `KIND_SAMPLE_AUX_TEX` composite quad for `perspective` layers.
 pub(crate) fn build_perspective_composite_instance(
-    clip: Option<LayoutRect>,
-    clip_radius: f32,
-    clip_radii_raw: [f32; 4],
+    (clip, clip_radius, clip_radii_raw): (Option<LayoutRect>, f32, [f32; 4]),
     (src_rect, mat4): (LayoutRect, Mat4),
     opacity: f32,
     filter: CssFilterEffect,
@@ -265,8 +263,7 @@ pub(crate) fn push_popped_composite_op(
     parent_tid: usize,
     env: &RecordEnv<'_>,
     initialized: &mut [bool],
-    inst: SdfQuadInstance,
-    aux: AuxBinding,
+    (inst, aux): (SdfQuadInstance, AuxBinding),
 ) {
     if let Some(cp) = popped.clip_path.as_ref() {
         if let Some((base_v, idx_range)) = tessellate_clip_path_mask(segment, cp, env.sf) {
@@ -329,6 +326,7 @@ pub(crate) fn encode_stencil_clip_composite(
         label: Some("KRui StencilClipComposite"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view,
+            depth_slice: None,
             resolve_target: None,
             ops: wgpu::Operations {
                 load,
@@ -348,6 +346,7 @@ pub(crate) fn encode_stencil_clip_composite(
         }),
         timestamp_writes: None,
         occlusion_query_set: None,
+        multiview_mask: None,
     });
     draw_stencil_mask_and_quad(
         &mut rpass,
@@ -355,8 +354,7 @@ pub(crate) fn encode_stencil_clip_composite(
         ctx,
         pipes,
         (mask_idx_range, mask_base_v, sdf_idx, atlas_bg, aux_bg),
-        (vw, vh),
-        scissor,
+        ((vw, vh), scissor),
     );
 }
 
@@ -372,16 +370,17 @@ fn draw_stencil_mask_and_quad<'a>(
         &'a wgpu::BindGroup,
         &'a wgpu::BindGroup,
     ),
-    (vw, vh): (u32, u32),
-    scissor: Option<[u32; 4]>,
+    ((vw, vh), scissor): ((u32, u32), Option<[u32; 4]>),
 ) {
     let sdf_bytes = (res.segment.instances.len() * std::mem::size_of::<SdfQuadInstance>()) as u64;
     let v_bytes = (res.segment.canvas_verts.len() * std::mem::size_of::<GpuVertex>()) as u64;
     let i_bytes = (res.segment.canvas_indices.len() * std::mem::size_of::<u32>()) as u64;
     let [sx, sy, sw, sh] = scissor.unwrap_or([0, 0, vw, vh]);
+    let (stencil_write, sdf_stencil_test) =
+        pipes.stencil_pipelines(ctx.device(), ctx.shader(), ctx.pipeline_layout());
     rpass.set_viewport(0.0, 0.0, vw as f32, vh as f32, 0.0, 1.0);
     rpass.set_scissor_rect(sx, sy, sw, sh);
-    rpass.set_pipeline(&pipes.stencil_write_pipeline);
+    rpass.set_pipeline(stencil_write);
     rpass.set_stencil_reference(1);
     rpass.set_bind_group(0, atlas_bg, &[]);
     rpass.set_bind_group(1, &ctx.dummy_aux_bg, &[]);
@@ -389,7 +388,7 @@ fn draw_stencil_mask_and_quad<'a>(
     rpass.set_index_buffer(res.canvas_ibuf.slice(0..i_bytes), wgpu::IndexFormat::Uint32);
     rpass.draw_indexed(mask_idx_range, mask_base_v, 0..1);
 
-    rpass.set_pipeline(&pipes.sdf_stencil_test_pipeline);
+    rpass.set_pipeline(sdf_stencil_test);
     rpass.set_stencil_reference(1);
     rpass.set_bind_group(0, atlas_bg, &[]);
     rpass.set_bind_group(1, aux_bg, &[]);

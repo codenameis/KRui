@@ -1,39 +1,22 @@
 //! `krui-showcase` 공용 실행기 (헤드리스 120Hz 검증·스크린샷·데스크탑 창 실행).
 
+pub(crate) mod headless_sync;
+
 use super::features::{showcase_root_element, ShowcaseRuntimeBridge};
 use super::services::{
     ColorSchemeMode, ComponentCategory, ShowcasePage, ShowcaseServices, ThemePack,
 };
 use super::{headless_verify, screenshots, ShowcaseFrameDriver};
-use krui::*;
+use headless_sync::{clear_headless_sync, flush_headless_async, install_headless_sync};
+#[cfg(all(feature = "http-assets", not(target_arch = "wasm32")))]
+use krui::HttpAssetLoader;
+use krui::{
+    key_name_for_keydown, poll_async_tasks, EngineSession, FrameTelemetry, KeyInfo, Mods,
+    RenderBackendPreference, TrayEvent, WindowCommand, WindowEventHooks,
+};
 
 pub(crate) const WINDOW_WIDTH: u32 = 1280;
 pub(crate) const WINDOW_HEIGHT: u32 = 840;
-
-struct HeadlessWakeHub {
-    wake_state: std::sync::Arc<(std::sync::Mutex<u64>, std::sync::Condvar)>,
-}
-
-impl UiWaker for HeadlessWakeHub {
-    fn wake(&self) {
-        let (lock, cvar) = &*self.wake_state;
-        if let Ok(mut guard) = lock.lock() {
-            *guard = guard.wrapping_add(1);
-            cvar.notify_all();
-        }
-    }
-}
-
-struct HeadlessSyncContext {
-    services: ShowcaseServices,
-    wake_state: std::sync::Arc<(std::sync::Mutex<u64>, std::sync::Condvar)>,
-    last_epoch: u64,
-}
-
-thread_local! {
-    static HEADLESS_SYNC: std::cell::RefCell<Option<HeadlessSyncContext>> =
-        const { std::cell::RefCell::new(None) };
-}
 
 struct GalleryWindowHooks {
     services: ShowcaseServices,
@@ -211,12 +194,6 @@ pub(crate) fn build_gallery_session(
     session.tree.set_asset_loader(std::sync::Arc::new(
         HttpAssetLoader::with_default_disk_cache(),
     ));
-    let wake_state = std::sync::Arc::new((std::sync::Mutex::new(0_u64), std::sync::Condvar::new()));
-    session
-        .reactive_session
-        .set_ui_waker(Some(std::sync::Arc::new(HeadlessWakeHub {
-            wake_state: std::sync::Arc::clone(&wake_state),
-        })));
     let services = ShowcaseServices::new_in_memory();
     let bridge = ShowcaseRuntimeBridge::new();
     let (srv_view, br_view) = (services.clone(), bridge.clone());
@@ -226,113 +203,8 @@ pub(crate) fn build_gallery_session(
     session
         .tree
         .set_color_scheme_preference(services.shell.color_scheme_mode().preference());
-    session.reactive_session.clone().enter(poll_async_tasks);
-    HEADLESS_SYNC.with(|cell| {
-        *cell.borrow_mut() = Some(HeadlessSyncContext {
-            services: services.clone(),
-            wake_state,
-            last_epoch: services.event_epoch(),
-        });
-    });
+    install_headless_sync(&mut session, &services);
     (session, services, bridge)
-}
-
-fn wait_for_wake_step(
-    wake_state: &(std::sync::Mutex<u64>, std::sync::Condvar),
-    wake_snap: u64,
-    deadline: std::time::Instant,
-) {
-    let rem = deadline.saturating_duration_since(std::time::Instant::now());
-    if rem.is_zero() {
-        return;
-    }
-    let (lock, cvar) = wake_state;
-    if let Ok(guard) = lock.lock() {
-        let _ = cvar.wait_timeout_while(guard, rem.min(std::time::Duration::from_millis(5)), |v| {
-            *v == wake_snap
-        });
-    }
-}
-
-fn flush_headless_async(session: &EngineSession) {
-    let Some((services, wake_state, last_epoch)) = HEADLESS_SYNC.with(|cell| {
-        cell.borrow().as_ref().map(|c| {
-            (
-                c.services.clone(),
-                std::sync::Arc::clone(&c.wake_state),
-                c.last_epoch,
-            )
-        })
-    }) else {
-        let _ = session.reactive_session.clone().enter(poll_async_tasks);
-        return;
-    };
-    let mut seen_epoch = services.event_epoch();
-    if seen_epoch == last_epoch && !services.has_unpolled_streams() {
-        let _ = session.reactive_session.clone().enter(poll_async_tasks);
-        return;
-    }
-    let mut drained = false;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
-    loop {
-        let wake_snap = wake_state.0.lock().map(|g| *g).unwrap_or(0);
-        if session.reactive_session.clone().enter(poll_async_tasks) {
-            drained = true;
-        }
-        let cur_epoch = services.event_epoch();
-        if cur_epoch != seen_epoch {
-            seen_epoch = cur_epoch;
-            drained = false;
-            continue;
-        }
-        let wake_after = wake_state.0.lock().map(|g| *g).unwrap_or(wake_snap);
-        if wake_after != wake_snap {
-            continue;
-        }
-        if drained && !services.has_unpolled_streams() {
-            break;
-        }
-        if std::time::Instant::now() >= deadline {
-            break;
-        }
-        wait_for_wake_step(&wake_state, wake_snap, deadline);
-    }
-    HEADLESS_SYNC.with(|cell| {
-        if let Some(ctx) = cell.borrow_mut().as_mut() {
-            ctx.last_epoch = services.event_epoch();
-        }
-    });
-}
-
-pub(crate) fn wait_for_async_condition(session: &EngineSession, mut cond: impl FnMut() -> bool) {
-    let _ = session.reactive_session.clone().enter(poll_async_tasks);
-    if cond() {
-        return;
-    }
-    let Some(wake_state) = HEADLESS_SYNC.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .map(|c| std::sync::Arc::clone(&c.wake_state))
-    }) else {
-        return;
-    };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
-    loop {
-        let _ = session.reactive_session.clone().enter(poll_async_tasks);
-        if cond() || std::time::Instant::now() >= deadline {
-            break;
-        }
-        let (lock, cvar) = &*wake_state;
-        if let Ok(guard) = lock.lock() {
-            let snap = *guard;
-            let rem = deadline.saturating_duration_since(std::time::Instant::now());
-            let _ = cvar.wait_timeout_while(
-                guard,
-                rem.min(std::time::Duration::from_millis(10)),
-                |v| *v == snap,
-            );
-        }
-    }
 }
 
 pub(crate) fn step_showcase_frame(session: &mut EngineSession, dt_secs: f32) -> FrameTelemetry {
@@ -374,26 +246,38 @@ fn apply_startup_cli_flags(
     session.reactive_session.clone().enter(poll_async_tasks);
 }
 
-pub(crate) fn run_cli() {
+fn finish_cli_cmd(res: Result<(), String>) -> std::process::ExitCode {
+    if let Err(err) = res {
+        eprintln!("[component_gallery] {err}");
+        std::process::ExitCode::FAILURE
+    } else {
+        std::process::ExitCode::SUCCESS
+    }
+}
+
+pub(crate) fn run_cli() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if let Some(p) = args
         .iter()
         .position(|a| a == "--snapshot")
         .and_then(|i| args.get(i + 1))
     {
-        return screenshots::dump_single_snapshot(std::path::Path::new(p));
+        return finish_cli_cmd(screenshots::dump_single_snapshot(std::path::Path::new(p)));
     }
     if let Some(i) = args.iter().position(|a| a == "--screenshots") {
         let dir = args.get(i + 1).map_or("screenshots", String::as_str);
-        return screenshots::dump_gallery_screenshots(std::path::Path::new(dir));
+        return finish_cli_cmd(screenshots::dump_gallery_screenshots(std::path::Path::new(
+            dir,
+        )));
     }
     if args.iter().any(|a| a == "--headless") {
-        return headless_verify::run_headless_verification();
+        return finish_cli_cmd(headless_verify::run_headless_verification());
     }
     let (mut session, services, bridge) = build_gallery_session(RenderBackendPreference::Auto);
-    HEADLESS_SYNC.with(|cell| *cell.borrow_mut() = None);
+    clear_headless_sync();
     apply_startup_cli_flags(&args, &mut session, &services);
     let (opts, hide) = super::desktop_tray::build_gallery_window_options(&args, &services);
     let hooks = GalleryWindowHooks::new(services, bridge, hide);
     super::desktop_tray::run_gallery_window(session, hooks, opts);
+    std::process::ExitCode::SUCCESS
 }

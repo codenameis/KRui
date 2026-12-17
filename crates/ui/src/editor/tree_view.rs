@@ -19,6 +19,10 @@ pub struct TreeNodeData {
 }
 
 /// 가상화 뷰포트 창에 렌더링할 평탄화된 가시 행 정보.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Public tree row view-model exposes independent has_children, expanded, and selected display flags"
+)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisibleTreeRow {
     /// 노드 ID.

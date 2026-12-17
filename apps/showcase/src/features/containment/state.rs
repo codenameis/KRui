@@ -4,7 +4,7 @@ use crate::services::{
     build_containment_list_items, ActiveOverlay, ContainmentListRow, DemoActionKind,
     ShowcaseCardKind, ShowcaseShellService,
 };
-use krui::*;
+use krui::{state_holder, ReadSignal, Signal};
 use std::sync::Arc;
 
 #[state_holder]

@@ -161,16 +161,13 @@ pub(crate) fn commit_node_layout_transition(
     if inner.dom.in_mount_batch() || inner.layout_engine.relayout_passes() == 0 {
         return None;
     }
-    let Some(prev_target) = inner
+    let prev_target = inner
         .dom
         .sparse()
         .last_target_styles
         .get(&node_id)
         .map(|s| (s.layout, s.text.font_size))
-        .or_else(|| prev_style_fallback.map(|s| (s.layout, s.text.font_size)))
-    else {
-        return None;
-    };
+        .or_else(|| prev_style_fallback.map(|s| (s.layout, s.text.font_size)))?;
     let clauses = spec.collect_clauses();
     let mut active =
         inner

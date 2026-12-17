@@ -23,6 +23,10 @@ pub struct PivotSummarySnapshot {
 }
 
 /// Interactive BI Pivot Engine을 캡슐화한 순수 `PivotChartControl` 부품.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Declarative #[prop] PivotChartControl exposes table, spec, theme, DOM identifiers, and summary callback"
+)]
 #[component]
 pub fn PivotChartControl(
     #[prop] table: PivotTable,

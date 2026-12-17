@@ -1,7 +1,7 @@
 //! Categorical 2D heatmap rendering (`Vertical` and `Horizontal` X↔Y orientations).
 
 use crate::data::HeatmapGrid;
-use crate::pane::{ComputedChartLayout, PaneRects, ResolvedAxisLayout};
+use crate::pane::{ComputedChartLayout, PlotRenderTarget, ResolvedAxisLayout};
 use crate::scratch::RenderScratch;
 use crate::style::HeatmapStyle;
 use crate::theme::ChartTheme;
@@ -14,11 +14,15 @@ pub(crate) fn draw_heatmap(
     ctx: &mut CanvasContext2D,
     grid: &HeatmapGrid,
     style: &HeatmapStyle,
-    layout: &ComputedChartLayout,
-    (pane, ax): (&PaneRects, &ResolvedAxisLayout),
+    target: PlotRenderTarget<'_>,
     theme: &ChartTheme,
     scratch: &mut RenderScratch,
 ) {
+    let PlotRenderTarget {
+        layout,
+        pane,
+        axis: ax,
+    } = target;
     if grid.rows == 0 || grid.cols == 0 {
         return;
     }

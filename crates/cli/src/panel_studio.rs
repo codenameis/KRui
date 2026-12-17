@@ -1,11 +1,17 @@
 //! In-process standalone `.krui` & `<component>` visual studio host for `krui serve --panel`.
 
+mod file_sync;
+use file_sync::{
+    apply_studio_key_action, collect_disk_meta, collect_studio_tracked_paths, lookup_virtual,
+    parse_scheme, remove_normalized_meta, remove_normalized_virtual, set_normalized_virtual,
+    CoalescedBatch, StudioEmitState,
+};
+
 use crate::panel_bridge::PanelBridgeServer;
 use crate::panel_codec::PanelEditorCmd;
 use crate::panel_studio_json::parse_studio_cmd_json;
-use crate::{normalize_virtual_key, tracked_doc_paths};
 use krui_compiler::VirtualBufferMap;
-use krui_core::{ActiveBackendKind, GpuResourceLimits, KeyAction, Mods, RenderBackendPreference};
+use krui_core::{ActiveBackendKind, GpuResourceLimits, Mods, RenderBackendPreference};
 use krui_preview::{
     encode_rle_rgba_frame, panel_key_to_key_info, ArtboardPreset, PanelFrameState,
     PreviewOverlayFlags, StudioSession, KRFR_PAYLOAD_OFFSET,
@@ -17,7 +23,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 const DISK_POLL_INTERVAL: Duration = Duration::from_millis(250);
-const MAX_VIRTUAL_BUFFERS: usize = 256;
 
 /// Standalone `.krui` / component studio host streaming `"KRFR"`, `stateSync`, and `studioSync`
 /// directly over [`PanelBridgeServer`] without spawning a workspace Rust binary.
@@ -33,8 +38,7 @@ pub struct StandalonePanelStudioHost {
     scheme_pref: ColorSchemePreference,
     is_left_down: bool,
     shutdown_requested: bool,
-    emit_pending: bool,
-    force_krfr: bool,
+    emit_state: StudioEmitState,
 }
 
 impl StandalonePanelStudioHost {
@@ -91,8 +95,7 @@ impl StandalonePanelStudioHost {
             scheme_pref: ColorSchemePreference::System,
             is_left_down: false,
             shutdown_requested: false,
-            emit_pending: true,
-            force_krfr: true,
+            emit_state: StudioEmitState::ForceKrfr,
         };
         let _ = initial_err;
         Ok(host)
@@ -134,7 +137,7 @@ impl StandalonePanelStudioHost {
             self.apply_coalesced_cmds(bridge, cmds);
         }
         let disk_changed = self.poll_disk_changes(bridge);
-        if self.emit_pending || !self.has_rendered() {
+        if self.emit_state != StudioEmitState::Idle || !self.has_rendered() {
             self.render_and_push(bridge);
             bridge.flush_all_clients();
             return true;
@@ -219,8 +222,7 @@ impl StandalonePanelStudioHost {
             batch.needs_reload = false;
             let _ = self.reload_from_active_source(bridge);
             self.refresh_disk_meta();
-            self.emit_pending = true;
-            self.force_krfr = true;
+            self.emit_state = StudioEmitState::ForceKrfr;
         }
     }
 
@@ -232,7 +234,7 @@ impl StandalonePanelStudioHost {
             ) {
                 self.studio
                     .set_custom_size(u32::from(width), u32::from(height));
-                self.emit_pending = true;
+                self.emit_state.mark_emit_pending();
             }
         }
         if let Some((x, y)) = batch.pending_pointer_move.take() {
@@ -249,16 +251,14 @@ impl StandalonePanelStudioHost {
         match cmd {
             PanelEditorCmd::Shutdown => self.shutdown_requested = true,
             PanelEditorCmd::RequestRefresh => {
-                self.emit_pending = true;
-                self.force_krfr = true;
+                self.emit_state = StudioEmitState::ForceKrfr;
             }
             PanelEditorCmd::SetColorScheme { slug } => {
                 self.scheme_pref = parse_scheme(&slug);
                 self.studio
                     .tree_mut()
                     .set_color_scheme_preference(self.scheme_pref);
-                self.emit_pending = true;
-                self.force_krfr = true;
+                self.emit_state = StudioEmitState::ForceKrfr;
             }
             PanelEditorCmd::InspectClick { x, y } => {
                 if let Some(detail) = self.studio.pick_artboard(x, y) {
@@ -279,8 +279,7 @@ impl StandalonePanelStudioHost {
                         );
                     }
                 }
-                self.emit_pending = true;
-                self.force_krfr = true;
+                self.emit_state = StudioEmitState::ForceKrfr;
             }
             PanelEditorCmd::StudioJson { json } => match parse_studio_cmd_json(&json) {
                 Ok(cmd) => {
@@ -292,8 +291,7 @@ impl StandalonePanelStudioHost {
                     {
                         Ok(changed) => {
                             if changed || !is_source_sync {
-                                self.emit_pending = true;
-                                self.force_krfr = true;
+                                self.emit_state = StudioEmitState::ForceKrfr;
                             }
                         }
                         Err(msg) => {
@@ -362,6 +360,13 @@ impl StandalonePanelStudioHost {
                     let _ = self.studio.tree_mut().dispatch_scroll(ax, ay, -delta_y);
                 }
             }
+            other => self.dispatch_key_or_ime_cmd(other),
+        }
+        self.emit_state.mark_emit_pending();
+    }
+
+    fn dispatch_key_or_ime_cmd(&mut self, cmd: PanelEditorCmd) {
+        match cmd {
             PanelEditorCmd::KeyDown {
                 key,
                 shift,
@@ -404,7 +409,6 @@ impl StandalonePanelStudioHost {
             }
             _ => {}
         }
-        self.emit_pending = true;
     }
 
     fn switch_target(&mut self, bridge: &mut PanelBridgeServer, new_path: &Path) -> bool {
@@ -416,8 +420,7 @@ impl StandalonePanelStudioHost {
             .tree_mut()
             .set_color_scheme_preference(self.scheme_pref);
         self.refresh_disk_meta();
-        self.emit_pending = true;
-        self.force_krfr = true;
+        self.emit_state = StudioEmitState::ForceKrfr;
         match res {
             Ok(_) => {
                 let len = lookup_virtual(&self.virtual_buffers, &self.watched_krui).map_or_else(
@@ -476,8 +479,7 @@ impl StandalonePanelStudioHost {
         self.disk_meta = cur;
         let _ = self.reload_from_active_source(bridge);
         self.refresh_disk_meta();
-        self.emit_pending = true;
-        self.force_krfr = true;
+        self.emit_state = StudioEmitState::ForceKrfr;
         true
     }
 
@@ -503,7 +505,7 @@ impl StandalonePanelStudioHost {
             .framebuffer_rgba()
             .map_or_else(Vec::new, |fb| {
                 let encoded = encode_rle_rgba_frame(self.frame_seq, phys_w, phys_h, fb);
-                if self.force_krfr
+                if self.emit_state == StudioEmitState::ForceKrfr
                     || self.last_krfr_bytes.get(KRFR_PAYLOAD_OFFSET..)
                         != encoded.get(KRFR_PAYLOAD_OFFSET..)
                 {
@@ -545,125 +547,14 @@ impl StandalonePanelStudioHost {
         };
         bridge.broadcast_panel_frame(state);
         bridge.broadcast_studio_sync(&snap);
-        self.emit_pending = false;
-        self.force_krfr = false;
-    }
-}
-
-fn collect_studio_tracked_paths(watched_krui: &Path, studio: &StudioSession) -> Vec<PathBuf> {
-    let (css, comps) = studio.last_document().map_or((&[][..], &[][..]), |d| {
-        (
-            d.external_css_paths.as_slice(),
-            d.external_component_paths.as_slice(),
-        )
-    });
-    tracked_doc_paths(watched_krui, css, comps)
-}
-
-#[derive(Default)]
-struct CoalescedBatch {
-    pending_switch: Option<PathBuf>,
-    pending_resize: Option<(u16, u16)>,
-    pending_pointer_move: Option<(f32, f32)>,
-    needs_reload: bool,
-    needs_meta_refresh: bool,
-}
-
-fn collect_disk_meta(
-    paths: &[PathBuf],
-    vbufs: &VirtualBufferMap,
-) -> HashMap<PathBuf, (Option<SystemTime>, u64)> {
-    paths
-        .iter()
-        .filter(|p| lookup_virtual(vbufs, p).is_none())
-        .map(|p| {
-            let meta = std::fs::metadata(p).ok();
-            let modified = meta.as_ref().and_then(|m| m.modified().ok());
-            let len = meta.map_or(0, |m| m.len());
-            (p.clone(), (modified, len))
-        })
-        .collect()
-}
-
-fn remove_normalized_meta(map: &mut HashMap<PathBuf, (Option<SystemTime>, u64)>, path: &Path) {
-    let needle = normalize_virtual_key(path);
-    map.retain(|k, _| normalize_virtual_key(k) != needle);
-}
-
-fn set_normalized_virtual(map: &mut VirtualBufferMap, path: &Path, content: String) {
-    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let needle = normalize_virtual_key(&canonical);
-    map.retain(|k, _| normalize_virtual_key(k) != needle);
-    if map.len() >= MAX_VIRTUAL_BUFFERS {
-        if let Some(evict_key) = map.keys().next().cloned() {
-            map.remove(&evict_key);
-        }
-    }
-    map.insert(canonical, content);
-}
-
-fn remove_normalized_virtual(map: &mut VirtualBufferMap, path: &Path) {
-    let needle = normalize_virtual_key(path);
-    map.retain(|k, _| normalize_virtual_key(k) != needle);
-}
-
-fn lookup_virtual<'a>(map: &'a VirtualBufferMap, path: &Path) -> Option<&'a str> {
-    let needle = normalize_virtual_key(path);
-    map.iter()
-        .find(|(k, _)| normalize_virtual_key(k) == needle)
-        .map(|(_, v)| v.as_str())
-}
-
-fn parse_scheme(slug: &str) -> ColorSchemePreference {
-    match slug.trim().to_ascii_lowercase().as_str() {
-        "light" => ColorSchemePreference::Light,
-        "dark" => ColorSchemePreference::Dark,
-        _ => ColorSchemePreference::System,
-    }
-}
-
-fn apply_studio_key_action(tree: &mut krui_core::ViewTree, action: KeyAction) -> bool {
-    match action {
-        KeyAction::None | KeyAction::Copy | KeyAction::Paste => false,
-        KeyAction::ClearFocus => tree.clear_focus(),
-        KeyAction::FocusTab { shift } => tree.dispatch_key_tab(shift).is_some(),
-        KeyAction::Backspace => tree.dispatch_backspace(),
-        KeyAction::Delete => tree.dispatch_delete(),
-        KeyAction::DeleteWordBackward => tree.dispatch_delete_word_backward(),
-        KeyAction::DeleteWordForward => tree.dispatch_delete_word_forward(),
-        KeyAction::CursorLeft => tree.dispatch_cursor_left(),
-        KeyAction::CursorRight => tree.dispatch_cursor_right(),
-        KeyAction::CursorUp => tree.dispatch_cursor_up(),
-        KeyAction::CursorDown => tree.dispatch_cursor_down(),
-        KeyAction::CursorHome => tree.dispatch_cursor_home(),
-        KeyAction::CursorEnd => tree.dispatch_cursor_end(),
-        KeyAction::SelectLeft => tree.dispatch_select_left(),
-        KeyAction::SelectRight => tree.dispatch_select_right(),
-        KeyAction::SelectUp => tree.dispatch_select_up(),
-        KeyAction::SelectDown => tree.dispatch_select_down(),
-        KeyAction::SelectHome => tree.dispatch_select_home(),
-        KeyAction::SelectEnd => tree.dispatch_select_end(),
-        KeyAction::WordLeft => tree.dispatch_word_left(),
-        KeyAction::WordRight => tree.dispatch_word_right(),
-        KeyAction::SelectWordLeft => tree.dispatch_select_word_left(),
-        KeyAction::SelectWordRight => tree.dispatch_select_word_right(),
-        KeyAction::Enter => tree.dispatch_key_enter(),
-        KeyAction::Space => tree.dispatch_key_space(),
-        KeyAction::InsertText(txt) => tree.dispatch_text_input(&txt),
-        KeyAction::SelectAll => tree.select_all(),
-        KeyAction::Cut => tree.cut_selected_text().is_some(),
-        KeyAction::Undo => tree.dispatch_undo(),
-        KeyAction::Redo => tree.dispatch_redo(),
-        KeyAction::PageUp => tree.dispatch_page_up(),
-        KeyAction::PageDown => tree.dispatch_page_down(),
-        KeyAction::ScrollUp => tree.dispatch_scroll_up(),
-        KeyAction::ScrollDown => tree.dispatch_scroll_down(),
+        self.emit_state = StudioEmitState::Idle;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use krui_core::KeyAction;
 
     #[test]
     fn apply_studio_key_action_supports_ctrl_shift_word_selection_and_map_panel_key() {

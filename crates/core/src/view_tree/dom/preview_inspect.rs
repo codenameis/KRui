@@ -80,6 +80,10 @@ impl ViewTree {
     }
 
     /// Sets the full originating `.krui` source span on `node_id` (`#[cfg(any(feature = "preview", feature = "studio-host"))]`).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Public preview span setter mirrors flat 1-based source coordinates"
+    )]
     pub fn set_node_source_span_full(
         &mut self,
         node_id: NodeId,

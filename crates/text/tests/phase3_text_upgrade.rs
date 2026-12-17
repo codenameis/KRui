@@ -219,10 +219,22 @@ fn shape_rich_text_wraps_multi_span_paragraph_and_preserves_span_metadata() {
         .any(|g| g.span_index == 2 && g.glyph_color == Some(code_color)));
 }
 
+const ZWJ_SAMPLE: &str = "한글🇰🇷👨‍👩‍👧‍👦끝";
+
+fn buffer_after_zwj_deletions() -> TextEditBuffer {
+    let mut buf = TextEditBuffer::with_text(ZWJ_SAMPLE, false);
+    let _ = buf.move_left(false);
+    let _ = buf.move_left(false);
+    let _ = buf.move_left(false);
+    let _ = buf.delete_forward();
+    let _ = buf.move_right(false);
+    let _ = buf.backspace();
+    buf
+}
+
 #[test]
-fn text_edit_buffer_grapheme_zwj_navigation_backspace_undo_redo_and_clipboard() {
-    let sample = "한글🇰🇷👨‍👩‍👧‍👦끝";
-    let mut buf = TextEditBuffer::with_text(sample, false);
+fn text_edit_buffer_grapheme_zwj_navigation() {
+    let mut buf = TextEditBuffer::with_text(ZWJ_SAMPLE, false);
     assert_eq!(buf.grapheme_len(), 5);
     let len_all = buf.char_len();
     assert_eq!(buf.cursor(), len_all);
@@ -233,6 +245,16 @@ fn text_edit_buffer_grapheme_zwj_navigation_backspace_undo_redo_and_clipboard() 
     assert_eq!(buf.cursor(), len_all - 1 - 7);
     assert!(buf.move_left(false));
     assert_eq!(buf.cursor(), 2);
+}
+
+#[test]
+fn text_edit_buffer_grapheme_zwj_deletion_undo_and_redo() {
+    let mut buf = TextEditBuffer::with_text(ZWJ_SAMPLE, false);
+    let _ = (
+        buf.move_left(false),
+        buf.move_left(false),
+        buf.move_left(false),
+    );
 
     assert!(buf.delete_forward());
     assert_eq!(buf.text(), "한글👨‍👩‍👧‍👦끝");
@@ -241,8 +263,14 @@ fn text_edit_buffer_grapheme_zwj_navigation_backspace_undo_redo_and_clipboard() 
     assert_eq!(buf.text(), "한글끝");
 
     assert!(buf.undo() && buf.text() == "한글👨‍👩‍👧‍👦끝");
-    assert!(buf.undo() && buf.text() == sample);
+    assert!(buf.undo() && buf.text() == ZWJ_SAMPLE);
     assert!(buf.redo() && buf.text() == "한글👨‍👩‍👧‍👦끝");
+}
+
+#[test]
+fn text_edit_buffer_grapheme_zwj_clipboard() {
+    let mut buf = buffer_after_zwj_deletions();
+    let _ = (buf.undo(), buf.undo(), buf.redo());
 
     buf.set_cursor(0, false);
     buf.move_right(true);

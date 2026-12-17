@@ -110,6 +110,7 @@ pub use synthetic_registry::{
     SyntheticFieldKind, SyntheticRegistry,
 };
 pub use watcher::{format_structural_key, resolve_krui_path, DevFileWatcher};
+pub use watcher_fs::{read_bytes_with_atomic_retry, read_text_with_atomic_retry};
 
 use krui_compiler::{CompiledNode, CompiledNodeKind, HtmlTag};
 use krui_core::{NodeId, PreviewSavedNodes, RegistryRef, ScopeRegistry, ViewTree};

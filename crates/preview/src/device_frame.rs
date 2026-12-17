@@ -1,8 +1,10 @@
 //! Device frame presets (`DeviceFramePreset`), debug overlay flags (`PreviewOverlayFlags`),
 //! and wire node inspection summaries (`InspectedNodeWire`) for `krui serve`.
 
-use crate::protocol::KRUI_DEVICE_FRAME_ENV;
 use serde::{Deserialize, Serialize};
+
+/// Environment variable set by `krui serve --frame <preset>` to activate device frame bezel rendering.
+pub const KRUI_DEVICE_FRAME_ENV: &str = "KRUI_DEVICE_FRAME";
 
 /// Device frame preset (`--frame iphone-15|pixel-8|rpi-800x480`) for previewing mobile and embedded layouts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,6 +166,10 @@ impl PreviewOverlayKind {
 
 /// Active debug overlay toggle state on a preview session.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Public serde wire struct representing 3 independent preview debug overlay toggles"
+)]
 pub struct PreviewOverlayFlags {
     /// Show relayout pass counter and layout dirty indicator.
     pub relayout: bool,

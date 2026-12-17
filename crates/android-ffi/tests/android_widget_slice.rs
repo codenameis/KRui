@@ -9,7 +9,7 @@ use krui_android_ffi::{
 };
 
 #[test]
-fn android_widget_renders_hotspots_and_updates_pixels_on_action_and_dark_mode() {
+fn android_widget_renders_initial_snapshot_and_hotspots() {
     let mut host = AndroidWidgetHost::new_default_widget(640, 320, 2.0, false);
     assert_eq!(host.revision(), 0);
     assert_eq!(host.packed_snapshot_size(), 0);
@@ -40,6 +40,16 @@ fn android_widget_renders_hotspots_and_updates_pixels_on_action_and_dark_mode() 
         distinct_first_px.len() >= 3,
         "widget bitmap must render non-blank styled surface, borders, buttons, and text"
     );
+}
+
+#[test]
+fn android_widget_updates_pixels_on_actions_and_dark_mode() {
+    let mut host = AndroidWidgetHost::new_default_widget(640, 320, 2.0, false);
+    let base_pixels = host
+        .render_snapshot()
+        .expect("initial widget render")
+        .rgba8
+        .clone();
 
     assert!(host.dispatch_action(WIDGET_ACTION_INCREMENT));
     assert_eq!(host.revision(), 2);

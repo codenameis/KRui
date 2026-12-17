@@ -1,10 +1,12 @@
 //! Browser HTML5 `<canvas>` 2D renderer executing [`CanvasDraw`] + `ResizeObserver`.
 
+pub(crate) mod paint_style;
+
 use krui_style::{Affine2, Color};
 use krui_ui_types::{
-    CanvasCommand, CanvasFillRule, CanvasGradient, CanvasLineCap, CanvasLineJoin, CanvasTextAlign,
-    PathSegment, Size,
+    CanvasCommand, CanvasFillRule, CanvasGradient, CanvasTextAlign, PathSegment, Size,
 };
+use paint_style::{build_js_canvas_gradient, cap_str, color_css, join_str};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::closure::Closure;
@@ -105,11 +107,6 @@ pub(crate) fn canvas_logical_size(canvas: &web_sys::HtmlCanvasElement) -> Size {
     )
 }
 
-pub(crate) fn color_css(c: Color) -> String {
-    let alpha = c.a as f32 / 255.0;
-    format!("rgba({}, {}, {}, {alpha:.4})", c.r, c.g, c.b)
-}
-
 pub(crate) fn render_canvas_commands(
     canvas: &web_sys::HtmlCanvasElement,
     binding: Option<&CanvasBinding>,
@@ -164,7 +161,7 @@ fn execute_command(
             h,
             radius,
             color,
-        } => draw_fill_rect(ctx, *x, *y, *w, *h, *radius, *color),
+        } => draw_fill_rect(ctx, (*x, *y, *w, *h), *radius, *color),
         CanvasCommand::StrokeRect {
             x,
             y,
@@ -284,10 +281,7 @@ fn execute_complex_command(
 
 fn draw_fill_rect(
     ctx: &web_sys::CanvasRenderingContext2d,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
+    (x, y, w, h): (f32, f32, f32, f32),
     r: f32,
     color: Color,
 ) {
@@ -382,36 +376,6 @@ fn clip_with_rule(ctx: &web_sys::CanvasRenderingContext2d, rule: CanvasFillRule)
         CanvasFillRule::EvenOdd => web_sys::CanvasWindingRule::Evenodd,
     };
     ctx.clip_with_canvas_winding_rule(winding);
-}
-
-pub(crate) fn build_js_canvas_gradient(
-    ctx: &web_sys::CanvasRenderingContext2d,
-    grad: &CanvasGradient,
-    alpha: f32,
-) -> Option<web_sys::CanvasGradient> {
-    let js_grad = match grad {
-        CanvasGradient::Linear { x0, y0, x1, y1, .. } => {
-            Ok(ctx.create_linear_gradient(*x0 as f64, *y0 as f64, *x1 as f64, *y1 as f64))
-        }
-        CanvasGradient::Radial {
-            x0,
-            y0,
-            r0,
-            x1,
-            y1,
-            r1,
-            ..
-        } => ctx.create_radial_gradient(
-            *x0 as f64, *y0 as f64, *r0 as f64, *x1 as f64, *y1 as f64, *r1 as f64,
-        ),
-    };
-    let g = js_grad.ok()?;
-    for stop in grad.stops() {
-        let mut c = stop.color;
-        c.a = ((c.a as f32) * alpha.clamp(0.0, 1.0)).round() as u8;
-        let _ = g.add_color_stop(stop.offset, &color_css(c));
-    }
-    Some(g)
 }
 
 fn fill_gradient(
@@ -516,20 +480,4 @@ fn draw_decoded_rgba(
             ctx.restore();
         }
     });
-}
-
-pub(crate) fn cap_str(cap: CanvasLineCap) -> &'static str {
-    match cap {
-        CanvasLineCap::Butt => "butt",
-        CanvasLineCap::Round => "round",
-        CanvasLineCap::Square => "square",
-    }
-}
-
-pub(crate) fn join_str(join: CanvasLineJoin) -> &'static str {
-    match join {
-        CanvasLineJoin::Miter => "miter",
-        CanvasLineJoin::Round => "round",
-        CanvasLineJoin::Bevel => "bevel",
-    }
 }

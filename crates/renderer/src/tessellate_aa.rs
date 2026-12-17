@@ -1,7 +1,6 @@
 //! Physical-pixel geometric Fringe AA and subpixel hairline energy conservation for `<canvas>`/`<svg>`.
 
-use crate::tessellate::GpuVertex;
-use crate::tessellate_primitives::to_ndc;
+use crate::tessellate::vertex::{to_ndc, GpuVertex};
 use crate::ATLAS_SIZE;
 use krui_core::{CanvasCommand, CanvasFillRule, CanvasLineCap, CanvasLineJoin};
 use krui_style::Color;
@@ -185,21 +184,29 @@ pub(crate) fn tessellate_aa_fill(
         &raw.indices,
         (true, 1.0),
         rgba,
-        phys_w,
-        phys_h,
+        (phys_w, phys_h),
         mesh,
     );
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct AaStrokeTarget {
+    pub(crate) rgba: [f32; 4],
+    pub(crate) phys_size: (f32, f32),
 }
 
 pub(crate) fn tessellate_aa_scaled_stroke(
     local_path: &LyonPath,
     phys_tx: krui_style::Affine2,
     (line_width, cap, join, s_max): (f32, LineCap, LineJoin, f32),
-    rgba: [f32; 4],
-    (phys_w, phys_h): (f32, f32),
+    target: AaStrokeTarget,
     tess: &mut StrokeTessellator,
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
+    let AaStrokeTarget {
+        rgba,
+        phys_size: (phys_w, phys_h),
+    } = target;
     if line_width <= 0.0 || rgba[3] <= 0.0 {
         return;
     }
@@ -224,8 +231,7 @@ pub(crate) fn tessellate_aa_scaled_stroke(
         &raw.indices,
         (true, 1.0),
         rgba,
-        phys_w,
-        phys_h,
+        (phys_w, phys_h),
         mesh,
     );
 }
@@ -267,8 +273,7 @@ pub(crate) fn tessellate_aa_hairline_stroke(
         &raw.indices,
         (false, skirt_w),
         color,
-        phys_w,
-        phys_h,
+        (phys_w, phys_h),
         mesh,
     );
 }
@@ -278,8 +283,7 @@ pub(crate) fn emit_aa_fringe_from_physical_mesh(
     raw_indices: &[u32],
     (allow_inset, skirt_span): (bool, f32),
     rgba: [f32; 4],
-    phys_w: f32,
-    phys_h: f32,
+    (phys_w, phys_h): (f32, f32),
     out_mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
     if raw_pts.is_empty() || raw_indices.len() < 3 || rgba[3] <= 0.0 {

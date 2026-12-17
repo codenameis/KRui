@@ -41,6 +41,8 @@ impl NodeFlags {
     pub(crate) const IS_DIALOG: u32 = 1 << 17;
     pub(crate) const ANIMATE_FLIP: u32 = 1 << 18;
     pub(crate) const STYLE_INITIALIZED: u32 = 1 << 19;
+    pub(crate) const IS_QUARANTINED: u32 = 1 << 20;
+    pub(crate) const TEXT_CACHE_RECENT: u32 = 1 << 21;
 
     #[inline]
     pub(crate) const fn contains(self, mask: u32) -> bool {
@@ -496,24 +498,29 @@ impl ViewTree {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct CompiledNodeSparseInit {
+    pub(crate) role: SemanticRole,
+    pub(crate) input_kind: Option<InputKind>,
+    pub(crate) is_canvas: bool,
+    pub(crate) is_scroll: bool,
+}
+
 pub(crate) fn init_sparse_for_compiled_node(
     inner: &mut ViewTreeInner,
     node_id: NodeId,
-    role: SemanticRole,
-    is_secret: bool,
-    is_canvas: bool,
-    is_scroll: bool,
+    init: CompiledNodeSparseInit,
 ) {
-    if role.is_text_editable() {
+    if init.role.is_text_editable() {
         let _ = inner.ensure_text_edit(node_id);
     }
-    if is_secret {
-        inner.ensure_control(node_id).input_kind = InputKind::Password;
+    if let Some(kind) = init.input_kind {
+        inner.ensure_control(node_id).input_kind = kind;
     }
-    if is_canvas {
+    if init.is_canvas {
         inner.ensure_canvas(node_id).canvas_dirty = true;
     }
-    if is_scroll {
+    if init.is_scroll {
         let _ = inner.ensure_scroll(node_id);
     }
 }
@@ -535,6 +542,7 @@ pub(crate) fn attach_compiled_node_to_parent(
                 node_id,
                 taffy_node,
             );
+            inner.style.auto_quarantine_mut().mark_needs_rescan();
         } else {
             inner
                 .a11y_engine
@@ -550,6 +558,7 @@ pub(crate) fn attach_compiled_node_to_parent(
     } else {
         inner.dom.push_root(node_id);
         crate::view_tree::layout_modes::sync_after_dom_attach(inner, None, node_id, taffy_node);
+        inner.style.auto_quarantine_mut().mark_needs_rescan();
     }
 }
 

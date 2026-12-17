@@ -54,7 +54,7 @@
 - **불변 4계층(+ 구역 조립 진입점)**:
   1. **View (`src/features/<name>/view.krui`)**: 레이아웃, `{state.*}` 바인딩, 순수 부품 및 데이터 조건 기반 하위 구역 마운트만 담당(`.set()` 변이·비즈니스 분기 금지).
   2. **Component 순수 부품 (`crates/ui/`, `src/ui/`)**: 범용 컨트롤(`Switch`, `Button` 등). 로컬 UI 상태(호버·포커스·애니메이션)와 외부 값 구독만 허용하며, **외부 바인딩 값 코드 갱신 시 이벤트를 재발생시키지 않고 실제 사용자 직접 조작 시에만 이벤트 발생**. `Service`·`#[state_holder]`·도메인 DTO 금지.
-  3. **구역 진입점 (`src/features/<name>/mod.rs`)**: 현행 `#[component]`를 유지하되 `crates/ui`와 엄격 분리. DI(`use_service`)에서 단일 조합 `Service`를 꺼내 `State::new`에 주입 후 `include_krui!("./view.krui")`로 마운트하며 `mod state;`는 항상 비공개(상위 대시보드 레이아웃은 `state.rs` 없이 조립만 가능).
+  3. **구역 진입점 (`src/features/<name>.rs`)**: 현행 `#[component]`를 유지하되 `crates/ui`와 엄격 분리. DI(`use_service`)에서 단일 조합 `Service`를 꺼내 `State::new`에 주입 후 `include_krui!("./view.krui")`로 마운트하며 `mod state;`는 항상 비공개(상위 대시보드 레이아웃은 `state.rs` 없이 조립만 가능; 신규·수정 슬라이스는 `mod.rs` 대신 파일 모듈 사용).
   4. **정통 Slim `#[state_holder]` (`src/features/<name>/state.rs`)**: MVU `Action` enum·`Callback` 나열형 배선판 기각. **`pub` 반응형 필드 + 일반 `impl` `pub fn(&self, ...)` + 비공개 단일 조합 `Service`(≤ 1)** 로 구성하고 독립 구역(섹션·패널) 단위로 수평 분할("1 화면 = 1 거대 홀더" 금지).
   5. **Service (`src/services/`)**: 순수 표준 Rust(`std::future::Future`, `futures_core::Stream`) 인터페이스만 노출(`tokio`는 인프라 구현체 내부 격리). `!Send + !Sync` 8바이트 창-세션 핸들인 `Signal`/`ReadSignal`을 `Send + Sync` `Service`가 보유·반환하는 것을 전면 금지.
 - **God Presenter 원천 차단 6대 물리 강제 장치**:

@@ -69,15 +69,15 @@ fn read_rgba_texture(
     });
     let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     enc.copy_texture_to_buffer(
-        wgpu::ImageCopyTexture {
+        wgpu::TexelCopyTextureInfo {
             texture: tex,
             mip_level: 0,
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
         },
-        wgpu::ImageCopyBuffer {
+        wgpu::TexelCopyBufferInfo {
             buffer: &buf,
-            layout: wgpu::ImageDataLayout {
+            layout: wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(bpr),
                 rows_per_image: Some(h),
@@ -91,13 +91,13 @@ fn read_rgba_texture(
     );
     queue.submit(std::iter::once(enc.finish()));
     let slice = buf.slice(..);
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = mpsc::sync_channel(1);
     slice.map_async(wgpu::MapMode::Read, move |res| {
-        let _ = tx.send(res);
+        let _ = tx.try_send(res);
     });
-    device.poll(wgpu::Maintain::Wait);
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
     rx.recv().unwrap().unwrap();
-    let mapped = slice.get_mapped_range();
+    let mapped = slice.get_mapped_range().unwrap();
     let mut out = vec![0_u8; (w * h * 4) as usize];
     for row in 0..h as usize {
         let s = row * bpr as usize;
@@ -221,6 +221,7 @@ fn create_cleared_3d_target(
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
     let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -229,6 +230,7 @@ fn create_cleared_3d_target(
             label: Some("Mock Bevy 3D Pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &view,
+                depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
@@ -243,6 +245,7 @@ fn create_cleared_3d_target(
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         });
     }
     queue.submit(std::iter::once(enc.finish()));
@@ -271,8 +274,7 @@ fn bevy_mode_b_in_pass_hud_preserves_3d_pixels_and_zero_relayouts() {
     hud.attach_gpu_context(gpu.clone());
     let _ = hud.forward_cursor_moved(20.0, 10.0);
     assert!(!hud.forward_pointer_button(
-        140.0,
-        100.0,
+        (140.0, 100.0),
         PointerButton::Secondary,
         true,
         Mods::default(),

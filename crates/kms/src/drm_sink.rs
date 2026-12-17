@@ -74,23 +74,17 @@ pub fn encode_damage_rect(
             true,
             out,
         ),
-        DrmPixelFormat::Xrgb8888 => encode_rect_xrgb8888(rgba8, fb_w, x0, y0, w, h, out),
+        DrmPixelFormat::Xrgb8888 => {
+            encode_rect_xrgb8888(rgba8, fb_w, DamageRect::new(x0, y0, w, h), out)
+        }
     }
 }
 
-fn encode_rect_xrgb8888(
-    rgba8: &[u8],
-    fb_w: u32,
-    x0: u32,
-    y0: u32,
-    w: u32,
-    h: u32,
-    out: &mut [u8],
-) -> usize {
+fn encode_rect_xrgb8888(rgba8: &[u8], fb_w: u32, rect: DamageRect, out: &mut [u8]) -> usize {
     let mut written = 0_usize;
-    for row in 0..h {
-        let src_row_px = ((y0 + row) * fb_w + x0) as usize;
-        for col in 0..w as usize {
+    for row in 0..rect.height {
+        let src_row_px = ((rect.y + row) * fb_w + rect.x) as usize;
+        for col in 0..rect.width as usize {
             let s = (src_row_px + col) * 4;
             if s + 3 < rgba8.len() && written + 3 < out.len() {
                 // DRM XRGB8888 little-endian byte order: [B, G, R, X]

@@ -67,6 +67,10 @@ impl CanvasContext2D {
     }
 
     /// Fills a rounded rectangle at `(x, y)` of size `(w, h)` with uniform corner `radius`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "HTML5 Canvas 2D compatible public drawing signature"
+    )]
     pub fn fill_round_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) {
         self.sync_transform();
         let eff = self.effective_color(color);
@@ -81,6 +85,10 @@ impl CanvasContext2D {
     }
 
     /// Fills a sharp or rounded rectangle using `gradient`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "HTML5 Canvas 2D compatible public drawing signature"
+    )]
     pub fn fill_rect_gradient(
         &mut self,
         x: f32,
@@ -103,11 +111,19 @@ impl CanvasContext2D {
     }
 
     /// Alias of [`Self::fill_round_rect`] for CSS-style naming consistency.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "HTML5 Canvas 2D compatible public drawing signature"
+    )]
     pub fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) {
         self.fill_round_rect(x, y, w, h, radius, color);
     }
 
     /// Strokes a rectangle outline at `(x, y)` of size `(w, h)`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "HTML5 Canvas 2D compatible public drawing signature"
+    )]
     pub fn stroke_rect(&mut self, x: f32, y: f32, w: f32, h: f32, line_width: f32, color: Color) {
         self.sync_transform();
         let eff = self.effective_color(color);
@@ -195,6 +211,10 @@ impl CanvasContext2D {
     }
 
     /// Strokes a straight line segment from `(x1, y1)` to `(x2, y2)`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "HTML5 Canvas 2D compatible public drawing signature"
+    )]
     pub fn stroke_line(
         &mut self,
         x1: f32,

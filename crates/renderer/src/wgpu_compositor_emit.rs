@@ -1,8 +1,8 @@
 //! Primitive emission helpers (`StyledBox`, `TextGlyphs`, `CanvasBatch`) for `WgpuFrameResources`.
 
-use crate::blur_pass::plan_dual_kawase_steps;
+use crate::blur_pass::{plan_dual_kawase_steps, DualKawasePlanRequest};
 use crate::sdf_instance::{BoxInstanceSpec, SdfQuadInstance};
-use crate::wgpu_compositor::{
+use crate::wgpu_compositor::frame_resources::{
     ActiveLayer, AuxBinding, EncoderSegment, LayerSlotKind, RecordCounters, RecordEnv, SegmentOp,
     WgpuFrameResources,
 };
@@ -17,43 +17,37 @@ impl WgpuFrameResources {
         initialized: &mut [bool],
         counters: &mut RecordCounters,
     ) {
-        let mut layer_stack: Vec<ActiveLayer> = Vec::new();
-        let mut free_layers: Vec<usize> = (0..self.layer_pool.layers.len()).rev().collect();
-        let mut inline_opacity = 1.0_f32;
+        let mut layers = LayerRecordState {
+            stack: Vec::new(),
+            free_layers: (0..self.layer_pool.layers.len()).rev().collect(),
+            inline_opacity: 1.0_f32,
+        };
         for prim in primitives {
-            if handle_layer_op(
-                &mut self.segment,
-                prim,
-                &mut layer_stack,
-                &mut free_layers,
-                &mut inline_opacity,
-                env,
-                initialized,
-            ) {
+            if handle_layer_op(&mut self.segment, prim, &mut layers, env, initialized) {
                 continue;
             }
             let start_sdf = self.segment.instances.len();
             let start_cv = self.segment.canvas_verts.len();
-            let active_tid = active_offscreen_tid(&layer_stack);
+            let active_tid = active_offscreen_tid(&layers.stack);
             self.record_draw_primitive(
                 active_tid,
-                inline_opacity,
+                layers.inline_opacity,
                 prim,
                 env,
                 initialized,
                 counters,
-                &mut free_layers,
+                &mut layers.free_layers,
             );
             accumulate_active_layer_bounds(
-                &mut layer_stack,
+                &mut layers.stack,
                 &self.segment,
                 start_sdf,
                 start_cv,
                 env,
             );
         }
-        while let Some(popped) = layer_stack.pop() {
-            let parent_tid = active_offscreen_tid(&layer_stack);
+        while let Some(popped) = layers.stack.pop() {
+            let parent_tid = active_offscreen_tid(&layers.stack);
             pop_layer_into_parent(&mut self.segment, &popped, parent_tid, env, initialized);
         }
     }
@@ -75,7 +69,7 @@ impl WgpuFrameResources {
         if let Some((mut spec, shadow, blur_px)) = unpack_styled_box_spec(prim) {
             spec.opacity *= inline_opacity;
             if counters.try_reserve(4, 6, &env.limits) {
-                self.emit_styled_box_ops(active_tid, &spec, shadow, blur_px, env, initialized);
+                self.emit_styled_box_ops(active_tid, &spec, (shadow, blur_px), env, initialized);
             }
             return;
         }
@@ -207,8 +201,7 @@ impl WgpuFrameResources {
         &mut self,
         target_id: usize,
         spec: &BoxInstanceSpec,
-        box_shadow: Option<BoxShadow>,
-        backdrop_blur_px: f32,
+        (box_shadow, backdrop_blur_px): (Option<BoxShadow>, f32),
         env: &RecordEnv<'_>,
         initialized: &mut [bool],
     ) {
@@ -272,11 +265,13 @@ impl WgpuFrameResources {
             .ensure_draw_pass(target_id, initialized, env.clear_color);
         let mut steps = Vec::with_capacity(5);
         plan_dual_kawase_steps(
-            target_id,
-            env.vp_size,
-            blur_inst.screen_bounds,
-            backdrop_blur_px * env.sf.surface_scale,
-            env.ctx.blur.uniform_align,
+            DualKawasePlanRequest {
+                src_target_id: target_id,
+                vp_size: env.vp_size,
+                box_bounds: blur_inst.screen_bounds,
+                blur_phys_px: backdrop_blur_px * env.sf.surface_scale,
+                uniform_align: env.ctx.blur_uniform_align,
+            },
             &mut self.segment.blur_uniform_bytes,
             &mut steps,
         );
@@ -333,15 +328,24 @@ fn active_offscreen_tid(layer_stack: &[ActiveLayer]) -> usize {
         .unwrap_or(0)
 }
 
+struct LayerRecordState {
+    stack: Vec<ActiveLayer>,
+    free_layers: Vec<usize>,
+    inline_opacity: f32,
+}
+
 fn handle_layer_op(
     segment: &mut EncoderSegment,
     prim: &DrawPrimitive,
-    layer_stack: &mut Vec<ActiveLayer>,
-    free_layers: &mut Vec<usize>,
-    inline_opacity: &mut f32,
+    state: &mut LayerRecordState,
     env: &RecordEnv<'_>,
     initialized: &mut [bool],
 ) -> bool {
+    let LayerRecordState {
+        stack: layer_stack,
+        free_layers,
+        inline_opacity,
+    } = state;
     match prim {
         DrawPrimitive::PushLayer {
             clip,
@@ -431,11 +435,13 @@ pub(crate) fn pop_layer_into_parent(
                 bounds = Some(padded);
                 let mut steps = Vec::with_capacity(5);
                 plan_dual_kawase_steps(
-                    1 + pool_idx,
-                    env.vp_size,
-                    padded,
-                    popped.filter.blur_px * env.sf.surface_scale,
-                    env.ctx.blur.uniform_align,
+                    DualKawasePlanRequest {
+                        src_target_id: 1 + pool_idx,
+                        vp_size: env.vp_size,
+                        box_bounds: padded,
+                        blur_phys_px: popped.filter.blur_px * env.sf.surface_scale,
+                        uniform_align: env.ctx.blur_uniform_align,
+                    },
                     &mut segment.blur_uniform_bytes,
                     &mut steps,
                 );
@@ -450,9 +456,7 @@ pub(crate) fn pop_layer_into_parent(
         };
         let inst_opt = if let Some((src_rect, mat4)) = popped.perspective {
             crate::wgpu_compositor_wave4::build_perspective_composite_instance(
-                popped.clip,
-                popped.clip_radius,
-                popped.clip_radii,
+                (popped.clip, popped.clip_radius, popped.clip_radii),
                 (src_rect, mat4),
                 popped.opacity,
                 popped.filter,
@@ -477,8 +481,7 @@ pub(crate) fn pop_layer_into_parent(
                 parent_tid,
                 env,
                 initialized,
-                inst,
-                aux,
+                (inst, aux),
             );
         }
     }

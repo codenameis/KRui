@@ -219,9 +219,11 @@ fn reconcile_outlet<R: Clone + PartialEq + 'static>(
         teardown_outgoing_and_popped_routes(&mut tree, state, &live_ids);
         let mounted = activate_top_route(
             &mut tree,
-            navigator,
-            factory,
-            outlet_scope,
+            OutletMountEnv {
+                navigator,
+                factory,
+                outlet_scope,
+            },
             parent,
             state,
             top_meta,
@@ -262,15 +264,24 @@ fn teardown_outgoing_and_popped_routes(
     }
 }
 
+struct OutletMountEnv<'a, R: Clone + PartialEq + 'static> {
+    navigator: Navigator<R>,
+    factory: &'a Rc<dyn Fn(&R) -> ViewFragment>,
+    outlet_scope: Scope,
+}
+
 fn activate_top_route<R: Clone + PartialEq + 'static>(
     tree: &mut ViewTree,
-    navigator: Navigator<R>,
-    factory: &Rc<dyn Fn(&R) -> ViewFragment>,
-    outlet_scope: Scope,
+    env: OutletMountEnv<'_, R>,
     parent: Option<NodeId>,
     state: &Rc<RefCell<OutletRuntimeState>>,
     top_meta: &RouteEntryMeta<R>,
 ) -> Vec<NodeId> {
+    let OutletMountEnv {
+        navigator,
+        factory,
+        outlet_scope,
+    } = env;
     let existing = {
         let mut st = state.borrow_mut();
         st.kept_entries

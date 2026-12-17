@@ -80,14 +80,14 @@ impl CssEngine {
         let Some(root_idx) = self.dom.resolve_live(root_node) else {
             return Color::TRANSPARENT;
         };
-        let mut child = self.dom.slots[root_idx as usize].first_child;
+        let mut child = self.dom.slots[root_idx as usize].first_child();
         while let Some(c_idx) = child {
             if self.dom.slots[c_idx as usize].tag == self.atoms.wk.body {
                 if let Some(bg) = self.slot_opaque_bg(c_idx).map(|(c, _)| c) {
                     return bg;
                 }
             }
-            child = self.dom.slots[c_idx as usize].next_sibling;
+            child = self.dom.slots[c_idx as usize].next_sibling();
         }
         Color::TRANSPARENT
     }
@@ -99,7 +99,7 @@ impl CssEngine {
     }
 
     fn find_body_child_bg(&self, parent_idx: u32) -> Option<(Color, CssNodeId)> {
-        let mut inner = self.dom.slots[parent_idx as usize].first_child;
+        let mut inner = self.dom.slots[parent_idx as usize].first_child();
         while let Some(ic) = inner {
             let islot = &self.dom.slots[ic as usize];
             if islot.is_alive() && islot.is_element() && islot.tag == self.atoms.wk.body {
@@ -107,13 +107,13 @@ impl CssEngine {
                     return Some(hit);
                 }
             }
-            inner = islot.next_sibling;
+            inner = islot.next_sibling();
         }
         None
     }
 
     fn find_author_canvas_bg(&self, container_idx: u32) -> Option<(Color, CssNodeId)> {
-        let mut child = self.dom.slots[container_idx as usize].first_child;
+        let mut child = self.dom.slots[container_idx as usize].first_child();
         while let Some(c_idx) = child {
             let slot = &self.dom.slots[c_idx as usize];
             if slot.is_alive() && slot.is_element() {
@@ -126,7 +126,7 @@ impl CssEngine {
                     return self.slot_opaque_bg(c_idx);
                 }
             }
-            child = slot.next_sibling;
+            child = slot.next_sibling();
         }
         None
     }

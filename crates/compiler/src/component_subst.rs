@@ -1,141 +1,13 @@
 //! Component prop parsing, `<slot/>` splicing, and `{prop}` expression substitution.
 
+pub(crate) mod props;
+
 use crate::component_slots::SlotBindings;
-use crate::expr::{
-    is_closure_expr_syntax, parse_template_expr, BinaryOp, TemplateExpr, TemplateLit,
-};
+use crate::expr::{parse_template_expr, TemplateExpr, TemplateLit};
 use crate::html::{AttrSyntax, RawAttr, RawHtmlNode, RawIfBranch};
 use crate::html_lexer::scan_template_expr_hole;
-use crate::interpolation::{
-    ensure_no_pure_braced_in_quotes, extract_braced_inner, is_valid_rust_ident,
-    parse_interpolated_text_strict,
-};
 use crate::source_span::SourceSpan;
-use crate::{CompileError, CompiledTextPart};
 use std::collections::{HashMap, HashSet};
-
-#[derive(Clone, Debug, Default)]
-pub(crate) struct ParsedComponentProps {
-    pub(crate) values: HashMap<String, TemplateExpr>,
-    pub(crate) two_way_props: HashSet<String>,
-}
-
-pub(crate) fn parse_component_props(
-    source: &str,
-    comp_name: &str,
-    attrs: &[RawAttr],
-) -> Result<ParsedComponentProps, CompileError> {
-    let mut out = ParsedComponentProps::default();
-    for (k, v, syntax, attr_offset) in attrs {
-        if matches!(
-            k.as_str(),
-            "bind_value" | "bind-value" | "bind_checked" | "bind-checked"
-        ) {
-            let canonical = if k.contains("value") {
-                "bind:value"
-            } else {
-                "bind:checked"
-            };
-            return Err(CompileError::at_offset(
-                source,
-                *attr_offset,
-                format!(
-                    "Legacy prop `{k}` on `<{comp_name}>` is removed; use `{canonical}={{...}}`"
-                ),
-            ));
-        }
-        if k.starts_with("on:") {
-            let suggested = k.strip_prefix("on:").unwrap_or("");
-            return Err(CompileError::at_offset(
-                source,
-                *attr_offset,
-                format!("Legacy event prop `{k}` on `<{comp_name}>` is removed; use `on{suggested}={{...}}`"),
-            ));
-        }
-        if let Some(target_prop) = k.strip_prefix("bind:") {
-            if *syntax != AttrSyntax::Braced {
-                return Err(CompileError::at_offset(
-                    source,
-                    *attr_offset,
-                    format!("Two-way prop `{k}` on `<{comp_name}>` must use `{k}={{expr}}` without quotes"),
-                ));
-            }
-            if !is_valid_rust_ident(target_prop) {
-                return Err(CompileError::at_offset(
-                    source,
-                    *attr_offset,
-                    format!("Invalid prop name `{k}` on component `<{comp_name}>`"),
-                ));
-            }
-            let inner = extract_braced_inner(source, *attr_offset, k, v)?;
-            let expr = parse_template_expr(source, *attr_offset, inner)?;
-            if out.values.contains_key(target_prop) {
-                return Err(CompileError::at_offset(
-                    source,
-                    *attr_offset,
-                    format!("Duplicate prop `{target_prop}` on component `<{comp_name}>`"),
-                ));
-            }
-            out.two_way_props.insert(target_prop.to_string());
-            out.values.insert(target_prop.to_string(), expr);
-            continue;
-        }
-        if !is_valid_rust_ident(k) {
-            return Err(CompileError::at_offset(
-                source,
-                *attr_offset,
-                format!(
-                    "Invalid prop name `{k}` on component `<{comp_name}>` (expected a Rust identifier)"
-                ),
-            ));
-        }
-        ensure_no_pure_braced_in_quotes(source, *attr_offset, k, v, *syntax)?;
-        let expr = match *syntax {
-            AttrSyntax::BareBool => TemplateExpr::Literal(TemplateLit::Bool(true)),
-            AttrSyntax::Braced => {
-                let inner = extract_braced_inner(source, *attr_offset, k, v)?;
-                if is_closure_expr_syntax(inner) {
-                    TemplateExpr::InlineClosure {
-                        source: inner.to_string(),
-                    }
-                } else {
-                    parse_template_expr(source, *attr_offset, inner)?
-                }
-            }
-            AttrSyntax::Quoted => {
-                let parts = parse_interpolated_text_strict(source, *attr_offset, v)?;
-                parts_to_prop_expr(parts)
-            }
-        };
-        if out.values.contains_key(k) {
-            return Err(CompileError::at_offset(
-                source,
-                *attr_offset,
-                format!("Duplicate prop `{k}` on component `<{comp_name}>`"),
-            ));
-        }
-        out.values.insert(k.clone(), expr);
-    }
-    Ok(out)
-}
-
-fn parts_to_prop_expr(parts: Vec<CompiledTextPart>) -> TemplateExpr {
-    if parts.is_empty() {
-        return TemplateExpr::Literal(TemplateLit::Str(String::new()));
-    }
-    let mut iter = parts.into_iter().map(|p| match p {
-        CompiledTextPart::Static(s) => TemplateExpr::Literal(TemplateLit::Str(s)),
-        CompiledTextPart::Dynamic { expr, .. } => expr,
-    });
-    let first = iter
-        .next()
-        .unwrap_or_else(|| TemplateExpr::Literal(TemplateLit::Str(String::new())));
-    iter.fold(first, |acc, next| TemplateExpr::Binary {
-        op: BinaryOp::Add,
-        left: Box::new(acc),
-        right: Box::new(next),
-    })
-}
 
 #[derive(Clone, Copy)]
 struct SubstCtx<'a> {
@@ -254,10 +126,14 @@ fn try_instantiate_element(node: &RawHtmlNode, ctx: SubstCtx<'_>) -> Option<RawH
     if instantiated_children.is_empty() && is_pure_slot_wrapper_tree(node) {
         return None;
     }
-    let can_promote_bind = matches!(
+    let target = if matches!(
         tag,
         crate::HtmlTag::Input | crate::HtmlTag::Textarea | crate::HtmlTag::Select
-    );
+    ) {
+        AttrRewriteTarget::BindableElement
+    } else {
+        AttrRewriteTarget::PlainElement
+    };
     Some(RawHtmlNode::Element {
         tag: *tag,
         custom_tag: custom_tag.clone(),
@@ -269,10 +145,13 @@ fn try_instantiate_element(node: &RawHtmlNode, ctx: SubstCtx<'_>) -> Option<RawH
             ctx.props,
             ctx.two_way_props,
             ctx.call_offset,
-            false,
-            can_promote_bind,
+            target,
         ),
-        text_content: rewrite_interpolated(text_content, ctx.props, false, true),
+        text_content: rewrite_interpolated(
+            text_content,
+            ctx.props,
+            HoleRewriteMode::UnboxStringsAndBools,
+        ),
         text_offset: ctx.call_offset,
         children: instantiated_children,
     })
@@ -290,29 +169,19 @@ fn instantiate_single_node(node: &RawHtmlNode, ctx: SubstCtx<'_>) -> RawHtmlNode
             end_offset,
             resolved_span,
             ..
-        } => {
-            let empty_slots = SlotBindings::default();
-            RawHtmlNode::Slot {
-                name: name.clone(),
-                fallback: instantiate_nodes_ctx(
-                    fallback,
-                    SubstCtx {
-                        slots: &empty_slots,
-                        ..ctx
-                    },
-                ),
-                tag_offset: ctx.call_offset,
-                end_offset: *end_offset,
-                resolved_span: stamp_call_site_opt(resolved_span.as_ref(), ctx.call_span),
-            }
-        }
+        } => instantiate_slot_node(
+            name.as_deref(),
+            fallback,
+            (*end_offset, resolved_span.as_ref()),
+            ctx,
+        ),
         RawHtmlNode::TextRun {
             text,
             end_offset,
             resolved_span,
             ..
         } => RawHtmlNode::TextRun {
-            text: rewrite_interpolated(text, ctx.props, false, true),
+            text: rewrite_interpolated(text, ctx.props, HoleRewriteMode::UnboxStringsAndBools),
             offset: ctx.call_offset,
             end_offset: *end_offset,
             resolved_span: stamp_call_site_opt(resolved_span.as_ref(), ctx.call_span),
@@ -327,21 +196,13 @@ fn instantiate_single_node(node: &RawHtmlNode, ctx: SubstCtx<'_>) -> RawHtmlNode
             attributes,
             children,
             ..
-        } => RawHtmlNode::Component {
-            name: name.clone(),
-            tag_offset: ctx.call_offset,
-            end_offset: *end_offset,
-            resolved_span: stamp_call_site_opt(resolved_span.as_ref(), ctx.call_span),
-            attributes: rewrite_attrs(
-                attributes,
-                ctx.props,
-                ctx.two_way_props,
-                ctx.call_offset,
-                true,
-                true,
-            ),
-            children: instantiate_nodes_ctx(children, ctx),
-        },
+        } => instantiate_component_node(
+            name,
+            attributes,
+            children,
+            (*end_offset, resolved_span.as_ref()),
+            ctx,
+        ),
         RawHtmlNode::If {
             end_offset,
             resolved_span,
@@ -373,6 +234,51 @@ fn instantiate_single_node(node: &RawHtmlNode, ctx: SubstCtx<'_>) -> RawHtmlNode
             ),
             ctx,
         ),
+    }
+}
+
+fn instantiate_slot_node(
+    name: Option<&str>,
+    fallback: &[RawHtmlNode],
+    (end_offset, resolved_span): (usize, Option<&SourceSpan>),
+    ctx: SubstCtx<'_>,
+) -> RawHtmlNode {
+    let empty_slots = SlotBindings::default();
+    RawHtmlNode::Slot {
+        name: name.map(str::to_string),
+        fallback: instantiate_nodes_ctx(
+            fallback,
+            SubstCtx {
+                slots: &empty_slots,
+                ..ctx
+            },
+        ),
+        tag_offset: ctx.call_offset,
+        end_offset,
+        resolved_span: stamp_call_site_opt(resolved_span, ctx.call_span),
+    }
+}
+
+fn instantiate_component_node(
+    name: &str,
+    attributes: &[RawAttr],
+    children: &[RawHtmlNode],
+    (end_offset, resolved_span): (usize, Option<&SourceSpan>),
+    ctx: SubstCtx<'_>,
+) -> RawHtmlNode {
+    RawHtmlNode::Component {
+        name: name.to_string(),
+        tag_offset: ctx.call_offset,
+        end_offset,
+        resolved_span: stamp_call_site_opt(resolved_span, ctx.call_span),
+        attributes: rewrite_attrs(
+            attributes,
+            ctx.props,
+            ctx.two_way_props,
+            ctx.call_offset,
+            AttrRewriteTarget::Component,
+        ),
+        children: instantiate_nodes_ctx(children, ctx),
     }
 }
 
@@ -426,33 +332,62 @@ fn instantiate_for_node(
     }
 }
 
+#[derive(Clone, Copy)]
+enum AttrRewriteTarget {
+    Component,
+    BindableElement,
+    PlainElement,
+}
+
+impl AttrRewriteTarget {
+    fn is_component(self) -> bool {
+        matches!(self, Self::Component)
+    }
+
+    fn can_promote_bind(self) -> bool {
+        matches!(self, Self::BindableElement | Self::Component)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum HoleRewriteMode {
+    KeepBraces,
+    UnboxStringsOnly,
+    UnboxStringsAndBools,
+}
+
 fn rewrite_attrs(
     attrs: &[RawAttr],
     props: &HashMap<String, TemplateExpr>,
     two_way_props: &HashSet<String>,
     call_offset: usize,
-    target_is_component: bool,
-    can_promote_bind: bool,
+    target: AttrRewriteTarget,
 ) -> Vec<RawAttr> {
     let mut out = Vec::with_capacity(attrs.len());
     for (k, v, syntax, _) in attrs {
-        if can_promote_bind {
+        if target.can_promote_bind() {
             if let Some(promoted_name) =
                 promoted_two_way_attr_name(k, v, *syntax, props, two_way_props)
             {
-                let new_v = rewrite_interpolated(v, props, true, false);
+                let new_v = rewrite_interpolated(v, props, HoleRewriteMode::KeepBraces);
                 out.push((promoted_name, new_v, AttrSyntax::Braced, call_offset));
                 continue;
             }
         }
-        if !target_is_component && should_omit_empty_optional_attr(k, v, *syntax, props) {
+        if !target.is_component() && should_omit_empty_optional_attr(k, v, *syntax, props) {
             continue;
         }
-        let force_braces = attr_requires_braces(k);
+        let mode = if attr_requires_braces(k) {
+            HoleRewriteMode::KeepBraces
+        } else if target.is_component() {
+            HoleRewriteMode::UnboxStringsOnly
+        } else {
+            HoleRewriteMode::UnboxStringsAndBools
+        };
         let (new_v, new_syntax) = match *syntax {
             AttrSyntax::BareBool => (v.clone(), AttrSyntax::BareBool),
             AttrSyntax::Braced => {
-                let rewritten = rewrite_interpolated(v, props, force_braces, !target_is_component);
+                let rewritten = rewrite_interpolated(v, props, mode);
                 let next_syntax = if rewritten.trim().starts_with('{') {
                     AttrSyntax::Braced
                 } else {
@@ -460,10 +395,7 @@ fn rewrite_attrs(
                 };
                 (rewritten, next_syntax)
             }
-            AttrSyntax::Quoted => (
-                rewrite_interpolated(v, props, force_braces, !target_is_component),
-                AttrSyntax::Quoted,
-            ),
+            AttrSyntax::Quoted => (rewrite_interpolated(v, props, mode), AttrSyntax::Quoted),
         };
         out.push((k.clone(), new_v, new_syntax, call_offset));
     }
@@ -567,8 +499,7 @@ fn rewrite_raw_expr(raw: &str, props: &HashMap<String, TemplateExpr>) -> String 
 fn rewrite_interpolated(
     input: &str,
     props: &HashMap<String, TemplateExpr>,
-    force_braces: bool,
-    unbox_bool: bool,
+    mode: HoleRewriteMode,
 ) -> String {
     if props.is_empty() || !input.contains("{") {
         return input.to_string();
@@ -582,9 +513,7 @@ fn rewrite_interpolated(
             continue;
         }
         if input[i..].starts_with("{") {
-            if let Some(next_i) =
-                try_rewrite_hole(input, i, props, force_braces, unbox_bool, &mut out)
-            {
+            if let Some(next_i) = try_rewrite_hole(input, i, props, mode, &mut out) {
                 i = next_i;
                 continue;
             }
@@ -600,8 +529,7 @@ fn try_rewrite_hole(
     input: &str,
     i: usize,
     props: &HashMap<String, TemplateExpr>,
-    force_braces: bool,
-    unbox_bool: bool,
+    mode: HoleRewriteMode,
     out: &mut String,
 ) -> Option<usize> {
     let close = scan_template_expr_hole(input, i).ok()?;
@@ -612,13 +540,19 @@ fn try_rewrite_hole(
     };
     let ast = parse_template_expr(clean, 0, clean).ok()?;
     let sub = ast.substitute_props(props);
-    if !force_braces && !has_frame {
-        match &sub {
-            TemplateExpr::Literal(TemplateLit::Str(s)) => {
+    if !has_frame {
+        match (mode, &sub) {
+            (
+                HoleRewriteMode::UnboxStringsOnly | HoleRewriteMode::UnboxStringsAndBools,
+                TemplateExpr::Literal(TemplateLit::Str(s)),
+            ) => {
                 push_escaped_static_text(out, s);
                 return Some(close + 1);
             }
-            TemplateExpr::Literal(TemplateLit::Bool(b)) if unbox_bool => {
+            (
+                HoleRewriteMode::UnboxStringsAndBools,
+                TemplateExpr::Literal(TemplateLit::Bool(b)),
+            ) => {
                 out.push_str(if *b { "true" } else { "false" });
                 return Some(close + 1);
             }

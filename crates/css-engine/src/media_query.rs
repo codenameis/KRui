@@ -88,7 +88,7 @@ enum MediaType {
     Print,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum MediaFeature {
     Width(CmpOp, f32),
     Height(CmpOp, f32),
@@ -102,7 +102,7 @@ enum MediaFeature {
     Const(bool),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct MediaQuery {
     negated: bool,
     media_type: MediaType,
@@ -110,7 +110,7 @@ struct MediaQuery {
 }
 
 /// Parsed `@media` query list with aggregated environment dependencies.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct MediaQueryList {
     queries: Vec<MediaQuery>,
     pub(crate) deps: MediaDeps,
@@ -147,7 +147,7 @@ pub(crate) enum SizeAxis {
 }
 
 /// Parsed `@container` condition tree evaluated against ancestor container dimensions.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ContainerCond {
     SizeCmp {
         axis: SizeAxis,
@@ -161,7 +161,7 @@ pub(crate) enum ContainerCond {
 }
 
 /// Parsed `@container [<name>] <condition>` rule header.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ContainerQuery {
     pub(crate) name: Option<AtomId>,
     pub(crate) cond: ContainerCond,

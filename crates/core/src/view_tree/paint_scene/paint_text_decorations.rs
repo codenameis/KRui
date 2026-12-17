@@ -42,7 +42,6 @@ pub(super) fn build_text_draw_ctx(
         local_clip,
         effective_border_width,
         role,
-        is_inp_role: role.is_text_editable(),
         showing_placeholder,
         scroll_x: scroll.0,
         scroll_y: scroll.1,
@@ -67,14 +66,14 @@ fn resolve_highlight_vertical_span(
     rh: f32,
     ctx: TextDrawContext,
 ) -> (f32, f32) {
-    let min_h = if ctx.is_inp_role {
+    let min_h = if ctx.is_inp_role() {
         MIN_TEXT_HIGHLIGHT_HEIGHT_PX.min(ctx.local_clip.height.max(1.0))
     } else {
         MIN_TEXT_HIGHLIGHT_HEIGHT_PX
     };
     let h = rh.max(min_h);
     let y = (origin_y + ry + rh * 0.5) - h * 0.5;
-    if ctx.is_inp_role {
+    if ctx.is_inp_role() {
         clamp_vertical_span(y, h, ctx.local_clip)
     } else {
         (y, h)
@@ -180,11 +179,13 @@ pub(super) fn emit_ime_underlines(
         };
         let underline_y = compute_segment_underline_y(
             shaped,
-            origin_y,
             &seg,
             (pre_start, pre_end),
-            thickness,
-            inv_scale,
+            UnderlineMetrics {
+                origin_y,
+                thickness,
+                inv_scale,
+            },
             ctx,
         );
         push_flat_box(
@@ -202,15 +203,25 @@ pub(super) fn emit_ime_underlines(
     }
 }
 
-fn compute_segment_underline_y(
-    shaped: &krui_text::ShapedTextLayout,
+#[derive(Clone, Copy)]
+struct UnderlineMetrics {
     origin_y: f32,
-    seg: &krui_text::ImeUnderlineSegment,
-    (pre_start, pre_end): (usize, usize),
     thickness: f32,
     inv_scale: f32,
+}
+
+fn compute_segment_underline_y(
+    shaped: &krui_text::ShapedTextLayout,
+    seg: &krui_text::ImeUnderlineSegment,
+    (pre_start, pre_end): (usize, usize),
+    metrics: UnderlineMetrics,
     ctx: TextDrawContext,
 ) -> f32 {
+    let UnderlineMetrics {
+        origin_y,
+        thickness,
+        inv_scale,
+    } = metrics;
     let line_opt = shaped.lines.get(seg.line_index);
     let mut ideal = if let Some(ln) = line_opt {
         origin_y + ln.baseline_y + ln.descent
@@ -232,7 +243,7 @@ fn compute_segment_underline_y(
             ideal = ideal.min(origin_y + next_ln.line_top - thickness);
         }
     }
-    if ctx.is_inp_role && ctx.local_clip.height > 0.0 {
+    if ctx.is_inp_role() && ctx.local_clip.height > 0.0 {
         let max_y = (ctx.local_clip.y + ctx.local_clip.height - thickness).max(ctx.local_clip.y);
         ideal.clamp(ctx.local_clip.y, max_y)
     } else {

@@ -3,6 +3,7 @@
 use crate::dual_atlas::DUAL_ATLAS_SIZE;
 use crate::sdf_instance::{SdfQuadInstance, SDF_INSTANCE_ATTRIBUTES};
 use crate::tessellate::GpuVertex;
+use std::sync::OnceLock;
 
 const CANVAS_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
     wgpu::VertexAttribute {
@@ -23,11 +24,98 @@ const CANVAS_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
 ];
 
 /// Compiled SDF quad, `<canvas>`, and Wave 4 hardware stencil pipelines for a `TextureFormat`.
+///
+/// Only `sdf_pipeline` compiles eagerly at startup; `<canvas>` and stencil-clip pipelines are
+/// compiled lazily on first use via `OnceLock`.
 pub(crate) struct FormatPipelines {
+    target_format: wgpu::TextureFormat,
     pub sdf_pipeline: wgpu::RenderPipeline,
-    pub canvas_pipeline: wgpu::RenderPipeline,
-    pub stencil_write_pipeline: wgpu::RenderPipeline,
-    pub sdf_stencil_test_pipeline: wgpu::RenderPipeline,
+    canvas_pipeline: OnceLock<wgpu::RenderPipeline>,
+    stencil_pipelines: OnceLock<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+}
+
+impl FormatPipelines {
+    pub(crate) fn canvas_pipeline(
+        &self,
+        device: &wgpu::Device,
+        shader: &wgpu::ShaderModule,
+        layout: &wgpu::PipelineLayout,
+    ) -> &wgpu::RenderPipeline {
+        self.canvas_pipeline.get_or_init(|| {
+            let canvas_fs = if self.target_format.has_srgb_suffix() {
+                "fs_canvas_srgb"
+            } else {
+                "fs_canvas"
+            };
+            create_premul_pipeline(
+                device,
+                shader,
+                layout,
+                self.target_format,
+                "vs_canvas",
+                canvas_fs,
+                canvas_vbuf_layout(),
+                None,
+                wgpu::ColorWrites::ALL,
+            )
+        })
+    }
+
+    pub(crate) fn stencil_pipelines(
+        &self,
+        device: &wgpu::Device,
+        shader: &wgpu::ShaderModule,
+        layout: &wgpu::PipelineLayout,
+    ) -> &(wgpu::RenderPipeline, wgpu::RenderPipeline) {
+        self.stencil_pipelines.get_or_init(|| {
+            let (sdf_fs, canvas_fs) = if self.target_format.has_srgb_suffix() {
+                ("fs_main_srgb", "fs_canvas_srgb")
+            } else {
+                ("fs_main", "fs_canvas")
+            };
+            let face = |compare, pass_op| wgpu::StencilFaceState {
+                compare,
+                fail_op: wgpu::StencilOperation::Keep,
+                depth_fail_op: wgpu::StencilOperation::Keep,
+                pass_op,
+            };
+            let ds_write = depth_stencil_state(
+                face(
+                    wgpu::CompareFunction::Always,
+                    wgpu::StencilOperation::Replace,
+                ),
+                0xFF,
+            );
+            let ds_test = depth_stencil_state(
+                face(wgpu::CompareFunction::Equal, wgpu::StencilOperation::Keep),
+                0x00,
+            );
+            (
+                create_premul_pipeline(
+                    device,
+                    shader,
+                    layout,
+                    self.target_format,
+                    "vs_canvas",
+                    canvas_fs,
+                    canvas_vbuf_layout(),
+                    Some(ds_write),
+                    wgpu::ColorWrites::empty(),
+                ),
+                create_premul_pipeline(
+                    device,
+                    shader,
+                    layout,
+                    self.target_format,
+                    "vs_main",
+                    sdf_fs,
+                    sdf_vbuf_layout(),
+                    Some(ds_test),
+                    wgpu::ColorWrites::ALL,
+                ),
+            )
+        })
+    }
 }
 
 pub(crate) fn create_atlas_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -104,6 +192,7 @@ pub(crate) fn create_color_atlas_texture(device: &wgpu::Device, layers: u32) -> 
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
     }
     create_array_texture(
@@ -121,7 +210,7 @@ pub(crate) fn create_dual_atlas_sampler(device: &wgpu::Device) -> wgpu::Sampler 
         address_mode_v: wgpu::AddressMode::ClampToEdge,
         mag_filter: wgpu::FilterMode::Linear,
         min_filter: wgpu::FilterMode::Linear,
-        mipmap_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
         ..Default::default()
     })
 }
@@ -189,6 +278,7 @@ fn create_array_texture(
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     })
 }
 
@@ -209,6 +299,7 @@ pub(crate) fn create_dummy_aux_bind_group(
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
     let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -244,29 +335,13 @@ pub(crate) fn compile_format_pipelines(
     layout: &wgpu::PipelineLayout,
     target_format: wgpu::TextureFormat,
 ) -> FormatPipelines {
-    let (sdf_fs, canvas_fs) = if target_format.is_srgb() {
-        ("fs_main_srgb", "fs_canvas_srgb")
+    let sdf_fs = if target_format.has_srgb_suffix() {
+        "fs_main_srgb"
     } else {
-        ("fs_main", "fs_canvas")
+        "fs_main"
     };
-    let face = |compare, pass_op| wgpu::StencilFaceState {
-        compare,
-        fail_op: wgpu::StencilOperation::Keep,
-        depth_fail_op: wgpu::StencilOperation::Keep,
-        pass_op,
-    };
-    let ds_write = depth_stencil_state(
-        face(
-            wgpu::CompareFunction::Always,
-            wgpu::StencilOperation::Replace,
-        ),
-        0xFF,
-    );
-    let ds_test = depth_stencil_state(
-        face(wgpu::CompareFunction::Equal, wgpu::StencilOperation::Keep),
-        0x00,
-    );
     FormatPipelines {
+        target_format,
         sdf_pipeline: create_premul_pipeline(
             device,
             shader,
@@ -278,47 +353,16 @@ pub(crate) fn compile_format_pipelines(
             None,
             wgpu::ColorWrites::ALL,
         ),
-        canvas_pipeline: create_premul_pipeline(
-            device,
-            shader,
-            layout,
-            target_format,
-            "vs_canvas",
-            canvas_fs,
-            canvas_vbuf_layout(),
-            None,
-            wgpu::ColorWrites::ALL,
-        ),
-        stencil_write_pipeline: create_premul_pipeline(
-            device,
-            shader,
-            layout,
-            target_format,
-            "vs_canvas",
-            canvas_fs,
-            canvas_vbuf_layout(),
-            Some(ds_write),
-            wgpu::ColorWrites::empty(),
-        ),
-        sdf_stencil_test_pipeline: create_premul_pipeline(
-            device,
-            shader,
-            layout,
-            target_format,
-            "vs_main",
-            sdf_fs,
-            sdf_vbuf_layout(),
-            Some(ds_test),
-            wgpu::ColorWrites::ALL,
-        ),
+        canvas_pipeline: OnceLock::new(),
+        stencil_pipelines: OnceLock::new(),
     }
 }
 
 fn depth_stencil_state(face: wgpu::StencilFaceState, write_mask: u32) -> wgpu::DepthStencilState {
     wgpu::DepthStencilState {
         format: wgpu::TextureFormat::Depth24PlusStencil8,
-        depth_write_enabled: false,
-        depth_compare: wgpu::CompareFunction::Always,
+        depth_write_enabled: Some(false),
+        depth_compare: Some(wgpu::CompareFunction::Always),
         stencil: wgpu::StencilState {
             front: face,
             back: face,
@@ -357,7 +401,7 @@ fn create_premul_pipeline(
             module: shader,
             entry_point: Some(vs_entry),
             compilation_options: Default::default(),
-            buffers: &[buf_layout],
+            buffers: &[Some(buf_layout)],
         },
         fragment: Some(wgpu::FragmentState {
             module: shader,
@@ -371,7 +415,7 @@ fn create_premul_pipeline(
         },
         depth_stencil,
         multisample: wgpu::MultisampleState::default(),
-        multiview: None,
+        multiview_mask: None,
         cache: None,
     })
 }
@@ -399,6 +443,7 @@ pub(crate) fn create_sampleable_target(
             | wgpu::TextureUsages::TEXTURE_BINDING
             | extra_usage,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
     let aux_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {

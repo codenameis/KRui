@@ -1,0 +1,113 @@
+//! Single-backend selection and `PowerPreference` resolution for `GpuContext`.
+
+const GPU_PREF_TOKENS: &[(&str, wgpu::PowerPreference)] = &[
+    ("high", wgpu::PowerPreference::HighPerformance),
+    ("high-performance", wgpu::PowerPreference::HighPerformance),
+    ("discrete", wgpu::PowerPreference::HighPerformance),
+    ("low", wgpu::PowerPreference::LowPower),
+    ("low-power", wgpu::PowerPreference::LowPower),
+    ("integrated", wgpu::PowerPreference::LowPower),
+];
+
+const WGPU_BACKEND_TOKENS: &[(&str, wgpu::Backends)] = &[
+    ("dx12", wgpu::Backends::DX12),
+    ("vulkan", wgpu::Backends::VULKAN),
+    ("vk", wgpu::Backends::VULKAN),
+    ("metal", wgpu::Backends::METAL),
+    ("mtl", wgpu::Backends::METAL),
+    ("gl", wgpu::Backends::GL),
+    ("opengl", wgpu::Backends::GL),
+    ("gles", wgpu::Backends::GL),
+    ("webgpu", wgpu::Backends::BROWSER_WEBGPU),
+    ("browser", wgpu::Backends::BROWSER_WEBGPU),
+];
+
+/// Resolves the active [`wgpu::PowerPreference`] from `KRUI_GPU_PREFERENCE` (`high` / `low`),
+/// falling back to `default` (`HighPerformance` for default desktop usage).
+pub(crate) fn resolve_gpu_power_preference(
+    default: wgpu::PowerPreference,
+) -> wgpu::PowerPreference {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(raw) = std::env::var("KRUI_GPU_PREFERENCE") {
+        let trimmed = raw.trim();
+        if let Some((_, pref)) = GPU_PREF_TOKENS
+            .iter()
+            .find(|(tok, _)| trimmed.eq_ignore_ascii_case(tok))
+        {
+            return *pref;
+        }
+    }
+    default
+}
+
+/// Returns ordered single-backend bitflags (`wgpu::Backends`) filtered against compile-time
+/// enabled `wgpu` backend features so initialization never probes multiple drivers simultaneously.
+pub(super) fn candidate_single_backends() -> Vec<wgpu::Backends> {
+    let enabled = wgpu::Instance::enabled_backend_features();
+    if enabled.is_empty() {
+        return Vec::new();
+    }
+    if let Some(explicit) = env_backend_override() {
+        let filtered = explicit.intersection(enabled);
+        return if filtered.is_empty() {
+            Vec::new()
+        } else {
+            vec![filtered]
+        };
+    }
+    os_default_backend_order()
+        .iter()
+        .copied()
+        .filter(|b| enabled.contains(*b))
+        .collect()
+}
+
+fn os_default_backend_order() -> &'static [wgpu::Backends] {
+    #[cfg(target_os = "windows")]
+    {
+        &[wgpu::Backends::VULKAN, wgpu::Backends::DX12]
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        &[wgpu::Backends::METAL]
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        &[wgpu::Backends::BROWSER_WEBGPU, wgpu::Backends::GL]
+    }
+    #[cfg(all(
+        not(target_os = "windows"),
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_arch = "wasm32")
+    ))]
+    {
+        &[wgpu::Backends::VULKAN, wgpu::Backends::GL]
+    }
+}
+
+fn env_backend_override() -> Option<wgpu::Backends> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(raw) = std::env::var("KRUI_WGPU_BACKEND") {
+        let trimmed = raw.trim();
+        return WGPU_BACKEND_TOKENS
+            .iter()
+            .find(|(tok, _)| trimmed.eq_ignore_ascii_case(tok))
+            .map(|(_, backend)| *backend);
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidate_backends_are_single_bits_within_enabled_features() {
+        let enabled = wgpu::Instance::enabled_backend_features();
+        for b in candidate_single_backends() {
+            assert!(enabled.contains(b));
+            assert_eq!(b.bits().count_ones(), 1);
+        }
+    }
+}

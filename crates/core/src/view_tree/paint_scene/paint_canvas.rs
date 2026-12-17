@@ -55,23 +55,21 @@ pub(crate) fn refresh_dirty_canvases(tree: &ViewTree) {
 
 pub(crate) fn emit_node_canvas_primitives(
     inner: &mut ViewTreeInner,
-    node_id: NodeId,
-    world_rect: LayoutRect,
-    clip: ClipState,
-    effective_transform: Affine2,
-    effective_opacity: f32,
+    f: &crate::view_tree::paint::NodePaintFrame,
     scene: &mut PaintScene,
 ) {
-    if inner.node(node_id).is_none() {
+    if inner.node(f.node_id).is_none() {
         return;
     }
     crate::view_tree::paint_scene::paint_canvas_rich::emit_canvas_commands_to_scene(
         inner,
-        node_id,
-        world_rect,
-        clip,
-        effective_transform,
-        effective_opacity,
+        f.node_id,
+        crate::view_tree::paint_scene::paint_canvas_rich::CanvasPaintTarget {
+            world_rect: f.world_rect,
+            clip: f.clip,
+            transform: f.effective_transform,
+            opacity: f.effective_opacity,
+        },
         scene,
     );
 }
@@ -252,14 +250,6 @@ pub(super) fn emit_node_indicator_or_canvas_primitives(
         scene,
     );
     if is_canvas {
-        emit_node_canvas_primitives(
-            inner,
-            f.node_id,
-            f.world_rect,
-            f.clip,
-            f.effective_transform,
-            f.effective_opacity,
-            scene,
-        );
+        emit_node_canvas_primitives(inner, f, scene);
     }
 }

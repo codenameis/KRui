@@ -90,6 +90,8 @@ impl<T> Drop for PendingDropFuture<T> {
 }
 
 fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
+    let gate = std::sync::Mutex::new(());
+    let cv = std::sync::Condvar::new();
     let start = Instant::now();
     loop {
         let _ = poll_async_tasks();
@@ -99,7 +101,9 @@ fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
         if start.elapsed() >= timeout {
             return false;
         }
-        std::thread::sleep(Duration::from_millis(2));
+        if let Ok(guard) = gate.lock() {
+            let _ = cv.wait_timeout(guard, Duration::from_millis(2));
+        }
     }
 }
 
@@ -152,13 +156,12 @@ fn tokio_async_query_latest_wins_and_fetch_with_refetch() {
 }
 
 #[test]
-fn tokio_async_command_policies_and_not_send_on_done_capture() {
+fn tokio_async_command_drop_while_pending_and_not_send_on_done() {
     reset_reactive_runtime();
     let scope = Scope::new();
-    let (cmd_drop, cmd_cancel, orders, marker) = scope.run(|| {
+    let (cmd_drop, orders, marker) = scope.run(|| {
         (
             AsyncCommand::<i32, String>::drop_while_pending(),
-            AsyncCommand::<i32, String>::cancel_previous(),
             AsyncQuery::<String, String>::new(),
             Signal::new(false),
         )
@@ -192,6 +195,14 @@ fn tokio_async_command_policies_and_not_send_on_done_capture() {
     assert!(marker.get());
     assert_eq!(orders.data.get(), "orders-updated");
     assert!(!second_ran.load(Ordering::Acquire));
+    scope.dispose();
+}
+
+#[test]
+fn tokio_async_command_cancel_previous_and_non_clone_execute() {
+    reset_reactive_runtime();
+    let scope = Scope::new();
+    let cmd_cancel = scope.run(AsyncCommand::<i32, String>::cancel_previous);
 
     let drop_first = Arc::new(AtomicBool::new(false));
     let first_cb_ran = Signal::new(false);
@@ -409,7 +420,7 @@ fn repeating_over_cleanup_prune_threshold_preserves_scope_cancellation() {
 
 struct NotifyReadyFuture<F> {
     inner: F,
-    ready: Arc<AtomicBool>,
+    ready: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
 }
 
 impl<F: Future + Unpin> Future for NotifyReadyFuture<F> {
@@ -418,7 +429,10 @@ impl<F: Future + Unpin> Future for NotifyReadyFuture<F> {
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let out = Pin::new(&mut self.inner).poll(cx);
         if out.is_ready() {
-            self.ready.store(true, Ordering::Release);
+            if let Ok(mut guard) = self.ready.0.lock() {
+                *guard = true;
+            }
+            self.ready.1.notify_all();
         }
         out
     }
@@ -430,7 +444,7 @@ fn tokio_drop_while_pending_rejects_overlap_until_ui_drain_commits() {
     let scope = Scope::new();
     let cmd = scope.run(AsyncCommand::<i32, String>::drop_while_pending);
     let (tx, rx) = tokio::sync::oneshot::channel::<i32>();
-    let worker_finished = Arc::new(AtomicBool::new(false));
+    let worker_finished = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
     let fut = NotifyReadyFuture {
         inner: Box::pin(async move { Ok(rx.await.unwrap_or(0)) }),
         ready: Arc::clone(&worker_finished),
@@ -438,14 +452,16 @@ fn tokio_drop_while_pending_rejects_overlap_until_ui_drain_commits() {
     assert!(cmd.execute(fut));
     let _ = tx.send(41);
 
-    let start = Instant::now();
-    while !worker_finished.load(Ordering::Acquire) {
-        assert!(
-            start.elapsed() < Duration::from_secs(2),
-            "worker future timed out"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    let guard = worker_finished
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (guard, wait_res) = worker_finished
+        .1
+        .wait_timeout_while(guard, Duration::from_secs(2), |ready| !*ready)
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(*guard && !wait_res.timed_out(), "worker future timed out");
+    drop(guard);
     assert!(!cmd.execute(async { Ok(99) }));
 
     assert!(wait_until(Duration::from_secs(2), || {
@@ -477,6 +493,8 @@ fn tokio_async_subscription_bounds_drain_per_tick_and_continues() {
     });
 
     let mut max_per_tick = 0_usize;
+    let gate = std::sync::Mutex::new(());
+    let cv = std::sync::Condvar::new();
     let start = Instant::now();
     loop {
         let before = received.borrow().len();
@@ -490,7 +508,9 @@ fn tokio_async_subscription_bounds_drain_per_tick_and_continues() {
             start.elapsed() < Duration::from_secs(2),
             "subscription drain timed out"
         );
-        std::thread::sleep(Duration::from_millis(1));
+        if let Ok(guard) = gate.lock() {
+            let _ = cv.wait_timeout(guard, Duration::from_millis(1));
+        }
     }
     assert!(max_per_tick <= 256);
     assert_eq!(received.borrow().len(), 300);

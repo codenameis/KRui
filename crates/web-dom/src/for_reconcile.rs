@@ -6,7 +6,7 @@ use crate::tree::{WebBranchMountFn, WebDomTree};
 use krui_signals::{untracked, Effect, Scope, Signal};
 use krui_ui_types::for_reconcile::{
     apply_sliced_for_plan, plan_sliced_for_update, reconcile_for_list, AnchorTarget, ForListState,
-    ForReconcileHost, SlicedForPlan,
+    ForMounters, ForReconcileHost, SlicedForPlan,
 };
 use std::cell::RefCell;
 use std::hash::Hash;
@@ -63,12 +63,16 @@ impl WebDomTree {
         K: Eq + Clone + 'static,
     {
         let anchor = self.inner.borrow_mut().backend.create_comment("for");
-        self.record_created_node(anchor, parent, "#anchor", false, None);
+        self.record_created_node(anchor, parent, false, None);
         self.inner.borrow_mut().backend.append_child(parent, anchor);
         self.attach_for_to_anchor(parent, anchor, list_fn, key_fn, body_fn, empty_fn)
     }
 
     /// Reconciles keyed `<for>` children before `anchor` preserving DOM node identity and focus.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Public macro-codegen mounter takes explicit closures matching ViewTree surface"
+    )]
     pub fn attach_for_to_anchor<T, K>(
         &mut self,
         parent: Option<DomNodeId>,
@@ -104,8 +108,10 @@ impl WebDomTree {
                         &state,
                         items,
                         &key_fn,
-                        &mount_item,
-                        mount_empty.as_ref(),
+                        ForMounters {
+                            item: &mount_item,
+                            empty: mount_empty.as_ref(),
+                        },
                     );
                 });
             });
@@ -114,6 +120,10 @@ impl WebDomTree {
     }
 
     /// Mounts a slice-borrowing keyed `<for>` list directly under `parent`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Public macro-codegen mounter takes explicit closures matching ViewTree surface"
+    )]
     pub fn mount_for_sliced<T, K>(
         &mut self,
         parent: Option<DomNodeId>,
@@ -128,7 +138,7 @@ impl WebDomTree {
         K: Eq + Hash + Clone + 'static,
     {
         let anchor = self.inner.borrow_mut().backend.create_comment("for");
-        self.record_created_node(anchor, parent, "#anchor", false, None);
+        self.record_created_node(anchor, parent, false, None);
         self.inner.borrow_mut().backend.append_child(parent, anchor);
         self.attach_for_sliced_to_anchor(
             parent, anchor, with_items, key_fn, eq_fn, body_fn, empty_fn,
@@ -184,8 +194,10 @@ impl WebDomTree {
                             &state,
                             plan,
                             &eq_fn,
-                            &mount_item,
-                            mount_empty.as_ref(),
+                            ForMounters {
+                                item: &mount_item,
+                                empty: mount_empty.as_ref(),
+                            },
                         );
                     });
                 });

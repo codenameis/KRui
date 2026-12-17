@@ -3,7 +3,7 @@
 use crate::orbit_camera::{
     DEFAULT_MODEL_SCALE, DEFAULT_ORBIT_DIST, DEFAULT_ORBIT_PITCH_DEG, DEFAULT_ORBIT_YAW_DEG,
 };
-use krui::*;
+use krui::{state_holder, Signal};
 
 #[state_holder]
 pub struct Viewport3dStageState {

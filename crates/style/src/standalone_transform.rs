@@ -1,6 +1,7 @@
 //! CSS Transforms Level 2 standalone properties (`translate`, `rotate`, `scale`, `transform-origin`).
 
 use crate::affine::{Affine2, Transform2D};
+use crate::layout_rect::LayoutRect;
 use crate::transform3d::{Mat4, TransformListRef};
 use crate::transition_lerp::lerp_f32;
 use std::ops::Mul;
@@ -232,18 +233,15 @@ impl StandaloneTransform {
         self,
         tf: Transform2D,
         list: TransformListRef,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
+        rect: LayoutRect,
     ) -> Affine2 {
         if list.is_empty() {
-            return self.compose_with_transform2d(tf, x, y, width, height);
+            return self.compose_with_transform2d(tf, rect.x, rect.y, rect.width, rect.height);
         }
-        let ox = self.origin_x.resolve(x, width);
-        let oy = self.origin_y.resolve(y, height);
+        let ox = self.origin_x.resolve(rect.x, rect.width);
+        let oy = self.origin_y.resolve(rect.y, rect.height);
         let list_af = list
-            .eval_mat4_at_rect(x, y, width, height, self.origin_x, self.origin_y)
+            .eval_mat4_at_rect(rect, (self.origin_x, self.origin_y))
             .to_affine2_projected();
         let slot_af = if tf == Transform2D::IDENTITY {
             Affine2::IDENTITY
@@ -254,8 +252,8 @@ impl StandaloneTransform {
         if self.is_identity() {
             return combined;
         }
-        let tx = self.translate_x.resolve(width);
-        let ty = self.translate_y.resolve(height);
+        let tx = self.translate_x.resolve(rect.width);
+        let ty = self.translate_y.resolve(rect.height);
         Affine2::translation(ox + tx, oy + ty)
             * Affine2::rotation_deg(self.rotate_deg)
             * Affine2::scale(self.scale_x, self.scale_y)
@@ -268,17 +266,14 @@ impl StandaloneTransform {
         self,
         tf: Transform2D,
         list: TransformListRef,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
+        rect: LayoutRect,
     ) -> Mat4 {
-        let ox = self.origin_x.resolve(x, width);
-        let oy = self.origin_y.resolve(y, height);
+        let ox = self.origin_x.resolve(rect.x, rect.width);
+        let oy = self.origin_y.resolve(rect.y, rect.height);
         let list_m = if list.is_empty() {
             Mat4::IDENTITY
         } else {
-            list.eval_mat4_at_rect(x, y, width, height, self.origin_x, self.origin_y)
+            list.eval_mat4_at_rect(rect, (self.origin_x, self.origin_y))
         };
         let slot_m = if tf == Transform2D::IDENTITY {
             Mat4::IDENTITY
@@ -295,8 +290,8 @@ impl StandaloneTransform {
         if self.is_identity() {
             return combined;
         }
-        let tx = self.translate_x.resolve(width);
-        let ty = self.translate_y.resolve(height);
+        let tx = self.translate_x.resolve(rect.width);
+        let ty = self.translate_y.resolve(rect.height);
         let s_af = Affine2::translation(ox + tx, oy + ty)
             * Affine2::rotation_deg(self.rotate_deg)
             * Affine2::scale(self.scale_x, self.scale_y)

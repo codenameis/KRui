@@ -2,7 +2,7 @@
 
 use crate::view_tree::grapheme::{
     sanitize_multiline_text, sanitize_single_line_text, update_input_scroll_x,
-    update_textarea_scroll_y,
+    update_textarea_scroll_y, TextareaScrollMetrics,
 };
 use crate::view_tree::key_routing::resolve_editable_line_caret_rect;
 use crate::view_tree::node::{
@@ -307,9 +307,11 @@ fn compute_ime_scrolled_caret_rect(
             ed.scroll_y = update_textarea_scroll_y(
                 ed.scroll_y,
                 ed.needs_caret_scroll,
-                line_top,
-                line_h,
-                measured_h,
+                TextareaScrollMetrics {
+                    line_top,
+                    line_height: line_h,
+                    measured_height: measured_h,
+                },
                 eff_rect,
                 &style,
             );
@@ -353,8 +355,9 @@ fn shape_ime_node(
         .map_or(krui_a11y::SemanticRole::TextInput, |n| n.role);
     let eff_text = crate::view_tree::content_box::effective_node_text_style(role, style.text);
     let scale = inner.style.scale_factor();
-    let shaped = inner
-        .text_engine
-        .shape_styled_text(display_string, &eff_text, max_w, scale);
+    let shaped =
+        inner
+            .text_engine
+            .shape_styled_text_shared(display_string, &eff_text, max_w, scale);
     inner.dom.set_cached_text_layout(nid, shaped, shaped_key);
 }

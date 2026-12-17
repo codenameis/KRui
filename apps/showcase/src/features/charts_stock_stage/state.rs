@@ -4,7 +4,7 @@ use crate::services::{
     chart_color_pack_for_state, LiveOhlcSample, ShowcaseChartDataService, StockMarketConv,
 };
 use krui::charts::{ChartDataset, ChartSpec, ChartTheme, SeriesId};
-use krui::*;
+use krui::{state_holder, AsyncWatch, ReadSignal, Signal};
 use krui_ui::ChartLiveTickBatch;
 use std::sync::Arc;
 

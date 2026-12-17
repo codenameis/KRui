@@ -78,14 +78,14 @@ fn instantiate_static_node(
 ) -> DomNodeId {
     if desc.kind == StaticNodeKind::ControlFlowAnchor {
         let id = tree.inner.borrow_mut().backend.create_comment("anchor");
-        tree.record_created_node(id, parent, "#anchor", false, None);
+        tree.record_created_node(id, parent, false, None);
         tree.inner.borrow_mut().backend.append_child(parent, id);
         return id;
     }
     if desc.is_synthetic_text_run {
         let text = desc.static_text.unwrap_or("");
         let id = tree.inner.borrow_mut().backend.create_text(text);
-        tree.record_created_node(id, parent, "#text", false, None);
+        tree.record_created_node(id, parent, false, None);
         tree.inner.borrow_mut().backend.append_child(parent, id);
         return id;
     }
@@ -99,7 +99,7 @@ fn instantiate_static_node(
             guard.backend.create_element(desc.tag)
         }
     };
-    tree.record_created_node(id, parent, desc.tag, is_value_control, desc.id);
+    tree.record_created_node(id, parent, is_value_control, desc.id);
     apply_static_node_properties(tree, id, desc, is_value_control);
     if desc.animate_flip {
         tree.set_node_animate_flip(id, true);

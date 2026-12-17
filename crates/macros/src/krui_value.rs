@@ -382,38 +382,60 @@ fn build_data_enum_arms(
                 from_rec_arms.push(quote! { #v_str => ::std::option::Option::Some(Self::#v_id), });
             }
             Fields::Unnamed(u) => {
-                let binds: Vec<Ident> = (0..u.unnamed.len())
-                    .map(|i| format_ident!("__f{i}"))
-                    .collect();
-                let keys: Vec<String> = (0..u.unnamed.len()).map(|i| i.to_string()).collect();
-                let tys: Vec<&Type> = u.unnamed.iter().map(|f| &f.ty).collect();
-                into_arms.push(quote! { Self::#v_id(#(#binds),*) => {
-                    let mut reg = krui::__private::ui_types::ScopeRegistry::new();
-                    reg.insert_value("__variant", krui::__private::ui_types::Value::Str(#v_str.to_string()));
-                    #(reg.insert_value(#keys, krui::__private::ui_types::IntoRegistryValue::into_registry_value(#binds));)*
-                    krui::__private::ui_types::Value::Record(::std::rc::Rc::new(reg))
-                } });
-                from_rec_arms.push(quote! { #v_str => ::std::option::Option::Some(Self::#v_id(#(
-                    <#tys as krui::__private::ui_types::TryFromRegistryValue>::try_from_registry_value(&rec.get(#keys)?)?,
-                )*)), });
+                let (into_arm, rec_arm) = build_unnamed_enum_variant_arms(v_id, &v_str, u);
+                into_arms.push(into_arm);
+                from_rec_arms.push(rec_arm);
             }
             Fields::Named(n) => {
-                let ids: Vec<&Ident> = n.named.iter().filter_map(|f| f.ident.as_ref()).collect();
-                let keys: Vec<String> = ids.iter().map(|i| i.to_string()).collect();
-                let tys: Vec<&Type> = n.named.iter().map(|f| &f.ty).collect();
-                into_arms.push(quote! { Self::#v_id { #(#ids),* } => {
-                    let mut reg = krui::__private::ui_types::ScopeRegistry::new();
-                    reg.insert_value("__variant", krui::__private::ui_types::Value::Str(#v_str.to_string()));
-                    #(reg.insert_value(#keys, krui::__private::ui_types::IntoRegistryValue::into_registry_value(#ids));)*
-                    krui::__private::ui_types::Value::Record(::std::rc::Rc::new(reg))
-                } });
-                from_rec_arms.push(quote! { #v_str => ::std::option::Option::Some(Self::#v_id { #(
-                    #ids: <#tys as krui::__private::ui_types::TryFromRegistryValue>::try_from_registry_value(&rec.get(#keys)?)?,
-                )* }), });
+                let (into_arm, rec_arm) = build_named_enum_variant_arms(v_id, &v_str, n);
+                into_arms.push(into_arm);
+                from_rec_arms.push(rec_arm);
             }
         }
     }
     (into_arms, from_rec_arms, from_str_arms)
+}
+
+fn build_unnamed_enum_variant_arms(
+    v_id: &Ident,
+    v_str: &str,
+    u: &syn::FieldsUnnamed,
+) -> (TokenStream2, TokenStream2) {
+    let binds: Vec<Ident> = (0..u.unnamed.len())
+        .map(|i| format_ident!("__f{i}"))
+        .collect();
+    let keys: Vec<String> = (0..u.unnamed.len()).map(|i| i.to_string()).collect();
+    let tys: Vec<&Type> = u.unnamed.iter().map(|f| &f.ty).collect();
+    let into_arm = quote! { Self::#v_id(#(#binds),*) => {
+        let mut reg = krui::__private::ui_types::ScopeRegistry::new();
+        reg.insert_value("__variant", krui::__private::ui_types::Value::Str(#v_str.to_string()));
+        #(reg.insert_value(#keys, krui::__private::ui_types::IntoRegistryValue::into_registry_value(#binds));)*
+        krui::__private::ui_types::Value::Record(::std::rc::Rc::new(reg))
+    } };
+    let rec_arm = quote! { #v_str => ::std::option::Option::Some(Self::#v_id(#(
+        <#tys as krui::__private::ui_types::TryFromRegistryValue>::try_from_registry_value(&rec.get(#keys)?)?,
+    )*)), };
+    (into_arm, rec_arm)
+}
+
+fn build_named_enum_variant_arms(
+    v_id: &Ident,
+    v_str: &str,
+    n: &syn::FieldsNamed,
+) -> (TokenStream2, TokenStream2) {
+    let ids: Vec<&Ident> = n.named.iter().filter_map(|f| f.ident.as_ref()).collect();
+    let keys: Vec<String> = ids.iter().map(|i| i.to_string()).collect();
+    let tys: Vec<&Type> = n.named.iter().map(|f| &f.ty).collect();
+    let into_arm = quote! { Self::#v_id { #(#ids),* } => {
+        let mut reg = krui::__private::ui_types::ScopeRegistry::new();
+        reg.insert_value("__variant", krui::__private::ui_types::Value::Str(#v_str.to_string()));
+        #(reg.insert_value(#keys, krui::__private::ui_types::IntoRegistryValue::into_registry_value(#ids));)*
+        krui::__private::ui_types::Value::Record(::std::rc::Rc::new(reg))
+    } };
+    let rec_arm = quote! { #v_str => ::std::option::Option::Some(Self::#v_id { #(
+        #ids: <#tys as krui::__private::ui_types::TryFromRegistryValue>::try_from_registry_value(&rec.get(#keys)?)?,
+    )* }), };
+    (into_arm, rec_arm)
 }
 
 #[cfg(test)]

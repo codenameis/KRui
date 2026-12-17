@@ -14,6 +14,9 @@ use tokio::sync::mpsc;
 
 const DEFAULT_ASYNC_WORKER_THREADS: usize = 2;
 
+/// Bounded stream buffer capacity shared by [`spawn_tokio_stream`] and [`StreamSink<T>`].
+pub const STREAM_SINK_CAPACITY: usize = 1_024;
+
 /// Controls how KRui's background async executor (`tokio`) is initialized.
 #[derive(Clone, Debug)]
 pub enum AsyncRuntimeMode {
@@ -148,21 +151,34 @@ impl Drop for CompletionDropGuard {
     }
 }
 
-/// `Send + Sync` stream sender that pushes items to the UI thread and wakes only the owning session.
+/// `Send + Sync` bounded stream sender pushing items to the UI thread and waking its owning session.
 #[derive(Clone)]
 pub struct StreamSink<T> {
-    tx: mpsc::UnboundedSender<T>,
+    tx: mpsc::Sender<T>,
     wake: SessionWakeHandle,
 }
 
 impl<T> StreamSink<T> {
-    /// Sends `value` to the UI thread consumer and wakes the owning session; returns `false` if closed.
+    /// Non-blocking bounded send; wakes the owning session if enqueued, or returns `false` if full/closed.
     pub fn send(&self, value: T) -> bool {
-        let ok = self.tx.send(value).is_ok();
-        if ok {
+        self.try_send(value).is_ok()
+    }
+
+    /// Non-blocking bounded send distinguishing channel backpressure (`Full`) from closure (`Closed`).
+    pub fn try_send(&self, value: T) -> Result<(), mpsc::error::TrySendError<T>> {
+        self.tx.try_send(value)?;
+        self.wake.wake();
+        Ok(())
+    }
+
+    /// Asynchronously waits for channel capacity before pushing `value`; returns `false` if closed.
+    pub async fn send_async(&self, value: T) -> bool {
+        if self.tx.send(value).await.is_ok() {
             self.wake.wake();
+            true
+        } else {
+            false
         }
-        ok
     }
 
     /// Returns `true` if the UI-side receiver has been dropped.
@@ -293,7 +309,7 @@ where
     let scope_id = current_scope_id();
     let wake = current_wake_handle();
     let is_active = Arc::new(AtomicBool::new(true));
-    let (tx, rx) = mpsc::unbounded_channel();
+    let (tx, rx) = mpsc::channel(STREAM_SINK_CAPACITY);
     let sink = StreamSink {
         tx,
         wake: wake.clone(),
@@ -334,7 +350,7 @@ fn register_stream_poller<T: Send + 'static>(
     scope_id: ScopeId,
     abort_handle: tokio::task::AbortHandle,
     is_active: Arc<AtomicBool>,
-    rx: mpsc::UnboundedReceiver<T>,
+    rx: mpsc::Receiver<T>,
     on_item: impl FnMut(T) + 'static,
 ) {
     let rx_cell = Rc::new(RefCell::new(rx));

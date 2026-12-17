@@ -4,16 +4,18 @@
 
 use krui::*;
 
-fn assert_send_sync<T: Send + Sync>() {}
+const fn send_sync_size<T: Send + Sync>() -> usize {
+    std::mem::size_of::<T>()
+}
 
 #[test]
 fn p0_paint_scene_and_primitives_are_send_and_sync() {
-    assert_send_sync::<PaintScene>();
-    assert_send_sync::<DrawPrimitive>();
-    assert_send_sync::<ImageSource>();
-    assert_send_sync::<DecodedImage>();
-    assert_send_sync::<GpuResourceLimits>();
-    assert_send_sync::<FrameRenderStats>();
+    assert!(send_sync_size::<PaintScene>() > 0);
+    assert!(send_sync_size::<DrawPrimitive>() > 0);
+    assert!(send_sync_size::<ImageSource>() > 0);
+    assert!(send_sync_size::<DecodedImage>() > 0);
+    assert!(send_sync_size::<GpuResourceLimits>() > 0);
+    assert!(send_sync_size::<FrameRenderStats>() > 0);
 }
 
 #[test]

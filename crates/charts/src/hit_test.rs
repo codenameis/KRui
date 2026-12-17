@@ -15,7 +15,7 @@ pub fn hit_test_chart(
     dataset: &ChartDataset,
     layout: &ComputedChartLayout,
     cursor_px: [f32; 2],
-    theme: &ChartTheme,
+    _theme: &ChartTheme,
 ) -> Option<HoverHit> {
     if let Some(non_cart) = hit_test_non_cartesian(spec, dataset, layout.canvas_size, cursor_px) {
         return Some(non_cart);
@@ -32,7 +32,7 @@ pub fn hit_test_chart(
         TooltipTrigger::Item => {
             hit_test_item_or_axis(spec, dataset, layout, pane, cursor_px, target_x)
         }
-        TooltipTrigger::AxisX => hit_test_axis_x(spec, dataset, layout, pane, target_x, theme),
+        TooltipTrigger::AxisX => hit_test_axis_x(spec, dataset, layout, pane, target_x),
     }
 }
 
@@ -69,7 +69,6 @@ fn hit_test_axis_x(
     layout: &ComputedChartLayout,
     pane: &crate::pane::PaneRects,
     target_x: f64,
-    _theme: &ChartTheme,
 ) -> Option<HoverHit> {
     let mut fallback: Option<HoverHit> = None;
     for s in &spec.series {

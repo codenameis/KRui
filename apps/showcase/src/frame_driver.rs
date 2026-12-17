@@ -3,7 +3,7 @@
 use crate::features::ShowcaseRuntimeBridge;
 use crate::orbit_camera::advance_turntable_yaw;
 use crate::services::{ChartDemoTab, ShowcasePage, ShowcaseServices};
-use krui::*;
+use krui::{component, on_frame};
 use std::cell::Cell;
 use std::rc::Rc;
 

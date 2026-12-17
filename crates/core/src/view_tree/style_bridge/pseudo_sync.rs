@@ -4,7 +4,9 @@ use crate::view_tree::content_box::sync_node_text_context;
 use crate::view_tree::keyframes_driver::sync_node_css_animations;
 use crate::view_tree::layout_modes::sync_container_taffy_children;
 use crate::view_tree::node::ElementNode;
-use crate::view_tree::pointer_vars::{backdrop_pseudo_of, is_pseudo_before_node, is_pseudo_node};
+use crate::view_tree::pointer_vars::{
+    backdrop_pseudo_of, is_pseudo_before_node, is_pseudo_node, PseudoKind,
+};
 use crate::view_tree::semantics::sync_semantic_visibility;
 use crate::view_tree::transitions::commit_node_transitions_from_style;
 use crate::view_tree::{unmount_node_subtree, NodeId, ViewTreeInner};
@@ -114,8 +116,11 @@ fn sync_flow_pseudo(
             host_id,
             if is_before { "::before" } else { "::after" },
             Rc::clone(&style_rc),
-            is_before,
-            false,
+            if is_before {
+                PseudoKind::Before
+            } else {
+                PseudoKind::After
+            },
         ),
     };
 
@@ -255,8 +260,13 @@ fn sync_backdrop_pseudo(
     let (bd_id, _, created) = match existing {
         Some(id) => (id, inner.node(id).and_then(|n| n.taffy_node), false),
         None => {
-            let (id, tn, c) =
-                alloc_pseudo_node(inner, host_id, "::backdrop", Rc::clone(&style), false, true);
+            let (id, tn, c) = alloc_pseudo_node(
+                inner,
+                host_id,
+                "::backdrop",
+                Rc::clone(&style),
+                PseudoKind::Backdrop,
+            );
             inner.ensure_pseudo_pointer(host_id).backdrop_pseudo = Some(id);
             (id, Some(tn), c)
         }
@@ -285,9 +295,9 @@ fn alloc_pseudo_node(
     host_id: NodeId,
     tag: &'static str,
     style: Rc<CompiledStyle>,
-    is_before: bool,
-    is_backdrop: bool,
+    kind: PseudoKind,
 ) -> (NodeId, TaffyNodeId, bool) {
+    let is_backdrop = kind == PseudoKind::Backdrop;
     let taffy_node = inner.layout_engine.create_node(&style.layout);
     let pid = inner.dom.alloc_node(|pid| {
         ElementNode::new_element(
@@ -302,13 +312,11 @@ fn alloc_pseudo_node(
         )
     });
     let entry = inner.ensure_pseudo_pointer(pid);
-    entry.is_pseudo = true;
-    entry.is_before = is_before;
-    entry.is_backdrop = is_backdrop;
+    entry.pseudo_kind = Some(kind);
     entry.pseudo_host = Some(host_id);
     if !is_backdrop {
         if let Some(host) = inner.node_mut(host_id) {
-            if is_before {
+            if kind == PseudoKind::Before {
                 host.children.insert(0, pid);
             } else {
                 host.children.push(pid);

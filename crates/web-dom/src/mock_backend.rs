@@ -9,6 +9,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 /// Logical node stored inside [`MockDomBackend`].
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Public DOM node mock mirrors independent HTML boolean properties"
+)]
 #[derive(Clone)]
 pub struct MockDomNode {
     /// Assigned id.

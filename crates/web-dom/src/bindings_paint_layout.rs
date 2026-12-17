@@ -267,7 +267,7 @@ mod tests {
         session.enter(|| {
             let mut tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
             let div = tree.with_backend_mut(|b| b.create_element("div"));
-            tree.record_created_node(div, None, "div", false, None);
+            tree.record_created_node(div, None, false, None);
             let sig_x = Signal::new(120.0_f32);
             let sig_y = Signal::new(45.0_f32);
             tree.bind_paint_translate_x(div, sig_x);

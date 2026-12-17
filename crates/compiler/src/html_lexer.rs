@@ -454,17 +454,23 @@ pub fn normalize_inline_children(nodes: Vec<RawHtmlNode>, in_text_flow: bool) ->
         if !in_text_flow && text.chars().all(char::is_whitespace) {
             continue;
         }
-        let mut collapsed = collapse_ascii_ws(&text);
+        let collapsed = collapse_ascii_ws(&text);
         let prev_inline = idx > 0 && out.last().is_some_and(is_inline_sibling);
-        if !prev_inline && collapsed.starts_with(' ') {
-            collapsed.remove(0);
+        let mut slice = collapsed.as_str();
+        if !prev_inline {
+            slice = slice.strip_prefix(' ').unwrap_or(slice);
         }
-        if idx + 1 == len && collapsed.ends_with(' ') {
-            collapsed.pop();
+        if idx + 1 == len {
+            slice = slice.strip_suffix(' ').unwrap_or(slice);
         }
-        if !collapsed.is_empty() {
+        if !slice.is_empty() {
+            let trimmed = if slice.len() == collapsed.len() {
+                collapsed
+            } else {
+                slice.to_owned()
+            };
             out.push(RawHtmlNode::TextRun {
-                text: collapsed,
+                text: trimmed,
                 offset,
                 end_offset,
                 resolved_span,

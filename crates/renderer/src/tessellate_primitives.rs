@@ -1,13 +1,13 @@
 //! Lyon 2D path construction and fill/stroke tessellation helpers for `krui-renderer`.
 
-use crate::tessellate::GpuVertex;
+use crate::tessellate::vertex::{apply_opacity, build_custom_lyon_path, to_ndc, GpuVertex};
 use crate::tessellate_aa::{
     resolve_canvas_cmd_style, tessellate_aa_fill, tessellate_aa_hairline_stroke,
-    tessellate_aa_scaled_stroke, CanvasCmdStyle,
+    tessellate_aa_scaled_stroke, AaStrokeTarget, CanvasCmdStyle,
 };
 use crate::ATLAS_SIZE;
-use krui_core::{CanvasCommand, PathSegment};
-use krui_style::{Affine2, Color};
+use krui_core::CanvasCommand;
+use krui_style::Affine2;
 use lyon_path::math::point;
 use lyon_path::Path as LyonPath;
 use lyon_tessellation::{
@@ -17,16 +17,6 @@ use lyon_tessellation::{
 
 const SOLID_WHITE_UV: [f32; 2] = [1.5 / ATLAS_SIZE as f32, 1.5 / ATLAS_SIZE as f32];
 const CIRCLE_KAPPA: f32 = 0.552_284_8;
-
-pub(crate) fn apply_opacity(c: Color, opacity: f32) -> [f32; 4] {
-    let mut arr = c.to_f32_array();
-    arr[3] = (arr[3] * opacity.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-    arr
-}
-
-pub(crate) fn to_ndc(px: f32, py: f32, vw: f32, vh: f32) -> [f32; 2] {
-    [(px / vw) * 2.0 - 1.0, 1.0 - (py / vh) * 2.0]
-}
 
 #[expect(
     clippy::too_many_arguments,
@@ -97,8 +87,10 @@ pub(crate) fn tessellate_canvas_cmd(
                 cmd,
                 phys_tx,
                 (width, cap, join),
-                rgba,
-                (phys_w, phys_h),
+                AaStrokeTarget {
+                    rgba,
+                    phys_size: (phys_w, phys_h),
+                },
                 stroke_tess,
                 mesh,
             );
@@ -110,11 +102,14 @@ fn tessellate_aa_canvas_stroke(
     cmd: &CanvasCommand,
     phys_tx: Affine2,
     (line_width, cap, join): (f32, LineCap, LineJoin),
-    rgba: [f32; 4],
-    (phys_w, phys_h): (f32, f32),
+    target: AaStrokeTarget,
     stroke_tess: &mut StrokeTessellator,
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
+    let AaStrokeTarget {
+        rgba,
+        phys_size: (phys_w, phys_h),
+    } = target;
     let sx = phys_tx.a.hypot(phys_tx.b);
     let sy = phys_tx.c.hypot(phys_tx.d);
     let s_min = sx.min(sy);
@@ -125,8 +120,7 @@ fn tessellate_aa_canvas_stroke(
             &local_path,
             phys_tx,
             (line_width, cap, join, s_max),
-            rgba,
-            (phys_w, phys_h),
+            target,
             stroke_tess,
             mesh,
         );
@@ -261,86 +255,6 @@ pub(crate) fn build_circle_lyon_path(cx: f32, cy: f32, radius: f32, tx: Affine2)
     b.build()
 }
 
-pub(crate) fn build_custom_lyon_path(segments: &[PathSegment], tx: Affine2) -> LyonPath {
-    let mut b = LyonPath::builder();
-    let mut open = false;
-    for &seg in segments {
-        match seg {
-            PathSegment::MoveTo(x, y) => push_move_lyon(&mut b, &mut open, x, y, tx),
-            PathSegment::LineTo(x, y) => push_line_lyon(&mut b, &mut open, x, y, tx),
-            PathSegment::QuadTo { cx, cy, x, y } => {
-                push_quad_lyon(&mut b, &mut open, (cx, cy, x, y), tx);
-            }
-            PathSegment::CubicTo {
-                c1x,
-                c1y,
-                c2x,
-                c2y,
-                x,
-                y,
-            } => push_cubic_lyon(&mut b, &mut open, (c1x, c1y, c2x, c2y, x, y), tx),
-            PathSegment::Arc {
-                cx,
-                cy,
-                rx,
-                ry,
-                start_rad,
-                sweep_rad,
-                x_rotation_rad,
-            } => push_arc_lyon(
-                &mut b,
-                &mut open,
-                (cx, cy, rx, ry, start_rad, sweep_rad, x_rotation_rad),
-                tx,
-            ),
-            PathSegment::Close if open => {
-                b.close();
-                open = false;
-            }
-            PathSegment::Close => {}
-        }
-    }
-    if open {
-        b.end(false);
-    }
-    b.build()
-}
-
-fn push_move_lyon(b: &mut lyon_path::path::Builder, open: &mut bool, x: f32, y: f32, tx: Affine2) {
-    if *open {
-        b.end(false);
-    }
-    let (px, py) = tx.transform_point(x, y);
-    b.begin(point(px, py));
-    *open = true;
-}
-
-fn push_line_lyon(b: &mut lyon_path::path::Builder, open: &mut bool, x: f32, y: f32, tx: Affine2) {
-    let (px, py) = tx.transform_point(x, y);
-    if !*open {
-        b.begin(point(px, py));
-        *open = true;
-    } else {
-        b.line_to(point(px, py));
-    }
-}
-
-fn push_quad_lyon(
-    b: &mut lyon_path::path::Builder,
-    open: &mut bool,
-    (cx, cy, x, y): (f32, f32, f32, f32),
-    tx: Affine2,
-) {
-    let (pcx, pcy) = tx.transform_point(cx, cy);
-    let (px, py) = tx.transform_point(x, y);
-    if !*open {
-        b.begin(point(px, py));
-        *open = true;
-    } else {
-        b.quadratic_bezier_to(point(pcx, pcy), point(px, py));
-    }
-}
-
 pub(crate) fn tessellate_fill(
     path: &LyonPath,
     color: [f32; 4],
@@ -364,8 +278,7 @@ pub(crate) fn tessellate_stroke(
     path: &LyonPath,
     line_width: f32,
     color: [f32; 4],
-    vw: f32,
-    vh: f32,
+    (vw, vh): (f32, f32),
     tess: &mut StrokeTessellator,
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
@@ -401,45 +314,4 @@ pub(crate) fn push_transformed_textured_quad(
     }
     mesh.indices
         .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-}
-
-use crate::radii::flatten_arc_to_cubics;
-
-fn push_cubic_lyon(
-    b: &mut lyon_path::path::Builder,
-    open: &mut bool,
-    (c1x, c1y, c2x, c2y, x, y): (f32, f32, f32, f32, f32, f32),
-    tx: Affine2,
-) {
-    let (p1x, p1y) = tx.transform_point(c1x, c1y);
-    let (p2x, p2y) = tx.transform_point(c2x, c2y);
-    let (px, py) = tx.transform_point(x, y);
-    if !*open {
-        b.begin(point(px, py));
-        *open = true;
-    } else {
-        b.cubic_bezier_to(point(p1x, p1y), point(p2x, p2y), point(px, py));
-    }
-}
-
-fn push_arc_lyon(
-    b: &mut lyon_path::path::Builder,
-    open: &mut bool,
-    (cx, cy, rx, ry, start_rad, sweep_rad, x_rot): (f32, f32, f32, f32, f32, f32, f32),
-    tx: Affine2,
-) {
-    let (start_pt, cubics) = flatten_arc_to_cubics(cx, cy, rx, ry, start_rad, sweep_rad, x_rot);
-    let (sx, sy) = tx.transform_point(start_pt.0, start_pt.1);
-    if !*open {
-        b.begin(point(sx, sy));
-        *open = true;
-    } else {
-        b.line_to(point(sx, sy));
-    }
-    for [c1, c2, end] in cubics {
-        let (p1x, p1y) = tx.transform_point(c1.0, c1.1);
-        let (p2x, p2y) = tx.transform_point(c2.0, c2.1);
-        let (ex, ey) = tx.transform_point(end.0, end.1);
-        b.cubic_bezier_to(point(p1x, p1y), point(p2x, p2y), point(ex, ey));
-    }
 }

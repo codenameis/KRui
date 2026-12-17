@@ -2,7 +2,7 @@
 
 use crate::services::{chart_color_pack_for_state, ColorPackSyncEvent, ShowcaseChartDataService};
 use krui::charts::{ChartDataset, ChartSpec, ChartTheme};
-use krui::*;
+use krui::{state_holder, AsyncWatch, Signal};
 use std::sync::Arc;
 
 #[state_holder]

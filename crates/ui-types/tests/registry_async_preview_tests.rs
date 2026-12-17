@@ -13,7 +13,7 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 
 #[test]
-fn read_signal_and_async_records_expose_expected_roles_and_readonly_bounds() {
+fn read_signal_and_async_query_expose_expected_roles_and_readonly_bounds() {
     reset_reactive_runtime();
     let src = Signal::new("hello".to_string());
     let ro: ReadSignal<String> = src.read_only();
@@ -40,7 +40,11 @@ fn read_signal_and_async_records_expose_expected_roles_and_readonly_bounds() {
         q_rec.set_field_value("is_loading", Value::Bool(true)),
         Err(CallError::ReadOnlySignal(_))
     ));
+}
 
+#[test]
+fn async_command_and_watch_records_expose_expected_roles_and_fields() {
+    reset_reactive_runtime();
     let cmd: AsyncCommand<i32, String> = AsyncCommand::drop_while_pending();
     assert_eq!(
         cmd.registry_field_meta("submit", false).role,

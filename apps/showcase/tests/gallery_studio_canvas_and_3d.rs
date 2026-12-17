@@ -4,11 +4,10 @@
 #![forbid(unsafe_code)]
 #![cfg(feature = "desktop")]
 
-#[path = "../src/viewport3d/mod.rs"]
-mod viewport3d;
-
 use krui::{krui, GpuContext, GpuResourceLimits, NodeId, RendererBackend, ViewTree, WgpuRenderer};
-use viewport3d::{mesh_obj::load_shared_open_model, Gallery3dHost, Viewport3dFrameInput};
+use krui_showcase::viewport3d::{
+    mesh_obj::load_shared_open_model, Gallery3dHost, Viewport3dFrameInput,
+};
 
 fn count_non_clear_pixels(fb: &[u8]) -> usize {
     if fb.len() < 4 {

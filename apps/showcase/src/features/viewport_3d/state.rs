@@ -2,7 +2,7 @@
 
 use crate::orbit_camera::DEFAULT_MODEL_SCALE;
 use crate::services::{EngineMode3d, ShowcaseShellService};
-use krui::*;
+use krui::{state_holder, Signal};
 use std::sync::Arc;
 
 const MIN_MODEL_SCALE: f32 = 0.5;

@@ -4,7 +4,7 @@ use crate::services::{
     PivotAggKind, PivotColPreset, PivotNormKind, PivotRowPreset, PivotViewKind,
     ShowcaseChartDataService,
 };
-use krui::*;
+use krui::{state_holder, Signal};
 use std::sync::Arc;
 
 #[state_holder]

@@ -6,6 +6,7 @@ use krui_preview::{
     DeviceFramePreset, PreviewCommand, KRUI_DEVICE_FRAME_ENV, KRUI_EMBED_PANEL_ENV,
     KRUI_SERVE_ADDR_ENV,
 };
+use std::future::Future as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -71,32 +72,70 @@ pub fn build_preview_app_target(opts: &ServeOptions) -> Result<(), String> {
     }
 }
 
-/// Builds the preview target cancellably when `cancel` turns `true` (e.g., panel shutdown).
+/// Cancellation token shared with [`build_preview_app_target_with_cancel`] to abort `cargo build`.
+#[derive(Clone, Default)]
+pub struct BuildCancelToken {
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    notify: std::sync::Arc<tokio::sync::Notify>,
+}
+
+impl BuildCancelToken {
+    /// Creates an uncancelled build token.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Requests cancellation and wakes any waiting async build task.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+
+    /// Returns `true` if cancellation has been requested.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+}
+
+/// Builds the preview target cancellably when `cancel` is triggered (e.g., panel shutdown).
 pub fn build_preview_app_target_with_cancel(
     opts: &ServeOptions,
-    cancel: &std::sync::atomic::AtomicBool,
+    cancel: &BuildCancelToken,
 ) -> Result<(), String> {
-    let mut cmd = cargo_build_preview_command(opts);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to invoke `cargo build`: {e}"))?;
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Preview build cancelled".to_string());
-        }
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(status)) => {
-                return Err(format!(
-                    "`cargo build --features preview` failed with {status}"
-                ))
-            }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
-            Err(e) => return Err(format!("Failed while waiting for `cargo build`: {e}")),
-        }
+    if cancel.is_cancelled() {
+        return Err("Preview build cancelled".to_string());
     }
+    let std_cmd = cargo_build_preview_command(opts);
+    krui_signals::tokio_runtime().block_on(async {
+        let mut cmd = tokio::process::Command::from(std_cmd);
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Failed to invoke `cargo build`: {e}"))?;
+        let outcome = {
+            let mut wait_fut = std::pin::pin!(child.wait());
+            let mut cancel_fut = std::pin::pin!(cancel.notify.notified());
+            std::future::poll_fn(|cx| {
+                if let std::task::Poll::Ready(status) = wait_fut.as_mut().poll(cx) {
+                    return std::task::Poll::Ready(Ok(status));
+                }
+                if cancel_fut.as_mut().poll(cx).is_ready() || cancel.is_cancelled() {
+                    return std::task::Poll::Ready(Err(()));
+                }
+                std::task::Poll::Pending
+            })
+            .await
+        };
+        match outcome {
+            Ok(Ok(s)) if s.success() => Ok(()),
+            Ok(Ok(s)) => Err(format!("`cargo build --features preview` failed with {s}")),
+            Ok(Err(e)) => Err(format!("Failed while waiting for `cargo build`: {e}")),
+            Err(()) => {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                Err("Preview build cancelled".to_string())
+            }
+        }
+    })
 }
 
 /// Resolves the Cargo build `target` directory (`CARGO_TARGET_DIR` if set, otherwise `./target`).

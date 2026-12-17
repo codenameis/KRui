@@ -5,7 +5,9 @@ use crate::decimate::{
     decimate_xy_to_scratch, expand_monotone_cubic, expand_step_after, visible_index_range,
 };
 use crate::ids::{CurveKind, MarkerFill, MarkerShape, MarkerVisibility, StrokeColor};
-use crate::pane::{ChartSpec, ComputedChartLayout, PaneRects, ResolvedAxisLayout};
+use crate::pane::{
+    ChartSpec, ComputedChartLayout, PaneRects, PlotRenderTarget, ResolvedAxisLayout,
+};
 use crate::render_axes::apply_line_dash;
 use crate::scratch::RenderScratch;
 use crate::style::{
@@ -48,7 +50,18 @@ pub fn render_cartesian_lines_and_bands(
                 draw_line_series(ctx, s, cols, style, layout, (pane, ax), theme, scratch);
             }
             (SeriesStyle::Scatter(style), SeriesData::Xy(cols)) => {
-                draw_scatter_series(ctx, cols, style, layout, (pane, ax), theme, scratch);
+                draw_scatter_series(
+                    ctx,
+                    cols,
+                    style,
+                    PlotRenderTarget {
+                        layout,
+                        pane,
+                        axis: ax,
+                    },
+                    theme,
+                    scratch,
+                );
             }
             _ => {}
         }
@@ -330,11 +343,15 @@ fn draw_scatter_series(
     ctx: &mut CanvasContext2D,
     cols: &XyColumns,
     style: &ScatterStyle,
-    layout: &ComputedChartLayout,
-    (pane, ax): (&PaneRects, &ResolvedAxisLayout),
+    target: PlotRenderTarget<'_>,
     theme: &ChartTheme,
     scratch: &mut RenderScratch,
 ) {
+    let PlotRenderTarget {
+        layout,
+        pane,
+        axis: ax,
+    } = target;
     let Some(shape) = style.marker.shape.to_canvas_shape() else {
         return;
     };

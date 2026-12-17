@@ -32,7 +32,13 @@ pub fn Chart3dControl(
     let init_ds = dataset.get_untracked();
     let init_kind = init_spec.kind;
     let ctrl = Chart3dController::new(init_spec, init_ds, theme.get_untracked());
-    sync_orbit_and_wave(&ctrl, auto_orbit.get_untracked(), live_wave.get_untracked());
+    sync_orbit_and_wave(
+        &ctrl,
+        Chart3dMotionTarget {
+            auto_orbit: auto_orbit.get_untracked(),
+            live_wave: live_wave.get_untracked(),
+        },
+    );
 
     on_controller_mount.emit(Some(ctrl.clone()));
     Scope::current().on_cleanup(move || on_controller_mount.emit(None));
@@ -42,11 +48,17 @@ pub fn Chart3dControl(
     render_chart3d_view(&ctrl, test_id, class, gpu_slot_id, overlay_id)
 }
 
-fn sync_orbit_and_wave(ctrl: &Chart3dController, want_orbit: bool, want_wave: bool) {
-    if ctrl.auto_orbit.get_untracked() != want_orbit {
+#[derive(Clone, Copy)]
+struct Chart3dMotionTarget {
+    auto_orbit: bool,
+    live_wave: bool,
+}
+
+fn sync_orbit_and_wave(ctrl: &Chart3dController, target: Chart3dMotionTarget) {
+    if ctrl.auto_orbit.get_untracked() != target.auto_orbit {
         ctrl.toggle_auto_orbit();
     }
-    if ctrl.live_wave.get_untracked() != want_wave {
+    if ctrl.live_wave.get_untracked() != target.live_wave {
         ctrl.toggle_live_wave();
     }
 }
@@ -136,7 +148,13 @@ fn wire_chart3d_camera_and_motion(
         if first_motion.replace(false) {
             return;
         }
-        sync_orbit_and_wave(&ctrl_motion, want_orbit, want_wave);
+        sync_orbit_and_wave(
+            &ctrl_motion,
+            Chart3dMotionTarget {
+                auto_orbit: want_orbit,
+                live_wave: want_wave,
+            },
+        );
     });
 }
 

@@ -1,6 +1,12 @@
 //! Build-time `<Card ...>...</Card>` component and `<slot/>` expansion,
 //! external `Card.krui` resolution, `<style>` merging, and cycle detection.
 
+mod discovery;
+use discovery::{
+    count_raw_nodes_bounded, find_external_component_file, read_component_source,
+    stamp_component_scope_on_nodes, validate_component_nesting,
+};
+
 use crate::component_slots::{
     compile_schema_defaults, merge_and_validate_props, partition_slot_children,
     validate_caller_slots, SlotBindings,
@@ -8,15 +14,10 @@ use crate::component_slots::{
 use crate::component_subst::instantiate_component_body;
 use crate::css_collect::CollectedStylesheets;
 use crate::expr::TemplateExpr;
-use crate::html::{
-    parse_html_document, AttrSyntax, RawAttr, RawHtmlNode, RawIfBranch, RawTemplateDef,
-};
+use crate::html::{parse_html_document, RawAttr, RawHtmlNode, RawIfBranch, RawTemplateDef};
 use crate::html_lexer::extract_style_and_link_blocks;
 use crate::kit_loader::KitRegistry;
-use crate::source_loader::{
-    load_linked_and_companion_css, read_text_with_virtual, resolve_path_with_virtual,
-    VirtualBufferMap,
-};
+use crate::source_loader::{load_linked_and_companion_css, VirtualBufferMap};
 use crate::CompileError;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,7 +29,6 @@ struct LoadedComponent {
     base_dir: Option<PathBuf>,
 }
 
-const MAX_COMPONENT_EXPANSION_DEPTH: usize = 64;
 const MAX_EXPANDED_COMPONENT_NODES: usize = 32_768;
 
 /// Stateful build-time component resolver and expander.
@@ -250,25 +250,7 @@ impl<'a> ComponentExpander<'a> {
         cur_dir: Option<&Path>,
         active_stack: &mut Vec<String>,
     ) -> Result<Vec<RawHtmlNode>, CompileError> {
-        if active_stack.iter().any(|s| s == &name) {
-            let mut chain = active_stack.join(" -> ");
-            chain.push_str(" -> ");
-            chain.push_str(&name);
-            return Err(CompileError::at_offset(
-                caller_source,
-                tag_offset,
-                format!("Recursive component cycle detected: `{chain}`"),
-            ));
-        }
-        if active_stack.len() >= MAX_COMPONENT_EXPANSION_DEPTH {
-            return Err(CompileError::at_offset(
-                caller_source,
-                tag_offset,
-                format!(
-                    "Component nesting exceeded maximum depth of {MAX_COMPONENT_EXPANSION_DEPTH}"
-                ),
-            ));
-        }
+        validate_component_nesting(caller_source, tag_offset, &name, active_stack)?;
         let loaded = match self.resolve_or_load_component(
             caller_source,
             tag_offset,
@@ -315,9 +297,24 @@ impl<'a> ComponentExpander<'a> {
             tag_offset,
             &call_span,
         );
+        self.charge_expanded_nodes(caller_source, tag_offset, &instantiated)?;
+
+        active_stack.push(name);
+        let next_dir = loaded.base_dir.as_deref().or(cur_dir);
+        let result = self.expand_node_list(caller_source, instantiated, next_dir, active_stack);
+        active_stack.pop();
+        result
+    }
+
+    fn charge_expanded_nodes(
+        &mut self,
+        caller_source: &str,
+        tag_offset: usize,
+        instantiated: &[RawHtmlNode],
+    ) -> Result<(), CompileError> {
         let remaining_budget =
             MAX_EXPANDED_COMPONENT_NODES.saturating_sub(self.expanded_node_count);
-        let added_nodes = count_raw_nodes_bounded(&instantiated, remaining_budget);
+        let added_nodes = count_raw_nodes_bounded(instantiated, remaining_budget);
         self.expanded_node_count = self.expanded_node_count.saturating_add(added_nodes);
         if self.expanded_node_count > MAX_EXPANDED_COMPONENT_NODES {
             return Err(CompileError::at_offset(
@@ -328,12 +325,7 @@ impl<'a> ComponentExpander<'a> {
                 ),
             ));
         }
-
-        active_stack.push(name);
-        let next_dir = loaded.base_dir.as_deref().or(cur_dir);
-        let result = self.expand_node_list(caller_source, instantiated, next_dir, active_stack);
-        active_stack.pop();
-        result
+        Ok(())
     }
 
     fn expand_slot_bindings(
@@ -468,9 +460,11 @@ impl<'a> ComponentExpander<'a> {
         .map_err(attach)?;
         for (css_text, start) in &styles {
             self.collector.push_component_css(
-                comp_src,
-                *start,
-                css_text,
+                crate::css_collect::CssSourceSlice {
+                    full_source: comp_src,
+                    base_offset: *start,
+                    css: css_text,
+                },
                 Some(canonical),
                 Some(comp_name),
                 self.virtual_buffers,
@@ -478,144 +472,4 @@ impl<'a> ComponentExpander<'a> {
         }
         Ok(html_text)
     }
-}
-
-fn count_raw_nodes_bounded(nodes: &[RawHtmlNode], limit: usize) -> usize {
-    let mut stack: Vec<&RawHtmlNode> = nodes.iter().collect();
-    let mut count = 0_usize;
-    while let Some(node) = stack.pop() {
-        count += 1;
-        if count > limit {
-            return count;
-        }
-        match node {
-            RawHtmlNode::Element { children, .. } | RawHtmlNode::Component { children, .. } => {
-                stack.extend(children.iter())
-            }
-            RawHtmlNode::Slot { fallback, .. } => stack.extend(fallback.iter()),
-            RawHtmlNode::If { branches, .. } => {
-                for br in branches {
-                    stack.extend(br.children.iter());
-                }
-            }
-            RawHtmlNode::For {
-                body, empty_body, ..
-            } => {
-                stack.extend(body.iter());
-                stack.extend(empty_body.iter());
-            }
-            RawHtmlNode::TextRun { .. } => {}
-        }
-    }
-    count
-}
-
-fn stamp_component_scope_on_nodes(nodes: &mut [RawHtmlNode], scope: &str) {
-    for node in nodes {
-        match node {
-            RawHtmlNode::Element {
-                attributes,
-                children,
-                ..
-            } => {
-                if let Some((_, val, _, _)) = attributes
-                    .iter_mut()
-                    .find(|(k, _, _, _)| k.eq_ignore_ascii_case("data-krui-scope"))
-                {
-                    if !val.split_whitespace().any(|t| t == scope) {
-                        val.push(' ');
-                        val.push_str(scope);
-                    }
-                } else {
-                    attributes.push((
-                        "data-krui-scope".to_string(),
-                        scope.to_string(),
-                        AttrSyntax::Quoted,
-                        0,
-                    ));
-                }
-                stamp_component_scope_on_nodes(children, scope);
-            }
-            RawHtmlNode::If { branches, .. } => {
-                for br in branches {
-                    stamp_component_scope_on_nodes(&mut br.children, scope);
-                }
-            }
-            RawHtmlNode::For {
-                body, empty_body, ..
-            } => {
-                stamp_component_scope_on_nodes(body, scope);
-                stamp_component_scope_on_nodes(empty_body, scope);
-            }
-            RawHtmlNode::Component { .. }
-            | RawHtmlNode::Slot { .. }
-            | RawHtmlNode::TextRun { .. } => {}
-        }
-    }
-}
-
-fn read_component_source(
-    caller_source: &str,
-    tag_offset: usize,
-    comp_path: &Path,
-    virtual_buffers: Option<&VirtualBufferMap>,
-) -> Result<(PathBuf, String), CompileError> {
-    let canonical = resolve_path_with_virtual(comp_path, virtual_buffers).map_err(|e| {
-        CompileError::at_offset(
-            caller_source,
-            tag_offset,
-            format!("Failed to resolve component `{}`: {e}", comp_path.display()),
-        )
-    })?;
-    let comp_src = read_text_with_virtual(&canonical, virtual_buffers).map_err(|e| {
-        CompileError::at_offset(
-            caller_source,
-            tag_offset,
-            format!("Failed to read component `{}`: {e}", canonical.display()),
-        )
-    })?;
-    Ok((canonical, comp_src))
-}
-
-fn component_file_exists(path: &Path, virtual_buffers: Option<&VirtualBufferMap>) -> bool {
-    path.is_file() || crate::source_loader::lookup_virtual_buffer(virtual_buffers, path).is_some()
-}
-
-fn find_external_component_file(
-    name: &str,
-    cur_dir: Option<&Path>,
-    root_dir: Option<&Path>,
-    virtual_buffers: Option<&VirtualBufferMap>,
-) -> Option<PathBuf> {
-    let filename = format!("{name}.krui");
-    let mut dirs: Vec<&Path> = Vec::with_capacity(4);
-    for dir in [cur_dir, root_dir].into_iter().flatten() {
-        if !dirs.contains(&dir) {
-            dirs.push(dir);
-        }
-        let is_sub = dir
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| matches!(n, "components" | "icons" | "pages"));
-        if is_sub {
-            if let Some(parent) = dir.parent() {
-                if !dirs.contains(&parent) {
-                    dirs.push(parent);
-                }
-            }
-        }
-    }
-    for dir in dirs {
-        let direct = dir.join(&filename);
-        if component_file_exists(&direct, virtual_buffers) {
-            return Some(direct);
-        }
-        for sub_name in ["components", "icons"] {
-            let sub = dir.join(sub_name).join(&filename);
-            if component_file_exists(&sub, virtual_buffers) {
-                return Some(sub);
-            }
-        }
-    }
-    None
 }

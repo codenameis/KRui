@@ -1,6 +1,6 @@
 //! Slim `#[state_holder]` for `Selection` RadioButtons, SelectField, and SliderField.
 
-use krui::*;
+use krui::{state_holder, Computed, Signal};
 
 const INITIAL_SLIDER_PCT: i32 = 65;
 

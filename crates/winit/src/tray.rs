@@ -1,7 +1,7 @@
 //! Cross-platform system tray configuration, menu descriptors, and idle/close policy helpers.
 
-use crate::app_icon::{AppIcon, CloseBehavior};
-use crate::window_helpers::compute_window_idle_control_flow;
+use crate::app_icon::icon::{AppIcon, CloseBehavior};
+use crate::window_helpers::idle_flow::compute_window_idle_control_flow;
 use std::time::{Duration, Instant};
 use winit::event_loop::ControlFlow;
 

@@ -2,8 +2,8 @@
 
 use crate::html::{
     consume_closing_tag, err_at, is_if_separator_at, parse_html_nodes, parse_tag_open,
-    skip_whitespace_and_comments, AttrSyntax, HtmlParseState, RawAttr, RawHtmlNode, RawIfBranch,
-    RawTemplateDef,
+    skip_whitespace_and_comments, AttrSyntax, HtmlParseState, OpenTag, RawAttr, RawHtmlNode,
+    RawIfBranch, RawTemplateDef,
 };
 use crate::html_lexer::{collapse_ascii_ws, scan_template_expr_hole, scan_text_until_tag};
 use crate::interpolation::{
@@ -352,12 +352,15 @@ fn extract_component_header_attrs(
 pub(crate) fn parse_component_node(
     input: &str,
     cursor: &mut usize,
-    name: String,
-    attributes: Vec<RawAttr>,
-    sc: bool,
-    tag_offset: usize,
+    open: OpenTag,
     state: HtmlParseState,
 ) -> Result<RawHtmlNode, CompileError> {
+    let OpenTag {
+        name,
+        attributes,
+        self_closing: sc,
+        tag_offset,
+    } = open;
     if !is_valid_component_name(&name) {
         return Err(err_at(
             input,

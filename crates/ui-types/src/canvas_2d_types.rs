@@ -1,13 +1,11 @@
 //! Core 2D canvas value types, path segments, and recorded draw command enum.
 
-use crate::canvas_2d::CanvasContext2D;
 pub use crate::canvas_2d_batch::{
     BatchMarker, BatchRect, BatchSegment, CanvasMarkerShape, CanvasStrokePaint,
 };
 pub use crate::canvas_2d_extras::{CanvasGradient, CanvasTextAlign};
-use crate::media::ImageSource;
+use crate::media::image::ImageSource;
 use krui_style::{Affine2, Color, LayoutRect};
-use std::rc::Rc;
 
 /// Logical 2D size (`width`, `height`) in logical pixels passed to `<canvas>` drawing callbacks.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -22,35 +20,6 @@ impl Size {
     /// Creates a new `Size` from `width` and `height`.
     pub const fn new(width: f32, height: f32) -> Self {
         Self { width, height }
-    }
-}
-
-type CanvasDrawClosure = Rc<dyn Fn(&mut CanvasContext2D, Size)>;
-
-/// Beginner-friendly `<canvas>` 2D drawing callback wrapper (`CanvasDraw::new(move |ctx, size| ...)`).
-#[derive(Clone)]
-pub struct CanvasDraw {
-    cb: CanvasDrawClosure,
-}
-
-impl CanvasDraw {
-    /// Wraps a `<canvas>` drawing closure `Fn(&mut CanvasContext2D, Size)` in a `Clone` handle.
-    pub fn new(f: impl Fn(&mut CanvasContext2D, Size) + 'static) -> Self {
-        Self { cb: Rc::new(f) }
-    }
-
-    /// Invokes the underlying drawing callback with `ctx` and its current layout `size`.
-    pub fn draw(&self, ctx: &mut CanvasContext2D, size: Size) {
-        (self.cb)(ctx, size);
-    }
-}
-
-impl<F> From<F> for CanvasDraw
-where
-    F: Fn(&mut CanvasContext2D, Size) + 'static,
-{
-    fn from(f: F) -> Self {
-        Self::new(f)
     }
 }
 

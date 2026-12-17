@@ -357,7 +357,7 @@ fn validate_registered_syntax(syntax: &str, value: &str) -> bool {
     false
 }
 
-fn contains_var_ascii(s: &str) -> bool {
+pub(crate) fn contains_var_ascii(s: &str) -> bool {
     let b = s.as_bytes();
     b.windows(4).any(|w| {
         w[0].eq_ignore_ascii_case(&b'v')

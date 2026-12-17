@@ -134,6 +134,10 @@ fn classify_touch_direct_drag(inner: &crate::view_tree::ViewTreeInner) -> TouchD
 
 impl ViewTree {
     /// Dispatches a platform-neutral touch event with 8px drag slop and inertial fling on release.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Public host adapter entry point accepts flat touch event fields"
+    )]
     pub fn dispatch_touch(
         &mut self,
         clock: &mut FrameClock,
@@ -363,14 +367,16 @@ impl ViewTree {
     }
 }
 
+type GestureCallback<E> = Rc<dyn Fn(E) -> bool>;
+
 fn dispatch_bubble_gesture<E: Copy>(
     tree: &ViewTree,
     (x, y): (f32, f32),
     has_any: fn(&EventListeners) -> bool,
-    extract: fn(&EventListeners) -> Option<Rc<dyn Fn(E) -> bool>>,
+    extract: fn(&EventListeners) -> Option<GestureCallback<E>>,
     with_local: impl Fn(f32, f32) -> E,
 ) -> bool {
-    let chain: Vec<(Rc<dyn Fn(E) -> bool>, E)> = {
+    let chain: Vec<(GestureCallback<E>, E)> = {
         let inner = tree.inner.borrow();
         if !inner.dom.sparse().listeners.values().any(has_any) {
             return false;
@@ -518,7 +524,7 @@ mod tests {
 
     #[test]
     fn touch_dispatches_pinch_swipe_and_long_press_with_local_coords() {
-        let _sess = krui_signals::ReactiveSession::new().enter(|| {
+        krui_signals::ReactiveSession::new().enter(|| {
             let (mut tree, root, mut clock) = make_gesture_tree();
             let pinch_phases: Rc<RefCell<Vec<(GesturePhase, f32)>>> =
                 Rc::new(RefCell::new(Vec::new()));

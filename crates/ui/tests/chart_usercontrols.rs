@@ -17,44 +17,14 @@ use krui_ui::{
 fn chart_2d_pivot_and_3d_user_controls_sync_and_cleanup() {
     krui::reset_reactive_runtime();
 
-    let mut ds = ChartDataset::new();
-    let sid = ds.push_series(SeriesData::Xy(XyColumns::new(
-        vec![0.0, 1.0, 2.0],
-        vec![10.0, 20.0, 15.0],
-    )));
-    let sp = ChartSpec {
-        title: "Demo 2D".to_string(),
-        series: vec![SeriesSpec {
-            id: sid,
-            name: "Alpha".to_string(),
-            pane: PaneId::new(0),
-            y_axis: AxisId::new(0),
-            visibility: VisibilityMode::Visible,
-            palette_index: 0,
-            style: SeriesStyle::Line(LineStyle::default()),
-        }],
-        ..ChartSpec::default()
-    };
+    let (sp, ds, table, p_spec) = sample_2d_and_pivot();
     let spec_sig = Signal::new(sp);
     let ds_sig = Signal::new(ds);
     let theme_sig = Signal::new(ChartTheme::light());
     let live_sig: Signal<Option<ChartLiveTickBatch>> = Signal::new(None);
     let zoom_sig = Signal::new(0_u64);
 
-    let mut table = PivotTable::new(&["Region", "Quarter", "Revenue"]);
-    table.push_row(vec![
-        PivotCell::Text("APAC".into()),
-        PivotCell::Text("Q1".into()),
-        PivotCell::Number(100.0),
-    ]);
-    let p_spec_sig = Signal::new(PivotSpec {
-        row_dims: vec!["Region".into()],
-        col_dim: Some("Quarter".into()),
-        value_field: "Revenue".into(),
-        agg: AggFn::Sum,
-        view: PivotChartView::GroupedBar,
-        ..PivotSpec::default()
-    });
+    let p_spec_sig = Signal::new(p_spec);
     let summary_sig = Signal::new(PivotSummarySnapshot::default());
 
     let (sp3, ds3) = sample_3d_surface();
@@ -105,6 +75,42 @@ fn chart_2d_pivot_and_3d_user_controls_sync_and_cleanup() {
     show_3d.set(false);
     let _ = tree.build_paint_scene(640, 1400);
     assert!(mounted_3d.with_untracked(Option::is_none));
+}
+
+fn sample_2d_and_pivot() -> (ChartSpec, ChartDataset, PivotTable, PivotSpec) {
+    let mut ds = ChartDataset::new();
+    let sid = ds.push_series(SeriesData::Xy(XyColumns::new(
+        vec![0.0, 1.0, 2.0],
+        vec![10.0, 20.0, 15.0],
+    )));
+    let sp = ChartSpec {
+        title: "Demo 2D".to_string(),
+        series: vec![SeriesSpec {
+            id: sid,
+            name: "Alpha".to_string(),
+            pane: PaneId::new(0),
+            y_axis: AxisId::new(0),
+            visibility: VisibilityMode::Visible,
+            palette_index: 0,
+            style: SeriesStyle::Line(LineStyle::default()),
+        }],
+        ..ChartSpec::default()
+    };
+    let mut table = PivotTable::new(&["Region", "Quarter", "Revenue"]);
+    table.push_row(vec![
+        PivotCell::Text("APAC".into()),
+        PivotCell::Text("Q1".into()),
+        PivotCell::Number(100.0),
+    ]);
+    let p_spec = PivotSpec {
+        row_dims: vec!["Region".into()],
+        col_dim: Some("Quarter".into()),
+        value_field: "Revenue".into(),
+        agg: AggFn::Sum,
+        view: PivotChartView::GroupedBar,
+        ..PivotSpec::default()
+    };
+    (sp, ds, table, p_spec)
 }
 
 fn sample_3d_surface() -> (Chart3dSpec, Chart3dDataset) {

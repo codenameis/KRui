@@ -59,7 +59,7 @@ fn apply_pointer_down<H: WindowEventHooks>(
 ) -> Option<Option<String>> {
     *is_left_down = false;
     let (mx, my) = map_panel_point(session, info.frame, info.x, info.y, false)?;
-    if let Some(effect) = hooks.on_pointer_button(session, mx, my, info.button, true, info.mods) {
+    if let Some(effect) = hooks.on_pointer_button(session, (mx, my), info.button, true, info.mods) {
         return Some(effect);
     }
     if info.button != 0 {
@@ -114,7 +114,7 @@ fn apply_pointer_up<H: WindowEventHooks>(
     if !was_dom_drag {
         if let Some((mx, my)) = mapped {
             if let Some(effect) =
-                hooks.on_pointer_button(session, mx, my, 0, false, Mods::default())
+                hooks.on_pointer_button(session, (mx, my), 0, false, Mods::default())
             {
                 return Some(effect);
             }

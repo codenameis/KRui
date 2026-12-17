@@ -179,15 +179,25 @@ fn emit_attached_value_handler(
     }
 }
 
+pub(crate) struct ValueHandlerCtx<'a> {
+    pub(crate) span: Span,
+    pub(crate) loop_vars: &'a [String],
+    pub(crate) hoister: Option<&'a mut InlineClosureHoister>,
+    pub(crate) scanned_state: Option<(&'a ScannedStateFile, &'a [CompiledNode])>,
+}
+
 pub(crate) fn emit_value_handler_binding(
     opt_expr: &Option<TemplateExpr>,
-    span: Span,
     method: Ident,
-    loop_vars: &[String],
-    hoister: Option<&mut InlineClosureHoister>,
-    scanned_state: Option<(&ScannedStateFile, &[CompiledNode])>,
     resync_ident: Option<&TokenStream2>,
+    ctx: ValueHandlerCtx<'_>,
 ) -> Result<TokenStream2, syn::Error> {
+    let ValueHandlerCtx {
+        span,
+        loop_vars,
+        hoister,
+        scanned_state,
+    } = ctx;
     let Some(expr) = opt_expr else {
         return Ok(quote! {});
     };

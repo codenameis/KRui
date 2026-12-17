@@ -6,8 +6,9 @@ use crate::tree::WebDomTree;
 use krui_signals::{FastPathTransform, Signal};
 use krui_style::{LayoutStyle, PaintStyle, StyledTextSpan};
 use krui_ui_types::{
-    BackendBranchMountFn, CanvasDraw, ClickBinding, ClickTarget, InputTarget, PointerTarget,
-    StaticDocumentDesc, StaticNodeDesc, SvgVectorTemplate, ViewTreeBackend, WheelTarget,
+    for_reconcile::AnchorTarget, BackendBranchMountFn, CanvasDraw, ClickBinding, ClickTarget,
+    InputTarget, PointerTarget, StaticDocumentDesc, StaticNodeDesc, SvgVectorTemplate,
+    ViewTreeBackend, WheelTarget,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -125,8 +126,7 @@ impl ViewTreeBackend for WebDomTree {
     #[inline]
     fn attach_for_to_anchor<T, K>(
         &mut self,
-        parent: Option<Self::NodeId>,
-        anchor: Self::NodeId,
+        target: AnchorTarget<Self::NodeId>,
         list_fn: impl Fn() -> Vec<T> + 'static,
         key_fn: impl Fn(&T) -> K + 'static,
         body_fn: impl Fn(&mut Self, Option<Self::NodeId>, Signal<T>) -> Vec<Self::NodeId> + 'static,
@@ -136,7 +136,15 @@ impl ViewTreeBackend for WebDomTree {
         T: Clone + 'static,
         K: Eq + Clone + 'static,
     {
-        WebDomTree::attach_for_to_anchor(self, parent, anchor, list_fn, key_fn, body_fn, empty_fn)
+        WebDomTree::attach_for_to_anchor(
+            self,
+            target.parent,
+            target.anchor,
+            list_fn,
+            key_fn,
+            body_fn,
+            empty_fn,
+        )
     }
 
     #[inline]
@@ -144,8 +152,10 @@ impl ViewTreeBackend for WebDomTree {
         &mut self,
         parent: Option<Self::NodeId>,
         with_items: impl Fn(&mut dyn FnMut(&[T])) + 'static,
-        key_fn: impl Fn(&T) -> K + 'static,
-        eq_fn: impl Fn(&T, &T) -> bool + 'static,
+        (key_fn, eq_fn): (
+            impl Fn(&T) -> K + 'static,
+            impl Fn(&T, &T) -> bool + 'static,
+        ),
         body_fn: impl Fn(&mut Self, Option<Self::NodeId>, Signal<T>) -> Vec<Self::NodeId> + 'static,
         empty_fn: Option<BackendBranchMountFn<Self>>,
     ) -> Self::NodeId
@@ -159,11 +169,12 @@ impl ViewTreeBackend for WebDomTree {
     #[inline]
     fn attach_for_sliced_to_anchor<T, K>(
         &mut self,
-        parent: Option<Self::NodeId>,
-        anchor: Self::NodeId,
+        target: AnchorTarget<Self::NodeId>,
         with_items: impl Fn(&mut dyn FnMut(&[T])) + 'static,
-        key_fn: impl Fn(&T) -> K + 'static,
-        eq_fn: impl Fn(&T, &T) -> bool + 'static,
+        (key_fn, eq_fn): (
+            impl Fn(&T) -> K + 'static,
+            impl Fn(&T, &T) -> bool + 'static,
+        ),
         body_fn: impl Fn(&mut Self, Option<Self::NodeId>, Signal<T>) -> Vec<Self::NodeId> + 'static,
         empty_fn: Option<BackendBranchMountFn<Self>>,
     ) -> Self::NodeId
@@ -172,7 +183,14 @@ impl ViewTreeBackend for WebDomTree {
         K: Eq + std::hash::Hash + Clone + 'static,
     {
         WebDomTree::attach_for_sliced_to_anchor(
-            self, parent, anchor, with_items, key_fn, eq_fn, body_fn, empty_fn,
+            self,
+            target.parent,
+            target.anchor,
+            with_items,
+            key_fn,
+            eq_fn,
+            body_fn,
+            empty_fn,
         )
     }
 

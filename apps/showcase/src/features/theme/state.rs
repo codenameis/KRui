@@ -2,7 +2,7 @@
 //! color scheme (`System`/`Light`/`Dark`), and global motion-pause controls.
 
 use crate::services::{ColorSchemeMode, ShowcaseShellService, ThemePack};
-use krui::*;
+use krui::{state_holder, AsyncWatch, Effect, Signal};
 use std::sync::Arc;
 
 #[state_holder]

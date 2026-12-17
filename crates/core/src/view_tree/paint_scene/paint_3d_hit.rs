@@ -8,8 +8,9 @@ use crate::view_tree::clip_path_resolve::{point_in_resolved_clip_path, resolve_c
 use crate::view_tree::clip_shape::{compute_padding_box_clip, intersect_clip_states, ClipState};
 use crate::view_tree::hit_test::{node_matches_role, transform_rect_aabb, HitFilter};
 use crate::view_tree::hit_test_geom::{point_inside_clip, point_inside_rounded_rect};
-use crate::view_tree::paint::resolve_node_paint_state;
-use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
+use crate::view_tree::{NodeId, ViewTreeInner};
+use krui_layout::LayoutRect;
+use krui_style::{inverse_project_point, Affine2, DisplayMode, Mat4, PaintStyle, PositionMode};
 
 /// Walks ancestors of occluded node `occ` to find the nearest visible matching node for `filter`.
 pub(super) fn resolve_occluded_ancestor(
@@ -37,18 +38,42 @@ pub(super) fn resolve_occluded_ancestor(
     }
     None
 }
-use krui_layout::LayoutRect;
-use krui_style::{inverse_project_point, Affine2, DisplayMode, Mat4, PaintStyle, PositionMode};
 
-/// Precomputed 3D hit-test state attached to [`super::stacking_hit::ScHitPrepared`].
+/// Projection outcome for a CSS 3D stacking context hit target.
+#[derive(Clone, Copy)]
+pub(crate) enum ScHit3dProjection {
+    Flat2D,
+    Projected { inv_h: [f32; 9] },
+    CulledBackface,
+}
+
+/// Precomputed 3D hit-test state attached to [`super::stacking::hit::ScHitPrepared`].
 #[derive(Clone, Copy)]
 pub(crate) struct ScHit3d {
     pub(crate) child_3d: Option<Mat4>,
-    pub(crate) inv_h: Option<[f32; 9]>,
-    pub(crate) self_culled: bool,
-    pub(crate) culled_all: bool,
+    pub(crate) projection: ScHit3dProjection,
     pub(crate) preserve_3d: bool,
-    pub(crate) projected: bool,
+}
+
+impl ScHit3d {
+    pub(crate) const fn is_projected(self) -> bool {
+        matches!(self.projection, ScHit3dProjection::Projected { .. })
+    }
+
+    pub(crate) const fn is_self_culled(self) -> bool {
+        matches!(self.projection, ScHit3dProjection::CulledBackface)
+    }
+
+    pub(crate) const fn is_culled_all(self) -> bool {
+        self.is_self_culled() && !self.preserve_3d
+    }
+
+    pub(crate) const fn inv_homography(self) -> Option<[f32; 9]> {
+        match self.projection {
+            ScHit3dProjection::Projected { inv_h } => Some(inv_h),
+            ScHit3dProjection::Flat2D | ScHit3dProjection::CulledBackface => None,
+        }
+    }
 }
 
 /// Evaluates 3D hit state for `prepare_sc_hit_node`.
@@ -67,11 +92,8 @@ pub(super) fn eval_sc_hit_3d(
             } else {
                 None
             },
-            inv_h: None,
-            self_culled: true,
-            culled_all: !preserve_3d,
+            projection: ScHit3dProjection::CulledBackface,
             preserve_3d,
-            projected: false,
         },
         PerspectiveEval::Project {
             combined_3d, quad, ..
@@ -83,11 +105,10 @@ pub(super) fn eval_sc_hit_3d(
                 world_rect,
                 eff_transform,
             ),
-            inv_h: Some(quad.inv_homography),
-            self_culled: false,
-            culled_all: false,
+            projection: ScHit3dProjection::Projected {
+                inv_h: quad.inv_homography,
+            },
             preserve_3d,
-            projected: true,
         },
         PerspectiveEval::Flat2D { combined_3d } => ScHit3d {
             child_3d: compute_child_3d_context(
@@ -97,11 +118,8 @@ pub(super) fn eval_sc_hit_3d(
                 world_rect,
                 eff_transform,
             ),
-            inv_h: None,
-            self_culled: false,
-            culled_all: false,
+            projection: ScHit3dProjection::Flat2D,
             preserve_3d,
-            projected: false,
         },
     }
 }
@@ -174,9 +192,7 @@ fn step_ancestor_3d(
     } else if is_top_layer_node(inner, cid) {
         cur.clip = ClipState::NONE;
     }
-    let dis = n.is_disabled();
-    let foc = inner.a11y_engine.focused_id() == Some(A11yId::from(cid).0) && !dis;
-    let ep = inner.active_transition_paint(cid, resolve_node_paint_state(inner, cid, n, dis, foc));
+    let ep = inner.active_transition_paint(cid, n.style.paint);
     let mut wr = n.world_rect;
     (wr.x, wr.y) = (wr.x - cur.scroll.0, wr.y - cur.scroll.1);
     let (wr, sticky_d) = super::sticky_pos::resolve_sticky_world_rect(inner, cid, cur.scroll, wr);

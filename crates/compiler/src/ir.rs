@@ -4,139 +4,18 @@
 //! Shared identically between compile-time `krui-macros` code generation and the dev-time
 //! `krui-preview` interpreter; Stylo handles all CSS cascade, selectors, and variable resolution.
 
+mod slots;
+pub use slots::{
+    CompiledAttrBinding, CompiledBoolAttr, CompiledButtonType, CompiledComponentProp,
+    CompiledDirective, CompiledDynamicSelectOption, CompiledInputType, CompiledSelectChild,
+    CompiledSelectFor, CompiledSelectOption, CompiledTextPart, LayoutSlot, LayoutSlotBinding,
+    PaintSlot, PaintSlotBinding,
+};
+
 pub use krui_style::HtmlTag;
 
 use crate::{CompileWarning, SourceSpan, TemplateExpr};
 use std::path::PathBuf;
-
-/// Direct compositor-only paint slot targeted by a `{signal}` interpolation hole.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub enum PaintSlot {
-    TranslateX,
-    TranslateY,
-    TranslateZ,
-    ScaleX,
-    ScaleY,
-    ScaleUniform,
-    RotateDeg,
-    Opacity,
-    /// Binds a `Signal<FastPathTransform>` directly to the node's 2D transform.
-    FastTransform,
-}
-
-/// Direct layout-triggering slot targeted by a `{signal}` interpolation hole.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub enum LayoutSlot {
-    WidthPx,
-    HeightPx,
-    TopPx,
-    LeftPx,
-    RightPx,
-    BottomPx,
-    MarginPx,
-    PaddingPx,
-    GapPx,
-}
-
-/// A compiled direct binding from a template expression to a specific numeric paint slot.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub struct PaintSlotBinding {
-    pub slot: PaintSlot,
-    pub signal_ident: String,
-    pub expr: TemplateExpr,
-}
-
-/// A compiled binding from a template expression to a layout-triggering slot.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub struct LayoutSlotBinding {
-    pub slot: LayoutSlot,
-    pub signal_ident: String,
-    pub expr: TemplateExpr,
-}
-
-/// A segment of text inside a text node or attribute after compile-time `{signal}` splitting.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub enum CompiledTextPart {
-    Static(String),
-    Dynamic { raw: String, expr: TemplateExpr },
-}
-
-/// Compiled boolean attribute (`disabled`, `disabled="true"`, or `disabled={!state.can_save}`).
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub enum CompiledBoolAttr {
-    Static(bool),
-    Dynamic { raw: String, expr: TemplateExpr },
-}
-
-/// Supported `<input type="...">` variants preserved in the compiled IR.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub enum CompiledInputType {
-    #[default]
-    Text,
-    Password,
-    Number,
-    Email,
-    Search,
-    Checkbox,
-    Radio,
-    Range,
-}
-
-/// Supported `<button type="...">` variants preserved in the compiled IR.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub enum CompiledButtonType {
-    #[default]
-    Auto,
-    Button,
-    Submit,
-    Reset,
-}
-
-/// Compiled static `<option value="..." selected>` child inside a `<select>` element.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub struct CompiledSelectOption {
-    pub value: String,
-    pub label: String,
-    pub selected: bool,
-}
-
-/// Compiled dynamic `<option>` template inside `<select>` (either standalone or inside `<for>`).
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub struct CompiledDynamicSelectOption {
-    pub value_parts: Vec<CompiledTextPart>,
-    pub label_parts: Vec<CompiledTextPart>,
-    pub selected: bool,
-}
-
-/// Compiled `<for each={opt in list} key={opt.value}><option ...>...</option></for>` inside `<select>`.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub struct CompiledSelectFor {
-    pub item_var: String,
-    pub list_expr: String,
-    pub list: TemplateExpr,
-    pub key_expr: String,
-    pub key: TemplateExpr,
-    pub options: Vec<CompiledDynamicSelectOption>,
-}
-
-/// Ordered child entry of a `<select>` containing `<for>` or interpolated `<option>`s.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub enum CompiledSelectChild {
-    Option(CompiledDynamicSelectOption),
-    For(CompiledSelectFor),
-}
 
 /// A single `<if>` / `<else-if>` / `<else>` branch in a compiled conditional construct.
 #[derive(Clone, Debug, PartialEq)]
@@ -167,24 +46,6 @@ pub struct CompiledFor {
     pub empty_body: Vec<CompiledNode>,
 }
 
-/// Dynamic runtime-interpolated HTML attribute binding (`open={...}`, `data-*={...}`, `aria-*={...}`).
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub struct CompiledAttrBinding {
-    pub name: String,
-    pub parts: Vec<CompiledTextPart>,
-}
-
-/// Property passed to a compiled Rust component call (`<MyComp prop={expr} />`).
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub struct CompiledComponentProp {
-    pub name: String,
-    pub is_two_way: bool,
-    pub raw_expr: String,
-    pub expr: TemplateExpr,
-}
-
 /// Compiled invocation of a Rust `#[component]` struct or function (`<MyComp ...>...</MyComp>`).
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
@@ -192,15 +53,6 @@ pub struct CompiledComponentCall {
     pub name: String,
     pub props: Vec<CompiledComponentProp>,
     pub children: Vec<CompiledNode>,
-}
-
-/// Compiled `use:<action>` or `use:<action>={expr}` directive attached to an HTML element.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub struct CompiledDirective {
-    pub name: String,
-    pub raw_expr: Option<String>,
-    pub expr: Option<TemplateExpr>,
 }
 
 /// Discriminates between standard HTML elements, `<if>`/`<for>` control-flow, and Rust component calls.
@@ -215,6 +67,10 @@ pub enum CompiledNodeKind {
 }
 
 /// Compiled DOM node representation emitted at build time for Stylo + `ViewTree`.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Public serde-serialized compiler IR carries three orthogonal DOM flags"
+)]
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct CompiledNode {

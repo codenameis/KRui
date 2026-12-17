@@ -122,7 +122,7 @@ fn cleanup_unmounted_descendant_links(
         .sparse()
         .pseudo_pointer
         .get(&node_id)
-        .filter(|e| e.is_backdrop)
+        .filter(|e| e.pseudo_kind == Some(crate::view_tree::pointer_vars::PseudoKind::Backdrop))
         .and_then(|e| e.pseudo_host)
     {
         if !seen.contains(&host_id) {

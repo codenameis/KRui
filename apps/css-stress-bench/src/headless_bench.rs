@@ -22,6 +22,16 @@ const TYPING_SWEEP_CHARS: usize = 40;
 const RESIZE_SWEEP_ITERS: usize = 32;
 const THEME_SWAP_ITERS: usize = 12;
 
+/// CLI-selectable backend preference for `krui-css-stress-bench`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StressBenchBackend {
+    #[default]
+    Auto,
+    Hybrid,
+    Gpu,
+    Cpu,
+}
+
 struct SweepStats {
     p50_us: u64,
     p95_us: u64,
@@ -194,6 +204,10 @@ struct ResizeDetail {
     frame_max_us: u64,
     probe_resize_us: u64,
     probe_scene_us: u64,
+    probe_restyle_us: u64,
+    probe_layout_us: u64,
+    probe_world_rect_us: u64,
+    probe_paint_us: u64,
     probe_gpu_us: u64,
     probe_prims: usize,
     shape_calls: u64,
@@ -206,12 +220,27 @@ fn median_sorted(samples: &mut [u64]) -> (u64, u64) {
     (percentile_us(samples, 50), max_us)
 }
 
-fn run_resize_probe(session: &mut EngineSession) -> (u64, u64, u64, usize) {
+struct ResizeProbeStats {
+    resize_us: u64,
+    scene_us: u64,
+    restyle_us: u64,
+    layout_us: u64,
+    world_rect_us: u64,
+    paint_us: u64,
+    gpu_us: u64,
+    prims: usize,
+}
+
+fn run_resize_probe(session: &mut EngineSession) -> ResizeProbeStats {
     const PROBE_W: [u32; 4] = [1270, 1263, 1256, 1249];
     const PROBE_H: [u32; 4] = [810, 807, 804, 801];
     let mut probe_scene = PaintScene::new(HEADLESS_W, HEADLESS_H, Color::TRANSPARENT);
     let mut r_samples = Vec::with_capacity(PROBE_W.len());
     let mut s_samples = Vec::with_capacity(PROBE_W.len());
+    let mut restyle_samples = Vec::with_capacity(PROBE_W.len());
+    let mut layout_samples = Vec::with_capacity(PROBE_W.len());
+    let mut world_samples = Vec::with_capacity(PROBE_W.len());
+    let mut paint_samples = Vec::with_capacity(PROBE_W.len());
     let mut g_samples = Vec::with_capacity(PROBE_W.len());
     let mut last_prims = 0_usize;
     for (&w, &h) in PROBE_W.iter().zip(PROBE_H.iter()) {
@@ -224,6 +253,11 @@ fn run_resize_probe(session: &mut EngineSession) -> (u64, u64, u64, usize) {
             .tree
             .build_paint_scene_with_damage_into(w, h, &mut probe_scene);
         s_samples.push(t_scene.elapsed().as_micros() as u64);
+        let phases = session.tree.last_phase_timings();
+        restyle_samples.push(phases.restyle_us);
+        layout_samples.push(phases.layout_us);
+        world_samples.push(phases.world_rect_us);
+        paint_samples.push(phases.paint_us);
         last_prims = probe_scene.primitives.len();
 
         let t_gpu = Instant::now();
@@ -235,10 +269,16 @@ fn run_resize_probe(session: &mut EngineSession) -> (u64, u64, u64, usize) {
         session.renderer.finish_gpu_work();
         g_samples.push(t_gpu.elapsed().as_micros() as u64);
     }
-    let (r_p50, _) = median_sorted(&mut r_samples);
-    let (s_p50, _) = median_sorted(&mut s_samples);
-    let (g_p50, _) = median_sorted(&mut g_samples);
-    (r_p50, s_p50, g_p50, last_prims)
+    ResizeProbeStats {
+        resize_us: median_sorted(&mut r_samples).0,
+        scene_us: median_sorted(&mut s_samples).0,
+        restyle_us: median_sorted(&mut restyle_samples).0,
+        layout_us: median_sorted(&mut layout_samples).0,
+        world_rect_us: median_sorted(&mut world_samples).0,
+        paint_us: median_sorted(&mut paint_samples).0,
+        gpu_us: median_sorted(&mut g_samples).0,
+        prims: last_prims,
+    }
 }
 
 fn run_resize_sweep(session: &mut EngineSession) -> (SweepStats, ResizeDetail) {
@@ -270,7 +310,7 @@ fn run_resize_sweep(session: &mut EngineSession) -> (SweepStats, ResizeDetail) {
 
     let (resize_p50_us, resize_max_us) = median_sorted(&mut resize_samples);
     let (frame_p50_us, frame_max_us) = median_sorted(&mut frame_samples);
-    let (probe_resize_us, probe_scene_us, probe_gpu_us, probe_prims) = run_resize_probe(session);
+    let probe = run_resize_probe(session);
 
     session.resize(HEADLESS_W, HEADLESS_H);
     let _ = session.step_frame_with_gpu_wait(HEADLESS_DT);
@@ -279,10 +319,14 @@ fn run_resize_sweep(session: &mut EngineSession) -> (SweepStats, ResizeDetail) {
         resize_max_us,
         frame_p50_us,
         frame_max_us,
-        probe_resize_us,
-        probe_scene_us,
-        probe_gpu_us,
-        probe_prims,
+        probe_resize_us: probe.resize_us,
+        probe_scene_us: probe.scene_us,
+        probe_restyle_us: probe.restyle_us,
+        probe_layout_us: probe.layout_us,
+        probe_world_rect_us: probe.world_rect_us,
+        probe_paint_us: probe.paint_us,
+        probe_gpu_us: probe.gpu_us,
+        probe_prims: probe.prims,
         shape_calls,
         culled_subtrees,
     };
@@ -322,6 +366,12 @@ fn run_theme_swap_sweep(session: &mut EngineSession, cfg: &StressConfig) -> (Swe
 /// Runs pure-CSS + end-to-end headless stress sweeps and validates correctness invariants.
 #[must_use]
 pub fn run_headless_bench(cfg: &StressConfig) -> bool {
+    run_headless_bench_with_backend(cfg, StressBenchBackend::Auto)
+}
+
+/// Runs pure-CSS + end-to-end headless stress sweeps using the specified `backend` mode.
+#[must_use]
+pub fn run_headless_bench_with_backend(cfg: &StressConfig, backend: StressBenchBackend) -> bool {
     let pure_rep = run_pure_css_engine_benchmarks(cfg);
     print_pure_css_report(cfg, &pure_rep);
     if pure_rep.diagnostics_count != 0 {
@@ -333,7 +383,13 @@ pub fn run_headless_bench(cfg: &StressConfig) -> bool {
     }
 
     reset_reactive_runtime();
-    let mut session = EngineSession::new(HEADLESS_W, HEADLESS_H, RenderBackendPreference::Auto);
+    let pref = match backend {
+        StressBenchBackend::Auto => RenderBackendPreference::Auto,
+        StressBenchBackend::Hybrid => RenderBackendPreference::Hybrid,
+        StressBenchBackend::Gpu => RenderBackendPreference::ForceWgpu,
+        StressBenchBackend::Cpu => RenderBackendPreference::ForceTinySkia,
+    };
+    let mut session = EngineSession::new(HEADLESS_W, HEADLESS_H, pref);
     let backend_label = format!("{:?}", session.renderer.backend_kind());
     let app = session
         .reactive_session
@@ -360,7 +416,7 @@ pub fn run_headless_bench(cfg: &StressConfig) -> bool {
     print_sweep_stats("typing_sweep", &typing_stats);
     print_sweep_stats("resize_sweep", &resize_stats);
     println!(
-        "[resize_detail ] resize_p50={}us resize_max={}us | frame_p50={}us frame_max={}us | probe(resize/scene/gpu/prims)={}us/{}us/{}us/{} | shape_calls={} | culled_subtrees={}",
+        "[resize_detail ] resize_p50={}us resize_max={}us | frame_p50={}us frame_max={}us | probe(resize/scene/gpu/prims)={}us/{}us/{}us/{} | phases(restyle/layout/world/paint)={}us/{}us/{}us/{}us | shape_calls={} | culled_subtrees={}",
         resize_detail.resize_p50_us,
         resize_detail.resize_max_us,
         resize_detail.frame_p50_us,
@@ -369,6 +425,10 @@ pub fn run_headless_bench(cfg: &StressConfig) -> bool {
         resize_detail.probe_scene_us,
         resize_detail.probe_gpu_us,
         resize_detail.probe_prims,
+        resize_detail.probe_restyle_us,
+        resize_detail.probe_layout_us,
+        resize_detail.probe_world_rect_us,
+        resize_detail.probe_paint_us,
         resize_detail.shape_calls,
         resize_detail.culled_subtrees
     );

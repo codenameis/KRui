@@ -4,7 +4,7 @@ use crate::atoms::{AtomId, AtomPool};
 use crate::calc_expr::{reset_vp_unit_mask, take_vp_unit_mask};
 use crate::cascade::{
     build_computed_style, collect_effective_decls, finish_pseudo_style_from_decls, CascadeEnv,
-    MatchedDecl, MatchedRuleKey,
+    CascadeTarget, MatchedDecl, MatchedRuleKey,
 };
 use crate::computed_style::{pseudo_idx, ComputedNodeStyle};
 use crate::rule_index::RawDeclaration;
@@ -39,6 +39,8 @@ struct SharedStyleEntry {
     pseudos: [Option<Rc<ComputedNodeStyle>>; 5],
     rules_inline_hash: u64,
     vp_mask: u8,
+    uses_var: bool,
+    defines_custom_prop: bool,
 }
 
 /// Bounded per-pass style & inline-parse cache preventing redundant cascade & `var()`/`color-mix()` work.
@@ -54,6 +56,8 @@ pub(crate) struct ResolvedElementBundle {
     pub(crate) pseudos: [Option<Rc<ComputedNodeStyle>>; 5],
     pub(crate) rules_inline_hash: u64,
     pub(crate) vp_mask: u8,
+    pub(crate) uses_var: bool,
+    pub(crate) defines_custom_prop: bool,
 }
 
 struct ShareLookupKey<'a> {
@@ -97,6 +101,16 @@ struct PseudoDeclsItem<'a> {
 
 fn decls_use_attr(decls: &[MatchedDecl<'_>]) -> bool {
     decls.iter().any(|d| d.value.contains("attr("))
+}
+
+fn decls_use_var(decls: &[MatchedDecl<'_>]) -> bool {
+    decls
+        .iter()
+        .any(|d| d.name == "all" || crate::custom_props::contains_var_ascii(d.value))
+}
+
+fn decls_define_custom_prop(decls: &[MatchedDecl<'_>]) -> bool {
+    decls.iter().any(|d| d.name.starts_with("--"))
 }
 
 fn collect_pseudo_rule_decls<'a>(
@@ -168,44 +182,46 @@ impl StyleSharingCache {
 
         let can_share = !decls_use_attr(&decls) && !pseudo_attr;
         let parent_ptr = parent_style.map_or(0, |p| Rc::as_ptr(p) as usize);
-        let parent_fg_bits = u8::from(crate::cascade::ancestor_is_flex_or_grid(
-            env, node_idx, parent_ref,
-        ));
+        let parent_flex_or_grid =
+            crate::cascade::ancestor_is_flex_or_grid(env, node_idx, parent_ref);
+        let parent_fg_bits = u8::from(parent_flex_or_grid);
         let cdims = crate::cascade::find_ancestor_container_dims(env.dom, node_idx);
         let container_bits = (cdims.0.map(f32::to_bits), cdims.1.map(f32::to_bits));
 
+        let inline_css = env.dom.slot_inline_css(node_idx);
         let lookup = ShareLookupKey {
             tag: slot.tag,
             parent_ptr,
             parent_fg_bits,
             container_bits,
-            inline_css: slot.inline_css.as_str(),
+            inline_css,
             rule_keys: &rule_keys,
             pseudo_keys: &pseudo_keys,
         };
         let hash = lookup.hash_u64();
         if can_share {
-            if let Some(bucket) = self.buckets.get(&hash) {
-                if let Some(hit) = bucket.iter().find(|e| lookup.matches_entry(e)) {
-                    return ResolvedElementBundle {
-                        style: Rc::clone(&hit.computed),
-                        pseudos: hit.pseudos.clone(),
-                        rules_inline_hash: hit.rules_inline_hash,
-                        vp_mask: hit.vp_mask,
-                    };
-                }
+            if let Some(hit) = self.lookup_shared(hash, &lookup) {
+                return hit;
             }
         }
 
+        let uses_var =
+            decls_use_var(&decls) || pseudo_items.iter().any(|it| decls_use_var(&it.decls));
+        let defines_custom_prop = decls_define_custom_prop(&decls)
+            || pseudo_items
+                .iter()
+                .any(|it| decls_define_custom_prop(&it.decls));
+
         reset_vp_unit_mask();
-        let mut base = build_computed_style(env, atoms, node_idx, None, parent_ref, &decls);
+        let target = CascadeTarget::with_ancestors(node_idx, cdims, parent_flex_or_grid);
+        let mut base = build_computed_style(env, atoms, target, parent_ref, &decls);
         let pseudos = build_pseudos_from_items(env, atoms, node_idx, &base, &pseudo_items);
         let vp_mask = take_vp_unit_mask();
         super::sync_pseudo_paint_fields(&pseudos, &mut base);
         let computed = Rc::new(base);
         let rules_inline_hash = super::damage::compute_rules_inline_hash(
             rule_keys.iter().map(|&(id, _)| id),
-            slot.inline_css.as_str(),
+            inline_css,
         );
 
         if can_share && self.total_entries < MAX_SHARING_ENTRIES {
@@ -214,13 +230,15 @@ impl StyleSharingCache {
                 parent_ptr,
                 parent_fg_bits,
                 container_bits,
-                inline_css: slot.inline_css.clone(),
+                inline_css: inline_css.to_owned(),
                 rule_keys,
                 pseudo_keys,
                 computed: Rc::clone(&computed),
                 pseudos: pseudos.clone(),
                 rules_inline_hash,
                 vp_mask,
+                uses_var,
+                defines_custom_prop,
             };
             self.buckets.entry(hash).or_default().push(entry);
             self.total_entries += 1;
@@ -230,6 +248,28 @@ impl StyleSharingCache {
             pseudos,
             rules_inline_hash,
             vp_mask,
+            uses_var,
+            defines_custom_prop,
         }
+    }
+
+    fn lookup_shared(
+        &self,
+        hash: u64,
+        lookup: &ShareLookupKey<'_>,
+    ) -> Option<ResolvedElementBundle> {
+        let hit = self
+            .buckets
+            .get(&hash)?
+            .iter()
+            .find(|e| lookup.matches_entry(e))?;
+        Some(ResolvedElementBundle {
+            style: Rc::clone(&hit.computed),
+            pseudos: hit.pseudos.clone(),
+            rules_inline_hash: hit.rules_inline_hash,
+            vp_mask: hit.vp_mask,
+            uses_var: hit.uses_var,
+            defines_custom_prop: hit.defines_custom_prop,
+        })
     }
 }

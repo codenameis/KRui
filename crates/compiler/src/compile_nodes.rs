@@ -1,7 +1,7 @@
 //! Recursively lowers expanded [`RawHtmlNode`] AST subtrees into slim [`CompiledNode`] IR
 //! with Stylo-ready attributes/classes/inline styles, SVG vector ops, and slot bindings.
 
-use crate::component_subst::parse_component_props;
+use crate::component_subst::props::parse_component_props;
 use crate::control_attrs::{build_compiled_element_node, parse_element_text_and_placeholder};
 use crate::element_attrs::{extract_select_options, parse_element_attributes};
 use crate::expr::parse_template_expr;
@@ -48,16 +48,50 @@ pub(crate) fn compile_expanded_roots(
     compile_node_list(source, raw_nodes, warnings, false)
 }
 
+struct RawElementParts {
+    tag: HtmlTag,
+    custom_tag: Option<String>,
+    tag_offset: usize,
+    end_offset: usize,
+    resolved_span: Option<SourceSpan>,
+    attributes: Vec<RawAttr>,
+    text_content: String,
+    text_offset: usize,
+    raw_children: Vec<RawHtmlNode>,
+}
+
 fn compile_node_list(
     source: &str,
     raw_nodes: Vec<RawHtmlNode>,
     warnings: &mut Vec<CompileWarning>,
     in_keyed_for_direct_item: bool,
 ) -> Result<Vec<CompiledNode>, CompileError> {
-    let mut out = Vec::with_capacity(raw_nodes.len());
-    for raw in raw_nodes {
-        match raw {
-            RawHtmlNode::Element {
+    raw_nodes
+        .into_iter()
+        .map(|raw| compile_raw_node(source, raw, warnings, in_keyed_for_direct_item))
+        .collect()
+}
+
+fn compile_raw_node(
+    source: &str,
+    raw: RawHtmlNode,
+    warnings: &mut Vec<CompileWarning>,
+    in_keyed_for_direct_item: bool,
+) -> Result<CompiledNode, CompileError> {
+    match raw {
+        RawHtmlNode::Element {
+            tag,
+            custom_tag,
+            tag_offset,
+            end_offset,
+            resolved_span,
+            attributes,
+            text_content,
+            text_offset,
+            children,
+        } => compile_element_node(
+            source,
+            RawElementParts {
                 tag,
                 custom_tag,
                 tag_offset,
@@ -66,103 +100,122 @@ fn compile_node_list(
                 attributes,
                 text_content,
                 text_offset,
-                children,
-            } => out.push(compile_element_node(
-                source,
-                (tag, custom_tag, tag_offset, end_offset, resolved_span),
-                attributes,
-                (text_content, text_offset),
-                children,
-                warnings,
-                in_keyed_for_direct_item,
-            )?),
-            RawHtmlNode::TextRun {
-                text,
-                offset,
-                end_offset,
-                resolved_span,
-            } => {
-                let mut span = CompiledNode::from_kind(CompiledNodeKind::Element);
-                span.tag = HtmlTag::Span;
-                span.is_synthetic_text_run = true;
-                span.text_parts = parse_interpolated_text_strict(source, offset, &text)?;
-                apply_node_span(&mut span, source, offset, end_offset, resolved_span);
-                out.push(span);
-            }
-            RawHtmlNode::If {
-                tag_offset,
-                end_offset,
-                resolved_span,
-                branches,
-            } => {
-                out.push(compile_if_node(
-                    source,
-                    (tag_offset, end_offset, resolved_span),
-                    branches,
-                    warnings,
-                )?);
-            }
-            RawHtmlNode::For {
-                tag_offset,
-                end_offset,
-                resolved_span,
-                item_var,
-                list_expr,
-                key_expr,
-                body,
-                empty_body,
-            } => {
-                out.push(compile_for_node(
-                    source,
-                    (tag_offset, end_offset, resolved_span),
-                    (item_var, list_expr, key_expr),
-                    body,
-                    empty_body,
-                    warnings,
-                )?);
-            }
-            RawHtmlNode::Component {
-                name,
-                tag_offset,
-                end_offset,
-                resolved_span,
-                attributes,
-                children,
-            } => out.push(compile_rust_component_node(
-                source,
-                (name, tag_offset, end_offset, resolved_span),
-                attributes,
-                children,
-                warnings,
-            )?),
-            RawHtmlNode::Slot { tag_offset, .. } => {
-                return Err(CompileError::at_offset(
-                    source,
-                    tag_offset,
-                    "`<slot/>` is only valid inside a `<component>` definition",
-                ));
-            }
+                raw_children: children,
+            },
+            warnings,
+            in_keyed_for_direct_item,
+        ),
+        RawHtmlNode::TextRun {
+            text,
+            offset,
+            end_offset,
+            resolved_span,
+        } => compile_text_run_node(source, &text, offset, end_offset, resolved_span),
+        node @ (RawHtmlNode::If { .. } | RawHtmlNode::For { .. }) => {
+            compile_control_flow_node(source, node, warnings)
         }
+        RawHtmlNode::Component {
+            name,
+            tag_offset,
+            end_offset,
+            resolved_span,
+            attributes,
+            children,
+        } => compile_rust_component_node(
+            source,
+            (name, tag_offset, end_offset, resolved_span),
+            attributes,
+            children,
+            warnings,
+        ),
+        RawHtmlNode::Slot { tag_offset, .. } => Err(CompileError::at_offset(
+            source,
+            tag_offset,
+            "`<slot/>` is only valid inside a `<component>` definition",
+        )),
     }
-    Ok(out)
+}
+
+fn compile_control_flow_node(
+    source: &str,
+    node: RawHtmlNode,
+    warnings: &mut Vec<CompileWarning>,
+) -> Result<CompiledNode, CompileError> {
+    match node {
+        RawHtmlNode::If {
+            tag_offset,
+            end_offset,
+            resolved_span,
+            branches,
+        } => compile_if_node(
+            source,
+            (tag_offset, end_offset, resolved_span),
+            branches,
+            warnings,
+        ),
+        RawHtmlNode::For {
+            tag_offset,
+            end_offset,
+            resolved_span,
+            item_var,
+            list_expr,
+            key_expr,
+            body,
+            empty_body,
+        } => compile_for_node(
+            source,
+            (tag_offset, end_offset, resolved_span),
+            (item_var, list_expr, key_expr),
+            body,
+            empty_body,
+            warnings,
+        ),
+        _ => Err(CompileError::new(1, 1, "Expected control-flow AST node")),
+    }
+}
+
+fn compile_text_run_node(
+    source: &str,
+    text: &str,
+    offset: usize,
+    end_offset: usize,
+    resolved_span: Option<SourceSpan>,
+) -> Result<CompiledNode, CompileError> {
+    let mut span = CompiledNode::from_kind(CompiledNodeKind::Element);
+    span.tag = HtmlTag::Span;
+    span.is_synthetic_text_run = true;
+    span.text_parts = parse_interpolated_text_strict(source, offset, text)?;
+    apply_node_span(&mut span, source, offset, end_offset, resolved_span);
+    Ok(span)
+}
+
+fn push_unknown_element_warning(
+    custom_name: &str,
+    sl: usize,
+    sc: usize,
+    warnings: &mut Vec<CompileWarning>,
+) {
+    warnings.push(CompileWarning {
+        kind: CompileWarningKind::UnknownHtmlElement,
+        suppressed: false,
+        node_tag: custom_name.to_string(),
+        property: "tag".to_string(),
+        signal_expr: format!("{sl}:{sc}"),
+        message: format!(
+            "Unknown HTML element `<{custom_name}>`; treating as a generic `<div>` container"
+        ),
+        suggested_fix: "Replace with a semantic HTML5 tag or PascalCase component if unintended"
+            .to_string(),
+    });
 }
 
 fn compile_element_node(
     source: &str,
-    (tag, custom_tag, tag_offset, end_offset, resolved_span): (
-        HtmlTag,
-        Option<String>,
-        usize,
-        usize,
-        Option<SourceSpan>,
-    ),
-    attributes: Vec<RawAttr>,
-    (text_content, text_offset): (String, usize),
-    mut raw_children: Vec<RawHtmlNode>,
+    mut elem: RawElementParts,
     warnings: &mut Vec<CompileWarning>,
     in_keyed_for_direct_item: bool,
 ) -> Result<CompiledNode, CompileError> {
-    let attrs = parse_element_attributes(source, tag, &attributes)?;
+    let attrs = parse_element_attributes(source, elem.tag, &elem.attributes)?;
     if let Some(flip_off) = attrs.animate_flip {
         if !in_keyed_for_direct_item {
             return Err(CompileError::at_offset(
@@ -172,64 +225,62 @@ fn compile_element_node(
             ));
         }
     }
-    let (sl, sc) = line_col_at(source, tag_offset);
-    if !matches!(tag, HtmlTag::Input | HtmlTag::Textarea | HtmlTag::Select)
-        && attrs.bind_value.is_some()
+    let (sl, sc) = line_col_at(source, elem.tag_offset);
+    if !matches!(
+        elem.tag,
+        HtmlTag::Input | HtmlTag::Textarea | HtmlTag::Select
+    ) && attrs.bind_value.is_some()
     {
         return Err(CompileError::at_offset(
             source,
-            tag_offset,
+            elem.tag_offset,
             format!(
                 "`bind:value` is only supported on `<input>`, `<textarea>`, and `<select>`, not `<{}>`",
-                tag.as_str()
+                elem.tag.as_str()
             ),
         ));
     }
-    let select_spec = extract_select_options(source, tag, tag_offset, &mut raw_children)?;
-    let svg_data = if tag == HtmlTag::Svg
-        && (attrs.media.svg_src.is_empty() || !text_content.trim().is_empty())
+    let select_spec =
+        extract_select_options(source, elem.tag, elem.tag_offset, &mut elem.raw_children)?;
+    let svg_data = if elem.tag == HtmlTag::Svg
+        && (attrs.media.svg_src.is_empty() || !elem.text_content.trim().is_empty())
     {
         Some(crate::svg_compile::compile_svg_element(
             source,
-            tag_offset,
+            elem.tag_offset,
             &attrs.media.svg_root,
-            &text_content,
-            text_offset,
+            &elem.text_content,
+            elem.text_offset,
         )?)
     } else {
         None
     };
-    let text_parts = if tag == HtmlTag::Svg {
+    let text_parts = if elem.tag == HtmlTag::Svg {
         (Vec::new(), Vec::new())
     } else {
-        parse_element_text_and_placeholder(source, &attrs, text_content, text_offset)?
+        parse_element_text_and_placeholder(source, &attrs, elem.text_content, elem.text_offset)?
     };
-    let mut analysis = analyze_element_inline_style(source, tag, &attrs)?;
+    let mut analysis = analyze_element_inline_style(source, elem.tag, &attrs)?;
     let flow_hints = (analysis.explicit_flex_dir, analysis.explicit_align_items);
     warnings.append(&mut analysis.warnings);
-    let children = compile_node_list(source, raw_children, warnings, false)?;
+    let children = compile_node_list(source, elem.raw_children, warnings, false)?;
 
     let mut node =
-        build_compiled_element_node(tag, attrs, analysis, text_parts, select_spec, children);
-    if let Some(ref custom_name) = custom_tag {
-        warnings.push(CompileWarning {
-            kind: CompileWarningKind::UnknownHtmlElement,
-            suppressed: false,
-            node_tag: custom_name.clone(),
-            property: "tag".to_string(),
-            signal_expr: format!("{sl}:{sc}"),
-            message: format!(
-                "Unknown HTML element `<{custom_name}>`; treating as a generic `<div>` container"
-            ),
-            suggested_fix:
-                "Replace with a semantic HTML5 tag or PascalCase component if unintended"
-                    .to_string(),
-        });
+        build_compiled_element_node(elem.tag, attrs, analysis, text_parts, select_spec, children);
+    if let Some(ref custom_name) = elem.custom_tag {
+        push_unknown_element_warning(custom_name, sl, sc, warnings);
     }
-    node.custom_tag = custom_tag;
+    node.custom_tag = elem.custom_tag;
     node.svg_data = svg_data;
-    apply_node_span(&mut node, source, tag_offset, end_offset, resolved_span);
-    node.component_scope = attributes
+    apply_node_span(
+        &mut node,
+        source,
+        elem.tag_offset,
+        elem.end_offset,
+        elem.resolved_span,
+    );
+    node.component_scope = elem
+        .attributes
         .iter()
         .find(|(k, _, _, _)| k.eq_ignore_ascii_case("data-krui-scope"))
         .and_then(|(_, v, _, _)| v.split_whitespace().next_back().map(str::to_string));

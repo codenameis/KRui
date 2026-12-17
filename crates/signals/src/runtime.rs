@@ -455,7 +455,7 @@ pub fn debug_stats() -> RuntimeStats {
         let live_effects = rt
             .subscribers
             .iter()
-            .filter(|s| s.alive && s.is_effect)
+            .filter(|s| s.alive && s.kind.is_effect())
             .count();
         let live_computed = live_subscribers.saturating_sub(live_effects);
         let live_scopes = rt

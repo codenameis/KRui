@@ -14,7 +14,7 @@ required-features = ["desktop"]
 
 [[bin]]
 name = "krui-showcase-wasm"
-path = "src/bin/krui-showcase-wasm.rs"
+path = "src/bin/krui-showcase-wasm/main.rs"
 
 [features]
 default = ["native-engine", "desktop", "tray", "http-assets"]

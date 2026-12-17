@@ -142,6 +142,13 @@ impl PanelSocketConn {
         })
     }
 
+    /// Blocks up to `timeout` until a complete command frame (or invalid header) is buffered
+    /// or socket bytes are readable on this client connection.
+    pub fn wait_readable(&self, timeout: std::time::Duration) -> bool {
+        has_complete_buffered_cmd(&self.read_buf)
+            || krui_preview::protocol::wait_stream_readable(&self.stream, timeout)
+    }
+
     /// Reads any queued bytes without blocking and returns the next decoded [`PanelEditorCmd`].
     pub fn try_recv_cmd(&mut self) -> std::io::Result<Option<PanelEditorCmd>> {
         if let Some(cmd) = try_take_buffered_cmd(&mut self.read_buf)? {
@@ -218,6 +225,14 @@ impl PanelSocketConn {
         self.write_buf.extend_from_slice(packet);
         self.flush_pending_writes()
     }
+}
+
+fn has_complete_buffered_cmd(read_buf: &[u8]) -> bool {
+    let [b0, b1, b2, b3, ..] = *read_buf else {
+        return false;
+    };
+    let body_len = u32::from_le_bytes([b0, b1, b2, b3]) as usize;
+    !(1..=MAX_PANEL_PACKET_BYTES).contains(&body_len) || read_buf.len() >= 4 + body_len
 }
 
 fn try_take_buffered_cmd(read_buf: &mut Vec<u8>) -> std::io::Result<Option<PanelEditorCmd>> {
@@ -409,4 +424,46 @@ fn read_utf8(buf: &[u8]) -> Result<String, String> {
     std::str::from_utf8(buf)
         .map(str::to_string)
         .map_err(|_| "Invalid UTF-8 in panel command".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn wait_readable_waits_for_timeout_when_only_partial_frame_is_buffered() {
+        assert!(!has_complete_buffered_cmd(&[]));
+        assert!(!has_complete_buffered_cmd(&[1, 0]));
+        assert!(!has_complete_buffered_cmd(&[1, 0, 0, 0]));
+        assert!(has_complete_buffered_cmd(&[1, 0, 0, 0, OP_CMD_REFRESH]));
+        assert!(has_complete_buffered_cmd(&[0, 0, 0, 0]));
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        let mut client = TcpStream::connect(addr).expect("connect loopback");
+        let (server, _) = listener.accept().expect("accept loopback");
+        let mut conn = PanelSocketConn::new(server).expect("wrap server conn");
+
+        let frame = [1, 0, 0, 0, OP_CMD_REFRESH];
+        client.write_all(&frame[..2]).expect("write header prefix");
+        client.flush().expect("flush header prefix");
+        assert!(conn.wait_readable(Duration::from_secs(1)));
+        assert_eq!(conn.try_recv_cmd().expect("recv prefix"), None);
+        assert_eq!(conn.read_buf.len(), 2);
+
+        let started = Instant::now();
+        assert!(!conn.wait_readable(Duration::from_millis(60)));
+        assert!(started.elapsed() >= Duration::from_millis(35));
+
+        client.write_all(&frame[2..]).expect("write frame tail");
+        client.flush().expect("flush frame tail");
+        assert!(conn.wait_readable(Duration::from_secs(1)));
+        assert_eq!(
+            conn.try_recv_cmd().expect("recv complete frame"),
+            Some(PanelEditorCmd::RequestRefresh)
+        );
+    }
 }

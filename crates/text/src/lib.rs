@@ -25,6 +25,8 @@ mod rasterize;
 mod rich_paragraph;
 mod shaping_cache;
 mod text_wrap_ellipsis;
+#[cfg(target_os = "windows")]
+mod windows_font_loader;
 
 pub use cache::{
     notdef_warning_count, record_notdef_glyph_warning, TextPerfCounters,
@@ -37,7 +39,7 @@ pub use editor::{
     DEFAULT_CANDIDATE_CARET_WIDTH_PX, MAX_EDIT_UNDO_HISTORY, MIN_IME_SEGMENT_WIDTH_PX,
 };
 use fallback::populate_fallback_glyphs;
-use font_metrics::compute_w3c_line_box;
+use font_metrics::{compute_w3c_line_box, LineEdgeRole};
 pub use font_stacks::is_cjk_or_hangul;
 use font_stacks::{FontContext, SanitizedRichSpan, SHARED_FONT_FACE_EPOCH};
 use krui_style::{
@@ -46,9 +48,13 @@ use krui_style::{
 pub use layout_types::{
     build_hollow_notdef_mask, RasterizedGlyph, RichTextSpan, ShapedTextLayout, TextLineMetrics,
 };
-use rasterize::{build_byte_to_char_table, rasterize_cosmic_runs, LineLayoutConfig};
+use rasterize::{
+    build_byte_to_char_table, rasterize_cosmic_runs, LineLayoutConfig, PreparedShapingInput,
+};
 pub use rasterize::{decode_swash_image, DecodedGlyphBitmap};
-use shaping_cache::{CachedMeasuredParagraph, CachedShapedParagraph, EllipsisStyleKey};
+use shaping_cache::{
+    CachedMeasuredParagraph, CachedShapedParagraph, EllipsisStyleKey, LayoutResolveQuery,
+};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use unicode_bidi::{BidiInfo, Level};
@@ -78,7 +84,7 @@ pub struct TextEngine {
     backend: FontBackend,
     shaping_cache: BoundedLruCache<L1ShapingKey, CachedShapedParagraph>,
     measure_l1_cache: BoundedLruCache<L1MeasureKey, CachedMeasuredParagraph>,
-    pub(crate) layout_cache: BoundedLruCache<TextCacheKey, ShapedTextLayout>,
+    layout_cache: BoundedLruCache<TextCacheKey, Arc<ShapedTextLayout>>,
     pub(crate) measure_cache: BoundedLruCache<TextCacheKey, (f32, f32)>,
     ellipsis_cache: BoundedLruCache<EllipsisStyleKey, (f32, Arc<[RasterizedGlyph]>)>,
     perf: TextPerfCounters,
@@ -207,8 +213,7 @@ impl TextEngine {
                 style.line_height,
                 style.text_box_trim,
                 style.text_box_edge,
-                true,
-                true,
+                LineEdgeRole::Single,
             )
             .line_height
             .ceil()
@@ -242,6 +247,12 @@ impl TextEngine {
             self.perf.l2_hits += 1;
             return cached;
         }
+        if let Some(w) = max_width {
+            if let Some(cached) = self.peek_unwrapped_measure(&clean_text, style, epoch, w) {
+                self.perf.l1_hits += 1;
+                return cached;
+            }
+        }
         if let Some(shaped) = self
             .layout_cache
             .peek_by_hash(hash, |k| fields.matches_key(&clean_text, k))
@@ -249,18 +260,44 @@ impl TextEngine {
             self.perf.l2_hits += 1;
             return (shaped.measured_width.ceil(), shaped.measured_height.ceil());
         }
-        let (mw, mh) = self.measure_styled_metrics(&clean_text, style, max_width, epoch);
+        let ((mw, mh), is_unwrapped) =
+            self.measure_styled_metrics(&clean_text, style, max_width, epoch);
         let result = (mw.ceil(), mh.ceil());
-        if max_width.is_none() || (result.0 > 0.0 && max_width.is_some_and(|w| result.0 > w - 1.0))
-        {
-            let owned_text = clean_text.into_owned();
+        if max_width.is_none() {
             self.measure_cache
-                .insert(fields.into_owned(owned_text), result);
+                .insert(fields.into_owned(clean_text.into_owned()), result);
+        } else if is_unwrapped && result.0 > 0.0 && max_width.is_some_and(|w| result.0 <= w) {
+            let un_fields =
+                SingleTextKeyFields::from_text_style(style, None, TextAlign::Left, 1.0, epoch);
+            self.measure_cache
+                .insert(un_fields.into_owned(clean_text.into_owned()), result);
+        } else {
+            self.measure_cache
+                .insert(fields.into_owned(clean_text.into_owned()), result);
         }
         result
     }
 
+    fn peek_unwrapped_measure(
+        &mut self,
+        clean_text: &str,
+        style: &TextStyle,
+        epoch: u64,
+        max_w: f32,
+    ) -> Option<(f32, f32)> {
+        let fields = SingleTextKeyFields::from_text_style(style, None, TextAlign::Left, 1.0, epoch);
+        let hash = fields.hash_single(clean_text);
+        let cached = self
+            .measure_cache
+            .get_and_touch_by_hash(hash, |k| fields.matches_key(clean_text, k))?;
+        (cached.0 <= max_w).then_some(cached)
+    }
+
     /// Shapes `raw_text` without glyph rasterization using a unitless `line_height_multiplier`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Legacy convenience wrapper forwarding to TextStyle-based shaping API"
+    )]
     pub fn measure_text(
         &mut self,
         raw_text: &str,
@@ -280,14 +317,14 @@ impl TextEngine {
         self.measure_styled_text(raw_text, &style, max_width)
     }
 
-    /// Shapes and rasterizes `raw_text` using full [`TextStyle`] (`LineHeight`, `TextBoxTrim`, `fvar`, `TextAlign`).
-    pub fn shape_styled_text(
+    /// Shapes and rasterizes `raw_text` using full [`TextStyle`], returning a shared handle to the cached layout.
+    pub fn shape_styled_text_shared(
         &mut self,
         raw_text: &str,
         style: &TextStyle,
         max_width: Option<f32>,
         scale_factor: f32,
-    ) -> ShapedTextLayout {
+    ) -> Arc<ShapedTextLayout> {
         let scale = scale_factor.clamp(1.0, 4.0);
         let clean_text =
             text_wrap_ellipsis::sanitize_and_normalize_cow(raw_text, style.white_space);
@@ -308,14 +345,37 @@ impl TextEngine {
             return cached;
         }
         let owned_text = clean_text.into_owned();
-        let result =
-            self.resolve_styled_layout(&owned_text, style, max_width, eff_align, scale, epoch);
+        let result = Arc::new(self.resolve_styled_layout(
+            &owned_text,
+            style,
+            LayoutResolveQuery {
+                max_width,
+                eff_align,
+                scale,
+                epoch,
+            },
+        ));
         self.layout_cache
-            .insert(fields.into_owned(owned_text), result.clone());
+            .insert(fields.into_owned(owned_text), Arc::clone(&result));
         result
     }
 
+    /// Shapes and rasterizes `raw_text` using full [`TextStyle`] (`LineHeight`, `TextBoxTrim`, `fvar`, `TextAlign`).
+    pub fn shape_styled_text(
+        &mut self,
+        raw_text: &str,
+        style: &TextStyle,
+        max_width: Option<f32>,
+        scale_factor: f32,
+    ) -> ShapedTextLayout {
+        (*self.shape_styled_text_shared(raw_text, style, max_width, scale_factor)).clone()
+    }
+
     /// Shapes, BiDi-analyzes, and rasterizes `raw_text` using the default `FluentUI` font stack.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Legacy convenience wrapper forwarding to TextStyle-based shaping API"
+    )]
     pub fn shape_and_rasterize(
         &mut self,
         raw_text: &str,
@@ -445,10 +505,12 @@ pub(crate) fn build_shaped_layout(
     let (byte_to_char, char_count) = build_byte_to_char_table(&sanitized_text);
     let mut runs_out = rasterize_cosmic_runs(
         ctx,
-        spans,
-        &sanitized_text,
-        &byte_to_char,
-        char_count,
+        PreparedShapingInput {
+            spans,
+            text: &sanitized_text,
+            byte_to_char: &byte_to_char,
+            char_count,
+        },
         cfg,
         scale,
     );

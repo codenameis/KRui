@@ -326,7 +326,7 @@ mod tests {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while sig.get() != 42 && std::time::Instant::now() < deadline {
             let _ = host.tick(1.0 / 60.0);
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            std::thread::yield_now();
         }
         assert_eq!(sig.get(), 42);
     }

@@ -48,36 +48,35 @@ fn filter_active_transition_spec(
 
 /// Combines independent `transition-*` longhand lists with W3C modulo cycling after cascade.
 pub(crate) fn finalize_transition_longhands(style: &mut ComputedNodeStyle) {
-    if !style.transition_lh.is_any_set() {
+    let Some(lh) = style.transition_lh.as_deref() else {
+        return;
+    };
+    if !lh.is_any_set() {
         return;
     }
     let default_props = [(TransitionMask::ALL, LayoutTransitionMask::ALL)];
-    let props = style
-        .transition_lh
+    let props = lh
         .properties
         .as_deref()
         .filter(|p| !p.is_empty())
         .unwrap_or(&default_props);
-    let explicit_props = style.transition_lh.properties.is_some();
+    let explicit_props = lh.properties.is_some();
     if props.len() == 1 && props[0].0 .0 == 0 && props[0].1 .0 == 0 {
         style.paint.transition = TransitionSpec::NONE;
         style.paint.transition.explicit_props = explicit_props;
         return;
     }
-    let durs = style
-        .transition_lh
+    let durs = lh
         .durations_ms
         .as_deref()
         .filter(|d| !d.is_empty())
         .unwrap_or(&[0]);
-    let delays = style
-        .transition_lh
+    let delays = lh
         .delays_ms
         .as_deref()
         .filter(|d| !d.is_empty())
         .unwrap_or(&[0]);
-    let curves = style
-        .transition_lh
+    let curves = lh
         .curves
         .as_deref()
         .filter(|c| !c.is_empty())
@@ -98,51 +97,47 @@ pub(crate) fn finalize_transition_longhands(style: &mut ComputedNodeStyle) {
 
 /// Combines independent `animation-*` longhand lists with W3C modulo cycling after cascade.
 pub(crate) fn finalize_animation_longhands(style: &mut ComputedNodeStyle) {
-    let Some(ref names) = style.animation_lh.names else {
+    let Some(lh) = style.animation_lh.as_deref() else {
+        return;
+    };
+    let Some(ref names) = lh.names else {
         return;
     };
     if names.is_empty() {
         style.paint.animations = AnimationListRef::Empty;
         return;
     }
-    let durs = style
-        .animation_lh
+    let durs = lh
         .durations_ms
         .as_deref()
         .filter(|v| !v.is_empty())
         .unwrap_or(&[0]);
-    let delays = style
-        .animation_lh
+    let delays = lh
         .delays_ms
         .as_deref()
         .filter(|v| !v.is_empty())
         .unwrap_or(&[0]);
-    let curves = style
-        .animation_lh
+    let curves = lh
         .curves
         .as_deref()
         .filter(|v| !v.is_empty())
         .unwrap_or(&[TransitionCurve::Ease]);
-    let iters = style
-        .animation_lh
+    let iters = lh
         .iterations
         .as_deref()
         .filter(|v| !v.is_empty())
         .unwrap_or(&[Some(1.0)]);
-    let dirs = style
-        .animation_lh
+    let dirs = lh
         .directions
         .as_deref()
         .filter(|v| !v.is_empty())
         .unwrap_or(&[AnimationDirection::Normal]);
-    let fills = style
-        .animation_lh
+    let fills = lh
         .fill_modes
         .as_deref()
         .filter(|v| !v.is_empty())
         .unwrap_or(&[AnimationFillMode::None]);
-    let paused = style
-        .animation_lh
+    let paused = lh
         .play_states
         .as_deref()
         .filter(|v| !v.is_empty())
@@ -173,7 +168,7 @@ fn apply_anim_timing_prop(name: &str, v: &str, style: &mut ComputedNodeStyle) ->
         "animation-name" => {
             let parts = split_top_level_commas(v);
             if parts.len() == 1 && parts[0].eq_ignore_ascii_case("none") {
-                style.animation_lh.names = Some(Vec::new());
+                style.animation_lh_mut().names = Some(Vec::new());
                 return true;
             }
             let names = parts
@@ -187,28 +182,28 @@ fn apply_anim_timing_prop(name: &str, v: &str, style: &mut ComputedNodeStyle) ->
                     }
                 })
                 .collect();
-            style.animation_lh.names = Some(names);
+            style.animation_lh_mut().names = Some(names);
             true
         }
         "animation-duration" => {
             let Some(durs) = parse_comma_list(v, parse_nonneg_duration_ms) else {
                 return false;
             };
-            style.animation_lh.durations_ms = Some(durs);
+            style.animation_lh_mut().durations_ms = Some(durs);
             true
         }
         "animation-delay" => {
             let Some(delays) = parse_comma_list(v, parse_duration_ms) else {
                 return false;
             };
-            style.animation_lh.delays_ms = Some(delays);
+            style.animation_lh_mut().delays_ms = Some(delays);
             true
         }
         "animation-timing-function" => {
             let Some(curves) = parse_comma_list(v, TransitionCurve::parse_css) else {
                 return false;
             };
-            style.animation_lh.curves = Some(curves);
+            style.animation_lh_mut().curves = Some(curves);
             true
         }
         _ => false,
@@ -221,28 +216,28 @@ fn apply_anim_playback_prop(name: &str, v: &str, style: &mut ComputedNodeStyle) 
             let Some(iters) = parse_comma_list(v, parse_anim_iteration) else {
                 return false;
             };
-            style.animation_lh.iterations = Some(iters);
+            style.animation_lh_mut().iterations = Some(iters);
             true
         }
         "animation-direction" => {
             let Some(dirs) = parse_comma_list(v, parse_anim_direction) else {
                 return false;
             };
-            style.animation_lh.directions = Some(dirs);
+            style.animation_lh_mut().directions = Some(dirs);
             true
         }
         "animation-fill-mode" => {
             let Some(fills) = parse_comma_list(v, parse_anim_fill) else {
                 return false;
             };
-            style.animation_lh.fill_modes = Some(fills);
+            style.animation_lh_mut().fill_modes = Some(fills);
             true
         }
         "animation-play-state" => {
             let Some(paused) = parse_comma_list(v, parse_anim_paused) else {
                 return false;
             };
-            style.animation_lh.play_states = Some(paused);
+            style.animation_lh_mut().play_states = Some(paused);
             true
         }
         _ => false,
@@ -312,12 +307,12 @@ fn parse_single_tolerant_clause(clause_s: &str) -> TransitionClause {
 
 fn apply_transition_shorthand(v: &str, style: &mut ComputedNodeStyle) -> bool {
     if v.eq_ignore_ascii_case("none") {
-        style.transition_lh = TransitionLonghands {
+        style.transition_lh = Some(Box::new(TransitionLonghands {
             properties: Some(vec![(TransitionMask::NONE, LayoutTransitionMask::NONE)]),
             durations_ms: None,
             delays_ms: None,
             curves: None,
-        };
+        }));
         style.paint.transition = TransitionSpec::NONE;
         style.paint.transition.explicit_props = true;
         return true;
@@ -329,12 +324,12 @@ fn apply_transition_shorthand(v: &str, style: &mut ComputedNodeStyle) -> bool {
     if clauses.is_empty() {
         return false;
     }
-    style.transition_lh = TransitionLonghands {
+    style.transition_lh = Some(Box::new(TransitionLonghands {
         properties: Some(clauses.iter().map(|c| (c.mask, c.layout_mask)).collect()),
         durations_ms: Some(clauses.iter().map(|c| c.duration_ms).collect()),
         delays_ms: Some(clauses.iter().map(|c| c.delay_ms).collect()),
         curves: Some(clauses.iter().map(|c| c.curve).collect()),
-    };
+    }));
     style.paint.transition = filter_active_transition_spec(&clauses, true);
     true
 }
@@ -369,7 +364,7 @@ fn apply_transition_property(v: &str, style: &mut ComputedNodeStyle) -> bool {
     let Some(props) = parse_comma_list(v, parse_transition_prop_item) else {
         return false;
     };
-    style.transition_lh.properties = Some(props);
+    style.transition_lh_mut().properties = Some(props);
     true
 }
 
@@ -377,7 +372,7 @@ fn apply_transition_duration(v: &str, style: &mut ComputedNodeStyle) -> bool {
     let Some(durs) = parse_comma_list(v, parse_transition_time_ms) else {
         return false;
     };
-    style.transition_lh.durations_ms = Some(durs);
+    style.transition_lh_mut().durations_ms = Some(durs);
     true
 }
 
@@ -385,7 +380,7 @@ fn apply_transition_delay(v: &str, style: &mut ComputedNodeStyle) -> bool {
     let Some(delays) = parse_comma_list(v, parse_transition_delay_ms) else {
         return false;
     };
-    style.transition_lh.delays_ms = Some(delays);
+    style.transition_lh_mut().delays_ms = Some(delays);
     true
 }
 
@@ -393,7 +388,7 @@ fn apply_transition_timing(v: &str, style: &mut ComputedNodeStyle) -> bool {
     let Some(curves) = parse_comma_list(v, |s| TransitionCurve::parse_css(s.trim())) else {
         return false;
     };
-    style.transition_lh.curves = Some(curves);
+    style.transition_lh_mut().curves = Some(curves);
     true
 }
 
@@ -410,10 +405,10 @@ fn tolerant_paint_bit(low: &str) -> u16 {
 
 fn apply_animation_shorthand(v: &str, style: &mut ComputedNodeStyle) -> bool {
     if v.eq_ignore_ascii_case("none") {
-        style.animation_lh = AnimationLonghands {
+        style.animation_lh = Some(Box::new(AnimationLonghands {
             names: Some(Vec::new()),
             ..AnimationLonghands::default()
-        };
+        }));
         style.paint.animations = AnimationListRef::Empty;
         return true;
     }
@@ -424,7 +419,7 @@ fn apply_animation_shorthand(v: &str, style: &mut ComputedNodeStyle) -> bool {
         };
         specs.push(spec);
     }
-    style.animation_lh = AnimationLonghands {
+    style.animation_lh = Some(Box::new(AnimationLonghands {
         names: Some(specs.iter().map(|s| s.name.clone()).collect()),
         durations_ms: Some(specs.iter().map(|s| s.duration_ms).collect()),
         delays_ms: Some(specs.iter().map(|s| s.delay_ms).collect()),
@@ -433,7 +428,7 @@ fn apply_animation_shorthand(v: &str, style: &mut ComputedNodeStyle) -> bool {
         directions: Some(specs.iter().map(|s| s.direction).collect()),
         fill_modes: Some(specs.iter().map(|s| s.fill_mode).collect()),
         play_states: Some(specs.iter().map(|s| s.paused).collect()),
-    };
+    }));
     finalize_animation_longhands(style);
     true
 }

@@ -1,6 +1,7 @@
 //! Low-power CPU rasterizer backend built on `tiny-skia` with cached clip `Mask`s,
 //! pooled `PushLayer`/`PopLayer` compositing, exact inset borders, gradients, shadows, and blur.
 
+mod png_export;
 mod rgb565_dither;
 mod tiny_skia_batch;
 mod tiny_skia_blur;
@@ -14,10 +15,12 @@ mod tiny_skia_glyphs;
 mod tiny_skia_images;
 mod tiny_skia_layer_bounds;
 mod tiny_skia_perspective;
+mod tiny_skia_prim;
 mod tiny_skia_radial;
 mod tiny_skia_shadow_cache;
 mod tiny_skia_shapes;
 
+pub(crate) use png_export::save_premultiplied_rgba_png;
 pub use rgb565_dither::convert_rgba8_to_rgb565_le_dithered;
 
 use crate::RendererBackend;
@@ -27,18 +30,22 @@ use krui_core::{
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color};
 use tiny_skia_blur::render_backdrop_blur_skia;
+use tiny_skia_canvas::SkiaCanvasTransform;
 use tiny_skia_clip_cache::{aabb_needs_clip_mask, ClipMaskCache};
-use tiny_skia_effects::{render_box_shadow_skia, SkiaBoxEffectCtx};
-use tiny_skia_filter::{record_offscreen_prim_bounds, step_layer_op_skia};
+use tiny_skia_effects::render_box_shadow_skia;
+use tiny_skia_filter::{record_offscreen_prim_bounds, step_layer_op_skia, SkiaLayerState};
 use tiny_skia_glyphs::{rasterize_glyphs_skia, GlyphBlitParams};
 use tiny_skia_images::SkiaImageCache;
 use tiny_skia_layer_bounds::acquire_pooled_layer_pixmap;
+use tiny_skia_prim::{to_skia_color, SkiaBoxEffectCtx};
 use tiny_skia_shadow_cache::ShadowPatchCache;
-use tiny_skia_shapes::{paint_styled_box_surfaces_skia, to_skia_color, StyledBoxSkiaArgs};
+use tiny_skia_shapes::{paint_styled_box_surfaces_skia, StyledBoxSkiaArgs};
 
 /// Pure-Rust CPU rasterizer backend built on `tiny-skia` (Section 3.5).
 pub struct TinySkiaRenderer {
-    pixmap: tiny_skia::Pixmap,
+    pixmap: Option<tiny_skia::Pixmap>,
+    target_width: u32,
+    target_height: u32,
     mask_cache: ClipMaskCache,
     shadow_cache: ShadowPatchCache,
     image_cache: SkiaImageCache,
@@ -49,18 +56,15 @@ pub struct TinySkiaRenderer {
 }
 
 impl TinySkiaRenderer {
-    /// Creates a new CPU fallback renderer for `(width, height)` bounded by `limits`.
-    #[expect(
-        clippy::expect_used,
-        reason = "Clamped dimensions >= 1x1 always produce a valid Pixmap"
-    )]
+    /// Creates a new CPU fallback renderer for `(width, height)` bounded by `limits` (pixmap allocated lazily on first render).
     pub fn new(width: u32, height: u32, limits: GpuResourceLimits) -> Self {
         let limits = limits.normalized();
         let w = width.clamp(1, limits.max_viewport_dimension);
         let h = height.clamp(1, limits.max_viewport_dimension);
-        let pixmap = tiny_skia::Pixmap::new(w, h).expect("valid pixmap dimensions");
         Self {
-            pixmap,
+            pixmap: None,
+            target_width: w,
+            target_height: h,
             mask_cache: ClipMaskCache::default(),
             shadow_cache: ShadowPatchCache::default(),
             image_cache: SkiaImageCache::default(),
@@ -73,19 +77,24 @@ impl TinySkiaRenderer {
 
     /// Exports the current RGBA framebuffer as a PNG image.
     pub fn save_png(&self, path: impl AsRef<std::path::Path>) -> Result<(), String> {
-        self.pixmap
-            .save_png(path)
-            .map_err(|e| format!("Failed to save PNG: {e}"))
+        let Some(pm) = self.pixmap.as_ref() else {
+            return Err("TinySkiaRenderer has not rendered a frame yet".to_owned());
+        };
+        save_premultiplied_rgba_png(pm.width(), pm.height(), pm.data(), path)
     }
 
     /// Returns the physical width of the current RGBA framebuffer in pixels.
     pub fn physical_width(&self) -> u32 {
-        self.pixmap.width()
+        self.pixmap
+            .as_ref()
+            .map_or(self.target_width, tiny_skia::Pixmap::width)
     }
 
     /// Returns the physical height of the current RGBA framebuffer in pixels.
     pub fn physical_height(&self) -> u32 {
-        self.pixmap.height()
+        self.pixmap
+            .as_ref()
+            .map_or(self.target_height, tiny_skia::Pixmap::height)
     }
 
     /// Returns `(cache_hits, mask_allocations)` for the reusable clip `Mask` LRU cache.
@@ -93,18 +102,24 @@ impl TinySkiaRenderer {
         self.mask_cache.stats()
     }
 
-    #[expect(
-        clippy::expect_used,
-        reason = "Clamped dimensions >= 1x1 always produce a valid Pixmap"
-    )]
-    fn ensure_size(&mut self, width: u32, height: u32) {
+    fn ensure_pixmap(&mut self, width: u32, height: u32) -> bool {
         let max_dim = self.limits.max_viewport_dimension.max(1);
         let w = width.clamp(1, max_dim);
         let h = height.clamp(1, max_dim);
-        if self.pixmap.width() != w || self.pixmap.height() != h {
-            self.pixmap = tiny_skia::Pixmap::new(w, h).expect("valid pixmap dimensions");
+        self.target_width = w;
+        self.target_height = h;
+        let needs_alloc = self
+            .pixmap
+            .as_ref()
+            .is_none_or(|pm| pm.width() != w || pm.height() != h);
+        if needs_alloc {
+            let Some(new_pm) = tiny_skia::Pixmap::new(w, h) else {
+                return false;
+            };
+            self.pixmap = Some(new_pm);
             self.layer_pool.clear();
         }
+        true
     }
 
     fn acquire_layer_pixmap(&mut self, w: u32, h: u32) -> Option<tiny_skia::Pixmap> {
@@ -127,8 +142,18 @@ impl RendererBackend for TinySkiaRenderer {
         let scale = scene.scale_factor.clamp(1.0, 4.0);
         let phys_w = ((scene.width as f32 * scale).round() as u32).max(1);
         let phys_h = ((scene.height as f32 * scale).round() as u32).max(1);
-        self.ensure_size(phys_w, phys_h);
-        self.pixmap.fill(to_skia_color(scene.clear_color, 1.0));
+        if !self.ensure_pixmap(phys_w, phys_h) {
+            return FrameRenderStats {
+                backend_kind: ActiveBackendKind::TinySkiaCpuFallback,
+                draw_primitives_submitted: 0,
+                draw_primitives_clamped: scene.primitives.len(),
+                vertices_generated: 0,
+                indices_generated: 0,
+            };
+        }
+        if let Some(pm) = self.pixmap.as_mut() {
+            pm.fill(to_skia_color(scene.clear_color, 1.0));
+        }
         self.has_rendered = true;
         self.last_clear = Some(scene.clear_color);
         let max_cmds = scene
@@ -157,24 +182,33 @@ impl RendererBackend for TinySkiaRenderer {
         let scale = scene.scale_factor.clamp(1.0, 4.0);
         let phys_w = ((scene.width as f32 * scale).round() as u32).max(1);
         let phys_h = ((scene.height as f32 * scale).round() as u32).max(1);
-        if self.has_rendered
-            && self.pixmap.width() == phys_w
-            && self.pixmap.height() == phys_h
-            && self.last_clear == Some(scene.clear_color)
-            && scroll_shifts.is_empty()
-        {
-            return TinySkiaRenderer::render_scene_damaged(self, scene, dirty);
+        let dims_match = self
+            .pixmap
+            .as_ref()
+            .is_some_and(|pm| pm.width() == phys_w && pm.height() == phys_h);
+        if self.has_rendered && dims_match && self.last_clear == Some(scene.clear_color) {
+            return TinySkiaRenderer::render_scene_damaged_with_shifts(
+                self,
+                scene,
+                dirty,
+                scroll_shifts,
+            );
         }
         self.render_scene(scene)
     }
 
     fn framebuffer_dimensions(&self) -> Option<(u32, u32)> {
-        self.has_rendered
-            .then(|| (self.pixmap.width(), self.pixmap.height()))
+        if !self.has_rendered {
+            return None;
+        }
+        self.pixmap.as_ref().map(|pm| (pm.width(), pm.height()))
     }
 
     fn framebuffer_rgba(&mut self) -> Option<&[u8]> {
-        self.has_rendered.then(|| self.pixmap.data())
+        if !self.has_rendered {
+            return None;
+        }
+        self.pixmap.as_ref().map(tiny_skia::Pixmap::data)
     }
 }
 
@@ -185,20 +219,14 @@ impl TinySkiaRenderer {
         scale: f32,
         mut clamped: usize,
     ) -> (usize, usize, usize) {
-        let vp = (self.pixmap.width(), self.pixmap.height());
+        let Some(vp) = self.pixmap.as_ref().map(|pm| (pm.width(), pm.height())) else {
+            return (clamped, 0, 0);
+        };
         let scale_tx = Affine2::scale(scale, scale);
         let (mut verts_eq, mut idx_eq) = (0_usize, 0_usize);
-        let (mut stack, mut active, mut inline_op) = (Vec::new(), 0, 1.0_f32);
+        let mut layer_state = SkiaLayerState::new();
         for prim in primitives {
-            if step_layer_op_skia(
-                self,
-                prim,
-                &mut stack,
-                &mut active,
-                &mut inline_op,
-                vp,
-                scale,
-            ) {
+            if step_layer_op_skia(self, prim, &mut layer_state, vp, scale) {
                 continue;
             }
             let (est_v, est_i) = estimate_primitive_mesh_cost(prim);
@@ -208,34 +236,29 @@ impl TinySkiaRenderer {
                 clamped += 1;
                 continue;
             }
+            let Some(pm) = self.pixmap.as_mut() else {
+                continue;
+            };
             let mut caches = SkiaRenderCaches {
                 mask: &mut self.mask_cache,
                 shadow: &mut self.shadow_cache,
                 image: &mut self.image_cache,
             };
             let (v, i) = render_primitive_skia(
-                &mut self.pixmap,
+                pm,
                 &mut caches,
                 prim,
                 scale,
                 scale_tx,
-                inline_op,
+                layer_state.inline_opacity,
             );
-            record_offscreen_prim_bounds(&mut stack, prim, scale, vp);
+            record_offscreen_prim_bounds(&mut layer_state.stack, prim, scale, vp);
             verts_eq += v;
             idx_eq += i;
         }
-        while !stack.is_empty() {
+        while !layer_state.stack.is_empty() {
             let pop = DrawPrimitive::PopLayer;
-            let _ = step_layer_op_skia(
-                self,
-                &pop,
-                &mut stack,
-                &mut active,
-                &mut inline_op,
-                vp,
-                scale,
-            );
+            let _ = step_layer_op_skia(self, &pop, &mut layer_state, vp, scale);
         }
         (clamped, verts_eq, idx_eq)
     }
@@ -280,19 +303,17 @@ fn render_primitive_skia(
             caches.mask,
             *viewport,
             (*clip, *clip_radius, *clip_radii),
-            (*transform, scale, scale_tx),
-            *opacity * inline_opacity,
+            SkiaCanvasTransform {
+                transform: *transform,
+                scale,
+                scale_tx,
+                opacity: *opacity * inline_opacity,
+            },
             commands,
         ),
-        DrawPrimitive::Image { .. } => render_image_prim_skia(
-            pixmap,
-            caches.mask,
-            caches.image,
-            prim,
-            scale,
-            scale_tx,
-            inline_opacity,
-        ),
+        DrawPrimitive::Image { .. } => {
+            render_image_prim_skia(pixmap, caches, prim, scale, scale_tx, inline_opacity)
+        }
         _ => (0, 0),
     }
 }
@@ -333,8 +354,7 @@ fn render_text_prim_skia(
 
 fn render_image_prim_skia(
     pixmap: &mut tiny_skia::Pixmap,
-    mask_cache: &mut ClipMaskCache,
-    image_cache: &mut SkiaImageCache,
+    caches: &mut SkiaRenderCaches<'_>,
     prim: &DrawPrimitive,
     scale: f32,
     scale_tx: Affine2,
@@ -356,8 +376,8 @@ fn render_image_prim_skia(
     };
     tiny_skia_images::render_image_skia(
         pixmap,
-        mask_cache,
-        image_cache,
+        caches.mask,
+        caches.image,
         tiny_skia_images::ImageSkiaArgs {
             rect: *rect,
             uv_rect: *uv_rect,
@@ -397,8 +417,7 @@ fn render_text_glyphs_skia(
     let mask = has_round_clip
         .then(|| {
             mask_cache.get_or_build_4(
-                pixmap.width(),
-                pixmap.height(),
+                (pixmap.width(), pixmap.height()),
                 clip,
                 clip_radius,
                 clip_radii,
@@ -431,8 +450,7 @@ fn render_styled_box_skia(
     }
     let mask = if box_needs_clip_mask(&a) {
         mask_cache.get_or_build_4(
-            pixmap.width(),
-            pixmap.height(),
+            (pixmap.width(), pixmap.height()),
             a.clip,
             a.clip_radius,
             a.clip_radii,
@@ -486,4 +504,35 @@ fn box_needs_clip_mask(a: &StyledBoxSkiaArgs) -> bool {
         (scx - rx, scy - ry, scx + rx, scy + ry),
         a.scale,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pixmap_allocates_lazily_until_first_render() {
+        let mut r = TinySkiaRenderer::new(128, 96, GpuResourceLimits::default());
+        assert_eq!(r.physical_width(), 128);
+        assert_eq!(r.physical_height(), 96);
+        assert!(r.framebuffer_dimensions().is_none());
+        assert!(r.framebuffer_rgba().is_none());
+        assert!(r.save_png("unused_before_render.png").is_err());
+
+        let scene = PaintScene::new(
+            128,
+            96,
+            Color {
+                r: 12,
+                g: 24,
+                b: 36,
+                a: 255,
+            },
+        );
+        let _ = r.render_scene(&scene);
+        assert_eq!(r.framebuffer_dimensions(), Some((128, 96)));
+        let fb = r.framebuffer_rgba().expect("rendered framebuffer");
+        assert_eq!(fb.len(), 128 * 96 * 4);
+        assert_eq!(&fb[0..4], &[12, 24, 36, 255]);
+    }
 }

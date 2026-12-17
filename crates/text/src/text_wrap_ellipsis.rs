@@ -278,8 +278,7 @@ pub(crate) fn shape_keep_all_cosmic_buffer(
     full_text: &str,
     cfg: LineLayoutConfig,
     safe_cosmic_lh: f32,
-    strut_attrs: &AttrsOwned,
-    ranged_attrs: &[(Range<usize>, AttrsOwned)],
+    (strut_attrs, ranged_attrs): (&AttrsOwned, &[(Range<usize>, AttrsOwned)]),
     line_align: Option<Align>,
 ) -> (Buffer, Vec<usize>) {
     let mut unwrapped = Buffer::new(
@@ -352,8 +351,7 @@ pub(crate) fn maybe_apply_line_ellipsis(
             spans,
             cfg,
             (baseline_y, scale, default_family, end_c),
-            cfg.clamp_width.unwrap_or(line_w),
-            glyph_start,
+            (cfg.clamp_width.unwrap_or(line_w), glyph_start),
             &mut out.glyphs,
         );
         if let Some(last) = out.lines.last_mut() {
@@ -368,8 +366,7 @@ pub(crate) fn truncate_line_and_append_ellipsis(
     spans: &[SanitizedRichSpan],
     cfg: LineLayoutConfig,
     (baseline_y, scale, default_family, end_char): (f32, f32, FontFamilyStack, u32),
-    avail_w: f32,
-    line_glyph_start: usize,
+    (avail_w, line_glyph_start): (f32, usize),
     glyphs: &mut Vec<RasterizedGlyph>,
 ) -> f32 {
     let (ellip_w, mut ellip_glyphs) = shape_ellipsis_glyphs(

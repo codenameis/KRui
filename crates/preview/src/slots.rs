@@ -1,9 +1,12 @@
 //! Element slot binding helpers (text, placeholder, aria-label, dynamic class, paint, layout, events)
 //! for `krui-preview`.
 
+pub(crate) mod interpolated;
+
 use crate::eval::{eval_interpolated_parts, eval_template_expr, resolve_signal_from_expr};
 use crate::select_slots::bind_select_children_slot;
 pub(crate) use crate::slots_events::bind_event_slots;
+use interpolated::bind_interpolated;
 use krui_compiler::{
     CompiledButtonType, CompiledInputType, CompiledNode, CompiledTextPart, HtmlTag, LayoutSlot,
     PaintSlot,
@@ -155,39 +158,6 @@ fn configure_control_role_and_meta(tree: &mut ViewTree, node_id: NodeId, node: &
                 tree.set_input_kind(node_id, kind);
             }
         }
-    }
-}
-
-pub(crate) fn bind_interpolated(
-    tree: &mut ViewTree,
-    node_id: NodeId,
-    parts: &[CompiledTextPart],
-    registry: &RegistryRef,
-    set_static: fn(&mut ViewTree, NodeId, &str),
-    bind_dyn: fn(&mut ViewTree, NodeId, Box<dyn Fn() -> String>),
-) {
-    if parts.is_empty() {
-        return;
-    }
-    let has_dyn = parts
-        .iter()
-        .any(|p| matches!(p, CompiledTextPart::Dynamic { .. }));
-    if !has_dyn {
-        let mut combined = String::new();
-        for p in parts {
-            if let CompiledTextPart::Static(s) = p {
-                combined.push_str(s);
-            }
-        }
-        set_static(tree, node_id, &combined);
-    } else {
-        let owned_parts = parts.to_vec();
-        let reg = registry.clone();
-        bind_dyn(
-            tree,
-            node_id,
-            Box::new(move || eval_interpolated_parts(&owned_parts, reg.as_ref(), true)),
-        );
     }
 }
 

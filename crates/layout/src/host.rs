@@ -11,7 +11,7 @@ use taffy::{Cache, Layout, NodeId, RunMode};
 pub(crate) struct LayoutNodeSlot {
     pub(crate) parent: Option<NodeId>,
     pub(crate) children: Vec<NodeId>,
-    pub(crate) cache: Cache,
+    pub(crate) cache: Option<Box<Cache>>,
     pub(crate) unrounded: Layout,
     pub(crate) final_layout: Layout,
     pub(crate) last_unrounded_pass: u64,
@@ -36,7 +36,7 @@ impl LayoutNodeSlot {
         Self {
             parent: None,
             children: Vec::new(),
-            cache: Cache::new(),
+            cache: None,
             unrounded: Layout::new(),
             final_layout: Layout::new(),
             last_unrounded_pass: 0,
@@ -128,7 +128,9 @@ where
     fn layout_cache_mut(&mut self, node: NodeId) -> &mut Cache {
         self.slots
             .get_mut(node.into())
-            .map_or(&mut self.orphan_cache, |s| &mut s.cache)
+            .map_or(&mut self.orphan_cache, |s| {
+                s.cache.get_or_insert_with(|| Box::new(Cache::new()))
+            })
     }
 
     fn unrounded_layout(&self, node: NodeId) -> &Layout {

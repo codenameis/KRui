@@ -8,11 +8,20 @@ use crate::css_collect_scan::{
 };
 use crate::css_media_rewrite::rewrite_prefers_reduced_motion_css;
 use crate::css_profile_lint::collect_css_profile_warnings;
-use crate::source_loader::{read_text_with_virtual, resolve_path_with_virtual, VirtualBufferMap};
+use crate::source_loader::virtual_fs::{
+    read_text_with_virtual, resolve_path_with_virtual, VirtualBufferMap,
+};
 use crate::{CompileError, CompileWarning};
 use krui_style::TierProfile;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy)]
+pub(crate) struct CssSourceSlice<'a> {
+    pub(crate) full_source: &'a str,
+    pub(crate) base_offset: usize,
+    pub(crate) css: &'a str,
+}
 
 /// Collects component and author CSS stylesheets in W3C cascade order for Stylo evaluation.
 #[derive(Default)]
@@ -56,14 +65,13 @@ impl CollectedStylesheets {
 
     pub(crate) fn push_component_css(
         &mut self,
-        full_source: &str,
-        base_offset: usize,
-        css: &str,
+        src: CssSourceSlice<'_>,
         file: Option<&Path>,
         comp_scope: Option<&str>,
         vbufs: Option<&VirtualBufferMap>,
     ) -> Result<(), CompileError> {
-        let expanded = self.expand_and_rewrite_css(full_source, base_offset, css, file, vbufs)?;
+        let expanded =
+            self.expand_and_rewrite_css(src.full_source, src.base_offset, src.css, file, vbufs)?;
         let trimmed = expanded.trim();
         if trimmed.is_empty() {
             return Ok(());

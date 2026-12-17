@@ -212,8 +212,7 @@ fn flex_wrap_wraps_overflowing_row_items_onto_multiple_lines() {
     assert!((r2.y - 42.0).abs() < 0.01);
 }
 
-#[test]
-fn hybrid_stylo_layout_and_explicit_override_and_subtree_removal_work() {
+fn build_stylo_calc_box() -> (krui_css_engine::CssEngine, krui_css_engine::CssNodeId) {
     use krui_css_engine::{CssDomMutation, CssEngine, StyleSheetOrigin};
 
     let mut stylo = CssEngine::new(Default::default());
@@ -233,6 +232,12 @@ fn hybrid_stylo_layout_and_explicit_override_and_subtree_removal_work() {
         classes: vec!["box".to_string()],
     });
     let _ = stylo.restyle();
+    (stylo, box_id)
+}
+
+#[test]
+fn hybrid_stylo_calc_and_explicit_override_roundtrip() {
+    let (stylo, box_id) = build_stylo_calc_box();
     assert_eq!(
         stylo.layout_style(box_id).map(|s| s.height),
         Some(Dimension::Px(40.0))
@@ -264,6 +269,14 @@ fn hybrid_stylo_layout_and_explicit_override_and_subtree_removal_work() {
     assert!(engine.compute_if_dirty_with_stylo(&stylo, 300.0, 200.0, |_, _| (0.0, 0.0)));
     assert_eq!(engine.local_rect(taffy_box).width, 120.0);
     assert_eq!(engine.local_rect(taffy_box).height, 40.0);
+}
+
+#[test]
+fn hybrid_stylo_sibling_text_context_and_subtree_removal() {
+    let (stylo, box_id) = build_stylo_calc_box();
+    let mut engine = LayoutEngine::new();
+    let taffy_box = engine.create_stylo_node(box_id);
+    engine.append_root(taffy_box);
 
     let sibling = engine.create_stylo_node(box_id);
     engine.append_root(sibling);
@@ -337,4 +350,56 @@ fn incremental_round_and_recompute_tracking_skips_clean_sibling_and_updates_on_s
     assert!(!engine.was_recomputed_in_last_pass(panel));
     assert_eq!(engine.local_rect(panel).y, 65.0);
     assert_eq!(engine.local_rect(nested).y, 5.0);
+}
+
+#[test]
+fn evict_subtree_caches_frees_descendant_caches_and_mark_dirty_walks_past_none() {
+    let mut engine = LayoutEngine::new();
+    let root = engine.create_node(&LayoutStyle {
+        width: Dimension::Px(400.0),
+        height: Dimension::Px(400.0),
+        ..LayoutStyle::default()
+    });
+    engine.append_root(root);
+    let card = engine.create_node(&LayoutStyle {
+        width: Dimension::Px(400.0),
+        height: Dimension::Px(100.0),
+        ..LayoutStyle::default()
+    });
+    let inner = engine.create_node(&LayoutStyle {
+        width: Dimension::Px(200.0),
+        height: Dimension::Px(60.0),
+        ..LayoutStyle::default()
+    });
+    let leaf = engine.create_node(&LayoutStyle {
+        width: Dimension::Px(100.0),
+        height: Dimension::Px(20.0),
+        ..LayoutStyle::default()
+    });
+    engine.append_child(root, card);
+    engine.append_child(card, inner);
+    engine.append_child(inner, leaf);
+    assert!(engine.compute_if_dirty(root, 400.0, 400.0));
+    assert_eq!(engine.relayout_passes(), 1);
+    assert_eq!(engine.local_rect(leaf).height, 20.0);
+
+    // Dropping descendant caches keeps parent cache warm -> no relayout until dirty.
+    engine.evict_subtree_caches(card);
+    assert!(!engine.needs_layout(400.0, 400.0));
+    assert!(!engine.compute_if_dirty(root, 400.0, 400.0));
+    assert_eq!(engine.relayout_passes(), 1);
+
+    // Mutating an evicted descendant must walk past `None` caches to invalidate `card`/`root`.
+    engine.set_layout_style(
+        leaf,
+        &LayoutStyle {
+            width: Dimension::Px(100.0),
+            height: Dimension::Px(35.0),
+            ..LayoutStyle::default()
+        },
+    );
+    assert!(engine.needs_layout(400.0, 400.0));
+    assert!(engine.compute_if_dirty(root, 400.0, 400.0));
+    assert_eq!(engine.relayout_passes(), 2);
+    assert_eq!(engine.local_rect(leaf).height, 35.0);
 }

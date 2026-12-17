@@ -15,22 +15,6 @@ pub enum KeyboardLayer {
     Symbols,
 }
 
-/// Key press input emitted by on-screen keyboard key buttons in unit tests.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VirtualKeyKind {
-    /// US-QWERTY key (mapped via 2-bulsik in Hangul mode) or direct character.
-    Char(char),
-    /// Delete composing jamo step-by-step or the last committed scalar.
-    Backspace,
-    /// Commit any composing Hangul syllable and insert an ASCII space.
-    Space,
-    /// Toggle uppercase / tense consonant shift state (`ㅂ->ㅃ`, `a->A`).
-    Shift,
-    /// Switch active keyboard layout layer.
-    ToggleLayer(KeyboardLayer),
-}
-
 /// Pure-Rust headless OSK internal controller combining primitive `Signal`s with [`Hangul2BulsikAutomaton`].
 #[derive(Clone)]
 pub(crate) struct VirtualKeyboardController {
@@ -159,18 +143,6 @@ impl VirtualKeyboardController {
         }
     }
 
-    /// Dispatches a strongly typed [`VirtualKeyKind`] action in tests.
-    #[cfg(test)]
-    fn press_key(&self, key: VirtualKeyKind) {
-        match key {
-            VirtualKeyKind::ToggleLayer(next_layer) => self.set_layer(next_layer),
-            VirtualKeyKind::Shift => self.toggle_shift(),
-            VirtualKeyKind::Space => self.press_space(),
-            VirtualKeyKind::Backspace => self.press_backspace(),
-            VirtualKeyKind::Char(ch) => self.handle_char_key(ch),
-        }
-    }
-
     fn load_automaton(&self) -> Hangul2BulsikAutomaton {
         let comp = self.composing_text.get_untracked().chars().next();
         Hangul2BulsikAutomaton::from_composing_char(comp)
@@ -228,20 +200,39 @@ impl VirtualKeyboardController {
 mod tests {
     use super::*;
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum VirtualKeyKind {
+        Char(char),
+        Backspace,
+        Space,
+        Shift,
+        ToggleLayer(KeyboardLayer),
+    }
+
+    fn press_key(kb: &VirtualKeyboardController, key: VirtualKeyKind) {
+        match key {
+            VirtualKeyKind::ToggleLayer(next_layer) => kb.set_layer(next_layer),
+            VirtualKeyKind::Shift => kb.toggle_shift(),
+            VirtualKeyKind::Space => kb.press_space(),
+            VirtualKeyKind::Backspace => kb.press_backspace(),
+            VirtualKeyKind::Char(ch) => kb.handle_char_key(ch),
+        }
+    }
+
     #[test]
     fn virtual_keyboard_composes_hangul_and_switches_to_english() {
         let kb = VirtualKeyboardController::default();
         for c in ['g', 'k', 's', 'r', 'm', 'f'] {
-            kb.press_key(VirtualKeyKind::Char(c));
+            press_key(&kb, VirtualKeyKind::Char(c));
         }
         assert_eq!(kb.live_text(), "한글");
-        kb.press_key(VirtualKeyKind::Backspace);
+        press_key(&kb, VirtualKeyKind::Backspace);
         assert_eq!(kb.live_text(), "한그");
-        kb.press_key(VirtualKeyKind::ToggleLayer(KeyboardLayer::English));
-        kb.press_key(VirtualKeyKind::Space);
-        kb.press_key(VirtualKeyKind::Shift);
-        kb.press_key(VirtualKeyKind::Char('u'));
-        kb.press_key(VirtualKeyKind::Char('i'));
+        press_key(&kb, VirtualKeyKind::ToggleLayer(KeyboardLayer::English));
+        press_key(&kb, VirtualKeyKind::Space);
+        press_key(&kb, VirtualKeyKind::Shift);
+        press_key(&kb, VirtualKeyKind::Char('u'));
+        press_key(&kb, VirtualKeyKind::Char('i'));
         assert_eq!(kb.live_text(), "한그 Ui");
     }
 }

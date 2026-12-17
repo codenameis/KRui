@@ -120,11 +120,24 @@ impl SignalSlot {
     }
 }
 
+/// Execution role of a reactive subscriber slot inside [`ReactiveRuntime`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SubscriberKind {
+    Computed,
+    ImmediateEffect,
+    DeferredEffect,
+}
+
+impl SubscriberKind {
+    pub(crate) const fn is_effect(self) -> bool {
+        matches!(self, Self::ImmediateEffect | Self::DeferredEffect)
+    }
+}
+
 pub(crate) struct SubscriberSlot {
     pub(crate) generation: u32,
     pub(crate) alive: bool,
-    pub(crate) is_effect: bool,
-    pub(crate) deferred: bool,
+    pub(crate) kind: SubscriberKind,
     pub(crate) state: ComputedState,
     pub(crate) depth: u32,
     pub(crate) owner_scope: ScopeId,

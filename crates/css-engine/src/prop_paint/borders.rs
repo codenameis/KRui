@@ -372,10 +372,11 @@ fn set_corner_radius(
 }
 
 fn parse_radius_px(tok: &str, calc_ctx: CalcEvalCtx) -> Option<f32> {
-    if let Ok(CssDimValue::Percent(pct)) = parse_dim_value(tok, calc_ctx).ok_or(()) {
-        return Some(if pct >= 50.0 { 9999.0 } else { pct * 2.0 });
+    match parse_dim_value(tok, calc_ctx)? {
+        CssDimValue::Percent(pct) => Some(if pct >= 50.0 { 9999.0 } else { pct * 2.0 }),
+        CssDimValue::Px(px) => Some(px.max(0.0)),
+        _ => None,
     }
-    parse_length_px(tok, calc_ctx).map(|v| v.max(0.0))
 }
 
 fn parse_outline_shorthand(

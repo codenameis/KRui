@@ -1,5 +1,9 @@
 //! Build-time HTML, `<template>` / `<Card>` component, `<slot/>`, and control-flow parser.
 
+mod raw_ast;
+pub use raw_ast::{AttrSyntax, ParsedTagOpen, RawAttr, RawHtmlNode, RawIfBranch, RawTemplateDef};
+pub(crate) use raw_ast::{HtmlParseState, OpenTag};
+
 use crate::html_control_flow::{
     is_component_def_open_at, is_template_open_at, parse_component_definition,
     parse_component_node, parse_element_body_and_close, parse_for_construct, parse_if_construct,
@@ -8,118 +12,9 @@ use crate::html_control_flow::{
 use crate::html_lexer::{
     normalize_inline_children, scan_quoted_attr_value, scan_template_expr_hole, scan_text_until_tag,
 };
-use crate::source_span::SourceSpan;
 use crate::{CompileError, HtmlTag};
 
-/// Syntactic form of an attribute value in `.krui` markup.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AttrSyntax {
-    /// Standalone flag without `=` (e.g. `disabled`, `<Card active />`).
-    BareBool,
-    /// Quoted string value (e.g. `class="card"`, `placeholder="총 {n}건"`).
-    Quoted,
-    /// Unquoted Rust/template expression braces (e.g. `onclick={vm.save}`, `disabled={flag}`).
-    Braced,
-}
-
-/// Raw parsed attribute tuple: `(name, value, syntax, byte_offset)`.
-pub type RawAttr = (String, String, AttrSyntax, usize);
-/// Raw parsed opening tag tuple: `(raw_tag_name, attributes, self_closing, byte_offset)`.
-pub type ParsedTagOpen = (String, Vec<RawAttr>, bool, usize);
-
-/// Inline `<component name="Card">...</component>` markup component definition inside a `.krui` file.
-#[derive(Clone, Debug)]
-pub struct RawTemplateDef {
-    pub name: String,
-    pub tag_offset: usize,
-    pub end_offset: usize,
-    pub default_props: Vec<RawAttr>,
-    pub body: Vec<RawHtmlNode>,
-}
-
-/// Branch inside an unexpanded `<if>` / `<else-if>` / `<else>` AST node.
-#[derive(Clone, Debug)]
-pub struct RawIfBranch {
-    pub condition: Option<(String, usize)>,
-    pub children: Vec<RawHtmlNode>,
-}
-
-/// Unexpanded HTML/component/control-flow AST node.
-#[derive(Clone, Debug)]
-pub enum RawHtmlNode {
-    Element {
-        tag: HtmlTag,
-        custom_tag: Option<String>,
-        tag_offset: usize,
-        end_offset: usize,
-        resolved_span: Option<SourceSpan>,
-        attributes: Vec<RawAttr>,
-        text_content: String,
-        text_offset: usize,
-        children: Vec<RawHtmlNode>,
-    },
-    TextRun {
-        text: String,
-        offset: usize,
-        end_offset: usize,
-        resolved_span: Option<SourceSpan>,
-    },
-    Component {
-        name: String,
-        tag_offset: usize,
-        end_offset: usize,
-        resolved_span: Option<SourceSpan>,
-        attributes: Vec<RawAttr>,
-        children: Vec<RawHtmlNode>,
-    },
-    Slot {
-        name: Option<String>,
-        fallback: Vec<RawHtmlNode>,
-        tag_offset: usize,
-        end_offset: usize,
-        resolved_span: Option<SourceSpan>,
-    },
-    If {
-        tag_offset: usize,
-        end_offset: usize,
-        resolved_span: Option<SourceSpan>,
-        branches: Vec<RawIfBranch>,
-    },
-    For {
-        tag_offset: usize,
-        end_offset: usize,
-        resolved_span: Option<SourceSpan>,
-        item_var: String,
-        list_expr: String,
-        key_expr: String,
-        body: Vec<RawHtmlNode>,
-        empty_body: Vec<RawHtmlNode>,
-    },
-}
-
 const MAX_HTML_NESTING_DEPTH: usize = 128;
-
-#[derive(Clone, Copy)]
-pub(crate) struct HtmlParseState {
-    pub(crate) in_text_flow: bool,
-    pub(crate) depth: usize,
-}
-
-impl HtmlParseState {
-    pub(crate) const fn root() -> Self {
-        Self {
-            in_text_flow: false,
-            depth: 0,
-        }
-    }
-
-    pub(crate) const fn child(self, in_text_flow: bool) -> Self {
-        Self {
-            in_text_flow,
-            depth: self.depth + 1,
-        }
-    }
-}
 
 pub(crate) fn err_at(input: &str, offset: usize, msg: impl Into<String>) -> CompileError {
     CompileError::at_offset(input, offset, msg)
@@ -351,6 +246,29 @@ pub(crate) fn parse_tag_open(
     Ok((raw_tag, attributes, self_closing, tag_offset))
 }
 
+fn is_bare_bool_html_attr(attr_name: &str) -> bool {
+    matches!(
+        attr_name,
+        "disabled"
+            | "selectable"
+            | "checked"
+            | "required"
+            | "selected"
+            | "open"
+            | "modal"
+            | "readonly"
+            | "indeterminate"
+            | "hidden"
+            | "popover"
+            | "autofocus"
+            | "multiple"
+            | "novalidate"
+            | "inert"
+    ) || attr_name.starts_with("data-")
+        || attr_name.starts_with("use:")
+        || attr_name.starts_with("animate:")
+}
+
 fn parse_single_tag_attr(
     input: &str,
     cursor: &mut usize,
@@ -377,29 +295,7 @@ fn parse_single_tag_attr(
     skip_ws(input, cursor);
 
     if !input[*cursor..].starts_with('=') {
-        if preserve_attr_case
-            || matches!(
-                attr_name.as_str(),
-                "disabled"
-                    | "selectable"
-                    | "checked"
-                    | "required"
-                    | "selected"
-                    | "open"
-                    | "modal"
-                    | "readonly"
-                    | "indeterminate"
-                    | "hidden"
-                    | "popover"
-                    | "autofocus"
-                    | "multiple"
-                    | "novalidate"
-                    | "inert"
-            )
-            || attr_name.starts_with("data-")
-            || attr_name.starts_with("use:")
-            || attr_name.starts_with("animate:")
-        {
+        if preserve_attr_case || is_bare_bool_html_attr(&attr_name) {
             return Ok((
                 attr_name,
                 "true".to_string(),
@@ -495,7 +391,17 @@ fn parse_single_node(
         .next()
         .is_some_and(|c| c.is_ascii_uppercase())
     {
-        return parse_component_node(input, cursor, raw_tag, attrs, sc, off, state);
+        return parse_component_node(
+            input,
+            cursor,
+            OpenTag {
+                name: raw_tag,
+                attributes: attrs,
+                self_closing: sc,
+                tag_offset: off,
+            },
+            state,
+        );
     }
     let lower = raw_tag.to_ascii_lowercase();
     match lower.as_str() {
@@ -522,22 +428,35 @@ fn parse_single_node(
             off,
             "`<component>` definitions are only valid at document root level",
         )),
-        _ => parse_standard_element(input, cursor, &lower, attrs, sc, off, state),
+        _ => parse_standard_element(
+            input,
+            cursor,
+            OpenTag {
+                name: lower,
+                attributes: attrs,
+                self_closing: sc,
+                tag_offset: off,
+            },
+            state,
+        ),
     }
 }
 
 fn parse_standard_element(
     input: &str,
     cursor: &mut usize,
-    tag_name: &str,
-    attributes: Vec<RawAttr>,
-    self_closing: bool,
-    tag_offset: usize,
+    open: OpenTag,
     state: HtmlParseState,
 ) -> Result<RawHtmlNode, CompileError> {
+    let OpenTag {
+        name: tag_name,
+        attributes,
+        self_closing,
+        tag_offset,
+    } = open;
     let (tag, is_custom_fallback) =
-        HtmlTag::parse_element_tag(tag_name).map_err(|e| err_at(input, tag_offset, e))?;
-    let custom_tag = is_custom_fallback.then(|| tag_name.to_string());
+        HtmlTag::parse_element_tag(&tag_name).map_err(|e| err_at(input, tag_offset, e))?;
+    let custom_tag = is_custom_fallback.then_some(tag_name);
     if self_closing
         || matches!(
             tag,

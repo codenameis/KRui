@@ -5,7 +5,7 @@
 
 use crate::canvas_2d::{CanvasFillRule, CanvasLineCap, CanvasLineJoin, PathSegment};
 use crate::media::{SvgColor, SvgVectorOp};
-use krui_style::Color;
+use krui_style::{Color, LayoutRect};
 use std::f32::consts::PI;
 
 /// Inherited SVG presentation paint state shared by compile-time and runtime SVG parsers.
@@ -38,16 +38,19 @@ impl Default for SvgPaintState {
     }
 }
 
-/// Appends fill and stroke operations for an SVG rectangle to `ops`.
+/// Appends fill and stroke operations for an SVG rectangle `rect` to `ops`.
 pub fn push_svg_rect_ops(
     ops: &mut Vec<SvgVectorOp>,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
+    rect: LayoutRect,
     radius: f32,
     paint: SvgPaintState,
 ) {
+    let LayoutRect {
+        x,
+        y,
+        width: w,
+        height: h,
+    } = rect;
     if let Some(color) = paint.fill {
         ops.push(SvgVectorOp::FillRect {
             x,

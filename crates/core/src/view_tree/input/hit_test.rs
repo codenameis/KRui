@@ -3,12 +3,12 @@
 use crate::view_tree::clip_path_resolve::{point_in_resolved_clip_path, resolve_clip_path};
 use crate::view_tree::clip_shape::{
     compute_padding_box_clip, intersect_clip_states, resolve_node_visibility, ClipState,
+    NodeClipScope,
 };
 pub(crate) use crate::view_tree::hit_test_geom::update_world_rects_recursive;
 use crate::view_tree::hit_test_geom::{point_inside_clip, point_inside_rounded_rect};
 use crate::view_tree::node::{is_node_text_selectable, ElementNode};
-use crate::view_tree::paint::resolve_node_paint_state;
-use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
+use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, DisplayMode, PositionMode};
@@ -47,11 +47,7 @@ fn effective_node_world_matrix_rect_and_clip_state(
             clip_state = ClipState::NONE;
         }
         current_node_clip = clip_state;
-        let is_disabled = n.is_disabled();
-        let is_focused =
-            inner.a11y_engine.focused_id() == Some(A11yId::from(cid).0) && !is_disabled;
-        let raw_paint = resolve_node_paint_state(inner, cid, n, is_disabled, is_focused);
-        let eff_paint = inner.active_transition_paint(cid, raw_paint);
+        let eff_paint = inner.active_transition_paint(cid, n.style.paint);
         let mut rect = n.world_rect;
         rect.x -= scroll_offset_x;
         rect.y -= scroll_offset_y;
@@ -179,15 +175,43 @@ fn hit_test_with_filter(
     crate::view_tree::stacking::hit_test_stacked_scene(inner, x, y, filter)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct HitTransformState {
+    pub(crate) scroll_offset: (f32, f32),
+    pub(crate) clip_bounds: Option<LayoutRect>,
+    pub(crate) parent_affine: Affine2,
+    pub(crate) parent_opacity: f32,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct NodePaintGeom<'a> {
+    pub(crate) world_rect: LayoutRect,
+    pub(crate) eff_paint: &'a krui_style::PaintStyle,
+    pub(crate) eff_transform: Affine2,
+    pub(crate) clip_state: ClipState,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct HitResolveContext {
+    pub(crate) point: (f32, f32),
+    pub(crate) filter: HitFilter,
+    pub(crate) is_scroll: bool,
+    pub(crate) is_shielding: bool,
+    pub(crate) child_occluded: Option<NodeId>,
+}
+
 pub(crate) fn subtree_scroll_and_clip(
     inner: &ViewTreeInner,
     n: &ElementNode,
     node_id: NodeId,
-    world_rect: LayoutRect,
-    eff_paint: krui_style::PaintStyle,
-    eff_transform: Affine2,
-    clip_state: ClipState,
+    geom: NodePaintGeom<'_>,
 ) -> (bool, (f32, f32), ClipState) {
+    let NodePaintGeom {
+        world_rect,
+        eff_paint,
+        eff_transform,
+        clip_state,
+    } = geom;
     let is_scroll = n.style.layout.is_scroll_container();
     let self_scroll = if is_scroll {
         inner
@@ -199,7 +223,7 @@ pub(crate) fn subtree_scroll_and_clip(
     let clips = n.style.layout.clips_overflow();
     let next_clip = if clips {
         let (pad_rect, pad_radii) =
-            compute_padding_box_clip(world_rect, &eff_paint, &n.style.layout);
+            compute_padding_box_clip(world_rect, eff_paint, &n.style.layout);
         let pad_aabb = transform_rect_aabb(eff_transform, pad_rect);
         intersect_clip_states(clip_state, pad_aabb, pad_radii)
     } else {
@@ -212,16 +236,15 @@ pub(crate) fn compute_node_hit_geometry(
     inner: &ViewTreeInner,
     n: &ElementNode,
     node_id: NodeId,
-    scroll_offset: (f32, f32),
-    clip_bounds: Option<LayoutRect>,
-    parent_affine: Affine2,
-    parent_opacity: f32,
+    state: HitTransformState,
 ) -> Option<(f32, Affine2, LayoutRect, krui_style::PaintStyle, bool)> {
-    let is_disabled = n.is_disabled();
-    let is_focused =
-        inner.a11y_engine.focused_id() == Some(A11yId::from(node_id).0) && !is_disabled;
-    let raw_paint = resolve_node_paint_state(inner, node_id, n, is_disabled, is_focused);
-    let eff_paint = inner.active_transition_paint(node_id, raw_paint);
+    let HitTransformState {
+        scroll_offset,
+        clip_bounds,
+        parent_affine,
+        parent_opacity,
+    } = state;
+    let eff_paint = inner.active_transition_paint(node_id, n.style.paint);
     let eff_opacity = (parent_opacity * eff_paint.opacity).clamp(0.0, 1.0);
     if eff_opacity <= 0.0 {
         return None;
@@ -248,10 +271,15 @@ pub(crate) fn compute_node_hit_geometry(
             world_rect.width,
             world_rect.height,
         );
-    let clips_self = n.style.layout.clips_overflow();
+    let clip_scope = if n.style.layout.clips_overflow() {
+        NodeClipScope::ClipsSelf
+    } else if n.children.is_empty() {
+        NodeClipScope::UnclippedLeaf
+    } else {
+        NodeClipScope::UnclippedWithChildren
+    };
     resolve_node_visibility(
-        clips_self,
-        n.children.is_empty(),
+        clip_scope,
         world_rect,
         clip_bounds,
         eff_transform,
@@ -270,16 +298,22 @@ pub(crate) fn resolve_self_or_occluded_hit(
     inner: &ViewTreeInner,
     n: &ElementNode,
     node_id: NodeId,
-    (x, y): (f32, f32),
-    filter: HitFilter,
-    (is_scroll, is_shielding, child_occluded): (bool, bool, Option<NodeId>),
-    (clip_state, eff_transform, world_rect, eff_paint): (
-        ClipState,
-        Affine2,
-        LayoutRect,
-        &krui_style::PaintStyle,
-    ),
+    ctx: HitResolveContext,
+    geom: NodePaintGeom<'_>,
 ) -> Option<PointerHit> {
+    let HitResolveContext {
+        point: (x, y),
+        filter,
+        is_scroll,
+        is_shielding,
+        child_occluded,
+    } = ctx;
+    let NodePaintGeom {
+        clip_state,
+        eff_transform,
+        world_rect,
+        eff_paint,
+    } = geom;
     if !point_inside_clip(x, y, clip_state) {
         return child_occluded.map(PointerHit::Occluded);
     }
