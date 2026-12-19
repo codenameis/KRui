@@ -2,8 +2,8 @@
 
 pub(crate) use super::restyle_sync::{
     compute_dom_element_state, flush_pending_restyle, notify_children_mutation_inner,
-    notify_selector_state_change, sync_node_attrs_to_stylo, sync_node_text_to_stylo,
-    sync_stylo_children_for_container, sync_viewport_and_flush_restyle,
+    notify_selector_state_change, notify_single_node_selector_state, sync_node_attrs_to_stylo,
+    sync_node_text_to_stylo, sync_stylo_children_for_container, sync_viewport_and_flush_restyle,
 };
 
 use crate::view_tree::node::{resolve_tag_semantic_role, ElementNode};

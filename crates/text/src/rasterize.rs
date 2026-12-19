@@ -278,6 +278,7 @@ pub(crate) fn shape_cosmic_runs_inner(
         &mut visited,
         &mut out,
     );
+    ctx.maybe_reset_swash_cache();
     (out, strut_meta, merged_line_meta, glyph_count)
 }
 
@@ -539,19 +540,7 @@ pub(crate) fn rasterize_single_cosmic_glyph(
             (span_index, cs, ce, glyph_color),
         ));
     }
-    let decoded_and_place = if !active_vars.is_empty() {
-        let font = ctx.font_system.get_font(physical.cache_key.font_id)?;
-        let img =
-            rasterize_variable_glyph(&mut ctx.scale_ctx, &font, physical.cache_key, &active_vars)?;
-        (decode_swash_image(&img), img.placement)
-    } else {
-        let img = ctx
-            .swash_cache
-            .get_image(&mut ctx.font_system, physical.cache_key)
-            .as_ref()?;
-        (decode_swash_image(img), img.placement)
-    };
-    let (decoded, placement) = decoded_and_place;
+    let (decoded, placement) = decode_cached_cosmic_glyph(ctx, physical.cache_key, &active_vars)?;
     let (w, h) = (placement.width, placement.height);
     if w == 0 || h == 0 {
         return None;
@@ -572,4 +561,54 @@ pub(crate) fn rasterize_single_cosmic_glyph(
         alpha_mask: decoded.alpha_mask,
         color_rgba: decoded.color_rgba,
     })
+}
+
+fn decode_cached_cosmic_glyph(
+    ctx: &mut FontContext,
+    cache_key: cosmic_text::CacheKey,
+    active_vars: &[crate::font_var_raster::ResolvedAxisSetting],
+) -> Option<(DecodedGlyphBitmap, swash::zeno::Placement)> {
+    let bitmap_key = crate::font_stacks::GlyphBitmapKey::from_physical(cache_key, active_vars);
+    if let Some(cached) = ctx.glyph_bitmap_cache.get_and_touch(&bitmap_key) {
+        return Some((cached.bitmap, cached.placement));
+    }
+    let decoded_and_place = if !active_vars.is_empty() {
+        let font = ctx.font_system.get_font(cache_key.font_id)?;
+        let img = rasterize_variable_glyph(&mut ctx.scale_ctx, &font, cache_key, active_vars)?;
+        (decode_swash_image(&img), img.placement)
+    } else {
+        ctx.swash_rasterize_ops = ctx.swash_rasterize_ops.wrapping_add(1);
+        let img = ctx
+            .swash_cache
+            .get_image(&mut ctx.font_system, cache_key)
+            .as_ref()?;
+        (decode_swash_image(img), img.placement)
+    };
+    ctx.glyph_bitmap_cache.insert(
+        bitmap_key,
+        crate::font_stacks::CachedDecodedGlyph {
+            bitmap: decoded_and_place.0.clone(),
+            placement: decoded_and_place.1,
+        },
+    );
+    Some(decoded_and_place)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::TextEngine;
+    use krui_style::TextStyle;
+    use std::sync::Arc;
+
+    #[test]
+    fn glyph_bitmap_interning_shares_arc_across_paragraphs() {
+        let mut engine = TextEngine::new_isolated();
+        let style = TextStyle::default();
+        let a = engine.shape_styled_text("Hello KRui", &style, None, 1.0);
+        let b = engine.shape_styled_text("Hello World", &style, None, 1.0);
+        let ga = a.glyphs.first().expect("first glyph A");
+        let gb = b.glyphs.first().expect("first glyph B");
+        assert!(Arc::ptr_eq(&ga.alpha_mask, &gb.alpha_mask));
+        assert!(engine.with_font_context(|ctx| ctx.glyph_bitmap_cache.len() > 0));
+    }
 }

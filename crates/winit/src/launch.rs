@@ -73,6 +73,7 @@ pub fn run_app_window_with_options<H: WindowEventHooks>(
     let start_hidden = options.start_hidden;
     let mut host = StandardWindowHost {
         base_title: title.to_string(),
+        last_window_title: title.to_string(),
         session,
         hooks,
         options,
@@ -108,6 +109,8 @@ pub fn run_app_window_with_options<H: WindowEventHooks>(
         last_hot_reload_check: now,
         #[cfg(all(feature = "preview", debug_assertions))]
         hot_reloader,
+        #[cfg(all(feature = "preview", debug_assertions))]
+        preview_decor_state: crate::window_loop::host::PreviewDecorState::Clean,
     };
     let _ = event_loop.run_app(&mut host);
     host.tray_host = None;

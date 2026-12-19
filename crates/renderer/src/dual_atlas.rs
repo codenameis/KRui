@@ -3,9 +3,7 @@
 
 mod page;
 
-use page::{
-    blit_mask_r8, blit_premultiplied_rgba, fnv1a_glyph_hash, upload_layer_rows, AtlasLayerPage,
-};
+use page::{fnv1a_glyph_hash, upload_layer_rows, AtlasLayerPage};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -142,12 +140,12 @@ impl DualGlyphAtlas {
         }
     }
 
-    /// Total CPU backing buffer bytes currently allocated across mask and color pages.
+    /// Total CPU backing + pending tile buffer bytes currently allocated across mask and color pages.
     pub fn allocated_cpu_bytes(&self) -> usize {
         self.mask_pages
             .iter()
             .chain(self.color_pages.iter())
-            .map(|p| p.pixels.len())
+            .map(AtlasLayerPage::cpu_bytes)
             .sum()
     }
 
@@ -223,13 +221,8 @@ impl DualGlyphAtlas {
             let Some((gx, gy)) = page.try_allocate(w, h) else {
                 continue;
             };
-            page.ensure_allocated();
+            page.pack_glyph_pixels((gx, gy), (w, h), is_color, raw_bytes);
             page.last_used_epoch = self.epoch;
-            if is_color {
-                blit_premultiplied_rgba(&mut page.pixels, gx, gy, w, h, raw_bytes);
-            } else {
-                blit_mask_r8(&mut page.pixels, gx, gy, w, h, raw_bytes);
-            }
             let inv = 1.0 / DUAL_ATLAS_SIZE as f32;
             let slot = GlyphSlot {
                 uv: [

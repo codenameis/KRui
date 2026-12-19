@@ -3,7 +3,7 @@
 use super::tiny_skia_prim::{eval_inset_shadow_cov, eval_outer_shadow_cov, SkiaBoxEffectCtx};
 use krui_style::BoxShadow;
 
-const MAX_SHADOW_CACHE_ENTRIES: usize = 16;
+const MAX_SHADOW_CACHE_ENTRIES: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ShadowCacheKey {
@@ -37,6 +37,10 @@ pub(super) struct ShadowPatchCache {
 }
 
 impl ShadowPatchCache {
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
     pub(super) fn try_draw_cached(
         &mut self,
         dst: &mut tiny_skia::Pixmap,

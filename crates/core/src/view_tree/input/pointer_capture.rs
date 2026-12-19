@@ -497,20 +497,89 @@ pub(crate) fn set_hovered_node_and_notify(
     let old_chain = collect_hover_chain(inner, prev);
     let new_chain = collect_hover_chain(inner, new_hover);
     inner.interaction.set_hovered_node(new_hover);
-    for &nid in old_chain.iter().chain(new_chain.iter()) {
-        if !(old_chain.contains(&nid) && new_chain.contains(&nid)) {
+    if old_chain.len() < 64 && new_chain.len() < 64 {
+        let common_suffix = old_chain
+            .iter()
+            .rev()
+            .zip(new_chain.iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let old_diff = &old_chain[..old_chain.len() - common_suffix];
+        let new_diff = &new_chain[..new_chain.len() - common_suffix];
+        for &nid in old_diff.iter().chain(new_diff.iter()) {
             crate::view_tree::transitions::commit_node_transitions_from_style(inner, nid, None);
         }
-    }
-    for &nid in &old_chain {
-        if !new_chain.contains(&nid) {
-            crate::view_tree::sync::notify_selector_state_change(inner, nid);
+        for &nid in old_diff.iter().chain(new_diff.iter()) {
+            let _ = crate::view_tree::sync::notify_single_node_selector_state(inner, nid);
         }
-    }
-    for &nid in &new_chain {
-        if !old_chain.contains(&nid) {
-            crate::view_tree::sync::notify_selector_state_change(inner, nid);
+    } else {
+        for &nid in old_chain.iter().chain(new_chain.iter()) {
+            if !(old_chain.contains(&nid) && new_chain.contains(&nid)) {
+                crate::view_tree::transitions::commit_node_transitions_from_style(inner, nid, None);
+            }
+        }
+        for &nid in &old_chain {
+            if !new_chain.contains(&nid) {
+                crate::view_tree::sync::notify_selector_state_change(inner, nid);
+            }
+        }
+        for &nid in &new_chain {
+            if !old_chain.contains(&nid) {
+                crate::view_tree::sync::notify_selector_state_change(inner, nid);
+            }
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::scene::PaintScene;
+    use crate::view_tree::ViewTree;
+
+    #[test]
+    fn hover_diff_updates_divergent_sibling_branches_and_preserves_shared_ancestors() {
+        let mut tree = ViewTree::new();
+        tree.add_author_stylesheet(
+            r#"
+            .root { display: flex; gap: 10px; background-color: #101010; }
+            .root:hover { background-color: #202020; }
+            .btn { width: 80px; height: 40px; background-color: #303030; }
+            .btn:hover { background-color: #909090; }
+            "#,
+        );
+        let root = tree.create_element_node(None, "div", None, None, false, false, false, false);
+        tree.set_element_classes(root, &["root"]);
+        let left =
+            tree.create_element_node(Some(root), "button", None, None, true, false, false, false);
+        tree.set_element_classes(left, &["btn"]);
+        let right =
+            tree.create_element_node(Some(root), "button", None, None, true, false, false, false);
+        tree.set_element_classes(right, &["btn"]);
+
+        let mut scene = PaintScene::new(300, 120, krui_style::Color::BLACK);
+        let _ = tree.build_paint_scene_with_damage_into(300, 120, &mut scene);
+
+        assert!(tree.dispatch_pointer_move(20.0, 20.0));
+        let _ = tree.build_paint_scene_with_damage_into(300, 120, &mut scene);
+        assert!(tree.dispatch_pointer_move(110.0, 20.0));
+        let _ = tree.build_paint_scene_with_damage_into(300, 120, &mut scene);
+        let inner = tree.inner.borrow();
+        assert_eq!(inner.interaction.hovered_node(), Some(right));
+        assert!(inner
+            .node(root)
+            .unwrap()
+            .last_stylo_state
+            .intersects(krui_css_engine::DomElementState::HOVER));
+        assert!(inner
+            .node(right)
+            .unwrap()
+            .last_stylo_state
+            .intersects(krui_css_engine::DomElementState::HOVER));
+        assert!(!inner
+            .node(left)
+            .unwrap()
+            .last_stylo_state
+            .intersects(krui_css_engine::DomElementState::HOVER));
+    }
 }

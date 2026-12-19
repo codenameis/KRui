@@ -84,8 +84,45 @@ impl CssEngine {
                     self.mark_detached_neighbors(parent_opt, prev_sib, next_sib);
                 }
             }
+            CssDomMutation::ReplaceChildren { parent, children } => {
+                self.apply_replace_children_mutation(parent, &children);
+            }
             _ => {}
         }
+    }
+
+    fn apply_replace_children_mutation(&mut self, parent: CssNodeId, children: &[CssNodeId]) {
+        let Some(p_idx) = self.dom.resolve_live(parent) else {
+            return;
+        };
+        let (prev_empty, now_empty, linked) =
+            self.dom.replace_children(p_idx, children, &self.atoms);
+        self.restyle.ensure_capacity(self.dom.slots.len());
+        for c_idx in linked {
+            crate::restyle::mark_subtree_dirty(
+                &mut self.dom,
+                &mut self.restyle.has_dirty_descendant,
+                c_idx,
+            );
+        }
+        if prev_empty != now_empty {
+            if self.rules.selector_deps.uses_empty() {
+                mark_single_node_dirty(
+                    &mut self.dom,
+                    &mut self.restyle.has_dirty_descendant,
+                    p_idx,
+                );
+            }
+            if self.rules.selector_deps.sibling_deps.tracks_empty() {
+                mark_next_siblings_dirty(
+                    &mut self.dom,
+                    &mut self.restyle.has_dirty_descendant,
+                    p_idx,
+                );
+            }
+        }
+        self.invalidate_parent_has_scope(p_idx);
+        self.restyle.mark_single(&mut self.dom, p_idx);
     }
 
     fn mark_detached_neighbors(
@@ -120,23 +157,28 @@ impl CssEngine {
                 }
             }
             if deps.uses_has() {
-                if self.dom.slots.get(p as usize).is_some_and(|s| {
-                    s.is_alive()
-                        && s.is_element()
-                        && deps.has_deps.anchor_might_match(
-                            s.tag,
-                            s.id_attr(),
-                            self.dom.slot_classes(p),
-                        )
-                }) {
-                    crate::restyle::mark_subtree_dirty(&mut self.dom, has_dirty, p);
-                    if deps.has_deps.anchor_has_sibling_after() {
-                        mark_next_siblings_dirty(&mut self.dom, has_dirty, p);
-                    }
-                }
-                mark_has_anchors(&mut self.dom, has_dirty, &self.rules, p);
+                self.invalidate_parent_has_scope(p);
             }
         }
+    }
+
+    fn invalidate_parent_has_scope(&mut self, p_idx: u32) {
+        if !self.rules.selector_deps.uses_has() {
+            return;
+        }
+        let has_deps = &self.rules.selector_deps.has_deps;
+        let has_dirty = &mut self.restyle.has_dirty_descendant;
+        if self.dom.slots.get(p_idx as usize).is_some_and(|s| {
+            s.is_alive()
+                && s.is_element()
+                && has_deps.anchor_might_match(s.tag, s.id_attr(), self.dom.slot_classes(p_idx))
+        }) {
+            crate::restyle::mark_subtree_dirty(&mut self.dom, has_dirty, p_idx);
+            if has_deps.anchor_has_sibling_after() {
+                mark_next_siblings_dirty(&mut self.dom, has_dirty, p_idx);
+            }
+        }
+        mark_has_anchors(&mut self.dom, has_dirty, &self.rules, p_idx);
     }
 
     pub(super) fn apply_attr_mutation(&mut self, mutation: CssDomMutation) {

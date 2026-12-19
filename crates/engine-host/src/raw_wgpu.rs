@@ -78,7 +78,12 @@ impl RawWgpuViewport {
     ) -> Self {
         config.width = config.width.max(1);
         config.height = config.height.max(1);
-        config.sample_count = normalize_sample_count(config.sample_count);
+        let requested_samples = if gpu.memory_budget().is_low_memory {
+            1
+        } else {
+            config.sample_count
+        };
+        config.sample_count = normalize_sample_count(requested_samples);
         let targets = allocate_viewport_targets(gpu.device(), &config);
         gpu.register_external_texture(texture_id, &targets.color_view);
         Self {

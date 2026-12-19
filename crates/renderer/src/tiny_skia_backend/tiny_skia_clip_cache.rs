@@ -5,7 +5,7 @@ use super::tiny_skia_prim::build_skia_round_rect_4;
 use crate::radii::effective_radii_4;
 use krui_layout::LayoutRect;
 
-const MAX_CACHED_CLIP_MASKS: usize = 16;
+const MAX_CACHED_CLIP_MASKS: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ClipMaskKey {
@@ -33,6 +33,10 @@ pub(super) struct ClipMaskCache {
 impl ClipMaskCache {
     pub fn stats(&self) -> (u64, u64) {
         (self.hits, self.allocations)
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
     }
 
     pub fn get_or_build_4(
@@ -113,6 +117,27 @@ impl ClipMaskCache {
         self.allocations += 1;
         tiny_skia::Mask::new(w, h)
     }
+}
+
+/// Returns `true` when `clip` has zero corner radii and pixel-aligned edges so integer
+/// bounding-box clamping matches mask clipping with zero `Mask` allocation.
+pub(super) fn is_axis_aligned_rect_clip(
+    clip: LayoutRect,
+    clip_radius: f32,
+    clip_radii: [f32; 4],
+    scale: f32,
+) -> bool {
+    let radii = effective_radii_4(clip_radius, clip_radii).map(|r| (r * scale).max(0.0));
+    if radii.iter().any(|&r| r > 0.05) {
+        return false;
+    }
+    let edges = [
+        clip.x * scale,
+        clip.y * scale,
+        (clip.x + clip.width) * scale,
+        (clip.y + clip.height) * scale,
+    ];
+    edges.iter().all(|e| (e - e.round()).abs() <= 0.05)
 }
 
 /// Returns `true` when `box_aabb_phys` could partially overlap any clipped boundary or rounded corner.

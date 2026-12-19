@@ -146,7 +146,7 @@ pub fn paint_differs_on_mask(from: &PaintStyle, to: &PaintStyle, mask: Transitio
                 || from.bg_position != to.bg_position))
 }
 
-fn lerp_opt_linear(
+pub fn lerp_opt_linear(
     a: Option<LinearGradient>,
     b: Option<LinearGradient>,
     t: f32,
@@ -201,7 +201,7 @@ fn lerp_opt_linear(
     }
 }
 
-fn lerp_opt_radial(
+pub fn lerp_opt_radial(
     a: Option<RadialGradient>,
     b: Option<RadialGradient>,
     t: f32,

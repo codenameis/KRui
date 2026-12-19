@@ -35,15 +35,13 @@ pub(super) fn render_canvas_batch_skia(
         return (0, 0);
     }
     let base_tx = scale_tx * (transform * Affine2::translation(viewport.x, viewport.y));
-    let base_mask = mask_cache
-        .get_or_build_4(
-            (pixmap.width(), pixmap.height()),
-            clip,
-            clip_radius,
-            clip_radii,
-            scale,
-        )
-        .cloned();
+    let base_mask = mask_cache.get_or_build_4(
+        (pixmap.width(), pixmap.height()),
+        clip,
+        clip_radius,
+        clip_radii,
+        scale,
+    );
     render_canvas_with_base_mask(pixmap, base_tx, opacity, base_mask, commands);
     (commands.len() * 8, commands.len() * 12)
 }
@@ -75,14 +73,18 @@ fn render_canvas_with_base_mask(
     pixmap: &mut tiny_skia::Pixmap,
     base_tx: Affine2,
     opacity: f32,
-    base_mask: Option<tiny_skia::Mask>,
+    base_mask: Option<&tiny_skia::Mask>,
     commands: &[CanvasCommand],
 ) {
     let mut local_tx = Affine2::IDENTITY;
-    let mut clip_stack: Vec<Option<tiny_skia::Mask>> = vec![base_mask];
+    // [Perf Why]: Borrow `base_mask` directly so icons without `PushClip` avoid a 1MB Mask clone.
+    let mut pushed_clips: Vec<Option<tiny_skia::Mask>> = Vec::new();
     for cmd in commands {
         let eff_skia_tx = to_skia_transform(base_tx * local_tx);
-        let active_mask = clip_stack.last().and_then(|m| m.as_ref());
+        let active_mask = match pushed_clips.last() {
+            Some(top) => top.as_ref(),
+            None => base_mask,
+        };
         match cmd {
             CanvasCommand::SetTransform(m) => local_tx = *m,
             CanvasCommand::PushClip {
@@ -96,12 +98,10 @@ fn render_canvas_with_base_mask(
                     *fill_rule,
                     eff_skia_tx,
                 );
-                clip_stack.push(next_mask);
+                pushed_clips.push(next_mask);
             }
             CanvasCommand::PopClip => {
-                if clip_stack.len() > 1 {
-                    clip_stack.pop();
-                }
+                pushed_clips.pop();
             }
             CanvasCommand::FillGradient {
                 segments,

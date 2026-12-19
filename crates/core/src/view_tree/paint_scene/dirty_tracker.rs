@@ -8,6 +8,7 @@ use crate::view_tree::paint_scene::damage_tracker::DamageTracker;
 use crate::view_tree::paint_scene::retained_cache::{RetainedPaintCache, SubtreeEnvKey};
 use crate::view_tree::paint_scene::slot_patch::{
     PaintSlot, PaintSlotRecord, PaintSlotTable, ScrollContainerRecord, ScrollContainerSlot,
+    SlotPatchCommit,
 };
 use crate::view_tree::NodeId;
 use krui_layout::LayoutRect;
@@ -75,6 +76,10 @@ impl DirtyTracker {
         self.subtree_visual_bounds.clear();
         self.unseeded_transition_nodes.clear();
         self.deferred_redraw_delay = None;
+    }
+
+    pub(crate) fn set_memory_budget(&mut self, budget: crate::scene::ResolvedMemoryBudget) {
+        self.retained_cache.set_memory_budget(budget);
     }
 
     #[inline]
@@ -353,7 +358,7 @@ impl DirtyTracker {
     pub(crate) fn commit_spliced_slots(
         &mut self,
         splices: &[(usize, usize, usize)],
-        updated: &[(NodeId, usize, usize, DamageRect)],
+        updated: &[SlotPatchCommit],
         scene: &PaintScene,
         scale: f32,
     ) {
@@ -420,6 +425,12 @@ impl DirtyTracker {
     #[inline]
     pub(crate) fn record_culled_subtree(&mut self) {
         self.perf_stats.culled_subtrees += 1;
+        self.retained_cache.mark_current_capture_unreusable();
+    }
+
+    #[inline]
+    pub(crate) const fn culled_subtrees_count(&self) -> u64 {
+        self.perf_stats.culled_subtrees
     }
 
     #[inline]

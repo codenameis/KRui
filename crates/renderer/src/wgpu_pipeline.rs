@@ -23,18 +23,107 @@ const CANVAS_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
     },
 ];
 
-/// Compiled SDF quad, `<canvas>`, and Wave 4 hardware stencil pipelines for a `TextureFormat`.
+const LEAN_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 12] = [
+    wgpu::VertexAttribute {
+        offset: 0,
+        shader_location: 0,
+        format: wgpu::VertexFormat::Float32x4,
+    },
+    wgpu::VertexAttribute {
+        offset: 16,
+        shader_location: 1,
+        format: wgpu::VertexFormat::Float32x4,
+    },
+    wgpu::VertexAttribute {
+        offset: 32,
+        shader_location: 2,
+        format: wgpu::VertexFormat::Float32x4,
+    },
+    wgpu::VertexAttribute {
+        offset: 48,
+        shader_location: 3,
+        format: wgpu::VertexFormat::Float32x4,
+    },
+    wgpu::VertexAttribute {
+        offset: 64,
+        shader_location: 4,
+        format: wgpu::VertexFormat::Float32x4,
+    },
+    wgpu::VertexAttribute {
+        offset: 80,
+        shader_location: 5,
+        format: wgpu::VertexFormat::Float32x4,
+    },
+    wgpu::VertexAttribute {
+        offset: 96,
+        shader_location: 6,
+        format: wgpu::VertexFormat::Float32x4,
+    },
+    wgpu::VertexAttribute {
+        offset: 144,
+        shader_location: 9,
+        format: wgpu::VertexFormat::Float32x4,
+    },
+    wgpu::VertexAttribute {
+        offset: 176,
+        shader_location: 11,
+        format: wgpu::VertexFormat::Float32x4,
+    },
+    wgpu::VertexAttribute {
+        offset: 192,
+        shader_location: 12,
+        format: wgpu::VertexFormat::Uint32x4,
+    },
+    wgpu::VertexAttribute {
+        offset: 208,
+        shader_location: 13,
+        format: wgpu::VertexFormat::Float32x4,
+    },
+    wgpu::VertexAttribute {
+        offset: 224,
+        shader_location: 14,
+        format: wgpu::VertexFormat::Float32x4,
+    },
+];
+
+/// Compiled lean core SDF, lazy full-effects SDF, `<canvas>`, and Wave 4 hardware stencil pipelines.
 ///
-/// Only `sdf_pipeline` compiles eagerly at startup; `<canvas>` and stencil-clip pipelines are
-/// compiled lazily on first use via `OnceLock`.
+/// Only `lean_pipeline` compiles eagerly at startup; full uber-shader `effects_pipeline`,
+/// `<canvas>`, and stencil-clip pipelines compile lazily on first use via `OnceLock`.
 pub(crate) struct FormatPipelines {
     target_format: wgpu::TextureFormat,
-    pub sdf_pipeline: wgpu::RenderPipeline,
+    pub lean_pipeline: wgpu::RenderPipeline,
+    effects_pipeline: OnceLock<wgpu::RenderPipeline>,
     canvas_pipeline: OnceLock<wgpu::RenderPipeline>,
     stencil_pipelines: OnceLock<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
 }
 
 impl FormatPipelines {
+    pub(crate) fn effects_pipeline(
+        &self,
+        device: &wgpu::Device,
+        effects_shader: &wgpu::ShaderModule,
+        layout: &wgpu::PipelineLayout,
+    ) -> &wgpu::RenderPipeline {
+        self.effects_pipeline.get_or_init(|| {
+            let sdf_fs = if self.target_format.has_srgb_suffix() {
+                "fs_main_srgb"
+            } else {
+                "fs_main"
+            };
+            create_premul_pipeline(
+                device,
+                effects_shader,
+                layout,
+                self.target_format,
+                "vs_main",
+                sdf_fs,
+                sdf_vbuf_layout(),
+                None,
+                wgpu::ColorWrites::ALL,
+            )
+        })
+    }
     pub(crate) fn canvas_pipeline(
         &self,
         device: &wgpu::Device,
@@ -276,7 +365,9 @@ fn create_array_texture(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
         texture_binding_view_dimension: None,
     })
@@ -313,6 +404,14 @@ pub(crate) fn create_dummy_aux_bind_group(
     (tex, bg)
 }
 
+fn lean_vbuf_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<SdfQuadInstance>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &LEAN_INSTANCE_ATTRIBUTES,
+    }
+}
+
 fn sdf_vbuf_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<SdfQuadInstance>() as wgpu::BufferAddress,
@@ -331,28 +430,29 @@ fn canvas_vbuf_layout() -> wgpu::VertexBufferLayout<'static> {
 
 pub(crate) fn compile_format_pipelines(
     device: &wgpu::Device,
-    shader: &wgpu::ShaderModule,
+    lean_shader: &wgpu::ShaderModule,
     layout: &wgpu::PipelineLayout,
     target_format: wgpu::TextureFormat,
 ) -> FormatPipelines {
-    let sdf_fs = if target_format.has_srgb_suffix() {
-        "fs_main_srgb"
+    let lean_fs = if target_format.has_srgb_suffix() {
+        "fs_lean_srgb"
     } else {
-        "fs_main"
+        "fs_lean"
     };
     FormatPipelines {
         target_format,
-        sdf_pipeline: create_premul_pipeline(
+        lean_pipeline: create_premul_pipeline(
             device,
-            shader,
+            lean_shader,
             layout,
             target_format,
-            "vs_main",
-            sdf_fs,
-            sdf_vbuf_layout(),
+            "vs_lean",
+            lean_fs,
+            lean_vbuf_layout(),
             None,
             wgpu::ColorWrites::ALL,
         ),
+        effects_pipeline: OnceLock::new(),
         canvas_pipeline: OnceLock::new(),
         stencil_pipelines: OnceLock::new(),
     }

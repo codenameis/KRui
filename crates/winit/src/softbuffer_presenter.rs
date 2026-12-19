@@ -104,6 +104,11 @@ impl SoftbufferPresenter {
         }
     }
 
+    /// Releases cached clip/shadow masks and excess layer buffers when idle.
+    pub fn trim_idle_resources(&mut self) {
+        self.renderer.trim_idle_resources();
+    }
+
     /// Rasterizes `scene` on the CPU via `TinySkiaRenderer`, converts RGBA8 pixels into `0x00RRGGBB`,
     /// and presents the buffer to the native OS window.
     pub fn present_scene(&mut self, scene: &PaintScene) -> Option<FrameRenderStats> {
@@ -317,9 +322,10 @@ impl DesktopWindowPresenter {
     }
 
     pub(crate) fn trim_idle_resources(&mut self) {
-        #[cfg(feature = "gpu")]
-        if let Self::Wgpu(p) = self {
-            p.trim_idle_resources();
+        match self {
+            #[cfg(feature = "gpu")]
+            Self::Wgpu(p) => p.trim_idle_resources(),
+            Self::Softbuffer(p) => p.trim_idle_resources(),
         }
     }
 

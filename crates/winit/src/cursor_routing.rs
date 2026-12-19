@@ -71,6 +71,12 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         self.request_redraw_only();
     }
 
+    pub(crate) fn drain_async_tasks_after_input(&mut self) {
+        self.session.reactive_session.enter(|| {
+            let _ = krui_signals::poll_async_tasks();
+        });
+    }
+
     #[inline]
     pub(crate) fn request_redraw_only(&self) {
         if let Some(win) = &self.window {
@@ -302,12 +308,15 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
                 self.hooks
                     .on_mouse_wheel(&mut self.session, mx, my, dy, self.mods)
             }) {
+                self.drain_async_tasks_after_input();
                 self.apply_hook_effect(Some(hook_effect));
                 return;
             }
             let mods = self.mods;
             let tree = &mut self.session.tree;
-            if rs.enter(|| tree.dispatch_wheel(mx, my, dx, dy, mods)) {
+            let wheel_changed = rs.enter(|| tree.dispatch_wheel(mx, my, dx, dy, mods));
+            self.drain_async_tasks_after_input();
+            if wheel_changed {
                 if let Some(win) = &self.window {
                     win.request_redraw();
                 }
@@ -368,6 +377,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         }
         let (hook_pos, consumed) = self.try_route_button_to_hook(code, pressed);
         if consumed {
+            self.drain_async_tasks_after_input();
             return;
         }
         if code == 0 {
@@ -386,6 +396,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             self.session.reactive_session.enter(|| {
                 let _ = tree.dispatch_pointer_button(mx, my, ptr_btn, pressed, mods, timestamp_ms);
             });
+            self.drain_async_tasks_after_input();
             let tick_effect = self.hooks.on_tick(&mut self.session);
             self.apply_hook_effect(tick_effect);
             self.sync_window_cursor_and_pointer_lock();
@@ -410,6 +421,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
                     timestamp_ms,
                 );
             });
+            self.drain_async_tasks_after_input();
             let tick_effect = self.hooks.on_tick(&mut self.session);
             self.apply_hook_effect(tick_effect);
             self.sync_and_redraw();
@@ -435,6 +447,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
                 tree.end_pointer_drag();
             }
         });
+        self.drain_async_tasks_after_input();
         let tick_effect = self.hooks.on_tick(&mut self.session);
         self.apply_hook_effect(tick_effect);
         self.sync_and_redraw();
@@ -487,6 +500,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         self.session.reactive_session.enter(|| {
             let _ = tree.dispatch_touch(clock, touch.id, phase, mx, my, dt);
         });
+        self.drain_async_tasks_after_input();
         let tick_effect = self.hooks.on_tick(&mut self.session);
         self.apply_hook_effect(tick_effect);
         self.request_redraw_only();

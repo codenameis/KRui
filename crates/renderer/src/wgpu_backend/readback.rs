@@ -46,12 +46,12 @@ pub(super) fn ensure_offscreen_target_ref<'t>(
         let alloc_w = if exact_size {
             vw
         } else {
-            ((vw + 255) & !255).clamp(vw, max_dim)
+            ((vw + 63) & !63).clamp(vw, max_dim)
         };
         let alloc_h = if exact_size {
             vh
         } else {
-            ((vh + 255) & !255).clamp(vh, max_dim)
+            ((vh + 63) & !63).clamp(vh, max_dim)
         };
         let target = create_offscreen_color_target(context.device(), alloc_w, alloc_h);
         *backing_size = (alloc_w, alloc_h);

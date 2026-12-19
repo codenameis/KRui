@@ -4,8 +4,9 @@ pub use crate::easing::{LinearCurveRef, LinearStop, StepPosition, TransitionCurv
 use crate::transition_clauses::TransitionExtraClauses;
 use crate::transition_layout::{layout_property_bit, LayoutTransitionMask};
 pub use crate::transition_lerp::{
-    apply_masked_lerp, interpolate_paint, lerp_color, lerp_f32, lerp_opt_shadow, lerp_transform,
-    paint_differs_on_mask, sample_paint_clauses, solve_cubic_bezier,
+    apply_masked_lerp, interpolate_paint, lerp_color, lerp_f32, lerp_opt_linear, lerp_opt_radial,
+    lerp_opt_shadow, lerp_transform, paint_differs_on_mask, sample_paint_clauses,
+    solve_cubic_bezier,
 };
 
 /// Bitmask of visual `PaintStyle` properties eligible for zero-relayout transitions.

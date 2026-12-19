@@ -132,6 +132,8 @@ impl ViewTree {
         let budget = crate::scene::MemoryBudgetProfile::Auto.resolve();
         let mut style = style_bridge::style_state::StyleSyncState::new();
         style.set_lowering_cache_limit(budget.max_lowering_cache_entries);
+        let mut dirty = paint_scene::dirty_tracker::DirtyTracker::default();
+        dirty.set_memory_budget(budget);
         Self {
             inner: Rc::new(RefCell::new(ViewTreeInner {
                 dom: dom::dom_store::DomStore::new_with_text_layout_cap(
@@ -142,7 +144,7 @@ impl ViewTree {
                 a11y_engine: AccessibilityEngine::new(),
                 interaction: input::interaction_state::InteractionState::default(),
                 style,
-                dirty: paint_scene::dirty_tracker::DirtyTracker::default(),
+                dirty,
                 #[cfg(any(feature = "preview", feature = "studio-host"))]
                 preview_registry: None,
             })),
@@ -162,6 +164,7 @@ impl ViewTree {
         inner
             .style
             .set_lowering_cache_limit(budget.max_lowering_cache_entries);
+        inner.dirty.set_memory_budget(budget);
     }
 
     /// Returns the in-memory byte size of a single core `ElementNode` slot.

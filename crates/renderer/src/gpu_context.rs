@@ -4,15 +4,15 @@
 mod backend_select;
 
 use crate::blur_pass::BlurPipelineShared;
-use crate::dual_atlas::DualGlyphAtlas;
+use crate::dual_atlas::{DualGlyphAtlas, DUAL_ATLAS_SIZE};
 use crate::image_cache::{ExternalTextureRegistry, ImageGpuCache};
 use crate::wgpu_pipeline::{
     compile_format_pipelines, create_atlas_bind_group_layout, create_aux_bind_group_layout,
     create_color_atlas_texture, create_dual_atlas_bind_group, create_dual_atlas_sampler,
     create_dummy_aux_bind_group, create_mask_atlas_texture, AtlasTextureViewSpec, FormatPipelines,
 };
-use backend_select::candidate_single_backends;
 pub(crate) use backend_select::resolve_gpu_power_preference;
+use backend_select::{candidate_single_backends, request_adapter_device, resolve_adapter_budget};
 use krui_core::{DecodedImage, ExternalTextureId, MemoryBudgetProfile, ResolvedMemoryBudget};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -40,15 +40,27 @@ impl SharedGpuAtlas {
         let need_color = self.packer.active_color_layers();
         let mut rebuilt = false;
         if need_mask > self.mask_gpu_layers {
-            self.mask_tex = create_mask_atlas_texture(device, need_mask);
+            let new_tex = create_mask_atlas_texture(device, need_mask);
+            self.mask_tex = grow_atlas_array_texture(
+                device,
+                queue,
+                &self.mask_tex,
+                self.mask_gpu_layers,
+                new_tex,
+            );
             self.mask_gpu_layers = need_mask;
-            self.packer.mark_allocated_layers_dirty(false);
             rebuilt = true;
         }
         if need_color > self.color_gpu_layers {
-            self.color_tex = create_color_atlas_texture(device, need_color);
+            let new_tex = create_color_atlas_texture(device, need_color);
+            self.color_tex = grow_atlas_array_texture(
+                device,
+                queue,
+                &self.color_tex,
+                self.color_gpu_layers,
+                new_tex,
+            );
             self.color_gpu_layers = need_color;
-            self.packer.mark_allocated_layers_dirty(true);
             rebuilt = true;
         }
         if rebuilt {
@@ -79,7 +91,8 @@ pub struct GpuContext {
     adapter: Option<wgpu::Adapter>,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    shader: wgpu::ShaderModule,
+    lean_shader: wgpu::ShaderModule,
+    effects_shader: OnceLock<wgpu::ShaderModule>,
     pipeline_layout: wgpu::PipelineLayout,
     pub(crate) atlas_bgl: wgpu::BindGroupLayout,
     budget: ResolvedMemoryBudget,
@@ -230,9 +243,9 @@ impl GpuContext {
         ));
         packer.upload_dirty_pages(&queue, &mask_tex, &color_tex);
         let (dummy_tex, dummy_bg) = create_dummy_aux_bind_group(&device, &aux_bgl);
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("KRui Phase4 SDF Uber-Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+        let lean_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("KRui Lean Core SDF Shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shader_lean.wgsl").into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("KRui SDF PipelineLayout"),
@@ -247,7 +260,8 @@ impl GpuContext {
             adapter,
             device,
             queue,
-            shader,
+            lean_shader,
+            effects_shader: OnceLock::new(),
             pipeline_layout,
             atlas_bgl,
             budget,
@@ -296,8 +310,22 @@ impl GpuContext {
         &self.queue
     }
 
+    pub(crate) fn lean_shader(&self) -> &wgpu::ShaderModule {
+        &self.lean_shader
+    }
+
+    pub(crate) fn effects_shader(&self) -> &wgpu::ShaderModule {
+        self.effects_shader.get_or_init(|| {
+            self.device
+                .create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("KRui Phase4 SDF Uber-Shader"),
+                    source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+                })
+        })
+    }
+
     pub(crate) fn shader(&self) -> &wgpu::ShaderModule {
-        &self.shader
+        self.effects_shader()
     }
 
     pub(crate) fn pipeline_layout(&self) -> &wgpu::PipelineLayout {
@@ -325,7 +353,7 @@ impl GpuContext {
         }
         let compiled = Arc::new(compile_format_pipelines(
             &self.device,
-            &self.shader,
+            self.lean_shader(),
             &self.pipeline_layout,
             format,
         ));
@@ -366,37 +394,91 @@ pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, 
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn resolve_adapter_budget(
-    profile: MemoryBudgetProfile,
-    adapter: Option<&wgpu::Adapter>,
-) -> ResolvedMemoryBudget {
-    let mut budget = profile.resolve();
-    if matches!(profile, MemoryBudgetProfile::Auto)
-        && MemoryBudgetProfile::env_override() != Some(false)
-    {
-        if let Some(ad) = adapter {
-            let info = ad.get_info();
-            let limits = ad.limits();
-            if matches!(info.device_type, wgpu::DeviceType::Cpu)
-                || limits.max_texture_array_layers < 8
-            {
-                budget = ResolvedMemoryBudget::LOW_MEMORY;
-            }
-        }
+fn grow_atlas_array_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    old_tex: &wgpu::Texture,
+    old_layers: u32,
+    new_tex: wgpu::Texture,
+) -> wgpu::Texture {
+    if old_layers > 0 {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("KRui DualAtlas GPU Copy"),
+        });
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: old_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: &new_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: DUAL_ATLAS_SIZE,
+                height: DUAL_ATLAS_SIZE,
+                depth_or_array_layers: old_layers,
+            },
+        );
+        queue.submit(std::iter::once(encoder.finish()));
     }
-    budget
+    new_tex
 }
 
-fn request_adapter_device(adapter: &wgpu::Adapter) -> Option<(wgpu::Device, wgpu::Queue)> {
-    let required_limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
-    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("KRui Shared wgpu Device"),
-        required_features: wgpu::Features::empty(),
-        required_limits,
-        memory_hints: wgpu::MemoryHints::Manual {
-            suballocated_device_memory_block_size: (2 * 1024 * 1024)..(4 * 1024 * 1024),
-        },
-        ..Default::default()
-    }))
-    .ok()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gpu_resident_dual_atlas_releases_cpu_backing_after_upload() {
+        let Some(gpu) = GpuContext::try_new() else {
+            return;
+        };
+        {
+            let mut atlas = lock_unpoisoned(&gpu.atlas);
+            assert_eq!(atlas.packer.active_mask_layers(), 1);
+            assert_eq!(atlas.packer.allocated_cpu_bytes(), 0);
+            atlas
+                .packer
+                .try_pack_glyph(9001, 4, 4, false, &[200_u8; 16])
+                .expect("pack mask glyph");
+            assert_eq!(atlas.packer.allocated_cpu_bytes(), 16);
+            let _ = atlas.sync_and_upload(gpu.device(), gpu.queue(), &gpu.atlas_bgl);
+            assert_eq!(atlas.packer.allocated_cpu_bytes(), 0);
+            assert_eq!(atlas.packer.active_mask_layers(), 1);
+
+            atlas
+                .packer
+                .try_pack_glyph(9002, 4, 4, true, &[255_u8; 64])
+                .expect("pack first color glyph");
+            assert_eq!(atlas.packer.active_color_layers(), 1);
+            let _ = atlas.sync_and_upload(gpu.device(), gpu.queue(), &gpu.atlas_bgl);
+            assert_eq!(atlas.packer.allocated_cpu_bytes(), 0);
+
+            atlas
+                .packer
+                .try_pack_glyph(9003, 4, 4, true, &[180_u8; 64])
+                .expect("pack second color glyph via pending tile");
+            assert_eq!(atlas.packer.allocated_cpu_bytes(), 64);
+            let _ = atlas.sync_and_upload(gpu.device(), gpu.queue(), &gpu.atlas_bgl);
+            assert_eq!(atlas.packer.allocated_cpu_bytes(), 0);
+            assert_eq!(atlas.packer.active_color_layers(), 1);
+        }
+    }
+
+    #[test]
+    fn lean_shader_keeps_effects_shader_uninitialized_until_needed() {
+        let Some(gpu) = GpuContext::try_new() else {
+            return;
+        };
+        assert!(gpu.effects_shader.get().is_none());
+        let _pipes = gpu.pipelines_for(wgpu::TextureFormat::Rgba8Unorm);
+        assert!(gpu.effects_shader.get().is_none());
+        let _fx = gpu.effects_shader();
+        assert!(gpu.effects_shader.get().is_some());
+    }
 }

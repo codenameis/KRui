@@ -63,6 +63,32 @@ pub fn select_present_mode(
     .unwrap_or(wgpu::PresentMode::Fifo)
 }
 
+pub(crate) fn select_present_mode_for_backend(
+    available: &[wgpu::PresentMode],
+    pacing: FramePacingMode,
+    backend: wgpu::Backend,
+) -> wgpu::PresentMode {
+    // [Perf Why]: On Windows, Vulkan FIFO triggers NVIDIA's DXGI interop layer,
+    // loading D3D12+DComp DLLs alongside Vulkan (+50..84 MB WS). Mailbox keeps
+    // native Vulkan WSI while winit WaitUntil(monitor_interval) paces DisplayNative.
+    #[cfg(target_os = "windows")]
+    if backend == wgpu::Backend::Vulkan && pacing == FramePacingMode::DisplayNative {
+        let pick = [
+            wgpu::PresentMode::Mailbox,
+            wgpu::PresentMode::AutoVsync,
+            wgpu::PresentMode::Fifo,
+        ]
+        .into_iter()
+        .find(|mode| available.contains(mode));
+        if let Some(mode) = pick {
+            return mode;
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = backend;
+    select_present_mode(available, pacing)
+}
+
 impl WindowSurfacePresenter {
     /// Creates a new `WindowSurfacePresenter` (default `PowerPreference::HighPerformance`, overridable via `KRUI_GPU_PREFERENCE`).
     pub fn try_new(
@@ -184,7 +210,11 @@ impl WindowSurfacePresenter {
             return;
         };
         let caps = self.surface.get_capabilities(adapter);
-        let next = select_present_mode(&caps.present_modes, pacing);
+        let next = select_present_mode_for_backend(
+            &caps.present_modes,
+            pacing,
+            adapter.get_info().backend,
+        );
         if self.config.present_mode != next {
             self.config.present_mode = next;
             self.surface.configure(self.context.device(), &self.config);
@@ -242,12 +272,12 @@ impl WindowSurfacePresenter {
     /// Releases transient offscreen targets and pooled scratch buffers while idle.
     pub fn trim_idle_resources(&mut self) {
         self.resources.trim_idle_resources(self.context.device());
-        if !self.composed_valid {
-            if let Some(old) = self.composed_target.take() {
-                old.destroy();
-                let _ = self.context.device().poll(wgpu::PollType::Poll);
-            }
+        if let Some(old) = self.composed_target.take() {
+            old.destroy();
+            let _ = self.context.device().poll(wgpu::PollType::Poll);
         }
+        self.composed_valid = false;
+        self.last_composed_clear = None;
     }
 
     fn ensure_composed_target_ref<'t>(
@@ -255,9 +285,9 @@ impl WindowSurfacePresenter {
         (composed_valid, last_composed_clear): (&mut bool, &mut Option<Color>),
         resources: &mut WgpuFrameResources,
         context: &GpuContext,
-        (vw, vh): (u32, u32),
+        (vw, vh, target_format): (u32, u32, wgpu::TextureFormat),
     ) -> &'t OffscreenLayerTarget {
-        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let format = target_format.remove_srgb_suffix();
         if composed_target
             .as_ref()
             .is_some_and(|t| t.size != (vw, vh) || t.format != format)
@@ -335,7 +365,7 @@ impl WindowSurfacePresenter {
             (&mut self.composed_valid, &mut self.last_composed_clear),
             &mut self.resources,
             &self.context,
-            (vw, vh),
+            (vw, vh, self.config.format),
         );
         let plan = plan_damage_render(
             scene,
@@ -492,7 +522,11 @@ fn build_surface_config(
         .copied()
         .find(|f| !f.has_srgb_suffix())
         .or_else(|| caps.formats.first().copied())?;
-    let present_mode = select_present_mode(&caps.present_modes, pacing_mode);
+    let present_mode = select_present_mode_for_backend(
+        &caps.present_modes,
+        pacing_mode,
+        adapter.get_info().backend,
+    );
     let mut usage = if caps.usages.contains(wgpu::TextureUsages::TEXTURE_BINDING) {
         wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING
     } else {
@@ -514,7 +548,7 @@ fn build_surface_config(
             .copied()
             .unwrap_or(wgpu::CompositeAlphaMode::Auto),
         view_formats: vec![],
-        desired_maximum_frame_latency: 2,
+        desired_maximum_frame_latency: 1,
     })
 }
 
@@ -541,5 +575,54 @@ fn acquire_surface_texture(
             }
         }
         wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backend_present_mode_uses_mailbox_for_windows_vulkan_display_native() {
+        let all = [
+            wgpu::PresentMode::Fifo,
+            wgpu::PresentMode::AutoVsync,
+            wgpu::PresentMode::Mailbox,
+        ];
+        #[cfg(target_os = "windows")]
+        assert_eq!(
+            select_present_mode_for_backend(
+                &all,
+                FramePacingMode::DisplayNative,
+                wgpu::Backend::Vulkan
+            ),
+            wgpu::PresentMode::Mailbox
+        );
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(
+            select_present_mode_for_backend(
+                &all,
+                FramePacingMode::DisplayNative,
+                wgpu::Backend::Vulkan
+            ),
+            wgpu::PresentMode::AutoVsync
+        );
+        assert_eq!(
+            select_present_mode_for_backend(
+                &all,
+                FramePacingMode::DisplayNative,
+                wgpu::Backend::Dx12
+            ),
+            wgpu::PresentMode::AutoVsync
+        );
+        let vsync_only = [wgpu::PresentMode::Fifo, wgpu::PresentMode::AutoVsync];
+        assert_eq!(
+            select_present_mode_for_backend(
+                &vsync_only,
+                FramePacingMode::DisplayNative,
+                wgpu::Backend::Vulkan
+            ),
+            wgpu::PresentMode::AutoVsync
+        );
     }
 }

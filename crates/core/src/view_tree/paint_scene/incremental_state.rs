@@ -282,7 +282,6 @@ pub(crate) fn finalize_stylo_node_dirty(
     if paint_only_eligible
         && prev_sc == next_sc
         && prev_group_op == next_group_op
-        && !inner.dom.sparse().active_transitions.contains_key(&vid)
         && !inner.style.has_keyframe_node(vid)
     {
         inner.mark_node_paint_only_dirty(vid);

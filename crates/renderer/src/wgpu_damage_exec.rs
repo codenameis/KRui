@@ -132,7 +132,8 @@ pub(crate) fn composite_scene_damaged(
             &mut agg_stats,
         );
     }
-    res.layer_pool.trim_idle(4);
+    res.layer_pool
+        .trim_idle(crate::wgpu_compositor::idle_layer_pool_cap(ctx));
     let _ = build_wgpu_frame_stats(max_cmds, skipped, &agg_stats);
     FrameRenderStats {
         backend_kind: ActiveBackendKind::Wgpu,

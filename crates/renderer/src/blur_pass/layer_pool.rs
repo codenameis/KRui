@@ -26,10 +26,14 @@ impl OffscreenLayerTarget {
     }
 }
 
+const IDLE_LAYER_EVICT_FRAMES: u8 = 16;
+
 /// Pool of reusable offscreen layer textures for nested `PushLayer`/`PopLayer` scopes.
 #[derive(Default)]
 pub(crate) struct LayerTargetPool {
     pub layers: Vec<OffscreenLayerTarget>,
+    idle_frames: Vec<u8>,
+    used_this_frame: usize,
 }
 
 impl LayerTargetPool {
@@ -41,6 +45,7 @@ impl LayerTargetPool {
         size: (u32, u32),
         format: wgpu::TextureFormat,
     ) {
+        self.used_this_frame = self.used_this_frame.max(count);
         if let Some(first_mismatch) = self
             .layers
             .iter()
@@ -50,6 +55,7 @@ impl LayerTargetPool {
             for old in self.layers.drain(first_mismatch..) {
                 old.destroy();
             }
+            self.idle_frames.drain(first_mismatch..);
             let _ = device.poll(wgpu::PollType::Poll);
         }
         while self.layers.len() < count {
@@ -69,14 +75,61 @@ impl LayerTargetPool {
                 aux_bg,
                 blur_src_bg: None,
             });
+            self.idle_frames.push(0);
         }
     }
 
     pub fn trim_idle(&mut self, max_idle_count: usize) {
-        if self.layers.len() > max_idle_count {
-            for old in self.layers.drain(max_idle_count..) {
+        self.idle_frames.resize(self.layers.len(), 0);
+        for (idx, age) in self.idle_frames.iter_mut().enumerate() {
+            *age = if idx < self.used_this_frame {
+                0
+            } else {
+                age.saturating_add(1)
+            };
+        }
+        self.used_this_frame = 0;
+        while self.layers.len() > max_idle_count
+            && self.idle_frames.last().copied().unwrap_or(0) >= IDLE_LAYER_EVICT_FRAMES
+        {
+            self.idle_frames.pop();
+            if let Some(old) = self.layers.pop() {
                 old.destroy();
             }
         }
+    }
+
+    pub fn clear(&mut self) {
+        for old in self.layers.drain(..) {
+            old.destroy();
+        }
+        self.idle_frames.clear();
+        self.used_this_frame = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpu_context::GpuContext;
+
+    #[test]
+    fn trim_idle_preserves_recently_used_layers_until_hysteresis_elapses() {
+        let Some(gpu) = GpuContext::try_new() else {
+            return;
+        };
+        let mut pool = LayerTargetPool::default();
+        let fmt = wgpu::TextureFormat::Rgba8Unorm;
+        pool.ensure_count(gpu.device(), &gpu.aux_bgl, 2, (64, 64), fmt);
+        pool.trim_idle(1);
+        assert_eq!(pool.layers.len(), 2);
+        for _ in 0..(IDLE_LAYER_EVICT_FRAMES - 1) {
+            pool.trim_idle(1);
+            assert_eq!(pool.layers.len(), 2);
+        }
+        pool.trim_idle(1);
+        assert_eq!(pool.layers.len(), 1);
+        pool.clear();
+        assert!(pool.layers.is_empty());
     }
 }

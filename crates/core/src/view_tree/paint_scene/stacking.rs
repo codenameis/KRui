@@ -17,8 +17,8 @@ use crate::view_tree::clip_path_resolve::resolve_clip_path;
 use crate::view_tree::clip_shape::{compute_child_clip_layer, ClipState, LocalClipLayer};
 use crate::view_tree::node::ElementNode;
 use crate::view_tree::paint::{
-    emit_node_self_box_primitives, emit_node_self_content_primitives, prepare_node_paint_frame,
-    NodePaintFrame,
+    emit_node_self_box_primitives, emit_node_self_content_primitives,
+    node_has_indicator_or_replaced_content, prepare_node_paint_frame, NodePaintFrame,
 };
 use crate::view_tree::semantics::is_node_semantically_hidden;
 use crate::view_tree::{NodeId, ViewTreeInner};
@@ -53,9 +53,9 @@ pub(crate) struct StackEnv {
     pub(super) clip: ClipState,
     pub(super) hoisted_clip: Option<HoistedClipWrap>,
     pub(super) affine: Affine2,
-    pub(super) opacity: f32,
+    pub(crate) opacity: f32,
     pub(super) inherited_color: Option<Color>,
-    pub(super) parent_is_flex_or_grid: bool,
+    pub(crate) parent_is_flex_or_grid: bool,
     pub(super) scene_flags: SceneFastFlags,
     pub(super) parent_3d: Option<Mat4>,
 }
@@ -268,12 +268,14 @@ pub(super) fn emit_stacking_context(
     let Some(mut frame) = prepare_node_paint_frame(inner, node_id, &env, is_top_layer) else {
         if track_cache {
             let _ = inner.dirty.pop_capture_scope();
+            inner.dirty.remove_cached_node(node_id);
         }
         return;
     };
     if !emit_sc_prepared_body(inner, &mut frame, env, is_top_layer, start_len, scene) {
         if track_cache {
             let _ = inner.dirty.pop_capture_scope();
+            inner.dirty.remove_cached_node(node_id);
         }
         return;
     }
@@ -315,27 +317,65 @@ fn emit_sc_prepared_body(
     if frame.self_visible {
         emit_node_self_box_primitives(frame, scene);
     }
+    let self_end_len = scene.primitives.len();
     if frame.child_len == 0 {
         if frame.self_visible {
             emit_node_self_content_primitives(inner, frame, scene);
         }
         if !is_top_layer && !pushed_layer {
+            let end_len = scene.primitives.len();
             crate::view_tree::paint_scene::retained_cache::record_node_slot_if_active(
                 inner,
                 frame,
                 &env,
-                (start_len, scene.primitives.len()),
-                true,
+                crate::view_tree::paint_scene::retained_cache::NodeSlotSpan {
+                    start_len,
+                    self_end_len: end_len,
+                    end_len,
+                    is_sc: true,
+                    self_includes_content: true,
+                },
                 scene,
             );
         }
     } else {
-        emit_sc_clipped_body(inner, frame, env, child_3d, start_len, scene);
+        let culled_before = inner.dirty.culled_subtrees_count();
+        let slot_eligible = emit_sc_clipped_body(inner, frame, env, child_3d, start_len, scene);
+        if !is_top_layer
+            && !pushed_layer
+            && slot_eligible
+            && inner.dirty.culled_subtrees_count() == culled_before
+            && !crate::view_tree::semantics::is_node_semantically_hidden(inner, frame.node_id)
+            && !sc_container_has_own_content(inner, frame)
+        {
+            crate::view_tree::paint_scene::retained_cache::record_node_slot_if_active(
+                inner,
+                frame,
+                &env,
+                crate::view_tree::paint_scene::retained_cache::NodeSlotSpan {
+                    start_len,
+                    self_end_len,
+                    end_len: scene.primitives.len(),
+                    is_sc: true,
+                    self_includes_content: false,
+                },
+                scene,
+            );
+        }
     }
     if pushed_layer {
         scene.primitives.push(DrawPrimitive::PopLayer);
     }
     true
+}
+
+fn sc_container_has_own_content(inner: &ViewTreeInner, frame: &NodePaintFrame) -> bool {
+    let leading_before = inner
+        .node(frame.node_id)
+        .and_then(|n| n.children.first().copied())
+        .is_some_and(|c| crate::view_tree::pointer_vars::is_pseudo_before_node(inner, c));
+    let (has_text, _, _) = frame.flags;
+    leading_before || has_text || node_has_indicator_or_replaced_content(inner, frame)
 }
 
 fn emit_sc_clipped_body(
@@ -345,7 +385,7 @@ fn emit_sc_clipped_body(
     child_3d: Option<Mat4>,
     start_len: usize,
     scene: &mut PaintScene,
-) {
+) -> bool {
     let (is_scroll, clips_self) = node_is_scroll_and_clip(&frame.layout);
     let next_scroll = if is_scroll {
         (
@@ -387,9 +427,9 @@ fn emit_sc_clipped_body(
         scene_flags: env.scene_flags,
         parent_3d: child_3d,
     };
-    if env.scene_flags.any_neg_z
-        && sc_has_negative_z_descendant(inner, frame.node_id, child_env.parent_is_flex_or_grid)
-    {
+    let has_neg_z = env.scene_flags.any_neg_z
+        && sc_has_negative_z_descendant(inner, frame.node_id, child_env.parent_is_flex_or_grid);
+    if has_neg_z {
         defer::emit_sc_body_deferred(inner, frame, child_env, scene);
     } else {
         direct::emit_sc_body_direct(inner, frame, child_env, scene);
@@ -402,4 +442,5 @@ fn emit_sc_clipped_body(
             inner, frame, next_clip, local_clip, start_len, scene,
         );
     }
+    !is_scroll && local_clip.is_none() && !has_neg_z
 }

@@ -1,59 +1,14 @@
-//! Fast selective Windows font loader with prefix filtering and on-demand full-DB fallback.
+//! Fast selective Windows font loader with minimal core boot and on-demand family fallback.
 
+use crate::font_presets::{env_full_system_fonts_enabled, is_font_file_extension};
 use cosmic_text::fontdb;
 use std::path::{Path, PathBuf};
 
 const MIN_CORE_FACES: usize = 4;
 
-const CORE_WINDOWS_FONT_PREFIXES: &[&str] = &[
-    "sego",
-    "segui",
-    "malgun",
-    "consola",
-    "cascadia",
-    "arial",
-    "georgia",
-    "times",
-    "cambria",
-    "yugoth",
-    "msyh",
-    "batang",
-    "calibri",
-    "verdana",
-    "trebuc",
-    "cour",
-    "tahoma",
-    "pretendard",
-    "inter",
-    "roboto",
-    "noto",
-    "nanum",
-    "d2coding",
-    "jetbrains",
-    "meiryo",
-    "simsun",
-    "simhei",
-    "mingliu",
-    "gulim",
-    "dotum",
+const CORE_WINDOWS_FONT_STEMS: &[&str] = &[
+    "segoeui", "segoeuib", "segoeuii", "seguiemj", "seguisym", "malgun", "consola", "consolas",
 ];
-
-const FONT_EXTENSIONS: &[&str] = &["ttf", "otf", "ttc", "otc"];
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FontScanSet {
-    CoreOnly,
-    RemainingOnly,
-}
-
-fn env_flag_enabled(name: &str) -> bool {
-    std::env::var(name).is_ok_and(|raw| {
-        matches!(
-            raw.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        )
-    })
-}
 
 fn windows_font_directories() -> Vec<PathBuf> {
     let mut dirs = Vec::with_capacity(2);
@@ -72,21 +27,15 @@ fn windows_font_directories() -> Vec<PathBuf> {
 }
 
 fn is_core_windows_font_file(path: &Path) -> Option<bool> {
-    let name = path.file_name()?.to_str()?;
-    let (stem, ext) = name.rsplit_once('.')?;
-    let ext_low = ext.to_ascii_lowercase();
-    if !FONT_EXTENSIONS.contains(&ext_low.as_str()) {
-        return None;
-    }
+    let (stem, _) = is_font_file_extension(path)?;
     let stem_low = stem.to_ascii_lowercase();
-    let is_core = CORE_WINDOWS_FONT_PREFIXES
-        .iter()
-        .any(|prefix| stem_low.starts_with(prefix));
+    let is_core = CORE_WINDOWS_FONT_STEMS.contains(&stem_low.as_str());
     Some(is_core)
 }
 
-fn scan_windows_font_files(scan_set: FontScanSet) -> Vec<PathBuf> {
-    let mut out = Vec::new();
+fn partition_windows_font_files() -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut core = Vec::new();
+    let mut remaining = Vec::new();
     for dir in windows_font_directories() {
         let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
@@ -99,12 +48,14 @@ fn scan_windows_font_files(scan_set: FontScanSet) -> Vec<PathBuf> {
             let Some(is_core) = is_core_windows_font_file(&path) else {
                 continue;
             };
-            if (scan_set == FontScanSet::CoreOnly) == is_core {
-                out.push(path);
+            if is_core {
+                core.push(path);
+            } else {
+                remaining.push(path);
             }
         }
     }
-    out
+    (core, remaining)
 }
 
 fn pick_loaded_family(db: &fontdb::Database, candidates: &[&str]) -> Option<String> {
@@ -118,8 +69,8 @@ fn pick_loaded_family(db: &fontdb::Database, candidates: &[&str]) -> Option<Stri
 
 fn configure_core_generic_families(db: &mut fontdb::Database) {
     let sans = pick_loaded_family(db, &["Segoe UI", "Arial"]);
-    let serif = pick_loaded_family(db, &["Times New Roman", "Georgia"]);
-    let mono = pick_loaded_family(db, &["Consolas", "Courier New"]);
+    let serif = pick_loaded_family(db, &["Times New Roman", "Georgia", "Segoe UI"]);
+    let mono = pick_loaded_family(db, &["Consolas", "Cascadia Mono", "Courier New"]);
     if let Some(sans) = sans {
         db.set_sans_serif_family(sans);
     }
@@ -131,30 +82,24 @@ fn configure_core_generic_families(db: &mut fontdb::Database) {
     }
 }
 
-/// Loads core UI/CJK/Serif/Mono/Emoji fonts on Windows unless `KRUI_FULL_SYSTEM_FONTS=1`,
-/// returning `(db, loaded_all_system_fonts)`.
-pub(crate) fn load_core_windows_font_db() -> (fontdb::Database, bool) {
+/// Loads minimal core Windows fonts on boot unless `KRUI_FULL_SYSTEM_FONTS=1`,
+/// returning `(db, loaded_all_system_fonts, deferred_remaining_paths)`.
+pub(crate) fn load_core_windows_font_db() -> (fontdb::Database, bool, Vec<PathBuf>) {
     let mut db = fontdb::Database::new();
-    if env_flag_enabled("KRUI_FULL_SYSTEM_FONTS") {
+    if env_full_system_fonts_enabled() {
         db.load_system_fonts();
-        return (db, true);
+        return (db, true, Vec::new());
     }
-    for path in scan_windows_font_files(FontScanSet::CoreOnly) {
+    let (core_paths, remaining_paths) = partition_windows_font_files();
+    for path in core_paths {
         let _ = db.load_font_file(&path);
     }
     if db.faces().count() < MIN_CORE_FACES {
         db.load_system_fonts();
-        return (db, true);
+        return (db, true, Vec::new());
     }
     configure_core_generic_families(&mut db);
-    (db, false)
-}
-
-/// Loads remaining non-core Windows system font files on demand after initial fast boot.
-pub(crate) fn load_remaining_windows_fonts(db: &mut fontdb::Database) {
-    for path in scan_windows_font_files(FontScanSet::RemainingOnly) {
-        let _ = db.load_font_file(&path);
-    }
+    (db, false, remaining_paths)
 }
 
 #[cfg(test)]
@@ -188,5 +133,29 @@ mod tests {
             Some(false)
         );
         assert_eq!(is_core_windows_font_file(Path::new("notes.txt")), None);
+    }
+
+    #[test]
+    fn windows_font_exact_stem_filter_defers_heavy_variants_and_script_fonts() {
+        assert_eq!(
+            is_core_windows_font_file(Path::new("malgunbd.ttf")),
+            Some(false)
+        );
+        assert_eq!(
+            is_core_windows_font_file(Path::new("SegUIVar.ttf")),
+            Some(false)
+        );
+        assert_eq!(
+            is_core_windows_font_file(Path::new("segoepr.ttf")),
+            Some(false)
+        );
+        assert_eq!(
+            is_core_windows_font_file(Path::new("CascadiaCode.ttf")),
+            Some(false)
+        );
+        assert_eq!(
+            is_core_windows_font_file(Path::new("yugothr.ttc")),
+            Some(false)
+        );
     }
 }

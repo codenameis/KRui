@@ -13,7 +13,13 @@ use frame_resources::{
 };
 use krui_core::{DrawPrimitive, FrameRenderStats, GpuResourceLimits, PaintScene};
 
-const IDLE_LAYER_POOL_CAP: usize = 4;
+pub(crate) fn idle_layer_pool_cap(ctx: &GpuContext) -> usize {
+    if ctx.memory_budget().is_low_memory {
+        0
+    } else {
+        1
+    }
+}
 
 impl WgpuFrameResources {
     #[expect(
@@ -108,7 +114,7 @@ impl WgpuFrameResources {
             use_sc,
             SegmentSubmitPhase::Final,
         );
-        self.layer_pool.trim_idle(IDLE_LAYER_POOL_CAP);
+        self.layer_pool.trim_idle(idle_layer_pool_cap(ctx));
         build_wgpu_frame_stats(max_cmds, skipped, &stats)
     }
 

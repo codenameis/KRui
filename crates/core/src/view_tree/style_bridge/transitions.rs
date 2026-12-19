@@ -2,11 +2,13 @@
 //! `color`, `border-*`, `box-shadow`, `backdrop-filter`, `outline*`, gradients) plus unified
 //! W3C per-property slot reversing and delay/wake timing inside `ViewTree`.
 
+mod channels;
+mod timing;
+
+use self::channels::{sync_paint_slot, TransitionChannelValue};
+pub(crate) use self::timing::SlotTiming;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
-use krui_style::{
-    apply_masked_lerp, paint_differs_on_mask, CompiledStyle, PaintStyle, TransitionClause,
-    TransitionCurve, TransitionMask,
-};
+use krui_style::{CompiledStyle, PaintStyle, TransitionClause, TransitionMask};
 use std::rc::Rc;
 
 const PAINT_BITS: [u16; 11] = [
@@ -23,99 +25,34 @@ const PAINT_BITS: [u16; 11] = [
     TransitionMask::RADIAL_GRADIENT,
 ];
 
-/// Shared W3C per-property slot timing + reversing shortening state.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SlotTiming {
-    pub(crate) duration_ms: f32,
-    pub(crate) delay_ms: i32,
-    pub(crate) curve: TransitionCurve,
-    pub(crate) shortening_factor: f32,
-    pub(crate) elapsed_ms: f32,
-}
-
-impl SlotTiming {
-    pub(crate) fn new(duration_ms: u16, delay_ms: i32, curve: TransitionCurve) -> Self {
-        Self {
-            duration_ms: duration_ms as f32,
-            delay_ms,
-            curve,
-            shortening_factor: 1.0,
-            elapsed_ms: 0.0,
-        }
-    }
-
-    #[inline]
-    pub(crate) fn effective_duration(self) -> f32 {
-        (self.duration_ms * self.shortening_factor).max(0.0)
-    }
-
-    #[inline]
-    pub(crate) fn effective_delay(self) -> f32 {
-        if self.delay_ms < 0 {
-            (self.delay_ms as f32) * self.shortening_factor
-        } else {
-            self.delay_ms as f32
-        }
-    }
-
-    #[inline]
-    pub(crate) fn is_in_delay(self) -> bool {
-        self.delay_ms > 0 && self.elapsed_ms < self.delay_ms as f32
-    }
-
-    #[inline]
-    pub(crate) fn remaining_delay_ms(self) -> f32 {
-        (self.effective_delay() - self.elapsed_ms).max(0.0)
-    }
-
-    #[inline]
-    pub(crate) fn is_finished(self) -> bool {
-        self.elapsed_ms + 1e-3 >= (self.effective_delay() + self.effective_duration()).max(0.0)
-    }
-
-    pub(crate) fn raw_and_eased(self) -> (f32, f32) {
-        let del = self.effective_delay();
-        let dur = self.effective_duration();
-        if self.elapsed_ms <= del {
-            return (0.0, 0.0);
-        }
-        if dur <= 1e-3 {
-            return (1.0, 1.0);
-        }
-        let raw = ((self.elapsed_ms - del) / dur).clamp(0.0, 1.0);
-        let eased = if raw >= 1.0 {
-            1.0
-        } else {
-            self.curve.sample(raw)
-        };
-        (raw, eased)
-    }
-
-    pub(crate) fn reversed(
-        self,
-        new_clause_dur_ms: u16,
-        new_delay_ms: i32,
-        new_curve: TransitionCurve,
-    ) -> Self {
-        let (_, v) = self.raw_and_eased();
-        let next_f = (v * self.shortening_factor + (1.0 - self.shortening_factor)).clamp(0.0, 1.0);
-        Self {
-            duration_ms: new_clause_dur_ms as f32,
-            delay_ms: new_delay_ms,
-            curve: new_curve,
-            shortening_factor: next_f,
-            elapsed_ms: 0.0,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RunningPaintSlot {
     pub(crate) bit: u16,
-    pub(crate) from: PaintStyle,
-    pub(crate) to: PaintStyle,
-    pub(crate) reversing_adjusted_start: PaintStyle,
+    pub(crate) from: TransitionChannelValue,
+    pub(crate) to: TransitionChannelValue,
+    pub(crate) reversing_adjusted_start: TransitionChannelValue,
     pub(crate) timing: SlotTiming,
+}
+
+impl RunningPaintSlot {
+    pub(crate) fn from_paint(
+        bit: u16,
+        from: &PaintStyle,
+        to: &PaintStyle,
+        reversing_adjusted_start: &PaintStyle,
+        timing: SlotTiming,
+    ) -> Self {
+        Self {
+            bit,
+            from: TransitionChannelValue::extract(from, bit),
+            to: TransitionChannelValue::extract(to, bit),
+            reversing_adjusted_start: TransitionChannelValue::extract(
+                reversing_adjusted_start,
+                bit,
+            ),
+            timing,
+        }
+    }
 }
 
 /// Active per-node compositor paint transition slots.
@@ -130,13 +67,7 @@ impl ActivePaintTransition {
         let mut out = self.latest_target;
         for slot in &self.slots {
             let (_, eased) = slot.timing.raw_and_eased();
-            apply_masked_lerp(
-                &slot.from,
-                &slot.to,
-                TransitionMask(slot.bit),
-                eased,
-                &mut out,
-            );
+            slot.from.lerp(slot.to, eased).apply_to(&mut out);
         }
         out
     }
@@ -155,59 +86,6 @@ pub(crate) fn find_paint_clause(
         .rev()
         .find(|c| (c.mask.0 & bit) != 0)
         .copied()
-}
-
-fn sync_paint_slot(
-    slots: &mut Vec<RunningPaintSlot>,
-    bit: u16,
-    prev_target: &PaintStyle,
-    new_target: &PaintStyle,
-    cl: Option<TransitionClause>,
-) {
-    let mask = TransitionMask(bit);
-    let existing_idx = slots.iter().position(|s| s.bit == bit);
-    let Some(cl) = cl.filter(|c| c.duration_ms > 0 || c.delay_ms > 0) else {
-        if let Some(i) = existing_idx {
-            slots.remove(i);
-        }
-        return;
-    };
-    if let Some(idx) = existing_idx {
-        let old = slots[idx];
-        if !paint_differs_on_mask(&old.to, new_target, mask) {
-            return;
-        }
-        let (_, eased) = old.timing.raw_and_eased();
-        let mut cur = old.to;
-        apply_masked_lerp(&old.from, &old.to, mask, eased, &mut cur);
-        if !paint_differs_on_mask(&old.reversing_adjusted_start, new_target, mask) {
-            slots[idx] = RunningPaintSlot {
-                bit,
-                from: cur,
-                to: *new_target,
-                reversing_adjusted_start: old.to,
-                timing: old.timing.reversed(cl.duration_ms, cl.delay_ms, cl.curve),
-            };
-        } else {
-            slots[idx] = RunningPaintSlot {
-                bit,
-                from: cur,
-                to: *new_target,
-                reversing_adjusted_start: *prev_target,
-                timing: SlotTiming::new(cl.duration_ms, cl.delay_ms, cl.curve),
-            };
-        }
-        return;
-    }
-    if paint_differs_on_mask(prev_target, new_target, mask) {
-        slots.push(RunningPaintSlot {
-            bit,
-            from: *prev_target,
-            to: *new_target,
-            reversing_adjusted_start: *prev_target,
-            timing: SlotTiming::new(cl.duration_ms, cl.delay_ms, cl.curve),
-        });
-    }
 }
 
 /// Seeds initial baselines once after initial layout/mount so children inside `opacity: 0` or
@@ -395,26 +273,30 @@ impl ViewTree {
             return 0;
         }
         let mut finished = Vec::new();
-        let mut paint_progressed = false;
+        let mut progressed_nodes = Vec::new();
         for (&id, tr) in inner.dom.active_paint_transitions_iter_mut() {
+            let mut node_progressed = false;
             for slot in &mut tr.slots {
                 let was_delay = slot.timing.is_in_delay();
                 slot.timing.elapsed_ms += dt_ms;
                 if !(was_delay && slot.timing.is_in_delay()) {
-                    paint_progressed = true;
+                    node_progressed = true;
                 }
             }
             tr.slots.retain(|s| !s.timing.is_finished());
             if tr.is_finished() {
                 finished.push(id);
+                node_progressed = true;
+            }
+            if node_progressed {
+                progressed_nodes.push(id);
             }
         }
         for id in finished {
-            paint_progressed = true;
             inner.dom.remove_active_paint_transition(id);
         }
-        if paint_progressed {
-            inner.mark_dirty();
+        for id in progressed_nodes {
+            mark_progressed_transition_node(&mut inner, id);
         }
         let layout_count =
             crate::view_tree::transitions_layout::tick_layout_transitions(&mut inner, dt_ms);
@@ -509,4 +391,24 @@ impl ViewTree {
     pub fn animations_paused(&self) -> bool {
         self.inner.borrow().style.animations_paused()
     }
+}
+
+fn mark_progressed_transition_node(inner: &mut ViewTreeInner, nid: NodeId) {
+    if let Some(slot) = inner.dirty.paint_slot(nid) {
+        if let Some(node) = inner.node(nid).filter(|n| n.alive() && !n.is_anchor()) {
+            let eff = inner.active_transition_paint(nid, node.style.paint);
+            let role = crate::view_tree::stacking::StackingNodeRole::for_child(
+                slot.env.parent_is_flex_or_grid,
+            );
+            let now_sc = crate::view_tree::stacking::creates_stacking_context(node, &eff, role);
+            let prev_group_op = slot.mode.self_only() && slot.base_opacity < 0.999;
+            let next_group_op =
+                slot.mode.self_only() && (slot.env.opacity * eff.opacity).clamp(0.0, 1.0) < 0.999;
+            if now_sc == slot.mode.is_sc() && !prev_group_op && !next_group_op {
+                inner.mark_node_paint_only_dirty(nid);
+                return;
+            }
+        }
+    }
+    inner.mark_node_structure_dirty(nid);
 }

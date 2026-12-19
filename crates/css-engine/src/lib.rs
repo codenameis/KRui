@@ -254,6 +254,11 @@ pub enum CssDomMutation {
         child: CssNodeId,
         before: Option<CssNodeId>,
     },
+    /// Replaces all children of `parent` with `children` in a single `O(K)` structural batch.
+    ReplaceChildren {
+        parent: CssNodeId,
+        children: Vec<CssNodeId>,
+    },
     /// Temporarily detaches `node` from its parent without disposing slots.
     DetachNode(CssNodeId),
     /// Recursively detaches `node` and recycles its entire subtree into the slot free list.

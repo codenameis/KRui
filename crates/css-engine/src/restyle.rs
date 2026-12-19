@@ -25,7 +25,7 @@ use krui_style::DEFAULT_FONT_SIZE_PX;
 use lowering_cache::LoweringCacheInner;
 pub(super) use pseudos::sync_pseudo_paint_fields;
 use pseudos::{compute_child_blockify, node_has_element_children, RestyleFlags, RestylePassCtx};
-use sharing::StyleSharingCache;
+use sharing::{AncestorCascadeHints, StyleSharingCache};
 use smallvec::SmallVec;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -151,7 +151,13 @@ impl RestyleStore {
                 text_slot_cache: HashMap::new(),
                 vars_only_cache: HashMap::new(),
             };
-            self.restyle_subtree(&mut ctx, root_idx, None, base_flags);
+            self.restyle_subtree(
+                &mut ctx,
+                root_idx,
+                None,
+                AncestorCascadeHints::default(),
+                base_flags,
+            );
             if let Some(st) = self
                 .computed
                 .get(root_idx as usize)
@@ -182,7 +188,13 @@ impl RestyleStore {
                 text_slot_cache: HashMap::new(),
                 vars_only_cache: HashMap::new(),
             };
-            self.restyle_subtree(&mut ctx, idx, None, base_flags);
+            self.restyle_subtree(
+                &mut ctx,
+                idx,
+                None,
+                AncestorCascadeHints::default(),
+                base_flags,
+            );
         }
         report
     }
@@ -236,6 +248,7 @@ impl RestyleStore {
         ctx: &mut RestylePassCtx<'_, '_>,
         node_idx: u32,
         parent_style: Option<&Rc<ComputedNodeStyle>>,
+        ancestor_hints: AncestorCascadeHints,
         flags: RestyleFlags,
     ) {
         let idx = node_idx as usize;
@@ -298,7 +311,7 @@ impl RestyleStore {
             }
             (next, false, true, false)
         } else if self_dirty {
-            self.recompute_element_slot(ctx, node_idx, parent_style, flags)
+            self.recompute_element_slot(ctx, node_idx, parent_style, ancestor_hints, flags)
         } else {
             (
                 self.computed[idx].clone(),
@@ -313,10 +326,12 @@ impl RestyleStore {
             .with_parent_inh(inh_changed)
             .with_parent_vars_only(vars_only_changed)
             .with_child_blockify(child_blockify);
+        let child_hints =
+            next_ancestor_hints(ctx.dom, node_idx, current_style.as_deref(), ancestor_hints);
         let mut child = ctx.dom.slots[idx].first_child();
         while let Some(c_idx) = child {
             let next_sib = ctx.dom.slots[c_idx as usize].next_sibling();
-            self.restyle_subtree(ctx, c_idx, current_style.as_ref(), next_flags);
+            self.restyle_subtree(ctx, c_idx, current_style.as_ref(), child_hints, next_flags);
             child = next_sib;
         }
     }
@@ -345,6 +360,7 @@ impl RestyleStore {
         ctx: &mut RestylePassCtx<'_, '_>,
         node_idx: u32,
         parent_style: Option<&Rc<ComputedNodeStyle>>,
+        ancestor_hints: AncestorCascadeHints,
         flags: RestyleFlags,
     ) -> (Option<Rc<ComputedNodeStyle>>, bool, bool, bool) {
         let idx = node_idx as usize;
@@ -370,7 +386,7 @@ impl RestyleStore {
         let bundle = ctx.sharing.compute_or_share_element(
             &env,
             ctx.atoms,
-            node_idx,
+            (node_idx, ancestor_hints),
             parent_style,
             inline_parsed,
         );
@@ -425,5 +441,34 @@ impl RestyleStore {
             vars_only_changed,
             child_blockify,
         )
+    }
+}
+
+fn next_ancestor_hints(
+    dom: &DomArena,
+    node_idx: u32,
+    current_style: Option<&ComputedNodeStyle>,
+    parent_hints: AncestorCascadeHints,
+) -> AncestorCascadeHints {
+    let flex_or_grid = match current_style {
+        Some(st) if matches!(st.layout.display, krui_style::DisplayMode::Contents) => {
+            parent_hints.flex_or_grid
+        }
+        Some(st) => st.layout.is_flex_or_grid_container(),
+        None => false,
+    };
+    let container_dims = if dom.active_container_count == 0 {
+        (None, None)
+    } else {
+        let own = dom.slot_container_size(node_idx);
+        if own.0.is_some() || own.1.is_some() {
+            own
+        } else {
+            parent_hints.container_dims
+        }
+    };
+    AncestorCascadeHints {
+        flex_or_grid,
+        container_dims,
     }
 }

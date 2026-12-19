@@ -1,35 +1,69 @@
 //! Isolated vs shared `FontSystem` management, ordered CSS `font-family` per-character
 //! fallback (`@font-face` `unicode-range` + variable-font `wght`), strut resolution, and `Buffer` shaping.
 
+mod loader;
 mod span_attrs;
 pub use span_attrs::is_cjk_or_hangul;
 pub(crate) use span_attrs::SanitizedRichSpan;
-use span_attrs::{
-    index_system_families, make_span_attrs, resolve_cosmic_align, MatchedFace, SystemFaceEntry,
-};
+use span_attrs::{make_span_attrs, resolve_cosmic_align, MatchedFace, SystemFaceEntry};
 
-use crate::cache::normalize_font_weight;
-use crate::font_metrics::{
-    extract_face_meta_from_bytes, register_font_face_rules, CachedFaceMeta, RegisteredFontFace,
-};
-use crate::font_presets::{
-    expand_stack_candidates, generic_fallback_family, purge_symbol_and_dingbat_faces,
-    resolve_builtin_multilingual_stacks, ResolvedFontStack,
-};
+use crate::cache::{normalize_font_weight, BoundedLruCache};
+use crate::font_metrics::{extract_face_meta_from_bytes, CachedFaceMeta, RegisteredFontFace};
+use crate::font_presets::{expand_stack_candidates, generic_fallback_family, ResolvedFontStack};
+use crate::font_var_raster::{DecodedGlyphBitmap, ResolvedAxisSetting};
 use crate::rasterize::LineLayoutConfig;
 use crate::text_wrap_ellipsis::{cosmic_wrap_for_config, shape_keep_all_cosmic_buffer};
-use cosmic_text::fontdb::{self, ID as FontId};
+use cosmic_text::fontdb::ID as FontId;
 use cosmic_text::{
-    Align, Attrs, AttrsList, AttrsOwned, Buffer, BufferLine, Family, FontSystem, LineEnding,
-    Metrics, Shaping, Style, SwashCache, Weight,
+    Align, Attrs, AttrsList, AttrsOwned, Buffer, BufferLine, CacheKey, Family, FontSystem,
+    LineEnding, Metrics, Shaping, Style, SwashCache, Weight,
 };
-use krui_style::{FontFaceRule, FontFamilyStack, FontStyleSlope, WordBreakMode};
-use std::collections::HashMap;
+use krui_style::{FontFamilyStack, FontStyleSlope, WordBreakMode};
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use swash::scale::ScaleContext;
+use swash::zeno::Placement;
+
+pub(crate) const GLYPH_BITMAP_CACHE_CAPACITY: usize = 2_048;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct GlyphBitmapKey {
+    font_id: FontId,
+    glyph_id: u16,
+    ppem_q: u32,
+    x_bin: u8,
+    y_bin: u8,
+    flags_bits: u32,
+    vars: Vec<([u8; 4], i16)>,
+}
+
+impl GlyphBitmapKey {
+    pub(crate) fn from_physical(ck: CacheKey, active_vars: &[ResolvedAxisSetting]) -> Self {
+        let ppem_q = (f32::from_bits(ck.font_size_bits).max(1.0) * 4.0).round() as u32;
+        let vars = active_vars
+            .iter()
+            .map(|v| (v.tag, v.quantized_norm_bin))
+            .collect();
+        Self {
+            font_id: ck.font_id,
+            glyph_id: ck.glyph_id,
+            ppem_q,
+            x_bin: ck.x_bin as u8,
+            y_bin: ck.y_bin as u8,
+            flags_bits: ck.flags.bits(),
+            vars,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CachedDecodedGlyph {
+    pub(crate) bitmap: DecodedGlyphBitmap,
+    pub(crate) placement: Placement,
+}
 
 pub(crate) static SHARED_FONT_FACE_EPOCH: AtomicU64 = AtomicU64::new(0);
 
@@ -44,103 +78,15 @@ pub(crate) struct FontContext {
     system_families: HashMap<String, Vec<SystemFaceEntry>>,
     cmap_cache: HashMap<(FontId, char), bool>,
     pub(crate) font_face_epoch: u64,
-    remaining_system_fonts_loaded: bool,
+    pub(crate) remaining_system_fonts_loaded: bool,
+    pub(crate) deferred_font_paths: Vec<PathBuf>,
+    pub(crate) checked_deferred_families: HashSet<String>,
+    pub(crate) missing_chars: HashSet<char>,
+    pub(crate) swash_rasterize_ops: u32,
+    pub(crate) glyph_bitmap_cache: BoundedLruCache<GlyphBitmapKey, CachedDecodedGlyph>,
 }
 
 impl FontContext {
-    pub(crate) fn new() -> Self {
-        #[cfg(target_os = "windows")]
-        {
-            let (db, loaded_all) = crate::windows_font_loader::load_core_windows_font_db();
-            Self::from_font_system_with_flag(
-                FontSystem::new_with_locale_and_db("en-US".to_owned(), db),
-                loaded_all,
-            )
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            Self::from_font_system_with_flag(FontSystem::new(), true)
-        }
-    }
-
-    pub(crate) fn new_from_dirs(dirs: &[&Path]) -> Self {
-        let mut db = fontdb::Database::new();
-        #[cfg(not(target_arch = "wasm32"))]
-        for dir in dirs {
-            db.load_fonts_dir(dir);
-        }
-        #[cfg(target_arch = "wasm32")]
-        let _ = dirs;
-        Self::from_font_system_with_flag(
-            FontSystem::new_with_locale_and_db("en-US".to_owned(), db),
-            true,
-        )
-    }
-
-    fn from_font_system_with_flag(
-        mut font_system: FontSystem,
-        remaining_system_fonts_loaded: bool,
-    ) -> Self {
-        purge_symbol_and_dingbat_faces(&mut font_system);
-        let system_families = index_system_families(&font_system);
-        let resolved_stacks = resolve_builtin_multilingual_stacks();
-        Self {
-            font_system,
-            swash_cache: SwashCache::new(),
-            scale_ctx: ScaleContext::new(),
-            resolved_stacks,
-            face_meta_cache: HashMap::new(),
-            custom_faces: Vec::new(),
-            system_families,
-            cmap_cache: HashMap::new(),
-            font_face_epoch: 0,
-            remaining_system_fonts_loaded,
-        }
-    }
-
-    pub(crate) fn ensure_remaining_system_fonts(&mut self) -> bool {
-        if self.remaining_system_fonts_loaded {
-            return false;
-        }
-        self.remaining_system_fonts_loaded = true;
-        #[cfg(target_os = "windows")]
-        {
-            crate::windows_font_loader::load_remaining_windows_fonts(self.font_system.db_mut());
-            purge_symbol_and_dingbat_faces(&mut self.font_system);
-            self.system_families = index_system_families(&self.font_system);
-        }
-        true
-    }
-
-    fn has_loaded_family(&self, family_name: &str) -> bool {
-        let low = family_name.to_ascii_lowercase();
-        self.system_families.contains_key(&low)
-            || self.custom_faces.iter().any(|rf| rf.family_lower == low)
-    }
-
-    pub(crate) fn register_font_faces_internal(
-        &mut self,
-        rules: &[FontFaceRule],
-        is_shared: bool,
-    ) -> bool {
-        if rules.is_empty() {
-            return false;
-        }
-        let changed = register_font_face_rules(
-            &mut self.font_system,
-            &mut self.face_meta_cache,
-            &mut self.custom_faces,
-            rules,
-        );
-        if changed {
-            self.font_face_epoch = self.font_face_epoch.wrapping_add(1);
-            if is_shared {
-                SHARED_FONT_FACE_EPOCH.fetch_add(1, Ordering::Release);
-            }
-        }
-        changed
-    }
-
     pub(crate) fn merged_face_meta_for_char(
         &mut self,
         candidates: &[&'static str],
@@ -191,6 +137,9 @@ impl FontContext {
             .font_system
             .get_font(face_id)
             .is_some_and(|f| f.rustybuzz().glyph_index(ch).is_some());
+        if self.cmap_cache.len() >= 16_384 {
+            self.cmap_cache.clear();
+        }
         self.cmap_cache.insert((face_id, ch), covers);
         covers
     }
@@ -206,9 +155,9 @@ impl FontContext {
         if !self.remaining_system_fonts_loaded {
             if let Some(&fam) = font_family.custom_families().and_then(|f| f.first()) {
                 if crate::font_presets::expand_generic_keyword(fam).is_none()
-                    && !self.has_loaded_family(fam)
+                    && !self.has_matching_face_loaded(fam, weight, italic)
                 {
-                    let _ = self.ensure_remaining_system_fonts();
+                    let _ = self.try_load_deferred_family(fam);
                 }
             }
         }
@@ -219,6 +168,11 @@ impl FontContext {
             .unwrap_or_default();
         let req_w = normalize_font_weight(weight);
         for cand in &candidates {
+            if !self.has_matching_face_loaded(cand, req_w, italic)
+                && crate::font_presets::expand_generic_keyword(cand).is_none()
+            {
+                let _ = self.try_load_deferred_family(cand);
+            }
             if let Some(m) = self.match_first_in_family(cand, None, req_w, italic) {
                 let meta = self.ensure_face_meta(m.face_id);
                 let attrs = Attrs::new()
@@ -292,19 +246,26 @@ impl FontContext {
         italic: bool,
     ) -> Option<MatchedFace> {
         let entries = self.system_families.get(cand_low)?.clone();
+        let check_var = entries.len() > 1;
         let mut scored: Vec<(u16, SystemFaceEntry)> = Vec::with_capacity(entries.len());
         for entry in entries {
-            let meta = self.ensure_face_meta(entry.face_id);
             let got_italic = entry.db_style != Style::Normal;
             let slope_pen = u16::from(italic != got_italic) * 2000;
-            let w_pen = if let Some((wmin, wmax)) = meta.wght_range() {
-                let rw = req_weight as f32;
-                if rw < wmin {
-                    (wmin - rw).round() as u16
-                } else if rw > wmax {
-                    (rw - wmax).round() as u16
+            let w_pen = if !check_var {
+                0
+            } else if entry.maybe_variable {
+                let meta = self.ensure_face_meta(entry.face_id);
+                if let Some((wmin, wmax)) = meta.wght_range() {
+                    let rw = req_weight as f32;
+                    if rw < wmin {
+                        (wmin - rw).round() as u16
+                    } else if rw > wmax {
+                        (rw - wmax).round() as u16
+                    } else {
+                        0
+                    }
                 } else {
-                    0
+                    entry.db_weight.abs_diff(req_weight)
                 }
             } else {
                 entry.db_weight.abs_diff(req_weight)
@@ -333,17 +294,40 @@ impl FontContext {
         italic: bool,
     ) -> Option<MatchedFace> {
         for &cand in candidates {
+            if !self.has_matching_face_loaded(cand, req_weight, italic)
+                && crate::font_presets::expand_generic_keyword(cand).is_none()
+                && loader::candidate_matches_char_script(cand, ch)
+            {
+                let _ = self.try_load_deferred_family(cand);
+            }
             if let Some(m) = self.match_first_in_family(cand, Some(ch), req_weight, italic) {
                 return Some(m);
             }
         }
-        if self.ensure_remaining_system_fonts() {
+        if self.missing_chars.contains(&ch) {
+            return None;
+        }
+        for &script_fam in loader::script_fallback_families_for_char(ch) {
+            if !self.has_matching_face_loaded(script_fam, req_weight, italic) {
+                let _ = self.try_load_deferred_family(script_fam);
+            }
+            if let Some(m) = self.match_first_in_family(script_fam, Some(ch), req_weight, italic) {
+                return Some(m);
+            }
+        }
+        if crate::font_presets::env_full_system_fonts_enabled()
+            && self.ensure_remaining_system_fonts()
+        {
             for &cand in candidates {
                 if let Some(m) = self.match_first_in_family(cand, Some(ch), req_weight, italic) {
                     return Some(m);
                 }
             }
         }
+        if self.missing_chars.len() >= loader::MAX_MISSING_CHAR_CACHE {
+            self.missing_chars.clear();
+        }
+        self.missing_chars.insert(ch);
         None
     }
 }
@@ -532,6 +516,17 @@ mod tests {
             assert!(
                 !ctx.remaining_system_fonts_loaded,
                 "core Latin/Korean/Emoji scripts must not trigger full system font loading"
+            );
+            let material_roboto = FontFamilyStack::intern_custom(&[
+                "Roboto",
+                "Segoe UI",
+                "Malgun Gothic",
+                "sans-serif",
+            ]);
+            let _ = ctx.resolve_strut(material_roboto, 400, false);
+            assert!(
+                !ctx.remaining_system_fonts_loaded,
+                "missing optional theme font Roboto must fall through without loading all system fonts"
             );
         }
         let mut engine = TextEngine::new_isolated();

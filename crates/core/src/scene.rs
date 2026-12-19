@@ -19,7 +19,7 @@ pub enum MemoryBudgetProfile {
     /// Selects low-memory limits on `KRUI_LOW_MEMORY`, ARM Linux, or weak GPUs; desktop otherwise.
     #[default]
     Auto,
-    /// Full desktop limits (up to 6 mask layers, 4 color layers, 128 MB image cache).
+    /// Lean unified desktop limits (4 mask layers, 2 color layers, 32 MB image cache).
     Desktop,
     /// Reduced limits tailored for Raspberry Pi / constrained UMA hardware.
     LowMemory,
@@ -38,15 +38,15 @@ pub struct ResolvedMemoryBudget {
 }
 
 impl ResolvedMemoryBudget {
-    /// Default desktop memory limits.
+    /// Default lean desktop memory limits.
     pub const DESKTOP: Self = Self {
         is_low_memory: false,
-        max_mask_atlas_layers: 6,
-        max_color_atlas_layers: 4,
-        max_image_cache_bytes: 128 * 1024 * 1024,
-        text_glyph_cache_capacity: 4_096,
-        max_cached_text_layouts: 4_096,
-        max_lowering_cache_entries: 2_048,
+        max_mask_atlas_layers: 4,
+        max_color_atlas_layers: 2,
+        max_image_cache_bytes: 32 * 1024 * 1024,
+        text_glyph_cache_capacity: 1_024,
+        max_cached_text_layouts: 1_024,
+        max_lowering_cache_entries: 1_024,
     };
 
     /// Reduced memory limits for embedded / UMA GPUs.

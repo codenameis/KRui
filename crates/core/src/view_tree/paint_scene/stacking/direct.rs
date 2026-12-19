@@ -266,23 +266,30 @@ fn emit_direct_self_and_slot(
     start_len: usize,
     (local_clip, is_scroll, leading_before): (bool, bool, bool),
     scene: &mut PaintScene,
-) {
+) -> usize {
     if frame.self_visible {
         emit_node_self_box_primitives(frame, scene);
         if !leading_before {
             emit_node_self_content_primitives(inner, frame, scene);
         }
     }
+    let self_end_len = scene.primitives.len();
     if frame.child_len == 0 && !local_clip && !is_scroll {
         crate::view_tree::paint_scene::retained_cache::record_node_slot_if_active(
             inner,
             frame,
             env,
-            (start_len, scene.primitives.len()),
-            false,
+            crate::view_tree::paint_scene::retained_cache::NodeSlotSpan {
+                start_len,
+                self_end_len,
+                end_len: self_end_len,
+                is_sc: false,
+                self_includes_content: !leading_before,
+            },
             scene,
         );
     }
+    self_end_len
 }
 
 fn emit_direct_non_sc_uncached(
@@ -304,7 +311,7 @@ fn emit_direct_non_sc_uncached(
             .node(frame.node_id)
             .and_then(|n| n.children.first().copied())
             .is_some_and(|c| is_pseudo_before_node(inner, c));
-    emit_direct_self_and_slot(
+    let self_end_len = emit_direct_self_and_slot(
         inner,
         frame,
         &env,
@@ -325,6 +332,7 @@ fn emit_direct_non_sc_uncached(
             filter: krui_style::CssFilterEffect::IDENTITY,
         });
     }
+    let culled_before = inner.dirty.culled_subtrees_count();
     if frame.child_len > 0 {
         emit_direct_children(
             inner,
@@ -351,6 +359,15 @@ fn emit_direct_non_sc_uncached(
         );
     }
     let queues_clean = queues.zero_pos.len() == z0_before && queues.pos.len() == zp_before;
+    if frame.child_len > 0
+        && local_clip.is_none()
+        && !is_scroll
+        && !leading_before
+        && queues_clean
+        && inner.dirty.culled_subtrees_count() == culled_before
+    {
+        record_direct_container_slot(inner, frame, &env, (start_len, self_end_len), scene);
+    }
     crate::view_tree::paint_scene::retained_cache::finish_subtree_capture(
         inner,
         &env,
@@ -360,6 +377,28 @@ fn emit_direct_non_sc_uncached(
                 crate::view_tree::paint_scene::retained_cache::CaptureEntryKind::NonStackingSubtree,
             start_len,
             queues_clean,
+        },
+        scene,
+    );
+}
+
+fn record_direct_container_slot(
+    inner: &mut ViewTreeInner,
+    frame: &NodePaintFrame,
+    env: &StackEnv,
+    (start_len, self_end_len): (usize, usize),
+    scene: &PaintScene,
+) {
+    crate::view_tree::paint_scene::retained_cache::record_node_slot_if_active(
+        inner,
+        frame,
+        env,
+        crate::view_tree::paint_scene::retained_cache::NodeSlotSpan {
+            start_len,
+            self_end_len,
+            end_len: scene.primitives.len(),
+            is_sc: false,
+            self_includes_content: true,
         },
         scene,
     );

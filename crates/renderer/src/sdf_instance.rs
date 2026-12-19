@@ -415,6 +415,15 @@ impl SdfQuadInstance {
         })
     }
 
+    pub(crate) fn instance_needs_effects(&self) -> bool {
+        let [kind, layer_or_flag, grad_mode, extra_flag] = self.flags;
+        match kind {
+            KIND_STYLED_BOX => layer_or_flag != 0 || grad_mode != 0 || extra_flag != 0,
+            KIND_MASK_GLYPH | KIND_COLOR_GLYPH => grad_mode != 0 || extra_flag != 0,
+            _ => true,
+        }
+    }
+
     pub(crate) fn box_shadow(
         spec: &BoxInstanceSpec,
         shadow: BoxShadow,
@@ -451,5 +460,66 @@ impl SdfQuadInstance {
             corner_radii: c.corner_radii,
             clip_radii: c.clip_radii,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instance_needs_effects_classifies_lean_vs_effects() {
+        let sf = SurfaceFrameTransform {
+            surface_scale: 1.0,
+            glyph_raster_scale: 1.0,
+            phys_w: 800.0,
+            phys_h: 600.0,
+        };
+        let spec = BoxInstanceSpec {
+            rect: LayoutRect {
+                x: 10.0,
+                y: 10.0,
+                width: 80.0,
+                height: 40.0,
+            },
+            clip: None,
+            clip_radius: 0.0,
+            clip_radii: [0.0; 4],
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            background_color: Color::WHITE,
+            background_gradient: None,
+            radial_gradient: None,
+            conic_gradient: None,
+            border_color: Color::BLACK,
+            border_width: 1.0,
+            border_radius: 6.0,
+            corner_radii: [6.0; 4],
+        };
+        let solid = SdfQuadInstance::styled_box(&spec, sf).expect("solid box");
+        assert!(!solid.instance_needs_effects());
+
+        let shadow = SdfQuadInstance::box_shadow(
+            &spec,
+            BoxShadow {
+                offset_x: 0.0,
+                offset_y: 2.0,
+                blur_radius: 4.0,
+                spread_radius: 0.0,
+                color: Color {
+                    r: 0,
+                    g: 0,
+                    b: 0,
+                    a: 80,
+                },
+                inset: false,
+            },
+            sf,
+        )
+        .expect("shadow");
+        assert!(shadow.instance_needs_effects());
+        let mut grad = solid;
+        grad.flags[2] = 1;
+        assert!(grad.instance_needs_effects());
     }
 }

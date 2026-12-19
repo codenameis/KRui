@@ -94,9 +94,10 @@ pub use shadow_stack::{ShadowStack, MAX_BOX_SHADOW_LAYERS};
 pub use standalone_transform::{OriginAxis, StandaloneTransform, TranslateAxis};
 pub use transform3d::{lerp_transform_list, Mat4, TransformLength, TransformListRef, TransformOp};
 pub use transition::{
-    apply_masked_lerp, interpolate_paint, lerp_color, lerp_f32, lerp_opt_shadow, lerp_transform,
-    paint_differs_on_mask, paint_property_bit, parse_transition_delay_ms, parse_transition_time_ms,
-    sample_paint_clauses, TransitionClause, TransitionMask, TransitionSpec,
+    apply_masked_lerp, interpolate_paint, lerp_color, lerp_f32, lerp_opt_linear, lerp_opt_radial,
+    lerp_opt_shadow, lerp_transform, paint_differs_on_mask, paint_property_bit,
+    parse_transition_delay_ms, parse_transition_time_ms, sample_paint_clauses, TransitionClause,
+    TransitionMask, TransitionSpec,
 };
 pub use transition_clauses::{parse_transition_property_list, TransitionExtraClauses};
 pub use transition_layout::{

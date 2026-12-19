@@ -1,9 +1,27 @@
 use super::DUAL_ATLAS_SIZE;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PageResidency {
+    Unused,
+    CpuStaging,
+    GpuResident,
+    GpuNeedsClear { clear_rows: u32 },
+}
+
+pub(super) struct PendingGlyphTile {
+    pub(super) x: u32,
+    pub(super) y: u32,
+    pub(super) w: u32,
+    pub(super) h: u32,
+    pub(super) pixels: Vec<u8>,
+}
+
 pub(super) struct AtlasLayerPage {
     pub(super) pixels: Vec<u8>,
+    pub(super) pending_tiles: Vec<PendingGlyphTile>,
     bytes_per_px: u32,
     reserve_white_corner: bool,
+    residency: PageResidency,
     cursor_x: u32,
     cursor_y: u32,
     row_height: u32,
@@ -17,8 +35,10 @@ impl AtlasLayerPage {
     pub(super) fn new(bytes_per_px: u32, reserve_white_corner: bool) -> Self {
         Self {
             pixels: Vec::new(),
+            pending_tiles: Vec::new(),
             bytes_per_px,
             reserve_white_corner,
+            residency: PageResidency::Unused,
             cursor_x: 0,
             cursor_y: 0,
             row_height: 0,
@@ -30,36 +50,92 @@ impl AtlasLayerPage {
     }
 
     pub(super) fn is_allocated(&self) -> bool {
-        !self.pixels.is_empty()
+        !matches!(self.residency, PageResidency::Unused)
+    }
+
+    pub(super) fn cpu_bytes(&self) -> usize {
+        self.pixels.len()
+            + self
+                .pending_tiles
+                .iter()
+                .map(|tile| tile.pixels.len())
+                .sum::<usize>()
     }
 
     pub(super) fn ensure_allocated(&mut self) {
-        if !self.pixels.is_empty() {
+        if !matches!(self.residency, PageResidency::Unused) {
             return;
         }
         let len = (DUAL_ATLAS_SIZE * DUAL_ATLAS_SIZE * self.bytes_per_px) as usize;
         let mut pixels = vec![0_u8; len];
         if self.reserve_white_corner {
             fill_white_4x4(&mut pixels, self.bytes_per_px);
-            self.cursor_x = 6;
-            self.cursor_y = 0;
-            self.row_height = 6;
+            if self.cursor_x == 0 && self.cursor_y == 0 {
+                self.cursor_x = 6;
+                self.row_height = 6;
+            }
             self.dirty_min_y = 0;
-            self.dirty_max_y = 6;
+            self.dirty_max_y = self.dirty_max_y.max(6);
         }
         self.pixels = pixels;
+        self.residency = PageResidency::CpuStaging;
+    }
+
+    pub(super) fn pack_glyph_pixels(
+        &mut self,
+        (gx, gy): (u32, u32),
+        (w, h): (u32, u32),
+        is_color: bool,
+        raw_bytes: &[u8],
+    ) {
+        match self.residency {
+            PageResidency::Unused | PageResidency::CpuStaging => {
+                self.ensure_allocated();
+                if is_color {
+                    blit_premultiplied_rgba(&mut self.pixels, gx, gy, w, h, raw_bytes);
+                } else {
+                    blit_mask_r8(&mut self.pixels, gx, gy, w, h, raw_bytes);
+                }
+            }
+            PageResidency::GpuResident | PageResidency::GpuNeedsClear { .. } => {
+                self.pending_tiles.push(PendingGlyphTile {
+                    x: gx,
+                    y: gy,
+                    w,
+                    h,
+                    pixels: build_tile_pixels(w, h, is_color, raw_bytes),
+                });
+            }
+        }
     }
 
     pub(super) fn reset(&mut self, epoch: u64) {
-        if !self.pixels.is_empty() {
-            let rows = self
-                .dirty_max_y
-                .max(self.uploaded_rows)
-                .min(DUAL_ATLAS_SIZE);
-            let clear_bytes = (rows * DUAL_ATLAS_SIZE * self.bytes_per_px) as usize;
-            self.pixels[..clear_bytes].fill(0);
-            if self.reserve_white_corner {
-                fill_white_4x4(&mut self.pixels, self.bytes_per_px);
+        self.pending_tiles.clear();
+        match self.residency {
+            PageResidency::Unused => {}
+            PageResidency::CpuStaging => {
+                if !self.pixels.is_empty() {
+                    let rows = self
+                        .dirty_max_y
+                        .max(self.uploaded_rows)
+                        .min(DUAL_ATLAS_SIZE);
+                    let clear_bytes = (rows * DUAL_ATLAS_SIZE * self.bytes_per_px) as usize;
+                    self.pixels[..clear_bytes].fill(0);
+                    if self.reserve_white_corner {
+                        fill_white_4x4(&mut self.pixels, self.bytes_per_px);
+                    }
+                }
+            }
+            PageResidency::GpuResident | PageResidency::GpuNeedsClear { .. } => {
+                let prev_clear = match self.residency {
+                    PageResidency::GpuNeedsClear { clear_rows } => clear_rows,
+                    _ => 0,
+                };
+                let clear_rows = prev_clear
+                    .max(self.dirty_max_y)
+                    .max(self.uploaded_rows)
+                    .min(DUAL_ATLAS_SIZE);
+                self.residency = PageResidency::GpuNeedsClear { clear_rows };
             }
         }
         if self.reserve_white_corner {
@@ -67,7 +143,10 @@ impl AtlasLayerPage {
             self.cursor_y = 0;
             self.row_height = 6;
             self.dirty_min_y = 0;
-            self.dirty_max_y = u32::from(self.is_allocated()) * 6;
+            self.dirty_max_y = match self.residency {
+                PageResidency::CpuStaging => 6,
+                _ => 0,
+            };
         } else {
             self.cursor_x = 0;
             self.cursor_y = 0;
@@ -80,7 +159,7 @@ impl AtlasLayerPage {
     }
 
     pub(super) fn mark_all_resident_dirty(&mut self) {
-        if !self.is_allocated() {
+        if !matches!(self.residency, PageResidency::CpuStaging) || self.pixels.is_empty() {
             return;
         }
         let extent = self
@@ -182,45 +261,146 @@ pub(super) fn blit_premultiplied_rgba(
     }
 }
 
+fn build_tile_pixels(w: u32, h: u32, is_color: bool, src: &[u8]) -> Vec<u8> {
+    let bpp = if is_color { 4 } else { 1 };
+    let mut out = vec![0_u8; (w * h * bpp) as usize];
+    if is_color {
+        for idx in 0..(w * h) as usize {
+            let off = idx * 4;
+            let Some(px) = src.get(off..off + 4) else {
+                break;
+            };
+            let a = px[3] as u16;
+            out[off] = ((px[0] as u16 * a + 127) / 255) as u8;
+            out[off + 1] = ((px[1] as u16 * a + 127) / 255) as u8;
+            out[off + 2] = ((px[2] as u16 * a + 127) / 255) as u8;
+            out[off + 3] = px[3];
+        }
+    } else {
+        let copy_len = out.len().min(src.len());
+        out[..copy_len].copy_from_slice(&src[..copy_len]);
+    }
+    out
+}
+
+fn write_texture_rect(
+    queue: &wgpu::Queue,
+    tex: &wgpu::Texture,
+    origin: wgpu::Origin3d,
+    (w, h, row_bytes): (u32, u32, u32),
+    data: &[u8],
+) {
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: tex,
+            mip_level: 0,
+            origin,
+            aspect: wgpu::TextureAspect::All,
+        },
+        data,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(row_bytes),
+            rows_per_image: Some(h),
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
+}
+
+fn flush_pending_tiles(
+    queue: &wgpu::Queue,
+    tex: &wgpu::Texture,
+    layer: u32,
+    page: &mut AtlasLayerPage,
+) {
+    let bpp = page.bytes_per_px;
+    for tile in page.pending_tiles.drain(..) {
+        let row_bytes = tile.w * bpp;
+        write_texture_rect(
+            queue,
+            tex,
+            wgpu::Origin3d {
+                x: tile.x,
+                y: tile.y,
+                z: layer,
+            },
+            (tile.w, tile.h, row_bytes),
+            &tile.pixels,
+        );
+        page.uploaded_rows = page
+            .uploaded_rows
+            .max((tile.y + tile.h + 1).min(DUAL_ATLAS_SIZE));
+    }
+    page.dirty_min_y = 0;
+    page.dirty_max_y = 0;
+}
+
 pub(super) fn upload_layer_rows(
     queue: &wgpu::Queue,
     tex: &wgpu::Texture,
     layer: u32,
     page: &mut AtlasLayerPage,
 ) {
-    if page.pixels.is_empty() || page.dirty_max_y <= page.dirty_min_y {
-        return;
+    match page.residency {
+        PageResidency::Unused => {}
+        PageResidency::CpuStaging => {
+            if !page.pixels.is_empty() && page.dirty_max_y > page.dirty_min_y {
+                let y0 = page.dirty_min_y.min(DUAL_ATLAS_SIZE - 1);
+                let y1 = page.dirty_max_y.clamp(y0 + 1, DUAL_ATLAS_SIZE);
+                let rows = y1 - y0;
+                let row_bytes = DUAL_ATLAS_SIZE * page.bytes_per_px;
+                let start = (y0 * row_bytes) as usize;
+                let end = (y1 * row_bytes) as usize;
+                write_texture_rect(
+                    queue,
+                    tex,
+                    wgpu::Origin3d {
+                        x: 0,
+                        y: y0,
+                        z: layer,
+                    },
+                    (DUAL_ATLAS_SIZE, rows, row_bytes),
+                    &page.pixels[start..end],
+                );
+                page.uploaded_rows = page.uploaded_rows.max(y1);
+            }
+            page.dirty_min_y = 0;
+            page.dirty_max_y = 0;
+            page.pixels = Vec::new();
+            page.residency = PageResidency::GpuResident;
+        }
+        PageResidency::GpuNeedsClear { clear_rows } => {
+            let rows = clear_rows
+                .max(u32::from(page.reserve_white_corner) * 6)
+                .min(DUAL_ATLAS_SIZE);
+            if rows > 0 {
+                let row_bytes = DUAL_ATLAS_SIZE * page.bytes_per_px;
+                let mut zeros = vec![0_u8; (rows * row_bytes) as usize];
+                if page.reserve_white_corner {
+                    fill_white_4x4(&mut zeros, page.bytes_per_px);
+                }
+                write_texture_rect(
+                    queue,
+                    tex,
+                    wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer,
+                    },
+                    (DUAL_ATLAS_SIZE, rows, row_bytes),
+                    &zeros,
+                );
+            }
+            page.uploaded_rows = u32::from(page.reserve_white_corner) * 6;
+            page.residency = PageResidency::GpuResident;
+            flush_pending_tiles(queue, tex, layer, page);
+        }
+        PageResidency::GpuResident => {
+            flush_pending_tiles(queue, tex, layer, page);
+        }
     }
-    let y0 = page.dirty_min_y.min(DUAL_ATLAS_SIZE - 1);
-    let y1 = page.dirty_max_y.clamp(y0 + 1, DUAL_ATLAS_SIZE);
-    let rows = y1 - y0;
-    let row_bytes = DUAL_ATLAS_SIZE * page.bytes_per_px;
-    let start = (y0 * row_bytes) as usize;
-    let end = (y1 * row_bytes) as usize;
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: tex,
-            mip_level: 0,
-            origin: wgpu::Origin3d {
-                x: 0,
-                y: y0,
-                z: layer,
-            },
-            aspect: wgpu::TextureAspect::All,
-        },
-        &page.pixels[start..end],
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(row_bytes),
-            rows_per_image: Some(rows),
-        },
-        wgpu::Extent3d {
-            width: DUAL_ATLAS_SIZE,
-            height: rows,
-            depth_or_array_layers: 1,
-        },
-    );
-    page.uploaded_rows = page.uploaded_rows.max(y1);
-    page.dirty_min_y = 0;
-    page.dirty_max_y = 0;
 }

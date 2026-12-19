@@ -71,6 +71,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         let _ = self
             .session
             .handle_key_down(&key_info, self.mods, event.repeat);
+        self.drain_async_tasks_after_input();
         self.sync_window_cursor_and_pointer_lock();
         self.request_redraw_only();
     }
@@ -171,14 +172,32 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             .enter(|| tree.build_paint_scene_with_damage_into(lw, lh, cached).1);
         #[cfg(all(feature = "preview", debug_assertions))]
         if let Some(watcher) = &mut self.hot_reloader {
-            let build_us = _frame_start.elapsed().as_micros();
-            let mut preview_scene = self.session.cached_scene.clone();
-            watcher.decorate_paint_scene(&self.session.tree, &mut preview_scene, build_us);
+            let overlays = watcher.overlays();
+            let needs_decor = watcher.last_compile_error().is_some()
+                || overlays.relayout
+                || overlays.fps
+                || overlays.hit
+                || watcher.device_frame().is_some();
+            if needs_decor {
+                self.preview_decor_state = host::PreviewDecorState::Decorated;
+                let build_us = _frame_start.elapsed().as_micros();
+                let mut preview_scene = self.session.cached_scene.clone();
+                watcher.decorate_paint_scene(&self.session.tree, &mut preview_scene, build_us);
+                self.session.last_frame_damage = krui_core::FrameDamageOutput {
+                    full_repaint: true,
+                    ..Default::default()
+                };
+                return Some(preview_scene);
+            }
+        }
+        #[cfg(all(feature = "preview", debug_assertions))]
+        if self.preview_decor_state == host::PreviewDecorState::Decorated {
+            self.preview_decor_state = host::PreviewDecorState::Clean;
             self.session.last_frame_damage = krui_core::FrameDamageOutput {
                 full_repaint: true,
                 ..Default::default()
             };
-            return Some(preview_scene);
+            return None;
         }
         self.session.last_frame_damage = damage;
         None
@@ -192,10 +211,11 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         refresh_window_title(
             &mut self.hooks,
             &self.session,
-            self.window.as_ref(),
+            self.window
+                .as_ref()
+                .map(|w| (w, &mut self.last_window_title)),
             self.last_resize_event,
-            frame_us,
-            reload_count,
+            (frame_us, reload_count),
         );
     }
 
@@ -545,6 +565,7 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
                 self.session.reactive_session.enter(|| {
                     let _ = tree.dispatch_ime_event(ime_event_from_winit(ime_ev));
                 });
+                self.drain_async_tasks_after_input();
                 self.request_redraw_only();
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {

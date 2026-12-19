@@ -108,6 +108,7 @@ fn step_and_prepare_warm_session(
     let cold_first_frame_us = session
         .step_frame_with_gpu_wait(FRAME_DT_SECONDS)
         .total_frame_us;
+    drop(session);
 
     let mut warm_session = EngineSession::new(BENCH_WIDTH, BENCH_HEIGHT, preference);
     let warm_state = mount_bench_view(&mut warm_session.tree, &mut warm_session.clock);

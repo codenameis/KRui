@@ -86,7 +86,6 @@ impl DomStore {
 
     pub(crate) fn mark_subtree_paint_dirty_ancestors(&mut self, start: NodeId) {
         let mut cur = Some(start);
-        let mut is_first = true;
         while let Some(id) = cur {
             let Some(node) = self.nodes.get_mut(id.index as usize) else {
                 break;
@@ -94,14 +93,8 @@ impl DomStore {
             if !node.alive() || node.id.generation != id.generation {
                 break;
             }
-            let already_dirty = node.is_subtree_paint_dirty();
             node.set_subtree_paint_dirty(true);
-            let next = node.parent;
-            if !is_first && already_dirty {
-                break;
-            }
-            is_first = false;
-            cur = next;
+            cur = node.parent;
         }
     }
 

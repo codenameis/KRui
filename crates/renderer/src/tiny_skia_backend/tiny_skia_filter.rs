@@ -217,12 +217,30 @@ fn composite_identity_offscreen(
     scale: f32,
 ) -> Option<[u32; 4]> {
     let vp = (parent_px.width(), parent_px.height());
-    let eff_bounds = match clip {
-        Some(c) => intersect_bounds(bounds, clip_rect_phys(c, scale, vp, 2.0)?)?,
-        None => bounds,
+    let (eff_bounds, mask) = match clip {
+        Some(c)
+            if super::tiny_skia_clip_cache::is_axis_aligned_rect_clip(
+                c,
+                clip_radius,
+                clip_radii,
+                scale,
+            ) =>
+        {
+            let rect_bounds = [
+                (c.x * scale).round().clamp(0.0, vp.0 as f32) as u32,
+                (c.y * scale).round().clamp(0.0, vp.1 as f32) as u32,
+                ((c.x + c.width) * scale).round().clamp(0.0, vp.0 as f32) as u32,
+                ((c.y + c.height) * scale).round().clamp(0.0, vp.1 as f32) as u32,
+            ];
+            (intersect_bounds(bounds, rect_bounds)?, None)
+        }
+        Some(c) => {
+            let eff = intersect_bounds(bounds, clip_rect_phys(c, scale, vp, 2.0)?)?;
+            let mask = mask_cache.get_or_build_4(vp, Some(c), clip_radius, clip_radii, scale);
+            (eff, mask)
+        }
+        None => (bounds, None),
     };
-    let mask =
-        clip.and_then(|c| mask_cache.get_or_build_4(vp, Some(c), clip_radius, clip_radii, scale));
     composite_subrect_fast(parent_px, src_px, eff_bounds, mask, opacity);
     Some(eff_bounds)
 }
@@ -416,5 +434,53 @@ mod tests {
         let mut fresh = TinySkiaRenderer::new(160, 120, GpuResourceLimits::default());
         fresh.render_scene(&second);
         assert_eq!(r.framebuffer_rgba(), fresh.framebuffer_rgba());
+    }
+
+    #[test]
+    fn axis_aligned_rect_clip_bypasses_mask_allocation_with_parity() {
+        let mut r = TinySkiaRenderer::new(160, 120, GpuResourceLimits::default());
+        let mut s = PaintScene::new(160, 120, Color::TRANSPARENT);
+        s.primitives.push(DrawPrimitive::PushLayer {
+            bounds: LayoutRect {
+                x: 10.0,
+                y: 10.0,
+                width: 80.0,
+                height: 80.0,
+            },
+            clip: Some(LayoutRect {
+                x: 20.0,
+                y: 20.0,
+                width: 40.0,
+                height: 30.0,
+            }),
+            clip_radius: 0.0,
+            clip_radii: [0.0; 4],
+            local_clip: None,
+            clip_path: None,
+            perspective: None,
+            opacity: 0.5,
+            filter: CssFilterEffect::IDENTITY,
+        });
+        s.primitives.push(mk_box(
+            10.0,
+            10.0,
+            80.0,
+            80.0,
+            Color {
+                r: 200,
+                g: 80,
+                b: 40,
+                a: 255,
+            },
+        ));
+        s.primitives.push(DrawPrimitive::PopLayer);
+        r.render_scene(&s);
+        let (_, allocs) = r.mask_cache.stats();
+        assert_eq!(allocs, 0);
+        let px = r.framebuffer_rgba().expect("framebuffer");
+        let inside = ((30 * 160 + 30) * 4) as usize;
+        let outside = ((15 * 160 + 15) * 4) as usize;
+        assert!(px[inside + 3] > 100);
+        assert_eq!(px[outside + 3], 0);
     }
 }

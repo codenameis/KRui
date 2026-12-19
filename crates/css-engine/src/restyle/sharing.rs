@@ -27,6 +27,13 @@ const PSEUDO_KINDS: [PseudoElementKind; 5] = [
 
 pub(crate) type PseudoKeySlice = SmallVec<[(u8, SmallVec<[MatchedRuleKey; 16]>); 2]>;
 
+/// Pre-computed ancestor hints threaded top-down during `restyle_subtree` to avoid upward DOM walks.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct AncestorCascadeHints {
+    pub(crate) flex_or_grid: bool,
+    pub(crate) container_dims: (Option<f32>, Option<f32>),
+}
+
 struct SharedStyleEntry {
     tag: AtomId,
     parent_ptr: usize,
@@ -170,7 +177,7 @@ impl StyleSharingCache {
         &mut self,
         env: &CascadeEnv<'_>,
         atoms: &mut AtomPool,
-        node_idx: u32,
+        (node_idx, ancestor_hints): (u32, AncestorCascadeHints),
         parent_style: Option<&Rc<ComputedNodeStyle>>,
         inline_parsed: &[RawDeclaration],
     ) -> ResolvedElementBundle {
@@ -182,10 +189,9 @@ impl StyleSharingCache {
 
         let can_share = !decls_use_attr(&decls) && !pseudo_attr;
         let parent_ptr = parent_style.map_or(0, |p| Rc::as_ptr(p) as usize);
-        let parent_flex_or_grid =
-            crate::cascade::ancestor_is_flex_or_grid(env, node_idx, parent_ref);
+        let parent_flex_or_grid = ancestor_hints.flex_or_grid;
         let parent_fg_bits = u8::from(parent_flex_or_grid);
-        let cdims = crate::cascade::find_ancestor_container_dims(env.dom, node_idx);
+        let cdims = ancestor_hints.container_dims;
         let container_bits = (cdims.0.map(f32::to_bits), cdims.1.map(f32::to_bits));
 
         let inline_css = env.dom.slot_inline_css(node_idx);

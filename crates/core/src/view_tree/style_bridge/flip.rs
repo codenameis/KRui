@@ -49,7 +49,6 @@ pub(crate) fn commit_pending_flip_transitions(inner: &mut ViewTreeInner) {
     if pending.is_empty() || inner.style.animations_paused() {
         return;
     }
-    let mut started_any = false;
     for (nid, (old_x, old_y)) in pending {
         let Some(new_rect) = inner
             .node(nid)
@@ -107,20 +106,17 @@ pub(crate) fn commit_pending_flip_transitions(inner: &mut ViewTreeInner) {
         active
             .slots
             .retain(|slot| slot.bit != TransitionMask::TRANSFORM);
-        active.slots.push(RunningPaintSlot {
-            bit: TransitionMask::TRANSFORM,
-            from: from_paint,
-            to: raw_paint,
-            reversing_adjusted_start: from_paint,
-            timing: SlotTiming::new(cl.duration_ms, cl.delay_ms, cl.curve),
-        });
+        active.slots.push(RunningPaintSlot::from_paint(
+            TransitionMask::TRANSFORM,
+            &from_paint,
+            &raw_paint,
+            &from_paint,
+            SlotTiming::new(cl.duration_ms, cl.delay_ms, cl.curve),
+        ));
         inner.dom.set_active_paint_transition(nid, active);
         inner.dom.sync_last_target_style(nid);
         inner.mark_unbounded_visual_upward(nid);
-        started_any = true;
-    }
-    if started_any {
-        inner.mark_dirty();
+        inner.mark_node_structure_dirty(nid);
     }
 }
 

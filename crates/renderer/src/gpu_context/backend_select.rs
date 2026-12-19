@@ -1,4 +1,6 @@
-//! Single-backend selection and `PowerPreference` resolution for `GpuContext`.
+//! Single-backend selection, memory budget resolution, and `wgpu::Device` creation.
+
+use krui_core::{MemoryBudgetProfile, ResolvedMemoryBudget};
 
 const GPU_PREF_TOKENS: &[(&str, wgpu::PowerPreference)] = &[
     ("high", wgpu::PowerPreference::HighPerformance),
@@ -98,6 +100,55 @@ fn env_backend_override() -> Option<wgpu::Backends> {
     None
 }
 
+pub(super) fn resolve_adapter_budget(
+    profile: MemoryBudgetProfile,
+    adapter: Option<&wgpu::Adapter>,
+) -> ResolvedMemoryBudget {
+    let mut budget = profile.resolve();
+    if matches!(profile, MemoryBudgetProfile::Auto)
+        && MemoryBudgetProfile::env_override() != Some(false)
+    {
+        if let Some(ad) = adapter {
+            let info = ad.get_info();
+            let limits = ad.limits();
+            if matches!(info.device_type, wgpu::DeviceType::Cpu)
+                || limits.max_texture_array_layers < 8
+            {
+                budget = ResolvedMemoryBudget::LOW_MEMORY;
+            }
+        }
+    }
+    budget
+}
+
+const MAX_NON_SAMPLER_BINDINGS_CAP: u32 = 16_384;
+
+fn build_required_limits(adapter_limits: wgpu::Limits) -> wgpu::Limits {
+    // [Perf Why]: wgpu-hal DX12 pre-commits max_non_sampler_bindings * 32B upfront;
+    // clamping downlevel_defaults's 1_000_000 (~32 MB) to 16_384 (512 KB) saves ~31.5 MB.
+    let mut required = wgpu::Limits::downlevel_defaults().using_resolution(adapter_limits.clone());
+    required.max_non_sampler_bindings = adapter_limits
+        .max_non_sampler_bindings
+        .min(MAX_NON_SAMPLER_BINDINGS_CAP);
+    required
+}
+
+pub(super) fn request_adapter_device(
+    adapter: &wgpu::Adapter,
+) -> Option<(wgpu::Device, wgpu::Queue)> {
+    let required_limits = build_required_limits(adapter.limits());
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("KRui Shared wgpu Device"),
+        required_features: wgpu::Features::empty(),
+        required_limits,
+        memory_hints: wgpu::MemoryHints::Manual {
+            suballocated_device_memory_block_size: (4 * 1024 * 1024)..(4 * 1024 * 1024),
+        },
+        ..Default::default()
+    }))
+    .ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,5 +160,22 @@ mod tests {
             assert!(enabled.contains(b));
             assert_eq!(b.bits().count_ones(), 1);
         }
+    }
+
+    #[test]
+    fn required_limits_clamps_non_sampler_bindings_cap() {
+        let high = wgpu::Limits {
+            max_non_sampler_bindings: 1_000_000,
+            ..wgpu::Limits::downlevel_defaults()
+        };
+        assert_eq!(
+            build_required_limits(high).max_non_sampler_bindings,
+            MAX_NON_SAMPLER_BINDINGS_CAP
+        );
+        let low = wgpu::Limits {
+            max_non_sampler_bindings: 4_096,
+            ..wgpu::Limits::downlevel_defaults()
+        };
+        assert_eq!(build_required_limits(low).max_non_sampler_bindings, 4_096);
     }
 }

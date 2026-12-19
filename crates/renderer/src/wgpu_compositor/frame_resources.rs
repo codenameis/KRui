@@ -39,6 +39,7 @@ pub(crate) enum PassDrawItem {
     SdfBatch {
         range: Range<u32>,
         aux: AuxBinding,
+        needs_effects: bool,
     },
     Canvas {
         index_range: Range<u32>,
@@ -143,10 +144,16 @@ impl EncoderSegment {
         aux: AuxBinding,
     ) {
         let idx = self.instances.len() as u32;
+        let needs_effects = inst.instance_needs_effects();
         self.instances.push(inst);
         let items = self.ensure_draw_pass(target_id, initialized, root_clear);
-        if let Some(PassDrawItem::SdfBatch { range, aux: prev }) = items.last_mut() {
-            if *prev == aux && range.end == idx {
+        if let Some(PassDrawItem::SdfBatch {
+            range,
+            aux: prev,
+            needs_effects: prev_fx,
+        }) = items.last_mut()
+        {
+            if *prev == aux && *prev_fx == needs_effects && range.end == idx {
                 range.end = idx + 1;
                 return;
             }
@@ -154,6 +161,7 @@ impl EncoderSegment {
         items.push(PassDrawItem::SdfBatch {
             range: idx..idx + 1,
             aux,
+            needs_effects,
         });
     }
 }
@@ -261,7 +269,7 @@ impl WgpuFrameResources {
     }
 
     pub fn trim_idle_resources(&mut self, device: &wgpu::Device) {
-        self.layer_pool.trim_idle(0);
+        self.layer_pool.clear();
         self.blur_targets.destroy_idle();
         if let Some(sc) = self.swapchain_scene.take() {
             sc.destroy();

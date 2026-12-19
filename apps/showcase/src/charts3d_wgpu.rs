@@ -103,6 +103,11 @@ pub struct Charts3dWgpuHost {
 impl Charts3dWgpuHost {
     /// Compiles shared 4× MSAA pipelines and allocates reusable GPU buffers on `gpu`.
     pub fn new(gpu: Arc<GpuContext>) -> Self {
+        let sample_count = if gpu.memory_budget().is_low_memory {
+            1
+        } else {
+            4
+        };
         let viewport = RawWgpuViewport::new(
             gpu.clone(),
             CHARTS_3D_TEX_ID,
@@ -110,7 +115,7 @@ impl Charts3dWgpuHost {
                 width: 640,
                 height: 440,
                 color_format: wgpu::TextureFormat::Rgba8Unorm,
-                sample_count: 4,
+                sample_count,
                 depth_format: Some(wgpu::TextureFormat::Depth32Float),
             },
         );
@@ -121,18 +126,18 @@ impl Charts3dWgpuHost {
             label: Some("Charts3d PBR Shader"),
             source: wgpu::ShaderSource::Wgsl(CHART_3D_WGSL.into()),
         });
-        let alpha_pipeline = build_pipeline(device, &shader, &p_layout, false);
-        let opaque_pipeline = build_pipeline(device, &shader, &p_layout, true);
+        let alpha_pipeline = build_pipeline(device, &shader, &p_layout, sample_count, false);
+        let opaque_pipeline = build_pipeline(device, &shader, &p_layout, sample_count, true);
 
         let vb = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
         let ib = wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST;
         Self {
-            wall_v: GrowableBuf::new(device, "Charts3d WallV", vb, 16_384),
-            wall_i: GrowableBuf::new(device, "Charts3d WallI", ib, 8_192),
-            floor_v: GrowableBuf::new(device, "Charts3d FloorV", vb, 65_536),
-            floor_i: GrowableBuf::new(device, "Charts3d FloorI", ib, 16_384),
-            opaque_v: GrowableBuf::new(device, "Charts3d OpaqueV", vb, 524_288),
-            opaque_i: GrowableBuf::new(device, "Charts3d OpaqueI", ib, 262_144),
+            wall_v: GrowableBuf::new(device, "Charts3d WallV", vb, 4_096),
+            wall_i: GrowableBuf::new(device, "Charts3d WallI", ib, 2_048),
+            floor_v: GrowableBuf::new(device, "Charts3d FloorV", vb, 16_384),
+            floor_i: GrowableBuf::new(device, "Charts3d FloorI", ib, 8_192),
+            opaque_v: GrowableBuf::new(device, "Charts3d OpaqueV", vb, 65_536),
+            opaque_i: GrowableBuf::new(device, "Charts3d OpaqueI", ib, 32_768),
             viewport,
             alpha_pipeline,
             opaque_pipeline,
@@ -391,6 +396,7 @@ fn build_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
     layout: &wgpu::PipelineLayout,
+    sample_count: u32,
     opaque: bool,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -431,7 +437,7 @@ fn build_pipeline(
         },
         depth_stencil: Some(chart3d_depth_stencil(opaque)),
         multisample: wgpu::MultisampleState {
-            count: 4,
+            count: sample_count,
             mask: !0,
             alpha_to_coverage_enabled: false,
         },

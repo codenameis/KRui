@@ -23,6 +23,7 @@ pub(super) struct SystemFaceEntry {
     pub(super) family_name: Arc<str>,
     pub(super) db_weight: u16,
     pub(super) db_style: Style,
+    pub(super) maybe_variable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +32,25 @@ pub(super) struct MatchedFace {
     pub(super) db_weight: u16,
     pub(super) db_style: Style,
     pub(super) face_id: FontId,
+}
+
+fn face_looks_variable(face: &cosmic_text::fontdb::FaceInfo, fam_name: &str) -> bool {
+    let fam_low = fam_name.to_ascii_lowercase();
+    let ps_low = face.post_script_name.to_ascii_lowercase();
+    if fam_low.contains("variable") || ps_low.contains("var") {
+        return true;
+    }
+    matches!(
+        &face.source,
+        cosmic_text::fontdb::Source::File(path)
+            if path.file_stem().and_then(|s| s.to_str()).is_some_and(|stem| {
+                let s = stem.to_ascii_lowercase();
+                s.contains("var")
+                    || s.ends_with("vf")
+                    || s.contains('[')
+                    || s.contains("bahnschrift")
+            })
+    )
 }
 
 pub(super) fn index_system_families(
@@ -52,6 +72,7 @@ pub(super) fn index_system_families(
                 family_name: shared_name,
                 db_weight: face.weight.0,
                 db_style: face.style,
+                maybe_variable: face_looks_variable(face, fam_name),
             });
         }
     }

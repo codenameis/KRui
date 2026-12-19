@@ -52,8 +52,16 @@ impl WindowVisibility {
     }
 }
 
+#[cfg(all(feature = "preview", debug_assertions))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PreviewDecorState {
+    Clean,
+    Decorated,
+}
+
 pub(crate) struct StandardWindowHost<H: WindowEventHooks> {
     pub(crate) base_title: String,
+    pub(crate) last_window_title: String,
     pub(crate) session: EngineSession,
     pub(crate) hooks: H,
     pub(crate) options: WindowOptions,
@@ -85,4 +93,6 @@ pub(crate) struct StandardWindowHost<H: WindowEventHooks> {
     pub(crate) last_hot_reload_check: Instant,
     #[cfg(all(feature = "preview", debug_assertions))]
     pub(crate) hot_reloader: Option<preview::DevFileWatcher>,
+    #[cfg(all(feature = "preview", debug_assertions))]
+    pub(crate) preview_decor_state: PreviewDecorState,
 }

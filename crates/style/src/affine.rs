@@ -99,6 +99,60 @@ impl Transform2D {
     }
 }
 
+/// Quadrant-reduced minimax polynomial `(sin(deg), cos(deg))` with exact 90° multiples.
+#[inline]
+pub fn fast_sin_cos_deg(deg: f32) -> (f32, f32) {
+    if !deg.is_finite() || deg.abs() > 1.0e9 {
+        return deg.to_radians().sin_cos();
+    }
+    let q_f = (deg * (1.0 / 90.0)).round();
+    let rem_deg = deg - q_f * 90.0;
+    let (s, c) = if rem_deg.abs() <= 1e-6 {
+        (0.0_f32, 1.0_f32)
+    } else {
+        sincos_reduced_rad(rem_deg.to_radians())
+    };
+    apply_quadrant_sign(s, c, (q_f as i64).rem_euclid(4))
+}
+
+/// Quadrant-reduced minimax polynomial `(sin(rad), cos(rad))`.
+#[inline]
+pub fn fast_sin_cos_rad(rad: f32) -> (f32, f32) {
+    if !rad.is_finite() || rad.abs() > 1.0e7 {
+        return rad.sin_cos();
+    }
+    let q_f = (rad * std::f32::consts::FRAC_2_PI).round();
+    let rem_rad = rad - q_f * std::f32::consts::FRAC_PI_2;
+    let (s, c) = if rem_rad.abs() <= 1e-6 {
+        (0.0_f32, 1.0_f32)
+    } else {
+        sincos_reduced_rad(rem_rad)
+    };
+    apply_quadrant_sign(s, c, (q_f as i64).rem_euclid(4))
+}
+
+#[inline]
+fn sincos_reduced_rad(r: f32) -> (f32, f32) {
+    let r2 = r * r;
+    let s = r
+        * (1.0
+            + r2 * (-0.166_666_67
+                + r2 * (0.008_333_334 + r2 * (-0.000_198_412_7 + r2 * 2.755_731_9e-6))));
+    let c =
+        1.0 + r2 * (-0.5 + r2 * (0.041_666_668 + r2 * (-0.001_388_888_9 + r2 * 2.480_158_7e-5)));
+    (s, c)
+}
+
+#[inline]
+fn apply_quadrant_sign(s: f32, c: f32, quad: i64) -> (f32, f32) {
+    match quad {
+        0 => (s, c),
+        1 => (c, -s),
+        2 => (-s, -c),
+        _ => (-c, s),
+    }
+}
+
 /// Unified 2D affine transformation matrix (`2x3`):
 /// - `x' = a * x + c * y + tx`
 /// - `y' = b * x + d * y + ty`
@@ -161,7 +215,7 @@ impl Affine2 {
         if deg.abs() <= 1e-6 {
             return Self::IDENTITY;
         }
-        let (sin, cos) = deg.to_radians().sin_cos();
+        let (sin, cos) = fast_sin_cos_deg(deg);
         Self {
             a: cos,
             b: sin,
@@ -177,29 +231,101 @@ impl Affine2 {
         if skew_x_deg.abs() <= 1e-6 && skew_y_deg.abs() <= 1e-6 {
             return Self::IDENTITY;
         }
+        let (sx, cx) = fast_sin_cos_deg(skew_x_deg);
+        let (sy, cy) = fast_sin_cos_deg(skew_y_deg);
         Self {
             a: 1.0,
-            b: skew_y_deg.to_radians().tan(),
-            c: skew_x_deg.to_radians().tan(),
+            b: if cy.abs() > 1e-7 {
+                sy / cy
+            } else {
+                skew_y_deg.to_radians().tan()
+            },
+            c: if cx.abs() > 1e-7 {
+                sx / cx
+            } else {
+                skew_x_deg.to_radians().tan()
+            },
             d: 1.0,
             tx: 0.0,
             ty: 0.0,
         }
     }
 
-    /// Builds a node's local affine matrix around `(origin_x, origin_y)`:
-    /// `T(origin) * T(translate) * R(rotate_deg) * Skew(skew_x, skew_y) * S(scale_x, scale_y) * T(-origin)`.
-    pub fn from_transform2d_at_origin(t: Transform2D, origin_x: f32, origin_y: f32) -> Self {
-        if let Some([a, b, c, d, tx, ty]) = t.matrix_override {
-            return Self::translation(origin_x, origin_y)
-                * Self { a, b, c, d, tx, ty }
-                * Self::translation(-origin_x, -origin_y);
+    /// Returns `true` when `self` equals the exact identity affine matrix.
+    #[inline]
+    pub const fn is_identity(self) -> bool {
+        self.a == 1.0
+            && self.b == 0.0
+            && self.c == 0.0
+            && self.d == 1.0
+            && self.tx == 0.0
+            && self.ty == 0.0
+    }
+
+    /// Evaluates `T(origin_x, origin_y) * M(a, b, c, d, tx, ty) * T(-origin_x, -origin_y)` in closed form.
+    #[inline]
+    pub fn around_origin(m: [f32; 6], origin_x: f32, origin_y: f32) -> Self {
+        let [a, b, c, d, tx, ty] = m;
+        Self {
+            a,
+            b,
+            c,
+            d,
+            tx: tx + origin_x - a * origin_x - c * origin_y,
+            ty: ty + origin_y - b * origin_x - d * origin_y,
         }
-        Self::translation(origin_x + t.translate_x, origin_y + t.translate_y)
-            * Self::rotation_deg(t.rotate_deg)
-            * Self::skew_deg(t.skew_x_deg, t.skew_y_deg)
-            * Self::scale(t.scale_x, t.scale_y)
-            * Self::translation(-origin_x, -origin_y)
+    }
+
+    /// Builds a node's local affine matrix around `(origin_x, origin_y)`:
+    /// `T(origin) * T(translate) * R(rotate_deg) * Skew(skew_x, skew_y) * S(scale_x, scale_y) * T(-origin)`
+    /// in closed form without intermediate matrix multiplications.
+    pub fn from_transform2d_at_origin(t: Transform2D, origin_x: f32, origin_y: f32) -> Self {
+        if let Some(m) = t.matrix_override {
+            return Self::around_origin(m, origin_x, origin_y);
+        }
+        let has_rot = t.rotate_deg.abs() > 1e-6;
+        let has_skew = t.skew_x_deg.abs() > 1e-6 || t.skew_y_deg.abs() > 1e-6;
+        if !has_rot && !has_skew {
+            let a = t.scale_x;
+            let d = t.scale_y;
+            return Self {
+                a,
+                b: 0.0,
+                c: 0.0,
+                d,
+                tx: t.translate_x + (1.0 - a) * origin_x,
+                ty: t.translate_y + (1.0 - d) * origin_y,
+            };
+        }
+        let (sin_r, cos_r) = if has_rot {
+            fast_sin_cos_deg(t.rotate_deg)
+        } else {
+            (0.0, 1.0)
+        };
+        let (a, b, c, d) = if !has_skew {
+            (
+                cos_r * t.scale_x,
+                sin_r * t.scale_x,
+                -sin_r * t.scale_y,
+                cos_r * t.scale_y,
+            )
+        } else {
+            let sk = Self::skew_deg(t.skew_x_deg, t.skew_y_deg);
+            (
+                (cos_r - sin_r * sk.b) * t.scale_x,
+                (sin_r + cos_r * sk.b) * t.scale_x,
+                (cos_r * sk.c - sin_r) * t.scale_y,
+                (sin_r * sk.c + cos_r) * t.scale_y,
+            )
+        };
+        Self {
+            a,
+            b,
+            c,
+            d,
+            tx: origin_x + t.translate_x - a * origin_x - c * origin_y,
+            ty: origin_y + t.translate_y - b * origin_x - d * origin_y,
+        }
     }
 
     /// Builds a node's local affine matrix with the CSS default transform-origin at the box center
@@ -233,6 +359,24 @@ impl Affine2 {
 
     /// Computes the inverse affine matrix, or returns `None` if singular (`det == 0`).
     pub fn inverse(self) -> Option<Self> {
+        if self.is_exact_translation() {
+            return Some(Self::translation(-self.tx, -self.ty));
+        }
+        if self.is_axis_aligned() {
+            if self.a.abs() <= 1e-8 || self.d.abs() <= 1e-8 {
+                return None;
+            }
+            let inv_a = 1.0 / self.a;
+            let inv_d = 1.0 / self.d;
+            return Some(Self {
+                a: inv_a,
+                b: 0.0,
+                c: 0.0,
+                d: inv_d,
+                tx: -self.tx * inv_a,
+                ty: -self.ty * inv_d,
+            });
+        }
         let det = self.a * self.d - self.b * self.c;
         if det.abs() <= 1e-8 {
             return None;
@@ -247,6 +391,18 @@ impl Affine2 {
             ty: (self.b * self.tx - self.a * self.ty) * inv_det,
         })
     }
+
+    /// Returns `true` when `self` is exact translation (`a == 1, b == 0, c == 0, d == 1`).
+    #[inline]
+    pub const fn is_exact_translation(self) -> bool {
+        self.a == 1.0 && self.b == 0.0 && self.c == 0.0 && self.d == 1.0
+    }
+
+    /// Returns `true` when `self` has zero shear/rotation off-diagonals (`b == 0, c == 0`).
+    #[inline]
+    pub const fn is_axis_aligned(self) -> bool {
+        self.b == 0.0 && self.c == 0.0
+    }
 }
 
 impl Mul for Affine2 {
@@ -254,6 +410,29 @@ impl Mul for Affine2 {
 
     #[inline]
     fn mul(self, rhs: Self) -> Self::Output {
+        if self.is_identity() {
+            return rhs;
+        }
+        if rhs.is_identity() {
+            return self;
+        }
+        if self.is_exact_translation() {
+            return Self {
+                tx: rhs.tx + self.tx,
+                ty: rhs.ty + self.ty,
+                ..rhs
+            };
+        }
+        if self.is_axis_aligned() && rhs.is_axis_aligned() {
+            return Self {
+                a: self.a * rhs.a,
+                b: 0.0,
+                c: 0.0,
+                d: self.d * rhs.d,
+                tx: self.a * rhs.tx + self.tx,
+                ty: self.d * rhs.ty + self.ty,
+            };
+        }
         Self {
             a: self.a * rhs.a + self.c * rhs.b,
             b: self.b * rhs.a + self.d * rhs.b,
@@ -314,5 +493,73 @@ mod tests {
         let (lx, ly) = inv.transform_point(wx, wy);
         assert!((lx - 110.0).abs() < 1e-3);
         assert!((ly - 82.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn fast_sin_cos_exact_quadrants_and_closed_form_trs_match_matrix_chain() {
+        for deg in [0.0_f32, 90.0, 180.0, 270.0, 360.0, -90.0] {
+            let (s, c) = fast_sin_cos_deg(deg);
+            let (rs, rc) = deg.to_radians().sin_cos();
+            assert!((s - rs).abs() < 1e-6, "deg={deg} s={s} rs={rs}");
+            assert!((c - rc).abs() < 1e-6, "deg={deg} c={c} rc={rc}");
+        }
+        for deg in [-137.5_f32, -17.3, 12.75, 45.0, 73.25, 222.0] {
+            let (s, c) = fast_sin_cos_deg(deg);
+            let (rs, rc) = deg.to_radians().sin_cos();
+            assert!((s - rs).abs() < 1e-6);
+            assert!((c - rc).abs() < 1e-6);
+        }
+        let tf = Transform2D {
+            translate_x: 18.0,
+            translate_y: -9.5,
+            scale_x: 1.4,
+            scale_y: 0.75,
+            rotate_deg: 27.5,
+            skew_x_deg: 11.0,
+            skew_y_deg: -6.0,
+            ..Transform2D::IDENTITY
+        };
+        let (ox, oy) = (120.0, 84.0);
+        let closed = Affine2::from_transform2d_at_origin(tf, ox, oy);
+        let chain = Affine2::translation(ox + tf.translate_x, oy + tf.translate_y)
+            * Affine2::rotation_deg(tf.rotate_deg)
+            * Affine2::skew_deg(tf.skew_x_deg, tf.skew_y_deg)
+            * Affine2::scale(tf.scale_x, tf.scale_y)
+            * Affine2::translation(-ox, -oy);
+        assert!((closed.a - chain.a).abs() < 1e-5);
+        assert!((closed.b - chain.b).abs() < 1e-5);
+        assert!((closed.c - chain.c).abs() < 1e-5);
+        assert!((closed.d - chain.d).abs() < 1e-5);
+        assert!((closed.tx - chain.tx).abs() < 1e-4);
+        assert!((closed.ty - chain.ty).abs() < 1e-4);
+    }
+
+    #[test]
+    fn exact_translation_and_axis_aligned_mul_and_inverse_match_general_formula() {
+        let t = Affine2::translation(18.5, -42.25);
+        let rot = Affine2::rotation_deg(33.0);
+        let tr = t * rot;
+        assert!((tr.tx - (rot.tx + t.tx)).abs() < 1e-6);
+        assert!((tr.ty - (rot.ty + t.ty)).abs() < 1e-6);
+        assert_eq!(tr.a, rot.a);
+        assert_eq!(tr.b, rot.b);
+
+        let inv_t = t.inverse().expect("translation invertible");
+        assert_eq!(inv_t, Affine2::translation(-18.5, 42.25));
+
+        let aa = Affine2 {
+            a: 2.5,
+            b: 0.0,
+            c: 0.0,
+            d: 0.5,
+            tx: 10.0,
+            ty: -20.0,
+        };
+        let aa_inv = aa.inverse().expect("axis-aligned invertible");
+        let prod = aa * aa_inv;
+        assert!((prod.a - 1.0).abs() < 1e-6);
+        assert!((prod.d - 1.0).abs() < 1e-6);
+        assert!(prod.tx.abs() < 1e-6);
+        assert!(prod.ty.abs() < 1e-6);
     }
 }

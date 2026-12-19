@@ -48,18 +48,13 @@ pub(crate) fn sync_stylo_children_for_container(
         stylo_children.push(tid);
     }
     collect_stylo_children_flat(inner, &child_ids, &mut stylo_children);
-    let mut next_sibling = None;
-    for child in stylo_children.into_iter().rev() {
-        inner
-            .style
-            .stylo_mut()
-            .apply_mutation(CssDomMutation::InsertBefore {
-                parent: stylo_parent,
-                child,
-                before: next_sibling,
-            });
-        next_sibling = Some(child);
-    }
+    inner
+        .style
+        .stylo_mut()
+        .apply_mutation(CssDomMutation::ReplaceChildren {
+            parent: stylo_parent,
+            children: stylo_children,
+        });
 }
 
 fn collect_stylo_children_flat(
@@ -174,34 +169,38 @@ pub(crate) fn sync_node_attrs_to_stylo(inner: &mut ViewTreeInner, node_id: NodeI
     inner.style.auto_quarantine_mut().mark_needs_rescan();
 }
 
+pub(crate) fn notify_single_node_selector_state(
+    inner: &mut ViewTreeInner,
+    id: NodeId,
+) -> Option<NodeId> {
+    let (stylo_id, prev_state, parent) = inner
+        .node(id)
+        .filter(|n| n.alive())
+        .map(|n| (n.stylo_node, n.last_stylo_state, n.parent))?;
+    if let Some(sid) = stylo_id {
+        let next_state = compute_dom_element_state(inner, id);
+        if next_state != prev_state {
+            if let Some(n) = inner.node_mut(id) {
+                n.last_stylo_state = next_state;
+            }
+            inner
+                .style
+                .stylo_mut()
+                .apply_mutation(CssDomMutation::SetState {
+                    node: sid,
+                    state: next_state,
+                });
+            inner.style.mark_stylo_dirty();
+            inner.mark_restyle_pending();
+        }
+    }
+    parent
+}
+
 pub(crate) fn notify_selector_state_change(inner: &mut ViewTreeInner, node_id: NodeId) {
     let mut cur = Some(node_id);
     while let Some(id) = cur {
-        let Some((stylo_id, prev_state, parent)) = inner
-            .node(id)
-            .filter(|n| n.alive())
-            .map(|n| (n.stylo_node, n.last_stylo_state, n.parent))
-        else {
-            break;
-        };
-        if let Some(sid) = stylo_id {
-            let next_state = compute_dom_element_state(inner, id);
-            if next_state != prev_state {
-                if let Some(n) = inner.node_mut(id) {
-                    n.last_stylo_state = next_state;
-                }
-                inner
-                    .style
-                    .stylo_mut()
-                    .apply_mutation(CssDomMutation::SetState {
-                        node: sid,
-                        state: next_state,
-                    });
-                inner.style.mark_stylo_dirty();
-                inner.mark_restyle_pending();
-            }
-        }
-        cur = parent;
+        cur = notify_single_node_selector_state(inner, id);
     }
 }
 

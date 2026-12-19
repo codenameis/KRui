@@ -86,17 +86,19 @@ pub(super) fn sync_a11y_tree_if_ready(
 pub(super) fn refresh_window_title<H: WindowEventHooks>(
     hooks: &mut H,
     session: &EngineSession,
-    window: Option<&Arc<Window>>,
+    title_target: Option<(&Arc<Window>, &mut String)>,
     last_resize_event: Option<Instant>,
-    frame_us: u128,
-    reload_count: u64,
+    (frame_us, reload_count): (u128, u64),
 ) {
     if last_resize_event.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(120)) {
         return;
     }
     if let Some(new_title) = hooks.on_after_frame(session, frame_us, reload_count) {
-        if let Some(win) = window {
-            win.set_title(&new_title);
+        if let Some((win, last_title)) = title_target {
+            if new_title != *last_title {
+                win.set_title(&new_title);
+                *last_title = new_title;
+            }
         }
     }
 }

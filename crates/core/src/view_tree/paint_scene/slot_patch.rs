@@ -1,25 +1,77 @@
 //! `PaintSlot` incremental fast-patch table, scroll-shift safety eligibility, and slot patching.
 
+mod reproject;
+
+use self::reproject::{
+    commit_fast_patch_entries, shift_paint_slots, shift_scroll_slots, try_prepare_slot_patch,
+    PreparedSlotPatch,
+};
 use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::clip_shape::{ClipState, LocalClipLayer};
-use crate::view_tree::paint::{
-    emit_node_self_box_primitives, emit_node_self_content_primitives, emit_scrollbar_thumb,
-    prepare_node_paint_frame, NodePaintFrame,
-};
+use crate::view_tree::paint::{emit_scrollbar_thumb, NodePaintFrame};
 use crate::view_tree::paint_scene::damage_tracker::bounds_of_primitives_px;
-use crate::view_tree::stacking::{creates_stacking_context, StackEnv, StackingNodeRole};
+use crate::view_tree::stacking::StackEnv;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect, ScrollbarWidth};
 use std::collections::HashMap;
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SlotModeFlags(u8);
+
+impl SlotModeFlags {
+    pub(crate) const EMPTY: Self = Self(0);
+    pub(crate) const SELF_ONLY: Self = Self(1 << 0);
+    pub(crate) const INCLUDES_CONTENT: Self = Self(1 << 1);
+    pub(crate) const IS_SC: Self = Self(1 << 2);
+
+    #[inline]
+    pub(crate) const fn with(self, flag: Self, enabled: bool) -> Self {
+        if enabled {
+            Self(self.0 | flag.0)
+        } else {
+            self
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn self_only(self) -> bool {
+        (self.0 & Self::SELF_ONLY.0) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn includes_content(self) -> bool {
+        (self.0 & Self::INCLUDES_CONTENT.0) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn is_sc(self) -> bool {
+        (self.0 & Self::IS_SC.0) != 0
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct PaintSlot {
     pub(crate) start: usize,
     pub(crate) len: usize,
+    pub(crate) subtree_len: usize,
+    pub(crate) base_affine: Affine2,
+    pub(crate) base_opacity: f32,
+    pub(crate) base_inherited_text_color: Option<Color>,
+    pub(crate) mode: SlotModeFlags,
     pub(crate) env: StackEnv,
-    pub(crate) is_sc: bool,
     pub(crate) old_bounds_px: DamageRect,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SlotPatchCommit {
+    pub(crate) vid: NodeId,
+    pub(crate) new_start: usize,
+    pub(crate) new_len: usize,
+    pub(crate) new_subtree_len: usize,
+    pub(crate) new_bounds: DamageRect,
+    pub(crate) updated_affine: Option<Affine2>,
+    pub(crate) invalidated_child_span: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Copy)]
@@ -36,8 +88,12 @@ pub(crate) struct ScrollContainerSlot {
 pub(crate) struct PaintSlotRecord<'a> {
     pub(crate) node_id: NodeId,
     pub(crate) range: (usize, usize),
+    pub(crate) subtree_len: usize,
+    pub(crate) base_affine: Affine2,
+    pub(crate) base_opacity: f32,
+    pub(crate) base_inherited_text_color: Option<Color>,
+    pub(crate) mode: SlotModeFlags,
     pub(crate) env: StackEnv,
-    pub(crate) is_sc: bool,
     pub(crate) slice: &'a [DrawPrimitive],
     pub(crate) scale: f32,
     pub(crate) viewport: (u32, u32),
@@ -79,46 +135,29 @@ impl PaintSlotTable {
     pub(crate) fn apply_splices(
         &mut self,
         splices: &[(usize, usize, usize)],
-        updated: &[(NodeId, usize, usize, DamageRect)],
+        updated: &[SlotPatchCommit],
     ) {
-        if !splices.is_empty() {
-            for (slot_id, slot) in &mut self.slots {
-                if updated.iter().any(|(vid, _, _, _)| vid == slot_id) {
-                    continue;
-                }
-                let mut shift = 0_isize;
-                for &(old_start, old_len, new_len) in splices {
-                    let old_end = old_start + old_len;
-                    if old_end <= slot.start && (old_len > 0 || old_start < slot.start) {
-                        shift += new_len as isize - old_len as isize;
-                    }
-                }
-                slot.start = slot.start.saturating_add_signed(shift);
-            }
-            for sc_slot in self.scroll_slots.values_mut() {
-                let mut start_shift = 0_isize;
-                let mut end_shift = 0_isize;
-                for &(old_start, old_len, new_len) in splices {
-                    let old_end = old_start + old_len;
-                    let delta = new_len as isize - old_len as isize;
-                    if old_end <= sc_slot.prim_start
-                        && (old_len > 0 || old_start < sc_slot.prim_start)
-                    {
-                        start_shift += delta;
-                        end_shift += delta;
-                    } else if old_start >= sc_slot.prim_start && old_end <= sc_slot.prim_end {
-                        end_shift += delta;
-                    }
-                }
-                sc_slot.prim_start = sc_slot.prim_start.saturating_add_signed(start_shift);
-                sc_slot.prim_end = sc_slot.prim_end.saturating_add_signed(end_shift);
+        for c in updated {
+            if let Some((cs, ce)) = c.invalidated_child_span {
+                self.slots
+                    .retain(|&id, s| id == c.vid || s.start < cs || s.start >= ce);
+                self.scroll_slots
+                    .retain(|&id, s| id == c.vid || s.prim_start < cs || s.prim_start >= ce);
             }
         }
-        for &(vid, new_start, new_len, new_bounds) in updated {
-            if let Some(slot) = self.slots.get_mut(&vid) {
-                slot.start = new_start;
-                slot.len = new_len;
-                slot.old_bounds_px = new_bounds;
+        if !splices.is_empty() {
+            shift_paint_slots(&mut self.slots, splices, updated);
+            shift_scroll_slots(&mut self.scroll_slots, splices);
+        }
+        for c in updated {
+            if let Some(slot) = self.slots.get_mut(&c.vid) {
+                slot.start = c.new_start;
+                slot.len = c.new_len;
+                slot.subtree_len = c.new_subtree_len;
+                slot.old_bounds_px = c.new_bounds;
+                if let Some(af) = c.updated_affine {
+                    slot.base_affine = af;
+                }
             }
         }
     }
@@ -154,8 +193,12 @@ impl PaintSlotTable {
         let PaintSlotRecord {
             node_id,
             range: (start, len),
+            subtree_len,
+            base_affine,
+            base_opacity,
+            base_inherited_text_color,
+            mode,
             env,
-            is_sc,
             slice,
             scale,
             viewport: vp,
@@ -169,8 +212,12 @@ impl PaintSlotTable {
             PaintSlot {
                 start,
                 len,
+                subtree_len,
+                base_affine,
+                base_opacity,
+                base_inherited_text_color,
+                mode,
                 env,
-                is_sc,
                 old_bounds_px,
             },
         );
@@ -294,55 +341,6 @@ pub(crate) fn record_scroll_slot_and_thumb(
     });
 }
 
-type StagedPatch = (NodeId, usize, usize, Vec<DrawPrimitive>, DamageRect);
-
-fn commit_fast_patch_entries(
-    inner: &mut ViewTreeInner,
-    scene: &mut PaintScene,
-    mut staged: Vec<StagedPatch>,
-    scale: f32,
-    (phys_w, phys_h): (u32, u32),
-) -> bool {
-    staged.sort_by_key(|entry| (entry.1, entry.2));
-    for pair in staged.windows(2) {
-        let (_, s0, l0, _, _) = &pair[0];
-        let (_, s1, _, _, _) = &pair[1];
-        if s0 + l0 > *s1 {
-            return false;
-        }
-    }
-    let mut shift = 0_isize;
-    let mut splices = Vec::new();
-    let mut updated = Vec::with_capacity(staged.len());
-    for (vid, old_start, old_len, patched, new_bounds) in staged {
-        let cur_start = old_start.saturating_add_signed(shift);
-        let new_len = patched.len();
-        if new_len == old_len {
-            scene.primitives[cur_start..cur_start + old_len].clone_from_slice(&patched);
-        } else {
-            scene
-                .primitives
-                .splice(cur_start..cur_start + old_len, patched.iter().cloned());
-            shift += new_len as isize - old_len as isize;
-            splices.push((old_start, old_len, new_len));
-        }
-        inner.dirty.splice_damage_snapshot_range(
-            (cur_start, old_len),
-            &patched,
-            scale,
-            (phys_w, phys_h),
-        );
-        updated.push((vid, cur_start, new_len, new_bounds));
-        if let Some(node) = inner.node_mut(vid) {
-            node.set_subtree_paint_dirty(false);
-        }
-    }
-    inner
-        .dirty
-        .commit_spliced_slots(&splices, &updated, scene, scale);
-    true
-}
-
 pub(super) fn try_fast_patch_nodes(
     inner: &mut ViewTreeInner,
     scene: &mut PaintScene,
@@ -355,7 +353,7 @@ pub(super) fn try_fast_patch_nodes(
         inner.dirty.restore_dirty_paint_only_nodes(nodes);
         return None;
     }
-    let mut staged: Vec<StagedPatch> = Vec::with_capacity(nodes.len());
+    let mut staged: Vec<PreparedSlotPatch> = Vec::with_capacity(nodes.len());
     let mut dirty_rects: Vec<DamageRect> = Vec::with_capacity(nodes.len());
     let mut scratch = inner
         .dirty
@@ -371,32 +369,20 @@ pub(super) fn try_fast_patch_nodes(
             ok = false;
             break;
         };
-        if slot.start + slot.len > scene.primitives.len() {
+        let Some(prepared) = try_prepare_slot_patch(
+            inner,
+            scene,
+            (vid, &slot),
+            &mut scratch,
+            (scale, phys_w, phys_h),
+        ) else {
             ok = false;
             break;
-        }
-        if !matches_fast_patch_candidate(inner, vid, &slot, &mut scratch) {
-            ok = false;
-            break;
-        }
-        let new_bounds = bounds_of_primitives_px(&scratch.primitives, scale, phys_w, phys_h);
-        let rect = if slot.old_bounds_px.is_empty() {
-            new_bounds
-        } else if new_bounds.is_empty() {
-            slot.old_bounds_px
-        } else {
-            slot.old_bounds_px.union(new_bounds)
         };
-        if !rect.is_empty() {
-            dirty_rects.push(rect);
+        if !prepared.dirty_bounds.is_empty() {
+            dirty_rects.push(prepared.dirty_bounds);
         }
-        staged.push((
-            vid,
-            slot.start,
-            slot.len,
-            scratch.primitives.clone(),
-            new_bounds,
-        ));
+        staged.push(prepared);
     }
     inner.dirty.restore_scratch_scene(scratch);
     inner.dirty.restore_dirty_paint_only_nodes(nodes);
@@ -408,40 +394,6 @@ pub(super) fn try_fast_patch_nodes(
     }
     crate::view_tree::paint_scene::damage_tracker::merge_damage_rects(&mut dirty_rects, 32);
     Some(dirty_rects)
-}
-
-fn matches_fast_patch_candidate(
-    inner: &mut ViewTreeInner,
-    vid: NodeId,
-    slot: &PaintSlot,
-    scratch: &mut PaintScene,
-) -> bool {
-    scratch.primitives.clear();
-    let Some(frame) = prepare_node_paint_frame(inner, vid, &slot.env, false) else {
-        return false;
-    };
-    if frame.child_len > 0 {
-        return false;
-    }
-    let Some(node) = inner.node(vid) else {
-        return false;
-    };
-    let now_sc = creates_stacking_context(
-        node,
-        &node.style.paint,
-        StackingNodeRole::for_child(slot.env.parent_is_flex_or_grid),
-    );
-    if now_sc != slot.is_sc {
-        return false;
-    }
-    if frame.self_visible {
-        emit_node_self_box_primitives(&frame, scratch);
-        emit_node_self_content_primitives(inner, &frame, scratch);
-    }
-    !scratch
-        .primitives
-        .iter()
-        .any(|p| matches!(p, DrawPrimitive::PushLayer { .. } | DrawPrimitive::PopLayer))
 }
 
 #[cfg(test)]

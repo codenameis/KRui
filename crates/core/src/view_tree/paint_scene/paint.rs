@@ -593,3 +593,14 @@ pub(super) fn emit_node_self_content_primitives(
     }
     emit_node_indicator_or_canvas_primitives(inner, f, f.role == SemanticRole::Canvas, scene);
 }
+
+pub(super) fn node_has_indicator_or_replaced_content(
+    inner: &ViewTreeInner,
+    f: &NodePaintFrame,
+) -> bool {
+    f.role == SemanticRole::Canvas
+        || inner.media(f.node_id).is_some()
+        || inner.dom.sparse().canvases.contains_key(&f.node_id)
+        || inner.dom.sparse().controls.contains_key(&f.node_id)
+        || inner.dom.sparse().text_edits.contains_key(&f.node_id)
+}

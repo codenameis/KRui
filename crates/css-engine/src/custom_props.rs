@@ -10,8 +10,103 @@ use crate::rule_index::PropertyDef;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// Resolved custom property map for one element (`None` value = guaranteed-invalid / IACVT).
-pub(crate) type CustomPropMap = HashMap<String, Option<String>>;
+const MAX_CUSTOM_PROP_DEPTH: u8 = 16;
+
+/// Parent-chained custom property map (`None` value = guaranteed-invalid / IACVT).
+///
+/// Elements overriding a few CSS variables share their ancestor's `Rc<CustomPropMap>` instead
+/// of cloning the entire `:root` palette. Chains deeper than [`MAX_CUSTOM_PROP_DEPTH`] flatten.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CustomPropMap {
+    parent: Option<Rc<CustomPropMap>>,
+    depth: u8,
+    own: HashMap<String, Option<String>>,
+}
+
+impl CustomPropMap {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn with_parent(
+        parent: Rc<CustomPropMap>,
+        own: HashMap<String, Option<String>>,
+    ) -> Self {
+        if own.is_empty() {
+            let depth = parent.depth.saturating_add(1);
+            return Self {
+                parent: Some(parent),
+                depth,
+                own,
+            };
+        }
+        if parent.depth >= MAX_CUSTOM_PROP_DEPTH {
+            let mut flat = parent.collect_effective();
+            flat.extend(own);
+            return Self {
+                parent: None,
+                depth: 0,
+                own: flat,
+            };
+        }
+        let depth = parent.depth.saturating_add(1);
+        Self {
+            parent: Some(parent),
+            depth,
+            own,
+        }
+    }
+
+    pub(crate) fn get(&self, key: &str) -> Option<&Option<String>> {
+        if let Some(val) = self.own.get(key) {
+            return Some(val);
+        }
+        let mut cursor = self.parent.as_deref();
+        while let Some(node) = cursor {
+            if let Some(val) = node.own.get(key) {
+                return Some(val);
+            }
+            cursor = node.parent.as_deref();
+        }
+        None
+    }
+
+    pub(crate) fn contains_key(&self, key: &str) -> bool {
+        self.get(key).is_some()
+    }
+
+    pub(crate) fn insert(&mut self, key: String, val: Option<String>) {
+        self.own.insert(key, val);
+    }
+
+    pub(crate) fn collect_effective(&self) -> HashMap<String, Option<String>> {
+        let mut chain = Vec::with_capacity(self.depth as usize + 1);
+        let mut cursor = Some(self);
+        while let Some(node) = cursor {
+            chain.push(&node.own);
+            cursor = node.parent.as_deref();
+        }
+        let mut out = HashMap::new();
+        for layer in chain.into_iter().rev() {
+            for (k, v) in layer {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+        out
+    }
+}
+
+impl PartialEq for CustomPropMap {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.parent, &other.parent) {
+            (None, None) => self.own == other.own,
+            (Some(pa), Some(pb)) if Rc::ptr_eq(pa, pb) => self.own == other.own,
+            _ => self.collect_effective() == other.collect_effective(),
+        }
+    }
+}
+
+impl Eq for CustomPropMap {}
 
 fn registry_needs_child_copy(
     parent: Option<&Rc<CustomPropMap>>,
@@ -42,18 +137,52 @@ pub(crate) fn resolve_custom_props(
     }
 
     let parent_ref = parent.map(Rc::as_ref);
-    let mut base = inherit_from_parent(parent_ref, registry);
     let raw_locals = collect_raw_locals(parent_ref, registry, local_custom_decls);
     let mut any_var = false;
-    for (&k, v) in &raw_locals {
+    for v in raw_locals.values() {
         if v.as_deref().is_some_and(contains_var_ascii) {
             any_var = true;
+            break;
         }
-        base.insert(k.to_owned(), v.clone());
     }
 
-    if !any_var && registry.is_empty() {
-        return Rc::new(base);
+    // [Perf Why]: Elements overriding a few vars without `@property` share parent `:root` via Rc.
+    if registry.is_empty() {
+        let mut own = HashMap::with_capacity(raw_locals.len());
+        for (&k, v) in &raw_locals {
+            own.insert(k.to_owned(), v.clone());
+        }
+        let base = match parent {
+            Some(p) => CustomPropMap::with_parent(Rc::clone(p), own),
+            None => CustomPropMap {
+                parent: None,
+                depth: 0,
+                own,
+            },
+        };
+        if !any_var {
+            return Rc::new(base);
+        }
+        let mut resolved_own = HashMap::with_capacity(raw_locals.len());
+        let mut memo = HashMap::new();
+        for &name in raw_locals.keys() {
+            let mut visiting = Vec::new();
+            let evaluated = eval_custom_prop_entry(name, &base, &mut visiting, &mut memo);
+            resolved_own.insert(name.to_owned(), evaluated);
+        }
+        return Rc::new(match parent {
+            Some(p) => CustomPropMap::with_parent(Rc::clone(p), resolved_own),
+            None => CustomPropMap {
+                parent: None,
+                depth: 0,
+                own: resolved_own,
+            },
+        });
+    }
+
+    let mut base = inherit_from_parent(parent_ref, registry);
+    for (&k, v) in &raw_locals {
+        base.insert(k.to_owned(), v.clone());
     }
 
     let snapshot = any_var.then(|| base.clone());
@@ -190,10 +319,10 @@ fn inherit_from_parent(
 ) -> CustomPropMap {
     let mut out = CustomPropMap::new();
     if let Some(p) = parent {
-        for (k, v) in p {
-            let inherits = registry.get(k).is_none_or(|d| d.inherits);
+        for (k, v) in p.collect_effective() {
+            let inherits = registry.get(&k).is_none_or(|d| d.inherits);
             if inherits {
-                out.insert(k.clone(), v.clone());
+                out.insert(k, v);
             }
         }
     }
@@ -444,4 +573,56 @@ fn split_first_comma(s: &str) -> (&str, Option<&str>) {
         i += 1;
     }
     (s, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_prop_map_shares_parent_and_shadows_none() {
+        let empty = Rc::new(CustomPropMap::new());
+        let reg = HashMap::new();
+        let mut root = CustomPropMap::new();
+        for i in 0..200 {
+            root.insert(format!("--tok-{i}"), Some(format!("{i}px")));
+        }
+        let root_rc = Rc::new(root);
+
+        let child = resolve_custom_props(Some(&root_rc), &reg, &[("--tok-5", "999px")], &empty);
+        assert_eq!(child.own.len(), 1);
+        assert_eq!(child.get("--tok-5"), Some(&Some("999px".to_owned())));
+        assert_eq!(child.get("--tok-199"), Some(&Some("199px".to_owned())));
+
+        let unset = resolve_custom_props(Some(&child), &reg, &[("--tok-5", "")], &empty);
+        assert_eq!(unset.own.len(), 1);
+        assert_eq!(unset.get("--tok-5"), Some(&None));
+        assert_eq!(
+            substitute_var_refs("var(--tok-5, fallback)", &unset),
+            Some(" fallback".to_owned())
+        );
+
+        let var_child = resolve_custom_props(
+            Some(&root_rc),
+            &reg,
+            &[("--derived", "var(--tok-7)")],
+            &empty,
+        );
+        assert_eq!(var_child.own.len(), 1);
+        assert_eq!(var_child.get("--derived"), Some(&Some("7px".to_owned())));
+    }
+
+    #[test]
+    fn custom_prop_map_flattens_past_max_depth() {
+        let empty = Rc::new(CustomPropMap::new());
+        let reg = HashMap::new();
+        let mut cur = resolve_custom_props(None, &reg, &[("--v0", "base")], &empty);
+        for d in 1..=(MAX_CUSTOM_PROP_DEPTH as usize + 1) {
+            let name = format!("--v{d}");
+            let val = format!("{d}");
+            cur = resolve_custom_props(Some(&cur), &reg, &[(&name, &val)], &empty);
+        }
+        assert_eq!(cur.depth, 0);
+        assert_eq!(cur.get("--v0"), Some(&Some("base".to_owned())));
+    }
 }

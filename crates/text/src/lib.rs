@@ -20,6 +20,11 @@ mod font_var_raster;
 mod grapheme_nav;
 mod ime_geometry;
 mod layout_types;
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
+mod linux_font_loader;
 mod lru;
 mod rasterize;
 mod rich_paragraph;

@@ -41,6 +41,54 @@ impl DomArena {
         self.refresh_bloom_subtree(child, atoms);
     }
 
+    pub(crate) fn replace_children(
+        &mut self,
+        parent: u32,
+        child_ids: &[CssNodeId],
+        atoms: &AtomPool,
+    ) -> (bool, bool, Vec<u32>) {
+        let prev_empty = self.slots[parent as usize].first_child().is_none();
+        let mut existing = self.slots[parent as usize].first_child();
+        while let Some(ex) = existing {
+            let next = self.slots.get(ex as usize).and_then(DomSlot::next_sibling);
+            self.detach_index(ex);
+            existing = next;
+        }
+        let mut linked = Vec::with_capacity(child_ids.len());
+        let mut prev_idx: Option<u32> = None;
+        for &cid in child_ids {
+            let Some(c_idx) = self.resolve_live(cid) else {
+                continue;
+            };
+            if parent == c_idx
+                || self.is_ancestor(c_idx, parent)
+                || self.slots[c_idx as usize].parent() == Some(parent)
+            {
+                continue;
+            }
+            if self.slots[c_idx as usize].parent().is_some() {
+                self.detach_index(c_idx);
+            }
+            self.orphan_roots.remove(&c_idx);
+            let child_slot = &mut self.slots[c_idx as usize];
+            child_slot.parent = parent;
+            child_slot.prev_sibling = prev_idx.unwrap_or(NO_SLOT);
+            child_slot.next_sibling = NO_SLOT;
+            match prev_idx {
+                Some(p_idx) => self.slots[p_idx as usize].next_sibling = c_idx,
+                None => self.slots[parent as usize].first_child = c_idx,
+            }
+            prev_idx = Some(c_idx);
+            linked.push(c_idx);
+        }
+        self.slots[parent as usize].last_child = prev_idx.unwrap_or(NO_SLOT);
+        for &c_idx in &linked {
+            self.refresh_bloom_subtree(c_idx, atoms);
+        }
+        let now_empty = linked.is_empty();
+        (prev_empty, now_empty, linked)
+    }
+
     pub(crate) fn append_child(&mut self, parent: u32, child: u32, atoms: &AtomPool) {
         if parent == child || self.is_ancestor(child, parent) {
             return;

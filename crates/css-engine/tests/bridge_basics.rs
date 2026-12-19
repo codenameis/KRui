@@ -402,3 +402,74 @@ fn assert_taffy_calc_and_media_revalidation(
     );
     let _map_check: HashMap<CssNodeId, StyleDamage> = HashMap::new();
 }
+
+#[test]
+fn replace_children_matches_sequential_structural_and_has_selectors() {
+    let css = r#"
+        .box:empty { background-color: #111111; }
+        .box:has(> .hot) { background-color: #222222; }
+        .row:first-child { color: #100000; }
+        .row:last-child { border-color: #010000; }
+        .row:nth-child(2n) { opacity: 0.5; }
+        .hot + .row { opacity: 0.25; }
+    "#;
+    let build_and_run = |use_batch: bool| -> (CssEngine, CssNodeId, Vec<CssNodeId>) {
+        let mut eng = CssEngine::new(DeviceConfig::default());
+        eng.add_stylesheet(StyleSheetOrigin::Author, css);
+        let root = eng.alloc_element("div");
+        eng.set_root_element(root);
+        let box_node = eng.alloc_element("div");
+        eng.apply_mutation(CssDomMutation::SetClasses {
+            node: box_node,
+            classes: vec!["box".into()],
+        });
+        eng.apply_mutation(CssDomMutation::AppendChild {
+            parent: root,
+            child: box_node,
+        });
+        let rows: Vec<CssNodeId> = (0..4).map(|_| eng.alloc_element("div")).collect();
+        for (i, &r) in rows.iter().enumerate() {
+            eng.apply_mutation(CssDomMutation::SetClasses {
+                node: r,
+                classes: if i == 1 {
+                    vec!["row".into(), "hot".into()]
+                } else {
+                    vec!["row".into()]
+                },
+            });
+        }
+        eng.restyle();
+        if use_batch {
+            eng.apply_mutation(CssDomMutation::ReplaceChildren {
+                parent: box_node,
+                children: rows.clone(),
+            });
+        } else {
+            let mut next = None;
+            for &r in rows.iter().rev() {
+                eng.apply_mutation(CssDomMutation::InsertBefore {
+                    parent: box_node,
+                    child: r,
+                    before: next,
+                });
+                next = Some(r);
+            }
+        }
+        eng.restyle();
+        (eng, box_node, rows)
+    };
+
+    let (e_seq, b_seq, rows_seq) = build_and_run(false);
+    let (e_bat, b_bat, rows_bat) = build_and_run(true);
+    assert_eq!(
+        e_seq.paint_style(b_seq).expect("seq box").background_color,
+        e_bat.paint_style(b_bat).expect("bat box").background_color
+    );
+    for (rs, rb) in rows_seq.into_iter().zip(rows_bat) {
+        let ps = e_seq.paint_style(rs).expect("seq row");
+        let pb = e_bat.paint_style(rb).expect("bat row");
+        assert_eq!(ps.text_color, pb.text_color);
+        assert_eq!(ps.border_color, pb.border_color);
+        assert_eq!(ps.opacity, pb.opacity);
+    }
+}

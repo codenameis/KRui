@@ -42,22 +42,79 @@ struct Viewport3dRenderKey {
     model_scale_bits: u32,
 }
 
-/// Manages both `Raw wgpu` and `Bevy 0.15 ECS` 3D viewports sharing one uploaded `open_teapot.obj` mesh.
+struct Bevy3dEngine {
+    host: BevyEditorViewportHost,
+    app: App,
+    entity: EntityHandle,
+}
+
+enum Active3dEngine {
+    Raw(RawWgpuViewport),
+    Bevy(Box<Bevy3dEngine>),
+}
+
+fn build_raw_viewport(gpu: &Arc<GpuContext>, sample_count: u32) -> RawWgpuViewport {
+    RawWgpuViewport::new(
+        gpu.clone(),
+        RAW_WGPU_TEX_ID,
+        RawWgpuViewportConfig {
+            width: 640,
+            height: 400,
+            color_format: wgpu::TextureFormat::Rgba8Unorm,
+            sample_count,
+            depth_format: Some(wgpu::TextureFormat::Depth32Float),
+        },
+    )
+}
+
+fn build_bevy_engine(gpu: &Arc<GpuContext>, sample_count: u32) -> Box<Bevy3dEngine> {
+    let mut host = BevyEditorViewportHost::new(
+        gpu.clone(),
+        BevyEditorConfig {
+            texture_id: BEVY_TEX_ID,
+            width: 640,
+            height: 400,
+            color_format: wgpu::TextureFormat::Rgba8Unorm,
+            sample_count,
+            depth_format: Some(wgpu::TextureFormat::Depth32Float),
+        },
+    );
+    let mut app = App::new();
+    app.add_plugins(KruiBevyPlugin);
+    let ent = app
+        .world_mut()
+        .spawn(KruiInspectable {
+            name: format!("OpenTeapot ({SHARED_OPEN_MODEL_NAME})"),
+            parent_id: None,
+            visible: true,
+            transform: TransformSnapshot::default(),
+        })
+        .id();
+    let entity = EntityHandle(ent.to_bits());
+    host.inspector_mut().select(Some(entity));
+    Box::new(Bevy3dEngine { host, app, entity })
+}
+
+/// Manages the active `Raw wgpu` or `Bevy 0.15 ECS` 3D viewport sharing one uploaded `open_teapot.obj` mesh.
 pub struct Gallery3dHost {
+    gpu: Arc<GpuContext>,
+    sample_count: u32,
     shared_gpu: SharedModelGpu,
     vertex_count: usize,
     tri_count: usize,
-    raw_viewport: RawWgpuViewport,
-    bevy_host: BevyEditorViewportHost,
-    bevy_app: App,
-    bevy_entity: EntityHandle,
+    active: Option<Active3dEngine>,
     mounted_binding: Option<(i32, NodeId)>,
     last_render_key: Option<Viewport3dRenderKey>,
 }
 
 impl Gallery3dHost {
-    /// Initializes GPU mesh buffers, Raw `wgpu` MSAA target, and a Bevy ECS `World` + entity.
+    /// Initializes GPU mesh buffers and the default Raw `wgpu` viewport (lazy-constructing Bevy ECS only when selected).
     pub fn new(gpu: Arc<GpuContext>) -> Self {
+        let sample_count = if gpu.memory_budget().is_low_memory {
+            1
+        } else {
+            4
+        };
         let mesh = load_shared_open_model();
         let (vertex_count, tri_count) = (mesh.vertices.len(), mesh.indices.len() / 3);
         let shared_gpu = SharedModelGpu::new(
@@ -65,81 +122,69 @@ impl Gallery3dHost {
             gpu.queue(),
             &mesh,
             wgpu::TextureFormat::Rgba8Unorm,
-            4,
+            sample_count,
         );
-        let raw_viewport = RawWgpuViewport::new(
-            gpu.clone(),
-            RAW_WGPU_TEX_ID,
-            RawWgpuViewportConfig {
-                width: 640,
-                height: 400,
-                color_format: wgpu::TextureFormat::Rgba8Unorm,
-                sample_count: 4,
-                depth_format: Some(wgpu::TextureFormat::Depth32Float),
-            },
-        );
-        let mut bevy_host = BevyEditorViewportHost::new(
-            gpu,
-            BevyEditorConfig {
-                texture_id: BEVY_TEX_ID,
-                width: 640,
-                height: 400,
-                color_format: wgpu::TextureFormat::Rgba8Unorm,
-                sample_count: 4,
-                depth_format: Some(wgpu::TextureFormat::Depth32Float),
-            },
-        );
-        let mut bevy_app = App::new();
-        bevy_app.add_plugins(KruiBevyPlugin);
-        let ent = bevy_app
-            .world_mut()
-            .spawn(KruiInspectable {
-                name: format!("OpenTeapot ({SHARED_OPEN_MODEL_NAME})"),
-                parent_id: None,
-                visible: true,
-                transform: TransformSnapshot::default(),
-            })
-            .id();
-        let bevy_entity = EntityHandle(ent.to_bits());
-        bevy_host.inspector_mut().select(Some(bevy_entity));
+        let raw_viewport = build_raw_viewport(&gpu, sample_count);
         Self {
+            gpu,
+            sample_count,
             shared_gpu,
             vertex_count,
             tri_count,
-            raw_viewport,
-            bevy_host,
-            bevy_app,
-            bevy_entity,
+            active: Some(Active3dEngine::Raw(raw_viewport)),
             mounted_binding: None,
             last_render_key: None,
         }
     }
 
-    /// Returns `(width, height)` physical size of the active mode's offscreen viewport.
-    pub fn active_physical_size(&self, engine_mode: i32) -> (u32, u32) {
-        if engine_mode == 1 {
-            self.bevy_host.viewport().size()
+    fn ensure_active_engine(&mut self, mode: i32) {
+        let want_bevy = mode == 1;
+        let already_matches = matches!(
+            (&self.active, want_bevy),
+            (Some(Active3dEngine::Bevy(_)), true) | (Some(Active3dEngine::Raw(_)), false)
+        );
+        if already_matches {
+            return;
+        }
+        self.active = None;
+        self.mounted_binding = None;
+        self.last_render_key = None;
+        self.active = Some(if want_bevy {
+            Active3dEngine::Bevy(build_bevy_engine(&self.gpu, self.sample_count))
         } else {
-            self.raw_viewport.size()
+            Active3dEngine::Raw(build_raw_viewport(&self.gpu, self.sample_count))
+        });
+    }
+
+    /// Returns `(width, height)` physical size of the active mode's offscreen viewport.
+    pub fn active_physical_size(&self, _engine_mode: i32) -> (u32, u32) {
+        match &self.active {
+            Some(Active3dEngine::Bevy(bevy)) => bevy.host.viewport().size(),
+            Some(Active3dEngine::Raw(vp)) => vp.size(),
+            None => (640, 400),
         }
     }
 
-    fn active_has_pending_resize(&self, engine_mode: i32) -> bool {
-        if engine_mode == 1 {
-            self.bevy_host.viewport().has_pending_resize()
-        } else {
-            self.raw_viewport.has_pending_resize()
+    fn active_has_pending_resize(&self) -> bool {
+        match &self.active {
+            Some(Active3dEngine::Bevy(bevy)) => bevy.host.viewport().has_pending_resize(),
+            Some(Active3dEngine::Raw(vp)) => vp.has_pending_resize(),
+            None => false,
         }
     }
 
     /// Returns latest Bevy ECS entity snapshot synchronized from `bevy_app.world()`.
     pub fn bevy_entity_snapshot(&self) -> Option<krui_bevy::EntityNodeSnapshot> {
-        self.bevy_host.inspector().selected_snapshot()
+        match &self.active {
+            Some(Active3dEngine::Bevy(bevy)) => bevy.host.inspector().selected_snapshot(),
+            _ => None,
+        }
     }
 
     /// Pre-binds the active engine mode's [`ExternalTextureId`] before scene building.
     pub fn ensure_bound(&mut self, tree: &mut ViewTree, viewport_node: NodeId, mode: i32) -> bool {
         let mode = mode.clamp(0, 1);
+        self.ensure_active_engine(mode);
         if self.mounted_binding == Some((mode, viewport_node)) {
             return false;
         }
@@ -147,17 +192,32 @@ impl Gallery3dHost {
         true
     }
 
+    fn aa_label(&self) -> &'static str {
+        if self.sample_count > 1 {
+            "4x MSAA + Depth32Float"
+        } else {
+            "1x + Depth32Float"
+        }
+    }
+
     /// Returns an invariant telemetry label for the active 3D backend and shared open mesh.
     pub fn mode_summary(&self, engine_mode: i32) -> String {
         if engine_mode == 1 {
+            let entity_id = match &self.active {
+                Some(Active3dEngine::Bevy(bevy)) => bevy.entity.0,
+                _ => 0,
+            };
             format!(
                 "Bevy 0.15 ECS (Entity #{}) · {} ({}v/{}t)",
-                self.bevy_entity.0, SHARED_OPEN_MODEL_NAME, self.vertex_count, self.tri_count
+                entity_id, SHARED_OPEN_MODEL_NAME, self.vertex_count, self.tri_count
             )
         } else {
             format!(
-                "Raw wgpu Direct (4x MSAA + Depth32Float) · {} ({}v/{}t)",
-                SHARED_OPEN_MODEL_NAME, self.vertex_count, self.tri_count
+                "Raw wgpu Direct ({}) · {} ({}v/{}t)",
+                self.aa_label(),
+                SHARED_OPEN_MODEL_NAME,
+                self.vertex_count,
+                self.tri_count
             )
         }
     }
@@ -223,16 +283,17 @@ impl Gallery3dHost {
         input: Viewport3dFrameInput,
     ) -> String {
         let mode = input.engine_mode.clamp(0, 1);
+        self.ensure_active_engine(mode);
         self.ensure_node_texture_binding(tree, viewport_node, mode);
         let key = self.compute_render_key(tree, viewport_node, scale_factor, input);
-        if !self.active_has_pending_resize(mode) && self.last_render_key == Some(key) {
+        if !self.active_has_pending_resize() && self.last_render_key == Some(key) {
             return String::new();
         }
         let status = if mode == 1 {
-            let tr = self.draw_bevy_pass(tree, viewport_node, scale_factor, input);
+            let (entity_bits, tr) = self.draw_bevy_pass(tree, viewport_node, scale_factor, input);
             format!(
                 "Bevy 0.15 ECS (Entity #{}) · rot=({:.0}°, {:.0}°) scale={:.2} · {} ({}v/{}t)",
-                self.bevy_entity.0,
+                entity_bits,
                 tr.rotation_deg[0],
                 tr.rotation_deg[1],
                 tr.scale[0],
@@ -243,7 +304,8 @@ impl Gallery3dHost {
         } else {
             self.draw_raw_wgpu_pass(tree, viewport_node, scale_factor, input);
             format!(
-                "Raw wgpu Direct (4x MSAA + Depth32Float) · rot=({:.0}°, {:.0}°) · {} ({}v/{}t)",
+                "Raw wgpu Direct ({}) · rot=({:.0}°, {:.0}°) · {} ({}v/{}t)",
+                self.aa_label(),
                 input.pitch_deg,
                 input.yaw_deg,
                 SHARED_OPEN_MODEL_NAME,
@@ -251,7 +313,7 @@ impl Gallery3dHost {
                 self.tri_count
             )
         };
-        self.last_render_key = (!self.active_has_pending_resize(mode)).then_some(key);
+        self.last_render_key = (!self.active_has_pending_resize()).then_some(key);
         status
     }
 
@@ -261,9 +323,13 @@ impl Gallery3dHost {
         viewport_node: NodeId,
         scale_factor: f32,
         input: Viewport3dFrameInput,
-    ) -> TransformSnapshot {
-        self.bevy_host.inspector_mut().queue_patch(
-            self.bevy_entity,
+    ) -> (u64, TransformSnapshot) {
+        let Some(Active3dEngine::Bevy(bevy)) = self.active.as_mut() else {
+            return (0, TransformSnapshot::default());
+        };
+        let entity_bits = bevy.entity.0;
+        bevy.host.inspector_mut().queue_patch(
+            bevy.entity,
             InspectorPatch::SetTransform(TransformSnapshot {
                 translation: [0.0, 0.0, 0.0],
                 rotation_deg: [input.pitch_deg, input.yaw_deg, 0.0],
@@ -271,17 +337,19 @@ impl Gallery3dHost {
             }),
         );
         {
-            let mut bridge = BevyWorldAdapter(self.bevy_app.world_mut());
-            let _ = self
-                .bevy_host
+            let mut bridge = BevyWorldAdapter(bevy.app.world_mut());
+            let _ = bevy
+                .host
                 .sync_frame(tree, viewport_node, scale_factor, &mut bridge);
         }
-        self.bevy_app.update();
-        let tr = self
-            .bevy_entity_snapshot()
+        bevy.app.update();
+        let tr = bevy
+            .host
+            .inspector()
+            .selected_snapshot()
             .map_or(TransformSnapshot::default(), |s| s.transform);
         self.shared_gpu.render_into(
-            self.bevy_host.viewport(),
+            bevy.host.viewport(),
             RenderModelParams {
                 yaw_deg: tr.rotation_deg[1],
                 pitch_deg: tr.rotation_deg[0],
@@ -291,7 +359,7 @@ impl Gallery3dHost {
                 base_color: [0.92, 0.56, 0.36, 1.0],
             },
         );
-        tr
+        (entity_bits, tr)
     }
 
     fn draw_raw_wgpu_pass(
@@ -301,11 +369,12 @@ impl Gallery3dHost {
         scale_factor: f32,
         input: Viewport3dFrameInput,
     ) {
-        let _ = self
-            .raw_viewport
-            .sync_with_node(tree, viewport_node, scale_factor);
+        let Some(Active3dEngine::Raw(raw_viewport)) = self.active.as_mut() else {
+            return;
+        };
+        let _ = raw_viewport.sync_with_node(tree, viewport_node, scale_factor);
         self.shared_gpu.render_into(
-            &self.raw_viewport,
+            raw_viewport,
             RenderModelParams {
                 yaw_deg: input.yaw_deg,
                 pitch_deg: input.pitch_deg,
@@ -361,5 +430,25 @@ mod tests {
             },
         );
         assert!(orbited.contains("Raw wgpu Direct"), "got: {orbited}");
+
+        let switched_bevy = host.sync_and_render(
+            &mut tree,
+            vp_node,
+            1.0,
+            Viewport3dFrameInput {
+                engine_mode: 1,
+                ..input
+            },
+        );
+        assert!(
+            switched_bevy.contains("Bevy 0.15 ECS"),
+            "got: {switched_bevy}"
+        );
+
+        let switched_back = host.sync_and_render(&mut tree, vp_node, 1.0, input);
+        assert!(
+            switched_back.contains("Raw wgpu Direct"),
+            "got: {switched_back}"
+        );
     }
 }

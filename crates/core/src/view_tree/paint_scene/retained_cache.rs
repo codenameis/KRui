@@ -1,8 +1,9 @@
 //! Retained subtree paint cache, O(1) stacking counter sync, and viewport culling checks.
 
 use crate::scene::{CanvasRedrawMode, DrawPrimitive, PaintScene};
+use crate::view_tree::node::ElementNode;
 use crate::view_tree::paint::{intersect_rects, NodePaintFrame};
-use crate::view_tree::paint_scene::slot_patch::PaintSlotRecord;
+use crate::view_tree::paint_scene::slot_patch::{PaintSlotRecord, SlotModeFlags};
 use crate::view_tree::stacking::{
     creates_stacking_context, is_top_layer_node, StackEnv, StackingNodeRole,
 };
@@ -10,9 +11,11 @@ use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
 use krui_style::{Affine2, Color, DisplayMode, PositionMode};
 use std::collections::HashMap;
 
-const MAX_RETAINED_SUBTREE_ENTRIES: usize = 4_096;
+const MAX_RETAINED_SUBTREE_ENTRIES: usize = 1_536;
 const MAX_PRIMS_PER_SUBTREE: usize = 512;
-const MAX_TOTAL_CACHED_PRIMS: usize = 32_768;
+const MAX_TOTAL_CACHED_PRIMS: usize = 12_288;
+const LOW_MEM_MAX_RETAINED_SUBTREE_ENTRIES: usize = 512;
+const LOW_MEM_MAX_TOTAL_CACHED_PRIMS: usize = 4_096;
 const FLAG_SC_ENTRY: u8 = 1 << 0;
 const FLAG_PARENT_FLEX_GRID: u8 = 1 << 1;
 const FLAG_ANY_TOP_LAYER: u8 = 1 << 2;
@@ -98,17 +101,50 @@ struct CachedSubtreeEntry {
 }
 
 /// Caches clean emitted `DrawPrimitive` slices per non-dirty subtree `NodeId`.
-#[derive(Default)]
 pub(crate) struct RetainedPaintCache {
     entries: HashMap<NodeId, CachedSubtreeEntry>,
     total_prims: usize,
+    max_entries: usize,
+    max_total_prims: usize,
     frame_vp: (u32, u32),
     frame_scale_bits: u32,
     frame_clear: Color,
     capture_reusable_stack: Vec<bool>,
 }
 
+impl Default for RetainedPaintCache {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+            total_prims: 0,
+            max_entries: MAX_RETAINED_SUBTREE_ENTRIES,
+            max_total_prims: MAX_TOTAL_CACHED_PRIMS,
+            frame_vp: (0, 0),
+            frame_scale_bits: 0,
+            frame_clear: Color::TRANSPARENT,
+            capture_reusable_stack: Vec::new(),
+        }
+    }
+}
+
 impl RetainedPaintCache {
+    pub(crate) fn set_memory_budget(&mut self, budget: crate::scene::ResolvedMemoryBudget) {
+        let (max_entries, max_total_prims) = if budget.is_low_memory {
+            (
+                LOW_MEM_MAX_RETAINED_SUBTREE_ENTRIES,
+                LOW_MEM_MAX_TOTAL_CACHED_PRIMS,
+            )
+        } else {
+            (MAX_RETAINED_SUBTREE_ENTRIES, MAX_TOTAL_CACHED_PRIMS)
+        };
+        if self.max_entries != max_entries || self.max_total_prims != max_total_prims {
+            self.max_entries = max_entries;
+            self.max_total_prims = max_total_prims;
+            if self.entries.len() > max_entries || self.total_prims > max_total_prims {
+                self.invalidate_all();
+            }
+        }
+    }
     pub(crate) fn begin_frame(&mut self, vw: u32, vh: u32, scale: f32, clear: Color) {
         self.capture_reusable_stack.clear();
         let sb = scale.to_bits();
@@ -153,12 +189,10 @@ impl RetainedPaintCache {
     }
 
     pub(crate) fn insert(&mut self, id: NodeId, env_key: SubtreeEnvKey, slice: &[DrawPrimitive]) {
-        if slice.len() > MAX_PRIMS_PER_SUBTREE {
-            return;
-        }
         self.remove_node(id);
-        if self.entries.len() >= MAX_RETAINED_SUBTREE_ENTRIES
-            || self.total_prims + slice.len() > MAX_TOTAL_CACHED_PRIMS
+        if slice.len() > MAX_PRIMS_PER_SUBTREE
+            || self.entries.len() >= self.max_entries
+            || self.total_prims + slice.len() > self.max_total_prims
         {
             return;
         }
@@ -257,6 +291,7 @@ pub(crate) fn finish_subtree_capture(
         node.set_subtree_paint_dirty(false);
     }
     if child_len == 0 || !capture.queues_clean || !scope_reusable {
+        inner.dirty.remove_cached_node(capture.node_id);
         if !capture.queues_clean {
             inner.dirty.mark_current_capture_unreusable();
         }
@@ -268,6 +303,8 @@ pub(crate) fn finish_subtree_capture(
         inner
             .dirty
             .insert_cached_subtree(capture.node_id, env_key, slice);
+    } else {
+        inner.dirty.remove_cached_node(capture.node_id);
     }
 }
 
@@ -341,34 +378,74 @@ pub(crate) fn dec_stacking_counters_before_unmount(inner: &mut ViewTreeInner, id
     inner.dirty.apply_stacking_delta(delta);
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct NodeSlotSpan {
+    pub(crate) start_len: usize,
+    pub(crate) self_end_len: usize,
+    pub(crate) end_len: usize,
+    pub(crate) is_sc: bool,
+    pub(crate) self_includes_content: bool,
+}
+
 pub(crate) fn record_node_slot_if_active(
     inner: &mut ViewTreeInner,
     frame: &NodePaintFrame,
     env: &StackEnv,
-    (start_len, end_len): (usize, usize),
-    is_sc: bool,
+    span: NodeSlotSpan,
     scene: &PaintScene,
 ) {
-    if end_len < start_len
-        || frame.child_len > 0
+    let NodeSlotSpan {
+        start_len,
+        self_end_len,
+        end_len,
+        is_sc,
+        self_includes_content,
+    } = span;
+    if end_len < self_end_len
+        || self_end_len < start_len
         || env.parent_3d.is_some()
         || env.hoisted_clip.is_some()
+        || frame.layout.clips_overflow()
+        || frame.layout.is_scroll_container()
+        || frame.effective_paint.clip_path.is_some()
     {
         return;
     }
-    let slice = &scene.primitives[start_len..end_len];
-    if slice
+    if frame.child_len > 0
+        && inner
+            .node(frame.node_id)
+            .is_some_and(ElementNode::has_fixed_or_top_layer_descendant)
+    {
+        return;
+    }
+    let full_slice = &scene.primitives[start_len..end_len];
+    if full_slice
         .iter()
         .any(|p| matches!(p, DrawPrimitive::PushLayer { .. } | DrawPrimitive::PopLayer))
     {
         return;
     }
+    if frame.child_len > 0 && full_slice.iter().any(|p| p.clip_rect() != env.clip.rect) {
+        return;
+    }
+    let self_len = self_end_len - start_len;
+    let subtree_len = end_len - start_len;
+    if subtree_len == 0 {
+        return;
+    }
     inner.dirty.record_paint_slot_if_bounding(PaintSlotRecord {
         node_id: frame.node_id,
-        range: (start_len, end_len - start_len),
+        range: (start_len, self_len),
+        subtree_len,
+        base_affine: frame.effective_transform,
+        base_opacity: frame.effective_opacity,
+        base_inherited_text_color: frame.next_inherited_text_color,
+        mode: SlotModeFlags::EMPTY
+            .with(SlotModeFlags::SELF_ONLY, frame.child_len > 0)
+            .with(SlotModeFlags::INCLUDES_CONTENT, self_includes_content)
+            .with(SlotModeFlags::IS_SC, is_sc),
         env: *env,
-        is_sc,
-        slice,
+        slice: &scene.primitives[start_len..self_end_len],
         scale: inner.style.scale_factor(),
         viewport: (scene.width, scene.height),
     });
@@ -449,5 +526,92 @@ mod tests {
             .try_get_cached_subtree(card, &key)
             .is_some());
         assert!(tree.perf_scene_stats().slot_fast_patches >= 1);
+    }
+
+    #[test]
+    fn unreusable_subtree_evicts_stale_retained_cache_after_transition() {
+        let mut tree = ViewTree::new();
+        tree.set_damage_tracking_mode(DamageTrackingMode::BoundingRects {
+            split_area_ratio_x10: 15,
+            max_rects_per_commit: 32,
+        });
+        tree.add_author_stylesheet(
+            r#"
+            .overlays { position: absolute; left: 0px; top: 0px; width: 400px; height: 300px; z-index: 95; }
+            .scrim { width: 400px; height: 300px; opacity: 0; transition: opacity 200ms linear; }
+            .scrim.open { opacity: 1; }
+            .dialog { width: 200px; height: 100px; background-color: #ffffff; }
+            .actions { width: 180px; height: 40px; }
+            .btn { position: relative; z-index: 1; width: 60px; height: 30px; background-color: #102030; }
+            "#,
+        );
+        let root = tree.create_element_node(None, "div", None, None, false, false, false, false);
+        let ov =
+            tree.create_element_node(Some(root), "div", None, None, false, false, false, false);
+        tree.set_element_classes(ov, &["overlays"]);
+        let scrim =
+            tree.create_element_node(Some(ov), "div", None, None, false, false, false, false);
+        tree.set_element_classes(scrim, &["scrim"]);
+        let dlg =
+            tree.create_element_node(Some(scrim), "div", None, None, false, false, false, false);
+        tree.set_element_classes(dlg, &["dialog"]);
+        let actions =
+            tree.create_element_node(Some(dlg), "div", None, None, false, false, false, false);
+        tree.set_element_classes(actions, &["actions"]);
+        let btn = tree.create_element_node(
+            Some(actions),
+            "button",
+            None,
+            None,
+            false,
+            false,
+            false,
+            false,
+        );
+        tree.set_element_classes(btn, &["btn"]);
+
+        let mut scene = PaintScene::new(400, 300, Color::TRANSPARENT);
+        let _ = tree.build_paint_scene_with_damage_into(400, 300, &mut scene);
+        assert!(!scene
+            .primitives
+            .iter()
+            .any(|p| matches!(p, DrawPrimitive::StyledBox { background_color, .. } if *background_color == Color::WHITE)));
+
+        tree.set_element_classes(scrim, &["scrim", "open"]);
+        let _ = tree.tick_transitions(1.0 / 120.0);
+        let _ = tree.build_paint_scene_with_damage_into(400, 300, &mut scene);
+        let _ = tree.tick_transitions(0.45);
+        let _ = tree.build_paint_scene_with_damage_into(400, 300, &mut scene);
+
+        let (fresh_scene, _) = tree.build_paint_scene(400, 300);
+        assert!(fresh_scene
+            .primitives
+            .iter()
+            .any(|p| matches!(p, DrawPrimitive::StyledBox { background_color, .. } if *background_color == Color::WHITE)));
+    }
+
+    #[test]
+    fn retained_paint_cache_enforces_low_memory_budget() {
+        let mut cache = RetainedPaintCache::default();
+        cache.set_memory_budget(crate::scene::ResolvedMemoryBudget::LOW_MEMORY);
+        let dummy_key = SubtreeEnvKey {
+            flags_bits: 0,
+            scroll_x_bits: 0,
+            scroll_y_bits: 0,
+            clip_rect_bits: None,
+            clip_radii_bits: [0; 4],
+            affine_bits: [0; 6],
+            opacity_bits: 1.0_f32.to_bits(),
+            inherited_color_rgba: None,
+            scale_factor_bits: 1.0_f32.to_bits(),
+            viewport_bits: [0; 4],
+            propagated_canvas_idx: None,
+        };
+        let batch = vec![DrawPrimitive::PopLayer; 256];
+        for i in 0..32_u32 {
+            cache.insert(NodeId::new(i, 1), dummy_key, &batch);
+        }
+        assert!(cache.total_prims <= LOW_MEM_MAX_TOTAL_CACHED_PRIMS);
+        assert_eq!(cache.total_prims, LOW_MEM_MAX_TOTAL_CACHED_PRIMS);
     }
 }

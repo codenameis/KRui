@@ -98,6 +98,7 @@ impl CssEngine {
         match mutation {
             CssDomMutation::AppendChild { .. }
             | CssDomMutation::InsertBefore { .. }
+            | CssDomMutation::ReplaceChildren { .. }
             | CssDomMutation::DetachNode(_)
             | CssDomMutation::DisposeSubtree(_) => self.apply_tree_mutation(mutation),
             CssDomMutation::SetTag { .. }

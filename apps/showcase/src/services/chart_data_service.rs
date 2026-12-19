@@ -24,7 +24,7 @@ use krui::ColorScheme;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// Summary metrics evaluated asynchronously for BI Pivot `AsyncQuery` telemetry.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -117,52 +117,68 @@ pub trait ShowcaseChartDataService: Send + Sync + 'static {
     fn has_unpolled_streams(&self) -> bool;
 }
 
-/// Thread-safe in-memory chart data service.
-pub struct InMemoryChartDataService {
-    shell: Arc<dyn ShowcaseShellService>,
+struct LazyStockSeed {
     ohlc_50k: OhlcColumns,
     pivot_window: StockPivotWindow,
     live_gen: Mutex<LiveTickGenerator>,
+}
+
+/// Thread-safe in-memory chart data service with lazy on-demand 50K OHLCV and BI Pivot seeds.
+pub struct InMemoryChartDataService {
+    shell: Arc<dyn ShowcaseShellService>,
+    stock_seed: OnceLock<LazyStockSeed>,
     tick_hub: LatestHub<Option<LiveOhlcSample>>,
-    pivot_table: PivotTable,
+    pivot_table: OnceLock<PivotTable>,
     accent_rgb: Mutex<[u8; 3]>,
 }
 
 impl InMemoryChartDataService {
-    /// Initializes deterministic 50K stock OHLCV, BI pivot table, and stream hubs.
+    /// Initializes lightweight stream hubs; 50K OHLCV and BI pivot tables are built lazily on first access.
     #[must_use]
     pub fn new(shell: Arc<dyn ShowcaseShellService>) -> Self {
         Self::new_with_activity(shell, Arc::new(AtomicU64::new(0)))
     }
 
-    /// Initializes deterministic 50K stock OHLCV sharing an atomic `activity` epoch.
+    /// Initializes lightweight stream hubs sharing an atomic `activity` epoch.
     #[must_use]
     pub fn new_with_activity(
         shell: Arc<dyn ShowcaseShellService>,
         activity: Arc<AtomicU64>,
     ) -> Self {
-        let ohlc_50k = generate_stock_ohlc(50_000);
-        let stock_theme = ChartTheme::trading_dark_kr();
-        let (_, _, pivot_window, last_ema) = build_stock_model(
-            ohlc_50k.clone(),
-            CandleKind::Solid,
-            Some(MarketPivotMethod::Classic),
-            &stock_theme,
-        );
-        let live_gen = LiveTickGenerator::from_ohlc(&ohlc_50k, last_ema);
         let init_pack =
             chart_color_pack_for_state(shell.color_pack_index(), shell.custom_seed_hue());
         let init_accent = init_pack
             .accent_color(shell.color_scheme_mode() == super::domain_enums::ColorSchemeMode::Dark);
         Self {
             shell,
-            ohlc_50k,
-            pivot_window,
-            live_gen: Mutex::new(live_gen),
+            stock_seed: OnceLock::new(),
             tick_hub: LatestHub::new_with_activity(None, activity),
-            pivot_table: build_bi_pivot_table(),
+            pivot_table: OnceLock::new(),
             accent_rgb: Mutex::new([init_accent.r, init_accent.g, init_accent.b]),
         }
+    }
+
+    fn stock_seed(&self) -> &LazyStockSeed {
+        self.stock_seed.get_or_init(|| {
+            let ohlc_50k = generate_stock_ohlc(50_000);
+            let stock_theme = ChartTheme::trading_dark_kr();
+            let (_, _, pivot_window, last_ema) = build_stock_model(
+                ohlc_50k.clone(),
+                CandleKind::Solid,
+                Some(MarketPivotMethod::Classic),
+                &stock_theme,
+            );
+            let live_gen = Mutex::new(LiveTickGenerator::from_ohlc(&ohlc_50k, last_ema));
+            LazyStockSeed {
+                ohlc_50k,
+                pivot_window,
+                live_gen,
+            }
+        })
+    }
+
+    fn ensure_pivot_table(&self) -> &PivotTable {
+        self.pivot_table.get_or_init(build_bi_pivot_table)
     }
 }
 
@@ -180,7 +196,7 @@ impl ShowcaseChartDataService for InMemoryChartDataService {
             .with_color_pack(pack)
             .with_market_convention(m_conv);
         let (spec, dataset, _, _) = build_stock_model(
-            self.ohlc_50k.clone(),
+            self.stock_seed().ohlc_50k.clone(),
             CandleKind::Solid,
             Some(MarketPivotMethod::Classic),
             &theme,
@@ -222,7 +238,7 @@ impl ShowcaseChartDataService for InMemoryChartDataService {
         };
         build_stock_spec_from_series(
             ids,
-            self.pivot_window,
+            self.stock_seed().pivot_window,
             kind,
             pm,
             minimap.to_chart_minimap(),
@@ -308,11 +324,11 @@ impl ShowcaseChartDataService for InMemoryChartDataService {
     }
 
     fn pivot_table(&self) -> PivotTable {
-        self.pivot_table.clone()
+        self.ensure_pivot_table().clone()
     }
 
     fn evaluate_pivot_async(&self, spec: PivotSpec, revision: u64) -> PivotQueryFuture {
-        let res = DataPivotEngine::evaluate(&self.pivot_table, &spec);
+        let res = DataPivotEngine::evaluate(self.ensure_pivot_table(), &spec);
         let summary = PivotQuerySummary {
             rows: res.row_labels.len(),
             cols: res.col_labels.len(),
@@ -338,6 +354,7 @@ impl ShowcaseChartDataService for InMemoryChartDataService {
 
     fn push_stock_tick(&self) -> LiveOhlcSample {
         let sample = self
+            .stock_seed()
             .live_gen
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

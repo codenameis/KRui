@@ -94,7 +94,7 @@ pub(crate) fn submit_recorded_segment_with_scissor(
         if let Some(sc) = res.swapchain_scene.as_ref() {
             encode_aux_blit_to_view(
                 &mut encoder,
-                res,
+                (res, ctx),
                 (&atlas_bg, &sc.aux_bg),
                 &out_pipes,
                 out_view,
@@ -128,7 +128,7 @@ pub(crate) fn blit_aux_to_view(
         });
     encode_aux_blit_to_view(
         &mut encoder,
-        res,
+        (res, ctx),
         (&atlas_bg, aux_bg),
         &out_pipes,
         out_view,
@@ -453,10 +453,19 @@ fn encode_pass_draw_item<'a>(
     pass_scissor: Option<[u32; 4]>,
 ) {
     match item {
-        PassDrawItem::SdfBatch { range, aux } => {
+        PassDrawItem::SdfBatch {
+            range,
+            aux,
+            needs_effects,
+        } => {
             let [sx, sy, sw, sh] = pass_scissor.unwrap_or([0, 0, vw, vh]);
             let aux_bg = resolve_aux_bg(res, ctx, *aux);
-            rpass.set_pipeline(&pipes.sdf_pipeline);
+            let pipe = if *needs_effects {
+                pipes.effects_pipeline(ctx.device(), ctx.effects_shader(), ctx.pipeline_layout())
+            } else {
+                &pipes.lean_pipeline
+            };
+            rpass.set_pipeline(pipe);
             rpass.set_bind_group(0, atlas_bg, &[]);
             rpass.set_bind_group(1, aux_bg, &[]);
             rpass.set_vertex_buffer(0, res.sdf_buf.slice(0..sdf_bytes));
@@ -488,13 +497,14 @@ fn encode_pass_draw_item<'a>(
 
 fn encode_aux_blit_to_view(
     encoder: &mut wgpu::CommandEncoder,
-    res: &WgpuFrameResources,
+    (res, ctx): (&WgpuFrameResources, &GpuContext),
     (atlas_bg, aux_bg): (&wgpu::BindGroup, &wgpu::BindGroup),
     pipes: &FormatPipelines,
     out_view: &wgpu::TextureView,
     blit_idx: u32,
 ) {
     let sdf_bytes = (res.segment.instances.len() * std::mem::size_of::<SdfQuadInstance>()) as u64;
+    let pipe = pipes.effects_pipeline(ctx.device(), ctx.effects_shader(), ctx.pipeline_layout());
     let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("KRui Swapchain Blit"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -511,7 +521,7 @@ fn encode_aux_blit_to_view(
         occlusion_query_set: None,
         multiview_mask: None,
     });
-    rpass.set_pipeline(&pipes.sdf_pipeline);
+    rpass.set_pipeline(pipe);
     rpass.set_bind_group(0, atlas_bg, &[]);
     rpass.set_bind_group(1, aux_bg, &[]);
     rpass.set_vertex_buffer(0, res.sdf_buf.slice(0..sdf_bytes));

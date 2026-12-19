@@ -220,11 +220,19 @@ impl StandaloneTransform {
         }
         let tx = self.translate_x.resolve(width);
         let ty = self.translate_y.resolve(height);
-        Affine2::translation(ox + tx, oy + ty)
-            * Affine2::rotation_deg(self.rotate_deg)
-            * Affine2::scale(self.scale_x, self.scale_y)
-            * Affine2::translation(-ox, -oy)
-            * base_tf
+        let s_af = Affine2::from_transform2d_at_origin(
+            Transform2D {
+                translate_x: tx,
+                translate_y: ty,
+                scale_x: self.scale_x,
+                scale_y: self.scale_y,
+                rotate_deg: self.rotate_deg,
+                ..Transform2D::IDENTITY
+            },
+            ox,
+            oy,
+        );
+        s_af * base_tf
     }
 
     /// Composes `self` (`translate`, `rotate`, `scale`) followed by ordered [`TransformListRef`]
@@ -241,8 +249,11 @@ impl StandaloneTransform {
         let ox = self.origin_x.resolve(rect.x, rect.width);
         let oy = self.origin_y.resolve(rect.y, rect.height);
         let list_af = list
-            .eval_mat4_at_rect(rect, (self.origin_x, self.origin_y))
-            .to_affine2_projected();
+            .eval_affine2_at_rect(rect, (self.origin_x, self.origin_y))
+            .unwrap_or_else(|| {
+                list.eval_mat4_at_rect(rect, (self.origin_x, self.origin_y))
+                    .to_affine2_projected()
+            });
         let slot_af = if tf == Transform2D::IDENTITY {
             Affine2::IDENTITY
         } else {
@@ -254,11 +265,18 @@ impl StandaloneTransform {
         }
         let tx = self.translate_x.resolve(rect.width);
         let ty = self.translate_y.resolve(rect.height);
-        Affine2::translation(ox + tx, oy + ty)
-            * Affine2::rotation_deg(self.rotate_deg)
-            * Affine2::scale(self.scale_x, self.scale_y)
-            * Affine2::translation(-ox, -oy)
-            * combined
+        Affine2::from_transform2d_at_origin(
+            Transform2D {
+                translate_x: tx,
+                translate_y: ty,
+                scale_x: self.scale_x,
+                scale_y: self.scale_y,
+                rotate_deg: self.rotate_deg,
+                ..Transform2D::IDENTITY
+            },
+            ox,
+            oy,
+        ) * combined
     }
 
     /// Composes `self`, [`TransformListRef`], and slot `tf` into a full 4x4 matrix around `transform-origin`.
@@ -292,10 +310,18 @@ impl StandaloneTransform {
         }
         let tx = self.translate_x.resolve(rect.width);
         let ty = self.translate_y.resolve(rect.height);
-        let s_af = Affine2::translation(ox + tx, oy + ty)
-            * Affine2::rotation_deg(self.rotate_deg)
-            * Affine2::scale(self.scale_x, self.scale_y)
-            * Affine2::translation(-ox, -oy);
+        let s_af = Affine2::from_transform2d_at_origin(
+            Transform2D {
+                translate_x: tx,
+                translate_y: ty,
+                scale_x: self.scale_x,
+                scale_y: self.scale_y,
+                rotate_deg: self.rotate_deg,
+                ..Transform2D::IDENTITY
+            },
+            ox,
+            oy,
+        );
         Mat4::from_matrix2d([s_af.a, s_af.b, s_af.c, s_af.d, s_af.tx, s_af.ty]).mul(combined)
     }
 

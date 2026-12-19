@@ -102,6 +102,15 @@ impl TinySkiaRenderer {
         self.mask_cache.stats()
     }
 
+    /// Releases idle cached clip/shadow masks and scratch layers while keeping the active framebuffer.
+    pub fn trim_idle_resources(&mut self) {
+        self.mask_cache.clear();
+        self.shadow_cache.clear();
+        if self.layer_pool.len() > 1 {
+            self.layer_pool.drain(1..);
+        }
+    }
+
     fn ensure_pixmap(&mut self, width: u32, height: u32) -> bool {
         let max_dim = self.limits.max_viewport_dimension.max(1);
         let w = width.clamp(1, max_dim);
@@ -163,7 +172,9 @@ impl RendererBackend for TinySkiaRenderer {
         let skipped = scene.primitives.len().saturating_sub(max_cmds);
         let (clamped, verts_eq, idx_eq) =
             self.execute_skia_primitives(&scene.primitives[..max_cmds], scale, skipped);
-        self.layer_pool.truncate(4);
+        if self.layer_pool.len() > 2 {
+            self.layer_pool.drain(2..);
+        }
         FrameRenderStats {
             backend_kind: ActiveBackendKind::TinySkiaCpuFallback,
             draw_primitives_submitted: max_cmds.saturating_sub(clamped.saturating_sub(skipped)),
@@ -534,5 +545,49 @@ mod tests {
         let fb = r.framebuffer_rgba().expect("rendered framebuffer");
         assert_eq!(fb.len(), 128 * 96 * 4);
         assert_eq!(&fb[0..4], &[12, 24, 36, 255]);
+    }
+
+    #[test]
+    fn trim_idle_resources_clears_scratch_caches_and_preserves_framebuffer() {
+        let mut r = TinySkiaRenderer::new(64, 64, GpuResourceLimits::default());
+        let mut scene = PaintScene::new(64, 64, Color::WHITE);
+        scene.primitives.push(DrawPrimitive::StyledBox {
+            rect: LayoutRect {
+                x: 4.0,
+                y: 4.0,
+                width: 40.0,
+                height: 40.0,
+            },
+            clip: Some(LayoutRect {
+                x: 10.0,
+                y: 10.0,
+                width: 20.0,
+                height: 20.0,
+            }),
+            clip_radius: 8.0,
+            clip_radii: [8.0; 4],
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            background_color: Color::BLACK,
+            background_gradient: None,
+            radial_gradient: None,
+            conic_gradient: None,
+            border_color: Color::TRANSPARENT,
+            border_width: 0.0,
+            border_radius: 4.0,
+            corner_radii: [4.0; 4],
+            box_shadow: None,
+            backdrop_blur_px: 0.0,
+        });
+        let _ = r.render_scene(&scene);
+        let (hits_before, allocs_before) = r.clip_mask_stats();
+        assert!(allocs_before >= 1);
+        r.trim_idle_resources();
+        assert!(r.layer_pool.len() <= 1);
+        assert!(r.framebuffer_rgba().is_some());
+        let _ = r.render_scene(&scene);
+        let (hits_after, allocs_after) = r.clip_mask_stats();
+        assert_eq!(hits_after, hits_before);
+        assert!(allocs_after > allocs_before);
     }
 }
