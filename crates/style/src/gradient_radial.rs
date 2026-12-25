@@ -7,7 +7,6 @@ pub use crate::gradient_stops::RadialCoord;
 
 /// Two-stop CSS `radial-gradient(...)` specification with optional background scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct RadialGradient {
     /// Horizontal gradient center coordinate.
     pub center_x: RadialCoord,

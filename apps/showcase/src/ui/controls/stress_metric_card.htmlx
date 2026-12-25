@@ -1,0 +1,4 @@
+<article class="metric-card">
+  <span class="metric-label" d:text="Theme Swap p50 / p99">{{ label }}</span>
+  <strong class="metric-value" d:text="120us / 180us">{{ value }}</strong>
+</article>

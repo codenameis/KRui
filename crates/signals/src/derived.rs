@@ -1,11 +1,11 @@
 //! Derived reactive signals (`Computed`, `Effect`).
 
-use crate::arena_types::{BatchDepthGuard, SubscriberKind};
-use crate::propagation::{
+use crate::arena::SubscriberKind;
+use crate::runtime::propagation::{
     allocate_subscriber_slot, run_computed_tracking, run_effect_tracking, set_subscriber_callback,
     EFFECT_TOPO_DEPTH,
 };
-use crate::runtime::{ComputedId, EffectId, SubscriberId, RUNTIME};
+use crate::runtime::{BatchDepthGuard, ComputedId, EffectId, SubscriberId, RUNTIME};
 use crate::Signal;
 use std::fmt;
 use std::marker::PhantomData;
@@ -87,14 +87,16 @@ impl<T: 'static> Computed<T> {
         self.inner.try_with(f)
     }
 
-    /// Reads the derived value by reference via a closure (pulling fresh state if dirty) and subscribes the caller.
-    pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
-        self.inner.with(f)
-    }
-
     /// Returns the underlying `Signal<T>`.
     pub fn as_signal(self) -> Signal<T> {
         self.inner
+    }
+}
+
+impl<T: Default + 'static> Computed<T> {
+    /// Reads the derived value by reference via a closure (pulling fresh state if dirty) and subscribes the caller.
+    pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
+        self.inner.with(f)
     }
 }
 
@@ -154,7 +156,9 @@ impl<T: Clone + 'static> Computed<T> {
     pub fn try_get(self) -> Option<T> {
         self.inner.try_get()
     }
+}
 
+impl<T: Clone + Default + 'static> Computed<T> {
     /// Reads and clones the current derived value (pulling fresh state if dirty), subscribing the caller.
     pub fn get(self) -> T {
         self.inner.get()
@@ -219,7 +223,8 @@ impl Effect {
 
     /// Disposes this effect and any nested reactive primitives created during its last execution.
     pub fn dispose(self) {
-        let Some(sess) = crate::session_hub::session_for_generation(self.id.generation) else {
+        let Some(sess) = crate::runtime::session_hub::session_for_generation(self.id.generation)
+        else {
             return;
         };
         sess.enter(|| {

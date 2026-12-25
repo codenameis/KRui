@@ -1,7 +1,7 @@
 //! Fallback `.notdef` box synthesis and fontless measurement for `krui-text`.
 
 use crate::font_stacks::is_cjk_or_hangul;
-use crate::rasterize::ShapedRunsOutput;
+use crate::line_layout::ShapedRunsOutput;
 use crate::{
     build_hollow_notdef_mask, record_notdef_glyph_warning, RasterizedGlyph, TextLineMetrics,
     FALLBACK_CJK_ADVANCE_MULTIPLIER, FALLBACK_LATIN_ADVANCE_RATIO,
@@ -42,10 +42,18 @@ pub(crate) struct NotdefGlyphGeom {
     pub(crate) scale: f32,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct NotdefGlyphMeta {
+    pub(crate) span_index: u16,
+    pub(crate) char_start: u32,
+    pub(crate) char_end: u32,
+    pub(crate) glyph_color: Option<Color>,
+}
+
 pub(crate) fn build_cosmic_notdef_glyph(
     geom: NotdefGlyphGeom,
     glyph_key: u64,
-    (span_index, char_start, char_end, glyph_color): (u16, u32, u32, Option<Color>),
+    meta: NotdefGlyphMeta,
 ) -> RasterizedGlyph {
     let w = ((geom.width * geom.scale).round() as u32).max(6);
     let h = ((geom.font_size * 0.75 * geom.scale).round() as u32).max(8);
@@ -58,29 +66,48 @@ pub(crate) fn build_cosmic_notdef_glyph(
         cache_key: glyph_key ^ 0xFFFF_0000_0000_0000,
         is_notdef: true,
         is_color: false,
-        span_index,
-        char_start,
-        char_end,
-        glyph_color,
+        span_index: meta.span_index,
+        char_start: meta.char_start,
+        char_end: meta.char_end,
+        glyph_color: meta.glyph_color,
         alpha_mask: build_hollow_notdef_mask(w, h),
         color_rgba: None,
+        raster_desc: None,
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
+pub(crate) struct FallbackGlyphOpts {
+    pub(crate) font_size: f32,
+    pub(crate) line_height_px: f32,
+    pub(crate) scale: f32,
+    pub(crate) font_family: FontFamilyStack,
+    pub(crate) has_rtl: bool,
+    pub(crate) max_width: Option<f32>,
+}
+
+struct FinalizeFallbackState {
+    line_idx: usize,
+    font_size: f32,
+    line_height_px: f32,
+    cx: f32,
+    line_start: usize,
+    total_chars: usize,
+    has_rtl: bool,
+}
+
 pub(crate) fn populate_fallback_glyphs(
     sanitized_text: &str,
-    safe_font_size: f32,
-    line_height_px: f32,
-    scale: f32,
-    font_family: FontFamilyStack,
-    has_rtl: bool,
-    max_width: Option<f32>,
+    opts: FallbackGlyphOpts,
     out: &mut ShapedRunsOutput,
 ) {
+    let FallbackGlyphOpts {
+        font_size: safe_font_size,
+        line_height_px,
+        scale,
+        font_family,
+        has_rtl,
+        max_width,
+    } = opts;
     let adv = safe_font_size * FALLBACK_LATIN_ADVANCE_RATIO;
     let gw = ((safe_font_size * 0.5 * scale).round() as u32).max(4);
     let gh = ((safe_font_size * 0.75 * scale).round() as u32).max(6);
@@ -129,30 +156,28 @@ pub(crate) fn populate_fallback_glyphs(
     }
     finalize_fallback_runs(
         out,
+        FinalizeFallbackState {
+            line_idx,
+            font_size: safe_font_size,
+            line_height_px,
+            cx,
+            line_start,
+            total_chars,
+            has_rtl,
+        },
+    );
+}
+
+fn finalize_fallback_runs(out: &mut ShapedRunsOutput, st: FinalizeFallbackState) {
+    let FinalizeFallbackState {
         line_idx,
-        safe_font_size,
+        font_size: safe_font_size,
         line_height_px,
         cx,
         line_start,
         total_chars,
         has_rtl,
-    );
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
-fn finalize_fallback_runs(
-    out: &mut ShapedRunsOutput,
-    line_idx: usize,
-    safe_font_size: f32,
-    line_height_px: f32,
-    cx: f32,
-    line_start: usize,
-    total_chars: usize,
-    has_rtl: bool,
-) {
+    } = st;
     push_fallback_line(
         out,
         line_idx,
@@ -194,6 +219,7 @@ fn build_fallback_notdef_glyph(
         glyph_color: None,
         alpha_mask: build_hollow_notdef_mask(w, gh),
         color_rgba: None,
+        raster_desc: None,
     }
 }
 

@@ -108,13 +108,13 @@ fn ohlc_100k_culling_bucket_merge_and_streaming_ticks() {
         volume.push(10.0);
     }
     let mut ohlc = OhlcColumns::new(time, open, high, low, close, volume);
-    let rev0 = ohlc.revision;
+    let rev0 = ohlc.revision();
     ohlc.update_last(155.0, 25.0);
-    assert!(ohlc.revision > rev0);
-    assert!((ohlc.close[n - 1] - 155.0).abs() < 1e-9);
-    assert!((ohlc.volume[n - 1] - 35.0).abs() < 1e-9);
+    assert!(ohlc.revision() > rev0);
+    assert!((ohlc.close()[n - 1] - 155.0).abs() < 1e-9);
+    assert!((ohlc.volume()[n - 1] - 35.0).abs() < 1e-9);
 
-    let vis = visible_index_range(&ohlc.time, 0.0, (n - 1) as f64);
+    let vis = visible_index_range(ohlc.time(), 0.0, (n - 1) as f64);
     assert_eq!(vis, 0..n);
 
     let x_scale = Scale::Linear(Domain::normalized(0.0, (n - 1) as f64));
@@ -138,17 +138,17 @@ fn ohlc_100k_culling_bucket_merge_and_streaming_ticks() {
     );
     // Verify exact bucket open=first, high=max, low=min, close=last, volume=sum
     let b0 = buckets[0];
-    let slice_hi = ohlc.high[b0.first_index..=b0.last_index]
+    let slice_hi = ohlc.high()[b0.first_index..=b0.last_index]
         .iter()
         .copied()
         .fold(f64::NEG_INFINITY, f64::max);
-    let slice_lo = ohlc.low[b0.first_index..=b0.last_index]
+    let slice_lo = ohlc.low()[b0.first_index..=b0.last_index]
         .iter()
         .copied()
         .fold(f64::INFINITY, f64::min);
-    let slice_vol: f64 = ohlc.volume[b0.first_index..=b0.last_index].iter().sum();
-    assert!((b0.open - ohlc.open[b0.first_index]).abs() < 1e-9);
-    assert!((b0.close - ohlc.close[b0.last_index]).abs() < 1e-9);
+    let slice_vol: f64 = ohlc.volume()[b0.first_index..=b0.last_index].iter().sum();
+    assert!((b0.open - ohlc.open()[b0.first_index]).abs() < 1e-9);
+    assert!((b0.close - ohlc.close()[b0.last_index]).abs() < 1e-9);
     assert!((b0.high - slice_hi).abs() < 1e-9);
     assert!((b0.low - slice_lo).abs() < 1e-9);
     assert!((b0.volume - slice_vol).abs() < 1e-9);
@@ -308,7 +308,7 @@ fn tick_formatting_distinguishes_zoomed_in_large_indices() {
 #[test]
 fn click_shows_tooltip_and_wheel_zoom_resyncs_hover() {
     let ctrl = build_threshold_candle_fixture();
-    let _ = ctrl.render_data_for_test(Size::new(600.0, 320.0));
+    drop(ctrl.render_data_for_test(Size::new(600.0, 320.0)));
     ctrl.on_pointer_down.call(PointerEvent {
         local_x: 240.0,
         local_y: 160.0,
@@ -415,15 +415,12 @@ fn commercial_3d_charts_render_orbit_and_pick_samples() {
 fn shift_wheel_and_horizontal_wheel_pan_zoomed_2d_chart_cleanly() {
     let ctrl = build_threshold_candle_fixture();
     let stage = Size::new(640.0, 340.0);
-    let _ = ctrl.render_data_for_test(stage);
+    drop(ctrl.render_data_for_test(stage));
     ctrl.zoom_center(0.4);
     let zoomed = ctrl.viewport.get_untracked().x_domain;
     assert!(ctrl.viewport.get_untracked().is_zoomed());
 
-    let shift = Mods {
-        shift: true,
-        ..Mods::default()
-    };
+    let shift = Mods::SHIFT;
     assert!(ctrl.on_wheel.call(WheelEvent {
         local_x: 300.0,
         local_y: 160.0,

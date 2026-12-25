@@ -1,15 +1,12 @@
 //! Shared async status types, conditional `Send` marker, and single-slot cancellation backbone.
 
-use crate::session_hub::{current_wake_handle, SessionWakeHandle};
+use crate::runtime::session_hub::{current_wake_handle, SessionWakeHandle};
 use crate::{batch, current_scope_id, is_scope_alive, Scope, ScopeId};
 use futures_core::Stream;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-
-#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-use std::task::{Context, Poll};
 
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
 use std::task::Waker;
@@ -63,21 +60,8 @@ pub(crate) type BoxedAsyncStream<I> = Pin<Box<dyn Stream<Item = I> + Send + 'sta
 #[cfg(target_arch = "wasm32")]
 pub(crate) type BoxedAsyncStream<I> = Pin<Box<dyn Stream<Item = I> + 'static>>;
 
-/// Minimal `Future` pulling one item from a pinned `Stream` without extra `futures-util` dependencies.
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-pub(crate) struct NextStreamItem<'a, S: ?Sized>(pub(crate) &'a mut Pin<Box<S>>);
-
-#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-impl<S> Future for NextStreamItem<'_, S>
-where
-    S: Stream + ?Sized,
-{
-    type Output = Option<S::Item>;
-
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        self.0.as_mut().poll_next(cx)
-    }
-}
+pub(crate) use tokio_ops::{spawn_cancellable_oneshot, NextStreamItem};
 
 pub(crate) struct CancelPayload {
     #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
@@ -219,7 +203,7 @@ impl AsyncControlSlot {
         if guard.disposed || guard.generation != gen {
             return false;
         }
-        let _ = guard.take_cancel();
+        drop(guard.take_cancel());
         true
     }
 
@@ -229,7 +213,7 @@ impl AsyncControlSlot {
             return false;
         }
         guard.in_flight = false;
-        let _ = guard.take_cancel();
+        drop(guard.take_cancel());
         true
     }
 
@@ -270,55 +254,78 @@ impl AsyncControlSlot {
 }
 
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-struct PanicOrAbortGuard<F: FnOnce()> {
-    on_unwind: Option<F>,
-}
+mod tokio_ops {
+    use super::{AsyncControlSlot, BoxedAsyncFuture};
+    use futures_core::Stream;
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
 
-#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-impl<F: FnOnce()> PanicOrAbortGuard<F> {
-    fn disarm(mut self) {
-        self.on_unwind = None;
-    }
-}
+    /// Minimal `Future` pulling one item from a pinned `Stream` without extra `futures-util` dependencies.
+    pub(crate) struct NextStreamItem<'a, S: ?Sized>(pub(crate) &'a mut Pin<Box<S>>);
 
-#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-impl<F: FnOnce()> Drop for PanicOrAbortGuard<F> {
-    fn drop(&mut self) {
-        if let Some(f) = self.on_unwind.take() {
-            f();
+    impl<S> Future for NextStreamItem<'_, S>
+    where
+        S: Stream + ?Sized,
+    {
+        type Output = Option<S::Item>;
+
+        fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+            self.0.as_mut().poll_next(cx)
         }
     }
-}
 
-#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-pub(crate) fn spawn_cancellable_oneshot<O, OnComplete, OnAbort>(
-    slot: AsyncControlSlot,
-    gen: u64,
-    fut: BoxedAsyncFuture<O>,
-    on_complete: OnComplete,
-    on_abort: OnAbort,
-) where
-    O: Send + 'static,
-    OnComplete: FnOnce(O) + Send + 'static,
-    OnAbort: FnOnce() + Send + 'static,
-{
-    let slot_bg = slot.clone();
-    let join = crate::tokio_bridge::tokio_handle().spawn(async move {
-        let slot_guard = slot_bg.clone();
-        let guard = PanicOrAbortGuard {
-            on_unwind: Some(move || {
-                if slot_guard.clear_abort_if_gen(gen) {
-                    slot_guard.wake().post_to_ui(on_abort);
-                }
-            }),
+    struct PanicOrAbortGuard<F: FnOnce()> {
+        on_unwind: Option<F>,
+    }
+
+    impl<F: FnOnce()> PanicOrAbortGuard<F> {
+        fn disarm(mut self) {
+            self.on_unwind = None;
+        }
+    }
+
+    impl<F: FnOnce()> Drop for PanicOrAbortGuard<F> {
+        fn drop(&mut self) {
+            if let Some(f) = self.on_unwind.take() {
+                f();
+            }
+        }
+    }
+
+    pub(crate) fn spawn_cancellable_oneshot<O, OnComplete, OnAbort>(
+        slot: AsyncControlSlot,
+        gen: u64,
+        fut: BoxedAsyncFuture<O>,
+        on_complete: OnComplete,
+        on_abort: OnAbort,
+    ) where
+        O: Send + 'static,
+        OnComplete: FnOnce(O) + Send + 'static,
+        OnAbort: FnOnce() + Send + 'static,
+    {
+        let slot_bg = slot.clone();
+        let Ok(handle) = crate::tokio_bridge::try_tokio_handle() else {
+            on_abort();
+            return;
         };
-        let output = fut.await;
-        guard.disarm();
-        if slot_bg.clear_abort_if_gen(gen) {
-            slot_bg.wake().post_to_ui(move || on_complete(output));
-        }
-    });
-    slot.install_abort(gen, join.abort_handle());
+        let join = handle.spawn(async move {
+            let slot_guard = slot_bg.clone();
+            let guard = PanicOrAbortGuard {
+                on_unwind: Some(move || {
+                    if slot_guard.clear_abort_if_gen(gen) {
+                        slot_guard.wake().post_to_ui(on_abort);
+                    }
+                }),
+            };
+            let output = fut.await;
+            guard.disarm();
+            if slot_bg.clear_abort_if_gen(gen) {
+                slot_bg.wake().post_to_ui(move || on_complete(output));
+            }
+        });
+        slot.install_abort(gen, join.abort_handle());
+    }
 }
 
 /// Runs `f` inside `owner_scope` within a glitch-free `batch` when `owner_scope` was already verified live.

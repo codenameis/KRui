@@ -3,7 +3,6 @@
 use crate::data::{ChartDataset, PieSlice, RadarData, SeriesData};
 use crate::ids::StrokeColor;
 use crate::pane::ChartSpec;
-use crate::scratch::RenderScratch;
 use crate::style::{PieStyle, RadarStyle, SeriesSpec, SeriesStyle};
 use crate::theme::ChartTheme;
 use crate::tooltip::format_scalar_compact;
@@ -20,7 +19,6 @@ pub fn render_non_cartesian_charts(
     dataset: &ChartDataset,
     size: Size,
     theme: &ChartTheme,
-    scratch: &mut RenderScratch,
 ) -> bool {
     let mut rendered = false;
     for s in &spec.series {
@@ -36,7 +34,7 @@ pub fn render_non_cartesian_charts(
         }
     }
     if !rendered {
-        rendered = render_radar_group(ctx, spec, dataset, size, theme, scratch);
+        rendered = render_radar_group(ctx, spec, dataset, size, theme);
     }
     rendered
 }
@@ -98,19 +96,15 @@ fn draw_pie_or_donut(
         let total_txt = format_scalar_compact(total);
         ctx.draw_text_styled(
             &total_txt,
-            cx,
-            cy - 10.0,
-            16.0,
-            700,
+            [cx, cy - 10.0],
+            (16.0, 700),
             theme.surface.foreground,
             CanvasTextAlign::Center,
         );
         ctx.draw_text_styled(
             "TOTAL",
-            cx,
-            cy + 9.0,
-            10.0,
-            600,
+            [cx, cy + 9.0],
+            (10.0, 600),
             theme.surface.muted_foreground,
             CanvasTextAlign::Center,
         );
@@ -123,7 +117,6 @@ fn render_radar_group(
     dataset: &ChartDataset,
     size: Size,
     theme: &ChartTheme,
-    scratch: &mut RenderScratch,
 ) -> bool {
     let radars: Vec<(&SeriesSpec, &RadarStyle, &RadarData)> = spec
         .series
@@ -152,10 +145,10 @@ fn render_radar_group(
     let cx = size.width * 0.5;
     let cy = size.height * 0.5;
     let radius = (size.width.min(size.height) * 0.35).max(24.0);
-    draw_radar_web(ctx, (cx, cy, radius), axes, theme, scratch);
+    draw_radar_web(ctx, (cx, cy, radius), axes, theme);
 
     for &entry in &radars {
-        draw_radar_series(ctx, (cx, cy, radius), max_val, entry, theme, scratch);
+        draw_radar_series(ctx, (cx, cy, radius), max_val, entry, theme);
     }
     true
 }
@@ -166,7 +159,6 @@ fn draw_radar_series(
     max_val: f64,
     (s, rs, rd): (&SeriesSpec, &RadarStyle, &RadarData),
     theme: &ChartTheme,
-    scratch: &mut RenderScratch,
 ) {
     let n = rd.axes.len();
     let col = match &rs.color {
@@ -175,7 +167,7 @@ fn draw_radar_series(
         _ => theme.series_color(s.palette_index),
     };
     let mut poly = Vec::with_capacity(n + 1);
-    scratch.markers.clear();
+    let mut markers = Vec::with_capacity(n);
     for i in 0..n {
         let v = rd.values.get(i).copied().unwrap_or(0.0).max(0.0);
         let frac = (v / max_val).clamp(0.0, 1.0) as f32;
@@ -185,7 +177,7 @@ fn draw_radar_series(
             cy + radius * frac * ang.sin(),
         ];
         poly.push(pt);
-        scratch.markers.push(BatchMarker {
+        markers.push(BatchMarker {
             x: pt[0],
             y: pt[1],
             radius: rs.marker.radius.max(3.5),
@@ -210,7 +202,7 @@ fn draw_radar_series(
         .shape
         .to_canvas_shape()
         .unwrap_or(CanvasMarkerShape::Circle);
-    ctx.draw_markers_batch(shape, std::mem::take(&mut scratch.markers));
+    ctx.draw_markers_batch(shape, markers);
 }
 
 fn draw_radar_web(
@@ -218,16 +210,15 @@ fn draw_radar_web(
     (cx, cy, radius): (f32, f32, f32),
     axes: &[String],
     theme: &ChartTheme,
-    scratch: &mut RenderScratch,
 ) {
     let n = axes.len();
-    scratch.segments.clear();
+    let mut segments = Vec::with_capacity(n * 5);
     for ring in 1..=4 {
         let r = radius * (ring as f32 / 4.0);
         for i in 0..n {
             let a0 = -FRAC_PI_2 + (i as f32) * TAU / (n as f32);
             let a1 = -FRAC_PI_2 + (((i + 1) % n) as f32) * TAU / (n as f32);
-            scratch.segments.push(BatchSegment {
+            segments.push(BatchSegment {
                 x1: cx + r * a0.cos(),
                 y1: cy + r * a0.sin(),
                 x2: cx + r * a1.cos(),
@@ -240,7 +231,7 @@ fn draw_radar_web(
         let a = -FRAC_PI_2 + (i as f32) * TAU / (n as f32);
         let ex = cx + radius * a.cos();
         let ey = cy + radius * a.sin();
-        scratch.segments.push(BatchSegment {
+        segments.push(BatchSegment {
             x1: cx,
             y1: cy,
             x2: ex,
@@ -256,7 +247,7 @@ fn draw_radar_web(
         } else {
             CanvasTextAlign::Center
         };
-        ctx.draw_text_styled(label, lx, ly, 11.0, 600, theme.axis.label, align);
+        ctx.draw_text_styled(label, [lx, ly], (11.0, 600), theme.axis.label, align);
     }
-    ctx.stroke_segments_batch(std::mem::take(&mut scratch.segments), 1.0);
+    ctx.stroke_segments_batch(segments, 1.0);
 }

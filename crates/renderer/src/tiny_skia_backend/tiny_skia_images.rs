@@ -2,13 +2,9 @@
 
 use super::tiny_skia_clip_cache::ClipMaskCache;
 use super::tiny_skia_prim::{
-    build_skia_path, build_skia_round_rect, build_skia_round_rect_4, fill_skia_path_with_rule,
-    stroke_skia_path_styled, to_skia_transform, SkiaPaintCtx,
+    build_skia_path, build_skia_round_rect, build_skia_round_rect_4, to_skia_transform,
 };
-use krui_core::{
-    CanvasCommand, CanvasFillRule, CanvasLineCap, CanvasLineJoin, DecodedImage, ImageId,
-    ImageSource, ResolvedClipPath,
-};
+use krui_core::{DecodedImage, ImageId, ImageSource, ResolvedClipPath};
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, ClipFillRule, Mat4};
 
@@ -32,6 +28,11 @@ pub(super) struct SkiaImageCache {
 }
 
 impl SkiaImageCache {
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+        self.total_bytes = 0;
+    }
+
     fn resolve_or_premultiply(
         &mut self,
         img: &DecodedImage,
@@ -133,10 +134,8 @@ pub(super) fn render_image_skia(
         image_cache,
         img,
         &path,
-        pattern_tx,
-        path_tx,
-        a.opacity,
-        mask,
+        (pattern_tx, path_tx),
+        (a.opacity, mask),
     );
     (4, 6)
 }
@@ -157,19 +156,13 @@ fn compute_uv_pattern_transform(
     tiny_skia::Transform::from_row(kx, 0.0, 0.0, ky, rect.x - kx * src_x0, rect.y - ky * src_y0)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
 fn draw_decoded_image_pattern(
     dst: &mut tiny_skia::Pixmap,
     image_cache: &mut SkiaImageCache,
     img: &DecodedImage,
     path: &tiny_skia::Path,
-    pattern_tx: tiny_skia::Transform,
-    path_tx: tiny_skia::Transform,
-    opacity: f32,
-    mask: Option<&tiny_skia::Mask>,
+    (pattern_tx, path_tx): (tiny_skia::Transform, tiny_skia::Transform),
+    (opacity, mask): (f32, Option<&tiny_skia::Mask>),
 ) {
     let Some((is_opaque, pm_opt)) = image_cache.resolve_or_premultiply(img) else {
         return;
@@ -327,103 +320,4 @@ fn premultiply_rgba8(rgba8: &[u8]) -> Vec<u8> {
         }
     }
     out
-}
-
-fn to_skia_fill_rule(rule: CanvasFillRule) -> tiny_skia::FillRule {
-    match rule {
-        CanvasFillRule::NonZero => tiny_skia::FillRule::Winding,
-        CanvasFillRule::EvenOdd => tiny_skia::FillRule::EvenOdd,
-    }
-}
-
-pub(super) fn render_canvas_stroke_or_path_skia(
-    pixmap: &mut tiny_skia::Pixmap,
-    cmd: &CanvasCommand,
-    skia_tx: tiny_skia::Transform,
-    opacity: f32,
-    mask: Option<&tiny_skia::Mask>,
-) {
-    match *cmd {
-        CanvasCommand::StrokeRect {
-            x,
-            y,
-            w,
-            h,
-            line_width,
-            color,
-        } if w > 0.0 && h > 0.0 && line_width > 0.0 => {
-            if let Some(r) = tiny_skia::Rect::from_xywh(x, y, w, h) {
-                let p = tiny_skia::PathBuilder::from_rect(r);
-                let (cap, join) = (CanvasLineCap::Butt, CanvasLineJoin::Miter);
-                stroke_skia_path_styled(
-                    pixmap, &p, color, opacity, line_width, cap, join, skia_tx, mask,
-                );
-            }
-        }
-        CanvasCommand::StrokeLine {
-            x1,
-            y1,
-            x2,
-            y2,
-            line_width,
-            line_cap,
-            color,
-        } => {
-            let mut pb = tiny_skia::PathBuilder::new();
-            pb.move_to(x1, y1);
-            pb.line_to(x2, y2);
-            if let Some(p) = pb.finish() {
-                let join = CanvasLineJoin::Miter;
-                stroke_skia_path_styled(
-                    pixmap, &p, color, opacity, line_width, line_cap, join, skia_tx, mask,
-                );
-            }
-        }
-        _ => render_canvas_path_skia(pixmap, cmd, skia_tx, opacity, mask),
-    }
-}
-
-fn render_canvas_path_skia(
-    pixmap: &mut tiny_skia::Pixmap,
-    cmd: &CanvasCommand,
-    skia_tx: tiny_skia::Transform,
-    opacity: f32,
-    mask: Option<&tiny_skia::Mask>,
-) {
-    match *cmd {
-        CanvasCommand::FillPath {
-            ref segments,
-            fill_rule,
-            color,
-        } => {
-            if let Some(p) = build_skia_path(segments) {
-                let rule = to_skia_fill_rule(fill_rule);
-                fill_skia_path_with_rule(
-                    pixmap,
-                    &p,
-                    color,
-                    rule,
-                    SkiaPaintCtx {
-                        opacity,
-                        tx: skia_tx,
-                        mask,
-                    },
-                );
-            }
-        }
-        CanvasCommand::StrokePath {
-            ref segments,
-            line_width,
-            line_cap,
-            line_join,
-            color,
-        } => {
-            if let Some(p) = build_skia_path(segments) {
-                stroke_skia_path_styled(
-                    pixmap, &p, color, opacity, line_width, line_cap, line_join, skia_tx, mask,
-                );
-            }
-        }
-        _ => {}
-    }
 }

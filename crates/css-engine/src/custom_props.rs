@@ -1,14 +1,16 @@
 //! CSS Custom Properties (`--*`), `@property` typed syntax registration, `var(--name, fallback)`,
 //! cycle detection, and IACVT resolution.
 
-use crate::calc_expr::{
-    parse_angle_deg, parse_dim_value, parse_duration_ms, parse_length_px, parse_number_expr,
-    CalcEvalCtx,
-};
-use crate::color_parse::{parse_color_with_ctx, ColorCtx};
+mod property_syntax;
+mod var_eval;
+mod var_scan;
+
 use crate::rule_index::PropertyDef;
+use property_syntax::{canonicalize_registered_value, validate_registered_syntax};
 use std::collections::HashMap;
 use std::rc::Rc;
+pub(crate) use var_eval::contains_var_ascii;
+use var_eval::{eval_custom_prop_entry, expand_var_string, premark_cyclic_custom_props, VarMemo};
 
 const MAX_CUSTOM_PROP_DEPTH: u8 = 16;
 
@@ -164,8 +166,11 @@ pub(crate) fn resolve_custom_props(
             return Rc::new(base);
         }
         let mut resolved_own = HashMap::with_capacity(raw_locals.len());
-        let mut memo = HashMap::new();
-        for &name in raw_locals.keys() {
+        let mut memo = VarMemo::new();
+        let mut keys: Vec<&str> = raw_locals.keys().copied().collect();
+        keys.sort_unstable();
+        premark_cyclic_custom_props(keys.iter().copied(), &base, &mut memo);
+        for name in keys {
             let mut visiting = Vec::new();
             let evaluated = eval_custom_prop_entry(name, &base, &mut visiting, &mut memo);
             resolved_own.insert(name.to_owned(), evaluated);
@@ -186,14 +191,19 @@ pub(crate) fn resolve_custom_props(
     }
 
     let snapshot = any_var.then(|| base.clone());
-    let mut resolved_locals: HashMap<String, Option<String>> = HashMap::new();
-    for (&name, raw_opt) in &raw_locals {
+    let mut resolved_locals = VarMemo::new();
+    let mut keys: Vec<&str> = raw_locals.keys().copied().collect();
+    keys.sort_unstable();
+    if let Some(snap) = snapshot.as_ref() {
+        premark_cyclic_custom_props(keys.iter().copied(), snap, &mut resolved_locals);
+    }
+    for name in keys {
         let evaluated = match snapshot.as_ref() {
             Some(snap) => {
                 let mut visiting = Vec::new();
                 eval_custom_prop_entry(name, snap, &mut visiting, &mut resolved_locals)
             }
-            None => raw_opt.clone(),
+            None => raw_locals.get(name).cloned().unwrap_or(None),
         };
         let validated = validate_local_custom_prop(name, evaluated, parent_ref, registry);
         base.insert(name.to_owned(), validated);
@@ -291,7 +301,8 @@ pub(crate) fn substitute_var_refs(raw: &str, props: &CustomPropMap) -> Option<St
         return Some(raw.to_owned());
     }
     let mut visiting = Vec::new();
-    expand_var_string(raw, props, &mut visiting, 0, None)
+    let mut memo = HashMap::new();
+    expand_var_string(raw, props, &mut visiting, 0, None, &mut memo)
 }
 
 /// Expands `var()` calls while keeping variables matching `should_preserve` verbatim.
@@ -304,7 +315,15 @@ pub(crate) fn substitute_var_refs_preserving(
         return Some(raw.to_owned());
     }
     let mut visiting = Vec::new();
-    expand_var_string(raw, props, &mut visiting, 0, Some(should_preserve))
+    let mut memo = HashMap::new();
+    expand_var_string(
+        raw,
+        props,
+        &mut visiting,
+        0,
+        Some(should_preserve),
+        &mut memo,
+    )
 }
 
 /// Returns `true` for bridge-managed pointer CSS variables kept symbolic until paint resolution.
@@ -337,242 +356,6 @@ fn inherit_from_parent(
         }
     }
     out
-}
-
-fn eval_custom_prop_entry(
-    name: &str,
-    snapshot: &CustomPropMap,
-    visiting: &mut Vec<String>,
-    memo: &mut HashMap<String, Option<String>>,
-) -> Option<String> {
-    if let Some(cached) = memo.get(name) {
-        return cached.clone();
-    }
-    if visiting.iter().any(|v| v == name) {
-        return None;
-    }
-    let raw = match snapshot.get(name) {
-        Some(Some(s)) => s.clone(),
-        _ => return None,
-    };
-    visiting.push(name.to_owned());
-    let res = expand_var_string(&raw, snapshot, visiting, 0, None);
-    visiting.pop();
-    memo.insert(name.to_owned(), res.clone());
-    res
-}
-
-fn expand_var_string(
-    input: &str,
-    props: &CustomPropMap,
-    visiting: &mut Vec<String>,
-    depth: usize,
-    should_preserve: Option<fn(&str) -> bool>,
-) -> Option<String> {
-    if depth > 32 {
-        return None;
-    }
-    let mut out = String::with_capacity(input.len());
-    let mut i = 0_usize;
-    let bytes = input.as_bytes();
-    while i < bytes.len() {
-        if let Some(open_paren) = match_var_call_at(input, i) {
-            let close_paren = find_matching_paren(input, open_paren)?;
-            let inner = &input[open_paren + 1..close_paren];
-            let expanded = eval_var_call(inner, props, visiting, depth + 1, should_preserve)?;
-            out.push_str(&expanded);
-            i = close_paren + 1;
-        } else {
-            let ch = input[i..].chars().next()?;
-            out.push(ch);
-            i += ch.len_utf8();
-        }
-    }
-    Some(out)
-}
-
-fn eval_var_call(
-    inner: &str,
-    props: &CustomPropMap,
-    visiting: &mut Vec<String>,
-    depth: usize,
-    should_preserve: Option<fn(&str) -> bool>,
-) -> Option<String> {
-    let (var_name_raw, fallback_opt) = split_first_comma(inner);
-    let var_name = var_name_raw.trim();
-    if !var_name.starts_with("--") {
-        return None;
-    }
-    if should_preserve.is_some_and(|pred| pred(var_name)) {
-        return Some(format!("var({inner})"));
-    }
-    if visiting.iter().any(|v| v == var_name) {
-        return None;
-    }
-    if let Some(Some(val)) = props.get(var_name) {
-        visiting.push(var_name.to_owned());
-        let expanded = expand_var_string(val, props, visiting, depth, should_preserve);
-        visiting.pop();
-        if let Some(s) = expanded {
-            return Some(s);
-        }
-    }
-    match fallback_opt {
-        Some(fb) => expand_var_string(fb, props, visiting, depth, should_preserve),
-        None => None,
-    }
-}
-
-fn canonicalize_registered_value(syntax: &str, value: &str) -> String {
-    let syn = syntax.trim();
-    if syn == "*" {
-        return value.to_owned();
-    }
-    let mut accepts_length = false;
-    let mut accepts_number = false;
-    for branch in syn.split('|') {
-        let token = branch.trim().trim_end_matches(['+', '#']);
-        match token {
-            "*" => return value.to_owned(),
-            "<length>" | "<length-percentage>" => accepts_length = true,
-            "<number>" | "<integer>" => accepts_number = true,
-            _ => {}
-        }
-    }
-    if accepts_length && !accepts_number {
-        if let Ok(num) = value.trim().parse::<f32>() {
-            if num == 0.0 {
-                return "0px".to_owned();
-            }
-        }
-    }
-    value.to_owned()
-}
-
-fn validate_registered_syntax(syntax: &str, value: &str) -> bool {
-    let syn = syntax.trim();
-    if syn == "*" {
-        return !value.is_empty();
-    }
-    for branch in syn.split('|') {
-        let token = branch.trim().trim_end_matches(['+', '#']);
-        let matched = match token {
-            "*" => !value.is_empty(),
-            "<color>" => parse_color_with_ctx(value, ColorCtx::default()).is_some(),
-            "<length>" => parse_length_px(value, CalcEvalCtx::default()).is_some(),
-            "<length-percentage>" => {
-                parse_dim_value(value, CalcEvalCtx::default()).is_some_and(|d| {
-                    !matches!(
-                        d,
-                        crate::calc_expr::CssDimValue::Auto | crate::calc_expr::CssDimValue::None
-                    )
-                })
-            }
-            "<percentage>" => value
-                .trim()
-                .strip_suffix('%')
-                .and_then(|s| s.trim().parse::<f32>().ok())
-                .is_some(),
-            "<number>" => parse_number_expr(value, CalcEvalCtx::default()).is_some(),
-            "<integer>" => value.trim().parse::<i64>().is_ok(),
-            "<angle>" => parse_angle_deg(value).is_some(),
-            "<time>" => parse_duration_ms(value).is_some(),
-            _ => true,
-        };
-        if matched {
-            return true;
-        }
-    }
-    false
-}
-
-pub(crate) fn contains_var_ascii(s: &str) -> bool {
-    let b = s.as_bytes();
-    b.windows(4).any(|w| {
-        w[0].eq_ignore_ascii_case(&b'v')
-            && w[1].eq_ignore_ascii_case(&b'a')
-            && w[2].eq_ignore_ascii_case(&b'r')
-            && w[3] == b'('
-    })
-}
-
-fn match_var_call_at(s: &str, pos: usize) -> Option<usize> {
-    let b = s.as_bytes();
-    if pos + 4 > b.len() {
-        return None;
-    }
-    if !(b[pos].eq_ignore_ascii_case(&b'v')
-        && b[pos + 1].eq_ignore_ascii_case(&b'a')
-        && b[pos + 2].eq_ignore_ascii_case(&b'r')
-        && b[pos + 3] == b'(')
-    {
-        return None;
-    }
-    let prev_ok =
-        pos == 0 || !matches!(b[pos - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_');
-    prev_ok.then_some(pos + 3)
-}
-
-fn find_matching_paren(s: &str, open_pos: usize) -> Option<usize> {
-    let mut depth = 0_u32;
-    let mut quote: Option<u8> = None;
-    let bytes = s.as_bytes();
-    let mut i = open_pos;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(q) = quote {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == q {
-                quote = None;
-            }
-        } else {
-            match b {
-                b'"' | b'\'' => quote = Some(b),
-                b'(' => depth += 1,
-                b')' => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        return Some(i);
-                    }
-                }
-                _ => {}
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-fn split_first_comma(s: &str) -> (&str, Option<&str>) {
-    let mut depth = 0_u32;
-    let mut quote: Option<u8> = None;
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(q) = quote {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == q {
-                quote = None;
-            }
-        } else {
-            match b {
-                b'"' | b'\'' => quote = Some(b),
-                b'(' => depth += 1,
-                b')' => depth = depth.saturating_sub(1),
-                b',' if depth == 0 => return (&s[..i], Some(&s[i + 1..])),
-                _ => {}
-            }
-        }
-        i += 1;
-    }
-    (s, None)
 }
 
 #[cfg(test)]
@@ -624,5 +407,85 @@ mod tests {
         }
         assert_eq!(cur.depth, 0);
         assert_eq!(cur.get("--v0"), Some(&Some("base".to_owned())));
+    }
+
+    #[test]
+    fn round8_token_boundaries_and_comment_escapes() {
+        let mut map = CustomPropMap::new();
+        map.insert("--x".to_owned(), Some("10px".to_owned()));
+        map.insert("--a\\\"".to_owned(), Some("7px".to_owned()));
+        map.insert("--a\\ ".to_owned(), Some("8px".to_owned()));
+        map.insert("--ab".to_owned(), Some("99px".to_owned()));
+        assert_eq!(
+            substitute_var_refs("가var(--x)", &map),
+            Some("가var(--x)".to_owned())
+        );
+        assert_eq!(
+            substitute_var_refs("\\\\var(--x)", &map),
+            Some("\\\\var(--x)".to_owned())
+        );
+        assert_eq!(
+            substitute_var_refs("a\\)var(--x)", &map),
+            Some("a\\)var(--x)".to_owned())
+        );
+        assert_eq!(
+            substitute_var_refs("가url(a var(--x))", &map),
+            Some("가url(a 10px)".to_owned())
+        );
+        assert_eq!(
+            substitute_var_refs("url(a/*,b) var(--x)", &map),
+            Some("url(a/*,b) 10px".to_owned())
+        );
+        assert_eq!(
+            substitute_var_refs("var(--a\\\"/*c*/, 99px)", &map),
+            Some("7px".to_owned())
+        );
+        assert_eq!(
+            substitute_var_refs("var(--a\\ , 99px)", &map),
+            Some("8px".to_owned())
+        );
+        assert_eq!(
+            substitute_var_refs("var(/*c*/--x)", &map),
+            Some("10px".to_owned())
+        );
+        assert_eq!(
+            substitute_var_refs("var( /*c*/ --x)", &map),
+            Some("10px".to_owned())
+        );
+        assert_eq!(substitute_var_refs("var(--a/*c*/b, 99px)", &map), None);
+    }
+
+    #[test]
+    fn round8_depth_memo_and_percentage_syntax() {
+        let mut map = CustomPropMap::new();
+        map.insert("--leaf".to_owned(), Some("10px".to_owned()));
+        map.insert("--d0".to_owned(), Some("var(--leaf)".to_owned()));
+        for i in 1..=32 {
+            map.insert(format!("--d{i}"), Some(format!("var(--d{})", i - 1)));
+        }
+        assert!(!validate_registered_syntax("<percentage>", "NaN%"));
+        assert!(!validate_registered_syntax("<percentage>", "10 %"));
+        assert!(validate_registered_syntax("<percentage>", "12.5%"));
+        let mut memo = VarMemo::new();
+        assert_eq!(
+            eval_custom_prop_entry("--d10", &map, &mut Vec::new(), &mut memo),
+            Some("10px".to_owned())
+        );
+        assert_eq!(
+            expand_var_string("var(--d10)", &map, &mut Vec::new(), 20, None, &mut memo),
+            Some("10px".to_owned())
+        );
+        assert_eq!(
+            expand_var_string("var(--d10)", &map, &mut Vec::new(), 21, None, &mut memo),
+            None
+        );
+        assert_eq!(
+            eval_custom_prop_entry("--d31", &map, &mut Vec::new(), &mut memo),
+            Some("10px".to_owned())
+        );
+        assert_eq!(
+            eval_custom_prop_entry("--d32", &map, &mut Vec::new(), &mut memo),
+            None
+        );
     }
 }

@@ -15,11 +15,8 @@ pub(super) fn convert_font_face(
         return None;
     }
     let mut sources = Vec::new();
-    let mut container_format = FontContainerFormat::Sfnt;
-    if raw.src.to_ascii_lowercase().contains("woff2") {
-        container_format = FontContainerFormat::Woff2;
-    }
-    for item in raw.src.split(',') {
+    let mut container_format: Option<FontContainerFormat> = None;
+    for item in split_font_src_items(&raw.src) {
         collect_font_src_item(
             item.trim(),
             &mut container_format,
@@ -30,6 +27,7 @@ pub(super) fn convert_font_face(
     if sources.is_empty() {
         return None;
     }
+    let container_format = container_format.unwrap_or(FontContainerFormat::Sfnt);
     let (weight_min, weight_max) =
         FontFaceRule::parse_weight_range(&raw.weight).unwrap_or((400, 400));
     let style = FontStyleSlope::parse_css(&raw.style).unwrap_or_default();
@@ -53,7 +51,7 @@ pub(super) fn convert_font_face(
 
 fn collect_font_src_item(
     item: &str,
-    container_format: &mut FontContainerFormat,
+    container_format: &mut Option<FontContainerFormat>,
     resolve_embedded: &dyn Fn(&str) -> Option<Arc<[u8]>>,
     sources: &mut Vec<FontFaceSource>,
 ) {
@@ -65,7 +63,21 @@ fn collect_font_src_item(
     }
     if let Some(inner) = extract_fn_arg(item, "url") {
         let url = inner.trim().trim_matches(|c| c == '"' || c == '\'');
-        if let Some(src) = resolve_url_font_source(url, container_format, resolve_embedded) {
+        let fmt_hint = extract_fn_arg(item, "format").and_then(|f| {
+            let clean = f
+                .trim()
+                .trim_matches(|c| c == '"' || c == '\'')
+                .to_ascii_lowercase();
+            match clean.as_str() {
+                "woff2" => Some(FontContainerFormat::Woff2),
+                "truetype" | "opentype" | "sfnt" => Some(FontContainerFormat::Sfnt),
+                _ => None,
+            }
+        });
+        if let Some((src, actual_fmt)) = resolve_url_font_source(url, fmt_hint, resolve_embedded) {
+            if container_format.is_none() {
+                *container_format = actual_fmt;
+            }
             sources.push(src);
         }
     }
@@ -73,9 +85,9 @@ fn collect_font_src_item(
 
 fn resolve_url_font_source(
     url_str: &str,
-    detected_format: &mut FontContainerFormat,
+    fmt_hint: Option<FontContainerFormat>,
     resolve_embedded: &dyn Fn(&str) -> Option<Arc<[u8]>>,
-) -> Option<FontFaceSource> {
+) -> Option<(FontFaceSource, Option<FontContainerFormat>)> {
     if url_str.is_empty() {
         return None;
     }
@@ -86,17 +98,18 @@ fn resolve_url_font_source(
     let bytes: Arc<[u8]> = if lower.starts_with("data:") {
         let (_, b64) = url_str.split_once(";base64,")?;
         Arc::from(decode_base64(b64)?)
-    } else if let Some(embedded) = try_embedded_url(url_str, resolve_embedded) {
-        embedded
     } else {
-        read_local_font(url_str)?
+        try_embedded_url(url_str, resolve_embedded)?
     };
-    if bytes.starts_with(b"wOF2") {
-        *detected_format = FontContainerFormat::Woff2;
-    } else if !is_sfnt_magic(&bytes) {
+    let actual_fmt = if bytes.starts_with(b"wOF2") {
+        Some(FontContainerFormat::Woff2)
+    } else if is_sfnt_magic(&bytes) {
+        Some(FontContainerFormat::Sfnt)
+    } else {
         return None;
-    }
-    Some(FontFaceSource::Embedded(bytes))
+    };
+    let _ = fmt_hint;
+    Some((FontFaceSource::Embedded(bytes), actual_fmt))
 }
 
 fn try_embedded_url(
@@ -108,38 +121,6 @@ fn try_embedded_url(
             .strip_prefix("krui://inline/")
             .and_then(resolve_embedded)
     })
-}
-
-fn read_local_font(url_str: &str) -> Option<Arc<[u8]>> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let raw_path = if let Some(rest) = url_str.strip_prefix("file:///") {
-            let unescaped = rest.replace("%20", " ");
-            if unescaped.as_bytes().get(1) == Some(&b':') {
-                unescaped
-            } else {
-                format!("/{unescaped}")
-            }
-        } else {
-            url_str.replace("%20", " ")
-        };
-        let path = std::path::Path::new(&raw_path);
-        if let Ok(bytes) = std::fs::read(path) {
-            return Some(Arc::from(bytes));
-        }
-        if path.is_relative() {
-            let ws_rel = std::path::Path::new("../..").join(path);
-            if let Ok(bytes) = std::fs::read(ws_rel) {
-                return Some(Arc::from(bytes));
-            }
-        }
-        None
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = url_str;
-        None
-    }
 }
 
 fn is_sfnt_magic(bytes: &[u8]) -> bool {
@@ -179,11 +160,104 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+fn split_font_src_items(src: &str) -> Vec<&str> {
+    let bytes = src.as_bytes();
+    let mut out = Vec::new();
+    let mut start = 0_usize;
+    let mut in_quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut paren_depth = 0_u32;
+    for (i, &b) in bytes.iter().enumerate() {
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                in_quote = None;
+            }
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => in_quote = Some(b),
+            b'(' => paren_depth = paren_depth.saturating_add(1),
+            b')' => paren_depth = paren_depth.saturating_sub(1),
+            b',' if paren_depth == 0 => {
+                out.push(&src[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&src[start..]);
+    out
+}
+
 fn extract_fn_arg<'a>(s: &'a str, fn_name: &str) -> Option<&'a str> {
-    let lower = s.to_ascii_lowercase();
-    let needle = format!("{fn_name}(");
-    let pos = lower.find(&needle)?;
-    let start = pos + needle.len();
-    let close = s[start..].find(')')?;
-    Some(&s[start..start + close])
+    let bytes = s.as_bytes();
+    let name_bytes = fn_name.as_bytes();
+    let mut in_quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                in_quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            in_quote = Some(b);
+            i += 1;
+            continue;
+        }
+        let boundary_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        if boundary_ok
+            && i + name_bytes.len() < bytes.len()
+            && bytes[i..i + name_bytes.len()].eq_ignore_ascii_case(name_bytes)
+            && bytes[i + name_bytes.len()] == b'('
+        {
+            let start = i + name_bytes.len() + 1;
+            return scan_balanced_paren_arg(s, start);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn scan_balanced_paren_arg(s: &str, start: usize) -> Option<&str> {
+    let bytes = s.as_bytes();
+    let mut in_quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut depth = 1_u32;
+    for (offset, &b) in bytes[start..].iter().enumerate() {
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                in_quote = None;
+            }
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => in_quote = Some(b),
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&s[start..start + offset]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }

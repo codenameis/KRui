@@ -6,15 +6,11 @@ use krui_style::{Affine2, ClipCoord, ClipFillRule, ClipPathCmd, ClipRadius, Clip
 use std::f32::consts::TAU;
 use std::sync::Arc;
 
-fn resolve_radius(r: ClipRadius, pos: f32, extent: f32, fallback_other: f32) -> f32 {
+fn resolve_axis_radius(r: ClipRadius, pos: f32, extent: f32) -> f32 {
     match r {
         ClipRadius::Length(c) => (c.px + extent * c.frac).max(0.0),
-        ClipRadius::ClosestSide => pos
-            .abs()
-            .min((extent - pos).abs())
-            .min(fallback_other)
-            .max(0.0),
-        ClipRadius::FarthestSide => pos.abs().max((extent - pos).abs()).max(fallback_other),
+        ClipRadius::ClosestSide => pos.abs().min((extent - pos).abs()).max(0.0),
+        ClipRadius::FarthestSide => pos.abs().max((extent - pos).abs()).max(0.0),
     }
 }
 
@@ -128,8 +124,8 @@ fn push_inset_or_ellipse(shape: ClipShape, rect: LayoutRect, segs: &mut Vec<Path
         ClipShape::Ellipse { cx, cy, rx, ry } => {
             let lx = cx.resolve(rect.width);
             let ly = cy.resolve(rect.height);
-            let rx_px = resolve_radius(rx, lx, rect.width, f32::INFINITY);
-            let ry_px = resolve_radius(ry, ly, rect.height, f32::INFINITY);
+            let rx_px = resolve_axis_radius(rx, lx, rect.width);
+            let ry_px = resolve_axis_radius(ry, ly, rect.height);
             push_ellipse_segments(segs, rect.x + lx, rect.y + ly, rx_px, ry_px);
         }
         ClipShape::Inset {

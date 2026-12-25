@@ -7,7 +7,6 @@ description = "Data-oriented high-performance 2D financial/analytical charts and
 
 [features]
 default = []
-preview = ["krui-ui-types/preview"]
 
 [dependencies]
 bytemuck = { workspace = true }

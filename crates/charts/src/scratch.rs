@@ -1,7 +1,5 @@
 //! Scratch buffer pool reused across rendered frames to minimize hot-path heap allocations.
 
-use krui_ui_types::{BatchMarker, BatchRect, BatchSegment};
-
 /// Pixel-bucket merged OHLCV candle ready for batched rectangle & wick emission.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MergedOhlc {
@@ -26,24 +24,19 @@ pub struct MergedOhlc {
 }
 
 /// Persistent frame-reusable scratch buffers owned via `Signal<Cell<RenderScratch>>`.
+///
+/// Geometry buffers (`points`, `aux_points`, `lower_points`, `ohlc_buckets`, `poly_runs`) retain
+/// heap capacity across frames.
 #[derive(Clone, Debug, Default)]
 pub struct RenderScratch {
-    /// Batched solid rectangles (`bars`, `candles`, `heatmaps`, `badges`).
-    pub rects: Vec<BatchRect>,
-    /// Batched independent segments (`grid`, `wicks`, `ticks`, `reference lines`).
-    pub segments: Vec<BatchSegment>,
     /// Projected polyline points in logical pixel space.
     pub points: Vec<[f32; 2]>,
     /// Curve/envelope scratch points used by `StepAfter`, `MonotoneCubic`, and `Band`.
     pub aux_points: Vec<[f32; 2]>,
     /// Lower envelope points used by area/band polygons.
     pub lower_points: Vec<[f32; 2]>,
-    /// Batched marker instances.
-    pub markers: Vec<BatchMarker>,
     /// Pixel-bucket merged OHLC bars.
     pub ohlc_buckets: Vec<MergedOhlc>,
-    /// Local extrema index candidates for `MarkerVisibility::ExtremaOnly`.
-    pub extrema_indices: Vec<usize>,
     /// Contiguous finite `[start, end)` point runs split at `NaN` gaps.
     pub poly_runs: Vec<(usize, usize)>,
 }
@@ -51,14 +44,10 @@ pub struct RenderScratch {
 impl RenderScratch {
     /// Clears slice lengths while preserving all heap capacities for zero-alloc subsequent frames.
     pub fn clear_frame(&mut self) {
-        self.rects.clear();
-        self.segments.clear();
         self.points.clear();
         self.aux_points.clear();
         self.lower_points.clear();
-        self.markers.clear();
         self.ohlc_buckets.clear();
-        self.extrema_indices.clear();
         self.poly_runs.clear();
     }
 

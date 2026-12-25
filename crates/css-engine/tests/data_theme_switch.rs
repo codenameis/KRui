@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![forbid(unsafe_code)]
 
 use krui_css_engine::{
@@ -83,7 +84,7 @@ fn data_theme_attribute_switch_updates_descendant_custom_properties_with_zero_re
     });
 
     let init_report = engine.restyle();
-    let _ = engine.take_diagnostics();
+    drop(engine.take_diagnostics());
     assert!(!init_report.nodes.is_empty());
     let init_paint = engine.paint_style(child).expect("initial child paint");
     assert_eq!(
@@ -168,22 +169,22 @@ fn gallery_stylesheets_switch_btn_filled_background_via_data_theme() {
         StyleSheetOrigin::Author,
         "@layer tokens, base, components, utilities;",
     );
-    let actions_base = include_str!("../../../crates/ui/components/actions_base.css");
+    let actions_base = include_str!("fixtures/actions_base.css");
     engine.add_stylesheet(
         StyleSheetOrigin::Author,
         &format!("@layer components {{\n{actions_base}\n}}"),
     );
     engine.add_stylesheet(
         StyleSheetOrigin::Author,
-        include_str!("../../../crates/ui/themes/material.css"),
+        include_str!("fixtures/material.css"),
     );
     engine.add_stylesheet(
         StyleSheetOrigin::Author,
-        include_str!("../../../crates/ui/themes/tailwind.css"),
+        include_str!("fixtures/tailwind.css"),
     );
     engine.add_stylesheet(
         StyleSheetOrigin::Author,
-        include_str!("../../../apps/showcase/views/component_gallery.css"),
+        include_str!("fixtures/component_gallery.css"),
     );
 
     engine.apply_mutation(CssDomMutation::SetId {
@@ -195,7 +196,7 @@ fn gallery_stylesheets_switch_btn_filled_background_via_data_theme() {
         classes: vec!["krui-ui-btn".into(), "krui-ui-btn-filled".into()],
     });
     engine.restyle();
-    let _ = engine.take_diagnostics();
+    drop(engine.take_diagnostics());
     assert_gallery_hover_and_tailwind_switch(&mut engine, root, child);
 }
 

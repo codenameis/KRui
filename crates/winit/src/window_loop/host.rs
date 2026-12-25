@@ -1,12 +1,10 @@
 //! Core `StandardWindowHost`, `WindowVisibility`, and tray handle definitions for `window_loop`.
 
 use crate::app_icon::WindowOptions;
+use crate::frame_pacing::{KruiWinitEvent, ResizeCoalescer, WindowEventHooks};
 use crate::ime_adapter::WinitImeStateCache;
-#[cfg(all(feature = "preview", debug_assertions))]
-use crate::preview;
 use crate::session::EngineSession;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
-use crate::window_helpers::{KruiWinitEvent, ResizeCoalescer, WindowEventHooks};
 use krui_core::{HoveredCursorKind, Mods};
 use std::sync::Arc;
 use std::time::Instant;
@@ -52,13 +50,6 @@ impl WindowVisibility {
     }
 }
 
-#[cfg(all(feature = "preview", debug_assertions))]
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PreviewDecorState {
-    Clean,
-    Decorated,
-}
-
 pub(crate) struct StandardWindowHost<H: WindowEventHooks> {
     pub(crate) base_title: String,
     pub(crate) last_window_title: String,
@@ -89,10 +80,4 @@ pub(crate) struct StandardWindowHost<H: WindowEventHooks> {
     pub(crate) deferred_redraw_at: Option<Instant>,
     pub(crate) pending_cursor_pos: Option<winit::dpi::PhysicalPosition<f64>>,
     pub(crate) pending_wheel_delta: Option<(f32, f32)>,
-    #[cfg(all(feature = "preview", debug_assertions))]
-    pub(crate) last_hot_reload_check: Instant,
-    #[cfg(all(feature = "preview", debug_assertions))]
-    pub(crate) hot_reloader: Option<preview::DevFileWatcher>,
-    #[cfg(all(feature = "preview", debug_assertions))]
-    pub(crate) preview_decor_state: PreviewDecorState,
 }

@@ -5,7 +5,15 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
-    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::await_holding_lock,
+        clippy::await_holding_refcell_ref
+    )
 )]
 
 pub use accesskit;
@@ -195,17 +203,21 @@ impl AccessibilityEngine {
         self.focusable_order.clear();
         let mut nodes = Vec::with_capacity(descriptors.len());
 
+        let live_ids: std::collections::HashSet<u64> = descriptors.iter().map(|d| d.id).collect();
         for desc in descriptors {
             if desc.role.is_focusable() && !desc.is_disabled {
                 self.focusable_order.push(desc.id);
             }
-            nodes.push((AkNodeId(desc.id), Self::build_single_node(desc)));
+            nodes.push((AkNodeId(desc.id), Self::build_single_node(desc, &live_ids)));
         }
 
         let focus_ak_id = self
             .focused_id
             .filter(|id| self.focusable_order.contains(id))
             .unwrap_or(root_id);
+        self.focused_id = self
+            .focused_id
+            .filter(|id| self.focusable_order.contains(id));
 
         TreeUpdate {
             nodes,
@@ -214,7 +226,10 @@ impl AccessibilityEngine {
         }
     }
 
-    fn build_single_node(desc: &A11yNodeDescriptor) -> Node {
+    fn build_single_node(
+        desc: &A11yNodeDescriptor,
+        live_ids: &std::collections::HashSet<u64>,
+    ) -> Node {
         let mut node = Node::new(desc.role.to_accesskit_role());
         node.set_bounds(Rect {
             x0: desc.bounds.x as f64,
@@ -224,11 +239,18 @@ impl AccessibilityEngine {
         });
         let mask = desc.is_secret || desc.role == SemanticRole::PasswordInput;
         if let Some(label) = &desc.label {
-            node.set_label(if mask {
+            let safe_label = if mask
+                && (desc.value.is_none()
+                    || desc
+                        .value
+                        .as_deref()
+                        .is_some_and(|v| !v.is_empty() && label.contains(v)))
+            {
                 "Password input"
             } else {
                 label.as_str()
-            });
+            };
+            node.set_label(safe_label);
         }
         if let Some(val) = &desc.value {
             node.set_value(if mask {
@@ -257,6 +279,7 @@ impl AccessibilityEngine {
         node.set_children(
             desc.children
                 .iter()
+                .filter(|cid| live_ids.contains(cid))
                 .map(|&cid| AkNodeId(cid))
                 .collect::<Vec<_>>(),
         );
@@ -331,12 +354,28 @@ mod tests {
             test_descriptor(
                 2,
                 SemanticRole::PasswordInput,
-                Some("super_secret_hunter2"),
+                Some("현재 비밀번호"),
                 Some("super_secret_hunter2"),
                 true,
                 vec![],
             ),
             test_descriptor(3, SemanticRole::Button, Some("로그인"), None, false, vec![]),
+            test_descriptor(
+                4,
+                SemanticRole::PasswordInput,
+                Some("API Key: sk-live-999"),
+                None,
+                true,
+                vec![],
+            ),
+            test_descriptor(
+                5,
+                SemanticRole::PasswordInput,
+                Some("PIN: 1234"),
+                Some("1234"),
+                true,
+                vec![],
+            ),
         ];
 
         let update = engine.build_tree_update(&descriptors, 1);
@@ -345,11 +384,23 @@ mod tests {
             pwd_node.value(),
             Some(AccessibilityEngine::MASKED_SECRET_PLACEHOLDER)
         );
+        assert_eq!(pwd_node.label(), Some("현재 비밀번호"));
         assert_ne!(pwd_node.label(), Some("super_secret_hunter2"));
+
+        let (_, leaked_no_val) = &update.nodes[3];
+        assert_eq!(leaked_no_val.label(), Some("Password input"));
+        let (_, leaked_embedded) = &update.nodes[4];
+        assert_eq!(leaked_embedded.label(), Some("Password input"));
+        assert_eq!(
+            leaked_embedded.value(),
+            Some(AccessibilityEngine::MASKED_SECRET_PLACEHOLDER)
+        );
 
         assert_eq!(engine.focus_next(), Some(2));
         assert_eq!(engine.focus_next(), Some(3));
+        assert_eq!(engine.focus_next(), Some(4));
+        assert_eq!(engine.focus_next(), Some(5));
         assert_eq!(engine.focus_next(), Some(2));
-        assert_eq!(engine.focus_previous(), Some(3));
+        assert_eq!(engine.focus_previous(), Some(5));
     }
 }

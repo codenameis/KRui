@@ -83,7 +83,7 @@ pub(crate) fn parse_and_clamp_range_value(text: &str, bounds: (f32, f32, f32)) -
 
 /// Formats a quantized range `f32` value cleanly without trailing float noise.
 pub(crate) fn format_range_value(val: f32) -> String {
-    let rounded = (val * 10_000.0).round() / 10_000.0;
+    let rounded = (f64::from(val) * 10_000.0).round() / 10_000.0;
     if (rounded - rounded.round()).abs() < 1e-5 {
         format!("{}", rounded.round() as i64)
     } else {
@@ -92,10 +92,10 @@ pub(crate) fn format_range_value(val: f32) -> String {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct IndicatorLayer {
-    pub(super) clip: ClipState,
-    pub(super) transform: Affine2,
-    pub(super) opacity: f32,
+pub(crate) struct IndicatorLayer {
+    pub(crate) clip: ClipState,
+    pub(crate) transform: Affine2,
+    pub(crate) opacity: f32,
 }
 
 pub(super) fn push_indicator_rect(
@@ -160,26 +160,31 @@ pub(super) fn emit_combo_chevron(
     });
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
-pub(super) fn emit_slider_primitives(
-    text: &str,
-    (min, max, step): (f32, f32, f32),
-    world_rect: LayoutRect,
-    clip: ClipState,
-    tf: Affine2,
-    op: f32,
-    paint: &PaintStyle,
-    scene: &mut PaintScene,
-) {
-    let clean = sanitize_range_bounds((min, max, step));
+pub(super) struct SliderEmitSpec<'a> {
+    pub(super) text: &'a str,
+    pub(super) bounds: (f32, f32, f32),
+    pub(super) world_rect: LayoutRect,
+    pub(super) layer: IndicatorLayer,
+    pub(super) paint: &'a PaintStyle,
+}
+
+pub(crate) fn slider_track_bounds_x(rect: LayoutRect) -> (f32, f32) {
+    let pad = (SLIDER_THUMB_SIZE_PX * 0.5).min(rect.width * 0.2);
+    (rect.x + pad, (rect.width - pad * 2.0).max(2.0))
+}
+
+pub(super) fn emit_slider_primitives(spec: SliderEmitSpec<'_>, scene: &mut PaintScene) {
+    let SliderEmitSpec {
+        text,
+        bounds,
+        world_rect,
+        layer,
+        paint,
+    } = spec;
+    let clean = sanitize_range_bounds(bounds);
     let val = parse_and_clamp_range_value(text, clean);
     let ratio = ((val - clean.0) / (clean.1 - clean.0).max(RANGE_MIN_STEP)).clamp(0.0, 1.0);
-    let pad = (SLIDER_THUMB_SIZE_PX * 0.5).min(world_rect.width * 0.2);
-    let track_x = world_rect.x + pad;
-    let track_w = (world_rect.width - pad * 2.0).max(2.0);
+    let (track_x, track_w) = slider_track_bounds_x(world_rect);
     let tr = SLIDER_TRACK_HEIGHT_PX * 0.5;
     let track_color = if paint.background_color.a > 0 {
         paint.background_color
@@ -192,11 +197,6 @@ pub(super) fn emit_slider_primitives(
         y: world_rect.y + (world_rect.height - SLIDER_TRACK_HEIGHT_PX) * 0.5,
         width: track_w,
         height: SLIDER_TRACK_HEIGHT_PX,
-    };
-    let layer = IndicatorLayer {
-        clip,
-        transform: tf,
-        opacity: op,
     };
     push_indicator_rect(scene, track_rect, layer, track_color, tr);
     let fill_w = (track_w * ratio).max(0.0);

@@ -9,7 +9,7 @@ use krui_ui_types::{
     apply_color_alpha, BatchRect, BatchSegment, CanvasContext2D, CanvasTextAlign, Size,
 };
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Axis3dMeta {
     pub(crate) y_bounds: (f64, f64),
     pub(crate) x_ticks: Vec<(f32, String)>,
@@ -50,7 +50,7 @@ impl DeferredText3d {
 
 pub(crate) fn flush_deferred_texts(ctx: &mut CanvasContext2D, texts: &[DeferredText3d]) {
     for t in texts {
-        ctx.draw_text_styled(&t.text, t.x, t.y, t.size, t.weight, t.color, t.align);
+        ctx.draw_text_styled(&t.text, [t.x, t.y], (t.size, t.weight), t.color, t.align);
     }
 }
 
@@ -144,10 +144,12 @@ pub(crate) fn draw_colormap_bar(
     }
     ctx.fill_rects_batch(rects);
     ctx.stroke_rect(
-        bx,
-        top,
-        14.0,
-        h,
+        krui_ui_types::LayoutRect {
+            x: bx,
+            y: top,
+            width: 14.0,
+            height: h,
+        },
         1.0,
         apply_color_alpha(theme.axis.line, 0.9),
     );

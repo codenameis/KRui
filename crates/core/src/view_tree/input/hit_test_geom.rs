@@ -143,14 +143,7 @@ fn update_world_rects_inner(
             child_origin_changed,
         );
     }
-    finish_subtree_bounds_and_flags(
-        inner,
-        node_id,
-        (disp, pos),
-        world,
-        geom_changed,
-        effective_child_len,
-    );
+    finish_subtree_bounds_and_flags(inner, node_id, (disp, pos), world, geom_changed);
     if is_scroll {
         sync_scroll_container_bounds(inner, node_id);
     }
@@ -304,46 +297,45 @@ fn finish_subtree_bounds_and_flags(
     (disp, pos): (DisplayMode, PositionMode),
     world: LayoutRect,
     geom_changed: bool,
-    child_len: usize,
 ) {
-    use crate::view_tree::dom::sparse_tables::NodeFlags;
+    use crate::view_tree::dom::dom_components::NodeFlags;
     let open_popover = inner.dom.open_popovers().contains(&node_id);
-    let (own_fixed_or_tl, own_unbounded, mut bounds_opt) = {
-        let Some(n) = inner.node(node_id) else {
+    let (fixed_or_tl, unbounded, any_dirty, final_bounds) = {
+        let Some(parent) = inner.node(node_id) else {
             return;
         };
-        let f = matches!(pos, PositionMode::Fixed | PositionMode::Sticky)
-            || (!n.is_anchor() && n.is_dialog())
+        let mut fixed_or_tl = matches!(pos, PositionMode::Fixed | PositionMode::Sticky)
+            || (!parent.is_anchor() && parent.is_dialog())
             || open_popover;
-        let u = n.style.paint.has_non_identity_transform()
-            || n.style.paint.standalone_transform.perspective_px.is_some()
-            || n.style.paint.standalone_transform.preserve_3d;
-        (f, u, compute_own_visual_bounds(disp, world, &n.style.paint))
+        let mut unbounded = parent.style.paint.has_non_identity_transform()
+            || parent
+                .style
+                .paint
+                .standalone_transform
+                .perspective_px
+                .is_some()
+            || parent.style.paint.standalone_transform.preserve_3d;
+        let mut bounds_opt = compute_own_visual_bounds(disp, world, &parent.style.paint);
+        let mut any_dirty = geom_changed;
+        for &cid in &parent.children {
+            let cb = inner.subtree_visual_bounds(cid);
+            if cb.width > 0.0 || cb.height > 0.0 || cb.x != 0.0 || cb.y != 0.0 {
+                union_rect_opt(&mut bounds_opt, cb);
+            }
+            if let Some(c) = inner.node(cid) {
+                fixed_or_tl |= c.has_fixed_or_top_layer_descendant();
+                unbounded |= c.has_unbounded_visual();
+                any_dirty |= c.is_subtree_paint_dirty();
+            }
+        }
+        let final_bounds = bounds_opt.unwrap_or(LayoutRect {
+            x: world.x,
+            y: world.y,
+            width: 0.0,
+            height: 0.0,
+        });
+        (fixed_or_tl, unbounded, any_dirty, final_bounds)
     };
-    let mut fixed_or_tl = own_fixed_or_tl;
-    let mut unbounded = own_unbounded;
-    let mut any_dirty = geom_changed;
-
-    for i in 0..child_len {
-        let Some(cid) = inner.node(node_id).and_then(|n| n.children.get(i).copied()) else {
-            break;
-        };
-        let cb = inner.subtree_visual_bounds(cid);
-        if cb.width > 0.0 || cb.height > 0.0 || cb.x != 0.0 || cb.y != 0.0 {
-            union_rect_opt(&mut bounds_opt, cb);
-        }
-        if let Some(c) = inner.node(cid) {
-            fixed_or_tl |= c.has_fixed_or_top_layer_descendant();
-            unbounded |= c.has_unbounded_visual();
-            any_dirty |= c.is_subtree_paint_dirty();
-        }
-    }
-    let final_bounds = bounds_opt.unwrap_or(LayoutRect {
-        x: world.x,
-        y: world.y,
-        width: 0.0,
-        height: 0.0,
-    });
     inner.set_subtree_visual_bounds(node_id, final_bounds);
     if let Some(n) = inner.node_mut(node_id) {
         n.flags

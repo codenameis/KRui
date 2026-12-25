@@ -30,8 +30,22 @@ fn is_dim_parent_independent(dim: taffy::style::Dimension) -> bool {
     )
 }
 
-/// Returns `(parent_size_independent, has_fixed_px_width)` for Taffy cache key normalization.
-fn core_style_cache_invariance<S>(style: &S, display: taffy::Display) -> (bool, bool)
+/// Cache-key invariance flags for Taffy `LayoutInput` normalization.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CacheInvariance {
+    pub(crate) parent_size_independent: bool,
+    pub(crate) has_fixed_px_width: bool,
+}
+
+impl CacheInvariance {
+    const NONE: Self = Self {
+        parent_size_independent: false,
+        has_fixed_px_width: false,
+    };
+}
+
+/// Computes cache invariance flags for Taffy cache key normalization.
+fn core_style_cache_invariance<S>(style: &S, display: taffy::Display) -> CacheInvariance
 where
     S: CoreStyle + FlexboxContainerStyle + FlexboxItemStyle,
 {
@@ -39,7 +53,7 @@ where
         || style.box_generation_mode() == BoxGenerationMode::None
         || style.position().is_out_of_flow()
     {
-        return (false, false);
+        return CacheInvariance::NONE;
     }
     let (sz, min_sz, max_sz) = (style.size(), style.min_size(), style.max_size());
     let (m, p, b, ins) = (
@@ -76,26 +90,29 @@ where
         indep &= is_lp_fixed(gap.width) && is_lp_fixed(gap.height);
     }
     if !indep {
-        return (false, false);
+        return CacheInvariance::NONE;
     }
     let has_fixed_px_width =
         matches!(sz.width.expand(), ExpandedDimension::Length(v) if v.is_finite());
-    (true, has_fixed_px_width)
+    CacheInvariance {
+        parent_size_independent: true,
+        has_fixed_px_width,
+    }
 }
 
 #[inline]
-pub(crate) fn style_cache_invariance_override<S: CheapCloneStr>(ov: &Style<S>) -> (bool, bool) {
+pub(crate) fn style_cache_invariance_override<S: CheapCloneStr>(ov: &Style<S>) -> CacheInvariance {
     core_style_cache_invariance(ov, ov.display)
 }
 
 /// Normalizes Taffy `LayoutInput` keys for nodes whose own geometry is invariant to parent size.
 #[inline]
-pub(crate) fn normalize_cache_input(indep: (bool, bool), input: &LayoutInput) -> LayoutInput {
+pub(crate) fn normalize_cache_input(indep: CacheInvariance, input: &LayoutInput) -> LayoutInput {
     let mut out = *input;
-    if indep.0 {
+    if indep.parent_size_independent {
         out.parent_size = taffy::Size::NONE;
     }
-    if indep.1
+    if indep.has_fixed_px_width
         && input.sizing_mode == SizingMode::InherentSize
         && input.known_dimensions.width.is_none()
         && matches!(input.available_space.width, AvailableSpace::Definite(_))

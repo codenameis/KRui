@@ -82,6 +82,25 @@ fn layout_change_requires_relayout(
     has_element_children || !(is_fixed_border_box(old) && is_fixed_border_box(new))
 }
 
+fn pseudo_before_after_requires_relayout(
+    old_p: &[Option<Rc<ComputedNodeStyle>>; 5],
+    new_p: &[Option<Rc<ComputedNodeStyle>>; 5],
+) -> bool {
+    [0_usize, 1_usize]
+        .into_iter()
+        .any(|idx| match (&old_p[idx], &new_p[idx]) {
+            (None, None) => false,
+            (Some(a), Some(b)) => {
+                !Rc::ptr_eq(a, b)
+                    && (a.layout != b.layout
+                        || a.text != b.text
+                        || a.deferred != b.deferred
+                        || a.content != b.content)
+            }
+            _ => true,
+        })
+}
+
 /// Classifies the minimal engine damage between old and new computed node + pseudo styles.
 pub(crate) fn classify_damage(
     old_opt: Option<&ComputedNodeStyle>,
@@ -99,6 +118,7 @@ pub(crate) fn classify_damage(
         || old.content_visibility != new.content_visibility
         || old.contain_intrinsic_size != new.contain_intrinsic_size
         || old.container != new.container
+        || pseudo_before_after_requires_relayout(old_p, new_p)
     {
         return StyleDamage::Relayout;
     }

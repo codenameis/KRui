@@ -32,13 +32,32 @@ impl DecodedImage {
     /// Enforces defensive dimension (`<= 16384x16384`) and allocation (`<= 256 MiB`) limits.
     #[cfg(feature = "image-decode")]
     pub fn from_encoded_bytes(bytes: &[u8]) -> Result<Self, String> {
+        const MAX_RGBA_BYTES: usize = 256 * 1024 * 1024;
+        let dim_reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .map_err(|e| format!("Failed to inspect image format: {e}"))?;
+        let (dim_w, dim_h) = dim_reader
+            .into_dimensions()
+            .map_err(|e| format!("Failed to read image dimensions: {e}"))?;
+        if dim_w == 0 || dim_h == 0 || dim_w > 16_384 || dim_h > 16_384 {
+            return Err(format!("Image dimensions {dim_w}x{dim_h} exceed limits"));
+        }
+        let rgba_bytes = (dim_w as usize)
+            .checked_mul(dim_h as usize)
+            .and_then(|px| px.checked_mul(4))
+            .ok_or_else(|| "Image dimensions overflow usize".to_string())?;
+        if rgba_bytes > MAX_RGBA_BYTES {
+            return Err(format!(
+                "Decoded RGBA8 size {rgba_bytes} bytes exceeds 256 MiB limit"
+            ));
+        }
         let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
             .with_guessed_format()
             .map_err(|e| format!("Failed to inspect image format: {e}"))?;
         let mut limits = image::Limits::default();
         limits.max_image_width = Some(16_384);
         limits.max_image_height = Some(16_384);
-        limits.max_alloc = Some(256 * 1024 * 1024);
+        limits.max_alloc = Some(MAX_RGBA_BYTES as u64);
         reader.limits(limits);
         let dyn_img = reader
             .decode()
@@ -50,11 +69,12 @@ impl DecodedImage {
 
     /// Wraps raw straight RGBA8 pixels, validating dimensions and buffer byte length.
     pub fn from_rgba8(width: u32, height: u32, rgba8: Vec<u8>) -> Result<Self, String> {
+        const MAX_RGBA_BYTES: usize = 256 * 1024 * 1024;
         let expected = (width as usize)
             .checked_mul(height as usize)
             .and_then(|px| px.checked_mul(4))
             .ok_or_else(|| "Image dimensions overflow usize".to_string())?;
-        if width == 0 || height == 0 || rgba8.len() != expected {
+        if width == 0 || height == 0 || expected > MAX_RGBA_BYTES || rgba8.len() != expected {
             return Err(format!(
                 "Invalid RGBA8 image buffer: expected {expected} bytes for {width}x{height}, got {}",
                 rgba8.len()

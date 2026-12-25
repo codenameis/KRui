@@ -135,6 +135,13 @@ impl<K: Eq + Hash, V: Clone> BoundedLruCache<K, V> {
         self.len = 0;
     }
 
+    pub(crate) fn clear_and_shrink(&mut self) {
+        self.clear();
+        self.nodes.shrink_to_fit();
+        self.free.shrink_to_fit();
+        self.buckets.shrink_to_fit();
+    }
+
     pub(crate) fn get_and_touch(&mut self, key: &K) -> Option<V> {
         let hash = hash_value(key);
         self.get_and_touch_by_hash(hash, |k| k == key)

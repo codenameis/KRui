@@ -2,12 +2,13 @@
 //! storage for 3D keyframe/transition steps, and 2x2 complex-rotor polar decomposition.
 
 use super::store::{
-    alloc_ephemeral_ops, intern_transform_ops, read_ephemeral_ops, read_static_ops,
+    alloc_ephemeral_ops, read_ephemeral_ops, read_static_ops, try_intern_transform_ops,
 };
 use super::{eval_ops_affine2_at_rect, Mat4, TransformLength, TransformOp};
 use crate::affine::{Affine2, Transform2D};
+use crate::calc_len::f32_eq_canonical;
 use crate::layout_rect::LayoutRect;
-use crate::standalone_transform::OriginAxis;
+use crate::origin_axis::OriginAxis;
 use std::ops::Mul;
 
 const OP_TRANSLATE_2D: u8 = 0b001;
@@ -112,7 +113,7 @@ fn try_pack_inline(ops: &[TransformOp]) -> Option<TransformListRef> {
 }
 
 impl TransformListRef {
-    /// Creates a `const` static list reference (used by `krui-macros` codegen).
+    /// Creates a `const` static list reference.
     pub const fn static_ref(ops: &'static [TransformOp]) -> Self {
         if ops.is_empty() {
             Self::Empty
@@ -126,7 +127,23 @@ impl TransformListRef {
         if let Some(inline) = try_pack_inline(ops) {
             return inline;
         }
-        Self::Interned(intern_transform_ops(ops))
+        if let Some(idx) = try_intern_transform_ops(ops) {
+            return Self::Interned(idx);
+        }
+        Self::from_ephemeral_ops(ops)
+    }
+
+    /// Promotes a live ephemeral transform handle into static storage so paused/`forwards`
+    /// animations are not evicted when the bounded ephemeral ring wraps around.
+    #[must_use]
+    pub fn promote_to_static(self) -> Self {
+        let Self::Ephemeral { slot, gen } = self else {
+            return self;
+        };
+        let Some(ops) = read_ephemeral_ops(slot, gen) else {
+            return self;
+        };
+        Self::from_ops(&ops)
     }
 
     pub(super) fn from_ephemeral_ops(ops: &[TransformOp]) -> Self {
@@ -252,7 +269,10 @@ impl PartialEq for TransformListRef {
             (Self::Empty, Self::Empty) => true,
             (Self::Static(a), Self::Static(b)) => a == b,
             (Self::Translate2d(ax, ay), Self::Translate2d(bx, by)) => ax == bx && ay == by,
-            (Self::Matrix2d(a), Self::Matrix2d(b)) => a == b,
+            (Self::Matrix2d(a), Self::Matrix2d(b)) => a
+                .iter()
+                .zip(b.iter())
+                .all(|(&x, &y)| f32_eq_canonical(x, y)),
             (
                 Self::Trs2d {
                     ops_mask: ma,
@@ -270,25 +290,16 @@ impl PartialEq for TransformListRef {
                     sx: bsx,
                     sy: bsy,
                 },
-            ) if ma == mb => ax == bx && ay == by && ar == br && asx == bsx && asy == bsy,
+            ) if ma == mb => {
+                ax == bx
+                    && ay == by
+                    && f32_eq_canonical(*ar, *br)
+                    && f32_eq_canonical(*asx, *bsx)
+                    && f32_eq_canonical(*asy, *bsy)
+            }
             (Self::Interned(a), Self::Interned(b)) if a == b => true,
             _ => self.with_ops(|a| other.with_ops(|b| a == b)),
         }
     }
 }
 impl Eq for TransformListRef {}
-
-#[cfg(feature = "preview")]
-impl serde::Serialize for TransformListRef {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        self.with_ops(|ops| ops.serialize(s))
-    }
-}
-
-#[cfg(feature = "preview")]
-impl<'de> serde::Deserialize<'de> for TransformListRef {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let ops = Vec::<TransformOp>::deserialize(d)?;
-        Ok(Self::from_ops(&ops))
-    }
-}

@@ -1,12 +1,10 @@
 //! HTML5 Top-Layer discovery, environment computation, `::backdrop` emission, and painting
 //! for active `<dialog open>` and `[popover]` overlays above document Stacking Contexts.
 
-use super::{emit_stacking_context, node_is_scroll_and_clip, StackEnv};
+use super::{emit_stacking_context, is_top_layer_node, node_is_scroll_and_clip, StackEnv};
 use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::pointer_vars::{backdrop_pseudo_of, is_pseudo_node};
-use crate::view_tree::semantics::{
-    is_modal_dialog_open, is_node_semantically_hidden, is_popover_open, node_has_attr,
-};
+use crate::view_tree::semantics::{is_modal_dialog_open, is_node_semantically_hidden};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, DisplayMode, PositionMode};
@@ -18,43 +16,6 @@ pub(super) struct TopLayerEntry {
     pub(super) is_dialog: bool,
 }
 
-fn has_hidden_ancestor(inner: &ViewTreeInner, mut cur: Option<NodeId>) -> bool {
-    while let Some(aid) = cur {
-        let Some(anc) = inner.node(aid) else {
-            return true;
-        };
-        if !anc.alive() {
-            return true;
-        }
-        if !anc.is_anchor()
-            && (anc.style.layout.display == DisplayMode::None
-                || is_node_semantically_hidden(inner, aid))
-        {
-            return true;
-        }
-        cur = anc.parent;
-    }
-    false
-}
-
-/// Returns `true` when `node_id` is an active Top-Layer `<dialog open>` or open `[popover]`.
-pub(crate) fn is_top_layer_node(inner: &ViewTreeInner, node_id: NodeId) -> bool {
-    let Some(n) = inner.node(node_id) else {
-        return false;
-    };
-    if !n.alive()
-        || n.is_anchor()
-        || is_pseudo_node(inner, node_id)
-        || n.style.layout.display == DisplayMode::None
-        || is_node_semantically_hidden(inner, node_id)
-    {
-        return false;
-    }
-    let is_open_dlg = is_modal_dialog_open(inner, node_id);
-    let is_open_pop = node_has_attr(inner, node_id, "popover") && is_popover_open(inner, node_id);
-    (is_open_dlg || is_open_pop) && !has_hidden_ancestor(inner, n.parent)
-}
-
 pub(super) fn collect_top_layer_entries(inner: &ViewTreeInner) -> Vec<TopLayerEntry> {
     let has_dialog = inner.dirty.has_live_dialogs();
     if inner.dom.open_popovers().is_empty() && !has_dialog {
@@ -62,8 +23,8 @@ pub(super) fn collect_top_layer_entries(inner: &ViewTreeInner) -> Vec<TopLayerEn
     }
     let mut out = Vec::new();
     if has_dialog {
-        for r_idx in 0..inner.dom.roots().len() {
-            scan_dialogs_dom_order(inner, inner.dom.roots()[r_idx], &mut out);
+        for &root_id in inner.dom.roots() {
+            scan_dialogs_dom_order(inner, root_id, &mut out);
         }
     }
     for &pid in inner.dom.open_popovers() {
@@ -171,53 +132,65 @@ fn emit_top_layer_backdrop(
         let vis = eff.background_color.a > 0
             || eff.background_gradient.is_some()
             || eff.radial_gradient.is_some()
+            || eff.conic_gradient.is_some()
             || eff.backdrop_blur_px > 0.5;
-        vis.then_some(eff)
+        if !vis {
+            return None;
+        }
+        let radial = crate::view_tree::pointer_vars::resolve_radial_gradient_for_node(
+            inner, bd_id, vp, &eff,
+        );
+        let conic =
+            crate::view_tree::pointer_vars::resolve_conic_gradient_for_node(inner, bd_id, vp, &eff);
+        Some((eff, radial, conic))
     });
-    if let Some(eff) = custom {
+    if let Some((eff, radial_gradient, conic_gradient)) = custom {
         push_backdrop_quad(
-            vp,
-            eff.opacity,
-            eff.background_color,
-            eff.background_gradient,
-            eff.border_color,
-            eff.border_width,
-            eff.backdrop_blur_px,
+            BackdropQuadSpec {
+                rect: vp,
+                opacity: eff.opacity,
+                background_color: eff.background_color,
+                background_gradient: eff.background_gradient,
+                radial_gradient,
+                conic_gradient,
+                border_color: eff.border_color,
+                border_width: eff.border_width,
+                backdrop_blur_px: eff.backdrop_blur_px,
+            },
             scene,
         );
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
-fn push_backdrop_quad(
+struct BackdropQuadSpec {
     rect: LayoutRect,
     opacity: f32,
     background_color: krui_style::Color,
     background_gradient: Option<krui_style::LinearGradient>,
+    radial_gradient: Option<crate::scene::ResolvedRadialGradient>,
+    conic_gradient: Option<crate::scene::ResolvedConicGradient>,
     border_color: krui_style::Color,
     border_width: f32,
     backdrop_blur_px: f32,
-    scene: &mut PaintScene,
-) {
+}
+
+fn push_backdrop_quad(spec: BackdropQuadSpec, scene: &mut PaintScene) {
     scene.primitives.push(DrawPrimitive::StyledBox {
-        rect,
+        rect: spec.rect,
         clip: None,
         clip_radius: 0.0,
         clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
-        opacity,
-        background_color,
-        background_gradient,
-        radial_gradient: None,
-        conic_gradient: None,
-        border_color,
-        border_width,
+        opacity: spec.opacity,
+        background_color: spec.background_color,
+        background_gradient: spec.background_gradient,
+        radial_gradient: spec.radial_gradient,
+        conic_gradient: spec.conic_gradient,
+        border_color: spec.border_color,
+        border_width: spec.border_width,
         border_radius: 0.0,
         corner_radii: [0.0; 4],
         box_shadow: None,
-        backdrop_blur_px: backdrop_blur_px.max(0.0),
+        backdrop_blur_px: spec.backdrop_blur_px.max(0.0),
     });
 }

@@ -212,25 +212,27 @@ impl WgpuRenderer {
         let vw = size.0.clamp(1, max_dim);
         let vh = size.1.clamp(1, max_dim);
         let surface_scale = scale_factor.clamp(1.0, 4.0);
-        let res = self
-            .resources
-            .get_or_insert_with(|| WgpuFrameResources::new(self.context.device()));
+        let res = self.resources.get_or_insert_with(|| {
+            WgpuFrameResources::new(self.context.device(), &self.context.frame_bgl)
+        });
         let stats = res.composite_scene_with_load(
             &self.context,
             scene,
-            view,
-            self.target_format,
-            false,
+            crate::wgpu_compositor::CompositeTarget {
+                out_view: view,
+                out_format: self.target_format,
+                out_is_sampleable: false,
+                vp_size: (vw, vh),
+                surface_scale,
+                limits: self.limits,
+            },
             if clear_root {
                 RootLoadOp::Clear
             } else {
                 RootLoadOp::Preserve
             },
-            (vw, vh),
-            surface_scale,
-            self.limits,
         );
-        let _ = self.context.device().poll(wgpu::PollType::Poll);
+        crate::gpu_context::poll_device_maintenance(self.context.device());
         stats
     }
 
@@ -258,12 +260,15 @@ impl WgpuRenderer {
             readback_buf,
             (vw, vh, bytes_per_row),
         );
-        copy_mapped_staging_to_pixels(
+        if !copy_mapped_staging_to_pixels(
             &self.context,
             &mut self.readback_pixels,
             readback_buf,
             (vw, vh, bytes_per_row, required_bytes),
-        );
+        ) {
+            self.readback_dirty = true;
+            return None;
+        }
         self.readback_dirty = false;
         Some(&self.readback_pixels)
     }
@@ -274,12 +279,35 @@ impl WgpuRenderer {
         scene: &PaintScene,
         path: impl AsRef<std::path::Path>,
     ) -> Result<(), String> {
-        let _ = self.render_scene(scene);
+        if scene.width == 0 || scene.height == 0 {
+            return Err("Cannot render empty PaintScene (width or height is 0)".to_string());
+        }
+        if !scene.scale_factor.is_finite() || scene.scale_factor <= 0.0 {
+            return Err(format!(
+                "Invalid PaintScene scale_factor: {}",
+                scene.scale_factor
+            ));
+        }
+        let _stats = self.render_scene(scene);
+        if !self.has_rendered || self.offscreen_target.is_none() {
+            return Err("wgpu render_scene produced no offscreen target".to_string());
+        }
         let (vw, vh) = self.target_size;
+        if vw == 0 || vh == 0 {
+            return Err(format!("Rendered target has zero dimension: ({vw}, {vh})"));
+        }
         let rgba = self
             .readback_framebuffer()
             .ok_or("No rendered framebuffer available")?;
         crate::tiny_skia_backend::save_premultiplied_rgba_png(vw, vh, rgba, path)
+    }
+
+    /// Returns the number of `queue.submit()` calls executed during the most recent rendered frame.
+    #[must_use]
+    pub fn last_frame_submit_count(&self) -> u32 {
+        self.resources
+            .as_ref()
+            .map_or(0, |r| r.last_frame_submit_count)
     }
 
     /// Incrementally renders `dirty` rectangles and `scroll_shifts` onto the persistent
@@ -294,7 +322,15 @@ impl WgpuRenderer {
         let scale = scene.scale_factor.clamp(1.0, 4.0);
         let vw = ((scene.width as f32 * scale).round() as u32).clamp(1, max_dim);
         let vh = ((scene.height as f32 * scale).round() as u32).clamp(1, max_dim);
-        let size_matches = self.offscreen_target.is_some() && self.target_size == (vw, vh);
+        let exact_size = scene_uses_backdrop_blur(&scene.primitives)
+            || scene_uses_stencil_clip(&scene.primitives);
+        let size_matches = self.offscreen_target.is_some()
+            && offscreen_size_matches_for_damage(
+                self.target_size,
+                self.offscreen_backing_size,
+                (vw, vh),
+                exact_size,
+            );
         let plan = plan_damage_render(
             scene,
             dirty,
@@ -313,8 +349,6 @@ impl WgpuRenderer {
             },
             DamagePlan::FullRepaint => RendererBackend::render_scene(self, scene),
             DamagePlan::Partial { rects, shifts } => {
-                let exact_size = scene_uses_backdrop_blur(&scene.primitives)
-                    || scene_uses_stencil_clip(&scene.primitives);
                 let (tex, view) = ensure_offscreen_target_ref(
                     &mut self.offscreen_target,
                     &mut self.offscreen_backing_size,
@@ -326,9 +360,9 @@ impl WgpuRenderer {
                     &mut self.resources,
                     (&self.context, vw, vh, max_dim, exact_size),
                 );
-                let res = self
-                    .resources
-                    .get_or_insert_with(|| WgpuFrameResources::new(self.context.device()));
+                let res = self.resources.get_or_insert_with(|| {
+                    WgpuFrameResources::new(self.context.device(), &self.context.frame_bgl)
+                });
                 let stats = composite_scene_damaged(
                     res,
                     &self.context,
@@ -343,7 +377,7 @@ impl WgpuRenderer {
                     (&rects, &shifts),
                     self.limits,
                 );
-                let _ = self.context.device().poll(wgpu::PollType::Poll);
+                crate::gpu_context::poll_device_maintenance(self.context.device());
                 self.has_rendered = true;
                 self.last_composed_clear = Some(scene.clear_color);
                 self.readback_dirty = true;
@@ -360,78 +394,32 @@ impl WgpuRenderer {
     }
 }
 
-impl RendererBackend for WgpuRenderer {
-    fn backend_kind(&self) -> ActiveBackendKind {
-        ActiveBackendKind::Wgpu
-    }
+mod backend_impl;
+use self::backend_impl::offscreen_size_matches_for_damage;
 
-    fn gpu_context(&self) -> Option<Arc<GpuContext>> {
-        Some(self.context.clone())
-    }
+#[cfg(test)]
+mod tests {
+    use super::offscreen_size_matches_for_damage;
 
-    fn has_offscreen_target(&self) -> bool {
-        self.offscreen_target.is_some()
-    }
-
-    fn render_scene(&mut self, scene: &PaintScene) -> FrameRenderStats {
-        let max_dim = self.limits.max_viewport_dimension.max(1);
-        let scale = scene.scale_factor.clamp(1.0, 4.0);
-        let vw = ((scene.width as f32 * scale).round() as u32).clamp(1, max_dim);
-        let vh = ((scene.height as f32 * scale).round() as u32).clamp(1, max_dim);
-        let exact_size = scene_uses_backdrop_blur(&scene.primitives)
-            || scene_uses_stencil_clip(&scene.primitives);
-        let (_, target_view) = ensure_offscreen_target_ref(
-            &mut self.offscreen_target,
-            &mut self.offscreen_backing_size,
-            (
-                &mut self.target_size,
-                &mut self.last_composed_clear,
-                &mut self.readback_dirty,
-            ),
-            &mut self.resources,
-            (&self.context, vw, vh, max_dim, exact_size),
-        );
-        let res = self
-            .resources
-            .get_or_insert_with(|| WgpuFrameResources::new(self.context.device()));
-        let stats = res.composite_scene(
-            &self.context,
-            scene,
-            target_view,
-            wgpu::TextureFormat::Rgba8Unorm,
-            true,
-            (vw, vh),
-            scale,
-            self.limits,
-        );
-        let _ = self.context.device().poll(wgpu::PollType::Poll);
-        self.has_rendered = true;
-        self.last_composed_clear = Some(scene.clear_color);
-        self.readback_dirty = true;
-        stats
-    }
-
-    fn render_scene_damaged(
-        &mut self,
-        scene: &PaintScene,
-        dirty: &[DamageRect],
-        scroll_shifts: &[ScrollShiftHint],
-    ) -> FrameRenderStats {
-        WgpuRenderer::render_scene_damaged(self, scene, dirty, scroll_shifts)
-    }
-
-    fn framebuffer_dimensions(&self) -> Option<(u32, u32)> {
-        self.has_rendered.then_some(self.target_size)
-    }
-
-    fn framebuffer_rgba(&mut self) -> Option<&[u8]> {
-        self.readback_framebuffer()
-    }
-
-    fn finish_gpu_work(&mut self) {
-        let _ = self
-            .context
-            .device()
-            .poll(wgpu::PollType::wait_indefinitely());
+    #[test]
+    fn non_64_viewport_forces_full_repaint_when_exact_backing_required() {
+        assert!(offscreen_size_matches_for_damage(
+            (200, 150),
+            (256, 192),
+            (200, 150),
+            false
+        ));
+        assert!(!offscreen_size_matches_for_damage(
+            (200, 150),
+            (256, 192),
+            (200, 150),
+            true
+        ));
+        assert!(offscreen_size_matches_for_damage(
+            (200, 150),
+            (200, 150),
+            (200, 150),
+            true
+        ));
     }
 }

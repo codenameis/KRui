@@ -4,20 +4,8 @@ use krui_style::Color;
 use krui_ui_types::{
     clear_prevent_default_key, prevent_default_key, take_prevent_default_key, CanvasCommand,
     CanvasContext2D, ClickBinding, InputTarget, KeydownOutcome, PointerButton, PointerEvent,
-    PointerHandler, PointerTarget, Size, StaticNodeDesc, StaticNodeKind, WheelEvent, WheelHandler,
-    WheelTarget,
+    PointerHandler, PointerTarget, Size, WheelEvent, WheelHandler, WheelTarget,
 };
-
-#[test]
-fn static_node_desc_defaults_and_anchor_match_expected_flags() {
-    assert_eq!(StaticNodeDesc::BLANK.kind, StaticNodeKind::Element);
-    assert_eq!(StaticNodeDesc::BLANK.tag, "div");
-    assert_eq!(
-        StaticNodeDesc::ANCHOR.kind,
-        StaticNodeKind::ControlFlowAnchor
-    );
-    assert_eq!(StaticNodeDesc::ANCHOR.tag, "");
-}
 
 #[test]
 fn canvas_context_records_shapes_and_transforms() {
@@ -178,25 +166,6 @@ fn hangul_automaton_composes_2bulsik_jamo_without_core() {
     assert_eq!(auto.flush(), Some('한'));
 }
 
-#[cfg(feature = "preview")]
-#[test]
-fn preview_registry_and_dyn_signal_work_in_ui_types() {
-    use krui_signals::Signal;
-    use krui_ui_types::{DynSignal, Registry, ScopeRegistry, Value};
-
-    let sig = Signal::new(10_i32);
-    let dyn_sig = DynSignal::from_signal(sig);
-    let mut scope = ScopeRegistry::new();
-    scope.insert_signal("count", dyn_sig);
-    assert_eq!(scope.get("count"), Some(Value::Int(10)));
-    scope
-        .signal("count")
-        .expect("count signal")
-        .set(Value::Int(42))
-        .expect("set count");
-    assert_eq!(sig.get_untracked(), 42);
-}
-
 #[test]
 fn prevent_default_scope_guards_isolate_nested_early_return_and_panic() {
     use krui_ui_types::{
@@ -252,4 +221,14 @@ fn prevent_default_scope_guards_isolate_nested_early_return_and_panic() {
     });
     assert!(outer_wheel_prevented);
     assert!(!take_prevent_default_wheel());
+}
+
+#[test]
+fn is_remote_url_handles_multibyte_utf8_without_panicking() {
+    use krui_ui_types::is_remote_url;
+
+    assert!(!is_remote_url("가나다라마"));
+    assert!(!is_remote_url("한글://example.com"));
+    assert!(is_remote_url("http://example.com/a.svg"));
+    assert!(is_remote_url("HTTPS://example.com/a.svg"));
 }

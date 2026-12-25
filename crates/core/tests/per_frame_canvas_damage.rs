@@ -39,24 +39,16 @@ fn setup_per_frame_canvas_tree() -> (ViewTree, Rc<Cell<u8>>) {
     let root = tree.create_compiled_node(
         None,
         "div",
-        None,
-        None,
+        krui_core::ElementAttrs::default(),
         rect_style(300.0, 200.0),
-        false,
-        false,
-        false,
-        false,
+        krui_core::ElementRoleFlags::NONE,
     );
     let canvas = tree.create_compiled_node(
         Some(root),
         "canvas",
-        None,
-        None,
+        krui_core::ElementAttrs::default(),
         rect_style(200.0, 120.0),
-        false,
-        false,
-        false,
-        false,
+        krui_core::ElementRoleFlags::NONE,
     );
     let frame = Rc::new(Cell::new(0_u8));
     let frame_cb = Rc::clone(&frame);

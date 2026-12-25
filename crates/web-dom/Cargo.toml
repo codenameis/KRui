@@ -15,6 +15,8 @@ wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
+    "AbortController",
+    "AbortSignal",
     "AddEventListenerOptions",
     "Attr",
     "Blob",
@@ -34,6 +36,7 @@ web-sys = { version = "0.3", features = [
     "Event",
     "EventTarget",
     "FocusEvent",
+    "Headers",
     "HtmlButtonElement",
     "HtmlCanvasElement",
     "HtmlElement",
@@ -52,6 +55,9 @@ web-sys = { version = "0.3", features = [
     "NamedNodeMap",
     "Node",
     "PointerEvent",
+    "ReadableStream",
+    "ReadableStreamDefaultReader",
+    "RequestInit",
     "ResizeObserver",
     "ResizeObserverEntry",
     "Response",

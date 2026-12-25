@@ -112,7 +112,9 @@ impl<T: 'static> ReadSignal<T> {
     pub fn try_with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> Option<R> {
         self.inner.try_with_untracked(f)
     }
+}
 
+impl<T: Default + 'static> ReadSignal<T> {
     /// Reads the signal's value via a closure and subscribes the active `Computed` or `Effect`.
     pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
         self.inner.with(f)
@@ -125,6 +127,13 @@ impl<T: 'static> ReadSignal<T> {
 }
 
 impl<T: Clone + 'static> ReadSignal<T> {
+    /// Returns `Some(value)` if alive, or `None` if the owning `Scope` was disposed.
+    pub fn try_get(self) -> Option<T> {
+        self.inner.try_get()
+    }
+}
+
+impl<T: Clone + Default + 'static> ReadSignal<T> {
     /// Clones and returns the current value, subscribing the active `Computed` or `Effect`.
     pub fn get(self) -> T {
         self.inner.get()
@@ -133,10 +142,5 @@ impl<T: Clone + 'static> ReadSignal<T> {
     /// Clones and returns the current value without subscribing.
     pub fn get_untracked(self) -> T {
         self.inner.get_untracked()
-    }
-
-    /// Returns `Some(value)` if alive, or `None` if the owning `Scope` was disposed.
-    pub fn try_get(self) -> Option<T> {
-        self.inner.try_get()
     }
 }

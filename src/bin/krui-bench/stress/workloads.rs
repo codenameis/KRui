@@ -1,11 +1,9 @@
 //! Real-world stress benchmark workloads for `krui-bench --suite stress`.
 
-use krui::{
-    krui, Callback, CanvasContext2D, CanvasDraw, Color, Computed, EngineSession, NodeId, Signal,
-    Size,
-};
-use std::cell::RefCell;
-use std::rc::Rc;
+mod excel_grid;
+pub(crate) use excel_grid::{mount_excel_grid, step_excel_grid};
+
+use krui::{Callback, Computed, EngineSession, NodeId, Signal};
 
 const GALLERY_CARD_COUNT: usize = 500;
 const VIRTUAL_TOTAL_ROWS: usize = 10_000;
@@ -14,7 +12,7 @@ const VIRTUAL_ROW_H_PX: f32 = 36.0;
 const EXCEL_ROWS: usize = 1_000;
 const EXCEL_COLS: usize = 20;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 struct GalleryCard {
     id: u32,
     title: String,
@@ -22,7 +20,7 @@ struct GalleryCard {
     badge: String,
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct VirtualRow {
     id: u32,
     label: String,
@@ -30,7 +28,7 @@ pub(crate) struct VirtualRow {
     tag: String,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct GridViewportState {
     pub scroll_row: usize,
     pub active_row: usize,
@@ -140,42 +138,88 @@ fn mount_gallery_dom(session: &mut EngineSession, b: GalleryDomBindings) {
         input_text,
         on_toggle,
     } = b;
-    session.tree.mount_with(|| {
-        krui!(
-            r#"
-            <style>
-                .shell { display: flex; flex-direction: column; width: 100%; height: 100%; background: #0f172a; color: #e2e8f0; }
-                .bar { display: flex; flex-direction: row; align-items: center; gap: 12px; padding: 12px; background: #1e293b; }
-                .action-btn { padding: 8px 14px; background: #38bdf8; color: #082f49; border-radius: 6px; }
-                .action-btn.active { background: #4ade80; color: #052e16; }
-                .action-btn:hover { background: #7dd3fc; }
-                .pill { padding: 4px 10px; background: #334155; border-radius: 999px; }
-                .gallery { display: flex; flex-direction: row; flex-wrap: wrap; gap: 8px; padding: 12px; overflow-y: scroll; flex: 1; }
-                .gcard { display: flex; flex-direction: column; width: 140px; padding: 8px; gap: 4px; background: #1e293b; border-radius: 8px; }
-                .gtitle { font-size: 13px; color: #f8fafc; }
-                .gsub { font-size: 11px; color: #94a3b8; }
-                .gbadge { font-size: 10px; color: #38bdf8; }
-            </style>
-            <div class="shell">
-                <div class="bar">
-                    <button id="toggle-btn" class={btn_class} onclick={on_toggle}>{status}</button>
-                    <span id="pill-badge" class="pill" data-active={pill_state}>Mode</span>
-                    <input id="ime-input" type="text" style="width: 240px; height: 32px; background: #0f172a; color: #f8fafc;" bind:value={input_text} />
-                </div>
-                <ul class="gallery">
-                    <for each={card in cards} key={card.id}>
-                        <li class="gcard">
-                            <span class="gtitle">{card.title}</span>
-                            <span class="gsub">{card.subtitle}</span>
-                            <span class="gbadge">{card.badge}</span>
-                            <button class="action-btn">Go</button>
-                        </li>
-                    </for>
-                </ul>
-            </div>
-            "#
-        )
-    });
+    let tree = &mut session.tree;
+    tree.add_author_stylesheet(
+        r#"
+        .shell { display: flex; flex-direction: column; width: 100%; height: 100%; background: #0f172a; color: #e2e8f0; }
+        .bar { display: flex; flex-direction: row; align-items: center; gap: 12px; padding: 12px; background: #1e293b; }
+        .action-btn { padding: 8px 14px; background: #38bdf8; color: #082f49; border-radius: 6px; }
+        .action-btn.active { background: #4ade80; color: #052e16; }
+        .action-btn:hover { background: #7dd3fc; }
+        .pill { padding: 4px 10px; background: #334155; border-radius: 999px; }
+        .gallery { display: flex; flex-direction: row; flex-wrap: wrap; gap: 8px; padding: 12px; overflow-y: scroll; flex: 1; }
+        .gcard { display: flex; flex-direction: column; width: 140px; padding: 8px; gap: 4px; background: #1e293b; border-radius: 8px; }
+        .gtitle { font-size: 13px; color: #f8fafc; }
+        .gsub { font-size: 11px; color: #94a3b8; }
+        .gbadge { font-size: 10px; color: #38bdf8; }
+        "#,
+    );
+    let shell = tree.create_html_element(None, "div");
+    tree.set_element_classes(shell, &["shell"]);
+    let bar = tree.create_html_element(Some(shell), "div");
+    tree.set_element_classes(bar, &["bar"]);
+    let btn = tree.create_element_node(
+        Some(bar),
+        "button",
+        Some("toggle-btn".into()),
+        None,
+        krui::ElementRoleFlags::BUTTON,
+    );
+    tree.set_element_classes(btn, &["action-btn"]);
+    tree.set_on_click(btn, on_toggle);
+    tree.bind_dynamic_text(btn, move || status.get());
+    tree.bind_dynamic_attr(btn, "class", move || Some(btn_class.get()));
+    let pill = tree.create_element_node(
+        Some(bar),
+        "span",
+        Some("pill-badge".into()),
+        None,
+        krui::ElementRoleFlags::NONE,
+    );
+    tree.set_element_classes(pill, &["pill"]);
+    tree.set_static_text(pill, "Mode");
+    tree.bind_dynamic_attr(pill, "data-active", move || Some(pill_state.get()));
+    let inp = tree.create_element_node(
+        Some(bar),
+        "input",
+        Some("ime-input".into()),
+        None,
+        krui::ElementRoleFlags::INPUT,
+    );
+    tree.set_inline_style(
+        inp,
+        "width: 240px; height: 32px; background: #0f172a; color: #f8fafc;",
+    );
+    tree.set_on_input(inp, move |v: String| input_text.set(v));
+    mount_gallery_cards(tree, shell, cards);
+}
+
+fn mount_gallery_cards(tree: &mut krui::ViewTree, shell: NodeId, cards: Signal<Vec<GalleryCard>>) {
+    let gallery = tree.create_html_element(Some(shell), "ul");
+    tree.set_element_classes(gallery, &["gallery"]);
+    tree.mount_for(
+        Some(gallery),
+        move || cards.get(),
+        |c: &GalleryCard| c.id,
+        |t, parent, item| {
+            let li = t.create_html_element(parent, "li");
+            t.set_element_classes(li, &["gcard"]);
+            let title = t.create_html_element(Some(li), "span");
+            t.set_element_classes(title, &["gtitle"]);
+            t.bind_dynamic_text(title, move || item.get().title);
+            let sub = t.create_html_element(Some(li), "span");
+            t.set_element_classes(sub, &["gsub"]);
+            t.bind_dynamic_text(sub, move || item.get().subtitle);
+            let badge = t.create_html_element(Some(li), "span");
+            t.set_element_classes(badge, &["gbadge"]);
+            t.bind_dynamic_text(badge, move || item.get().badge);
+            let go = t.create_html_element(Some(li), "button");
+            t.set_element_classes(go, &["action-btn"]);
+            t.set_static_text(go, "Go");
+            vec![li]
+        },
+        None,
+    );
 }
 
 pub(crate) fn step_sparse_2500(session: &mut EngineSession, h: &Sparse2500Handle, step: usize) {
@@ -229,31 +273,47 @@ pub(crate) struct VirtualListHandle {
 
 pub(crate) fn mount_virtual_list(session: &mut EngineSession, dt: f32) -> VirtualListHandle {
     let rows = Signal::new(make_virtual_rows(0));
-    session.tree.mount_with(|| {
-        krui!(
-            r#"
-            <style>
-                .vshell { width: 100%; height: 100%; background: #0f172a; color: #f8fafc; }
-                .vscroll { display: flex; flex-direction: column; width: 100%; height: 100%; overflow-y: scroll; }
-                .vrow { display: flex; flex-direction: row; align-items: center; height: 36px; padding: 0 12px; gap: 12px; background: #1e293b; }
-                .vlabel { width: 120px; font-size: 13px; color: #f8fafc; }
-                .vdetail { flex: 1; font-size: 12px; color: #94a3b8; }
-                .vtag { font-size: 11px; color: #38bdf8; }
-            </style>
-            <div class="vshell">
-                <ul id="vlist-scroll" class="vscroll">
-                    <for each={row in rows} key={row.id}>
-                        <li class="vrow">
-                            <span class="vlabel">{row.label}</span>
-                            <span class="vdetail">{row.detail}</span>
-                            <span class="vtag">{row.tag}</span>
-                        </li>
-                    </for>
-                </ul>
-            </div>
-            "#
-        )
-    });
+    let tree = &mut session.tree;
+    tree.add_author_stylesheet(
+        r#"
+        .vshell { width: 100%; height: 100%; background: #0f172a; color: #f8fafc; }
+        .vscroll { display: flex; flex-direction: column; width: 100%; height: 100%; overflow-y: scroll; }
+        .vrow { display: flex; flex-direction: row; align-items: center; height: 36px; padding: 0 12px; gap: 12px; background: #1e293b; }
+        .vlabel { width: 120px; font-size: 13px; color: #f8fafc; }
+        .vdetail { flex: 1; font-size: 12px; color: #94a3b8; }
+        .vtag { font-size: 11px; color: #38bdf8; }
+        "#,
+    );
+    let vshell = tree.create_html_element(None, "div");
+    tree.set_element_classes(vshell, &["vshell"]);
+    let vscroll = tree.create_element_node(
+        Some(vshell),
+        "ul",
+        Some("vlist-scroll".into()),
+        None,
+        krui::ElementRoleFlags::NONE,
+    );
+    tree.set_element_classes(vscroll, &["vscroll"]);
+    tree.mount_for(
+        Some(vscroll),
+        move || rows.get(),
+        |r: &VirtualRow| r.id,
+        |t, parent, row| {
+            let li = t.create_html_element(parent, "li");
+            t.set_element_classes(li, &["vrow"]);
+            let label = t.create_html_element(Some(li), "span");
+            t.set_element_classes(label, &["vlabel"]);
+            t.bind_dynamic_text(label, move || row.get().label);
+            let detail = t.create_html_element(Some(li), "span");
+            t.set_element_classes(detail, &["vdetail"]);
+            t.bind_dynamic_text(detail, move || row.get().detail);
+            let tag = t.create_html_element(Some(li), "span");
+            t.set_element_classes(tag, &["vtag"]);
+            t.bind_dynamic_text(tag, move || row.get().tag);
+            vec![li]
+        },
+        None,
+    );
     let _ = session.step_frame_with_gpu_wait(dt);
     let scroll_id = session.tree.find_by_id("vlist-scroll");
     VirtualListHandle {
@@ -281,107 +341,4 @@ pub(crate) fn step_virtual_list(
         h.local_scroll_y = 4.0;
     }
     let _ = session.tree.set_scroll_offsets(id, 0.0, h.local_scroll_y);
-}
-
-pub(crate) struct ExcelGridHandle {
-    pub state: Signal<GridViewportState>,
-    pub cells: Rc<RefCell<Vec<String>>>,
-}
-
-fn make_excel_draw_cb(
-    state: Signal<GridViewportState>,
-    draw_cells: Rc<RefCell<Vec<String>>>,
-) -> CanvasDraw {
-    CanvasDraw::new(move |ctx: &mut CanvasContext2D, sz: Size| {
-        let st = state.get();
-        let store = draw_cells.borrow();
-        let col_w = (sz.width / EXCEL_COLS as f32).max(40.0);
-        let row_h = 26.0_f32;
-        let vis_rows = ((sz.height / row_h).ceil() as usize).min(26);
-        for vr in 0..vis_rows {
-            let r = (st.scroll_row + vr) % EXCEL_ROWS;
-            let y = vr as f32 * row_h;
-            for c in 0..EXCEL_COLS {
-                let x = c as f32 * col_w;
-                let bg = if r == st.active_row && c == st.active_col {
-                    Color::rgb(30, 64, 175)
-                } else if r.is_multiple_of(2) {
-                    Color::rgb(15, 23, 42)
-                } else {
-                    Color::rgb(24, 34, 54)
-                };
-                ctx.fill_rect(x + 0.5, y + 0.5, col_w - 1.0, row_h - 1.0, bg);
-                if let Some(txt) = store.get(r * EXCEL_COLS + c) {
-                    ctx.draw_text(
-                        txt.as_str(),
-                        x + 4.0,
-                        y + 6.0,
-                        12.0,
-                        Color::rgb(226, 232, 240),
-                    );
-                }
-            }
-        }
-    })
-}
-
-pub(crate) fn mount_excel_grid(session: &mut EngineSession, dt: f32) -> ExcelGridHandle {
-    let mut initial_cells = Vec::with_capacity(EXCEL_ROWS * EXCEL_COLS);
-    for r in 0..EXCEL_ROWS {
-        for c in 0..EXCEL_COLS {
-            initial_cells.push(format!("{}", (r * EXCEL_COLS + c) % 997));
-        }
-    }
-    let cells = Rc::new(RefCell::new(initial_cells));
-    let state = Signal::new(GridViewportState {
-        scroll_row: 0,
-        active_row: 2,
-        active_col: 3,
-        edit_seq: 0,
-    });
-    let formula = Signal::new("=SUM(A1:T10)".to_string());
-    let draw_grid = make_excel_draw_cb(state, Rc::clone(&cells));
-    session.tree.mount_with(|| {
-        krui!(
-            r#"
-            <style>
-                .xshell { display: flex; flex-direction: column; width: 100%; height: 100%; background: #0f172a; color: #f8fafc; }
-                .xbar { display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 8px 12px; background: #1e293b; }
-                .xheaders { display: flex; flex-direction: row; height: 24px; background: #1e293b; }
-                .xhdr { flex: 1; font-size: 11px; color: #94a3b8; }
-            </style>
-            <div class="xshell">
-                <div class="xbar">
-                    <span>fx</span>
-                    <input style="width: 360px; height: 26px; background: #0f172a; color: #f8fafc;" bind:value={formula} />
-                </div>
-                <div class="xheaders">
-                    <span class="xhdr">A</span><span class="xhdr">B</span><span class="xhdr">C</span><span class="xhdr">D</span><span class="xhdr">E</span>
-                    <span class="xhdr">F</span><span class="xhdr">G</span><span class="xhdr">H</span><span class="xhdr">I</span><span class="xhdr">J</span>
-                    <span class="xhdr">K</span><span class="xhdr">L</span><span class="xhdr">M</span><span class="xhdr">N</span><span class="xhdr">O</span>
-                    <span class="xhdr">P</span><span class="xhdr">Q</span><span class="xhdr">R</span><span class="xhdr">S</span><span class="xhdr">T</span>
-                </div>
-                <canvas id="grid-canvas" style="width: 1280px; height: 720px; background: #0f172a;" draw={draw_grid} />
-            </div>
-            "#
-        )
-    });
-    let _ = session.step_frame_with_gpu_wait(dt);
-    ExcelGridHandle { state, cells }
-}
-
-pub(crate) fn step_excel_grid(h: &ExcelGridHandle, step: usize) {
-    h.state.update(|st| {
-        st.scroll_row = (st.scroll_row + 1) % (EXCEL_ROWS - 30);
-        st.active_row = (st.scroll_row + (step % 15)) % EXCEL_ROWS;
-        st.active_col = step % EXCEL_COLS;
-        st.edit_seq = st.edit_seq.wrapping_add(1);
-        if let Some(cell) = h
-            .cells
-            .borrow_mut()
-            .get_mut(st.active_row * EXCEL_COLS + st.active_col)
-        {
-            *cell = format!("{}", st.edit_seq);
-        }
-    });
 }

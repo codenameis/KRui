@@ -2,10 +2,11 @@
 
 use super::content_visibility::read_content_box_size;
 use super::restyle_sync::flush_pending_restyle;
+#[cfg(not(target_arch = "wasm32"))]
+use super::viewport_quarantine_geom::FALSE_TOKENS;
 use super::viewport_quarantine_geom::{
     collect_container_items, collect_eligible_scroll_containers, collect_protected_ancestors,
     item_subtree_quarantinable, rects_close, resolve_container_view, should_item_sleep,
-    FALSE_TOKENS,
 };
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_layout::{LayoutRect, QuarantineInvalidation};
@@ -173,9 +174,13 @@ fn mark_dirty_sleeping_containers(inner: &mut ViewTreeInner, vw: f32, vh: f32) {
         .iter()
         .filter(|(&cid, prev)| {
             vp_changed
-                || inner
-                    .node(cid)
-                    .is_none_or(|n| !rects_close(n.world_rect, **prev))
+                || inner.node(cid).is_none_or(|n| {
+                    let cb = crate::view_tree::content_box::content_box_rect(
+                        n.world_rect,
+                        &n.style.layout,
+                    );
+                    !rects_close(cb, **prev)
+                })
         })
         .map(|(&cid, _)| cid)
         .collect();
@@ -205,9 +210,11 @@ fn can_fast_skip_scan(inner: &ViewTreeInner, vw: f32, vh: f32) -> bool {
     });
     scrolls_ok
         && aq.last_container_rects.iter().all(|(&cid, &prev)| {
-            inner
-                .node(cid)
-                .is_some_and(|n| rects_close(n.world_rect, prev))
+            inner.node(cid).is_some_and(|n| {
+                let cb =
+                    crate::view_tree::content_box::content_box_rect(n.world_rect, &n.style.layout);
+                rects_close(cb, prev)
+            })
         })
 }
 
@@ -265,7 +272,14 @@ fn record_scan_snapshot(inner: &mut ViewTreeInner, vw: f32, vh: f32) {
         .auto_quarantine()
         .cached_containers
         .iter()
-        .filter_map(|(cid, _)| inner.node(*cid).map(|n| (*cid, n.world_rect)))
+        .filter_map(|(cid, _)| {
+            inner.node(*cid).map(|n| {
+                (
+                    *cid,
+                    crate::view_tree::content_box::content_box_rect(n.world_rect, &n.style.layout),
+                )
+            })
+        })
         .collect();
     let (focus, ime) = (
         inner.a11y_engine.focused_id(),
@@ -327,7 +341,8 @@ fn apply_quarantine_deltas(
     if outcome.need_restyle {
         flush_pending_restyle(inner);
     }
-    outcome.need_relayout
+    let (vw, vh) = inner.style.last_viewport();
+    outcome.need_relayout || inner.layout_engine.needs_layout(vw, vh)
 }
 
 fn sleep_single_node(inner: &mut ViewTreeInner, id: NodeId, scroll_container: NodeId) {
@@ -414,16 +429,19 @@ mod tests {
              .row { width: 400px; height: 80px; flex-shrink: 0; display: flex; flex-direction: row; background: #1e293b; color: #f8fafc; }
              .lbl { font-size: 14px; }"
         ]);
-        let root = tree.create_element_node(None, "div", None, None, false, false, false, false);
+        let root = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         let sc = tree.create_element_node(
             Some(root),
             "div",
             Some("sc".into()),
             None,
-            false,
-            false,
-            false,
-            false,
+            crate::view_tree::ElementRoleFlags::NONE,
         );
         tree.set_element_classes(sc, &["sc"]);
         if !extra_attr.is_empty() {
@@ -431,11 +449,21 @@ mod tests {
         }
         let mut rows = Vec::with_capacity(count);
         for i in 0..count {
-            let row =
-                tree.create_element_node(Some(sc), "div", None, None, false, false, false, false);
+            let row = tree.create_element_node(
+                Some(sc),
+                "div",
+                None,
+                None,
+                crate::view_tree::ElementRoleFlags::NONE,
+            );
             tree.set_element_classes(row, &["row"]);
-            let lbl =
-                tree.create_element_node(Some(row), "span", None, None, false, false, false, false);
+            let lbl = tree.create_element_node(
+                Some(row),
+                "span",
+                None,
+                None,
+                crate::view_tree::ElementRoleFlags::NONE,
+            );
             tree.set_element_classes(lbl, &["lbl"]);
             tree.set_static_text(lbl, &format!("Row {i}"));
             rows.push(row);
@@ -447,7 +475,7 @@ mod tests {
     fn offscreen_quarantine_engages_and_preserves_exact_scroll_extent() {
         let (mut tree, sc, rows) = mount_long_list(160, "");
         let mut scene = PaintScene::new(400, 400, Color::TRANSPARENT);
-        let _ = tree.build_paint_scene_with_damage_into(400, 400, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 400, &mut scene));
         let expected_max = 160.0 * 80.0 - 400.0;
         let actual_max = tree
             .inner
@@ -467,7 +495,7 @@ mod tests {
     fn scrolling_wakes_offscreen_items_with_zero_relayouts() {
         let (mut tree, _sc, rows) = mount_long_list(160, "");
         let mut scene = PaintScene::new(400, 400, Color::TRANSPARENT);
-        let _ = tree.build_paint_scene_with_damage_into(400, 400, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 400, &mut scene));
         let base_relayouts = tree.relayout_passes();
         for _ in 0..20 {
             let _ = tree.dispatch_wheel(100.0, 100.0, 0.0, -560.0, Mods::default());
@@ -482,17 +510,17 @@ mod tests {
     fn deferred_style_update_applies_upon_scrolling_into_view() {
         let (mut tree, _sc, rows) = mount_long_list(160, "");
         let mut scene = PaintScene::new(400, 400, Color::TRANSPARENT);
-        let _ = tree.build_paint_scene_with_damage_into(400, 400, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 400, &mut scene));
         tree.set_document_stylesheets(&[
             ".sc { width: 400px; height: 400px; overflow-y: auto; display: flex; flex-direction: column; }
              .row { width: 400px; height: 80px; flex-shrink: 0; display: flex; flex-direction: row; background: #22c55e; color: #f8fafc; }
              .lbl { font-size: 14px; }"
         ]);
-        let _ = tree.build_paint_scene_with_damage_into(400, 400, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 400, &mut scene));
         assert!(tree.inner.borrow().dom.node_flags_quarantined(rows[150]));
         for _ in 0..24 {
             let _ = tree.dispatch_wheel(100.0, 100.0, 0.0, -560.0, Mods::default());
-            let _ = tree.build_paint_scene_with_damage_into(400, 400, &mut scene);
+            drop(tree.build_paint_scene_with_damage_into(400, 400, &mut scene));
         }
         let st = tree.node_computed_style(rows[150]).expect("woken style");
         assert_eq!(
@@ -511,11 +539,11 @@ mod tests {
         let (mut tree, _sc, rows) = mount_long_list(160, "");
         tree.set_auto_quarantine_enabled(false);
         let mut scene = PaintScene::new(400, 400, Color::TRANSPARENT);
-        let _ = tree.build_paint_scene_with_damage_into(400, 400, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 400, &mut scene));
         assert!(!tree.inner.borrow().dom.node_flags_quarantined(rows[150]));
 
         let (mut tree2, _sc2, rows2) = mount_long_list(160, "data-krui-no-quarantine");
-        let _ = tree2.build_paint_scene_with_damage_into(400, 400, &mut scene);
+        drop(tree2.build_paint_scene_with_damage_into(400, 400, &mut scene));
         assert!(!tree2.inner.borrow().dom.node_flags_quarantined(rows2[150]));
     }
 
@@ -528,23 +556,31 @@ mod tests {
              .sec { width: 400px; height: 160px; flex-shrink: 0; display: flex; flex-direction: row; flex-wrap: wrap; }
              .card { width: 48px; height: 76px; flex-shrink: 0; background: #1e293b; }"
         ]);
-        let root = tree.create_element_node(None, "div", None, None, false, false, false, false);
+        let root = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         let sc = tree.create_element_node(
             Some(root),
             "div",
             Some("sc".into()),
             None,
-            false,
-            false,
-            false,
-            false,
+            crate::view_tree::ElementRoleFlags::NONE,
         );
         tree.set_element_classes(sc, &["sc"]);
         let mut sections = Vec::with_capacity(150);
         let mut last_sec_first_card = None;
         for sec_idx in 0..150 {
-            let sec =
-                tree.create_element_node(Some(sc), "div", None, None, false, false, false, false);
+            let sec = tree.create_element_node(
+                Some(sc),
+                "div",
+                None,
+                None,
+                crate::view_tree::ElementRoleFlags::NONE,
+            );
             tree.set_element_classes(sec, &["sec"]);
             for card_idx in 0..16 {
                 let card = tree.create_element_node(
@@ -552,10 +588,7 @@ mod tests {
                     "div",
                     None,
                     None,
-                    false,
-                    false,
-                    false,
-                    false,
+                    crate::view_tree::ElementRoleFlags::NONE,
                 );
                 tree.set_element_classes(card, &["card"]);
                 if sec_idx == 149 && card_idx == 0 {
@@ -565,7 +598,7 @@ mod tests {
             sections.push(sec);
         }
         let mut scene = PaintScene::new(400, 400, Color::TRANSPARENT);
-        let _ = tree.build_paint_scene_with_damage_into(400, 400, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 400, &mut scene));
         let expected_max = 150.0 * 160.0 - 400.0;
         {
             let inner = tree.inner.borrow();
@@ -600,7 +633,7 @@ mod tests {
     fn disabling_quarantine_container_restyles_and_relayouts_stale_nodes_same_frame() {
         let (mut tree, sc, rows) = mount_long_list(160, "");
         let mut scene = PaintScene::new(400, 400, Color::TRANSPARENT);
-        let _ = tree.build_paint_scene_with_damage_into(400, 400, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 400, &mut scene));
         assert!(tree.inner.borrow().dom.node_flags_quarantined(rows[150]));
 
         tree.set_document_stylesheets(&[
@@ -608,7 +641,7 @@ mod tests {
              .row { width: 400px; height: 100px; flex-shrink: 0; display: flex; flex-direction: row; background: #ef4444; color: #f8fafc; }
              .lbl { font-size: 14px; }"
         ]);
-        let _ = tree.build_paint_scene_with_damage_into(400, 400, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 400, &mut scene));
         assert!(tree.inner.borrow().dom.node_flags_quarantined(rows[150]));
 
         tree.set_node_attr(sc, "data-krui-no-quarantine", "true");
@@ -636,5 +669,34 @@ mod tests {
             "got {}",
             layout.height
         );
+    }
+
+    #[test]
+    fn padding_and_border_scroll_container_does_not_dirty_sleeping_entries() {
+        let (mut tree, _sc, rows) = mount_long_list(160, "");
+        tree.set_document_stylesheets(&[
+            ".sc { width: 400px; height: 400px; padding: 12px; border: 4px solid #333333; overflow-y: auto; display: flex; flex-direction: column; }
+             .row { width: 360px; height: 100px; flex-shrink: 0; display: flex; flex-direction: row; }
+             .lbl { font-size: 14px; }"
+        ]);
+        let mut scene = PaintScene::new(400, 400, Color::TRANSPARENT);
+        drop(tree.build_paint_scene_with_damage_into(400, 400, &mut scene));
+        let mut inner = tree.inner.borrow_mut();
+        assert!(inner
+            .style
+            .auto_quarantine()
+            .entries
+            .contains_key(&rows[150]));
+        for entry in inner.style.auto_quarantine_mut().entries.values_mut() {
+            entry.deferred_layout_dirty = false;
+        }
+        super::mark_dirty_sleeping_containers(&mut inner, 400.0, 400.0);
+        assert!(inner
+            .style
+            .auto_quarantine()
+            .entries
+            .values()
+            .filter(|e| e.sleeping)
+            .all(|e| !e.deferred_layout_dirty));
     }
 }

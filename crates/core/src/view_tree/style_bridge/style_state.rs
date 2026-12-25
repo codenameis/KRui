@@ -1,29 +1,30 @@
 //! Encapsulated Stylo CSS engine, DOM mapping, stylesheets, theme/motion preferences,
 //! embedded font/SVG assets, viewport/DPR metrics, and `@keyframes` animation driver state.
 
+mod prefs_and_assets;
+
+use self::prefs_and_assets::{
+    StyleAssetStore, StyleRuntimeDrivers, StyloSheetRegistry, ThemeMotionPrefs,
+    ViewportContainerMetrics,
+};
 use super::content_visibility::ContentVisibilityTracker;
-use super::insets::ViewportInsets;
 use super::keyframes_driver::KeyframeDriver;
 use super::viewport_quarantine::AutoQuarantineState;
-use crate::media::SvgVectorTemplate;
 use crate::view_tree::NodeId;
 use krui_css_engine::{
     CssDomMutation, CssEngine, CssNodeId, DeviceConfig, RestyleReport, StyleSheetHandle,
     StyleSheetOrigin,
 };
-use krui_style::{
-    Color, ColorScheme, ColorSchemePreference, FontFaceRule, ReducedMotionPreference,
-};
-use krui_ui_types::AssetLoader;
+use krui_style::Color;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-const DEFAULT_SCALE_FACTOR: f32 = 1.0;
-const DEFAULT_VIEWPORT_WIDTH_PX: f32 = 1024.0;
-const DEFAULT_VIEWPORT_HEIGHT_PX: f32 = 768.0;
-const MIN_SCALE_FACTOR: f32 = 1.0;
-const MAX_SCALE_FACTOR: f32 = 4.0;
-const SCALE_FACTOR_CHANGE_EPSILON: f32 = 0.005;
+pub(super) const DEFAULT_SCALE_FACTOR: f32 = 1.0;
+pub(super) const DEFAULT_VIEWPORT_WIDTH_PX: f32 = 1024.0;
+pub(super) const DEFAULT_VIEWPORT_HEIGHT_PX: f32 = 768.0;
+pub(super) const MIN_SCALE_FACTOR: f32 = 1.0;
+pub(super) const MAX_SCALE_FACTOR: f32 = 4.0;
+pub(super) const SCALE_FACTOR_CHANGE_EPSILON: f32 = 0.005;
 const TEXT_INTERNER_MAX_ENTRIES: usize = 4096;
 const TEXT_INTERNER_MAX_BYTES: usize = 256;
 
@@ -33,12 +34,6 @@ struct StyloDirtyFlags {
     fonts_keyframes: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-struct MotionFlags {
-    os_reduced_motion: bool,
-    animations_paused: bool,
-}
-
 /// Consolidated CSS, Stylo, theme, font/SVG asset, viewport, and keyframe state owned by `ViewTreeInner`.
 pub(crate) struct StyleSyncState {
     stylo: CssEngine,
@@ -46,25 +41,11 @@ pub(crate) struct StyleSyncState {
     stylo_body_root: CssNodeId,
     stylo_to_view: HashMap<CssNodeId, NodeId>,
     dirty: StyloDirtyFlags,
-    doc_sheet_handles: Vec<StyleSheetHandle>,
-    doc_sheet_hash: Option<u64>,
-    propagated_canvas_node: Option<NodeId>,
-    color_scheme_pref: ColorSchemePreference,
-    system_color_scheme: ColorScheme,
-    reduced_motion_pref: ReducedMotionPreference,
-    motion: MotionFlags,
-    embedded_fonts: HashMap<String, Arc<[u8]>>,
-    asset_loader: Option<Arc<dyn AssetLoader>>,
-    svg_src_cache: HashMap<String, SvgVectorTemplate>,
-    scale_factor: f32,
-    last_viewport: (f32, f32),
-    viewport_insets: ViewportInsets,
-    container_type_changed: bool,
-    size_container_nodes: HashSet<NodeId>,
-    keyframes: KeyframeDriver,
-    content_visibility: ContentVisibilityTracker,
-    auto_quarantine: AutoQuarantineState,
-    text_interner: HashSet<Arc<str>>,
+    sheets: StyloSheetRegistry,
+    prefs: ThemeMotionPrefs,
+    assets: StyleAssetStore,
+    viewport: ViewportContainerMetrics,
+    drivers: StyleRuntimeDrivers,
 }
 
 impl Default for StyleSyncState {
@@ -95,25 +76,11 @@ impl StyleSyncState {
                 style: true,
                 fonts_keyframes: true,
             },
-            doc_sheet_handles: Vec::new(),
-            doc_sheet_hash: None,
-            propagated_canvas_node: None,
-            color_scheme_pref: ColorSchemePreference::System,
-            system_color_scheme: ColorScheme::Light,
-            reduced_motion_pref: ReducedMotionPreference::System,
-            motion: MotionFlags::default(),
-            embedded_fonts: HashMap::new(),
-            asset_loader: None,
-            svg_src_cache: HashMap::new(),
-            scale_factor: DEFAULT_SCALE_FACTOR,
-            last_viewport: (DEFAULT_VIEWPORT_WIDTH_PX, DEFAULT_VIEWPORT_HEIGHT_PX),
-            viewport_insets: ViewportInsets::default(),
-            container_type_changed: false,
-            size_container_nodes: HashSet::new(),
-            keyframes: KeyframeDriver::default(),
-            content_visibility: ContentVisibilityTracker::default(),
-            auto_quarantine: AutoQuarantineState::default(),
-            text_interner: HashSet::new(),
+            sheets: StyloSheetRegistry::default(),
+            prefs: ThemeMotionPrefs::default(),
+            assets: StyleAssetStore::default(),
+            viewport: ViewportContainerMetrics::default(),
+            drivers: StyleRuntimeDrivers::default(),
         }
     }
 
@@ -124,14 +91,17 @@ impl StyleSyncState {
         }
         self.stylo_to_view.clear();
         self.compact_after_unmount();
-        self.propagated_canvas_node = None;
-        self.container_type_changed = false;
-        self.size_container_nodes.clear();
-        self.keyframes.clear_all();
-        self.content_visibility.clear();
-        self.auto_quarantine.clear();
-        self.text_interner.clear();
-        self.doc_sheet_hash = None;
+        self.sheets.propagated_canvas_node = None;
+        self.viewport.container_type_changed = false;
+        self.viewport.size_container_nodes.clear();
+        self.drivers.keyframes.clear_all();
+        self.drivers.content_visibility.clear();
+        self.drivers.auto_quarantine.clear();
+        self.assets.text_interner.clear();
+        self.assets.image_dedup.clear();
+        self.assets.svg_src_cache.clear();
+        self.assets.svg_src_order.clear();
+        self.sheets.doc_sheet_hash = None;
         self.dirty.style = true;
         self.dirty.fonts_keyframes = true;
     }
@@ -142,13 +112,13 @@ impl StyleSyncState {
         stylo_node: Option<CssNodeId>,
         text_stylo_node: Option<CssNodeId>,
     ) {
-        if self.propagated_canvas_node == Some(id) {
-            self.propagated_canvas_node = None;
+        if self.sheets.propagated_canvas_node == Some(id) {
+            self.sheets.propagated_canvas_node = None;
         }
-        self.keyframes.purge_node(id);
-        self.content_visibility.remove_node(id);
-        self.auto_quarantine.remove_node(id);
-        self.size_container_nodes.remove(&id);
+        self.drivers.keyframes.purge_node(id);
+        self.drivers.content_visibility.remove_node(id);
+        self.drivers.auto_quarantine.remove_node(id);
+        self.viewport.size_container_nodes.remove(&id);
         self.dispose_stylo_subtrees(stylo_node, text_stylo_node);
     }
 
@@ -206,17 +176,20 @@ impl StyleSyncState {
 
     pub(crate) fn compact_after_unmount(&mut self) {
         self.stylo.compact_after_unmount();
+        self.assets.image_dedup.prune_dead();
         if self.stylo_to_view.capacity() > 256
             && self.stylo_to_view.len() * 4 < self.stylo_to_view.capacity()
         {
             self.stylo_to_view
                 .shrink_to((self.stylo_to_view.len() * 2).max(64));
         }
-        if self.size_container_nodes.capacity() > 256
-            && self.size_container_nodes.len() * 4 < self.size_container_nodes.capacity()
+        if self.viewport.size_container_nodes.capacity() > 256
+            && self.viewport.size_container_nodes.len() * 4
+                < self.viewport.size_container_nodes.capacity()
         {
-            self.size_container_nodes
-                .shrink_to((self.size_container_nodes.len() * 2).max(64));
+            self.viewport
+                .size_container_nodes
+                .shrink_to((self.viewport.size_container_nodes.len() * 2).max(64));
         }
     }
 
@@ -224,14 +197,14 @@ impl StyleSyncState {
         if text.is_empty() {
             return Arc::default();
         }
-        if let Some(existing) = self.text_interner.get(text) {
+        if let Some(existing) = self.assets.text_interner.get(text) {
             return Arc::clone(existing);
         }
         let arc: Arc<str> = Arc::from(text);
         if text.len() <= TEXT_INTERNER_MAX_BYTES
-            && self.text_interner.len() < TEXT_INTERNER_MAX_ENTRIES
+            && self.assets.text_interner.len() < TEXT_INTERNER_MAX_ENTRIES
         {
-            self.text_interner.insert(Arc::clone(&arc));
+            self.assets.text_interner.insert(Arc::clone(&arc));
         }
         arc
     }
@@ -258,28 +231,28 @@ impl StyleSyncState {
 
     pub(crate) fn sync_size_container_tracking(&mut self, id: NodeId, is_size_container: bool) {
         let changed = if is_size_container {
-            self.size_container_nodes.insert(id)
+            self.viewport.size_container_nodes.insert(id)
         } else {
-            self.size_container_nodes.remove(&id)
+            self.viewport.size_container_nodes.remove(&id)
         };
         if changed {
-            self.container_type_changed = true;
+            self.viewport.container_type_changed = true;
         }
     }
 
     #[inline]
     pub(crate) fn size_container_nodes(&self) -> &HashSet<NodeId> {
-        &self.size_container_nodes
+        &self.viewport.size_container_nodes
     }
 
     #[inline]
     pub(crate) fn has_tracked_size_containers(&self) -> bool {
-        !self.size_container_nodes.is_empty()
+        !self.viewport.size_container_nodes.is_empty()
     }
 
     #[inline]
     pub(crate) fn take_container_type_changed(&mut self) -> bool {
-        std::mem::replace(&mut self.container_type_changed, false)
+        std::mem::replace(&mut self.viewport.container_type_changed, false)
     }
 
     #[inline]
@@ -314,8 +287,24 @@ impl StyleSyncState {
         let handle = self.stylo.add_stylesheet(StyleSheetOrigin::Author, css);
         self.dirty.style = true;
         self.dirty.fonts_keyframes = true;
-        self.auto_quarantine.mark_needs_rescan();
+        self.drivers.auto_quarantine.mark_needs_rescan();
         handle
+    }
+
+    pub(crate) fn register_scoped_stylesheet(
+        &mut self,
+        scope_key: &'static str,
+        css: &str,
+    ) -> bool {
+        if !self.sheets.registered_scopes.insert(scope_key) {
+            return false;
+        }
+        let _ = self.add_author_stylesheet(css);
+        true
+    }
+
+    pub(crate) fn has_scoped_stylesheet(&self, scope_key: &str) -> bool {
+        self.sheets.registered_scopes.contains(scope_key)
     }
 
     pub(crate) fn set_document_stylesheets(
@@ -324,7 +313,7 @@ impl StyleSyncState {
         next_hash: u64,
         prelude: &str,
     ) -> bool {
-        if self.doc_sheet_hash == Some(next_hash) {
+        if self.sheets.doc_sheet_hash == Some(next_hash) {
             return false;
         }
         self.replace_author_stylesheets(sheets, next_hash, prelude);
@@ -342,27 +331,27 @@ impl StyleSyncState {
             all_sheets.push(prelude);
         }
         all_sheets.extend_from_slice(sheets);
-        self.doc_sheet_handles = self.stylo.replace_author_stylesheets_batch(&all_sheets);
-        self.doc_sheet_hash = Some(next_hash);
+        self.sheets.doc_sheet_handles = self.stylo.replace_author_stylesheets_batch(&all_sheets);
+        self.sheets.doc_sheet_hash = Some(next_hash);
         self.dirty.style = true;
         self.dirty.fonts_keyframes = true;
-        self.auto_quarantine.mark_needs_rescan();
+        self.drivers.auto_quarantine.mark_needs_rescan();
     }
 
-    pub(crate) fn set_unstyled(&mut self) {
-        self.stylo.set_unstyled(true);
+    pub(crate) fn set_unstyled(&mut self, unstyled: bool) {
+        self.stylo.set_unstyled(unstyled);
         self.dirty.style = true;
         self.dirty.fonts_keyframes = true;
     }
 
     #[inline]
     pub(crate) fn propagated_canvas_node(&self) -> Option<NodeId> {
-        self.propagated_canvas_node
+        self.sheets.propagated_canvas_node
     }
 
     #[inline]
     pub(crate) fn set_propagated_canvas_node(&mut self, node: Option<NodeId>) {
-        self.propagated_canvas_node = node;
+        self.sheets.propagated_canvas_node = node;
     }
 
     pub(crate) fn resolve_canvas_clear_color(&self) -> (Color, Option<NodeId>) {
@@ -373,235 +362,70 @@ impl StyleSyncState {
         (color, prop_node)
     }
 
-    pub(crate) fn set_color_scheme_preference(&mut self, pref: ColorSchemePreference) -> bool {
-        if self.color_scheme_pref == pref {
-            return false;
-        }
-        self.color_scheme_pref = pref;
-        let resolved = resolve_color_scheme(self.color_scheme_pref, self.system_color_scheme);
-        self.stylo.set_color_scheme(resolved);
-        self.dirty.style = true;
-        true
-    }
-
-    pub(crate) fn set_system_color_scheme(&mut self, scheme: ColorScheme) -> bool {
-        if self.system_color_scheme == scheme {
-            return false;
-        }
-        self.system_color_scheme = scheme;
-        if self.color_scheme_pref == ColorSchemePreference::System {
-            self.stylo.set_color_scheme(scheme);
-            self.dirty.style = true;
-            true
-        } else {
-            false
-        }
-    }
-
-    #[inline]
-    pub(crate) fn effective_color_scheme(&self) -> ColorScheme {
-        resolve_color_scheme(self.color_scheme_pref, self.system_color_scheme)
-    }
-
-    pub(crate) fn set_reduced_motion_preference(&mut self, pref: ReducedMotionPreference) -> bool {
-        if self.reduced_motion_pref == pref {
-            return false;
-        }
-        let prev_eff = self.effective_reduced_motion();
-        self.reduced_motion_pref = pref;
-        let next_eff = self.effective_reduced_motion();
-        if next_eff != prev_eff {
-            self.set_root_attribute("data-krui-motion", next_eff.then_some("reduce"));
-        }
-        true
-    }
-
-    pub(crate) fn set_os_reduced_motion(&mut self, reduced: bool) -> bool {
-        if self.motion.os_reduced_motion == reduced {
-            return false;
-        }
-        let prev_eff = self.effective_reduced_motion();
-        self.motion.os_reduced_motion = reduced;
-        let next_eff = self.effective_reduced_motion();
-        if next_eff != prev_eff {
-            self.set_root_attribute("data-krui-motion", next_eff.then_some("reduce"));
-        }
-        true
-    }
-
-    #[inline]
-    pub(crate) fn effective_reduced_motion(&self) -> bool {
-        match self.reduced_motion_pref {
-            ReducedMotionPreference::System => self.motion.os_reduced_motion,
-            ReducedMotionPreference::Reduce => true,
-            ReducedMotionPreference::NoPreference => false,
-        }
-    }
-
-    pub(crate) fn insert_embedded_font(&mut self, key: String, bytes: Arc<[u8]>) {
-        self.embedded_fonts.insert(key, bytes);
-        self.dirty.fonts_keyframes = true;
-    }
-
-    pub(crate) fn extract_font_face_rules(&self) -> Vec<FontFaceRule> {
-        let fonts = &self.embedded_fonts;
-        self.stylo
-            .font_face_rules_with(|url| resolve_embedded_font(fonts, url))
-    }
-
-    #[inline]
-    pub(crate) fn asset_loader(&self) -> Option<Arc<dyn AssetLoader>> {
-        self.asset_loader.clone()
-    }
-
-    #[inline]
-    pub(crate) fn set_asset_loader(&mut self, loader: Arc<dyn AssetLoader>) {
-        self.asset_loader = Some(loader);
-    }
-
-    #[inline]
-    pub(crate) fn cached_svg(&self, key: &str) -> Option<SvgVectorTemplate> {
-        self.svg_src_cache.get(key).cloned()
-    }
-
-    #[inline]
-    pub(crate) fn cache_svg(&mut self, key: String, tpl: SvgVectorTemplate) {
-        self.svg_src_cache.insert(key, tpl);
-    }
-
-    #[inline]
-    pub(crate) fn scale_factor(&self) -> f32 {
-        self.scale_factor
-    }
-
-    pub(crate) fn set_scale_factor(&mut self, scale_factor: f32) -> bool {
-        if !scale_factor.is_finite() || scale_factor <= 0.0 {
-            return false;
-        }
-        let clamped = scale_factor.clamp(MIN_SCALE_FACTOR, MAX_SCALE_FACTOR);
-        if (self.scale_factor - clamped).abs() <= SCALE_FACTOR_CHANGE_EPSILON {
-            return false;
-        }
-        self.scale_factor = clamped;
-        let (vw, vh) = self.last_viewport;
-        self.stylo.set_viewport(vw, vh, clamped);
-        self.dirty.style = true;
-        true
-    }
-
-    #[inline]
-    pub(crate) fn last_viewport(&self) -> (f32, f32) {
-        self.last_viewport
-    }
-
-    #[inline]
-    pub(crate) fn set_last_viewport(&mut self, vp: (f32, f32)) {
-        if vp.0.is_finite() && vp.1.is_finite() && vp.0 > 0.0 && vp.1 > 0.0 {
-            self.last_viewport = vp;
-        }
-    }
-
-    pub(crate) fn sync_viewport(&mut self, vw: f32, vh: f32) -> bool {
-        if !vw.is_finite() || !vh.is_finite() || vw <= 0.0 || vh <= 0.0 {
-            return false;
-        }
-        if self.stylo.set_viewport(vw, vh, self.scale_factor) {
-            self.dirty.style = true;
-        }
-        let (prev_w, prev_h) = self.last_viewport;
-        if (prev_w - vw).abs() > f32::EPSILON || (prev_h - vh).abs() > f32::EPSILON {
-            self.last_viewport = (vw, vh);
-            true
-        } else {
-            false
-        }
-    }
-
-    #[inline]
-    pub(crate) fn viewport_insets(&self) -> ViewportInsets {
-        self.viewport_insets
-    }
-
-    pub(crate) fn set_viewport_insets(&mut self, sanitized: ViewportInsets) -> bool {
-        if self.viewport_insets != sanitized {
-            self.viewport_insets = sanitized;
-            true
-        } else {
-            false
-        }
-    }
-
-    #[inline]
-    pub(crate) fn animations_paused(&self) -> bool {
-        self.motion.animations_paused
-    }
-
-    pub(crate) fn set_animations_paused(&mut self, paused: bool) -> bool {
-        if self.motion.animations_paused != paused {
-            self.motion.animations_paused = paused;
-            true
-        } else {
-            false
-        }
-    }
-
     #[inline]
     pub(crate) fn keyframes(&self) -> &KeyframeDriver {
-        &self.keyframes
+        &self.drivers.keyframes
     }
 
     #[inline]
     pub(super) fn keyframes_mut(&mut self) -> &mut KeyframeDriver {
-        &mut self.keyframes
+        &mut self.drivers.keyframes
     }
 
     #[inline]
     pub(crate) fn has_keyframe_node(&self, id: NodeId) -> bool {
-        self.keyframes.has_node(id)
+        self.drivers.keyframes.has_node(id)
     }
 
     pub(crate) fn sync_keyframe_definitions_from_stylo(&mut self) {
         let kf_defs = self.stylo.keyframes_defs();
-        self.keyframes.replace_definitions(kf_defs);
+        self.drivers.keyframes.replace_definitions(kf_defs);
     }
 
     #[inline]
     pub(crate) fn has_content_visibility_auto(&self) -> bool {
-        self.content_visibility.has_auto()
+        self.drivers.content_visibility.has_auto()
     }
 
     #[inline]
     pub(super) fn content_visibility(&self) -> &ContentVisibilityTracker {
-        &self.content_visibility
+        &self.drivers.content_visibility
     }
 
     #[inline]
     pub(super) fn content_visibility_mut(&mut self) -> &mut ContentVisibilityTracker {
-        &mut self.content_visibility
+        &mut self.drivers.content_visibility
     }
 
     #[inline]
     pub(crate) fn auto_quarantine(&self) -> &AutoQuarantineState {
-        &self.auto_quarantine
+        &self.drivers.auto_quarantine
     }
 
     #[inline]
     pub(crate) fn auto_quarantine_mut(&mut self) -> &mut AutoQuarantineState {
-        &mut self.auto_quarantine
+        &mut self.drivers.auto_quarantine
     }
-}
 
-fn resolve_color_scheme(pref: ColorSchemePreference, sys: ColorScheme) -> ColorScheme {
-    match pref {
-        ColorSchemePreference::System => sys,
-        ColorSchemePreference::Light => ColorScheme::Light,
-        ColorSchemePreference::Dark => ColorScheme::Dark,
+    #[inline]
+    pub(crate) fn image_dedup(&self) -> &super::image_dedup::DecodedImageCache {
+        &self.assets.image_dedup
     }
-}
 
-fn resolve_embedded_font(fonts: &HashMap<String, Arc<[u8]>>, url: &str) -> Option<Arc<[u8]>> {
-    let trimmed = url.trim_start_matches("./");
-    fonts.get(url).or_else(|| fonts.get(trimmed)).cloned()
+    #[inline]
+    pub(crate) fn image_dedup_mut(&mut self) -> &mut super::image_dedup::DecodedImageCache {
+        &mut self.assets.image_dedup
+    }
+
+    pub(crate) fn trim_idle_caches(&mut self) {
+        self.compact_after_unmount();
+        self.assets.text_interner.clear();
+        self.assets.text_interner.shrink_to_fit();
+        if self.assets.svg_src_cache.len() > 64 {
+            self.assets.svg_src_cache.clear();
+            self.assets.svg_src_cache.shrink_to_fit();
+        }
+    }
 }
 
 #[cfg(test)]

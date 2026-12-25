@@ -121,13 +121,13 @@ fn attach_pointer_gesture(
     let up_cl = build_up_closure(node, &recognizer, &timer_handle, &cb, false);
     let cancel_cl = build_up_closure(node, &recognizer, &timer_handle, &cb, true);
 
-    let _ =
-        target.add_event_listener_with_callback("pointerdown", down_cl.as_ref().unchecked_ref());
-    let _ =
-        target.add_event_listener_with_callback("pointermove", move_cl.as_ref().unchecked_ref());
-    let _ = target.add_event_listener_with_callback("pointerup", up_cl.as_ref().unchecked_ref());
-    let _ = target
-        .add_event_listener_with_callback("pointercancel", cancel_cl.as_ref().unchecked_ref());
+    drop(target.add_event_listener_with_callback("pointerdown", down_cl.as_ref().unchecked_ref()));
+    drop(target.add_event_listener_with_callback("pointermove", move_cl.as_ref().unchecked_ref()));
+    drop(target.add_event_listener_with_callback("pointerup", up_cl.as_ref().unchecked_ref()));
+    drop(
+        target
+            .add_event_listener_with_callback("pointercancel", cancel_cl.as_ref().unchecked_ref()),
+    );
 
     let mut extra = vec![
         ("pointermove", ListenerClosure::Pointer(move_cl)),
@@ -326,10 +326,12 @@ fn build_ctrl_wheel_pinch(
     }) as Box<dyn FnMut(web_sys::WheelEvent)>);
     let opts = web_sys::AddEventListenerOptions::new();
     opts.set_passive(false);
-    let _ = target.add_event_listener_with_callback_and_add_event_listener_options(
-        "wheel",
-        closure.as_ref().unchecked_ref(),
-        &opts,
+    drop(
+        target.add_event_listener_with_callback_and_add_event_listener_options(
+            "wheel",
+            closure.as_ref().unchecked_ref(),
+            &opts,
+        ),
     );
     closure
 }

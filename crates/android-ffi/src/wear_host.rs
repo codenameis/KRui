@@ -43,12 +43,17 @@ impl Default for WearHostConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WearRuntimeState {
+    display_mode: WearDisplayMode,
+    focused_node: Option<NodeId>,
+}
+
 /// Stateful Wear OS smartwatch coordinator attached alongside an [`crate::AndroidSession`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WearHostState {
     config: WearHostConfig,
-    display_mode: WearDisplayMode,
-    focused_node: Option<NodeId>,
+    runtime: WearRuntimeState,
 }
 
 impl WearHostState {
@@ -56,8 +61,10 @@ impl WearHostState {
     pub fn new(tree: &mut ViewTree, config: WearHostConfig) -> Self {
         let state = Self {
             config,
-            display_mode: WearDisplayMode::Active,
-            focused_node: None,
+            runtime: WearRuntimeState {
+                display_mode: WearDisplayMode::Active,
+                focused_node: None,
+            },
         };
         state.sync_tree_profile(tree);
         state
@@ -65,7 +72,7 @@ impl WearHostState {
 
     /// Returns the currently active [`WearDisplayMode`].
     pub const fn display_mode(&self) -> WearDisplayMode {
-        self.display_mode
+        self.runtime.display_mode
     }
 
     /// Returns the active [`WearRenderBackend`] preference.
@@ -76,7 +83,7 @@ impl WearHostState {
     /// Switches between [`WearDisplayMode::Active`] and [`WearDisplayMode::Ambient`], pausing
     /// animations and reducing root motion preference during ambient mode.
     pub fn set_display_mode(&mut self, tree: &mut ViewTree, mode: WearDisplayMode) {
-        self.display_mode = mode;
+        self.runtime.display_mode = mode;
         if self.config.pause_animations_in_ambient {
             tree.set_animations_paused(mode == WearDisplayMode::Ambient);
         }
@@ -92,7 +99,7 @@ impl WearHostState {
         candidates: &[FocusableCandidate],
     ) -> Option<NodeId> {
         if detent_delta == 0 || candidates.is_empty() {
-            return self.focused_node;
+            return self.runtime.focused_node;
         }
         let dir = if detent_delta > 0 {
             SpatialNavDirection::Next
@@ -100,12 +107,12 @@ impl WearHostState {
             SpatialNavDirection::Prev
         };
         let steps = detent_delta.unsigned_abs().min(32);
-        let mut cur = self.focused_node;
+        let mut cur = self.runtime.focused_node;
         for _ in 0..steps {
             if let Some(next_nid) = next_spatial_focus(candidates, cur, dir) {
                 cur = Some(next_nid);
                 if tree.set_focus_to_node(next_nid) {
-                    self.focused_node = Some(next_nid);
+                    self.runtime.focused_node = Some(next_nid);
                 }
             }
         }
@@ -121,7 +128,7 @@ impl WearHostState {
             tier,
             shape: DisplayShape::Round,
             color_depth: ColorDepthBits::Bpp24OrMore,
-            reduced_motion: self.display_mode == WearDisplayMode::Ambient,
+            reduced_motion: self.runtime.display_mode == WearDisplayMode::Ambient,
         });
         let tracking = match self.config.render_backend {
             WearRenderBackend::VulkanWgpu => DamageTrackingMode::DirtyFlagOnly,
@@ -144,13 +151,9 @@ mod tests {
         tree.create_compiled_node(
             None,
             "button",
-            None,
-            None,
+            krui_core::ElementAttrs::default(),
             CompiledStyle::default(),
-            true,
-            false,
-            false,
-            false,
+            krui_core::ElementRoleFlags::BUTTON,
         )
     }
 

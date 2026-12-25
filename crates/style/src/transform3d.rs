@@ -8,50 +8,98 @@ pub use algebra::TransformListRef;
 pub use polar::lerp_transform_list;
 
 use crate::affine::{fast_sin_cos_deg, Affine2};
+use crate::calc_len::{f32_eq_canonical, CalcLenRef};
 use crate::layout_rect::LayoutRect;
-use crate::standalone_transform::OriginAxis;
-use crate::transition_lerp::lerp_f32;
+use crate::origin_axis::OriginAxis;
 use std::ops::Mul;
 
-/// Single axis length supporting fixed pixels plus percentage of the element's border-box size.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
+#[inline]
+fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// Single axis length supporting fixed pixels, percentage, or non-linear `calc()` expressions.
+#[derive(Clone, Copy, Debug, Default)]
 pub struct TransformLength {
     pub px: f32,
     /// Percentage (`0.0..=100.0`, where `50.0` = `50%`).
     pub pct: f32,
+    /// Non-zero when backed by an interned non-linear `calc()`/`min()`/`max()`/`clamp()` expression.
+    pub calc: CalcLenRef,
 }
 
+impl PartialEq for TransformLength {
+    fn eq(&self, other: &Self) -> bool {
+        f32_eq_canonical(self.px, other.px)
+            && f32_eq_canonical(self.pct, other.pct)
+            && self.calc == other.calc
+    }
+}
+impl Eq for TransformLength {}
+
 impl TransformLength {
-    pub const ZERO: Self = Self { px: 0.0, pct: 0.0 };
+    pub const ZERO: Self = Self {
+        px: 0.0,
+        pct: 0.0,
+        calc: CalcLenRef(0),
+    };
 
     #[inline]
     pub const fn px(px: f32) -> Self {
-        Self { px, pct: 0.0 }
+        Self {
+            px,
+            pct: 0.0,
+            calc: CalcLenRef(0),
+        }
     }
 
     #[inline]
     pub const fn percent(pct: f32) -> Self {
-        Self { px: 0.0, pct }
+        Self {
+            px: 0.0,
+            pct,
+            calc: CalcLenRef(0),
+        }
+    }
+
+    #[inline]
+    pub const fn calc_expr(expr: CalcLenRef) -> Self {
+        Self {
+            px: 0.0,
+            pct: 0.0,
+            calc: expr,
+        }
     }
 
     #[inline]
     pub fn resolve(self, box_span: f32) -> f32 {
-        self.px + box_span * (self.pct * 0.01)
+        let v = if self.calc.0 != 0 {
+            self.calc.eval(box_span)
+        } else {
+            self.px + box_span * (self.pct * 0.01)
+        };
+        if v.is_finite() {
+            v
+        } else {
+            0.0
+        }
     }
 
     #[inline]
     pub fn lerp(self, other: Self, t: f32) -> Self {
+        if self.calc.0 != 0 || other.calc.0 != 0 {
+            return if t < 0.5 { self } else { other };
+        }
         Self {
             px: lerp_f32(self.px, other.px, t),
             pct: lerp_f32(self.pct, other.pct, t),
+            calc: CalcLenRef(0),
         }
     }
 }
 
 /// Ordered CSS Transform function atom evaluated sequentially around `transform-origin`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug)]
 pub enum TransformOp {
     Translate3d(TransformLength, TransformLength, f32),
     Scale3d(f32, f32, f32),
@@ -64,6 +112,42 @@ pub enum TransformOp {
     Matrix2d([f32; 6]),
     Matrix3d([f32; 16]),
 }
+
+impl PartialEq for TransformOp {
+    fn eq(&self, other: &Self) -> bool {
+        match (*self, *other) {
+            (Self::Translate3d(ax, ay, az), Self::Translate3d(bx, by, bz)) => {
+                ax == bx && ay == by && f32_eq_canonical(az, bz)
+            }
+            (Self::Scale3d(ax, ay, az), Self::Scale3d(bx, by, bz)) => {
+                f32_eq_canonical(ax, bx) && f32_eq_canonical(ay, by) && f32_eq_canonical(az, bz)
+            }
+            (Self::RotateZ(a), Self::RotateZ(b))
+            | (Self::RotateX(a), Self::RotateX(b))
+            | (Self::RotateY(a), Self::RotateY(b))
+            | (Self::Perspective(a), Self::Perspective(b)) => f32_eq_canonical(a, b),
+            (Self::Rotate3d(ax, ay, az, aa), Self::Rotate3d(bx, by, bz, ba)) => {
+                f32_eq_canonical(ax, bx)
+                    && f32_eq_canonical(ay, by)
+                    && f32_eq_canonical(az, bz)
+                    && f32_eq_canonical(aa, ba)
+            }
+            (Self::Skew(ax, ay), Self::Skew(bx, by)) => {
+                f32_eq_canonical(ax, bx) && f32_eq_canonical(ay, by)
+            }
+            (Self::Matrix2d(a), Self::Matrix2d(b)) => a
+                .iter()
+                .zip(b.iter())
+                .all(|(&x, &y)| f32_eq_canonical(x, y)),
+            (Self::Matrix3d(a), Self::Matrix3d(b)) => a
+                .iter()
+                .zip(b.iter())
+                .all(|(&x, &y)| f32_eq_canonical(x, y)),
+            _ => false,
+        }
+    }
+}
+impl Eq for TransformOp {}
 
 impl TransformOp {
     /// Returns an identity [`TransformOp`] of matching variant for `none <-> op` interpolation.
@@ -105,7 +189,6 @@ impl TransformOp {
 
 /// Column-major 4x4 transformation matrix (`[col0, col1, col2, col3]`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct Mat4(pub [f32; 16]);
 
 impl Default for Mat4 {
@@ -228,7 +311,7 @@ impl Mat4 {
     }
 
     pub const fn perspective(d: f32) -> Self {
-        if d <= 1e-3 {
+        if !(d > 1e-3 && d < f32::INFINITY) {
             return Self::IDENTITY;
         }
         Self([
@@ -260,19 +343,45 @@ impl Mat4 {
         ])
     }
 
-    /// Projects this 4x4 matrix onto 2D screen affine `[a, b, c, d, tx, ty]` at `z = 0`.
+    /// Projects this 4x4 matrix onto 2D screen affine `[a, b, c, d, tx, ty]` linearized at `(cx, cy)`.
+    #[inline]
+    pub fn to_affine2_projected_at(self, cx: f32, cy: f32) -> Affine2 {
+        let m = self.0;
+        let w = m[3] * cx + m[7] * cy + m[15];
+        if !(w.is_finite() && w.abs() > 1e-6) {
+            return Affine2::IDENTITY;
+        }
+        let px = (m[0] * cx + m[4] * cy + m[12]) / w;
+        let py = (m[1] * cx + m[5] * cy + m[13]) / w;
+        let a = (m[0] - px * m[3]) / w;
+        let b = (m[1] - py * m[3]) / w;
+        let c = (m[4] - px * m[7]) / w;
+        let d = (m[5] - py * m[7]) / w;
+        let out = Affine2 {
+            a,
+            b,
+            c,
+            d,
+            tx: px - a * cx - c * cy,
+            ty: py - b * cx - d * cy,
+        };
+        if out.a.is_finite()
+            && out.b.is_finite()
+            && out.c.is_finite()
+            && out.d.is_finite()
+            && out.tx.is_finite()
+            && out.ty.is_finite()
+        {
+            out
+        } else {
+            Affine2::IDENTITY
+        }
+    }
+
+    /// Projects this 4x4 matrix onto 2D screen affine `[a, b, c, d, tx, ty]` at `(0, 0)`.
     #[inline]
     pub fn to_affine2_projected(self) -> Affine2 {
-        let m = self.0;
-        let w = if m[15].abs() > 1e-6 { m[15] } else { 1.0 };
-        Affine2 {
-            a: m[0] / w,
-            b: m[1] / w,
-            c: m[4] / w,
-            d: m[5] / w,
-            tx: m[12] / w,
-            ty: m[13] / w,
-        }
+        self.to_affine2_projected_at(0.0, 0.0)
     }
 }
 

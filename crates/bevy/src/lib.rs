@@ -1,19 +1,28 @@
 //! # `krui-bevy`
 //!
-//! Optional Bevy 0.15 engine adapter crate sharing `wgpu 23` without polluting `krui-core`.
+//! Optional Bevy 0.15 ECS data bridge crate (`bevy_ecs` + `bevy_app`) decoupled from `bevy_render`.
 //!
-//! Provides two complementary integration modes:
-//! - **Mode A (`mode_a::BevyEditorViewportHost`)**: Host Bevy's 3D scene in a KRui editor shell via
-//!   an offscreen `wgpu::TextureView` (`ExternalTextureId`) + bidirectional ECS Inspector sync.
-//! - **Mode B (`mode_b::BevyInPassHudHost`)**: Inject KRui HUD overlays directly into Bevy's render
-//!   pass by sharing Bevy's `wgpu::Device` & `wgpu::Queue` (`krui-engine-host` + `LoadOp::Load`).
+//! KRui renders on `wgpu 31` independently of Bevy 0.15's bundled `wgpu 23`, so this crate does
+//! not link `bevy_render` or exchange raw Bevy `wgpu` handles. Instead it provides two host modes:
+//! - **Mode A (`mode_a::BevyEditorViewportHost`)**: Displays a host-supplied `wgpu 31` offscreen
+//!   `wgpu::TextureView` (`ExternalTextureId`) alongside a bidirectional ECS Inspector bridge.
+//! - **Mode B (`mode_b::BevyInPassHudHost`)**: Composites KRui HUD overlays directly onto a
+//!   host-owned `wgpu 31` `wgpu::Device` & `wgpu::Queue` (`krui-engine-host` + `LoadOp::Load`).
 //!
 //! Enable feature `bevy-ecs` for direct `bevy_ecs::world::World` + `bevy_app::Plugin` bindings.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
-    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::await_holding_lock,
+        clippy::await_holding_refcell_ref
+    )
 )]
 
 #[cfg(feature = "bevy-ecs")]

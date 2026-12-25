@@ -7,12 +7,9 @@ use krui_style::Color;
 /// High-density 2-column `(x, y)` buffer backed by contiguous parallel `Vec<f64>` storage.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct XyColumns {
-    /// Independent X coordinates (typically monotonic ascending timestamps or indices).
-    pub x: Vec<f64>,
-    /// Dependent Y values (`NaN` represents gaps / warm-up regions).
-    pub y: Vec<f64>,
-    /// Monotonically incremented revision counter whenever rows mutate.
-    pub revision: u64,
+    x: Vec<f64>,
+    y: Vec<f64>,
+    revision: u64,
 }
 
 impl XyColumns {
@@ -53,6 +50,21 @@ impl XyColumns {
         self.x.len().min(self.y.len())
     }
 
+    /// Equal-length slice of X coordinates.
+    pub fn x(&self) -> &[f64] {
+        &self.x[..self.len()]
+    }
+
+    /// Equal-length slice of Y values.
+    pub fn y(&self) -> &[f64] {
+        &self.y[..self.len()]
+    }
+
+    /// Monotonically incremented revision counter.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Returns `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -69,216 +81,8 @@ impl XyColumns {
     }
 }
 
-/// High-density financial OHLCV buffer stored as contiguous Structure-of-Arrays vectors.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct OhlcColumns {
-    /// Monotonic ascending timestamp / bar index vector.
-    pub time: Vec<f64>,
-    /// Bar open price.
-    pub open: Vec<f64>,
-    /// Bar high price.
-    pub high: Vec<f64>,
-    /// Bar low price.
-    pub low: Vec<f64>,
-    /// Bar close price.
-    pub close: Vec<f64>,
-    /// Traded volume.
-    pub volume: Vec<f64>,
-    /// Monotonically incremented revision counter whenever bars append or update.
-    pub revision: u64,
-}
-
-impl OhlcColumns {
-    /// Creates a length-consistent `OhlcColumns` buffer.
-    pub fn new(
-        mut time: Vec<f64>,
-        mut open: Vec<f64>,
-        mut high: Vec<f64>,
-        mut low: Vec<f64>,
-        mut close: Vec<f64>,
-        mut volume: Vec<f64>,
-    ) -> Self {
-        let len = [
-            time.len(),
-            open.len(),
-            high.len(),
-            low.len(),
-            close.len(),
-            volume.len(),
-        ]
-        .into_iter()
-        .min()
-        .unwrap_or(0);
-        time.truncate(len);
-        open.truncate(len);
-        high.truncate(len);
-        low.truncate(len);
-        close.truncate(len);
-        volume.truncate(len);
-        Self {
-            time,
-            open,
-            high,
-            low,
-            close,
-            volume,
-            revision: 1,
-        }
-    }
-
-    /// Appends a new completed or opening OHLCV bar.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Public OHLCV bar appender takes standard (time, O, H, L, C, volume) fields"
-    )]
-    pub fn append(&mut self, time: f64, open: f64, high: f64, low: f64, close: f64, volume: f64) {
-        self.time.push(time);
-        self.open.push(open);
-        self.high.push(high);
-        self.low.push(low);
-        self.close.push(close);
-        self.volume.push(volume);
-        self.revision = self.revision.wrapping_add(1);
-    }
-
-    /// Trims oldest bars in-place so at most `max_len` latest bars remain.
-    pub fn retain_latest(&mut self, max_len: usize) {
-        let mut trimmed = trim_to_max(&mut self.time, max_len);
-        trimmed |= trim_to_max(&mut self.open, max_len);
-        trimmed |= trim_to_max(&mut self.high, max_len);
-        trimmed |= trim_to_max(&mut self.low, max_len);
-        trimmed |= trim_to_max(&mut self.close, max_len);
-        trimmed |= trim_to_max(&mut self.volume, max_len);
-        if trimmed {
-            self.revision = self.revision.wrapping_add(1);
-        }
-    }
-
-    /// Updates the current open bar's `high`, `low`, `close`, and `volume` on a live market tick.
-    pub fn update_last(&mut self, price: f64, delta_volume: f64) {
-        let Some(last_c) = self.close.last_mut() else {
-            return;
-        };
-        *last_c = price;
-        if let Some(last_h) = self.high.last_mut() {
-            *last_h = last_h.max(price);
-        }
-        if let Some(last_l) = self.low.last_mut() {
-            *last_l = last_l.min(price);
-        }
-        if let Some(last_v) = self.volume.last_mut() {
-            *last_v = (*last_v + delta_volume).max(0.0);
-        }
-        self.revision = self.revision.wrapping_add(1);
-    }
-
-    /// Number of stored OHLC bars.
-    pub fn len(&self) -> usize {
-        [
-            self.time.len(),
-            self.open.len(),
-            self.high.len(),
-            self.low.len(),
-            self.close.len(),
-            self.volume.len(),
-        ]
-        .into_iter()
-        .min()
-        .unwrap_or(0)
-    }
-
-    /// Returns `true` when empty.
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// X-axis `[min_time, max_time]` domain.
-    pub fn x_bounds(&self) -> Option<Domain> {
-        slice_bounds(&self.time)
-    }
-
-    /// Price `[min_low, max_high]` across visible bar indices `range`.
-    pub fn price_bounds_in(&self, range: std::ops::Range<usize>) -> Option<(f64, f64)> {
-        let lo = slice_bounds_range(&self.low, range.clone())?.0;
-        let hi = slice_bounds_range(&self.high, range)?.1;
-        Some((lo, hi))
-    }
-
-    /// Volume `[0, max_volume]` across visible bar indices `range`.
-    pub fn volume_bounds_in(&self, range: std::ops::Range<usize>) -> Option<(f64, f64)> {
-        let (_, max_v) = slice_bounds_range(&self.volume, range)?;
-        Some((0.0, max_v.max(1.0)))
-    }
-}
-
-/// Columnar `[upper, lower]` envelope series (e.g., Bollinger Bands or confidence intervals).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct BandColumns {
-    /// X coordinates.
-    pub x: Vec<f64>,
-    /// Upper boundary values.
-    pub upper: Vec<f64>,
-    /// Lower boundary values.
-    pub lower: Vec<f64>,
-    /// Revision counter.
-    pub revision: u64,
-}
-
-impl BandColumns {
-    /// Creates a length-consistent `BandColumns` buffer.
-    pub fn new(mut x: Vec<f64>, mut upper: Vec<f64>, mut lower: Vec<f64>) -> Self {
-        let len = x.len().min(upper.len()).min(lower.len());
-        x.truncate(len);
-        upper.truncate(len);
-        lower.truncate(len);
-        Self {
-            x,
-            upper,
-            lower,
-            revision: 1,
-        }
-    }
-
-    /// Appends a single `(x, upper, lower)` sample in-place.
-    pub fn append(&mut self, x: f64, upper: f64, lower: f64) {
-        self.x.push(x);
-        self.upper.push(upper);
-        self.lower.push(lower);
-        self.revision = self.revision.wrapping_add(1);
-    }
-
-    /// Trims oldest band samples in-place so at most `max_len` latest points remain.
-    pub fn retain_latest(&mut self, max_len: usize) {
-        let mut trimmed = trim_to_max(&mut self.x, max_len);
-        trimmed |= trim_to_max(&mut self.upper, max_len);
-        trimmed |= trim_to_max(&mut self.lower, max_len);
-        if trimmed {
-            self.revision = self.revision.wrapping_add(1);
-        }
-    }
-
-    /// Number of band points.
-    pub fn len(&self) -> usize {
-        self.x.len().min(self.upper.len()).min(self.lower.len())
-    }
-
-    /// Returns `true` when empty.
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// X-axis domain.
-    pub fn x_bounds(&self) -> Option<Domain> {
-        slice_bounds(&self.x)
-    }
-
-    /// Combined `[min_lower, max_upper]` over `range`.
-    pub fn y_bounds_in(&self, range: std::ops::Range<usize>) -> Option<(f64, f64)> {
-        let lo = slice_bounds_range(&self.lower, range.clone())?.0;
-        let hi = slice_bounds_range(&self.upper, range)?.1;
-        Some((lo, hi))
-    }
-}
+mod ohlc_band;
+pub use self::ohlc_band::{BandColumns, OhlcColumns};
 
 /// Row-major matrix grid for heatmap series.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -411,12 +215,15 @@ impl ChartDataset {
     }
 }
 
-fn slice_bounds(slice: &[f64]) -> Option<Domain> {
+pub(super) fn slice_bounds(slice: &[f64]) -> Option<Domain> {
     let (lo, hi) = slice_bounds_range(slice, 0..slice.len())?;
     Some(Domain::normalized(lo, hi))
 }
 
-fn slice_bounds_range(slice: &[f64], range: std::ops::Range<usize>) -> Option<(f64, f64)> {
+pub(super) fn slice_bounds_range(
+    slice: &[f64],
+    range: std::ops::Range<usize>,
+) -> Option<(f64, f64)> {
     let end = range.end.min(slice.len());
     let start = range.start.min(end);
     let mut lo = f64::INFINITY;
@@ -430,7 +237,7 @@ fn slice_bounds_range(slice: &[f64], range: std::ops::Range<usize>) -> Option<(f
     (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
 }
 
-fn trim_to_max(vec: &mut Vec<f64>, max_len: usize) -> bool {
+pub(super) fn trim_to_max(vec: &mut Vec<f64>, max_len: usize) -> bool {
     if vec.len() > max_len {
         let excess = vec.len() - max_len;
         vec.drain(..excess);

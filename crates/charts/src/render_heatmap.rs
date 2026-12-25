@@ -1,8 +1,7 @@
 //! Categorical 2D heatmap rendering (`Vertical` and `Horizontal` X↔Y orientations).
 
 use crate::data::HeatmapGrid;
-use crate::pane::{ComputedChartLayout, PlotRenderTarget, ResolvedAxisLayout};
-use crate::scratch::RenderScratch;
+use crate::pane::{ComputedChartLayout, PaneRects, PlotRenderTarget, ResolvedAxisLayout};
 use crate::style::HeatmapStyle;
 use crate::theme::ChartTheme;
 use crate::tooltip::format_scalar_compact;
@@ -16,7 +15,6 @@ pub(crate) fn draw_heatmap(
     style: &HeatmapStyle,
     target: PlotRenderTarget<'_>,
     theme: &ChartTheme,
-    scratch: &mut RenderScratch,
 ) {
     let PlotRenderTarget {
         layout,
@@ -41,13 +39,13 @@ pub(crate) fn draw_heatmap(
         )
     };
 
-    scratch.rects.clear();
+    let mut rects = Vec::with_capacity(grid.rows.saturating_mul(grid.cols));
     for r in 0..grid.rows {
         for c in 0..grid.cols {
             let val = grid.values.get(r * grid.cols + c).copied().unwrap_or(0.0);
             let t = ((val - lo) / span).clamp(0.0, 1.0) as f32;
-            let [cx, cy] = heatmap_cell_center(r, c, layout, ax);
-            scratch.rects.push(BatchRect {
+            let [cx, cy] = heatmap_cell_center(r, c, layout, pane, ax);
+            rects.push(BatchRect {
                 x: cx - cell_w * 0.5,
                 y: cy - cell_h * 0.5,
                 w: cell_w,
@@ -56,24 +54,33 @@ pub(crate) fn draw_heatmap(
             });
         }
     }
-    ctx.fill_rects_batch(std::mem::take(&mut scratch.rects));
-    draw_heatmap_cell_labels(ctx, grid, style, (layout, ax), (cell_w, cell_h), theme);
+    ctx.fill_rects_batch(rects);
+    draw_heatmap_cell_labels(
+        ctx,
+        grid,
+        style,
+        (layout, pane, ax),
+        (cell_w, cell_h),
+        theme,
+    );
 }
 
 fn heatmap_cell_center(
     row: usize,
     col: usize,
     layout: &ComputedChartLayout,
+    pane: &PaneRects,
     ax: &ResolvedAxisLayout,
 ) -> [f32; 2] {
+    let x_range = layout.domain_range_for_pane(pane);
     if layout.orientation.is_horizontal() {
         [
             ax.scale.to_px(row as f64, ax.y_range),
-            layout.x_scale.to_px(col as f64, layout.x_range),
+            layout.x_scale.to_px(col as f64, x_range),
         ]
     } else {
         [
-            layout.x_scale.to_px(col as f64, layout.x_range),
+            layout.x_scale.to_px(col as f64, x_range),
             ax.scale.to_px(row as f64, ax.y_range),
         ]
     }
@@ -83,7 +90,7 @@ fn draw_heatmap_cell_labels(
     ctx: &mut CanvasContext2D,
     grid: &HeatmapGrid,
     style: &HeatmapStyle,
-    (layout, ax): (&ComputedChartLayout, &ResolvedAxisLayout),
+    (layout, pane, ax): (&ComputedChartLayout, &PaneRects, &ResolvedAxisLayout),
     (cell_w, cell_h): (f32, f32),
     theme: &ChartTheme,
 ) {
@@ -93,14 +100,12 @@ fn draw_heatmap_cell_labels(
     for r in 0..grid.rows {
         for c in 0..grid.cols {
             let val = grid.values.get(r * grid.cols + c).copied().unwrap_or(0.0);
-            let [cx, cy] = heatmap_cell_center(r, c, layout, ax);
+            let [cx, cy] = heatmap_cell_center(r, c, layout, pane, ax);
             let txt = format_scalar_compact(val);
             ctx.draw_text_styled(
                 &txt,
-                cx,
-                cy - 5.5,
-                10.0,
-                600,
+                [cx, cy - 5.5],
+                (10.0, 600),
                 theme.surface.foreground,
                 CanvasTextAlign::Center,
             );

@@ -9,11 +9,33 @@ use std::ops::Range;
 /// Returns the visible slice range `start..end` for sorted X values using `slice::partition_point`,
 /// padded by 1 neighbor on each side so lines & bars never clip artificially at plot borders.
 pub fn visible_index_range(xs: &[f64], min_x: f64, max_x: f64) -> Range<usize> {
-    if xs.is_empty() {
+    if xs.is_empty() || !min_x.is_finite() || !max_x.is_finite() {
         return 0..0;
     }
     let lo = min_x.min(max_x);
     let hi = min_x.max(max_x);
+    let has_non_finite = xs.first().is_some_and(|v| !v.is_finite())
+        || xs.last().is_some_and(|v| !v.is_finite())
+        || xs.get(xs.len() / 2).is_some_and(|v| !v.is_finite())
+        || xs
+            .windows(2)
+            .any(|w| !(w[0].is_finite() && w[1].is_finite() && w[0] <= w[1]));
+    if has_non_finite {
+        let mut first = None;
+        let mut last = 0_usize;
+        for (i, &v) in xs.iter().enumerate() {
+            if v.is_finite() && v >= lo && v <= hi {
+                if first.is_none() {
+                    first = Some(i);
+                }
+                last = i;
+            }
+        }
+        return match first {
+            Some(f) => f.saturating_sub(1)..last.saturating_add(2).min(xs.len()),
+            None => 0..0,
+        };
+    }
     let start = xs.partition_point(|&v| v < lo).saturating_sub(1);
     let end = xs
         .partition_point(|&v| v <= hi)
@@ -45,7 +67,9 @@ pub fn decimate_xy_to_scratch(
     let mut run_start = scratch.points.len();
     let mut prev_bucket = usize::MAX;
     for idx in vis {
-        let (x, y) = (xs[idx], ys[idx]);
+        let (Some(&x), Some(&y)) = (xs.get(idx), ys.get(idx)) else {
+            continue;
+        };
         if !x.is_finite() || !y.is_finite() {
             flush_minmax_bucket(active.take(), scratch);
             close_poly_run(scratch, &mut run_start);
@@ -210,7 +234,7 @@ pub fn decimate_ohlc_buckets(
 
     let mut prev_ha: Option<(f64, f64)> = if kind == CandleKind::HeikinAshi && vis.start > 0 {
         let p = vis.start - 1;
-        Some((ohlc.open[p], ohlc.close[p]))
+        Some((ohlc.open()[p], ohlc.close()[p]))
     } else {
         None
     };
@@ -229,11 +253,11 @@ pub fn decimate_ohlc_buckets(
     let bw = (bucket_span_px * ratio).max(1.5);
     let mut cur_bucket = usize::MAX;
     for i in vis {
-        let px = x_scale.to_px(ohlc.time[i], x_range);
+        let px = x_scale.to_px(ohlc.time()[i], x_range);
         let b = (((px - x_range.start) / bucket_span_px).floor() as isize)
             .clamp(0, max_bars as isize) as usize;
         let (o, h, l, c) = resolve_ohlc_bar(ohlc, i, kind, &mut prev_ha);
-        let v = ohlc.volume[i];
+        let v = ohlc.volume()[i];
         if b != cur_bucket || out.is_empty() {
             cur_bucket = b;
             let center_x = x_range.start + (b as f32 + 0.5) * bucket_span_px;
@@ -273,8 +297,8 @@ fn emit_unmerged_ohlc(
 ) {
     let OhlcWindow { ohlc, vis, kind } = win;
     let slot_px = if vis.len() >= 2 {
-        let x0 = x_scale.to_px(ohlc.time[vis.start], x_range);
-        let x1 = x_scale.to_px(ohlc.time[vis.start + 1], x_range);
+        let x0 = x_scale.to_px(ohlc.time()[vis.start], x_range);
+        let x1 = x_scale.to_px(ohlc.time()[vis.start + 1], x_range);
         (x1 - x0).abs().clamp(2.5, 28.0)
     } else {
         (plot_w * 0.25).clamp(4.0, 24.0)
@@ -283,13 +307,13 @@ fn emit_unmerged_ohlc(
     for i in vis {
         let (o, h, l, c) = resolve_ohlc_bar(ohlc, i, kind, prev_ha);
         out.push(MergedOhlc {
-            x_px: x_scale.to_px(ohlc.time[i], x_range),
+            x_px: x_scale.to_px(ohlc.time()[i], x_range),
             width_px: bw,
             open: o,
             high: h,
             low: l,
             close: c,
-            volume: ohlc.volume[i],
+            volume: ohlc.volume()[i],
             first_index: i,
             last_index: i,
         });
@@ -303,18 +327,21 @@ fn resolve_ohlc_bar(
     prev_ha: &mut Option<(f64, f64)>,
 ) -> (f64, f64, f64, f64) {
     let (o, h, l, c) = (
-        ohlc.open[idx],
-        ohlc.high[idx],
-        ohlc.low[idx],
-        ohlc.close[idx],
+        ohlc.open()[idx],
+        ohlc.high()[idx],
+        ohlc.low()[idx],
+        ohlc.close()[idx],
     );
     if kind != CandleKind::HeikinAshi {
         return (o, h, l, c);
     }
+    if !(o.is_finite() && h.is_finite() && l.is_finite() && c.is_finite()) {
+        return (f64::NAN, f64::NAN, f64::NAN, f64::NAN);
+    }
     let ha_close = 0.25 * (o + h + l + c);
     let ha_open = match *prev_ha {
-        Some((po, pc)) => 0.5 * (po + pc),
-        None => 0.5 * (o + c),
+        Some((po, pc)) if po.is_finite() && pc.is_finite() => 0.5 * (po + pc),
+        _ => 0.5 * (o + c),
     };
     *prev_ha = Some((ha_open, ha_close));
     (

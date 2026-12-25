@@ -65,18 +65,19 @@ impl WebDomTree {
         let anchor = self.inner.borrow_mut().backend.create_comment("for");
         self.record_created_node(anchor, parent, false, None);
         self.inner.borrow_mut().backend.append_child(parent, anchor);
-        self.attach_for_to_anchor(parent, anchor, list_fn, key_fn, body_fn, empty_fn)
+        self.attach_for_to_anchor(
+            AnchorTarget::new(parent, anchor),
+            list_fn,
+            key_fn,
+            body_fn,
+            empty_fn,
+        )
     }
 
     /// Reconciles keyed `<for>` children before `anchor` preserving DOM node identity and focus.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Public macro-codegen mounter takes explicit closures matching ViewTree surface"
-    )]
     pub fn attach_for_to_anchor<T, K>(
         &mut self,
-        parent: Option<DomNodeId>,
-        anchor: DomNodeId,
+        target: AnchorTarget<DomNodeId>,
         list_fn: impl Fn() -> Vec<T> + 'static,
         key_fn: impl Fn(&T) -> K + 'static,
         body_fn: impl Fn(&mut Self, Option<DomNodeId>, Signal<T>) -> Vec<DomNodeId> + 'static,
@@ -86,14 +87,17 @@ impl WebDomTree {
         T: Clone + 'static,
         K: Eq + Clone + 'static,
     {
+        let anchor = target.anchor;
         let tree = self.clone();
         let body_rc = Rc::new(body_fn);
         let state = Rc::new(RefCell::new(ForListState::<T, K, DomNodeId>::new()));
         install_for_cleanup(self, anchor, &state);
         let parent_scope = Scope::current();
-        let target = AnchorTarget::new(parent, anchor);
-        let _effect = Effect::new(move || {
+        let effect = Effect::new(move || {
             let items = list_fn();
+            if !tree.has_node(anchor) {
+                return;
+            }
             untracked(|| {
                 parent_scope.run(|| {
                     let mut tree_mut = tree.clone();
@@ -116,20 +120,19 @@ impl WebDomTree {
                 });
             });
         });
+        self.track_node_effect(anchor, effect);
         anchor
     }
 
     /// Mounts a slice-borrowing keyed `<for>` list directly under `parent`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Public macro-codegen mounter takes explicit closures matching ViewTree surface"
-    )]
     pub fn mount_for_sliced<T, K>(
         &mut self,
         parent: Option<DomNodeId>,
         with_items: impl Fn(&mut dyn FnMut(&[T])) + 'static,
-        key_fn: impl Fn(&T) -> K + 'static,
-        eq_fn: impl Fn(&T, &T) -> bool + 'static,
+        key_eq: (
+            impl Fn(&T) -> K + 'static,
+            impl Fn(&T, &T) -> bool + 'static,
+        ),
         body_fn: impl Fn(&mut Self, Option<DomNodeId>, Signal<T>) -> Vec<DomNodeId> + 'static,
         empty_fn: Option<WebBranchMountFn>,
     ) -> DomNodeId
@@ -141,22 +144,23 @@ impl WebDomTree {
         self.record_created_node(anchor, parent, false, None);
         self.inner.borrow_mut().backend.append_child(parent, anchor);
         self.attach_for_sliced_to_anchor(
-            parent, anchor, with_items, key_fn, eq_fn, body_fn, empty_fn,
+            AnchorTarget::new(parent, anchor),
+            with_items,
+            key_eq,
+            body_fn,
+            empty_fn,
         )
     }
 
     /// Attaches slice-borrowing keyed `<for>` reconciliation before `anchor`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Public mounter takes explicit closures without intermediate wrapper"
-    )]
     pub fn attach_for_sliced_to_anchor<T, K>(
         &mut self,
-        parent: Option<DomNodeId>,
-        anchor: DomNodeId,
+        target: AnchorTarget<DomNodeId>,
         with_items: impl Fn(&mut dyn FnMut(&[T])) + 'static,
-        key_fn: impl Fn(&T) -> K + 'static,
-        eq_fn: impl Fn(&T, &T) -> bool + 'static,
+        (key_fn, eq_fn): (
+            impl Fn(&T) -> K + 'static,
+            impl Fn(&T, &T) -> bool + 'static,
+        ),
         body_fn: impl Fn(&mut Self, Option<DomNodeId>, Signal<T>) -> Vec<DomNodeId> + 'static,
         empty_fn: Option<WebBranchMountFn>,
     ) -> DomNodeId
@@ -164,13 +168,16 @@ impl WebDomTree {
         T: Clone + 'static,
         K: Eq + Hash + Clone + 'static,
     {
+        let anchor = target.anchor;
         let tree = self.clone();
         let body_rc = Rc::new(body_fn);
         let state = Rc::new(RefCell::new(ForListState::<T, K, DomNodeId>::new()));
         install_for_cleanup(self, anchor, &state);
         let parent_scope = Scope::current();
-        let target = AnchorTarget::new(parent, anchor);
-        let _effect = Effect::new(move || {
+        let effect = Effect::new(move || {
+            if !tree.has_node(anchor) {
+                return;
+            }
             let mut plan = SlicedForPlan::noop();
             with_items(&mut |items: &[T]| {
                 plan =
@@ -203,6 +210,7 @@ impl WebDomTree {
                 });
             });
         });
+        self.track_node_effect(anchor, effect);
         anchor
     }
 }

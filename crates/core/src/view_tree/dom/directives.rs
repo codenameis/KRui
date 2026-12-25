@@ -24,7 +24,7 @@ pub type ElementHandle = DirectiveContext;
 /// Autoref probe unwrapping reactive `Signal`/`Computed`/`Resource` options or cloning plain values.
 pub struct DirectiveArgProbe<'a, T: ?Sized>(pub &'a T);
 
-impl<T: Clone + 'static> DirectiveArgProbe<'_, Signal<T>> {
+impl<T: Clone + Default + 'static> DirectiveArgProbe<'_, Signal<T>> {
     /// Reads and tracks `Signal<T>` inside reactive `use:*` directive bindings.
     #[inline]
     pub fn eval_directive_arg(&self) -> T {
@@ -32,7 +32,7 @@ impl<T: Clone + 'static> DirectiveArgProbe<'_, Signal<T>> {
     }
 }
 
-impl<T: Clone + 'static> DirectiveArgProbe<'_, Computed<T>> {
+impl<T: Clone + Default + 'static> DirectiveArgProbe<'_, Computed<T>> {
     /// Reads and tracks `Computed<T>` inside reactive `use:*` directive bindings.
     #[inline]
     pub fn eval_directive_arg(&self) -> T {

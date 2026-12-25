@@ -1,14 +1,19 @@
 //! Core retained node types (`NodeId`, `ElementNode`, `ViewFragment`, `ClickBinding`).
 
+mod roles_and_cursor;
+
+pub(crate) use self::roles_and_cursor::{is_node_text_selectable, resolve_tag_semantic_role};
+pub use self::roles_and_cursor::{
+    ElementAttrs, ElementRoleFlags, FocusOrigin, HoveredCursorKind, ViewFragment,
+};
+use crate::view_tree::dom_components::NodeFlags;
 pub(crate) use crate::view_tree::grapheme::{
     byte_to_char_idx, char_to_byte_idx, delete_active_selection_in_node, next_grapheme_char_idx,
     prev_grapheme_char_idx, snap_char_to_grapheme_boundary, sync_node_text_context,
 };
-use crate::view_tree::sparse_tables::NodeFlags;
-use crate::view_tree::ViewTree;
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
-use krui_style::{CompiledStyle, TextStyle, UserSelect};
+use krui_style::{CompiledStyle, TextStyle};
 use krui_text::ShapedTextLayout;
 pub use krui_ui_types::{ClickBinding, ClickTarget, InputTarget};
 use std::hash::{Hash, Hasher};
@@ -103,129 +108,16 @@ impl NodeId {
     }
 }
 
-/// OS mouse cursor shape hint based on CSS `cursor` and hovered widget semantics.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum HoveredCursorKind {
-    #[default]
-    Default,
-    None,
-    Pointer,
-    Text,
-    Crosshair,
-    Move,
-    Grab,
-    Grabbing,
-    EwResize,
-    NsResize,
-    NeswResize,
-    NwseResize,
-    ColResize,
-    RowResize,
-    NotAllowed,
-    Wait,
-    Progress,
-    ZoomIn,
-    ZoomOut,
-    Help,
-    Copy,
-    Alias,
-    Cell,
-    AllScroll,
-}
-
-impl HoveredCursorKind {
-    /// Maps an explicit CSS `CursorStyle` (`!= Auto`) to [`HoveredCursorKind`].
-    #[must_use]
-    pub const fn from_css_cursor(cursor: krui_style::CursorStyle) -> Option<Self> {
-        use krui_style::CursorStyle as C;
-        Some(match cursor {
-            C::Auto => return None,
-            C::Default => Self::Default,
-            C::None => Self::None,
-            C::Pointer => Self::Pointer,
-            C::Text => Self::Text,
-            C::Crosshair => Self::Crosshair,
-            C::Move => Self::Move,
-            C::Grab => Self::Grab,
-            C::Grabbing => Self::Grabbing,
-            C::EwResize => Self::EwResize,
-            C::NsResize => Self::NsResize,
-            C::NeswResize => Self::NeswResize,
-            C::NwseResize => Self::NwseResize,
-            C::ColResize => Self::ColResize,
-            C::RowResize => Self::RowResize,
-            C::NotAllowed => Self::NotAllowed,
-            C::Wait => Self::Wait,
-            C::Progress => Self::Progress,
-            C::ZoomIn => Self::ZoomIn,
-            C::ZoomOut => Self::ZoomOut,
-            C::Help => Self::Help,
-            C::Copy => Self::Copy,
-            C::Alias => Self::Alias,
-            C::Cell => Self::Cell,
-            C::AllScroll => Self::AllScroll,
-        })
-    }
-}
-
-type OnceFragmentFn = Box<dyn FnOnce(&mut ViewTree, Option<NodeId>) -> Vec<NodeId>>;
-type RepeatableFragmentFn = std::rc::Rc<dyn Fn(&mut ViewTree, Option<NodeId>) -> Vec<NodeId>>;
-
-enum FragmentMountInner {
-    Once(OnceFragmentFn),
-    Repeatable(RepeatableFragmentFn),
-}
-
-/// Composable view fragment returned by `krui! { ... }` and widget builders.
-pub struct ViewFragment {
-    mount_fn: FragmentMountInner,
-}
-
-impl ViewFragment {
-    /// Creates a one-shot `ViewFragment` from an `FnOnce` mount closure.
-    pub fn new(
-        mount_fn: impl FnOnce(&mut ViewTree, Option<NodeId>) -> Vec<NodeId> + 'static,
-    ) -> Self {
-        Self {
-            mount_fn: FragmentMountInner::Once(Box::new(mount_fn)),
-        }
-    }
-
-    /// Creates a reusable Keep-Alive `ViewFragment` from an `Fn` mount closure (`RouterOutlet` remounts).
-    pub fn repeatable(
-        mount_fn: impl Fn(&mut ViewTree, Option<NodeId>) -> Vec<NodeId> + 'static,
-    ) -> Self {
-        Self {
-            mount_fn: FragmentMountInner::Repeatable(std::rc::Rc::new(mount_fn)),
-        }
-    }
-
-    /// Returns `true` when this fragment can be remounted across Keep-Alive navigation without
-    /// re-running setup code.
-    #[must_use]
-    pub fn is_repeatable(&self) -> bool {
-        matches!(self.mount_fn, FragmentMountInner::Repeatable(_))
-    }
-
-    /// Mounts this fragment into `tree` under `parent`.
-    pub fn mount(self, tree: &mut ViewTree, parent: Option<NodeId>) -> Vec<NodeId> {
-        match self.mount_fn {
-            FragmentMountInner::Once(f) => f(tree, parent),
-            FragmentMountInner::Repeatable(f) => f(tree, parent),
-        }
-    }
-
-    /// Remounts a `Repeatable` fragment without consuming `self`; returns `None` for one-shot fragments.
-    pub fn mount_retained(
-        &self,
-        tree: &mut ViewTree,
-        parent: Option<NodeId>,
-    ) -> Option<Vec<NodeId>> {
-        match &self.mount_fn {
-            FragmentMountInner::Once(_) => None,
-            FragmentMountInner::Repeatable(f) => Some(f(tree, parent)),
-        }
-    }
+/// Parameters for allocating a retained [`ElementNode`] without wide positional argument lists.
+pub(crate) struct ElementNodeInit {
+    pub(crate) id: NodeId,
+    pub(crate) parent: Option<NodeId>,
+    pub(crate) tag: &'static str,
+    pub(crate) element_id: Option<String>,
+    pub(crate) role: SemanticRole,
+    pub(crate) is_secret: bool,
+    pub(crate) taffy_node: krui_layout::LayoutNodeId,
+    pub(crate) style: Rc<CompiledStyle>,
 }
 
 /// Lean retained DOM element slot. Editing, form control, listener, scroll, canvas, and
@@ -250,20 +142,17 @@ pub(crate) struct ElementNode {
 }
 
 impl ElementNode {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal helper takes explicit parameters without wrapper struct"
-    )]
-    pub(crate) fn new_element(
-        id: NodeId,
-        parent: Option<NodeId>,
-        tag: &'static str,
-        element_id: Option<String>,
-        role: SemanticRole,
-        is_secret: bool,
-        taffy_node: krui_layout::LayoutNodeId,
-        style: Rc<CompiledStyle>,
-    ) -> Self {
+    pub(crate) fn new_element(init: ElementNodeInit) -> Self {
+        let ElementNodeInit {
+            id,
+            parent,
+            tag,
+            element_id,
+            role,
+            is_secret,
+            taffy_node,
+            style,
+        } = init;
         let mut flags = NodeFlags::default();
         flags.set(NodeFlags::ALIVE, true);
         flags.set(NodeFlags::IS_SECRET, is_secret);
@@ -506,54 +395,36 @@ impl ElementNode {
     }
 }
 
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "Tag semantic role classifier maps independent HTML tag boolean flags from static IR"
-)]
-pub(crate) fn resolve_tag_semantic_role(
-    tag: &'static str,
-    is_button: bool,
-    is_input: bool,
-    is_canvas: bool,
-    is_secret: bool,
-) -> SemanticRole {
-    if is_secret {
-        SemanticRole::PasswordInput
-    } else if is_input {
-        SemanticRole::TextInput
-    } else if is_button {
-        SemanticRole::Button
-    } else if is_canvas {
-        SemanticRole::Canvas
-    } else {
-        match tag {
-            "textarea" => SemanticRole::MultilineTextInput,
-            "form" => SemanticRole::Form,
-            "select" => SemanticRole::ComboBox,
-            "a" => SemanticRole::Link,
-            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => SemanticRole::Heading,
-            "span" | "p" | "label" | "b" | "strong" | "em" | "code" => SemanticRole::Label,
-            "ul" => SemanticRole::List,
-            "li" => SemanticRole::ListItem,
-            _ => SemanticRole::GenericContainer,
-        }
+/// Inserts, updates, or removes a raw lowercase HTML attribute in `pseudo_pointer` storage.
+/// Returns `true` iff the stored attributes changed.
+pub(crate) fn upsert_raw_node_attr(
+    inner: &mut crate::view_tree::ViewTreeInner,
+    node_id: NodeId,
+    key: &str,
+    value: Option<String>,
+) -> bool {
+    if inner.node(node_id).is_none() {
+        return false;
     }
-}
-
-/// Origin of the current focus assignment (`Keyboard` triggers `:focus-visible`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum FocusOrigin {
-    #[default]
-    Programmatic,
-    Pointer,
-    Keyboard,
-}
-
-pub(crate) fn is_node_text_selectable(node: &ElementNode) -> bool {
-    match node.style.paint.user_select {
-        UserSelect::None => false,
-        UserSelect::Text | UserSelect::All => true,
-        UserSelect::Auto => node.role.is_text_editable(),
+    if let Some(val) = value {
+        let entry = inner.ensure_pseudo_pointer(node_id);
+        if let Some(slot) = entry.attrs.iter_mut().find(|(k, _)| k == key) {
+            if slot.1 == val {
+                false
+            } else {
+                slot.1 = val;
+                true
+            }
+        } else {
+            entry.attrs.push((key.to_string(), val));
+            true
+        }
+    } else if let Some(entry) = inner.dom.pseudo_pointer_mut(node_id) {
+        let before_len = entry.attrs.len();
+        entry.attrs.retain(|(k, _)| k != key);
+        entry.attrs.len() != before_len
+    } else {
+        false
     }
 }
 

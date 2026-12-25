@@ -1,28 +1,16 @@
 //! Safe Android lifecycle session (`AndroidSession`) and handle table (zero `unsafe`).
 
+mod ime_ops;
+
 use crate::ime_bridge::{
-    composing_cursor_bytes, compute_utf8_delete_surrounding, editor_action_from_android_code,
     input_kind_to_android_code, touch_phase_from_android_action, AndroidTextInputHost,
 };
-use crate::preview_client::AndroidPreviewBridge;
-use krui_core::{
-    utf16_to_utf8_range, GpuResourceLimits, ImeEvent, RenderBackendPreference, ViewTree,
-    ViewportInsets,
-};
+use krui_core::{GpuResourceLimits, RenderBackendPreference, ViewTree, ViewportInsets};
 use krui_renderer::AdaptiveRenderer;
 use krui_signals::{poll_async_tasks, FrameClock, ReactiveSession};
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicI64, Ordering};
-
-static NEXT_SESSION_ID: AtomicI64 = AtomicI64::new(1);
-
-thread_local! {
-    static SESSIONS: RefCell<HashMap<i64, AndroidSession>> = RefCell::new(HashMap::new());
-}
 
 /// Complete Android-hosted KRui session owning an isolated `ReactiveSession`, `ViewTree`,
-/// `FrameClock`, recoverable `AdaptiveRenderer`, `AndroidTextInputHost`, and optional TCP preview.
+/// `FrameClock`, recoverable `AdaptiveRenderer`, and `AndroidTextInputHost`.
 pub struct AndroidSession {
     /// Isolated reactive runtime owning all signals, effects, and async tasks for this session.
     pub reactive_session: ReactiveSession,
@@ -34,13 +22,13 @@ pub struct AndroidSession {
     pub renderer: Option<AdaptiveRenderer>,
     /// Safe state mirror implementing `TextInputHost` for `KruiView.kt`.
     pub ime_host: AndroidTextInputHost,
-    preview: AndroidPreviewBridge,
     prefer_gpu: bool,
     scale_factor: f32,
     logical_width: u32,
     logical_height: u32,
     insets: ViewportInsets,
     surface_alive: bool,
+    preview_address: Option<String>,
     argb_scratch: Vec<i32>,
 }
 
@@ -70,13 +58,13 @@ impl AndroidSession {
             clock,
             renderer: Some(renderer),
             ime_host,
-            preview: AndroidPreviewBridge::default(),
             prefer_gpu,
             scale_factor: scale,
             logical_width,
             logical_height,
             insets: ViewportInsets::default(),
             surface_alive: true,
+            preview_address: None,
             argb_scratch: Vec::new(),
         }
     }
@@ -114,6 +102,7 @@ impl AndroidSession {
             self.renderer = Some(renderer);
         }
         self.reactive_session.enter(|| {
+            let _ = tree.sync_viewport_and_media(w as f32, h as f32);
             tree.set_viewport_insets(insets, h as f32);
             tree.sync_text_input_host(ime_host);
         });
@@ -124,10 +113,11 @@ impl AndroidSession {
     /// Updates logical size when Android `SurfaceHolder.surfaceChanged` fires.
     pub fn on_surface_resized(&mut self, width_px: u32, height_px: u32, scale_factor: f32) -> bool {
         self.update_dimensions(width_px, height_px, scale_factor);
-        let (h, insets) = (self.logical_height, self.insets);
+        let (w, h, insets) = (self.logical_width, self.logical_height, self.insets);
         let tree = &mut self.tree;
         let ime_host = &mut self.ime_host;
         self.reactive_session.enter(|| {
+            let _ = tree.sync_viewport_and_media(w as f32, h as f32);
             tree.set_viewport_insets(insets, h as f32);
             tree.sync_text_input_host(ime_host);
         });
@@ -152,11 +142,11 @@ impl AndroidSession {
     ) -> bool {
         let s = self.scale_factor.max(1.0);
         self.insets = ViewportInsets {
-            top: (top_px.max(0.0)) / s,
-            right: (right_px.max(0.0)) / s,
-            bottom: (bottom_px.max(0.0)) / s,
-            left: (left_px.max(0.0)) / s,
-            ime_bottom: (ime_bottom_px.max(0.0)) / s,
+            top: sanitize_non_negative_px(top_px) / s,
+            right: sanitize_non_negative_px(right_px) / s,
+            bottom: sanitize_non_negative_px(bottom_px) / s,
+            left: sanitize_non_negative_px(left_px) / s,
+            ime_bottom: sanitize_non_negative_px(ime_bottom_px) / s,
         };
         let (h, insets) = (self.logical_height as f32, self.insets);
         let tree = &mut self.tree;
@@ -180,32 +170,46 @@ impl AndroidSession {
         let Some(phase) = touch_phase_from_android_action(action_masked) else {
             return false;
         };
+        if !x_px.is_finite() || !y_px.is_finite() {
+            return false;
+        }
         let s = self.scale_factor.max(1.0);
         let lx = x_px / s;
         let ly = y_px / s;
+        let dt = if dt_seconds.is_finite() {
+            dt_seconds.max(0.0)
+        } else {
+            0.0
+        };
         let tree = &mut self.tree;
         let clock = &mut self.clock;
         let ime_host = &mut self.ime_host;
         self.reactive_session.enter(|| {
-            let handled = tree.dispatch_touch(clock, pointer_id, phase, lx, ly, dt_seconds);
+            let handled = tree.dispatch_touch(clock, pointer_id, phase, (lx, ly), dt);
             tree.sync_text_input_host(ime_host);
             handled
         })
     }
 
-    /// Advances async tasks, live TCP preview, animations, layout, and rendering for one frame.
+    /// Advances async tasks, animations, layout, and rendering for one frame.
     pub fn step_frame(&mut self, dt_seconds: f32) -> bool {
         let (w, h) = (self.logical_width, self.logical_height);
         let tree = &mut self.tree;
         let clock = &mut self.clock;
-        let preview = &mut self.preview;
         let renderer = &mut self.renderer;
         let ime_host = &mut self.ime_host;
         self.reactive_session.enter(|| {
             let _ = poll_async_tasks();
-            let _ = preview.poll(tree);
+            let dt = if dt_seconds.is_finite() {
+                dt_seconds.clamp(0.0001, 0.05)
+            } else {
+                1.0 / 60.0
+            };
             if clock.has_active_animations() {
-                let _ = clock.tick(dt_seconds.clamp(0.0001, 0.05));
+                let _ = clock.tick(dt);
+            }
+            if tree.has_active_transitions() {
+                let _ = tree.tick_transitions(dt);
             }
             let (scene, _) = tree.build_paint_scene(w, h);
             if let Some(r) = renderer.as_mut() {
@@ -216,15 +220,13 @@ impl AndroidSession {
         })
     }
 
-    /// Polls async work and preview commands and reports whether another frame needs scheduling.
+    /// Polls async work and reports whether another frame needs scheduling.
     pub fn poll_needs_frame(&mut self) -> bool {
-        let tree = &mut self.tree;
+        let tree = &self.tree;
         let clock = &self.clock;
-        let preview = &mut self.preview;
         self.reactive_session.enter(|| {
             let _ = poll_async_tasks();
-            let _ = preview.poll(tree);
-            tree.is_paint_dirty() || clock.has_active_animations()
+            tree.is_paint_dirty() || clock.has_active_animations() || tree.has_active_transitions()
         })
     }
 
@@ -290,94 +292,6 @@ impl AndroidSession {
         Some(f(w, h, &self.argb_scratch))
     }
 
-    /// Dispatches Android `InputConnection.setComposingText(text, newCursorPosition)`.
-    pub fn set_composing_text(&mut self, text: &str, new_cursor_pos: i32) -> bool {
-        let cursor = composing_cursor_bytes(text, new_cursor_pos);
-        self.dispatch_ime_synced(ImeEvent::SetComposing {
-            text: text.to_string(),
-            cursor,
-        })
-    }
-
-    /// Dispatches Android `InputConnection.commitText(text, newCursorPosition)`.
-    pub fn commit_text(&mut self, text: &str, _new_cursor_pos: i32) -> bool {
-        self.dispatch_ime_synced(ImeEvent::Commit(text.to_string()))
-    }
-
-    /// Dispatches `InputConnection.deleteSurroundingText` using UTF-16 code-unit lengths.
-    pub fn delete_surrounding_text_utf16(&mut self, before_u16: i32, after_u16: i32) -> bool {
-        let tree = &mut self.tree;
-        let ime_host = &mut self.ime_host;
-        self.reactive_session.enter(|| {
-            if tree.has_active_ime_preedit() {
-                let _ = tree.ime_finish_composing();
-            }
-            let Some(state) = tree.focused_editing_state() else {
-                return false;
-            };
-            let (before_bytes, after_bytes) =
-                compute_utf8_delete_surrounding(&state, before_u16, after_u16);
-            let ok = tree.dispatch_ime_event(ImeEvent::DeleteSurrounding {
-                before_bytes,
-                after_bytes,
-            });
-            tree.sync_text_input_host(ime_host);
-            ok
-        })
-    }
-
-    /// Dispatches `InputConnection.setSelection(start, end)` using UTF-16 code-unit offsets.
-    pub fn set_selection_utf16(&mut self, start_u16: i32, end_u16: i32) -> bool {
-        let tree = &mut self.tree;
-        let ime_host = &mut self.ime_host;
-        self.reactive_session.enter(|| {
-            if tree.has_active_ime_preedit() {
-                let _ = tree.ime_finish_composing();
-            }
-            let Some(state) = tree.focused_editing_state() else {
-                return false;
-            };
-            let s_u16 = start_u16.max(0) as usize;
-            let e_u16 = end_u16.max(0) as usize;
-            let range = utf16_to_utf8_range(&state.text, s_u16..e_u16);
-            let ok = tree.dispatch_ime_event(ImeEvent::SetSelection(range));
-            tree.sync_text_input_host(ime_host);
-            ok
-        })
-    }
-
-    /// Dispatches Android `InputConnection.finishComposingText`.
-    pub fn finish_composing_text(&mut self) -> bool {
-        self.dispatch_ime_synced(ImeEvent::FinishComposing)
-    }
-
-    /// Dispatches Android `InputConnection.performEditorAction(imeAction)`.
-    pub fn perform_editor_action(&mut self, ime_action: i32) -> bool {
-        self.dispatch_ime_synced(ImeEvent::EditorAction(editor_action_from_android_code(
-            ime_action,
-        )))
-    }
-
-    /// Connects to a `krui serve --android` host TCP server (`false` when built without `preview`).
-    pub fn connect_preview(&mut self, addr: &str) -> bool {
-        self.preview.connect(addr)
-    }
-
-    /// Returns the number of live preview hot-reloads applied in this session.
-    pub fn preview_reload_count(&self) -> u64 {
-        self.preview.reload_count()
-    }
-
-    fn dispatch_ime_synced(&mut self, event: ImeEvent) -> bool {
-        let tree = &mut self.tree;
-        let ime_host = &mut self.ime_host;
-        self.reactive_session.enter(|| {
-            let ok = tree.dispatch_ime_event(event);
-            tree.sync_text_input_host(ime_host);
-            ok
-        })
-    }
-
     fn update_dimensions(&mut self, width_px: u32, height_px: u32, scale_factor: f32) {
         let scale = sanitize_scale(scale_factor);
         self.scale_factor = scale;
@@ -388,6 +302,14 @@ impl AndroidSession {
         self.reactive_session.enter(|| {
             tree.set_scale_factor(scale);
         });
+    }
+}
+
+fn sanitize_non_negative_px(v: f32) -> f32 {
+    if v.is_finite() {
+        v.max(0.0)
+    } else {
+        0.0
     }
 }
 
@@ -411,61 +333,4 @@ const fn backend_preference(prefer_gpu: bool) -> RenderBackendPreference {
     } else {
         RenderBackendPreference::ForceTinySkia
     }
-}
-
-/// Registers an existing [`AndroidSession`] in the safe thread-local handle table and returns its ID.
-pub fn register_session(session: AndroidSession) -> i64 {
-    let id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
-    SESSIONS.with(|map| {
-        if let Ok(mut guard) = map.try_borrow_mut() {
-            guard.insert(id, session);
-        }
-    });
-    id
-}
-
-/// Allocates and registers a new [`AndroidSession`], returning its positive opaque handle ID.
-pub fn create_registered_session(
-    width_px: i32,
-    height_px: i32,
-    scale_factor: f32,
-    prefer_gpu: bool,
-) -> i64 {
-    let w = width_px.max(1) as u32;
-    let h = height_px.max(1) as u32;
-    register_session(AndroidSession::new(w, h, scale_factor, prefer_gpu))
-}
-
-/// Removes and drops a registered [`AndroidSession`], returning `true` if the ID existed.
-pub fn destroy_registered_session(session_id: i64) -> bool {
-    if session_id <= 0 {
-        return false;
-    }
-    let removed = SESSIONS.with(|map| {
-        map.try_borrow_mut()
-            .ok()
-            .and_then(|mut guard| guard.remove(&session_id))
-    });
-    let Some(session) = removed else {
-        return false;
-    };
-    let reactive = session.reactive_session.clone();
-    drop(session);
-    reactive.reset();
-    true
-}
-
-/// Safely borrows a registered [`AndroidSession`] by `session_id`, returning `None` on stale/re-entrant access.
-pub fn with_registered_session<R>(
-    session_id: i64,
-    f: impl FnOnce(&mut AndroidSession) -> R,
-) -> Option<R> {
-    if session_id <= 0 {
-        return None;
-    }
-    SESSIONS.with(|map| {
-        let mut guard = map.try_borrow_mut().ok()?;
-        let session = guard.get_mut(&session_id)?;
-        Some(f(session))
-    })
 }

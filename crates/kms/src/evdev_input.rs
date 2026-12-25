@@ -83,7 +83,7 @@ impl KioskInputRouter {
         match event {
             EvdevInputEvent::TouchDown { slot, raw_x, raw_y } => {
                 let (x, y) = self.calibration.map_point(raw_x, raw_y);
-                tree.dispatch_touch(clock, slot, TouchPhaseKind::Started, x, y, 0.0)
+                tree.dispatch_touch(clock, slot, TouchPhaseKind::Started, (x, y), 0.0)
             }
             EvdevInputEvent::TouchMove {
                 slot,
@@ -92,11 +92,11 @@ impl KioskInputRouter {
                 dt_secs,
             } => {
                 let (x, y) = self.calibration.map_point(raw_x, raw_y);
-                tree.dispatch_touch(clock, slot, TouchPhaseKind::Moved, x, y, dt_secs)
+                tree.dispatch_touch(clock, slot, TouchPhaseKind::Moved, (x, y), dt_secs)
             }
             EvdevInputEvent::TouchUp { slot, raw_x, raw_y } => {
                 let (x, y) = self.calibration.map_point(raw_x, raw_y);
-                tree.dispatch_touch(clock, slot, TouchPhaseKind::Ended, x, y, 0.0)
+                tree.dispatch_touch(clock, slot, TouchPhaseKind::Ended, (x, y), 0.0)
             }
             EvdevInputEvent::SpatialNav(dir) => {
                 self.route_spatial(tree, focusables, current_focus, dir)
@@ -147,6 +147,7 @@ impl KioskInputRouter {
         let mut moved = false;
         for _ in 0..count {
             if let Some(next_id) = next_spatial_focus(focusables, focus, dir) {
+                self.flush_hangul_to_tree(tree);
                 focus = Some(next_id);
                 moved |= tree.set_focus_to_node(next_id);
             }
@@ -155,7 +156,11 @@ impl KioskInputRouter {
     }
 
     fn route_ascii(&mut self, tree: &mut ViewTree, ch: char) -> bool {
-        if !self.hangul_enabled {
+        let is_password = tree.focused_input_kind() == Some(krui_core::InputKind::Password);
+        if !self.hangul_enabled || is_password {
+            if is_password {
+                self.hangul = Hangul2BulsikAutomaton::new();
+            }
             let mut buf = [0_u8; 4];
             let s = ch.encode_utf8(&mut buf);
             return tree.dispatch_key_text(s);
@@ -185,7 +190,10 @@ impl KioskInputRouter {
     }
 
     fn route_backspace(&mut self, tree: &mut ViewTree) -> bool {
-        if self.hangul_enabled {
+        let is_password = tree.focused_input_kind() == Some(krui_core::InputKind::Password);
+        if is_password {
+            self.hangul = Hangul2BulsikAutomaton::new();
+        } else if self.hangul_enabled {
             if let Some(step) = self.hangul.backspace() {
                 if let Some(comp) = step.composing {
                     let mut buf = [0_u8; 4];

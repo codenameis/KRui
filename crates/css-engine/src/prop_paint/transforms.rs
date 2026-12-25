@@ -2,21 +2,17 @@
 //! `transform-origin`, `perspective*`, `transform-style`, `backface-visibility`), `filter`,
 //! `backdrop-filter`, and `clip-path`.
 
-use crate::calc_expr::{
-    parse_angle_deg, parse_dim_value, parse_length_px, parse_number_expr, CalcEvalCtx, CssDimValue,
-    DeferredCalc,
-};
+use crate::calc_expr::{parse_angle_deg, parse_length_px, parse_number_expr, CalcEvalCtx};
 use crate::computed_style::ComputedNodeStyle;
 use crate::prop_layout::grid::split_top_level_ws;
-use krui_style::{
-    ClipFillRule, ClipPolygonRef, ClipRadius, ClipShape, CssFilterEffect, OriginAxis,
-    TransformLength, TransformListRef, TransformOp, TranslateAxis,
-};
+use krui_style::{TransformLength, TransformListRef, TransformOp, TranslateAxis};
 
 mod clip_geom;
-use clip_geom::{
-    parse_clip_center, parse_clip_coord, parse_clip_radius, parse_clip_svg_path, split_at_opt,
-    split_fn, split_round_opt,
+mod effects;
+use clip_geom::split_fn;
+use effects::{
+    parse_backdrop_blur, parse_clip_path, parse_filter, parse_origin_pair, parse_scale_val,
+    to_tlen, to_translate_axis,
 };
 
 pub(crate) fn apply_transform_or_effect_prop(
@@ -97,7 +93,7 @@ fn apply_transform_list(v: &str, calc_ctx: CalcEvalCtx, style: &mut ComputedNode
 }
 
 fn parse_transform_op(name: &str, inner: &str, ctx: CalcEvalCtx) -> Option<TransformOp> {
-    let args: Vec<&str> = inner.split(',').map(str::trim).collect();
+    let args = super::gradients::split_top_level_commas(inner);
     parse_translate_op(name, &args, ctx)
         .or_else(|| parse_scale_op(name, &args, ctx))
         .or_else(|| parse_rotate_skew_op(name, &args, ctx))
@@ -297,218 +293,4 @@ fn apply_perspective_origin(v: &str, ctx: CalcEvalCtx, style: &mut ComputedNodeS
     style.paint.standalone_transform.perspective_origin_x = ox;
     style.paint.standalone_transform.perspective_origin_y = oy;
     true
-}
-
-fn parse_origin_pair(v: &str, ctx: CalcEvalCtx) -> Option<(OriginAxis, OriginAxis)> {
-    let toks = split_top_level_ws(v);
-    match toks.as_slice() {
-        [single] => Some((parse_origin_axis(single, ctx)?, OriginAxis::CENTER)),
-        [x, y] | [x, y, _] => Some((parse_origin_axis(x, ctx)?, parse_origin_axis(y, ctx)?)),
-        _ => None,
-    }
-}
-
-fn decompose_linear_calc_px_pct(expr: &DeferredCalc) -> (f32, f32) {
-    let raw_px = expr.eval(0.0);
-    let px = if raw_px.is_finite() { raw_px } else { 0.0 };
-    let raw_100 = expr.eval(100.0);
-    let pct = if raw_100.is_finite() {
-        raw_100 - px
-    } else {
-        0.0
-    };
-    (px, pct)
-}
-
-fn parse_origin_axis(tok: &str, ctx: CalcEvalCtx) -> Option<OriginAxis> {
-    if let Some(axis) = match tok.to_ascii_lowercase().as_str() {
-        "left" | "top" => Some(OriginAxis::Percent(0.0)),
-        "center" => Some(OriginAxis::Percent(50.0)),
-        "right" | "bottom" => Some(OriginAxis::Percent(100.0)),
-        _ => None,
-    } {
-        return Some(axis);
-    }
-    match parse_dim_value(tok, ctx)? {
-        CssDimValue::Px(p) => Some(OriginAxis::Px(p)),
-        CssDimValue::Percent(p) => Some(OriginAxis::Percent(p)),
-        CssDimValue::Calc(expr) => {
-            let (px, pct) = decompose_linear_calc_px_pct(&expr);
-            Some(OriginAxis::Calc { px, pct })
-        }
-        CssDimValue::Auto | CssDimValue::None => None,
-    }
-}
-
-fn to_tlen(tok: &str, ctx: CalcEvalCtx) -> Option<TransformLength> {
-    match parse_dim_value(tok, ctx)? {
-        CssDimValue::Px(p) => Some(TransformLength::px(p)),
-        CssDimValue::Percent(p) => Some(TransformLength::percent(p)),
-        CssDimValue::Calc(e) => {
-            let (px, pct) = decompose_linear_calc_px_pct(&e);
-            Some(TransformLength { px, pct })
-        }
-        CssDimValue::Auto | CssDimValue::None => None,
-    }
-}
-
-fn to_translate_axis(tok: &str, ctx: CalcEvalCtx) -> Option<TranslateAxis> {
-    match parse_dim_value(tok, ctx)? {
-        CssDimValue::Px(p) => Some(TranslateAxis::Px(p)),
-        CssDimValue::Percent(p) => Some(TranslateAxis::Percent(p)),
-        CssDimValue::Calc(e) => {
-            let (px, pct) = decompose_linear_calc_px_pct(&e);
-            Some(TranslateAxis::Calc { px, pct })
-        }
-        CssDimValue::Auto | CssDimValue::None => None,
-    }
-}
-
-fn parse_scale_val(tok: &str, ctx: CalcEvalCtx) -> Option<f32> {
-    let t = tok.trim();
-    if let Some(p) = t.strip_suffix('%') {
-        return p
-            .trim()
-            .parse::<f32>()
-            .ok()
-            .filter(|v| v.is_finite())
-            .map(|v| v * 0.01);
-    }
-    parse_number_expr(t, ctx)
-}
-
-fn parse_filter(v: &str, ctx: CalcEvalCtx) -> Option<CssFilterEffect> {
-    if v.eq_ignore_ascii_case("none") {
-        return Some(CssFilterEffect::IDENTITY);
-    }
-    let mut fx = CssFilterEffect::IDENTITY;
-    for tok in split_top_level_ws(v) {
-        let (fname, inner) = split_fn(tok)?;
-        let val = inner.trim();
-        match fname.to_ascii_lowercase().as_str() {
-            "blur" => fx.blur_px = fx.blur_px.max(parse_length_px(val, ctx)?.max(0.0)),
-            "brightness" => fx.brightness *= parse_scale_val(val, ctx)?.max(0.0),
-            "contrast" => fx.contrast *= parse_scale_val(val, ctx)?.max(0.0),
-            "saturate" => fx.saturate *= parse_scale_val(val, ctx)?.max(0.0),
-            "grayscale" => fx.grayscale = parse_scale_val(val, ctx)?.clamp(0.0, 1.0),
-            "invert" => fx.invert = parse_scale_val(val, ctx)?.clamp(0.0, 1.0),
-            "sepia" => fx.sepia = parse_scale_val(val, ctx)?.clamp(0.0, 1.0),
-            "opacity" => fx.opacity *= parse_scale_val(val, ctx)?.clamp(0.0, 1.0),
-            _ => return None,
-        }
-    }
-    Some(fx)
-}
-
-fn parse_backdrop_blur(v: &str, ctx: CalcEvalCtx) -> Option<f32> {
-    if v.eq_ignore_ascii_case("none") {
-        return Some(0.0);
-    }
-    let mut max_blur = 0.0_f32;
-    for tok in split_top_level_ws(v) {
-        let (fname, inner) = split_fn(tok)?;
-        if fname.eq_ignore_ascii_case("blur") {
-            max_blur = max_blur.max(parse_length_px(inner.trim(), ctx)?.max(0.0));
-        }
-    }
-    Some(max_blur)
-}
-
-fn parse_clip_path(v: &str, ctx: CalcEvalCtx) -> Option<Option<ClipShape>> {
-    if v.eq_ignore_ascii_case("none") {
-        return Some(None);
-    }
-    let (fname, inner) = split_fn(v)?;
-    let shape = match fname.to_ascii_lowercase().as_str() {
-        "circle" => parse_clip_circle(inner, ctx)?,
-        "ellipse" => parse_clip_ellipse(inner, ctx)?,
-        "inset" => parse_clip_inset(inner, ctx)?,
-        "polygon" => parse_clip_polygon(inner, ctx)?,
-        "path" => parse_clip_svg_path(inner)?,
-        _ => return None,
-    };
-    Some(Some(shape))
-}
-
-fn parse_clip_circle(inner: &str, ctx: CalcEvalCtx) -> Option<ClipShape> {
-    let (pre, at_part) = split_at_opt(inner);
-    let radius = if pre.is_empty() {
-        ClipRadius::ClosestSide
-    } else {
-        parse_clip_radius(pre, ctx)?
-    };
-    let (cx, cy) = parse_clip_center(at_part, ctx);
-    Some(ClipShape::Circle { cx, cy, radius })
-}
-
-fn parse_clip_ellipse(inner: &str, ctx: CalcEvalCtx) -> Option<ClipShape> {
-    let (pre, at_part) = split_at_opt(inner);
-    let toks = split_top_level_ws(pre);
-    let (rx, ry) = match toks.as_slice() {
-        [] => (ClipRadius::ClosestSide, ClipRadius::ClosestSide),
-        [a, b] => (parse_clip_radius(a, ctx)?, parse_clip_radius(b, ctx)?),
-        _ => return None,
-    };
-    let (cx, cy) = parse_clip_center(at_part, ctx);
-    Some(ClipShape::Ellipse { cx, cy, rx, ry })
-}
-
-fn parse_clip_inset(inner: &str, ctx: CalcEvalCtx) -> Option<ClipShape> {
-    let (edges_s, radii) = if let Some((l, r)) = split_round_opt(inner) {
-        let rad = parse_length_px(r.trim(), ctx).unwrap_or(0.0).max(0.0);
-        (l, [rad; 4])
-    } else {
-        (inner, [0.0; 4])
-    };
-    let toks = split_top_level_ws(edges_s.trim());
-    let mut vals = Vec::with_capacity(toks.len());
-    for t in toks {
-        vals.push(parse_clip_coord(t, ctx)?);
-    }
-    let [top, right, bottom, left] = match vals.as_slice() {
-        [a] => [*a, *a, *a, *a],
-        [tb, lr] => [*tb, *lr, *tb, *lr],
-        [t, lr, b] => [*t, *lr, *b, *lr],
-        [t, r, b, l] => [*t, *r, *b, *l],
-        _ => return None,
-    };
-    Some(ClipShape::Inset {
-        top,
-        right,
-        bottom,
-        left,
-        radii,
-    })
-}
-
-fn parse_clip_polygon(inner: &str, ctx: CalcEvalCtx) -> Option<ClipShape> {
-    let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
-    let (fill_rule, start_idx) = if parts
-        .first()
-        .is_some_and(|p| p.eq_ignore_ascii_case("evenodd"))
-    {
-        (ClipFillRule::EvenOdd, 1)
-    } else if parts
-        .first()
-        .is_some_and(|p| p.eq_ignore_ascii_case("nonzero"))
-    {
-        (ClipFillRule::NonZero, 1)
-    } else {
-        (ClipFillRule::NonZero, 0)
-    };
-    let mut pairs = Vec::new();
-    for pair_s in &parts[start_idx..] {
-        let toks = split_top_level_ws(pair_s);
-        if toks.len() != 2 {
-            return None;
-        }
-        pairs.push((
-            parse_clip_coord(toks[0], ctx)?,
-            parse_clip_coord(toks[1], ctx)?,
-        ));
-    }
-    (!pairs.is_empty()).then(|| ClipShape::Polygon {
-        fill_rule,
-        points: ClipPolygonRef::from_pairs(&pairs),
-    })
 }

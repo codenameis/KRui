@@ -9,7 +9,8 @@ use crate::image_cache::{ExternalTextureRegistry, ImageGpuCache};
 use crate::wgpu_pipeline::{
     compile_format_pipelines, create_atlas_bind_group_layout, create_aux_bind_group_layout,
     create_color_atlas_texture, create_dual_atlas_bind_group, create_dual_atlas_sampler,
-    create_dummy_aux_bind_group, create_mask_atlas_texture, AtlasTextureViewSpec, FormatPipelines,
+    create_dummy_aux_bind_group, create_frame_uniform_bind_group_layout, create_mask_atlas_texture,
+    AtlasTextureViewSpec, FormatPipelines,
 };
 pub(crate) use backend_select::resolve_gpu_power_preference;
 use backend_select::{candidate_single_backends, request_adapter_device, resolve_adapter_budget};
@@ -19,70 +20,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 static GPU_INIT_LOCK: Mutex<()> = Mutex::new(());
 
-pub(crate) struct SharedGpuAtlas {
-    pub packer: DualGlyphAtlas,
-    pub mask_tex: wgpu::Texture,
-    pub mask_gpu_layers: u32,
-    pub color_tex: wgpu::Texture,
-    pub color_gpu_layers: u32,
-    pub sampler: wgpu::Sampler,
-    pub bind_group: Arc<wgpu::BindGroup>,
-}
-
-impl SharedGpuAtlas {
-    pub(crate) fn sync_and_upload(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        atlas_bgl: &wgpu::BindGroupLayout,
-    ) -> Arc<wgpu::BindGroup> {
-        let need_mask = self.packer.active_mask_layers();
-        let need_color = self.packer.active_color_layers();
-        let mut rebuilt = false;
-        if need_mask > self.mask_gpu_layers {
-            let new_tex = create_mask_atlas_texture(device, need_mask);
-            self.mask_tex = grow_atlas_array_texture(
-                device,
-                queue,
-                &self.mask_tex,
-                self.mask_gpu_layers,
-                new_tex,
-            );
-            self.mask_gpu_layers = need_mask;
-            rebuilt = true;
-        }
-        if need_color > self.color_gpu_layers {
-            let new_tex = create_color_atlas_texture(device, need_color);
-            self.color_tex = grow_atlas_array_texture(
-                device,
-                queue,
-                &self.color_tex,
-                self.color_gpu_layers,
-                new_tex,
-            );
-            self.color_gpu_layers = need_color;
-            rebuilt = true;
-        }
-        if rebuilt {
-            self.bind_group = Arc::new(create_dual_atlas_bind_group(
-                device,
-                atlas_bgl,
-                AtlasTextureViewSpec {
-                    texture: &self.mask_tex,
-                    layers: self.mask_gpu_layers,
-                },
-                AtlasTextureViewSpec {
-                    texture: &self.color_tex,
-                    layers: self.color_gpu_layers,
-                },
-                &self.sampler,
-            ));
-        }
-        self.packer
-            .upload_dirty_pages(queue, &self.mask_tex, &self.color_tex);
-        Arc::clone(&self.bind_group)
-    }
-}
+mod atlas_pool;
+pub(crate) use self::atlas_pool::SharedGpuAtlas;
 
 /// Shared GPU context (`Arc<GpuContext>`) reused across `WgpuRenderer`, `AdaptiveRenderer`,
 /// and `WindowSurfacePresenter` so KRui never creates duplicate `wgpu::Instance`/`Device` pairs.
@@ -91,10 +30,11 @@ pub struct GpuContext {
     adapter: Option<wgpu::Adapter>,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    lean_shader: wgpu::ShaderModule,
     effects_shader: OnceLock<wgpu::ShaderModule>,
+    lean_pipeline_layout: wgpu::PipelineLayout,
     pipeline_layout: wgpu::PipelineLayout,
     pub(crate) atlas_bgl: wgpu::BindGroupLayout,
+    pub(crate) frame_bgl: wgpu::BindGroupLayout,
     budget: ResolvedMemoryBudget,
     pub(crate) aux_bgl: wgpu::BindGroupLayout,
     pub(crate) _dummy_aux_tex: wgpu::Texture,
@@ -170,7 +110,7 @@ impl GpuContext {
         power_preference: wgpu::PowerPreference,
     ) -> Option<(Arc<Self>, wgpu::Surface<'static>)> {
         let _guard = GPU_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let backend = candidate_single_backends().into_iter().next()?;
+        let backend = wgpu::Backends::PRIMARY | wgpu::Backends::GL;
         let resolved_pref = resolve_gpu_power_preference(power_preference);
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: backend,
@@ -219,14 +159,16 @@ impl GpuContext {
         let budget = resolve_adapter_budget(profile, adapter.as_ref());
         let atlas_bgl = create_atlas_bind_group_layout(&device);
         let aux_bgl = create_aux_bind_group_layout(&device);
-        let mut packer = DualGlyphAtlas::with_layer_caps(
+        let frame_bgl = create_frame_uniform_bind_group_layout(&device);
+        let mut packer = DualGlyphAtlas::with_caps_and_dim(
             budget.max_mask_atlas_layers,
             budget.max_color_atlas_layers,
+            budget.initial_mask_atlas_dim,
         );
         let mask_gpu_layers = packer.active_mask_layers();
         let color_gpu_layers = packer.active_color_layers();
-        let mask_tex = create_mask_atlas_texture(&device, mask_gpu_layers);
-        let color_tex = create_color_atlas_texture(&device, color_gpu_layers);
+        let mask_tex = create_mask_atlas_texture(&device, mask_gpu_layers, packer.mask_dim());
+        let color_tex = create_color_atlas_texture(&device, color_gpu_layers, packer.color_dim());
         let sampler = create_dual_atlas_sampler(&device);
         let atlas_bg = Arc::new(create_dual_atlas_bind_group(
             &device,
@@ -243,9 +185,10 @@ impl GpuContext {
         ));
         packer.upload_dirty_pages(&queue, &mask_tex, &color_tex);
         let (dummy_tex, dummy_bg) = create_dummy_aux_bind_group(&device, &aux_bgl);
-        let lean_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("KRui Lean Core SDF Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader_lean.wgsl").into()),
+        let lean_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("KRui Lean SDF PipelineLayout"),
+            bind_group_layouts: &[Some(&atlas_bgl), Some(&frame_bgl)],
+            immediate_size: 0,
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("KRui SDF PipelineLayout"),
@@ -260,10 +203,11 @@ impl GpuContext {
             adapter,
             device,
             queue,
-            lean_shader,
             effects_shader: OnceLock::new(),
+            lean_pipeline_layout,
             pipeline_layout,
             atlas_bgl,
+            frame_bgl,
             budget,
             aux_bgl,
             _dummy_aux_tex: dummy_tex,
@@ -310,8 +254,8 @@ impl GpuContext {
         &self.queue
     }
 
-    pub(crate) fn lean_shader(&self) -> &wgpu::ShaderModule {
-        &self.lean_shader
+    pub(crate) fn atlas_dims(&self) -> (u32, u32) {
+        (self.budget.initial_mask_atlas_dim, DUAL_ATLAS_SIZE)
     }
 
     pub(crate) fn effects_shader(&self) -> &wgpu::ShaderModule {
@@ -353,17 +297,30 @@ impl GpuContext {
         }
         let compiled = Arc::new(compile_format_pipelines(
             &self.device,
-            self.lean_shader(),
-            &self.pipeline_layout,
+            &self.lean_pipeline_layout,
             format,
         ));
         guard.insert(format, Arc::clone(&compiled));
         compiled
     }
 
+    /// Registers an external host `wgpu::TextureView`, returning `false` when the registry cap is reached.
+    pub fn try_register_external_texture(
+        &self,
+        id: ExternalTextureId,
+        view: &wgpu::TextureView,
+    ) -> bool {
+        lock_unpoisoned(&self.external_textures).register(&self.device, &self.aux_bgl, id, view)
+    }
+
     /// Registers an external host `wgpu::TextureView` for [`ExternalTextureId`] slots (`<img>`/`ExternalTexture`).
     pub fn register_external_texture(&self, id: ExternalTextureId, view: &wgpu::TextureView) {
-        lock_unpoisoned(&self.external_textures).register(&self.device, &self.aux_bgl, id, view);
+        let _ = self.try_register_external_texture(id, view);
+    }
+
+    /// Returns `(registered_count, rejected_count)` for external host textures.
+    pub fn external_texture_stats(&self) -> (usize, u64) {
+        lock_unpoisoned(&self.external_textures).stats()
     }
 
     /// Removes a previously registered [`ExternalTextureId`] binding.
@@ -371,12 +328,34 @@ impl GpuContext {
         lock_unpoisoned(&self.external_textures).unregister(id);
     }
 
-    pub(crate) fn resolve_image_aux_bg(&self, img: &DecodedImage) -> Arc<wgpu::BindGroup> {
+    pub(crate) fn begin_image_frame(&self) {
+        lock_unpoisoned(&self.image_cache).begin_frame();
+    }
+
+    /// Returns `(entry_count, total_gpu_bytes)` tracked by the shared image texture cache.
+    pub fn image_cache_stats(&self) -> (usize, usize) {
+        lock_unpoisoned(&self.image_cache).stats()
+    }
+
+    /// Evicts cached GPU image textures not referenced during the latest full frame render.
+    pub fn trim_idle_caches(&self) {
+        let evicted = lock_unpoisoned(&self.image_cache).trim_stale_idle();
+        if evicted > 0 {
+            poll_device_maintenance(&self.device);
+        }
+    }
+
+    pub(crate) fn resolve_image_aux_bg(
+        &self,
+        img: &DecodedImage,
+        desired_max_dim: u32,
+    ) -> Arc<wgpu::BindGroup> {
         lock_unpoisoned(&self.image_cache).get_or_upload(
             &self.device,
             &self.queue,
             &self.aux_bgl,
             img,
+            desired_max_dim,
         )
     }
 
@@ -388,45 +367,16 @@ impl GpuContext {
     }
 }
 
+pub(crate) fn poll_device_maintenance(device: &wgpu::Device) {
+    if device.poll(wgpu::PollType::Poll).is_err() {
+        // Device lost or submission index invalidated; surface recovery handles the next frame.
+    }
+}
+
 pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn grow_atlas_array_texture(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    old_tex: &wgpu::Texture,
-    old_layers: u32,
-    new_tex: wgpu::Texture,
-) -> wgpu::Texture {
-    if old_layers > 0 {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("KRui DualAtlas GPU Copy"),
-        });
-        encoder.copy_texture_to_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: old_tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyTextureInfo {
-                texture: &new_tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::Extent3d {
-                width: DUAL_ATLAS_SIZE,
-                height: DUAL_ATLAS_SIZE,
-                depth_or_array_layers: old_layers,
-            },
-        );
-        queue.submit(std::iter::once(encoder.finish()));
-    }
-    new_tex
 }
 
 #[cfg(test)]
@@ -435,9 +385,7 @@ mod tests {
 
     #[test]
     fn gpu_resident_dual_atlas_releases_cpu_backing_after_upload() {
-        let Some(gpu) = GpuContext::try_new() else {
-            return;
-        };
+        let gpu = GpuContext::try_new().expect("wgpu adapter required");
         {
             let mut atlas = lock_unpoisoned(&gpu.atlas);
             assert_eq!(atlas.packer.active_mask_layers(), 1);
@@ -447,7 +395,7 @@ mod tests {
                 .try_pack_glyph(9001, 4, 4, false, &[200_u8; 16])
                 .expect("pack mask glyph");
             assert_eq!(atlas.packer.allocated_cpu_bytes(), 16);
-            let _ = atlas.sync_and_upload(gpu.device(), gpu.queue(), &gpu.atlas_bgl);
+            drop(atlas.sync_and_upload(gpu.device(), gpu.queue(), &gpu.atlas_bgl));
             assert_eq!(atlas.packer.allocated_cpu_bytes(), 0);
             assert_eq!(atlas.packer.active_mask_layers(), 1);
 
@@ -456,7 +404,7 @@ mod tests {
                 .try_pack_glyph(9002, 4, 4, true, &[255_u8; 64])
                 .expect("pack first color glyph");
             assert_eq!(atlas.packer.active_color_layers(), 1);
-            let _ = atlas.sync_and_upload(gpu.device(), gpu.queue(), &gpu.atlas_bgl);
+            drop(atlas.sync_and_upload(gpu.device(), gpu.queue(), &gpu.atlas_bgl));
             assert_eq!(atlas.packer.allocated_cpu_bytes(), 0);
 
             atlas
@@ -464,7 +412,7 @@ mod tests {
                 .try_pack_glyph(9003, 4, 4, true, &[180_u8; 64])
                 .expect("pack second color glyph via pending tile");
             assert_eq!(atlas.packer.allocated_cpu_bytes(), 64);
-            let _ = atlas.sync_and_upload(gpu.device(), gpu.queue(), &gpu.atlas_bgl);
+            drop(atlas.sync_and_upload(gpu.device(), gpu.queue(), &gpu.atlas_bgl));
             assert_eq!(atlas.packer.allocated_cpu_bytes(), 0);
             assert_eq!(atlas.packer.active_color_layers(), 1);
         }
@@ -472,9 +420,7 @@ mod tests {
 
     #[test]
     fn lean_shader_keeps_effects_shader_uninitialized_until_needed() {
-        let Some(gpu) = GpuContext::try_new() else {
-            return;
-        };
+        let gpu = GpuContext::try_new().expect("wgpu adapter required");
         assert!(gpu.effects_shader.get().is_none());
         let _pipes = gpu.pipelines_for(wgpu::TextureFormat::Rgba8Unorm);
         assert!(gpu.effects_shader.get().is_none());

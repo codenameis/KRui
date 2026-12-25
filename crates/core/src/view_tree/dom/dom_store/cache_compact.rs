@@ -1,4 +1,4 @@
-use super::super::sparse_tables::NodeFlags;
+use super::super::dom_components::NodeFlags;
 use super::DomStore;
 use crate::view_tree::paint_scene::dirty_tracker::StackingCounterDelta;
 use crate::view_tree::NodeId;
@@ -108,7 +108,7 @@ impl DomStore {
             return false;
         }
         while self.nodes.last().is_some_and(|n| !n.alive()) {
-            let _ = self.nodes.pop();
+            drop(self.nodes.pop());
         }
         let new_len = self.nodes.len() as u32;
         self.free_nodes.retain(|&idx| idx < new_len);
@@ -131,6 +131,18 @@ impl DomStore {
 
     pub(crate) fn node_cached_text_layout_count(&self) -> usize {
         self.cached_text_layout_entries
+    }
+
+    pub(crate) fn trim_idle_caches(&mut self) {
+        for n in &mut self.nodes {
+            if n.cached_text_layout.take().is_some() {
+                self.cached_text_layout_entries = self.cached_text_layout_entries.saturating_sub(1);
+            }
+            n.set_text_cache_recent(false);
+        }
+        self.text_layout_evict_cursor = 0;
+        let _ = self.maybe_compact_after_unmount();
+        self.sparse.shrink_after_unmount();
     }
 
     pub(crate) fn set_max_cached_text_layouts(&mut self, max_entries: usize) {

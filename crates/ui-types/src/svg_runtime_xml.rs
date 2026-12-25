@@ -144,11 +144,33 @@ pub(crate) fn skip_until_closing_tag(src: &str, cursor: &mut usize, tag: &str, d
     }
     let needle_close = format!("</{tag}");
     let needle_open = format!("<{tag}");
+    let close_bytes = needle_close.as_bytes();
+    let open_bytes = needle_open.as_bytes();
     let mut nested = 1usize;
     while *cursor < src.len() {
-        let rest = &src[*cursor..];
-        if rest.len() >= needle_close.len()
-            && rest[..needle_close.len()].eq_ignore_ascii_case(&needle_close)
+        let Some(rest) = src.get(*cursor..) else {
+            break;
+        };
+        let rest_bytes = rest.as_bytes();
+        if rest_bytes.starts_with(b"<!--") {
+            match rest[4..].find("-->") {
+                Some(rel) => *cursor += 4 + rel + 3,
+                None => *cursor = src.len(),
+            }
+            continue;
+        }
+        if rest_bytes.starts_with(b"<![CDATA[") {
+            match rest[9..].find("]]>") {
+                Some(rel) => *cursor += 9 + rel + 3,
+                None => *cursor = src.len(),
+            }
+            continue;
+        }
+        if rest_bytes.len() >= close_bytes.len()
+            && rest_bytes[..close_bytes.len()].eq_ignore_ascii_case(close_bytes)
+            && rest_bytes
+                .get(close_bytes.len())
+                .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
         {
             consume_closing_tag(src, cursor);
             nested -= 1;
@@ -157,12 +179,11 @@ pub(crate) fn skip_until_closing_tag(src: &str, cursor: &mut usize, tag: &str, d
             }
             continue;
         }
-        if rest.len() > needle_open.len()
-            && rest[..needle_open.len()].eq_ignore_ascii_case(&needle_open)
-            && rest[needle_open.len()..]
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_whitespace() || c == '>' || c == '/')
+        if rest_bytes.len() > open_bytes.len()
+            && rest_bytes[..open_bytes.len()].eq_ignore_ascii_case(open_bytes)
+            && rest_bytes
+                .get(open_bytes.len())
+                .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>' || *b == b'/')
         {
             if let Ok(open) = parse_open_tag(src, cursor) {
                 if !open.self_closing {

@@ -2,14 +2,13 @@
 
 use super::{
     creates_stacking_context, emit_stacking_context, emit_with_hoisted_clip, is_flex_or_grid,
-    is_top_layer_node, node_is_scroll_and_clip, HoistedClipWrap, SceneFastFlags, StackEnv,
-    StackingNodeRole,
+    is_top_layer_node, node_is_scroll_and_clip, HoistedClipWrap, StackEnv, StackingNodeRole,
 };
 use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::clip_shape::{compute_child_clip_layer, ClipState, LocalClipLayer};
 use crate::view_tree::paint::{
     emit_node_self_box_primitives, emit_node_self_content_primitives, emit_scrollbar_thumb,
-    prepare_node_paint_frame, NodePaintFrame,
+    prepare_node_paint_frame, NodePaintFrame, ScrollbarThumbSpec,
 };
 use crate::view_tree::pointer_vars::is_pseudo_before_node;
 use crate::view_tree::semantics::is_node_semantically_hidden;
@@ -23,12 +22,8 @@ struct HoistedSc {
     env: StackEnv,
 }
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "Variant size accepted to avoid extra heap indirection"
-)]
 enum Step5Item {
-    Sc(HoistedSc),
+    Sc(Box<HoistedSc>),
     PositionedNonSc(usize),
 }
 
@@ -188,14 +183,16 @@ fn emit_inflow_ops(
                 scrollbar_color,
             } => emit_scrollbar_thumb(
                 scene,
-                world_rect,
-                scroll_y,
-                max_scroll_y,
-                clip,
-                transform,
-                opacity,
-                scrollbar_width,
-                scrollbar_color,
+                ScrollbarThumbSpec {
+                    world_rect,
+                    scroll_y,
+                    max_scroll_y,
+                    clip,
+                    effective_transform: transform,
+                    effective_opacity: opacity,
+                    scrollbar_width,
+                    scrollbar_color,
+                },
             ),
         }
     }
@@ -279,7 +276,9 @@ fn visit_child_paint_node(
         } else if n.style.layout.has_z_index && entry.z_index > 0 {
             parts.pos_contexts.push(entry);
         } else {
-            parts.zero_or_positioned.push(Step5Item::Sc(entry));
+            parts
+                .zero_or_positioned
+                .push(Step5Item::Sc(Box::new(entry)));
         }
     } else if n.style.layout.position != PositionMode::Static {
         let new_idx = parts.pos_non_sc_ops.len();
@@ -298,29 +297,27 @@ fn visit_child_paint_node(
                 },
             );
         }
-        collect_non_sc_subtree(inner, frame, env.hoisted_clip, parts, Some(new_idx));
+        collect_non_sc_subtree(inner, frame, env, parts, Some(new_idx));
         if env.hoisted_clip.is_some() {
             push_op_to_target(parts, Some(new_idx), InFlowOp::PopClipLayer);
         }
     } else {
-        collect_non_sc_subtree(inner, frame, env.hoisted_clip, parts, pos_idx);
+        collect_non_sc_subtree(inner, frame, env, parts, pos_idx);
     }
 }
 
 type DeferredChildEnv = (StackEnv, Option<LocalClipLayer>, Option<LayoutRect>, bool);
 
-fn build_non_sc_child_env(
-    frame: &NodePaintFrame,
-    inherited_hoisted: Option<HoistedClipWrap>,
-) -> DeferredChildEnv {
+fn build_non_sc_child_env(frame: &NodePaintFrame, parent_env: StackEnv) -> DeferredChildEnv {
+    let inherited_hoisted = parent_env.hoisted_clip;
     let (is_scroll, clips_self) = node_is_scroll_and_clip(&frame.layout);
     let next_scroll = if is_scroll {
         (
-            frame.scroll.0 .0 + frame.scroll.1 .0,
-            frame.scroll.0 .1 + frame.scroll.1 .1,
+            frame.scroll.inherited.0 + frame.scroll.self_offset.0,
+            frame.scroll.inherited.1 + frame.scroll.self_offset.1,
         )
     } else {
-        frame.scroll.0
+        frame.scroll.inherited
     };
     let (next_clip, local_clip, clip_bounds) = compute_child_clip_layer(
         clips_self,
@@ -345,11 +342,9 @@ fn build_non_sc_child_env(
         opacity: frame.effective_opacity,
         inherited_color: frame.next_inherited_text_color,
         parent_is_flex_or_grid: is_flex_or_grid(frame.layout.display),
-        scene_flags: SceneFastFlags {
-            any_top_layer: false,
-            any_neg_z: true,
-        },
-        parent_3d: None,
+        scene_flags: parent_env.scene_flags,
+        parent_3d: parent_env.parent_3d,
+        in_layer_or_perspective: parent_env.in_layer_or_perspective || local_clip.is_some(),
     };
     (child_env, local_clip, clip_bounds, is_scroll)
 }
@@ -357,12 +352,12 @@ fn build_non_sc_child_env(
 fn collect_non_sc_subtree(
     inner: &mut ViewTreeInner,
     frame: NodePaintFrame,
-    inherited_hoisted: Option<HoistedClipWrap>,
+    parent_env: StackEnv,
     parts: &mut ScParticipants,
     pos_idx: Option<usize>,
 ) {
     let (child_env, local_clip, clip_bounds, is_scroll) =
-        build_non_sc_child_env(&frame, inherited_hoisted);
+        build_non_sc_child_env(&frame, parent_env);
     let frame_idx = parts.frames.len();
     parts.frames.push(frame);
     let child_len = frame.child_len;
@@ -411,8 +406,8 @@ fn collect_non_sc_subtree(
             pos_idx,
             InFlowOp::Scrollbar {
                 world_rect: frame.world_rect,
-                scroll_y: frame.scroll.1 .1,
-                max_scroll_y: frame.scroll.2,
+                scroll_y: frame.scroll.self_offset.1,
+                max_scroll_y: frame.scroll.max_scroll_y,
                 clip: frame.clip,
                 transform: frame.effective_transform,
                 opacity: frame.effective_opacity,

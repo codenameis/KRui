@@ -1,27 +1,67 @@
-//! # `krui-ui`
+//! Declarative `.htmlx` + `#[derive(Widget)]` / `#[derive(View)]` frontend crate.
 //!
-//! Official KRui UI kit: pure-Rust headless widget controllers, 47 M3/Tailwind starter `.krui`
-//! components (`pkg://krui-ui/kit.krui`), and pure CSS themes (`pkg://krui-ui/themes/*.css`).
+//! Connects unidirectional `Prop`/`Emit`/`Use`/`Job` components to the preserved `krui-core`
+//! retained `ViewTree` and optional `krui-winit` desktop event loop.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
-    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::await_holding_lock,
+        clippy::await_holding_refcell_ref
+    )
 )]
 
-pub mod editor;
-pub mod widgets;
+mod bridge;
+mod component;
+#[cfg(feature = "desktop")]
+mod desktop;
+mod harness;
+mod keyed_list;
+mod ports;
+mod runtime;
+mod runtime_handle;
+#[cfg(feature = "web-dom")]
+mod web_bridge;
 
-pub use krui_charts as charts;
-pub use krui_charts::{
-    Chart3dController, ChartColorPack, ChartController, ChartTheme, PivotChartController,
+#[cfg(feature = "native-engine")]
+pub use bridge::ViewTreeBridge;
+pub use bridge::{
+    AbortToken, AsyncWakeBridge, BridgeNodeId, CompletedJob, ComponentId, DispatchedEvent,
+    EventKind, EventModifiers, EventTargetId, JobApplyFn, RetainedTreeBridge, UiDomEventKind,
 };
-pub use widgets::{
-    days_in_month, is_leap_year, weekday_sun0, CalendarDayCell, CameraBasis3D, CarouselControl,
-    Chart2dControl, Chart3dControl, ChartLiveTickBatch, ColorPickerController,
-    ContextMenuController, ContextMenuItem, DatePickerControl, DockLayoutController, DockPane,
-    DragFloatController, DropPlacement, GizmoAxis, GizmoController, GizmoMode, GizmoPalette,
-    KeyboardLayer, PivotChartControl, PivotSummarySnapshot, SnackbarControl, SplitAxis,
-    SplitPaneController, TimePickerControl, TreeNodeData, TreeViewController, UndoEntry,
-    UndoHistory, Vec3Controller, VirtualKeyboardControl, VisibleTreeRow,
-};
+pub use component::{assert_widget_node, ComponentInstance, IntoHtmlAttr, ViewRoot, WidgetNode};
+#[cfg(feature = "desktop")]
+pub use desktop::{launch, launch_with_title, try_launch_with_title};
+pub use harness::ManualAsyncBridge;
+#[cfg(feature = "native-engine")]
+pub use harness::TestHarness;
+pub use ports::{Async, CancelFlag, Emit, Job, Prop, Provide, Use};
+pub use runtime::{TurnFlushError, TurnFlushOutcome, UiTurnDriver};
+pub use runtime_handle::RuntimeHandle;
+pub use ui_macros::{View, Widget};
+#[cfg(feature = "web-dom")]
+pub use web_bridge::WebDomTreeBridge;
+
+/// Internal runtime namespace reserved strictly for `ui-macros` generated code.
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::bridge::{
+        BridgeNodeId, CompletedJob, ComponentId, DispatchedEvent, EventKind, EventModifiers,
+        EventTargetId, RetainedTreeBridge, UiDomEventKind,
+    };
+    pub use crate::component::{
+        __port_token, assert_widget_node, merge_class_lists, ComponentInstance, IntoHtmlAttr,
+        PortAccessToken, ViewRoot, WidgetNode,
+    };
+    pub use crate::keyed_list::{AnyListKey, KeyedListEntry, KeyedListOps, KeyedListState};
+    pub use crate::ports::{Emit, Job, Prop, Provide, Use};
+    pub use crate::runtime_handle::RuntimeHandle;
+    #[cfg(feature = "native-engine")]
+    pub use krui_core::NodeId;
+}

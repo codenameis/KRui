@@ -6,12 +6,11 @@ license.workspace = true
 description = "Platform-agnostic ViewTree, layout/input dispatch, accessibility, and PaintScene for KRui"
 
 [features]
-default = []
-preview = ["krui-ui-types/preview"]
-studio-host = ["krui-ui-types/preview"]
+default = ["tokio"]
+tokio = ["krui-signals/tokio"]
 
 [dependencies]
-krui-signals = { workspace = true, features = ["tokio"] }
+krui-signals = { workspace = true }
 krui-style = { workspace = true }
 krui-ui-types = { workspace = true, features = ["image-decode", "svg-runtime"] }
 krui-css-engine = { workspace = true }

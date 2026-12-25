@@ -2,7 +2,6 @@
 
 /// Computed CSS `cursor` keyword preserved on [`super::PaintStyle`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum CursorStyle {
     /// Browser/KRui semantic fallback (`text` for selectable text, `pointer` for buttons/links).
     #[default]

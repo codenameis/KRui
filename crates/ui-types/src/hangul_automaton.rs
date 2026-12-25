@@ -337,7 +337,12 @@ fn split_double_jong(f: char) -> Option<(char, char)> {
 }
 
 fn map_2bulsik_ascii(ascii: char) -> Option<JamoInput> {
-    match ascii {
+    let key = match ascii {
+        'R' | 'E' | 'Q' | 'T' | 'W' | 'O' | 'P' => ascii,
+        c if c.is_ascii_uppercase() => c.to_ascii_lowercase(),
+        c => c,
+    };
+    match key {
         'r' => Some(JamoInput::Consonant('ㄱ')),
         'R' => Some(JamoInput::Consonant('ㄲ')),
         's' => Some(JamoInput::Consonant('ㄴ')),

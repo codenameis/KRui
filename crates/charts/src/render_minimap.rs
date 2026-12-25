@@ -71,7 +71,7 @@ pub(crate) fn render_minimap_navigator(
 ) {
     let accent = theme.series_color(0);
     let track_bg = apply_color_alpha(theme.surface.pane_border, 0.22);
-    ctx.fill_rounded_rect(rect.x, rect.y, rect.width, rect.height, 6.0, track_bg);
+    ctx.fill_rounded_rect(rect, 6.0, track_bg);
     draw_minimap_sparkline(ctx, spec, dataset, vp, rect, accent);
 
     let (sel_x0, sel_x1) = minimap_window_px(vp, rect);
@@ -100,22 +100,17 @@ pub(crate) fn render_minimap_navigator(
     );
     ctx.fill_rect(sel_x0, rect.y, sel_w, 2.0, accent);
     ctx.stroke_rect(
-        sel_x0,
-        rect.y,
-        sel_w,
-        body_h,
+        LayoutRect {
+            x: sel_x0,
+            y: rect.y,
+            width: sel_w,
+            height: body_h,
+        },
         1.0,
         apply_color_alpha(accent, 0.65),
     );
     draw_minimap_handles_and_scrollbar(ctx, rect, (sel_x0, sel_x1), theme, accent);
-    ctx.stroke_rect(
-        rect.x,
-        rect.y,
-        rect.width,
-        rect.height,
-        1.0,
-        theme.surface.pane_border,
-    );
+    ctx.stroke_rect(rect, 1.0, theme.surface.pane_border);
 }
 
 fn draw_minimap_handles_and_scrollbar(
@@ -130,7 +125,16 @@ fn draw_minimap_handles_and_scrollbar(
     let grip_y = rect.y + (body_h - grip_h) * 0.5;
     for hx in [sel_x0 - 3.0, sel_x1 - 3.0] {
         let clamped_x = hx.clamp(rect.x, rect.x + rect.width - 6.0);
-        ctx.fill_rounded_rect(clamped_x, grip_y, 6.0, grip_h, 3.0, accent);
+        ctx.fill_rounded_rect(
+            LayoutRect {
+                x: clamped_x,
+                y: grip_y,
+                width: 6.0,
+                height: grip_h,
+            },
+            3.0,
+            accent,
+        );
     }
     let rail_x = rect.x + 2.0;
     let rail_w = (rect.width - 4.0).max(4.0);
@@ -143,16 +147,27 @@ fn draw_minimap_handles_and_scrollbar(
         apply_color_alpha(theme.surface.pane_border, 0.45),
     );
     ctx.fill_rounded_rect(
-        rail_x,
-        rail_y,
-        rail_w,
-        5.0,
+        LayoutRect {
+            x: rail_x,
+            y: rail_y,
+            width: rail_w,
+            height: 5.0,
+        },
         2.5,
         apply_color_alpha(theme.axis.line, 0.25),
     );
     let thumb_w = (sel_x1 - sel_x0).max(18.0_f32.min(rail_w)).min(rail_w);
     let thumb_x = sel_x0.clamp(rail_x, (rail_x + rail_w - thumb_w).max(rail_x));
-    ctx.fill_rounded_rect(thumb_x, rail_y, thumb_w, 5.0, 2.5, accent);
+    ctx.fill_rounded_rect(
+        LayoutRect {
+            x: thumb_x,
+            y: rail_y,
+            width: thumb_w,
+            height: 5.0,
+        },
+        2.5,
+        accent,
+    );
 }
 
 fn primary_minimap_xy<'a>(
@@ -164,9 +179,9 @@ fn primary_minimap_xy<'a>(
             continue;
         }
         match dataset.get(s.id) {
-            Some(SeriesData::Ohlc(o)) if o.len() >= 2 => return Some((&o.time, &o.close)),
-            Some(SeriesData::Xy(xy)) if xy.len() >= 2 => return Some((&xy.x, &xy.y)),
-            Some(SeriesData::Band(b)) if b.len() >= 2 => return Some((&b.x, &b.upper)),
+            Some(SeriesData::Ohlc(o)) if o.len() >= 2 => return Some((o.time(), o.close())),
+            Some(SeriesData::Xy(xy)) if xy.len() >= 2 => return Some((xy.x(), xy.y())),
+            Some(SeriesData::Band(b)) if b.len() >= 2 => return Some((b.x(), b.upper())),
             _ => {}
         }
     }

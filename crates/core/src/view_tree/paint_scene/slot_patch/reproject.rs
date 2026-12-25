@@ -8,7 +8,7 @@ use crate::view_tree::paint::{
 };
 use crate::view_tree::paint_scene::damage_tracker::bounds_of_primitives_px;
 use crate::view_tree::paint_scene::paint_3d::{compute_node_3d_mat, planar_has_perspective};
-use crate::view_tree::stacking::{creates_stacking_context, StackingNodeRole};
+use crate::view_tree::paint_scene::stacking_env::{creates_stacking_context, StackingNodeRole};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::{Affine2, DamageRect};
 use std::collections::HashMap;
@@ -116,43 +116,61 @@ fn reproject_primitive(
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct PatchViewportPx {
+    pub(super) scale: f32,
+    pub(super) phys_w: u32,
+    pub(super) phys_h: u32,
+}
+
+struct SlotPatchTarget<'a> {
+    vid: NodeId,
+    slot: &'a PaintSlot,
+    frame: &'a NodePaintFrame,
+    vp: PatchViewportPx,
+}
+
 pub(super) fn try_prepare_slot_patch(
     inner: &mut ViewTreeInner,
     scene: &PaintScene,
-    (vid, slot): (NodeId, &PaintSlot),
+    vid: NodeId,
+    slot: &PaintSlot,
     scratch: &mut PaintScene,
-    (scale, phys_w, phys_h): (f32, u32, u32),
+    vp: PatchViewportPx,
 ) -> Option<PreparedSlotPatch> {
     scratch.primitives.clear();
     let frame = prepare_node_paint_frame(inner, vid, &slot.env, false)?;
     if !frame_allows_slot_patch(inner, vid, &frame, slot) {
         return None;
     }
+    let target = SlotPatchTarget {
+        vid,
+        slot,
+        frame: &frame,
+        vp,
+    };
     if !slot.mode.self_only() || frame.effective_transform == slot.base_affine {
-        return prepare_self_slot_patch(
-            inner,
-            scene,
-            (vid, slot, &frame),
-            scratch,
-            (scale, phys_w, phys_h),
-        );
+        return prepare_self_slot_patch(inner, scene, target, scratch);
     }
-    prepare_aff2_subtree_patch(
-        inner,
-        scene,
-        (vid, slot, &frame),
-        scratch,
-        (scale, phys_w, phys_h),
-    )
+    prepare_aff2_subtree_patch(inner, scene, target, scratch)
 }
 
 fn prepare_self_slot_patch(
     inner: &mut ViewTreeInner,
     scene: &PaintScene,
-    (vid, slot, frame): (NodeId, &PaintSlot, &NodePaintFrame),
+    target: SlotPatchTarget<'_>,
     scratch: &mut PaintScene,
-    (scale, phys_w, phys_h): (f32, u32, u32),
 ) -> Option<PreparedSlotPatch> {
+    let SlotPatchTarget {
+        vid,
+        slot,
+        frame,
+        vp: PatchViewportPx {
+            scale,
+            phys_w,
+            phys_h,
+        },
+    } = target;
     if slot.len == 0
         || slot.start + slot.len > scene.primitives.len()
         || !emit_self_into_scratch(inner, frame, slot, scratch)
@@ -189,10 +207,19 @@ fn prepare_self_slot_patch(
 fn prepare_aff2_subtree_patch(
     inner: &mut ViewTreeInner,
     scene: &PaintScene,
-    (vid, slot, frame): (NodeId, &PaintSlot, &NodePaintFrame),
+    target: SlotPatchTarget<'_>,
     scratch: &mut PaintScene,
-    (scale, phys_w, phys_h): (f32, u32, u32),
 ) -> Option<PreparedSlotPatch> {
+    let SlotPatchTarget {
+        vid,
+        slot,
+        frame,
+        vp: PatchViewportPx {
+            scale,
+            phys_w,
+            phys_h,
+        },
+    } = target;
     if slot.subtree_len == 0
         || slot.subtree_len < slot.len
         || slot.start + slot.subtree_len > scene.primitives.len()
@@ -383,20 +410,36 @@ mod tests {
             .lbl { width: 80px; height: 20px; color: #ffffff; }
             "#,
         );
-        let root = tree.create_element_node(None, "div", None, None, false, false, false, false);
-        let btn =
-            tree.create_element_node(Some(root), "button", None, None, true, false, false, false);
+        let root = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        let btn = tree.create_element_node(
+            Some(root),
+            "button",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::BUTTON,
+        );
         tree.set_element_classes(btn, &["btn"]);
-        let lbl =
-            tree.create_element_node(Some(btn), "span", None, None, false, false, false, false);
+        let lbl = tree.create_element_node(
+            Some(btn),
+            "span",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         tree.set_element_classes(lbl, &["lbl"]);
         tree.set_static_text(lbl, "Label");
 
         let mut scene = PaintScene::new(400, 300, krui_style::Color::WHITE);
-        let _ = tree.build_paint_scene_with_damage_into(400, 300, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 300, &mut scene));
         let base_patches = tree.perf_scene_stats().slot_fast_patches;
         assert!(tree.dispatch_pointer_move(40.0, 20.0));
-        let _ = tree.build_paint_scene_with_damage_into(400, 300, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 300, &mut scene));
         assert!(
             tree.active_transition_count() >= 1,
             "pointer hover over button must trigger background-color transition"
@@ -445,25 +488,40 @@ mod tests {
                 .inner { width: 40px; height: 18px; background-color: #aabbcc; }
                 "#,
             );
-            let root =
-                tree.create_element_node(None, "div", None, None, false, false, false, false);
-            let card =
-                tree.create_element_node(Some(root), "div", None, None, false, false, false, false);
+            let root = tree.create_element_node(
+                None,
+                "div",
+                None,
+                None,
+                crate::view_tree::ElementRoleFlags::NONE,
+            );
+            let card = tree.create_element_node(
+                Some(root),
+                "div",
+                None,
+                None,
+                crate::view_tree::ElementRoleFlags::NONE,
+            );
             tree.set_element_classes(card, &["card"]);
-            let inner_node =
-                tree.create_element_node(Some(card), "div", None, None, false, false, false, false);
+            let inner_node = tree.create_element_node(
+                Some(card),
+                "div",
+                None,
+                None,
+                crate::view_tree::ElementRoleFlags::NONE,
+            );
             tree.set_element_classes(inner_node, &["inner"]);
             (tree, card)
         };
 
         let (mut tree, card) = setup_tree();
         let mut scene = PaintScene::new(400, 300, krui_style::Color::WHITE);
-        let _ = tree.build_paint_scene_with_damage_into(400, 300, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 300, &mut scene));
         tree.set_element_classes(card, &["card", "moved"]);
-        let _ = tree.build_paint_scene_with_damage_into(400, 300, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 300, &mut scene));
         let start_patches = tree.perf_scene_stats().slot_fast_patches;
         let _ = tree.tick_transitions(0.05);
-        let _ = tree.build_paint_scene_with_damage_into(400, 300, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 300, &mut scene));
         let _ = tree.tick_transitions(0.05);
         let (did_relayout, _) = tree.build_paint_scene_with_damage_into(400, 300, &mut scene);
         assert!(!did_relayout);
@@ -475,11 +533,11 @@ mod tests {
         let (mut oracle_tree, oracle_card) = setup_tree();
         oracle_tree.set_damage_tracking_mode(DamageTrackingMode::DirtyFlagOnly);
         let mut oracle = PaintScene::new(400, 300, krui_style::Color::WHITE);
-        let _ = oracle_tree.build_paint_scene_with_damage_into(400, 300, &mut oracle);
+        drop(oracle_tree.build_paint_scene_with_damage_into(400, 300, &mut oracle));
         oracle_tree.set_element_classes(oracle_card, &["card", "moved"]);
-        let _ = oracle_tree.build_paint_scene_with_damage_into(400, 300, &mut oracle);
+        drop(oracle_tree.build_paint_scene_with_damage_into(400, 300, &mut oracle));
         let _ = oracle_tree.tick_transitions(0.10);
-        let _ = oracle_tree.build_paint_scene_with_damage_into(400, 300, &mut oracle);
+        drop(oracle_tree.build_paint_scene_with_damage_into(400, 300, &mut oracle));
 
         assert_eq!(scene.primitives.len(), oracle.primitives.len());
         for (a, b) in scene.primitives.iter().zip(oracle.primitives.iter()) {
@@ -515,21 +573,37 @@ mod tests {
             }
             "#,
         );
-        let root = tree.create_element_node(None, "div", None, None, false, false, false, false);
+        let root = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         tree.set_element_classes(root, &["deck"]);
-        let card =
-            tree.create_element_node(Some(root), "div", None, None, false, false, false, false);
+        let card = tree.create_element_node(
+            Some(root),
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         tree.set_element_classes(card, &["card"]);
-        let child =
-            tree.create_element_node(Some(card), "div", None, None, false, false, false, false);
+        let child = tree.create_element_node(
+            Some(card),
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         tree.set_element_classes(child, &["offscreen-child"]);
 
         let mut scene = PaintScene::new(400, 300, krui_style::Color::WHITE);
-        let _ = tree.build_paint_scene_with_damage_into(400, 300, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 300, &mut scene));
         assert_eq!(scene.primitives.len(), 1);
 
         tree.set_element_classes(card, &["card", "shifted"]);
-        let _ = tree.build_paint_scene_with_damage_into(400, 300, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 300, &mut scene));
         assert_eq!(
             scene.primitives.len(),
             2,
@@ -554,17 +628,28 @@ mod tests {
             .face.flipped { transform: scale(-1, 1); }
             "#,
         );
-        let root = tree.create_element_node(None, "div", None, None, false, false, false, false);
-        let face =
-            tree.create_element_node(Some(root), "div", None, None, false, false, false, false);
+        let root = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        let face = tree.create_element_node(
+            Some(root),
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         tree.set_element_classes(face, &["face"]);
 
         let mut scene = PaintScene::new(300, 200, krui_style::Color::WHITE);
-        let _ = tree.build_paint_scene_with_damage_into(300, 200, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(300, 200, &mut scene));
         assert_eq!(scene.primitives.len(), 1);
 
         tree.set_element_classes(face, &["face", "flipped"]);
-        let _ = tree.build_paint_scene_with_damage_into(300, 200, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(300, 200, &mut scene));
         assert!(
             scene.primitives.is_empty(),
             "backface-visibility: hidden element scaled negatively must cull cleanly"
@@ -601,29 +686,50 @@ mod tests {
             }
             "#,
         );
-        let root = tree.create_element_node(None, "div", None, None, false, false, false, false);
+        let root = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         tree.set_element_classes(root, &["deck"]);
-        let card =
-            tree.create_element_node(Some(root), "button", None, None, true, false, false, false);
+        let card = tree.create_element_node(
+            Some(root),
+            "button",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::BUTTON,
+        );
         tree.set_element_classes(card, &["card"]);
-        let panel =
-            tree.create_element_node(Some(card), "div", None, None, false, false, false, false);
+        let panel = tree.create_element_node(
+            Some(card),
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         tree.set_element_classes(panel, &["panel"]);
-        let child =
-            tree.create_element_node(Some(panel), "div", None, None, false, false, false, false);
+        let child = tree.create_element_node(
+            Some(panel),
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         tree.set_element_classes(child, &["offscreen-child"]);
 
         let mut scene = PaintScene::new(400, 300, krui_style::Color::WHITE);
-        let _ = tree.build_paint_scene_with_damage_into(400, 300, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 300, &mut scene));
         assert_eq!(scene.primitives.len(), 2);
 
         assert!(tree.set_focus_to_node(card));
         tree.set_element_classes(card, &["card", "highlight"]);
-        let _ = tree.build_paint_scene_with_damage_into(400, 300, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 300, &mut scene));
         assert_eq!(scene.primitives.len(), 2);
 
         tree.set_element_classes(card, &["card", "highlight", "shifted"]);
-        let _ = tree.build_paint_scene_with_damage_into(400, 300, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 300, &mut scene));
         assert_eq!(
             scene.primitives.len(),
             3,

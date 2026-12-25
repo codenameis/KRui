@@ -1,21 +1,12 @@
 //! Rich-text span descriptors, system face indexing, cosmic alignment, and Hangul/CJK predicates.
 
 use crate::font_presets::generic_fallback_family;
+pub(crate) use crate::line_layout::SanitizedRichSpan;
 use cosmic_text::fontdb::ID as FontId;
 use cosmic_text::{Align, Attrs, AttrsOwned, Family, FontSystem, Style, Weight};
-use krui_style::{Color, FontFamilyStack, FontVariationList, TextAlign, TextDirection};
+use krui_style::{TextAlign, TextDirection};
 use std::collections::HashMap;
 use std::sync::Arc;
-
-/// Sanitized rich-text span ready for `cosmic-text` `AttrsList` paragraph construction.
-pub(crate) struct SanitizedRichSpan {
-    pub(crate) text: String,
-    pub(crate) font_weight: u16,
-    pub(crate) italic: bool,
-    pub(crate) font_family: FontFamilyStack,
-    pub(crate) color: Option<Color>,
-    pub(crate) variations: FontVariationList,
-}
 
 #[derive(Clone, Debug)]
 pub(super) struct SystemFaceEntry {
@@ -115,7 +106,7 @@ pub(super) fn make_span_attrs(
     let mut attrs = match matched {
         Some(m) => Attrs::new()
             .family(Family::Name(&m.cosmic_family))
-            .weight(Weight(m.db_weight))
+            .weight(Weight(req_w))
             .style(m.db_style),
         None => Attrs::new()
             .family(generic_fallback_family(span.font_family))

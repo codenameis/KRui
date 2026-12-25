@@ -1,9 +1,6 @@
 //! Cross-platform system tray configuration, menu descriptors, and idle/close policy helpers.
 
 use crate::app_icon::icon::{AppIcon, CloseBehavior};
-use crate::window_helpers::idle_flow::compute_window_idle_control_flow;
-use std::time::{Duration, Instant};
-use winit::event_loop::ControlFlow;
 
 /// Mouse button associated with a system tray icon click event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,44 +193,4 @@ pub const fn resolve_close_request_command(
         (CloseBehavior::HideToTray, true) => WindowCommand::HideToTray,
         _ => WindowCommand::Quit,
     }
-}
-
-/// Frame/idle inputs passed to [`compute_tray_aware_idle_control_flow`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Flat snapshot of independent window/tray/animation state inputs for idle control-flow"
-)]
-pub struct TrayIdleState {
-    /// Window is hidden into the background tray (`set_visible(false)`).
-    pub is_hidden: bool,
-    /// Window is minimized or zero-sized.
-    pub is_minimized: bool,
-    /// Active frame-clock or CSS animations are running.
-    pub has_active_animations: bool,
-    /// Scene needs repaint.
-    pub is_paint_dirty: bool,
-    /// An editable text input currently holds focus.
-    pub is_input_focused: bool,
-    /// Native window currently holds OS focus.
-    pub is_window_focused: bool,
-    /// Elapsed time since last keyboard/pointer/IME input.
-    pub idle_since_input: Duration,
-    /// Preview file watcher requires periodic polling.
-    pub has_preview_watcher: bool,
-}
-
-/// Computes idle `ControlFlow` while ensuring hidden-to-tray or minimized windows sleep (`ControlFlow::Wait`)
-/// with 0% CPU usage even if compositor animations or focused inputs existed before hiding.
-pub fn compute_tray_aware_idle_control_flow(state: TrayIdleState, now: Instant) -> ControlFlow {
-    let suppressed = state.is_hidden || state.is_minimized;
-    compute_window_idle_control_flow(
-        !suppressed && state.has_active_animations,
-        !suppressed && state.is_paint_dirty,
-        !suppressed && state.is_input_focused,
-        !suppressed && state.is_window_focused,
-        state.idle_since_input,
-        state.has_preview_watcher,
-        now,
-    )
 }

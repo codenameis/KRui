@@ -2,11 +2,11 @@
 //! and `<canvas>` path helpers for `TinySkiaRenderer`.
 
 use super::tiny_skia_prim::{
-    append_round_rect_4_subpath, build_skia_round_rect, build_skia_round_rect_4, fill_skia_path,
-    to_skia_color, to_skia_transform, SkiaPaintCtx,
+    append_round_rect_4_subpath, build_skia_round_rect_4, fill_skia_path, to_skia_color,
+    to_skia_transform, SkiaPaintCtx,
 };
 use crate::radii::effective_radii_4;
-use krui_core::{CanvasCommand, DrawPrimitive, ResolvedConicGradient, ResolvedRadialGradient};
+use krui_core::{DrawPrimitive, ResolvedConicGradient, ResolvedRadialGradient};
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, BoxShadow, Color, LinearGradient};
 
@@ -144,19 +144,11 @@ pub(super) fn fill_gradient_skia(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
 pub(super) fn fill_inset_border_skia(
     pixmap: &mut tiny_skia::Pixmap,
-    rect: LayoutRect,
-    radii: [f32; 4],
-    bw: f32,
+    (rect, radii, bw): (LayoutRect, [f32; 4], f32),
     color: Color,
-    opacity: f32,
-    skia_tx: tiny_skia::Transform,
-    mask: Option<&tiny_skia::Mask>,
+    (opacity, skia_tx, mask): (f32, tiny_skia::Transform, Option<&tiny_skia::Mask>),
 ) {
     let mut pb = tiny_skia::PathBuilder::new();
     append_round_rect_4_subpath(&mut pb, rect.x, rect.y, rect.width, rect.height, radii);
@@ -282,55 +274,12 @@ pub(super) fn paint_styled_box_surfaces_skia(
     if a.border_width > 0.0 && a.border_color.a > 0 {
         fill_inset_border_skia(
             pixmap,
-            a.rect,
-            a.corner_radii,
-            a.border_width,
+            (a.rect, a.corner_radii, a.border_width),
             a.border_color,
-            a.opacity,
-            skia_tx,
-            mask,
+            (a.opacity, skia_tx, mask),
         );
     }
 }
 
-pub(super) fn render_canvas_cmd_skia(
-    pixmap: &mut tiny_skia::Pixmap,
-    cmd: &CanvasCommand,
-    skia_tx: tiny_skia::Transform,
-    opacity: f32,
-    mask: Option<&tiny_skia::Mask>,
-) {
-    match *cmd {
-        CanvasCommand::FillRect {
-            x,
-            y,
-            w,
-            h,
-            radius,
-            color,
-        } if w > 0.0 && h > 0.0 => {
-            if let Some(p) = build_skia_round_rect(x, y, w, h, radius) {
-                fill_skia_path(pixmap, &p, color, opacity, skia_tx, mask);
-            }
-        }
-        CanvasCommand::FillCircle {
-            cx,
-            cy,
-            radius,
-            color,
-        } if radius > 0.0 => {
-            if let Some(p) = tiny_skia::PathBuilder::from_circle(cx, cy, radius) {
-                fill_skia_path(pixmap, &p, color, opacity, skia_tx, mask);
-            }
-        }
-        ref other
-            if super::tiny_skia_batch::render_canvas_batch_skia(
-                pixmap, other, skia_tx, opacity, mask,
-            ) => {}
-        _ => {
-            super::tiny_skia_images::render_canvas_stroke_or_path_skia(
-                pixmap, cmd, skia_tx, opacity, mask,
-            );
-        }
-    }
-}
+mod canvas_dispatch;
+pub(super) use self::canvas_dispatch::render_canvas_cmd_skia;

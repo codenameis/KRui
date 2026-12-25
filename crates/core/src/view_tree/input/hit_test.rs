@@ -246,15 +246,17 @@ pub(crate) fn compute_node_hit_geometry(
     } = state;
     let eff_paint = inner.active_transition_paint(node_id, n.style.paint);
     let eff_opacity = (parent_opacity * eff_paint.opacity).clamp(0.0, 1.0);
-    if eff_opacity <= 0.0 {
-        return None;
-    }
     let is_shielding = !n.is_pointer_events_none()
         && !n.is_visibility_hidden()
         && (eff_paint.background_color.a > 0
             || eff_paint.background_gradient.is_some()
             || eff_paint.radial_gradient.is_some()
-            || eff_paint.backdrop_blur_px > 0.0);
+            || eff_paint.conic_gradient.is_some()
+            || eff_paint.backdrop_blur_px > 0.0
+            || inner
+                .media(node_id)
+                .is_some_and(|m| m.image_source.is_some() || m.svg_template.is_some())
+            || matches!(n.role, SemanticRole::Canvas));
     let mut world_rect = n.world_rect;
     world_rect.x -= scroll_offset.0;
     world_rect.y -= scroll_offset.1;

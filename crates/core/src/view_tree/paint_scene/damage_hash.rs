@@ -1,11 +1,14 @@
 //! Deterministic primitive signature hashing for [`super::damage_tracker::DamageTracker`].
 
-use crate::scene::{CanvasCommand, DrawPrimitive, ResolvedConicGradient, ResolvedRadialGradient};
+mod canvas;
+
+use crate::scene::{DrawPrimitive, ResolvedConicGradient, ResolvedRadialGradient};
+use canvas::{hash_canvas_cmd, hash_path_segments};
 use krui_layout::LayoutRect;
-use krui_style::Affine2;
+use krui_style::{Affine2, ClipFillRule};
 use std::hash::{Hash, Hasher};
 
-fn hash_rect(h: &mut impl Hasher, r: LayoutRect) {
+pub(super) fn hash_rect(h: &mut impl Hasher, r: LayoutRect) {
     [
         r.x.to_bits(),
         r.y.to_bits(),
@@ -15,11 +18,27 @@ fn hash_rect(h: &mut impl Hasher, r: LayoutRect) {
     .hash(h);
 }
 
-fn hash_affine(h: &mut impl Hasher, t: Affine2) {
+pub(super) fn hash_affine(h: &mut impl Hasher, t: Affine2) {
     [t.a, t.b, t.c, t.d, t.tx, t.ty].map(f32::to_bits).hash(h);
 }
 
-fn hash_image_source(h: &mut impl Hasher, source: &crate::media::ImageSource) {
+fn hash_clip_opt(
+    h: &mut impl Hasher,
+    clip: Option<LayoutRect>,
+    clip_radius: f32,
+    clip_radii: [f32; 4],
+) {
+    clip_radius.to_bits().hash(h);
+    clip_radii.map(f32::to_bits).hash(h);
+    if let Some(c) = clip {
+        1_u8.hash(h);
+        hash_rect(h, c);
+    } else {
+        0_u8.hash(h);
+    }
+}
+
+pub(super) fn hash_image_source(h: &mut impl Hasher, source: &crate::media::ImageSource) {
     match source {
         crate::media::ImageSource::Decoded(img) => {
             1_u8.hash(h);
@@ -54,6 +73,14 @@ fn hash_box_fills(
         ]
         .hash(h);
         [g.end_color.r, g.end_color.g, g.end_color.b, g.end_color.a].hash(h);
+        if let Some(mc) = g.mid_color {
+            [1_u8, mc.r, mc.g, mc.b, mc.a].hash(h);
+        } else {
+            0_u8.hash(h);
+        }
+        g.stop_positions.map(f32::to_bits).hash(h);
+        g.extra_stops.cache_key().hash(h);
+        g.repeating.hash(h);
     }
     if let Some(r) = rg {
         2_u8.hash(h);
@@ -102,296 +129,6 @@ fn hash_box_fills(
     }
 }
 
-fn hash_styled_box(h: &mut impl Hasher, prim: &DrawPrimitive) {
-    let DrawPrimitive::StyledBox {
-        rect,
-        clip,
-        clip_radii,
-        opacity,
-        background_color,
-        background_gradient,
-        radial_gradient,
-        conic_gradient,
-        border_color,
-        border_width,
-        border_radius,
-        corner_radii,
-        transform,
-        box_shadow,
-        backdrop_blur_px,
-        ..
-    } = prim
-    else {
-        return;
-    };
-    1_u8.hash(h);
-    hash_rect(h, *rect);
-    if let Some(c) = clip {
-        1_u8.hash(h);
-        hash_rect(h, *c);
-        clip_radii.map(f32::to_bits).hash(h);
-    }
-    opacity.to_bits().hash(h);
-    hash_box_fills(
-        h,
-        *background_color,
-        background_gradient,
-        radial_gradient,
-        conic_gradient,
-        box_shadow,
-    );
-    [
-        border_color.r,
-        border_color.g,
-        border_color.b,
-        border_color.a,
-    ]
-    .hash(h);
-    [
-        border_width.to_bits(),
-        border_radius.to_bits(),
-        backdrop_blur_px.to_bits(),
-    ]
-    .hash(h);
-    corner_radii.map(f32::to_bits).hash(h);
-    hash_affine(h, *transform);
-}
-
-fn hash_push_layer(h: &mut impl Hasher, prim: &DrawPrimitive) {
-    let DrawPrimitive::PushLayer {
-        bounds,
-        clip,
-        clip_radii,
-        local_clip,
-        clip_path,
-        perspective,
-        opacity,
-        filter,
-        ..
-    } = prim
-    else {
-        return;
-    };
-    5_u8.hash(h);
-    hash_rect(h, *bounds);
-    if let Some(c) = clip {
-        1_u8.hash(h);
-        hash_rect(h, *c);
-        clip_radii.map(f32::to_bits).hash(h);
-    }
-    if let Some((lc, lr, ltx)) = local_clip {
-        2_u8.hash(h);
-        hash_rect(h, *lc);
-        lr.map(f32::to_bits).hash(h);
-        hash_affine(h, *ltx);
-    }
-    if let Some(cp) = clip_path {
-        3_u8.hash(h);
-        cp.segments.len().hash(h);
-        hash_affine(h, cp.transform);
-    }
-    if let Some((pr, mat)) = perspective {
-        4_u8.hash(h);
-        hash_rect(h, *pr);
-        mat.0.map(f32::to_bits).hash(h);
-    }
-    opacity.to_bits().hash(h);
-    [
-        filter.invert,
-        filter.grayscale,
-        filter.brightness,
-        filter.contrast,
-        filter.saturate,
-        filter.sepia,
-        filter.opacity,
-        filter.blur_px,
-    ]
-    .map(f32::to_bits)
-    .hash(h);
-}
-
-fn hash_canvas_geom_cmd(h: &mut impl Hasher, cmd: &CanvasCommand) -> bool {
-    match cmd {
-        CanvasCommand::FillRect {
-            x,
-            y,
-            w,
-            h: rh,
-            radius,
-            color,
-        } => {
-            [x, y, w, rh, radius].map(|v| v.to_bits()).hash(h);
-            [color.r, color.g, color.b, color.a].hash(h);
-        }
-        CanvasCommand::StrokeRect {
-            x,
-            y,
-            w,
-            h: rh,
-            line_width,
-            color,
-        } => {
-            [x, y, w, rh, line_width].map(|v| v.to_bits()).hash(h);
-            [color.r, color.g, color.b, color.a].hash(h);
-        }
-        CanvasCommand::FillCircle {
-            cx,
-            cy,
-            radius,
-            color,
-        } => {
-            [cx, cy, radius].map(|v| v.to_bits()).hash(h);
-            [color.r, color.g, color.b, color.a].hash(h);
-        }
-        CanvasCommand::StrokeLine {
-            x1,
-            y1,
-            x2,
-            y2,
-            line_width,
-            color,
-            ..
-        } => {
-            [x1, y1, x2, y2, line_width].map(|v| v.to_bits()).hash(h);
-            [color.r, color.g, color.b, color.a].hash(h);
-        }
-        _ => return false,
-    }
-    true
-}
-
-fn hash_canvas_cmd(h: &mut impl Hasher, cmd: &CanvasCommand) {
-    std::mem::discriminant(cmd).hash(h);
-    if hash_canvas_geom_cmd(h, cmd) {
-        return;
-    }
-    match cmd {
-        CanvasCommand::FillPath {
-            segments, color, ..
-        } => {
-            segments.len().hash(h);
-            [color.r, color.g, color.b, color.a].hash(h);
-        }
-        CanvasCommand::StrokePath {
-            segments,
-            line_width,
-            color,
-            ..
-        } => {
-            segments.len().hash(h);
-            line_width.to_bits().hash(h);
-            [color.r, color.g, color.b, color.a].hash(h);
-        }
-        CanvasCommand::SetTransform(aff) => hash_affine(h, *aff),
-        CanvasCommand::PushClip { segments, .. } => segments.len().hash(h),
-        CanvasCommand::FillGradient {
-            segments, alpha, ..
-        } => {
-            segments.len().hash(h);
-            alpha.to_bits().hash(h);
-        }
-        CanvasCommand::DrawText {
-            text,
-            x,
-            y,
-            font_size,
-            font_weight,
-            color,
-            ..
-        } => {
-            text.hash(h);
-            [x, y, font_size].map(|v| v.to_bits()).hash(h);
-            font_weight.hash(h);
-            [color.r, color.g, color.b, color.a].hash(h);
-        }
-        CanvasCommand::DrawImage {
-            source,
-            dst_rect,
-            alpha,
-            ..
-        } => {
-            hash_image_source(h, source);
-            hash_rect(h, *dst_rect);
-            alpha.to_bits().hash(h);
-        }
-        other => hash_canvas_batch_cmd(h, other),
-    }
-}
-
-fn hash_canvas_batch_cmd(h: &mut impl Hasher, cmd: &CanvasCommand) {
-    match cmd {
-        CanvasCommand::FillRectsBatch { rects } => {
-            rects.len().hash(h);
-            for r in rects {
-                [r.x, r.y, r.w, r.h].map(f32::to_bits).hash(h);
-                [r.color.r, r.color.g, r.color.b, r.color.a].hash(h);
-            }
-        }
-        CanvasCommand::StrokePolyline {
-            points,
-            line_width,
-            line_cap,
-            line_join,
-            paint,
-            dash,
-            dash_offset,
-        } => {
-            points.len().hash(h);
-            for p in points {
-                [p[0].to_bits(), p[1].to_bits()].hash(h);
-            }
-            [line_width.to_bits(), dash_offset.to_bits()].hash(h);
-            (*line_cap, *line_join, dash.len()).hash(h);
-            for d in dash {
-                d.to_bits().hash(h);
-            }
-            hash_stroke_paint(h, paint);
-        }
-        CanvasCommand::StrokeSegmentsBatch {
-            segments,
-            line_width,
-            line_cap,
-        } => {
-            segments.len().hash(h);
-            line_width.to_bits().hash(h);
-            line_cap.hash(h);
-            for s in segments {
-                [s.x1, s.y1, s.x2, s.y2].map(f32::to_bits).hash(h);
-                [s.color.r, s.color.g, s.color.b, s.color.a].hash(h);
-            }
-        }
-        CanvasCommand::DrawMarkersBatch { shape, markers } => {
-            shape.hash(h);
-            markers.len().hash(h);
-            for m in markers {
-                [m.x, m.y, m.radius, m.stroke_width]
-                    .map(f32::to_bits)
-                    .hash(h);
-                [m.fill.r, m.fill.g, m.fill.b, m.fill.a].hash(h);
-                [m.stroke.r, m.stroke.g, m.stroke.b, m.stroke.a].hash(h);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn hash_stroke_paint(h: &mut impl Hasher, paint: &crate::scene::CanvasStrokePaint) {
-    match paint {
-        crate::scene::CanvasStrokePaint::Solid(c) => {
-            1_u8.hash(h);
-            [c.r, c.g, c.b, c.a].hash(h);
-        }
-        crate::scene::CanvasStrokePaint::Gradient(g) => {
-            2_u8.hash(h);
-            g.stops().len().hash(h);
-            for s in g.stops() {
-                s.offset.to_bits().hash(h);
-                [s.color.r, s.color.g, s.color.b, s.color.a].hash(h);
-            }
-        }
-    }
-}
-
 struct Fnv1a64Hasher(u64);
 
 impl Default for Fnv1a64Hasher {
@@ -418,58 +155,385 @@ impl Hasher for Fnv1a64Hasher {
     }
 }
 
+fn hash_styled_box(h: &mut impl Hasher, prim: &DrawPrimitive) {
+    let DrawPrimitive::StyledBox {
+        rect,
+        clip,
+        clip_radius,
+        clip_radii,
+        transform,
+        opacity,
+        background_color,
+        background_gradient,
+        radial_gradient,
+        conic_gradient,
+        border_color,
+        border_width,
+        border_radius,
+        corner_radii,
+        box_shadow,
+        backdrop_blur_px,
+    } = prim
+    else {
+        return;
+    };
+    1_u8.hash(h);
+    hash_rect(h, *rect);
+    hash_clip_opt(h, *clip, *clip_radius, *clip_radii);
+    opacity.to_bits().hash(h);
+    hash_box_fills(
+        h,
+        *background_color,
+        background_gradient,
+        radial_gradient,
+        conic_gradient,
+        box_shadow,
+    );
+    [
+        border_color.r,
+        border_color.g,
+        border_color.b,
+        border_color.a,
+    ]
+    .hash(h);
+    [
+        border_width.to_bits(),
+        border_radius.to_bits(),
+        backdrop_blur_px.to_bits(),
+    ]
+    .hash(h);
+    corner_radii.map(f32::to_bits).hash(h);
+    hash_affine(h, *transform);
+}
+
+fn hash_text_glyphs(h: &mut impl Hasher, prim: &DrawPrimitive) {
+    let DrawPrimitive::TextGlyphs {
+        origin_x,
+        origin_y,
+        clip,
+        clip_radius,
+        clip_radii,
+        transform,
+        opacity,
+        color,
+        glyphs,
+    } = prim
+    else {
+        return;
+    };
+    2_u8.hash(h);
+    [origin_x.to_bits(), origin_y.to_bits(), opacity.to_bits()].hash(h);
+    hash_clip_opt(h, *clip, *clip_radius, *clip_radii);
+    hash_affine(h, *transform);
+    [color.r, color.g, color.b, color.a].hash(h);
+    glyphs.len().hash(h);
+    for g in glyphs.iter() {
+        g.cache_key.hash(h);
+        [g.x.to_bits(), g.y.to_bits()].hash(h);
+        if let Some(gc) = g.glyph_color {
+            [1_u8, gc.r, gc.g, gc.b, gc.a].hash(h);
+        } else {
+            0_u8.hash(h);
+        }
+    }
+}
+
+fn hash_image(h: &mut impl Hasher, prim: &DrawPrimitive) {
+    let DrawPrimitive::Image {
+        rect,
+        uv_rect,
+        clip,
+        clip_radius,
+        clip_radii,
+        transform,
+        opacity,
+        border_radius,
+        source,
+    } = prim
+    else {
+        return;
+    };
+    3_u8.hash(h);
+    hash_rect(h, *rect);
+    uv_rect.map(f32::to_bits).hash(h);
+    hash_clip_opt(h, *clip, *clip_radius, *clip_radii);
+    hash_affine(h, *transform);
+    [opacity.to_bits(), border_radius.to_bits()].hash(h);
+    hash_image_source(h, source);
+}
+
+fn hash_canvas_batch(h: &mut impl Hasher, prim: &DrawPrimitive) {
+    let DrawPrimitive::CanvasBatch {
+        viewport,
+        clip,
+        clip_radius,
+        clip_radii,
+        transform,
+        opacity,
+        commands,
+    } = prim
+    else {
+        return;
+    };
+    4_u8.hash(h);
+    hash_rect(h, *viewport);
+    hash_clip_opt(h, *clip, *clip_radius, *clip_radii);
+    hash_affine(h, *transform);
+    opacity.to_bits().hash(h);
+    commands.len().hash(h);
+    for cmd in commands.iter() {
+        hash_canvas_cmd(h, cmd);
+    }
+}
+
+fn hash_push_layer(h: &mut impl Hasher, prim: &DrawPrimitive) {
+    let DrawPrimitive::PushLayer {
+        bounds,
+        clip,
+        clip_radius,
+        clip_radii,
+        local_clip,
+        clip_path,
+        perspective,
+        opacity,
+        filter,
+    } = prim
+    else {
+        return;
+    };
+    5_u8.hash(h);
+    hash_rect(h, *bounds);
+    hash_clip_opt(h, *clip, *clip_radius, *clip_radii);
+    if let Some((lc, lr, ltx)) = local_clip {
+        2_u8.hash(h);
+        hash_rect(h, *lc);
+        lr.map(f32::to_bits).hash(h);
+        hash_affine(h, *ltx);
+    }
+    if let Some(cp) = clip_path {
+        3_u8.hash(h);
+        match cp.fill_rule {
+            ClipFillRule::NonZero => 0_u8,
+            ClipFillRule::EvenOdd => 1_u8,
+        }
+        .hash(h);
+        hash_path_segments(h, &cp.segments);
+        hash_affine(h, cp.transform);
+    }
+    if let Some((pr, mat)) = perspective {
+        4_u8.hash(h);
+        hash_rect(h, *pr);
+        mat.0.map(f32::to_bits).hash(h);
+    }
+    opacity.to_bits().hash(h);
+    [
+        filter.invert,
+        filter.grayscale,
+        filter.brightness,
+        filter.contrast,
+        filter.saturate,
+        filter.sepia,
+        filter.opacity,
+        filter.blur_px,
+    ]
+    .map(f32::to_bits)
+    .hash(h);
+}
+
 pub(super) fn hash_primitive(prim: &DrawPrimitive) -> u64 {
     let mut h = Fnv1a64Hasher::default();
     match prim {
         DrawPrimitive::StyledBox { .. } => hash_styled_box(&mut h, prim),
-        DrawPrimitive::TextGlyphs {
-            origin_x,
-            origin_y,
-            color,
-            opacity,
-            glyphs,
-            ..
-        } => {
-            2_u8.hash(&mut h);
-            [origin_x.to_bits(), origin_y.to_bits(), opacity.to_bits()].hash(&mut h);
-            [color.r, color.g, color.b, color.a].hash(&mut h);
-            glyphs.len().hash(&mut h);
-            for g in glyphs.iter() {
-                g.cache_key.hash(&mut h);
-                [g.x.to_bits(), g.y.to_bits()].hash(&mut h);
-            }
-        }
-        DrawPrimitive::Image {
-            rect,
-            source,
-            uv_rect,
-            opacity,
-            transform,
-            ..
-        } => {
-            3_u8.hash(&mut h);
-            hash_rect(&mut h, *rect);
-            hash_image_source(&mut h, source);
-            uv_rect.map(f32::to_bits).hash(&mut h);
-            hash_affine(&mut h, *transform);
-            opacity.to_bits().hash(&mut h);
-        }
-        DrawPrimitive::CanvasBatch {
-            commands,
-            opacity,
-            transform,
-            ..
-        } => {
-            4_u8.hash(&mut h);
-            hash_affine(&mut h, *transform);
-            opacity.to_bits().hash(&mut h);
-            commands.len().hash(&mut h);
-            for cmd in commands.iter() {
-                hash_canvas_cmd(&mut h, cmd);
-            }
-        }
+        DrawPrimitive::TextGlyphs { .. } => hash_text_glyphs(&mut h, prim),
+        DrawPrimitive::Image { .. } => hash_image(&mut h, prim),
+        DrawPrimitive::CanvasBatch { .. } => hash_canvas_batch(&mut h, prim),
         DrawPrimitive::PushLayer { .. } => hash_push_layer(&mut h, prim),
         DrawPrimitive::PopLayer => 6_u8.hash(&mut h),
     }
     h.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::{ExternalTextureId, ImageSource};
+    use crate::scene::CanvasCommand;
+    use krui_style::{Color, LinearGradient};
+    use krui_ui_types::{CanvasFillRule, CanvasLineCap, CanvasTextAlign, PathSegment};
+    use std::sync::Arc;
+
+    fn sample_rect(x: f32) -> LayoutRect {
+        LayoutRect {
+            x,
+            y: 0.0,
+            width: 40.0,
+            height: 20.0,
+        }
+    }
+
+    fn batch_prim(cmd: CanvasCommand) -> DrawPrimitive {
+        DrawPrimitive::CanvasBatch {
+            viewport: sample_rect(0.0),
+            clip: None,
+            clip_radius: 0.0,
+            clip_radii: [0.0; 4],
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            commands: Arc::from([cmd]),
+        }
+    }
+
+    #[test]
+    fn text_and_image_hash_all_clip_transform_and_radius_fields() {
+        let base_text = DrawPrimitive::TextGlyphs {
+            origin_x: 1.0,
+            origin_y: 2.0,
+            clip: None,
+            clip_radius: 0.0,
+            clip_radii: [0.0; 4],
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            color: Color::BLACK,
+            glyphs: Arc::from([]),
+        };
+        let mut tx_text = base_text.clone();
+        if let DrawPrimitive::TextGlyphs { transform, .. } = &mut tx_text {
+            *transform = Affine2::translation(8.0, 0.0);
+        }
+        let mut clip_text = base_text.clone();
+        if let DrawPrimitive::TextGlyphs { clip, .. } = &mut clip_text {
+            *clip = Some(sample_rect(0.0));
+        }
+        assert_ne!(hash_primitive(&base_text), hash_primitive(&tx_text));
+        assert_ne!(hash_primitive(&base_text), hash_primitive(&clip_text));
+
+        let base_img = DrawPrimitive::Image {
+            rect: sample_rect(0.0),
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
+            clip: None,
+            clip_radius: 0.0,
+            clip_radii: [0.0; 4],
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            border_radius: 0.0,
+            source: ImageSource::External {
+                id: ExternalTextureId(1),
+                width: 10,
+                height: 10,
+            },
+        };
+        let mut clip_img = base_img.clone();
+        if let DrawPrimitive::Image { clip, .. } = &mut clip_img {
+            *clip = Some(sample_rect(4.0));
+        }
+        let mut rad_img = base_img.clone();
+        if let DrawPrimitive::Image { border_radius, .. } = &mut rad_img {
+            *border_radius = 6.0;
+        }
+        assert_ne!(hash_primitive(&base_img), hash_primitive(&clip_img));
+        assert_ne!(hash_primitive(&base_img), hash_primitive(&rad_img));
+    }
+
+    #[test]
+    fn canvas_hash_includes_src_rect_rules_caps_and_align() {
+        let img = ImageSource::External {
+            id: ExternalTextureId(2),
+            width: 32,
+            height: 32,
+        };
+        let img_a = batch_prim(CanvasCommand::DrawImage {
+            source: img.clone(),
+            src_rect: None,
+            dst_rect: sample_rect(0.0),
+            alpha: 1.0,
+        });
+        let img_b = batch_prim(CanvasCommand::DrawImage {
+            source: img,
+            src_rect: Some([0.0, 0.0, 16.0, 16.0]),
+            dst_rect: sample_rect(0.0),
+            alpha: 1.0,
+        });
+        assert_ne!(hash_primitive(&img_a), hash_primitive(&img_b));
+
+        let segs = vec![
+            PathSegment::MoveTo(0.0, 0.0),
+            PathSegment::LineTo(10.0, 0.0),
+        ];
+        let fp_a = batch_prim(CanvasCommand::FillPath {
+            segments: segs.clone(),
+            fill_rule: CanvasFillRule::NonZero,
+            color: Color::BLACK,
+        });
+        let fp_b = batch_prim(CanvasCommand::FillPath {
+            segments: segs.clone(),
+            fill_rule: CanvasFillRule::EvenOdd,
+            color: Color::BLACK,
+        });
+        assert_ne!(hash_primitive(&fp_a), hash_primitive(&fp_b));
+
+        let sp_a = batch_prim(CanvasCommand::StrokePath {
+            segments: segs.clone(),
+            line_width: 2.0,
+            line_cap: CanvasLineCap::Butt,
+            line_join: krui_ui_types::CanvasLineJoin::Miter,
+            color: Color::BLACK,
+        });
+        let sp_b = batch_prim(CanvasCommand::StrokePath {
+            segments: segs,
+            line_width: 2.0,
+            line_cap: CanvasLineCap::Round,
+            line_join: krui_ui_types::CanvasLineJoin::Miter,
+            color: Color::BLACK,
+        });
+        assert_ne!(hash_primitive(&sp_a), hash_primitive(&sp_b));
+
+        let tx_a = batch_prim(CanvasCommand::DrawText {
+            text: "A".into(),
+            x: 0.0,
+            y: 0.0,
+            font_size: 12.0,
+            font_weight: 400,
+            color: Color::BLACK,
+            align: CanvasTextAlign::Left,
+        });
+        let tx_b = batch_prim(CanvasCommand::DrawText {
+            text: "A".into(),
+            x: 0.0,
+            y: 0.0,
+            font_size: 12.0,
+            font_weight: 400,
+            color: Color::BLACK,
+            align: CanvasTextAlign::Center,
+        });
+        assert_ne!(hash_primitive(&tx_a), hash_primitive(&tx_b));
+    }
+
+    #[test]
+    fn linear_gradient_hash_includes_mid_color() {
+        let styled = |mid_color| DrawPrimitive::StyledBox {
+            rect: sample_rect(0.0),
+            clip: None,
+            clip_radius: 0.0,
+            clip_radii: [0.0; 4],
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            background_color: Color::TRANSPARENT,
+            background_gradient: Some(LinearGradient {
+                mid_color,
+                ..LinearGradient::default()
+            }),
+            radial_gradient: None,
+            conic_gradient: None,
+            border_color: Color::TRANSPARENT,
+            border_width: 0.0,
+            border_radius: 0.0,
+            corner_radii: [0.0; 4],
+            box_shadow: None,
+            backdrop_blur_px: 0.0,
+        };
+        assert_ne!(
+            hash_primitive(&styled(None)),
+            hash_primitive(&styled(Some(Color::rgb(0, 255, 0))))
+        );
+    }
 }

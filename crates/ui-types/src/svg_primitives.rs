@@ -1,7 +1,6 @@
 //! Shared SVG primitive parsers and vector-op builders (`svg-runtime` feature).
 //!
-//! Used as the single source of truth by both the compile-time `.krui` `<svg>` parser
-//! (`krui-compiler`) and the standalone runtime `.svg` XML parser (`svg_runtime_parse`).
+//! Used as the single source of truth by the standalone runtime `.svg` XML parser (`svg_runtime_parse`).
 
 use crate::canvas_2d::{CanvasFillRule, CanvasLineCap, CanvasLineJoin, PathSegment};
 use crate::media::{SvgColor, SvgVectorOp};

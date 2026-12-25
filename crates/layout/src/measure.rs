@@ -66,23 +66,19 @@ pub(crate) fn measure_taffy_leaf(
 }
 
 fn measure_intrinsic_size(known_dimensions: Size<Option<f32>>, iw: f32, ih: f32) -> Size<f32> {
-    let (iw, ih) = (iw.max(0.0), ih.max(0.0));
+    let iw = if iw.is_finite() { iw.max(0.0) } else { 0.0 };
+    let ih = if ih.is_finite() { ih.max(0.0) } else { 0.0 };
+    let sanitize_out = |w: f32, h: f32| Size {
+        width: if w.is_finite() { w.max(0.0) } else { 0.0 },
+        height: if h.is_finite() { h.max(0.0) } else { 0.0 },
+    };
     match (known_dimensions.width, known_dimensions.height) {
-        (Some(w), Some(h)) => Size {
-            width: w,
-            height: h,
-        },
-        (Some(w), None) if iw > 0.0 => Size {
-            width: w,
-            height: w * (ih / iw),
-        },
-        (None, Some(h)) if ih > 0.0 => Size {
-            width: h * (iw / ih),
-            height: h,
-        },
-        _ => Size {
-            width: known_dimensions.width.unwrap_or(iw),
-            height: known_dimensions.height.unwrap_or(ih),
-        },
+        (Some(w), Some(h)) => sanitize_out(w, h),
+        (Some(w), None) if iw > 0.0 => sanitize_out(w, w * (ih / iw)),
+        (None, Some(h)) if ih > 0.0 => sanitize_out(h * (iw / ih), h),
+        _ => sanitize_out(
+            known_dimensions.width.unwrap_or(iw),
+            known_dimensions.height.unwrap_or(ih),
+        ),
     }
 }

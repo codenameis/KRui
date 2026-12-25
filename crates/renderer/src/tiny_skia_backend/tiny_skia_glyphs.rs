@@ -2,7 +2,8 @@
 
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color};
-use krui_text::RasterizedGlyph;
+use krui_text::{DecodedGlyphBitmap, RasterizedGlyph};
+use std::collections::HashMap;
 
 pub(super) struct GlyphBlitParams<'a> {
     pub origin_x: f32,
@@ -44,24 +45,46 @@ pub(super) fn rasterize_glyphs_skia(
 ) {
     let (pw, ph) = (pixmap.width() as i32, pixmap.height() as i32);
     let bounds = compute_clip_pixel_bounds(pw, ph, params.clip, params.scale);
-    if bounds.2 <= bounds.0 || bounds.3 <= bounds.1 {
+    let clip_box = ClipPixelBounds {
+        x0: bounds.0,
+        y0: bounds.1,
+        x1: bounds.2,
+        y1: bounds.3,
+    };
+    if clip_box.x1 <= clip_box.x0 || clip_box.y1 <= clip_box.y0 {
         return;
     }
     let pixels = pixmap.data_mut();
     if params.transform.is_pure_translation() {
-        blit_translated_glyphs(pixels, pw, bounds, &params, glyphs);
+        blit_translated_glyphs(pixels, pw, clip_box, &params, glyphs);
     } else {
-        blit_affine_glyphs(pixels, pw, bounds, &params, glyphs);
+        blit_affine_glyphs(pixels, pw, clip_box, &params, glyphs);
     }
 }
 
+fn resolve_glyph_pixels<'a>(
+    g: &'a RasterizedGlyph,
+    deferred_cache: &'a mut HashMap<u64, DecodedGlyphBitmap>,
+) -> Option<(&'a [u8], Option<&'a [u8]>)> {
+    if !g.alpha_mask.is_empty() || g.color_rgba.is_some() {
+        return Some((g.alpha_mask.as_ref(), g.color_rgba.as_deref()));
+    }
+    if let std::collections::hash_map::Entry::Vacant(e) = deferred_cache.entry(g.cache_key) {
+        let decoded = krui_text::rasterize_deferred_glyph(g)?;
+        e.insert(decoded);
+    }
+    deferred_cache
+        .get(&g.cache_key)
+        .map(|b| (b.alpha_mask.as_ref(), b.color_rgba.as_deref()))
+}
+
 fn sample_glyph_pixel(
-    g: &RasterizedGlyph,
+    (alpha_mask, color_rgba, glyph_color): (&[u8], Option<&[u8]>, Option<Color>),
     pixel_idx: usize,
     default_fg: Color,
     opacity: f32,
 ) -> Option<(Color, f32)> {
-    if let Some(rgba) = &g.color_rgba {
+    if let Some(rgba) = color_rgba {
         let base = pixel_idx * 4;
         let px = rgba.get(base..base + 4)?;
         if px[3] == 0 {
@@ -75,23 +98,47 @@ fn sample_glyph_pixel(
         };
         Some((src, (px[3] as f32 / 255.0) * opacity))
     } else {
-        let cov = g.alpha_mask.get(pixel_idx).copied().unwrap_or(0);
+        let cov = alpha_mask.get(pixel_idx).copied().unwrap_or(0);
         if cov == 0 {
             return None;
         }
-        let fg = g.glyph_color.unwrap_or(default_fg);
+        let fg = glyph_color.unwrap_or(default_fg);
         let alpha = (cov as f32 / 255.0) * (fg.a as f32 / 255.0) * opacity;
         Some((fg, alpha))
     }
 }
 
+#[derive(Clone, Copy)]
+struct ClipPixelBounds {
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+}
+
+struct GlyphPixelSample<'a> {
+    px: i32,
+    py: i32,
+    alpha_mask: &'a [u8],
+    color_rgba: Option<&'a [u8]>,
+    glyph_color: Option<Color>,
+    idx: usize,
+}
+
 fn blit_translated_glyphs(
     pixels: &mut [u8],
     pw: i32,
-    (clip_x0, clip_y0, clip_x1, clip_y1): (i32, i32, i32, i32),
+    clip_box: ClipPixelBounds,
     params: &GlyphBlitParams<'_>,
     glyphs: &[RasterizedGlyph],
 ) {
+    let ClipPixelBounds {
+        x0: clip_x0,
+        y0: clip_y0,
+        x1: clip_x1,
+        y1: clip_y1,
+    } = clip_box;
+    let mut deferred_cache = HashMap::new();
     for g in glyphs {
         if g.width == 0 || g.height == 0 {
             continue;
@@ -105,12 +152,27 @@ fn blit_translated_glyphs(
         if row_start >= row_end || col_start >= col_end {
             continue;
         }
+        let Some((alpha, rgba)) = resolve_glyph_pixels(g, &mut deferred_cache) else {
+            continue;
+        };
         for row in row_start..row_end {
             let py = gy + row;
             let row_base = (row as u32 * g.width) as usize;
             for col in col_start..col_end {
                 let idx = row_base + col as usize;
-                blend_clipped_glyph_px(pixels, pw, (gx + col, py), g, idx, params);
+                blend_clipped_glyph_px(
+                    pixels,
+                    pw,
+                    GlyphPixelSample {
+                        px: gx + col,
+                        py,
+                        alpha_mask: alpha,
+                        color_rgba: rgba,
+                        glyph_color: g.glyph_color,
+                        idx,
+                    },
+                    params,
+                );
             }
         }
     }
@@ -119,14 +181,21 @@ fn blit_translated_glyphs(
 fn blit_affine_glyphs(
     pixels: &mut [u8],
     pw: i32,
-    (clip_x0, clip_y0, clip_x1, clip_y1): (i32, i32, i32, i32),
+    clip_box: ClipPixelBounds,
     params: &GlyphBlitParams<'_>,
     glyphs: &[RasterizedGlyph],
 ) {
+    let ClipPixelBounds {
+        x0: clip_x0,
+        y0: clip_y0,
+        x1: clip_x1,
+        y1: clip_y1,
+    } = clip_box;
     let eff_tx = Affine2::scale(params.scale, params.scale) * params.transform;
     let Some(inv) = eff_tx.inverse() else {
         return;
     };
+    let mut deferred_cache = HashMap::new();
     for g in glyphs {
         if g.width == 0 || g.height == 0 {
             continue;
@@ -144,6 +213,12 @@ fn blit_affine_glyphs(
         let max_x = (x0.max(x1).max(x2).max(x3).ceil() as i32).min(clip_x1);
         let min_y = (y0.min(y1).min(y2).min(y3).floor() as i32).max(clip_y0);
         let max_y = (y0.max(y1).max(y2).max(y3).ceil() as i32).min(clip_y1);
+        if min_x >= max_x || min_y >= max_y {
+            continue;
+        }
+        let Some((alpha, rgba)) = resolve_glyph_pixels(g, &mut deferred_cache) else {
+            continue;
+        };
 
         for py in min_y..max_y {
             for px in min_x..max_x {
@@ -152,7 +227,19 @@ fn blit_affine_glyphs(
                 let row = ((uy - ly) * params.scale).floor() as i32;
                 if col >= 0 && col < g.width as i32 && row >= 0 && row < g.height as i32 {
                     let idx = (row as u32 * g.width + col as u32) as usize;
-                    blend_clipped_glyph_px(pixels, pw, (px, py), g, idx, params);
+                    blend_clipped_glyph_px(
+                        pixels,
+                        pw,
+                        GlyphPixelSample {
+                            px,
+                            py,
+                            alpha_mask: alpha,
+                            color_rgba: rgba,
+                            glyph_color: g.glyph_color,
+                            idx,
+                        },
+                        params,
+                    );
                 }
             }
         }
@@ -162,12 +249,23 @@ fn blit_affine_glyphs(
 fn blend_clipped_glyph_px(
     pixels: &mut [u8],
     pw: i32,
-    (px, py): (i32, i32),
-    g: &RasterizedGlyph,
-    idx: usize,
+    sample: GlyphPixelSample<'_>,
     params: &GlyphBlitParams<'_>,
 ) {
-    let Some((src, alpha)) = sample_glyph_pixel(g, idx, params.color, params.opacity) else {
+    let GlyphPixelSample {
+        px,
+        py,
+        alpha_mask,
+        color_rgba,
+        glyph_color,
+        idx,
+    } = sample;
+    let Some((src, alpha)) = sample_glyph_pixel(
+        (alpha_mask, color_rgba, glyph_color),
+        idx,
+        params.color,
+        params.opacity,
+    ) else {
         return;
     };
     let mask_cov = params

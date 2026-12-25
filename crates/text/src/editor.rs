@@ -13,6 +13,7 @@ pub use crate::ime_geometry::{
     MIN_IME_SEGMENT_WIDTH_PX,
 };
 use crate::ShapedTextLayout;
+use std::collections::VecDeque;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -35,8 +36,8 @@ pub struct TextEditBuffer {
     cursor: usize,
     selection_anchor: Option<usize>,
     preferred_x: Option<f32>,
-    undo_stack: Vec<EditSnapshot>,
-    redo_stack: Vec<EditSnapshot>,
+    undo_stack: VecDeque<EditSnapshot>,
+    redo_stack: VecDeque<EditSnapshot>,
 }
 
 impl Default for TextEditBuffer {
@@ -67,8 +68,8 @@ impl TextEditBuffer {
             cursor,
             selection_anchor: None,
             preferred_x: None,
-            undo_stack: Vec::new(),
-            redo_stack: Vec::new(),
+            undo_stack: VecDeque::new(),
+            redo_stack: VecDeque::new(),
         }
     }
 
@@ -306,7 +307,7 @@ impl TextEditBuffer {
 
     /// Restores the most recent Undo snapshot, pushing the current state onto the Redo stack.
     pub fn undo(&mut self) -> bool {
-        let Some(prev) = self.undo_stack.pop() else {
+        let Some(prev) = self.undo_stack.pop_back() else {
             return false;
         };
         let current = self.current_snapshot();
@@ -317,7 +318,7 @@ impl TextEditBuffer {
 
     /// Re-applies the most recent Redo snapshot, pushing the current state onto the Undo stack.
     pub fn redo(&mut self) -> bool {
-        let Some(next) = self.redo_stack.pop() else {
+        let Some(next) = self.redo_stack.pop_back() else {
             return false;
         };
         let current = self.current_snapshot();
@@ -364,16 +365,16 @@ impl TextEditBuffer {
     }
 
     fn push_undo_snapshot(&mut self) {
+        self.redo_stack.clear();
         let snap = self.current_snapshot();
         if self
             .undo_stack
-            .last()
+            .back()
             .is_some_and(|last| last.text == snap.text)
         {
             return;
         }
         push_bounded(&mut self.undo_stack, snap);
-        self.redo_stack.clear();
     }
 
     fn delete_selection_without_snapshot(&mut self) -> bool {
@@ -404,9 +405,9 @@ impl TextEditBuffer {
     }
 }
 
-fn push_bounded(stack: &mut Vec<EditSnapshot>, snap: EditSnapshot) {
+fn push_bounded(stack: &mut VecDeque<EditSnapshot>, snap: EditSnapshot) {
     if stack.len() >= MAX_EDIT_UNDO_HISTORY {
-        stack.remove(0);
+        drop(stack.pop_front());
     }
-    stack.push(snap);
+    stack.push_back(snap);
 }

@@ -70,8 +70,11 @@ impl WebDomTree {
         });
         let parent_scope = Scope::current();
         let target = AnchorTarget::new(parent, anchor);
-        let _effect = Effect::new(move || {
+        let effect = Effect::new(move || {
             let next_branch = branch_fn();
+            if !tree.has_node(anchor) {
+                return;
+            }
             untracked(|| {
                 parent_scope.run(|| {
                     let mut tree_mut = tree.clone();
@@ -90,6 +93,7 @@ impl WebDomTree {
                 });
             });
         });
+        self.track_node_effect(anchor, effect);
         anchor
     }
 }

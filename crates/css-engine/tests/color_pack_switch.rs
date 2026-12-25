@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![forbid(unsafe_code)]
 
 use krui_css_engine::{
@@ -32,7 +33,7 @@ fn load_full_theme_stack(engine: &mut CssEngine, colors_first: bool) {
         StyleSheetOrigin::Author,
         "@layer tokens, base, components, utilities;",
     );
-    let actions_base = include_str!("../../../crates/ui/components/actions_base.css");
+    let actions_base = include_str!("fixtures/actions_base.css");
     engine.add_stylesheet(
         StyleSheetOrigin::Author,
         &format!("@layer components {{\n{actions_base}\n}}"),
@@ -40,25 +41,22 @@ fn load_full_theme_stack(engine: &mut CssEngine, colors_first: bool) {
     if colors_first {
         engine.add_stylesheet(
             StyleSheetOrigin::Author,
-            include_str!("../../../crates/ui/themes/colors.css"),
+            include_str!("fixtures/colors.css"),
         );
     }
     engine.add_stylesheet(
         StyleSheetOrigin::Author,
-        include_str!("../../../crates/ui/themes/material.css"),
+        include_str!("fixtures/material.css"),
     );
     engine.add_stylesheet(
         StyleSheetOrigin::Author,
-        include_str!("../../../crates/ui/themes/tailwind.css"),
+        include_str!("fixtures/tailwind.css"),
     );
-    engine.add_stylesheet(
-        StyleSheetOrigin::Author,
-        include_str!("../../../crates/ui/themes/micl.css"),
-    );
+    engine.add_stylesheet(StyleSheetOrigin::Author, include_str!("fixtures/micl.css"));
     if !colors_first {
         engine.add_stylesheet(
             StyleSheetOrigin::Author,
-            include_str!("../../../crates/ui/themes/colors.css"),
+            include_str!("fixtures/colors.css"),
         );
     }
     engine.add_stylesheet(
@@ -204,7 +202,7 @@ fn curated_packs_override_both_themes_with_zero_relayout_zero_diags_and_wcag_aa(
         load_full_theme_stack(&mut engine, colors_first);
         let dom = build_probe_dom(&mut engine);
 
-        let _ = engine.restyle();
+        drop(engine.restyle());
         let init_diags = engine.take_diagnostics();
         assert!(
             init_diags.is_empty(),
@@ -344,8 +342,8 @@ fn custom_oklch_seed_derives_distinct_light_and_dark_colors_with_zero_relayout()
     let mut engine = new_engine();
     load_full_theme_stack(&mut engine, false);
     let dom = build_probe_dom(&mut engine);
-    let _ = engine.restyle();
-    let _ = engine.take_diagnostics();
+    drop(engine.restyle());
+    drop(engine.take_diagnostics());
 
     set_root_theme_and_color(
         &mut engine,
@@ -386,7 +384,7 @@ fn custom_oklch_seed_derives_distinct_light_and_dark_colors_with_zero_relayout()
     assert_ne!(green_btn.background_color, coral_btn.background_color);
 
     engine.set_color_scheme(ColorScheme::Dark);
-    let _ = engine.restyle();
+    drop(engine.restyle());
     let coral_dark = engine.paint_style(dom.nested_btn).expect("coral dark");
     assert_ne!(coral_dark.background_color, coral_btn.background_color);
 }

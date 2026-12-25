@@ -38,7 +38,11 @@ pub(super) fn record_offscreen_prim_bounds(
     scale: f32,
     vp: (u32, u32),
 ) {
-    let Some(SkiaLayerEntry::Offscreen(layer)) = layer_stack.last_mut() else {
+    let Some(SkiaLayerEntry::Offscreen(layer)) = layer_stack
+        .iter_mut()
+        .rev()
+        .find(|entry| matches!(entry, SkiaLayerEntry::Offscreen(_)))
+    else {
         return;
     };
     let prim_bounds = estimate_prim_phys_bounds(prim, scale, vp);

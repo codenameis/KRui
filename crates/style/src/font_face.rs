@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 /// CSS `@font-face` `font-style` slope classification.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum FontStyleSlope {
     /// Upright `normal`.
     #[default]
@@ -32,7 +31,6 @@ impl FontStyleSlope {
 
 /// Inclusive Unicode codepoint interval (`U+start-end`) in a `@font-face` `unicode-range` descriptor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct UnicodeRange {
     /// Inclusive starting Unicode scalar value.
     pub start: u32,
@@ -99,7 +97,6 @@ impl UnicodeRange {
 /// Optional `@font-face` vertical metric overrides (`ascent-override`, `descent-override`, `line-gap-override`),
 /// stored as non-negative em-relative fractions (`90%` -> `Some(0.90)`).
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct FontFaceMetricsOverride {
     /// Overridden ascent above baseline as a fraction of `font-size` (`None` = `normal`).
     pub ascent_pct: Option<f32>,
@@ -147,37 +144,8 @@ pub enum FontFaceSource {
     Embedded(Arc<[u8]>),
 }
 
-#[cfg(feature = "preview")]
-#[derive(serde::Serialize, serde::Deserialize)]
-enum FontFaceSourceWire {
-    Local(String),
-    Embedded(Vec<u8>),
-}
-
-#[cfg(feature = "preview")]
-impl serde::Serialize for FontFaceSource {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let wire = match self {
-            Self::Local(name) => FontFaceSourceWire::Local(name.clone()),
-            Self::Embedded(bytes) => FontFaceSourceWire::Embedded(bytes.to_vec()),
-        };
-        wire.serialize(serializer)
-    }
-}
-
-#[cfg(feature = "preview")]
-impl<'de> serde::Deserialize<'de> for FontFaceSource {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match FontFaceSourceWire::deserialize(deserializer)? {
-            FontFaceSourceWire::Local(name) => Ok(Self::Local(name)),
-            FontFaceSourceWire::Embedded(bytes) => Ok(Self::Embedded(Arc::from(bytes))),
-        }
-    }
-}
-
 /// Font binary container format hint for `@font-face` sources (`SFNT` vs compressed `WOFF2`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum FontContainerFormat {
     /// Uncompressed OpenType/TrueType SFNT font table bytes.
     #[default]
@@ -186,9 +154,8 @@ pub enum FontContainerFormat {
     Woff2,
 }
 
-/// Compiled CSS `@font-face` rule shared identically between `krui-macros` and `krui-preview`.
+/// Compiled CSS `@font-face` rule descriptor.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct FontFaceRule {
     /// Declared CSS `font-family` name (quotes stripped).
     pub family: String,

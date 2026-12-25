@@ -7,10 +7,8 @@ description = "Compiled static layout/paint styles, zero-cost design system them
 
 [features]
 default = []
-preview = ["dep:serde"]
 
 [dependencies]
-serde = { workspace = true, optional = true }
 
 [lints]
 workspace = true

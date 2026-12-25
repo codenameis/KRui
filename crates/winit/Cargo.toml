@@ -9,7 +9,6 @@ description = "Desktop winit window host, event loop, arboard clipboard, EngineS
 default = ["gpu"]
 gpu = ["krui-renderer/gpu", "dep:wgpu"]
 tray = ["dep:tray-icon"]
-preview = ["dep:krui-preview", "krui-core/preview", "krui-style/preview"]
 
 [dependencies]
 krui-core = { workspace = true }
@@ -17,7 +16,6 @@ krui-a11y = { workspace = true }
 krui-signals = { workspace = true, features = ["tokio"] }
 krui-style = { workspace = true }
 krui-renderer = { workspace = true }
-krui-preview = { workspace = true, optional = true }
 accesskit = { workspace = true }
 accesskit_winit = { workspace = true }
 arboard = { workspace = true }

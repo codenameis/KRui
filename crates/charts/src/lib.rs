@@ -2,11 +2,23 @@
 //!
 //! Data-oriented high-performance 2D financial/analytical charts and interactive BI pivot engine
 //! for KRui (`0` `Rc<RefCell>`, `0` `Arc<Mutex>`, `0` `unsafe`, 3-layer Data / Overlay / Chrome).
+//!
+//! Built-in 3D chart rendering executes on the CPU software rasterizer (`raster3d`) by default;
+//! `CHART_3D_WGSL` and `build_chart3d_gpu_mesh` / `mesh3d` are exported helper APIs for callers
+//! integrating a custom `wgpu` pass.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
-    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::await_holding_lock,
+        clippy::await_holding_refcell_ref
+    )
 )]
 
 mod chart3d_controller;
@@ -27,8 +39,6 @@ mod pane;
 mod pivot_controller;
 mod pivot_data;
 mod pivot_engine;
-#[cfg(feature = "preview")]
-mod preview;
 mod raster3d;
 mod raster3d_tri;
 mod render_3d;
@@ -89,8 +99,8 @@ pub use pivot_engine::{DataPivotEngine, PivotResult};
 pub use scale::{format_tick_value, generate_ticks, Domain, PixelRange, Scale};
 pub use scratch::{MergedOhlc, RenderScratch};
 pub use shader3d_wgsl::{
-    pack_chart3d_uniforms, Chart3dGpuMesh, Chart3dGpuVertex, CHART_3D_UNIFORM_BYTES,
-    CHART_3D_VERTEX_STRIDE, CHART_3D_WGSL,
+    pack_chart3d_uniforms, Chart3dGpuMesh, Chart3dGpuVertex, Chart3dPassKind, Chart3dThemeTone,
+    CHART_3D_UNIFORM_BYTES, CHART_3D_VERTEX_STRIDE, CHART_3D_WGSL,
 };
 pub use style::{
     AreaStyle, BandStyle, BarStyle, CandleStyleConfig, EventMarker, HeatmapStyle, LineStyle,

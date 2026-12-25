@@ -1,25 +1,27 @@
 //! Encapsulated pointer, hover, focus-origin, selection, scrollbar, IME target, touch, and overlay state.
 
+mod hover_focus;
+
 use crate::view_tree::node::FocusOrigin;
 use crate::view_tree::pointer_capture::{MultiClickTracker, SelectionGranularity};
 use crate::view_tree::pointer_events::PointerButton;
-use crate::view_tree::select_popup::{OverlayStack, SelectPopupState};
+use crate::view_tree::select_popup::OverlayStack;
 use crate::view_tree::touch::TouchTracker;
 use crate::view_tree::NodeId;
 
 /// Grouped focus origin, text selection ownership, pointer capture, and multi-click state.
 #[derive(Clone, Copy, Debug, Default)]
-struct PointerFocusState {
-    focus_origin: FocusOrigin,
-    selection_owner: Option<NodeId>,
-    tab_anchor_node: Option<NodeId>,
-    pointer_capture: Option<NodeId>,
-    aux_button_capture: Option<(NodeId, PointerButton)>,
-    pointer_lock: Option<NodeId>,
-    held_buttons: u8,
-    pointer_inside_captured: bool,
-    selection_granularity: SelectionGranularity,
-    multi_click: MultiClickTracker,
+pub(super) struct PointerFocusState {
+    pub(super) focus_origin: FocusOrigin,
+    pub(super) selection_owner: Option<NodeId>,
+    pub(super) tab_anchor_node: Option<NodeId>,
+    pub(super) pointer_capture: Option<NodeId>,
+    pub(super) aux_button_capture: Option<(NodeId, PointerButton)>,
+    pub(super) pointer_lock: Option<NodeId>,
+    pub(super) held_buttons: u8,
+    pub(super) pointer_inside_captured: bool,
+    pub(super) selection_granularity: SelectionGranularity,
+    pub(super) multi_click: MultiClickTracker,
 }
 
 impl PointerFocusState {
@@ -60,9 +62,9 @@ pub(crate) struct InteractionState {
     last_pointer_pos: Option<(f32, f32)>,
     ime_target: Option<NodeId>,
     caret_visible: bool,
-    pointer_focus: PointerFocusState,
-    touch: TouchTracker,
-    overlay: OverlayStack,
+    pub(super) pointer_focus: PointerFocusState,
+    pub(super) touch: TouchTracker,
+    pub(super) overlay: OverlayStack,
 }
 
 impl Default for InteractionState {
@@ -290,165 +292,5 @@ impl InteractionState {
     #[inline]
     pub(crate) fn set_focus_origin(&mut self, origin: FocusOrigin) {
         self.pointer_focus.focus_origin = origin;
-    }
-
-    #[inline]
-    pub(crate) fn selection_owner(&self) -> Option<NodeId> {
-        self.pointer_focus.selection_owner
-    }
-
-    #[inline]
-    pub(crate) fn set_selection_owner(&mut self, id: Option<NodeId>) {
-        self.pointer_focus.selection_owner = id;
-    }
-
-    #[inline]
-    pub(crate) fn take_selection_owner(&mut self) -> Option<NodeId> {
-        self.pointer_focus.selection_owner.take()
-    }
-
-    #[inline]
-    pub(crate) fn tab_anchor_node(&self) -> Option<NodeId> {
-        self.pointer_focus.tab_anchor_node
-    }
-
-    #[inline]
-    pub(crate) fn set_tab_anchor_node(&mut self, id: Option<NodeId>) {
-        self.pointer_focus.tab_anchor_node = id;
-    }
-
-    #[inline]
-    pub(crate) fn pointer_capture(&self) -> Option<NodeId> {
-        self.pointer_focus.pointer_capture
-    }
-
-    #[inline]
-    pub(crate) fn set_pointer_capture(&mut self, id: Option<NodeId>) {
-        self.pointer_focus.pointer_capture = id;
-    }
-
-    #[inline]
-    pub(crate) fn take_pointer_capture(&mut self) -> Option<NodeId> {
-        self.pointer_focus.pointer_capture.take()
-    }
-
-    #[inline]
-    pub(crate) fn pointer_inside_captured(&self) -> bool {
-        self.pointer_focus.pointer_inside_captured
-    }
-
-    #[inline]
-    pub(crate) fn set_pointer_inside_captured(&mut self, inside: bool) {
-        self.pointer_focus.pointer_inside_captured = inside;
-    }
-
-    #[inline]
-    pub(crate) fn clear_pointer_capture_state(&mut self) {
-        self.pointer_focus.pointer_capture = None;
-        self.pointer_focus.pointer_inside_captured = false;
-    }
-
-    #[inline]
-    pub(crate) fn effective_pointer_capture(&self) -> Option<NodeId> {
-        self.pointer_focus
-            .pointer_capture
-            .or_else(|| self.pointer_focus.aux_button_capture.map(|(nid, _)| nid))
-    }
-
-    #[inline]
-    pub(crate) fn aux_button_capture(&self) -> Option<(NodeId, PointerButton)> {
-        self.pointer_focus.aux_button_capture
-    }
-
-    #[inline]
-    pub(crate) fn set_aux_button_capture(&mut self, cap: Option<(NodeId, PointerButton)>) {
-        self.pointer_focus.aux_button_capture = cap;
-    }
-
-    #[inline]
-    pub(crate) fn pointer_lock(&self) -> Option<NodeId> {
-        self.pointer_focus.pointer_lock
-    }
-
-    #[inline]
-    pub(crate) fn set_pointer_lock(&mut self, id: Option<NodeId>) {
-        self.pointer_focus.pointer_lock = id;
-    }
-
-    #[inline]
-    pub(crate) fn take_pointer_lock(&mut self) -> Option<NodeId> {
-        self.pointer_focus.pointer_lock.take()
-    }
-
-    #[inline]
-    pub(crate) fn held_buttons(&self) -> u8 {
-        self.pointer_focus.held_buttons
-    }
-
-    #[inline]
-    pub(crate) fn set_held_button(&mut self, mask: u8, pressed: bool) {
-        if pressed {
-            self.pointer_focus.held_buttons |= mask;
-        } else {
-            self.pointer_focus.held_buttons &= !mask;
-        }
-    }
-
-    #[inline]
-    pub(crate) fn selection_granularity(&self) -> SelectionGranularity {
-        self.pointer_focus.selection_granularity
-    }
-
-    #[inline]
-    pub(crate) fn set_selection_granularity(&mut self, gran: SelectionGranularity) {
-        self.pointer_focus.selection_granularity = gran;
-    }
-
-    #[inline]
-    pub(crate) fn record_click(
-        &mut self,
-        node: Option<NodeId>,
-        x: f32,
-        y: f32,
-        timestamp_ms: Option<u64>,
-    ) -> u8 {
-        self.pointer_focus
-            .multi_click
-            .record_click(node, x, y, timestamp_ms)
-    }
-
-    #[inline]
-    pub(crate) fn touch(&self) -> &TouchTracker {
-        &self.touch
-    }
-
-    #[inline]
-    pub(super) fn touch_mut(&mut self) -> &mut TouchTracker {
-        &mut self.touch
-    }
-
-    #[inline]
-    pub(crate) fn select_popup(&self) -> Option<SelectPopupState> {
-        self.overlay.select_popup
-    }
-
-    #[inline]
-    pub(crate) fn select_popup_mut(&mut self) -> Option<&mut SelectPopupState> {
-        self.overlay.select_popup.as_mut()
-    }
-
-    #[inline]
-    pub(crate) fn set_select_popup(&mut self, popup: Option<SelectPopupState>) {
-        self.overlay.select_popup = popup;
-    }
-
-    #[inline]
-    pub(crate) fn take_select_popup(&mut self) -> Option<SelectPopupState> {
-        self.overlay.select_popup.take()
-    }
-
-    #[inline]
-    pub(crate) fn has_select_popup(&self) -> bool {
-        self.overlay.select_popup.is_some()
     }
 }

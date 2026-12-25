@@ -45,8 +45,9 @@ pub fn decode_svg_template_compact(bytes: &[u8]) -> Result<SvgVectorTemplate, St
         return Err(format!("compact SVG op count {op_count} exceeds limit"));
     }
     let mut ops = Vec::with_capacity(op_count);
+    let mut total_segments = 0_usize;
     for _ in 0..op_count {
-        ops.push(decode_op(&mut r)?);
+        ops.push(decode_op(&mut r, &mut total_segments)?);
     }
     Ok(SvgVectorTemplate {
         view_box,
@@ -215,7 +216,7 @@ fn encode_segments(out: &mut Vec<u8>, segments: &[PathSegment]) {
     }
 }
 
-fn decode_op(r: &mut ByteReader<'_>) -> Result<SvgVectorOp, String> {
+fn decode_op(r: &mut ByteReader<'_>, total_segments: &mut usize) -> Result<SvgVectorOp, String> {
     match r.read_u8()? {
         0 => Ok(SvgVectorOp::FillRect {
             x: r.read_f32()?,
@@ -246,11 +247,15 @@ fn decode_op(r: &mut ByteReader<'_>) -> Result<SvgVectorOp, String> {
             line_width: r.read_f32()?,
             color: r.read_color()?,
         }),
-        tag => decode_path_op(r, tag),
+        tag => decode_path_op(r, tag, total_segments),
     }
 }
 
-fn decode_path_op(r: &mut ByteReader<'_>, tag: u8) -> Result<SvgVectorOp, String> {
+fn decode_path_op(
+    r: &mut ByteReader<'_>,
+    tag: u8,
+    total_segments: &mut usize,
+) -> Result<SvgVectorOp, String> {
     match tag {
         4 => {
             let fill_rule = if r.read_u8()? == 1 {
@@ -259,7 +264,7 @@ fn decode_path_op(r: &mut ByteReader<'_>, tag: u8) -> Result<SvgVectorOp, String
                 CanvasFillRule::NonZero
             };
             let color = r.read_color()?;
-            let segments = r.read_segments()?;
+            let segments = r.read_segments(total_segments)?;
             Ok(SvgVectorOp::FillPath {
                 segments,
                 fill_rule,
@@ -279,7 +284,7 @@ fn decode_path_op(r: &mut ByteReader<'_>, tag: u8) -> Result<SvgVectorOp, String
                 _ => CanvasLineJoin::Miter,
             };
             let color = r.read_color()?;
-            let segments = r.read_segments()?;
+            let segments = r.read_segments(total_segments)?;
             Ok(SvgVectorOp::StrokePath {
                 segments,
                 line_width,
@@ -354,11 +359,17 @@ impl<'a> ByteReader<'a> {
         }
     }
 
-    fn read_segments(&mut self) -> Result<Vec<PathSegment>, String> {
+    fn read_segments(&mut self, total_segments: &mut usize) -> Result<Vec<PathSegment>, String> {
         let count = self.read_u32()? as usize;
-        if count > MAX_DECODED_SEGMENTS {
-            return Err(format!("compact SVG segment count {count} exceeds limit"));
+        let next_total = total_segments
+            .checked_add(count)
+            .ok_or_else(|| "compact SVG total segment count overflow".to_string())?;
+        if count > MAX_DECODED_SEGMENTS || next_total > MAX_DECODED_SEGMENTS {
+            return Err(format!(
+                "compact SVG segment count {next_total} exceeds limit"
+            ));
         }
+        *total_segments = next_total;
         let mut segs = Vec::with_capacity(count);
         for _ in 0..count {
             segs.push(self.read_segment()?);

@@ -69,10 +69,16 @@ fn collect_font_files_recursive(
         return;
     };
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
-        if path.is_dir() {
+        if ft.is_dir() {
             collect_font_files_recursive(&path, depth + 1, core, remaining);
-        } else if path.is_file() {
+        } else if ft.is_file() {
             if let Some(is_core) = is_core_linux_font_file(&path) {
                 if is_core {
                     core.push(path);
@@ -116,7 +122,7 @@ pub(crate) fn load_core_linux_font_db() -> (fontdb::Database, bool, Vec<PathBuf>
         collect_font_files_recursive(&dir, 0, &mut core, &mut remaining);
     }
     for path in core {
-        let _ = db.load_font_file(&path);
+        drop(db.load_font_file(&path));
     }
     if db.faces().count() < MIN_CORE_FACES {
         db.load_system_fonts();
@@ -137,15 +143,15 @@ mod tests {
         let nested = root.join("sub");
         let too_deep =
             (0..=MAX_FONT_DIR_WALK_DEPTH).fold(root.clone(), |p, i| p.join(format!("d{i}")));
-        let _ = std::fs::create_dir_all(&nested);
-        let _ = std::fs::create_dir_all(&too_deep);
+        std::fs::create_dir_all(&nested).expect("create nested dir");
+        std::fs::create_dir_all(&too_deep).expect("create deep dir");
         let f1 = nested.join("custom_test.ttf");
         let f2 = too_deep.join("ignored_deep.ttf");
-        let _ = std::fs::write(&f1, b"");
-        let _ = std::fs::write(&f2, b"");
+        std::fs::write(&f1, b"").expect("write f1");
+        std::fs::write(&f2, b"").expect("write f2");
         let (mut core, mut rem) = (Vec::new(), Vec::new());
         collect_font_files_recursive(&root, 0, &mut core, &mut rem);
-        let _ = std::fs::remove_dir_all(&root);
+        drop(std::fs::remove_dir_all(&root));
         assert!(rem.iter().any(|p| p.ends_with("custom_test.ttf")));
         assert!(!rem.iter().any(|p| p.ends_with("ignored_deep.ttf")));
     }

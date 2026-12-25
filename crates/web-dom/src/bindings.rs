@@ -7,6 +7,22 @@ use krui_style::{Color, FontFamilyStack, StyledTextSpan};
 use krui_ui_types::{ButtonKind, InputKind};
 
 impl WebDomTree {
+    pub(crate) fn has_node(&self, id: DomNodeId) -> bool {
+        self.inner.borrow().nodes.contains_key(&id)
+    }
+
+    pub(crate) fn track_node_effect(&self, id: DomNodeId, eff: Effect) {
+        let dispose_now = {
+            let mut guard = self.inner.borrow_mut();
+            if let Some(meta) = guard.nodes.get_mut(&id) {
+                meta.effects.push(eff);
+                return;
+            }
+            eff
+        };
+        dispose_now.dispose();
+    }
+
     /// Sets static text or input `.value` depending on whether `id` is a form value control.
     pub fn set_static_text(&mut self, id: DomNodeId, text: &str) {
         let is_val = {
@@ -14,7 +30,7 @@ impl WebDomTree {
             guard
                 .nodes
                 .get(&id)
-                .map(|m| m.is_value_control)
+                .map(|m| m.kind == crate::tree::DomNodeKind::ValueControl)
                 .unwrap_or(false)
         };
         let mut guard = self.inner.borrow_mut();
@@ -28,11 +44,12 @@ impl WebDomTree {
     /// Reactively binds computed text or form `.value` updates to `id`.
     pub fn bind_dynamic_text(&mut self, id: DomNodeId, text_fn: impl Fn() -> String + 'static) {
         let tree = self.clone();
-        let _ = Effect::new(move || {
+        let eff = Effect::new(move || {
             let next = text_fn();
             let mut tree_mut = tree.clone();
             tree_mut.set_static_text(id, &next);
         });
+        self.track_node_effect(id, eff);
     }
 
     /// Replaces children of `id` with inline styled `<span>` runs matching `spans`.
@@ -66,11 +83,12 @@ impl WebDomTree {
         spans_fn: impl Fn() -> Vec<StyledTextSpan> + 'static,
     ) {
         let tree = self.clone();
-        let _ = Effect::new(move || {
+        let eff = Effect::new(move || {
             let next = spans_fn();
             let mut tree_mut = tree.clone();
             tree_mut.set_rich_spans(id, next);
         });
+        self.track_node_effect(id, eff);
     }
 
     /// Sets static CSS classes on `id`.
@@ -83,7 +101,7 @@ impl WebDomTree {
         let tree = self.clone();
         let prev_tokens: std::rc::Rc<std::cell::RefCell<Vec<String>>> =
             std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let _ = Effect::new(move || {
+        let eff = Effect::new(move || {
             let next_raw = class_fn();
             let next: Vec<String> = next_raw.split_whitespace().map(str::to_string).collect();
             let old = std::mem::replace(&mut *prev_tokens.borrow_mut(), next.clone());
@@ -97,18 +115,47 @@ impl WebDomTree {
                 guard.backend.toggle_class(id, n, true);
             }
         });
+        self.track_node_effect(id, eff);
     }
 
-    /// Sets or removes a static HTML attribute on `id`.
+    /// Sets or updates a static HTML attribute on `id`, syncing live IDL properties
+    /// (`value`, `checked`, `disabled`) and `SlotHostRegistry` (`id`).
     pub fn set_node_attr(
         &mut self,
         id: DomNodeId,
         name: impl Into<String>,
         value: impl Into<String>,
     ) {
-        let name = name.into();
+        let name = name.into().to_ascii_lowercase();
         let value = value.into();
-        self.inner.borrow_mut().backend.set_attr(id, &name, &value);
+        let bool_enabled = !matches!(value.trim().to_ascii_lowercase().as_str(), "false" | "0");
+        let (prev_id, slots) = {
+            let mut guard = self.inner.borrow_mut();
+            match name.as_str() {
+                "value" => guard.backend.set_input_value(id, &value),
+                "checked" => guard.backend.set_checked(id, bool_enabled),
+                "disabled" => guard.backend.set_disabled(id, bool_enabled),
+                _ => {}
+            }
+            guard.backend.set_attr(id, &name, &value);
+            let prev = if name == "id" {
+                guard
+                    .nodes
+                    .get_mut(&id)
+                    .and_then(|m| m.html_id.replace(value.clone()))
+            } else {
+                None
+            };
+            (prev, std::rc::Rc::clone(&guard.slots))
+        };
+        if name == "id" && prev_id.as_deref() != Some(value.as_str()) {
+            if prev_id.is_some() {
+                crate::slots::notify_slot_unmounting(&slots, id);
+            }
+            if !value.is_empty() {
+                crate::slots::notify_slot_mounted(&slots, id, &value);
+            }
+        }
     }
 
     /// Reactively binds an optional HTML attribute `name` (`Some(v)` sets, `None` removes).
@@ -120,14 +167,15 @@ impl WebDomTree {
     ) {
         let name = name.into();
         let tree = self.clone();
-        let _ = Effect::new(move || {
+        let eff = Effect::new(move || {
             let next = val_fn();
-            let mut guard = tree.inner.borrow_mut();
+            let mut tree_mut = tree.clone();
             match next {
-                Some(v) => guard.backend.set_attr(id, &name, &v),
-                None => guard.backend.remove_attr(id, &name),
+                Some(v) => tree_mut.set_node_attr(id, name.clone(), v),
+                None => tree_mut.remove_node_attr(id, &name),
             }
         });
+        self.track_node_effect(id, eff);
     }
 
     /// Sets static inline `style="..."` CSS declaration text on `id`.
@@ -145,10 +193,11 @@ impl WebDomTree {
         style_fn: impl Fn() -> String + 'static,
     ) {
         let tree = self.clone();
-        let _ = Effect::new(move || {
+        let eff = Effect::new(move || {
             let next = style_fn();
             tree.inner.borrow_mut().backend.set_inline_style(id, &next);
         });
+        self.track_node_effect(id, eff);
     }
 
     /// Sets static `placeholder` attribute on `id`.
@@ -220,13 +269,14 @@ impl WebDomTree {
         opts_fn: impl Fn() -> Vec<(String, String, bool)> + 'static,
     ) {
         let tree = self.clone();
-        let _ = Effect::new(move || {
+        let eff = Effect::new(move || {
             let next = opts_fn();
             tree.inner
                 .borrow_mut()
                 .backend
                 .set_select_options(id, &next);
         });
+        self.track_node_effect(id, eff);
     }
 
     /// Sets static `disabled` state on `id`.
@@ -237,10 +287,11 @@ impl WebDomTree {
     /// Reactively binds `disabled` state on `id`.
     pub fn bind_disabled(&mut self, id: DomNodeId, val_fn: impl Fn() -> bool + 'static) {
         let tree = self.clone();
-        let _ = Effect::new(move || {
+        let eff = Effect::new(move || {
             let dis = val_fn();
             tree.inner.borrow_mut().backend.set_disabled(id, dis);
         });
+        self.track_node_effect(id, eff);
     }
 
     /// Sets static `required` attribute on `id`.
@@ -256,11 +307,12 @@ impl WebDomTree {
     /// Reactively binds `required` attribute on `id`.
     pub fn bind_required(&mut self, id: DomNodeId, val_fn: impl Fn() -> bool + 'static) {
         let tree = self.clone();
-        let _ = Effect::new(move || {
+        let eff = Effect::new(move || {
             let req = val_fn();
             let mut tree_mut = tree.clone();
             tree_mut.set_required(id, req);
         });
+        self.track_node_effect(id, eff);
     }
 
     /// Sets `.checked` state on checkbox/radio `id`.
@@ -271,10 +323,11 @@ impl WebDomTree {
     /// Reactively binds `.checked` state on checkbox/radio `id`.
     pub fn bind_checked(&mut self, id: DomNodeId, val_fn: impl Fn() -> bool + 'static) {
         let tree = self.clone();
-        let _ = Effect::new(move || {
+        let eff = Effect::new(move || {
             let chk = val_fn();
             tree.inner.borrow_mut().backend.set_checked(id, chk);
         });
+        self.track_node_effect(id, eff);
     }
 
     /// Binds a `change` listener reporting `.checked` boolean updates.

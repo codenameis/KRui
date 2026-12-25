@@ -2,7 +2,6 @@
 
 /// Resolved CSS `filter` pipeline parameters stored on [`crate::PaintStyle`] and compositor layers.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct CssFilterEffect {
     pub invert: f32,
     pub grayscale: f32,
@@ -50,6 +49,23 @@ impl CssFilterEffect {
             || (self.saturate - 1.0).abs() >= 1e-4
             || self.sepia.abs() >= 1e-4
             || (self.opacity - 1.0).abs() >= 1e-4
+    }
+
+    /// Linearly interpolates every CSS `filter` channel from `self` to `other` at factor `t`.
+    #[inline]
+    pub fn lerp(self, other: Self, t: f32) -> Self {
+        let k = t.clamp(0.0, 1.0);
+        let ch = |a: f32, b: f32| a + (b - a) * k;
+        Self {
+            invert: ch(self.invert, other.invert).clamp(0.0, 1.0),
+            grayscale: ch(self.grayscale, other.grayscale).clamp(0.0, 1.0),
+            brightness: ch(self.brightness, other.brightness).max(0.0),
+            contrast: ch(self.contrast, other.contrast).max(0.0),
+            saturate: ch(self.saturate, other.saturate).max(0.0),
+            sepia: ch(self.sepia, other.sepia).clamp(0.0, 1.0),
+            opacity: ch(self.opacity, other.opacity).clamp(0.0, 1.0),
+            blur_px: ch(self.blur_px, other.blur_px).max(0.0),
+        }
     }
 
     /// Converts color adjustments into a 4x5 row-major sRGB affine color matrix `[r, g, b, a, bias]`.

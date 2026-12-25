@@ -12,7 +12,6 @@ use std::sync::Arc;
 
 /// Vector paint color in a compiled `<svg>` template (explicit CSS color or `currentColor`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum SvgColor {
     /// Explicit CSS color.
     Explicit(Color),
@@ -32,7 +31,6 @@ impl SvgColor {
 
 /// Single scalable vector drawing operation in a [`SvgVectorTemplate`]'s `viewBox` coordinates.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum SvgVectorOp {
     /// Filled rounded rectangle.
     FillRect {
@@ -134,21 +132,64 @@ impl SvgVectorTemplate {
         let ox = (rect.width - vb_w * scale) * 0.5 - vb_x * scale;
         let oy = (rect.height - vb_h * scale) * 0.5 - vb_y * scale;
         let mut ctx = CanvasContext2D::with_size(rect.width, rect.height);
+        let tf = SvgTransform {
+            scale,
+            ox,
+            oy,
+            current_color,
+        };
         for op in self.ops.iter() {
-            emit_scaled_svg_op(&mut ctx, op, scale, ox, oy, current_color);
+            emit_scaled_svg_op(&mut ctx, op, tf);
         }
         ctx.into_commands()
     }
 }
 
-fn emit_scaled_svg_op(
-    ctx: &mut CanvasContext2D,
-    op: &SvgVectorOp,
-    s: f32,
+#[derive(Clone, Copy)]
+struct SvgTransform {
+    scale: f32,
     ox: f32,
     oy: f32,
     current_color: Color,
-) {
+}
+
+#[derive(Clone, Copy)]
+struct SvgStrokeSpec {
+    line_width: f32,
+    line_cap: crate::canvas_2d::CanvasLineCap,
+    line_join: crate::canvas_2d::CanvasLineJoin,
+    color: crate::media::SvgColor,
+}
+
+fn emit_scaled_svg_op(ctx: &mut CanvasContext2D, op: &SvgVectorOp, tf: SvgTransform) {
+    match op {
+        SvgVectorOp::FillPath {
+            segments,
+            fill_rule,
+            color,
+        } => emit_fill_path(ctx, segments, *fill_rule, *color, tf),
+        SvgVectorOp::StrokePath {
+            segments,
+            line_width,
+            line_cap,
+            line_join,
+            color,
+        } => emit_stroke_path(
+            ctx,
+            segments,
+            SvgStrokeSpec {
+                line_width: *line_width,
+                line_cap: *line_cap,
+                line_join: *line_join,
+                color: *color,
+            },
+            tf,
+        ),
+        _ => emit_scaled_svg_primitive(ctx, op, tf),
+    }
+}
+
+fn emit_scaled_svg_primitive(ctx: &mut CanvasContext2D, op: &SvgVectorOp, tf: SvgTransform) {
     match op {
         SvgVectorOp::FillRect {
             x,
@@ -159,12 +200,14 @@ fn emit_scaled_svg_op(
             color,
         } => {
             ctx.fill_rounded_rect(
-                x * s + ox,
-                y * s + oy,
-                w * s,
-                h * s,
-                radius * s,
-                color.resolve(current_color),
+                krui_style::LayoutRect {
+                    x: x * tf.scale + tf.ox,
+                    y: y * tf.scale + tf.oy,
+                    width: w * tf.scale,
+                    height: h * tf.scale,
+                },
+                radius * tf.scale,
+                color.resolve(tf.current_color),
             );
         }
         SvgVectorOp::StrokeRect {
@@ -176,37 +219,26 @@ fn emit_scaled_svg_op(
             color,
         } => {
             ctx.stroke_rect(
-                x * s + ox,
-                y * s + oy,
-                w * s,
-                h * s,
-                (line_width * s).max(0.05),
-                color.resolve(current_color),
+                krui_style::LayoutRect {
+                    x: x * tf.scale + tf.ox,
+                    y: y * tf.scale + tf.oy,
+                    width: w * tf.scale,
+                    height: h * tf.scale,
+                },
+                (line_width * tf.scale).max(0.05),
+                color.resolve(tf.current_color),
             );
         }
-        other => emit_scaled_svg_circle_or_path(ctx, other, s, ox, oy, current_color),
-    }
-}
-
-fn emit_scaled_svg_circle_or_path(
-    ctx: &mut CanvasContext2D,
-    op: &SvgVectorOp,
-    s: f32,
-    ox: f32,
-    oy: f32,
-    current_color: Color,
-) {
-    match op {
         SvgVectorOp::FillCircle {
             cx,
             cy,
             radius,
             color,
         } => ctx.fill_circle(
-            cx * s + ox,
-            cy * s + oy,
-            radius * s,
-            color.resolve(current_color),
+            cx * tf.scale + tf.ox,
+            cy * tf.scale + tf.oy,
+            radius * tf.scale,
+            color.resolve(tf.current_color),
         ),
         SvgVectorOp::StrokeCircle {
             cx,
@@ -215,48 +247,41 @@ fn emit_scaled_svg_circle_or_path(
             line_width,
             color,
         } => ctx.stroke_circle(
-            cx * s + ox,
-            cy * s + oy,
-            radius * s,
-            (line_width * s).max(0.05),
-            color.resolve(current_color),
+            cx * tf.scale + tf.ox,
+            cy * tf.scale + tf.oy,
+            radius * tf.scale,
+            (line_width * tf.scale).max(0.05),
+            color.resolve(tf.current_color),
         ),
-        _ => emit_scaled_svg_path_op(ctx, op, s, ox, oy, current_color),
+        SvgVectorOp::FillPath { .. } | SvgVectorOp::StrokePath { .. } => {}
     }
 }
 
-fn emit_scaled_svg_path_op(
+fn emit_fill_path(
     ctx: &mut CanvasContext2D,
-    op: &SvgVectorOp,
-    s: f32,
-    ox: f32,
-    oy: f32,
-    current_color: Color,
+    segments: &[PathSegment],
+    fill_rule: crate::canvas_2d::CanvasFillRule,
+    color: crate::media::SvgColor,
+    tf: SvgTransform,
 ) {
-    match op {
-        SvgVectorOp::FillPath {
-            segments,
-            fill_rule,
-            color,
-        } => {
-            ctx.set_fill_rule(*fill_rule);
-            replay_scaled_path(ctx, segments, s, ox, oy);
-            ctx.fill_path(color.resolve(current_color));
-        }
-        SvgVectorOp::StrokePath {
-            segments,
-            line_width,
-            line_cap,
-            line_join,
-            color,
-        } => {
-            ctx.set_line_cap(*line_cap);
-            ctx.set_line_join(*line_join);
-            replay_scaled_path(ctx, segments, s, ox, oy);
-            ctx.stroke_path((line_width * s).max(0.05), color.resolve(current_color));
-        }
-        _ => {}
-    }
+    ctx.set_fill_rule(fill_rule);
+    replay_scaled_path(ctx, segments, tf.scale, tf.ox, tf.oy);
+    ctx.fill_path(color.resolve(tf.current_color));
+}
+
+fn emit_stroke_path(
+    ctx: &mut CanvasContext2D,
+    segments: &[PathSegment],
+    stroke: SvgStrokeSpec,
+    tf: SvgTransform,
+) {
+    ctx.set_line_cap(stroke.line_cap);
+    ctx.set_line_join(stroke.line_join);
+    replay_scaled_path(ctx, segments, tf.scale, tf.ox, tf.oy);
+    ctx.stroke_path(
+        (stroke.line_width * tf.scale).max(0.05),
+        stroke.color.resolve(tf.current_color),
+    );
 }
 
 fn replay_scaled_path(
@@ -282,12 +307,9 @@ fn replay_scaled_path(
                 x,
                 y,
             } => ctx.bezier_curve_to(
-                c1x * s + ox,
-                c1y * s + oy,
-                c2x * s + ox,
-                c2y * s + oy,
-                x * s + ox,
-                y * s + oy,
+                [c1x * s + ox, c1y * s + oy],
+                [c2x * s + ox, c2y * s + oy],
+                [x * s + ox, y * s + oy],
             ),
             PathSegment::Arc {
                 cx,
@@ -298,12 +320,9 @@ fn replay_scaled_path(
                 sweep_rad,
                 x_rotation_rad,
             } => ctx.ellipse_arc(
-                cx * s + ox,
-                cy * s + oy,
-                rx * s,
-                ry * s,
-                start_rad,
-                sweep_rad,
+                [cx * s + ox, cy * s + oy],
+                [rx * s, ry * s],
+                (start_rad, sweep_rad),
                 x_rotation_rad,
             ),
             PathSegment::Close => ctx.close_path(),

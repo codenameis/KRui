@@ -1,3 +1,0 @@
-<component name="CatalogSearchInput" id="" placeholder="">
-    <SearchBar id={id} placeholder={placeholder} value={search.search_query} oninput={search.on_search_input} show_clear={search.search_query != ""} on_clear={search.clear_search()} />
-</component>

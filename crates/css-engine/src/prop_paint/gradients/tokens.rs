@@ -33,7 +33,11 @@ pub(super) fn resample_interpolated_stops(
                 },
             );
             let position = a.position + (b.position - a.position) * t;
-            out.push(GradientStop { color, position });
+            out.push(GradientStop {
+                color,
+                position,
+                is_px: a.is_px && b.is_px,
+            });
         }
     }
     out
@@ -115,7 +119,7 @@ pub(super) fn strip_outer_fn_ci<'a>(s: &'a str, fn_name: &str) -> Option<&'a str
     name.eq_ignore_ascii_case(fn_name).then_some(inner)
 }
 
-pub(super) fn split_top_level_commas(s: &str) -> Vec<&str> {
+pub(in crate::prop_paint) fn split_top_level_commas(s: &str) -> Vec<&str> {
     let mut depth = 0_u32;
     let mut start = 0_usize;
     let mut out = Vec::new();

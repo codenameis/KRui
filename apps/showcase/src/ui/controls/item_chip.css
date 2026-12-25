@@ -1,0 +1,21 @@
+.chip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  background: #1e293b;
+  color: #f8fafc;
+  cursor: pointer;
+}
+
+.chip.is-visited {
+  border-color: #38bdf8;
+}
+
+.chip-badge {
+  font-size: 12px;
+  color: #38bdf8;
+}

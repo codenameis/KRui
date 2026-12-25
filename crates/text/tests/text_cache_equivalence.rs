@@ -26,7 +26,7 @@ fn width_resize_sweep_across_600_korean_cjk_latin_paragraphs_has_zero_reshapes()
     let style = base_style(TextAlign::Left);
 
     for t in &texts {
-        let _ = engine.shape_styled_text(t, &style, Some(400.0), 1.0);
+        drop(engine.shape_styled_text(t, &style, Some(400.0), 1.0));
     }
     engine.reset_perf_counters();
 
@@ -36,11 +36,11 @@ fn width_resize_sweep_across_600_korean_cjk_latin_paragraphs_has_zero_reshapes()
     for w in widths {
         for t in &texts {
             let _ = engine.measure_styled_text(t, &style, Some(w));
-            let _ = engine.shape_styled_text(t, &style, Some(w), 1.0);
+            drop(engine.shape_styled_text(t, &style, Some(w), 1.0));
         }
     }
     for t in &texts {
-        let _ = engine.shape_styled_text(t, &style, Some(360.0), 1.0);
+        drop(engine.shape_styled_text(t, &style, Some(360.0), 1.0));
     }
     let counters = engine.perf_counters();
     assert_eq!(
@@ -159,6 +159,34 @@ fn wrapped_multiline_bidi_falls_back_to_cosmic_with_bit_identical_layout() {
         cached.perf_counters().shape_calls,
         1,
         "wrapped BiDi must delegate to cosmic-text"
+    );
+    assert!(
+        !expected.glyphs.is_empty() && actual.glyphs.len() == expected.glyphs.len(),
+        "wrapped BiDi must preserve non-empty glyph count"
+    );
+    let char_count = bidi.chars().count();
+    let mut prev_line = 0_usize;
+    let mut prev_x = -1.0_f32;
+    for i in 0..char_count {
+        let line = actual.char_line_indices[i];
+        let x = actual.char_x_offsets[i];
+        assert!(line >= prev_line, "char line index regressed at {i}");
+        assert!(
+            x.is_finite() && x >= -1.0 && x <= actual.measured_width + 4.0,
+            "caret offset {x} out of bounds at {i} (w={})",
+            actual.measured_width
+        );
+        if line == prev_line && !actual.has_rtl {
+            assert!(x >= prev_x);
+        }
+        prev_line = line;
+        prev_x = x;
+    }
+    let caret_exp = compute_ime_visuals(&expected, 0..1, None);
+    let caret_act = compute_ime_visuals(&actual, 0..1, None);
+    assert_eq!(
+        caret_exp.candidate_cursor_rect, caret_act.candidate_cursor_rect,
+        "wrapped BiDi IME caret rect must match uncached layout"
     );
     assert_eq!(
         expected, actual,

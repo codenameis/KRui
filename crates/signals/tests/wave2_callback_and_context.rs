@@ -2,8 +2,9 @@
 
 use krui_signals::{
     computed, effect, on_frame, provide_service, reset_reactive_runtime, signal, use_service,
-    use_service_or_default, with_service, Callback, FrameClock, Scope,
+    use_service_or_default, with_service, Callback, FrameClock, Scope, Signal,
 };
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -106,4 +107,18 @@ fn scope_service_context_hooks_and_on_frame_work_together() {
     frame_scope.dispose();
     clock.tick(0.016);
     assert!((dt_sum.get() - 0.032).abs() < 1e-5);
+}
+
+#[test]
+fn scope_cleanup_creating_signal_during_reset_does_not_panic() {
+    reset_reactive_runtime();
+    let observed = Rc::new(Cell::new(0_i32));
+    let observed_c = Rc::clone(&observed);
+    let scope = Scope::new();
+    scope.on_cleanup(move || {
+        let sig = Signal::new(42_i32);
+        observed_c.set(sig.get());
+    });
+    reset_reactive_runtime();
+    assert_eq!(observed.get(), 42);
 }

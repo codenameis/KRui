@@ -7,10 +7,38 @@
 #![forbid(unsafe_code)]
 
 use cosmic_text::{Placement, SwashContent, SwashImage};
-use krui_style::{Color, FontFamilyStack, TextAlign, TextDirection};
+use krui_style::{Color, FontFamilyStack, LineHeight, TextAlign, TextDirection, TextStyle};
 use krui_text::{
-    compute_ime_visuals, decode_swash_image, RichTextSpan, TextEditBuffer, TextEngine,
+    compute_ime_visuals, decode_swash_image, RichTextSpan, ShapedTextLayout, TextEditBuffer,
+    TextEngine,
 };
+
+fn simple_style(
+    font_size: f32,
+    line_height: f32,
+    font_weight: u16,
+    font_family: FontFamilyStack,
+) -> TextStyle {
+    TextStyle {
+        font_size,
+        font_weight,
+        line_height: LineHeight::Factor(line_height),
+        font_family,
+        text_align: TextAlign::Left,
+        direction: TextDirection::Auto,
+        ..TextStyle::default()
+    }
+}
+
+fn shape_simple(
+    engine: &mut TextEngine,
+    text: &str,
+    style: &TextStyle,
+    max_width: Option<f32>,
+    scale: f32,
+) -> ShapedTextLayout {
+    engine.shape_styled_text(text, style, max_width, scale)
+}
 
 #[test]
 fn swash_color_rgba_and_subpixel_mask_decode_accurately() {
@@ -47,7 +75,13 @@ fn swash_color_rgba_and_subpixel_mask_decode_accurately() {
     assert_eq!(decoded_subpx.alpha_mask.as_ref(), &[60, 170]);
 
     let mut engine = TextEngine::new();
-    let emoji_layout = engine.shape_and_rasterize("🎨🚀", 20.0, 1.3, 400, Color::WHITE, None);
+    let emoji_layout = shape_simple(
+        &mut engine,
+        "🎨🚀",
+        &simple_style(20.0, 1.3, 400, FontFamilyStack::FluentUI),
+        None,
+        1.0,
+    );
     assert!(!emoji_layout.glyphs.is_empty());
     for g in emoji_layout.glyphs.iter().filter(|g| g.is_color) {
         let rgba = g.color_rgba.as_ref().expect("color_rgba populated");
@@ -68,32 +102,24 @@ fn isolated_engine_dynamically_resolves_and_caches_custom_font_stack() {
         "Segoe UI",
         "sans-serif",
     ]);
-    let shaped_custom = engine.shape_text(
+    let shaped_custom = shape_simple(
+        &mut engine,
         "동적 커스텀 폰트 스택 Dynamic Stack",
-        16.0,
-        1.4,
-        400,
-        runtime_stack,
+        &simple_style(16.0, 1.4, 400, runtime_stack),
         None,
-        TextAlign::Left,
-        TextDirection::Auto,
         1.0,
     );
     assert!(!shaped_custom.glyphs.is_empty());
     let after_first = engine.resolved_font_stack_count();
     assert_eq!(after_first, initial_stacks + 1);
 
-    let _ = engine.shape_text(
+    drop(shape_simple(
+        &mut engine,
         "두 번째 호출 캐시 재사용",
-        16.0,
-        1.4,
-        400,
-        runtime_stack,
+        &simple_style(16.0, 1.4, 400, runtime_stack),
         None,
-        TextAlign::Left,
-        TextDirection::Auto,
         1.0,
-    );
+    ));
     assert_eq!(engine.resolved_font_stack_count(), after_first);
 }
 
@@ -101,15 +127,11 @@ fn isolated_engine_dynamically_resolves_and_caches_custom_font_stack() {
 fn nine_font_weights_produce_distinct_cache_keys() {
     let mut weight_engine = TextEngine::new();
     for weight in [100_u16, 200, 300, 400, 500, 600, 700, 800, 900] {
-        let layout = weight_engine.shape_text(
+        let layout = shape_simple(
+            &mut weight_engine,
             "KRui 9단계 웨이트 검증",
-            18.0,
-            1.3,
-            weight,
-            FontFamilyStack::FluentUI,
+            &simple_style(18.0, 1.3, weight, FontFamilyStack::FluentUI),
             None,
-            TextAlign::Left,
-            TextDirection::Auto,
             1.0,
         );
         assert!(layout.measured_width > 0.0);
@@ -125,20 +147,10 @@ fn nine_font_weights_produce_distinct_cache_keys() {
 fn hidpi_scale_factors_keep_logical_dimensions_invariant_while_scaling_bitmaps() {
     let mut engine = TextEngine::new();
     let sample = "HiDPI 논리 크기 불변 검증 120fps";
-    let (mw, mh) = engine.measure_text(sample, 16.0, 1.4, 500, FontFamilyStack::FluentUI, None);
-    let shape_at = |eng: &mut TextEngine, scale: f32| {
-        eng.shape_text(
-            sample,
-            16.0,
-            1.4,
-            500,
-            FontFamilyStack::FluentUI,
-            None,
-            TextAlign::Left,
-            TextDirection::Auto,
-            scale,
-        )
-    };
+    let style = simple_style(16.0, 1.4, 500, FontFamilyStack::FluentUI);
+    let (mw, mh) = engine.measure_styled_text(sample, &style, None);
+    let shape_at =
+        |eng: &mut TextEngine, scale: f32| shape_simple(eng, sample, &style, None, scale);
     let s1 = shape_at(&mut engine, 1.0);
     let s2 = shape_at(&mut engine, 2.0);
     let s3 = shape_at(&mut engine, 3.0);
@@ -184,24 +196,9 @@ fn shape_rich_text_wraps_multi_span_paragraph_and_preserves_span_metadata() {
     let code_color = Color::rgba(56, 189, 248, 255);
     let spans = build_sample_rich_spans(code_color);
 
-    let unwrapped = engine.shape_rich_text(
-        &spans,
-        16.0,
-        1.4,
-        None,
-        TextAlign::Left,
-        TextDirection::Auto,
-        1.0,
-    );
-    let wrapped = engine.shape_rich_text(
-        &spans,
-        16.0,
-        1.4,
-        Some(95.0),
-        TextAlign::Left,
-        TextDirection::Auto,
-        1.0,
-    );
+    let rich_style = simple_style(16.0, 1.4, 400, FontFamilyStack::FluentUI);
+    let unwrapped = engine.shape_rich_text(&spans, &rich_style, None, 1.0);
+    let wrapped = engine.shape_rich_text(&spans, &rich_style, Some(95.0), 1.0);
 
     assert!(wrapped.lines.len() >= 2, "Expected rich paragraph to wrap");
     assert!(wrapped.measured_height > unwrapped.measured_height);
@@ -287,15 +284,11 @@ fn text_edit_buffer_grapheme_zwj_clipboard() {
 fn text_edit_buffer_vertical_preferred_x_column_preservation() {
     let mut engine = TextEngine::new();
     let text = "첫번째줄은매우길게작성합니다\n짧음\n세번째줄도다시매우길게작성합니다";
-    let layout = engine.shape_text(
+    let layout = shape_simple(
+        &mut engine,
         text,
-        16.0,
-        1.4,
-        400,
-        FontFamilyStack::FluentUI,
+        &simple_style(16.0, 1.4, 400, FontFamilyStack::FluentUI),
         Some(400.0),
-        TextAlign::Left,
-        TextDirection::Auto,
         1.0,
     );
     assert_eq!(layout.lines.len(), 3);
@@ -322,15 +315,11 @@ fn text_edit_buffer_vertical_preferred_x_column_preservation() {
 fn multiline_ime_visuals_splits_underlines_onto_line2() {
     let mut engine = TextEngine::new();
     let ime_doc = "첫째줄 텍스트\n한국어조합중";
-    let ime_layout = engine.shape_text(
+    let ime_layout = shape_simple(
+        &mut engine,
         ime_doc,
-        16.0,
-        1.4,
-        400,
-        FontFamilyStack::FluentUI,
+        &simple_style(16.0, 1.4, 400, FontFamilyStack::FluentUI),
         Some(300.0),
-        TextAlign::Left,
-        TextDirection::Auto,
         1.0,
     );
     let pre_start = "첫째줄 텍스트\n".chars().count();

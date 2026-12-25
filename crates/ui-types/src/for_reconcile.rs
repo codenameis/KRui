@@ -1,9 +1,14 @@
 //! Zero-cost generic keyed `<for>` + `<empty>` list reconciliation shared across
 //! `krui-core::ViewTree` and `krui-web::WebDomTree`.
 
+mod keyed;
+
+use keyed::{
+    apply_empty_for_list, collect_linear_entries, dispose_entries, prune_removed_entries,
+    reconcile_keyed_hashed,
+};
 use krui_signals::{Scope, Signal};
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 
 /// Anchor insertion target identifying the optional parent container and trailing marker node.
@@ -216,16 +221,23 @@ pub fn apply_sliced_for_plan<H, T, K, M, E>(
             apply_empty_for_list(host, target, state, mounters.empty);
         }
         SlicedForPlanKind::SameOrder(updates) => {
-            let sig_updates: Vec<(Signal<T>, T)> = {
-                let st = state.borrow();
-                updates
+            let (my_epoch, sig_updates): (u64, Vec<(Signal<T>, T)>) = {
+                let mut st = state.borrow_mut();
+                st.epoch = st.epoch.wrapping_add(1);
+                let list = updates
                     .into_iter()
                     .filter_map(|(idx, val)| st.entries.get(idx).map(|e| (e.item_sig, val)))
-                    .collect()
+                    .collect();
+                (st.epoch, list)
             };
-            for (sig, val) in sig_updates {
-                sig.set(val);
-            }
+            krui_signals::batch(|| {
+                for (sig, val) in sig_updates {
+                    if state.borrow().epoch != my_epoch {
+                        break;
+                    }
+                    sig.set(val);
+                }
+            });
         }
         SlicedForPlanKind::Full(keyed_new) => {
             let (my_epoch, old_entries, old_empty_scope, old_empty_nodes) =
@@ -365,241 +377,12 @@ fn commit_entries_and_flush_signals<H: ForReconcileHost, T: 'static, K>(
         }
         st.entries = next_entries;
     }
-    for (sig, val) in sig_updates {
-        sig.set(val);
-    }
-}
-
-type HashedReconcileOut<T, K, N> = (
-    Vec<KeyedForEntry<T, K, N>>,
-    Vec<KeyedForEntry<T, K, N>>,
-    Vec<(Signal<T>, T)>,
-);
-
-fn reconcile_keyed_hashed<H, T, K, M>(
-    host: &mut H,
-    parent: Option<H::NodeId>,
-    old_entries: Vec<KeyedForEntry<T, K, H::NodeId>>,
-    keyed_new: Vec<(K, T)>,
-    eq_fn: &impl Fn(&T, &T) -> bool,
-    item_mounter: &M,
-) -> HashedReconcileOut<T, K, H::NodeId>
-where
-    H: ForReconcileHost,
-    T: 'static,
-    K: Eq + Hash + Clone,
-    M: Fn(&mut H, Option<H::NodeId>, Signal<T>) -> Vec<H::NodeId> + ?Sized,
-{
-    let mut old_map: HashMap<K, VecDeque<KeyedForEntry<T, K, H::NodeId>>> =
-        HashMap::with_capacity(old_entries.len());
-    for entry in old_entries {
-        old_map
-            .entry(entry.key.clone())
-            .or_default()
-            .push_back(entry);
-    }
-    let mut next_entries = Vec::with_capacity(keyed_new.len());
-    let mut sig_updates = Vec::new();
-    for (key, item_val) in keyed_new {
-        if let Some(entry) = pop_hashed_entry(&mut old_map, &key) {
-            let unchanged = entry
-                .item_sig
-                .try_with(|prev| eq_fn(prev, &item_val))
-                .unwrap_or(false);
-            if !unchanged {
-                sig_updates.push((entry.item_sig, item_val));
+    krui_signals::batch(|| {
+        for (sig, val) in sig_updates {
+            if state.borrow().epoch != my_epoch {
+                break;
             }
-            next_entries.push(entry);
-        } else {
-            next_entries.push(mount_single_entry(
-                host,
-                parent,
-                key,
-                item_val,
-                item_mounter,
-            ));
+            sig.set(val);
         }
-    }
-    let leftovers = old_map.into_values().flatten().collect();
-    (next_entries, leftovers, sig_updates)
-}
-
-fn pop_hashed_entry<T: 'static, K: Eq + Hash, N>(
-    map: &mut HashMap<K, VecDeque<KeyedForEntry<T, K, N>>>,
-    key: &K,
-) -> Option<KeyedForEntry<T, K, N>> {
-    let queue = map.get_mut(key)?;
-    let entry = queue.pop_front();
-    if queue.is_empty() {
-        map.remove(key);
-    }
-    entry
-}
-
-type CollectedLinearOut<T, K, N> = (Vec<KeyedForEntry<T, K, N>>, Vec<(Signal<T>, T)>);
-
-fn collect_linear_entries<H, T, K, M>(
-    host: &mut H,
-    parent: Option<H::NodeId>,
-    old_slots: &mut [Option<KeyedForEntry<T, K, H::NodeId>>],
-    keyed_new: Vec<(K, T)>,
-    item_mounter: &M,
-) -> CollectedLinearOut<T, K, H::NodeId>
-where
-    H: ForReconcileHost,
-    T: 'static,
-    K: Eq,
-    M: Fn(&mut H, Option<H::NodeId>, Signal<T>) -> Vec<H::NodeId> + ?Sized,
-{
-    let mut next_entries = Vec::with_capacity(keyed_new.len());
-    let mut sig_updates = Vec::new();
-    for (key, item_val) in keyed_new {
-        if let Some(entry) = take_matching_entry(old_slots, &key) {
-            sig_updates.push((entry.item_sig, item_val));
-            next_entries.push(entry);
-        } else {
-            next_entries.push(mount_single_entry(
-                host,
-                parent,
-                key,
-                item_val,
-                item_mounter,
-            ));
-        }
-    }
-    (next_entries, sig_updates)
-}
-
-fn prune_removed_entries<H: ForReconcileHost, T: 'static, K: Eq>(
-    host: &mut H,
-    old_slots: &mut [Option<KeyedForEntry<T, K, H::NodeId>>],
-    keyed_new: &[(K, T)],
-) {
-    let mut removed = Vec::new();
-    for slot in old_slots {
-        let should_prune = slot
-            .as_ref()
-            .is_some_and(|e| !keyed_new.iter().any(|(k, _)| *k == e.key));
-        if should_prune {
-            if let Some(entry) = slot.take() {
-                removed.push((Some(entry.scope), entry.nodes));
-            }
-        }
-    }
-    if !removed.is_empty() {
-        host.unmount_entries_batch(removed);
-    }
-}
-
-fn take_matching_entry<T: 'static, K: Eq, N>(
-    old_slots: &mut [Option<KeyedForEntry<T, K, N>>],
-    key: &K,
-) -> Option<KeyedForEntry<T, K, N>> {
-    old_slots.iter_mut().find_map(|slot| {
-        slot.as_ref()
-            .is_some_and(|e| &e.key == key)
-            .then(|| slot.take())
-            .flatten()
-    })
-}
-
-fn apply_empty_for_list<H, T, K, E>(
-    host: &mut H,
-    target: AnchorTarget<H::NodeId>,
-    state: &RefCell<ForListState<T, K, H::NodeId>>,
-    empty_mounter: Option<&E>,
-) where
-    H: ForReconcileHost,
-    T: 'static,
-    E: Fn(&mut H, Option<H::NodeId>) -> Vec<H::NodeId> + ?Sized,
-{
-    let (my_epoch, old_entries, old_empty_scope, old_empty_nodes, has_empty) = {
-        let mut st = state.borrow_mut();
-        if empty_mounter.is_some() && st.empty_scope.is_some() && st.entries.is_empty() {
-            return;
-        }
-        st.epoch = st.epoch.wrapping_add(1);
-        let old_entries = std::mem::take(&mut st.entries);
-        let has_empty = st.empty_scope.is_some();
-        let (es, en) = if empty_mounter.is_none() {
-            (st.empty_scope.take(), std::mem::take(&mut st.empty_nodes))
-        } else {
-            (None, Vec::new())
-        };
-        (st.epoch, old_entries, es, en, has_empty)
-    };
-    dispose_entries(host, old_entries);
-    if state.borrow().epoch != my_epoch {
-        unmount_optional_branch(host, old_empty_scope, old_empty_nodes);
-        return;
-    }
-    let Some(empty_fn) = empty_mounter else {
-        unmount_optional_branch(host, old_empty_scope, old_empty_nodes);
-        if state.borrow().epoch == my_epoch {
-            host.clear_anchor_empty(target);
-        }
-        return;
-    };
-    if has_empty {
-        return;
-    }
-    let escope = Scope::new();
-    let enodes = escope.run(|| empty_fn(host, target.parent));
-    if state.borrow().epoch != my_epoch {
-        host.unmount_entry(Some(escope), enodes);
-        return;
-    }
-    let owned_scopes = if H::TRACKS_OWNED_SCOPES {
-        vec![escope]
-    } else {
-        Vec::new()
-    };
-    host.commit_anchor_nodes(target, &enodes, owned_scopes);
-    let mut st = state.borrow_mut();
-    if st.epoch != my_epoch {
-        drop(st);
-        host.unmount_entry(Some(escope), enodes);
-        return;
-    }
-    st.empty_scope = Some(escope);
-    st.empty_nodes = enodes;
-}
-
-fn mount_single_entry<H, T, K, M>(
-    host: &mut H,
-    parent: Option<H::NodeId>,
-    key: K,
-    item_val: T,
-    item_mounter: &M,
-) -> KeyedForEntry<T, K, H::NodeId>
-where
-    H: ForReconcileHost,
-    T: 'static,
-    M: Fn(&mut H, Option<H::NodeId>, Signal<T>) -> Vec<H::NodeId> + ?Sized,
-{
-    let scope = Scope::new();
-    let (item_sig, nodes) = scope.run(|| {
-        let sig = Signal::new(item_val);
-        let mounted = item_mounter(host, parent, sig);
-        (sig, mounted)
     });
-    KeyedForEntry {
-        key,
-        scope,
-        item_sig,
-        nodes,
-    }
-}
-
-fn dispose_entries<H: ForReconcileHost, T: 'static, K>(
-    host: &mut H,
-    entries: impl IntoIterator<Item = KeyedForEntry<T, K, H::NodeId>>,
-) {
-    let batch: Vec<(Option<Scope>, Vec<H::NodeId>)> = entries
-        .into_iter()
-        .map(|entry| (Some(entry.scope), entry.nodes))
-        .collect();
-    if !batch.is_empty() {
-        host.unmount_entries_batch(batch);
-    }
 }

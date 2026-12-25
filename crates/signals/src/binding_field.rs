@@ -14,7 +14,7 @@ impl<T: 'static, E: 'static> sealed::Sealed for AsyncQuery<T, E> {}
 impl<T: 'static, E: 'static> sealed::Sealed for AsyncCommand<T, E> {}
 impl<T: 'static> sealed::Sealed for AsyncWatch<T> {}
 
-/// Sealed marker trait restricting `#[state_holder]` `pub` fields strictly to KRui's
+/// Sealed marker trait restricting reactive host `pub` fields strictly to KRui's
 /// 6 approved reactive and async binding primitives:
 /// `Signal<T>`, `ReadSignal<T>`, `Computed<T>`, `AsyncQuery<T, E>`, `AsyncCommand<T, E>`,
 /// and `AsyncWatch<T>`.

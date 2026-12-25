@@ -43,7 +43,8 @@ fn project_xyw(m: &[f32; 16], x: f32, y: f32) -> Option<[f32; 3]> {
     if !sw.is_finite() || sw <= 1e-4 {
         return None;
     }
-    Some([sx / sw, sy / sw, sz / sw])
+    let out = [sx / sw, sy / sw, sz / sw];
+    (out[0].is_finite() && out[1].is_finite() && out[2].is_finite()).then_some(out)
 }
 
 #[inline]
@@ -78,7 +79,7 @@ pub fn compute_projective_quad(
     rect_w: f32,
     rect_h: f32,
 ) -> Option<ProjectiveQuad> {
-    if rect_w <= 0.0 || rect_h <= 0.0 {
+    if !(rect_w.is_finite() && rect_w > 0.0 && rect_h.is_finite() && rect_h > 0.0) {
         return None;
     }
     let m = mat.0;

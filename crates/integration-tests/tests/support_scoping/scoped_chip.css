@@ -1,0 +1,9 @@
+:where(.chip-root) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chip-root:has(> .badge) {
+  padding: 4px 8px;
+}

@@ -1,0 +1,23 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+}
+
+.request-btn:disabled {
+  opacity: 0.5;
+}
+
+.chip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.console {
+  min-height: 24px;
+  padding: 14px;
+  background: #0f172a;
+  color: #e2e8f0;
+}

@@ -239,23 +239,21 @@ impl WidgetSnapshot {
     }
 }
 
-/// Collects valid, positively sized [`WidgetHotspot`] rectangles from current `ViewTree` layouts.
+/// Collects valid, visible, enabled, unclipped [`WidgetHotspot`] rectangles from current `ViewTree` layouts.
 pub fn collect_widget_hotspots(
     tree: &ViewTree,
     bindings: &[WidgetActionBinding],
 ) -> Vec<WidgetHotspot> {
     let mut hotspots = Vec::with_capacity(bindings.len());
     for binding in bindings {
-        if let Some(rect) = tree.node_layout(binding.node_id) {
-            if rect.width > 0.0 && rect.height > 0.0 {
-                hotspots.push(WidgetHotspot {
-                    action_id: binding.action_id,
-                    x: rect.x,
-                    y: rect.y,
-                    width: rect.width,
-                    height: rect.height,
-                });
-            }
+        if let Some(rect) = tree.visible_hotspot_rect(binding.node_id) {
+            hotspots.push(WidgetHotspot {
+                action_id: binding.action_id,
+                x: rect.x,
+                y: rect.y,
+                width: rect.width,
+                height: rect.height,
+            });
         }
     }
     hotspots

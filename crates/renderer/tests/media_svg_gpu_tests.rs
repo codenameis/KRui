@@ -1,10 +1,11 @@
+#![cfg(test)]
 #![forbid(unsafe_code)]
 
 use krui_layout::LayoutRect;
 use krui_renderer::{
-    CanvasCommand, CanvasContext2D, CanvasMeshCache, DecodedImage, DrawPrimitive,
-    ExternalTextureId, GpuContext, GpuResourceLimits, ImageSource, PaintScene, RendererBackend,
-    TinySkiaRenderer, WgpuRenderer,
+    CanvasCommand, CanvasContext2D, CanvasMeshCache, CanvasTessellateSpec, DecodedImage,
+    DrawPrimitive, ExternalTextureId, GpuContext, GpuResourceLimits, ImageSource, PaintScene,
+    RendererBackend, TinySkiaRenderer, WgpuRenderer,
 };
 use krui_style::{Affine2, Color};
 use krui_text::RasterizedGlyph;
@@ -31,14 +32,12 @@ fn render_on_both(scene: &PaintScene, mut verify: impl FnMut(&str, &[u8], u32, u
     let _guard = GPU_MEDIA_TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if let Some(mut gpu) =
-        WgpuRenderer::try_new(scene.width, scene.height, GpuResourceLimits::default())
-    {
-        gpu.render_scene(scene);
-        let (gw, gh) = gpu.target_size();
-        let gpu_fb = gpu.framebuffer_rgba().expect("wgpu fb").to_vec();
-        verify("Wgpu", &gpu_fb, gw, gh);
-    }
+    let mut gpu = WgpuRenderer::try_new(scene.width, scene.height, GpuResourceLimits::default())
+        .expect("wgpu adapter required");
+    gpu.render_scene(scene);
+    let (gw, gh) = gpu.target_size();
+    let gpu_fb = gpu.framebuffer_rgba().expect("wgpu fb").to_vec();
+    verify("Wgpu", &gpu_fb, gw, gh);
 }
 
 fn make_sampleable_target(
@@ -105,7 +104,9 @@ fn readback_gpu_texture(ctx: &GpuContext, tex: &wgpu::Texture, w: u32, h: u32) -
     ctx.queue().submit(std::iter::once(enc.finish()));
     let slice = staging.slice(..);
     slice.map_async(wgpu::MapMode::Read, |_| {});
-    let _ = ctx.device().poll(wgpu::PollType::wait_indefinitely());
+    ctx.device()
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("device poll failed during staging readback");
     let data = slice.get_mapped_range().expect("staging readback").to_vec();
     staging.unmap();
     data
@@ -115,24 +116,23 @@ fn tess_probe(
     cache: &mut CanvasMeshCache,
     cmds: &Arc<[CanvasCommand]>,
     vp: LayoutRect,
-    clip_radius: f32,
     scale_factor: f32,
 ) {
-    let _ = cache.get_or_tessellate(
+    drop(cache.get_or_tessellate(
         cmds,
-        vp,
-        Some(vp),
-        clip_radius,
-        scale_factor,
-        Affine2::IDENTITY,
-        1.0,
-        (80.0, 80.0),
-        GpuResourceLimits::default(),
-    );
+        CanvasTessellateSpec {
+            viewport: vp,
+            surface_scale: scale_factor,
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            logical_vp: (80.0, 80.0),
+            limits: GpuResourceLimits::default(),
+        },
+    ));
 }
 
 #[test]
-fn canvas_mesh_cache_aba_resistance_and_clip_radius_keys() {
+fn canvas_mesh_cache_aba_resistance_and_clip_independent_hits() {
     let mut cache = CanvasMeshCache::new();
     let vp = LayoutRect {
         x: 0.0,
@@ -143,29 +143,30 @@ fn canvas_mesh_cache_aba_resistance_and_clip_radius_keys() {
     let mut c1 = CanvasContext2D::new();
     c1.fill_rect(4.0, 4.0, 30.0, 30.0, Color::WHITE);
     let cmds1: Arc<[_]> = Arc::from(c1.commands().to_vec());
-    tess_probe(&mut cache, &cmds1, vp, 0.0, 1.0);
+    tess_probe(&mut cache, &cmds1, vp, 1.0);
     assert_eq!(cache.stats(), (0, 1));
-    tess_probe(&mut cache, &cmds1, vp, 0.0, 1.0);
+    tess_probe(&mut cache, &cmds1, vp, 1.0);
     assert_eq!(cache.stats(), (1, 1));
 
     drop(cmds1);
     let mut c2 = CanvasContext2D::new();
     c2.fill_rect(4.0, 4.0, 30.0, 30.0, Color::BLACK);
     let cmds2: Arc<[_]> = Arc::from(c2.commands().to_vec());
-    tess_probe(&mut cache, &cmds2, vp, 0.0, 1.0);
+    tess_probe(&mut cache, &cmds2, vp, 1.0);
     assert_eq!(cache.stats(), (1, 2));
-    tess_probe(&mut cache, &cmds2, vp, 8.0, 1.0);
-    tess_probe(&mut cache, &cmds2, vp, 8.0, 2.0);
-    assert_eq!(cache.stats(), (1, 4));
+    tess_probe(&mut cache, &cmds2, vp, 1.0);
+    assert_eq!(cache.stats(), (2, 2));
+    tess_probe(&mut cache, &cmds2, vp, 2.0);
+    assert_eq!(cache.stats(), (2, 3));
 }
 
 fn push_rounded_curve_canvas_and_glyph(scene: &mut PaintScene) {
     let mut ctx = CanvasContext2D::new();
     ctx.begin_path();
     ctx.move_to(0.0, 0.0);
-    ctx.bezier_curve_to(16.0, 0.0, 48.0, 0.0, 64.0, 0.0);
+    ctx.bezier_curve_to([16.0, 0.0], [48.0, 0.0], [64.0, 0.0]);
     ctx.arc(48.0, 32.0, 16.0, 0.0, std::f32::consts::PI * 0.5);
-    ctx.bezier_curve_to(48.0, 64.0, 16.0, 64.0, 0.0, 64.0);
+    ctx.bezier_curve_to([48.0, 64.0], [16.0, 64.0], [0.0, 64.0]);
     ctx.close_path();
     ctx.fill_path(Color {
         r: 40,
@@ -210,6 +211,7 @@ fn push_rounded_curve_canvas_and_glyph(scene: &mut PaintScene) {
             height: 32,
             alpha_mask: Arc::from(vec![255_u8; 32 * 32]),
             color_rgba: None,
+            raster_desc: None,
             is_notdef: false,
             is_color: false,
             span_index: 0,
@@ -321,9 +323,7 @@ fn verify_external_texture_and_cpu_noop() {
     let _guard = GPU_MEDIA_TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let Some(ctx) = GpuContext::try_new() else {
-        return;
-    };
+    let ctx = GpuContext::try_new().expect("wgpu adapter required");
     let mut gpu = WgpuRenderer::from_context(
         Arc::clone(&ctx),
         wgpu::TextureFormat::Rgba8Unorm,
@@ -360,9 +360,7 @@ fn wgpu_lazy_offscreen_srgb_and_sampleable_blur_lifecycle() {
     let _guard = GPU_MEDIA_TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let Some(ctx) = GpuContext::try_new() else {
-        return;
-    };
+    let ctx = GpuContext::try_new().expect("wgpu adapter required");
     let mut gpu = WgpuRenderer::from_context(
         Arc::clone(&ctx),
         wgpu::TextureFormat::Bgra8UnormSrgb,
@@ -495,5 +493,77 @@ fn sampleable_swapchain_blur_survives_prior_surface_destruction(
     drop((view2, tex2));
 }
 
-#[path = "media_svg_gpu/aa_cases.rs"]
-mod aa_cases;
+#[test]
+fn oversized_image_uploads_layout_capped_texture_and_lazily_upgrades_then_trims_idle() {
+    let _guard = GPU_MEDIA_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let ctx = GpuContext::try_new().expect("wgpu adapter required");
+    let mut gpu = WgpuRenderer::from_context(
+        Arc::clone(&ctx),
+        wgpu::TextureFormat::Bgra8UnormSrgb,
+        512,
+        512,
+        GpuResourceLimits::default(),
+    );
+    let (target_tex, target_view) =
+        make_sampleable_target(&ctx, 512, 512, wgpu::TextureFormat::Bgra8UnormSrgb);
+    let pixels = vec![120_u8; 1024 * 1024 * 4];
+    let img = DecodedImage::from_rgba8(1024, 1024, pixels).expect("1024x1024 rgba8");
+
+    let mut small_scene = PaintScene::new(512, 512, Color::BLACK);
+    small_scene.primitives.push(DrawPrimitive::Image {
+        rect: LayoutRect {
+            x: 0.0,
+            y: 0.0,
+            width: 64.0,
+            height: 64.0,
+        },
+        uv_rect: [0.0, 0.0, 1.0, 1.0],
+        clip: None,
+        clip_radius: 0.0,
+        clip_radii: [0.0; 4],
+        transform: Affine2::IDENTITY,
+        opacity: 1.0,
+        border_radius: 0.0,
+        source: ImageSource::Decoded(img.clone()),
+    });
+    gpu.render_to_view(&small_scene, &target_view, (512, 512), 1.0);
+    let (small_entries, small_bytes) = ctx.image_cache_stats();
+    assert_eq!(small_entries, 1);
+    assert!(
+        small_bytes <= 256 * 256 * 6,
+        "expected layout-capped <= 128px mip upload, got {small_bytes} bytes"
+    );
+
+    let mut large_scene = PaintScene::new(512, 512, Color::BLACK);
+    large_scene.primitives.push(DrawPrimitive::Image {
+        rect: LayoutRect {
+            x: 0.0,
+            y: 0.0,
+            width: 512.0,
+            height: 512.0,
+        },
+        uv_rect: [0.0, 0.0, 1.0, 1.0],
+        clip: None,
+        clip_radius: 0.0,
+        clip_radii: [0.0; 4],
+        transform: Affine2::IDENTITY,
+        opacity: 1.0,
+        border_radius: 0.0,
+        source: ImageSource::Decoded(img),
+    });
+    gpu.render_to_view(&large_scene, &target_view, (512, 512), 1.0);
+    let (large_entries, large_bytes) = ctx.image_cache_stats();
+    assert_eq!(large_entries, 1);
+    assert!(
+        large_bytes >= 1024 * 1024 * 4,
+        "expected lazy upgrade to full resolution, got {large_bytes} bytes"
+    );
+
+    let empty_scene = PaintScene::new(512, 512, Color::BLACK);
+    gpu.render_to_view(&empty_scene, &target_view, (512, 512), 1.0);
+    ctx.trim_idle_caches();
+    assert_eq!(ctx.image_cache_stats(), (0, 0));
+    drop((target_view, target_tex));
+}

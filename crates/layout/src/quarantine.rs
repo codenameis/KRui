@@ -47,13 +47,13 @@ pub(super) fn mark_dirty_in_slots(slots: &mut SlotMap<DefaultKey, LayoutNodeSlot
         let Some(slot) = slots.get_mut(id.into()) else {
             break;
         };
-        slot.last_round_origin = None;
+        slot.last_round_origin = [f32::NAN, f32::NAN];
         if let Some(cache) = slot.cache.as_mut() {
             if matches!(cache.clear(), ClearState::AlreadyEmpty) {
                 break;
             }
         }
-        cur = slot.parent;
+        cur = slot.parent_id();
     }
 }
 
@@ -69,7 +69,7 @@ pub(super) fn evict_subtree_caches_in_slots(
             continue;
         };
         slot.cache = None;
-        slot.last_round_origin = None;
+        slot.last_round_origin = [f32::NAN, f32::NAN];
         if !slot.children.is_empty() {
             stack.extend_from_slice(&slot.children);
         }
@@ -80,39 +80,30 @@ pub(super) fn resolved_padding_in_slot(
     slots: &SlotMap<DefaultKey, LayoutNodeSlot>,
     node: NodeId,
 ) -> [f32; 4] {
-    let Some(slot) = slots.get(node.into()) else {
-        return [0.0; 4];
-    };
-    let p = slot.final_layout.padding;
-    [p.top, p.right, p.bottom, p.left]
+    slots
+        .get(node.into())
+        .map_or([0.0; 4], |s| s.final_layout.padding)
 }
 
 pub(super) fn resolved_border_in_slot(
     slots: &SlotMap<DefaultKey, LayoutNodeSlot>,
     node: NodeId,
 ) -> [f32; 4] {
-    let Some(slot) = slots.get(node.into()) else {
-        return [0.0; 4];
-    };
-    let b = slot.final_layout.border;
-    [b.top, b.right, b.bottom, b.left]
+    slots
+        .get(node.into())
+        .map_or([0.0; 4], |s| s.final_layout.border)
 }
 
 pub(super) fn content_size_in_slot(
     slots: &SlotMap<DefaultKey, LayoutNodeSlot>,
     node: NodeId,
 ) -> (f32, f32) {
-    let Some(slot) = slots.get(node.into()) else {
-        return (0.0, 0.0);
-    };
-    let layout = &slot.final_layout;
-    (
-        layout.scrollable_overflow_rect.right.max(layout.size.width),
-        layout
-            .scrollable_overflow_rect
-            .bottom
-            .max(layout.size.height),
-    )
+    slots.get(node.into()).map_or((0.0, 0.0), |s| {
+        (
+            s.final_layout.overflow_max[0],
+            s.final_layout.overflow_max[1],
+        )
+    })
 }
 
 pub(super) fn detach_child_from_parent_in_slots(
@@ -126,5 +117,92 @@ pub(super) fn detach_child_from_parent_in_slots(
         if p_slot.children.len() != before {
             mark_dirty_in_slots(slots, parent);
         }
+    }
+}
+
+impl crate::LayoutEngine {
+    /// Returns `true` if `node` currently stores an explicit `TextContext`.
+    pub fn has_text_context(&self, node: NodeId) -> bool {
+        self.slots
+            .get(node.into())
+            .is_some_and(|s| s.text_context.is_some())
+    }
+
+    /// Configures `content-visibility` offscreen child-skipping state and fallback intrinsic size.
+    /// Returns `true` when the skip state or intrinsic placeholder size changed.
+    pub fn set_content_visibility_skip(
+        &mut self,
+        node: NodeId,
+        skipped: bool,
+        intrinsic_size: (Option<f32>, Option<f32>),
+    ) -> bool {
+        self.set_quarantine_skip(
+            node,
+            skipped,
+            intrinsic_size,
+            QuarantineInvalidation::MarkDirty,
+        )
+    }
+
+    /// Configures offscreen child-skipping with explicit control over whether Taffy caches are dirtied.
+    /// Passing [`QuarantineInvalidation::PreserveLayout`] lets already-laid-out subtrees enter/exit quarantine with 0 relayouts.
+    pub fn set_quarantine_skip(
+        &mut self,
+        node: NodeId,
+        skipped: bool,
+        intrinsic_size: (Option<f32>, Option<f32>),
+        invalidation: QuarantineInvalidation,
+    ) -> bool {
+        let key: DefaultKey = node.into();
+        let Some(slot) = self.slots.get_mut(key) else {
+            return false;
+        };
+        let norm = (
+            intrinsic_size
+                .0
+                .filter(|v| v.is_finite())
+                .map(|v| v.max(0.0)),
+            intrinsic_size
+                .1
+                .filter(|v| v.is_finite())
+                .map(|v| v.max(0.0)),
+        );
+        let prev = self
+            .sparse
+            .intrinsic_skip_sizes
+            .get(key)
+            .copied()
+            .unwrap_or((None, None));
+        let unchanged = slot.flags.is_cv_skipped() == skipped
+            && opt_f32_eq(prev.0, norm.0)
+            && opt_f32_eq(prev.1, norm.1);
+        if unchanged {
+            return false;
+        }
+        slot.flags.set_cv_skipped(skipped);
+        if norm == (None, None) {
+            self.sparse.intrinsic_skip_sizes.remove(key);
+        } else {
+            self.sparse.intrinsic_skip_sizes.insert(key, norm);
+        }
+        if invalidation == QuarantineInvalidation::MarkDirty {
+            self.mark_dirty(node);
+        }
+        true
+    }
+
+    /// Returns `true` when `node`'s child subtree is skipped by `content-visibility`.
+    #[inline]
+    pub fn is_content_visibility_skipped(&self, node: NodeId) -> bool {
+        self.slots
+            .get(node.into())
+            .is_some_and(|s| s.flags.is_cv_skipped())
+    }
+
+    /// Borrows the current [`TextContext`] on `node`, if any.
+    pub fn text_context(&self, node: NodeId) -> Option<&TextContext> {
+        self.slots
+            .get(node.into())
+            .and_then(|s| s.text_context.as_deref())
     }
 }

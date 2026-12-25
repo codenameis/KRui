@@ -35,7 +35,6 @@ pub struct BatchSegment {
 
 /// Vector point-marker shape rendered by [`CanvasCommand::DrawMarkersBatch`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum CanvasMarkerShape {
     /// Filled / outlined circle.
     #[default]

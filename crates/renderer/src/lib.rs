@@ -7,13 +7,22 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
-    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::await_holding_lock,
+        clippy::await_holding_refcell_ref
+    )
 )]
 
 #[cfg(feature = "gpu")]
 mod blur_pass;
 #[cfg(feature = "gpu")]
 mod canvas_cache;
+mod damage_expand;
 #[cfg(feature = "gpu")]
 mod dual_atlas;
 #[cfg(feature = "gpu")]
@@ -24,6 +33,8 @@ mod gradient_lut_cache;
 mod hybrid;
 #[cfg(feature = "gpu")]
 mod image_cache;
+#[cfg(feature = "gpu")]
+mod lean_instance;
 #[cfg(feature = "gpu")]
 mod presenter;
 mod radii;
@@ -74,7 +85,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 #[cfg(feature = "gpu")]
-pub use canvas_cache::CanvasMeshCache;
+pub use canvas_cache::{CanvasMeshCache, CanvasTessellateSpec};
 #[cfg(feature = "gpu")]
 pub use dual_atlas::{
     AtlasPackError, DualGlyphAtlas, GlyphSlot, COLOR_ATLAS_LAYERS, DUAL_ATLAS_SIZE,
@@ -323,261 +334,5 @@ pub trait RendererBackend {
     fn framebuffer_rgba(&mut self) -> Option<&[u8]>;
 }
 
-/// High-level renderer wrapper starting in CPU-first hybrid mode (`Auto`) with seamless
-/// on-demand `wgpu` escalation, or forcing `wgpu` / `tiny-skia` when explicitly configured.
-pub struct AdaptiveRenderer {
-    backend: Box<dyn RendererBackend>,
-    #[cfg(feature = "gpu")]
-    hybrid: Option<hybrid::HybridController>,
-}
-
-impl AdaptiveRenderer {
-    /// Creates an `AdaptiveRenderer`, returning `Err` if `ForceWgpu` is requested and no GPU is available.
-    pub fn try_new(
-        width: u32,
-        height: u32,
-        preference: RenderBackendPreference,
-        limits: GpuResourceLimits,
-    ) -> Result<Self, String> {
-        #[cfg(feature = "gpu")]
-        let mut hybrid_ctrl: Option<hybrid::HybridController> = None;
-        let backend: Box<dyn RendererBackend> = match preference {
-            RenderBackendPreference::ForceTinySkia | RenderBackendPreference::CpuFallback => {
-                Box::new(TinySkiaRenderer::new(width, height, limits))
-            }
-            #[cfg(feature = "gpu")]
-            RenderBackendPreference::ForceWgpu => {
-                let wgpu_renderer =
-                    WgpuRenderer::try_new(width, height, limits).ok_or_else(|| {
-                        "ForceWgpu requested, but no wgpu adapter is available".to_string()
-                    })?;
-                Box::new(wgpu_renderer)
-            }
-            #[cfg(not(feature = "gpu"))]
-            RenderBackendPreference::ForceWgpu => {
-                return Err(
-                    "ForceWgpu requested, but `krui-renderer` was built without the `gpu` feature"
-                        .to_string(),
-                );
-            }
-            #[cfg(feature = "gpu")]
-            RenderBackendPreference::Hybrid => {
-                hybrid_ctrl = Some(hybrid::HybridController::new(width, height, limits));
-                Box::new(TinySkiaRenderer::new(width, height, limits))
-            }
-            #[cfg(not(feature = "gpu"))]
-            RenderBackendPreference::Hybrid => {
-                Box::new(TinySkiaRenderer::new(width, height, limits))
-            }
-            #[cfg(feature = "gpu")]
-            RenderBackendPreference::Auto => match HybridMode::from_env() {
-                HybridMode::ForceGpu => {
-                    if let Some(wgpu_renderer) = WgpuRenderer::try_new(width, height, limits) {
-                        Box::new(wgpu_renderer)
-                    } else {
-                        Box::new(TinySkiaRenderer::new(width, height, limits))
-                    }
-                }
-                HybridMode::ForceCpu => Box::new(TinySkiaRenderer::new(width, height, limits)),
-                HybridMode::Hybrid => {
-                    hybrid_ctrl = Some(hybrid::HybridController::new(width, height, limits));
-                    Box::new(TinySkiaRenderer::new(width, height, limits))
-                }
-            },
-            #[cfg(not(feature = "gpu"))]
-            RenderBackendPreference::Auto => Box::new(TinySkiaRenderer::new(width, height, limits)),
-        };
-
-        Ok(Self {
-            backend,
-            #[cfg(feature = "gpu")]
-            hybrid: hybrid_ctrl,
-        })
-    }
-
-    /// Creates a GPU-backed `AdaptiveRenderer` sharing an existing [`GpuContext`] without
-    /// allocating an offscreen framebuffer until [`Self::render_scene`] is explicitly called.
-    #[cfg(feature = "gpu")]
-    pub fn from_shared_gpu_context(
-        context: Arc<GpuContext>,
-        width: u32,
-        height: u32,
-        limits: GpuResourceLimits,
-    ) -> Self {
-        let backend: Box<dyn RendererBackend> = Box::new(WgpuRenderer::from_context(
-            context,
-            wgpu::TextureFormat::Rgba8Unorm,
-            width,
-            height,
-            limits,
-        ));
-        Self {
-            backend,
-            hybrid: None,
-        }
-    }
-
-    fn new_tiny_skia(width: u32, height: u32, limits: GpuResourceLimits) -> Self {
-        Self {
-            backend: Box::new(TinySkiaRenderer::new(width, height, limits)),
-            #[cfg(feature = "gpu")]
-            hybrid: None,
-        }
-    }
-
-    pub fn new(
-        width: u32,
-        height: u32,
-        preference: RenderBackendPreference,
-        limits: GpuResourceLimits,
-    ) -> Self {
-        Self::try_new(width, height, preference, limits)
-            .unwrap_or_else(|_| Self::new_tiny_skia(width, height, limits))
-    }
-
-    pub fn backend_kind(&self) -> ActiveBackendKind {
-        self.backend.backend_kind()
-    }
-
-    /// Returns the shared `Arc<GpuContext>`, initializing lazily if running in Hybrid CPU mode.
-    #[cfg(feature = "gpu")]
-    pub fn gpu_context(&self) -> Option<Arc<GpuContext>> {
-        self.backend
-            .gpu_context()
-            .or_else(|| self.hybrid.as_ref().and_then(|h| h.ensure_gpu_sync()))
-    }
-
-    /// Ensures `wgpu` is initialized and immediately promotes this renderer if currently in Hybrid CPU mode.
-    #[cfg(feature = "gpu")]
-    pub fn ensure_gpu_context(&mut self) -> Option<Arc<GpuContext>> {
-        if let Some(ctx) = self.backend.gpu_context() {
-            return Some(ctx);
-        }
-        let h = self.hybrid.as_mut()?;
-        let ctx = h.ensure_gpu_sync()?;
-        h.mark_upgraded();
-        let (w, ht, limits) = (h.width, h.height, h.limits);
-        self.promote_backend(ctx.clone(), w, ht, limits);
-        Some(ctx)
-    }
-
-    /// Promotes Hybrid CPU mode to `WgpuRenderer` once a background or on-demand GPU context is ready.
-    #[cfg(feature = "gpu")]
-    pub fn poll_gpu_upgrade(&mut self) -> bool {
-        if self.backend.backend_kind() == ActiveBackendKind::Wgpu {
-            return false;
-        }
-        let Some(h) = self.hybrid.as_mut() else {
-            return false;
-        };
-        let Some(ctx) = h.poll_ready_gpu_upgrade() else {
-            return false;
-        };
-        let (w, ht, limits) = (h.width, h.height, h.limits);
-        self.promote_backend(ctx, w, ht, limits);
-        true
-    }
-
-    #[cfg(feature = "gpu")]
-    fn promote_backend(
-        &mut self,
-        ctx: Arc<GpuContext>,
-        width: u32,
-        height: u32,
-        limits: GpuResourceLimits,
-    ) {
-        self.backend = Box::new(WgpuRenderer::from_context(
-            ctx,
-            wgpu::TextureFormat::Rgba8Unorm,
-            width,
-            height,
-            limits,
-        ));
-    }
-
-    /// Returns `true` if the active backend currently holds an allocated offscreen target.
-    pub fn has_offscreen_target(&self) -> bool {
-        self.backend.has_offscreen_target()
-    }
-
-    pub fn render_scene(&mut self, scene: &PaintScene) -> FrameRenderStats {
-        #[cfg(feature = "gpu")]
-        let t0 = {
-            self.pre_render_hybrid_sync(scene);
-            std::time::Instant::now()
-        };
-        let stats = self.backend.render_scene(scene);
-        #[cfg(feature = "gpu")]
-        self.post_render_hybrid_record(scene, t0.elapsed().as_micros());
-        stats
-    }
-
-    /// Incrementally renders `scene` limited to `dirty` rectangles and `scroll_shifts`.
-    pub fn render_scene_damaged(
-        &mut self,
-        scene: &PaintScene,
-        dirty: &[krui_style::DamageRect],
-        scroll_shifts: &[krui_core::ScrollShiftHint],
-    ) -> FrameRenderStats {
-        #[cfg(feature = "gpu")]
-        let t0 = {
-            self.pre_render_hybrid_sync(scene);
-            std::time::Instant::now()
-        };
-        let stats = self
-            .backend
-            .render_scene_damaged(scene, dirty, scroll_shifts);
-        #[cfg(feature = "gpu")]
-        self.post_render_hybrid_record(scene, t0.elapsed().as_micros());
-        stats
-    }
-
-    /// Records an externally timed CPU rasterization/present frame so windowed Hybrid presenters
-    /// can trigger GPU escalation and promote `AdaptiveRenderer` cleanly.
-    pub fn observe_external_cpu_frame(&mut self, scene: &PaintScene, elapsed_us: u128) {
-        #[cfg(feature = "gpu")]
-        if self.backend.backend_kind() == ActiveBackendKind::TinySkiaCpuFallback {
-            self.pre_render_hybrid_sync(scene);
-            self.post_render_hybrid_record(scene, elapsed_us);
-        }
-        #[cfg(not(feature = "gpu"))]
-        let _ = (scene, elapsed_us);
-    }
-
-    #[cfg(feature = "gpu")]
-    fn pre_render_hybrid_sync(&mut self, scene: &PaintScene) {
-        let scale = scene.scale_factor.clamp(1.0, 4.0);
-        if let Some(h) = self.hybrid.as_mut() {
-            h.width = ((scene.width as f32 * scale).round() as u32).max(1);
-            h.height = ((scene.height as f32 * scale).round() as u32).max(1);
-        }
-        let _ = self.poll_gpu_upgrade();
-    }
-
-    #[cfg(feature = "gpu")]
-    fn post_render_hybrid_record(&mut self, scene: &PaintScene, elapsed_us: u128) {
-        if self.backend.backend_kind() == ActiveBackendKind::TinySkiaCpuFallback {
-            if let Some(h) = self.hybrid.as_mut() {
-                if hybrid::HybridController::scene_requires_gpu(scene) {
-                    h.trigger_async_probe();
-                } else {
-                    h.record_cpu_raster_time(elapsed_us);
-                }
-            }
-        }
-    }
-
-    /// Waits for all submitted GPU work on the active backend to complete.
-    pub fn finish_gpu_work(&mut self) {
-        self.backend.finish_gpu_work();
-    }
-
-    /// Returns the physical `(width, height)` dimensions of the latest rendered framebuffer.
-    pub fn framebuffer_dimensions(&self) -> Option<(u32, u32)> {
-        self.backend.framebuffer_dimensions()
-    }
-
-    pub fn framebuffer_rgba(&mut self) -> Option<&[u8]> {
-        self.backend.framebuffer_rgba()
-    }
-}
+mod adaptive;
+pub use adaptive::AdaptiveRenderer;

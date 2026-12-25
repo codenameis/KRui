@@ -1,13 +1,18 @@
 //! CSS Transforms Level 2 standalone properties (`translate`, `rotate`, `scale`, `transform-origin`).
 
 use crate::affine::{Affine2, Transform2D};
+use crate::calc_len::CalcLenRef;
 use crate::layout_rect::LayoutRect;
 use crate::transform3d::{Mat4, TransformListRef};
-use crate::transition_lerp::lerp_f32;
 use std::ops::Mul;
 
 const PCT_TO_RATIO: f32 = 0.01;
 const ZERO_AXIS_EPSILON: f32 = 1e-6;
+
+#[inline]
+fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
 
 #[inline]
 fn resolve_px_pct(px: f32, pct: f32, box_span: f32) -> f32 {
@@ -21,7 +26,6 @@ fn resolve_px_pct(px: f32, pct: f32, box_span: f32) -> f32 {
 
 /// Single axis of CSS `translate` (`px`, element-size `%`, or affine `calc(px + %)`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum TranslateAxis {
     /// Fixed pixel translation offset.
     Px(f32),
@@ -29,6 +33,8 @@ pub enum TranslateAxis {
     Percent(f32),
     /// Linear `px + pct%` expression evaluated against the element's laid-out box dimension.
     Calc { px: f32, pct: f32 },
+    /// Interned non-linear `calc()`/`min()`/`max()`/`clamp()` expression.
+    CalcExpr(CalcLenRef),
 }
 
 impl Default for TranslateAxis {
@@ -42,88 +48,51 @@ impl TranslateAxis {
     pub const ZERO: Self = Self::Px(0.0);
 
     #[inline]
-    fn as_px_pct(self) -> (f32, f32) {
+    fn as_px_pct(self) -> Option<(f32, f32)> {
         match self {
-            Self::Px(v) => (v, 0.0),
-            Self::Percent(p) => (0.0, p),
-            Self::Calc { px, pct } => (px, pct),
+            Self::Px(v) => Some((v, 0.0)),
+            Self::Percent(p) => Some((0.0, p)),
+            Self::Calc { px, pct } => Some((px, pct)),
+            Self::CalcExpr(_) => None,
         }
     }
 
     #[inline]
     fn is_zero(self) -> bool {
-        let (px, pct) = self.as_px_pct();
-        px.abs() <= ZERO_AXIS_EPSILON && pct.abs() <= ZERO_AXIS_EPSILON
+        match self {
+            Self::CalcExpr(expr) => expr.0 == 0,
+            _ => {
+                let (px, pct) = self.as_px_pct().unwrap_or((0.0, 0.0));
+                px.abs() <= ZERO_AXIS_EPSILON && pct.abs() <= ZERO_AXIS_EPSILON
+            }
+        }
     }
 
     #[inline]
     fn resolve(self, box_span: f32) -> f32 {
-        let (px, pct) = self.as_px_pct();
-        resolve_px_pct(px, pct, box_span)
-    }
-
-    fn lerp(self, other: Self, t: f32) -> Self {
-        match (self, other) {
-            (Self::Px(a), Self::Px(b)) => Self::Px(lerp_f32(a, b, t)),
-            (Self::Percent(a), Self::Percent(b)) => Self::Percent(lerp_f32(a, b, t)),
-            _ => {
-                let (ax, ap) = self.as_px_pct();
-                let (bx, bp) = other.as_px_pct();
-                Self::Calc {
-                    px: lerp_f32(ax, bx, t),
-                    pct: lerp_f32(ap, bp, t),
-                }
-            }
-        }
-    }
-}
-
-/// Single axis of CSS `transform-origin` relative to the element's border box.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub enum OriginAxis {
-    /// Offset in logical pixels from the top-left corner of the border box.
-    Px(f32),
-    /// Percentage of border-box width/height (`50%` = box center).
-    Percent(f32),
-    /// Linear `px + pct%` expression evaluated against the element's laid-out box dimension.
-    Calc { px: f32, pct: f32 },
-}
-
-impl Default for OriginAxis {
-    fn default() -> Self {
-        Self::CENTER
-    }
-}
-
-impl OriginAxis {
-    /// Default CSS `transform-origin` axis (`50%`).
-    pub const CENTER: Self = Self::Percent(50.0);
-
-    #[inline]
-    fn as_px_pct(self) -> (f32, f32) {
         match self {
-            Self::Px(v) => (v, 0.0),
-            Self::Percent(p) => (0.0, p),
-            Self::Calc { px, pct } => (px, pct),
+            Self::CalcExpr(expr) => expr.eval(box_span),
+            _ => {
+                let (px, pct) = self.as_px_pct().unwrap_or((0.0, 0.0));
+                resolve_px_pct(px, pct, box_span)
+            }
         }
-    }
-
-    /// Resolves this axis against `[box_start, box_start + box_span]` in logical pixels.
-    #[inline]
-    #[must_use]
-    pub fn resolve(self, box_start: f32, box_span: f32) -> f32 {
-        let (px, pct) = self.as_px_pct();
-        box_start + resolve_px_pct(px, pct, box_span)
     }
 
     fn lerp(self, other: Self, t: f32) -> Self {
         match (self, other) {
             (Self::Px(a), Self::Px(b)) => Self::Px(lerp_f32(a, b, t)),
             (Self::Percent(a), Self::Percent(b)) => Self::Percent(lerp_f32(a, b, t)),
+            (Self::CalcExpr(_), _) | (_, Self::CalcExpr(_)) => {
+                if t < 0.5 {
+                    self
+                } else {
+                    other
+                }
+            }
             _ => {
-                let (ax, ap) = self.as_px_pct();
-                let (bx, bp) = other.as_px_pct();
+                let (ax, ap) = self.as_px_pct().unwrap_or((0.0, 0.0));
+                let (bx, bp) = other.as_px_pct().unwrap_or((0.0, 0.0));
                 Self::Calc {
                     px: lerp_f32(ax, bx, t),
                     pct: lerp_f32(ap, bp, t),
@@ -132,10 +101,11 @@ impl OriginAxis {
         }
     }
 }
+
+pub use crate::origin_axis::OriginAxis;
 
 /// Independent CSS Transforms Level 2 properties (`translate`, `rotate`, `scale`, `transform-origin`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct StandaloneTransform {
     /// Horizontal offset from the CSS `translate` property.
     pub translate_x: TranslateAxis,

@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![forbid(unsafe_code)]
 
 use krui_layout::LayoutRect;
@@ -32,7 +33,16 @@ fn canvas_2d_tessellates_and_rasterizes_identically_within_resource_bounds() {
     let blue = Color::parse_css("#3b82f6").expect("valid color");
     let yellow = Color::parse_css("#facc15").expect("valid color");
     let dark_bg = Color::parse_css("#0a0c10").expect("valid color");
-    ctx.fill_round_rect(10.0, 10.0, 100.0, 60.0, 8.0, blue);
+    ctx.fill_round_rect(
+        LayoutRect {
+            x: 10.0,
+            y: 10.0,
+            width: 100.0,
+            height: 60.0,
+        },
+        8.0,
+        blue,
+    );
     ctx.fill_circle(60.0, 40.0, 20.0, yellow);
     ctx.begin_path();
     ctx.move_to(15.0, 15.0);
@@ -61,7 +71,27 @@ fn canvas_2d_tessellates_and_rasterizes_identically_within_resource_bounds() {
     assert_eq!(stats.draw_primitives_clamped, 0);
     assert!(stats.vertices_generated > 0);
     assert!(stats.indices_generated > 0);
-    assert_eq!(cpu.framebuffer_rgba().unwrap().len(), 200 * 120 * 4);
+    let rgba = cpu.framebuffer_rgba().expect("cpu framebuffer");
+    assert_eq!(rgba.len(), 200 * 120 * 4);
+    let px = |x: usize, y: usize| -> [u8; 4] {
+        let i = (y * 200 + x) * 4;
+        [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+    };
+    let bg = px(4, 4);
+    assert!(
+        bg[0] < 20 && bg[1] < 25 && bg[2] < 30,
+        "expected dark bg, got {bg:?}"
+    );
+    let card = px(20, 20);
+    assert!(
+        card[2] > 180 && card[0] < 100,
+        "expected blue card, got {card:?}"
+    );
+    let circle = px(60, 40);
+    assert!(
+        circle[0] > 200 && circle[1] > 160 && circle[2] < 80,
+        "expected yellow circle, got {circle:?}"
+    );
 }
 
 #[test]
@@ -147,6 +177,7 @@ fn sample_glyph(cache_key: u64, x: f32) -> krui_text::RasterizedGlyph {
         height: 8,
         alpha_mask: std::sync::Arc::from(vec![255_u8; 64]),
         color_rgba: None,
+        raster_desc: None,
         is_notdef: false,
         is_color: false,
         span_index: 0,
@@ -313,6 +344,7 @@ fn check_external_view_glyph_scale_invariance() {
             height: 8,
             alpha_mask: std::sync::Arc::from(vec![255_u8; 64]),
             color_rgba: None,
+            raster_desc: None,
             is_notdef: false,
             is_color: false,
             span_index: 0,
@@ -344,24 +376,24 @@ fn check_external_view_glyph_scale_invariance() {
 }
 
 fn check_wgpu_readback_staging_reuse(scene: &PaintScene) {
-    if let Some(mut gpu) = WgpuRenderer::try_new(
+    let mut gpu = WgpuRenderer::try_new(
         64,
         64,
         GpuResourceLimits {
             max_viewport_dimension: 0,
             ..GpuResourceLimits::default()
         },
-    ) {
-        assert!(gpu.framebuffer_rgba().is_none());
-        assert_eq!(gpu.readback_staging_allocations(), 0);
-        gpu.render_scene(scene);
-        assert_eq!(gpu.target_size(), (1, 1));
-        let _ = gpu.framebuffer_rgba().expect("first readback");
-        assert_eq!(gpu.readback_staging_allocations(), 1);
-        gpu.render_scene(scene);
-        let _ = gpu.framebuffer_rgba().expect("second readback");
-        assert_eq!(gpu.readback_staging_allocations(), 1);
-    }
+    )
+    .expect("wgpu adapter required");
+    assert!(gpu.framebuffer_rgba().is_none());
+    assert_eq!(gpu.readback_staging_allocations(), 0);
+    gpu.render_scene(scene);
+    assert_eq!(gpu.target_size(), (1, 1));
+    let _ = gpu.framebuffer_rgba().expect("first readback");
+    assert_eq!(gpu.readback_staging_allocations(), 1);
+    gpu.render_scene(scene);
+    let _ = gpu.framebuffer_rgba().expect("second readback");
+    assert_eq!(gpu.readback_staging_allocations(), 1);
 }
 
 #[test]
@@ -376,6 +408,7 @@ fn tiny_skia_blits_color_emoji_rgba_and_span_glyph_color() {
         height: 1,
         alpha_mask: std::sync::Arc::from(vec![255_u8]),
         color_rgba: Some(std::sync::Arc::from(emoji_rgba)),
+        raster_desc: None,
         is_notdef: false,
         is_color: true,
         span_index: 0,
@@ -391,6 +424,7 @@ fn tiny_skia_blits_color_emoji_rgba_and_span_glyph_color() {
         height: 1,
         alpha_mask: std::sync::Arc::from(vec![255_u8]),
         color_rgba: None,
+        raster_desc: None,
         is_notdef: false,
         is_color: false,
         span_index: 1,

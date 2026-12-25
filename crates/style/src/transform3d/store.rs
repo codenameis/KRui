@@ -6,6 +6,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock, RwLock};
 
 const EPHEMERAL_RING_CAP: usize = 2_048;
+const MAX_STATIC_INTERN_ENTRIES: usize = 16_384;
 
 #[derive(Default)]
 struct StaticListStore {
@@ -123,13 +124,13 @@ fn hash_transform_ops(ops: &[TransformOp]) -> u64 {
     h
 }
 
-pub(super) fn intern_transform_ops(ops: &[TransformOp]) -> u32 {
+pub(super) fn try_intern_transform_ops(ops: &[TransformOp]) -> Option<u32> {
     let h = hash_transform_ops(ops);
     if let Ok(read) = static_store().read() {
         if let Some(bucket) = read.index_by_hash.get(&h) {
             for &idx in bucket {
                 if read.entries[idx as usize].as_ref() == ops {
-                    return idx;
+                    return Some(idx);
                 }
             }
         }
@@ -140,14 +141,17 @@ pub(super) fn intern_transform_ops(ops: &[TransformOp]) -> u32 {
     if let Some(bucket) = write.index_by_hash.get(&h) {
         for &idx in bucket {
             if write.entries[idx as usize].as_ref() == ops {
-                return idx;
+                return Some(idx);
             }
         }
+    }
+    if write.entries.len() >= MAX_STATIC_INTERN_ENTRIES {
+        return None;
     }
     let idx = write.entries.len() as u32;
     write.entries.push(Arc::from(ops));
     write.index_by_hash.entry(h).or_default().push(idx);
-    idx
+    Some(idx)
 }
 
 pub(super) fn alloc_ephemeral_ops(ops: &[TransformOp]) -> (u16, u16) {
@@ -164,12 +168,12 @@ pub(super) fn alloc_ephemeral_ops(ops: &[TransformOp]) -> (u16, u16) {
         return (slot, gen);
     }
     let slot = write.cursor;
+    let gen = write.round;
     write.cursor += 1;
     if write.cursor >= EPHEMERAL_RING_CAP {
         write.cursor = 0;
         write.round = write.round.wrapping_add(1).max(2);
     }
-    let gen = write.round;
     write.slots[slot] = EphemeralSlot {
         generation: gen,
         ops: Some(Arc::from(ops)),
@@ -209,4 +213,48 @@ pub(super) fn test_guard() -> std::sync::MutexGuard<'static, ()> {
     LOCK.get_or_init(|| std::sync::Mutex::new(()))
         .lock()
         .unwrap_or_else(|p| p.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alloc_ephemeral_ops_keeps_round_generation_on_last_slot_before_wrap() {
+        let _g = test_guard();
+        let op = [TransformOp::RotateZ(1.0)];
+        let mut prev = (0_u16, 0_u16);
+        let mut wrapped_zero = None;
+        for _ in 0..(EPHEMERAL_RING_CAP * 2 + 2) {
+            let cur = alloc_ephemeral_ops(&op);
+            if cur.0 == 0 && prev.0 as usize == EPHEMERAL_RING_CAP - 1 {
+                wrapped_zero = Some((prev, cur));
+                break;
+            }
+            prev = cur;
+        }
+        let ((last_slot, last_gen), (zero_slot, zero_gen)) =
+            wrapped_zero.expect("must observe wrap from last slot to slot 0");
+        assert_eq!(last_slot as usize, EPHEMERAL_RING_CAP - 1);
+        assert_eq!(zero_slot, 0);
+        assert!(
+            zero_gen > last_gen,
+            "wrapped slot 0 generation {zero_gen} must exceed prior last slot {last_gen}"
+        );
+        // Second full wrap must keep slot CAP-1 on zero_gen (not prematurely bumped).
+        let mut penultimate_gen = 0_u16;
+        let mut final_slot_gen = 0_u16;
+        for _ in 0..EPHEMERAL_RING_CAP {
+            let (slot, gen) = alloc_ephemeral_ops(&op);
+            if slot as usize == EPHEMERAL_RING_CAP - 2 {
+                penultimate_gen = gen;
+            } else if slot as usize == EPHEMERAL_RING_CAP - 1 {
+                final_slot_gen = gen;
+            }
+        }
+        assert_eq!(
+            final_slot_gen, penultimate_gen,
+            "last slot of ring must share round generation with penultimate slot"
+        );
+    }
 }

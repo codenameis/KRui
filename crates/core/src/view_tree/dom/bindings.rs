@@ -1,5 +1,7 @@
 //! Reactive slot bindings (`bind_paint<T>`, `bind_layout_*`, `bind_dynamic_text`, click/input/canvas callbacks).
 
+mod slot_binds;
+
 use crate::scene::{CanvasDraw, CanvasRedrawMode};
 use crate::view_tree::focus_pointer::apply_disabled_state_change;
 use crate::view_tree::grapheme::{
@@ -8,9 +10,8 @@ use crate::view_tree::grapheme::{
 use crate::view_tree::node::{sync_node_text_context, ClickTarget, InputTarget};
 use crate::view_tree::{A11yId, ClickBinding, NodeId, ViewTree};
 use krui_a11y::SemanticRole;
-use krui_signals::{Effect, FastPathTransform, Signal};
-use krui_style::{sanitize_untrusted_text, Dimension, Edges, LayoutStyle, PaintStyle, Transform2D};
-use std::cell::Cell;
+use krui_signals::Effect;
+use krui_style::sanitize_untrusted_text;
 use std::rc::Rc;
 
 fn is_form_value_role(role: SemanticRole) -> bool {
@@ -205,236 +206,24 @@ impl ViewTree {
         self.inner.borrow_mut().push_effect(node_id, effect);
     }
 
-    /// Generic compositor fast-path binding that updates a `PaintStyle` slot without triggering Taffy layout.
-    pub fn bind_paint<T: Copy + 'static>(
-        &mut self,
-        node_id: NodeId,
-        sig: Signal<T>,
-        apply: fn(&mut PaintStyle, T),
-    ) {
-        self.bind_paint_eval(node_id, move || sig.get(), apply);
-    }
-
-    /// Closure-based compositor fast-path binding that updates a `PaintStyle` slot without triggering Taffy layout.
-    pub fn bind_paint_eval<T: Copy + 'static>(
-        &mut self,
-        node_id: NodeId,
-        eval: impl Fn() -> T + 'static,
-        apply: fn(&mut PaintStyle, T),
-    ) {
-        if self.inner.borrow().node(node_id).is_none() {
-            return;
-        }
-        let tree_weak = Rc::downgrade(&self.inner);
-        let last_val = Rc::new(Cell::new(None::<T>));
-        let last_reapply = Rc::clone(&last_val);
-        self.inner
-            .borrow_mut()
-            .dom
-            .sparse_mut()
-            .paint_slot_reappliers
-            .entry(node_id)
-            .or_default()
-            .push(Rc::new(move |paint| {
-                if let Some(v) = last_reapply.get() {
-                    apply(paint, v);
-                }
-            }));
-        let effect = Effect::new(move || {
-            let v = eval();
-            last_val.set(Some(v));
-            if let Some(rc) = tree_weak.upgrade() {
-                let mut inner = rc.borrow_mut();
-                let unbounded = if let Some(node) = inner.node_mut(node_id) {
-                    apply(&mut Rc::make_mut(&mut node.style).paint, v);
-                    node.style.paint.has_non_identity_transform()
-                        || node
-                            .style
-                            .paint
-                            .standalone_transform
-                            .perspective_px
-                            .is_some()
-                        || node.style.paint.standalone_transform.preserve_3d
-                } else {
-                    false
-                };
-                if unbounded {
-                    inner.mark_unbounded_visual_upward(node_id);
-                }
-                inner.mark_node_paint_only_dirty(node_id);
-            }
-        });
-        self.inner.borrow_mut().push_effect(node_id, effect);
-    }
-
-    /// Binds `transform.translate_x` to `sig` on the compositor fast-path.
-    pub fn bind_paint_translate_x(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_paint(node_id, sig, |p, v| p.transform.translate_x = v);
-    }
-
-    /// Binds `transform.translate_y` to `sig` on the compositor fast-path.
-    pub fn bind_paint_translate_y(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_paint(node_id, sig, |p, v| p.transform.translate_y = v);
-    }
-
-    /// Binds `transform.translate_z` to `sig` on the compositor fast-path.
-    pub fn bind_paint_translate_z(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_paint(node_id, sig, |p, v| p.transform.translate_z = v);
-    }
-
-    /// Binds `transform.scale_x` to `sig` on the compositor fast-path.
-    pub fn bind_paint_scale_x(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_paint(node_id, sig, |p, v| p.transform.scale_x = v);
-    }
-
-    /// Binds `transform.scale_y` to `sig` on the compositor fast-path.
-    pub fn bind_paint_scale_y(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_paint(node_id, sig, |p, v| p.transform.scale_y = v);
-    }
-
-    /// Binds uniform `transform.scale_x` and `transform.scale_y` to `sig` on the compositor fast-path.
-    pub fn bind_paint_scale_uniform(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_paint(node_id, sig, |p, v| {
-            p.transform.scale_x = v;
-            p.transform.scale_y = v;
-        });
-    }
-
-    /// Binds `transform.rotate_deg` to `sig` on the compositor fast-path.
-    pub fn bind_paint_rotate_deg(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_paint(node_id, sig, |p, v| p.transform.rotate_deg = v);
-    }
-
-    /// Binds `opacity` (`0.0..=1.0`) to `sig` on the compositor fast-path.
-    pub fn bind_paint_opacity(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_paint(node_id, sig, |p, v| p.opacity = v.clamp(0.0, 1.0));
-    }
-
-    /// Binds a full `FastPathTransform` to `sig` on the compositor fast-path.
-    pub fn bind_paint_fast_transform(&mut self, node_id: NodeId, sig: Signal<FastPathTransform>) {
-        self.bind_paint(node_id, sig, |p, ft| {
-            p.transform = Transform2D::from_fast_path(
-                ft.translate_x,
-                ft.translate_y,
-                ft.scale_x,
-                ft.scale_y,
-                ft.rotate_deg,
-            );
-        });
-    }
-
-    /// Binds `width` in pixels to `sig`.
-    pub fn bind_layout_width_px(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_layout_mutation(node_id, sig, |l, v| l.width = Dimension::Px(v));
-    }
-
-    /// Binds `height` in pixels to `sig`.
-    pub fn bind_layout_height_px(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_layout_mutation(node_id, sig, |l, v| l.height = Dimension::Px(v));
-    }
-
-    /// Binds `top` inset in pixels to `sig`.
-    pub fn bind_layout_top_px(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_layout_mutation(node_id, sig, |l, v| l.inset.top = Dimension::Px(v));
-    }
-
-    /// Binds `left` inset in pixels to `sig`.
-    pub fn bind_layout_left_px(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_layout_mutation(node_id, sig, |l, v| l.inset.left = Dimension::Px(v));
-    }
-
-    /// Binds `right` inset in pixels to `sig`.
-    pub fn bind_layout_right_px(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_layout_mutation(node_id, sig, |l, v| l.inset.right = Dimension::Px(v));
-    }
-
-    /// Binds `bottom` inset in pixels to `sig`.
-    pub fn bind_layout_bottom_px(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_layout_mutation(node_id, sig, |l, v| l.inset.bottom = Dimension::Px(v));
-    }
-
-    /// Binds uniform `margin` in pixels to `sig`.
-    pub fn bind_layout_margin_px(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_layout_mutation(node_id, sig, |l, v| l.margin = Edges::all(v));
-    }
-
-    /// Binds uniform `padding` in pixels to `sig`.
-    pub fn bind_layout_padding_px(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_layout_mutation(node_id, sig, |l, v| l.padding = Edges::all(v));
-    }
-
-    /// Binds flex `gap` in pixels to `sig`.
-    pub fn bind_layout_gap_px(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_layout_mutation(node_id, sig, |l, v| l.gap = v);
-    }
-
-    fn bind_layout_mutation(
-        &mut self,
-        node_id: NodeId,
-        sig: Signal<f32>,
-        mutate: fn(&mut LayoutStyle, f32),
-    ) {
-        self.bind_layout_eval(node_id, move || sig.get(), mutate);
-    }
-
-    /// Closure-based reactive layout slot binding that updates `LayoutStyle` and marks the Taffy node dirty.
-    pub fn bind_layout_eval(
-        &mut self,
-        node_id: NodeId,
-        eval: impl Fn() -> f32 + 'static,
-        mutate: fn(&mut LayoutStyle, f32),
-    ) {
-        if self.inner.borrow().node(node_id).is_none() {
-            return;
-        }
-        let tree_weak = Rc::downgrade(&self.inner);
-        let effect = Effect::new(move || {
-            let v = eval();
-            if let Some(rc) = tree_weak.upgrade() {
-                let mut inner = rc.borrow_mut();
-                inner.dom.sparse_mut().layout_slot_nodes.insert(node_id);
-                let prev_style = inner.node(node_id).map(|n| Rc::clone(&n.style));
-                let maybe_update = inner.node_mut(node_id).map(|node| {
-                    mutate(&mut Rc::make_mut(&mut node.style).layout, v);
-                    (
-                        node.style.paint.transition,
-                        node.style.layout,
-                        node.style.text.font_size,
-                        node.taffy_node,
-                    )
-                });
-                if let Some((spec, raw_lay, raw_fs, taffy_opt)) = maybe_update {
-                    let eff = crate::view_tree::transitions_layout::commit_node_layout_transition(
-                        &mut inner,
-                        node_id,
-                        spec,
-                        raw_lay,
-                        raw_fs,
-                        prev_style.as_deref(),
-                    );
-                    inner.dom.sync_last_target_style(node_id);
-                    if let Some((eff_lay, eff_fs)) = eff {
-                        crate::view_tree::transitions_layout::apply_effective_node_layout_to_taffy(
-                            &mut inner, node_id, eff_lay, eff_fs,
-                        );
-                    } else if let Some(taffy_node) = taffy_opt {
-                        crate::view_tree::semantics::set_effective_taffy_layout(
-                            &mut inner, node_id, taffy_node, raw_lay,
-                        );
-                    }
-                    inner.mark_node_structure_dirty(node_id);
-                }
-            }
-        });
-        self.inner.borrow_mut().push_effect(node_id, effect);
-    }
-
     /// Attaches a click callback or [`ClickTarget`] to `node_id`.
     pub fn set_on_click(&mut self, node_id: NodeId, callback: impl ClickTarget) {
+        self.set_on_click_with_stop(node_id, false, callback);
+    }
+
+    /// Attaches a click callback to `node_id`, optionally stopping ancestor bubbling (`.stop`).
+    pub fn set_on_click_with_stop(
+        &mut self,
+        node_id: NodeId,
+        stop_propagation: bool,
+        callback: impl ClickTarget,
+    ) {
         let cb: Rc<dyn Fn()> = callback.into_click_fn();
         let mut inner = self.inner.borrow_mut();
         if inner.node(node_id).is_some() {
-            inner.ensure_listeners(node_id).on_click = Some(cb);
+            let listeners = inner.ensure_listeners(node_id);
+            listeners.on_click = Some(cb);
+            listeners.stop_click_propagation = stop_propagation;
         }
     }
 
@@ -530,7 +319,9 @@ impl ViewTree {
                 }
             });
             let mut inner = self.inner.borrow_mut();
-            inner.ensure_canvas(node_id).canvas_watcher = Some(watcher);
+            if let Some(prev) = inner.ensure_canvas(node_id).canvas_watcher.replace(watcher) {
+                prev.dispose();
+            }
             inner.push_effect(node_id, watcher);
         }
     }

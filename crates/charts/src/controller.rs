@@ -104,17 +104,14 @@ impl ChartController {
             scratch: sig_scratch,
             measured: sig_measured,
         });
-        let (on_pointer_down, on_pointer_move, on_pointer_up, on_wheel) = build_input_handlers(
-            sig_spec,
-            sig_data,
-            sig_vp,
-            sig_inter,
-            sig_theme,
-            sig_measured,
-            (sig_tt_vis, sig_tt_op, sig_tt_x, sig_tt_y),
-            (sig_tt_title, sig_tt_items, sig_docked, sig_vp_status),
-            (sig_hover_key, sig_hover_rev),
-        );
+        let (on_pointer_down, on_pointer_move, on_pointer_up, on_wheel) =
+            build_input_handlers(crate::controller_ops::InputSignalRefs {
+                core: (sig_spec, sig_data, sig_vp, sig_inter, sig_theme),
+                measured: sig_measured,
+                chrome: (sig_tt_vis, sig_tt_op, sig_tt_x, sig_tt_y),
+                texts: (sig_tt_title, sig_tt_items, sig_docked, sig_vp_status),
+                cache: (sig_hover_key, sig_hover_rev),
+            });
 
         Self {
             spec: sig_spec,
@@ -281,15 +278,15 @@ impl ChartController {
         self.measured_size.with_untracked(|c| c.get())
     }
 
-    /// Returns the sum of pre-allocated `RenderScratch` capacities (used to assert zero-alloc reuse).
+    /// Returns the sum of geometry `RenderScratch` capacities retained across frames.
     pub fn scratch_capacity_total(&self) -> usize {
         self.scratch.with_untracked(|c| {
             let s = c.take();
-            let cap = s.rects.capacity()
-                + s.segments.capacity()
-                + s.points.capacity()
-                + s.markers.capacity()
-                + s.ohlc_buckets.capacity();
+            let cap = s.points.capacity()
+                + s.aux_points.capacity()
+                + s.lower_points.capacity()
+                + s.ohlc_buckets.capacity()
+                + s.poly_runs.capacity();
             c.set(s);
             cap
         })

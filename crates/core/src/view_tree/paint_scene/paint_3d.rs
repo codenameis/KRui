@@ -1,7 +1,7 @@
 //! Wave 4C CSS 3D transforms (`perspective`, `perspective-origin`, `transform-style: preserve-3d`,
 //! `backface-visibility`) painting and depth-sort helpers.
 
-use super::stacking::{emit_stacking_context, is_top_layer_node, StackEnv};
+use super::stacking_env::{is_top_layer_node, StackEnv};
 use crate::scene::{DrawPrimitive, PaintScene, ResolvedClipPath};
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::paint::{
@@ -127,12 +127,16 @@ pub(crate) fn compute_child_3d_context(
     })
 }
 
+pub(super) type EmitStackingChildFn =
+    fn(&mut ViewTreeInner, NodeId, StackEnv, bool, &mut PaintScene);
+
 /// Enters stacking context painting with CSS 3D / `preserve-3d` / `clip-path` / group opacity handling.
 pub(super) fn enter_stacking_context_3d(
     inner: &mut ViewTreeInner,
     frame: &mut NodePaintFrame,
     env: StackEnv,
     resolved_clip_path: Option<ResolvedClipPath>,
+    emit_child: EmitStackingChildFn,
     scene: &mut PaintScene,
 ) -> Sc3dEnter {
     let eval_3d = evaluate_perspective_layer(
@@ -141,13 +145,26 @@ pub(super) fn enter_stacking_context_3d(
         &frame.effective_paint,
         frame.world_rect,
     );
-    if matches!(eval_3d, PerspectiveEval::CulledBackface)
-        && !frame.effective_paint.standalone_transform.preserve_3d
-    {
+    let flattens_3d = frame.layout.clips_overflow()
+        || frame.effective_opacity < 1.0 - 1e-4
+        || !frame.effective_paint.filter.is_identity()
+        || resolved_clip_path.is_some();
+    let is_preserve_3d = frame.effective_paint.standalone_transform.preserve_3d && !flattens_3d;
+    if matches!(eval_3d, PerspectiveEval::CulledBackface) && !is_preserve_3d {
         return Sc3dEnter::Handled;
     }
-    if frame.effective_paint.standalone_transform.preserve_3d {
-        emit_preserve_3d_node(inner, frame, env, eval_3d, resolved_clip_path, scene);
+    if is_preserve_3d {
+        emit_preserve_3d_node(
+            inner,
+            frame,
+            env,
+            eval_3d,
+            Preserve3dEmitCtx {
+                resolved_clip_path,
+                emit_child,
+            },
+            scene,
+        );
         return Sc3dEnter::Handled;
     }
     let (combined_3d, persp_bounds) = match eval_3d {
@@ -287,14 +304,23 @@ pub(super) fn sorted_preserve_3d_children(
     list.into_iter().map(|(cid, _)| cid).collect()
 }
 
+struct Preserve3dEmitCtx {
+    resolved_clip_path: Option<ResolvedClipPath>,
+    emit_child: EmitStackingChildFn,
+}
+
 fn emit_preserve_3d_node(
     inner: &mut ViewTreeInner,
     frame: &mut NodePaintFrame,
     env: StackEnv,
     eval: PerspectiveEval,
-    resolved_clip_path: Option<ResolvedClipPath>,
+    ctx: Preserve3dEmitCtx,
     scene: &mut PaintScene,
 ) {
+    let Preserve3dEmitCtx {
+        resolved_clip_path,
+        emit_child,
+    } = ctx;
     let (combined_3d, opt_bounds, culled) = match eval {
         PerspectiveEval::Flat2D { combined_3d } => (combined_3d, None, false),
         PerspectiveEval::Project {
@@ -347,9 +373,18 @@ fn emit_preserve_3d_node(
         },
         inherited_color: frame.next_inherited_text_color,
         parent_3d: child_3d,
+        in_layer_or_perspective: env.in_layer_or_perspective
+            || projected
+            || child_3d.is_some()
+            || frame.effective_paint.filter.blur_px > 0.0
+            || frame
+                .effective_paint
+                .standalone_transform
+                .perspective_px
+                .is_some(),
         ..env
     };
     for cid in sorted_preserve_3d_children(inner, frame.node_id, child_env) {
-        emit_stacking_context(inner, cid, child_env, false, scene);
+        emit_child(inner, cid, child_env, false, scene);
     }
 }

@@ -1,24 +1,31 @@
 //! # `krui-ui-types`
 //!
 //! Lightweight, `#![forbid(unsafe_code)]` shared types used by both the native KRui engine
-//! (`krui-core`) and the browser native DOM backend (`krui-web`), plus `krui-patterns`.
+//! (`krui-core`) and the browser native DOM backend (`krui-web`).
 //!
 //! Contains zero heavy dependencies (`stylo`, `taffy`, `cosmic-text`, `tiny-skia`, `wgpu`).
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
-    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::await_holding_lock,
+        clippy::await_holding_refcell_ref
+    )
 )]
 
 pub mod asset_loader;
 pub mod canvas_2d;
 pub mod canvas_2d_batch;
+pub mod canvas_2d_commands;
 pub mod canvas_2d_dash;
 pub mod canvas_2d_draw;
-pub mod canvas_2d_extras;
-pub mod canvas_2d_types;
-pub mod component;
+pub mod canvas_2d_paint;
 pub mod control_flow;
 pub mod directive;
 pub mod events;
@@ -26,9 +33,6 @@ pub mod for_reconcile;
 pub mod gestures;
 pub mod hangul_automaton;
 pub mod media;
-#[cfg(feature = "preview")]
-pub mod registry;
-pub mod static_ir;
 pub mod svg_codec;
 #[cfg(feature = "svg-runtime")]
 pub mod svg_primitives;
@@ -38,7 +42,6 @@ pub mod svg_runtime_parse;
 mod svg_runtime_path;
 #[cfg(feature = "svg-runtime")]
 mod svg_runtime_xml;
-pub mod view_tree_backend;
 
 pub use asset_loader::{
     decode_svg_data_uri, is_data_uri, is_remote_url, AssetLoader, MAX_SVG_ASSET_BYTES,
@@ -50,11 +53,7 @@ pub use canvas_2d::{
 pub use canvas_2d_batch::{
     apply_color_alpha, BatchMarker, BatchRect, BatchSegment, CanvasMarkerShape, CanvasStrokePaint,
 };
-pub use canvas_2d_extras::{CanvasGradient, CanvasGradientStop, CanvasTextAlign};
-pub use component::{
-    assert_allow_from_app_state, assert_allow_on_frame, AllowFromAppState, AllowOnFrame,
-    KruiComponent,
-};
+pub use canvas_2d_paint::{CanvasGradient, CanvasGradientStop, CanvasTextAlign};
 pub use directive::{
     BareDirectiveUnitArg, BareDirectiveZeroArg, DirectiveControl, IntoDirectiveControl,
     InvokeBareDirective,
@@ -74,27 +73,12 @@ pub use gestures::{
 };
 pub use hangul_automaton::{Hangul2BulsikAutomaton, HangulStep};
 pub use krui_signals::{
-    AsyncCommand, AsyncQuery, AsyncStatus, AsyncSubscription, AsyncWatch, CommandPolicy,
-    IntoKruiTemplateScalar, KruiBindingField, KruiTemplateScalar, PreviewDefault, ReadSignal,
+    AsyncCommand, AsyncQuery, AsyncStatus, AsyncSubscription, AsyncWatch, ReadSignal,
 };
 pub use krui_style::LayoutRect;
 pub use media::{
     compute_object_fit_placement, DecodedImage, ExternalTextureId, ImageId, ImageSource, SvgColor,
     SvgVectorOp, SvgVectorTemplate,
-};
-#[cfg(feature = "preview")]
-pub use registry::{
-    infer_value_kind, ActionMeta, AsyncCommandRecord, AsyncQueryRecord, AsyncWatchRecord,
-    CallError, DynCommand, DynInputHandler, DynSignal, FieldMeta, FieldRole, FieldValueKind,
-    IntoRegistryValue, MethodOverlayRegistry, PreviewFieldProbe, PreviewFieldSlot,
-    PreviewFieldSlotFallback, PreviewHolderRegistry, PreviewMethodCallLog, PreviewMethodSpec,
-    PreviewSlotConvertible, Registry, RegistryFieldExt, RegistryFieldFallback,
-    RegistryMethodDispatchFallback, RegistryRef, ScopeFieldProbe, ScopeRegistry,
-    TryFromRegistryValue, Value,
-};
-pub use static_ir::{
-    StaticAttrDesc, StaticButtonKind, StaticDocumentDesc, StaticInputKind, StaticNodeDesc,
-    StaticNodeKind, StaticSelectOptDesc,
 };
 pub use svg_codec::{decode_svg_template_compact, encode_svg_template_compact};
 #[cfg(feature = "svg-runtime")]
@@ -107,4 +91,3 @@ pub use svg_primitives::{
 pub use svg_runtime_parse::parse_svg_markup_to_template;
 #[cfg(feature = "svg-runtime")]
 pub use svg_runtime_path::parse_svg_path_data;
-pub use view_tree_backend::{assert_view_tree_backend, BackendBranchMountFn, ViewTreeBackend};

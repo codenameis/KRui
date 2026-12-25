@@ -3,7 +3,7 @@
 use super::paint_3d::{
     compute_child_3d_context, compute_node_3d_mat, evaluate_perspective_layer, PerspectiveEval,
 };
-use super::stacking::{is_top_layer_node, StackEnv};
+use super::stacking_env::{is_top_layer_node, StackEnv};
 use crate::view_tree::clip_path_resolve::{point_in_resolved_clip_path, resolve_clip_path};
 use crate::view_tree::clip_shape::{compute_padding_box_clip, intersect_clip_states, ClipState};
 use crate::view_tree::hit_test::{node_matches_role, transform_rect_aabb, HitFilter};
@@ -82,8 +82,9 @@ pub(super) fn eval_sc_hit_3d(
     eff_paint: &PaintStyle,
     world_rect: LayoutRect,
     eff_transform: Affine2,
+    flattens_3d: bool,
 ) -> ScHit3d {
-    let preserve_3d = eff_paint.standalone_transform.preserve_3d;
+    let preserve_3d = eff_paint.standalone_transform.preserve_3d && !flattens_3d;
     match evaluate_perspective_layer(env.parent_3d, env.affine, eff_paint, world_rect) {
         PerspectiveEval::CulledBackface => ScHit3d {
             child_3d: if preserve_3d {
@@ -136,15 +137,6 @@ pub(crate) fn point_inside_box_with_3d(
     if !point_inside_clip(pt.0, pt.1, clip) {
         return false;
     }
-    if let Some(cp) = eff_paint.clip_path {
-        if !point_in_resolved_clip_path(
-            pt.0,
-            pt.1,
-            &resolve_clip_path(cp, world_rect, eff_transform),
-        ) {
-            return false;
-        }
-    }
     let local = if let Some(inv_h) = inv_homography {
         inverse_project_point(&inv_h, pt.0, pt.1)
     } else {
@@ -155,11 +147,20 @@ pub(crate) fn point_inside_box_with_3d(
     let Some((lx, ly)) = local else {
         return false;
     };
+    if let Some(cp) = eff_paint.clip_path {
+        if !point_in_resolved_clip_path(
+            lx,
+            ly,
+            &resolve_clip_path(cp, world_rect, Affine2::IDENTITY),
+        ) {
+            return false;
+        }
+    }
     point_inside_rounded_rect(
         lx,
         ly,
         world_rect,
-        eff_paint.effective_corner_radii().to_array(),
+        eff_paint.resolve_corner_radii(world_rect.width, world_rect.height),
     )
 }
 
@@ -180,7 +181,7 @@ fn step_ancestor_3d(
 ) -> Option<bool> {
     let n = inner.node(cid)?;
     if n.style.layout.display == DisplayMode::Contents {
-        return (!is_target).then_some(false).or(Some(false));
+        return Some(false);
     }
     if n.style.layout.position == PositionMode::Fixed {
         *cur = AncestorCursor {
@@ -271,4 +272,48 @@ pub(crate) fn node_contains_point_3d(
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krui_style::{ClipCoord, ClipShape};
+
+    #[test]
+    fn point_inside_box_with_3d_tests_clip_path_in_local_coordinates() {
+        let rect = LayoutRect {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 100.0,
+        };
+        let paint = PaintStyle {
+            clip_path: Some(ClipShape::Inset {
+                top: ClipCoord::px(15.0),
+                right: ClipCoord::px(15.0),
+                bottom: ClipCoord::px(15.0),
+                left: ClipCoord::px(15.0),
+                radii: [0.0; 4],
+            }),
+            ..PaintStyle::default()
+        };
+        // Inverse homography scaling screen x by 2.0: (10,50)->local(20,50), (45,50)->local(90,50).
+        let inv_h = Some([2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+        assert!(point_inside_box_with_3d(
+            (10.0, 50.0),
+            ClipState::NONE,
+            Affine2::IDENTITY,
+            inv_h,
+            rect,
+            &paint
+        ));
+        assert!(!point_inside_box_with_3d(
+            (45.0, 50.0),
+            ClipState::NONE,
+            Affine2::IDENTITY,
+            inv_h,
+            rect,
+            &paint
+        ));
+    }
 }

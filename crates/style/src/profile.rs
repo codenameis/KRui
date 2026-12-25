@@ -3,7 +3,6 @@
 /// Controls whether `ViewTree` tracks per-primitive bounding rects for partial display refresh
 /// or only sets a frame dirty boolean (zero rect overhead for 120 FPS 3D engine hosts).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum DamageTrackingMode {
     /// Only track frame-level dirty state (`krui-engine-host`, desktop `wgpu`).
     #[default]
@@ -19,7 +18,6 @@ pub enum DamageTrackingMode {
 
 /// Integer pixel damage rectangle in logical or physical framebuffer coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct DamageRect {
     pub x: u32,
     pub y: u32,
@@ -113,7 +111,6 @@ impl DamageRect {
 
 /// Target compiler/host rendering tier profile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum TierProfile {
     #[default]
     FullGpu,
@@ -122,7 +119,6 @@ pub enum TierProfile {
 
 /// Physical display silhouette exposed on root element via `data-krui-shape`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum DisplayShape {
     #[default]
     Rectangular,
@@ -131,7 +127,6 @@ pub enum DisplayShape {
 
 /// Output color precision class exposed on root element via `data-krui-color-depth`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum ColorDepthBits {
     #[default]
     Bpp24OrMore,
@@ -140,7 +135,6 @@ pub enum ColorDepthBits {
 
 /// Typed host attributes synchronized onto the synthetic `<html>` root node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct RootProfileAttrs {
     pub tier: TierProfile,
     pub shape: DisplayShape,
@@ -150,12 +144,10 @@ pub struct RootProfileAttrs {
 
 /// Identifier of a high-frequency dynamic slot updated without layout/style rebuilds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct DynamicSlotId(pub u32);
 
 /// Window surface presentation and frame-pacing policy for desktop event loops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum FramePacingMode {
     /// Sync animation ticks and VSync (`AutoVsync`) to the display's native refresh rate (`0%` idle CPU).
     DisplayNative,

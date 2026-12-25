@@ -1,9 +1,9 @@
 //! Frame animation ticking, presenter submission, accessibility updates, and title refresh helpers
 //! for `StandardWindowHost`.
 
+use crate::frame_pacing::WindowEventHooks;
 use crate::session::EngineSession;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
-use crate::window_helpers::WindowEventHooks;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::window::Window;
@@ -33,10 +33,9 @@ pub(super) fn tick_session_animations_and_hooks<H: WindowEventHooks>(
 pub(super) fn present_scene_and_check_upgrade(
     session: &mut EngineSession,
     presenter: &mut Option<DesktopWindowPresenter>,
-    preview_scene: Option<&krui_core::PaintScene>,
     (lw, lh): (u32, u32),
 ) -> bool {
-    let scene_ref = preview_scene.unwrap_or(&session.cached_scene);
+    let scene_ref = &session.cached_scene;
     let mut full_buf = [krui_style::DamageRect::default(); 1];
     let (dirty, shifts) = crate::session::resolve_damage_slices(
         &session.last_frame_damage,
@@ -45,27 +44,37 @@ pub(super) fn present_scene_and_check_upgrade(
         session.scale_factor,
         &mut full_buf,
     );
-    let mut need_upgrade = false;
     if let Some(presenter) = presenter {
         #[cfg(feature = "gpu")]
         let is_softbuffer = presenter.is_softbuffer();
         #[cfg(feature = "gpu")]
         let present_start = Instant::now();
-        let _ = presenter.present_scene_damaged(scene_ref, dirty, shifts);
+        let presented = presenter
+            .present_scene_damaged(scene_ref, dirty, shifts)
+            .is_some();
         #[cfg(feature = "gpu")]
-        if is_softbuffer {
-            let present_us = present_start.elapsed().as_micros();
-            session
-                .renderer
-                .observe_external_cpu_frame(scene_ref, present_us);
-            need_upgrade = session.renderer.poll_gpu_upgrade();
+        {
+            if presented && is_softbuffer {
+                let present_us = present_start.elapsed().as_micros();
+                session
+                    .renderer
+                    .observe_external_cpu_frame(scene_ref, present_us);
+                session.renderer.poll_gpu_upgrade()
+            } else {
+                false
+            }
+        }
+        #[cfg(not(feature = "gpu"))]
+        {
+            let _ = presented;
+            false
         }
     } else {
         let _ = session
             .renderer
             .render_scene_damaged(scene_ref, dirty, shifts);
+        false
     }
-    need_upgrade
 }
 
 pub(super) fn sync_a11y_tree_if_ready(

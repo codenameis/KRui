@@ -4,9 +4,10 @@
 #![forbid(unsafe_code)]
 
 use krui_winit::{
-    compute_tray_aware_idle_control_flow, resolve_close_request_command, AppIcon, AppIconError,
-    CloseBehavior, TrayClickButton, TrayConfig, TrayEvent, TrayIdleState, TrayMenuItem,
-    WindowCommand, WindowOptions, WindowSpec, MAX_ICON_DIMENSION,
+    compute_tray_aware_idle_control_flow, resolve_close_request_command, AnimationActivity,
+    AppIcon, AppIconError, CloseBehavior, InputFocusState, PreviewWatcherState, TrayClickButton,
+    TrayConfig, TrayEvent, TrayIdleState, TrayMenuItem, TrayWindowVisibility, WindowCommand,
+    WindowFocusState, WindowOptions, WindowSpec, MAX_ICON_DIMENSION,
 };
 use std::time::{Duration, Instant};
 use winit::event_loop::ControlFlow;
@@ -90,14 +91,12 @@ fn hidden_to_tray_window_enforces_zero_cpu_wait_control_flow() {
     let now = Instant::now();
     let hidden_flow = compute_tray_aware_idle_control_flow(
         TrayIdleState {
-            is_hidden: true,
-            is_minimized: false,
-            has_active_animations: true,
-            is_paint_dirty: true,
-            is_input_focused: true,
-            is_window_focused: true,
+            visibility: TrayWindowVisibility::HiddenToTray,
+            animation: AnimationActivity::Active,
+            input_focus: InputFocusState::Focused,
+            window_focus: WindowFocusState::Focused,
             idle_since_input: Duration::from_millis(50),
-            has_preview_watcher: false,
+            preview_watcher: PreviewWatcherState::Active,
         },
         now,
     );
@@ -109,14 +108,12 @@ fn hidden_to_tray_window_enforces_zero_cpu_wait_control_flow() {
 
     let visible_anim_flow = compute_tray_aware_idle_control_flow(
         TrayIdleState {
-            is_hidden: false,
-            is_minimized: false,
-            has_active_animations: true,
-            is_paint_dirty: true,
-            is_input_focused: false,
-            is_window_focused: true,
+            visibility: TrayWindowVisibility::Visible,
+            animation: AnimationActivity::Active,
+            input_focus: InputFocusState::Unfocused,
+            window_focus: WindowFocusState::Focused,
             idle_since_input: Duration::from_secs(1),
-            has_preview_watcher: false,
+            preview_watcher: PreviewWatcherState::Inactive,
         },
         now,
     );

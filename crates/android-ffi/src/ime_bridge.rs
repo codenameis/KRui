@@ -86,15 +86,45 @@ pub const fn touch_phase_from_android_action(action_masked: i32) -> Option<Touch
 }
 
 /// Computes the UTF-8 byte cursor range within `text` from Android's `newCursorPosition`.
+///
+/// Follows Android `InputConnection.setComposingText`:
+/// - `new_cursor_position > 0`: relative to the end of `text`, offset by `new_cursor_position - 1` UTF-16 units.
+/// - `new_cursor_position <= 0`: relative to the start of `text`, clamped to `0`.
 pub fn composing_cursor_bytes(text: &str, new_cursor_position: i32) -> Option<(usize, usize)> {
     if text.is_empty() {
         return None;
     }
-    if new_cursor_position > 0 {
-        Some((text.len(), text.len()))
+    let u16_len = text.encode_utf16().count();
+    let target_u16 = if new_cursor_position > 0 {
+        u16_len
+            .saturating_add((new_cursor_position - 1) as usize)
+            .min(u16_len)
     } else {
-        Some((0, 0))
-    }
+        0
+    };
+    let pos_u8 = utf16_to_utf8_offset(text, target_u16);
+    Some((pos_u8, pos_u8))
+}
+
+/// Resolves Android `InputConnection` relative `newCursorPosition` in UTF-16 units against `full_text`
+/// after `range_u8` holds the newly committed or composing text.
+pub fn resolve_relative_utf16_cursor(
+    full_text: &str,
+    range_u8: std::ops::Range<usize>,
+    new_cursor_position: i32,
+) -> usize {
+    let range_u16 = utf8_to_utf16_range(full_text, range_u8);
+    let total_u16 = full_text.encode_utf16().count();
+    let target_u16 = if new_cursor_position > 0 {
+        range_u16
+            .end
+            .saturating_add((new_cursor_position - 1) as usize)
+            .min(total_u16)
+    } else {
+        let back = i64::from(new_cursor_position).unsigned_abs() as usize;
+        range_u16.start.saturating_sub(back)
+    };
+    utf16_to_utf8_offset(full_text, target_u16)
 }
 
 /// Converts Android `InputConnection.deleteSurroundingText(beforeLength, afterLength)` UTF-16 code-unit
@@ -114,4 +144,28 @@ pub fn compute_utf8_delete_surrounding(
         sel_u8.start.saturating_sub(b0_u8),
         a1_u8.saturating_sub(sel_u8.end),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_utf16_cursor_handles_ascii_hangul_and_surrogate_pairs() {
+        let text = "a한😀b";
+        let start = "a".len();
+        let end = "a한😀".len();
+        assert_eq!(resolve_relative_utf16_cursor(text, start..end, 1), end);
+        assert_eq!(
+            resolve_relative_utf16_cursor(text, start..end, 2),
+            text.len()
+        );
+        assert_eq!(resolve_relative_utf16_cursor(text, start..end, 0), start);
+        assert_eq!(resolve_relative_utf16_cursor(text, start..end, -1), 0);
+        assert_eq!(
+            composing_cursor_bytes("한😀", 1),
+            Some(("한😀".len(), "한😀".len()))
+        );
+        assert_eq!(composing_cursor_bytes("한😀", 0), Some((0, 0)));
+    }
 }

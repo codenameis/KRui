@@ -10,6 +10,7 @@ use std::sync::{Arc, Weak};
 
 const MAX_CANVAS_CACHE_ENTRIES: usize = 64;
 const MAX_CLIPPED_RASTER_ENTRIES: usize = 32;
+const MAX_CANVAS_CACHE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct CanvasMeshKey {
@@ -17,10 +18,19 @@ struct CanvasMeshKey {
     q_viewport: [i32; 4],
     q_logical_vp: [i32; 2],
     q_transform: [i32; 6],
-    q_clip: Option<[i32; 4]>,
-    q_clip_radius: i32,
     q_surface_scale: i32,
     q_opacity: u16,
+}
+
+/// Geometry and rendering parameters affecting tessellated `CanvasBatch` vertex output.
+#[derive(Clone, Copy, Debug)]
+pub struct CanvasTessellateSpec {
+    pub viewport: LayoutRect,
+    pub surface_scale: f32,
+    pub transform: Affine2,
+    pub opacity: f32,
+    pub logical_vp: (f32, f32),
+    pub limits: GpuResourceLimits,
 }
 
 struct CachedCanvasEntry {
@@ -71,6 +81,12 @@ impl CanvasMeshCache {
         }
     }
 
+    /// Drops all cached tessellated meshes and clipped raster snapshots.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.clipped_rasters.clear();
+    }
+
     /// Rasterizes and caches a `<canvas>` batch using `PushClip` into a `DecodedImage` for `wgpu` compositing.
     pub fn get_or_rasterize_clipped(
         &mut self,
@@ -99,7 +115,16 @@ impl CanvasMeshCache {
         }
         self.misses += 1;
         let image = rasterize_canvas_batch_to_decoded(viewport, surface_scale, commands)?;
-        if self.clipped_rasters.len() >= MAX_CLIPPED_RASTER_ENTRIES {
+        let entry_bytes = image.rgba8.len();
+        let mut total_bytes: usize = self
+            .clipped_rasters
+            .iter()
+            .map(|e| e.image.rgba8.len())
+            .sum();
+        while !self.clipped_rasters.is_empty()
+            && (self.clipped_rasters.len() >= MAX_CLIPPED_RASTER_ENTRIES
+                || total_bytes.saturating_add(entry_bytes) > MAX_CANVAS_CACHE_BYTES)
+        {
             let dead = self
                 .clipped_rasters
                 .iter()
@@ -111,16 +136,20 @@ impl CanvasMeshCache {
                     .min_by_key(|(_, e)| e.last_used_tick)
                     .map(|(i, _)| i)
             });
-            if let Some(idx) = victim {
-                self.clipped_rasters.swap_remove(idx);
-            }
+            let Some(idx) = victim else {
+                break;
+            };
+            let removed = self.clipped_rasters.swap_remove(idx);
+            total_bytes = total_bytes.saturating_sub(removed.image.rgba8.len());
         }
-        self.clipped_rasters.push(CachedClippedRaster {
-            key,
-            commands_weak: probe_weak,
-            image: image.clone(),
-            last_used_tick: self.tick,
-        });
+        if entry_bytes <= MAX_CANVAS_CACHE_BYTES {
+            self.clipped_rasters.push(CachedClippedRaster {
+                key,
+                commands_weak: probe_weak,
+                image: image.clone(),
+                last_used_tick: self.tick,
+            });
+        }
         Some(image)
     }
 
@@ -129,35 +158,14 @@ impl CanvasMeshCache {
         (self.hits, self.misses)
     }
 
-    /// Looks up or tessellates `commands` for `(viewport, clip, clip_radius, transform, opacity, scale)`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal helper takes explicit parameters without wrapper struct"
-    )]
+    /// Looks up or tessellates `commands` for `spec` (ancestor clip is applied via GPU scissor).
     pub fn get_or_tessellate(
         &mut self,
         commands: &Arc<[CanvasCommand]>,
-        viewport: LayoutRect,
-        clip: Option<LayoutRect>,
-        clip_radius: f32,
-        surface_scale: f32,
-        transform: Affine2,
-        opacity: f32,
-        (logical_vw, logical_vh): (f32, f32),
-        limits: GpuResourceLimits,
+        spec: CanvasTessellateSpec,
     ) -> Arc<(Vec<GpuVertex>, Vec<u32>, bool)> {
         self.tick = self.tick.wrapping_add(1);
-        let key = build_canvas_key(
-            commands.len(),
-            viewport,
-            clip,
-            clip_radius,
-            surface_scale,
-            transform,
-            opacity,
-            logical_vw,
-            logical_vh,
-        );
+        let key = build_canvas_key(commands.len(), spec);
         let probe_weak = Arc::downgrade(commands);
         if let Some(entry) = self.entries.iter_mut().find(|e| {
             e.key == key
@@ -173,13 +181,13 @@ impl CanvasMeshCache {
         let tess = tessellate_canvas_commands_standalone(
             commands,
             StandaloneCanvasSpec {
-                viewport,
-                transform,
-                opacity,
-                surface_scale,
-                logical_vp: (logical_vw, logical_vh),
+                viewport: spec.viewport,
+                transform: spec.transform,
+                opacity: spec.opacity,
+                surface_scale: spec.surface_scale,
+                logical_vp: spec.logical_vp,
             },
-            limits,
+            spec.limits,
         );
         let arc_mesh = Arc::new(tess);
         self.insert_evicting_lru(key, probe_weak, arc_mesh.clone());
@@ -192,7 +200,17 @@ impl CanvasMeshCache {
         commands_weak: Weak<[CanvasCommand]>,
         mesh: Arc<(Vec<GpuVertex>, Vec<u32>, bool)>,
     ) {
-        if self.entries.len() >= MAX_CANVAS_CACHE_ENTRIES {
+        let mesh_bytes = |m: &(Vec<GpuVertex>, Vec<u32>, bool)| -> usize {
+            m.0.len()
+                .saturating_mul(std::mem::size_of::<GpuVertex>())
+                .saturating_add(m.1.len().saturating_mul(std::mem::size_of::<u32>()))
+        };
+        let entry_bytes = mesh_bytes(&mesh);
+        let mut total_bytes: usize = self.entries.iter().map(|e| mesh_bytes(&e.mesh)).sum();
+        while !self.entries.is_empty()
+            && (self.entries.len() >= MAX_CANVAS_CACHE_ENTRIES
+                || total_bytes.saturating_add(entry_bytes) > MAX_CANVAS_CACHE_BYTES)
+        {
             let dead = self
                 .entries
                 .iter()
@@ -204,16 +222,20 @@ impl CanvasMeshCache {
                     .min_by_key(|(_, e)| e.last_used_tick)
                     .map(|(i, _)| i)
             });
-            if let Some(victim_idx) = victim {
-                self.entries.swap_remove(victim_idx);
-            }
+            let Some(victim_idx) = victim else {
+                break;
+            };
+            let removed = self.entries.swap_remove(victim_idx);
+            total_bytes = total_bytes.saturating_sub(mesh_bytes(&removed.mesh));
         }
-        self.entries.push(CachedCanvasEntry {
-            key,
-            commands_weak,
-            mesh,
-            last_used_tick: self.tick,
-        });
+        if entry_bytes <= MAX_CANVAS_CACHE_BYTES {
+            self.entries.push(CachedCanvasEntry {
+                key,
+                commands_weak,
+                mesh,
+                last_used_tick: self.tick,
+            });
+        }
     }
 }
 
@@ -225,51 +247,28 @@ fn quantize_f32(v: f32, scale: f32) -> i32 {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
-fn build_canvas_key(
-    commands_len: usize,
-    viewport: LayoutRect,
-    clip: Option<LayoutRect>,
-    clip_radius: f32,
-    surface_scale: f32,
-    transform: Affine2,
-    opacity: f32,
-    logical_vw: f32,
-    logical_vh: f32,
-) -> CanvasMeshKey {
+fn build_canvas_key(commands_len: usize, spec: CanvasTessellateSpec) -> CanvasMeshKey {
     CanvasMeshKey {
         commands_len,
         q_viewport: [
-            quantize_f32(viewport.x, 16.0),
-            quantize_f32(viewport.y, 16.0),
-            quantize_f32(viewport.width, 16.0),
-            quantize_f32(viewport.height, 16.0),
+            quantize_f32(spec.viewport.x, 16.0),
+            quantize_f32(spec.viewport.y, 16.0),
+            quantize_f32(spec.viewport.width, 16.0),
+            quantize_f32(spec.viewport.height, 16.0),
         ],
         q_logical_vp: [
-            quantize_f32(logical_vw, 16.0),
-            quantize_f32(logical_vh, 16.0),
+            quantize_f32(spec.logical_vp.0, 16.0),
+            quantize_f32(spec.logical_vp.1, 16.0),
         ],
         q_transform: [
-            quantize_f32(transform.a, 1024.0),
-            quantize_f32(transform.b, 1024.0),
-            quantize_f32(transform.c, 1024.0),
-            quantize_f32(transform.d, 1024.0),
-            quantize_f32(transform.tx, 16.0),
-            quantize_f32(transform.ty, 16.0),
+            quantize_f32(spec.transform.a, 1024.0),
+            quantize_f32(spec.transform.b, 1024.0),
+            quantize_f32(spec.transform.c, 1024.0),
+            quantize_f32(spec.transform.d, 1024.0),
+            quantize_f32(spec.transform.tx, 16.0),
+            quantize_f32(spec.transform.ty, 16.0),
         ],
-        q_clip: clip.map(|c| {
-            [
-                quantize_f32(c.x, 16.0),
-                quantize_f32(c.y, 16.0),
-                quantize_f32(c.width, 16.0),
-                quantize_f32(c.height, 16.0),
-            ]
-        }),
-        q_clip_radius: quantize_f32(clip_radius, 16.0),
-        q_surface_scale: quantize_f32(surface_scale, 64.0),
-        q_opacity: (opacity.clamp(0.0, 1.0) * 1000.0).round() as u16,
+        q_surface_scale: quantize_f32(spec.surface_scale, 64.0),
+        q_opacity: (spec.opacity.clamp(0.0, 1.0) * 1000.0).round() as u16,
     }
 }

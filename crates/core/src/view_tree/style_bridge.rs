@@ -5,6 +5,7 @@ pub(crate) mod clip_shape;
 pub(crate) mod content_box;
 pub(crate) mod content_visibility;
 pub(crate) mod flip;
+pub(crate) mod image_dedup;
 pub(crate) mod insets;
 pub(crate) mod keyframes_driver;
 pub(crate) mod layout_modes;

@@ -1,6 +1,7 @@
 //! Integration tests for `krui-bevy` Mode A (Editor Host), Mode B (In-Pass HUD over shared Device/Queue),
 //! and opt-in real `bevy_ecs::world::World` + `KruiBevyPlugin` synchronization.
 
+#![cfg(test)]
 #![forbid(unsafe_code)]
 
 use krui_bevy::{
@@ -93,9 +94,11 @@ fn read_rgba_texture(
     let slice = buf.slice(..);
     let (tx, rx) = mpsc::sync_channel(1);
     slice.map_async(wgpu::MapMode::Read, move |res| {
-        let _ = tx.try_send(res);
+        drop(tx.try_send(res));
     });
-    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("device poll");
     rx.recv().unwrap().unwrap();
     let mapped = slice.get_mapped_range().unwrap();
     let mut out = vec![0_u8; (w * h * 4) as usize];
@@ -111,9 +114,7 @@ fn read_rgba_texture(
 
 #[test]
 fn bevy_mode_a_editor_host_syncs_viewport_and_ecs_inspector() {
-    let Some(gpu) = GpuContext::try_new() else {
-        return;
-    };
+    let gpu = GpuContext::try_new().expect("wgpu adapter required");
     let mut host = BevyEditorViewportHost::new(
         gpu,
         BevyEditorConfig {
@@ -127,15 +128,11 @@ fn bevy_mode_a_editor_host_syncs_viewport_and_ecs_inspector() {
     let vp_node = tree.create_compiled_node(
         None,
         "div",
-        None,
-        None,
+        krui_core::ElementAttrs::default(),
         hud_style(160.0, 120.0, Color::TRANSPARENT),
-        false,
-        false,
-        false,
-        false,
+        krui_core::ElementRoleFlags::NONE,
     );
-    let _ = tree.build_paint_scene(160, 120);
+    drop(tree.build_paint_scene(160, 120));
 
     let ent = EntityHandle(42);
     let mut world = MockEcsWorld {
@@ -173,19 +170,14 @@ fn build_hud_tree() -> ViewTree {
     let root = tree.create_compiled_node(
         None,
         "div",
-        None,
-        None,
+        krui_core::ElementAttrs::default(),
         hud_style(160.0, 120.0, Color::TRANSPARENT),
-        false,
-        false,
-        false,
-        false,
+        krui_core::ElementRoleFlags::NONE,
     );
     let _bar = tree.create_compiled_node(
         Some(root),
         "div",
-        None,
-        None,
+        krui_core::ElementAttrs::default(),
         hud_style(
             60.0,
             24.0,
@@ -196,10 +188,7 @@ fn build_hud_tree() -> ViewTree {
                 a: 255,
             },
         ),
-        false,
-        false,
-        false,
-        false,
+        krui_core::ElementRoleFlags::NONE,
     );
     tree
 }
@@ -254,9 +243,7 @@ fn create_cleared_3d_target(
 
 #[test]
 fn bevy_mode_b_in_pass_hud_preserves_3d_pixels_and_zero_relayouts() {
-    let Some(gpu) = GpuContext::try_new() else {
-        return;
-    };
+    let gpu = GpuContext::try_new().expect("wgpu adapter required");
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

@@ -21,6 +21,7 @@ pub(super) const SLOT_DEFINES_CUSTOM_PROP: u16 = 1 << 10;
 pub(super) const SLOT_HAS_ATTRS: u16 = 1 << 11;
 pub(super) const SLOT_HAS_INLINE_CSS: u16 = 1 << 12;
 pub(super) const SLOT_HAS_CONTAINER_SIZE: u16 = 1 << 13;
+pub(super) const SLOT_USES_EXPLICIT_INHERIT: u16 = 1 << 14;
 
 pub(super) const NO_SLOT: u32 = u32::MAX;
 pub(super) const CLASS_LEN_OVERFLOW: u8 = u8::MAX;
@@ -127,6 +128,16 @@ impl DomSlot {
     #[inline]
     pub(crate) fn set_defines_custom_prop(&mut self, val: bool) {
         self.set_flag(SLOT_DEFINES_CUSTOM_PROP, val);
+    }
+
+    #[inline]
+    pub(crate) const fn uses_explicit_inherit(&self) -> bool {
+        (self.flags & SLOT_USES_EXPLICIT_INHERIT) != 0
+    }
+
+    #[inline]
+    pub(crate) fn set_uses_explicit_inherit(&mut self, val: bool) {
+        self.set_flag(SLOT_USES_EXPLICIT_INHERIT, val);
     }
 
     #[inline]

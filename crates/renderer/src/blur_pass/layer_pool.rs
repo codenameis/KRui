@@ -56,7 +56,7 @@ impl LayerTargetPool {
                 old.destroy();
             }
             self.idle_frames.drain(first_mismatch..);
-            let _ = device.poll(wgpu::PollType::Poll);
+            drop(device.poll(wgpu::PollType::Poll));
         }
         while self.layers.len() < count {
             let (tex, view, aux_bg) = create_sampleable_target(
@@ -115,9 +115,7 @@ mod tests {
 
     #[test]
     fn trim_idle_preserves_recently_used_layers_until_hysteresis_elapses() {
-        let Some(gpu) = GpuContext::try_new() else {
-            return;
-        };
+        let gpu = GpuContext::try_new().expect("wgpu adapter required");
         let mut pool = LayerTargetPool::default();
         let fmt = wgpu::TextureFormat::Rgba8Unorm;
         pool.ensure_count(gpu.device(), &gpu.aux_bgl, 2, (64, 64), fmt);

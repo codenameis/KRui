@@ -1,31 +1,32 @@
-//! KRui Showcase Binary (`krui-showcase.exe`)
-//!
-//! Launches the pure-CSS Component Gallery showcase (`apps/showcase`) in desktop,
-//! `--headless`, `--snapshot <path>`, or `--screenshots <dir>` verification mode.
+//! Native desktop entrypoint for the KRui `.htmlx` + `Widget`/`View` showcase.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
-    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::await_holding_lock,
+        clippy::await_holding_refcell_ref
+    )
 )]
-#![cfg_attr(
-    all(target_os = "windows", not(debug_assertions)),
-    windows_subsystem = "windows"
-)]
 
-mod desktop_3d;
-mod desktop_tray;
-mod dom_probe;
-mod geometry_gates;
-mod headless_verify;
-mod interaction_gates;
-mod runner;
-mod screenshots;
+use krui_showcase::stress_bench::{
+    print_cli_report, run_ui_stress_benchmark, StressConfig, StressTheme,
+};
+use krui_showcase::ui::pages::main_page::MainPage;
+use krui_showcase::ShowcaseApp;
 
-pub(crate) use krui_showcase::frame_driver::ShowcaseFrameDriver;
-pub(crate) use krui_showcase::{charts3d_wgpu, features, services, viewport3d};
-pub(crate) use runner::{build_gallery_session, step_showcase_frame, WINDOW_HEIGHT, WINDOW_WIDTH};
-
-fn main() -> std::process::ExitCode {
-    runner::run_cli()
+fn main() {
+    if std::env::args().any(|arg| arg == "--bench") {
+        let cfg = StressConfig::headless_default();
+        let report = run_ui_stress_benchmark(&cfg, StressTheme::Obsidian);
+        print_cli_report(&cfg, &report);
+        return;
+    }
+    let app = ShowcaseApp::new();
+    ::ui::launch::<MainPage, _>(&app);
 }

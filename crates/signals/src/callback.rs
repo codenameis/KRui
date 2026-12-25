@@ -1,8 +1,8 @@
 //! Scope-owned `Copy` callback handle (`Callback<T>`) backed by the thread-local reactive arena.
 
-use crate::arena_types::{empty_any_rc, CallbackId, CallbackSlot};
+use crate::arena::{CallbackId, CallbackSlot};
+use crate::runtime::session_hub::{active_session, session_for_generation};
 use crate::runtime::{ScopeId, RUNTIME};
-use crate::session_hub::{active_session, session_for_generation};
 use std::any::Any;
 use std::fmt;
 use std::marker::PhantomData;
@@ -153,8 +153,11 @@ fn allocate_callback_slot(
             generation: slot.generation,
         }
     } else {
+        let gen = rt.alloc_fresh_gen();
+        if gen == 0 {
+            return CallbackId::NOOP;
+        }
         let idx = rt.callbacks.len() as u32;
-        let gen = rt.generation_base;
         rt.callbacks.push(CallbackSlot {
             generation: gen,
             alive: true,
@@ -165,7 +168,7 @@ fn allocate_callback_slot(
             generation: gen,
         }
     };
-    let scope_id = rt.active_scope_id();
+    let scope_id = rt.active_scope_id_mut();
     if scope_id != ScopeId::ROOT {
         if let Some(scope_slot) = rt.scopes.get_mut(scope_id.index as usize) {
             if scope_slot.alive && scope_slot.generation == scope_id.generation {
@@ -174,12 +177,4 @@ fn allocate_callback_slot(
         }
     }
     id
-}
-
-pub(crate) fn dispose_callback_slot(slot: &mut CallbackSlot) -> (u32, bool) {
-    slot.alive = false;
-    slot.invoker = empty_any_rc();
-    let (next_gen, saturated) = crate::session_hub::bump_preserving_tag(slot.generation);
-    slot.generation = next_gen;
-    (next_gen, saturated)
 }

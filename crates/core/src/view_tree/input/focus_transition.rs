@@ -112,6 +112,18 @@ fn collect_focus_listeners(
 /// Collects live, visible, non-disabled focusable node IDs (`A11yId`) in pre-order document traversal.
 pub(crate) fn collect_enabled_focusable_order(inner: &ViewTreeInner) -> Vec<u64> {
     let mut order = Vec::new();
+    let mut topmost_modal = None;
+    for &root_id in inner.dom.roots() {
+        crate::view_tree::controls::semantics::find_last_visible_modal_dialog(
+            inner,
+            root_id,
+            &mut topmost_modal,
+        );
+    }
+    if let Some(dlg_id) = topmost_modal {
+        collect_focusable_subtree(inner, dlg_id, &mut order);
+        return order;
+    }
     for &root_id in inner.dom.roots() {
         collect_focusable_subtree(inner, root_id, &mut order);
     }
@@ -124,6 +136,7 @@ fn collect_focusable_subtree(inner: &ViewTreeInner, node_id: NodeId, out: &mut V
     };
     if n.is_anchor()
         || n.style.layout.display == DisplayMode::None
+        || crate::view_tree::controls::semantics::is_node_semantically_hidden(inner, node_id)
         || (n.is_pointer_events_none() && n.style.paint.opacity <= 0.0)
     {
         return;
@@ -168,10 +181,64 @@ pub(crate) fn apply_disabled_state_change(
     {
         close_select_popup(inner);
     }
-    inner.interaction.release_disabled_node(node_id);
     if inner.a11y_engine.focused_id() == Some(A11yId::from(node_id).0) {
-        Some(transition_focus(inner, None))
+        let cbs = transition_focus(inner, None);
+        inner.interaction.release_disabled_node(node_id);
+        Some(cbs)
     } else {
+        inner.interaction.release_disabled_node(node_id);
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view_tree::{ElementAttrs, ElementRoleFlags, ViewTree};
+    use krui_style::CompiledStyle;
+
+    #[test]
+    fn hidden_ancestor_modal_dialog_does_not_trap_tab_focus() {
+        let mut tree = ViewTree::new();
+        let root = tree.create_compiled_node(
+            None,
+            "div",
+            ElementAttrs::default(),
+            CompiledStyle::default(),
+            ElementRoleFlags::NONE,
+        );
+        let page_btn = tree.create_compiled_node(
+            Some(root),
+            "button",
+            ElementAttrs::default(),
+            CompiledStyle::default(),
+            ElementRoleFlags::BUTTON,
+        );
+        let hidden_wrap = tree.create_compiled_node(
+            Some(root),
+            "div",
+            ElementAttrs::default(),
+            CompiledStyle::default(),
+            ElementRoleFlags::NONE,
+        );
+        tree.set_node_attr(hidden_wrap, "hidden", "");
+        let dlg = tree.create_compiled_node(
+            Some(hidden_wrap),
+            "dialog",
+            ElementAttrs::default(),
+            CompiledStyle::default(),
+            ElementRoleFlags::NONE,
+        );
+        tree.set_node_attr(dlg, "open", "");
+        tree.set_node_attr(dlg, "modal", "");
+        let _dlg_btn = tree.create_compiled_node(
+            Some(dlg),
+            "button",
+            ElementAttrs::default(),
+            CompiledStyle::default(),
+            ElementRoleFlags::BUTTON,
+        );
+        let order = collect_enabled_focusable_order(&tree.inner.borrow());
+        assert_eq!(order, vec![A11yId::from(page_btn).0]);
     }
 }

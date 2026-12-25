@@ -6,11 +6,24 @@
 //! on both backends and waiting for GPU completion (`device.poll(Wait)`) on `Wgpu`.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::await_holding_lock,
+        clippy::await_holding_refcell_ref
+    )
+)]
 
+mod css_stress;
 mod stress;
 
 use krui::{
-    krui, reset_reactive_runtime, ActiveBackendKind, Callback, Computed, EngineSession, FrameClock,
+    reset_reactive_runtime, ActiveBackendKind, Callback, Computed, EngineSession, FrameClock,
     FrameTelemetry, RenderBackendPreference, Signal, ViewTree,
 };
 
@@ -52,38 +65,56 @@ fn mount_bench_view(tree: &mut ViewTree, clock: &mut FrameClock) -> BenchViewSta
     let on_activate = Callback::new(move |()| pulse_count.update(|c| *c += 1));
     let summary = Computed::new(move || format!("Pulse #{} · 120Hz Fast-Path", pulse_count.get()));
 
-    tree.mount_with(move || {
-        krui!(
-            r#"
-            <style>
-                .bench-shell { display: flex; flex-direction: column; width: 100%; height: 100%; padding: 24px; gap: 16px; background-color: #0f172a; color: #f8fafc; font-family: "Malgun Gothic", "Noto Sans KR", sans-serif; }
-                .bench-header { display: flex; flex-direction: row; justify-content: space-between; align-items: center; padding: 16px 20px; background-color: #1e293b; border: 1px solid #334155; border-radius: 12px; }
-                .bench-title { font-size: 20px; font-weight: 700; color: #f8fafc; }
-                .bench-btn { padding: 10px 18px; background-color: #38bdf8; color: #082f49; border: 1px solid #7dd3fc; border-radius: 8px; font-size: 14px; font-weight: 700; }
-                .bench-grid { display: flex; flex-direction: row; gap: 16px; }
-                .bench-card { flex-grow: 1; display: flex; flex-direction: column; padding: 20px; gap: 10px; background-color: #1e293b; border: 1px solid #334155; border-radius: 12px; box-shadow: 0px 4px 12px 0px rgba(0, 0, 0, 0.25); }
-                .card-heading { font-size: 16px; font-weight: 700; color: #e2e8f0; }
-                .card-sub { font-size: 13px; color: #94a3b8; }
-            </style>
-            <div class="bench-shell">
-                <div class="bench-header">
-                    <span class="bench-title">KRui Stylo + Taffy 0.15 Release Benchmark</span>
-                    <button id="bench-btn" class="bench-btn" onclick={on_activate}>{summary}</button>
-                </div>
-                <div class="bench-grid">
-                    <div class="bench-card" style="transform: {shake_tx}; opacity: {card_opacity}">
-                        <span class="card-heading">Compositor Shake Track</span>
-                        <span class="card-sub">GPU/SW SDF quad + 0-relayout PaintSlot</span>
-                    </div>
-                    <div class="bench-card" style="transform: translateX({spring_x}px)">
-                        <span class="card-heading">Spring Motion Card</span>
-                        <span class="card-sub">Zero Stylo restyle during transform ticks</span>
-                    </div>
-                </div>
-            </div>
-            "#
-        )
-    });
+    tree.add_author_stylesheet(
+        r#"
+        .bench-shell { display: flex; flex-direction: column; width: 100%; height: 100%; padding: 24px; gap: 16px; background-color: #0f172a; color: #f8fafc; font-family: "Malgun Gothic", "Noto Sans KR", sans-serif; }
+        .bench-header { display: flex; flex-direction: row; justify-content: space-between; align-items: center; padding: 16px 20px; background-color: #1e293b; border: 1px solid #334155; border-radius: 12px; }
+        .bench-title { font-size: 20px; font-weight: 700; color: #f8fafc; }
+        .bench-btn { padding: 10px 18px; background-color: #38bdf8; color: #082f49; border: 1px solid #7dd3fc; border-radius: 8px; font-size: 14px; font-weight: 700; }
+        .bench-grid { display: flex; flex-direction: row; gap: 16px; }
+        .bench-card { flex-grow: 1; display: flex; flex-direction: column; padding: 20px; gap: 10px; background-color: #1e293b; border: 1px solid #334155; border-radius: 12px; box-shadow: 0px 4px 12px 0px rgba(0, 0, 0, 0.25); }
+        .card-heading { font-size: 16px; font-weight: 700; color: #e2e8f0; }
+        .card-sub { font-size: 13px; color: #94a3b8; }
+        "#,
+    );
+    let shell = tree.create_html_element(None, "div");
+    tree.set_element_classes(shell, &["bench-shell"]);
+    let header = tree.create_html_element(Some(shell), "div");
+    tree.set_element_classes(header, &["bench-header"]);
+    let title = tree.create_html_element(Some(header), "span");
+    tree.set_element_classes(title, &["bench-title"]);
+    tree.set_static_text(title, "KRui Stylo + Taffy 0.15 Release Benchmark");
+    let btn = tree.create_element_node(
+        Some(header),
+        "button",
+        Some("bench-btn".into()),
+        None,
+        krui::ElementRoleFlags::BUTTON,
+    );
+    tree.set_element_classes(btn, &["bench-btn"]);
+    tree.set_on_click(btn, on_activate);
+    tree.bind_dynamic_text(btn, move || summary.get());
+    let grid = tree.create_html_element(Some(shell), "div");
+    tree.set_element_classes(grid, &["bench-grid"]);
+    let card1 = tree.create_html_element(Some(grid), "div");
+    tree.set_element_classes(card1, &["bench-card"]);
+    tree.bind_paint_fast_transform(card1, shake_tx);
+    tree.bind_paint_opacity(card1, card_opacity);
+    let h1 = tree.create_html_element(Some(card1), "span");
+    tree.set_element_classes(h1, &["card-heading"]);
+    tree.set_static_text(h1, "Compositor Shake Track");
+    let s1 = tree.create_html_element(Some(card1), "span");
+    tree.set_element_classes(s1, &["card-sub"]);
+    tree.set_static_text(s1, "GPU/SW SDF quad + 0-relayout PaintSlot");
+    let card2 = tree.create_html_element(Some(grid), "div");
+    tree.set_element_classes(card2, &["bench-card"]);
+    tree.bind_paint_translate_x(card2, spring_x);
+    let h2 = tree.create_html_element(Some(card2), "span");
+    tree.set_element_classes(h2, &["card-heading"]);
+    tree.set_static_text(h2, "Spring Motion Card");
+    let s2 = tree.create_html_element(Some(card2), "span");
+    tree.set_element_classes(s2, &["card-sub"]);
+    tree.set_static_text(s2, "Zero Stylo restyle during transform ticks");
 
     BenchViewState {
         shake_trigger,
@@ -118,7 +149,9 @@ fn step_and_prepare_warm_session(
 
     let _ = warm_session.tree.dispatch_key_tab(false);
     let _ = warm_session.tree.dispatch_key_activate();
-    assert!(warm_state.pulse_count.get() >= 1);
+    if warm_state.pulse_count.get() < 1 {
+        return None;
+    }
     let post_text = warm_session.step_frame_with_gpu_wait(FRAME_DT_SECONDS);
     let relayout_baseline = post_text.total_relayout_passes;
 
@@ -232,6 +265,7 @@ fn validate_bench_result(res: &BenchResult) -> bool {
 enum BenchSuite {
     Core,
     Stress,
+    Css,
     All,
 }
 
@@ -258,6 +292,7 @@ fn parse_cli_flags() -> (BenchSuite, bool, bool) {
         if let Some(val) = val_opt {
             suite = match val.as_str() {
                 "stress" => BenchSuite::Stress,
+                "css" => BenchSuite::Css,
                 "all" => BenchSuite::All,
                 _ => BenchSuite::Core,
             };
@@ -315,6 +350,9 @@ fn main() -> std::process::ExitCode {
     }
     if matches!(suite, BenchSuite::Stress | BenchSuite::All) {
         ok &= stress::run_stress_suite(wgpu, baseline_only);
+    }
+    if matches!(suite, BenchSuite::Css | BenchSuite::All) {
+        ok &= css_stress::run_css_suite(&css_stress::CssStressConfig::default());
     }
     if ok {
         std::process::ExitCode::SUCCESS

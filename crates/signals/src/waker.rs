@@ -1,15 +1,10 @@
 //! Cross-thread UI loop waker trait and active-session dispatchers.
 
-use crate::session_hub::{
+pub use crate::runtime::session_hub::UiWaker;
+use crate::runtime::session_hub::{
     active_session, has_entered_session, set_global_fallback_waker, wake_global_fallback_waker,
 };
 use std::sync::Arc;
-
-/// Thread-safe UI loop wakeup trait supplied by windowing/embed hosts (e.g. `winit`, Android JNI).
-pub trait UiWaker: Send + Sync + 'static {
-    /// Signals the host UI event loop to wake up from idle sleep and pump queued async work.
-    fn wake(&self);
-}
 
 /// Registers (or clears) the `UiWaker` for the currently active `ReactiveSession`.
 pub fn set_ui_waker(waker: Option<Arc<dyn UiWaker>>) {

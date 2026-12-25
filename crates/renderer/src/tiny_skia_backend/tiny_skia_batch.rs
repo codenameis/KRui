@@ -2,71 +2,16 @@
 
 use super::tiny_skia_prim::{
     build_skia_gradient_shader, fill_skia_path, stroke_skia_path_styled, to_skia_color,
+    SkiaPaintCtx,
 };
 use krui_core::{
-    BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasLineCap, CanvasLineJoin,
-    CanvasMarkerShape, CanvasStrokePaint,
+    BatchMarker, BatchRect, BatchSegment, CanvasLineCap, CanvasLineJoin, CanvasMarkerShape,
+    CanvasStrokePaint,
 };
 use krui_style::Color;
 
-/// Renders batched canvas commands into `pixmap`; returns `true` when `cmd` was handled.
-pub(super) fn render_canvas_batch_skia(
-    pixmap: &mut tiny_skia::Pixmap,
-    cmd: &CanvasCommand,
-    skia_tx: tiny_skia::Transform,
-    opacity: f32,
-    mask: Option<&tiny_skia::Mask>,
-) -> bool {
-    match cmd {
-        CanvasCommand::FillRectsBatch { rects } => {
-            render_rects_batch(pixmap, rects, opacity, skia_tx, mask);
-            true
-        }
-        CanvasCommand::StrokeSegmentsBatch {
-            segments,
-            line_width,
-            line_cap,
-        } => {
-            render_segments_batch(
-                pixmap,
-                segments,
-                (*line_width, *line_cap),
-                opacity,
-                skia_tx,
-                mask,
-            );
-            true
-        }
-        CanvasCommand::StrokePolyline {
-            points,
-            line_width,
-            line_cap,
-            line_join,
-            paint,
-            dash,
-            dash_offset,
-        } => {
-            render_polyline_skia(
-                pixmap,
-                points,
-                (*line_width, *line_cap, *line_join),
-                paint,
-                (dash, *dash_offset),
-                opacity,
-                skia_tx,
-                mask,
-            );
-            true
-        }
-        CanvasCommand::DrawMarkersBatch { shape, markers } => {
-            render_markers_batch_skia(pixmap, *shape, markers, opacity, skia_tx, mask);
-            true
-        }
-        _ => false,
-    }
-}
-
-fn render_rects_batch(
+/// Batched 2D chart primitive helpers called directly from the exhaustive `CanvasCommand` match.
+pub(super) fn render_rects_batch(
     pixmap: &mut tiny_skia::Pixmap,
     rects: &[BatchRect],
     opacity: f32,
@@ -89,7 +34,7 @@ fn render_rects_batch(
     }
 }
 
-fn render_segments_batch(
+pub(super) fn render_segments_batch(
     pixmap: &mut tiny_skia::Pixmap,
     segments: &[BatchSegment],
     (line_width, cap): (f32, CanvasLineCap),
@@ -105,13 +50,12 @@ fn render_segments_batch(
                 stroke_skia_path_styled(
                     pm,
                     &path,
-                    c,
-                    opacity,
-                    line_width,
-                    cap,
-                    CanvasLineJoin::Miter,
-                    skia_tx,
-                    mask,
+                    (c, line_width, cap, CanvasLineJoin::Miter),
+                    SkiaPaintCtx {
+                        opacity,
+                        tx: skia_tx,
+                        mask,
+                    },
                 );
             }
         };
@@ -129,19 +73,13 @@ fn render_segments_batch(
     flush(pixmap, cur_color, pb);
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal rasterizer helper takes explicit stroke parameters"
-)]
-fn render_polyline_skia(
+pub(super) fn render_polyline_skia(
     pixmap: &mut tiny_skia::Pixmap,
     points: &[[f32; 2]],
     (line_width, cap, join): (f32, CanvasLineCap, CanvasLineJoin),
     paint_kind: &CanvasStrokePaint,
     (dash, dash_offset): (&[f32], f32),
-    opacity: f32,
-    skia_tx: tiny_skia::Transform,
-    mask: Option<&tiny_skia::Mask>,
+    (opacity, skia_tx, mask): (f32, tiny_skia::Transform, Option<&tiny_skia::Mask>),
 ) {
     if points.len() < 2 {
         return;
@@ -180,7 +118,7 @@ fn render_polyline_skia(
     pixmap.stroke_path(&path, &paint, &stroke, skia_tx, mask);
 }
 
-fn render_markers_batch_skia(
+pub(super) fn render_markers_batch_skia(
     pixmap: &mut tiny_skia::Pixmap,
     shape: CanvasMarkerShape,
     markers: &[BatchMarker],
@@ -211,13 +149,12 @@ fn render_markers_batch_skia(
             stroke_skia_path_styled(
                 pixmap,
                 &path,
-                stroke_col,
-                opacity,
-                sw,
-                CanvasLineCap::Round,
-                CanvasLineJoin::Round,
-                skia_tx,
-                mask,
+                (stroke_col, sw, CanvasLineCap::Round, CanvasLineJoin::Round),
+                SkiaPaintCtx {
+                    opacity,
+                    tx: skia_tx,
+                    mask,
+                },
             );
         }
     }

@@ -2,6 +2,7 @@
 //! ghost pseudo-element skip, `0ms` transition filtering, `animation-*` longhands,
 //! and `@keyframes` variable/gradient semantics.
 
+#![cfg(test)]
 #![forbid(unsafe_code)]
 
 use krui_css_engine::{
@@ -42,7 +43,7 @@ fn spawn_child(eng: &mut CssEngine, parent: CssNodeId, tag: &str, cls: &str) -> 
 fn build_scoped_stress_fixture() -> (CssEngine, Vec<CssNodeId>, [CssNodeId; 5]) {
     let mut css = String::from(":root { --brand: #1188ff; ");
     for i in 0..150 {
-        let _ = write!(css, "--tok-{i}: {}px; ", i + 1);
+        write!(css, "--tok-{i}: {}px; ", i + 1).expect("write token");
     }
     css.push_str(
         r#"
@@ -70,7 +71,7 @@ fn build_scoped_stress_fixture() -> (CssEngine, Vec<CssNodeId>, [CssNodeId; 5]) 
     let rip = spawn_child(&mut eng, body, "button", "rip");
     let card = spawn_child(&mut eng, body, "div", "micl-select-card");
     let input = spawn_child(&mut eng, card, "input", "");
-    let _ = eng.restyle();
+    drop(eng.restyle());
     (eng, items, [btn, hover_card, rip, card, input])
 }
 
@@ -179,7 +180,7 @@ fn zero_ms_transition_does_not_emit_active_transition() {
     let (mut eng, _root, body) = mount_test_doc(css);
     let chip = spawn_child(&mut eng, body, "div", "chip");
     let partial = spawn_child(&mut eng, body, "div", "partial");
-    let _ = eng.restyle();
+    drop(eng.restyle());
 
     let chip_tr = eng.paint_style(chip).expect("chip paint").transition;
     assert_eq!(chip_tr.duration_ms, 0);
@@ -207,7 +208,7 @@ fn animation_longhands_order_independent_and_hover_play_state_override() {
     "#;
     let (mut eng, _root, body) = mount_test_doc(css);
     let orb = spawn_child(&mut eng, body, "div", "orb");
-    let _ = eng.restyle();
+    drop(eng.restyle());
 
     let anims = eng.paint_style(orb).expect("orb paint").animations.to_vec();
     assert_eq!(anims.len(), 1);
@@ -221,7 +222,7 @@ fn animation_longhands_order_independent_and_hover_play_state_override() {
         node: orb,
         state: DomElementState::HOVER,
     });
-    let _ = eng.restyle();
+    drop(eng.restyle());
     let hovered_anims = eng
         .paint_style(orb)
         .expect("hovered orb paint")
@@ -242,7 +243,7 @@ fn keyframes_resolves_var_color_and_preserves_gradients() {
         }
     "#;
     let (mut eng, _root, _body) = mount_test_doc(css);
-    let _ = eng.restyle();
+    drop(eng.restyle());
     let defs = eng.keyframes_defs();
     let glow = defs
         .iter()

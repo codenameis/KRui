@@ -1,5 +1,6 @@
-//! Mode B (`BevyInPassHudHost`): shares Bevy's existing `wgpu::Device`/`Queue` via
-//! `krui-engine-host` and composites KRui HUD overlays on top of a 3D frame (`LoadOp::Load`).
+//! Mode B (`BevyInPassHudHost`): attaches to a host-owned `wgpu 31` `Device`/`Queue` via
+//! `krui-engine-host` and composites KRui HUD overlays over a 3D frame (`LoadOp::Load`).
+//! Note: Bevy 0.15's `bevy_render` ships `wgpu 23` and is intentionally decoupled.
 
 use krui_core::{DynamicSlotOverride, FrameRenderStats, Mods, PaintScene, PointerButton, ViewTree};
 use krui_engine_host::{EngineHostConfig, EngineUiHost};
@@ -82,14 +83,9 @@ impl BevyInPassHudHost {
         mods: Mods,
         timestamp_ms: u64,
     ) -> bool {
-        self.host.tree_mut().dispatch_pointer_button(
-            pos.0,
-            pos.1,
-            button,
-            pressed,
-            mods,
-            timestamp_ms,
-        )
+        self.host
+            .tree_mut()
+            .dispatch_pointer_button(pos, button, pressed, mods, timestamp_ms)
     }
 
     /// Forwards cursor movement `(x, y)` from Bevy's window input loop.

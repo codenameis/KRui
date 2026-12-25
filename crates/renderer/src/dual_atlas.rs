@@ -38,11 +38,13 @@ pub const MASK_ATLAS_LAYERS: u32 = 6;
 /// Number of `1024x1024` `Rgba8Unorm` color emoji layers (`16 MB` total).
 pub const COLOR_ATLAS_LAYERS: u32 = 4;
 
-/// Atlas UV rectangle and array layer index for a packed glyph.
+/// Atlas UV rectangle, integer texel rect, and array layer index for a packed glyph.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlyphSlot {
     /// Normalized `[u0, v0, u1, v1]` inside `0..1`.
     pub uv: [f32; 4],
+    /// Integer texel bounds `[x0, y0, x1, y1]` inside the target atlas layer.
+    pub texel_rect: [u16; 4],
     /// `2DArray` layer index (`0..MASK_ATLAS_LAYERS` or `0..COLOR_ATLAS_LAYERS`).
     pub layer: u32,
     /// `true` when packed in the `Rgba8Unorm` color array, `false` for `R8Unorm`.
@@ -61,6 +63,8 @@ pub enum AtlasPackError {
 
 /// Multi-page `R8Unorm` + `Rgba8Unorm` texture-array glyph packer and LRU cache.
 pub struct DualGlyphAtlas {
+    mask_dim: u32,
+    color_dim: u32,
     mask_pages: Vec<AtlasLayerPage>,
     color_pages: Vec<AtlasLayerPage>,
     mask_cache: FastGlyphCacheMap,
@@ -84,16 +88,25 @@ impl DualGlyphAtlas {
     /// Creates a `DualGlyphAtlas` capped at `mask_layers` R8 pages and `color_layers` RGBA8 pages.
     /// Mask layer 0 is pre-allocated immediately so the `(0..4, 0..4)` white corner is reserved.
     pub fn with_layer_caps(mask_layers: u32, color_layers: u32) -> Self {
+        Self::with_caps_and_dim(mask_layers, color_layers, DUAL_ATLAS_SIZE)
+    }
+
+    /// Creates a `DualGlyphAtlas` with explicit mask layer dimension (`512` or `1024`).
+    pub fn with_caps_and_dim(mask_layers: u32, color_layers: u32, mask_dim: u32) -> Self {
         let mask_cap = mask_layers.clamp(1, MASK_ATLAS_LAYERS);
         let color_cap = color_layers.clamp(1, COLOR_ATLAS_LAYERS);
+        let eff_mask_dim = mask_dim.clamp(256, DUAL_ATLAS_SIZE);
+        let color_dim = DUAL_ATLAS_SIZE;
         let mut mask_pages: Vec<AtlasLayerPage> = (0..mask_cap)
-            .map(|idx| AtlasLayerPage::new(1, idx == 0))
+            .map(|idx| AtlasLayerPage::new(eff_mask_dim, 1, idx == 0))
             .collect();
         mask_pages[0].ensure_allocated();
         let color_pages = (0..color_cap)
-            .map(|_| AtlasLayerPage::new(4, false))
+            .map(|_| AtlasLayerPage::new(color_dim, 4, false))
             .collect();
         Self {
+            mask_dim: eff_mask_dim,
+            color_dim,
             mask_pages,
             color_pages,
             mask_cache: HashMap::with_capacity_and_hasher(128, BuildHasherDefault::default()),
@@ -101,6 +114,16 @@ impl DualGlyphAtlas {
             epoch: 1,
             evictions: 0,
         }
+    }
+
+    /// Returns the side dimension (in pixels) of each `R8Unorm` mask atlas layer.
+    pub const fn mask_dim(&self) -> u32 {
+        self.mask_dim
+    }
+
+    /// Returns the side dimension (in pixels) of each `Rgba8Unorm` color atlas layer.
+    pub const fn color_dim(&self) -> u32 {
+        self.color_dim
     }
 
     /// Active GPU array layer count needed to cover all allocated `R8Unorm` mask pages.
@@ -129,14 +152,19 @@ impl DualGlyphAtlas {
     }
 
     /// Marks every allocated page dirty so its contents re-upload after recreating a resized GPU texture.
+    /// Pages whose CPU staging buffer was already released are reset and their cache entries removed.
     pub fn mark_allocated_layers_dirty(&mut self, is_color: bool) {
-        let pages = if is_color {
-            &mut self.color_pages
+        let epoch = self.epoch;
+        let (pages, cache) = if is_color {
+            (&mut self.color_pages, &mut self.color_cache)
         } else {
-            &mut self.mask_pages
+            (&mut self.mask_pages, &mut self.mask_cache)
         };
-        for page in pages {
-            page.mark_all_resident_dirty();
+        for (layer_idx, page) in pages.iter_mut().enumerate() {
+            if page.mark_all_resident_dirty(epoch) {
+                let layer_u32 = layer_idx as u32;
+                cache.retain(|_, slot| slot.layer != layer_u32);
+            }
         }
     }
 
@@ -173,7 +201,12 @@ impl DualGlyphAtlas {
         is_color: bool,
         raw_bytes: &[u8],
     ) -> Result<GlyphSlot, AtlasPackError> {
-        if w == 0 || h == 0 || w + 4 > DUAL_ATLAS_SIZE || h + 4 > DUAL_ATLAS_SIZE {
+        let target_dim = if is_color {
+            self.color_dim
+        } else {
+            self.mask_dim
+        };
+        if w == 0 || h == 0 || w + 4 > target_dim || h + 4 > target_dim {
             return Err(AtlasPackError::InvalidOrOversized);
         }
         let key = if cache_key != 0 {
@@ -187,7 +220,10 @@ impl DualGlyphAtlas {
         self.allocate_and_blit_slot(key, w, h, is_color, raw_bytes)
     }
 
-    fn lookup_cached_slot(&mut self, key: u64, is_color: bool) -> Option<GlyphSlot> {
+    pub(crate) fn lookup_cached_slot(&mut self, key: u64, is_color: bool) -> Option<GlyphSlot> {
+        if key == 0 {
+            return None;
+        }
         let slot = if is_color {
             *self.color_cache.get(&key)?
         } else {
@@ -212,6 +248,11 @@ impl DualGlyphAtlas {
         is_color: bool,
         raw_bytes: &[u8],
     ) -> Result<GlyphSlot, AtlasPackError> {
+        let target_dim = if is_color {
+            self.color_dim
+        } else {
+            self.mask_dim
+        };
         let pages = if is_color {
             &mut self.color_pages
         } else {
@@ -223,7 +264,7 @@ impl DualGlyphAtlas {
             };
             page.pack_glyph_pixels((gx, gy), (w, h), is_color, raw_bytes);
             page.last_used_epoch = self.epoch;
-            let inv = 1.0 / DUAL_ATLAS_SIZE as f32;
+            let inv = 1.0 / target_dim as f32;
             let slot = GlyphSlot {
                 uv: [
                     gx as f32 * inv,
@@ -231,6 +272,7 @@ impl DualGlyphAtlas {
                     (gx + w) as f32 * inv,
                     (gy + h) as f32 * inv,
                 ],
+                texel_rect: [gx as u16, gy as u16, (gx + w) as u16, (gy + h) as u16],
                 layer: layer_idx as u32,
                 is_color,
             };
@@ -316,5 +358,25 @@ mod tests {
             atlas.allocated_cpu_bytes(),
             (DUAL_ATLAS_SIZE * DUAL_ATLAS_SIZE * 5) as usize
         );
+    }
+
+    #[test]
+    fn mark_allocated_layers_dirty_invalidates_gpu_resident_and_keeps_cpu_staging() {
+        let mut atlas = DualGlyphAtlas::with_layer_caps(2, 1);
+        let mask = [255_u8; 4 * 4];
+        let slot = atlas
+            .try_pack_glyph(77, 4, 4, false, &mask)
+            .expect("pack mask glyph");
+        assert_eq!(slot.layer, 0);
+        assert_eq!(atlas.cached_glyph_count(), 1);
+
+        atlas.mark_allocated_layers_dirty(false);
+        assert_eq!(atlas.cached_glyph_count(), 1);
+        assert!(atlas.mask_pages[0].is_cpu_staging_with_pixels());
+
+        atlas.mask_pages[0].simulate_gpu_resident_for_test();
+        atlas.mark_allocated_layers_dirty(false);
+        assert_eq!(atlas.cached_glyph_count(), 0);
+        assert!(atlas.mask_pages[0].is_cpu_staging_with_pixels());
     }
 }

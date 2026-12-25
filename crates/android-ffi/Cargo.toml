@@ -14,12 +14,9 @@ krui-style = { workspace = true }
 krui-core = { workspace = true }
 krui-renderer = { workspace = true }
 jni = { workspace = true }
-krui-preview = { workspace = true, optional = true }
-krui-compiler = { workspace = true, optional = true }
 
 [features]
 default = []
-preview = ["krui-core/preview", "dep:krui-preview", "dep:krui-compiler"]
 
 [lints]
 workspace = true

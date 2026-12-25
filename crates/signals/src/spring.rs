@@ -29,7 +29,11 @@ pub fn step_analytical_spring(
     if !k.is_finite() || k <= 1e-6 {
         return (target, 0.0);
     }
-    let c = (damping as f64).max(0.0);
+    let c = if damping.is_finite() {
+        (damping as f64).max(0.0)
+    } else {
+        0.0
+    };
     let t = dt as f64;
     let x0 = (pos as f64) - (target as f64);
     let v0 = vel as f64;
@@ -78,8 +82,12 @@ fn eval_oscillator_regime(x0: f64, v0: f64, omega0: f64, zeta: f64, t: f64) -> (
         (x, v)
     } else {
         let root_term = (zeta * zeta - 1.0).sqrt();
-        let r1 = -omega0 * (zeta - root_term);
         let r2 = -omega0 * (zeta + root_term);
+        let r1 = if zeta + root_term > 0.0 {
+            -omega0 / (zeta + root_term)
+        } else {
+            -omega0 * (zeta - root_term)
+        };
         let denom = r1 - r2;
         let c1 = (v0 - r2 * x0) / denom;
         let c2 = x0 - c1;

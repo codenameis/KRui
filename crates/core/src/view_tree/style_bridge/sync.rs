@@ -6,10 +6,10 @@ pub(crate) use super::restyle_sync::{
     sync_node_text_to_stylo, sync_stylo_children_for_container, sync_viewport_and_flush_restyle,
 };
 
-use crate::view_tree::node::{resolve_tag_semantic_role, ElementNode};
-use crate::view_tree::sparse_tables::{
+use crate::view_tree::dom_components::{
     attach_compiled_node_to_parent, init_sparse_for_compiled_node, CompiledNodeSparseInit,
 };
+use crate::view_tree::node::{resolve_tag_semantic_role, ElementNode, ElementRoleFlags};
 use crate::view_tree::{A11yId, NodeId, ViewTree, ViewTreeInner};
 use krui_css_engine::{CssDomMutation, CssNodeId, DomElementState, StyleSheetHandle};
 use krui_signals::Effect;
@@ -26,6 +26,32 @@ impl ViewTree {
         let handle = inner.style.add_author_stylesheet(css);
         inner.mark_dirty();
         handle
+    }
+
+    /// Registers a component-scoped stylesheet at most once per `ViewTree`.
+    /// Returns `true` when inserted for the first time, or `false` if already registered.
+    pub fn register_scoped_stylesheet(&mut self, scope_key: &'static str, css: &str) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        if inner.style.register_scoped_stylesheet(scope_key, css) {
+            inner.mark_dirty();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Creates a retained HTML element node under `parent`, deriving standard semantic flags from `tag`.
+    pub fn create_html_element(&mut self, parent: Option<NodeId>, tag: &'static str) -> NodeId {
+        let is_button = tag.eq_ignore_ascii_case("button");
+        let is_input = tag.eq_ignore_ascii_case("input")
+            || tag.eq_ignore_ascii_case("textarea")
+            || tag.eq_ignore_ascii_case("select");
+        let is_canvas = tag.eq_ignore_ascii_case("canvas");
+        let flags = ElementRoleFlags::NONE
+            .with(ElementRoleFlags::BUTTON, is_button)
+            .with(ElementRoleFlags::INPUT, is_input)
+            .with(ElementRoleFlags::CANVAS, is_canvas);
+        self.create_element_node(parent, tag, None, None, flags)
     }
 
     /// Replaces document stylesheets, skipping re-parsing when `sheets` are unchanged.
@@ -81,10 +107,10 @@ impl ViewTree {
         inner.mark_dirty();
     }
 
-    /// Records `unstyled` document mode (HTML5 browser-UA baseline remains enabled in Stylo).
-    pub fn set_unstyled(&mut self, _unstyled: bool) {
+    /// Enables or disables `unstyled` document mode (HTML5 browser-UA baseline remains controllable in Stylo).
+    pub fn set_unstyled(&mut self, unstyled: bool) {
         let mut inner = self.inner.borrow_mut();
-        inner.style.set_unstyled();
+        inner.style.set_unstyled(unstyled);
         inner.mark_dirty();
     }
 
@@ -220,23 +246,17 @@ impl ViewTree {
     }
 
     /// Creates a Stylo-backed retained DOM element attached under `parent` (or document `body`).
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::fn_params_excessive_bools,
-        reason = "Public DOM builder entry point takes independent static HTML tag role flags"
-    )]
     pub fn create_element_node(
         &mut self,
         parent: Option<NodeId>,
         tag: &'static str,
         element_id: Option<String>,
         aria_label: Option<String>,
-        is_button: bool,
-        is_input: bool,
-        is_canvas: bool,
-        is_secret: bool,
+        flags: ElementRoleFlags,
     ) -> NodeId {
-        let role = resolve_tag_semantic_role(tag, is_button, is_input, is_canvas, is_secret);
+        let role = resolve_tag_semantic_role(tag, flags);
+        let is_secret = flags.is_secret();
+        let is_canvas = flags.is_canvas();
         let mut inner = self.inner.borrow_mut();
         let stylo_id = inner.style.stylo_mut().alloc_element(tag);
         let stylo_parent = resolve_stylo_parent(&inner, parent);
@@ -259,16 +279,16 @@ impl ViewTree {
         let taffy_node = inner.layout_engine.create_stylo_node(stylo_id);
         let default_style = crate::view_tree::node::default_compiled_style();
         let node_id = inner.dom.alloc_node(|node_id| {
-            let mut retained = ElementNode::new_element(
-                node_id,
+            let mut retained = ElementNode::new_element(crate::view_tree::node::ElementNodeInit {
+                id: node_id,
                 parent,
                 tag,
                 element_id,
                 role,
                 is_secret,
                 taffy_node,
-                default_style,
-            );
+                style: default_style,
+            });
             retained.stylo_node = Some(stylo_id);
             retained
         });
@@ -291,7 +311,9 @@ impl ViewTree {
                 is_scroll: false,
             },
         );
-        attach_compiled_node_to_parent(&mut inner, parent, node_id, taffy_node);
+        if !attach_compiled_node_to_parent(&mut inner, parent, node_id, taffy_node) {
+            return node_id;
+        }
         let init_state = compute_dom_element_state(&inner, node_id);
         if init_state != DomElementState::EMPTY {
             if let Some(node) = inner.node_mut(node_id) {
@@ -369,19 +391,33 @@ pub(crate) fn set_inline_style_inner(inner: &mut ViewTreeInner, node_id: NodeId,
     };
     let trimmed = css.trim();
     if trimmed.is_empty() {
-        if let Some(entry) = inner.dom.pseudo_pointer_mut(node_id) {
-            entry.author_inline_style = None;
-            crate::view_tree::pointer_vars::sync_effective_inline_style(inner, node_id);
-        } else {
-            inner
+        let Some(entry) = inner.dom.sparse().pseudo_pointer.get(&node_id) else {
+            if inner
                 .style
                 .stylo_mut()
-                .apply_mutation(CssDomMutation::SetInlineStyle {
-                    node: stylo_id,
-                    css: String::new(),
-                });
-            inner.mark_restyle_pending();
+                .set_inline_style_if_changed(stylo_id, String::new())
+            {
+                inner.mark_restyle_pending();
+            }
+            return;
+        };
+        if entry.author_inline_style.is_none() {
+            return;
         }
+        if let Some(entry_mut) = inner.dom.pseudo_pointer_mut(node_id) {
+            entry_mut.author_inline_style = None;
+        }
+        crate::view_tree::pointer_vars::sync_effective_inline_style(inner, node_id);
+        return;
+    }
+    if inner
+        .dom
+        .sparse()
+        .pseudo_pointer
+        .get(&node_id)
+        .and_then(|e| e.author_inline_style.as_deref())
+        == Some(css)
+    {
         return;
     }
     inner.ensure_pseudo_pointer(node_id).author_inline_style = Some(css.to_string());

@@ -7,7 +7,6 @@ use crate::CompiledStyle;
 
 /// Shared rich-text inline run stored on `krui-layout::TextContext` and shaped by `krui-text`.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct StyledTextSpan {
     /// Text content of this inline run.
     pub text: String,
@@ -25,7 +24,6 @@ pub struct StyledTextSpan {
 
 /// Compiled generated pseudo-element (`::before` / `::after`) box specification.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct PseudoElementSpec {
     /// Generated text `content` (`Some("")` or `Some("...")` creates the pseudo box; `None` disables it).
     pub content: Option<String>,

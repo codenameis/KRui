@@ -4,7 +4,15 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
-    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::await_holding_lock,
+        clippy::await_holding_refcell_ref
+    )
 )]
 
 mod raw_wgpu;
@@ -68,7 +76,9 @@ impl EngineUiHost {
         tokio_handle: tokio::runtime::Handle,
         config: EngineHostConfig,
     ) -> Self {
-        let _ = init_async_runtime_mode(AsyncRuntimeMode::ExternalHandle(tokio_handle));
+        if init_async_runtime_mode(AsyncRuntimeMode::ExternalHandle(tokio_handle)).is_err() {
+            // Global async runtime mode was already initialized by the embedding process.
+        }
         tree.set_scale_factor(config.scale_factor);
         tree.set_damage_tracking_mode(DamageTrackingMode::DirtyFlagOnly);
         tree.apply_root_profile_attrs(RootProfileAttrs {
@@ -142,7 +152,15 @@ impl EngineUiHost {
         self.config.width = width.max(1);
         self.config.height = height.max(1);
         self.config.scale_factor = scale_factor.clamp(1.0, 4.0);
-        self.tree.set_scale_factor(self.config.scale_factor);
+        let scale = if self.config.scale_factor.is_finite() && self.config.scale_factor > 0.0 {
+            self.config.scale_factor
+        } else {
+            1.0
+        };
+        let logical_w = ((self.config.width as f32) / scale).round().max(1.0);
+        let logical_h = ((self.config.height as f32) / scale).round().max(1.0);
+        self.tree.set_scale_factor(scale);
+        let _ = self.tree.sync_viewport_and_media(logical_w, logical_h);
     }
 
     /// Injects pointer press/move/release events from the game engine's input system.
@@ -178,15 +196,20 @@ impl EngineUiHost {
         let _ = krui_signals::poll_async_tasks();
         self.clock.tick(dt_secs);
         let _ = self.tree.tick_transitions(dt_secs);
-        let back = self.scene_pool.acquire_back(
-            self.config.width,
-            self.config.height,
-            Color::TRANSPARENT,
-            self.config.scale_factor,
-        );
-        let (did_relayout, _) =
-            self.tree
-                .build_paint_scene_into(self.config.width, self.config.height, back);
+        let scale = if self.config.scale_factor.is_finite() && self.config.scale_factor > 0.0 {
+            self.config.scale_factor
+        } else {
+            1.0
+        };
+        let logical_w = ((self.config.width as f32) / scale).round().max(1.0) as u32;
+        let logical_h = ((self.config.height as f32) / scale).round().max(1.0) as u32;
+        let _ = self
+            .tree
+            .sync_viewport_and_media(logical_w as f32, logical_h as f32);
+        let back = self
+            .scene_pool
+            .acquire_back(logical_w, logical_h, Color::TRANSPARENT, scale);
+        let (did_relayout, _) = self.tree.build_paint_scene_into(logical_w, logical_h, back);
         self.dynamic_slots.apply_to_scene(back);
         (self.scene_pool.publish_back(), did_relayout)
     }
@@ -251,25 +274,17 @@ mod tests {
         let root = tree.create_compiled_node(
             None,
             "div",
-            None,
-            None,
+            krui_core::ElementAttrs::default(),
             hud_box(1280.0, 720.0, Color::BLACK),
-            false,
-            false,
-            false,
-            false,
+            krui_core::ElementRoleFlags::NONE,
         );
         for _ in 0..8 {
             tree.create_compiled_node(
                 Some(root),
                 "div",
-                None,
-                None,
+                krui_core::ElementAttrs::default(),
                 hud_box(120.0, 32.0, Color::WHITE),
-                false,
-                false,
-                false,
-                false,
+                krui_core::ElementRoleFlags::NONE,
             );
         }
 

@@ -8,7 +8,6 @@ use crate::cascade::{
 };
 use crate::computed_style::{pseudo_idx, ComputedNodeStyle};
 use crate::rule_index::RawDeclaration;
-use crate::sheet_parse::parse_inline_declarations;
 use crate::PseudoElementKind;
 use smallvec::SmallVec;
 use std::collections::HashMap;
@@ -34,6 +33,10 @@ pub(crate) struct AncestorCascadeHints {
     pub(crate) container_dims: (Option<f32>, Option<f32>),
 }
 
+pub(crate) const BUNDLE_USES_VAR: u8 = 1 << 0;
+pub(crate) const BUNDLE_DEFINES_CUSTOM_PROP: u8 = 1 << 1;
+pub(crate) const BUNDLE_USES_EXPLICIT_INHERIT: u8 = 1 << 2;
+
 struct SharedStyleEntry {
     tag: AtomId,
     parent_ptr: usize,
@@ -46,16 +49,14 @@ struct SharedStyleEntry {
     pseudos: [Option<Rc<ComputedNodeStyle>>; 5],
     rules_inline_hash: u64,
     vp_mask: u8,
-    uses_var: bool,
-    defines_custom_prop: bool,
+    slot_flags: u8,
 }
 
-/// Bounded per-pass style & inline-parse cache preventing redundant cascade & `var()`/`color-mix()` work.
+/// Bounded per-pass style-sharing cache preventing redundant cascade & `var()`/`color-mix()` work.
 #[derive(Default)]
 pub(crate) struct StyleSharingCache {
     buckets: HashMap<u64, SmallVec<[SharedStyleEntry; 4]>>,
     total_entries: usize,
-    inline_cache: HashMap<String, Rc<[RawDeclaration]>>,
 }
 
 pub(crate) struct ResolvedElementBundle {
@@ -63,8 +64,7 @@ pub(crate) struct ResolvedElementBundle {
     pub(crate) pseudos: [Option<Rc<ComputedNodeStyle>>; 5],
     pub(crate) rules_inline_hash: u64,
     pub(crate) vp_mask: u8,
-    pub(crate) uses_var: bool,
-    pub(crate) defines_custom_prop: bool,
+    pub(crate) slot_flags: u8,
 }
 
 struct ShareLookupKey<'a> {
@@ -107,7 +107,16 @@ struct PseudoDeclsItem<'a> {
 }
 
 fn decls_use_attr(decls: &[MatchedDecl<'_>]) -> bool {
-    decls.iter().any(|d| d.value.contains("attr("))
+    decls.iter().any(|d| {
+        let lower_attr = d.value.as_bytes().windows(5).any(|w| {
+            w[0].eq_ignore_ascii_case(&b'a')
+                && w[1].eq_ignore_ascii_case(&b't')
+                && w[2].eq_ignore_ascii_case(&b't')
+                && w[3].eq_ignore_ascii_case(&b'r')
+                && w[4] == b'('
+        });
+        lower_attr || (d.name == "content" && crate::custom_props::contains_var_ascii(d.value))
+    })
 }
 
 fn decls_use_var(decls: &[MatchedDecl<'_>]) -> bool {
@@ -118,6 +127,37 @@ fn decls_use_var(decls: &[MatchedDecl<'_>]) -> bool {
 
 fn decls_define_custom_prop(decls: &[MatchedDecl<'_>]) -> bool {
     decls.iter().any(|d| d.name.starts_with("--"))
+}
+
+fn compute_bundle_slot_flags(
+    decls: &[MatchedDecl<'_>],
+    pseudo_items: &[PseudoDeclsItem<'_>],
+) -> u8 {
+    let mut flags = 0_u8;
+    if decls_use_var(decls) || pseudo_items.iter().any(|it| decls_use_var(&it.decls)) {
+        flags |= BUNDLE_USES_VAR;
+    }
+    if decls_define_custom_prop(decls)
+        || pseudo_items
+            .iter()
+            .any(|it| decls_define_custom_prop(&it.decls))
+    {
+        flags |= BUNDLE_DEFINES_CUSTOM_PROP;
+    }
+    if decls_use_explicit_inherit(decls)
+        || pseudo_items
+            .iter()
+            .any(|it| decls_use_explicit_inherit(&it.decls))
+    {
+        flags |= BUNDLE_USES_EXPLICIT_INHERIT;
+    }
+    flags
+}
+
+fn decls_use_explicit_inherit(decls: &[MatchedDecl<'_>]) -> bool {
+    decls
+        .iter()
+        .any(|d| d.value.trim().eq_ignore_ascii_case("inherit"))
 }
 
 fn collect_pseudo_rule_decls<'a>(
@@ -146,40 +186,29 @@ fn collect_pseudo_rule_decls<'a>(
 fn build_pseudos_from_items(
     env: &CascadeEnv<'_>,
     atoms: &mut AtomPool,
-    node_idx: u32,
-    host_style: &ComputedNodeStyle,
+    (node_idx, host_style): (u32, &ComputedNodeStyle),
     items: &[PseudoDeclsItem<'_>],
+    interner: &mut super::interner::ComputedStyleInterner,
 ) -> [Option<Rc<ComputedNodeStyle>>; 5] {
     let mut out = [None, None, None, None, None];
     for item in items {
         if let Some(st) =
             finish_pseudo_style_from_decls(env, atoms, node_idx, item.kind, host_style, &item.decls)
         {
-            out[pseudo_idx(item.kind)] = Some(Rc::new(st));
+            out[pseudo_idx(item.kind)] = Some(interner.intern(st));
         }
     }
     out
 }
 
 impl StyleSharingCache {
-    pub(crate) fn parse_inline_cached(&mut self, css: &str) -> Rc<[RawDeclaration]> {
-        if let Some(cached) = self.inline_cache.get(css) {
-            return Rc::clone(cached);
-        }
-        let parsed: Rc<[RawDeclaration]> = Rc::from(parse_inline_declarations(css));
-        if self.inline_cache.len() < 1024 {
-            self.inline_cache.insert(css.to_owned(), Rc::clone(&parsed));
-        }
-        parsed
-    }
-
     pub(crate) fn compute_or_share_element(
         &mut self,
         env: &CascadeEnv<'_>,
         atoms: &mut AtomPool,
         (node_idx, ancestor_hints): (u32, AncestorCascadeHints),
-        parent_style: Option<&Rc<ComputedNodeStyle>>,
-        inline_parsed: &[RawDeclaration],
+        (parent_style, inline_parsed): (Option<&Rc<ComputedNodeStyle>>, &[RawDeclaration]),
+        interner: &mut super::interner::ComputedStyleInterner,
     ) -> ResolvedElementBundle {
         let slot = &env.dom.slots[node_idx as usize];
         let parent_ref = parent_style.map(Rc::as_ref);
@@ -211,20 +240,16 @@ impl StyleSharingCache {
             }
         }
 
-        let uses_var =
-            decls_use_var(&decls) || pseudo_items.iter().any(|it| decls_use_var(&it.decls));
-        let defines_custom_prop = decls_define_custom_prop(&decls)
-            || pseudo_items
-                .iter()
-                .any(|it| decls_define_custom_prop(&it.decls));
+        let slot_flags = compute_bundle_slot_flags(&decls, &pseudo_items);
 
         reset_vp_unit_mask();
         let target = CascadeTarget::with_ancestors(node_idx, cdims, parent_flex_or_grid);
         let mut base = build_computed_style(env, atoms, target, parent_ref, &decls);
-        let pseudos = build_pseudos_from_items(env, atoms, node_idx, &base, &pseudo_items);
+        let pseudos =
+            build_pseudos_from_items(env, atoms, (node_idx, &base), &pseudo_items, interner);
         let vp_mask = take_vp_unit_mask();
         super::sync_pseudo_paint_fields(&pseudos, &mut base);
-        let computed = Rc::new(base);
+        let computed = interner.intern(base);
         let rules_inline_hash = super::damage::compute_rules_inline_hash(
             rule_keys.iter().map(|&(id, _)| id),
             inline_css,
@@ -243,8 +268,7 @@ impl StyleSharingCache {
                 pseudos: pseudos.clone(),
                 rules_inline_hash,
                 vp_mask,
-                uses_var,
-                defines_custom_prop,
+                slot_flags,
             };
             self.buckets.entry(hash).or_default().push(entry);
             self.total_entries += 1;
@@ -254,8 +278,7 @@ impl StyleSharingCache {
             pseudos,
             rules_inline_hash,
             vp_mask,
-            uses_var,
-            defines_custom_prop,
+            slot_flags,
         }
     }
 
@@ -274,8 +297,7 @@ impl StyleSharingCache {
             pseudos: hit.pseudos.clone(),
             rules_inline_hash: hit.rules_inline_hash,
             vp_mask: hit.vp_mask,
-            uses_var: hit.uses_var,
-            defines_custom_prop: hit.defines_custom_prop,
+            slot_flags: hit.slot_flags,
         })
     }
 }

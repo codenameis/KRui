@@ -1,7 +1,7 @@
 //! Accessibility ID conversion (`A11yId` <-> `NodeId`) and `accesskit::TreeUpdate` generation.
 
 use crate::view_tree::controls::{activate_control_node, format_range_value};
-use crate::view_tree::form_submit::{refresh_control_validity_if_needed, select_display_label};
+use crate::view_tree::form_submit::refresh_control_validity_if_needed;
 use crate::view_tree::grapheme::apply_bound_text_update;
 use crate::view_tree::hit_test::{
     effective_node_world_matrix_and_rect, effective_node_world_matrix_rect_and_clip,
@@ -9,13 +9,17 @@ use crate::view_tree::hit_test::{
 };
 use crate::view_tree::ime_actions::resolve_ime_local_caret_rect;
 use crate::view_tree::media_nodes::invoke_post_activation_actions;
-use crate::view_tree::node::{sync_node_text_context, ElementNode};
-use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
+use crate::view_tree::node::sync_node_text_context;
+use crate::view_tree::{NodeId, ViewTree};
 use krui_a11y::{accesskit, A11yNodeDescriptor, AccessibilityEngine, SemanticRole};
 use krui_layout::LayoutRect;
 use krui_signals::{batch, Effect};
-use krui_style::{sanitize_untrusted_text, DisplayMode};
+use krui_style::sanitize_untrusted_text;
 use std::rc::Rc;
+
+mod tree_build;
+pub(crate) use tree_build::is_node_a11y_visible;
+use tree_build::{collect_a11y_child_ids, collect_visible_a11y_descriptors};
 
 const DEFAULT_CARET_WIDTH_PX: f32 = 2.0;
 
@@ -345,119 +349,5 @@ impl ViewTree {
             batch(|| cb(v));
         }
         true
-    }
-}
-
-/// Returns `true` if `node_id` and every ancestor in its chain is alive, non-anchor, and visible.
-pub(crate) fn is_node_a11y_visible(inner: &ViewTreeInner, node_id: NodeId) -> bool {
-    let mut cur = Some(node_id);
-    while let Some(cid) = cur {
-        let Some(n) = inner.node(cid) else {
-            return false;
-        };
-        if n.is_anchor()
-            || n.style.layout.display == DisplayMode::None
-            || (n.is_pointer_events_none() && n.style.paint.opacity <= 0.0)
-            || (cid == node_id && n.is_visibility_hidden())
-        {
-            return false;
-        }
-        cur = n.parent;
-    }
-    true
-}
-
-fn is_a11y_subtree_pruned(inner: &ViewTreeInner, node_id: NodeId) -> bool {
-    let Some(node) = inner.node(node_id) else {
-        return true;
-    };
-    node.is_anchor()
-        || node.style.layout.display == DisplayMode::None
-        || (node.is_pointer_events_none() && node.style.paint.opacity <= 0.0)
-        || (crate::view_tree::pointer_vars::is_pseudo_node(inner, node_id) && node.text.is_empty())
-}
-
-fn collect_a11y_child_ids(inner: &ViewTreeInner, node_id: NodeId, out_ids: &mut Vec<u64>) {
-    if is_a11y_subtree_pruned(inner, node_id) {
-        return;
-    }
-    let Some(node) = inner.node(node_id) else {
-        return;
-    };
-    if !node.is_visibility_hidden() {
-        out_ids.push(A11yId::from(node_id).0);
-        return;
-    }
-    for &child_id in &node.children {
-        collect_a11y_child_ids(inner, child_id, out_ids);
-    }
-}
-
-fn collect_visible_a11y_descriptors(
-    inner: &ViewTreeInner,
-    node_id: NodeId,
-    out: &mut Vec<A11yNodeDescriptor>,
-) {
-    if is_a11y_subtree_pruned(inner, node_id) {
-        return;
-    }
-    let Some(node) = inner.node(node_id) else {
-        return;
-    };
-    if !node.is_visibility_hidden() {
-        out.push(build_node_a11y_descriptor(inner, node));
-    }
-    for &child_id in &node.children {
-        collect_visible_a11y_descriptors(inner, child_id, out);
-    }
-}
-
-fn build_node_a11y_descriptor(inner: &ViewTreeInner, node: &ElementNode) -> A11yNodeDescriptor {
-    let url = inner
-        .media(node.id)
-        .and_then(|m| m.link_href.clone())
-        .filter(|u| !u.is_empty());
-    let label = inner
-        .dom
-        .sparse()
-        .aria_labels
-        .get(&node.id)
-        .cloned()
-        .or_else(|| {
-            if node.role == SemanticRole::ComboBox {
-                let lbl = select_display_label(inner, node.id);
-                (!lbl.is_empty()).then_some(lbl)
-            } else if !node.text.is_empty() && !node.role.is_text_editable() {
-                Some(node.text.clone())
-            } else if matches!(node.role, SemanticRole::Link | SemanticRole::Button) {
-                crate::view_tree::layout_modes::collect_visible_subtree_text(inner, node.id)
-                    .or_else(|| url.clone())
-            } else {
-                None
-            }
-        });
-    let value = (node.role.is_text_editable() || !node.text.is_empty()).then(|| node.text.clone());
-    let is_checked = matches!(
-        node.role,
-        SemanticRole::Checkbox | SemanticRole::RadioButton
-    )
-    .then_some(node.is_checked());
-    let (world_affine, eff_rect) = effective_node_world_matrix_and_rect(inner, node.id);
-    let bounds = transform_rect_aabb(world_affine, eff_rect);
-    let mut children = Vec::new();
-    for &c in &node.children {
-        collect_a11y_child_ids(inner, c, &mut children);
-    }
-    A11yNodeDescriptor {
-        id: A11yId::from(node.id).0,
-        role: node.role,
-        label,
-        value,
-        url,
-        is_checked,
-        is_secret: node.is_secret(),
-        is_disabled: node.is_disabled(),
-        bounds,
-        children,
     }
 }

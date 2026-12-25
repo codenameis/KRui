@@ -102,7 +102,7 @@ fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
             return false;
         }
         if let Ok(guard) = gate.lock() {
-            let _ = cv.wait_timeout(guard, Duration::from_millis(2));
+            drop(cv.wait_timeout(guard, Duration::from_millis(2)));
         }
     }
 }
@@ -186,7 +186,7 @@ fn tokio_async_command_drop_while_pending_and_not_send_on_done() {
         },
         |_| {},
     ));
-    let _ = tx1.send(77);
+    tx1.send(77).expect("send 77");
     assert!(wait_until(Duration::from_secs(2), || {
         cmd_drop.status.get_untracked() == AsyncStatus::Ready
             && orders.status.get_untracked() == AsyncStatus::Ready
@@ -337,8 +337,8 @@ fn temporary_event_scope_disposal_does_not_cancel_mount_scope_async_work() {
     });
     event_scope.dispose();
 
-    let _ = tx_q.send(333);
-    let _ = tx_c.send(444);
+    tx_q.send(333).expect("send 333");
+    tx_c.send(444).expect("send 444");
     assert!(wait_until(Duration::from_secs(2), || {
         query.status.get_untracked() == AsyncStatus::Ready
             && cmd.status.get_untracked() == AsyncStatus::Ready
@@ -365,7 +365,7 @@ fn temporary_event_scope_disposal_does_not_cancel_mount_scope_async_work() {
     ));
 
     mount_scope.dispose();
-    let _ = tx_late.send(999);
+    let _sent = tx_late.send(999);
     assert!(wait_until(Duration::from_secs(2), || {
         drop_q.load(Ordering::Acquire) && drop_c.load(Ordering::Acquire)
     }));
@@ -450,7 +450,7 @@ fn tokio_drop_while_pending_rejects_overlap_until_ui_drain_commits() {
         ready: Arc::clone(&worker_finished),
     };
     assert!(cmd.execute(fut));
-    let _ = tx.send(41);
+    tx.send(41).expect("send 41");
 
     let guard = worker_finished
         .0
@@ -509,7 +509,7 @@ fn tokio_async_subscription_bounds_drain_per_tick_and_continues() {
             "subscription drain timed out"
         );
         if let Ok(guard) = gate.lock() {
-            let _ = cv.wait_timeout(guard, Duration::from_millis(1));
+            drop(cv.wait_timeout(guard, Duration::from_millis(1)));
         }
     }
     assert!(max_per_tick <= 256);
@@ -539,4 +539,46 @@ fn tokio_async_watch_delivers_batched_updates() {
     }));
     assert_eq!(watch.value.get_untracked(), 20);
     scope.dispose();
+}
+
+#[test]
+fn paused_scope_interval_skips_background_wakes_until_resumed() {
+    use krui_signals::{spawn_tokio_interval, ReactiveSession, UiWaker};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct CountingWaker(AtomicUsize);
+    impl UiWaker for CountingWaker {
+        fn wake(&self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    let sess = ReactiveSession::new();
+    let waker = Arc::new(CountingWaker(AtomicUsize::new(0)));
+    sess.set_ui_waker(Some(waker.clone()));
+    sess.enter(|| {
+        let scope = Scope::new();
+        scope.set_paused(true);
+        let ticks = Rc::new(std::cell::Cell::new(0_u32));
+        let ticks_c = Rc::clone(&ticks);
+        let _handle = scope.run(|| {
+            spawn_tokio_interval(Duration::from_millis(5), move || {
+                ticks_c.set(ticks_c.get() + 1);
+            })
+        });
+        let gate = std::sync::Mutex::new(());
+        let cv = std::sync::Condvar::new();
+        if let Ok(guard) = gate.lock() {
+            drop(cv.wait_timeout(guard, Duration::from_millis(40)));
+        }
+        assert_eq!(
+            waker.0.load(Ordering::SeqCst),
+            0,
+            "paused scope interval must not wake UI loop"
+        );
+        scope.set_paused(false);
+        assert!(wait_until(Duration::from_secs(2), || {
+            waker.0.load(Ordering::SeqCst) > 0 && ticks.get() > 0
+        }));
+        scope.dispose();
+    });
 }

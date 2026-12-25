@@ -1,18 +1,65 @@
 //! W3C CSS Easing Functions Level 1 & Level 2 (`ease*`, `cubic-bezier()`, `steps()`, `linear()`).
 
-use crate::transition_lerp::solve_cubic_bezier;
+mod sample;
+
+pub use sample::{lerp_f32, solve_cubic_bezier};
+use sample::{normalize_linear_stops, sample_linear_stops, sample_steps};
+use std::collections::HashMap;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock, RwLock};
 
-static LINEAR_STOP_REGISTRY: OnceLock<RwLock<Vec<Arc<[LinearStop]>>>> = OnceLock::new();
+const MAX_INTERNED_LINEAR_CURVES: usize = 4_096;
 
-fn linear_registry() -> &'static RwLock<Vec<Arc<[LinearStop]>>> {
-    LINEAR_STOP_REGISTRY.get_or_init(|| RwLock::new(Vec::new()))
+struct LinearStopPool {
+    entries: Vec<Arc<[LinearStop]>>,
+    buckets: HashMap<u64, Vec<u32>>,
+}
+
+static LINEAR_STOP_REGISTRY: OnceLock<RwLock<LinearStopPool>> = OnceLock::new();
+
+fn linear_registry() -> &'static RwLock<LinearStopPool> {
+    LINEAR_STOP_REGISTRY.get_or_init(|| {
+        RwLock::new(LinearStopPool {
+            entries: Vec::new(),
+            buckets: HashMap::new(),
+        })
+    })
+}
+
+#[inline]
+fn canon_f32(v: f32) -> f32 {
+    if v == 0.0 {
+        0.0
+    } else {
+        v
+    }
+}
+
+#[inline]
+fn canon_f32_bits(v: f32) -> u32 {
+    canon_f32(v).to_bits()
+}
+
+fn hash_linear_stops(stops: &[LinearStop]) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    stops.len().hash(&mut h);
+    for st in stops {
+        canon_f32_bits(st.t).hash(&mut h);
+        canon_f32_bits(st.y).hash(&mut h);
+    }
+    h.finish()
+}
+
+fn stops_bit_eq(a: &[LinearStop], b: &[LinearStop]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b.iter()).all(|(x, y)| {
+            canon_f32_bits(x.t) == canon_f32_bits(y.t) && canon_f32_bits(x.y) == canon_f32_bits(y.y)
+        })
 }
 
 /// Step-position keyword for CSS `steps(<integer>, <step-position>?)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum StepPosition {
     /// Step occurs at interval start (`start` / `jump-start`).
     JumpStart,
@@ -25,8 +72,7 @@ pub enum StepPosition {
 }
 
 /// Single normalized `(input_progress, output_progress)` stop in a CSS `linear()` curve.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug)]
 pub struct LinearStop {
     /// Input progress value (normally `0.0..=1.0`, explicit percentages may lie outside).
     pub t: f32,
@@ -34,10 +80,18 @@ pub struct LinearStop {
     pub y: f32,
 }
 
+impl PartialEq for LinearStop {
+    fn eq(&self, other: &Self) -> bool {
+        canon_f32_bits(self.t) == canon_f32_bits(other.t)
+            && canon_f32_bits(self.y) == canon_f32_bits(other.y)
+    }
+}
+impl Eq for LinearStop {}
+
 /// Copyable reference to CSS `linear(...)` piecewise linear stops.
 #[derive(Clone, Copy)]
 pub enum LinearCurveRef {
-    /// Compile-time static slice emitted by `krui-macros`.
+    /// Compile-time static slice reference.
     Static(&'static [LinearStop]),
     /// Runtime-interned stop slice stored in a process-wide registry without leaking.
     Interned(u32),
@@ -51,19 +105,48 @@ impl LinearCurveRef {
     }
 
     /// Interns a normalized stop list in the runtime registry (deduplicated by float bit patterns).
-    pub fn intern(stops: Vec<LinearStop>) -> Self {
-        let mut reg = linear_registry().write().unwrap_or_else(|e| e.into_inner());
-        if let Some((idx, _)) = reg.iter().enumerate().find(|(_, existing)| {
-            existing.len() == stops.len()
-                && existing
-                    .iter()
-                    .zip(stops.iter())
-                    .all(|(a, b)| a.t.to_bits() == b.t.to_bits() && a.y.to_bits() == b.y.to_bits())
-        }) {
-            return Self::Interned(idx as u32);
+    pub fn intern(mut stops: Vec<LinearStop>) -> Self {
+        if stops.is_empty() {
+            return Self::Static(&[]);
         }
-        let idx = reg.len() as u32;
-        reg.push(Arc::from(stops));
+        for st in &mut stops {
+            st.t = canon_f32(st.t);
+            st.y = canon_f32(st.y);
+        }
+        let hash = hash_linear_stops(&stops);
+        if let Ok(read) = linear_registry().read() {
+            if let Some(bucket) = read.buckets.get(&hash) {
+                for &idx in bucket {
+                    if read
+                        .entries
+                        .get(idx as usize)
+                        .is_some_and(|e| stops_bit_eq(e.as_ref(), &stops))
+                    {
+                        return Self::Interned(idx);
+                    }
+                }
+            }
+        }
+        let mut reg = linear_registry().write().unwrap_or_else(|e| e.into_inner());
+        if let Some(bucket) = reg.buckets.get(&hash) {
+            for &idx in bucket {
+                if reg
+                    .entries
+                    .get(idx as usize)
+                    .is_some_and(|e| stops_bit_eq(e.as_ref(), &stops))
+                {
+                    return Self::Interned(idx);
+                }
+            }
+        }
+        if reg.entries.len() >= MAX_INTERNED_LINEAR_CURVES {
+            return Self::Static(&[]);
+        }
+        let Ok(idx) = u32::try_from(reg.entries.len()) else {
+            return Self::Static(&[]);
+        };
+        reg.entries.push(Arc::from(stops));
+        reg.buckets.entry(hash).or_default().push(idx);
         Self::Interned(idx)
     }
 
@@ -72,9 +155,16 @@ impl LinearCurveRef {
         match self {
             Self::Static(s) => f(s),
             Self::Interned(id) => {
-                let reg = linear_registry().read().unwrap_or_else(|e| e.into_inner());
-                let slice = reg.get(id as usize).map_or(&[][..], |arc| &arc[..]);
-                f(slice)
+                let arc = linear_registry()
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .entries
+                    .get(id as usize)
+                    .cloned();
+                match arc {
+                    Some(slice) => f(&slice),
+                    None => f(&[]),
+                }
             }
         }
     }
@@ -83,22 +173,23 @@ impl LinearCurveRef {
 impl PartialEq for LinearCurveRef {
     fn eq(&self, other: &Self) -> bool {
         match (*self, *other) {
-            (Self::Static(a), Self::Static(b)) => a == b,
+            (Self::Static(a), Self::Static(b)) => stops_bit_eq(a, b),
             (Self::Interned(a), Self::Interned(b)) if a == b => true,
             (Self::Interned(a), Self::Interned(b)) => {
                 let reg = linear_registry().read().unwrap_or_else(|e| e.into_inner());
-                let sa = reg.get(a as usize).map_or(&[][..], |arc| &arc[..]);
-                let sb = reg.get(b as usize).map_or(&[][..], |arc| &arc[..]);
-                sa == sb
+                let sa = reg.entries.get(a as usize).map_or(&[][..], |arc| &arc[..]);
+                let sb = reg.entries.get(b as usize).map_or(&[][..], |arc| &arc[..]);
+                stops_bit_eq(sa, sb)
             }
             (Self::Static(s), Self::Interned(id)) | (Self::Interned(id), Self::Static(s)) => {
                 let reg = linear_registry().read().unwrap_or_else(|e| e.into_inner());
-                let sb = reg.get(id as usize).map_or(&[][..], |arc| &arc[..]);
-                s == sb
+                let sb = reg.entries.get(id as usize).map_or(&[][..], |arc| &arc[..]);
+                stops_bit_eq(s, sb)
             }
         }
     }
 }
+impl Eq for LinearCurveRef {}
 
 impl fmt::Debug for LinearCurveRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -106,24 +197,8 @@ impl fmt::Debug for LinearCurveRef {
     }
 }
 
-#[cfg(feature = "preview")]
-impl serde::Serialize for LinearCurveRef {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.with_stops(|stops| stops.serialize(serializer))
-    }
-}
-
-#[cfg(feature = "preview")]
-impl<'de> serde::Deserialize<'de> for LinearCurveRef {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let stops = Vec::<LinearStop>::deserialize(deserializer)?;
-        Ok(Self::intern(stops))
-    }
-}
-
 /// W3C CSS easing / timing function (`transition-timing-function`, `animation-timing-function`).
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, Default)]
 pub enum TransitionCurve {
     /// CSS `linear` (`(0,0) -> (1,1)`).
     Linear,
@@ -144,7 +219,84 @@ pub enum TransitionCurve {
     LinearStops(LinearCurveRef),
 }
 
+impl PartialEq for TransitionCurve {
+    fn eq(&self, other: &Self) -> bool {
+        match (*self, *other) {
+            (Self::Linear, Self::Linear)
+            | (Self::Ease, Self::Ease)
+            | (Self::EaseIn, Self::EaseIn)
+            | (Self::EaseOut, Self::EaseOut)
+            | (Self::EaseInOut, Self::EaseInOut) => true,
+            (
+                Self::CubicBezier {
+                    x1: ax1,
+                    y1: ay1,
+                    x2: ax2,
+                    y2: ay2,
+                },
+                Self::CubicBezier {
+                    x1: bx1,
+                    y1: by1,
+                    x2: bx2,
+                    y2: by2,
+                },
+            ) => {
+                canon_f32_bits(ax1) == canon_f32_bits(bx1)
+                    && canon_f32_bits(ay1) == canon_f32_bits(by1)
+                    && canon_f32_bits(ax2) == canon_f32_bits(bx2)
+                    && canon_f32_bits(ay2) == canon_f32_bits(by2)
+            }
+            (Self::Steps { count: ac, pos: ap }, Self::Steps { count: bc, pos: bp }) => {
+                ac == bc && ap == bp
+            }
+            (Self::LinearStops(a), Self::LinearStops(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+impl Eq for TransitionCurve {}
+
 impl TransitionCurve {
+    /// Writes a deterministic bit-level hash (including float `.to_bits()`) for intern-pool dedup.
+    pub fn hash_bits(self, state: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        match self {
+            Self::Linear => 0_u8.hash(state),
+            Self::Ease => 1_u8.hash(state),
+            Self::EaseIn => 2_u8.hash(state),
+            Self::EaseOut => 3_u8.hash(state),
+            Self::EaseInOut => 4_u8.hash(state),
+            Self::CubicBezier { x1, y1, x2, y2 } => {
+                5_u8.hash(state);
+                canon_f32_bits(x1).hash(state);
+                canon_f32_bits(y1).hash(state);
+                canon_f32_bits(x2).hash(state);
+                canon_f32_bits(y2).hash(state);
+            }
+            Self::Steps { count, pos } => {
+                6_u8.hash(state);
+                count.hash(state);
+                let p = match pos {
+                    StepPosition::JumpStart => 0_u8,
+                    StepPosition::JumpEnd => 1_u8,
+                    StepPosition::JumpNone => 2_u8,
+                    StepPosition::JumpBoth => 3_u8,
+                };
+                p.hash(state);
+            }
+            Self::LinearStops(curve_ref) => {
+                7_u8.hash(state);
+                curve_ref.with_stops(|stops| {
+                    stops.len().hash(state);
+                    for st in stops {
+                        canon_f32_bits(st.t).hash(state);
+                        canon_f32_bits(st.y).hash(state);
+                    }
+                });
+            }
+        }
+    }
+
     /// Constructs a `TransitionCurve::LinearStops` from compile-time static stops.
     #[inline]
     pub const fn linear_static(stops: &'static [LinearStop]) -> Self {
@@ -270,120 +422,4 @@ fn parse_linear_fn(inner: &str) -> Option<TransitionCurve> {
     }
     let stops = normalize_linear_stops(&mut raw_points);
     Some(TransitionCurve::LinearStops(LinearCurveRef::intern(stops)))
-}
-
-fn normalize_linear_stops(raw: &mut [(f32, Option<f32>)]) -> Vec<LinearStop> {
-    if raw[0].1.is_none() {
-        raw[0].1 = Some(0.0);
-    }
-    let mut max_in = raw[0].1.unwrap_or(0.0);
-    for (_, pos) in raw.iter_mut() {
-        if let Some(p) = pos {
-            if *p < max_in {
-                *p = max_in;
-            } else {
-                max_in = *p;
-            }
-        }
-    }
-    let last = raw.len() - 1;
-    if raw[last].1.is_none() {
-        raw[last].1 = Some(max_in.max(1.0));
-    }
-    let mut i = 0;
-    while i < raw.len() {
-        if raw[i].1.is_some() {
-            i += 1;
-            continue;
-        }
-        let prev_idx = i - 1;
-        let next_idx = ((i + 1)..raw.len())
-            .find(|&k| raw[k].1.is_some())
-            .unwrap_or(last);
-        let t0 = raw[prev_idx].1.unwrap_or(0.0);
-        let t1 = raw[next_idx].1.unwrap_or(1.0);
-        let span = (next_idx - prev_idx) as f32;
-        for (offset, slot) in raw[i..next_idx].iter_mut().enumerate() {
-            let frac = (i + offset - prev_idx) as f32 / span;
-            slot.1 = Some(t0 + (t1 - t0) * frac);
-        }
-        i = next_idx + 1;
-    }
-    raw.iter()
-        .map(|(y, t)| LinearStop {
-            t: t.unwrap_or(0.0),
-            y: *y,
-        })
-        .collect()
-}
-
-fn sample_steps(count: u16, pos: StepPosition, t: f32, before: bool) -> f32 {
-    let n = f64::from(count);
-    let prod = f64::from(t) * n;
-    let mut step = prod.floor() as i32;
-    if matches!(pos, StepPosition::JumpStart | StepPosition::JumpBoth) {
-        step += 1;
-    }
-    if before && (prod - prod.round()).abs() < 1e-6 {
-        step -= 1;
-    }
-    if t >= 0.0 && step < 0 {
-        step = 0;
-    }
-    let jumps = match pos {
-        StepPosition::JumpStart | StepPosition::JumpEnd => i32::from(count),
-        StepPosition::JumpNone => i32::from(count) - 1,
-        StepPosition::JumpBoth => i32::from(count) + 1,
-    };
-    if t <= 1.0 && step > jumps {
-        step = jumps;
-    }
-    let denom = match pos {
-        StepPosition::JumpStart | StepPosition::JumpEnd => n,
-        StepPosition::JumpNone => f64::from(count - 1).max(1.0),
-        StepPosition::JumpBoth => n + 1.0,
-    };
-    (f64::from(step) / denom) as f32
-}
-
-fn sample_linear_stops(stops: &[LinearStop], x: f32, before: bool) -> f32 {
-    if stops.is_empty() {
-        return x;
-    }
-    if stops.len() == 1 {
-        return stops[0].y;
-    }
-    if x < stops[0].t {
-        let dx = stops[1].t - stops[0].t;
-        return if dx.abs() > 1e-6 {
-            stops[0].y + (stops[1].y - stops[0].y) * ((x - stops[0].t) / dx)
-        } else {
-            stops[0].y
-        };
-    }
-    let last = stops.len() - 1;
-    if x > stops[last].t {
-        let dx = stops[last].t - stops[last - 1].t;
-        return if dx.abs() > 1e-6 {
-            stops[last].y + (stops[last].y - stops[last - 1].y) * ((x - stops[last].t) / dx)
-        } else {
-            stops[last].y
-        };
-    }
-    if before {
-        if let Some(first_eq) = stops.iter().position(|s| (s.t - x).abs() <= 1e-6) {
-            return stops[first_eq].y;
-        }
-    }
-    let a = stops.iter().rposition(|s| s.t <= x).unwrap_or(0);
-    if a == last {
-        return stops[last].y;
-    }
-    let b = a + 1;
-    let dx = stops[b].t - stops[a].t;
-    if dx.abs() <= 1e-6 {
-        stops[a].y
-    } else {
-        stops[a].y + (stops[b].y - stops[a].y) * ((x - stops[a].t) / dx)
-    }
 }

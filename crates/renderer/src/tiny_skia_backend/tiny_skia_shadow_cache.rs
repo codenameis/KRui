@@ -27,6 +27,7 @@ struct CachedShadowEntry {
     ry_px: f32,
     inner_x: i32,
     inner_y: i32,
+    last_tick: u64,
     pixmap: tiny_skia::Pixmap,
 }
 
@@ -34,6 +35,7 @@ struct CachedShadowEntry {
 #[derive(Default)]
 pub(super) struct ShadowPatchCache {
     entries: Vec<CachedShadowEntry>,
+    tick: u64,
 }
 
 impl ShadowPatchCache {
@@ -54,10 +56,10 @@ impl ShadowPatchCache {
         let Some((key, rx_px, ry_px, pw, ph)) = build_key_and_metrics(ctx, sh) else {
             return false;
         };
+        self.tick = self.tick.wrapping_add(1);
         let idx = if let Some(pos) = self.entries.iter().position(|e| e.key == key) {
-            let hit = self.entries.remove(pos);
-            self.entries.push(hit);
-            self.entries.len() - 1
+            self.entries[pos].last_tick = self.tick;
+            pos
         } else {
             let Some((patch, inner_x, inner_y)) =
                 rasterize_shadow_patch(ctx, sh, (rx_px, ry_px), (pw, ph))
@@ -65,7 +67,14 @@ impl ShadowPatchCache {
                 return false;
             };
             if self.entries.len() >= MAX_SHADOW_CACHE_ENTRIES {
-                self.entries.remove(0);
+                if let Some((victim, _)) = self
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, e)| e.last_tick)
+                {
+                    drop(self.entries.swap_remove(victim));
+                }
             }
             self.entries.push(CachedShadowEntry {
                 key,
@@ -73,6 +82,7 @@ impl ShadowPatchCache {
                 ry_px,
                 inner_x,
                 inner_y,
+                last_tick: self.tick,
                 pixmap: patch,
             });
             self.entries.len() - 1
@@ -166,18 +176,14 @@ fn rasterize_shadow_patch(
             let lx = (px as f32 + 0.5 - rx_px) / sx;
             let cov = if sh.inset {
                 eval_inset_shadow_cov(
-                    lx,
-                    ly,
-                    hw,
-                    hh,
+                    (lx, ly),
+                    (hw, hh),
                     ctx.corner_radii,
-                    ctx.border_width,
+                    (ctx.border_width, blur, aa),
                     sh,
-                    blur,
-                    aa,
                 )
             } else {
-                eval_outer_shadow_cov(lx, ly, hw, hh, ctx.corner_radii, sh, blur, aa)
+                eval_outer_shadow_cov((lx, ly), (hw, hh), ctx.corner_radii, sh, (blur, aa))
             };
             let a = base_a * cov;
             if a > (0.5 / 255.0) {

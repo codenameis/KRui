@@ -18,18 +18,10 @@ use lyon_tessellation::{
 const SOLID_WHITE_UV: [f32; 2] = [1.5 / ATLAS_SIZE as f32, 1.5 / ATLAS_SIZE as f32];
 const CIRCLE_KAPPA: f32 = 0.552_284_8;
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
 pub(crate) fn tessellate_canvas_cmd(
     cmd: &CanvasCommand,
-    phys_tx: Affine2,
-    opacity: f32,
-    phys_w: f32,
-    phys_h: f32,
-    fill_tess: &mut FillTessellator,
-    stroke_tess: &mut StrokeTessellator,
+    (phys_tx, opacity, phys_w, phys_h): (Affine2, f32, f32, f32),
+    (fill_tess, stroke_tess): (&mut FillTessellator, &mut StrokeTessellator),
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
     match *cmd {
@@ -41,12 +33,8 @@ pub(crate) fn tessellate_canvas_cmd(
         } => {
             crate::tessellate_canvas_grad::tessellate_canvas_gradient_fill(
                 segments,
-                fill_rule,
-                gradient,
-                alpha,
-                phys_tx,
-                opacity,
-                (phys_w, phys_h),
+                (fill_rule, gradient, alpha),
+                (phys_tx, opacity, (phys_w, phys_h)),
                 fill_tess,
                 mesh,
             );
@@ -129,9 +117,7 @@ fn tessellate_aa_canvas_stroke(
         let phys_path = build_canvas_cmd_path(cmd, phys_tx);
         tessellate_aa_hairline_stroke(
             &phys_path,
-            w_phys,
-            cap,
-            join,
+            (w_phys, cap, join),
             rgba,
             (phys_w, phys_h),
             stroke_tess,
@@ -263,15 +249,18 @@ pub(crate) fn tessellate_fill(
     tess: &mut FillTessellator,
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
-    let _ = tess.tessellate_path(
-        path,
-        &FillOptions::non_zero(),
-        &mut BuffersBuilder::new(mesh, |vertex: FillVertex| GpuVertex {
-            position: to_ndc(vertex.position().x, vertex.position().y, vw, vh),
-            uv: SOLID_WHITE_UV,
-            color,
-        }),
-    );
+    if tess
+        .tessellate_path(
+            path,
+            &FillOptions::non_zero(),
+            &mut BuffersBuilder::new(mesh, |vertex: FillVertex| GpuVertex {
+                position: to_ndc(vertex.position().x, vertex.position().y, vw, vh),
+                uv: SOLID_WHITE_UV,
+                color,
+            }),
+        )
+        .is_err()
+    {}
 }
 
 pub(crate) fn tessellate_stroke(
@@ -282,15 +271,18 @@ pub(crate) fn tessellate_stroke(
     tess: &mut StrokeTessellator,
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
-    let _ = tess.tessellate_path(
-        path,
-        &StrokeOptions::default().with_line_width(line_width),
-        &mut BuffersBuilder::new(mesh, |vertex: StrokeVertex| GpuVertex {
-            position: to_ndc(vertex.position().x, vertex.position().y, vw, vh),
-            uv: SOLID_WHITE_UV,
-            color,
-        }),
-    );
+    if tess
+        .tessellate_path(
+            path,
+            &StrokeOptions::default().with_line_width(line_width),
+            &mut BuffersBuilder::new(mesh, |vertex: StrokeVertex| GpuVertex {
+                position: to_ndc(vertex.position().x, vertex.position().y, vw, vh),
+                uv: SOLID_WHITE_UV,
+                color,
+            }),
+        )
+        .is_err()
+    {}
 }
 
 pub(crate) fn push_transformed_textured_quad(

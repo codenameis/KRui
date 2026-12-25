@@ -12,6 +12,7 @@ pub(super) fn apply_vars_only_shortcut(
     old_opt: Option<&Rc<ComputedNodeStyle>>,
     parent_style: Option<&Rc<ComputedNodeStyle>>,
     vars_only_cache: &mut HashMap<(usize, usize), Rc<ComputedNodeStyle>>,
+    interner: &mut super::interner::ComputedStyleInterner,
 ) -> Option<Rc<ComputedNodeStyle>> {
     let old = old_opt?;
     let Some(parent) = parent_style else {
@@ -29,7 +30,7 @@ pub(super) fn apply_vars_only_shortcut(
     }
     let mut cloned = (**old).clone();
     cloned.inherited.custom_props = Rc::clone(&parent.inherited.custom_props);
-    let rc = Rc::new(cloned);
+    let rc = interner.intern(cloned);
     vars_only_cache.insert(key, Rc::clone(&rc));
     Some(rc)
 }
@@ -165,7 +166,7 @@ mod tests {
             node: plain,
             classes: vec!["plain".to_string()],
         });
-        let _ = eng.restyle();
+        drop(eng.restyle());
         (eng, card, plain, html)
     }
 
@@ -198,7 +199,7 @@ mod tests {
             ":root { --bg: #0f172a; }\n.card { background: var(--bg); }\n.plain { padding: 14px; }";
         let (mut eng, _card, plain, _) = build_theme_tree(css_a);
         eng.replace_author_stylesheets_batch(&[css_b]);
-        let _ = eng.restyle();
+        drop(eng.restyle());
         assert_eq!(eng.layout_style(plain).unwrap().padding.left, 14.0);
     }
 
@@ -212,7 +213,7 @@ mod tests {
         assert!(!eng.set_subtree_quarantined(card, true));
 
         eng.replace_author_stylesheets_batch(&[css_b]);
-        let _ = eng.restyle();
+        drop(eng.restyle());
         assert_eq!(
             eng.paint_style(card)
                 .expect("quarantined paint")

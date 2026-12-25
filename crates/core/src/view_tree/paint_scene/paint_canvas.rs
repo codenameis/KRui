@@ -6,7 +6,9 @@ use crate::scene::{
 };
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::content_box::content_box_rect;
-use crate::view_tree::controls::emit_control_indicator_primitives;
+use crate::view_tree::controls::{
+    emit_control_indicator_primitives, ControlIndicatorCtx, IndicatorLayer,
+};
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, BoxShadow, Color, LayoutStyle, PaintStyle};
@@ -74,22 +76,40 @@ pub(crate) fn emit_node_canvas_primitives(
     );
 }
 
+pub(crate) struct NodeMediaEmitSpec<'a> {
+    pub(crate) node_id: NodeId,
+    pub(crate) layout: &'a LayoutStyle,
+    pub(crate) world_rect: LayoutRect,
+    pub(crate) clip: ClipState,
+    pub(crate) transform: Affine2,
+    pub(crate) opacity: f32,
+    pub(crate) eff_paint: &'a PaintStyle,
+}
+
+struct NodeSvgEmitSpec {
+    node_id: NodeId,
+    content_box: LayoutRect,
+    clip: ClipState,
+    transform: Affine2,
+    opacity: f32,
+    fg: Color,
+}
+
 /// Emits `DrawPrimitive::Image` and/or `DrawPrimitive::CanvasBatch` for `<img>`, `ExternalTexture`, and `<svg>`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
 pub(crate) fn emit_node_media_primitives(
     inner: &mut ViewTreeInner,
-    node_id: NodeId,
-    layout: &LayoutStyle,
-    world_rect: LayoutRect,
-    clip: ClipState,
-    tf: Affine2,
-    op: f32,
-    eff_paint: &PaintStyle,
+    spec: NodeMediaEmitSpec<'_>,
     scene: &mut PaintScene,
 ) {
+    let NodeMediaEmitSpec {
+        node_id,
+        layout,
+        world_rect,
+        clip,
+        transform: tf,
+        opacity: op,
+        eff_paint,
+    } = spec;
     let content_box = content_box_rect(world_rect, layout);
     if content_box.width <= 0.0 || content_box.height <= 0.0 {
         return;
@@ -115,30 +135,31 @@ pub(crate) fn emit_node_media_primitives(
     }
     emit_node_svg_commands(
         inner,
-        node_id,
-        content_box,
-        clip,
-        tf,
-        op,
-        eff_paint.text_color,
+        NodeSvgEmitSpec {
+            node_id,
+            content_box,
+            clip,
+            transform: tf,
+            opacity: op,
+            fg: eff_paint.text_color,
+        },
         scene,
     );
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
 fn emit_node_svg_commands(
     inner: &mut ViewTreeInner,
-    node_id: NodeId,
-    content_box: LayoutRect,
-    clip: ClipState,
-    tf: Affine2,
-    op: f32,
-    fg: Color,
+    spec: NodeSvgEmitSpec,
     scene: &mut PaintScene,
 ) {
+    let NodeSvgEmitSpec {
+        node_id,
+        content_box,
+        clip,
+        transform: tf,
+        opacity: op,
+        fg,
+    } = spec;
     let commands = {
         let Some(media) = inner.dom.media_mut(node_id) else {
             return;
@@ -230,23 +251,29 @@ pub(super) fn emit_node_indicator_or_canvas_primitives(
     emit_control_indicator_primitives(
         inner,
         f.node_id,
-        f.world_rect,
-        &f.layout,
-        f.clip,
-        f.effective_transform,
-        f.effective_opacity,
-        &f.effective_paint,
+        ControlIndicatorCtx {
+            world_rect: f.world_rect,
+            layout: &f.layout,
+            layer: IndicatorLayer {
+                clip: f.clip,
+                transform: f.effective_transform,
+                opacity: f.effective_opacity,
+            },
+            paint: &f.effective_paint,
+        },
         scene,
     );
     emit_node_media_primitives(
         inner,
-        f.node_id,
-        &f.layout,
-        f.world_rect,
-        f.clip,
-        f.effective_transform,
-        f.effective_opacity,
-        &f.effective_paint,
+        NodeMediaEmitSpec {
+            node_id: f.node_id,
+            layout: &f.layout,
+            world_rect: f.world_rect,
+            clip: f.clip,
+            transform: f.effective_transform,
+            opacity: f.effective_opacity,
+            eff_paint: &f.effective_paint,
+        },
         scene,
     );
     if is_canvas {

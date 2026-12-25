@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct CustomProfile {
     title: String,
     tags: Vec<String>,
@@ -283,6 +283,36 @@ fn ui_waker_wakes_across_threads_and_clears_cleanly() {
 }
 
 #[test]
+fn disposed_non_default_custom_signal_get_does_not_panic() {
+    struct DropProbe(Arc<AtomicUsize>);
+    impl Drop for DropProbe {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    struct DefaultToken(&'static str);
+
+    let drops = Arc::new(AtomicUsize::new(0));
+    let scope = Scope::new();
+    let (probe_sig, tok_sig) = scope.run(|| {
+        let p = Signal::new(DropProbe(drops.clone()));
+        let t = Signal::new(DefaultToken("initial-sample"));
+        t.set(DefaultToken("updated"));
+        (p, t)
+    });
+    assert_eq!(drops.load(Ordering::SeqCst), 0);
+    scope.dispose();
+    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert!(!probe_sig.is_alive() && probe_sig.try_with(|_| ()).is_none());
+    assert_eq!(debug_stats().retained_disposed_fallbacks, 0);
+    assert_eq!(
+        (tok_sig.try_get(), tok_sig.get()),
+        (None, DefaultToken::default())
+    );
+}
+
+#[test]
 fn multi_session_isolation_prevents_waker_override_and_cross_aliasing() {
     let sess_a = ReactiveSession::new();
     let sess_b = ReactiveSession::new();
@@ -316,7 +346,7 @@ fn multi_session_isolation_prevents_waker_override_and_cross_aliasing() {
 #[test]
 fn signal_update_mutates_in_place_without_cloning_and_recovers_on_panic() {
     reset_reactive_runtime();
-    #[derive(Debug)]
+    #[derive(Debug, Default)]
     struct NoisyClone {
         value: i32,
         clones: Arc<AtomicUsize>,
@@ -400,10 +430,12 @@ fn tokio_task_and_stream_deliver_on_session_ui_thread() {
             break;
         }
         if let Ok(guard) = waker.gate.0.lock() {
-            let _ = waker
-                .gate
-                .1
-                .wait_timeout(guard, std::time::Duration::from_millis(5));
+            drop(
+                waker
+                    .gate
+                    .1
+                    .wait_timeout(guard, std::time::Duration::from_millis(5)),
+            );
         }
     }
 
@@ -429,13 +461,13 @@ fn scope_disposal_aborts_in_flight_tokio_task_cleanly() {
             impl Drop for DropMark {
                 fn drop(&mut self) {
                     self.0.fetch_add(1, Ordering::SeqCst);
-                    let _ = self.1.try_send(());
+                    let _sent = self.1.try_send(());
                 }
             }
             let _h = spawn_tokio_task(
                 async move {
                     let _mark = DropMark(aborted_bg, aborted_tx);
-                    let _ = started_tx.send(());
+                    let _started = started_tx.send(());
                     tokio::time::sleep(std::time::Duration::from_secs(10)).await;
                 },
                 |_| {},
@@ -445,7 +477,9 @@ fn scope_disposal_aborts_in_flight_tokio_task_cleanly() {
     });
     started_rx.recv().expect("task should start running");
     sess.enter(|| cancel_scope.dispose());
-    let _ = aborted_rx.recv_timeout(std::time::Duration::from_secs(2));
+    aborted_rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .expect("task abort drop signal");
     assert_eq!(aborted.load(Ordering::SeqCst), 1);
 }
 
@@ -550,24 +584,4 @@ fn signal_read_signal_and_computed_live_and_disposed_display_debug() {
     assert!(format!("{ro:?}").contains("disposed"));
     assert!(format!("{comp:?}").contains("disposed"));
     assert!(format!("{status_sig:?}").contains("disposed"));
-}
-
-#[test]
-fn signal_read_signal_and_computed_try_with_returns_none_after_disposal() {
-    reset_reactive_runtime();
-    let scope = Scope::new();
-    let (sig, ro, comp, status_sig) = scope.run(|| {
-        let s = Signal::new(NoCloneDebugDisplay(42));
-        let r = s.read_only();
-        let c = Computed::new(|| 7_i32);
-        let st = Signal::new(AsyncStatus::Ready);
-        (s, r, c, st)
-    });
-
-    scope.dispose();
-    assert!(sig.try_with(|_| 1).is_none());
-    assert!(ro.try_with(|_| 1).is_none());
-    assert!(ro.try_with_untracked(|_| 1).is_none());
-    assert!(comp.try_with(|_| 1).is_none());
-    assert!(status_sig.try_with(|s| *s).is_none());
 }

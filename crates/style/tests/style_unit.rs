@@ -69,11 +69,12 @@ fn grid_track_list_box_shadow_and_inherited_props_work() {
         grid_template_rows: GridTrackList::repeat_fr(3, 1.0),
         ..LayoutStyle::default()
     };
-    assert_eq!(layout.grid_template_columns.as_slice().len(), 5);
-    assert_eq!(
-        layout.grid_template_rows.as_slice(),
-        &[GridTrack::Fr(1.0); 3]
-    );
+    layout
+        .grid_template_columns
+        .with_tracks(|t| assert_eq!(t.len(), 5));
+    layout
+        .grid_template_rows
+        .with_tracks(|t| assert_eq!(t, &[GridTrack::Fr(1.0); 3]));
 
     let shadow = BoxShadow {
         offset_x: 0.0,

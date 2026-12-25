@@ -1,38 +1,30 @@
 //! CSS Cascade 5/6 engine: selector/container/@layer/@scope resolution, `!important` reversal,
 //! `var()` substitution + IACVT fallback, two-pass context resolution, and flex/grid blockification.
 
+mod apply;
 mod context;
+mod inherit_copy;
 pub(super) mod reset;
 mod reverts;
 
-use context::{contains_var_call, matches_container_stack};
+use apply::{apply_pass1_decls, apply_pass2_decls, resolve_node_custom_props, ElementPassInput};
+use context::matches_container_stack;
 pub(crate) use context::{default_display_for_tag, find_ancestor_container_dims};
 pub(crate) use reverts::MatchedDecl;
-use reverts::{
-    build_rule_cascade_key, contains_attr_ascii, expand_content_attr, is_krui_bridge_custom_prop,
-    is_pass1_context_prop, resolve_cascade_reverts, CascadeKey,
-};
+use reverts::{build_rule_cascade_key, resolve_cascade_reverts, CascadeKey};
 
-use crate::atoms::{AtomId, AtomPool};
-use crate::calc_expr::CalcEvalCtx;
-use crate::color_parse::ColorCtx;
+use crate::atoms::AtomPool;
 use crate::computed_style::ComputedNodeStyle;
-use crate::custom_props::{
-    is_krui_pointer_var, resolve_custom_props, substitute_var_refs, substitute_var_refs_preserving,
-    CustomPropMap,
-};
+use crate::custom_props::CustomPropMap;
 use crate::dom::DomArena;
-use crate::prop_layout::apply_layout_prop;
 use crate::prop_paint::anim::{finalize_animation_longhands, finalize_transition_longhands};
-use crate::prop_paint::apply_paint_prop;
 use crate::prop_paint::borders::sync_border_colors_current_color;
-use crate::prop_text::apply_text_prop;
 use crate::rule_index::{IndexedRule, RawDeclaration, RuleIndex};
 use crate::selector_match::{match_complex_selector_cached, MatchCache};
 use crate::sheet_parse::parse_inline_declarations;
 use crate::{DeviceConfig, PseudoElementKind};
 use krui_style::DisplayMode;
-use reset::{apply_all_shorthand, is_inherited_property, reset_single_property};
+use reset::apply_all_shorthand;
 use smallvec::SmallVec;
 use std::rc::Rc;
 
@@ -174,8 +166,22 @@ pub(crate) fn build_computed_style(
         || find_ancestor_container_dims(env.dom, node_idx),
         |p| p.container_dims,
     );
+    let active_decls = if let Some(last_all_idx) = effective_decls
+        .iter()
+        .rposition(|d| d.name == "all" && reset::is_all_keyword(d.value.trim()))
+    {
+        let _ = apply_all_shorthand(
+            effective_decls[last_all_idx].value.trim(),
+            default_display,
+            parent_style,
+            &mut style,
+        );
+        &effective_decls[last_all_idx + 1..]
+    } else {
+        effective_decls
+    };
     let pass_in = ElementPassInput {
-        decls: effective_decls,
+        decls: active_decls,
         parent_font_sz,
         container_dims,
         default_display,
@@ -193,11 +199,13 @@ pub(crate) fn build_computed_style(
     sync_border_colors_current_color(&mut style);
     style.paint.sync_computed_border_width();
     style.layout.border_style_mask = style.paint.border_style_mask;
-    if let (Some(rg), Some((sx, sy))) =
-        (&mut style.paint.radial_gradient, style.paint.bg_size_scale)
-    {
-        rg.size_scale_x = sx;
-        rg.size_scale_y = sy;
+    if style.paint.bg_size_px_mask == 0 {
+        if let (Some(rg), Some((sx, sy))) =
+            (&mut style.paint.radial_gradient, style.paint.bg_size_scale)
+        {
+            rg.size_scale_x = sx;
+            rg.size_scale_y = sy;
+        }
     }
     finalize_transition_longhands(&mut style);
     finalize_animation_longhands(&mut style);
@@ -304,234 +312,4 @@ where
     let effective = resolve_cascade_reverts(all_decls);
     matched_rule_keys.sort_unstable();
     (matched_rule_keys, effective)
-}
-
-struct ElementPassInput<'a> {
-    decls: &'a [MatchedDecl<'a>],
-    parent_font_sz: f32,
-    container_dims: (Option<f32>, Option<f32>),
-    default_display: DisplayMode,
-    parent_style: Option<&'a ComputedNodeStyle>,
-    slot_attrs: &'a [(AtomId, String)],
-}
-
-fn resolve_node_custom_props(
-    decls: &[MatchedDecl<'_>],
-    env: &CascadeEnv<'_>,
-    parent_style: Option<&ComputedNodeStyle>,
-) -> Rc<CustomPropMap> {
-    let mut local_custom: SmallVec<[(&str, &str); 8]> = SmallVec::new();
-    for d in decls {
-        if d.name.starts_with("--") {
-            local_custom.push((d.name, d.value));
-        }
-    }
-    resolve_custom_props(
-        parent_style.map(|p| &p.inherited.custom_props),
-        &env.rules.properties,
-        &local_custom,
-        env.empty_custom_props,
-    )
-}
-
-fn apply_pass1_decls(
-    input: &ElementPassInput<'_>,
-    env: &CascadeEnv<'_>,
-    atoms: &mut AtomPool,
-    style: &mut ComputedNodeStyle,
-) {
-    let base_calc_ctx = CalcEvalCtx {
-        em_px: input.parent_font_sz,
-        rem_px: env.root_font_size_px,
-        vw_px: env.cfg.viewport_width,
-        vh_px: env.cfg.viewport_height,
-        container_w_px: input.container_dims.0,
-        container_h_px: input.container_dims.1,
-    };
-    let custom_props = Rc::clone(&style.inherited.custom_props);
-    for d in input.decls {
-        if d.name == "all" {
-            let _ = apply_all_shorthand(
-                d.value.trim(),
-                input.default_display,
-                input.parent_style,
-                style,
-            );
-        } else if is_pass1_context_prop(d.name) {
-            let eff_cs = style.inherited.color_scheme.unwrap_or(env.cfg.color_scheme);
-            let col_ctx = ColorCtx {
-                current_color: style.paint.text_color,
-                color_scheme: eff_cs,
-            };
-            let ctx = DeclApplyCtx {
-                custom_props: &custom_props,
-                parent_font_sz: input.parent_font_sz,
-                calc_ctx: base_calc_ctx,
-                color_ctx: col_ctx,
-                default_display: input.default_display,
-                parent_style: input.parent_style,
-                slot_attrs: input.slot_attrs,
-            };
-            apply_standard_decl(d.name, d.value, &ctx, atoms, style);
-        }
-    }
-}
-
-fn apply_pass2_decls(
-    input: &ElementPassInput<'_>,
-    env: &CascadeEnv<'_>,
-    atoms: &mut AtomPool,
-    style: &mut ComputedNodeStyle,
-) {
-    let elem_calc_ctx = CalcEvalCtx {
-        em_px: style.text.font_size,
-        rem_px: env.root_font_size_px,
-        vw_px: env.cfg.viewport_width,
-        vh_px: env.cfg.viewport_height,
-        container_w_px: input.container_dims.0,
-        container_h_px: input.container_dims.1,
-    };
-    let eff_cs = style.inherited.color_scheme.unwrap_or(env.cfg.color_scheme);
-    let elem_color_ctx = ColorCtx {
-        current_color: style.paint.text_color,
-        color_scheme: eff_cs,
-    };
-    let custom_snapshot = Rc::clone(&style.inherited.custom_props);
-    let pass2_ctx = DeclApplyCtx {
-        custom_props: &custom_snapshot,
-        parent_font_sz: input.parent_font_sz,
-        calc_ctx: elem_calc_ctx,
-        color_ctx: elem_color_ctx,
-        default_display: input.default_display,
-        parent_style: input.parent_style,
-        slot_attrs: input.slot_attrs,
-    };
-    for d in input.decls {
-        if d.name == "all" {
-            let _ = apply_all_shorthand(
-                d.value.trim(),
-                input.default_display,
-                input.parent_style,
-                style,
-            );
-        } else if (!d.name.starts_with("--") && !is_pass1_context_prop(d.name))
-            || is_krui_bridge_custom_prop(d.name)
-        {
-            apply_standard_decl(d.name, d.value, &pass2_ctx, atoms, style);
-        }
-    }
-}
-
-struct DeclApplyCtx<'a> {
-    custom_props: &'a CustomPropMap,
-    parent_font_sz: f32,
-    calc_ctx: CalcEvalCtx,
-    color_ctx: ColorCtx,
-    default_display: DisplayMode,
-    parent_style: Option<&'a ComputedNodeStyle>,
-    slot_attrs: &'a [(AtomId, String)],
-}
-
-fn apply_standard_decl(
-    name: &str,
-    raw_value: &str,
-    ctx: &DeclApplyCtx<'_>,
-    atoms: &mut AtomPool,
-    style: &mut ComputedNodeStyle,
-) {
-    let trimmed = raw_value.trim();
-    if trimmed.eq_ignore_ascii_case("inherit") {
-        reset_single_property(name, true, ctx.default_display, ctx.parent_style, style);
-        return;
-    }
-    if trimmed.eq_ignore_ascii_case("initial") {
-        reset_single_property(name, false, ctx.default_display, ctx.parent_style, style);
-        return;
-    }
-    if trimmed.eq_ignore_ascii_case("unset")
-        || trimmed.eq_ignore_ascii_case("revert")
-        || trimmed.eq_ignore_ascii_case("revert-layer")
-    {
-        reset_single_property(
-            name,
-            is_inherited_property(name),
-            ctx.default_display,
-            ctx.parent_style,
-            style,
-        );
-        return;
-    }
-
-    let has_var = contains_var_call(trimmed);
-    let substituted_owned: String;
-    let effective_val = if has_var {
-        let Some(sub) = substitute_value_preserving_pointer(name, trimmed, ctx.custom_props) else {
-            reset_single_property(
-                name,
-                is_inherited_property(name),
-                ctx.default_display,
-                ctx.parent_style,
-                style,
-            );
-            return;
-        };
-        substituted_owned = sub;
-        let sub_tr = substituted_owned.trim();
-        if sub_tr.is_empty() {
-            reset_single_property(
-                name,
-                is_inherited_property(name),
-                ctx.default_display,
-                ctx.parent_style,
-                style,
-            );
-            return;
-        }
-        sub_tr
-    } else {
-        trimmed
-    };
-
-    let content_expanded;
-    let final_val = if name == "content" && contains_attr_ascii(effective_val) {
-        content_expanded = expand_content_attr(effective_val, ctx.slot_attrs, atoms);
-        content_expanded.as_str()
-    } else {
-        effective_val
-    };
-
-    let applied = apply_text_prop(
-        name,
-        final_val,
-        ctx.parent_font_sz,
-        ctx.calc_ctx,
-        ctx.color_ctx,
-        style,
-    ) || apply_paint_prop(name, final_val, ctx.calc_ctx, ctx.color_ctx, style)
-        || apply_layout_prop(name, final_val, ctx.calc_ctx, atoms, style);
-
-    if !applied && has_var {
-        reset_single_property(
-            name,
-            is_inherited_property(name),
-            ctx.default_display,
-            ctx.parent_style,
-            style,
-        );
-    }
-}
-
-fn substitute_value_preserving_pointer(
-    prop_name: &str,
-    raw: &str,
-    props: &CustomPropMap,
-) -> Option<String> {
-    let preserve_ptr = matches!(
-        prop_name,
-        "background" | "background-image" | "background-position"
-    ) && (raw.contains("--krui-pointer-") || raw.contains("--krui-hover-"));
-    if !preserve_ptr {
-        return substitute_var_refs(raw, props);
-    }
-    substitute_var_refs_preserving(raw, props, is_krui_pointer_var)
 }

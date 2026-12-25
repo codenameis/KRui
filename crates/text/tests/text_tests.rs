@@ -2,12 +2,57 @@
 
 #![forbid(unsafe_code)]
 
-use krui_style::{Color, FontFamilyStack};
+use krui_style::{FontFamilyStack, LineHeight, TextStyle};
 use krui_text::{
-    build_hollow_notdef_mask, notdef_warning_count, record_notdef_glyph_warning, TextEngine,
-    MAX_TEXT_CACHE_ENTRIES,
+    build_hollow_notdef_mask, notdef_warning_count, record_notdef_glyph_warning, ShapedTextLayout,
+    TextEngine, MAX_TEXT_CACHE_ENTRIES,
 };
 use std::sync::Arc;
+
+fn simple_style(
+    font_size: f32,
+    line_height: f32,
+    font_weight: u16,
+    font_family: FontFamilyStack,
+) -> TextStyle {
+    TextStyle {
+        font_size,
+        font_weight,
+        line_height: LineHeight::Factor(line_height),
+        font_family,
+        ..TextStyle::default()
+    }
+}
+
+fn shape_with_family(
+    engine: &mut TextEngine,
+    text: &str,
+    style: TextStyle,
+    max_width: Option<f32>,
+) -> ShapedTextLayout {
+    engine.shape_styled_text(text, &style, max_width, 1.0)
+}
+
+fn shape_default(
+    engine: &mut TextEngine,
+    text: &str,
+    font_size: f32,
+    line_height: f32,
+    font_weight: u16,
+    max_width: Option<f32>,
+) -> ShapedTextLayout {
+    shape_with_family(
+        engine,
+        text,
+        simple_style(
+            font_size,
+            line_height,
+            font_weight,
+            FontFamilyStack::FluentUI,
+        ),
+        max_width,
+    )
+}
 
 #[test]
 fn shapes_korean_cjk_rtl_and_emoji_graphemes_correctly() {
@@ -22,13 +67,10 @@ fn shapes_korean_cjk_rtl_and_emoji_graphemes_correctly() {
         FontFamilyStack::CosmicMono,
         custom_stack,
     ] {
-        let shaped = engine.shape_and_rasterize_with_family(
+        let shaped = shape_with_family(
+            &mut engine,
             sample,
-            18.0,
-            1.4,
-            600,
-            stack,
-            Color::WHITE,
+            simple_style(18.0, 1.4, 600, stack),
             Some(600.0),
         );
         assert!(shaped.has_cjk_or_hangul && shaped.has_rtl);
@@ -44,9 +86,8 @@ fn shapes_korean_cjk_rtl_and_emoji_graphemes_correctly() {
 #[test]
 fn color_change_reuses_shaped_cache_entry_and_alpha_masks() {
     let mut engine = TextEngine::new();
-    let white = engine.shape_and_rasterize("KRui 캐시", 16.0, 1.3, 500, Color::WHITE, None);
-    let red =
-        engine.shape_and_rasterize("KRui 캐시", 16.0, 1.3, 500, Color::rgb(239, 68, 68), None);
+    let white = shape_default(&mut engine, "KRui 캐시", 16.0, 1.3, 500, None);
+    let red = shape_default(&mut engine, "KRui 캐시", 16.0, 1.3, 500, None);
     assert_eq!(engine.cached_layout_count(), 1);
     assert!(Arc::ptr_eq(&white.glyphs, &red.glyphs));
     assert!(Arc::ptr_eq(
@@ -58,26 +99,25 @@ fn color_change_reuses_shaped_cache_entry_and_alpha_masks() {
 #[test]
 fn lru_eviction_preserves_frequently_used_entry_across_513_unique_inserts() {
     let mut engine = TextEngine::new();
-    let hot = engine.shape_and_rasterize("자주쓰는헤더", 16.0, 1.3, 500, Color::WHITE, None);
+    let hot = shape_default(&mut engine, "자주쓰는헤더", 16.0, 1.3, 500, None);
     for i in 0..MAX_TEXT_CACHE_ENTRIES {
-        let _ = engine.shape_and_rasterize(
+        drop(shape_default(
+            &mut engine,
             &format!("임시항목-{i}"),
             16.0,
             1.3,
             500,
-            Color::WHITE,
             None,
-        );
+        ));
         if i == MAX_TEXT_CACHE_ENTRIES / 2 {
             // Touch `"자주쓰는헤더"` so its LRU timestamp is refreshed!
-            let touched =
-                engine.shape_and_rasterize("자주쓰는헤더", 16.0, 1.3, 500, Color::WHITE, None);
+            let touched = shape_default(&mut engine, "자주쓰는헤더", 16.0, 1.3, 500, None);
             assert!(Arc::ptr_eq(&hot.glyphs, &touched.glyphs));
         }
     }
     assert_eq!(engine.cached_layout_count(), MAX_TEXT_CACHE_ENTRIES);
     // Because `"자주쓰는헤더"` was touched mid-way, `"임시항목-0"` was evicted instead of `"자주쓰는헤더"`!
-    let after = engine.shape_and_rasterize("자주쓰는헤더", 16.0, 1.3, 500, Color::WHITE, None);
+    let after = shape_default(&mut engine, "자주쓰는헤더", 16.0, 1.3, 500, None);
     assert!(
         Arc::ptr_eq(&hot.glyphs, &after.glyphs),
         "True LRU must keep recently touched entry in cache when capacity (512) is exceeded"
@@ -108,8 +148,7 @@ fn notdef_hollow_box_has_transparent_interior_and_visible_border_and_deduplicate
 #[test]
 fn strips_malicious_bidi_override_before_shaping() {
     let mut engine = TextEngine::new();
-    let shaped =
-        engine.shape_and_rasterize("safe\u{202E}txt.exe", 16.0, 1.2, 400, Color::WHITE, None);
+    let shaped = shape_default(&mut engine, "safe\u{202E}txt.exe", 16.0, 1.2, 400, None);
     assert_eq!(shaped.sanitized_text, "safetxt.exe");
 }
 
@@ -132,22 +171,16 @@ fn weight_500_mixed_korean_and_latin_never_falls_back_to_symbol_font() {
         custom_stack,
     ] {
         for label in labels {
-            let w400 = engine.shape_and_rasterize_with_family(
+            let w400 = shape_with_family(
+                &mut engine,
                 label,
-                12.0,
-                1.3,
-                400,
-                stack,
-                Color::WHITE,
+                simple_style(12.0, 1.3, 400, stack),
                 None,
             );
-            let w500 = engine.shape_and_rasterize_with_family(
+            let w500 = shape_with_family(
+                &mut engine,
                 label,
-                12.0,
-                1.3,
-                500,
-                stack,
-                Color::WHITE,
+                simple_style(12.0, 1.3, 500, stack),
                 None,
             );
             assert!(

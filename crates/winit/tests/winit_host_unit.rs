@@ -1,5 +1,6 @@
 //! Unit and headless integration tests for Step 4 (`krui-core` + `krui-winit`).
 
+#![cfg(test)]
 #![forbid(unsafe_code)]
 
 use krui_core::{
@@ -14,7 +15,8 @@ use krui_style::{
 };
 use krui_winit::{
     compute_window_idle_control_flow, key_info_from_logical_key, sync_ime_host_with_sink,
-    MultiWindowApp, RecordedImeOp, RecordedImeSink, WindowSpec, WinitImeStateCache,
+    AnimationActivity, InputFocusState, MultiWindowApp, PreviewWatcherState, RecordedImeOp,
+    RecordedImeSink, WindowFocusState, WindowIdleInput, WindowSpec, WinitImeStateCache,
     CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
 };
 use std::cell::Cell;
@@ -57,13 +59,14 @@ fn box_node(
     tree.create_compiled_node(
         parent,
         tag,
-        id.map(str::to_string),
-        None,
+        krui_core::ElementAttrs {
+            id: id.map(str::to_string),
+            aria_label: None,
+        },
         style,
-        is_btn,
-        is_inp,
-        false,
-        false,
+        krui_core::ElementRoleFlags::NONE
+            .with(krui_core::ElementRoleFlags::BUTTON, is_btn)
+            .with(krui_core::ElementRoleFlags::INPUT, is_inp),
     )
 }
 
@@ -79,7 +82,7 @@ fn assert_right_aligned_ime_and_overflow(tree: &mut ViewTree, rgt: krui_core::No
     );
 
     assert!(tree.dispatch_text_input("LongOverflowTextForScrollingCheck12345"));
-    let _ = tree.build_paint_scene(300, 200);
+    drop(tree.build_paint_scene(300, 200));
     let rgt_long = tree
         .focused_ime_cursor_area()
         .expect("right overflow ime area");
@@ -128,7 +131,7 @@ fn input_text_align_center_and_right_align_caret_and_ime_cursor_area() {
         aligned_input_style(200.0, 40.0, 10.0, TextAlign::Right),
         (false, true),
     );
-    let _ = tree.build_paint_scene(300, 200);
+    drop(tree.build_paint_scene(300, 200));
 
     assert!(tree.set_focus_to_node(cen));
     let cen_empty_area = tree
@@ -141,7 +144,7 @@ fn input_text_align_center_and_right_align_caret_and_ime_cursor_area() {
     );
 
     assert!(tree.dispatch_text_input("Hi"));
-    let _ = tree.build_paint_scene(300, 200);
+    drop(tree.build_paint_scene(300, 200));
     let cen_hi_area = tree.focused_ime_cursor_area().expect("center Hi ime area");
     assert!(
         cen_hi_area.x > cen_empty_area.x,
@@ -159,15 +162,14 @@ fn password_input_suppresses_ime_and_desktop_cursor_area() {
     let pw = tree.create_compiled_node(
         None,
         "input",
-        Some("pw".into()),
-        None,
+        krui_core::ElementAttrs {
+            id: Some("pw".into()),
+            aria_label: None,
+        },
         aligned_input_style(220.0, 40.0, 8.0, TextAlign::Left),
-        false,
-        true,
-        false,
-        true,
+        krui_core::ElementRoleFlags::INPUT.union(krui_core::ElementRoleFlags::SECRET),
     );
-    let _ = tree.build_paint_scene(300, 100);
+    drop(tree.build_paint_scene(300, 100));
     assert!(tree.set_focus_to_node(pw));
 
     let k = KeyInfo::Character {
@@ -191,8 +193,7 @@ fn password_input_suppresses_ime_and_desktop_cursor_area() {
         Mods::default(),
         &FocusState {
             is_input_focused: true,
-            has_ime_preedit: false,
-            is_ime_enabled: false,
+            ime: krui_core::ImeFocusMode::Disabled,
         },
     );
     assert_eq!(routed, KeyAction::Backspace);
@@ -241,48 +242,52 @@ fn window_idle_control_flow_stops_blink_on_blur_and_after_10s() {
     let now = Instant::now();
     assert_eq!(
         compute_window_idle_control_flow(
-            false,
-            false,
-            true,
-            true,
-            Duration::from_secs(2),
-            false,
+            WindowIdleInput {
+                animation: AnimationActivity::Idle,
+                input_focus: InputFocusState::Focused,
+                window_focus: WindowFocusState::Focused,
+                idle_since_input: Duration::from_secs(2),
+                preview_watcher: PreviewWatcherState::Inactive,
+            },
             now
         ),
         ControlFlow::WaitUntil(now + Duration::from_millis(500))
     );
     assert_eq!(
         compute_window_idle_control_flow(
-            false,
-            false,
-            true,
-            true,
-            CARET_BLINK_IDLE_TIMEOUT,
-            false,
+            WindowIdleInput {
+                animation: AnimationActivity::Idle,
+                input_focus: InputFocusState::Focused,
+                window_focus: WindowFocusState::Focused,
+                idle_since_input: CARET_BLINK_IDLE_TIMEOUT,
+                preview_watcher: PreviewWatcherState::Inactive,
+            },
             now
         ),
         ControlFlow::Wait
     );
     assert_eq!(
         compute_window_idle_control_flow(
-            false,
-            false,
-            true,
-            false,
-            Duration::from_secs(1),
-            false,
+            WindowIdleInput {
+                animation: AnimationActivity::Idle,
+                input_focus: InputFocusState::Focused,
+                window_focus: WindowFocusState::Unfocused,
+                idle_since_input: Duration::from_secs(1),
+                preview_watcher: PreviewWatcherState::Inactive,
+            },
             now
         ),
         ControlFlow::Wait
     );
     assert_eq!(
         compute_window_idle_control_flow(
-            true,
-            false,
-            false,
-            false,
-            Duration::from_secs(20),
-            false,
+            WindowIdleInput {
+                animation: AnimationActivity::Active,
+                input_focus: InputFocusState::Unfocused,
+                window_focus: WindowFocusState::Unfocused,
+                idle_since_input: Duration::from_secs(20),
+                preview_watcher: PreviewWatcherState::Inactive,
+            },
             now
         ),
         ControlFlow::WaitUntil(now + FRAME_PACE_120HZ)
@@ -297,37 +302,31 @@ fn viewport_insets_scrolls_obscured_input_above_ime_and_clamps_on_hide() {
     let sc = tree.create_compiled_node(
         None,
         "div",
-        Some("sc".into()),
-        None,
+        krui_core::ElementAttrs {
+            id: Some("sc".into()),
+            aria_label: None,
+        },
         sc_style,
-        false,
-        false,
-        false,
-        false,
+        krui_core::ElementRoleFlags::NONE,
     );
     let _spacer = tree.create_compiled_node(
         Some(sc),
         "div",
-        None,
-        None,
+        krui_core::ElementAttrs::default(),
         box_style(300.0, 540.0),
-        false,
-        false,
-        false,
-        false,
+        krui_core::ElementRoleFlags::NONE,
     );
     let inp = tree.create_compiled_node(
         Some(sc),
         "input",
-        Some("b_inp".into()),
-        None,
+        krui_core::ElementAttrs {
+            id: Some("b_inp".into()),
+            aria_label: None,
+        },
         aligned_input_style(300.0, 44.0, 6.0, TextAlign::Left),
-        false,
-        true,
-        false,
-        false,
+        krui_core::ElementRoleFlags::INPUT,
     );
-    let _ = tree.build_paint_scene(320, 600);
+    drop(tree.build_paint_scene(320, 600));
     assert!(tree.set_focus_to_node(inp));
     assert_eq!(tree.scroll_offset_y(sc), Some(0.0));
 
@@ -367,7 +366,7 @@ fn build_scrollable_touch_tree(clicks: Rc<Cell<u32>>) -> (ViewTree, krui_core::N
     let mut tall_style = box_style(280.0, 1200.0);
     tall_style.layout.flex_shrink = 0.0;
     let _tall = box_node(&mut tree, Some(sc), "div", None, tall_style, (false, false));
-    let _ = tree.build_paint_scene(300, 200);
+    drop(tree.build_paint_scene(300, 200));
     (tree, sc)
 }
 
@@ -377,14 +376,14 @@ fn touch_slop_short_move_triggers_tap_and_long_drag_cancels_tap() {
     let (mut tree, _sc) = build_scrollable_touch_tree(Rc::clone(&clicks));
     let mut clock = FrameClock::new();
 
-    assert!(tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Started, 50.0, 30.0, 0.016));
-    assert!(!tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Moved, 54.0, 33.0, 0.016));
-    assert!(tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Ended, 54.0, 33.0, 0.016));
+    assert!(tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Started, (50.0, 30.0), 0.016));
+    assert!(!tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Moved, (54.0, 33.0), 0.016));
+    assert!(tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Ended, (54.0, 33.0), 0.016));
     assert_eq!(clicks.get(), 1);
 
-    assert!(tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Started, 50.0, 120.0, 0.016));
-    assert!(tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Moved, 50.0, 40.0, 0.016));
-    assert!(tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Ended, 50.0, 40.0, 0.016));
+    assert!(tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Started, (50.0, 120.0), 0.016));
+    assert!(tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Moved, (50.0, 40.0), 0.016));
+    assert!(tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Ended, (50.0, 40.0), 0.016));
     assert_eq!(
         clicks.get(),
         1,
@@ -399,13 +398,13 @@ fn touch_drag_scrolls_starts_inertial_fling_and_cleans_up_on_completion() {
     let mut clock = FrameClock::new();
 
     // Establish initial focused button state from a prior tap before dragging off-button.
-    let _ = tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Started, 50.0, 30.0, 0.016);
-    let _ = tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Moved, 54.0, 33.0, 0.016);
-    let _ = tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Ended, 54.0, 33.0, 0.016);
+    let _ = tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Started, (50.0, 30.0), 0.016);
+    let _ = tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Moved, (54.0, 33.0), 0.016);
+    let _ = tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Ended, (54.0, 33.0), 0.016);
 
-    assert!(tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Started, 50.0, 120.0, 0.016));
-    assert!(tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Moved, 50.0, 40.0, 0.016));
-    assert!(tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Ended, 50.0, 40.0, 0.016));
+    assert!(tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Started, (50.0, 120.0), 0.016));
+    assert!(tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Moved, (50.0, 40.0), 0.016));
+    assert!(tree.dispatch_touch(&mut clock, 2, TouchPhaseKind::Ended, (50.0, 40.0), 0.016));
 
     let right_after_drag = tree.scroll_offset_y(sc).unwrap_or(0.0);
     assert!(
@@ -441,32 +440,24 @@ fn multi_window_app_isolates_sessions_shares_gpu_context_and_avoids_offscreen_al
         let root = sess.tree.create_compiled_node(
             None,
             "div",
-            None,
-            None,
+            krui_core::ElementAttrs::default(),
             box_style(320.0, 240.0),
-            false,
-            false,
-            false,
-            false,
+            krui_core::ElementRoleFlags::NONE,
         );
         sess.tree
             .bind_dynamic_text(root, move || s.get().to_string());
         spawn_tokio_task(async { 1_u8 }, |_| {});
     }));
     app.add_window(WindowSpec::new("Win B", 320, 240, |_sess| {
-        let _ = ViewFragment::new(|tree, parent| {
+        drop(ViewFragment::new(|tree, parent| {
             vec![tree.create_compiled_node(
                 parent,
                 "div",
-                None,
-                None,
+                krui_core::ElementAttrs::default(),
                 box_style(100.0, 40.0),
-                false,
-                false,
-                false,
-                false,
+                krui_core::ElementRoleFlags::NONE,
             )]
-        });
+        }));
         let s = Signal::new(20_i32);
         assert_eq!(s.get(), 20);
     }));
@@ -478,11 +469,20 @@ fn multi_window_app_isolates_sessions_shares_gpu_context_and_avoids_offscreen_al
     );
     assert!(!sessions[0].renderer.has_offscreen_target());
     assert!(!sessions[1].renderer.has_offscreen_target());
-    if let Some(shared) = app.shared_gpu_context() {
-        let g0 = sessions[0].renderer.gpu_context().expect("session 0 gpu");
-        let g1 = sessions[1].renderer.gpu_context().expect("session 1 gpu");
-        assert!(Arc::ptr_eq(&shared, &g0));
-        assert!(Arc::ptr_eq(&shared, &g1));
+    match app.shared_gpu_context() {
+        Some(shared) => {
+            let g0 = sessions[0].renderer.gpu_context().expect("session 0 gpu");
+            let g1 = sessions[1].renderer.gpu_context().expect("session 1 gpu");
+            assert!(Arc::ptr_eq(&shared, &g0));
+            assert!(Arc::ptr_eq(&shared, &g1));
+        }
+        None => {
+            assert!(
+                sessions[0].renderer.gpu_context().is_none()
+                    && sessions[1].renderer.gpu_context().is_none(),
+                "sessions must not silently allocate unshared GPU contexts when shared_gpu is None"
+            );
+        }
     }
 }
 
@@ -519,11 +519,16 @@ fn ime_cursor_area_cache_skips_subpixel_jitter_and_a11y_gates_preedit() {
     let mut tree = ViewTree::new();
     let mut style = box_style(160.0, 32.0);
     style.paint.background_color = krui_style::Color::WHITE;
-    let inp =
-        tree.create_compiled_node(None, "input", None, None, style, false, true, false, false);
+    let inp = tree.create_compiled_node(
+        None,
+        "input",
+        krui_core::ElementAttrs::default(),
+        style,
+        krui_core::ElementRoleFlags::INPUT,
+    );
     assert!(tree.set_focus_to_node(inp));
     assert!(tree.needs_a11y_update());
-    let _ = tree.build_a11y_tree_update();
+    drop(tree.build_a11y_tree_update());
     assert!(!tree.needs_a11y_update());
 
     assert!(tree.dispatch_ime_event(ImeEvent::Preedit {

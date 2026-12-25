@@ -9,15 +9,25 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
-    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::await_holding_lock,
+        clippy::await_holding_refcell_ref
+    )
 )]
 
 mod host;
 mod measure;
 mod quarantine;
+mod tree;
 
 use host::{
-    sync_override_membership_slot, synthetic_root_layout_style, LayoutHost, LayoutNodeSlot,
+    push_override_node_o1, sync_override_membership_slot, synthetic_root_layout_style, LayoutHost,
+    LayoutNodeSlot, LayoutSparseTables,
 };
 use krui_css_engine::{run_taffy_layout, run_taffy_layout_standalone, CssEngine, CssNodeId};
 pub use krui_style::LayoutRect;
@@ -25,22 +35,39 @@ use krui_style::LayoutStyle;
 pub use measure::MIN_MEASURED_FONT_SIZE_PX;
 use quarantine::{
     content_size_in_slot, detach_child_from_parent_in_slots, evict_subtree_caches_in_slots,
-    mark_dirty_in_slots, opt_f32_eq, resolved_border_in_slot, resolved_padding_in_slot,
+    mark_dirty_in_slots, resolved_border_in_slot, resolved_padding_in_slot,
 };
 pub use quarantine::{QuarantineInvalidation, TextContext};
 use slotmap::{DefaultKey, SlotMap};
-use std::collections::HashSet;
 use taffy::prelude::{AvailableSpace, Size};
 pub use taffy::NodeId as LayoutNodeId;
 use taffy::{Cache, Layout, NodeId};
 
+fn sanitize_viewport(width: f32, height: f32) -> (f32, f32) {
+    (
+        if width.is_finite() {
+            width.max(0.0)
+        } else {
+            0.0
+        },
+        if height.is_finite() {
+            height.max(0.0)
+        } else {
+            0.0
+        },
+    )
+}
+
 /// Manages the Taffy 0.15 layout tree with a synthetic viewport root and incremental cache clearing.
 pub struct LayoutEngine {
     slots: SlotMap<DefaultKey, LayoutNodeSlot>,
+    sparse: LayoutSparseTables,
     synthetic_root: NodeId,
     last_viewport_size: (f32, f32),
     relayout_passes: u64,
+    pass_token: u32,
     override_nodes: Vec<NodeId>,
+    override_pos: std::collections::HashMap<NodeId, usize>,
 }
 
 impl Default for LayoutEngine {
@@ -53,19 +80,25 @@ impl LayoutEngine {
     /// Creates a new [`LayoutEngine`] with an initial empty synthetic viewport root.
     pub fn new() -> Self {
         let mut slots = SlotMap::new();
-        let root_slot = LayoutNodeSlot::new(
-            None,
-            None,
-            Some(synthetic_root_layout_style(0.0, 0.0)),
-            None,
-        );
-        let synthetic_root = NodeId::from(slots.insert(root_slot));
+        let mut sparse = LayoutSparseTables::default();
+        let mut root_slot = LayoutNodeSlot::new(None);
+        root_slot.flags.set_override(true);
+        let root_key = slots.insert(root_slot);
+        sparse
+            .override_styles
+            .insert(root_key, Box::new(synthetic_root_layout_style(0.0, 0.0)));
+        let synthetic_root = NodeId::from(root_key);
+        let mut override_pos = std::collections::HashMap::new();
+        override_pos.insert(synthetic_root, 0);
         Self {
             slots,
+            sparse,
             synthetic_root,
             last_viewport_size: (0.0, 0.0),
             relayout_passes: 0,
+            pass_token: 0,
             override_nodes: vec![synthetic_root],
+            override_pos,
         }
     }
 
@@ -74,96 +107,22 @@ impl LayoutEngine {
         self.relayout_passes
     }
 
-    /// Returns `true` if `node` currently stores an explicit `TextContext`.
-    pub fn has_text_context(&self, node: NodeId) -> bool {
-        self.slots
-            .get(node.into())
-            .is_some_and(|s| s.text_context.is_some())
-    }
-
-    /// Configures `content-visibility` offscreen child-skipping state and fallback intrinsic size.
-    /// Returns `true` when the skip state or intrinsic placeholder size changed.
-    pub fn set_content_visibility_skip(
-        &mut self,
-        node: NodeId,
-        skipped: bool,
-        intrinsic_size: (Option<f32>, Option<f32>),
-    ) -> bool {
-        self.set_quarantine_skip(
-            node,
-            skipped,
-            intrinsic_size,
-            QuarantineInvalidation::MarkDirty,
-        )
-    }
-
-    /// Configures offscreen child-skipping with explicit control over whether Taffy caches are dirtied.
-    /// Passing [`QuarantineInvalidation::PreserveLayout`] lets already-laid-out subtrees enter/exit quarantine with 0 relayouts.
-    pub fn set_quarantine_skip(
-        &mut self,
-        node: NodeId,
-        skipped: bool,
-        intrinsic_size: (Option<f32>, Option<f32>),
-        invalidation: QuarantineInvalidation,
-    ) -> bool {
-        let Some(slot) = self.slots.get_mut(node.into()) else {
-            return false;
-        };
-        let norm = (
-            intrinsic_size
-                .0
-                .filter(|v| v.is_finite())
-                .map(|v| v.max(0.0)),
-            intrinsic_size
-                .1
-                .filter(|v| v.is_finite())
-                .map(|v| v.max(0.0)),
-        );
-        let unchanged = slot.content_visibility_skipped == skipped
-            && opt_f32_eq(slot.intrinsic_skip_size.0, norm.0)
-            && opt_f32_eq(slot.intrinsic_skip_size.1, norm.1);
-        if unchanged {
-            return false;
-        }
-        slot.content_visibility_skipped = skipped;
-        slot.intrinsic_skip_size = norm;
-        if invalidation == QuarantineInvalidation::MarkDirty {
-            self.mark_dirty(node);
-        }
-        true
-    }
-
-    /// Returns `true` when `node`'s child subtree is skipped by `content-visibility`.
-    #[inline]
-    pub fn is_content_visibility_skipped(&self, node: NodeId) -> bool {
-        self.slots
-            .get(node.into())
-            .is_some_and(|s| s.content_visibility_skipped)
-    }
-
-    /// Borrows the current [`TextContext`] on `node`, if any.
-    pub fn text_context(&self, node: NodeId) -> Option<&TextContext> {
-        self.slots
-            .get(node.into())
-            .and_then(|s| s.text_context.as_deref())
-    }
-
     /// Returns `true` if `node`'s unrounded layout was updated during the latest layout pass.
     pub fn was_touched_in_last_pass(&self, node: NodeId) -> bool {
-        self.relayout_passes > 0
+        self.pass_token > 0
             && self
                 .slots
                 .get(node.into())
-                .is_some_and(|s| s.last_unrounded_pass == self.relayout_passes)
+                .is_some_and(|s| s.last_unrounded_pass == self.pass_token)
     }
 
     /// Returns `true` if `node` missed Taffy's cache and recomputed its own layout during the latest pass.
     pub fn was_recomputed_in_last_pass(&self, node: NodeId) -> bool {
-        self.relayout_passes > 0
+        self.pass_token > 0
             && self
                 .slots
                 .get(node.into())
-                .is_some_and(|s| s.last_recomputed_pass == self.relayout_passes)
+                .is_some_and(|s| s.last_recomputed_pass == self.pass_token)
     }
 
     /// Returns `true` if `node` has completed at least one layout pass.
@@ -175,8 +134,9 @@ impl LayoutEngine {
 
     /// Returns `true` if any node in the layout tree is dirty or if the viewport dimensions changed.
     pub fn needs_layout(&self, viewport_width: f32, viewport_height: f32) -> bool {
-        let size_changed = (self.last_viewport_size.0 - viewport_width).abs() > f32::EPSILON
-            || (self.last_viewport_size.1 - viewport_height).abs() > f32::EPSILON;
+        let (vw, vh) = sanitize_viewport(viewport_width, viewport_height);
+        let size_changed = self.last_viewport_size.0.to_bits() != vw.to_bits()
+            || self.last_viewport_size.1.to_bits() != vh.to_bits();
         size_changed
             || self
                 .slots
@@ -186,15 +146,18 @@ impl LayoutEngine {
 
     /// Allocates a new leaf node using an explicit fallback [`LayoutStyle`] (without Stylo binding).
     pub fn create_node(&mut self, style: &LayoutStyle) -> NodeId {
-        let slot = LayoutNodeSlot::new(None, Some(*style), None, None);
-        let id = NodeId::from(self.slots.insert(slot));
-        self.override_nodes.push(id);
+        let mut slot = LayoutNodeSlot::new(None);
+        slot.flags.set_fallback(true);
+        let key = self.slots.insert(slot);
+        self.sparse.fallback_styles.insert(key, Box::new(*style));
+        let id = NodeId::from(key);
+        push_override_node_o1(&mut self.override_nodes, &mut self.override_pos, id);
         id
     }
 
     /// Allocates a new leaf node paired directly with a Stylo DOM node.
     pub fn create_stylo_node(&mut self, stylo_node: CssNodeId) -> NodeId {
-        let slot = LayoutNodeSlot::new(Some(stylo_node), None, None, None);
+        let slot = LayoutNodeSlot::new(Some(stylo_node));
         NodeId::from(self.slots.insert(slot))
     }
 
@@ -204,21 +167,35 @@ impl LayoutEngine {
         style: &LayoutStyle,
         context: TextContext,
     ) -> NodeId {
-        let slot = LayoutNodeSlot::new(None, Some(*style), None, Some(context));
-        let id = NodeId::from(self.slots.insert(slot));
-        self.override_nodes.push(id);
+        let mut slot = LayoutNodeSlot::new(None);
+        slot.flags.set_fallback(true);
+        slot.text_context = Some(Box::new(context));
+        let key = self.slots.insert(slot);
+        self.sparse.fallback_styles.insert(key, Box::new(*style));
+        let id = NodeId::from(key);
+        push_override_node_o1(&mut self.override_nodes, &mut self.override_pos, id);
         id
     }
 
     /// Associates or clears the paired [`CssNodeId`] for `node` and marks it dirty if changed.
     pub fn set_stylo_node(&mut self, node: NodeId, stylo_node: Option<CssNodeId>) {
-        if let Some(slot) = self.slots.get_mut(node.into()) {
+        let key: DefaultKey = node.into();
+        if let Some(slot) = self.slots.get_mut(key) {
             if slot.stylo_node != stylo_node {
                 slot.stylo_node = stylo_node;
-                if stylo_node.is_none() && slot.fallback_style.is_none() {
-                    slot.fallback_style = Some(Box::default());
+                if stylo_node.is_none() && !slot.flags.has_fallback() {
+                    slot.flags.set_fallback(true);
+                    self.sparse.fallback_styles.insert(key, Box::default());
+                } else if stylo_node.is_some() && slot.flags.has_fallback() {
+                    slot.flags.set_fallback(false);
+                    self.sparse.fallback_styles.remove(key);
                 }
-                sync_override_membership_slot(&self.slots, &mut self.override_nodes, node);
+                sync_override_membership_slot(
+                    &self.slots,
+                    &mut self.override_nodes,
+                    &mut self.override_pos,
+                    node,
+                );
                 self.mark_dirty(node);
             }
         }
@@ -226,13 +203,22 @@ impl LayoutEngine {
 
     /// Sets an explicit [`LayoutStyle`] override on `node` (used by `LayoutSlot` and Tier-2 transitions).
     pub fn set_layout_override(&mut self, node: NodeId, style: LayoutStyle) {
-        if let Some(slot) = self.slots.get_mut(node.into()) {
-            if slot.override_style.as_deref() != Some(&style) {
-                match &mut slot.override_style {
+        let key: DefaultKey = node.into();
+        if let Some(slot) = self.slots.get_mut(key) {
+            if self.sparse.override_styles.get(key).map(Box::as_ref) != Some(&style) {
+                match self.sparse.override_styles.get_mut(key) {
                     Some(existing) => **existing = style,
-                    None => slot.override_style = Some(Box::new(style)),
+                    None => {
+                        self.sparse.override_styles.insert(key, Box::new(style));
+                    }
                 }
-                sync_override_membership_slot(&self.slots, &mut self.override_nodes, node);
+                slot.flags.set_override(true);
+                sync_override_membership_slot(
+                    &self.slots,
+                    &mut self.override_nodes,
+                    &mut self.override_pos,
+                    node,
+                );
                 self.mark_dirty(node);
             }
         }
@@ -240,94 +226,19 @@ impl LayoutEngine {
 
     /// Removes any explicit [`LayoutStyle`] override on `node`, restoring its Stylo or fallback style.
     pub fn clear_layout_override(&mut self, node: NodeId) {
-        if let Some(slot) = self.slots.get_mut(node.into()) {
-            if slot.override_style.take().is_some() {
-                sync_override_membership_slot(&self.slots, &mut self.override_nodes, node);
+        let key: DefaultKey = node.into();
+        if let Some(slot) = self.slots.get_mut(key) {
+            if self.sparse.override_styles.remove(key).is_some() {
+                slot.flags.set_override(false);
+                sync_override_membership_slot(
+                    &self.slots,
+                    &mut self.override_nodes,
+                    &mut self.override_pos,
+                    node,
+                );
                 self.mark_dirty(node);
             }
         }
-    }
-
-    /// Attaches a top-level user root node under the synthetic root.
-    pub fn append_root(&mut self, root_node: NodeId) {
-        self.append_child(self.synthetic_root, root_node);
-    }
-
-    /// Appends `child` to `parent` in the layout tree (ignoring self-loops and ancestor cycles).
-    pub fn append_child(&mut self, parent: NodeId, child: NodeId) {
-        if parent == child || child == self.synthetic_root || self.is_ancestor(child, parent) {
-            return;
-        }
-        let old_parent = self.slots.get(child.into()).and_then(|s| s.parent);
-        if let Some(old_p) = old_parent {
-            if old_p != parent {
-                self.detach_child_from_parent(old_p, child);
-            } else {
-                return;
-            }
-        }
-        let Some(child_slot) = self.slots.get_mut(child.into()) else {
-            return;
-        };
-        child_slot.parent = Some(parent);
-        if let Some(parent_slot) = self.slots.get_mut(parent.into()) {
-            parent_slot.children.push(child);
-            self.mark_dirty(parent);
-        }
-    }
-
-    /// Removes `child` from `parent` (or from the synthetic root if `parent` is `None`).
-    pub fn remove_child(&mut self, parent: Option<NodeId>, child: NodeId) {
-        let p = parent.unwrap_or(self.synthetic_root);
-        self.detach_child_from_parent(p, child);
-        if let Some(slot) = self.slots.get_mut(child.into()) {
-            if slot.parent == Some(p) {
-                slot.parent = None;
-            }
-        }
-    }
-
-    /// Removes `node` from the layout slab, detaching its parent and clearing children's parent links.
-    pub fn remove_node(&mut self, node: NodeId) {
-        if node == self.synthetic_root {
-            return;
-        }
-        let Some(removed) = self.slots.remove(node.into()) else {
-            return;
-        };
-        self.override_nodes.retain(|&id| id != node);
-        if let Some(p) = removed.parent {
-            self.detach_child_from_parent(p, node);
-        }
-        for child in removed.children {
-            if let Some(child_slot) = self.slots.get_mut(child.into()) {
-                if child_slot.parent == Some(node) {
-                    child_slot.parent = None;
-                }
-            }
-        }
-    }
-
-    /// Recursively removes `node` and all of its descendants from the layout slab.
-    pub fn remove_subtree(&mut self, node: NodeId) {
-        if node == self.synthetic_root {
-            return;
-        }
-        let parent = self.slots.get(node.into()).and_then(|s| s.parent);
-        if let Some(p) = parent {
-            self.detach_child_from_parent(p, node);
-        }
-        let mut stack = vec![node];
-        while let Some(cur) = stack.pop() {
-            if cur == self.synthetic_root {
-                continue;
-            }
-            if let Some(removed) = self.slots.remove(cur.into()) {
-                stack.extend(removed.children);
-            }
-        }
-        self.override_nodes
-            .retain(|id| self.slots.contains_key((*id).into()));
     }
 
     /// Returns the total number of live layout nodes (including the synthetic root).
@@ -335,94 +246,22 @@ impl LayoutEngine {
         self.slots.len()
     }
 
-    fn is_ancestor(&self, candidate: NodeId, mut node: NodeId) -> bool {
-        let mut hops = 0_usize;
-        while let Some(p) = self.slots.get(node.into()).and_then(|s| s.parent) {
-            if p == candidate {
-                return true;
-            }
-            node = p;
-            hops += 1;
-            if hops > self.slots.len() {
-                break;
-            }
-        }
-        false
-    }
-
-    /// Replaces the ordered children of `parent` (or the synthetic root if `parent` is `None`).
-    pub fn set_children(&mut self, parent: Option<NodeId>, children: &[NodeId]) {
-        let p = parent.unwrap_or(self.synthetic_root);
-        let Some(slot) = self.slots.get(p.into()) else {
-            return;
-        };
-        if slot.children == children {
-            return;
-        }
-        let old_children = slot.children.clone();
-        let next_set: Option<HashSet<NodeId>> = (old_children.len() > 16 && children.len() > 16)
-            .then(|| children.iter().copied().collect());
-        for old_c in old_children {
-            let still_present = next_set
-                .as_ref()
-                .map_or_else(|| children.contains(&old_c), |s| s.contains(&old_c));
-            if !still_present {
-                if let Some(cs) = self.slots.get_mut(old_c.into()) {
-                    if cs.parent == Some(p) {
-                        cs.parent = None;
-                    }
-                }
-            }
-        }
-        let mut attached = Vec::with_capacity(children.len());
-        for &c in children {
-            if c == self.synthetic_root || c == p || !self.slots.contains_key(c.into()) {
-                continue;
-            }
-            if let Some(prev) = self.slots.get(c.into()).and_then(|s| s.parent) {
-                if prev != p {
-                    self.detach_child_from_parent(prev, c);
-                }
-            }
-            if let Some(cs) = self.slots.get_mut(c.into()) {
-                cs.parent = Some(p);
-            }
-            attached.push(c);
-        }
-        if let Some(ps) = self.slots.get_mut(p.into()) {
-            ps.children = attached;
-        }
-        self.mark_dirty(p);
-    }
-
-    /// Replaces children of `synthetic_root` with user roots followed by `position: fixed` viewport nodes.
-    pub fn set_root_and_fixed_children(
-        &mut self,
-        root_children: &[NodeId],
-        fixed_children: &[NodeId],
-    ) {
-        let mut all = Vec::with_capacity(root_children.len() + fixed_children.len());
-        all.extend_from_slice(root_children);
-        for &nid in fixed_children {
-            if !all.contains(&nid) {
-                all.push(nid);
-            }
-        }
-        self.set_children(None, &all);
-    }
-
     /// Updates a node's fallback [`LayoutStyle`] and marks it dirty only when changed.
     pub fn set_layout_style(&mut self, node: NodeId, style: &LayoutStyle) {
-        let Some(slot) = self.slots.get_mut(node.into()) else {
+        let key: DefaultKey = node.into();
+        let Some(slot) = self.slots.get_mut(key) else {
             return;
         };
-        if slot.fallback_style.as_deref() == Some(style) {
+        if self.sparse.fallback_styles.get(key).map(Box::as_ref) == Some(style) {
             return;
         }
-        match &mut slot.fallback_style {
+        match self.sparse.fallback_styles.get_mut(key) {
             Some(existing) => **existing = *style,
-            None => slot.fallback_style = Some(Box::new(*style)),
+            None => {
+                self.sparse.fallback_styles.insert(key, Box::new(*style));
+            }
         }
+        slot.flags.set_fallback(true);
         self.mark_dirty(node);
     }
 
@@ -507,10 +346,10 @@ impl LayoutEngine {
             return LayoutRect::default();
         };
         LayoutRect {
-            x: slot.final_layout.location.x,
-            y: slot.final_layout.location.y,
-            width: slot.final_layout.size.width,
-            height: slot.final_layout.size.height,
+            x: slot.final_layout.location[0],
+            y: slot.final_layout.location[1],
+            width: slot.final_layout.size[0],
+            height: slot.final_layout.size[1],
         }
     }
 
@@ -540,8 +379,9 @@ impl LayoutEngine {
         viewport_height: f32,
         mut measure: impl FnMut(&TextContext, Option<f32>) -> (f32, f32),
     ) -> bool {
-        let size_changed = (self.last_viewport_size.0 - viewport_width).abs() > f32::EPSILON
-            || (self.last_viewport_size.1 - viewport_height).abs() > f32::EPSILON;
+        let (viewport_width, viewport_height) = sanitize_viewport(viewport_width, viewport_height);
+        let size_changed = self.last_viewport_size.0.to_bits() != viewport_width.to_bits()
+            || self.last_viewport_size.1.to_bits() != viewport_height.to_bits();
         if size_changed {
             self.set_layout_override(
                 self.synthetic_root,
@@ -560,12 +400,14 @@ impl LayoutEngine {
             height: AvailableSpace::Definite(viewport_height),
         };
         let next_pass = self.relayout_passes + 1;
+        let next_token = self.pass_token.wrapping_add(1).max(1);
         let mut host = LayoutHost {
             slots: &mut self.slots,
+            sparse: &mut self.sparse,
             measure: &mut measure,
             orphan_cache: Cache::new(),
             orphan_layout: Layout::new(),
-            current_pass: next_pass,
+            current_pass: next_token,
             override_nodes: &self.override_nodes,
         };
         match engine {
@@ -574,6 +416,70 @@ impl LayoutEngine {
         }
         self.last_viewport_size = (viewport_width, viewport_height);
         self.relayout_passes = next_pass;
+        self.pass_token = next_token;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sparse_total_entries(sparse: &LayoutSparseTables) -> usize {
+        sparse.fallback_styles.len()
+            + sparse.override_styles.len()
+            + sparse.intrinsic_skip_sizes.len()
+    }
+
+    #[test]
+    fn plain_stylo_nodes_allocate_zero_sparse_entries_and_remove_subtree_clears_sparse() {
+        let mut engine = LayoutEngine::new();
+        let baseline = sparse_total_entries(&engine.sparse); // synthetic root override only
+        let mut css = krui_css_engine::CssEngine::new(krui_css_engine::DeviceConfig::default());
+        let parent_css = css.alloc_element("div");
+        let child_css = css.alloc_element("span");
+        let parent = engine.create_stylo_node(parent_css);
+        let child = engine.create_stylo_node(child_css);
+        engine.append_child(parent, child);
+        assert_eq!(sparse_total_entries(&engine.sparse), baseline);
+
+        engine.set_layout_override(parent, LayoutStyle::default());
+        engine.set_text_context(child, Some(TextContext::default()));
+        engine.set_quarantine_skip(
+            parent,
+            true,
+            (Some(10.0), Some(20.0)),
+            QuarantineInvalidation::PreserveLayout,
+        );
+        assert!(sparse_total_entries(&engine.sparse) > baseline);
+
+        engine.remove_subtree(parent);
+        assert_eq!(sparse_total_entries(&engine.sparse), baseline);
+    }
+
+    #[test]
+    fn override_pos_map_stays_consistent_across_swap_remove_and_readd() {
+        let mut engine = LayoutEngine::new();
+        let a = engine.create_node(&LayoutStyle::default());
+        let b = engine.create_node(&LayoutStyle::default());
+        let c = engine.create_node(&LayoutStyle::default());
+        engine.remove_node(b);
+        assert_eq!(engine.override_nodes.len(), engine.override_pos.len());
+        for (i, &id) in engine.override_nodes.iter().enumerate() {
+            assert_eq!(engine.override_pos.get(&id).copied(), Some(i));
+        }
+        let mut css = krui_css_engine::CssEngine::new(krui_css_engine::DeviceConfig::default());
+        let sa = css.alloc_element("div");
+        engine.set_stylo_node(a, Some(sa));
+        engine.set_layout_override(a, LayoutStyle::default());
+        engine.clear_layout_override(a);
+        engine.remove_subtree(c);
+        assert_eq!(engine.override_nodes.len(), engine.override_pos.len());
+        assert!(!engine.override_pos.contains_key(&a));
+        assert!(!engine.override_pos.contains_key(&b));
+        assert!(!engine.override_pos.contains_key(&c));
+        for (i, &id) in engine.override_nodes.iter().enumerate() {
+            assert_eq!(engine.override_pos.get(&id).copied(), Some(i));
+        }
     }
 }

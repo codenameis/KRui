@@ -48,10 +48,7 @@ pub fn get_clipboard_text() -> String {
             Err(_) => true,
         };
         if use_os {
-            let clean = sanitize_untrusted_text(&os_text);
-            if !clean.is_empty() {
-                return clean;
-            }
+            return sanitize_untrusted_text(&os_text);
         }
     }
     INTERNAL_CLIPBOARD

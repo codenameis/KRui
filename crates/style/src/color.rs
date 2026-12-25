@@ -2,7 +2,6 @@
 
 /// RGBA color with 8-bit channels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct Color {
     pub r: u8,
     pub g: u8,
@@ -106,10 +105,19 @@ fn split_color_args(inner: &str) -> Vec<&str> {
 fn parse_channel_u8(raw: &str) -> Option<u8> {
     let trimmed = raw.trim();
     if let Some(pct) = trimmed.strip_suffix('%') {
-        let v = pct.trim().parse::<f32>().ok()?.clamp(0.0, 100.0);
+        let v = pct
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite())?
+            .clamp(0.0, 100.0);
         Some((v * 2.55).round() as u8)
     } else {
-        let v = trimmed.parse::<f32>().ok()?.clamp(0.0, 255.0);
+        let v = trimmed
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite())?
+            .clamp(0.0, 255.0);
         Some(v.round() as u8)
     }
 }
@@ -117,10 +125,19 @@ fn parse_channel_u8(raw: &str) -> Option<u8> {
 fn parse_alpha_u8(raw: &str) -> Option<u8> {
     let trimmed = raw.trim();
     if let Some(pct) = trimmed.strip_suffix('%') {
-        let v = pct.trim().parse::<f32>().ok()?.clamp(0.0, 100.0);
+        let v = pct
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite())?
+            .clamp(0.0, 100.0);
         Some((v * 2.55).round() as u8)
     } else {
-        let v = trimmed.parse::<f32>().ok()?.clamp(0.0, 1.0);
+        let v = trimmed
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite())?
+            .clamp(0.0, 1.0);
         Some((v * 255.0).round() as u8)
     }
 }
@@ -149,19 +166,25 @@ fn parse_hsl_fn(inner: &str) -> Option<Color> {
         return None;
     }
     let h_str = args[0].strip_suffix("deg").unwrap_or(args[0]).trim();
-    let h = h_str.parse::<f32>().ok()?.rem_euclid(360.0);
+    let h = h_str
+        .parse::<f32>()
+        .ok()
+        .filter(|v| v.is_finite())?
+        .rem_euclid(360.0);
     let s = args[1]
         .strip_suffix('%')?
         .trim()
         .parse::<f32>()
-        .ok()?
+        .ok()
+        .filter(|v| v.is_finite())?
         .clamp(0.0, 100.0)
         / 100.0;
     let l = args[2]
         .strip_suffix('%')?
         .trim()
         .parse::<f32>()
-        .ok()?
+        .ok()
+        .filter(|v| v.is_finite())?
         .clamp(0.0, 100.0)
         / 100.0;
     let a = if args.len() == 4 {

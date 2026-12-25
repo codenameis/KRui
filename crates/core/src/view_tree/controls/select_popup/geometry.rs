@@ -92,7 +92,7 @@ pub(super) fn compute_select_popup_geometry(
     let popup_x = if vw > popup_w {
         anchor.x.clamp(SELECT_POPUP_VIEWPORT_MARGIN_PX, max_x)
     } else {
-        anchor.x
+        0.0
     };
     let popup_rect = LayoutRect {
         x: popup_x,
@@ -126,8 +126,10 @@ fn compute_popup_vertical_span(anchor: LayoutRect, content_h: f32, vh: f32) -> (
     let popup_h = ideal_h.min(SELECT_POPUP_MAX_HEIGHT_PX.min(avail_h.max(min_box_h)));
     let popup_y = if flip_up {
         (anchor.y - SELECT_POPUP_GAP_PX - popup_h).max(SELECT_POPUP_VIEWPORT_MARGIN_PX)
+    } else if vh > popup_h + SELECT_POPUP_VIEWPORT_MARGIN_PX {
+        below_top.min(vh - popup_h - SELECT_POPUP_VIEWPORT_MARGIN_PX)
     } else {
-        below_top
+        below_top.max(0.0)
     };
     (popup_y, popup_h)
 }

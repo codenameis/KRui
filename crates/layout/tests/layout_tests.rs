@@ -231,7 +231,7 @@ fn build_stylo_calc_box() -> (krui_css_engine::CssEngine, krui_css_engine::CssNo
         node: box_id,
         classes: vec!["box".to_string()],
     });
-    let _ = stylo.restyle();
+    drop(stylo.restyle());
     (stylo, box_id)
 }
 

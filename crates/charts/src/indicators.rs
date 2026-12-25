@@ -114,23 +114,34 @@ pub fn bollinger_bands(values: &[f64], period: usize, std_mult: f64) -> Bollinge
             lower,
         };
     }
-    for i in (period - 1)..n {
-        let mean = middle[i];
-        if !mean.is_finite() {
-            continue;
+    let mut win_sum = 0.0_f64;
+    let mut win_sq = 0.0_f64;
+    let mut nan_count = 0_usize;
+    for i in 0..n {
+        let v = values[i];
+        if v.is_finite() {
+            win_sum += v;
+            win_sq += v * v;
+        } else {
+            nan_count += 1;
         }
-        let start = i + 1 - period;
-        let var: f64 = values[start..=i]
-            .iter()
-            .map(|&v| {
-                let d = v - mean;
-                d * d
-            })
-            .sum::<f64>()
-            / period as f64;
-        let sd = var.max(0.0).sqrt() * std_mult;
-        upper[i] = mean + sd;
-        lower[i] = mean - sd;
+        if i >= period {
+            let old = values[i - period];
+            if old.is_finite() {
+                win_sum -= old;
+                win_sq -= old * old;
+            } else {
+                nan_count = nan_count.saturating_sub(1);
+            }
+        }
+        if i + 1 >= period && nan_count == 0 && middle[i].is_finite() {
+            let mean = middle[i];
+            let p_f = period as f64;
+            let var = (win_sq / p_f - (win_sum / p_f) * (win_sum / p_f)).max(0.0);
+            let sd = var.sqrt() * std_mult;
+            upper[i] = mean + sd;
+            lower[i] = mean - sd;
+        }
     }
     BollingerOutput {
         upper,
@@ -146,9 +157,16 @@ pub fn rsi(values: &[f64], period: usize) -> Vec<f64> {
     if period == 0 || n <= period {
         return out;
     }
+    let Some(first_finite) = values.iter().position(|v| v.is_finite()) else {
+        return out;
+    };
+    if first_finite + period >= n {
+        return out;
+    }
     let mut avg_gain = 0.0_f64;
     let mut avg_loss = 0.0_f64;
-    for i in 1..=period {
+    let seed_end = first_finite + period;
+    for i in (first_finite + 1)..=seed_end {
         let diff = values[i] - values[i - 1];
         if !diff.is_finite() {
             return out;
@@ -161,10 +179,10 @@ pub fn rsi(values: &[f64], period: usize) -> Vec<f64> {
     }
     avg_gain /= period as f64;
     avg_loss /= period as f64;
-    out[period] = rsi_from_avgs(avg_gain, avg_loss);
+    out[seed_end] = rsi_from_avgs(avg_gain, avg_loss);
 
     let p_f = period as f64;
-    for i in (period + 1)..n {
+    for i in (seed_end + 1)..n {
         let diff = values[i] - values[i - 1];
         if !diff.is_finite() {
             continue;

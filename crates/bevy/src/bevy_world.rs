@@ -7,9 +7,13 @@ use crate::ecs_sync::{
 use bevy_app::{App, Plugin, Update};
 use bevy_ecs::component::Component;
 use bevy_ecs::entity::Entity;
-use bevy_ecs::system::{ResMut, Resource};
+use bevy_ecs::system::Resource;
 use bevy_ecs::world::World;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
+/// Maximum queued UI -> ECS patches retained per frame before backpressure rejects new entries.
+pub const MAX_PENDING_BEVY_PATCHES: usize = 4_096;
 
 /// Bevy ECS component exposing an entity's hierarchy metadata and transform to KRui inspectors.
 #[derive(Component, Clone, Debug, PartialEq)]
@@ -60,7 +64,9 @@ impl EcsSyncBridge for BevyWorldAdapter<'_> {
     }
 
     fn apply_patch(&mut self, entity: EntityHandle, patch: InspectorPatch) -> bool {
-        let ent = Entity::from_bits(entity.0);
+        let Ok(ent) = Entity::try_from_bits(entity.0) else {
+            return false;
+        };
         let Some(mut comp) = self.0.get_mut::<KruiInspectable>(ent) else {
             return false;
         };
@@ -81,14 +87,34 @@ pub struct KruiBevyHudResource {
     pub pending_patches: Arc<Mutex<Vec<(EntityHandle, InspectorPatch)>>>,
     /// Latest ECS entity snapshots readable by KRui editors.
     pub latest_snapshots: Arc<Mutex<Vec<EntityNodeSnapshot>>>,
+    failed_patches: Arc<AtomicU64>,
 }
 
 impl KruiBevyHudResource {
+    /// Attempts to queue a mutation into Bevy's next `Update` sync step, returning `false`
+    /// when the queue is at [`MAX_PENDING_BEVY_PATCHES`] or the mutex is unavailable.
+    pub fn try_queue_patch(&self, entity: EntityHandle, patch: InspectorPatch) -> bool {
+        let Ok(mut guard) = self.pending_patches.lock() else {
+            self.failed_patches.fetch_add(1, Ordering::Relaxed);
+            return false;
+        };
+        if guard.len() >= MAX_PENDING_BEVY_PATCHES {
+            self.failed_patches.fetch_add(1, Ordering::Relaxed);
+            return false;
+        }
+        guard.push((entity, patch));
+        true
+    }
+
     /// Queues a mutation from UI controls into Bevy's next `Update` sync step.
     pub fn queue_patch(&self, entity: EntityHandle, patch: InspectorPatch) {
-        if let Ok(mut guard) = self.pending_patches.lock() {
-            guard.push((entity, patch));
-        }
+        let _ = self.try_queue_patch(entity, patch);
+    }
+
+    /// Returns the cumulative count of rejected or failed UI -> ECS patches.
+    #[must_use]
+    pub fn failed_patch_count(&self) -> u64 {
+        self.failed_patches.load(Ordering::Relaxed)
     }
 
     /// Reads the latest mirrored ECS snapshots.
@@ -103,10 +129,12 @@ impl KruiBevyHudResource {
     pub fn copy_into_inspector(&self, inspector: &ReactiveEcsInspector) {
         let fresh = self.snapshots();
         if inspector.entities.get_untracked() != fresh {
-            inspector.entities.set(fresh);
-            inspector
-                .revision
-                .set(inspector.revision.get_untracked().wrapping_add(1));
+            krui_signals::batch(|| {
+                inspector.entities.set(fresh);
+                inspector
+                    .revision
+                    .set(inspector.revision.get_untracked().wrapping_add(1));
+            });
         }
     }
 }
@@ -123,20 +151,25 @@ impl Plugin for KruiBevyPlugin {
 }
 
 fn sync_krui_inspectable_world(world: &mut World) {
-    let mut hud = world.resource_mut::<KruiBevyHudResource>().clone();
+    let hud = world.resource_mut::<KruiBevyHudResource>().clone();
     {
         let mut adapter = BevyWorldAdapter(world);
         if let Ok(mut queue) = hud.pending_patches.lock() {
+            let mut failed = 0_u64;
             for (entity, patch) in queue.drain(..) {
-                let _ = adapter.apply_patch(entity, patch);
+                if !adapter.apply_patch(entity, patch) {
+                    failed = failed.saturating_add(1);
+                }
+            }
+            if failed > 0 {
+                hud.failed_patches.fetch_add(failed, Ordering::Relaxed);
             }
         }
         let snaps = adapter.snapshot_entities();
         if let Ok(mut dst) = hud.latest_snapshots.lock() {
             *dst = snaps;
-        }
+        };
     }
-    let _ = &mut hud;
 }
 
 /// Exposes direct single-call sync between a Bevy [`World`] and [`ReactiveEcsInspector`].
@@ -147,4 +180,43 @@ pub fn sync_world_and_inspector(world: &mut World, inspector: &mut ReactiveEcsIn
     applied
 }
 
-fn _assert_res_mut_compiles(_: ResMut<'_, KruiBevyHudResource>) {}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy_ecs::system::ResMut;
+
+    #[test]
+    fn hud_resource_implements_res_mut_system_param() {
+        fn enqueue_visibility_patch(hud: ResMut<'_, KruiBevyHudResource>) {
+            hud.queue_patch(EntityHandle(7), InspectorPatch::SetVisible(false));
+        }
+
+        let mut app = App::new();
+        app.init_resource::<KruiBevyHudResource>()
+            .add_systems(Update, enqueue_visibility_patch);
+        app.update();
+
+        let hud = app.world().resource::<KruiBevyHudResource>();
+        let patches = hud.pending_patches.lock().expect("pending_patches lock");
+        assert_eq!(patches.len(), 1);
+        assert_eq!(patches[0].0, EntityHandle(7));
+        assert_eq!(patches[0].1, InspectorPatch::SetVisible(false));
+    }
+
+    #[test]
+    fn queue_patch_enforces_cap_and_counts_failed_patches() {
+        let mut app = App::new();
+        app.add_plugins(KruiBevyPlugin);
+        let hud = app.world().resource::<KruiBevyHudResource>().clone();
+        for i in 0..MAX_PENDING_BEVY_PATCHES {
+            assert!(hud.try_queue_patch(EntityHandle(i as u64), InspectorPatch::SetVisible(false)));
+        }
+        assert!(!hud.try_queue_patch(EntityHandle(999_999), InspectorPatch::SetVisible(true)));
+        assert_eq!(hud.failed_patch_count(), 1);
+        app.update();
+        assert!(
+            hud.failed_patch_count() > 1,
+            "invalid entity handles must increment failed_patch_count"
+        );
+    }
+}

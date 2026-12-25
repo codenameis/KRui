@@ -17,23 +17,14 @@ pub(crate) fn capture_flip_first_positions(inner: &mut ViewTreeInner, ordered_no
     let origins: Vec<(NodeId, (f32, f32))> = ordered_nodes
         .iter()
         .filter_map(|&nid| {
-            let node = inner.node(nid).filter(|n| n.alive() && n.animate_flip())?;
-            let rect = node.world_rect;
-            if !(rect.x.is_finite() && rect.y.is_finite()) {
+            inner.node(nid).filter(|n| n.alive() && n.animate_flip())?;
+            let (aff, rect) =
+                crate::view_tree::hit_test::effective_node_world_matrix_and_rect(inner, nid);
+            let (sx, sy) = aff.transform_point(rect.x, rect.y);
+            if !(sx.is_finite() && sy.is_finite()) {
                 return None;
             }
-            let effective = inner.active_transition_paint(nid, node.style.paint);
-            let tx = if effective.transform.translate_x.is_finite() {
-                effective.transform.translate_x
-            } else {
-                0.0
-            };
-            let ty = if effective.transform.translate_y.is_finite() {
-                effective.transform.translate_y
-            } else {
-                0.0
-            };
-            Some((nid, (rect.x + tx, rect.y + ty)))
+            Some((nid, (sx, sy)))
         })
         .collect();
     for (nid, origin) in origins {
@@ -50,17 +41,24 @@ pub(crate) fn commit_pending_flip_transitions(inner: &mut ViewTreeInner) {
         return;
     }
     for (nid, (old_x, old_y)) in pending {
-        let Some(new_rect) = inner
-            .node(nid)
-            .filter(|n| n.alive() && n.animate_flip())
-            .map(|n| n.world_rect)
-        else {
-            continue;
+        let (new_screen_x, new_screen_y, parent_inv) = {
+            let Some(node) = inner.node(nid).filter(|n| n.alive() && n.animate_flip()) else {
+                continue;
+            };
+            let (aff, rect) =
+                crate::view_tree::hit_test::effective_node_world_matrix_and_rect(inner, nid);
+            let (sx, sy) = aff.transform_point(rect.x, rect.y);
+            let pinv = node.parent.and_then(|pid| {
+                let (paff, _) =
+                    crate::view_tree::hit_test::effective_node_world_matrix_and_rect(inner, pid);
+                paff.inverse()
+            });
+            (sx, sy, pinv)
         };
         if !(old_x.is_finite()
             && old_y.is_finite()
-            && new_rect.x.is_finite()
-            && new_rect.y.is_finite())
+            && new_screen_x.is_finite()
+            && new_screen_y.is_finite())
         {
             continue;
         }
@@ -75,19 +73,16 @@ pub(crate) fn commit_pending_flip_transitions(inner: &mut ViewTreeInner) {
             inner.dom.sync_last_target_style(nid);
             continue;
         };
-        let target_tx = if raw_paint.transform.translate_x.is_finite() {
-            raw_paint.transform.translate_x
+        let sdx = old_x - new_screen_x;
+        let sdy = old_y - new_screen_y;
+        let (dx, dy) = if let Some(inv) = parent_inv {
+            (inv.a * sdx + inv.c * sdy, inv.b * sdx + inv.d * sdy)
         } else {
-            0.0
+            (sdx, sdy)
         };
-        let target_ty = if raw_paint.transform.translate_y.is_finite() {
-            raw_paint.transform.translate_y
-        } else {
-            0.0
-        };
-        let dx = old_x - (new_rect.x + target_tx);
-        let dy = old_y - (new_rect.y + target_ty);
-        if dx.abs() < FLIP_MIN_DELTA_PX && dy.abs() < FLIP_MIN_DELTA_PX {
+        if !(dx.is_finite() && dy.is_finite())
+            || (dx.abs() < FLIP_MIN_DELTA_PX && dy.abs() < FLIP_MIN_DELTA_PX)
+        {
             continue;
         }
         let mut from_paint = raw_paint;

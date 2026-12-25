@@ -2,9 +2,9 @@
 
 use krui_charts::{
     build_chart3d_gpu_mesh, pack_chart3d_uniforms, rebuild_chart3d_data_into, Bar3dData, Camera3d,
-    Chart3dController, Chart3dDataset, Chart3dKind, Chart3dMeshScratch, Chart3dSpec, ChartTheme,
-    ColorMap3d, Scatter3dData, Surface3dData, VisibilityMode, CHART_3D_UNIFORM_BYTES,
-    CHART_3D_VERTEX_STRIDE,
+    Chart3dController, Chart3dDataset, Chart3dKind, Chart3dMeshScratch, Chart3dPassKind,
+    Chart3dSpec, Chart3dThemeTone, ChartTheme, ColorMap3d, Scatter3dData, Surface3dData,
+    VisibilityMode, CHART_3D_UNIFORM_BYTES, CHART_3D_VERTEX_STRIDE,
 };
 use krui_signals::{Effect, ReactiveSession, Signal};
 use krui_ui_types::{CanvasCommand, PointerButton, PointerEvent, Size};
@@ -137,7 +137,13 @@ fn gpu_mesh_builder_generates_valid_indexed_geometry_for_all_3d_modes() {
         let a_verts = (mesh.alpha_verts.len() / stride) as u32;
         assert!(mesh.opaque_indices.iter().all(|&idx| idx < o_verts));
         assert!(mesh.alpha_indices.iter().all(|&idx| idx < a_verts));
-        let u = pack_chart3d_uniforms(&cam, size, spec, true, false);
+        let u = pack_chart3d_uniforms(
+            &cam,
+            size,
+            spec,
+            Chart3dThemeTone::Dark,
+            Chart3dPassKind::Scene,
+        );
         assert_eq!(u.len(), CHART_3D_UNIFORM_BYTES as usize);
         assert!(u
             .as_chunks::<4>()
@@ -164,7 +170,7 @@ fn hover_same_3d_item_deduplicates_dom_signals_and_orbit_skips_scene_revision() 
         });
         let ctrl = Chart3dController::new(spec, ds, ChartTheme::trading_dark_kr());
         let stage = Size::new(720.0, 440.0);
-        let _ = ctrl.render_overlay_for_test(stage);
+        drop(ctrl.render_overlay_for_test(stage));
 
         let items_runs = Rc::new(Cell::new(0_u32));
         let docked_runs = Rc::new(Cell::new(0_u32));
@@ -264,7 +270,7 @@ fn external_bind_dataset_streams_88x88_with_zero_index_rebuilds_and_reused_capac
         );
         let _binding = ctrl.bind_dataset(ext_sig);
         let stage = Size::new(720.0, 440.0);
-        let _ = ctrl.render_overlay_for_test(stage);
+        drop(ctrl.render_overlay_for_test(stage));
         let cam = ctrl.camera.get_untracked();
         let (center_xy, _) = cam
             .project([0.0, 0.425, 0.0], stage)

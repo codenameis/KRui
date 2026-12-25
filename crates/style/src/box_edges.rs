@@ -1,9 +1,9 @@
 //! Helper methods for per-side `Dimension` edges (`InsetEdges`, `BoxSide`), `LayoutStyle` margin/padding
 //! synchronization, CSS Scrollbars Level 1 `ScrollbarWidth`, and W3C `accent-color` resolution.
 
+use crate::box_layout::{Dimension, Edges, InsetEdges, LayoutStyle};
 use crate::color::Color;
-use crate::layout_types::{Dimension, Edges, InsetEdges, LayoutStyle};
-use crate::paint_types::PaintStyle;
+use crate::paint_style::PaintStyle;
 
 /// Browser UA fallback color (`#2563eb`) used when `accent-color: auto` is active without a preset override.
 pub const UA_AUTO_ACCENT_COLOR: Color = Color {
@@ -101,45 +101,10 @@ pub const UA_PRIMARY_TEXT_COLOR: Color = Color {
     a: 255,
 };
 
-/// CSS Scrollbars Styling Module Level 1 `scrollbar-width` (`auto | thin | none`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
-pub enum ScrollbarWidth {
-    /// Default UA scrollbar thickness (`auto`).
-    #[default]
-    Auto,
-    /// Narrower scrollbar variant (`thin`).
-    Thin,
-    /// Hides the visual scrollbar while preserving wheel/keyboard scrolling (`none`).
-    None,
-}
-
-impl ScrollbarWidth {
-    /// Parses a CSS `scrollbar-width` keyword (`auto | thin | none`).
-    #[inline]
-    pub fn parse_css(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "auto" => Some(Self::Auto),
-            "thin" => Some(Self::Thin),
-            "none" => Some(Self::None),
-            _ => None,
-        }
-    }
-
-    /// Returns `(thumb_width_px, thumb_radius_px, right_inset_px)`, or `None` when `ScrollbarWidth::None`.
-    #[inline]
-    pub const fn metrics(self) -> Option<(f32, f32, f32)> {
-        match self {
-            Self::Auto => Some((6.0, 3.0, 9.0)),
-            Self::Thin => Some((3.0, 1.5, 6.0)),
-            Self::None => None,
-        }
-    }
-}
+pub use crate::box_layout::ScrollbarWidth;
 
 /// Box edge side identifier for per-side layout dimension updates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum BoxSide {
     /// Top box edge.
     Top,
@@ -296,7 +261,7 @@ impl LayoutStyle {
     pub fn set_padding_all(&mut self, dims: InsetEdges) {
         self.padding = dims.to_px_edges_lossy();
         self.padding_dims = (!dims.is_all_px()).then_some(dims);
-        self.padding_explicit = true;
+        self.explicit_flags.set_padding_explicit(true);
     }
 
     /// Sets a single padding edge while keeping `padding` and `padding_dims` synchronized.

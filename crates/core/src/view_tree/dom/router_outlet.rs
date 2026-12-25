@@ -6,9 +6,7 @@
 
 use crate::view_tree::{NodeId, ViewFragment, ViewTree, ViewTreeInner};
 use krui_signals::{provide_shared, untracked, Effect, Navigator, RouteEntryMeta, Scope};
-use krui_ui_types::component::{with_component_mount, KruiComponent};
 use std::cell::RefCell;
-use std::marker::PhantomData;
 use std::rc::{Rc, Weak};
 
 /// Typed Keep-Alive router pairing a `Copy` [`Navigator<R>`] with a route-view factory closure.
@@ -80,18 +78,9 @@ impl RouterOutletBuilder {
 }
 
 impl<R: Clone + PartialEq + 'static> RouterOutletReady<R> {
-    /// Builds the mounted [`ViewFragment`] prop consumed by `<RouterOutlet as KruiComponent>::render_with_props`.
+    /// Builds the mounted [`ViewFragment`] for this router outlet.
     pub fn build_props(self) -> ViewFragment {
         mount_router_outlet_fragment(self.router)
-    }
-}
-
-impl KruiComponent for RouterOutlet {
-    type Props = ViewFragment;
-    type Output = ViewFragment;
-
-    fn render_with_props(props: Self::Props) -> Self::Output {
-        props
     }
 }
 
@@ -113,7 +102,11 @@ struct OutletRuntimeState {
 fn mount_router_outlet_fragment<R: Clone + PartialEq + 'static>(router: Router<R>) -> ViewFragment {
     ViewFragment::new(move |tree: &mut ViewTree, parent: Option<NodeId>| {
         let anchor_id = tree.create_anchor_node(parent);
-        let outlet_scope = Scope::current();
+        let outlet_scope = Scope::new();
+        tree.inner
+            .borrow_mut()
+            .dom
+            .push_directive_scope(anchor_id, outlet_scope);
         let tree_weak = Rc::downgrade(&tree.inner);
         let state = Rc::new(RefCell::new(OutletRuntimeState::default()));
 
@@ -123,20 +116,20 @@ fn mount_router_outlet_fragment<R: Clone + PartialEq + 'static>(router: Router<R
         let navigator = router.navigator();
         let factory = Rc::clone(&router.factory);
         let state_eff = Rc::clone(&state);
-        let _phantom: PhantomData<R> = PhantomData;
         let effect = outlet_scope.run(|| {
             Effect::new(move || {
                 let snapshot = navigator.entries_snapshot();
-                let _ = _phantom;
                 untracked(|| {
                     reconcile_outlet(
-                        navigator,
-                        &factory,
-                        outlet_scope,
-                        &tree_weak,
-                        parent,
-                        anchor_id,
-                        &state_eff,
+                        ReconcileOutletCtx {
+                            navigator,
+                            factory: &factory,
+                            outlet_scope,
+                            tree_weak: &tree_weak,
+                            parent,
+                            anchor_id,
+                            state: &state_eff,
+                        },
                         &snapshot,
                     );
                 });
@@ -174,21 +167,30 @@ fn unmount_entry_nodes(tree: &mut ViewTree, entry: &mut KeptRouteEntry, pause_ro
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Outlet reconciliation coordinates navigator, factory, scopes, tree handle, and snapshot"
-)]
-fn reconcile_outlet<R: Clone + PartialEq + 'static>(
+struct ReconcileOutletCtx<'a, R: Clone + PartialEq + 'static> {
     navigator: Navigator<R>,
-    factory: &Rc<dyn Fn(&R) -> ViewFragment>,
+    factory: &'a Rc<dyn Fn(&R) -> ViewFragment>,
     outlet_scope: Scope,
-    tree_weak: &Weak<RefCell<ViewTreeInner>>,
+    tree_weak: &'a Weak<RefCell<ViewTreeInner>>,
     parent: Option<NodeId>,
     anchor_id: NodeId,
-    state: &Rc<RefCell<OutletRuntimeState>>,
+    state: &'a Rc<RefCell<OutletRuntimeState>>,
+}
+
+fn reconcile_outlet<R: Clone + PartialEq + 'static>(
+    ctx: ReconcileOutletCtx<'_, R>,
     snapshot: &[RouteEntryMeta<R>],
 ) {
     const MAX_REDIRECT_HOPS: usize = 8;
+    let ReconcileOutletCtx {
+        navigator,
+        factory,
+        outlet_scope,
+        tree_weak,
+        parent,
+        anchor_id,
+        state,
+    } = ctx;
     let Some(tree_rc) = tree_weak.upgrade() else {
         return;
     };
@@ -293,21 +295,19 @@ fn activate_top_route<R: Clone + PartialEq + 'static>(
         entry.route_scope.set_paused(false);
         let mount_scope = entry.route_scope.run(Scope::new);
         let retained_frag = entry.fragment.take();
-        let mounted = mount_scope.run(|| {
-            with_component_mount(|| match retained_frag {
-                Some(frag) if frag.is_repeatable() => {
-                    let ids = frag.mount_retained(tree, parent).unwrap_or_default();
-                    (ids, Some(frag))
-                }
-                Some(frag) => (frag.mount(tree, parent), None),
-                None => (
-                    entry
-                        .route_scope
-                        .run(|| factory(&top_meta.route))
-                        .mount(tree, parent),
-                    None,
-                ),
-            })
+        let mounted = mount_scope.run(|| match retained_frag {
+            Some(frag) if frag.is_repeatable() => {
+                let ids = frag.mount_retained(tree, parent).unwrap_or_default();
+                (ids, Some(frag))
+            }
+            Some(frag) => (frag.mount(tree, parent), None),
+            None => (
+                entry
+                    .route_scope
+                    .run(|| factory(&top_meta.route))
+                    .mount(tree, parent),
+                None,
+            ),
         });
         entry.fragment = mounted.1;
         entry.mount_scope = Some(mount_scope);
@@ -323,14 +323,12 @@ fn activate_top_route<R: Clone + PartialEq + 'static>(
     });
     let mount_scope = route_scope.run(Scope::new);
     let (mounted, kept_fragment) = mount_scope.run(|| {
-        with_component_mount(|| {
-            if fragment.is_repeatable() {
-                let ids = fragment.mount_retained(tree, parent).unwrap_or_default();
-                (ids, Some(fragment))
-            } else {
-                (fragment.mount(tree, parent), None)
-            }
-        })
+        if fragment.is_repeatable() {
+            let ids = fragment.mount_retained(tree, parent).unwrap_or_default();
+            (ids, Some(fragment))
+        } else {
+            (fragment.mount(tree, parent), None)
+        }
     });
     state.borrow_mut().kept_entries.push(KeptRouteEntry {
         entry_id: top_meta.entry_id,

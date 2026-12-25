@@ -1,12 +1,11 @@
 //! Tier-2 layout property masks and interpolation helpers (`width`, `height`, `padding`,
 //! `margin`, `gap`, `inset`, `border-width`, `flex*`, `font-size`).
 
-use crate::layout_types::{Dimension, Edges, InsetEdges, LayoutStyle};
-use crate::transition_lerp::lerp_f32;
+use crate::box_layout::{Dimension, Edges, InsetEdges, LayoutStyle};
+use crate::easing::lerp_f32;
 
 /// Bitmask of Taffy layout and typography properties eligible for Tier-2 transitions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct LayoutTransitionMask(pub u16);
 
 impl LayoutTransitionMask {
@@ -141,6 +140,16 @@ pub(crate) fn lerp_dimension(a: Dimension, b: Dimension, t: f32, clamp_zero: boo
     }
 }
 
+#[inline]
+pub(crate) fn lerp_edge_dims(a: InsetEdges, b: InsetEdges, t: f32, clamp_zero: bool) -> InsetEdges {
+    InsetEdges {
+        top: lerp_dimension(a.top, b.top, t, clamp_zero),
+        right: lerp_dimension(a.right, b.right, t, clamp_zero),
+        bottom: lerp_dimension(a.bottom, b.bottom, t, clamp_zero),
+        left: lerp_dimension(a.left, b.left, t, clamp_zero),
+    }
+}
+
 fn lerp_edges(a: Edges, b: Edges, t: f32, clamp_zero: bool) -> Edges {
     let clamp = |v: f32| if clamp_zero { v.max(0.0) } else { v };
     Edges {
@@ -157,14 +166,6 @@ fn lerp_inset(a: InsetEdges, b: InsetEdges, t: f32) -> InsetEdges {
         right: lerp_dimension(a.right, b.right, t, false),
         bottom: lerp_dimension(a.bottom, b.bottom, t, false),
         left: lerp_dimension(a.left, b.left, t, false),
-    }
-}
-
-fn pick_at_midpoint<T: Copy>(from: T, to: T, t: f32) -> T {
-    if t < 0.5 {
-        from
-    } else {
-        to
     }
 }
 
@@ -226,12 +227,20 @@ fn lerp_spacing_and_borders(
     out: &mut LayoutStyle,
 ) {
     if mask.contains(LayoutTransitionMask::PADDING) {
-        out.padding = lerp_edges(from.padding, to.padding, t, true);
-        out.padding_dims = pick_at_midpoint(from.padding_dims, to.padding_dims, t);
+        out.set_padding_all(lerp_edge_dims(
+            from.effective_padding_dims(),
+            to.effective_padding_dims(),
+            t,
+            true,
+        ));
     }
     if mask.contains(LayoutTransitionMask::MARGIN) {
-        out.margin = lerp_edges(from.margin, to.margin, t, false);
-        out.margin_dims = pick_at_midpoint(from.margin_dims, to.margin_dims, t);
+        out.set_margin_all(lerp_edge_dims(
+            from.effective_margin_dims(),
+            to.effective_margin_dims(),
+            t,
+            false,
+        ));
     }
     if mask.contains(LayoutTransitionMask::GAP) {
         out.gap = lerp_f32(from.gap, to.gap, t).max(0.0);
@@ -249,18 +258,27 @@ fn lerp_spacing_and_borders(
     }
 }
 
+/// Endpoint `(LayoutStyle, font_size)` pair for Tier-2 layout transition interpolation.
+#[derive(Clone, Copy, Debug)]
+pub struct LayoutLerpEndpoint<'a> {
+    /// Layout box style at this interpolation endpoint.
+    pub style: &'a LayoutStyle,
+    /// Computed font size in logical pixels at this interpolation endpoint.
+    pub font_size: f32,
+}
+
 /// Applies Tier-2 layout interpolation onto `(out_layout, out_font_size)` for bits in `mask`.
 pub fn apply_layout_masked_lerp(
-    (from, from_fs): (&LayoutStyle, f32),
-    (to, to_fs): (&LayoutStyle, f32),
+    from: LayoutLerpEndpoint<'_>,
+    to: LayoutLerpEndpoint<'_>,
     mask: LayoutTransitionMask,
     eased_t: f32,
     out_layout: &mut LayoutStyle,
     out_font_size: &mut f32,
 ) {
-    lerp_box_dimensions(from, to, mask, eased_t, out_layout);
-    lerp_spacing_and_borders(from, to, mask, eased_t, out_layout);
+    lerp_box_dimensions(from.style, to.style, mask, eased_t, out_layout);
+    lerp_spacing_and_borders(from.style, to.style, mask, eased_t, out_layout);
     if mask.contains(LayoutTransitionMask::FONT_SIZE) {
-        *out_font_size = lerp_f32(from_fs, to_fs, eased_t).max(1.0);
+        *out_font_size = lerp_f32(from.font_size, to.font_size, eased_t).max(1.0);
     }
 }

@@ -11,7 +11,7 @@ use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_style::{CompiledStyle, PaintStyle, TransitionClause, TransitionMask};
 use std::rc::Rc;
 
-const PAINT_BITS: [u16; 11] = [
+const PAINT_BITS: [u16; 12] = [
     TransitionMask::TRANSFORM,
     TransitionMask::OPACITY,
     TransitionMask::BG_COLOR,
@@ -23,6 +23,7 @@ const PAINT_BITS: [u16; 11] = [
     TransitionMask::BORDER_WIDTH,
     TransitionMask::OUTLINE,
     TransitionMask::RADIAL_GRADIENT,
+    TransitionMask::FILTER,
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -63,11 +64,11 @@ pub(crate) struct ActivePaintTransition {
 }
 
 impl ActivePaintTransition {
-    pub(crate) fn sample_paint(&self) -> PaintStyle {
+    pub(crate) fn sample_paint(&self, box_size: (f32, f32)) -> PaintStyle {
         let mut out = self.latest_target;
         for slot in &self.slots {
             let (_, eased) = slot.timing.raw_and_eased();
-            slot.from.lerp(slot.to, eased).apply_to(&mut out);
+            slot.from.lerp(slot.to, box_size, eased).apply_to(&mut out);
         }
         out
     }
@@ -164,12 +165,16 @@ impl ViewTreeInner {
         if self.style.animations_paused() {
             return fallback;
         }
+        let box_size = self
+            .dom
+            .node(id)
+            .map_or((0.0, 0.0), |n| (n.world_rect.width, n.world_rect.height));
         let trans = self
             .dom
             .sparse()
             .active_transitions
             .get(&id)
-            .map_or(fallback, ActivePaintTransition::sample_paint);
+            .map_or(fallback, |tr| tr.sample_paint(box_size));
         crate::view_tree::keyframes_driver::resolve_node_paint(self, id, trans)
     }
 
@@ -233,15 +238,26 @@ impl ViewTreeInner {
                     latest_target: raw_paint,
                     slots: Vec::new(),
                 });
+        let box_size = self
+            .dom
+            .node(id)
+            .map_or((0.0, 0.0), |n| (n.world_rect.width, n.world_rect.height));
         active.latest_target = raw_paint;
         for bit in PAINT_BITS {
             let cl = find_paint_clause(&clauses, bit);
-            sync_paint_slot(&mut active.slots, bit, &prev_target, &raw_paint, cl);
+            sync_paint_slot(
+                &mut active.slots,
+                bit,
+                &prev_target,
+                &raw_paint,
+                cl,
+                box_size,
+            );
         }
         if active.slots.is_empty() {
             return raw_paint;
         }
-        let sampled = active.sample_paint();
+        let sampled = active.sample_paint(box_size);
         self.dom.set_active_paint_transition(id, active);
         sampled
     }
@@ -266,7 +282,12 @@ impl ViewTree {
     /// Advances all active Tier-1 paint, Tier-2 layout transitions, and `@keyframes` by `dt_seconds`.
     /// Waiting during positive `delay_ms` avoids redundant `paint_dirty` repaints.
     pub fn tick_transitions(&mut self, dt_seconds: f32) -> usize {
-        let dt_ms = dt_seconds.max(0.0) * 1000.0;
+        let safe_dt = if dt_seconds.is_finite() && dt_seconds > 0.0 {
+            dt_seconds
+        } else {
+            0.0
+        };
+        let dt_ms = safe_dt * 1000.0;
         let mut inner = self.inner.borrow_mut();
         crate::view_tree::sync::flush_pending_restyle(&mut inner);
         if inner.style.animations_paused() {
@@ -300,7 +321,7 @@ impl ViewTree {
         }
         let layout_count =
             crate::view_tree::transitions_layout::tick_layout_transitions(&mut inner, dt_ms);
-        let kf_count = crate::view_tree::keyframes_driver::tick_keyframes(&mut inner, dt_seconds);
+        let kf_count = crate::view_tree::keyframes_driver::tick_keyframes(&mut inner, safe_dt);
         inner.dom.sparse().active_transitions.len() + layout_count + kf_count
     }
 
@@ -320,6 +341,9 @@ impl ViewTree {
         let inner = self.inner.borrow();
         if inner.style.animations_paused() {
             return None;
+        }
+        if inner.style.needs_restyle() {
+            return Some(0);
         }
         let mut min_delay: Option<f32> = None;
         for tr in inner.dom.sparse().active_transitions.values() {
@@ -411,4 +435,28 @@ fn mark_progressed_transition_node(inner: &mut ViewTreeInner, nid: NodeId) {
         }
     }
     inner.mark_node_structure_dirty(nid);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ElementRoleFlags;
+
+    #[test]
+    fn next_animation_wake_ms_returns_zero_when_restyle_pending() {
+        let mut tree = ViewTree::new();
+        let node = tree.create_element_node(None, "div", None, None, ElementRoleFlags::NONE);
+        tree.add_author_stylesheet(
+            ".fade { width: 40px; height: 40px; opacity: 1; transition: opacity 0.2s linear; } .fade.off { opacity: 0; }",
+        );
+        tree.set_element_classes(node, &["fade"]);
+        drop(tree.build_paint_scene(200, 200));
+        assert_eq!(tree.next_animation_wake_ms(), None);
+        tree.set_element_classes(node, &["fade", "off"]);
+        assert_eq!(
+            tree.next_animation_wake_ms(),
+            Some(0),
+            "pending restyle must wake immediately so delayed transitions are not stranded"
+        );
+    }
 }

@@ -37,13 +37,15 @@ impl ListenerClosure {
 
 impl Drop for RegisteredListener {
     fn drop(&mut self) {
-        let _ = self
-            .target
-            .remove_event_listener_with_callback(self.event_name, self.listener.as_js_fn());
+        drop(
+            self.target
+                .remove_event_listener_with_callback(self.event_name, self.listener.as_js_fn()),
+        );
         for (name, extra) in &self.extra_closures {
-            let _ = self
-                .target
-                .remove_event_listener_with_callback(name, extra.as_js_fn());
+            drop(
+                self.target
+                    .remove_event_listener_with_callback(name, extra.as_js_fn()),
+            );
         }
     }
 }
@@ -57,21 +59,19 @@ pub(crate) fn read_local_xy(target: &web_sys::Node, client_x: f32, client_y: f32
 }
 
 pub(crate) fn mods_from_pointer(ev: &web_sys::PointerEvent) -> Mods {
-    Mods {
-        ctrl: ev.ctrl_key(),
-        alt: ev.alt_key(),
-        shift: ev.shift_key(),
-        super_key: ev.meta_key(),
-    }
+    Mods::NONE
+        .with_ctrl(ev.ctrl_key())
+        .with_alt(ev.alt_key())
+        .with_shift(ev.shift_key())
+        .with_super(ev.meta_key())
 }
 
 pub(crate) fn mods_from_mouse(ev: &web_sys::MouseEvent) -> Mods {
-    Mods {
-        ctrl: ev.ctrl_key(),
-        alt: ev.alt_key(),
-        shift: ev.shift_key(),
-        super_key: ev.meta_key(),
-    }
+    Mods::NONE
+        .with_ctrl(ev.ctrl_key())
+        .with_alt(ev.alt_key())
+        .with_shift(ev.shift_key())
+        .with_super(ev.meta_key())
 }
 
 pub(crate) fn wheel_delta_scale(ev: &web_sys::WheelEvent) -> f32 {

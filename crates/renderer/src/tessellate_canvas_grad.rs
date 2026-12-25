@@ -13,18 +13,10 @@ const SOLID_WHITE_UV: [f32; 2] = [1.5 / ATLAS_SIZE as f32, 1.5 / ATLAS_SIZE as f
 const MAX_SUBDIV_EDGE_PX: f32 = 12.0;
 const MAX_GRADIENT_SUBDIV_VERTS: usize = 8192;
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
 pub(crate) fn tessellate_canvas_gradient_fill(
     segments: &[PathSegment],
-    fill_rule: CanvasFillRule,
-    gradient: &CanvasGradient,
-    alpha: f32,
-    phys_tx: Affine2,
-    opacity: f32,
-    (phys_w, phys_h): (f32, f32),
+    (fill_rule, gradient, alpha): (CanvasFillRule, &CanvasGradient, f32),
+    (phys_tx, opacity, (phys_w, phys_h)): (Affine2, f32, (f32, f32)),
     fill_tess: &mut FillTessellator,
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
@@ -47,11 +39,16 @@ pub(crate) fn tessellate_canvas_gradient_fill(
     let opts = FillOptions::default()
         .with_fill_rule(lyon_rule)
         .with_tolerance(tol);
-    let _ = fill_tess.tessellate_path(
-        &local_path,
-        &opts,
-        &mut BuffersBuilder::new(&mut raw, |v: FillVertex| v.position().to_array()),
-    );
+    if fill_tess
+        .tessellate_path(
+            &local_path,
+            &opts,
+            &mut BuffersBuilder::new(&mut raw, |v: FillVertex| v.position().to_array()),
+        )
+        .is_err()
+    {
+        return;
+    }
     if needs_gradient_subdivision(gradient) {
         subdivide_gradient_mesh(
             &mut raw.vertices,

@@ -3,7 +3,10 @@
 #![forbid(unsafe_code)]
 
 use krui_style::FramePacingMode;
-use krui_winit::{compute_paced_idle_control_flow, ResizeCoalescer};
+use krui_winit::{
+    compute_paced_idle_control_flow, AnimationActivity, CaretBlinkState, IdlePacingInput,
+    ResizeCoalescer,
+};
 use std::time::{Duration, Instant};
 use winit::event_loop::ControlFlow;
 
@@ -12,52 +15,48 @@ fn compute_paced_idle_control_flow_respects_display_native_low_latency_and_uncap
     let now = Instant::now();
     let hz144 = Duration::from_micros(6_944);
     assert_eq!(
-        compute_paced_idle_control_flow(
-            true,
-            false,
-            false,
-            false,
-            FramePacingMode::DisplayNative,
-            hz144,
-            now
-        ),
+        compute_paced_idle_control_flow(IdlePacingInput {
+            is_visible_active: true,
+            animation: AnimationActivity::Idle,
+            caret: CaretBlinkState::Steady,
+            pacing: FramePacingMode::DisplayNative,
+            monitor_interval: hz144,
+            now,
+        }),
         ControlFlow::Wait
     );
     assert_eq!(
-        compute_paced_idle_control_flow(
-            true,
-            true,
-            false,
-            false,
-            FramePacingMode::DisplayNative,
-            hz144,
-            now
-        ),
+        compute_paced_idle_control_flow(IdlePacingInput {
+            is_visible_active: true,
+            animation: AnimationActivity::Active,
+            caret: CaretBlinkState::Steady,
+            pacing: FramePacingMode::DisplayNative,
+            monitor_interval: hz144,
+            now,
+        }),
         ControlFlow::WaitUntil(now + hz144)
     );
     assert_eq!(
-        compute_paced_idle_control_flow(
-            true,
-            false,
-            false,
-            false,
-            FramePacingMode::LowLatency,
-            hz144,
-            now
-        ),
+        compute_paced_idle_control_flow(IdlePacingInput {
+            is_visible_active: true,
+            animation: AnimationActivity::Idle,
+            caret: CaretBlinkState::Steady,
+            pacing: FramePacingMode::LowLatency,
+            monitor_interval: hz144,
+            now,
+        }),
         ControlFlow::Wait
     );
     assert_eq!(
-        compute_paced_idle_control_flow(
-            true,
-            true,
-            false,
-            false,
-            FramePacingMode::LowLatency,
-            hz144,
-            now
-        ),
-        ControlFlow::Poll
+        compute_paced_idle_control_flow(IdlePacingInput {
+            is_visible_active: true,
+            animation: AnimationActivity::Active,
+            caret: CaretBlinkState::Steady,
+            pacing: FramePacingMode::LowLatency,
+            monitor_interval: hz144,
+            now,
+        }),
+        ControlFlow::WaitUntil(now + hz144)
     );
     let mut rc = ResizeCoalescer::new(now);
     rc.queue(1000, 700);
@@ -87,27 +86,36 @@ fn compute_paced_idle_control_flow_keeps_uncapped_polling_only_when_active() {
     let now = Instant::now();
     let hz144 = Duration::from_micros(6_944);
     assert_eq!(
-        compute_paced_idle_control_flow(
-            true,
-            false,
-            false,
-            false,
-            FramePacingMode::Uncapped,
-            hz144,
-            now
-        ),
+        compute_paced_idle_control_flow(IdlePacingInput {
+            is_visible_active: true,
+            animation: AnimationActivity::Idle,
+            caret: CaretBlinkState::Steady,
+            pacing: FramePacingMode::Uncapped,
+            monitor_interval: hz144,
+            now,
+        }),
+        ControlFlow::Wait
+    );
+    assert_eq!(
+        compute_paced_idle_control_flow(IdlePacingInput {
+            is_visible_active: true,
+            animation: AnimationActivity::Active,
+            caret: CaretBlinkState::Steady,
+            pacing: FramePacingMode::Uncapped,
+            monitor_interval: hz144,
+            now,
+        }),
         ControlFlow::Poll
     );
     assert_eq!(
-        compute_paced_idle_control_flow(
-            false,
-            true,
-            false,
-            false,
-            FramePacingMode::Uncapped,
-            hz144,
-            now
-        ),
+        compute_paced_idle_control_flow(IdlePacingInput {
+            is_visible_active: false,
+            animation: AnimationActivity::Active,
+            caret: CaretBlinkState::Steady,
+            pacing: FramePacingMode::Uncapped,
+            monitor_interval: hz144,
+            now,
+        }),
         ControlFlow::Wait
     );
 }

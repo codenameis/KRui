@@ -4,18 +4,12 @@
 mod cache_compact;
 mod sparse_ops;
 
-#[cfg(any(feature = "preview", feature = "studio-host"))]
-use super::media_nodes::MediaData;
+use super::dom_components::SparseComponents;
 use super::node::ElementNode;
-use super::sparse_tables::SparseComponents;
-#[cfg(any(feature = "preview", feature = "studio-host"))]
-use super::sparse_tables::{PreviewNodeMeta, ScrollData, TextEditData};
 use crate::view_tree::NodeId;
 use krui_css_engine::CssNodeId;
 use krui_signals::{Effect, Scope};
 use krui_style::PositionMode;
-#[cfg(any(feature = "preview", feature = "studio-host"))]
-use std::collections::HashMap;
 
 const INITIAL_NODE_SLOT_CAPACITY: usize = 64;
 
@@ -34,20 +28,6 @@ pub(crate) struct ResetDomOutput {
     pub(crate) stylo_to_dispose: Vec<CssNodeId>,
     pub(crate) leftover_effects: Vec<Effect>,
     pub(crate) leftover_scopes: Vec<Scope>,
-}
-
-/// Snapshot extracted from `DomStore` when hot-reloading a preview tree.
-#[cfg(any(feature = "preview", feature = "studio-host"))]
-pub(crate) struct PreviewRemountDomSnapshot {
-    pub(crate) old_scope: Scope,
-    pub(crate) stylo_to_dispose: Vec<CssNodeId>,
-    pub(crate) old_nodes: Vec<ElementNode>,
-    pub(crate) old_edits: HashMap<NodeId, TextEditData>,
-    pub(crate) old_scrolls: HashMap<NodeId, ScrollData>,
-    pub(crate) old_media: HashMap<NodeId, MediaData>,
-    pub(crate) old_preview_meta: HashMap<NodeId, PreviewNodeMeta>,
-    pub(crate) effects: Vec<Effect>,
-    pub(crate) scopes: Vec<Scope>,
 }
 
 /// Consolidated retained DOM arena, sparse secondary component tables, root lists,
@@ -160,17 +140,28 @@ impl DomStore {
     }
 
     pub(crate) fn release_slot(&mut self, id: NodeId) -> ReleasedNodeSlot {
+        let idx = id.index as usize;
+        let is_live_match = self
+            .nodes
+            .get(idx)
+            .is_some_and(|n| n.alive() && n.id.generation == id.generation);
+        if !is_live_match {
+            return ReleasedNodeSlot {
+                taffy_node: None,
+                stylo_node: None,
+                text_stylo_node: None,
+                effects: Vec::new(),
+                scopes: Vec::new(),
+            };
+        }
         self.fixed_nodes.retain(|&fid| fid != id);
         self.open_popovers.retain(|&pid| pid != id);
         let (effects, scopes) = self.sparse.purge_node(id);
-        let idx = id.index as usize;
         let (taffy_node, stylo_node, text_stylo_node) = self
             .nodes
             .get_mut(idx)
             .map(|node| {
-                if node.alive() {
-                    self.alive_count = self.alive_count.saturating_sub(1);
-                }
+                self.alive_count = self.alive_count.saturating_sub(1);
                 if node.cached_text_layout.is_some() {
                     self.cached_text_layout_entries =
                         self.cached_text_layout_entries.saturating_sub(1);
@@ -198,14 +189,25 @@ impl DomStore {
         &mut self,
         id: NodeId,
     ) -> (Option<CssNodeId>, Option<CssNodeId>) {
-        let _ = self.sparse.purge_node(id);
         let idx = id.index as usize;
+        let is_live_match = self
+            .nodes
+            .get(idx)
+            .is_some_and(|n| n.alive() && n.id.generation == id.generation);
+        if !is_live_match {
+            return (None, None);
+        }
+        let (effects, scopes) = self.sparse.purge_node(id);
+        for eff in effects {
+            eff.dispose();
+        }
+        for scope in scopes {
+            scope.dispose();
+        }
         self.nodes
             .get_mut(idx)
             .map(|orphan| {
-                if orphan.alive() {
-                    self.alive_count = self.alive_count.saturating_sub(1);
-                }
+                self.alive_count = self.alive_count.saturating_sub(1);
                 if orphan.cached_text_layout.is_some() {
                     self.cached_text_layout_entries =
                         self.cached_text_layout_entries.saturating_sub(1);
@@ -263,31 +265,6 @@ impl DomStore {
             stylo_to_dispose,
             leftover_effects,
             leftover_scopes,
-        }
-    }
-
-    #[cfg(any(feature = "preview", feature = "studio-host"))]
-    pub(crate) fn take_for_preview_remount(
-        &mut self,
-        next_scope: Scope,
-    ) -> PreviewRemountDomSnapshot {
-        let (old_scope, stylo_to_dispose) = self.prepare_reset(next_scope);
-        let old_nodes = std::mem::take(&mut self.nodes);
-        let old_edits = std::mem::take(&mut self.sparse.text_edits);
-        let old_scrolls = std::mem::take(&mut self.sparse.scrolls);
-        let old_media = std::mem::take(&mut self.sparse.media);
-        let old_preview_meta = std::mem::take(&mut self.sparse.preview_meta);
-        let (effects, scopes) = self.sparse.clear_all_for_reset();
-        PreviewRemountDomSnapshot {
-            old_scope,
-            stylo_to_dispose,
-            old_nodes,
-            old_edits,
-            old_scrolls,
-            old_media,
-            old_preview_meta,
-            effects,
-            scopes,
         }
     }
 

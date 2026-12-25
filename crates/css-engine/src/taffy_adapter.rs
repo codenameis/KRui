@@ -1,22 +1,22 @@
 //! Pure-Rust Taffy 0.15 layout tree adapter over `CssEngine` computed styles and `TaffyLayoutHost`.
 
 mod calc_table;
+mod tree_impl;
 use calc_table::{apply_deferred_calcs, CalcTable};
 
 use crate::layout_to_taffy::layout_style_to_taffy;
 use crate::taffy_host::style_slot::{is_inline_display, CachedTaffyStyle};
 use crate::taffy_host::{
-    normalize_cache_input, resolve_lp_or_zero, round_layout_with_skip,
-    style_cache_invariance_override, HostChildIter, NeutralIdent, TaffyLayoutHost,
+    resolve_lp_or_zero, round_layout_with_skip, style_cache_invariance_override, CacheInvariance,
+    NeutralIdent, TaffyLayoutHost,
 };
 use crate::CssEngine;
 use std::collections::{HashMap, HashSet};
 use taffy::{
     AlignItems, AvailableSpace, AxisStaticEdge, AxisStaticPosition, BlockContext,
-    BoxGenerationMode, CacheTree, CoreStyle, Display, FlexDirection, FlexWrap, Layout,
-    LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer,
-    LayoutInput, LayoutOutput, LayoutPartialTree, NodeId, OofCandidate, OofPositioningArea, Point,
-    RoundTree, RunMode, Size, Style, TraversePartialTree, TraverseTree,
+    BoxGenerationMode, CoreStyle, Display, FlexDirection, FlexWrap, Layout, LayoutInput,
+    LayoutOutput, NodeId, OofCandidate, OofPositioningArea, Point, RunMode, Size, Style,
+    TraversePartialTree,
 };
 
 /// Runs Taffy 0.15 layout over the [`TaffyLayoutHost`] tree using styles computed in [`CssEngine`].
@@ -89,7 +89,15 @@ fn copy_unrounded_subtree<H: TaffyLayoutHost>(tree: &mut EngineTaffyTree<'_, H>,
     for child in children {
         copy_unrounded_subtree(tree, child);
     }
-    if let Some(hoisted) = tree.hoisted_children.get(&node_id).cloned() {
+    if let Some(hoisted) = tree
+        .host
+        .persisted_hoisted_children(node_id)
+        .map(<[NodeId]>::to_vec)
+    {
+        for child in hoisted {
+            copy_unrounded_subtree(tree, child);
+        }
+    } else if let Some(hoisted) = tree.hoisted_children.get(&node_id).cloned() {
         for child in hoisted {
             copy_unrounded_subtree(tree, child);
         }
@@ -100,7 +108,7 @@ struct EngineTaffyTree<'a, H: TaffyLayoutHost> {
     engine: &'a CssEngine,
     host: &'a mut H,
     default_style: Style<NeutralIdent>,
-    default_cache_invariance: (bool, bool),
+    default_cache_invariance: CacheInvariance,
     override_styles: HashMap<NodeId, CachedTaffyStyle>,
     deferred_calc_styles: HashMap<NodeId, CachedTaffyStyle>,
     inline_wrap_stack: Vec<(NodeId, Style<NeutralIdent>)>,
@@ -150,7 +158,7 @@ impl<H: TaffyLayoutHost> EngineTaffyTree<'_, H> {
     }
 
     #[inline]
-    fn cache_invariance_for(&self, node: NodeId) -> (bool, bool) {
+    fn cache_invariance_for(&self, node: NodeId) -> CacheInvariance {
         if let Some(st) = self.inline_wrap_style(node) {
             return style_cache_invariance_override(st);
         }
@@ -275,13 +283,17 @@ fn compute_engine_node_layout<H: TaffyLayoutHost>(
         CoreStyle::box_generation_mode(cs) != BoxGenerationMode::None
             && !cs.position.is_out_of_flow()
     });
-    let st = tree.style_for(id).clone();
-    if CoreStyle::box_generation_mode(&st) == BoxGenerationMode::None {
+    let (box_gen, display) = {
+        let st_ref = tree.style_for(id);
+        (CoreStyle::box_generation_mode(st_ref), st_ref.display)
+    };
+    if box_gen == BoxGenerationMode::None {
         return taffy::compute_hidden_layout(tree, id);
     }
-    match (st.display, has_in_flow_child) {
+    match (display, has_in_flow_child) {
         (Display::None, _) => taffy::compute_hidden_layout(tree, id),
         (Display::Block | Display::FlowRoot, true) if tree.all_in_flow_children_inline(id) => {
+            let st = tree.style_for(id).clone();
             compute_inline_container_as_flex(tree, id, st, inputs)
         }
         (Display::Block, true) => taffy::compute_block_layout(tree, id, inputs, block_ctx),
@@ -289,6 +301,7 @@ fn compute_engine_node_layout<H: TaffyLayoutHost>(
         (Display::Flex, true) => taffy::compute_flexbox_layout(tree, id, inputs),
         (Display::Grid, true) => taffy::compute_grid_layout(tree, id, inputs),
         (_, false) => {
+            let st = tree.style_for(id).clone();
             let run_mode = inputs.run_mode;
             let mut leaf_out = taffy::compute_leaf_layout(
                 inputs,
@@ -332,7 +345,7 @@ fn populate_engine_leaf_oof<H: TaffyLayoutHost>(
         if CoreStyle::box_generation_mode(cs) == BoxGenerationMode::None {
             tree.host
                 .set_unrounded_layout(child, &Layout::with_order(order as u32));
-            let _ = taffy::compute_hidden_layout(tree, child);
+            drop(taffy::compute_hidden_layout(tree, child));
         } else if cs.position.is_out_of_flow() {
             output.oof_candidates.push(OofCandidate {
                 node: child,
@@ -344,196 +357,5 @@ fn populate_engine_leaf_oof<H: TaffyLayoutHost>(
                 },
             });
         }
-    }
-}
-
-impl<H: TaffyLayoutHost> TraversePartialTree for EngineTaffyTree<'_, H> {
-    type ChildIter<'c>
-        = HostChildIter<'c>
-    where
-        Self: 'c;
-
-    fn child_ids(&self, parent_node_id: NodeId) -> Self::ChildIter<'_> {
-        HostChildIter(self.host.layout_children(parent_node_id).iter())
-    }
-
-    fn child_count(&self, parent_node_id: NodeId) -> usize {
-        self.host.layout_children(parent_node_id).len()
-    }
-
-    fn get_child_id(&self, parent_node_id: NodeId, child_index: usize) -> NodeId {
-        self.host.layout_children(parent_node_id)[child_index]
-    }
-}
-
-impl<H: TaffyLayoutHost> TraverseTree for EngineTaffyTree<'_, H> {}
-
-impl<H: TaffyLayoutHost> CacheTree for EngineTaffyTree<'_, H> {
-    fn cache_get(&mut self, node_id: NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
-        self.ensure_deferred_calc(node_id);
-        let norm = normalize_cache_input(self.cache_invariance_for(node_id), input);
-        self.host.layout_cache_mut(node_id).get(&norm)
-    }
-
-    fn cache_store(&mut self, node_id: NodeId, input: &LayoutInput, layout_output: LayoutOutput) {
-        self.ensure_deferred_calc(node_id);
-        let norm = normalize_cache_input(self.cache_invariance_for(node_id), input);
-        self.host
-            .layout_cache_mut(node_id)
-            .store(&norm, layout_output);
-    }
-
-    fn cache_clear(&mut self, node_id: NodeId) {
-        self.host.layout_cache_mut(node_id).clear();
-    }
-}
-
-impl<H: TaffyLayoutHost> LayoutPartialTree for EngineTaffyTree<'_, H> {
-    type CoreContainerStyle<'c>
-        = &'c Style<NeutralIdent>
-    where
-        Self: 'c;
-    type CustomIdent = NeutralIdent;
-
-    fn get_core_container_style(&self, node_id: NodeId) -> Self::CoreContainerStyle<'_> {
-        self.style_for(node_id)
-    }
-
-    fn set_unrounded_layout(&mut self, node_id: NodeId, layout: &Layout) {
-        self.host.set_unrounded_layout(node_id, layout);
-    }
-
-    fn resolve_calc_value(&self, val: *const (), basis: f32) -> f32 {
-        self.calc_table.resolve(val, basis)
-    }
-
-    fn compute_child_layout(&mut self, node_id: NodeId, inputs: LayoutInput) -> LayoutOutput {
-        self.run_child_layout(node_id, inputs, None)
-    }
-}
-
-impl<H: TaffyLayoutHost> LayoutContainingBlock for EngineTaffyTree<'_, H> {
-    type OofItemStyle<'c>
-        = &'c Style<NeutralIdent>
-    where
-        Self: 'c;
-
-    fn get_oof_item_style(&self, node_id: NodeId) -> Self::OofItemStyle<'_> {
-        self.style_for(node_id)
-    }
-
-    fn clear_hoisted_children(&mut self, node_id: NodeId) {
-        self.hoisted_children.remove(&node_id);
-    }
-
-    fn add_hoisted_children(&mut self, node_id: NodeId, hoisted: &[NodeId]) {
-        self.hoisted_children
-            .entry(node_id)
-            .or_default()
-            .extend_from_slice(hoisted);
-    }
-}
-
-impl<H: TaffyLayoutHost> LayoutBlockContainer for EngineTaffyTree<'_, H> {
-    type BlockContainerStyle<'c>
-        = &'c Style<NeutralIdent>
-    where
-        Self: 'c;
-    type BlockItemStyle<'c>
-        = &'c Style<NeutralIdent>
-    where
-        Self: 'c;
-
-    fn get_block_container_style(&self, node_id: NodeId) -> Self::BlockContainerStyle<'_> {
-        self.style_for(node_id)
-    }
-
-    fn get_block_child_style(&self, child_node_id: NodeId) -> Self::BlockItemStyle<'_> {
-        self.style_for(child_node_id)
-    }
-
-    fn compute_block_child_layout(
-        &mut self,
-        node_id: NodeId,
-        inputs: LayoutInput,
-        block_ctx: Option<&mut BlockContext<'_>>,
-    ) -> LayoutOutput {
-        self.run_child_layout(node_id, inputs, block_ctx)
-    }
-}
-
-impl<H: TaffyLayoutHost> LayoutFlexboxContainer for EngineTaffyTree<'_, H> {
-    type FlexboxContainerStyle<'c>
-        = &'c Style<NeutralIdent>
-    where
-        Self: 'c;
-    type FlexboxItemStyle<'c>
-        = &'c Style<NeutralIdent>
-    where
-        Self: 'c;
-
-    fn get_flexbox_container_style(&self, node_id: NodeId) -> Self::FlexboxContainerStyle<'_> {
-        self.style_for(node_id)
-    }
-
-    fn get_flexbox_child_style(&self, child_node_id: NodeId) -> Self::FlexboxItemStyle<'_> {
-        if self.in_inline_flex_parent {
-            if let Some(st) = self.inline_wrap_style(child_node_id) {
-                return st;
-            }
-            return self
-                .lookup_cached(child_node_id)
-                .map_or(&self.default_style, |c| {
-                    c.no_shrink.as_ref().unwrap_or(&c.style)
-                });
-        }
-        self.style_for(child_node_id)
-    }
-}
-
-impl<H: TaffyLayoutHost> LayoutGridContainer for EngineTaffyTree<'_, H> {
-    type GridContainerStyle<'c>
-        = &'c Style<NeutralIdent>
-    where
-        Self: 'c;
-    type GridItemStyle<'c>
-        = &'c Style<NeutralIdent>
-    where
-        Self: 'c;
-
-    fn get_grid_container_style(&self, node_id: NodeId) -> Self::GridContainerStyle<'_> {
-        self.style_for(node_id)
-    }
-
-    fn get_grid_child_style(&self, child_node_id: NodeId) -> Self::GridItemStyle<'_> {
-        self.style_for(child_node_id)
-    }
-}
-
-impl<H: TaffyLayoutHost> RoundTree for EngineTaffyTree<'_, H> {
-    fn get_unrounded_layout(&self, node_id: NodeId) -> Layout {
-        *self.host.unrounded_layout(node_id)
-    }
-
-    fn set_final_layout(&mut self, node_id: NodeId, layout: &Layout) {
-        self.host.set_final_layout(node_id, layout);
-    }
-
-    fn is_out_of_flow(&self, node_id: NodeId) -> bool {
-        let st = self.style_for(node_id);
-        st.position.is_out_of_flow()
-            && CoreStyle::box_generation_mode(st) != BoxGenerationMode::None
-    }
-
-    fn hoisted_child_count(&self, node_id: NodeId) -> usize {
-        if self.hoisted_children.is_empty() {
-            0
-        } else {
-            self.hoisted_children.get(&node_id).map_or(0, Vec::len)
-        }
-    }
-
-    fn get_hoisted_child_id(&self, node_id: NodeId, index: usize) -> NodeId {
-        self.hoisted_children[&node_id][index]
     }
 }

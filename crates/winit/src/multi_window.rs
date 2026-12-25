@@ -1,10 +1,10 @@
 //! Shared-GPU multi-window host (`MultiWindowApp`, `WindowSpec`) with isolated per-window `ReactiveSession`s.
 
 use crate::app_icon::AppIcon;
+use crate::frame_pacing::{apply_window_cursor, touch_phase_from_winit, ResizeCoalescer};
 use crate::ime_adapter::{sync_window_ime_cursor_area_cached, WinitImeStateCache};
 use crate::session::EngineSession;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
-use crate::window_helpers::{apply_window_cursor, touch_phase_from_winit, ResizeCoalescer};
 use krui_core::{HoveredCursorKind, Mods, RenderBackendPreference};
 #[cfg(feature = "gpu")]
 use krui_renderer::GpuContext;
@@ -39,9 +39,10 @@ pub(crate) struct SessionUiWaker {
 
 impl UiWaker for SessionUiWaker {
     fn wake(&self) {
-        let _ = self
-            .proxy
-            .send_event(KruiMultiWindowEvent::WakeSession(self.runtime_id));
+        drop(
+            self.proxy
+                .send_event(KruiMultiWindowEvent::WakeSession(self.runtime_id)),
+        );
     }
 }
 
@@ -131,6 +132,12 @@ impl ManagedWindow {
     }
 
     pub(crate) fn handle_redraw(&mut self) {
+        if self.window.is_minimized() == Some(true)
+            || self.window.inner_size().width == 0
+            || self.window.inner_size().height == 0
+        {
+            return;
+        }
         let now = Instant::now();
         if let Some((rw, rh)) = self.resize_coalescer.take_pending(now) {
             self.apply_resize(rw, rh);
@@ -144,6 +151,7 @@ impl ManagedWindow {
         let session = &mut self.session;
         let (w, h) = (session.width, session.height);
         let damage = session.reactive_session.enter(|| {
+            let _ = krui_signals::poll_async_tasks();
             if session.clock.has_active_animations() {
                 let _ = session.clock.tick(dt);
             }
@@ -186,7 +194,11 @@ impl ManagedWindow {
             .as_secs_f32()
             .clamp(0.0001, 0.05);
         self.last_touch_time = now;
-        let scale = self.session.scale_factor.max(1.0);
+        let scale = if self.session.scale_factor.is_finite() && self.session.scale_factor > 0.0 {
+            self.session.scale_factor
+        } else {
+            1.0
+        };
         let x = (touch.location.x / scale) as f32;
         let y = (touch.location.y / scale) as f32;
         let phase = touch_phase_from_winit(touch.phase);
@@ -196,7 +208,7 @@ impl ManagedWindow {
         let tree = &mut self.session.tree;
         let clock = &mut self.session.clock;
         self.session.reactive_session.enter(|| {
-            let _ = tree.dispatch_touch(clock, touch.id, phase, x, y, dt);
+            let _ = tree.dispatch_touch(clock, touch.id, phase, (x, y), dt);
         });
         self.sync_and_redraw();
     }

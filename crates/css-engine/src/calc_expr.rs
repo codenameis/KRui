@@ -1,15 +1,17 @@
 //! CSS math expression evaluator (`calc`, `min`, `max`, `clamp`, `abs`, `sign`, `round`)
 //! and typed length/percentage/angle/duration unit resolution.
 
+mod reduce;
 mod units;
 
 use cssparser::{Parser, Token};
 use krui_style::Dimension;
-use units::{clamp_finite, resolve_length_unit, FINITE_INFINITY_PX};
+use reduce::{combine_add_sub, combine_div, combine_mul, negate_val, reduce_clamp, reduce_min_max};
 pub(crate) use units::{
     record_vp_unit_mask, reset_vp_unit_mask, take_vp_unit_mask, CalcEvalCtx, UNIT_CQ, VP_UNIT_H,
     VP_UNIT_W,
 };
+use units::{resolve_length_unit, FINITE_INFINITY_PX};
 
 /// Deferred layout math expression supporting mixed `px + %`, `min`, `max`, and `clamp`.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,59 +24,6 @@ pub(crate) enum DeferredCalc {
     Min(Vec<DeferredCalc>),
     Max(Vec<DeferredCalc>),
     Clamp(Box<DeferredCalc>, Box<DeferredCalc>, Box<DeferredCalc>),
-}
-
-impl DeferredCalc {
-    #[must_use]
-    pub(crate) fn eval(&self, basis: f32) -> f32 {
-        let v = match self {
-            Self::Px(p) => *p,
-            Self::PctFraction(f) => f * basis,
-            Self::Add(a, b) => a.eval(basis) + b.eval(basis),
-            Self::Sub(a, b) => a.eval(basis) - b.eval(basis),
-            Self::Mul(a, s) => a.eval(basis) * *s,
-            Self::Min(items) => items
-                .iter()
-                .map(|i| i.eval(basis))
-                .fold(f32::INFINITY, f32::min),
-            Self::Max(items) => items
-                .iter()
-                .map(|i| i.eval(basis))
-                .fold(f32::NEG_INFINITY, f32::max),
-            Self::Clamp(lo, val, hi) => {
-                let lo_v = lo.eval(basis);
-                let hi_v = hi.eval(basis);
-                let v = val.eval(basis);
-                v.min(hi_v).max(lo_v)
-            }
-        };
-        if v.is_finite() {
-            v
-        } else {
-            0.0
-        }
-    }
-
-    #[must_use]
-    pub(crate) fn try_fixed_px(&self) -> Option<f32> {
-        if self.has_pct() {
-            None
-        } else {
-            Some(self.eval(0.0))
-        }
-    }
-
-    #[must_use]
-    pub(crate) fn has_pct(&self) -> bool {
-        match self {
-            Self::Px(_) => false,
-            Self::PctFraction(_) => true,
-            Self::Add(a, b) | Self::Sub(a, b) => a.has_pct() || b.has_pct(),
-            Self::Mul(a, _) => a.has_pct(),
-            Self::Min(v) | Self::Max(v) => v.iter().any(Self::has_pct),
-            Self::Clamp(a, b, c) => a.has_pct() || b.has_pct() || c.has_pct(),
-        }
-    }
 }
 
 /// Computed CSS size value carrying deferred percentage+pixel math when needed for Taffy.
@@ -121,13 +70,13 @@ impl CssDimValue {
 }
 
 #[derive(Clone)]
-enum MathVal {
+pub(super) enum MathVal {
     Num(f32),
     Dim(DeferredCalc),
 }
 
 impl MathVal {
-    fn into_dim(self) -> Option<DeferredCalc> {
+    pub(super) fn into_dim(self) -> Option<DeferredCalc> {
         match self {
             Self::Dim(d) => Some(d),
             Self::Num(0.0) => Some(DeferredCalc::Px(0.0)),
@@ -152,10 +101,14 @@ pub(crate) fn parse_dim_value(raw: &str, ctx: CalcEvalCtx) -> Option<CssDimValue
     }
     let dim = val.into_dim()?;
     match dim {
-        DeferredCalc::Px(px) => Some(CssDimValue::Px(px)),
-        DeferredCalc::PctFraction(frac) => Some(CssDimValue::Percent(frac * 100.0)),
+        DeferredCalc::Px(px) if px.is_finite() => Some(CssDimValue::Px(px)),
+        DeferredCalc::PctFraction(frac) if frac.is_finite() && (frac * 100.0).is_finite() => {
+            Some(CssDimValue::Percent(frac * 100.0))
+        }
+        DeferredCalc::Px(_) | DeferredCalc::PctFraction(_) => None,
         other => match other.try_fixed_px() {
-            Some(px) => Some(CssDimValue::Px(px)),
+            Some(px) if px.is_finite() => Some(CssDimValue::Px(px)),
+            Some(_) => None,
             None => Some(CssDimValue::Calc(other)),
         },
     }
@@ -190,7 +143,7 @@ pub(crate) fn parse_angle_deg(raw: &str) -> Option<f32> {
         Ok(Token::Dimension { value, unit, .. }) => unit_angle_deg(*value, unit)?,
         _ => return None,
     };
-    parser.is_exhausted().then_some(deg)
+    (parser.is_exhausted() && deg.is_finite()).then_some(deg)
 }
 
 /// Parses CSS time (`150ms`, `0.2s`) in signed milliseconds.
@@ -405,124 +358,4 @@ fn parse_unary_factor<'i>(parser: &mut Parser<'i>, ctx: CalcEvalCtx) -> Option<M
             parse_math_or_token(parser, ctx)
         }
     }
-}
-
-fn combine_add_sub(a: MathVal, b: MathVal, add: bool) -> Option<MathVal> {
-    match (a, b) {
-        (MathVal::Num(x), MathVal::Num(y)) => Some(MathVal::Num(if add { x + y } else { x - y })),
-        (MathVal::Dim(da), MathVal::Dim(db)) => {
-            if let (Some(pa), Some(pb)) = (da.try_fixed_px(), db.try_fixed_px()) {
-                Some(MathVal::Dim(DeferredCalc::Px(if add {
-                    pa + pb
-                } else {
-                    pa - pb
-                })))
-            } else {
-                let node = if add {
-                    DeferredCalc::Add(Box::new(da), Box::new(db))
-                } else {
-                    DeferredCalc::Sub(Box::new(da), Box::new(db))
-                };
-                Some(MathVal::Dim(node))
-            }
-        }
-        _ => None,
-    }
-}
-
-fn combine_mul(a: MathVal, b: MathVal) -> Option<MathVal> {
-    match (a, b) {
-        (MathVal::Num(x), MathVal::Num(y)) => Some(MathVal::Num(clamp_finite(x * y))),
-        (MathVal::Dim(d), MathVal::Num(s)) | (MathVal::Num(s), MathVal::Dim(d)) => {
-            if let Some(px) = d.try_fixed_px() {
-                Some(MathVal::Dim(DeferredCalc::Px(clamp_finite(px * s))))
-            } else {
-                Some(MathVal::Dim(DeferredCalc::Mul(Box::new(d), s)))
-            }
-        }
-        _ => None,
-    }
-}
-
-fn combine_div(a: MathVal, b: MathVal) -> Option<MathVal> {
-    let MathVal::Num(s) = b else {
-        return None;
-    };
-    if s == 0.0 {
-        return None;
-    }
-    match a {
-        MathVal::Num(x) => Some(MathVal::Num(clamp_finite(x / s))),
-        MathVal::Dim(d) => {
-            if let Some(px) = d.try_fixed_px() {
-                Some(MathVal::Dim(DeferredCalc::Px(clamp_finite(px / s))))
-            } else {
-                Some(MathVal::Dim(DeferredCalc::Mul(Box::new(d), 1.0 / s)))
-            }
-        }
-    }
-}
-
-fn negate_val(v: MathVal) -> MathVal {
-    match v {
-        MathVal::Num(n) => MathVal::Num(-n),
-        MathVal::Dim(DeferredCalc::Px(p)) => MathVal::Dim(DeferredCalc::Px(-p)),
-        MathVal::Dim(DeferredCalc::PctFraction(f)) => MathVal::Dim(DeferredCalc::PctFraction(-f)),
-        MathVal::Dim(d) => MathVal::Dim(DeferredCalc::Mul(Box::new(d), -1.0)),
-    }
-}
-
-fn reduce_min_max(is_min: bool, args: Vec<MathVal>) -> Option<MathVal> {
-    if args.iter().all(|v| matches!(v, MathVal::Num(_))) {
-        let mut best = if is_min {
-            f32::INFINITY
-        } else {
-            f32::NEG_INFINITY
-        };
-        for v in args {
-            if let MathVal::Num(n) = v {
-                best = if is_min { best.min(n) } else { best.max(n) };
-            }
-        }
-        return Some(MathVal::Num(best));
-    }
-    let dims: Option<Vec<DeferredCalc>> = args.into_iter().map(MathVal::into_dim).collect();
-    let dims = dims?;
-    if dims.iter().all(|d| !d.has_pct()) {
-        let mut best = if is_min {
-            f32::INFINITY
-        } else {
-            f32::NEG_INFINITY
-        };
-        for d in dims {
-            let px = d.eval(0.0);
-            best = if is_min { best.min(px) } else { best.max(px) };
-        }
-        return Some(MathVal::Dim(DeferredCalc::Px(best)));
-    }
-    let node = if is_min {
-        DeferredCalc::Min(dims)
-    } else {
-        DeferredCalc::Max(dims)
-    };
-    Some(MathVal::Dim(node))
-}
-
-fn reduce_clamp(lo: MathVal, val: MathVal, hi: MathVal) -> Option<MathVal> {
-    if let (MathVal::Num(a), MathVal::Num(v), MathVal::Num(b)) = (&lo, &val, &hi) {
-        return Some(MathVal::Num(v.min(*b).max(*a)));
-    }
-    let da = lo.into_dim()?;
-    let dv = val.into_dim()?;
-    let db = hi.into_dim()?;
-    if !da.has_pct() && !dv.has_pct() && !db.has_pct() {
-        return Some(MathVal::Dim(DeferredCalc::Px(
-            dv.eval(0.0).min(db.eval(0.0)).max(da.eval(0.0)),
-        )));
-    }
-    Some(MathVal::Dim(DeferredCalc::Clamp(
-        Box::new(da),
-        Box::new(dv),
-        Box::new(db),
-    )))
 }

@@ -49,6 +49,12 @@ pub(crate) fn take_pending_blur_change(
         return None;
     }
     let old_nid = old_focus?;
+    if inner
+        .text_edit(old_nid)
+        .is_some_and(|e| e.ime_state.pending_blur_commit.is_some())
+    {
+        return None;
+    }
     let cur_text = inner.node(old_nid)?.text.clone();
     let changed = inner.dom.text_edit_mut(old_nid).is_some_and(|ed| {
         if cur_text != ed.committed_value_on_focus {
@@ -88,11 +94,42 @@ pub(crate) fn apply_click_caret_and_selection_opts(
     apply_click_selection_from_local_coords(inner, nid, req);
 }
 
+/// Collects click handlers from `start_id` upward in bubble order, stopping on disabled nodes
+/// or listeners marked `stop_click_propagation`.
+pub(crate) fn collect_click_bubble_chain(
+    inner: &ViewTreeInner,
+    start_id: NodeId,
+) -> Vec<Rc<dyn Fn()>> {
+    let mut cbs = Vec::new();
+    let mut cur = Some(start_id);
+    for _ in 0..256 {
+        let Some(nid) = cur else {
+            break;
+        };
+        let Some(node) = inner.node(nid) else {
+            break;
+        };
+        if node.is_disabled() {
+            return Vec::new();
+        }
+        if let Some(listeners) = inner.listeners(nid) {
+            if let Some(cb) = &listeners.on_click {
+                cbs.push(Rc::clone(cb));
+            }
+            if listeners.stop_click_propagation {
+                break;
+            }
+        }
+        cur = node.parent;
+    }
+    cbs
+}
+
 impl ViewTree {
     /// Clears focus and any active text selection from all widgets (or closes an open `<select>`
     /// dropdown popup first without losing `<select>` focus).
     pub fn clear_focus(&mut self) -> bool {
-        let (focus_cbs, changed, popup_only) = {
+        let (focus_cbs, changed) = {
             let mut inner = self.inner.borrow_mut();
             if crate::view_tree::semantics::handle_escape_top_layer(&mut inner) {
                 return true;
@@ -111,36 +148,31 @@ impl ViewTree {
             if changed {
                 inner.mark_dirty();
             }
-            (focus_cbs, changed, false)
+            (focus_cbs, changed)
         };
-        if popup_only {
-            return true;
-        }
         focus_cbs.invoke();
         changed
     }
 
     /// Dispatches a complete pointer click (press + release) at `(x, y)` in logical window coordinates.
     pub fn dispatch_click(&mut self, x: f32, y: f32) -> bool {
-        let (
+        let ResolvedClickDispatch {
             focus_cbs,
             slider_act,
             ptr_down_cb,
             ptr_up_cb,
             ctrl_act,
-            click_cb,
+            click_cbs,
             fwd_cb,
             pressed,
             changed,
-        ) = {
+        } = {
             let mut inner = self.inner.borrow_mut();
             resolve_dispatch_click_inner(&mut inner, x, y)
         };
-        if popup_or_early_focus_invoke(focus_cbs, slider_act, ptr_down_cb, ptr_up_cb, ctrl_act) {
-            return true;
-        }
+        invoke_click_side_effects(focus_cbs, slider_act, ptr_down_cb, ptr_up_cb, ctrl_act);
         let mut clicked = false;
-        if let Some(cb) = click_cb {
+        for cb in click_cbs {
             batch(|| cb());
             clicked = true;
         }
@@ -153,24 +185,39 @@ impl ViewTree {
         }
         clicked || changed
     }
+
+    /// Dispatches a click directly on `node_id`, running bubble-order handlers with `.stop` and disabled checks.
+    pub fn dispatch_click_node(&mut self, node_id: NodeId) -> bool {
+        let cbs = {
+            let inner = self.inner.borrow();
+            collect_click_bubble_chain(&inner, node_id)
+        };
+        let mut handled = false;
+        for cb in cbs {
+            batch(|| cb());
+            handled = true;
+        }
+        handled
+    }
 }
 
-#[expect(clippy::type_complexity, reason = "Explicit nested type signature")]
+struct ResolvedClickDispatch {
+    focus_cbs: crate::view_tree::focus_pointer::FocusTransitionCallbacks,
+    slider_act: Option<ControlActivationCallbacks>,
+    ptr_down_cb: Option<crate::view_tree::focus_pointer::PointerCallback>,
+    ptr_up_cb: Option<crate::view_tree::focus_pointer::PointerCallback>,
+    ctrl_act: Option<ControlActivationCallbacks>,
+    click_cbs: Vec<Rc<dyn Fn()>>,
+    fwd_cb: Option<Rc<dyn Fn()>>,
+    pressed: Option<NodeId>,
+    changed: bool,
+}
+
 fn resolve_dispatch_click_inner(
     inner: &mut ViewTreeInner,
     x: f32,
     y: f32,
-) -> (
-    crate::view_tree::focus_pointer::FocusTransitionCallbacks,
-    Option<ControlActivationCallbacks>,
-    Option<crate::view_tree::focus_pointer::PointerCallback>,
-    Option<crate::view_tree::focus_pointer::PointerCallback>,
-    Option<ControlActivationCallbacks>,
-    Option<Rc<dyn Fn()>>,
-    Option<Rc<dyn Fn()>>,
-    Option<NodeId>,
-    bool,
-) {
+) -> ResolvedClickDispatch {
     let (focus_cbs, slider_act, ptr_down_cb, down_changed) =
         apply_pointer_down_at_opts(inner, x, y, Mods::default(), None);
     let pressed = inner.interaction.take_pressed_node();
@@ -185,7 +232,7 @@ fn resolve_dispatch_click_inner(
         Some(nid) => activate_control_on_pointer_release(inner, nid),
         None => (None, false),
     };
-    let (ptr_up_cb, click_cb) = pressed
+    let (ptr_up_cb, click_cbs) = pressed
         .filter(|&nid| inner.node(nid).is_some_and(|n| !n.is_disabled()))
         .map(|nid| {
             let ptr_up = inner
@@ -205,33 +252,33 @@ fn resolve_dispatch_click_inner(
                     );
                     (cb, ev)
                 });
-            let click = inner.listeners(nid).and_then(|l| l.on_click.clone());
-            (ptr_up, click)
+            let clicks = collect_click_bubble_chain(inner, nid);
+            (ptr_up, clicks)
         })
-        .unwrap_or((None, None));
+        .unwrap_or((None, Vec::new()));
     let fwd_cb = pressed
         .filter(|&nid| inner.node(nid).is_some_and(|n| !n.is_disabled()))
         .and_then(|nid| crate::view_tree::semantics::take_forwarded_label_click(inner, nid));
-    (
+    ResolvedClickDispatch {
         focus_cbs,
         slider_act,
         ptr_down_cb,
         ptr_up_cb,
         ctrl_act,
-        click_cb,
+        click_cbs,
         fwd_cb,
         pressed,
-        down_changed || toggled,
-    )
+        changed: down_changed || toggled,
+    }
 }
 
-fn popup_or_early_focus_invoke(
+fn invoke_click_side_effects(
     focus_cbs: crate::view_tree::focus_pointer::FocusTransitionCallbacks,
     slider_act: Option<ControlActivationCallbacks>,
     ptr_down_cb: Option<crate::view_tree::focus_pointer::PointerCallback>,
     ptr_up_cb: Option<crate::view_tree::focus_pointer::PointerCallback>,
     ctrl_act: Option<ControlActivationCallbacks>,
-) -> bool {
+) {
     focus_cbs.invoke();
     if let Some(act) = slider_act {
         act.invoke();
@@ -245,7 +292,6 @@ fn popup_or_early_focus_invoke(
     if let Some(act) = ctrl_act {
         act.invoke();
     }
-    false
 }
 
 impl ViewTree {

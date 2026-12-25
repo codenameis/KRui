@@ -17,6 +17,7 @@ struct PendingFrame {
 
 struct SharedState {
     pending: Option<PendingFrame>,
+    uncommitted_rects: Vec<DamageRect>,
     recycled_rgba: Vec<u8>,
     last_completed_seq: u64,
     last_flush_us: u64,
@@ -45,13 +46,14 @@ pub struct FlushWorker {
 
 impl FlushWorker {
     /// Spawns a dedicated flush thread owning `sink` and `format`.
-    pub fn spawn<S>(mut sink: S, format: DrmPixelFormat) -> Self
+    pub fn spawn<S>(mut sink: S, format: DrmPixelFormat) -> std::io::Result<Self>
     where
         S: DrmPresentSink + Send + 'static,
     {
         let shared = Arc::new((
             Mutex::new(SharedState {
                 pending: None,
+                uncommitted_rects: Vec::new(),
                 recycled_rgba: Vec::new(),
                 last_completed_seq: 0,
                 last_flush_us: 0,
@@ -62,19 +64,14 @@ impl FlushWorker {
             Condvar::new(),
         ));
         let worker_shared = Arc::clone(&shared);
-        #[expect(
-            clippy::expect_used,
-            reason = "Background DRM flush thread is required for non-blocking kiosk presentation"
-        )]
         let handle = thread::Builder::new()
             .name("krui-kms-flush".to_string())
-            .spawn(move || run_worker_loop(&worker_shared, &mut sink, format))
-            .expect("spawn krui-kms flush worker");
-        Self {
+            .spawn(move || run_worker_loop(&worker_shared, &mut sink, format))?;
+        Ok(Self {
             shared,
             next_seq: 0,
             handle: Some(handle),
-        }
+        })
     }
 
     /// Queues a frame snapshot for non-blocking background submission, returning its sequence id.
@@ -89,15 +86,23 @@ impl FlushWorker {
         commits: &[DamageRect],
     ) -> u64 {
         if commits.is_empty() {
-            return self.next_seq;
+            return 0;
         }
         self.next_seq += 1;
         let seq = self.next_seq;
         let (lock, cvar) = &*self.shared;
         let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut buf = if let Some(prev) = guard.pending.take() {
-            let mut merged = prev.commits;
-            merged.extend_from_slice(commits);
+            let mut combined = std::mem::take(&mut guard.uncommitted_rects);
+            combined.extend(prev.commits);
+            combined.extend_from_slice(commits);
+            let merged = crate::commit_planner::plan_dirtyfb_commits(
+                &combined,
+                fb_w,
+                fb_h,
+                crate::commit_planner::UNION_BLOAT_SPLIT_RATIO_X10,
+            )
+            .commits;
             let mut reusable = prev.rgba8;
             reusable.clear();
             reusable.extend_from_slice(rgba8);
@@ -113,13 +118,15 @@ impl FlushWorker {
         } else {
             std::mem::take(&mut guard.recycled_rgba)
         };
+        let mut combined = std::mem::take(&mut guard.uncommitted_rects);
+        combined.extend_from_slice(commits);
         buf.clear();
         buf.extend_from_slice(rgba8);
         guard.pending = Some(PendingFrame {
             fb_w,
             fb_h,
             rgba8: buf,
-            commits: commits.to_vec(),
+            commits: combined,
             seq,
         });
         cvar.notify_one();
@@ -159,7 +166,7 @@ impl Drop for FlushWorker {
             cvar.notify_all();
         }
         if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
+            drop(handle.join());
         }
     }
 }
@@ -169,6 +176,16 @@ fn run_worker_loop<S: DrmPresentSink>(
     sink: &mut S,
     format: DrmPixelFormat,
 ) {
+    struct ShutdownGuard<'a>(&'a (Mutex<SharedState>, Condvar));
+    impl Drop for ShutdownGuard<'_> {
+        fn drop(&mut self) {
+            let (lock, cvar) = self.0;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            guard.shutdown = true;
+            cvar.notify_all();
+        }
+    }
+    let _shutdown_guard = ShutdownGuard(shared);
     let (lock, cvar) = &**shared;
     let mut scratch = Vec::new();
     loop {
@@ -185,8 +202,8 @@ fn run_worker_loop<S: DrmPresentSink>(
         let Some(frame) = frame else { continue };
         let start = Instant::now();
         let mut ok_commits = 0_u64;
-        let mut err_msg = None;
-        for rect in &frame.commits {
+        let mut failed: Option<(usize, String)> = None;
+        for (idx, rect) in frame.commits.iter().enumerate() {
             let written = encode_damage_rect(
                 &frame.rgba8,
                 frame.fb_w,
@@ -196,7 +213,7 @@ fn run_worker_loop<S: DrmPresentSink>(
                 &mut scratch,
             );
             if let Err(err) = sink.commit_damage(*rect, format, &scratch[..written]) {
-                err_msg = Some(err);
+                failed = Some((idx, err));
                 break;
             }
             ok_commits += 1;
@@ -204,12 +221,87 @@ fn run_worker_loop<S: DrmPresentSink>(
         let elapsed_us = start.elapsed().as_micros() as u64;
         let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         guard.recycled_rgba = frame.rgba8;
-        guard.last_completed_seq = guard.last_completed_seq.max(frame.seq);
         guard.last_flush_us = elapsed_us;
         guard.total_commits = guard.total_commits.saturating_add(ok_commits);
-        if let Some(err) = err_msg {
+        if let Some((idx, err)) = failed {
+            let remaining = &frame.commits[idx..];
+            if let Some(next) = guard.pending.as_mut() {
+                next.commits.splice(0..0, remaining.iter().copied());
+            } else {
+                guard.uncommitted_rects.extend_from_slice(remaining);
+            }
             guard.last_error = Some(err);
+        } else {
+            guard.last_completed_seq = guard.last_completed_seq.max(frame.seq);
         }
         cvar.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    struct FailSecondSink {
+        calls: u32,
+        committed: Arc<Mutex<Vec<DamageRect>>>,
+        fail_tx: mpsc::SyncSender<()>,
+    }
+
+    impl DrmPresentSink for FailSecondSink {
+        fn commit_damage(
+            &mut self,
+            rect: DamageRect,
+            _format: DrmPixelFormat,
+            _encoded_rect_bytes: &[u8],
+        ) -> Result<(), String> {
+            self.calls += 1;
+            if self.calls == 2 {
+                self.fail_tx.send(()).expect("receiver waiting");
+                return Err("transient SPI error".into());
+            }
+            self.committed
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(rect);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn partial_commit_failure_preserves_seq_and_requeues_remaining_rects() {
+        let committed = Arc::new(Mutex::new(Vec::new()));
+        let (fail_tx, fail_rx) = mpsc::sync_channel(1);
+        let sink = FailSecondSink {
+            calls: 0,
+            committed: Arc::clone(&committed),
+            fail_tx,
+        };
+        let mut worker = FlushWorker::spawn(sink, DrmPixelFormat::Rgb565).expect("spawn worker");
+        let fb = vec![0_u8; 32 * 32 * 4];
+        let r_a = DamageRect::new(0, 0, 4, 4);
+        let r_b = DamageRect::new(8, 0, 4, 4);
+        let r_c = DamageRect::new(16, 0, 4, 4);
+
+        let seq1 = worker.submit_frame(&fb, 32, 32, &[r_a, r_b]);
+        assert_eq!(seq1, 1);
+        fail_rx.recv().expect("second commit failure signal");
+        let err_seen = {
+            let (lock, cvar) = &*worker.shared;
+            let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+            while g.last_error.is_none() {
+                g = cvar.wait(g).unwrap_or_else(|e| e.into_inner());
+            }
+            assert_eq!(g.last_completed_seq, 0);
+            g.last_error.clone()
+        };
+        assert!(err_seen.is_some());
+
+        let seq2 = worker.submit_frame(&fb, 32, 32, &[r_c]);
+        let stats = worker.wait_until_flushed(seq2);
+        assert_eq!(stats.completed_seq, 2);
+        let done = committed.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        assert_eq!(done, vec![r_a, r_b, r_c]);
     }
 }

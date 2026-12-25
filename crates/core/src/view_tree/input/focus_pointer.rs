@@ -1,35 +1,28 @@
 //! Pointer press, capture, move, drag, release, and selection-ownership routing.
 
+mod press;
+pub(crate) use self::press::set_focus_to_node_inner;
 use crate::view_tree::controls::{
     apply_slider_pointer_at, resolve_label_target_node, ControlActivationCallbacks,
 };
-use crate::view_tree::events::{
-    activate_control_on_pointer_release, apply_click_caret_and_selection_opts,
-};
+use crate::view_tree::events::apply_click_caret_and_selection_opts;
 pub(crate) use crate::view_tree::focus_transition::{
     apply_disabled_state_change, collect_enabled_focusable_order, transition_focus,
     transition_focus_with_origin, FocusTransitionCallbacks,
 };
-use crate::view_tree::hit_test::{
-    effective_node_world_matrix_and_rect, hit_test_hover_node, hit_test_interactive_node,
-    node_contains_screen_point,
-};
+use crate::view_tree::hit_test::{effective_node_world_matrix_and_rect, hit_test_interactive_node};
 use crate::view_tree::key_routing::Mods;
-use crate::view_tree::media_nodes::invoke_post_activation_actions;
 use crate::view_tree::node::{is_node_text_selectable, FocusOrigin};
-use crate::view_tree::paint_text_decorations::apply_text_selection_drag;
-use crate::view_tree::pointer_capture::{run_pointer_down, SelectionGranularity};
+use crate::view_tree::pointer_capture::SelectionGranularity;
 use crate::view_tree::pointer_events::{
     build_pointer_event_for_node, PointerButton, PointerEvent, PointerEventMeta,
 };
-use crate::view_tree::scroll::apply_scrollbar_pointer_drag;
 use crate::view_tree::select_popup::{
     close_select_popup, commit_select_option_index, hit_select_popup_row,
 };
 use crate::view_tree::text_selection_granularity::{ClickSelectionBehavior, ClickSelectionRequest};
-use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
+use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_signals::batch;
 use krui_style::UserSelect;
 use std::rc::Rc;
 
@@ -94,7 +87,7 @@ pub(crate) fn apply_pointer_down_at_opts(
     } else {
         false
     } || dismissed_popover;
-    let preserve_shift = if mods.shift {
+    let preserve_shift = if mods.shift() {
         target_hit.filter(|&tid| inner.interaction.selection_owner() == Some(tid))
     } else {
         None
@@ -131,7 +124,11 @@ type PointerDownPrep = (
     bool,
 );
 
-fn notify_pressed_pair(inner: &mut ViewTreeInner, prev: Option<NodeId>, next: Option<NodeId>) {
+pub(super) fn notify_pressed_pair(
+    inner: &mut ViewTreeInner,
+    prev: Option<NodeId>,
+    next: Option<NodeId>,
+) {
     for id_opt in crate::view_tree::semantics::collect_press_notification_pair(inner, prev)
         .into_iter()
         .chain(crate::view_tree::semantics::collect_press_notification_pair(inner, next))
@@ -141,7 +138,7 @@ fn notify_pressed_pair(inner: &mut ViewTreeInner, prev: Option<NodeId>, next: Op
     }
 }
 
-fn take_pointer_up_callback(
+pub(super) fn take_pointer_up_callback(
     inner: &ViewTreeInner,
     target: Option<NodeId>,
     (x, y): (f32, f32),
@@ -188,7 +185,7 @@ fn apply_hit_pointer_down_opts(
     let (selectable, is_focusable, is_inp, is_slider, sel_all, target_disabled) =
         resolve_focus_target_flags(inner, focus_nid);
     let active_target = !is_disabled && !target_disabled;
-    let same_owner_for_shift = mods.shift && inner.interaction.selection_owner() == Some(nid);
+    let same_owner_for_shift = mods.shift() && inner.interaction.selection_owner() == Some(nid);
     let old_press = inner.interaction.pressed_node();
     let next_press = (!is_disabled).then_some(nid);
     inner.interaction.set_pressed_node(next_press);
@@ -217,12 +214,23 @@ fn apply_hit_pointer_down_opts(
     inner.apply_pointer_selection_ownership(focus_nid, selectable && active_target, new_focus);
     let slider_act =
         if label_target.is_none() && !is_disabled && (is_slider || is_inp || selectable) {
+            let behavior = if !selectable {
+                ClickSelectionBehavior::CaretOnly
+            } else if sel_all {
+                ClickSelectionBehavior::SelectAllOnSingleClick
+            } else {
+                ClickSelectionBehavior::Selectable
+            };
             apply_hit_local_pointer_down(
                 inner,
                 nid,
-                (x, y),
-                is_slider,
-                (selectable, sel_all, same_owner_for_shift, click_count),
+                PointerDownHitCtx {
+                    pos: (x, y),
+                    is_slider,
+                    behavior,
+                    preserve_shift: same_owner_for_shift,
+                    click_count,
+                },
             )
         } else {
             None
@@ -244,277 +252,36 @@ fn apply_hit_pointer_down_opts(
     (focus_cbs, slider_act, ptr_down_cb.zip(ptr_down_ev), true)
 }
 
+struct PointerDownHitCtx {
+    pos: (f32, f32),
+    is_slider: bool,
+    behavior: ClickSelectionBehavior,
+    preserve_shift: bool,
+    click_count: u8,
+}
+
 fn apply_hit_local_pointer_down(
     inner: &mut ViewTreeInner,
     nid: NodeId,
-    (x, y): (f32, f32),
-    is_slider: bool,
-    (selectable, sel_all, same_owner_for_shift, click_count): (bool, bool, bool, u8),
+    ctx: PointerDownHitCtx,
 ) -> Option<ControlActivationCallbacks> {
     let (aff, rect) = effective_node_world_matrix_and_rect(inner, nid);
-    let (lx, ly) = aff.inverse()?.transform_point(x, y);
-    if is_slider {
+    let (lx, ly) = aff.inverse()?.transform_point(ctx.pos.0, ctx.pos.1);
+    if ctx.is_slider {
         let act = apply_slider_pointer_at(inner, nid, lx, rect);
         inner.interaction.set_selecting_node(Some(nid));
         return act;
     }
-    let behavior = if !selectable {
-        ClickSelectionBehavior::CaretOnly
-    } else if sel_all {
-        ClickSelectionBehavior::SelectAllOnSingleClick
-    } else {
-        ClickSelectionBehavior::Selectable
-    };
     apply_click_caret_and_selection_opts(
         inner,
         nid,
         ClickSelectionRequest {
             local_xy: (lx, ly),
             local_rect: rect,
-            behavior,
-            preserve_shift: same_owner_for_shift,
-            click_count,
+            behavior: ctx.behavior,
+            preserve_shift: ctx.preserve_shift,
+            click_count: ctx.click_count,
         },
     );
     None
-}
-
-struct PointerUpPrep {
-    ptr_up_cb: Option<PointerCallback>,
-    ctrl_act: Option<ControlActivationCallbacks>,
-    click_cb: Option<Rc<dyn Fn()>>,
-    fwd_click_cb: Option<Rc<dyn Fn()>>,
-    matched_press: Option<NodeId>,
-    changed: bool,
-}
-
-fn resolve_pointer_up_inner(
-    inner: &mut ViewTreeInner,
-    x: f32,
-    y: f32,
-    mods: Mods,
-) -> PointerUpPrep {
-    inner.interaction.set_last_pointer_pos(Some((x, y)));
-    let cap = inner.interaction.take_pointer_capture();
-    inner.interaction.set_pointer_inside_captured(false);
-    let had_scroll_drag = inner.interaction.take_scrollbar_drag().is_some();
-    let pressed = inner.interaction.take_pressed_node();
-    notify_pressed_pair(inner, pressed, None);
-    if let Some(nid) = inner.interaction.take_selecting_node() {
-        if let Some(ed) = inner.dom.text_edit_mut(nid) {
-            if ed.selection_anchor_char_idx == Some(ed.cursor_char_idx) {
-                ed.selection_anchor_char_idx = None;
-            }
-        }
-    }
-    inner
-        .interaction
-        .set_selection_granularity(SelectionGranularity::Char);
-    let in_popup = hit_select_popup_row(inner, x, y).is_some();
-    let release_hit = (!in_popup)
-        .then(|| hit_test_interactive_node(inner, x, y))
-        .flatten();
-    let hover_hit = (!in_popup)
-        .then(|| hit_test_hover_node(inner, x, y))
-        .flatten();
-    if crate::view_tree::pointer_capture::set_hovered_node_and_notify(inner, hover_hit) {
-        if inner.dirty.tooltip_drawn_last_frame()
-            || crate::view_tree::tooltip_paint::has_active_hover_tooltip_target(inner)
-        {
-            inner.mark_dirty();
-        } else {
-            inner.mark_restyle_pending();
-        }
-    }
-    crate::view_tree::pointer_vars::update_hover_pointer_coords(
-        inner,
-        inner.interaction.hovered_node(),
-        x,
-        y,
-    );
-    let ptr_up_cb = take_pointer_up_callback(inner, cap.or(release_hit), (x, y), mods);
-    let matched_press = pressed.filter(|&pid| {
-        !in_popup && release_hit == Some(pid) && node_contains_screen_point(inner, pid, x, y)
-    });
-    let (ctrl_act, toggled) = match matched_press {
-        Some(pid) => activate_control_on_pointer_release(inner, pid),
-        None => (None, false),
-    };
-    let click_cb = matched_press
-        .filter(|&pid| inner.node(pid).is_some_and(|n| !n.is_disabled()))
-        .and_then(|pid| inner.listeners(pid)?.on_click.clone());
-    let fwd_click_cb = matched_press
-        .filter(|&pid| inner.node(pid).is_some_and(|n| !n.is_disabled()))
-        .and_then(|pid| crate::view_tree::semantics::take_forwarded_label_click(inner, pid));
-    let changed = had_scroll_drag
-        || cap.is_some()
-        || pressed.is_some()
-        || ptr_up_cb.is_some()
-        || toggled
-        || click_cb.is_some()
-        || fwd_click_cb.is_some();
-    if pressed.is_some() || cap.is_some() {
-        inner.mark_dirty();
-    }
-    PointerUpPrep {
-        ptr_up_cb,
-        ctrl_act,
-        click_cb,
-        fwd_click_cb,
-        matched_press,
-        changed,
-    }
-}
-
-impl ViewTree {
-    /// Marks the interactive node under `(x, y)` as pressed (`:active`), transitions focus,
-    /// positions the input caret, or selects an option inside an open Top-Layer `<select>` popup.
-    pub fn dispatch_pointer_down(&mut self, x: f32, y: f32) -> bool {
-        run_pointer_down(self, x, y, Mods::default(), None)
-    }
-
-    /// Releases the pointer at the last known pointer position.
-    pub fn dispatch_pointer_up(&mut self) -> bool {
-        let (rx, ry) = self
-            .inner
-            .borrow()
-            .interaction
-            .last_pointer_pos()
-            .unwrap_or((-10_000.0, -10_000.0));
-        self.dispatch_pointer_up_at(rx, ry)
-    }
-
-    /// Releases the pointer at `(x, y)`, firing `onpointerup` on capture and `onclick` inside pressed bounds.
-    pub fn dispatch_pointer_up_at(&mut self, x: f32, y: f32) -> bool {
-        self.dispatch_pointer_up_with_mods(x, y, Mods::default())
-    }
-
-    /// Releases the primary pointer at `(x, y)` with keyboard modifier flags `mods`.
-    pub fn dispatch_pointer_up_with_mods(&mut self, x: f32, y: f32, mods: Mods) -> bool {
-        let prep = resolve_pointer_up_inner(&mut self.inner.borrow_mut(), x, y, mods);
-        if let Some((cb, ev)) = prep.ptr_up_cb {
-            batch(|| cb(ev));
-        }
-        if let Some(act) = prep.ctrl_act {
-            act.invoke();
-        }
-        let mut clicked = false;
-        if let Some(cb) = prep.click_cb {
-            batch(|| cb());
-            clicked = true;
-        }
-        if let Some(cb) = prep.fwd_click_cb {
-            batch(|| cb());
-            clicked = true;
-        }
-        if let Some(pid) = prep.matched_press {
-            clicked |= invoke_post_activation_actions(self, pid);
-        }
-        clicked || prep.changed
-    }
-
-    /// Dispatches pointer movement at `(x, y)` to active capture or hover targets and `onpointermove`.
-    pub fn dispatch_pointer_move(&mut self, x: f32, y: f32) -> bool {
-        self.dispatch_pointer_move_with_mods(x, y, Mods::default())
-    }
-
-    /// Updates the active text selection range, slider value, or scrollbar thumb while dragging the mouse.
-    pub fn dispatch_pointer_drag(&mut self, x: f32, y: f32) -> bool {
-        let scroll_drag = {
-            let mut inner = self.inner.borrow_mut();
-            inner.interaction.set_last_pointer_pos(Some((x, y)));
-            apply_scrollbar_pointer_drag(&mut inner, x, y)
-        };
-        if let Some((scroll_cb, changed)) = scroll_drag {
-            if let Some(cb) = scroll_cb {
-                batch(|| cb());
-            }
-            return changed;
-        }
-        let slider_drag = {
-            let mut inner = self.inner.borrow_mut();
-            try_apply_slider_drag(&mut inner, x, y)
-        };
-        if let Some(act) = slider_drag {
-            act.invoke();
-            return true;
-        }
-        let mut inner = self.inner.borrow_mut();
-        apply_text_selection_drag(&mut inner, x, y)
-    }
-
-    /// Finishes a mouse drag gesture on mouse button release.
-    pub fn end_pointer_drag(&mut self) {
-        let has_active = {
-            let inner = self.inner.borrow();
-            inner.interaction.pressed_node().is_some()
-                || inner.interaction.pointer_capture().is_some()
-        };
-        if has_active {
-            let _ = self.dispatch_pointer_up();
-            return;
-        }
-        let mut inner = self.inner.borrow_mut();
-        inner.interaction.set_scrollbar_drag(None);
-        inner
-            .interaction
-            .set_selection_granularity(SelectionGranularity::Char);
-        if let Some(nid) = inner.interaction.take_selecting_node() {
-            if let Some(ed) = inner.dom.text_edit_mut(nid) {
-                if ed.selection_anchor_char_idx == Some(ed.cursor_char_idx) {
-                    ed.selection_anchor_char_idx = None;
-                }
-            }
-        }
-    }
-}
-
-fn try_apply_slider_drag(
-    inner: &mut ViewTreeInner,
-    x: f32,
-    y: f32,
-) -> Option<ControlActivationCallbacks> {
-    let nid = inner.interaction.selecting_node()?;
-    if !inner
-        .node(nid)
-        .is_some_and(|n| n.role == SemanticRole::Slider)
-    {
-        return None;
-    }
-    let (world_affine, local_rect) = effective_node_world_matrix_and_rect(inner, nid);
-    let (lx, _ly) = world_affine.inverse()?.transform_point(x, y);
-    apply_slider_pointer_at(inner, nid, lx, local_rect)
-}
-
-pub(crate) fn set_focus_to_node_inner(
-    inner: &mut ViewTreeInner,
-    node_id: NodeId,
-) -> Option<FocusTransitionCallbacks> {
-    let has_focus_listener = inner
-        .listeners(node_id)
-        .is_some_and(|l| l.on_focus.is_some() || l.on_blur.is_some());
-    let can_focus = crate::view_tree::a11y::is_node_a11y_visible(inner, node_id)
-        && inner
-            .node(node_id)
-            .is_some_and(|n| !n.is_disabled() && (n.role.is_focusable() || has_focus_listener));
-    if !can_focus {
-        return None;
-    }
-    let prev_focus = inner
-        .a11y_engine
-        .focused_id()
-        .and_then(|id| NodeId::try_from(id).ok());
-    if prev_focus == Some(node_id) {
-        if inner.interaction.set_caret_visible(true) {
-            inner.mark_node_paint_only_dirty(node_id);
-        }
-        return Some(FocusTransitionCallbacks::default());
-    }
-    let cbs = transition_focus(inner, Some(node_id));
-    let _ = inner.interaction.set_caret_visible(true);
-    if let Some(prev) = prev_focus {
-        inner.mark_node_paint_only_dirty(prev);
-    }
-    inner.mark_node_paint_only_dirty(node_id);
-    Some(cbs)
 }

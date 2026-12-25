@@ -263,6 +263,7 @@ impl PivotSpec {
             self.row_dims[0] = promoted;
             self.col_dim = Some(prev_row);
         } else {
+            self.row_dims.clear();
             self.col_dim = Some(prev_row);
         }
         self.drill_depth = self.drill_depth.min(self.row_dims.len().saturating_sub(1));

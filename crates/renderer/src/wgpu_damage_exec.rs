@@ -1,25 +1,27 @@
 //! GPU partial-damage execution (`ShiftScratch` + clear quad + scissored passes) and parity verification.
 
 use crate::gpu_context::GpuContext;
+use crate::lean_instance::{LeanEncodeResult, LeanQuadInstance};
 use crate::sdf_instance::{BoxInstanceSpec, SdfQuadInstance, SurfaceFrameTransform};
 use crate::wgpu_compositor::frame_resources::{
-    build_wgpu_frame_stats, make_record_env, AuxBinding, EncoderSegment, RecordCounters,
-    RootLoadOp, WgpuFrameResources, MAX_LAYER_POOL_DEPTH,
+    make_record_env, AuxBinding, EncoderSegment, RecordCounters, RootLoadOp, WgpuFrameResources,
+    MAX_LAYER_POOL_DEPTH,
 };
 use crate::wgpu_compositor_exec::{
-    submit_recorded_segment_with_scissor, SegmentSubmitPhase, SubmitTarget,
+    encode_segment_ops_into_encoder, prepare_segment_for_encoder, SubmitTarget,
 };
 use crate::wgpu_damage::filter_primitives_for_damage;
 use krui_core::{
-    ActiveBackendKind, DrawPrimitive, FrameRenderStats, GpuResourceLimits, PaintScene,
-    ScrollShiftHint,
+    ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint,
 };
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect};
+use std::sync::Arc;
 
 fn push_damage_clear_quad(
     segment: &mut EncoderSegment,
     rect: DamageRect,
+    scissor: [u32; 4],
     clear_color: Color,
     sf: SurfaceFrameTransform,
 ) {
@@ -46,15 +48,23 @@ fn push_damage_clear_quad(
         border_radius: 0.0,
         corner_radii: [0.0; 4],
     };
-    if let Some(mut inst) = SdfQuadInstance::styled_box(&spec, sf) {
-        inst.screen_bounds = [
-            rect.x as f32,
-            rect.y as f32,
-            rect.right() as f32,
-            rect.bottom() as f32,
-        ];
-        let mut init_buf = [true; 1 + MAX_LAYER_POOL_DEPTH];
-        segment.push_sdf(0, &mut init_buf, None, inst, AuxBinding::Dummy);
+    let mut init_buf = [true; 1 + MAX_LAYER_POOL_DEPTH];
+    match LeanQuadInstance::try_from_styled_box(&spec, sf) {
+        LeanEncodeResult::Lean(li) => {
+            segment.push_lean(0, &mut init_buf, None, Some(scissor), li);
+        }
+        LeanEncodeResult::Empty => {}
+        LeanEncodeResult::Fallback => {
+            if let Some(inst) = SdfQuadInstance::styled_box(&spec, sf) {
+                segment.push_sdf(
+                    0,
+                    &mut init_buf,
+                    (None, Some(scissor)),
+                    inst,
+                    AuxBinding::Dummy,
+                );
+            }
+        }
     }
 }
 
@@ -67,37 +77,23 @@ pub(crate) struct DamagedRenderTarget<'a> {
     pub(crate) surface_scale: f32,
 }
 
-/// Executes Case C partial damage rendering on `target` using `ShiftScratch` + scissored passes.
-pub(crate) fn composite_scene_damaged(
+/// Records all damaged rectangles sequentially into `res.segment` for single-encoder submission.
+pub(crate) fn record_damaged_scene_into_segment(
     res: &mut WgpuFrameResources,
     ctx: &GpuContext,
     scene: &PaintScene,
     target: DamagedRenderTarget<'_>,
     (rects, shifts): (&[DamageRect], &[ScrollShiftHint]),
     limits: GpuResourceLimits,
-) -> FrameRenderStats {
+) -> (FrameRenderStats, bool) {
     let DamagedRenderTarget {
         texture: target_tex,
+        view: target_view,
         format: target_format,
         vp_size: (vw, vh),
         surface_scale,
-        ..
     } = target;
     let limits = limits.normalized();
-    if !shifts.is_empty() {
-        let mut encoder = ctx
-            .device()
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("KRui Scroll Shift Encoder"),
-            });
-        res.shift_scratch.encode_scroll_shifts(
-            &mut encoder,
-            ctx.device(),
-            (target_tex, (vw, vh), target_format),
-            shifts,
-        );
-        ctx.queue().submit(std::iter::once(encoder.finish()));
-    }
     let max_cmds_scene = scene
         .primitives
         .len()
@@ -106,11 +102,13 @@ pub(crate) fn composite_scene_damaged(
     let (max_cmds, max_depth, use_sc) = res.prepare_scene_targets(
         ctx,
         scene,
-        target_format,
-        true,
-        RootLoadOp::Preserve,
-        (vw, vh),
-        surface_scale,
+        crate::wgpu_compositor::SceneTargetPrep {
+            out_format: target_format,
+            out_is_sampleable: true,
+            root_load: RootLoadOp::Preserve,
+            vp_size: (vw, vh),
+            surface_scale,
+        },
         &limits,
     );
     let mut agg_stats = RecordCounters {
@@ -120,21 +118,58 @@ pub(crate) fn composite_scene_damaged(
     };
     let mut submitted_total = 0_usize;
     let prims = &scene.primitives[..max_cmds];
+    res.segment.clear();
+    res.current_frame_submits = 0;
+    res.pending_shifts_flushed = false;
+    let sf = SurfaceFrameTransform {
+        surface_scale,
+        glyph_raster_scale: scene.scale_factor.clamp(1.0, 4.0),
+        phys_w: vw as f32,
+        phys_h: vh as f32,
+    };
     for &rect in rects {
         let filtered = filter_primitives_for_damage(prims, rect, surface_scale, (vw, vh));
         submitted_total = submitted_total.max(filtered.len());
-        render_single_damage_rect(
-            res,
+        let scissor = [rect.x, rect.y, rect.width, rect.height];
+        let mut env = make_record_env(
             ctx,
-            (scene, &filtered),
-            target,
-            (rect, use_sc, max_depth, limits),
-            &mut agg_stats,
+            scene,
+            crate::wgpu_compositor::frame_resources::RecordEnvSpec {
+                clear_color: None,
+                out_view: target_view,
+                out_format: target_format,
+                out_is_sampleable: true,
+                vp_size: (vw, vh),
+                surface_scale,
+                use_swapchain_scene: use_sc,
+                limits,
+            },
         );
+        env.root_scissor = Some(scissor);
+        env.pending_scroll = (!shifts.is_empty()).then_some((target_tex, shifts));
+        let mut initialized_buf = [false; 1 + MAX_LAYER_POOL_DEPTH];
+        initialized_buf[0] = true;
+        let initialized = &mut initialized_buf[..=max_depth];
+        push_damage_clear_quad(&mut res.segment, rect, scissor, scene.clear_color, sf);
+        let mut step_stats = RecordCounters {
+            clamped: 0,
+            verts: 0,
+            indices: 0,
+        };
+        res.record_primitives(&filtered, &env, initialized, &mut step_stats);
+        agg_stats.clamped += step_stats.clamped;
+        agg_stats.verts += step_stats.verts;
+        agg_stats.indices += step_stats.indices;
     }
-    res.layer_pool
-        .trim_idle(crate::wgpu_compositor::idle_layer_pool_cap(ctx));
-    let _ = build_wgpu_frame_stats(max_cmds, skipped, &agg_stats);
+    let stats = build_damage_frame_stats(submitted_total, skipped, &agg_stats);
+    (stats, use_sc)
+}
+
+fn build_damage_frame_stats(
+    submitted_total: usize,
+    skipped: usize,
+    agg_stats: &RecordCounters,
+) -> FrameRenderStats {
     FrameRenderStats {
         backend_kind: ActiveBackendKind::Wgpu,
         draw_primitives_submitted: submitted_total
@@ -145,66 +180,81 @@ pub(crate) fn composite_scene_damaged(
     }
 }
 
-fn render_single_damage_rect(
+/// Uploads segment buffers once and encodes scroll shifts + all recorded damage ops into `encoder`.
+pub(crate) fn encode_damaged_frame_into_encoder(
+    encoder: &mut wgpu::CommandEncoder,
     res: &mut WgpuFrameResources,
     ctx: &GpuContext,
-    (scene, filtered): (&PaintScene, &[DrawPrimitive]),
     target: DamagedRenderTarget<'_>,
-    (rect, use_sc, max_depth, limits): (DamageRect, bool, usize, GpuResourceLimits),
-    agg_stats: &mut RecordCounters,
-) {
-    let DamagedRenderTarget {
-        view: target_view,
-        format: target_format,
-        vp_size,
-        surface_scale,
-        ..
-    } = target;
-    let sf = SurfaceFrameTransform {
-        surface_scale,
-        glyph_raster_scale: surface_scale,
-        phys_w: vp_size.0 as f32,
-        phys_h: vp_size.1 as f32,
-    };
-    let scissor = [rect.x, rect.y, rect.width, rect.height];
-    let mut env = make_record_env(
-        ctx,
-        scene,
-        None,
-        target_view,
-        target_format,
-        vp_size,
-        surface_scale,
-        use_sc,
-        limits,
-    );
-    env.root_scissor = Some(scissor);
-    let mut initialized_buf = [false; 1 + MAX_LAYER_POOL_DEPTH];
-    initialized_buf[0] = true;
-    let initialized = &mut initialized_buf[..=max_depth];
-    res.segment.clear();
-    push_damage_clear_quad(&mut res.segment, rect, scene.clear_color, sf);
-    let mut step_stats = RecordCounters {
-        clamped: 0,
-        verts: 0,
-        indices: 0,
-    };
-    res.record_primitives(filtered, &env, initialized, &mut step_stats);
-    agg_stats.clamped += step_stats.clamped;
-    agg_stats.verts += step_stats.verts;
-    agg_stats.indices += step_stats.indices;
-    submit_recorded_segment_with_scissor(
+    shifts: &[ScrollShiftHint],
+    use_sc: bool,
+) -> Arc<wgpu::BindGroup> {
+    let atlas_bg = prepare_segment_for_encoder(
         res,
         ctx,
+        crate::wgpu_blur_exec::BlurOutputSpec {
+            view: target.view,
+            size: target.vp_size,
+            use_swapchain_scene: use_sc,
+            sampleable: true,
+        },
+    );
+    if !res.pending_shifts_flushed && !shifts.is_empty() {
+        res.shift_scratch.encode_scroll_shifts(
+            encoder,
+            ctx.device(),
+            (target.texture, target.vp_size, target.format),
+            shifts,
+        );
+        res.pending_shifts_flushed = true;
+    }
+    encode_segment_ops_into_encoder(
+        encoder,
+        (res, ctx),
+        &atlas_bg,
         SubmitTarget {
-            view: target_view,
-            format: target_format,
-            vp_size,
+            view: target.view,
+            format: target.format,
+            vp_size: target.vp_size,
+            sampleable: true,
         },
         use_sc,
-        SegmentSubmitPhase::Intermediate,
-        Some(scissor),
+        None,
     );
+    atlas_bg
+}
+
+/// Executes Case C partial damage rendering on `target` in one `CommandEncoder` and one `queue.submit()`.
+pub(crate) fn composite_scene_damaged(
+    res: &mut WgpuFrameResources,
+    ctx: &GpuContext,
+    scene: &PaintScene,
+    target: DamagedRenderTarget<'_>,
+    (rects, shifts): (&[DamageRect], &[ScrollShiftHint]),
+    limits: GpuResourceLimits,
+) -> FrameRenderStats {
+    let (stats, use_sc) =
+        record_damaged_scene_into_segment(res, ctx, scene, target, (rects, shifts), limits);
+    let mut encoder = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("KRui Fused Partial Damage Encoder"),
+        });
+    drop(encode_damaged_frame_into_encoder(
+        &mut encoder,
+        res,
+        ctx,
+        target,
+        shifts,
+        use_sc,
+    ));
+    ctx.queue().submit(std::iter::once(encoder.finish()));
+    res.current_frame_submits = res.current_frame_submits.saturating_add(1);
+    res.last_frame_submit_count = res.current_frame_submits;
+    res.root_blur_src_bg = None;
+    res.layer_pool
+        .trim_idle(crate::wgpu_compositor::idle_layer_pool_cap(ctx));
+    stats
 }
 
 /// Returns whether `KRUI_VERIFY_DAMAGE_PARITY` enables full-frame readback parity verification.

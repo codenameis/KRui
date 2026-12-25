@@ -4,13 +4,25 @@ use crate::blur_pass::{AllocatedBlurChain, BlurSourceKind, BlurStep, BlurTargetK
 use crate::gpu_context::GpuContext;
 use crate::wgpu_compositor::frame_resources::WgpuFrameResources;
 
+#[derive(Clone, Copy)]
+pub(crate) struct BlurOutputSpec<'a> {
+    pub(crate) view: &'a wgpu::TextureView,
+    pub(crate) size: (u32, u32),
+    pub(crate) use_swapchain_scene: bool,
+    pub(crate) sampleable: bool,
+}
+
 pub(crate) fn prepare_blur_resources(
     res: &mut WgpuFrameResources,
     ctx: &GpuContext,
-    out_view: &wgpu::TextureView,
-    (vw, vh): (u32, u32),
-    use_swapchain_scene: bool,
+    out: BlurOutputSpec<'_>,
 ) {
+    let BlurOutputSpec {
+        view: out_view,
+        size: (vw, vh),
+        use_swapchain_scene,
+        sampleable: out_is_sampleable,
+    } = out;
     if res.segment.blur_count == 0 {
         return;
     }
@@ -44,9 +56,11 @@ pub(crate) fn prepare_blur_resources(
                 sc.blur_src_bg = Some((epoch, bg));
             }
         }
-    } else {
+    } else if out_is_sampleable {
         let bg = blur.create_source_bind_group(ctx.device(), out_view, &chain.uniform_buf);
         res.root_blur_src_bg = Some((epoch, bg));
+    } else {
+        res.root_blur_src_bg = None;
     }
     for layer in &mut res.layer_pool.layers {
         if layer.blur_src_bg.as_ref().map(|(e, _)| *e) != Some(epoch) {

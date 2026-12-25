@@ -299,7 +299,7 @@ try {
             -UserHome $userHome `
             -StaticCrtMsvc:$false
         Invoke-WithEncodedRustflags -EncodedFlags $wasmFlags -Action {
-            cargo build --profile wasm-release --target wasm32-unknown-unknown --no-default-features --features web-dom,web-gpu-3d -p krui-showcase --bin krui-showcase-wasm
+            cargo build --profile wasm-release --target wasm32-unknown-unknown --no-default-features --features web-dom -p krui-showcase --bin krui-showcase-wasm
             if ($LASTEXITCODE -ne 0) {
                 throw "cargo build wasm-release failed with exit code $LASTEXITCODE"
             }

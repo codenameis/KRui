@@ -5,7 +5,7 @@
 use crate::async_backbone::{run_in_live_owner_batch, AsyncControlSlot, BoxedAsyncFuture};
 use crate::frame_clock::register_async_poller_with_retention;
 use crate::resource::current_local_future_spawner;
-use crate::session_hub::SessionWakeHandle;
+use crate::runtime::session_hub::SessionWakeHandle;
 use crate::{is_scope_alive, Scope};
 use std::cell::{Cell, RefCell};
 use std::future::Future;
@@ -208,7 +208,7 @@ fn poll_local_active_slot<O: 'static>(
 ) -> (bool, bool) {
     let owner_scope = slot.owner_scope();
     if !is_scope_alive(owner_scope) || slot.is_disposed() {
-        let _ = local_active.borrow_mut().take();
+        drop(local_active.borrow_mut().take());
         reg_flag.set(false);
         return (false, false);
     }

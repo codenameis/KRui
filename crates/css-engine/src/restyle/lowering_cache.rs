@@ -4,7 +4,7 @@ use crate::computed_style::ComputedNodeStyle;
 use crate::BoxMeta;
 use krui_style::{CompiledStyle, InheritedTextProps};
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 const MAX_LOWERING_CACHE_ENTRIES: usize = 4096;
 
@@ -35,7 +35,7 @@ impl LoweredOutputs {
     }
 }
 
-pub(super) type LoweringEntry = (Rc<ComputedNodeStyle>, Rc<LoweredOutputs>);
+pub(super) type LoweringEntry = (Weak<ComputedNodeStyle>, Rc<LoweredOutputs>);
 
 pub(super) struct LoweringCacheInner {
     epoch: u64,
@@ -55,9 +55,22 @@ impl Default for LoweringCacheInner {
     }
 }
 
+fn prune_dead_buckets(cache: &mut LoweringCacheInner) {
+    let mut live = 0_usize;
+    cache.buckets.retain(|_, list| {
+        list.retain(|(w, _)| w.strong_count() > 0);
+        live += list.len();
+        !list.is_empty()
+    });
+    cache.total_entries = live;
+    if cache.buckets.capacity() > 256 && cache.buckets.len() * 4 < cache.buckets.capacity() {
+        cache.buckets.shrink_to((cache.buckets.len() * 2).max(64));
+    }
+}
+
 fn shrink_slot_vec<T>(v: &mut Vec<T>, new_len: usize) {
     if v.len() > new_len {
-        let _ = v.drain(new_len..);
+        drop(v.drain(new_len..));
     }
     if v.capacity() > 256 && v.len() * 4 < v.capacity() {
         v.shrink_to((v.len() * 2).max(64));
@@ -92,6 +105,11 @@ impl RestyleStore {
         cache.epoch = u64::MAX;
     }
 
+    pub(super) fn prune_dead_lowering_entries(&self) {
+        let mut cache = self.lowering.borrow_mut();
+        prune_dead_buckets(&mut cache);
+    }
+
     /// Queries cached lowered outputs for `node_idx`, computing & recording cache hit/miss counters.
     pub(crate) fn query_lowered(&self, node_idx: u32, epoch: u64) -> Option<Rc<LoweredOutputs>> {
         let comp = self.computed.get(node_idx as usize)?.as_ref()?;
@@ -103,28 +121,49 @@ impl RestyleStore {
             cache.epoch = epoch;
         }
         let mut perf = self.counters.get();
-        if let Some(list) = cache.buckets.get(&key) {
-            if let Some((_, entry)) = list
-                .iter()
-                .find(|(c, _)| Rc::ptr_eq(c, comp) || computed_visually_eq(c, comp))
-            {
-                perf.lowering_cache_hits = perf.lowering_cache_hits.saturating_add(1);
-                self.counters.set(perf);
-                return Some(Rc::clone(entry));
+        let mut pruned = 0_usize;
+        let mut hit = None;
+        let mut bucket_empty = false;
+        if let Some(list) = cache.buckets.get_mut(&key) {
+            let mut i = 0;
+            while i < list.len() {
+                if let Some(c) = list[i].0.upgrade() {
+                    if Rc::ptr_eq(&c, comp) || computed_visually_eq(&c, comp) {
+                        hit = Some(Rc::clone(&list[i].1));
+                        break;
+                    }
+                    i += 1;
+                } else {
+                    drop(list.swap_remove(i));
+                    pruned += 1;
+                }
             }
+            bucket_empty = list.is_empty();
+        }
+        cache.total_entries = cache.total_entries.saturating_sub(pruned);
+        if bucket_empty {
+            cache.buckets.remove(&key);
+        }
+        if let Some(entry) = hit {
+            perf.lowering_cache_hits = perf.lowering_cache_hits.saturating_add(1);
+            self.counters.set(perf);
+            return Some(entry);
         }
         perf.lowering_cache_misses = perf.lowering_cache_misses.saturating_add(1);
         self.counters.set(perf);
         if cache.total_entries >= cache.max_entries {
-            cache.buckets.clear();
-            cache.total_entries = 0;
+            prune_dead_buckets(&mut cache);
+            if cache.total_entries >= cache.max_entries {
+                cache.buckets.clear();
+                cache.total_entries = 0;
+            }
         }
         let entry = Rc::new(LoweredOutputs::from_computed(comp));
         cache
             .buckets
             .entry(key)
             .or_default()
-            .push((Rc::clone(comp), Rc::clone(&entry)));
+            .push((Rc::downgrade(comp), Rc::clone(&entry)));
         cache.total_entries += 1;
         Some(entry)
     }

@@ -1,0 +1,151 @@
+#![cfg(test)]
+//! E2E test mounting a real `.htmlx` `#[derive(View)]` component onto `krui_web::WebDomTree`
+//! via `ui::UiTurnDriver::mount_web`, dispatching synthetic events, and verifying teardown.
+
+mod support_web {
+    pub mod web_counter;
+}
+
+use krui_web::{MockDomBackend, WebDomTree};
+use std::sync::Arc;
+use support_web::web_counter::WebCounter;
+use ui::{ManualAsyncBridge, RuntimeHandle, UiTurnDriver};
+
+fn with_mock<R>(tree: &WebDomTree, f: impl FnOnce(&MockDomBackend) -> R) -> R {
+    tree.with_backend_ref(|b| {
+        let mock = b
+            .as_any()
+            .and_then(|a| a.downcast_ref::<MockDomBackend>())
+            .expect("expected MockDomBackend");
+        f(mock)
+    })
+}
+
+fn with_mock_mut<R>(tree: &mut WebDomTree, f: impl FnOnce(&mut MockDomBackend) -> R) -> R {
+    tree.with_backend_mut(|b| {
+        let mock = b
+            .as_any_mut()
+            .and_then(|a| a.downcast_mut::<MockDomBackend>())
+            .expect("expected MockDomBackend");
+        f(mock)
+    })
+}
+
+fn collect_text(mock: &MockDomBackend, id: krui_web::DomNodeId) -> String {
+    let Some(node) = mock.node(id) else {
+        return String::new();
+    };
+    if !node.text.is_empty() && node.children.is_empty() {
+        return node.text.clone();
+    }
+    let mut out = node.text.clone();
+    for &child in &node.children {
+        out.push_str(&collect_text(mock, child));
+    }
+    out
+}
+
+#[test]
+fn htmlx_view_mounts_handles_events_updates_each_list_and_unmounts_on_web_dom() {
+    let mut web_tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
+    let runtime = RuntimeHandle::new(Arc::new(ManualAsyncBridge::new()));
+    let mut driver = UiTurnDriver::<WebCounter, ()>::new(runtime);
+    driver.mount_web(&mut web_tree, &());
+
+    let (add_btn, name_input, count_out, row_list) = with_mock(&web_tree, |mock| {
+        assert!(!mock.stylesheets().is_empty());
+        (
+            mock.find_by_html_id("add-btn").expect("add-btn"),
+            mock.find_by_html_id("name-input").expect("name-input"),
+            mock.find_by_html_id("count-out").expect("count-out"),
+            mock.find_by_html_id("row-list").expect("row-list"),
+        )
+    });
+
+    with_mock_mut(&mut web_tree, |mock| {
+        mock.dispatch_click(add_btn);
+        mock.dispatch_input(name_input, "KRui");
+    });
+    assert!(driver.flush_turn_web(&mut web_tree, &()));
+
+    with_mock(&web_tree, |mock| {
+        assert_eq!(collect_text(mock, count_out), "1:KRui");
+        assert_eq!(
+            mock.node(name_input).expect("name-input").value,
+            "KRui",
+            "input :value must reflect live signal text"
+        );
+        let list_text = collect_text(mock, row_list);
+        assert!(
+            list_text.contains("항목 #1"),
+            "unexpected list text: {list_text}"
+        );
+    });
+
+    with_mock_mut(&mut web_tree, |mock| {
+        mock.dispatch_click(add_btn);
+        mock.dispatch_input(name_input, "");
+    });
+    assert!(driver.flush_turn_web(&mut web_tree, &()));
+    with_mock(&web_tree, |mock| {
+        assert_eq!(collect_text(mock, count_out), "2:");
+        assert_eq!(
+            mock.node(name_input).expect("name-input").value,
+            "",
+            "clearing input must clear bound :value on DOM node"
+        );
+        let list_text = collect_text(mock, row_list);
+        assert!(
+            list_text.contains("항목 #2"),
+            "unexpected list text: {list_text}"
+        );
+    });
+
+    driver.unmount_web(&mut web_tree);
+    with_mock(&web_tree, |mock| {
+        assert_eq!(mock.active_listener_count(), 0);
+        assert!(mock.find_by_html_id("web-root").is_none());
+    });
+}
+
+#[test]
+fn click_stop_modifier_halts_bubbling_on_web_dom_bridge() {
+    let mut web_tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
+    let runtime = RuntimeHandle::new(Arc::new(ManualAsyncBridge::new()));
+    let mut driver = UiTurnDriver::<WebCounter, ()>::new(runtime);
+    driver.mount_web(&mut web_tree, &());
+
+    let (inner_bubble, inner_stop, bubble_out) = with_mock(&web_tree, |mock| {
+        (
+            mock.find_by_html_id("inner-bubble").expect("inner-bubble"),
+            mock.find_by_html_id("inner-stop").expect("inner-stop"),
+            mock.find_by_html_id("bubble-out").expect("bubble-out"),
+        )
+    });
+
+    with_mock(&web_tree, |mock| {
+        mock.dispatch_click_bubbling(inner_bubble);
+    });
+    assert!(driver.flush_turn_web(&mut web_tree, &()));
+    with_mock(&web_tree, |mock| {
+        assert_eq!(
+            collect_text(mock, bubble_out),
+            "1/1",
+            "normal @click must bubble to parent @click"
+        );
+    });
+
+    with_mock(&web_tree, |mock| {
+        mock.dispatch_click_bubbling(inner_stop);
+    });
+    assert!(driver.flush_turn_web(&mut web_tree, &()));
+    with_mock(&web_tree, |mock| {
+        assert_eq!(
+            collect_text(mock, bubble_out),
+            "1/2",
+            "@click.stop must prevent bubbling to parent @click"
+        );
+    });
+
+    driver.unmount_web(&mut web_tree);
+}

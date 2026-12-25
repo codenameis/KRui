@@ -1,20 +1,17 @@
 //! Central pointer capture, focus-origin tracking (`:focus-visible`), selection ownership,
 //! `Tab` anchor continuation, multi-click detection, and drag-outside autoscroll ticks.
 
-use crate::view_tree::focus_pointer::{apply_pointer_down_at_opts, PointerCallback};
+mod focus_tab;
+pub(crate) use self::focus_tab::{run_pointer_down, set_hovered_node_and_notify};
+use crate::view_tree::focus_pointer::PointerCallback;
 use crate::view_tree::hit_test::node_contains_screen_point;
 use crate::view_tree::key_routing::Mods;
 use crate::view_tree::node::{is_node_text_selectable, FocusOrigin, NodeId};
-use crate::view_tree::paint_text_decorations::apply_text_selection_drag;
 use crate::view_tree::pointer_events::{
     build_pointer_event_for_node, PointerButton, PointerEventMeta,
 };
-use crate::view_tree::scroll::try_start_scrollbar_pointer_down;
-use crate::view_tree::select_popup::hit_select_popup_row;
-use crate::view_tree::text_selection_granularity::compute_drag_autoscroll_step;
-use crate::view_tree::{A11yId, ViewTree, ViewTreeInner};
+use crate::view_tree::{A11yId, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_signals::batch;
 use krui_style::DisplayMode;
 
 const MULTI_CLICK_MAX_MS: u64 = 500;
@@ -245,6 +242,19 @@ impl ViewTreeInner {
 
     pub(crate) fn resolve_tab_target_from_anchor(&self, shift: bool) -> Option<NodeId> {
         let anchor = self.interaction.tab_anchor_node()?;
+        let allowed_order = crate::view_tree::focus_pointer::collect_enabled_focusable_order(self);
+        if allowed_order.is_empty() {
+            return None;
+        }
+        let allowed: std::collections::HashSet<u64> = allowed_order.iter().copied().collect();
+        let mut topmost_modal = None;
+        for &root_id in self.dom.roots() {
+            crate::view_tree::controls::semantics::find_last_visible_modal_dialog(
+                self,
+                root_id,
+                &mut topmost_modal,
+            );
+        }
         let mut scan = TabAnchorScan {
             anchor,
             seen_anchor: false,
@@ -253,11 +263,23 @@ impl ViewTreeInner {
             last_before: None,
             first_after: None,
         };
-        for &root_id in self.dom.roots() {
-            scan_tab_anchor_subtree(self, root_id, &mut scan);
+        if let Some(dlg_id) = topmost_modal {
+            scan_tab_anchor_subtree(self, dlg_id, &allowed, &mut scan);
+        } else {
+            for &root_id in self.dom.roots() {
+                scan_tab_anchor_subtree(self, root_id, &allowed, &mut scan);
+            }
         }
         if !scan.seen_anchor {
-            return None;
+            return if topmost_modal.is_some() {
+                if shift {
+                    scan.last
+                } else {
+                    scan.first
+                }
+            } else {
+                None
+            };
         }
         if shift {
             scan.last_before.or(scan.last)
@@ -276,17 +298,25 @@ struct TabAnchorScan {
     first_after: Option<NodeId>,
 }
 
-fn scan_tab_anchor_subtree(inner: &ViewTreeInner, node_id: NodeId, scan: &mut TabAnchorScan) {
+fn scan_tab_anchor_subtree(
+    inner: &ViewTreeInner,
+    node_id: NodeId,
+    allowed: &std::collections::HashSet<u64>,
+    scan: &mut TabAnchorScan,
+) {
     let Some(n) = inner.node(node_id) else {
         return;
     };
-    if n.is_anchor() || n.style.layout.display == DisplayMode::None {
+    if n.is_anchor()
+        || n.style.layout.display == DisplayMode::None
+        || crate::view_tree::controls::semantics::is_node_semantically_hidden(inner, node_id)
+    {
         return;
     }
     if node_id == scan.anchor {
         scan.seen_anchor = true;
     }
-    if !n.is_disabled() && n.role.is_focusable() {
+    if allowed.contains(&A11yId::from(node_id).0) {
         if scan.first.is_none() {
             scan.first = Some(node_id);
         }
@@ -298,238 +328,8 @@ fn scan_tab_anchor_subtree(inner: &ViewTreeInner, node_id: NodeId, scan: &mut Ta
         }
     }
     for &child_id in &n.children {
-        scan_tab_anchor_subtree(inner, child_id, scan);
+        scan_tab_anchor_subtree(inner, child_id, allowed, scan);
     }
-}
-
-pub(crate) fn run_pointer_down(
-    tree: &ViewTree,
-    x: f32,
-    y: f32,
-    mods: Mods,
-    timestamp_ms: Option<u64>,
-) -> bool {
-    let mut scroll_cb = None;
-    let (focus_cbs, slider_act, ptr_down_cb, changed) = {
-        let mut inner = tree.inner.borrow_mut();
-        if hit_select_popup_row(&inner, x, y).is_none() {
-            if let Some(scb) = try_start_scrollbar_pointer_down(&mut inner, x, y) {
-                inner.interaction.set_last_pointer_pos(Some((x, y)));
-                if let Some((sid, _)) = inner.interaction.scrollbar_drag() {
-                    inner.interaction.set_pointer_capture(Some(sid));
-                    inner.interaction.set_pointer_inside_captured(true);
-                }
-                scroll_cb = scb;
-                (Default::default(), None, None, true)
-            } else {
-                apply_pointer_down_at_opts(&mut inner, x, y, mods, timestamp_ms)
-            }
-        } else {
-            apply_pointer_down_at_opts(&mut inner, x, y, mods, timestamp_ms)
-        }
-    };
-    if let Some(cb) = scroll_cb {
-        batch(|| cb());
-    }
-    focus_cbs.invoke();
-    if let Some(act) = slider_act {
-        act.invoke();
-    }
-    if let Some((cb, ev)) = ptr_down_cb {
-        batch(|| cb(ev));
-    }
-    changed
-}
-
-impl ViewTree {
-    /// Returns the node currently holding pointer capture, if any.
-    pub fn captured_pointer_node(&self) -> Option<NodeId> {
-        self.inner.borrow().interaction.pointer_capture()
-    }
-
-    /// Assigns pointer capture to `node_id` if it is live and not disabled.
-    pub fn set_pointer_capture(&mut self, node_id: NodeId) -> bool {
-        let mut inner = self.inner.borrow_mut();
-        if inner
-            .node(node_id)
-            .is_none_or(|n| n.is_anchor() || n.is_disabled())
-        {
-            return false;
-        }
-        inner.interaction.set_pointer_capture(Some(node_id));
-        let inside = inner
-            .interaction
-            .last_pointer_pos()
-            .is_some_and(|(x, y)| node_contains_screen_point(&inner, node_id, x, y));
-        inner.interaction.set_pointer_inside_captured(inside);
-        true
-    }
-
-    /// Releases active pointer capture without emitting a click event.
-    pub fn release_pointer_capture(&mut self) -> bool {
-        let mut inner = self.inner.borrow_mut();
-        let cap_opt = inner.interaction.take_pointer_capture();
-        let had = cap_opt.is_some();
-        if inner.interaction.pointer_inside_captured() || had {
-            inner.interaction.set_pointer_inside_captured(false);
-            if let Some(cid) = cap_opt {
-                crate::view_tree::sync::notify_selector_state_change(&mut inner, cid);
-            }
-            inner.mark_dirty();
-        }
-        had
-    }
-
-    /// Returns the node that currently owns text selection (`<input>`, `<textarea>`, or selectable `<p>`).
-    pub fn selection_owner(&self) -> Option<NodeId> {
-        self.inner.borrow().interaction.selection_owner()
-    }
-
-    /// Returns `true` when `node_id` matches `:focus-visible` (keyboard `Tab` or text-editable focus).
-    pub fn is_focus_visible(&self, node_id: NodeId) -> bool {
-        self.inner.borrow().is_node_focus_visible(node_id)
-    }
-
-    /// Dispatches a pointer-down with modifier flags (supporting `Shift+Click` selection extension).
-    pub fn dispatch_pointer_down_with_mods(&mut self, x: f32, y: f32, mods: Mods) -> bool {
-        run_pointer_down(self, x, y, mods, None)
-    }
-
-    /// Dispatches a pointer-down with modifier flags and millisecond timestamp (enabling double/triple click).
-    pub fn dispatch_pointer_down_with_mods_at_time(
-        &mut self,
-        x: f32,
-        y: f32,
-        mods: Mods,
-        timestamp_ms: u64,
-    ) -> bool {
-        run_pointer_down(self, x, y, mods, Some(timestamp_ms))
-    }
-
-    /// Handles pointer leaving the viewport (`CursorLeft`), clearing non-captured hover state.
-    pub fn dispatch_pointer_leave(&mut self) -> bool {
-        let mut inner = self.inner.borrow_mut();
-        let mut changed = set_hovered_node_and_notify(&mut inner, None);
-        crate::view_tree::pointer_vars::update_hover_pointer_coords(
-            &mut inner, None, -10_000.0, -10_000.0,
-        );
-        if let Some(cid) = inner.interaction.pointer_capture() {
-            if inner.interaction.pointer_inside_captured() {
-                inner.interaction.set_pointer_inside_captured(false);
-                crate::view_tree::sync::notify_selector_state_change(&mut inner, cid);
-                changed = true;
-            }
-        }
-        if changed {
-            if inner.dirty.tooltip_drawn_last_frame() {
-                inner.mark_dirty();
-            } else {
-                inner.mark_restyle_pending();
-            }
-        }
-        changed
-    }
-
-    /// Cancels active pointer capture, pressed controls, and drag states without activating clicks.
-    pub fn dispatch_pointer_cancel(&mut self) -> bool {
-        let mut inner = self.inner.borrow_mut();
-        let changed = inner.interaction.cancel_pointer_interactions();
-        if changed {
-            inner.mark_dirty();
-        }
-        changed
-    }
-
-    /// Returns `true` while an active pointer-captured text selection drag is in progress.
-    pub fn is_text_drag_selecting(&self) -> bool {
-        let inner = self.inner.borrow();
-        let Some(nid) = inner.interaction.selecting_node() else {
-            return false;
-        };
-        inner.interaction.pointer_capture() == Some(nid)
-            && inner.node(nid).is_some_and(is_node_text_selectable)
-    }
-
-    /// Advances edge autoscroll and extends text selection while pointer drag pauses outside bounds.
-    pub fn tick_pointer_drag_autoscroll(&mut self, dt_secs: f32) -> bool {
-        let dt = dt_secs.clamp(0.0, 0.1);
-        if dt <= 0.0 {
-            return false;
-        }
-        let mut inner = self.inner.borrow_mut();
-        let Some(nid) = inner.interaction.selecting_node() else {
-            return false;
-        };
-        let Some((px, py)) = inner.interaction.last_pointer_pos() else {
-            return false;
-        };
-        let (dx, dy) = compute_drag_autoscroll_step(&mut inner, nid, (px, py), dt);
-        if dx == 0.0 && dy == 0.0 {
-            return false;
-        }
-        let _ = apply_text_selection_drag(&mut inner, px, py);
-        inner.mark_dirty();
-        true
-    }
-}
-
-fn collect_hover_chain(inner: &ViewTreeInner, start: Option<NodeId>) -> Vec<NodeId> {
-    let mut chain = Vec::with_capacity(8);
-    let mut cur = start;
-    for _ in 0..64 {
-        let Some(nid) = cur else { break };
-        chain.push(nid);
-        cur = inner.node(nid).and_then(|n| n.parent);
-    }
-    chain
-}
-
-/// Updates `inner.hovered_node` and invalidates selectors for every ancestor/leaf entering or
-/// leaving the hovered ancestor chain (needed for CSS `group-hover` / ancestor `:hover` rules).
-pub(crate) fn set_hovered_node_and_notify(
-    inner: &mut ViewTreeInner,
-    new_hover: Option<NodeId>,
-) -> bool {
-    let prev = inner.interaction.hovered_node();
-    if prev == new_hover {
-        return false;
-    }
-    let old_chain = collect_hover_chain(inner, prev);
-    let new_chain = collect_hover_chain(inner, new_hover);
-    inner.interaction.set_hovered_node(new_hover);
-    if old_chain.len() < 64 && new_chain.len() < 64 {
-        let common_suffix = old_chain
-            .iter()
-            .rev()
-            .zip(new_chain.iter().rev())
-            .take_while(|(a, b)| a == b)
-            .count();
-        let old_diff = &old_chain[..old_chain.len() - common_suffix];
-        let new_diff = &new_chain[..new_chain.len() - common_suffix];
-        for &nid in old_diff.iter().chain(new_diff.iter()) {
-            crate::view_tree::transitions::commit_node_transitions_from_style(inner, nid, None);
-        }
-        for &nid in old_diff.iter().chain(new_diff.iter()) {
-            let _ = crate::view_tree::sync::notify_single_node_selector_state(inner, nid);
-        }
-    } else {
-        for &nid in old_chain.iter().chain(new_chain.iter()) {
-            if !(old_chain.contains(&nid) && new_chain.contains(&nid)) {
-                crate::view_tree::transitions::commit_node_transitions_from_style(inner, nid, None);
-            }
-        }
-        for &nid in &old_chain {
-            if !new_chain.contains(&nid) {
-                crate::view_tree::sync::notify_selector_state_change(inner, nid);
-            }
-        }
-        for &nid in &new_chain {
-            if !old_chain.contains(&nid) {
-                crate::view_tree::sync::notify_selector_state_change(inner, nid);
-            }
-        }
-    }
-    true
 }
 
 #[cfg(test)]
@@ -548,22 +348,38 @@ mod tests {
             .btn:hover { background-color: #909090; }
             "#,
         );
-        let root = tree.create_element_node(None, "div", None, None, false, false, false, false);
+        let root = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         tree.set_element_classes(root, &["root"]);
-        let left =
-            tree.create_element_node(Some(root), "button", None, None, true, false, false, false);
+        let left = tree.create_element_node(
+            Some(root),
+            "button",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::BUTTON,
+        );
         tree.set_element_classes(left, &["btn"]);
-        let right =
-            tree.create_element_node(Some(root), "button", None, None, true, false, false, false);
+        let right = tree.create_element_node(
+            Some(root),
+            "button",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::BUTTON,
+        );
         tree.set_element_classes(right, &["btn"]);
 
         let mut scene = PaintScene::new(300, 120, krui_style::Color::BLACK);
-        let _ = tree.build_paint_scene_with_damage_into(300, 120, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(300, 120, &mut scene));
 
         assert!(tree.dispatch_pointer_move(20.0, 20.0));
-        let _ = tree.build_paint_scene_with_damage_into(300, 120, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(300, 120, &mut scene));
         assert!(tree.dispatch_pointer_move(110.0, 20.0));
-        let _ = tree.build_paint_scene_with_damage_into(300, 120, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(300, 120, &mut scene));
         let inner = tree.inner.borrow();
         assert_eq!(inner.interaction.hovered_node(), Some(right));
         assert!(inner

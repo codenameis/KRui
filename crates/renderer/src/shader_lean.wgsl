@@ -1,4 +1,4 @@
-// Lean core SDF shader for solid/bordered rounded boxes and glyphs.
+// Compact 64B lean core SDF shader for axis-aligned solid/bordered rounded boxes and glyphs.
 // All color outputs are premultiplied RGBA (`BlendState::PREMULTIPLIED_ALPHA_BLENDING`).
 
 @group(0) @binding(0)
@@ -8,38 +8,39 @@ var t_color_atlas: texture_2d_array<f32>;
 @group(0) @binding(2)
 var s_linear: sampler;
 
+struct FrameUniform {
+    vp_and_inv: vec4<f32>,
+    atlas_and_inv: vec4<f32>,
+};
+
+@group(1) @binding(0)
+var<uniform> u_frame: FrameUniform;
+
 const KIND_STYLED_BOX: u32 = 0u;
 const KIND_MASK_GLYPH: u32 = 3u;
 const KIND_COLOR_GLYPH: u32 = 4u;
 
 struct LeanInstanceInput {
     @builtin(vertex_index) vertex_idx: u32,
-    @location(0) screen_bounds: vec4<f32>,
-    @location(1) center_and_vp: vec4<f32>,
-    @location(2) inv_linear: vec4<f32>,
-    @location(3) box_geom: vec4<f32>,
-    @location(4) clip_geom: vec4<f32>,
-    @location(5) color_a: vec4<f32>,
-    @location(6) color_b: vec4<f32>,
-    @location(9) uv_rect: vec4<f32>,
-    @location(11) extra_params: vec4<f32>,
-    @location(12) flags: vec4<u32>,
-    @location(13) corner_radii: vec4<f32>,
-    @location(14) clip_radii: vec4<f32>,
+    @location(0) box_rect: vec4<f32>,
+    @location(1) clip_rect: vec4<f32>,
+    @location(2) packed_colors: vec2<u32>,
+    @location(3) packed_uv: vec2<u32>,
+    @location(4) packed_radii: vec2<u32>,
+    @location(5) border_opacity_flags: vec2<u32>,
 };
 
 struct LeanVaryings {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) pos_and_local: vec4<f32>,
-    @location(1) scale_and_opacity: vec2<f32>,
-    @location(2) box_geom: vec4<f32>,
-    @location(3) clip_geom: vec4<f32>,
-    @location(4) color_a: vec4<f32>,
-    @location(5) color_b: vec4<f32>,
-    @location(6) uv_bounds: vec4<f32>,
-    @location(7) @interpolate(flat) flags: vec4<u32>,
-    @location(8) corner_radii: vec4<f32>,
-    @location(9) clip_radii: vec4<f32>,
+    @location(1) @interpolate(flat) half_size: vec2<f32>,
+    @location(2) @interpolate(flat) clip_rect: vec4<f32>,
+    @location(3) @interpolate(flat) color_a: vec4<f32>,
+    @location(4) @interpolate(flat) color_b: vec4<f32>,
+    @location(5) @interpolate(flat) uv_bounds: vec4<f32>,
+    @location(6) @interpolate(flat) corner_radii: vec4<f32>,
+    @location(7) @interpolate(flat) bw_opacity: vec2<f32>,
+    @location(8) @interpolate(flat) kind_layer: vec2<u32>,
 };
 
 fn quad_corner(vid: u32) -> vec2<f32> {
@@ -53,60 +54,60 @@ fn quad_corner(vid: u32) -> vec2<f32> {
     }
 }
 
+fn unpack_u16_pair(v: u32) -> vec2<f32> {
+    return vec2<f32>(f32(v & 0xFFFFu), f32((v >> 16u) & 0xFFFFu));
+}
+
 @vertex
 fn vs_lean(in: LeanInstanceInput) -> LeanVaryings {
+    let kind = in.border_opacity_flags.y & 0xFFu;
+    let layer = (in.border_opacity_flags.y >> 8u) & 0xFFFFu;
+    let pad = select(2.5, 3.5, kind == KIND_STYLED_BOX);
+    let bmin = clamp(floor(in.box_rect.xy - vec2<f32>(pad)), vec2<f32>(0.0), u_frame.vp_and_inv.xy);
+    let bmax = clamp(ceil(in.box_rect.zw + vec2<f32>(pad)), vec2<f32>(0.0), u_frame.vp_and_inv.xy);
     let corner = quad_corner(in.vertex_idx);
-    let screen_pos = mix(in.screen_bounds.xy, in.screen_bounds.zw, corner);
+    let screen_pos = mix(bmin, bmax, corner);
     let ndc = vec2<f32>(
-        screen_pos.x * in.center_and_vp.z * 2.0 - 1.0,
-        1.0 - screen_pos.y * in.center_and_vp.w * 2.0,
+        screen_pos.x * u_frame.vp_and_inv.z * 2.0 - 1.0,
+        1.0 - screen_pos.y * u_frame.vp_and_inv.w * 2.0,
     );
-    let d_screen = screen_pos - in.center_and_vp.xy;
-    let local_p = vec2<f32>(
-        in.inv_linear.x * d_screen.x + in.inv_linear.z * d_screen.y,
-        in.inv_linear.y * d_screen.x + in.inv_linear.w * d_screen.y,
-    );
-    let px_scale = 0.5 * (
-        length(vec2<f32>(in.inv_linear.x, in.inv_linear.y)) +
-        length(vec2<f32>(in.inv_linear.z, in.inv_linear.w))
-    );
+    let center = 0.5 * (in.box_rect.xy + in.box_rect.zw);
+    let half_size = 0.5 * (in.box_rect.zw - in.box_rect.xy);
+    let local_p = screen_pos - center;
+
+    let inv_atlas = select(u_frame.atlas_and_inv.z, u_frame.atlas_and_inv.w, kind == KIND_COLOR_GLYPH);
+    let uv0 = unpack_u16_pair(in.packed_uv.x) * inv_atlas;
+    let uv1 = unpack_u16_pair(in.packed_uv.y) * inv_atlas;
+
+    let r01 = unpack_u16_pair(in.packed_radii.x) * (1.0 / 16.0);
+    let r23 = unpack_u16_pair(in.packed_radii.y) * (1.0 / 16.0);
+    let bw = f32(in.border_opacity_flags.x & 0xFFFFu) * (1.0 / 16.0);
+    let opacity = f32((in.border_opacity_flags.x >> 16u) & 0xFFFFu) * (1.0 / 65535.0);
 
     var out: LeanVaryings;
     out.clip_position = vec4<f32>(ndc, 0.0, 1.0);
     out.pos_and_local = vec4<f32>(screen_pos, local_p);
-    out.scale_and_opacity = vec2<f32>(max(px_scale, 1e-4), in.extra_params.x);
-    out.box_geom = in.box_geom;
-    out.clip_geom = in.clip_geom;
-    out.color_a = in.color_a;
-    out.color_b = in.color_b;
-    out.uv_bounds = in.uv_rect;
-    out.flags = in.flags;
-    out.corner_radii = in.corner_radii;
-    out.clip_radii = in.clip_radii;
+    out.half_size = half_size;
+    out.clip_rect = in.clip_rect;
+    out.color_a = unpack4x8unorm(in.packed_colors.x);
+    out.color_b = unpack4x8unorm(in.packed_colors.y);
+    out.uv_bounds = vec4<f32>(uv0, uv1);
+    out.corner_radii = vec4<f32>(r01, r23);
+    out.bw_opacity = vec2<f32>(bw, opacity);
+    out.kind_layer = vec2<u32>(kind, layer);
     return out;
 }
 
 fn sd_round_rect_4(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
-    let w = max(2.0 * half_size.x, 0.0);
-    let h = max(2.0 * half_size.y, 0.0);
-    let r0 = max(radii, vec4<f32>(0.0));
-    let f = min(
-        1.0,
-        min(
-            min(w / max(r0.x + r0.y, 1e-4), w / max(r0.w + r0.z, 1e-4)),
-            min(h / max(r0.x + r0.w, 1e-4), h / max(r0.y + r0.z, 1e-4)),
-        ),
-    );
-    let nr = r0 * f;
-    var r_sel = nr.x;
+    var r_sel = radii.x;
     if p.x > 0.0 {
         if p.y > 0.0 {
-            r_sel = nr.z;
+            r_sel = radii.z;
         } else {
-            r_sel = nr.y;
+            r_sel = radii.y;
         }
     } else if p.y > 0.0 {
-        r_sel = nr.w;
+        r_sel = radii.w;
     }
     let r = clamp(r_sel, 0.0, min(half_size.x, half_size.y));
     let q = abs(p) - (half_size - vec2<f32>(r, r));
@@ -117,11 +118,14 @@ fn to_premul(c: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(c.rgb * c.a, c.a);
 }
 
-fn eval_clip_coverage(screen_pos: vec2<f32>, clip_geom: vec4<f32>, clip_radii: vec4<f32>) -> f32 {
-    if clip_geom.z < 0.0 {
+fn eval_clip_coverage(screen_pos: vec2<f32>, clip_rect: vec4<f32>) -> f32 {
+    if clip_rect.z < clip_rect.x {
         return 1.0;
     }
-    let d_clip = sd_round_rect_4(screen_pos - clip_geom.xy, clip_geom.zw, clip_radii);
+    let half_clip = 0.5 * (clip_rect.zw - clip_rect.xy);
+    let clip_center = 0.5 * (clip_rect.xy + clip_rect.zw);
+    let q = abs(screen_pos - clip_center) - half_clip;
+    let d_clip = length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0);
     return smoothstep(0.5, -0.5, d_clip);
 }
 
@@ -148,18 +152,18 @@ fn pm_srgb_to_linear(pm: vec4<f32>) -> vec4<f32> {
 fn eval_lean_fragment(in: LeanVaryings) -> vec4<f32> {
     let screen_pos = in.pos_and_local.xy;
     let local_p = in.pos_and_local.zw;
-    let aa = 0.5 * in.scale_and_opacity.x;
-    let opacity = in.scale_and_opacity.y;
-    let clip_cov = eval_clip_coverage(screen_pos, in.clip_geom, in.clip_radii);
+    let aa = 0.5;
+    let opacity = in.bw_opacity.y;
+    let clip_cov = eval_clip_coverage(screen_pos, in.clip_rect);
     if clip_cov <= 0.0 || opacity <= 0.0 {
         return vec4<f32>(0.0);
     }
 
-    let kind = in.flags.x;
+    let kind = in.kind_layer.x;
     var pm = vec4<f32>(0.0);
     if kind == KIND_STYLED_BOX {
-        let half_size = in.box_geom.xy;
-        let bw = in.box_geom.w;
+        let half_size = in.half_size;
+        let bw = in.bw_opacity.x;
         let d_outer = sd_round_rect_4(local_p, half_size, in.corner_radii);
         let outer_cov = smoothstep(aa, -aa, d_outer);
         if outer_cov <= 0.0 {
@@ -173,16 +177,28 @@ fn eval_lean_fragment(in: LeanVaryings) -> vec4<f32> {
                 box_pm = border_pm;
             } else {
                 let inner_half = half_size - vec2<f32>(bw, bw);
-                let inner_r = max(in.corner_radii - vec4<f32>(bw), vec4<f32>(0.0));
+                let iw = max(2.0 * inner_half.x, 0.0);
+                let ih = max(2.0 * inner_half.y, 0.0);
+                let ir0 = max(in.corner_radii - vec4<f32>(bw), vec4<f32>(0.0));
+                let inf = min(
+                    1.0,
+                    min(
+                        min(iw / max(ir0.x + ir0.y, 1e-4), iw / max(ir0.w + ir0.z, 1e-4)),
+                        min(ih / max(ir0.x + ir0.w, 1e-4), ih / max(ir0.y + ir0.z, 1e-4)),
+                    ),
+                );
+                let inner_r = ir0 * inf;
                 let d_inner = sd_round_rect_4(local_p, inner_half, inner_r);
                 let inner_cov = smoothstep(aa, -aa, d_inner);
-                box_pm = mix(border_pm, fill_pm, inner_cov);
+                let border_layer = border_pm * (1.0 - inner_cov);
+                box_pm = border_layer + fill_pm * (1.0 - border_layer.a);
             }
         }
         pm = box_pm * outer_cov;
     } else if kind == KIND_MASK_GLYPH || kind == KIND_COLOR_GLYPH {
-        let half_size = in.box_geom.xy;
-        let d_glyph = sd_round_rect_4(local_p, half_size, vec4<f32>(0.0));
+        let half_size = in.half_size;
+        let q = abs(local_p) - half_size;
+        let d_glyph = length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0);
         let edge_cov = smoothstep(aa, -aa, d_glyph);
         if edge_cov > 0.0 {
             let t_uv = clamp(
@@ -190,12 +206,13 @@ fn eval_lean_fragment(in: LeanVaryings) -> vec4<f32> {
                 vec2<f32>(0.0),
                 vec2<f32>(1.0),
             );
-            let half_tex = vec2<f32>(0.5 / 1024.0, 0.5 / 1024.0);
+            let inv_dim = select(u_frame.atlas_and_inv.z, u_frame.atlas_and_inv.w, kind == KIND_COLOR_GLYPH);
+            let half_tex = vec2<f32>(0.5 * inv_dim, 0.5 * inv_dim);
             let uv_mid = 0.5 * (in.uv_bounds.xy + in.uv_bounds.zw);
             let uv_min = min(in.uv_bounds.xy + half_tex, uv_mid);
             let uv_max = max(in.uv_bounds.zw - half_tex, uv_mid);
             let guv = clamp(mix(in.uv_bounds.xy, in.uv_bounds.zw, t_uv), uv_min, uv_max);
-            let layer = i32(in.flags.y);
+            let layer = i32(in.kind_layer.y);
             if kind == KIND_MASK_GLYPH {
                 let cov = textureSampleLevel(t_mask_atlas, s_linear, guv, layer, 0.0).r;
                 pm = to_premul(in.color_a) * (cov * edge_cov);

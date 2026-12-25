@@ -3,7 +3,6 @@
 /// Supported semantic HTML tags in KRui's HTML5/MICL subset (with [`Self::Custom`] fallback for
 /// unregistered lowercase/custom elements).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum HtmlTag {
     Html,
     Body,
@@ -206,6 +205,7 @@ fn is_valid_custom_tag_name(lower: &str) -> bool {
         return false;
     };
     first.is_ascii_lowercase()
+        && lower.contains('-')
         && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 

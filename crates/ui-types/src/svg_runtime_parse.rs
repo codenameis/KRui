@@ -1,4 +1,4 @@
-//! Runtime standalone `.svg` XML parser (`svg-runtime` feature, zero `krui-compiler` dep).
+//! Runtime standalone `.svg` XML parser (`svg-runtime` feature).
 
 use crate::asset_loader::MAX_SVG_ASSET_BYTES;
 use crate::media::{SvgVectorOp, SvgVectorTemplate};
@@ -41,8 +41,11 @@ fn find_svg_root(src: &str, cursor: &mut usize) -> Result<OpenTag, String> {
         if *cursor >= src.len() {
             break;
         }
-        if !src[*cursor..].starts_with('<') {
-            if let Some(next_lt) = src[*cursor..].find('<') {
+        let Some(rest) = src.get(*cursor..) else {
+            break;
+        };
+        if !rest.starts_with('<') {
+            if let Some(next_lt) = rest.find('<') {
                 *cursor += next_lt;
                 continue;
             }
@@ -93,7 +96,9 @@ fn parse_children(
         if *cursor >= src.len() {
             break;
         }
-        let rest = &src[*cursor..];
+        let Some(rest) = src.get(*cursor..) else {
+            break;
+        };
         if rest.starts_with("</") {
             consume_closing_tag(src, cursor);
             break;
@@ -259,8 +264,16 @@ fn apply_paint_attrs(attrs: &[(String, String)], base: SvgPaintState) -> SvgPain
     let mut out = base;
     for (k, v) in attrs {
         match k.as_str() {
-            "fill" => out.fill = parse_svg_paint(v).ok().flatten(),
-            "stroke" => out.stroke = parse_svg_paint(v).ok().flatten(),
+            "fill" => {
+                if let Ok(paint) = parse_svg_paint(v) {
+                    out.fill = paint;
+                }
+            }
+            "stroke" => {
+                if let Ok(paint) = parse_svg_paint(v) {
+                    out.stroke = paint;
+                }
+            }
             "stroke-width" => {
                 if let Some(sw) = parse_svg_length(v).ok().filter(|w| *w >= 0.0) {
                     out.stroke_width = sw;
@@ -288,4 +301,44 @@ fn apply_paint_attrs(attrs: &[(String, String)], base: SvgPaintState) -> SvgPain
         out.stroke = None;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::SvgColor;
+    use krui_style::Color;
+
+    #[test]
+    fn unsupported_url_fill_preserves_inherited_parent_paint() {
+        let svg = r##"<svg width="20" height="20"><g fill="#ff0000"><rect width="10" height="10" fill="url(#grad)"/></g></svg>"##;
+        let tpl = parse_svg_markup_to_template(svg).expect("parse svg");
+        let rect_color = tpl.ops.iter().find_map(|op| match op {
+            SvgVectorOp::FillRect { color, .. } => Some(*color),
+            _ => None,
+        });
+        assert_eq!(
+            rect_color,
+            Some(SvgColor::Explicit(Color::rgb(0xff, 0x00, 0x00))),
+            "unsupported fill=url(#grad) must preserve inherited parent fill"
+        );
+    }
+
+    #[test]
+    fn skip_until_closing_tag_ignores_xml_comments_and_cdata() {
+        let svg = r##"<svg width="20" height="20"><defs><!-- </defs> --><rect width="5" height="5"/><![CDATA[ </defs> ]]></defs><circle cx="10" cy="10" r="3" fill="#00ff00"/></svg>"##;
+        let tpl = parse_svg_markup_to_template(svg).expect("parse svg");
+        assert!(
+            !tpl.ops
+                .iter()
+                .any(|op| matches!(op, SvgVectorOp::FillRect { .. })),
+            "rect inside <defs> after commented </defs> must remain skipped"
+        );
+        assert!(
+            tpl.ops
+                .iter()
+                .any(|op| matches!(op, SvgVectorOp::FillCircle { .. })),
+            "circle after real </defs> must still be parsed"
+        );
+    }
 }

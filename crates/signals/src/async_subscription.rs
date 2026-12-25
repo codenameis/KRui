@@ -178,13 +178,24 @@ fn start_subscription_driver<T: MaybeSend + 'static>(
     let slot_bg = slot.clone();
     let alive_bg = Arc::clone(&alive);
     let sched_bg = Arc::clone(&drain_scheduled);
-    let join = crate::tokio_bridge::tokio_handle().spawn(async move {
-        let _alive_guard = TokioAliveGuard(Arc::clone(&alive_bg));
-        let mut pinned = stream;
-        while let Some(item) = NextStreamItem(&mut pinned).await {
-            if tx.send(item).await.is_err() {
-                break;
+    let join = match crate::tokio_bridge::try_tokio_handle() {
+        Ok(h) => h.spawn(async move {
+            let _alive_guard = TokioAliveGuard(Arc::clone(&alive_bg));
+            let mut pinned = stream;
+            while let Some(item) = NextStreamItem(&mut pinned).await {
+                if tx.send(item).await.is_err() {
+                    break;
+                }
+                if !sched_bg.swap(true, Ordering::SeqCst) {
+                    let sched_ui = Arc::clone(&sched_bg);
+                    let slot_ui = slot_bg.clone();
+                    let alive_ui = Arc::clone(&alive_bg);
+                    slot_bg.wake().post_to_ui(move || {
+                        drain_tokio_subscription::<T>(ui_sig_id, &sched_ui, &slot_ui, &alive_ui);
+                    });
+                }
             }
+            drop(_alive_guard);
             if !sched_bg.swap(true, Ordering::SeqCst) {
                 let sched_ui = Arc::clone(&sched_bg);
                 let slot_ui = slot_bg.clone();
@@ -193,8 +204,9 @@ fn start_subscription_driver<T: MaybeSend + 'static>(
                     drain_tokio_subscription::<T>(ui_sig_id, &sched_ui, &slot_ui, &alive_ui);
                 });
             }
-        }
-    });
+        }),
+        Err(_) => return Rc::new(|| {}),
+    };
     slot.install_abort(0, join.abort_handle());
 
     Rc::new(move || {

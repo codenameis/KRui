@@ -3,7 +3,8 @@
 pub use crate::spring::step_analytical_spring;
 use crate::spring::SPRING_SETTLE_EPSILON;
 
-use crate::session_hub::active_session;
+use crate::arena::{FastPathTransform, ScopedDtCallback};
+use crate::runtime::session_hub::active_session;
 use crate::{batch, current_scope_id, is_scope_alive, ScopeId, Signal};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,12 +12,6 @@ use std::rc::Rc;
 const MIN_ANIM_DURATION_SECONDS: f32 = 0.01;
 const SHAKE_VERTICAL_FREQ_RATIO: f32 = 1.3;
 const SHAKE_VERTICAL_AMP_RATIO: f32 = 0.25;
-
-pub(crate) struct ScopedAsyncPoller {
-    pub(crate) scope_id: ScopeId,
-    /// Polls any completed async tasks on the UI thread and returns `(keep_registered, active)`.
-    pub(crate) poll: Box<dyn Fn() -> (bool, bool)>,
-}
 
 /// Registers a UI-thread poller for `Resource<T>` or background async tasks that drains
 /// completed background callbacks on each frame tick.
@@ -34,14 +29,7 @@ pub fn register_async_poller(poll: impl Fn() -> bool + 'static) {
 /// - `keep_registered`: whether this poller should remain registered for future ticks.
 /// - `active`: whether an async task is currently in-flight or was just drained on this tick.
 pub fn register_async_poller_with_retention(poll: impl Fn() -> (bool, bool) + 'static) {
-    let scope_id = current_scope_id();
-    let sess = active_session();
-    let mut list = sess.inner.async_pollers.borrow_mut();
-    list.retain(|entry| is_scope_alive(entry.scope_id));
-    list.push(ScopedAsyncPoller {
-        scope_id,
-        poll: Box::new(poll),
-    });
+    crate::runtime::session_hub::register_session_async_poller(poll);
 }
 
 /// Polls all registered async task queues on the currently active session's UI thread.
@@ -49,106 +37,7 @@ pub fn register_async_poller_with_retention(poll: impl Fn() -> (bool, bool) + 's
 /// Releases borrows before invoking callbacks so re-entrant `register_async_poller` calls never
 /// panic. Returns `true` if any task ran or remains active.
 pub fn poll_async_tasks() -> bool {
-    poll_active_session_tasks()
-}
-
-pub(crate) fn poll_active_session_tasks() -> bool {
-    let sess = active_session();
-    let mut any_active = sess.drain_ui_tasks();
-    let taken = {
-        let mut list = std::mem::take(&mut *sess.inner.async_pollers.borrow_mut());
-        list.retain(|entry| is_scope_alive(entry.scope_id));
-        list
-    };
-
-    struct PollerRestoreGuard<'a> {
-        sess: &'a crate::session_hub::ReactiveSession,
-        remaining: std::vec::IntoIter<ScopedAsyncPoller>,
-        survivors: Vec<ScopedAsyncPoller>,
-    }
-    impl Drop for PollerRestoreGuard<'_> {
-        fn drop(&mut self) {
-            if let Ok(mut list) = self.sess.inner.async_pollers.try_borrow_mut() {
-                let newly_registered = std::mem::take(&mut *list);
-                self.survivors.extend(
-                    self.remaining
-                        .by_ref()
-                        .filter(|entry| is_scope_alive(entry.scope_id)),
-                );
-                self.survivors.extend(
-                    newly_registered
-                        .into_iter()
-                        .filter(|entry| is_scope_alive(entry.scope_id)),
-                );
-                *list = std::mem::take(&mut self.survivors);
-            }
-        }
-    }
-
-    let cap = taken.len();
-    let mut guard = PollerRestoreGuard {
-        sess: &sess,
-        remaining: taken.into_iter(),
-        survivors: Vec::with_capacity(cap),
-    };
-    loop {
-        let Some(entry) = guard.remaining.next() else {
-            break;
-        };
-        if !is_scope_alive(entry.scope_id) {
-            continue;
-        }
-        let (keep, active) = crate::Scope::from_id(entry.scope_id).run(&entry.poll);
-        if active {
-            any_active = true;
-        }
-        if keep && is_scope_alive(entry.scope_id) {
-            guard.survivors.push(entry);
-        }
-    }
-    drop(guard);
-    crate::session_hub::flush_deferred_scope_disposals();
-    any_active
-}
-
-pub(crate) fn live_async_poller_count() -> usize {
-    let sess = active_session();
-    let count = if let Ok(mut list) = sess.inner.async_pollers.try_borrow_mut() {
-        list.retain(|entry| is_scope_alive(entry.scope_id));
-        list.len()
-    } else if let Ok(list) = sess.inner.async_pollers.try_borrow() {
-        list.iter().filter(|e| is_scope_alive(e.scope_id)).count()
-    } else {
-        0
-    };
-    count
-}
-
-/// Compositor-only 2D transform output produced by fast-path animation helpers.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FastPathTransform {
-    pub translate_x: f32,
-    pub translate_y: f32,
-    pub scale_x: f32,
-    pub scale_y: f32,
-    pub rotate_deg: f32,
-}
-
-impl Default for FastPathTransform {
-    fn default() -> Self {
-        Self::IDENTITY
-    }
-}
-
-impl FastPathTransform {
-    /// Identity 2D transform (`translate = (0, 0)`, `scale = (1, 1)`, `rotate = 0`).
-    pub const IDENTITY: Self = Self {
-        translate_x: 0.0,
-        translate_y: 0.0,
-        scale_x: 1.0,
-        scale_y: 1.0,
-        rotate_deg: 0.0,
-    };
+    crate::runtime::session_hub::poll_active_session_tasks()
 }
 
 /// Frame timing information passed to `on_frame` callbacks by the renderer's vblank clock.
@@ -160,11 +49,6 @@ pub struct FrameTick {
     pub dt_seconds: f32,
     /// Total elapsed time since clock creation in seconds.
     pub elapsed_seconds: f32,
-}
-
-pub(crate) struct ScopedDtCallback {
-    pub(crate) scope_id: ScopeId,
-    pub(crate) callback: Box<dyn FnMut(f32)>,
 }
 
 pub(crate) fn register_session_frame_callback(callback: impl FnMut(f32) + 'static) {
@@ -190,7 +74,7 @@ fn run_session_frame_callbacks(dt_seconds: f32) {
     }
 
     struct FrameCallbackRestoreGuard<'a> {
-        sess: &'a crate::session_hub::ReactiveSession,
+        sess: &'a crate::runtime::session_hub::ReactiveSession,
         remaining: std::vec::IntoIter<ScopedDtCallback>,
         processed: Vec<ScopedDtCallback>,
     }

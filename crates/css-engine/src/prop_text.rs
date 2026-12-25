@@ -22,8 +22,8 @@ pub(crate) fn apply_text_prop(
     match name {
         "color" => parse_color_with_ctx(v, color_ctx).is_some_and(|c| {
             style.paint.text_color = c;
-            style.paint.inherits_text_color = false;
-            style.paint.provides_inherited_text_color = true;
+            style.paint.flags.set_inherits_text_color(false);
+            style.paint.flags.set_provides_inherited_text_color(true);
             style.inherited.color = Some(c);
             style.inherited.text.color = Some(c);
             true
@@ -198,11 +198,6 @@ fn apply_text_layout_prop(name: &str, v: &str, style: &mut ComputedNodeStyle) ->
             style.inherited.text.text_box_edge = Some(edge);
             true
         }),
-        "text-decoration"
-        | "text-decoration-line"
-        | "text-decoration-color"
-        | "text-transform"
-        | "tab-size" => true,
         _ => false,
     }
 }
@@ -402,10 +397,11 @@ fn parse_overflow_wrap(v: &str) -> Option<OverflowWrapMode> {
 
 fn parse_css_content_string(v: &str) -> Option<String> {
     let t = v.trim();
-    if t.len() >= 2
-        && ((t.starts_with('"') && t.ends_with('"')) || (t.starts_with('\'') && t.ends_with('\'')))
-    {
-        let inner = &t[1..t.len() - 1];
+    let inner_opt = t
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| t.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')));
+    if let Some(inner) = inner_opt {
         if !inner.contains('\\') {
             return Some(inner.to_owned());
         }

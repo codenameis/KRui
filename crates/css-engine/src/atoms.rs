@@ -19,6 +19,7 @@ pub(crate) struct WellKnownAtoms {
     pub(crate) class: AtomId,
     pub(crate) style: AtomId,
     pub(crate) dir: AtomId,
+    pub(crate) href: AtomId,
 }
 
 /// Bidirectional string interner for tags, IDs, classes, attributes, and custom properties.
@@ -48,6 +49,7 @@ impl AtomPool {
                 class: AtomId::INVALID,
                 style: AtomId::INVALID,
                 dir: AtomId::INVALID,
+                href: AtomId::INVALID,
             },
         };
         pool.wk = WellKnownAtoms {
@@ -57,6 +59,7 @@ impl AtomPool {
             class: pool.intern("class"),
             style: pool.intern("style"),
             dir: pool.intern("dir"),
+            href: pool.intern("href"),
         };
         pool
     }

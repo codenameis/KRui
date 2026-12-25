@@ -15,15 +15,6 @@ use krui_style::{Color, DamageRect, DamageTrackingMode};
 use std::sync::Arc;
 use std::time::Instant;
 
-/// Returns `true` only when both the `preview` feature AND debug assertions are enabled.
-///
-/// Hot-patching, file watching, and live reload are strictly Debug-only; release builds
-/// keep preview hot-reload inert even if `--features preview` is passed, and default
-/// release builds exclude `krui_compiler` from the dependency graph completely.
-pub const fn is_dev_hot_reload_enabled() -> bool {
-    cfg!(all(feature = "preview", debug_assertions))
-}
-
 /// Per-frame timing and budget report (Section 4).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameTelemetry {
@@ -258,7 +249,7 @@ impl EngineSession {
         let tree = &mut self.tree;
         self.reactive_session.enter(|| {
             let action = tree.dispatch_routed_key(key_info, mods, repeat);
-            crate::window_helpers::key_action::apply_key_action(tree, action)
+            crate::frame_pacing::key_action::apply_key_action(tree, action)
         })
     }
 

@@ -1,0 +1,13 @@
+@layer reset, components;
+
+@layer components {
+  .scoped-host {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  scoped-chip::part(badge) {
+    opacity: 0.5;
+  }
+}

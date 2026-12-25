@@ -92,7 +92,7 @@ pub(crate) fn load_core_windows_font_db() -> (fontdb::Database, bool, Vec<PathBu
     }
     let (core_paths, remaining_paths) = partition_windows_font_files();
     for path in core_paths {
-        let _ = db.load_font_file(&path);
+        drop(db.load_font_file(&path));
     }
     if db.faces().count() < MIN_CORE_FACES {
         db.load_system_fonts();

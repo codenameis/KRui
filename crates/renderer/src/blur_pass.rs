@@ -244,7 +244,7 @@ impl BlurChainTargets {
         if self.needs_rebuild((vw, vh), required_slots) {
             if let Some(old) = self.chain.take() {
                 old.destroy();
-                let _ = device.poll(wgpu::PollType::Poll);
+                drop(device.poll(wgpu::PollType::Poll));
             }
             self.epoch_counter = self.epoch_counter.wrapping_add(1);
         }

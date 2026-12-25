@@ -1,6 +1,18 @@
 //! Minimal runnable headless `krui-engine-host` 120 FPS ping-pong HUD demo binary.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::await_holding_lock,
+        clippy::await_holding_refcell_ref
+    )
+)]
 
 use krui_core::{DynamicSlotOverride, ViewTree};
 use krui_engine_host::{EngineHostConfig, EngineUiHost};
@@ -23,34 +35,25 @@ fn hud_panel(w: f32, h: f32, color: Color) -> CompiledStyle {
     }
 }
 
-fn main() {
+fn main() -> std::io::Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
-        .build()
-        .expect("tokio current_thread runtime");
+        .build()?;
 
     let mut tree = ViewTree::new();
     let root = tree.create_compiled_node(
         None,
         "div",
-        None,
-        None,
+        krui_core::ElementAttrs::default(),
         hud_panel(1280.0, 720.0, Color::BLACK),
-        false,
-        false,
-        false,
-        false,
+        krui_core::ElementRoleFlags::NONE,
     );
     tree.create_compiled_node(
         Some(root),
         "div",
-        None,
-        None,
+        krui_core::ElementAttrs::default(),
         hud_panel(160.0, 32.0, Color::WHITE),
-        false,
-        false,
-        false,
-        false,
+        krui_core::ElementRoleFlags::NONE,
     );
 
     let mut host =
@@ -78,4 +81,5 @@ fn main() {
         "krui-engine-host 120f HUD demo: relayouts={}->{}, capacities={:?}->{:?}",
         relayouts_before, relayouts_after, caps_before, caps_after
     );
+    Ok(())
 }

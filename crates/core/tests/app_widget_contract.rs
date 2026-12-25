@@ -37,37 +37,25 @@ fn collect_widget_hotspots_extracts_positive_view_tree_rects() {
     let root = tree.create_compiled_node(
         None,
         "div",
-        None,
-        None,
+        krui_core::ElementAttrs::default(),
         rect_style(320.0, 160.0),
-        false,
-        false,
-        false,
-        false,
+        krui_core::ElementRoleFlags::NONE,
     );
     let btn = tree.create_compiled_node(
         Some(root),
         "button",
-        None,
-        None,
+        krui_core::ElementAttrs::default(),
         rect_style(120.0, 40.0),
-        true,
-        false,
-        false,
-        false,
+        krui_core::ElementRoleFlags::BUTTON,
     );
     let hidden_zero = tree.create_compiled_node(
         Some(root),
         "div",
-        None,
-        None,
+        krui_core::ElementAttrs::default(),
         rect_style(0.0, 0.0),
-        false,
-        false,
-        false,
-        false,
+        krui_core::ElementRoleFlags::NONE,
     );
-    let _ = tree.build_paint_scene(320, 160);
+    drop(tree.build_paint_scene(320, 160));
 
     let spots = collect_widget_hotspots(
         &tree,
@@ -131,13 +119,9 @@ fn directive_self_unmount_triggers_on_destroy_cleanup() {
     let root = tree.create_compiled_node(
         None,
         "div",
-        None,
-        None,
+        krui_core::ElementAttrs::default(),
         rect_style(200.0, 200.0),
-        false,
-        false,
-        false,
-        false,
+        krui_core::ElementRoleFlags::NONE,
     );
 
     let show = krui_signals::Signal::new(true);
@@ -153,13 +137,9 @@ fn directive_self_unmount_triggers_on_destroy_cleanup() {
                 let child = t.create_compiled_node(
                     p,
                     "div",
-                    None,
-                    None,
+                    krui_core::ElementAttrs::default(),
                     rect_style(80.0, 30.0),
-                    false,
-                    false,
-                    false,
-                    false,
+                    krui_core::ElementRoleFlags::NONE,
                 );
                 let d = std::rc::Rc::clone(&destroyed_c);
                 t.attach_directive(
@@ -186,17 +166,18 @@ fn directive_translate3d_reapplier_cleans_up_when_disabled() {
     let root = tree.create_compiled_node(
         None,
         "div",
-        None,
-        None,
+        krui_core::ElementAttrs::default(),
         rect_style(200.0, 200.0),
-        false,
-        false,
-        false,
-        false,
+        krui_core::ElementRoleFlags::NONE,
     );
 
-    let box_id =
-        tree.create_element_node(Some(root), "div", None, None, false, false, false, false);
+    let box_id = tree.create_element_node(
+        Some(root),
+        "div",
+        None,
+        None,
+        krui_core::ElementRoleFlags::NONE,
+    );
     let apply_offset = krui_signals::Signal::new(true);
     tree.attach_directive(
         box_id,
@@ -211,7 +192,7 @@ fn directive_translate3d_reapplier_cleans_up_when_disabled() {
         box_id,
         "width: 100px; height: 40px; transform: translate(0px, 0px);",
     );
-    let _ = tree.build_paint_scene(200, 200);
+    drop(tree.build_paint_scene(200, 200));
     assert_eq!(
         tree.node_effective_paint(box_id)
             .expect("live node paint")
@@ -225,7 +206,7 @@ fn directive_translate3d_reapplier_cleans_up_when_disabled() {
         box_id,
         "width: 120px; height: 40px; transform: translate(0px, 0px);",
     );
-    let _ = tree.build_paint_scene(200, 200);
+    drop(tree.build_paint_scene(200, 200));
     assert_eq!(
         tree.node_effective_paint(box_id)
             .expect("live node paint after cleanup")
@@ -238,7 +219,6 @@ fn directive_translate3d_reapplier_cleans_up_when_disabled() {
 #[test]
 fn router_outlet_synchronous_redirect_mounts_final_route() {
     use krui_core::{create_router, RouterOutlet, ViewFragment};
-    use krui_ui_types::KruiComponent;
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -265,26 +245,89 @@ fn router_outlet_synchronous_redirect_mounts_final_route() {
             vec![t.create_compiled_node(
                 p,
                 "div",
-                None,
-                None,
+                krui_core::ElementAttrs::default(),
                 rect_style(10.0, 10.0),
-                false,
-                false,
-                false,
-                false,
+                krui_core::ElementRoleFlags::NONE,
             )]
         })
     });
 
     let mut tree = ViewTree::new();
-    let outlet = RouterOutlet::render_with_props(
-        RouterOutlet::__krui_props_builder()
-            .router(router.clone())
-            .build_props(),
-    );
-    let _ = tree.mount(outlet);
+    let outlet = RouterOutlet::__krui_props_builder()
+        .router(router.clone())
+        .build_props();
+    drop(tree.mount(outlet));
     router.navigator().push(Route::Login);
 
     assert_eq!(router.navigator().current(), Some(Route::Dashboard));
     assert_eq!(mounted.borrow().last(), Some(&Route::Dashboard));
+}
+
+#[test]
+fn collect_widget_hotspots_excludes_disabled_hidden_and_clipped_nodes() {
+    let mut tree = ViewTree::new();
+    let root = tree.create_html_element(None, "div");
+    tree.set_inline_style(
+        root,
+        "display: flex; flex-direction: column; width: 200px; height: 100px; overflow: hidden;",
+    );
+
+    let visible_btn = tree.create_html_element(Some(root), "button");
+    tree.set_inline_style(visible_btn, "width: 100px; height: 40px; flex-shrink: 0;");
+
+    let disabled_btn = tree.create_html_element(Some(root), "button");
+    tree.set_inline_style(disabled_btn, "width: 100px; height: 30px; flex-shrink: 0;");
+    tree.set_node_attr(disabled_btn, "disabled", "");
+
+    let vis_hidden_btn = tree.create_html_element(Some(root), "button");
+    tree.set_inline_style(
+        vis_hidden_btn,
+        "width: 100px; height: 20px; visibility: hidden; flex-shrink: 0;",
+    );
+
+    let clipped_partial_btn = tree.create_html_element(Some(root), "button");
+    tree.set_inline_style(
+        clipped_partial_btn,
+        "width: 100px; height: 40px; flex-shrink: 0;",
+    );
+
+    let clipped_out_btn = tree.create_html_element(Some(root), "button");
+    tree.set_inline_style(
+        clipped_out_btn,
+        "width: 100px; height: 40px; flex-shrink: 0;",
+    );
+
+    drop(tree.build_paint_scene(200, 100));
+
+    let spots = collect_widget_hotspots(
+        &tree,
+        &[
+            WidgetActionBinding {
+                node_id: visible_btn,
+                action_id: 1,
+            },
+            WidgetActionBinding {
+                node_id: disabled_btn,
+                action_id: 2,
+            },
+            WidgetActionBinding {
+                node_id: vis_hidden_btn,
+                action_id: 3,
+            },
+            WidgetActionBinding {
+                node_id: clipped_partial_btn,
+                action_id: 4,
+            },
+            WidgetActionBinding {
+                node_id: clipped_out_btn,
+                action_id: 5,
+            },
+        ],
+    );
+    assert_eq!(spots.len(), 2);
+    assert_eq!(spots[0].action_id, 1);
+    assert_eq!(spots[0].height, 40.0);
+    assert_eq!(spots[1].action_id, 4);
+    assert_eq!(spots[1].y, 90.0);
+    assert_eq!(spots[1].height, 10.0);
 }

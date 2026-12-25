@@ -1,23 +1,22 @@
 //! Retained media (`<img>`, `<svg>`, `ExternalTexture`) and `<a href>` link state for `ViewTree`.
 
+mod image_load;
+
 use crate::media::{DecodedImage, ExternalTextureId, ImageSource, SvgVectorTemplate};
 use crate::scene::CanvasCommand;
 use crate::view_tree::form_submit::trigger_button_form_action;
 use crate::view_tree::grapheme::sync_node_text_context;
+use crate::view_tree::style_bridge::image_dedup::BytesImageCacheKey;
 use crate::view_tree::{A11yId, NodeId, ViewTree, ViewTreeInner};
+use image_load::{
+    open_and_stat_image_file, read_bounded_image_handle, schedule_dynamic_image_load,
+};
 use krui_a11y::SemanticRole;
 use krui_signals::{batch, Effect, Scope};
-#[cfg(not(target_arch = "wasm32"))]
-use krui_signals::{spawn_tokio_task, tokio_handle};
 use krui_style::{sanitize_untrusted_text, Color};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-#[cfg(not(target_arch = "wasm32"))]
-use std::rc::Weak;
 use std::sync::Arc;
-
-/// Maximum encoded image file size (`64 MiB`) read from disk.
-const MAX_IMAGE_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Per-node retained raster image, compiled `<svg>` template, and hyperlink metadata.
 #[derive(Default)]
@@ -44,22 +43,6 @@ impl Drop for MediaData {
             scope.dispose();
         }
     }
-}
-
-fn read_and_decode_image_file(path: &Path) -> Result<DecodedImage, String> {
-    let meta = std::fs::metadata(path)
-        .map_err(|e| format!("Failed to stat image `{}`: {e}", path.display()))?;
-    if meta.len() > MAX_IMAGE_FILE_BYTES {
-        return Err(format!(
-            "Image file `{}` ({} bytes) exceeds {} MiB limit",
-            path.display(),
-            meta.len(),
-            MAX_IMAGE_FILE_BYTES / (1024 * 1024)
-        ));
-    }
-    let bytes = std::fs::read(path)
-        .map_err(|e| format!("Failed to read image `{}`: {e}", path.display()))?;
-    DecodedImage::from_encoded_bytes(&bytes)
 }
 
 fn promote_node_to_focusable_link(inner: &mut ViewTreeInner, node_id: NodeId) -> bool {
@@ -115,7 +98,18 @@ impl ViewTree {
         node_id: NodeId,
         encoded_bytes: &[u8],
     ) -> Result<(), String> {
+        let key = BytesImageCacheKey::from_bytes(encoded_bytes);
+        let cached = self.inner.borrow().style.image_dedup().get_bytes_hit(&key);
+        if let Some(cached) = cached {
+            self.set_node_decoded_image(node_id, cached);
+            return Ok(());
+        }
         let decoded = DecodedImage::from_encoded_bytes(encoded_bytes)?;
+        self.inner
+            .borrow_mut()
+            .style
+            .image_dedup_mut()
+            .insert_bytes(key, &decoded);
         self.set_node_decoded_image(node_id, decoded);
         Ok(())
     }
@@ -126,26 +120,46 @@ impl ViewTree {
         node_id: NodeId,
         path: impl AsRef<Path>,
     ) -> Result<(), String> {
-        match read_and_decode_image_file(path.as_ref()) {
-            Ok(decoded) => {
-                self.set_node_decoded_image(node_id, decoded);
-                if let Some(m) = self
-                    .inner
-                    .borrow_mut()
-                    .dom
-                    .sparse_mut()
-                    .media
-                    .get_mut(&node_id)
-                {
-                    m.host_mounted_image = false;
-                }
-                Ok(())
-            }
+        let path_ref = path.as_ref();
+        let (file, stamp) = match open_and_stat_image_file(path_ref) {
+            Ok(pair) => pair,
             Err(err) => {
                 self.clear_node_image_source(node_id);
-                Err(err)
+                return Err(err);
             }
+        };
+        let cached = self
+            .inner
+            .borrow()
+            .style
+            .image_dedup()
+            .get_file_hit(path_ref, stamp);
+        let decoded = match cached {
+            Some(img) => img,
+            None => match read_bounded_image_handle(file, path_ref) {
+                Ok(img) => self.inner.borrow_mut().style.image_dedup_mut().intern_file(
+                    path_ref.to_path_buf(),
+                    stamp,
+                    img,
+                ),
+                Err(err) => {
+                    self.clear_node_image_source(node_id);
+                    return Err(err);
+                }
+            },
+        };
+        self.set_node_decoded_image(node_id, decoded);
+        if let Some(m) = self
+            .inner
+            .borrow_mut()
+            .dom
+            .sparse_mut()
+            .media
+            .get_mut(&node_id)
+        {
+            m.host_mounted_image = false;
         }
+        Ok(())
     }
 
     /// Binds a reactive image file path (`<img src={expr}>`) directly to `node_id`.
@@ -301,117 +315,23 @@ impl ViewTree {
     }
 }
 
-fn schedule_dynamic_image_load(
+pub(crate) fn schedule_image_src_load(
     rc: &Rc<std::cell::RefCell<ViewTreeInner>>,
-    #[cfg(not(target_arch = "wasm32"))] tree_weak: &Weak<std::cell::RefCell<ViewTreeInner>>,
     node_id: NodeId,
-    trimmed: String,
-    resolved: PathBuf,
+    raw_src: &str,
 ) {
-    let (prev_scope, maybe_spawn) = {
-        let mut inner = rc.borrow_mut();
-        if inner.node(node_id).is_none() {
-            return;
-        }
-        let media = inner.ensure_media(node_id);
-        if media.loaded_src_key.as_deref() == Some(trimmed.as_str()) {
-            return;
-        }
-        let prev_scope = media.load_scope.take();
-        media.load_request_seq = media.load_request_seq.wrapping_add(1);
-        let req_seq = media.load_request_seq;
-        media.loaded_src_key = Some(trimmed);
-        if resolved.as_os_str().is_empty() {
-            media.image_source = None;
-            media.host_mounted_image = false;
-            if let Some(n) = inner.node_mut(node_id) {
-                n.set_text_dirty(true);
-            }
-            sync_node_text_context(&mut inner, node_id);
-            inner.mark_dirty();
-            (prev_scope, None)
-        } else {
-            let load_scope = Scope::new();
-            media.load_scope = Some(load_scope);
-            (prev_scope, Some((load_scope, req_seq)))
-        }
-    };
-    if let Some(s) = prev_scope {
-        s.dispose();
-    }
-    let Some((load_scope, req_seq)) = maybe_spawn else {
-        return;
-    };
-    spawn_disk_image_load(
+    let trimmed = raw_src.trim().to_string();
+    let resolved = resolve_asset_path(&trimmed, None);
+    #[cfg(not(target_arch = "wasm32"))]
+    let tree_weak = Rc::downgrade(rc);
+    image_load::schedule_dynamic_image_load(
+        rc,
         #[cfg(not(target_arch = "wasm32"))]
-        tree_weak,
-        load_scope,
+        &tree_weak,
         node_id,
-        req_seq,
+        trimmed,
         resolved,
     );
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn spawn_disk_image_load(
-    tree_weak: &Weak<std::cell::RefCell<ViewTreeInner>>,
-    load_scope: Scope,
-    node_id: NodeId,
-    req_seq: u64,
-    resolved: PathBuf,
-) {
-    let weak_done = tree_weak.clone();
-    load_scope.run(move || {
-        let _handle = spawn_tokio_task(
-            async move {
-                tokio_handle()
-                    .spawn_blocking(move || read_and_decode_image_file(&resolved).ok())
-                    .await
-                    .ok()
-                    .flatten()
-            },
-            move |decoded_opt| apply_async_image_result(&weak_done, node_id, req_seq, decoded_opt),
-        );
-    });
-}
-
-#[cfg(target_arch = "wasm32")]
-fn spawn_disk_image_load(load_scope: Scope, _node_id: NodeId, _req_seq: u64, _resolved: PathBuf) {
-    load_scope.dispose();
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn apply_async_image_result(
-    weak_tree: &Weak<std::cell::RefCell<ViewTreeInner>>,
-    node_id: NodeId,
-    req_seq: u64,
-    decoded_opt: Option<DecodedImage>,
-) {
-    let Some(rc) = weak_tree.upgrade() else {
-        return;
-    };
-    let finished_scope = {
-        let mut inner = rc.borrow_mut();
-        if inner.node(node_id).is_none() {
-            return;
-        }
-        let media = inner.ensure_media(node_id);
-        if media.load_request_seq != req_seq {
-            return;
-        }
-        let sc = media.load_scope.take();
-        media.image_source = decoded_opt.map(ImageSource::Decoded);
-        media.host_mounted_image = false;
-        if let Some(n) = inner.node_mut(node_id) {
-            n.set_text_dirty(true);
-        }
-        sync_node_text_context(&mut inner, node_id);
-        inner.mark_dirty();
-        sc
-    };
-    if let Some(s) = finished_scope {
-        s.dispose();
-    }
 }
 
 /// Runs enclosing `<form>`, `<details>`/`<summary>`, `[popovertarget]`, and `<a href>` actions after activation.
@@ -420,13 +340,40 @@ pub(crate) fn invoke_post_activation_actions(tree: &ViewTree, node_id: NodeId) -
         let mut inner = tree.inner.borrow_mut();
         let sem_handled =
             crate::view_tree::semantics::handle_semantic_post_click(&mut inner, node_id);
-        let form_act = trigger_button_form_action(&mut inner, node_id);
-        let href = inner
-            .node(node_id)
-            .filter(|n| !n.is_disabled())
-            .and_then(|_| inner.media(node_id))
-            .and_then(|m| m.link_href.clone())
-            .filter(|u| !u.is_empty());
+        let max_depth = inner.dom.nodes().len();
+        let mut btn_target = None;
+        let mut href = None;
+        let mut cur = Some(node_id);
+        for _ in 0..max_depth {
+            let Some(cid) = cur else {
+                break;
+            };
+            let Some(node) = inner.node(cid) else {
+                break;
+            };
+            if node.is_disabled() {
+                btn_target = None;
+                href = None;
+                break;
+            }
+            if btn_target.is_none() && (node._tag == "button" || node.role == SemanticRole::Button)
+            {
+                btn_target = Some(cid);
+            }
+            if href.is_none() {
+                href = inner
+                    .media(cid)
+                    .and_then(|m| m.link_href.clone())
+                    .filter(|u| !u.is_empty());
+            }
+            if btn_target.is_some() && href.is_some() {
+                break;
+            }
+            cur = node.parent;
+        }
+        let form_act = btn_target
+            .map(|bid| trigger_button_form_action(&mut inner, bid))
+            .unwrap_or_default();
         let link_act = href.map(|url| {
             inner.dom.sparse_mut().last_activated_link = Some(url.clone());
             (url, inner.dom.sparse().on_link_activate.clone())

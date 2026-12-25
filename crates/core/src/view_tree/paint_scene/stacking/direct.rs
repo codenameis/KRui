@@ -1,29 +1,28 @@
 //! Direct (non-negative-`z-index`) Stacking Context body emission split out of [`super`].
 
+mod pass;
 use super::{
     creates_stacking_context, emit_stacking_context, emit_with_hoisted_clip, is_flex_or_grid,
-    is_top_layer_node, node_is_scroll_and_clip, HoistedClipWrap, StackEnv, StackingNodeRole,
+    is_top_layer_node, StackEnv, StackingNodeRole,
 };
-use crate::scene::{DrawPrimitive, PaintScene};
-use crate::view_tree::clip_shape::{compute_child_clip_layer, LocalClipLayer};
+use crate::scene::PaintScene;
 use crate::view_tree::paint::{
-    emit_node_self_box_primitives, emit_node_self_content_primitives, prepare_node_paint_frame,
-    NodePaintFrame,
+    emit_node_self_content_primitives, prepare_node_paint_frame, NodePaintFrame,
 };
 use crate::view_tree::pointer_vars::is_pseudo_before_node;
 use crate::view_tree::semantics::is_node_semantically_hidden;
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_layout::LayoutRect;
 use krui_style::{DisplayMode, PositionMode};
+use pass::{emit_direct_non_sc_subtree, emit_positioned_non_sc_direct, next_env_for_frame};
 
 #[derive(Default)]
-struct DirectStepQueues {
-    zero_pos: Vec<(NodeId, StackEnv, bool)>,
-    pos: Vec<(NodeId, i32, StackEnv)>,
+pub(super) struct DirectStepQueues {
+    pub(super) zero_pos: Vec<(NodeId, StackEnv, bool)>,
+    pub(super) pos: Vec<(NodeId, i32, StackEnv)>,
 }
 
 #[derive(Clone, Copy)]
-enum DirectChildPass<'a> {
+pub(super) enum DirectChildPass<'a> {
     InFlow { sc_self: Option<&'a NodePaintFrame> },
     CollectHoistedOnly,
 }
@@ -66,7 +65,7 @@ pub(super) fn emit_sc_body_direct(
     }
 }
 
-fn emit_direct_children(
+pub(super) fn emit_direct_children(
     inner: &mut ViewTreeInner,
     parent_id: NodeId,
     env: StackEnv,
@@ -140,6 +139,9 @@ fn visit_direct_child(
         }
         return;
     }
+    if try_transparent_wrapper_passthrough(inner, nid, env, queues, scene, emit_inflow) {
+        return;
+    }
     let Some(frame) = prepare_node_paint_frame(inner, nid, &env, false) else {
         return;
     };
@@ -172,234 +174,96 @@ fn visit_direct_child(
     }
 }
 
-fn emit_positioned_non_sc_direct(
+fn is_transparent_passthrough_wrapper(
+    inner: &ViewTreeInner,
+    nid: NodeId,
+    env: &StackEnv,
+    emit_inflow: bool,
+) -> Option<(Option<NodeId>, bool, Option<krui_style::Color>)> {
+    let n = inner.node(nid)?;
+    let l = &n.style.layout;
+    let p = &n.style.paint;
+    if n.is_anchor()
+        || l.display == DisplayMode::None
+        || n.is_visibility_hidden()
+        || n.children.len() > 1
+        || l.position != PositionMode::Static
+        || (env.parent_is_flex_or_grid && l.has_z_index)
+        || l.is_scroll_container()
+        || l.clips_overflow()
+        || n.has_fixed_or_top_layer_descendant()
+        || n.role != krui_a11y::SemanticRole::GenericContainer
+        || !n.text.is_empty()
+        || (emit_inflow && !n.is_subtree_paint_dirty() && inner.dirty.has_cached_subtree(nid))
+    {
+        return None;
+    }
+    // Keep the lowest single-child wrapper above a leaf eligible as a `RetainedPaintCache` boundary.
+    if let [only_child] = n.children.as_slice() {
+        if inner
+            .node(*only_child)
+            .is_some_and(|c| c.children.is_empty())
+        {
+            return None;
+        }
+    }
+    let sparse = inner.dom.sparse();
+    if inner.a11y_engine.focused_id() == Some(crate::view_tree::A11yId::from(nid).0)
+        || sparse.active_transitions.contains_key(&nid)
+        || inner.style.has_keyframe_node(nid)
+        || crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, nid)
+        || sparse.media.contains_key(&nid)
+        || sparse.canvases.contains_key(&nid)
+        || sparse.rich_spans.contains_key(&nid)
+        || sparse.text_edits.contains_key(&nid)
+        || crate::view_tree::semantics::progress_fill_ratio(inner, nid).is_some()
+    {
+        return None;
+    }
+    if p.opacity < 0.999
+        || p.has_non_identity_transform()
+        || p.standalone_transform.perspective_px.is_some()
+        || p.standalone_transform.preserve_3d
+        || p.clip_path.is_some()
+        || p.backdrop_blur_px > 0.0
+        || !p.filter.is_identity()
+        || crate::view_tree::paint::paint_has_box_visuals(p, l)
+    {
+        return None;
+    }
+    let next_inh = crate::view_tree::paint::resolve_inherited_text_color(p, env.inherited_color);
+    Some((
+        n.children.first().copied(),
+        is_flex_or_grid(l.display),
+        next_inh,
+    ))
+}
+
+fn try_transparent_wrapper_passthrough(
     inner: &mut ViewTreeInner,
     nid: NodeId,
-    env: StackEnv,
-    scene: &mut PaintScene,
-) {
-    let Some(frame) = prepare_node_paint_frame(inner, nid, &env, false) else {
-        return;
-    };
-    let mut dummy = DirectStepQueues::default();
-    emit_direct_non_sc_subtree(inner, &frame, env, &mut dummy, scene, true);
-}
-
-type DirectChildEnv = (StackEnv, Option<LocalClipLayer>, Option<LayoutRect>, bool);
-
-fn next_env_for_frame(frame: &NodePaintFrame, env: StackEnv) -> DirectChildEnv {
-    let (is_scroll, clips_self) = node_is_scroll_and_clip(&frame.layout);
-    let next_scroll = if is_scroll {
-        (
-            frame.scroll.0 .0 + frame.scroll.1 .0,
-            frame.scroll.0 .1 + frame.scroll.1 .1,
-        )
-    } else {
-        frame.scroll.0
-    };
-    let (next_clip, local_clip, clip_bounds) = compute_child_clip_layer(
-        clips_self,
-        frame.world_rect,
-        &frame.effective_paint,
-        &frame.layout,
-        frame.effective_transform,
-        frame.clip,
-    );
-    let hoisted_clip = local_clip.map_or(env.hoisted_clip, |lc| {
-        Some(HoistedClipWrap {
-            bounds: clip_bounds.unwrap_or(frame.draw_rect),
-            outer_clip: frame.clip,
-            local_clip: lc,
-        })
-    });
-    let child_env = StackEnv {
-        scroll: next_scroll,
-        clip: next_clip,
-        hoisted_clip,
-        affine: frame.effective_transform,
-        opacity: frame.effective_opacity,
-        inherited_color: frame.next_inherited_text_color,
-        parent_is_flex_or_grid: is_flex_or_grid(frame.layout.display),
-        ..env
-    };
-    (child_env, local_clip, clip_bounds, is_scroll)
-}
-
-fn emit_direct_non_sc_subtree(
-    inner: &mut ViewTreeInner,
-    frame: &NodePaintFrame,
     env: StackEnv,
     queues: &mut DirectStepQueues,
     scene: &mut PaintScene,
     emit_inflow: bool,
-) {
-    if !emit_inflow {
-        if frame.child_len > 0 {
-            let (child_env, _, _, _) = next_env_for_frame(frame, env);
-            emit_direct_children(
-                inner,
-                frame.node_id,
-                child_env,
-                DirectChildPass::CollectHoistedOnly,
-                queues,
-                scene,
-            );
-        }
-        return;
+) -> bool {
+    let Some((child_opt, child_fg, next_inh)) =
+        is_transparent_passthrough_wrapper(inner, nid, &env, emit_inflow)
+    else {
+        return false;
+    };
+    if let Some(cid) = child_opt {
+        let child_env = StackEnv {
+            inherited_color: next_inh,
+            parent_is_flex_or_grid: child_fg,
+            ..env
+        };
+        visit_direct_child(inner, cid, child_env, queues, scene, emit_inflow);
     }
-    if crate::view_tree::paint_scene::retained_cache::try_replay_cached_subtree(
-        inner,
-        frame.node_id,
-        &env,
-        false,
-        scene,
-    ) {
-        return;
-    }
-    emit_direct_non_sc_uncached(inner, frame, env, queues, scene);
-}
-
-fn emit_direct_self_and_slot(
-    inner: &mut ViewTreeInner,
-    frame: &NodePaintFrame,
-    env: &StackEnv,
-    start_len: usize,
-    (local_clip, is_scroll, leading_before): (bool, bool, bool),
-    scene: &mut PaintScene,
-) -> usize {
-    if frame.self_visible {
-        emit_node_self_box_primitives(frame, scene);
-        if !leading_before {
-            emit_node_self_content_primitives(inner, frame, scene);
+    if emit_inflow {
+        if let Some(node) = inner.node_mut(nid) {
+            node.set_subtree_paint_dirty(false);
         }
     }
-    let self_end_len = scene.primitives.len();
-    if frame.child_len == 0 && !local_clip && !is_scroll {
-        crate::view_tree::paint_scene::retained_cache::record_node_slot_if_active(
-            inner,
-            frame,
-            env,
-            crate::view_tree::paint_scene::retained_cache::NodeSlotSpan {
-                start_len,
-                self_end_len,
-                end_len: self_end_len,
-                is_sc: false,
-                self_includes_content: !leading_before,
-            },
-            scene,
-        );
-    }
-    self_end_len
-}
-
-fn emit_direct_non_sc_uncached(
-    inner: &mut ViewTreeInner,
-    frame: &NodePaintFrame,
-    env: StackEnv,
-    queues: &mut DirectStepQueues,
-    scene: &mut PaintScene,
-) {
-    let (child_env, local_clip, clip_bounds, is_scroll) = next_env_for_frame(frame, env);
-    let start_len = scene.primitives.len();
-    let (z0_before, zp_before) = (queues.zero_pos.len(), queues.pos.len());
-    let reusable =
-        !crate::view_tree::paint_scene::retained_cache::node_is_cache_hostile(inner, frame.node_id);
-    inner.dirty.push_capture_scope(reusable);
-
-    let leading_before = frame.child_len > 0
-        && inner
-            .node(frame.node_id)
-            .and_then(|n| n.children.first().copied())
-            .is_some_and(|c| is_pseudo_before_node(inner, c));
-    let self_end_len = emit_direct_self_and_slot(
-        inner,
-        frame,
-        &env,
-        start_len,
-        (local_clip.is_some(), is_scroll, leading_before),
-        scene,
-    );
-    if let Some(lc) = local_clip {
-        scene.primitives.push(DrawPrimitive::PushLayer {
-            bounds: clip_bounds.unwrap_or(frame.draw_rect),
-            clip: frame.clip.rect,
-            clip_radius: frame.clip.max_radius(),
-            clip_radii: frame.clip.radii,
-            local_clip: Some(lc),
-            clip_path: None,
-            perspective: None,
-            opacity: 1.0,
-            filter: krui_style::CssFilterEffect::IDENTITY,
-        });
-    }
-    let culled_before = inner.dirty.culled_subtrees_count();
-    if frame.child_len > 0 {
-        emit_direct_children(
-            inner,
-            frame.node_id,
-            child_env,
-            DirectChildPass::InFlow {
-                sc_self: leading_before.then_some(frame),
-            },
-            queues,
-            scene,
-        );
-    }
-    if local_clip.is_some() {
-        scene.primitives.push(DrawPrimitive::PopLayer);
-    }
-    if is_scroll {
-        crate::view_tree::paint_scene::slot_patch::record_scroll_slot_and_thumb(
-            inner,
-            frame,
-            child_env.clip,
-            local_clip,
-            start_len,
-            scene,
-        );
-    }
-    let queues_clean = queues.zero_pos.len() == z0_before && queues.pos.len() == zp_before;
-    if frame.child_len > 0
-        && local_clip.is_none()
-        && !is_scroll
-        && !leading_before
-        && queues_clean
-        && inner.dirty.culled_subtrees_count() == culled_before
-    {
-        record_direct_container_slot(inner, frame, &env, (start_len, self_end_len), scene);
-    }
-    crate::view_tree::paint_scene::retained_cache::finish_subtree_capture(
-        inner,
-        &env,
-        crate::view_tree::paint_scene::retained_cache::SubtreeCaptureSpan {
-            node_id: frame.node_id,
-            kind:
-                crate::view_tree::paint_scene::retained_cache::CaptureEntryKind::NonStackingSubtree,
-            start_len,
-            queues_clean,
-        },
-        scene,
-    );
-}
-
-fn record_direct_container_slot(
-    inner: &mut ViewTreeInner,
-    frame: &NodePaintFrame,
-    env: &StackEnv,
-    (start_len, self_end_len): (usize, usize),
-    scene: &PaintScene,
-) {
-    crate::view_tree::paint_scene::retained_cache::record_node_slot_if_active(
-        inner,
-        frame,
-        env,
-        crate::view_tree::paint_scene::retained_cache::NodeSlotSpan {
-            start_len,
-            self_end_len,
-            end_len: scene.primitives.len(),
-            is_sc: false,
-            self_includes_content: true,
-        },
-        scene,
-    );
+    true
 }

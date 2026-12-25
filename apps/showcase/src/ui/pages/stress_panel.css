@@ -1,0 +1,98 @@
+.stress-panel {
+  --stress-bg: #0b1120;
+  --stress-surface: #131c31;
+  --stress-border: #334155;
+  --stress-fg: #f8fafc;
+  --stress-muted: #94a3b8;
+  --stress-accent: #38bdf8;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 10px;
+  border: 1px solid var(--stress-border);
+  background: var(--stress-bg);
+  color: var(--stress-fg);
+}
+
+.stress-panel.theme-solar {
+  --stress-bg: #18110b;
+  --stress-surface: #261b12;
+  --stress-border: #5c4028;
+  --stress-fg: #fef3c7;
+  --stress-muted: #d6b692;
+  --stress-accent: #f59e0b;
+}
+
+.stress-panel.theme-glass {
+  --stress-bg: #0a1524;
+  --stress-surface: rgba(24, 42, 70, 0.90);
+  --stress-border: #3b5b8c;
+  --stress-fg: #e0f2fe;
+  --stress-muted: #93c5fd;
+  --stress-accent: #2dd4bf;
+}
+
+.stress-header {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stress-heading {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--stress-fg);
+}
+
+.stress-controls {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stress-btn {
+  padding: 7px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--stress-border);
+  background: var(--stress-surface);
+  color: var(--stress-fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.stress-btn.is-active {
+  border-color: var(--stress-accent);
+  color: var(--stress-accent);
+}
+
+.stress-btn-primary {
+  border-color: var(--stress-accent);
+  background: var(--stress-accent);
+  color: #082f49;
+  font-weight: 700;
+}
+
+.stress-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.stress-status {
+  margin: 0;
+  font-size: 12px;
+  color: var(--stress-fg);
+}
+
+.stress-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--stress-muted);
+}
+
+.metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px;
+}

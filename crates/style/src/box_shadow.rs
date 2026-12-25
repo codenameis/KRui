@@ -4,7 +4,6 @@ use crate::color::Color;
 
 /// Elevation or inner shadow specification (`box-shadow`).
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct BoxShadow {
     /// Horizontal shadow offset in logical pixels.
     pub offset_x: f32,

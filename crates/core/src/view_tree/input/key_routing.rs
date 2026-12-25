@@ -14,22 +14,33 @@ pub const MIN_CARET_HEIGHT: f32 = 12.0;
 /// Right-edge safety margin (logical px) so the caret remains visible inside the input border.
 pub const CARET_RIGHT_MARGIN: f32 = 5.0;
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
+pub(crate) struct CaretRectGeom<'a> {
+    pub(crate) world_rect: LayoutRect,
+    pub(crate) effective_border_width: f32,
+    pub(crate) role: SemanticRole,
+    pub(crate) shaped: Option<&'a ShapedTextLayout>,
+    pub(crate) cursor_char: usize,
+    pub(crate) cursor_x: f32,
+    pub(crate) scroll_y: f32,
+    pub(crate) empty_line_height: f32,
+    pub(crate) caret_width: f32,
+}
+
 pub(crate) fn resolve_editable_line_caret_rect(
-    world_rect: LayoutRect,
+    geom: CaretRectGeom<'_>,
     style: &CompiledStyle,
-    effective_border_width: f32,
-    role: SemanticRole,
-    shaped_opt: Option<&ShapedTextLayout>,
-    active_cursor_char: usize,
-    cursor_x: f32,
-    scroll_y: f32,
-    empty_line_height: f32,
-    caret_width: f32,
 ) -> LayoutRect {
+    let CaretRectGeom {
+        world_rect,
+        effective_border_width,
+        role,
+        shaped: shaped_opt,
+        cursor_char: active_cursor_char,
+        cursor_x,
+        scroll_y,
+        empty_line_height,
+        caret_width,
+    } = geom;
     let cb = crate::view_tree::content_box::content_box_rect(world_rect, &style.layout);
     let clip_box = crate::view_tree::content_box::text_clip_box_rect(
         world_rect,
@@ -94,16 +105,18 @@ pub fn caret_rect(
     let fs = style.text.font_size.max(8.0);
     let fallback_lh = style.text.line_height.resolve_px(fs, fs * 1.2);
     resolve_editable_line_caret_rect(
-        world_rect,
+        CaretRectGeom {
+            world_rect,
+            effective_border_width: style.paint.border_width,
+            role: SemanticRole::TextInput,
+            shaped: None,
+            cursor_char: 0,
+            cursor_x,
+            scroll_y: 0.0,
+            empty_line_height: fallback_lh,
+            caret_width,
+        },
         style,
-        style.paint.border_width,
-        SemanticRole::TextInput,
-        None,
-        0,
-        cursor_x,
-        0.0,
-        fallback_lh,
-        caret_width,
     )
 }
 
@@ -131,16 +144,37 @@ pub enum KeyInfo {
     Other(String),
 }
 
+/// IME capability and composition state for [`FocusState`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ImeFocusMode {
+    /// IME is disabled (e.g. password field or non-editable control).
+    #[default]
+    Disabled,
+    /// IME is enabled and idle (no active preedit).
+    EnabledIdle,
+    /// IME has an active preedit composition string.
+    Composing,
+}
+
+impl ImeFocusMode {
+    /// Returns `true` when IME text input is enabled.
+    #[must_use]
+    pub const fn is_enabled(self) -> bool {
+        !matches!(self, Self::Disabled)
+    }
+
+    /// Returns `true` when an IME preedit string is active.
+    #[must_use]
+    pub const fn has_preedit(self) -> bool {
+        matches!(self, Self::Composing)
+    }
+}
+
 /// Focus and IME snapshot passed to [`route_key`].
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Public key-routing snapshot exposes independent input focus and IME capability flags"
-)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FocusState {
     pub is_input_focused: bool,
-    pub has_ime_preedit: bool,
-    pub is_ime_enabled: bool,
+    pub ime: ImeFocusMode,
 }
 
 /// Pure action decision returned by [`route_key`].
@@ -243,7 +277,7 @@ pub fn route_key_with_repeat(
     state: &FocusState,
     repeat: bool,
 ) -> KeyAction {
-    if state.has_ime_preedit {
+    if state.ime.has_preedit() {
         return KeyAction::None;
     }
     if mods.is_shortcut_ctrl() {
@@ -251,7 +285,9 @@ pub fn route_key_with_repeat(
     }
     match event {
         KeyInfo::Escape => KeyAction::ClearFocus,
-        KeyInfo::Tab => KeyAction::FocusTab { shift: mods.shift },
+        KeyInfo::Tab => KeyAction::FocusTab {
+            shift: mods.shift(),
+        },
         KeyInfo::Backspace if state.is_input_focused => KeyAction::Backspace,
         KeyInfo::Delete if state.is_input_focused => KeyAction::Delete,
         KeyInfo::ArrowLeft
@@ -262,21 +298,21 @@ pub fn route_key_with_repeat(
         | KeyInfo::End
             if state.is_input_focused =>
         {
-            route_input_navigation_key(event, mods.shift)
+            route_input_navigation_key(event, mods.shift())
         }
         KeyInfo::PageUp => KeyAction::PageUp,
         KeyInfo::PageDown => KeyAction::PageDown,
-        KeyInfo::ArrowUp if !state.is_input_focused && !mods.alt => KeyAction::ScrollUp,
-        KeyInfo::ArrowDown if !state.is_input_focused && !mods.alt => KeyAction::ScrollDown,
+        KeyInfo::ArrowUp if !state.is_input_focused && !mods.alt() => KeyAction::ScrollUp,
+        KeyInfo::ArrowDown if !state.is_input_focused && !mods.alt() => KeyAction::ScrollDown,
         KeyInfo::Enter if !repeat => KeyAction::Enter,
         KeyInfo::Space
-            if !(state.is_input_focused && state.is_ime_enabled)
+            if !(state.is_input_focused && state.ime.is_enabled())
                 && !(!state.is_input_focused && repeat) =>
         {
             KeyAction::Space
         }
         KeyInfo::Character { logical, text } if state.is_input_focused => {
-            if state.is_ime_enabled && !mods.is_altgr() {
+            if state.ime.is_enabled() && !mods.is_altgr() {
                 return KeyAction::None;
             }
             let c = text.as_deref().unwrap_or(logical.as_str());
@@ -320,13 +356,13 @@ fn route_ctrl_shortcut(event: &KeyInfo, mods: Mods, state: &FocusState) -> KeyAc
             "x" => KeyAction::Cut,
             "v" => KeyAction::Paste,
             "z" if state.is_input_focused => {
-                if mods.shift {
+                if mods.shift() {
                     KeyAction::Redo
                 } else {
                     KeyAction::Undo
                 }
             }
-            "y" if state.is_input_focused && !mods.shift => KeyAction::Redo,
+            "y" if state.is_input_focused && !mods.shift() => KeyAction::Redo,
             _ => KeyAction::None,
         };
     }
@@ -337,28 +373,28 @@ fn route_ctrl_shortcut(event: &KeyInfo, mods: Mods, state: &FocusState) -> KeyAc
         KeyInfo::Backspace => KeyAction::DeleteWordBackward,
         KeyInfo::Delete => KeyAction::DeleteWordForward,
         KeyInfo::ArrowLeft => {
-            if mods.shift {
+            if mods.shift() {
                 KeyAction::SelectWordLeft
             } else {
                 KeyAction::WordLeft
             }
         }
         KeyInfo::ArrowRight => {
-            if mods.shift {
+            if mods.shift() {
                 KeyAction::SelectWordRight
             } else {
                 KeyAction::WordRight
             }
         }
         KeyInfo::ArrowUp | KeyInfo::Home => {
-            if mods.shift {
+            if mods.shift() {
                 KeyAction::SelectHome
             } else {
                 KeyAction::CursorHome
             }
         }
         KeyInfo::ArrowDown | KeyInfo::End => {
-            if mods.shift {
+            if mods.shift() {
                 KeyAction::SelectEnd
             } else {
                 KeyAction::CursorEnd

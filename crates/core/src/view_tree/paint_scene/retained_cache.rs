@@ -1,14 +1,16 @@
 //! Retained subtree paint cache, O(1) stacking counter sync, and viewport culling checks.
 
-use crate::scene::{CanvasRedrawMode, DrawPrimitive, PaintScene};
-use crate::view_tree::node::ElementNode;
-use crate::view_tree::paint::{intersect_rects, NodePaintFrame};
-use crate::view_tree::paint_scene::slot_patch::{PaintSlotRecord, SlotModeFlags};
-use crate::view_tree::stacking::{
-    creates_stacking_context, is_top_layer_node, StackEnv, StackingNodeRole,
+mod store;
+pub(crate) use self::store::{
+    dec_stacking_counters_before_unmount, finish_subtree_capture, node_creates_sc,
+    node_is_cache_hostile, record_node_slot_if_active, subtree_culled_by_viewport,
+    sync_node_stacking_counters_inner, try_replay_cached_subtree, CaptureEntryKind, NodeSlotSpan,
+    SubtreeCaptureSpan,
 };
-use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
-use krui_style::{Affine2, Color, DisplayMode, PositionMode};
+use crate::scene::DrawPrimitive;
+use crate::view_tree::paint_scene::stacking_env::StackEnv;
+use crate::view_tree::{NodeId, ViewTreeInner};
+use krui_style::Color;
 use std::collections::HashMap;
 
 const MAX_RETAINED_SUBTREE_ENTRIES: usize = 1_536;
@@ -162,6 +164,16 @@ impl RetainedPaintCache {
         self.capture_reusable_stack.clear();
     }
 
+    pub(crate) fn has_entry(&self, id: NodeId) -> bool {
+        self.entries.contains_key(&id)
+    }
+
+    pub(crate) fn trim_idle(&mut self) {
+        self.invalidate_all();
+        self.entries.shrink_to_fit();
+        self.capture_reusable_stack.shrink_to_fit();
+    }
+
     pub(crate) fn remove_node(&mut self, id: NodeId) {
         if let Some(old) = self.entries.remove(&id) {
             self.total_prims = self.total_prims.saturating_sub(old.primitives.len());
@@ -173,10 +185,12 @@ impl RetainedPaintCache {
     }
 
     pub(crate) fn push_capture_scope(&mut self, initially_reusable: bool) {
+        let parent_ok = self.capture_reusable_stack.last().copied().unwrap_or(true);
         if !initially_reusable {
             self.mark_current_capture_unreusable();
         }
-        self.capture_reusable_stack.push(initially_reusable);
+        self.capture_reusable_stack
+            .push(initially_reusable && parent_ok);
     }
 
     pub(crate) fn pop_capture_scope(&mut self) -> bool {
@@ -207,256 +221,12 @@ impl RetainedPaintCache {
     }
 }
 
-pub(crate) fn node_is_cache_hostile(inner: &ViewTreeInner, id: NodeId) -> bool {
-    let Some(node) = inner.node(id) else {
-        return true;
-    };
-    if !node.alive()
-        || node.is_anchor()
-        || node.has_fixed_or_top_layer_descendant()
-        || node.style.layout.display == DisplayMode::None
-        || matches!(
-            node.style.layout.position,
-            PositionMode::Fixed | PositionMode::Sticky
-        )
-        || is_top_layer_node(inner, id)
-        || inner.a11y_engine.focused_id() == Some(A11yId::from(id).0)
-        || inner.dom.sparse().active_transitions.contains_key(&id)
-        || inner.style.has_keyframe_node(id)
-    {
-        return true;
-    }
-    inner
-        .dom
-        .sparse()
-        .canvases
-        .get(&id)
-        .is_some_and(|c| c.canvas_mode == CanvasRedrawMode::PerFrame)
-}
-
-pub(crate) fn try_replay_cached_subtree(
-    inner: &mut ViewTreeInner,
-    node_id: NodeId,
-    env: &StackEnv,
-    is_sc_entry: bool,
-    scene: &mut PaintScene,
-) -> bool {
-    let Some(node) = inner.node(node_id) else {
-        return false;
-    };
-    if node.is_subtree_paint_dirty()
-        || node.has_fixed_or_top_layer_descendant()
-        || node.children.is_empty()
-    {
-        return false;
-    }
-    let Some(env_key) = SubtreeEnvKey::from_env(inner, env, is_sc_entry) else {
-        return false;
-    };
-    if node_is_cache_hostile(inner, node_id) {
-        inner.dirty.mark_current_capture_unreusable();
-        return false;
-    }
-    let Some(slice) = inner.dirty.try_get_cached_subtree(node_id, &env_key) else {
-        return false;
-    };
-    scene.primitives.extend_from_slice(slice);
-    inner.dirty.record_cached_subtree_replay();
-    true
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum CaptureEntryKind {
-    StackingContext,
-    NonStackingSubtree,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct SubtreeCaptureSpan {
-    pub(crate) node_id: NodeId,
-    pub(crate) kind: CaptureEntryKind,
-    pub(crate) start_len: usize,
-    pub(crate) queues_clean: bool,
-}
-
-pub(crate) fn finish_subtree_capture(
-    inner: &mut ViewTreeInner,
-    env: &StackEnv,
-    capture: SubtreeCaptureSpan,
-    scene: &PaintScene,
-) {
-    let scope_reusable = inner.dirty.pop_capture_scope();
-    let child_len = inner.node(capture.node_id).map_or(0, |n| n.children.len());
-    if let Some(node) = inner.node_mut(capture.node_id) {
-        node.set_subtree_paint_dirty(false);
-    }
-    if child_len == 0 || !capture.queues_clean || !scope_reusable {
-        inner.dirty.remove_cached_node(capture.node_id);
-        if !capture.queues_clean {
-            inner.dirty.mark_current_capture_unreusable();
-        }
-        return;
-    }
-    let is_sc_entry = matches!(capture.kind, CaptureEntryKind::StackingContext);
-    if let Some(env_key) = SubtreeEnvKey::from_env(inner, env, is_sc_entry) {
-        let slice = &scene.primitives[capture.start_len..];
-        inner
-            .dirty
-            .insert_cached_subtree(capture.node_id, env_key, slice);
-    } else {
-        inner.dirty.remove_cached_node(capture.node_id);
-    }
-}
-
-/// Returns `true` if `node_id` and its entire subtree lie strictly outside the visible clipped viewport.
-pub(crate) fn subtree_culled_by_viewport(
-    inner: &ViewTreeInner,
-    node_id: NodeId,
-    env: &StackEnv,
-) -> bool {
-    if env.parent_3d.is_some() || env.affine != Affine2::IDENTITY {
-        return false;
-    }
-    let Some(node) = inner.node(node_id) else {
-        return false;
-    };
-    if !node.alive()
-        || node.is_anchor()
-        || node.has_fixed_or_top_layer_descendant()
-        || node.has_unbounded_visual()
-        || matches!(
-            node.style.layout.position,
-            PositionMode::Fixed | PositionMode::Sticky
-        )
-        || (env.scene_flags.any_top_layer && is_top_layer_node(inner, node_id))
-    {
-        return false;
-    }
-    let vp = inner.dirty.current_paint_viewport();
-    let vis = match env.clip.rect {
-        Some(c) => intersect_rects(vp, c),
-        None => vp,
-    };
-    if vis.width <= 0.0 || vis.height <= 0.0 {
-        return true;
-    }
-    let b = inner.subtree_visual_bounds(node_id);
-    if b.width == 0.0 && b.height == 0.0 && b.x == 0.0 && b.y == 0.0 {
-        return false;
-    }
-    let sx = b.x - env.scroll.0;
-    let sy = b.y - env.scroll.1;
-    sx + b.width < vis.x - 2.0
-        || sx > vis.x + vis.width + 2.0
-        || sy + b.height < vis.y - 2.0
-        || sy > vis.y + vis.height + 2.0
-}
-
-pub(crate) fn node_creates_sc(
-    inner: &ViewTreeInner,
-    node_id: NodeId,
-    parent_is_fg: bool,
-) -> Option<bool> {
-    let n = inner.node(node_id)?;
-    let is_root = inner.dom.roots().contains(&node_id);
-    let is_tl = is_top_layer_node(inner, node_id);
-    let role = if is_root || is_tl {
-        StackingNodeRole::RootOrTopLayer
-    } else {
-        StackingNodeRole::for_child(parent_is_fg)
-    };
-    Some(creates_stacking_context(n, &n.style.paint, role))
-}
-
-pub(crate) fn sync_node_stacking_counters_inner(inner: &mut ViewTreeInner, id: NodeId) {
-    let delta = inner.dom.sync_node_stacking_flags(id);
-    inner.dirty.apply_stacking_delta(delta);
-}
-
-pub(crate) fn dec_stacking_counters_before_unmount(inner: &mut ViewTreeInner, idx: usize) {
-    let delta = inner.dom.clear_unmounted_stacking_flags(idx);
-    inner.dirty.apply_stacking_delta(delta);
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct NodeSlotSpan {
-    pub(crate) start_len: usize,
-    pub(crate) self_end_len: usize,
-    pub(crate) end_len: usize,
-    pub(crate) is_sc: bool,
-    pub(crate) self_includes_content: bool,
-}
-
-pub(crate) fn record_node_slot_if_active(
-    inner: &mut ViewTreeInner,
-    frame: &NodePaintFrame,
-    env: &StackEnv,
-    span: NodeSlotSpan,
-    scene: &PaintScene,
-) {
-    let NodeSlotSpan {
-        start_len,
-        self_end_len,
-        end_len,
-        is_sc,
-        self_includes_content,
-    } = span;
-    if end_len < self_end_len
-        || self_end_len < start_len
-        || env.parent_3d.is_some()
-        || env.hoisted_clip.is_some()
-        || frame.layout.clips_overflow()
-        || frame.layout.is_scroll_container()
-        || frame.effective_paint.clip_path.is_some()
-    {
-        return;
-    }
-    if frame.child_len > 0
-        && inner
-            .node(frame.node_id)
-            .is_some_and(ElementNode::has_fixed_or_top_layer_descendant)
-    {
-        return;
-    }
-    let full_slice = &scene.primitives[start_len..end_len];
-    if full_slice
-        .iter()
-        .any(|p| matches!(p, DrawPrimitive::PushLayer { .. } | DrawPrimitive::PopLayer))
-    {
-        return;
-    }
-    if frame.child_len > 0 && full_slice.iter().any(|p| p.clip_rect() != env.clip.rect) {
-        return;
-    }
-    let self_len = self_end_len - start_len;
-    let subtree_len = end_len - start_len;
-    if subtree_len == 0 {
-        return;
-    }
-    inner.dirty.record_paint_slot_if_bounding(PaintSlotRecord {
-        node_id: frame.node_id,
-        range: (start_len, self_len),
-        subtree_len,
-        base_affine: frame.effective_transform,
-        base_opacity: frame.effective_opacity,
-        base_inherited_text_color: frame.next_inherited_text_color,
-        mode: SlotModeFlags::EMPTY
-            .with(SlotModeFlags::SELF_ONLY, frame.child_len > 0)
-            .with(SlotModeFlags::INCLUDES_CONTENT, self_includes_content)
-            .with(SlotModeFlags::IS_SC, is_sc),
-        env: *env,
-        slice: &scene.primitives[start_len..self_end_len],
-        scale: inner.style.scale_factor(),
-        viewport: (scene.width, scene.height),
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::scene::PaintScene;
     use crate::view_tree::ViewTree;
-    use krui_style::{Color, CompiledStyle, DamageTrackingMode, Dimension};
+    use krui_style::{Affine2, Color, CompiledStyle, DamageTrackingMode, Dimension};
 
     fn test_box_style() -> CompiledStyle {
         let mut s = CompiledStyle::default();
@@ -469,13 +239,34 @@ mod tests {
     fn mount_card_and_input(tree: &mut ViewTree) -> (NodeId, NodeId) {
         let def = CompiledStyle::default();
         let st = test_box_style();
-        let r = tree.create_compiled_node(None, "div", None, None, def, false, false, false, false);
-        let c =
-            tree.create_compiled_node(Some(r), "div", None, None, def, false, false, false, false);
-        let _ =
-            tree.create_compiled_node(Some(c), "div", None, None, st, false, false, false, false);
-        let inp =
-            tree.create_compiled_node(Some(r), "input", None, None, st, false, true, false, false);
+        let r = tree.create_compiled_node(
+            None,
+            "div",
+            crate::view_tree::ElementAttrs::default(),
+            def,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        let c = tree.create_compiled_node(
+            Some(r),
+            "div",
+            crate::view_tree::ElementAttrs::default(),
+            def,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        let _ = tree.create_compiled_node(
+            Some(c),
+            "div",
+            crate::view_tree::ElementAttrs::default(),
+            st,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        let inp = tree.create_compiled_node(
+            Some(r),
+            "input",
+            crate::view_tree::ElementAttrs::default(),
+            st,
+            crate::view_tree::ElementRoleFlags::INPUT,
+        );
         (c, inp)
     }
 
@@ -493,6 +284,7 @@ mod tests {
                 any_neg_z: false,
             },
             parent_3d: None,
+            in_layer_or_perspective: false,
         };
         SubtreeEnvKey::from_env(&tree.inner.borrow(), &env, false).expect("sibling env key")
     }
@@ -506,9 +298,9 @@ mod tests {
         });
         let (card, inp) = mount_card_and_input(&mut tree);
         let mut scene = PaintScene::new(400, 200, Color::TRANSPARENT);
-        let _ = tree.build_paint_scene_with_damage_into(400, 200, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 200, &mut scene));
         assert!(tree.set_focus_to_node(inp));
-        let _ = tree.build_paint_scene_with_damage_into(400, 200, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 200, &mut scene));
         let key = sibling_env_key(&tree);
         assert!(tree
             .inner
@@ -518,7 +310,7 @@ mod tests {
             .is_some());
         tree.reset_perf_scene_stats();
         let _ = tree.set_caret_visible(false);
-        let _ = tree.build_paint_scene_with_damage_into(400, 200, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 200, &mut scene));
         assert!(tree
             .inner
             .borrow()
@@ -545,33 +337,56 @@ mod tests {
             .btn { position: relative; z-index: 1; width: 60px; height: 30px; background-color: #102030; }
             "#,
         );
-        let root = tree.create_element_node(None, "div", None, None, false, false, false, false);
-        let ov =
-            tree.create_element_node(Some(root), "div", None, None, false, false, false, false);
+        let root = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        let ov = tree.create_element_node(
+            Some(root),
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         tree.set_element_classes(ov, &["overlays"]);
-        let scrim =
-            tree.create_element_node(Some(ov), "div", None, None, false, false, false, false);
+        let scrim = tree.create_element_node(
+            Some(ov),
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         tree.set_element_classes(scrim, &["scrim"]);
-        let dlg =
-            tree.create_element_node(Some(scrim), "div", None, None, false, false, false, false);
+        let dlg = tree.create_element_node(
+            Some(scrim),
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         tree.set_element_classes(dlg, &["dialog"]);
-        let actions =
-            tree.create_element_node(Some(dlg), "div", None, None, false, false, false, false);
+        let actions = tree.create_element_node(
+            Some(dlg),
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         tree.set_element_classes(actions, &["actions"]);
         let btn = tree.create_element_node(
             Some(actions),
             "button",
             None,
             None,
-            false,
-            false,
-            false,
-            false,
+            crate::view_tree::ElementRoleFlags::NONE,
         );
         tree.set_element_classes(btn, &["btn"]);
 
         let mut scene = PaintScene::new(400, 300, Color::TRANSPARENT);
-        let _ = tree.build_paint_scene_with_damage_into(400, 300, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 300, &mut scene));
         assert!(!scene
             .primitives
             .iter()
@@ -579,9 +394,9 @@ mod tests {
 
         tree.set_element_classes(scrim, &["scrim", "open"]);
         let _ = tree.tick_transitions(1.0 / 120.0);
-        let _ = tree.build_paint_scene_with_damage_into(400, 300, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 300, &mut scene));
         let _ = tree.tick_transitions(0.45);
-        let _ = tree.build_paint_scene_with_damage_into(400, 300, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 300, &mut scene));
 
         let (fresh_scene, _) = tree.build_paint_scene(400, 300);
         assert!(fresh_scene
@@ -613,5 +428,27 @@ mod tests {
         }
         assert!(cache.total_prims <= LOW_MEM_MAX_TOTAL_CACHED_PRIMS);
         assert_eq!(cache.total_prims, LOW_MEM_MAX_TOTAL_CACHED_PRIMS);
+    }
+
+    #[test]
+    fn filtered_ancestor_skips_child_paint_slot_recording() {
+        let mut tree = ViewTree::new();
+        tree.set_damage_tracking_mode(DamageTrackingMode::BoundingRects {
+            split_area_ratio_x10: 15,
+            max_rects_per_commit: 8,
+        });
+        let root = tree.create_html_element(None, "div");
+        tree.set_inline_style(root, "width: 400px; height: 300px; display: flex;");
+        let blurred = tree.create_html_element(Some(root), "div");
+        tree.set_inline_style(blurred, "width: 120px; height: 120px; filter: blur(8px);");
+        let child = tree.create_html_element(Some(blurred), "div");
+        tree.set_inline_style(child, "width: 60px; height: 60px; background: #ff0000;");
+        let plain = tree.create_html_element(Some(root), "div");
+        tree.set_inline_style(plain, "width: 60px; height: 60px; background: #00ff00;");
+        let mut scene = PaintScene::new(400, 300, Color::TRANSPARENT);
+        drop(tree.build_paint_scene_with_damage_into(400, 300, &mut scene));
+        let inner = tree.inner.borrow();
+        assert!(inner.dirty.paint_slot(child).is_none());
+        assert!(inner.dirty.paint_slot(plain).is_some());
     }
 }

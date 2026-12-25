@@ -1,0 +1,86 @@
+id: rust-no-tautology-assert-true
+language: rust
+severity: error
+message: "Tautological `assert!(true)` detected. Assert a real observable postcondition."
+rule:
+  pattern: assert!(true)
+---
+id: rust-no-tautology-assert-eq-self
+language: rust
+severity: error
+message: "Tautological `assert_eq!($X, $X)` detected. Compare observed output against an independent expectation."
+rule:
+  pattern: assert_eq!($X, $X)
+---
+id: rust-no-unexplained-ignore
+language: rust
+severity: error
+message: "Bare `#[ignore]` attribute without explicit tracking reason is forbidden."
+rule:
+  kind: attribute_item
+  regex: '^#\[ignore\]$'
+---
+id: rust-no-allow-outer
+language: rust
+severity: error
+message: "Silent `#[allow(...)]` is forbidden; fix the root cause or use narrow pedantic `#[expect(..., reason = \"...\")]`."
+rule:
+  kind: attribute_item
+  regex: '^#\[allow\('
+---
+id: rust-no-allow-or-expect-inner
+language: rust
+severity: error
+message: "Module/crate-wide `#![allow(...)]` and `#![expect(...)]` are forbidden."
+rule:
+  kind: inner_attribute_item
+  regex: '^#!\[(allow|expect)\('
+---
+id: rust-no-mutants-skip
+language: rust
+severity: error
+message: "`#[mutants::skip]` / `#![mutants::skip]` is forbidden; document equivalent mutants explicitly in code review."
+rule:
+  any:
+    - kind: attribute_item
+      regex: '^#\[mutants::skip'
+    - kind: inner_attribute_item
+      regex: '^#!\[mutants::skip'
+---
+id: rust-no-cfg-test-macro-in-src
+language: rust
+severity: error
+files:
+  - "src/**/*.rs"
+  - "crates/**/src/**/*.rs"
+message: "`cfg!(test)` inside production source is forbidden."
+rule:
+  pattern: cfg!(test)
+---
+id: rust-no-deny-warnings-in-source
+language: rust
+severity: error
+message: "Do not hardcode `#![deny(warnings)]` in `.rs` files; pass `-D warnings` via `justfile`/CI."
+rule:
+  kind: inner_attribute_item
+  regex: '^#!\[deny\(warnings\)\]$'
+---
+id: rust-no-hardcoded-localhost-in-src
+language: rust
+severity: error
+files:
+  - "src/**/*.rs"
+  - "crates/**/src/**/*.rs"
+ignores:
+  - "**/*_test.rs"
+message: "Hardcoded localhost/127.0.0.1 endpoint inside production source; inject via typed Config."
+rule:
+  kind: string_literal
+  regex: '^"https?://(127\.0\.0\.1|localhost)'
+  not:
+    inside:
+      kind: mod_item
+      follows:
+        kind: attribute_item
+        regex: 'cfg\(test\)'
+      stopBy: end

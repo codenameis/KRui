@@ -132,7 +132,10 @@ impl FontContext {
     }
 
     pub(crate) fn new_from_dirs(dirs: &[&Path]) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
         let mut db = fontdb::Database::new();
+        #[cfg(target_arch = "wasm32")]
+        let db = fontdb::Database::new();
         #[cfg(not(target_arch = "wasm32"))]
         for dir in dirs {
             db.load_fonts_dir(dir);
@@ -172,13 +175,15 @@ impl FontContext {
             glyph_bitmap_cache: crate::cache::BoundedLruCache::with_capacity(
                 super::GLYPH_BITMAP_CACHE_CAPACITY,
             ),
+            glyph_metrics_cache: crate::cache::BoundedLruCache::with_capacity(
+                super::GLYPH_METRICS_CACHE_CAPACITY,
+            ),
         }
     }
 
     pub(crate) fn maybe_reset_swash_cache(&mut self) {
         if self.swash_rasterize_ops >= MAX_SWASH_RASTERIZE_OPS_BEFORE_RESET {
             self.swash_cache = SwashCache::new();
-            self.glyph_bitmap_cache.clear();
             self.swash_rasterize_ops = 0;
         }
     }
@@ -242,7 +247,7 @@ impl FontContext {
         if !pending.is_empty() {
             let db = self.font_system.db_mut();
             for path in pending {
-                let _ = db.load_font_file(&path);
+                drop(db.load_font_file(&path));
             }
             purge_symbol_and_dingbat_faces(&mut self.font_system);
             self.system_families = index_system_families(&self.font_system);
@@ -303,8 +308,8 @@ mod tests {
     fn match_system_face_does_not_read_unused_static_weights() {
         let mut ctx = FontContext::new();
         let before = ctx.face_meta_cache.len();
-        let _ = ctx.match_system_face("malgun gothic", Some('한'), 400, false);
-        let _ = ctx.match_system_face("segoe ui", Some('A'), 400, false);
+        drop(ctx.match_system_face("malgun gothic", Some('한'), 400, false));
+        drop(ctx.match_system_face("segoe ui", Some('A'), 400, false));
         assert_eq!(ctx.face_meta_cache.len(), before);
     }
 
@@ -329,6 +334,57 @@ mod tests {
             found.is_some(),
             "explicit candidate fonts must still resolve `'A'` even after `missing_chars` recorded it from a narrower stack"
         );
+    }
+
+    #[test]
+    fn ascii_shaping_does_not_materialize_cjk_or_emoji_font_bytes() {
+        let mut ctx = FontContext::new();
+        let span = [crate::font_stacks::SanitizedRichSpan {
+            text: "Hello KRui 123".to_owned(),
+            font_weight: 400,
+            italic: false,
+            font_family: FontFamilyStack::FluentUI,
+            color: None,
+            variations: krui_style::FontVariationList::EMPTY,
+        }];
+        let cfg = crate::line_layout::LineLayoutConfig::from_style(
+            &krui_style::TextStyle::default(),
+            None,
+            krui_style::TextAlign::Left,
+        );
+        drop(crate::build_shaped_layout(
+            &mut ctx,
+            &span,
+            span[0].text.clone(),
+            cfg,
+            1.0,
+            true,
+        ));
+        let is_heavy = |fam: &str| {
+            let low = fam.to_ascii_lowercase();
+            low.contains("malgun")
+                || low.contains("yu gothic")
+                || low.contains("yahei")
+                || low.contains("noto sans cjk")
+                || low.contains("emoji")
+                || low.contains("seguiemj")
+                || low.contains("seguisym")
+        };
+        for &id in ctx
+            .face_meta_cache
+            .keys()
+            .chain(ctx.cmap_cache.keys().map(|(id, _)| id))
+        {
+            let Some(face) = ctx.font_system.db().face(id) else {
+                panic!("cached face id {id:?} missing from fontdb");
+            };
+            for (name, _) in &face.families {
+                assert!(
+                    !is_heavy(name),
+                    "ASCII shaping unexpectedly materialized CJK/emoji face: {name}"
+                );
+            }
+        }
     }
 
     #[test]

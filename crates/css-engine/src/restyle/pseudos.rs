@@ -112,10 +112,12 @@ impl RestyleStore {
             ctx.text_slot_cache.insert(parent_ptr, Rc::clone(&rc));
             rc
         } else {
-            let rc = Rc::new(ComputedNodeStyle::from_parent_inherited(
-                parent_style.map(|p| &p.inherited),
-                DisplayMode::Inline,
-            ));
+            let rc = self
+                .interner
+                .intern(ComputedNodeStyle::from_parent_inherited(
+                    parent_style.map(|p| &p.inherited),
+                    DisplayMode::Inline,
+                ));
             ctx.text_slot_cache.insert(parent_ptr, Rc::clone(&rc));
             rc
         };

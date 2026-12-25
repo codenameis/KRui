@@ -40,16 +40,29 @@ fn mount_perf_row(
     row_sig: Signal<RowItem>,
     text_runs: &Rc<Cell<usize>>,
 ) -> Vec<NodeId> {
-    let row = tree.create_element_node(parent, "div", None, None, false, false, false, false);
+    let row =
+        tree.create_element_node(parent, "div", None, None, krui_core::ElementRoleFlags::NONE);
     tree.set_element_classes(row, &["row"]);
-    let inp = tree.create_element_node(Some(row), "input", None, None, false, true, false, false);
+    let inp = tree.create_element_node(
+        Some(row),
+        "input",
+        None,
+        None,
+        krui_core::ElementRoleFlags::INPUT,
+    );
     tree.set_element_classes(inp, &["inp"]);
     let runs = Rc::clone(text_runs);
     tree.bind_dynamic_text(inp, move || {
         runs.set(runs.get() + 1);
         row_sig.try_with(|it| it.text.clone()).unwrap_or_default()
     });
-    let chk = tree.create_element_node(Some(row), "input", None, None, false, true, false, false);
+    let chk = tree.create_element_node(
+        Some(row),
+        "input",
+        None,
+        None,
+        krui_core::ElementRoleFlags::INPUT,
+    );
     tree.set_element_classes(chk, &["chk"]);
     tree.set_checkbox_role(chk);
     tree.bind_checked(chk, move || {
@@ -78,20 +91,20 @@ fn for_same_keys_skips_unchanged_items_and_avoids_relayout() {
             split_area_ratio_x10: 15,
             max_rects_per_commit: 32,
         });
-        let scroll = tree.create_element_node(None, "div", None, None, false, false, false, false);
+        let scroll =
+            tree.create_element_node(None, "div", None, None, krui_core::ElementRoleFlags::NONE);
         tree.set_element_classes(scroll, &["scroll"]);
         let runs_clone = Rc::clone(&text_runs);
         tree.mount_for_sliced(
             Some(scroll),
             move |cb| with_krui_for_source(&rows, cb),
-            key_row_item,
-            eq_row_item,
+            (key_row_item, eq_row_item),
             move |t, p, sig| mount_perf_row(t, p, sig, &runs_clone),
             None,
         );
 
         let mut scene = PaintScene::new(800, 400, Color::BLACK);
-        let _ = tree.build_paint_scene_with_damage_into(800, 400, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(800, 400, &mut scene));
         let relayout0 = tree.relayout_passes();
         let runs0 = text_runs.get();
         assert_eq!(runs0, 200);
@@ -136,7 +149,8 @@ fn mount_labeled_row(
     mounted_map: &Rc<RefCell<Vec<(u32, NodeId)>>>,
 ) -> Vec<NodeId> {
     let id_val = sig.with_untracked(|v| v.0);
-    let node = tree.create_element_node(parent, "div", None, None, false, false, false, false);
+    let node =
+        tree.create_element_node(parent, "div", None, None, krui_core::ElementRoleFlags::NONE);
     tree.set_element_classes(node, &["item"]);
     tree.bind_dynamic_text(node, move || {
         sig.try_with(|v| v.1.to_string()).unwrap_or_default()
@@ -150,7 +164,13 @@ fn mount_empty_placeholder(
     parent: Option<NodeId>,
     empty_slot: &Rc<Cell<Option<NodeId>>>,
 ) -> Vec<NodeId> {
-    let empty = tree.create_element_node(parent, "span", None, None, false, false, false, false);
+    let empty = tree.create_element_node(
+        parent,
+        "span",
+        None,
+        None,
+        krui_core::ElementRoleFlags::NONE,
+    );
     tree.set_element_classes(empty, &["item"]);
     tree.set_static_text(empty, "EMPTY");
     empty_slot.set(Some(empty));
@@ -166,15 +186,18 @@ fn for_sliced_reorder_insert_duplicate_and_remove_preserves_identity_and_order()
         let empty_node = Rc::new(Cell::new(None::<NodeId>));
         let mut tree = ViewTree::new();
         tree.add_author_stylesheet(TEST_CSS);
-        let parent = tree.create_element_node(None, "div", None, None, false, false, false, false);
+        let parent =
+            tree.create_element_node(None, "div", None, None, krui_core::ElementRoleFlags::NONE);
         tree.set_element_classes(parent, &["col"]);
         let mounted_c = Rc::clone(&mounted);
         let empty_c = Rc::clone(&empty_node);
         tree.mount_for_sliced(
             Some(parent),
             move |cb| with_krui_for_source(&items, cb),
-            |it| KruiForKeyProbe(&it.0).to_krui_for_key(),
-            |a, b| KruiEqProbe(a, b).krui_items_equal(),
+            (
+                |it: &(u32, &'static str)| KruiForKeyProbe(&it.0).to_krui_for_key(),
+                |a, b| KruiEqProbe(a, b).krui_items_equal(),
+            ),
             move |t, p, s| mount_labeled_row(t, p, s, &mounted_c),
             Some(Rc::new(move |t, p| mount_empty_placeholder(t, p, &empty_c))),
         );
@@ -185,7 +208,7 @@ fn for_sliced_reorder_insert_duplicate_and_remove_preserves_identity_and_order()
         assert!(tree.node_text(e0).is_none());
         let initial_nodes = mounted.borrow().clone();
         assert_eq!(initial_nodes.len(), 3);
-        let _ = tree.build_paint_scene(200, 200);
+        drop(tree.build_paint_scene(200, 200));
         let y0 = tree.node_layout(initial_nodes[0].1).expect("y0").y;
         let y1 = tree.node_layout(initial_nodes[1].1).expect("y1").y;
         let y2 = tree.node_layout(initial_nodes[2].1).expect("y2").y;
@@ -195,7 +218,7 @@ fn for_sliced_reorder_insert_duplicate_and_remove_preserves_identity_and_order()
         let all_mounted = mounted.borrow().clone();
         assert_eq!(all_mounted.len(), 4);
         let node_3 = all_mounted[3].1;
-        let _ = tree.build_paint_scene(200, 200);
+        drop(tree.build_paint_scene(200, 200));
         let ny3 = tree.node_layout(node_3).expect("ny3").y;
         let ny2 = tree.node_layout(initial_nodes[1].1).expect("ny2").y;
         let ny1 = tree.node_layout(initial_nodes[0].1).expect("ny1").y;

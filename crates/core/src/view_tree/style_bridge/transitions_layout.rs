@@ -5,8 +5,8 @@ use crate::view_tree::content_box::sync_node_text_context;
 use crate::view_tree::transitions::SlotTiming;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::{
-    apply_layout_masked_lerp, layout_differs_on_mask, CompiledStyle, LayoutStyle,
-    LayoutTransitionMask, TransitionClause, TransitionSpec,
+    apply_layout_masked_lerp, layout_differs_on_mask, CompiledStyle, LayoutLerpEndpoint,
+    LayoutStyle, LayoutTransitionMask, TransitionClause, TransitionSpec,
 };
 
 const LAYOUT_BITS: [u16; 13] = [
@@ -47,8 +47,14 @@ impl ActiveLayoutTransition {
             let (_, eased) = slot.timing.raw_and_eased();
             let m = LayoutTransitionMask(slot.bit);
             apply_layout_masked_lerp(
-                (&slot.from.0, slot.from.1),
-                (&slot.to.0, slot.to.1),
+                LayoutLerpEndpoint {
+                    style: &slot.from.0,
+                    font_size: slot.from.1,
+                },
+                LayoutLerpEndpoint {
+                    style: &slot.to.0,
+                    font_size: slot.to.1,
+                },
                 m,
                 eased,
                 &mut out.0,
@@ -94,8 +100,14 @@ fn sync_layout_slot(
         let (_, eased) = old.timing.raw_and_eased();
         let mut cur = old.to;
         apply_layout_masked_lerp(
-            (&old.from.0, old.from.1),
-            (&old.to.0, old.to.1),
+            LayoutLerpEndpoint {
+                style: &old.from.0,
+                font_size: old.from.1,
+            },
+            LayoutLerpEndpoint {
+                style: &old.to.0,
+                font_size: old.to.1,
+            },
             mask,
             eased,
             &mut cur.0,

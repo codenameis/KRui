@@ -90,12 +90,14 @@ pub struct KioskAppHost {
 impl KioskAppHost {
     /// Initializes kiosk async mode, applies `CpuKiosk` + `Bpp16Rgb565` profile attributes,
     /// enables `BoundingRects` damage tracking, and spawns the background DRM flush worker.
-    pub fn new<S>(mut tree: ViewTree, sink: S, config: KioskHostConfig) -> Self
+    pub fn new<S>(mut tree: ViewTree, sink: S, config: KioskHostConfig) -> std::io::Result<Self>
     where
         S: DrmPresentSink + Send + 'static,
     {
         let init_start = Instant::now();
-        let _ = init_async_runtime_mode(AsyncRuntimeMode::SingleWorkerKiosk);
+        if init_async_runtime_mode(AsyncRuntimeMode::SingleWorkerKiosk).is_err() {
+            // Global async runtime mode was already initialized by the embedding process.
+        }
         tree.apply_root_profile_attrs(RootProfileAttrs {
             tier: TierProfile::CpuKiosk,
             shape: DisplayShape::Rectangular,
@@ -112,14 +114,14 @@ impl KioskAppHost {
         let renderer =
             TinySkiaRenderer::new(config.width, config.height, GpuResourceLimits::default());
         let scene = PaintScene::new(config.width, config.height, Color::BLACK);
-        let worker = FlushWorker::spawn(sink, config.format);
+        let worker = FlushWorker::spawn(sink, config.format)?;
         let mut input = KioskInputRouter::default();
         input.set_hangul_enabled(config.hangul_enabled, &mut tree);
         let timings = BootStageTimings {
             host_init_us: init_start.elapsed().as_micros() as u64,
             ..Default::default()
         };
-        Self {
+        Ok(Self {
             tree,
             clock: FrameClock::new(),
             renderer,
@@ -130,7 +132,7 @@ impl KioskAppHost {
             timings,
             first_frame_done: false,
             last_render_instant: None,
-        }
+        })
     }
 
     /// Evaluates layout/paint if dirty, rasterizes only damaged sub-rects, plans `DIRTYFB`
@@ -203,6 +205,12 @@ impl KioskAppHost {
         stats
     }
 
+    /// Returns the most recent sink commit error reported by the background flush worker.
+    #[must_use]
+    pub fn last_flush_error(&self) -> Option<String> {
+        self.worker.last_error()
+    }
+
     /// Dispatches one `evdev` hardware input event into the managed `ViewTree`.
     pub fn dispatch_evdev(
         &mut self,
@@ -271,42 +279,30 @@ mod tests {
         let root = tree.create_compiled_node(
             None,
             "div",
-            None,
-            None,
+            krui_core::ElementAttrs::default(),
             abs_box(0.0, 0.0, 480.0, 320.0, Color::BLACK),
-            false,
-            false,
-            false,
-            false,
+            krui_core::ElementRoleFlags::NONE,
         );
         let tl_node = tree.create_compiled_node(
             Some(root),
             "div",
-            None,
-            None,
+            krui_core::ElementAttrs::default(),
             abs_box(10.0, 10.0, 40.0, 20.0, Color::WHITE),
-            false,
-            false,
-            false,
-            false,
+            krui_core::ElementRoleFlags::NONE,
         );
         let br_node = tree.create_compiled_node(
             Some(root),
             "div",
-            None,
-            None,
+            krui_core::ElementAttrs::default(),
             abs_box(420.0, 280.0, 40.0, 20.0, Color::WHITE),
-            false,
-            false,
-            false,
-            false,
+            krui_core::ElementRoleFlags::NONE,
         );
         let sig_tl = Signal::new(1.0_f32);
         let sig_br = Signal::new(1.0_f32);
         tree.bind_paint_opacity(tl_node, sig_tl);
         tree.bind_paint_opacity(br_node, sig_br);
 
-        let mut host = KioskAppHost::new(tree, sink, KioskHostConfig::default());
+        let mut host = KioskAppHost::new(tree, sink, KioskHostConfig::default()).unwrap();
         let first = host.render_and_submit();
         assert_eq!(first.commit_count, 1);
         let _ = host.wait_flushed(first.flush_seq);

@@ -134,6 +134,7 @@ struct ClickedCharHit {
     char_count: usize,
     text: String,
     is_single_line: bool,
+    is_secret: bool,
 }
 
 /// Hits text layout at local `(lx, ly)` and applies single/double/triple-click or `Shift+Click` selection.
@@ -168,11 +169,13 @@ pub(crate) fn apply_click_selection_from_local_coords(
         set_edit_cursor_and_anchor(inner, nid, Some(anchor), clicked_char);
         return;
     }
+    let is_secret = inner.node(nid).is_some_and(|n| n.is_secret());
     let hit = ClickedCharHit {
         clicked_char,
         char_count,
         text,
         is_single_line,
+        is_secret,
     };
     apply_unshifted_click_granularity(inner, nid, &hit, behavior, click_count);
 }
@@ -189,10 +192,15 @@ fn apply_unshifted_click_granularity(
         char_count,
         text,
         is_single_line,
+        is_secret,
     } = hit;
     let selectable = behavior.is_selectable();
     if selectable && click_count == 2 {
-        let (ws, we) = word_bounds_for_char(text, *clicked_char);
+        let (ws, we) = if *is_secret {
+            (0, *char_count)
+        } else {
+            word_bounds_for_char(text, *clicked_char)
+        };
         inner
             .interaction
             .set_selection_granularity(SelectionGranularity::Word {

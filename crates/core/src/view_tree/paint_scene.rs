@@ -16,5 +16,6 @@ pub(crate) mod retained_cache;
 pub(crate) mod scroll_shift_guard;
 pub(crate) mod slot_patch;
 pub(crate) mod stacking;
+pub(crate) mod stacking_env;
 pub(crate) mod sticky_pos;
 pub(crate) mod tooltip_paint;

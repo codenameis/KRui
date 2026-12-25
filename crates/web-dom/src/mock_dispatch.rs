@@ -53,7 +53,9 @@ impl MockDomBackend {
     pub fn click_handlers(&self, id: DomNodeId) -> Vec<std::rc::Rc<dyn Fn()>> {
         self.listeners
             .iter()
-            .filter(|((nid, _), (kind, _))| *nid == id && *kind == DomEventKind::Click)
+            .filter(|((nid, _), (kind, _))| {
+                *nid == id && matches!(*kind, DomEventKind::Click | DomEventKind::ClickStop)
+            })
             .filter_map(|(_, (_, cb))| match cb {
                 DomEventCallback::Notify(f) => Some(f.clone()),
                 _ => None,
@@ -89,12 +91,17 @@ impl MockDomBackend {
             .collect()
     }
 
-    /// Dispatches a synthetic `click` event on `id`.
+    /// Dispatches a synthetic `click` event on `id` unless `id` is disabled.
     pub fn dispatch_click(&self, id: DomNodeId) {
+        if self.nodes.get(&id).is_some_and(|n| n.disabled) {
+            return;
+        }
         let handlers: Vec<_> = self
             .listeners
             .iter()
-            .filter(|((nid, _), (kind, _))| *nid == id && *kind == DomEventKind::Click)
+            .filter(|((nid, _), (kind, _))| {
+                *nid == id && matches!(*kind, DomEventKind::Click | DomEventKind::ClickStop)
+            })
             .map(|(_, (_, cb))| cb.clone())
             .collect();
         for cb in handlers {
@@ -104,9 +111,43 @@ impl MockDomBackend {
         }
     }
 
+    /// Dispatches a bubbling synthetic `click` event starting at `id`, stopping at `ClickStop`.
+    pub fn dispatch_click_bubbling(&self, id: DomNodeId) {
+        if self.nodes.get(&id).is_some_and(|n| n.disabled) {
+            return;
+        }
+        let mut cursor = Some(id);
+        while let Some(cur) = cursor {
+            let mut stopped = false;
+            let handlers: Vec<_> = self
+                .listeners
+                .iter()
+                .filter(|((nid, _), (kind, _))| {
+                    *nid == cur && matches!(*kind, DomEventKind::Click | DomEventKind::ClickStop)
+                })
+                .map(|(_, (kind, cb))| (*kind, cb.clone()))
+                .collect();
+            for (kind, cb) in handlers {
+                if kind == DomEventKind::ClickStop {
+                    stopped = true;
+                }
+                if let DomEventCallback::Notify(f) = cb {
+                    f();
+                }
+            }
+            if stopped {
+                break;
+            }
+            cursor = self.nodes.get(&cur).and_then(|n| n.parent);
+        }
+    }
+
     /// Dispatches a text `input` event on `id`, skipping callbacks if IME composing is active.
     pub fn dispatch_input(&mut self, id: DomNodeId, text: &str) {
-        let is_composing = self.nodes.get(&id).map(|n| n.is_composing).unwrap_or(false);
+        let is_composing = self
+            .nodes
+            .get(&id)
+            .is_some_and(|n| n.ime_state == crate::mock_backend::MockImeState::Composing);
         if let Some(node) = self.nodes.get_mut(&id) {
             node.value = text.to_string();
         }
@@ -124,12 +165,12 @@ impl MockDomBackend {
         committed: &str,
     ) {
         if let Some(node) = self.nodes.get_mut(&id) {
-            node.is_composing = true;
+            node.ime_state = crate::mock_backend::MockImeState::Composing;
             node.value = preedit.to_string();
         }
         self.dispatch_input(id, preedit);
         if let Some(node) = self.nodes.get_mut(&id) {
-            node.is_composing = false;
+            node.ime_state = crate::mock_backend::MockImeState::Idle;
             node.value = committed.to_string();
         }
         self.fire_text_handlers(id, DomEventKind::Input, committed);

@@ -14,11 +14,13 @@ path = "src/bin/krui-bench/main.rs"
 required-features = ["desktop"]
 
 [features]
-default = ["native-engine", "desktop", "tray", "http-assets"]
-tokio = ["krui-signals/tokio", "krui-patterns/tokio", "dep:tokio"]
+default = ["native-engine", "desktop", "tray", "http-assets", "charts"]
+charts = ["dep:krui-charts"]
+tokio = ["krui-signals/tokio", "dep:tokio"]
 native-engine = [
     "tokio",
     "dep:krui-core",
+    "krui-core/tokio",
     "dep:krui-layout",
     "dep:krui-text",
     "dep:krui-a11y",
@@ -30,29 +32,26 @@ native-engine = [
 http-assets = ["native-engine", "dep:ureq"]
 web-dom = ["dep:krui-web"]
 web-gpu-3d = ["web-dom"]
-desktop = ["native-engine", "krui-renderer/gpu", "krui-winit/gpu", "dep:krui-winit", "dep:pollster", "dep:wgpu", "dep:winit"]
+desktop = ["native-engine", "dep:krui-css-engine", "krui-renderer/gpu", "krui-winit/gpu", "dep:krui-winit", "dep:pollster", "dep:wgpu", "dep:winit"]
 desktop-lite = ["native-engine", "dep:krui-winit", "dep:winit"]
 bevy = ["desktop", "dep:krui-bevy"]
 tray = ["desktop", "krui-winit/tray"]
 kiosk = ["native-engine"]
-preview = ["desktop", "dep:krui-preview", "krui-winit/preview", "krui-core/preview", "krui-patterns/preview", "krui-macros/preview", "krui-style/preview", "krui-ui-types/preview", "krui-charts/preview"]
 
 [dependencies]
 krui-ui-types = { workspace = true }
-krui-charts = { workspace = true }
+krui-charts = { workspace = true, optional = true }
 krui-core = { workspace = true, optional = true }
+krui-css-engine = { workspace = true, optional = true }
 krui-web = { workspace = true, optional = true }
 krui-winit = { workspace = true, optional = true }
-krui-patterns = { workspace = true }
 krui-signals = { workspace = true }
 krui-style = { workspace = true }
-krui-macros = { workspace = true }
 krui-layout = { workspace = true, optional = true }
 krui-text = { workspace = true, optional = true }
 krui-a11y = { workspace = true, optional = true }
 krui-renderer = { workspace = true, optional = true }
 krui-bevy = { workspace = true, features = ["bevy-ecs"], optional = true }
-krui-preview = { workspace = true, optional = true }
 accesskit = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
@@ -68,24 +67,19 @@ resolver = "2"
 members = [
     ".",
     "apps/showcase",
-    "apps/css-stress-bench",
     "crates/signals",
     "crates/style",
     "crates/ui-types",
     "crates/ui",
+    "crates/ui-macros",
     "crates/charts",
     "crates/css-engine",
-    "crates/compiler",
-    "crates/macros",
     "crates/layout",
     "crates/text",
     "crates/a11y",
     "crates/core",
     "crates/renderer",
     "crates/winit",
-    "crates/patterns",
-    "crates/preview",
-    "crates/cli",
     "crates/android-ffi",
     "crates/kms",
     "crates/engine-host",
@@ -105,21 +99,17 @@ krui-signals = { path = "crates/signals" }
 krui-style = { path = "crates/style" }
 krui-ui-types = { path = "crates/ui-types" }
 krui-css-engine = { path = "crates/css-engine" }
-krui-compiler = { path = "crates/compiler" }
-krui-macros = { path = "crates/macros" }
 krui-layout = { path = "crates/layout", default-features = false }
 krui-text = { path = "crates/text" }
 krui-a11y = { path = "crates/a11y" }
 krui-core = { path = "crates/core", default-features = false }
 krui-renderer = { path = "crates/renderer", default-features = false }
 krui-winit = { path = "crates/winit", default-features = false }
-krui-patterns = { path = "crates/patterns" }
-krui-preview = { path = "crates/preview" }
-krui-cli = { path = "crates/cli" }
 krui-engine-host = { path = "crates/engine-host" }
 krui-bevy = { path = "crates/bevy" }
 krui-web = { path = "crates/web-dom" }
-krui-ui = { path = "crates/ui" }
+ui = { path = "crates/ui" }
+ui-macros = { path = "crates/ui-macros" }
 krui-charts = { path = "crates/charts" }
 krui = { path = ".", default-features = false }
 
@@ -141,8 +131,6 @@ syn = { version = "2.0.90", features = ["full", "extra-traits", "visit"] }
 unicode-bidi = "0.3.18"
 unicode-segmentation = "1.12.0"
 arboard = "3.4.1"
-serde = { version = "1.0", features = ["derive"] }
-postcard = { version = "1.1", features = ["use-std"] }
 softbuffer = "0.4.8"
 accesskit_winit = "0.23.1"
 slotmap = "1.0"
@@ -152,8 +140,6 @@ svgtypes = "0.15"
 jni = "0.21"
 tray-icon = { version = "0.26", default-features = false }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
-winresource = "0.1"
-toml = "1"
 
 [profile.dev]
 debug = "line-tables-only"
@@ -218,11 +204,28 @@ codegen-units = 1
 panic = "abort"
 strip = "symbols"
 
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+unfulfilled_lint_expectations = "deny"
+let_underscore_drop = "deny"
+
 [workspace.lints.clippy]
-# Debug & unfinished-code guardrails (production unwrap/expect/panic denied via crate-root cfg_attr)
+# Performance, debug & unfinished-code guardrails
+perf = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
 todo = "deny"
 unimplemented = "deny"
+unreachable = "deny"
 dbg_macro = "deny"
+let_underscore_must_use = "deny"
+items_after_test_module = "deny"
+disallowed_methods = "deny"
+disallowed_macros = "deny"
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
 
 # Complexity, size, nesting, and boolean-flag guardrails (thresholds in root clippy.toml)
 cognitive_complexity = "deny"

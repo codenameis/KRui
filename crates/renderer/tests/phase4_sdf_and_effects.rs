@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![forbid(unsafe_code)]
 
 use krui_layout::LayoutRect;
@@ -14,6 +15,27 @@ fn px_at(fb: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
     [fb[idx], fb[idx + 1], fb[idx + 2], fb[idx + 3]]
 }
 
+fn assert_backend_parity(cpu_fb: &[u8], (cw, ch): (u32, u32), gpu_fb: &[u8], (gw, gh): (u32, u32)) {
+    assert_eq!(
+        (cw, ch),
+        (gw, gh),
+        "TinySkia and Wgpu dimensions must match"
+    );
+    let mut diff_sum = 0_u64;
+    for (c, g) in cpu_fb.iter().zip(gpu_fb.iter()) {
+        diff_sum += u64::from(c.abs_diff(*g));
+    }
+    let mean_diff = diff_sum as f64 / cpu_fb.len().max(1) as f64;
+    assert!(
+        mean_diff <= 6.0,
+        "TinySkia vs Wgpu mean per-channel diff {mean_diff:.3} exceeded 6.0"
+    );
+}
+
+fn require_gpu_in_tests() -> bool {
+    cfg!(feature = "gpu") && std::env::var("KRUI_ALLOW_NO_GPU").is_err()
+}
+
 fn render_on_both_backends(
     scene: &PaintScene,
     mut verify: impl FnMut(&str, &[u8], u32, u32),
@@ -26,14 +48,19 @@ fn render_on_both_backends(
     let mut verified_backends = 1_usize;
 
     let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(mut gpu) =
-        WgpuRenderer::try_new(scene.width, scene.height, GpuResourceLimits::default())
-    {
-        gpu.render_scene(scene);
-        let (gw, gh) = gpu.target_size();
-        let gpu_fb = gpu.framebuffer_rgba().expect("wgpu framebuffer").to_vec();
-        verify("Wgpu", &gpu_fb, gw, gh);
-        verified_backends += 1;
+    match WgpuRenderer::try_new(scene.width, scene.height, GpuResourceLimits::default()) {
+        Some(mut gpu) => {
+            gpu.render_scene(scene);
+            let (gw, gh) = gpu.target_size();
+            let gpu_fb = gpu.framebuffer_rgba().expect("wgpu framebuffer").to_vec();
+            verify("Wgpu", &gpu_fb, gw, gh);
+            assert_backend_parity(&cpu_fb, (cw, ch), &gpu_fb, (gw, gh));
+            verified_backends += 1;
+        }
+        None if require_gpu_in_tests() => {
+            panic!("Wgpu adapter required when `gpu` feature is enabled (set KRUI_ALLOW_NO_GPU=1 only on headless CI)");
+        }
+        None => {}
     }
     verified_backends
 }
@@ -103,9 +130,10 @@ fn rounded_corners_are_antialiased_and_borders_stay_strictly_inset() {
         backdrop_blur_px: 0.0,
     });
     let verified = render_on_both_backends(&scene, assert_rounded_box_pixels);
+    let expected_backends = if require_gpu_in_tests() { 2 } else { 1 };
     assert!(
-        verified >= 1,
-        "expected at least TinySkia CPU backend verification"
+        verified >= expected_backends,
+        "expected >= {expected_backends} verified backends, got {verified}"
     );
 }
 
@@ -164,9 +192,10 @@ fn rounded_clip_and_cached_tiny_skia_mask_work_without_per_primitive_alloc() {
         let center = px_at(fb, w, 60, 60);
         assert!(center[1] > 190, "[{label}] center unclipped {center:?}");
     });
+    let expected_backends = if require_gpu_in_tests() { 2 } else { 1 };
     assert!(
-        verified >= 1,
-        "expected at least TinySkia CPU backend verification"
+        verified >= expected_backends,
+        "expected >= {expected_backends} verified backends, got {verified}"
     );
 }
 
@@ -288,8 +317,9 @@ fn box_shadow_outer_and_inset_plus_linear_gradient_render_accurately() {
             "[{label}] inset shadow darkens top inner edge ({inset_top} vs {inset_center})"
         );
     });
+    let expected_backends = if require_gpu_in_tests() { 2 } else { 1 };
     assert!(
-        verified >= 1,
-        "expected at least TinySkia CPU backend verification"
+        verified >= expected_backends,
+        "expected >= {expected_backends} verified backends, got {verified}"
     );
 }

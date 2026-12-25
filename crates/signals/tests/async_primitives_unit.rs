@@ -207,7 +207,7 @@ fn local_poller_query_latest_wins_refetch_and_watch_coalescing() {
     mount_scope.dispose();
     #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
     assert!(drop_watch.load(Ordering::Acquire));
-    let _ = (
+    drop((
         page,
         sub_items,
         drop_q1,
@@ -215,7 +215,7 @@ fn local_poller_query_latest_wins_refetch_and_watch_coalescing() {
         watch,
         drop_watch,
         poll_async_tasks(),
-    );
+    ));
 }
 
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
@@ -315,7 +315,7 @@ fn async_subscription_drain_caps_batch_per_tick() {
                 "timed out waiting for 300 items"
             );
             if let Ok(guard) = gate.lock() {
-                let _ = cv.wait_timeout(guard, std::time::Duration::from_millis(1));
+                drop(cv.wait_timeout(guard, std::time::Duration::from_millis(1)));
             }
         }
         assert!(max_tick_delta <= 256);

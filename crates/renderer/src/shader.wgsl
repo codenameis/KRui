@@ -251,7 +251,8 @@ fn eval_styled_box(in: SdfVaryings, local_p: vec2<f32>, aa: f32) -> vec4<f32> {
             let inner_r = max(in.corner_radii - vec4<f32>(bw), vec4<f32>(0.0));
             let d_inner = sd_round_rect_4(local_p, inner_half, inner_r);
             let inner_cov = smoothstep(aa, -aa, d_inner);
-            box_pm = mix(border_pm, fill_pm, inner_cov);
+            let border_layer = border_pm * (1.0 - inner_cov);
+            box_pm = border_layer + fill_pm * (1.0 - border_layer.a);
         }
     }
     return box_pm * outer_cov;
@@ -360,7 +361,12 @@ fn eval_sdf_fragment(in: SdfVaryings) -> vec4<f32> {
                 vec2<f32>(0.0),
                 vec2<f32>(1.0),
             );
-            let half_tex = vec2<f32>(0.5 / 1024.0, 0.5 / 1024.0);
+            let tex_dim = select(
+                textureDimensions(t_mask_atlas),
+                textureDimensions(t_color_atlas),
+                kind == KIND_COLOR_GLYPH,
+            );
+            let half_tex = vec2<f32>(0.5) / vec2<f32>(tex_dim);
             let uv_mid = 0.5 * (in.uv_bounds.xy + in.uv_bounds.zw);
             let uv_min = min(in.uv_bounds.xy + half_tex, uv_mid);
             let uv_max = max(in.uv_bounds.zw - half_tex, uv_mid);
@@ -464,25 +470,18 @@ fn vs_canvas(in: CanvasVertexInput) -> CanvasVertexOutput {
     var out: CanvasVertexOutput;
     out.clip_position = vec4<f32>(in.position, 0.0, 1.0);
     out.uv = in.uv;
-    out.color = in.color;
+    out.color = vec4<f32>(in.color.rgb * in.color.a, in.color.a);
     return out;
 }
 
 @fragment
 fn fs_canvas(in: CanvasVertexOutput) -> @location(0) vec4<f32> {
     let mask_alpha = textureSampleLevel(t_mask_atlas, s_linear, in.uv, 0, 0.0).r;
-    let a = in.color.a * mask_alpha;
-    return vec4<f32>(in.color.rgb * a, a);
+    return in.color * mask_alpha;
 }
 
 @fragment
 fn fs_canvas_srgb(in: CanvasVertexOutput) -> @location(0) vec4<f32> {
     let mask_alpha = textureSampleLevel(t_mask_atlas, s_linear, in.uv, 0, 0.0).r;
-    let a = in.color.a * mask_alpha;
-    let lin = vec3<f32>(
-        srgb_to_linear_ch(in.color.r),
-        srgb_to_linear_ch(in.color.g),
-        srgb_to_linear_ch(in.color.b),
-    );
-    return vec4<f32>(lin * a, a);
+    return pm_srgb_to_linear(in.color) * mask_alpha;
 }

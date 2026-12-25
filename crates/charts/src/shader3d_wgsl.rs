@@ -34,21 +34,40 @@ pub struct Chart3dGpuMesh {
     pub alpha_indices: Vec<u32>,
 }
 
+/// Theme tone flag for 3D chart shader uniforms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chart3dThemeTone {
+    Light,
+    Dark,
+}
+
+/// Render pass selector for 3D chart shader uniforms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chart3dPassKind {
+    Scene,
+    Floor,
+}
+
 /// Packs 192-byte uniform buffer (`mvp`, `cam_pos`, `style_flags`, `pass_flags`, `cmap_stops`).
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "Public GPU uniform packer exposes independent dark-theme and floor-pass toggles"
-)]
 pub fn pack_chart3d_uniforms(
     camera: &Camera3d,
     size: Size,
     spec: &Chart3dSpec,
-    is_dark: bool,
-    is_floor_pass: bool,
+    tone: Chart3dThemeTone,
+    pass: Chart3dPassKind,
 ) -> [u8; 192] {
     let mvp = camera.clip_matrix(size);
     let cp = camera.camera_world_pos();
-    let cam_pos = [cp[0], cp[1], cp[2], if is_dark { 1.0 } else { 0.0 }];
+    let cam_pos = [
+        cp[0],
+        cp[1],
+        cp[2],
+        if tone == Chart3dThemeTone::Dark {
+            1.0
+        } else {
+            0.0
+        },
+    ];
     let style_flags = [
         if spec.kind == Chart3dKind::Surface && spec.contours.is_visible() {
             1.0
@@ -68,7 +87,16 @@ pub fn pack_chart3d_uniforms(
         size.width.max(1.0) / size.height.max(1.0),
     ];
     let (stops, seg_count) = spec.color_map.linear_stops();
-    let pass_flags = [if is_floor_pass { 1.0 } else { 0.0 }, seg_count, 0.0, 0.0];
+    let pass_flags = [
+        if pass == Chart3dPassKind::Floor {
+            1.0
+        } else {
+            0.0
+        },
+        seg_count,
+        0.0,
+        0.0,
+    ];
 
     let mut out = [0_u8; 192];
     let mut offset = 0_usize;

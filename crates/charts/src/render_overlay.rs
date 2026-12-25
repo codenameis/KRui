@@ -151,6 +151,16 @@ struct CrosshairAnchor<'a> {
     cursor: [f32; 2],
 }
 
+fn clamp_safe(v: f32, lo: f32, hi: f32) -> f32 {
+    let a = if lo.is_finite() { lo } else { 0.0 };
+    let b = if hi.is_finite() { hi.max(a) } else { a };
+    if v.is_finite() {
+        v.clamp(a, b)
+    } else {
+        a
+    }
+}
+
 fn draw_crosshair_badges(
     ctx: &mut CanvasContext2D,
     spec: &ChartSpec,
@@ -165,7 +175,10 @@ fn draw_crosshair_badges(
         return;
     }
     if let Some(bottom) = layout.panes.last() {
-        let bx = layout.x_scale.to_px(hit.x_value, layout.x_range).clamp(
+        let bx = clamp_safe(
+            layout
+                .x_scale
+                .to_px(hit.x_value, layout.domain_range_for_pane(bottom)),
             bottom.plot.x + 28.0,
             bottom.plot.x + bottom.plot.width - 28.0,
         );
@@ -176,7 +189,8 @@ fn draw_crosshair_badges(
     if let Some(ax) = active_pane.axes.first() {
         let val = ax.scale.from_px(cursor[1], ax.y_range);
         let y_txt = format_axis_badge(spec, ax.scale_kind, val);
-        let by = (cursor[1] - 9.0).clamp(
+        let by = clamp_safe(
+            cursor[1] - 9.0,
             active_pane.plot.y,
             active_pane.plot.y + active_pane.plot.height - 18.0,
         );
@@ -202,7 +216,8 @@ fn draw_horizontal_crosshair_badges(
 ) {
     let CrosshairAnchor { hit, cursor } = anchor;
     let dom_txt = format_domain_badge(spec, hit.x_value);
-    let by = (hit.anchor_px[1] - 9.0).clamp(
+    let by = clamp_safe(
+        hit.anchor_px[1] - 9.0,
         active_pane.plot.y,
         active_pane.plot.y + active_pane.plot.height - 18.0,
     );
@@ -217,7 +232,8 @@ fn draw_horizontal_crosshair_badges(
     if let (Some(bottom), Some(ax)) = (layout.panes.last(), active_pane.axes.first()) {
         let val = ax.scale.from_px(cursor[0], ax.y_range);
         let x_txt = format_axis_badge(spec, ax.scale_kind, val);
-        let bx = cursor[0].clamp(
+        let bx = clamp_safe(
+            cursor[0],
             bottom.plot.x + 30.0,
             bottom.plot.x + bottom.plot.width - 30.0,
         );
@@ -261,13 +277,20 @@ fn draw_badge_pill(
     text: &str,
     theme: &ChartTheme,
 ) {
-    ctx.fill_round_rect(bx, by, bw, 18.0, 4.0, theme.interaction.badge_bg);
+    ctx.fill_round_rect(
+        krui_ui_types::LayoutRect {
+            x: bx,
+            y: by,
+            width: bw,
+            height: 18.0,
+        },
+        4.0,
+        theme.interaction.badge_bg,
+    );
     ctx.draw_text_styled(
         text,
-        bx + bw * 0.5,
-        by + 3.0,
-        10.5,
-        600,
+        [bx + bw * 0.5, by + 3.0],
+        (10.5, 600),
         theme.interaction.badge_fg,
         CanvasTextAlign::Center,
     );

@@ -283,12 +283,7 @@ fn resolve_taffy_grid_tracks<S: CheapCloneStr>(
         return Vec::new();
     }
     if !tracks.is_empty() {
-        tracks
-            .as_slice()
-            .iter()
-            .copied()
-            .map(to_taffy_track)
-            .collect()
+        tracks.with_tracks(|slice| slice.iter().copied().map(to_taffy_track).collect())
     } else if legacy_cols > 0 {
         vec![
             taffy::GridTemplateComponent::Single(minmax(length(0.0_f32), fr(1.0_f32)));

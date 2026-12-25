@@ -178,24 +178,24 @@ pub fn detect_swing_pivots(
         return out;
     }
     for i in left_bars..(n - right_bars) {
-        let h_i = ohlc.high[i];
-        let l_i = ohlc.low[i];
-        let is_high = ((i - left_bars)..i).all(|k| ohlc.high[k] < h_i)
-            && ((i + 1)..=(i + right_bars)).all(|k| ohlc.high[k] <= h_i);
+        let h_i = ohlc.high()[i];
+        let l_i = ohlc.low()[i];
+        let is_high = ((i - left_bars)..i).all(|k| ohlc.high()[k] < h_i)
+            && ((i + 1)..=(i + right_bars)).all(|k| ohlc.high()[k] <= h_i);
         if is_high {
             out.push(SwingPivot {
                 index: i,
-                x: ohlc.time[i],
+                x: ohlc.time()[i],
                 y: h_i,
                 kind: SwingKind::High,
             });
         }
-        let is_low = ((i - left_bars)..i).all(|k| ohlc.low[k] > l_i)
-            && ((i + 1)..=(i + right_bars)).all(|k| ohlc.low[k] >= l_i);
+        let is_low = ((i - left_bars)..i).all(|k| ohlc.low()[k] > l_i)
+            && ((i + 1)..=(i + right_bars)).all(|k| ohlc.low()[k] >= l_i);
         if is_low {
             out.push(SwingPivot {
                 index: i,
-                x: ohlc.time[i],
+                x: ohlc.time()[i],
                 y: l_i,
                 kind: SwingKind::Low,
             });

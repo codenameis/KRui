@@ -1,22 +1,22 @@
 //! Layout computation and `PaintScene` assembly (`build_paint_scene`, `emit_node_primitives_recursive`,
 //! and Top-Layer `<select>` overlay emission).
 
+mod frame;
+pub(super) use frame::{
+    emit_node_self_box_primitives, emit_node_self_content_primitives,
+    node_has_indicator_or_replaced_content, prepare_node_paint_frame,
+};
+
 use crate::scene::{DrawPrimitive, PaintScene, ResolvedConicGradient, ResolvedRadialGradient};
-use crate::view_tree::clip_shape::{resolve_node_visibility, ClipState, NodeClipScope};
+use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::hit_test::update_world_rects_recursive;
 use crate::view_tree::node::ElementNode;
-pub(crate) use crate::view_tree::paint_box_layers::emit_scrollbar_thumb;
-use crate::view_tree::paint_box_layers::{
-    emit_base_and_shadow_boxes, emit_extra_box_layers, paint_has_extra_box_layers,
-};
-use crate::view_tree::paint_canvas::emit_node_indicator_or_canvas_primitives;
-use crate::view_tree::paint_text::emit_node_text_primitives;
-use crate::view_tree::stacking::StackEnv;
-use crate::view_tree::{A11yId, NodeId, ViewTree, ViewTreeInner};
+use crate::view_tree::paint_box_layers::paint_has_extra_box_layers;
+pub(crate) use crate::view_tree::paint_box_layers::{emit_scrollbar_thumb, ScrollbarThumbSpec};
+use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
-use krui_style::{Affine2, Color, DamageRect, DamageTrackingMode, DisplayMode, PositionMode};
-use std::rc::Rc;
+use krui_style::{Affine2, Color, DamageRect, DamageTrackingMode};
 
 /// Minimum highlight box height (logical px).
 pub const MIN_TEXT_HIGHLIGHT_HEIGHT_PX: f32 = 12.0;
@@ -182,35 +182,32 @@ pub(crate) fn intersect_rects(a: LayoutRect, b: LayoutRect) -> LayoutRect {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
-pub(crate) fn push_flat_box(
-    scene: &mut PaintScene,
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-    clip: ClipState,
-    transform: Affine2,
-    opacity: f32,
-    background_color: Color,
-    border_radius: f32,
-) {
+pub(crate) struct FlatBoxSpec {
+    pub(crate) rect: LayoutRect,
+    pub(crate) clip: ClipState,
+    pub(crate) transform: Affine2,
+    pub(crate) opacity: f32,
+    pub(crate) color: Color,
+    pub(crate) border_radius: f32,
+}
+
+pub(crate) fn push_flat_box(scene: &mut PaintScene, spec: FlatBoxSpec) {
+    let FlatBoxSpec {
+        rect,
+        clip,
+        transform,
+        opacity,
+        color,
+        border_radius,
+    } = spec;
     scene.primitives.push(DrawPrimitive::StyledBox {
-        rect: LayoutRect {
-            x,
-            y,
-            width,
-            height,
-        },
+        rect,
         clip: clip.rect,
         clip_radius: clip.max_radius(),
         clip_radii: clip.radii,
         transform,
         opacity,
-        background_color,
+        background_color: color,
         background_gradient: None,
         radial_gradient: None,
         conic_gradient: None,
@@ -240,7 +237,10 @@ pub(super) fn paint_has_base_box_visuals(
         || p.backdrop_blur_px > 0.0
 }
 
-fn paint_has_box_visuals(p: &krui_style::PaintStyle, l: &krui_style::LayoutStyle) -> bool {
+pub(crate) fn paint_has_box_visuals(
+    p: &krui_style::PaintStyle,
+    l: &krui_style::LayoutStyle,
+) -> bool {
     paint_has_base_box_visuals(p, l) || paint_has_extra_box_layers(p, l)
 }
 
@@ -262,7 +262,7 @@ pub(super) fn node_needs_group_opacity(inner: &ViewTreeInner, f: &NodePaintFrame
         || crate::view_tree::semantics::progress_fill_ratio(inner, f.node_id).is_some();
     let is_scroll = f.layout.is_scroll_container();
     paint_has_box_visuals(&f.effective_paint, &f.layout)
-        && (f.flags.0 || has_indicator || is_scroll)
+        && (f.flags.has_text() || has_indicator || is_scroll)
 }
 
 fn node_has_text_or_input(inner: &ViewTreeInner, node_id: NodeId, n: &ElementNode) -> (bool, bool) {
@@ -298,6 +298,43 @@ fn node_has_text_or_input(inner: &ViewTreeInner, node_id: NodeId, n: &ElementNod
 }
 
 #[derive(Clone, Copy)]
+pub(super) struct NodeScrollState {
+    pub(super) inherited: (f32, f32),
+    pub(super) self_offset: (f32, f32),
+    pub(super) max_scroll_y: f32,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct NodeTextFlags(u8);
+
+impl NodeTextFlags {
+    pub(super) const EMPTY: Self = Self(0);
+    pub(super) const HAS_TEXT: Self = Self(1 << 0);
+    pub(super) const SHOWING_PLACEHOLDER: Self = Self(1 << 1);
+    pub(super) const IS_FOCUSED: Self = Self(1 << 2);
+
+    pub(super) const fn with(self, flag: Self, enabled: bool) -> Self {
+        if enabled {
+            Self(self.0 | flag.0)
+        } else {
+            Self(self.0 & !flag.0)
+        }
+    }
+
+    pub(super) const fn has_text(self) -> bool {
+        self.0 & Self::HAS_TEXT.0 != 0
+    }
+
+    pub(super) const fn showing_placeholder(self) -> bool {
+        self.0 & Self::SHOWING_PLACEHOLDER.0 != 0
+    }
+
+    pub(super) const fn is_focused(self) -> bool {
+        self.0 & Self::IS_FOCUSED.0 != 0
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct NodePaintFrame {
     pub(super) node_id: NodeId,
     pub(super) layout: krui_style::LayoutStyle,
@@ -307,8 +344,8 @@ pub(crate) struct NodePaintFrame {
     pub(super) draw_rect: LayoutRect,
     pub(super) self_visible: bool,
     pub(super) child_len: usize,
-    pub(super) scroll: ((f32, f32), (f32, f32), f32),
-    pub(super) flags: (bool, bool, bool),
+    pub(super) scroll: NodeScrollState,
+    pub(super) flags: NodeTextFlags,
     pub(super) clip: ClipState,
     pub(super) radial_gradient: Option<ResolvedRadialGradient>,
     pub(super) conic_gradient: Option<ResolvedConicGradient>,
@@ -320,6 +357,10 @@ pub(crate) struct NodePaintFrame {
 /// Emits backdrop blur onto parent framebuffer before entering an `opacity < 1.0` group layer.
 pub(super) fn emit_backdrop_blur_prelayer(f: &mut NodePaintFrame, scene: &mut PaintScene) {
     if f.self_visible && f.effective_paint.backdrop_blur_px > 0.5 {
+        let corners = f
+            .effective_paint
+            .resolve_corner_radii(f.world_rect.width, f.world_rect.height);
+        let max_r = corners.into_iter().fold(0.0_f32, f32::max);
         scene.primitives.push(DrawPrimitive::StyledBox {
             rect: f.world_rect,
             clip: f.clip.rect,
@@ -333,8 +374,8 @@ pub(super) fn emit_backdrop_blur_prelayer(f: &mut NodePaintFrame, scene: &mut Pa
             conic_gradient: None,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
-            border_radius: f.effective_paint.border_radius,
-            corner_radii: f.effective_paint.effective_corner_radii().to_array(),
+            border_radius: max_r,
+            corner_radii: corners,
             box_shadow: None,
             backdrop_blur_px: f.effective_paint.backdrop_blur_px,
         });
@@ -342,265 +383,32 @@ pub(super) fn emit_backdrop_blur_prelayer(f: &mut NodePaintFrame, scene: &mut Pa
     }
 }
 
-fn compute_frame_inherited_text_color(
-    effective_paint: &mut krui_style::PaintStyle,
-    inherited_text_color: Option<Color>,
+pub(crate) fn resolve_inherited_text_color(
+    paint: &krui_style::PaintStyle,
+    inherited: Option<Color>,
 ) -> Option<Color> {
-    if effective_paint.inherits_text_color {
-        if let Some(inh_c) = inherited_text_color {
-            effective_paint.text_color = inh_c;
-        }
-    }
-    if effective_paint.provides_inherited_text_color {
-        Some(effective_paint.text_color)
-    } else if effective_paint.inherits_text_color {
-        inherited_text_color
+    let eff = if paint.flags.inherits_text_color() {
+        inherited.unwrap_or(paint.text_color)
+    } else {
+        paint.text_color
+    };
+    if paint.flags.provides_inherited_text_color() {
+        Some(eff)
+    } else if paint.flags.inherits_text_color() {
+        inherited
     } else {
         None
     }
 }
 
-pub(super) fn prepare_node_paint_frame(
-    inner: &mut ViewTreeInner,
-    node_id: NodeId,
-    env: &StackEnv,
-    ignore_parent_clip: bool,
-) -> Option<NodePaintFrame> {
-    let (scroll_offset, clip_state, parent_affine, parent_opacity, inherited_text_color) = (
-        env.scroll,
-        env.clip,
-        env.affine,
-        env.opacity,
-        env.inherited_color,
-    );
-    if crate::view_tree::semantics::is_node_semantically_hidden(inner, node_id) {
-        return None;
-    }
-    let n = inner.node(node_id)?;
-    if n.is_anchor() || n.style.layout.display == DisplayMode::None {
-        return None;
-    }
-    let vis_hidden = n.is_visibility_hidden();
-    let (scroll_offset, clip) = if n.style.layout.position == PositionMode::Fixed {
-        ((0.0, 0.0), ClipState::NONE)
-    } else if ignore_parent_clip {
-        (scroll_offset, ClipState::NONE)
-    } else {
-        (scroll_offset, clip_state)
-    };
-    let (has_text, showing_placeholder) = node_has_text_or_input(inner, node_id, n);
-    let mut world_rect = n.world_rect;
-    world_rect.x -= scroll_offset.0;
-    world_rect.y -= scroll_offset.1;
-    let (world_rect, sticky_delta) = crate::view_tree::sticky_pos::resolve_sticky_world_rect(
-        inner,
-        node_id,
-        scroll_offset,
-        world_rect,
-    );
-    let child_scroll_offset = (
-        scroll_offset.0 - sticky_delta.0,
-        scroll_offset.1 - sticky_delta.1,
-    );
-    let (layout, role, raw_child_len) = (n.style.layout, n.role, n.children.len());
-    let is_focused =
-        inner.a11y_engine.focused_id() == Some(A11yId::from(node_id).0) && !n.is_disabled();
-    let raw_paint = n.style.paint;
-    let cv_skipped =
-        crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, node_id);
-    let child_len = if cv_skipped { 0 } else { raw_child_len };
-    let (effective_paint, next_inherited_text_color, effective_opacity, effective_transform) =
-        compute_paint_and_transform(
-            inner,
-            node_id,
-            raw_paint,
-            world_rect,
-            parent_affine,
-            (parent_opacity, inherited_text_color),
-        )?;
-    finish_node_paint_frame(
-        inner,
-        node_id,
-        (layout, role, child_len),
-        world_rect,
-        clip,
-        child_scroll_offset,
-        (
-            has_text && !vis_hidden && !cv_skipped,
-            showing_placeholder && !cv_skipped,
-            is_focused && !cv_skipped,
-        ),
-        vis_hidden,
-        (
-            effective_paint,
-            effective_transform,
-            effective_opacity,
-            next_inherited_text_color,
-        ),
-    )
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
-fn finish_node_paint_frame(
-    inner: &ViewTreeInner,
-    node_id: NodeId,
-    (layout, role, child_len): (krui_style::LayoutStyle, SemanticRole, usize),
-    world_rect: LayoutRect,
-    clip: ClipState,
-    scroll_offset: (f32, f32),
-    flags: (bool, bool, bool),
-    vis_hidden: bool,
-    (effective_paint, effective_transform, effective_opacity, next_inherited_text_color): (
-        krui_style::PaintStyle,
-        Affine2,
-        f32,
-        Option<Color>,
-    ),
-) -> Option<NodePaintFrame> {
-    let clip_scope = if layout.clips_overflow() {
-        NodeClipScope::ClipsSelf
-    } else if child_len == 0 {
-        NodeClipScope::UnclippedLeaf
-    } else {
-        NodeClipScope::UnclippedWithChildren
-    };
-    let (draw_rect, self_visible) = resolve_node_visibility(
-        clip_scope,
-        world_rect,
-        clip.rect,
-        effective_transform,
-        &effective_paint,
-    )?;
-    let radial_gradient = crate::view_tree::pointer_vars::resolve_radial_gradient_for_node(
-        inner,
-        node_id,
-        world_rect,
-        &effective_paint,
-    );
-    let conic_gradient = crate::view_tree::pointer_vars::resolve_conic_gradient_for_node(
-        inner,
-        node_id,
-        world_rect,
-        &effective_paint,
-    );
-    let scroll_pair = inner.scroll(node_id).map_or(((0.0, 0.0), 0.0), |s| {
-        ((s.scroll_x, s.scroll_y), s.cached_max_scroll_y)
-    });
-    Some(NodePaintFrame {
-        node_id,
-        layout,
-        effective_paint,
-        role,
-        world_rect,
-        draw_rect,
-        self_visible: self_visible && !vis_hidden,
-        child_len,
-        scroll: (scroll_offset, scroll_pair.0, scroll_pair.1),
-        flags,
-        clip,
-        radial_gradient,
-        conic_gradient,
-        effective_transform,
-        effective_opacity,
-        next_inherited_text_color,
-    })
-}
-
-fn compute_paint_and_transform(
-    inner: &mut ViewTreeInner,
-    node_id: NodeId,
-    raw_paint: krui_style::PaintStyle,
-    world_rect: LayoutRect,
-    parent_affine: Affine2,
-    (parent_opacity, inherited_text_color): (f32, Option<Color>),
-) -> Option<(krui_style::PaintStyle, Option<Color>, f32, Affine2)> {
-    let mut effective_paint = inner.resolve_transitioned_node_paint(node_id, raw_paint);
-    if inner.style.propagated_canvas_node() == Some(node_id)
-        && effective_paint.background_gradient.is_none()
-        && effective_paint.radial_gradient.is_none()
-        && effective_paint.conic_gradient.is_none()
-    {
-        effective_paint.background_color = Color::TRANSPARENT;
-    }
-    let next_inherited =
-        compute_frame_inherited_text_color(&mut effective_paint, inherited_text_color);
-    let effective_opacity = (parent_opacity * effective_paint.opacity).clamp(0.0, 1.0);
-    if effective_opacity <= 0.0 {
-        return None;
-    }
-    let effective_transform = parent_affine * node_local_affine(&effective_paint, world_rect);
-    Some((
-        effective_paint,
-        next_inherited,
-        effective_opacity,
-        effective_transform,
-    ))
-}
-
-fn node_local_affine(paint: &krui_style::PaintStyle, r: LayoutRect) -> Affine2 {
-    paint.effective_affine_for_rect(r.x, r.y, r.width, r.height)
-}
-
-pub(super) fn emit_node_self_box_primitives(f: &NodePaintFrame, scene: &mut PaintScene) {
-    emit_base_and_shadow_boxes(
-        f,
-        paint_has_base_box_visuals(&f.effective_paint, &f.layout),
-        scene,
-    );
-    emit_extra_box_layers(f, scene);
-}
-
-pub(super) fn emit_node_self_content_primitives(
-    inner: &mut ViewTreeInner,
-    f: &NodePaintFrame,
-    scene: &mut PaintScene,
-) {
-    if crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, f.node_id) {
-        return;
-    }
-    let (has_text, showing_placeholder, is_focused) = f.flags;
-    if has_text {
-        let tc = if showing_placeholder {
-            let base = f
-                .effective_paint
-                .placeholder_color
-                .unwrap_or(f.effective_paint.text_color);
-            let op = f.effective_paint.placeholder_opacity.clamp(0.0, 1.0);
-            Color {
-                a: ((base.a as f32) * op).round() as u8,
-                ..base
-            }
-        } else {
-            f.effective_paint.text_color
-        };
-        if let Some(style) = inner.node(f.node_id).map(|n| Rc::clone(&n.style)) {
-            emit_node_text_primitives(
-                inner,
-                f.node_id,
-                &style,
-                &f.effective_paint,
-                f.role,
-                f.world_rect,
-                (showing_placeholder, is_focused),
-                tc,
-                (f.clip, f.effective_transform, f.effective_opacity),
-                scene,
-            );
+fn compute_frame_inherited_text_color(
+    effective_paint: &mut krui_style::PaintStyle,
+    inherited_text_color: Option<Color>,
+) -> Option<Color> {
+    if effective_paint.flags.inherits_text_color() {
+        if let Some(inh_c) = inherited_text_color {
+            effective_paint.text_color = inh_c;
         }
     }
-    emit_node_indicator_or_canvas_primitives(inner, f, f.role == SemanticRole::Canvas, scene);
-}
-
-pub(super) fn node_has_indicator_or_replaced_content(
-    inner: &ViewTreeInner,
-    f: &NodePaintFrame,
-) -> bool {
-    f.role == SemanticRole::Canvas
-        || inner.media(f.node_id).is_some()
-        || inner.dom.sparse().canvases.contains_key(&f.node_id)
-        || inner.dom.sparse().controls.contains_key(&f.node_id)
-        || inner.dom.sparse().text_edits.contains_key(&f.node_id)
+    resolve_inherited_text_color(effective_paint, inherited_text_color)
 }

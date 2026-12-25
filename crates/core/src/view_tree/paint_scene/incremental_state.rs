@@ -2,7 +2,7 @@
 
 use crate::scene::{FrameDamageOutput, PaintScene, SceneBuildPerfStats, SceneBuildPhaseTimings};
 use crate::view_tree::clip_shape::ClipState;
-use crate::view_tree::paint::{emit_scrollbar_thumb, relayout_roots_if_dirty};
+use crate::view_tree::paint::{emit_scrollbar_thumb, relayout_roots_if_dirty, ScrollbarThumbSpec};
 use crate::view_tree::paint_canvas::refresh_dirty_canvases;
 use crate::view_tree::paint_scene::retained_cache::sync_node_stacking_counters_inner;
 use crate::view_tree::paint_scene::scroll_shift_guard::compute_safe_scroll_shift;
@@ -15,13 +15,18 @@ use krui_style::{Affine2, Color};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type ProbeStamp = std::time::Instant;
 #[cfg(target_arch = "wasm32")]
-pub(crate) type ProbeStamp = ();
+#[derive(Clone, Copy)]
+pub(crate) struct ProbeStamp;
 
 #[inline]
 pub(crate) fn probe_now() -> ProbeStamp {
     #[cfg(not(target_arch = "wasm32"))]
     {
         std::time::Instant::now()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        ProbeStamp
     }
 }
 
@@ -256,17 +261,68 @@ pub(crate) enum RestyleKind {
     },
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct PrevNodePaintFlags(u8);
+
+impl PrevNodePaintFlags {
+    pub(crate) const EMPTY: Self = Self(0);
+    const PARENT_IS_FG: u8 = 1 << 0;
+    const CREATED_SC: u8 = 1 << 1;
+    const HAD_GROUP_OPACITY: u8 = 1 << 2;
+
+    #[inline]
+    pub(crate) const fn with_parent_fg(self, on: bool) -> Self {
+        Self(if on {
+            self.0 | Self::PARENT_IS_FG
+        } else {
+            self.0
+        })
+    }
+
+    #[inline]
+    pub(crate) const fn with_created_sc(self, on: bool) -> Self {
+        Self(if on {
+            self.0 | Self::CREATED_SC
+        } else {
+            self.0
+        })
+    }
+
+    #[inline]
+    pub(crate) const fn with_group_opacity(self, on: bool) -> Self {
+        Self(if on {
+            self.0 | Self::HAD_GROUP_OPACITY
+        } else {
+            self.0
+        })
+    }
+
+    #[inline]
+    const fn parent_is_fg(self) -> bool {
+        (self.0 & Self::PARENT_IS_FG) != 0
+    }
+
+    #[inline]
+    const fn created_sc(self) -> bool {
+        (self.0 & Self::CREATED_SC) != 0
+    }
+
+    #[inline]
+    const fn had_group_opacity(self) -> bool {
+        (self.0 & Self::HAD_GROUP_OPACITY) != 0
+    }
+}
+
 pub(crate) fn finalize_stylo_node_dirty(
     inner: &mut ViewTreeInner,
     vid: NodeId,
     restyle: RestyleKind,
-    prev_state: (bool, bool, bool),
+    prev_state: PrevNodePaintFlags,
 ) {
-    let (prev_parent_is_fg, prev_sc, prev_group_op) = prev_state;
     let next_sc = crate::view_tree::paint_scene::retained_cache::node_creates_sc(
         inner,
         vid,
-        prev_parent_is_fg,
+        prev_state.parent_is_fg(),
     )
     .unwrap_or(false);
     let next_group_op = inner
@@ -280,8 +336,8 @@ pub(crate) fn finalize_stylo_node_dirty(
         }
     );
     if paint_only_eligible
-        && prev_sc == next_sc
-        && prev_group_op == next_group_op
+        && prev_state.created_sc() == next_sc
+        && prev_state.had_group_opacity() == next_group_op
         && !inner.style.has_keyframe_node(vid)
     {
         inner.mark_node_paint_only_dirty(vid);
@@ -317,14 +373,16 @@ fn rebuild_full_scene_into(
     if let Some(sb) = emit_select_popup_overlay(inner, scene) {
         emit_scrollbar_thumb(
             scene,
-            sb.popup_rect,
-            sb.scroll_y,
-            sb.max_scroll_y,
-            ClipState::NONE,
-            Affine2::IDENTITY,
-            1.0,
-            sb.scrollbar_width,
-            sb.scrollbar_color,
+            ScrollbarThumbSpec {
+                world_rect: sb.popup_rect,
+                scroll_y: sb.scroll_y,
+                max_scroll_y: sb.max_scroll_y,
+                clip: ClipState::NONE,
+                effective_transform: Affine2::IDENTITY,
+                effective_opacity: 1.0,
+                scrollbar_width: sb.scrollbar_width,
+                scrollbar_color: sb.scrollbar_color,
+            },
         );
     }
     let before_tip = scene.primitives.len();

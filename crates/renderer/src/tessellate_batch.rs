@@ -50,13 +50,10 @@ pub(crate) fn tessellate_canvas_batch_cmd(
         } => {
             tessellate_polyline_stroke(
                 points,
-                *line_width,
-                *line_cap,
+                (*line_width, *line_cap),
                 paint,
                 (dash, *dash_offset),
-                phys_tx,
-                opacity,
-                vp,
+                (phys_tx, opacity, vp),
                 mesh,
             );
             true
@@ -164,19 +161,12 @@ fn tessellate_segments_batch(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal polyline tessellation helper preserves clear vector arguments"
-)]
 fn tessellate_polyline_stroke(
     points: &[[f32; 2]],
-    line_width: f32,
-    line_cap: CanvasLineCap,
+    (line_width, line_cap): (f32, CanvasLineCap),
     paint: &CanvasStrokePaint,
     (dash, dash_offset): (&[f32], f32),
-    phys_tx: Affine2,
-    opacity: f32,
-    vp: (f32, f32),
+    (phys_tx, opacity, vp): (Affine2, f32, (f32, f32)),
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
     if points.len() < 2 {
@@ -287,7 +277,7 @@ fn emit_gradient_polyline_run(
             sub_pts.push(pm);
             sub_cols.push(sample_grad_bias(grad, mid, tb, t_split + eps, eff_opacity));
             sub_pts.push(tp(b));
-            sub_cols.push(sample_grad_bias(grad, b, tb, t_split + eps, eff_opacity));
+            sub_cols.push(apply_opacity(grad.sample(b[0], b[1]), eff_opacity));
         } else {
             sub_pts.push(tp(b));
             sub_cols.push(apply_opacity(grad.sample(b[0], b[1]), eff_opacity));
@@ -321,27 +311,46 @@ fn sample_grad_bias(
     eff_opacity: f32,
 ) -> [f32; 4] {
     let stops = grad.stops();
-    let idx = if side_t <= split_t {
-        0
+    let hit = if side_t <= split_t {
+        stops
+            .iter()
+            .find(|s| (s.offset - split_t).abs() <= 0.002)
+            .or_else(|| stops.iter().rfind(|s| s.offset <= split_t))
     } else {
-        stops.len().saturating_sub(1)
+        stops
+            .iter()
+            .rfind(|s| (s.offset - split_t).abs() <= 0.002)
+            .or_else(|| stops.iter().find(|s| s.offset >= split_t))
     };
-    let c = stops
-        .get(idx)
-        .map_or_else(|| grad.sample(pt[0], pt[1]), |s| s.color);
+    let c = hit.map_or_else(|| grad.sample(pt[0], pt[1]), |s| s.color);
     apply_opacity(c, eff_opacity)
 }
 
 fn split_dashed_polyline(points: &[[f32; 2]], dash: &[f32], offset: f32) -> Vec<Vec<[f32; 2]>> {
-    let cycle: f32 = dash.iter().copied().filter(|d| *d >= 0.0).sum();
-    if cycle <= 1e-4 {
+    let valid_dash: Vec<f32> = dash
+        .iter()
+        .copied()
+        .map(|d| if d.is_finite() && d > 0.0 { d } else { 0.0 })
+        .collect();
+    let cycle: f32 = valid_dash.iter().copied().sum();
+    if !(cycle.is_finite() && cycle > 1e-4) {
         return vec![points.to_vec()];
     }
     let mut out = Vec::new();
     let mut cur: Vec<[f32; 2]> = Vec::new();
-    let mut dist_in_cycle = offset.rem_euclid(cycle);
+    let mut dist_in_cycle = if offset.is_finite() {
+        offset.rem_euclid(cycle)
+    } else {
+        0.0
+    };
     for seg in points.windows(2) {
-        advance_dashed_segment(seg[0], seg[1], dash, &mut dist_in_cycle, &mut cur, &mut out);
+        advance_dashed_segment(
+            (seg[0], seg[1]),
+            (&valid_dash, cycle),
+            &mut dist_in_cycle,
+            &mut cur,
+            &mut out,
+        );
     }
     if cur.len() >= 2 {
         out.push(cur);
@@ -361,19 +370,17 @@ fn dash_phase(dash: &[f32], mut dist: f32) -> (usize, bool, f32) {
 }
 
 fn advance_dashed_segment(
-    a: [f32; 2],
-    b: [f32; 2],
-    dash: &[f32],
+    (a, b): ([f32; 2], [f32; 2]),
+    (dash, cycle): (&[f32], f32),
     dist_in_cycle: &mut f32,
     cur: &mut Vec<[f32; 2]>,
     out: &mut Vec<Vec<[f32; 2]>>,
 ) {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let seg_len = dx.hypot(dy);
-    if seg_len <= 1e-4 {
+    if !(seg_len.is_finite() && seg_len > 1e-4) || !(cycle.is_finite() && cycle > 1e-4) {
         return;
     }
-    let cycle: f32 = dash.iter().copied().sum();
     let mut t = 0.0_f32;
     let mut steps = 0_usize;
     while t < seg_len - 1e-4 && steps < 4096 {
@@ -397,5 +404,44 @@ fn advance_dashed_segment(
         }
         t += adv;
         *dist_in_cycle = (*dist_in_cycle + adv) % cycle;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sample_grad_bias;
+    use krui_core::{CanvasGradient, CanvasGradientStop};
+    use krui_style::Color;
+
+    #[test]
+    fn sample_grad_bias_picks_adjacent_interior_hard_stops() {
+        let grad = CanvasGradient::Linear {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 100.0,
+            y1: 0.0,
+            stops: vec![
+                CanvasGradientStop {
+                    offset: 0.0,
+                    color: Color::rgb(255, 0, 0),
+                },
+                CanvasGradientStop {
+                    offset: 0.5,
+                    color: Color::rgb(0, 255, 0),
+                },
+                CanvasGradientStop {
+                    offset: 0.5,
+                    color: Color::rgb(0, 0, 255),
+                },
+                CanvasGradientStop {
+                    offset: 1.0,
+                    color: Color::rgb(255, 255, 255),
+                },
+            ],
+        };
+        let left = sample_grad_bias(&grad, [50.0, 0.0], 0.49, 0.5, 1.0);
+        let right = sample_grad_bias(&grad, [50.0, 0.0], 0.51, 0.5, 1.0);
+        assert_eq!(left, [0.0, 1.0, 0.0, 1.0]);
+        assert_eq!(right, [0.0, 0.0, 1.0, 1.0]);
     }
 }

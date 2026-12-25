@@ -198,7 +198,7 @@ fn pivot_axis_flip_and_heatmap_y_categories_render_and_hit_test() {
     ] {
         ctrl.set_view(view);
         let ctx = ctrl.chart.render_data_for_test(Size::new(640.0, 320.0));
-        assert!(!ctx.commands().is_empty());
+        assert_horizontal_pivot_geometry(view, ctx.commands());
     }
     let y_cats = ctrl.chart.spec.with_untracked(|s| s.y_categories.clone());
     assert_eq!(y_cats, vec!["APAC".to_string(), "EMEA".to_string()]);
@@ -210,4 +210,107 @@ fn pivot_axis_flip_and_heatmap_y_categories_render_and_hit_test() {
         ..PointerEvent::default()
     });
     assert!(ctrl.chart.tooltip_visible.get_untracked());
+}
+
+fn assert_horizontal_bars(view: PivotChartView, cmds: &[krui_ui_types::CanvasCommand]) {
+    use krui_ui_types::CanvasCommand;
+    let rects: Vec<_> = cmds
+        .iter()
+        .filter_map(|c| match c {
+            CanvasCommand::FillRectsBatch { rects } => Some(rects.as_slice()),
+            _ => None,
+        })
+        .flatten()
+        .filter(|r| {
+            r.x.is_finite()
+                && r.y.is_finite()
+                && r.w.is_finite()
+                && r.h.is_finite()
+                && r.w > 0.0
+                && r.h > 0.0
+        })
+        .collect();
+    assert!(
+        rects.len() >= 2,
+        "{view:?}: expected >= 2 positive finite bars"
+    );
+    let mut y_bands: Vec<i32> = rects.iter().map(|r| (r.y * 2.0).round() as i32).collect();
+    y_bands.sort_unstable();
+    y_bands.dedup();
+    assert!(
+        y_bands.len() >= 2,
+        "{view:?}: horizontal bars must span >= 2 distinct y bands, got {y_bands:?}"
+    );
+}
+
+fn assert_horizontal_line_or_area(view: PivotChartView, cmds: &[krui_ui_types::CanvasCommand]) {
+    use krui_ui_types::CanvasCommand;
+    let (mut has_span, mut has_fill_path) = (false, false);
+    for c in cmds {
+        match c {
+            CanvasCommand::StrokePolyline { points, .. } if points.len() >= 2 => {
+                let finite = points.iter().all(|p| p[0].is_finite() && p[1].is_finite());
+                let dx = points
+                    .iter()
+                    .map(|p| p[0])
+                    .fold(f32::NEG_INFINITY, f32::max)
+                    - points.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
+                let dy = points
+                    .iter()
+                    .map(|p| p[1])
+                    .fold(f32::NEG_INFINITY, f32::max)
+                    - points.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+                has_span |= finite && dx > 1.0 && dy > 1.0;
+            }
+            CanvasCommand::FillPath { segments, .. }
+            | CanvasCommand::FillGradient { segments, .. }
+                if !segments.is_empty() =>
+            {
+                has_fill_path = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        has_span,
+        "{view:?}: expected StrokePolyline spanning both X and Y"
+    );
+    if view == PivotChartView::Area {
+        assert!(has_fill_path, "Area: expected non-empty FillPath");
+    }
+}
+
+fn assert_horizontal_pivot_geometry(view: PivotChartView, cmds: &[krui_ui_types::CanvasCommand]) {
+    use krui_ui_types::CanvasCommand;
+    match view {
+        PivotChartView::GroupedBar | PivotChartView::StackedBar | PivotChartView::Stacked100Bar => {
+            assert_horizontal_bars(view, cmds);
+        }
+        PivotChartView::Line | PivotChartView::Area => assert_horizontal_line_or_area(view, cmds),
+        PivotChartView::Heatmap => {
+            let cell_count: usize = cmds
+                .iter()
+                .filter_map(|c| match c {
+                    CanvasCommand::FillRectsBatch { rects } => Some(rects.len()),
+                    _ => None,
+                })
+                .sum();
+            let has_label = cmds
+                .iter()
+                .any(|c| matches!(c, CanvasCommand::DrawText { text, .. } if !text.is_empty()));
+            assert!(
+                cell_count >= 4,
+                "Heatmap: expected >= 4 cells, got {cell_count}"
+            );
+            assert!(has_label, "Heatmap: expected DrawText cell value label");
+        }
+        PivotChartView::Pie => {
+            assert!(
+                cmds.iter().any(
+                    |c| matches!(c, CanvasCommand::FillPath { segments, .. } if !segments.is_empty())
+                ),
+                "Pie: expected non-empty FillPath slices"
+            );
+        }
+    }
 }

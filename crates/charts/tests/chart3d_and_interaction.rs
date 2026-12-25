@@ -175,7 +175,7 @@ fn donut_center_hole_ignores_hover_and_skips_cartesian_crosshairs() {
         ..ChartSpec::default()
     };
     let donut = ChartController::new(pie_spec, ds_pie, ChartTheme::light());
-    let _ = donut.render_data_for_test(stage);
+    drop(donut.render_data_for_test(stage));
 
     donut.on_pointer_move.call(PointerEvent {
         local_x: 200.0,
@@ -233,7 +233,7 @@ fn radar_vertex_anchor_matches_true_data_radius() {
         ..ChartSpec::default()
     };
     let radar = ChartController::new(rad_spec, ds_rad, ChartTheme::light());
-    let _ = radar.render_data_for_test(stage);
+    drop(radar.render_data_for_test(stage));
     radar.on_pointer_move.call(PointerEvent {
         local_x: 200.0,
         local_y: 100.0,
@@ -292,7 +292,7 @@ fn pointer_leave_restores_idle_docked_summary_on_cartesian_chart() {
     };
     let ctrl = ChartController::new(spec, ds, ChartTheme::trading_dark_kr());
     let idle_before = ctrl.docked_summary.get_untracked();
-    let _ = ctrl.render_data_for_test(Size::new(600.0, 320.0));
+    drop(ctrl.render_data_for_test(Size::new(600.0, 320.0)));
     ctrl.on_pointer_move.call(PointerEvent {
         local_x: 240.0,
         local_y: 160.0,

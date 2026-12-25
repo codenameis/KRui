@@ -3,9 +3,10 @@
 
 mod rounding_cache;
 pub(crate) mod style_slot;
+mod tree_impl;
 pub(crate) use rounding_cache::{
     normalize_cache_input, resolve_lp_or_zero, round_layout_with_skip,
-    style_cache_invariance_override, HostChildIter,
+    style_cache_invariance_override, CacheInvariance, HostChildIter,
 };
 
 use crate::layout_to_taffy::layout_style_to_taffy;
@@ -16,10 +17,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use taffy::{
     AvailableSpace, AxisStaticEdge, AxisStaticPosition, BlockContext, BoxGenerationMode, Cache,
-    CacheTree, CheapCloneStr, CoreStyle, Display, Layout, LayoutBlockContainer,
-    LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput,
-    LayoutPartialTree, NodeId, OofCandidate, OofPositioningArea, Point, RoundTree, RunMode, Size,
-    Style, TraversePartialTree, TraverseTree,
+    CheapCloneStr, CoreStyle, Display, Layout, LayoutInput, LayoutOutput, NodeId, OofCandidate,
+    OofPositioningArea, Point, RunMode, Size, Style, TraversePartialTree,
 };
 
 pub(crate) type NeutralIdent = Arc<str>;
@@ -47,6 +46,14 @@ pub trait TaffyLayoutHost {
     fn set_final_layout(&mut self, node: NodeId, layout: &Layout);
     /// Notifies the host that `node` missed Taffy's cache and recomputed its own layout.
     fn mark_node_layout_recomputed(&mut self, _node: NodeId) {}
+    /// Returns cached hoisted out-of-flow descendants anchored to containing block `node`.
+    fn persisted_hoisted_children(&self, _node: NodeId) -> Option<&[NodeId]> {
+        None
+    }
+    /// Clears cached hoisted out-of-flow descendants for containing block `node`.
+    fn clear_persisted_hoisted_children(&mut self, _node: NodeId) {}
+    /// Appends hoisted out-of-flow descendants for containing block `node`.
+    fn add_persisted_hoisted_children(&mut self, _node: NodeId, _hoisted: &[NodeId]) {}
     /// Returns `true` when `node`'s subtree can skip pixel rounding at cumulative `(cum_x, cum_y)`.
     fn can_skip_round_subtree(&mut self, _node: NodeId, _cum_x: f32, _cum_y: f32) -> bool {
         false
@@ -90,6 +97,25 @@ pub fn run_taffy_layout_standalone(
         round_layout_with_skip(&mut tree, root, 0.0, 0.0, &mut |t, nid, px, py| {
             t.host.can_skip_round_subtree(nid, px, py)
         });
+    } else {
+        copy_unrounded_standalone(&mut tree, root);
+    }
+}
+
+fn copy_unrounded_standalone<H: TaffyLayoutHost>(
+    tree: &mut StandaloneTaffyTree<'_, H>,
+    node_id: NodeId,
+) {
+    let layout = *tree.host.unrounded_layout(node_id);
+    tree.host.set_final_layout(node_id, &layout);
+    let children: Vec<NodeId> = tree.host.layout_children(node_id).to_vec();
+    for child in children {
+        copy_unrounded_standalone(tree, child);
+    }
+    if let Some(hoisted) = tree.hoisted_children.get(&node_id).cloned() {
+        for child in hoisted {
+            copy_unrounded_standalone(tree, child);
+        }
     }
 }
 
@@ -222,7 +248,7 @@ fn populate_standalone_leaf_oof<H: TaffyLayoutHost>(
         if CoreStyle::box_generation_mode(cs) == BoxGenerationMode::None {
             tree.host
                 .set_unrounded_layout(child, &Layout::with_order(order as u32));
-            let _ = taffy::compute_hidden_layout(tree, child);
+            drop(taffy::compute_hidden_layout(tree, child));
         } else if cs.position.is_out_of_flow() {
             output.oof_candidates.push(OofCandidate {
                 node: child,
@@ -234,191 +260,5 @@ fn populate_standalone_leaf_oof<H: TaffyLayoutHost>(
                 },
             });
         }
-    }
-}
-
-impl<H: TaffyLayoutHost> TraversePartialTree for StandaloneTaffyTree<'_, H> {
-    type ChildIter<'c>
-        = HostChildIter<'c>
-    where
-        Self: 'c;
-
-    fn child_ids(&self, parent_node_id: NodeId) -> Self::ChildIter<'_> {
-        HostChildIter(self.host.layout_children(parent_node_id).iter())
-    }
-
-    fn child_count(&self, parent_node_id: NodeId) -> usize {
-        self.host.layout_children(parent_node_id).len()
-    }
-
-    fn get_child_id(&self, parent_node_id: NodeId, child_index: usize) -> NodeId {
-        self.host.layout_children(parent_node_id)[child_index]
-    }
-}
-
-impl<H: TaffyLayoutHost> TraverseTree for StandaloneTaffyTree<'_, H> {}
-
-impl<H: TaffyLayoutHost> CacheTree for StandaloneTaffyTree<'_, H> {
-    fn cache_get(&mut self, node_id: NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
-        let norm = normalize_cache_input(
-            style_cache_invariance_override(self.style_for(node_id)),
-            input,
-        );
-        self.host.layout_cache_mut(node_id).get(&norm)
-    }
-
-    fn cache_store(&mut self, node_id: NodeId, input: &LayoutInput, layout_output: LayoutOutput) {
-        let norm = normalize_cache_input(
-            style_cache_invariance_override(self.style_for(node_id)),
-            input,
-        );
-        self.host
-            .layout_cache_mut(node_id)
-            .store(&norm, layout_output);
-    }
-
-    fn cache_clear(&mut self, node_id: NodeId) {
-        self.host.layout_cache_mut(node_id).clear();
-    }
-}
-
-impl<H: TaffyLayoutHost> LayoutPartialTree for StandaloneTaffyTree<'_, H> {
-    type CoreContainerStyle<'c>
-        = &'c Style<NeutralIdent>
-    where
-        Self: 'c;
-    type CustomIdent = NeutralIdent;
-
-    fn get_core_container_style(&self, node_id: NodeId) -> Self::CoreContainerStyle<'_> {
-        self.style_for(node_id)
-    }
-
-    fn set_unrounded_layout(&mut self, node_id: NodeId, layout: &Layout) {
-        self.host.set_unrounded_layout(node_id, layout);
-    }
-
-    fn resolve_calc_value(&self, _val: *const (), _basis: f32) -> f32 {
-        0.0
-    }
-
-    fn compute_child_layout(&mut self, node_id: NodeId, inputs: LayoutInput) -> LayoutOutput {
-        self.run_child_layout(node_id, inputs, None)
-    }
-}
-
-impl<H: TaffyLayoutHost> LayoutContainingBlock for StandaloneTaffyTree<'_, H> {
-    type OofItemStyle<'c>
-        = &'c Style<NeutralIdent>
-    where
-        Self: 'c;
-
-    fn get_oof_item_style(&self, node_id: NodeId) -> Self::OofItemStyle<'_> {
-        self.style_for(node_id)
-    }
-
-    fn clear_hoisted_children(&mut self, node_id: NodeId) {
-        self.hoisted_children.remove(&node_id);
-    }
-
-    fn add_hoisted_children(&mut self, node_id: NodeId, hoisted: &[NodeId]) {
-        self.hoisted_children
-            .entry(node_id)
-            .or_default()
-            .extend_from_slice(hoisted);
-    }
-}
-
-impl<H: TaffyLayoutHost> LayoutBlockContainer for StandaloneTaffyTree<'_, H> {
-    type BlockContainerStyle<'c>
-        = &'c Style<NeutralIdent>
-    where
-        Self: 'c;
-    type BlockItemStyle<'c>
-        = &'c Style<NeutralIdent>
-    where
-        Self: 'c;
-
-    fn get_block_container_style(&self, node_id: NodeId) -> Self::BlockContainerStyle<'_> {
-        self.style_for(node_id)
-    }
-
-    fn get_block_child_style(&self, child_node_id: NodeId) -> Self::BlockItemStyle<'_> {
-        self.style_for(child_node_id)
-    }
-
-    fn compute_block_child_layout(
-        &mut self,
-        node_id: NodeId,
-        inputs: LayoutInput,
-        block_ctx: Option<&mut BlockContext<'_>>,
-    ) -> LayoutOutput {
-        self.run_child_layout(node_id, inputs, block_ctx)
-    }
-}
-
-impl<H: TaffyLayoutHost> LayoutFlexboxContainer for StandaloneTaffyTree<'_, H> {
-    type FlexboxContainerStyle<'c>
-        = &'c Style<NeutralIdent>
-    where
-        Self: 'c;
-    type FlexboxItemStyle<'c>
-        = &'c Style<NeutralIdent>
-    where
-        Self: 'c;
-
-    fn get_flexbox_container_style(&self, node_id: NodeId) -> Self::FlexboxContainerStyle<'_> {
-        self.style_for(node_id)
-    }
-
-    fn get_flexbox_child_style(&self, child_node_id: NodeId) -> Self::FlexboxItemStyle<'_> {
-        self.style_for(child_node_id)
-    }
-}
-
-impl<H: TaffyLayoutHost> LayoutGridContainer for StandaloneTaffyTree<'_, H> {
-    type GridContainerStyle<'c>
-        = &'c Style<NeutralIdent>
-    where
-        Self: 'c;
-    type GridItemStyle<'c>
-        = &'c Style<NeutralIdent>
-    where
-        Self: 'c;
-
-    fn get_grid_container_style(&self, node_id: NodeId) -> Self::GridContainerStyle<'_> {
-        self.style_for(node_id)
-    }
-
-    fn get_grid_child_style(&self, child_node_id: NodeId) -> Self::GridItemStyle<'_> {
-        self.style_for(child_node_id)
-    }
-}
-
-impl<H: TaffyLayoutHost> RoundTree for StandaloneTaffyTree<'_, H> {
-    fn get_unrounded_layout(&self, node_id: NodeId) -> Layout {
-        *self.host.unrounded_layout(node_id)
-    }
-
-    fn set_final_layout(&mut self, node_id: NodeId, layout: &Layout) {
-        self.host.set_final_layout(node_id, layout);
-    }
-
-    fn is_out_of_flow(&self, node_id: NodeId) -> bool {
-        self.override_styles.get(&node_id).is_some_and(|ov| {
-            ov.position.is_out_of_flow()
-                && CoreStyle::box_generation_mode(ov.as_ref()) != BoxGenerationMode::None
-        })
-    }
-
-    fn hoisted_child_count(&self, node_id: NodeId) -> usize {
-        if self.hoisted_children.is_empty() {
-            0
-        } else {
-            self.hoisted_children.get(&node_id).map_or(0, Vec::len)
-        }
-    }
-
-    fn get_hoisted_child_id(&self, node_id: NodeId, index: usize) -> NodeId {
-        self.hoisted_children[&node_id][index]
     }
 }

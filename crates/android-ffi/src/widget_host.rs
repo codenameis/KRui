@@ -7,9 +7,6 @@ use krui_core::{
 use krui_renderer::{RendererBackend, TinySkiaRenderer};
 use krui_signals::{poll_async_tasks, ReactiveSession, Signal};
 use krui_style::ColorScheme;
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicI64, Ordering};
 
 /// Default widget increment action ID emitted by the sample counter widget.
 pub const WIDGET_ACTION_INCREMENT: u32 = 1;
@@ -80,12 +77,6 @@ const DEFAULT_COUNTER_WIDGET_CSS: &str = r#"
     }
 }
 "#;
-
-static NEXT_WIDGET_ID: AtomicI64 = AtomicI64::new(1);
-
-thread_local! {
-    static WIDGETS: RefCell<HashMap<i64, AndroidWidgetHost>> = RefCell::new(HashMap::new());
-}
 
 /// Callback invoked when a widget action ID is triggered from the OS home-screen launcher.
 pub type WidgetActionHandler = Box<dyn FnMut(u32) -> bool>;
@@ -313,10 +304,7 @@ fn mount_default_counter_widget(
         "div",
         Some("widget-root".to_string()),
         None,
-        false,
-        false,
-        false,
-        false,
+        krui_core::ElementRoleFlags::NONE,
     );
     tree.set_element_classes(root, &["widget-card"]);
 
@@ -326,15 +314,18 @@ fn mount_default_counter_widget(
         "h2",
         Some("widget-count".to_string()),
         None,
-        false,
-        false,
-        false,
-        false,
+        krui_core::ElementRoleFlags::NONE,
     );
     tree.set_element_classes(readout, &["widget-count"]);
     tree.bind_dynamic_text(readout, move || format!("Count: {}", count_sig.get()));
 
-    let row = tree.create_element_node(Some(root), "div", None, None, false, false, false, false);
+    let row = tree.create_element_node(
+        Some(root),
+        "div",
+        None,
+        None,
+        krui_core::ElementRoleFlags::NONE,
+    );
     tree.set_element_classes(row, &["widget-row"]);
 
     let inc_btn = mount_widget_button(tree, row, &["widget-btn", "widget-btn-primary"], "+1 Count");
@@ -359,7 +350,13 @@ fn mount_widget_text(
     classes: &[&str],
     label: &str,
 ) -> NodeId {
-    let nid = tree.create_element_node(Some(parent), tag, None, None, false, false, false, false);
+    let nid = tree.create_element_node(
+        Some(parent),
+        tag,
+        None,
+        None,
+        krui_core::ElementRoleFlags::NONE,
+    );
     tree.set_element_classes(nid, classes);
     tree.set_static_text(nid, label);
     nid
@@ -376,74 +373,9 @@ fn mount_widget_button(
         "button",
         None,
         None,
-        true,
-        false,
-        false,
-        false,
+        krui_core::ElementRoleFlags::BUTTON,
     );
     tree.set_element_classes(nid, classes);
     tree.set_static_text(nid, label);
     nid
-}
-
-/// Registers an [`AndroidWidgetHost`] in the thread-local handle table and returns its ID.
-pub fn register_widget_host(host: AndroidWidgetHost) -> i64 {
-    let id = NEXT_WIDGET_ID.fetch_add(1, Ordering::Relaxed);
-    WIDGETS.with(|map| {
-        if let Ok(mut guard) = map.try_borrow_mut() {
-            guard.insert(id, host);
-        }
-    });
-    id
-}
-
-/// Creates and registers a default counter widget host, returning its positive opaque ID.
-pub fn create_registered_widget_host(
-    width_px: i32,
-    height_px: i32,
-    scale_factor: f32,
-    dark_mode: bool,
-) -> i64 {
-    let w = width_px.max(1) as u32;
-    let h = height_px.max(1) as u32;
-    register_widget_host(AndroidWidgetHost::new_default_widget(
-        w,
-        h,
-        scale_factor,
-        dark_mode,
-    ))
-}
-
-/// Removes and drops a registered widget host, returning `true` if the ID existed.
-pub fn destroy_registered_widget_host(widget_id: i64) -> bool {
-    if widget_id <= 0 {
-        return false;
-    }
-    let removed = WIDGETS.with(|map| {
-        map.try_borrow_mut()
-            .ok()
-            .and_then(|mut guard| guard.remove(&widget_id))
-    });
-    let Some(host) = removed else {
-        return false;
-    };
-    let reactive = host.reactive_session.clone();
-    drop(host);
-    reactive.reset();
-    true
-}
-
-/// Safely borrows a registered [`AndroidWidgetHost`] by ID, returning `None` on stale/re-entrant access.
-pub fn with_registered_widget_host<R>(
-    widget_id: i64,
-    f: impl FnOnce(&mut AndroidWidgetHost) -> R,
-) -> Option<R> {
-    if widget_id <= 0 {
-        return None;
-    }
-    WIDGETS.with(|map| {
-        let mut guard = map.try_borrow_mut().ok()?;
-        let host = guard.get_mut(&widget_id)?;
-        Some(f(host))
-    })
 }

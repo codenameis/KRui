@@ -4,9 +4,13 @@ use super::algebra::TransformListRef;
 use super::{eval_ops_affine2_at_rect, Mat4, TransformLength, TransformOp};
 use crate::affine::{fast_sin_cos_rad, Affine2};
 use crate::layout_rect::LayoutRect;
-use crate::standalone_transform::OriginAxis;
-use crate::transition_lerp::lerp_f32;
+use crate::origin_axis::OriginAxis;
 use std::ops::Mul;
+
+#[inline]
+fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
 
 #[derive(Clone, Copy)]
 struct PolarDecomp2D {

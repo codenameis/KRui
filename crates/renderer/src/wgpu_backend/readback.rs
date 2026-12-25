@@ -32,7 +32,7 @@ pub(super) fn ensure_offscreen_target_ref<'t>(
             if let Some(res) = resources.as_mut() {
                 res.invalidate_root_blur_bg();
             }
-            let _ = context.device().poll(wgpu::PollType::Poll);
+            drop(context.device().poll(wgpu::PollType::Poll));
         }
     } else if *target_size != (vw, vh) {
         *target_size = (vw, vh);
@@ -163,13 +163,33 @@ pub(super) fn copy_mapped_staging_to_pixels(
     readback_pixels: &mut Vec<u8>,
     readback_buf: &wgpu::Buffer,
     (vw, vh, bytes_per_row, required_bytes): (u32, u32, u32, u64),
-) {
+) -> bool {
     let slice = readback_buf.slice(0..required_bytes);
-    slice.map_async(wgpu::MapMode::Read, |_| {});
-    let _ = context.device().poll(wgpu::PollType::wait_indefinitely());
-    let Ok(mapped) = slice.get_mapped_range() else {
+    let (map_tx, map_rx) = std::sync::mpsc::sync_channel::<Result<(), wgpu::BufferAsyncError>>(1);
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        drop(map_tx.send(res));
+    });
+    if context
+        .device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(5)),
+        })
+        .is_err()
+    {
+        readback_pixels.clear();
         readback_buf.unmap();
-        return;
+        return false;
+    }
+    if !matches!(map_rx.try_recv(), Ok(Ok(()))) {
+        readback_pixels.clear();
+        readback_buf.unmap();
+        return false;
+    }
+    let Ok(mapped) = slice.get_mapped_range() else {
+        readback_pixels.clear();
+        readback_buf.unmap();
+        return false;
     };
     readback_pixels.resize((vw * vh * 4) as usize, 0);
     for row in 0..vh as usize {
@@ -180,4 +200,5 @@ pub(super) fn copy_mapped_staging_to_pixels(
     }
     drop(mapped);
     readback_buf.unmap();
+    true
 }

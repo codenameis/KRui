@@ -1,0 +1,5 @@
+<div class="outer" @click="on_outer">
+  <button type="button" class="inner-stop" @click.stop="on_inner">stop</button>
+  <button type="button" class="inner-bubble" @click="on_inner">bubble</button>
+  <span class="counts">{{ outer_count }}:{{ inner_count }}</span>
+</div>

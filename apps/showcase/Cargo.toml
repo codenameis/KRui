@@ -5,7 +5,11 @@ edition.workspace = true
 license.workspace = true
 publish = false
 default-run = "krui-showcase"
-description = "KRui Component Gallery showcase desktop and WebAssembly app"
+description = "KRui reference .htmlx + Widget/View desktop and WebAssembly showcase app"
+
+[lib]
+name = "krui_showcase"
+path = "src/lib.rs"
 
 [[bin]]
 name = "krui-showcase"
@@ -15,64 +19,23 @@ required-features = ["desktop"]
 [[bin]]
 name = "krui-showcase-wasm"
 path = "src/bin/krui-showcase-wasm/main.rs"
+required-features = ["web-dom"]
 
 [features]
-default = ["native-engine", "desktop", "tray", "http-assets"]
-native-engine = ["krui/native-engine", "krui-ui/native-engine", "dep:image"]
-http-assets = ["native-engine", "krui/http-assets"]
-desktop = [
-    "native-engine",
-    "krui/desktop",
-    "dep:krui-engine-host",
-    "dep:krui-bevy",
-    "dep:pollster",
-    "dep:wgpu",
-]
-tray = ["desktop", "krui/tray"]
-preview = ["desktop", "krui/preview", "krui-ui/preview"]
-web-dom = ["krui/web-dom", "krui-ui/web-dom", "dep:krui-web"]
-web-gpu-3d = ["web-dom", "krui/web-gpu-3d", "dep:wgpu", "wgpu/webgl", "dep:wasm-bindgen-futures"]
+default = ["desktop"]
+desktop = ["ui/desktop", "dep:tokio"]
+web-dom = ["ui/web-dom", "dep:krui-web"]
+web-gpu-3d = ["web-dom"]
 
 [dependencies]
-krui = { path = "../..", default-features = false }
-futures-core = "0.3"
-bytemuck = { workspace = true }
-krui-ui = { path = "../../crates/ui", default-features = false }
+tokio = { workspace = true, optional = true }
+ui = { path = "../../crates/ui", default-features = false }
 krui-web = { workspace = true, optional = true }
-krui-engine-host = { workspace = true, optional = true }
-krui-bevy = { workspace = true, features = ["bevy-ecs"], optional = true }
-pollster = { workspace = true, optional = true }
-wgpu = { workspace = true, optional = true }
-image = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.130"
-wasm-bindgen-futures = { version = "0.4", optional = true }
-js-sys = "0.3"
-web-sys = { version = "0.3", features = [
-    "CanvasRenderingContext2d",
-    "Document",
-    "DomRect",
-    "Element",
-    "EventTarget",
-    "HtmlCanvasElement",
-    "ImageData",
-    "KeyboardEvent",
-    "MouseEvent",
-    "Performance",
-    "ResizeObserver",
-    "WheelEvent",
-    "Window",
-    "console",
-] }
-
-[dev-dependencies]
-krui-cli = { workspace = true }
-krui-compiler = { workspace = true }
-krui-preview = { workspace = true }
-
-[target.'cfg(windows)'.build-dependencies]
-winresource = { workspace = true }
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Document", "Element", "Performance", "Window", "console"] }
 
 [lints]
 workspace = true

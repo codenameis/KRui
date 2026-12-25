@@ -72,11 +72,15 @@ pub(super) fn resolve_cascade_reverts<'a>(
         let is_rev_layer = kw.eq_ignore_ascii_case("revert-layer");
         let is_rev = !is_rev_layer && kw.eq_ignore_ascii_case("revert");
         if is_rev_layer || is_rev {
+            let same_origin = |a: u8, b: u8| {
+                (matches!(a, 1 | 3) && matches!(b, 1 | 3))
+                    || (matches!(a, 0 | 5) && matches!(b, 0 | 5))
+            };
             let matches_scope = |entry: &MatchedDecl<'a>| {
                 if is_rev_layer {
                     entry.key.band == d.key.band && entry.key.layer_rank == d.key.layer_rank
                 } else {
-                    entry.key.band == d.key.band
+                    same_origin(entry.key.band, d.key.band)
                 }
             };
             if d.name == "all" {

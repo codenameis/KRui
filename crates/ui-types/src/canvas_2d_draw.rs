@@ -3,7 +3,7 @@
 use super::canvas_2d::{
     CanvasCommand, CanvasContext2D, CanvasFillRule, CanvasGradient, CanvasTextAlign, PathSegment,
 };
-use super::canvas_2d_extras::{circle_to_path_segments, dash_path_segments, rect_to_path_segments};
+use super::canvas_2d_paint::{circle_to_path_segments, dash_path_segments, rect_to_path_segments};
 use crate::media::ImageSource;
 use krui_style::{Color, LayoutRect};
 
@@ -36,7 +36,7 @@ impl CanvasContext2D {
 
     /// Strokes the current path with `line_width` and `color`.
     pub fn stroke_path(&mut self, line_width: f32, color: Color) {
-        if self.current_path.is_empty() {
+        if self.current_path.is_empty() || !line_width.is_finite() {
             return;
         }
         let segments = if self.state.line_dash.is_empty() {
@@ -63,15 +63,29 @@ impl CanvasContext2D {
 
     /// Fills a sharp rectangle at `(x, y)` of size `(w, h)`.
     pub fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Color) {
-        self.fill_round_rect(x, y, w, h, 0.0, color);
+        self.fill_round_rect(
+            LayoutRect {
+                x,
+                y,
+                width: w,
+                height: h,
+            },
+            0.0,
+            color,
+        );
     }
 
-    /// Fills a rounded rectangle at `(x, y)` of size `(w, h)` with uniform corner `radius`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "HTML5 Canvas 2D compatible public drawing signature"
-    )]
-    pub fn fill_round_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) {
+    /// Fills a rounded rectangle `rect` with uniform corner `radius`.
+    pub fn fill_round_rect(&mut self, rect: LayoutRect, radius: f32, color: Color) {
+        let LayoutRect {
+            x,
+            y,
+            width: w,
+            height: h,
+        } = rect;
+        if ![x, y, w, h, radius].iter().all(|v| v.is_finite()) {
+            return;
+        }
         self.sync_transform();
         let eff = self.effective_color(color);
         self.commands.push(CanvasCommand::FillRect {
@@ -84,20 +98,17 @@ impl CanvasContext2D {
         });
     }
 
-    /// Fills a sharp or rounded rectangle using `gradient`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "HTML5 Canvas 2D compatible public drawing signature"
-    )]
-    pub fn fill_rect_gradient(
-        &mut self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        radius: f32,
-        gradient: CanvasGradient,
-    ) {
+    /// Fills a sharp or rounded rectangle `rect` using `gradient`.
+    pub fn fill_rect_gradient(&mut self, rect: LayoutRect, radius: f32, gradient: CanvasGradient) {
+        let LayoutRect {
+            x,
+            y,
+            width: w,
+            height: h,
+        } = rect;
+        if ![x, y, w, h, radius].iter().all(|v| v.is_finite()) {
+            return;
+        }
         let segments = rect_to_path_segments(x, y, w, h, radius);
         if !segments.is_empty() {
             self.sync_transform();
@@ -111,20 +122,21 @@ impl CanvasContext2D {
     }
 
     /// Alias of [`Self::fill_round_rect`] for CSS-style naming consistency.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "HTML5 Canvas 2D compatible public drawing signature"
-    )]
-    pub fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) {
-        self.fill_round_rect(x, y, w, h, radius, color);
+    pub fn fill_rounded_rect(&mut self, rect: LayoutRect, radius: f32, color: Color) {
+        self.fill_round_rect(rect, radius, color);
     }
 
-    /// Strokes a rectangle outline at `(x, y)` of size `(w, h)`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "HTML5 Canvas 2D compatible public drawing signature"
-    )]
-    pub fn stroke_rect(&mut self, x: f32, y: f32, w: f32, h: f32, line_width: f32, color: Color) {
+    /// Strokes a rectangle outline `rect`.
+    pub fn stroke_rect(&mut self, rect: LayoutRect, line_width: f32, color: Color) {
+        let LayoutRect {
+            x,
+            y,
+            width: w,
+            height: h,
+        } = rect;
+        if ![x, y, w, h, line_width].iter().all(|v| v.is_finite()) {
+            return;
+        }
         self.sync_transform();
         let eff = self.effective_color(color);
         if self.state.line_dash.is_empty() {
@@ -156,6 +168,9 @@ impl CanvasContext2D {
 
     /// Fills a circle centered at `(cx, cy)` with `radius`.
     pub fn fill_circle(&mut self, cx: f32, cy: f32, radius: f32, color: Color) {
+        if !(cx.is_finite() && cy.is_finite() && radius.is_finite()) {
+            return;
+        }
         self.sync_transform();
         let eff = self.effective_color(color);
         self.commands.push(CanvasCommand::FillCircle {
@@ -174,6 +189,9 @@ impl CanvasContext2D {
         radius: f32,
         gradient: CanvasGradient,
     ) {
+        if !(cx.is_finite() && cy.is_finite() && radius.is_finite()) {
+            return;
+        }
         let segments = circle_to_path_segments(cx, cy, radius);
         if !segments.is_empty() {
             self.sync_transform();
@@ -188,6 +206,9 @@ impl CanvasContext2D {
 
     /// Strokes a circle centered at `(cx, cy)` with `radius` and `line_width`.
     pub fn stroke_circle(&mut self, cx: f32, cy: f32, radius: f32, line_width: f32, color: Color) {
+        if ![cx, cy, radius, line_width].iter().all(|v| v.is_finite()) {
+            return;
+        }
         let raw = circle_to_path_segments(cx, cy, radius);
         if raw.is_empty() {
             return;
@@ -210,20 +231,17 @@ impl CanvasContext2D {
         }
     }
 
-    /// Strokes a straight line segment from `(x1, y1)` to `(x2, y2)`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "HTML5 Canvas 2D compatible public drawing signature"
-    )]
+    /// Strokes a straight line segment from `from` to `to`.
     pub fn stroke_line(
         &mut self,
-        x1: f32,
-        y1: f32,
-        x2: f32,
-        y2: f32,
+        [x1, y1]: [f32; 2],
+        [x2, y2]: [f32; 2],
         line_width: f32,
         color: Color,
     ) {
+        if ![x1, y1, x2, y2, line_width].iter().all(|v| v.is_finite()) {
+            return;
+        }
         self.sync_transform();
         let eff = self.effective_color(color);
         if self.state.line_dash.is_empty() {
@@ -261,26 +279,20 @@ impl CanvasContext2D {
         font_size: f32,
         color: Color,
     ) {
-        self.draw_text_styled(text, x, y, font_size, 400, color, CanvasTextAlign::Left);
+        self.draw_text_styled(text, [x, y], (font_size, 400), color, CanvasTextAlign::Left);
     }
 
-    /// Draws text `text` at `(x, y)` with explicit `font_size`, `font_weight`, `color`, and `align`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal helper takes explicit parameters without wrapper struct"
-    )]
+    /// Draws text `text` at `pos` with explicit `(font_size, font_weight)`, `color`, and `align`.
     pub fn draw_text_styled(
         &mut self,
         text: impl Into<String>,
-        x: f32,
-        y: f32,
-        font_size: f32,
-        font_weight: u16,
+        [x, y]: [f32; 2],
+        (font_size, font_weight): (f32, u16),
         color: Color,
         align: CanvasTextAlign,
     ) {
         let text = text.into();
-        if text.is_empty() {
+        if text.is_empty() || !(x.is_finite() && y.is_finite() && font_size.is_finite()) {
             return;
         }
         self.sync_transform();
@@ -298,7 +310,8 @@ impl CanvasContext2D {
 
     /// Draws a decoded RGBA8 or external texture `image` stretched into `(x, y, w, h)`.
     pub fn draw_image(&mut self, image: impl Into<ImageSource>, x: f32, y: f32, w: f32, h: f32) {
-        if w <= 0.0 || h <= 0.0 {
+        if !(x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0)
+        {
             return;
         }
         self.sync_transform();
@@ -322,10 +335,15 @@ impl CanvasContext2D {
         src_rect: [f32; 4],
         dst_rect: LayoutRect,
     ) {
-        if dst_rect.width <= 0.0
-            || dst_rect.height <= 0.0
-            || src_rect[2] <= 0.0
-            || src_rect[3] <= 0.0
+        if !(dst_rect.x.is_finite()
+            && dst_rect.y.is_finite()
+            && dst_rect.width.is_finite()
+            && dst_rect.height.is_finite()
+            && dst_rect.width > 0.0
+            && dst_rect.height > 0.0
+            && src_rect.iter().all(|v| v.is_finite())
+            && src_rect[2] > 0.0
+            && src_rect[3] > 0.0)
         {
             return;
         }

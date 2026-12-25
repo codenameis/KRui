@@ -21,9 +21,10 @@ pub fn hit_test_chart(
         return Some(non_cart);
     }
     let pane = layout.pane_at_px(cursor_px[0], cursor_px[1])?;
+    let x_range = layout.domain_range_for_pane(pane);
     let target_x = layout
         .x_scale
-        .from_px(layout.domain_px_at(cursor_px), layout.x_range);
+        .from_px(layout.domain_px_at(cursor_px), x_range);
 
     match spec.tooltip_trigger {
         TooltipTrigger::NearestPoint => {
@@ -32,7 +33,7 @@ pub fn hit_test_chart(
         TooltipTrigger::Item => {
             hit_test_item_or_axis(spec, dataset, layout, pane, cursor_px, target_x)
         }
-        TooltipTrigger::AxisX => hit_test_axis_x(spec, dataset, layout, pane, target_x),
+        TooltipTrigger::AxisX => hit_test_axis_x(spec, dataset, layout, pane, cursor_px, target_x),
     }
 }
 
@@ -68,8 +69,12 @@ fn hit_test_axis_x(
     dataset: &ChartDataset,
     layout: &ComputedChartLayout,
     pane: &crate::pane::PaneRects,
+    cursor_px: [f32; 2],
     target_x: f64,
 ) -> Option<HoverHit> {
+    if let Some(hm) = hit_test_heatmap_2d(spec, dataset, layout, pane, cursor_px, target_x) {
+        return Some(hm);
+    }
     let mut fallback: Option<HoverHit> = None;
     for s in &spec.series {
         if s.pane != pane.id || !s.visibility.is_visible() {
@@ -92,7 +97,7 @@ fn hit_test_axis_x(
             y_value: yv,
             anchor_px: screen_anchor_for(
                 layout,
-                layout.x_scale.to_px(xv, layout.x_range),
+                layout.x_scale.to_px(xv, layout.domain_range_for_pane(pane)),
                 ax.scale.to_px(yv, ax.y_range),
             ),
         };
@@ -109,24 +114,19 @@ fn hit_test_axis_x(
 fn sample_series_at_x(data: &SeriesData, target_x: f64) -> Option<(usize, f64, f64)> {
     match data {
         SeriesData::Xy(c) => {
-            let i = nearest_sorted_index(&c.x, target_x)?;
-            let y = c.y[i];
-            Some((i, c.x[i], if y.is_finite() { y } else { 0.0 }))
+            let i = nearest_sorted_index(c.x(), target_x)?;
+            let y = c.y().get(i).copied()?;
+            Some((i, c.x()[i], if y.is_finite() { y } else { 0.0 }))
         }
         SeriesData::Ohlc(o) => {
-            let i = nearest_sorted_index(&o.time, target_x)?;
-            Some((i, o.time[i], o.close[i]))
+            let i = nearest_sorted_index(o.time(), target_x)?;
+            Some((i, o.time()[i], *o.close().get(i)?))
         }
         SeriesData::Band(b) => {
-            let i = nearest_sorted_index(&b.x, target_x)?;
-            Some((i, b.x[i], b.upper[i]))
+            let i = nearest_sorted_index(b.x(), target_x)?;
+            Some((i, b.x()[i], *b.upper().get(i)?))
         }
-        SeriesData::Heatmap(g) => {
-            let col = target_x.round().clamp(0.0, (g.cols.max(1) - 1) as f64) as usize;
-            let val = g.values.get(col).copied().unwrap_or(0.0);
-            Some((col, col as f64, val))
-        }
-        SeriesData::Pie(_) | SeriesData::Radar(_) => None,
+        SeriesData::Heatmap(_) | SeriesData::Pie(_) | SeriesData::Radar(_) => None,
     }
 }
 
@@ -137,9 +137,10 @@ fn hit_test_nearest_point(
     pane: &crate::pane::PaneRects,
     cursor_px: [f32; 2],
 ) -> Option<HoverHit> {
+    let x_range = layout.domain_range_for_pane(pane);
     let target_x = layout
         .x_scale
-        .from_px(layout.domain_px_at(cursor_px), layout.x_range);
+        .from_px(layout.domain_px_at(cursor_px), x_range);
     let mut best: Option<(f32, HoverHit)> = None;
     for s in &spec.series {
         if s.pane != pane.id || !s.visibility.is_visible() {
@@ -151,10 +152,22 @@ fn hit_test_nearest_point(
         let Some(data) = dataset.get(s.id) else {
             continue;
         };
+        if let SeriesData::Heatmap(grid) = data {
+            if let Some(hm) =
+                sample_heatmap_2d_hit(grid, s.id, (layout, pane, ax), (cursor_px, target_x))
+            {
+                let dist2 = (hm.anchor_px[0] - cursor_px[0]).powi(2)
+                    + (hm.anchor_px[1] - cursor_px[1]).powi(2);
+                if best.as_ref().is_none_or(|(d, _)| dist2 < *d) {
+                    best = Some((dist2, hm));
+                }
+            }
+            continue;
+        }
         if let Some((idx, xv, yv)) = sample_series_at_x(data, target_x) {
             let [px, py] = screen_anchor_for(
                 layout,
-                layout.x_scale.to_px(xv, layout.x_range),
+                layout.x_scale.to_px(xv, x_range),
                 ax.scale.to_px(yv, ax.y_range),
             );
             let dist2 = (px - cursor_px[0]).powi(2) + (py - cursor_px[1]).powi(2);
@@ -182,6 +195,20 @@ fn hit_test_item_or_axis(
     cursor_px: [f32; 2],
     target_x: f64,
 ) -> Option<HoverHit> {
+    if let Some(hm) = hit_test_heatmap_2d(spec, dataset, layout, pane, cursor_px, target_x) {
+        return Some(hm);
+    }
+    hit_test_nearest_point(spec, dataset, layout, pane, cursor_px)
+}
+
+fn hit_test_heatmap_2d(
+    spec: &crate::pane::ChartSpec,
+    dataset: &ChartDataset,
+    layout: &ComputedChartLayout,
+    pane: &crate::pane::PaneRects,
+    cursor_px: [f32; 2],
+    target_x: f64,
+) -> Option<HoverHit> {
     for s in &spec.series {
         if s.pane != pane.id || !s.visibility.is_visible() {
             continue;
@@ -190,35 +217,57 @@ fn hit_test_item_or_axis(
             dataset.get(s.id),
             pane.axes.iter().find(|a| a.id == s.y_axis),
         ) {
-            let val_px = if layout.orientation.is_horizontal() {
-                cursor_px[0]
-            } else {
-                cursor_px[1]
-            };
-            let target_y = ax.scale.from_px(val_px, ax.y_range);
-            let col = target_x
-                .round()
-                .clamp(0.0, grid.cols.saturating_sub(1) as f64) as usize;
-            let row = target_y
-                .round()
-                .clamp(0.0, grid.rows.saturating_sub(1) as f64) as usize;
-            let cell_idx = row * grid.cols.max(1) + col;
-            let val = grid.values.get(cell_idx).copied().unwrap_or(0.0);
-            return Some(HoverHit {
-                pane: pane.id,
-                series: s.id,
-                index: cell_idx,
-                x_value: col as f64,
-                y_value: val,
-                anchor_px: screen_anchor_for(
-                    layout,
-                    layout.x_scale.to_px(col as f64, layout.x_range),
-                    ax.scale.to_px(row as f64, ax.y_range),
-                ),
-            });
+            if let Some(hm) =
+                sample_heatmap_2d_hit(grid, s.id, (layout, pane, ax), (cursor_px, target_x))
+            {
+                return Some(hm);
+            }
         }
     }
-    hit_test_nearest_point(spec, dataset, layout, pane, cursor_px)
+    None
+}
+
+fn sample_heatmap_2d_hit(
+    grid: &crate::data::HeatmapGrid,
+    series_id: SeriesId,
+    (layout, pane, ax): (
+        &ComputedChartLayout,
+        &crate::pane::PaneRects,
+        &crate::pane::ResolvedAxisLayout,
+    ),
+    (cursor_px, target_x): ([f32; 2], f64),
+) -> Option<HoverHit> {
+    if grid.rows == 0 || grid.cols == 0 || grid.values.is_empty() {
+        return None;
+    }
+    let val_px = if layout.orientation.is_horizontal() {
+        cursor_px[0]
+    } else {
+        cursor_px[1]
+    };
+    let target_y = ax.scale.from_px(val_px, ax.y_range);
+    let col = target_x
+        .round()
+        .clamp(0.0, grid.cols.saturating_sub(1) as f64) as usize;
+    let row = target_y
+        .round()
+        .clamp(0.0, grid.rows.saturating_sub(1) as f64) as usize;
+    let cell_idx = row * grid.cols.max(1) + col;
+    let val = grid.values.get(cell_idx).copied().unwrap_or(0.0);
+    Some(HoverHit {
+        pane: pane.id,
+        series: series_id,
+        index: cell_idx,
+        x_value: col as f64,
+        y_value: val,
+        anchor_px: screen_anchor_for(
+            layout,
+            layout
+                .x_scale
+                .to_px(col as f64, layout.domain_range_for_pane(pane)),
+            ax.scale.to_px(row as f64, ax.y_range),
+        ),
+    })
 }
 
 fn hit_test_non_cartesian(

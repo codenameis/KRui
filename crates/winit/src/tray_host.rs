@@ -1,7 +1,7 @@
 //! OS tray icon lifecycle, `tray-icon`/`muda` native menu builder, and [`WindowCommand`] executor.
 
+use crate::frame_pacing::{KruiWinitEvent, WindowEventHooks};
 use crate::tray::{TrayConfig, TrayMenuItem, WindowCommand};
-use crate::window_helpers::{KruiWinitEvent, WindowEventHooks};
 use crate::window_loop::host::{ActiveTrayHost, StandardWindowHost, WindowVisibility};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 
@@ -29,7 +29,7 @@ pub fn build_native_menu(items: &[TrayMenuItem]) -> Menu {
     let menu = Menu::new();
     for item in items {
         if let Some(built) = build_menu_entry(item) {
-            let _ = menu.append(&*built);
+            drop(menu.append(&*built));
         }
     }
     menu
@@ -65,7 +65,7 @@ fn build_menu_entry(item: &TrayMenuItem) -> Option<Box<dyn IsMenuItem>> {
             let sub = Submenu::new(label, *enabled);
             for child in items {
                 if let Some(built) = build_menu_entry(child) {
-                    let _ = sub.append(&*built);
+                    drop(sub.append(&*built));
                 }
             }
             Some(Box::new(sub))
@@ -80,13 +80,13 @@ pub(crate) fn install_tray_event_forwarders(proxy: &EventLoopProxy<KruiWinitEven
         let menu_proxy = proxy.clone();
         MenuEvent::set_event_handler(Some(move |ev: MenuEvent| {
             if let Ok(id) = ev.id.as_ref().parse::<u32>() {
-                let _ = menu_proxy.send_event(KruiWinitEvent::Tray(TrayEvent::MenuSelected(id)));
+                drop(menu_proxy.send_event(KruiWinitEvent::Tray(TrayEvent::MenuSelected(id))));
             }
         }));
         let icon_proxy = proxy.clone();
         TrayIconEvent::set_event_handler(Some(move |ev: TrayIconEvent| {
             if let Some(mapped) = map_tray_icon_event(ev) {
-                let _ = icon_proxy.send_event(KruiWinitEvent::Tray(mapped));
+                drop(icon_proxy.send_event(KruiWinitEvent::Tray(mapped)));
             }
         }));
     }
@@ -150,7 +150,7 @@ impl ActiveTrayHost {
 
     pub(crate) fn set_tooltip(&self, tooltip: &str) {
         #[cfg(feature = "tray")]
-        let _ = self.tray.set_tooltip(Some(tooltip));
+        drop(self.tray.set_tooltip(Some(tooltip)));
         #[cfg(not(feature = "tray"))]
         let _ = tooltip;
     }

@@ -19,12 +19,24 @@ pub fn convert_rgba8_to_rgb565_le_dithered(
     if rect.is_empty() {
         return 0;
     }
-    let px_count = (rect.width as usize).saturating_mul(rect.height as usize);
-    let required_bytes = px_count.saturating_mul(2);
+    let Some(px_count) = (rect.width as usize).checked_mul(rect.height as usize) else {
+        return 0;
+    };
+    let Some(required_bytes) = px_count.checked_mul(2) else {
+        return 0;
+    };
     if out_rgb565_le.len() < required_bytes {
         return 0;
     }
-    let fb_stride = fb_width as usize * 4;
+    let Some(fb_stride) = (fb_width as usize).checked_mul(4) else {
+        return 0;
+    };
+    let Some(fb_bytes) = fb_stride.checked_mul(fb_height as usize) else {
+        return 0;
+    };
+    if rgba_pm.len() < fb_bytes {
+        return 0;
+    }
     let mut dst_idx = 0_usize;
 
     for y in rect.y..rect.bottom() {

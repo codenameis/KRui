@@ -150,6 +150,13 @@ impl<T: 'static> AsyncWatch<T> {
         self.value.is_alive()
     }
 
+    /// Borrows the current value if alive, returning `None` after disposal.
+    pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Option<R> {
+        self.value.try_with(f)
+    }
+}
+
+impl<T: Default + 'static> AsyncWatch<T> {
     /// Borrows the current value via `f` and subscribes the active `Computed` or `Effect`.
     pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
         self.value.with(f)
@@ -159,14 +166,16 @@ impl<T: 'static> AsyncWatch<T> {
     pub fn with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> R {
         self.value.with_untracked(f)
     }
-
-    /// Borrows the current value if alive, returning `None` after disposal.
-    pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Option<R> {
-        self.value.try_with(f)
-    }
 }
 
 impl<T: Clone + 'static> AsyncWatch<T> {
+    /// Returns `Some(value)` if alive, or `None` after disposal.
+    pub fn try_get(self) -> Option<T> {
+        self.value.try_get()
+    }
+}
+
+impl<T: Clone + Default + 'static> AsyncWatch<T> {
     /// Clones and returns the latest value, subscribing the active `Computed` or `Effect`.
     pub fn get(self) -> T {
         self.value.get()
@@ -175,11 +184,6 @@ impl<T: Clone + 'static> AsyncWatch<T> {
     /// Clones and returns the latest value without subscribing.
     pub fn get_untracked(self) -> T {
         self.value.get_untracked()
-    }
-
-    /// Returns `Some(value)` if alive, or `None` after disposal.
-    pub fn try_get(self) -> Option<T> {
-        self.value.try_get()
     }
 }
 
@@ -196,7 +200,10 @@ fn start_watch_stream<T: MaybeSend + 'static>(
     let mb_bg = Arc::clone(&mailbox);
     let alive_bg = Arc::clone(&stream_alive);
     let slot_bg = slot.clone();
-    let join = crate::tokio_bridge::tokio_handle().spawn(async move {
+    let Ok(handle) = crate::tokio_bridge::try_tokio_handle() else {
+        return;
+    };
+    let join = handle.spawn(async move {
         let _alive_guard = AliveFlagGuard(alive_bg);
         let mut pinned = stream;
         while let Some(item) = NextStreamItem(&mut pinned).await {
@@ -402,7 +409,7 @@ fn poll_local_watch_stream<T: 'static>(
 ) -> (bool, bool) {
     let owner_scope = slot.owner_scope();
     if slot.is_disposed() || !is_scope_alive(owner_scope) {
-        let _ = local_stream.borrow_mut().take();
+        drop(local_stream.borrow_mut().take());
         stream_alive.store(false, Ordering::Release);
         return (false, false);
     }

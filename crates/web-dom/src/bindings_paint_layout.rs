@@ -7,7 +7,7 @@ use krui_style::{Dimension, Edges, LayoutStyle, PaintStyle};
 
 impl WebDomTree {
     /// Reactively binds a `PaintStyle` slot directly to a [`Signal`].
-    pub fn bind_paint<T: Copy + 'static>(
+    pub fn bind_paint<T: Copy + Default + 'static>(
         &mut self,
         id: DomNodeId,
         sig: Signal<T>,
@@ -24,8 +24,11 @@ impl WebDomTree {
         apply: fn(&mut PaintStyle, T),
     ) {
         let tree = self.clone();
-        let _ = Effect::new(move || {
+        let eff = Effect::new(move || {
             let val = eval();
+            if !tree.has_node(id) {
+                return;
+            }
             let mut ps = PaintStyle::default();
             apply(&mut ps, val);
             let mut guard = tree.inner.borrow_mut();
@@ -39,45 +42,52 @@ impl WebDomTree {
                 .backend
                 .set_style_property(id, "opacity", &format!("{:.4}", ps.opacity));
         });
+        self.track_node_effect(id, eff);
     }
 
     /// Reactively binds CSS `translate` X coordinate without resetting Y.
     pub fn bind_paint_translate_x(&mut self, id: DomNodeId, sig: Signal<f32>) {
         let tree = self.clone();
-        let _ = Effect::new(move || update_translate_axis(&tree, id, 0, sig.get()));
+        let eff = Effect::new(move || update_translate_axis(&tree, id, 0, sig.get()));
+        self.track_node_effect(id, eff);
     }
 
     /// Reactively binds CSS `translate` Y coordinate without resetting X/Z.
     pub fn bind_paint_translate_y(&mut self, id: DomNodeId, sig: Signal<f32>) {
         let tree = self.clone();
-        let _ = Effect::new(move || update_translate_axis(&tree, id, 1, sig.get()));
+        let eff = Effect::new(move || update_translate_axis(&tree, id, 1, sig.get()));
+        self.track_node_effect(id, eff);
     }
 
     /// Reactively binds CSS `translate` Z coordinate without resetting X/Y.
     pub fn bind_paint_translate_z(&mut self, id: DomNodeId, sig: Signal<f32>) {
         let tree = self.clone();
-        let _ = Effect::new(move || update_translate_axis(&tree, id, 2, sig.get()));
+        let eff = Effect::new(move || update_translate_axis(&tree, id, 2, sig.get()));
+        self.track_node_effect(id, eff);
     }
 
     /// Reactively binds CSS `scale` X axis without resetting Y.
     pub fn bind_paint_scale_x(&mut self, id: DomNodeId, sig: Signal<f32>) {
         let tree = self.clone();
-        let _ = Effect::new(move || update_scale_axes(&tree, id, Some(sig.get()), None));
+        let eff = Effect::new(move || update_scale_axes(&tree, id, Some(sig.get()), None));
+        self.track_node_effect(id, eff);
     }
 
     /// Reactively binds CSS `scale` Y axis without resetting X.
     pub fn bind_paint_scale_y(&mut self, id: DomNodeId, sig: Signal<f32>) {
         let tree = self.clone();
-        let _ = Effect::new(move || update_scale_axes(&tree, id, None, Some(sig.get())));
+        let eff = Effect::new(move || update_scale_axes(&tree, id, None, Some(sig.get())));
+        self.track_node_effect(id, eff);
     }
 
     /// Reactively binds uniform CSS `scale`.
     pub fn bind_paint_scale_uniform(&mut self, id: DomNodeId, sig: Signal<f32>) {
         let tree = self.clone();
-        let _ = Effect::new(move || {
+        let eff = Effect::new(move || {
             let v = sig.get();
             update_scale_axes(&tree, id, Some(v), Some(v));
         });
+        self.track_node_effect(id, eff);
     }
 
     /// Reactively binds CSS `rotate`.
@@ -93,8 +103,11 @@ impl WebDomTree {
     /// Reactively binds a composite [`FastPathTransform`] onto CSS `transform`.
     pub fn bind_paint_fast_transform(&mut self, id: DomNodeId, sig: Signal<FastPathTransform>) {
         let tree = self.clone();
-        let _ = Effect::new(move || {
+        let eff = Effect::new(move || {
             let t = sig.get();
+            if !tree.has_node(id) {
+                return;
+            }
             let css = format!(
                 "translate({:.3}px, {:.3}px) rotate({:.3}deg) scale({:.4}, {:.4})",
                 t.translate_x, t.translate_y, t.rotate_deg, t.scale_x, t.scale_y
@@ -102,6 +115,7 @@ impl WebDomTree {
             let mut guard = tree.inner.borrow_mut();
             guard.backend.set_style_property(id, "transform", &css);
         });
+        self.track_node_effect(id, eff);
     }
 
     /// Reactively applies scalar layout style mutations onto browser inline CSS properties.
@@ -112,12 +126,16 @@ impl WebDomTree {
         mutate: fn(&mut LayoutStyle, f32),
     ) {
         let tree = self.clone();
-        let _ = Effect::new(move || {
+        let eff = Effect::new(move || {
             let val = eval();
+            if !tree.has_node(id) {
+                return;
+            }
             let mut ls = LayoutStyle::default();
             mutate(&mut ls, val);
             apply_layout_diff_to_css(&tree, id, &ls);
         });
+        self.track_node_effect(id, eff);
     }
 
     /// Reactively binds `width: {v}px`.
@@ -173,13 +191,17 @@ impl WebDomTree {
         val_fn: impl Fn() -> f32 + 'static,
     ) {
         let tree = self.clone();
-        let _ = Effect::new(move || {
+        let eff = Effect::new(move || {
             let v = val_fn();
+            if !tree.has_node(id) {
+                return;
+            }
             tree.inner
                 .borrow_mut()
                 .backend
                 .set_style_property(id, prop, &fmt(v));
         });
+        self.track_node_effect(id, eff);
     }
 }
 

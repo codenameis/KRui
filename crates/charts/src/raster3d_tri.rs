@@ -28,7 +28,11 @@ impl RasterBuffer3d {
                 if cov_mask != 0 {
                     let idx = (py as usize) * w + (px as usize);
                     self.raster_tri_pixel(
-                        idx, edges, cov_mask, &setup, opts, dt_dxy, duv_dxy, normal_var,
+                        (idx, cov_mask),
+                        edges,
+                        &setup,
+                        opts,
+                        (dt_dxy, duv_dxy, normal_var),
                     );
                 }
                 edges[0] += setup.dx_step[0];
@@ -39,20 +43,13 @@ impl RasterBuffer3d {
         self.resolved = false;
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Hot inner pixel raster helper avoids heap struct construction per pixel"
-    )]
     fn raster_tri_pixel(
         &mut self,
-        idx: usize,
+        (idx, cov_mask): (usize, u8),
         edges: [f32; 3],
-        cov_mask: u8,
         setup: &TriSetup,
         opts: &TriShadeOpts<'_>,
-        dt_dxy: [f32; 2],
-        duv_dxy: [f32; 2],
-        normal_var: f32,
+        (dt_dxy, duv_dxy, normal_var): ([f32; 2], [f32; 2], f32),
     ) {
         let old_mask = self.sample_mask[idx];
         let d_base = idx * 4;
@@ -116,9 +113,16 @@ impl TriSetup {
             [v[1].screen[0] * sx, v[1].screen[1] * sy],
             [v[2].screen[0] * sx, v[2].screen[1] * sy],
         ];
+        if p.iter().any(|q| !q[0].is_finite() || !q[1].is_finite())
+            || v.iter().any(|vt| !vt.depth.is_finite())
+            || rw == 0
+            || rh == 0
+        {
+            return None;
+        }
         let mut area =
             (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]);
-        if area.abs() <= 1e-4 {
+        if !area.is_finite() || area.abs() <= 1e-4 {
             return None;
         }
         if area < 0.0 {
@@ -350,4 +354,35 @@ fn shade_tri_fragment(
         rgb = apply_bar_bevel(rgb, n_two, uv, duv_dxy);
     }
     [rgb[0], rgb[1], rgb[2], (opts.alpha * 255.0).round() as u8]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tri_setup_rejects_nan_vertices_and_visible_range_guards_nan() {
+        let nan_v = TriVert3d {
+            screen: [f32::NAN, 10.0],
+            depth: 1.0,
+            world: [0.0; 3],
+            normal: [0.0, 1.0, 0.0],
+            scalar: 0.0,
+            uv: [0.0; 2],
+            ao: 1.0,
+        };
+        let ok_v = TriVert3d {
+            screen: [10.0, 10.0],
+            ..nan_v
+        };
+        assert!(TriSetup::new([nan_v, ok_v, ok_v], 1600, 1000, (1.0, 1.0)).is_none());
+        assert_eq!(
+            crate::decimate::visible_index_range(&[0.0, f64::NAN, 2.0], 0.0, 2.0),
+            0..3
+        );
+        assert_eq!(
+            crate::decimate::visible_index_range(&[0.0, 1.0, 2.0], f64::NAN, 2.0),
+            0..0
+        );
+    }
 }

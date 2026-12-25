@@ -187,11 +187,16 @@ impl ViewTree {
                 )
             })
             .unwrap_or(false);
+        let ime = if !is_password && self.has_active_ime_preedit() {
+            crate::view_tree::ImeFocusMode::Composing
+        } else if !is_password && self.focused_ime_state().map(|s| s.enabled).unwrap_or(false) {
+            crate::view_tree::ImeFocusMode::EnabledIdle
+        } else {
+            crate::view_tree::ImeFocusMode::Disabled
+        };
         let focus_state = FocusState {
             is_input_focused: is_arrow_consuming_control,
-            has_ime_preedit: !is_password && self.has_active_ime_preedit(),
-            is_ime_enabled: !is_password
-                && self.focused_ime_state().map(|s| s.enabled).unwrap_or(false),
+            ime,
         };
         route_key_with_repeat(key_info, mods, &focus_state, repeat)
     }

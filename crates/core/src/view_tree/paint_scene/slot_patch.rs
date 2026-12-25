@@ -1,17 +1,16 @@
 //! `PaintSlot` incremental fast-patch table, scroll-shift safety eligibility, and slot patching.
 
+mod apply;
 mod reproject;
+pub(crate) use self::apply::record_scroll_slot_and_thumb;
+pub(super) use self::apply::try_fast_patch_nodes;
 
-use self::reproject::{
-    commit_fast_patch_entries, shift_paint_slots, shift_scroll_slots, try_prepare_slot_patch,
-    PreparedSlotPatch,
-};
+use self::reproject::{shift_paint_slots, shift_scroll_slots};
 use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::clip_shape::{ClipState, LocalClipLayer};
-use crate::view_tree::paint::{emit_scrollbar_thumb, NodePaintFrame};
 use crate::view_tree::paint_scene::damage_tracker::bounds_of_primitives_px;
-use crate::view_tree::stacking::StackEnv;
-use crate::view_tree::{NodeId, ViewTreeInner};
+use crate::view_tree::paint_scene::stacking_env::StackEnv;
+use crate::view_tree::NodeId;
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect, ScrollbarWidth};
 use std::collections::HashMap;
@@ -99,6 +98,55 @@ pub(crate) struct PaintSlotRecord<'a> {
     pub(crate) viewport: (u32, u32),
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ScrollBgFlags(u8);
+
+impl ScrollBgFlags {
+    const HAS_GRADIENT: u8 = 1 << 0;
+    const HAS_FILTER_OR_BLUR: u8 = 1 << 1;
+    const OPAQUE_SOLID_BG: u8 = 1 << 2;
+
+    pub(super) fn from_paint(p: &krui_style::PaintStyle, effective_opacity: f32) -> Self {
+        let has_grad = p.background_gradient.is_some()
+            || p.radial_gradient.is_some()
+            || p.conic_gradient.is_some();
+        let has_fb = p.backdrop_blur_px > 0.0 || !p.filter.is_identity();
+        let opaque_solid_bg = p.background_color.a == 255
+            && effective_opacity >= 0.999
+            && !has_grad
+            && !has_fb
+            && p.border_radius <= 0.0
+            && p.corner_radii == krui_style::CornerRadii::ZERO
+            && p.border_width <= 0.0
+            && p.box_shadow.is_none()
+            && p.secondary_shadow.is_none()
+            && p.shadow_stack.is_empty();
+        let mut bits = 0_u8;
+        if has_grad {
+            bits |= Self::HAS_GRADIENT;
+        }
+        if has_fb {
+            bits |= Self::HAS_FILTER_OR_BLUR;
+        }
+        if opaque_solid_bg {
+            bits |= Self::OPAQUE_SOLID_BG;
+        }
+        Self(bits)
+    }
+
+    pub(super) const fn has_gradient(self) -> bool {
+        (self.0 & Self::HAS_GRADIENT) != 0
+    }
+
+    pub(super) const fn has_filter_or_blur(self) -> bool {
+        (self.0 & Self::HAS_FILTER_OR_BLUR) != 0
+    }
+
+    pub(super) const fn opaque_solid_bg(self) -> bool {
+        (self.0 & Self::OPAQUE_SOLID_BG) != 0
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct ScrollContainerRecord {
     pub(crate) node_id: NodeId,
@@ -107,7 +155,7 @@ pub(crate) struct ScrollContainerRecord {
     pub(crate) world_rect: LayoutRect,
     pub(crate) affine: Affine2,
     pub(crate) opacity: f32,
-    pub(crate) flags: (bool, bool, bool),
+    pub(crate) bg_flags: ScrollBgFlags,
     pub(crate) prim_range: (usize, usize),
     pub(crate) scrollbar_width: ScrollbarWidth,
     pub(crate) scale: f32,
@@ -231,12 +279,15 @@ impl PaintSlotTable {
             world_rect,
             affine,
             opacity,
-            flags: (has_gradient, has_filter_or_blur, opaque_solid_bg),
+            bg_flags,
             prim_range,
             scrollbar_width,
             scale,
             viewport: vp,
         } = rec;
+        let has_gradient = bg_flags.has_gradient();
+        let has_filter_or_blur = bg_flags.has_filter_or_blur();
+        let opaque_solid_bg = bg_flags.opaque_solid_bg();
         let s = scale.clamp(1.0, 4.0);
         let phys_w = ((vp.0 as f32 * s).round() as u32).max(1);
         let phys_h = ((vp.1 as f32 * s).round() as u32).max(1);
@@ -291,111 +342,6 @@ impl PaintSlotTable {
     }
 }
 
-pub(crate) fn record_scroll_slot_and_thumb(
-    inner: &mut ViewTreeInner,
-    frame: &NodePaintFrame,
-    child_clip: ClipState,
-    local_clip: Option<LocalClipLayer>,
-    prim_start: usize,
-    scene: &mut PaintScene,
-) {
-    emit_scrollbar_thumb(
-        scene,
-        frame.world_rect,
-        frame.scroll.1 .1,
-        frame.scroll.2,
-        frame.clip,
-        frame.effective_transform,
-        frame.effective_opacity,
-        frame.layout.scrollbar_width,
-        frame.effective_paint.scrollbar_color,
-    );
-    let prim_end = scene.primitives.len();
-    let p = &frame.effective_paint;
-    let has_grad = p.background_gradient.is_some()
-        || p.radial_gradient.is_some()
-        || p.conic_gradient.is_some();
-    let has_fb = p.backdrop_blur_px > 0.0 || !p.filter.is_identity();
-    let opaque_solid_bg = p.background_color.a == 255
-        && frame.effective_opacity >= 0.999
-        && !has_grad
-        && !has_fb
-        && p.border_radius <= 0.0
-        && p.corner_radii == krui_style::CornerRadii::ZERO
-        && p.border_width <= 0.0
-        && p.box_shadow.is_none()
-        && p.secondary_shadow.is_none()
-        && p.shadow_stack.is_empty();
-    inner.dirty.record_scroll_container(ScrollContainerRecord {
-        node_id: frame.node_id,
-        next_clip: child_clip,
-        local_clip,
-        world_rect: frame.world_rect,
-        affine: frame.effective_transform,
-        opacity: frame.effective_opacity,
-        flags: (has_grad, has_fb, opaque_solid_bg),
-        prim_range: (prim_start, prim_end),
-        scrollbar_width: frame.layout.scrollbar_width,
-        scale: inner.style.scale_factor(),
-        viewport: (scene.width, scene.height),
-    });
-}
-
-pub(super) fn try_fast_patch_nodes(
-    inner: &mut ViewTreeInner,
-    scene: &mut PaintScene,
-    scale: f32,
-    phys_w: u32,
-    phys_h: u32,
-) -> Option<Vec<DamageRect>> {
-    let nodes = inner.dirty.take_dirty_paint_only_nodes();
-    if nodes.is_empty() {
-        inner.dirty.restore_dirty_paint_only_nodes(nodes);
-        return None;
-    }
-    let mut staged: Vec<PreparedSlotPatch> = Vec::with_capacity(nodes.len());
-    let mut dirty_rects: Vec<DamageRect> = Vec::with_capacity(nodes.len());
-    let mut scratch = inner
-        .dirty
-        .take_scratch_scene(scene.width, scene.height, scene.clear_color);
-    scratch.width = scene.width;
-    scratch.height = scene.height;
-    scratch.clear_color = scene.clear_color;
-    scratch.scale_factor = scene.scale_factor;
-
-    let mut ok = true;
-    for &vid in &nodes {
-        let Some(slot) = inner.dirty.paint_slot(vid) else {
-            ok = false;
-            break;
-        };
-        let Some(prepared) = try_prepare_slot_patch(
-            inner,
-            scene,
-            (vid, &slot),
-            &mut scratch,
-            (scale, phys_w, phys_h),
-        ) else {
-            ok = false;
-            break;
-        };
-        if !prepared.dirty_bounds.is_empty() {
-            dirty_rects.push(prepared.dirty_bounds);
-        }
-        staged.push(prepared);
-    }
-    inner.dirty.restore_scratch_scene(scratch);
-    inner.dirty.restore_dirty_paint_only_nodes(nodes);
-    if !ok {
-        return None;
-    }
-    if !commit_fast_patch_entries(inner, scene, staged, scale, (phys_w, phys_h)) {
-        return None;
-    }
-    crate::view_tree::paint_scene::damage_tracker::merge_damage_rects(&mut dirty_rects, 32);
-    Some(dirty_rects)
-}
-
 #[cfg(test)]
 mod tests {
     use crate::scene::PaintScene;
@@ -421,40 +367,28 @@ mod tests {
         let root = tree.create_compiled_node(
             None,
             "div",
-            None,
-            None,
+            crate::view_tree::ElementAttrs::default(),
             CompiledStyle::default(),
-            false,
-            false,
-            false,
-            false,
+            crate::view_tree::ElementRoleFlags::NONE,
         );
         let inp = tree.create_compiled_node(
             Some(root),
             "input",
-            None,
-            None,
+            crate::view_tree::ElementAttrs::default(),
             make_input_style(),
-            false,
-            true,
-            false,
-            false,
+            crate::view_tree::ElementRoleFlags::INPUT,
         );
         let sibling = tree.create_compiled_node(
             Some(root),
             "div",
-            None,
-            None,
+            crate::view_tree::ElementAttrs::default(),
             make_input_style(),
-            false,
-            false,
-            false,
-            false,
+            crate::view_tree::ElementRoleFlags::NONE,
         );
         let mut scene = PaintScene::new(400, 200, Color::TRANSPARENT);
-        let _ = tree.build_paint_scene_with_damage_into(400, 200, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 200, &mut scene));
         assert!(tree.set_focus_to_node(inp));
-        let _ = tree.build_paint_scene_with_damage_into(400, 200, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 200, &mut scene));
         tree.reset_perf_scene_stats();
 
         assert!(tree.ime_preedit("한", Some((0, 3))));
@@ -468,7 +402,7 @@ mod tests {
         assert!(tree.perf_scene_stats().slot_fast_patches >= 2);
 
         assert!(tree.ime_commit("한"));
-        let _ = tree.build_paint_scene_with_damage_into(400, 200, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 200, &mut scene));
         let before_sib = tree.perf_scene_stats().slot_fast_patches;
         {
             let mut inner = tree.inner.borrow_mut();
@@ -482,7 +416,7 @@ mod tests {
             }
             inner.mark_node_paint_only_dirty(sibling);
         }
-        let _ = tree.build_paint_scene_with_damage_into(400, 200, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(400, 200, &mut scene));
         assert!(tree.perf_scene_stats().slot_fast_patches > before_sib);
     }
 }

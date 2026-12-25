@@ -113,7 +113,7 @@ fn draw_polyline_batch(
         for &d in dash {
             arr.push(&wasm_bindgen::JsValue::from_f64(d as f64));
         }
-        let _ = ctx.set_line_dash(&arr);
+        drop(ctx.set_line_dash(&arr));
         ctx.set_line_dash_offset(dash_offset as f64);
     }
     ctx.set_line_width(line_width as f64);
@@ -134,7 +134,7 @@ fn draw_polyline_batch(
     }
     ctx.stroke();
     if !dash.is_empty() {
-        let _ = ctx.set_line_dash(&js_sys::Array::new());
+        drop(ctx.set_line_dash(&js_sys::Array::new()));
         ctx.set_line_dash_offset(0.0);
     }
 }
@@ -192,7 +192,7 @@ fn trace_marker_js(
     ctx.begin_path();
     match shape {
         CanvasMarkerShape::Circle | CanvasMarkerShape::Ring => {
-            let _ = ctx.arc(xf, yf, rf, 0.0, std::f64::consts::TAU);
+            drop(ctx.arc(xf, yf, rf, 0.0, std::f64::consts::TAU));
         }
         CanvasMarkerShape::Square => {
             ctx.rect(xf - rf, yf - rf, rf * 2.0, rf * 2.0);

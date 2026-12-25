@@ -33,7 +33,7 @@ pub(crate) fn build_js_canvas_gradient(
     for stop in grad.stops() {
         let mut c = stop.color;
         c.a = ((c.a as f32) * alpha.clamp(0.0, 1.0)).round() as u8;
-        let _ = g.add_color_stop(stop.offset, &color_css(c));
+        drop(g.add_color_stop(stop.offset, &color_css(c)));
     }
     Some(g)
 }

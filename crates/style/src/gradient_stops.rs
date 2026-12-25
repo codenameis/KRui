@@ -1,11 +1,11 @@
 //! Shared multi-stop gradient slices and CSS `conic-gradient(...)` style types.
 
+use crate::calc_len::{f32_canonical_bits, f32_eq_canonical, hash_mix, BoundedSliceInterner};
 use crate::color::Color;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{OnceLock, RwLock};
 
 /// Axis coordinate for a CSS `radial-gradient` or `background-position`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub enum RadialCoord {
     /// Percentage of the box dimension (`0.0..=100.0`).
     Percent(f32),
@@ -59,41 +59,50 @@ impl RadialCoord {
     }
 }
 
-/// Single normalized color stop inside a multi-stop or conic gradient (`0.0..=1.0`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
+/// Single color stop inside a multi-stop or conic gradient.
+#[derive(Clone, Copy, Debug)]
 pub struct GradientStop {
     /// Stop color in 8-bit sRGB.
     pub color: Color,
-    /// Normalized stop position along the gradient axis or angle span (`0.0..=1.0`).
+    /// Normalized stop position (`0.0..=1.0`) when `!is_px`, or raw logical pixels when `is_px`.
     pub position: f32,
+    /// `true` when `position` stores an unresolved pixel length to normalize against box span.
+    pub is_px: bool,
 }
 
-static GRADIENT_STOPS: OnceLock<RwLock<Vec<Arc<[GradientStop]>>>> = OnceLock::new();
+impl PartialEq for GradientStop {
+    fn eq(&self, other: &Self) -> bool {
+        self.color == other.color
+            && self.is_px == other.is_px
+            && f32_eq_canonical(self.position, other.position)
+    }
+}
+impl Eq for GradientStop {}
 
-fn stops_store() -> &'static RwLock<Vec<Arc<[GradientStop]>>> {
-    GRADIENT_STOPS.get_or_init(|| RwLock::new(Vec::new()))
+static GRADIENT_STOPS: OnceLock<RwLock<BoundedSliceInterner<GradientStop>>> = OnceLock::new();
+
+fn stops_store() -> &'static RwLock<BoundedSliceInterner<GradientStop>> {
+    GRADIENT_STOPS.get_or_init(|| RwLock::new(BoundedSliceInterner::default()))
+}
+
+fn hash_stops(stops: &[GradientStop]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    hash_mix(&mut h, stops.len() as u64);
+    for s in stops {
+        let packed = u32::from_le_bytes([s.color.r, s.color.g, s.color.b, s.color.a]);
+        hash_mix(&mut h, packed as u64);
+        hash_mix(&mut h, f32_canonical_bits(s.position) as u64);
+        hash_mix(&mut h, u64::from(s.is_px));
+    }
+    h
 }
 
 fn intern_gradient_stops(stops: Vec<GradientStop>) -> u32 {
-    if let Ok(read) = stops_store().read() {
-        for (idx, existing) in read.iter().enumerate() {
-            if existing.as_ref() == stops.as_slice() {
-                return idx as u32;
-            }
-        }
-    }
+    let key_hash = hash_stops(&stops);
     let mut write = stops_store()
         .write()
         .unwrap_or_else(|poison| poison.into_inner());
-    for (idx, existing) in write.iter().enumerate() {
-        if existing.as_ref() == stops.as_slice() {
-            return idx as u32;
-        }
-    }
-    let idx = write.len() as u32;
-    write.push(Arc::from(stops));
-    idx
+    write.intern_with(stops, key_hash, |a, b| a == b)
 }
 
 /// `Copy` + `const`-constructible handle to ordered multi-stop gradient colors.
@@ -135,10 +144,7 @@ impl GradientStopsRef {
             Self::Empty => f(&[]),
             Self::Static(s) => f(s),
             Self::Interned(idx) => {
-                let arc = stops_store()
-                    .read()
-                    .ok()
-                    .and_then(|vec| vec.get(idx as usize).cloned());
+                let arc = stops_store().read().ok().and_then(|s| s.get(idx));
                 match arc {
                     Some(a) => f(&a),
                     None => f(&[]),
@@ -147,17 +153,52 @@ impl GradientStopsRef {
         }
     }
 
+    /// Resolves any pixel-unit stops against `span_px` (zero-alloc no-op when all stops are normalized).
+    pub fn resolve_for_span(self, span_px: f32) -> (Self, Option<[f32; 3]>) {
+        if self.is_empty() {
+            return (self, None);
+        }
+        let denom = if span_px.is_finite() {
+            span_px.max(1.0)
+        } else {
+            1.0
+        };
+        let (has_px, resolved_vec) = self.with_stops(|stops| {
+            if !stops.iter().any(|s| s.is_px) {
+                return (false, Vec::new());
+            }
+            let norm: Vec<GradientStop> = stops
+                .iter()
+                .map(|s| GradientStop {
+                    color: s.color,
+                    position: if s.is_px {
+                        (s.position / denom).clamp(0.0, 1.0)
+                    } else {
+                        s.position.clamp(0.0, 1.0)
+                    },
+                    is_px: false,
+                })
+                .collect();
+            (true, norm)
+        });
+        if !has_px {
+            return (self, None);
+        }
+        let first = resolved_vec.first().map_or(0.0, |s| s.position);
+        let last = resolved_vec.last().map_or(1.0, |s| s.position);
+        let mid = if resolved_vec.len() == 3 {
+            resolved_vec[1].position
+        } else if resolved_vec.len() > 3 && resolved_vec.len() % 2 == 1 {
+            resolved_vec[resolved_vec.len() / 2].position
+        } else {
+            0.5
+        };
+        (Self::from_stops(&resolved_vec), Some([first, mid, last]))
+    }
+
     /// Returns a fast deterministic 64-bit content hash for GPU LUT caching.
     pub fn cache_key(self) -> u64 {
-        self.with_stops(|stops| {
-            let mut h = 0xcbf2_9ce4_8422_2325_u64 ^ (stops.len() as u64);
-            for s in stops {
-                let packed = u32::from_le_bytes([s.color.r, s.color.g, s.color.b, s.color.a]);
-                h = (h ^ packed as u64).wrapping_mul(0x0100_0000_01b3);
-                h = (h ^ s.position.to_bits() as u64).wrapping_mul(0x0100_0000_01b3);
-            }
-            h
-        })
+        self.with_stops(hash_stops)
     }
 }
 
@@ -175,21 +216,6 @@ impl PartialEq for GradientStopsRef {
     }
 }
 impl Eq for GradientStopsRef {}
-
-#[cfg(feature = "preview")]
-impl serde::Serialize for GradientStopsRef {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        self.with_stops(|stops| stops.serialize(s))
-    }
-}
-
-#[cfg(feature = "preview")]
-impl<'de> serde::Deserialize<'de> for GradientStopsRef {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let stops = Vec::<GradientStop>::deserialize(d)?;
-        Ok(Self::from_stops(&stops))
-    }
-}
 
 /// Evaluates normalized stop offset `t` (`0.0..=1.0`) in premultiplied RGBA `[0..1; 4]`.
 pub fn sample_premul_rgba(stops: &[GradientStop], t: f32) -> [f32; 4] {
@@ -250,7 +276,6 @@ pub fn rasterize_lut_rgba8(stops: &[GradientStop], width: usize, max_pos: f32) -
 
 /// CSS `conic-gradient(...)` specification with pointer-bound center coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "preview", derive(serde::Serialize, serde::Deserialize))]
 pub struct ConicGradient {
     /// Starting angle in degrees clockwise from 12 o'clock (`from <angle>`).
     pub from_angle_deg: f32,

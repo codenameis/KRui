@@ -1,27 +1,24 @@
 //! Interactive form controls (`<label>`, `<input type="checkbox|radio|range">`, `:checked`, `:invalid`).
 
 mod range_math;
-use range_math::{
-    emit_combo_chevron, emit_slider_primitives, push_indicator_rect, quantize_range_value,
-    IndicatorLayer, RANGE_DEFAULT_MAX, RANGE_DEFAULT_STEP,
-};
 pub(crate) use range_math::{
     format_range_value, parse_and_clamp_range_value, sanitize_range_bounds, CheckedCallback,
-    ControlActivationCallbacks, StringValCallback, CHECKABLE_DEFAULT_SIZE_PX,
+    ControlActivationCallbacks, IndicatorLayer, StringValCallback, CHECKABLE_DEFAULT_SIZE_PX,
     SLIDER_DEFAULT_HEIGHT_PX, SLIDER_DEFAULT_MIN_WIDTH_PX,
 };
+use range_math::{quantize_range_value, RANGE_DEFAULT_MAX, RANGE_DEFAULT_STEP};
 
-use crate::scene::{CanvasContext2D, DrawPrimitive, PaintScene};
-use crate::view_tree::clip_shape::ClipState;
-use crate::view_tree::content_box::content_box_rect;
 use crate::view_tree::focus_pointer::{transition_focus, FocusTransitionCallbacks};
 use crate::view_tree::form_submit::{refresh_control_validity_if_needed, step_select_option};
 use crate::view_tree::select_popup::{activate_select_keyboard, step_open_select_popup};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_layout::LayoutRect;
-use krui_style::{Affine2, Color, DisplayMode, LayoutStyle, PaintStyle};
-use std::sync::Arc;
+use krui_style::DisplayMode;
+
+mod handlers;
+pub(crate) use handlers::{
+    apply_slider_pointer_at, emit_control_indicator_primitives, ControlIndicatorCtx,
+};
 
 /// Resolves the target control `NodeId` associated with a `<label>` node (via `for="..."` or first focusable descendant).
 pub(crate) fn resolve_label_target_node(inner: &ViewTreeInner, label_id: NodeId) -> Option<NodeId> {
@@ -87,7 +84,10 @@ fn collect_radio_peers_recursive(
     let Some(n) = inner.node(node_id) else {
         return;
     };
-    if n.is_anchor() || n.style.layout.display == DisplayMode::None {
+    if n.is_anchor()
+        || n.style.layout.display == DisplayMode::None
+        || crate::view_tree::controls::semantics::is_node_semantically_hidden(inner, node_id)
+    {
         return;
     }
     if n.role == SemanticRole::RadioButton {
@@ -202,7 +202,7 @@ fn activate_radio_node(
     })
 }
 
-fn extract_input_change_cbs(
+pub(super) fn extract_input_change_cbs(
     inner: &ViewTreeInner,
     nid: NodeId,
     val_str: &str,
@@ -299,232 +299,16 @@ fn step_radio_group_focus(
     Some(act)
 }
 
-pub(crate) fn apply_slider_pointer_at(
-    inner: &mut ViewTreeInner,
-    nid: NodeId,
-    lx: f32,
-    local_rect: LayoutRect,
-) -> Option<ControlActivationCallbacks> {
-    if !lx.is_finite() {
-        return None;
-    }
-    let bounds = sanitize_range_bounds(inner.control(nid).map(|c| c.range_bounds).unwrap_or((
-        0.0,
-        RANGE_DEFAULT_MAX,
-        RANGE_DEFAULT_STEP,
-    )));
-    let next_str = {
-        let node = inner.node_mut(nid)?;
-        if node.is_disabled() || node.role != SemanticRole::Slider {
-            return None;
-        }
-        let pad_l = node.style.layout.padding.left.min(local_rect.width * 0.25);
-        let pad_r = node.style.layout.padding.right.min(local_rect.width * 0.25);
-        let track_x = local_rect.x + pad_l;
-        let track_w = (local_rect.width - pad_l - pad_r).max(1.0);
-        let ratio = ((lx - track_x) / track_w).clamp(0.0, 1.0);
-        let (min, max, step) = bounds;
-        let next = quantize_range_value(min + ratio * (max - min), (min, max, step));
-        let formatted = format_range_value(next);
-        if node.text == formatted {
-            return Some(ControlActivationCallbacks::default());
-        }
-        node.text = formatted.clone();
-        formatted
-    };
-    if let Some(ed) = inner.dom.text_edit_mut(nid) {
-        ed.committed_value_on_focus = next_str.clone();
-    }
-    let (input_cb, change_cb) = extract_input_change_cbs(inner, nid, &next_str);
-    inner.mark_dirty();
-    Some(ControlActivationCallbacks {
-        focus_cbs: FocusTransitionCallbacks::default(),
-        checked_cbs: Vec::new(),
-        input_cb,
-        change_cb,
-    })
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
-pub(crate) fn emit_control_indicator_primitives(
-    inner: &ViewTreeInner,
-    node_id: NodeId,
-    world_rect: LayoutRect,
-    layout: &LayoutStyle,
-    clip: ClipState,
-    tf: Affine2,
-    op: f32,
-    paint: &PaintStyle,
-    scene: &mut PaintScene,
-) {
-    if paint.appearance_none {
-        return;
-    }
-    let Some(node) = inner.node(node_id) else {
-        return;
-    };
-    let cb = content_box_rect(world_rect, layout);
-    let has_checked_bg = paint.background_color.a > 0;
-    match node.role {
-        SemanticRole::Checkbox if node.is_checked() => {
-            let layer = IndicatorLayer {
-                clip,
-                transform: tf,
-                opacity: op,
-            };
-            let mark_color = if paint.author_accent_color || !has_checked_bg {
-                push_indicator_rect(
-                    scene,
-                    world_rect,
-                    layer,
-                    paint.resolve_accent_color(),
-                    paint.effective_corner_radii().max_radius(),
-                );
-                paint.resolve_accent_foreground()
-            } else {
-                paint.text_color
-            };
-            emit_checkbox_indicator(world_rect, cb, layer, mark_color, scene);
-        }
-        SemanticRole::RadioButton if node.is_checked() => {
-            emit_radio_indicator(world_rect, cb, has_checked_bg, clip, tf, op, paint, scene);
-        }
-        SemanticRole::Slider => {
-            let bounds = inner
-                .control(node_id)
-                .map_or((0.0, RANGE_DEFAULT_MAX, RANGE_DEFAULT_STEP), |c| {
-                    c.range_bounds
-                });
-            emit_slider_primitives(&node.text, bounds, world_rect, clip, tf, op, paint, scene);
-        }
-        SemanticRole::ComboBox => {
-            emit_combo_chevron(world_rect, clip, tf, op, paint.text_color, scene);
-        }
-        _ => emit_progress_indicator(inner, node_id, cb, clip, tf, op, paint, scene),
-    }
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
-fn emit_radio_indicator(
-    world_rect: LayoutRect,
-    cb: LayoutRect,
-    has_checked_bg: bool,
-    clip: ClipState,
-    tf: Affine2,
-    op: f32,
-    paint: &PaintStyle,
-    scene: &mut PaintScene,
-) {
-    let diam = (cb.width.min(cb.height) * 0.78).max(2.0);
-    let rect = LayoutRect {
-        x: cb.x + (cb.width - diam) * 0.5,
-        y: cb.y + (cb.height - diam) * 0.5,
-        width: diam,
-        height: diam,
-    };
-    let layer = IndicatorLayer {
-        clip,
-        transform: tf,
-        opacity: op,
-    };
-    let dot_color = if has_checked_bg && paint.author_accent_color {
-        push_indicator_rect(
-            scene,
-            world_rect,
-            layer,
-            paint.resolve_accent_color(),
-            paint.effective_corner_radii().max_radius(),
-        );
-        paint.resolve_accent_foreground()
-    } else if !has_checked_bg || paint.author_accent_color {
-        paint.resolve_accent_color()
-    } else {
-        paint.text_color
-    };
-    push_indicator_rect(scene, rect, layer, dot_color, diam * 0.5);
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
-fn emit_progress_indicator(
-    inner: &ViewTreeInner,
-    node_id: NodeId,
-    cb: LayoutRect,
-    clip: ClipState,
-    tf: Affine2,
-    op: f32,
-    paint: &PaintStyle,
-    scene: &mut PaintScene,
-) {
-    if let Some(ratio) = crate::view_tree::semantics::progress_fill_ratio(inner, node_id) {
-        let fill_w = cb.width * ratio;
-        if fill_w > 0.5 {
-            let fill_rect = LayoutRect {
-                width: fill_w,
-                ..cb
-            };
-            push_indicator_rect(
-                scene,
-                fill_rect,
-                IndicatorLayer {
-                    clip,
-                    transform: tf,
-                    opacity: op,
-                },
-                paint.resolve_accent_color(),
-                paint.effective_corner_radii().max_radius(),
-            );
-        }
-    }
-}
-
-fn emit_checkbox_indicator(
-    world_rect: LayoutRect,
-    cb: LayoutRect,
-    layer: IndicatorLayer,
-    color: Color,
-    scene: &mut PaintScene,
-) {
-    let IndicatorLayer {
-        clip,
-        transform: tf,
-        opacity: op,
-    } = layer;
-    let (w, h) = (world_rect.width, world_rect.height);
-    let (ox, oy) = (cb.x - world_rect.x, cb.y - world_rect.y);
-    let (cw, ch) = (cb.width.max(2.0), cb.height.max(2.0));
-    let mut ctx = CanvasContext2D::with_size(w, h);
-    ctx.set_line_cap(crate::scene::CanvasLineCap::Round);
-    ctx.set_line_join(crate::scene::CanvasLineJoin::Round);
-    ctx.begin_path();
-    ctx.move_to(ox + cw * 0.14, oy + ch * 0.52);
-    ctx.line_to(ox + cw * 0.40, oy + ch * 0.78);
-    ctx.line_to(ox + cw * 0.86, oy + ch * 0.22);
-    ctx.stroke_path((cw.min(ch) * 0.16).max(1.5), color);
-    scene.primitives.push(DrawPrimitive::CanvasBatch {
-        viewport: world_rect,
-        clip: clip.rect,
-        clip_radius: clip.max_radius(),
-        clip_radii: clip.radii,
-        transform: tf,
-        opacity: op,
-        commands: Arc::from(ctx.into_commands()),
-    });
-}
-
 #[cfg(test)]
 mod tests {
+    use super::range_math::{emit_slider_primitives, SliderEmitSpec};
     use super::*;
+    use crate::scene::{DrawPrimitive, PaintScene};
+    use crate::view_tree::clip_shape::ClipState;
     use crate::view_tree::ViewTree;
-    use krui_style::CompiledStyle;
+    use krui_layout::LayoutRect;
+    use krui_style::{Affine2, CompiledStyle};
+    use krui_style::{Color, PaintStyle};
 
     #[test]
     fn slider_non_finite_bounds_stay_consistent_between_quantize_and_paint() {
@@ -539,13 +323,17 @@ mod tests {
             height: 24.0,
         };
         emit_slider_primitives(
-            "50",
-            (f32::NAN, f32::INFINITY, f32::NAN),
-            rect,
-            ClipState::NONE,
-            Affine2::IDENTITY,
-            1.0,
-            &PaintStyle::default(),
+            SliderEmitSpec {
+                text: "50",
+                bounds: (f32::NAN, f32::INFINITY, f32::NAN),
+                world_rect: rect,
+                layer: IndicatorLayer {
+                    clip: ClipState::NONE,
+                    transform: Affine2::IDENTITY,
+                    opacity: 1.0,
+                },
+                paint: &PaintStyle::default(),
+            },
             &mut scene,
         );
         assert_eq!(scene.primitives.len(), 3);
@@ -559,13 +347,9 @@ mod tests {
         let nid = tree.create_compiled_node(
             None,
             "input",
-            None,
-            None,
+            crate::view_tree::ElementAttrs::default(),
             CompiledStyle::default(),
-            false,
-            false,
-            false,
-            false,
+            crate::view_tree::ElementRoleFlags::NONE,
         );
         tree.inner.borrow_mut().node_mut(nid).unwrap().text = "50".to_string();
         tree.set_range_bounds(nid, f32::NEG_INFINITY, f32::NAN, f32::NAN);

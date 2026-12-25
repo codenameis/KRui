@@ -85,16 +85,15 @@ fn apply_misc_paint_prop(
         }),
         "appearance" | "-webkit-appearance" => {
             if v.eq_ignore_ascii_case("none") {
-                style.paint.appearance_none = true;
+                style.paint.flags.set_appearance_none(true);
                 true
             } else if v.eq_ignore_ascii_case("auto") {
-                style.paint.appearance_none = false;
+                style.paint.flags.set_appearance_none(false);
                 true
             } else {
                 false
             }
         }
-        "mix-blend-mode" | "isolation" | "fill" | "stroke" | "stroke-width" => true,
         _ => apply_control_color_prop(name, v, color_ctx, style),
     }
 }
@@ -113,7 +112,7 @@ fn apply_control_color_prop(
                 true
             } else if let Some(c) = parse_color_with_ctx(v, color_ctx) {
                 style.paint.accent_color = Some(c);
-                style.paint.author_accent_color = true;
+                style.paint.flags.set_author_accent_color(true);
                 style.inherited.text.accent_color = Some(Some(c));
                 style.inherited.text.author_accent_color = Some(true);
                 true
@@ -124,18 +123,19 @@ fn apply_control_color_prop(
         "caret-color" => {
             if v.eq_ignore_ascii_case("auto") {
                 style.paint.caret_color = None;
-                style.paint.caret_uses_current_color = false;
+                style.paint.flags.set_caret_uses_current_color(false);
                 style.inherited.text.caret_color = None;
                 style.inherited.text.caret_uses_current_color = Some(false);
                 true
             } else if v.eq_ignore_ascii_case("currentcolor") {
                 style.paint.caret_color = None;
-                style.paint.caret_uses_current_color = true;
+                style.paint.flags.set_caret_uses_current_color(true);
+                style.inherited.text.caret_color = None;
                 style.inherited.text.caret_uses_current_color = Some(true);
                 true
             } else if let Some(c) = parse_color_with_ctx(v, color_ctx) {
                 style.paint.caret_color = Some(c);
-                style.paint.caret_uses_current_color = false;
+                style.paint.flags.set_caret_uses_current_color(false);
                 style.inherited.text.caret_color = Some(c);
                 style.inherited.text.caret_uses_current_color = Some(false);
                 true

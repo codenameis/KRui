@@ -4,7 +4,7 @@ use crate::view_tree::grapheme::{
     sanitize_multiline_text, sanitize_single_line_text, update_input_scroll_x,
     update_textarea_scroll_y, TextareaScrollMetrics,
 };
-use crate::view_tree::key_routing::resolve_editable_line_caret_rect;
+use crate::view_tree::key_routing::{resolve_editable_line_caret_rect, CaretRectGeom};
 use crate::view_tree::node::{
     char_to_byte_idx, compute_node_shaped_key, delete_active_selection_in_node, ImeState,
 };
@@ -70,7 +70,6 @@ impl ViewTree {
     /// Updates the in-progress IME composition string (`Ime::Preedit(text, cursor_offset)`)
     /// on `ime_target` (or pins the currently focused `<input>` as `ime_target` when composition starts).
     pub fn ime_preedit(&mut self, preedit: &str, cursor_offset: Option<(usize, usize)>) -> bool {
-        let was_pinned = self.inner.borrow().interaction.ime_target().is_some();
         self.with_ime_target_or_focused_input_opts(true, |ctx, _nid| {
             if ctx.node.is_secret() {
                 return None;
@@ -88,13 +87,7 @@ impl ViewTree {
             } else {
                 false
             };
-            let keep_pinned = if !clean.is_empty() {
-                true
-            } else {
-                was_pinned
-                    || !ctx.edit.ime_state.preedit.is_empty()
-                    || ctx.edit.ime_state.pending_blur_commit.is_some()
-            };
+            let keep_pinned = !clean.is_empty() || ctx.edit.ime_state.pending_blur_commit.is_some();
             let clamped_cursor = cursor_offset.map(|(s, e)| {
                 let a = clean.floor_char_boundary(s.min(clean.len()));
                 let b = clean.floor_char_boundary(e.min(clean.len()));
@@ -119,8 +112,11 @@ impl ViewTree {
     /// Commits finalized IME text (`Ime::Commit(text)`) into `ime_target` (or the focused `<input>`),
     /// always unpinning `ime_target` when composition finishes.
     pub fn ime_commit(&mut self, raw_committed: &str) -> bool {
-        let Some((cb, updated_text, handled)) =
-            self.with_ime_target_or_focused_input(|ctx, _nid| {
+        let Some((nid, cb, updated_text, had_pending_blur, handled)) = self
+            .with_ime_target_or_focused_input(|ctx, nid| {
+                if ctx.node.is_secret() {
+                    return None;
+                }
                 let clean = if ctx.node.role == SemanticRole::MultilineTextInput {
                     sanitize_multiline_text(raw_committed)
                 } else {
@@ -137,7 +133,7 @@ impl ViewTree {
                     ctx.edit.ime_state.pending_blur_commit.take()
                 {
                     if blur_committed == clean {
-                        return Some(((None, String::new(), true), false));
+                        return Some(((nid, None, String::new(), true, true), false));
                     }
                     let char_count = ctx.node.text.chars().count();
                     let s = start_char.min(char_count);
@@ -147,20 +143,29 @@ impl ViewTree {
                     ctx.node.text.replace_range(b0..b1, &clean);
                     ctx.edit.cursor_char_idx = s + clean.chars().count();
                     ctx.edit.selection_anchor_char_idx = None;
-                    return Some(((ctx.on_input.clone(), ctx.node.text.clone(), true), false));
+                    return Some((
+                        (nid, ctx.on_input.clone(), ctx.node.text.clone(), true, true),
+                        false,
+                    ));
                 }
                 if clean.is_empty() {
-                    return Some(((None, String::new(), false), false));
+                    return Some(((nid, None, String::new(), false, false), false));
                 }
                 let (cb, txt) = insert_clean_str_at_cursor(ctx, &clean);
-                Some(((cb, txt, true), false))
+                Some(((nid, cb, txt, false, true), false))
             })
         else {
             return false;
         };
 
+        let blur_change = had_pending_blur
+            .then(|| flush_deferred_blur_change(&self.inner, nid))
+            .flatten();
         if let Some(on_input) = cb {
             batch(|| on_input(updated_text));
+        }
+        if let Some(blur) = blur_change {
+            batch(|| (blur.callback)(blur.value));
         }
         handled
     }
@@ -168,35 +173,89 @@ impl ViewTree {
     /// Finishes an active IME composition in-place (`ImeEvent::FinishComposing`), committing any
     /// remaining `preedit` into `ime_target` and unpinning `ime_target`.
     pub fn ime_finish_composing(&mut self) -> bool {
-        let Some((cb, updated_text)) = self.with_ime_target_or_focused_input(|ctx, _nid| {
-            ctx.edit.ime_state.pending_blur_commit = None;
-            ctx.edit.ime_state.preedit_cursor = None;
-            if ctx.edit.ime_state.preedit.is_empty() {
-                return Some(((None, String::new()), false));
-            }
-            let preedit_str = std::mem::take(&mut ctx.edit.ime_state.preedit);
-            Some((insert_clean_str_at_cursor(ctx, &preedit_str), false))
-        }) else {
+        let Some((nid, cb, updated_text, had_pending_blur)) = self
+            .with_ime_target_or_focused_input(|ctx, nid| {
+                if ctx.node.is_secret() {
+                    return None;
+                }
+                let had_pending = ctx.edit.ime_state.pending_blur_commit.take().is_some();
+                ctx.edit.ime_state.preedit_cursor = None;
+                if ctx.edit.ime_state.preedit.is_empty() {
+                    return Some(((nid, None, String::new(), had_pending), false));
+                }
+                let preedit_str = std::mem::take(&mut ctx.edit.ime_state.preedit);
+                let (cb, txt) = insert_clean_str_at_cursor(ctx, &preedit_str);
+                Some(((nid, cb, txt, had_pending), false))
+            })
+        else {
             return false;
         };
+        let blur_change = had_pending_blur
+            .then(|| flush_deferred_blur_change(&self.inner, nid))
+            .flatten();
         if let Some(on_input) = cb {
             batch(|| on_input(updated_text));
+        }
+        if let Some(blur) = blur_change {
+            batch(|| (blur.callback)(blur.value));
         }
         true
     }
 
     /// Notifies `ime_target` (or the focused `<input>`) that the platform IME session has been disabled (`Ime::Disabled`).
     pub fn ime_disabled(&mut self) -> bool {
-        self.with_ime_target_or_focused_input(|ctx, _nid| {
+        let Some((nid, had_pending_blur)) = self.with_ime_target_or_focused_input(|ctx, nid| {
             ctx.edit.ime_state.enabled = false;
             ctx.edit.ime_state.preedit.clear();
             ctx.edit.ime_state.preedit_cursor = None;
-            ctx.edit.ime_state.pending_blur_commit = None;
+            let had_pending = ctx.edit.ime_state.pending_blur_commit.take().is_some();
             ctx.node.set_text_dirty(true);
-            Some(((), false))
-        })
-        .is_some()
+            Some(((nid, had_pending), false))
+        }) else {
+            return false;
+        };
+        if had_pending_blur {
+            if let Some(blur) = flush_deferred_blur_change(&self.inner, nid) {
+                batch(|| (blur.callback)(blur.value));
+            }
+        }
+        true
     }
+}
+
+struct DeferredBlurChange {
+    callback: Rc<dyn Fn(String)>,
+    value: String,
+}
+
+fn flush_deferred_blur_change(
+    inner_rc: &std::rc::Rc<std::cell::RefCell<ViewTreeInner>>,
+    nid: NodeId,
+) -> Option<DeferredBlurChange> {
+    let mut inner = inner_rc.borrow_mut();
+    let is_still_focused = inner
+        .a11y_engine
+        .focused_id()
+        .is_some_and(|ak_id| NodeId::try_from(ak_id).ok() == Some(nid));
+    if is_still_focused {
+        return None;
+    }
+    let cur_text = inner.node(nid)?.text.clone();
+    let changed = inner.dom.text_edit_mut(nid).is_some_and(|ed| {
+        if cur_text != ed.committed_value_on_focus {
+            ed.committed_value_on_focus = cur_text.clone();
+            true
+        } else {
+            false
+        }
+    });
+    changed
+        .then(|| inner.listeners(nid).and_then(|l| l.on_change.clone()))
+        .flatten()
+        .map(|callback| DeferredBlurChange {
+            callback,
+            value: cur_text,
+        })
 }
 
 type ImeNodeShapeState = (
@@ -248,22 +307,20 @@ pub(crate) fn resolve_ime_local_caret_rect(
         extract_ime_node_shape_state(inner, nid, eff_rect, scale_pct)?;
     let empty_lh = inner.text_engine.measure_empty_line_height(&style.text);
     if disp.is_empty() {
-        if let Some(ed) = inner.dom.text_edit_mut(nid) {
-            ed.scroll_x = 0.0;
-            ed.scroll_y = 0.0;
-        }
         let dx = single_line_input_align_dx(&style, role, eff_rect, 0.0);
         return Some(resolve_editable_line_caret_rect(
-            eff_rect,
+            CaretRectGeom {
+                world_rect: eff_rect,
+                effective_border_width: eff_bw,
+                role,
+                shaped: None,
+                cursor_char: 0,
+                cursor_x: dx,
+                scroll_y: 0.0,
+                empty_line_height: empty_lh,
+                caret_width,
+            },
             &style,
-            eff_bw,
-            role,
-            None,
-            0,
-            dx,
-            0.0,
-            empty_lh,
-            caret_width,
         ));
     }
     if need {
@@ -301,12 +358,14 @@ fn compute_ime_scrolled_caret_rect(
         })
         .unwrap_or((0.0, 0.0, empty_lh.max(1.0), 0.0, 0.0));
     let (cursor_x, scroll_y) = {
-        let ed = inner.ensure_text_edit(nid);
+        let (prev_sx, prev_sy, needs_scroll) =
+            inner.text_edit(nid).map_or((0.0, 0.0, false), |ed| {
+                (ed.scroll_x, ed.scroll_y, ed.needs_caret_scroll)
+            });
         if role == SemanticRole::MultilineTextInput {
-            ed.scroll_x = 0.0;
-            ed.scroll_y = update_textarea_scroll_y(
-                ed.scroll_y,
-                ed.needs_caret_scroll,
+            let sy = update_textarea_scroll_y(
+                prev_sy,
+                needs_scroll,
                 TextareaScrollMetrics {
                     line_top,
                     line_height: line_h,
@@ -315,30 +374,29 @@ fn compute_ime_scrolled_caret_rect(
                 eff_rect,
                 &style,
             );
-            ed.needs_caret_scroll = false;
-            (raw_x.max(0.0), ed.scroll_y)
+            (raw_x.max(0.0), sy)
         } else {
-            ed.scroll_x = update_input_scroll_x(ed.scroll_x, raw_x, measured_w, eff_rect, &style);
-            ed.scroll_y = 0.0;
-            ed.needs_caret_scroll = false;
+            let sx = update_input_scroll_x(prev_sx, raw_x, measured_w, eff_rect, &style);
             let dx = single_line_input_align_dx(&style, role, eff_rect, measured_w);
-            ((raw_x - ed.scroll_x + dx).max(0.0), 0.0)
+            ((raw_x - sx + dx).max(0.0), 0.0)
         }
     };
     let shaped = inner
         .node(nid)
         .and_then(|n| n.cached_text_layout.as_deref());
     Some(resolve_editable_line_caret_rect(
-        eff_rect,
+        CaretRectGeom {
+            world_rect: eff_rect,
+            effective_border_width: eff_bw,
+            role,
+            shaped,
+            cursor_char: caret_ch,
+            cursor_x,
+            scroll_y,
+            empty_line_height: empty_lh,
+            caret_width,
+        },
         &style,
-        eff_bw,
-        role,
-        shaped,
-        caret_ch,
-        cursor_x,
-        scroll_y,
-        empty_lh,
-        caret_width,
     ))
 }
 
@@ -360,4 +418,45 @@ fn shape_ime_node(
             .text_engine
             .shape_styled_text_shared(display_string, &eff_text, max_w, scale);
     inner.dom.set_cached_text_layout(nid, shaped, shaped_key);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ElementRoleFlags;
+
+    #[test]
+    fn focused_ime_cursor_area_does_not_mutate_scroll_or_consume_flag() {
+        let mut tree = ViewTree::new();
+        let input = tree.create_element_node(None, "input", None, None, ElementRoleFlags::INPUT);
+        tree.set_inline_style(input, "width: 40px; height: 28px;");
+        {
+            let mut inner = tree.inner.borrow_mut();
+            if let Some(n) = inner.node_mut(input) {
+                n.text = "abcdefghijklmnopqrstuvwxyz0123456789".to_string();
+                n.set_text_dirty(true);
+            }
+        }
+        drop(tree.build_paint_scene(200, 200));
+        assert!(tree.dispatch_pointer_down(10.0, 10.0));
+        assert!(tree.dispatch_pointer_up());
+        {
+            let mut inner = tree.inner.borrow_mut();
+            let ed = inner.ensure_text_edit(input);
+            ed.scroll_x = 12.0;
+            ed.scroll_y = 5.0;
+            ed.needs_caret_scroll = true;
+            ed.cursor_char_idx = 30;
+        }
+        let rect = tree.focused_ime_cursor_area();
+        assert!(rect.is_some());
+        let inner = tree.inner.borrow();
+        let ed = inner.text_edit(input).expect("text edit");
+        assert_eq!(ed.scroll_x, 12.0, "query must not mutate scroll_x");
+        assert_eq!(ed.scroll_y, 5.0, "query must not mutate scroll_y");
+        assert!(
+            ed.needs_caret_scroll,
+            "query must not consume needs_caret_scroll"
+        );
+    }
 }

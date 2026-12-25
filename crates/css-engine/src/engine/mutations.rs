@@ -1,5 +1,7 @@
 //! Scoped DOM mutation application and selector pre-filter dispatch for [`CssEngine`].
 
+mod attr_sync;
+
 use super::CssEngine;
 use crate::atoms::AtomId;
 use crate::restyle::{
@@ -16,23 +18,7 @@ impl CssEngine {
                 if let (Some(p), Some(c)) =
                     (self.dom.resolve_live(parent), self.dom.resolve_live(child))
                 {
-                    let prev_empty_parent = self.dom.slots[p as usize].first_child().is_none();
-                    self.dom.append_child(p, c, &self.atoms);
-                    self.restyle.mark_mutation(
-                        &mut self.dom,
-                        &self.rules,
-                        c,
-                        MutationKind::Structural,
-                    );
-                    if prev_empty_parent && self.rules.selector_deps.sibling_deps.tracks_empty() {
-                        self.restyle.ensure_capacity(self.dom.slots.len());
-                        mark_next_siblings_dirty(
-                            &mut self.dom,
-                            &mut self.restyle.has_dirty_descendant,
-                            p,
-                        );
-                    }
-                    self.restyle.mark_single(&mut self.dom, p);
+                    self.attach_and_mark(p, c, None, false);
                 }
             }
             CssDomMutation::InsertBefore {
@@ -40,27 +26,11 @@ impl CssEngine {
                 child,
                 before,
             } => {
-                let p = self.dom.resolve_live(parent);
-                let c = self.dom.resolve_live(child);
                 let b = before.and_then(|bid| self.dom.resolve_live(bid));
-                if let (Some(p_idx), Some(c_idx)) = (p, c) {
-                    let prev_empty_parent = self.dom.slots[p_idx as usize].first_child().is_none();
-                    self.dom.insert_before(p_idx, c_idx, b, &self.atoms);
-                    self.restyle.mark_mutation(
-                        &mut self.dom,
-                        &self.rules,
-                        c_idx,
-                        MutationKind::Structural,
-                    );
-                    if prev_empty_parent && self.rules.selector_deps.sibling_deps.tracks_empty() {
-                        self.restyle.ensure_capacity(self.dom.slots.len());
-                        mark_next_siblings_dirty(
-                            &mut self.dom,
-                            &mut self.restyle.has_dirty_descendant,
-                            p_idx,
-                        );
-                    }
-                    self.restyle.mark_single(&mut self.dom, p_idx);
+                if let (Some(p_idx), Some(c_idx)) =
+                    (self.dom.resolve_live(parent), self.dom.resolve_live(child))
+                {
+                    self.attach_and_mark(p_idx, c_idx, b, true);
                 }
             }
             CssDomMutation::DetachNode(node) => {
@@ -91,21 +61,45 @@ impl CssEngine {
         }
     }
 
+    fn attach_and_mark(&mut self, p_idx: u32, c_idx: u32, before: Option<u32>, is_insert: bool) {
+        let old_parent = self.dom.slots[c_idx as usize].parent();
+        let old_prev = self.dom.slots[c_idx as usize].prev_sibling();
+        let old_next = self.dom.slots[c_idx as usize].next_sibling();
+        let prev_empty_parent = self.dom.slots[p_idx as usize].first_child().is_none();
+        if is_insert {
+            self.dom.insert_before(p_idx, c_idx, before, &self.atoms);
+        } else {
+            self.dom.append_child(p_idx, c_idx, &self.atoms);
+        }
+        if old_parent.is_some() && (is_insert || old_parent != Some(p_idx)) {
+            self.mark_detached_neighbors(old_parent, old_prev, old_next);
+        }
+        self.restyle
+            .mark_mutation(&mut self.dom, &self.rules, c_idx, MutationKind::Structural);
+        if prev_empty_parent && self.rules.selector_deps.sibling_deps.tracks_empty() {
+            self.restyle.ensure_capacity(self.dom.slots.len());
+            mark_next_siblings_dirty(&mut self.dom, &mut self.restyle.has_dirty_descendant, p_idx);
+        }
+        self.restyle.mark_single(&mut self.dom, p_idx);
+    }
+
     fn apply_replace_children_mutation(&mut self, parent: CssNodeId, children: &[CssNodeId]) {
         let Some(p_idx) = self.dom.resolve_live(parent) else {
             return;
         };
-        let (prev_empty, now_empty, linked) =
-            self.dom.replace_children(p_idx, children, &self.atoms);
+        let report = self.dom.replace_children(p_idx, children, &self.atoms);
         self.restyle.ensure_capacity(self.dom.slots.len());
-        for c_idx in linked {
+        for (old_p, old_prev, old_next) in report.detached_from {
+            self.mark_detached_neighbors(old_p, old_prev, old_next);
+        }
+        for c_idx in report.linked {
             crate::restyle::mark_subtree_dirty(
                 &mut self.dom,
                 &mut self.restyle.has_dirty_descendant,
                 c_idx,
             );
         }
-        if prev_empty != now_empty {
+        if report.prev_empty != report.now_empty {
             if self.rules.selector_deps.uses_empty() {
                 mark_single_node_dirty(
                     &mut self.dom,
@@ -303,7 +297,6 @@ impl CssEngine {
     }
 
     /// Returns the resolved CSS class token strings currently stored on `node`.
-    #[must_use]
     pub fn element_classes(&self, node: CssNodeId) -> Vec<String> {
         let Some(idx) = self.dom.resolve_live(node) else {
             return Vec::new();
@@ -313,241 +306,6 @@ impl CssEngine {
             .iter()
             .map(|&atom| self.atoms.as_str(atom).to_string())
             .collect()
-    }
-
-    fn apply_attributes_mutation(&mut self, node: CssNodeId, attrs: &[crate::ElementAttr]) {
-        let Some(idx) = self.dom.resolve_live(node) else {
-            return;
-        };
-        let old_id = self.dom.slots[idx as usize].id_attr();
-        let old_cls: SmallVec<[AtomId; 4]> = SmallVec::from_slice(self.dom.slot_classes(idx));
-        let old_attrs = self.dom.slot_attrs(idx).to_vec();
-        if !self.dom.set_attributes(idx, &mut self.atoms, attrs) {
-            return;
-        }
-        let new_id = self.dom.slots[idx as usize].id_attr();
-        let changed_cls = collect_changed_classes(&old_cls, self.dom.slot_classes(idx));
-        let changed_attrs = collect_changed_attrs(&old_attrs, self.dom.slot_attrs(idx));
-
-        let mut any_marked = false;
-        if old_id != new_id {
-            self.restyle.mark_mutation(
-                &mut self.dom,
-                &self.rules,
-                idx,
-                MutationKind::Id {
-                    old: old_id,
-                    new: new_id,
-                },
-            );
-            any_marked = true;
-        }
-        if !changed_cls.is_empty() && classes_watched(&changed_cls, &self.rules) {
-            self.restyle.mark_mutation(
-                &mut self.dom,
-                &self.rules,
-                idx,
-                MutationKind::Class {
-                    changed: &changed_cls,
-                },
-            );
-            any_marked = true;
-        }
-        let watched_attrs = self.filter_watched_attrs(&changed_attrs);
-        if !watched_attrs.is_empty() {
-            self.restyle.mark_mutation(
-                &mut self.dom,
-                &self.rules,
-                idx,
-                MutationKind::Attr {
-                    changed: &watched_attrs,
-                },
-            );
-            any_marked = true;
-        }
-        if !any_marked {
-            self.restyle.record_skip();
-        }
-    }
-
-    fn apply_single_attr_mutation(&mut self, node: CssNodeId, name: &str, value: Option<&str>) {
-        let Some(idx) = self.dom.resolve_live(node) else {
-            return;
-        };
-        let old_id = self.dom.slots[idx as usize].id_attr();
-        let old_cls: SmallVec<[AtomId; 4]> = SmallVec::from_slice(self.dom.slot_classes(idx));
-        if !self
-            .dom
-            .set_single_attribute(idx, &mut self.atoms, name, value)
-        {
-            return;
-        }
-        let atom = self.atoms.intern_ascii_lower(name);
-        if atom == self.atoms.wk.style {
-            self.restyle
-                .mark_mutation(&mut self.dom, &self.rules, idx, MutationKind::InlineStyle);
-            return;
-        }
-        if atom == self.atoms.wk.id {
-            let new_id = self.dom.slots[idx as usize].id_attr();
-            self.restyle.mark_mutation(
-                &mut self.dom,
-                &self.rules,
-                idx,
-                MutationKind::Id {
-                    old: old_id,
-                    new: new_id,
-                },
-            );
-            return;
-        }
-        if atom == self.atoms.wk.class {
-            let changed = collect_changed_classes(&old_cls, self.dom.slot_classes(idx));
-            if classes_watched(&changed, &self.rules) {
-                self.restyle.mark_mutation(
-                    &mut self.dom,
-                    &self.rules,
-                    idx,
-                    MutationKind::Class { changed: &changed },
-                );
-            } else {
-                self.restyle.record_skip();
-            }
-            return;
-        }
-        let deps = &self.rules.selector_deps;
-        if deps.watches_attr(atom) || deps.has_deps.arg_deps.matches_attr(atom) {
-            self.restyle.mark_mutation(
-                &mut self.dom,
-                &self.rules,
-                idx,
-                MutationKind::Attr { changed: &[atom] },
-            );
-        } else {
-            self.restyle.record_skip();
-        }
-    }
-
-    fn filter_watched_attrs(&self, changed: &[AtomId]) -> SmallVec<[AtomId; 4]> {
-        let deps = &self.rules.selector_deps;
-        let mut out = SmallVec::new();
-        for &k in changed {
-            if k == self.atoms.wk.id
-                || k == self.atoms.wk.style
-                || deps.watches_attr(k)
-                || deps.has_deps.arg_deps.matches_attr(k)
-            {
-                out.push(k);
-            }
-        }
-        out
-    }
-
-    pub(super) fn apply_state_mutation(&mut self, mutation: CssDomMutation) {
-        match mutation {
-            CssDomMutation::SetInlineStyle { node, css } => {
-                if let Some(idx) = self.dom.resolve_live(node) {
-                    if self.dom.set_inline_css(idx, css) {
-                        self.restyle.mark_mutation(
-                            &mut self.dom,
-                            &self.rules,
-                            idx,
-                            MutationKind::InlineStyle,
-                        );
-                    }
-                }
-            }
-            CssDomMutation::SetState { node, state } => {
-                if let Some(idx) = self.dom.resolve_live(node) {
-                    let prev = self.dom.slots[idx as usize].state;
-                    if prev != state {
-                        self.dom.slots[idx as usize].state = state;
-                        let diff = prev.bits() ^ state.bits();
-                        let deps = &self.rules.selector_deps;
-                        if deps.watches_state(diff) || deps.has_deps.arg_deps.matches_state(diff) {
-                            self.restyle.mark_mutation(
-                                &mut self.dom,
-                                &self.rules,
-                                idx,
-                                MutationKind::State { toggled_bits: diff },
-                            );
-                        } else {
-                            self.restyle.record_skip();
-                        }
-                    }
-                }
-            }
-            CssDomMutation::SetTextNonEmpty { node, non_empty } => {
-                let _ = self.set_text_non_empty_if_changed(node, non_empty);
-            }
-            _ => {}
-        }
-    }
-
-    pub fn set_text_non_empty_if_changed(&mut self, node: CssNodeId, non_empty: bool) -> bool {
-        let Some(idx) = self.dom.resolve_live(node) else {
-            return false;
-        };
-        if self.dom.slots[idx as usize].is_text_non_empty() == non_empty {
-            return false;
-        }
-        self.dom.slots[idx as usize].set_text_non_empty(non_empty);
-        if let Some(p_idx) = self.dom.slots[idx as usize].parent() {
-            let deps = &self.rules.selector_deps;
-            if deps.uses_empty() || deps.has_deps.arg_deps.tracks_empty() {
-                self.restyle.mark_mutation(
-                    &mut self.dom,
-                    &self.rules,
-                    p_idx,
-                    MutationKind::TextEmpty,
-                );
-            }
-        }
-        true
-    }
-
-    #[must_use]
-    pub fn has_container_queries(&self) -> bool {
-        self.rules.flags.has_container_queries()
-    }
-
-    #[must_use]
-    pub fn has_size_containers(&self) -> bool {
-        self.rules.flags.has_size_containers()
-    }
-
-    #[must_use]
-    #[inline]
-    pub fn has_container_size(&self, node: CssNodeId) -> bool {
-        self.dom
-            .resolve_live(node)
-            .is_some_and(|idx| self.dom.slots[idx as usize].has_container_size())
-    }
-
-    pub fn set_container_size(
-        &mut self,
-        node: CssNodeId,
-        width_px: Option<f32>,
-        height_px: Option<f32>,
-    ) -> bool {
-        let Some(idx) = self.dom.resolve_live(node) else {
-            return false;
-        };
-        let next = (width_px, height_px);
-        let Some(prev) = self.dom.set_container_size(idx, next) else {
-            return false;
-        };
-        let needs_restyle = self.rules.flags.uses_container_units()
-            || self.dom.cq_dep_count > 0
-            || self
-                .rules
-                .any_container_query_flipped(self.config.unstyled, prev, next);
-        if needs_restyle {
-            self.restyle.mark_subtree(&mut self.dom, idx);
-        } else {
-            self.restyle.record_skip();
-        }
-        needs_restyle
     }
 }
 
@@ -573,22 +331,4 @@ fn classes_watched(changed: &[AtomId], rules: &crate::rule_index::RuleIndex) -> 
         || changed
             .iter()
             .any(|&c| deps.watches_class(c) || deps.has_deps.arg_deps.matches_class(c))
-}
-
-fn collect_changed_attrs(
-    old: &[(AtomId, String)],
-    new: &[(AtomId, String)],
-) -> SmallVec<[AtomId; 4]> {
-    let mut out = SmallVec::new();
-    for (k, v) in old {
-        if !new.iter().any(|(nk, nv)| nk == k && nv == v) && !out.contains(k) {
-            out.push(*k);
-        }
-    }
-    for (k, v) in new {
-        if !old.iter().any(|(ok, ov)| ok == k && ov == v) && !out.contains(k) {
-            out.push(*k);
-        }
-    }
-    out
 }

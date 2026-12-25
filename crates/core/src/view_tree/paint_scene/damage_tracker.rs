@@ -1,16 +1,19 @@
 //! Optional per-frame damage rectangle tracking (`DirtyFlagOnly` vs `BoundingRects`).
 
+mod merge;
+pub(crate) use self::merge::merge_damage_rects;
+use self::merge::{diff_snapshots, glyph_run_world_rect, transform_and_clamp};
 use super::damage_hash::hash_primitive;
 use crate::scene::{DrawPrimitive, PaintScene};
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect, DamageTrackingMode};
 
-const PRIMITIVE_AA_PAD_PX: f32 = 2.0;
+pub(super) const PRIMITIVE_AA_PAD_PX: f32 = 2.0;
 
 #[derive(Clone, Debug, PartialEq)]
-struct TrackedPrimSnap {
-    bounds: DamageRect,
-    signature: u64,
+pub(super) struct TrackedPrimSnap {
+    pub(super) bounds: DamageRect,
+    pub(super) signature: u64,
 }
 
 /// Tracks changed viewport damage rectangles between consecutive [`PaintScene`] frames when enabled.
@@ -48,8 +51,8 @@ impl DamageTracker {
     /// Computes structured damage output (rects + `full_repaint`) for `scene`.
     pub fn compute_damage_output(&mut self, scene: &PaintScene) -> crate::scene::FrameDamageOutput {
         let DamageTrackingMode::BoundingRects {
+            split_area_ratio_x10,
             max_rects_per_commit,
-            ..
         } = self.mode
         else {
             self.prev_vp = (scene.width, scene.height);
@@ -76,7 +79,12 @@ impl DamageTracker {
         let out = if full_invalidate {
             vec![DamageRect::new(0, 0, phys_w, phys_h)]
         } else {
-            diff_snapshots(&self.prev_snaps, &cur_snaps, max_rects_per_commit)
+            diff_snapshots(
+                &self.prev_snaps,
+                &cur_snaps,
+                max_rects_per_commit,
+                split_area_ratio_x10,
+            )
         };
 
         self.prev_snaps = cur_snaps;
@@ -114,34 +122,6 @@ impl DamageTracker {
                 .iter()
                 .map(|prim| snap_for_primitive(prim, scale, phys_w, phys_h));
             self.prev_snaps.splice(start..start + old_len, replacement);
-        }
-        true
-    }
-
-    /// Updates cached snapshots for an in-place `PaintSlot` fast-patch without full O(N) scan.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "Preserved for fixed-length patch callers and regression tests"
-        )
-    )]
-    pub(crate) fn patch_snapshot_range(
-        &mut self,
-        start: usize,
-        patched: &[DrawPrimitive],
-        scale: f32,
-        phys_w: u32,
-        phys_h: u32,
-    ) -> bool {
-        if !matches!(self.mode, DamageTrackingMode::BoundingRects { .. })
-            || self.force_full
-            || start + patched.len() > self.prev_snaps.len()
-        {
-            return false;
-        }
-        for (i, prim) in patched.iter().enumerate() {
-            self.prev_snaps[start + i] = snap_for_primitive(prim, scale, phys_w, phys_h);
         }
         true
     }
@@ -212,11 +192,64 @@ fn collect_primitive_snaps(
     phys_w: u32,
     phys_h: u32,
 ) -> Vec<Option<TrackedPrimSnap>> {
-    scene
-        .primitives
-        .iter()
-        .map(|prim| snap_for_primitive(prim, scale, phys_w, phys_h))
-        .collect()
+    let mut layer_stack: Vec<(bool, f32)> = Vec::new();
+    let mut persp_depth = 0_usize;
+    let mut blur_pad_sum = 0.0_f32;
+    let mut out = Vec::with_capacity(scene.primitives.len());
+    for prim in &scene.primitives {
+        let mut snap = snap_for_primitive(prim, scale, phys_w, phys_h);
+        if persp_depth > 0 {
+            snap = Some(TrackedPrimSnap {
+                bounds: DamageRect::new(0, 0, phys_w, phys_h),
+                signature: hash_primitive(prim),
+            });
+        } else if blur_pad_sum > 0.0 {
+            if let Some(ref mut s) = snap {
+                let pad = (blur_pad_sum * scale).ceil().max(0.0) as u32;
+                let x0 = s.bounds.x.saturating_sub(pad);
+                let y0 = s.bounds.y.saturating_sub(pad);
+                let x1 = s
+                    .bounds
+                    .x
+                    .saturating_add(s.bounds.width)
+                    .saturating_add(pad)
+                    .min(phys_w);
+                let y1 = s
+                    .bounds
+                    .y
+                    .saturating_add(s.bounds.height)
+                    .saturating_add(pad)
+                    .min(phys_h);
+                s.bounds = DamageRect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0));
+            }
+        }
+        match prim {
+            DrawPrimitive::PushLayer {
+                perspective,
+                filter,
+                ..
+            } => {
+                let has_p = perspective.is_some();
+                let bp = filter.blur_px.max(0.0) * 2.5;
+                if has_p {
+                    persp_depth += 1;
+                }
+                blur_pad_sum += bp;
+                layer_stack.push((has_p, bp));
+            }
+            DrawPrimitive::PopLayer => {
+                if let Some((has_p, bp)) = layer_stack.pop() {
+                    if has_p {
+                        persp_depth = persp_depth.saturating_sub(1);
+                    }
+                    blur_pad_sum = (blur_pad_sum - bp).max(0.0);
+                }
+            }
+            _ => {}
+        }
+        out.push(snap);
+    }
+    out
 }
 
 fn primitive_world_rect(prim: &DrawPrimitive) -> Option<(LayoutRect, Affine2, f32)> {
@@ -277,158 +310,6 @@ fn primitive_world_rect(prim: &DrawPrimitive) -> Option<(LayoutRect, Affine2, f3
             }
         }
         DrawPrimitive::PopLayer => None,
-    }
-}
-
-fn glyph_run_world_rect(
-    origin_x: f32,
-    origin_y: f32,
-    transform: Affine2,
-    glyphs: &[krui_text::RasterizedGlyph],
-) -> Option<(LayoutRect, Affine2, f32)> {
-    let (mut min_x, mut min_y, mut max_x, mut max_y) = (
-        f32::INFINITY,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-        f32::NEG_INFINITY,
-    );
-    for g in glyphs {
-        let gx = origin_x + g.x;
-        let gy = origin_y + g.y;
-        min_x = min_x.min(gx);
-        min_y = min_y.min(gy);
-        max_x = max_x.max(gx + g.width as f32);
-        max_y = max_y.max(gy + g.height as f32);
-    }
-    min_x.is_finite().then_some((
-        LayoutRect {
-            x: min_x,
-            y: min_y,
-            width: (max_x - min_x).max(0.0),
-            height: (max_y - min_y).max(0.0),
-        },
-        transform,
-        PRIMITIVE_AA_PAD_PX,
-    ))
-}
-
-fn transform_and_clamp(
-    r: LayoutRect,
-    tx: Affine2,
-    pad_logical: f32,
-    scale: f32,
-    max_w: u32,
-    max_h: u32,
-) -> DamageRect {
-    let (min_x, min_y, max_x, max_y) = if tx.a == 1.0
-        && tx.b == 0.0
-        && tx.c == 0.0
-        && tx.d == 1.0
-        && r.width >= 0.0
-        && r.height >= 0.0
-    {
-        (
-            (r.x - pad_logical + tx.tx) * scale,
-            (r.y - pad_logical + tx.ty) * scale,
-            (r.x + r.width + pad_logical + tx.tx) * scale,
-            (r.y + r.height + pad_logical + tx.ty) * scale,
-        )
-    } else {
-        let corners = [
-            tx.transform_point(r.x - pad_logical, r.y - pad_logical),
-            tx.transform_point(r.x + r.width + pad_logical, r.y - pad_logical),
-            tx.transform_point(r.x + r.width + pad_logical, r.y + r.height + pad_logical),
-            tx.transform_point(r.x - pad_logical, r.y + r.height + pad_logical),
-        ];
-        (
-            corners.iter().map(|c| c.0).fold(f32::INFINITY, f32::min) * scale,
-            corners.iter().map(|c| c.1).fold(f32::INFINITY, f32::min) * scale,
-            corners
-                .iter()
-                .map(|c| c.0)
-                .fold(f32::NEG_INFINITY, f32::max)
-                * scale,
-            corners
-                .iter()
-                .map(|c| c.1)
-                .fold(f32::NEG_INFINITY, f32::max)
-                * scale,
-        )
-    };
-    let x0 = (min_x.floor().max(0.0) as u32).min(max_w);
-    let y0 = (min_y.floor().max(0.0) as u32).min(max_h);
-    let x1 = (max_x.ceil().max(0.0) as u32).min(max_w);
-    let y1 = (max_y.ceil().max(0.0) as u32).min(max_h);
-    DamageRect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
-}
-
-fn push_coalesced_rect(dirty: &mut Vec<DamageRect>, r: DamageRect) {
-    if r.is_empty() {
-        return;
-    }
-    if let Some(last) = dirty.last_mut() {
-        if last.intersects(r) {
-            *last = last.union(r);
-            return;
-        }
-    }
-    dirty.push(r);
-}
-
-fn diff_snapshots(
-    prev: &[Option<TrackedPrimSnap>],
-    cur: &[Option<TrackedPrimSnap>],
-    max_rects: u8,
-) -> Vec<DamageRect> {
-    let mut dirty = Vec::new();
-    let shared = prev.len().min(cur.len());
-    for i in 0..shared {
-        match (&prev[i], &cur[i]) {
-            (Some(a), Some(b)) if a != b => {
-                push_coalesced_rect(&mut dirty, a.bounds.union(b.bounds));
-            }
-            (Some(a), None) => push_coalesced_rect(&mut dirty, a.bounds),
-            (None, Some(b)) => push_coalesced_rect(&mut dirty, b.bounds),
-            _ => {}
-        }
-    }
-    for s in prev.iter().skip(shared).flatten() {
-        push_coalesced_rect(&mut dirty, s.bounds);
-    }
-    for s in cur.iter().skip(shared).flatten() {
-        push_coalesced_rect(&mut dirty, s.bounds);
-    }
-    merge_damage_rects(&mut dirty, max_rects.max(1) as usize);
-    dirty
-}
-
-pub(crate) fn merge_damage_rects(rects: &mut Vec<DamageRect>, cap: usize) {
-    let mut i = 0;
-    while i < rects.len() {
-        let mut j = i + 1;
-        let mut grew = false;
-        while j < rects.len() {
-            if rects[i].intersects(rects[j]) {
-                rects[i] = rects[i].union(rects[j]);
-                rects.swap_remove(j);
-                grew = true;
-            } else {
-                j += 1;
-            }
-        }
-        if !grew {
-            i += 1;
-        }
-    }
-    if rects.len() > cap {
-        let mut total = DamageRect::default();
-        for r in rects.iter() {
-            total = total.union(*r);
-        }
-        rects.clear();
-        if !total.is_empty() {
-            rects.push(total);
-        }
     }
 }
 
@@ -576,15 +457,38 @@ mod tests {
             .push(mk_box(20.0, 20.0, 30.0, 20.0, Color::WHITE));
         s.primitives
             .push(mk_box(200.0, 200.0, 30.0, 20.0, Color::WHITE));
-        let _ = dt.compute_damage_output(&s);
+        drop(dt.compute_damage_output(&s));
         let patched = [mk_box(20.0, 20.0, 30.0, 20.0, Color::BLACK)];
         s.primitives[1] = patched[0].clone();
-        assert!(dt.patch_snapshot_range(1, &patched, 1.0, 480, 320));
+        assert!(dt.splice_snapshot_range((1, patched.len()), &patched, 1.0, (480, 320)));
         assert!(dt.compute_damage_output(&s).rects.is_empty());
         s.primitives[2] = mk_box(200.0, 200.0, 30.0, 20.0, Color::BLACK);
         assert_eq!(
             dt.compute_damage_output(&s).rects,
             vec![DamageRect::new(198, 198, 34, 24)]
         );
+    }
+
+    #[test]
+    fn merge_damage_rects_honors_split_area_ratio_and_cap() {
+        let a = DamageRect::new(0, 0, 10, 10);
+        let b = DamageRect::new(15, 0, 10, 10);
+        let c = DamageRect::new(100, 100, 10, 10);
+
+        let mut split = vec![a, b];
+        merge_damage_rects(&mut split, 4, 10);
+        assert_eq!(split.len(), 2);
+
+        let mut merged = vec![a, b];
+        merge_damage_rects(&mut merged, 4, 20);
+        assert_eq!(merged, vec![a.union(b)]);
+
+        let mut kept = vec![a, b, c];
+        merge_damage_rects(&mut kept, 4, 10);
+        assert_eq!(kept.len(), 3);
+
+        let mut capped = vec![a, b, c];
+        merge_damage_rects(&mut capped, 2, 10);
+        assert_eq!(capped, vec![a.union(b).union(c)]);
     }
 }

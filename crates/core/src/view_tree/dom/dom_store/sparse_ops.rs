@@ -1,5 +1,5 @@
+use super::super::dom_components::{CanvasData, TextEditData};
 use super::super::media_nodes::MediaData;
-use super::super::sparse_tables::{CanvasData, TextEditData};
 use super::DomStore;
 use crate::view_tree::pointer_vars::PointerAndPseudoData;
 use crate::view_tree::transitions::ActivePaintTransition;

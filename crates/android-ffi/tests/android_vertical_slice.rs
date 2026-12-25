@@ -43,13 +43,9 @@ fn mount_ime_inputs(
         let root = tree.create_compiled_node(
             None,
             "div",
-            None,
-            None,
+            krui_core::ElementAttrs::default(),
             box_style(400.0, 600.0),
-            false,
-            false,
-            false,
-            false,
+            krui_core::ElementRoleFlags::NONE,
         );
         let id1 = add_bound_input(tree, root, "i1", s1, false);
         let id2 = add_bound_input(tree, root, "i2", s2, false);
@@ -68,13 +64,12 @@ fn add_bound_input(
     let nid = tree.create_compiled_node(
         Some(parent),
         "input",
-        Some(id.to_string()),
-        None,
+        krui_core::ElementAttrs {
+            id: Some(id.to_string()),
+            aria_label: None,
+        },
         input_style(360.0, 44.0),
-        false,
-        true,
-        false,
-        is_password,
+        krui_core::ElementRoleFlags::INPUT.with(krui_core::ElementRoleFlags::SECRET, is_password),
     );
     tree.bind_dynamic_text(nid, move || sig.get());
     tree.set_on_input(nid, move |v| sig.set(v));
@@ -117,13 +112,9 @@ fn android_emoji_utf16_selection_and_delete_surrounding_preserve_utf8() {
         let n = session.tree.create_compiled_node(
             None,
             "input",
-            None,
-            None,
+            krui_core::ElementAttrs::default(),
             input_style(300.0, 44.0),
-            false,
-            true,
-            false,
-            false,
+            krui_core::ElementRoleFlags::INPUT,
         );
         session.tree.set_static_text(n, "안녕🚀끝");
         session.tree.set_on_input(n, move |v| sig.set(v));
@@ -134,8 +125,10 @@ fn android_emoji_utf16_selection_and_delete_surrounding_preserve_utf8() {
 
     assert!(session.set_selection_utf16(4, 4));
     assert!(session.delete_surrounding_text_utf16(2, 0));
-    let state = session.tree.focused_editing_state().expect("editing state");
+    let state = session.editing_state().expect("editing state");
     assert_eq!(state.text, "안녕끝");
+    let caret = session.caret_rect().expect("caret rect");
+    assert!(caret.x.is_finite() && caret.y.is_finite() && caret.height > 0.0);
 }
 
 fn mount_scrollable_bottom_input(session: &mut AndroidSession) -> (NodeId, NodeId) {
@@ -143,40 +136,32 @@ fn mount_scrollable_bottom_input(session: &mut AndroidSession) -> (NodeId, NodeI
         let mut sc_style = box_style(400.0, 600.0);
         sc_style.layout.overflow = OverflowMode::Scroll;
         let sc = session.tree.create_compiled_node(
-            None, "div", None, None, sc_style, false, false, false, false,
+            None,
+            "div",
+            krui_core::ElementAttrs::default(),
+            sc_style,
+            krui_core::ElementRoleFlags::NONE,
         );
         let _spacer = session.tree.create_compiled_node(
             Some(sc),
             "div",
-            None,
-            None,
+            krui_core::ElementAttrs::default(),
             box_style(380.0, 500.0),
-            false,
-            false,
-            false,
-            false,
+            krui_core::ElementRoleFlags::NONE,
         );
         let inp = session.tree.create_compiled_node(
             Some(sc),
             "input",
-            None,
-            None,
+            krui_core::ElementAttrs::default(),
             input_style(380.0, 44.0),
-            false,
-            true,
-            false,
-            false,
+            krui_core::ElementRoleFlags::INPUT,
         );
         let _tail = session.tree.create_compiled_node(
             Some(sc),
             "div",
-            None,
-            None,
+            krui_core::ElementAttrs::default(),
             box_style(380.0, 200.0),
-            false,
-            false,
-            false,
-            false,
+            krui_core::ElementRoleFlags::NONE,
         );
         (sc, inp)
     })
@@ -204,31 +189,27 @@ fn mount_scrollable_touch_list(session: &mut AndroidSession, clicks: &Rc<Cell<u3
         let mut sc_style = box_style(300.0, 200.0);
         sc_style.layout.overflow = OverflowMode::Scroll;
         let sc = session.tree.create_compiled_node(
-            None, "div", None, None, sc_style, false, false, false, false,
+            None,
+            "div",
+            krui_core::ElementAttrs::default(),
+            sc_style,
+            krui_core::ElementRoleFlags::NONE,
         );
         let btn = session.tree.create_compiled_node(
             Some(sc),
             "button",
-            None,
-            None,
+            krui_core::ElementAttrs::default(),
             box_style(280.0, 80.0),
-            true,
-            false,
-            false,
-            false,
+            krui_core::ElementRoleFlags::BUTTON,
         );
         let c = Rc::clone(clicks);
         session.tree.set_on_click(btn, move || c.set(c.get() + 1));
         let _tall = session.tree.create_compiled_node(
             Some(sc),
             "div",
-            None,
-            None,
+            krui_core::ElementAttrs::default(),
             box_style(280.0, 900.0),
-            false,
-            false,
-            false,
-            false,
+            krui_core::ElementRoleFlags::NONE,
         );
         sc
     })
@@ -274,8 +255,16 @@ fn android_surface_recovery_and_stale_handle_safety() {
         assert_eq!(session.logical_size(), (360, 640));
     });
     assert!(ok.is_some());
-    assert!(destroy_registered_session(id));
-    assert!(!destroy_registered_session(id));
+    let cross_thread_ok = std::thread::spawn(move || {
+        let alive = with_registered_session(id, |s| s.is_surface_alive()).unwrap_or(false);
+        let destroyed = destroy_registered_session(id);
+        let second_destroy = destroy_registered_session(id);
+        (alive, destroyed, second_destroy)
+    })
+    .join()
+    .expect("cross-thread session access");
+    assert_eq!(cross_thread_ok, (true, true, false));
+    assert!(!destroy_registered_session(0));
     assert!(!destroy_registered_session(0));
     assert!(!destroy_registered_session(-5));
     assert!(with_registered_session(id, |_| ()).is_none());
@@ -317,33 +306,139 @@ fn android_hidpi_scale_propagates_to_framebuffer_focus_key_and_panic_guard() {
     assert!(k2 != 0 && k2 != k1);
 }
 
-#[cfg(feature = "preview")]
 #[test]
-fn android_preview_client_applies_tcp_hot_reload() {
-    use krui_preview::{
-        compile_krui_source, encode_compiled_document, PreviewCommand, PreviewTcpServer,
-    };
+fn android_registered_session_panic_and_reentrancy_keep_owner_alive() {
+    let id = create_registered_session(400, 300, 1.0, false);
+    assert!(id > 0);
+    let panicked = with_registered_session(id, |_session| -> i32 {
+        panic!("simulated session closure panic");
+    });
+    assert!(panicked.is_none());
 
-    let mut server = PreviewTcpServer::bind("127.0.0.1:0").expect("bind preview tcp");
-    let addr = server.local_addr().to_string();
-    let doc =
-        compile_krui_source("<div style=\"width: 300px; height: 200px\"><p>Android Live</p></div>")
-            .expect("compile preview doc");
-    let ir_bytes = encode_compiled_document(&doc).expect("encode ir");
+    let after_panic = with_registered_session(id, |s| s.is_surface_alive());
+    assert_eq!(after_panic, Some(true));
 
-    let mut session = AndroidSession::new(600, 400, 1.0, false);
-    assert!(session.connect_preview(&addr));
-    assert!(server.wait_for_accept(std::time::Duration::from_secs(2)));
-    server.broadcast(&PreviewCommand::Reload(ir_bytes));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while std::time::Instant::now() < deadline {
-        let _ = session.step_frame(0.016);
-        let _ = server.poll_responses();
-        if session.preview_reload_count() >= 1 {
-            break;
-        }
-        let _ = server.wait_for_client_readable(std::time::Duration::from_millis(10));
-    }
-    assert!(session.preview_reload_count() >= 1);
-    assert!(session.tree.node_count() > 0);
+    let reentrant =
+        with_registered_session(id, move |_outer| with_registered_session(id, |_| 7_i32));
+    assert_eq!(reentrant, Some(None));
+
+    assert!(destroy_registered_session(id));
+}
+
+#[test]
+fn android_step_frame_advances_css_transitions_and_resize_updates_media_query() {
+    use krui_core::{collect_widget_hotspots, WidgetActionBinding};
+
+    let mut session = AndroidSession::new(400, 300, 1.0, false);
+    session.tree.add_author_stylesheet(
+        ".box { width: 80px; height: 40px; opacity: 1.0; background: #112233; transition: opacity 0.2s linear; } \
+         .box.dim { opacity: 0.0; } \
+         @media (min-width: 500px) { .box { width: 200px; } }",
+    );
+    let box_id = session.reactive_session.enter(|| {
+        let root = session.tree.create_html_element(None, "div");
+        let child = session.tree.create_html_element(Some(root), "div");
+        session.tree.set_element_classes(child, &["box"]);
+        child
+    });
+
+    assert!(session.step_frame(0.016));
+    let initial_spots = collect_widget_hotspots(
+        &session.tree,
+        &[WidgetActionBinding {
+            node_id: box_id,
+            action_id: 1,
+        }],
+    );
+    assert_eq!(initial_spots.len(), 1);
+    assert_eq!(initial_spots[0].width, 80.0);
+
+    session.tree.set_element_classes(box_id, &["box", "dim"]);
+    assert!(session.step_frame(0.016));
+    assert!(session.poll_needs_frame());
+    assert!(session.step_frame(0.05));
+    assert!(session.step_frame(0.05));
+    let mid_opacity = session
+        .tree
+        .node_effective_paint(box_id)
+        .expect("mid-transition paint")
+        .opacity;
+    assert!(
+        mid_opacity > 0.05 && mid_opacity < 0.95,
+        "expected CSS opacity transition to advance in step_frame, got {mid_opacity}"
+    );
+
+    assert!(session.on_surface_resized(600, 400, 1.0));
+    assert!(session.step_frame(0.016));
+    let resized_spots = collect_widget_hotspots(
+        &session.tree,
+        &[WidgetActionBinding {
+            node_id: box_id,
+            action_id: 1,
+        }],
+    );
+    assert_eq!(resized_spots.len(), 1);
+    assert_eq!(resized_spots[0].width, 200.0);
+}
+
+#[test]
+fn android_commit_text_with_zero_cursor_during_composing_places_caret_before_committed() {
+    let mut session = AndroidSession::new(400, 600, 1.0, false);
+    let (id1, _id2, _pw, _s1, _s2) = mount_ime_inputs(&mut session);
+    session.step_frame(0.016);
+    assert!(session
+        .reactive_session
+        .enter(|| session.tree.set_focus_to_node(id1)));
+    assert!(session.commit_text("ab", 1));
+    assert!(session.set_composing_text("한", 1));
+    let mid = session.editing_state().expect("composing state");
+    assert_eq!(mid.text, "ab한");
+    assert_eq!(mid.composing, Some(2..5));
+
+    assert!(session.commit_text("하", 0));
+    let after = session.editing_state().expect("committed state");
+    assert_eq!(after.text, "ab하");
+    assert_eq!(after.composing, None);
+    assert_eq!(after.selection, 2..2);
+}
+
+#[test]
+fn android_jni_non_finite_floats_are_sanitized() {
+    let mut session = AndroidSession::new(400, 300, 1.0, false);
+    session.tree.add_author_stylesheet(
+        ".box { width: 80px; height: 40px; opacity: 1.0; background: #112233; transition: opacity 0.2s linear; } \
+         .box.dim { opacity: 0.0; }",
+    );
+    let clicks = Rc::new(Cell::new(0_u32));
+    let sc = mount_scrollable_touch_list(&mut session, &clicks);
+    let box_id = session.reactive_session.enter(|| {
+        let root = session.tree.create_html_element(None, "div");
+        let child = session.tree.create_html_element(Some(root), "div");
+        session.tree.set_element_classes(child, &["box"]);
+        child
+    });
+    assert!(session.step_frame(0.016));
+    assert!(!session.on_touch(1, 0, f32::NAN, 10.0, 0.016));
+    assert!(!session.on_touch(1, 0, 10.0, f32::INFINITY, 0.016));
+    assert!(session.on_touch(1, 0, 50.0, 40.0, f32::NAN));
+    assert!(session.on_touch(1, 1, 50.0, 40.0, f32::NAN));
+    assert_eq!(clicks.get(), 1);
+    let _ = session.on_insets_changed(f32::INFINITY, f32::NAN, -10.0, f32::NEG_INFINITY, f32::NAN);
+    assert_eq!(session.tree.scroll_offset_y(sc).unwrap_or(-1.0), 0.0);
+    session.tree.set_element_classes(box_id, &["box", "dim"]);
+    assert!(session.step_frame(f32::NAN));
+    let op1 = session
+        .tree
+        .node_effective_paint(box_id)
+        .expect("paint after NaN dt")
+        .opacity;
+    assert!(op1.is_finite() && (0.0..=1.0).contains(&op1));
+    assert!(session.step_frame(f32::INFINITY));
+    let op2 = session
+        .tree
+        .node_effective_paint(box_id)
+        .expect("paint after Inf dt")
+        .opacity;
+    assert!(op2.is_finite() && (0.0..=1.0).contains(&op2));
+    assert_eq!(session.logical_size(), (400, 300));
 }

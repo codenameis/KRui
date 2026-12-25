@@ -8,11 +8,18 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
-    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::await_holding_lock,
+        clippy::await_holding_refcell_ref
+    )
 )]
 
 pub mod backend;
-mod backend_impl;
 pub mod bindings;
 mod bindings_paint_layout;
 #[cfg(target_arch = "wasm32")]
@@ -35,8 +42,10 @@ pub mod events;
 mod for_reconcile;
 pub mod mock_backend;
 mod mock_dispatch;
+mod retained_ops;
 pub mod slots;
-pub mod static_ir;
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) mod svg_attr_policy;
 pub mod tree;
 pub mod ua_css;
 
@@ -44,7 +53,7 @@ pub use backend::{DomBackend, DomEventCallback, DomEventKind, DomMutation, DomNo
 #[cfg(target_arch = "wasm32")]
 pub use browser_backend::BrowserDomBackend;
 pub use krui_ui_types::{CanvasFillRule, CanvasLineCap, CanvasLineJoin};
-pub use mock_backend::{MockDomBackend, MockDomNode};
+pub use mock_backend::{MockDomBackend, MockDomNode, MockImeState};
 pub use tree::{WebBranchMountFn, WebDomTree, WebMount, WebViewFragment};
 
 #[cfg(target_arch = "wasm32")]

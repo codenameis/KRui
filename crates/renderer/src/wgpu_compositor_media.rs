@@ -1,21 +1,19 @@
 //! Canvas and raster/external image primitive emission helpers for `WgpuFrameResources`.
 
-use crate::dual_atlas::AtlasPackError;
-use crate::gpu_context::SharedGpuAtlas;
+mod glyphs;
+pub(crate) use glyphs::GlyphEmitCtx;
+
 use crate::sdf_instance::SdfQuadInstance;
 use crate::tessellate::compute_physical_scissor;
 use crate::wgpu_compositor::frame_resources::{
     ActiveLayer, AuxBinding, LayerSlotKind, PassDrawItem, RecordCounters, RecordEnv,
     WgpuFrameResources,
 };
-use crate::wgpu_compositor_emit::pop_layer_into_parent;
-use crate::wgpu_compositor_exec::{
-    submit_recorded_segment_with_scissor, SegmentSubmitPhase, SubmitTarget,
-};
+use crate::wgpu_compositor_wave4::pop_layer_into_parent;
 use krui_core::ImageSource;
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color};
-use std::sync::{Arc, MutexGuard};
+use std::sync::Arc;
 
 fn reserve_canvas_budget(
     prim_clamped: bool,
@@ -37,24 +35,66 @@ fn reserve_canvas_budget(
     true
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct MediaClip {
+    pub(crate) rect: Option<LayoutRect>,
+    pub(crate) radius: f32,
+    pub(crate) radii: [f32; 4],
+}
+
+pub(crate) struct CanvasBatchDraw<'a> {
+    pub(crate) target_id: usize,
+    pub(crate) viewport: LayoutRect,
+    pub(crate) clip: MediaClip,
+    pub(crate) transform: Affine2,
+    pub(crate) opacity: f32,
+    pub(crate) commands: &'a Arc<[krui_core::CanvasCommand]>,
+}
+
+pub(crate) struct ImageQuadDraw<'a> {
+    pub(crate) rect: LayoutRect,
+    pub(crate) uv_rect: [f32; 4],
+    pub(crate) clip: MediaClip,
+    pub(crate) transform: Affine2,
+    pub(crate) opacity: f32,
+    pub(crate) border_radius: f32,
+    pub(crate) source: &'a ImageSource,
+}
+
+pub(crate) struct TextGlyphDraw<'a> {
+    pub(crate) origin: (f32, f32),
+    pub(crate) clip: MediaClip,
+    pub(crate) transform: Affine2,
+    pub(crate) opacity: f32,
+    pub(crate) color: Color,
+    pub(crate) glyphs: &'a [krui_text::RasterizedGlyph],
+}
+
+struct CanvasMeshDraw<'a> {
+    target_id: usize,
+    verts: &'a [crate::tessellate::GpuVertex],
+    indices: &'a [u32],
+    scissor: Option<[u32; 4]>,
+    clip: MediaClip,
+}
+
 impl WgpuFrameResources {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal helper takes explicit parameters without wrapper struct"
-    )]
     pub(crate) fn emit_canvas_batch(
         &mut self,
-        target_id: usize,
-        viewport: LayoutRect,
-        clip_pair: (Option<LayoutRect>, f32, [f32; 4]),
-        transform: Affine2,
-        opacity: f32,
-        commands: &Arc<[krui_core::CanvasCommand]>,
+        draw: CanvasBatchDraw<'_>,
         env: &RecordEnv<'_>,
         initialized: &mut [bool],
         counters: &mut RecordCounters,
         free_layers: &mut Vec<usize>,
     ) {
+        let CanvasBatchDraw {
+            target_id,
+            viewport,
+            clip: clip_spec,
+            transform,
+            opacity,
+            commands,
+        } = draw;
         if opacity <= 0.0 {
             return;
         }
@@ -62,20 +102,10 @@ impl WgpuFrameResources {
             .iter()
             .any(|c| matches!(c, krui_core::CanvasCommand::PushClip { .. }))
         {
-            self.emit_clipped_canvas_batch(
-                target_id,
-                viewport,
-                clip_pair,
-                transform,
-                opacity,
-                commands,
-                env,
-                initialized,
-                counters,
-            );
+            self.emit_clipped_canvas_batch(target_id, draw, env, initialized, counters);
             return;
         }
-        let (clip, clip_radius, _) = clip_pair;
+        let MediaClip { rect: clip, .. } = clip_spec;
         let (vw, vh) = env.vp_size;
         let Some(scissor) = compute_physical_scissor(clip, env.sf.surface_scale, vw, vh) else {
             return;
@@ -86,14 +116,14 @@ impl WgpuFrameResources {
         );
         let cached = self.canvas_cache.get_or_tessellate(
             commands,
-            viewport,
-            clip,
-            clip_radius,
-            env.sf.surface_scale,
-            transform,
-            opacity,
-            logical_vp,
-            env.limits,
+            crate::canvas_cache::CanvasTessellateSpec {
+                viewport,
+                surface_scale: env.sf.surface_scale,
+                transform,
+                opacity,
+                logical_vp,
+                limits: env.limits,
+            },
         );
         let (verts, indices, prim_clamped) = cached.as_ref();
         if !reserve_canvas_budget(
@@ -108,46 +138,43 @@ impl WgpuFrameResources {
             return;
         }
         self.push_canvas_draw(
-            target_id,
-            verts,
-            indices,
-            scissor,
-            clip_pair,
+            CanvasMeshDraw {
+                target_id,
+                verts,
+                indices,
+                scissor,
+                clip: clip_spec,
+            },
             env,
             initialized,
             free_layers,
         );
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal helper takes explicit parameters without wrapper struct"
-    )]
     fn emit_clipped_canvas_batch(
         &mut self,
         target_id: usize,
-        viewport: LayoutRect,
-        clip_pair: (Option<LayoutRect>, f32, [f32; 4]),
-        transform: Affine2,
-        opacity: f32,
-        commands: &Arc<[krui_core::CanvasCommand]>,
+        draw: CanvasBatchDraw<'_>,
         env: &RecordEnv<'_>,
         initialized: &mut [bool],
         counters: &mut RecordCounters,
     ) {
-        if let Some(decoded) =
-            self.canvas_cache
-                .get_or_rasterize_clipped(commands, viewport, env.sf.surface_scale)
-        {
+        if let Some(decoded) = self.canvas_cache.get_or_rasterize_clipped(
+            draw.commands,
+            draw.viewport,
+            env.sf.surface_scale,
+        ) {
             self.emit_image_primitive(
                 target_id,
-                viewport,
-                [0.0, 0.0, 1.0, 1.0],
-                clip_pair,
-                transform,
-                opacity,
-                0.0,
-                &ImageSource::Decoded(decoded),
+                ImageQuadDraw {
+                    rect: draw.viewport,
+                    uv_rect: [0.0, 0.0, 1.0, 1.0],
+                    clip: draw.clip,
+                    transform: draw.transform,
+                    opacity: draw.opacity,
+                    border_radius: 0.0,
+                    source: &ImageSource::Decoded(decoded),
+                },
                 env,
                 initialized,
                 counters,
@@ -155,21 +182,25 @@ impl WgpuFrameResources {
         }
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal helper takes explicit parameters without wrapper struct"
-    )]
     fn push_canvas_draw(
         &mut self,
-        target_id: usize,
-        verts: &[crate::tessellate::GpuVertex],
-        indices: &[u32],
-        scissor: Option<[u32; 4]>,
-        (clip, clip_radius, clip_radii): (Option<LayoutRect>, f32, [f32; 4]),
+        mesh: CanvasMeshDraw<'_>,
         env: &RecordEnv<'_>,
         initialized: &mut [bool],
         free_layers: &mut Vec<usize>,
     ) {
+        let CanvasMeshDraw {
+            target_id,
+            verts,
+            indices,
+            scissor,
+            clip:
+                MediaClip {
+                    rect: clip,
+                    radius: clip_radius,
+                    radii: clip_radii,
+                },
+        } = mesh;
         let base_vertex = self.segment.canvas_verts.len() as i32;
         let idx_start = self.segment.canvas_indices.len() as u32;
         self.segment.canvas_verts.extend_from_slice(verts);
@@ -186,9 +217,13 @@ impl WgpuFrameResources {
                 verts_touch_rounded_corners(
                     verts,
                     indices,
-                    clip_rect,
-                    radii,
-                    (env.sf.surface_scale, env.sf.phys_w, env.sf.phys_h),
+                    RoundedCornerClipSpec {
+                        clip: clip_rect,
+                        radii,
+                        surface_scale: env.sf.surface_scale,
+                        phys_w: env.sf.phys_w,
+                        phys_h: env.sf.phys_h,
+                    },
                 )
             }
             _ => false,
@@ -201,9 +236,12 @@ impl WgpuFrameResources {
             }
             None => target_id,
         };
-        let items = self
-            .segment
-            .ensure_draw_pass(draw_tid, initialized, env.clear_color);
+        let Some(items) =
+            self.segment
+                .ensure_draw_pass(draw_tid, initialized, env.clear_color, env.root_scissor)
+        else {
+            return;
+        };
         items.push(PassDrawItem::Canvas {
             index_range: idx_start..idx_end,
             base_vertex,
@@ -228,13 +266,26 @@ impl WgpuFrameResources {
     }
 }
 
+struct RoundedCornerClipSpec {
+    clip: LayoutRect,
+    radii: [f32; 4],
+    surface_scale: f32,
+    phys_w: f32,
+    phys_h: f32,
+}
+
 fn verts_touch_rounded_corners(
     verts: &[crate::tessellate::GpuVertex],
     indices: &[u32],
-    clip: LayoutRect,
-    radii: [f32; 4],
-    (surface_scale, phys_w, phys_h): (f32, f32, f32),
+    spec: RoundedCornerClipSpec,
 ) -> bool {
+    let RoundedCornerClipSpec {
+        clip,
+        radii,
+        surface_scale,
+        phys_w,
+        phys_h,
+    } = spec;
     if verts.is_empty() || indices.len() < 3 {
         return false;
     }
@@ -309,44 +360,58 @@ fn verts_touch_rounded_corners(
 }
 
 impl WgpuFrameResources {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal helper takes explicit parameters without wrapper struct"
-    )]
     pub(crate) fn emit_image_primitive(
         &mut self,
         target_id: usize,
-        rect: LayoutRect,
-        uv_rect: [f32; 4],
-        (clip, clip_radius, clip_radii): (Option<LayoutRect>, f32, [f32; 4]),
-        transform: Affine2,
-        opacity: f32,
-        border_radius: f32,
-        source: &ImageSource,
+        draw: ImageQuadDraw<'_>,
         env: &RecordEnv<'_>,
         initialized: &mut [bool],
         counters: &mut RecordCounters,
     ) {
+        let ImageQuadDraw {
+            rect,
+            uv_rect,
+            clip:
+                MediaClip {
+                    rect: clip,
+                    radius: clip_radius,
+                    radii: clip_radii,
+                },
+            transform,
+            opacity,
+            border_radius,
+            source,
+        } = draw;
         if !counters.try_reserve(4, 6, &env.limits) {
             return;
         }
         let is_premul = matches!(source, ImageSource::Decoded(_));
         let Some(inst) = SdfQuadInstance::image_quad(
-            rect,
-            uv_rect,
-            clip,
-            clip_radius,
-            clip_radii,
-            transform,
-            opacity,
-            border_radius,
-            is_premul,
+            crate::sdf_instance_aux::ImageQuadSpec {
+                rect,
+                uv_rect,
+                clip,
+                clip_radius,
+                clip_radii,
+                transform,
+                opacity,
+                border_radius,
+                is_premultiplied: is_premul,
+            },
             env.sf,
         ) else {
             return;
         };
         let aux_bg = match source {
-            ImageSource::Decoded(img) => Some(env.ctx.resolve_image_aux_bg(img)),
+            ImageSource::Decoded(img) => {
+                let desired_dim = crate::image_cache::compute_desired_image_upload_dim(
+                    rect,
+                    uv_rect,
+                    transform,
+                    env.sf.surface_scale,
+                );
+                Some(env.ctx.resolve_image_aux_bg(img, desired_dim))
+            }
             ImageSource::External { id, .. } => env.ctx.resolve_external_aux_bg(*id),
         };
         let Some(bg) = aux_bg else {
@@ -356,108 +421,9 @@ impl WgpuFrameResources {
         self.segment.push_sdf(
             target_id,
             initialized,
-            env.clear_color,
+            (env.clear_color, env.root_scissor),
             inst,
             AuxBinding::Custom(aux_idx),
         );
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal helper takes explicit glyph emission parameters without wrapper structs"
-    )]
-    pub(crate) fn emit_text_glyphs(
-        &mut self,
-        target_id: usize,
-        origin: (f32, f32),
-        (clip, clip_radius, clip_radii): (Option<LayoutRect>, f32, [f32; 4]),
-        transform: Affine2,
-        opacity: f32,
-        color: Color,
-        glyphs: &[krui_text::RasterizedGlyph],
-        env: &RecordEnv<'_>,
-        initialized: &mut [bool],
-        counters: &mut RecordCounters,
-    ) {
-        if opacity <= 0.0 || glyphs.is_empty() {
-            return;
-        }
-        let mut atlas_guard = Some(crate::gpu_context::lock_unpoisoned(&env.ctx.atlas));
-        for g in glyphs {
-            if !counters.try_reserve(4, 6, &env.limits) {
-                break;
-            }
-            let (is_color, raw): (bool, &[u8]) = match &g.color_rgba {
-                Some(rgba) => (true, rgba.as_ref()),
-                None => (false, g.alpha_mask.as_ref()),
-            };
-            let Some(slot) = self.pack_glyph_with_guard(
-                &mut atlas_guard,
-                (g.cache_key, g.width, g.height, is_color, raw),
-                env,
-            ) else {
-                continue;
-            };
-            if let Some(inst) = SdfQuadInstance::glyph(
-                g,
-                slot,
-                origin,
-                clip,
-                clip_radius,
-                clip_radii,
-                transform,
-                opacity,
-                color,
-                env.sf,
-            ) {
-                self.segment.push_sdf(
-                    target_id,
-                    initialized,
-                    env.clear_color,
-                    inst,
-                    AuxBinding::Dummy,
-                );
-            }
-        }
-    }
-
-    fn pack_glyph_with_guard<'a>(
-        &mut self,
-        atlas_guard: &mut Option<MutexGuard<'a, SharedGpuAtlas>>,
-        (cache_key, w, h, is_color, raw): (u64, u32, u32, bool, &[u8]),
-        env: &RecordEnv<'a>,
-    ) -> Option<crate::dual_atlas::GlyphSlot> {
-        let first_try = atlas_guard
-            .get_or_insert_with(|| crate::gpu_context::lock_unpoisoned(&env.ctx.atlas))
-            .packer
-            .try_pack_glyph(cache_key, w, h, is_color, raw);
-        match first_try {
-            Ok(slot) => Some(slot),
-            Err(AtlasPackError::InvalidOrOversized) => None,
-            Err(AtlasPackError::AllLayersFull) => {
-                drop(atlas_guard.take());
-                submit_recorded_segment_with_scissor(
-                    self,
-                    env.ctx,
-                    SubmitTarget {
-                        view: env.out_view,
-                        format: env.out_format,
-                        vp_size: env.vp_size,
-                    },
-                    env.use_swapchain_scene,
-                    SegmentSubmitPhase::Intermediate,
-                    env.root_scissor,
-                );
-                self.segment.clear();
-                let mut next_guard = crate::gpu_context::lock_unpoisoned(&env.ctx.atlas);
-                let _ = next_guard.packer.evict_oldest_page(is_color);
-                let retry = next_guard
-                    .packer
-                    .try_pack_glyph(cache_key, w, h, is_color, raw)
-                    .ok();
-                *atlas_guard = Some(next_guard);
-                retry
-            }
-        }
     }
 }

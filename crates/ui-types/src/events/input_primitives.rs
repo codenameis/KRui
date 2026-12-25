@@ -176,31 +176,87 @@ pub enum InputKind {
 }
 
 /// Active keyboard modifier flags attached to key, pointer, and wheel events.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Four orthogonal keyboard modifier keys (Ctrl/Alt/Shift/Super) kept as named fields for ergonomic call sites"
-)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Mods {
-    /// Control key held.
-    pub ctrl: bool,
-    /// Alt / Option key held.
-    pub alt: bool,
-    /// Shift key held.
-    pub shift: bool,
-    /// Super / Command / Windows key held.
-    pub super_key: bool,
-}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Mods(u8);
 
 impl Mods {
+    /// No modifier keys held.
+    pub const NONE: Self = Self(0);
+    /// Control key bitflag.
+    pub const CTRL: Self = Self(1 << 0);
+    /// Alt / Option key bitflag.
+    pub const ALT: Self = Self(1 << 1);
+    /// Shift key bitflag.
+    pub const SHIFT: Self = Self(1 << 2);
+    /// Super / Command / Windows key bitflag.
+    pub const SUPER: Self = Self(1 << 3);
+
+    /// Returns a copy with the Control flag set to `on`.
+    #[must_use]
+    pub const fn with_ctrl(self, on: bool) -> Self {
+        self.with_bit(Self::CTRL.0, on)
+    }
+
+    /// Returns a copy with the Alt / Option flag set to `on`.
+    #[must_use]
+    pub const fn with_alt(self, on: bool) -> Self {
+        self.with_bit(Self::ALT.0, on)
+    }
+
+    /// Returns a copy with the Shift flag set to `on`.
+    #[must_use]
+    pub const fn with_shift(self, on: bool) -> Self {
+        self.with_bit(Self::SHIFT.0, on)
+    }
+
+    /// Returns a copy with the Super / Command / Windows flag set to `on`.
+    #[must_use]
+    pub const fn with_super(self, on: bool) -> Self {
+        self.with_bit(Self::SUPER.0, on)
+    }
+
+    const fn with_bit(self, bit: u8, on: bool) -> Self {
+        if on {
+            Self(self.0 | bit)
+        } else {
+            Self(self.0 & !bit)
+        }
+    }
+
+    /// Returns `true` if the Control key is held.
+    #[must_use]
+    pub const fn ctrl(self) -> bool {
+        (self.0 & Self::CTRL.0) != 0
+    }
+
+    /// Returns `true` if the Alt / Option key is held.
+    #[must_use]
+    pub const fn alt(self) -> bool {
+        (self.0 & Self::ALT.0) != 0
+    }
+
+    /// Returns `true` if the Shift key is held.
+    #[must_use]
+    pub const fn shift(self) -> bool {
+        (self.0 & Self::SHIFT.0) != 0
+    }
+
+    /// Returns `true` if the Super / Command / Windows key is held.
+    #[must_use]
+    pub const fn super_key(self) -> bool {
+        (self.0 & Self::SUPER.0) != 0
+    }
+
     /// Returns `true` if `AltGr` (`Ctrl + Alt`) is held on Windows/Linux international keyboards.
+    #[must_use]
     pub const fn is_altgr(self) -> bool {
-        self.ctrl && self.alt
+        self.ctrl() && self.alt()
     }
 
     /// Returns `true` if a shortcut command modifier (`Ctrl` or `Super`, excluding `AltGr`) is held.
+    #[must_use]
     pub const fn is_shortcut_ctrl(self) -> bool {
-        (self.ctrl && !self.alt) || self.super_key
+        (self.ctrl() && !self.alt()) || self.super_key()
     }
 }
 

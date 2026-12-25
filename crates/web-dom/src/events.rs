@@ -40,13 +40,28 @@ impl WebDomTree {
 
     /// Attaches a `click` handler using [`ClickTarget`].
     pub fn set_on_click(&mut self, id: DomNodeId, handler: impl ClickTarget) {
+        self.set_on_click_with_stop(id, false, handler);
+    }
+
+    /// Attaches a `click` handler using [`ClickTarget`], optionally stopping DOM bubbling.
+    pub fn set_on_click_with_stop(
+        &mut self,
+        id: DomNodeId,
+        stop_propagation: bool,
+        handler: impl ClickTarget,
+    ) {
         if let Some(can_exec) = handler.can_execute_signal() {
             self.bind_disabled(id, move || !can_exec.get());
         }
         let session = session_of(self);
+        let kind = if stop_propagation {
+            DomEventKind::ClickStop
+        } else {
+            DomEventKind::Click
+        };
         self.inner.borrow_mut().backend.add_event_listener(
             id,
-            DomEventKind::Click,
+            kind,
             wrap_notify(session, handler.into_click_fn()),
         );
     }
@@ -280,11 +295,15 @@ impl WebDomTree {
 
     /// Reactively binds dynamic `<svg src={expr}>` onto `id`.
     pub fn bind_dynamic_svg_src(&mut self, id: DomNodeId, src_fn: impl Fn() -> String + 'static) {
-        let tree_rc = Rc::clone(&self.inner);
-        let _ = Effect::new(move || {
+        let tree = self.clone();
+        let eff = Effect::new(move || {
             let src = src_fn();
-            tree_rc.borrow_mut().backend.set_svg_src(id, &src);
+            if !tree.has_node(id) {
+                return;
+            }
+            tree.inner.borrow_mut().backend.set_svg_src(id, &src);
         });
+        self.track_node_effect(id, eff);
     }
 
     /// Reactively binds dynamic `<svg src={expr}>` onto `id` (uses web-relative paths).

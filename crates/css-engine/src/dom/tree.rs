@@ -7,6 +7,13 @@ use super::{
 use crate::atoms::AtomPool;
 use crate::CssNodeId;
 
+pub(crate) struct ReplaceChildrenReport {
+    pub prev_empty: bool,
+    pub now_empty: bool,
+    pub linked: Vec<u32>,
+    pub detached_from: Vec<(Option<u32>, Option<u32>, Option<u32>)>,
+}
+
 impl DomArena {
     pub(crate) fn set_root_element(&mut self, root: CssNodeId) {
         let prev = self.root_element;
@@ -46,7 +53,7 @@ impl DomArena {
         parent: u32,
         child_ids: &[CssNodeId],
         atoms: &AtomPool,
-    ) -> (bool, bool, Vec<u32>) {
+    ) -> ReplaceChildrenReport {
         let prev_empty = self.slots[parent as usize].first_child().is_none();
         let mut existing = self.slots[parent as usize].first_child();
         while let Some(ex) = existing {
@@ -55,6 +62,7 @@ impl DomArena {
             existing = next;
         }
         let mut linked = Vec::with_capacity(child_ids.len());
+        let mut detached_from = Vec::new();
         let mut prev_idx: Option<u32> = None;
         for &cid in child_ids {
             let Some(c_idx) = self.resolve_live(cid) else {
@@ -66,7 +74,10 @@ impl DomArena {
             {
                 continue;
             }
-            if self.slots[c_idx as usize].parent().is_some() {
+            if let Some(old_p) = self.slots[c_idx as usize].parent() {
+                let old_prev = self.slots[c_idx as usize].prev_sibling();
+                let old_next = self.slots[c_idx as usize].next_sibling();
+                detached_from.push((Some(old_p), old_prev, old_next));
                 self.detach_index(c_idx);
             }
             self.orphan_roots.remove(&c_idx);
@@ -86,7 +97,12 @@ impl DomArena {
             self.refresh_bloom_subtree(c_idx, atoms);
         }
         let now_empty = linked.is_empty();
-        (prev_empty, now_empty, linked)
+        ReplaceChildrenReport {
+            prev_empty,
+            now_empty,
+            linked,
+            detached_from,
+        }
     }
 
     pub(crate) fn append_child(&mut self, parent: u32, child: u32, atoms: &AtomPool) {

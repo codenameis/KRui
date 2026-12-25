@@ -48,7 +48,7 @@ impl DataPivotEngine {
         let col_idx = spec.col_dim.as_deref().and_then(|c| table.col_index(c));
         let filter_idxs = resolve_filters(table, spec);
 
-        let mut row_map: HashMap<String, usize> = HashMap::new();
+        let mut row_map: HashMap<Vec<String>, usize> = HashMap::new();
         let mut col_map: HashMap<String, usize> = HashMap::new();
         let mut row_labels = Vec::new();
         let mut col_labels = Vec::new();
@@ -58,15 +58,18 @@ impl DataPivotEngine {
             if !row_matches_filters(row, &filter_idxs) {
                 continue;
             }
-            let Some(val) = row.get(val_idx).and_then(|c| c.as_f64()) else {
-                continue;
+            let val = match row.get(val_idx).and_then(|c| c.as_f64()) {
+                Some(v) => v,
+                None if spec.agg == AggFn::Count => 1.0,
+                None => continue,
             };
-            let r_key = build_row_key(row, &row_cols);
+            let r_parts = build_row_key_parts(row, &row_cols);
+            let r_key = r_parts.join(" / ");
             let c_key = col_idx
                 .and_then(|ci| row.get(ci))
                 .map_or_else(|| spec.value_field.clone(), |c| c.as_dim_str());
 
-            let r_id = *row_map.entry(r_key.clone()).or_insert_with(|| {
+            let r_id = *row_map.entry(r_parts).or_insert_with(|| {
                 let id = row_labels.len();
                 row_labels.push(r_key);
                 id
@@ -130,17 +133,10 @@ fn row_matches_filters(
     true
 }
 
-fn build_row_key(row: &[crate::pivot_data::PivotCell], cols: &[usize]) -> String {
-    let mut out = String::new();
-    for (i, &ci) in cols.iter().enumerate() {
-        if i > 0 {
-            out.push_str(" / ");
-        }
-        if let Some(cell) = row.get(ci) {
-            out.push_str(&cell.as_dim_str());
-        }
-    }
-    out
+fn build_row_key_parts(row: &[crate::pivot_data::PivotCell], cols: &[usize]) -> Vec<String> {
+    cols.iter()
+        .map(|&ci| row.get(ci).map_or_else(String::new, |c| c.as_dim_str()))
+        .collect()
 }
 
 fn reduce_bucket(vals: &mut [f64], agg: AggFn) -> f64 {
@@ -179,7 +175,12 @@ fn apply_normalization(cells: &mut [Vec<f64>], grand_total: f64, mode: Normalize
             }
         }
         NormalizeMode::PercentOfTotal => {
-            let denom = grand_total.abs();
+            let abs_total: f64 = cells.iter().flatten().map(|v| v.abs()).sum();
+            let denom = if abs_total > 1e-12 {
+                abs_total
+            } else {
+                grand_total.abs()
+            };
             if denom > 1e-12 {
                 for row in cells {
                     for cell in row {
@@ -238,7 +239,7 @@ impl PivotResult {
         &self,
         view: PivotChartView,
         title: &str,
-        _percent_y: bool,
+        percent_y: bool,
         orientation: crate::ids::ChartOrientation,
     ) -> (ChartSpec, ChartDataset) {
         let mut dataset = ChartDataset::new();
@@ -250,9 +251,13 @@ impl PivotResult {
                 self.build_heatmap_model((pane_id, y_id), orientation, title, &mut dataset)
             }
             PivotChartView::Pie => self.build_pie_model(pane_id, y_id, title, &mut dataset),
-            _ => {
-                self.build_cartesian_model(view, (pane_id, y_id), orientation, title, &mut dataset)
-            }
+            _ => self.build_cartesian_model(
+                view,
+                (pane_id, y_id),
+                (orientation, percent_y),
+                title,
+                &mut dataset,
+            ),
         }
     }
 
@@ -260,7 +265,7 @@ impl PivotResult {
         &self,
         view: PivotChartView,
         (pane_id, y_id): (PaneId, AxisId),
-        orientation: crate::ids::ChartOrientation,
+        (orientation, percent_y): (crate::ids::ChartOrientation, bool),
         title: &str,
         dataset: &mut ChartDataset,
     ) -> (ChartSpec, ChartDataset) {
@@ -293,7 +298,11 @@ impl PivotResult {
                 y_axes: vec![YAxisSpec {
                     id: y_id,
                     side: AxisSide::Left,
-                    scale_kind: ScaleKind::Linear,
+                    scale_kind: if percent_y {
+                        ScaleKind::Percent
+                    } else {
+                        ScaleKind::Linear
+                    },
                     ..YAxisSpec::default()
                 }],
             }],

@@ -67,8 +67,9 @@ pub(super) fn matches_an_plus_b(a: i32, b: i32, index: i32) -> bool {
     if a == 0 {
         return index == b;
     }
-    let diff = index - b;
-    (diff % a == 0) && (diff / a >= 0)
+    let a64 = i64::from(a);
+    let diff = i64::from(index) - i64::from(b);
+    (diff % a64 == 0) && (diff / a64 >= 0)
 }
 
 pub(super) fn visit_children(dom: &DomArena, parent: u32, mut f: impl FnMut(u32) -> bool) -> bool {

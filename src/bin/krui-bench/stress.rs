@@ -152,7 +152,7 @@ fn bench_virtual_list(warmup: usize, measured: usize, inject_slow_us: u64) -> Op
     let mut samples = Vec::with_capacity(measured);
     let mut relayout_after = relayout_before;
     for _ in 0..measured {
-        workloads::step_virtual_list(&mut session, &mut h, true);
+        workloads::step_virtual_list(&mut session, &mut h, false);
         let t = session.step_frame_with_gpu_wait(STRESS_DT);
         relayout_after = t.total_relayout_passes;
         samples.push(t.total_frame_us.saturating_add(inject_slow_us));

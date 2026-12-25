@@ -211,8 +211,8 @@ fn format_series_hover(
     let base_col = resolve_series_legend_color(spec, theme);
     match data {
         SeriesData::Xy(c) => {
-            let idx = nearest_sorted_index(&c.x, hit.x_value)?;
-            let y = c.y[idx];
+            let idx = nearest_sorted_index(c.x(), hit.x_value)?;
+            let y = c.y().get(idx).copied()?;
             let s = if y.is_finite() {
                 format_scalar_compact(y)
             } else {
@@ -221,11 +221,19 @@ fn format_series_hover(
             Some((s, base_col))
         }
         SeriesData::Ohlc(o) => {
-            let idx = nearest_sorted_index(&o.time, hit.x_value)?;
+            let idx = nearest_sorted_index(o.time(), hit.x_value)?;
             if matches!(spec.style, SeriesStyle::Bar(_)) {
-                return Some((format_scalar_compact(o.volume[idx]), base_col));
+                return Some((
+                    format_scalar_compact(o.volume().get(idx).copied()?),
+                    base_col,
+                ));
             }
-            let (op, hi, lo, cl) = (o.open[idx], o.high[idx], o.low[idx], o.close[idx]);
+            let (op, hi, lo, cl) = (
+                o.open().get(idx).copied()?,
+                o.high().get(idx).copied()?,
+                o.low().get(idx).copied()?,
+                o.close().get(idx).copied()?,
+            );
             let col = if cl >= op {
                 theme.financial.bullish
             } else {
@@ -243,12 +251,12 @@ fn format_series_hover(
             ))
         }
         SeriesData::Band(b) => {
-            let idx = nearest_sorted_index(&b.x, hit.x_value)?;
+            let idx = nearest_sorted_index(b.x(), hit.x_value)?;
             Some((
                 format!(
                     "{}..{}",
-                    format_scalar_compact(b.lower[idx]),
-                    format_scalar_compact(b.upper[idx])
+                    format_scalar_compact(b.lower().get(idx).copied()?),
+                    format_scalar_compact(b.upper().get(idx).copied()?)
                 ),
                 base_col,
             ))

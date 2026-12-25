@@ -2,13 +2,14 @@
 //! Tailwind v4 CSS, CSS Color 4/5 (`oklch`, `color-mix`, `light-dark`), `@scope`, `@layer`,
 //! `@supports`, `:has()`, `@media`, pseudo-elements, `@keyframes`, `@font-face`, damage, and leaks.
 
+#![cfg(test)]
 #![forbid(unsafe_code)]
 
 use krui_css_engine::{
     CssDomMutation, CssEngine, CssNodeId, DeviceConfig, PseudoElementKind, StyleDamage,
     StyleSheetOrigin,
 };
-use krui_style::{ColorScheme, DisplayMode, FontStyleSlope, PositionMode};
+use krui_style::{ColorScheme, Dimension, DisplayMode, FontStyleSlope, PositionMode};
 
 fn build_tree_pair() -> (CssEngine, CssNodeId, CssNodeId) {
     let mut eng = CssEngine::new(DeviceConfig::default());
@@ -24,8 +25,7 @@ fn build_tree_pair() -> (CssEngine, CssNodeId, CssNodeId) {
 
 #[test]
 fn real_tailwind_v4_sheet_loads_and_cascades_utilities() {
-    let tw_css =
-        include_str!("../../integration-tests/tests/fixtures/real_css/tailwind_v4/tailwind_v4.css");
+    let tw_css = include_str!("fixtures/tailwind_v4.css");
     let (mut eng, root, card) = build_tree_pair();
     eng.add_stylesheet(StyleSheetOrigin::Author, tw_css);
     eng.apply_mutation(CssDomMutation::SetClasses {
@@ -63,7 +63,10 @@ fn real_tailwind_v4_sheet_loads_and_cascades_utilities() {
         (255, 255, 255)
     );
     assert!(paint.box_shadow.is_some(), "expected shadow-lg box-shadow");
-    let _ = eng.canvas_background(root);
+    assert_eq!(
+        eng.canvas_background(root),
+        eng.paint_style(root).expect("root paint").background_color
+    );
 }
 
 #[test]
@@ -378,4 +381,133 @@ fn fixed_border_box_container_border_change_emits_relayout_when_it_has_element_c
     });
     let dmg = eng.restyle();
     assert_eq!(dmg.nodes.get(&container), Some(&StyleDamage::Relayout));
+}
+
+#[test]
+fn cyclic_custom_properties_do_not_leak_fallback_values() {
+    let css = r#"
+        .cyc {
+            --x: var(--y, 1px);
+            --y: var(--x, 2px);
+            --z: var(--x, 17px);
+            padding-left: var(--z);
+            padding-right: var(--x);
+        }
+    "#;
+    let (mut eng, _root, node) = build_tree_pair();
+    eng.add_stylesheet(StyleSheetOrigin::Author, css);
+    eng.apply_mutation(CssDomMutation::SetClasses {
+        node,
+        classes: vec!["cyc".into()],
+    });
+    eng.restyle();
+
+    let pad = eng.box_meta(node).expect("box meta").padding;
+    assert_eq!(
+        pad.left, 17.0,
+        "cyclic vars must resolve to guaranteed-invalid so only the outer fallback applies (never inner 1px/2px)"
+    );
+    assert_eq!(
+        pad.right, 0.0,
+        "cyclic var without outer fallback must remain invalid"
+    );
+
+    let overlap_css = r#"
+        .ov {
+            --a: var(--b, 1px);
+            --b: var(--b, 2px) var(--a, 3px);
+            --z: var(--a, 17px);
+            padding-left: var(--z);
+        }
+    "#;
+    let (mut eng2, _root2, node2) = build_tree_pair();
+    eng2.add_stylesheet(StyleSheetOrigin::Author, overlap_css);
+    eng2.apply_mutation(CssDomMutation::SetClasses {
+        node: node2,
+        classes: vec!["ov".into()],
+    });
+    eng2.restyle();
+    assert_eq!(
+        eng2.box_meta(node2).expect("box meta").padding.left,
+        17.0,
+        "overlapping multi-ref cycle must mark all SCC members invalid without leaking 1px/2px/3px"
+    );
+
+    let mut deep_css = String::from(".deep { --leaf: 10px; --d0: var(--leaf); ");
+    for i in 1..=35 {
+        deep_css.push_str(&format!("--d{i}: var(--d{}); ", i - 1));
+    }
+    deep_css.push_str("--direct: var(--leaf, 99px); padding-left: var(--direct); }");
+    let (mut eng3, _root3, node3) = build_tree_pair();
+    eng3.add_stylesheet(StyleSheetOrigin::Author, &deep_css);
+    eng3.apply_mutation(CssDomMutation::SetClasses {
+        node: node3,
+        classes: vec!["deep".into()],
+    });
+    eng3.restyle();
+    assert_eq!(
+        eng3.box_meta(node3).expect("box meta").padding.left,
+        10.0,
+        "depth-limit hit must not poison memo for shallow sibling var(--leaf)"
+    );
+}
+
+#[test]
+fn commented_and_invalid_var_names_do_not_poison_cycles() {
+    let token_css = r#"
+        .tok {
+            --cmt: /* var(--cmt) */ 14px;
+            --bad: var(foo, var(--ok));
+            --ok: var(--bad, 12px);
+            --val: 18px;
+            --ref-cmt: var(--val /* , */, 5px);
+            padding-left: var(--cmt);
+            padding-right: var(--ok);
+            padding-top: var(--ref-cmt);
+        }
+    "#;
+    let (mut eng4, _root4, node4) = build_tree_pair();
+    eng4.add_stylesheet(StyleSheetOrigin::Author, token_css);
+    eng4.apply_mutation(CssDomMutation::SetClasses {
+        node: node4,
+        classes: vec!["tok".into()],
+    });
+    eng4.restyle();
+    let pad4 = eng4.box_meta(node4).expect("box meta").padding;
+    assert_eq!(pad4.left, 14.0, "commented var() must not self-cycle");
+    assert_eq!(
+        pad4.right, 12.0,
+        "invalid var(foo, ...) must not poison --ok"
+    );
+    assert_eq!(
+        pad4.top, 18.0,
+        "comment containing comma inside var() must resolve --val"
+    );
+}
+
+#[test]
+fn rtl_inline_two_axis_shorthands_swap_start_and_end() {
+    let css = r#"
+        .rtl-box {
+            direction: rtl;
+            inset-inline: 10px 30px;
+            margin-inline: 4px 12px;
+            padding-inline: 6px 18px;
+        }
+    "#;
+    let (mut eng, _root, node) = build_tree_pair();
+    eng.add_stylesheet(StyleSheetOrigin::Author, css);
+    eng.apply_mutation(CssDomMutation::SetClasses {
+        node,
+        classes: vec!["rtl-box".into()],
+    });
+    eng.restyle();
+
+    let layout = eng.layout_style(node).expect("layout style");
+    assert_eq!(layout.padding.right, 6.0);
+    assert_eq!(layout.padding.left, 18.0);
+    assert_eq!(layout.margin.right, 4.0);
+    assert_eq!(layout.margin.left, 12.0);
+    assert_eq!(layout.inset.right, Dimension::Px(10.0));
+    assert_eq!(layout.inset.left, Dimension::Px(30.0));
 }

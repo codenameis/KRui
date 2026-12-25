@@ -2,8 +2,7 @@
 
 use crate::gpu_context::GpuContext;
 use krui_core::{DrawPrimitive, GpuResourceLimits, PaintScene};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Condvar, Mutex};
 
 const SLOW_RASTER_THRESHOLD_US: u128 = 6_500;
 const SLOW_RASTER_STREAK_TRIGGER: u8 = 2;
@@ -60,10 +59,49 @@ impl HybridMode {
     }
 }
 
+enum ProbeState {
+    Idle,
+    Running,
+    Done(Option<Arc<GpuContext>>),
+}
+
+struct SharedProbeSlot {
+    state: Mutex<ProbeState>,
+    done: Condvar,
+}
+
+impl SharedProbeSlot {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(ProbeState::Idle),
+            done: Condvar::new(),
+        }
+    }
+
+    fn ready(&self) -> Option<Arc<GpuContext>> {
+        let guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &*guard {
+            ProbeState::Done(ctx) => ctx.clone(),
+            ProbeState::Idle | ProbeState::Running => None,
+        }
+    }
+
+    fn finish(&self, result: Option<Arc<GpuContext>>) {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = ProbeState::Done(result);
+        self.done.notify_all();
+    }
+}
+
 /// Manages lazy synchronous or non-blocking background `GpuContext` escalation for `AdaptiveRenderer`.
 pub(crate) struct HybridController {
-    shared_gpu: OnceLock<Option<Arc<GpuContext>>>,
-    pending_probe: Option<Receiver<Option<Arc<GpuContext>>>>,
+    probe: Arc<SharedProbeSlot>,
     slow_raster_streak: u8,
     upgraded: bool,
     pub(crate) width: u32,
@@ -74,14 +112,18 @@ pub(crate) struct HybridController {
 impl HybridController {
     pub(crate) fn new(width: u32, height: u32, limits: GpuResourceLimits) -> Self {
         Self {
-            shared_gpu: OnceLock::new(),
-            pending_probe: None,
+            probe: Arc::new(SharedProbeSlot::new()),
             slow_raster_streak: 0,
             upgraded: false,
             width,
             height,
             limits,
         }
+    }
+
+    /// Pure non-blocking read of an already-completed `GpuContext` probe.
+    pub(crate) fn ready_gpu(&self) -> Option<Arc<GpuContext>> {
+        self.probe.ready()
     }
 
     /// Returns `true` when `scene` uses effects best accelerated by `wgpu`.
@@ -104,26 +146,71 @@ impl HybridController {
         })
     }
 
-    /// Synchronously resolves and caches `Arc<GpuContext>` (used by explicit `gpu_context()` callers).
+    /// Synchronously resolves and caches `Arc<GpuContext>`, coordinating with any active probe thread.
     pub(crate) fn ensure_gpu_sync(&self) -> Option<Arc<GpuContext>> {
-        self.shared_gpu.get_or_init(GpuContext::try_new).clone()
+        let should_run = {
+            let mut guard = self
+                .probe
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match &*guard {
+                ProbeState::Done(ctx) => return ctx.clone(),
+                ProbeState::Idle => {
+                    *guard = ProbeState::Running;
+                    true
+                }
+                ProbeState::Running => false,
+            }
+        };
+        if should_run {
+            let res = GpuContext::try_new();
+            self.probe.finish(res.clone());
+            return res;
+        }
+        let mut guard = self
+            .probe
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            match &*guard {
+                ProbeState::Done(ctx) => return ctx.clone(),
+                ProbeState::Idle | ProbeState::Running => {
+                    guard = self
+                        .probe
+                        .done
+                        .wait(guard)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                }
+            }
+        }
     }
 
     /// Starts at most one background probe thread for `GpuContext::try_new`.
     pub(crate) fn trigger_async_probe(&mut self) {
-        if self.upgraded || self.shared_gpu.get().is_some() || self.pending_probe.is_some() {
+        if self.upgraded {
             return;
         }
-        let (tx, rx) = mpsc::sync_channel(1);
+        {
+            let mut guard = self
+                .probe
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !matches!(*guard, ProbeState::Idle) {
+                return;
+            }
+            *guard = ProbeState::Running;
+        }
+        let slot = Arc::clone(&self.probe);
         let spawned = std::thread::Builder::new()
             .name("krui-gpu-probe".to_string())
             .spawn(move || {
-                let _ = tx.try_send(GpuContext::try_new());
+                slot.finish(GpuContext::try_new());
             });
-        if spawned.is_ok() {
-            self.pending_probe = Some(rx);
-        } else {
-            let _ = self.shared_gpu.set(GpuContext::try_new());
+        if spawned.is_err() {
+            self.probe.finish(GpuContext::try_new());
         }
     }
 
@@ -144,27 +231,13 @@ impl HybridController {
         if self.upgraded {
             return None;
         }
-        if let Some(rx) = &self.pending_probe {
-            match rx.try_recv() {
-                Ok(res) => {
-                    let _ = self.shared_gpu.set(res);
-                    self.pending_probe = None;
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => {
-                    let _ = self.shared_gpu.set(None);
-                    self.pending_probe = None;
-                }
-            }
-        }
-        let ctx = self.shared_gpu.get()?.as_ref()?.clone();
+        let ctx = self.probe.ready()?;
         self.upgraded = true;
         Some(ctx)
     }
 
     pub(crate) fn mark_upgraded(&mut self) {
         self.upgraded = true;
-        self.pending_probe = None;
     }
 }
 

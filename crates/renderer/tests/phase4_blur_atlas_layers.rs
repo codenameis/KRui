@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![forbid(unsafe_code)]
 
 use krui_layout::LayoutRect;
@@ -123,19 +124,19 @@ fn dual_kawase_backdrop_blur_dramatically_reduces_checkerboard_variance() {
     assert_eq!(px_at(cpu_fb_blur, 128, 12, 4)[0], 0);
 
     let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(mut gpu) = WgpuRenderer::try_new(128, 96, GpuResourceLimits::default()) {
-        gpu.render_scene(&flat_scene);
-        let gpu_var_flat = region_variance(gpu.framebuffer_rgba().unwrap(), 128, 36, 28, 92, 68);
-        gpu.render_scene(&blur_scene);
-        let gpu_fb_blur = gpu.framebuffer_rgba().unwrap();
-        let gpu_var_blur = region_variance(gpu_fb_blur, 128, 36, 28, 92, 68);
-        assert!(
-            gpu_var_flat > 8_000.0 && gpu_var_blur < gpu_var_flat * 0.08,
-            "WGPU Dual-Kawase blur variance {gpu_var_blur} must be << flat {gpu_var_flat}"
-        );
-        assert_eq!(px_at(gpu_fb_blur, 128, 4, 4)[0], 255);
-        assert_eq!(px_at(gpu_fb_blur, 128, 12, 4)[0], 0);
-    }
+    let mut gpu = WgpuRenderer::try_new(128, 96, GpuResourceLimits::default())
+        .expect("wgpu adapter required");
+    gpu.render_scene(&flat_scene);
+    let gpu_var_flat = region_variance(gpu.framebuffer_rgba().unwrap(), 128, 36, 28, 92, 68);
+    gpu.render_scene(&blur_scene);
+    let gpu_fb_blur = gpu.framebuffer_rgba().unwrap();
+    let gpu_var_blur = region_variance(gpu_fb_blur, 128, 36, 28, 92, 68);
+    assert!(
+        gpu_var_flat > 8_000.0 && gpu_var_blur < gpu_var_flat * 0.08,
+        "WGPU Dual-Kawase blur variance {gpu_var_blur} must be << flat {gpu_var_flat}"
+    );
+    assert_eq!(px_at(gpu_fb_blur, 128, 4, 4)[0], 255);
+    assert_eq!(px_at(gpu_fb_blur, 128, 12, 4)[0], 0);
 }
 
 fn make_color_emoji(key: u64, x: f32, rgba: [u8; 4]) -> RasterizedGlyph {
@@ -147,6 +148,7 @@ fn make_color_emoji(key: u64, x: f32, rgba: [u8; 4]) -> RasterizedGlyph {
         height: 4,
         alpha_mask: Arc::from(vec![255_u8; 16]),
         color_rgba: Some(Arc::from(rgba.repeat(16))),
+        raster_desc: None,
         is_notdef: false,
         is_color: true,
         span_index: 0,
@@ -167,6 +169,7 @@ fn color_emoji_and_multi_page_atlas_eviction_never_drop_a_single_glyph() {
         height: 4,
         alpha_mask: Arc::from(vec![255_u8; 16]),
         color_rgba: None,
+        raster_desc: None,
         is_notdef: false,
         is_color: false,
         span_index: 1,
@@ -223,6 +226,7 @@ fn verify_atlas_stress_zero_dropped_glyphs() {
             height: 64,
             alpha_mask: Arc::from(mask),
             color_rgba: None,
+            raster_desc: None,
             is_notdef: false,
             is_color: false,
             span_index: 0,
@@ -326,9 +330,7 @@ fn group_opacity_push_pop_layer_eliminates_double_alpha_bleed_and_shares_gpu_con
 
 fn verify_shared_gpu_context_and_canvas_cache() {
     let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(ctx) = GpuContext::try_new() else {
-        return;
-    };
+    let ctx = GpuContext::try_new().expect("wgpu adapter required");
     let mut r1 = WgpuRenderer::from_context(
         Arc::clone(&ctx),
         wgpu::TextureFormat::Rgba8Unorm,

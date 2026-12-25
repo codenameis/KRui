@@ -3,11 +3,23 @@
 use crate::blur_pass::{plan_dual_kawase_steps, DualKawasePlanRequest};
 use crate::sdf_instance::{BoxInstanceSpec, SdfQuadInstance};
 use crate::wgpu_compositor::frame_resources::{
-    ActiveLayer, AuxBinding, EncoderSegment, LayerSlotKind, RecordCounters, RecordEnv, SegmentOp,
-    WgpuFrameResources,
+    accumulate_active_layer_bounds, ActiveLayer, AuxBinding, EncoderSegment, LayerSlotKind,
+    RecordCounters, RecordEnv, SegmentOp, WgpuFrameResources,
 };
+use crate::wgpu_compositor_wave4::pop_layer_into_parent;
 use krui_core::DrawPrimitive;
 use krui_style::BoxShadow;
+
+struct PrimRecordCtx<'a, 'b> {
+    active_tid: usize,
+    inline_opacity: f32,
+    env: &'a RecordEnv<'b>,
+    initialized: &'a mut [bool],
+    counters: &'a mut RecordCounters,
+    free_layers: &'a mut Vec<usize>,
+    layer_stack: &'a mut [ActiveLayer],
+    start_cursors: &'a mut (usize, usize, usize),
+}
 
 impl WgpuFrameResources {
     pub(crate) fn record_primitives(
@@ -26,25 +38,26 @@ impl WgpuFrameResources {
             if handle_layer_op(&mut self.segment, prim, &mut layers, env, initialized) {
                 continue;
             }
-            let start_sdf = self.segment.instances.len();
-            let start_cv = self.segment.canvas_verts.len();
+            let mut start_cursors = (
+                self.segment.lean_instances.len(),
+                self.segment.effects_instances.len(),
+                self.segment.canvas_verts.len(),
+            );
             let active_tid = active_offscreen_tid(&layers.stack);
             self.record_draw_primitive(
-                active_tid,
-                layers.inline_opacity,
                 prim,
-                env,
-                initialized,
-                counters,
-                &mut layers.free_layers,
+                &mut PrimRecordCtx {
+                    active_tid,
+                    inline_opacity: layers.inline_opacity,
+                    env,
+                    initialized,
+                    counters,
+                    free_layers: &mut layers.free_layers,
+                    layer_stack: &mut layers.stack,
+                    start_cursors: &mut start_cursors,
+                },
             );
-            accumulate_active_layer_bounds(
-                &mut layers.stack,
-                &self.segment,
-                start_sdf,
-                start_cv,
-                env,
-            );
+            accumulate_active_layer_bounds(&mut layers.stack, &self.segment, start_cursors, env);
         }
         while let Some(popped) = layers.stack.pop() {
             let parent_tid = active_offscreen_tid(&layers.stack);
@@ -52,53 +65,61 @@ impl WgpuFrameResources {
         }
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal helper takes explicit parameters without wrapper struct"
-    )]
-    fn record_draw_primitive(
-        &mut self,
-        active_tid: usize,
-        inline_opacity: f32,
-        prim: &DrawPrimitive,
-        env: &RecordEnv<'_>,
-        initialized: &mut [bool],
-        counters: &mut RecordCounters,
-        free_layers: &mut Vec<usize>,
-    ) {
-        if let Some((mut spec, shadow, blur_px)) = unpack_styled_box_spec(prim) {
-            spec.opacity *= inline_opacity;
-            if counters.try_reserve(4, 6, &env.limits) {
-                self.emit_styled_box_ops(active_tid, &spec, (shadow, blur_px), env, initialized);
+    fn record_draw_primitive(&mut self, prim: &DrawPrimitive, ctx: &mut PrimRecordCtx<'_, '_>) {
+        match prim {
+            DrawPrimitive::StyledBox {
+                rect,
+                clip,
+                clip_radius,
+                clip_radii,
+                transform,
+                opacity,
+                background_color,
+                background_gradient,
+                radial_gradient,
+                conic_gradient,
+                border_color,
+                border_width,
+                border_radius,
+                corner_radii,
+                box_shadow,
+                backdrop_blur_px,
+            } => {
+                let spec = BoxInstanceSpec {
+                    rect: *rect,
+                    clip: *clip,
+                    clip_radius: *clip_radius,
+                    clip_radii: *clip_radii,
+                    transform: *transform,
+                    opacity: *opacity * ctx.inline_opacity,
+                    background_color: *background_color,
+                    background_gradient: *background_gradient,
+                    radial_gradient: *radial_gradient,
+                    conic_gradient: *conic_gradient,
+                    border_color: *border_color,
+                    border_width: *border_width,
+                    border_radius: *border_radius,
+                    corner_radii: *corner_radii,
+                };
+                if ctx.counters.try_reserve(4, 6, &ctx.env.limits) {
+                    self.emit_styled_box_ops(
+                        ctx.active_tid,
+                        &spec,
+                        (*box_shadow, *backdrop_blur_px),
+                        ctx.env,
+                        ctx.initialized,
+                    );
+                }
             }
-            return;
+            DrawPrimitive::TextGlyphs { .. } => self.record_text_glyphs_prim(prim, ctx),
+            DrawPrimitive::CanvasBatch { .. } => self.record_canvas_batch_prim(prim, ctx),
+            DrawPrimitive::Image { .. } => self.record_image_prim(prim, ctx),
+            DrawPrimitive::PushLayer { .. } | DrawPrimitive::PopLayer => {}
         }
-        self.record_non_box_primitive(
-            active_tid,
-            inline_opacity,
-            prim,
-            env,
-            initialized,
-            counters,
-            free_layers,
-        );
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal helper takes explicit parameters without wrapper struct"
-    )]
-    fn record_non_box_primitive(
-        &mut self,
-        active_tid: usize,
-        inline_opacity: f32,
-        prim: &DrawPrimitive,
-        env: &RecordEnv<'_>,
-        initialized: &mut [bool],
-        counters: &mut RecordCounters,
-        free_layers: &mut Vec<usize>,
-    ) {
-        if let DrawPrimitive::TextGlyphs {
+    fn record_text_glyphs_prim(&mut self, prim: &DrawPrimitive, ctx: &mut PrimRecordCtx<'_, '_>) {
+        let DrawPrimitive::TextGlyphs {
             origin_x,
             origin_y,
             clip,
@@ -109,92 +130,100 @@ impl WgpuFrameResources {
             color,
             glyphs,
         } = prim
-        {
-            self.emit_text_glyphs(
-                active_tid,
-                (*origin_x, *origin_y),
-                (*clip, *clip_radius, *clip_radii),
-                *transform,
-                *opacity * inline_opacity,
-                *color,
-                glyphs,
-                env,
-                initialized,
-                counters,
-            );
+        else {
             return;
-        }
-        self.record_canvas_or_image(
-            active_tid,
-            inline_opacity,
-            prim,
-            env,
-            initialized,
-            counters,
-            free_layers,
+        };
+        self.emit_text_glyphs(
+            ctx.active_tid,
+            crate::wgpu_compositor_media::TextGlyphDraw {
+                origin: (*origin_x, *origin_y),
+                clip: crate::wgpu_compositor_media::MediaClip {
+                    rect: *clip,
+                    radius: *clip_radius,
+                    radii: *clip_radii,
+                },
+                transform: *transform,
+                opacity: *opacity * ctx.inline_opacity,
+                color: *color,
+                glyphs,
+            },
+            crate::wgpu_compositor_media::GlyphEmitCtx {
+                env: ctx.env,
+                initialized: ctx.initialized,
+                counters: ctx.counters,
+                layer_stack: ctx.layer_stack,
+                start_cursors: ctx.start_cursors,
+            },
         );
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal helper takes explicit parameters without wrapper struct"
-    )]
-    fn record_canvas_or_image(
-        &mut self,
-        active_tid: usize,
-        inline_opacity: f32,
-        prim: &DrawPrimitive,
-        env: &RecordEnv<'_>,
-        initialized: &mut [bool],
-        counters: &mut RecordCounters,
-        free_layers: &mut Vec<usize>,
-    ) {
-        match prim {
-            DrawPrimitive::CanvasBatch {
-                viewport,
-                clip,
-                clip_radius,
-                clip_radii,
-                transform,
-                opacity,
+    fn record_canvas_batch_prim(&mut self, prim: &DrawPrimitive, ctx: &mut PrimRecordCtx<'_, '_>) {
+        let DrawPrimitive::CanvasBatch {
+            viewport,
+            clip,
+            clip_radius,
+            clip_radii,
+            transform,
+            opacity,
+            commands,
+        } = prim
+        else {
+            return;
+        };
+        self.emit_canvas_batch(
+            crate::wgpu_compositor_media::CanvasBatchDraw {
+                target_id: ctx.active_tid,
+                viewport: *viewport,
+                clip: crate::wgpu_compositor_media::MediaClip {
+                    rect: *clip,
+                    radius: *clip_radius,
+                    radii: *clip_radii,
+                },
+                transform: *transform,
+                opacity: *opacity * ctx.inline_opacity,
                 commands,
-            } => self.emit_canvas_batch(
-                active_tid,
-                *viewport,
-                (*clip, *clip_radius, *clip_radii),
-                *transform,
-                *opacity * inline_opacity,
-                commands,
-                env,
-                initialized,
-                counters,
-                free_layers,
-            ),
-            DrawPrimitive::Image {
-                rect,
-                uv_rect,
-                clip,
-                clip_radius,
-                clip_radii,
-                transform,
-                opacity,
-                border_radius,
+            },
+            ctx.env,
+            ctx.initialized,
+            ctx.counters,
+            ctx.free_layers,
+        );
+    }
+
+    fn record_image_prim(&mut self, prim: &DrawPrimitive, ctx: &mut PrimRecordCtx<'_, '_>) {
+        let DrawPrimitive::Image {
+            rect,
+            uv_rect,
+            clip,
+            clip_radius,
+            clip_radii,
+            transform,
+            opacity,
+            border_radius,
+            source,
+        } = prim
+        else {
+            return;
+        };
+        self.emit_image_primitive(
+            ctx.active_tid,
+            crate::wgpu_compositor_media::ImageQuadDraw {
+                rect: *rect,
+                uv_rect: *uv_rect,
+                clip: crate::wgpu_compositor_media::MediaClip {
+                    rect: *clip,
+                    radius: *clip_radius,
+                    radii: *clip_radii,
+                },
+                transform: *transform,
+                opacity: *opacity * ctx.inline_opacity,
+                border_radius: *border_radius,
                 source,
-            } => self.emit_image_primitive(
-                active_tid,
-                *rect,
-                *uv_rect,
-                (*clip, *clip_radius, *clip_radii),
-                *transform,
-                *opacity * inline_opacity,
-                *border_radius,
-                source,
-                env,
-                initialized,
-                counters,
-            ),
-            _ => {}
-        }
+            },
+            ctx.env,
+            ctx.initialized,
+            ctx.counters,
+        );
     }
 
     pub(crate) fn emit_styled_box_ops(
@@ -212,7 +241,7 @@ impl WgpuFrameResources {
                 self.segment.push_sdf(
                     target_id,
                     initialized,
-                    env.clear_color,
+                    (env.clear_color, env.root_scissor),
                     sh_inst,
                     AuxBinding::Dummy,
                 );
@@ -222,7 +251,7 @@ impl WgpuFrameResources {
             self.segment.push_sdf(
                 target_id,
                 initialized,
-                env.clear_color,
+                (env.clear_color, env.root_scissor),
                 bi,
                 AuxBinding::BlurredHalfB,
             );
@@ -240,7 +269,7 @@ impl WgpuFrameResources {
                 self.segment.push_sdf(
                     target_id,
                     initialized,
-                    env.clear_color,
+                    (env.clear_color, env.root_scissor),
                     sh_inst,
                     AuxBinding::Dummy,
                 );
@@ -260,9 +289,12 @@ impl WgpuFrameResources {
             return None;
         }
         let blur_inst = SdfQuadInstance::backdrop_blur_box(spec, env.sf)?;
-        let _ = self
-            .segment
-            .ensure_draw_pass(target_id, initialized, env.clear_color);
+        let _ = self.segment.ensure_draw_pass(
+            target_id,
+            initialized,
+            env.clear_color,
+            env.root_scissor,
+        );
         let mut steps = Vec::with_capacity(5);
         plan_dual_kawase_steps(
             DualKawasePlanRequest {
@@ -278,42 +310,6 @@ impl WgpuFrameResources {
         self.segment.blur_count += steps.len();
         self.segment.ops.push(SegmentOp::BlurChain { steps });
         Some(blur_inst)
-    }
-}
-
-fn union_bounds(dst: &mut Option<[f32; 4]>, b: [f32; 4]) {
-    *dst = Some(match *dst {
-        Some(prev) => [
-            prev[0].min(b[0]),
-            prev[1].min(b[1]),
-            prev[2].max(b[2]),
-            prev[3].max(b[3]),
-        ],
-        None => b,
-    });
-}
-
-fn accumulate_active_layer_bounds(
-    layer_stack: &mut [ActiveLayer],
-    segment: &EncoderSegment,
-    start_sdf: usize,
-    start_cv: usize,
-    env: &RecordEnv<'_>,
-) {
-    let Some(layer) = layer_stack
-        .iter_mut()
-        .rev()
-        .find(|l| matches!(l.kind, LayerSlotKind::Offscreen(_)))
-    else {
-        return;
-    };
-    for inst in &segment.instances[start_sdf..] {
-        union_bounds(&mut layer.drawn_bounds, inst.screen_bounds);
-    }
-    for v in &segment.canvas_verts[start_cv..] {
-        let px = (v.position[0] * 0.5 + 0.5) * env.sf.phys_w;
-        let py = (0.5 - v.position[1] * 0.5) * env.sf.phys_h;
-        union_bounds(&mut layer.drawn_bounds, [px, py, px + 1.0, py + 1.0]);
     }
 }
 
@@ -386,14 +382,14 @@ fn handle_layer_op(
             if let Some(popped) = layer_stack.pop() {
                 match popped.kind {
                     LayerSlotKind::Offscreen(pool_idx) => {
-                        let start_sdf = segment.instances.len();
+                        let start_lean = segment.lean_instances.len();
+                        let start_sdf = segment.effects_instances.len();
                         let parent_tid = active_offscreen_tid(layer_stack);
                         pop_layer_into_parent(segment, &popped, parent_tid, env, initialized);
                         accumulate_active_layer_bounds(
                             layer_stack,
                             segment,
-                            start_sdf,
-                            segment.canvas_verts.len(),
+                            (start_lean, start_sdf, segment.canvas_verts.len()),
                             env,
                         );
                         free_layers.push(pool_idx);
@@ -408,126 +404,5 @@ fn handle_layer_op(
             true
         }
         _ => false,
-    }
-}
-
-pub(crate) fn pop_layer_into_parent(
-    segment: &mut EncoderSegment,
-    popped: &ActiveLayer,
-    parent_tid: usize,
-    env: &RecordEnv<'_>,
-    initialized: &mut [bool],
-) {
-    let LayerSlotKind::Offscreen(pool_idx) = popped.kind else {
-        return;
-    };
-    if initialized[1 + pool_idx] {
-        let mut bounds = popped.drawn_bounds;
-        let aux = if popped.filter.blur_px > 0.5 {
-            if let Some(b) = bounds {
-                let pad = (popped.filter.blur_px * env.sf.surface_scale * 2.5).ceil();
-                let padded = [
-                    (b[0] - pad).max(0.0),
-                    (b[1] - pad).max(0.0),
-                    (b[2] + pad).min(env.sf.phys_w),
-                    (b[3] + pad).min(env.sf.phys_h),
-                ];
-                bounds = Some(padded);
-                let mut steps = Vec::with_capacity(5);
-                plan_dual_kawase_steps(
-                    DualKawasePlanRequest {
-                        src_target_id: 1 + pool_idx,
-                        vp_size: env.vp_size,
-                        box_bounds: padded,
-                        blur_phys_px: popped.filter.blur_px * env.sf.surface_scale,
-                        uniform_align: env.ctx.blur_uniform_align,
-                    },
-                    &mut segment.blur_uniform_bytes,
-                    &mut steps,
-                );
-                segment.blur_count += steps.len();
-                segment.ops.push(SegmentOp::BlurChain { steps });
-                AuxBinding::BlurredHalfB
-            } else {
-                AuxBinding::Layer(pool_idx)
-            }
-        } else {
-            AuxBinding::Layer(pool_idx)
-        };
-        let inst_opt = if let Some((src_rect, mat4)) = popped.perspective {
-            crate::wgpu_compositor_wave4::build_perspective_composite_instance(
-                (popped.clip, popped.clip_radius, popped.clip_radii),
-                (src_rect, mat4),
-                popped.opacity,
-                popped.filter,
-                env.sf,
-            )
-        } else {
-            SdfQuadInstance::composite_layer(
-                popped.clip,
-                popped.clip_radius,
-                popped.clip_radii,
-                popped.local_clip,
-                bounds,
-                popped.opacity,
-                popped.filter,
-                env.sf,
-            )
-        };
-        if let Some(inst) = inst_opt {
-            crate::wgpu_compositor_wave4::push_popped_composite_op(
-                segment,
-                popped,
-                parent_tid,
-                env,
-                initialized,
-                (inst, aux),
-            );
-        }
-    }
-}
-
-fn unpack_styled_box_spec(
-    prim: &DrawPrimitive,
-) -> Option<(BoxInstanceSpec, Option<BoxShadow>, f32)> {
-    match prim {
-        DrawPrimitive::StyledBox {
-            rect,
-            clip,
-            clip_radius,
-            clip_radii,
-            transform,
-            opacity,
-            background_color,
-            background_gradient,
-            radial_gradient,
-            conic_gradient,
-            border_color,
-            border_width,
-            border_radius,
-            corner_radii,
-            box_shadow,
-            backdrop_blur_px,
-        } => Some((
-            BoxInstanceSpec {
-                rect: *rect,
-                clip: *clip,
-                clip_radius: *clip_radius,
-                clip_radii: *clip_radii,
-                transform: *transform,
-                opacity: *opacity,
-                background_color: *background_color,
-                background_gradient: *background_gradient,
-                radial_gradient: *radial_gradient,
-                conic_gradient: *conic_gradient,
-                border_color: *border_color,
-                border_width: *border_width,
-                border_radius: *border_radius,
-                corner_radii: *corner_radii,
-            },
-            *box_shadow,
-            *backdrop_blur_px,
-        )),
-        _ => None,
     }
 }

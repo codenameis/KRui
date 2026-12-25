@@ -80,8 +80,7 @@ impl ViewTree {
     {
         let anchor_id = self.create_anchor_node(parent);
         self.attach_for_to_anchor(
-            parent,
-            anchor_id,
+            AnchorTarget::new(parent, anchor_id),
             items_fn,
             key_fn,
             item_mounter,
@@ -90,14 +89,9 @@ impl ViewTree {
     }
 
     /// Attaches a reactive keyed `<for>` controller to an existing pre-allocated anchor node.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Public macro-codegen mounter takes explicit closures matching WebDomTree surface"
-    )]
     pub fn attach_for_to_anchor<T, K>(
         &mut self,
-        parent: Option<NodeId>,
-        anchor_id: NodeId,
+        target: AnchorTarget<NodeId>,
         items_fn: impl Fn() -> Vec<T> + 'static,
         key_fn: impl Fn(&T) -> K + 'static,
         item_mounter: impl Fn(&mut ViewTree, Option<NodeId>, Signal<T>) -> Vec<NodeId> + 'static,
@@ -107,11 +101,11 @@ impl ViewTree {
         T: Clone + 'static,
         K: Eq + Clone + 'static,
     {
+        let anchor_id = target.anchor;
         let state = Rc::new(RefCell::new(ForListState::<T, K, NodeId>::new()));
         let item_mounter = Rc::new(item_mounter);
         let parent_scope = Scope::current();
         let tree_weak = Rc::downgrade(&self.inner);
-        let target = AnchorTarget::new(parent, anchor_id);
         let effect = Effect::new(move || {
             let items = items_fn();
             untracked(|| {
@@ -146,16 +140,14 @@ impl ViewTree {
     }
 
     /// Mounts a reactive keyed `<for>` list using slice borrowing and optional `PartialEq` skipping.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Public macro-codegen mounter takes explicit closures matching WebDomTree surface"
-    )]
     pub fn mount_for_sliced<T, K>(
         &mut self,
         parent: Option<NodeId>,
         with_items: impl Fn(&mut dyn FnMut(&[T])) + 'static,
-        key_fn: impl Fn(&T) -> K + 'static,
-        eq_fn: impl Fn(&T, &T) -> bool + 'static,
+        key_eq: (
+            impl Fn(&T) -> K + 'static,
+            impl Fn(&T, &T) -> bool + 'static,
+        ),
         item_mounter: impl Fn(&mut ViewTree, Option<NodeId>, Signal<T>) -> Vec<NodeId> + 'static,
         empty_mounter: Option<BranchMountFn>,
     ) -> NodeId
@@ -165,28 +157,23 @@ impl ViewTree {
     {
         let anchor_id = self.create_anchor_node(parent);
         self.attach_for_sliced_to_anchor(
-            parent,
-            anchor_id,
+            AnchorTarget::new(parent, anchor_id),
             with_items,
-            key_fn,
-            eq_fn,
+            key_eq,
             item_mounter,
             empty_mounter,
         )
     }
 
     /// Attaches a slice-borrowing keyed `<for>` controller to an existing pre-allocated anchor node.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Public mounter takes explicit closures without intermediate wrapper"
-    )]
     pub fn attach_for_sliced_to_anchor<T, K>(
         &mut self,
-        parent: Option<NodeId>,
-        anchor_id: NodeId,
+        target: AnchorTarget<NodeId>,
         with_items: impl Fn(&mut dyn FnMut(&[T])) + 'static,
-        key_fn: impl Fn(&T) -> K + 'static,
-        eq_fn: impl Fn(&T, &T) -> bool + 'static,
+        (key_fn, eq_fn): (
+            impl Fn(&T) -> K + 'static,
+            impl Fn(&T, &T) -> bool + 'static,
+        ),
         item_mounter: impl Fn(&mut ViewTree, Option<NodeId>, Signal<T>) -> Vec<NodeId> + 'static,
         empty_mounter: Option<BranchMountFn>,
     ) -> NodeId
@@ -194,11 +181,11 @@ impl ViewTree {
         T: Clone + 'static,
         K: Eq + Hash + Clone + 'static,
     {
+        let anchor_id = target.anchor;
         let state = Rc::new(RefCell::new(ForListState::<T, K, NodeId>::new()));
         let item_mounter = Rc::new(item_mounter);
         let parent_scope = Scope::current();
         let tree_weak = Rc::downgrade(&self.inner);
-        let target = AnchorTarget::new(parent, anchor_id);
         let effect = Effect::new(move || {
             let mut plan = SlicedForPlan::noop();
             with_items(&mut |items: &[T]| {

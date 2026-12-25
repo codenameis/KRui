@@ -13,7 +13,7 @@ pub struct RouteEntryMeta<R> {
 
 /// Lightweight `Copy`, `!Send + !Sync` navigation handle backed by reactive `Signal`s.
 ///
-/// Works inside Track 1 (`#[state_holder]`) and Track 2 (`#[component] pub fn`) via [`crate::use_navigator`].
+/// Works across reactive component trees via [`crate::use_navigator`].
 ///
 /// ```compile_fail
 /// use krui_signals::Navigator;

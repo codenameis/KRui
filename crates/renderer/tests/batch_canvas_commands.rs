@@ -162,4 +162,55 @@ fn wgpu_tessellation_emits_vertices_for_all_batch_commands() {
         "expected indices, got {}",
         indices.len()
     );
+    assert!(
+        verts
+            .iter()
+            .all(|v| v.position[0].is_finite() && v.position[1].is_finite()),
+        "all tessellated vertices must have finite NDC positions"
+    );
+    assert!(
+        indices.iter().all(|&i| (i as usize) < verts.len()),
+        "all indices must reference valid vertices"
+    );
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+fn wgpu_renders_all_batch_commands_with_expected_pixels() {
+    let scene = build_batch_scene();
+    let mut gpu = krui_renderer::WgpuRenderer::try_new(240, 160, GpuResourceLimits::default())
+        .expect("wgpu adapter required");
+    let stats = gpu.render_scene(&scene);
+    assert!(stats.draw_primitives_submitted >= 1);
+    let (w, _) = gpu.target_size();
+    let rgba = gpu.framebuffer_rgba().expect("wgpu framebuffer");
+    let non_white = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[0] < 245 || px[1] < 245 || px[2] < 245)
+        .count();
+    assert!(
+        non_white > 1_200,
+        "expected batched chart primitives drawn on wgpu, got {non_white} px"
+    );
+    let px = |x: u32, y: u32| {
+        let i = ((y * w + x) * 4) as usize;
+        [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+    };
+    let red_px = px(22, 35);
+    assert!(
+        red_px[0] > 180 && red_px[2] < 80,
+        "expected red batch rect at (22, 35), got {red_px:?}"
+    );
+    let blue_px = px(62, 40);
+    assert!(
+        blue_px[2] > 180 && blue_px[0] < 80,
+        "expected blue batch rect at (62, 40), got {blue_px:?}"
+    );
+    let seg_px = px(100, 90);
+    assert!(
+        seg_px[2] > 150,
+        "expected blue stroke segment at (100, 90), got {seg_px:?}"
+    );
 }

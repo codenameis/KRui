@@ -4,13 +4,13 @@
 pub use crate::canvas_2d_batch::{
     BatchMarker, BatchRect, BatchSegment, CanvasMarkerShape, CanvasStrokePaint,
 };
-use crate::canvas_2d_extras::{rect_to_path_segments, scale_color_alpha, CanvasState};
+use crate::canvas_2d_paint::{rect_to_path_segments, scale_color_alpha, CanvasState};
 
-pub use crate::canvas_2d_extras::{CanvasGradient, CanvasGradientStop, CanvasTextAlign};
-pub use crate::canvas_2d_types::{
+pub use crate::canvas_2d_commands::{
     CanvasCommand, CanvasFillRule, CanvasLineCap, CanvasLineJoin, CanvasRedrawMode, PathSegment,
     Size,
 };
+pub use crate::canvas_2d_paint::{CanvasGradient, CanvasGradientStop, CanvasTextAlign};
 use krui_style::{Affine2, Color};
 use std::rc::Rc;
 
@@ -122,27 +122,38 @@ impl CanvasContext2D {
 
     /// Post-multiplies the current canvas transform by a translation `(dx, dy)`.
     pub fn translate(&mut self, dx: f32, dy: f32) {
-        self.state.transform = self.state.transform * Affine2::translation(dx, dy);
+        if dx.is_finite() && dy.is_finite() {
+            self.state.transform = self.state.transform * Affine2::translation(dx, dy);
+        }
     }
 
     /// Post-multiplies the current canvas transform by a scale `(sx, sy)`.
     pub fn scale(&mut self, sx: f32, sy: f32) {
-        self.state.transform = self.state.transform * Affine2::scale(sx, sy);
+        if sx.is_finite() && sy.is_finite() {
+            self.state.transform = self.state.transform * Affine2::scale(sx, sy);
+        }
     }
 
     /// Post-multiplies the current canvas transform by a rotation of `radians` clockwise.
     pub fn rotate(&mut self, radians: f32) {
-        self.state.transform = self.state.transform * Affine2::rotation_deg(radians.to_degrees());
+        if radians.is_finite() {
+            self.state.transform =
+                self.state.transform * Affine2::rotation_deg(radians.to_degrees());
+        }
     }
 
     /// Post-multiplies the current canvas transform by affine matrix `matrix`.
     pub fn transform(&mut self, matrix: Affine2) {
-        self.state.transform = self.state.transform * matrix;
+        if affine_is_finite(matrix) {
+            self.state.transform = self.state.transform * matrix;
+        }
     }
 
     /// Replaces the current canvas transform with `matrix`.
     pub fn set_transform(&mut self, matrix: Affine2) {
-        self.state.transform = matrix;
+        if affine_is_finite(matrix) {
+            self.state.transform = matrix;
+        }
     }
 
     /// Resets the current canvas transform back to [`Affine2::IDENTITY`].
@@ -214,6 +225,9 @@ impl CanvasContext2D {
 
     /// Intersects the active clip region with the rectangle `(x, y, w, h)` (popped on matching `restore()`).
     pub fn clip_rect(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        if !(x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite()) {
+            return;
+        }
         self.sync_transform();
         self.state.clip_depth += 1;
         self.commands.push(CanvasCommand::PushClip {
@@ -278,68 +292,120 @@ impl CanvasContext2D {
 
     /// Moves the current path cursor to `(x, y)`.
     pub fn move_to(&mut self, x: f32, y: f32) {
-        self.current_path.push(PathSegment::MoveTo(x, y));
+        if x.is_finite() && y.is_finite() {
+            self.current_path.push(PathSegment::MoveTo(x, y));
+        }
     }
 
     /// Adds a straight line segment to `(x, y)`.
     pub fn line_to(&mut self, x: f32, y: f32) {
-        self.current_path.push(PathSegment::LineTo(x, y));
+        if x.is_finite() && y.is_finite() {
+            self.current_path.push(PathSegment::LineTo(x, y));
+        }
     }
 
     /// Adds a quadratic Bezier curve with control point `(cx, cy)` to `(x, y)`.
     pub fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
-        self.current_path.push(PathSegment::QuadTo { cx, cy, x, y });
+        if cx.is_finite() && cy.is_finite() && x.is_finite() && y.is_finite() {
+            self.current_path.push(PathSegment::QuadTo { cx, cy, x, y });
+        }
     }
 
-    /// Adds a cubic Bezier curve with control points `(c1x, c1y)` and `(c2x, c2y)` to `(x, y)`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "HTML5 Canvas 2D compatible public drawing signature"
-    )]
-    pub fn bezier_curve_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
-        self.current_path.push(PathSegment::CubicTo {
-            c1x,
-            c1y,
-            c2x,
-            c2y,
-            x,
-            y,
-        });
+    /// Adds a cubic Bezier curve with control points `c1` and `c2` to `to`.
+    pub fn bezier_curve_to(
+        &mut self,
+        [c1x, c1y]: [f32; 2],
+        [c2x, c2y]: [f32; 2],
+        [x, y]: [f32; 2],
+    ) {
+        if [c1x, c1y, c2x, c2y, x, y].iter().all(|v| v.is_finite()) {
+            self.current_path.push(PathSegment::CubicTo {
+                c1x,
+                c1y,
+                c2x,
+                c2y,
+                x,
+                y,
+            });
+        }
     }
 
-    /// Adds an elliptical arc segment centered at `(cx, cy)` with radii `(rx, ry)`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal helper takes explicit parameters without wrapper struct"
-    )]
+    /// Adds an elliptical arc segment centered at `center` with `radii` and `(start_rad, sweep_rad)`.
     pub fn ellipse_arc(
         &mut self,
-        cx: f32,
-        cy: f32,
-        rx: f32,
-        ry: f32,
-        start_rad: f32,
-        sweep_rad: f32,
+        [cx, cy]: [f32; 2],
+        [rx, ry]: [f32; 2],
+        (start_rad, sweep_rad): (f32, f32),
         x_rotation_rad: f32,
     ) {
-        self.current_path.push(PathSegment::Arc {
-            cx,
-            cy,
-            rx,
-            ry,
-            start_rad,
-            sweep_rad,
-            x_rotation_rad,
-        });
+        if [cx, cy, rx, ry, start_rad, sweep_rad, x_rotation_rad]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            self.current_path.push(PathSegment::Arc {
+                cx,
+                cy,
+                rx,
+                ry,
+                start_rad,
+                sweep_rad,
+                x_rotation_rad,
+            });
+        }
     }
 
     /// Adds a circular arc centered at `(cx, cy)` with `radius` from `start_rad` to `end_rad`.
     pub fn arc(&mut self, cx: f32, cy: f32, radius: f32, start_rad: f32, end_rad: f32) {
-        self.ellipse_arc(cx, cy, radius, radius, start_rad, end_rad - start_rad, 0.0);
+        self.ellipse_arc(
+            [cx, cy],
+            [radius, radius],
+            (start_rad, end_rad - start_rad),
+            0.0,
+        );
     }
 
     /// Closes the current subpath back to its initial point.
     pub fn close_path(&mut self) {
         self.current_path.push(PathSegment::Close);
+    }
+}
+
+#[inline]
+fn affine_is_finite(m: Affine2) -> bool {
+    [m.a, m.b, m.c, m.d, m.tx, m.ty]
+        .iter()
+        .all(|v| v.is_finite())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krui_style::Color;
+
+    #[test]
+    fn canvas_context_ignores_non_finite_geometry_and_transforms() {
+        let mut ctx = CanvasContext2D::with_size(200.0, 200.0);
+        ctx.translate(f32::INFINITY, 10.0);
+        ctx.scale(f32::NAN, 2.0);
+        ctx.rotate(f32::NEG_INFINITY);
+        ctx.move_to(f32::NAN, 0.0);
+        ctx.line_to(10.0, f32::INFINITY);
+        ctx.fill_rect(f32::NAN, 0.0, 10.0, 10.0, Color::BLACK);
+        ctx.stroke_rect(
+            krui_style::LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+            },
+            f32::INFINITY,
+            Color::BLACK,
+        );
+        ctx.fill_circle(10.0, 10.0, f32::NAN, Color::BLACK);
+        ctx.draw_text("hi", f32::INFINITY, 0.0, 12.0, Color::BLACK);
+        assert_eq!(ctx.current_transform(), Affine2::IDENTITY);
+        assert!(ctx.commands().is_empty());
+        ctx.fill_rect(0.0, 0.0, 10.0, 10.0, Color::BLACK);
+        assert_eq!(ctx.commands().len(), 1);
     }
 }

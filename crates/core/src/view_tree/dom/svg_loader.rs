@@ -3,8 +3,8 @@
 use crate::media::SvgVectorTemplate;
 use crate::view_tree::grapheme::sync_node_text_context;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
-#[cfg(not(target_arch = "wasm32"))]
-use krui_signals::{spawn_tokio_task, tokio_handle};
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+use krui_signals::{spawn_tokio_task, try_tokio_handle};
 use krui_signals::{Effect, Scope};
 #[cfg(not(target_arch = "wasm32"))]
 use krui_ui_types::MAX_SVG_ASSET_BYTES;
@@ -75,6 +75,16 @@ impl ViewTree {
     }
 }
 
+pub(crate) fn schedule_svg_src_load(
+    rc: &Rc<RefCell<ViewTreeInner>>,
+    node_id: NodeId,
+    raw_src: &str,
+) {
+    let trimmed = raw_src.trim().to_string();
+    let tree_weak = Rc::downgrade(rc);
+    schedule_svg_load(rc, &tree_weak, node_id, None, trimmed);
+}
+
 fn schedule_svg_load(
     rc: &Rc<RefCell<ViewTreeInner>>,
     tree_weak: &Weak<RefCell<ViewTreeInner>>,
@@ -138,11 +148,14 @@ fn prepare_svg_load(
         let parsed = parse_svg_markup_to_template(&xml).ok();
         if let Some(ref tpl) = parsed {
             inner.style.cache_svg(cache_key, tpl.clone());
+        } else {
+            media.loaded_svg_src_key = None;
         }
         return (prev_scope, Some(parsed), None);
     }
     let target = if is_remote_url(trimmed) {
         if loader.is_none() {
+            media.loaded_svg_src_key = None;
             return (prev_scope, Some(None), None);
         }
         SvgFetchTarget::Remote(trimmed.to_string())
@@ -183,7 +196,7 @@ fn apply_template_direct(
     inner.mark_dirty();
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 fn spawn_svg_load_task(
     tree_weak: &Weak<RefCell<ViewTreeInner>>,
     load_scope: Scope,
@@ -200,7 +213,8 @@ fn spawn_svg_load_task(
     load_scope.run(move || {
         let _handle = spawn_tokio_task(
             async move {
-                tokio_handle()
+                let handle = try_tokio_handle().ok()?;
+                handle
                     .spawn_blocking(move || load_and_parse_svg_target(target, loader.as_deref()))
                     .await
                     .ok()
@@ -210,6 +224,62 @@ fn spawn_svg_load_task(
                 apply_async_svg_result(&weak_done, node_id, req_seq, &cache_key, tpl_opt);
             },
         );
+    });
+}
+
+#[cfg(all(not(feature = "tokio"), not(target_arch = "wasm32")))]
+fn spawn_svg_load_task(
+    tree_weak: &Weak<RefCell<ViewTreeInner>>,
+    load_scope: Scope,
+    node_id: NodeId,
+    req_seq: u64,
+    target: SvgFetchTarget,
+    loader: Option<Arc<dyn AssetLoader>>,
+) {
+    let cache_key = match &target {
+        SvgFetchTarget::Remote(url) => url.clone(),
+        SvgFetchTarget::Local(p) => p.to_string_lossy().into_owned(),
+    };
+    let wake = krui_signals::current_wake_handle();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let spawned = std::thread::Builder::new()
+        .name("krui-asset-load".to_string())
+        .spawn(move || {
+            let tpl = load_and_parse_svg_target(target, loader.as_deref());
+            drop(tx.try_send(tpl));
+            wake.wake();
+        });
+    if spawned.is_err() {
+        load_scope.dispose();
+        apply_async_svg_result(tree_weak, node_id, req_seq, &cache_key, None);
+        return;
+    }
+    let weak_done = tree_weak.clone();
+    let rx_cell = RefCell::new(Some(rx));
+    load_scope.run(move || {
+        krui_signals::register_async_poller_with_retention(move || {
+            let Ok(mut slot) = rx_cell.try_borrow_mut() else {
+                return (true, false);
+            };
+            let Some(rx_ref) = slot.as_ref() else {
+                return (false, false);
+            };
+            match rx_ref.try_recv() {
+                Ok(tpl_opt) => {
+                    slot.take();
+                    drop(slot);
+                    apply_async_svg_result(&weak_done, node_id, req_seq, &cache_key, tpl_opt);
+                    (false, true)
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => (true, false),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    slot.take();
+                    drop(slot);
+                    apply_async_svg_result(&weak_done, node_id, req_seq, &cache_key, None);
+                    (false, false)
+                }
+            }
+        });
     });
 }
 
@@ -247,11 +317,23 @@ fn load_and_parse_svg_target(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn read_bounded_svg_file(path: &Path) -> Result<Vec<u8>, String> {
-    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("SVG path is not a regular file".to_string());
+    }
     if meta.len() > MAX_SVG_ASSET_BYTES as u64 {
         return Err("SVG file exceeds 2 MiB limit".to_string());
     }
-    std::fs::read(path).map_err(|e| e.to_string())
+    let mut buf = Vec::new();
+    file.take((MAX_SVG_ASSET_BYTES as u64).saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    if buf.len() > MAX_SVG_ASSET_BYTES {
+        return Err("SVG file exceeds 2 MiB limit".to_string());
+    }
+    Ok(buf)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -279,6 +361,8 @@ fn apply_async_svg_result(
         media.svg_cached = None;
         if let Some(tpl) = tpl_opt {
             inner.style.cache_svg(cache_key.to_string(), tpl);
+        } else {
+            media.loaded_svg_src_key = None;
         }
         if let Some(n) = inner.node_mut(node_id) {
             n.set_text_dirty(true);
@@ -297,40 +381,23 @@ pub(crate) fn resolve_svg_asset_path(raw: &str, base_dir: Option<&Path>) -> Path
     if p.is_absolute() {
         return p.to_path_buf();
     }
-    if let Some(dir) = base_dir {
-        for anc in dir.ancestors().take(4) {
-            let candidate = anc.join(p);
-            if candidate.is_file() {
-                return candidate;
-            }
-        }
-    }
-    if let Some(manifest) = std::env::var_os("CARGO_MANIFEST_DIR") {
-        let root = PathBuf::from(manifest);
-        for sub in [
-            root.join(p),
-            root.join("views").join(p),
-            root.join("assets").join(p),
-            root.join("web").join(p),
-        ] {
-            if sub.is_file() {
-                return sub;
-            }
-        }
-    }
     base_dir.map_or_else(|| p.to_path_buf(), |d| d.join(p))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::view_tree::static_ir::{mount_static_svg_bytes, mount_static_svg_compact};
-    use krui_ui_types::encode_svg_template_compact;
 
     #[test]
-    fn data_uri_compact_and_static_bytes_svg_mount_synchronously() {
+    fn data_uri_svg_mounts_synchronously() {
         let mut tree = ViewTree::new();
-        let n1 = tree.create_element_node(None, "svg", None, None, false, false, false, false);
+        let n1 = tree.create_element_node(
+            None,
+            "svg",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         tree.set_node_svg_src(
             n1,
             "data:image/svg+xml;utf8,%3Csvg%20viewBox%3D%220%200%2024%2024%22%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%226%22/%3E%3C/svg%3E",
@@ -342,30 +409,5 @@ mod tests {
             .and_then(|m| m.svg_template.clone())
             .expect("data uri svg template mounted");
         assert_eq!(tpl1.ops.len(), 1);
-
-        let n2 = tree.create_element_node(None, "svg", None, None, false, false, false, false);
-        let compact: &'static [u8] = encode_svg_template_compact(&tpl1).leak();
-        mount_static_svg_compact(&mut tree, n2, compact);
-        assert!(tree
-            .inner
-            .borrow()
-            .media(n2)
-            .and_then(|m| m.svg_template.as_ref())
-            .is_some());
-
-        let n3 = tree.create_element_node(None, "svg", None, None, false, false, false, false);
-        mount_static_svg_bytes(
-            &mut tree,
-            n3,
-            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1 1 L9 9"/></svg>"#,
-        );
-        assert_eq!(
-            tree.inner
-                .borrow()
-                .media(n3)
-                .and_then(|m| m.svg_template.as_ref())
-                .map(|t| t.ops.len()),
-            Some(1)
-        );
     }
 }

@@ -26,6 +26,7 @@ pub(crate) fn release_node_slot(
     inner.interaction.release_unmounted_node(id);
     inner.a11y_engine.unregister_focusable(A11yId::from(id).0);
     inner.dirty.remove_cached_node(id);
+    inner.dirty.clear_subtree_visual_bounds(id);
     let idx = id.index as usize;
     crate::view_tree::paint_scene::retained_cache::dec_stacking_counters_before_unmount(inner, idx);
     let released = inner.dom.release_slot(id);
@@ -248,18 +249,20 @@ mod tests {
         tree.create_compiled_node(
             None,
             "dialog",
-            None,
-            None,
+            crate::view_tree::ElementAttrs::default(),
             CompiledStyle::default(),
-            false,
-            false,
-            false,
-            false,
+            crate::view_tree::ElementRoleFlags::NONE,
         );
         let mut neg = CompiledStyle::default();
         neg.layout.has_z_index = true;
         neg.layout.z_index = -5;
-        tree.create_compiled_node(None, "div", None, None, neg, false, false, false, false);
+        tree.create_compiled_node(
+            None,
+            "div",
+            crate::view_tree::ElementAttrs::default(),
+            neg,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         assert!(tree.inner.borrow().dirty.has_live_dialogs());
         assert!(tree.inner.borrow().dirty.has_live_neg_z());
 
@@ -279,11 +282,22 @@ mod tests {
     #[test]
     fn mass_unmount_compacts_dom_and_css_arenas() {
         let mut tree = ViewTree::new();
-        let root = tree.create_element_node(None, "div", None, None, false, false, false, false);
+        let root = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         let mut children = Vec::with_capacity(4_000);
         for i in 0..4_000 {
-            let child =
-                tree.create_element_node(Some(root), "div", None, None, false, false, false, false);
+            let child = tree.create_element_node(
+                Some(root),
+                "div",
+                None,
+                None,
+                crate::view_tree::ElementRoleFlags::NONE,
+            );
             tree.set_static_text(child, &format!("row-{i}"));
             children.push(child);
         }
@@ -308,7 +322,13 @@ mod tests {
         assert!(tree.node_text(children[3_999]).is_none());
 
         for _ in 0..50 {
-            tree.create_element_node(Some(root), "div", None, None, false, false, false, false);
+            tree.create_element_node(
+                Some(root),
+                "div",
+                None,
+                None,
+                crate::view_tree::ElementRoleFlags::NONE,
+            );
         }
         assert_eq!(tree.node_count(), 51);
     }
@@ -317,14 +337,25 @@ mod tests {
     fn bounded_cached_text_layouts_evicts_under_low_memory_profile() {
         let mut tree = ViewTree::new();
         tree.set_memory_budget_profile(crate::scene::MemoryBudgetProfile::LowMemory);
-        let root = tree.create_element_node(None, "div", None, None, false, false, false, false);
+        let root = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
         for i in 0..700 {
-            let item =
-                tree.create_element_node(Some(root), "div", None, None, false, false, false, false);
+            let item = tree.create_element_node(
+                Some(root),
+                "div",
+                None,
+                None,
+                crate::view_tree::ElementRoleFlags::NONE,
+            );
             tree.set_static_text(item, &format!("unique item #{i} text payload"));
         }
         let mut scene = crate::scene::PaintScene::new(800, 600, krui_style::Color::WHITE);
-        let _ = tree.build_paint_scene_with_damage_into(800, 600, &mut scene);
+        drop(tree.build_paint_scene_with_damage_into(800, 600, &mut scene));
         assert!(
             tree.node_cached_text_layout_count()
                 <= crate::scene::ResolvedMemoryBudget::LOW_MEMORY.max_cached_text_layouts

@@ -1,0 +1,187 @@
+//! Marker and lifecycle traits implemented by `#[derive(Widget)]` and `#[derive(View)]`.
+
+use crate::bridge::{BridgeNodeId, CompletedJob, ComponentId, DispatchedEvent, RetainedTreeBridge};
+use crate::runtime_handle::RuntimeHandle;
+
+/// Marker trait implemented exclusively by `#[derive(Widget)]` components.
+///
+/// Generated `Widget` code calls [`assert_widget_node`] on every custom child tag so `#[derive(View)]`
+/// components are rejected at compile time across module and crate boundaries.
+pub trait WidgetNode {}
+
+/// Marker trait implemented exclusively by `#[derive(View)]` components.
+///
+/// Required by `ui::launch::<RootView, _>(&app)` so standalone `Widget`s cannot become app roots.
+pub trait ViewRoot<Ctx>: ComponentInstance<Ctx> {}
+
+/// Hidden convention marker discouraging accidental direct calls to generated
+/// `__ui_set_prop_*` / `__ui_drain_emit_*` glue outside `ui-macros` expansion.
+/// Not a compiler-enforced security boundary because proc-macro expansion runs in the caller crate.
+#[derive(Clone, Copy)]
+pub struct PortAccessToken(());
+
+/// Issues a [`PortAccessToken`] for `ui-macros` generated component glue.
+#[doc(hidden)]
+#[inline]
+#[must_use]
+pub const fn __port_token() -> PortAccessToken {
+    PortAccessToken(())
+}
+
+/// Converts a bound `.htmlx` attribute value into `Some(value)` (set) or `None` (remove).
+pub trait IntoHtmlAttr {
+    fn to_html_attr(&self) -> Option<std::borrow::Cow<'_, str>>;
+}
+
+impl IntoHtmlAttr for bool {
+    #[inline]
+    fn to_html_attr(&self) -> Option<std::borrow::Cow<'_, str>> {
+        (*self).then_some(std::borrow::Cow::Borrowed(""))
+    }
+}
+
+impl IntoHtmlAttr for String {
+    #[inline]
+    fn to_html_attr(&self) -> Option<std::borrow::Cow<'_, str>> {
+        Some(std::borrow::Cow::Borrowed(self.as_str()))
+    }
+}
+
+impl IntoHtmlAttr for &str {
+    #[inline]
+    fn to_html_attr(&self) -> Option<std::borrow::Cow<'_, str>> {
+        Some(std::borrow::Cow::Borrowed(*self))
+    }
+}
+
+impl IntoHtmlAttr for Option<String> {
+    #[inline]
+    fn to_html_attr(&self) -> Option<std::borrow::Cow<'_, str>> {
+        self.as_deref().map(std::borrow::Cow::Borrowed)
+    }
+}
+
+impl IntoHtmlAttr for Option<&str> {
+    #[inline]
+    fn to_html_attr(&self) -> Option<std::borrow::Cow<'_, str>> {
+        self.map(std::borrow::Cow::Borrowed)
+    }
+}
+
+impl<T: IntoHtmlAttr + ?Sized> IntoHtmlAttr for &T {
+    #[inline]
+    fn to_html_attr(&self) -> Option<std::borrow::Cow<'_, str>> {
+        (**self).to_html_attr()
+    }
+}
+
+macro_rules! impl_display_html_attr {
+    ($($ty:ty),* $(,)?) => {
+        $(
+            impl IntoHtmlAttr for $ty {
+                #[inline]
+                fn to_html_attr(&self) -> Option<std::borrow::Cow<'_, str>> {
+                    Some(std::borrow::Cow::Owned(self.to_string()))
+                }
+            }
+        )*
+    };
+}
+
+impl_display_html_attr!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32, f64);
+
+/// Compile-time guard verifying `T` is a pure [`WidgetNode`].
+#[inline]
+pub const fn assert_widget_node<T: WidgetNode>() {}
+
+/// Lifecycle contract emitted by `#[derive(Widget)]` and `#[derive(View)]`.
+pub trait ComponentInstance<Ctx>: Sized + 'static {
+    /// Retained DOM node IDs, child hosts, control-flow states, and binding caches.
+    type MountState;
+
+    /// Constructs a fresh component instance with default local state and statically provided services.
+    fn create(ctx: &Ctx, owner_id: ComponentId, runtime: &RuntimeHandle) -> Self;
+
+    /// Mounts the component's single HTML5 root element and subtree under `parent`.
+    fn mount(
+        &mut self,
+        owner_id: ComponentId,
+        tree: &mut dyn RetainedTreeBridge,
+        parent: Option<BridgeNodeId>,
+        ctx: &Ctx,
+        runtime: &RuntimeHandle,
+    ) -> Self::MountState;
+
+    /// Returns the component's single standard HTML5 host root node.
+    fn root_node(state: &Self::MountState) -> BridgeNodeId;
+
+    /// Merges parent-supplied `:class.*` toggles onto the component's single host root node.
+    fn set_external_classes(
+        &mut self,
+        state: &mut Self::MountState,
+        classes: &[&str],
+        tree: &mut dyn RetainedTreeBridge,
+    );
+
+    /// Routes a buffered retained-DOM event to this component or a mounted child.
+    fn dispatch_event(
+        &mut self,
+        state: &mut Self::MountState,
+        event: &DispatchedEvent,
+        ctx: &Ctx,
+        runtime: &RuntimeHandle,
+    ) -> bool;
+
+    /// Routes a completed background job by `owner_id`, clearing the `Job` slot before invoking `on_done`.
+    fn apply_completed_job(
+        &mut self,
+        state: &mut Self::MountState,
+        job: CompletedJob,
+    ) -> Option<CompletedJob>;
+
+    /// Drains queued child `Emit<T>` payloads into their direct parent handlers.
+    /// Returns `true` if any emit handler ran.
+    fn drain_child_emits(&mut self, state: &mut Self::MountState) -> bool;
+
+    /// Discards any remaining queued `Emit<T>` payloads on `self` and mounted descendants.
+    fn clear_pending_emits(&mut self, _state: &mut Self::MountState) {}
+
+    /// Diffs bindings, `Prop<T>` updates, `<template if>`, and keyed `<template each>` lists into `tree`.
+    fn reconcile(
+        &mut self,
+        state: &mut Self::MountState,
+        tree: &mut dyn RetainedTreeBridge,
+        ctx: &Ctx,
+        runtime: &RuntimeHandle,
+    );
+
+    /// Unmounts owned DOM nodes and drops the component instance (cancelling any active `Job`).
+    fn unmount(self, state: Self::MountState, tree: &mut dyn RetainedTreeBridge);
+}
+
+/// Combines static class names, active local `:class.*` toggles, and parent external classes
+/// into a deduplicated slice vector suitable for `RetainedTreeBridge::set_classes`.
+pub fn merge_class_lists<'a>(
+    base: &[&'a str],
+    toggles: &[(&'a str, bool)],
+    external: &'a [String],
+) -> Vec<&'a str> {
+    let mut out = Vec::with_capacity(base.len() + toggles.len() + external.len());
+    for &c in base {
+        if !c.is_empty() && !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    for &(c, enabled) in toggles {
+        if enabled && !c.is_empty() && !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    for c in external {
+        let s = c.as_str();
+        if !s.is_empty() && !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    out
+}

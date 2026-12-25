@@ -10,15 +10,25 @@ pub(crate) struct ShiftScratch {
 }
 
 impl ShiftScratch {
+    pub(crate) fn clear(&mut self) {
+        if let Some((_, _, old_tex)) = self.tex.take() {
+            old_tex.destroy();
+        }
+    }
+
     fn ensure_scratch(
         &mut self,
         device: &wgpu::Device,
         min_w: u32,
         min_h: u32,
         format: wgpu::TextureFormat,
-    ) -> &wgpu::Texture {
-        let req_w = (min_w.max(64) + 63) & !63;
-        let req_h = (min_h.max(64) + 63) & !63;
+    ) -> Option<&wgpu::Texture> {
+        let max_dim = device.limits().max_texture_dimension_2d.max(1);
+        if min_w > max_dim || min_h > max_dim {
+            return None;
+        }
+        let req_w = ((min_w.max(64) + 63) & !63).min(max_dim);
+        let req_h = ((min_h.max(64) + 63) & !63).min(max_dim);
         let needs_new = match &self.tex {
             Some(((cw, ch), fmt, _)) => *cw < req_w || *ch < req_h || *fmt != format,
             None => true,
@@ -26,37 +36,41 @@ impl ShiftScratch {
         let new_w = self
             .tex
             .as_ref()
-            .map_or(req_w, |((cw, _), _, _)| (*cw).max(req_w));
+            .map_or(req_w, |((cw, _), _, _)| (*cw).max(req_w))
+            .min(max_dim);
         let new_h = self
             .tex
             .as_ref()
-            .map_or(req_h, |((_, ch), _, _)| (*ch).max(req_h));
+            .map_or(req_h, |((_, ch), _, _)| (*ch).max(req_h))
+            .min(max_dim);
         if needs_new {
             if let Some((_, _, old_tex)) = self.tex.take() {
                 old_tex.destroy();
             }
         }
-        &self
-            .tex
-            .get_or_insert_with(|| {
-                let tex = device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("KRui Scroll Shift Scratch Texture"),
-                    size: wgpu::Extent3d {
-                        width: new_w,
-                        height: new_h,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
-                    view_formats: &[],
-                    texture_binding_view_dimension: None,
-                });
-                ((new_w, new_h), format, tex)
-            })
-            .2
+        Some(
+            &self
+                .tex
+                .get_or_insert_with(|| {
+                    let tex = device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("KRui Scroll Shift Scratch Texture"),
+                        size: wgpu::Extent3d {
+                            width: new_w,
+                            height: new_h,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format,
+                        usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                        texture_binding_view_dimension: None,
+                    });
+                    ((new_w, new_h), format, tex)
+                })
+                .2,
+        )
     }
 
     /// Encodes 2-step `target -> scratch -> target` texture copies for each valid scroll shift.
@@ -67,11 +81,22 @@ impl ShiftScratch {
         (target, (vw, vh), format): (&wgpu::Texture, (u32, u32), wgpu::TextureFormat),
         shifts: &[ScrollShiftHint],
     ) {
+        let mut plans = Vec::with_capacity(shifts.len());
+        let (mut max_w, mut max_h) = (0_u32, 0_u32);
         for &hint in shifts {
-            let Some(plan) = compute_shift_copy_plan(hint, vw, vh) else {
-                continue;
-            };
-            let scratch = self.ensure_scratch(device, plan.copy_w, plan.copy_h, format);
+            if let Some(plan) = compute_shift_copy_plan(hint, vw, vh) {
+                max_w = max_w.max(plan.copy_w);
+                max_h = max_h.max(plan.copy_h);
+                plans.push(plan);
+            }
+        }
+        if plans.is_empty() {
+            return;
+        }
+        let Some(scratch) = self.ensure_scratch(device, max_w, max_h, format) else {
+            return;
+        };
+        for plan in plans {
             let extent = wgpu::Extent3d {
                 width: plan.copy_w,
                 height: plan.copy_h,

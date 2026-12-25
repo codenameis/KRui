@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![forbid(unsafe_code)]
 
 use krui_core::{
@@ -161,9 +162,8 @@ fn make_scrolled_strip_scene(scroll_y: i32) -> PaintScene {
 #[test]
 fn wgpu_damage_parity_noop_shadow_and_backdrop() {
     let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(mut gpu) = WgpuRenderer::try_new(320, 240, GpuResourceLimits::default()) else {
-        return;
-    };
+    let mut gpu = WgpuRenderer::try_new(320, 240, GpuResourceLimits::default())
+        .expect("wgpu adapter required");
     assert!(!gpu.has_offscreen_target());
 
     // Initial full render + Case A no-op
@@ -211,9 +211,8 @@ fn wgpu_damage_parity_noop_shadow_and_backdrop() {
 #[test]
 fn wgpu_damage_parity_scroll_shift_and_fallbacks() {
     let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(mut gpu_scroll) = WgpuRenderer::try_new(200, 200, GpuResourceLimits::default()) else {
-        return;
-    };
+    let mut gpu_scroll = WgpuRenderer::try_new(200, 200, GpuResourceLimits::default())
+        .expect("wgpu adapter required");
     let scroll0 = make_scrolled_strip_scene(0);
     gpu_scroll.render_scene_damaged(&scroll0, &[DamageRect::new(0, 0, 200, 200)], &[]);
     let scroll1 = make_scrolled_strip_scene(24);
@@ -268,9 +267,8 @@ fn wgpu_damage_parity_scroll_shift_and_fallbacks() {
 #[test]
 fn wgpu_bucketed_resize_parity_matches_fresh_render() {
     let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(mut bucket_gpu) = WgpuRenderer::try_new(880, 720, GpuResourceLimits::default()) else {
-        return;
-    };
+    let mut bucket_gpu = WgpuRenderer::try_new(880, 720, GpuResourceLimits::default())
+        .expect("wgpu adapter required");
     for (w, h) in [(880_u32, 720_u32), (916, 720), (860, 680), (1000, 740)] {
         let mut s_plain = PaintScene::new(w, h, Color::rgb(18, 22, 30));
         s_plain.primitives.push(styled_rect(
@@ -347,9 +345,8 @@ fn make_external_128_scene(ext_id: ExternalTextureId) -> PaintScene {
 #[test]
 fn external_texture_repaints_on_empty_and_disjoint_damage() {
     let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(mut gpu) = WgpuRenderer::try_new(128, 128, GpuResourceLimits::default()) else {
-        return;
-    };
+    let mut gpu = WgpuRenderer::try_new(128, 128, GpuResourceLimits::default())
+        .expect("wgpu adapter required");
     let ext_id = ExternalTextureId(901);
     let ext_tex = gpu.device().create_texture(&wgpu::TextureDescriptor {
         label: Some("ext_damage_test_tex"),

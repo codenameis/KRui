@@ -8,11 +8,15 @@ use krui_ui_types::{CanvasCommand, Size, SvgVectorTemplate};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+/// IME composition status tracked on [`MockDomNode`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MockImeState {
+    #[default]
+    Idle,
+    Composing,
+}
+
 /// Logical node stored inside [`MockDomBackend`].
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Public DOM node mock mirrors independent HTML boolean properties"
-)]
 #[derive(Clone)]
 pub struct MockDomNode {
     /// Assigned id.
@@ -40,7 +44,7 @@ pub struct MockDomNode {
     /// Live `.disabled` flag.
     pub disabled: bool,
     /// Active IME composition state for input simulation.
-    pub is_composing: bool,
+    pub ime_state: MockImeState,
     /// `<select>` option entries `(value, label, selected)`.
     pub select_options: Vec<(String, String, bool)>,
     /// Recorded SVG template, if mounted on this node.
@@ -108,7 +112,7 @@ impl MockDomBackend {
                 value: String::new(),
                 checked: false,
                 disabled: false,
-                is_composing: false,
+                ime_state: MockImeState::Idle,
                 select_options: Vec::new(),
                 svg_template: None,
                 svg_src: None,
@@ -298,7 +302,7 @@ impl DomBackend for MockDomBackend {
 
     fn set_input_value(&mut self, id: DomNodeId, value: &str) {
         if let Some(node) = self.nodes.get_mut(&id) {
-            if !node.is_composing && node.value != value {
+            if node.ime_state != MockImeState::Composing && node.value != value {
                 node.value = value.to_string();
             }
         }

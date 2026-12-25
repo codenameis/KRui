@@ -2,7 +2,7 @@
 //! and zero-allocation read-only signal exposure (`AGENTS.md` / Wave 3).
 
 use crate::frame_clock::register_async_poller_with_retention;
-use crate::session_hub::{current_wake_handle, SessionWakeHandle};
+use crate::runtime::session_hub::{current_wake_handle, SessionWakeHandle};
 use crate::{batch, is_scope_alive, untracked, Effect, Scope, Signal};
 use std::cell::{Cell, RefCell};
 use std::future::Future;

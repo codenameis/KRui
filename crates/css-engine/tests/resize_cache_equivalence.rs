@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![forbid(unsafe_code)]
 
 use krui_css_engine::{
@@ -248,7 +249,7 @@ fn set_viewport_only_dirties_matching_axis_dependent_nodes() {
         });
     }
     eng.set_root_element(root);
-    let _ = eng.restyle();
+    drop(eng.restyle());
 
     assert!(eng.set_viewport(1280.0, 900.0, 1.0));
     let h_report = eng.restyle();
@@ -280,7 +281,7 @@ fn set_container_size_skips_restyle_until_container_query_flips() {
         child: inner_node,
     });
     eng.set_root_element(box_node);
-    let _ = eng.restyle();
+    drop(eng.restyle());
 
     assert!(!eng.set_container_size(box_node, Some(150.0), None));
     assert!(!eng.set_container_size(box_node, Some(190.0), None));

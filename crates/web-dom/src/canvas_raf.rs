@@ -112,7 +112,7 @@ mod wasm_raf {
                 ));
             }
             if let Some(cb) = cell.as_ref() {
-                let _ = win.request_animation_frame(cb.as_ref().unchecked_ref());
+                drop(win.request_animation_frame(cb.as_ref().unchecked_ref()));
             }
         });
     }
@@ -174,7 +174,11 @@ pub(crate) fn bind_reactive_canvas(tree: &mut WebDomTree, id: DomNodeId, attach_
     }
     let _ = is_browser_backend(tree);
     let tree_c = tree.clone();
-    let _ = Effect::new(move || {
+    let eff = Effect::new(move || {
+        if !tree_c.has_node(id) {
+            return;
+        }
         tree_c.request_canvas_redraw(id);
     });
+    tree.track_node_effect(id, eff);
 }

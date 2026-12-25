@@ -225,11 +225,8 @@ fn evaluate_cv_candidate(
     if next_skipped == entry.skipped {
         return None;
     }
-    let next_remembered = if next_skipped
-        && entry.intrinsic_size.remembers_last_size()
-        && entry.remembered_content_size.is_none()
-    {
-        read_content_box_size(inner, node.taffy_node)
+    let next_remembered = if next_skipped && entry.intrinsic_size.remembers_last_size() {
+        read_content_box_size(inner, node.taffy_node).or(entry.remembered_content_size)
     } else {
         entry.remembered_content_size
     };

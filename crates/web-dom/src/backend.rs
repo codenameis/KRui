@@ -100,6 +100,8 @@ pub enum DomMutation {
 pub enum DomEventKind {
     /// Mouse/keyboard activation (`click`).
     Click,
+    /// Mouse/keyboard activation (`click`) that calls `stopPropagation()` on the DOM event.
+    ClickStop,
     /// Committed or live text input (`input`, IME composition-guarded).
     Input,
     /// Committed value/checked change (`change`).

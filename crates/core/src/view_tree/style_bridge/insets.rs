@@ -21,10 +21,19 @@ pub struct ViewportInsets {
     pub ime_bottom: f32,
 }
 
+#[inline]
+fn sanitize_non_neg_finite(v: f32) -> f32 {
+    if v.is_finite() {
+        v.max(0.0)
+    } else {
+        0.0
+    }
+}
+
 impl ViewportInsets {
     /// Returns the total bottom obstruction in logical pixels (`max(bottom, ime_bottom)`).
     pub fn bottom_obstruction(&self) -> f32 {
-        self.bottom.max(self.ime_bottom).max(0.0)
+        sanitize_non_neg_finite(self.bottom).max(sanitize_non_neg_finite(self.ime_bottom))
     }
 }
 
@@ -37,12 +46,13 @@ impl ViewTree {
     /// Updates safe-area and IME insets for `viewport_height` (logical px) and auto-scrolls
     /// any scrollable ancestor so a focused text input stays visible above `ime_bottom`.
     pub fn set_viewport_insets(&mut self, insets: ViewportInsets, viewport_height: f32) {
+        let safe_vh = sanitize_non_neg_finite(viewport_height);
         let sanitized = ViewportInsets {
-            top: insets.top.max(0.0),
-            right: insets.right.max(0.0),
-            bottom: insets.bottom.max(0.0),
-            left: insets.left.max(0.0),
-            ime_bottom: insets.ime_bottom.max(0.0),
+            top: sanitize_non_neg_finite(insets.top),
+            right: sanitize_non_neg_finite(insets.right),
+            bottom: sanitize_non_neg_finite(insets.bottom),
+            left: sanitize_non_neg_finite(insets.left),
+            ime_bottom: sanitize_non_neg_finite(insets.ime_bottom),
         };
         let callbacks = {
             let mut inner = self.inner.borrow_mut();
@@ -50,7 +60,7 @@ impl ViewTree {
                 inner.mark_dirty();
             }
             if sanitized.ime_bottom > 0.0 {
-                scroll_focused_input_above_ime(&mut inner, sanitized, viewport_height)
+                scroll_focused_input_above_ime(&mut inner, sanitized, safe_vh)
             } else {
                 clamp_over_scrolled_containers(&mut inner)
             }

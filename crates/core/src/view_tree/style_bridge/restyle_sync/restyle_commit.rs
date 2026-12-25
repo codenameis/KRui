@@ -18,23 +18,31 @@ pub(super) struct StyledFieldWrite {
     pub(super) text_changed: bool,
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "Internal hot restyle writer splits independent slot and synthetic booleans"
-)]
+pub(super) struct RestyleWriteCtx {
+    pub(super) dmg: StyleDamage,
+    pub(super) has_layout_slot: bool,
+    pub(super) next_compiled: Rc<CompiledStyle>,
+    pub(super) meta: Option<krui_css_engine::BoxMeta>,
+    pub(super) is_synthetic: bool,
+}
+
 pub(super) fn write_styled_fields(
     inner: &mut ViewTreeInner,
     vid: NodeId,
-    dmg: StyleDamage,
-    has_layout_slot: bool,
-    next_compiled: Rc<CompiledStyle>,
-    meta: Option<krui_css_engine::BoxMeta>,
-    is_synthetic: bool,
+    ctx: RestyleWriteCtx,
 ) -> Option<StyledFieldWrite> {
+    let RestyleWriteCtx {
+        dmg,
+        has_layout_slot,
+        next_compiled,
+        meta,
+        is_synthetic,
+    } = ctx;
+    let layout_reappliers = if has_layout_slot {
+        inner.dom.sparse().layout_slot_reappliers.get(&vid).cloned()
+    } else {
+        None
+    };
     let node = inner.node_mut(vid)?;
     let prev_dp = (node.style.layout.display, node.style.layout.position);
     let prev_l = node.style.layout;
@@ -76,12 +84,15 @@ pub(super) fn write_styled_fields(
         let st = Rc::make_mut(&mut node.style);
         st.paint = next_compiled.paint;
         st.text = next_compiled.text;
+        st.layout = next_compiled.layout;
         if let Some(ov) = border_override {
             st.paint.border_bottom_override = Some(ov);
         }
-        st.layout.z_index = next_compiled.layout.z_index;
-        st.layout.has_z_index = next_compiled.layout.has_z_index;
-        st.layout.scrollbar_width = next_compiled.layout.scrollbar_width;
+        if let Some(reappliers) = layout_reappliers {
+            for reapply in reappliers {
+                reapply(&mut st.layout);
+            }
+        }
     }
     node.set_style_initialized(true);
     Some(StyledFieldWrite {
@@ -94,6 +105,7 @@ pub(super) fn write_styled_fields(
 
 pub(super) struct RelayoutDamageInput<'a> {
     pub(super) prev_dp: (DisplayMode, PositionMode),
+    pub(super) prev_layout: LayoutStyle,
     pub(super) next_layout: LayoutStyle,
     pub(super) transition_spec: krui_style::TransitionSpec,
     pub(super) font_size: f32,
@@ -110,6 +122,7 @@ pub(super) fn commit_relayout_damage(
 ) {
     let RelayoutDamageInput {
         prev_dp,
+        prev_layout,
         next_layout,
         transition_spec,
         font_size,
@@ -146,8 +159,17 @@ pub(super) fn commit_relayout_damage(
     if let Some((sampled_layout, sampled_fs)) = transition_sampled {
         apply_effective_node_layout_to_taffy(inner, vid, sampled_layout, sampled_fs);
     } else if let Some(tn) = taffy_opt {
-        if !has_layout_slot && !inner.style.has_keyframe_node(vid) {
-            inner.layout_engine.mark_dirty(tn);
+        if !inner.style.has_keyframe_node(vid) {
+            if !has_layout_slot {
+                inner.layout_engine.mark_dirty(tn);
+            } else if let Some(eff_layout) = inner.node(vid).map(|n| n.style.layout) {
+                if eff_layout != prev_layout {
+                    crate::view_tree::semantics::set_effective_taffy_layout(
+                        inner, vid, tn, eff_layout,
+                    );
+                    inner.layout_engine.mark_dirty(tn);
+                }
+            }
         }
     }
 }

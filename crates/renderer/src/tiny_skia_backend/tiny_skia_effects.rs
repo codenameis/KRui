@@ -107,25 +107,17 @@ fn rasterize_shadow_aabb(
             [(x0, x1), (x1, x1)]
         };
         for (sx, ex) in spans {
-            rasterize_shadow_row_span(pixmap, ctx, shadow, norm, inv, py, (sx, ex), pw, aa);
+            rasterize_shadow_row_span(pixmap, ctx, (shadow, norm), inv, (py, (sx, ex), pw, aa));
         }
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal helper takes explicit parameters without wrapper struct"
-)]
 fn rasterize_shadow_row_span(
     pixmap: &mut tiny_skia::Pixmap,
     ctx: &SkiaBoxEffectCtx<'_>,
-    shadow: BoxShadow,
-    norm: ShadowNormRadii,
+    (shadow, norm): (BoxShadow, ShadowNormRadii),
     inv: Affine2,
-    py: i32,
-    (sx, ex): (i32, i32),
-    pw: i32,
-    aa: f32,
+    (py, (sx, ex), pw, aa): (i32, (i32, i32), i32, f32),
 ) {
     if sx >= ex {
         return;
@@ -145,26 +137,19 @@ fn rasterize_shadow_row_span(
             let (lx, ly) = (ux - lcx, uy - lcy);
             let cov = if shadow.inset {
                 eval_inset_shadow_prenorm(
-                    lx,
-                    ly,
-                    hw,
-                    hh,
+                    (lx, ly),
+                    (hw, hh),
                     (norm.pad, norm.cut),
-                    ctx.border_width,
+                    (ctx.border_width, blur, aa),
                     shadow,
-                    blur,
-                    aa,
                 )
             } else {
                 eval_outer_shadow_prenorm(
-                    lx,
-                    ly,
-                    hw,
-                    hh,
+                    (lx, ly),
+                    (hw, hh),
                     (norm.outer_box, norm.outer_sh),
                     shadow,
-                    blur,
-                    aa,
+                    (blur, aa),
                 )
             };
             let alpha = base_alpha * clip_cov * cov;

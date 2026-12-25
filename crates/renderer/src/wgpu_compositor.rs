@@ -9,7 +9,7 @@ use crate::wgpu_pipeline::create_sampleable_target;
 pub use frame_resources::RootLoadOp;
 pub(crate) use frame_resources::WgpuFrameResources;
 use frame_resources::{
-    build_wgpu_frame_stats, make_record_env, RecordCounters, MAX_LAYER_POOL_DEPTH,
+    build_wgpu_frame_stats, make_record_env, RecordCounters, RecordEnvSpec, MAX_LAYER_POOL_DEPTH,
 };
 use krui_core::{DrawPrimitive, FrameRenderStats, GpuResourceLimits, PaintScene};
 
@@ -21,74 +21,78 @@ pub(crate) fn idle_layer_pool_cap(ctx: &GpuContext) -> usize {
     }
 }
 
+/// Target surface descriptor passed to [`WgpuFrameResources::composite_scene`].
+pub struct CompositeTarget<'a> {
+    pub out_view: &'a wgpu::TextureView,
+    pub out_format: wgpu::TextureFormat,
+    pub out_is_sampleable: bool,
+    pub vp_size: (u32, u32),
+    pub surface_scale: f32,
+    pub limits: GpuResourceLimits,
+}
+
+pub(crate) struct SceneTargetPrep {
+    pub(crate) out_format: wgpu::TextureFormat,
+    pub(crate) out_is_sampleable: bool,
+    pub(crate) root_load: RootLoadOp,
+    pub(crate) vp_size: (u32, u32),
+    pub(crate) surface_scale: f32,
+}
+
 impl WgpuFrameResources {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal helper takes explicit parameters without wrapper struct"
-    )]
     pub fn composite_scene(
         &mut self,
         ctx: &GpuContext,
         scene: &PaintScene,
-        out_view: &wgpu::TextureView,
-        out_format: wgpu::TextureFormat,
-        out_is_sampleable: bool,
-        vp_size: (u32, u32),
-        surface_scale: f32,
-        limits: GpuResourceLimits,
+        target: CompositeTarget<'_>,
     ) -> FrameRenderStats {
-        self.composite_scene_with_load(
-            ctx,
-            scene,
-            out_view,
-            out_format,
-            out_is_sampleable,
-            RootLoadOp::Clear,
-            vp_size,
-            surface_scale,
-            limits,
-        )
+        self.composite_scene_with_load(ctx, scene, target, RootLoadOp::Clear)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal helper takes explicit parameters without wrapper struct"
-    )]
     pub fn composite_scene_with_load(
         &mut self,
         ctx: &GpuContext,
         scene: &PaintScene,
-        out_view: &wgpu::TextureView,
-        out_format: wgpu::TextureFormat,
-        out_is_sampleable: bool,
+        target: CompositeTarget<'_>,
         root_load: RootLoadOp,
-        vp_size: (u32, u32),
-        surface_scale: f32,
-        limits: GpuResourceLimits,
     ) -> FrameRenderStats {
+        let CompositeTarget {
+            out_view,
+            out_format,
+            out_is_sampleable,
+            vp_size,
+            surface_scale,
+            limits,
+        } = target;
         let clear_root = root_load == RootLoadOp::Clear;
         let limits = limits.normalized();
+        ctx.begin_image_frame();
         let (max_cmds, max_depth, use_sc) = self.prepare_scene_targets(
             ctx,
             scene,
-            out_format,
-            out_is_sampleable,
-            root_load,
-            vp_size,
-            surface_scale,
+            SceneTargetPrep {
+                out_format,
+                out_is_sampleable,
+                root_load,
+                vp_size,
+                surface_scale,
+            },
             &limits,
         );
         let root_clear = (clear_root || use_sc).then_some(scene.clear_color);
         let env = make_record_env(
             ctx,
             scene,
-            root_clear,
-            out_view,
-            out_format,
-            vp_size,
-            surface_scale,
-            use_sc,
-            limits,
+            RecordEnvSpec {
+                clear_color: root_clear,
+                out_view,
+                out_format,
+                out_is_sampleable,
+                vp_size,
+                surface_scale,
+                use_swapchain_scene: use_sc,
+                limits,
+            },
         );
         let skipped = scene.primitives.len().saturating_sub(max_cmds);
         let mut initialized_buf = [false; 1 + MAX_LAYER_POOL_DEPTH];
@@ -99,9 +103,12 @@ impl WgpuFrameResources {
             indices: 0,
         };
         self.segment.clear();
+        self.current_frame_submits = 0;
         self.record_primitives(&scene.primitives[..max_cmds], &env, initialized, &mut stats);
         if !initialized[0] && root_clear.is_some() {
-            let _ = self.segment.ensure_draw_pass(0, initialized, root_clear);
+            let _ = self
+                .segment
+                .ensure_draw_pass(0, initialized, root_clear, None);
         }
         submit_recorded_segment(
             self,
@@ -110,29 +117,30 @@ impl WgpuFrameResources {
                 view: out_view,
                 format: out_format,
                 vp_size,
+                sampleable: out_is_sampleable,
             },
             use_sc,
             SegmentSubmitPhase::Final,
         );
+        self.last_frame_submit_count = self.current_frame_submits;
         self.layer_pool.trim_idle(idle_layer_pool_cap(ctx));
         build_wgpu_frame_stats(max_cmds, skipped, &stats)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Internal compositor prep takes explicit targets without wrapper struct"
-    )]
     pub(crate) fn prepare_scene_targets(
         &mut self,
         ctx: &GpuContext,
         scene: &PaintScene,
-        out_format: wgpu::TextureFormat,
-        out_is_sampleable: bool,
-        root_load: RootLoadOp,
-        (vw, vh): (u32, u32),
-        surface_scale: f32,
+        prep: SceneTargetPrep,
         limits: &GpuResourceLimits,
     ) -> (usize, usize, bool) {
+        let SceneTargetPrep {
+            out_format,
+            out_is_sampleable,
+            root_load,
+            vp_size: (vw, vh),
+            surface_scale,
+        } = prep;
         let clear_root = root_load == RootLoadOp::Clear;
         crate::gpu_context::lock_unpoisoned(&ctx.atlas)
             .packer
@@ -227,7 +235,7 @@ fn ensure_swapchain_scene(
     {
         if let Some(old) = slot.take() {
             old.destroy();
-            let _ = ctx.device().poll(wgpu::PollType::Poll);
+            crate::gpu_context::poll_device_maintenance(ctx.device());
         }
         let (tex, view, aux_bg) = create_sampleable_target(
             ctx.device(),

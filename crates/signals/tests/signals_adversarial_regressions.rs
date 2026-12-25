@@ -44,7 +44,7 @@ fn signal_update_reentrant_get_with_and_set_if_changed_never_panics() {
 fn signal_update_panic_in_mutator_or_cow_clone_preserves_valid_typed_value() {
     reset_reactive_runtime();
 
-    #[derive(Debug)]
+    #[derive(Debug, Default)]
     struct BombClone {
         value: i32,
         panic_on_clone: Arc<AtomicBool>,
@@ -142,13 +142,13 @@ fn root_scope_tokio_task_aborts_when_session_resets() {
         impl Drop for DropCounter {
             fn drop(&mut self) {
                 self.0.fetch_add(1, Ordering::SeqCst);
-                let _ = self.1.try_send(());
+                let _sent = self.1.try_send(());
             }
         }
         let _handle = spawn_tokio_task(
             async move {
                 let _guard = DropCounter(dropped_bg, dropped_tx);
-                let _ = started_tx.send(());
+                let _started = started_tx.send(());
                 tokio::time::sleep(std::time::Duration::from_secs(30)).await;
             },
             |_| {},
@@ -158,7 +158,9 @@ fn root_scope_tokio_task_aborts_when_session_resets() {
     started_rx.recv().expect("root tokio task started");
     sess.reset();
 
-    let _ = dropped_rx.recv_timeout(std::time::Duration::from_secs(2));
+    dropped_rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .expect("root task drop signal");
     assert_eq!(
         dropped.load(Ordering::SeqCst),
         1,
@@ -262,4 +264,78 @@ fn untracked_computed_pull_inside_effect_does_not_flush_stale_glitch() {
         vec![10, 20],
         "`untracked(|| comp.get())` inside an Effect must never flush `_obs` prematurely with stale value `10`"
     );
+}
+
+#[test]
+fn disposed_reset_and_cross_session_default_signal_never_panics() {
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    struct DefaultToken(&'static str);
+
+    reset_reactive_runtime();
+    let reset_sig = Signal::new(DefaultToken("before-reset"));
+    reset_reactive_runtime();
+    assert_eq!(reset_sig.get(), DefaultToken::default());
+
+    let sess_a = ReactiveSession::new();
+    let sess_b = ReactiveSession::new();
+    let sig_a = sess_a.enter(|| Signal::new(DefaultToken("sess-a")));
+    sess_b.enter(|| {
+        assert_eq!(sig_a.try_get(), None);
+        assert_eq!(sig_a.get(), DefaultToken::default());
+    });
+}
+
+#[test]
+fn overflow_tag_zero_sessions_do_not_collide_or_confuse_types() {
+    let mut padding = Vec::with_capacity(4_096);
+    for _ in 0..4_096 {
+        padding.push(ReactiveSession::new());
+    }
+    let overflow_a = ReactiveSession::new();
+    let overflow_b = ReactiveSession::new();
+
+    let sig_str = overflow_a.enter(|| Signal::new("alpha-payload".to_string()));
+    let sig_num = overflow_b.enter(|| Signal::new(0xDEAD_BEEF_u64));
+    assert_ne!(sig_str.id().generation, sig_num.id().generation);
+
+    overflow_b.enter(|| {
+        assert!(!sig_str.is_alive());
+        assert_eq!(sig_str.try_get(), None);
+        assert_eq!(sig_str.get(), String::new());
+        assert_eq!(sig_num.get(), 0xDEAD_BEEF_u64);
+    });
+    overflow_a.enter(|| {
+        assert!(!sig_num.is_alive());
+        assert_eq!(sig_num.try_get(), None);
+        assert_eq!(sig_num.get(), 0_u64);
+        assert_eq!(sig_str.get(), "alpha-payload");
+    });
+
+    drop(overflow_a);
+    drop(overflow_b);
+    drop(padding);
+}
+
+#[test]
+fn signal_read_signal_and_computed_try_with_returns_none_after_disposal() {
+    #[derive(Debug)]
+    struct OpaquePayload(i32);
+
+    reset_reactive_runtime();
+    let scope = Scope::new();
+    let (sig, ro, comp, status_sig) = scope.run(|| {
+        let s = Signal::new(OpaquePayload(42));
+        let r = s.read_only();
+        let c = Computed::new(|| 7_i32);
+        let st = Signal::new(AsyncStatus::Ready);
+        (s, r, c, st)
+    });
+
+    assert_eq!(sig.try_with(|p| p.0), Some(42));
+    scope.dispose();
+    assert!(sig.try_with(|_| 1).is_none());
+    assert!(ro.try_with(|_| 1).is_none());
+    assert!(ro.try_with_untracked(|_| 1).is_none());
+    assert!(comp.try_with(|_| 1).is_none());
+    assert!(status_sig.try_with(|s| *s).is_none());
 }

@@ -71,7 +71,7 @@ pub fn provide_service<T: Clone + 'static>(service: T) {
     let boxed: Rc<dyn Any> = Rc::new(service);
     RUNTIME.with(|rt| {
         let mut rt = rt.borrow_mut();
-        let scope_id = rt.active_scope_id();
+        let scope_id = rt.active_scope_id_mut();
         let Some(slot) = rt.scopes.get_mut(scope_id.index as usize) else {
             return;
         };
@@ -91,7 +91,7 @@ pub fn try_use_service<T: Clone + 'static>() -> Option<T> {
     let tid = TypeId::of::<T>();
     RUNTIME.with(|rt| {
         let rt = rt.borrow();
-        let mut cur = Some(rt.active_scope_id());
+        let mut cur = Some(rt.read_active_scope_id());
         while let Some(scope_id) = cur {
             let Some(slot) = rt
                 .scopes
@@ -111,7 +111,7 @@ pub fn try_use_service<T: Clone + 'static>() -> Option<T> {
 }
 
 fn find_context_in_slot<T: Clone + 'static>(
-    slot: &crate::arena_types::ScopeSlot,
+    slot: &crate::arena::ScopeSlot,
     tid: TypeId,
 ) -> Option<T> {
     let (_, any_val) = slot.contexts.iter().rev().find(|(id, _)| *id == tid)?;
