@@ -8,11 +8,6 @@ description = "KRui — A free, performance-first, cross-platform Rust GUI frame
 [lints]
 workspace = true
 
-[[bin]]
-name = "krui-bench"
-path = "src/bin/krui-bench/main.rs"
-required-features = ["desktop"]
-
 [features]
 default = ["native-engine", "desktop", "tray", "http-assets", "charts"]
 charts = ["dep:krui-charts"]
@@ -86,6 +81,7 @@ members = [
     "crates/bevy",
     "crates/web-dom",
     "crates/integration-tests",
+    "crates/bench",
 ]
 
 [workspace.package]

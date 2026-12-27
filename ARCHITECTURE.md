@@ -1,16 +1,16 @@
 # KRui Architecture & Design Decisions
 
-This document records the architecture of **KRui** across all **21 workspace members** (root `krui`, `apps/showcase`, and 19 `crates/*` packages) using the compile-time `.htmlx` + co-located `.css` + `#[derive(Widget)]` / `#[derive(View)]` pipeline over `RetainedTreeBridge` (`krui-core::ViewTree` and `krui-web::WebDomTree`).
+This document records the architecture of **KRui** across all **22 workspace members** (root `krui`, `apps/showcase`, and 20 `crates/*` packages) using the compile-time `.htmlx` + co-located `.css` + `#[derive(Widget)]` / `#[derive(View)]` pipeline over `RetainedTreeBridge` (`krui-core::ViewTree` and `krui-web::WebDomTree`).
 
 ---
 
-## 1. Workspace Layout (21 Workspace Members)
+## 1. Workspace Layout (22 Workspace Members)
 
 Dependencies flow strictly downward from hosts/frontends into core/CSS/layout/style/signals crates. `krui-css-engine` is the **sole CSS owner**.
 
 | Member Path | Crate Name | Domain Capability | `unsafe` Policy |
 |---|---|---|---|
-| [`.`](src/lib.rs) | `krui` | Public facade crate with optional `charts`, `tokio`, `native-engine`, `desktop`, `desktop-lite`, `tray`, `http-assets`, `web-dom`, `web-gpu-3d`, `bevy`, `kiosk` features plus `krui-bench` | `#![forbid(unsafe_code)]` |
+| [`.`](src/lib.rs) | `krui` | Public facade crate with optional `charts`, `tokio`, `native-engine`, `desktop`, `desktop-lite`, `tray`, `http-assets`, `web-dom`, `web-gpu-3d`, `bevy`, `kiosk` features | `#![forbid(unsafe_code)]` |
 | [`apps/showcase`](apps/showcase/src/main.rs) | `krui-showcase` | Reference `.htmlx` desktop/WASM showcase exercising pure CSS benchmarks and cancellable `Async::new_cancellable` jobs | `#![forbid(unsafe_code)]` |
 | [`crates/signals`](crates/signals/src/lib.rs) | `krui-signals` | Session-isolated `!Send + !Sync` `Copy` reactive primitives (`Signal`, `Computed`, `Effect`, `Resource`, `Scope`, `FrameClock`, `tokio_bridge`, `runtime/{propagation,scope,session_hub}`) over acyclic `arena_types` | `#![forbid(unsafe_code)]` |
 | [`crates/style`](crates/style/src/lib.rs) | `krui-style` | Pure CSS data model (`layout_types/box_primitives`, `easing`, `animation_spec`, `transition/clauses`, `paint_types`, `ColorScheme`, `Affine2`, text sanitization) | `#![forbid(unsafe_code)]` |
@@ -31,6 +31,7 @@ Dependencies flow strictly downward from hosts/frontends into core/CSS/layout/st
 | [`crates/ui-macros`](crates/ui-macros/src/lib.rs) | `ui-macros` | Compile-time proc-macro crate for `#[derive(Widget)]` / `#[derive(View)]`, `.htmlx` parser/validator, `css_scope`, `struct_analyze`, and `const _: () = { ... };` codegen | `#![forbid(unsafe_code)]` |
 | [`crates/ui`](crates/ui/src/lib.rs) | `ui` | Unidirectional runtime (`Prop`, `Emit`, `Use`, `Provide`, `Async`, `CancelFlag`, `Job`, `AnyListKey`, `KeyedListState`, `IntoHtmlAttr`, sealed `PortAccessToken`), `RetainedTreeBridge`, `UiTurnDriver`, `ViewTreeBridge`, optional `desktop` (`try_launch_with_title`) & `web-dom` (`WebDomTreeBridge`), and `TestHarness` | `#![forbid(unsafe_code)]` |
 | [`crates/integration-tests`](crates/integration-tests/Cargo.toml) | `krui-integration-tests` | Isolated workspace verification crate (`publish = false`): compile-fail guards, E2E UI/IME/transition/scoping suites, and pure-Rust architecture/anti-hardcode gates | `#![forbid(unsafe_code)]` |
+| [`crates/bench`](crates/bench/src/main.rs) | `krui-bench` | Controlled 120/144Hz performance and CSS stress benchmark binary (`publish = false`) | `#![forbid(unsafe_code)]` |
 
 ---
 

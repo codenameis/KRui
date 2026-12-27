@@ -1,0 +1,14 @@
+[package]
+name = "krui-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Controlled 120/144Hz performance and CSS stress benchmark binary for KRui"
+
+[dependencies]
+krui = { workspace = true, features = ["desktop"] }
+krui-css-engine = { workspace = true }
+
+[lints]
+workspace = true

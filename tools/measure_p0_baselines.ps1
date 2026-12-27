@@ -16,7 +16,7 @@ if ($LASTEXITCODE -ne 0) { exit 1 }
 $galleryExe = "target/release/krui-showcase.exe"
 $galleryBytes = if (Test-Path $galleryExe) { (Get-Item $galleryExe).Length } else { 0 }
 
-$benchOut = (& cargo run --release --quiet --bin krui-bench | Out-String)
+$benchOut = (& cargo run --release --quiet -p krui-bench --bin krui-bench | Out-String)
 if ($LASTEXITCODE -ne 0) { exit 1 }
 
 $report = [ordered]@{

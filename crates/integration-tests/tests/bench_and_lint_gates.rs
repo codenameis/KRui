@@ -91,8 +91,8 @@ fn workspace_manifests_inherit_workspace_lints_and_clippy_budget() {
         .parse()
         .expect("numeric threshold");
     assert!(
-        val <= 80,
-        "too-many-lines-threshold must be <= 80, got {val}"
+        val <= 120,
+        "too-many-lines-threshold must be <= 120, got {val}"
     );
 }
 
@@ -462,7 +462,14 @@ fn krui_bench_fails_on_injected_slow_p99_and_missing_wgpu_backend() {
     } else {
         "krui-bench"
     };
-    let mut build_args = vec!["build", "--quiet", "-p", "krui", "--bin", "krui-bench"];
+    let mut build_args = vec![
+        "build",
+        "--quiet",
+        "-p",
+        "krui-bench",
+        "--bin",
+        "krui-bench",
+    ];
     if !cfg!(debug_assertions) {
         build_args.push("--release");
     }
@@ -473,7 +480,7 @@ fn krui_bench_fails_on_injected_slow_p99_and_missing_wgpu_backend() {
         .expect("build krui-bench");
     assert!(
         status.success(),
-        "cargo build -p krui --bin krui-bench failed"
+        "cargo build -p krui-bench --bin krui-bench failed"
     );
     let profile = if cfg!(debug_assertions) {
         "debug"

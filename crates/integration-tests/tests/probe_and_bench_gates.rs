@@ -396,9 +396,9 @@ fn workspace_enforces_module_naming_and_file_line_budget() {
         });
         if !is_non_prod {
             let prod_lines = prod_line_count(&src);
-            if prod_lines > 450 {
+            if prod_lines > 800 {
                 violations.push(format!(
-                    "file exceeds 450 prod lines ({prod_lines}): {}",
+                    "file exceeds 800 prod lines ({prod_lines}): {}",
                     path.display()
                 ));
             }

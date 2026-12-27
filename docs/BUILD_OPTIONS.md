@@ -39,7 +39,7 @@ All Cargo profiles, feature flags, executable targets, platform host crates, `kr
 | Target / Crate | Command | Notes |
 |---|---|---|
 | `krui-showcase` | `cargo run -p krui-showcase --bin krui-showcase [-- --headless]` | Desktop application shell (`required-features = ["desktop"]`) |
-| `krui-bench` | `cargo run --release --bin krui-bench [-- --allow-missing-wgpu]` | Controlled 30-warmup + 300-frame benchmark (`TinySkia` & `Wgpu` `p50`/`p99 <= 8,333us`) |
+| `krui-bench` | `cargo run --release -p krui-bench --bin krui-bench [-- --allow-missing-wgpu]` | Controlled 30-warmup + 300-frame benchmark (`TinySkia` & `Wgpu` `p50`/`p99 <= 8,333us`) |
 | `component_gallery` | `cargo run [--release] --example component_gallery [-- --headless \| --screenshots [DIR] \| --snapshot <PATH>]` | 47 starter built-ins + Material 3 / Tailwind v4 pure CSS showcase & Gates 1–5 |
 | `krui` CLI | `cargo run -p krui-cli -- serve [OPTIONS]` | Hot-reload TCP server & IDE `--panel` bridge |
 | `krui-engine-host` | `cargo build -p krui-engine-host` | **Primary Production Tier**: In-pass UI overlay host sharing an external 3D engine's `wgpu::Device` & `tokio` handle |
