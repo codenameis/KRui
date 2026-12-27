@@ -48,17 +48,19 @@ fn remap_slice_glyphs(
 }
 
 #[derive(Clone, Copy)]
-struct CachedEllipsisPlace {
+struct CachedEllipsisPlace<'a> {
     avail_w: f32,
     line_glyph_start: usize,
     baseline_y: f32,
     scale: f32,
     end_char: u32,
+    char_x_offsets: &'a [f32],
+    base_x: f32,
 }
 
 fn apply_cached_ellipsis(
     ellipsis: &(f32, Arc<[RasterizedGlyph]>),
-    place: CachedEllipsisPlace,
+    place: CachedEllipsisPlace<'_>,
     glyphs: &mut Vec<RasterizedGlyph>,
 ) -> f32 {
     let (ellip_w, ref ellip_glyphs) = *ellipsis;
@@ -66,7 +68,13 @@ fn apply_cached_ellipsis(
     let mut keep_count = 0_usize;
     let mut prefix_end_x = 0.0_f32;
     for g in &glyphs[place.line_glyph_start..] {
-        let right = g.x + (g.width as f32) / place.scale;
+        let right = place
+            .char_x_offsets
+            .get(g.char_end as usize)
+            .map_or(g.x + (g.width as f32) / place.scale, |&cx| {
+                (cx - place.base_x).max(0.0)
+            })
+            .max(g.x);
         if right <= budget + 0.5 {
             keep_count += 1;
             prefix_end_x = prefix_end_x.max(right);
@@ -97,19 +105,20 @@ pub(super) struct WrapEmitState {
 }
 
 #[derive(Clone, Copy)]
-struct WrappedSliceFinalizeInput {
+struct WrappedSliceFinalizeInput<'a> {
     line_idx: usize,
     max_lines: usize,
     raw_count: usize,
     g_start: usize,
     baseline_y: f32,
     scale: f32,
+    char_x_offsets: &'a [f32],
 }
 
 fn finalize_wrapped_slice_width(
     cfg: LineLayoutConfig,
     sl: VisualSlice,
-    req: WrappedSliceFinalizeInput,
+    req: WrappedSliceFinalizeInput<'_>,
     ellipsis: Option<&(f32, Arc<[RasterizedGlyph]>)>,
     out_glyphs: &mut Vec<RasterizedGlyph>,
 ) -> f32 {
@@ -127,6 +136,8 @@ fn finalize_wrapped_slice_width(
                 baseline_y: req.baseline_y,
                 scale: req.scale,
                 end_char: sl.trimmed_end_char as u32,
+                char_x_offsets: req.char_x_offsets,
+                base_x: sl.base_x,
             },
             out_glyphs,
         ),
@@ -190,6 +201,7 @@ pub(super) fn emit_single_wrapped_slice(
             g_start,
             baseline_y,
             scale: ctx.scale,
+            char_x_offsets: &un.char_x_offsets,
         },
         ellipsis,
         &mut st.out_glyphs,

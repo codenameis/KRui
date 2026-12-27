@@ -5,7 +5,7 @@ use krui_core::{DecodedImage, ExternalTextureId, ImageId};
 use krui_layout::LayoutRect;
 use krui_style::Affine2;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 const MAX_IMAGE_CACHE_ENTRIES: usize = 128;
 const MAX_IMAGE_CACHE_BYTES: usize = 128 * 1024 * 1024;
@@ -38,9 +38,35 @@ pub(crate) fn compute_desired_image_upload_dim(
 mod upload_prep;
 use self::upload_prep::upload_premultiplied_rgba8_texture;
 
+fn retire_texture(
+    deferred: &mut Vec<(wgpu::Texture, Weak<wgpu::BindGroup>)>,
+    tex: wgpu::Texture,
+    aux_bg: Arc<wgpu::BindGroup>,
+) {
+    let weak = Arc::downgrade(&aux_bg);
+    drop(aux_bg);
+    if weak.strong_count() == 0 {
+        tex.destroy();
+    } else {
+        deferred.push((tex, weak));
+    }
+}
+
+fn sweep_deferred_destroys(deferred: &mut Vec<(wgpu::Texture, Weak<wgpu::BindGroup>)>) {
+    let mut idx = 0;
+    while idx < deferred.len() {
+        if deferred[idx].1.strong_count() == 0 {
+            let (tex, _) = deferred.swap_remove(idx);
+            tex.destroy();
+        } else {
+            idx += 1;
+        }
+    }
+}
+
 struct CachedGpuImage {
     id: ImageId,
-    _tex: wgpu::Texture,
+    tex: wgpu::Texture,
     aux_bg: Arc<wgpu::BindGroup>,
     byte_size: usize,
     uploaded_max_dim: u32,
@@ -51,10 +77,22 @@ struct CachedGpuImage {
 /// Bounded LRU GPU texture cache for raster `<img>` [`DecodedImage`] payloads.
 pub(crate) struct ImageGpuCache {
     entries: Vec<CachedGpuImage>,
+    deferred_destroy: Vec<(wgpu::Texture, Weak<wgpu::BindGroup>)>,
     total_bytes: usize,
     max_bytes: usize,
     tick: u64,
     frame_epoch: u64,
+}
+
+impl Drop for ImageGpuCache {
+    fn drop(&mut self) {
+        for entry in self.entries.drain(..) {
+            entry.tex.destroy();
+        }
+        for (tex, _) in self.deferred_destroy.drain(..) {
+            tex.destroy();
+        }
+    }
 }
 
 impl Default for ImageGpuCache {
@@ -67,6 +105,7 @@ impl ImageGpuCache {
     pub(crate) fn with_max_bytes(max_bytes: usize) -> Self {
         Self {
             entries: Vec::new(),
+            deferred_destroy: Vec::new(),
             total_bytes: 0,
             max_bytes: max_bytes.max(1),
             tick: 0,
@@ -76,6 +115,7 @@ impl ImageGpuCache {
 
     pub(crate) fn begin_frame(&mut self) {
         self.frame_epoch = self.frame_epoch.wrapping_add(1);
+        sweep_deferred_destroys(&mut self.deferred_destroy);
     }
 
     pub(crate) fn stats(&self) -> (usize, usize) {
@@ -86,15 +126,18 @@ impl ImageGpuCache {
         let epoch = self.frame_epoch;
         let mut evicted = 0_usize;
         let mut freed_bytes = 0_usize;
-        self.entries.retain(|e| {
-            if e.last_frame_epoch == epoch {
-                true
+        let mut idx = 0;
+        while idx < self.entries.len() {
+            if self.entries[idx].last_frame_epoch == epoch {
+                idx += 1;
             } else {
+                let entry = self.entries.swap_remove(idx);
                 evicted += 1;
-                freed_bytes = freed_bytes.saturating_add(e.byte_size);
-                false
+                freed_bytes = freed_bytes.saturating_add(entry.byte_size);
+                retire_texture(&mut self.deferred_destroy, entry.tex, entry.aux_bg);
             }
-        });
+        }
+        sweep_deferred_destroys(&mut self.deferred_destroy);
         self.total_bytes = self.total_bytes.saturating_sub(freed_bytes);
         if self.entries.is_empty() || self.entries.len() * 4 < self.entries.capacity() {
             self.entries.shrink_to_fit();
@@ -115,6 +158,7 @@ impl ImageGpuCache {
             {
                 let evicted = self.entries.swap_remove(victim);
                 self.total_bytes = self.total_bytes.saturating_sub(evicted.byte_size);
+                retire_texture(&mut self.deferred_destroy, evicted.tex, evicted.aux_bg);
             } else {
                 break;
             }
@@ -132,6 +176,7 @@ impl ImageGpuCache {
         desired_max_dim: u32,
     ) -> Arc<wgpu::BindGroup> {
         self.tick = self.tick.wrapping_add(1);
+        sweep_deferred_destroys(&mut self.deferred_destroy);
         let hw_max = device.limits().max_texture_dimension_2d.max(1);
         let effective_cap = desired_max_dim.max(MIN_LAYOUT_UPLOAD_DIM).min(hw_max);
         let src_max = img.width.max(img.height).max(1);
@@ -145,6 +190,7 @@ impl ImageGpuCache {
             }
             let old = self.entries.swap_remove(pos);
             self.total_bytes = self.total_bytes.saturating_sub(old.byte_size);
+            retire_texture(&mut self.deferred_destroy, old.tex, old.aux_bg);
         }
         let (tex, byte_size, uploaded_max_dim) =
             upload_premultiplied_rgba8_texture(device, queue, img, effective_cap);
@@ -161,7 +207,7 @@ impl ImageGpuCache {
         self.total_bytes = self.total_bytes.saturating_add(byte_size);
         self.entries.push(CachedGpuImage {
             id: img.id,
-            _tex: tex,
+            tex,
             aux_bg: Arc::clone(&aux_bg),
             byte_size,
             uploaded_max_dim,

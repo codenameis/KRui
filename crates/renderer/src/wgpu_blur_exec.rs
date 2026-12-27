@@ -77,7 +77,7 @@ pub(crate) fn encode_blur_step(
     chain: &AllocatedBlurChain,
     step: &BlurStep,
     use_swapchain_scene: bool,
-) {
+) -> bool {
     let (dst_view, (dw, dh)) = match step.dst {
         BlurTargetKind::HalfA => (
             &chain.half_a_view,
@@ -106,7 +106,7 @@ pub(crate) fn encode_blur_step(
     let ex = (step.uv_rect[2] * dw as f32).ceil().min(dw as f32) as u32;
     let ey = (step.uv_rect[3] * dh as f32).ceil().min(dh as f32) as u32;
     let Some(src_bg) = resolve_blur_source_bg(res, chain, step.src, use_swapchain_scene) else {
-        return;
+        return false;
     };
     let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("KRui DualKawase Pass"),
@@ -136,6 +136,7 @@ pub(crate) fn encode_blur_step(
         rpass.set_scissor_rect(sx, sy, ex - sx, ey - sy);
         rpass.draw(0..3, 0..1);
     }
+    true
 }
 
 fn resolve_blur_source_bg<'a>(

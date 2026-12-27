@@ -22,40 +22,51 @@ pub struct MacdOutput {
     pub histogram: Vec<f64>,
 }
 
-/// Computes Simple Moving Average with rolling sum (`O(N)`), returning `NaN` for warm-up indices.
+/// Computes Simple Moving Average using a subtraction-free two-stack sliding queue (`O(N)`).
 pub fn sma(values: &[f64], period: usize) -> Vec<f64> {
     let n = values.len();
     let mut out = vec![f64::NAN; n];
     if period == 0 || n < period {
         return out;
     }
-    let mut sum = 0.0_f64;
-    let mut nan_count = 0_usize;
-    for &v in values.iter().take(period) {
+    let mut front: Vec<(f64, usize)> = Vec::with_capacity(period);
+    let mut back: Vec<(f64, usize)> = Vec::with_capacity(period);
+    let (mut back_sum, mut back_nan) = (0.0_f64, 0_usize);
+    let push_back = |v: f64, b: &mut Vec<(f64, usize)>, sum: &mut f64, nans: &mut usize| {
         if v.is_finite() {
-            sum += v;
+            *sum += v;
+            b.push((v, 0));
         } else {
-            nan_count += 1;
+            *nans += 1;
+            b.push((0.0, 1));
         }
+    };
+    let transfer =
+        |f: &mut Vec<(f64, usize)>, b: &mut Vec<(f64, usize)>, sum: &mut f64, nans: &mut usize| {
+            let (mut rs, mut rn) = (0.0_f64, 0_usize);
+            while let Some((v, is_nan)) = b.pop() {
+                rs += v;
+                rn += is_nan;
+                f.push((rs, rn));
+            }
+            *sum = 0.0;
+            *nans = 0;
+        };
+    for &v in values.iter().take(period) {
+        push_back(v, &mut back, &mut back_sum, &mut back_nan);
     }
-    if nan_count == 0 {
-        out[period - 1] = sum / period as f64;
+    if back_nan == 0 {
+        out[period - 1] = back_sum / period as f64;
     }
     for i in period..n {
-        let enter = values[i];
-        let leave = values[i - period];
-        if enter.is_finite() {
-            sum += enter;
-        } else {
-            nan_count += 1;
+        if front.is_empty() {
+            transfer(&mut front, &mut back, &mut back_sum, &mut back_nan);
         }
-        if leave.is_finite() {
-            sum -= leave;
-        } else {
-            nan_count = nan_count.saturating_sub(1);
-        }
-        if nan_count == 0 {
-            out[i] = sum / period as f64;
+        let _ = front.pop();
+        push_back(values[i], &mut back, &mut back_sum, &mut back_nan);
+        let (fs, fnan) = front.last().copied().unwrap_or((0.0, 0));
+        if fnan + back_nan == 0 {
+            out[i] = (fs + back_sum) / period as f64;
         }
     }
     out
@@ -101,47 +112,31 @@ fn find_first_finite_window(values: &[f64], period: usize) -> Option<usize> {
     None
 }
 
-/// Computes Bollinger Bands (`middle = SMA(period)`, `upper/lower = middle ± std_mult * stddev`).
+/// Computes Bollinger Bands (`middle = window mean`, `upper/lower = middle ± std_mult * stddev`).
 pub fn bollinger_bands(values: &[f64], period: usize, std_mult: f64) -> BollingerOutput {
     let n = values.len();
-    let middle = sma(values, period);
-    let mut upper = vec![f64::NAN; n];
-    let mut lower = vec![f64::NAN; n];
-    if period == 0 || n < period {
+    if period == 0 || n < period || !std_mult.is_finite() {
         return BollingerOutput {
-            upper,
-            middle,
-            lower,
+            upper: vec![f64::NAN; n],
+            middle: vec![f64::NAN; n],
+            lower: vec![f64::NAN; n],
         };
     }
-    let mut win_sum = 0.0_f64;
-    let mut win_sq = 0.0_f64;
-    let mut nan_count = 0_usize;
-    for i in 0..n {
-        let v = values[i];
-        if v.is_finite() {
-            win_sum += v;
-            win_sq += v * v;
-        } else {
-            nan_count += 1;
+    let mut middle = sma(values, period);
+    let mut upper = vec![f64::NAN; n];
+    let mut lower = vec![f64::NAN; n];
+    let p_f = period as f64;
+    for i in (period - 1)..n {
+        if !middle[i].is_finite() {
+            continue;
         }
-        if i >= period {
-            let old = values[i - period];
-            if old.is_finite() {
-                win_sum -= old;
-                win_sq -= old * old;
-            } else {
-                nan_count = nan_count.saturating_sub(1);
-            }
-        }
-        if i + 1 >= period && nan_count == 0 && middle[i].is_finite() {
-            let mean = middle[i];
-            let p_f = period as f64;
-            let var = (win_sq / p_f - (win_sum / p_f) * (win_sum / p_f)).max(0.0);
-            let sd = var.sqrt() * std_mult;
-            upper[i] = mean + sd;
-            lower[i] = mean - sd;
-        }
+        let win = &values[(i + 1 - period)..=i];
+        let mean = win.iter().copied().sum::<f64>() / p_f;
+        let var = (win.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / p_f).max(0.0);
+        let sd = var.sqrt() * std_mult;
+        middle[i] = mean;
+        upper[i] = mean + sd;
+        lower[i] = mean - sd;
     }
     BollingerOutput {
         upper,
@@ -160,53 +155,53 @@ pub fn rsi(values: &[f64], period: usize) -> Vec<f64> {
     let Some(first_finite) = values.iter().position(|v| v.is_finite()) else {
         return out;
     };
-    if first_finite + period >= n {
-        return out;
-    }
+    let mut prev_finite = values[first_finite];
     let mut avg_gain = 0.0_f64;
     let mut avg_loss = 0.0_f64;
-    let seed_end = first_finite + period;
-    for i in (first_finite + 1)..=seed_end {
-        let diff = values[i] - values[i - 1];
-        if !diff.is_finite() {
-            return out;
-        }
-        if diff >= 0.0 {
-            avg_gain += diff;
-        } else {
-            avg_loss -= diff;
-        }
-    }
-    avg_gain /= period as f64;
-    avg_loss /= period as f64;
-    out[seed_end] = rsi_from_avgs(avg_gain, avg_loss);
-
+    let mut seed_count = 0_usize;
     let p_f = period as f64;
-    for i in (seed_end + 1)..n {
-        let diff = values[i] - values[i - 1];
+    for (i, &v) in values.iter().enumerate().skip(first_finite + 1) {
+        if !v.is_finite() {
+            continue;
+        }
+        let diff = v - prev_finite;
+        prev_finite = v;
         if !diff.is_finite() {
             continue;
         }
         let gain = diff.max(0.0);
         let loss = (-diff).max(0.0);
-        avg_gain = (avg_gain * (p_f - 1.0) + gain) / p_f;
-        avg_loss = (avg_loss * (p_f - 1.0) + loss) / p_f;
-        out[i] = rsi_from_avgs(avg_gain, avg_loss);
+        if seed_count < period {
+            avg_gain += gain;
+            avg_loss += loss;
+            seed_count += 1;
+            if seed_count == period {
+                avg_gain /= p_f;
+                avg_loss /= p_f;
+                out[i] = rsi_from_avgs(avg_gain, avg_loss);
+            }
+        } else {
+            avg_gain = (avg_gain * (p_f - 1.0) + gain) / p_f;
+            avg_loss = (avg_loss * (p_f - 1.0) + loss) / p_f;
+            out[i] = rsi_from_avgs(avg_gain, avg_loss);
+        }
     }
     out
 }
 
 fn rsi_from_avgs(avg_gain: f64, avg_loss: f64) -> f64 {
-    if avg_loss <= 1e-12 {
-        if avg_gain <= 1e-12 {
-            50.0
-        } else {
-            100.0
-        }
-    } else {
-        let rs = avg_gain / avg_loss;
-        100.0 - (100.0 / (1.0 + rs))
+    let scale = avg_gain.max(avg_loss);
+    if scale == 0.0 || !scale.is_finite() {
+        return 50.0;
     }
+    if avg_loss <= scale * 1e-15 {
+        return 100.0;
+    }
+    if avg_gain <= scale * 1e-15 {
+        return 0.0;
+    }
+    let rs = avg_gain / avg_loss;
+    100.0 - (100.0 / (1.0 + rs))
 }
 
 /// Computes Moving Average Convergence Divergence (`fast=12, slow=26, signal=9` standard).
@@ -231,5 +226,30 @@ pub fn macd(values: &[f64], fast: usize, slow: usize, signal_period: usize) -> M
         macd: macd_line,
         signal,
         histogram,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bollinger_bands_centered_variance_avoids_cancellation() {
+        let bb = bollinger_bands(&[1e9 + 1.0, 1e9 + 2.0, 1e9 + 3.0], 3, 2.0);
+        let expected_sd = (2.0_f64 / 3.0).sqrt() * 2.0;
+        assert!((bb.middle[2] - (1e9 + 2.0)).abs() < 1e-6);
+        assert!((bb.upper[2] - bb.middle[2] - expected_sd).abs() < 1e-6);
+        assert!((bb.middle[2] - bb.lower[2] - expected_sd).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rsi_skips_mid_series_nan_without_aborting_seed_or_losing_prev_finite() {
+        let vals = [10.0, 11.0, f64::NAN, 12.0, 13.0, 12.0];
+        let out = rsi(&vals, 3);
+        assert!(out[2].is_nan());
+        assert!(out[4].is_finite());
+        assert!((out[4] - 100.0).abs() < 1e-9);
+        assert!(out[5].is_finite());
+        assert!(out[5] < 100.0 && out[5] > 0.0);
     }
 }

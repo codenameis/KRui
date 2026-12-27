@@ -47,9 +47,7 @@ pub fn render_axes_and_zones(
     for pane in &layout.panes {
         emit_pane_grid_and_borders(pane, layout, &x_ticks, theme, &mut grid_segs);
     }
-    ctx.set_line_dash(&[3.0, 3.0]);
-    ctx.stroke_segments_batch(grid_segs, 1.0);
-    ctx.set_line_dash(&[]);
+    stroke_dashed_segments(ctx, &grid_segs, 1.0, &[3.0, 3.0]);
 
     // Numeric & category labels
     draw_x_tick_labels(ctx, spec, layout, &x_ticks, theme);
@@ -193,4 +191,25 @@ pub fn apply_line_dash(ctx: &mut CanvasContext2D, dash: LineDash) {
         LineDash::Dotted => ctx.set_line_dash(&[2.0, 3.0]),
         LineDash::Custom(pat) => ctx.set_line_dash(&pat),
     }
+}
+
+/// Strokes dashed segments as individual polylines because `StrokeSegmentsBatch` ignores dashes.
+pub(crate) fn stroke_dashed_segments(
+    ctx: &mut CanvasContext2D,
+    segs: &[BatchSegment],
+    width: f32,
+    pat: &[f32],
+) {
+    if segs.is_empty() {
+        return;
+    }
+    ctx.set_line_dash(pat);
+    for s in segs {
+        ctx.stroke_polyline(
+            vec![[s.x1, s.y1], [s.x2, s.y2]],
+            width,
+            krui_ui_types::CanvasStrokePaint::Solid(s.color),
+        );
+    }
+    ctx.set_line_dash(&[]);
 }

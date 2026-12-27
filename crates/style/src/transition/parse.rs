@@ -3,23 +3,23 @@
 use super::{TransitionClause, TransitionCurve, TransitionMask};
 use crate::transition_layout::{layout_property_bit, LayoutTransitionMask};
 
-/// Parses a CSS non-negative time duration token (`200ms`, `0.2s`, `0`) into milliseconds.
+/// Parses a CSS non-negative time duration token (`200ms`, `0.2s`, `0s`) into milliseconds.
 pub fn parse_transition_time_ms(raw: &str) -> Option<u16> {
     let ms = parse_transition_delay_ms(raw)?;
     (ms >= 0).then_some(ms.clamp(0, u16::MAX as i32) as u16)
 }
 
-/// Parses a CSS signed time token (`-150ms`, `0.2s`, `0`) into signed milliseconds.
+/// Parses a CSS signed time token (`-150ms`, `0.2s`, `0s`) into signed milliseconds.
 pub fn parse_transition_delay_ms(raw: &str) -> Option<i32> {
     let lower = raw.trim().to_ascii_lowercase();
-    if lower == "0" || lower == "0s" || lower == "0ms" {
+    if lower == "0s" || lower == "0ms" {
         return Some(0);
     }
     let ms = if let Some(v) = lower.strip_suffix("ms") {
-        v.trim().parse::<f32>().ok()?
+        v.parse::<f32>().ok()?
     } else {
         let v = lower.strip_suffix('s')?;
-        v.trim().parse::<f32>().ok()? * 1000.0
+        v.parse::<f32>().ok()? * 1000.0
     };
     if !ms.is_finite() {
         return None;
@@ -44,11 +44,13 @@ pub fn paint_property_bit(prop: &str) -> Option<u16> {
         "backdrop-filter" | "-webkit-backdrop-filter" => TransitionMask::BACKDROP_FILTER,
         "filter" => TransitionMask::FILTER,
         "color" => TransitionMask::TEXT_COLOR,
-        "border-color" | "border-top-color" | "border-right-color" | "border-left-color" => {
-            TransitionMask::BORDER_COLOR
-        }
-        "border" | "border-top" | "border-right" | "border-left" => {
-            TransitionMask::BORDER_COLOR | TransitionMask::BORDER_WIDTH | TransitionMask::OUTLINE
+        "border-color"
+        | "border-top-color"
+        | "border-right-color"
+        | "border-bottom-color"
+        | "border-left-color" => TransitionMask::BORDER_COLOR,
+        "border" | "border-top" | "border-right" | "border-bottom" | "border-left" => {
+            TransitionMask::BORDER_COLOR | TransitionMask::BORDER_WIDTH
         }
         "box-shadow" => TransitionMask::BOX_SHADOW,
         "border-radius"
@@ -61,12 +63,7 @@ pub fn paint_property_bit(prop: &str) -> Option<u16> {
         | "border-right-width"
         | "border-bottom-width"
         | "border-left-width" => TransitionMask::BORDER_WIDTH,
-        "outline"
-        | "outline-width"
-        | "outline-color"
-        | "outline-offset"
-        | "border-bottom-color"
-        | "border-bottom" => TransitionMask::OUTLINE,
+        "outline" | "outline-width" | "outline-color" | "outline-offset" => TransitionMask::OUTLINE,
         _ => return None,
     })
 }
@@ -81,7 +78,8 @@ pub(super) fn parse_single_transition_clause(clause: &str) -> Option<TransitionC
         return None;
     }
     let (mut p_mask, mut l_mask) = (None::<u16>, None::<u16>);
-    let (mut dur, mut delay, mut saw_dur, mut curve) = (None, 0_i32, false, TransitionCurve::Ease);
+    let (mut dur, mut delay, mut saw_dur, mut saw_delay, mut saw_curve, mut curve) =
+        (None, 0_i32, false, false, false, TransitionCurve::Ease);
     for tok in tokens {
         if !saw_dur {
             if let Some(ms) = parse_transition_time_ms(tok) {
@@ -90,14 +88,17 @@ pub(super) fn parse_single_transition_clause(clause: &str) -> Option<TransitionC
             }
         }
         if let Some(d_ms) = parse_transition_delay_ms(tok) {
-            if saw_dur {
-                delay = d_ms;
+            if saw_dur && !saw_delay {
+                (delay, saw_delay) = (d_ms, true);
                 continue;
             }
             return None;
         }
         if let Some(c) = TransitionCurve::parse_css(tok) {
-            curve = c;
+            if saw_curve {
+                return None;
+            }
+            (curve, saw_curve) = (c, true);
         } else if p_mask.is_none() && l_mask.is_none() {
             let low = tok.to_ascii_lowercase();
             let pb = property_bit(&low).unwrap_or(0);

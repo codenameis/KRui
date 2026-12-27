@@ -152,8 +152,15 @@ impl RestyleStore {
             self.record_quarantined_slot(ctx, idx, flags);
             return;
         }
-        let var_dirty =
-            flags.parent_vars_only() && (slot_ref.uses_var() || slot_ref.defines_custom_prop());
+        let has_active_non_inh_prop = flags.parent_vars_only()
+            && ctx.rules.properties.iter().any(|(name, def)| {
+                !def.inherits
+                    && (def.initial_value.is_some()
+                        || parent_style
+                            .is_some_and(|p| p.inherited.custom_props.contains_key(name)))
+            });
+        let var_dirty = flags.parent_vars_only()
+            && (slot_ref.uses_var() || slot_ref.defines_custom_prop() || has_active_non_inh_prop);
         let self_dirty = flags.force_all()
             || slot_ref.is_dirty()
             || flags.parent_inh()
@@ -187,6 +194,7 @@ impl RestyleStore {
             && flags.parent_vars_only()
             && !slot_ref.uses_var()
             && !slot_ref.defines_custom_prop()
+            && !has_active_non_inh_prop
             && self.computed[idx].is_some();
 
         let (current_style, inh_changed, vars_only_changed, child_blockify) = if vars_shortcut {
@@ -281,7 +289,11 @@ impl RestyleStore {
             rules: ctx.rules,
             computed: &self.computed,
             empty_custom_props: &self.empty_custom_props,
-            root_font_size_px: ctx.root_font_size,
+            root_font_size_px: if Some(node_idx) == ctx.dom.root_element {
+                DEFAULT_FONT_SIZE_PX
+            } else {
+                ctx.root_font_size
+            },
             cfg: ctx.cfg,
             match_cache: Some(&ctx.match_cache),
         };

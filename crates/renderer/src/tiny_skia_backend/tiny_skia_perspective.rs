@@ -43,7 +43,7 @@ pub(super) fn composite_perspective_layer_skia(
     opacity: f32,
     scale: f32,
 ) {
-    let s = scale.clamp(1.0, 4.0);
+    let s = crate::radii::sanitize_scale(scale);
     let inv_s = 1.0 / s;
     let phys_mat = Mat4::scale(s, s, s) * mat4 * Mat4::scale(inv_s, inv_s, inv_s);
     let (rx, ry, rw, rh) = (

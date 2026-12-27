@@ -60,9 +60,12 @@ pub(crate) fn sync_effective_inline_style(inner: &mut ViewTreeInner, node_id: No
 /// Latches pointerdown-local `(lx, ly)` coordinates onto `hit` and its ancestors without affecting
 /// layout, and snapshots any zero-transition `:active` state so fast release animates cleanly.
 pub(crate) fn latch_pointer_down_ancestors(inner: &mut ViewTreeInner, hit: NodeId, x: f32, y: f32) {
+    if !x.is_finite() || !y.is_finite() {
+        return;
+    }
     let mut cur = Some(hit);
     let mut chain = Vec::with_capacity(8);
-    for _ in 0..64 {
+    for _ in 0..inner.dom.nodes().len().max(1) {
         let Some(cid) = cur else { break };
         chain.push(cid);
         cur = inner.node(cid).and_then(|n| n.parent);
@@ -71,7 +74,11 @@ pub(crate) fn latch_pointer_down_ancestors(inner: &mut ViewTreeInner, hit: NodeI
         let (aff, rect) = effective_node_world_matrix_and_rect(inner, cid);
         if let Some(inv) = aff.inverse() {
             let (lx, ly) = inv.transform_point(x, y);
-            inner.ensure_pseudo_pointer(cid).latched_pointer_xy = Some((lx - rect.x, ly - rect.y));
+            let next_xy = (lx - rect.x, ly - rect.y);
+            if !next_xy.0.is_finite() || !next_xy.1.is_finite() {
+                continue;
+            }
+            inner.ensure_pseudo_pointer(cid).latched_pointer_xy = Some(next_xy);
             if node_or_pseudo_uses_latched_pointer(inner, cid) {
                 sync_effective_inline_style(inner, cid);
             }
@@ -111,21 +118,19 @@ pub(crate) fn update_hover_pointer_coords(
     x: f32,
     y: f32,
 ) {
+    if !x.is_finite() || !y.is_finite() {
+        return;
+    }
     let mut active_hover_users = Vec::new();
     let mut cur = hovered;
-    for _ in 0..64 {
+    for _ in 0..inner.dom.nodes().len().max(1) {
         let Some(cid) = cur else { break };
         if node_or_pseudo_uses_hover_pointer(inner, cid) {
             active_hover_users.push(cid);
         }
         cur = inner.node(cid).and_then(|n| n.parent);
     }
-    let has_any_hover_entry = inner
-        .dom
-        .sparse()
-        .pseudo_pointer
-        .values()
-        .any(|e| e.hover_pointer_xy.is_some());
+    let has_any_hover_entry = !inner.dom.sparse().active_hover_pointer_nodes.is_empty();
     if !has_any_hover_entry && active_hover_users.is_empty() {
         return;
     }
@@ -141,12 +146,17 @@ fn clear_stale_hover_pointer_coords(inner: &mut ViewTreeInner, active_hover_user
     let stale: Vec<NodeId> = inner
         .dom
         .sparse()
-        .pseudo_pointer
+        .active_hover_pointer_nodes
         .iter()
-        .filter_map(|(&id, e)| {
-            (e.hover_pointer_xy.is_some() && !active_hover_users.contains(&id)).then_some(id)
-        })
+        .copied()
+        .filter(|id| !active_hover_users.contains(id))
         .collect();
+    if stale.is_empty() {
+        return;
+    }
+    inner
+        .dom
+        .retain_active_hover_pointer_nodes(|id| active_hover_users.contains(id));
     for id in stale {
         if let Some(e) = inner.dom.pseudo_pointer_mut(id) {
             e.hover_pointer_xy = None;
@@ -164,6 +174,9 @@ fn update_single_hover_pointer_coord(inner: &mut ViewTreeInner, cid: NodeId, x: 
     };
     let (lx, ly) = inv.transform_point(x, y);
     let next_xy = (lx - rect.x, ly - rect.y);
+    if !next_xy.0.is_finite() || !next_xy.1.is_finite() {
+        return;
+    }
     let unchanged = inner
         .dom
         .sparse()
@@ -173,6 +186,7 @@ fn update_single_hover_pointer_coord(inner: &mut ViewTreeInner, cid: NodeId, x: 
         .is_some_and(|(px, py)| (px - next_xy.0).abs() < 1e-3 && (py - next_xy.1).abs() < 1e-3);
     if !unchanged {
         inner.ensure_pseudo_pointer(cid).hover_pointer_xy = Some(next_xy);
+        inner.dom.add_active_hover_pointer_node(cid);
         sync_effective_inline_style(inner, cid);
     }
 }

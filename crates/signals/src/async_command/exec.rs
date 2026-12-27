@@ -10,7 +10,7 @@ use crate::async_backbone::{
     CancelPayload, MaybeSend,
 };
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
-use crate::async_local::spawn_cancellable_local;
+use crate::async_local::spawn_cancellable_local_with_abort;
 use crate::{is_scope_alive, Signal, SignalId};
 use std::future::Future;
 use std::rc::Rc;
@@ -104,6 +104,9 @@ impl<T: 'static, E: 'static> AsyncCommand<T, E> {
             }
         });
 
+        if !ctrl.slot.is_live_generation(gen) || !is_scope_alive(owner_scope) {
+            return true;
+        }
         self.dispatch_future(&ctrl, gen, ids, fut, commit_fn);
         true
     }
@@ -143,13 +146,14 @@ impl<T: 'static, E: 'static> AsyncCommand<T, E> {
     ) {
         let ctrl_id = self.ctrl.id();
         let slot_done = ctrl.slot.clone();
-        spawn_cancellable_local(
+        let slot_abort = ctrl.slot.clone();
+        spawn_cancellable_local_with_abort(
             ctrl.slot.clone(),
             gen,
             fut,
-            &ctrl.local_active,
-            &ctrl.poller_registered,
+            (&ctrl.local_active, &ctrl.poller_registered),
             move |res| commit_fn(ctrl_id, &slot_done, gen, ids, res),
+            move || commit_command_abort::<T, E>(ctrl_id, &slot_abort, gen, ids),
         );
     }
 }
@@ -239,7 +243,6 @@ fn commit_signals_and_run_callback<T: 'static, E: 'static>(
     });
 }
 
-#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 fn commit_command_abort<T: 'static, E: 'static>(
     ctrl_id: SignalId,
     slot: &AsyncControlSlot,

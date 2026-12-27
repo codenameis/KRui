@@ -8,6 +8,15 @@ use krui_layout::LayoutRect;
 use krui_style::{DisplayMode, ScrollbarWidth};
 use std::rc::Rc;
 
+/// Sparse scroll offsets and cached content overflow bounds for `overflow: scroll` and `<ul>` containers.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ScrollData {
+    pub(crate) scroll_x: f32,
+    pub(crate) scroll_y: f32,
+    pub(crate) cached_max_scroll_x: f32,
+    pub(crate) cached_max_scroll_y: f32,
+}
+
 /// Minimum scroll container height (logical px) required to display a vertical scrollbar.
 pub const SCROLLBAR_MIN_CONTAINER_HEIGHT_PX: f32 = 24.0;
 /// Minimum `max_scroll_y` threshold (logical px) required to display a vertical scrollbar.
@@ -209,4 +218,35 @@ pub(crate) fn compute_textarea_max_scroll_y(inner: &mut ViewTreeInner, nid: Node
         }
     };
     (measured_h - inner_h).max(0.0)
+}
+
+impl crate::view_tree::ViewTree {
+    /// Programmatically sets `(scroll_x, scroll_y)` (clamped to `[0, max_scroll]`) on an
+    /// `overflow-x`/`overflow-y` scroll container `node_id`.
+    pub fn set_scroll_offsets(&mut self, node_id: NodeId, scroll_x: f32, scroll_y: f32) -> bool {
+        if !scroll_x.is_finite() || !scroll_y.is_finite() {
+            return false;
+        }
+        let mut inner = self.inner.borrow_mut();
+        if inner.node(node_id).is_none_or(|n| n.is_anchor()) {
+            return false;
+        }
+        let max_x = compute_max_scroll_x(&inner, node_id);
+        let max_y = compute_max_scroll_y(&inner, node_id);
+        let sc = inner.ensure_scroll(node_id);
+        sc.cached_max_scroll_x = max_x;
+        sc.cached_max_scroll_y = max_y;
+        let nx = scroll_x.clamp(0.0, max_x);
+        let ny = scroll_y.clamp(0.0, max_y);
+        let dx = nx - sc.scroll_x;
+        let dy = ny - sc.scroll_y;
+        if dx.abs() > 0.01 || dy.abs() > 0.01 {
+            sc.scroll_x = nx;
+            sc.scroll_y = ny;
+            inner.mark_scroll_dirty(node_id, dx, dy);
+            true
+        } else {
+            false
+        }
+    }
 }

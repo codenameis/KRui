@@ -14,7 +14,6 @@ const MAX_SKIA_IMAGE_CACHE_BYTES: usize = 64 * 1024 * 1024;
 struct CachedSkiaImage {
     id: ImageId,
     pm_pixmap: Option<tiny_skia::Pixmap>,
-    is_opaque: bool,
     byte_size: usize,
     last_tick: u64,
 }
@@ -27,21 +26,27 @@ pub(super) struct SkiaImageCache {
     tick: u64,
 }
 
+enum ResolvedSkiaImage<'a> {
+    Opaque,
+    Cached(&'a tiny_skia::Pixmap),
+    Owned(tiny_skia::Pixmap),
+}
+
 impl SkiaImageCache {
     pub(super) fn clear(&mut self) {
         self.entries.clear();
         self.total_bytes = 0;
     }
 
-    fn resolve_or_premultiply(
-        &mut self,
-        img: &DecodedImage,
-    ) -> Option<(bool, Option<&tiny_skia::Pixmap>)> {
+    fn resolve_or_premultiply(&mut self, img: &DecodedImage) -> Option<ResolvedSkiaImage<'_>> {
         self.tick = self.tick.wrapping_add(1);
         if let Some(pos) = self.entries.iter().position(|e| e.id == img.id) {
             self.entries[pos].last_tick = self.tick;
             let entry = &self.entries[pos];
-            return Some((entry.is_opaque, entry.pm_pixmap.as_ref()));
+            return Some(match entry.pm_pixmap.as_ref() {
+                None => ResolvedSkiaImage::Opaque,
+                Some(pm) => ResolvedSkiaImage::Cached(pm),
+            });
         }
         let is_opaque = img.rgba8.as_chunks::<4>().0.iter().all(|px| px[3] == 255);
         let (pm_pixmap, byte_size) = if is_opaque {
@@ -53,6 +58,9 @@ impl SkiaImageCache {
             let px = tiny_skia::Pixmap::from_vec(pm_bytes, size)?;
             (Some(px), b_len)
         };
+        if byte_size > MAX_SKIA_IMAGE_CACHE_BYTES {
+            return pm_pixmap.map(ResolvedSkiaImage::Owned);
+        }
         while !self.entries.is_empty()
             && (self.entries.len() >= MAX_SKIA_IMAGE_CACHE_ENTRIES
                 || self.total_bytes.saturating_add(byte_size) > MAX_SKIA_IMAGE_CACHE_BYTES)
@@ -73,12 +81,14 @@ impl SkiaImageCache {
         self.entries.push(CachedSkiaImage {
             id: img.id,
             pm_pixmap,
-            is_opaque,
             byte_size,
             last_tick: self.tick,
         });
         let last = self.entries.last()?;
-        Some((last.is_opaque, last.pm_pixmap.as_ref()))
+        Some(match last.pm_pixmap.as_ref() {
+            None => ResolvedSkiaImage::Opaque,
+            Some(pm) => ResolvedSkiaImage::Cached(pm),
+        })
     }
 }
 
@@ -104,7 +114,7 @@ pub(super) fn render_image_skia(
     image_cache: &mut SkiaImageCache,
     a: ImageSkiaArgs<'_>,
 ) -> (usize, usize) {
-    if a.rect.width <= 0.0 || a.rect.height <= 0.0 || a.opacity <= 0.0 {
+    if a.rect.width <= 0.0 || a.rect.height <= 0.0 || !a.opacity.is_finite() || a.opacity <= 0.0 {
         return (0, 0);
     }
     let img = match a.source {
@@ -127,7 +137,9 @@ pub(super) fn render_image_skia(
         a.clip_radii,
         a.scale,
     );
-    let pattern_tx = compute_uv_pattern_transform(a.rect, a.uv_rect, img);
+    let Some(pattern_tx) = compute_uv_pattern_transform(a.rect, a.uv_rect, img) else {
+        return (0, 0);
+    };
     let path_tx = to_skia_transform(a.scale_tx * a.transform);
     draw_decoded_image_pattern(
         pixmap,
@@ -144,16 +156,44 @@ fn compute_uv_pattern_transform(
     rect: LayoutRect,
     uv_rect: [f32; 4],
     img: &DecodedImage,
-) -> tiny_skia::Transform {
+) -> Option<tiny_skia::Transform> {
+    if ![
+        rect.x,
+        rect.y,
+        rect.width,
+        rect.height,
+        uv_rect[0],
+        uv_rect[1],
+        uv_rect[2],
+        uv_rect[3],
+    ]
+    .into_iter()
+    .all(f32::is_finite)
+    {
+        return None;
+    }
+    let du = uv_rect[2] - uv_rect[0];
+    let dv = uv_rect[3] - uv_rect[1];
+    if du.abs() < 1e-6 || dv.abs() < 1e-6 {
+        return None;
+    }
     let w = img.width.max(1) as f32;
     let h = img.height.max(1) as f32;
     let src_x0 = uv_rect[0] * w;
     let src_y0 = uv_rect[1] * h;
-    let src_w = ((uv_rect[2] - uv_rect[0]) * w).max(1e-4);
-    let src_h = ((uv_rect[3] - uv_rect[1]) * h).max(1e-4);
-    let kx = rect.width / src_w;
-    let ky = rect.height / src_h;
-    tiny_skia::Transform::from_row(kx, 0.0, 0.0, ky, rect.x - kx * src_x0, rect.y - ky * src_y0)
+    let kx = rect.width / (du * w);
+    let ky = rect.height / (dv * h);
+    if !kx.is_finite() || !ky.is_finite() {
+        return None;
+    }
+    Some(tiny_skia::Transform::from_row(
+        kx,
+        0.0,
+        0.0,
+        ky,
+        rect.x - kx * src_x0,
+        rect.y - ky * src_y0,
+    ))
 }
 
 fn draw_decoded_image_pattern(
@@ -164,22 +204,37 @@ fn draw_decoded_image_pattern(
     (pattern_tx, path_tx): (tiny_skia::Transform, tiny_skia::Transform),
     (opacity, mask): (f32, Option<&tiny_skia::Mask>),
 ) {
-    let Some((is_opaque, pm_opt)) = image_cache.resolve_or_premultiply(img) else {
+    let Some(resolved) = image_cache.resolve_or_premultiply(img) else {
         return;
     };
-    if is_opaque {
-        if let Some(src_ref) = tiny_skia::PixmapRef::from_bytes(&img.rgba8, img.width, img.height) {
-            fill_with_pixmap(dst, src_ref, path, (pattern_tx, path_tx), opacity, mask);
+    match resolved {
+        ResolvedSkiaImage::Opaque => {
+            if let Some(src_ref) =
+                tiny_skia::PixmapRef::from_bytes(&img.rgba8, img.width, img.height)
+            {
+                fill_with_pixmap(dst, src_ref, path, (pattern_tx, path_tx), opacity, mask);
+            }
         }
-    } else if let Some(src_pm) = pm_opt {
-        fill_with_pixmap(
-            dst,
-            src_pm.as_ref(),
-            path,
-            (pattern_tx, path_tx),
-            opacity,
-            mask,
-        );
+        ResolvedSkiaImage::Cached(src_pm) => {
+            fill_with_pixmap(
+                dst,
+                src_pm.as_ref(),
+                path,
+                (pattern_tx, path_tx),
+                opacity,
+                mask,
+            );
+        }
+        ResolvedSkiaImage::Owned(src_pm) => {
+            fill_with_pixmap(
+                dst,
+                src_pm.as_ref(),
+                path,
+                (pattern_tx, path_tx),
+                opacity,
+                mask,
+            );
+        }
     }
 }
 
@@ -222,7 +277,7 @@ pub(super) fn composite_layer_skia(
     perspective: Option<(LayoutRect, Mat4)>,
     (opacity, scale): (f32, f32),
 ) {
-    if opacity <= 0.0 {
+    if !(opacity.is_finite() && opacity > 0.0) {
         return;
     }
     let mask = mask_cache.get_or_build_4(
@@ -232,21 +287,26 @@ pub(super) fn composite_layer_skia(
         clip_radii,
         scale,
     );
+    let cp_mask = if let Some(cp) = clip_path.as_ref() {
+        let Some(built) = build_clip_path_mask(dst.width(), dst.height(), cp, mask, scale) else {
+            return;
+        };
+        Some(built)
+    } else {
+        None
+    };
+    let eff_mask = cp_mask.as_ref().or(mask);
     if let Some((src_rect, mat4)) = perspective {
         super::tiny_skia_perspective::composite_perspective_layer_skia(
             dst,
             src,
-            mask,
+            eff_mask,
             (src_rect, mat4),
             opacity,
             scale,
         );
         return;
     }
-    let cp_mask = clip_path
-        .as_ref()
-        .and_then(|cp| build_clip_path_mask(dst.width(), dst.height(), cp, mask, scale));
-    let eff_mask = cp_mask.as_ref().or(mask);
     if let Some((lrect, lradii, ltx)) = local_clip {
         let Some(path) =
             build_skia_round_rect_4(lrect.x, lrect.y, lrect.width, lrect.height, lradii)
@@ -268,7 +328,7 @@ pub(super) fn composite_layer_skia(
         return;
     }
     let paint = tiny_skia::PixmapPaint {
-        opacity: opacity.clamp(0.0, 1.0),
+        opacity: crate::radii::clamp01_finite(opacity),
         blend_mode: tiny_skia::BlendMode::SourceOver,
         quality: tiny_skia::FilterQuality::Nearest,
     };
@@ -295,7 +355,7 @@ fn fill_with_pixmap(
             src,
             tiny_skia::SpreadMode::Pad,
             tiny_skia::FilterQuality::Bilinear,
-            opacity.clamp(0.0, 1.0),
+            crate::radii::clamp01_finite(opacity),
             pattern_tx,
         ),
         anti_alias: true,
@@ -320,4 +380,59 @@ fn premultiply_rgba8(rgba8: &[u8]) -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn degenerate_clip_path_composites_zero_pixels() {
+        let mut dst = tiny_skia::Pixmap::new(16, 16).expect("dst pixmap");
+        let mut src = tiny_skia::Pixmap::new(16, 16).expect("src pixmap");
+        src.fill(tiny_skia::Color::from_rgba8(255, 0, 0, 255));
+        let mut cache = ClipMaskCache::default();
+        let empty_clip = ResolvedClipPath {
+            segments: std::sync::Arc::from([]),
+            fill_rule: ClipFillRule::NonZero,
+            transform: Affine2::IDENTITY,
+        };
+        composite_layer_skia(
+            &mut dst,
+            &src,
+            &mut cache,
+            (None, 0.0, [0.0; 4], None, Some(empty_clip)),
+            None,
+            (1.0, 1.0),
+        );
+        assert!(dst.data().iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn perspective_layer_with_degenerate_clip_path_composites_zero_pixels() {
+        let mut dst = tiny_skia::Pixmap::new(16, 16).expect("dst pixmap");
+        let mut src = tiny_skia::Pixmap::new(16, 16).expect("src pixmap");
+        src.fill(tiny_skia::Color::from_rgba8(0, 255, 0, 255));
+        let mut cache = ClipMaskCache::default();
+        let empty_clip = ResolvedClipPath {
+            segments: std::sync::Arc::from([]),
+            fill_rule: ClipFillRule::NonZero,
+            transform: Affine2::IDENTITY,
+        };
+        let src_rect = LayoutRect {
+            x: 0.0,
+            y: 0.0,
+            width: 16.0,
+            height: 16.0,
+        };
+        composite_layer_skia(
+            &mut dst,
+            &src,
+            &mut cache,
+            (None, 0.0, [0.0; 4], None, Some(empty_clip)),
+            Some((src_rect, Mat4::IDENTITY)),
+            (1.0, 1.0),
+        );
+        assert!(dst.data().iter().all(|&b| b == 0));
+    }
 }

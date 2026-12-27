@@ -2,8 +2,8 @@
 
 mod apply;
 mod reproject;
-pub(crate) use self::apply::record_scroll_slot_and_thumb;
 pub(super) use self::apply::try_fast_patch_nodes;
+pub(crate) use self::apply::{record_scroll_slot_and_thumb, ScrollSlotCapture};
 
 use self::reproject::{shift_paint_slots, shift_scroll_slots};
 use crate::scene::{DrawPrimitive, PaintScene};
@@ -160,6 +160,7 @@ pub(crate) struct ScrollContainerRecord {
     pub(crate) scrollbar_width: ScrollbarWidth,
     pub(crate) scale: f32,
     pub(crate) viewport: (u32, u32),
+    pub(crate) in_layer_or_perspective: bool,
 }
 
 #[derive(Default)]
@@ -284,6 +285,7 @@ impl PaintSlotTable {
             scrollbar_width,
             scale,
             viewport: vp,
+            in_layer_or_perspective,
         } = rec;
         let has_gradient = bg_flags.has_gradient();
         let has_filter_or_blur = bg_flags.has_filter_or_blur();
@@ -305,6 +307,7 @@ impl PaintSlotTable {
         let y1 = (((cl.y + cl.height) * s).round().max(0.0) as u32).min(phys_h);
         let clip_rect_px = DamageRect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0));
         let eligible = local_clip.is_none()
+            && !in_layer_or_perspective
             && next_clip.radii == [0.0; 4]
             && affine == Affine2::IDENTITY
             && opacity >= 0.999
@@ -418,5 +421,86 @@ mod tests {
         }
         drop(tree.build_paint_scene_with_damage_into(400, 200, &mut scene));
         assert!(tree.perf_scene_stats().slot_fast_patches > before_sib);
+    }
+
+    #[test]
+    fn concurrent_parent_and_child_variable_splice_preserves_subtree_len() {
+        let mut tree = ViewTree::new();
+        tree.set_damage_tracking_mode(DamageTrackingMode::BoundingRects {
+            split_area_ratio_x10: 15,
+            max_rects_per_commit: 32,
+        });
+        let mut p_style = CompiledStyle::default();
+        p_style.layout.width = Dimension::Px(200.0);
+        p_style.layout.height = Dimension::Px(100.0);
+        p_style.paint.background_color = Color::WHITE;
+        let parent = tree.create_compiled_node(
+            None,
+            "div",
+            crate::view_tree::ElementAttrs::default(),
+            p_style,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        let child = tree.create_compiled_node(
+            Some(parent),
+            "input",
+            crate::view_tree::ElementAttrs::default(),
+            make_input_style(),
+            crate::view_tree::ElementRoleFlags::INPUT,
+        );
+        let mut scene = PaintScene::new(400, 200, Color::TRANSPARENT);
+        drop(tree.build_paint_scene_with_damage_into(400, 200, &mut scene));
+        let before_child_slot = tree
+            .inner
+            .borrow()
+            .dirty
+            .paint_slot(child)
+            .expect("child slot");
+        let before_parent_slot = tree
+            .inner
+            .borrow()
+            .dirty
+            .paint_slot(parent)
+            .expect("parent slot");
+        assert!(before_parent_slot.mode.self_only());
+
+        let make_shadow = |offset_y: f32, blur_radius: f32| krui_style::BoxShadow {
+            offset_x: 0.0,
+            offset_y,
+            blur_radius,
+            spread_radius: 0.0,
+            color: Color::BLACK,
+            inset: false,
+        };
+        {
+            let mut inner = tree.inner.borrow_mut();
+            if let Some(pn) = inner.node_mut(parent) {
+                std::rc::Rc::make_mut(&mut pn.style).paint.box_shadow = Some(make_shadow(2.0, 4.0));
+            }
+            inner.mark_node_paint_only_dirty(parent);
+            if let Some(cn) = inner.node_mut(child) {
+                std::rc::Rc::make_mut(&mut cn.style).paint.box_shadow = Some(make_shadow(1.0, 3.0));
+            }
+            inner.mark_node_paint_only_dirty(child);
+        }
+        drop(tree.build_paint_scene_with_damage_into(400, 200, &mut scene));
+        let after_parent_slot = tree
+            .inner
+            .borrow()
+            .dirty
+            .paint_slot(parent)
+            .expect("parent slot after splice");
+        let after_child_slot = tree
+            .inner
+            .borrow()
+            .dirty
+            .paint_slot(child)
+            .expect("child slot after splice");
+        assert!(
+            after_parent_slot.start + after_parent_slot.subtree_len
+                >= after_child_slot.start + after_child_slot.len,
+            "parent subtree_len must still cover child after concurrent splices (before child len={})",
+            before_child_slot.len
+        );
     }
 }

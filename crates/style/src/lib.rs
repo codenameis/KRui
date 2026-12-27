@@ -29,6 +29,7 @@ pub mod clip_path;
 pub mod color;
 pub mod cursor;
 pub mod easing;
+pub mod fast_path_transform;
 pub mod filter;
 pub mod font;
 pub mod font_face;
@@ -76,6 +77,7 @@ pub use cursor::CursorStyle;
 pub use easing::{
     lerp_f32, solve_cubic_bezier, LinearCurveRef, LinearStop, StepPosition, TransitionCurve,
 };
+pub use fast_path_transform::FastPathTransform;
 pub use filter::CssFilterEffect;
 pub use font::FontFamilyStack;
 pub use font_face::{
@@ -95,7 +97,10 @@ pub use homography3d::{
     ProjectiveQuad,
 };
 pub use html_tag::HtmlTag;
-pub use keyframes::{sample_keyframes, sample_keyframes_with_timing, KeyframeStop, KeyframesDef};
+pub use keyframes::{
+    sample_keyframes, sample_keyframes_with_timing, sample_keyframes_with_timing_and_size,
+    KeyframeStop, KeyframesDef,
+};
 pub use layout_rect::LayoutRect;
 pub use paint_style::{BoxShadow, LinearGradient, ObjectFit, PaintStyle, UserSelect};
 pub use profile::{
@@ -116,8 +121,9 @@ pub use transition_layout::{
     LayoutTransitionMask,
 };
 pub use transition_lerp::{
-    apply_masked_lerp, interpolate_paint, lerp_color, lerp_opt_conic, lerp_opt_linear,
-    lerp_opt_radial, lerp_opt_shadow, lerp_transform, paint_differs_on_mask, sample_paint_clauses,
+    apply_masked_lerp, apply_masked_lerp_with_size, interpolate_paint, interpolate_paint_with_size,
+    lerp_color, lerp_opt_conic, lerp_opt_linear, lerp_opt_radial, lerp_opt_shadow, lerp_transform,
+    paint_differs_on_mask, sample_paint_clauses, sample_paint_clauses_with_size,
 };
 pub use typography::{
     parse_css_font_weight, parse_text_box_shorthand, FontVariation, FontVariationList, LineHeight,

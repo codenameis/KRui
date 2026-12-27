@@ -125,6 +125,7 @@ let pane_price = ChartPaneSpec {
             fixed_domain: None,
             title: "Price".to_string(),
             percent_anchor: 1.0,
+            value_suffix: "",
         },
         // 하단 0%..22% 서브밴드에 배치한 좌측 거래량 축
         YAxisSpec {
@@ -482,14 +483,16 @@ let scatter_spec = SeriesSpec {
 let mut ds = ChartDataset::new();
 let x_labels = vec!["Mon".into(), "Tue".into(), "Wed".into()];
 let y_labels = vec!["09:00".into(), "14:00".into()];
-let h_id = ds.push_series(SeriesData::Heatmap(HeatmapGrid {
-    x_labels: x_labels.clone(),
-    y_labels: y_labels.clone(),
-    values: vec![12.0, 48.0, 91.0, 35.0, 74.0, 18.0],
-    rows: 2,
-    cols: 3,
-    revision: 1,
-}));
+let h_id = ds.push_series(SeriesData::Heatmap(
+    HeatmapGrid::new(
+        2,
+        3,
+        x_labels.clone(),
+        y_labels.clone(),
+        vec![12.0, 48.0, 91.0, 35.0, 74.0, 18.0],
+    )
+    .with_revision(1),
+));
 
 let spec = ChartSpec {
     title: "Traffic Intensity".to_string(),
@@ -556,7 +559,7 @@ let spec = ChartSpec {
 
 ### 4.2 Radar / Spider Chart (레이더 차트)
 
-- **데이터**: `SeriesData::Radar(RadarData { axes, values, max_value })`
+- **데이터**: `SeriesData::Radar(RadarData::new(axes, values, max_value))`
 - **스타일**: `SeriesStyle::Radar(RadarStyle { color, width, fill_alpha, marker })`
 - **팁**: 하나의 `ChartSpec::series` 안에 여러 `SeriesData::Radar` 시리즈를 넣으면 동일한 `axes` 다각형 위에 겹쳐 그려지며, 각 꼭짓점을 호버할 때 실제 데이터 값이 표시됩니다. `max_value`를 `None`으로 두면 표시 중인 모든 레이더 시리즈의 최대값으로 자동 정규화합니다.
 
@@ -565,16 +568,16 @@ let axes: Vec<String> = ["Speed", "Memory", "Stability", "UX", "FPS"]
     .into_iter()
     .map(String::from)
     .collect();
-let r0 = ds.push_series(SeriesData::Radar(RadarData {
-    axes: axes.clone(),
-    values: vec![95.0, 88.0, 92.0, 90.0, 98.0],
-    max_value: Some(100.0),
-}));
-let r1 = ds.push_series(SeriesData::Radar(RadarData {
+let r0 = ds.push_series(SeriesData::Radar(RadarData::new(
+    axes.clone(),
+    vec![95.0, 88.0, 92.0, 90.0, 98.0],
+    Some(100.0),
+)));
+let r1 = ds.push_series(SeriesData::Radar(RadarData::new(
     axes,
-    values: vec![72.0, 80.0, 75.0, 78.0, 70.0],
-    max_value: Some(100.0),
-}));
+    vec![72.0, 80.0, 75.0, 78.0, 70.0],
+    Some(100.0),
+)));
 
 let spec = ChartSpec {
     title: "Benchmark Radar".to_string(),
@@ -745,19 +748,19 @@ let spec = Chart3dSpec {
     y_title: "Z-Val".to_string(),
     z_title: "Depth".to_string(),
 };
-let ds = Chart3dDataset::Surface(Surface3dData {
+let ds = Chart3dDataset::Surface(Surface3dData::new(
     nx,
     nz,
-    x_labels: (0..nx).map(|i| format!("X{i}")).collect(),
-    z_labels: (0..nz).map(|i| format!("Z{i}")).collect(),
+    (0..nx).map(|i| format!("X{i}")).collect(),
+    (0..nz).map(|i| format!("Z{i}")).collect(),
     y_values,
-});
+));
 let ctrl3d = Chart3dController::new(spec, ds, ChartTheme::trading_dark_kr());
 ```
 
 ### 6.2 3D Bars (3D 행렬 막대)
 
-- **데이터**: `Chart3dDataset::Bar3d(Bar3dData { rows, cols, row_labels, col_labels, values })` (`values` 길이 = `rows * cols`, `r * cols + c`)
+- **데이터**: `Chart3dDataset::Bar3d(Bar3dData::new(rows, cols, row_labels, col_labels, values))` (`values` 길이 = `rows * cols`, `r * cols + c`)
 - **특징**: 각 셀을 3D 직육면체로 돌출하며 PBR 음영과 선택적 `wireframe` 모서리 외곽선을 지원합니다.
 
 ```rust
@@ -768,18 +771,18 @@ let spec = Chart3dSpec {
     wireframe: VisibilityMode::Visible,
     ..Chart3dSpec::default()
 };
-let ds = Chart3dDataset::Bar3d(Bar3dData {
-    rows: 2,
-    cols: 3,
-    row_labels: vec!["APAC".into(), "EMEA".into()],
-    col_labels: vec!["Q1".into(), "Q2".into(), "Q3".into()],
-    values: vec![18.0, 24.0, 31.0, 14.0, 19.0, 25.0],
-});
+let ds = Chart3dDataset::Bar3d(Bar3dData::new(
+    2,
+    3,
+    vec!["APAC".into(), "EMEA".into()],
+    vec!["Q1".into(), "Q2".into(), "Q3".into()],
+    vec![18.0, 24.0, 31.0, 14.0, 19.0, 25.0],
+));
 ```
 
 ### 6.3 3D Scatter (3D 산점도)
 
-- **데이터**: `Chart3dDataset::Scatter3d(Scatter3dData { xs, ys, zs, labels })`
+- **데이터**: `Chart3dDataset::Scatter3d(Scatter3dData::new(xs, ys, zs, labels))`
   - 네 벡터의 길이를 맞춥니다. `xs`, `zs`는 플롯 정규 좌표 범위(권장 `[-0.5, 0.5]`), `ys`는 실제 수치 스칼라(자동 또는 `y_domain` 기준 정규화)를 넣습니다.
 - **특징**: 호버/피킹 시 3면 벽 투영선과 드롭라인이 함께 표시됩니다.
 
@@ -790,12 +793,12 @@ let spec = Chart3dSpec {
     color_map: ColorMap3d::Plasma,
     ..Chart3dSpec::default()
 };
-let ds = Chart3dDataset::Scatter3d(Scatter3dData {
-    xs: vec![-0.3, 0.0, 0.35],
-    ys: vec![28.0, 76.0, 54.0],
-    zs: vec![-0.25, 0.15, 0.30],
-    labels: vec!["Node A".into(), "Node B".into(), "Node C".into()],
-});
+let ds = Chart3dDataset::Scatter3d(Scatter3dData::new(
+    vec![-0.3, 0.0, 0.35],
+    vec![28.0, 76.0, 54.0],
+    vec![-0.25, 0.15, 0.30],
+    vec!["Node A".into(), "Node B".into(), "Node C".into()],
+));
 ```
 
 ### 3D 공통 카메라 · 조작 · 커스터마이징

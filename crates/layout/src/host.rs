@@ -54,6 +54,7 @@ impl LayoutSlotFlags {
     const CONTENT_VISIBILITY_SKIPPED: u8 = 1 << 1;
     const HAS_STYLE_OVERRIDE: u8 = 1 << 2;
     const HAS_FALLBACK_STYLE: u8 = 1 << 3;
+    const DIRTY_WHILE_SKIPPED: u8 = 1 << 4;
 
     #[inline]
     pub(crate) const fn initial() -> Self {
@@ -87,6 +88,16 @@ impl LayoutSlotFlags {
     #[inline]
     pub(crate) const fn is_cv_skipped(self) -> bool {
         self.has(Self::CONTENT_VISIBILITY_SKIPPED)
+    }
+
+    #[inline]
+    pub(crate) const fn is_dirty_while_skipped(self) -> bool {
+        self.has(Self::DIRTY_WHILE_SKIPPED)
+    }
+
+    #[inline]
+    pub(crate) fn set_dirty_while_skipped(&mut self, val: bool) {
+        self.set(Self::DIRTY_WHILE_SKIPPED, val);
     }
 
     #[inline]

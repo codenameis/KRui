@@ -50,6 +50,32 @@ impl WindowVisibility {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RepaintMode {
+    Normal,
+    ForceFull,
+}
+
+#[cfg(feature = "gpu")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WgpuUpgradeState {
+    Idle,
+    SurfaceFailed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PointerLockState {
+    Inactive,
+    Locked,
+    PendingUngrab,
+}
+
+impl PointerLockState {
+    pub(crate) const fn is_locked(self) -> bool {
+        matches!(self, Self::Locked)
+    }
+}
+
 pub(crate) struct StandardWindowHost<H: WindowEventHooks> {
     pub(crate) base_title: String,
     pub(crate) last_window_title: String,
@@ -67,7 +93,7 @@ pub(crate) struct StandardWindowHost<H: WindowEventHooks> {
     pub(crate) visibility: WindowVisibility,
     pub(crate) mods: Mods,
     pub(crate) current_cursor_kind: HoveredCursorKind,
-    pub(crate) pointer_lock_active: bool,
+    pub(crate) pointer_lock: PointerLockState,
     pub(crate) ime_cache: WinitImeStateCache,
     pub(crate) epoch: Instant,
     pub(crate) last_frame: Instant,
@@ -80,4 +106,7 @@ pub(crate) struct StandardWindowHost<H: WindowEventHooks> {
     pub(crate) deferred_redraw_at: Option<Instant>,
     pub(crate) pending_cursor_pos: Option<winit::dpi::PhysicalPosition<f64>>,
     pub(crate) pending_wheel_delta: Option<(f32, f32)>,
+    pub(crate) repaint_mode: RepaintMode,
+    #[cfg(feature = "gpu")]
+    pub(crate) wgpu_upgrade_state: WgpuUpgradeState,
 }

@@ -1,8 +1,7 @@
 //! Pixel-exact Z-buffer 3D picking & SciChart 3-wall XYZ crosshair projection overlay.
 
-use crate::chart3d_data::{Camera3d, Chart3dDataset, Chart3dSpec, Hit3d};
+use crate::chart3d_model::{Camera3d, Chart3dDataset, Chart3dSpec, Hit3d};
 use crate::raster3d::RasterBuffer3d;
-use crate::render_axes::apply_line_dash;
 use crate::scale::{nice_tick_step, Domain};
 use crate::theme::ChartTheme;
 use krui_style::Color;
@@ -47,9 +46,7 @@ pub fn render_3d_overlay_layer(
             });
         }
     }
-    apply_line_dash(ctx, crate::ids::LineDash::Dashed);
-    ctx.stroke_segments_batch(segs, 1.25);
-    ctx.set_line_dash(&[]);
+    crate::render_axes::stroke_dashed_segments(ctx, &segs, 1.25, &[6.0, 4.0]);
 
     wall_dots.push(BatchMarker {
         x: h.screen_px[0],
@@ -124,13 +121,13 @@ pub(crate) fn pick_3d_point_with_bounds(
 pub(crate) fn resolve_chart3d_y_bounds(spec: &Chart3dSpec, ds: &Chart3dDataset) -> (f64, f64) {
     if let Some((lo, hi)) = spec.y_domain {
         let d = Domain::normalized(lo, hi);
-        return (d.min, d.max);
+        return (d.min(), d.max());
     }
     let (raw_lo, raw_hi) = dataset_value_bounds(ds);
     let dom = Domain::normalized(raw_lo, raw_hi);
     let step = nice_tick_step(dom, 5);
     if !step.is_finite() || step <= 0.0 {
-        return (dom.min, dom.max);
+        return (dom.min(), dom.max());
     }
     let lo = (raw_lo / step).floor() * step;
     let hi = (raw_hi / step).ceil() * step;
@@ -151,9 +148,13 @@ pub(crate) fn hit_3d_by_key(
     let idx = hit_key.checked_sub(1)? as usize;
     let span = (y_bounds.1 - y_bounds.0).max(1e-9);
     match ds {
-        Chart3dDataset::Surface(s) if s.nx > 0 => {
-            surface_vertex_hit(s, (idx % s.nx, idx / s.nx), (y_bounds.0, span), cam, size)
-        }
+        Chart3dDataset::Surface(s) if s.nx() > 0 => surface_vertex_hit(
+            s,
+            (idx % s.nx(), idx / s.nx()),
+            (y_bounds.0, span),
+            cam,
+            size,
+        ),
         Chart3dDataset::Bar3d(b) => pick_bar_cell(b, idx, (y_bounds.0, span), cam, size),
         Chart3dDataset::Scatter3d(sc) => pick_scatter_idx(sc, idx, (y_bounds.0, span), cam, size),
         _ => None,
@@ -162,9 +163,9 @@ pub(crate) fn hit_3d_by_key(
 
 pub(crate) fn dataset_value_bounds(ds: &Chart3dDataset) -> (f64, f64) {
     let slice: &[f64] = match ds {
-        Chart3dDataset::Surface(s) => &s.y_values,
-        Chart3dDataset::Bar3d(b) => &b.values,
-        Chart3dDataset::Scatter3d(sc) => &sc.ys,
+        Chart3dDataset::Surface(s) => s.y_values(),
+        Chart3dDataset::Bar3d(b) => b.values(),
+        Chart3dDataset::Scatter3d(sc) => sc.ys(),
     };
     slice_bounds_f64(slice)
 }

@@ -27,6 +27,28 @@ pub(crate) fn refresh_dirty_canvases(tree: &ViewTree) {
             .filter(|(_, cv)| cv.canvas_mode == CanvasRedrawMode::PerFrame || cv.canvas_dirty)
             .filter_map(|(&nid, cv)| {
                 let node = inner.node(nid)?;
+                if node.is_visibility_hidden()
+                    || node.style.layout.display == krui_style::DisplayMode::None
+                    || crate::view_tree::semantics::is_node_semantically_hidden(&inner, nid)
+                    || crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(
+                        &inner, nid,
+                    )
+                {
+                    return None;
+                }
+                let mut cur = node.parent;
+                while let Some(aid) = cur {
+                    let anc = inner.node(aid)?;
+                    if !anc.alive()
+                        || anc.style.layout.display == krui_style::DisplayMode::None
+                        || crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(
+                            &inner, aid,
+                        )
+                    {
+                        return None;
+                    }
+                    cur = anc.parent;
+                }
                 let cb = cv.canvas_callback.clone()?;
                 Some((
                     nid,
@@ -121,6 +143,8 @@ pub(crate) fn emit_node_media_primitives(
         let (sw, sh) = source.intrinsic_dimensions();
         let (dest_rect, uv_rect) =
             compute_object_fit_placement(content_box, sw as f32, sh as f32, eff_paint.object_fit);
+        let img_radii = eff_paint.resolve_corner_radii(dest_rect.width, dest_rect.height);
+        let max_img_radius = img_radii.into_iter().fold(0.0_f32, f32::max);
         scene.primitives.push(DrawPrimitive::Image {
             rect: dest_rect,
             uv_rect,
@@ -129,7 +153,7 @@ pub(crate) fn emit_node_media_primitives(
             clip_radii: clip.radii,
             transform: tf,
             opacity: op,
-            border_radius: eff_paint.border_radius,
+            border_radius: max_img_radius,
             source,
         });
     }
@@ -202,7 +226,21 @@ pub(crate) fn pad_aabb_for_paint_shadows(
     paint: &krui_style::PaintStyle,
 ) -> LayoutRect {
     if paint.shadow_stack.is_empty() {
-        return pad_aabb_for_box_shadow(aabb, paint.box_shadow);
+        let mut out = pad_aabb_for_box_shadow(aabb, paint.box_shadow);
+        if let Some(sec) = paint.secondary_shadow {
+            let r = pad_aabb_for_box_shadow(aabb, Some(sec));
+            let min_x = out.x.min(r.x);
+            let min_y = out.y.min(r.y);
+            let max_x = (out.x + out.width).max(r.x + r.width);
+            let max_y = (out.y + out.height).max(r.y + r.height);
+            out = LayoutRect {
+                x: min_x,
+                y: min_y,
+                width: (max_x - min_x).max(0.0),
+                height: (max_y - min_y).max(0.0),
+            };
+        }
+        return out;
     }
     let (mut min_x, mut min_y) = (aabb.x, aabb.y);
     let (mut max_x, mut max_y) = (aabb.x + aabb.width, aabb.y + aabb.height);
@@ -229,7 +267,10 @@ pub(crate) fn pad_aabb_for_box_shadow(aabb: LayoutRect, shadow: Option<BoxShadow
     let Some(s) = shadow else {
         return aabb;
     };
-    let blur_and_spread = s.blur_radius.max(0.0) + s.spread_radius.max(0.0);
+    if s.inset {
+        return aabb;
+    }
+    let blur_and_spread = s.blur_radius.max(0.0) * 2.5 + s.spread_radius.max(0.0);
     let pad_left = (blur_and_spread - s.offset_x).max(0.0);
     let pad_right = (blur_and_spread + s.offset_x).max(0.0);
     let pad_top = (blur_and_spread - s.offset_y).max(0.0);

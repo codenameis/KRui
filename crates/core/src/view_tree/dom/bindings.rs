@@ -67,6 +67,12 @@ impl ViewTree {
             ed.needs_caret_scroll = true;
             ed.undo_stack.clear();
             ed.redo_stack.clear();
+            ed.ime_state.preedit.clear();
+            ed.ime_state.preedit_cursor = None;
+            ed.ime_state.pending_blur_commit = None;
+            if inner.interaction.ime_target() == Some(node_id) {
+                inner.interaction.set_ime_target(None);
+            }
         }
         if let Some(node) = inner.node_mut(node_id) {
             node.text = clean;
@@ -102,7 +108,7 @@ impl ViewTree {
                 }
             }
         });
-        self.inner.borrow_mut().push_effect(node_id, effect);
+        self.attach_effect(node_id, effect);
     }
 
     /// Sets a static `placeholder` string on an `<input>` node.
@@ -169,7 +175,7 @@ impl ViewTree {
                 }
             }
         });
-        self.inner.borrow_mut().push_effect(node_id, effect);
+        self.attach_effect(node_id, effect);
     }
 
     /// Sets the static `disabled` state of `node_id`.
@@ -203,7 +209,7 @@ impl ViewTree {
                 cbs.invoke();
             }
         });
-        self.inner.borrow_mut().push_effect(node_id, effect);
+        self.attach_effect(node_id, effect);
     }
 
     /// Attaches a click callback or [`ClickTarget`] to `node_id`.
@@ -246,7 +252,7 @@ impl ViewTree {
                     cbs.invoke();
                 }
             });
-            self.inner.borrow_mut().push_effect(node_id, effect);
+            self.attach_effect(node_id, effect);
         }
         let mut inner = self.inner.borrow_mut();
         if inner.node(node_id).is_some() {
@@ -294,7 +300,7 @@ impl ViewTree {
         draw_cb: impl Into<CanvasDraw>,
     ) {
         let draw_cb: CanvasDraw = draw_cb.into();
-        {
+        let prev_watcher = {
             let mut inner = self.inner.borrow_mut();
             let Some(node) = inner.node_mut(node_id) else {
                 return;
@@ -304,25 +310,38 @@ impl ViewTree {
             cv.canvas_mode = mode;
             cv.canvas_callback = Some(draw_cb);
             cv.canvas_dirty = true;
+            let prev = cv.canvas_watcher.take();
             inner.mark_node_structure_dirty(node_id);
+            prev
+        };
+        if let Some(prev) = prev_watcher {
+            prev.dispose();
         }
         if mode == CanvasRedrawMode::Reactive {
             let tree_weak = Rc::downgrade(&self.inner);
             let watcher = Effect::new_deferred(move || {
                 if let Some(rc) = tree_weak.upgrade() {
-                    let mut inner = rc.borrow_mut();
-                    if inner.node(node_id).is_some() {
-                        inner.ensure_canvas(node_id).canvas_dirty = true;
-                        inner.mark_node_structure_dirty(node_id);
-                        krui_signals::wake_ui_loop();
+                    if let Ok(mut inner) = rc.try_borrow_mut() {
+                        if inner.node(node_id).is_some() {
+                            inner.ensure_canvas(node_id).canvas_dirty = true;
+                            inner.mark_node_structure_dirty(node_id);
+                            krui_signals::wake_ui_loop();
+                        }
                     }
                 }
             });
-            let mut inner = self.inner.borrow_mut();
-            if let Some(prev) = inner.ensure_canvas(node_id).canvas_watcher.replace(watcher) {
+            let prev_dup = {
+                let mut inner = self.inner.borrow_mut();
+                if inner.node(node_id).is_some() {
+                    inner.ensure_canvas(node_id).canvas_watcher.replace(watcher)
+                } else {
+                    None
+                }
+            };
+            if let Some(prev) = prev_dup {
                 prev.dispose();
             }
-            inner.push_effect(node_id, watcher);
+            self.attach_effect(node_id, watcher);
         }
     }
 

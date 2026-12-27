@@ -87,38 +87,40 @@ fn parse_scope_prelude(raw: &str, atoms: &mut AtomPool) -> Result<ScopeFrame, ()
             limit: None,
         });
     }
-    let (start_s, rest) = extract_paren_group(s)?;
-    let start = Some(parse_selector_list_str(start_s, atoms)?);
-    let tail = rest.trim();
-    let limit = if let Some(after_to) = tail.strip_prefix("to").or_else(|| tail.strip_prefix("TO"))
-    {
-        let (lim_s, _) = extract_paren_group(after_to.trim())?;
-        Some(parse_selector_list_str(lim_s, atoms)?)
+    let mut parser = Parser::new(s);
+    let start = if matches!(parser.next(), Ok(cssparser::Token::ParenthesisBlock)) {
+        let inner = parser
+            .parse_nested_block(|p| {
+                let st = p.position();
+                while p.next_including_whitespace_and_comments().is_ok() {}
+                Ok::<_, ParseError<()>>(p.slice_from(st).trim().to_owned())
+            })
+            .map_err(|_| ())?;
+        Some(parse_selector_list_str(&inner, atoms)?)
+    } else {
+        parser = Parser::new(s);
+        None
+    };
+    let limit = if !parser.is_exhausted() {
+        if parser.expect_ident_matching("to").is_err() {
+            return Err(());
+        }
+        parser.expect_parenthesis_block().map_err(|_| ())?;
+        let lim_s = parser
+            .parse_nested_block(|p| {
+                let st = p.position();
+                while p.next_including_whitespace_and_comments().is_ok() {}
+                Ok::<_, ParseError<()>>(p.slice_from(st).trim().to_owned())
+            })
+            .map_err(|_| ())?;
+        Some(parse_selector_list_str(&lim_s, atoms)?)
     } else {
         None
     };
-    Ok(ScopeFrame { start, limit })
-}
-
-fn extract_paren_group(s: &str) -> Result<(&str, &str), ()> {
-    let t = s.trim_start();
-    if !t.starts_with('(') {
+    if !parser.is_exhausted() {
         return Err(());
     }
-    let mut depth = 0_u32;
-    for (i, ch) in t.char_indices() {
-        match ch {
-            '(' => depth += 1,
-            ')' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return Ok((t[1..i].trim(), &t[i + 1..]));
-                }
-            }
-            _ => {}
-        }
-    }
-    Err(())
+    Ok(ScopeFrame { start, limit })
 }
 
 /// Parses `@property --name { syntax: ...; inherits: ...; initial-value: ...; }`.
@@ -132,23 +134,47 @@ pub(super) fn parse_property_block<'i>(
     let mut initial_value = None;
     for d in decls {
         match d.name.as_str() {
-            "syntax" => syntax = Some(unquote_descriptor(&d.value)),
+            "syntax" => {
+                let raw = d.value.trim();
+                let quoted = raw.len() >= 2
+                    && ((raw.starts_with('"') && raw.ends_with('"'))
+                        || (raw.starts_with('\'') && raw.ends_with('\'')));
+                if !quoted {
+                    return None;
+                }
+                let inner = raw[1..raw.len() - 1].trim();
+                if inner.is_empty() {
+                    return None;
+                }
+                syntax = Some(inner.to_owned());
+            }
             "inherits" => {
                 if d.value.eq_ignore_ascii_case("true") {
                     inherits = Some(true);
                 } else if d.value.eq_ignore_ascii_case("false") {
                     inherits = Some(false);
+                } else {
+                    return None;
                 }
             }
             "initial-value" => initial_value = Some(d.value),
             _ => {}
         }
     }
+    let syn = syntax?;
+    let inh = inherits?;
+    if syn != "*" {
+        let iv = initial_value.as_deref()?;
+        if !crate::custom_props::validate_registered_syntax(&syn, iv) {
+            return None;
+        }
+    }
     Some(PropertyDef {
         name,
-        syntax: syntax?,
-        inherits: inherits?,
+        syntax: syn,
+        inherits: inh,
         initial_value,
+        media: Vec::new(),
     })
 }
 
@@ -234,6 +260,7 @@ pub(super) fn parse_keyframes_block<'i>(
     Some(RawKeyframesRule {
         name,
         stops: merged,
+        media: Vec::new(),
     })
 }
 
@@ -255,8 +282,9 @@ fn merge_equal_keyframe_stops(stops: Vec<RawKeyframeStop>) -> Vec<RawKeyframeSto
 }
 
 fn parse_keyframe_offsets(raw: &str) -> Vec<f32> {
+    let clean = crate::css_split::strip_css_comments(raw);
     let mut out = Vec::new();
-    for part in raw.split(',') {
+    for part in clean.split(',') {
         let p = part.trim();
         if p.eq_ignore_ascii_case("from") {
             out.push(0.0);
@@ -264,8 +292,8 @@ fn parse_keyframe_offsets(raw: &str) -> Vec<f32> {
             out.push(1.0);
         } else if let Some(num_s) = p.strip_suffix('%') {
             if let Ok(pct) = num_s.trim().parse::<f32>() {
-                if pct.is_finite() {
-                    out.push((pct * 0.01).clamp(0.0, 1.0));
+                if pct.is_finite() && (0.0..=100.0).contains(&pct) {
+                    out.push(pct * 0.01);
                 }
             }
         }

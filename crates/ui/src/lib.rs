@@ -37,12 +37,12 @@ pub use bridge::{
 };
 pub use component::{assert_widget_node, ComponentInstance, IntoHtmlAttr, ViewRoot, WidgetNode};
 #[cfg(feature = "desktop")]
-pub use desktop::{launch, launch_with_title, try_launch_with_title};
+pub use desktop::{launch, launch_with_title, run_headless, try_launch_with_title};
 pub use harness::ManualAsyncBridge;
 #[cfg(feature = "native-engine")]
 pub use harness::TestHarness;
 pub use ports::{Async, CancelFlag, Emit, Job, Prop, Provide, Use};
-pub use runtime::{TurnFlushError, TurnFlushOutcome, UiTurnDriver};
+pub use runtime::{NonQuiescentCommitPolicy, TurnFlushError, TurnFlushOutcome, UiTurnDriver};
 pub use runtime_handle::RuntimeHandle;
 pub use ui_macros::{View, Widget};
 #[cfg(feature = "web-dom")]

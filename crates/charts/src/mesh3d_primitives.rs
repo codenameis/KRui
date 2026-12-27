@@ -1,6 +1,6 @@
 //! Zero-allocation 3D GPU primitive builders for chamfered `Bar3d` columns and subdivided `Scatter3d` icospheres.
 
-use crate::chart3d_data::{Bar3dData, Scatter3dData};
+use crate::chart3d_model::{Bar3dData, Scatter3dData};
 use crate::mesh3d::geometry::{
     emit_floor_shadow_verts, push_quad_indices, push_quad_verts, push_vert, Chart3dMeshScratch,
     FloorShadowQuad, MeshBuildFlags,
@@ -18,20 +18,25 @@ pub(crate) fn build_bars_into(
     (v_min, v_max): (f64, f64),
     flags: MeshBuildFlags,
 ) {
-    if b.rows == 0 || b.cols == 0 {
+    let (rows, cols) = (b.rows(), b.cols());
+    if rows == 0 || cols == 0 {
         return;
     }
     let span = (v_max - v_min).max(1e-9);
-    let hw = 0.34 / b.cols.max(1) as f32;
-    let hd = 0.34 / b.rows.max(1) as f32;
+    let hw = 0.34 / cols.max(1) as f32;
+    let hd = 0.34 / rows.max(1) as f32;
     let cham = hw.min(hd) * 0.14;
 
-    for r in 0..b.rows {
-        for c in 0..b.cols {
-            let val = b.values.get(r * b.cols + c).copied().unwrap_or(0.0);
-            let t = ((val - v_min) / span).clamp(0.0, 1.0) as f32;
-            let cx = ((c as f32 + 0.5) / b.cols as f32) - 0.5;
-            let cz = ((r as f32 + 0.5) / b.rows as f32) - 0.5;
+    for r in 0..rows {
+        for c in 0..cols {
+            let val = b.values().get(r * cols + c).copied().unwrap_or(0.0);
+            let t = if val.is_finite() {
+                ((val - v_min) / span).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            };
+            let cx = ((c as f32 + 0.5) / cols as f32) - 0.5;
+            let cz = ((r as f32 + 0.5) / rows as f32) - 0.5;
             if flags.emit_floor_shadows {
                 emit_floor_shadow_verts(
                     scratch,
@@ -194,21 +199,34 @@ pub(crate) fn build_scatter_into(
     (v_min, v_max): (f64, f64),
     flags: MeshBuildFlags,
 ) {
-    let (x0, x1) = slice_bounds_f64(&sc.xs);
-    let (z0, z1) = slice_bounds_f64(&sc.zs);
+    let (x0, x1) = slice_bounds_f64(sc.xs());
+    let (z0, z1) = slice_bounds_f64(sc.zs());
     let (xs, zs, span) = (
         (x1 - x0).max(1e-9),
         (z1 - z0).max(1e-9),
         (v_max - v_min).max(1e-9),
     );
     let (ico_v, ico_i) = ICOSPHERE_TEMPLATE.get_or_init(build_unit_icosphere_template);
-    let n = sc.xs.len().min(sc.ys.len()).min(sc.zs.len());
+    let n = sc.len();
     let sphere_r = 0.023_f32;
 
     for i in 0..n {
-        let nx = ((sc.xs[i] - x0) / xs - 0.5) as f32;
-        let nz = ((sc.zs[i] - z0) / zs - 0.5) as f32;
-        let t = ((sc.ys[i] - v_min) / span).clamp(0.0, 1.0) as f32;
+        let (rx, ry, rz) = (sc.xs()[i], sc.ys()[i], sc.zs()[i]);
+        let nx = if rx.is_finite() {
+            ((rx - x0) / xs - 0.5) as f32
+        } else {
+            0.0
+        };
+        let nz = if rz.is_finite() {
+            ((rz - z0) / zs - 0.5) as f32
+        } else {
+            0.0
+        };
+        let t = if ry.is_finite() {
+            ((ry - v_min) / span).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
         let ny = t * 0.85;
         if flags.emit_floor_shadows {
             emit_floor_shadow_verts(

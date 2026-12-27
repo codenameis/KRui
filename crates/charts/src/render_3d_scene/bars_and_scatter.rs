@@ -1,7 +1,7 @@
 //! 4× MSAA software rasterization for `Bar3d` prisms and `Scatter3d` sphere impostors.
 
 use super::Viewport3d;
-use crate::chart3d_data::{Bar3dData, Camera3d, Chart3dSpec, Scatter3dData};
+use crate::chart3d_model::{Bar3dData, Camera3d, Chart3dSpec, Scatter3dData};
 use crate::raster3d::{RasterBuffer3d, TriShadeOpts, TriVert3d};
 use crate::render_3d_pick::slice_bounds_f64;
 use crate::shading3d::ShadeFlags;
@@ -15,18 +15,19 @@ pub(super) fn rasterize_bars(
     Viewport3d { cam, size }: Viewport3d<'_>,
     (lut, cam_pos): (&[[u8; 3]; 256], [f32; 3]),
 ) {
-    if b.rows == 0 || b.cols == 0 {
+    let (rows, cols) = (b.rows(), b.cols());
+    if rows == 0 || cols == 0 {
         return;
     }
     let span = (v_max - v_min).max(1e-9);
-    let hw = 0.34 / b.cols.max(1) as f32;
-    let hd = 0.34 / b.rows.max(1) as f32;
+    let hw = 0.34 / cols.max(1) as f32;
+    let hd = 0.34 / rows.max(1) as f32;
 
     if spec.floor_projection.is_visible() {
-        for r in 0..b.rows {
-            for c in 0..b.cols {
-                let cx = ((c as f32 + 0.5) / b.cols as f32) - 0.5;
-                let cz = ((r as f32 + 0.5) / b.rows as f32) - 0.5;
+        for r in 0..rows {
+            for c in 0..cols {
+                let cx = ((c as f32 + 0.5) / cols as f32) - 0.5;
+                let cz = ((r as f32 + 0.5) / rows as f32) - 0.5;
                 emit_bar_floor_shadow(buf, (cx, cz, hw, hd), cam, size);
             }
         }
@@ -35,13 +36,16 @@ pub(super) fn rasterize_bars(
     let flags = ShadeFlags::default()
         .with(ShadeFlags::BEVEL, true)
         .with(ShadeFlags::WIREFRAME, spec.wireframe.is_visible());
-    for r in 0..b.rows {
-        for c in 0..b.cols {
-            let idx = r * b.cols + c;
-            let val = b.values.get(idx).copied().unwrap_or(0.0);
+    for r in 0..rows {
+        for c in 0..cols {
+            let idx = r * cols + c;
+            let val = b.values().get(idx).copied().unwrap_or(0.0);
+            if !val.is_finite() {
+                continue;
+            }
             let t = ((val - v_min) / span).clamp(0.0, 1.0) as f32;
-            let cx = ((c as f32 + 0.5) / b.cols as f32) - 0.5;
-            let cz = ((r as f32 + 0.5) / b.rows as f32) - 0.5;
+            let cx = ((c as f32 + 0.5) / cols as f32) - 0.5;
+            let cz = ((r as f32 + 0.5) / rows as f32) - 0.5;
             let h = t.max(0.03) * 0.85;
             let opts = TriShadeOpts {
                 lut,
@@ -139,13 +143,21 @@ fn emit_world_quad(
 ) {
     let Viewport3d { cam, size } = view;
     let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-    let mut tv = Vec::with_capacity(4);
+    let mut tv = [TriVert3d {
+        screen: [0.0; 2],
+        depth: 0.0,
+        world: [0.0; 3],
+        normal,
+        scalar: s_lo,
+        uv: [0.0; 2],
+        ao: 0.74,
+    }; 4];
     for i in 0..4 {
         let Some((screen, depth)) = cam.project(q[i], size) else {
             return;
         };
         let is_top = q[i][1] > 1e-4;
-        tv.push(TriVert3d {
+        tv[i] = TriVert3d {
             screen,
             depth,
             world: q[i],
@@ -153,7 +165,7 @@ fn emit_world_quad(
             scalar: if is_top { s_hi } else { s_lo },
             uv: uv[i],
             ao: if is_top { 1.0 } else { 0.74 },
-        });
+        };
     }
     buf.draw_triangle([tv[0], tv[1], tv[2]], opts);
     buf.draw_triangle([tv[0], tv[2], tv[3]], opts);
@@ -187,19 +199,23 @@ pub(super) fn rasterize_scatter(
     lut: &[[u8; 3]; 256],
 ) {
     let Viewport3d { cam, size } = view;
-    let (x0, x1) = slice_bounds_f64(&sc.xs);
-    let (z0, z1) = slice_bounds_f64(&sc.zs);
+    let (x0, x1) = slice_bounds_f64(sc.xs());
+    let (z0, z1) = slice_bounds_f64(sc.zs());
     let (xs, zs, span) = (
         (x1 - x0).max(1e-9),
         (z1 - z0).max(1e-9),
         (v_max - v_min).max(1e-9),
     );
-    let n = sc.xs.len().min(sc.ys.len()).min(sc.zs.len());
+    let n = sc.len();
     let mut items = Vec::with_capacity(n);
     for i in 0..n {
-        let nx = ((sc.xs[i] - x0) / xs - 0.5) as f32;
-        let nz = ((sc.zs[i] - z0) / zs - 0.5) as f32;
-        let t = ((sc.ys[i] - v_min) / span).clamp(0.0, 1.0) as f32;
+        let (rx, ry, rz) = (sc.xs()[i], sc.ys()[i], sc.zs()[i]);
+        if !(rx.is_finite() && ry.is_finite() && rz.is_finite()) {
+            continue;
+        }
+        let nx = ((rx - x0) / xs - 0.5) as f32;
+        let nz = ((rz - z0) / zs - 0.5) as f32;
+        let t = ((ry - v_min) / span).clamp(0.0, 1.0) as f32;
         let rgb = lut[(t * 255.0).round() as usize];
         let (Some((fl_px, fl_depth)), Some((pt_px, pt_depth))) = (
             cam.project([nx, 0.001, nz], size),

@@ -3,7 +3,7 @@
 use crate::calc_expr::{parse_dim_value, parse_length_px, CalcEvalCtx, CssDimValue};
 use crate::color_parse::{parse_color_with_ctx, ColorCtx};
 use crate::computed_style::ComputedNodeStyle;
-use crate::prop_layout::grid::split_top_level_ws;
+use crate::css_split::split_top_level_ws;
 use krui_style::{
     parse_css_font_weight, parse_text_box_shorthand, ColorScheme, FontFamilyStack,
     FontVariationList, LineHeight, OverflowWrapMode, TextAlign, TextAlignOrigin, TextBoxEdge,
@@ -84,15 +84,21 @@ fn apply_font_prop(
             true
         }),
         "font-style" => {
-            let italic = match v
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .to_ascii_lowercase()
-                .as_str()
-            {
-                "normal" => false,
-                "italic" | "oblique" => true,
+            let toks: Vec<&str> = v.split_whitespace().collect();
+            let italic = match toks.as_slice() {
+                [k] if k.eq_ignore_ascii_case("normal") => false,
+                [k] if k.eq_ignore_ascii_case("italic") || k.eq_ignore_ascii_case("oblique") => {
+                    true
+                }
+                [k, ang] if k.eq_ignore_ascii_case("oblique") => {
+                    let Some(deg) = crate::calc_expr::parse_angle_deg(ang) else {
+                        return false;
+                    };
+                    if !(-90.0..=90.0).contains(&deg) {
+                        return false;
+                    }
+                    deg.abs() > 0.0
+                }
                 _ => return false,
             };
             style.text.italic = italic;
@@ -244,10 +250,15 @@ fn parse_font_size(v: &str, parent_font_size: f32, calc_ctx: CalcEvalCtx) -> Opt
         ..calc_ctx
     };
     match parse_dim_value(v, ctx)? {
-        CssDimValue::Px(px) => Some(px),
-        CssDimValue::Percent(pct) => Some(parent_font_size * (pct * 0.01)),
-        CssDimValue::Calc(e) => Some(e.eval(parent_font_size)),
-        CssDimValue::Auto | CssDimValue::None => None,
+        CssDimValue::Px(px) if px.is_finite() && px >= 0.0 => Some(px),
+        CssDimValue::Percent(pct) if pct.is_finite() && pct >= 0.0 => {
+            Some(parent_font_size * (pct * 0.01))
+        }
+        CssDimValue::Calc(e) => {
+            let px = e.eval(parent_font_size);
+            (px.is_finite() && px >= 0.0).then_some(px)
+        }
+        _ => None,
     }
 }
 
@@ -290,32 +301,61 @@ fn apply_font_shorthand(
     if s_idx + 1 >= toks.len() {
         return false;
     }
+    let mut next_italic = false;
+    let mut next_weight = krui_style::DEFAULT_FONT_WEIGHT;
     for prefix in &toks[..s_idx] {
         if prefix.eq_ignore_ascii_case("italic") || prefix.eq_ignore_ascii_case("oblique") {
-            style.text.italic = true;
-            style.inherited.text.italic = Some(true);
+            next_italic = true;
         } else if let Some(w) = parse_css_font_weight(prefix) {
-            style.text.font_weight = w;
-            style.inherited.text.font_weight = Some(w);
+            next_weight = w;
+        } else if !prefix.eq_ignore_ascii_case("normal")
+            && !prefix.eq_ignore_ascii_case("small-caps")
+        {
+            return false;
         }
     }
     let mut split = toks[s_idx].splitn(2, '/');
     let sz_raw = split.next().unwrap_or("");
-    let Some(sz) = parse_font_size(sz_raw, parent_font_size, calc_ctx) else {
+    let Some(sz) =
+        parse_font_size(sz_raw, parent_font_size, calc_ctx).filter(|s| s.is_finite() && *s >= 0.0)
+    else {
         return false;
     };
-    style.text.font_size = sz.max(0.0);
-    style.inherited.font_size_px = sz.max(0.0);
-    style.inherited.text.font_size = Some(sz.max(0.0));
-    if let Some(lh_raw) = split.next() {
-        if let Some(lh) = parse_line_height(lh_raw, calc_ctx) {
-            let resolved = lh.resolve_on_element(style.text.font_size);
-            style.text.line_height = resolved;
-            style.inherited.text.line_height = Some(resolved);
+    let (lh_opt, fam_start) = match split.next() {
+        Some(s) if !s.is_empty() => (Some(s), s_idx + 1),
+        Some(_) => (Some(toks.get(s_idx + 1).copied().unwrap_or("")), s_idx + 2),
+        None if toks.get(s_idx + 1) == Some(&"/") => {
+            (Some(toks.get(s_idx + 2).copied().unwrap_or("")), s_idx + 3)
         }
+        None => match toks.get(s_idx + 1).and_then(|t| t.strip_prefix('/')) {
+            Some(rest) => (Some(rest), s_idx + 2),
+            None => (None, s_idx + 1),
+        },
+    };
+    let next_lh = match lh_opt {
+        Some(lh_raw) => match parse_line_height(lh_raw, calc_ctx) {
+            Some(lh) => lh.resolve_on_element(sz),
+            None => return false,
+        },
+        None => LineHeight::Normal,
+    };
+    if fam_start >= toks.len() {
+        return false;
     }
-    let fam_str = toks[s_idx + 1..].join(" ");
+    let fam_str = toks[fam_start..].join(" ");
+    if fam_str.trim().is_empty() {
+        return false;
+    }
     let stack = FontFamilyStack::parse_css(&fam_str);
+    style.text.italic = next_italic;
+    style.inherited.text.italic = Some(next_italic);
+    style.text.font_weight = next_weight;
+    style.inherited.text.font_weight = Some(next_weight);
+    style.text.font_size = sz;
+    style.inherited.font_size_px = sz;
+    style.inherited.text.font_size = Some(sz);
+    style.text.line_height = next_lh;
+    style.inherited.text.line_height = Some(next_lh);
     style.text.font_family = stack;
     style.inherited.text.font_family = Some(stack);
     true
@@ -329,23 +369,17 @@ fn parse_line_height(v: &str, calc_ctx: CalcEvalCtx) -> Option<LineHeight> {
 }
 
 fn parse_text_align(v: &str, dir: TextDirection) -> Option<TextAlign> {
-    match v.to_ascii_lowercase().as_str() {
-        "left" => Some(TextAlign::Left),
-        "center" | "-webkit-center" => Some(TextAlign::Center),
-        "right" => Some(TextAlign::Right),
-        "start" => Some(if matches!(dir, TextDirection::Rtl) {
-            TextAlign::Right
-        } else {
-            TextAlign::Left
-        }),
-        "end" => Some(if matches!(dir, TextDirection::Rtl) {
-            TextAlign::Left
-        } else {
-            TextAlign::Right
-        }),
-        "justify" => Some(TextAlign::Left),
-        _ => None,
-    }
+    let rtl = matches!(dir, TextDirection::Rtl);
+    Some(match v.to_ascii_lowercase().as_str() {
+        "left" | "justify" => TextAlign::Left,
+        "center" | "-webkit-center" => TextAlign::Center,
+        "right" => TextAlign::Right,
+        "start" if rtl => TextAlign::Right,
+        "start" => TextAlign::Left,
+        "end" if rtl => TextAlign::Left,
+        "end" => TextAlign::Right,
+        _ => return None,
+    })
 }
 
 fn parse_white_space(v: &str) -> Option<WhiteSpaceMode> {
@@ -361,29 +395,20 @@ fn parse_white_space(v: &str) -> Option<WhiteSpaceMode> {
 }
 
 fn parse_word_break(v: &str, style: &mut ComputedNodeStyle) -> bool {
-    match v.to_ascii_lowercase().as_str() {
-        "normal" => {
-            style.text.word_break = WordBreakMode::Normal;
-            style.inherited.text.word_break = Some(WordBreakMode::Normal);
-            true
-        }
-        "break-all" => {
-            style.text.word_break = WordBreakMode::BreakAll;
-            style.inherited.text.word_break = Some(WordBreakMode::BreakAll);
-            true
-        }
-        "keep-all" => {
-            style.text.word_break = WordBreakMode::KeepAll;
-            style.inherited.text.word_break = Some(WordBreakMode::KeepAll);
-            true
-        }
+    let wb = match v.to_ascii_lowercase().as_str() {
+        "normal" => WordBreakMode::Normal,
+        "break-all" => WordBreakMode::BreakAll,
+        "keep-all" => WordBreakMode::KeepAll,
         "break-word" => {
             style.text.overflow_wrap = OverflowWrapMode::BreakWord;
             style.inherited.text.overflow_wrap = Some(OverflowWrapMode::BreakWord);
-            true
+            return true;
         }
-        _ => false,
-    }
+        _ => return false,
+    };
+    style.text.word_break = wb;
+    style.inherited.text.word_break = Some(wb);
+    true
 }
 
 fn parse_overflow_wrap(v: &str) -> Option<OverflowWrapMode> {

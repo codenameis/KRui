@@ -1,7 +1,7 @@
 //! Surface cell, 3D bar prism, and scatter point picking/fallback hit resolvers.
 
 use super::slice_bounds_f64;
-use crate::chart3d_data::{
+use crate::chart3d_model::{
     Bar3dData, Camera3d, CameraProjector, Hit3d, Scatter3dData, Surface3dData,
 };
 use crate::tooltip::format_scalar_compact;
@@ -15,11 +15,12 @@ pub(super) fn pick_surface_cell(
     size: Size,
     cursor: [f32; 2],
 ) -> Option<Hit3d> {
-    if s.nx < 2 || s.nz < 2 {
+    let (nx_cnt, nz_cnt) = (s.nx(), s.nz());
+    if nx_cnt < 2 || nz_cnt < 2 {
         return None;
     }
-    let ax = (anchor_idx % s.nx).min(s.nx - 2);
-    let az = (anchor_idx / s.nx).min(s.nz - 2);
+    let ax = (anchor_idx % nx_cnt).min(nx_cnt - 2);
+    let az = (anchor_idx / nx_cnt).min(nz_cnt - 2);
     let mut best: Option<(f32, Hit3d)> = None;
     for dz in 0..=1 {
         for dx in 0..=1 {
@@ -52,24 +53,31 @@ fn surface_vertex_hit_with_proj(
     (v_min, span): (f64, f64),
     proj: &CameraProjector,
 ) -> Option<Hit3d> {
-    let val = s.y_values.get(iz * s.nx + ix).copied().unwrap_or(v_min);
-    let nx = (ix as f32 / (s.nx - 1) as f32) - 0.5;
-    let nz = (iz as f32 / (s.nz - 1) as f32) - 0.5;
+    let (nx_cnt, nz_cnt) = (s.nx(), s.nz());
+    if nx_cnt < 2 || nz_cnt < 2 || ix >= nx_cnt || iz >= nz_cnt {
+        return None;
+    }
+    let &val = s.y_values().get(iz * nx_cnt + ix)?;
+    if !val.is_finite() {
+        return None;
+    }
+    let nx = (ix as f32 / (nx_cnt - 1) as f32) - 0.5;
+    let nz = (iz as f32 / (nz_cnt - 1) as f32) - 0.5;
     let ny = ((val - v_min) / span).clamp(0.0, 1.0) as f32 * 0.85;
     let (screen_px, depth) = proj.project([nx, ny, nz])?;
     let x_text = s
-        .x_labels
+        .x_labels()
         .get(ix)
         .cloned()
         .unwrap_or_else(|| format!("X{ix}"));
     let z_text = s
-        .z_labels
+        .z_labels()
         .get(iz)
         .cloned()
         .unwrap_or_else(|| format!("Z{iz}"));
     let value_text = format_scalar_compact(val);
     Some(Hit3d {
-        hit_key: (iz * s.nx + ix + 1) as u32,
+        hit_key: (iz * nx_cnt + ix + 1) as u32,
         label: format!("{x_text} · {z_text}"),
         value_text,
         x_text,
@@ -96,23 +104,27 @@ fn pick_bar_cell_with_proj(
     (v_min, span): (f64, f64),
     proj: &CameraProjector,
 ) -> Option<Hit3d> {
-    let r = idx / b.cols.max(1);
-    let c = idx % b.cols.max(1);
-    if r >= b.rows || c >= b.cols {
+    let (rows, cols) = (b.rows(), b.cols());
+    let r = idx / cols.max(1);
+    let c = idx % cols.max(1);
+    if r >= rows || c >= cols {
         return None;
     }
-    let val = b.values.get(idx).copied().unwrap_or(0.0);
-    let nx = ((c as f32 + 0.5) / b.cols as f32) - 0.5;
-    let nz = ((r as f32 + 0.5) / b.rows as f32) - 0.5;
+    let val = b.values().get(idx).copied()?;
+    if !val.is_finite() {
+        return None;
+    }
+    let nx = ((c as f32 + 0.5) / cols as f32) - 0.5;
+    let nz = ((r as f32 + 0.5) / rows as f32) - 0.5;
     let ny = ((val - v_min) / span).clamp(0.03, 1.0) as f32 * 0.85;
     let (screen_px, depth) = proj.project([nx, ny, nz])?;
     let z_text = b
-        .row_labels
+        .row_labels()
         .get(r)
         .cloned()
         .unwrap_or_else(|| format!("R{r}"));
     let x_text = b
-        .col_labels
+        .col_labels()
         .get(c)
         .cloned()
         .unwrap_or_else(|| format!("C{c}"));
@@ -138,8 +150,8 @@ struct ScatterXzBounds {
 
 impl ScatterXzBounds {
     fn from_scatter(sc: &Scatter3dData) -> Self {
-        let (x0, x1) = slice_bounds_f64(&sc.xs);
-        let (z0, z1) = slice_bounds_f64(&sc.zs);
+        let (x0, x1) = slice_bounds_f64(sc.xs());
+        let (z0, z1) = slice_bounds_f64(sc.zs());
         Self {
             x0,
             xs: (x1 - x0).max(1e-9),
@@ -173,24 +185,28 @@ fn pick_scatter_idx_with_proj(
     bounds: ScatterXzBounds,
     proj: &CameraProjector,
 ) -> Option<Hit3d> {
-    if idx >= sc.xs.len().min(sc.ys.len()).min(sc.zs.len()) {
+    if idx >= sc.len() {
         return None;
     }
-    let nx = ((sc.xs[idx] - bounds.x0) / bounds.xs - 0.5) as f32;
-    let nz = ((sc.zs[idx] - bounds.z0) / bounds.zs - 0.5) as f32;
-    let ny = ((sc.ys[idx] - v_min) / span).clamp(0.0, 1.0) as f32 * 0.85;
+    let (sx, sy, sz) = (sc.xs()[idx], sc.ys()[idx], sc.zs()[idx]);
+    if !(sx.is_finite() && sy.is_finite() && sz.is_finite()) {
+        return None;
+    }
+    let nx = ((sx - bounds.x0) / bounds.xs - 0.5) as f32;
+    let nz = ((sz - bounds.z0) / bounds.zs - 0.5) as f32;
+    let ny = ((sy - v_min) / span).clamp(0.0, 1.0) as f32 * 0.85;
     let (screen_px, depth) = proj.project([nx, ny, nz])?;
     let label = sc
-        .labels
+        .labels()
         .get(idx)
         .cloned()
         .unwrap_or_else(|| format!("Pt #{idx}"));
     Some(Hit3d {
         hit_key: (idx + 1) as u32,
         label,
-        value_text: format_scalar_compact(sc.ys[idx]),
-        x_text: format_scalar_compact(sc.xs[idx]),
-        z_text: format_scalar_compact(sc.zs[idx]),
+        value_text: format_scalar_compact(sc.ys()[idx]),
+        x_text: format_scalar_compact(sc.xs()[idx]),
+        z_text: format_scalar_compact(sc.zs()[idx]),
         world_pos: [nx, ny, nz],
         screen_px,
         depth,
@@ -204,17 +220,18 @@ fn consider_hit(
     sort_depth: f32,
     candidate: Hit3d,
 ) {
-    if dist2 > max_r * max_r {
+    if !dist2.is_finite() || !sort_depth.is_finite() || dist2 > max_r * max_r {
         return;
     }
     let replace = match best {
         None => true,
         Some((prev_d2, prev_depth, _)) => {
-            if (dist2.sqrt() - prev_d2.sqrt()).abs() <= 10.0 {
-                sort_depth < *prev_depth
-            } else {
-                dist2 < *prev_d2
-            }
+            let band = (dist2.sqrt() / 10.0).floor();
+            let prev_band = (prev_d2.sqrt() / 10.0).floor();
+            band < prev_band
+                || (band == prev_band
+                    && (sort_depth < *prev_depth
+                        || (sort_depth == *prev_depth && dist2 < *prev_d2)))
         }
     };
     if replace {
@@ -230,12 +247,13 @@ pub(super) fn pick_surface_fallback(
     cursor: [f32; 2],
     best: &mut Option<(f32, f32, Hit3d)>,
 ) {
-    if s.nx < 2 || s.nz < 2 {
+    let (nx_cnt, nz_cnt) = (s.nx(), s.nz());
+    if nx_cnt < 2 || nz_cnt < 2 {
         return;
     }
     let proj = CameraProjector::new(cam, size);
-    for iz in 0..s.nz {
-        for ix in 0..s.nx {
+    for iz in 0..nz_cnt {
+        for ix in 0..nx_cnt {
             if let Some(hit) = surface_vertex_hit_with_proj(s, (ix, iz), (v_min, span), &proj) {
                 let d2 =
                     (hit.screen_px[0] - cursor[0]).powi(2) + (hit.screen_px[1] - cursor[1]).powi(2);
@@ -254,8 +272,8 @@ pub(super) fn pick_bar_fallback(
     best: &mut Option<(f32, f32, Hit3d)>,
 ) {
     let proj = CameraProjector::new(cam, size);
-    let hw = 0.34 / b.cols.max(1) as f32;
-    for idx in 0..(b.rows * b.cols) {
+    let hw = 0.34 / b.cols().max(1) as f32;
+    for idx in 0..(b.rows() * b.cols()) {
         let Some(hit) = pick_bar_cell_with_proj(b, idx, (v_min, span), &proj) else {
             continue;
         };
@@ -292,7 +310,7 @@ pub(super) fn pick_scatter_fallback(
 ) {
     let proj = CameraProjector::new(cam, size);
     let bounds = ScatterXzBounds::from_scatter(sc);
-    let n = sc.xs.len().min(sc.ys.len()).min(sc.zs.len());
+    let n = sc.len();
     for i in 0..n {
         if let Some(hit) = pick_scatter_idx_with_proj(sc, i, (v_min, span), bounds, &proj) {
             let d2 =
@@ -300,5 +318,38 @@ pub(super) fn pick_scatter_fallback(
             let sphere_r = (15.5 / hit.depth).clamp(5.0, 11.0);
             consider_hit(best, d2, sphere_r + 6.0, hit.depth, hit);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk(label: &str, depth: f32) -> Hit3d {
+        Hit3d {
+            hit_key: 1,
+            label: label.to_string(),
+            value_text: String::new(),
+            x_text: String::new(),
+            z_text: String::new(),
+            world_pos: [0.0; 3],
+            screen_px: [0.0; 2],
+            depth,
+        }
+    }
+
+    #[test]
+    fn consider_hit_is_transitive_across_orders() {
+        let items = [("A", 1.0_f32, 3.0_f32), ("B", 10.0, 2.0), ("C", 19.0, 1.0)];
+        let mut best_fwd = None;
+        for (lbl, d, depth) in items {
+            consider_hit(&mut best_fwd, d * d, 30.0, depth, mk(lbl, depth));
+        }
+        let mut best_rev = None;
+        for (lbl, d, depth) in items.into_iter().rev() {
+            consider_hit(&mut best_rev, d * d, 30.0, depth, mk(lbl, depth));
+        }
+        assert_eq!(best_fwd.expect("fwd").2.label, "A");
+        assert_eq!(best_rev.expect("rev").2.label, "A");
     }
 }

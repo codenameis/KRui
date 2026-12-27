@@ -1,7 +1,7 @@
 //! Band, scatter, and density-aware point marker rendering for cartesian charts.
 
 use crate::data::{BandColumns, XyColumns};
-use crate::decimate::visible_index_range;
+use crate::decimate::visible_index_range_ordered;
 use crate::ids::{MarkerFill, MarkerShape, MarkerVisibility};
 use crate::pane::{PaneRects, PlotRenderTarget};
 use crate::scratch::RenderScratch;
@@ -22,7 +22,12 @@ pub(super) fn draw_band_series(
         pane,
         axis: ax,
     } = target;
-    let vis = visible_index_range(cols.x(), layout.x_domain.min, layout.x_domain.max);
+    let vis = visible_index_range_ordered(
+        cols.x(),
+        cols.is_x_sorted_finite(),
+        layout.x_domain.min(),
+        layout.x_domain.max(),
+    );
     if vis.len() < 2 {
         return;
     }
@@ -63,12 +68,12 @@ pub(super) fn draw_band_series(
     if let Some(stroke_col) = style.stroke {
         if style.stroke_width > 0.0 {
             ctx.stroke_polyline(
-                std::mem::take(&mut scratch.points),
+                scratch.points.clone(),
                 style.stroke_width,
                 CanvasStrokePaint::Solid(stroke_col),
             );
             ctx.stroke_polyline(
-                std::mem::take(&mut scratch.lower_points),
+                scratch.lower_points.clone(),
                 style.stroke_width,
                 CanvasStrokePaint::Solid(stroke_col),
             );
@@ -93,7 +98,12 @@ pub(super) fn draw_scatter_series(
         return;
     };
     let x_range = layout.domain_range_for_pane(pane);
-    let vis = visible_index_range(cols.x(), layout.x_domain.min, layout.x_domain.max);
+    let vis = visible_index_range_ordered(
+        cols.x(),
+        cols.is_x_sorted_finite(),
+        layout.x_domain.min(),
+        layout.x_domain.max(),
+    );
     let mut markers = Vec::with_capacity(vis.len());
     let (fill, stroke) = resolve_marker_colors(&style.marker, style.color, theme);
     for i in vis {

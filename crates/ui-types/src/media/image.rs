@@ -87,6 +87,20 @@ impl DecodedImage {
             rgba8: Arc::from(rgba8),
         })
     }
+
+    /// Reuses the underlying `Arc<[u8]>` buffer in-place when uniquely owned (`strong_count == 1`)
+    /// and matching `(width, height)`, copying `rgba8` and advancing `self.id` for cache invalidation.
+    pub fn try_reuse_rgba8(&mut self, width: u32, height: u32, rgba8: &[u8]) -> bool {
+        if self.width != width || self.height != height || self.rgba8.len() != rgba8.len() {
+            return false;
+        }
+        let Some(buf) = Arc::get_mut(&mut self.rgba8) else {
+            return false;
+        };
+        buf.copy_from_slice(rgba8);
+        self.id = ImageId(NEXT_IMAGE_ID.fetch_add(1, Ordering::Relaxed));
+        true
+    }
 }
 
 /// Source backing a `DrawPrimitive::Image` or `CanvasCommand::DrawImage` draw call.

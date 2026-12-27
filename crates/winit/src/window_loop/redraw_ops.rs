@@ -15,19 +15,21 @@ pub(super) fn tick_session_animations_and_hooks<H: WindowEventHooks>(
     (lw, lh): (u32, u32),
     dt: f32,
 ) {
-    session.reactive_session.enter(|| {
+    let rs = session.reactive_session.clone();
+    rs.enter(|| {
         let _ = session.tree.sync_viewport_and_media(lw as f32, lh as f32);
         if session.clock.has_active_animations() {
             let _ = session.clock.tick(dt);
         }
+        session.tree.flush_pending_restyle_if_dirty();
         if session.tree.has_active_transitions() {
             let _ = session.tree.tick_transitions(dt);
         }
         if is_drag_sel && session.tree.is_text_drag_selecting() {
             let _ = session.tree.tick_pointer_drag_autoscroll(dt);
         }
+        hooks.on_frame(session, dt);
     });
-    hooks.on_frame(session, dt);
 }
 
 pub(super) fn present_scene_and_check_upgrade(
@@ -102,7 +104,10 @@ pub(super) fn refresh_window_title<H: WindowEventHooks>(
     if last_resize_event.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(120)) {
         return;
     }
-    if let Some(new_title) = hooks.on_after_frame(session, frame_us, reload_count) {
+    let title_opt = session
+        .reactive_session
+        .enter(|| hooks.on_after_frame(session, frame_us, reload_count));
+    if let Some(new_title) = title_opt {
         if let Some((win, last_title)) = title_target {
             if new_title != *last_title {
                 win.set_title(&new_title);

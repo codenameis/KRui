@@ -121,46 +121,55 @@ fn encode_op(out: &mut Vec<u8>, op: &SvgVectorOp) {
             }
             encode_color(out, *color);
         }
-        _ => encode_path_op(out, op),
-    }
-}
-
-fn encode_path_op(out: &mut Vec<u8>, op: &SvgVectorOp) {
-    match op {
         SvgVectorOp::FillPath {
             segments,
             fill_rule,
             color,
-        } => {
-            out.push(4);
-            out.push(u8::from(*fill_rule == CanvasFillRule::EvenOdd));
-            encode_color(out, *color);
-            encode_segments(out, segments);
-        }
+        } => encode_fill_path(out, segments, *fill_rule, *color),
         SvgVectorOp::StrokePath {
             segments,
             line_width,
             line_cap,
             line_join,
             color,
-        } => {
-            out.push(5);
-            out.extend_from_slice(&line_width.to_le_bytes());
-            out.push(match line_cap {
-                CanvasLineCap::Butt => 0,
-                CanvasLineCap::Round => 1,
-                CanvasLineCap::Square => 2,
-            });
-            out.push(match line_join {
-                CanvasLineJoin::Miter => 0,
-                CanvasLineJoin::Round => 1,
-                CanvasLineJoin::Bevel => 2,
-            });
-            encode_color(out, *color);
-            encode_segments(out, segments);
-        }
-        _ => {}
+        } => encode_stroke_path(out, segments, *line_width, *line_cap, *line_join, *color),
     }
+}
+
+fn encode_fill_path(
+    out: &mut Vec<u8>,
+    segments: &[PathSegment],
+    fill_rule: CanvasFillRule,
+    color: SvgColor,
+) {
+    out.push(4);
+    out.push(u8::from(fill_rule == CanvasFillRule::EvenOdd));
+    encode_color(out, color);
+    encode_segments(out, segments);
+}
+
+fn encode_stroke_path(
+    out: &mut Vec<u8>,
+    segments: &[PathSegment],
+    line_width: f32,
+    line_cap: CanvasLineCap,
+    line_join: CanvasLineJoin,
+    color: SvgColor,
+) {
+    out.push(5);
+    out.extend_from_slice(&line_width.to_le_bytes());
+    out.push(match line_cap {
+        CanvasLineCap::Butt => 0,
+        CanvasLineCap::Round => 1,
+        CanvasLineCap::Square => 2,
+    });
+    out.push(match line_join {
+        CanvasLineJoin::Miter => 0,
+        CanvasLineJoin::Round => 1,
+        CanvasLineJoin::Bevel => 2,
+    });
+    encode_color(out, color);
+    encode_segments(out, segments);
 }
 
 fn encode_segments(out: &mut Vec<u8>, segments: &[PathSegment]) {

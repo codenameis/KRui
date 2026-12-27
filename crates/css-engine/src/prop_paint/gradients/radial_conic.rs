@@ -1,12 +1,12 @@
 //! Radial and conic gradient headers, pointer coordinates, and stop list parsing.
 
 use super::tokens::{
-    resample_interpolated_stops, split_at_keyword, split_color_interpolation,
-    split_top_level_commas, strip_outer_fn_ci,
+    resample_interpolated_stops, split_at_keyword, split_color_interpolation, strip_outer_fn_ci,
+    ColorInterp,
 };
 use crate::calc_expr::{parse_angle_deg, parse_dim_value, CalcEvalCtx, CssDimValue};
-use crate::color_parse::{parse_color_with_ctx, ColorCtx, HueMethod, MixSpace};
-use crate::prop_layout::grid::split_top_level_ws;
+use crate::color_parse::{parse_color_with_ctx, ColorCtx};
+use crate::css_split::{split_top_level_commas, split_top_level_ws};
 use krui_style::{
     Color, ConicGradient, GradientStop, GradientStopsRef, RadialCoord, RadialGradient,
 };
@@ -21,7 +21,7 @@ pub(super) fn parse_radial_gradient(
     if parts.len() < 2 {
         return None;
     }
-    let (is_circle, cx, cy, interp, stop_start) = parse_radial_header(parts[0], calc_ctx);
+    let (is_circle, cx, cy, interp, stop_start) = parse_radial_header(parts[0], calc_ctx).ok()?;
     let raw_stops = parse_gradient_stops(&parts[stop_start..], calc_ctx, color_ctx)?;
     let stops = resample_interpolated_stops(raw_stops, interp);
     if stops.len() < 2 {
@@ -48,61 +48,55 @@ pub(super) fn parse_radial_gradient(
     })
 }
 
-fn parse_radial_header(
-    first: &str,
-    calc_ctx: CalcEvalCtx,
-) -> (
-    bool,
-    RadialCoord,
-    RadialCoord,
-    Option<(MixSpace, HueMethod)>,
-    usize,
-) {
-    let (stripped, interp) = split_color_interpolation(first);
+type RadialHeader = (bool, RadialCoord, RadialCoord, Option<ColorInterp>, usize);
+
+fn parse_radial_header(first: &str, calc_ctx: CalcEvalCtx) -> Result<RadialHeader, ()> {
+    let (stripped, interp) = split_color_interpolation(first)?;
     let header = stripped.trim();
     if header.is_empty() && interp.is_some() {
-        return (false, RadialCoord::CENTER, RadialCoord::CENTER, interp, 1);
+        return Ok((false, RadialCoord::CENTER, RadialCoord::CENTER, interp, 1));
     }
     if header.eq_ignore_ascii_case("circle") || header.eq_ignore_ascii_case("ellipse") {
-        return (
+        return Ok((
             header.eq_ignore_ascii_case("circle"),
             RadialCoord::CENTER,
             RadialCoord::CENTER,
             interp,
             1,
-        );
+        ));
     }
     if let Some((pre, at_pos)) = split_at_keyword(header) {
         let is_circle = !pre.to_ascii_lowercase().contains("ellipse");
         let (cx, cy) = parse_coord_pair(at_pos, calc_ctx);
-        return (is_circle, cx, cy, interp, 1);
+        return Ok((is_circle, cx, cy, interp, 1));
     }
     if header.eq_ignore_ascii_case("circle farthest-corner")
         || header.eq_ignore_ascii_case("circle closest-side")
     {
-        return (true, RadialCoord::CENTER, RadialCoord::CENTER, interp, 1);
+        return Ok((true, RadialCoord::CENTER, RadialCoord::CENTER, interp, 1));
     }
-    (false, RadialCoord::CENTER, RadialCoord::CENTER, interp, 0)
+    Ok((false, RadialCoord::CENTER, RadialCoord::CENTER, interp, 0))
 }
 
 pub(super) fn parse_conic_gradient(
     inner: &str,
     repeating: bool,
+    calc_ctx: CalcEvalCtx,
     color_ctx: ColorCtx,
 ) -> Option<ConicGradient> {
     let parts = split_top_level_commas(inner);
     if parts.len() < 2 {
         return None;
     }
-    let (stripped, interp) = split_color_interpolation(parts[0]);
+    let (stripped, interp) = split_color_interpolation(parts[0]).ok()?;
     let header = stripped.trim();
     let (has_header, from_deg, cx, cy) = if header.is_empty() && interp.is_some() {
         (true, 0.0, RadialCoord::CENTER, RadialCoord::CENTER)
     } else {
-        parse_conic_header(header)
+        parse_conic_header(header, calc_ctx)
     };
     let stop_start = usize::from(has_header);
-    let raw_stops = parse_gradient_stops(&parts[stop_start..], CalcEvalCtx::default(), color_ctx)?;
+    let raw_stops = parse_gradient_stops(&parts[stop_start..], calc_ctx, color_ctx)?;
     let stops = resample_interpolated_stops(raw_stops, interp);
     if stops.len() < 2 {
         return None;
@@ -116,22 +110,41 @@ pub(super) fn parse_conic_gradient(
     })
 }
 
-fn parse_conic_header(header: &str) -> (bool, f32, RadialCoord, RadialCoord) {
-    let low = header.to_ascii_lowercase();
-    if !low.starts_with("from ") && !low.starts_with("at ") && !low.contains(" at ") {
+fn strip_kw_ws<'a>(s: &'a str, kw: &[u8]) -> Option<&'a str> {
+    let bytes = s.as_bytes();
+    let n = kw.len();
+    bytes
+        .get(..n + 1)
+        .filter(|b| b[..n].eq_ignore_ascii_case(kw) && b[n].is_ascii_whitespace())
+        .map(|_| s[n + 1..].trim())
+}
+
+fn contains_at_kw_ws(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    (0..bytes.len()).any(|i| {
+        i + 3 <= bytes.len()
+            && (i == 0 || bytes[i - 1].is_ascii_whitespace())
+            && bytes[i..i + 2].eq_ignore_ascii_case(b"at")
+            && bytes[i + 2].is_ascii_whitespace()
+    })
+}
+
+fn parse_conic_header(
+    header: &str,
+    calc_ctx: CalcEvalCtx,
+) -> (bool, f32, RadialCoord, RadialCoord) {
+    let trimmed = header.trim();
+    if strip_kw_ws(trimmed, b"from").is_none() && !contains_at_kw_ws(trimmed) {
         return (false, 0.0, RadialCoord::CENTER, RadialCoord::CENTER);
     }
-    let (pre, at_part) = split_at_keyword(header).unwrap_or((header, ""));
-    let from_deg = pre
-        .trim()
-        .strip_prefix("from ")
-        .or_else(|| pre.trim().strip_prefix("FROM "))
-        .and_then(|s| parse_angle_deg(s.trim()))
+    let (pre, at_part) = split_at_keyword(trimmed).unwrap_or((trimmed, ""));
+    let from_deg = strip_kw_ws(pre.trim(), b"from")
+        .and_then(parse_angle_deg)
         .unwrap_or(0.0);
     let (cx, cy) = if at_part.is_empty() {
         (RadialCoord::CENTER, RadialCoord::CENTER)
     } else {
-        parse_coord_pair(at_part, CalcEvalCtx::default())
+        parse_coord_pair(at_part, calc_ctx)
     };
     (true, from_deg, cx, cy)
 }

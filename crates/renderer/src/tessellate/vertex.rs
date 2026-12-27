@@ -21,7 +21,8 @@ pub struct GpuVertex {
 
 pub(crate) fn apply_opacity(c: Color, opacity: f32) -> [f32; 4] {
     let mut arr = c.to_f32_array();
-    arr[3] = (arr[3] * opacity.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    let op = crate::radii::clamp01_finite(opacity);
+    arr[3] = crate::radii::clamp01_finite(arr[3] * op);
     arr
 }
 

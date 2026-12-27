@@ -6,21 +6,20 @@ use crate::scale::{PixelRange, Scale};
 use crate::scratch::{MergedOhlc, RenderScratch};
 use std::ops::Range;
 
-/// Returns the visible slice range `start..end` for sorted X values using `slice::partition_point`,
-/// padded by 1 neighbor on each side so lines & bars never clip artificially at plot borders.
-pub fn visible_index_range(xs: &[f64], min_x: f64, max_x: f64) -> Range<usize> {
+/// Returns the visible slice range `start..end` using a pre-cached monotonic-finite flag
+/// for true `O(log N)` binary search without per-frame `O(N)` validation scans.
+pub fn visible_index_range_ordered(
+    xs: &[f64],
+    is_sorted_finite: bool,
+    min_x: f64,
+    max_x: f64,
+) -> Range<usize> {
     if xs.is_empty() || !min_x.is_finite() || !max_x.is_finite() {
         return 0..0;
     }
     let lo = min_x.min(max_x);
     let hi = min_x.max(max_x);
-    let has_non_finite = xs.first().is_some_and(|v| !v.is_finite())
-        || xs.last().is_some_and(|v| !v.is_finite())
-        || xs.get(xs.len() / 2).is_some_and(|v| !v.is_finite())
-        || xs
-            .windows(2)
-            .any(|w| !(w[0].is_finite() && w[1].is_finite() && w[0] <= w[1]));
-    if has_non_finite {
+    if !is_sorted_finite {
         let mut first = None;
         let mut last = 0_usize;
         for (i, &v) in xs.iter().enumerate() {
@@ -44,6 +43,12 @@ pub fn visible_index_range(xs: &[f64], min_x: f64, max_x: f64) -> Range<usize> {
     start..end.max(start)
 }
 
+/// Returns the visible slice range `start..end` for sorted X values using `slice::partition_point`,
+/// padded by 1 neighbor on each side so lines & bars never clip artificially at plot borders.
+pub fn visible_index_range(xs: &[f64], min_x: f64, max_x: f64) -> Range<usize> {
+    visible_index_range_ordered(xs, crate::data::is_monotonic_finite(xs), min_x, max_x)
+}
+
 /// Projects `(xs, ys)` within `vis` directly into `scratch.points` split into finite `poly_runs`,
 /// using pixel-column Min-Max decimation when density exceeds horizontal pixel resolution.
 pub fn decimate_xy_to_scratch(
@@ -55,7 +60,13 @@ pub fn decimate_xy_to_scratch(
     scratch: &mut RenderScratch,
 ) {
     scratch.clear_points_and_runs();
-    let plot_w = x_range.span().abs().max(1.0);
+    let raw_span = x_range.span();
+    let signed_span = if raw_span < 0.0 {
+        raw_span.min(-1.0)
+    } else {
+        raw_span.max(1.0)
+    };
+    let plot_w = signed_span.abs();
     let count = vis.len();
     let dense_threshold = (plot_w * 2.0).max(400.0) as usize;
     if count <= dense_threshold {
@@ -78,14 +89,26 @@ pub fn decimate_xy_to_scratch(
         }
         let px = x_scale.to_px(x, x_range);
         let py = y_scale.to_px(y, y_range);
-        let norm = ((px - x_range.start) / plot_w).clamp(0.0, 0.9999);
-        let b = (norm * buckets as f32) as usize;
+        if !px.is_finite() || !py.is_finite() {
+            flush_minmax_bucket(active.take(), scratch);
+            close_poly_run(scratch, &mut run_start);
+            prev_bucket = usize::MAX;
+            continue;
+        }
+        let raw_norm = (px - x_range.start) / signed_span;
+        if !(0.0..1.0).contains(&raw_norm) {
+            flush_minmax_bucket(active.take(), scratch);
+            scratch.points.push([px, py]);
+            prev_bucket = usize::MAX;
+            continue;
+        }
+        let b = ((raw_norm * buckets as f32) as usize).min(buckets - 1);
         if b != prev_bucket {
             flush_minmax_bucket(active.take(), scratch);
             prev_bucket = b;
-            active = Some(MinMaxBucket::new(px, py));
+            active = Some(MinMaxBucket::new(px, py, idx));
         } else if let Some(ref mut cur) = active {
-            cur.push(px, py);
+            cur.push(px, py, idx);
         }
     }
     flush_minmax_bucket(active, scratch);
@@ -96,26 +119,32 @@ struct MinMaxBucket {
     first: [f32; 2],
     min_y: [f32; 2],
     max_y: [f32; 2],
+    min_idx: usize,
+    max_idx: usize,
     last: [f32; 2],
 }
 
 impl MinMaxBucket {
-    fn new(px: f32, py: f32) -> Self {
+    fn new(px: f32, py: f32, idx: usize) -> Self {
         let p = [px, py];
         Self {
             first: p,
             min_y: p,
             max_y: p,
+            min_idx: idx,
+            max_idx: idx,
             last: p,
         }
     }
 
-    fn push(&mut self, px: f32, py: f32) {
+    fn push(&mut self, px: f32, py: f32, idx: usize) {
         if py < self.min_y[1] {
             self.min_y = [px, py];
+            self.min_idx = idx;
         }
         if py > self.max_y[1] {
             self.max_y = [px, py];
+            self.max_idx = idx;
         }
         self.last = [px, py];
     }
@@ -127,7 +156,7 @@ fn flush_minmax_bucket(bucket: Option<MinMaxBucket>, scratch: &mut RenderScratch
     };
     scratch.points.push(b.first);
     if b.min_y[1] < b.max_y[1] - 0.25 {
-        if b.min_y[0] <= b.max_y[0] {
+        if b.min_idx <= b.max_idx {
             scratch.points.push(b.min_y);
             scratch.points.push(b.max_y);
         } else {
@@ -150,14 +179,20 @@ fn project_exact_xy_runs(
 ) {
     let mut run_start = scratch.points.len();
     for idx in vis {
-        let (x, y) = (xs[idx], ys[idx]);
+        let (Some(&x), Some(&y)) = (xs.get(idx), ys.get(idx)) else {
+            continue;
+        };
         if !x.is_finite() || !y.is_finite() {
             close_poly_run(scratch, &mut run_start);
             continue;
         }
-        scratch
-            .points
-            .push([x_scale.to_px(x, x_range), y_scale.to_px(y, y_range)]);
+        let px = x_scale.to_px(x, x_range);
+        let py = y_scale.to_px(y, y_range);
+        if !px.is_finite() || !py.is_finite() {
+            close_poly_run(scratch, &mut run_start);
+            continue;
+        }
+        scratch.points.push([px, py]);
     }
     close_poly_run(scratch, &mut run_start);
 }
@@ -223,21 +258,29 @@ pub fn decimate_ohlc_buckets(
     out: &mut Vec<MergedOhlc>,
 ) {
     out.clear();
+    let len = ohlc.len();
+    let vis = vis.start.min(len)..vis.end.min(len);
     let count = vis.len();
     if count == 0 {
         return;
     }
-    let plot_w = x_range.span().abs().max(1.0);
+    let raw_span = x_range.span();
+    let signed_span = if raw_span < 0.0 {
+        raw_span.min(-1.0)
+    } else {
+        raw_span.max(1.0)
+    };
+    let plot_w = signed_span.abs();
     let max_bars = (plot_w / 3.0).clamp(16.0, 2048.0) as usize;
     let bucket_span_px = (plot_w / max_bars as f32).max(3.0);
+    let signed_bucket_span = if signed_span < 0.0 {
+        -bucket_span_px
+    } else {
+        bucket_span_px
+    };
     let ratio = width_ratio.clamp(0.25, 0.92);
 
-    let mut prev_ha: Option<(f64, f64)> = if kind == CandleKind::HeikinAshi && vis.start > 0 {
-        let p = vis.start - 1;
-        Some((ohlc.open()[p], ohlc.close()[p]))
-    } else {
-        None
-    };
+    let mut prev_ha = resolve_ha_seed(ohlc, vis.start, kind);
 
     if count <= max_bars {
         emit_unmerged_ohlc(
@@ -253,14 +296,25 @@ pub fn decimate_ohlc_buckets(
     let bw = (bucket_span_px * ratio).max(1.5);
     let mut cur_bucket = usize::MAX;
     for i in vis {
-        let px = x_scale.to_px(ohlc.time()[i], x_range);
-        let b = (((px - x_range.start) / bucket_span_px).floor() as isize)
-            .clamp(0, max_bars as isize) as usize;
+        let t = ohlc.time()[i];
         let (o, h, l, c) = resolve_ohlc_bar(ohlc, i, kind, &mut prev_ha);
-        let v = ohlc.volume()[i];
+        if !(t.is_finite() && o.is_finite() && h.is_finite() && l.is_finite() && c.is_finite()) {
+            continue;
+        }
+        let px = x_scale.to_px(t, x_range);
+        if !px.is_finite() {
+            continue;
+        }
+        let raw_b = ((px - x_range.start) / signed_bucket_span).floor() as isize;
+        if raw_b < 0 || raw_b >= max_bars as isize {
+            continue;
+        }
+        let b = raw_b as usize;
+        let raw_v = ohlc.volume()[i];
+        let v = if raw_v.is_finite() { raw_v } else { 0.0 };
         if b != cur_bucket || out.is_empty() {
             cur_bucket = b;
-            let center_x = x_range.start + (b as f32 + 0.5) * bucket_span_px;
+            let center_x = x_range.start + (b as f32 + 0.5) * signed_bucket_span;
             out.push(MergedOhlc {
                 x_px: center_x,
                 width_px: bw,
@@ -280,6 +334,17 @@ pub fn decimate_ohlc_buckets(
             last.last_index = i;
         }
     }
+}
+
+fn resolve_ha_seed(ohlc: &OhlcColumns, vis_start: usize, kind: CandleKind) -> Option<(f64, f64)> {
+    if kind != CandleKind::HeikinAshi || vis_start == 0 {
+        return None;
+    }
+    let (start_p, mut seed) = ohlc.heikin_ashi_seed_before(vis_start);
+    for p in start_p..vis_start {
+        let _ = resolve_ohlc_bar(ohlc, p, CandleKind::HeikinAshi, &mut seed);
+    }
+    seed
 }
 
 struct OhlcWindow<'a> {
@@ -305,15 +370,24 @@ fn emit_unmerged_ohlc(
     };
     let bw = (slot_px * ratio).max(1.5);
     for i in vis {
+        let t = ohlc.time()[i];
         let (o, h, l, c) = resolve_ohlc_bar(ohlc, i, kind, prev_ha);
+        if !(t.is_finite() && o.is_finite() && h.is_finite() && l.is_finite() && c.is_finite()) {
+            continue;
+        }
+        let x_px = x_scale.to_px(t, x_range);
+        if !x_px.is_finite() {
+            continue;
+        }
+        let raw_v = ohlc.volume()[i];
         out.push(MergedOhlc {
-            x_px: x_scale.to_px(ohlc.time()[i], x_range),
+            x_px,
             width_px: bw,
             open: o,
             high: h,
             low: l,
             close: c,
-            volume: ohlc.volume()[i],
+            volume: if raw_v.is_finite() { raw_v } else { 0.0 },
             first_index: i,
             last_index: i,
         });
@@ -365,46 +439,160 @@ pub fn expand_step_after(pts: &[[f32; 2]], out: &mut Vec<[f32; 2]>) {
     }
 }
 
-/// Samples a Fritsch-Carlson monotone cubic spline through `pts` into `out` without overshoot.
-pub fn expand_monotone_cubic(pts: &[[f32; 2]], out: &mut Vec<[f32; 2]>) {
-    out.clear();
-    let n = pts.len();
-    if n <= 2 {
-        out.extend_from_slice(pts);
-        return;
+mod spline;
+pub use self::spline::expand_monotone_cubic;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decimate_xy_handles_shorter_y_slice_without_panic() {
+        let mut scratch = RenderScratch::default();
+        let dom = crate::scale::Domain::normalized(0.0, 10.0);
+        let x_scale = Scale::from_kind(crate::ids::ScaleKind::Linear, dom, 1.0);
+        let y_scale = Scale::from_kind(crate::ids::ScaleKind::Linear, dom, 1.0);
+        let range = PixelRange {
+            start: 0.0,
+            end: 100.0,
+        };
+        decimate_xy_to_scratch(
+            &[0.0, 1.0, 2.0, 3.0],
+            &[10.0],
+            0..4,
+            (x_scale, range),
+            (y_scale, range),
+            &mut scratch,
+        );
+        assert_eq!(scratch.points.len(), 1);
     }
-    let mut slopes = Vec::with_capacity(n - 1);
-    for i in 0..(n - 1) {
-        let dx = pts[i + 1][0] - pts[i][0];
-        let dy = pts[i + 1][1] - pts[i][1];
-        slopes.push(if dx.abs() > 1e-4 { dy / dx } else { 0.0 });
+
+    #[test]
+    fn decimate_xy_reversed_x_range_spreads_buckets_across_full_span() {
+        let xs: Vec<f64> = (0..1000).map(|i| i as f64).collect();
+        let ys: Vec<f64> = (0..1000).map(|i| (i % 17) as f64).collect();
+        let mut scratch = RenderScratch::default();
+        let x_dom = crate::scale::Domain::normalized(0.0, 999.0);
+        let y_dom = crate::scale::Domain::normalized(0.0, 20.0);
+        let rev_range = PixelRange {
+            start: 500.0,
+            end: 100.0,
+        };
+        decimate_xy_to_scratch(
+            &xs,
+            &ys,
+            0..1000,
+            (
+                Scale::from_kind(crate::ids::ScaleKind::Linear, x_dom, 1.0),
+                rev_range,
+            ),
+            (
+                Scale::from_kind(crate::ids::ScaleKind::Linear, y_dom, 1.0),
+                PixelRange {
+                    start: 200.0,
+                    end: 0.0,
+                },
+            ),
+            &mut scratch,
+        );
+        let min_x = scratch
+            .points
+            .iter()
+            .map(|p| p[0])
+            .fold(f32::INFINITY, f32::min);
+        let max_x = scratch
+            .points
+            .iter()
+            .map(|p| p[0])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            max_x - min_x > 250.0,
+            "reversed x_range collapsed buckets: {min_x}..{max_x}"
+        );
     }
-    let mut tangents = vec![0.0_f32; n];
-    tangents[0] = slopes[0];
-    tangents[n - 1] = slopes[n - 2];
-    for i in 1..(n - 1) {
-        let (m0, m1) = (slopes[i - 1], slopes[i]);
-        if m0 * m1 > 0.0 {
-            tangents[i] = 0.5 * (m0 + m1);
-        }
+
+    #[test]
+    fn heikin_ashi_is_pan_invariant_across_window_start() {
+        let times: Vec<f64> = (0..20).map(|i| i as f64).collect();
+        let open: Vec<f64> = (0..20).map(|i| 100.0 + i as f64 * 2.0).collect();
+        let high: Vec<f64> = open.iter().map(|v| v + 4.0).collect();
+        let low: Vec<f64> = open.iter().map(|v| v - 3.0).collect();
+        let close: Vec<f64> = open.iter().map(|v| v + 1.5).collect();
+        let vol = vec![10.0; 20];
+        let ohlc = OhlcColumns::new(times, open, high, low, close, vol);
+        let scale = Scale::from_kind(
+            crate::ids::ScaleKind::Linear,
+            crate::scale::Domain::normalized(0.0, 20.0),
+            1.0,
+        );
+        let range = PixelRange {
+            start: 0.0,
+            end: 400.0,
+        };
+        let mut full = Vec::new();
+        let mut panned = Vec::new();
+        decimate_ohlc_buckets(
+            &ohlc,
+            0..20,
+            (scale, range),
+            0.7,
+            CandleKind::HeikinAshi,
+            &mut full,
+        );
+        decimate_ohlc_buckets(
+            &ohlc,
+            10..20,
+            (scale, range),
+            0.7,
+            CandleKind::HeikinAshi,
+            &mut panned,
+        );
+        assert!((full[10].open - panned[0].open).abs() < 1e-9);
+        assert!((full[10].close - panned[0].close).abs() < 1e-9);
     }
-    const STEPS: usize = 5;
-    out.push(pts[0]);
-    for i in 0..(n - 1) {
-        let (p0, p1) = (pts[i], pts[i + 1]);
-        let dx = p1[0] - p0[0];
-        let (t0, t1) = (tangents[i], tangents[i + 1]);
-        for s in 1..=STEPS {
-            let t = s as f32 / STEPS as f32;
-            let t2 = t * t;
-            let t3 = t2 * t;
-            let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
-            let h10 = t3 - 2.0 * t2 + t;
-            let h01 = -2.0 * t3 + 3.0 * t2;
-            let h11 = t3 - t2;
-            let x = p0[0] + dx * t;
-            let y = h00 * p0[1] + h10 * dx * t0 + h01 * p1[1] + h11 * dx * t1;
-            out.push([x, y]);
-        }
+
+    #[test]
+    fn unsorted_offscreen_outlier_does_not_pollute_bucket_zero() {
+        let mut xs: Vec<f64> = (0..500).map(|i| 400.0 + (i as f64) * 0.4).collect();
+        let mut ys = vec![5.0_f64; 500];
+        xs[1] = 10.0;
+        ys[1] = 1e6;
+        let xs_s = Scale::from_kind(
+            crate::ids::ScaleKind::Linear,
+            crate::scale::Domain::normalized(400.0, 600.0),
+            1.0,
+        );
+        let ys_s = Scale::from_kind(
+            crate::ids::ScaleKind::Linear,
+            crate::scale::Domain::normalized(0.0, 10.0),
+            1.0,
+        );
+        let mut scratch = RenderScratch::default();
+        decimate_xy_to_scratch(
+            &xs,
+            &ys,
+            0..500,
+            (
+                xs_s,
+                PixelRange {
+                    start: 0.0,
+                    end: 200.0,
+                },
+            ),
+            (
+                ys_s,
+                PixelRange {
+                    start: 100.0,
+                    end: 0.0,
+                },
+            ),
+            &mut scratch,
+        );
+        let bucket0_peaks = scratch
+            .points
+            .iter()
+            .filter(|p| p[0] >= 0.0 && p[0] < 4.0)
+            .any(|p| p[1] < -1000.0);
+        assert!(!bucket0_peaks, "offscreen outlier polluted bucket 0");
     }
 }

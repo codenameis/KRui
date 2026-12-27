@@ -15,22 +15,29 @@ pub(crate) fn measure_fallback_dimensions(
     max_width: Option<f32>,
 ) -> (f32, f32) {
     let advance = safe_font_size * FALLBACK_LATIN_ADVANCE_RATIO;
-    let raw_w: f32 = sanitized_text
-        .chars()
-        .map(|c| {
-            if is_cjk_or_hangul(c) {
-                advance * FALLBACK_CJK_ADVANCE_MULTIPLIER
-            } else {
-                advance
-            }
-        })
-        .sum();
-    let limit = max_width.filter(|&w| w > 0.0 && raw_w > w);
-    let mw = limit.unwrap_or(raw_w);
-    let mh = limit.map_or(line_height_px, |l| {
-        (raw_w / l).ceil().max(1.0) * line_height_px
-    });
-    (mw, mh)
+    let wrap_limit = max_width.filter(|&w| w > 0.0);
+    let (mut mw, mut cx, mut rows) = (0.0_f32, 0.0_f32, 1_usize);
+    for ch in sanitized_text.chars() {
+        if ch == '\n' {
+            mw = mw.max(cx);
+            cx = 0.0;
+            rows += 1;
+            continue;
+        }
+        let step = if is_cjk_or_hangul(ch) {
+            advance * FALLBACK_CJK_ADVANCE_MULTIPLIER
+        } else {
+            advance
+        };
+        if wrap_limit.is_some_and(|lim| cx > 0.0 && cx + step > lim) {
+            mw = mw.max(cx);
+            cx = 0.0;
+            rows += 1;
+        }
+        cx += step;
+    }
+    mw = mw.max(cx);
+    (mw, rows as f32 * line_height_px)
 }
 
 #[derive(Clone, Copy)]
@@ -89,6 +96,7 @@ struct FinalizeFallbackState {
     line_idx: usize,
     font_size: f32,
     line_height_px: f32,
+    scale: f32,
     cx: f32,
     line_start: usize,
     total_chars: usize,
@@ -122,7 +130,8 @@ pub(crate) fn populate_fallback_glyphs(
         } else {
             adv
         };
-        if g == '\n' || wrap_limit.is_some_and(|lim| cx > 0.0 && cx + step > lim) {
+        if g == '\n' {
+            (out.char_x_offsets[idx], out.char_line_indices[idx]) = (cx, line_idx);
             push_fallback_line(
                 out,
                 line_idx,
@@ -131,12 +140,20 @@ pub(crate) fn populate_fallback_glyphs(
                 cx,
                 (line_start, idx),
             );
-            (line_idx, line_start, cx) = (line_idx + 1, idx + usize::from(g == '\n'), 0.0);
-            if g == '\n' {
-                (out.char_x_offsets[idx], out.char_x_offsets[idx + 1]) = (0.0, 0.0);
-                (out.char_line_indices[idx], out.char_line_indices[idx + 1]) = (line_idx, line_idx);
-                continue;
-            }
+            (line_idx, line_start, cx) = (line_idx + 1, idx + 1, 0.0);
+            (out.char_x_offsets[idx + 1], out.char_line_indices[idx + 1]) = (0.0, line_idx);
+            continue;
+        }
+        if wrap_limit.is_some_and(|lim| cx > 0.0 && cx + step > lim) {
+            push_fallback_line(
+                out,
+                line_idx,
+                safe_font_size,
+                line_height_px,
+                cx,
+                (line_start, idx),
+            );
+            (line_idx, line_start, cx) = (line_idx + 1, idx, 0.0);
         }
         (out.char_x_offsets[idx], out.char_line_indices[idx]) = (cx, line_idx);
         if !g.is_whitespace() {
@@ -160,6 +177,7 @@ pub(crate) fn populate_fallback_glyphs(
             line_idx,
             font_size: safe_font_size,
             line_height_px,
+            scale,
             cx,
             line_start,
             total_chars,
@@ -168,11 +186,50 @@ pub(crate) fn populate_fallback_glyphs(
     );
 }
 
+fn mirror_rtl_fallback_lines(
+    lines: &[TextLineMetrics],
+    char_x_offsets: &mut [f32],
+    mut glyphs: Option<(&mut [RasterizedGlyph], f32)>,
+) {
+    let total_offsets = char_x_offsets.len();
+    for (i, line) in lines.iter().enumerate() {
+        let w = line.line_width;
+        if w <= 0.0 {
+            continue;
+        }
+        let end_inclusive = if let Some(next) = lines.get(i + 1) {
+            if next.start_char > line.end_char {
+                line.end_char
+            } else {
+                line.end_char.saturating_sub(1)
+            }
+        } else {
+            line.end_char
+        };
+        let end_excl = end_inclusive.saturating_add(1).min(total_offsets);
+        if line.start_char < end_excl {
+            for x in &mut char_x_offsets[line.start_char..end_excl] {
+                *x = (w - *x).max(0.0);
+            }
+        }
+        if let Some((ref mut gs, scale)) = glyphs {
+            let safe_scale = scale.max(1e-3);
+            for g in gs.iter_mut() {
+                let ci = g.char_start as usize;
+                if ci >= line.start_char && ci < line.end_char {
+                    g.x = (w - g.x - g.width as f32 / safe_scale).max(0.0);
+                }
+            }
+        }
+    }
+}
+
 fn finalize_fallback_runs(out: &mut ShapedRunsOutput, st: FinalizeFallbackState) {
     let FinalizeFallbackState {
         line_idx,
         font_size: safe_font_size,
         line_height_px,
+        scale,
         cx,
         line_start,
         total_chars,
@@ -186,10 +243,12 @@ fn finalize_fallback_runs(out: &mut ShapedRunsOutput, st: FinalizeFallbackState)
         cx,
         (line_start, total_chars),
     );
-    if has_rtl && line_idx == 0 && cx > 0.0 {
-        for x in &mut out.char_x_offsets {
-            *x = (cx - *x).max(0.0);
-        }
+    if has_rtl {
+        mirror_rtl_fallback_lines(
+            &out.lines,
+            &mut out.char_x_offsets,
+            Some((&mut out.glyphs, scale)),
+        );
     }
     out.measured_height = out
         .measured_height
@@ -286,8 +345,8 @@ pub(crate) fn populate_fallback_unwrapped_metrics(
                 (line_start, idx),
             );
             max_w = max_w.max(cx);
+            (char_x_offsets[idx], char_x_offsets[idx + 1]) = (cx, 0.0);
             (line_idx, line_start, cx) = (line_idx + 1, idx + 1, 0.0);
-            (char_x_offsets[idx], char_x_offsets[idx + 1]) = (0.0, 0.0);
             continue;
         }
         char_x_offsets[idx] = cx;
@@ -303,11 +362,66 @@ pub(crate) fn populate_fallback_unwrapped_metrics(
         (line_start, total_chars),
     );
     max_w = max_w.max(cx);
-    if has_rtl && line_idx == 0 && cx > 0.0 {
-        for x in char_x_offsets.iter_mut() {
-            *x = (cx - *x).max(0.0);
-        }
+    if has_rtl {
+        mirror_rtl_fallback_lines(&dummy.lines, char_x_offsets, None);
     }
     *lines = dummy.lines;
     (max_w, (line_idx + 1) as f32 * line_height_px)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallback_unwrapped_newline_caret_and_multiline_rtl_mirror_each_line() {
+        let mut offsets = vec![0.0_f32; 6];
+        let mut lines = Vec::new();
+        let _ = populate_fallback_unwrapped_metrics(
+            "ab\ncd",
+            16.0,
+            20.0,
+            false,
+            &mut offsets,
+            &mut lines,
+        );
+        assert_eq!(lines.len(), 2);
+        assert!(
+            offsets[2] > 0.0,
+            "expected end-of-line-0 caret > 0, got {}",
+            offsets[2]
+        );
+        assert_eq!(offsets[3], 0.0);
+
+        let mut rtl_offsets = vec![0.0_f32; 8];
+        let mut rtl_lines = Vec::new();
+        let _ = populate_fallback_unwrapped_metrics(
+            "مرح\nبا",
+            16.0,
+            20.0,
+            true,
+            &mut rtl_offsets,
+            &mut rtl_lines,
+        );
+        assert_eq!(rtl_lines.len(), 2);
+        assert!((rtl_offsets[0] - rtl_lines[0].line_width).abs() < 1e-3);
+        assert_eq!(rtl_offsets[3], 0.0);
+        assert!((rtl_offsets[4] - rtl_lines[1].line_width).abs() < 1e-3);
+        assert_eq!(rtl_offsets[6], 0.0);
+
+        let (mw, mh) = measure_fallback_dimensions("a\nb\nc", 16.0, 20.0, None);
+        assert!(
+            (mw - 9.6).abs() < 1e-3,
+            "expected single-char width 9.6, got {mw}"
+        );
+        assert!(
+            (mh - 60.0).abs() < 1e-3,
+            "expected 3 lines = 60.0, got {mh}"
+        );
+        let (_, wrap_h) = measure_fallback_dimensions("abcdefghij", 16.0, 20.0, Some(18.0));
+        assert!(
+            (wrap_h - 200.0).abs() < 1e-3,
+            "expected 10 wrapped single-char rows = 200.0, got {wrap_h}"
+        );
+    }
 }

@@ -56,7 +56,18 @@ impl AnimationSpec {
         }
         if reduced_motion {
             return match (self.iterations, self.fill_mode) {
-                (Some(_), AnimationFillMode::Forwards | AnimationFillMode::Both) => Some(1.0),
+                (Some(iters), AnimationFillMode::Forwards | AnimationFillMode::Both)
+                    if iters.is_finite() =>
+                {
+                    if iters <= 0.0 {
+                        Some(directed_t(0.0, 0, self.direction))
+                    } else {
+                        let last_iter = (iters.ceil().max(1.0) as u64).saturating_sub(1);
+                        let frac = iters.fract();
+                        let raw = if frac == 0.0 { 1.0 } else { frac };
+                        Some(directed_t(raw, last_iter, self.direction))
+                    }
+                }
                 _ => None,
             };
         }
@@ -153,7 +164,9 @@ fn hash_anim_list(items: &[AnimationSpec]) -> u64 {
         a.duration_ms.hash(&mut h);
         a.delay_ms.hash(&mut h);
         a.timing.hash_bits(&mut h);
-        a.iterations.map(f32::to_bits).hash(&mut h);
+        a.iterations
+            .map(crate::calc_len::f32_canonical_bits)
+            .hash(&mut h);
         (a.direction as u8).hash(&mut h);
         (a.fill_mode as u8).hash(&mut h);
         a.paused.hash(&mut h);
@@ -261,13 +274,66 @@ impl AnimationListRef {
     }
 }
 
+fn static_eq_owned(a: &StaticAnimationSpec, b: &AnimationSpec) -> bool {
+    a.name == b.name.as_str()
+        && a.duration_ms == b.duration_ms
+        && a.delay_ms == b.delay_ms
+        && a.timing == b.timing
+        && a.iterations == b.iterations
+        && a.direction == b.direction
+        && a.fill_mode == b.fill_mode
+        && a.paused == b.paused
+}
+
+fn load_interned_arc(idx: u32) -> Option<Arc<[AnimationSpec]>> {
+    anim_store()
+        .read()
+        .ok()
+        .and_then(|v| v.entries.get(idx as usize).cloned())
+}
+
+fn static_slice_eq_owned(a: &[StaticAnimationSpec], b: &[AnimationSpec]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b.iter())
+            .all(|(sa, sb)| static_eq_owned(sa, sb))
+}
+
+impl AnimationListRef {
+    /// Applies `f` to the interned slice if this list is `Interned`, dropping the store lock first.
+    pub fn with_interned<R>(&self, f: impl FnOnce(&[AnimationSpec]) -> R) -> Option<R> {
+        let Self::Interned(idx) = *self else {
+            return None;
+        };
+        let arc = load_interned_arc(idx)?;
+        Some(f(arc.as_ref()))
+    }
+}
+
 impl PartialEq for AnimationListRef {
     fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
+        match (*self, *other) {
             (Self::Empty, Self::Empty) => true,
+            (Self::Empty, Self::Static(s)) | (Self::Static(s), Self::Empty) => s.is_empty(),
+            (Self::Empty, Self::Interned(idx)) | (Self::Interned(idx), Self::Empty) => {
+                load_interned_arc(idx).is_none_or(|arc| arc.is_empty())
+            }
             (Self::Static(a), Self::Static(b)) => a == b,
             (Self::Interned(a), Self::Interned(b)) if a == b => true,
-            _ => self.to_vec() == other.to_vec(),
+            (Self::Interned(a), Self::Interned(b)) => {
+                match (load_interned_arc(a), load_interned_arc(b)) {
+                    (Some(aa), Some(ab)) => aa.as_ref() == ab.as_ref(),
+                    (None, None) => true,
+                    (Some(aa), None) => aa.is_empty(),
+                    (None, Some(ab)) => ab.is_empty(),
+                }
+            }
+            (Self::Static(s), Self::Interned(idx)) | (Self::Interned(idx), Self::Static(s)) => {
+                match load_interned_arc(idx) {
+                    Some(arc) => static_slice_eq_owned(s, arc.as_ref()),
+                    None => s.is_empty(),
+                }
+            }
         }
     }
 }
@@ -329,5 +395,27 @@ mod tests {
         assert_eq!(r1, r2);
         assert!(matches!(r1, AnimationListRef::Interned(_)));
         assert_eq!(r1.to_vec().len(), 1);
+    }
+
+    #[test]
+    fn animation_list_ref_eq_matches_static_and_interned_without_vec_alloc() {
+        static STATIC_ITEMS: &[StaticAnimationSpec] = &[StaticAnimationSpec {
+            name: "pulse-eq-check",
+            duration_ms: 400,
+            delay_ms: 50,
+            timing: TransitionCurve::Linear,
+            iterations: Some(2.0),
+            direction: AnimationDirection::Alternate,
+            fill_mode: AnimationFillMode::Forwards,
+            paused: false,
+        }];
+        let s_ref = AnimationListRef::static_ref(STATIC_ITEMS);
+        let i_same = AnimationListRef::from_vec(vec![STATIC_ITEMS[0].to_spec()]);
+        let i_diff = AnimationListRef::from_vec(vec![sample_spec("pulse-eq-other")]);
+        assert_eq!(s_ref, i_same);
+        assert_eq!(i_same, s_ref);
+        assert_ne!(i_same, i_diff);
+        assert_ne!(s_ref, i_diff);
+        assert_ne!(s_ref, AnimationListRef::Empty);
     }
 }

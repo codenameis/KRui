@@ -1,5 +1,5 @@
 //! Non-layout decorative box layers emitted after the base node `StyledBox`:
-//! 1. Bottom accent indicator strip (`border_bottom_width` / `border_bottom_color`)
+//! 1. Non-uniform per-side CSS borders
 //! 2. Non-layout focus/accent ring (`outline_width` / `outline_offset` / `outline_color`)
 
 mod borders;

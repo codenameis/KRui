@@ -166,7 +166,7 @@ fn emit_element_into(
         span: scope.span,
     };
     let child_blk = emit_node_list(ctx, &el.children, &child_scope)?;
-    out.extend(child_blk);
+    out.extend_children(child_blk);
     out.unmount
         .push(quote! { __tree.unmount(#state_ts.#el_f); });
     Ok(())

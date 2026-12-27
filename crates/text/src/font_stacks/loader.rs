@@ -17,6 +17,50 @@ use swash::scale::ScaleContext;
 pub(super) const MAX_MISSING_CHAR_CACHE: usize = 1_024;
 pub(super) const MAX_SWASH_RASTERIZE_OPS_BEFORE_RESET: u32 = 4_096;
 
+const FLAG_MISSING_OVERFLOWED: u8 = 1 << 0;
+const FLAG_STRUT_FALLBACK: u8 = 1 << 1;
+const FLAG_FAILED_OVERFLOWED: u8 = 1 << 2;
+
+#[derive(Default)]
+pub(crate) struct DeferredEpochTracker {
+    flags: u8,
+    failed_families: HashSet<String>,
+}
+
+impl DeferredEpochTracker {
+    pub(super) fn mark_missing_overflowed(&mut self) {
+        self.flags |= FLAG_MISSING_OVERFLOWED;
+    }
+
+    pub(super) fn mark_strut_fallback(&mut self) {
+        self.flags |= FLAG_STRUT_FALLBACK;
+    }
+
+    fn record_failed_family(&mut self, low: String) {
+        if self.failed_families.len() >= 512 {
+            self.flags |= FLAG_FAILED_OVERFLOWED;
+            self.failed_families.clear();
+        }
+        self.failed_families.insert(low);
+    }
+
+    fn needs_epoch_bump(&self, new_faces: &[(cosmic_text::fontdb::ID, Vec<String>)]) -> bool {
+        (self.flags != 0)
+            || new_faces
+                .iter()
+                .any(|(_, fams)| fams.iter().any(|f| self.failed_families.contains(f)))
+    }
+
+    fn reset_flags(&mut self) {
+        self.flags = 0;
+    }
+
+    fn clear_all(&mut self) {
+        self.flags = 0;
+        self.failed_families.clear();
+    }
+}
+
 fn is_cjk_or_fullwidth(ch: char) -> bool {
     crate::font_stacks::is_cjk_or_hangul(ch)
         || matches!(
@@ -167,10 +211,12 @@ impl FontContext {
             system_families,
             cmap_cache: HashMap::new(),
             font_face_epoch: 0,
+            is_shared: false,
             remaining_system_fonts_loaded,
             deferred_font_paths,
             checked_deferred_families: HashSet::new(),
             missing_chars: HashSet::new(),
+            epoch_tracker: DeferredEpochTracker::default(),
             swash_rasterize_ops: 0,
             glyph_bitmap_cache: crate::cache::BoundedLruCache::with_capacity(
                 super::GLYPH_BITMAP_CACHE_CAPACITY,
@@ -211,6 +257,47 @@ impl FontContext {
         })
     }
 
+    fn bump_font_face_epoch(&mut self, force_shared: bool) {
+        self.font_face_epoch = self.font_face_epoch.wrapping_add(1);
+        if self.is_shared || force_shared {
+            SHARED_FONT_FACE_EPOCH.fetch_add(1, Ordering::Release);
+        }
+    }
+
+    fn finalize_deferred_family_load(&mut self, prev_faces: &HashSet<cosmic_text::fontdb::ID>) {
+        let new_faces: Vec<(cosmic_text::fontdb::ID, Vec<String>)> = self
+            .font_system
+            .db()
+            .faces()
+            .filter(|f| !prev_faces.contains(&f.id))
+            .map(|f| {
+                let fams = f
+                    .families
+                    .iter()
+                    .map(|(n, _)| n.to_ascii_lowercase())
+                    .collect();
+                (f.id, fams)
+            })
+            .collect();
+        let missing_snapshot: Vec<char> = self.missing_chars.iter().copied().collect();
+        let resolved_missing = !missing_snapshot.is_empty()
+            && new_faces.iter().any(|(fid, _)| {
+                missing_snapshot
+                    .iter()
+                    .any(|&ch| self.face_covers_char(*fid, ch))
+            });
+        if self.epoch_tracker.needs_epoch_bump(&new_faces) || resolved_missing {
+            self.missing_chars.clear();
+            self.epoch_tracker.reset_flags();
+            for (_, fams) in &new_faces {
+                for f in fams {
+                    self.epoch_tracker.failed_families.remove(f);
+                }
+            }
+            self.bump_font_face_epoch(false);
+        }
+    }
+
     pub(super) fn try_load_deferred_family(&mut self, family_name: &str) -> bool {
         if self.remaining_system_fonts_loaded || self.deferred_font_paths.is_empty() {
             return false;
@@ -222,7 +309,9 @@ impl FontContext {
         if self.checked_deferred_families.len() >= 512 {
             self.checked_deferred_families.clear();
         }
-        self.checked_deferred_families.insert(low);
+        self.checked_deferred_families.insert(low.clone());
+        let prev_faces: HashSet<cosmic_text::fontdb::ID> =
+            self.font_system.db().faces().map(|f| f.id).collect();
         let loaded = load_matching_deferred_family_files(
             self.font_system.db_mut(),
             &mut self.deferred_font_paths,
@@ -231,7 +320,9 @@ impl FontContext {
         if loaded {
             purge_symbol_and_dingbat_faces(&mut self.font_system);
             self.system_families = index_system_families(&self.font_system);
-            self.missing_chars.clear();
+            self.finalize_deferred_family_load(&prev_faces);
+        } else {
+            self.epoch_tracker.record_failed_family(low);
         }
         loaded
     }
@@ -243,6 +334,7 @@ impl FontContext {
         self.remaining_system_fonts_loaded = true;
         self.checked_deferred_families.clear();
         self.missing_chars.clear();
+        self.epoch_tracker.clear_all();
         let pending = std::mem::take(&mut self.deferred_font_paths);
         if !pending.is_empty() {
             let db = self.font_system.db_mut();
@@ -251,6 +343,7 @@ impl FontContext {
             }
             purge_symbol_and_dingbat_faces(&mut self.font_system);
             self.system_families = index_system_families(&self.font_system);
+            self.bump_font_face_epoch(false);
         }
         true
     }
@@ -263,6 +356,13 @@ impl FontContext {
         if rules.is_empty() {
             return false;
         }
+        for rule in rules {
+            for src in &rule.sources {
+                if let krui_style::FontFaceSource::Local(name) = src {
+                    let _ = self.try_load_deferred_family(name);
+                }
+            }
+        }
         let changed = register_font_face_rules(
             &mut self.font_system,
             &mut self.face_meta_cache,
@@ -271,10 +371,8 @@ impl FontContext {
         );
         if changed {
             self.missing_chars.clear();
-            self.font_face_epoch = self.font_face_epoch.wrapping_add(1);
-            if is_shared {
-                SHARED_FONT_FACE_EPOCH.fetch_add(1, Ordering::Release);
-            }
+            self.epoch_tracker.reset_flags();
+            self.bump_font_face_epoch(is_shared);
         }
         changed
     }
@@ -432,5 +530,52 @@ mod tests {
         );
         assert!(ctx.has_matching_face_loaded("Segoe UI Variable", 600, false));
         assert!(!ctx.has_matching_face_loaded("Segoe UI Variable", 600, true));
+    }
+
+    #[test]
+    fn deferred_font_load_bumps_epoch_only_when_resolving_missing_or_fallback() {
+        let mut sys = FontContext::new();
+        let candidates: Vec<(super::fontdb::ID, PathBuf, String)> = sys
+            .font_system
+            .db()
+            .faces()
+            .filter_map(|f| {
+                let super::fontdb::Source::File(p) = &f.source else {
+                    return None;
+                };
+                let (fam, _) = f.families.first()?;
+                Some((f.id, p.clone(), fam.clone()))
+            })
+            .collect();
+        let (_, path, fam) = candidates
+            .into_iter()
+            .find(|(fid, p, fam)| {
+                let mut probe_db = super::fontdb::Database::new();
+                let mut probe_pending = vec![p.clone()];
+                super::load_matching_deferred_family_files(&mut probe_db, &mut probe_pending, fam)
+                    && sys.face_covers_char(*fid, 'A')
+            })
+            .expect("expected a file-backed font face covering 'A'");
+
+        let mut missing_ctx = FontContext::from_font_system_with_flag(
+            FontSystem::new_with_locale_and_db("en-US".to_owned(), super::fontdb::Database::new()),
+            false,
+            vec![path.clone()],
+        );
+        assert!(missing_ctx
+            .resolve_char_face(&["NoSuchFamily"], 'A', 400, false)
+            .is_none());
+        assert!(missing_ctx.missing_chars.contains(&'A'));
+        assert!(missing_ctx.try_load_deferred_family(&fam));
+        assert_eq!(missing_ctx.font_face_epoch, 1);
+        assert!(missing_ctx.missing_chars.is_empty());
+
+        let mut clean_ctx = FontContext::from_font_system_with_flag(
+            FontSystem::new_with_locale_and_db("en-US".to_owned(), super::fontdb::Database::new()),
+            false,
+            vec![path],
+        );
+        assert!(clean_ctx.try_load_deferred_family(&fam));
+        assert_eq!(clean_ctx.font_face_epoch, 0);
     }
 }

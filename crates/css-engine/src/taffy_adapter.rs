@@ -226,6 +226,19 @@ impl<H: TaffyLayoutHost> EngineTaffyTree<'_, H> {
             tree.in_inline_flex_parent = false;
             let mut output = compute_engine_node_layout(tree, id, inputs, block_ctx);
             if inputs.run_mode == RunMode::PerformLayout {
+                let mut hoisted: smallvec::SmallVec<[NodeId; 8]> = smallvec::SmallVec::new();
+                if let Some(p) = tree.host.persisted_hoisted_children(id) {
+                    hoisted.extend_from_slice(p);
+                }
+                if let Some(h) = tree.hoisted_children.get(&id) {
+                    hoisted.extend_from_slice(h);
+                }
+                for oof_id in hoisted {
+                    tree.ensure_deferred_calc(oof_id);
+                }
+                for cand in &output.oof_candidates {
+                    tree.ensure_deferred_calc(cand.node);
+                }
                 taffy::compute_oof_layout(tree, id, &mut output);
             }
             tree.in_inline_flex_parent = prev_inline_flex;
@@ -301,36 +314,87 @@ fn compute_engine_node_layout<H: TaffyLayoutHost>(
         (Display::Flex, true) => taffy::compute_flexbox_layout(tree, id, inputs),
         (Display::Grid, true) => taffy::compute_grid_layout(tree, id, inputs),
         (_, false) => {
-            let st = tree.style_for(id).clone();
+            let css_id = tree.host.css_node_for_layout(id);
+            let st_ref = resolve_engine_style_ref(
+                StyleRefSources {
+                    inline_wrap_stack: &tree.inline_wrap_stack,
+                    override_styles: &tree.override_styles,
+                    deferred_calc_styles: &tree.deferred_calc_styles,
+                    engine: tree.engine,
+                    default_style: &tree.default_style,
+                },
+                id,
+                css_id,
+            );
             let run_mode = inputs.run_mode;
             let mut leaf_out = taffy::compute_leaf_layout(
                 inputs,
-                &st,
+                st_ref,
                 |val, basis| tree.calc_table.resolve(val, basis),
                 |k, a| tree.host.measure_leaf(id, k, a, run_mode),
             );
             if child_count > 0 && run_mode == RunMode::PerformLayout {
-                populate_engine_leaf_oof(tree, id, &st, inputs.parent_size, &mut leaf_out);
+                let borders = [
+                    resolve_lp_or_zero(st_ref.border.left, inputs.parent_size.width, |v, b| {
+                        tree.calc_table.resolve(v, b)
+                    }),
+                    resolve_lp_or_zero(st_ref.border.right, inputs.parent_size.width, |v, b| {
+                        tree.calc_table.resolve(v, b)
+                    }),
+                    resolve_lp_or_zero(st_ref.border.top, inputs.parent_size.width, |v, b| {
+                        tree.calc_table.resolve(v, b)
+                    }),
+                    resolve_lp_or_zero(st_ref.border.bottom, inputs.parent_size.width, |v, b| {
+                        tree.calc_table.resolve(v, b)
+                    }),
+                ];
+                populate_engine_leaf_oof(tree, id, borders, &mut leaf_out);
             }
             leaf_out
         }
     }
 }
 
+struct StyleRefSources<'a> {
+    inline_wrap_stack: &'a [(NodeId, Style<NeutralIdent>)],
+    override_styles: &'a HashMap<NodeId, CachedTaffyStyle>,
+    deferred_calc_styles: &'a HashMap<NodeId, CachedTaffyStyle>,
+    engine: &'a CssEngine,
+    default_style: &'a Style<NeutralIdent>,
+}
+
+fn resolve_engine_style_ref<'a>(
+    src: StyleRefSources<'a>,
+    id: NodeId,
+    css_id: Option<crate::CssNodeId>,
+) -> &'a Style<NeutralIdent> {
+    if let Some((_, st)) = src
+        .inline_wrap_stack
+        .iter()
+        .rev()
+        .find(|(wid, _)| *wid == id)
+    {
+        return st;
+    }
+    if let Some(ov) = src.override_styles.get(&id) {
+        return &ov.style;
+    }
+    if let Some(dc) = src.deferred_calc_styles.get(&id) {
+        return &dc.style;
+    }
+    css_id
+        .and_then(|cid| src.engine.computed_style_borrowed(cid))
+        .map_or(src.default_style, |comp| {
+            &comp.taffy_cache.get_or_init(&comp.layout).style
+        })
+}
+
 fn populate_engine_leaf_oof<H: TaffyLayoutHost>(
     tree: &mut EngineTaffyTree<'_, H>,
     id: NodeId,
-    style: &Style<NeutralIdent>,
-    parent_size: Size<Option<f32>>,
+    [bl, br, bt, bb]: [f32; 4],
     output: &mut LayoutOutput,
 ) {
-    let pw = parent_size.width;
-    let bl = resolve_lp_or_zero(style.border.left, pw, |v, b| tree.calc_table.resolve(v, b));
-    let br = resolve_lp_or_zero(style.border.right, pw, |v, b| tree.calc_table.resolve(v, b));
-    let bt = resolve_lp_or_zero(style.border.top, pw, |v, b| tree.calc_table.resolve(v, b));
-    let bb = resolve_lp_or_zero(style.border.bottom, pw, |v, b| {
-        tree.calc_table.resolve(v, b)
-    });
     output.oof_positioning_area = Some(OofPositioningArea {
         size: Size {
             width: (output.size.width - bl - br).max(0.0),

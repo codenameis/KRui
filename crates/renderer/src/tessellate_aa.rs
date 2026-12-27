@@ -1,8 +1,7 @@
 //! Physical-pixel geometric Fringe AA and subpixel hairline energy conservation for `<canvas>`/`<svg>`.
 
 use crate::tessellate::vertex::GpuVertex;
-use krui_core::{CanvasCommand, CanvasFillRule, CanvasLineCap, CanvasLineJoin};
-use krui_style::Color;
+use krui_core::{CanvasFillRule, CanvasLineCap, CanvasLineJoin};
 use lyon_path::Path as LyonPath;
 use lyon_tessellation::{
     BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, LineCap, LineJoin,
@@ -13,25 +12,14 @@ pub(crate) const AA_TOLERANCE_PHYS_PX: f32 = 0.12;
 const MIN_HAIRLINE_CORE_PX: f32 = 0.08;
 const MAX_MITER_SCALE: f32 = 2.0;
 
-#[derive(Clone, Copy)]
-pub(crate) enum CanvasCmdStyle {
-    Fill(FillRule, Color),
-    Stroke {
-        width: f32,
-        cap: LineCap,
-        join: LineJoin,
-        color: Color,
-    },
-}
-
-fn to_lyon_fill_rule(rule: CanvasFillRule) -> FillRule {
+pub(crate) fn to_lyon_fill_rule(rule: CanvasFillRule) -> FillRule {
     match rule {
         CanvasFillRule::NonZero => FillRule::NonZero,
         CanvasFillRule::EvenOdd => FillRule::EvenOdd,
     }
 }
 
-fn to_lyon_line_cap(cap: CanvasLineCap) -> LineCap {
+pub(crate) fn to_lyon_line_cap(cap: CanvasLineCap) -> LineCap {
     match cap {
         CanvasLineCap::Butt => LineCap::Butt,
         CanvasLineCap::Round => LineCap::Round,
@@ -39,65 +27,11 @@ fn to_lyon_line_cap(cap: CanvasLineCap) -> LineCap {
     }
 }
 
-fn to_lyon_line_join(join: CanvasLineJoin) -> LineJoin {
+pub(crate) fn to_lyon_line_join(join: CanvasLineJoin) -> LineJoin {
     match join {
         CanvasLineJoin::Miter => LineJoin::Miter,
         CanvasLineJoin::Round => LineJoin::Round,
         CanvasLineJoin::Bevel => LineJoin::Bevel,
-    }
-}
-
-pub(crate) fn resolve_canvas_cmd_style(cmd: &CanvasCommand) -> CanvasCmdStyle {
-    match *cmd {
-        CanvasCommand::FillRect { color, .. } | CanvasCommand::FillCircle { color, .. } => {
-            CanvasCmdStyle::Fill(FillRule::NonZero, color)
-        }
-        CanvasCommand::FillPath {
-            fill_rule, color, ..
-        } => CanvasCmdStyle::Fill(to_lyon_fill_rule(fill_rule), color),
-        CanvasCommand::StrokeRect {
-            line_width, color, ..
-        } => CanvasCmdStyle::Stroke {
-            width: line_width,
-            cap: LineCap::Butt,
-            join: LineJoin::Miter,
-            color,
-        },
-        CanvasCommand::StrokeLine {
-            line_width,
-            line_cap,
-            color,
-            ..
-        } => CanvasCmdStyle::Stroke {
-            width: line_width,
-            cap: to_lyon_line_cap(line_cap),
-            join: LineJoin::Miter,
-            color,
-        },
-        CanvasCommand::StrokePath {
-            line_width,
-            line_cap,
-            line_join,
-            color,
-            ..
-        } => CanvasCmdStyle::Stroke {
-            width: line_width,
-            cap: to_lyon_line_cap(line_cap),
-            join: to_lyon_line_join(line_join),
-            color,
-        },
-        CanvasCommand::SetTransform(_)
-        | CanvasCommand::PushClip { .. }
-        | CanvasCommand::PopClip
-        | CanvasCommand::FillGradient { .. }
-        | CanvasCommand::DrawText { .. }
-        | CanvasCommand::DrawImage { .. }
-        | CanvasCommand::FillRectsBatch { .. }
-        | CanvasCommand::StrokePolyline { .. }
-        | CanvasCommand::StrokeSegmentsBatch { .. }
-        | CanvasCommand::DrawMarkersBatch { .. } => {
-            CanvasCmdStyle::Fill(FillRule::NonZero, Color::TRANSPARENT)
-        }
     }
 }
 

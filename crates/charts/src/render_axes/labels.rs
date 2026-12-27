@@ -3,7 +3,9 @@
 use super::apply_line_dash;
 use crate::ids::{AxisSide, MarkerShape, PaneId, ScaleKind};
 use crate::pane::{ChartSpec, ComputedChartLayout, PaneRects, ResolvedAxisLayout};
-use crate::scale::{format_tick_value, generate_ticks, nice_tick_step};
+use crate::scale::{
+    format_tick_value, format_tick_value_with_suffix, generate_ticks, nice_tick_step,
+};
 use crate::style::{EventMarker, ReferenceLine};
 use crate::theme::ChartTheme;
 use krui_ui_types::{BatchMarker, CanvasContext2D, CanvasStrokePaint, CanvasTextAlign};
@@ -92,7 +94,7 @@ fn draw_horizontal_bottom_ticks(
     for &xv in &ticks {
         let px = ax.scale.to_px(xv, ax.y_range);
         if px >= pane.plot.x + 12.0 && px <= pane.plot.x + pane.plot.width - 12.0 {
-            let txt = format_tick_value(xv, step, ax.scale_kind);
+            let txt = format_tick_value_with_suffix(xv, step, ax.scale_kind, ax.value_suffix);
             ctx.draw_text_styled(
                 &txt,
                 [px, label_y],
@@ -203,7 +205,7 @@ fn draw_y_axis_labels(
     for &yv in &ticks {
         let py = ax.scale.to_px(yv, ax.y_range);
         if py >= pane.plot.y + 4.0 && py <= pane.plot.y + pane.plot.height - 8.0 {
-            let txt = format_tick_value(yv, step, ax.scale_kind);
+            let txt = format_tick_value_with_suffix(yv, step, ax.scale_kind, ax.value_suffix);
             ctx.draw_text_styled(
                 &txt,
                 [tx, py - theme.axis.font_size * 0.55],
@@ -322,7 +324,7 @@ pub(super) fn draw_event_marker(
     let Some((pane, ax)) = layout.pane_axis(em.pane, em.y_axis) else {
         return;
     };
-    if em.x < layout.x_domain.min || em.x > layout.x_domain.max {
+    if em.x < layout.x_domain.min() || em.x > layout.x_domain.max() {
         return;
     }
     let dom_px = layout

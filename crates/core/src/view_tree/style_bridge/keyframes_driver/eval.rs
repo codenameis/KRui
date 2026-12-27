@@ -90,9 +90,11 @@ fn advance_node_tracks(
         if was_wait && now_wait {
             continue;
         }
-        if def.is_some_and(|d| d.touches_layout) {
+        let touches_layout = def.is_some_and(|d| d.touches_layout);
+        if touches_layout {
             has_tier2 = true;
-        } else {
+        }
+        if !touches_layout || def.is_some_and(|d| d.stops.iter().any(|s| !s.paint_ops.is_empty())) {
             paint_dirty = true;
             touches_tf |= def.is_some_and(def_touches_transform);
         }
@@ -134,7 +136,8 @@ pub(crate) fn tick_keyframes(inner: &mut ViewTreeInner, dt_seconds: f32) -> usiz
         active_count += act;
         if has_tier2 && in_viewport {
             tier2_nodes.push(nid);
-        } else if paint_dirty {
+        }
+        if paint_dirty {
             paint_only_nodes.push(nid);
             if touches_tf {
                 transform_dirty_nodes.push(nid);
@@ -169,6 +172,7 @@ pub(crate) fn set_node_animations_inner(
             if let Some(base) = old.base_layout {
                 let _ = apply_layout_if_changed(inner, node_id, base);
             }
+            inner.mark_dirty();
         }
         return;
     }
@@ -267,5 +271,91 @@ impl ViewTree {
     /// `prefers-reduced-motion: reduce`, unmounted, and finished animations).
     pub fn active_keyframe_count(&self) -> usize {
         active_track_count(&self.inner.borrow())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krui_style::{KeyframeStop, LayoutPatchOp, PaintPatchOp, TransitionCurve};
+
+    #[test]
+    fn concurrent_tier2_and_tier1_keyframes_both_advance_and_removal_marks_dirty() {
+        let mut tree = ViewTree::new();
+        tree.set_unstyled(true);
+        let node = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        drop(tree.build_paint_scene(200, 200));
+        tree.register_keyframes(vec![
+            KeyframesDef {
+                name: "grow".into(),
+                touches_layout: true,
+                stops: vec![
+                    KeyframeStop {
+                        offset: 0.0,
+                        paint_ops: Vec::new(),
+                        layout_ops: vec![LayoutPatchOp::Width(krui_style::Dimension::Px(40.0))],
+                        easing: None,
+                    },
+                    KeyframeStop {
+                        offset: 1.0,
+                        paint_ops: Vec::new(),
+                        layout_ops: vec![LayoutPatchOp::Width(krui_style::Dimension::Px(80.0))],
+                        easing: None,
+                    },
+                ],
+            },
+            KeyframesDef {
+                name: "fade".into(),
+                touches_layout: false,
+                stops: vec![
+                    KeyframeStop {
+                        offset: 0.0,
+                        paint_ops: vec![PaintPatchOp::Opacity(1.0)],
+                        layout_ops: Vec::new(),
+                        easing: None,
+                    },
+                    KeyframeStop {
+                        offset: 1.0,
+                        paint_ops: vec![PaintPatchOp::Opacity(0.2)],
+                        layout_ops: Vec::new(),
+                        easing: None,
+                    },
+                ],
+            },
+        ]);
+        tree.set_node_animations(
+            node,
+            vec![
+                AnimationSpec {
+                    name: "grow".into(),
+                    duration_ms: 1000,
+                    timing: TransitionCurve::Linear,
+                    ..AnimationSpec::default()
+                },
+                AnimationSpec {
+                    name: "fade".into(),
+                    duration_ms: 1000,
+                    timing: TransitionCurve::Linear,
+                    ..AnimationSpec::default()
+                },
+            ],
+        );
+        let _ = tree.tick_transitions(0.5);
+        assert!(
+            tree.is_paint_dirty(),
+            "Tier-1 keyframe must mark paint dirty"
+        );
+        let mid_op = tree.node_effective_paint(node).expect("paint").opacity;
+        assert!(mid_op < 0.9, "expected Tier-1 opacity < 0.9, got {mid_op}");
+        drop(tree.build_paint_scene(200, 200));
+
+        tree.set_node_animations(node, Vec::new());
+        assert!(tree.is_paint_dirty(), "removing keyframes must mark dirty");
     }
 }

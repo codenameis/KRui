@@ -60,14 +60,23 @@ fn polar_decompose_2x2(a: f32, b: f32, c: f32, d: f32) -> PolarDecomp2D {
 
 /// Interpolates two 2D affine transforms via 2x2 polar decomposition (`A = R(theta) * S_sym`).
 fn polar_lerp_affine2(a: Affine2, b: Affine2, t: f32) -> [f32; 6] {
-    let mut pa = polar_decompose_2x2(a.a, a.b, a.c, a.d);
-    let mut pb = polar_decompose_2x2(b.a, b.b, b.c, b.d);
-    if pa.degenerate && !pb.degenerate {
-        pa.u = pb.u;
-        pa.v = pb.v;
-    } else if pb.degenerate && !pa.degenerate {
-        pb.u = pa.u;
-        pb.v = pa.v;
+    if t <= 0.0 {
+        return [a.a, a.b, a.c, a.d, a.tx, a.ty];
+    }
+    if t >= 1.0 {
+        return [b.a, b.b, b.c, b.d, b.tx, b.ty];
+    }
+    let pa = polar_decompose_2x2(a.a, a.b, a.c, a.d);
+    let pb = polar_decompose_2x2(b.a, b.b, b.c, b.d);
+    if pa.degenerate || pb.degenerate {
+        return [
+            lerp_f32(a.a, b.a, t),
+            lerp_f32(a.b, b.b, t),
+            lerp_f32(a.c, b.c, t),
+            lerp_f32(a.d, b.d, t),
+            lerp_f32(a.tx, b.tx, t),
+            lerp_f32(a.ty, b.ty, t),
+        ];
     }
     let dot = pa.u * pb.u + pa.v * pb.v;
     let cross = pa.u * pb.v - pa.v * pb.u;
@@ -323,11 +332,23 @@ fn lerp_op(a: TransformOp, b: TransformOp, t: f32) -> TransformOp {
             TransformOp::Perspective(lerp_f32(x, y, t).max(1.0))
         }
         (TransformOp::Matrix2d(ma), TransformOp::Matrix2d(mb)) => {
-            let mut m = [0.0; 6];
-            for i in 0..6 {
-                m[i] = lerp_f32(ma[i], mb[i], t);
-            }
-            TransformOp::Matrix2d(m)
+            let a = Affine2 {
+                a: ma[0],
+                b: ma[1],
+                c: ma[2],
+                d: ma[3],
+                tx: ma[4],
+                ty: ma[5],
+            };
+            let b = Affine2 {
+                a: mb[0],
+                b: mb[1],
+                c: mb[2],
+                d: mb[3],
+                tx: mb[4],
+                ty: mb[5],
+            };
+            TransformOp::Matrix2d(polar_lerp_affine2(a, b, t))
         }
         (TransformOp::Matrix3d(ma), TransformOp::Matrix3d(mb)) => {
             let mut m = [0.0; 16];

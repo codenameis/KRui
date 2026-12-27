@@ -4,27 +4,70 @@
 /// Center-parameterized arc starting point followed by `<= 4` cubic Bezier control-point triples.
 pub(crate) type ArcCubics = ((f32, f32), Vec<[(f32, f32); 3]>);
 
+/// Sanitizes a surface/scene scale factor (`NaN`/±`Inf` -> `1.0`, otherwise clamped to `1.0..=4.0`).
+#[inline]
+pub(crate) fn sanitize_scale(raw: f32) -> f32 {
+    if raw.is_finite() {
+        raw.clamp(1.0, 4.0)
+    } else {
+        1.0
+    }
+}
+
+/// Clamps finite values to `0.0..=1.0`, mapping `NaN`/±`Inf` to `0.0`.
+#[inline]
+pub(crate) fn clamp01_finite(raw: f32) -> f32 {
+    if raw.is_finite() {
+        raw.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Returns `raw` when finite, or `0.0` for `NaN`/±`Inf`.
+#[cfg(feature = "gpu")]
+#[inline]
+pub(crate) fn finite_or_zero(raw: f32) -> f32 {
+    if raw.is_finite() {
+        raw
+    } else {
+        0.0
+    }
+}
+
 /// Resolves 4-corner radii `[tl, tr, br, bl]`, falling back to uniform `border_radius`
 /// when all per-corner radii are zero.
 #[inline]
 pub(crate) fn effective_radii_4(border_radius: f32, corner_radii: [f32; 4]) -> [f32; 4] {
     if corner_radii == [0.0; 4] && border_radius > 0.0 {
-        let clamped = if border_radius.is_nan() {
+        let clamped = if !border_radius.is_finite() {
             0.0
         } else {
             border_radius.clamp(0.0, 1.0e6)
         };
         [clamped; 4]
     } else {
-        corner_radii.map(|r| if r.is_nan() { 0.0 } else { r.clamp(0.0, 1.0e6) })
+        corner_radii.map(|r| {
+            if !r.is_finite() {
+                0.0
+            } else {
+                r.clamp(0.0, 1.0e6)
+            }
+        })
     }
 }
 
 /// Applies W3C CSS Backgrounds & Borders §5.5 proportional corner-overlap normalization.
 #[inline]
 pub(crate) fn normalize_radii_4(w: f32, h: f32, radii: [f32; 4]) -> [f32; 4] {
-    let r = radii.map(|v| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0e6) });
-    if w <= 0.0 || h <= 0.0 {
+    let r = radii.map(|v| {
+        if !v.is_finite() {
+            0.0
+        } else {
+            v.clamp(0.0, 1.0e6)
+        }
+    });
+    if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
         return [0.0; 4];
     }
     let f = [

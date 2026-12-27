@@ -18,6 +18,49 @@ pub(crate) struct HoistedClipWrap {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) struct HoistedClipStack {
+    items: [Option<HoistedClipWrap>; 4],
+    len: u8,
+}
+
+impl HoistedClipStack {
+    pub(crate) const EMPTY: Self = Self {
+        items: [None; 4],
+        len: 0,
+    };
+
+    #[inline]
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    pub(crate) const fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, wrap: HoistedClipWrap) {
+        let idx = self.len as usize;
+        if idx < self.items.len() {
+            self.items[idx] = Some(wrap);
+            self.len += 1;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn with_pushed(mut self, wrap: HoistedClipWrap) -> Self {
+        self.push(wrap);
+        self
+    }
+
+    #[inline]
+    pub(crate) fn iter_outer_to_inner(&self) -> impl Iterator<Item = HoistedClipWrap> + '_ {
+        self.items[..self.len as usize].iter().copied().flatten()
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct SceneFastFlags {
     pub(crate) any_top_layer: bool,
     pub(crate) any_neg_z: bool,
@@ -34,7 +77,7 @@ impl SceneFastFlags {
 pub(crate) struct StackEnv {
     pub(crate) scroll: (f32, f32),
     pub(crate) clip: ClipState,
-    pub(crate) hoisted_clip: Option<HoistedClipWrap>,
+    pub(crate) hoisted_clip: HoistedClipStack,
     pub(crate) affine: Affine2,
     pub(crate) opacity: f32,
     pub(crate) inherited_color: Option<Color>,
@@ -49,7 +92,7 @@ impl StackEnv {
         Self {
             scroll,
             clip: ClipState::NONE,
-            hoisted_clip: None,
+            hoisted_clip: HoistedClipStack::EMPTY,
             affine,
             opacity: 1.0,
             inherited_color: None,

@@ -1,7 +1,7 @@
 //! Front-facing 3D axis spines, tick marks, labels, and outward alignment helpers.
 
 use super::Chart3dView;
-use crate::chart3d_data::{Camera3d, Chart3dSpec};
+use crate::chart3d_model::{Camera3d, Chart3dSpec};
 use crate::ids::ScaleKind;
 use crate::render_3d_chrome::{Axis3dMeta, DeferredText3d};
 use crate::scale::{format_tick_value, generate_ticks, nice_tick_step, Domain};
@@ -134,7 +134,7 @@ fn draw_floor_axis_ticks(
             mid[0] + out[0] * 32.0
         }
         .clamp(12.0, (size.width - 88.0).max(16.0));
-        let title_y = (mid[1] + out[1] * 26.0 - 4.0).clamp(14.0, size.height - 14.0);
+        let title_y = (mid[1] + out[1] * 26.0 - 4.0).clamp(14.0, (size.height - 14.0).max(14.0));
         DeferredText3d::push(
             texts,
             title,

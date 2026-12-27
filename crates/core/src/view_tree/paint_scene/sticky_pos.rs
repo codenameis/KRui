@@ -119,38 +119,44 @@ fn clamp_rect_to_sticky_bounds(
     sp: LayoutRect,
     cb: Option<LayoutRect>,
 ) -> LayoutRect {
-    if let Some(top_off) = resolve_inset_opt(inset.top, sp.height) {
-        let min_y = sp.y + top_off;
+    let top_min = resolve_inset_opt(inset.top, sp.height).map(|off| sp.y + off);
+    if let Some(min_y) = top_min {
         if rect.y < min_y {
-            rect.y = match cb {
+            let clamped = match cb {
                 Some(c) => min_y.min((c.y + c.height - rect.height).max(c.y)),
                 None => min_y,
             };
+            rect.y = rect.y.max(clamped);
         }
-    } else if let Some(bot_off) = resolve_inset_opt(inset.bottom, sp.height) {
+    }
+    if let Some(bot_off) = resolve_inset_opt(inset.bottom, sp.height) {
         let max_y = sp.y + sp.height - bot_off - rect.height;
-        if rect.y > max_y {
-            rect.y = match cb {
+        if top_min.is_none_or(|min_y| min_y <= max_y) && rect.y > max_y {
+            let clamped = match cb {
                 Some(c) => max_y.max(c.y),
                 None => max_y,
             };
+            rect.y = rect.y.min(clamped);
         }
     }
-    if let Some(left_off) = resolve_inset_opt(inset.left, sp.width) {
-        let min_x = sp.x + left_off;
+    let left_min = resolve_inset_opt(inset.left, sp.width).map(|off| sp.x + off);
+    if let Some(min_x) = left_min {
         if rect.x < min_x {
-            rect.x = match cb {
+            let clamped = match cb {
                 Some(c) => min_x.min((c.x + c.width - rect.width).max(c.x)),
                 None => min_x,
             };
+            rect.x = rect.x.max(clamped);
         }
-    } else if let Some(right_off) = resolve_inset_opt(inset.right, sp.width) {
+    }
+    if let Some(right_off) = resolve_inset_opt(inset.right, sp.width) {
         let max_x = sp.x + sp.width - right_off - rect.width;
-        if rect.x > max_x {
-            rect.x = match cb {
+        if left_min.is_none_or(|min_x| min_x <= max_x) && rect.x > max_x {
+            let clamped = match cb {
                 Some(c) => max_x.max(c.x),
                 None => max_x,
             };
+            rect.x = rect.x.min(clamped);
         }
     }
     rect

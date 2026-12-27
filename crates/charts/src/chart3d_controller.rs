@@ -1,11 +1,11 @@
 //! Pure-Rust interactive 3D chart controller with zero-relayout orbit, reactive data binding, and 3-layer drawing.
 
-use crate::chart3d_data::{
-    advance_live_wave, Camera3d, CameraPreset3d, Chart3dDataset, Chart3dSpec, ColorMap3d,
-};
 use crate::chart3d_interaction::{
     build_3d_handlers, build_3d_pinch_handler, format_cam_badge, format_idle_3d,
     refresh_hovered_readout, RasterGuard, Refs3d,
+};
+use crate::chart3d_model::{
+    advance_live_wave, Camera3d, CameraPreset3d, Chart3dDataset, Chart3dSpec, ColorMap3d,
 };
 use crate::raster3d::RasterBuffer3d;
 use crate::render_3d::{render_3d_chrome_with_meta, render_3d_data_layer_with_buffer, Chart3dView};
@@ -190,10 +190,12 @@ impl Chart3dController {
             let next_meta = r
                 .spec
                 .with_untracked(|sp| r.dataset.with_untracked(|ds| compute_axis_3d_meta(sp, ds)));
+            let y_bounds = next_meta.y_bounds;
             if r.axis_meta.with_untracked(|prev| *prev != next_meta) {
                 r.axis_meta.set(next_meta);
             }
             r.scene_rev.update(|v| *v = v.wrapping_add(1));
+            refresh_hovered_readout(r, y_bounds);
         });
     }
 
@@ -227,6 +229,7 @@ impl Chart3dController {
         let cam = Camera3d::from_preset(preset);
         self.camera.set(cam);
         self.camera_status.set(format_cam_badge(&cam));
+        self.clear_hover();
     }
 
     /// Updates underlying theme tokens.
@@ -270,18 +273,33 @@ impl Chart3dController {
 
     /// Advances camera yaw without mutating DOM status text (zero relayouts at 120 FPS).
     pub fn tick_orbit(&self, dt_secs: f32) -> bool {
-        if !self.auto_orbit.get_untracked() || self.refs.drag_state.with_untracked(Option::is_some)
+        if !dt_secs.is_finite()
+            || dt_secs <= 0.0
+            || !self.auto_orbit.get_untracked()
+            || self.refs.drag_state.with_untracked(Option::is_some)
         {
             return false;
         }
         self.camera.update(|cam| {
             cam.yaw_deg = (cam.yaw_deg + dt_secs.clamp(0.001, 0.05) * 22.0).rem_euclid(360.0);
         });
+        if self.refs.active_hit.with_untracked(Option::is_some) {
+            let r = self.refs;
+            r.last_hit_key.with_untracked(|c| c.set(0));
+            batch(move || {
+                r.active_hit.set(None);
+                r.tt_vis.set(false);
+                r.tt_op.set(0.0);
+            });
+        }
         true
     }
 
     /// Advances active 3D animations (`auto_orbit` and/or `live_wave`) cleanly for one frame.
     pub fn tick_animation(&self, dt_secs: f32) -> bool {
+        if !dt_secs.is_finite() || dt_secs <= 0.0 {
+            return false;
+        }
         let mut changed = self.tick_orbit(dt_secs);
         if self.live_wave.get_untracked() {
             let phase = (self.wave_phase.get_untracked() + dt_secs.clamp(0.001, 0.05) * 2.6)
@@ -350,6 +368,7 @@ fn run_3d_chrome_overlay_pass(ctx: &mut krui_ui_types::CanvasContext2D, size: Si
 fn run_3d_data_pass(ctx: &mut krui_ui_types::CanvasContext2D, size: Size, r: Refs3d) {
     r.measured.with_untracked(|c| c.set(size));
     let cam = r.camera.get();
+    let scene_rev = r.scene_rev.get();
     r.spec.with(|spec| {
         r.dataset.with(|ds| {
             r.theme.with(|th| {
@@ -369,6 +388,7 @@ fn run_3d_data_pass(ctx: &mut krui_ui_types::CanvasContext2D, size: Size, r: Ref
                                 theme: th,
                             },
                             buf,
+                            scene_rev,
                         );
                     }
                 });

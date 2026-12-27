@@ -33,8 +33,8 @@ pub enum TransformListRef {
     Matrix2d([f32; 6]),
     Interned(u32),
     Ephemeral {
-        slot: u16,
-        gen: u16,
+        slot: u32,
+        gen: u64,
     },
 }
 

@@ -16,6 +16,39 @@ use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+fn build_origin_layers(sheets: &[SheetEntry], unstyled: bool) -> (LayerTable, LayerTable) {
+    let (mut ua_layers, mut author_layers) = (LayerTable::default(), LayerTable::default());
+    for (origin, table) in [
+        (StyleSheetOrigin::UserAgent, &mut ua_layers),
+        (StyleSheetOrigin::Author, &mut author_layers),
+    ] {
+        for sheet in sheets {
+            if sheet.origin != origin || (sheet.is_unstyled_ua && !unstyled) {
+                continue;
+            }
+            for layer in &sheet.parsed.layer_decls {
+                let qualified = qualify_sheet_layer_name(sheet.handle.0, layer);
+                table.declare(&qualified);
+            }
+        }
+        table.finalize();
+    }
+    (ua_layers, author_layers)
+}
+
+fn qualify_sheet_layer_name(sheet_id: u64, raw: &str) -> String {
+    raw.split('.')
+        .map(|seg| {
+            if let Some(seq) = seg.strip_prefix("__anon_") {
+                format!("__anon_s{sheet_id}_{seq}")
+            } else {
+                seg.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
 #[derive(Default)]
 struct RuleBucketSet {
     id_buckets: HashMap<AtomId, Vec<IndexedRule>>,
@@ -85,7 +118,6 @@ impl RuleBucketSet {
 #[derive(Default)]
 pub(crate) struct RuleIndex {
     pub(crate) sheets: Vec<SheetEntry>,
-    pub(crate) layers: LayerTable,
     pub(crate) properties: HashMap<String, PropertyDef>,
     pub(crate) keyframes: Vec<RawKeyframesRule>,
     pub(crate) font_faces: Vec<RawFontFaceRule>,
@@ -100,8 +132,7 @@ pub(crate) struct RuleIndex {
 
 impl RuleIndex {
     /// Rebuilds the active index buckets and metadata from `self.sheets`.
-    pub(crate) fn rebuild(&mut self, atoms: &AtomPool, unstyled: bool) {
-        self.layers = LayerTable::default();
+    pub(crate) fn rebuild(&mut self, atoms: &AtomPool, unstyled: bool, cfg: DeviceConfig) {
         self.properties.clear();
         self.keyframes.clear();
         self.font_faces.clear();
@@ -115,67 +146,25 @@ impl RuleIndex {
         self.flags = SheetFlags::default();
 
         let sheets = std::mem::take(&mut self.sheets);
-        // First register layer order across active sheets (UA before Author).
-        for origin in [StyleSheetOrigin::UserAgent, StyleSheetOrigin::Author] {
-            for sheet in &sheets {
-                if sheet.origin != origin || (sheet.is_unstyled_ua && !unstyled) {
-                    continue;
-                }
-                for layer in &sheet.parsed.layer_decls {
-                    self.layers.declare(layer);
-                }
-            }
-        }
-        self.layers.finalize();
-
+        let (ua_layers, author_layers) = build_origin_layers(&sheets, unstyled);
         let mut source_order = 0_u32;
         let mut rule_id = 0_u32;
         let mut eff_pseudo = [false; 5];
-        for origin in [StyleSheetOrigin::UserAgent, StyleSheetOrigin::Author] {
+        for (origin, table) in [
+            (StyleSheetOrigin::UserAgent, &ua_layers),
+            (StyleSheetOrigin::Author, &author_layers),
+        ] {
             for sheet in &sheets {
                 if sheet.origin != origin || (sheet.is_unstyled_ua && !unstyled) {
                     continue;
                 }
-                self.merge_sheet_metadata(&sheet.parsed);
-                for (selectors, base_block) in &sheet.parsed.rules {
-                    let layer_order = base_block
-                        .layer_name
-                        .as_deref()
-                        .and_then(|name| self.layers.lookup(name));
-                    let mut block = (**base_block).clone();
-                    block.layer_order = layer_order;
-                    block.source_order = source_order;
-                    source_order = source_order.saturating_add(1);
-                    let shared_block = Arc::new(block);
-                    record_scope_deps(&shared_block.scopes, atoms, &mut self.selector_deps);
-
-                    for sel in selectors {
-                        if sel.pseudo_never_matches {
-                            continue;
-                        }
-                        collect_selector_deps(
-                            &crate::selector_parse::SelectorList(smallvec::smallvec![sel.clone()]),
-                            atoms,
-                            &mut self.selector_deps,
-                        );
-                        if let Some(pe) = sel.pseudo_element {
-                            let idx = pseudo_bucket_idx(pe);
-                            eff_pseudo[idx] |=
-                                !matches!(pe, PseudoElementKind::Before | PseudoElementKind::After)
-                                    || shared_block
-                                        .decls
-                                        .iter()
-                                        .any(|d| d.name == "content" || d.name == "all");
-                        }
-                        let item = IndexedRule {
-                            rule_id,
-                            selector: sel.clone(),
-                            block: Arc::clone(&shared_block),
-                        };
-                        rule_id = rule_id.saturating_add(1);
-                        self.insert_rule(item);
-                    }
-                }
+                self.merge_sheet_metadata(&sheet.parsed, cfg);
+                self.index_sheet_rules(
+                    sheet,
+                    table,
+                    atoms,
+                    (&mut source_order, &mut rule_id, &mut eff_pseudo),
+                );
             }
         }
         self.has_effective_pseudo = eff_pseudo;
@@ -183,18 +172,75 @@ impl RuleIndex {
         self.epoch = self.epoch.wrapping_add(1);
     }
 
-    fn merge_sheet_metadata(&mut self, parsed: &ParsedStylesheet) {
+    fn index_sheet_rules(
+        &mut self,
+        sheet: &SheetEntry,
+        table: &LayerTable,
+        atoms: &AtomPool,
+        (source_order, rule_id, eff_pseudo): (&mut u32, &mut u32, &mut [bool; 5]),
+    ) {
+        for (selectors, base_block) in &sheet.parsed.rules {
+            let layer_order = base_block.layer_name.as_deref().and_then(|name| {
+                let qualified = qualify_sheet_layer_name(sheet.handle.0, name);
+                table.lookup(&qualified)
+            });
+            let mut block = (**base_block).clone();
+            block.layer_order = layer_order;
+            block.source_order = *source_order;
+            *source_order = source_order.saturating_add(1);
+            let shared_block = Arc::new(block);
+            record_scope_deps(&shared_block.scopes, atoms, &mut self.selector_deps);
+
+            for sel in selectors {
+                if sel.pseudo_never_matches {
+                    continue;
+                }
+                collect_selector_deps(
+                    &crate::selector_parse::SelectorList(smallvec::smallvec![sel.clone()]),
+                    atoms,
+                    &mut self.selector_deps,
+                );
+                if let Some(pe) = sel.pseudo_element {
+                    let idx = pseudo_bucket_idx(pe);
+                    eff_pseudo[idx] |=
+                        !matches!(pe, PseudoElementKind::Before | PseudoElementKind::After)
+                            || shared_block
+                                .decls
+                                .iter()
+                                .any(|d| d.name == "content" || d.name == "all");
+                }
+                let item = IndexedRule {
+                    rule_id: *rule_id,
+                    selector: sel.clone(),
+                    block: Arc::clone(&shared_block),
+                };
+                *rule_id = rule_id.saturating_add(1);
+                self.insert_rule(item);
+            }
+        }
+    }
+
+    fn merge_sheet_metadata(&mut self, parsed: &ParsedStylesheet, cfg: DeviceConfig) {
         for prop in &parsed.properties {
-            self.properties.insert(prop.name.clone(), prop.clone());
+            if prop.media.iter().all(|m| m.matches(cfg)) {
+                self.properties.insert(prop.name.clone(), prop.clone());
+            }
         }
         for kf in &parsed.keyframes {
+            if !kf.media.iter().all(|m| m.matches(cfg)) {
+                continue;
+            }
             if let Some(pos) = self.keyframes.iter().position(|k| k.name == kf.name) {
                 self.keyframes[pos] = kf.clone();
             } else {
                 self.keyframes.push(kf.clone());
             }
         }
-        self.font_faces.extend(parsed.font_faces.iter().cloned());
+        for ff in &parsed.font_faces {
+            if ff.media.iter().all(|m| m.matches(cfg)) {
+                self.font_faces.push(ff.clone());
+            }
+        }
         self.media_deps.merge(parsed.media_deps);
         self.flags.merge(parsed.flags);
     }
@@ -255,6 +301,17 @@ impl RuleIndex {
                 {
                     return true;
                 }
+            }
+            if sheet
+                .parsed
+                .properties
+                .iter()
+                .flat_map(|p| &p.media)
+                .chain(sheet.parsed.keyframes.iter().flat_map(|k| &k.media))
+                .chain(sheet.parsed.font_faces.iter().flat_map(|f| &f.media))
+                .any(|mq| mq.matches(old_cfg) != mq.matches(new_cfg))
+            {
+                return true;
             }
         }
         false

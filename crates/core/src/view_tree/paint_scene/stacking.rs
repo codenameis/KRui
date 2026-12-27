@@ -10,7 +10,7 @@ mod toplayer;
 
 pub(crate) use super::stacking_env::{
     creates_stacking_context, is_flex_or_grid, is_top_layer_node, node_is_scroll_and_clip,
-    HoistedClipWrap, SceneFastFlags, StackEnv, StackingNodeRole,
+    HoistedClipStack, HoistedClipWrap, SceneFastFlags, StackEnv, StackingNodeRole,
 };
 pub(crate) use hit::hit_test_stacked_scene;
 use toplayer::emit_top_layer_pass;
@@ -27,11 +27,12 @@ use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::{Affine2, CssFilterEffect, DisplayMode, Mat4, PositionMode};
 
 pub(super) fn emit_with_hoisted_clip(
-    wrap: Option<HoistedClipWrap>,
+    stack: HoistedClipStack,
     scene: &mut PaintScene,
     emit: impl FnOnce(&mut PaintScene),
 ) {
-    if let Some(w) = wrap {
+    let mut pushed = 0_usize;
+    for w in stack.iter_outer_to_inner() {
         scene.primitives.push(DrawPrimitive::PushLayer {
             bounds: w.bounds,
             clip: w.outer_clip.rect,
@@ -43,10 +44,11 @@ pub(super) fn emit_with_hoisted_clip(
             opacity: 1.0,
             filter: CssFilterEffect::IDENTITY,
         });
-        emit(scene);
+        pushed += 1;
+    }
+    emit(scene);
+    for _ in 0..pushed {
         scene.primitives.push(DrawPrimitive::PopLayer);
-    } else {
-        emit(scene);
     }
 }
 
@@ -67,7 +69,7 @@ pub(crate) fn emit_stacked_paint_scene(
     let root_env = StackEnv {
         scroll: (0.0, 0.0),
         clip: ClipState::NONE,
-        hoisted_clip: None,
+        hoisted_clip: HoistedClipStack::EMPTY,
         affine: Affine2::IDENTITY,
         opacity: 1.0,
         inherited_color: None,
@@ -115,8 +117,9 @@ fn sc_has_negative_z_descendant(inner: &ViewTreeInner, parent_id: NodeId, is_fg:
         if l.has_z_index && l.z_index < 0 && (l.position != PositionMode::Static || is_fg) {
             return true;
         }
+        let eff_paint = inner.active_transition_paint(cid, n.style.paint);
         let stops_here = matches!(l.position, PositionMode::Fixed | PositionMode::Sticky)
-            || creates_stacking_context(n, &n.style.paint, StackingNodeRole::for_child(is_fg));
+            || creates_stacking_context(n, &eff_paint, StackingNodeRole::for_child(is_fg));
         if !stops_here
             && !n.children.is_empty()
             && !crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, cid)
@@ -325,7 +328,7 @@ fn emit_sc_clipped_body(
     let child_env = StackEnv {
         scroll: next_scroll,
         clip: next_clip,
-        hoisted_clip: None,
+        hoisted_clip: HoistedClipStack::EMPTY,
         affine: frame.effective_transform,
         opacity: frame.effective_opacity,
         inherited_color: frame.next_inherited_text_color,
@@ -353,7 +356,15 @@ fn emit_sc_clipped_body(
     }
     if is_scroll {
         crate::view_tree::paint_scene::slot_patch::record_scroll_slot_and_thumb(
-            inner, frame, next_clip, local_clip, start_len, scene,
+            inner,
+            frame,
+            crate::view_tree::paint_scene::slot_patch::ScrollSlotCapture {
+                child_clip: next_clip,
+                local_clip,
+                prim_start: start_len,
+                in_layer_or_perspective: env.in_layer_or_perspective || env.parent_3d.is_some(),
+            },
+            scene,
         );
     }
     !is_scroll && local_clip.is_none() && !has_neg_z

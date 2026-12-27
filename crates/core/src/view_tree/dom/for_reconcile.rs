@@ -135,7 +135,7 @@ impl ViewTree {
             });
         });
 
-        self.inner.borrow_mut().push_effect(anchor_id, effect);
+        self.attach_effect(anchor_id, effect);
         anchor_id
     }
 
@@ -224,7 +224,7 @@ impl ViewTree {
             });
         });
 
-        self.inner.borrow_mut().push_effect(anchor_id, effect);
+        self.attach_effect(anchor_id, effect);
         anchor_id
     }
 }

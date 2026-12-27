@@ -18,8 +18,10 @@ struct PendingFrame {
 struct SharedState {
     pending: Option<PendingFrame>,
     uncommitted_rects: Vec<DamageRect>,
+    uncommitted_fb: Option<(u32, u32)>,
     recycled_rgba: Vec<u8>,
     last_completed_seq: u64,
+    last_attempted_seq: u64,
     last_flush_us: u64,
     total_commits: u64,
     last_error: Option<String>,
@@ -54,8 +56,10 @@ impl FlushWorker {
             Mutex::new(SharedState {
                 pending: None,
                 uncommitted_rects: Vec::new(),
+                uncommitted_fb: None,
                 recycled_rgba: Vec::new(),
                 last_completed_seq: 0,
+                last_attempted_seq: 0,
                 last_flush_us: 0,
                 total_commits: 0,
                 last_error: None,
@@ -85,24 +89,34 @@ impl FlushWorker {
         fb_h: u32,
         commits: &[DamageRect],
     ) -> u64 {
-        if commits.is_empty() {
+        if commits.is_empty() || fb_w == 0 || fb_h == 0 {
+            return 0;
+        }
+        let (lock, cvar) = &*self.shared;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.shutdown {
             return 0;
         }
         self.next_seq += 1;
         let seq = self.next_seq;
-        let (lock, cvar) = &*self.shared;
-        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let prev_uncommitted_fb = guard.uncommitted_fb.take();
+        let uncommitted_mismatch = prev_uncommitted_fb.is_some_and(|sz| sz != (fb_w, fb_h));
         let mut buf = if let Some(prev) = guard.pending.take() {
-            let mut combined = std::mem::take(&mut guard.uncommitted_rects);
-            combined.extend(prev.commits);
-            combined.extend_from_slice(commits);
-            let merged = crate::commit_planner::plan_dirtyfb_commits(
-                &combined,
-                fb_w,
-                fb_h,
-                crate::commit_planner::UNION_BLOAT_SPLIT_RATIO_X10,
-            )
-            .commits;
+            let merged = if prev.fb_w != fb_w || prev.fb_h != fb_h || uncommitted_mismatch {
+                guard.uncommitted_rects.clear();
+                vec![DamageRect::new(0, 0, fb_w, fb_h)]
+            } else {
+                let mut combined = std::mem::take(&mut guard.uncommitted_rects);
+                combined.extend(prev.commits);
+                combined.extend_from_slice(commits);
+                crate::commit_planner::plan_dirtyfb_commits(
+                    &combined,
+                    fb_w,
+                    fb_h,
+                    crate::commit_planner::UNION_BLOAT_SPLIT_RATIO_X10,
+                )
+                .commits
+            };
             let mut reusable = prev.rgba8;
             reusable.clear();
             reusable.extend_from_slice(rgba8);
@@ -118,26 +132,30 @@ impl FlushWorker {
         } else {
             std::mem::take(&mut guard.recycled_rgba)
         };
-        let mut combined = std::mem::take(&mut guard.uncommitted_rects);
-        combined.extend_from_slice(commits);
+        let normalized = resolve_fresh_commits(
+            &mut guard.uncommitted_rects,
+            commits,
+            (fb_w, fb_h),
+            uncommitted_mismatch,
+        );
         buf.clear();
         buf.extend_from_slice(rgba8);
         guard.pending = Some(PendingFrame {
             fb_w,
             fb_h,
             rgba8: buf,
-            commits: combined,
+            commits: normalized,
             seq,
         });
         cvar.notify_one();
         seq
     }
 
-    /// Waits until all queued frames up to `target_seq` have finished flushing.
+    /// Waits until all queued frames up to `target_seq` have been attempted on the worker.
     pub fn wait_until_flushed(&self, target_seq: u64) -> FlushWorkerStats {
         let (lock, cvar) = &*self.shared;
         let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        while guard.last_completed_seq < target_seq && !guard.shutdown {
+        while guard.last_attempted_seq < target_seq && !guard.shutdown {
             guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
         }
         FlushWorkerStats {
@@ -145,6 +163,27 @@ impl FlushWorker {
             total_commits: guard.total_commits,
             last_flush_us: guard.last_flush_us,
         }
+    }
+
+    /// Waits until `target_seq` is attempted, returning `Err` if the sink failed or shut down.
+    pub fn try_wait_until_flushed(&self, target_seq: u64) -> Result<FlushWorkerStats, String> {
+        let (lock, cvar) = &*self.shared;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while guard.last_attempted_seq < target_seq && !guard.shutdown {
+            guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+        if guard.last_completed_seq < target_seq {
+            let msg = guard
+                .last_error
+                .clone()
+                .unwrap_or_else(|| "flush worker shut down before completing frame".to_string());
+            return Err(msg);
+        }
+        Ok(FlushWorkerStats {
+            completed_seq: guard.last_completed_seq,
+            total_commits: guard.total_commits,
+            last_flush_us: guard.last_flush_us,
+        })
     }
 
     /// Returns the most recent sink error, if any occurred on the background thread.
@@ -201,41 +240,122 @@ fn run_worker_loop<S: DrmPresentSink>(
         };
         let Some(frame) = frame else { continue };
         let start = Instant::now();
-        let mut ok_commits = 0_u64;
-        let mut failed: Option<(usize, String)> = None;
-        for (idx, rect) in frame.commits.iter().enumerate() {
-            let written = encode_damage_rect(
-                &frame.rgba8,
-                frame.fb_w,
-                frame.fb_h,
-                *rect,
-                format,
-                &mut scratch,
-            );
-            if let Err(err) = sink.commit_damage(*rect, format, &scratch[..written]) {
-                failed = Some((idx, err));
-                break;
-            }
-            ok_commits += 1;
-        }
+        let (ok_commits, failed) = flush_frame_commits(&frame, sink, format, &mut scratch);
         let elapsed_us = start.elapsed().as_micros() as u64;
         let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         guard.recycled_rgba = frame.rgba8;
         guard.last_flush_us = elapsed_us;
         guard.total_commits = guard.total_commits.saturating_add(ok_commits);
+        guard.last_attempted_seq = guard.last_attempted_seq.max(frame.seq);
         if let Some((idx, err)) = failed {
-            let remaining = &frame.commits[idx..];
-            if let Some(next) = guard.pending.as_mut() {
-                next.commits.splice(0..0, remaining.iter().copied());
-            } else {
-                guard.uncommitted_rects.extend_from_slice(remaining);
-            }
-            guard.last_error = Some(err);
-        } else {
+            record_flush_failure(
+                &mut guard,
+                &frame.commits[idx..],
+                (frame.fb_w, frame.fb_h),
+                err,
+            );
+        } else if ok_commits > 0 || guard.last_error.is_none() {
+            guard.last_error = None;
             guard.last_completed_seq = guard.last_completed_seq.max(frame.seq);
         }
         cvar.notify_all();
     }
+}
+
+fn flush_frame_commits<S: DrmPresentSink>(
+    frame: &PendingFrame,
+    sink: &mut S,
+    format: DrmPixelFormat,
+    scratch: &mut Vec<u8>,
+) -> (u64, Option<(usize, String)>) {
+    let expected = (frame.fb_w as usize)
+        .checked_mul(frame.fb_h as usize)
+        .and_then(|px| px.checked_mul(4));
+    if expected.is_none_or(|len| frame.rgba8.len() < len) {
+        return (0, Some((0, "truncated or overflowing framebuffer".into())));
+    }
+    let mut ok_commits = 0_u64;
+    for (idx, rect) in frame.commits.iter().enumerate() {
+        let written =
+            encode_damage_rect(&frame.rgba8, frame.fb_w, frame.fb_h, *rect, format, scratch);
+        if written == 0 && !rect.clamp_to(frame.fb_w, frame.fb_h).is_empty() {
+            return (ok_commits, Some((idx, "empty encoded damage rect".into())));
+        }
+        if let Err(err) = sink.commit_damage(*rect, format, &scratch[..written]) {
+            return (ok_commits, Some((idx, err)));
+        }
+        ok_commits += 1;
+    }
+    (ok_commits, None)
+}
+
+fn resolve_fresh_commits(
+    uncommitted: &mut Vec<DamageRect>,
+    incoming: &[DamageRect],
+    fb_size: (u32, u32),
+    mismatch: bool,
+) -> Vec<DamageRect> {
+    if mismatch {
+        uncommitted.clear();
+        return vec![DamageRect::new(0, 0, fb_size.0, fb_size.1)];
+    }
+    let mut combined = std::mem::take(uncommitted);
+    combined.extend_from_slice(incoming);
+    let mut clamped: Vec<DamageRect> = combined
+        .into_iter()
+        .map(|r| r.clamp_to(fb_size.0, fb_size.1))
+        .filter(|r| !r.is_empty())
+        .collect();
+    if clamped.len() > crate::commit_planner::MAX_DIRTYFB_CLUSTERS {
+        clamped = crate::commit_planner::plan_dirtyfb_commits(
+            &clamped,
+            fb_size.0,
+            fb_size.1,
+            crate::commit_planner::UNION_BLOAT_SPLIT_RATIO_X10,
+        )
+        .commits;
+    }
+    clamped
+}
+
+fn record_flush_failure(
+    guard: &mut SharedState,
+    remaining: &[DamageRect],
+    (fb_w, fb_h): (u32, u32),
+    err: String,
+) {
+    if let Some(next) = guard.pending.as_mut() {
+        if next.fb_w != fb_w || next.fb_h != fb_h {
+            next.commits = vec![DamageRect::new(0, 0, next.fb_w, next.fb_h)];
+        } else {
+            let mut combined = remaining.to_vec();
+            combined.append(&mut next.commits);
+            next.commits = crate::commit_planner::plan_dirtyfb_commits(
+                &combined,
+                next.fb_w,
+                next.fb_h,
+                crate::commit_planner::UNION_BLOAT_SPLIT_RATIO_X10,
+            )
+            .commits;
+        }
+    } else {
+        let mismatch = guard.uncommitted_fb.is_some_and(|sz| sz != (fb_w, fb_h));
+        guard.uncommitted_rects = if mismatch {
+            vec![DamageRect::new(0, 0, fb_w, fb_h)]
+        } else {
+            let mut combined = std::mem::take(&mut guard.uncommitted_rects);
+            combined.extend_from_slice(remaining);
+            crate::commit_planner::plan_dirtyfb_commits(
+                &combined,
+                fb_w,
+                fb_h,
+                crate::commit_planner::UNION_BLOAT_SPLIT_RATIO_X10,
+            )
+            .commits
+        };
+        guard.uncommitted_fb = Some((fb_w, fb_h));
+    }
+    guard.last_error = Some(err);
 }
 
 #[cfg(test)]
@@ -267,6 +387,24 @@ mod tests {
                 .push(rect);
             Ok(())
         }
+    }
+
+    #[test]
+    fn truncated_framebuffer_fails_without_committing_empty_payload() {
+        let committed = Arc::new(Mutex::new(Vec::new()));
+        let (fail_tx, _fail_rx) = mpsc::sync_channel(1);
+        let sink = FailSecondSink {
+            calls: 0,
+            committed: Arc::clone(&committed),
+            fail_tx,
+        };
+        let mut worker = FlushWorker::spawn(sink, DrmPixelFormat::Rgb565).expect("spawn worker");
+        let seq = worker.submit_frame(&[0_u8; 4], 4, 4, &[DamageRect::new(0, 0, 2, 2)]);
+        assert!(worker.try_wait_until_flushed(seq).is_err());
+        assert!(committed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty());
     }
 
     #[test]
@@ -303,5 +441,258 @@ mod tests {
         assert_eq!(stats.completed_seq, 2);
         let done = committed.lock().unwrap_or_else(|e| e.into_inner()).clone();
         assert_eq!(done, vec![r_a, r_b, r_c]);
+    }
+
+    struct AlwaysFailSink;
+
+    impl DrmPresentSink for AlwaysFailSink {
+        fn commit_damage(
+            &mut self,
+            _rect: DamageRect,
+            _format: DrmPixelFormat,
+            _encoded_rect_bytes: &[u8],
+        ) -> Result<(), String> {
+            Err("device disconnected".into())
+        }
+    }
+
+    #[test]
+    fn persistent_sink_error_wakes_waiters_and_bounds_uncommitted_rects() {
+        let mut worker =
+            FlushWorker::spawn(AlwaysFailSink, DrmPixelFormat::Rgb565).expect("spawn worker");
+        let fb = vec![0_u8; 32 * 32 * 4];
+        let mut last_seq = 0;
+        for i in 0..8_u32 {
+            let r = DamageRect::new((i * 2) % 24, 0, 4, 4);
+            last_seq = worker.submit_frame(&fb, 32, 32, &[r]);
+            assert!(worker.try_wait_until_flushed(last_seq).is_err());
+        }
+        let stats = worker.wait_until_flushed(last_seq);
+        assert_eq!(stats.completed_seq, 0);
+        let len = worker
+            .shared
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .uncommitted_rects
+            .len();
+        assert!(len <= 4, "expected bounded uncommitted_rects, got {len}");
+    }
+
+    struct FlakyRecoverSink {
+        should_fail: bool,
+    }
+
+    impl DrmPresentSink for FlakyRecoverSink {
+        fn commit_damage(
+            &mut self,
+            _rect: DamageRect,
+            _format: DrmPixelFormat,
+            _encoded_rect_bytes: &[u8],
+        ) -> Result<(), String> {
+            if self.should_fail {
+                self.should_fail = false;
+                Err("transient".into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    struct PanicSink;
+
+    impl DrmPresentSink for PanicSink {
+        fn commit_damage(
+            &mut self,
+            _rect: DamageRect,
+            _format: DrmPixelFormat,
+            _encoded_rect_bytes: &[u8],
+        ) -> Result<(), String> {
+            panic!("simulated sink panic");
+        }
+    }
+
+    #[test]
+    fn non_adjacent_1x1_failures_cap_clusters_and_recovery_clears_error() {
+        let mut worker =
+            FlushWorker::spawn(AlwaysFailSink, DrmPixelFormat::Rgb565).expect("spawn worker");
+        let fb = vec![0_u8; 128 * 128 * 4];
+        for i in 0..40_u32 {
+            let x = (i * 8) % 120;
+            let y = ((i * 8) / 120) * 8;
+            let seq = worker.submit_frame(&fb, 128, 128, &[DamageRect::new(x, y, 1, 1)]);
+            assert!(worker.try_wait_until_flushed(seq).is_err());
+        }
+        let len = worker
+            .shared
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .uncommitted_rects
+            .len();
+        assert!(
+            len <= crate::commit_planner::MAX_DIRTYFB_CLUSTERS,
+            "uncommitted_rects exceeded cap: {len}"
+        );
+
+        let mut flaky = FlushWorker::spawn(
+            FlakyRecoverSink { should_fail: true },
+            DrmPixelFormat::Rgb565,
+        )
+        .expect("spawn flaky");
+        let s1 = flaky.submit_frame(&fb, 128, 128, &[DamageRect::new(0, 0, 2, 2)]);
+        assert!(flaky.try_wait_until_flushed(s1).is_err());
+        assert!(flaky.last_error().is_some());
+        let s2 = flaky.submit_frame(&fb, 128, 128, &[DamageRect::new(0, 0, 2, 2)]);
+        assert!(flaky.try_wait_until_flushed(s2).is_ok());
+        assert_eq!(flaky.last_error(), None);
+    }
+
+    #[test]
+    fn panicked_worker_rejects_subsequent_submissions() {
+        let mut worker = FlushWorker::spawn(PanicSink, DrmPixelFormat::Rgb565).expect("spawn");
+        let fb = vec![0_u8; 16 * 16 * 4];
+        let seq = worker.submit_frame(&fb, 16, 16, &[DamageRect::new(0, 0, 2, 2)]);
+        assert!(worker.try_wait_until_flushed(seq).is_err());
+        assert_eq!(
+            worker.submit_frame(&fb, 16, 16, &[DamageRect::new(0, 0, 2, 2)]),
+            0
+        );
+    }
+
+    struct FailOnceRecordingSink {
+        failed: bool,
+        committed: Arc<Mutex<Vec<DamageRect>>>,
+    }
+
+    impl DrmPresentSink for FailOnceRecordingSink {
+        fn commit_damage(
+            &mut self,
+            rect: DamageRect,
+            _format: DrmPixelFormat,
+            _encoded_rect_bytes: &[u8],
+        ) -> Result<(), String> {
+            if !self.failed {
+                self.failed = true;
+                return Err("transient".into());
+            }
+            self.committed
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(rect);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn uncommitted_fb_mismatch_promotes_to_fullscreen_and_normalizes_fresh_enqueue() {
+        let fb_small = vec![0_u8; 64 * 64 * 4];
+        let fb_big = vec![0_u8; 96 * 80 * 4];
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let mut worker = FlushWorker::spawn(
+            FailOnceRecordingSink {
+                failed: false,
+                committed: Arc::clone(&recorded),
+            },
+            DrmPixelFormat::Rgb565,
+        )
+        .expect("spawn");
+        let s_a = worker.submit_frame(&fb_small, 64, 64, &[DamageRect::new(4, 4, 8, 8)]);
+        assert!(worker.try_wait_until_flushed(s_a).is_err());
+        assert_eq!(
+            worker
+                .shared
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .uncommitted_fb,
+            Some((64, 64))
+        );
+
+        let s_b = worker.submit_frame(&fb_big, 96, 80, &[DamageRect::new(0, 0, 4, 4)]);
+        assert!(worker.try_wait_until_flushed(s_b).is_ok());
+        assert_eq!(
+            *recorded.lock().unwrap_or_else(|e| e.into_inner()),
+            vec![DamageRect::new(0, 0, 96, 80)]
+        );
+
+        recorded.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let fb_norm = vec![0_u8; 128 * 128 * 4];
+        let burst: Vec<DamageRect> = (0..(crate::commit_planner::MAX_DIRTYFB_CLUSTERS + 4))
+            .map(|i| {
+                let idx = i as u32;
+                let x = (idx * 16) % 112;
+                let y = ((idx * 16) / 112) * 16;
+                DamageRect::new(x, y, 2, 2)
+            })
+            .collect();
+        let s_c = worker.submit_frame(&fb_norm, 128, 128, &burst);
+        assert!(worker.try_wait_until_flushed(s_c).is_ok());
+        let burst_len = recorded.lock().unwrap_or_else(|e| e.into_inner()).len();
+        assert!(
+            burst_len > 0 && burst_len <= crate::commit_planner::MAX_DIRTYFB_CLUSTERS,
+            "fresh oversized batch not bounded: {burst_len}"
+        );
+
+        let mut guard = worker.shared.0.lock().unwrap_or_else(|e| e.into_inner());
+        let promoted = DamageRect::new(0, 0, 96, 80);
+        guard.uncommitted_fb = Some((64, 64));
+        guard.uncommitted_rects = vec![DamageRect::new(4, 4, 8, 8)];
+        record_flush_failure(
+            &mut guard,
+            &[DamageRect::new(0, 0, 4, 4)],
+            (96, 80),
+            "boom".to_string(),
+        );
+        assert_eq!(guard.uncommitted_rects, vec![promoted]);
+        assert_eq!(guard.uncommitted_fb, Some((96, 80)));
+    }
+
+    #[test]
+    fn zero_size_and_oob_only_frames_do_not_clear_sink_error() {
+        struct FailOnceSink {
+            fail_first: bool,
+            commits: usize,
+        }
+        impl DrmPresentSink for FailOnceSink {
+            fn commit_damage(
+                &mut self,
+                _r: DamageRect,
+                _f: DrmPixelFormat,
+                _p: &[u8],
+            ) -> Result<(), String> {
+                self.commits += 1;
+                if self.fail_first {
+                    self.fail_first = false;
+                    return Err("io fail".into());
+                }
+                Ok(())
+            }
+        }
+        let mut worker = FlushWorker::spawn(
+            FailOnceSink {
+                fail_first: true,
+                commits: 0,
+            },
+            DrmPixelFormat::Xrgb8888,
+        )
+        .expect("spawn");
+        let fb = vec![0_u8; 32 * 32 * 4];
+        assert_eq!(
+            worker.submit_frame(&[], 0, 0, &[DamageRect::new(0, 0, 4, 4)]),
+            0
+        );
+        let s1 = worker.submit_frame(&fb, 32, 32, &[DamageRect::new(0, 0, 4, 4)]);
+        assert!(worker.try_wait_until_flushed(s1).is_err());
+        worker
+            .shared
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .uncommitted_rects
+            .clear();
+        let s2 = worker.submit_frame(&fb, 32, 32, &[DamageRect::new(100, 100, 4, 4)]);
+        let _ = worker.wait_until_flushed(s2);
+        assert!(worker.last_error().is_some());
     }
 }

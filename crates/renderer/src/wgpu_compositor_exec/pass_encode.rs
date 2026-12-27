@@ -67,7 +67,9 @@ fn encode_pass_draw_item<'a>(
     let ((vw, vh), pass_scissor) = (pass.vp_size, pass.pass_scissor);
     match item {
         PassDrawItem::LeanBatch { range } => {
-            let [sx, sy, sw, sh] = pass_scissor.unwrap_or([0, 0, vw, vh]);
+            let Some([sx, sy, sw, sh]) = clamp_scissor(pass_scissor, vw, vh) else {
+                return;
+            };
             rpass.set_pipeline(&pipes.lean_pipeline);
             rpass.set_bind_group(0, atlas_bg, &[]);
             rpass.set_bind_group(1, &res.frame_uniform_bg, &[]);
@@ -79,7 +81,9 @@ fn encode_pass_draw_item<'a>(
             let Some(sdf_buf) = res.sdf_buf.as_ref() else {
                 return;
             };
-            let [sx, sy, sw, sh] = pass_scissor.unwrap_or([0, 0, vw, vh]);
+            let Some([sx, sy, sw, sh]) = clamp_scissor(pass_scissor, vw, vh) else {
+                return;
+            };
             let aux_bg = resolve_aux_bg(res, ctx, *aux);
             let pipe =
                 pipes.effects_pipeline(ctx.device(), ctx.effects_shader(), ctx.pipeline_layout());
@@ -99,9 +103,13 @@ fn encode_pass_draw_item<'a>(
             else {
                 return;
             };
-            let Some([sx, sy, sw, sh]) =
-                intersect_scissors(clamp_scissor(*scissor, vw, vh), pass_scissor)
-            else {
+            let Some(root_clip) = clamp_scissor(pass_scissor, vw, vh) else {
+                return;
+            };
+            let Some(item_clip) = clamp_scissor(*scissor, vw, vh) else {
+                return;
+            };
+            let Some([sx, sy, sw, sh]) = intersect_scissors(item_clip, root_clip) else {
                 return;
             };
             let canvas_pipe =
@@ -134,7 +142,7 @@ pub(super) fn resolve_aux_bg<'a>(
     }
 }
 
-fn clamp_scissor(scissor: Option<[u32; 4]>, vw: u32, vh: u32) -> Option<[u32; 4]> {
+pub(crate) fn clamp_scissor(scissor: Option<[u32; 4]>, vw: u32, vh: u32) -> Option<[u32; 4]> {
     let [sx, sy, sw, sh] = scissor.unwrap_or([0, 0, vw, vh]);
     if vw == 0 || vh == 0 || sx >= vw || sy >= vh || sw == 0 || sh == 0 {
         return None;
@@ -144,11 +152,7 @@ fn clamp_scissor(scissor: Option<[u32; 4]>, vw: u32, vh: u32) -> Option<[u32; 4]
     (w > 0 && h > 0).then_some([sx, sy, w, h])
 }
 
-fn intersect_scissors(a: Option<[u32; 4]>, b: Option<[u32; 4]>) -> Option<[u32; 4]> {
-    let a = a?;
-    let Some(b) = b else {
-        return Some(a);
-    };
+fn intersect_scissors(a: [u32; 4], b: [u32; 4]) -> Option<[u32; 4]> {
     let x0 = a[0].max(b[0]);
     let y0 = a[1].max(b[1]);
     let x1 = a[0].saturating_add(a[2]).min(b[0].saturating_add(b[2]));
@@ -184,7 +188,7 @@ pub(super) fn premul_clear_color(c: Color, target_is_srgb: bool) -> wgpu::Color 
 
 #[cfg(test)]
 mod tests {
-    use super::clamp_scissor;
+    use super::{clamp_scissor, intersect_scissors};
 
     #[test]
     fn clamp_scissor_rejects_out_of_bounds_and_clamps_partial() {
@@ -196,5 +200,11 @@ mod tests {
         );
         assert_eq!(clamp_scissor(None, 200, 150), Some([0, 0, 200, 150]));
         assert_eq!(clamp_scissor(None, 0, 150), None);
+        assert_eq!(clamp_scissor(Some([200, 0, 10, 10]), 200, 150), None);
+        assert_eq!(intersect_scissors([10, 10, 50, 50], [80, 10, 20, 20]), None);
+        assert_eq!(
+            intersect_scissors([10, 10, 50, 50], [30, 20, 40, 20]),
+            Some([30, 20, 30, 20])
+        );
     }
 }

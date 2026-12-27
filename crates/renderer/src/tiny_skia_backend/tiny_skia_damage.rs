@@ -3,8 +3,10 @@
 use super::tiny_skia_filter::{record_offscreen_prim_bounds, step_layer_op_skia, SkiaLayerState};
 use super::tiny_skia_prim::to_skia_color;
 use super::{render_primitive_skia, SkiaRenderCaches, TinySkiaRenderer};
+use crate::damage_expand::{glyph_batch_bounds, local_box_shadow_pad, transform_padded_bounds_px};
 use crate::RendererBackend;
 use krui_core::{ActiveBackendKind, DrawPrimitive, FrameRenderStats, PaintScene, ScrollShiftHint};
+#[cfg(test)]
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect};
 
@@ -29,14 +31,15 @@ impl TinySkiaRenderer {
         dirty_rects: &[DamageRect],
         scroll_shifts: &[ScrollShiftHint],
     ) -> FrameRenderStats {
-        let scale = scene.scale_factor.clamp(1.0, 4.0);
-        let phys_w = ((scene.width as f32 * scale).round() as u32).max(1);
-        let phys_h = ((scene.height as f32 * scale).round() as u32).max(1);
+        let max_dim = self.limits.max_viewport_dimension.max(1);
+        let scale = crate::radii::sanitize_scale(scene.scale_factor);
+        let phys_w = ((scene.width as f32 * scale).round() as u32).clamp(1, max_dim);
+        let phys_h = ((scene.height as f32 * scale).round() as u32).clamp(1, max_dim);
         let dims_match = self
             .pixmap
             .as_ref()
             .is_some_and(|pm| pm.width() == phys_w && pm.height() == phys_h);
-        if !self.has_rendered || !dims_match {
+        if !self.has_rendered || !dims_match || self.last_clear != Some(scene.clear_color) {
             return self.render_scene(scene);
         }
         if dirty_rects.is_empty() && scroll_shifts.is_empty() {
@@ -56,23 +59,20 @@ impl TinySkiaRenderer {
         if scene_requires_full_redraw(&scene.primitives[..max_cmds]) {
             return self.render_scene(scene);
         }
-        let mut expanded_rects: Vec<DamageRect> = dirty_rects
-            .iter()
-            .map(|r| r.clamp_to(phys_w, phys_h))
-            .filter(|r| !r.is_empty())
-            .collect();
-        crate::damage_expand::expand_damage_rects(
+        let expanded_rects = crate::damage_expand::prepare_expanded_damage_rects(
             &scene.primitives[..max_cmds],
-            &mut expanded_rects,
+            dirty_rects,
             scale,
             (phys_w, phys_h),
         );
-        let fb_area = (phys_w as u64) * (phys_h as u64);
-        let dmg_area: u64 = expanded_rects
-            .iter()
-            .map(|r| r.clamp_to(phys_w, phys_h).area())
-            .sum();
-        if dmg_area.saturating_mul(100) >= fb_area.saturating_mul(FULL_REDRAW_AREA_PCT) {
+        if expanded_rects.is_empty() && !scroll_shifts.is_empty() {
+            return self.render_scene(scene);
+        }
+        if crate::damage_expand::damage_coverage_exceeds_pct(
+            &expanded_rects,
+            (phys_w, phys_h),
+            FULL_REDRAW_AREA_PCT,
+        ) {
             return self.render_scene(scene);
         }
         let shifted = self
@@ -82,30 +82,27 @@ impl TinySkiaRenderer {
         if !shifted {
             return self.render_scene(scene);
         }
-        let (mut total_clamped, mut total_v, mut total_i) = (skipped, 0_usize, 0_usize);
+        let mut budget = DamagedBudget::new(skipped, max_cmds);
         for &raw in &expanded_rects {
             let rect = raw.clamp_to(phys_w, phys_h);
             if rect.is_empty() {
                 continue;
             }
-            let (c, v, i) = self.rasterize_rect_region(
+            self.rasterize_rect_region(
                 &scene.primitives[..max_cmds],
                 rect,
                 scale,
                 scene.clear_color,
+                &mut budget,
             );
-            total_clamped += c;
-            total_v += v;
-            total_i += i;
         }
         self.layer_pool.truncate(4);
         FrameRenderStats {
             backend_kind: ActiveBackendKind::TinySkiaCpuFallback,
-            draw_primitives_submitted: max_cmds
-                .saturating_sub(total_clamped.saturating_sub(skipped)),
-            draw_primitives_clamped: total_clamped,
-            vertices_generated: total_v,
-            indices_generated: total_i,
+            draw_primitives_submitted: budget.submitted,
+            draw_primitives_clamped: budget.clamped,
+            vertices_generated: budget.verts,
+            indices_generated: budget.idx,
         }
     }
 
@@ -115,24 +112,24 @@ impl TinySkiaRenderer {
         rect: DamageRect,
         scale: f32,
         clear_color: Color,
-    ) -> (usize, usize, usize) {
+        budget: &mut DamagedBudget,
+    ) {
         let Some((phys_w, phys_h)) = self.pixmap.as_ref().map(|pm| (pm.width(), pm.height()))
         else {
-            return (0, 0, 0);
+            return;
         };
         let Some(mut scratch_pm) = self.acquire_layer_pixmap(phys_w, phys_h) else {
-            return (0, 0, 0);
+            return;
         };
         clear_pixmap_subrect(&mut scratch_pm, rect, clear_color);
         let vp = (phys_w, phys_h);
         let scale_tx = Affine2::scale(scale, scale);
-        let (clamped, mut verts, mut idx) = (0_usize, 0_usize, 0_usize);
         let mut layer_state = SkiaLayerState::new();
         let Some(mut main_pm) = self.pixmap.replace(scratch_pm) else {
-            return (0, 0, 0);
+            return;
         };
 
-        for prim in primitives {
+        for (prim_idx, prim) in primitives.iter().enumerate() {
             if matches!(
                 prim,
                 DrawPrimitive::PushLayer { .. } | DrawPrimitive::PopLayer
@@ -143,6 +140,15 @@ impl TinySkiaRenderer {
             if !primitive_overlaps_damage(prim, rect, scale) {
                 continue;
             }
+            let Some(charge_now) = try_admit_prim_budget(
+                prim_idx,
+                prim,
+                budget,
+                self.limits.max_vertices_per_frame,
+                self.limits.max_indices_per_frame,
+            ) else {
+                continue;
+            };
             let Some(pm) = self.pixmap.as_mut() else {
                 continue;
             };
@@ -150,6 +156,7 @@ impl TinySkiaRenderer {
                 mask: &mut self.mask_cache,
                 shadow: &mut self.shadow_cache,
                 image: &mut self.image_cache,
+                glyph: &mut self.glyph_cache,
             };
             let (v, i) = render_primitive_skia(
                 pm,
@@ -160,8 +167,12 @@ impl TinySkiaRenderer {
                 layer_state.inline_opacity,
             );
             record_offscreen_prim_bounds(&mut layer_state.stack, prim, scale, vp);
-            verts += v;
-            idx += i;
+            if charge_now {
+                budget.prim_states[prim_idx] = PrimBudgetState::Charged;
+                budget.submitted += 1;
+                budget.verts = budget.verts.saturating_add(v);
+                budget.idx = budget.idx.saturating_add(i);
+            }
         }
         while !layer_state.stack.is_empty() {
             let pop = DrawPrimitive::PopLayer;
@@ -175,15 +186,73 @@ impl TinySkiaRenderer {
         if let Some(buf) = rendered_scratch {
             self.layer_pool.push((buf, Some([0, 0, phys_w, phys_h])));
         }
-        (clamped, verts, idx)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrimBudgetState {
+    Unseen,
+    Charged,
+    Clamped,
+}
+
+struct DamagedBudget {
+    clamped: usize,
+    verts: usize,
+    idx: usize,
+    submitted: usize,
+    prim_states: Vec<PrimBudgetState>,
+}
+
+impl DamagedBudget {
+    fn new(skipped: usize, max_cmds: usize) -> Self {
+        Self {
+            clamped: skipped,
+            verts: 0,
+            idx: 0,
+            submitted: 0,
+            prim_states: vec![PrimBudgetState::Unseen; max_cmds],
+        }
+    }
+}
+
+fn try_admit_prim_budget(
+    prim_idx: usize,
+    prim: &DrawPrimitive,
+    budget: &mut DamagedBudget,
+    max_verts: usize,
+    max_idx: usize,
+) -> Option<bool> {
+    match budget.prim_states[prim_idx] {
+        PrimBudgetState::Charged => Some(false),
+        PrimBudgetState::Clamped => None,
+        PrimBudgetState::Unseen => {
+            let (est_v, est_i) = super::scene_dispatch::estimate_primitive_mesh_cost(prim);
+            if budget.verts.saturating_add(est_v) > max_verts
+                || budget.idx.saturating_add(est_i) > max_idx
+            {
+                budget.prim_states[prim_idx] = PrimBudgetState::Clamped;
+                budget.clamped += 1;
+                None
+            } else {
+                Some(true)
+            }
+        }
     }
 }
 
 fn scene_requires_full_redraw(primitives: &[DrawPrimitive]) -> bool {
     primitives.iter().any(|p| match p {
         DrawPrimitive::StyledBox {
-            backdrop_blur_px, ..
-        } => *backdrop_blur_px > 0.5,
+            backdrop_blur_px,
+            opacity,
+            ..
+        } => {
+            backdrop_blur_px.is_finite()
+                && *backdrop_blur_px > 0.5
+                && opacity.is_finite()
+                && *opacity > 0.0
+        }
         DrawPrimitive::PushLayer {
             filter,
             perspective,
@@ -225,55 +294,18 @@ fn copy_pixmap_subrect(dst: &mut tiny_skia::Pixmap, src: &tiny_skia::Pixmap, rec
     }
 }
 
-fn glyph_batch_bounds(
-    origin_x: f32,
-    origin_y: f32,
-    glyphs: &[krui_text::RasterizedGlyph],
-) -> Option<LayoutRect> {
-    if glyphs.is_empty() {
-        return None;
-    }
-    let (mut min_x, mut min_y, mut max_x, mut max_y) = (
-        f32::INFINITY,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-        f32::NEG_INFINITY,
-    );
-    for g in glyphs.iter() {
-        let (gx, gy) = (origin_x + g.x, origin_y + g.y);
-        min_x = min_x.min(gx);
-        min_y = min_y.min(gy);
-        max_x = max_x.max(gx + g.width as f32);
-        max_y = max_y.max(gy + g.height as f32);
-    }
-    Some(LayoutRect {
-        x: min_x,
-        y: min_y,
-        width: (max_x - min_x).max(0.0),
-        height: (max_y - min_y).max(0.0),
-    })
-}
-
 fn primitive_overlaps_damage(prim: &DrawPrimitive, dmg: DamageRect, scale: f32) -> bool {
-    let (r, tx, pad) = match prim {
+    let vp = (dmg.right().max(1), dmg.bottom().max(1));
+    let (r, tx, local_pad) = match prim {
         DrawPrimitive::StyledBox {
             rect,
             transform,
             box_shadow,
             ..
-        } => {
-            let p = box_shadow
-                .map(|s| {
-                    s.blur_radius.max(0.0) * 2.5
-                        + s.spread_radius.abs()
-                        + s.offset_x.abs().max(s.offset_y.abs())
-                })
-                .unwrap_or(0.0);
-            (*rect, *transform, 2.0 + p)
-        }
+        } => (*rect, *transform, local_box_shadow_pad(*box_shadow)),
         DrawPrimitive::Image {
             rect, transform, ..
-        } => (*rect, *transform, 2.0),
+        } => (*rect, *transform, 0.0),
         DrawPrimitive::TextGlyphs {
             origin_x,
             origin_y,
@@ -284,40 +316,16 @@ fn primitive_overlaps_damage(prim: &DrawPrimitive, dmg: DamageRect, scale: f32) 
             let Some(rect) = glyph_batch_bounds(*origin_x, *origin_y, glyphs) else {
                 return false;
             };
-            (rect, *transform, 2.0)
+            (rect, *transform, 0.0)
         }
         DrawPrimitive::CanvasBatch {
             viewport,
             transform,
             ..
-        } => (*viewport, *transform, 2.0),
+        } => (*viewport, *transform, 0.0),
         DrawPrimitive::PushLayer { .. } | DrawPrimitive::PopLayer => return true,
     };
-    let pts = [
-        tx.transform_point(r.x - pad, r.y - pad),
-        tx.transform_point(r.x + r.width + pad, r.y - pad),
-        tx.transform_point(r.x + r.width + pad, r.y + r.height + pad),
-        tx.transform_point(r.x - pad, r.y + r.height + pad),
-    ];
-    let min_x = (pts.iter().map(|p| p.0).fold(f32::INFINITY, f32::min) * scale)
-        .floor()
-        .max(0.0) as u32;
-    let min_y = (pts.iter().map(|p| p.1).fold(f32::INFINITY, f32::min) * scale)
-        .floor()
-        .max(0.0) as u32;
-    let max_x = (pts.iter().map(|p| p.0).fold(f32::NEG_INFINITY, f32::max) * scale)
-        .ceil()
-        .max(0.0) as u32;
-    let max_y = (pts.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max) * scale)
-        .ceil()
-        .max(0.0) as u32;
-    DamageRect::new(
-        min_x,
-        min_y,
-        max_x.saturating_sub(min_x),
-        max_y.saturating_sub(min_y),
-    )
-    .intersects(dmg)
+    transform_padded_bounds_px(r, local_pad, tx, 2.0, vp, scale).intersects(dmg)
 }
 
 #[derive(Clone, Copy)]
@@ -341,7 +349,7 @@ fn plan_skia_shift(hint: ScrollShiftHint, vw: u32, vh: u32) -> Result<Option<Ski
     let abs_dx = hint.dx_px.unsigned_abs();
     let abs_dy = hint.dy_px.unsigned_abs();
     if abs_dx >= clip.width || abs_dy >= clip.height {
-        return Ok(None);
+        return Err(());
     }
     let (src_x, dst_x) = if hint.dx_px < 0 {
         (clip.x + abs_dx, clip.x)

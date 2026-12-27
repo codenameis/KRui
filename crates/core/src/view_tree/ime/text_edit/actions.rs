@@ -80,6 +80,7 @@ impl ViewTree {
 
     /// Cuts the currently selected text (`Ctrl+X`) from a focused `<input>` widget and returns the cut string.
     pub fn cut_selected_text(&mut self) -> Option<String> {
+        self.flush_stale_blur_commit_if_focus_moved();
         let (cut_str, cb, updated_text) = self.with_focused_input(|ctx| {
             if ctx.node.is_secret() || !ctx.edit.ime_state.preedit.is_empty() {
                 return None;
@@ -107,6 +108,7 @@ impl ViewTree {
 
     /// Inserts committed/pasted text at the current cursor position in the focused `<input>` widget.
     pub fn dispatch_text_input(&mut self, raw_committed: &str) -> bool {
+        self.flush_stale_blur_commit_if_focus_moved();
         let Some((cb, updated_text)) = self.with_focused_input(|ctx| {
             let clean = if ctx.node.role == SemanticRole::MultilineTextInput {
                 sanitize_multiline_text(raw_committed)
@@ -135,6 +137,7 @@ impl ViewTree {
     }
 
     fn delete_grapheme_or_selection(&mut self, backspace: bool) -> bool {
+        self.flush_stale_blur_commit_if_focus_moved();
         let Some((cb, updated_text)) = self.with_focused_input(|ctx| {
             if !ctx.edit.ime_state.preedit.is_empty() {
                 return None;

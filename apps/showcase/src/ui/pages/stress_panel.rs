@@ -1,5 +1,5 @@
 use crate::stress_bench::{
-    format_report_metrics, CssEngineBenchReport, StressBenchService, StressMetricRow, StressTheme,
+    format_report_metrics, StressBenchService, StressMetricRow, StressTheme, UiStressBenchReport,
 };
 use crate::ui::controls::stress_metric_card::StressMetricCard;
 use ui::{Emit, Job, Use, View};
@@ -58,26 +58,26 @@ impl StressPanel {
         let card_count = self.selected_card_count();
         let theme = StressTheme::from_index(self.theme_idx);
         self.status_line = format!(
-            "UI 스트레스 측정 중... ({card_count} Cards · {})",
+            "UI 턴 스트레스 측정 중... ({card_count} Cards · {})",
             theme.label()
         );
         self.benching.run(
-            self.stress_service.run_css_bench(card_count, theme),
+            self.stress_service.run_ui_bench(card_count, theme),
             Self::on_bench_done,
         );
     }
 
-    fn on_bench_done(&mut self, result: Result<CssEngineBenchReport, String>) {
+    fn on_bench_done(&mut self, result: Result<UiStressBenchReport, String>) {
         match result {
             Ok(report) => {
                 self.metrics = format_report_metrics(&report);
                 self.has_metrics = true;
                 self.status_line = format!(
-                    "측정 완료 ({}): {} virtual nodes / {} KB / diag {}",
+                    "측정 완료 ({}): {} nodes / mount {}us / p99 {}us",
                     report.theme.label(),
-                    report.dom_nodes,
-                    report.stylesheet_bytes / 1024,
-                    report.diagnostics_count
+                    report.reconciled_nodes,
+                    report.mount_us,
+                    report.turn_p99_us
                 );
             }
             Err(err) => {

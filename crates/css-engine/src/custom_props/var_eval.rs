@@ -156,11 +156,34 @@ fn collect_all_var_refs(input: &str, out: &mut Vec<String>, depth: usize) {
     }
 }
 
+pub(super) type RegValidationCtx<'a> = (
+    &'a std::collections::HashMap<String, crate::rule_index::PropertyDef>,
+    Option<&'a CustomPropMap>,
+);
+
+struct VarEvalEnv<'a> {
+    props: &'a CustomPropMap,
+    visiting: &'a mut Vec<String>,
+    should_preserve: Option<fn(&str) -> bool>,
+    memo: &'a mut VarMemo,
+    reg_ctx: Option<RegValidationCtx<'a>>,
+}
+
 pub(super) fn eval_custom_prop_entry(
     name: &str,
     snapshot: &CustomPropMap,
     visiting: &mut Vec<String>,
     memo: &mut VarMemo,
+) -> Option<String> {
+    eval_custom_prop_entry_with_reg(name, snapshot, visiting, memo, None)
+}
+
+pub(super) fn eval_custom_prop_entry_with_reg(
+    name: &str,
+    snapshot: &CustomPropMap,
+    visiting: &mut Vec<String>,
+    memo: &mut VarMemo,
+    reg_ctx: Option<RegValidationCtx<'_>>,
 ) -> Option<String> {
     if let Some((cached, _)) = memo.get(name) {
         return cached.clone();
@@ -173,19 +196,29 @@ pub(super) fn eval_custom_prop_entry(
         _ => return None,
     };
     visiting.push(name.to_owned());
-    let (eval_res, rel_depth) = expand_var_string_inner(&raw, snapshot, visiting, 0, None, memo);
-    visiting.pop();
-    match eval_res {
-        VarEval::Value(s) => {
-            memo.insert(name.to_owned(), (Some(s.clone()), rel_depth));
-            Some(s)
+    let mut env = VarEvalEnv {
+        props: snapshot,
+        visiting,
+        should_preserve: None,
+        memo,
+        reg_ctx,
+    };
+    let (eval_res, rel_depth) = expand_var_string_inner(&raw, &mut env, 0);
+    env.visiting.pop();
+    let candidate = match eval_res {
+        VarEval::Value(s) => Some(s),
+        VarEval::Missing | VarEval::Cycle(_) => None,
+        VarEval::LimitExceeded => return None,
+    };
+    let final_val = match env.reg_ctx {
+        Some((registry, parent_ref)) => {
+            super::validate_local_custom_prop(name, candidate, parent_ref, registry)
         }
-        VarEval::Missing | VarEval::Cycle(_) => {
-            memo.insert(name.to_owned(), (None, rel_depth));
-            None
-        }
-        VarEval::LimitExceeded => None,
-    }
+        None => candidate,
+    };
+    env.memo
+        .insert(name.to_owned(), (final_val.clone(), rel_depth));
+    final_val
 }
 
 pub(super) fn expand_var_string(
@@ -196,7 +229,14 @@ pub(super) fn expand_var_string(
     should_preserve: Option<fn(&str) -> bool>,
     memo: &mut VarMemo,
 ) -> Option<String> {
-    match expand_var_string_inner(input, props, visiting, depth, should_preserve, memo).0 {
+    let mut env = VarEvalEnv {
+        props,
+        visiting,
+        should_preserve,
+        memo,
+        reg_ctx: None,
+    };
+    match expand_var_string_inner(input, &mut env, depth).0 {
         VarEval::Value(s) => Some(s),
         VarEval::Missing | VarEval::Cycle(_) | VarEval::LimitExceeded => None,
     }
@@ -204,11 +244,8 @@ pub(super) fn expand_var_string(
 
 fn expand_var_string_inner(
     input: &str,
-    props: &CustomPropMap,
-    visiting: &mut Vec<String>,
+    env: &mut VarEvalEnv<'_>,
     depth: usize,
-    should_preserve: Option<fn(&str) -> bool>,
-    memo: &mut VarMemo,
 ) -> (VarEval, usize) {
     if depth > MAX_VAR_DEPTH || input.len() > MAX_VAR_EXPANSION_BYTES {
         return (VarEval::LimitExceeded, 0);
@@ -236,8 +273,7 @@ fn expand_var_string_inner(
                 return (VarEval::Missing, max_rel);
             };
             let inner = &input[open_paren + 1..close_paren];
-            let (call_res, call_rel) =
-                eval_var_call(inner, props, visiting, depth + 1, should_preserve, memo);
+            let (call_res, call_rel) = eval_var_call(inner, env, depth + 1);
             max_rel = max_rel.max(call_rel.saturating_add(1));
             let expanded = match call_res {
                 VarEval::Value(s) => s,
@@ -266,93 +302,83 @@ fn expand_var_string_inner(
     (VarEval::Value(out), max_rel)
 }
 
-fn eval_var_call(
-    inner: &str,
-    props: &CustomPropMap,
-    visiting: &mut Vec<String>,
-    depth: usize,
-    should_preserve: Option<fn(&str) -> bool>,
-    memo: &mut VarMemo,
-) -> (VarEval, usize) {
+fn eval_var_call(inner: &str, env: &mut VarEvalEnv<'_>, depth: usize) -> (VarEval, usize) {
     let (var_name_raw, fallback_opt) = split_first_comma(inner);
     let var_name_cow = strip_css_comments_trimmed(var_name_raw);
     let var_name = var_name_cow.as_ref();
     if !is_valid_var_name(var_name) {
         return (VarEval::Missing, 0);
     }
-    if should_preserve.is_some_and(|pred| pred(var_name)) {
+    if env.should_preserve.is_some_and(|pred| pred(var_name)) {
         return (VarEval::Value(format!("var({inner})")), 0);
     }
-    if let Some(root_idx) = visiting.iter().position(|v| v == var_name) {
+    if let Some(root_idx) = env.visiting.iter().position(|v| v == var_name) {
         return (VarEval::Cycle(root_idx), 0);
     }
     let mut best_rel = 0_usize;
-    if should_preserve.is_none() {
-        if let Some((cached, rel_depth)) = memo.get(var_name).cloned() {
+    if env.should_preserve.is_none() {
+        if let Some((cached, rel_depth)) = env.memo.get(var_name).cloned() {
             if depth.saturating_add(rel_depth) > MAX_VAR_DEPTH {
                 return (VarEval::LimitExceeded, rel_depth);
             }
             return match cached {
                 Some(s) => (VarEval::Value(s), rel_depth),
                 None => {
-                    let (fb_res, fb_rel) =
-                        eval_fallback(fallback_opt, props, visiting, depth, should_preserve, memo);
+                    let (fb_res, fb_rel) = eval_fallback(fallback_opt, env, depth);
                     (fb_res, rel_depth.max(fb_rel))
                 }
             };
         }
     }
-    if let Some(Some(val)) = props.get(var_name) {
-        let entry_idx = visiting.len();
-        visiting.push(var_name.to_owned());
-        let (eval_res, rel_depth) =
-            expand_var_string_inner(val, props, visiting, depth, should_preserve, memo);
-        visiting.pop();
+    if let Some(Some(val)) = env.props.get(var_name) {
+        let entry_idx = env.visiting.len();
+        env.visiting.push(var_name.to_owned());
+        let (eval_res, rel_depth) = expand_var_string_inner(val, env, depth);
+        env.visiting.pop();
         best_rel = rel_depth;
-        let cached = match &eval_res {
-            VarEval::Value(s) => Some(s.clone()),
+        let cycle_root = match eval_res {
+            VarEval::Cycle(root_idx) if entry_idx > root_idx => Some(root_idx),
+            _ => None,
+        };
+        let is_cycle_propagate = cycle_root.is_some();
+        let raw_cached = match eval_res {
+            VarEval::Value(s) => Some(s),
             VarEval::Missing | VarEval::Cycle(_) => None,
             VarEval::LimitExceeded => return (VarEval::LimitExceeded, rel_depth),
         };
-        if should_preserve.is_none() {
-            memo.insert(var_name.to_owned(), (cached, rel_depth));
-        }
-        match eval_res {
-            VarEval::Value(s) => return (VarEval::Value(s), rel_depth),
-            VarEval::Cycle(root_idx) if entry_idx > root_idx => {
-                return (VarEval::Cycle(root_idx), rel_depth);
+        let validated = match (env.reg_ctx, is_cycle_propagate) {
+            (Some((registry, parent_ref)), false) => {
+                super::validate_local_custom_prop(var_name, raw_cached, parent_ref, registry)
             }
-            VarEval::Cycle(_) | VarEval::Missing | VarEval::LimitExceeded => {}
+            _ => raw_cached,
+        };
+        if env.should_preserve.is_none() && !is_cycle_propagate {
+            env.memo
+                .insert(var_name.to_owned(), (validated.clone(), rel_depth));
+        }
+        if let Some(s) = validated {
+            return (VarEval::Value(s), rel_depth);
+        }
+        if let Some(root_idx) = cycle_root {
+            return (VarEval::Cycle(root_idx), rel_depth);
         }
     }
-    let (fb_res, fb_rel) =
-        eval_fallback(fallback_opt, props, visiting, depth, should_preserve, memo);
+    let (fb_res, fb_rel) = eval_fallback(fallback_opt, env, depth);
     (fb_res, best_rel.max(fb_rel))
 }
 
 fn eval_fallback(
     fallback_opt: Option<&str>,
-    props: &CustomPropMap,
-    visiting: &mut Vec<String>,
+    env: &mut VarEvalEnv<'_>,
     depth: usize,
-    should_preserve: Option<fn(&str) -> bool>,
-    memo: &mut VarMemo,
 ) -> (VarEval, usize) {
     match fallback_opt {
-        Some(fb) => expand_var_string_inner(fb, props, visiting, depth, should_preserve, memo),
+        Some(fb) => expand_var_string_inner(fb, env, depth),
         None => (VarEval::Missing, 0),
     }
 }
 
-pub(crate) fn contains_var_ascii(s: &str) -> bool {
-    let b = s.as_bytes();
-    b.windows(4).any(|w| {
-        w[0].eq_ignore_ascii_case(&b'v')
-            && w[1].eq_ignore_ascii_case(&b'a')
-            && w[2].eq_ignore_ascii_case(&b'r')
-            && w[3] == b'('
-    })
-}
+pub(crate) use crate::css_split::contains_var_ascii;
 
 #[cfg(test)]
 mod tests {

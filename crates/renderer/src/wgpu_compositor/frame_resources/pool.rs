@@ -144,7 +144,7 @@ pub(crate) fn make_record_env<'a>(
         clear_color,
         sf: SurfaceFrameTransform {
             surface_scale,
-            glyph_raster_scale: scene.scale_factor.clamp(1.0, 4.0),
+            glyph_raster_scale: crate::radii::sanitize_scale(scene.scale_factor),
             phys_w: vw as f32,
             phys_h: vh as f32,
         },

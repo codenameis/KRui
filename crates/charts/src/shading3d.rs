@@ -43,6 +43,9 @@ pub(crate) fn srgb_to_linear(v: u8) -> f32 {
 /// Converts a scene-referred linear light value (`0.0..=1.0`) back to 8-bit sRGB.
 #[inline]
 pub(crate) fn linear_to_srgb(x: f32) -> u8 {
+    if !x.is_finite() {
+        return 0;
+    }
     let clamped = x.clamp(0.0, 1.0);
     if clamped <= 0.003_130_8 {
         return (clamped * 3_294.6).round().clamp(0.0, 255.0) as u8;

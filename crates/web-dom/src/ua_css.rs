@@ -187,14 +187,40 @@ pub fn build_ua_stylesheet(include_unstyled: bool) -> String {
     out
 }
 
+fn is_url_token_delimiter(ch: char) -> bool {
+    matches!(ch, '"' | '\'' | ')' | ',' | ';') || ch.is_ascii_whitespace()
+}
+
+/// Replaces `krui://inline/<key>` only when terminated by a CSS URL delimiter or end-of-input.
+pub(crate) fn replace_inline_asset_token(css: &str, key: &str, url: &str) -> String {
+    let token = format!("krui://inline/{key}");
+    if !css.contains(&token) {
+        return css.to_string();
+    }
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(pos) = rest.find(&token) {
+        let after = pos + token.len();
+        let next_ch = rest[after..].chars().next();
+        if next_ch.is_none_or(is_url_token_delimiter) {
+            out.push_str(&rest[..pos]);
+            out.push_str(url);
+        } else {
+            out.push_str(&rest[..after]);
+        }
+        rest = &rest[after..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Rewrites `krui://inline/<key>` URLs inside compiled CSS to browser `blob:` / data URLs.
 pub fn rewrite_inline_asset_urls(css: &str, asset_urls: &HashMap<String, String>) -> String {
+    let mut keys: Vec<(&String, &String)> = asset_urls.iter().collect();
+    keys.sort_by(|(ka, _), (kb, _)| kb.len().cmp(&ka.len()).then_with(|| ka.cmp(kb)));
     let mut result = css.to_string();
-    for (key, url) in asset_urls {
-        let token = format!("krui://inline/{key}");
-        if result.contains(&token) {
-            result = result.replace(&token, url);
-        }
+    for (key, url) in keys {
+        result = replace_inline_asset_token(&result, key, url);
     }
     result
 }

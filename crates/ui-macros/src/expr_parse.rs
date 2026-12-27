@@ -197,14 +197,29 @@ fn read_single_quoted(slice: &str, span: Span) -> syn::Result<(String, usize)> {
             return Ok((out, idx + 1));
         }
         if ch == '\\' {
-            if let Some((_, esc)) = chars.next() {
-                out.push(esc);
-                continue;
-            }
-            return Err(syn::Error::new(
-                span,
-                "unterminated escape in expression string",
-            ));
+            let Some((_, esc)) = chars.next() else {
+                return Err(syn::Error::new(
+                    span,
+                    "unterminated escape in expression string",
+                ));
+            };
+            let mapped = match esc {
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                '0' => '\0',
+                '\\' => '\\',
+                '\'' => '\'',
+                '"' => '"',
+                other => {
+                    return Err(syn::Error::new(
+                        span,
+                        format!("unsupported escape `\\{other}` in expression string"),
+                    ));
+                }
+            };
+            out.push(mapped);
+            continue;
         }
         out.push(ch);
     }
@@ -233,6 +248,12 @@ fn read_number(slice: &str, span: Span) -> syn::Result<(Tok, usize)> {
         let v = lit
             .parse::<f64>()
             .map_err(|_| syn::Error::new(span, format!("invalid float literal `{lit}`")))?;
+        if !v.is_finite() {
+            return Err(syn::Error::new(
+                span,
+                format!("non-finite float literal `{lit}`"),
+            ));
+        }
         Ok((Tok::Float(v), i))
     } else {
         let v = lit
@@ -354,5 +375,17 @@ impl ExprParser<'_> {
                 "invalid primary expression in `.htmlx`",
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_number_rejects_non_finite_float_literal() {
+        let huge = format!("{}.0", "9".repeat(400));
+        let err = read_number(&huge, Span::call_site());
+        assert!(err.is_err(), "expected error on overflowing float literal");
     }
 }

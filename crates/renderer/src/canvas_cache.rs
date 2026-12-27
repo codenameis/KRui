@@ -20,6 +20,8 @@ struct CanvasMeshKey {
     q_transform: [i32; 6],
     q_surface_scale: i32,
     q_opacity: u16,
+    max_verts: usize,
+    max_indices: usize,
 }
 
 /// Geometry and rendering parameters affecting tessellated `CanvasBatch` vertex output.
@@ -248,6 +250,7 @@ fn quantize_f32(v: f32, scale: f32) -> i32 {
 }
 
 fn build_canvas_key(commands_len: usize, spec: CanvasTessellateSpec) -> CanvasMeshKey {
+    let lim = spec.limits.normalized();
     CanvasMeshKey {
         commands_len,
         q_viewport: [
@@ -269,6 +272,12 @@ fn build_canvas_key(commands_len: usize, spec: CanvasTessellateSpec) -> CanvasMe
             quantize_f32(spec.transform.ty, 16.0),
         ],
         q_surface_scale: quantize_f32(spec.surface_scale, 64.0),
-        q_opacity: (spec.opacity.clamp(0.0, 1.0) * 1000.0).round() as u16,
+        q_opacity: if spec.opacity.is_finite() {
+            (spec.opacity.clamp(0.0, 1.0) * 1000.0).round() as u16
+        } else {
+            u16::MAX
+        },
+        max_verts: lim.max_vertices_per_frame,
+        max_indices: lim.max_indices_per_frame,
     }
 }

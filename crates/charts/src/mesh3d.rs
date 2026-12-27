@@ -2,9 +2,8 @@
 
 pub(crate) mod geometry;
 
-use crate::chart3d_data::{Chart3dDataset, Chart3dKind, Chart3dSpec, Surface3dData};
+use crate::chart3d_model::{Chart3dDataset, Chart3dKind, Chart3dSpec, Surface3dData};
 use crate::mesh3d_primitives::{build_bars_into, build_scatter_into};
-use crate::render_3d_pick::dataset_value_bounds;
 use crate::shader3d_wgsl::{Chart3dGpuMesh, Chart3dGpuVertex};
 pub use geometry::Chart3dMeshScratch;
 use geometry::{push_quad_indices, push_quad_verts, push_vert, MeshBuildFlags};
@@ -160,14 +159,9 @@ pub fn rebuild_chart3d_data_into(
 ) {
     let floor = spec.floor_projection.is_visible();
     let topo_key = match dataset {
-        Chart3dDataset::Surface(s) => (Chart3dKind::Surface, s.nx, s.nz, floor),
-        Chart3dDataset::Bar3d(b) => (Chart3dKind::Bar3d, b.rows, b.cols, floor),
-        Chart3dDataset::Scatter3d(sc) => (
-            Chart3dKind::Scatter3d,
-            sc.xs.len().min(sc.ys.len()).min(sc.zs.len()),
-            0,
-            floor,
-        ),
+        Chart3dDataset::Surface(s) => (Chart3dKind::Surface, s.nx(), s.nz(), floor),
+        Chart3dDataset::Bar3d(b) => (Chart3dKind::Bar3d, b.rows(), b.cols(), floor),
+        Chart3dDataset::Scatter3d(sc) => (Chart3dKind::Scatter3d, sc.len(), 0, floor),
     };
     let rebuild_idx = scratch.last_topology != Some(topo_key);
     scratch.last_topology = Some(topo_key);
@@ -196,18 +190,22 @@ fn build_surface_into(
     (v_min, v_max): (f64, f64),
     rebuild_idx: bool,
 ) {
-    if s.nx < 2 || s.nz < 2 {
+    let (nx, nz) = (s.nx(), s.nz());
+    if nx < 2 || nz < 2 {
         return;
     }
     let span = (v_max - v_min).max(1e-9);
-    let total = s.nx * s.nz;
+    let total = nx * nz;
     scratch.heights_buf.resize(total, 0.0);
     for (i, h) in scratch.heights_buf.iter_mut().enumerate() {
-        let val = s.y_values.get(i).copied().unwrap_or(v_min);
-        *h = ((val - v_min) / span).clamp(0.0, 1.0) as f32;
+        let val = s.y_values().get(i).copied().unwrap_or(v_min);
+        *h = if val.is_finite() {
+            ((val - v_min) / span).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
     }
 
-    let (nx, nz) = (s.nx, s.nz);
     let (cw, ch) = ((nx - 1) as f32, (nz - 1) as f32);
     let (dx_w, dz_w) = (1.0 / cw, 1.0 / ch);
     scratch.opaque_verts.reserve(total);
@@ -270,9 +268,7 @@ pub fn build_chart3d_gpu_mesh(
 ) -> Chart3dGpuMesh {
     let mut scratch = Chart3dMeshScratch::default();
     rebuild_chart3d_walls_into(&mut scratch, back_signs);
-    let bounds = spec
-        .y_domain
-        .unwrap_or_else(|| dataset_value_bounds(dataset));
+    let bounds = crate::render_3d_pick::resolve_chart3d_y_bounds(spec, dataset);
     rebuild_chart3d_data_into(&mut scratch, spec, dataset, bounds);
     let mut alpha_verts = bytemuck::cast_slice(&scratch.wall_verts).to_vec();
     let mut alpha_indices = scratch.wall_indices;
@@ -286,5 +282,57 @@ pub fn build_chart3d_gpu_mesh(
         opaque_indices: scratch.opaque_indices,
         alpha_verts,
         alpha_indices,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chart3d_model::{Bar3dData, Scatter3dData, Surface3dData};
+
+    fn assert_mesh_finite(mesh: &Chart3dGpuMesh) {
+        let opaque: &[Chart3dGpuVertex] = bytemuck::cast_slice(&mesh.opaque_verts);
+        let alpha: &[Chart3dGpuVertex] = bytemuck::cast_slice(&mesh.alpha_verts);
+        for v in opaque.iter().chain(alpha.iter()) {
+            assert!(v.pos.iter().all(|x| x.is_finite()), "non-finite pos: {v:?}");
+            assert!(
+                v.normal.iter().all(|x| x.is_finite()),
+                "non-finite normal: {v:?}"
+            );
+            assert!(
+                v.params.iter().all(|x| x.is_finite()),
+                "non-finite params: {v:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn non_finite_3d_datasets_emit_only_finite_gpu_vertices() {
+        let spec = Chart3dSpec::default();
+        let surf = Chart3dDataset::Surface(Surface3dData::new(
+            2,
+            2,
+            vec!["X0".into(), "X1".into()],
+            vec!["Z0".into(), "Z1".into()],
+            vec![f64::NAN, 1.0, f64::INFINITY, f64::NEG_INFINITY],
+        ));
+        assert_mesh_finite(&build_chart3d_gpu_mesh(&spec, &surf, (1.0, 1.0), false));
+
+        let bars = Chart3dDataset::Bar3d(Bar3dData::new(
+            1,
+            2,
+            vec!["R0".into()],
+            vec!["C0".into(), "C1".into()],
+            vec![f64::NAN, f64::INFINITY],
+        ));
+        assert_mesh_finite(&build_chart3d_gpu_mesh(&spec, &bars, (1.0, 1.0), false));
+
+        let scatter = Chart3dDataset::Scatter3d(Scatter3dData::new(
+            vec![f64::NAN, 1.0],
+            vec![f64::INFINITY, 2.0],
+            vec![f64::NEG_INFINITY, 3.0],
+            vec!["A".into(), "B".into()],
+        ));
+        assert_mesh_finite(&build_chart3d_gpu_mesh(&spec, &scatter, (1.0, 1.0), false));
     }
 }

@@ -1,5 +1,6 @@
 //! W3C property inheritance classification and `initial` / `inherit` / `unset` / IACVT resets.
 
+mod border_initial;
 mod initial_fields;
 
 use initial_fields::{reset_layout_initial, reset_paint_initial, reset_text_initial};
@@ -57,9 +58,10 @@ pub(crate) fn apply_all_shorthand(
     style: &mut ComputedNodeStyle,
 ) -> bool {
     let custom_props = Rc::clone(&style.inherited.custom_props);
+    let prev_dir = (style.text.direction, style.inherited.text.direction);
     if kw.eq_ignore_ascii_case("initial") {
         *style = ComputedNodeStyle::default();
-        style.layout.display = default_display;
+        style.layout.display = DisplayMode::Inline;
     } else if kw.eq_ignore_ascii_case("inherit") {
         if let Some(p) = parent {
             *style = p.clone();
@@ -76,6 +78,8 @@ pub(crate) fn apply_all_shorthand(
         style.inherited.custom_props = custom_props;
         return false;
     }
+    style.text.direction = prev_dir.0;
+    style.inherited.text.direction = prev_dir.1;
     style.inherited.custom_props = custom_props;
     true
 }
@@ -84,43 +88,42 @@ pub(crate) fn apply_all_shorthand(
 pub(crate) fn reset_single_property(
     prop: &str,
     use_inherited: bool,
-    default_display: DisplayMode,
+    _default_display: DisplayMode,
     parent: Option<&ComputedNodeStyle>,
     style: &mut ComputedNodeStyle,
 ) {
     if use_inherited {
         if let Some(p) = parent {
-            super::inherit_copy::copy_prop_from(prop, p, style);
+            let _ = super::inherit_copy::copy_prop_from(prop, p, style);
             return;
         }
     }
-    reset_prop_to_initial(prop, default_display, style);
+    let _ = reset_prop_to_initial(prop, style);
 }
 
-fn reset_prop_to_initial(prop: &str, default_display: DisplayMode, style: &mut ComputedNodeStyle) {
-    if reset_deferred_layout_initial(prop, style)
-        || reset_layout_initial(prop, default_display, style)
+pub(super) fn reset_prop_to_initial(prop: &str, style: &mut ComputedNodeStyle) -> bool {
+    reset_deferred_layout_initial(prop, style)
+        || reset_layout_initial(prop, style)
+        || border_initial::reset_border_or_outline_initial(prop, style)
         || reset_paint_initial(prop, style)
-    {
-        return;
-    }
-    reset_text_initial(prop, style);
+        || reset_text_initial(prop, style)
 }
 
 fn reset_deferred_layout_initial(prop: &str, style: &mut ComputedNodeStyle) -> bool {
+    let rtl = matches!(style.text.direction, krui_style::TextDirection::Rtl);
     if prop == "padding" {
         style.layout.explicit_flags.set_padding_explicit(false);
     }
-    if !reset_layout_dim_initial(prop, &mut style.layout) {
+    if !reset_layout_dim_initial(prop, rtl, &mut style.layout) {
         return false;
     }
     if let Some(def) = style.deferred.as_deref_mut() {
-        reset_deferred_slot(prop, def);
+        reset_deferred_slot(prop, rtl, def);
     }
     true
 }
 
-fn reset_deferred_slot(prop: &str, def: &mut crate::computed_style::DeferredDims) {
+fn reset_deferred_slot(prop: &str, rtl: bool, def: &mut crate::computed_style::DeferredDims) {
     match prop {
         "width" | "inline-size" => def.width = CssDimValue::Auto,
         "height" | "block-size" => def.height = CssDimValue::Auto,
@@ -128,34 +131,69 @@ fn reset_deferred_slot(prop: &str, def: &mut crate::computed_style::DeferredDims
         "min-height" | "min-block-size" => def.min_height = CssDimValue::Auto,
         "max-width" | "max-inline-size" => def.max_width = CssDimValue::None,
         "max-height" | "max-block-size" => def.max_height = CssDimValue::None,
-        "flex-basis" => def.flex_basis = CssDimValue::Auto,
+        "flex-basis" | "flex" => def.flex_basis = CssDimValue::Auto,
         "inset" => def.inset = [const { CssDimValue::Auto }; 4],
-        "top" | "right" | "bottom" | "left" => def.inset[side_idx(prop)] = CssDimValue::Auto,
+        "inset-inline" => (def.inset[1], def.inset[3]) = (CssDimValue::Auto, CssDimValue::Auto),
+        "inset-block" => (def.inset[0], def.inset[2]) = (CssDimValue::Auto, CssDimValue::Auto),
         "margin" => def.margin = [const { CssDimValue::Px(0.0) }; 4],
-        "margin-top" | "margin-right" | "margin-bottom" | "margin-left" => {
-            def.margin[side_idx(prop)] = CssDimValue::Px(0.0);
+        "margin-inline" => {
+            (def.margin[1], def.margin[3]) = (CssDimValue::Px(0.0), CssDimValue::Px(0.0));
+        }
+        "margin-block" => {
+            (def.margin[0], def.margin[2]) = (CssDimValue::Px(0.0), CssDimValue::Px(0.0));
         }
         "padding" => def.padding = [const { CssDimValue::Px(0.0) }; 4],
-        "padding-top" | "padding-right" | "padding-bottom" | "padding-left" => {
-            def.padding[side_idx(prop)] = CssDimValue::Px(0.0);
+        "padding-inline" => {
+            (def.padding[1], def.padding[3]) = (CssDimValue::Px(0.0), CssDimValue::Px(0.0));
         }
-        _ => {}
+        "padding-block" => {
+            (def.padding[0], def.padding[2]) = (CssDimValue::Px(0.0), CssDimValue::Px(0.0));
+        }
+        _ => {
+            if let Some(s) = prop
+                .strip_prefix("margin-")
+                .and_then(|x| logical_side_idx(x, rtl))
+            {
+                def.margin[s] = CssDimValue::Px(0.0);
+            } else if let Some(s) = prop
+                .strip_prefix("padding-")
+                .and_then(|x| logical_side_idx(x, rtl))
+            {
+                def.padding[s] = CssDimValue::Px(0.0);
+            } else if let Some(s) = prop
+                .strip_prefix("inset-")
+                .and_then(|x| logical_side_idx(x, rtl))
+                .or_else(|| physical_side_idx(prop))
+            {
+                def.inset[s] = CssDimValue::Auto;
+            }
+        }
     }
 }
 
-fn side_idx(prop: &str) -> usize {
-    if prop.ends_with("top") {
-        0
-    } else if prop.ends_with("right") {
-        1
-    } else if prop.ends_with("bottom") {
-        2
-    } else {
-        3
+fn physical_side_idx(prop: &str) -> Option<usize> {
+    match prop {
+        "top" => Some(0),
+        "right" => Some(1),
+        "bottom" => Some(2),
+        "left" => Some(3),
+        _ => None,
     }
 }
 
-fn reset_layout_dim_initial(prop: &str, l: &mut krui_style::LayoutStyle) -> bool {
+fn logical_side_idx(suffix: &str, rtl: bool) -> Option<usize> {
+    match suffix {
+        "top" | "block-start" => Some(0),
+        "right" => Some(1),
+        "bottom" | "block-end" => Some(2),
+        "left" => Some(3),
+        "inline-start" => Some(if rtl { 1 } else { 3 }),
+        "inline-end" => Some(if rtl { 3 } else { 1 }),
+        _ => None,
+    }
+}
+
+fn reset_layout_dim_initial(prop: &str, rtl: bool, l: &mut krui_style::LayoutStyle) -> bool {
     use krui_style::{Dimension, Edges, InsetEdges};
     match prop {
         "width" | "inline-size" => l.width = Dimension::Auto,
@@ -165,20 +203,54 @@ fn reset_layout_dim_initial(prop: &str, l: &mut krui_style::LayoutStyle) -> bool
         "max-width" | "max-inline-size" => l.max_width = Dimension::Auto,
         "max-height" | "max-block-size" => l.max_height = Dimension::Auto,
         "flex-basis" => l.flex_basis = Dimension::Auto,
+        "flex" => (l.flex_grow, l.flex_shrink, l.flex_basis) = (0.0, 1.0, Dimension::Auto),
         "inset" => l.inset = InsetEdges::AUTO,
-        "top" => l.inset.top = Dimension::Auto,
-        "right" => l.inset.right = Dimension::Auto,
-        "bottom" => l.inset.bottom = Dimension::Auto,
-        "left" => l.inset.left = Dimension::Auto,
+        "inset-inline" => (l.inset.right, l.inset.left) = (Dimension::Auto, Dimension::Auto),
+        "inset-block" => (l.inset.top, l.inset.bottom) = (Dimension::Auto, Dimension::Auto),
         "margin" => (l.margin, l.margin_dims) = (Edges::ZERO, None),
-        "margin-top" | "margin-right" | "margin-bottom" | "margin-left" => {
-            set_edge_zero(&mut l.margin, &mut l.margin_dims, side_idx(prop));
+        "margin-inline" => {
+            set_edge_zero(&mut l.margin, &mut l.margin_dims, 1);
+            set_edge_zero(&mut l.margin, &mut l.margin_dims, 3);
+        }
+        "margin-block" => {
+            set_edge_zero(&mut l.margin, &mut l.margin_dims, 0);
+            set_edge_zero(&mut l.margin, &mut l.margin_dims, 2);
         }
         "padding" => (l.padding, l.padding_dims) = (Edges::ZERO, None),
-        "padding-top" | "padding-right" | "padding-bottom" | "padding-left" => {
-            set_edge_zero(&mut l.padding, &mut l.padding_dims, side_idx(prop));
+        "padding-inline" => {
+            set_edge_zero(&mut l.padding, &mut l.padding_dims, 1);
+            set_edge_zero(&mut l.padding, &mut l.padding_dims, 3);
         }
-        _ => return false,
+        "padding-block" => {
+            set_edge_zero(&mut l.padding, &mut l.padding_dims, 0);
+            set_edge_zero(&mut l.padding, &mut l.padding_dims, 2);
+        }
+        _ => {
+            if let Some(s) = prop
+                .strip_prefix("margin-")
+                .and_then(|x| logical_side_idx(x, rtl))
+            {
+                set_edge_zero(&mut l.margin, &mut l.margin_dims, s);
+            } else if let Some(s) = prop
+                .strip_prefix("padding-")
+                .and_then(|x| logical_side_idx(x, rtl))
+            {
+                set_edge_zero(&mut l.padding, &mut l.padding_dims, s);
+            } else if let Some(s) = prop
+                .strip_prefix("inset-")
+                .and_then(|x| logical_side_idx(x, rtl))
+                .or_else(|| physical_side_idx(prop))
+            {
+                match s {
+                    0 => l.inset.top = Dimension::Auto,
+                    1 => l.inset.right = Dimension::Auto,
+                    2 => l.inset.bottom = Dimension::Auto,
+                    _ => l.inset.left = Dimension::Auto,
+                }
+            } else {
+                return false;
+            }
+        }
     }
     true
 }

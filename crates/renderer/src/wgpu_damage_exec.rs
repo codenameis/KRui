@@ -10,7 +10,7 @@ use crate::wgpu_compositor::frame_resources::{
 use crate::wgpu_compositor_exec::{
     encode_segment_ops_into_encoder, prepare_segment_for_encoder, SubmitTarget,
 };
-use crate::wgpu_damage::filter_primitives_for_damage;
+use crate::wgpu_damage::filter_primitives_for_damage_indexed;
 use krui_core::{
     ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint,
 };
@@ -86,13 +86,7 @@ pub(crate) fn record_damaged_scene_into_segment(
     (rects, shifts): (&[DamageRect], &[ScrollShiftHint]),
     limits: GpuResourceLimits,
 ) -> (FrameRenderStats, bool) {
-    let DamagedRenderTarget {
-        texture: target_tex,
-        view: target_view,
-        format: target_format,
-        vp_size: (vw, vh),
-        surface_scale,
-    } = target;
+    let (vw, vh) = target.vp_size;
     let limits = limits.normalized();
     let max_cmds_scene = scene
         .primitives
@@ -103,11 +97,11 @@ pub(crate) fn record_damaged_scene_into_segment(
         ctx,
         scene,
         crate::wgpu_compositor::SceneTargetPrep {
-            out_format: target_format,
+            out_format: target.format,
             out_is_sampleable: true,
             root_load: RootLoadOp::Preserve,
             vp_size: (vw, vh),
-            surface_scale,
+            surface_scale: target.surface_scale,
         },
         &limits,
     );
@@ -115,69 +109,62 @@ pub(crate) fn record_damaged_scene_into_segment(
         clamped: skipped,
         verts: 0,
         indices: 0,
+        bypass_budget: false,
     };
-    let mut submitted_total = 0_usize;
+    let mut unique_submitted = 0_usize;
     let prims = &scene.primitives[..max_cmds];
+    let mut prim_states = vec![crate::wgpu_compositor_emit::WgpuPrimBudgetState::Unseen; max_cmds];
     res.segment.clear();
     res.current_frame_submits = 0;
     res.pending_shifts_flushed = false;
     let sf = SurfaceFrameTransform {
-        surface_scale,
-        glyph_raster_scale: scene.scale_factor.clamp(1.0, 4.0),
+        surface_scale: target.surface_scale,
+        glyph_raster_scale: crate::radii::sanitize_scale(scene.scale_factor),
         phys_w: vw as f32,
         phys_h: vh as f32,
     };
     for &rect in rects {
-        let filtered = filter_primitives_for_damage(prims, rect, surface_scale, (vw, vh));
-        submitted_total = submitted_total.max(filtered.len());
+        let filtered =
+            filter_primitives_for_damage_indexed(prims, rect, target.surface_scale, (vw, vh));
         let scissor = [rect.x, rect.y, rect.width, rect.height];
         let mut env = make_record_env(
             ctx,
             scene,
             crate::wgpu_compositor::frame_resources::RecordEnvSpec {
                 clear_color: None,
-                out_view: target_view,
-                out_format: target_format,
+                out_view: target.view,
+                out_format: target.format,
                 out_is_sampleable: true,
                 vp_size: (vw, vh),
-                surface_scale,
+                surface_scale: target.surface_scale,
                 use_swapchain_scene: use_sc,
                 limits,
             },
         );
         env.root_scissor = Some(scissor);
-        env.pending_scroll = (!shifts.is_empty()).then_some((target_tex, shifts));
+        env.pending_scroll =
+            (!shifts.is_empty() && !res.pending_shifts_flushed).then_some((target.texture, shifts));
         let mut initialized_buf = [false; 1 + MAX_LAYER_POOL_DEPTH];
         initialized_buf[0] = true;
         let initialized = &mut initialized_buf[..=max_depth];
         push_damage_clear_quad(&mut res.segment, rect, scissor, scene.clear_color, sf);
-        let mut step_stats = RecordCounters {
-            clamped: 0,
-            verts: 0,
-            indices: 0,
-        };
-        res.record_primitives(&filtered, &env, initialized, &mut step_stats);
-        agg_stats.clamped += step_stats.clamped;
-        agg_stats.verts += step_stats.verts;
-        agg_stats.indices += step_stats.indices;
+        let mut budget_pair = (prim_states.as_mut_slice(), &mut unique_submitted);
+        res.record_damaged_primitives(
+            &filtered,
+            &mut budget_pair,
+            &env,
+            initialized,
+            &mut agg_stats,
+        );
     }
-    let stats = build_damage_frame_stats(submitted_total, skipped, &agg_stats);
-    (stats, use_sc)
-}
-
-fn build_damage_frame_stats(
-    submitted_total: usize,
-    skipped: usize,
-    agg_stats: &RecordCounters,
-) -> FrameRenderStats {
-    FrameRenderStats {
+    let stats = FrameRenderStats {
         backend_kind: ActiveBackendKind::Wgpu,
-        draw_primitives_submitted: submitted_total
-            .saturating_sub(agg_stats.clamped.saturating_sub(skipped)),
+        draw_primitives_submitted: unique_submitted,
         draw_primitives_clamped: agg_stats.clamped,
         vertices_generated: agg_stats.verts,
         indices_generated: agg_stats.indices,
-    }
+    };
+    (stats, use_sc)
 }
 
 /// Uploads segment buffers once and encodes scroll shifts + all recorded damage ops into `encoder`.
@@ -224,7 +211,8 @@ pub(crate) fn encode_damaged_frame_into_encoder(
     atlas_bg
 }
 
-/// Executes Case C partial damage rendering on `target` in one `CommandEncoder` and one `queue.submit()`.
+/// Executes Case C partial damage rendering on `target` in one `CommandEncoder` and one
+/// `queue.submit()` in the steady state (splitting with an intermediate flush only on glyph atlas eviction).
 pub(crate) fn composite_scene_damaged(
     res: &mut WgpuFrameResources,
     ctx: &GpuContext,

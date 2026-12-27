@@ -50,7 +50,7 @@ impl ViewTree {
                 apply_rich_spans_inner(&mut inner, node_id, next_spans);
             }
         });
-        self.inner.borrow_mut().push_effect(node_id, effect);
+        self.attach_effect(node_id, effect);
     }
 }
 
@@ -154,14 +154,14 @@ pub(crate) fn sync_container_taffy_children(inner: &mut ViewTreeInner, container
         sync_root_and_fixed_taffy(inner);
         return;
     };
-    let Some((parent_taffy, child_ids)) = inner
-        .node(pid)
-        .and_then(|p| Some((p.taffy_node?, p.children.clone())))
-    else {
+    let Some((parent_taffy, taffy_children)) = inner.node(pid).and_then(|p| {
+        let tn = p.taffy_node?;
+        let mut out = Vec::with_capacity(p.children.len());
+        collect_flow_taffy_children(inner, &p.children, &mut out);
+        Some((tn, out))
+    }) else {
         return;
     };
-    let mut taffy_children = Vec::with_capacity(child_ids.len());
-    collect_flow_taffy_children(inner, &child_ids, &mut taffy_children);
     inner
         .layout_engine
         .set_children(Some(parent_taffy), &taffy_children);
@@ -305,12 +305,31 @@ fn append_visible_subtree_text(inner: &ViewTreeInner, nid: NodeId, out: &mut Str
 }
 
 impl ViewTree {
-    /// Returns the appropriate OS cursor shape for the captured or hovered element.
-    pub fn hovered_cursor_kind(&self) -> HoveredCursorKind {
-        let mut inner = self.inner.borrow_mut();
-        if inner.style.is_stylo_dirty() {
-            crate::view_tree::sync::flush_pending_restyle(&mut inner);
+    /// Returns `true` when CSS style mutations are pending restyle flush.
+    #[must_use]
+    pub fn has_pending_restyle(&self) -> bool {
+        self.inner.borrow().style.is_stylo_dirty()
+    }
+
+    /// Flushes pending CSS restyles when dirty and drains any deferred node disposals.
+    pub fn flush_pending_restyle_if_dirty(&mut self) {
+        let flushed = {
+            let mut inner = self.inner.borrow_mut();
+            if inner.style.is_stylo_dirty() {
+                crate::view_tree::sync::flush_pending_restyle(&mut inner);
+                true
+            } else {
+                false
+            }
+        };
+        if flushed {
+            self.drain_deferred_disposals();
         }
+    }
+
+    /// Returns the appropriate OS cursor shape for the captured or hovered element without mutating state.
+    pub fn hovered_cursor_kind(&self) -> HoveredCursorKind {
+        let inner = self.inner.borrow();
         if let Some(cap_id) = inner.interaction.pointer_capture() {
             if let Some(node) = inner.node(cap_id).filter(|n| !n.is_disabled()) {
                 if let Some(explicit) = HoveredCursorKind::from_css_cursor(node.style.paint.cursor)

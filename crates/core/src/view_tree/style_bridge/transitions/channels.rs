@@ -29,15 +29,16 @@ pub(crate) enum TransitionChannelValue {
         stack: ShadowStack,
     },
     BackdropFilter(f32),
-    BorderRadius(CornerRadii),
+    BorderRadius {
+        radii: CornerRadii,
+        pct_mask: u8,
+    },
     BorderWidth {
         width: f32,
-        bottom_width: f32,
         style_mask: u8,
     },
     Outline {
         outline_color: Color,
-        bottom_color: Color,
         outline_width: f32,
         outline_offset: f32,
     },
@@ -72,15 +73,16 @@ impl TransitionChannelValue {
                 stack: paint.shadow_stack,
             },
             TransitionMask::BACKDROP_FILTER => Self::BackdropFilter(paint.backdrop_blur_px),
-            TransitionMask::BORDER_RADIUS => Self::BorderRadius(paint.effective_corner_radii()),
+            TransitionMask::BORDER_RADIUS => Self::BorderRadius {
+                radii: paint.effective_corner_radii(),
+                pct_mask: paint.corner_radii_pct_mask,
+            },
             TransitionMask::BORDER_WIDTH => Self::BorderWidth {
                 width: paint.border_width,
-                bottom_width: paint.border_bottom_width,
                 style_mask: paint.border_style_mask,
             },
             TransitionMask::OUTLINE => Self::Outline {
                 outline_color: paint.outline_color,
-                bottom_color: paint.border_bottom_color,
                 outline_width: paint.outline_width,
                 outline_offset: paint.outline_offset,
             },
@@ -122,23 +124,16 @@ impl TransitionChannelValue {
                     || stack != paint.shadow_stack
             }
             Self::BackdropFilter(b) => (b - paint.backdrop_blur_px).abs() > 1e-3,
-            Self::BorderRadius(cr) => cr != paint.effective_corner_radii(),
-            Self::BorderWidth {
-                width,
-                bottom_width,
-                ..
-            } => {
-                (width - paint.border_width).abs() > 1e-3
-                    || (bottom_width - paint.border_bottom_width).abs() > 1e-3
+            Self::BorderRadius { radii, pct_mask } => {
+                radii != paint.effective_corner_radii() || pct_mask != paint.corner_radii_pct_mask
             }
+            Self::BorderWidth { width, .. } => (width - paint.border_width).abs() > 1e-3,
             Self::Outline {
                 outline_color,
-                bottom_color,
                 outline_width,
                 outline_offset,
             } => {
                 outline_color != paint.outline_color
-                    || bottom_color != paint.border_bottom_color
                     || (outline_width - paint.outline_width).abs() > 1e-3
                     || (outline_offset - paint.outline_offset).abs() > 1e-3
             }
@@ -199,12 +194,16 @@ impl TransitionChannelValue {
             (Self::BackdropFilter(a), Self::BackdropFilter(b)) => {
                 Self::BackdropFilter(lerp_f32(a, b, clamped_t).max(0.0))
             }
-            (Self::BorderRadius(a), Self::BorderRadius(b)) => Self::BorderRadius(CornerRadii {
-                top_left: lerp_f32(a.top_left, b.top_left, clamped_t).max(0.0),
-                top_right: lerp_f32(a.top_right, b.top_right, clamped_t).max(0.0),
-                bottom_right: lerp_f32(a.bottom_right, b.bottom_right, clamped_t).max(0.0),
-                bottom_left: lerp_f32(a.bottom_left, b.bottom_left, clamped_t).max(0.0),
-            }),
+            (
+                Self::BorderRadius {
+                    radii: a,
+                    pct_mask: ma,
+                },
+                Self::BorderRadius {
+                    radii: b,
+                    pct_mask: mb,
+                },
+            ) => lerp_border_radius_channel((a, ma), (b, mb), (box_w, box_h), clamped_t),
             (
                 a @ (Self::BorderColor { .. }
                 | Self::BoxShadow { .. }
@@ -246,30 +245,24 @@ impl TransitionChannelValue {
                 out.shadow_stack = stack;
             }
             Self::BackdropFilter(b) => out.backdrop_blur_px = b,
-            Self::BorderRadius(cr) => {
-                out.corner_radii = cr;
-                out.border_radius = cr.max_radius();
+            Self::BorderRadius { radii, pct_mask } => {
+                out.corner_radii = radii;
+                out.corner_radii_pct_mask = pct_mask;
+                out.border_radius = radii.max_radius();
             }
-            Self::BorderWidth {
-                width,
-                bottom_width,
-                style_mask,
-            } => {
+            Self::BorderWidth { width, style_mask } => {
                 out.border_width = width;
                 out.raw_border_width = width;
                 if width > 0.0 {
                     out.border_style_mask = style_mask;
                 }
-                out.border_bottom_width = bottom_width;
             }
             Self::Outline {
                 outline_color,
-                bottom_color,
                 outline_width,
                 outline_offset,
             } => {
                 out.outline_color = outline_color;
-                out.border_bottom_color = bottom_color;
                 out.outline_width = outline_width;
                 out.outline_offset = outline_offset;
             }
@@ -288,5 +281,43 @@ impl TransitionChannelValue {
             }
             Self::Filter(f) => out.filter = f,
         }
+    }
+}
+
+fn lerp_border_radius_channel(
+    (a, ma): (CornerRadii, u8),
+    (b, mb): (CornerRadii, u8),
+    (box_w, box_h): (f32, f32),
+    t: f32,
+) -> TransitionChannelValue {
+    if ma == mb {
+        return TransitionChannelValue::BorderRadius {
+            radii: CornerRadii {
+                top_left: lerp_f32(a.top_left, b.top_left, t).max(0.0),
+                top_right: lerp_f32(a.top_right, b.top_right, t).max(0.0),
+                bottom_right: lerp_f32(a.bottom_right, b.bottom_right, t).max(0.0),
+                bottom_left: lerp_f32(a.bottom_left, b.bottom_left, t).max(0.0),
+            },
+            pct_mask: ma,
+        };
+    }
+    let ref_span = box_w.min(box_h);
+    let res = |v: f32, mask: u8, bit: u8| {
+        let s = if v.is_finite() { v.max(0.0) } else { 0.0 };
+        if (mask & (1_u8 << bit)) != 0 {
+            s * 0.01 * ref_span
+        } else {
+            s
+        }
+    };
+    TransitionChannelValue::BorderRadius {
+        radii: CornerRadii {
+            top_left: lerp_f32(res(a.top_left, ma, 0), res(b.top_left, mb, 0), t).max(0.0),
+            top_right: lerp_f32(res(a.top_right, ma, 1), res(b.top_right, mb, 1), t).max(0.0),
+            bottom_right: lerp_f32(res(a.bottom_right, ma, 2), res(b.bottom_right, mb, 2), t)
+                .max(0.0),
+            bottom_left: lerp_f32(res(a.bottom_left, ma, 3), res(b.bottom_left, mb, 3), t).max(0.0),
+        },
+        pct_mask: 0,
     }
 }

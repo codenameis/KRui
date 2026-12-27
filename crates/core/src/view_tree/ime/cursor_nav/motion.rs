@@ -18,6 +18,7 @@ impl ViewTree {
     }
 
     fn delete_word_or_selection(&mut self, backward: bool) -> bool {
+        self.flush_stale_blur_commit_if_focus_moved();
         let Some((cb, updated_text)) = self.with_focused_input(|ctx| {
             if !ctx.edit.ime_state.preedit.is_empty() {
                 return None;
@@ -68,6 +69,7 @@ impl ViewTree {
 
     /// Undoes the most recent text edit transaction on the focused `<input>` (`Ctrl+Z`).
     pub fn dispatch_undo(&mut self) -> bool {
+        self.flush_stale_blur_commit_if_focus_moved();
         let Some((cb, updated_text)) = self.with_focused_input(|ctx| {
             if !ctx.edit.ime_state.preedit.is_empty() {
                 return None;
@@ -102,6 +104,7 @@ impl ViewTree {
 
     /// Redoes the most recently undone text edit transaction on the focused `<input>` (`Ctrl+Y` / `Ctrl+Shift+Z`).
     pub fn dispatch_redo(&mut self) -> bool {
+        self.flush_stale_blur_commit_if_focus_moved();
         let Some((cb, updated_text)) = self.with_focused_input(|ctx| {
             if !ctx.edit.ime_state.preedit.is_empty() {
                 return None;

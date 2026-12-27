@@ -227,12 +227,15 @@ fn lerp_spacing_and_borders(
     out: &mut LayoutStyle,
 ) {
     if mask.contains(LayoutTransitionMask::PADDING) {
-        out.set_padding_all(lerp_edge_dims(
-            from.effective_padding_dims(),
-            to.effective_padding_dims(),
-            t,
-            true,
-        ));
+        out.set_padding_all_with_explicit(
+            lerp_edge_dims(
+                from.effective_padding_dims(),
+                to.effective_padding_dims(),
+                t,
+                true,
+            ),
+            from.explicit_flags.padding_explicit() || to.explicit_flags.padding_explicit(),
+        );
     }
     if mask.contains(LayoutTransitionMask::MARGIN) {
         out.set_margin_all(lerp_edge_dims(

@@ -1,23 +1,17 @@
 //! [`TextEngine`] constructors, cache management, shaping, measurement, and layout assembly.
 
 use crate::cache::{BoundedLruCache, SingleTextKeyFields};
-use crate::fallback::{populate_fallback_glyphs, FallbackGlyphOpts};
 use crate::font_metrics::{compute_w3c_line_box, LineEdgeRole};
-use crate::font_stacks::{
-    is_cjk_or_hangul, FontContext, SanitizedRichSpan, SHARED_FONT_FACE_EPOCH,
-};
+use crate::font_stacks::{FontContext, SanitizedRichSpan, SHARED_FONT_FACE_EPOCH};
 use crate::line_layout::LineLayoutConfig;
-use crate::rasterize::{build_byte_to_char_table, rasterize_cosmic_runs, PreparedShapingInput};
 use crate::shaping_cache::LayoutResolveQuery;
 use crate::{
-    text_wrap_ellipsis, with_shared_fonts, FontBackend, ShapedTextLayout, TextEngine,
-    TextPerfCounters, DEFAULT_TEXT_CACHE_CAPACITY, MIN_SHAPING_FONT_SIZE_PX,
+    build_shaped_layout, text_wrap_ellipsis, with_shared_fonts, FontBackend, ShapedTextLayout,
+    TextEngine, TextPerfCounters, DEFAULT_TEXT_CACHE_CAPACITY,
 };
-use krui_style::{FontFaceRule, FontFamilyStack, TextAlign, TextDirection, TextStyle};
+use krui_style::{FontFaceRule, TextAlign, TextStyle};
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
-use unicode_bidi::{BidiInfo, Level};
-use unicode_segmentation::UnicodeSegmentation;
+use std::sync::{Arc, Mutex};
 
 impl Default for TextEngine {
     fn default() -> Self {
@@ -62,7 +56,7 @@ impl TextEngine {
     /// Initializes `TextEngine` owning an isolated `FontSystem` and `ScaleContext` without global lock contention.
     pub fn new_isolated() -> Self {
         Self::build_with_backend(
-            FontBackend::Isolated(Box::new(FontContext::new())),
+            FontBackend::Isolated(Mutex::new(Box::new(FontContext::new()))),
             DEFAULT_TEXT_CACHE_CAPACITY,
         )
     }
@@ -70,7 +64,7 @@ impl TextEngine {
     /// Initializes an isolated `TextEngine` loading only fonts found inside `dirs` (embedded/Pi deployments).
     pub fn new_isolated_with_font_dirs(dirs: &[&std::path::Path]) -> Self {
         Self::build_with_backend(
-            FontBackend::Isolated(Box::new(FontContext::new_from_dirs(dirs))),
+            FontBackend::Isolated(Mutex::new(Box::new(FontContext::new_from_dirs(dirs)))),
             DEFAULT_TEXT_CACHE_CAPACITY,
         )
     }
@@ -141,9 +135,23 @@ impl TextEngine {
     }
 
     pub(crate) fn with_font_context<R>(&mut self, f: impl FnOnce(&mut FontContext) -> R) -> R {
-        match &mut self.backend {
+        self.with_font_context_ref(f)
+    }
+
+    pub(crate) fn with_font_context_and_epoch<R>(
+        &mut self,
+        f: impl FnOnce(&mut FontContext) -> R,
+    ) -> (R, u64) {
+        self.with_font_context_ref(|ctx| {
+            let out = f(ctx);
+            (out, ctx.font_face_epoch)
+        })
+    }
+
+    pub(crate) fn with_font_context_ref<R>(&self, f: impl FnOnce(&mut FontContext) -> R) -> R {
+        match &self.backend {
             FontBackend::Shared => with_shared_fonts(f),
-            FontBackend::Isolated(ctx) => f(ctx),
+            FontBackend::Isolated(ctx) => f(&mut ctx.lock().unwrap_or_else(|e| e.into_inner())),
         }
     }
 
@@ -151,14 +159,19 @@ impl TextEngine {
     pub(crate) fn current_epoch(&self) -> u64 {
         match &self.backend {
             FontBackend::Shared => SHARED_FONT_FACE_EPOCH.load(Ordering::Acquire),
-            FontBackend::Isolated(ctx) => ctx.font_face_epoch,
+            FontBackend::Isolated(ctx) => {
+                ctx.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .font_face_epoch
+            }
         }
     }
 
-    /// Computes the exact W3C strut line-box height for an empty control (`<input>` / `<button>`).
-    pub fn measure_empty_line_height(&mut self, style: &TextStyle) -> f32 {
-        let safe_fs = style.font_size.max(MIN_SHAPING_FONT_SIZE_PX);
-        self.with_font_context(|ctx| {
+    /// Computes the exact W3C strut line-box height for an empty control (`<input>` / `<button>`)
+    /// without mutating caches or performance counters.
+    pub fn measure_empty_line_height_readonly(&self, style: &TextStyle) -> f32 {
+        let safe_fs = crate::cache::sanitize_font_size(style.font_size);
+        self.with_font_context_ref(|ctx| {
             let (_, strut_meta) =
                 ctx.resolve_strut(style.font_family, style.font_weight, style.italic);
             compute_w3c_line_box(
@@ -174,6 +187,11 @@ impl TextEngine {
         })
     }
 
+    /// Computes the exact W3C strut line-box height for an empty control (`<input>` / `<button>`).
+    pub fn measure_empty_line_height(&mut self, style: &TextStyle) -> f32 {
+        self.measure_empty_line_height_readonly(style)
+    }
+
     /// Shapes `raw_text` without glyph rasterization using full [`TextStyle`] (`LineHeight`, `TextBoxTrim`, `fvar`).
     pub fn measure_styled_text(
         &mut self,
@@ -181,6 +199,7 @@ impl TextEngine {
         style: &TextStyle,
         max_width: Option<f32>,
     ) -> (f32, f32) {
+        let max_width = crate::cache::sanitize_max_width(max_width);
         let clean_text =
             text_wrap_ellipsis::sanitize_and_normalize_cow(raw_text, style.white_space);
         if clean_text.is_empty() {
@@ -214,15 +233,17 @@ impl TextEngine {
             self.perf.l2_hits += 1;
             return (shaped.measured_width.ceil(), shaped.measured_height.ceil());
         }
-        let ((mw, mh), is_unwrapped) =
+        let ((mw, mh), is_unwrapped, post_epoch) =
             self.measure_styled_metrics(&clean_text, style, max_width, epoch);
+        let mut fields = fields;
+        fields.font_face_epoch = post_epoch;
         let result = (mw.ceil(), mh.ceil());
         if max_width.is_none() {
             self.measure_cache
                 .insert(fields.into_owned(clean_text.into_owned()), result);
         } else if is_unwrapped && result.0 > 0.0 && max_width.is_some_and(|w| result.0 <= w) {
             let un_fields =
-                SingleTextKeyFields::from_text_style(style, None, TextAlign::Left, 1.0, epoch);
+                SingleTextKeyFields::from_text_style(style, None, TextAlign::Left, 1.0, post_epoch);
             self.measure_cache
                 .insert(un_fields.into_owned(clean_text.into_owned()), result);
         } else {
@@ -255,7 +276,8 @@ impl TextEngine {
         max_width: Option<f32>,
         scale_factor: f32,
     ) -> Arc<ShapedTextLayout> {
-        let scale = scale_factor.clamp(1.0, 4.0);
+        let max_width = crate::cache::sanitize_max_width(max_width);
+        let scale = crate::cache::sanitize_scale(scale_factor);
         let clean_text =
             text_wrap_ellipsis::sanitize_and_normalize_cow(raw_text, style.white_space);
         let eff_align = if max_width.is_some() {
@@ -275,7 +297,7 @@ impl TextEngine {
             return cached;
         }
         let owned_text = clean_text.into_owned();
-        let result = Arc::new(self.resolve_styled_layout(
+        let (layout, post_epoch) = self.resolve_styled_layout(
             &owned_text,
             style,
             LayoutResolveQuery {
@@ -284,10 +306,57 @@ impl TextEngine {
                 scale,
                 epoch,
             },
-        ));
+        );
+        let result = Arc::new(layout);
+        let mut fields = fields;
+        fields.font_face_epoch = post_epoch;
         self.layout_cache
             .insert(fields.into_owned(owned_text), Arc::clone(&result));
         result
+    }
+
+    /// Read-only variant of [`Self::shape_styled_text_shared`] that peeks L2 cache without
+    /// mutating LRU order, cache contents, or performance counters.
+    pub fn shape_styled_text_readonly(
+        &self,
+        raw_text: &str,
+        style: &TextStyle,
+        max_width: Option<f32>,
+        scale_factor: f32,
+    ) -> Arc<ShapedTextLayout> {
+        let max_width = crate::cache::sanitize_max_width(max_width);
+        let scale = crate::cache::sanitize_scale(scale_factor);
+        let clean_text =
+            text_wrap_ellipsis::sanitize_and_normalize_cow(raw_text, style.white_space);
+        let eff_align = if max_width.is_some() {
+            style.text_align
+        } else {
+            TextAlign::Left
+        };
+        let epoch = self.current_epoch();
+        let fields =
+            SingleTextKeyFields::from_text_style(style, max_width, eff_align, scale, epoch);
+        let hash = fields.hash_single(&clean_text);
+        if let Some(cached) = self
+            .layout_cache
+            .peek_by_hash(hash, |k| fields.matches_key(&clean_text, k))
+        {
+            return Arc::clone(cached);
+        }
+        let owned_text = clean_text.into_owned();
+        let spans = [SanitizedRichSpan {
+            text: owned_text.clone(),
+            font_weight: style.font_weight,
+            italic: style.italic,
+            font_family: style.font_family,
+            color: None,
+            variations: style.variations,
+        }];
+        let cfg = LineLayoutConfig::from_style(style, max_width, eff_align);
+        let deferred = self.uses_deferred_glyphs();
+        Arc::new(self.with_font_context_ref(|ctx| {
+            build_shaped_layout(ctx, &spans, owned_text, cfg, scale, deferred)
+        }))
     }
 
     /// Shapes and rasterizes `raw_text` using full [`TextStyle`] (`LineHeight`, `TextBoxTrim`, `fvar`, `TextAlign`).
@@ -299,72 +368,5 @@ impl TextEngine {
         scale_factor: f32,
     ) -> ShapedTextLayout {
         (*self.shape_styled_text_shared(raw_text, style, max_width, scale_factor)).clone()
-    }
-}
-
-pub(crate) fn detect_has_rtl(sanitized_text: &str, direction: TextDirection) -> bool {
-    let default_level = match direction {
-        TextDirection::Auto => None,
-        TextDirection::Ltr => Some(Level::ltr()),
-        TextDirection::Rtl => Some(Level::rtl()),
-    };
-    direction == TextDirection::Rtl || BidiInfo::new(sanitized_text, default_level).has_rtl()
-}
-
-pub(crate) fn build_shaped_layout(
-    ctx: &mut FontContext,
-    spans: &[SanitizedRichSpan],
-    sanitized_text: String,
-    cfg: LineLayoutConfig,
-    scale: f32,
-    deferred: bool,
-) -> ShapedTextLayout {
-    let grapheme_count = sanitized_text.graphemes(true).count();
-    let has_rtl = detect_has_rtl(&sanitized_text, cfg.direction);
-    let has_cjk_or_hangul = sanitized_text.chars().any(is_cjk_or_hangul);
-    let (byte_to_char, char_count) = build_byte_to_char_table(&sanitized_text);
-    let mut runs_out = rasterize_cosmic_runs(
-        ctx,
-        PreparedShapingInput {
-            spans,
-            text: &sanitized_text,
-            byte_to_char: &byte_to_char,
-            char_count,
-        },
-        cfg,
-        scale,
-        deferred,
-    );
-    let base_fam = spans
-        .first()
-        .map_or(FontFamilyStack::FluentUI, |s| s.font_family);
-    if runs_out.glyphs.is_empty() && !sanitized_text.trim().is_empty() {
-        let fallback_lh = cfg
-            .line_height
-            .resolve_px(cfg.font_size, cfg.font_size * 1.2);
-        populate_fallback_glyphs(
-            &sanitized_text,
-            FallbackGlyphOpts {
-                font_size: cfg.font_size,
-                line_height_px: fallback_lh,
-                scale,
-                font_family: base_fam,
-                has_rtl,
-                max_width: cfg.max_width,
-            },
-            &mut runs_out,
-        );
-    }
-    ShapedTextLayout {
-        sanitized_text,
-        grapheme_count,
-        has_rtl,
-        has_cjk_or_hangul,
-        measured_width: runs_out.measured_width,
-        measured_height: runs_out.measured_height,
-        char_x_offsets: Arc::from(runs_out.char_x_offsets),
-        char_line_indices: Arc::from(runs_out.char_line_indices),
-        lines: Arc::from(runs_out.lines),
-        glyphs: Arc::from(runs_out.glyphs),
     }
 }

@@ -21,15 +21,15 @@ fn has_non_transparent_image(cmds: &[CanvasCommand]) -> bool {
 
 #[test]
 fn zbuffered_3d_surface_emits_opaque_image_and_picks_crosshairs() {
-    let surf = Chart3dDataset::Surface(Surface3dData {
-        nx: 8,
-        nz: 8,
-        x_labels: (0..8).map(|i| format!("X{i}")).collect(),
-        z_labels: (0..8).map(|i| format!("Z{i}")).collect(),
-        y_values: (0..64)
+    let surf = Chart3dDataset::Surface(Surface3dData::new(
+        8,
+        8,
+        (0..8).map(|i| format!("X{i}")).collect(),
+        (0..8).map(|i| format!("Z{i}")).collect(),
+        (0..64)
             .map(|i| 20.0 + ((i as f64) * 0.4).sin() * 14.0 + (i as f64) * 0.5)
             .collect(),
-    });
+    ));
     let ctrl = Chart3dController::new(Chart3dSpec::default(), surf, ChartTheme::trading_dark_kr());
     let stage = Size::new(720.0, 440.0);
     let data_ctx = ctrl.render_data_for_test(stage);
@@ -66,23 +66,23 @@ fn zbuffered_3d_surface_emits_opaque_image_and_picks_crosshairs() {
 
 #[test]
 fn live_wave_animates_3d_bars_and_scatter_emit_opaque_images() {
-    let surf = Chart3dDataset::Surface(Surface3dData {
-        nx: 8,
-        nz: 8,
-        x_labels: (0..8).map(|i| format!("X{i}")).collect(),
-        z_labels: (0..8).map(|i| format!("Z{i}")).collect(),
-        y_values: vec![30.0; 64],
-    });
+    let surf = Chart3dDataset::Surface(Surface3dData::new(
+        8,
+        8,
+        (0..8).map(|i| format!("X{i}")).collect(),
+        (0..8).map(|i| format!("Z{i}")).collect(),
+        vec![30.0; 64],
+    ));
     let ctrl = Chart3dController::new(Chart3dSpec::default(), surf, ChartTheme::trading_dark_kr());
     let stage = Size::new(720.0, 440.0);
     ctrl.toggle_live_wave();
     let y0 = ctrl.dataset.with_untracked(|ds| match ds {
-        Chart3dDataset::Surface(s) => s.y_values[20],
+        Chart3dDataset::Surface(s) => s.y_values()[20],
         _ => 0.0,
     });
     assert!(ctrl.tick_animation(0.05));
     let y1 = ctrl.dataset.with_untracked(|ds| match ds {
-        Chart3dDataset::Surface(s) => s.y_values[20],
+        Chart3dDataset::Surface(s) => s.y_values()[20],
         _ => 0.0,
     });
     assert!((y1 - y0).abs() > 1e-3, "Live wave should animate surface");
@@ -93,13 +93,13 @@ fn live_wave_animates_3d_bars_and_scatter_emit_opaque_images() {
             color_map: ColorMap3d::Ocean,
             ..Chart3dSpec::default()
         },
-        Chart3dDataset::Bar3d(Bar3dData {
-            rows: 3,
-            cols: 3,
-            row_labels: vec!["R0".into(), "R1".into(), "R2".into()],
-            col_labels: vec!["C0".into(), "C1".into(), "C2".into()],
-            values: vec![10.0, 22.0, 35.0, 18.0, 44.0, 29.0, 12.0, 26.0, 39.0],
-        }),
+        Chart3dDataset::Bar3d(Bar3dData::new(
+            3,
+            3,
+            vec!["R0".into(), "R1".into(), "R2".into()],
+            vec!["C0".into(), "C1".into(), "C2".into()],
+            vec![10.0, 22.0, 35.0, 18.0, 44.0, 29.0, 12.0, 26.0, 39.0],
+        )),
     );
     assert!(has_non_transparent_image(
         ctrl.render_data_for_test(stage).commands()
@@ -111,12 +111,12 @@ fn live_wave_animates_3d_bars_and_scatter_emit_opaque_images() {
             color_map: ColorMap3d::Thermal,
             ..Chart3dSpec::default()
         },
-        Chart3dDataset::Scatter3d(Scatter3dData {
-            xs: vec![-0.3, 0.0, 0.3],
-            ys: vec![15.0, 50.0, 85.0],
-            zs: vec![0.2, -0.1, 0.25],
-            labels: vec!["A".into(), "B".into(), "C".into()],
-        }),
+        Chart3dDataset::Scatter3d(Scatter3dData::new(
+            vec![-0.3, 0.0, 0.3],
+            vec![15.0, 50.0, 85.0],
+            vec![0.2, -0.1, 0.25],
+            vec!["A".into(), "B".into(), "C".into()],
+        )),
     );
     assert!(has_non_transparent_image(
         ctrl.render_data_for_test(stage).commands()
@@ -209,11 +209,11 @@ fn donut_center_hole_ignores_hover_and_skips_cartesian_crosshairs() {
 fn radar_vertex_anchor_matches_true_data_radius() {
     let stage = Size::new(400.0, 300.0);
     let mut ds_rad = ChartDataset::new();
-    let r_id = ds_rad.push_series(SeriesData::Radar(RadarData {
-        axes: vec!["N".into(), "E".into(), "S".into(), "W".into()],
-        values: vec![50.0, 80.0, 40.0, 90.0],
-        max_value: Some(100.0),
-    }));
+    let r_id = ds_rad.push_series(SeriesData::Radar(RadarData::new(
+        vec!["N".into(), "E".into(), "S".into(), "W".into()],
+        vec![50.0, 80.0, 40.0, 90.0],
+        Some(100.0),
+    )));
     let rad_spec = ChartSpec {
         title: "Radar".into(),
         series: vec![SeriesSpec {
@@ -336,15 +336,15 @@ fn count_alpha_bands(rgba: &[u8]) -> (usize, usize) {
 
 #[test]
 fn msaa_3d_surface_emits_supersampled_image_with_antialiased_edges() {
-    let surf = Chart3dDataset::Surface(Surface3dData {
-        nx: 12,
-        nz: 12,
-        x_labels: (0..12).map(|i| format!("X{i}")).collect(),
-        z_labels: (0..12).map(|i| format!("Z{i}")).collect(),
-        y_values: (0..144)
+    let surf = Chart3dDataset::Surface(Surface3dData::new(
+        12,
+        12,
+        (0..12).map(|i| format!("X{i}")).collect(),
+        (0..12).map(|i| format!("Z{i}")).collect(),
+        (0..144)
             .map(|i| 25.0 + ((i as f64) * 0.45).sin() * 18.0 + (i as f64) * 0.2)
             .collect(),
-    });
+    ));
     let ctrl = Chart3dController::new(Chart3dSpec::default(), surf, ChartTheme::trading_dark_kr());
     let stage = Size::new(720.0, 440.0);
     let data_ctx = ctrl.render_data_for_test(stage);
@@ -374,13 +374,13 @@ fn msaa_3d_surface_emits_supersampled_image_with_antialiased_edges() {
 #[test]
 fn msaa_3d_bars_and_scatter_emit_antialiased_edges_and_pick_accurately() {
     let stage = Size::new(720.0, 440.0);
-    let bars = Chart3dDataset::Bar3d(Bar3dData {
-        rows: 3,
-        cols: 3,
-        row_labels: vec!["R0".into(), "R1".into(), "R2".into()],
-        col_labels: vec!["C0".into(), "C1".into(), "C2".into()],
-        values: vec![15.0, 28.0, 40.0, 22.0, 48.0, 32.0, 18.0, 30.0, 44.0],
-    });
+    let bars = Chart3dDataset::Bar3d(Bar3dData::new(
+        3,
+        3,
+        vec!["R0".into(), "R1".into(), "R2".into()],
+        vec!["C0".into(), "C1".into(), "C2".into()],
+        vec![15.0, 28.0, 40.0, 22.0, 48.0, 32.0, 18.0, 30.0, 44.0],
+    ));
     let ctrl = Chart3dController::new(
         Chart3dSpec {
             kind: Chart3dKind::Bar3d,
@@ -409,12 +409,12 @@ fn msaa_3d_bars_and_scatter_emit_antialiased_edges_and_pick_accurately() {
             kind: Chart3dKind::Scatter3d,
             ..Chart3dSpec::default()
         },
-        Chart3dDataset::Scatter3d(Scatter3dData {
-            xs: vec![-0.4, 0.0, 0.4],
-            ys: vec![10.0, 50.0, 90.0],
-            zs: vec![-0.4, 0.0, 0.4],
-            labels: vec!["Low".into(), "Center".into(), "Peak".into()],
-        }),
+        Chart3dDataset::Scatter3d(Scatter3dData::new(
+            vec![-0.4, 0.0, 0.4],
+            vec![10.0, 50.0, 90.0],
+            vec![-0.4, 0.0, 0.4],
+            vec!["Low".into(), "Center".into(), "Peak".into()],
+        )),
     );
     let sc_ctx = ctrl.render_data_for_test(stage);
     let sc_img = extract_decoded_image(sc_ctx.commands()).expect("Scatter3d DrawImage");
@@ -431,4 +431,140 @@ fn msaa_3d_bars_and_scatter_emit_antialiased_edges_and_pick_accurately() {
     });
     assert!(ctrl.tooltip_visible.get_untracked());
     assert_eq!(ctrl.tooltip_title.get_untracked(), "Center");
+}
+
+#[test]
+fn round5_non_finite_pie_3d_camera_ticks_and_single_dim_transpose() {
+    let mut single = krui_charts::PivotSpec {
+        row_dims: vec!["Region".into()],
+        col_dim: None,
+        ..krui_charts::PivotSpec::default()
+    };
+    single.transpose();
+    assert_eq!(single.row_dims, vec!["Region".to_string()]);
+    assert_eq!(single.col_dim, None);
+
+    let ticks = krui_charts::generate_ticks(
+        krui_charts::Domain::normalized(1.0e20, 1.0e20 + 1.0e18),
+        krui_charts::ScaleKind::Linear,
+        5,
+    );
+    assert!(!ticks.is_empty());
+
+    let bad_cam = Camera3d {
+        yaw_deg: f32::NAN,
+        pitch_deg: f32::INFINITY,
+        distance: f32::NAN,
+    };
+    let stage = Size::new(400.0, 300.0);
+    assert!(bad_cam.project([0.0, 0.0, 0.0], stage).is_none());
+    assert!(bad_cam.clip_matrix(stage).iter().all(|v| v.is_finite()));
+    assert!(bad_cam.camera_world_pos().iter().all(|v| v.is_finite()));
+    let (bx, bz) = bad_cam.back_wall_signs();
+    assert!(bx.is_finite() && bx.abs() == 0.5 && bz.is_finite() && bz.abs() == 0.5);
+
+    let mut ds_pie = ChartDataset::new();
+    let p_id = ds_pie.push_series(SeriesData::Pie(vec![
+        PieSlice {
+            label: "Inf".into(),
+            value: f64::INFINITY,
+            color: None,
+        },
+        PieSlice {
+            label: "Valid".into(),
+            value: 50.0,
+            color: None,
+        },
+    ]));
+    let pie_spec = ChartSpec {
+        series: vec![SeriesSpec {
+            id: p_id,
+            name: "Mix".into(),
+            pane: PaneId::new(0),
+            y_axis: AxisId::new(0),
+            visibility: VisibilityMode::Visible,
+            palette_index: 0,
+            style: SeriesStyle::Pie(PieStyle {
+                inner_radius_ratio: 0.0,
+                pad_px: 1.0,
+                border_color: None,
+                show_center_total: VisibilityMode::Hidden,
+            }),
+        }],
+        ..ChartSpec::default()
+    };
+    let pie = ChartController::new(pie_spec, ds_pie, ChartTheme::light());
+    let ctx = pie.render_data_for_test(stage);
+    assert!(!ctx.commands().is_empty());
+    pie.on_pointer_move.call(PointerEvent {
+        local_x: 260.0,
+        local_y: 150.0,
+        ..PointerEvent::default()
+    });
+    assert!(pie.tooltip_visible.get_untracked());
+    assert!(pie.tooltip_x.get_untracked().is_finite());
+
+    pie.on_pointer_move.call(PointerEvent {
+        local_x: 200.0,
+        local_y: 100.0,
+        ..PointerEvent::default()
+    });
+    assert_eq!(
+        pie.interaction
+            .with_untracked(|i| i.active_hit.as_ref().map(|h| h.index)),
+        Some(1)
+    );
+}
+
+#[test]
+fn round5_non_finite_radar_renders_and_hit_tests_cleanly() {
+    let stage = Size::new(400.0, 300.0);
+    let mut ds_rad = ChartDataset::new();
+    let r_id = ds_rad.push_series(SeriesData::Radar(RadarData::new(
+        vec!["N".into(), "E".into(), "S".into(), "W".into()],
+        vec![f64::INFINITY, f64::NAN, 50.0, 80.0],
+        None,
+    )));
+    let rad_spec = ChartSpec {
+        series: vec![SeriesSpec {
+            id: r_id,
+            name: "Rad".into(),
+            pane: PaneId::new(0),
+            y_axis: AxisId::new(0),
+            visibility: VisibilityMode::Visible,
+            palette_index: 0,
+            style: SeriesStyle::Radar(RadarStyle {
+                color: StrokeColor::ThemePalette(0),
+                width: 2.0,
+                fill_alpha: 0.25,
+                marker: PointMarker::default(),
+            }),
+        }],
+        ..ChartSpec::default()
+    };
+    let radar = ChartController::new(rad_spec, ds_rad, ChartTheme::light());
+    let r_ctx = radar.render_data_for_test(stage);
+    assert!(!r_ctx.commands().is_empty());
+    for cmd in r_ctx.commands() {
+        if let CanvasCommand::StrokePolyline { points, .. } = cmd {
+            assert!(points.iter().all(|p| p[0].is_finite() && p[1].is_finite()));
+        }
+    }
+    radar.on_pointer_move.call(PointerEvent {
+        local_x: 200.0,
+        local_y: 100.0,
+        ..PointerEvent::default()
+    });
+    assert!(!radar.tooltip_visible.get_untracked());
+    radar.on_pointer_move.call(PointerEvent {
+        local_x: 200.0,
+        local_y: 200.0,
+        ..PointerEvent::default()
+    });
+    assert!(radar.tooltip_visible.get_untracked());
+    assert!(radar.interaction.with_untracked(|i| {
+        i.active_hit
+            .as_ref()
+            .is_some_and(|h| h.index == 2 && h.anchor_px.iter().all(|v| v.is_finite()))
+    }));
 }

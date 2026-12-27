@@ -93,14 +93,15 @@ impl StyleSyncState {
         self.compact_after_unmount();
         self.sheets.propagated_canvas_node = None;
         self.viewport.container_type_changed = false;
+        self.viewport.ime_padded_scroll_node = None;
         self.viewport.size_container_nodes.clear();
         self.drivers.keyframes.clear_all();
         self.drivers.content_visibility.clear();
         self.drivers.auto_quarantine.clear();
         self.assets.text_interner.clear();
         self.assets.image_dedup.clear();
-        self.assets.svg_src_cache.clear();
-        self.assets.svg_src_order.clear();
+        self.clear_svg_cache();
+        self.assets.media_diagnostics.clear();
         self.sheets.doc_sheet_hash = None;
         self.dirty.style = true;
         self.dirty.fonts_keyframes = true;
@@ -128,6 +129,7 @@ impl StyleSyncState {
         text_stylo_node: Option<CssNodeId>,
     ) {
         if let Some(ts) = text_stylo_node {
+            self.stylo_to_view.remove(&ts);
             self.stylo
                 .apply_mutation(CssDomMutation::DisposeSubtree(ts));
         }
@@ -285,6 +287,7 @@ impl StyleSyncState {
 
     pub(crate) fn add_author_stylesheet(&mut self, css: &str) -> StyleSheetHandle {
         let handle = self.stylo.add_stylesheet(StyleSheetOrigin::Author, css);
+        self.sheets.doc_sheet_hash = None;
         self.dirty.style = true;
         self.dirty.fonts_keyframes = true;
         self.drivers.auto_quarantine.mark_needs_rescan();
@@ -333,6 +336,7 @@ impl StyleSyncState {
         all_sheets.extend_from_slice(sheets);
         self.sheets.doc_sheet_handles = self.stylo.replace_author_stylesheets_batch(&all_sheets);
         self.sheets.doc_sheet_hash = Some(next_hash);
+        self.sheets.registered_scopes.clear();
         self.dirty.style = true;
         self.dirty.fonts_keyframes = true;
         self.drivers.auto_quarantine.mark_needs_rescan();
@@ -375,6 +379,11 @@ impl StyleSyncState {
     #[inline]
     pub(crate) fn has_keyframe_node(&self, id: NodeId) -> bool {
         self.drivers.keyframes.has_node(id)
+    }
+
+    #[inline]
+    pub(crate) fn has_tier2_keyframe_node(&self, id: NodeId) -> bool {
+        self.drivers.keyframes.has_tier2_layout_node(id)
     }
 
     pub(crate) fn sync_keyframe_definitions_from_stylo(&mut self) {
@@ -422,8 +431,9 @@ impl StyleSyncState {
         self.assets.text_interner.clear();
         self.assets.text_interner.shrink_to_fit();
         if self.assets.svg_src_cache.len() > 64 {
-            self.assets.svg_src_cache.clear();
+            self.clear_svg_cache();
             self.assets.svg_src_cache.shrink_to_fit();
+            self.assets.svg_src_order.shrink_to_fit();
         }
     }
 }
@@ -461,5 +471,25 @@ mod tests {
         assert_eq!(st.scale_factor(), MAX_SCALE_FACTOR);
         assert!(st.set_scale_factor(0.5));
         assert_eq!(st.scale_factor(), MIN_SCALE_FACTOR);
+    }
+
+    #[test]
+    fn trim_idle_caches_clears_both_svg_src_cache_and_order() {
+        let mut st = StyleSyncState::new();
+        let tpl = crate::media::SvgVectorTemplate {
+            view_box: [0.0, 0.0, 1.0, 1.0],
+            intrinsic_size: (1.0, 1.0),
+            ops: std::sync::Arc::from([]),
+        };
+        for i in 0..80_usize {
+            st.cache_svg(format!("icon_{i}.svg"), tpl.clone());
+        }
+        assert_eq!(st.assets.svg_src_cache.len(), 80);
+        assert_eq!(st.assets.svg_src_order.len(), 80);
+        st.trim_idle_caches();
+        assert!(st.assets.svg_src_cache.is_empty());
+        assert!(st.assets.svg_src_order.is_empty());
+        st.cache_svg("reloaded.svg".to_string(), tpl);
+        assert!(st.cached_svg("reloaded.svg").is_some());
     }
 }

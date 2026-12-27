@@ -161,13 +161,14 @@ pub(crate) fn purge_symbol_and_dingbat_faces(font_system: &mut FontSystem) {
         .db()
         .faces()
         .filter(|face| {
-            face.families.iter().any(|(fam_name, _)| {
-                let lower = fam_name.to_ascii_lowercase();
-                lower == "symbol"
-                    || SUBSTRING_SYMBOL_EXCLUSIONS
-                        .iter()
-                        .any(|&ex| lower == ex || lower.contains(ex))
-            })
+            !face.post_script_name.starts_with("__krui_ff_")
+                && face.families.iter().any(|(fam_name, _)| {
+                    let lower = fam_name.to_ascii_lowercase();
+                    lower == "symbol"
+                        || SUBSTRING_SYMBOL_EXCLUSIONS
+                            .iter()
+                            .any(|&ex| lower == ex || lower.contains(ex))
+                })
         })
         .map(|face| face.id)
         .collect();
@@ -343,8 +344,10 @@ pub(crate) fn generic_fallback_family(font_family: FontFamilyStack) -> Family<'s
 mod resolve;
 #[cfg(test)]
 use self::resolve::deferred_font_path_matches_family;
+#[cfg(any(test, not(target_arch = "wasm32")))]
+pub(crate) use self::resolve::is_font_file_extension;
 pub(crate) use self::resolve::{
-    env_full_system_fonts_enabled, is_font_file_extension, load_matching_deferred_family_files,
+    env_full_system_fonts_enabled, load_matching_deferred_family_files,
 };
 
 #[cfg(test)]

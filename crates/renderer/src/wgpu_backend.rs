@@ -2,8 +2,9 @@
 
 mod readback;
 use readback::{
-    copy_mapped_staging_to_pixels, ensure_offscreen_target_ref, ensure_readback_staging_buf_ref,
-    submit_readback_copy,
+    compute_readback_layout, copy_mapped_staging_to_pixels, ensure_offscreen_target_ref,
+    ensure_readback_staging_buf_ref, submit_readback_copy, DEFAULT_READBACK_TIMEOUT,
+    INTERACTIVE_READBACK_TIMEOUT,
 };
 
 use crate::gpu_context::{resolve_gpu_power_preference, GpuContext};
@@ -38,6 +39,7 @@ pub struct WgpuRenderer {
     readback_pixels: Vec<u8>,
     readback_staging_buf: Option<(wgpu::Buffer, u64)>,
     readback_staging_allocations: usize,
+    readback_timeout: std::time::Duration,
 }
 
 impl WgpuRenderer {
@@ -93,6 +95,7 @@ impl WgpuRenderer {
             readback_pixels: Vec::new(),
             readback_staging_buf: None,
             readback_staging_allocations: 0,
+            readback_timeout: DEFAULT_READBACK_TIMEOUT,
         }
     }
 
@@ -211,7 +214,7 @@ impl WgpuRenderer {
         let max_dim = self.limits.max_viewport_dimension.max(1);
         let vw = size.0.clamp(1, max_dim);
         let vh = size.1.clamp(1, max_dim);
-        let surface_scale = scale_factor.clamp(1.0, 4.0);
+        let surface_scale = crate::radii::sanitize_scale(scale_factor);
         let res = self.resources.get_or_insert_with(|| {
             WgpuFrameResources::new(self.context.device(), &self.context.frame_bgl)
         });
@@ -236,18 +239,31 @@ impl WgpuRenderer {
         stats
     }
 
-    /// Reads the GPU color target back into CPU RGBA8 memory and returns the pixel slice.
-    pub fn readback_framebuffer(&mut self) -> Option<&[u8]> {
+    /// Configures the synchronous GPU readback poll timeout.
+    pub fn set_readback_timeout(&mut self, timeout: std::time::Duration) {
+        self.readback_timeout = timeout;
+    }
+
+    /// Reads the GPU color target back into CPU RGBA8 memory using `self.readback_timeout`.
+    pub fn try_readback_framebuffer(&mut self) -> Result<&[u8], String> {
+        self.try_readback_framebuffer_with_timeout(self.readback_timeout)
+    }
+
+    /// Reads the GPU color target back into CPU RGBA8 memory with an explicit poll `timeout`.
+    pub fn try_readback_framebuffer_with_timeout(
+        &mut self,
+        timeout: std::time::Duration,
+    ) -> Result<&[u8], String> {
         if !self.has_rendered {
-            return None;
+            return Err("No frame has been rendered yet".to_string());
         }
         if !self.readback_dirty {
-            return Some(&self.readback_pixels);
+            return Ok(&self.readback_pixels);
         }
         let (vw, vh) = self.target_size;
-        self.readback_pixels.resize((vw * vh * 4) as usize, 0);
-        let bytes_per_row = (vw * 4 + 255) & !255;
-        let required_bytes = (bytes_per_row * vh) as u64;
+        let layout = compute_readback_layout(vw, vh)?;
+        let (bytes_per_row, required_bytes) = (layout.bytes_per_row, layout.required_bytes);
+        self.readback_pixels.resize(layout.pixel_bytes, 0);
         let readback_buf = ensure_readback_staging_buf_ref(
             &mut self.readback_staging_buf,
             &mut self.readback_staging_allocations,
@@ -260,17 +276,26 @@ impl WgpuRenderer {
             readback_buf,
             (vw, vh, bytes_per_row),
         );
-        if !copy_mapped_staging_to_pixels(
+        if let Err(msg) = copy_mapped_staging_to_pixels(
             &self.context,
             &mut self.readback_pixels,
             readback_buf,
             (vw, vh, bytes_per_row, required_bytes),
+            timeout,
         ) {
             self.readback_dirty = true;
-            return None;
+            if let Some((buf, _)) = self.readback_staging_buf.take() {
+                buf.destroy();
+            }
+            return Err(msg);
         }
         self.readback_dirty = false;
-        Some(&self.readback_pixels)
+        Ok(&self.readback_pixels)
+    }
+
+    /// Reads the GPU color target back into CPU RGBA8 memory and returns the pixel slice.
+    pub fn readback_framebuffer(&mut self) -> Option<&[u8]> {
+        self.try_readback_framebuffer().ok()
     }
 
     /// Renders `scene` via `wgpu`, reads back the attachment, and saves it as a PNG file.
@@ -296,9 +321,7 @@ impl WgpuRenderer {
         if vw == 0 || vh == 0 {
             return Err(format!("Rendered target has zero dimension: ({vw}, {vh})"));
         }
-        let rgba = self
-            .readback_framebuffer()
-            .ok_or("No rendered framebuffer available")?;
+        let rgba = self.try_readback_framebuffer()?;
         crate::tiny_skia_backend::save_premultiplied_rgba_png(vw, vh, rgba, path)
     }
 
@@ -319,7 +342,7 @@ impl WgpuRenderer {
         scroll_shifts: &[ScrollShiftHint],
     ) -> FrameRenderStats {
         let max_dim = self.limits.max_viewport_dimension.max(1);
-        let scale = scene.scale_factor.clamp(1.0, 4.0);
+        let scale = crate::radii::sanitize_scale(scene.scale_factor);
         let vw = ((scene.width as f32 * scale).round() as u32).clamp(1, max_dim);
         let vh = ((scene.height as f32 * scale).round() as u32).clamp(1, max_dim);
         let exact_size = scene_uses_backdrop_blur(&scene.primitives)
@@ -335,7 +358,7 @@ impl WgpuRenderer {
             scene,
             dirty,
             scroll_shifts,
-            (vw, vh),
+            (vw, vh, self.limits.max_draw_commands_per_frame),
             scale,
             size_matches.then_some(self.last_composed_clear).flatten(),
         );
@@ -390,6 +413,18 @@ impl WgpuRenderer {
                 }
                 stats
             }
+        }
+    }
+}
+
+impl Drop for WgpuRenderer {
+    fn drop(&mut self) {
+        if let Some((tex, view)) = self.offscreen_target.take() {
+            drop(view);
+            tex.destroy();
+        }
+        if let Some((buf, _)) = self.readback_staging_buf.take() {
+            buf.destroy();
         }
     }
 }

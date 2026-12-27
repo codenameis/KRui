@@ -1,6 +1,7 @@
-use super::super::dom_components::{CanvasData, TextEditData};
 use super::super::media_nodes::MediaData;
+use super::sparse::CanvasData;
 use super::DomStore;
+use crate::view_tree::ime::text_edit::TextEditData;
 use crate::view_tree::pointer_vars::PointerAndPseudoData;
 use crate::view_tree::transitions::ActivePaintTransition;
 use crate::view_tree::transitions_layout::ActiveLayoutTransition;
@@ -46,6 +47,11 @@ impl DomStore {
     #[inline]
     pub(crate) fn set_aria_label(&mut self, id: NodeId, label: String) {
         self.sparse.aria_labels.insert(id, label);
+    }
+
+    #[inline]
+    pub(crate) fn clear_aria_label(&mut self, id: NodeId) {
+        self.sparse.aria_labels.remove(&id);
     }
 
     #[inline]
@@ -181,5 +187,17 @@ impl DomStore {
     #[inline]
     pub(crate) fn take_pending_flip_origins(&mut self) -> Vec<(NodeId, (f32, f32))> {
         self.sparse.pending_flip_origins.drain().collect()
+    }
+
+    #[inline]
+    pub(crate) fn add_active_hover_pointer_node(&mut self, id: NodeId) {
+        if !self.sparse.active_hover_pointer_nodes.contains(&id) {
+            self.sparse.active_hover_pointer_nodes.push(id);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn retain_active_hover_pointer_nodes(&mut self, keep: impl FnMut(&NodeId) -> bool) {
+        self.sparse.active_hover_pointer_nodes.retain(keep);
     }
 }

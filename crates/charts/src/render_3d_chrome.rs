@@ -1,6 +1,6 @@
 //! Deferred text queueing, axis tick/meta helpers, ColorBar legend, and XYZ triad for 3D overlays.
 
-use crate::chart3d_data::{Bar3dData, Camera3d, Chart3dDataset, Chart3dSpec, Surface3dData};
+use crate::chart3d_model::{Bar3dData, Camera3d, Chart3dDataset, Chart3dSpec, Surface3dData};
 use crate::render_3d_pick::slice_bounds_f64;
 use crate::theme::{rgba, ChartTheme};
 use crate::tooltip::format_scalar_compact;
@@ -67,7 +67,7 @@ pub(crate) fn collect_axis_ticks(dataset: &Chart3dDataset, is_x: bool) -> Vec<(f
         Chart3dDataset::Surface(s) => surface_ticks(s, is_x),
         Chart3dDataset::Bar3d(b) => bar_ticks(b, is_x),
         Chart3dDataset::Scatter3d(sc) => {
-            let vals = if is_x { &sc.xs } else { &sc.zs };
+            let vals = if is_x { sc.xs() } else { sc.zs() };
             let (lo, hi) = slice_bounds_f64(vals);
             (0..5)
                 .map(|i| {
@@ -84,9 +84,9 @@ pub(crate) fn collect_axis_ticks(dataset: &Chart3dDataset, is_x: bool) -> Vec<(f
 
 fn surface_ticks(s: &Surface3dData, is_x: bool) -> Vec<(f32, String)> {
     let (count, labels) = if is_x {
-        (s.nx, &s.x_labels)
+        (s.nx(), s.x_labels())
     } else {
-        (s.nz, &s.z_labels)
+        (s.nz(), s.z_labels())
     };
     let last = count.saturating_sub(1).max(1);
     (0..5)
@@ -103,9 +103,9 @@ fn surface_ticks(s: &Surface3dData, is_x: bool) -> Vec<(f32, String)> {
 
 fn bar_ticks(b: &Bar3dData, is_x: bool) -> Vec<(f32, String)> {
     let (count, labels) = if is_x {
-        (b.cols, &b.col_labels)
+        (b.cols(), b.col_labels())
     } else {
-        (b.rows, &b.row_labels)
+        (b.rows(), b.row_labels())
     };
     let n = count.max(1);
     (0..n)

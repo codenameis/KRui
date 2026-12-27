@@ -16,23 +16,54 @@ pub(super) fn sync_img_src_attr(
     value: Option<&str>,
 ) -> AttrDeferredCallbacks {
     if let Some(src) = value.map(str::trim).filter(|s| !s.is_empty()) {
-        if src.starts_with("data:") {
+        if krui_ui_types::is_data_uri(src) {
+            let prev = crate::view_tree::media_nodes::cancel_img_load(inner, node_id);
             if let Some(markup) = decode_svg_data_uri(src) {
-                if let Ok(tpl) = parse_svg_markup_to_template(&markup) {
-                    inner.ensure_media(node_id).svg_template = Some(tpl);
-                    inner.mark_node_structure_dirty(node_id);
+                match parse_svg_markup_to_template(&markup) {
+                    Ok(tpl) => {
+                        crate::view_tree::media_nodes::clear_media_visuals(inner, node_id);
+                        inner.ensure_media(node_id).svg_template = Some(tpl);
+                    }
+                    Err(err) => {
+                        crate::view_tree::media_nodes::clear_media_visuals(inner, node_id);
+                        crate::view_tree::media_nodes::record_media_err(inner, node_id, err);
+                    }
                 }
+            } else {
+                crate::view_tree::media_nodes::clear_media_visuals(inner, node_id);
+                crate::view_tree::media_nodes::record_media_err(
+                    inner,
+                    node_id,
+                    "Unsupported data: URI for <img> source".to_string(),
+                );
             }
-            return AttrDeferredCallbacks::None;
+            inner.mark_node_structure_dirty(node_id);
+            return prev.map_or(
+                AttrDeferredCallbacks::None,
+                AttrDeferredCallbacks::DisposeScope,
+            );
         }
         return AttrDeferredCallbacks::LoadImageSrc(node_id, src.to_string());
     }
-    let media = inner.ensure_media(node_id);
-    media.image_source = None;
-    media.svg_template = None;
-    media.loaded_src_key = None;
+    let prev = crate::view_tree::media_nodes::cancel_img_load(inner, node_id);
+    crate::view_tree::media_nodes::clear_media_visuals(inner, node_id);
     inner.mark_node_structure_dirty(node_id);
-    AttrDeferredCallbacks::None
+    prev.map_or(
+        AttrDeferredCallbacks::None,
+        AttrDeferredCallbacks::DisposeScope,
+    )
+}
+
+fn node_has_active_ime(inner: &ViewTreeInner, node_id: NodeId) -> bool {
+    inner
+        .dom
+        .sparse()
+        .text_edits
+        .get(&node_id)
+        .is_some_and(|e| {
+            !e.ime_state.preedit.is_empty() || e.ime_state.pending_blur_commit.is_some()
+        })
+        || inner.interaction.ime_target() == Some(node_id)
 }
 
 pub(super) fn sync_value_attr(
@@ -51,11 +82,14 @@ pub(super) fn sync_value_attr(
         .unwrap_or((0.0, 100.0, 1.0));
     let clean = if role == Some(SemanticRole::Slider) {
         format_range_value(parse_and_clamp_range_value(raw_value, bounds))
+    } else if role.is_some_and(|r| r.is_single_line_input()) {
+        crate::view_tree::grapheme::sanitize_single_line_text(raw_value)
     } else {
         sanitize_untrusted_text(raw_value)
     };
     let same_text = inner.node(node_id).is_some_and(|n| n.text == clean);
-    if same_text {
+    let had_ime = node_has_active_ime(inner, node_id);
+    if same_text && !had_ime {
         return;
     }
     if role.is_some_and(|r| r.is_text_editable())
@@ -64,13 +98,26 @@ pub(super) fn sync_value_attr(
         let char_len = clean.chars().count();
         let ed = inner.ensure_text_edit(node_id);
         ed.committed_value_on_focus = clean.clone();
-        ed.cursor_char_idx = ed.cursor_char_idx.min(char_len);
+        let clamped = ed.cursor_char_idx.min(char_len);
+        ed.cursor_char_idx =
+            crate::view_tree::grapheme::snap_char_to_grapheme_boundary(&clean, clamped);
         ed.selection_anchor_char_idx = None;
+        ed.ime_state.preedit.clear();
+        ed.ime_state.preedit_cursor = None;
+        ed.ime_state.pending_blur_commit = None;
+    }
+    if inner.interaction.ime_target() == Some(node_id) {
+        inner.interaction.set_ime_target(None);
     }
     if let Some(node) = inner.node_mut(node_id) {
         node.text = clean;
         node.set_text_dirty(true);
     }
+    if tag == "select" {
+        crate::view_tree::form_submit::sync_select_selected_option(inner, node_id);
+    }
+    crate::view_tree::form_submit::refresh_control_validity_if_needed(inner, node_id);
+    crate::view_tree::sync::notify_selector_state_change(inner, node_id);
     sync_node_text_context(inner, node_id);
     inner.mark_node_structure_dirty(node_id);
 }

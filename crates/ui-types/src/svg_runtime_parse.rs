@@ -297,9 +297,6 @@ fn apply_paint_attrs(attrs: &[(String, String)], base: SvgPaintState) -> SvgPain
             _ => {}
         }
     }
-    if out.stroke_width == 0.0 {
-        out.stroke = None;
-    }
     out
 }
 

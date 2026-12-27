@@ -78,6 +78,7 @@ impl ReactiveRuntime {
             let slot = &mut self.scopes[idx as usize];
             slot.alive = true;
             slot.paused = false;
+            slot.paused_flag = None;
             slot.parent = effective_parent;
             slot.owned_signals.clear();
             slot.owned_subscribers.clear();
@@ -115,6 +116,7 @@ impl ReactiveRuntime {
         let scope_slot = &mut self.scopes[scope_id.index as usize];
         scope_slot.alive = false;
         scope_slot.paused = false;
+        scope_slot.paused_flag = None;
         scope_slot.generation = next_scope_gen;
         let parent_id = scope_slot.parent.take();
         let children = std::mem::take(&mut scope_slot.owned_children);
@@ -122,9 +124,18 @@ impl ReactiveRuntime {
         let cbs = std::mem::take(&mut scope_slot.owned_callbacks);
         let sigs = std::mem::take(&mut scope_slot.owned_signals);
         let ctxs = std::mem::take(&mut scope_slot.contexts);
+        let cleanups = std::mem::take(&mut scope_slot.cleanups);
         self.record_bumped_gen(next_scope_gen);
         for (_, val) in ctxs {
             self.deferred_value_drops.push(val);
+        }
+        for (active_opt, cb) in cleanups {
+            if active_opt
+                .as_ref()
+                .is_none_or(|a| a.load(std::sync::atomic::Ordering::Acquire))
+            {
+                self.deferred_cleanups.push(cb);
+            }
         }
         if !scope_saturated {
             self.free_scopes.push(scope_id.index);
@@ -197,17 +208,6 @@ impl ReactiveRuntime {
         for next_sig_gen in bumped_sigs {
             self.record_bumped_gen(next_sig_gen);
         }
-        let mut remaining_cleanups = Vec::with_capacity(self.scope_cleanups.len());
-        for (sid, active_opt, cb) in std::mem::take(&mut self.scope_cleanups) {
-            if sid == scope_id {
-                self.deferred_cleanups.push(cb);
-            } else if active_opt
-                .as_ref()
-                .is_none_or(|a| a.load(std::sync::atomic::Ordering::Acquire))
-            {
-                remaining_cleanups.push((sid, active_opt, cb));
-            }
-        }
-        self.scope_cleanups = remaining_cleanups;
+        let _ = scope_id;
     }
 }

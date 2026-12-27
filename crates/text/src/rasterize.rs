@@ -18,14 +18,21 @@ pub(crate) fn measure_with_cosmic(
     spans: &[SanitizedRichSpan],
     sanitized_text: &str,
     cfg: LineLayoutConfig,
-) -> (f32, f32) {
-    let ((buffer, _), strut_meta) = shape_rich_cosmic_buffer(ctx, spans, sanitized_text, cfg);
+) -> (f32, f32, bool) {
+    let ((buffer, line_offsets), strut_meta) =
+        shape_rich_cosmic_buffer(ctx, spans, sanitized_text, cfg);
     let max_lines = cfg.line_clamp.map_or(usize::MAX, |n| (n as usize).max(1));
     let runs_count = buffer.layout_runs().count();
     let kept_runs = runs_count.min(max_lines);
-    let trailing_nl = sanitized_text.ends_with('\n') && runs_count < max_lines;
+    let trailing_nl = is_trailing_nl_needed(
+        &buffer,
+        &line_offsets,
+        sanitized_text,
+        max_lines,
+        runs_count,
+    );
     let total_lines = (kept_runs + usize::from(trailing_nl)).max(1);
-    let (mut mw, mut mh) = (0.0_f32, 0.0_f32);
+    let (mut mw, mut mh, mut glyph_count, mut kept_non_ws) = (0.0_f32, 0.0_f32, 0_usize, false);
     for (idx, run) in buffer.layout_runs().take(max_lines).enumerate() {
         let line_meta = merge_run_face_meta(ctx, &strut_meta, &run);
         let lbox = compute_w3c_line_box(
@@ -36,9 +43,15 @@ pub(crate) fn measure_with_cosmic(
             cfg.text_box_edge,
             LineEdgeRole::for_line(idx, total_lines),
         );
-        let line_w = compute_run_varied_width(ctx, spans, &run, cfg.letter_spacing_px);
-        mw = mw.max(line_w);
+        mw = mw.max(compute_run_varied_width(
+            ctx,
+            spans,
+            &run,
+            cfg.letter_spacing_px,
+        ));
         mh += lbox.line_height;
+        glyph_count += run.glyphs.len();
+        kept_non_ws |= run.text.chars().any(|c| !c.is_whitespace());
     }
     if trailing_nl || runs_count == 0 {
         let lbox = compute_w3c_line_box(
@@ -55,22 +68,9 @@ pub(crate) fn measure_with_cosmic(
         );
         mh += lbox.line_height;
     }
-    (mw, mh)
-}
-
-fn merge_run_face_meta(
-    ctx: &mut FontContext,
-    strut: &CachedFaceMeta,
-    run: &cosmic_text::LayoutRun<'_>,
-) -> CachedFaceMeta {
-    let mut out = strut.clone();
-    for g in run.glyphs.iter() {
-        let gm = ctx.ensure_face_meta(g.font_id);
-        out.ascent_em = out.ascent_em.max(gm.ascent_em);
-        out.descent_em = out.descent_em.max(gm.descent_em);
-        out.line_gap_em = out.line_gap_em.max(gm.line_gap_em);
-    }
-    out
+    let needs_fallback =
+        glyph_count == 0 && (kept_runs == 0 || kept_non_ws) && !sanitized_text.trim().is_empty();
+    (mw, mh, needs_fallback)
 }
 
 fn compute_run_varied_width(
@@ -84,16 +84,17 @@ fn compute_run_varied_width(
         let (w, vars) = span_weight_and_vars(spans, g.metadata);
         let meta = ctx.ensure_face_meta(g.font_id);
         let active = resolve_active_fvar_settings(&meta, g.font_size, w, vars);
+        let mut gw = g.w;
         if !active.is_empty() && !g.level.is_rtl() {
             if let Some(font) = ctx.font_system.get_font(g.font_id) {
                 if let Some(new_adv) =
                     varied_glyph_advance_px(&font, g.glyph_id, g.font_size, &active)
                 {
-                    delta += new_adv - g.w;
+                    gw = new_adv;
                 }
             }
         }
-        delta += letter_spacing_px;
+        delta += (gw + letter_spacing_px).max(0.0) - g.w;
     }
     (run.line_w + delta).max(0.0)
 }
@@ -137,21 +138,6 @@ pub(crate) enum GlyphOutputMode {
     Deferred,
 }
 
-pub(crate) fn rasterize_cosmic_runs(
-    ctx: &mut FontContext,
-    input: PreparedShapingInput<'_>,
-    cfg: LineLayoutConfig,
-    scale: f32,
-    deferred: bool,
-) -> ShapedRunsOutput {
-    let mode = if deferred {
-        GlyphOutputMode::Deferred
-    } else {
-        GlyphOutputMode::EagerBitmap
-    };
-    shape_cosmic_runs_inner(ctx, input, cfg, scale, mode).0
-}
-
 pub(crate) fn shape_cosmic_runs_inner(
     ctx: &mut FontContext,
     input: PreparedShapingInput<'_>,
@@ -159,12 +145,7 @@ pub(crate) fn shape_cosmic_runs_inner(
     scale: f32,
     mode: GlyphOutputMode,
 ) -> (ShapedRunsOutput, CachedFaceMeta, CachedFaceMeta, usize) {
-    let PreparedShapingInput {
-        spans,
-        text: sanitized_text,
-        byte_to_char: _,
-        char_count,
-    } = input;
+    let (spans, sanitized_text, char_count) = (input.spans, input.text, input.char_count);
     let mut out = ShapedRunsOutput {
         char_x_offsets: vec![0.0; char_count + 1],
         char_line_indices: vec![0; char_count + 1],
@@ -180,7 +161,13 @@ pub(crate) fn shape_cosmic_runs_inner(
     let mut glyph_count = 0_usize;
     let max_lines = cfg.line_clamp.map_or(usize::MAX, |n| (n as usize).max(1));
     let runs_count = buffer.layout_runs().count();
-    let trailing_nl = sanitized_text.ends_with('\n') && runs_count < max_lines;
+    let trailing_nl = is_trailing_nl_needed(
+        &buffer,
+        &line_offsets,
+        sanitized_text,
+        max_lines,
+        runs_count,
+    );
     let total_lines = (runs_count.min(max_lines) + usize::from(trailing_nl)).max(1);
     let base_fam = spans
         .first()
@@ -262,7 +249,7 @@ fn layout_and_ellipsis_run(
     let rasterize_glyphs = req.mode != GlyphOutputMode::MeasureOnly;
     let deferred = req.mode == GlyphOutputMode::Deferred;
     let glyph_start = out.glyphs.len();
-    rasterize_single_cosmic_run(
+    let (line_origin_x, glyph_advances) = rasterize_single_cosmic_run(
         ctx,
         input,
         RunSpanMeta {
@@ -281,6 +268,7 @@ fn layout_and_ellipsis_run(
         out,
     );
     if rasterize_glyphs {
+        let is_rtl = paragraph_base_is_rtl(input.text, req.cfg.direction);
         maybe_apply_line_ellipsis(
             ctx,
             input.spans,
@@ -294,6 +282,9 @@ fn layout_and_ellipsis_run(
                 scale: req.scale,
                 default_family: req.base_fam,
                 deferred,
+                is_rtl,
+                line_origin_x,
+                glyph_advances: &glyph_advances,
             },
             out,
         );
@@ -359,7 +350,98 @@ fn finalize_cosmic_runs(
 }
 
 mod runs;
-use self::runs::{rasterize_single_cosmic_run, RunSpanMeta};
+pub(crate) use self::runs::detect_has_rtl;
+use self::runs::{
+    is_trailing_nl_needed, merge_run_face_meta, paragraph_base_is_rtl, rasterize_single_cosmic_run,
+    RunSpanMeta,
+};
+
+pub(crate) fn build_shaped_layout(
+    ctx: &mut FontContext,
+    spans: &[SanitizedRichSpan],
+    sanitized_text: String,
+    cfg: LineLayoutConfig,
+    scale: f32,
+    deferred: bool,
+) -> crate::ShapedTextLayout {
+    build_shaped_layout_with_meta(ctx, spans, sanitized_text, cfg, scale, deferred).0
+}
+
+pub(crate) fn build_shaped_layout_with_meta(
+    ctx: &mut FontContext,
+    spans: &[SanitizedRichSpan],
+    sanitized_text: String,
+    cfg: LineLayoutConfig,
+    scale: f32,
+    deferred: bool,
+) -> (crate::ShapedTextLayout, CachedFaceMeta, CachedFaceMeta) {
+    use crate::fallback::{populate_fallback_glyphs, FallbackGlyphOpts};
+    use crate::font_stacks::is_cjk_or_hangul;
+    use std::sync::Arc;
+    use unicode_segmentation::UnicodeSegmentation;
+    let grapheme_count = sanitized_text.graphemes(true).count();
+    let has_rtl = detect_has_rtl(&sanitized_text, cfg.direction);
+    let has_cjk_or_hangul = sanitized_text.chars().any(is_cjk_or_hangul);
+    let (byte_to_char, char_count) = build_byte_to_char_table(&sanitized_text);
+    let mode = if deferred {
+        GlyphOutputMode::Deferred
+    } else {
+        GlyphOutputMode::EagerBitmap
+    };
+    let input = PreparedShapingInput {
+        spans,
+        text: &sanitized_text,
+        byte_to_char: &byte_to_char,
+        char_count,
+    };
+    let (mut runs_out, strut_meta, line_meta, glyph_count) =
+        shape_cosmic_runs_inner(ctx, input, cfg, scale, mode);
+    let base_fam = spans
+        .first()
+        .map_or(FontFamilyStack::FluentUI, |s| s.font_family);
+    let kept_non_ws = runs_out.lines.iter().any(|l| {
+        sanitized_text
+            .chars()
+            .skip(l.start_char)
+            .take(l.end_char.saturating_sub(l.start_char))
+            .any(|c| !c.is_whitespace())
+    });
+    if glyph_count == 0
+        && (runs_out.lines.is_empty() || kept_non_ws)
+        && !sanitized_text.trim().is_empty()
+    {
+        let fallback_lh = crate::cache::sanitize_line_height(cfg.line_height, cfg.font_size)
+            .resolve_px(cfg.font_size, cfg.font_size * 1.2);
+        populate_fallback_glyphs(
+            &sanitized_text,
+            FallbackGlyphOpts {
+                font_size: cfg.font_size,
+                line_height_px: fallback_lh,
+                scale,
+                font_family: base_fam,
+                has_rtl,
+                max_width: cfg.max_width,
+            },
+            &mut runs_out,
+        );
+    }
+    (
+        crate::ShapedTextLayout {
+            sanitized_text,
+            grapheme_count,
+            has_rtl,
+            has_cjk_or_hangul,
+            measured_width: runs_out.measured_width,
+            measured_height: runs_out.measured_height,
+            char_x_offsets: Arc::from(runs_out.char_x_offsets),
+            char_line_indices: Arc::from(runs_out.char_line_indices),
+            lines: Arc::from(runs_out.lines),
+            glyphs: Arc::from(runs_out.glyphs),
+        },
+        strut_meta,
+        line_meta,
+    )
+}
 
 #[cfg(test)]
 mod tests {

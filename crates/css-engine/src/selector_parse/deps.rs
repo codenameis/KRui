@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 const TD_CLASS_ATTR: u8 = 1 << 0;
 const TD_EMPTY: u8 = 1 << 1;
+const TD_ID_ATTR: u8 = 1 << 2;
 
 /// Targeted mutation triggers for ancestor, sibling, or `:has(...)` argument matching.
 #[derive(Clone, Debug, Default)]
@@ -30,8 +31,18 @@ impl TriggerDeps {
     }
 
     #[inline]
+    pub(crate) const fn tracks_id_attr(&self) -> bool {
+        (self.flags & TD_ID_ATTR) != 0
+    }
+
+    #[inline]
     pub(crate) fn mark_class_attr(&mut self) {
         self.flags |= TD_CLASS_ATTR;
+    }
+
+    #[inline]
+    pub(crate) fn mark_id_attr(&mut self) {
+        self.flags |= TD_ID_ATTR;
     }
 
     #[inline]
@@ -51,7 +62,8 @@ impl TriggerDeps {
 
     #[inline]
     pub(crate) fn matches_id(&self, old_id: Option<AtomId>, new_id: Option<AtomId>) -> bool {
-        old_id.is_some_and(|id| self.ids.contains(&id))
+        self.tracks_id_attr()
+            || old_id.is_some_and(|id| self.ids.contains(&id))
             || new_id.is_some_and(|id| self.ids.contains(&id))
     }
 

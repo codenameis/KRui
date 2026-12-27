@@ -95,7 +95,7 @@ pub(crate) fn tessellate_canvas_commands_standalone(
         logical_vp: (vw, vh),
     } = spec;
     let limits = limits.normalized();
-    let scale = surface_scale.clamp(1.0, 4.0);
+    let scale = crate::radii::sanitize_scale(surface_scale);
     let mut ctx = TessellationContext {
         mesh: VertexBuffers::with_capacity(256, 768),
         scratch: VertexBuffers::with_capacity(128, 384),
@@ -205,9 +205,22 @@ fn tessellate_canvas_batch(
     let mut local_tx = Affine2::IDENTITY;
     let mut cmd_clamped = false;
     for cmd in commands.iter() {
-        if let krui_core::CanvasCommand::SetTransform(m) = cmd {
-            local_tx = *m;
+        if let Some(m) = cmd.as_transform() {
+            local_tx = m;
             continue;
+        }
+        let rem_v = ctx
+            .limits
+            .max_vertices_per_frame
+            .saturating_sub(ctx.mesh.vertices.len());
+        let rem_i = ctx
+            .limits
+            .max_indices_per_frame
+            .saturating_sub(ctx.mesh.indices.len());
+        let (min_v, min_i) = cmd.min_tessellation_budget();
+        if rem_v == 0 || rem_i == 0 || min_v > rem_v || min_i > rem_i {
+            cmd_clamped = true;
+            break;
         }
         ctx.scratch.vertices.clear();
         ctx.scratch.indices.clear();

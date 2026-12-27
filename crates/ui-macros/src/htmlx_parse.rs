@@ -3,7 +3,7 @@
 mod reader;
 mod rules;
 
-pub(crate) use rules::{is_standard_html_tag, EventBinding, ParsedAttrs};
+pub(crate) use rules::{is_standard_html_tag, is_valid_custom_tag, EventBinding, ParsedAttrs};
 
 use crate::expr_parse::{parse_expr, Expr};
 use crate::struct_analyze::ComponentSpec;
@@ -160,6 +160,7 @@ fn lower_template_node(
         ));
     }
     if let Some(cond_raw) = attr_val(attrs, "if") {
+        validate_template_attrs(attrs, "if", &["if"], false, span)?;
         let cond = parse_expr(cond_raw, span, spec, loop_vars)?;
         let then_children = lower_children(children, span, spec, loop_vars)?;
         let (else_children, has_else, next_idx) = parse_if_tail(raw, idx + 1, ctx)?;
@@ -174,11 +175,7 @@ fn lower_template_node(
         ));
     }
     if let Some(each_raw) = attr_val(attrs, "each") {
-        for attr in attrs {
-            if attr.name.starts_with("d:") {
-                validate_design_attr(&attr.name, attr.value.as_deref(), true, span)?;
-            }
-        }
+        validate_template_attrs(attrs, "each", &["each", "key"], true, span)?;
         let key_raw = attr_val(attrs, "key").ok_or_else(|| {
             syn::Error::new(
                 span,
@@ -300,7 +297,7 @@ fn parse_interpolation(
             )));
         }
         let after_open = &rest[open + 2..];
-        let Some(close) = after_open.find("}}") else {
+        let Some(close) = reader::find_interp_close(after_open) else {
             return Err(syn::Error::new(
                 span,
                 "unclosed `{{` interpolation in `.htmlx`",
@@ -331,6 +328,31 @@ fn attr_val<'a>(attrs: &'a [RawAttr], name: &str) -> Option<&'a str> {
         .and_then(|a| a.value.as_deref())
 }
 
+fn validate_template_attrs(
+    attrs: &[RawAttr],
+    mode: &str,
+    allowed: &[&str],
+    allow_design: bool,
+    span: Span,
+) -> syn::Result<()> {
+    for attr in attrs {
+        if allow_design && attr.name.starts_with("d:") {
+            validate_design_attr(&attr.name, attr.value.as_deref(), true, span)?;
+            continue;
+        }
+        if !allowed.contains(&attr.name.as_str()) {
+            return Err(syn::Error::new(
+                span,
+                format!(
+                    "unsupported attribute `{}` on `<template {mode}>`",
+                    attr.name
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn parse_if_tail(
     raw: &[RawNode],
     start: usize,
@@ -339,6 +361,7 @@ fn parse_if_tail(
     let (span, spec, loop_vars) = (ctx.span, ctx.spec, ctx.loop_vars);
     match next_significant_template(raw, start) {
         Some((ei, ea, ec)) if attr_val(ea, "else-if").is_some() => {
+            validate_template_attrs(ea, "else-if", &["else-if"], false, span)?;
             let elif_raw = attr_val(ea, "else-if").unwrap_or_default();
             let elif_cond = parse_expr(elif_raw, span, spec, loop_vars)?;
             let elif_then = lower_children(ec, span, spec, loop_vars)?;
@@ -355,6 +378,7 @@ fn parse_if_tail(
             ))
         }
         Some((ei, ea, ec)) if has_attr(ea, "else") => {
+            validate_template_attrs(ea, "else", &["else"], false, span)?;
             Ok((lower_children(ec, span, spec, loop_vars)?, true, ei + 1))
         }
         _ => Ok((Vec::new(), false, start)),
@@ -440,5 +464,41 @@ mod tests {
             TextPart::Literal(s) => assert_eq!(s, "{{x}} & ok"),
             TextPart::Expr(_) => panic!("entity-escaped braces must never compile as Expr"),
         }
+    }
+
+    #[test]
+    fn rejects_mixed_and_unknown_template_attributes() {
+        let spec = empty_spec();
+        for bad in [
+            r#"<div><template if="true" each="x in xs" key="x.id"><span></span></template></div>"#,
+            r#"<div><template if="true" bogus="1"><span></span></template></div>"#,
+            r#"<div><template if="true"><span></span></template><template else bogus="1"><span></span></template></div>"#,
+        ] {
+            assert!(
+                parse_htmlx(bad, Span::call_site(), &spec).is_err(),
+                "expected syn::Error for {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn interpolation_tracks_quoted_braces_escapes_and_custom_tag_validity() {
+        let spec = empty_spec();
+        let loop_vars = vec!["sep".to_string()];
+        let parts = parse_interpolation("{{ sep == '}}' }}!", Span::call_site(), &spec, &loop_vars)
+            .expect("quoted closing braces must stay inside interpolation");
+        assert_eq!(parts.len(), 2);
+        assert!(matches!(&parts[1], TextPart::Literal(s) if s == "!"));
+        let end = reader::find_interp_close(" sep == '}}' }}!");
+        assert_eq!(end, Some(" sep == '}}' ".len()));
+
+        let lit = crate::expr_parse::parse_expr("'a\\nb\\tc'", Span::call_site(), &spec, &[])
+            .expect("valid escape sequences");
+        match lit {
+            crate::expr_parse::Expr::Str(s) => assert_eq!(s, "a\nb\tc"),
+            other => panic!("expected Expr::Str, got {other:?}"),
+        }
+        assert!(!is_valid_custom_tag("bad_-name"));
+        assert!(is_valid_custom_tag("good-name"));
     }
 }

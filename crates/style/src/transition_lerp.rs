@@ -1,11 +1,14 @@
 //! Non-layout [`PaintStyle`] diffing and channel-wise compositor transition interpolation.
 
+mod gradient;
+mod radii;
+use self::gradient::apply_radial_lerp;
+pub use self::gradient::{lerp_opt_conic, lerp_opt_linear, lerp_opt_radial};
+use self::radii::lerp_corner_radii_with_size;
+
 use crate::affine::Transform2D;
-use crate::box_layout::CornerRadii;
 use crate::color::Color;
-use crate::gradient_radial::RadialGradient;
-use crate::gradient_stops::ConicGradient;
-use crate::paint_style::{LinearGradient, PaintStyle};
+use crate::paint_style::PaintStyle;
 use crate::shadow_stack::ShadowStack;
 use crate::standalone_transform::StandaloneTransform;
 use crate::transform3d::lerp_transform_list;
@@ -93,13 +96,13 @@ pub fn paint_differs_on_mask(from: &PaintStyle, to: &PaintStyle, mask: Transitio
             && (from.backdrop_blur_px - to.backdrop_blur_px).abs() > 1e-3)
         || (mask.contains(TransitionMask::BORDER_RADIUS)
             && ((from.border_radius - to.border_radius).abs() > 1e-3
-                || from.effective_corner_radii() != to.effective_corner_radii()))
+                || from.effective_corner_radii() != to.effective_corner_radii()
+                || from.corner_radii_pct_mask != to.corner_radii_pct_mask))
         || (mask.contains(TransitionMask::BORDER_WIDTH)
             && ((from.border_width - to.border_width).abs() > 1e-3
-                || (from.border_bottom_width - to.border_bottom_width).abs() > 1e-3))
+                || from.border_bottom_override != to.border_bottom_override))
         || (mask.contains(TransitionMask::OUTLINE)
             && (from.outline_color != to.outline_color
-                || from.border_bottom_color != to.border_bottom_color
                 || (from.outline_width - to.outline_width).abs() > 1e-3
                 || (from.outline_offset - to.outline_offset).abs() > 1e-3))
         || (mask.contains(TransitionMask::RADIAL_GRADIENT)
@@ -107,119 +110,9 @@ pub fn paint_differs_on_mask(from: &PaintStyle, to: &PaintStyle, mask: Transitio
                 || from.conic_gradient != to.conic_gradient
                 || from.background_gradient != to.background_gradient
                 || from.bg_size_scale != to.bg_size_scale
+                || from.bg_size_px_mask != to.bg_size_px_mask
                 || from.bg_position != to.bg_position))
         || (mask.contains(TransitionMask::FILTER) && from.filter != to.filter)
-}
-
-pub fn lerp_opt_linear(
-    a: Option<LinearGradient>,
-    b: Option<LinearGradient>,
-    t: f32,
-) -> Option<LinearGradient> {
-    match (a, b) {
-        (None, None) => None,
-        (Some(ga), None) => (t < 0.995).then(|| LinearGradient {
-            start_color: lerp_color(ga.start_color, Color::TRANSPARENT, t),
-            end_color: lerp_color(ga.end_color, Color::TRANSPARENT, t),
-            mid_color: ga.mid_color.map(|m| lerp_color(m, Color::TRANSPARENT, t)),
-            ..ga
-        }),
-        (None, Some(gb)) => (t > 0.005).then(|| LinearGradient {
-            start_color: lerp_color(Color::TRANSPARENT, gb.start_color, t),
-            end_color: lerp_color(Color::TRANSPARENT, gb.end_color, t),
-            mid_color: gb.mid_color.map(|m| lerp_color(Color::TRANSPARENT, m, t)),
-            ..gb
-        }),
-        (Some(ga), Some(gb)) => {
-            let mid = match (ga.mid_color, gb.mid_color) {
-                (Some(ma), Some(mb)) => Some(lerp_color(ma, mb, t)),
-                (Some(ma), None) => Some(lerp_color(
-                    ma,
-                    lerp_color(gb.start_color, gb.end_color, 0.5),
-                    t,
-                )),
-                (None, Some(mb)) => Some(lerp_color(
-                    lerp_color(ga.start_color, ga.end_color, 0.5),
-                    mb,
-                    t,
-                )),
-                (None, None) => None,
-            };
-            Some(LinearGradient {
-                angle_deg: lerp_f32(ga.angle_deg, gb.angle_deg, t),
-                start_color: lerp_color(ga.start_color, gb.start_color, t),
-                end_color: lerp_color(ga.end_color, gb.end_color, t),
-                mid_color: mid,
-                stop_positions: [
-                    lerp_f32(ga.stop_positions[0], gb.stop_positions[0], t).clamp(0.0, 1.0),
-                    lerp_f32(ga.stop_positions[1], gb.stop_positions[1], t).clamp(0.0, 1.0),
-                    lerp_f32(ga.stop_positions[2], gb.stop_positions[2], t).clamp(0.0, 1.0),
-                ],
-                extra_stops: if t < 0.5 {
-                    ga.extra_stops
-                } else {
-                    gb.extra_stops
-                },
-                repeating: if t < 0.5 { ga.repeating } else { gb.repeating },
-            })
-        }
-    }
-}
-
-pub fn lerp_opt_radial(
-    a: Option<RadialGradient>,
-    b: Option<RadialGradient>,
-    t: f32,
-) -> Option<RadialGradient> {
-    match (a, b) {
-        (None, None) => None,
-        (Some(ra), None) => (t < 0.995).then(|| RadialGradient {
-            inner_color: lerp_color(ra.inner_color, Color::TRANSPARENT, t),
-            outer_color: lerp_color(ra.outer_color, Color::TRANSPARENT, t),
-            ..ra
-        }),
-        (None, Some(rb)) => (t > 0.005).then(|| RadialGradient {
-            inner_color: lerp_color(Color::TRANSPARENT, rb.inner_color, t),
-            outer_color: lerp_color(Color::TRANSPARENT, rb.outer_color, t),
-            ..rb
-        }),
-        (Some(ra), Some(rb)) => Some(RadialGradient {
-            center_x: if t < 0.5 { ra.center_x } else { rb.center_x },
-            center_y: if t < 0.5 { ra.center_y } else { rb.center_y },
-            is_circle: if t < 0.5 { ra.is_circle } else { rb.is_circle },
-            size_scale_x: lerp_f32(ra.size_scale_x, rb.size_scale_x, t).max(0.0),
-            size_scale_y: lerp_f32(ra.size_scale_y, rb.size_scale_y, t).max(0.0),
-            inner_color: lerp_color(ra.inner_color, rb.inner_color, t),
-            outer_color: lerp_color(ra.outer_color, rb.outer_color, t),
-            inner_stop: lerp_f32(ra.inner_stop, rb.inner_stop, t).clamp(0.0, 1.0),
-            outer_stop: lerp_f32(ra.outer_stop, rb.outer_stop, t).clamp(0.0, 1.0),
-            extra_stops: if t < 0.5 {
-                ra.extra_stops
-            } else {
-                rb.extra_stops
-            },
-            repeating: if t < 0.5 { ra.repeating } else { rb.repeating },
-        }),
-    }
-}
-
-/// Interpolates optional `conic-gradient(...)` specs (`from_angle_deg` lerps; stops snap at midpoint).
-pub fn lerp_opt_conic(
-    a: Option<ConicGradient>,
-    b: Option<ConicGradient>,
-    t: f32,
-) -> Option<ConicGradient> {
-    match (a, b) {
-        (Some(ca), Some(cb)) => Some(ConicGradient {
-            from_angle_deg: lerp_f32(ca.from_angle_deg, cb.from_angle_deg, t),
-            center_x: if t < 0.5 { ca.center_x } else { cb.center_x },
-            center_y: if t < 0.5 { ca.center_y } else { cb.center_y },
-            stops: if t < 0.5 { ca.stops } else { cb.stops },
-            repeating: if t < 0.5 { ca.repeating } else { cb.repeating },
-        }),
-        _ if t < 0.5 => a,
-        _ => b,
-    }
 }
 
 /// Samples a bit-masked linear interpolation between `from` and `to` directly into `out`.
@@ -277,7 +170,7 @@ pub fn apply_masked_lerp_with_size(
             ]);
         }
     }
-    apply_border_and_effects_lerp(from, to, mask, clamped_t, out);
+    apply_border_and_effects_lerp(from, to, mask, clamped_t, (box_w, box_h), out);
 }
 
 fn apply_border_and_effects_lerp(
@@ -285,6 +178,7 @@ fn apply_border_and_effects_lerp(
     to: &PaintStyle,
     mask: TransitionMask,
     clamped_t: f32,
+    box_size: (f32, f32),
     out: &mut PaintStyle,
 ) {
     if mask.contains(TransitionMask::BOX_SHADOW) {
@@ -298,66 +192,37 @@ fn apply_border_and_effects_lerp(
             lerp_f32(from.backdrop_blur_px, to.backdrop_blur_px, clamped_t).max(0.0);
     }
     if mask.contains(TransitionMask::BORDER_RADIUS) {
-        let (a, b) = (from.effective_corner_radii(), to.effective_corner_radii());
-        let cr = CornerRadii {
-            top_left: lerp_f32(a.top_left, b.top_left, clamped_t).max(0.0),
-            top_right: lerp_f32(a.top_right, b.top_right, clamped_t).max(0.0),
-            bottom_right: lerp_f32(a.bottom_right, b.bottom_right, clamped_t).max(0.0),
-            bottom_left: lerp_f32(a.bottom_left, b.bottom_left, clamped_t).max(0.0),
-        };
+        let (cr, pct_mask) = lerp_corner_radii_with_size(from, to, clamped_t, box_size);
         out.corner_radii = cr;
+        out.corner_radii_pct_mask = pct_mask;
         out.border_radius = cr.max_radius();
     }
     if mask.contains(TransitionMask::BORDER_WIDTH) {
         let bw = lerp_f32(from.border_width, to.border_width, clamped_t).max(0.0);
         out.border_width = bw;
         out.raw_border_width = bw;
-        if bw > 0.0 {
+        out.border_bottom_override = match (from.border_bottom_override, to.border_bottom_override)
+        {
+            (Some(a), Some(b)) => Some(lerp_f32(a, b, clamped_t).max(0.0)),
+            (Some(a), None) => Some(lerp_f32(a, to.border_width, clamped_t).max(0.0)),
+            (None, Some(b)) => Some(lerp_f32(from.border_width, b, clamped_t).max(0.0)),
+            (None, None) => None,
+        };
+        if bw > 0.0 || out.border_bottom_override.is_some_and(|b| b > 0.0) {
             out.border_style_mask = from.border_style_mask | to.border_style_mask;
         }
-        out.border_bottom_width =
-            lerp_f32(from.border_bottom_width, to.border_bottom_width, clamped_t).max(0.0);
     }
     if mask.contains(TransitionMask::OUTLINE) {
         out.outline_color = lerp_color(from.outline_color, to.outline_color, clamped_t);
-        out.border_bottom_color =
-            lerp_color(from.border_bottom_color, to.border_bottom_color, clamped_t);
         out.outline_width = lerp_f32(from.outline_width, to.outline_width, clamped_t).max(0.0);
         out.outline_offset = lerp_f32(from.outline_offset, to.outline_offset, clamped_t);
     }
     if mask.contains(TransitionMask::RADIAL_GRADIENT) {
-        apply_radial_lerp(from, to, clamped_t, out);
+        apply_radial_lerp(from, to, clamped_t, box_size, out);
     }
     if mask.contains(TransitionMask::FILTER) {
         out.filter = from.filter.lerp(to.filter, clamped_t);
     }
-}
-
-fn apply_radial_lerp(from: &PaintStyle, to: &PaintStyle, clamped_t: f32, out: &mut PaintStyle) {
-    out.radial_gradient = lerp_opt_radial(from.radial_gradient, to.radial_gradient, clamped_t);
-    out.conic_gradient = lerp_opt_conic(from.conic_gradient, to.conic_gradient, clamped_t);
-    out.background_gradient =
-        lerp_opt_linear(from.background_gradient, to.background_gradient, clamped_t);
-    out.bg_size_scale = match (from.bg_size_scale, to.bg_size_scale) {
-        (Some(sa), Some(sb)) => Some((
-            lerp_f32(sa.0, sb.0, clamped_t).max(0.0),
-            lerp_f32(sa.1, sb.1, clamped_t).max(0.0),
-        )),
-        (Some(sa), None) => Some((
-            lerp_f32(sa.0, 1.0, clamped_t).max(0.0),
-            lerp_f32(sa.1, 1.0, clamped_t).max(0.0),
-        )),
-        (None, Some(sb)) => Some((
-            lerp_f32(1.0, sb.0, clamped_t).max(0.0),
-            lerp_f32(1.0, sb.1, clamped_t).max(0.0),
-        )),
-        (None, None) => None,
-    };
-    out.bg_position = if clamped_t < 0.5 {
-        from.bg_position
-    } else {
-        to.bg_position
-    };
 }
 
 /// Samples a multi-clause [`TransitionSpec`] at `elapsed_ms`, applying each clause's own delay and curve.
@@ -367,10 +232,20 @@ pub fn sample_paint_clauses(
     spec: TransitionSpec,
     elapsed_ms: f32,
 ) -> PaintStyle {
+    sample_paint_clauses_with_size(from, to, spec, elapsed_ms, (0.0, 0.0))
+}
+
+/// Samples a multi-clause [`TransitionSpec`] at `elapsed_ms` using real element `(box_w, box_h)`.
+pub fn sample_paint_clauses_with_size(
+    from: &PaintStyle,
+    to: &PaintStyle,
+    spec: TransitionSpec,
+    elapsed_ms: f32,
+    box_size: (f32, f32),
+) -> PaintStyle {
     let mut out = *to;
-    let clauses = spec.collect_clauses();
-    for cl in clauses {
-        sample_one_clause(from, to, cl, elapsed_ms, &mut out);
+    for cl in spec.collect_clauses() {
+        sample_one_clause(from, to, cl, elapsed_ms, box_size, &mut out);
     }
     out
 }
@@ -380,16 +255,17 @@ fn sample_one_clause(
     to: &PaintStyle,
     cl: TransitionClause,
     elapsed_ms: f32,
+    box_size: (f32, f32),
     out: &mut PaintStyle,
 ) {
     let delay = cl.delay_ms as f32;
     let dur = cl.effective_duration_ms();
     if dur <= 0.0 {
-        apply_masked_lerp(from, to, cl.mask, 1.0, out);
+        apply_masked_lerp_with_size(from, to, cl.mask, 1.0, box_size, out);
         return;
     }
     if elapsed_ms <= delay {
-        apply_masked_lerp(from, to, cl.mask, 0.0, out);
+        apply_masked_lerp_with_size(from, to, cl.mask, 0.0, box_size, out);
         return;
     }
     let raw_t = ((elapsed_ms - delay) / dur).clamp(0.0, 1.0);
@@ -398,7 +274,7 @@ fn sample_one_clause(
     } else {
         cl.curve.sample(raw_t)
     };
-    apply_masked_lerp(from, to, cl.mask, eased, out);
+    apply_masked_lerp_with_size(from, to, cl.mask, eased, box_size, out);
 }
 
 /// Produces an interpolated `PaintStyle` between `from` and `to` for masked properties.
@@ -408,8 +284,19 @@ pub fn interpolate_paint(
     mask: TransitionMask,
     eased_t: f32,
 ) -> PaintStyle {
+    interpolate_paint_with_size(from, to, mask, eased_t, (0.0, 0.0))
+}
+
+/// Produces an interpolated `PaintStyle` using real element `(box_w, box_h)`.
+pub fn interpolate_paint_with_size(
+    from: &PaintStyle,
+    to: &PaintStyle,
+    mask: TransitionMask,
+    eased_t: f32,
+    box_size: (f32, f32),
+) -> PaintStyle {
     let mut out = *to;
-    apply_masked_lerp(from, to, mask, eased_t, &mut out);
+    apply_masked_lerp_with_size(from, to, mask, eased_t, box_size, &mut out);
     out
 }
 
@@ -451,5 +338,33 @@ mod tests {
         );
         assert_eq!(out.background_color, Color::rgb(200, 200, 200));
         assert!((out.transform.translate_x - 115.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn border_bottom_override_and_mixed_bg_size_scale_transition_cleanly() {
+        let mut from = PaintStyle::default();
+        let _ = from.set_border_style_mask(0x04);
+        from.border_bottom_override = Some(2.0);
+        let to = PaintStyle {
+            border_bottom_override: None,
+            ..Default::default()
+        };
+        let bw_mask = TransitionMask(TransitionMask::BORDER_WIDTH);
+        assert!(paint_differs_on_mask(&from, &to, bw_mask));
+        let mid_b = interpolate_paint(&from, &to, bw_mask, 0.01);
+        assert!(mid_b.border_bottom_override.is_some_and(|b| b > 1.9));
+        assert_eq!(mid_b.border_style_mask, 0x04);
+
+        let from_bg = PaintStyle {
+            bg_size_scale: Some((200.0, 100.0)),
+            bg_size_px_mask: 0b11,
+            ..Default::default()
+        };
+        let to_bg = PaintStyle::default();
+        let rg_mask = TransitionMask(TransitionMask::RADIAL_GRADIENT);
+        assert!(paint_differs_on_mask(&from_bg, &to_bg, rg_mask));
+        let mid_bg = interpolate_paint_with_size(&from_bg, &to_bg, rg_mask, 0.5, (400.0, 200.0));
+        assert_eq!(mid_bg.bg_size_px_mask, 0b11);
+        assert_eq!(mid_bg.bg_size_scale, Some((300.0, 150.0)));
     }
 }

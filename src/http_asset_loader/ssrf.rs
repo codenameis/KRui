@@ -37,13 +37,23 @@ pub(super) fn validate_http_target_syntax(url: &str) -> Result<(), String> {
     if !is_remote_url(url) {
         return Err(format!("Blocked non-http(s) target `{url}`"));
     }
-    let (host, port) = parse_host_and_port(url)?;
+    let (host, port, is_bracketed_ipv6) = parse_host_and_port(url)?;
     if !matches!(port, 80 | 443) {
         return Err(format!("Blocked disallowed TCP port `{port}` in `{url}`"));
     }
     let normalized = host.trim_end_matches('.').to_ascii_lowercase();
     if is_blocked_hostname(&normalized) {
         return Err(format!("Blocked internal hostname `{host}`"));
+    }
+    if is_bracketed_ipv6 {
+        let ip6 = normalized
+            .parse::<Ipv6Addr>()
+            .map_err(|_| format!("Blocked malformed IPv6 host `{host}`"))?;
+        return if is_public_ipv6(ip6) {
+            Ok(())
+        } else {
+            Err(format!("Blocked non-public IP target `{ip6}`"))
+        };
     }
     if let Ok(ip) = normalized.parse::<IpAddr>() {
         return if is_public_ip(ip) {
@@ -52,7 +62,32 @@ pub(super) fn validate_http_target_syntax(url: &str) -> Result<(), String> {
             Err(format!("Blocked non-public IP target `{ip}`"))
         };
     }
+    if is_noncanonical_ipv4_host(&normalized) {
+        return Err(format!("Blocked non-canonical IPv4 host `{host}`"));
+    }
     Ok(())
+}
+
+fn is_ipv4_numeric_part(label: &str) -> bool {
+    if label.is_empty() {
+        return false;
+    }
+    if let Some(hex) = label
+        .strip_prefix("0x")
+        .or_else(|| label.strip_prefix("0X"))
+    {
+        return !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    label.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_noncanonical_ipv4_host(normalized: &str) -> bool {
+    let parts: Vec<&str> = normalized.split('.').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return false;
+    }
+    parts.iter().all(|p| is_ipv4_numeric_part(p))
+        || parts.last().is_some_and(|p| is_ipv4_numeric_part(p))
 }
 
 fn is_blocked_hostname(normalized: &str) -> bool {
@@ -64,7 +99,7 @@ fn is_blocked_hostname(normalized: &str) -> bool {
         || normalized.ends_with(".internal")
 }
 
-fn parse_host_and_port(url: &str) -> Result<(String, u16), String> {
+fn parse_host_and_port(url: &str) -> Result<(String, u16, bool), String> {
     let (default_port, rest) = if url
         .get(..8)
         .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
@@ -90,18 +125,18 @@ fn parse_host_and_port(url: &str) -> Result<(String, u16), String> {
         } else {
             default_port
         };
-        return Ok((ip6.to_string(), port));
+        return Ok((ip6.to_string(), port, true));
     }
     if let Some((h, p)) = host_port.rsplit_once(':') {
         let port = p
             .parse::<u16>()
             .map_err(|_| format!("Invalid port in `{url}`"))?;
-        return Ok((h.to_string(), port));
+        return Ok((h.to_string(), port, false));
     }
     if host_port.is_empty() {
         return Err(format!("Missing host in `{url}`"));
     }
-    Ok((host_port.to_string(), default_port))
+    Ok((host_port.to_string(), default_port, false))
 }
 
 pub(super) fn resolve_redirect_url(base: &str, location: &str) -> Result<String, String> {

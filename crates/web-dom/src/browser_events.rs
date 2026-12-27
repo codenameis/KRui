@@ -9,7 +9,9 @@ pub(crate) use dom_listener::RegisteredListener;
 use dom_listener::{mods_from_mouse, read_local_xy, wheel_delta_scale, ListenerClosure};
 use krui_ui_types::{scope_prevent_default_key, scope_prevent_default_wheel, WheelEvent};
 use pointer::attach_pointer;
-use std::cell::Cell;
+pub(crate) use pointer::{TapState, INITIAL_TAP_STATE};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
@@ -37,6 +39,8 @@ pub(crate) fn attach_listener(
     id: ListenerId,
     node: &web_sys::Node,
     is_composing: Rc<Cell<bool>>,
+    pointer_positions: Rc<RefCell<HashMap<i32, (f32, f32)>>>,
+    last_tap: Rc<Cell<TapState>>,
     kind: DomEventKind,
     handler: DomEventCallback,
 ) -> Option<RegisteredListener> {
@@ -62,7 +66,7 @@ pub(crate) fn attach_listener(
             | DomEventKind::PointerMove
             | DomEventKind::ContextMenu,
             DomEventCallback::Pointer(cb),
-        ) => attach_pointer(id, node, target, kind, cb),
+        ) => attach_pointer(id, node, target, kind, cb, pointer_positions, last_tap),
         (DomEventKind::Change, DomEventCallback::Bool(cb)) => {
             attach_checked_change(id, node, target, cb)
         }
@@ -274,7 +278,7 @@ fn attach_notify(
         DomEventKind::Reset => "reset",
         _ => return None,
     };
-    let prevent = matches!(kind, DomEventKind::Submit);
+    let prevent = matches!(kind, DomEventKind::Submit | DomEventKind::Reset);
     let stop_prop = matches!(kind, DomEventKind::ClickStop);
     let closure = Closure::wrap(Box::new(move |ev: web_sys::Event| {
         if stop_prop {
@@ -308,11 +312,13 @@ pub(crate) fn attach_delegated_ripple_listener(
         else {
             return;
         };
-        let host = raw_target
+        let Some(host) = raw_target
             .closest("button, a, [role='button']")
             .ok()
             .flatten()
-            .unwrap_or(raw_target);
+        else {
+            return;
+        };
         let rect = host.get_bounding_client_rect();
         let lx = ev.client_x() as f32 - rect.left() as f32;
         let ly = ev.client_y() as f32 - rect.top() as f32;

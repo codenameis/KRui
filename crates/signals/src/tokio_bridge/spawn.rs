@@ -198,10 +198,16 @@ fn register_stream_poller<T: Send + 'static>(
             return (false, false);
         }
         // Acquire `still_running` BEFORE draining `rx` so items sent prior to worker exit are never missed.
+        const MAX_STREAM_ITEMS_PER_TICK: usize = 256;
         let still_running = is_active.load(Ordering::Acquire);
         let mut items = Vec::new();
+        let mut hit_cap = false;
         while let Ok(item) = rx_cell.borrow_mut().try_recv() {
             items.push(item);
+            if items.len() >= MAX_STREAM_ITEMS_PER_TICK {
+                hit_cap = true;
+                break;
+            }
         }
         let had_items = !items.is_empty();
         if had_items {
@@ -221,7 +227,7 @@ fn register_stream_poller<T: Send + 'static>(
                 return (false, true);
             }
         }
-        (still_running, had_items)
+        (still_running || hit_cap, had_items)
     });
 }
 

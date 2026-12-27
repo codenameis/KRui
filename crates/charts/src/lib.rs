@@ -22,8 +22,8 @@
 )]
 
 mod chart3d_controller;
-mod chart3d_data;
 mod chart3d_interaction;
+mod chart3d_model;
 mod color_pack;
 mod controller;
 mod controller_ops;
@@ -37,8 +37,8 @@ mod mesh3d;
 mod mesh3d_primitives;
 mod pane;
 mod pivot_controller;
-mod pivot_data;
 mod pivot_engine;
+mod pivot_model;
 mod raster3d;
 mod raster3d_tri;
 mod render_3d;
@@ -62,7 +62,7 @@ mod tooltip;
 mod viewport;
 
 pub use chart3d_controller::Chart3dController;
-pub use chart3d_data::{
+pub use chart3d_model::{
     Bar3dData, Camera3d, CameraPreset3d, Chart3dDataset, Chart3dKind, Chart3dSpec, ColorMap3d,
     Hit3d, Scatter3dData, Surface3dData,
 };
@@ -92,10 +92,10 @@ pub use pane::{
     compute_chart_layout, ChartPaneSpec, ChartSpec, ComputedChartLayout, PaneRects, YAxisSpec,
 };
 pub use pivot_controller::PivotChartController;
-pub use pivot_data::{
+pub use pivot_engine::{DataPivotEngine, PivotResult};
+pub use pivot_model::{
     AggFn, NormalizeMode, PivotCell, PivotChartView, PivotFilter, PivotSpec, PivotTable, SortOrder,
 };
-pub use pivot_engine::{DataPivotEngine, PivotResult};
 pub use scale::{format_tick_value, generate_ticks, Domain, PixelRange, Scale};
 pub use scratch::{MergedOhlc, RenderScratch};
 pub use shader3d_wgsl::{

@@ -144,7 +144,9 @@ impl DirectiveContext {
             return;
         };
         self.transform_override.set(Some((x, y, z)));
-        let mut inner = rc.borrow_mut();
+        let Ok(mut inner) = rc.try_borrow_mut() else {
+            return;
+        };
         if !self.reapplier_installed.get() && inner.node(self.node_id).is_some() {
             let slot = Rc::clone(&self.transform_override);
             let reapplier: Rc<dyn Fn(&mut krui_style::PaintStyle)> = Rc::new(move |paint| {
@@ -199,7 +201,9 @@ impl DirectiveContext {
         let Some(rc) = self.tree_weak.upgrade() else {
             return;
         };
-        let mut inner = rc.borrow_mut();
+        let Ok(mut inner) = rc.try_borrow_mut() else {
+            return;
+        };
         if let Some(node) = inner.node_mut(self.node_id) {
             let t = &mut Rc::make_mut(&mut node.style).paint.transform;
             t.translate_x = 0.0;
@@ -219,7 +223,9 @@ impl DirectiveContext {
         let Some(rc) = self.tree_weak.upgrade() else {
             return;
         };
-        let mut inner = rc.borrow_mut();
+        let Ok(mut inner) = rc.try_borrow_mut() else {
+            return;
+        };
         crate::view_tree::sync::toggle_element_class_inner(
             &mut inner,
             self.node_id,
@@ -260,8 +266,11 @@ fn register_capture_release_on_cleanup(
 ) {
     scope.on_cleanup(move || {
         if let Some(rc) = tree_weak.upgrade() {
-            let mut tree = ViewTree { inner: rc };
-            let _ = tree.release_node_pointer_capture(node_id);
+            if let Ok(mut inner) = rc.try_borrow_mut() {
+                if inner.interaction.pointer_capture() == Some(node_id) {
+                    inner.interaction.clear_pointer_capture_state();
+                }
+            }
         }
     });
 }
@@ -366,7 +375,7 @@ impl ViewTree {
                 });
             })
         });
-        self.inner.borrow_mut().push_effect(node_id, effect);
+        self.attach_effect(node_id, effect);
     }
 }
 

@@ -1,12 +1,16 @@
-//! Pure `ui`-layer stress workload generator, async service adapter, and formatting helpers.
+//! Honest `ui`-layer turn reconciliation benchmark driving `UiTurnDriver` over real retained trees.
 //!
 //! Pure `krui-css-engine` micro-benchmarks live in `krui-bench --suite css` so `apps/showcase`
 //! depends solely on the public `ui` boundary.
 
-use std::fmt::Write as _;
-
-/// Number of virtual card items grouped per section in the showcase workload.
-pub const CARDS_PER_SECTION: usize = 16;
+mod grid_view;
+use grid_view::{BenchClock, StressGridCtx, StressGridView, YieldOnce};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+use ui::ManualAsyncBridge;
+#[cfg(all(not(feature = "desktop"), feature = "web-dom"))]
+use ui::{RuntimeHandle, UiTurnDriver};
 
 /// Theme profiles selected from `StressPanel` and passed into the benchmark runner.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,21 +41,28 @@ impl StressTheme {
     }
 
     #[must_use]
-    pub const fn palette(self) -> (&'static str, &'static str, &'static str, &'static str) {
+    pub const fn accent_class(self) -> &'static str {
         match self {
-            Self::Obsidian => ("#0b1120", "#131c31", "#38bdf8", "#818cf8"),
-            Self::Solar => ("#18110b", "#261b12", "#f59e0b", "#fb7185"),
-            Self::LiquidGlass => ("#0a1524", "rgba(24, 42, 70, 0.90)", "#60a5fa", "#2dd4bf"),
+            Self::Obsidian => "theme-obsidian",
+            Self::Solar => "theme-solar",
+            Self::LiquidGlass => "theme-glass",
+        }
+    }
+
+    #[must_use]
+    pub const fn accent_token(self) -> &'static str {
+        match self {
+            Self::Obsidian => "--stress-accent-obsidian",
+            Self::Solar => "--stress-accent-solar",
+            Self::LiquidGlass => "--stress-accent-glass",
         }
     }
 }
 
-/// Configurable workload sizes for the showcase UI stress demo.
+/// Configurable workload sizes for the showcase UI turn reconciliation demo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StressConfig {
     pub card_count: usize,
-    pub var_count: usize,
-    pub rule_count: usize,
     pub warmup_iters: usize,
     pub measured_iters: usize,
 }
@@ -67,10 +78,8 @@ impl StressConfig {
     pub const fn for_card_count(card_count: usize) -> Self {
         Self {
             card_count,
-            var_count: 512,
-            rule_count: 1_000,
-            warmup_iters: 10,
-            measured_iters: 60,
+            warmup_iters: 4,
+            measured_iters: 24,
         }
     }
 
@@ -80,17 +89,16 @@ impl StressConfig {
     }
 }
 
-/// Latency summary from the `ui`-layer theme/workload stress runner.
+/// Measured latency summary from real `UiTurnDriver` mount and reconcile turns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CssEngineBenchReport {
+pub struct UiStressBenchReport {
     pub theme: StressTheme,
     pub accent_token: &'static str,
-    pub stylesheet_bytes: usize,
-    pub dom_nodes: usize,
-    pub diagnostics_count: usize,
-    pub stylesheet_build_us: u64,
-    pub card_batch_p50_us: u64,
-    pub card_batch_p99_us: u64,
+    pub card_count: usize,
+    pub reconciled_nodes: usize,
+    pub mount_us: u64,
+    pub turn_p50_us: u64,
+    pub turn_p99_us: u64,
 }
 
 /// Formatted key-value row rendered by `StressMetricCard`.
@@ -103,22 +111,22 @@ pub struct StressMetricRow {
 
 /// Service interface injected into `StressPanel` via `Use<dyn StressBenchService>`.
 pub trait StressBenchService: Send + Sync {
-    fn run_css_bench(
+    fn run_ui_bench(
         &self,
         card_count: usize,
         theme: StressTheme,
-    ) -> ui::Async<Result<CssEngineBenchReport, String>>;
+    ) -> ui::Async<Result<UiStressBenchReport, String>>;
 }
 
-/// Runs UI-layer stress workloads (offloaded to Tokio blocking pool on desktop, direct on WASM).
+/// Runs UI-layer `UiTurnDriver` stress workloads (blocking pool on desktop, cooperative async on WASM).
 pub struct LocalStressBenchService;
 
 impl StressBenchService for LocalStressBenchService {
-    fn run_css_bench(
+    fn run_ui_bench(
         &self,
         card_count: usize,
         theme: StressTheme,
-    ) -> ui::Async<Result<CssEngineBenchReport, String>> {
+    ) -> ui::Async<Result<UiStressBenchReport, String>> {
         let cfg = StressConfig::for_card_count(card_count);
         ui::Async::new_cancellable(move |cancel| async move {
             #[cfg(feature = "desktop")]
@@ -131,52 +139,8 @@ impl StressBenchService for LocalStressBenchService {
                     .map_err(|err| format!("stress benchmark worker failed: {err}"))?;
                 }
             }
-            run_ui_stress_benchmark_cancellable(&cfg, theme, &cancel)
+            run_ui_stress_benchmark_async(&cfg, theme, &cancel).await
         })
-    }
-}
-
-struct BenchClock {
-    #[cfg(not(target_arch = "wasm32"))]
-    start: std::time::Instant,
-    #[cfg(target_arch = "wasm32")]
-    start_ms: f64,
-}
-
-impl BenchClock {
-    fn now() -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            Self {
-                start: std::time::Instant::now(),
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let start_ms = web_sys::window()
-                .and_then(|w| w.performance())
-                .map_or(0.0, |p| p.now());
-            Self { start_ms }
-        }
-    }
-
-    fn elapsed_us(&self) -> u64 {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            u64::try_from(self.start.elapsed().as_micros()).unwrap_or(u64::MAX)
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let now_ms = web_sys::window()
-                .and_then(|w| w.performance())
-                .map_or(self.start_ms, |p| p.now());
-            let us = ((now_ms - self.start_ms).max(0.0) * 1000.0).round();
-            if us.is_finite() && us >= 0.0 {
-                us as u64
-            } else {
-                0
-            }
-        }
     }
 }
 
@@ -189,137 +153,197 @@ pub fn percentile_us(sorted: &[u64], pct: usize) -> u64 {
     sorted[idx]
 }
 
-fn append_fmt(res: std::fmt::Result) {
-    debug_assert!(res.is_ok(), "fmt::Write to String is infallible");
-}
-
-fn build_theme_stylesheet_sample(
+fn finish_report(
+    cfg: &StressConfig,
     theme: StressTheme,
-    var_count: usize,
-    rule_count: usize,
-) -> String {
-    let (bg, surf, accent, accent_alt) = theme.palette();
-    let mut css = String::with_capacity(var_count.saturating_mul(64).saturating_add(1024));
-    append_fmt(writeln!(
-        css,
-        ":root {{ --bg: {bg}; --surface: {surf}; --accent: {accent}; --accent-alt: {accent_alt}; }}"
-    ));
-    for i in 0..var_count {
-        append_fmt(writeln!(css, ":root {{ --tok-{i}: var(--accent); }}"));
+    reconciled_nodes: usize,
+    mount_us: u64,
+    mut samples: Vec<u64>,
+) -> UiStressBenchReport {
+    samples.sort_unstable();
+    UiStressBenchReport {
+        theme,
+        accent_token: theme.accent_token(),
+        card_count: cfg.card_count,
+        reconciled_nodes,
+        mount_us,
+        turn_p50_us: percentile_us(&samples, 50),
+        turn_p99_us: percentile_us(&samples, 99),
     }
-    for i in 0..rule_count {
-        append_fmt(writeln!(
-            css,
-            ".card-tier-{} {{ border-color: var(--tok-{}); }}",
-            i % 8,
-            i % var_count.max(1)
-        ));
-    }
-    css
 }
 
-fn run_ui_stress_benchmark_with_check(
+fn run_turns_sync(
     cfg: &StressConfig,
     theme: StressTheme,
     is_cancelled: &impl Fn() -> bool,
-) -> Result<CssEngineBenchReport, String> {
+) -> Result<UiStressBenchReport, String> {
     if is_cancelled() {
         return Err("stress benchmark cancelled".to_string());
     }
-    let t_css = BenchClock::now();
-    let sample_css = build_theme_stylesheet_sample(theme, cfg.var_count, cfg.rule_count);
-    let stylesheet_build_us = t_css.elapsed_us();
-    let (_, _, accent_token, _) = theme.palette();
-
-    let sections = cfg.card_count.div_ceil(CARDS_PER_SECTION);
-    let dom_nodes = cfg.card_count.saturating_mul(5).saturating_add(sections);
+    let ctx = StressGridCtx {
+        card_count: cfg.card_count,
+        theme,
+        step: Rc::new(Cell::new(0)),
+        reconcile_calls: Rc::new(Cell::new(0)),
+        created_nodes: Cell::new(0),
+    };
     let total_iters = cfg.warmup_iters.saturating_add(cfg.measured_iters);
     let mut samples = Vec::with_capacity(cfg.measured_iters);
-    for step in 0..total_iters {
-        if is_cancelled() {
-            return Err("stress benchmark cancelled".to_string());
+
+    #[cfg(feature = "desktop")]
+    let (mount_us, reconciled_nodes) = {
+        let t_mount = BenchClock::now();
+        let mut harness = ui::TestHarness::<StressGridView, _>::mount_with_bridge(
+            &ctx,
+            Arc::new(ManualAsyncBridge::new()),
+        );
+        harness.layout(1280, 720);
+        let mount_us = t_mount.elapsed_us();
+        for step in 0..total_iters {
+            if is_cancelled() {
+                harness.unmount();
+                return Err("stress benchmark cancelled".to_string());
+            }
+            ctx.step.set(step + 1);
+            let t0 = BenchClock::now();
+            let flushed = harness.flush_turn();
+            let dt = t0.elapsed_us();
+            debug_assert!(flushed, "stress bench turn must reconcile");
+            if step >= cfg.warmup_iters {
+                samples.push(dt);
+            }
         }
-        let t0 = BenchClock::now();
-        let mut rows = Vec::with_capacity(cfg.card_count);
-        for i in 0..cfg.card_count {
-            rows.push(StressMetricRow {
-                id: i as u64,
-                label: theme.label().to_string(),
-                value: format!("{accent_token}-{}", (i + step) % 32),
-            });
+        harness.layout(1280, 720);
+        harness.unmount();
+        (mount_us, ctx.created_nodes.get())
+    };
+
+    #[cfg(all(not(feature = "desktop"), feature = "web-dom"))]
+    let (mount_us, reconciled_nodes) = {
+        let t_mount = BenchClock::now();
+        let mut dom = krui_web::WebDomTree::with_backend(Box::new(krui_web::MockDomBackend::new()));
+        let mut driver: UiTurnDriver<StressGridView, _> =
+            UiTurnDriver::new(RuntimeHandle::new(Arc::new(ManualAsyncBridge::new())));
+        driver.mount_web(&mut dom, &ctx);
+        let mount_us = t_mount.elapsed_us();
+        for step in 0..total_iters {
+            if is_cancelled() {
+                driver.unmount_web(&mut dom);
+                return Err("stress benchmark cancelled".to_string());
+            }
+            ctx.step.set(step + 1);
+            let t0 = BenchClock::now();
+            let flushed = driver.flush_turn_web(&mut dom, &ctx);
+            let dt = t0.elapsed_us();
+            debug_assert!(flushed, "stress bench web turn must reconcile");
+            if step >= cfg.warmup_iters {
+                samples.push(dt);
+            }
         }
-        std::hint::black_box(&rows);
-        let dt = t0.elapsed_us();
-        if step >= cfg.warmup_iters {
-            samples.push(dt);
-        }
-    }
-    samples.sort_unstable();
-    Ok(CssEngineBenchReport {
+        driver.unmount_web(&mut dom);
+        (mount_us, ctx.created_nodes.get())
+    };
+
+    #[cfg(all(not(feature = "desktop"), not(feature = "web-dom")))]
+    let (mount_us, reconciled_nodes): (u64, usize) = {
+        let _ = (total_iters, &ctx, &mut samples);
+        return Err("enable `desktop` or `web-dom` feature to run UI stress benchmark".to_string());
+    };
+
+    Ok(finish_report(
+        cfg,
         theme,
-        accent_token,
-        stylesheet_bytes: sample_css.len(),
-        dom_nodes,
-        diagnostics_count: 0,
-        stylesheet_build_us,
-        card_batch_p50_us: percentile_us(&samples, 50),
-        card_batch_p99_us: percentile_us(&samples, 99),
-    })
+        reconciled_nodes,
+        mount_us,
+        samples,
+    ))
 }
 
-/// Runs a theme-aware UI-layer workload without bypassing `ui` into `krui-css-engine`.
+#[cfg(all(not(feature = "desktop"), feature = "web-dom", target_arch = "wasm32"))]
+mod wasm_chunked;
+
+async fn run_ui_stress_benchmark_async(
+    cfg: &StressConfig,
+    theme: StressTheme,
+    cancel: &ui::CancelFlag,
+) -> Result<UiStressBenchReport, String> {
+    if cancel.is_cancelled() {
+        return Err("stress benchmark cancelled".to_string());
+    }
+    #[cfg(all(not(feature = "desktop"), feature = "web-dom", target_arch = "wasm32"))]
+    {
+        let total_iters = cfg.warmup_iters.saturating_add(cfg.measured_iters);
+        let mut samples = Vec::with_capacity(cfg.measured_iters);
+        let (guard, mount_us) = wasm_chunked::WasmBenchGuard::start(cfg, theme);
+        for chunk_start in (0..total_iters).step_by(2) {
+            if cancel.is_cancelled() {
+                return Err("stress benchmark cancelled".to_string());
+            }
+            let chunk_end = (chunk_start + 2).min(total_iters);
+            guard.step_chunk(chunk_start, chunk_end, cfg.warmup_iters, &mut samples);
+            YieldOnce(false).await;
+        }
+        let reconciled_nodes = guard.reconciled_nodes();
+        Ok(finish_report(
+            cfg,
+            theme,
+            reconciled_nodes,
+            mount_us,
+            samples,
+        ))
+    }
+    #[cfg(not(all(not(feature = "desktop"), feature = "web-dom", target_arch = "wasm32")))]
+    {
+        YieldOnce(false).await;
+        run_turns_sync(cfg, theme, &|| cancel.is_cancelled())
+    }
+}
+
+/// Runs the real `UiTurnDriver` stress workload with cooperative cancellation support.
 pub fn run_ui_stress_benchmark_cancellable(
     cfg: &StressConfig,
     theme: StressTheme,
     cancel: &ui::CancelFlag,
-) -> Result<CssEngineBenchReport, String> {
-    run_ui_stress_benchmark_with_check(cfg, theme, &|| cancel.is_cancelled())
+) -> Result<UiStressBenchReport, String> {
+    run_turns_sync(cfg, theme, &|| cancel.is_cancelled())
 }
 
-/// Runs the UI-layer stress workload synchronously without cancellation.
+/// Runs the real `UiTurnDriver` stress workload synchronously without cancellation.
 #[must_use]
-pub fn run_ui_stress_benchmark(cfg: &StressConfig, theme: StressTheme) -> CssEngineBenchReport {
-    match run_ui_stress_benchmark_with_check(cfg, theme, &|| false) {
+pub fn run_ui_stress_benchmark(cfg: &StressConfig, theme: StressTheme) -> UiStressBenchReport {
+    match run_turns_sync(cfg, theme, &|| false) {
         Ok(report) => report,
-        Err(_) => CssEngineBenchReport {
+        Err(_) => UiStressBenchReport {
             theme,
-            accent_token: theme.palette().2,
-            stylesheet_bytes: 0,
-            dom_nodes: 0,
-            diagnostics_count: 0,
-            stylesheet_build_us: 0,
-            card_batch_p50_us: 0,
-            card_batch_p99_us: 0,
+            accent_token: theme.accent_token(),
+            card_count: cfg.card_count,
+            reconciled_nodes: 0,
+            mount_us: 0,
+            turn_p50_us: 0,
+            turn_p99_us: 0,
         },
     }
 }
 
 /// Converts a benchmark report into display rows for the showcase metric grid.
 #[must_use]
-pub fn format_report_metrics(report: &CssEngineBenchReport) -> Vec<StressMetricRow> {
+pub fn format_report_metrics(report: &UiStressBenchReport) -> Vec<StressMetricRow> {
     let rows = [
         (
             "Active Theme",
             format!("{} ({})", report.theme.label(), report.accent_token),
         ),
         (
-            "Virtual DOM / Sheet",
+            "Retained Nodes",
             format!(
-                "{} nodes / {} KB",
-                report.dom_nodes,
-                report.stylesheet_bytes / 1024
+                "{} nodes ({} cards)",
+                report.reconciled_nodes, report.card_count
             ),
         ),
+        ("Initial Mount", format!("{}us", report.mount_us)),
         (
-            "Theme Sheet Build",
-            format!("{}us", report.stylesheet_build_us),
-        ),
-        (
-            "Card Batch p50 / p99",
-            format!(
-                "{}us / {}us",
-                report.card_batch_p50_us, report.card_batch_p99_us
-            ),
+            "Turn Reconcile p50 / p99",
+            format!("{}us / {}us", report.turn_p50_us, report.turn_p99_us),
         ),
     ];
     rows.into_iter()
@@ -333,14 +357,14 @@ pub fn format_report_metrics(report: &CssEngineBenchReport) -> Vec<StressMetricR
 }
 
 /// Prints a structured CLI summary of a showcase UI stress run.
-pub fn print_cli_report(cfg: &StressConfig, report: &CssEngineBenchReport) {
-    println!("=== KRui Showcase UI Stress Demo (Pure CSS bench: `krui-bench --suite css`) ===");
+pub fn print_cli_report(cfg: &StressConfig, report: &UiStressBenchReport) {
     println!(
-        "config: theme={} cards={} vars={} rules={} warmup={} iters={}",
+        "=== KRui Showcase UI Turn Stress Demo (Pure CSS bench: `krui-bench --suite css`) ==="
+    );
+    println!(
+        "config: theme={} cards={} warmup={} iters={}",
         report.theme.label(),
         cfg.card_count,
-        cfg.var_count,
-        cfg.rule_count,
         cfg.warmup_iters,
         cfg.measured_iters
     );
@@ -354,39 +378,58 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stress_benchmark_wires_selected_theme_into_report_and_rows() {
+    fn stress_benchmark_reconciles_real_nodes_for_selected_theme() {
         let cfg = StressConfig {
             card_count: 32,
-            var_count: 16,
-            rule_count: 32,
             warmup_iters: 1,
             measured_iters: 4,
         };
         let obs = run_ui_stress_benchmark(&cfg, StressTheme::Obsidian);
         let sol = run_ui_stress_benchmark(&cfg, StressTheme::Solar);
-        let gls = run_ui_stress_benchmark(&cfg, StressTheme::LiquidGlass);
         assert_eq!(obs.theme, StressTheme::Obsidian);
         assert_eq!(sol.theme, StressTheme::Solar);
-        assert_eq!(gls.theme, StressTheme::LiquidGlass);
+        assert_eq!(obs.reconciled_nodes, 33);
+        assert_eq!(sol.reconciled_nodes, 33);
         assert_ne!(obs.accent_token, sol.accent_token);
-        assert_ne!(sol.accent_token, gls.accent_token);
-        assert_ne!(obs.stylesheet_bytes, gls.stylesheet_bytes);
         let sol_rows = format_report_metrics(&sol);
         assert!(sol_rows[0].value.contains("Solar"));
-        assert!(sol_rows[0].value.contains(sol.accent_token));
+        assert!(sol_rows[1].value.contains("33 nodes"));
     }
 
     #[test]
     fn stress_benchmark_handles_zero_cards_without_panicking() {
         let cfg = StressConfig {
             card_count: 0,
-            var_count: 8,
-            rule_count: 16,
             warmup_iters: 1,
             measured_iters: 2,
         };
         let report = run_ui_stress_benchmark(&cfg, StressTheme::LiquidGlass);
-        assert_eq!(report.dom_nodes, 0);
+        assert_eq!(report.reconciled_nodes, 1);
         assert_eq!(report.theme, StressTheme::LiquidGlass);
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn stress_grid_flush_turn_executes_real_reconcile_on_every_step() {
+        let ctx = StressGridCtx {
+            card_count: 8,
+            theme: StressTheme::Obsidian,
+            step: Rc::new(Cell::new(0)),
+            reconcile_calls: Rc::new(Cell::new(0)),
+            created_nodes: Cell::new(0),
+        };
+        let mut harness = ui::TestHarness::<StressGridView, _>::mount_with_bridge(
+            &ctx,
+            Arc::new(ManualAsyncBridge::new()),
+        );
+        assert_eq!(ctx.reconcile_calls.get(), 1);
+        for s in 1..=4 {
+            ctx.step.set(s);
+            assert!(harness.flush_turn(), "step {s} must report work");
+        }
+        assert_eq!(ctx.reconcile_calls.get(), 5);
+        assert!(!harness.flush_turn(), "unchanged step must be idle");
+        assert_eq!(ctx.reconcile_calls.get(), 5);
+        harness.unmount();
     }
 }

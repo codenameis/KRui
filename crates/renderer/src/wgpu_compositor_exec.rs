@@ -1,6 +1,7 @@
 //! GPU command encoder submission for `WgpuFrameResources` recorded segments.
 
 mod pass_encode;
+pub(crate) use self::pass_encode::clamp_scissor;
 
 use crate::gpu_context::GpuContext;
 use crate::sdf_instance::{SdfQuadInstance, SurfaceFrameTransform};

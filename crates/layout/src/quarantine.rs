@@ -41,17 +41,33 @@ pub(super) fn opt_f32_eq(a: Option<f32>, b: Option<f32>) -> bool {
     }
 }
 
-pub(super) fn mark_dirty_in_slots(slots: &mut SlotMap<DefaultKey, LayoutNodeSlot>, node: NodeId) {
+pub(super) fn mark_dirty_in_slots(
+    slots: &mut SlotMap<DefaultKey, LayoutNodeSlot>,
+    node: NodeId,
+    has_any_cv_skipped: bool,
+) {
     let mut cur = Some(node);
+    let mut saw_empty = false;
     while let Some(id) = cur {
         let Some(slot) = slots.get_mut(id.into()) else {
             break;
         };
-        slot.last_round_origin = [f32::NAN, f32::NAN];
-        if let Some(cache) = slot.cache.as_mut() {
-            if matches!(cache.clear(), ClearState::AlreadyEmpty) {
+        if !saw_empty {
+            slot.last_round_origin = [f32::NAN, f32::NAN];
+            if let Some(cache) = slot.cache.as_mut() {
+                if matches!(cache.clear(), ClearState::AlreadyEmpty) && id != node {
+                    saw_empty = true;
+                }
+            }
+        }
+        if slot.flags.is_cv_skipped() {
+            slot.flags.set_dirty_while_skipped(true);
+            if saw_empty {
                 break;
             }
+        }
+        if saw_empty && !has_any_cv_skipped {
+            break;
         }
         cur = slot.parent_id();
     }
@@ -110,12 +126,13 @@ pub(super) fn detach_child_from_parent_in_slots(
     slots: &mut SlotMap<DefaultKey, LayoutNodeSlot>,
     parent: NodeId,
     child: NodeId,
+    has_any_cv_skipped: bool,
 ) {
     if let Some(p_slot) = slots.get_mut(parent.into()) {
         let before = p_slot.children.len();
         p_slot.children.retain(|&c| c != child);
         if p_slot.children.len() != before {
-            mark_dirty_in_slots(slots, parent);
+            mark_dirty_in_slots(slots, parent, has_any_cv_skipped);
         }
     }
 }
@@ -179,13 +196,29 @@ impl crate::LayoutEngine {
         if unchanged {
             return false;
         }
+        let was_skipped = slot.flags.is_cv_skipped();
+        let needs_dirty_flag = skipped && slot.cache.as_deref().is_none_or(taffy::Cache::is_empty);
         slot.flags.set_cv_skipped(skipped);
+        if needs_dirty_flag {
+            slot.flags.set_dirty_while_skipped(true);
+        }
+        let needs_parent_dirty = !skipped && slot.flags.is_dirty_while_skipped();
+        if !skipped {
+            slot.flags.set_dirty_while_skipped(false);
+        }
+        if was_skipped != skipped {
+            if skipped {
+                self.cv_skipped_count += 1;
+            } else {
+                self.cv_skipped_count = self.cv_skipped_count.saturating_sub(1);
+            }
+        }
         if norm == (None, None) {
             self.sparse.intrinsic_skip_sizes.remove(key);
         } else {
             self.sparse.intrinsic_skip_sizes.insert(key, norm);
         }
-        if invalidation == QuarantineInvalidation::MarkDirty {
+        if invalidation == QuarantineInvalidation::MarkDirty || needs_parent_dirty {
             self.mark_dirty(node);
         }
         true
@@ -204,5 +237,112 @@ impl crate::LayoutEngine {
         self.slots
             .get(node.into())
             .and_then(|s| s.text_context.as_deref())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::QuarantineInvalidation;
+    use crate::LayoutEngine;
+    use krui_style::LayoutStyle;
+
+    #[test]
+    fn preserve_layout_unskip_propagates_dirty_state_to_ancestors() {
+        let mut engine = LayoutEngine::new();
+        let root = engine.create_node(&LayoutStyle::default());
+        let mid = engine.create_node(&LayoutStyle::default());
+        let leaf = engine.create_node(&LayoutStyle::default());
+        engine.append_child(root, mid);
+        engine.append_child(mid, leaf);
+        assert!(engine.compute_if_dirty(root, 400.0, 400.0));
+
+        // First empty-mark ancestor caches so the subsequent skipped mutation hits AlreadyEmpty.
+        engine.mark_dirty(mid);
+        assert!(engine.set_quarantine_skip(
+            mid,
+            true,
+            (Some(100.0), Some(100.0)),
+            QuarantineInvalidation::PreserveLayout,
+        ));
+        engine.mark_dirty(leaf);
+        assert!(
+            engine
+                .slots
+                .get(mid.into())
+                .is_some_and(|s| s.flags.is_dirty_while_skipped()),
+            "mutation inside skipped subtree must record dirty_while_skipped"
+        );
+        assert!(engine.compute_if_dirty(root, 400.0, 400.0));
+        // Un-skipping with PreserveLayout must still propagate dirty state to ancestors.
+        assert!(engine.set_quarantine_skip(
+            mid,
+            false,
+            (None, None),
+            QuarantineInvalidation::PreserveLayout,
+        ));
+        assert!(engine
+            .slots
+            .get(mid.into())
+            .is_some_and(|s| !s.flags.is_dirty_while_skipped()));
+        assert!(
+            engine
+                .slots
+                .get(root.into())
+                .and_then(|s| s.cache.as_ref())
+                .is_some_and(|c| c.is_empty()),
+            "un-skipping a dirty skipped node must clear ancestor layout cache"
+        );
+    }
+
+    #[test]
+    fn nested_dirty_leaf_through_empty_mid_reaches_skipped_outer_and_tracks_count() {
+        let mut engine = LayoutEngine::new();
+        let root = engine.create_node(&LayoutStyle::default());
+        let outer = engine.create_node(&LayoutStyle::default());
+        let mid = engine.create_node(&LayoutStyle::default());
+        let leaf = engine.create_node(&LayoutStyle::default());
+        engine.append_child(root, outer);
+        engine.append_child(outer, mid);
+        engine.append_child(mid, leaf);
+        assert!(engine.compute_if_dirty(root, 400.0, 400.0));
+
+        engine.mark_dirty(leaf);
+        assert!(engine.set_quarantine_skip(
+            outer,
+            true,
+            (Some(100.0), Some(100.0)),
+            QuarantineInvalidation::PreserveLayout,
+        ));
+        assert_eq!(engine.cv_skipped_count, 1);
+        assert!(engine.compute_if_dirty(root, 400.0, 400.0));
+
+        // Reset flag to prove mark_dirty(leaf) walks past AlreadyEmpty `mid` to reach `outer`.
+        if let Some(s) = engine.slots.get_mut(outer.into()) {
+            s.flags.set_dirty_while_skipped(false);
+        }
+        engine.mark_dirty(leaf);
+        assert!(engine
+            .slots
+            .get(outer.into())
+            .is_some_and(|s| s.flags.is_dirty_while_skipped()));
+
+        assert!(engine.set_quarantine_skip(
+            outer,
+            false,
+            (None, None),
+            QuarantineInvalidation::PreserveLayout,
+        ));
+        assert_eq!(engine.cv_skipped_count, 0);
+        assert!(engine.compute_if_dirty(root, 400.0, 400.0));
+
+        assert!(engine.set_quarantine_skip(
+            outer,
+            true,
+            (Some(100.0), Some(100.0)),
+            QuarantineInvalidation::PreserveLayout,
+        ));
+        assert_eq!(engine.cv_skipped_count, 1);
+        engine.remove_subtree(outer);
+        assert_eq!(engine.cv_skipped_count, 0);
     }
 }

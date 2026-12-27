@@ -5,13 +5,13 @@ mod apply;
 mod context;
 mod inherit_copy;
 pub(super) mod reset;
-mod reverts;
+pub(crate) mod reverts;
 
 use apply::{apply_pass1_decls, apply_pass2_decls, resolve_node_custom_props, ElementPassInput};
 use context::matches_container_stack;
 pub(crate) use context::{default_display_for_tag, find_ancestor_container_dims};
 pub(crate) use reverts::MatchedDecl;
-use reverts::{build_rule_cascade_key, resolve_cascade_reverts, CascadeKey};
+use reverts::{build_rule_cascade_key, CascadeKey};
 
 use crate::atoms::AtomPool;
 use crate::computed_style::ComputedNodeStyle;
@@ -158,7 +158,14 @@ pub(crate) fn build_computed_style(
         parent_style.map(|p| &p.inherited),
         default_display,
     );
-    style.inherited.custom_props = resolve_node_custom_props(effective_decls, env, parent_style);
+    let custom_reverted = reverts::resolve_custom_prop_reverts(effective_decls);
+    let cp_decls = custom_reverted.as_deref().unwrap_or(effective_decls);
+    style.inherited.custom_props = resolve_node_custom_props(cp_decls, env, parent_style);
+    let parent_rtl = parent_style
+        .is_some_and(|p| p.inherited.text.direction == Some(krui_style::TextDirection::Rtl));
+    let var_reverted =
+        reverts::resolve_all_reverts(cp_decls, &style.inherited.custom_props, parent_rtl);
+    let effective_decls = var_reverted.as_deref().unwrap_or(cp_decls);
 
     let parent_font_sz =
         parent_style.map_or(krui_style::DEFAULT_FONT_SIZE_PX, |p| p.text.font_size);
@@ -166,20 +173,8 @@ pub(crate) fn build_computed_style(
         || find_ancestor_container_dims(env.dom, node_idx),
         |p| p.container_dims,
     );
-    let active_decls = if let Some(last_all_idx) = effective_decls
-        .iter()
-        .rposition(|d| d.name == "all" && reset::is_all_keyword(d.value.trim()))
-    {
-        let _ = apply_all_shorthand(
-            effective_decls[last_all_idx].value.trim(),
-            default_display,
-            parent_style,
-            &mut style,
-        );
-        &effective_decls[last_all_idx + 1..]
-    } else {
-        effective_decls
-    };
+    let active_decls =
+        resolve_active_decls_after_all(effective_decls, default_display, parent_style, &mut style);
     let pass_in = ElementPassInput {
         decls: active_decls,
         parent_font_sz,
@@ -222,6 +217,88 @@ pub(crate) fn build_computed_style(
     }
 
     style
+}
+
+fn resolve_active_decls_after_all<'a>(
+    effective_decls: &'a [MatchedDecl<'a>],
+    default_display: DisplayMode,
+    parent_style: Option<&ComputedNodeStyle>,
+    style: &mut ComputedNodeStyle,
+) -> &'a [MatchedDecl<'a>] {
+    let custom_snapshot = Rc::clone(&style.inherited.custom_props);
+    let resolve_all_kw = |raw: &str| -> Option<String> {
+        let tr = raw.trim();
+        if reset::is_all_keyword(tr) {
+            return Some(tr.to_owned());
+        }
+        if context::contains_var_call(tr) {
+            return match crate::custom_props::substitute_var_refs(tr, &custom_snapshot) {
+                Some(sub) if reset::is_all_keyword(sub.trim()) => Some(sub.trim().to_owned()),
+                _ => Some("unset".to_owned()),
+            };
+        }
+        None
+    };
+    if let Some((last_all_idx, kw)) = effective_decls.iter().enumerate().rev().find_map(|(i, d)| {
+        (d.name == "all")
+            .then(|| resolve_all_kw(d.value))
+            .flatten()
+            .map(|k| (i, k))
+    }) {
+        for d in &effective_decls[..last_all_idx] {
+            if d.name == "direction" {
+                apply_preserved_direction(d.value, parent_style, &custom_snapshot, style);
+            }
+        }
+        let _ = apply_all_shorthand(&kw, default_display, parent_style, style);
+        &effective_decls[last_all_idx + 1..]
+    } else {
+        effective_decls
+    }
+}
+
+fn apply_preserved_direction(
+    raw: &str,
+    parent_style: Option<&ComputedNodeStyle>,
+    custom_props: &Rc<CustomPropMap>,
+    style: &mut ComputedNodeStyle,
+) {
+    let tr = raw.trim();
+    let owned;
+    let val = if context::contains_var_call(tr) {
+        let Some(sub) = crate::custom_props::substitute_var_refs(tr, custom_props) else {
+            reset::reset_single_property(
+                "direction",
+                true,
+                DisplayMode::Inline,
+                parent_style,
+                style,
+            );
+            return;
+        };
+        owned = sub;
+        owned.trim()
+    } else {
+        tr
+    };
+    if val.eq_ignore_ascii_case("inherit")
+        || val.eq_ignore_ascii_case("unset")
+        || val.eq_ignore_ascii_case("revert")
+        || val.eq_ignore_ascii_case("revert-layer")
+    {
+        reset::reset_single_property("direction", true, DisplayMode::Inline, parent_style, style);
+    } else if val.eq_ignore_ascii_case("initial") {
+        reset::reset_single_property("direction", false, DisplayMode::Inline, parent_style, style);
+    } else {
+        let _ = crate::prop_text::apply_text_prop(
+            "direction",
+            val,
+            krui_style::DEFAULT_FONT_SIZE_PX,
+            crate::calc_expr::CalcEvalCtx::default(),
+            crate::color_parse::ColorCtx::default(),
+            style,
+        );
+    }
 }
 
 pub(crate) fn ancestor_is_flex_or_grid(
@@ -309,7 +386,6 @@ where
     }
 
     all_decls.sort_by_key(|d| d.key);
-    let effective = resolve_cascade_reverts(all_decls);
     matched_rule_keys.sort_unstable();
-    (matched_rule_keys, effective)
+    (matched_rule_keys, all_decls)
 }

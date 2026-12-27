@@ -373,14 +373,22 @@ pub(crate) fn plan_dual_kawase_steps(
     let full_tex = (1.0 / vw as f32, 1.0 / vh as f32);
     let half_tex = (1.0 / (vw / 2).max(1) as f32, 1.0 / (vh / 2).max(1) as f32);
     let quarter_tex = (1.0 / (vw / 4).max(1) as f32, 1.0 / (vh / 4).max(1) as f32);
-    let r = blur_phys_px.clamp(0.5, 64.0);
-    let pad = (r * 3.0).max(16.0);
-    let uv_rect = [
-        ((box_bounds[0] - pad) * full_tex.0).clamp(0.0, 1.0),
-        ((box_bounds[1] - pad) * full_tex.1).clamp(0.0, 1.0),
-        ((box_bounds[2] + pad) * full_tex.0).clamp(0.0, 1.0),
-        ((box_bounds[3] + pad) * full_tex.1).clamp(0.0, 1.0),
-    ];
+    let r = if blur_phys_px.is_finite() {
+        blur_phys_px.clamp(0.5, 64.0)
+    } else {
+        0.5
+    };
+    let pad = crate::damage_expand::dual_kawase_blur_pad_px(blur_phys_px, 1.0);
+    let uv_rect = if box_bounds.iter().all(|b| b.is_finite()) {
+        [
+            ((box_bounds[0] - pad) * full_tex.0).clamp(0.0, 1.0),
+            ((box_bounds[1] - pad) * full_tex.1).clamp(0.0, 1.0),
+            ((box_bounds[2] + pad) * full_tex.0).clamp(0.0, 1.0),
+            ((box_bounds[3] + pad) * full_tex.1).clamp(0.0, 1.0),
+        ]
+    } else {
+        [0.0, 0.0, 1.0, 1.0]
+    };
     let s1 = (r / 8.0).clamp(0.65, 2.5);
     let mut p = KawasePlanner {
         steps,
@@ -407,9 +415,9 @@ fn push_blur_uniform(buf: &mut Vec<u8>, align: u32, tx: f32, ty: f32, scale: f32
     let stride = align.max(16) as usize;
     buf.resize(buf.len() + stride, 0);
     let slot = &mut buf[offset as usize..offset as usize + 16];
-    slot[0..4].copy_from_slice(&tx.to_ne_bytes());
-    slot[4..8].copy_from_slice(&ty.to_ne_bytes());
-    slot[8..12].copy_from_slice(&scale.to_ne_bytes());
-    slot[12..16].copy_from_slice(&0.0_f32.to_ne_bytes());
+    slot[0..4].copy_from_slice(&tx.to_le_bytes());
+    slot[4..8].copy_from_slice(&ty.to_le_bytes());
+    slot[8..12].copy_from_slice(&scale.to_le_bytes());
+    slot[12..16].copy_from_slice(&0.0_f32.to_le_bytes());
     offset
 }

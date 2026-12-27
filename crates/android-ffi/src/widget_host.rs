@@ -203,6 +203,19 @@ impl AndroidWidgetHost {
         if rgba.len() < expected_bytes {
             return None;
         }
+        let mut straight_rgba = Vec::with_capacity(expected_bytes);
+        for &[r, g, b, a] in rgba[..expected_bytes].as_chunks::<4>().0 {
+            if a == 255 || a == 0 {
+                straight_rgba.extend_from_slice(&[r, g, b, a]);
+            } else {
+                straight_rgba.extend_from_slice(&[
+                    crate::session::unpremultiply_channel(r, a),
+                    crate::session::unpremultiply_channel(g, a),
+                    crate::session::unpremultiply_channel(b, a),
+                    a,
+                ]);
+            }
+        }
         let hotspots = collect_widget_hotspots(&self.tree, &self.bindings);
         self.revision = self.revision.saturating_add(1);
         self.last_snapshot = Some(WidgetSnapshot {
@@ -212,7 +225,7 @@ impl AndroidWidgetHost {
             logical_height: lh,
             scale_factor: scale,
             revision: self.revision,
-            rgba8: rgba[..expected_bytes].to_vec(),
+            rgba8: straight_rgba,
             hotspots,
         });
         self.last_snapshot.as_ref()
@@ -262,6 +275,40 @@ impl AndroidWidgetHost {
     /// Returns the number of clickable [`krui_core::WidgetHotspot`] targets in the latest snapshot.
     pub fn hotspot_count(&self) -> usize {
         self.last_snapshot.as_ref().map_or(0, |s| s.hotspots.len())
+    }
+
+    /// Converts the latest snapshot pixels into `ARGB_8888` `i32` values inside `out`.
+    pub fn copy_snapshot_argb_into(
+        &mut self,
+        out: &mut Vec<i32>,
+        max_len: usize,
+    ) -> Option<(u32, u32)> {
+        let snap = self.last_snapshot.as_ref()?;
+        let px_len = (snap.width_px as usize).checked_mul(snap.height_px as usize)?;
+        if px_len > max_len {
+            return None;
+        }
+        snap.to_argb8888(out);
+        Some((snap.width_px, snap.height_px))
+    }
+
+    /// Packs hotspot tuples `[action_id, x_px, y_px, w_px, h_px, ...]` into `out`.
+    pub fn copy_packed_hotspots_into(
+        &mut self,
+        out: &mut Vec<i32>,
+        max_len: usize,
+    ) -> Option<usize> {
+        let snap = self.last_snapshot.as_ref()?;
+        let needed = snap.hotspots.len().checked_mul(5)?;
+        if needed > max_len {
+            return None;
+        }
+        out.clear();
+        out.reserve(needed);
+        for spot in &snap.hotspots {
+            out.extend_from_slice(&spot.to_physical_i32_tuple(snap.scale_factor));
+        }
+        Some(needed)
     }
 
     /// Converts the latest snapshot pixels into `ARGB_8888` `i32` values and invokes `f`.

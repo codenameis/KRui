@@ -174,8 +174,13 @@ pub trait DomBackend {
     /// Appends `child` as the last child of `parent` (or mount root if `None`).
     fn append_child(&mut self, parent: Option<DomNodeId>, child: DomNodeId);
 
-    /// Inserts `child` under `parent` immediately before `anchor`.
-    fn insert_before(&mut self, parent: Option<DomNodeId>, child: DomNodeId, anchor: DomNodeId);
+    /// Inserts `child` under `parent` immediately before `anchor`; returns `false` if invalid.
+    fn insert_before(
+        &mut self,
+        parent: Option<DomNodeId>,
+        child: DomNodeId,
+        anchor: DomNodeId,
+    ) -> bool;
 
     /// Detaches `id` and recursively releases listeners/observers in its subtree.
     fn remove_node(&mut self, id: DomNodeId);

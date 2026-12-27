@@ -4,14 +4,15 @@ use super::{
     ChartPaneSpec, ChartSpec, ComputedChartLayout, PaneRects, ResolvedAxisLayout, YAxisSpec,
 };
 use crate::data::{ChartDataset, SeriesData};
-use crate::decimate::visible_index_range;
-use crate::ids::{AxisSide, MinimapMode, PaneId};
+use crate::decimate::visible_index_range_ordered;
+use crate::ids::{AxisId, AxisSide, MinimapMode, PaneId};
 use crate::scale::{Domain, PixelRange, Scale};
 use crate::style::SeriesStyle;
 use crate::theme::ChartTheme;
 use crate::viewport::{compute_full_x_domain, ViewportState};
 use krui_style::LayoutRect;
 use krui_ui_types::Size;
+use std::collections::HashMap;
 
 /// Computes full multi-pane layout and auto-fitted Y domains for visible X data.
 pub fn compute_chart_layout(
@@ -21,7 +22,7 @@ pub fn compute_chart_layout(
     size: Size,
     _theme: &ChartTheme,
 ) -> ComputedChartLayout {
-    let norm_x = Domain::normalized(x_domain.min, x_domain.max);
+    let norm_x = Domain::normalized(x_domain.min(), x_domain.max());
     let zoomed = match spec.minimap {
         MinimapMode::Hidden | MinimapMode::Always => false,
         MinimapMode::AutoWhenZoomed => {
@@ -38,7 +39,7 @@ pub(crate) fn compute_chart_layout_for_viewport(
     vp: &ViewportState,
     size: Size,
 ) -> ComputedChartLayout {
-    let norm_x = Domain::normalized(vp.x_domain.min, vp.x_domain.max);
+    let norm_x = Domain::normalized(vp.x_domain.min(), vp.x_domain.max());
     compute_chart_layout_inner(spec, dataset, norm_x, vp.is_zoomed(), size)
 }
 
@@ -209,6 +210,7 @@ fn resolve_pane_axes(
                 id: ax.id,
                 side: ax.side,
                 scale_kind: ax.scale_kind,
+                value_suffix: ax.value_suffix,
                 y_range,
                 domain,
                 scale,
@@ -224,10 +226,12 @@ fn compute_axis_y_domain(
     ax: &YAxisSpec,
     x_domain: Domain,
 ) -> Domain {
-    let mut lo = f64::INFINITY;
-    let mut hi = f64::NEG_INFINITY;
-    let mut include_zero = false;
-    let mut stacked_100 = false;
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut include_zero, mut stacked_100) = (false, false);
+    let mut stacked_pos: HashMap<(u8, u64), f64> = HashMap::new();
+    let mut stacked_neg: HashMap<(u8, u64), f64> = HashMap::new();
+    let mut s100_pos: HashMap<(u8, u64), f64> = HashMap::new();
+    let mut s100_neg: HashMap<(u8, u64), f64> = HashMap::new();
     for s in &spec.series {
         if s.pane != pane_id || s.y_axis != ax.id || !s.visibility.is_visible() {
             continue;
@@ -235,34 +239,65 @@ fn compute_axis_y_domain(
         let Some(data) = dataset.get(s.id) else {
             continue;
         };
-        if matches!(
-            s.style,
-            SeriesStyle::Bar(ref b) if b.mode == crate::ids::BarMode::Stacked100Pct
-        ) {
-            stacked_100 = true;
-        }
-        if matches!(s.style, SeriesStyle::Bar(_) | SeriesStyle::Area(_)) {
+        if let SeriesStyle::Bar(ref b) = s.style {
+            include_zero = true;
+            if b.mode == crate::ids::BarMode::Stacked100Pct {
+                stacked_100 = true;
+                if let SeriesData::Xy(col) = data {
+                    accumulate_stacked_bar_sums(
+                        col,
+                        b.stack_group,
+                        x_domain,
+                        &mut s100_pos,
+                        &mut s100_neg,
+                    );
+                }
+                continue;
+            }
+            if b.mode == crate::ids::BarMode::Stacked {
+                if let SeriesData::Xy(col) = data {
+                    accumulate_stacked_bar_sums(
+                        col,
+                        b.stack_group,
+                        x_domain,
+                        &mut stacked_pos,
+                        &mut stacked_neg,
+                    );
+                    continue;
+                }
+            }
+        } else if matches!(s.style, SeriesStyle::Area(_)) {
             include_zero = true;
         }
         accumulate_series_y_bounds(data, &s.style, x_domain, &mut lo, &mut hi);
     }
     if stacked_100 {
-        return Domain::normalized(0.0, 100.0);
+        return stacked_100_domain(&s100_pos, &s100_neg);
     }
-    for rz in &spec.reference_zones {
-        if rz.pane == pane_id && rz.y_axis == ax.id {
-            if let Some(ymin) = rz.y_min {
-                lo = lo.min(ymin);
-                hi = hi.max(ymin);
-            }
-            if let Some(ymax) = rz.y_max {
-                lo = lo.min(ymax);
-                hi = hi.max(ymax);
-            }
+    for v in stacked_pos.values().chain(stacked_neg.values()) {
+        if v.is_finite() {
+            lo = lo.min(*v);
+            hi = hi.max(*v);
         }
     }
+    expand_bounds_with_reference_zones(&spec.reference_zones, pane_id, ax.id, &mut lo, &mut hi);
+    finalize_axis_domain(lo, hi, ax, include_zero)
+}
+
+fn finalize_axis_domain(mut lo: f64, mut hi: f64, ax: &YAxisSpec, include_zero: bool) -> Domain {
     if !lo.is_finite() || !hi.is_finite() {
         return Domain::normalized(0.0, 100.0);
+    }
+    if ax.scale_kind == crate::ids::ScaleKind::Percent {
+        let anchor = if ax.percent_anchor.is_finite() && ax.percent_anchor.abs() > 1e-12 {
+            ax.percent_anchor
+        } else {
+            1.0
+        };
+        let p_lo = (lo / anchor - 1.0) * 100.0;
+        let p_hi = (hi / anchor - 1.0) * 100.0;
+        lo = p_lo.min(p_hi);
+        hi = p_lo.max(p_hi);
     }
     if include_zero {
         lo = lo.min(0.0);
@@ -270,9 +305,79 @@ fn compute_axis_y_domain(
     }
     let dom = Domain::normalized(lo, hi).padded(0.06);
     if include_zero && lo >= 0.0 {
-        Domain::normalized(0.0, dom.max)
+        Domain::normalized(0.0, dom.max())
     } else {
         dom
+    }
+}
+
+fn stacked_100_domain(pos: &HashMap<(u8, u64), f64>, neg: &HashMap<(u8, u64), f64>) -> Domain {
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for key in pos.keys().chain(neg.keys()) {
+        let p = pos.get(key).copied().unwrap_or(0.0);
+        let n = neg.get(key).copied().unwrap_or(0.0);
+        let total = p + n.abs();
+        if total > 1e-9 && total.is_finite() {
+            lo = lo.min((n / total) * 100.0).min(0.0);
+            hi = hi.max((p / total) * 100.0).max(0.0);
+        }
+    }
+    if lo.is_finite() && hi.is_finite() {
+        Domain::normalized(lo, hi)
+    } else {
+        Domain::normalized(0.0, 100.0)
+    }
+}
+
+fn expand_bounds_with_reference_zones(
+    zones: &[crate::style::ReferenceZone],
+    pane_id: PaneId,
+    axis_id: AxisId,
+    lo: &mut f64,
+    hi: &mut f64,
+) {
+    for rz in zones {
+        if rz.pane != pane_id || rz.y_axis != axis_id {
+            continue;
+        }
+        for bound in [rz.y_min, rz.y_max].into_iter().flatten() {
+            *lo = lo.min(bound);
+            *hi = hi.max(bound);
+        }
+    }
+}
+
+fn accumulate_stacked_bar_sums(
+    col: &crate::data::XyColumns,
+    group: u8,
+    x_domain: Domain,
+    pos: &mut HashMap<(u8, u64), f64>,
+    neg: &mut HashMap<(u8, u64), f64>,
+) {
+    let vis = visible_index_range_ordered(
+        col.x(),
+        col.is_x_sorted_finite(),
+        x_domain.min(),
+        x_domain.max(),
+    );
+    for i in vis {
+        let (Some(&x), Some(&y)) = (col.x().get(i), col.y().get(i)) else {
+            continue;
+        };
+        if !x.is_finite() || !y.is_finite() {
+            continue;
+        }
+        let bits = if x == 0.0 {
+            0.0_f64.to_bits()
+        } else {
+            x.to_bits()
+        };
+        let key = (group, bits);
+        if y >= 0.0 {
+            *pos.entry(key).or_insert(0.0) += y;
+        } else {
+            *neg.entry(key).or_insert(0.0) += y;
+        }
     }
 }
 
@@ -285,14 +390,24 @@ fn accumulate_series_y_bounds(
 ) {
     match data {
         SeriesData::Xy(col) => {
-            let vis = visible_index_range(col.x(), x_domain.min, x_domain.max);
+            let vis = visible_index_range_ordered(
+                col.x(),
+                col.is_x_sorted_finite(),
+                x_domain.min(),
+                x_domain.max(),
+            );
             if let Some((a, b)) = col.y_bounds_in(vis) {
                 *lo = lo.min(a);
                 *hi = hi.max(b);
             }
         }
         SeriesData::Ohlc(ohlc) => {
-            let vis = visible_index_range(ohlc.time(), x_domain.min, x_domain.max);
+            let vis = visible_index_range_ordered(
+                ohlc.time(),
+                ohlc.is_time_sorted_finite(),
+                x_domain.min(),
+                x_domain.max(),
+            );
             let bounds = match style {
                 SeriesStyle::Bar(_) => ohlc.volume_bounds_in(vis),
                 _ => ohlc.price_bounds_in(vis),
@@ -303,7 +418,12 @@ fn accumulate_series_y_bounds(
             }
         }
         SeriesData::Band(band) => {
-            let vis = visible_index_range(band.x(), x_domain.min, x_domain.max);
+            let vis = visible_index_range_ordered(
+                band.x(),
+                band.is_x_sorted_finite(),
+                x_domain.min(),
+                x_domain.max(),
+            );
             if let Some((a, b)) = band.y_bounds_in(vis) {
                 *lo = lo.min(a);
                 *hi = hi.max(b);
@@ -311,7 +431,7 @@ fn accumulate_series_y_bounds(
         }
         SeriesData::Heatmap(g) => {
             *lo = lo.min(-0.5);
-            *hi = hi.max((g.rows.max(1) as f64) - 0.5);
+            *hi = hi.max((g.rows().max(1) as f64) - 0.5);
         }
         SeriesData::Pie(_) | SeriesData::Radar(_) => {}
     }

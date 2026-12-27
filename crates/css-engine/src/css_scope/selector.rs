@@ -1,6 +1,7 @@
 //! Selector-list and compound scoping helpers for [`super::scope_component_css`].
 
 use super::{read_block_inner_slice, slice_between};
+use crate::css_split::split_top_level_commas;
 use cssparser::{ParseError, Parser, SourcePosition, Token};
 
 pub(super) fn scope_selector_list(list: &str, kebab_tag: &str) -> String {
@@ -12,35 +13,6 @@ pub(super) fn scope_selector_list(list: &str, kebab_tag: &str) -> String {
         }
     }
     parts.join(", ")
-}
-
-fn split_top_level_commas(list: &str) -> Vec<&str> {
-    let mut parser = Parser::new(list);
-    let mut out = Vec::new();
-    let mut seg_start = parser.position();
-    loop {
-        let before = parser.position();
-        match parser.next_including_whitespace_and_comments() {
-            Ok(Token::Comma) => {
-                out.push(slice_between(&parser, seg_start, before));
-                seg_start = parser.position();
-            }
-            Ok(
-                Token::Function(_)
-                | Token::ParenthesisBlock
-                | Token::SquareBracketBlock
-                | Token::CurlyBracketBlock,
-            ) => {
-                let _ = read_block_inner_slice(&mut parser);
-            }
-            Ok(_) => {}
-            Err(_) => {
-                out.push(parser.slice_from(seg_start));
-                break;
-            }
-        }
-    }
-    out
 }
 
 fn scope_single_selector(sel: &str, kebab_tag: &str) -> Vec<String> {
@@ -324,6 +296,15 @@ fn scope_compound(compound: &str, kebab_tag: &str) -> Vec<String> {
     }
     if parts.has_scope_attr {
         return vec![format!("{lead_head}{tail}")];
+    }
+    if lead_head.is_empty()
+        && matches!(
+            parts.items.first(),
+            Some(CompoundItem::Pseudo { name, arg: Some(_), .. })
+                if name == ":is" || name == ":where"
+        )
+    {
+        return vec![tail];
     }
     vec![format!("{lead_head}{scope_attr}{tail}")]
 }

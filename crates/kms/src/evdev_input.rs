@@ -82,6 +82,7 @@ impl KioskInputRouter {
     ) -> bool {
         match event {
             EvdevInputEvent::TouchDown { slot, raw_x, raw_y } => {
+                self.flush_hangul_to_tree(tree);
                 let (x, y) = self.calibration.map_point(raw_x, raw_y);
                 tree.dispatch_touch(clock, slot, TouchPhaseKind::Started, (x, y), 0.0)
             }

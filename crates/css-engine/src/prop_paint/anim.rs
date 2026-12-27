@@ -5,10 +5,11 @@ mod parse;
 use self::parse::{
     apply_animation_shorthand, apply_transition_delay, apply_transition_duration,
     apply_transition_property, apply_transition_shorthand, apply_transition_timing,
-    parse_anim_direction, parse_anim_fill, parse_comma_list, split_top_level_commas,
+    parse_anim_direction, parse_anim_fill, parse_comma_list,
 };
 use crate::calc_expr::parse_duration_ms;
 use crate::computed_style::ComputedNodeStyle;
+use crate::css_split::split_top_level_commas;
 use krui_style::{
     AnimationDirection, AnimationFillMode, AnimationListRef, AnimationSpec, LayoutTransitionMask,
     TransitionClause, TransitionCurve, TransitionMask, TransitionSpec,
@@ -172,22 +173,33 @@ fn apply_anim_timing_prop(name: &str, v: &str, style: &mut ComputedNodeStyle) ->
     match name {
         "animation-name" => {
             let parts = split_top_level_commas(v);
-            if parts.len() == 1 && parts[0].eq_ignore_ascii_case("none") {
-                style.animation_lh_mut().names = Some(Vec::new());
-                return true;
+            if parts.is_empty() {
+                return false;
             }
-            let names = parts
-                .into_iter()
-                .map(|raw| {
-                    let cleaned = raw.trim().trim_matches(|c| c == '"' || c == '\'');
-                    if cleaned.eq_ignore_ascii_case("none") {
-                        String::new()
-                    } else {
-                        cleaned.to_owned()
+            let mut names = Vec::with_capacity(parts.len());
+            for raw in &parts {
+                let mut parser = cssparser::Parser::new(raw.trim());
+                let parsed = match parser.next() {
+                    Ok(cssparser::Token::Ident(s)) => {
+                        if s.eq_ignore_ascii_case("none") {
+                            String::new()
+                        } else {
+                            s.as_ref().to_owned()
+                        }
                     }
-                })
-                .collect();
-            style.animation_lh_mut().names = Some(names);
+                    Ok(cssparser::Token::QuotedString(s)) => s.as_ref().to_owned(),
+                    _ => return false,
+                };
+                if !parser.is_exhausted() {
+                    return false;
+                }
+                names.push(parsed);
+            }
+            if names.len() == 1 && names[0].is_empty() {
+                style.animation_lh_mut().names = Some(Vec::new());
+            } else {
+                style.animation_lh_mut().names = Some(names);
+            }
             true
         }
         "animation-duration" => {

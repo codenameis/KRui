@@ -81,7 +81,7 @@ pub fn tessellate_scene_for_surface_batched(
     target_phys_h: u32,
 ) -> (Vec<GpuVertex>, Vec<u32>, Vec<GpuDrawBatch>, usize) {
     let surface_scale = if target_phys_w > 0 && target_phys_h > 0 {
-        scene.scale_factor.clamp(1.0, 4.0)
+        crate::radii::sanitize_scale(scene.scale_factor)
     } else {
         1.0_f32
     };
@@ -128,7 +128,7 @@ pub fn tessellate_scene_for_surface_with_scale_batched(
         stroke_tess: StrokeTessellator::new(),
         limits,
         scale,
-        shape_scale: scene.scale_factor.clamp(1.0, 4.0),
+        shape_scale: crate::radii::sanitize_scale(scene.scale_factor),
         vw: (phys_w as f32) / scale,
         vh: (phys_h as f32) / scale,
     };
@@ -193,7 +193,7 @@ fn resolve_surface_dimensions(
     surface_scale: f32,
 ) -> (f32, u32, u32) {
     if target_phys_w > 0 && target_phys_h > 0 {
-        let s = surface_scale.clamp(1.0, 4.0);
+        let s = crate::radii::sanitize_scale(surface_scale);
         let pw = target_phys_w.clamp(1, limits.max_viewport_dimension);
         let ph = target_phys_h.clamp(1, limits.max_viewport_dimension);
         (s, pw, ph)

@@ -1,10 +1,9 @@
 #![forbid(unsafe_code)]
 
 use krui_core::{NodeId, PaintScene, ViewTree};
-use krui_signals::{
-    with_krui_for_source, KruiEqProbe, KruiForKey, KruiForKeyProbe, ReactiveSession, Signal,
-};
+use krui_signals::{ReactiveSession, Signal};
 use krui_style::{Color, DamageTrackingMode};
+use krui_ui_types::{with_krui_for_source, KruiEqProbe, KruiForKey, KruiForKeyProbe};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

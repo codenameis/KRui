@@ -193,6 +193,7 @@ fn build_threshold_candle_fixture() -> ChartController {
                 height_ratio: [0.0, 1.0],
                 title: "Price".to_string(),
                 percent_anchor: 1.0,
+                value_suffix: "",
             }],
         }],
         series: vec![
@@ -343,13 +344,13 @@ fn click_shows_tooltip_and_wheel_zoom_resyncs_hover() {
 
 #[test]
 fn commercial_3d_charts_render_orbit_and_pick_samples() {
-    let surf = Chart3dDataset::Surface(Surface3dData {
-        nx: 4,
-        nz: 4,
-        x_labels: vec!["A".into(), "B".into(), "C".into(), "D".into()],
-        z_labels: vec!["1".into(), "2".into(), "3".into(), "4".into()],
-        y_values: (0..16).map(|i| (i as f64) * 3.0 + 10.0).collect(),
-    });
+    let surf = Chart3dDataset::Surface(Surface3dData::new(
+        4,
+        4,
+        vec!["A".into(), "B".into(), "C".into(), "D".into()],
+        vec!["1".into(), "2".into(), "3".into(), "4".into()],
+        (0..16).map(|i| (i as f64) * 3.0 + 10.0).collect(),
+    ));
     let ctrl = Chart3dController::new(Chart3dSpec::default(), surf, ChartTheme::trading_dark_kr());
     assert!(!ctrl
         .render_data_for_test(Size::new(600.0, 380.0))
@@ -371,13 +372,13 @@ fn commercial_3d_charts_render_orbit_and_pick_samples() {
     assert!(ctrl.tick_orbit(0.05));
     assert!(ctrl.camera.get_untracked().yaw_deg > yaw0);
 
-    let bar_ds = Chart3dDataset::Bar3d(Bar3dData {
-        rows: 2,
-        cols: 2,
-        row_labels: vec!["R0".into(), "R1".into()],
-        col_labels: vec!["C0".into(), "C1".into()],
-        values: vec![10.0, 20.0, 30.0, 40.0],
-    });
+    let bar_ds = Chart3dDataset::Bar3d(Bar3dData::new(
+        2,
+        2,
+        vec!["R0".into(), "R1".into()],
+        vec!["C0".into(), "C1".into()],
+        vec![10.0, 20.0, 30.0, 40.0],
+    ));
     ctrl.set_model(
         Chart3dSpec {
             kind: Chart3dKind::Bar3d,
@@ -392,12 +393,12 @@ fn commercial_3d_charts_render_orbit_and_pick_samples() {
         .commands()
         .is_empty());
 
-    let sc_ds = Chart3dDataset::Scatter3d(Scatter3dData {
-        xs: vec![-0.2, 0.2, 0.0],
-        ys: vec![20.0, 50.0, 80.0],
-        zs: vec![0.1, -0.1, 0.2],
-        labels: vec!["P1".into(), "P2".into(), "P3".into()],
-    });
+    let sc_ds = Chart3dDataset::Scatter3d(Scatter3dData::new(
+        vec![-0.2, 0.2, 0.0],
+        vec![20.0, 50.0, 80.0],
+        vec![0.1, -0.1, 0.2],
+        vec!["P1".into(), "P2".into(), "P3".into()],
+    ));
     ctrl.set_model(
         Chart3dSpec {
             kind: Chart3dKind::Scatter3d,
@@ -429,7 +430,7 @@ fn shift_wheel_and_horizontal_wheel_pan_zoomed_2d_chart_cleanly() {
         ..WheelEvent::default()
     }));
     let shifted = ctrl.viewport.get_untracked().x_domain;
-    assert!(shifted.min > zoomed.min && (shifted.span() - zoomed.span()).abs() < 1e-6);
+    assert!(shifted.min() > zoomed.min() && (shifted.span() - zoomed.span()).abs() < 1e-6);
 
     assert!(ctrl.on_wheel.call(WheelEvent {
         local_x: 300.0,
@@ -438,7 +439,7 @@ fn shift_wheel_and_horizontal_wheel_pan_zoomed_2d_chart_cleanly() {
         ..WheelEvent::default()
     }));
     let panned_left = ctrl.viewport.get_untracked().x_domain;
-    assert!(panned_left.min < shifted.min);
+    assert!(panned_left.min() < shifted.min());
 }
 
 #[test]
@@ -497,7 +498,7 @@ fn minimap_auto_mode_and_pointer_drag_resize_jump_control_viewport() {
         buttons: 1,
         ..PointerEvent::default()
     });
-    assert!(ctrl.viewport.get_untracked().x_domain.min > dom0.min);
+    assert!(ctrl.viewport.get_untracked().x_domain.min() > dom0.min());
     ctrl.on_pointer_up.call(PointerEvent {
         local_x: mrect.x + mrect.width * 0.65,
         local_y: mid_y,
@@ -512,7 +513,7 @@ fn minimap_auto_mode_and_pointer_drag_resize_jump_control_viewport() {
         click_count: 1,
         ..PointerEvent::default()
     });
-    assert!(ctrl.viewport.get_untracked().x_domain.max > dom0.max);
+    assert!(ctrl.viewport.get_untracked().x_domain.max() > dom0.max());
     ctrl.on_pointer_down.call(PointerEvent {
         local_x: mrect.x + 20.0,
         local_y: mid_y,
@@ -521,4 +522,20 @@ fn minimap_auto_mode_and_pointer_drag_resize_jump_control_viewport() {
         ..PointerEvent::default()
     });
     assert!(!ctrl.viewport.get_untracked().is_zoomed());
+}
+
+#[test]
+fn indicators_resist_catastrophic_cancellation_and_tiny_rsi() {
+    let cancel_vals = [1e17, 1.0, 1.0, 1.0];
+    let s = sma(&cancel_vals, 2);
+    assert!((s[2] - 1.0).abs() < 1e-9, "got {}", s[2]);
+    assert!((s[3] - 1.0).abs() < 1e-9, "got {}", s[3]);
+
+    let bb = bollinger_bands(&cancel_vals, 2, 2.0);
+    assert!(bb.lower[2] <= bb.middle[2] && bb.middle[2] <= bb.upper[2]);
+    assert!((bb.middle[2] - 1.0).abs() < 1e-9);
+
+    let tiny_rise = [1.0, 1.0 + 1e-14, 1.0 + 2e-14, 1.0 + 3e-14, 1.0 + 4e-14];
+    let r = rsi(&tiny_rise, 2);
+    assert!((r[4] - 100.0).abs() < 1e-9, "got {}", r[4]);
 }

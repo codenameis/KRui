@@ -41,25 +41,54 @@ impl LineHeight {
     #[inline]
     pub fn resolve_on_element(self, element_font_size: f32) -> Self {
         match self {
+            Self::Normal => Self::Normal,
+            Self::Factor(f) if f.is_finite() => Self::Factor(f.max(0.0)),
+            Self::Px(px) if px.is_finite() => Self::Px(px.max(0.0)),
             Self::FontRelative {
                 em_factor,
                 px_offset,
-            } => Self::Px((element_font_size.max(0.0) * em_factor + px_offset).max(0.0)),
-            other => other,
+            } if element_font_size.is_finite()
+                && em_factor.is_finite()
+                && px_offset.is_finite() =>
+            {
+                let px = element_font_size.max(0.0) * em_factor + px_offset;
+                if px.is_finite() {
+                    Self::Px(px.max(0.0))
+                } else {
+                    Self::Normal
+                }
+            }
+            _ => Self::Normal,
         }
     }
 
     /// Evaluates the concrete line-box height in logical pixels for a given `font_size` and font `normal_px`.
     #[inline]
     pub fn resolve_px(self, font_size: f32, normal_px: f32) -> f32 {
-        match self {
-            Self::Normal => normal_px.max(0.0),
-            Self::Factor(f) => (font_size.max(0.0) * f.max(0.0)).max(0.0),
-            Self::Px(px) => px.max(0.0),
+        let fallback = if normal_px.is_finite() {
+            normal_px.max(0.0)
+        } else {
+            0.0
+        };
+        let safe_fs = if font_size.is_finite() {
+            font_size.max(0.0)
+        } else {
+            0.0
+        };
+        let raw = match self {
+            Self::Normal => fallback,
+            Self::Factor(f) if f.is_finite() => safe_fs * f.max(0.0),
+            Self::Px(px) if px.is_finite() => px,
             Self::FontRelative {
                 em_factor,
                 px_offset,
-            } => (font_size.max(0.0) * em_factor + px_offset).max(0.0),
+            } if em_factor.is_finite() && px_offset.is_finite() => safe_fs * em_factor + px_offset,
+            _ => fallback,
+        };
+        if raw.is_finite() {
+            raw.max(0.0)
+        } else {
+            fallback
         }
     }
 
@@ -74,12 +103,19 @@ impl LineHeight {
             return Some(Self::Normal);
         }
         if let Some(v) = lower.strip_suffix("rem") {
+            if !rem_px.is_finite() {
+                return None;
+            }
             let n = v
                 .trim()
                 .parse::<f32>()
                 .ok()
                 .filter(|n| n.is_finite() && *n >= 0.0)?;
-            return Some(Self::Px(n * rem_px));
+            let px = n * rem_px;
+            if !px.is_finite() {
+                return None;
+            }
+            return Some(Self::Px(px));
         }
         if let Some(v) = lower.strip_suffix("px") {
             let n = v
@@ -95,7 +131,11 @@ impl LineHeight {
                 .parse::<f32>()
                 .ok()
                 .filter(|n| n.is_finite() && *n >= 0.0)?;
-            return Some(Self::Px(n * (96.0 / 72.0)));
+            let px = n * (96.0 / 72.0);
+            if !px.is_finite() {
+                return None;
+            }
+            return Some(Self::Px(px));
         }
         if let Some(v) = lower.strip_suffix("em") {
             let n = v
@@ -290,3 +330,69 @@ pub use self::variations::{
     parse_css_font_weight, FontVariation, FontVariationList, OverflowWrapMode, WhiteSpaceMode,
     WordBreakMode,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_height_resolution_guards_non_finite_and_overflow() {
+        let normal_px = 19.2;
+        assert_eq!(
+            LineHeight::Factor(f32::NAN).resolve_on_element(16.0),
+            LineHeight::Normal
+        );
+        assert_eq!(
+            LineHeight::Px(f32::INFINITY).resolve_on_element(16.0),
+            LineHeight::Normal
+        );
+        assert_eq!(
+            LineHeight::FontRelative {
+                em_factor: f32::MAX,
+                px_offset: 0.0,
+            }
+            .resolve_on_element(16.0),
+            LineHeight::Normal
+        );
+        assert_eq!(
+            LineHeight::FontRelative {
+                em_factor: f32::NAN,
+                px_offset: f32::INFINITY,
+            }
+            .resolve_on_element(16.0),
+            LineHeight::Normal
+        );
+        assert_eq!(
+            LineHeight::Factor(f32::INFINITY).resolve_px(16.0, normal_px),
+            normal_px
+        );
+        assert_eq!(
+            LineHeight::Factor(f32::MAX).resolve_px(16.0, normal_px),
+            normal_px
+        );
+        assert_eq!(
+            LineHeight::Px(f32::NAN).resolve_px(16.0, normal_px),
+            normal_px
+        );
+        assert_eq!(
+            LineHeight::FontRelative {
+                em_factor: f32::NAN,
+                px_offset: f32::INFINITY,
+            }
+            .resolve_px(16.0, normal_px),
+            normal_px
+        );
+        assert_eq!(
+            LineHeight::FontRelative {
+                em_factor: f32::MAX,
+                px_offset: 0.0,
+            }
+            .resolve_px(16.0, normal_px),
+            normal_px
+        );
+        assert_eq!(LineHeight::Normal.resolve_px(16.0, f32::NAN), 0.0);
+        assert!(LineHeight::parse_css_simple("1e38rem", 16.0).is_none());
+        assert!(LineHeight::parse_css_simple("1rem", f32::INFINITY).is_none());
+        assert!(LineHeight::parse_css_simple("3e38pt", 16.0).is_none());
+    }
+}

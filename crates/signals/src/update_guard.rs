@@ -11,23 +11,34 @@ pub(crate) enum UpdateAcquire<T> {
     Cow(Rc<T>),
 }
 
-pub(crate) struct UpdatingFlagGuard(pub(crate) SignalId);
+pub(crate) struct UpdatingFlagGuard {
+    pub(crate) sig_id: SignalId,
+    pub(crate) prev_val: Option<Rc<dyn Any>>,
+}
 
 impl Drop for UpdatingFlagGuard {
     fn drop(&mut self) {
-        let id = self.0;
-        if RUNTIME
+        let id = self.sig_id;
+        let prev_val = self.prev_val.take();
+        let panicking = std::thread::panicking();
+        let dropped = RUNTIME
             .try_with(|rt| {
-                if let Ok(mut rt_mut) = rt.try_borrow_mut() {
-                    if let Some(pos) = rt_mut.updating_signals.iter().position(|s| *s == id) {
-                        rt_mut.updating_signals.swap_remove(pos);
-                    }
+                let Ok(mut rt_mut) = rt.try_borrow_mut() else {
+                    return prev_val;
+                };
+                if let Some(pos) = rt_mut.updating_signals.iter().position(|s| *s == id) {
+                    rt_mut.updating_signals.swap_remove(pos);
                 }
+                if panicking && rt_mut.is_signal_alive(id) {
+                    let slot = &mut rt_mut.signals[id.index as usize];
+                    slot.flags.set_overridden_during_update(false);
+                    return prev_val.map(|v| std::mem::replace(&mut slot.value, v));
+                }
+                prev_val
             })
-            .is_err()
-        {
-            // [Domain Why]: TLS runtime is already torn down during thread exit.
-        }
+            .ok()
+            .flatten();
+        drop(dropped);
     }
 }
 
@@ -40,16 +51,16 @@ impl<T: 'static> Drop for InPlaceUpdateGuard<T> {
     fn drop(&mut self) {
         let restored: Option<Rc<dyn Any>> = self.held_rc.take().map(|r| r as Rc<dyn Any>);
         let id = self.sig_id;
-        if RUNTIME
+        let dropped_old = RUNTIME
             .try_with(|rt| {
                 let Ok(mut rt_mut) = rt.try_borrow_mut() else {
-                    return;
+                    return restored;
                 };
                 if let Some(pos) = rt_mut.updating_signals.iter().position(|s| *s == id) {
                     rt_mut.updating_signals.swap_remove(pos);
                 }
                 if !rt_mut.is_signal_alive(id) {
-                    return;
+                    return restored;
                 }
                 let slot = &mut rt_mut.signals[id.index as usize];
                 slot.flags.set_updating_in_place(false);
@@ -57,18 +68,14 @@ impl<T: 'static> Drop for InPlaceUpdateGuard<T> {
                     slot.flags.is_overridden_during_update() && !std::thread::panicking();
                 slot.flags.set_overridden_during_update(false);
                 if !keep_override {
-                    if let Some(v) = restored {
-                        let old = std::mem::replace(&mut slot.value, v);
-                        rt_mut.deferred_value_drops.push(old);
-                    }
-                } else if let Some(v) = restored {
-                    rt_mut.deferred_value_drops.push(v);
+                    restored.map(|v| std::mem::replace(&mut slot.value, v))
+                } else {
+                    restored
                 }
             })
-            .is_err()
-        {
-            // [Domain Why]: TLS runtime is already torn down during thread exit.
-        }
+            .ok()
+            .flatten();
+        drop(dropped_old);
     }
 }
 

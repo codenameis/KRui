@@ -14,9 +14,7 @@ use krui_style::Color;
 pub(super) fn render_rects_batch(
     pixmap: &mut tiny_skia::Pixmap,
     rects: &[BatchRect],
-    opacity: f32,
-    skia_tx: tiny_skia::Transform,
-    mask: Option<&tiny_skia::Mask>,
+    c: SkiaPaintCtx<'_>,
 ) {
     let mut paint = tiny_skia::Paint {
         anti_alias: false,
@@ -29,8 +27,8 @@ pub(super) fn render_rects_batch(
         let Some(sr) = tiny_skia::Rect::from_xywh(r.x, r.y, r.w, r.h) else {
             continue;
         };
-        paint.set_color(to_skia_color(r.color, opacity));
-        pixmap.fill_rect(sr, &paint, skia_tx, mask);
+        paint.set_color(to_skia_color(r.color, c.opacity));
+        pixmap.fill_rect(sr, &paint, c.tx, c.mask);
     }
 }
 
@@ -38,32 +36,22 @@ pub(super) fn render_segments_batch(
     pixmap: &mut tiny_skia::Pixmap,
     segments: &[BatchSegment],
     (line_width, cap): (f32, CanvasLineCap),
-    opacity: f32,
-    skia_tx: tiny_skia::Transform,
-    mask: Option<&tiny_skia::Mask>,
+    c: SkiaPaintCtx<'_>,
 ) {
     let mut cur_color: Option<Color> = None;
     let mut pb = tiny_skia::PathBuilder::new();
-    let flush =
-        |pm: &mut tiny_skia::Pixmap, col: Option<Color>, builder: tiny_skia::PathBuilder| {
-            if let (Some(c), Some(path)) = (col, builder.finish()) {
-                stroke_skia_path_styled(
-                    pm,
-                    &path,
-                    (c, line_width, cap, CanvasLineJoin::Miter),
-                    SkiaPaintCtx {
-                        opacity,
-                        tx: skia_tx,
-                        mask,
-                    },
-                );
-            }
-        };
+    let flush = |pm: &mut tiny_skia::Pixmap,
+                 col: Option<Color>,
+                 builder: tiny_skia::PathBuilder| {
+        if let (Some(col), Some(path)) = (col, builder.finish()) {
+            stroke_skia_path_styled(pm, &path, (col, line_width, cap, CanvasLineJoin::Miter), c);
+        }
+    };
     for s in segments {
         if s.color.a == 0 {
             continue;
         }
-        if cur_color.is_some_and(|c| c != s.color) {
+        if cur_color.is_some_and(|col| col != s.color) {
             flush(pixmap, cur_color, std::mem::take(&mut pb));
         }
         cur_color = Some(s.color);
@@ -79,7 +67,7 @@ pub(super) fn render_polyline_skia(
     (line_width, cap, join): (f32, CanvasLineCap, CanvasLineJoin),
     paint_kind: &CanvasStrokePaint,
     (dash, dash_offset): (&[f32], f32),
-    (opacity, skia_tx, mask): (f32, tiny_skia::Transform, Option<&tiny_skia::Mask>),
+    c: SkiaPaintCtx<'_>,
 ) {
     if points.len() < 2 {
         return;
@@ -97,9 +85,9 @@ pub(super) fn render_polyline_skia(
         ..Default::default()
     };
     match paint_kind {
-        CanvasStrokePaint::Solid(c) => paint.set_color(to_skia_color(*c, opacity)),
+        CanvasStrokePaint::Solid(col) => paint.set_color(to_skia_color(*col, c.opacity)),
         CanvasStrokePaint::Gradient(g) => {
-            let Some(shader) = build_skia_gradient_shader(g, opacity) else {
+            let Some(shader) = build_skia_gradient_shader(g, c.opacity) else {
                 return;
             };
             paint.shader = shader;
@@ -115,16 +103,14 @@ pub(super) fn render_polyline_skia(
         dash: stroke_dash,
         ..tiny_skia::Stroke::default()
     };
-    pixmap.stroke_path(&path, &paint, &stroke, skia_tx, mask);
+    pixmap.stroke_path(&path, &paint, &stroke, c.tx, c.mask);
 }
 
 pub(super) fn render_markers_batch_skia(
     pixmap: &mut tiny_skia::Pixmap,
     shape: CanvasMarkerShape,
     markers: &[BatchMarker],
-    opacity: f32,
-    skia_tx: tiny_skia::Transform,
-    mask: Option<&tiny_skia::Mask>,
+    c: SkiaPaintCtx<'_>,
 ) {
     for m in markers {
         if m.radius <= 0.0 {
@@ -134,7 +120,7 @@ pub(super) fn render_markers_batch_skia(
             continue;
         };
         if !line_only && m.fill.a > 0 && shape != CanvasMarkerShape::Ring {
-            fill_skia_path(pixmap, &path, m.fill, opacity, skia_tx, mask);
+            fill_skia_path(pixmap, &path, m.fill, c.opacity, c.tx, c.mask);
         }
         let sw = if line_only || shape == CanvasMarkerShape::Ring {
             m.stroke_width.max(1.4)
@@ -150,11 +136,7 @@ pub(super) fn render_markers_batch_skia(
                 pixmap,
                 &path,
                 (stroke_col, sw, CanvasLineCap::Round, CanvasLineJoin::Round),
-                SkiaPaintCtx {
-                    opacity,
-                    tx: skia_tx,
-                    mask,
-                },
+                c,
             );
         }
     }

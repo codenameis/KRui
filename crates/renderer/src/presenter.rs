@@ -262,7 +262,9 @@ impl WindowSurfacePresenter {
             .as_ref()
             .is_some_and(|t| t.size != (spec.vw, spec.vh) || t.format != format)
         {
-            *composed_target = None;
+            if let Some(old) = composed_target.take() {
+                old.destroy();
+            }
         }
         if composed_target.is_none() {
             *cache.composed_valid = false;
@@ -290,7 +292,7 @@ impl WindowSurfacePresenter {
     }
 
     /// Incrementally updates a persistent offscreen `Rgba8Unorm` target and presents it onto the swapchain
-    /// in a single `CommandEncoder` and a single `queue.submit()`.
+    /// in a single `CommandEncoder` and `queue.submit()` in steady state (splitting only on glyph atlas eviction).
     pub fn present_scene_damaged(
         &mut self,
         scene: &PaintScene,
@@ -307,12 +309,12 @@ impl WindowSurfacePresenter {
         }
         let vw = self.config.width.max(1);
         let vh = self.config.height.max(1);
-        let surface_scale = scene.scale_factor.clamp(1.0, 4.0);
+        let surface_scale = crate::radii::sanitize_scale(scene.scale_factor);
         let intrinsic_plan = plan_damage_render(
             scene,
             dirty,
             scroll_shifts,
-            (vw, vh),
+            (vw, vh, self.limits.max_draw_commands_per_frame),
             surface_scale,
             Some(scene.clear_color),
         );
@@ -375,7 +377,7 @@ impl WindowSurfacePresenter {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         let surface_scale = if self.config.width > 0 && self.config.height > 0 {
-            scene.scale_factor.clamp(1.0, 4.0)
+            crate::radii::sanitize_scale(scene.scale_factor)
         } else {
             1.0
         };
@@ -397,6 +399,14 @@ impl WindowSurfacePresenter {
         );
         self.context.queue().present(frame);
         Some(stats)
+    }
+}
+
+impl Drop for WindowSurfacePresenter {
+    fn drop(&mut self) {
+        if let Some(old) = self.composed_target.take() {
+            old.destroy();
+        }
     }
 }
 

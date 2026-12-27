@@ -3,7 +3,7 @@
 mod bars;
 
 use crate::data::{ChartDataset, OhlcColumns, SeriesData};
-use crate::decimate::{decimate_ohlc_buckets, visible_index_range};
+use crate::decimate::{decimate_ohlc_buckets, visible_index_range_ordered};
 use crate::ids::CandleKind;
 use crate::pane::{ChartSpec, ComputedChartLayout, PlotRenderTarget};
 use crate::render_heatmap::draw_heatmap;
@@ -91,7 +91,12 @@ fn draw_candles(
     scratch: &mut RenderScratch,
 ) {
     let PlotRenderTarget { layout, pane, .. } = target;
-    let vis = visible_index_range(ohlc.time(), layout.x_domain.min, layout.x_domain.max);
+    let vis = visible_index_range_ordered(
+        ohlc.time(),
+        ohlc.is_time_sorted_finite(),
+        layout.x_domain.min(),
+        layout.x_domain.max(),
+    );
     if vis.is_empty() {
         return;
     }
@@ -105,14 +110,25 @@ fn draw_candles(
         &mut scratch.ohlc_buckets,
     );
     let mut rects = Vec::with_capacity(scratch.ohlc_buckets.len());
-    let mut segments = Vec::with_capacity(scratch.ohlc_buckets.len().saturating_mul(4));
+    let mut wick_segments = Vec::with_capacity(scratch.ohlc_buckets.len().saturating_mul(2));
+    let mut outline_segments = Vec::new();
 
     for b in &scratch.ohlc_buckets {
-        push_single_candle_geometry(b, style, target, theme, (&mut rects, &mut segments));
+        push_single_candle_geometry(
+            b,
+            style,
+            target,
+            theme,
+            (&mut rects, &mut wick_segments, &mut outline_segments),
+        );
     }
 
-    ctx.stroke_segments_batch(segments, style.wick_width.max(1.0));
+    let stroke_w = style.wick_width.max(1.0);
+    ctx.stroke_segments_batch(wick_segments, stroke_w);
     ctx.fill_rects_batch(rects);
+    if !outline_segments.is_empty() {
+        ctx.stroke_segments_batch(outline_segments, stroke_w);
+    }
 }
 
 fn push_single_candle_geometry(
@@ -120,8 +136,21 @@ fn push_single_candle_geometry(
     style: &CandleStyleConfig,
     target: PlotRenderTarget<'_>,
     theme: &ChartTheme,
-    (rects, segments): (&mut Vec<BatchRect>, &mut Vec<BatchSegment>),
+    (rects, wicks, outlines): (
+        &mut Vec<BatchRect>,
+        &mut Vec<BatchSegment>,
+        &mut Vec<BatchSegment>,
+    ),
 ) {
+    if !(b.x_px.is_finite()
+        && b.width_px.is_finite()
+        && b.open.is_finite()
+        && b.high.is_finite()
+        && b.low.is_finite()
+        && b.close.is_finite())
+    {
+        return;
+    }
     let ax = target.axis;
     let horiz = target.is_horizontal();
     let (v_min, v_max) = target.value_bounds();
@@ -147,10 +176,10 @@ fn push_single_candle_geometry(
             (v_high, v_low, body_lo, body_span),
             (col, theme.surface.plot_background),
             horiz,
-            (rects, segments),
+            (rects, wicks, outlines),
         );
     } else if horiz {
-        segments.push(BatchSegment {
+        wicks.push(BatchSegment {
             x1: v_high,
             y1: b.x_px,
             x2: v_low,
@@ -165,7 +194,7 @@ fn push_single_candle_geometry(
             color: col,
         });
     } else {
-        segments.push(BatchSegment {
+        wicks.push(BatchSegment {
             x1: b.x_px,
             y1: v_high,
             x2: b.x_px,
@@ -187,7 +216,11 @@ fn push_hollow_candle_parts(
     (v_high, v_low, body_lo, body_span): (f32, f32, f32, f32),
     (col, bg): (Color, Color),
     horiz: bool,
-    (rects, segments): (&mut Vec<BatchRect>, &mut Vec<BatchSegment>),
+    (rects, wicks, outlines): (
+        &mut Vec<BatchRect>,
+        &mut Vec<BatchSegment>,
+        &mut Vec<BatchSegment>,
+    ),
 ) {
     let body_hi = body_lo + body_span;
     let w_lo = v_high.min(v_low);
@@ -198,7 +231,7 @@ fn push_hollow_candle_parts(
     if w_lo < body_lo {
         let (x1, y1) = map(dom_px, w_lo);
         let (x2, y2) = map(dom_px, body_lo);
-        segments.push(BatchSegment {
+        wicks.push(BatchSegment {
             x1,
             y1,
             x2,
@@ -209,7 +242,7 @@ fn push_hollow_candle_parts(
     if w_hi > body_hi {
         let (x1, y1) = map(dom_px, body_hi);
         let (x2, y2) = map(dom_px, w_hi);
-        segments.push(BatchSegment {
+        wicks.push(BatchSegment {
             x1,
             y1,
             x2,
@@ -242,7 +275,7 @@ fn push_hollow_candle_parts(
         (corners[2], corners[3]),
         (corners[3], corners[0]),
     ] {
-        segments.push(BatchSegment {
+        outlines.push(BatchSegment {
             x1: a.0,
             y1: a.1,
             x2: b.0,
@@ -265,7 +298,12 @@ fn draw_ohlc_volume_bars(
         pane,
         axis: ax,
     } = target;
-    let vis = visible_index_range(ohlc.time(), layout.x_domain.min, layout.x_domain.max);
+    let vis = visible_index_range_ordered(
+        ohlc.time(),
+        ohlc.is_time_sorted_finite(),
+        layout.x_domain.min(),
+        layout.x_domain.max(),
+    );
     if vis.is_empty() {
         return;
     }
@@ -283,6 +321,9 @@ fn draw_ohlc_volume_bars(
     let zero_v = ax.scale.to_px(0.0, ax.y_range).clamp(v_min, v_max);
     let mut rects = Vec::with_capacity(scratch.ohlc_buckets.len());
     for b in &scratch.ohlc_buckets {
+        if !(b.x_px.is_finite() && b.width_px.is_finite() && b.volume.is_finite()) {
+            continue;
+        }
         let vol_v = ax.scale.to_px(b.volume, ax.y_range).clamp(v_min, v_max);
         let col = if b.close >= b.open {
             theme.financial.volume_bullish

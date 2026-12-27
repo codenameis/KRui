@@ -198,11 +198,6 @@ fn compute_scope_proximity(
         let mut hops = 0_u16;
         let mut matched_root = None;
         while let Some(idx) = cur {
-            if let Some(ref limit) = frame.limit {
-                if matches_selector_list_cached(dom, atoms, idx, limit, cache) {
-                    return None;
-                }
-            }
             let is_start = match frame.start {
                 Some(ref start) => matches_selector_list_cached(dom, atoms, idx, start, cache),
                 None => dom.root_element == Some(idx),
@@ -210,6 +205,11 @@ fn compute_scope_proximity(
             if is_start {
                 matched_root = Some(hops);
                 break;
+            }
+            if let Some(ref limit) = frame.limit {
+                if matches_selector_list_cached(dom, atoms, idx, limit, cache) {
+                    return None;
+                }
             }
             cur = element_parent(dom, idx);
             hops = hops.saturating_add(1);

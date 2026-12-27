@@ -197,7 +197,9 @@ pub(super) fn encode_segment_op(
                 return;
             };
             for step in steps {
-                encode_blur_step(encoder, res, ctx, chain, step, seg_ctx.use_swapchain_scene);
+                if !encode_blur_step(encoder, res, ctx, chain, step, seg_ctx.use_swapchain_scene) {
+                    break;
+                }
             }
         }
         SegmentOp::StencilClipComposite {

@@ -1,19 +1,173 @@
 //! Compositor fast-path paint and reactive layout slot bindings on [`ViewTree`].
 
 use crate::view_tree::{NodeId, ViewTree};
-use krui_signals::{Effect, FastPathTransform, Signal};
-use krui_style::{Dimension, Edges, LayoutStyle, PaintStyle, Transform2D};
+use krui_signals::{Effect, Scope, Signal};
+use krui_style::{
+    Dimension, Edges, FastPathTransform, InsetEdges, LayoutStyle, PaintStyle, Transform2D,
+};
 use std::cell::Cell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+
+fn install_paint_slot_reapplier(
+    tree: &ViewTree,
+    node_id: NodeId,
+    reapplier: Rc<dyn Fn(&mut PaintStyle)>,
+) {
+    tree.inner
+        .borrow_mut()
+        .dom
+        .sparse_mut()
+        .paint_slot_reappliers
+        .entry(node_id)
+        .or_default()
+        .push(Rc::clone(&reapplier));
+    let scope = Scope::current();
+    if scope.id() == Scope::root().id() {
+        return;
+    }
+    let tree_weak = Rc::downgrade(&tree.inner);
+    scope.on_cleanup(move || {
+        let Some(tree_rc) = tree_weak.upgrade() else {
+            return;
+        };
+        let Ok(mut inner) = tree_rc.try_borrow_mut() else {
+            return;
+        };
+        let removed = {
+            let map = &mut inner.dom.sparse_mut().paint_slot_reappliers;
+            let Some(list) = map.get_mut(&node_id) else {
+                return;
+            };
+            let before = list.len();
+            list.retain(|entry| !Rc::ptr_eq(entry, &reapplier));
+            let removed = list.len() != before;
+            if list.is_empty() {
+                map.remove(&node_id);
+            }
+            removed
+        };
+        if removed {
+            crate::view_tree::style_bridge::restyle_sync::reapply_node_style_from_stylo(
+                &mut inner, node_id, false,
+            );
+        }
+    });
+}
+
+fn install_layout_slot_reapplier(
+    tree: &ViewTree,
+    node_id: NodeId,
+    reapplier: Rc<dyn Fn(&mut LayoutStyle)>,
+) {
+    tree.inner
+        .borrow_mut()
+        .dom
+        .sparse_mut()
+        .layout_slot_reappliers
+        .entry(node_id)
+        .or_default()
+        .push(Rc::clone(&reapplier));
+    let scope = Scope::current();
+    if scope.id() == Scope::root().id() {
+        return;
+    }
+    let tree_weak: Weak<_> = Rc::downgrade(&tree.inner);
+    scope.on_cleanup(move || {
+        let Some(tree_rc) = tree_weak.upgrade() else {
+            return;
+        };
+        let Ok(mut inner) = tree_rc.try_borrow_mut() else {
+            return;
+        };
+        let (removed, became_empty) = {
+            let map = &mut inner.dom.sparse_mut().layout_slot_reappliers;
+            let Some(list) = map.get_mut(&node_id) else {
+                return;
+            };
+            let before = list.len();
+            list.retain(|entry| !Rc::ptr_eq(entry, &reapplier));
+            let removed = list.len() != before;
+            let empty = list.is_empty();
+            if empty {
+                map.remove(&node_id);
+            }
+            (removed, empty)
+        };
+        if became_empty {
+            inner.dom.sparse_mut().layout_slot_nodes.remove(&node_id);
+        }
+        if removed {
+            crate::view_tree::style_bridge::restyle_sync::reapply_node_style_from_stylo(
+                &mut inner, node_id, true,
+            );
+        }
+    });
+}
+
+fn translate_axis_is_finite(axis: krui_style::TranslateAxis) -> bool {
+    match axis {
+        krui_style::TranslateAxis::Px(v) | krui_style::TranslateAxis::Percent(v) => v.is_finite(),
+        krui_style::TranslateAxis::Calc { px, pct } => px.is_finite() && pct.is_finite(),
+        krui_style::TranslateAxis::CalcExpr(_) => true,
+    }
+}
+
+fn origin_axis_is_finite(axis: krui_style::OriginAxis) -> bool {
+    match axis {
+        krui_style::OriginAxis::Px(v) | krui_style::OriginAxis::Percent(v) => v.is_finite(),
+        krui_style::OriginAxis::Calc { px, pct } => px.is_finite() && pct.is_finite(),
+        krui_style::OriginAxis::CalcExpr(_) => true,
+    }
+}
 
 fn paint_slot_is_finite(paint: &PaintStyle) -> bool {
-    paint.opacity.is_finite()
-        && paint.transform.translate_x.is_finite()
-        && paint.transform.translate_y.is_finite()
-        && paint.transform.translate_z.is_finite()
-        && paint.transform.scale_x.is_finite()
-        && paint.transform.scale_y.is_finite()
-        && paint.transform.rotate_deg.is_finite()
+    let st = &paint.standalone_transform;
+    let f = &paint.filter;
+    let cr = &paint.corner_radii;
+    [
+        paint.opacity,
+        paint.border_radius,
+        paint.border_width,
+        paint.raw_border_width,
+        paint.outline_width,
+        paint.outline_offset,
+        paint.backdrop_blur_px,
+        paint.placeholder_opacity,
+        cr.top_left,
+        cr.top_right,
+        cr.bottom_right,
+        cr.bottom_left,
+        paint.transform.translate_x,
+        paint.transform.translate_y,
+        paint.transform.translate_z,
+        paint.transform.scale_x,
+        paint.transform.scale_y,
+        paint.transform.rotate_deg,
+        f.invert,
+        f.grayscale,
+        f.brightness,
+        f.contrast,
+        f.saturate,
+        f.sepia,
+        f.opacity,
+        f.blur_px,
+        st.rotate_deg,
+        st.scale_x,
+        st.scale_y,
+    ]
+    .into_iter()
+    .all(f32::is_finite)
+        && paint.border_bottom_override.is_none_or(f32::is_finite)
+        && paint
+            .bg_size_scale
+            .is_none_or(|(x, y)| x.is_finite() && y.is_finite())
+        && st.perspective_px.is_none_or(f32::is_finite)
+        && translate_axis_is_finite(st.translate_x)
+        && translate_axis_is_finite(st.translate_y)
+        && origin_axis_is_finite(st.origin_x)
+        && origin_axis_is_finite(st.origin_y)
+        && origin_axis_is_finite(st.perspective_origin_x)
+        && origin_axis_is_finite(st.perspective_origin_y)
 }
 
 impl ViewTree {
@@ -40,22 +194,16 @@ impl ViewTree {
         let tree_weak = Rc::downgrade(&self.inner);
         let last_val = Rc::new(Cell::new(None::<T>));
         let last_reapply = Rc::clone(&last_val);
-        self.inner
-            .borrow_mut()
-            .dom
-            .sparse_mut()
-            .paint_slot_reappliers
-            .entry(node_id)
-            .or_default()
-            .push(Rc::new(move |paint| {
-                if let Some(v) = last_reapply.get() {
-                    let mut candidate = *paint;
-                    apply(&mut candidate, v);
-                    if paint_slot_is_finite(&candidate) {
-                        *paint = candidate;
-                    }
+        let reapplier: Rc<dyn Fn(&mut PaintStyle)> = Rc::new(move |paint| {
+            if let Some(v) = last_reapply.get() {
+                let mut candidate = *paint;
+                apply(&mut candidate, v);
+                if paint_slot_is_finite(&candidate) {
+                    *paint = candidate;
                 }
-            }));
+            }
+        });
+        install_paint_slot_reapplier(self, node_id, reapplier);
         let effect = Effect::new(move || {
             let v = eval();
             if let Some(rc) = tree_weak.upgrade() {
@@ -86,7 +234,7 @@ impl ViewTree {
                 inner.mark_node_paint_only_dirty(node_id);
             }
         });
-        self.inner.borrow_mut().push_effect(node_id, effect);
+        self.attach_effect(node_id, effect);
     }
 
     /// Binds `transform.translate_x` to `sig` on the compositor fast-path.
@@ -129,10 +277,10 @@ impl ViewTree {
 
     /// Binds `opacity` (`0.0..=1.0`) to `sig` on the compositor fast-path.
     pub fn bind_paint_opacity(&mut self, node_id: NodeId, sig: Signal<f32>) {
+        // [Domain Why]: Leave non-finite values untouched so `paint_slot_is_finite` rejects them
+        // instead of leaving `candidate` finite and overwriting `last_val`.
         self.bind_paint(node_id, sig, |p, v| {
-            if v.is_finite() {
-                p.opacity = v.clamp(0.0, 1.0);
-            }
+            p.opacity = if v.is_finite() { v.clamp(0.0, 1.0) } else { v };
         });
     }
 
@@ -151,12 +299,12 @@ impl ViewTree {
 
     /// Binds `width` in pixels to `sig`.
     pub fn bind_layout_width_px(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_layout_mutation(node_id, sig, |l, v| l.width = Dimension::Px(v));
+        self.bind_layout_mutation(node_id, sig, |l, v| l.width = Dimension::Px(v.max(0.0)));
     }
 
     /// Binds `height` in pixels to `sig`.
     pub fn bind_layout_height_px(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_layout_mutation(node_id, sig, |l, v| l.height = Dimension::Px(v));
+        self.bind_layout_mutation(node_id, sig, |l, v| l.height = Dimension::Px(v.max(0.0)));
     }
 
     /// Binds `top` inset in pixels to `sig`.
@@ -181,17 +329,25 @@ impl ViewTree {
 
     /// Binds uniform `margin` in pixels to `sig`.
     pub fn bind_layout_margin_px(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_layout_mutation(node_id, sig, |l, v| l.margin = Edges::all(v));
+        self.bind_layout_mutation(node_id, sig, |l, v| {
+            l.set_margin_all(InsetEdges::from_px_edges(Edges::all(v)));
+        });
     }
 
     /// Binds uniform `padding` in pixels to `sig`.
     pub fn bind_layout_padding_px(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_layout_mutation(node_id, sig, |l, v| l.padding = Edges::all(v));
+        self.bind_layout_mutation(node_id, sig, |l, v| {
+            l.set_padding_all(InsetEdges::from_px_edges(Edges::all(v.max(0.0))));
+        });
     }
 
     /// Binds flex `gap` in pixels to `sig`.
     pub fn bind_layout_gap_px(&mut self, node_id: NodeId, sig: Signal<f32>) {
-        self.bind_layout_mutation(node_id, sig, |l, v| l.gap = v);
+        self.bind_layout_mutation(node_id, sig, |l, v| {
+            l.gap = v.max(0.0);
+            l.row_gap = None;
+            l.column_gap = None;
+        });
     }
 
     fn bind_layout_mutation(
@@ -216,20 +372,12 @@ impl ViewTree {
         let tree_weak = Rc::downgrade(&self.inner);
         let last_val: Rc<Cell<Option<f32>>> = Rc::new(Cell::new(None));
         let last_val_reapply = Rc::clone(&last_val);
-        {
-            let mut inner = self.inner.borrow_mut();
-            inner
-                .dom
-                .sparse_mut()
-                .layout_slot_reappliers
-                .entry(node_id)
-                .or_default()
-                .push(Rc::new(move |l: &mut LayoutStyle| {
-                    if let Some(v) = last_val_reapply.get() {
-                        mutate(l, v);
-                    }
-                }));
-        }
+        let reapplier: Rc<dyn Fn(&mut LayoutStyle)> = Rc::new(move |l: &mut LayoutStyle| {
+            if let Some(v) = last_val_reapply.get() {
+                mutate(l, v);
+            }
+        });
+        install_layout_slot_reapplier(self, node_id, reapplier);
         let effect = Effect::new(move || {
             let v = eval();
             if !v.is_finite() {
@@ -286,6 +434,6 @@ impl ViewTree {
                 }
             }
         });
-        self.inner.borrow_mut().push_effect(node_id, effect);
+        self.attach_effect(node_id, effect);
     }
 }

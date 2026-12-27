@@ -1,6 +1,6 @@
 //! 4× MSAA Z-buffered 3D scene builders for `Surface3d`, `Bar3d`, and `Scatter3d`.
 
-use crate::chart3d_data::{Camera3d, Chart3dDataset, Chart3dSpec, Surface3dData};
+use crate::chart3d_model::{Camera3d, Chart3dDataset, Chart3dSpec, Surface3dData};
 use crate::raster3d::{RasterBuffer3d, TriShadeOpts, TriVert3d};
 use crate::shading3d::ShadeFlags;
 use krui_ui_types::Size;
@@ -59,7 +59,8 @@ fn rasterize_surface(
     view: Viewport3d<'_>,
     (lut, cam_pos): (&[[u8; 3]; 256], [f32; 3]),
 ) {
-    if s.nx < 2 || s.nz < 2 {
+    let (nx, nz) = (s.nx(), s.nz());
+    if nx < 2 || nz < 2 {
         return;
     }
     let span = (v_max - v_min).max(1e-9);
@@ -75,11 +76,11 @@ fn rasterize_surface(
             roughness: 0.90,
             specular: 0.0,
             flags: ShadeFlags::default().with(ShadeFlags::CONTOURS, true),
-            grid_cells: [(s.nx - 1) as f32, (s.nz - 1) as f32],
+            grid_cells: [(nx - 1) as f32, (nz - 1) as f32],
             pick_id: 0,
             flat_rgb: None,
         };
-        emit_surface_grid_tris(buf, &floor_verts, s.nx, s.nz, &floor_opts, false);
+        emit_surface_grid_tris(buf, &floor_verts, nx, nz, &floor_opts, false);
     }
 
     let verts = project_surface_vertices(s, (v_min, span), &normals, &ao_map, view, false);
@@ -93,11 +94,11 @@ fn rasterize_surface(
         roughness: 0.28,
         specular: 0.44,
         flags: surf_flags,
-        grid_cells: [(s.nx - 1) as f32, (s.nz - 1) as f32],
+        grid_cells: [(nx - 1) as f32, (nz - 1) as f32],
         pick_id: 1,
         flat_rgb: None,
     };
-    emit_surface_grid_tris(buf, &verts, s.nx, s.nz, &surf_opts, true);
+    emit_surface_grid_tris(buf, &verts, nx, nz, &surf_opts, true);
 }
 
 fn emit_surface_grid_tris(
@@ -138,17 +139,25 @@ fn project_surface_vertices(
     flatten_to_floor: bool,
 ) -> Vec<Option<TriVert3d>> {
     let Viewport3d { cam, size } = view;
-    let mut out = Vec::with_capacity(s.nx * s.nz);
-    let max_ix = (s.nx - 1) as f32;
-    let max_iz = (s.nz - 1) as f32;
-    for iz in 0..s.nz {
+    let (nx, nz) = (s.nx(), s.nz());
+    let mut out = Vec::with_capacity(nx * nz);
+    let max_ix = (nx - 1) as f32;
+    let max_iz = (nz - 1) as f32;
+    for iz in 0..nz {
         let vz = iz as f32 / max_iz;
         let wz = vz - 0.5;
-        for ix in 0..s.nx {
-            let idx = iz * s.nx + ix;
+        for ix in 0..nx {
+            let idx = iz * nx + ix;
             let vx = ix as f32 / max_ix;
             let wx = vx - 0.5;
-            let val = s.y_values.get(idx).copied().unwrap_or(v_min);
+            let Some(&val) = s.y_values().get(idx) else {
+                out.push(None);
+                continue;
+            };
+            if !val.is_finite() {
+                out.push(None);
+                continue;
+            }
             let t = ((val - v_min) / span).clamp(0.0, 1.0) as f32;
             let wy = if flatten_to_floor { 0.001 } else { t * 0.85 };
             let normal = if flatten_to_floor {
@@ -179,23 +188,27 @@ fn project_surface_vertices(
 }
 
 fn compute_surface_normals(s: &Surface3dData, v_min: f64, span: f64) -> Vec<[f32; 3]> {
-    let dx_world = 1.0 / (s.nx - 1) as f32;
-    let dz_world = 1.0 / (s.nz - 1) as f32;
-    let mut normals = Vec::with_capacity(s.nx * s.nz);
-    let sample_h = |ix: usize, iz: usize| -> f32 {
-        let v = s.y_values.get(iz * s.nx + ix).copied().unwrap_or(v_min);
-        (((v - v_min) / span).clamp(0.0, 1.0) as f32) * 0.85
+    let (nx, nz) = (s.nx(), s.nz());
+    let dx_world = 1.0 / (nx - 1) as f32;
+    let dz_world = 1.0 / (nz - 1) as f32;
+    let mut normals = Vec::with_capacity(nx * nz);
+    let sample_h = |ix: usize, iz: usize, fallback: f32| -> f32 {
+        match s.y_values().get(iz * nx + ix).copied() {
+            Some(v) if v.is_finite() => (((v - v_min) / span).clamp(0.0, 1.0) as f32) * 0.85,
+            _ => fallback,
+        }
     };
-    for iz in 0..s.nz {
+    for iz in 0..nz {
         let z0 = iz.saturating_sub(1);
-        let z1 = (iz + 1).min(s.nz - 1);
+        let z1 = (iz + 1).min(nz - 1);
         let dz = (z1 - z0).max(1) as f32 * dz_world;
-        for ix in 0..s.nx {
+        for ix in 0..nx {
             let x0 = ix.saturating_sub(1);
-            let x1 = (ix + 1).min(s.nx - 1);
+            let x1 = (ix + 1).min(nx - 1);
             let dx = (x1 - x0).max(1) as f32 * dx_world;
-            let hx = sample_h(x1, iz) - sample_h(x0, iz);
-            let hz = sample_h(ix, z1) - sample_h(ix, z0);
+            let hc = sample_h(ix, iz, 0.0);
+            let hx = sample_h(x1, iz, hc) - sample_h(x0, iz, hc);
+            let hz = sample_h(ix, z1, hc) - sample_h(ix, z0, hc);
             let n = [-hx * dz, dx * dz, -hz * dx];
             let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
             normals.push([n[0] / len, n[1] / len, n[2] / len]);
@@ -205,20 +218,26 @@ fn compute_surface_normals(s: &Surface3dData, v_min: f64, span: f64) -> Vec<[f32
 }
 
 fn compute_surface_ao(s: &Surface3dData, v_min: f64, span: f64) -> Vec<f32> {
-    let mut ao = Vec::with_capacity(s.nx * s.nz);
-    let sample_t = |ix: usize, iz: usize| -> f32 {
-        let v = s.y_values.get(iz * s.nx + ix).copied().unwrap_or(v_min);
-        ((v - v_min) / span).clamp(0.0, 1.0) as f32
+    let (nx, nz) = (s.nx(), s.nz());
+    let mut ao = Vec::with_capacity(nx * nz);
+    let sample_t = |ix: usize, iz: usize, fallback: f32| -> f32 {
+        match s.y_values().get(iz * nx + ix).copied() {
+            Some(v) if v.is_finite() => ((v - v_min) / span).clamp(0.0, 1.0) as f32,
+            _ => fallback,
+        }
     };
-    for iz in 0..s.nz {
+    for iz in 0..nz {
         let z0 = iz.saturating_sub(1);
-        let z1 = (iz + 1).min(s.nz - 1);
-        for ix in 0..s.nx {
+        let z1 = (iz + 1).min(nz - 1);
+        for ix in 0..nx {
             let x0 = ix.saturating_sub(1);
-            let x1 = (ix + 1).min(s.nx - 1);
-            let hc = sample_t(ix, iz);
-            let h_avg =
-                (sample_t(x0, iz) + sample_t(x1, iz) + sample_t(ix, z0) + sample_t(ix, z1)) * 0.25;
+            let x1 = (ix + 1).min(nx - 1);
+            let hc = sample_t(ix, iz, 0.0);
+            let h_avg = (sample_t(x0, iz, hc)
+                + sample_t(x1, iz, hc)
+                + sample_t(ix, z0, hc)
+                + sample_t(ix, z1, hc))
+                * 0.25;
             let valley = (h_avg - hc).max(0.0);
             let occ = (0.89 + 0.11 * hc - valley * 1.45).clamp(0.76, 1.0);
             ao.push(occ);

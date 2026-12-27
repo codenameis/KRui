@@ -48,6 +48,7 @@ impl AndroidSession {
             );
             let mut tree = ViewTree::new();
             tree.set_scale_factor(scale);
+            let _ = tree.sync_viewport_and_media(logical_width as f32, logical_height as f32);
             let mut ime_host = AndroidTextInputHost::default();
             tree.sync_text_input_host(&mut ime_host);
             (tree, FrameClock::new(), renderer, ime_host)
@@ -208,6 +209,7 @@ impl AndroidSession {
             if clock.has_active_animations() {
                 let _ = clock.tick(dt);
             }
+            tree.flush_pending_restyle_if_dirty();
             if tree.has_active_transitions() {
                 let _ = tree.tick_transitions(dt);
             }
@@ -226,7 +228,10 @@ impl AndroidSession {
         let clock = &self.clock;
         self.reactive_session.enter(|| {
             let _ = poll_async_tasks();
-            tree.is_paint_dirty() || clock.has_active_animations() || tree.has_active_transitions()
+            tree.is_paint_dirty()
+                || tree.has_pending_restyle()
+                || clock.has_active_animations()
+                || tree.has_active_transitions()
         })
     }
 
@@ -272,8 +277,36 @@ impl AndroidSession {
         ((i64::from(w)) << 32) | i64::from(h)
     }
 
-    /// Converts the latest rendered RGBA8 framebuffer into Android `ARGB_8888` `i32` pixels in-place
-    /// and invokes `f(width, height, pixels)`.
+    /// Updates the OS light/dark color scheme for `@media (prefers-color-scheme: ...)`.
+    pub fn set_system_color_scheme(&mut self, scheme: krui_style::ColorScheme) -> bool {
+        let tree = &mut self.tree;
+        self.reactive_session.enter(|| {
+            tree.set_system_color_scheme(scheme);
+            tree.flush_pending_restyle_if_dirty();
+            tree.is_paint_dirty()
+        })
+    }
+
+    /// Converts the latest rendered RGBA8 framebuffer into straight Android `ARGB_8888` `i32`
+    /// pixels inside `out` (reusing allocation when `out.capacity()` suffices), checking `max_len`.
+    pub fn copy_framebuffer_argb_into(
+        &mut self,
+        out: &mut Vec<i32>,
+        max_len: usize,
+    ) -> Option<(u32, u32)> {
+        let r = self.renderer.as_mut()?;
+        let (w, h) = r.framebuffer_dimensions()?;
+        let rgba = r.framebuffer_rgba()?;
+        let pixel_count = (w as usize).checked_mul(h as usize)?;
+        if pixel_count > max_len || rgba.len() < pixel_count.checked_mul(4)? {
+            return None;
+        }
+        pack_premultiplied_rgba_to_argb8888(rgba, pixel_count, out);
+        Some((w, h))
+    }
+
+    /// Converts the latest rendered RGBA8 framebuffer into straight Android `ARGB_8888` `i32` pixels
+    /// in-place and invokes `f(width, height, pixels)`.
     pub fn with_framebuffer_argb<R>(&mut self, f: impl FnOnce(u32, u32, &[i32]) -> R) -> Option<R> {
         let r = self.renderer.as_mut()?;
         let (w, h) = r.framebuffer_dimensions()?;
@@ -282,13 +315,7 @@ impl AndroidSession {
         if rgba.len() < pixel_count.checked_mul(4)? {
             return None;
         }
-        self.argb_scratch.clear();
-        self.argb_scratch.reserve(pixel_count);
-        for &[r, g, b, a] in rgba[..pixel_count * 4].as_chunks::<4>().0 {
-            let argb =
-                (u32::from(a) << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
-            self.argb_scratch.push(argb as i32);
-        }
+        pack_premultiplied_rgba_to_argb8888(rgba, pixel_count, &mut self.argb_scratch);
         Some(f(w, h, &self.argb_scratch))
     }
 
@@ -332,5 +359,52 @@ const fn backend_preference(prefer_gpu: bool) -> RenderBackendPreference {
         RenderBackendPreference::Auto
     } else {
         RenderBackendPreference::ForceTinySkia
+    }
+}
+
+#[inline]
+pub(crate) fn unpremultiply_channel(c: u8, a: u8) -> u8 {
+    let a32 = u32::from(a);
+    ((u32::from(c) * 255 + a32 / 2) / a32).min(255) as u8
+}
+
+pub(crate) fn pack_premultiplied_rgba_to_argb8888(
+    rgba: &[u8],
+    pixel_count: usize,
+    out: &mut Vec<i32>,
+) {
+    out.clear();
+    out.reserve(pixel_count);
+    for &[r, g, b, a] in rgba[..pixel_count * 4].as_chunks::<4>().0 {
+        let argb = match a {
+            255 => (0xFF_u32 << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b),
+            0 => 0,
+            alpha => {
+                let ur = u32::from(unpremultiply_channel(r, alpha));
+                let ug = u32::from(unpremultiply_channel(g, alpha));
+                let ub = u32::from(unpremultiply_channel(b, alpha));
+                (u32::from(alpha) << 24) | (ur << 16) | (ug << 8) | ub
+            }
+        };
+        out.push(argb as i32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pack_premultiplied_rgba_to_argb8888;
+
+    #[test]
+    fn packs_premultiplied_rgba_to_straight_argb8888() {
+        let mut out = Vec::new();
+        pack_premultiplied_rgba_to_argb8888(
+            &[128, 0, 0, 128, 12, 34, 56, 255, 99, 88, 77, 0],
+            3,
+            &mut out,
+        );
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0] as u32, 0x80_FF_00_00);
+        assert_eq!(out[1] as u32, 0xFF_0C_22_38);
+        assert_eq!(out[2] as u32, 0x00_00_00_00);
     }
 }

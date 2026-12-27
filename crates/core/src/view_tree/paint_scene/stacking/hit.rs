@@ -9,8 +9,8 @@ use geom::{
 use walk::{collect_hit_sc_parts, hit_test_non_sc_inflow_child, hit_test_non_sc_inflow_node};
 
 use super::{
-    is_flex_or_grid, is_top_layer_node, toplayer::collect_top_layer_entries, SceneFastFlags,
-    StackEnv,
+    is_flex_or_grid, is_top_layer_node, toplayer::collect_top_layer_entries, HoistedClipStack,
+    SceneFastFlags, StackEnv,
 };
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::hit_test::{
@@ -89,6 +89,7 @@ fn hit_test_top_layer(
 struct ScHitPrepared {
     self_behavior: ScHitSelfBehavior,
     in_child_clip: bool,
+    child_pt: Option<(f32, f32)>,
     eff_transform: Affine2,
     world_rect: LayoutRect,
     eff_paint: PaintStyle,
@@ -151,6 +152,7 @@ fn prepare_sc_hit_node(
     if hit_3d.is_culled_all() {
         return None;
     }
+    let eff_transform = hit_3d.flat_affine().unwrap_or(eff_transform);
     let geom = NodePaintGeom {
         world_rect,
         eff_paint: &eff_paint,
@@ -158,13 +160,14 @@ fn prepare_sc_hit_node(
         clip_state: eff_clip,
     };
     let (is_scroll, self_scroll, next_clip) = subtree_scroll_and_clip(inner, n, node_id, geom);
-    let in_child_clip = hit_3d.is_projected() || compute_sc_in_child_clip(pt, n, geom, is_scroll);
+    let (child_pt, in_child_clip) = resolve_sc_child_pt_and_clip(pt, n, geom, &hit_3d, is_scroll);
     Some(ScHitPrepared {
         self_behavior: ScHitSelfBehavior {
             is_scroll,
             is_shielding,
         },
         in_child_clip,
+        child_pt,
         eff_transform,
         world_rect,
         eff_paint,
@@ -175,6 +178,49 @@ fn prepare_sc_hit_node(
         parent_is_flex_or_grid: is_flex_or_grid(n.style.layout.display),
         hit_3d,
     })
+}
+
+fn resolve_sc_child_pt_and_clip(
+    pt: (f32, f32),
+    n: &crate::view_tree::ElementNode,
+    geom: NodePaintGeom<'_>,
+    hit_3d: &paint_3d_hit::ScHit3d,
+    is_scroll: bool,
+) -> (Option<(f32, f32)>, bool) {
+    if !crate::view_tree::hit_test_geom::point_inside_clip(pt.0, pt.1, geom.clip_state) {
+        return (None, false);
+    }
+    let clip_path_ok = paint_3d_hit::ancestor_clip_path_allows(
+        pt,
+        geom.eff_transform,
+        hit_3d.inv_homography(),
+        geom.world_rect,
+        geom.eff_paint,
+    );
+    if hit_3d.is_projected() && !hit_3d.preserve_3d {
+        let proj_pt = hit_3d
+            .inv_homography()
+            .and_then(|h| krui_style::inverse_project_point(&h, pt.0, pt.1));
+        let ok = clip_path_ok
+            && proj_pt.is_some_and(|cpt| {
+                compute_sc_in_child_clip(
+                    cpt,
+                    n,
+                    NodePaintGeom {
+                        eff_transform: Affine2::IDENTITY,
+                        clip_state: ClipState::NONE,
+                        ..geom
+                    },
+                    is_scroll,
+                )
+            });
+        (proj_pt, ok)
+    } else {
+        (
+            Some(pt),
+            clip_path_ok && compute_sc_in_child_clip(pt, n, geom, is_scroll),
+        )
+    }
 }
 
 pub(super) fn hit_test_stacking_context(
@@ -215,13 +261,18 @@ pub(super) fn hit_test_stacking_context(
         parent_3d: prep.hit_3d.child_3d,
         ..env
     };
+    let cv_skipped =
+        crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, node_id);
     if prep.hit_3d.preserve_3d {
-        for cid in paint_3d::sorted_preserve_3d_children(inner, node_id, child_env)
-            .into_iter()
-            .rev()
-        {
-            if let Some(h) = hit_test_stacking_context(inner, cid, child_env, false, pt, filter) {
-                return Some(h);
+        if !cv_skipped {
+            for cid in paint_3d::sorted_preserve_3d_children(inner, node_id, child_env)
+                .into_iter()
+                .rev()
+            {
+                if let Some(h) = hit_test_stacking_context(inner, cid, child_env, false, pt, filter)
+                {
+                    return Some(h);
+                }
             }
         }
         let inside_self = !prep.hit_3d.is_self_culled()
@@ -240,11 +291,11 @@ pub(super) fn hit_test_stacking_context(
         return (inside_self && prep.self_behavior.is_shielding)
             .then_some(PointerHit::Occluded(node_id));
     }
-    let cv_skipped =
-        crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, node_id);
     let mut parts = HitScParts::default();
-    if (prep.in_child_clip || n.has_fixed_or_top_layer_descendant()) && !cv_skipped {
-        collect_hit_sc_parts(inner, &n.children, child_env, pt, &mut parts);
+    if let Some(cpt) = prep.child_pt {
+        if (prep.in_child_clip || n.has_fixed_or_top_layer_descendant()) && !cv_skipped {
+            collect_hit_sc_parts(inner, &n.children, child_env, cpt, &mut parts);
+        }
     }
     resolve_sc_reverse_hit(
         inner,
@@ -283,32 +334,36 @@ fn resolve_sc_reverse_hit(
         filter,
     } = ctx;
     let n = inner.node(node_id)?;
-    parts.pos.sort_by_key(|e| e.z_index);
-    for entry in parts.pos.iter().rev() {
-        if let Some(h) =
-            hit_test_stacking_context(inner, entry.node_id, entry.env, false, pt, filter)
-        {
-            return Some(h);
+    let child_pt = prep.child_pt;
+    if let Some(cpt) = child_pt {
+        parts.pos.sort_by_key(|e| e.z_index);
+        for entry in parts.pos.iter().rev() {
+            if let Some(h) =
+                hit_test_stacking_context(inner, entry.node_id, entry.env, false, cpt, filter)
+            {
+                return Some(h);
+            }
+        }
+        for item in parts.zero_pos.iter().rev() {
+            let hit = match item {
+                HitStep5::Sc(e) => {
+                    hit_test_stacking_context(inner, e.node_id, e.env, false, cpt, filter)
+                }
+                HitStep5::PositionedNonSc(nid, env) => {
+                    hit_test_non_sc_inflow_node(inner, *nid, *env, cpt, filter)
+                }
+            };
+            if hit.is_some() {
+                return hit;
+            }
         }
     }
-    for item in parts.zero_pos.iter().rev() {
-        let hit = match item {
-            HitStep5::Sc(e) => {
-                hit_test_stacking_context(inner, e.node_id, e.env, false, pt, filter)
-            }
-            HitStep5::PositionedNonSc(nid, env) => {
-                hit_test_non_sc_inflow_node(inner, *nid, *env, pt, filter)
-            }
-        };
-        if hit.is_some() {
-            return hit;
-        }
-    }
-    (child_env.hoisted_clip, child_env.scene_flags) = (None, SceneFastFlags::ALL);
+    (child_env.hoisted_clip, child_env.scene_flags) =
+        (HoistedClipStack::EMPTY, SceneFastFlags::ALL);
     let mut inflow_occ = None;
-    if prep.in_child_clip {
+    if let Some(cpt) = child_pt.filter(|_| prep.in_child_clip) {
         for &cid in children.iter().rev() {
-            match hit_test_non_sc_inflow_child(inner, cid, child_env, pt, filter) {
+            match hit_test_non_sc_inflow_child(inner, cid, child_env, cpt, filter) {
                 Some(PointerHit::Matched(m)) => return Some(PointerHit::Matched(m)),
                 Some(PointerHit::Occluded(o)) => {
                     inflow_occ = Some(o);
@@ -333,12 +388,14 @@ fn resolve_sc_reverse_hit(
     if let Some(occ) = inflow_occ {
         return Some(PointerHit::Occluded(occ));
     }
-    parts.neg.sort_by_key(|e| e.z_index);
-    for entry in parts.neg.iter().rev() {
-        if let Some(h) =
-            hit_test_stacking_context(inner, entry.node_id, entry.env, false, pt, filter)
-        {
-            return Some(h);
+    if let Some(cpt) = child_pt {
+        parts.neg.sort_by_key(|e| e.z_index);
+        for entry in parts.neg.iter().rev() {
+            if let Some(h) =
+                hit_test_stacking_context(inner, entry.node_id, entry.env, false, cpt, filter)
+            {
+                return Some(h);
+            }
         }
     }
     (inside_self && prep.self_behavior.is_shielding).then_some(PointerHit::Occluded(node_id))

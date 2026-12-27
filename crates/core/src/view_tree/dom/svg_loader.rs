@@ -71,7 +71,7 @@ impl ViewTree {
             let trimmed = raw_src.trim().to_string();
             schedule_svg_load(&rc, &tree_weak, node_id, base_dir.as_deref(), trimmed);
         });
-        self.inner.borrow_mut().push_effect(node_id, effect);
+        self.attach_effect(node_id, effect);
     }
 }
 
@@ -137,6 +137,7 @@ fn prepare_svg_load(
     media.svg_load_request_seq = media.svg_load_request_seq.wrapping_add(1);
     let req_seq = media.svg_load_request_seq;
     media.loaded_svg_src_key = Some(trimmed.to_string());
+    media.last_media_error = None;
 
     if trimmed.is_empty() {
         return (prev_scope, Some(None), None);
@@ -145,17 +146,27 @@ fn prepare_svg_load(
         return (prev_scope, Some(Some(hit)), None);
     }
     if let Some(xml) = decode_svg_data_uri(trimmed) {
-        let parsed = parse_svg_markup_to_template(&xml).ok();
-        if let Some(ref tpl) = parsed {
-            inner.style.cache_svg(cache_key, tpl.clone());
-        } else {
-            media.loaded_svg_src_key = None;
-        }
+        let parsed = match parse_svg_markup_to_template(&xml) {
+            Ok(tpl) => {
+                inner.style.cache_svg(cache_key, tpl.clone());
+                Some(tpl)
+            }
+            Err(err) => {
+                media.loaded_svg_src_key = None;
+                crate::view_tree::media_nodes::record_media_err(&mut inner, node_id, err);
+                None
+            }
+        };
         return (prev_scope, Some(parsed), None);
     }
     let target = if is_remote_url(trimmed) {
         if loader.is_none() {
             media.loaded_svg_src_key = None;
+            crate::view_tree::media_nodes::record_media_err(
+                &mut inner,
+                node_id,
+                format!("Remote SVG URL `{trimmed}` requires an AssetLoader"),
+            );
             return (prev_scope, Some(None), None);
         }
         SvgFetchTarget::Remote(trimmed.to_string())
@@ -213,15 +224,15 @@ fn spawn_svg_load_task(
     load_scope.run(move || {
         let _handle = spawn_tokio_task(
             async move {
-                let handle = try_tokio_handle().ok()?;
+                let handle = try_tokio_handle()
+                    .map_err(|e| format!("Tokio runtime unavailable for SVG load: {e}"))?;
                 handle
                     .spawn_blocking(move || load_and_parse_svg_target(target, loader.as_deref()))
                     .await
-                    .ok()
-                    .flatten()
+                    .map_err(|e| format!("SVG load worker task failed: {e}"))?
             },
-            move |tpl_opt| {
-                apply_async_svg_result(&weak_done, node_id, req_seq, &cache_key, tpl_opt);
+            move |res| {
+                apply_async_svg_result(&weak_done, node_id, req_seq, &cache_key, res);
             },
         );
     });
@@ -242,16 +253,14 @@ fn spawn_svg_load_task(
     };
     let wake = krui_signals::current_wake_handle();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    let spawned = std::thread::Builder::new()
-        .name("krui-asset-load".to_string())
-        .spawn(move || {
-            let tpl = load_and_parse_svg_target(target, loader.as_deref());
-            drop(tx.try_send(tpl));
-            wake.wake();
-        });
-    if spawned.is_err() {
+    let enqueued = crate::view_tree::dom::asset_pool::try_enqueue(move || {
+        let res = load_and_parse_svg_target(target, loader.as_deref());
+        drop(tx.try_send(res));
+        wake.wake();
+    });
+    if let Err(err) = enqueued {
         load_scope.dispose();
-        apply_async_svg_result(tree_weak, node_id, req_seq, &cache_key, None);
+        apply_async_svg_result(tree_weak, node_id, req_seq, &cache_key, Err(err));
         return;
     }
     let weak_done = tree_weak.clone();
@@ -265,17 +274,23 @@ fn spawn_svg_load_task(
                 return (false, false);
             };
             match rx_ref.try_recv() {
-                Ok(tpl_opt) => {
+                Ok(res) => {
                     slot.take();
                     drop(slot);
-                    apply_async_svg_result(&weak_done, node_id, req_seq, &cache_key, tpl_opt);
+                    apply_async_svg_result(&weak_done, node_id, req_seq, &cache_key, res);
                     (false, true)
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => (true, false),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     slot.take();
                     drop(slot);
-                    apply_async_svg_result(&weak_done, node_id, req_seq, &cache_key, None);
+                    apply_async_svg_result(
+                        &weak_done,
+                        node_id,
+                        req_seq,
+                        &cache_key,
+                        Err("SVG load worker disconnected".to_string()),
+                    );
                     (false, false)
                 }
             }
@@ -285,16 +300,46 @@ fn spawn_svg_load_task(
 
 #[cfg(target_arch = "wasm32")]
 fn spawn_svg_load_task(
-    _tree_weak: &Weak<RefCell<ViewTreeInner>>,
+    tree_weak: &Weak<RefCell<ViewTreeInner>>,
     load_scope: Scope,
-    _node_id: NodeId,
-    _req_seq: u64,
+    node_id: NodeId,
+    req_seq: u64,
     target: SvgFetchTarget,
     _loader: Option<Arc<dyn AssetLoader>>,
 ) {
-    match target {
-        SvgFetchTarget::Remote(_url) => {}
-        SvgFetchTarget::Local(_path) => {}
+    let err = match target {
+        SvgFetchTarget::Remote(url) => {
+            format!("Async remote SVG loading `{url}` is unavailable in core wasm32 path")
+        }
+        SvgFetchTarget::Local(path) => {
+            format!(
+                "Local SVG path `{}` is unavailable on wasm32",
+                path.display()
+            )
+        }
+    };
+    if let Some(rc) = tree_weak.upgrade() {
+        let finished_scope = {
+            let mut inner = rc.borrow_mut();
+            let matching = inner
+                .media(node_id)
+                .is_some_and(|m| m.svg_load_request_seq == req_seq);
+            if matching {
+                let media = inner.ensure_media(node_id);
+                let sc = media.svg_load_scope.take();
+                media.loaded_svg_src_key = None;
+                media.svg_template = None;
+                media.svg_cached = None;
+                crate::view_tree::media_nodes::record_media_err(&mut inner, node_id, err);
+                inner.mark_dirty();
+                sc
+            } else {
+                None
+            }
+        };
+        if let Some(s) = finished_scope {
+            s.dispose();
+        }
     }
     load_scope.dispose();
 }
@@ -303,16 +348,18 @@ fn spawn_svg_load_task(
 fn load_and_parse_svg_target(
     target: SvgFetchTarget,
     loader: Option<&dyn AssetLoader>,
-) -> Option<SvgVectorTemplate> {
+) -> Result<SvgVectorTemplate, String> {
     let bytes = match target {
-        SvgFetchTarget::Remote(url) => loader?.load_bytes(&url).ok()?,
-        SvgFetchTarget::Local(path) => read_bounded_svg_file(&path).ok()?,
+        SvgFetchTarget::Remote(url) => loader
+            .ok_or_else(|| format!("Remote SVG URL `{url}` requires an AssetLoader"))?
+            .load_bytes(&url)?,
+        SvgFetchTarget::Local(path) => read_bounded_svg_file(&path)?,
     };
     if bytes.len() > MAX_SVG_ASSET_BYTES {
-        return None;
+        return Err("SVG asset exceeds 2 MiB limit".to_string());
     }
-    let text = std::str::from_utf8(&bytes).ok()?;
-    parse_svg_markup_to_template(text).ok()
+    let text = std::str::from_utf8(&bytes).map_err(|e| format!("SVG asset is not UTF-8: {e}"))?;
+    parse_svg_markup_to_template(text)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -342,7 +389,7 @@ fn apply_async_svg_result(
     node_id: NodeId,
     req_seq: u64,
     cache_key: &str,
-    tpl_opt: Option<SvgVectorTemplate>,
+    result: Result<SvgVectorTemplate, String>,
 ) {
     let Some(rc) = weak_tree.upgrade() else {
         return;
@@ -357,12 +404,19 @@ fn apply_async_svg_result(
             return;
         }
         let sc = media.svg_load_scope.take();
-        media.svg_template = tpl_opt.clone();
-        media.svg_cached = None;
-        if let Some(tpl) = tpl_opt {
-            inner.style.cache_svg(cache_key.to_string(), tpl);
-        } else {
-            media.loaded_svg_src_key = None;
+        match result {
+            Ok(tpl) => {
+                media.svg_template = Some(tpl.clone());
+                media.svg_cached = None;
+                media.last_media_error = None;
+                inner.style.cache_svg(cache_key.to_string(), tpl);
+            }
+            Err(err) => {
+                media.svg_template = None;
+                media.svg_cached = None;
+                media.loaded_svg_src_key = None;
+                crate::view_tree::media_nodes::record_media_err(&mut inner, node_id, err);
+            }
         }
         if let Some(n) = inner.node_mut(node_id) {
             n.set_text_dirty(true);

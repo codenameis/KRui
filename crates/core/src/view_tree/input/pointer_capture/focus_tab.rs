@@ -142,7 +142,16 @@ impl ViewTree {
     /// Cancels active pointer capture, pressed controls, and drag states without activating clicks.
     pub fn dispatch_pointer_cancel(&mut self) -> bool {
         let mut inner = self.inner.borrow_mut();
-        let changed = inner.interaction.cancel_pointer_interactions();
+        let (cap, hovered, pressed, changed) = inner.interaction.cancel_pointer_interactions();
+        let mut notified = [None; 3];
+        let mut n_len = 0;
+        for id in [cap, hovered, pressed].into_iter().flatten() {
+            if !notified[..n_len].contains(&Some(id)) {
+                notified[n_len] = Some(id);
+                n_len += 1;
+                crate::view_tree::sync::notify_selector_state_change(&mut inner, id);
+            }
+        }
         if changed {
             inner.mark_dirty();
         }
@@ -161,6 +170,9 @@ impl ViewTree {
 
     /// Advances edge autoscroll and extends text selection while pointer drag pauses outside bounds.
     pub fn tick_pointer_drag_autoscroll(&mut self, dt_secs: f32) -> bool {
+        if !dt_secs.is_finite() {
+            return false;
+        }
         let dt = dt_secs.clamp(0.0, 0.1);
         if dt <= 0.0 {
             return false;
@@ -185,7 +197,7 @@ impl ViewTree {
 fn collect_hover_chain(inner: &ViewTreeInner, start: Option<NodeId>) -> Vec<NodeId> {
     let mut chain = Vec::with_capacity(8);
     let mut cur = start;
-    for _ in 0..64 {
+    for _ in 0..inner.dom.nodes().len().max(1) {
         let Some(nid) = cur else { break };
         chain.push(nid);
         cur = inner.node(nid).and_then(|n| n.parent);
@@ -206,37 +218,19 @@ pub(crate) fn set_hovered_node_and_notify(
     let old_chain = collect_hover_chain(inner, prev);
     let new_chain = collect_hover_chain(inner, new_hover);
     inner.interaction.set_hovered_node(new_hover);
-    if old_chain.len() < 64 && new_chain.len() < 64 {
-        let common_suffix = old_chain
-            .iter()
-            .rev()
-            .zip(new_chain.iter().rev())
-            .take_while(|(a, b)| a == b)
-            .count();
-        let old_diff = &old_chain[..old_chain.len() - common_suffix];
-        let new_diff = &new_chain[..new_chain.len() - common_suffix];
-        for &nid in old_diff.iter().chain(new_diff.iter()) {
-            crate::view_tree::transitions::commit_node_transitions_from_style(inner, nid, None);
-        }
-        for &nid in old_diff.iter().chain(new_diff.iter()) {
-            let _ = crate::view_tree::sync::notify_single_node_selector_state(inner, nid);
-        }
-    } else {
-        for &nid in old_chain.iter().chain(new_chain.iter()) {
-            if !(old_chain.contains(&nid) && new_chain.contains(&nid)) {
-                crate::view_tree::transitions::commit_node_transitions_from_style(inner, nid, None);
-            }
-        }
-        for &nid in &old_chain {
-            if !new_chain.contains(&nid) {
-                crate::view_tree::sync::notify_selector_state_change(inner, nid);
-            }
-        }
-        for &nid in &new_chain {
-            if !old_chain.contains(&nid) {
-                crate::view_tree::sync::notify_selector_state_change(inner, nid);
-            }
-        }
+    let common_suffix = old_chain
+        .iter()
+        .rev()
+        .zip(new_chain.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let old_diff = &old_chain[..old_chain.len() - common_suffix];
+    let new_diff = &new_chain[..new_chain.len() - common_suffix];
+    for &nid in old_diff.iter().chain(new_diff.iter()) {
+        crate::view_tree::transitions::commit_node_transitions_from_style(inner, nid, None);
+    }
+    for &nid in old_diff.iter().chain(new_diff.iter()) {
+        let _ = crate::view_tree::sync::notify_single_node_selector_state(inner, nid);
     }
     true
 }

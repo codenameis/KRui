@@ -37,6 +37,13 @@ impl Default for SvgPaintState {
     }
 }
 
+#[inline]
+fn visible_stroke(paint: SvgPaintState) -> Option<SvgColor> {
+    (paint.stroke_width.is_finite() && paint.stroke_width > 0.0)
+        .then_some(paint.stroke)
+        .flatten()
+}
+
 /// Appends fill and stroke operations for an SVG rectangle `rect` to `ops`.
 pub fn push_svg_rect_ops(
     ops: &mut Vec<SvgVectorOp>,
@@ -60,7 +67,7 @@ pub fn push_svg_rect_ops(
             color,
         });
     }
-    if let Some(color) = paint.stroke {
+    if let Some(color) = visible_stroke(paint) {
         if paint.line_join != CanvasLineJoin::Miter && radius <= 0.05 {
             ops.push(SvgVectorOp::StrokePath {
                 segments: vec![
@@ -104,7 +111,7 @@ pub fn push_svg_circle_ops(
             color,
         });
     }
-    if let Some(color) = paint.stroke {
+    if let Some(color) = visible_stroke(paint) {
         ops.push(SvgVectorOp::StrokeCircle {
             cx,
             cy,
@@ -124,7 +131,7 @@ pub fn push_svg_line_ops(
     y2: f32,
     paint: SvgPaintState,
 ) {
-    if let Some(color) = paint.stroke {
+    if let Some(color) = visible_stroke(paint) {
         ops.push(SvgVectorOp::StrokePath {
             segments: vec![PathSegment::MoveTo(x1, y1), PathSegment::LineTo(x2, y2)],
             line_width: paint.stroke_width,
@@ -174,7 +181,7 @@ pub fn push_svg_path_ops(
             color,
         });
     }
-    if let Some(color) = paint.stroke {
+    if let Some(color) = visible_stroke(paint) {
         ops.push(SvgVectorOp::StrokePath {
             segments,
             line_width: paint.stroke_width,

@@ -9,8 +9,9 @@ mod ssrf;
 use crate::{is_remote_url, AssetLoader};
 use cache::{
     cache_file_path, decode_verified_cache_entry, default_private_cache_dir,
-    encode_verified_cache_entry, open_verified_cache_file, write_cache_file_atomic, MemoryCache,
-    CACHE_HEADER_FIXED_BYTES,
+    encode_verified_cache_entry, open_verified_cache_file, prune_disk_cache_dir,
+    write_cache_file_atomic, MemoryCache, CACHE_HEADER_FIXED_BYTES, MAX_DISK_CACHE_BYTES,
+    MAX_DISK_CACHE_ENTRIES,
 };
 use krui_ui_types::MAX_SVG_ASSET_BYTES;
 use ssrf::{resolve_redirect_url, validate_http_target_syntax, PublicIpResolver};
@@ -25,10 +26,14 @@ const MAX_REDIRECT_HOPS: usize = 5;
 
 /// Pure-Rust HTTP(S) asset loader implementing [`AssetLoader`] with SSRF filtering,
 /// SHA-256 URI-verified disk caching, and byte-bounded memory caching.
+///
+/// `load_bytes` performs blocking network I/O and must run on a background worker thread,
+/// never directly on the UI thread.
 pub struct HttpAssetLoader {
     agent: ureq::Agent,
     memory_cache: RwLock<MemoryCache>,
     disk_cache_dir: Option<PathBuf>,
+    last_disk_cache_error: RwLock<Option<String>>,
     max_bytes: usize,
 }
 
@@ -65,6 +70,7 @@ impl HttpAssetLoader {
             ),
             memory_cache: RwLock::new(MemoryCache::default()),
             disk_cache_dir,
+            last_disk_cache_error: RwLock::new(None),
             max_bytes: MAX_SVG_ASSET_BYTES,
         }
     }
@@ -107,13 +113,31 @@ impl HttpAssetLoader {
             .insert_bounded(uri.to_string(), bytes);
     }
 
-    fn store_cached(&self, uri: &str, bytes: &[u8]) -> Result<(), String> {
-        if let Some(path) = cache_file_path(self.disk_cache_dir.as_deref(), uri) {
-            let encoded = encode_verified_cache_entry(uri, bytes)?;
-            write_cache_file_atomic(&path, &encoded)?;
-        }
+    /// Returns the most recent non-fatal disk cache write error, if any.
+    pub fn last_disk_cache_error(&self) -> Option<String> {
+        self.last_disk_cache_error
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn store_cached(&self, uri: &str, bytes: &[u8]) {
         self.insert_memory_cache(uri, Arc::from(bytes));
-        Ok(())
+        let Some(path) = cache_file_path(self.disk_cache_dir.as_deref(), uri) else {
+            return;
+        };
+        let disk_res = encode_verified_cache_entry(uri, bytes).and_then(|enc| {
+            write_cache_file_atomic(&path, &enc)?;
+            if let Some(parent) = path.parent() {
+                prune_disk_cache_dir(parent, MAX_DISK_CACHE_ENTRIES, MAX_DISK_CACHE_BYTES);
+            }
+            Ok(())
+        });
+        let mut err_slot = self
+            .last_disk_cache_error
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        *err_slot = disk_res.err();
     }
 }
 
@@ -166,7 +190,7 @@ impl AssetLoader for HttpAssetLoader {
                     self.max_bytes
                 ));
             }
-            self.store_cached(trimmed, &buf)?;
+            self.store_cached(trimmed, &buf);
             return Ok(buf);
         }
         Err(format!(
@@ -338,12 +362,10 @@ mod tests {
         }
         let loader = HttpAssetLoader::with_disk_cache(Some(dir.clone()));
         let uri = "https://example.test/small.svg";
-        loader
-            .store_cached(uri, b"<svg/>")
-            .expect("atomic store first");
-        loader
-            .store_cached(uri, b"<svg>2</svg>")
-            .expect("atomic overwrite second");
+        loader.store_cached(uri, b"<svg/>");
+        assert_eq!(loader.last_disk_cache_error(), None);
+        loader.store_cached(uri, b"<svg>2</svg>");
+        assert_eq!(loader.last_disk_cache_error(), None);
         let fresh = HttpAssetLoader::with_disk_cache(Some(dir.clone()));
         assert_eq!(
             fresh.cached_bytes(uri).as_deref(),
@@ -420,7 +442,7 @@ mod tests {
             Some(1001)
         );
         assert_eq!(cache::parse_proc_effective_uid("Uid:\t1000\n"), None);
-        loader.store_cached(uri, b"<svg>2</svg>").expect("store");
+        loader.store_cached(uri, b"<svg>2</svg>");
         assert_eq!(
             loader.cached_bytes(&format!("  {uri}  ")).as_deref(),
             Some(b"<svg>2</svg>".as_slice())
@@ -460,5 +482,77 @@ mod tests {
                 "SSRF check must reject pre-cached URI {ssrf_uri}"
             );
         }
+    }
+
+    #[test]
+    fn ssrf_rejects_noncanonical_ipv4_and_ipv6_zone_hosts() {
+        for bad in [
+            "http://2130706433/a.svg",
+            "http://0x7f000001/a.svg",
+            "http://0177.0.0.1/a.svg",
+            "http://127.1/a.svg",
+            "http://127.0.1/a.svg",
+            "http://0x7f.0.0.1/a.svg",
+            "http://08.0.0.1/a.svg",
+            "http://[fe80::1%eth0]/a.svg",
+        ] {
+            assert!(
+                validate_http_target_syntax(bad).is_err(),
+                "expected SSRF rejection for {bad}"
+            );
+        }
+        assert!(validate_http_target_syntax("https://example.com/a.svg").is_ok());
+        assert!(validate_http_target_syntax("https://123.example.com/a.svg").is_ok());
+        assert!(validate_http_target_syntax("https://93.184.216.34/a.svg").is_ok());
+    }
+
+    #[test]
+    fn store_cached_keeps_memory_entry_when_disk_cache_unwritable() {
+        let blocker = std::env::temp_dir().join(format!(
+            "krui_http_loader_file_blocker_{}_{}",
+            std::process::id(),
+            next_tmp_seq()
+        ));
+        std::fs::write(&blocker, b"not-a-dir").expect("create blocker file");
+        let loader = HttpAssetLoader::with_disk_cache(Some(blocker.clone()));
+        let uri = "https://example.test/mem-survives.svg";
+        loader.store_cached(uri, b"<svg>ok</svg>");
+        assert!(
+            loader.last_disk_cache_error().is_some(),
+            "disk write failure must be recorded without discarding downloaded bytes"
+        );
+        assert_eq!(
+            loader.cached_bytes(uri).as_deref(),
+            Some(b"<svg>ok</svg>".as_slice())
+        );
+        std::fs::remove_file(&blocker).expect("cleanup blocker file");
+    }
+
+    #[test]
+    fn prune_disk_cache_dir_evicts_oldest_entries_by_count_and_bytes() {
+        let dir = std::env::temp_dir().join(format!(
+            "krui_http_prune_test_{}_{}",
+            std::process::id(),
+            next_tmp_seq()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let p1 = dir.join("01.asset");
+        let p2 = dir.join("02.asset");
+        let p3 = dir.join("03.asset");
+        for (idx, p) in [&p1, &p2, &p3].into_iter().enumerate() {
+            let f = std::fs::File::create(p).expect("create cache file");
+            std::io::Write::write_all(&mut &f, &[(idx + 1) as u8; 64]).expect("write cache");
+            f.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(100 + idx as u64 * 10))
+                .expect("set deterministic mtime");
+        }
+
+        prune_disk_cache_dir(&dir, 2, 1024);
+        assert!(!p1.exists(), "oldest entry must be evicted by count limit");
+        assert!(p2.exists() && p3.exists());
+
+        prune_disk_cache_dir(&dir, 10, 80);
+        assert!(!p2.exists(), "older entry must be evicted by byte limit");
+        assert!(p3.exists(), "newest entry must remain");
+        std::fs::remove_dir_all(&dir).expect("cleanup prune test dir");
     }
 }

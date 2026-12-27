@@ -85,7 +85,7 @@ pub(crate) fn step_select_option(
         return None;
     }
     let cur_text = inner.node(nid)?.text.clone();
-    let (next_idx, val) = {
+    let (cur_idx, next_idx, val) = {
         let ctrl = inner.control(nid)?;
         if ctrl.select_options.is_empty() {
             return None;
@@ -108,8 +108,11 @@ pub(crate) fn step_select_option(
                 (cur_idx as isize + delta).clamp(0, (len - 1) as isize) as usize
             }
         };
-        (next, ctrl.select_options[next].0.clone())
+        (cur_idx, next, ctrl.select_options[next].0.clone())
     };
+    if next_idx == cur_idx && cur_text == val {
+        return Some(ControlActivationCallbacks::default());
+    }
     inner.ensure_control(nid).selected_option_idx = Some(next_idx);
     if let Some(node) = inner.node_mut(nid) {
         node.text = val.clone();
@@ -171,7 +174,7 @@ pub(crate) fn validate_control_node(inner: &ViewTreeInner, nid: NodeId) -> bool 
                 }
             }
             SemanticRole::RadioButton => {
-                let any_checked = collect_radio_group_peers(inner, nid)
+                let any_checked = collect_radio_group_peers(inner, nid, false)
                     .into_iter()
                     .any(|pid| inner.node(pid).is_some_and(|p| p.is_checked()));
                 if !any_checked {
@@ -212,13 +215,21 @@ pub(crate) fn refresh_control_validity_if_needed(inner: &mut ViewTreeInner, nid:
     }
 }
 
-pub(super) fn collect_form_controls(inner: &ViewTreeInner, node_id: NodeId, out: &mut Vec<NodeId>) {
+pub(super) fn collect_form_controls(
+    inner: &ViewTreeInner,
+    node_id: NodeId,
+    include_hidden: bool,
+    out: &mut Vec<NodeId>,
+) {
     let Some(n) = inner.node(node_id) else {
         return;
     };
     if n.is_anchor()
-        || n.style.layout.display == DisplayMode::None
-        || crate::view_tree::controls::semantics::is_node_semantically_hidden(inner, node_id)
+        || (!include_hidden
+            && (n.style.layout.display == DisplayMode::None
+                || crate::view_tree::controls::semantics::is_node_semantically_hidden(
+                    inner, node_id,
+                )))
     {
         return;
     }
@@ -234,7 +245,7 @@ pub(super) fn collect_form_controls(inner: &ViewTreeInner, node_id: NodeId, out:
         out.push(node_id);
     }
     for &cid in &n.children {
-        collect_form_controls(inner, cid, out);
+        collect_form_controls(inner, cid, include_hidden, out);
     }
 }
 
@@ -249,7 +260,7 @@ pub(crate) fn try_submit_enclosing_form(
         return FormActionCallbacks::default();
     }
     let mut controls = Vec::new();
-    collect_form_controls(inner, form_id, &mut controls);
+    collect_form_controls(inner, form_id, false, &mut controls);
     let mut first_invalid = None;
     for cid in controls {
         let valid = validate_control_node(inner, cid);

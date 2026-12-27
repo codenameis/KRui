@@ -15,12 +15,13 @@ use krui_style::{
 };
 use krui_winit::{
     compute_window_idle_control_flow, key_info_from_logical_key, sync_ime_host_with_sink,
-    AnimationActivity, InputFocusState, MultiWindowApp, PreviewWatcherState, RecordedImeOp,
-    RecordedImeSink, WindowFocusState, WindowIdleInput, WindowSpec, WinitImeStateCache,
-    CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
+    AnimationActivity, InputFocusState, MultiWindowApp, RecordedImeOp, RecordedImeSink,
+    WindowFocusState, WindowIdleInput, WindowSpec, WinitImeStateCache, CARET_BLINK_IDLE_TIMEOUT,
+    FRAME_PACE_120HZ,
 };
 use std::cell::Cell;
 use std::rc::Rc;
+#[cfg(feature = "gpu")]
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::event_loop::ControlFlow;
@@ -247,7 +248,6 @@ fn window_idle_control_flow_stops_blink_on_blur_and_after_10s() {
                 input_focus: InputFocusState::Focused,
                 window_focus: WindowFocusState::Focused,
                 idle_since_input: Duration::from_secs(2),
-                preview_watcher: PreviewWatcherState::Inactive,
             },
             now
         ),
@@ -260,7 +260,6 @@ fn window_idle_control_flow_stops_blink_on_blur_and_after_10s() {
                 input_focus: InputFocusState::Focused,
                 window_focus: WindowFocusState::Focused,
                 idle_since_input: CARET_BLINK_IDLE_TIMEOUT,
-                preview_watcher: PreviewWatcherState::Inactive,
             },
             now
         ),
@@ -273,7 +272,6 @@ fn window_idle_control_flow_stops_blink_on_blur_and_after_10s() {
                 input_focus: InputFocusState::Focused,
                 window_focus: WindowFocusState::Unfocused,
                 idle_since_input: Duration::from_secs(1),
-                preview_watcher: PreviewWatcherState::Inactive,
             },
             now
         ),
@@ -286,11 +284,52 @@ fn window_idle_control_flow_stops_blink_on_blur_and_after_10s() {
                 input_focus: InputFocusState::Unfocused,
                 window_focus: WindowFocusState::Unfocused,
                 idle_since_input: Duration::from_secs(20),
-                preview_watcher: PreviewWatcherState::Inactive,
             },
             now
         ),
         ControlFlow::WaitUntil(now + FRAME_PACE_120HZ)
+    );
+}
+
+#[test]
+fn preview_watcher_sleeps_and_interval_helper_honors_monitor_refresh() {
+    let now = Instant::now();
+    assert_eq!(
+        krui_winit::compute_idle_control_flow(
+            krui_winit::IdleControlInput {
+                animation: AnimationActivity::Idle,
+                caret: krui_winit::CaretBlinkState::Steady,
+            },
+            now
+        ),
+        ControlFlow::Wait,
+        "preview watcher must be event-driven, not 150ms polling"
+    );
+    let hz60 = krui_winit::monitor_refresh_interval(Some(60_000));
+    let hz144 = krui_winit::monitor_refresh_interval(Some(144_000));
+    assert_eq!(
+        krui_winit::compute_idle_control_flow_with_interval(
+            krui_winit::IdleControlInput {
+                animation: AnimationActivity::Active,
+                caret: krui_winit::CaretBlinkState::Steady,
+            },
+            hz60,
+            now
+        ),
+        ControlFlow::WaitUntil(now + hz60)
+    );
+    assert_eq!(
+        krui_winit::compute_window_idle_control_flow_with_interval(
+            WindowIdleInput {
+                animation: AnimationActivity::Active,
+                input_focus: InputFocusState::Unfocused,
+                window_focus: WindowFocusState::Unfocused,
+                idle_since_input: Duration::from_secs(20),
+            },
+            hz144,
+            now
+        ),
+        ControlFlow::WaitUntil(now + hz144)
     );
 }
 
@@ -469,6 +508,7 @@ fn multi_window_app_isolates_sessions_shares_gpu_context_and_avoids_offscreen_al
     );
     assert!(!sessions[0].renderer.has_offscreen_target());
     assert!(!sessions[1].renderer.has_offscreen_target());
+    #[cfg(feature = "gpu")]
     match app.shared_gpu_context() {
         Some(shared) => {
             let g0 = sessions[0].renderer.gpu_context().expect("session 0 gpu");
@@ -567,4 +607,26 @@ fn ime_cursor_area_cache_skips_subpixel_jitter_and_a11y_gates_preedit() {
         height: 18.0,
     });
     assert_eq!(sink.ops.len(), 2);
+}
+
+#[test]
+fn round14_headless_hooks_enter_isolated_reactive_session() {
+    use krui_signals::{ReactiveSession, Signal};
+    use krui_winit::{run_headless_session, EngineSession, WindowEventHooks};
+
+    struct FlushHook(Signal<i32>);
+    impl WindowEventHooks for FlushHook {
+        fn on_turn_flush(&mut self, _session: &mut EngineSession) -> bool {
+            self.0.set(77);
+            true
+        }
+    }
+
+    let mut session =
+        EngineSession::new_isolated(160, 120, krui_core::RenderBackendPreference::ForceTinySkia);
+    let sig = session.reactive_session.enter(|| Signal::new(1_i32));
+    let outer = ReactiveSession::new();
+    let mut hook = FlushHook(sig);
+    outer.enter(|| run_headless_session(&mut session, &mut hook, 1));
+    assert_eq!(session.reactive_session.enter(|| sig.get()), 77);
 }

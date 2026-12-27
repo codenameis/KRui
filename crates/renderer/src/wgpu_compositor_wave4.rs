@@ -3,11 +3,11 @@
 use crate::gpu_context::GpuContext;
 use crate::gradient_lut_cache::GradientLutCache;
 use crate::lean_instance::{LeanEncodeResult, LeanQuadInstance};
-use crate::sdf_instance::{BoxInstanceSpec, SdfQuadInstance, SurfaceFrameTransform};
+use crate::sdf_instance::{BoxInstanceSpec, SdfQuadInstance};
 use crate::tessellate::vertex::{build_custom_lyon_path, to_ndc, GpuVertex};
 use crate::tessellate_aa::AA_TOLERANCE_PHYS_PX;
 use crate::wgpu_compositor::frame_resources::{
-    AuxBinding, EncoderSegment, RecordEnv, SegmentOp, WgpuFrameResources,
+    AuxBinding, EncoderSegment, RecordCounters, RecordEnv, SegmentOp, WgpuFrameResources,
 };
 use krui_core::ResolvedClipPath;
 use krui_style::{Affine2, ClipFillRule, Color};
@@ -168,8 +168,10 @@ pub(crate) fn ensure_stencil_target_if_needed(
 pub(crate) fn tessellate_clip_path_mask(
     segment: &mut EncoderSegment,
     cp: &ResolvedClipPath,
-    sf: SurfaceFrameTransform,
+    env: &RecordEnv<'_>,
+    counters: &mut RecordCounters,
 ) -> Option<(i32, Range<u32>)> {
+    let sf = env.sf;
     let phys_tx = Affine2::scale(sf.surface_scale, sf.surface_scale) * cp.transform;
     let lyon_path = build_custom_lyon_path(&cp.segments, phys_tx);
     let mut tmp: VertexBuffers<GpuVertex, u32> = VertexBuffers::new();
@@ -193,7 +195,9 @@ pub(crate) fn tessellate_clip_path_mask(
             }),
         )
         .ok()?;
-    if tmp.indices.is_empty() {
+    if tmp.indices.is_empty()
+        || !counters.try_reserve(tmp.vertices.len(), tmp.indices.len(), &env.limits)
+    {
         return None;
     }
     let base_v = segment.canvas_verts.len() as i32;

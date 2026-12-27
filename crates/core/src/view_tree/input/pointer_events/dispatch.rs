@@ -8,10 +8,10 @@ use crate::view_tree::hit_test::{
     hit_test_hover_node, hit_test_interactive_node, node_contains_screen_point,
 };
 use crate::view_tree::key_routing::Mods;
-use crate::view_tree::pointer_event_model::scope_prevent_default_wheel;
 use crate::view_tree::select_popup::try_handle_select_popup_scroll;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_signals::batch;
+use krui_ui_types::events::scope_prevent_default_wheel;
 
 impl ViewTree {
     pub(super) fn dispatch_aux_button_down(
@@ -245,7 +245,7 @@ impl ViewTree {
                 return true;
             }
         }
-        self.dispatch_scroll_internal(x, y, delta_y)
+        self.dispatch_scroll_2d_internal(x, y, delta_x, delta_y)
     }
 }
 
@@ -292,6 +292,12 @@ fn find_context_menu_handler(
     (x, y): (f32, f32),
     mods: Mods,
 ) -> Option<PointerCallback> {
+    let modal = crate::view_tree::semantics::active_modal_dialog(inner);
+    if let (Some(_), Some(s)) = (modal, start) {
+        if !crate::view_tree::semantics::is_node_within_active_modal(inner, s) {
+            return None;
+        }
+    }
     let mut cur = start;
     while let Some(nid) = cur {
         let Some(node) = inner.node(nid) else { break };
@@ -311,6 +317,9 @@ fn find_context_menu_handler(
                 return Some((cb, ev));
             }
         }
+        if modal == Some(nid) {
+            break;
+        }
         cur = node.parent;
     }
     None
@@ -323,6 +332,12 @@ fn collect_wheel_handlers(
     (delta_x, delta_y): (f32, f32),
     mods: Mods,
 ) -> Vec<WheelCallback> {
+    let modal = crate::view_tree::semantics::active_modal_dialog(inner);
+    if let (Some(_), Some(s)) = (modal, start) {
+        if !crate::view_tree::semantics::is_node_within_active_modal(inner, s) {
+            return Vec::new();
+        }
+    }
     let mut out = Vec::new();
     let mut cur = start;
     while let Some(nid) = cur {
@@ -343,6 +358,9 @@ fn collect_wheel_handlers(
                     },
                 ));
             }
+        }
+        if modal == Some(nid) {
+            break;
         }
         cur = node.parent;
     }

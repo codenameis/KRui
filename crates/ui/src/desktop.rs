@@ -71,7 +71,13 @@ impl<V: ViewRoot<Ctx>, Ctx> WindowEventHooks for DesktopHooks<'_, V, Ctx> {
     }
 
     fn on_turn_flush(&mut self, session: &mut EngineSession) -> bool {
-        self.driver.flush_turn(&mut session.tree, self.ctx)
+        match self.driver.try_flush_turn(&mut session.tree, self.ctx) {
+            Ok(outcome) => outcome.did_work,
+            Err(err) => {
+                eprintln!("[ui::desktop] turn flush error: {err:?}");
+                true
+            }
+        }
     }
 }
 
@@ -96,7 +102,8 @@ pub fn try_launch_with_title<V: ViewRoot<Ctx>, Ctx>(
         .map_err(|_| "failed to initialize shared tokio runtime")?;
     let bridge = Arc::new(TokioWinitBridge::new(handle));
     let runtime = RuntimeHandle::new(bridge.clone());
-    let mut driver: UiTurnDriver<V, Ctx> = UiTurnDriver::new(runtime);
+    let mut driver: UiTurnDriver<V, Ctx> = UiTurnDriver::new(runtime)
+        .with_non_quiescent_policy(crate::NonQuiescentCommitPolicy::CommitPartial);
     let mut session = EngineSession::new(
         DEFAULT_WINDOW_WIDTH,
         DEFAULT_WINDOW_HEIGHT,
@@ -109,5 +116,28 @@ pub fn try_launch_with_title<V: ViewRoot<Ctx>, Ctx>(
         bridge,
     };
     run_app_window_with_hooks(title, session, hooks);
+    Ok(())
+}
+
+/// Runs a headless software-rendered frontend session for `frames` frames without opening a window.
+pub fn run_headless<V: ViewRoot<Ctx>, Ctx>(ctx: &Ctx, frames: usize) -> Result<(), &'static str> {
+    let handle = krui_signals::try_tokio_handle()
+        .map_err(|_| "failed to initialize shared tokio runtime")?;
+    let bridge = Arc::new(TokioWinitBridge::new(handle));
+    let runtime = RuntimeHandle::new(bridge.clone());
+    let mut driver: UiTurnDriver<V, Ctx> = UiTurnDriver::new(runtime)
+        .with_non_quiescent_policy(crate::NonQuiescentCommitPolicy::CommitPartial);
+    let mut session = EngineSession::new(
+        DEFAULT_WINDOW_WIDTH,
+        DEFAULT_WINDOW_HEIGHT,
+        RenderBackendPreference::ForceTinySkia,
+    );
+    driver.mount(&mut session.tree, ctx);
+    let mut hooks = DesktopHooks {
+        driver,
+        ctx,
+        bridge,
+    };
+    krui_winit::run_headless_session(&mut session, &mut hooks, frames);
     Ok(())
 }

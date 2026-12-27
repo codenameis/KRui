@@ -3,17 +3,62 @@
 use crate::media::{DecodedImage, ImageSource};
 use crate::view_tree::grapheme::sync_node_text_context;
 use crate::view_tree::style_bridge::image_dedup::FileStamp;
-use crate::view_tree::{NodeId, ViewTreeInner};
+use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_signals::Scope;
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 use krui_signals::{spawn_tokio_task, try_tokio_handle};
+use krui_ui_types::AssetLoader;
+use krui_ui_types::{decode_svg_data_uri, is_remote_url, parse_svg_markup_to_template};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::rc::Weak;
+use std::sync::Arc;
 
 /// Maximum encoded image file size (`64 MiB`) read from disk.
 const MAX_IMAGE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+pub(crate) fn cancel_pending_image_load(
+    inner: &mut ViewTreeInner,
+    node_id: NodeId,
+) -> Option<Scope> {
+    let media = inner.dom.sparse_mut().media.get_mut(&node_id)?;
+    media.load_request_seq = media.load_request_seq.wrapping_add(1);
+    media.loaded_src_key = None;
+    media.last_media_error = None;
+    media.load_scope.take()
+}
+
+pub(crate) fn cancel_pending_svg_load(inner: &mut ViewTreeInner, node_id: NodeId) -> Option<Scope> {
+    let media = inner.dom.sparse_mut().media.get_mut(&node_id)?;
+    media.svg_load_request_seq = media.svg_load_request_seq.wrapping_add(1);
+    media.loaded_svg_src_key = None;
+    media.last_media_error = None;
+    media.svg_load_scope.take()
+}
+
+use super::record_media_err as record_node_media_error;
+
+impl ViewTree {
+    /// Asynchronously loads an `<img>` from a local path, `data:` SVG URI, or remote URL via [`AssetLoader`].
+    pub fn load_node_image_src_async(&mut self, node_id: NodeId, src: &str) {
+        super::schedule_image_src_load(&self.inner, node_id, src);
+    }
+
+    /// Returns the most recent image/SVG load error recorded on `node_id`, if any.
+    #[must_use]
+    pub fn node_media_error(&self, node_id: NodeId) -> Option<String> {
+        self.inner
+            .borrow()
+            .media(node_id)
+            .and_then(|m| m.last_media_error.clone())
+    }
+
+    /// Drains accumulated non-fatal image and SVG load diagnostics.
+    pub fn take_media_diagnostics(&mut self) -> Vec<String> {
+        self.inner.borrow_mut().style.take_media_diagnostics()
+    }
+}
 
 pub(super) fn open_and_stat_image_file(path: &Path) -> Result<(std::fs::File, FileStamp), String> {
     let file = std::fs::File::open(path)
@@ -69,10 +114,39 @@ pub(super) fn read_bounded_image_handle(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn read_and_decode_image_file(path: &Path) -> Result<(DecodedImage, FileStamp), String> {
-    let (file, stamp) = open_and_stat_image_file(path)?;
-    let decoded = read_bounded_image_handle(file, path)?;
-    Ok((decoded, stamp))
+enum ImageFetchTarget {
+    Remote(String, Arc<dyn AssetLoader>),
+    Local(PathBuf),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+type SpawnImagePayload = (Scope, u64, ImageFetchTarget);
+#[cfg(target_arch = "wasm32")]
+type SpawnImagePayload = ();
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_and_decode_image_target(
+    target: ImageFetchTarget,
+) -> Result<(DecodedImage, Option<(PathBuf, FileStamp)>), String> {
+    match target {
+        ImageFetchTarget::Remote(url, loader) => {
+            let bytes = loader.load_bytes(&url)?;
+            if bytes.len() as u64 > MAX_IMAGE_FILE_BYTES {
+                return Err(format!(
+                    "Remote image `{url}` ({} bytes) exceeds {} MiB limit",
+                    bytes.len(),
+                    MAX_IMAGE_FILE_BYTES / (1024 * 1024)
+                ));
+            }
+            let decoded = DecodedImage::from_encoded_bytes(&bytes)?;
+            Ok((decoded, None))
+        }
+        ImageFetchTarget::Local(path) => {
+            let (file, stamp) = open_and_stat_image_file(&path)?;
+            let decoded = read_bounded_image_handle(file, &path)?;
+            Ok((decoded, Some((path, stamp))))
+        }
+    }
 }
 
 pub(super) fn schedule_dynamic_image_load(
@@ -87,6 +161,7 @@ pub(super) fn schedule_dynamic_image_load(
         if inner.node(node_id).is_none() {
             return;
         }
+        let loader_opt = inner.style.asset_loader();
         let media = inner.ensure_media(node_id);
         if media.loaded_src_key.as_deref() == Some(trimmed.as_str()) {
             return;
@@ -94,102 +169,188 @@ pub(super) fn schedule_dynamic_image_load(
         let prev_scope = media.load_scope.take();
         media.load_request_seq = media.load_request_seq.wrapping_add(1);
         let req_seq = media.load_request_seq;
-        media.loaded_src_key = Some(trimmed);
-        if resolved.as_os_str().is_empty() {
-            media.image_source = None;
-            media.host_mounted_image = false;
-            if let Some(n) = inner.node_mut(node_id) {
-                n.set_text_dirty(true);
-            }
-            sync_node_text_context(&mut inner, node_id);
-            inner.mark_dirty();
-            (prev_scope, None)
-        } else if let Some(cached) = inner.style.image_dedup().get_live_by_path(&resolved) {
-            let media = inner.ensure_media(node_id);
-            media.image_source = Some(ImageSource::Decoded(cached));
-            media.host_mounted_image = false;
-            if let Some(n) = inner.node_mut(node_id) {
-                n.set_text_dirty(true);
-            }
-            sync_node_text_context(&mut inner, node_id);
-            inner.mark_dirty();
-            (prev_scope, None)
-        } else {
-            let load_scope = Scope::new();
-            inner.ensure_media(node_id).load_scope = Some(load_scope);
-            (prev_scope, Some((load_scope, req_seq)))
-        }
+        media.loaded_src_key = Some(trimmed.clone());
+        media.last_media_error = None;
+        let spawn = prepare_dynamic_image_source(
+            &mut inner, node_id, &trimmed, &resolved, loader_opt, req_seq,
+        );
+        (prev_scope, spawn)
     };
     if let Some(s) = prev_scope {
         s.dispose();
     }
-    let Some((load_scope, req_seq)) = maybe_spawn else {
-        return;
-    };
-    spawn_disk_image_load(
-        #[cfg(not(target_arch = "wasm32"))]
-        tree_weak,
-        load_scope,
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some((load_scope, req_seq, target)) = maybe_spawn {
+        spawn_image_load_task(tree_weak, load_scope, node_id, req_seq, target);
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = maybe_spawn;
+}
+
+fn prepare_dynamic_image_source(
+    inner: &mut ViewTreeInner,
+    node_id: NodeId,
+    trimmed: &str,
+    resolved: &Path,
+    loader_opt: Option<Arc<dyn AssetLoader>>,
+    req_seq: u64,
+) -> Option<SpawnImagePayload> {
+    if trimmed.is_empty() {
+        crate::view_tree::media_nodes::clear_media_visuals(inner, node_id);
+        mark_image_node_dirty(inner, node_id);
+        return None;
+    }
+    if krui_ui_types::is_data_uri(trimmed) {
+        apply_data_uri_image(inner, node_id, trimmed);
+        mark_image_node_dirty(inner, node_id);
+        return None;
+    }
+    if is_remote_url(trimmed) {
+        return prepare_remote_image_load(inner, node_id, trimmed, loader_opt, req_seq);
+    }
+    if let Some(cached) = inner.style.image_dedup().get_live_by_path(resolved) {
+        let media = inner.ensure_media(node_id);
+        media.image_source = Some(ImageSource::Decoded(cached));
+        media.svg_template = None;
+        media.svg_cached = None;
+        media.host_mounted_image = false;
+        mark_image_node_dirty(inner, node_id);
+        return None;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let load_scope = Scope::new();
+        inner.ensure_media(node_id).load_scope = Some(load_scope);
+        Some((
+            load_scope,
+            req_seq,
+            ImageFetchTarget::Local(resolved.to_path_buf()),
+        ))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::view_tree::media_nodes::clear_media_visuals(inner, node_id);
+        inner.ensure_media(node_id).loaded_src_key = None;
+        record_node_media_error(
+            inner,
+            node_id,
+            format!(
+                "Disk image path `{}` is unavailable on wasm32",
+                resolved.display()
+            ),
+        );
+        None
+    }
+}
+
+fn mark_image_node_dirty(inner: &mut ViewTreeInner, node_id: NodeId) {
+    if let Some(n) = inner.node_mut(node_id) {
+        n.set_text_dirty(true);
+    }
+    sync_node_text_context(inner, node_id);
+    inner.mark_dirty();
+}
+
+fn apply_data_uri_image(inner: &mut ViewTreeInner, node_id: NodeId, trimmed: &str) {
+    if let Some(xml) = decode_svg_data_uri(trimmed) {
+        match parse_svg_markup_to_template(&xml) {
+            Ok(tpl) => {
+                let media = inner.ensure_media(node_id);
+                media.image_source = None;
+                media.svg_template = Some(tpl);
+                media.svg_cached = None;
+            }
+            Err(e) => {
+                crate::view_tree::media_nodes::clear_media_visuals(inner, node_id);
+                inner.ensure_media(node_id).loaded_src_key = None;
+                record_node_media_error(inner, node_id, e);
+            }
+        }
+    } else {
+        crate::view_tree::media_nodes::clear_media_visuals(inner, node_id);
+        inner.ensure_media(node_id).loaded_src_key = None;
+        record_node_media_error(
+            inner,
+            node_id,
+            "Unsupported data: URI for <img> source".to_string(),
+        );
+    }
+}
+
+fn prepare_remote_image_load(
+    inner: &mut ViewTreeInner,
+    node_id: NodeId,
+    trimmed: &str,
+    loader_opt: Option<Arc<dyn AssetLoader>>,
+    req_seq: u64,
+) -> Option<SpawnImagePayload> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(loader) = loader_opt {
+        let load_scope = Scope::new();
+        inner.ensure_media(node_id).load_scope = Some(load_scope);
+        return Some((
+            load_scope,
+            req_seq,
+            ImageFetchTarget::Remote(trimmed.to_owned(), loader),
+        ));
+    }
+    #[cfg(target_arch = "wasm32")]
+    drop((loader_opt, req_seq));
+    crate::view_tree::media_nodes::clear_media_visuals(inner, node_id);
+    inner.ensure_media(node_id).loaded_src_key = None;
+    record_node_media_error(
+        inner,
         node_id,
-        req_seq,
-        resolved,
+        format!("Remote image URL `{trimmed}` requires an AssetLoader"),
     );
+    inner.mark_dirty();
+    None
 }
 
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-fn spawn_disk_image_load(
+fn spawn_image_load_task(
     tree_weak: &Weak<std::cell::RefCell<ViewTreeInner>>,
     load_scope: Scope,
     node_id: NodeId,
     req_seq: u64,
-    resolved: PathBuf,
+    target: ImageFetchTarget,
 ) {
     let weak_done = tree_weak.clone();
-    let resolved_for_cache = resolved.clone();
     load_scope.run(move || {
         let _handle = spawn_tokio_task(
             async move {
-                let handle = try_tokio_handle().ok()?;
+                let handle = try_tokio_handle()
+                    .map_err(|e| format!("Tokio runtime unavailable for image load: {e}"))?;
                 handle
-                    .spawn_blocking(move || read_and_decode_image_file(&resolved).ok())
+                    .spawn_blocking(move || read_and_decode_image_target(target))
                     .await
-                    .ok()
-                    .flatten()
+                    .map_err(|e| format!("Image load worker task failed: {e}"))?
             },
-            move |decoded_opt| {
-                apply_async_image_result(
-                    &weak_done,
-                    node_id,
-                    req_seq,
-                    resolved_for_cache,
-                    decoded_opt,
-                );
+            move |res| {
+                apply_async_image_result(&weak_done, node_id, req_seq, res);
             },
         );
     });
 }
 
 #[cfg(all(not(feature = "tokio"), not(target_arch = "wasm32")))]
-fn spawn_disk_image_load(
+fn spawn_image_load_task(
     tree_weak: &Weak<std::cell::RefCell<ViewTreeInner>>,
     load_scope: Scope,
     node_id: NodeId,
     req_seq: u64,
-    resolved: PathBuf,
+    target: ImageFetchTarget,
 ) {
     let wake = krui_signals::current_wake_handle();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    let path_for_worker = resolved.clone();
-    let spawned = std::thread::Builder::new()
-        .name("krui-asset-load".to_string())
-        .spawn(move || {
-            let decoded = read_and_decode_image_file(&path_for_worker).ok();
-            drop(tx.try_send(decoded));
-            wake.wake();
-        });
-    if spawned.is_err() {
+    let enqueued = crate::view_tree::dom::asset_pool::try_enqueue(move || {
+        let res = read_and_decode_image_target(target);
+        drop(tx.try_send(res));
+        wake.wake();
+    });
+    if let Err(err) = enqueued {
         load_scope.dispose();
-        apply_async_image_result(tree_weak, node_id, req_seq, resolved, None);
+        apply_async_image_result(tree_weak, node_id, req_seq, Err(err));
         return;
     }
     let weak_done = tree_weak.clone();
@@ -203,23 +364,22 @@ fn spawn_disk_image_load(
                 return (false, false);
             };
             match rx_ref.try_recv() {
-                Ok(decoded_opt) => {
+                Ok(res) => {
                     slot.take();
                     drop(slot);
-                    apply_async_image_result(
-                        &weak_done,
-                        node_id,
-                        req_seq,
-                        resolved.clone(),
-                        decoded_opt,
-                    );
+                    apply_async_image_result(&weak_done, node_id, req_seq, res);
                     (false, true)
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => (true, false),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     slot.take();
                     drop(slot);
-                    apply_async_image_result(&weak_done, node_id, req_seq, resolved.clone(), None);
+                    apply_async_image_result(
+                        &weak_done,
+                        node_id,
+                        req_seq,
+                        Err("Image load worker disconnected".to_string()),
+                    );
                     (false, false)
                 }
             }
@@ -227,18 +387,12 @@ fn spawn_disk_image_load(
     });
 }
 
-#[cfg(target_arch = "wasm32")]
-fn spawn_disk_image_load(load_scope: Scope, _node_id: NodeId, _req_seq: u64, _resolved: PathBuf) {
-    load_scope.dispose();
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 fn apply_async_image_result(
     weak_tree: &Weak<std::cell::RefCell<ViewTreeInner>>,
     node_id: NodeId,
     req_seq: u64,
-    resolved_path: PathBuf,
-    decoded_opt: Option<(DecodedImage, FileStamp)>,
+    result: Result<(DecodedImage, Option<(PathBuf, FileStamp)>), String>,
 ) {
     let Some(rc) = weak_tree.upgrade() else {
         return;
@@ -254,18 +408,29 @@ fn apply_async_image_result(
         {
             return;
         }
-        let shared = decoded_opt.map(|(decoded, stamp)| {
-            inner
-                .style
-                .image_dedup_mut()
-                .intern_file(resolved_path, stamp, decoded)
-        });
+        let shared = match result {
+            Ok((decoded, Some((resolved_path, stamp)))) => Some(
+                inner
+                    .style
+                    .image_dedup_mut()
+                    .intern_file(resolved_path, stamp, decoded),
+            ),
+            Ok((decoded, None)) => Some(decoded),
+            Err(err) => {
+                record_node_media_error(&mut inner, node_id, err);
+                None
+            }
+        };
         let media = inner.ensure_media(node_id);
         let sc = media.load_scope.take();
         let loaded_ok = shared.is_some();
         media.image_source = shared.map(ImageSource::Decoded);
+        media.svg_template = None;
+        media.svg_cached = None;
         if !loaded_ok {
             media.loaded_src_key = None;
+        } else {
+            media.last_media_error = None;
         }
         media.host_mounted_image = false;
         if let Some(n) = inner.node_mut(node_id) {

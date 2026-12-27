@@ -6,7 +6,7 @@ use crate::browser_canvas2d::{canvas_logical_size, render_canvas_commands, Canva
 use crate::browser_events::attach_listener;
 use crate::browser_svg::{populate_svg_children, SVG_NS};
 use crate::browser_svg_fetch::load_svg_src;
-use crate::ua_css::rewrite_inline_asset_urls;
+use crate::ua_css::{replace_inline_asset_token, rewrite_inline_asset_urls};
 use krui_style::ColorSchemePreference;
 use krui_ui_types::{CanvasCommand, Size, SvgVectorTemplate};
 use std::rc::Rc;
@@ -45,17 +45,33 @@ impl DomBackend for BrowserDomBackend {
         let Some(child_node) = self.nodes.get(&child).map(|e| e.node.clone()) else {
             return;
         };
-        let parent_node = self.parent_node(parent);
+        let Some(parent_node) = self.parent_node(parent) else {
+            return;
+        };
         drop(parent_node.append_child(&child_node));
     }
 
-    fn insert_before(&mut self, parent: Option<DomNodeId>, child: DomNodeId, anchor: DomNodeId) {
+    fn insert_before(
+        &mut self,
+        parent: Option<DomNodeId>,
+        child: DomNodeId,
+        anchor: DomNodeId,
+    ) -> bool {
         let Some(child_node) = self.nodes.get(&child).map(|e| e.node.clone()) else {
-            return;
+            return false;
         };
-        let anchor_node = self.nodes.get(&anchor).map(|e| e.node.clone());
-        let parent_node = self.parent_node(parent);
-        drop(parent_node.insert_before(&child_node, anchor_node.as_ref()));
+        let Some(anchor_node) = self.nodes.get(&anchor).map(|e| e.node.clone()) else {
+            return false;
+        };
+        let Some(parent_node) = self.parent_node(parent) else {
+            return false;
+        };
+        if anchor_node.parent_node().as_ref() != Some(parent_node) {
+            return false;
+        }
+        parent_node
+            .insert_before(&child_node, Some(&anchor_node))
+            .is_ok()
     }
 
     fn remove_node(&mut self, id: DomNodeId) {
@@ -127,6 +143,8 @@ impl DomBackend for BrowserDomBackend {
         };
         if let Some(html) = entry.node.dyn_ref::<web_sys::HtmlElement>() {
             drop(html.style().set_property(prop, value));
+        } else if let Some(svg) = entry.node.dyn_ref::<web_sys::SvgElement>() {
+            drop(svg.style().set_property(prop, value));
         }
     }
 
@@ -250,11 +268,11 @@ impl DomBackend for BrowserDomBackend {
             "font/ttf"
         };
         if let Some(url) = self.create_blob_url(mime, bytes) {
-            let token = format!("krui://inline/{key}");
             for style_el in &self.style_elements {
                 if let Some(css) = style_el.text_content() {
-                    if css.contains(&token) {
-                        style_el.set_text_content(Some(&css.replace(&token, &url)));
+                    let updated = replace_inline_asset_token(&css, key, &url);
+                    if updated != css {
+                        style_el.set_text_content(Some(&updated));
                     }
                 }
             }
@@ -314,6 +332,8 @@ impl DomBackend for BrowserDomBackend {
             lid,
             &entry.node,
             Rc::clone(&entry.is_composing),
+            Rc::clone(&entry.pointer_positions),
+            Rc::clone(&entry.last_tap),
             kind,
             handler,
         ) {

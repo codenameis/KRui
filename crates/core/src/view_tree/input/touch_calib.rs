@@ -33,6 +33,14 @@ impl TouchCalibrationMatrix {
     /// Computes a 3-point affine calibration matrix, returning `None` if the raw points are collinear.
     pub fn from_three_points(pairs: [CalibrationPair; 3]) -> Option<Self> {
         let [p0, p1, p2] = pairs;
+        if [p0, p1, p2].iter().any(|p| {
+            !p.raw.0.is_finite()
+                || !p.raw.1.is_finite()
+                || !p.screen.0.is_finite()
+                || !p.screen.1.is_finite()
+        }) {
+            return None;
+        }
         let det = determinant_3x3(
             [p0.raw.0, p0.raw.1, 1.0],
             [p1.raw.0, p1.raw.1, 1.0],
@@ -52,9 +60,11 @@ impl TouchCalibrationMatrix {
             [p0.screen.1, p1.screen.1, p2.screen.1],
             inv_det,
         );
-        Some(Self {
-            coeffs: [a, b, c, d, e, f],
-        })
+        let coeffs = [a, b, c, d, e, f];
+        coeffs
+            .iter()
+            .all(|v| v.is_finite())
+            .then_some(Self { coeffs })
     }
 
     /// Transforms raw touch coordinates into logical screen coordinates.

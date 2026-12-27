@@ -50,38 +50,32 @@ pub(super) fn lerp_box_decor_channel(
         (
             BorderWidth {
                 width: wa,
-                bottom_width: ba,
                 style_mask: ma,
             },
             BorderWidth {
                 width: wb,
-                bottom_width: bb,
                 style_mask: mb,
             },
         ) => {
             let bw = lerp_f32(wa, wb, clamped_t).max(0.0);
             BorderWidth {
                 width: bw,
-                bottom_width: lerp_f32(ba, bb, clamped_t).max(0.0),
                 style_mask: if bw > 0.0 { ma | mb } else { 0 },
             }
         }
         (
             Outline {
                 outline_color: oa,
-                bottom_color: ba,
                 outline_width: wa,
                 outline_offset: fa,
             },
             Outline {
                 outline_color: ob,
-                bottom_color: bb,
                 outline_width: wb,
                 outline_offset: fb,
             },
         ) => Outline {
             outline_color: lerp_color(oa, ob, clamped_t),
-            bottom_color: lerp_color(ba, bb, clamped_t),
             outline_width: lerp_f32(wa, wb, clamped_t).max(0.0),
             outline_offset: lerp_f32(fa, fb, clamped_t),
         },

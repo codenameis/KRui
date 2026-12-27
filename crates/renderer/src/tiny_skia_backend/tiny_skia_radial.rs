@@ -19,10 +19,21 @@ pub(super) fn fill_radial_gradient_skia(
     } = ctx;
     let cx = rect.x + 0.5 * rect.width + rg.center_dx;
     let cy = rect.y + 0.5 * rect.height + rg.center_dy;
+    if !(cx.is_finite() && cy.is_finite() && rg.radius_x.is_finite() && rg.radius_y.is_finite()) {
+        return;
+    }
     let rx = rg.radius_x.max(1e-3);
     let ry = rg.radius_y.max(1e-3);
-    let p0 = rg.inner_stop.clamp(0.0, 1.0);
-    let p1 = rg.outer_stop.clamp(p0, 1.0);
+    let p0 = if rg.inner_stop.is_finite() {
+        rg.inner_stop.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let p1 = if rg.outer_stop.is_finite() {
+        rg.outer_stop.clamp(p0, 1.0)
+    } else {
+        1.0
+    };
     let mut stops = Vec::with_capacity(4);
     let mut scale_span = 1.0_f32;
     if !rg.extra_stops.is_empty() {

@@ -168,7 +168,12 @@ pub(super) fn enter_stacking_context_3d(
         return Sc3dEnter::Handled;
     }
     let (combined_3d, persp_bounds) = match eval_3d {
-        PerspectiveEval::Flat2D { combined_3d } => (combined_3d, None),
+        PerspectiveEval::Flat2D { combined_3d } => {
+            if env.parent_3d.is_some() {
+                frame.effective_transform = combined_3d.to_affine2_projected();
+            }
+            (combined_3d, None)
+        }
         PerspectiveEval::Project {
             combined_3d,
             bounds,
@@ -263,14 +268,10 @@ fn collect_preserve_3d_nodes(
     env: StackEnv,
     out: &mut Vec<(NodeId, f32)>,
 ) {
-    let child_len = inner.node(parent_id).map_or(0, |n| n.children.len());
-    for i in 0..child_len {
-        let Some(cid) = inner
-            .node(parent_id)
-            .and_then(|n| n.children.get(i).copied())
-        else {
-            break;
-        };
+    let Some(parent) = inner.node(parent_id) else {
+        return;
+    };
+    for &cid in &parent.children {
         if (env.scene_flags.any_top_layer && is_top_layer_node(inner, cid))
             || is_node_semantically_hidden(inner, cid)
         {
@@ -285,7 +286,9 @@ fn collect_preserve_3d_nodes(
             continue;
         };
         if is_contents {
-            collect_preserve_3d_nodes(inner, cid, env, out);
+            if !crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, cid) {
+                collect_preserve_3d_nodes(inner, cid, env, out);
+            }
         } else if !display_none {
             out.push((cid, node_center_z(inner, cid, env)));
         }
@@ -322,7 +325,12 @@ fn emit_preserve_3d_node(
         emit_child,
     } = ctx;
     let (combined_3d, opt_bounds, culled) = match eval {
-        PerspectiveEval::Flat2D { combined_3d } => (combined_3d, None, false),
+        PerspectiveEval::Flat2D { combined_3d } => {
+            if env.parent_3d.is_some() {
+                frame.effective_transform = combined_3d.to_affine2_projected();
+            }
+            (combined_3d, None, false)
+        }
         PerspectiveEval::Project {
             combined_3d,
             bounds,
@@ -359,8 +367,9 @@ fn emit_preserve_3d_node(
         outer_affine,
     );
     let child_env = StackEnv {
+        scroll: frame.scroll.inherited,
         clip: outer_clip,
-        hoisted_clip: None,
+        hoisted_clip: crate::view_tree::paint_scene::stacking_env::HoistedClipStack::EMPTY,
         affine: if projected {
             Affine2::IDENTITY
         } else {
@@ -384,7 +393,9 @@ fn emit_preserve_3d_node(
                 .is_some(),
         ..env
     };
-    for cid in sorted_preserve_3d_children(inner, frame.node_id, child_env) {
-        emit_child(inner, cid, child_env, false, scene);
+    if frame.child_len > 0 {
+        for cid in sorted_preserve_3d_children(inner, frame.node_id, child_env) {
+            emit_child(inner, cid, child_env, false, scene);
+        }
     }
 }

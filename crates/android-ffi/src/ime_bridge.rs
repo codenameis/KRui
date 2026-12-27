@@ -85,7 +85,9 @@ pub const fn touch_phase_from_android_action(action_masked: i32) -> Option<Touch
     }
 }
 
-/// Computes the UTF-8 byte cursor range within `text` from Android's `newCursorPosition`.
+/// Computes the UTF-8 byte cursor range within `text` from Android's `newCursorPosition`
+/// for intra-composing positions (`0..=1`). Out-of-span positions (`< 0` or `> 1`) must be
+/// resolved against full surrounding text via [`resolve_relative_utf16_cursor`].
 ///
 /// Follows Android `InputConnection.setComposingText`:
 /// - `new_cursor_position > 0`: relative to the end of `text`, offset by `new_cursor_position - 1` UTF-16 units.

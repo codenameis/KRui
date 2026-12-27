@@ -99,6 +99,12 @@ fn build_node_a11y_descriptor(inner: &ViewTreeInner, node: &ElementNode) -> A11y
             } else {
                 None
             }
+        })
+        .or_else(|| {
+            inner
+                .control(node.id)
+                .and_then(|c| c.title.clone())
+                .filter(|s| !s.is_empty())
         });
     let value = (node.role.is_text_editable() || !node.text.is_empty()).then(|| node.text.clone());
     let is_checked = matches!(
@@ -112,6 +118,9 @@ fn build_node_a11y_descriptor(inner: &ViewTreeInner, node: &ElementNode) -> A11y
     for &c in &node.children {
         collect_a11y_child_ids(inner, c, &mut children);
     }
+    let has_focus_listener = inner
+        .listeners(node.id)
+        .is_some_and(|l| l.on_focus.is_some() || l.on_blur.is_some());
     A11yNodeDescriptor {
         id: A11yId::from(node.id).0,
         role: node.role,
@@ -119,9 +128,44 @@ fn build_node_a11y_descriptor(inner: &ViewTreeInner, node: &ElementNode) -> A11y
         value,
         url,
         is_checked,
+        label_origin: if inner.dom.sparse().aria_labels.contains_key(&node.id) {
+            krui_a11y::LabelOrigin::ExplicitAria
+        } else {
+            krui_a11y::LabelOrigin::Fallback
+        },
         is_secret: node.is_secret(),
         is_disabled: node.is_disabled(),
+        focusability: if node.role.is_focusable() || has_focus_listener {
+            krui_a11y::Focusability::Focusable
+        } else {
+            krui_a11y::Focusability::NotFocusable
+        },
         bounds,
         children,
     }
+}
+
+pub(super) fn resolve_a11y_label_click_target(
+    inner: &ViewTreeInner,
+    nid: NodeId,
+) -> Option<NodeId> {
+    let node = inner.node(nid)?;
+    if node.is_disabled() || node._tag != "label" {
+        return None;
+    }
+    crate::view_tree::controls::widgets::resolve_label_target_node(inner, nid).filter(|&tid| {
+        inner.node(tid).is_some_and(|t| !t.is_disabled())
+            && crate::view_tree::controls::semantics::is_node_within_active_modal(inner, tid)
+    })
+}
+
+pub(super) fn has_deferred_blur_change(inner: &ViewTreeInner, nid: NodeId) -> bool {
+    let is_focused = inner.a11y_engine.focused_id() == Some(A11yId::from(nid).0);
+    !is_focused
+        && inner.dom.sparse().text_edits.get(&nid).is_some_and(|e| {
+            e.ime_state.pending_blur_commit.is_some()
+                && inner
+                    .node(nid)
+                    .is_some_and(|n| n.text != e.committed_value_on_focus)
+        })
 }

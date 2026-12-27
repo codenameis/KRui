@@ -23,6 +23,7 @@ struct IfBranchIds {
     anchor_f: syn::Ident,
     branch_f: syn::Ident,
     parent_f: syn::Ident,
+    branch_var: syn::Ident,
     enum_id: syn::Ident,
     then_id: syn::Ident,
     else_id: syn::Ident,
@@ -37,10 +38,12 @@ pub(super) fn emit_if_node(
     out: &mut GeneratedBlock,
 ) -> syn::Result<()> {
     let id = ctx.alloc_id();
+    let branch_var = format_ident!("__ui_b_{id}");
     let ids = IfBranchIds {
         anchor_f: format_ident!("anchor_{id}"),
         branch_f: format_ident!("branch_{id}"),
         parent_f: format_ident!("parent_{id}"),
+        branch_var: branch_var.clone(),
         enum_id: format_ident!("UiIfState{}{}", ctx.spec.ident, id),
         then_id: format_ident!("UiIfThen{}{}", ctx.spec.ident, id),
         else_id: format_ident!("UiIfElse{}{}", ctx.spec.ident, id),
@@ -48,7 +51,7 @@ pub(super) fn emit_if_node(
     };
     let branch_scope = EmitScope {
         parent_ts: quote! { __ui_p },
-        state_ts: quote! { __ui_b },
+        state_ts: quote! { #branch_var },
         loop_vars: scope.loop_vars,
         span: scope.span,
     };
@@ -57,7 +60,7 @@ pub(super) fn emit_if_node(
     let bounds = collect_where_bounds(&[ir.then_children, ir.else_children]);
     register_if_types(ctx, &ids, &bounds, &then_blk.fields, &else_blk.fields);
 
-    let (anchor_f, branch_f, parent_f, enum_id) =
+    let (anchor_f, branch_f, parent_f, _enum_id) =
         (&ids.anchor_f, &ids.branch_f, &ids.parent_f, &ids.enum_id);
     let parent_ts = &scope.parent_ts;
     let state_ts = &scope.state_ts;
@@ -100,7 +103,6 @@ pub(super) fn emit_if_node(
         &then_blk.unmount,
         &else_blk.unmount,
     );
-    let _ = (anchor_f, branch_f, parent_f, enum_id);
     out.unmount
         .push(quote! { #full_unmount __tree.unmount(#state_ts.#anchor_f); });
     Ok(())
@@ -113,8 +115,13 @@ fn push_if_fields(
     else_blk: &GeneratedBlock,
     out: &mut GeneratedBlock,
 ) {
-    let (anchor_f, branch_f, parent_f, enum_id) =
-        (&ids.anchor_f, &ids.branch_f, &ids.parent_f, &ids.enum_id);
+    let (anchor_f, branch_f, parent_f, enum_id, branch_var) = (
+        &ids.anchor_f,
+        &ids.branch_f,
+        &ids.parent_f,
+        &ids.enum_id,
+        &ids.branch_var,
+    );
     let state_ts = &scope.state_ts;
     out.fields.extend([
         quote! { #anchor_f: ::ui::__private::BridgeNodeId },
@@ -128,14 +135,14 @@ fn push_if_fields(
     ]);
     let (trc, erc) = (&then_blk.root_collect, &else_blk.root_collect);
     let else_rc_arm = if ids.has_else {
-        quote! { #enum_id::Else(__ui_b) => { #(#erc)* } }
+        quote! { #enum_id::Else(#branch_var) => { #(#erc)* } }
     } else {
         quote! {}
     };
     out.root_collect.push(quote! {
         match &#state_ts.#branch_f {
             #enum_id::Empty => {}
-            #enum_id::Then(__ui_b) => { #(#trc)* }
+            #enum_id::Then(#branch_var) => { #(#trc)* }
             #else_rc_arm
         }
         __ui_out.push(#state_ts.#anchor_f);
@@ -214,18 +221,18 @@ fn emit_if_teardown(
     then_unmount: &[TokenStream],
     else_unmount: &[TokenStream],
 ) -> TokenStream {
-    let enum_id = &ids.enum_id;
+    let (enum_id, branch_var) = (&ids.enum_id, &ids.branch_var);
     if ids.has_else {
         quote! {
             match #target {
                 #enum_id::Empty => {}
-                #enum_id::Then(__ui_b) => { let __ui_b = *__ui_b; #(#then_unmount)* }
-                #enum_id::Else(__ui_b) => { let __ui_b = *__ui_b; #(#else_unmount)* }
+                #enum_id::Then(#branch_var) => { let #branch_var = *#branch_var; #(#then_unmount)* }
+                #enum_id::Else(#branch_var) => { let #branch_var = *#branch_var; #(#else_unmount)* }
             }
         }
     } else {
         quote! {
-            if let #enum_id::Then(__ui_b) = #target { let __ui_b = *__ui_b; #(#then_unmount)* }
+            if let #enum_id::Then(#branch_var) = #target { let #branch_var = *#branch_var; #(#then_unmount)* }
         }
     }
 }
@@ -236,16 +243,16 @@ fn emit_if_dispatch(
     then_stmts: &[TokenStream],
     else_stmts: &[TokenStream],
 ) -> TokenStream {
-    let (enum_id, branch_f) = (&ids.enum_id, &ids.branch_f);
+    let (enum_id, branch_f, branch_var) = (&ids.enum_id, &ids.branch_f, &ids.branch_var);
     let e_arm = if ids.has_else {
-        quote! { #enum_id::Else(__ui_b) => { #(#else_stmts)* } }
+        quote! { #enum_id::Else(#branch_var) => { #(#else_stmts)* } }
     } else {
         quote! {}
     };
     quote! {
         match &mut #state_ts.#branch_f {
             #enum_id::Empty => {}
-            #enum_id::Then(__ui_b) => { #(#then_stmts)* }
+            #enum_id::Then(#branch_var) => { #(#then_stmts)* }
             #e_arm
         }
     }
@@ -259,8 +266,13 @@ fn emit_if_swap_branch(
     variant: &syn::Ident,
     blk: &GeneratedBlock,
 ) -> TokenStream {
-    let (enum_id, branch_f, parent_f, anchor_f) =
-        (&ids.enum_id, &ids.branch_f, &ids.parent_f, &ids.anchor_f);
+    let (enum_id, branch_f, parent_f, anchor_f, branch_var) = (
+        &ids.enum_id,
+        &ids.branch_f,
+        &ids.parent_f,
+        &ids.anchor_f,
+        &ids.branch_var,
+    );
     let (bm, bfi, br, brc) = (
         &blk.mount,
         &blk.field_inits,
@@ -270,7 +282,7 @@ fn emit_if_swap_branch(
     quote! {
         let __ui_old = ::std::mem::replace(&mut #state_ts.#branch_f, #enum_id::Empty);
         #old_teardown
-        let mut __ui_b = { let __ui_p = #state_ts.#parent_f; #(#bm)* #branch_struct { #(#bfi,)* _ctx: ::std::marker::PhantomData } };
+        let mut #branch_var = { let __ui_p = #state_ts.#parent_f; #(#bm)* #branch_struct { #(#bfi,)* _ctx: ::std::marker::PhantomData } };
         let mut __ui_roots: ::std::vec::Vec<::ui::__private::BridgeNodeId> = ::std::vec::Vec::new();
         {
             let __ui_out = &mut __ui_roots;
@@ -278,7 +290,7 @@ fn emit_if_swap_branch(
         }
         __tree.place_nodes_before_anchor(#state_ts.#parent_f, #state_ts.#anchor_f, &__ui_roots);
         #(#br)*
-        #state_ts.#branch_f = #enum_id::#variant(::std::boxed::Box::new(__ui_b));
+        #state_ts.#branch_f = #enum_id::#variant(::std::boxed::Box::new(#branch_var));
     }
 }
 
@@ -289,8 +301,13 @@ fn emit_if_reconcile(
     then_blk: &GeneratedBlock,
     else_blk: &GeneratedBlock,
 ) -> TokenStream {
-    let (enum_id, branch_f, parent_f, anchor_f) =
-        (&ids.enum_id, &ids.branch_f, &ids.parent_f, &ids.anchor_f);
+    let (enum_id, branch_f, parent_f, anchor_f, branch_var) = (
+        &ids.enum_id,
+        &ids.branch_f,
+        &ids.parent_f,
+        &ids.anchor_f,
+        &ids.branch_var,
+    );
     let old_teardown = emit_if_teardown(
         ids,
         quote! { __ui_old },
@@ -319,7 +336,7 @@ fn emit_if_reconcile(
             else_blk,
         );
         quote! {
-            (false, #enum_id::Else(__ui_b)) => { #(#er)* }
+            (false, #enum_id::Else(#branch_var)) => { #(#er)* }
             (false, _) => { #else_swap }
         }
     } else {
@@ -335,7 +352,7 @@ fn emit_if_reconcile(
     quote! {
         let __ui_cond = #cond_ts;
         match (__ui_cond, &mut #state_ts.#branch_f) {
-            (true, #enum_id::Then(__ui_b)) => { #(#tr)* }
+            (true, #enum_id::Then(#branch_var)) => { #(#tr)* }
             (true, _) => { #then_swap }
             #false_arm
         }

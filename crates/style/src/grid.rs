@@ -336,7 +336,9 @@ fn intern_track_slice(slice: &[GridTrack]) -> u32 {
     let mut write = grid_interner()
         .write()
         .unwrap_or_else(|poison| poison.into_inner());
-    write.intern_with(capped, key_hash, eq_tracks)
+    write
+        .intern_evicting_with(capped, key_hash, eq_tracks)
+        .unwrap_or(0)
 }
 
 /// Compact 4-byte `Copy` handle to up to [`MAX_GRID_TRACKS`] CSS Grid track definitions.

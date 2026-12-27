@@ -7,6 +7,7 @@ use crate::update_guard::{
     UpdatingFlagGuard,
 };
 use crate::Signal;
+use std::any::Any;
 use std::rc::Rc;
 
 impl<T: 'static> Signal<T> {
@@ -22,36 +23,39 @@ impl<T: 'static> Signal<T> {
     }
 
     fn write_and_notify(self, new_value: T, allow_during_borrow: bool) {
-        let should_flush = RUNTIME.with(|rt| {
+        let Ok((should_flush, replaced)) = RUNTIME.try_with(|rt| {
             let mut rt = rt.borrow_mut();
             if !rt.is_signal_alive(self.id) {
-                return false;
+                return (false, None);
             }
             let updating_this = rt.updating_signals.contains(&self.id);
             let slot_idx = self.id.index as usize;
-            if !rt.initial_values.contains_key(&self.id.index) {
+            let replaced = if !rt.initial_values.contains_key(&self.id.index) {
                 let prev = std::mem::replace(&mut rt.signals[slot_idx].value, Rc::new(new_value));
                 rt.initial_values.insert(self.id.index, prev);
+                None
             } else {
-                let rt_ref = &mut *rt;
-                store_value_in_slot(
-                    &mut rt_ref.signals[slot_idx],
-                    &mut rt_ref.deferred_value_drops,
-                    new_value,
-                );
-            }
+                Some(store_value_in_slot(&mut rt.signals[slot_idx], new_value))
+            };
             let slot = &mut rt.signals[slot_idx];
             if updating_this {
                 slot.flags.set_overridden_during_update(true);
-                return false;
+                return (false, replaced);
             }
             if !allow_during_borrow && slot.borrow_depth > 0 {
                 slot.flags.set_deferred_notify(true);
-                return false;
+                return (false, replaced);
             }
             rt.notify_signal_changed(self.id);
-            rt.can_flush_immediately()
-        });
+            (rt.can_flush_immediately(), replaced)
+        }) else {
+            return;
+        };
+        match replaced {
+            Some(crate::signal_ops::ReplacedSlotValue::Direct(v)) => drop(v),
+            Some(crate::signal_ops::ReplacedSlotValue::Erased(r)) => drop(r),
+            None => {}
+        }
 
         if should_flush {
             flush_pending_subscribers();
@@ -77,14 +81,17 @@ impl<T: 'static> Signal<T> {
     where
         T: PartialEq,
     {
-        let current_rc = RUNTIME.with(|rt| {
-            let rt = rt.borrow();
-            (rt.is_signal_alive(self.id)
-                && !rt.signals[self.id.index as usize]
-                    .flags
-                    .is_updating_in_place())
-            .then(|| rt.signals[self.id.index as usize].value.clone())
-        });
+        let current_rc = RUNTIME
+            .try_with(|rt| {
+                let rt = rt.borrow();
+                (rt.is_signal_alive(self.id)
+                    && !rt.signals[self.id.index as usize]
+                        .flags
+                        .is_updating_in_place())
+                .then(|| rt.signals[self.id.index as usize].value.clone())
+            })
+            .ok()
+            .flatten();
         let Some(cur_any) = current_rc else {
             return false;
         };
@@ -103,28 +110,33 @@ impl<T: 'static> Signal<T> {
     ///
     /// Preserves arbitrary structs and strings of any length without truncation.
     pub fn reset_to_initial(self) {
-        let should_flush = RUNTIME.with(|rt| {
+        let Ok((should_flush, replaced)) = RUNTIME.try_with(|rt| {
             let mut rt = rt.borrow_mut();
             if !rt.is_signal_alive(self.id) {
-                return false;
+                return (false, None);
             }
             let updating_this = rt.updating_signals.contains(&self.id);
             let slot_idx = self.id.index as usize;
-            if let Some(init_rc) = rt.initial_values.get(&self.id.index).cloned() {
-                rt.signals[slot_idx].value = init_rc;
-            }
+            let replaced = rt
+                .initial_values
+                .get(&self.id.index)
+                .cloned()
+                .map(|init_rc| std::mem::replace(&mut rt.signals[slot_idx].value, init_rc));
             let slot = &mut rt.signals[slot_idx];
             if updating_this {
                 slot.flags.set_overridden_during_update(true);
-                return false;
+                return (false, replaced);
             }
             if slot.borrow_depth > 0 {
                 slot.flags.set_deferred_notify(true);
-                return false;
+                return (false, replaced);
             }
             rt.notify_signal_changed(self.id);
-            rt.can_flush_immediately()
-        });
+            (rt.can_flush_immediately(), replaced)
+        }) else {
+            return;
+        };
+        drop(replaced);
 
         if should_flush {
             flush_pending_subscribers();
@@ -144,7 +156,12 @@ impl<T: 'static> Signal<T> {
     where
         T: Clone,
     {
-        RUNTIME.with(|rt| rt.borrow_mut().batch_depth += 1);
+        if RUNTIME
+            .try_with(|rt| rt.borrow_mut().batch_depth += 1)
+            .is_err()
+        {
+            return;
+        }
         let _batch_guard = runtime::BatchDepthGuard {
             flush_on_zero: true,
         };
@@ -161,21 +178,33 @@ impl<T: 'static> Signal<T> {
                 drop(guard);
             }
             UpdateAcquire::Cow(typed_rc) => {
-                let flag_guard = UpdatingFlagGuard(self.id);
+                let flag_guard = UpdatingFlagGuard {
+                    sig_id: self.id,
+                    prev_val: Some(Rc::clone(&typed_rc) as Rc<dyn Any>),
+                };
                 let mut cow_copy = (*typed_rc).clone();
                 drop(typed_rc);
                 f(&mut cow_copy);
                 drop(flag_guard);
-                RUNTIME.with(|rt| {
-                    let mut rt_mut = rt.borrow_mut();
-                    if rt_mut.is_signal_alive(self.id) {
-                        let slot = &mut rt_mut.signals[self.id.index as usize];
-                        if !slot.flags.is_overridden_during_update() {
-                            slot.value = Rc::new(cow_copy);
+                let prev_val = RUNTIME
+                    .try_with(|rt| {
+                        let mut rt_mut = rt.borrow_mut();
+                        if rt_mut.is_signal_alive(self.id) {
+                            let slot = &mut rt_mut.signals[self.id.index as usize];
+                            let prev = if !slot.flags.is_overridden_during_update() {
+                                Some(std::mem::replace(&mut slot.value, Rc::new(cow_copy)))
+                            } else {
+                                None
+                            };
+                            slot.flags.set_overridden_during_update(false);
+                            prev
+                        } else {
+                            None
                         }
-                        slot.flags.set_overridden_during_update(false);
-                    }
-                });
+                    })
+                    .ok()
+                    .flatten();
+                drop(prev_val);
             }
         }
         finish_signal_update(self.id);
@@ -198,29 +227,32 @@ impl<T: Default + 'static> Signal<T> {
 
     fn with_inner<R>(self, track: bool, f: impl FnOnce(&T) -> R) -> R {
         ensure_signal_up_to_date(self.id);
-        let fetched = RUNTIME.with(|rt| {
-            let mut rt = rt.borrow_mut();
-            if !rt.is_signal_alive(self.id) {
-                return None;
-            }
-            if track {
-                record_active_subscription(&mut rt, self.id);
-            }
-            let slot_idx = self.id.index as usize;
-            if rt.signals[slot_idx].flags.is_updating_in_place() {
-                return if rt.signals[slot_idx].flags.is_overridden_during_update() {
-                    Some((rt.signals[slot_idx].value.clone(), false))
-                } else {
-                    rt.initial_values
-                        .get(&self.id.index)
-                        .cloned()
-                        .map(|v| (v, false))
-                };
-            }
-            let slot = &mut rt.signals[slot_idx];
-            slot.borrow_depth += 1;
-            Some((slot.value.clone(), true))
-        });
+        let fetched = RUNTIME
+            .try_with(|rt| {
+                let mut rt = rt.borrow_mut();
+                if !rt.is_signal_alive(self.id) {
+                    return None;
+                }
+                if track {
+                    record_active_subscription(&mut rt, self.id);
+                }
+                let slot_idx = self.id.index as usize;
+                if rt.signals[slot_idx].flags.is_updating_in_place() {
+                    return if rt.signals[slot_idx].flags.is_overridden_during_update() {
+                        Some((rt.signals[slot_idx].value.clone(), false))
+                    } else {
+                        rt.initial_values
+                            .get(&self.id.index)
+                            .cloned()
+                            .map(|v| (v, false))
+                    };
+                }
+                let slot = &mut rt.signals[slot_idx];
+                slot.borrow_depth += 1;
+                Some((slot.value.clone(), true))
+            })
+            .ok()
+            .flatten();
 
         let Some((val_rc, is_live)) = fetched else {
             return f(&T::default());

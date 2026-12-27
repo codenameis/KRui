@@ -104,12 +104,13 @@ fn expand_component(
     let spec = struct_analyze::analyze_struct(&input, kind)?;
     let root = htmlx_parse::parse_htmlx(&htmlx_src, span, &spec)?;
     if kind == struct_analyze::ComponentKind::Widget
-        && (!spec.kebab_tag.contains('-') || htmlx_parse::is_standard_html_tag(&spec.kebab_tag))
+        && (!htmlx_parse::is_valid_custom_tag(&spec.kebab_tag)
+            || htmlx_parse::is_standard_html_tag(&spec.kebab_tag))
     {
         return Err(syn::Error::new(
             span,
             format!(
-                "`#[derive(Widget)]` name `{}` maps to `<{}>`, which must contain `-` and not collide with a standard HTML5 tag",
+                "`#[derive(Widget)]` name `{}` maps to `<{}>`, which must be a valid custom element tag containing `-` and not collide with a standard HTML5 tag",
                 spec.ident, spec.kebab_tag
             ),
         ));

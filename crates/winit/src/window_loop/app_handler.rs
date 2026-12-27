@@ -21,6 +21,10 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(feature = "gpu")]
+        {
+            self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::Idle;
+        }
         if let Some(arc_win) = self.window.clone() {
             self.ensure_presenter_for_window(&arc_win);
             arc_win.request_redraw();
@@ -45,15 +49,15 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
         let logical = phys_size.to_logical::<u32>(scale_factor);
         self.session.width = logical.width.max(1);
         self.session.height = logical.height.max(1);
-        if let Some(theme) = win.theme() {
-            self.session
-                .tree
-                .set_system_color_scheme(map_winit_theme(theme));
-        }
-        let _ = self
-            .session
-            .tree
-            .sync_viewport_and_media(self.session.width as f32, self.session.height as f32);
+        let theme_scheme = win.theme().map(map_winit_theme);
+        let (lw, lh) = (self.session.width as f32, self.session.height as f32);
+        let tree = &mut self.session.tree;
+        self.session.reactive_session.enter(|| {
+            if let Some(scheme) = theme_scheme {
+                tree.set_system_color_scheme(scheme);
+            }
+            let _ = tree.sync_viewport_and_media(lw, lh);
+        });
 
         let arc_win = Arc::new(win);
         let a11y_adapter =
@@ -82,10 +86,11 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.flush_pending_pointer_input();
-        let tick_effect = self.hooks.on_tick(&mut self.session);
+        let rs = self.session.reactive_session.clone();
+        let tick_effect = rs.enter(|| self.hooks.on_tick(&mut self.session));
         let tick_requested = tick_effect.is_some();
         self.apply_hook_effect(tick_effect);
-        let hook_cmd = self.hooks.take_window_command(&mut self.session);
+        let hook_cmd = rs.enter(|| self.hooks.take_window_command(&mut self.session));
         apply_window_command_to_host(self, event_loop, hook_cmd);
 
         let now = Instant::now();
@@ -102,9 +107,7 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
         let interval = self.cached_monitor_interval;
         if let Some((rw, rh)) = self.resize_coalescer.take_if_due(now, interval) {
             self.apply_resize(rw, rh);
-            if let Some(win) = &self.window {
-                win.request_redraw();
-            }
+            self.request_redraw_only();
         }
         self.update_idle_pacing(event_loop, tick_requested, now, interval);
     }
@@ -120,13 +123,15 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
                 apply_window_command_to_host(self, event_loop, cmd);
             }
             KruiWinitEvent::WakeUi => {
-                self.session.reactive_session.enter(|| {
+                let rs = self.session.reactive_session.clone();
+                rs.enter(|| {
                     let _ = krui_signals::poll_async_tasks();
+                    let _ = self.hooks.on_turn_flush(&mut self.session);
+                    drop(self.hooks.on_tick(&mut self.session));
                 });
-                let _ = self.hooks.on_turn_flush(&mut self.session);
-                let tick_effect = self.hooks.on_tick(&mut self.session);
-                self.apply_hook_effect(tick_effect);
-                self.sync_and_redraw();
+                if !self.is_occluded_or_zero_sized() {
+                    self.sync_and_redraw();
+                }
             }
             KruiWinitEvent::AccessKit(ak_event) => match ak_event.window_event {
                 accesskit_winit::WindowEvent::InitialTreeRequested => {
@@ -142,8 +147,8 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
                         .enter(|| tree.dispatch_a11y_action(req));
                     if handled {
                         self.drain_async_tasks_after_input();
-                        let tick_effect = self.hooks.on_tick(&mut self.session);
-                        self.apply_hook_effect(tick_effect);
+                        let rs = self.session.reactive_session.clone();
+                        drop(rs.enter(|| self.hooks.on_tick(&mut self.session)));
                         self.sync_and_redraw();
                     }
                 }
@@ -209,9 +214,11 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
                 self.handle_key_pressed(event)
             }
             WindowEvent::ThemeChanged(theme) => {
+                let scheme = map_winit_theme(theme);
+                let tree = &mut self.session.tree;
                 self.session
-                    .tree
-                    .set_system_color_scheme(map_winit_theme(theme));
+                    .reactive_session
+                    .enter(|| tree.set_system_color_scheme(scheme));
                 self.sync_and_redraw();
             }
             WindowEvent::RedrawRequested => self.handle_redraw(),

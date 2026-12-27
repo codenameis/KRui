@@ -14,8 +14,11 @@ type PtrPosMap = Rc<RefCell<HashMap<i32, (f32, f32)>>>;
 const DOUBLE_TAP_WINDOW_MS: f64 = 300.0;
 const DOUBLE_TAP_MAX_DIST_PX: f32 = 24.0;
 
+pub(crate) type TapState = (i32, i16, f64, f32, f32, u8);
+pub(crate) const INITIAL_TAP_STATE: TapState = (0_i32, -1_i16, f64::NEG_INFINITY, 0.0, 0.0, 0_u8);
+
 fn resolve_pointer_click_count(
-    last_tap: &Cell<(f64, f32, f32, u8)>,
+    last_tap: &Cell<TapState>,
     kind: DomEventKind,
     ev: &web_sys::PointerEvent,
 ) -> u8 {
@@ -23,15 +26,19 @@ fn resolve_pointer_click_count(
         return ev.detail().clamp(1, 255) as u8;
     }
     let detail = ev.detail();
+    let pid = ev.pointer_id();
+    let btn = ev.button();
     let now_ms = ev.time_stamp();
     let x = ev.client_x() as f32;
     let y = ev.client_y() as f32;
     let count = if detail >= 2 {
         detail.clamp(1, 255) as u8
     } else {
-        let (prev_ms, px, py, prev_cnt) = last_tap.get();
+        let (prev_pid, prev_btn, prev_ms, px, py, prev_cnt) = last_tap.get();
         let elapsed = now_ms - prev_ms;
-        if (0.0..=DOUBLE_TAP_WINDOW_MS).contains(&elapsed)
+        if prev_pid == pid
+            && prev_btn == btn
+            && (0.0..=DOUBLE_TAP_WINDOW_MS).contains(&elapsed)
             && (x - px).hypot(y - py) <= DOUBLE_TAP_MAX_DIST_PX
         {
             prev_cnt.saturating_add(1).max(2)
@@ -39,7 +46,7 @@ fn resolve_pointer_click_count(
             1
         }
     };
-    last_tap.set((now_ms, x, y, count));
+    last_tap.set((pid, btn, now_ms, x, y, count));
     count
 }
 
@@ -106,6 +113,8 @@ pub(super) fn attach_pointer(
     target: web_sys::EventTarget,
     kind: DomEventKind,
     cb: Rc<dyn Fn(PointerEvent)>,
+    positions: PtrPosMap,
+    last_tap: Rc<Cell<TapState>>,
 ) -> Option<RegisteredListener> {
     let event_name = match kind {
         DomEventKind::PointerDown => "pointerdown",
@@ -116,9 +125,8 @@ pub(super) fn attach_pointer(
     };
     let node_ref = node.clone();
     let cb_main = Rc::clone(&cb);
-    let positions: PtrPosMap = Rc::new(RefCell::new(HashMap::new()));
     let positions_main = Rc::clone(&positions);
-    let last_tap = Rc::new(Cell::new((f64::NEG_INFINITY, 0.0_f32, 0.0_f32, 0_u8)));
+    let last_tap_main = Rc::clone(&last_tap);
     let closure = Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
         if kind == DomEventKind::PointerDown {
             if let Some(el) = node_ref.dyn_ref::<web_sys::Element>() {
@@ -134,7 +142,7 @@ pub(super) fn attach_pointer(
             ev.prevent_default();
         }
         let dxy = update_pointer_delta(&positions_main, kind, &ev);
-        let click_count = resolve_pointer_click_count(&last_tap, kind, &ev);
+        let click_count = resolve_pointer_click_count(&last_tap_main, kind, &ev);
         cb_main(to_pointer_event_with_deltas(
             &node_ref,
             &ev,
@@ -143,7 +151,7 @@ pub(super) fn attach_pointer(
         ));
     }) as Box<dyn FnMut(web_sys::PointerEvent)>);
     drop(target.add_event_listener_with_callback(event_name, closure.as_ref().unchecked_ref()));
-    let extra_closures = attach_pointer_companion(node, &target, kind, cb, positions);
+    let extra_closures = attach_pointer_companion(node, &target, kind, cb, positions, last_tap);
     Some(RegisteredListener {
         id,
         target,
@@ -160,14 +168,15 @@ fn attach_pointer_companion(
     kind: DomEventKind,
     cb: Rc<dyn Fn(PointerEvent)>,
     positions: PtrPosMap,
+    last_tap: Rc<Cell<TapState>>,
 ) -> Vec<(&'static str, ListenerClosure)> {
     let mut extra = Vec::new();
     let node_ref = node.clone();
     if kind == DomEventKind::PointerMove {
         let pos_leave = positions;
         let leave_cb = Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
-            pos_leave.borrow_mut().remove(&ev.pointer_id());
             if ev.buttons() == 0 {
+                pos_leave.borrow_mut().remove(&ev.pointer_id());
                 let mut out = to_pointer_event_with_deltas(
                     &node_ref,
                     &ev,
@@ -191,6 +200,7 @@ fn attach_pointer_companion(
         let pos_cancel = positions;
         let cancel_cb = Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
             pos_cancel.borrow_mut().remove(&ev.pointer_id());
+            last_tap.set((0, -1, f64::NEG_INFINITY, 0.0, 0.0, 0));
             if let Some(el) = node_ref.dyn_ref::<web_sys::Element>() {
                 if el.has_pointer_capture(ev.pointer_id()) {
                     drop(el.release_pointer_capture(ev.pointer_id()));

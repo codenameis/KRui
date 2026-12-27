@@ -1,12 +1,13 @@
 //! Core retained node types (`NodeId`, `ElementNode`, `ViewFragment`, `ClickBinding`).
 
+mod flags;
 mod roles_and_cursor;
 
+pub(crate) use self::flags::NodeFlags;
 pub(crate) use self::roles_and_cursor::{is_node_text_selectable, resolve_tag_semantic_role};
 pub use self::roles_and_cursor::{
     ElementAttrs, ElementRoleFlags, FocusOrigin, HoveredCursorKind, ViewFragment,
 };
-use crate::view_tree::dom_components::NodeFlags;
 pub(crate) use crate::view_tree::grapheme::{
     byte_to_char_idx, char_to_byte_idx, delete_active_selection_in_node, next_grapheme_char_idx,
     prev_grapheme_char_idx, snap_char_to_grapheme_boundary, sync_node_text_context,

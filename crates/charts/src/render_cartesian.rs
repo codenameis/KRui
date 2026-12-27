@@ -2,7 +2,7 @@
 
 use crate::data::{SeriesData, XyColumns};
 use crate::decimate::{
-    decimate_xy_to_scratch, expand_monotone_cubic, expand_step_after, visible_index_range,
+    decimate_xy_to_scratch, expand_monotone_cubic, expand_step_after, visible_index_range_ordered,
 };
 use crate::ids::{CurveKind, StrokeColor};
 use crate::pane::{
@@ -98,13 +98,13 @@ pub fn render_cartesian_lines_and_bands(
     }
 }
 
-/// Resolves a [`StrokeColor`] to a renderer [`CanvasStrokePaint`].
-pub fn resolve_stroke_paint(
+pub(crate) fn resolve_stroke_paint_oriented(
     sc: &StrokeColor,
     palette_idx: usize,
     pane: &PaneRects,
     ax: &ResolvedAxisLayout,
     theme: &ChartTheme,
+    is_horizontal: bool,
 ) -> (CanvasStrokePaint, Color) {
     match sc {
         StrokeColor::ThemePalette(idx) => {
@@ -121,15 +121,38 @@ pub fn resolve_stroke_paint(
             above,
             below,
         } => {
-            let y_top = pane.plot.y;
-            let y_bot = pane.plot.y + pane.plot.height.max(1.0);
-            let y_split = ax.scale.to_px(*baseline, ax.y_range);
-            let t = ((y_split - y_top) / (y_bot - y_top)).clamp(0.001, 0.998);
-            let grad = CanvasGradient::linear(pane.plot.x, y_top, pane.plot.x, y_bot)
-                .with_stop(0.0, *above)
-                .with_stop(t, *above)
-                .with_stop((t + 0.0005).min(0.9995), *below)
-                .with_stop(1.0, *below);
+            if !baseline.is_finite() {
+                return (CanvasStrokePaint::Solid(*above), *above);
+            }
+            let grad = if is_horizontal {
+                let x_left = pane.plot.x;
+                let x_right = pane.plot.x + pane.plot.width.max(1.0);
+                let x_split = ax.scale.to_px(*baseline, ax.y_range);
+                let raw_t = (x_split - x_left) / (x_right - x_left);
+                if !raw_t.is_finite() {
+                    return (CanvasStrokePaint::Solid(*above), *above);
+                }
+                let t = raw_t.clamp(0.001, 0.998);
+                CanvasGradient::linear(x_left, pane.plot.y, x_right, pane.plot.y)
+                    .with_stop(0.0, *below)
+                    .with_stop(t, *below)
+                    .with_stop((t + 0.0005).min(0.9995), *above)
+                    .with_stop(1.0, *above)
+            } else {
+                let y_top = pane.plot.y;
+                let y_bot = pane.plot.y + pane.plot.height.max(1.0);
+                let y_split = ax.scale.to_px(*baseline, ax.y_range);
+                let raw_t = (y_split - y_top) / (y_bot - y_top);
+                if !raw_t.is_finite() {
+                    return (CanvasStrokePaint::Solid(*above), *above);
+                }
+                let t = raw_t.clamp(0.001, 0.998);
+                CanvasGradient::linear(pane.plot.x, y_top, pane.plot.x, y_bot)
+                    .with_stop(0.0, *above)
+                    .with_stop(t, *above)
+                    .with_stop((t + 0.0005).min(0.9995), *below)
+                    .with_stop(1.0, *below)
+            };
             (CanvasStrokePaint::Gradient(grad), *above)
         }
     }
@@ -148,7 +171,12 @@ fn draw_line_series(
         pane,
         axis: ax,
     } = target;
-    let vis = visible_index_range(cols.x(), layout.x_domain.min, layout.x_domain.max);
+    let vis = visible_index_range_ordered(
+        cols.x(),
+        cols.is_x_sorted_finite(),
+        layout.x_domain.min(),
+        layout.x_domain.max(),
+    );
     if vis.is_empty() {
         return;
     }
@@ -162,12 +190,8 @@ fn draw_line_series(
         scratch,
     );
     let horiz = layout.orientation.is_horizontal();
-    if horiz {
-        for p in &mut scratch.points {
-            *p = [p[1], p[0]];
-        }
-    }
-    let (paint, base_col) = resolve_stroke_paint(&style.color, spec.palette_index, pane, ax, theme);
+    let (paint, base_col) =
+        resolve_stroke_paint_oriented(&style.color, spec.palette_index, pane, ax, theme, horiz);
     apply_line_dash(ctx, style.dash);
     ctx.set_line_cap(CanvasLineCap::Round);
     ctx.set_line_join(CanvasLineJoin::Round);
@@ -177,18 +201,30 @@ fn draw_line_series(
         aux_points,
         ..
     } = scratch;
+    let mut lttb_buf = Vec::new();
     for &(s_i, e_i) in poly_runs.iter() {
         let raw = &points[s_i..e_i];
         if raw.len() < 2 {
             continue;
         }
-        let curve = if horiz {
-            CurveKind::Linear
+        let sampled = if style.lttb_threshold > 0 && raw.len() > style.lttb_threshold {
+            crate::decimate::decimate_lttb(raw, style.lttb_threshold.max(3), &mut lttb_buf);
+            lttb_buf.as_slice()
         } else {
-            style.curve
+            raw
         };
-        let pts = build_curve_points(raw, curve, aux_points);
+        let mut pts = build_curve_points(sampled, style.curve, aux_points);
+        if horiz {
+            for p in &mut pts {
+                *p = [p[1], p[0]];
+            }
+        }
         ctx.stroke_polyline(pts, style.width.max(0.5), paint.clone());
+    }
+    if horiz {
+        for p in &mut points[..] {
+            *p = [p[1], p[0]];
+        }
     }
     ctx.set_line_dash(&[]);
     emit_line_point_markers(ctx, &style.marker, base_col, (pane, horiz), theme, scratch);
@@ -207,7 +243,12 @@ fn draw_area_series(
         pane,
         axis: ax,
     } = target;
-    let vis = visible_index_range(cols.x(), layout.x_domain.min, layout.x_domain.max);
+    let vis = visible_index_range_ordered(
+        cols.x(),
+        cols.is_x_sorted_finite(),
+        layout.x_domain.min(),
+        layout.x_domain.max(),
+    );
     if vis.is_empty() {
         return;
     }
@@ -221,40 +262,55 @@ fn draw_area_series(
         scratch,
     );
     let horiz = layout.orientation.is_horizontal();
-    if horiz {
-        for p in &mut scratch.points {
-            *p = [p[1], p[0]];
-        }
-    }
-    let (paint, base_col) = resolve_stroke_paint(&style.color, spec.palette_index, pane, ax, theme);
-    let base_coord = if horiz {
-        ax.scale
-            .to_px(style.baseline, ax.y_range)
-            .clamp(pane.plot.x, pane.plot.x + pane.plot.width)
+    let (paint, base_col) =
+        resolve_stroke_paint_oriented(&style.color, spec.palette_index, pane, ax, theme, horiz);
+    let safe_base = if style.baseline.is_finite() {
+        style.baseline
     } else {
-        ax.scale
-            .to_px(style.baseline, ax.y_range)
-            .clamp(pane.plot.y, pane.plot.y + pane.plot.height)
+        0.0
     };
-    let runs: Vec<(usize, usize)> = scratch.poly_runs.clone();
-    for (s_i, e_i) in runs {
-        let raw = &scratch.points[s_i..e_i];
+    let raw_base_px = ax.scale.to_px(safe_base, ax.y_range);
+    let base_px = if raw_base_px.is_finite() {
+        raw_base_px
+    } else {
+        ax.y_range.end
+    };
+    let base_coord = if horiz {
+        base_px.clamp(pane.plot.x, pane.plot.x + pane.plot.width)
+    } else {
+        base_px.clamp(pane.plot.y, pane.plot.y + pane.plot.height)
+    };
+    let RenderScratch {
+        points,
+        poly_runs,
+        aux_points,
+        ..
+    } = scratch;
+    for &(s_i, e_i) in poly_runs.iter() {
+        let raw = &points[s_i..e_i];
         if raw.len() < 2 {
             continue;
         }
-        let curve = if horiz {
-            CurveKind::Linear
+        let expanded = build_curve_points_ref(raw, style.curve, aux_points);
+        let pts_owned;
+        let pts = if horiz {
+            pts_owned = expanded.iter().map(|p| [p[1], p[0]]).collect::<Vec<_>>();
+            pts_owned.as_slice()
         } else {
-            style.curve
+            expanded
         };
-        let pts = build_curve_points(raw, curve, &mut scratch.aux_points);
-        fill_area_run(ctx, &pts, horiz, base_coord, base_col, style.fill_alpha);
+        fill_area_run(ctx, pts, horiz, base_coord, base_col, style.fill_alpha);
         if style.stroke_width > 0.0 {
             apply_line_dash(ctx, style.dash);
             ctx.set_line_cap(CanvasLineCap::Round);
             ctx.set_line_join(CanvasLineJoin::Round);
-            ctx.stroke_polyline(pts, style.stroke_width, paint.clone());
+            ctx.stroke_polyline(pts.to_vec(), style.stroke_width, paint.clone());
             ctx.set_line_dash(&[]);
+        }
+    }
+    if horiz {
+        for p in &mut points[..] {
+            *p = [p[1], p[0]];
         }
     }
     emit_line_point_markers(ctx, &style.marker, base_col, (pane, horiz), theme, scratch);
@@ -272,7 +328,13 @@ fn fill_area_run(
     let bot_col = apply_color_alpha(base_col, 0.03);
     ctx.begin_path();
     if horiz {
-        let max_x = pts.iter().map(|p| p[0]).fold(base_coord, f32::max);
+        let lo = pts.iter().map(|p| p[0]).fold(base_coord, f32::min);
+        let hi = pts.iter().map(|p| p[0]).fold(base_coord, f32::max);
+        let far = if (hi - base_coord).abs() >= (base_coord - lo).abs() {
+            hi.max(base_coord + 2.0)
+        } else {
+            lo.min(base_coord - 2.0)
+        };
         ctx.move_to(base_coord, pts[0][1]);
         for p in pts {
             ctx.line_to(p[0], p[1]);
@@ -281,12 +343,18 @@ fn fill_area_run(
             ctx.line_to(base_coord, last[1]);
         }
         ctx.close_path();
-        let grad = CanvasGradient::linear(max_x, 0.0, base_coord.min(max_x - 2.0), 0.0)
+        let grad = CanvasGradient::linear(far, 0.0, base_coord, 0.0)
             .with_stop(0.0, top_col)
             .with_stop(1.0, bot_col);
         ctx.fill_path_gradient(grad);
     } else {
-        let top_y = pts.iter().map(|p| p[1]).fold(base_coord, f32::min);
+        let lo = pts.iter().map(|p| p[1]).fold(base_coord, f32::min);
+        let hi = pts.iter().map(|p| p[1]).fold(base_coord, f32::max);
+        let far = if (base_coord - lo).abs() >= (hi - base_coord).abs() {
+            lo.min(base_coord - 2.0)
+        } else {
+            hi.max(base_coord + 2.0)
+        };
         ctx.move_to(pts[0][0], base_coord);
         for p in pts {
             ctx.line_to(p[0], p[1]);
@@ -295,10 +363,28 @@ fn fill_area_run(
             ctx.line_to(last[0], base_coord);
         }
         ctx.close_path();
-        let grad = CanvasGradient::linear(0.0, top_y, 0.0, base_coord.max(top_y + 2.0))
+        let grad = CanvasGradient::linear(0.0, far, 0.0, base_coord)
             .with_stop(0.0, top_col)
             .with_stop(1.0, bot_col);
         ctx.fill_path_gradient(grad);
+    }
+}
+
+fn build_curve_points_ref<'a>(
+    raw: &'a [[f32; 2]],
+    curve: CurveKind,
+    aux: &'a mut Vec<[f32; 2]>,
+) -> &'a [[f32; 2]] {
+    match curve {
+        CurveKind::Linear => raw,
+        CurveKind::StepAfter => {
+            expand_step_after(raw, aux);
+            aux.as_slice()
+        }
+        CurveKind::MonotoneCubic => {
+            expand_monotone_cubic(raw, aux);
+            aux.as_slice()
+        }
     }
 }
 
@@ -307,17 +393,7 @@ fn build_curve_points(
     curve: CurveKind,
     aux: &mut Vec<[f32; 2]>,
 ) -> Vec<[f32; 2]> {
-    match curve {
-        CurveKind::Linear => raw.to_vec(),
-        CurveKind::StepAfter => {
-            expand_step_after(raw, aux);
-            aux.clone()
-        }
-        CurveKind::MonotoneCubic => {
-            expand_monotone_cubic(raw, aux);
-            aux.clone()
-        }
-    }
+    build_curve_points_ref(raw, curve, aux).to_vec()
 }
 
 mod markers_and_bands;

@@ -5,9 +5,9 @@
 
 use krui_winit::{
     compute_tray_aware_idle_control_flow, resolve_close_request_command, AnimationActivity,
-    AppIcon, AppIconError, CloseBehavior, InputFocusState, PreviewWatcherState, TrayClickButton,
-    TrayConfig, TrayEvent, TrayIdleState, TrayMenuItem, TrayWindowVisibility, WindowCommand,
-    WindowFocusState, WindowOptions, WindowSpec, MAX_ICON_DIMENSION,
+    AppIcon, AppIconError, CloseBehavior, InputFocusState, TrayClickButton, TrayConfig, TrayEvent,
+    TrayIdleState, TrayMenuItem, TrayWindowVisibility, WindowCommand, WindowFocusState,
+    WindowOptions, WindowSpec, MAX_ICON_DIMENSION,
 };
 use std::time::{Duration, Instant};
 use winit::event_loop::ControlFlow;
@@ -96,7 +96,6 @@ fn hidden_to_tray_window_enforces_zero_cpu_wait_control_flow() {
             input_focus: InputFocusState::Focused,
             window_focus: WindowFocusState::Focused,
             idle_since_input: Duration::from_millis(50),
-            preview_watcher: PreviewWatcherState::Active,
         },
         now,
     );
@@ -113,7 +112,6 @@ fn hidden_to_tray_window_enforces_zero_cpu_wait_control_flow() {
             input_focus: InputFocusState::Unfocused,
             window_focus: WindowFocusState::Focused,
             idle_since_input: Duration::from_secs(1),
-            preview_watcher: PreviewWatcherState::Inactive,
         },
         now,
     );

@@ -214,9 +214,9 @@ pub(super) fn compute_surrounding_delete_char_range(
 pub(crate) fn resolve_host_input_node_id(inner: &ViewTreeInner) -> Option<NodeId> {
     if let Some(target_nid) = inner.interaction.ime_target() {
         if let Some(node) = inner.node(target_nid) {
-            let has_pending_ime = inner.text_edit(target_nid).is_some_and(|e| {
-                !e.ime_state.preedit.is_empty() || e.ime_state.pending_blur_commit.is_some()
-            });
+            let has_pending_ime = inner
+                .text_edit(target_nid)
+                .is_some_and(|e| !e.ime_state.preedit.is_empty());
             if !node.is_disabled() && has_pending_ime && node.role.is_text_editable() {
                 return Some(target_nid);
             }

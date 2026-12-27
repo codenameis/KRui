@@ -120,7 +120,7 @@ struct FinishPaintFrameInput {
 }
 
 fn finish_node_paint_frame(
-    inner: &ViewTreeInner,
+    inner: &mut ViewTreeInner,
     input: FinishPaintFrameInput,
 ) -> Option<NodePaintFrame> {
     let FinishPaintFrameInput {
@@ -145,13 +145,16 @@ fn finish_node_paint_frame(
     } else {
         NodeClipScope::UnclippedWithChildren
     };
-    let (draw_rect, self_visible) = resolve_node_visibility(
+    let Some((draw_rect, self_visible)) = resolve_node_visibility(
         clip_scope,
         world_rect,
         clip.rect,
         effective_transform,
         &effective_paint,
-    )?;
+    ) else {
+        inner.dirty.record_culled_subtree();
+        return None;
+    };
     let radial_gradient = crate::view_tree::pointer_vars::resolve_radial_gradient_for_node(
         inner,
         node_id,

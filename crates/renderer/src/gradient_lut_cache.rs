@@ -2,14 +2,14 @@
 
 use crate::gpu_context::GpuContext;
 use krui_style::{rasterize_lut_rgba8, GradientStopsRef};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 const LUT_WIDTH: u32 = 256;
 const MAX_LUT_CACHE_ENTRIES: usize = 64;
 
 struct CachedGradientLut {
     key: u64,
-    _tex: wgpu::Texture,
+    tex: wgpu::Texture,
     aux_bg: Arc<wgpu::BindGroup>,
     last_tick: u64,
 }
@@ -18,10 +18,34 @@ struct CachedGradientLut {
 #[derive(Default)]
 pub(crate) struct GradientLutCache {
     entries: Vec<CachedGradientLut>,
+    deferred_destroy: Vec<(wgpu::Texture, Weak<wgpu::BindGroup>)>,
     tick: u64,
 }
 
+impl Drop for GradientLutCache {
+    fn drop(&mut self) {
+        for entry in self.entries.drain(..) {
+            entry.tex.destroy();
+        }
+        for (tex, _) in self.deferred_destroy.drain(..) {
+            tex.destroy();
+        }
+    }
+}
+
 impl GradientLutCache {
+    fn sweep_deferred(&mut self) {
+        let mut idx = 0;
+        while idx < self.deferred_destroy.len() {
+            if self.deferred_destroy[idx].1.strong_count() == 0 {
+                let (tex, _) = self.deferred_destroy.swap_remove(idx);
+                tex.destroy();
+            } else {
+                idx += 1;
+            }
+        }
+    }
+
     /// Returns a cached `aux_bgl` bind group for `(stops, max_pos)` or uploads a 256x1 LUT texture.
     pub(crate) fn get_or_upload(
         &mut self,
@@ -30,6 +54,7 @@ impl GradientLutCache {
         max_pos: f32,
     ) -> Arc<wgpu::BindGroup> {
         self.tick = self.tick.wrapping_add(1);
+        self.sweep_deferred();
         let span = max_pos.clamp(1e-4, 1.0);
         let key = stops.cache_key().wrapping_mul(0x0100_0000_01b3) ^ (span.to_bits() as u64);
         if let Some(pos) = self.entries.iter().position(|e| e.key == key) {
@@ -45,13 +70,20 @@ impl GradientLutCache {
                 .enumerate()
                 .min_by_key(|(_, e)| e.last_tick)
             {
-                self.entries.swap_remove(victim);
+                let evicted = self.entries.swap_remove(victim);
+                let weak = Arc::downgrade(&evicted.aux_bg);
+                drop(evicted.aux_bg);
+                if weak.strong_count() == 0 {
+                    evicted.tex.destroy();
+                } else {
+                    self.deferred_destroy.push((evicted.tex, weak));
+                }
             }
         }
         let ret = Arc::clone(&aux_bg);
         self.entries.push(CachedGradientLut {
             key,
-            _tex: tex,
+            tex,
             aux_bg,
             last_tick: self.tick,
         });

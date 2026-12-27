@@ -60,7 +60,7 @@ impl TranslateAxis {
     #[inline]
     fn is_zero(self) -> bool {
         match self {
-            Self::CalcExpr(expr) => expr.0 == 0,
+            Self::CalcExpr(expr) => expr.is_empty(),
             _ => {
                 let (px, pct) = self.as_px_pct().unwrap_or((0.0, 0.0));
                 px.abs() <= ZERO_AXIS_EPSILON && pct.abs() <= ZERO_AXIS_EPSILON
@@ -222,7 +222,7 @@ impl StandaloneTransform {
             .eval_affine2_at_rect(rect, (self.origin_x, self.origin_y))
             .unwrap_or_else(|| {
                 list.eval_mat4_at_rect(rect, (self.origin_x, self.origin_y))
-                    .to_affine2_projected()
+                    .to_affine2_projected_at(ox, oy)
             });
         let slot_af = if tf == Transform2D::IDENTITY {
             Affine2::IDENTITY

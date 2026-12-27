@@ -215,18 +215,22 @@ pub(crate) struct RecordCounters {
     pub clamped: usize,
     pub verts: usize,
     pub indices: usize,
+    pub bypass_budget: bool,
 }
 
 impl RecordCounters {
     pub fn try_reserve(&mut self, v: usize, i: usize, limits: &GpuResourceLimits) -> bool {
-        if self.verts + v > limits.max_vertices_per_frame
-            || self.indices + i > limits.max_indices_per_frame
+        if self.bypass_budget {
+            return true;
+        }
+        if self.verts.saturating_add(v) > limits.max_vertices_per_frame
+            || self.indices.saturating_add(i) > limits.max_indices_per_frame
         {
             self.clamped += 1;
             false
         } else {
-            self.verts += v;
-            self.indices += i;
+            self.verts = self.verts.saturating_add(v);
+            self.indices = self.indices.saturating_add(i);
             true
         }
     }

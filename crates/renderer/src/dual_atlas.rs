@@ -206,7 +206,8 @@ impl DualGlyphAtlas {
         } else {
             self.mask_dim
         };
-        if w == 0 || h == 0 || w + 4 > target_dim || h + 4 > target_dim {
+        if w == 0 || h == 0 || w > target_dim.saturating_sub(4) || h > target_dim.saturating_sub(4)
+        {
             return Err(AtlasPackError::InvalidOrOversized);
         }
         let key = if cache_key != 0 {

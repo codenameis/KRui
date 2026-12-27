@@ -1,81 +1,30 @@
 //! Fast-path direct vertex tessellation for batched 2D `<canvas>` chart primitives (`wgpu`).
 
+mod dash;
+use self::dash::split_dashed_polyline;
+
 use crate::tessellate::vertex::{apply_opacity, push_colored_quad, tx_scale, GpuVertex};
-use crate::tessellate_batch_aa::{aa_stroke_profile, emit_aa_phys_segment, emit_aa_polyline_run};
-use krui_core::{
-    BatchRect, BatchSegment, CanvasCommand, CanvasGradient, CanvasLineCap, CanvasStrokePaint,
+use crate::tessellate_batch_aa::{
+    aa_stroke_profile, emit_aa_phys_segment, emit_aa_polyline_run, emit_aa_polyline_run_caps,
+    EndCapKind,
 };
+use krui_core::{BatchRect, BatchSegment, CanvasGradient, CanvasLineCap, CanvasStrokePaint};
 use krui_style::Affine2;
 use lyon_tessellation::VertexBuffers;
 
-/// Tessellates batched canvas commands directly without `lyon` overhead; returns `true` if handled.
-pub(crate) fn tessellate_canvas_batch_cmd(
-    cmd: &CanvasCommand,
-    phys_tx: Affine2,
-    opacity: f32,
-    vp: (f32, f32),
+/// Fast-path tessellation for solid axis-aligned rectangles; returns `true` if handled.
+pub(crate) fn try_tessellate_solid_rect(
+    rect: (f32, f32, f32, f32),
+    radius: f32,
+    color: krui_style::Color,
+    env: BatchStrokeEnv,
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) -> bool {
-    match cmd {
-        CanvasCommand::FillRectsBatch { rects } => {
-            tessellate_fill_rects_batch(rects, phys_tx, opacity, vp, mesh);
-            true
-        }
-        CanvasCommand::StrokeSegmentsBatch {
-            segments,
-            line_width,
-            line_cap,
-        } => {
-            tessellate_segments_batch(
-                segments,
-                *line_width,
-                *line_cap,
-                BatchStrokeEnv {
-                    phys_tx,
-                    opacity,
-                    vp,
-                },
-                mesh,
-            );
-            true
-        }
-        CanvasCommand::StrokePolyline {
-            points,
-            line_width,
-            line_cap,
-            paint,
-            dash,
-            dash_offset,
-            ..
-        } => {
-            tessellate_polyline_stroke(
-                points,
-                (*line_width, *line_cap),
-                paint,
-                (dash, *dash_offset),
-                (phys_tx, opacity, vp),
-                mesh,
-            );
-            true
-        }
-        CanvasCommand::DrawMarkersBatch { shape, markers } => {
-            crate::tessellate_batch_markers::tessellate_markers_batch(
-                *shape, markers, phys_tx, opacity, vp, mesh,
-            );
-            true
-        }
-        CanvasCommand::FillRect {
-            x,
-            y,
-            w,
-            h,
-            radius,
-            color,
-        } if *radius <= 0.05 || (*radius * tx_scale(phys_tx)) <= 0.05 => {
-            emit_transformed_solid_rect((*x, *y, *w, *h), *color, phys_tx, opacity, vp, mesh);
-            true
-        }
-        _ => false,
+    if radius <= 0.05 || (radius * tx_scale(env.phys_tx)) <= 0.05 {
+        emit_transformed_solid_rect(rect, color, env.phys_tx, env.opacity, env.vp, mesh);
+        true
+    } else {
+        false
     }
 }
 
@@ -87,7 +36,11 @@ fn emit_transformed_solid_rect(
     vp: (f32, f32),
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
-    if w <= 0.0 || h <= 0.0 || color.a == 0 {
+    if !(x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite())
+        || w <= 0.0
+        || h <= 0.0
+        || color.a == 0
+    {
         return;
     }
     let col = apply_opacity(color, opacity);
@@ -98,6 +51,12 @@ fn emit_transformed_solid_rect(
     let p1 = phys_tx.transform_point(x + w, y);
     let p2 = phys_tx.transform_point(x + w, y + h);
     let p3 = phys_tx.transform_point(x, y + h);
+    if ![p0, p1, p2, p3]
+        .iter()
+        .all(|p| p.0.is_finite() && p.1.is_finite())
+    {
+        return;
+    }
     push_colored_quad(
         mesh,
         [[p0.0, p0.1], [p1.0, p1.1], [p2.0, p2.1], [p3.0, p3.1]],
@@ -106,26 +65,41 @@ fn emit_transformed_solid_rect(
     );
 }
 
-fn tessellate_fill_rects_batch(
+pub(crate) fn tessellate_fill_rects_batch(
     rects: &[BatchRect],
-    phys_tx: Affine2,
-    opacity: f32,
-    vp: (f32, f32),
+    env: BatchStrokeEnv,
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
     for r in rects {
-        emit_transformed_solid_rect((r.x, r.y, r.w, r.h), r.color, phys_tx, opacity, vp, mesh);
+        emit_transformed_solid_rect(
+            (r.x, r.y, r.w, r.h),
+            r.color,
+            env.phys_tx,
+            env.opacity,
+            env.vp,
+            mesh,
+        );
     }
 }
 
 #[derive(Clone, Copy)]
-struct BatchStrokeEnv {
-    phys_tx: Affine2,
-    opacity: f32,
-    vp: (f32, f32),
+pub(crate) struct BatchStrokeEnv {
+    pub(crate) phys_tx: Affine2,
+    pub(crate) opacity: f32,
+    pub(crate) vp: (f32, f32),
 }
 
-fn tessellate_segments_batch(
+impl BatchStrokeEnv {
+    pub(crate) const fn new(phys_tx: Affine2, opacity: f32, vp: (f32, f32)) -> Self {
+        Self {
+            phys_tx,
+            opacity,
+            vp,
+        }
+    }
+}
+
+pub(crate) fn tessellate_segments_batch(
     segments: &[BatchSegment],
     line_width: f32,
     line_cap: CanvasLineCap,
@@ -161,18 +135,18 @@ fn tessellate_segments_batch(
     }
 }
 
-fn tessellate_polyline_stroke(
+pub(crate) fn tessellate_polyline_stroke(
     points: &[[f32; 2]],
     (line_width, line_cap): (f32, CanvasLineCap),
     paint: &CanvasStrokePaint,
     (dash, dash_offset): (&[f32], f32),
-    (phys_tx, opacity, vp): (Affine2, f32, (f32, f32)),
+    env: BatchStrokeEnv,
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
     if points.len() < 2 {
         return;
     }
-    let scale = tx_scale(phys_tx);
+    let scale = tx_scale(env.phys_tx);
     let (core_half, feather, alpha_scale) = aa_stroke_profile(line_width, scale);
     let runs = if dash.is_empty() {
         vec![points.to_vec()]
@@ -186,9 +160,8 @@ fn tessellate_polyline_stroke(
             (core_half, feather, extend),
             paint,
             BatchStrokeEnv {
-                phys_tx,
-                opacity: opacity * alpha_scale,
-                vp,
+                opacity: env.opacity * alpha_scale,
+                ..env
             },
             mesh,
         );
@@ -244,9 +217,10 @@ fn emit_gradient_polyline_run(
         opacity: eff_opacity,
         vp,
     } = env;
-    let hard_split_t = find_hard_stop_t(grad);
+    let hard_splits = collect_hard_stop_ts(grad);
     let mut sub_pts: Vec<[f32; 2]> = Vec::with_capacity(run.len());
     let mut sub_cols: Vec<[f32; 4]> = Vec::with_capacity(run.len());
+    let mut is_first_subrun = true;
     let tp = |p: [f32; 2]| {
         let q = phys_tx.transform_point(p[0], p[1]);
         [q.0, q.1]
@@ -257,41 +231,100 @@ fn emit_gradient_polyline_run(
         eff_opacity,
     ));
 
+    let outer_cap = if extend {
+        EndCapKind::Square
+    } else {
+        EndCapKind::Butt
+    };
     let last_seg = run.len() - 2;
     for i in 0..=last_seg {
         let (a, b) = (run[i], run[i + 1]);
-        if let Some((t_split, ta, tb)) = hard_split_t.and_then(|ts| {
-            let ta = eval_linear_t(grad, a[0], a[1])?;
-            let tb = eval_linear_t(grad, b[0], b[1])?;
-            ((ta - ts) * (tb - ts) < 0.0 && (tb - ta).abs() > 1e-6).then_some((ts, ta, tb))
-        }) {
+        let crossings = collect_segment_crossings(grad, a, b, &hard_splits);
+        if crossings.is_empty() {
+            sub_pts.push(tp(b));
+            sub_cols.push(apply_opacity(grad.sample(b[0], b[1]), eff_opacity));
+            continue;
+        }
+        let (ta, tb) = crossings[0].1;
+        for (t_split, _) in crossings {
             let u = ((t_split - ta) / (tb - ta)).clamp(0.0, 1.0);
             let mid = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
-            let eps = 1e-4_f32;
             let pm = tp(mid);
             sub_pts.push(pm);
-            sub_cols.push(sample_grad_bias(grad, mid, ta, t_split - eps, eff_opacity));
-            emit_aa_polyline_run(mesh, &sub_pts, &sub_cols, (core_half, feather, extend), vp);
+            sub_cols.push(sample_grad_bias(grad, mid, ta, t_split, eff_opacity));
+            let s_cap = if is_first_subrun {
+                outer_cap
+            } else {
+                EndCapKind::Seam
+            };
+            emit_aa_polyline_run_caps(
+                mesh,
+                &sub_pts,
+                &sub_cols,
+                (core_half, feather, s_cap, EndCapKind::Seam),
+                vp,
+            );
+            is_first_subrun = false;
             sub_pts.clear();
             sub_cols.clear();
             sub_pts.push(pm);
-            sub_cols.push(sample_grad_bias(grad, mid, tb, t_split + eps, eff_opacity));
-            sub_pts.push(tp(b));
-            sub_cols.push(apply_opacity(grad.sample(b[0], b[1]), eff_opacity));
-        } else {
-            sub_pts.push(tp(b));
-            sub_cols.push(apply_opacity(grad.sample(b[0], b[1]), eff_opacity));
+            sub_cols.push(sample_grad_bias(grad, mid, tb, t_split, eff_opacity));
         }
+        sub_pts.push(tp(b));
+        sub_cols.push(apply_opacity(grad.sample(b[0], b[1]), eff_opacity));
     }
-    emit_aa_polyline_run(mesh, &sub_pts, &sub_cols, (core_half, feather, extend), vp);
+    let s_cap = if is_first_subrun {
+        outer_cap
+    } else {
+        EndCapKind::Seam
+    };
+    emit_aa_polyline_run_caps(
+        mesh,
+        &sub_pts,
+        &sub_cols,
+        (core_half, feather, s_cap, outer_cap),
+        vp,
+    );
 }
 
-fn find_hard_stop_t(grad: &CanvasGradient) -> Option<f32> {
-    let stops = grad.stops();
-    stops
+fn collect_segment_crossings(
+    grad: &CanvasGradient,
+    a: [f32; 2],
+    b: [f32; 2],
+    hard_splits: &[f32],
+) -> Vec<(f32, (f32, f32))> {
+    if hard_splits.is_empty() {
+        return Vec::new();
+    }
+    let (Some(ta), Some(tb)) = (
+        eval_linear_t(grad, a[0], a[1]),
+        eval_linear_t(grad, b[0], b[1]),
+    ) else {
+        return Vec::new();
+    };
+    if (tb - ta).abs() <= 1e-6 {
+        return Vec::new();
+    }
+    let mut hits: Vec<(f32, (f32, f32))> = hard_splits
+        .iter()
+        .copied()
+        .filter(|&ts| (ta - ts) * (tb - ts) < 0.0)
+        .map(|ts| (ts, (ta, tb)))
+        .collect();
+    if tb >= ta {
+        hits.sort_by(|x, y| x.0.total_cmp(&y.0));
+    } else {
+        hits.sort_by(|x, y| y.0.total_cmp(&x.0));
+    }
+    hits
+}
+
+fn collect_hard_stop_ts(grad: &CanvasGradient) -> Vec<f32> {
+    grad.stops()
         .windows(2)
-        .find(|w| (w[1].offset - w[0].offset).abs() <= 0.002 && w[0].color != w[1].color)
+        .filter(|w| (w[1].offset - w[0].offset).abs() <= 0.002 && w[0].color != w[1].color)
         .map(|w| 0.5 * (w[0].offset + w[1].offset))
+        .collect()
 }
 
 fn eval_linear_t(grad: &CanvasGradient, x: f32, y: f32) -> Option<f32> {
@@ -311,6 +344,18 @@ fn sample_grad_bias(
     eff_opacity: f32,
 ) -> [f32; 4] {
     let stops = grad.stops();
+    if let Some(pair) = stops.windows(2).find(|w| {
+        (w[1].offset - w[0].offset).abs() <= 0.002
+            && w[0].color != w[1].color
+            && (0.5 * (w[0].offset + w[1].offset) - split_t).abs() <= 0.002
+    }) {
+        let c = if side_t < split_t {
+            pair[0].color
+        } else {
+            pair[1].color
+        };
+        return apply_opacity(c, eff_opacity);
+    }
     let hit = if side_t <= split_t {
         stops
             .iter()
@@ -324,87 +369,6 @@ fn sample_grad_bias(
     };
     let c = hit.map_or_else(|| grad.sample(pt[0], pt[1]), |s| s.color);
     apply_opacity(c, eff_opacity)
-}
-
-fn split_dashed_polyline(points: &[[f32; 2]], dash: &[f32], offset: f32) -> Vec<Vec<[f32; 2]>> {
-    let valid_dash: Vec<f32> = dash
-        .iter()
-        .copied()
-        .map(|d| if d.is_finite() && d > 0.0 { d } else { 0.0 })
-        .collect();
-    let cycle: f32 = valid_dash.iter().copied().sum();
-    if !(cycle.is_finite() && cycle > 1e-4) {
-        return vec![points.to_vec()];
-    }
-    let mut out = Vec::new();
-    let mut cur: Vec<[f32; 2]> = Vec::new();
-    let mut dist_in_cycle = if offset.is_finite() {
-        offset.rem_euclid(cycle)
-    } else {
-        0.0
-    };
-    for seg in points.windows(2) {
-        advance_dashed_segment(
-            (seg[0], seg[1]),
-            (&valid_dash, cycle),
-            &mut dist_in_cycle,
-            &mut cur,
-            &mut out,
-        );
-    }
-    if cur.len() >= 2 {
-        out.push(cur);
-    }
-    out
-}
-
-fn dash_phase(dash: &[f32], mut dist: f32) -> (usize, bool, f32) {
-    for (i, &len) in dash.iter().enumerate() {
-        let seg_len = len.max(0.0);
-        if dist < seg_len || i + 1 == dash.len() {
-            return (i, i % 2 == 0, (seg_len - dist).max(1e-4));
-        }
-        dist -= seg_len;
-    }
-    (0, true, 1e6)
-}
-
-fn advance_dashed_segment(
-    (a, b): ([f32; 2], [f32; 2]),
-    (dash, cycle): (&[f32], f32),
-    dist_in_cycle: &mut f32,
-    cur: &mut Vec<[f32; 2]>,
-    out: &mut Vec<Vec<[f32; 2]>>,
-) {
-    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let seg_len = dx.hypot(dy);
-    if !(seg_len.is_finite() && seg_len > 1e-4) || !(cycle.is_finite() && cycle > 1e-4) {
-        return;
-    }
-    let mut t = 0.0_f32;
-    let mut steps = 0_usize;
-    while t < seg_len - 1e-4 && steps < 4096 {
-        steps += 1;
-        let (_idx, draw_on, rem) = dash_phase(dash, *dist_in_cycle);
-        let adv = (seg_len - t).min(rem);
-        let p0 = [a[0] + dx * (t / seg_len), a[1] + dy * (t / seg_len)];
-        let p1 = [
-            a[0] + dx * ((t + adv) / seg_len),
-            a[1] + dy * ((t + adv) / seg_len),
-        ];
-        if draw_on {
-            if cur.is_empty() {
-                cur.push(p0);
-            }
-            cur.push(p1);
-        } else if cur.len() >= 2 {
-            out.push(std::mem::take(cur));
-        } else {
-            cur.clear();
-        }
-        t += adv;
-        *dist_in_cycle = (*dist_in_cycle + adv) % cycle;
-    }
 }
 
 #[cfg(test)]
@@ -443,5 +407,10 @@ mod tests {
         let right = sample_grad_bias(&grad, [50.0, 0.0], 0.51, 0.5, 1.0);
         assert_eq!(left, [0.0, 1.0, 0.0, 1.0]);
         assert_eq!(right, [0.0, 0.0, 1.0, 1.0]);
+
+        let rev_right = sample_grad_bias(&grad, [50.0, 0.0], 0.6, 0.5, 1.0);
+        let rev_left = sample_grad_bias(&grad, [50.0, 0.0], 0.4, 0.5, 1.0);
+        assert_eq!(rev_right, right);
+        assert_eq!(rev_left, left);
     }
 }

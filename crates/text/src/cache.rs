@@ -64,8 +64,16 @@ pub(crate) const fn normalize_font_weight(weight: u16) -> u16 {
     }
 }
 
+pub(crate) fn sanitize_font_size(font_size: f32) -> f32 {
+    if font_size.is_finite() {
+        font_size.clamp(MIN_SHAPING_FONT_SIZE_PX.min(1.0), 2_048.0)
+    } else {
+        MIN_SHAPING_FONT_SIZE_PX
+    }
+}
+
 pub(crate) fn quantize_font_size(font_size: f32) -> u32 {
-    (font_size.max(MIN_SHAPING_FONT_SIZE_PX) * FONT_SIZE_QUANT_SCALE).round() as u32
+    (sanitize_font_size(font_size) * FONT_SIZE_QUANT_SCALE).round() as u32
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -75,8 +83,45 @@ pub(crate) enum QuantizedLineHeight {
     PxCenti(u32),
 }
 
-pub(crate) fn quantize_style_line_height(lh: LineHeight, font_size: f32) -> QuantizedLineHeight {
+pub(crate) fn sanitize_line_height(lh: LineHeight, font_size: f32) -> LineHeight {
+    let safe_fs = sanitize_font_size(font_size);
     match lh {
+        LineHeight::Normal => LineHeight::Normal,
+        LineHeight::Factor(f) if f.is_finite() && (safe_fs * f.max(0.0)).is_finite() => {
+            let scaled = f.max(0.0) * LINE_HEIGHT_QUANT_SCALE;
+            if scaled.is_finite() && scaled <= u32::MAX as f32 {
+                lh
+            } else {
+                LineHeight::Normal
+            }
+        }
+        LineHeight::Px(px) if px.is_finite() => {
+            let scaled = px.max(0.0) * FONT_SIZE_QUANT_SCALE;
+            if scaled.is_finite() && scaled <= u32::MAX as f32 {
+                lh
+            } else {
+                LineHeight::Normal
+            }
+        }
+        LineHeight::FontRelative {
+            em_factor,
+            px_offset,
+        } if em_factor.is_finite() && px_offset.is_finite() => {
+            let px = safe_fs * em_factor + px_offset;
+            let scaled = px.max(0.0) * FONT_SIZE_QUANT_SCALE;
+            if px.is_finite() && scaled.is_finite() && scaled <= u32::MAX as f32 {
+                lh
+            } else {
+                LineHeight::Normal
+            }
+        }
+        _ => LineHeight::Normal,
+    }
+}
+
+pub(crate) fn quantize_style_line_height(lh: LineHeight, font_size: f32) -> QuantizedLineHeight {
+    let safe_fs = sanitize_font_size(font_size);
+    match sanitize_line_height(lh, safe_fs) {
         LineHeight::Normal => QuantizedLineHeight::Normal,
         LineHeight::Factor(f) => {
             QuantizedLineHeight::FactorMilli((f.max(0.0) * LINE_HEIGHT_QUANT_SCALE).round() as u32)
@@ -88,8 +133,8 @@ pub(crate) fn quantize_style_line_height(lh: LineHeight, font_size: f32) -> Quan
             em_factor,
             px_offset,
         } => {
-            let px = (font_size.max(0.0) * em_factor + px_offset).max(0.0);
-            QuantizedLineHeight::PxCenti((px * FONT_SIZE_QUANT_SCALE).round() as u32)
+            let px = safe_fs * em_factor + px_offset;
+            QuantizedLineHeight::PxCenti((px.max(0.0) * FONT_SIZE_QUANT_SCALE).round() as u32)
         }
     }
 }
@@ -127,8 +172,13 @@ pub(crate) fn quantize_variations(vars: FontVariationList) -> QuantizedVariation
     let mut axes = [([0_u8; 4], 0_i32); MAX_FONT_VARIATIONS];
     let slice = vars.as_slice();
     let count = slice.len().min(MAX_FONT_VARIATIONS);
-    for i in 0..count {
-        axes[i] = (slice[i].tag, (slice[i].value * 100.0).round() as i32);
+    for (dst, src) in axes.iter_mut().zip(slice.iter()) {
+        let val = if src.value.is_finite() {
+            (src.value.clamp(-10_000.0, 10_000.0) * 100.0).round() as i32
+        } else {
+            0
+        };
+        *dst = (src.tag, val);
     }
     QuantizedVariations {
         axes,
@@ -136,12 +186,28 @@ pub(crate) fn quantize_variations(vars: FontVariationList) -> QuantizedVariation
     }
 }
 
+pub(crate) const MAX_LAYOUT_WIDTH_PX: f32 = 16_777_216.0;
+
+pub(crate) fn sanitize_max_width(max_width: Option<f32>) -> Option<f32> {
+    max_width
+        .filter(|w| w.is_finite())
+        .map(|w| w.clamp(0.0, MAX_LAYOUT_WIDTH_PX))
+}
+
 pub(crate) fn quantize_max_width(max_width: Option<f32>) -> Option<u32> {
-    max_width.map(|w| (w.max(1.0) * MAX_WIDTH_QUANT_SCALE).round() as u32)
+    sanitize_max_width(max_width).map(|w| (w * MAX_WIDTH_QUANT_SCALE).round() as u32)
+}
+
+pub(crate) fn sanitize_scale(scale_factor: f32) -> f32 {
+    if scale_factor.is_finite() {
+        scale_factor.clamp(0.25, 8.0)
+    } else {
+        1.0
+    }
 }
 
 pub(crate) fn quantize_scale(scale_factor: f32) -> u32 {
-    (scale_factor.clamp(1.0, 4.0) * SCALE_FACTOR_QUANT_SCALE).round() as u32
+    (sanitize_scale(scale_factor) * SCALE_FACTOR_QUANT_SCALE).round() as u32
 }
 
 pub(crate) fn quantize_letter_spacing(px: f32) -> i32 {
@@ -432,5 +498,34 @@ mod tests {
         assert_eq!(s_fields.hash_single(text), hash_value(&s_owned));
         assert!(s_fields.matches_key(text, &s_owned));
         assert!(!s_fields.matches_key("Other", &s_owned));
+    }
+
+    #[test]
+    fn font_size_and_scale_quantizers_match_layout_bounds() {
+        assert_ne!(quantize_font_size(4.0), quantize_font_size(8.0));
+        assert_eq!(sanitize_font_size(4.0), 4.0);
+        assert_eq!(sanitize_font_size(f32::NAN), MIN_SHAPING_FONT_SIZE_PX);
+        assert_ne!(quantize_scale(0.5), quantize_scale(1.0));
+        assert_ne!(quantize_scale(6.0), quantize_scale(4.0));
+        assert_eq!(sanitize_scale(0.5), 0.5);
+        assert_eq!(sanitize_scale(6.0), 6.0);
+        assert_eq!(sanitize_scale(f32::INFINITY), 1.0);
+        assert_eq!(quantize_scale(f32::NAN), quantize_scale(1.0));
+        assert_eq!(
+            quantize_font_size(f32::INFINITY),
+            quantize_font_size(MIN_SHAPING_FONT_SIZE_PX)
+        );
+        assert_eq!(quantize_max_width(Some(f32::NAN)), None);
+        assert_eq!(quantize_max_width(Some(f32::INFINITY)), None);
+        assert_eq!(quantize_max_width(Some(f32::NEG_INFINITY)), None);
+    }
+
+    #[test]
+    fn max_width_quantizer_separates_zero_from_one_and_clamps_upper_bound() {
+        assert_ne!(quantize_max_width(Some(0.0)), quantize_max_width(Some(1.0)));
+        assert_eq!(
+            quantize_max_width(Some(1e20)),
+            quantize_max_width(Some(MAX_LAYOUT_WIDTH_PX))
+        );
     }
 }

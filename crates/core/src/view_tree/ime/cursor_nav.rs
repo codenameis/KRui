@@ -2,11 +2,11 @@
 //! `Ctrl` word navigation/deletion, Undo/Redo stack execution, and `<input>` kind/scroll inspection.
 
 use crate::view_tree::controls::step_focused_control;
-use crate::view_tree::dom_components::NodeEditBorrow;
 use crate::view_tree::grapheme::{
     next_grapheme_char_idx, next_word_char_idx, prev_grapheme_char_idx, prev_word_char_idx,
     snap_char_to_grapheme_boundary,
 };
+use crate::view_tree::ime::text_edit::NodeEditBorrow;
 use crate::view_tree::ViewTree;
 use krui_a11y::SemanticRole;
 

@@ -17,6 +17,9 @@ pub(super) struct PreparedSlotPatch {
     pub(super) vid: NodeId,
     pub(super) old_start: usize,
     pub(super) old_patch_len: usize,
+    pub(super) old_self_len: usize,
+    pub(super) old_subtree_len: usize,
+    pub(super) is_self_only: bool,
     pub(super) new_self_len: usize,
     pub(super) new_subtree_len: usize,
     pub(super) patched: Vec<DrawPrimitive>,
@@ -44,7 +47,11 @@ fn frame_allows_slot_patch(
     let now_sc = creates_stacking_context(
         node,
         &frame.effective_paint,
-        StackingNodeRole::for_child(slot.env.parent_is_flex_or_grid),
+        if node.parent.is_none() {
+            StackingNodeRole::RootOrTopLayer
+        } else {
+            StackingNodeRole::for_child(slot.env.parent_is_flex_or_grid)
+        },
     );
     if now_sc != slot.mode.is_sc()
         || node_needs_group_opacity(inner, frame)
@@ -194,6 +201,9 @@ fn prepare_self_slot_patch(
         vid,
         old_start: slot.start,
         old_patch_len: slot.len,
+        old_self_len: slot.len,
+        old_subtree_len: slot.subtree_len,
+        is_self_only: slot.mode.self_only(),
         new_self_len: new_len,
         new_subtree_len,
         patched: std::mem::take(&mut scratch.primitives),
@@ -261,6 +271,9 @@ fn prepare_aff2_subtree_patch(
         vid,
         old_start: slot.start,
         old_patch_len: slot.subtree_len,
+        old_self_len: slot.len,
+        old_subtree_len: slot.subtree_len,
+        is_self_only: false,
         new_self_len,
         new_subtree_len: total_len,
         patched: std::mem::take(&mut scratch.primitives),
@@ -297,6 +310,7 @@ pub(super) fn commit_fast_patch_entries(
     let mut shift = 0_isize;
     let mut splices = Vec::new();
     let mut updated = Vec::with_capacity(staged.len());
+    let mut meta = Vec::with_capacity(staged.len());
     for mut entry in staged {
         let cur_start = entry.old_start.saturating_add_signed(shift);
         let new_len = entry.patched.len();
@@ -316,6 +330,12 @@ pub(super) fn commit_fast_patch_entries(
             shift += new_len as isize - entry.old_patch_len as isize;
             splices.push((entry.old_start, entry.old_patch_len, new_len));
         }
+        meta.push((
+            entry.old_start,
+            entry.old_self_len,
+            entry.old_subtree_len,
+            entry.is_self_only,
+        ));
         updated.push(SlotPatchCommit {
             vid: entry.vid,
             new_start: cur_start,
@@ -329,6 +349,23 @@ pub(super) fn commit_fast_patch_entries(
             node.set_subtree_paint_dirty(false);
         }
         inner.dirty.remove_cached_node(entry.vid);
+    }
+    if !splices.is_empty() {
+        for (commit, &(orig_start, orig_self_len, orig_subtree_len, is_self_only)) in
+            updated.iter_mut().zip(meta.iter())
+        {
+            if is_self_only && commit.invalidated_child_span.is_none() {
+                let mut child_delta = 0_isize;
+                for &(s_start, s_old_len, s_new_len) in &splices {
+                    if s_start >= orig_start + orig_self_len
+                        && s_start + s_old_len <= orig_start + orig_subtree_len
+                    {
+                        child_delta += s_new_len as isize - s_old_len as isize;
+                    }
+                }
+                commit.new_subtree_len = commit.new_subtree_len.saturating_add_signed(child_delta);
+            }
+        }
     }
     inner
         .dirty

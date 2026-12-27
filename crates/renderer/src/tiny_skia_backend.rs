@@ -34,6 +34,7 @@ use krui_layout::LayoutRect;
 use krui_style::Affine2;
 use krui_style::Color;
 use tiny_skia_clip_cache::ClipMaskCache;
+use tiny_skia_glyphs::SkiaGlyphCache;
 use tiny_skia_images::SkiaImageCache;
 use tiny_skia_layer_bounds::acquire_pooled_layer_pixmap;
 use tiny_skia_shadow_cache::ShadowPatchCache;
@@ -46,6 +47,7 @@ pub struct TinySkiaRenderer {
     mask_cache: ClipMaskCache,
     shadow_cache: ShadowPatchCache,
     image_cache: SkiaImageCache,
+    glyph_cache: SkiaGlyphCache,
     layer_pool: Vec<(tiny_skia::Pixmap, Option<[u32; 4]>)>,
     limits: GpuResourceLimits,
     has_rendered: bool,
@@ -65,6 +67,7 @@ impl TinySkiaRenderer {
             mask_cache: ClipMaskCache::default(),
             shadow_cache: ShadowPatchCache::default(),
             image_cache: SkiaImageCache::default(),
+            glyph_cache: SkiaGlyphCache::default(),
             layer_pool: Vec::new(),
             limits,
             has_rendered: false,
@@ -104,6 +107,7 @@ impl TinySkiaRenderer {
         self.mask_cache.clear();
         self.shadow_cache.clear();
         self.image_cache.clear();
+        self.glyph_cache.clear();
         if self.layer_pool.len() > 1 {
             self.layer_pool.drain(1..);
         }
@@ -138,6 +142,7 @@ struct SkiaRenderCaches<'a> {
     mask: &'a mut ClipMaskCache,
     shadow: &'a mut ShadowPatchCache,
     image: &'a mut SkiaImageCache,
+    glyph: &'a mut SkiaGlyphCache,
 }
 
 mod scene_dispatch;

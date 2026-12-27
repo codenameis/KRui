@@ -334,7 +334,7 @@ fn password_input_masks_editing_state_and_double_click_selects_all() {
         "double-click on password field must select entire field instead of leaking word bounds"
     );
 
-    tree.dispatch_pointer_move(80.0, 16.0);
+    tree.dispatch_pointer_drag(80.0, 16.0);
     let drag_state = tree
         .focused_editing_state()
         .expect("editing state during password word drag");

@@ -133,6 +133,9 @@ impl InteractionState {
         if self.selecting_node == Some(id) {
             self.selecting_node = None;
         }
+        if self.ime_target == Some(id) {
+            self.ime_target = None;
+        }
         self.pointer_focus.release_node(id);
     }
 
@@ -141,18 +144,26 @@ impl InteractionState {
         self.selecting_node = None;
     }
 
-    pub(crate) fn cancel_pointer_interactions(&mut self) -> bool {
-        let changed = self.pointer_focus.pointer_capture.take().is_some()
-            || self.pointer_focus.aux_button_capture.take().is_some()
-            || self.pressed_node.take().is_some()
-            || self.hovered_node.take().is_some()
-            || self.selecting_node.take().is_some()
-            || self.scrollbar_drag.take().is_some()
+    pub(crate) fn cancel_pointer_interactions(
+        &mut self,
+    ) -> (Option<NodeId>, Option<NodeId>, Option<NodeId>, bool) {
+        let cap = self.pointer_focus.pointer_capture.take();
+        let aux = self.pointer_focus.aux_button_capture.take();
+        let pressed = self.pressed_node.take();
+        let hovered = self.hovered_node.take();
+        let selecting = self.selecting_node.take();
+        let scrollbar = self.scrollbar_drag.take();
+        let changed = cap.is_some()
+            || aux.is_some()
+            || pressed.is_some()
+            || hovered.is_some()
+            || selecting.is_some()
+            || scrollbar.is_some()
             || self.pointer_focus.pointer_inside_captured;
         self.pointer_focus.held_buttons = 0;
         self.pointer_focus.pointer_inside_captured = false;
         self.pointer_focus.selection_granularity = SelectionGranularity::Char;
-        changed
+        (cap, hovered, pressed, changed)
     }
 
     pub(crate) fn clear_on_window_blur(&mut self) -> (Option<NodeId>, bool) {

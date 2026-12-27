@@ -15,7 +15,7 @@ pub(crate) fn sync_stylo_children_for_container(
     inner: &mut ViewTreeInner,
     container: Option<NodeId>,
 ) {
-    let (stylo_parent, child_ids, text_child) = match container {
+    let (stylo_parent, stylo_children) = match container {
         Some(pid) => {
             let Some(pnode) = inner.node(pid) else {
                 return;
@@ -27,19 +27,20 @@ pub(crate) fn sync_stylo_children_for_container(
             let Some(ps) = pnode.stylo_node else {
                 return;
             };
-            (ps, pnode.children.clone(), pnode.text_stylo_node)
+            let mut out = Vec::with_capacity(pnode.children.len() + 1);
+            if let Some(tid) = pnode.text_stylo_node {
+                out.push(tid);
+            }
+            collect_stylo_children_flat(inner, &pnode.children, &mut out);
+            (ps, out)
         }
-        None => (
-            inner.style.stylo_body_root(),
-            inner.dom.roots().to_vec(),
-            None,
-        ),
+        None => {
+            let roots = inner.dom.roots();
+            let mut out = Vec::with_capacity(roots.len());
+            collect_stylo_children_flat(inner, roots, &mut out);
+            (inner.style.stylo_body_root(), out)
+        }
     };
-    let mut stylo_children = Vec::with_capacity(child_ids.len() + 1);
-    if let Some(tid) = text_child {
-        stylo_children.push(tid);
-    }
-    collect_stylo_children_flat(inner, &child_ids, &mut stylo_children);
     inner
         .style
         .stylo_mut()
@@ -62,8 +63,7 @@ fn collect_stylo_children_flat(
             continue;
         }
         if cn.is_anchor() {
-            let nested = cn.children.clone();
-            collect_stylo_children_flat(inner, &nested, out);
+            collect_stylo_children_flat(inner, &cn.children, out);
         } else if let Some(cs) = cn.stylo_node {
             out.push(cs);
         }
@@ -143,6 +143,7 @@ pub(crate) fn sync_node_attrs_to_stylo(inner: &mut ViewTreeInner, node_id: NodeI
         .map(|e| {
             e.attrs
                 .iter()
+                .filter(|(k, _)| k != "style")
                 .map(|(k, v)| ElementAttr {
                     name: k.clone(),
                     value: v.clone(),
@@ -245,4 +246,83 @@ pub(crate) fn flush_pending_restyle(inner: &mut ViewTreeInner) {
     if sync_kf_fonts {
         sync_keyframes_and_fonts(inner);
     }
+}
+
+pub(crate) fn reapply_node_style_from_stylo(
+    inner: &mut ViewTreeInner,
+    vid: NodeId,
+    relayout: bool,
+) {
+    let Some(sid) = inner
+        .node(vid)
+        .filter(|n| n.alive())
+        .and_then(|n| n.stylo_node)
+    else {
+        return;
+    };
+    let dmg = if relayout {
+        StyleDamage::Relayout
+    } else {
+        StyleDamage::Repaint
+    };
+    let flags = RestylePassFlags {
+        is_bulk: false,
+        has_size_containers: inner.style.stylo().has_size_containers(),
+    };
+    apply_stylo_node_damage(inner, vid, sid, dmg, flags);
+    if relayout
+        && !inner.dom.sparse().layout_slot_nodes.contains(&vid)
+        && !inner
+            .dom
+            .sparse()
+            .active_layout_transitions
+            .contains_key(&vid)
+        && !inner.style.has_tier2_keyframe_node(vid)
+    {
+        if let Some((tn, lay)) = inner
+            .node(vid)
+            .and_then(|n| n.taffy_node.map(|t| (t, n.style.layout)))
+        {
+            crate::view_tree::semantics::set_effective_taffy_layout(inner, vid, tn, lay);
+            inner.layout_engine.mark_dirty(tn);
+            inner.mark_node_structure_dirty(vid);
+        }
+    }
+}
+
+pub(super) fn finish_replace_author_stylesheets(inner: &mut ViewTreeInner) {
+    let cv_nodes = inner.style.content_visibility().tracked_nodes();
+    for vid in cv_nodes {
+        if let Some(tn) = inner
+            .node(vid)
+            .filter(|n| n.alive())
+            .and_then(|n| n.taffy_node)
+        {
+            inner
+                .layout_engine
+                .set_content_visibility_skip(tn, false, (None, None));
+            inner.layout_engine.mark_dirty(tn);
+        }
+    }
+    inner.style.content_visibility_mut().clear();
+    inner.dom.clear_transitions();
+    inner.dirty.clear_paint_slots();
+    let (vw, vh) = inner.style.last_viewport();
+    let _ = sync_viewport_and_flush_restyle(inner, vw, vh);
+    if inner.style.stylo().has_container_queries()
+        || inner.style.stylo().has_size_containers()
+        || inner.style.has_content_visibility_auto()
+    {
+        let taffy_nodes: Vec<_> = inner
+            .dom
+            .nodes()
+            .iter()
+            .filter(|n| n.alive())
+            .filter_map(|n| n.taffy_node)
+            .collect();
+        for tn in taffy_nodes {
+            inner.layout_engine.mark_dirty(tn);
+        }
+    }
+    inner.mark_dirty();
 }

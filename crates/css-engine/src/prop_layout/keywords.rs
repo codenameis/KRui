@@ -1,9 +1,9 @@
 //! Keyword parsers and contain-intrinsic value decoders for `prop_layout`.
 
-use super::grid::split_top_level_ws;
 use crate::atoms::AtomPool;
 use crate::calc_expr::{parse_length_px, parse_number_expr, CalcEvalCtx};
 use crate::computed_style::ComputedNodeStyle;
+use crate::css_split::split_top_level_ws;
 use krui_style::{
     AlignItems, ContainIntrinsicAxis, ContainIntrinsicSize, ContentVisibility, DisplayMode,
     JustifyContent, ObjectFit, OverflowMode, PositionMode,
@@ -100,10 +100,15 @@ pub(super) fn parse_aspect_ratio(v: &str, ctx: CalcEvalCtx) -> Option<Option<f32
     if v.eq_ignore_ascii_case("auto") {
         return Some(None);
     }
-    if let Some((w_s, h_s)) = v.split_once('/') {
-        let w = parse_number_expr(w_s, ctx).filter(|n| *n > 0.0)?;
-        let h = parse_number_expr(h_s, ctx).filter(|n| *n > 0.0)?;
-        return Some(Some(w / h));
+    let slash_parts = crate::css_split::split_top_level_slash(v);
+    if slash_parts.len() == 2 {
+        let w = parse_number_expr(slash_parts[0], ctx).filter(|n| *n > 0.0)?;
+        let h = parse_number_expr(slash_parts[1], ctx).filter(|n| *n > 0.0)?;
+        let ratio = w / h;
+        return ratio.is_finite().then_some(Some(ratio));
+    }
+    if slash_parts.len() > 2 {
+        return None;
     }
     parse_number_expr(v, ctx).filter(|n| *n > 0.0).map(Some)
 }
@@ -145,14 +150,41 @@ pub(super) fn parse_container_name(
     atoms: &mut AtomPool,
     style: &mut ComputedNodeStyle,
 ) -> bool {
-    style.container.names.clear();
-    if v.eq_ignore_ascii_case("none") {
+    let mut parser = cssparser::Parser::new(v);
+    let mut names = Vec::new();
+    while !parser.is_exhausted() {
+        let Ok(cssparser::Token::Ident(ident)) = parser.next() else {
+            return false;
+        };
+        let lo = ident.to_ascii_lowercase();
+        if matches!(
+            lo.as_str(),
+            "initial"
+                | "inherit"
+                | "unset"
+                | "revert"
+                | "revert-layer"
+                | "default"
+                | "and"
+                | "or"
+                | "not"
+        ) {
+            return false;
+        }
+        names.push(ident.as_ref().to_owned());
+    }
+    if names.is_empty() {
+        return false;
+    }
+    if names.len() == 1 && names[0].eq_ignore_ascii_case("none") {
+        style.container.names.clear();
         return true;
     }
-    for part in v.split_whitespace() {
-        style.container.names.push(atoms.intern(part));
+    if names.iter().any(|n| n.eq_ignore_ascii_case("none")) {
+        return false;
     }
-    !style.container.names.is_empty()
+    style.container.names = names.into_iter().map(|p| atoms.intern(&p)).collect();
+    true
 }
 
 pub(super) fn parse_content_visibility(v: &str) -> Option<ContentVisibility> {

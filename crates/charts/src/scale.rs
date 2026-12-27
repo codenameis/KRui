@@ -5,10 +5,8 @@ use crate::ids::ScaleKind;
 /// Closed numeric interval `[min, max]` along an axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Domain {
-    /// Lower bound.
-    pub min: f64,
-    /// Upper bound.
-    pub max: f64,
+    min: f64,
+    max: f64,
 }
 
 impl Default for Domain {
@@ -18,6 +16,18 @@ impl Default for Domain {
 }
 
 impl Domain {
+    /// Lower bound.
+    #[inline]
+    pub const fn min(self) -> f64 {
+        self.min
+    }
+
+    /// Upper bound.
+    #[inline]
+    pub const fn max(self) -> f64 {
+        self.max
+    }
+
     /// Constructs a domain ensuring finite, non-degenerate bounds (`max > min`).
     pub fn normalized(min: f64, max: f64) -> Self {
         if !min.is_finite() || !max.is_finite() {
@@ -35,17 +45,28 @@ impl Domain {
         }
     }
 
-    /// Domain width `max - min`.
+    /// Domain width `max - min` (saturates to `f64::MAX` on extreme finite bounds).
     pub fn span(self) -> f64 {
-        (self.max - self.min).max(1e-12)
+        let diff = self.max - self.min;
+        if diff.is_finite() {
+            diff.max(1e-12)
+        } else {
+            f64::MAX
+        }
     }
 
     /// Adds symmetrical fractional padding (`pad_frac = 0.06` adds 6% top and bottom).
     pub fn padded(self, pad_frac: f64) -> Self {
+        if !pad_frac.is_finite() {
+            return self;
+        }
         let pad = self.span() * pad_frac.max(0.0);
-        Self {
-            min: self.min - pad,
-            max: self.max + pad,
+        let lo = self.min - pad;
+        let hi = self.max + pad;
+        if lo.is_finite() && hi.is_finite() {
+            Self { min: lo, max: hi }
+        } else {
+            self
         }
     }
 }
@@ -103,8 +124,18 @@ impl Scale {
 
     /// Projects a domain/raw value to a logical pixel position inside `range`.
     pub fn to_px(self, raw_value: f64, range: PixelRange) -> f32 {
+        if !raw_value.is_finite() {
+            return f32::NAN;
+        }
         let t = match self {
-            Self::Linear(d) => (raw_value - d.min) / d.span(),
+            Self::Linear(d) => {
+                let diff = d.max - d.min;
+                if diff.is_finite() {
+                    (raw_value - d.min) / diff.max(1e-12)
+                } else {
+                    (raw_value * 0.5 - d.min * 0.5) / (d.max * 0.5 - d.min * 0.5).max(1e-12)
+                }
+            }
             Self::Log(d) => {
                 let lo = d.min.max(1e-9).log10();
                 let hi = d.max.max(d.min * 1.000_001).log10();
@@ -121,6 +152,9 @@ impl Scale {
 
     /// Inverts a logical pixel coordinate back into a data-space value.
     pub fn from_px(self, px: f32, range: PixelRange) -> f64 {
+        if !px.is_finite() {
+            return f64::NAN;
+        }
         let span_px = range.span();
         let t = if span_px.abs() <= 1e-5 {
             0.0
@@ -181,7 +215,7 @@ pub fn generate_ticks(domain: Domain, kind: ScaleKind, max_ticks: usize) -> Vec<
         let mut out = Vec::new();
         let lo_exp = norm.min.max(1e-6).log10().floor() as i32;
         let hi_exp = norm.max.max(1e-5).log10().ceil() as i32;
-        for e in lo_exp..=hi_exp.min(lo_exp + 12) {
+        for e in lo_exp..=hi_exp.min(lo_exp.saturating_add(12)) {
             let v = 10.0_f64.powi(e);
             if v >= norm.min * 0.99 && v <= norm.max * 1.01 {
                 out.push(v);
@@ -192,15 +226,25 @@ pub fn generate_ticks(domain: Domain, kind: ScaleKind, max_ticks: usize) -> Vec<
         }
     }
     let step = nice_tick_step(norm, max_ticks);
-    let start_idx = (norm.min / step).ceil() as i64;
-    let end_idx = (norm.max / step).floor() as i64;
     let mut out = Vec::new();
-    for idx in start_idx..=end_idx.min(start_idx + 24) {
-        let v = (idx as f64) * step;
-        if v.abs() < step * 1e-6 {
-            out.push(0.0);
-        } else {
-            out.push(v);
+    if step.is_finite() && step > 0.0 {
+        let raw_start = (norm.min / step).ceil();
+        let raw_end = (norm.max / step).floor();
+        if raw_start.is_finite()
+            && raw_end.is_finite()
+            && raw_start.abs() <= 4.0e15
+            && raw_end.abs() <= 4.0e15
+        {
+            let start_idx = raw_start as i64;
+            let end_idx = raw_end as i64;
+            for idx in start_idx..=end_idx.min(start_idx.saturating_add(24)) {
+                let v = (idx as f64) * step;
+                if v.abs() < step * 1e-6 {
+                    out.push(0.0);
+                } else {
+                    out.push(v);
+                }
+            }
         }
     }
     if out.is_empty() {
@@ -212,11 +256,26 @@ pub fn generate_ticks(domain: Domain, kind: ScaleKind, max_ticks: usize) -> Vec<
 
 /// Formats a numeric tick value cleanly for axis/crosshair labels.
 pub fn format_tick_value(val: f64, step: f64, kind: ScaleKind) -> String {
+    format_tick_value_with_suffix(val, step, kind, "")
+}
+
+pub(crate) fn format_tick_value_with_suffix(
+    val: f64,
+    step: f64,
+    kind: ScaleKind,
+    custom_suffix: &str,
+) -> String {
     if !val.is_finite() {
         return "—".to_string();
     }
     let abs = val.abs();
-    let suffix = if kind == ScaleKind::Percent { "%" } else { "" };
+    let suffix = if !custom_suffix.is_empty() {
+        custom_suffix
+    } else if kind == ScaleKind::Percent {
+        "%"
+    } else {
+        ""
+    };
     if abs >= 1_000_000_000.0 && step >= 10_000_000.0 {
         return format!("{:.2}B{suffix}", val / 1_000_000_000.0);
     }

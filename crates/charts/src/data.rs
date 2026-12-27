@@ -4,12 +4,31 @@ use crate::ids::SeriesId;
 use crate::scale::Domain;
 use krui_style::Color;
 
+pub(crate) fn is_monotonic_finite(xs: &[f64]) -> bool {
+    xs.first().is_none_or(|v| v.is_finite())
+        && xs
+            .windows(2)
+            .all(|w| w[0].is_finite() && w[1].is_finite() && w[0] <= w[1])
+}
+
 /// High-density 2-column `(x, y)` buffer backed by contiguous parallel `Vec<f64>` storage.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct XyColumns {
     x: Vec<f64>,
     y: Vec<f64>,
+    is_sorted_finite: bool,
     revision: u64,
+}
+
+impl Default for XyColumns {
+    fn default() -> Self {
+        Self {
+            x: Vec::new(),
+            y: Vec::new(),
+            is_sorted_finite: true,
+            revision: 0,
+        }
+    }
 }
 
 impl XyColumns {
@@ -18,11 +37,19 @@ impl XyColumns {
         let len = x.len().min(y.len());
         x.truncate(len);
         y.truncate(len);
-        Self { x, y, revision: 1 }
+        let is_sorted_finite = is_monotonic_finite(&x);
+        Self {
+            x,
+            y,
+            is_sorted_finite,
+            revision: 1,
+        }
     }
 
     /// Appends a single `(x, y)` sample in-place without cloning existing rows.
     pub fn append(&mut self, x: f64, y: f64) {
+        self.is_sorted_finite =
+            self.is_sorted_finite && x.is_finite() && self.x.last().is_none_or(|&prev| prev <= x);
         self.x.push(x);
         self.y.push(y);
         self.revision = self.revision.wrapping_add(1);
@@ -33,8 +60,17 @@ impl XyColumns {
         let mut trimmed = trim_to_max(&mut self.x, max_len);
         trimmed |= trim_to_max(&mut self.y, max_len);
         if trimmed {
+            if !self.is_sorted_finite {
+                self.is_sorted_finite = is_monotonic_finite(&self.x);
+            }
             self.revision = self.revision.wrapping_add(1);
         }
+    }
+
+    /// Returns `true` when every stored X value is finite and sorted non-decreasing.
+    #[inline]
+    pub fn is_x_sorted_finite(&self) -> bool {
+        self.is_sorted_finite
     }
 
     /// Updates the final point in-place (ideal for live tick streaming on the latest bar).
@@ -81,25 +117,10 @@ impl XyColumns {
     }
 }
 
+mod heatmap_radar;
 mod ohlc_band;
+pub use self::heatmap_radar::{HeatmapGrid, RadarData};
 pub use self::ohlc_band::{BandColumns, OhlcColumns};
-
-/// Row-major matrix grid for heatmap series.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct HeatmapGrid {
-    /// Column labels (X axis).
-    pub x_labels: Vec<String>,
-    /// Row labels (Y axis).
-    pub y_labels: Vec<String>,
-    /// Row-major cell values (`row * cols + col`).
-    pub values: Vec<f64>,
-    /// Row count.
-    pub rows: usize,
-    /// Column count.
-    pub cols: usize,
-    /// Revision counter.
-    pub revision: u64,
-}
 
 /// Single category slice for Pie / Donut charts.
 #[derive(Clone, Debug, PartialEq)]
@@ -112,15 +133,16 @@ pub struct PieSlice {
     pub color: Option<Color>,
 }
 
-/// Multi-axis polygon data for Radar / Spider charts.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct RadarData {
-    /// Shared dimension labels around the perimeter.
-    pub axes: Vec<String>,
-    /// Numeric values aligned with `axes`.
-    pub values: Vec<f64>,
-    /// Optional explicit normalization ceiling (defaults to max across visible radar series).
-    pub max_value: Option<f64>,
+impl PieSlice {
+    /// Returns `value` when finite and positive, otherwise `0.0`.
+    #[inline]
+    pub(crate) fn finite_positive_value(&self) -> f64 {
+        if self.value.is_finite() && self.value > 0.0 {
+            self.value
+        } else {
+            0.0
+        }
+    }
 }
 
 /// Closed heterogeneous series storage enum (zero heap boxing / trait objects).
@@ -147,9 +169,9 @@ impl SeriesData {
             Self::Xy(c) => c.len(),
             Self::Ohlc(c) => c.len(),
             Self::Band(c) => c.len(),
-            Self::Heatmap(g) => g.values.len(),
+            Self::Heatmap(g) => g.values().len(),
             Self::Pie(s) => s.len(),
-            Self::Radar(r) => r.values.len(),
+            Self::Radar(r) => r.values().len(),
         }
     }
 
@@ -162,16 +184,34 @@ impl SeriesData {
 /// Flat SoA dataset store indexed directly by [`SeriesId`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChartDataset {
-    /// Contiguous series data slots aligned with `SeriesId(index)`.
-    pub series: Vec<SeriesData>,
-    /// Global dataset revision incremented on structural edits or live ticks.
-    pub revision: u64,
+    series: Vec<SeriesData>,
+    revision: u64,
 }
 
 impl ChartDataset {
     /// Creates an empty dataset.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Read-only slice of all stored series aligned with `SeriesId(index)`.
+    pub fn series(&self) -> &[SeriesData] {
+        &self.series
+    }
+
+    /// Number of stored series.
+    pub fn len(&self) -> usize {
+        self.series.len()
+    }
+
+    /// Returns `true` when no series have been pushed.
+    pub fn is_empty(&self) -> bool {
+        self.series.is_empty()
+    }
+
+    /// Monotonically incremented global revision counter.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Inserts `data` and returns its [`SeriesId`].

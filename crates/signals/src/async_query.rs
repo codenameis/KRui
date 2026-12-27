@@ -17,7 +17,7 @@ use crate::async_backbone::spawn_cancellable_oneshot;
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
 use crate::async_backbone::BoxedAsyncFuture as LocalFut;
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
-use crate::async_local::{spawn_cancellable_local, LocalActiveSlot};
+use crate::async_local::{spawn_cancellable_local_with_abort, LocalActiveSlot};
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
 use std::cell::Cell;
 
@@ -285,6 +285,9 @@ impl<T: 'static, E: 'static> AsyncQuery<T, E> {
             }
         });
 
+        if !ctrl.slot.is_live_generation(gen) || !is_scope_alive(owner_scope) {
+            return;
+        }
         self.dispatch_future(ctrl, gen, ids, fut);
     }
 
@@ -301,6 +304,9 @@ impl<T: 'static, E: 'static> AsyncQuery<T, E> {
     {
         let slot_done = ctrl.slot.clone();
         let slot_abort = ctrl.slot.clone();
+        if !ctrl.slot.is_live_generation(gen) || !is_scope_alive(ctrl.slot.owner_scope()) {
+            return;
+        }
         spawn_cancellable_oneshot(
             ctrl.slot.clone(),
             gen,
@@ -319,13 +325,17 @@ impl<T: 'static, E: 'static> AsyncQuery<T, E> {
         fut: LocalFut<Result<T, E>>,
     ) {
         let slot_done = ctrl.slot.clone();
-        spawn_cancellable_local(
+        let slot_abort = ctrl.slot.clone();
+        if !ctrl.slot.is_live_generation(gen) || !is_scope_alive(ctrl.slot.owner_scope()) {
+            return;
+        }
+        spawn_cancellable_local_with_abort(
             ctrl.slot.clone(),
             gen,
             fut,
-            &ctrl.local_active,
-            &ctrl.poller_registered,
+            (&ctrl.local_active, &ctrl.poller_registered),
             move |res| commit_query_result(&slot_done, gen, ids, res),
+            move || commit_query_abort(&slot_abort, gen, ids),
         );
     }
 }
@@ -363,7 +373,6 @@ fn commit_query_result<T: 'static, E: 'static>(
     });
 }
 
-#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 fn commit_query_abort(slot: &AsyncControlSlot, gen: u64, ids: QuerySignalIds) {
     let Some(owner_scope) = slot.finish_if_live(gen) else {
         return;

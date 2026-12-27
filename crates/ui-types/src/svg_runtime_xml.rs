@@ -38,9 +38,15 @@ pub(crate) fn skip_ws_comments_pis(src: &str, cursor: &mut usize) -> Result<(), 
             *cursor += 2 + end + 2;
             continue;
         }
+        if let Some(after_cdata) = rest.strip_prefix("<![CDATA[") {
+            let end = after_cdata
+                .find("]]>")
+                .ok_or_else(|| "unclosed CDATA section in SVG".to_string())?;
+            *cursor += 9 + end + 3;
+            continue;
+        }
         if rest.starts_with("<!") {
-            let end = rest
-                .find('>')
+            let end = find_xml_decl_end(rest)
                 .ok_or_else(|| "unclosed XML declaration in SVG".to_string())?;
             *cursor += end + 1;
             continue;
@@ -50,9 +56,30 @@ pub(crate) fn skip_ws_comments_pis(src: &str, cursor: &mut usize) -> Result<(), 
     Ok(())
 }
 
+fn find_xml_decl_end(rest: &str) -> Option<usize> {
+    let mut bracket_depth = 0_u32;
+    let mut in_quote: Option<char> = None;
+    for (idx, ch) in rest.char_indices() {
+        if let Some(q) = in_quote {
+            if ch == q {
+                in_quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => in_quote = Some(ch),
+            '[' => bracket_depth += 1,
+            ']' => bracket_depth = bracket_depth.saturating_sub(1),
+            '>' if bracket_depth == 0 => return Some(idx),
+            _ => {}
+        }
+    }
+    None
+}
+
 pub(crate) fn parse_open_tag(src: &str, cursor: &mut usize) -> Result<OpenTag, String> {
-    *cursor += 1;
-    let rest = &src[*cursor..];
+    let mut pos = *cursor + 1;
+    let rest = &src[pos..];
     let name_len = rest
         .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
         .unwrap_or(rest.len());
@@ -60,16 +87,17 @@ pub(crate) fn parse_open_tag(src: &str, cursor: &mut usize) -> Result<OpenTag, S
         return Err("empty SVG XML tag name".to_string());
     }
     let tag = rest[..name_len].to_string();
-    *cursor += name_len;
-    let attrs = parse_tag_attrs(src, cursor)?;
-    let self_closing = src[*cursor..].starts_with('/');
+    pos += name_len;
+    let attrs = parse_tag_attrs(src, &mut pos)?;
+    let self_closing = src[pos..].starts_with('/');
     if self_closing {
-        *cursor += 1;
+        pos += 1;
     }
-    if !src[*cursor..].starts_with('>') {
+    if !src[pos..].starts_with('>') {
         return Err(format!("unclosed `<{tag}>` tag in SVG"));
     }
-    *cursor += 1;
+    pos += 1;
+    *cursor = pos;
     Ok(OpenTag {
         tag,
         attrs,
@@ -142,6 +170,7 @@ pub(crate) fn skip_until_closing_tag(src: &str, cursor: &mut usize, tag: &str, d
         *cursor = src.len();
         return;
     }
+    let raw_text_mode = tag.eq_ignore_ascii_case("script") || tag.eq_ignore_ascii_case("style");
     let needle_close = format!("</{tag}");
     let needle_open = format!("<{tag}");
     let close_bytes = needle_close.as_bytes();
@@ -152,14 +181,14 @@ pub(crate) fn skip_until_closing_tag(src: &str, cursor: &mut usize, tag: &str, d
             break;
         };
         let rest_bytes = rest.as_bytes();
-        if rest_bytes.starts_with(b"<!--") {
+        if !raw_text_mode && rest_bytes.starts_with(b"<!--") {
             match rest[4..].find("-->") {
                 Some(rel) => *cursor += 4 + rel + 3,
                 None => *cursor = src.len(),
             }
             continue;
         }
-        if rest_bytes.starts_with(b"<![CDATA[") {
+        if !raw_text_mode && rest_bytes.starts_with(b"<![CDATA[") {
             match rest[9..].find("]]>") {
                 Some(rel) => *cursor += 9 + rel + 3,
                 None => *cursor = src.len(),
@@ -179,7 +208,8 @@ pub(crate) fn skip_until_closing_tag(src: &str, cursor: &mut usize, tag: &str, d
             }
             continue;
         }
-        if rest_bytes.len() > open_bytes.len()
+        if !raw_text_mode
+            && rest_bytes.len() > open_bytes.len()
             && rest_bytes[..open_bytes.len()].eq_ignore_ascii_case(open_bytes)
             && rest_bytes
                 .get(open_bytes.len())
@@ -192,6 +222,60 @@ pub(crate) fn skip_until_closing_tag(src: &str, cursor: &mut usize, tag: &str, d
                 continue;
             }
         }
+        if !raw_text_mode
+            && rest_bytes.len() > 1
+            && rest_bytes[0] == b'<'
+            && (rest_bytes[1].is_ascii_alphabetic()
+                || rest_bytes[1] == b'_'
+                || rest_bytes[1] == b':')
+        {
+            skip_quoted_open_tag(src, cursor);
+            continue;
+        }
         *cursor += rest.chars().next().map_or(1, char::len_utf8);
+    }
+}
+
+fn skip_quoted_open_tag(src: &str, cursor: &mut usize) {
+    let bytes = src.as_bytes();
+    let mut i = *cursor;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+        } else if b == b'"' || b == b'\'' {
+            quote = Some(b);
+        } else if b == b'>' {
+            *cursor = i + 1;
+            return;
+        }
+        i += 1;
+    }
+    *cursor = bytes.len();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xml_scanner_handles_doctype_cdata_atomic_cursor_and_raw_script() {
+        let doc = "<!DOCTYPE svg [ <!ENTITY x \">\"> ]><![CDATA[<bad/>]]><svg>";
+        let mut c = 0;
+        skip_ws_comments_pis(doc, &mut c).expect("skip doctype and cdata");
+        assert_eq!(&doc[c..], "<svg>");
+
+        let broken = "<rect x=\"unterminated";
+        let mut bc = 0;
+        assert!(parse_open_tag(broken, &mut bc).is_err());
+        assert_eq!(bc, 0);
+
+        let script = "let s = \"<!--\";</script><path/>";
+        let mut sc = 0;
+        skip_until_closing_tag(script, &mut sc, "script", 0);
+        assert_eq!(&script[sc..], "<path/>");
     }
 }

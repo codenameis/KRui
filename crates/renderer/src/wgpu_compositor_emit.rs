@@ -1,12 +1,17 @@
 //! Primitive emission helpers (`StyledBox`, `TextGlyphs`, `CanvasBatch`) for `WgpuFrameResources`.
 
-use crate::blur_pass::{plan_dual_kawase_steps, DualKawasePlanRequest};
+mod layer_ops;
+pub(crate) use self::layer_ops::WgpuPrimBudgetState;
+use self::layer_ops::{
+    active_offscreen_tid, flush_remaining_layers, handle_layer_op, has_stacked_gradients,
+    plan_box_backdrop_blur_in_segment, step_layer_op_budgeted, styled_box_quad_count,
+    LayerRecordState,
+};
 use crate::sdf_instance::{BoxInstanceSpec, SdfQuadInstance};
 use crate::wgpu_compositor::frame_resources::{
-    accumulate_active_layer_bounds, ActiveLayer, AuxBinding, EncoderSegment, LayerSlotKind,
-    RecordCounters, RecordEnv, SegmentOp, WgpuFrameResources,
+    accumulate_active_layer_bounds, ActiveLayer, AuxBinding, LayerSlotKind, RecordCounters,
+    RecordEnv, WgpuFrameResources,
 };
-use crate::wgpu_compositor_wave4::pop_layer_into_parent;
 use krui_core::DrawPrimitive;
 use krui_style::BoxShadow;
 
@@ -22,6 +27,36 @@ struct PrimRecordCtx<'a, 'b> {
 }
 
 impl WgpuFrameResources {
+    fn record_non_layer_prim(
+        &mut self,
+        prim: &DrawPrimitive,
+        layers: &mut LayerRecordState,
+        env: &RecordEnv<'_>,
+        initialized: &mut [bool],
+        counters: &mut RecordCounters,
+    ) {
+        let mut start_cursors = (
+            self.segment.lean_instances.len(),
+            self.segment.effects_instances.len(),
+            self.segment.canvas_verts.len(),
+        );
+        let active_tid = active_offscreen_tid(&layers.stack);
+        self.record_draw_primitive(
+            prim,
+            &mut PrimRecordCtx {
+                active_tid,
+                inline_opacity: layers.inline_opacity,
+                env,
+                initialized,
+                counters,
+                free_layers: &mut layers.free_layers,
+                layer_stack: &mut layers.stack,
+                start_cursors: &mut start_cursors,
+            },
+        );
+        accumulate_active_layer_bounds(&mut layers.stack, &self.segment, start_cursors, env);
+    }
+
     pub(crate) fn record_primitives(
         &mut self,
         primitives: &[DrawPrimitive],
@@ -35,34 +70,62 @@ impl WgpuFrameResources {
             inline_opacity: 1.0_f32,
         };
         for prim in primitives {
-            if handle_layer_op(&mut self.segment, prim, &mut layers, env, initialized) {
+            if !handle_layer_op(
+                &mut self.segment,
+                prim,
+                &mut layers,
+                env,
+                (initialized, counters),
+            ) {
+                self.record_non_layer_prim(prim, &mut layers, env, initialized, counters);
+            }
+        }
+        flush_remaining_layers(&mut self.segment, &mut layers, env, (initialized, counters));
+    }
+
+    pub(crate) fn record_damaged_primitives(
+        &mut self,
+        primitives: &[(Option<usize>, DrawPrimitive)],
+        budget: &mut (&mut [WgpuPrimBudgetState], &mut usize),
+        env: &RecordEnv<'_>,
+        initialized: &mut [bool],
+        counters: &mut RecordCounters,
+    ) {
+        let mut layers = LayerRecordState {
+            stack: Vec::new(),
+            free_layers: (0..self.layer_pool.layers.len()).rev().collect(),
+            inline_opacity: 1.0_f32,
+        };
+        for (orig_idx, prim) in primitives {
+            if step_layer_op_budgeted(
+                &mut self.segment,
+                (*orig_idx, prim),
+                budget,
+                &mut layers,
+                env,
+                (initialized, counters),
+            ) {
                 continue;
             }
-            let mut start_cursors = (
-                self.segment.lean_instances.len(),
-                self.segment.effects_instances.len(),
-                self.segment.canvas_verts.len(),
-            );
-            let active_tid = active_offscreen_tid(&layers.stack);
-            self.record_draw_primitive(
-                prim,
-                &mut PrimRecordCtx {
-                    active_tid,
-                    inline_opacity: layers.inline_opacity,
-                    env,
-                    initialized,
-                    counters,
-                    free_layers: &mut layers.free_layers,
-                    layer_stack: &mut layers.stack,
-                    start_cursors: &mut start_cursors,
-                },
-            );
-            accumulate_active_layer_bounds(&mut layers.stack, &self.segment, start_cursors, env);
+            let state = orig_idx.map(|i| budget.0[i]);
+            if state == Some(WgpuPrimBudgetState::Clamped) {
+                continue;
+            }
+            let prev_bypass = counters.bypass_budget;
+            let (vb, cb) = (counters.verts, counters.clamped);
+            counters.bypass_budget |= state == Some(WgpuPrimBudgetState::Charged);
+            self.record_non_layer_prim(prim, &mut layers, env, initialized, counters);
+            counters.bypass_budget = prev_bypass;
+            if let (Some(idx), Some(WgpuPrimBudgetState::Unseen)) = (*orig_idx, state) {
+                if counters.clamped > cb && counters.verts == vb {
+                    budget.0[idx] = WgpuPrimBudgetState::Clamped;
+                } else {
+                    budget.0[idx] = WgpuPrimBudgetState::Charged;
+                    *budget.1 += 1;
+                }
+            }
         }
-        while let Some(popped) = layers.stack.pop() {
-            let parent_tid = active_offscreen_tid(&layers.stack);
-            pop_layer_into_parent(&mut self.segment, &popped, parent_tid, env, initialized);
-        }
+        flush_remaining_layers(&mut self.segment, &mut layers, env, (initialized, counters));
     }
 
     fn record_draw_primitive(&mut self, prim: &DrawPrimitive, ctx: &mut PrimRecordCtx<'_, '_>) {
@@ -91,7 +154,7 @@ impl WgpuFrameResources {
                     clip_radius: *clip_radius,
                     clip_radii: *clip_radii,
                     transform: *transform,
-                    opacity: *opacity * ctx.inline_opacity,
+                    opacity: crate::radii::clamp01_finite(*opacity) * ctx.inline_opacity,
                     background_color: *background_color,
                     background_gradient: *background_gradient,
                     radial_gradient: *radial_gradient,
@@ -101,14 +164,25 @@ impl WgpuFrameResources {
                     border_radius: *border_radius,
                     corner_radii: *corner_radii,
                 };
-                if ctx.counters.try_reserve(4, 6, &ctx.env.limits) {
-                    self.emit_styled_box_ops(
-                        ctx.active_tid,
-                        &spec,
-                        (*box_shadow, *backdrop_blur_px),
-                        ctx.env,
-                        ctx.initialized,
-                    );
+                let quads = styled_box_quad_count(&spec, *box_shadow, *backdrop_blur_px);
+                if ctx
+                    .counters
+                    .try_reserve(4 * quads, 6 * quads, &ctx.env.limits)
+                {
+                    if spec.opacity < 0.999
+                        && has_stacked_gradients(&spec)
+                        && !ctx.free_layers.is_empty()
+                    {
+                        self.emit_styled_box_grouped(&spec, (*box_shadow, *backdrop_blur_px), ctx);
+                    } else {
+                        self.emit_styled_box_ops(
+                            ctx.active_tid,
+                            &spec,
+                            (*box_shadow, *backdrop_blur_px),
+                            ctx.env,
+                            ctx.initialized,
+                        );
+                    }
                 }
             }
             DrawPrimitive::TextGlyphs { .. } => self.record_text_glyphs_prim(prim, ctx),
@@ -143,7 +217,7 @@ impl WgpuFrameResources {
                     radii: *clip_radii,
                 },
                 transform: *transform,
-                opacity: *opacity * ctx.inline_opacity,
+                opacity: crate::radii::clamp01_finite(*opacity) * ctx.inline_opacity,
                 color: *color,
                 glyphs,
             },
@@ -180,7 +254,7 @@ impl WgpuFrameResources {
                     radii: *clip_radii,
                 },
                 transform: *transform,
-                opacity: *opacity * ctx.inline_opacity,
+                opacity: crate::radii::clamp01_finite(*opacity) * ctx.inline_opacity,
                 commands,
             },
             ctx.env,
@@ -216,7 +290,7 @@ impl WgpuFrameResources {
                     radii: *clip_radii,
                 },
                 transform: *transform,
-                opacity: *opacity * ctx.inline_opacity,
+                opacity: crate::radii::clamp01_finite(*opacity) * ctx.inline_opacity,
                 border_radius: *border_radius,
                 source,
             },
@@ -226,7 +300,7 @@ impl WgpuFrameResources {
         );
     }
 
-    pub(crate) fn emit_styled_box_ops(
+    fn emit_outer_shadow_and_blur(
         &mut self,
         target_id: usize,
         spec: &BoxInstanceSpec,
@@ -256,6 +330,84 @@ impl WgpuFrameResources {
                 AuxBinding::BlurredHalfB,
             );
         }
+    }
+
+    fn emit_styled_box_grouped(
+        &mut self,
+        spec: &BoxInstanceSpec,
+        fx: (Option<BoxShadow>, f32),
+        ctx: &mut PrimRecordCtx<'_, '_>,
+    ) {
+        let target_id = ctx.active_tid;
+        self.emit_outer_shadow_and_blur(target_id, spec, fx, ctx.env, ctx.initialized);
+        let Some(pool_idx) = ctx.free_layers.pop() else {
+            return;
+        };
+        let off_tid = 1 + pool_idx;
+        ctx.initialized[off_tid] = false;
+        let inner = BoxInstanceSpec {
+            opacity: 1.0,
+            clip: None,
+            clip_radius: 0.0,
+            clip_radii: [0.0; 4],
+            ..*spec
+        };
+        let mut temp_stack = [ActiveLayer {
+            kind: LayerSlotKind::Offscreen(pool_idx),
+            clip: spec.clip,
+            clip_radius: spec.clip_radius,
+            clip_radii: spec.clip_radii,
+            local_clip: None,
+            clip_path: None,
+            perspective: None,
+            opacity: spec.opacity,
+            filter: krui_style::CssFilterEffect::default(),
+            drawn_bounds: None,
+        }];
+        let start = (
+            self.segment.lean_instances.len(),
+            self.segment.effects_instances.len(),
+            self.segment.canvas_verts.len(),
+        );
+        crate::wgpu_compositor_wave4::emit_box_gradient_stack(
+            &mut self.segment,
+            &mut self.gradient_luts,
+            off_tid,
+            ctx.initialized,
+            &inner,
+            ctx.env,
+        );
+        if let Some(sh) = fx.0.filter(|s| s.inset) {
+            if let Some(sh_inst) = SdfQuadInstance::box_shadow(&inner, sh, ctx.env.sf) {
+                self.segment.push_sdf(
+                    off_tid,
+                    ctx.initialized,
+                    (ctx.env.clear_color, ctx.env.root_scissor),
+                    sh_inst,
+                    AuxBinding::Dummy,
+                );
+            }
+        }
+        accumulate_active_layer_bounds(&mut temp_stack, &self.segment, start, ctx.env);
+        crate::wgpu_compositor_wave4::pop_layer_into_parent(
+            &mut self.segment,
+            &temp_stack[0],
+            target_id,
+            ctx.env,
+            (ctx.initialized, ctx.counters),
+        );
+        ctx.free_layers.push(pool_idx);
+    }
+
+    pub(crate) fn emit_styled_box_ops(
+        &mut self,
+        target_id: usize,
+        spec: &BoxInstanceSpec,
+        fx: (Option<BoxShadow>, f32),
+        env: &RecordEnv<'_>,
+        initialized: &mut [bool],
+    ) {
+        self.emit_outer_shadow_and_blur(target_id, spec, fx, env, initialized);
         crate::wgpu_compositor_wave4::emit_box_gradient_stack(
             &mut self.segment,
             &mut self.gradient_luts,
@@ -264,7 +416,7 @@ impl WgpuFrameResources {
             spec,
             env,
         );
-        if let Some(sh) = box_shadow.filter(|s| s.inset) {
+        if let Some(sh) = fx.0.filter(|s| s.inset) {
             if let Some(sh_inst) = SdfQuadInstance::box_shadow(spec, sh, env.sf) {
                 self.segment.push_sdf(
                     target_id,
@@ -285,124 +437,13 @@ impl WgpuFrameResources {
         env: &RecordEnv<'_>,
         initialized: &mut [bool],
     ) -> Option<SdfQuadInstance> {
-        if backdrop_blur_px <= 0.5 || spec.opacity <= 0.0 {
-            return None;
-        }
-        let blur_inst = SdfQuadInstance::backdrop_blur_box(spec, env.sf)?;
-        let _ = self.segment.ensure_draw_pass(
+        plan_box_backdrop_blur_in_segment(
+            &mut self.segment,
             target_id,
+            spec,
+            backdrop_blur_px,
+            env,
             initialized,
-            env.clear_color,
-            env.root_scissor,
-        );
-        let mut steps = Vec::with_capacity(5);
-        plan_dual_kawase_steps(
-            DualKawasePlanRequest {
-                src_target_id: target_id,
-                vp_size: env.vp_size,
-                box_bounds: blur_inst.screen_bounds,
-                blur_phys_px: backdrop_blur_px * env.sf.surface_scale,
-                uniform_align: env.ctx.blur_uniform_align,
-            },
-            &mut self.segment.blur_uniform_bytes,
-            &mut steps,
-        );
-        self.segment.blur_count += steps.len();
-        self.segment.ops.push(SegmentOp::BlurChain { steps });
-        Some(blur_inst)
-    }
-}
-
-fn active_offscreen_tid(layer_stack: &[ActiveLayer]) -> usize {
-    layer_stack
-        .iter()
-        .rev()
-        .find_map(|l| match l.kind {
-            LayerSlotKind::Offscreen(idx) => Some(1 + idx),
-            LayerSlotKind::Overflow { .. } => None,
-        })
-        .unwrap_or(0)
-}
-
-struct LayerRecordState {
-    stack: Vec<ActiveLayer>,
-    free_layers: Vec<usize>,
-    inline_opacity: f32,
-}
-
-fn handle_layer_op(
-    segment: &mut EncoderSegment,
-    prim: &DrawPrimitive,
-    state: &mut LayerRecordState,
-    env: &RecordEnv<'_>,
-    initialized: &mut [bool],
-) -> bool {
-    let LayerRecordState {
-        stack: layer_stack,
-        free_layers,
-        inline_opacity,
-    } = state;
-    match prim {
-        DrawPrimitive::PushLayer {
-            clip,
-            clip_radius,
-            clip_radii,
-            local_clip,
-            clip_path,
-            perspective,
-            opacity,
-            filter,
-            ..
-        } => {
-            let kind = if let Some(pool_idx) = free_layers.pop() {
-                initialized[1 + pool_idx] = false;
-                LayerSlotKind::Offscreen(pool_idx)
-            } else {
-                let prev = *inline_opacity;
-                *inline_opacity = (prev * opacity.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-                LayerSlotKind::Overflow {
-                    prev_inline_opacity: prev,
-                }
-            };
-            layer_stack.push(ActiveLayer {
-                kind,
-                clip: *clip,
-                clip_radius: *clip_radius,
-                clip_radii: *clip_radii,
-                local_clip: *local_clip,
-                clip_path: clip_path.clone(),
-                perspective: *perspective,
-                opacity: *opacity,
-                filter: *filter,
-                drawn_bounds: None,
-            });
-            true
-        }
-        DrawPrimitive::PopLayer => {
-            if let Some(popped) = layer_stack.pop() {
-                match popped.kind {
-                    LayerSlotKind::Offscreen(pool_idx) => {
-                        let start_lean = segment.lean_instances.len();
-                        let start_sdf = segment.effects_instances.len();
-                        let parent_tid = active_offscreen_tid(layer_stack);
-                        pop_layer_into_parent(segment, &popped, parent_tid, env, initialized);
-                        accumulate_active_layer_bounds(
-                            layer_stack,
-                            segment,
-                            (start_lean, start_sdf, segment.canvas_verts.len()),
-                            env,
-                        );
-                        free_layers.push(pool_idx);
-                    }
-                    LayerSlotKind::Overflow {
-                        prev_inline_opacity,
-                    } => {
-                        *inline_opacity = prev_inline_opacity;
-                    }
-                }
-            }
-            true
-        }
-        _ => false,
+        )
     }
 }

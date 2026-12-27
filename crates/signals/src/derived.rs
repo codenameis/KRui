@@ -228,13 +228,15 @@ impl Effect {
             return;
         };
         sess.enter(|| {
-            let mut disposed_now = false;
             if let Ok(mut rt_mut) = sess.inner.runtime.try_borrow_mut() {
                 rt_mut.dispose_subscriber(self.id);
-                disposed_now = true;
-            }
-            if disposed_now {
+                drop(rt_mut);
                 crate::runtime::drain_deferred_drops();
+            } else {
+                sess.inner
+                    .pending_effect_disposals
+                    .borrow_mut()
+                    .push(self.id);
             }
         });
     }

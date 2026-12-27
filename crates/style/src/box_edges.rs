@@ -259,9 +259,15 @@ impl LayoutStyle {
     /// Sets all four padding edges while keeping `padding` and `padding_dims` synchronized.
     #[inline]
     pub fn set_padding_all(&mut self, dims: InsetEdges) {
+        self.set_padding_all_with_explicit(dims, true);
+    }
+
+    /// Sets all four padding edges while preserving an explicitness bit during interpolation.
+    #[inline]
+    pub fn set_padding_all_with_explicit(&mut self, dims: InsetEdges, explicit: bool) {
         self.padding = dims.to_px_edges_lossy();
         self.padding_dims = (!dims.is_all_px()).then_some(dims);
-        self.explicit_flags.set_padding_explicit(true);
+        self.explicit_flags.set_padding_explicit(explicit);
     }
 
     /// Sets a single padding edge while keeping `padding` and `padding_dims` synchronized.

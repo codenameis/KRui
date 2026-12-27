@@ -9,8 +9,51 @@ use self::radius_shadow::{
 use crate::calc_expr::{parse_length_px, CalcEvalCtx};
 use crate::color_parse::{parse_color_with_ctx, ColorCtx};
 use crate::computed_style::ComputedNodeStyle;
-use crate::prop_layout::grid::split_top_level_ws;
+use crate::css_split::split_top_level_ws;
 use krui_style::{Color, TextDirection};
+
+/// Tracks whether `outline-style` has been explicitly set to visible, hidden/none, or left unset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum OutlineLineMode {
+    #[default]
+    Unset,
+    None,
+    Visible,
+}
+
+/// Preserves authored `outline-width` independently from `outline-style` across declaration orders.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct OutlineMeta {
+    pub(crate) raw_width: Option<f32>,
+    pub(crate) style: OutlineLineMode,
+}
+
+impl OutlineMeta {
+    pub(crate) fn effective_width(self) -> f32 {
+        match self.style {
+            OutlineLineMode::None => 0.0,
+            OutlineLineMode::Visible => self.raw_width.unwrap_or(3.0),
+            OutlineLineMode::Unset => self.raw_width.unwrap_or(0.0),
+        }
+    }
+}
+
+pub(crate) fn logical_corner_index(prop: &str, rtl: bool) -> Option<usize> {
+    match prop {
+        "border-start-start-radius" => Some(usize::from(rtl)),
+        "border-start-end-radius" => Some(usize::from(!rtl)),
+        "border-end-end-radius" => Some(if rtl { 3 } else { 2 }),
+        "border-end-start-radius" => Some(if rtl { 2 } else { 3 }),
+        _ => None,
+    }
+}
+
+pub(super) fn parse_outline_style_keyword(v: &str) -> Option<bool> {
+    if v.eq_ignore_ascii_case("auto") {
+        return Some(true);
+    }
+    is_valid_line_style(v)
+}
 
 pub(crate) fn apply_border_or_shadow_prop(
     name: &str,
@@ -20,6 +63,8 @@ pub(crate) fn apply_border_or_shadow_prop(
     style: &mut ComputedNodeStyle,
 ) -> bool {
     let v = value.trim();
+    let name =
+        crate::cascade::reverts::canonical_physical_prop(name, is_rtl(style)).unwrap_or(name);
     match name {
         "border" => parse_border_all(v, 0x0F, calc_ctx, color_ctx, style),
         "border-top" => parse_border_all(v, 0x01, calc_ctx, color_ctx, style),
@@ -28,14 +73,6 @@ pub(crate) fn apply_border_or_shadow_prop(
         "border-left" => parse_border_all(v, 0x08, calc_ctx, color_ctx, style),
         "border-inline" => parse_border_all(v, 0x0A, calc_ctx, color_ctx, style),
         "border-block" => parse_border_all(v, 0x05, calc_ctx, color_ctx, style),
-        "border-inline-start" => {
-            let mask = if is_rtl(style) { 0x02 } else { 0x08 };
-            parse_border_all(v, mask, calc_ctx, color_ctx, style)
-        }
-        "border-inline-end" => {
-            let mask = if is_rtl(style) { 0x08 } else { 0x02 };
-            parse_border_all(v, mask, calc_ctx, color_ctx, style)
-        }
         "border-width" => parse_quad_border_width(v, calc_ctx, style),
         "border-top-width" => set_side_width(v, 0, calc_ctx, style),
         "border-right-width" => set_side_width(v, 1, calc_ctx, style),
@@ -52,21 +89,22 @@ pub(crate) fn apply_border_or_shadow_prop(
         "border-bottom-color" => set_side_color(v, 2, color_ctx, style),
         "border-left-color" => set_side_color(v, 3, color_ctx, style),
         "border-radius" => parse_border_radius_shorthand(v, calc_ctx, style),
-        "border-top-left-radius" | "border-start-start-radius" => {
-            set_corner_radius(v, 0, calc_ctx, style)
-        }
-        "border-top-right-radius" | "border-start-end-radius" => {
-            set_corner_radius(v, 1, calc_ctx, style)
-        }
-        "border-bottom-right-radius" | "border-end-end-radius" => {
-            set_corner_radius(v, 2, calc_ctx, style)
-        }
-        "border-bottom-left-radius" | "border-end-start-radius" => {
-            set_corner_radius(v, 3, calc_ctx, style)
+        "border-top-left-radius" => set_corner_radius(v, 0, calc_ctx, style),
+        "border-top-right-radius" => set_corner_radius(v, 1, calc_ctx, style),
+        "border-bottom-right-radius" => set_corner_radius(v, 2, calc_ctx, style),
+        "border-bottom-left-radius" => set_corner_radius(v, 3, calc_ctx, style),
+        "border-start-start-radius"
+        | "border-start-end-radius"
+        | "border-end-end-radius"
+        | "border-end-start-radius" => {
+            let rtl = style.text.direction == krui_style::TextDirection::Rtl;
+            logical_corner_index(name, rtl)
+                .is_some_and(|idx| set_corner_radius(v, idx, calc_ctx, style))
         }
         "outline" => parse_outline_shorthand(v, calc_ctx, color_ctx, style),
         "outline-width" => parse_border_line_width(v, calc_ctx).is_some_and(|px| {
-            style.paint.outline_width = px.max(0.0);
+            style.outline_meta.raw_width = Some(px.max(0.0));
+            style.paint.outline_width = style.outline_meta.effective_width();
             true
         }),
         "outline-offset" => parse_length_px(v, calc_ctx).is_some_and(|px| {
@@ -77,14 +115,15 @@ pub(crate) fn apply_border_or_shadow_prop(
             style.paint.outline_color = c;
             true
         }),
-        "outline-style" => {
-            if v.eq_ignore_ascii_case("none") {
-                style.paint.outline_width = 0.0;
-                true
+        "outline-style" => parse_outline_style_keyword(v).is_some_and(|visible| {
+            style.outline_meta.style = if visible {
+                OutlineLineMode::Visible
             } else {
-                is_valid_line_style(v).is_some()
-            }
-        }
+                OutlineLineMode::None
+            };
+            style.paint.outline_width = style.outline_meta.effective_width();
+            true
+        }),
         "box-shadow" => apply_box_shadow(v, calc_ctx, color_ctx, style),
         _ => false,
     }
@@ -133,11 +172,7 @@ fn parse_border_all(
     }
 
     let is_active = active.unwrap_or(false);
-    let final_w = if is_active {
-        width_px.unwrap_or(3.0) // CSS medium border width is 3px when style set without width
-    } else {
-        0.0
-    };
+    let final_w = width_px.unwrap_or(3.0); // CSS medium border width is 3px when style set without width
     let final_c = color.unwrap_or(color_ctx.current_color);
     if color.is_some() {
         style.border_color_explicit_mask |= side_mask & 0x0F;
@@ -223,19 +258,26 @@ fn parse_quad_border_color(v: &str, color_ctx: ColorCtx, style: &mut ComputedNod
     let toks = split_top_level_ws(v);
     let mut vals = Vec::with_capacity(toks.len());
     for t in toks {
+        if t.eq_ignore_ascii_case("currentcolor") {
+            vals.push((color_ctx.current_color, false));
+            continue;
+        }
         let Some(c) = parse_color_with_ctx(t, color_ctx) else {
             return false;
         };
-        vals.push(c);
+        vals.push((c, true));
     }
-    let Some([t, r, b, l]) = expand_quad(&vals) else {
+    let Some(sides) = expand_quad(&vals) else {
         return false;
     };
-    apply_side_color_val(style, 0, t);
-    apply_side_color_val(style, 1, r);
-    apply_side_color_val(style, 2, b);
-    apply_side_color_val(style, 3, l);
-    style.border_color_explicit_mask |= 0x0F;
+    for (side, (c, explicit)) in sides.into_iter().enumerate() {
+        apply_side_color_val(style, side, c);
+        if explicit {
+            style.border_color_explicit_mask |= 1_u8 << side;
+        } else {
+            style.border_color_explicit_mask &= !(1_u8 << side);
+        }
+    }
     true
 }
 
@@ -327,5 +369,105 @@ pub(crate) fn sync_border_colors_current_color(style: &mut ComputedNodeStyle) {
         if (missing_mask & (1 << side)) != 0 {
             apply_side_color_val(style, side, cc);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outline_style_and_width_resolve_independently_of_declaration_order() {
+        let calc = CalcEvalCtx::default();
+        let color = ColorCtx::default();
+
+        let mut none_then_width = ComputedNodeStyle::default();
+        assert!(apply_border_or_shadow_prop(
+            "outline-style",
+            "none",
+            calc,
+            color,
+            &mut none_then_width
+        ));
+        assert!(apply_border_or_shadow_prop(
+            "outline-width",
+            "4px",
+            calc,
+            color,
+            &mut none_then_width
+        ));
+        assert_eq!(none_then_width.paint.outline_width, 0.0);
+
+        assert!(apply_border_or_shadow_prop(
+            "outline-style",
+            "solid",
+            calc,
+            color,
+            &mut none_then_width
+        ));
+        assert_eq!(none_then_width.paint.outline_width, 4.0);
+
+        let mut style_only = ComputedNodeStyle::default();
+        assert!(apply_border_or_shadow_prop(
+            "outline-style",
+            "solid",
+            calc,
+            color,
+            &mut style_only
+        ));
+        assert_eq!(style_only.paint.outline_width, 3.0);
+
+        let mut width_only = ComputedNodeStyle::default();
+        assert!(apply_border_or_shadow_prop(
+            "outline-width",
+            "2px",
+            calc,
+            color,
+            &mut width_only
+        ));
+        assert_eq!(width_only.paint.outline_width, 2.0);
+    }
+
+    #[test]
+    fn outline_style_initial_and_width_inherit_follow_computed_width() {
+        let mut eng = crate::CssEngine::new(crate::DeviceConfig::default());
+        eng.add_stylesheet(
+            crate::StyleSheetOrigin::Author,
+            ".reset { outline-width: 4px; outline-style: solid; outline-style: initial; } \
+             .parent { outline-style: none; outline-width: 4px; } \
+             .child { outline-width: inherit; outline-style: solid; }",
+        );
+        let root = eng.alloc_element("div");
+        eng.set_root_element(root);
+        let r_node = eng.alloc_element("div");
+        let p_node = eng.alloc_element("div");
+        let c_node = eng.alloc_element("div");
+        for (p, c) in [(root, r_node), (root, p_node), (p_node, c_node)] {
+            eng.apply_mutation(crate::CssDomMutation::AppendChild {
+                parent: p,
+                child: c,
+            });
+        }
+        for (n, cls) in [(r_node, "reset"), (p_node, "parent"), (c_node, "child")] {
+            eng.apply_mutation(crate::CssDomMutation::SetClasses {
+                node: n,
+                classes: vec![cls.to_owned()],
+            });
+        }
+        drop(eng.restyle());
+        assert_eq!(
+            eng.computed_style_borrowed(r_node)
+                .expect("reset style")
+                .paint
+                .outline_width,
+            0.0
+        );
+        assert_eq!(
+            eng.computed_style_borrowed(c_node)
+                .expect("child style")
+                .paint
+                .outline_width,
+            0.0
+        );
     }
 }

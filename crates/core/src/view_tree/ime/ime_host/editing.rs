@@ -1,16 +1,74 @@
 use super::{
     build_node_editing_state, clamp_to_char_boundary_floor, compute_surrounding_delete_char_range,
-    resolve_host_input_node_id, EditingState, EditorActionKind, ImeEvent, InputKind, TextInputHost,
+    next_grapheme_char_idx, prev_grapheme_char_idx, resolve_host_input_node_id, EditingState,
+    EditorActionKind, ImeEvent, InputKind, TextInputHost,
 };
 use crate::view_tree::grapheme::push_undo_snapshot;
-use crate::view_tree::node::{
-    byte_to_char_idx, char_to_byte_idx, delete_active_selection_in_node,
-    snap_char_to_grapheme_boundary,
-};
+use crate::view_tree::node::{byte_to_char_idx, char_to_byte_idx, snap_char_to_grapheme_boundary};
 use crate::view_tree::ViewTree;
 use krui_a11y::SemanticRole;
 use krui_signals::batch;
 use std::ops::Range;
+
+const MASKED_BULLET_UTF8_LEN: usize = '•'.len_utf8();
+
+type SurroundingDeletePlan = (
+    Option<(usize, usize)>,
+    Option<(usize, usize)>,
+    usize,
+    Option<usize>,
+);
+
+fn resolve_surrounding_delete_plan(
+    text: &str,
+    is_secret: bool,
+    (cur, anchor_opt, char_count): (usize, Option<usize>, usize),
+    (before_bytes, after_bytes): (usize, usize),
+) -> SurroundingDeletePlan {
+    let (sel_lo, sel_hi) = match anchor_opt {
+        Some(anchor) => {
+            let a = anchor.min(char_count);
+            (a.min(cur), a.max(cur))
+        }
+        None => (cur, cur),
+    };
+    if is_secret {
+        let lo = snap_char_to_grapheme_boundary(text, sel_lo);
+        let hi = snap_char_to_grapheme_boundary(text, sel_hi);
+        let before_chars = before_bytes.div_ceil(MASKED_BULLET_UTF8_LEN);
+        let after_chars = after_bytes.div_ceil(MASKED_BULLET_UTF8_LEN);
+        let mut bs = lo;
+        for _ in 0..before_chars {
+            if bs == 0 {
+                break;
+            }
+            bs = prev_grapheme_char_idx(text, bs);
+        }
+        let mut ae = hi;
+        for _ in 0..after_chars {
+            if ae >= char_count {
+                break;
+            }
+            ae = next_grapheme_char_idx(text, ae);
+        }
+        let snapped_cur = snap_char_to_grapheme_boundary(text, cur);
+        let snapped_anchor =
+            anchor_opt.map(|a| snap_char_to_grapheme_boundary(text, a.min(char_count)));
+        (
+            (bs < lo).then_some((bs, lo)),
+            (hi < ae).then_some((hi, ae)),
+            snapped_cur,
+            snapped_anchor,
+        )
+    } else {
+        (
+            compute_surrounding_delete_char_range(text, sel_lo, before_bytes, 0),
+            compute_surrounding_delete_char_range(text, sel_hi, 0, after_bytes),
+            cur,
+            anchor_opt.map(|a| a.min(char_count)),
+        )
+    }
+}
 
 impl ViewTree {
     /// Dispatches a platform-neutral [`ImeEvent`] into `ime_target` or the focused `<input>`.
@@ -34,33 +92,43 @@ impl ViewTree {
         }
     }
 
-    /// Deletes `before_bytes` UTF-8 bytes before the cursor and `after_bytes` UTF-8 bytes after
-    /// the cursor on the focused `<input>` (snapped to extended grapheme cluster boundaries).
+    /// Deletes `before_bytes` UTF-8 bytes before the cursor/selection and `after_bytes` UTF-8 bytes
+    /// after the cursor/selection on the focused `<input>` while preserving any active selection.
     pub fn ime_delete_surrounding(&mut self, before_bytes: usize, after_bytes: usize) -> bool {
         if before_bytes == 0 && after_bytes == 0 {
             return false;
         }
+        self.flush_stale_blur_commit_if_focus_moved();
         let Some((cb, updated_text)) = self.with_focused_input(|ctx| {
             if !ctx.edit.ime_state.preedit.is_empty() {
                 return None;
             }
-            push_undo_snapshot(ctx);
-            let sel_deleted = delete_active_selection_in_node(ctx);
-            if let Some((start_char, end_char)) = compute_surrounding_delete_char_range(
+            let char_count = ctx.node.text.chars().count();
+            let cur = ctx.edit.cursor_char_idx.min(char_count);
+            let (before_range, after_range, cur_out, anchor_out) = resolve_surrounding_delete_plan(
                 &ctx.node.text,
-                ctx.edit.cursor_char_idx,
-                before_bytes,
-                after_bytes,
-            ) {
-                let b0 = char_to_byte_idx(&ctx.node.text, start_char);
-                let b1 = char_to_byte_idx(&ctx.node.text, end_char);
-                ctx.node.text.replace_range(b0..b1, "");
-                ctx.edit.cursor_char_idx = start_char;
-                ctx.edit.selection_anchor_char_idx = None;
-            } else if !sel_deleted {
-                drop(ctx.edit.undo_stack.pop_back());
+                ctx.node.is_secret(),
+                (cur, ctx.edit.selection_anchor_char_idx, char_count),
+                (before_bytes, after_bytes),
+            );
+            if before_range.is_none() && after_range.is_none() {
                 return None;
             }
+            push_undo_snapshot(ctx);
+            if let Some((a0, a1)) = after_range {
+                let b0 = char_to_byte_idx(&ctx.node.text, a0);
+                let b1 = char_to_byte_idx(&ctx.node.text, a1);
+                ctx.node.text.replace_range(b0..b1, "");
+            }
+            let mut shift = 0_usize;
+            if let Some((p0, p1)) = before_range {
+                let b0 = char_to_byte_idx(&ctx.node.text, p0);
+                let b1 = char_to_byte_idx(&ctx.node.text, p1);
+                ctx.node.text.replace_range(b0..b1, "");
+                shift = p1 - p0;
+            }
+            ctx.edit.cursor_char_idx = cur_out.saturating_sub(shift);
+            ctx.edit.selection_anchor_char_idx = anchor_out.map(|a| a.saturating_sub(shift));
             ctx.edit.preferred_x = None;
             ctx.edit.needs_caret_scroll = true;
             ctx.node.set_text_dirty(true);
@@ -77,17 +145,33 @@ impl ViewTree {
     /// Sets the active selection or caret range in UTF-8 byte offsets within the focused `<input>`'s
     /// committed text (snapped to extended grapheme cluster boundaries).
     pub fn ime_set_selection(&mut self, range: Range<usize>) -> bool {
+        self.flush_stale_blur_commit_if_focus_moved();
         self.with_focused_input(|ctx| {
-            let start_byte = clamp_to_char_boundary_floor(&ctx.node.text, range.start);
-            let end_byte = clamp_to_char_boundary_floor(&ctx.node.text, range.end);
-            let start_char = snap_char_to_grapheme_boundary(
-                &ctx.node.text,
-                byte_to_char_idx(&ctx.node.text, start_byte),
-            );
-            let end_char = snap_char_to_grapheme_boundary(
-                &ctx.node.text,
-                byte_to_char_idx(&ctx.node.text, end_byte),
-            );
+            let (start_char, end_char) = if ctx.node.is_secret() {
+                let char_count = ctx.node.text.chars().count();
+                let sc = snap_char_to_grapheme_boundary(
+                    &ctx.node.text,
+                    (range.start / MASKED_BULLET_UTF8_LEN).min(char_count),
+                );
+                let ec = snap_char_to_grapheme_boundary(
+                    &ctx.node.text,
+                    (range.end / MASKED_BULLET_UTF8_LEN).min(char_count),
+                );
+                (sc, ec)
+            } else {
+                let start_byte = clamp_to_char_boundary_floor(&ctx.node.text, range.start);
+                let end_byte = clamp_to_char_boundary_floor(&ctx.node.text, range.end);
+                (
+                    snap_char_to_grapheme_boundary(
+                        &ctx.node.text,
+                        byte_to_char_idx(&ctx.node.text, start_byte),
+                    ),
+                    snap_char_to_grapheme_boundary(
+                        &ctx.node.text,
+                        byte_to_char_idx(&ctx.node.text, end_byte),
+                    ),
+                )
+            };
             if start_char == end_char {
                 ctx.edit.selection_anchor_char_idx = None;
                 ctx.edit.cursor_char_idx = end_char;
@@ -141,6 +225,24 @@ impl ViewTree {
     pub fn focused_ime_node_key(&self) -> Option<u64> {
         let inner = self.inner.borrow();
         resolve_host_input_node_id(&inner).map(|nid| crate::view_tree::A11yId::from(nid).0)
+    }
+
+    /// Returns the opaque node key and [`EditingState`] of the node targeted by `ime_commit`
+    /// (`ime_target` if pinned, otherwise the currently focused editable node).
+    pub fn ime_commit_target_state(&self) -> Option<(u64, EditingState)> {
+        let inner = self.inner.borrow();
+        let nid = inner.interaction.ime_target().or_else(|| {
+            inner
+                .a11y_engine
+                .focused_id()
+                .and_then(|ak_id| crate::view_tree::NodeId::try_from(ak_id).ok())
+        })?;
+        let node = inner.node(nid)?;
+        if node.is_disabled() || !node.role.is_text_editable() {
+            return None;
+        }
+        let state = build_node_editing_state(&inner, nid)?;
+        Some((crate::view_tree::A11yId::from(nid).0, state))
     }
 
     /// Synchronizes a [`TextInputHost`] with the `ViewTree`'s active `<input>` focus, [`InputKind`],

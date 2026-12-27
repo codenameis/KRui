@@ -21,29 +21,39 @@ pub(crate) fn draw_heatmap(
         pane,
         axis: ax,
     } = target;
-    if grid.rows == 0 || grid.cols == 0 {
+    let (rows, cols) = (grid.rows(), grid.cols());
+    if rows == 0 || cols == 0 {
         return;
     }
-    let (lo, hi) = heatmap_value_bounds(&grid.values);
+    let (lo, hi) = heatmap_value_bounds(grid.values());
     let span = (hi - lo).max(1e-9);
     let horiz = layout.orientation.is_horizontal();
     let (cell_w, cell_h) = if horiz {
         (
-            (pane.plot.width / grid.rows as f32 - 2.0).max(4.0),
-            (pane.plot.height / grid.cols as f32 - 2.0).max(4.0),
+            (pane.plot.width / rows as f32 - 2.0).max(4.0),
+            (pane.plot.height / cols as f32 - 2.0).max(4.0),
         )
     } else {
         (
-            (pane.plot.width / grid.cols as f32 - 2.0).max(4.0),
-            (pane.plot.height / grid.rows as f32 - 2.0).max(4.0),
+            (pane.plot.width / cols as f32 - 2.0).max(4.0),
+            (pane.plot.height / rows as f32 - 2.0).max(4.0),
         )
     };
 
-    let mut rects = Vec::with_capacity(grid.rows.saturating_mul(grid.cols));
-    for r in 0..grid.rows {
-        for c in 0..grid.cols {
-            let val = grid.values.get(r * grid.cols + c).copied().unwrap_or(0.0);
-            let t = ((val - lo) / span).clamp(0.0, 1.0) as f32;
+    let mut rects = Vec::with_capacity(rows.saturating_mul(cols));
+    for r in 0..rows {
+        for c in 0..cols {
+            let Some(&val) = grid.values().get(r * cols + c) else {
+                continue;
+            };
+            if !val.is_finite() {
+                continue;
+            }
+            let raw_t = (val - lo) / span;
+            if !raw_t.is_finite() {
+                continue;
+            }
+            let t = raw_t.clamp(0.0, 1.0) as f32;
             let [cx, cy] = heatmap_cell_center(r, c, layout, pane, ax);
             rects.push(BatchRect {
                 x: cx - cell_w * 0.5,
@@ -97,9 +107,15 @@ fn draw_heatmap_cell_labels(
     if !style.show_values.is_visible() || cell_w < 26.0 || cell_h < 16.0 {
         return;
     }
-    for r in 0..grid.rows {
-        for c in 0..grid.cols {
-            let val = grid.values.get(r * grid.cols + c).copied().unwrap_or(0.0);
+    let (rows, cols) = (grid.rows(), grid.cols());
+    for r in 0..rows {
+        for c in 0..cols {
+            let Some(&val) = grid.values().get(r * cols + c) else {
+                continue;
+            };
+            if !val.is_finite() {
+                continue;
+            }
             let [cx, cy] = heatmap_cell_center(r, c, layout, pane, ax);
             let txt = format_scalar_compact(val);
             ctx.draw_text_styled(

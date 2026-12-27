@@ -80,7 +80,11 @@ pub(crate) fn resolve_damage_slices<'a>(
     full_buf: &'a mut [DamageRect; 1],
 ) -> (&'a [DamageRect], &'a [ScrollShiftHint]) {
     if damage.full_repaint {
-        let s = (scale_factor as f32).clamp(1.0, 4.0);
+        let s = if scale_factor.is_finite() {
+            (scale_factor as f32).clamp(1.0, 4.0)
+        } else {
+            1.0
+        };
         let pw = ((width.max(1) as f32 * s).round() as u32).max(1);
         let ph = ((height.max(1) as f32 * s).round() as u32).max(1);
         full_buf[0] = DamageRect::new(0, 0, pw, ph);
@@ -112,7 +116,11 @@ pub(crate) fn clamp_display_native_deadline(
     interval: std::time::Duration,
     now: Instant,
 ) -> winit::event_loop::ControlFlow {
-    if pacing == krui_style::FramePacingMode::DisplayNative && has_anim {
+    if matches!(
+        pacing,
+        krui_style::FramePacingMode::DisplayNative | krui_style::FramePacingMode::LowLatency
+    ) && has_anim
+    {
         if let winit::event_loop::ControlFlow::WaitUntil(t) = flow {
             return winit::event_loop::ControlFlow::WaitUntil(
                 t.min((last_frame + interval).max(now)),
@@ -430,6 +438,25 @@ mod tests {
                 now,
             ),
             flow
+        );
+    }
+
+    #[test]
+    fn clamp_display_native_deadline_caps_low_latency_too() {
+        let interval = Duration::from_millis(8);
+        let last = Instant::now();
+        let now = last + Duration::from_millis(6);
+        let flow = ControlFlow::WaitUntil(now + interval);
+        assert_eq!(
+            clamp_display_native_deadline(
+                flow,
+                krui_style::FramePacingMode::LowLatency,
+                true,
+                last,
+                interval,
+                now,
+            ),
+            ControlFlow::WaitUntil(last + interval)
         );
     }
 }

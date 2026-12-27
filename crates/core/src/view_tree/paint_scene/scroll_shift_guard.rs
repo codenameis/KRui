@@ -185,9 +185,66 @@ fn collect_exposed_scroll_strips(
     if let Some(sb) = scrollbar_strip_px {
         if !sb.is_empty() {
             rects.push(sb);
+            if dx_px != 0 {
+                let x0 = (i64::from(sb.x) + i64::from(dx_px)).max(i64::from(clip.x));
+                let x1 = (i64::from(sb.x) + i64::from(sb.width) + i64::from(dx_px))
+                    .min(i64::from(clip.x) + i64::from(clip.width));
+                let y0 = sb.y.max(clip.y);
+                let y1 = (sb.y + sb.height).min(clip.y + clip.height);
+                if x1 > x0 && y1 > y0 {
+                    rects.push(DamageRect::new(x0 as u32, y0, (x1 - x0) as u32, y1 - y0));
+                }
+            }
         }
     }
     rects
+}
+
+fn has_unsafe_scroll_shift_ancestor(
+    inner: &ViewTreeInner,
+    sc_id: crate::view_tree::NodeId,
+) -> bool {
+    let max_depth = inner.dom.nodes().len();
+    let mut cur = inner.node(sc_id).and_then(|n| n.parent);
+    for _ in 0..max_depth {
+        let Some(aid) = cur else {
+            return false;
+        };
+        let Some(anc) = inner.node(aid) else {
+            return false;
+        };
+        let ep = inner.active_transition_paint(aid, anc.style.paint);
+        let rounded_clip = anc.style.layout.clips_overflow()
+            && (ep.border_radius > 0.0 || ep.corner_radii != krui_style::CornerRadii::ZERO);
+        let has_affine = ep.effective_affine_for_rect(
+            anc.world_rect.x,
+            anc.world_rect.y,
+            anc.world_rect.width,
+            anc.world_rect.height,
+        ) != Affine2::IDENTITY;
+        let has_3d = ep.standalone_transform.perspective_px.is_some()
+            || ep.standalone_transform.preserve_3d
+            || crate::view_tree::paint_scene::paint_3d::planar_has_perspective(
+                ep.effective_mat4_for_rect(
+                    anc.world_rect.x,
+                    anc.world_rect.y,
+                    anc.world_rect.width,
+                    anc.world_rect.height,
+                ),
+            );
+        if !ep.filter.is_identity()
+            || ep.backdrop_blur_px > 0.0
+            || ep.opacity < 0.999
+            || ep.clip_path.is_some()
+            || has_3d
+            || has_affine
+            || rounded_clip
+        {
+            return true;
+        }
+        cur = anc.parent;
+    }
+    false
 }
 
 pub(crate) fn compute_safe_scroll_shift(
@@ -205,7 +262,10 @@ pub(crate) fn compute_safe_scroll_shift(
     }
     let (sc_id, dx_log, dy_log) = inner.dirty.pending_scroll_shift()?;
     let node = inner.node(sc_id)?;
-    if node.has_fixed_or_top_layer_descendant() || node.has_unbounded_visual() {
+    if node.has_fixed_or_top_layer_descendant()
+        || node.has_unbounded_visual()
+        || has_unsafe_scroll_shift_ancestor(inner, sc_id)
+    {
         return None;
     }
     let sc_slot = inner.dirty.scroll_slot(sc_id)?;

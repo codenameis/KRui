@@ -103,24 +103,6 @@ fn canonical_axis(s: &str) -> &'static str {
     }
 }
 
-pub(super) fn split_top_level_commas(s: &str) -> Vec<&str> {
-    let bytes = s.as_bytes();
-    let (mut depth, mut start, mut out) = (0_u32, 0_usize, Vec::new());
-    for (i, &b) in bytes.iter().enumerate() {
-        match b {
-            b'(' => depth += 1,
-            b')' => depth = depth.saturating_sub(1),
-            b',' if depth == 0 => {
-                out.push(s[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    out.push(s[start..].trim());
-    out
-}
-
 pub(super) fn split_boolean_kw<'a>(s: &'a str, kw: &str) -> Option<Vec<&'a str>> {
     let bytes = s.as_bytes();
     let kw_bytes = kw.as_bytes();

@@ -50,13 +50,17 @@ fn weld_and_orient_triangles(
     raw_pts: &[[f32; 2]],
     raw_indices: &[u32],
 ) -> (Vec<[f32; 2]>, Vec<[u32; 3]>) {
-    let mut map: HashMap<(i32, i32), u32> = HashMap::with_capacity(raw_pts.len());
+    let mut map: HashMap<(i64, i64), u32> = HashMap::with_capacity(raw_pts.len());
     let mut remap = Vec::with_capacity(raw_pts.len());
     let mut pts = Vec::with_capacity(raw_pts.len());
     for &[x, y] in raw_pts {
+        if !x.is_finite() || !y.is_finite() || x.abs() >= 1e12 || y.abs() >= 1e12 {
+            remap.push(u32::MAX);
+            continue;
+        }
         let key = (
-            (x * WELD_QUANT_SCALE).round() as i32,
-            (y * WELD_QUANT_SCALE).round() as i32,
+            (f64::from(x) * f64::from(WELD_QUANT_SCALE)).round() as i64,
+            (f64::from(y) * f64::from(WELD_QUANT_SCALE)).round() as i64,
         );
         let id = *map.entry(key).or_insert_with(|| {
             let next = pts.len() as u32;
@@ -70,11 +74,11 @@ fn weld_and_orient_triangles(
         let a = remap[tri[0] as usize];
         let mut b = remap[tri[1] as usize];
         let mut c = remap[tri[2] as usize];
-        if a == b || b == c || a == c {
+        if a == u32::MAX || b == u32::MAX || c == u32::MAX || a == b || b == c || a == c {
             continue;
         }
         let area = cross2(pts[a as usize], pts[b as usize], pts[c as usize]);
-        if area.abs() <= 1e-4 {
+        if !area.is_finite() || area.abs() <= 1e-4 {
             continue;
         }
         if area < 0.0 {
@@ -144,7 +148,10 @@ fn guard_inset_triangles(
     miters: &[[f32; 2]],
     d_in: &mut [f32],
 ) {
-    for _pass in 0..2 {
+    const MAX_INSET_GUARD_PASSES: usize = 8;
+    let mut converged = false;
+    for _pass in 0..MAX_INSET_GUARD_PASSES {
+        let mut changed = false;
         for &[i0, i1, i2] in tris {
             let (a, b, c) = (i0 as usize, i1 as usize, i2 as usize);
             if d_in[a] == 0.0 && d_in[b] == 0.0 && d_in[c] == 0.0 {
@@ -155,12 +162,20 @@ fn guard_inset_triangles(
             let pb = inset_pt(pts[b], miters[b], d_in[b]);
             let pc = inset_pt(pts[c], miters[c], d_in[c]);
             let area1 = cross2(pa, pb, pc);
-            if area1 <= 0.01 * area0 || area1 <= 1e-4 {
+            if !area0.is_finite() || !area1.is_finite() || area1 <= 0.01 * area0 || area1 <= 1e-4 {
                 d_in[a] = 0.0;
                 d_in[b] = 0.0;
                 d_in[c] = 0.0;
+                changed = true;
             }
         }
+        if !changed {
+            converged = true;
+            break;
+        }
+    }
+    if !converged {
+        d_in.fill(0.0);
     }
 }
 

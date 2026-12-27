@@ -1,7 +1,7 @@
 //! `clip-path` coordinate, radius, SVG path, and token-splitting helpers.
 
 use crate::calc_expr::{parse_dim_value, CalcEvalCtx, CssDimValue};
-use crate::prop_layout::grid::split_top_level_ws;
+use crate::css_split::split_top_level_ws;
 use krui_style::{ClipCoord, ClipFillRule, ClipPathCmd, ClipPathCmdsRef, ClipRadius, ClipShape};
 
 pub(super) fn parse_clip_svg_path(inner: &str) -> Option<ClipShape> {

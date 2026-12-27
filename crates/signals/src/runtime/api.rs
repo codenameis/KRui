@@ -12,21 +12,37 @@ pub(crate) fn set_scope_paused(scope_id: ScopeId, paused: bool) {
         return;
     };
     if let Ok(mut rt) = sess.inner.runtime.try_borrow_mut() {
-        if let Some(slot) = rt
+        let updated = if let Some(slot) = rt
             .scopes
             .get_mut(scope_id.index as usize)
             .filter(|s| s.alive && s.generation == scope_id.generation)
         {
             slot.paused = paused;
-            if let Some(flag) = &slot.paused_flag {
-                flag.store(paused, std::sync::atomic::Ordering::Release);
-            }
-            let children = slot.owned_children.clone();
+            true
+        } else {
+            false
+        };
+        if updated {
             let self_effective = rt.is_scope_paused(scope_id);
-            let mut stack = children;
+            let children = if let Some(slot) = rt
+                .scopes
+                .get_mut(scope_id.index as usize)
+                .filter(|s| s.alive && s.generation == scope_id.generation)
+            {
+                if let Some(flag) = &slot.paused_flag {
+                    flag.store(self_effective, std::sync::atomic::Ordering::Release);
+                }
+                slot.owned_children.clone()
+            } else {
+                Vec::new()
+            };
+            let mut stack: Vec<(ScopeId, bool)> = children
+                .into_iter()
+                .map(|cid| (cid, self_effective))
+                .collect();
             let max_visits = rt.scopes.len();
             for _ in 0..max_visits {
-                let Some(cid) = stack.pop() else {
+                let Some((cid, parent_eff)) = stack.pop() else {
                     break;
                 };
                 if let Some(cslot) = rt
@@ -34,11 +50,13 @@ pub(crate) fn set_scope_paused(scope_id: ScopeId, paused: bool) {
                     .get_mut(cid.index as usize)
                     .filter(|s| s.alive && s.generation == cid.generation)
                 {
-                    let eff = self_effective || cslot.paused;
+                    let eff = parent_eff || cslot.paused;
                     if let Some(flag) = &cslot.paused_flag {
                         flag.store(eff, std::sync::atomic::Ordering::Release);
                     }
-                    stack.extend_from_slice(&cslot.owned_children);
+                    for &grandchild in &cslot.owned_children {
+                        stack.push((grandchild, eff));
+                    }
                 }
             }
         }
@@ -94,23 +112,34 @@ pub(crate) fn register_scope_cleanup(
     active_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     cb: impl Fn() + 'static,
 ) {
-    let run_now = RUNTIME.with(|rt| {
-        let mut rt_mut = rt.borrow_mut();
-        if rt_mut.scope_cleanups.len() >= CLEANUP_PRUNE_THRESHOLD {
-            rt_mut.scope_cleanups.retain(|(_, act, _)| {
-                act.as_ref()
-                    .is_none_or(|a| a.load(std::sync::atomic::Ordering::Acquire))
-            });
-        }
-        if rt_mut.is_scope_alive(scope_id) {
-            rt_mut
-                .scope_cleanups
-                .push((scope_id, active_flag, Rc::new(cb)));
+    let target_sess = if scope_id == ScopeId::ROOT {
+        Some(session_hub::active_session())
+    } else {
+        session_hub::session_for_generation(scope_id.generation)
+    };
+    let Some(sess) = target_sess else {
+        cb();
+        return;
+    };
+    let run_now = {
+        let mut rt_mut = sess.inner.runtime.borrow_mut();
+        if let Some(slot) = rt_mut
+            .scopes
+            .get_mut(scope_id.index as usize)
+            .filter(|s| s.alive && s.generation == scope_id.generation)
+        {
+            if slot.cleanups.len() >= CLEANUP_PRUNE_THRESHOLD {
+                slot.cleanups.retain(|(act, _)| {
+                    act.as_ref()
+                        .is_none_or(|a| a.load(std::sync::atomic::Ordering::Acquire))
+                });
+            }
+            slot.cleanups.push((active_flag, Rc::new(cb)));
             None
         } else {
             Some(cb)
         }
-    });
+    };
     if let Some(cleanup) = run_now {
         cleanup();
     }
@@ -144,6 +173,16 @@ pub fn debug_stats() -> RuntimeStats {
             .enumerate()
             .filter(|&(idx, s)| idx > 0 && s.alive)
             .count();
+        let retained_disposed_fallbacks = rt
+            .initial_values
+            .keys()
+            .filter(|&&idx| {
+                rt.signals
+                    .get(idx as usize)
+                    .is_none_or(|s| !s.flags.is_alive())
+            })
+            .count()
+            + rt.deferred_value_drops.len();
         RuntimeStats {
             live_signals: rt.signals.iter().filter(|s| s.flags.is_alive()).count(),
             live_computed,
@@ -157,7 +196,7 @@ pub fn debug_stats() -> RuntimeStats {
                 .map(|s| s.subscribers.len())
                 .sum(),
             live_async_pollers,
-            retained_disposed_fallbacks: 0,
+            retained_disposed_fallbacks,
         }
     })
 }

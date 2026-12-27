@@ -1,10 +1,9 @@
 //! Viewport/media sync, quarantine, restyle execution, style queries, and layout dispatch.
 
 use super::CssEngine;
-#[cfg(feature = "taffy")]
+#[cfg(any(feature = "taffy", test))]
 use crate::computed_style::ComputedNodeStyle;
 use crate::prop_paint::keyframes::{compile_keyframes_def, KeyframeCompileCtx};
-use crate::rule_index::RawFontFaceRule;
 use crate::{BoxMeta, CssDiagnostic, CssNodeId, CssPerfCounters, PointerKind, RestyleReport};
 use krui_style::{
     ColorScheme, CompiledStyle, FontFaceRule, InheritedTextProps, KeyframesDef, LayoutStyle,
@@ -15,6 +14,15 @@ use std::sync::Arc;
 
 impl CssEngine {
     pub fn set_viewport(&mut self, width: f32, height: f32, dpr: f32) -> bool {
+        if !(width.is_finite()
+            && height.is_finite()
+            && dpr.is_finite()
+            && width >= 0.0
+            && height >= 0.0
+            && dpr > 0.0)
+        {
+            return false;
+        }
         let w_changed = (self.config.viewport_width - width).abs() > f32::EPSILON;
         let h_changed = (self.config.viewport_height - height).abs() > f32::EPSILON;
         let dpr_changed = (self.config.dpr - dpr).abs() > f32::EPSILON;
@@ -30,6 +38,9 @@ impl CssEngine {
                 .rules
                 .any_media_flipped(self.config.unstyled, prev, self.config);
         if media_flipped {
+            self.rules
+                .rebuild(&self.atoms, self.config.unstyled, self.config);
+            self.restyle.invalidate_lowering_cache();
             self.pending_viewport_restyle = true;
             self.restyle.all_dirty = true;
             return true;
@@ -59,13 +70,18 @@ impl CssEngine {
         } else {
             crate::dom::SLOT_USES_VH
         };
-        let mut marked = 0_usize;
-        for idx in 0..self.dom.slots.len() {
-            let slot = &self.dom.slots[idx];
-            if slot.is_alive() && (slot.flags & match_mask) != 0 {
-                self.restyle.mark_single(&mut self.dom, idx as u32);
-                marked += 1;
-            }
+        let to_mark: Vec<u32> = self
+            .dom
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, slot)| {
+                (slot.is_alive() && (slot.flags & match_mask) != 0).then_some(idx as u32)
+            })
+            .collect();
+        let marked = to_mark.len();
+        for idx in to_mark {
+            self.restyle.mark_single(&mut self.dom, idx);
         }
         if marked > 0 {
             self.pending_viewport_restyle = true;
@@ -107,15 +123,33 @@ impl CssEngine {
 
     pub fn set_color_scheme(&mut self, color_scheme: ColorScheme) {
         if self.config.color_scheme != color_scheme {
+            let prev = self.config;
             self.config.color_scheme = color_scheme;
+            if self
+                .rules
+                .any_media_flipped(self.config.unstyled, prev, self.config)
+            {
+                self.rules
+                    .rebuild(&self.atoms, self.config.unstyled, self.config);
+                self.restyle.invalidate_lowering_cache();
+            }
             self.restyle.all_dirty = true;
         }
     }
 
     pub fn set_pointer(&mut self, pointer: PointerKind) {
         if self.config.pointer != pointer {
+            let prev = self.config;
             self.config.pointer = pointer;
-            if self.rules.media_deps.uses_pointer() {
+            let flipped = self
+                .rules
+                .any_media_flipped(self.config.unstyled, prev, self.config);
+            if flipped {
+                self.rules
+                    .rebuild(&self.atoms, self.config.unstyled, self.config);
+                self.restyle.invalidate_lowering_cache();
+            }
+            if flipped || self.rules.media_deps.uses_pointer() {
                 self.restyle.all_dirty = true;
             }
         }
@@ -235,7 +269,7 @@ impl CssEngine {
         (comp.container.inline_size, comp.container.block_size)
     }
 
-    #[cfg(feature = "taffy")]
+    #[cfg(any(feature = "taffy", test))]
     #[must_use]
     pub(crate) fn computed_style_borrowed(&self, node: CssNodeId) -> Option<&ComputedNodeStyle> {
         let idx = self.dom.resolve_live(node)?;
@@ -282,7 +316,7 @@ impl CssEngine {
         self.rules
             .font_faces
             .iter()
-            .filter_map(|raw| convert_font_face(raw, &resolve_embedded))
+            .filter_map(|raw| super::font_face::convert_font_face(raw, &resolve_embedded))
             .collect()
     }
 
@@ -318,11 +352,4 @@ impl CssEngine {
             use_rounding,
         );
     }
-}
-
-fn convert_font_face(
-    raw: &RawFontFaceRule,
-    resolve_embedded: &dyn Fn(&str) -> Option<Arc<[u8]>>,
-) -> Option<FontFaceRule> {
-    super::font_face::convert_font_face(raw, resolve_embedded)
 }

@@ -25,14 +25,12 @@ fn render_on_both_backends(scene: &PaintScene, mut verify: impl FnMut(&str, &[u8
     verify("TinySkia", &cpu_fb, cw, ch);
 
     let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(mut gpu) =
-        WgpuRenderer::try_new(scene.width, scene.height, GpuResourceLimits::default())
-    {
-        gpu.render_scene(scene);
-        let (gw, gh) = gpu.target_size();
-        let gpu_fb = gpu.framebuffer_rgba().expect("wgpu framebuffer").to_vec();
-        verify("Wgpu", &gpu_fb, gw, gh);
-    }
+    let mut gpu = WgpuRenderer::try_new(scene.width, scene.height, GpuResourceLimits::default())
+        .expect("wgpu adapter required for GPU regression test");
+    gpu.render_scene(scene);
+    let (gw, gh) = gpu.target_size();
+    let gpu_fb = gpu.framebuffer_rgba().expect("wgpu framebuffer").to_vec();
+    verify("Wgpu", &gpu_fb, gw, gh);
 }
 
 fn build_checkerboard_blur_scene(blur_px: f32) -> PaintScene {

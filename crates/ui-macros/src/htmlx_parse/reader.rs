@@ -201,23 +201,50 @@ impl<'a> HtmlxReader<'a> {
     }
 }
 
+pub(super) fn find_interp_close(after_open: &str) -> Option<usize> {
+    let bytes = after_open.as_bytes();
+    let mut i = 0_usize;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'\'' || b == b'"' {
+            quote = Some(b);
+            i += 1;
+            continue;
+        }
+        if b == b'}' && i + 1 < bytes.len() && bytes[i + 1] == b'}' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
 fn find_text_end(rest: &str) -> usize {
     let bytes = rest.as_bytes();
     let mut i = 0_usize;
-    let mut in_interp = false;
     while i < bytes.len() {
-        if !in_interp && bytes[i] == b'<' {
+        if bytes[i] == b'<' {
             return i;
         }
-        if !in_interp && i + 1 < bytes.len() && bytes[i] == b'{' && bytes[i + 1] == b'{' {
-            in_interp = true;
-            i += 2;
-            continue;
-        }
-        if in_interp && i + 1 < bytes.len() && bytes[i] == b'}' && bytes[i + 1] == b'}' {
-            in_interp = false;
-            i += 2;
-            continue;
+        if i + 1 < bytes.len() && bytes[i] == b'{' && bytes[i + 1] == b'{' {
+            let after_open = &rest[i + 2..];
+            if let Some(close_rel) = find_interp_close(after_open) {
+                i += 2 + close_rel + 2;
+                continue;
+            }
+            return bytes.len();
         }
         i += 1;
     }

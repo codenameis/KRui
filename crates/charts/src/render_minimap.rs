@@ -26,8 +26,8 @@ pub(crate) fn point_in_minimap(cursor: [f32; 2], rect: LayoutRect) -> bool {
 
 pub(crate) fn minimap_window_px(vp: &ViewportState, rect: LayoutRect) -> (f32, f32) {
     let full_span = vp.full_x_domain.span().max(1e-9);
-    let f0 = ((vp.x_domain.min - vp.full_x_domain.min) / full_span).clamp(0.0, 1.0) as f32;
-    let f1 = ((vp.x_domain.max - vp.full_x_domain.min) / full_span).clamp(0.0, 1.0) as f32;
+    let f0 = ((vp.x_domain.min() - vp.full_x_domain.min()) / full_span).clamp(0.0, 1.0) as f32;
+    let f1 = ((vp.x_domain.max() - vp.full_x_domain.min()) / full_span).clamp(0.0, 1.0) as f32;
     let x0 = rect.x + f0 * rect.width;
     let x1 = rect.x + f1 * rect.width;
     let min_w = 18.0_f32.min(rect.width);
@@ -212,7 +212,7 @@ fn draw_minimap_sparkline(
     if !y_min.is_finite() || !y_max.is_finite() {
         return;
     }
-    let x_lo = vp.full_x_domain.min;
+    let x_lo = vp.full_x_domain.min();
     let x_span = vp.full_x_domain.span().max(1e-9);
     let y_span = (y_max - y_min).max(1e-9);
     let plot_x = rect.x + 2.0;

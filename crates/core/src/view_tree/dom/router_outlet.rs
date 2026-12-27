@@ -4,8 +4,16 @@
 //! `Resource`s, and paused-when-inactive `on_frame` callbacks) and ephemeral `mount_scope` (owns
 //! live `ViewTree` DOM/GPU nodes and slot-binding `Effect`s, torn down immediately on `push`).
 
+mod lifecycle;
+mod navigator;
+use self::lifecycle::{
+    abort_dead, abort_mounted_dead, dispose_all_kept_routes, teardown_outgoing_and_popped_routes,
+    EntryRestoreGuard, KeptRouteEntry, OutletRuntimeState,
+};
+pub use self::navigator::{use_navigator, Navigator, RouteEntryMeta};
+
 use crate::view_tree::{NodeId, ViewFragment, ViewTree, ViewTreeInner};
-use krui_signals::{provide_shared, untracked, Effect, Navigator, RouteEntryMeta, Scope};
+use krui_signals::{provide_shared, untracked, Effect, Scope};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -84,89 +92,6 @@ impl<R: Clone + PartialEq + 'static> RouterOutletReady<R> {
     }
 }
 
-struct KeptRouteEntry {
-    entry_id: u64,
-    route_scope: Scope,
-    mount_scope: Option<Scope>,
-    fragment: Option<ViewFragment>,
-    mounted_nodes: Vec<NodeId>,
-}
-
-#[derive(Default)]
-struct OutletRuntimeState {
-    active_entry_id: Option<u64>,
-    kept_entries: Vec<KeptRouteEntry>,
-    reconciling: bool,
-}
-
-fn mount_router_outlet_fragment<R: Clone + PartialEq + 'static>(router: Router<R>) -> ViewFragment {
-    ViewFragment::new(move |tree: &mut ViewTree, parent: Option<NodeId>| {
-        let anchor_id = tree.create_anchor_node(parent);
-        let outlet_scope = Scope::new();
-        tree.inner
-            .borrow_mut()
-            .dom
-            .push_directive_scope(anchor_id, outlet_scope);
-        let tree_weak = Rc::downgrade(&tree.inner);
-        let state = Rc::new(RefCell::new(OutletRuntimeState::default()));
-
-        let cleanup_state = Rc::clone(&state);
-        outlet_scope.on_cleanup(move || dispose_all_kept_routes(&cleanup_state));
-
-        let navigator = router.navigator();
-        let factory = Rc::clone(&router.factory);
-        let state_eff = Rc::clone(&state);
-        let effect = outlet_scope.run(|| {
-            Effect::new(move || {
-                let snapshot = navigator.entries_snapshot();
-                untracked(|| {
-                    reconcile_outlet(
-                        ReconcileOutletCtx {
-                            navigator,
-                            factory: &factory,
-                            outlet_scope,
-                            tree_weak: &tree_weak,
-                            parent,
-                            anchor_id,
-                            state: &state_eff,
-                        },
-                        &snapshot,
-                    );
-                });
-            })
-        });
-        tree.inner.borrow_mut().push_effect(anchor_id, effect);
-        vec![anchor_id]
-    })
-}
-
-fn dispose_all_kept_routes(state: &Rc<RefCell<OutletRuntimeState>>) {
-    let entries = {
-        let mut st = state.borrow_mut();
-        st.active_entry_id = None;
-        std::mem::take(&mut st.kept_entries)
-    };
-    for mut entry in entries {
-        if let Some(ms) = entry.mount_scope.take() {
-            ms.dispose();
-        }
-        entry.route_scope.dispose();
-    }
-}
-
-fn unmount_entry_nodes(tree: &mut ViewTree, entry: &mut KeptRouteEntry, pause_route_scope: bool) {
-    let nodes = std::mem::take(&mut entry.mounted_nodes);
-    for nid in nodes {
-        tree.unmount(nid);
-    }
-    if let Some(ms) = entry.mount_scope.take() {
-        ms.dispose();
-    }
-    if pause_route_scope {
-        entry.route_scope.set_paused(true);
-    }
-}
-
 struct ReconcileOutletCtx<'a, R: Clone + PartialEq + 'static> {
     navigator: Navigator<R>,
     factory: &'a Rc<dyn Fn(&R) -> ViewFragment>,
@@ -218,18 +143,25 @@ fn reconcile_outlet<R: Clone + PartialEq + 'static>(
             break;
         }
         let live_ids: Vec<u64> = cur_snapshot.iter().map(|e| e.entry_id).collect();
-        teardown_outgoing_and_popped_routes(&mut tree, state, &live_ids);
+        teardown_outgoing_and_popped_routes(&mut tree, state, anchor_id, &live_ids);
+        if tree.inner.borrow().node(anchor_id).is_none() {
+            break;
+        }
         let mounted = activate_top_route(
             &mut tree,
             OutletMountEnv {
                 navigator,
                 factory,
                 outlet_scope,
+                anchor_id,
             },
             parent,
             state,
             top_meta,
         );
+        if tree.inner.borrow().node(anchor_id).is_none() {
+            break;
+        }
         tree.place_nodes_before_anchor(parent, anchor_id, &mounted);
         tree.notify_children_selector_mutation(parent);
         state.borrow_mut().active_entry_id = Some(top_meta.entry_id);
@@ -241,35 +173,112 @@ fn reconcile_outlet<R: Clone + PartialEq + 'static>(
     }
 }
 
-fn teardown_outgoing_and_popped_routes(
-    tree: &mut ViewTree,
-    state: &Rc<RefCell<OutletRuntimeState>>,
-    live_ids: &[u64],
-) {
-    let mut entries = std::mem::take(&mut state.borrow_mut().kept_entries);
-    let mut retained = Vec::with_capacity(entries.len());
-    let mut popped = Vec::new();
-    for mut entry in entries.drain(..) {
-        if live_ids.contains(&entry.entry_id) {
-            if !entry.mounted_nodes.is_empty() || entry.mount_scope.is_some() {
-                unmount_entry_nodes(tree, &mut entry, true);
-            }
-            retained.push(entry);
-        } else {
-            unmount_entry_nodes(tree, &mut entry, false);
-            popped.push(entry);
-        }
-    }
-    state.borrow_mut().kept_entries = retained;
-    for entry in popped {
-        entry.route_scope.dispose();
-    }
+fn mount_router_outlet_fragment<R: Clone + PartialEq + 'static>(router: Router<R>) -> ViewFragment {
+    ViewFragment::new(move |tree: &mut ViewTree, parent: Option<NodeId>| {
+        let anchor_id = tree.create_anchor_node(parent);
+        let outlet_scope = Scope::new();
+        tree.inner
+            .borrow_mut()
+            .dom
+            .push_directive_scope(anchor_id, outlet_scope);
+        let tree_weak = Rc::downgrade(&tree.inner);
+        let state = Rc::new(RefCell::new(OutletRuntimeState::default()));
+
+        let cleanup_state = Rc::clone(&state);
+        outlet_scope.on_cleanup(move || dispose_all_kept_routes(&cleanup_state));
+
+        let navigator = router.navigator();
+        let factory = Rc::clone(&router.factory);
+        let state_eff = Rc::clone(&state);
+        let effect = outlet_scope.run(|| {
+            Effect::new(move || {
+                let snapshot = navigator.entries_snapshot();
+                untracked(|| {
+                    reconcile_outlet(
+                        ReconcileOutletCtx {
+                            navigator,
+                            factory: &factory,
+                            outlet_scope,
+                            tree_weak: &tree_weak,
+                            parent,
+                            anchor_id,
+                            state: &state_eff,
+                        },
+                        &snapshot,
+                    );
+                });
+            })
+        });
+        tree.attach_effect(anchor_id, effect);
+        vec![anchor_id]
+    })
 }
 
 struct OutletMountEnv<'a, R: Clone + PartialEq + 'static> {
     navigator: Navigator<R>,
     factory: &'a Rc<dyn Fn(&R) -> ViewFragment>,
     outlet_scope: Scope,
+    anchor_id: NodeId,
+}
+
+fn mount_fragment_in_scope(
+    tree: &mut ViewTree,
+    parent: Option<NodeId>,
+    route_scope: Scope,
+    frag: ViewFragment,
+) -> (Vec<NodeId>, Option<ViewFragment>, Scope) {
+    let mount_scope = route_scope.run(Scope::new);
+    let (ids, kept) = mount_scope.run(|| match frag.is_repeatable() {
+        true => (
+            frag.mount_retained(tree, parent).unwrap_or_default(),
+            Some(frag),
+        ),
+        false => (frag.mount(tree, parent), None),
+    });
+    (ids, kept, mount_scope)
+}
+
+fn reactivate_kept_entry<R: Clone + PartialEq + 'static>(
+    tree: &mut ViewTree,
+    env: OutletMountEnv<'_, R>,
+    parent: Option<NodeId>,
+    state: &Rc<RefCell<OutletRuntimeState>>,
+    entry: KeptRouteEntry,
+    route: &R,
+) -> Vec<NodeId> {
+    let mut restore = EntryRestoreGuard {
+        state,
+        entry: Some(entry),
+    };
+    let Some(em) = restore.entry.as_mut() else {
+        return Vec::new();
+    };
+    em.route_scope.set_paused(false);
+    let frag = match em.fragment.take() {
+        Some(f) => f,
+        None => {
+            em.route_scope.dispose();
+            if tree.inner.borrow().node(env.anchor_id).is_none() {
+                return abort_dead(&mut restore);
+            }
+            em.route_scope = env.outlet_scope.run(Scope::new);
+            let f = em.route_scope.run(|| {
+                provide_shared(env.navigator);
+                (env.factory)(route)
+            });
+            if tree.inner.borrow().node(env.anchor_id).is_none() {
+                return abort_dead(&mut restore);
+            }
+            f
+        }
+    };
+    let (ids, kept, ms) = mount_fragment_in_scope(tree, parent, em.route_scope, frag);
+    if tree.inner.borrow().node(env.anchor_id).is_none() {
+        abort_mounted_dead(tree, ids, ms, None);
+        return abort_dead(&mut restore);
+    }
+    (em.fragment, em.mount_scope, em.mounted_nodes) = (kept, Some(ms), ids.clone());
+    ids
 }
 
 fn activate_top_route<R: Clone + PartialEq + 'static>(
@@ -279,57 +288,31 @@ fn activate_top_route<R: Clone + PartialEq + 'static>(
     state: &Rc<RefCell<OutletRuntimeState>>,
     top_meta: &RouteEntryMeta<R>,
 ) -> Vec<NodeId> {
-    let OutletMountEnv {
-        navigator,
-        factory,
-        outlet_scope,
-    } = env;
     let existing = {
         let mut st = state.borrow_mut();
         st.kept_entries
             .iter()
             .position(|e| e.entry_id == top_meta.entry_id)
-            .map(|idx| st.kept_entries.swap_remove(idx))
+            .map(|i| st.kept_entries.swap_remove(i))
     };
-    if let Some(mut entry) = existing {
-        entry.route_scope.set_paused(false);
-        let mount_scope = entry.route_scope.run(Scope::new);
-        let retained_frag = entry.fragment.take();
-        let mounted = mount_scope.run(|| match retained_frag {
-            Some(frag) if frag.is_repeatable() => {
-                let ids = frag.mount_retained(tree, parent).unwrap_or_default();
-                (ids, Some(frag))
-            }
-            Some(frag) => (frag.mount(tree, parent), None),
-            None => (
-                entry
-                    .route_scope
-                    .run(|| factory(&top_meta.route))
-                    .mount(tree, parent),
-                None,
-            ),
-        });
-        entry.fragment = mounted.1;
-        entry.mount_scope = Some(mount_scope);
-        entry.mounted_nodes = mounted.0.clone();
-        state.borrow_mut().kept_entries.push(entry);
-        return mounted.0;
+    if let Some(entry) = existing {
+        return reactivate_kept_entry(tree, env, parent, state, entry, &top_meta.route);
     }
-
-    let route_scope = outlet_scope.run(Scope::new);
+    let route_scope = env.outlet_scope.run(Scope::new);
     let fragment = route_scope.run(|| {
-        provide_shared(navigator);
-        factory(&top_meta.route)
+        provide_shared(env.navigator);
+        (env.factory)(&top_meta.route)
     });
-    let mount_scope = route_scope.run(Scope::new);
-    let (mounted, kept_fragment) = mount_scope.run(|| {
-        if fragment.is_repeatable() {
-            let ids = fragment.mount_retained(tree, parent).unwrap_or_default();
-            (ids, Some(fragment))
-        } else {
-            (fragment.mount(tree, parent), None)
-        }
-    });
+    if tree.inner.borrow().node(env.anchor_id).is_none() {
+        route_scope.dispose();
+        return Vec::new();
+    }
+    let (mounted, kept_fragment, mount_scope) =
+        mount_fragment_in_scope(tree, parent, route_scope, fragment);
+    if tree.inner.borrow().node(env.anchor_id).is_none() {
+        abort_mounted_dead(tree, mounted, mount_scope, Some(route_scope));
+        return Vec::new();
+    }
     state.borrow_mut().kept_entries.push(KeptRouteEntry {
         entry_id: top_meta.entry_id,
         route_scope,

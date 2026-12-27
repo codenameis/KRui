@@ -67,6 +67,15 @@ pub(super) fn emit_html_event(
             }
         });
     } else {
+        if ev.passes_value {
+            return Err(syn::Error::new(
+                target.span,
+                format!(
+                    "event `@{}` does not provide a `$value` payload",
+                    ev.kebab_name
+                ),
+            ));
+        }
         out.dispatch.push(quote! {
             if __event.target == #state_ts.#ev_f
                 && ::std::matches!(&__event.kind, ::ui::__private::EventKind::#payload_v)
@@ -199,6 +208,9 @@ pub(super) fn emit_component_node(
             for __val in __emits { __did = true; #call }
         });
     }
+    out.drain_emits.push(quote! {
+        #state_ts.#cf.clear_pending_emits(&mut #state_ts.#cs);
+    });
     out.unmount
         .push(quote! { #state_ts.#cf.unmount(#state_ts.#cs, __tree); });
 }

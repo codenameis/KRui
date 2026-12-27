@@ -1,6 +1,8 @@
 //! Canvas and raster/external image primitive emission helpers for `WgpuFrameResources`.
 
+mod clip_geom;
 mod glyphs;
+use self::clip_geom::canvas_needs_rounded_layer;
 pub(crate) use glyphs::GlyphEmitCtx;
 
 use crate::sdf_instance::SdfQuadInstance;
@@ -22,17 +24,14 @@ fn reserve_canvas_budget(
     counters: &mut RecordCounters,
     limits: &krui_core::GpuResourceLimits,
 ) -> bool {
-    let over_cap = counters.verts + vert_len > limits.max_vertices_per_frame
-        || counters.indices + idx_len > limits.max_indices_per_frame;
-    if prim_clamped || over_cap {
-        counters.clamped += 1;
-        if over_cap {
-            return false;
-        }
+    if counters.bypass_budget {
+        return true;
     }
-    counters.verts += vert_len;
-    counters.indices += idx_len;
-    true
+    let ok = counters.try_reserve(vert_len, idx_len, limits);
+    if ok && prim_clamped {
+        counters.clamped += 1;
+    }
+    ok
 }
 
 #[derive(Clone, Copy)]
@@ -98,10 +97,7 @@ impl WgpuFrameResources {
         if opacity <= 0.0 {
             return;
         }
-        if commands
-            .iter()
-            .any(|c| matches!(c, krui_core::CanvasCommand::PushClip { .. }))
-        {
+        if commands.iter().any(krui_core::CanvasCommand::is_push_clip) {
             self.emit_clipped_canvas_batch(target_id, draw, env, initialized, counters);
             return;
         }
@@ -146,7 +142,7 @@ impl WgpuFrameResources {
                 clip: clip_spec,
             },
             env,
-            initialized,
+            (initialized, counters),
             free_layers,
         );
     }
@@ -159,11 +155,17 @@ impl WgpuFrameResources {
         initialized: &mut [bool],
         counters: &mut RecordCounters,
     ) {
-        if let Some(decoded) = self.canvas_cache.get_or_rasterize_clipped(
-            draw.commands,
-            draw.viewport,
-            env.sf.surface_scale,
-        ) {
+        let tx = draw.transform;
+        let tx_scale = tx.a.hypot(tx.b).max(tx.c.hypot(tx.d));
+        let eff_scale = if tx_scale.is_finite() && tx_scale > 0.0 {
+            (env.sf.surface_scale * tx_scale).clamp(0.25, 16.0)
+        } else {
+            env.sf.surface_scale
+        };
+        if let Some(decoded) =
+            self.canvas_cache
+                .get_or_rasterize_clipped(draw.commands, draw.viewport, eff_scale)
+        {
             self.emit_image_primitive(
                 target_id,
                 ImageQuadDraw {
@@ -186,7 +188,7 @@ impl WgpuFrameResources {
         &mut self,
         mesh: CanvasMeshDraw<'_>,
         env: &RecordEnv<'_>,
-        initialized: &mut [bool],
+        (initialized, counters): (&mut [bool], &mut RecordCounters),
         free_layers: &mut Vec<usize>,
     ) {
         let CanvasMeshDraw {
@@ -206,28 +208,8 @@ impl WgpuFrameResources {
         self.segment.canvas_verts.extend_from_slice(verts);
         self.segment.canvas_indices.extend_from_slice(indices);
         let idx_end = self.segment.canvas_indices.len() as u32;
-        let max_r = clip_radii.into_iter().fold(clip_radius, f32::max);
-        let need_rounded = match clip {
-            Some(clip_rect) if (max_r * env.sf.surface_scale) > 0.5 => {
-                let radii = if clip_radii.into_iter().any(|r| r > 0.0) {
-                    clip_radii
-                } else {
-                    [clip_radius; 4]
-                };
-                verts_touch_rounded_corners(
-                    verts,
-                    indices,
-                    RoundedCornerClipSpec {
-                        clip: clip_rect,
-                        radii,
-                        surface_scale: env.sf.surface_scale,
-                        phys_w: env.sf.phys_w,
-                        phys_h: env.sf.phys_h,
-                    },
-                )
-            }
-            _ => false,
-        };
+        let need_rounded =
+            canvas_needs_rounded_layer(verts, indices, clip, (clip_radius, clip_radii), env);
         let rounded_layer = need_rounded.then(|| free_layers.pop()).flatten();
         let draw_tid = match rounded_layer {
             Some(pool_idx) => {
@@ -240,6 +222,9 @@ impl WgpuFrameResources {
             self.segment
                 .ensure_draw_pass(draw_tid, initialized, env.clear_color, env.root_scissor)
         else {
+            if let Some(pool_idx) = rounded_layer {
+                free_layers.push(pool_idx);
+            }
             return;
         };
         items.push(PassDrawItem::Canvas {
@@ -260,103 +245,16 @@ impl WgpuFrameResources {
                 filter: krui_style::CssFilterEffect::IDENTITY,
                 drawn_bounds: Some([0.0, 0.0, env.sf.phys_w, env.sf.phys_h]),
             };
-            pop_layer_into_parent(&mut self.segment, &layer, target_id, env, initialized);
+            pop_layer_into_parent(
+                &mut self.segment,
+                &layer,
+                target_id,
+                env,
+                (initialized, counters),
+            );
             free_layers.push(pool_idx);
         }
     }
-}
-
-struct RoundedCornerClipSpec {
-    clip: LayoutRect,
-    radii: [f32; 4],
-    surface_scale: f32,
-    phys_w: f32,
-    phys_h: f32,
-}
-
-fn verts_touch_rounded_corners(
-    verts: &[crate::tessellate::GpuVertex],
-    indices: &[u32],
-    spec: RoundedCornerClipSpec,
-) -> bool {
-    let RoundedCornerClipSpec {
-        clip,
-        radii,
-        surface_scale,
-        phys_w,
-        phys_h,
-    } = spec;
-    if verts.is_empty() || indices.len() < 3 {
-        return false;
-    }
-    let scale = surface_scale.max(1.0);
-    let lw = (phys_w / scale).max(1.0);
-    let lh = (phys_h / scale).max(1.0);
-    let eps = 1.5 / scale;
-    let (x0, y0, x1, y1) = (clip.x, clip.y, clip.x + clip.width, clip.y + clip.height);
-    let raw = [
-        (
-            radii[0],
-            x0 - eps,
-            x0 + radii[0] + eps,
-            y0 - eps,
-            y0 + radii[0] + eps,
-        ),
-        (
-            radii[1],
-            x1 - radii[1] - eps,
-            x1 + eps,
-            y0 - eps,
-            y0 + radii[1] + eps,
-        ),
-        (
-            radii[2],
-            x1 - radii[2] - eps,
-            x1 + eps,
-            y1 - radii[2] - eps,
-            y1 + eps,
-        ),
-        (
-            radii[3],
-            x0 - eps,
-            x0 + radii[3] + eps,
-            y1 - radii[3] - eps,
-            y1 + eps,
-        ),
-    ];
-    let mut ndc = [[0.0_f32; 4]; 4];
-    let mut n = 0_usize;
-    for (r, cx0, cx1, cy0, cy1) in raw {
-        if r * scale > 0.5 {
-            ndc[n] = [
-                (cx0 / lw) * 2.0 - 1.0,
-                (cx1 / lw) * 2.0 - 1.0,
-                1.0 - (cy1 / lh) * 2.0,
-                1.0 - (cy0 / lh) * 2.0,
-            ];
-            n += 1;
-        }
-    }
-    if n == 0 {
-        return false;
-    }
-    let active = &ndc[..n];
-    indices.as_chunks::<3>().0.iter().any(|tri| {
-        let (Some(a), Some(b), Some(c)) = (
-            verts.get(tri[0] as usize),
-            verts.get(tri[1] as usize),
-            verts.get(tri[2] as usize),
-        ) else {
-            return false;
-        };
-        let tmin_x = a.position[0].min(b.position[0]).min(c.position[0]);
-        let tmax_x = a.position[0].max(b.position[0]).max(c.position[0]);
-        let tmin_y = a.position[1].min(b.position[1]).min(c.position[1]);
-        let tmax_y = a.position[1].max(b.position[1]).max(c.position[1]);
-        active.iter().any(|&[nx0, nx1, ny0, ny1]| {
-            tmax_x >= nx0 && tmin_x <= nx1 && tmax_y >= ny0 && tmin_y <= ny1
-        })
-    })
 }
 
 impl WgpuFrameResources {
@@ -425,5 +323,46 @@ impl WgpuFrameResources {
             inst,
             AuxBinding::Custom(aux_idx),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reserve_canvas_budget;
+    use crate::wgpu_compositor::frame_resources::RecordCounters;
+
+    #[test]
+    fn reserve_canvas_budget_respects_bypass_and_counts_clamped_once() {
+        let limits = krui_core::GpuResourceLimits {
+            max_vertices_per_frame: 600,
+            max_indices_per_frame: 900,
+            ..krui_core::GpuResourceLimits::default()
+        };
+        let mut c = RecordCounters {
+            clamped: 0,
+            verts: 0,
+            indices: 0,
+            bypass_budget: false,
+        };
+        assert!(reserve_canvas_budget(false, 400, 600, &mut c, &limits));
+        assert_eq!((c.verts, c.indices, c.clamped), (400, 600, 0));
+
+        assert!(!reserve_canvas_budget(false, 400, 600, &mut c, &limits));
+        assert_eq!((c.verts, c.indices, c.clamped), (400, 600, 1));
+
+        c.bypass_budget = true;
+        assert!(reserve_canvas_budget(true, 400, 600, &mut c, &limits));
+        assert_eq!((c.verts, c.indices, c.clamped), (400, 600, 1));
+
+        let mut fresh = RecordCounters {
+            clamped: 0,
+            verts: 0,
+            indices: 0,
+            bypass_budget: false,
+        };
+        assert!(reserve_canvas_budget(true, 100, 150, &mut fresh, &limits));
+        assert_eq!((fresh.verts, fresh.indices, fresh.clamped), (100, 150, 1));
+        assert!(!reserve_canvas_budget(true, 700, 1000, &mut fresh, &limits));
+        assert_eq!((fresh.verts, fresh.indices, fresh.clamped), (100, 150, 2));
     }
 }

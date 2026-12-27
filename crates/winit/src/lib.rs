@@ -34,13 +34,14 @@ pub mod window_loop;
 pub use app_icon::{AppIcon, AppIconError, CloseBehavior, WindowOptions, MAX_ICON_DIMENSION};
 pub use clipboard::{get_clipboard_text, set_clipboard_text};
 pub use frame_pacing::{
-    apply_key_action, compute_idle_control_flow, compute_paced_idle_control_flow,
-    compute_tray_aware_idle_control_flow, compute_window_idle_control_flow,
-    key_info_from_logical_key, key_info_from_winit, monitor_refresh_interval,
-    touch_phase_from_winit, AnimationActivity, CaretBlinkState, IdleControlInput, IdlePacingInput,
-    InputFocusState, KruiWinitEvent, PreviewWatcherState, ResizeCoalescer, TrayIdleState,
-    TrayWindowVisibility, WindowEventHooks, WindowFocusState, WindowIdleInput, WinitWakeHandle,
-    CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
+    apply_key_action, compute_idle_control_flow, compute_idle_control_flow_with_interval,
+    compute_paced_idle_control_flow, compute_tray_aware_idle_control_flow,
+    compute_tray_aware_idle_control_flow_with_interval, compute_window_idle_control_flow,
+    compute_window_idle_control_flow_with_interval, key_info_from_logical_key, key_info_from_winit,
+    monitor_refresh_interval, touch_phase_from_winit, AnimationActivity, CaretBlinkState,
+    IdleControlInput, IdlePacingInput, InputFocusState, KruiWinitEvent, ResizeCoalescer,
+    TrayIdleState, TrayWindowVisibility, WindowEventHooks, WindowFocusState, WindowIdleInput,
+    WinitWakeHandle, CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
 };
 pub use ime_adapter::{
     ime_event_from_winit, sync_ime_host_with_sink, sync_window_ime_cursor_area,
@@ -48,7 +49,9 @@ pub use ime_adapter::{
     WinitImeStateCache, WinitTextInputHost,
 };
 pub use krui_style::FramePacingMode;
-pub use launch::{run_app_window, run_app_window_with_hooks, run_app_window_with_options};
+pub use launch::{
+    run_app_window, run_app_window_with_hooks, run_app_window_with_options, run_headless_session,
+};
 pub use multi_window::{KruiMultiWindowEvent, MultiWindowApp, WindowSpec};
 pub use session::{EngineSession, FrameTelemetry};
 pub use softbuffer_presenter::{pack_premultiplied_rgba_to_softbuffer_u32, SoftbufferPresenter};

@@ -1,6 +1,6 @@
 //! Commercial 3-stage 3D rendering (`Back Walls` -> `PBR Surface/Bars/Scatter` -> `Single-Batch Front Overlay`).
 
-use crate::chart3d_data::{Camera3d, Chart3dDataset, Chart3dSpec, Hit3d};
+use crate::chart3d_model::{Camera3d, Chart3dDataset, Chart3dSpec, Hit3d};
 use crate::raster3d::RasterBuffer3d;
 use crate::render_3d_chrome::{
     compute_axis_3d_meta, draw_colormap_bar, draw_orientation_triad, flush_deferred_texts,
@@ -10,7 +10,6 @@ use crate::render_3d_pick::render_3d_overlay_layer;
 pub(crate) use crate::render_3d_pick::{
     pick_3d_from_buffer_with_bounds, pick_3d_point_with_bounds,
 };
-use crate::render_axes::apply_line_dash;
 use crate::theme::{rgba, ChartTheme};
 use krui_style::Color;
 use krui_ui_types::{apply_color_alpha, BatchSegment, CanvasContext2D, CanvasGradient, Size};
@@ -28,6 +27,7 @@ pub(crate) fn render_3d_data_layer_with_buffer(
     dataset: &Chart3dDataset,
     view: Chart3dView<'_>,
     raster: &mut RasterBuffer3d,
+    scene_rev: u64,
 ) {
     let Chart3dView {
         cam: camera,
@@ -39,6 +39,7 @@ pub(crate) fn render_3d_data_layer_with_buffer(
     draw_3d_axis_cube_back_walls(ctx, camera, size, theme);
 
     crate::render_3d_scene::rasterize_3d_scene(raster, spec, dataset, meta.y_bounds, camera, size);
+    raster.state_key = Some(crate::raster3d::raster_state_key(scene_rev, camera, size));
     if let Some(img) = raster.resolve_decoded_image() {
         ctx.draw_image(img, 0.0, 0.0, size.width, size.height);
     }
@@ -166,9 +167,7 @@ fn stroke_back_wall_grids(
             push_seg3(&mut grid_segs, cam, size, a, b, grid_col);
         }
     }
-    apply_line_dash(ctx, crate::ids::LineDash::Dotted);
-    ctx.stroke_segments_batch(grid_segs, 1.0);
-    ctx.set_line_dash(&[]);
+    crate::render_axes::stroke_dashed_segments(ctx, &grid_segs, 1.0, &[2.0, 3.0]);
 }
 
 fn stroke_back_wall_frame(

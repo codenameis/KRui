@@ -2,11 +2,10 @@
 
 use super::MultiWindowRunner;
 use crate::frame_pacing::{
-    absorb_deferred_redraw, active_monitor_interval, apply_window_cursor,
-    compute_paced_idle_control_flow, key_info_from_winit, map_winit_theme,
-    merge_deadline_control_flow, merge_resize_control_flow, mods_from_winit,
-    pointer_button_from_winit, AnimationActivity, CaretBlinkState, IdlePacingInput,
-    CARET_BLINK_IDLE_TIMEOUT,
+    absorb_deferred_redraw, active_monitor_interval, compute_paced_idle_control_flow,
+    key_info_from_winit, map_winit_theme, merge_deadline_control_flow, merge_resize_control_flow,
+    mods_from_winit, pointer_button_from_winit, AnimationActivity, CaretBlinkState,
+    IdlePacingInput, CARET_BLINK_IDLE_TIMEOUT,
 };
 use crate::ime_adapter::ime_event_from_winit;
 use crate::multi_window::ManagedWindow;
@@ -43,14 +42,21 @@ pub(super) fn handle_accesskit_event(runner: &mut MultiWindowRunner, ak: accessk
 pub(super) fn dispatch_managed_window_event(mw: &mut ManagedWindow, event: WindowEvent) {
     match event {
         WindowEvent::Resized(size) => {
+            mw.monitor_interval = active_monitor_interval(Some(&mw.window));
             mw.resize_coalescer.queue(size.width, size.height);
-            let interval = active_monitor_interval(Some(&mw.window));
-            if mw.resize_coalescer.is_due(Instant::now(), interval) {
+            if mw
+                .resize_coalescer
+                .is_due(Instant::now(), mw.monitor_interval)
+            {
                 mw.window.request_redraw();
             }
         }
+        WindowEvent::Moved(_) => {
+            mw.monitor_interval = active_monitor_interval(Some(&mw.window));
+        }
         WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
             mw.session.set_scale_factor(scale_factor);
+            mw.monitor_interval = active_monitor_interval(Some(&mw.window));
             mw.ime_cache.invalidate_cursor_area();
             let phys = mw.window.inner_size();
             mw.apply_resize(phys.width, phys.height);
@@ -60,15 +66,18 @@ pub(super) fn dispatch_managed_window_event(mw: &mut ManagedWindow, event: Windo
         WindowEvent::ModifiersChanged(mods) => mw.mods = mods_from_winit(&mods),
         WindowEvent::CursorMoved { position, .. } => {
             let l = position.to_logical::<f32>(mw.session.scale_factor);
-            mw.handle_pointer_move(l.x, l.y);
+            if l.x.is_finite() && l.y.is_finite() {
+                mw.handle_pointer_move(l.x, l.y);
+            }
         }
         WindowEvent::CursorLeft { .. } => {
             let tree = &mut mw.session.tree;
-            if mw
+            let dirty = mw
                 .session
                 .reactive_session
-                .enter(|| tree.dispatch_pointer_leave())
-            {
+                .enter(|| tree.dispatch_pointer_leave());
+            mw.sync_cursor_kind();
+            if dirty {
                 mw.window.request_redraw();
             }
         }
@@ -81,9 +90,10 @@ pub(super) fn dispatch_managed_window_event(mw: &mut ManagedWindow, event: Windo
         WindowEvent::Ime(ime) => {
             mw.last_caret_activity = Instant::now();
             let tree = &mut mw.session.tree;
-            mw.session
-                .reactive_session
-                .enter(|| _ = tree.dispatch_ime_event(ime_event_from_winit(ime)));
+            mw.session.reactive_session.enter(|| {
+                let _ = tree.dispatch_ime_event(ime_event_from_winit(ime));
+                let _ = krui_signals::poll_async_tasks();
+            });
             mw.sync_and_redraw();
         }
         WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
@@ -91,12 +101,17 @@ pub(super) fn dispatch_managed_window_event(mw: &mut ManagedWindow, event: Windo
             let _ = mw
                 .session
                 .handle_key_down(&key_info_from_winit(&event), mw.mods, event.repeat);
+            mw.session
+                .reactive_session
+                .enter(|| _ = krui_signals::poll_async_tasks());
             mw.sync_and_redraw();
         }
         WindowEvent::ThemeChanged(theme) => {
+            let scheme = map_winit_theme(theme);
+            let tree = &mut mw.session.tree;
             mw.session
-                .tree
-                .set_system_color_scheme(map_winit_theme(theme));
+                .reactive_session
+                .enter(|| tree.set_system_color_scheme(scheme));
             mw.sync_and_redraw();
         }
         WindowEvent::RedrawRequested => mw.handle_redraw(),
@@ -105,15 +120,20 @@ pub(super) fn dispatch_managed_window_event(mw: &mut ManagedWindow, event: Windo
 }
 
 fn handle_managed_wheel(mw: &mut ManagedWindow, delta: MouseScrollDelta) {
-    let (dx, dy) = crate::cursor_routing::wheel_delta_to_logical(delta, mw.session.scale_factor);
+    let Some((dx, dy)) =
+        crate::cursor_routing::wheel_delta_to_logical(delta, mw.session.scale_factor)
+    else {
+        return;
+    };
     let (cx, cy) = mw.cursor_pos;
     let mods = mw.mods;
     let tree = &mut mw.session.tree;
-    if mw
+    let dirty = mw
         .session
         .reactive_session
-        .enter(|| tree.dispatch_wheel(cx, cy, dx, dy, mods))
-    {
+        .enter(|| tree.dispatch_wheel(cx, cy, dx, dy, mods));
+    mw.sync_cursor_kind();
+    if dirty {
         mw.window.request_redraw();
     }
 }
@@ -135,11 +155,6 @@ fn handle_managed_mouse_button(mw: &mut ManagedWindow, button: MouseButton, pres
     mw.session
         .reactive_session
         .enter(|| _ = tree.dispatch_pointer_button((cx, cy), ptr_btn, pressed, mods, ms));
-    let next_cursor = mw.session.tree.hovered_cursor_kind();
-    if next_cursor != mw.cursor_kind {
-        mw.cursor_kind = next_cursor;
-        apply_window_cursor(&mw.window, next_cursor, false);
-    }
     mw.sync_and_redraw();
 }
 
@@ -160,7 +175,7 @@ fn handle_managed_focus(mw: &mut ManagedWindow, focused: bool) {
 }
 
 pub(super) fn step_managed_window_wait(mw: &mut ManagedWindow, now: Instant) -> ControlFlow {
-    let interval = active_monitor_interval(Some(&mw.window));
+    let interval = mw.monitor_interval;
     if let Some((rw, rh)) = mw.resize_coalescer.take_if_due(now, interval) {
         mw.apply_resize(rw, rh);
         mw.window.request_redraw();
@@ -181,6 +196,7 @@ pub(super) fn step_managed_window_wait(mw: &mut ManagedWindow, now: Instant) -> 
         || mw.window.inner_size().width == 0
         || mw.window.inner_size().height == 0;
     let drag = mw.is_left_mouse_down && mw.session.tree.is_text_drag_selecting();
+    mw.session.tree.flush_pending_restyle_if_dirty();
     let has_anim = !is_min
         && (mw
             .session
@@ -208,22 +224,29 @@ pub(super) fn step_managed_window_wait(mw: &mut ManagedWindow, now: Instant) -> 
     let should_blink =
         !is_min && is_input && mw.is_window_focused && idle < CARET_BLINK_IDLE_TIMEOUT;
     let flow = merge_resize_control_flow(
-        compute_paced_idle_control_flow(IdlePacingInput {
-            is_visible_active: !is_min,
-            animation: if has_anim {
-                AnimationActivity::Active
-            } else {
-                AnimationActivity::Idle
-            },
-            caret: if should_blink {
-                CaretBlinkState::Blinking
-            } else {
-                CaretBlinkState::Steady
-            },
-            pacing: mw.pacing_mode,
-            monitor_interval: interval,
+        crate::session::clamp_display_native_deadline(
+            compute_paced_idle_control_flow(IdlePacingInput {
+                is_visible_active: !is_min,
+                animation: if has_anim {
+                    AnimationActivity::Active
+                } else {
+                    AnimationActivity::Idle
+                },
+                caret: if should_blink {
+                    CaretBlinkState::Blinking
+                } else {
+                    CaretBlinkState::Steady
+                },
+                pacing: mw.pacing_mode,
+                monitor_interval: interval,
+                now,
+            }),
+            mw.pacing_mode,
+            has_anim,
+            mw.last_frame,
+            interval,
             now,
-        }),
+        ),
         &mw.resize_coalescer,
         interval,
     );

@@ -1,6 +1,7 @@
 //! Conservative physical dirty-region estimation and subrect layer pooling
 //! helpers for `TinySkiaRenderer` offscreen compositing.
 
+use crate::damage_expand::{glyph_batch_bounds, local_box_shadow_pad};
 use krui_core::DrawPrimitive;
 use krui_layout::LayoutRect;
 use krui_style::Affine2;
@@ -87,10 +88,10 @@ fn transformed_rect_phys(
     let min_y = (pts.iter().map(|p| p.1).fold(f32::INFINITY, f32::min) * scale).floor() as i32;
     let max_x = (pts.iter().map(|p| p.0).fold(f32::NEG_INFINITY, f32::max) * scale).ceil() as i32;
     let max_y = (pts.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max) * scale).ceil() as i32;
-    let x0 = (min_x - 1).clamp(0, pw as i32) as u32;
-    let y0 = (min_y - 1).clamp(0, ph as i32) as u32;
-    let x1 = (max_x + 1).clamp(0, pw as i32) as u32;
-    let y1 = (max_y + 1).clamp(0, ph as i32) as u32;
+    let x0 = min_x.saturating_sub(1).clamp(0, pw as i32) as u32;
+    let y0 = min_y.saturating_sub(1).clamp(0, ph as i32) as u32;
+    let x1 = max_x.saturating_add(1).clamp(0, pw as i32) as u32;
+    let y1 = max_y.saturating_add(1).clamp(0, ph as i32) as u32;
     (x0 < x1 && y0 < y1).then_some([x0, y0, x1, y1])
 }
 
@@ -102,28 +103,7 @@ fn glyph_bounds_phys(
     scale: f32,
     vp: (u32, u32),
 ) -> Option<[u32; 4]> {
-    if glyphs.is_empty() {
-        return None;
-    }
-    let (mut lx0, mut ly0, mut lx1, mut ly1) = (
-        f32::INFINITY,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-        f32::NEG_INFINITY,
-    );
-    for g in glyphs {
-        let (gx, gy) = (ox + g.x, oy + g.y);
-        lx0 = lx0.min(gx);
-        ly0 = ly0.min(gy);
-        lx1 = lx1.max(gx + g.width as f32);
-        ly1 = ly1.max(gy + g.height as f32);
-    }
-    let r = LayoutRect {
-        x: lx0,
-        y: ly0,
-        width: (lx1 - lx0).max(0.0),
-        height: (ly1 - ly0).max(0.0),
-    };
+    let r = glyph_batch_bounds(ox, oy, glyphs)?;
     transformed_rect_phys(r, 2.0, tx, scale, vp)
 }
 
@@ -141,14 +121,7 @@ pub(super) fn estimate_prim_phys_bounds(
             box_shadow,
             ..
         } => {
-            let sh = box_shadow
-                .filter(|s| !s.inset)
-                .map(|s| {
-                    s.blur_radius.max(0.0) * 2.5
-                        + s.spread_radius.max(0.0)
-                        + s.offset_x.abs().max(s.offset_y.abs())
-                })
-                .unwrap_or(0.0);
+            let sh = local_box_shadow_pad(*box_shadow);
             let pad = border_width.max(0.0) + sh + 4.0;
             (
                 transformed_rect_phys(*rect, pad, *transform, scale, vp),

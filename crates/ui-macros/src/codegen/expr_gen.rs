@@ -35,7 +35,10 @@ pub(super) fn emit_expr(expr: &Expr, spec: &ComponentSpec, loop_vars: &[String])
             let lit = proc_macro2::Literal::i64_unsuffixed(*i);
             quote! { #lit }
         }
-        Expr::Float(f) => quote! { #f },
+        Expr::Float(f) => {
+            let lit = proc_macro2::Literal::f64_unsuffixed(*f);
+            quote! { #lit }
+        }
         Expr::Str(s) => quote! { #s },
         Expr::Not(inner) => {
             let inner_ts = emit_expr(inner, spec, loop_vars);

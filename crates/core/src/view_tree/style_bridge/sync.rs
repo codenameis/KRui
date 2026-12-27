@@ -6,7 +6,7 @@ pub(crate) use super::restyle_sync::{
     sync_node_text_to_stylo, sync_stylo_children_for_container, sync_viewport_and_flush_restyle,
 };
 
-use crate::view_tree::dom_components::{
+use crate::view_tree::dom::dom_store::{
     attach_compiled_node_to_parent, init_sparse_for_compiled_node, CompiledNodeSparseInit,
 };
 use crate::view_tree::node::{resolve_tag_semantic_role, ElementNode, ElementRoleFlags};
@@ -75,27 +75,7 @@ impl ViewTree {
         inner
             .style
             .replace_author_stylesheets(sheets, next_hash, &prelude);
-        inner.style.content_visibility_mut().clear();
-        inner.dom.clear_transitions();
-        inner.dirty.clear_paint_slots();
-        let (vw, vh) = inner.style.last_viewport();
-        let _ = sync_viewport_and_flush_restyle(&mut inner, vw, vh);
-        if inner.style.stylo().has_container_queries()
-            || inner.style.stylo().has_size_containers()
-            || inner.style.has_content_visibility_auto()
-        {
-            let taffy_nodes: Vec<_> = inner
-                .dom
-                .nodes()
-                .iter()
-                .filter(|n| n.alive())
-                .filter_map(|n| n.taffy_node)
-                .collect();
-            for tn in taffy_nodes {
-                inner.layout_engine.mark_dirty(tn);
-            }
-        }
-        inner.mark_dirty();
+        super::restyle_sync::finish_replace_author_stylesheets(&mut inner);
     }
 
     /// Registers compile-time embedded `@font-face` font bytes under `path_or_key`.
@@ -173,11 +153,13 @@ impl ViewTree {
     /// Replaces CSS class names on `node_id` and notifies Stylo only when classes changed.
     pub fn set_element_classes(&mut self, node_id: NodeId, classes: &[&str]) {
         set_element_classes_inner(&mut self.inner.borrow_mut(), node_id, classes);
+        self.drain_deferred_disposals();
     }
 
     /// Parses and applies an inline `style="..."` declaration string to `node_id`.
     pub fn set_inline_style(&mut self, node_id: NodeId, css: &str) {
         set_inline_style_inner(&mut self.inner.borrow_mut(), node_id, css);
+        self.drain_deferred_disposals();
     }
 
     /// Binds a reactive inline `style="..."` formatter closure to `node_id`.
@@ -202,7 +184,7 @@ impl ViewTree {
                 set_inline_style_inner(&mut rc.borrow_mut(), node_id, &next);
             }
         });
-        self.inner.borrow_mut().push_effect(node_id, eff);
+        self.attach_effect(node_id, eff);
     }
 
     /// Returns the count of live Stylo DOM node slots (for screen-switch leak diagnostics).
@@ -210,11 +192,9 @@ impl ViewTree {
         self.inner.borrow().style.stylo().active_slot_count()
     }
 
-    /// Returns the live resolved [`CompiledStyle`] snapshot for `node_id`.
+    /// Returns the live resolved [`CompiledStyle`] snapshot for `node_id` without mutating state.
     pub fn node_computed_style(&self, node_id: NodeId) -> Option<CompiledStyle> {
-        let mut inner = self.inner.borrow_mut();
-        flush_pending_restyle(&mut inner);
-        inner.node(node_id).map(|n| *n.style)
+        self.inner.borrow().node(node_id).map(|n| *n.style)
     }
 
     /// Drains accumulated non-fatal CSS parse diagnostics reported during stylesheet loads.
@@ -231,14 +211,19 @@ impl ViewTree {
 
     /// Updates viewport dimensions for `@media` / viewport unit evaluation and flushes restyles.
     pub fn sync_viewport_and_media(&mut self, width: f32, height: f32) -> bool {
-        sync_viewport_and_flush_restyle(&mut self.inner.borrow_mut(), width, height)
+        let changed = sync_viewport_and_flush_restyle(&mut self.inner.borrow_mut(), width, height);
+        self.drain_deferred_disposals();
+        changed
     }
 
     /// Flushes any pending Stylo cascade/restyle updates immediately at the current viewport.
     pub fn restyle_now(&mut self) {
-        let mut inner = self.inner.borrow_mut();
-        let (vw, vh) = inner.style.last_viewport();
-        let _ = sync_viewport_and_flush_restyle(&mut inner, vw, vh);
+        {
+            let mut inner = self.inner.borrow_mut();
+            let (vw, vh) = inner.style.last_viewport();
+            let _ = sync_viewport_and_flush_restyle(&mut inner, vw, vh);
+        }
+        self.drain_deferred_disposals();
     }
 
     pub(crate) fn notify_children_selector_mutation(&mut self, parent: Option<NodeId>) {
@@ -312,6 +297,8 @@ impl ViewTree {
             },
         );
         if !attach_compiled_node_to_parent(&mut inner, parent, node_id, taffy_node) {
+            drop(inner);
+            self.drain_deferred_disposals();
             return node_id;
         }
         let init_state = compute_dom_element_state(&inner, node_id);

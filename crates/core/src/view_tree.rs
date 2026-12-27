@@ -10,13 +10,13 @@ pub(crate) mod style_bridge;
 
 pub(crate) use controls::{a11y, select_popup};
 pub(crate) use controls::{form_submit, semantics};
+pub(crate) use dom::lifecycle::unmount_node_subtree;
 pub(crate) use dom::{control_flow, directives, media_nodes, node, router_outlet};
-pub(crate) use dom::{dom_components, lifecycle::unmount_node_subtree};
 pub(crate) use ime::{grapheme, ime_actions, text_selection_granularity};
 pub(crate) use ime::{hangul_automaton, ime_host, text_edit};
 pub(crate) use input::{
-    events, focus_pointer, hit_test, key_routing, pointer_capture, pointer_event_model,
-    pointer_events, scroll, spatial_focus, touch, touch_calib,
+    events, focus_pointer, hit_test, key_routing, pointer_capture, pointer_events, scroll,
+    spatial_focus, touch, touch_calib,
 };
 pub(crate) use input::{focus_transition, hit_test_geom};
 pub(crate) use paint_scene::paint;
@@ -55,7 +55,9 @@ pub use pointer_events::{
     PointerHandler, PointerTarget, SwipeDirection, SwipeEvent, SwipeHandler, SwipeTarget,
     WheelEvent, WheelHandler, WheelTarget,
 };
-pub use router_outlet::{create_router, Router, RouterOutlet};
+pub use router_outlet::{
+    create_router, use_navigator, Navigator, RouteEntryMeta, Router, RouterOutlet,
+};
 pub use spatial_focus::{next_spatial_focus, FocusableCandidate, SpatialNavDirection};
 pub use touch::{TouchPhaseKind, TOUCH_SLOP_PX};
 pub use touch_calib::{CalibrationPair, TouchCalibrationMatrix};

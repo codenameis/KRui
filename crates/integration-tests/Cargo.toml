@@ -15,6 +15,7 @@ krui = { workspace = true, default-features = false }
 krui-core = { workspace = true }
 ui = { workspace = true, features = ["desktop"] }
 syn = { workspace = true }
+proc-macro2 = { version = "1", features = ["span-locations"] }
 tokio = { workspace = true }
 
 [lints]

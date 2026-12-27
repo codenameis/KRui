@@ -1,7 +1,7 @@
 //! Grapheme-cluster navigation, word boundary detection, single-line/multiline text normalization,
 //! horizontal/vertical input scroll clamping, and undo/redo snapshot helpers.
 
-use crate::view_tree::dom_components::NodeEditBorrow;
+use crate::view_tree::ime::text_edit::NodeEditBorrow;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_style::sanitize_untrusted_text;
@@ -54,45 +54,43 @@ pub(crate) fn push_undo_snapshot(ctx: &mut NodeEditBorrow<'_>) {
 /// Normalizes text for a single-line `<input>`, stripping BiDi overrides and replacing
 /// `\r\n`, `\r`, `\n`, and `\t` with `' '` while removing other control characters.
 pub(crate) fn sanitize_single_line_text(raw: &str) -> String {
-    let clean = sanitize_untrusted_text(raw);
-    let mut out = String::with_capacity(clean.len());
-    let mut chars = clean.chars().peekable();
+    let mut norm = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
     while let Some(ch) = chars.next() {
         if ch == '\r' {
             if chars.peek() == Some(&'\n') {
                 let _ = chars.next();
             }
-            out.push(' ');
+            norm.push(' ');
         } else if ch == '\n' || ch == '\t' {
-            out.push(' ');
+            norm.push(' ');
         } else if !ch.is_control() {
-            out.push(ch);
+            norm.push(ch);
         }
     }
-    out
+    sanitize_untrusted_text(&norm)
 }
 
 /// Normalizes text for a multiline `<textarea>`, stripping BiDi overrides, normalizing
 /// `\r\n` and `\r` to `\n`, replacing `\t` with `' '`, and removing other control characters.
 pub(crate) fn sanitize_multiline_text(raw: &str) -> String {
-    let clean = sanitize_untrusted_text(raw);
-    let mut out = String::with_capacity(clean.len());
-    let mut chars = clean.chars().peekable();
+    let mut norm = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
     while let Some(ch) = chars.next() {
         if ch == '\r' {
             if chars.peek() == Some(&'\n') {
                 let _ = chars.next();
             }
-            out.push('\n');
+            norm.push('\n');
         } else if ch == '\n' {
-            out.push('\n');
+            norm.push('\n');
         } else if ch == '\t' {
-            out.push(' ');
+            norm.push(' ');
         } else if !ch.is_control() {
-            out.push(ch);
+            norm.push(ch);
         }
     }
-    out
+    sanitize_untrusted_text(&norm)
 }
 
 /// Maps a character index `idx` from `old_text` into `new_text` by matching unchanged prefix and

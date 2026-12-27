@@ -222,7 +222,8 @@ impl GlyphAtlasPacker {
         h: u32,
         alpha_mask: &[u8],
     ) -> Option<[f32; 4]> {
-        if w == 0 || h == 0 || w + 4 > ATLAS_SIZE || h + 4 > ATLAS_SIZE {
+        if w == 0 || h == 0 || w > ATLAS_SIZE.saturating_sub(4) || h > ATLAS_SIZE.saturating_sub(4)
+        {
             return None;
         }
         let key = if cache_key != 0 {
@@ -233,12 +234,15 @@ impl GlyphAtlasPacker {
         if let Some(&uv) = self.glyph_cache.get(&key) {
             return Some(uv);
         }
-        if self.cursor_x + w + 2 > ATLAS_SIZE {
+        if self.cursor_x.saturating_add(w).saturating_add(2) > ATLAS_SIZE {
             self.cursor_x = 0;
-            self.cursor_y += self.row_height + 2;
+            self.cursor_y = self
+                .cursor_y
+                .saturating_add(self.row_height)
+                .saturating_add(2);
             self.row_height = 0;
         }
-        if self.cursor_y + h + 2 > ATLAS_SIZE {
+        if self.cursor_y.saturating_add(h).saturating_add(2) > ATLAS_SIZE {
             self.overflow_pending = true;
             return None;
         }

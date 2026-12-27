@@ -3,7 +3,7 @@
 use crate::calc_expr::{parse_dim_value, parse_length_px, CalcEvalCtx, CssDimValue};
 use crate::color_parse::{parse_color_with_ctx, ColorCtx};
 use crate::computed_style::ComputedNodeStyle;
-use crate::prop_layout::grid::split_top_level_ws;
+use crate::css_split::{split_top_level_commas, split_top_level_ws};
 use krui_style::{BoxShadow, ShadowStack, MAX_BOX_SHADOW_LAYERS};
 
 pub(super) fn parse_border_radius_shorthand(
@@ -11,7 +11,26 @@ pub(super) fn parse_border_radius_shorthand(
     calc_ctx: CalcEvalCtx,
     style: &mut ComputedNodeStyle,
 ) -> bool {
-    let horiz = v.split('/').next().unwrap_or(v).trim();
+    let slash_vec = crate::css_split::split_top_level_slash(v);
+    let mut slash_parts = slash_vec.into_iter();
+    let Some(horiz_raw) = slash_parts.next() else {
+        return false;
+    };
+    let horiz = horiz_raw.trim();
+    if let Some(vert) = slash_parts.next() {
+        if slash_parts.next().is_some() {
+            return false;
+        }
+        let vtoks = split_top_level_ws(vert.trim());
+        if vtoks.is_empty() || vtoks.len() > 4 {
+            return false;
+        }
+        for t in vtoks {
+            if parse_radius_val(t, calc_ctx).is_none() {
+                return false;
+            }
+        }
+    }
     let toks = split_top_level_ws(horiz);
     let mut vals = Vec::with_capacity(toks.len());
     for t in toks {
@@ -48,10 +67,18 @@ pub(super) fn set_corner_radius(
     calc_ctx: CalcEvalCtx,
     style: &mut ComputedNodeStyle,
 ) -> bool {
-    let first = split_top_level_ws(v).into_iter().next().unwrap_or(v);
-    let Some((r, is_pct)) = parse_radius_val(first, calc_ctx) else {
+    let toks = split_top_level_ws(v);
+    if toks.is_empty() || toks.len() > 2 {
+        return false;
+    }
+    let Some((r, is_pct)) = parse_radius_val(toks[0], calc_ctx) else {
         return false;
     };
+    if let Some(second) = toks.get(1) {
+        if parse_radius_val(second, calc_ctx).is_none() {
+            return false;
+        }
+    }
     let cr = &mut style.paint.corner_radii;
     match corner {
         0 => cr.top_left = r,
@@ -97,7 +124,7 @@ pub(super) fn parse_outline_shorthand(
     let mut col = None;
     for t in toks {
         if vis.is_none() {
-            if let Some(is_vis) = is_valid_line_style(t) {
+            if let Some(is_vis) = super::parse_outline_style_keyword(t) {
                 vis = Some(is_vis);
                 continue;
             }
@@ -116,11 +143,15 @@ pub(super) fn parse_outline_shorthand(
         }
         return false;
     }
-    let active = vis.unwrap_or(true);
-    style.paint.outline_width = if active { w.unwrap_or(3.0) } else { 0.0 };
-    if let Some(c) = col {
-        style.paint.outline_color = c;
-    }
+    style.outline_meta = super::OutlineMeta {
+        raw_width: w,
+        style: match vis {
+            Some(true) => super::OutlineLineMode::Visible,
+            Some(false) | None => super::OutlineLineMode::None,
+        },
+    };
+    style.paint.outline_width = style.outline_meta.effective_width();
+    style.paint.outline_color = col.unwrap_or(color_ctx.current_color);
     true
 }
 
@@ -225,23 +256,4 @@ pub(super) fn expand_quad<T: Copy>(vals: &[T]) -> Option<[T; 4]> {
         [a, b, c, d] => Some([a, b, c, d]),
         _ => None,
     }
-}
-
-fn split_top_level_commas(s: &str) -> Vec<&str> {
-    let mut depth = 0_u32;
-    let mut start = 0_usize;
-    let mut out = Vec::new();
-    for (i, &b) in s.as_bytes().iter().enumerate() {
-        match b {
-            b'(' => depth += 1,
-            b')' => depth = depth.saturating_sub(1),
-            b',' if depth == 0 => {
-                out.push(s[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    out.push(s[start..].trim());
-    out
 }

@@ -2,9 +2,13 @@
 //! root/top-layer registries, and node lifecycle state for `ViewTreeInner`.
 
 mod cache_compact;
+mod sparse;
 mod sparse_ops;
 
-use super::dom_components::SparseComponents;
+pub(crate) use self::sparse::{
+    attach_compiled_node_to_parent, init_sparse_for_compiled_node, CompiledNodeSparseInit,
+    EventListeners, SparseComponents,
+};
 use super::node::ElementNode;
 use crate::view_tree::NodeId;
 use krui_css_engine::CssNodeId;
@@ -46,6 +50,8 @@ pub(crate) struct DomStore {
     fixed_nodes: Vec<NodeId>,
     open_popovers: Vec<NodeId>,
     mount_batch_depth: u32,
+    deferred_effects: Vec<Effect>,
+    deferred_scopes: Vec<Scope>,
 }
 
 impl DomStore {
@@ -64,7 +70,21 @@ impl DomStore {
             fixed_nodes: Vec::new(),
             open_popovers: Vec::new(),
             mount_batch_depth: 0,
+            deferred_effects: Vec::new(),
+            deferred_scopes: Vec::new(),
         }
+    }
+
+    pub(crate) fn defer_disposals(&mut self, effects: Vec<Effect>, scopes: Vec<Scope>) {
+        self.deferred_effects.extend(effects);
+        self.deferred_scopes.extend(scopes);
+    }
+
+    pub(crate) fn take_deferred_disposals(&mut self) -> (Vec<Effect>, Vec<Scope>) {
+        (
+            std::mem::take(&mut self.deferred_effects),
+            std::mem::take(&mut self.deferred_scopes),
+        )
     }
 
     #[inline]
@@ -198,12 +218,7 @@ impl DomStore {
             return (None, None);
         }
         let (effects, scopes) = self.sparse.purge_node(id);
-        for eff in effects {
-            eff.dispose();
-        }
-        for scope in scopes {
-            scope.dispose();
-        }
+        self.defer_disposals(effects, scopes);
         self.nodes
             .get_mut(idx)
             .map(|orphan| {
@@ -251,7 +266,9 @@ impl DomStore {
 
     pub(crate) fn reset_for_replace_root(&mut self, next_scope: Scope) -> ResetDomOutput {
         let (old_scope, stylo_to_dispose) = self.prepare_reset(next_scope);
-        let (leftover_effects, leftover_scopes) = self.sparse.clear_all_for_reset();
+        let (mut leftover_effects, mut leftover_scopes) = self.sparse.clear_all_for_reset();
+        leftover_effects.append(&mut self.deferred_effects);
+        leftover_scopes.append(&mut self.deferred_scopes);
         self.nodes.clear();
         if self.nodes.capacity() > 512 {
             self.nodes.shrink_to(INITIAL_NODE_SLOT_CAPACITY);
@@ -269,7 +286,9 @@ impl DomStore {
     }
 
     pub(crate) fn drop_cleanup(&mut self) {
-        let (effs, scopes) = self.sparse.clear_all_for_reset();
+        let (mut effs, mut scopes) = self.sparse.clear_all_for_reset();
+        effs.append(&mut self.deferred_effects);
+        scopes.append(&mut self.deferred_scopes);
         self.root_scope.dispose();
         for eff in effs {
             eff.dispose();

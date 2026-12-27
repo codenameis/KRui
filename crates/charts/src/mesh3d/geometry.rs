@@ -1,6 +1,6 @@
 //! Reusable 3D GPU mesh scratch buffers and low-level vertex/index emission primitives.
 
-use crate::chart3d_data::Chart3dKind;
+use crate::chart3d_model::Chart3dKind;
 use crate::shader3d_wgsl::Chart3dGpuVertex;
 
 /// Reusable host-side vertex/index scratch buffers avoiding per-frame allocations on 120Hz streams.

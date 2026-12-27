@@ -61,6 +61,11 @@ impl ContentVisibilityTracker {
         }
     }
 
+    /// Returns all currently tracked node IDs (used to clear Taffy skip flags on stylesheet reset).
+    pub(crate) fn tracked_nodes(&self) -> Vec<NodeId> {
+        self.entries.keys().copied().collect()
+    }
+
     /// Clears all tracked entries on full tree replacement.
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
@@ -138,7 +143,8 @@ pub(crate) fn sync_node_content_visibility_meta(
                 let dims = entry
                     .intrinsic_size
                     .resolve_skip_size(entry.remembered_content_size);
-                let changed = prev_skipped != entry.skipped
+                let changed = prev_mode != mode
+                    || prev_skipped != entry.skipped
                     || (entry.skipped && prev_intrinsic != intrinsic_size);
                 (entry.skipped, dims, changed)
             }

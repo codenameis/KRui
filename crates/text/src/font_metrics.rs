@@ -1,7 +1,7 @@
 use cosmic_text::fontdb::{Style, ID as FontId};
 use krui_style::{
-    FontFaceMetricsOverride, FontStyleSlope, LineHeight, TextBoxEdge, TextBoxTrim, TextOverEdge,
-    TextUnderEdge, UnicodeRange,
+    FontFaceMetricsOverride, FontFaceRule, FontStyleSlope, LineHeight, TextBoxEdge, TextBoxTrim,
+    TextOverEdge, TextUnderEdge, UnicodeRange,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,14 +42,14 @@ impl Default for CachedFaceMeta {
 impl CachedFaceMeta {
     pub(crate) fn with_overrides(&self, ov: FontFaceMetricsOverride) -> Self {
         let mut out = self.clone();
-        if let Some(asc) = ov.ascent_pct {
-            out.ascent_em = asc.max(0.0);
+        if let Some(asc) = ov.ascent_pct.filter(|v| v.is_finite()) {
+            out.ascent_em = asc.clamp(0.0, 16.0);
         }
-        if let Some(desc) = ov.descent_pct {
-            out.descent_em = desc.max(0.0);
+        if let Some(desc) = ov.descent_pct.filter(|v| v.is_finite()) {
+            out.descent_em = desc.clamp(0.0, 16.0);
         }
-        if let Some(gap) = ov.line_gap_pct {
-            out.line_gap_em = gap.max(0.0);
+        if let Some(gap) = ov.line_gap_pct.filter(|v| v.is_finite()) {
+            out.line_gap_em = gap.clamp(0.0, 16.0);
         }
         out
     }
@@ -65,6 +65,7 @@ impl CachedFaceMeta {
 #[derive(Clone, Debug)]
 pub(crate) struct RegisteredFontFace {
     pub(crate) dedup_hash: u64,
+    pub(crate) dedup_rule: FontFaceRule,
     pub(crate) family_lower: String,
     pub(crate) cosmic_family_name: String,
     pub(crate) face_id: FontId,
@@ -145,7 +146,8 @@ pub(crate) fn compute_w3c_line_box(
     let descent = meta.descent_em * font_size;
     let gap = meta.line_gap_em * font_size;
     let normal_px = ascent + descent + gap;
-    let raw_lh = line_height.resolve_px(font_size, normal_px);
+    let raw_lh =
+        crate::cache::sanitize_line_height(line_height, font_size).resolve_px(font_size, normal_px);
     let half_leading = (raw_lh - (ascent + descent)) * 0.5;
     let mut over = half_leading + ascent;
     let mut under = descent + half_leading;
@@ -169,10 +171,29 @@ pub(crate) fn compute_w3c_line_box(
             }
         };
     }
+    let lh = over + under;
+    let safe_lh = if lh.is_finite() {
+        lh.max(0.0)
+    } else {
+        (font_size * 1.2).max(0.0)
+    };
+    let safe_baseline = if over.is_finite() {
+        over
+    } else {
+        (font_size * 0.8).max(0.0)
+    };
     LineBoxMetrics {
-        line_height: (over + under).max(0.0),
-        baseline_offset: over,
-        ascent,
-        descent,
+        line_height: safe_lh,
+        baseline_offset: safe_baseline,
+        ascent: if ascent.is_finite() {
+            ascent
+        } else {
+            (font_size * 0.8).max(0.0)
+        },
+        descent: if descent.is_finite() {
+            descent
+        } else {
+            (font_size * 0.2).max(0.0)
+        },
     }
 }

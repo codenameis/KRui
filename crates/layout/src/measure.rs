@@ -8,12 +8,30 @@ pub const MIN_MEASURED_FONT_SIZE_PX: f32 = 8.0;
 /// Wrap width used to measure min-content text (widest unbreakable run).
 const MIN_CONTENT_PROBE_WIDTH_PX: f32 = 1.0;
 
+#[inline]
+fn sanitize_nonneg(v: f32) -> f32 {
+    if v.is_finite() {
+        v.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+#[inline]
+fn sanitize_opt(v: Option<f32>) -> Option<f32> {
+    v.filter(|x| x.is_finite()).map(|x| x.max(0.0))
+}
+
 pub(crate) fn measure_taffy_leaf(
     known_dimensions: Size<Option<f32>>,
     available_space: Size<AvailableSpace>,
     node_context: Option<&TextContext>,
     measure: &mut impl FnMut(&TextContext, Option<f32>) -> (f32, f32),
 ) -> Size<f32> {
+    let known_dimensions = Size {
+        width: sanitize_opt(known_dimensions.width),
+        height: sanitize_opt(known_dimensions.height),
+    };
     if let Size {
         width: Some(width),
         height: Some(height),
@@ -31,11 +49,17 @@ pub(crate) fn measure_taffy_leaf(
     if ctx.text.is_empty() && !has_rich {
         let min_h = if ctx.min_line_height {
             let (_, strut_h) = measure(ctx, None);
+            let strut_h = sanitize_nonneg(strut_h);
             if strut_h > 0.0 {
                 strut_h
             } else {
-                let fs = ctx.text_style.font_size.max(MIN_MEASURED_FONT_SIZE_PX);
-                ctx.text_style.line_height.resolve_px(fs, fs * 1.2).ceil()
+                let raw_fs = if ctx.text_style.font_size.is_finite() {
+                    ctx.text_style.font_size
+                } else {
+                    MIN_MEASURED_FONT_SIZE_PX
+                };
+                let fs = raw_fs.max(MIN_MEASURED_FONT_SIZE_PX);
+                sanitize_nonneg(ctx.text_style.line_height.resolve_px(fs, fs * 1.2).ceil())
             }
         } else {
             0.0
@@ -45,18 +69,24 @@ pub(crate) fn measure_taffy_leaf(
             height: known_dimensions.height.unwrap_or(min_h),
         };
     }
+    let finite_avail_w = match available_space.width {
+        AvailableSpace::Definite(w) if w.is_finite() => Some(w.max(1.0)),
+        _ => None,
+    };
     let max_width = if ctx.single_line {
         None
     } else {
         known_dimensions.width.or(match available_space.width {
-            AvailableSpace::Definite(w) => Some(w.max(1.0)),
+            AvailableSpace::Definite(_) => finite_avail_w,
             AvailableSpace::MinContent => Some(MIN_CONTENT_PROBE_WIDTH_PX),
             AvailableSpace::MaxContent => None,
         })
     };
-    let (measured_w, measured_h) = measure(ctx, max_width);
-    let intrinsic_w = match (ctx.single_line, available_space.width) {
-        (true, AvailableSpace::Definite(w)) => measured_w.min(w.max(1.0)),
+    let (raw_w, raw_h) = measure(ctx, max_width);
+    let measured_w = sanitize_nonneg(raw_w);
+    let measured_h = sanitize_nonneg(raw_h);
+    let intrinsic_w = match (ctx.single_line, finite_avail_w) {
+        (true, Some(w)) => measured_w.min(w),
         _ => measured_w,
     };
     Size {
@@ -80,5 +110,61 @@ fn measure_intrinsic_size(known_dimensions: Size<Option<f32>>, iw: f32, ih: f32)
             known_dimensions.width.unwrap_or(iw),
             known_dimensions.height.unwrap_or(ih),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krui_style::TextStyle;
+
+    #[test]
+    fn measure_taffy_leaf_sanitizes_non_finite_inputs_and_outputs() {
+        let empty_ctx = TextContext {
+            text: "".into(),
+            rich_spans: None,
+            text_style: TextStyle {
+                font_size: f32::NAN,
+                ..TextStyle::default()
+            },
+            single_line: false,
+            min_line_height: true,
+            intrinsic_size: None,
+        };
+        let out_empty = measure_taffy_leaf(
+            Size {
+                width: Some(f32::NAN),
+                height: None,
+            },
+            Size {
+                width: AvailableSpace::Definite(f32::INFINITY),
+                height: AvailableSpace::MaxContent,
+            },
+            Some(&empty_ctx),
+            &mut |_, _| (f32::NAN, f32::INFINITY),
+        );
+        assert!(out_empty.width.is_finite() && out_empty.width >= 0.0);
+        assert!(out_empty.height.is_finite() && out_empty.height >= 0.0);
+
+        let text_ctx = TextContext {
+            text: "hi".into(),
+            ..empty_ctx
+        };
+        let mut seen_max_w = None;
+        let out_text = measure_taffy_leaf(
+            Size::NONE,
+            Size {
+                width: AvailableSpace::Definite(f32::NAN),
+                height: AvailableSpace::MaxContent,
+            },
+            Some(&text_ctx),
+            &mut |_, max_w| {
+                seen_max_w = max_w;
+                (-5.0, f32::NAN)
+            },
+        );
+        assert_eq!(seen_max_w, None);
+        assert_eq!(out_text.width, 0.0);
+        assert_eq!(out_text.height, 0.0);
     }
 }

@@ -58,16 +58,26 @@ impl WebDomTree {
 
     /// Removes an HTML attribute from `id` and syncs live IDL properties (`value`, `checked`, `disabled`, `id`).
     pub fn remove_node_attr(&mut self, id: DomNodeId, name: &str) {
+        let low = name.to_ascii_lowercase();
         let (prev_id, slots) = {
             let mut guard = self.inner.borrow_mut();
-            match name {
+            let mut keep_attr = false;
+            match low.as_str() {
                 "value" => guard.backend.set_input_value(id, ""),
                 "checked" => guard.backend.set_checked(id, false),
                 "disabled" => guard.backend.set_disabled(id, false),
+                "class" => {
+                    if let Some(m) = guard.nodes.get_mut(&id) {
+                        m.static_classes.clear();
+                    }
+                    keep_attr = crate::bindings::sync_node_classes_locked(&mut guard, id);
+                }
                 _ => {}
             }
-            guard.backend.remove_attr(id, name);
-            let prev = if name == "id" {
+            if !keep_attr {
+                guard.backend.remove_attr(id, &low);
+            }
+            let prev = if low == "id" {
                 guard.nodes.get_mut(&id).and_then(|m| m.html_id.take())
             } else {
                 None
@@ -127,6 +137,7 @@ impl WebDomTree {
                         && !is_bad_unicode(c))
             });
         let safe_value = !value.contains("/*")
+            && !crate::svg_attr_policy::contains_unsafe_css_func(value)
             && !unbalanced
             && !value.chars().any(|c| {
                 matches!(c, ';' | '{' | '}' | '\\' | '"' | '\'')

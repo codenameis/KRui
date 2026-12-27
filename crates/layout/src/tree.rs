@@ -63,6 +63,9 @@ impl LayoutEngine {
         let Some(removed) = self.slots.remove(key) else {
             return;
         };
+        if removed.flags.is_cv_skipped() {
+            self.cv_skipped_count = self.cv_skipped_count.saturating_sub(1);
+        }
         self.sparse.remove(key);
         crate::host::remove_override_node_o1(
             &mut self.override_nodes,
@@ -100,6 +103,9 @@ impl LayoutEngine {
             }
             let key: DefaultKey = cur.into();
             if let Some(removed) = self.slots.remove(key) {
+                if removed.flags.is_cv_skipped() {
+                    self.cv_skipped_count = self.cv_skipped_count.saturating_sub(1);
+                }
                 self.sparse.remove(key);
                 crate::host::remove_override_node_o1(
                     &mut self.override_nodes,
@@ -194,10 +200,15 @@ impl LayoutEngine {
         root_children: &[NodeId],
         fixed_children: &[NodeId],
     ) {
+        if fixed_children.is_empty() {
+            self.set_children(None, root_children);
+            return;
+        }
+        let mut seen: std::collections::HashSet<NodeId> = root_children.iter().copied().collect();
         let mut all = Vec::with_capacity(root_children.len() + fixed_children.len());
         all.extend_from_slice(root_children);
         for &nid in fixed_children {
-            if !all.contains(&nid) {
+            if seen.insert(nid) {
                 all.push(nid);
             }
         }

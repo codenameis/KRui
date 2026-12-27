@@ -141,10 +141,12 @@ fn steps_easing_infinity_nan_never_panics_and_float_eq_is_reflexive() {
 
 #[test]
 fn grid_track_list_handles_5000_unique_inserts_without_panicking() {
+    let first = GridTrackList::from_slice(&[GridTrack::Px(10.0)]);
     for i in 0..5_000_u32 {
         let list = GridTrackList::from_slice(&[GridTrack::Px(i as f32)]);
-        assert!(!list.is_empty());
+        list.with_tracks(|t| assert_eq!(t, &[GridTrack::Px(i as f32)]));
     }
+    first.with_tracks(|t| assert_eq!(t, &[GridTrack::Px(10.0)]));
     let nan_a = GridTrackList::from_slice(&[GridTrack::Px(f32::NAN)]);
     let nan_b = GridTrackList::from_slice(&[GridTrack::Px(f32::NAN)]);
     assert_eq!(nan_a, nan_b);

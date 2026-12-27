@@ -5,7 +5,7 @@ use super::tiny_skia_canvas::{self, SkiaCanvasTransform};
 use super::tiny_skia_clip_cache::{aabb_needs_clip_mask, ClipMaskCache};
 use super::tiny_skia_effects::render_box_shadow_skia;
 use super::tiny_skia_filter::{record_offscreen_prim_bounds, step_layer_op_skia, SkiaLayerState};
-use super::tiny_skia_glyphs::{rasterize_glyphs_skia, GlyphBlitParams};
+use super::tiny_skia_glyphs::{rasterize_glyphs_skia, GlyphBlitParams, SkiaGlyphCache};
 use super::tiny_skia_images;
 use super::tiny_skia_prim::{to_skia_color, SkiaBoxEffectCtx};
 use super::tiny_skia_shadow_cache::ShadowPatchCache;
@@ -22,7 +22,7 @@ impl RendererBackend for TinySkiaRenderer {
     }
 
     fn render_scene(&mut self, scene: &PaintScene) -> FrameRenderStats {
-        let scale = scene.scale_factor.clamp(1.0, 4.0);
+        let scale = crate::radii::sanitize_scale(scene.scale_factor);
         let phys_w = ((scene.width as f32 * scale).round() as u32).max(1);
         let phys_h = ((scene.height as f32 * scale).round() as u32).max(1);
         if !self.ensure_pixmap(phys_w, phys_h) {
@@ -64,9 +64,10 @@ impl RendererBackend for TinySkiaRenderer {
         dirty: &[krui_style::DamageRect],
         scroll_shifts: &[krui_core::ScrollShiftHint],
     ) -> FrameRenderStats {
-        let scale = scene.scale_factor.clamp(1.0, 4.0);
-        let phys_w = ((scene.width as f32 * scale).round() as u32).max(1);
-        let phys_h = ((scene.height as f32 * scale).round() as u32).max(1);
+        let scale = crate::radii::sanitize_scale(scene.scale_factor);
+        let max_dim = self.limits.max_viewport_dimension.max(1);
+        let phys_w = ((scene.width as f32 * scale).round() as u32).clamp(1, max_dim);
+        let phys_h = ((scene.height as f32 * scale).round() as u32).clamp(1, max_dim);
         let dims_match = self
             .pixmap
             .as_ref()
@@ -128,6 +129,7 @@ impl TinySkiaRenderer {
                 mask: &mut self.mask_cache,
                 shadow: &mut self.shadow_cache,
                 image: &mut self.image_cache,
+                glyph: &mut self.glyph_cache,
             };
             let (v, i) = render_primitive_skia(
                 pm,
@@ -172,9 +174,14 @@ pub(super) fn render_primitive_skia(
         return (4, 6);
     }
     match prim {
-        DrawPrimitive::TextGlyphs { .. } => {
-            render_text_prim_skia(pixmap, caches.mask, prim, scale, inline_opacity)
-        }
+        DrawPrimitive::TextGlyphs { .. } => render_text_prim_skia(
+            pixmap,
+            caches.mask,
+            caches.glyph,
+            prim,
+            scale,
+            inline_opacity,
+        ),
         DrawPrimitive::CanvasBatch {
             viewport,
             clip,
@@ -206,6 +213,7 @@ pub(super) fn render_primitive_skia(
 fn render_text_prim_skia(
     pixmap: &mut tiny_skia::Pixmap,
     mask_cache: &mut ClipMaskCache,
+    glyph_cache: &mut SkiaGlyphCache,
     prim: &DrawPrimitive,
     scale: f32,
     inline_opacity: f32,
@@ -227,6 +235,7 @@ fn render_text_prim_skia(
     render_text_glyphs_skia(
         pixmap,
         mask_cache,
+        glyph_cache,
         GlyphClipPlacement {
             origin: (*origin_x, *origin_y),
             clip: *clip,
@@ -290,6 +299,7 @@ struct GlyphClipPlacement {
 fn render_text_glyphs_skia(
     pixmap: &mut tiny_skia::Pixmap,
     mask_cache: &mut ClipMaskCache,
+    glyph_cache: &mut SkiaGlyphCache,
     placement: GlyphClipPlacement,
     (transform, scale, opacity, color): (Affine2, f32, f32, Color),
     glyphs: &[krui_text::RasterizedGlyph],
@@ -300,7 +310,7 @@ fn render_text_glyphs_skia(
         clip_radius,
         clip_radii,
     } = placement;
-    if opacity <= 0.0 || glyphs.is_empty() {
+    if !opacity.is_finite() || opacity <= 0.0 || glyphs.is_empty() {
         return (0, 0);
     }
     let has_round_clip =
@@ -326,7 +336,7 @@ fn render_text_glyphs_skia(
         opacity,
         color,
     };
-    rasterize_glyphs_skia(pixmap, params, glyphs);
+    rasterize_glyphs_skia(pixmap, glyph_cache, params, glyphs);
     (glyphs.len() * 4, glyphs.len() * 6)
 }
 
@@ -336,7 +346,15 @@ fn render_styled_box_skia(
     shadow_cache: &mut ShadowPatchCache,
     a: StyledBoxSkiaArgs,
 ) {
-    if a.rect.width <= 0.0 || a.rect.height <= 0.0 || a.opacity <= 0.0 {
+    if !(a.rect.x.is_finite()
+        && a.rect.y.is_finite()
+        && a.rect.width.is_finite()
+        && a.rect.height.is_finite())
+        || a.rect.width <= 0.0
+        || a.rect.height <= 0.0
+        || !a.opacity.is_finite()
+        || a.opacity <= 0.0
+    {
         return;
     }
     let mask = if box_needs_clip_mask(&a) {
@@ -358,16 +376,16 @@ fn render_styled_box_skia(
         corner_radii: a.corner_radii,
         mask,
     };
-    if a.backdrop_blur_px > 0.5 && (a.background_color.a < 255 || a.opacity < 0.999) {
+    if a.backdrop_blur_px.is_finite()
+        && a.backdrop_blur_px > 0.5
+        && (a.background_color.a < 255 || a.opacity < 0.999)
+    {
         render_backdrop_blur_skia(pixmap, &eff_ctx, a.backdrop_blur_px, a.scale);
     }
     if let Some(sh) = a.box_shadow.filter(|s| !s.inset) {
         render_box_shadow_skia(pixmap, shadow_cache, &eff_ctx, sh);
     }
-    paint_styled_box_surfaces_skia(pixmap, mask, &a);
-    if let Some(sh) = a.box_shadow.filter(|s| s.inset) {
-        render_box_shadow_skia(pixmap, shadow_cache, &eff_ctx, sh);
-    }
+    paint_styled_box_surfaces_skia(pixmap, mask, shadow_cache, &a);
 }
 
 fn box_needs_clip_mask(a: &StyledBoxSkiaArgs) -> bool {
@@ -388,6 +406,9 @@ fn box_needs_clip_mask(a: &StyledBoxSkiaArgs) -> bool {
     }
     let rx = tx.a.abs() * ext_x + tx.c.abs() * ext_y;
     let ry = tx.b.abs() * ext_x + tx.d.abs() * ext_y;
+    if !(scx.is_finite() && scy.is_finite() && rx.is_finite() && ry.is_finite()) {
+        return true;
+    }
     aabb_needs_clip_mask(
         a.clip,
         a.clip_radius,

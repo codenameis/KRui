@@ -24,7 +24,7 @@ mod stress;
 
 use krui::{
     reset_reactive_runtime, ActiveBackendKind, Callback, Computed, EngineSession, FrameClock,
-    FrameTelemetry, RenderBackendPreference, Signal, ViewTree,
+    FrameClockTransformExt, FrameTelemetry, RenderBackendPreference, Signal, ViewTree,
 };
 
 const WARMUP_FRAMES: usize = 30;

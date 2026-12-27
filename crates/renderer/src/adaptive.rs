@@ -238,7 +238,7 @@ impl AdaptiveRenderer {
 
     #[cfg(feature = "gpu")]
     fn pre_render_hybrid_sync(&mut self, scene: &PaintScene) {
-        let scale = scene.scale_factor.clamp(1.0, 4.0);
+        let scale = crate::radii::sanitize_scale(scene.scale_factor);
         if let Some(h) = self.hybrid.as_mut() {
             h.width = ((scene.width as f32 * scale).round() as u32).max(1);
             h.height = ((scene.height as f32 * scale).round() as u32).max(1);

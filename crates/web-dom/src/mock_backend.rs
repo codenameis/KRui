@@ -1,5 +1,8 @@
 //! Deterministic in-memory [`DomBackend`] used for native tests and headless verification.
 
+mod mock_node;
+pub use self::mock_node::{MockDomNode, MockImeState};
+
 use crate::backend::{
     DomBackend, DomEventCallback, DomEventKind, DomMutation, DomNodeId, ListenerId,
 };
@@ -7,53 +10,6 @@ use krui_style::ColorSchemePreference;
 use krui_ui_types::{CanvasCommand, Size, SvgVectorTemplate};
 use std::collections::HashMap;
 use std::rc::Rc;
-
-/// IME composition status tracked on [`MockDomNode`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum MockImeState {
-    #[default]
-    Idle,
-    Composing,
-}
-
-/// Logical node stored inside [`MockDomBackend`].
-#[derive(Clone)]
-pub struct MockDomNode {
-    /// Assigned id.
-    pub id: DomNodeId,
-    /// Tag name (`"#text"`, `"#comment"`, `"div"`, `"input"`, `"svg"`, `"canvas"`, ...).
-    pub tag: String,
-    /// Parent node id, or `None` for root children.
-    pub parent: Option<DomNodeId>,
-    /// Ordered child node ids.
-    pub children: Vec<DomNodeId>,
-    /// Element text content or comment payload.
-    pub text: String,
-    /// HTML attributes.
-    pub attrs: HashMap<String, String>,
-    /// CSS classes.
-    pub classes: Vec<String>,
-    /// Inline style attribute text.
-    pub inline_style: String,
-    /// Discrete inline style property map (`transform`, `opacity`, `width`, ...).
-    pub style_props: HashMap<String, String>,
-    /// Live `<input>` / `<textarea>` / `<select>` `.value`.
-    pub value: String,
-    /// Live `.checked` flag.
-    pub checked: bool,
-    /// Live `.disabled` flag.
-    pub disabled: bool,
-    /// Active IME composition state for input simulation.
-    pub ime_state: MockImeState,
-    /// `<select>` option entries `(value, label, selected)`.
-    pub select_options: Vec<(String, String, bool)>,
-    /// Recorded SVG template, if mounted on this node.
-    pub svg_template: Option<SvgVectorTemplate>,
-    /// Recorded SVG `src` path/URL, if attached on this node.
-    pub svg_src: Option<String>,
-    /// Recorded 2D `<canvas>` commands from the most recent draw.
-    pub canvas_commands: Vec<CanvasCommand>,
-}
 
 /// Deterministic host-free DOM backend for `cargo test -p krui-web` and headless WASM unit tests.
 pub struct MockDomBackend {
@@ -134,6 +90,16 @@ impl MockDomBackend {
         }
     }
 
+    fn creates_cycle(&self, mut cur: Option<DomNodeId>, child: DomNodeId) -> bool {
+        while let Some(cid) = cur {
+            if cid == child {
+                return true;
+            }
+            cur = self.nodes.get(&cid).and_then(|n| n.parent);
+        }
+        false
+    }
+
     fn collect_subtree(&self, id: DomNodeId, out: &mut Vec<DomNodeId>) {
         out.push(id);
         if let Some(node) = self.nodes.get(&id) {
@@ -188,6 +154,9 @@ impl DomBackend for MockDomBackend {
     }
 
     fn append_child(&mut self, parent: Option<DomNodeId>, child: DomNodeId) {
+        if self.creates_cycle(parent, child) {
+            return;
+        }
         self.detach_from_parent(child);
         if let Some(node) = self.nodes.get_mut(&child) {
             node.parent = parent;
@@ -204,7 +173,30 @@ impl DomBackend for MockDomBackend {
             .push(DomMutation::AppendChild { parent, child });
     }
 
-    fn insert_before(&mut self, parent: Option<DomNodeId>, child: DomNodeId, anchor: DomNodeId) {
+    fn insert_before(
+        &mut self,
+        parent: Option<DomNodeId>,
+        child: DomNodeId,
+        anchor: DomNodeId,
+    ) -> bool {
+        if child == anchor || !self.nodes.contains_key(&child) {
+            return false;
+        }
+        if let Some(pid) = parent {
+            if !self.nodes.contains_key(&pid) || self.creates_cycle(Some(pid), child) {
+                return false;
+            }
+        }
+        let anchor_present = match parent {
+            Some(pid) => self
+                .nodes
+                .get(&pid)
+                .is_some_and(|p| p.children.contains(&anchor)),
+            None => self.roots.contains(&anchor),
+        };
+        if !anchor_present {
+            return false;
+        }
         self.detach_from_parent(child);
         if let Some(node) = self.nodes.get_mut(&child) {
             node.parent = parent;
@@ -212,17 +204,17 @@ impl DomBackend for MockDomBackend {
         let target_list = match parent {
             Some(pid) => match self.nodes.get_mut(&pid) {
                 Some(p) => &mut p.children,
-                None => return,
+                None => return false,
             },
             None => &mut self.roots,
         };
-        if let Some(pos) = target_list.iter().position(|&id| id == anchor) {
-            target_list.insert(pos, child);
-        } else {
-            target_list.push(child);
-        }
+        let Some(pos) = target_list.iter().position(|&id| id == anchor) else {
+            return false;
+        };
+        target_list.insert(pos, child);
         self.mutations
             .push(DomMutation::AppendChild { parent, child });
+        true
     }
 
     fn remove_node(&mut self, id: DomNodeId) {
@@ -260,6 +252,9 @@ impl DomBackend for MockDomBackend {
     fn remove_attr(&mut self, id: DomNodeId, name: &str) {
         if let Some(node) = self.nodes.get_mut(&id) {
             node.attrs.remove(name);
+            if name == "class" {
+                node.classes.clear();
+            }
         }
     }
 
@@ -327,9 +322,12 @@ impl DomBackend for MockDomBackend {
     fn set_select_options(&mut self, id: DomNodeId, options: &[(String, String, bool)]) {
         if let Some(node) = self.nodes.get_mut(&id) {
             node.select_options = options.to_vec();
-            if let Some((val, _, _)) = options.iter().find(|(_, _, sel)| *sel) {
-                node.value = val.clone();
-            }
+            node.value = options
+                .iter()
+                .find(|(_, _, sel)| *sel)
+                .or_else(|| options.first())
+                .map(|(v, _, _)| v.clone())
+                .unwrap_or_default();
         }
     }
 

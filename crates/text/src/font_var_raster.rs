@@ -90,9 +90,14 @@ pub(crate) fn resolve_active_fvar_settings(
     let mut values: Vec<([u8; 4], f32, FvarAxisInfo)> = meta
         .fvar_axes
         .iter()
+        .filter(|ax| ax.min.is_finite() && ax.max.is_finite() && ax.min <= ax.max)
         .map(|&ax| {
             let initial = if ax.tag == *b"opsz" {
-                font_size.clamp(ax.min, ax.max)
+                if font_size.is_finite() {
+                    font_size.clamp(ax.min, ax.max)
+                } else {
+                    ax.def
+                }
             } else if ax.tag == *b"wght" {
                 (font_weight as f32).clamp(ax.min, ax.max)
             } else {
@@ -103,6 +108,9 @@ pub(crate) fn resolve_active_fvar_settings(
         .collect();
 
     for custom in variations.as_slice() {
+        if !custom.value.is_finite() {
+            continue;
+        }
         for (tag, slot_val, ax) in &mut values {
             if *tag == custom.tag {
                 *slot_val = custom.value.clamp(ax.min, ax.max);

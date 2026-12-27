@@ -43,7 +43,7 @@ impl ReactiveRuntime {
             }
             if sub.kind.is_effect() {
                 pending_subscribers.insert((EFFECT_TOPO_DEPTH, sub_id));
-            } else {
+            } else if sub.state != ComputedState::Computing {
                 sub.state = ComputedState::Dirty;
                 let depth = sub.depth;
                 if let Some(prod_sig) = sub.produced_signal {
@@ -85,7 +85,7 @@ impl ReactiveRuntime {
 
 /// Pulls any dirty/check upstream `Computed` producer of `sig_id` before reading its value.
 pub(crate) fn ensure_signal_up_to_date(sig_id: SignalId) {
-    let maybe_producer = RUNTIME.with(|rt| {
+    let Ok(maybe_producer) = RUNTIME.try_with(|rt| {
         let rt_ref = rt.borrow();
         if !rt_ref.is_signal_alive(sig_id) {
             return None;
@@ -101,7 +101,9 @@ pub(crate) fn ensure_signal_up_to_date(sig_id: SignalId) {
         } else {
             None
         }
-    });
+    }) else {
+        return;
+    };
 
     if let Some(comp_id) = maybe_producer {
         ensure_computed_up_to_date(comp_id);
@@ -177,16 +179,7 @@ pub(crate) fn flush_pending_subscribers() {
     loop {
         if iterations >= MAX_FLUSH_ITERATIONS {
             RUNTIME.with(|rt| {
-                let mut rt_mut = rt.borrow_mut();
-                let drained = std::mem::take(&mut rt_mut.pending_subscribers);
-                for (_, sub_id) in drained {
-                    if rt_mut.is_subscriber_alive(sub_id) {
-                        let slot = &mut rt_mut.subscribers[sub_id.index as usize];
-                        if slot.state == ComputedState::Check {
-                            slot.state = ComputedState::Clean;
-                        }
-                    }
-                }
+                rt.borrow_mut().pending_subscribers.clear();
             });
             break;
         }
@@ -349,4 +342,59 @@ pub(crate) fn set_subscriber_callback(sub_id: SubscriberId, callback: Rc<dyn Fn(
             rt.subscribers[sub_id.index as usize].callback = Some(callback);
         }
     });
+}
+
+impl ReactiveRuntime {
+    pub(crate) fn propagate_depth_from(&mut self, root_sub: SubscriberId) {
+        let max_visits = self.subscribers.len();
+        let mut stack = vec![root_sub];
+        for _ in 0..max_visits {
+            let Some(curr_id) = stack.pop() else {
+                break;
+            };
+            let Some((curr_depth, prod_sig)) = self
+                .subscribers
+                .get(curr_id.index as usize)
+                .filter(|s| s.alive && s.generation == curr_id.generation && !s.kind.is_effect())
+                .map(|s| (s.depth, s.produced_signal))
+            else {
+                continue;
+            };
+            let Some(sig_id) = prod_sig else {
+                continue;
+            };
+            let Some(down_subs) = self
+                .signals
+                .get(sig_id.index as usize)
+                .filter(|s| s.flags.is_alive() && s.generation == sig_id.generation)
+                .map(|s| s.subscribers.clone())
+            else {
+                continue;
+            };
+            let min_child_depth = curr_depth.saturating_add(1);
+            for down_id in down_subs {
+                let mut raised = false;
+                let mut old_depth = 0_u32;
+                if let Some(down) = self
+                    .subscribers
+                    .get_mut(down_id.index as usize)
+                    .filter(|s| {
+                        s.alive && s.generation == down_id.generation && !s.kind.is_effect()
+                    })
+                {
+                    if down.depth < min_child_depth {
+                        old_depth = down.depth;
+                        down.depth = min_child_depth;
+                        raised = true;
+                    }
+                }
+                if raised {
+                    if self.pending_subscribers.remove(&(old_depth, down_id)) {
+                        self.pending_subscribers.insert((min_child_depth, down_id));
+                    }
+                    stack.push(down_id);
+                }
+            }
+        }
+    }
 }

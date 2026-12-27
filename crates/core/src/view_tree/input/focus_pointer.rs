@@ -75,7 +75,7 @@ pub(crate) fn apply_pointer_down_at_opts(
         return (FocusTransitionCallbacks::default(), row_act, None, true);
     }
     let hit = hit_test_interactive_node(inner, x, y);
-    let dismissed_popover =
+    let (dismissed_popover, pop_blur) =
         crate::view_tree::semantics::dismiss_light_popovers_on_pointer_down(inner, hit);
     let target_hit = hit.map(|nid| resolve_label_target_node(inner, nid).unwrap_or(nid));
     let dismissed_popup = if inner
@@ -111,10 +111,20 @@ pub(crate) fn apply_pointer_down_at_opts(
             || dismissed_popup
             || had_sel;
         let focus_cbs = transition_focus_with_origin(inner, None, FocusOrigin::Pointer);
+        let focus_cbs = match pop_blur {
+            Some(b) => b.merge(focus_cbs),
+            None => focus_cbs,
+        };
         inner.mark_dirty();
         return (focus_cbs, None, None, had);
     };
-    apply_hit_pointer_down_opts(inner, nid, x, y, mods, timestamp_ms)
+    let (focus_cbs, ctrl_act, ptr_cb, changed) =
+        apply_hit_pointer_down_opts(inner, nid, x, y, mods, timestamp_ms);
+    let focus_cbs = match pop_blur {
+        Some(b) => b.merge(focus_cbs),
+        None => focus_cbs,
+    };
+    (focus_cbs, ctrl_act, ptr_cb, changed)
 }
 
 type PointerDownPrep = (

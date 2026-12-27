@@ -59,11 +59,8 @@ fn scan_dialogs_dom_order(inner: &ViewTreeInner, id: NodeId, out: &mut Vec<TopLa
             is_dialog: true,
         });
     }
-    let child_len = n.children.len();
-    for i in 0..child_len {
-        if let Some(cid) = inner.node(id).and_then(|n| n.children.get(i).copied()) {
-            scan_dialogs_dom_order(inner, cid, out);
-        }
+    for &cid in &n.children {
+        scan_dialogs_dom_order(inner, cid, out);
     }
 }
 

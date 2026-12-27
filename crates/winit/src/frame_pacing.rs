@@ -7,14 +7,15 @@ pub(crate) mod key_action;
 
 pub(crate) use self::hooks::{
     apply_window_cursor, mods_from_winit, mouse_button_code, pointer_button_from_winit,
-    run_headless_window_session, NoopWindowHooks,
+    NoopWindowHooks,
 };
 pub use self::hooks::{key_info_from_logical_key, key_info_from_winit, WindowEventHooks};
 pub use idle_flow::{
-    compute_idle_control_flow, compute_tray_aware_idle_control_flow,
-    compute_window_idle_control_flow, IdleControlInput, InputFocusState, PreviewWatcherState,
-    TrayIdleState, TrayWindowVisibility, WindowFocusState, WindowIdleInput,
-    CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
+    compute_idle_control_flow, compute_idle_control_flow_with_interval,
+    compute_tray_aware_idle_control_flow, compute_tray_aware_idle_control_flow_with_interval,
+    compute_window_idle_control_flow, compute_window_idle_control_flow_with_interval,
+    IdleControlInput, InputFocusState, TrayIdleState, TrayWindowVisibility, WindowFocusState,
+    WindowIdleInput, CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
 };
 pub use key_action::apply_key_action;
 use krui_core::TouchPhaseKind;

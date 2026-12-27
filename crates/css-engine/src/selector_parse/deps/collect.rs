@@ -85,6 +85,8 @@ fn collect_compound(
     for attr in &comp.attrs {
         if attr.name == atoms.wk.class {
             record_class_attr(deps, mode);
+        } else if attr.name == atoms.wk.id {
+            record_id_attr(deps, mode);
         }
         record_attr(deps, attr.name, mode);
     }
@@ -105,7 +107,11 @@ fn collect_pseudo(
         PseudoClass::State(st) => record_state(deps, st.bits(), mode),
         PseudoClass::Empty => record_empty(deps, mode),
         PseudoClass::AnyLink => record_attr(deps, atoms.wk.href, mode),
-        PseudoClass::DirRtl | PseudoClass::DirLtr => record_attr(deps, atoms.wk.dir, mode),
+        PseudoClass::DirRtl | PseudoClass::DirLtr => {
+            record_attr(deps, atoms.wk.dir, mode);
+            deps.ancestor_deps.attrs.insert(atoms.wk.dir);
+            deps.mark_descendants();
+        }
         PseudoClass::LastChild
         | PseudoClass::OnlyChild
         | PseudoClass::LastOfType
@@ -132,7 +138,10 @@ fn collect_pseudo(
                 }
             }
         }
-        PseudoClass::Is(sub) | PseudoClass::Where(sub) | PseudoClass::Not(sub) => {
+        PseudoClass::HostFn(sub)
+        | PseudoClass::Is(sub)
+        | PseudoClass::Where(sub)
+        | PseudoClass::Not(sub) => {
             for c in &sub.0 {
                 collect_complex_with_mode(c, atoms, deps, mode);
             }
@@ -261,6 +270,19 @@ fn record_class_attr(deps: &mut SelectorDeps, mode: CollectMode) {
     }
     if mode.to_siblings() {
         deps.sibling_deps.mark_class_attr();
+    }
+}
+
+fn record_id_attr(deps: &mut SelectorDeps, mode: CollectMode) {
+    if mode.in_has() {
+        deps.has_deps.arg_deps.mark_id_attr();
+        return;
+    }
+    if mode.to_ancestors() {
+        deps.ancestor_deps.mark_id_attr();
+    }
+    if mode.to_siblings() {
+        deps.sibling_deps.mark_id_attr();
     }
 }
 

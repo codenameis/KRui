@@ -37,17 +37,20 @@ pub use krui_ui_types::{decode_svg_data_uri, is_data_uri, is_remote_url, AssetLo
 #[cfg(feature = "charts")]
 pub use krui_charts as charts;
 pub use krui_ui_types::{
-    apply_color_alpha, prevent_default_key, prevent_default_wheel, BareDirectiveUnitArg,
-    BareDirectiveZeroArg, BatchMarker, BatchRect, BatchSegment, ButtonKind, CanvasCommand,
-    CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap,
-    CanvasLineJoin, CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign,
-    ClickBinding, ClickTarget, DecodedImage, DirectiveControl, ExternalTextureId, GestureConfig,
-    GesturePhase, ImageId, ImageSource, InputKind, InputTarget, IntoDirectiveControl,
-    InvokeBareDirective, KeydownOutcome, LayoutRect, LongPressEvent, LongPressHandler,
-    LongPressTarget, Mods, MultiTouchRecognizer, PathSegment, PinchEvent, PinchHandler,
-    PinchTarget, PointerButton, PointerEvent, PointerHandler, PointerTarget, RecognizedGesture,
-    Size, SvgColor, SvgVectorOp, SvgVectorTemplate, SwipeDirection, SwipeEvent, SwipeHandler,
-    SwipeTarget, WheelEvent, WheelHandler, WheelTarget,
+    apply_color_alpha, prevent_default_key, prevent_default_wheel, with_krui_for_source,
+    BareDirectiveUnitArg, BareDirectiveZeroArg, BatchMarker, BatchRect, BatchSegment, ButtonKind,
+    CanvasCommand, CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop,
+    CanvasLineCap, CanvasLineJoin, CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint,
+    CanvasTextAlign, ClickBinding, ClickTarget, DecodedImage, DirectiveControl, ExternalTextureId,
+    FrameClockTransformExt, GestureConfig, GesturePhase, ImageId, ImageSource, InputKind,
+    InputTarget, IntoDirectiveControl, IntoKruiTemplateScalar, InvokeBareDirective, KeydownOutcome,
+    KruiBindingField, KruiBoolCondition, KruiEqProbe, KruiFallbackEq, KruiFallbackForKey,
+    KruiForKey, KruiForKeyProbe, KruiIterableSource, KruiLoopItem, KruiTemplateScalar, LayoutRect,
+    LongPressEvent, LongPressHandler, LongPressTarget, Mods, MultiTouchRecognizer, PathSegment,
+    PinchEvent, PinchHandler, PinchTarget, PointerButton, PointerEvent, PointerHandler,
+    PointerTarget, PreviewDefault, RecognizedGesture, Size, SvgColor, SvgVectorOp,
+    SvgVectorTemplate, SwipeDirection, SwipeEvent, SwipeHandler, SwipeTarget, WheelEvent,
+    WheelHandler, WheelTarget,
 };
 
 #[cfg(feature = "native-engine")]
@@ -55,17 +58,18 @@ pub use krui_a11y::{A11yNodeDescriptor, AccessibilityEngine, SemanticRole};
 #[cfg(feature = "native-engine")]
 pub use krui_core::{
     caret_rect, collect_widget_hotspots, create_router, key_name_for_keydown, next_spatial_focus,
-    route_key, route_key_with_repeat, utf16_to_utf8_offset, utf16_to_utf8_range,
+    route_key, route_key_with_repeat, use_navigator, utf16_to_utf8_offset, utf16_to_utf8_range,
     utf8_to_utf16_offset, utf8_to_utf16_range, validate_external_file_path, A11yId,
     ActiveBackendKind, CalibrationPair, DirectiveContext, DrawPrimitive, DynamicSlotBuffer,
     DynamicSlotOverride, EditingState, EditorActionKind, ElementHandle, ExtensibleEvent,
     FocusOrigin, FocusState, FocusableCandidate, FrameDamageOutput, FrameRenderStats,
     GpuResourceLimits, Hangul2BulsikAutomaton, HangulStep, HoveredCursorKind, ImeEvent, ImeState,
-    KeyAction, KeyInfo, PaintScene, PaintScenePool, RenderBackendPreference, Router, RouterOutlet,
-    SceneBuildPerfStats, SceneBuildPhaseTimings, ScrollShiftHint, SpatialNavDirection,
-    TextEditSnapshot, TextInputHost, TouchCalibrationMatrix, TouchPhaseKind, ViewportInsets,
-    WidgetActionBinding, WidgetHotspot, WidgetRenderConfig, WidgetSizeClass, WidgetSnapshot,
-    A11Y_ID_OFFSET, MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE, TOUCH_SLOP_PX,
+    KeyAction, KeyInfo, Navigator, PaintScene, PaintScenePool, RenderBackendPreference,
+    RouteEntryMeta, Router, RouterOutlet, SceneBuildPerfStats, SceneBuildPhaseTimings,
+    ScrollShiftHint, SpatialNavDirection, TextEditSnapshot, TextInputHost, TouchCalibrationMatrix,
+    TouchPhaseKind, ViewportInsets, WidgetActionBinding, WidgetHotspot, WidgetRenderConfig,
+    WidgetSizeClass, WidgetSnapshot, A11Y_ID_OFFSET, MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE,
+    MIN_WIDGET_SCALE, TOUCH_SLOP_PX,
 };
 #[cfg(any(
     all(not(target_arch = "wasm32"), feature = "native-engine"),
@@ -94,14 +98,11 @@ pub use krui_signals::{
     on_frame, poll_async_tasks, provide_service, provide_shared, register_async_poller,
     register_local_future_spawner, reset_reactive_runtime, resource, set_ui_waker, signal,
     step_analytical_spring, total_subscriber_executions, try_use_service, try_use_shared,
-    untracked, use_navigator, use_service, use_service_or_default, use_shared, wake_ui_loop,
-    with_krui_for_source, with_service, AsyncCommand, AsyncQuery, AsyncStatus, AsyncSubscription,
-    AsyncWatch, Callback, CallbackId, CommandPolicy, Computed, ComputedId, Effect, EffectId,
-    FastPathTransform, FrameClock, FrameTick, IntoKruiTemplateScalar, KruiBindingField,
-    KruiBoolCondition, KruiEqProbe, KruiFallbackEq, KruiFallbackForKey, KruiForKey,
-    KruiForKeyProbe, KruiIterableSource, KruiLoopItem, KruiTemplateScalar, LocalFutureSpawner,
-    Navigator, PreviewDefault, ReactiveSession, ReadSignal, Resource, RouteEntryMeta, RuntimeId,
-    RuntimeStats, Scope, ScopeId, SessionWakeHandle, Signal, SignalId, SubscriberId, UiWaker,
+    untracked, use_service, use_service_or_default, use_shared, wake_ui_loop, with_service,
+    AsyncCommand, AsyncQuery, AsyncStatus, AsyncSubscription, AsyncWatch, Callback, CallbackId,
+    CommandPolicy, Computed, ComputedId, Effect, EffectId, FrameClock, FrameTick,
+    LocalFutureSpawner, ReactiveSession, ReadSignal, Resource, RuntimeId, RuntimeStats, Scope,
+    ScopeId, SessionWakeHandle, Signal, SignalId, SubscriberId, UiWaker,
 };
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub use krui_signals::{
@@ -113,13 +114,13 @@ pub use krui_style::{
     is_bidi_control_char, sanitize_untrusted_text, Affine2, AlignItems, AnimationDirection,
     AnimationFillMode, AnimationSpec, BoxShadow, Color, ColorDepthBits, ColorScheme,
     ColorSchemePreference, CompiledStyle, CornerRadii, CssFilterEffect, CursorStyle, DamageRect,
-    DamageTrackingMode, Dimension, DisplayMode, DisplayShape, DynamicSlotId, Edges, FlexDirection,
-    FontFamilyStack, FramePacingMode, GridTrack, GridTrackList, InheritedTextProps, InsetEdges,
-    JustifyContent, KeyframeStop, KeyframesDef, LayoutPatchOp, LayoutStyle, LinearGradient,
-    ObjectFit, OverflowMode, PaintPatchOp, PaintStyle, PositionMode, ReducedMotionPreference,
-    RootProfileAttrs, TextAlign, TextAlignOrigin, TextDirection, TextPatchOp, TextStyle,
-    TierProfile, Transform2D, TransitionCurve, TransitionMask, TransitionSpec, UserSelect,
-    MAX_GRID_TRACKS,
+    DamageTrackingMode, Dimension, DisplayMode, DisplayShape, DynamicSlotId, Edges,
+    FastPathTransform, FlexDirection, FontFamilyStack, FramePacingMode, GridTrack, GridTrackList,
+    InheritedTextProps, InsetEdges, JustifyContent, KeyframeStop, KeyframesDef, LayoutPatchOp,
+    LayoutStyle, LinearGradient, ObjectFit, OverflowMode, PaintPatchOp, PaintStyle, PositionMode,
+    ReducedMotionPreference, RootProfileAttrs, TextAlign, TextAlignOrigin, TextDirection,
+    TextPatchOp, TextStyle, TierProfile, Transform2D, TransitionCurve, TransitionMask,
+    TransitionSpec, UserSelect, MAX_GRID_TRACKS,
 };
 #[cfg(feature = "native-engine")]
 pub use krui_text::{

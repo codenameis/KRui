@@ -93,7 +93,8 @@ fn supports_and_property_syntax_reject_stubs_and_malformed_var() {
         StyleSheetOrigin::Author,
         r#"
         @property --mode { syntax: "light | dark"; inherits: false; initial-value: light; }
-        div { --mode: 999px; opacity: 0.5; }
+        @property --accent { syntax: "<color>"; inherits: false; initial-value: #112233; }
+        div { --mode: 999px; --accent: 999px; color: var(--accent); opacity: 0.5; }
         @supports (mix-blend-mode: 999px ???) { div { opacity: 0.1; } }
         @supports (width: var(--x) ((( ) { div { opacity: 0.2; } }
         @supports (order: 1) { div { opacity: 0.3; } }
@@ -103,6 +104,11 @@ fn supports_and_property_syntax_reject_stubs_and_malformed_var() {
     drop(eng.restyle());
     let paint = eng.paint_style(child).expect("child paint");
     assert!((paint.opacity - 0.5).abs() < 1e-4);
+    assert_eq!(
+        paint.text_color,
+        krui_style::Color::rgb(0x11, 0x22, 0x33),
+        "@property invalid write must fall back to initial-value on the consumer property"
+    );
 }
 
 #[test]

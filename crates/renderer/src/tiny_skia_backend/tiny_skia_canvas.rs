@@ -1,9 +1,15 @@
 //! Stateful `<canvas>` command execution (`SetTransform`, `PushClip`, `PopClip`,
 //! `FillGradient`) for `TinySkiaRenderer` and offscreen clipped-canvas rasterization.
 
+use super::tiny_skia_batch::{
+    render_markers_batch_skia as markers_b, render_polyline_skia as poly_b,
+    render_rects_batch as rects_b, render_segments_batch as segs_b,
+};
 use super::tiny_skia_clip_cache::ClipMaskCache;
-use super::tiny_skia_prim::{build_skia_gradient_shader, build_skia_path, to_skia_transform};
-use super::tiny_skia_shapes::render_canvas_cmd_skia;
+use super::tiny_skia_prim::{
+    build_skia_gradient_shader, build_skia_path, to_skia_transform, SkiaPaintCtx,
+};
+use super::tiny_skia_shapes::canvas_dispatch as d;
 use krui_core::{CanvasCommand, CanvasFillRule, CanvasGradient};
 use krui_layout::LayoutRect;
 use krui_style::Affine2;
@@ -31,7 +37,7 @@ pub(super) fn render_canvas_batch_skia(
         scale_tx,
         opacity,
     } = tx;
-    if opacity <= 0.0 {
+    if !opacity.is_finite() || opacity <= 0.0 {
         return (0, 0);
     }
     let base_tx = scale_tx * (transform * Affine2::translation(viewport.x, viewport.y));
@@ -53,14 +59,164 @@ pub(crate) fn rasterize_canvas_batch_to_decoded(
     surface_scale: f32,
     commands: &[CanvasCommand],
 ) -> Option<krui_core::DecodedImage> {
-    let scale = surface_scale.clamp(1.0, 4.0);
+    if !viewport.width.is_finite()
+        || !viewport.height.is_finite()
+        || viewport.width <= 0.0
+        || viewport.height <= 0.0
+    {
+        return None;
+    }
+    let scale = crate::radii::sanitize_scale(surface_scale);
     let pw = ((viewport.width * scale).ceil() as u32).clamp(1, 4096);
     let ph = ((viewport.height * scale).ceil() as u32).clamp(1, 4096);
     let mut pixmap = tiny_skia::Pixmap::new(pw, ph)?;
-    let base_tx = Affine2::scale(scale, scale);
+    let sx = pw as f32 / viewport.width.max(1e-3);
+    let sy = ph as f32 / viewport.height.max(1e-3);
+    let base_tx = Affine2::scale(sx, sy);
     render_canvas_with_base_mask(&mut pixmap, base_tx, 1.0, None, commands);
     let straight = unpremultiply_rgba8(pixmap.data());
     krui_core::DecodedImage::from_rgba8(pw, ph, straight).ok()
+}
+
+enum PushedClipMask {
+    Active(tiny_skia::Mask),
+    Empty,
+}
+
+struct SkiaCanvasState<'a> {
+    base_tx: Affine2,
+    local_tx: Affine2,
+    opacity: f32,
+    base_mask: Option<&'a tiny_skia::Mask>,
+    // [Perf Why]: Borrow `base_mask` directly so icons without `PushClip` avoid a 1MB Mask clone.
+    pushed_clips: Vec<PushedClipMask>,
+}
+
+impl SkiaCanvasState<'_> {
+    fn skia_tx(&self) -> tiny_skia::Transform {
+        to_skia_transform(self.base_tx * self.local_tx)
+    }
+
+    fn draw(&self, f: impl FnOnce(SkiaPaintCtx<'_>)) {
+        self.with_ctx(1.0, f);
+    }
+
+    fn with_ctx(&self, alpha: f32, f: impl FnOnce(SkiaPaintCtx<'_>)) {
+        let mask = match self.pushed_clips.last() {
+            Some(PushedClipMask::Active(m)) => Some(m),
+            Some(PushedClipMask::Empty) => return,
+            None => self.base_mask,
+        };
+        f(SkiaPaintCtx {
+            opacity: self.opacity * alpha,
+            tx: self.skia_tx(),
+            mask,
+        });
+    }
+
+    fn push_clip(
+        &mut self,
+        dims: (u32, u32),
+        segments: &[krui_core::PathSegment],
+        fill_rule: CanvasFillRule,
+    ) {
+        let prev = match self.pushed_clips.last() {
+            Some(PushedClipMask::Empty) => {
+                self.pushed_clips.push(PushedClipMask::Empty);
+                return;
+            }
+            Some(PushedClipMask::Active(m)) => Some(m),
+            None => self.base_mask,
+        };
+        let next = intersect_skia_path_mask(dims, prev, segments, fill_rule, self.skia_tx())
+            .map_or(PushedClipMask::Empty, PushedClipMask::Active);
+        self.pushed_clips.push(next);
+    }
+
+    fn pop_clip(&mut self) {
+        self.pushed_clips.pop();
+    }
+}
+
+fn dispatch_skia_cmd(s: &mut SkiaCanvasState<'_>, pm: &mut tiny_skia::Pixmap, cmd: &CanvasCommand) {
+    use CanvasCommand as C;
+    match *cmd {
+        C::SetTransform(m) => s.local_tx = m,
+        C::PushClip {
+            ref segments,
+            fill_rule,
+        } => s.push_clip((pm.width(), pm.height()), segments, fill_rule),
+        C::PopClip => s.pop_clip(),
+        C::FillRect {
+            x,
+            y,
+            w,
+            h,
+            radius: r,
+            color,
+        } => s.draw(|c| d::draw_fill_rect(pm, (x, y, w, h, r), color, c)),
+        C::StrokeRect {
+            x,
+            y,
+            w,
+            h,
+            line_width: lw,
+            color,
+        } => s.draw(|c| d::draw_stroke_rect(pm, (x, y, w, h), lw, color, c)),
+        C::FillCircle {
+            cx,
+            cy,
+            radius: r,
+            color,
+        } => s.draw(|c| d::draw_fill_circle(pm, (cx, cy, r), color, c)),
+        C::StrokeLine {
+            x1,
+            y1,
+            x2,
+            y2,
+            line_width: lw,
+            line_cap: cap,
+            color,
+        } => s.draw(|c| d::draw_stroke_line(pm, (x1, y1, x2, y2), (lw, cap), color, c)),
+        C::FillPath {
+            segments: ref sg,
+            fill_rule: fr,
+            color,
+        } => s.draw(|c| d::draw_fill_path(pm, sg, fr, color, c)),
+        C::StrokePath {
+            segments: ref sg,
+            line_width: lw,
+            line_cap: cap,
+            line_join: jn,
+            color,
+        } => s.draw(|c| d::draw_stroke_path(pm, sg, (lw, cap, jn), color, c)),
+        C::FillGradient {
+            segments: ref sg,
+            fill_rule: fr,
+            gradient: ref g,
+            alpha,
+        } => s.with_ctx(alpha, |c| fill_grad_skia(pm, (sg, fr), g, c)),
+        C::FillRectsBatch { ref rects } => s.draw(|c| rects_b(pm, rects, c)),
+        C::StrokeSegmentsBatch {
+            segments: ref sg,
+            line_width: lw,
+            line_cap: cap,
+        } => s.draw(|c| segs_b(pm, sg, (lw, cap), c)),
+        C::StrokePolyline {
+            points: ref pts,
+            line_width: lw,
+            line_cap: cap,
+            line_join: jn,
+            ref paint,
+            ref dash,
+            dash_offset: off,
+        } => s.draw(|c| poly_b(pm, pts, (lw, cap, jn), paint, (dash, off), c)),
+        C::DrawMarkersBatch {
+            shape,
+            markers: ref m,
+        } => s.draw(|c| markers_b(pm, shape, m, c)),
+        C::DrawText { .. } | C::DrawImage { .. } => {}
+    }
 }
 
 fn render_canvas_with_base_mask(
@@ -70,51 +226,15 @@ fn render_canvas_with_base_mask(
     base_mask: Option<&tiny_skia::Mask>,
     commands: &[CanvasCommand],
 ) {
-    let mut local_tx = Affine2::IDENTITY;
-    // [Perf Why]: Borrow `base_mask` directly so icons without `PushClip` avoid a 1MB Mask clone.
-    let mut pushed_clips: Vec<Option<tiny_skia::Mask>> = Vec::new();
+    let mut state = SkiaCanvasState {
+        base_tx,
+        local_tx: Affine2::IDENTITY,
+        opacity,
+        base_mask,
+        pushed_clips: Vec::new(),
+    };
     for cmd in commands {
-        let eff_skia_tx = to_skia_transform(base_tx * local_tx);
-        let active_mask = match pushed_clips.last() {
-            Some(top) => top.as_ref(),
-            None => base_mask,
-        };
-        match cmd {
-            CanvasCommand::SetTransform(m) => local_tx = *m,
-            CanvasCommand::PushClip {
-                segments,
-                fill_rule,
-            } => {
-                let next_mask = intersect_skia_path_mask(
-                    (pixmap.width(), pixmap.height()),
-                    active_mask,
-                    segments,
-                    *fill_rule,
-                    eff_skia_tx,
-                );
-                pushed_clips.push(next_mask);
-            }
-            CanvasCommand::PopClip => {
-                pushed_clips.pop();
-            }
-            CanvasCommand::FillGradient {
-                segments,
-                fill_rule,
-                gradient,
-                alpha,
-            } => {
-                fill_canvas_gradient_skia(
-                    pixmap,
-                    (segments, *fill_rule),
-                    gradient,
-                    opacity * *alpha,
-                    eff_skia_tx,
-                    active_mask,
-                );
-            }
-            CanvasCommand::DrawText { .. } | CanvasCommand::DrawImage { .. } => {}
-            _ => render_canvas_cmd_skia(pixmap, cmd, eff_skia_tx, opacity, active_mask),
-        }
+        dispatch_skia_cmd(&mut state, pixmap, cmd);
     }
 }
 
@@ -143,21 +263,19 @@ fn intersect_skia_path_mask(
     Some(next)
 }
 
-fn fill_canvas_gradient_skia(
+fn fill_grad_skia(
     pixmap: &mut tiny_skia::Pixmap,
     (segments, fill_rule): (&[krui_core::PathSegment], CanvasFillRule),
     gradient: &CanvasGradient,
-    opacity: f32,
-    skia_tx: tiny_skia::Transform,
-    mask: Option<&tiny_skia::Mask>,
+    c: SkiaPaintCtx<'_>,
 ) {
-    if opacity <= 0.0 || gradient.stops().is_empty() {
+    if c.opacity <= 0.0 || gradient.stops().is_empty() {
         return;
     }
     let Some(path) = build_skia_path(segments) else {
         return;
     };
-    let Some(shader) = build_skia_gradient_shader(gradient, opacity) else {
+    let Some(shader) = build_skia_gradient_shader(gradient, c.opacity) else {
         return;
     };
     let paint = tiny_skia::Paint {
@@ -165,7 +283,7 @@ fn fill_canvas_gradient_skia(
         anti_alias: true,
         ..Default::default()
     };
-    pixmap.fill_path(&path, &paint, to_skia_rule(fill_rule), skia_tx, mask);
+    pixmap.fill_path(&path, &paint, to_skia_rule(fill_rule), c.tx, c.mask);
 }
 
 fn to_skia_rule(rule: CanvasFillRule) -> tiny_skia::FillRule {
@@ -191,4 +309,66 @@ fn unpremultiply_rgba8(pm: &[u8]) -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(all(test, feature = "gpu"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_pushed_clip_never_unclips_and_pop_restores_drawing() {
+        let mut pixmap = tiny_skia::Pixmap::new(16, 16).expect("pixmap");
+        pixmap.fill(tiny_skia::Color::WHITE);
+        let cmds = [
+            CanvasCommand::PushClip {
+                segments: Vec::new(),
+                fill_rule: CanvasFillRule::NonZero,
+            },
+            CanvasCommand::FillRect {
+                x: 0.0,
+                y: 0.0,
+                w: 16.0,
+                h: 8.0,
+                radius: 0.0,
+                color: krui_style::Color::rgb(255, 0, 0),
+            },
+            CanvasCommand::PopClip,
+            CanvasCommand::FillRect {
+                x: 0.0,
+                y: 8.0,
+                w: 16.0,
+                h: 8.0,
+                radius: 0.0,
+                color: krui_style::Color::rgb(0, 0, 255),
+            },
+        ];
+        render_canvas_with_base_mask(&mut pixmap, Affine2::IDENTITY, 1.0, None, &cmds);
+        let top = (2 * 16 + 2) * 4;
+        let bot = (10 * 16 + 2) * 4;
+        let data = pixmap.data();
+        assert_eq!(&data[top..top + 4], &[255, 255, 255, 255]);
+        assert_eq!(&data[bot..bot + 4], &[0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn rasterize_canvas_batch_rejects_non_positive_and_non_finite_viewport() {
+        for (w, h) in [
+            (0.0, 20.0),
+            (20.0, -1.0),
+            (f32::NAN, 20.0),
+            (20.0, f32::INFINITY),
+        ] {
+            assert!(rasterize_canvas_batch_to_decoded(
+                LayoutRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: w,
+                    height: h,
+                },
+                1.0,
+                &[],
+            )
+            .is_none());
+        }
+    }
 }

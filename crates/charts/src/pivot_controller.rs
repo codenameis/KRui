@@ -1,10 +1,10 @@
 //! Reactive [`PivotChartController`] linking [`PivotTable`] + [`PivotSpec`] directly to [`ChartController`].
 
 use crate::controller::ChartController;
-use crate::pivot_data::{
+use crate::pivot_engine::{DataPivotEngine, PivotResult};
+use crate::pivot_model::{
     AggFn, NormalizeMode, PivotChartView, PivotFilter, PivotSpec, PivotTable, SortOrder,
 };
-use crate::pivot_engine::{DataPivotEngine, PivotResult};
 use crate::theme::ChartTheme;
 use crate::tooltip::format_scalar_compact;
 use krui_signals::{batch, Signal};

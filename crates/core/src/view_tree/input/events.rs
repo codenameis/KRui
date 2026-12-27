@@ -100,9 +100,14 @@ pub(crate) fn collect_click_bubble_chain(
     inner: &ViewTreeInner,
     start_id: NodeId,
 ) -> Vec<Rc<dyn Fn()>> {
+    let modal = crate::view_tree::semantics::active_modal_dialog(inner);
+    if modal.is_some() && !crate::view_tree::semantics::is_node_within_active_modal(inner, start_id)
+    {
+        return Vec::new();
+    }
     let mut cbs = Vec::new();
     let mut cur = Some(start_id);
-    for _ in 0..256 {
+    for _ in 0..inner.dom.nodes().len().max(1) {
         let Some(nid) = cur else {
             break;
         };
@@ -120,6 +125,9 @@ pub(crate) fn collect_click_bubble_chain(
                 break;
             }
         }
+        if modal == Some(nid) {
+            break;
+        }
         cur = node.parent;
     }
     cbs
@@ -131,7 +139,12 @@ impl ViewTree {
     pub fn clear_focus(&mut self) -> bool {
         let (focus_cbs, changed) = {
             let mut inner = self.inner.borrow_mut();
-            if crate::view_tree::semantics::handle_escape_top_layer(&mut inner) {
+            if let Some(blur_opt) = crate::view_tree::semantics::handle_escape_top_layer(&mut inner)
+            {
+                drop(inner);
+                if let Some(cbs) = blur_opt {
+                    cbs.invoke();
+                }
                 return true;
             }
             let had_focus = inner.a11y_engine.focused_id().is_some();

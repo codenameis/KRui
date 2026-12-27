@@ -32,10 +32,6 @@ pub enum PaintPatchOp {
     CornerRadii(CornerRadii),
     /// Sets one corner radius (`0=tl, 1=tr, 2=br, 3=bl`) and syncs `paint.border_radius`.
     CornerRadiusSide(u8, f32),
-    /// Sets `paint.border_bottom_width`.
-    BorderBottomWidth(f32),
-    /// Sets `paint.border_bottom_color`.
-    BorderBottomColor(Color),
     /// Sets `paint.border_side_colors`.
     BorderSideColors(Option<[Color; 4]>),
     /// Sets one border side color (`0=top, 1=right, 2=bottom, 3=left`) in `paint.border_side_colors`.
@@ -123,8 +119,6 @@ impl PaintPatchOp {
                 paint.corner_radii_pct_mask = 0;
             }
             Self::CornerRadiusSide(idx, v) => apply_corner_radius_side(paint, idx, v),
-            Self::BorderBottomWidth(v) => paint.border_bottom_width = v,
-            Self::BorderBottomColor(v) => paint.border_bottom_color = v,
             Self::BorderSideColors(v) => paint.border_side_colors = v,
             Self::BorderSideColor(side, c) => apply_border_side_color(paint, side, c),
             Self::OutlineWidth(v) => paint.outline_width = v,

@@ -243,8 +243,9 @@ impl TextEditBuffer {
         self.preferred_x = Some(desired_x);
 
         let max_line = layout.lines.len() as isize - 1;
-        let target_line_idx =
-            (cur_line.line_index as isize + delta_lines).clamp(0, max_line) as usize;
+        let target_line_idx = (cur_line.line_index as isize)
+            .saturating_add(delta_lines)
+            .clamp(0, max_line) as usize;
         if target_line_idx == cur_line.line_index {
             return false;
         }

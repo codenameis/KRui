@@ -15,12 +15,14 @@ impl DomArena {
         attrs: &[ElementAttr],
     ) -> bool {
         let mut new_id = None;
+        let mut saw_id_attr = false;
         let mut new_classes: Option<Vec<String>> = None;
         let mut new_style: Option<String> = None;
         let mut next_attrs = Vec::with_capacity(attrs.len());
         for a in attrs {
             let key = atoms.intern_ascii_lower(&a.name);
             if key == atoms.wk.id {
+                saw_id_attr = true;
                 new_id = (!a.value.is_empty()).then(|| atoms.intern(&a.value));
             } else if key == atoms.wk.class {
                 new_classes = Some(vec![a.value.clone()]);
@@ -47,10 +49,12 @@ impl DomArena {
             had_style_attr = old_attrs.iter().any(|(k, _)| *k == atoms.wk.style);
             changed_attrs = old_attrs != next_attrs.as_slice();
         }
-        let next_id_attr = match new_id {
-            Some(id) => Some(id),
-            None if had_id_attr => None,
-            None => self.slots[idx as usize].id_attr(),
+        let next_id_attr = if saw_id_attr {
+            new_id
+        } else if had_id_attr {
+            None
+        } else {
+            self.slots[idx as usize].id_attr()
         };
         let changed = changed_attrs || self.slots[idx as usize].id_attr() != next_id_attr;
         self.write_attrs(idx, next_attrs);

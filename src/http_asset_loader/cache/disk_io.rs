@@ -328,3 +328,45 @@ pub(in crate::http_asset_loader) fn hex_nibble(v: u8) -> char {
         _ => (b'a' + (v - 10)) as char,
     }
 }
+
+pub(in crate::http_asset_loader) fn prune_disk_cache_dir(
+    dir: &Path,
+    max_entries: usize,
+    max_bytes: u64,
+) {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, PathBuf, u64)> = Vec::new();
+    let mut total_bytes = 0_u64;
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("asset") {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() || is_reparse_point(&meta) {
+            continue;
+        }
+        let len = meta.len();
+        let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        total_bytes = total_bytes.saturating_add(len);
+        files.push((mtime, path, len));
+    }
+    if files.len() <= max_entries && total_bytes <= max_bytes {
+        return;
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let mut remaining = files.len();
+    for (_mtime, path, len) in files {
+        if remaining <= max_entries && total_bytes <= max_bytes {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            remaining = remaining.saturating_sub(1);
+            total_bytes = total_bytes.saturating_sub(len);
+        }
+    }
+}

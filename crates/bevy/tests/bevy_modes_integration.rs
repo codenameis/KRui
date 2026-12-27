@@ -326,3 +326,37 @@ fn real_bevy_ecs_world_plugin_syncs_entities_bidirectionally() {
         [3.0, 4.0, 5.0]
     );
 }
+
+#[test]
+fn bevy_mode_b_rejects_non_finite_pointer_and_wheel_inputs() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let mut hud = BevyInPassHudHost::new(
+        build_hud_tree(),
+        rt.handle().clone(),
+        BevyHudConfig {
+            width: 160,
+            height: 120,
+            scale_factor: 1.0,
+            target_format: wgpu::TextureFormat::Rgba8Unorm,
+        },
+    );
+    assert!(!hud.forward_pointer_button(
+        (f32::NAN, 10.0),
+        PointerButton::Primary,
+        true,
+        Mods::default(),
+        0
+    ));
+    assert!(!hud.forward_pointer_button(
+        (10.0, f32::INFINITY),
+        PointerButton::Primary,
+        true,
+        Mods::default(),
+        0
+    ));
+    assert!(!hud.forward_mouse_wheel(f32::NAN, 10.0, 0.0, 1.0, Mods::default()));
+    assert!(!hud.forward_mouse_wheel(10.0, 10.0, f32::INFINITY, 1.0, Mods::default()));
+}

@@ -58,7 +58,12 @@ impl SdfQuadInstance {
             default_color,
         } = spec;
         let fg = g.glyph_color.unwrap_or(default_color);
-        if g.width == 0 || g.height == 0 || opacity <= 0.0 || (!slot.is_color && fg.a == 0) {
+        if g.width == 0
+            || g.height == 0
+            || !opacity.is_finite()
+            || opacity <= 0.0
+            || (!slot.is_color && fg.a == 0)
+        {
             return None;
         }
         let (clip_geom, clip_radii, clip_r_phys) =
@@ -106,6 +111,9 @@ impl SdfQuadInstance {
         spec: &BoxInstanceSpec,
         sf: SurfaceFrameTransform,
     ) -> Option<Self> {
+        if !spec.opacity.is_finite() || spec.opacity <= 0.0 {
+            return None;
+        }
         let c = prepare_box_common(spec, sf, (0.0, 0.0), (2.0, 2.0))?;
         Some(Self {
             screen_bounds: c.bounds,
@@ -138,6 +146,9 @@ impl SdfQuadInstance {
             border_radius,
             is_premultiplied,
         } = spec;
+        if !opacity.is_finite() || opacity <= 0.0 {
+            return None;
+        }
         let snapped_rect = snap_identity_image_rect(rect, transform, sf.surface_scale);
         let spec = BoxInstanceSpec {
             rect: snapped_rect,
@@ -189,7 +200,7 @@ impl SdfQuadInstance {
             filter,
         } = spec;
         let drawn = drawn_bounds?;
-        if opacity <= 0.0 {
+        if !opacity.is_finite() || opacity <= 0.0 {
             return None;
         }
         let (clip_geom, clip_radii, clip_r_phys) =
@@ -389,5 +400,73 @@ fn snap_identity_image_rect(rect: LayoutRect, transform: Affine2, s: f32) -> Lay
         y: y0 / s,
         width: (x1 - x0) / s,
         height: (y1 - y0) / s,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_finite_or_zero_opacity_is_rejected() {
+        let sf = SurfaceFrameTransform {
+            surface_scale: 1.0,
+            glyph_raster_scale: 1.0,
+            phys_w: 200.0,
+            phys_h: 200.0,
+        };
+        let rect = LayoutRect {
+            x: 10.0,
+            y: 10.0,
+            width: 40.0,
+            height: 40.0,
+        };
+        for opacity in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -0.5] {
+            let box_spec = BoxInstanceSpec {
+                rect,
+                clip: None,
+                clip_radius: 0.0,
+                clip_radii: [0.0; 4],
+                transform: Affine2::IDENTITY,
+                opacity,
+                background_color: Color::WHITE,
+                background_gradient: None,
+                radial_gradient: None,
+                conic_gradient: None,
+                border_color: Color::TRANSPARENT,
+                border_width: 0.0,
+                border_radius: 0.0,
+                corner_radii: [0.0; 4],
+            };
+            assert!(SdfQuadInstance::backdrop_blur_box(&box_spec, sf).is_none());
+            assert!(SdfQuadInstance::image_quad(
+                ImageQuadSpec {
+                    rect,
+                    uv_rect: [0.0, 0.0, 1.0, 1.0],
+                    clip: None,
+                    clip_radius: 0.0,
+                    clip_radii: [0.0; 4],
+                    transform: Affine2::IDENTITY,
+                    opacity,
+                    border_radius: 0.0,
+                    is_premultiplied: false,
+                },
+                sf,
+            )
+            .is_none());
+            assert!(SdfQuadInstance::composite_layer(
+                CompositeLayerSpec {
+                    clip: None,
+                    clip_radius: 0.0,
+                    clip_radii_raw: [0.0; 4],
+                    local_clip: None,
+                    drawn_bounds: Some([0.0, 0.0, 20.0, 20.0]),
+                    opacity,
+                    filter: krui_style::CssFilterEffect::IDENTITY,
+                },
+                sf,
+            )
+            .is_none());
+        }
     }
 }

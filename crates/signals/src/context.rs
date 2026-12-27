@@ -2,7 +2,7 @@
 
 use crate::frame_clock::register_session_frame_callback;
 use crate::runtime::{ScopeId, RUNTIME};
-use crate::{Computed, Effect, Navigator, Resource, Scope, Signal};
+use crate::{Computed, Effect, Resource, Scope, Signal};
 use std::any::{Any, TypeId};
 use std::future::Future;
 use std::rc::Rc;
@@ -35,11 +35,6 @@ pub fn use_shared<T: Clone + 'static>() -> Option<T> {
     try_use_service::<T>()
 }
 
-/// Retrieves the nearest typed [`Navigator<R>`] provided by an enclosing `Router<R>`.
-pub fn use_navigator<R: Clone + PartialEq + 'static>() -> Option<Navigator<R>> {
-    try_use_service::<Navigator<R>>()
-}
-
 /// Creates a fine-grained [`Signal<T>`] owned by the currently active `Scope`.
 pub fn signal<T: 'static>(initial: T) -> Signal<T> {
     Signal::new(initial)
@@ -69,21 +64,21 @@ pub fn on_frame(f: impl FnMut(f32) + 'static) {
 pub fn provide_service<T: Clone + 'static>(service: T) {
     let tid = TypeId::of::<T>();
     let boxed: Rc<dyn Any> = Rc::new(service);
-    RUNTIME.with(|rt| {
+    let prev = RUNTIME.with(|rt| {
         let mut rt = rt.borrow_mut();
         let scope_id = rt.active_scope_id_mut();
-        let Some(slot) = rt.scopes.get_mut(scope_id.index as usize) else {
-            return;
-        };
+        let slot = rt.scopes.get_mut(scope_id.index as usize)?;
         if !slot.alive || slot.generation != scope_id.generation {
-            return;
+            return None;
         }
         if let Some((_, existing)) = slot.contexts.iter_mut().find(|(id, _)| *id == tid) {
-            *existing = boxed;
+            Some(std::mem::replace(existing, boxed))
         } else {
             slot.contexts.push((tid, boxed));
+            None
         }
     });
+    drop(prev);
 }
 
 /// Looks up the nearest ancestor service of type `T` starting from the active `Scope` up to `Scope::root()`.

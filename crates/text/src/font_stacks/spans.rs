@@ -53,17 +53,13 @@ fn append_span_runs(
     let mut run_start = 0usize;
     let mut active_face: Option<Option<MatchedFace>> = None;
     for (idx, ch) in span.text.char_indices() {
-        let next_face = if ch.is_whitespace() {
-            active_face.clone().unwrap_or(None)
-        } else {
-            ctx.resolve_char_face(candidates, ch, req_w, span.italic)
-        };
+        if ch.is_whitespace() {
+            continue;
+        }
+        let next_face = ctx.resolve_char_face(candidates, ch, req_w, span.italic);
         match &active_face {
-            None => {
-                active_face = Some(next_face);
-                run_start = idx;
-            }
-            Some(prev) if *prev != next_face && !ch.is_whitespace() => {
+            None => active_face = Some(next_face),
+            Some(prev) if *prev != next_face => {
                 ranged.push((
                     (base_b + run_start)..(base_b + idx),
                     make_span_attrs(span_idx, span, req_w, prev.as_ref()),
@@ -74,7 +70,8 @@ fn append_span_runs(
             _ => {}
         }
     }
-    if let Some(last) = active_face {
+    if !span.text.is_empty() {
+        let last = active_face.flatten();
         ranged.push((
             (base_b + run_start)..(base_b + span.text.len()),
             make_span_attrs(span_idx, span, req_w, last.as_ref()),

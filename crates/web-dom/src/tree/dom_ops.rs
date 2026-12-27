@@ -1,6 +1,6 @@
 //! Internal DOM mutation, anchor placement, and subtree removal helpers for [`WebDomTree`].
 
-use super::{CanvasMeta, DomNodeKind, NodeMeta, WebDomTree};
+use super::{DomNodeKind, NodeMeta, WebDomTree};
 use crate::backend::DomNodeId;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -23,16 +23,9 @@ impl WebDomTree {
             id,
             NodeMeta {
                 parent,
-                children: Vec::new(),
-                anchor_mounted: Vec::new(),
-                anchor_cleanup: None,
-                canvas: CanvasMeta::default(),
-                effects: Vec::new(),
                 kind,
                 html_id: html_id.map(str::to_string),
-                paint_translate: [0.0, 0.0, 0.0],
-                paint_scale: [1.0, 1.0],
-                animate_flip: false,
+                ..NodeMeta::default()
             },
         );
         match parent {
@@ -63,19 +56,41 @@ impl WebDomTree {
         anchor: DomNodeId,
         direct_nodes: &[DomNodeId],
     ) {
-        let flat = {
-            let mut guard = self.inner.borrow_mut();
-            if let Some(meta) = guard.nodes.get_mut(&anchor) {
-                meta.anchor_mounted = direct_nodes.to_vec();
+        let groups: Vec<(DomNodeId, Vec<DomNodeId>)> = {
+            let guard = self.inner.borrow();
+            if guard.nodes.get(&anchor).is_none_or(|m| m.parent != parent) {
+                return;
             }
+            let mut visited = std::collections::HashSet::with_capacity(direct_nodes.len());
             let mut out = Vec::with_capacity(direct_nodes.len());
             for &nid in direct_nodes {
-                expand_anchor_nodes(&guard.nodes, nid, &mut out);
+                if nid == anchor
+                    || !guard.nodes.contains_key(&nid)
+                    || is_ancestor_of(&guard.nodes, nid, parent)
+                {
+                    continue;
+                }
+                let mut flat = Vec::new();
+                expand_anchor_nodes(&guard.nodes, nid, &mut visited, &mut flat);
+                if !flat.is_empty() {
+                    out.push((nid, flat));
+                }
             }
             out
         };
-        for fid in flat {
-            self.insert_node_in_tree(parent, fid, Some(anchor));
+        let mut inserted_direct = Vec::with_capacity(groups.len());
+        for (dn, flat) in groups {
+            let mut placed_any = false;
+            for fid in flat {
+                placed_any |= self.insert_node_in_tree(parent, fid, Some(anchor));
+            }
+            if placed_any {
+                inserted_direct.push(dn);
+            }
+        }
+        let mut guard = self.inner.borrow_mut();
+        if let Some(meta) = guard.nodes.get_mut(&anchor) {
+            meta.anchor_mounted = inserted_direct;
         }
     }
 
@@ -84,16 +99,38 @@ impl WebDomTree {
         parent: Option<DomNodeId>,
         child: DomNodeId,
         anchor: Option<DomNodeId>,
-    ) {
+    ) -> bool {
         let mut guard = self.inner.borrow_mut();
+        if !guard.nodes.contains_key(&child)
+            || anchor.is_some_and(|a| a == child)
+            || is_ancestor_of(&guard.nodes, child, parent)
+        {
+            return false;
+        }
         match anchor {
-            Some(anc) => guard.backend.insert_before(parent, child, anc),
+            Some(anc) => {
+                if !guard.backend.insert_before(parent, child, anc) {
+                    return false;
+                }
+            }
             None => guard.backend.append_child(parent, child),
         }
-        if let Some(meta) = guard.nodes.get_mut(&child) {
+        let old_parent = if let Some(meta) = guard.nodes.get_mut(&child) {
+            let prev = meta.parent;
             meta.parent = parent;
+            prev
         } else {
-            return;
+            return false;
+        };
+        if old_parent != parent {
+            match old_parent {
+                Some(op) => {
+                    if let Some(p) = guard.nodes.get_mut(&op) {
+                        p.children.retain(|&c| c != child);
+                    }
+                }
+                None => guard.roots.retain(|&r| r != child),
+            }
         }
         if let Some(pid) = parent {
             if let Some(p) = guard.nodes.get_mut(&pid) {
@@ -112,6 +149,7 @@ impl WebDomTree {
                 guard.roots.push(child);
             }
         }
+        true
     }
 
     pub(crate) fn remove_subtree(&mut self, root_id: DomNodeId) {
@@ -122,25 +160,18 @@ impl WebDomTree {
         if root_ids.is_empty() {
             return;
         }
-        let mut top_set = std::collections::HashSet::with_capacity(root_ids.len());
-        let (all_nodes, parents, slots) = {
+        let (visited, subtree, root_dirty, parents, slots) = {
             let guard = self.inner.borrow();
-            let mut order = Vec::with_capacity(root_ids.len());
-            let mut parent_ids = std::collections::HashSet::new();
-            let mut root_dirty = false;
-            for &rid in root_ids {
-                top_set.insert(rid);
-                collect_subtree_ids(&guard.nodes, rid, &mut order);
-                match guard.nodes.get(&rid).and_then(|m| m.parent) {
-                    Some(pid) => {
-                        parent_ids.insert(pid);
-                    }
-                    None => root_dirty = true,
-                }
-            }
-            ((order, root_dirty), parent_ids, Rc::clone(&guard.slots))
+            let (visited, order, root_dirty, parent_ids) =
+                collect_removed_subtrees(&guard.nodes, root_ids);
+            (
+                visited,
+                order,
+                root_dirty,
+                parent_ids,
+                Rc::clone(&guard.slots),
+            )
         };
-        let (subtree, root_dirty) = all_nodes;
         for &nid in subtree.iter().rev() {
             crate::slots::notify_slot_unmounting(&slots, nid);
         }
@@ -150,11 +181,11 @@ impl WebDomTree {
             let mut guard = self.inner.borrow_mut();
             for pid in parents {
                 if let Some(p) = guard.nodes.get_mut(&pid) {
-                    p.children.retain(|c| !top_set.contains(c));
+                    p.children.retain(|c| !visited.contains(c));
                 }
             }
             if root_dirty {
-                guard.roots.retain(|r| !top_set.contains(r));
+                guard.roots.retain(|r| !visited.contains(r));
             }
             for &nid in &subtree {
                 if let Some(meta) = guard.nodes.remove(&nid) {
@@ -180,31 +211,116 @@ impl WebDomTree {
     }
 }
 
+fn is_ancestor_of(
+    nodes: &HashMap<DomNodeId, NodeMeta>,
+    anc: DomNodeId,
+    start: Option<DomNodeId>,
+) -> bool {
+    let mut cur = start;
+    for _ in 0..=nodes.len() {
+        let Some(nid) = cur else {
+            return false;
+        };
+        if nid == anc {
+            return true;
+        }
+        cur = nodes.get(&nid).and_then(|m| m.parent);
+    }
+    false
+}
+
 fn expand_anchor_nodes(
     nodes: &HashMap<DomNodeId, NodeMeta>,
     id: DomNodeId,
+    visited: &mut std::collections::HashSet<DomNodeId>,
     out: &mut Vec<DomNodeId>,
 ) {
+    if !visited.insert(id) {
+        return;
+    }
     if let Some(meta) = nodes.get(&id) {
         for &mounted_child in &meta.anchor_mounted {
-            expand_anchor_nodes(nodes, mounted_child, out);
+            expand_anchor_nodes(nodes, mounted_child, visited, out);
         }
     }
     out.push(id);
 }
 
+type RemovedSubtrees = (
+    std::collections::HashSet<DomNodeId>,
+    Vec<DomNodeId>,
+    bool,
+    std::collections::HashSet<DomNodeId>,
+);
+
+fn collect_removed_subtrees(
+    nodes: &HashMap<DomNodeId, NodeMeta>,
+    root_ids: &[DomNodeId],
+) -> RemovedSubtrees {
+    let mut order = Vec::with_capacity(root_ids.len());
+    let mut visited = std::collections::HashSet::with_capacity(root_ids.len());
+    let mut parent_ids = std::collections::HashSet::new();
+    let mut root_dirty = false;
+    for &rid in root_ids {
+        collect_subtree_ids(nodes, rid, &mut visited, &mut order);
+    }
+    for &nid in &order {
+        match nodes.get(&nid).and_then(|m| m.parent) {
+            Some(pid) => {
+                parent_ids.insert(pid);
+            }
+            None => root_dirty = true,
+        }
+    }
+    (visited, order, root_dirty, parent_ids)
+}
+
 fn collect_subtree_ids(
     nodes: &HashMap<DomNodeId, NodeMeta>,
     id: DomNodeId,
+    visited: &mut std::collections::HashSet<DomNodeId>,
     out: &mut Vec<DomNodeId>,
 ) {
+    if !visited.insert(id) {
+        return;
+    }
     out.push(id);
     if let Some(meta) = nodes.get(&id) {
         for &mounted in &meta.anchor_mounted {
-            collect_subtree_ids(nodes, mounted, out);
+            collect_subtree_ids(nodes, mounted, visited, out);
         }
         for &child in &meta.children {
-            collect_subtree_ids(nodes, child, out);
+            collect_subtree_ids(nodes, child, visited, out);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expand_anchor_nodes_terminates_on_cycle() {
+        let mut nodes = HashMap::new();
+        let a = DomNodeId(1);
+        let b = DomNodeId(2);
+        nodes.insert(
+            a,
+            NodeMeta {
+                anchor_mounted: vec![b],
+                ..NodeMeta::default()
+            },
+        );
+        nodes.insert(
+            b,
+            NodeMeta {
+                anchor_mounted: vec![a],
+                ..NodeMeta::default()
+            },
+        );
+        let mut visited = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        expand_anchor_nodes(&nodes, a, &mut visited, &mut out);
+        assert_eq!(out, vec![b, a]);
     }
 }

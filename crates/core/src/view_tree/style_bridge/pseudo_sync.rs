@@ -34,12 +34,13 @@ pub(crate) fn sync_pseudo_elements_for_node(
     if !has_pseudo && existing_backdrop.is_none() && !has_existing_flow {
         return false;
     }
-    let children = host.children.clone();
-    let existing_before = children
+    let existing_before = host
+        .children
         .iter()
         .copied()
         .find(|&cid| is_pseudo_before_node(inner, cid));
-    let existing_after = children
+    let existing_after = host
+        .children
         .iter()
         .copied()
         .find(|&cid| is_pseudo_node(inner, cid) && !is_pseudo_before_node(inner, cid));

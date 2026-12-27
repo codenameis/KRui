@@ -78,7 +78,7 @@ pub(crate) fn compute_padding_box_clip(
     let outer = normalize_radii_4_core(
         world_rect.width,
         world_rect.height,
-        paint.effective_corner_radii().to_array(),
+        paint.resolve_corner_radii(world_rect.width, world_rect.height),
     );
     let inner = [
         (outer[0] - 0.5 * (edges.top.max(0.0) + edges.left.max(0.0))).max(0.0),
@@ -247,9 +247,7 @@ pub(crate) fn compute_child_clip_layer(
     let overlaps_outer_corners = outer_clip
         .rect
         .is_none_or(|or| !rect_avoids_outer_rounded_corners(pad_aabb, or, outer_clip.radii));
-    if (inner_rounded && has_rot_or_skew)
-        || (inner_rounded && outer_rounded && overlaps_outer_corners)
-    {
+    if has_rot_or_skew || (inner_rounded && outer_rounded && overlaps_outer_corners) {
         let bounds = outer_clip
             .rect
             .map_or(pad_aabb, |oc| intersect_rects(pad_aabb, oc));

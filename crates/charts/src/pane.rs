@@ -23,6 +23,8 @@ pub struct YAxisSpec {
     pub title: String,
     /// Anchor value used by [`ScaleKind::Percent`].
     pub percent_anchor: f64,
+    /// Optional unit suffix appended to formatted tick and badge labels (e.g. `"%"`).
+    pub value_suffix: &'static str,
 }
 
 impl Default for YAxisSpec {
@@ -35,6 +37,7 @@ impl Default for YAxisSpec {
             height_ratio: [0.0, 1.0],
             title: String::new(),
             percent_anchor: 1.0,
+            value_suffix: "",
         }
     }
 }
@@ -114,6 +117,8 @@ pub struct ResolvedAxisLayout {
     pub side: AxisSide,
     /// Scale kind.
     pub scale_kind: ScaleKind,
+    /// Optional custom tick/badge suffix (e.g. `"%"` for normalized linear axes).
+    pub value_suffix: &'static str,
     /// Vertical pixel range inside the pane (`start = bottom`, `end = top`).
     pub y_range: PixelRange,
     /// Computed or fixed Y domain.

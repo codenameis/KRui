@@ -112,7 +112,12 @@ fn copy_unrounded_standalone<H: TaffyLayoutHost>(
     for child in children {
         copy_unrounded_standalone(tree, child);
     }
-    if let Some(hoisted) = tree.hoisted_children.get(&node_id).cloned() {
+    if let Some(persisted) = tree.host.persisted_hoisted_children(node_id) {
+        let copy: Vec<NodeId> = persisted.to_vec();
+        for child in copy {
+            copy_unrounded_standalone(tree, child);
+        }
+    } else if let Some(hoisted) = tree.hoisted_children.get(&node_id).cloned() {
         for child in hoisted {
             copy_unrounded_standalone(tree, child);
         }
@@ -196,26 +201,40 @@ fn compute_standalone_node_layout<H: TaffyLayoutHost>(
         CoreStyle::box_generation_mode(cs) != BoxGenerationMode::None
             && !cs.position.is_out_of_flow()
     });
-    let st = tree.style_for(id).clone();
-    if CoreStyle::box_generation_mode(&st) == BoxGenerationMode::None {
+    let (box_gen, display) = {
+        let st_ref = tree.style_for(id);
+        (CoreStyle::box_generation_mode(st_ref), st_ref.display)
+    };
+    if box_gen == BoxGenerationMode::None {
         return taffy::compute_hidden_layout(tree, id);
     }
-    match (st.display, has_in_flow_child) {
+    match (display, has_in_flow_child) {
         (Display::None, _) => taffy::compute_hidden_layout(tree, id),
         (Display::Block, true) => taffy::compute_block_layout(tree, id, inputs, block_ctx),
         (Display::FlowRoot, true) => taffy::compute_block_layout(tree, id, inputs, None),
         (Display::Flex, true) => taffy::compute_flexbox_layout(tree, id, inputs),
         (Display::Grid, true) => taffy::compute_grid_layout(tree, id, inputs),
         (_, false) => {
+            let st_ref = tree
+                .override_styles
+                .get(&id)
+                .map_or(tree.default_style.as_ref(), Rc::as_ref);
             let run_mode = inputs.run_mode;
             let mut leaf_out = taffy::compute_leaf_layout(
                 inputs,
-                &st,
+                st_ref,
                 |_, _| 0.0,
                 |k, a| tree.host.measure_leaf(id, k, a, run_mode),
             );
             if child_count > 0 && run_mode == RunMode::PerformLayout {
-                populate_standalone_leaf_oof(tree, id, &st, inputs.parent_size, &mut leaf_out);
+                let pw = inputs.parent_size.width;
+                let borders = [
+                    resolve_lp_or_zero(st_ref.border.left, pw, |_, _| 0.0),
+                    resolve_lp_or_zero(st_ref.border.right, pw, |_, _| 0.0),
+                    resolve_lp_or_zero(st_ref.border.top, pw, |_, _| 0.0),
+                    resolve_lp_or_zero(st_ref.border.bottom, pw, |_, _| 0.0),
+                ];
+                populate_standalone_leaf_oof(tree, id, borders, &mut leaf_out);
             }
             leaf_out
         }
@@ -225,15 +244,9 @@ fn compute_standalone_node_layout<H: TaffyLayoutHost>(
 fn populate_standalone_leaf_oof<H: TaffyLayoutHost>(
     tree: &mut StandaloneTaffyTree<'_, H>,
     id: NodeId,
-    style: &Style<NeutralIdent>,
-    parent_size: Size<Option<f32>>,
+    [bl, br, bt, bb]: [f32; 4],
     output: &mut LayoutOutput,
 ) {
-    let pw = parent_size.width;
-    let bl = resolve_lp_or_zero(style.border.left, pw, |_, _| 0.0);
-    let br = resolve_lp_or_zero(style.border.right, pw, |_, _| 0.0);
-    let bt = resolve_lp_or_zero(style.border.top, pw, |_, _| 0.0);
-    let bb = resolve_lp_or_zero(style.border.bottom, pw, |_, _| 0.0);
     output.oof_positioning_area = Some(OofPositioningArea {
         size: Size {
             width: (output.size.width - bl - br).max(0.0),

@@ -1,15 +1,13 @@
 //! Deterministic BI Pivot aggregation, sorting, normalization, and chart projection engine.
 
+mod view_styles;
+
+use self::view_styles::series_style_for_pivot_view;
 use crate::data::{ChartDataset, HeatmapGrid, PieSlice, SeriesData, XyColumns};
-use crate::ids::{
-    AxisId, AxisSide, BarMode, MarkerShape, MarkerVisibility, PaneId, ScaleKind, SeriesId,
-    StrokeColor, VisibilityMode,
-};
+use crate::ids::{AxisId, AxisSide, PaneId, ScaleKind, SeriesId, VisibilityMode};
 use crate::pane::{ChartPaneSpec, ChartSpec, YAxisSpec};
-use crate::pivot_data::{AggFn, NormalizeMode, PivotChartView, PivotSpec, PivotTable, SortOrder};
-use crate::style::{
-    AreaStyle, BarStyle, HeatmapStyle, LineStyle, PieStyle, PointMarker, SeriesSpec, SeriesStyle,
-};
+use crate::pivot_model::{AggFn, NormalizeMode, PivotChartView, PivotSpec, PivotTable, SortOrder};
+use crate::style::{HeatmapStyle, PieStyle, SeriesSpec, SeriesStyle};
 use crate::theme::rgba;
 use std::collections::HashMap;
 
@@ -36,23 +34,32 @@ impl DataPivotEngine {
             return PivotResult::default();
         };
         let depth = spec.drill_depth.min(spec.row_dims.len().saturating_sub(1));
-        let row_cols: Vec<usize> = spec
+        let row_cols: Option<Vec<usize>> = spec
             .row_dims
             .iter()
             .take(depth + 1)
-            .filter_map(|name| table.col_index(name))
+            .map(|name| table.col_index(name))
             .collect();
-        if row_cols.is_empty() {
+        let Some(row_cols) = row_cols.filter(|c| !c.is_empty()) else {
             return PivotResult::default();
-        }
-        let col_idx = spec.col_dim.as_deref().and_then(|c| table.col_index(c));
-        let filter_idxs = resolve_filters(table, spec);
+        };
+        let col_idx = match spec.col_dim.as_deref() {
+            Some(c) => match table.col_index(c) {
+                Some(idx) => Some(idx),
+                None => return PivotResult::default(),
+            },
+            None => None,
+        };
+        let Some(filter_idxs) = resolve_filters(table, spec) else {
+            return PivotResult::default();
+        };
 
         let mut row_map: HashMap<Vec<String>, usize> = HashMap::new();
         let mut col_map: HashMap<String, usize> = HashMap::new();
         let mut row_labels = Vec::new();
         let mut col_labels = Vec::new();
         let mut buckets: HashMap<(usize, usize), Vec<f64>> = HashMap::new();
+        let mut all_vals = Vec::new();
 
         for row in &table.rows {
             if !row_matches_filters(row, &filter_idxs) {
@@ -80,25 +87,24 @@ impl DataPivotEngine {
                 id
             });
             buckets.entry((r_id, c_id)).or_default().push(val);
+            all_vals.push(val);
         }
 
         if row_labels.is_empty() || col_labels.is_empty() {
             return PivotResult::default();
         }
         let mut cells = vec![vec![0.0_f64; col_labels.len()]; row_labels.len()];
-        let mut grand_total = 0.0_f64;
         for (r, row_cells) in cells.iter_mut().enumerate().take(row_labels.len()) {
             for (c, cell) in row_cells.iter_mut().enumerate().take(col_labels.len()) {
                 if let Some(vals) = buckets.get_mut(&(r, c)) {
-                    let agg_val = reduce_bucket(vals, spec.agg);
-                    *cell = agg_val;
-                    grand_total += agg_val;
+                    *cell = reduce_bucket(vals, spec.agg);
                 }
             }
         }
+        let grand_total = reduce_bucket(&mut all_vals, spec.agg);
 
-        apply_normalization(&mut cells, grand_total, spec.normalize);
         sort_pivot_rows(&mut row_labels, &mut cells, spec.sort);
+        apply_normalization(&mut cells, grand_total, spec.normalize);
 
         PivotResult {
             row_labels,
@@ -109,16 +115,23 @@ impl DataPivotEngine {
     }
 }
 
-fn resolve_filters<'a>(table: &PivotTable, spec: &'a PivotSpec) -> Vec<(usize, &'a [String])> {
-    spec.filters
-        .iter()
-        .filter(|f| !f.allowed.is_empty())
-        .filter_map(|f| Some((table.col_index(&f.column)?, f.allowed.as_slice())))
-        .collect()
+fn resolve_filters<'a>(
+    table: &PivotTable,
+    spec: &'a PivotSpec,
+) -> Option<Vec<(usize, &'a [String])>> {
+    let mut out = Vec::new();
+    for f in &spec.filters {
+        if f.allowed.is_empty() {
+            continue;
+        }
+        let ci = table.col_index(&f.column)?;
+        out.push((ci, f.allowed.as_slice()));
+    }
+    Some(out)
 }
 
 fn row_matches_filters(
-    row: &[crate::pivot_data::PivotCell],
+    row: &[crate::pivot_model::PivotCell],
     filters: &[(usize, &[String])],
 ) -> bool {
     for &(ci, allowed) in filters {
@@ -133,7 +146,7 @@ fn row_matches_filters(
     true
 }
 
-fn build_row_key_parts(row: &[crate::pivot_data::PivotCell], cols: &[usize]) -> Vec<String> {
+fn build_row_key_parts(row: &[crate::pivot_model::PivotCell], cols: &[usize]) -> Vec<String> {
     cols.iter()
         .map(|&ci| row.get(ci).map_or_else(String::new, |c| c.as_dim_str()))
         .collect()
@@ -212,10 +225,10 @@ fn sort_pivot_rows(row_labels: &mut Vec<String>, cells: &mut Vec<Vec<f64>>, sort
             sb.total_cmp(&sa)
         }
     });
-    let old_labels = std::mem::take(row_labels);
-    let old_cells = std::mem::take(cells);
-    *row_labels = order.iter().map(|&i| old_labels[i].clone()).collect();
-    *cells = order.iter().map(|&i| old_cells[i].clone()).collect();
+    let mut old_labels: Vec<_> = std::mem::take(row_labels).into_iter().map(Some).collect();
+    let mut old_cells: Vec<_> = std::mem::take(cells).into_iter().map(Some).collect();
+    *row_labels = order.iter().filter_map(|&i| old_labels[i].take()).collect();
+    *cells = order.iter().filter_map(|&i| old_cells[i].take()).collect();
 }
 
 impl PivotResult {
@@ -298,10 +311,11 @@ impl PivotResult {
                 y_axes: vec![YAxisSpec {
                     id: y_id,
                     side: AxisSide::Left,
-                    scale_kind: if percent_y {
-                        ScaleKind::Percent
+                    scale_kind: ScaleKind::Linear,
+                    value_suffix: if percent_y || view == PivotChartView::Stacked100Bar {
+                        "%"
                     } else {
-                        ScaleKind::Linear
+                        ""
                     },
                     ..YAxisSpec::default()
                 }],
@@ -324,19 +338,17 @@ impl PivotResult {
         let rows = self.row_labels.len();
         let cols = self.col_labels.len();
         let mut flat = Vec::with_capacity(rows * cols);
-        for r in &self.cells {
-            for &v in r {
-                flat.push(v);
-            }
-        }
-        let sid = dataset.push_series(SeriesData::Heatmap(HeatmapGrid {
-            x_labels: self.col_labels.clone(),
-            y_labels: self.row_labels.clone(),
-            values: flat,
-            rows,
-            cols,
-            revision: 1,
-        }));
+        flat.extend(self.cells.iter().flat_map(|r| r.iter().copied()));
+        let sid = dataset.push_series(SeriesData::Heatmap(
+            HeatmapGrid::new(
+                rows,
+                cols,
+                self.col_labels.clone(),
+                self.row_labels.clone(),
+                flat,
+            )
+            .with_revision(1),
+        ));
         let spec = ChartSpec {
             title: title.to_string(),
             panes: vec![ChartPaneSpec {
@@ -404,46 +416,5 @@ impl PivotResult {
             ..ChartSpec::default()
         };
         (spec, std::mem::take(dataset))
-    }
-}
-
-fn series_style_for_pivot_view(view: PivotChartView, c_idx: usize) -> SeriesStyle {
-    match view {
-        PivotChartView::GroupedBar => SeriesStyle::Bar(BarStyle {
-            color: StrokeColor::ThemePalette(c_idx),
-            mode: BarMode::Grouped,
-            ..BarStyle::default()
-        }),
-        PivotChartView::StackedBar => SeriesStyle::Bar(BarStyle {
-            color: StrokeColor::ThemePalette(c_idx),
-            mode: BarMode::Stacked,
-            ..BarStyle::default()
-        }),
-        PivotChartView::Stacked100Bar => SeriesStyle::Bar(BarStyle {
-            color: StrokeColor::ThemePalette(c_idx),
-            mode: BarMode::Stacked100Pct,
-            ..BarStyle::default()
-        }),
-        PivotChartView::Line => SeriesStyle::Line(LineStyle {
-            color: StrokeColor::ThemePalette(c_idx),
-            marker: PointMarker {
-                shape: MarkerShape::Circle,
-                radius: 4.0,
-                visibility: MarkerVisibility::Always,
-                ..PointMarker::default()
-            },
-            ..LineStyle::default()
-        }),
-        _ => SeriesStyle::Area(AreaStyle {
-            color: StrokeColor::ThemePalette(c_idx),
-            fill_alpha: 0.24,
-            marker: PointMarker {
-                shape: MarkerShape::Circle,
-                radius: 3.5,
-                visibility: MarkerVisibility::Always,
-                ..PointMarker::default()
-            },
-            ..AreaStyle::default()
-        }),
     }
 }

@@ -24,33 +24,6 @@ pub(crate) fn bump_preserving_tag(gen: u32) -> (u32, bool) {
     }
 }
 
-/// Compositor-only 2D transform output produced by fast-path animation helpers.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FastPathTransform {
-    pub translate_x: f32,
-    pub translate_y: f32,
-    pub scale_x: f32,
-    pub scale_y: f32,
-    pub rotate_deg: f32,
-}
-
-impl Default for FastPathTransform {
-    fn default() -> Self {
-        Self::IDENTITY
-    }
-}
-
-impl FastPathTransform {
-    /// Identity 2D transform (`translate = (0, 0)`, `scale = (1, 1)`, `rotate = 0`).
-    pub const IDENTITY: Self = Self {
-        translate_x: 0.0,
-        translate_y: 0.0,
-        scale_x: 1.0,
-        scale_y: 1.0,
-        rotate_deg: 0.0,
-    };
-}
-
 /// Generational identifier for a signal node in the thread-local reactive arena.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct SignalId {
@@ -286,6 +259,11 @@ impl CallbackSlot {
     }
 }
 
+pub(crate) type ScopeSlotCleanup = (
+    Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    Rc<dyn Fn()>,
+);
+
 pub(crate) struct ScopeSlot {
     pub(crate) generation: u32,
     pub(crate) alive: bool,
@@ -297,6 +275,7 @@ pub(crate) struct ScopeSlot {
     pub(crate) owned_callbacks: Vec<CallbackId>,
     pub(crate) owned_children: Vec<ScopeId>,
     pub(crate) contexts: Vec<(std::any::TypeId, Rc<dyn Any>)>,
+    pub(crate) cleanups: Vec<ScopeSlotCleanup>,
 }
 
 impl ScopeSlot {
@@ -312,6 +291,7 @@ impl ScopeSlot {
             owned_callbacks: Vec::new(),
             owned_children: Vec::new(),
             contexts: Vec::new(),
+            cleanups: Vec::new(),
         }
     }
 }

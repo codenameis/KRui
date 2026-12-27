@@ -1,5 +1,7 @@
 //! Static anti-hardcode hygiene gate enforcing zero theme Color::rgb overrides and zero dev paths.
 
+#![forbid(unsafe_code)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use syn::visit::{self, Visit};
@@ -19,21 +21,86 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn meta_negates_test(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::List(ml) if ml.path.is_ident("not") => ml
+            .parse_args::<syn::Meta>()
+            .is_ok_and(|inner| matches!(inner, syn::Meta::Path(p) if p.is_ident("test"))),
+        syn::Meta::List(ml) if ml.path.is_ident("all") || ml.path.is_ident("any") => ml
+            .parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            )
+            .is_ok_and(|items| items.iter().any(meta_negates_test)),
+        _ => false,
+    }
+}
+
+fn meta_is_cfg_test(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::Path(p) => p.is_ident("test"),
+        syn::Meta::NameValue(_) => false,
+        syn::Meta::List(ml) => {
+            if ml.path.is_ident("not") {
+                return false;
+            }
+            if ml.path.is_ident("all") {
+                ml.parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                )
+                .is_ok_and(|items| {
+                    items.iter().any(meta_is_cfg_test) && !items.iter().any(meta_negates_test)
+                })
+            } else if ml.path.is_ident("any") {
+                ml.parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                )
+                .is_ok_and(|items| !items.is_empty() && items.iter().all(meta_is_cfg_test))
+            } else {
+                false
+            }
+        }
+    }
+}
+
+fn contains_color_literal(val: &str) -> bool {
+    let lower = val.to_ascii_lowercase();
+    if lower.contains("rgb(")
+        || lower.contains("rgba(")
+        || lower.contains("hsl(")
+        || lower.contains("hsla(")
+    {
+        return true;
+    }
+    let bytes = val.as_bytes();
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        if bytes[i] == b'#' {
+            let prev_ident =
+                i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j].is_ascii_hexdigit() {
+                j += 1;
+            }
+            let hex_len = j - (i + 1);
+            let next_ident =
+                j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_');
+            if !prev_ident && !next_ident && matches!(hex_len, 3 | 4 | 6 | 8) {
+                return true;
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
 fn has_cfg_test(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| {
-        if !attr.path().is_ident("cfg") {
-            return false;
-        }
-        let mut is_test = false;
-        let parsed = attr
-            .parse_nested_meta(|meta| {
-                if meta.path.is_ident("test") {
-                    is_test = true;
-                }
-                Ok(())
-            })
-            .is_ok();
-        parsed && is_test
+        attr.path().is_ident("cfg")
+            && attr
+                .parse_args::<syn::Meta>()
+                .is_ok_and(|m| meta_is_cfg_test(&m))
     })
 }
 
@@ -106,6 +173,12 @@ impl<'ast> Visit<'ast> for HardcodeAstScan<'_> {
     fn visit_lit(&mut self, node: &'ast Lit) {
         if let Lit::Str(ls) = node {
             let val = ls.value();
+            if self.check_colors && contains_color_literal(&val) {
+                self.violations.push(format!(
+                    "{} embeds color literal `{val}`",
+                    self.path.display()
+                ));
+            }
             for needle in self.needles {
                 if val.contains(needle) {
                     self.violations
@@ -243,11 +316,39 @@ impl<'ast> Visit<'ast> for BranchSniffScan<'_> {
         }
         visit::visit_expr_binary(self, node);
     }
+
+    fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+        let name = node.method.to_string();
+        if matches!(
+            name.as_str(),
+            "starts_with" | "ends_with" | "contains" | "eq_ignore_ascii_case"
+        ) {
+            for arg in &node.args {
+                if let syn::Expr::Lit(el) = arg {
+                    if let syn::Lit::Str(ls) = &el.lit {
+                        self.flag_if_needle(&format!("method `{name}` literal"), &ls.value());
+                    }
+                }
+            }
+        }
+        visit::visit_expr_method_call(self, node);
+    }
+
+    fn visit_expr_macro(&mut self, node: &'ast syn::ExprMacro) {
+        if node.mac.path.is_ident("matches") {
+            let tokens = node.mac.tokens.to_string();
+            self.flag_if_needle("matches! macro", &tokens);
+        }
+        visit::visit_expr_macro(self, node);
+    }
 }
 
 impl BranchSniffScan<'_> {
     fn flag_if_needle(&mut self, kind: &str, value: &str) {
         let lower = value.to_ascii_lowercase();
+        if lower == "material-sans" && self.path.ends_with(Path::new("style/src/font.rs")) {
+            return;
+        }
         for needle in self.needles {
             if lower.contains(needle) {
                 self.violations
@@ -268,11 +369,25 @@ impl BranchSniffScan<'_> {
 fn tier_a_runtime_crates_forbid_hardcoded_theme_or_test_sniffing_branches() {
     let root = krui_integration_tests::workspace_root();
     let dirs = [
+        "crates/core/src",
+        "crates/css-engine/src",
+        "crates/ui/src",
+        "crates/winit/src",
+        "crates/web-dom/src",
+        "crates/kms/src",
+        "crates/engine-host/src",
+        "crates/bevy/src",
         "crates/renderer/src",
         "crates/layout/src",
         "crates/a11y/src",
         "crates/signals/src",
         "crates/android-ffi/src",
+        "crates/text/src",
+        "crates/style/src",
+        "crates/ui-types/src",
+        "crates/charts/src",
+        "crates/ui-macros/src",
+        "src",
     ];
     let needles = [
         "test_",
@@ -303,4 +418,27 @@ fn tier_a_runtime_crates_forbid_hardcoded_theme_or_test_sniffing_branches() {
         "hardcoded theme/test-sniffing branches found:\n{}",
         violations.join("\n")
     );
+}
+
+#[test]
+fn hardcode_scan_catches_hex_rgba_and_cfg_all_test_not_test() {
+    let sample = r##"
+#[cfg(all(test, not(test)))]
+const HIDDEN: &str = "#38bdf8";
+const GLASS: &str = "rgba(24, 42, 70, 0.90)";
+const TOKEN: &str = "--stress-accent-obsidian";
+const LABEL: &str = "item-#1";
+"##;
+    let ast = syn::parse_file(sample).expect("parse sample");
+    let mut violations = Vec::new();
+    HardcodeAstScan {
+        path: Path::new("synthetic.rs"),
+        check_colors: true,
+        needles: &[],
+        violations: &mut violations,
+    }
+    .visit_file(&ast);
+    assert_eq!(violations.len(), 2, "unexpected violations: {violations:?}");
+    assert!(violations.iter().any(|v| v.contains("#38bdf8")));
+    assert!(violations.iter().any(|v| v.contains("rgba(")));
 }

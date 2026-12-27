@@ -67,6 +67,19 @@ impl EcsSyncBridge for BevyWorldAdapter<'_> {
         let Ok(ent) = Entity::try_from_bits(entity.0) else {
             return false;
         };
+        if self.0.get::<KruiInspectable>(ent).is_none() {
+            return false;
+        }
+        if let InspectorPatch::SetTransform(transform) = patch {
+            if !transform.is_finite() {
+                return false;
+            }
+        }
+        if let InspectorPatch::Reparent(Some(parent)) = patch {
+            if !self.validate_reparent_target(entity, parent) {
+                return false;
+            }
+        }
         let Some(mut comp) = self.0.get_mut::<KruiInspectable>(ent) else {
             return false;
         };
@@ -80,13 +93,39 @@ impl EcsSyncBridge for BevyWorldAdapter<'_> {
     }
 }
 
+impl BevyWorldAdapter<'_> {
+    fn validate_reparent_target(&self, entity: EntityHandle, parent: EntityHandle) -> bool {
+        if parent == entity {
+            return false;
+        }
+        let max_steps = self.0.entities().len() as usize + 1;
+        let mut cursor = Some(parent);
+        for _ in 0..max_steps {
+            let Some(cur) = cursor else {
+                return true;
+            };
+            if cur == entity {
+                return false;
+            }
+            let Ok(cur_ent) = Entity::try_from_bits(cur.0) else {
+                return false;
+            };
+            let Some(cur_comp) = self.0.get::<KruiInspectable>(cur_ent) else {
+                return false;
+            };
+            cursor = cur_comp.parent_id;
+        }
+        false
+    }
+}
+
 /// Bevy `Resource` synchronized once per `Update` tick with external KRui UI inspector threads.
 #[derive(Resource, Default, Clone)]
 pub struct KruiBevyHudResource {
     /// Pending UI -> ECS patches pushed from KRui controls.
-    pub pending_patches: Arc<Mutex<Vec<(EntityHandle, InspectorPatch)>>>,
+    pending_patches: Arc<Mutex<Vec<(EntityHandle, InspectorPatch)>>>,
     /// Latest ECS entity snapshots readable by KRui editors.
-    pub latest_snapshots: Arc<Mutex<Vec<EntityNodeSnapshot>>>,
+    latest_snapshots: Arc<Mutex<Vec<EntityNodeSnapshot>>>,
     failed_patches: Arc<AtomicU64>,
 }
 
@@ -111,23 +150,42 @@ impl KruiBevyHudResource {
         let _ = self.try_queue_patch(entity, patch);
     }
 
+    /// Returns the current number of queued UI -> ECS patches waiting for the next `Update` tick.
+    #[must_use]
+    pub fn pending_patch_count(&self) -> usize {
+        self.pending_patches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+
     /// Returns the cumulative count of rejected or failed UI -> ECS patches.
     #[must_use]
     pub fn failed_patch_count(&self) -> u64 {
         self.failed_patches.load(Ordering::Relaxed)
     }
 
-    /// Reads the latest mirrored ECS snapshots.
-    pub fn snapshots(&self) -> Vec<EntityNodeSnapshot> {
+    /// Attempts to read the latest mirrored ECS snapshots, returning `Err` if the mutex was poisoned.
+    pub fn try_snapshots(&self) -> Result<Vec<EntityNodeSnapshot>, &'static str> {
         self.latest_snapshots
             .lock()
             .map(|g| g.clone())
-            .unwrap_or_default()
+            .map_err(|_| "Bevy HUD snapshot mutex poisoned")
+    }
+
+    /// Reads the latest mirrored ECS snapshots, recovering inner data if the mutex was poisoned.
+    pub fn snapshots(&self) -> Vec<EntityNodeSnapshot> {
+        self.latest_snapshots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Flushes into a [`ReactiveEcsInspector`] if running on the UI reactive thread.
     pub fn copy_into_inspector(&self, inspector: &ReactiveEcsInspector) {
-        let fresh = self.snapshots();
+        let Ok(fresh) = self.try_snapshots() else {
+            return;
+        };
         if inspector.entities.get_untracked() != fresh {
             krui_signals::batch(|| {
                 inspector.entities.set(fresh);
@@ -152,24 +210,30 @@ impl Plugin for KruiBevyPlugin {
 
 fn sync_krui_inspectable_world(world: &mut World) {
     let hud = world.resource_mut::<KruiBevyHudResource>().clone();
-    {
-        let mut adapter = BevyWorldAdapter(world);
-        if let Ok(mut queue) = hud.pending_patches.lock() {
-            let mut failed = 0_u64;
-            for (entity, patch) in queue.drain(..) {
-                if !adapter.apply_patch(entity, patch) {
-                    failed = failed.saturating_add(1);
-                }
-            }
-            if failed > 0 {
-                hud.failed_patches.fetch_add(failed, Ordering::Relaxed);
-            }
+    let drained = match hud.pending_patches.lock() {
+        Ok(mut queue) => std::mem::take(&mut *queue),
+        Err(poisoned) => {
+            hud.failed_patches.fetch_add(1, Ordering::Relaxed);
+            let mut queue = poisoned.into_inner();
+            std::mem::take(&mut *queue)
         }
-        let snaps = adapter.snapshot_entities();
-        if let Ok(mut dst) = hud.latest_snapshots.lock() {
-            *dst = snaps;
-        };
+    };
+    let mut adapter = BevyWorldAdapter(world);
+    let mut failed = 0_u64;
+    for (entity, patch) in drained {
+        if !adapter.apply_patch(entity, patch) {
+            failed = failed.saturating_add(1);
+        }
     }
+    if failed > 0 {
+        hud.failed_patches.fetch_add(failed, Ordering::Relaxed);
+    }
+    let snaps = adapter.snapshot_entities();
+    let mut dst = hud
+        .latest_snapshots
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *dst = snaps;
 }
 
 /// Exposes direct single-call sync between a Bevy [`World`] and [`ReactiveEcsInspector`].
@@ -218,5 +282,67 @@ mod tests {
             hud.failed_patch_count() > 1,
             "invalid entity handles must increment failed_patch_count"
         );
+        assert_eq!(hud.pending_patch_count(), 0);
+    }
+
+    #[test]
+    fn poisoned_snapshot_lock_reports_err_and_preserves_inspector_entities() {
+        let hud = KruiBevyHudResource::default();
+        let seed = vec![EntityNodeSnapshot {
+            id: EntityHandle(42),
+            name: "Player".into(),
+            parent: None,
+            visible: true,
+            transform: TransformSnapshot::default(),
+        }];
+        let inspector = ReactiveEcsInspector::new();
+        inspector.entities.set(seed.clone());
+        let snaps_arc = Arc::clone(&hud.latest_snapshots);
+        assert!(std::thread::spawn(move || {
+            let _guard = snaps_arc.lock().expect("lock before panic");
+            panic!("intentional poison for regression test");
+        })
+        .join()
+        .is_err());
+        assert!(hud.try_snapshots().is_err());
+        hud.copy_into_inspector(&inspector);
+        assert_eq!(
+            inspector.entities.get_untracked(),
+            seed,
+            "copy_into_inspector must not wipe live inspector entities on poisoned mutex"
+        );
+    }
+
+    #[test]
+    fn bevy_adapter_rejects_nan_transform_and_parent_cycles_and_inspector_caps_patches() {
+        let mut world = World::new();
+        let a = world.spawn(KruiInspectable::default()).id();
+        let b = world
+            .spawn(KruiInspectable {
+                parent_id: Some(EntityHandle(a.to_bits())),
+                ..Default::default()
+            })
+            .id();
+        let mut adapter = BevyWorldAdapter(&mut world);
+        let ha = EntityHandle(a.to_bits());
+        let hb = EntityHandle(b.to_bits());
+        assert!(!adapter.apply_patch(
+            ha,
+            InspectorPatch::SetTransform(TransformSnapshot {
+                translation: [f32::NAN, 0.0, 0.0],
+                ..Default::default()
+            })
+        ));
+        assert!(!adapter.apply_patch(ha, InspectorPatch::Reparent(Some(ha))));
+        assert!(!adapter.apply_patch(ha, InspectorPatch::Reparent(Some(hb))));
+        assert!(adapter.apply_patch(hb, InspectorPatch::Reparent(None)));
+
+        let mut inspector = ReactiveEcsInspector::new();
+        for i in 0..crate::ecs_sync::MAX_INSPECTOR_PENDING_PATCHES {
+            assert!(
+                inspector.try_queue_patch(EntityHandle(i as u64), InspectorPatch::SetVisible(true))
+            );
+        }
+        assert!(!inspector.try_queue_patch(ha, InspectorPatch::SetVisible(false)));
     }
 }

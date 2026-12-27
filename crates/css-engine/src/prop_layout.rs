@@ -7,7 +7,10 @@ mod keywords;
 use crate::atoms::AtomPool;
 use crate::calc_expr::{parse_dim_value, CalcEvalCtx, CssDimValue};
 use crate::computed_style::ComputedNodeStyle;
-use flex_gap::{apply_flex_gap_prop, apply_quad_dims, apply_two_axis_dims, LogicalAxis};
+use flex_gap::{
+    apply_flex_gap_prop, apply_quad_dims_with, apply_two_axis_dims_with, parse_padding_dim,
+    LogicalAxis,
+};
 use grid::apply_grid_prop;
 use keywords::{
     parse_aspect_ratio, parse_contain_axis, parse_contain_intrinsic_size, parse_container_name,
@@ -169,22 +172,31 @@ fn apply_sizing_and_inset_prop(
     style: &mut ComputedNodeStyle,
 ) -> bool {
     match name {
-        "inset" => return apply_quad_dims(value, ctx, &mut style.deferred_mut().inset),
+        "inset" => {
+            return apply_quad_dims_with(
+                value,
+                ctx,
+                &mut style.deferred_mut().inset,
+                parse_dim_value,
+            );
+        }
         "inset-inline" => {
             let rtl = matches!(style.text.direction, TextDirection::Rtl);
-            return apply_two_axis_dims(
+            return apply_two_axis_dims_with(
                 value,
                 ctx,
                 &mut style.deferred_mut().inset,
                 LogicalAxis::Inline { rtl },
+                parse_dim_value,
             );
         }
         "inset-block" => {
-            return apply_two_axis_dims(
+            return apply_two_axis_dims_with(
                 value,
                 ctx,
                 &mut style.deferred_mut().inset,
                 LogicalAxis::Block,
+                parse_dim_value,
             );
         }
         _ => {}
@@ -282,18 +294,25 @@ fn apply_margin_prop(
 ) -> bool {
     let rtl = matches!(style.text.direction, TextDirection::Rtl);
     match name {
-        "margin" => apply_quad_dims(value, ctx, &mut style.deferred_mut().margin),
-        "margin-inline" => apply_two_axis_dims(
+        "margin" => apply_quad_dims_with(
+            value,
+            ctx,
+            &mut style.deferred_mut().margin,
+            parse_dim_value,
+        ),
+        "margin-inline" => apply_two_axis_dims_with(
             value,
             ctx,
             &mut style.deferred_mut().margin,
             LogicalAxis::Inline { rtl },
+            parse_dim_value,
         ),
-        "margin-block" => apply_two_axis_dims(
+        "margin-block" => apply_two_axis_dims_with(
             value,
             ctx,
             &mut style.deferred_mut().margin,
             LogicalAxis::Block,
+            parse_dim_value,
         ),
         _ => name
             .strip_prefix("margin-")
@@ -314,23 +333,30 @@ fn apply_padding_prop(
 ) -> bool {
     let rtl = matches!(style.text.direction, TextDirection::Rtl);
     let ok = match name {
-        "padding" => apply_quad_dims(value, ctx, &mut style.deferred_mut().padding),
-        "padding-inline" => apply_two_axis_dims(
+        "padding" => apply_quad_dims_with(
+            value,
+            ctx,
+            &mut style.deferred_mut().padding,
+            parse_padding_dim,
+        ),
+        "padding-inline" => apply_two_axis_dims_with(
             value,
             ctx,
             &mut style.deferred_mut().padding,
             LogicalAxis::Inline { rtl },
+            parse_padding_dim,
         ),
-        "padding-block" => apply_two_axis_dims(
+        "padding-block" => apply_two_axis_dims_with(
             value,
             ctx,
             &mut style.deferred_mut().padding,
             LogicalAxis::Block,
+            parse_padding_dim,
         ),
         _ => name
             .strip_prefix("padding-")
             .and_then(|s| edge_side_index(s, rtl))
-            .zip(parse_dim_value(value, ctx))
+            .zip(parse_padding_dim(value, ctx))
             .is_some_and(|(idx, d)| {
                 style.deferred_mut().padding[idx] = d;
                 true

@@ -62,10 +62,18 @@ fn build_owned_runtime(
 }
 
 static TOKIO_BACKEND: OnceLock<TokioBackend> = OnceLock::new();
+static TOKIO_INIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Configures KRui's async runtime mode before any background async task is spawned.
 ///
 /// Returns `Err` if the global async backend has already been initialized or runtime build fails.
 pub fn init_async_runtime_mode(mode: AsyncRuntimeMode) -> Result<(), &'static str> {
+    let _init_guard = TOKIO_INIT_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if TOKIO_BACKEND.get().is_some() {
+        return Err("KRui async runtime has already been initialized");
+    }
     let backend = TokioBackend::from_mode(mode).map_err(|_| "Failed to build tokio runtime")?;
     TOKIO_BACKEND
         .set(backend)
@@ -76,10 +84,19 @@ fn active_backend() -> Result<&'static TokioBackend, String> {
     if let Some(existing) = TOKIO_BACKEND.get() {
         return Ok(existing);
     }
+    let _init_guard = TOKIO_INIT_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(existing) = TOKIO_BACKEND.get() {
+        return Ok(existing);
+    }
     let built = TokioBackend::from_mode(AsyncRuntimeMode::MultiThread {
         worker_threads: DEFAULT_ASYNC_WORKER_THREADS,
     })?;
-    Ok(TOKIO_BACKEND.get_or_init(|| built))
+    drop(TOKIO_BACKEND.set(built));
+    TOKIO_BACKEND
+        .get()
+        .ok_or_else(|| "KRui async runtime initialization failed".to_string())
 }
 
 /// Returns the process-wide shared `tokio` multi-threaded async runtime built into KRui.

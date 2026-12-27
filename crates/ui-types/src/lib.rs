@@ -20,15 +20,13 @@
 )]
 
 pub mod asset_loader;
+pub mod binding_field;
 pub mod canvas_2d;
-pub mod canvas_2d_batch;
-pub mod canvas_2d_commands;
-pub mod canvas_2d_dash;
-pub mod canvas_2d_draw;
-pub mod canvas_2d_paint;
 pub mod control_flow;
 pub mod directive;
 pub mod events;
+pub mod fast_path_anim;
+pub mod for_key;
 pub mod for_reconcile;
 pub mod gestures;
 pub mod hangul_automaton;
@@ -42,18 +40,17 @@ pub mod svg_runtime_parse;
 mod svg_runtime_path;
 #[cfg(feature = "svg-runtime")]
 mod svg_runtime_xml;
+pub mod template_scalar;
 
 pub use asset_loader::{
     decode_svg_data_uri, is_data_uri, is_remote_url, AssetLoader, MAX_SVG_ASSET_BYTES,
 };
+pub use binding_field::{KruiBindingField, PreviewDefault};
 pub use canvas_2d::{
-    CanvasCommand, CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasLineCap, CanvasLineJoin,
-    CanvasRedrawMode, PathSegment, Size,
+    apply_color_alpha, BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasContext2D,
+    CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
+    CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign, PathSegment, Size,
 };
-pub use canvas_2d_batch::{
-    apply_color_alpha, BatchMarker, BatchRect, BatchSegment, CanvasMarkerShape, CanvasStrokePaint,
-};
-pub use canvas_2d_paint::{CanvasGradient, CanvasGradientStop, CanvasTextAlign};
 pub use directive::{
     BareDirectiveUnitArg, BareDirectiveZeroArg, DirectiveControl, IntoDirectiveControl,
     InvokeBareDirective,
@@ -67,6 +64,8 @@ pub use events::{
     PreventDefaultKeyGuard, PreventDefaultWheelGuard, SwipeHandler, SwipeTarget, WheelEvent,
     WheelHandler, WheelTarget,
 };
+pub use fast_path_anim::FrameClockTransformExt;
+pub use for_key::{KruiEqProbe, KruiFallbackEq, KruiFallbackForKey, KruiForKey, KruiForKeyProbe};
 pub use gestures::{
     GestureConfig, GesturePhase, LongPressEvent, MultiTouchRecognizer, PinchEvent,
     RecognizedGesture, SwipeDirection, SwipeEvent,
@@ -75,7 +74,7 @@ pub use hangul_automaton::{Hangul2BulsikAutomaton, HangulStep};
 pub use krui_signals::{
     AsyncCommand, AsyncQuery, AsyncStatus, AsyncSubscription, AsyncWatch, ReadSignal,
 };
-pub use krui_style::LayoutRect;
+pub use krui_style::{FastPathTransform, LayoutRect};
 pub use media::{
     compute_object_fit_placement, DecodedImage, ExternalTextureId, ImageId, ImageSource, SvgColor,
     SvgVectorOp, SvgVectorTemplate,
@@ -91,3 +90,7 @@ pub use svg_primitives::{
 pub use svg_runtime_parse::parse_svg_markup_to_template;
 #[cfg(feature = "svg-runtime")]
 pub use svg_runtime_path::parse_svg_path_data;
+pub use template_scalar::{
+    with_krui_for_source, IntoKruiTemplateScalar, KruiBoolCondition, KruiIterableSource,
+    KruiLoopItem, KruiTemplateScalar,
+};

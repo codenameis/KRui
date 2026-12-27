@@ -52,41 +52,96 @@ pub(super) fn parse_single_media_query(raw: &str, deps: &mut MediaDeps) -> Optio
     })
 }
 
-pub(super) fn eval_media_query(q: &MediaQuery, cfg: DeviceConfig) -> bool {
-    let type_ok = matches!(q.media_type, MediaType::All | MediaType::Screen);
-    let feat_ok = q
-        .feature
-        .as_ref()
-        .is_none_or(|f| eval_media_feature(f, cfg));
-    let raw = type_ok && feat_ok;
-    if q.negated {
-        !raw
-    } else {
-        raw
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TriBool {
+    True,
+    False,
+    Unknown,
+}
+
+impl TriBool {
+    #[inline]
+    const fn from_bool(b: bool) -> Self {
+        if b {
+            Self::True
+        } else {
+            Self::False
+        }
+    }
+
+    #[inline]
+    const fn is_true(self) -> bool {
+        matches!(self, Self::True)
+    }
+
+    #[inline]
+    const fn not(self) -> Self {
+        match self {
+            Self::True => Self::False,
+            Self::False => Self::True,
+            Self::Unknown => Self::Unknown,
+        }
+    }
+
+    #[inline]
+    const fn and(self, rhs: Self) -> Self {
+        match (self, rhs) {
+            (Self::False, _) | (_, Self::False) => Self::False,
+            (Self::True, Self::True) => Self::True,
+            _ => Self::Unknown,
+        }
+    }
+
+    #[inline]
+    const fn or(self, rhs: Self) -> Self {
+        match (self, rhs) {
+            (Self::True, _) | (_, Self::True) => Self::True,
+            (Self::False, Self::False) => Self::False,
+            _ => Self::Unknown,
+        }
     }
 }
 
-fn eval_media_feature(feat: &MediaFeature, cfg: DeviceConfig) -> bool {
+pub(super) fn eval_media_query(q: &MediaQuery, cfg: DeviceConfig) -> bool {
+    let type_ok = TriBool::from_bool(matches!(q.media_type, MediaType::All | MediaType::Screen));
+    let feat_ok = q
+        .feature
+        .as_ref()
+        .map_or(TriBool::True, |f| eval_media_feature(f, cfg));
+    let raw = type_ok.and(feat_ok);
+    if q.negated {
+        raw.not().is_true()
+    } else {
+        raw.is_true()
+    }
+}
+
+fn eval_media_feature(feat: &MediaFeature, cfg: DeviceConfig) -> TriBool {
     match feat {
-        MediaFeature::Width(op, v) => op.eval(cfg.viewport_width, *v),
-        MediaFeature::Height(op, v) => op.eval(cfg.viewport_height, *v),
+        MediaFeature::Width(op, v) => TriBool::from_bool(op.eval(cfg.viewport_width, *v)),
+        MediaFeature::Height(op, v) => TriBool::from_bool(op.eval(cfg.viewport_height, *v)),
         MediaFeature::AspectRatio(op, v) => {
             let ratio = if cfg.viewport_height > 0.0 {
                 cfg.viewport_width / cfg.viewport_height
             } else {
                 0.0
             };
-            op.eval(ratio, *v)
+            TriBool::from_bool(op.eval(ratio, *v))
         }
-        MediaFeature::ColorScheme(cs) => cfg.color_scheme == *cs,
-        MediaFeature::Pointer(p) => cfg.pointer == *p,
+        MediaFeature::ColorScheme(cs) => TriBool::from_bool(cfg.color_scheme == *cs),
+        MediaFeature::Pointer(p) => TriBool::from_bool(cfg.pointer == *p),
         MediaFeature::Hover(want_hover) => {
-            (*want_hover) == matches!(cfg.pointer, PointerKind::FineHover)
+            TriBool::from_bool((*want_hover) == matches!(cfg.pointer, PointerKind::FineHover))
         }
-        MediaFeature::And(items) => items.iter().all(|f| eval_media_feature(f, cfg)),
-        MediaFeature::Or(items) => items.iter().any(|f| eval_media_feature(f, cfg)),
-        MediaFeature::Not(inner) => !eval_media_feature(inner, cfg),
-        MediaFeature::Const(b) => *b,
+        MediaFeature::And(items) => items
+            .iter()
+            .fold(TriBool::True, |acc, f| acc.and(eval_media_feature(f, cfg))),
+        MediaFeature::Or(items) => items
+            .iter()
+            .fold(TriBool::False, |acc, f| acc.or(eval_media_feature(f, cfg))),
+        MediaFeature::Not(inner) => eval_media_feature(inner, cfg).not(),
+        MediaFeature::Const(b) => TriBool::from_bool(*b),
+        MediaFeature::Unknown => TriBool::Unknown,
     }
 }
 
@@ -117,7 +172,7 @@ fn parse_media_expr(raw: &str, deps: &mut MediaDeps) -> MediaFeature {
         }
         return parse_single_media_feature(inner, deps);
     }
-    MediaFeature::Const(false)
+    MediaFeature::Unknown
 }
 
 fn parse_single_media_feature(raw: &str, deps: &mut MediaDeps) -> MediaFeature {
@@ -140,7 +195,7 @@ fn parse_single_media_feature(raw: &str, deps: &mut MediaDeps) -> MediaFeature {
             MediaFeature::Const(true)
         }
         "color" => MediaFeature::Const(true),
-        _ => MediaFeature::Const(false),
+        _ => MediaFeature::Unknown,
     }
 }
 
@@ -150,14 +205,14 @@ fn parse_colon_media_feature(name: &str, val: &str, deps: &mut MediaDeps) -> Med
         "prefers-color-scheme" => match vlow.as_str() {
             "dark" => MediaFeature::ColorScheme(ColorScheme::Dark),
             "light" => MediaFeature::ColorScheme(ColorScheme::Light),
-            _ => MediaFeature::Const(false),
+            _ => MediaFeature::Unknown,
         },
         "pointer" | "any-pointer" => {
             deps.mark_pointer();
             match vlow.as_str() {
                 "fine" => MediaFeature::Pointer(PointerKind::FineHover),
                 "coarse" => MediaFeature::Pointer(PointerKind::CoarseTouch),
-                _ => MediaFeature::Const(false),
+                _ => MediaFeature::Unknown,
             }
         }
         "hover" | "any-hover" => {
@@ -165,42 +220,42 @@ fn parse_colon_media_feature(name: &str, val: &str, deps: &mut MediaDeps) -> Med
             match vlow.as_str() {
                 "hover" => MediaFeature::Hover(true),
                 "none" => MediaFeature::Hover(false),
-                _ => MediaFeature::Const(false),
+                _ => MediaFeature::Unknown,
             }
         }
         "min-width" | "min-device-width" => {
             deps.mark_viewport();
-            parse_mq_length_px(&vlow).map_or(MediaFeature::Const(false), |px| {
+            parse_mq_length_px(&vlow).map_or(MediaFeature::Unknown, |px| {
                 MediaFeature::Width(CmpOp::Ge, px)
             })
         }
         "max-width" | "max-device-width" => {
             deps.mark_viewport();
-            parse_mq_length_px(&vlow).map_or(MediaFeature::Const(false), |px| {
+            parse_mq_length_px(&vlow).map_or(MediaFeature::Unknown, |px| {
                 MediaFeature::Width(CmpOp::Le, px)
             })
         }
         "width" | "device-width" => {
             deps.mark_viewport();
-            parse_mq_length_px(&vlow).map_or(MediaFeature::Const(false), |px| {
+            parse_mq_length_px(&vlow).map_or(MediaFeature::Unknown, |px| {
                 MediaFeature::Width(CmpOp::Eq, px)
             })
         }
         "min-height" | "min-device-height" => {
             deps.mark_viewport();
-            parse_mq_length_px(&vlow).map_or(MediaFeature::Const(false), |px| {
+            parse_mq_length_px(&vlow).map_or(MediaFeature::Unknown, |px| {
                 MediaFeature::Height(CmpOp::Ge, px)
             })
         }
         "max-height" | "max-device-height" => {
             deps.mark_viewport();
-            parse_mq_length_px(&vlow).map_or(MediaFeature::Const(false), |px| {
+            parse_mq_length_px(&vlow).map_or(MediaFeature::Unknown, |px| {
                 MediaFeature::Height(CmpOp::Le, px)
             })
         }
         "height" | "device-height" => {
             deps.mark_viewport();
-            parse_mq_length_px(&vlow).map_or(MediaFeature::Const(false), |px| {
+            parse_mq_length_px(&vlow).map_or(MediaFeature::Unknown, |px| {
                 MediaFeature::Height(CmpOp::Eq, px)
             })
         }
@@ -209,10 +264,10 @@ fn parse_colon_media_feature(name: &str, val: &str, deps: &mut MediaDeps) -> Med
             match vlow.as_str() {
                 "landscape" => MediaFeature::AspectRatio(CmpOp::Ge, 1.0),
                 "portrait" => MediaFeature::AspectRatio(CmpOp::Lt, 1.0),
-                _ => MediaFeature::Const(false),
+                _ => MediaFeature::Unknown,
             }
         }
-        _ => MediaFeature::Const(false),
+        _ => MediaFeature::Unknown,
     }
 }
 
@@ -252,7 +307,7 @@ pub(super) fn parse_container_expr(raw: &str) -> ContainerCond {
         }
         return parse_single_container_cond(inner);
     }
-    ContainerCond::Const(false)
+    ContainerCond::Unknown
 }
 
 fn parse_single_container_cond(raw: &str) -> ContainerCond {
@@ -261,7 +316,7 @@ fn parse_single_container_cond(raw: &str) -> ContainerCond {
         let name = s[..colon].trim().to_ascii_lowercase();
         let val = s[colon + 1..].trim();
         let Some(px) = parse_mq_length_px(val) else {
-            return ContainerCond::Const(false);
+            return ContainerCond::Unknown;
         };
         return match name.as_str() {
             "min-width" | "min-inline-size" => ContainerCond::SizeCmp {
@@ -294,19 +349,19 @@ fn parse_single_container_cond(raw: &str) -> ContainerCond {
                 op: CmpOp::Eq,
                 val_px: px,
             },
-            _ => ContainerCond::Const(false),
+            _ => ContainerCond::Unknown,
         };
     }
     if let Some(ops) = parse_range_comparisons(s) {
         let mut items = Vec::new();
         for (axis_str, op, val_str) in ops {
             let Some(px) = parse_mq_length_px(val_str) else {
-                return ContainerCond::Const(false);
+                return ContainerCond::Unknown;
             };
             let axis = match axis_str {
                 "width" | "inline-size" => SizeAxis::Width,
                 "height" | "block-size" => SizeAxis::Height,
-                _ => return ContainerCond::Const(false),
+                _ => return ContainerCond::Unknown,
             };
             items.push(ContainerCond::SizeCmp {
                 axis,
@@ -315,27 +370,37 @@ fn parse_single_container_cond(raw: &str) -> ContainerCond {
             });
         }
         return match items.len() {
-            0 => ContainerCond::Const(false),
-            1 => items.pop().unwrap_or(ContainerCond::Const(false)),
+            0 => ContainerCond::Unknown,
+            1 => items.pop().unwrap_or(ContainerCond::Unknown),
             _ => ContainerCond::And(items),
         };
     }
-    ContainerCond::Const(false)
+    ContainerCond::Unknown
 }
 
 pub(super) fn eval_container_cond(cond: &ContainerCond, w: Option<f32>, h: Option<f32>) -> bool {
+    eval_container_tri(cond, w, h).is_true()
+}
+
+fn eval_container_tri(cond: &ContainerCond, w: Option<f32>, h: Option<f32>) -> TriBool {
     match cond {
         ContainerCond::SizeCmp { axis, op, val_px } => {
             let measured = match axis {
                 SizeAxis::Width => w,
                 SizeAxis::Height => h,
             };
-            measured.is_some_and(|m| op.eval(m, *val_px))
+            measured.map_or(TriBool::Unknown, |m| {
+                TriBool::from_bool(op.eval(m, *val_px))
+            })
         }
-        ContainerCond::And(items) => items.iter().all(|c| eval_container_cond(c, w, h)),
-        ContainerCond::Or(items) => items.iter().any(|c| eval_container_cond(c, w, h)),
-        ContainerCond::Not(inner) => !eval_container_cond(inner, w, h),
-        ContainerCond::Const(b) => *b,
+        ContainerCond::And(items) => items
+            .iter()
+            .fold(TriBool::True, |acc, c| acc.and(eval_container_tri(c, w, h))),
+        ContainerCond::Or(items) => items
+            .iter()
+            .fold(TriBool::False, |acc, c| acc.or(eval_container_tri(c, w, h))),
+        ContainerCond::Not(inner) => eval_container_tri(inner, w, h).not(),
+        ContainerCond::Unknown => TriBool::Unknown,
     }
 }
 
@@ -358,15 +423,12 @@ pub(super) fn eval_supports_expr(
     if let Some(rest) = strip_leading_kw(s, "not") {
         return !eval_supports_expr(rest, atoms, prop_validator);
     }
-    if let Some(inner) = s
-        .strip_prefix("selector(")
-        .and_then(|r| r.strip_suffix(')'))
-    {
+    if let Some(inner) = strip_selector_fn(s) {
         return parse_selector_list_str(inner.trim(), atoms)
             .is_ok_and(|list| list.0.iter().all(|sel| !sel.pseudo_never_matches));
     }
     if let Some(inner) = unwrap_outer_paren(s) {
-        if looks_like_boolean_group(inner) {
+        if looks_like_boolean_group(inner) || strip_selector_fn(inner.trim()).is_some() {
             return eval_supports_expr(inner, atoms, prop_validator);
         }
         if let Some(colon) = find_top_level_char(inner, b':') {
@@ -376,4 +438,12 @@ pub(super) fn eval_supports_expr(
         }
     }
     false
+}
+
+fn strip_selector_fn(s: &str) -> Option<&str> {
+    let bytes = s.as_bytes();
+    (bytes.len() >= 10
+        && bytes[..9].eq_ignore_ascii_case(b"selector(")
+        && bytes[bytes.len() - 1] == b')')
+        .then(|| &s[9..s.len() - 1])
 }

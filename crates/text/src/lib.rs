@@ -85,13 +85,17 @@ pub const FALLBACK_CJK_ADVANCE_MULTIPLIER: f32 = 1.6;
 static SHARED_FONT_CONTEXT: OnceLock<Mutex<FontContext>> = OnceLock::new();
 
 pub(crate) fn with_shared_fonts<R>(f: impl FnOnce(&mut FontContext) -> R) -> R {
-    let mutex = SHARED_FONT_CONTEXT.get_or_init(|| Mutex::new(FontContext::new()));
+    let mutex = SHARED_FONT_CONTEXT.get_or_init(|| {
+        let mut ctx = FontContext::new();
+        ctx.is_shared = true;
+        Mutex::new(ctx)
+    });
     f(&mut mutex.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 enum FontBackend {
     Shared,
-    Isolated(Box<FontContext>),
+    Isolated(Mutex<Box<FontContext>>),
 }
 
 /// BiDi-, CJK-, Color-Emoji-, `@font-face`-, and OpenType-`fvar`-aware text shaper and rasterizer.
@@ -107,4 +111,6 @@ pub struct TextEngine {
 }
 
 mod engine_ops;
-pub(crate) use self::engine_ops::{build_shaped_layout, detect_has_rtl};
+pub(crate) use self::rasterize::{
+    build_shaped_layout, build_shaped_layout_with_meta, detect_has_rtl,
+};

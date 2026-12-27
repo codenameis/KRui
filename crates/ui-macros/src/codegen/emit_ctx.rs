@@ -31,7 +31,7 @@ pub(super) struct GeneratedBlock {
 }
 
 impl GeneratedBlock {
-    pub(super) fn extend(&mut self, other: Self) {
+    pub(super) fn extend_children(&mut self, other: Self) {
         self.fields.extend(other.fields);
         self.field_inits.extend(other.field_inits);
         self.mount.extend(other.mount);
@@ -41,7 +41,6 @@ impl GeneratedBlock {
         self.clear_emits.extend(other.clear_emits);
         self.reconcile.extend(other.reconcile);
         self.unmount.extend(other.unmount);
-        self.root_collect.extend(other.root_collect);
     }
 }
 

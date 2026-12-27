@@ -2,154 +2,272 @@
 
 use crate::tessellate::vertex::{apply_opacity, build_custom_lyon_path, to_ndc, GpuVertex};
 use crate::tessellate_aa::{
-    resolve_canvas_cmd_style, tessellate_aa_fill, tessellate_aa_hairline_stroke,
-    tessellate_aa_scaled_stroke, AaStrokeTarget, CanvasCmdStyle,
+    tessellate_aa_fill, tessellate_aa_hairline_stroke, tessellate_aa_scaled_stroke,
+    to_lyon_fill_rule, to_lyon_line_cap, to_lyon_line_join, AaStrokeTarget,
 };
+use crate::tessellate_batch::{
+    tessellate_fill_rects_batch, tessellate_polyline_stroke, tessellate_segments_batch,
+    BatchStrokeEnv,
+};
+use crate::tessellate_batch_markers::tessellate_markers_batch;
 use crate::ATLAS_SIZE;
 use krui_core::CanvasCommand;
 use krui_style::Affine2;
 use lyon_path::math::point;
 use lyon_path::Path as LyonPath;
 use lyon_tessellation::{
-    BuffersBuilder, FillOptions, FillTessellator, FillVertex, LineCap, LineJoin, StrokeOptions,
-    StrokeTessellator, StrokeVertex, VertexBuffers,
+    BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, LineCap, LineJoin,
+    StrokeOptions, StrokeTessellator, StrokeVertex, VertexBuffers,
 };
 
 const SOLID_WHITE_UV: [f32; 2] = [1.5 / ATLAS_SIZE as f32, 1.5 / ATLAS_SIZE as f32];
 const CIRCLE_KAPPA: f32 = 0.552_284_8;
 
+struct CanvasTessEnv<'a> {
+    phys_tx: Affine2,
+    opacity: f32,
+    vp: (f32, f32),
+    fill_tess: &'a mut FillTessellator,
+    stroke_tess: &'a mut StrokeTessellator,
+    mesh: &'a mut VertexBuffers<GpuVertex, u32>,
+}
+
+impl<'a> CanvasTessEnv<'a> {
+    fn new(
+        (phys_tx, opacity, vp): (Affine2, f32, (f32, f32)),
+        (fill_tess, stroke_tess): (&'a mut FillTessellator, &'a mut StrokeTessellator),
+        mesh: &'a mut VertexBuffers<GpuVertex, u32>,
+    ) -> Self {
+        Self {
+            phys_tx,
+            opacity,
+            vp,
+            fill_tess,
+            stroke_tess,
+            mesh,
+        }
+    }
+
+    fn grad(
+        &mut self,
+        segments: &[krui_core::PathSegment],
+        fill_rule: krui_core::CanvasFillRule,
+        gradient: &krui_core::CanvasGradient,
+        alpha: f32,
+    ) {
+        let env = (self.phys_tx, self.opacity, self.vp);
+        crate::tessellate_canvas_grad::tessellate_canvas_gradient_fill(
+            segments,
+            (fill_rule, gradient, alpha),
+            env,
+            self.fill_tess,
+            self.mesh,
+        );
+    }
+
+    fn fill_rect(&mut self, (x, y, w, h): (f32, f32, f32, f32), radius: f32, c: krui_style::Color) {
+        let env = crate::tessellate_batch::BatchStrokeEnv {
+            phys_tx: self.phys_tx,
+            opacity: self.opacity,
+            vp: self.vp,
+        };
+        if !crate::tessellate_batch::try_tessellate_solid_rect(
+            (x, y, w, h),
+            radius,
+            c,
+            env,
+            self.mesh,
+        ) {
+            let p = build_rect_lyon_path(x, y, w, h, radius, self.phys_tx);
+            self.fill_path(p, FillRule::NonZero, c);
+        }
+    }
+
+    fn fill_circle(&mut self, cx: f32, cy: f32, radius: f32, c: krui_style::Color) {
+        let p = build_circle_lyon_path(cx, cy, radius, self.phys_tx);
+        self.fill_path(p, FillRule::NonZero, c);
+    }
+
+    fn fill_custom(
+        &mut self,
+        segments: &[krui_core::PathSegment],
+        rule: krui_core::CanvasFillRule,
+        c: krui_style::Color,
+    ) {
+        let p = build_custom_lyon_path(segments, self.phys_tx);
+        self.fill_path(p, to_lyon_fill_rule(rule), c);
+    }
+
+    fn stroke_rect(&mut self, (x, y, w, h): (f32, f32, f32, f32), lw: f32, c: krui_style::Color) {
+        self.stroke_with(
+            |tx| build_rect_lyon_path(x, y, w, h, 0.0, tx),
+            (lw, LineCap::Butt, LineJoin::Miter),
+            c,
+        );
+    }
+
+    fn stroke_line(
+        &mut self,
+        (x1, y1, x2, y2): (f32, f32, f32, f32),
+        lw: f32,
+        cap: krui_core::CanvasLineCap,
+        c: krui_style::Color,
+    ) {
+        self.stroke_with(
+            |tx| build_line_lyon_path(x1, y1, x2, y2, tx),
+            (lw, to_lyon_line_cap(cap), LineJoin::Miter),
+            c,
+        );
+    }
+
+    fn stroke_custom(
+        &mut self,
+        segments: &[krui_core::PathSegment],
+        (lw, cap, join): (f32, krui_core::CanvasLineCap, krui_core::CanvasLineJoin),
+        c: krui_style::Color,
+    ) {
+        self.stroke_with(
+            |tx| build_custom_lyon_path(segments, tx),
+            (lw, to_lyon_line_cap(cap), to_lyon_line_join(join)),
+            c,
+        );
+    }
+
+    fn fill_path(&mut self, path: LyonPath, rule: FillRule, color: krui_style::Color) {
+        let rgba = apply_opacity(color, self.opacity);
+        tessellate_aa_fill(&path, rule, rgba, self.vp, self.fill_tess, self.mesh);
+    }
+
+    fn stroke_with(
+        &mut self,
+        build_path: impl FnOnce(Affine2) -> LyonPath,
+        style: (f32, LineCap, LineJoin),
+        color: krui_style::Color,
+    ) {
+        let env = (self.phys_tx, self.vp, &mut *self.stroke_tess);
+        let rgba = apply_opacity(color, self.opacity);
+        tessellate_aa_canvas_stroke(build_path, style, rgba, env, self.mesh);
+    }
+}
+
 pub(crate) fn tessellate_canvas_cmd(
     cmd: &CanvasCommand,
     (phys_tx, opacity, phys_w, phys_h): (Affine2, f32, f32, f32),
-    (fill_tess, stroke_tess): (&mut FillTessellator, &mut StrokeTessellator),
+    tess: (&mut FillTessellator, &mut StrokeTessellator),
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
+    use CanvasCommand as C;
+    let env = BatchStrokeEnv::new(phys_tx, opacity, (phys_w, phys_h));
+    let mut e = CanvasTessEnv::new((phys_tx, opacity, env.vp), tess, mesh);
     match *cmd {
-        CanvasCommand::FillGradient {
+        C::FillGradient {
             ref segments,
             fill_rule,
             ref gradient,
             alpha,
-        } => {
-            crate::tessellate_canvas_grad::tessellate_canvas_gradient_fill(
-                segments,
-                (fill_rule, gradient, alpha),
-                (phys_tx, opacity, (phys_w, phys_h)),
-                fill_tess,
-                mesh,
-            );
-            return;
-        }
-        CanvasCommand::SetTransform(_)
-        | CanvasCommand::PushClip { .. }
-        | CanvasCommand::PopClip
-        | CanvasCommand::DrawText { .. }
-        | CanvasCommand::DrawImage { .. } => return,
-        ref other
-            if crate::tessellate_batch::tessellate_canvas_batch_cmd(
-                other,
-                phys_tx,
-                opacity,
-                (phys_w, phys_h),
-                mesh,
-            ) =>
-        {
-            return;
-        }
-        _ => {}
-    }
-    match resolve_canvas_cmd_style(cmd) {
-        CanvasCmdStyle::Fill(rule, color) => {
-            let path = build_canvas_cmd_path(cmd, phys_tx);
-            let rgba = apply_opacity(color, opacity);
-            tessellate_aa_fill(&path, rule, rgba, (phys_w, phys_h), fill_tess, mesh);
-        }
-        CanvasCmdStyle::Stroke {
-            width,
-            cap,
-            join,
+        } => e.grad(segments, fill_rule, gradient, alpha),
+        C::FillRect {
+            x,
+            y,
+            w,
+            h,
+            radius,
             color,
-        } => {
-            let rgba = apply_opacity(color, opacity);
-            tessellate_aa_canvas_stroke(
-                cmd,
-                phys_tx,
-                (width, cap, join),
-                AaStrokeTarget {
-                    rgba,
-                    phys_size: (phys_w, phys_h),
-                },
-                stroke_tess,
-                mesh,
-            );
-        }
+        } => e.fill_rect((x, y, w, h), radius, color),
+        C::FillCircle {
+            cx,
+            cy,
+            radius,
+            color,
+        } => e.fill_circle(cx, cy, radius, color),
+        C::FillPath {
+            ref segments,
+            fill_rule,
+            color,
+        } => e.fill_custom(segments, fill_rule, color),
+        C::StrokeRect {
+            x,
+            y,
+            w,
+            h,
+            line_width,
+            color,
+        } => e.stroke_rect((x, y, w, h), line_width, color),
+        C::StrokeLine {
+            x1,
+            y1,
+            x2,
+            y2,
+            line_width,
+            line_cap,
+            color,
+        } => e.stroke_line((x1, y1, x2, y2), line_width, line_cap, color),
+        C::StrokePath {
+            ref segments,
+            line_width,
+            line_cap,
+            line_join,
+            color,
+        } => e.stroke_custom(segments, (line_width, line_cap, line_join), color),
+        C::FillRectsBatch { ref rects } => tessellate_fill_rects_batch(rects, env, e.mesh),
+        C::StrokeSegmentsBatch {
+            ref segments,
+            line_width: lw,
+            line_cap: cap,
+        } => tessellate_segments_batch(segments, lw, cap, env, e.mesh),
+        C::StrokePolyline {
+            ref points,
+            line_width: lw,
+            line_cap: cap,
+            ref paint,
+            ref dash,
+            dash_offset: off,
+            ..
+        } => tessellate_polyline_stroke(points, (lw, cap), paint, (dash, off), env, e.mesh),
+        C::DrawMarkersBatch {
+            shape,
+            markers: ref m,
+        } => tessellate_markers_batch(shape, m, phys_tx, opacity, env.vp, e.mesh),
+        C::SetTransform(_)
+        | C::PushClip { .. }
+        | C::PopClip
+        | C::DrawText { .. }
+        | C::DrawImage { .. } => {}
     }
 }
 
 fn tessellate_aa_canvas_stroke(
-    cmd: &CanvasCommand,
-    phys_tx: Affine2,
+    build_path: impl FnOnce(Affine2) -> LyonPath,
     (line_width, cap, join): (f32, LineCap, LineJoin),
-    target: AaStrokeTarget,
-    stroke_tess: &mut StrokeTessellator,
+    rgba: [f32; 4],
+    (phys_tx, phys_size, stroke_tess): (Affine2, (f32, f32), &mut StrokeTessellator),
     mesh: &mut VertexBuffers<GpuVertex, u32>,
 ) {
-    let AaStrokeTarget {
-        rgba,
-        phys_size: (phys_w, phys_h),
-    } = target;
     let sx = phys_tx.a.hypot(phys_tx.b);
     let sy = phys_tx.c.hypot(phys_tx.d);
     let s_min = sx.min(sy);
     let s_max = sx.max(sy).max(1e-4);
     if line_width * s_min >= 1.25 {
-        let local_path = build_canvas_cmd_path(cmd, Affine2::IDENTITY);
+        let local_path = build_path(Affine2::IDENTITY);
         tessellate_aa_scaled_stroke(
             &local_path,
             phys_tx,
             (line_width, cap, join, s_max),
-            target,
+            AaStrokeTarget { rgba, phys_size },
             stroke_tess,
             mesh,
         );
     } else {
         let w_phys = line_width * 0.5 * (sx + sy);
-        let phys_path = build_canvas_cmd_path(cmd, phys_tx);
+        let phys_path = build_path(phys_tx);
         tessellate_aa_hairline_stroke(
             &phys_path,
             (w_phys, cap, join),
             rgba,
-            (phys_w, phys_h),
+            phys_size,
             stroke_tess,
             mesh,
         );
-    }
-}
-
-fn build_canvas_cmd_path(cmd: &CanvasCommand, tx: Affine2) -> LyonPath {
-    match *cmd {
-        CanvasCommand::FillRect {
-            x, y, w, h, radius, ..
-        } => build_rect_lyon_path(x, y, w, h, radius, tx),
-        CanvasCommand::StrokeRect { x, y, w, h, .. } => build_rect_lyon_path(x, y, w, h, 0.0, tx),
-        CanvasCommand::FillCircle { cx, cy, radius, .. } => {
-            build_circle_lyon_path(cx, cy, radius, tx)
-        }
-        CanvasCommand::StrokeLine { x1, y1, x2, y2, .. } => {
-            build_line_lyon_path(x1, y1, x2, y2, tx)
-        }
-        CanvasCommand::FillPath { ref segments, .. }
-        | CanvasCommand::StrokePath { ref segments, .. } => build_custom_lyon_path(segments, tx),
-        CanvasCommand::SetTransform(_)
-        | CanvasCommand::PushClip { .. }
-        | CanvasCommand::PopClip
-        | CanvasCommand::FillGradient { .. }
-        | CanvasCommand::DrawText { .. }
-        | CanvasCommand::DrawImage { .. }
-        | CanvasCommand::FillRectsBatch { .. }
-        | CanvasCommand::StrokePolyline { .. }
-        | CanvasCommand::StrokeSegmentsBatch { .. }
-        | CanvasCommand::DrawMarkersBatch { .. } => LyonPath::builder().build(),
     }
 }
 

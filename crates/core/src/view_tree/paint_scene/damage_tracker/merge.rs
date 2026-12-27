@@ -107,8 +107,8 @@ pub(super) fn diff_snapshots(
 ) -> Vec<DamageRect> {
     let mut dirty = Vec::new();
     let shared = prev.len().min(cur.len());
-    for i in 0..shared {
-        match (&prev[i], &cur[i]) {
+    for (a_slot, b_slot) in prev.iter().zip(cur.iter()) {
+        match (a_slot, b_slot) {
             (Some(a), Some(b)) if a != b => {
                 push_coalesced_rect(&mut dirty, a.bounds.union(b.bounds));
             }

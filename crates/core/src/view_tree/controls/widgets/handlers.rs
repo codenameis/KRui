@@ -35,7 +35,9 @@ pub(crate) fn apply_slider_pointer_at(
         let (track_x, track_w) = range_math::slider_track_bounds_x(local_rect);
         let ratio = ((lx - track_x) / track_w).clamp(0.0, 1.0);
         let (min, max, step) = bounds;
-        let next = quantize_range_value(min + ratio * (max - min), (min, max, step));
+        let (lo, hi) = (f64::from(min), f64::from(max));
+        let raw = (lo + f64::from(ratio) * (hi - lo)) as f32;
+        let next = quantize_range_value(raw, (min, max, step));
         let formatted = format_range_value(next);
         if node.text == formatted {
             return Some(ControlActivationCallbacks::default());

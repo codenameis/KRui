@@ -1,7 +1,6 @@
 //! Core shaped paragraph, line metric, inline span, and rasterized glyph data structures.
 
 use crate::ime_geometry::line_range_segments;
-use crate::MIN_SHAPING_FONT_SIZE_PX;
 use krui_style::{
     Color, FontFamilyStack, FontVariationList, LineHeight, OverflowWrapMode, TextAlign,
     TextBoxEdge, TextBoxTrim, TextDirection, TextStyle, WhiteSpaceMode, WordBreakMode,
@@ -38,19 +37,13 @@ pub(crate) struct LineLayoutConfig {
 
 impl LineLayoutConfig {
     pub(crate) fn from_style(style: &TextStyle, max_width: Option<f32>, align: TextAlign) -> Self {
-        let clamped_max_w = max_width.filter(|w| w.is_finite()).map(|w| w.max(0.0));
+        let clamped_max_w = crate::cache::sanitize_max_width(max_width);
         let wrap_w = if style.white_space.allows_wrap() {
             clamped_max_w
         } else {
             None
         };
-        let font_size = if style.font_size.is_finite() {
-            style
-                .font_size
-                .clamp(MIN_SHAPING_FONT_SIZE_PX.min(1.0), 2_048.0)
-        } else {
-            MIN_SHAPING_FONT_SIZE_PX
-        };
+        let font_size = crate::cache::sanitize_font_size(style.font_size);
         Self {
             font_size,
             line_height: style.line_height,
@@ -195,7 +188,8 @@ pub struct ShapedTextLayout {
     pub has_rtl: bool,
     /// `true` if the paragraph contains Korean Hangul or CJK Unified Ideographs.
     pub has_cjk_or_hangul: bool,
-    /// Intrinsic paragraph width in logical pixels.
+    /// Intrinsic pre-ellipsis paragraph width in logical pixels (matching `measure_styled_text`).
+    /// Post-ellipsis truncated line width is stored in `lines[i].line_width`.
     pub measured_width: f32,
     /// Intrinsic paragraph height in logical pixels.
     pub measured_height: f32,
@@ -298,10 +292,5 @@ impl ShapedTextLayout {
             .into_iter()
             .map(|(_, x, y, w, h)| (x, y, w, h))
             .collect()
-    }
-
-    /// Returns a clone of `self` (retained for API compatibility; base text color is external).
-    pub fn with_color(&self, _color: Color) -> Self {
-        self.clone()
     }
 }

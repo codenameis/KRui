@@ -234,6 +234,7 @@ pub(crate) fn set_focus_to_node_inner(
         .listeners(node_id)
         .is_some_and(|l| l.on_focus.is_some() || l.on_blur.is_some());
     let can_focus = crate::view_tree::a11y::is_node_a11y_visible(inner, node_id)
+        && crate::view_tree::controls::semantics::is_node_within_active_modal(inner, node_id)
         && inner
             .node(node_id)
             .is_some_and(|n| !n.is_disabled() && (n.role.is_focusable() || has_focus_listener));

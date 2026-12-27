@@ -4,6 +4,7 @@
 use krui_core::{ElementRoleFlags, ViewTree};
 use std::fs;
 use std::path::{Path, PathBuf};
+use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::Item;
 
@@ -44,157 +45,123 @@ impl<'ast> Visit<'ast> for UnsafeAstCounter {
         }
         visit::visit_item_trait(self, node);
     }
-}
 
-struct BraceLexState {
-    in_block_comment: usize,
-    in_string: bool,
-    in_char: bool,
-    raw_hashes: Option<usize>,
-}
-
-impl BraceLexState {
-    const fn new() -> Self {
-        Self {
-            in_block_comment: 0,
-            in_string: false,
-            in_char: false,
-            raw_hashes: None,
-        }
+    fn visit_item_foreign_mod(&mut self, node: &'ast syn::ItemForeignMod) {
+        self.count += 1;
+        visit::visit_item_foreign_mod(self, node);
     }
 
-    fn scan_line_braces(&mut self, line: &str) -> (usize, usize) {
-        let b = line.as_bytes();
-        let (mut i, mut opens, mut closes) = (0_usize, 0_usize, 0_usize);
-        while i < b.len() {
-            if self.consume_active_token(b, &mut i) {
-                continue;
-            }
-            if b[i] == b'/' && b.get(i + 1) == Some(&b'/') {
-                break;
-            }
-            if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
-                self.in_block_comment = 1;
-                i += 2;
-            } else if let Some(h) = match_raw_string_start(b, i) {
-                self.raw_hashes = Some(h);
-                i += h + 2;
-            } else if b[i] == b'"' {
-                self.in_string = true;
-                i += 1;
-            } else if b[i] == b'\'' && is_char_literal_start(b, i) {
-                self.in_char = true;
-                i += 1;
-            } else {
-                opens += usize::from(b[i] == b'{');
-                closes += usize::from(b[i] == b'}');
-                i += 1;
-            }
-        }
-        (opens, closes)
-    }
-
-    fn consume_active_token(&mut self, b: &[u8], i: &mut usize) -> bool {
-        if self.in_block_comment > 0 {
-            if b[*i] == b'/' && b.get(*i + 1) == Some(&b'*') {
-                self.in_block_comment += 1;
-                *i += 2;
-            } else if b[*i] == b'*' && b.get(*i + 1) == Some(&b'/') {
-                self.in_block_comment -= 1;
-                *i += 2;
-            } else {
-                *i += 1;
-            }
-            return true;
-        }
-        if let Some(h) = self.raw_hashes {
-            if b[*i] == b'"'
-                && b.get(*i + 1..*i + 1 + h)
-                    .is_some_and(|s| s.iter().all(|&x| x == b'#'))
-            {
-                self.raw_hashes = None;
-                *i += 1 + h;
-            } else {
-                *i += 1;
-            }
-            return true;
-        }
-        if self.in_string || self.in_char {
-            let term = if self.in_string { b'"' } else { b'\'' };
-            if b[*i] == b'\\' {
-                *i = (*i + 2).min(b.len());
-            } else if b[*i] == term {
-                self.in_string = false;
-                self.in_char = false;
-                *i += 1;
-            } else {
-                *i += 1;
-            }
-            return true;
-        }
-        false
+    fn visit_item_union(&mut self, node: &'ast syn::ItemUnion) {
+        self.count += 1;
+        visit::visit_item_union(self, node);
     }
 }
 
-fn match_raw_string_start(b: &[u8], i: usize) -> Option<usize> {
-    if b[i] != b'r' {
-        return None;
+fn meta_negates_test(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::List(ml) if ml.path.is_ident("not") => ml
+            .parse_args::<syn::Meta>()
+            .is_ok_and(|inner| matches!(inner, syn::Meta::Path(p) if p.is_ident("test"))),
+        syn::Meta::List(ml) if ml.path.is_ident("all") || ml.path.is_ident("any") => ml
+            .parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            )
+            .is_ok_and(|items| items.iter().any(meta_negates_test)),
+        _ => false,
     }
-    let mut j = i + 1;
-    while j < b.len() && b[j] == b'#' {
-        j += 1;
-    }
-    (j < b.len() && b[j] == b'"').then_some(j - i - 1)
 }
 
-fn is_char_literal_start(b: &[u8], i: usize) -> bool {
-    if i + 2 >= b.len() {
-        return false;
+fn meta_is_cfg_test(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::Path(p) => p.is_ident("test"),
+        syn::Meta::NameValue(_) => false,
+        syn::Meta::List(ml) => {
+            if ml.path.is_ident("not") {
+                return false;
+            }
+            if ml.path.is_ident("all") {
+                ml.parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                )
+                .is_ok_and(|items| {
+                    items.iter().any(meta_is_cfg_test) && !items.iter().any(meta_negates_test)
+                })
+            } else if ml.path.is_ident("any") {
+                ml.parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                )
+                .is_ok_and(|items| !items.is_empty() && items.iter().all(meta_is_cfg_test))
+            } else {
+                false
+            }
+        }
     }
-    b[i + 2] == b'\'' || (b[i + 1] == b'\\' && b.get(i + 3) == Some(&b'\''))
+}
+
+fn has_cfg_test_attr(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("cfg")
+            && attr
+                .parse_args::<syn::Meta>()
+                .is_ok_and(|m| meta_is_cfg_test(&m))
+    })
+}
+
+struct CfgTestLineExcluder<'a> {
+    excluded: &'a mut [bool],
+}
+
+impl CfgTestLineExcluder<'_> {
+    fn mark_item(&mut self, attrs: &[syn::Attribute], span: proc_macro2::Span) {
+        let start = attrs
+            .iter()
+            .map(|a| a.span().start().line)
+            .fold(span.start().line, usize::min);
+        let end = span.end().line;
+        let max_idx = self.excluded.len().saturating_sub(1);
+        let lo = start.max(1);
+        let hi = end.min(max_idx);
+        if lo <= hi {
+            self.excluded[lo..=hi].fill(true);
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for CfgTestLineExcluder<'_> {
+    fn visit_item(&mut self, item: &'ast Item) {
+        let attrs = match item {
+            Item::Mod(m) => &m.attrs,
+            Item::Fn(f) => &f.attrs,
+            Item::Impl(i) => &i.attrs,
+            Item::Struct(s) => &s.attrs,
+            Item::Enum(e) => &e.attrs,
+            Item::Const(c) => &c.attrs,
+            Item::Static(s) => &s.attrs,
+            Item::Trait(t) => &t.attrs,
+            Item::Type(t) => &t.attrs,
+            Item::Use(u) => &u.attrs,
+            _ => &[][..],
+        };
+        if has_cfg_test_attr(attrs) {
+            self.mark_item(attrs, item.span());
+            return;
+        }
+        visit::visit_item(self, item);
+    }
 }
 
 fn prod_line_count(src: &str) -> usize {
-    let (mut count, mut depth) = (0_usize, 0_usize);
-    let mut pending_cfg_test = false;
-    let mut skip_brace_depth: Option<usize> = None;
-    let mut lex = BraceLexState::new();
-    for line in src.lines() {
-        let trimmed = line.trim();
-        let (opens, closes) = lex.scan_line_braces(line);
-        let next_depth = depth.saturating_add(opens).saturating_sub(closes);
-        if let Some(target_depth) = skip_brace_depth {
-            depth = next_depth;
-            if depth <= target_depth {
-                skip_brace_depth = None;
-            }
-            continue;
-        }
-        if trimmed.starts_with("#[cfg(test)]") {
-            if trimmed.contains("mod ") && opens > 0 {
-                skip_brace_depth = (next_depth > depth).then_some(depth);
-            } else {
-                pending_cfg_test = true;
-            }
-            depth = next_depth;
-            continue;
-        }
-        if pending_cfg_test {
-            if trimmed.starts_with("#[") || trimmed.is_empty() {
-                depth = next_depth;
-                continue;
-            }
-            pending_cfg_test = false;
-            if opens > 0 {
-                skip_brace_depth = (next_depth > depth).then_some(depth);
-                depth = next_depth;
-                continue;
-            }
-        }
-        depth = next_depth;
-        count += 1;
+    let total_lines = src.lines().count();
+    let Ok(ast) = syn::parse_file(src) else {
+        return total_lines;
+    };
+    let mut excluded = vec![false; total_lines + 1];
+    CfgTestLineExcluder {
+        excluded: &mut excluded,
     }
-    count
+    .visit_file(&ast);
+    let excluded_count = excluded.iter().skip(1).filter(|&&flag| flag).count();
+    total_lines.saturating_sub(excluded_count)
 }
 
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -211,12 +178,91 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn meta_lists_unsafe_code(meta: &syn::Meta, lint_macro: &str) -> bool {
+    let syn::Meta::List(ml) = meta else {
+        return false;
+    };
+    if !ml.path.is_ident(lint_macro) {
+        return false;
+    }
+    ml.parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+        .is_ok_and(|args| {
+            args.iter()
+                .any(|m| matches!(m, syn::Meta::Path(p) if p.is_ident("unsafe_code")))
+        })
+}
+
+fn has_inner_unsafe_lint(src: &str, lint_macro: &str) -> bool {
+    let Ok(ast) = syn::parse_file(src) else {
+        return false;
+    };
+    ast.attrs.iter().any(|attr| {
+        matches!(attr.style, syn::AttrStyle::Inner(_))
+            && meta_lists_unsafe_code(&attr.meta, lint_macro)
+    })
+}
+
+struct ExportAttrAstCounter {
+    count: usize,
+}
+
+impl ExportAttrAstCounter {
+    fn count_meta(&mut self, meta: &syn::Meta) {
+        let p = meta.path();
+        if p.is_ident("no_mangle") || p.is_ident("export_name") {
+            self.count += 1;
+            return;
+        }
+        if p.is_ident("unsafe") {
+            if let syn::Meta::List(ml) = meta {
+                if let Ok(args) = ml.parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                ) {
+                    for inner in &args {
+                        self.count_meta(inner);
+                    }
+                }
+            }
+        } else if p.is_ident("cfg_attr") {
+            if let syn::Meta::List(ml) = meta {
+                if let Ok(args) = ml.parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                ) {
+                    for inner in args.iter().skip(1) {
+                        self.count_meta(inner);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for ExportAttrAstCounter {
+    fn visit_item(&mut self, item: &'ast Item) {
+        let attrs = match item {
+            Item::Mod(m) => &m.attrs,
+            Item::Fn(f) => &f.attrs,
+            Item::Static(s) => &s.attrs,
+            _ => &[][..],
+        };
+        if has_cfg_test_attr(attrs) {
+            return;
+        }
+        visit::visit_item(self, item);
+    }
+
+    fn visit_attribute(&mut self, attr: &'ast syn::Attribute) {
+        self.count_meta(&attr.meta);
+        visit::visit_attribute(self, attr);
+    }
+}
+
 fn check_android_ffi_unsafe_budget(root: &Path) {
     let lib_rs = root.join("crates/android-ffi/src/lib.rs");
     let content = fs::read_to_string(&lib_rs).expect("read android-ffi lib.rs");
     assert!(
-        content.contains("deny(") && content.contains("unsafe_code"),
-        "crates/android-ffi/src/lib.rs must deny(unsafe_code)"
+        has_inner_unsafe_lint(&content, "deny"),
+        "crates/android-ffi/src/lib.rs must declare `#![deny(unsafe_code)]`"
     );
     let mut ffi_files = Vec::new();
     collect_rs_files(&root.join("crates/android-ffi/src"), &mut ffi_files);
@@ -233,11 +279,13 @@ fn check_android_ffi_unsafe_budget(root: &Path) {
             counter.count,
             path.display()
         );
-        no_mangle_count += src.matches("#[no_mangle]").count();
+        let mut exports = ExportAttrAstCounter { count: 0 };
+        exports.visit_file(&ast);
+        no_mangle_count += exports.count;
     }
     assert!(
         no_mangle_count <= 10,
-        "android-ffi must expose <= 10 #[no_mangle] exports, found {no_mangle_count}"
+        "android-ffi must expose <= 10 exported symbols, found {no_mangle_count}"
     );
 }
 
@@ -283,7 +331,7 @@ fn crate_roots_enforce_unsafe_policy() {
         }
         let src = fs::read_to_string(&path).expect("read crate/bin root");
         assert!(
-            src.contains("#![forbid(unsafe_code)]"),
+            has_inner_unsafe_lint(&src, "forbid"),
             "{} must declare `#![forbid(unsafe_code)]`",
             path.display()
         );
@@ -318,6 +366,7 @@ fn workspace_enforces_module_naming_and_file_line_budget() {
         "_traits.rs",
         "_extras.rs",
         "_misc.rs",
+        "_data.rs",
     ];
     let mut violations = Vec::new();
     for path in files {
@@ -435,4 +484,50 @@ fn prod_line_count_ignores_braces_in_strings_and_comments() {
     ]
     .join("\n");
     assert_eq!(prod_line_count(&sample), 2);
+}
+
+#[test]
+fn prod_line_count_handles_unicode_escapes_and_cfg_all_test() {
+    let sample = [
+        "pub fn glyph() -> (char, char) { ('한', '\\u{7b}') }",
+        "#[cfg(all(test, feature = \"x\"))]",
+        "mod tests {",
+        "    #[test]",
+        "    fn t() { let _c = '\\u{7d}'; }",
+        "}",
+        "#[cfg(not(test))]",
+        "pub fn kept() -> u32 { 7 }",
+        "#[cfg(any(test, not(test)))]",
+        "pub fn prod_fn() -> u32 { 9 }",
+    ]
+    .join("\n");
+    assert_eq!(prod_line_count(&sample), 5);
+}
+
+#[test]
+fn unsafe_and_export_ast_checks_reject_comments_and_count_unsafe_no_mangle() {
+    assert!(!has_inner_unsafe_lint(
+        "// #![forbid(unsafe_code)]\npub fn f() {}",
+        "forbid"
+    ));
+    assert!(has_inner_unsafe_lint(
+        "#![forbid(unsafe_code)]\npub fn f() {}",
+        "forbid"
+    ));
+    assert!(has_inner_unsafe_lint(
+        "#![deny(missing_docs, unsafe_code)]\npub fn f() {}",
+        "deny"
+    ));
+    let sample = r#"
+#[unsafe(no_mangle)]
+pub extern "C" fn a() {}
+#[unsafe(export_name = "b")]
+pub extern "C" fn b_impl() {}
+#[cfg_attr(all(), no_mangle)]
+pub extern "C" fn c() {}
+"#;
+    let ast = syn::parse_file(sample).expect("parse sample");
+    let mut counter = ExportAttrAstCounter { count: 0 };
+    counter.visit_file(&ast);
+    assert_eq!(counter.count, 3);
 }

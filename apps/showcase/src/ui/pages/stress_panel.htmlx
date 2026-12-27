@@ -46,8 +46,8 @@
         :disabled="benching"
         @click="on_run_bench"
       >
-        <template if="benching">CSS 엔진 측정 중...</template>
-        <template else>CSS 엔진 스트레스 측정</template>
+        <template if="benching">UI 턴 측정 중...</template>
+        <template else>UI 턴 스트레스 측정</template>
       </button>
 
       <button type="button" class="stress-btn" @click="on_spawn_100">+100 칩</button>
@@ -69,7 +69,7 @@
   </template>
   <template else>
     <p class="stress-hint">
-      CSS 엔진 측정을 실행하면 파싱·초기 캐스케이드·테마 전환·hover/:has()/var() p50/p99 지연이 표시됩니다.
+      UI 턴 측정을 실행하면 실제 UiTurnDriver 노드 마운트·리컨사일 p50/p99 지연이 표시됩니다. 순수 CSS 엔진 벤치마크는 krui-bench --suite css를 실행하세요.
     </p>
   </template>
 </section>

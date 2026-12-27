@@ -1,12 +1,13 @@
 //! Interactive form controls (`<label>`, `<input type="checkbox|radio|range">`, `:checked`, `:invalid`).
 
 mod range_math;
+pub(crate) use range_math::quantize_range_value;
 pub(crate) use range_math::{
     format_range_value, parse_and_clamp_range_value, sanitize_range_bounds, CheckedCallback,
     ControlActivationCallbacks, IndicatorLayer, StringValCallback, CHECKABLE_DEFAULT_SIZE_PX,
     SLIDER_DEFAULT_HEIGHT_PX, SLIDER_DEFAULT_MIN_WIDTH_PX,
 };
-use range_math::{quantize_range_value, RANGE_DEFAULT_MAX, RANGE_DEFAULT_STEP};
+use range_math::{RANGE_DEFAULT_MAX, RANGE_DEFAULT_STEP};
 
 use crate::view_tree::focus_pointer::{transition_focus, FocusTransitionCallbacks};
 use crate::view_tree::form_submit::{refresh_control_validity_if_needed, step_select_option};
@@ -31,16 +32,26 @@ pub(crate) fn resolve_label_target_node(inner: &ViewTreeInner, label_id: NodeId)
         return None;
     }
     if let Some(target_elem_id) = label_for {
+        let active_modal = crate::view_tree::controls::semantics::active_modal_dialog(inner);
         return inner
             .dom
             .nodes()
             .iter()
             .find(|c| {
-                c.alive() && !c.is_anchor() && c.element_id.as_deref() == Some(target_elem_id)
+                c.alive()
+                    && !c.is_anchor()
+                    && c.element_id.as_deref() == Some(target_elem_id)
+                    && active_modal.is_none_or(|dlg| {
+                        c.id == dlg
+                            || crate::view_tree::controls::semantics::is_descendant_of(
+                                inner, c.id, dlg,
+                            )
+                    })
             })
             .map(|c| c.id);
     }
     find_first_focusable_descendant(inner, label_id)
+        .filter(|&id| crate::view_tree::controls::semantics::is_node_within_active_modal(inner, id))
 }
 
 fn find_first_focusable_descendant(inner: &ViewTreeInner, root_id: NodeId) -> Option<NodeId> {
@@ -58,7 +69,18 @@ fn find_first_focusable_descendant(inner: &ViewTreeInner, root_id: NodeId) -> Op
     None
 }
 
-pub(crate) fn collect_radio_group_peers(inner: &ViewTreeInner, radio_id: NodeId) -> Vec<NodeId> {
+struct RadioPeerFilter<'a> {
+    group_name: Option<&'a str>,
+    fallback_parent: Option<NodeId>,
+    form_id: Option<NodeId>,
+    visible_only: bool,
+}
+
+pub(crate) fn collect_radio_group_peers(
+    inner: &ViewTreeInner,
+    radio_id: NodeId,
+    visible_only: bool,
+) -> Vec<NodeId> {
     let Some(target) = inner.node(radio_id) else {
         return Vec::new();
     };
@@ -66,10 +88,15 @@ pub(crate) fn collect_radio_group_peers(inner: &ViewTreeInner, radio_id: NodeId)
         .control(radio_id)
         .and_then(|c| c.control_name.clone())
         .filter(|s| !s.is_empty());
-    let parent_id = target.parent;
+    let filter = RadioPeerFilter {
+        group_name: group_name.as_deref(),
+        fallback_parent: target.parent,
+        form_id: crate::view_tree::form_submit::find_enclosing_form(inner, radio_id),
+        visible_only,
+    };
     let mut order = Vec::new();
     for &root_id in inner.dom.roots() {
-        collect_radio_peers_recursive(inner, root_id, group_name.as_deref(), parent_id, &mut order);
+        collect_radio_peers_recursive(inner, root_id, &filter, &mut order);
     }
     order
 }
@@ -77,16 +104,18 @@ pub(crate) fn collect_radio_group_peers(inner: &ViewTreeInner, radio_id: NodeId)
 fn collect_radio_peers_recursive(
     inner: &ViewTreeInner,
     node_id: NodeId,
-    group_name: Option<&str>,
-    fallback_parent: Option<NodeId>,
+    filter: &RadioPeerFilter<'_>,
     out: &mut Vec<NodeId>,
 ) {
     let Some(n) = inner.node(node_id) else {
         return;
     };
     if n.is_anchor()
-        || n.style.layout.display == DisplayMode::None
-        || crate::view_tree::controls::semantics::is_node_semantically_hidden(inner, node_id)
+        || (filter.visible_only
+            && (n.style.layout.display == DisplayMode::None
+                || crate::view_tree::controls::semantics::is_node_semantically_hidden(
+                    inner, node_id,
+                )))
     {
         return;
     }
@@ -94,16 +123,19 @@ fn collect_radio_peers_recursive(
         let peer_name = inner
             .control(node_id)
             .and_then(|c| c.control_name.as_deref());
-        let same_group = match group_name {
-            Some(g) => peer_name == Some(g),
-            None => peer_name.unwrap_or("").is_empty() && n.parent == fallback_parent,
-        };
+        let same_form =
+            crate::view_tree::form_submit::find_enclosing_form(inner, node_id) == filter.form_id;
+        let same_group = same_form
+            && match filter.group_name {
+                Some(g) => peer_name == Some(g),
+                None => peer_name.unwrap_or("").is_empty() && n.parent == filter.fallback_parent,
+            };
         if same_group {
             out.push(node_id);
         }
     }
     for &cid in &n.children {
-        collect_radio_peers_recursive(inner, cid, group_name, fallback_parent, out);
+        collect_radio_peers_recursive(inner, cid, filter, out);
     }
 }
 
@@ -111,9 +143,9 @@ pub(crate) fn select_radio_in_group(
     inner: &mut ViewTreeInner,
     radio_id: NodeId,
 ) -> Vec<CheckedCallback> {
-    let peers = collect_radio_group_peers(inner, radio_id);
+    let peers = collect_radio_group_peers(inner, radio_id, false);
     let mut cbs = Vec::new();
-    for pid in peers {
+    for &pid in &peers {
         let should_check = pid == radio_id;
         let mut toggled = false;
         if let Some(peer) = inner.node_mut(pid) {
@@ -128,6 +160,9 @@ pub(crate) fn select_radio_in_group(
             }
             crate::view_tree::sync::notify_selector_state_change(inner, pid);
         }
+    }
+    for pid in peers {
+        refresh_control_validity_if_needed(inner, pid);
     }
     inner.mark_dirty();
     cbs
@@ -183,8 +218,14 @@ fn activate_radio_node(
     inner: &mut ViewTreeInner,
     target_id: NodeId,
 ) -> Option<ControlActivationCallbacks> {
+    let was_checked = inner.node(target_id)?.is_checked();
     let checked_cbs = select_radio_in_group(inner, target_id);
-    refresh_control_validity_if_needed(inner, target_id);
+    if was_checked {
+        return Some(ControlActivationCallbacks {
+            checked_cbs,
+            ..ControlActivationCallbacks::default()
+        });
+    }
     let val_str = {
         let node = inner.node(target_id)?;
         if node.text.is_empty() {
@@ -262,6 +303,9 @@ fn step_slider_control(
         None => quantize_range_value(cur + slider_dir * bounds.2, bounds),
     };
     let next_str = format_range_value(next);
+    if inner.node(focused_nid).is_some_and(|n| n.text == next_str) {
+        return Some(ControlActivationCallbacks::default());
+    }
     if let Some(node) = inner.node_mut(focused_nid) {
         node.text = next_str.clone();
     }
@@ -283,9 +327,12 @@ fn step_radio_group_focus(
     focused_nid: NodeId,
     dir: i32,
 ) -> Option<ControlActivationCallbacks> {
-    let peers: Vec<NodeId> = collect_radio_group_peers(inner, focused_nid)
+    let peers: Vec<NodeId> = collect_radio_group_peers(inner, focused_nid, true)
         .into_iter()
-        .filter(|&pid| inner.node(pid).is_some_and(|n| !n.is_disabled()))
+        .filter(|&pid| {
+            inner.node(pid).is_some_and(|n| !n.is_disabled())
+                && crate::view_tree::controls::semantics::is_node_within_active_modal(inner, pid)
+        })
         .collect();
     if peers.is_empty() {
         return None;

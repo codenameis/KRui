@@ -50,8 +50,8 @@ fn draw_pie_or_donut(
     let cy = size.height * 0.5;
     let outer_r = (size.width.min(size.height) * 0.40).max(24.0);
     let inner_r = outer_r * style.inner_radius_ratio.clamp(0.0, 0.85);
-    let total: f64 = slices.iter().map(|s| s.value.max(0.0)).sum();
-    if total <= 1e-9 {
+    let total: f64 = slices.iter().map(PieSlice::finite_positive_value).sum();
+    if !(total.is_finite() && total > 1e-9) {
         return;
     }
     let gap_rad = (style.pad_px / outer_r.max(1.0)).clamp(0.0, 0.04);
@@ -59,7 +59,7 @@ fn draw_pie_or_donut(
     let steps = 20_usize;
 
     for (idx, sl) in slices.iter().enumerate() {
-        let frac = (sl.value.max(0.0) / total) as f32;
+        let frac = (sl.finite_positive_value() / total) as f32;
         if frac <= 1e-4 {
             continue;
         }
@@ -130,15 +130,20 @@ fn render_radar_group(
     if radars.is_empty() {
         return false;
     }
-    let axes = &radars[0].2.axes;
+    let axes = radars[0].2.axes();
     let n = axes.len();
     if n < 3 {
         return false;
     }
     let max_val = radars
         .iter()
-        .filter_map(|(_, _, r)| r.max_value)
-        .chain(radars.iter().flat_map(|(_, _, r)| r.values.iter().copied()))
+        .filter_map(|(_, _, r)| r.max_value())
+        .chain(
+            radars
+                .iter()
+                .flat_map(|(_, _, r)| r.values().iter().copied()),
+        )
+        .filter(|v| v.is_finite())
         .fold(1.0_f64, f64::max)
         .max(1e-6);
 
@@ -160,7 +165,10 @@ fn draw_radar_series(
     (s, rs, rd): (&SeriesSpec, &RadarStyle, &RadarData),
     theme: &ChartTheme,
 ) {
-    let n = rd.axes.len();
+    let n = rd.axes().len();
+    if n == 0 {
+        return;
+    }
     let col = match &rs.color {
         StrokeColor::Solid(c) => *c,
         StrokeColor::ThemePalette(i) => theme.series_color(*i),
@@ -169,7 +177,12 @@ fn draw_radar_series(
     let mut poly = Vec::with_capacity(n + 1);
     let mut markers = Vec::with_capacity(n);
     for i in 0..n {
-        let v = rd.values.get(i).copied().unwrap_or(0.0).max(0.0);
+        let raw_v = rd.values().get(i).copied().unwrap_or(0.0);
+        let v = if raw_v.is_finite() {
+            raw_v.max(0.0)
+        } else {
+            0.0
+        };
         let frac = (v / max_val).clamp(0.0, 1.0) as f32;
         let ang = -FRAC_PI_2 + (i as f32) * TAU / (n as f32);
         let pt = [
@@ -186,11 +199,12 @@ fn draw_radar_series(
             stroke_width: 1.5,
         });
     }
-    if let Some(&first) = poly.first() {
-        poly.push(first);
-    }
+    let Some(&first) = poly.first() else {
+        return;
+    };
+    poly.push(first);
     ctx.begin_path();
-    ctx.move_to(poly[0][0], poly[0][1]);
+    ctx.move_to(first[0], first[1]);
     for p in &poly[1..] {
         ctx.line_to(p[0], p[1]);
     }

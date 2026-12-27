@@ -151,13 +151,16 @@ fn eq_clip_cmds(a: &[ClipPathCmd], b: &[ClipPathCmd]) -> bool {
 /// Interned `Copy` handle storing `[x0, y0, x1, y1, ...]` vertices for `polygon(...)`.
 /// `0` is permanently reserved as the empty sentinel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ClipPolygonRef(pub u32);
+pub struct ClipPolygonRef(u32);
 
 impl ClipPolygonRef {
+    /// Empty sentinel handle.
+    pub const EMPTY: Self = Self(0);
+
     /// Interns `(x, y)` coordinate pairs into `ClipPolygonRef`.
     pub fn from_pairs(pairs: &[(ClipCoord, ClipCoord)]) -> Self {
         if pairs.is_empty() {
-            return Self(0);
+            return Self::EMPTY;
         }
         let mut flat = Vec::with_capacity(pairs.len() * 2);
         for &(x, y) in pairs {
@@ -167,7 +170,11 @@ impl ClipPolygonRef {
         let key_hash = hash_clip_coords(&flat);
         let store = CLIP_POLYGONS.get_or_init(|| RwLock::new(BoundedSliceInterner::default()));
         let mut write = store.write().unwrap_or_else(|p| p.into_inner());
-        Self(write.intern_with(flat, key_hash, eq_clip_coords))
+        Self(
+            write
+                .intern_evicting_with(flat, key_hash, eq_clip_coords)
+                .unwrap_or(0),
+        )
     }
 
     /// Passes `(x, y)` slice in flat `ClipCoord` pairs to `f`.
@@ -189,19 +196,26 @@ impl ClipPolygonRef {
 /// Interned `Copy` handle storing normalized SVG `path(...)` commands.
 /// `0` is permanently reserved as the empty sentinel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ClipPathCmdsRef(pub u32);
+pub struct ClipPathCmdsRef(u32);
 
 impl ClipPathCmdsRef {
+    /// Empty sentinel handle.
+    pub const EMPTY: Self = Self(0);
+
     /// Interns a slice of normalized [`ClipPathCmd`]s.
     pub fn from_cmds(cmds: &[ClipPathCmd]) -> Self {
         if cmds.is_empty() {
-            return Self(0);
+            return Self::EMPTY;
         }
         let owned = cmds.to_vec();
         let key_hash = hash_clip_cmds(&owned);
         let store = CLIP_PATH_CMDS.get_or_init(|| RwLock::new(BoundedSliceInterner::default()));
         let mut write = store.write().unwrap_or_else(|p| p.into_inner());
-        Self(write.intern_with(owned, key_hash, eq_clip_cmds))
+        Self(
+            write
+                .intern_evicting_with(owned, key_hash, eq_clip_cmds)
+                .unwrap_or(0),
+        )
     }
 
     /// Passes underlying [`ClipPathCmd`] slice to `f`.

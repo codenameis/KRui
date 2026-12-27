@@ -9,7 +9,8 @@ pub(crate) use self::eval::{resync_all_keyframes, sync_node_css_animations, tick
 use crate::view_tree::content_box::sync_node_text_context;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::{
-    sample_keyframes_with_timing, AnimationSpec, DisplayMode, KeyframesDef, LayoutStyle, PaintStyle,
+    sample_keyframes_with_timing_and_size, AnimationSpec, DisplayMode, KeyframesDef, LayoutStyle,
+    PaintStyle,
 };
 use std::collections::HashMap;
 
@@ -63,6 +64,17 @@ impl KeyframeDriver {
         self.nodes.contains_key(&id)
     }
 
+    pub(crate) fn has_tier2_layout_node(&self, id: NodeId) -> bool {
+        self.nodes.get(&id).is_some_and(|st| {
+            st.base_layout.is_some()
+                || st.specs.iter().any(|s| {
+                    self.definitions
+                        .get(&s.name)
+                        .is_some_and(|d| d.touches_layout)
+                })
+        })
+    }
+
     pub(crate) fn update_base_layout_if_tracked(&mut self, id: NodeId, base: LayoutStyle) {
         if let Some(st) = self.nodes.get_mut(&id) {
             if st.base_layout.is_some() {
@@ -105,21 +117,26 @@ pub(super) fn is_node_in_animation_viewport(inner: &ViewTreeInner, node_id: Node
         return true;
     }
     let (mut sx, mut sy) = (0.0_f32, 0.0_f32);
-    let mut cur = node.parent;
-    while let Some(pid) = cur {
-        let Some(pnode) = inner.node(pid) else {
-            break;
-        };
-        if pnode.is_quarantined() {
-            return false;
-        }
-        if pnode.style.layout.is_scroll_container() {
-            if let Some(sc) = inner.scroll(pid) {
-                sx += sc.scroll_x;
-                sy += sc.scroll_y;
+    if node.style.layout.position != krui_style::PositionMode::Fixed {
+        let mut cur = node.parent;
+        while let Some(pid) = cur {
+            let Some(pnode) = inner.node(pid) else {
+                break;
+            };
+            if pnode.is_quarantined() {
+                return false;
             }
+            if pnode.style.layout.is_scroll_container() {
+                if let Some(sc) = inner.scroll(pid) {
+                    sx += sc.scroll_x;
+                    sy += sc.scroll_y;
+                }
+            }
+            if pnode.style.layout.position == krui_style::PositionMode::Fixed {
+                break;
+            }
+            cur = pnode.parent;
         }
-        cur = pnode.parent;
     }
     let vx0 = r.x - sx;
     let vy0 = r.y - sy;
@@ -212,14 +229,23 @@ pub(crate) fn resolve_node_paint(
     }
     let reduced = inner.style.effective_reduced_motion();
     let base_layout = LayoutStyle::default();
+    let box_size = inner
+        .node(node_id)
+        .map_or((0.0, 0.0), |n| (n.world_rect.width, n.world_rect.height));
     let mut out = paint;
     for (spec, tr) in st.specs.iter().zip(st.tracks.iter()) {
         let Some(def) = kf.definitions.get(&spec.name) else {
             continue;
         };
         if let Some(t) = spec.sample_progress(tr.elapsed_ms, reduced) {
-            let (next_paint, _) =
-                sample_keyframes_with_timing(def, &out, &base_layout, t, spec.timing);
+            let (next_paint, _) = sample_keyframes_with_timing_and_size(
+                def,
+                &out,
+                &base_layout,
+                t,
+                spec.timing,
+                box_size,
+            );
             out = next_paint;
             if spec.paused || !track_is_active(spec, tr.elapsed_ms, Some(def), true) {
                 out.transform_list = out.transform_list.promote_to_static();
@@ -249,8 +275,10 @@ pub(crate) fn sync_node_tier2_layout(inner: &mut ViewTreeInner, node_id: NodeId)
             .and_then(|st| st.base_layout.take());
         return restored.is_some_and(|base| apply_layout_if_changed(inner, node_id, base));
     }
-    let current_layout = match inner.node(node_id) {
-        Some(n) if n.alive() && !n.is_anchor() => n.style.layout,
+    let (current_layout, box_size) = match inner.node(node_id) {
+        Some(n) if n.alive() && !n.is_anchor() => {
+            (n.style.layout, (n.world_rect.width, n.world_rect.height))
+        }
         _ => return false,
     };
     let visible = is_node_animation_visible(inner, node_id);
@@ -271,8 +299,14 @@ pub(crate) fn sync_node_tier2_layout(inner: &mut ViewTreeInner, node_id: NodeId)
                 continue;
             }
             if let Some(t) = spec.sample_progress(tr.elapsed_ms, reduced) {
-                let (_, next_layout) =
-                    sample_keyframes_with_timing(def, &base_paint, &target, t, spec.timing);
+                let (_, next_layout) = sample_keyframes_with_timing_and_size(
+                    def,
+                    &base_paint,
+                    &target,
+                    t,
+                    spec.timing,
+                    box_size,
+                );
                 target = next_layout;
             }
         }

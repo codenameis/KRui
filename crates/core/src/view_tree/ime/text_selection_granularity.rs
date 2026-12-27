@@ -2,12 +2,15 @@
 
 use crate::view_tree::content_box::content_box_rect;
 use crate::view_tree::hit_test::effective_node_world_matrix_and_rect;
-use crate::view_tree::node::{is_node_text_selectable, snap_char_to_grapheme_boundary};
+use crate::view_tree::node::{
+    is_node_text_selectable, prev_grapheme_char_idx, snap_char_to_grapheme_boundary,
+};
 use crate::view_tree::paint_text::compute_text_origin_x_offset;
 use crate::view_tree::pointer_capture::SelectionGranularity;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
+use unicode_segmentation::UnicodeSegmentation;
 
 const AUTOSCROLL_GAIN: f32 = 6.0;
 const AUTOSCROLL_MIN_PX_PER_SEC: f32 = 64.0;
@@ -15,24 +18,27 @@ const AUTOSCROLL_MAX_PX_PER_SEC: f32 = 640.0;
 
 /// Returns `(start_char, end_char)` word boundaries enclosing `ch_idx`.
 pub(crate) fn word_bounds_for_char(text: &str, ch_idx: usize) -> (usize, usize) {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.is_empty() {
+    let char_count = text.chars().count();
+    if char_count == 0 {
         return (0, 0);
     }
-    let mut idx = ch_idx.min(chars.len());
-    if idx == chars.len() {
-        idx -= 1;
+    let snapped = snap_char_to_grapheme_boundary(text, ch_idx.min(char_count));
+    let idx = if snapped == char_count {
+        prev_grapheme_char_idx(text, char_count)
+    } else {
+        snapped
+    };
+    let mut cur_char = 0_usize;
+    for (_, seg) in text.split_word_bound_indices() {
+        let end_char = cur_char + seg.chars().count();
+        if idx < end_char {
+            let start = snap_char_to_grapheme_boundary(text, cur_char);
+            let end = snap_char_to_grapheme_boundary(text, end_char);
+            return (start, end.max(start));
+        }
+        cur_char = end_char;
     }
-    let cls = char_word_class(chars[idx]);
-    let mut start = idx;
-    while start > 0 && char_word_class(chars[start - 1]) == cls {
-        start -= 1;
-    }
-    let mut end = idx + 1;
-    while end < chars.len() && char_word_class(chars[end]) == cls {
-        end += 1;
-    }
-    (start, end)
+    (0, char_count)
 }
 
 /// Returns `(start_char, end_char)` line boundaries enclosing `ch_idx`.
@@ -49,16 +55,6 @@ pub(crate) fn line_bounds_for_char(text: &str, ch_idx: usize) -> (usize, usize) 
         end += 1;
     }
     (start, end)
-}
-
-fn char_word_class(c: char) -> u8 {
-    if c.is_whitespace() {
-        0
-    } else if c.is_alphanumeric() || c == '_' {
-        1
-    } else {
-        2
-    }
 }
 
 /// Maps node-local coordinates `(lx, ly)` plus scroll offsets to the snapped grapheme char index,

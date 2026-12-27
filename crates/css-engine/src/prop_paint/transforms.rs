@@ -4,7 +4,7 @@
 
 use crate::calc_expr::{parse_angle_deg, parse_length_px, parse_number_expr, CalcEvalCtx};
 use crate::computed_style::ComputedNodeStyle;
-use crate::prop_layout::grid::split_top_level_ws;
+use crate::css_split::split_top_level_ws;
 use krui_style::{TransformLength, TransformListRef, TransformOp, TranslateAxis};
 
 mod clip_geom;
@@ -93,7 +93,7 @@ fn apply_transform_list(v: &str, calc_ctx: CalcEvalCtx, style: &mut ComputedNode
 }
 
 fn parse_transform_op(name: &str, inner: &str, ctx: CalcEvalCtx) -> Option<TransformOp> {
-    let args = super::gradients::split_top_level_commas(inner);
+    let args = crate::css_split::split_top_level_commas(inner);
     parse_translate_op(name, &args, ctx)
         .or_else(|| parse_scale_op(name, &args, ctx))
         .or_else(|| parse_rotate_skew_op(name, &args, ctx))
@@ -215,8 +215,20 @@ fn apply_standalone_translate(v: &str, ctx: CalcEvalCtx, style: &mut ComputedNod
             style.paint.standalone_transform.translate_y = TranslateAxis::ZERO;
             true
         }),
-        [x, y] | [x, y, _] => match (to_translate_axis(x, ctx), to_translate_axis(y, ctx)) {
+        [x, y] => match (to_translate_axis(x, ctx), to_translate_axis(y, ctx)) {
             (Some(tx), Some(ty)) => {
+                style.paint.standalone_transform.translate_x = tx;
+                style.paint.standalone_transform.translate_y = ty;
+                true
+            }
+            _ => false,
+        },
+        [x, y, z] => match (
+            to_translate_axis(x, ctx),
+            to_translate_axis(y, ctx),
+            parse_length_px(z, ctx),
+        ) {
+            (Some(tx), Some(ty), Some(_)) => {
                 style.paint.standalone_transform.translate_x = tx;
                 style.paint.standalone_transform.translate_y = ty;
                 true
@@ -251,8 +263,20 @@ fn apply_standalone_scale(v: &str, ctx: CalcEvalCtx, style: &mut ComputedNodeSty
             style.paint.standalone_transform.scale_y = n;
             true
         }),
-        [sx, sy] | [sx, sy, _] => match (parse_scale_val(sx, ctx), parse_scale_val(sy, ctx)) {
+        [sx, sy] => match (parse_scale_val(sx, ctx), parse_scale_val(sy, ctx)) {
             (Some(x), Some(y)) => {
+                style.paint.standalone_transform.scale_x = x;
+                style.paint.standalone_transform.scale_y = y;
+                true
+            }
+            _ => false,
+        },
+        [sx, sy, sz] => match (
+            parse_scale_val(sx, ctx),
+            parse_scale_val(sy, ctx),
+            parse_scale_val(sz, ctx),
+        ) {
+            (Some(x), Some(y), Some(_)) => {
                 style.paint.standalone_transform.scale_x = x;
                 style.paint.standalone_transform.scale_y = y;
                 true

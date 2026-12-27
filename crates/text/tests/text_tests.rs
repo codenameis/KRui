@@ -200,3 +200,28 @@ fn weight_500_mixed_korean_and_latin_never_falls_back_to_symbol_font() {
         }
     }
 }
+
+#[test]
+fn non_finite_max_width_does_not_poison_unwrapped_cache() {
+    let text = "Hello world from KRui text cache";
+    let default_style = TextStyle::default();
+    let ellipsis_style = TextStyle {
+        text_overflow_ellipsis: true,
+        ..TextStyle::default()
+    };
+
+    let mut fresh = TextEngine::new();
+    let expected_dims = fresh.measure_styled_text(text, &default_style, None);
+    let expected_shape = fresh.shape_styled_text_shared(text, &ellipsis_style, None, 1.0);
+
+    let mut eng = TextEngine::new();
+    let _ = eng.measure_styled_text(text, &default_style, Some(f32::NEG_INFINITY));
+    let got_dims = eng.measure_styled_text(text, &default_style, None);
+    assert_eq!(got_dims, expected_dims);
+
+    drop(eng.shape_styled_text_shared(text, &ellipsis_style, Some(f32::NAN), 1.0));
+    let got_shape = eng.shape_styled_text_shared(text, &ellipsis_style, None, 1.0);
+    assert_eq!(got_shape.lines.len(), 1);
+    assert_eq!(got_shape.measured_width, expected_shape.measured_width);
+    assert_eq!(got_shape.measured_height, expected_shape.measured_height);
+}

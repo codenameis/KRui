@@ -9,7 +9,11 @@ const MAX_MITER_SCALE: f32 = 2.0;
 
 /// Computes `(core_half_px, feather_px, alpha_scale)` conserving subpixel line coverage.
 pub(crate) fn aa_stroke_profile(line_width: f32, scale: f32) -> (f32, f32, f32) {
-    let w_phys = (line_width * scale).max(0.0);
+    let w_phys = if line_width.is_finite() && scale.is_finite() {
+        (line_width * scale).max(0.0)
+    } else {
+        0.0
+    };
     let core_half = ((w_phys - 1.0) * 0.5).max(0.04);
     let alpha_scale = (w_phys / (2.0 * core_half + 1.0)).clamp(0.0, 1.0);
     (core_half, 1.0, alpha_scale)
@@ -46,9 +50,12 @@ pub(crate) fn emit_aa_phys_segment(
     cols: ([f32; 4], [f32; 4]),
     vp: (f32, f32),
 ) {
+    if !(p1[0].is_finite() && p1[1].is_finite() && p2[0].is_finite() && p2[1].is_finite()) {
+        return;
+    }
     let (dx, dy) = (p2[0] - p1[0], p2[1] - p1[1]);
     let len = dx.hypot(dy);
-    if len <= 1e-4 {
+    if !(len.is_finite() && len > 1e-4) {
         return;
     }
     let (ux, uy) = (dx / len, dy / len);
@@ -88,12 +95,36 @@ pub(crate) fn emit_aa_phys_segment(
     );
 }
 
+/// End-cap treatment at the start or end of an AA polyline strip.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EndCapKind {
+    Butt,
+    Square,
+    Seam,
+}
+
 /// Emits a connected miter-clamped AA polyline, breaking cleanly into sub-strips on hairpins.
 pub(crate) fn emit_aa_polyline_run(
     mesh: &mut VertexBuffers<GpuVertex, u32>,
     pts: &[[f32; 2]],
     cols: &[[f32; 4]],
     (core_half, feather, extend): (f32, f32, bool),
+    vp: (f32, f32),
+) {
+    let cap = if extend {
+        EndCapKind::Square
+    } else {
+        EndCapKind::Butt
+    };
+    emit_aa_polyline_run_caps(mesh, pts, cols, (core_half, feather, cap, cap), vp);
+}
+
+/// Emits an AA polyline run with independent start/end cap modes (`Seam` omits cap feathering).
+pub(crate) fn emit_aa_polyline_run_caps(
+    mesh: &mut VertexBuffers<GpuVertex, u32>,
+    pts: &[[f32; 2]],
+    cols: &[[f32; 4]],
+    (core_half, feather, start_cap, end_cap): (f32, f32, EndCapKind, EndCapKind),
     vp: (f32, f32),
 ) {
     let (f_pts, f_cols) = filter_consecutive_points(pts, cols);
@@ -105,21 +136,31 @@ pub(crate) fn emit_aa_polyline_run(
         let u0 = unit_vec(f_pts[i - 1], f_pts[i]);
         let u1 = unit_vec(f_pts[i], f_pts[i + 1]);
         if u0[0] * u1[0] + u0[1] * u1[1] <= -0.25 {
+            let s_cap = if start == 0 {
+                start_cap
+            } else {
+                EndCapKind::Butt
+            };
             emit_smooth_strip(
                 mesh,
                 &f_pts[start..=i],
                 &f_cols[start..=i],
-                (core_half, feather, extend && start == 0),
+                (core_half, feather, s_cap, EndCapKind::Butt),
                 vp,
             );
             start = i;
         }
     }
+    let s_cap = if start == 0 {
+        start_cap
+    } else {
+        EndCapKind::Butt
+    };
     emit_smooth_strip(
         mesh,
         &f_pts[start..],
         &f_cols[start..],
-        (core_half, feather, extend && start == 0),
+        (core_half, feather, s_cap, end_cap),
         vp,
     );
 }
@@ -132,6 +173,9 @@ fn filter_consecutive_points(
     let mut out_p: Vec<[f32; 2]> = Vec::with_capacity(n);
     let mut out_c = Vec::with_capacity(n);
     for i in 0..n {
+        if !(pts[i][0].is_finite() && pts[i][1].is_finite()) {
+            continue;
+        }
         if let Some(&prev) = out_p.last() {
             if (pts[i][0] - prev[0]).hypot(pts[i][1] - prev[1]) <= 1e-3 {
                 continue;
@@ -154,7 +198,7 @@ fn emit_smooth_strip(
     mesh: &mut VertexBuffers<GpuVertex, u32>,
     pts: &[[f32; 2]],
     cols: &[[f32; 4]],
-    (core_half, feather, extend_start): (f32, f32, bool),
+    (core_half, feather, start_cap, end_cap): (f32, f32, EndCapKind, EndCapKind),
     vp: (f32, f32),
 ) {
     if pts.len() < 2 {
@@ -163,8 +207,16 @@ fn emit_smooth_strip(
     let last = pts.len() - 1;
     let u_first = unit_vec(pts[0], pts[1]);
     let u_last = unit_vec(pts[last - 1], pts[last]);
-    let ex0 = if extend_start { core_half } else { 0.0 };
-    let ex1 = core_half;
+    let ex0 = if start_cap == EndCapKind::Square {
+        core_half
+    } else {
+        0.0
+    };
+    let ex1 = if end_cap == EndCapKind::Square {
+        core_half
+    } else {
+        0.0
+    };
     let p_first = [pts[0][0] - u_first[0] * ex0, pts[0][1] - u_first[1] * ex0];
     let p_last = [
         pts[last][0] + u_last[0] * ex1,
@@ -174,17 +226,19 @@ fn emit_smooth_strip(
     let n0 = [-u_first[1], u_first[0]];
     let f0 = axis_feather(pts[0], pts[1], core_half, feather);
     let mut prev_idx = emit_station(mesh, p_first, n0, (core_half, f0), cols[0], vp);
-    emit_cap_start(
-        mesh,
-        p_first,
-        (u_first, n0),
-        (core_half, f0),
-        CapStyle {
-            base: prev_idx,
-            col: cols[0],
-            vp,
-        },
-    );
+    if start_cap != EndCapKind::Seam {
+        emit_cap_start(
+            mesh,
+            p_first,
+            (u_first, n0),
+            (core_half, f0),
+            CapStyle {
+                base: prev_idx,
+                col: cols[0],
+                vp,
+            },
+        );
+    }
 
     for i in 1..last {
         let ua = unit_vec(pts[i - 1], pts[i]);
@@ -216,17 +270,19 @@ fn emit_smooth_strip(
     let fl = axis_feather(pts[last - 1], pts[last], core_half, feather);
     let end_idx = emit_station(mesh, p_last, nl, (core_half, fl), cols[last], vp);
     connect_stations(mesh, prev_idx, end_idx);
-    emit_cap_end(
-        mesh,
-        p_last,
-        (u_last, nl),
-        (core_half, fl),
-        CapStyle {
-            base: end_idx,
-            col: cols[last],
-            vp,
-        },
-    );
+    if end_cap != EndCapKind::Seam {
+        emit_cap_end(
+            mesh,
+            p_last,
+            (u_last, nl),
+            (core_half, fl),
+            CapStyle {
+                base: end_idx,
+                col: cols[last],
+                vp,
+            },
+        );
+    }
 }
 
 #[inline]
@@ -267,26 +323,11 @@ fn emit_station(
 }
 
 fn connect_stations(mesh: &mut VertexBuffers<GpuVertex, u32>, a: u32, b: u32) {
-    mesh.indices.extend_from_slice(&[
-        a,
-        b,
-        b + 1,
-        a,
-        b + 1,
-        a + 1,
-        a + 1,
-        b + 1,
-        b + 2,
-        a + 1,
-        b + 2,
-        a + 2,
-        a + 2,
-        b + 2,
-        b + 3,
-        a + 2,
-        b + 3,
-        a + 3,
-    ]);
+    for k in 0..3 {
+        let (o0, o1) = (a + k, b + k);
+        mesh.indices
+            .extend_from_slice(&[o0, o1, o1 + 1, o0, o1 + 1, o0 + 1]);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -437,5 +478,25 @@ mod tests {
             assert!((5.0..=65.0).contains(&px), "unexpected X excursion {px}");
             assert!((5.0..=17.0).contains(&py), "unexpected Y excursion {py}");
         }
+    }
+
+    #[test]
+    fn butt_cap_does_not_extend_beyond_endpoints() {
+        let mut mesh = VertexBuffers::new();
+        let pts = [[20.0, 50.0], [80.0, 50.0]];
+        let cols = [[1.0, 1.0, 1.0, 1.0]; 2];
+        emit_aa_polyline_run(&mut mesh, &pts, &cols, (5.0, 1.0, false), (100.0, 100.0));
+        let min_x = mesh
+            .vertices
+            .iter()
+            .map(|v| (v.position[0] + 1.0) * 0.5 * 100.0)
+            .fold(f32::INFINITY, f32::min);
+        let max_x = mesh
+            .vertices
+            .iter()
+            .map(|v| (v.position[0] + 1.0) * 0.5 * 100.0)
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(min_x >= 18.9, "butt start extended too far left: {min_x}");
+        assert!(max_x <= 81.1, "butt end extended too far right: {max_x}");
     }
 }

@@ -92,6 +92,24 @@ impl SemanticRole {
     }
 }
 
+/// Origin of an [`A11yNodeDescriptor::label`] string.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LabelOrigin {
+    /// Derived from element text, value, or link URL.
+    #[default]
+    Fallback,
+    /// Explicitly supplied via author `aria-label`.
+    ExplicitAria,
+}
+
+/// Whether a node can receive keyboard focus in AccessKit traversal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Focusability {
+    #[default]
+    NotFocusable,
+    Focusable,
+}
+
 /// Input descriptor for building a single AccessKit node.
 #[derive(Clone, Debug)]
 pub struct A11yNodeDescriptor {
@@ -101,11 +119,15 @@ pub struct A11yNodeDescriptor {
     pub value: Option<String>,
     /// Optional hyperlink URL exposed on `SemanticRole::Link` nodes.
     pub url: Option<String>,
+    /// Whether `label` came from an explicit author `aria-label` rather than fallback text/value.
+    pub label_origin: LabelOrigin,
     /// When `true` (or when `role == SemanticRole::PasswordInput`), the exported AccessKit
     /// node masks its value (`"••••••••"`) and never exposes raw secret text to external processes (Section 6).
     pub is_secret: bool,
     /// When `true`, the control is excluded from `Tab` / `Shift+Tab` traversal and marked disabled in AccessKit.
     pub is_disabled: bool,
+    /// Whether the node can receive keyboard focus (role focusability or explicit focus listener).
+    pub focusability: Focusability,
     /// Optional checked state for `Checkbox` / `RadioButton` controls.
     pub is_checked: Option<bool>,
     pub bounds: LayoutRect,
@@ -116,6 +138,7 @@ pub struct A11yNodeDescriptor {
 #[derive(Clone, Debug, Default)]
 pub struct AccessibilityEngine {
     focusable_order: Vec<u64>,
+    focusable_set: std::collections::HashSet<u64>,
     focused_id: Option<u64>,
 }
 
@@ -129,19 +152,25 @@ impl AccessibilityEngine {
 
     /// Registers a focusable node ID in the tab order at node creation time.
     pub fn register_focusable(&mut self, node_id: u64) {
-        if !self.focusable_order.contains(&node_id) {
+        if self.focusable_set.insert(node_id) {
             self.focusable_order.push(node_id);
         }
     }
 
     /// Replaces the current `Tab` / `Shift+Tab` focusable traversal order with `order`.
     pub fn sync_focusable_order(&mut self, order: Vec<u64>) {
-        self.focusable_order = order;
+        self.focusable_set.clear();
+        self.focusable_order = order
+            .into_iter()
+            .filter(|&id| self.focusable_set.insert(id))
+            .collect();
     }
 
     /// Unregisters a focusable node ID when it is unmounted from the view tree.
     pub fn unregister_focusable(&mut self, node_id: u64) {
-        self.focusable_order.retain(|&id| id != node_id);
+        if self.focusable_set.remove(&node_id) {
+            self.focusable_order.retain(|&id| id != node_id);
+        }
         if self.focused_id == Some(node_id) {
             self.focused_id = None;
         }
@@ -201,11 +230,15 @@ impl AccessibilityEngine {
         root_id: u64,
     ) -> TreeUpdate {
         self.focusable_order.clear();
+        self.focusable_set.clear();
         let mut nodes = Vec::with_capacity(descriptors.len());
 
         let live_ids: std::collections::HashSet<u64> = descriptors.iter().map(|d| d.id).collect();
         for desc in descriptors {
-            if desc.role.is_focusable() && !desc.is_disabled {
+            if desc.focusability == Focusability::Focusable
+                && !desc.is_disabled
+                && self.focusable_set.insert(desc.id)
+            {
                 self.focusable_order.push(desc.id);
             }
             nodes.push((AkNodeId(desc.id), Self::build_single_node(desc, &live_ids)));
@@ -213,11 +246,9 @@ impl AccessibilityEngine {
 
         let focus_ak_id = self
             .focused_id
-            .filter(|id| self.focusable_order.contains(id))
+            .filter(|id| self.focusable_set.contains(id))
             .unwrap_or(root_id);
-        self.focused_id = self
-            .focused_id
-            .filter(|id| self.focusable_order.contains(id));
+        self.focused_id = self.focused_id.filter(|id| self.focusable_set.contains(id));
 
         TreeUpdate {
             nodes,
@@ -231,21 +262,20 @@ impl AccessibilityEngine {
         live_ids: &std::collections::HashSet<u64>,
     ) -> Node {
         let mut node = Node::new(desc.role.to_accesskit_role());
+        let finite_or_zero = |v: f32| if v.is_finite() { v } else { 0.0 };
+        let bx = finite_or_zero(desc.bounds.x);
+        let by = finite_or_zero(desc.bounds.y);
+        let bw = finite_or_zero(desc.bounds.width).max(0.0);
+        let bh = finite_or_zero(desc.bounds.height).max(0.0);
         node.set_bounds(Rect {
-            x0: desc.bounds.x as f64,
-            y0: desc.bounds.y as f64,
-            x1: (desc.bounds.x + desc.bounds.width) as f64,
-            y1: (desc.bounds.y + desc.bounds.height) as f64,
+            x0: f64::from(bx),
+            y0: f64::from(by),
+            x1: f64::from(bx) + f64::from(bw),
+            y1: f64::from(by) + f64::from(bh),
         });
         let mask = desc.is_secret || desc.role == SemanticRole::PasswordInput;
         if let Some(label) = &desc.label {
-            let safe_label = if mask
-                && (desc.value.is_none()
-                    || desc
-                        .value
-                        .as_deref()
-                        .is_some_and(|v| !v.is_empty() && label.contains(v)))
-            {
+            let safe_label = if mask && desc.label_origin != LabelOrigin::ExplicitAria {
                 "Password input"
             } else {
                 label.as_str()
@@ -287,7 +317,7 @@ impl AccessibilityEngine {
     }
 
     fn attach_node_actions(node: &mut Node, desc: &A11yNodeDescriptor) {
-        if desc.role.is_focusable() {
+        if desc.focusability == Focusability::Focusable {
             node.add_action(Action::Focus);
         }
         if matches!(
@@ -300,9 +330,7 @@ impl AccessibilityEngine {
         ) {
             node.add_action(Action::Click);
         }
-        if desc.role.is_text_editable()
-            || matches!(desc.role, SemanticRole::Slider | SemanticRole::ComboBox)
-        {
+        if desc.role.is_text_editable() || desc.role == SemanticRole::Slider {
             node.add_action(Action::SetValue);
         }
     }
@@ -326,8 +354,14 @@ mod tests {
             label: label.map(str::to_string),
             value: value.map(str::to_string),
             url: None,
+            label_origin: LabelOrigin::Fallback,
             is_secret,
             is_disabled: false,
+            focusability: if role.is_focusable() {
+                Focusability::Focusable
+            } else {
+                Focusability::NotFocusable
+            },
             is_checked: None,
             bounds: LayoutRect {
                 x: 0.0,
@@ -351,14 +385,17 @@ mod tests {
                 false,
                 vec![2, 3],
             ),
-            test_descriptor(
-                2,
-                SemanticRole::PasswordInput,
-                Some("현재 비밀번호"),
-                Some("super_secret_hunter2"),
-                true,
-                vec![],
-            ),
+            A11yNodeDescriptor {
+                label_origin: LabelOrigin::ExplicitAria,
+                ..test_descriptor(
+                    2,
+                    SemanticRole::PasswordInput,
+                    Some("현재 비밀번호"),
+                    Some("super_secret_hunter2"),
+                    true,
+                    vec![],
+                )
+            },
             test_descriptor(3, SemanticRole::Button, Some("로그인"), None, false, vec![]),
             test_descriptor(
                 4,
@@ -402,5 +439,133 @@ mod tests {
         assert_eq!(engine.focus_next(), Some(5));
         assert_eq!(engine.focus_next(), Some(2));
         assert_eq!(engine.focus_previous(), Some(5));
+    }
+
+    #[test]
+    fn masks_empty_value_secret_label_and_sanitizes_non_finite_bounds() {
+        let mut engine = AccessibilityEngine::new();
+        let extra_descs = vec![
+            test_descriptor(1, SemanticRole::Window, Some("W"), None, false, vec![2, 3]),
+            test_descriptor(
+                2,
+                SemanticRole::PasswordInput,
+                Some("sk-live-999"),
+                Some(""),
+                true,
+                vec![],
+            ),
+            A11yNodeDescriptor {
+                id: 3,
+                role: SemanticRole::PasswordInput,
+                label: Some("현재 비밀번호".to_string()),
+                value: None,
+                url: None,
+                label_origin: LabelOrigin::ExplicitAria,
+                is_secret: true,
+                is_disabled: false,
+                focusability: Focusability::Focusable,
+                is_checked: None,
+                bounds: LayoutRect {
+                    x: f32::NAN,
+                    y: f32::INFINITY,
+                    width: f32::NAN,
+                    height: -5.0,
+                },
+                children: vec![],
+            },
+        ];
+        let extra = engine.build_tree_update(&extra_descs, 1);
+        assert_eq!(extra.nodes[1].1.label(), Some("Password input"));
+        assert_eq!(extra.nodes[2].1.label(), Some("현재 비밀번호"));
+        let sanitized = extra.nodes[2].1.bounds().expect("sanitized bounds");
+        assert_eq!(
+            (sanitized.x0, sanitized.y0, sanitized.x1, sanitized.y1),
+            (0.0, 0.0, 0.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn build_tree_update_syncs_focusable_set_and_explicit_password_label_has_no_side_channel() {
+        let mut engine = AccessibilityEngine::new();
+        engine.register_focusable(99);
+        let descs = vec![
+            test_descriptor(1, SemanticRole::Window, Some("W"), None, false, vec![2]),
+            A11yNodeDescriptor {
+                id: 2,
+                role: SemanticRole::PasswordInput,
+                label: Some("Password".to_string()),
+                value: Some("P".to_string()),
+                url: None,
+                label_origin: LabelOrigin::ExplicitAria,
+                is_secret: true,
+                is_disabled: false,
+                focusability: Focusability::Focusable,
+                is_checked: None,
+                bounds: LayoutRect::default(),
+                children: vec![],
+            },
+        ];
+        let update = engine.build_tree_update(&descs, 1);
+        assert_eq!(update.nodes[1].1.label(), Some("Password"));
+        engine.register_focusable(99);
+        assert_eq!(engine.focus_next(), Some(2));
+        assert_eq!(engine.focus_next(), Some(99));
+        engine.unregister_focusable(2);
+        assert_eq!(engine.focus_next(), Some(99));
+    }
+
+    #[test]
+    fn build_tree_update_preserves_focus_on_is_focusable_non_control_node() {
+        let mut engine = AccessibilityEngine::new();
+        let descs = vec![
+            test_descriptor(1, SemanticRole::Window, Some("W"), None, false, vec![2]),
+            A11yNodeDescriptor {
+                focusability: Focusability::Focusable,
+                ..test_descriptor(
+                    2,
+                    SemanticRole::GenericContainer,
+                    Some("Card"),
+                    None,
+                    false,
+                    vec![],
+                )
+            },
+        ];
+        engine.set_focus(Some(2));
+        let update = engine.build_tree_update(&descs, 1);
+        assert_eq!(update.focus.0, 2);
+        assert_eq!(engine.focused_id(), Some(2));
+        assert!(update.nodes[1].1.supports_action(Action::Focus));
+    }
+
+    #[test]
+    fn bounds_widen_before_add_and_combobox_omits_set_value() {
+        let mut engine = AccessibilityEngine::new();
+        let descs = vec![
+            test_descriptor(1, SemanticRole::Window, Some("W"), None, false, vec![2]),
+            A11yNodeDescriptor {
+                bounds: LayoutRect {
+                    x: f32::MAX,
+                    y: f32::MAX,
+                    width: f32::MAX,
+                    height: f32::MAX,
+                },
+                ..test_descriptor(2, SemanticRole::ComboBox, Some("Pick"), None, false, vec![])
+            },
+        ];
+        let update = engine.build_tree_update(&descs, 1);
+        let node = &update.nodes[1].1;
+        let rect = node.bounds().expect("bounds");
+        assert!(rect.x1.is_finite() && rect.y1.is_finite());
+        assert!(!node.supports_action(Action::SetValue));
+    }
+
+    #[test]
+    fn sync_focusable_order_deduplicates_without_tab_trap() {
+        let mut engine = AccessibilityEngine::new();
+        engine.sync_focusable_order(vec![10, 10, 20]);
+        engine.set_focus(Some(10));
+        assert_eq!(engine.focus_next(), Some(20));
+        assert_eq!(engine.focus_next(), Some(10));
     }
 }

@@ -261,6 +261,19 @@ impl TransitionSpec {
     /// Returns `true` when any active clause targets a Tier-2 layout property.
     #[inline]
     pub fn has_layout_transition(self) -> bool {
+        if self.clause_count > 0 {
+            let inline_n = (self.clause_count as usize).min(MAX_TRANSITION_CLAUSES);
+            if self.clauses[..inline_n]
+                .iter()
+                .any(|cl| cl.layout_mask.is_any() && cl.effective_duration_ms() > 0.0)
+            {
+                return true;
+            }
+            return self.extra.with_extra(|ex| {
+                ex.iter()
+                    .any(|cl| cl.layout_mask.is_any() && cl.effective_duration_ms() > 0.0)
+            });
+        }
         self.layout_mask.is_any() && self.duration_ms > 0
     }
 
@@ -268,15 +281,21 @@ impl TransitionSpec {
     #[inline]
     pub fn effective_total_ms(self) -> f32 {
         if self.clause_count == 0 {
-            return (self.delay_ms as f32 + self.effective_duration_ms()).max(0.0);
+            return if self.duration_ms > 0 {
+                (self.delay_ms as f32 + self.effective_duration_ms()).max(0.0)
+            } else {
+                0.0
+            };
         }
         let inline_n = (self.clause_count as usize).min(MAX_TRANSITION_CLAUSES);
         let inline_max = self.clauses[..inline_n]
             .iter()
+            .filter(|c| c.is_active())
             .map(|c| c.effective_total_ms())
             .fold(0.0_f32, f32::max);
         let extra_max = self.extra.with_extra(|ex| {
             ex.iter()
+                .filter(|c| c.is_active())
                 .map(|c| c.effective_total_ms())
                 .fold(0.0_f32, f32::max)
         });
@@ -296,13 +315,12 @@ impl TransitionSpec {
         if trimmed.eq_ignore_ascii_case("none") {
             return Some(Self::NONE);
         }
-        let mut spec = Self::NONE;
-        spec.explicit_props = true;
-        for clause in split_top_level_commas(trimmed) {
-            let single = parse_single_transition_clause(clause.trim())?;
-            spec.push_clause(single);
+        let parts = split_top_level_commas(trimmed);
+        let mut clauses = Vec::with_capacity(parts.len());
+        for clause in parts {
+            clauses.push(parse_single_transition_clause(clause.trim())?);
         }
-        Some(spec)
+        Some(Self::from_clauses(&clauses))
     }
 }
 
@@ -340,5 +358,8 @@ mod tests {
         assert!((lin.sample(0.125) - 0.25).abs() < 1e-5);
         assert!((lin.sample(0.5) - 0.5).abs() < 1e-5);
         assert!((lin.sample(0.875) - 0.75).abs() < 1e-5);
+
+        let parsed = super::TransitionSpec::parse_css("opacity 200ms").expect("transition");
+        assert!(parsed.explicit_props);
     }
 }

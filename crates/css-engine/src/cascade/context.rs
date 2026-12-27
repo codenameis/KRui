@@ -88,14 +88,7 @@ pub(crate) fn find_ancestor_container_dims(
     (None, None)
 }
 
-pub(super) fn contains_var_call(s: &str) -> bool {
-    s.as_bytes().windows(4).any(|w| {
-        w[0].eq_ignore_ascii_case(&b'v')
-            && w[1].eq_ignore_ascii_case(&b'a')
-            && w[2].eq_ignore_ascii_case(&b'r')
-            && w[3] == b'('
-    })
-}
+pub(super) use crate::css_split::contains_var_ascii as contains_var_call;
 
 /// HTML default display fallback matching browser / KRui semantics when no rule sets `display`.
 pub(crate) fn default_display_for_tag(tag_lower: &str) -> DisplayMode {

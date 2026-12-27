@@ -2,22 +2,18 @@
 
 use crate::computed_style::ComputedNodeStyle;
 use krui_style::{
-    AlignItems, AnimationListRef, BoxSizing, Color, ColorScheme, ContainIntrinsicSize,
-    ContentVisibility, CornerRadii, CssFilterEffect, CursorStyle, DisplayMode, FlexDirection,
-    FontFamilyStack, FontVariationList, GridAutoFlow, GridLinePair, GridTrackList, JustifyContent,
-    LineHeight, ObjectFit, OverflowMode, OverflowWrapMode, PositionMode, ScrollbarWidth,
-    ShadowStack, StandaloneTransform, TextAlign, TextAlignOrigin, TextBoxEdge, TextBoxTrim,
+    AlignItems, AnimationListRef, BoxSizing, Color, ColorScheme, ContainIntrinsicAxis,
+    ContainIntrinsicSize, ContentVisibility, CssFilterEffect, CursorStyle, DisplayMode,
+    FlexDirection, FontFamilyStack, FontVariationList, GridAutoFlow, GridLinePair, GridTrackList,
+    JustifyContent, LineHeight, ObjectFit, OverflowMode, OverflowWrapMode, PositionMode,
+    ScrollbarWidth, ShadowStack, TextAlign, TextAlignOrigin, TextBoxEdge, TextBoxTrim,
     TextDirection, TransformListRef, TransitionSpec, UserSelect, WhiteSpaceMode, WordBreakMode,
 };
 
-pub(super) fn reset_layout_initial(
-    prop: &str,
-    default_display: DisplayMode,
-    style: &mut ComputedNodeStyle,
-) -> bool {
+pub(super) fn reset_layout_initial(prop: &str, style: &mut ComputedNodeStyle) -> bool {
     match prop {
         "display" => {
-            style.layout.display = default_display;
+            style.layout.display = DisplayMode::Inline;
             style.layout.explicit_flags.set_display_explicit_flex(false);
         }
         "position" => style.layout.position = PositionMode::Static,
@@ -44,11 +40,34 @@ pub(super) fn reset_layout_initial(
                 .set_flex_direction_explicit(false);
         }
         "flex-wrap" => style.layout.flex_wrap = false,
+        "flex-flow" => {
+            style.layout.flex_direction = FlexDirection::Column;
+            style
+                .layout
+                .explicit_flags
+                .set_flex_direction_explicit(false);
+            style.layout.flex_wrap = false;
+        }
         "justify-content" => style.layout.justify_content = JustifyContent::FlexStart,
         "align-items" => style.layout.align_items = AlignItems::Stretch,
         "align-self" => style.layout.align_self = None,
         "justify-items" => style.layout.justify_items = None,
         "justify-self" => style.layout.justify_self = None,
+        "place-items" => {
+            style.layout.align_items = AlignItems::Stretch;
+            style.layout.justify_items = None;
+        }
+        "place-self" => {
+            style.layout.align_self = None;
+            style.layout.justify_self = None;
+        }
+        _ => return reset_grid_or_container_initial(prop, style),
+    }
+    true
+}
+
+fn reset_grid_or_container_initial(prop: &str, style: &mut ComputedNodeStyle) -> bool {
+    match prop {
         "gap" => {
             style.layout.gap = 0.0;
             style.layout.row_gap = None;
@@ -66,11 +85,23 @@ pub(super) fn reset_layout_initial(
         "grid-row-start" => style.layout.grid_row.start = krui_style::GridPlacementAtom::Auto,
         "grid-row-end" => style.layout.grid_row.end = krui_style::GridPlacementAtom::Auto,
         "scrollbar-width" => style.layout.scrollbar_width = ScrollbarWidth::Auto,
+        "container" => style.container = crate::computed_style::ContainerMeta::default(),
+        "container-type" => {
+            style.container.inline_size = false;
+            style.container.block_size = false;
+        }
+        "container-name" => style.container.names.clear(),
         "content-visibility" | "--krui-content-visibility" => {
             style.content_visibility = ContentVisibility::Visible;
         }
         "contain-intrinsic-size" | "--krui-contain-intrinsic-size" => {
             style.contain_intrinsic_size = ContainIntrinsicSize::default();
+        }
+        "contain-intrinsic-width" | "--krui-contain-intrinsic-width" => {
+            style.contain_intrinsic_size.width = ContainIntrinsicAxis::None;
+        }
+        "contain-intrinsic-height" | "--krui-contain-intrinsic-height" => {
+            style.contain_intrinsic_size.height = ContainIntrinsicAxis::None;
         }
         _ => return false,
     }
@@ -85,65 +116,128 @@ pub(super) fn reset_paint_initial(prop: &str, style: &mut ComputedNodeStyle) -> 
             style.paint.radial_gradient = None;
             style.paint.conic_gradient = None;
         }
+        "background-size" => {
+            style.paint.bg_size_scale = None;
+            style.paint.bg_size_px_mask = 0;
+        }
+        "background-position" => style.paint.bg_position = None,
         "background" => {
             style.paint.background_color = Color::TRANSPARENT;
             style.paint.background_gradient = None;
             style.paint.radial_gradient = None;
             style.paint.conic_gradient = None;
+            style.paint.bg_size_scale = None;
+            style.paint.bg_size_px_mask = 0;
+            style.paint.bg_position = None;
         }
         "opacity" => style.paint.opacity = 1.0,
-        "border-width"
-        | "border-style"
-        | "border-color"
-        | "border"
-        | "border-radius"
-        | "border-top-left-radius"
-        | "border-top-right-radius"
-        | "border-bottom-right-radius"
-        | "border-bottom-left-radius"
-        | "border-top-color"
-        | "border-right-color"
-        | "border-bottom-color"
-        | "border-left-color"
-        | "border-top-width"
-        | "border-right-width"
-        | "border-bottom-width"
-        | "border-left-width" => reset_border_initial(prop, style),
-        "outline" | "outline-width" => style.paint.outline_width = 0.0,
-        "outline-offset" => style.paint.outline_offset = 0.0,
         "box-shadow" => {
             style.paint.box_shadow = None;
             style.paint.secondary_shadow = None;
             style.paint.shadow_stack = ShadowStack::EMPTY;
         }
-        "transform" => style.paint.transform_list = TransformListRef::Empty,
-        "translate" | "rotate" | "scale" | "transform-origin" => {
-            style.paint.standalone_transform = StandaloneTransform::IDENTITY;
+        "cursor" => {
+            style.paint.cursor = CursorStyle::Auto;
+            style.inherited.cursor = CursorStyle::Auto;
         }
+        "caret-color" => {
+            style.paint.caret_color = None;
+            style.paint.flags.set_caret_uses_current_color(false);
+            style.inherited.text.caret_color = None;
+            style.inherited.text.caret_uses_current_color = None;
+        }
+        "accent-color" => {
+            style.paint.accent_color = None;
+            style.paint.flags.set_author_accent_color(false);
+            style.inherited.text.accent_color = None;
+            style.inherited.text.author_accent_color = None;
+        }
+        "scrollbar-color" => {
+            style.paint.scrollbar_color = None;
+            style.inherited.text.scrollbar_color = None;
+        }
+        "appearance" | "-webkit-appearance" => style.paint.flags.set_appearance_none(false),
+        "user-select" | "-webkit-user-select" => style.paint.user_select = UserSelect::Auto,
+        "object-fit" => style.paint.object_fit = ObjectFit::Fill,
+        _ => return reset_transform_or_effect_initial(prop, style),
+    }
+    true
+}
+
+fn reset_transform_or_effect_initial(prop: &str, style: &mut ComputedNodeStyle) -> bool {
+    match prop {
+        "transform" => style.paint.transform_list = TransformListRef::Empty,
+        "translate" => {
+            style.paint.standalone_transform.translate_x =
+                krui_style::standalone_transform::TranslateAxis::ZERO;
+            style.paint.standalone_transform.translate_y =
+                krui_style::standalone_transform::TranslateAxis::ZERO;
+        }
+        "rotate" => style.paint.standalone_transform.rotate_deg = 0.0,
+        "scale" => {
+            style.paint.standalone_transform.scale_x = 1.0;
+            style.paint.standalone_transform.scale_y = 1.0;
+        }
+        "transform-origin" => {
+            style.paint.standalone_transform.origin_x = krui_style::origin_axis::OriginAxis::CENTER;
+            style.paint.standalone_transform.origin_y = krui_style::origin_axis::OriginAxis::CENTER;
+        }
+        "perspective" => style.paint.standalone_transform.perspective_px = None,
+        "perspective-origin" => {
+            style.paint.standalone_transform.perspective_origin_x =
+                krui_style::origin_axis::OriginAxis::CENTER;
+            style.paint.standalone_transform.perspective_origin_y =
+                krui_style::origin_axis::OriginAxis::CENTER;
+        }
+        "transform-style" => style.paint.standalone_transform.preserve_3d = false,
+        "backface-visibility" => style.paint.standalone_transform.backface_visible = true,
         "filter" => style.paint.filter = CssFilterEffect::IDENTITY,
-        "backdrop-filter" => style.paint.backdrop_blur_px = 0.0,
+        "backdrop-filter" | "-webkit-backdrop-filter" => style.paint.backdrop_blur_px = 0.0,
         "clip-path" => style.paint.clip_path = None,
         "transition" => {
             style.paint.transition = TransitionSpec::NONE;
             style.transition_lh = None;
         }
+        "transition-property"
+        | "transition-duration"
+        | "transition-timing-function"
+        | "transition-delay" => reset_transition_longhand(prop, style),
         "animation" => {
             style.paint.animations = AnimationListRef::Empty;
             style.animation_lh = None;
         }
-        "cursor" => {
-            style.paint.cursor = CursorStyle::Auto;
-            style.inherited.cursor = CursorStyle::Auto;
-        }
-        "user-select" | "-webkit-user-select" => style.paint.user_select = UserSelect::Auto,
-        "object-fit" => style.paint.object_fit = ObjectFit::Fill,
+        "animation-name"
+        | "animation-duration"
+        | "animation-timing-function"
+        | "animation-delay"
+        | "animation-iteration-count"
+        | "animation-direction"
+        | "animation-fill-mode"
+        | "animation-play-state" => reset_anim_longhand(prop, style),
         _ => return false,
     }
     true
 }
 
-pub(super) fn reset_text_initial(prop: &str, style: &mut ComputedNodeStyle) {
+pub(super) fn reset_text_initial(prop: &str, style: &mut ComputedNodeStyle) -> bool {
     match prop {
+        "font" => {
+            for sub in [
+                "font-size",
+                "font-weight",
+                "font-style",
+                "font-family",
+                "font-variation-settings",
+                "line-height",
+            ] {
+                let _ = reset_text_initial(sub, style);
+            }
+        }
+        "text-box" | "--krui-text-box" => {
+            style.text.text_box_trim = TextBoxTrim::None;
+            style.text.text_box_edge = TextBoxEdge::AUTO;
+            style.inherited.text.text_box_edge = None;
+        }
         "color" => {
             style.paint.text_color = Color::BLACK;
             style.inherited.color = None;
@@ -179,6 +273,13 @@ pub(super) fn reset_text_initial(prop: &str, style: &mut ComputedNodeStyle) {
             style.text.letter_spacing_px = 0.0;
             style.inherited.text.letter_spacing_px = None;
         }
+        _ => return reset_wrapping_text_initial(prop, style),
+    }
+    true
+}
+
+fn reset_wrapping_text_initial(prop: &str, style: &mut ComputedNodeStyle) -> bool {
+    match prop {
         "text-align" => {
             style.text.text_align = TextAlign::Left;
             style.text.text_align_origin = TextAlignOrigin::Default;
@@ -210,91 +311,46 @@ pub(super) fn reset_text_initial(prop: &str, style: &mut ComputedNodeStyle) {
         "visibility" => style.inherited.visibility_hidden = false,
         "pointer-events" => style.inherited.pointer_events_none = false,
         "content" => style.content = None,
-        _ => {}
+        _ => return false,
+    }
+    true
+}
+
+fn reset_transition_longhand(prop: &str, style: &mut ComputedNodeStyle) {
+    if let Some(lh) = style.transition_lh.as_deref_mut() {
+        match prop {
+            "transition-property" => lh.properties = None,
+            "transition-duration" => lh.durations_ms = None,
+            "transition-timing-function" => lh.curves = None,
+            "transition-delay" => lh.delays_ms = None,
+            _ => {}
+        }
+    }
+    if style
+        .transition_lh
+        .as_deref()
+        .is_none_or(|lh| !lh.is_any_set())
+    {
+        style.paint.transition = TransitionSpec::NONE;
     }
 }
 
-fn reset_border_initial(prop: &str, style: &mut ComputedNodeStyle) {
+fn reset_anim_longhand(prop: &str, style: &mut ComputedNodeStyle) {
+    if prop == "animation-name" {
+        style.paint.animations = AnimationListRef::Empty;
+    }
+    let Some(lh) = style.animation_lh.as_deref_mut() else {
+        return;
+    };
     match prop {
-        "border-width" => {
-            style.layout.border_width = 0.0;
-            style.layout.border_edges = None;
-            style.paint.set_raw_border_width(0.0);
-        }
-        "border-style" => {
-            let _ = style.paint.set_border_style_mask(0);
-            style.layout.border_style_mask = 0;
-        }
-        "border-color" => {
-            style.paint.border_color = Color::TRANSPARENT;
-            style.paint.border_side_colors = None;
-            style.border_color_explicit_mask = 0;
-        }
-        "border-top-color" => reset_side_color(0, style),
-        "border-right-color" => reset_side_color(1, style),
-        "border-bottom-color" => reset_side_color(2, style),
-        "border-left-color" => reset_side_color(3, style),
-        "border-top-width" => reset_side_width(0, style),
-        "border-right-width" => reset_side_width(1, style),
-        "border-bottom-width" => reset_side_width(2, style),
-        "border-left-width" => reset_side_width(3, style),
-        "border" => {
-            style.layout.border_width = 0.0;
-            style.layout.border_edges = None;
-            style.layout.border_style_mask = 0;
-            style.paint.raw_border_width = 0.0;
-            style.paint.border_width = 0.0;
-            style.paint.border_style_mask = 0;
-            style.paint.border_side_colors = None;
-            style.border_color_explicit_mask = 0;
-        }
-        "border-radius" => {
-            style.paint.border_radius = 0.0;
-            style.paint.corner_radii = CornerRadii::ZERO;
-            style.paint.corner_radii_pct_mask = 0;
-        }
-        "border-top-left-radius" => {
-            style.paint.corner_radii.top_left = 0.0;
-            style.paint.corner_radii_pct_mask &= !0x01;
-            style.paint.border_radius = style.paint.corner_radii.max_radius();
-        }
-        "border-top-right-radius" => {
-            style.paint.corner_radii.top_right = 0.0;
-            style.paint.corner_radii_pct_mask &= !0x02;
-            style.paint.border_radius = style.paint.corner_radii.max_radius();
-        }
-        "border-bottom-right-radius" => {
-            style.paint.corner_radii.bottom_right = 0.0;
-            style.paint.corner_radii_pct_mask &= !0x04;
-            style.paint.border_radius = style.paint.corner_radii.max_radius();
-        }
-        "border-bottom-left-radius" => {
-            style.paint.corner_radii.bottom_left = 0.0;
-            style.paint.corner_radii_pct_mask &= !0x08;
-            style.paint.border_radius = style.paint.corner_radii.max_radius();
-        }
+        "animation-name" => lh.names = None,
+        "animation-duration" => lh.durations_ms = None,
+        "animation-timing-function" => lh.curves = None,
+        "animation-delay" => lh.delays_ms = None,
+        "animation-iteration-count" => lh.iterations = None,
+        "animation-direction" => lh.directions = None,
+        "animation-fill-mode" => lh.fill_modes = None,
+        "animation-play-state" => lh.play_states = None,
         _ => {}
     }
-}
-
-fn reset_side_color(side: usize, style: &mut ComputedNodeStyle) {
-    style.border_color_explicit_mask &= !(1_u8 << side);
-    if let Some(mut sides) = style.paint.border_side_colors {
-        sides[side] = Color::TRANSPARENT;
-        style.paint.border_side_colors = Some(sides);
-    }
-}
-
-fn reset_side_width(side: usize, style: &mut ComputedNodeStyle) {
-    let mut edges = style.layout.raw_border_edges();
-    match side {
-        0 => edges.top = 0.0,
-        1 => edges.right = 0.0,
-        2 => edges.bottom = 0.0,
-        3 => edges.left = 0.0,
-        _ => {}
-    }
-    style.layout.border_edges = Some(edges);
-    style.layout.border_width = edges.top.max(edges.right).max(edges.bottom).max(edges.left);
-    let _ = style.paint.set_raw_border_width(style.layout.border_width);
 }

@@ -99,6 +99,24 @@ impl SharedProbeSlot {
     }
 }
 
+struct ProbeFinishGuard(Option<Arc<SharedProbeSlot>>);
+
+impl ProbeFinishGuard {
+    fn complete(mut self, result: Option<Arc<GpuContext>>) {
+        if let Some(slot) = self.0.take() {
+            slot.finish(result);
+        }
+    }
+}
+
+impl Drop for ProbeFinishGuard {
+    fn drop(&mut self) {
+        if let Some(slot) = self.0.take() {
+            slot.finish(None);
+        }
+    }
+}
+
 /// Manages lazy synchronous or non-blocking background `GpuContext` escalation for `AdaptiveRenderer`.
 pub(crate) struct HybridController {
     probe: Arc<SharedProbeSlot>,
@@ -164,8 +182,9 @@ impl HybridController {
             }
         };
         if should_run {
+            let guard = ProbeFinishGuard(Some(Arc::clone(&self.probe)));
             let res = GpuContext::try_new();
-            self.probe.finish(res.clone());
+            guard.complete(res.clone());
             return res;
         }
         let mut guard = self
@@ -207,10 +226,12 @@ impl HybridController {
         let spawned = std::thread::Builder::new()
             .name("krui-gpu-probe".to_string())
             .spawn(move || {
-                slot.finish(GpuContext::try_new());
+                let guard = ProbeFinishGuard(Some(slot));
+                guard.complete(GpuContext::try_new());
             });
         if spawned.is_err() {
-            self.probe.finish(GpuContext::try_new());
+            let guard = ProbeFinishGuard(Some(Arc::clone(&self.probe)));
+            guard.complete(GpuContext::try_new());
         }
     }
 

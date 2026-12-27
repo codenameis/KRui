@@ -174,6 +174,9 @@ pub(crate) fn mark_mutation_dirty(
             }
             if triggers(&deps.sibling_deps, kind) {
                 mark_next_siblings_dirty(dom, has_dirty_descendant, idx);
+                if deps.uses_reverse_structural() {
+                    mark_prev_siblings_dirty(dom, has_dirty_descendant, idx);
+                }
             }
             if deps.uses_has() && triggers(&deps.has_deps.arg_deps, kind) {
                 mark_has_anchors(dom, has_dirty_descendant, rules, idx);

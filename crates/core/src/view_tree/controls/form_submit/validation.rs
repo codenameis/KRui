@@ -18,7 +18,7 @@ pub(crate) fn try_reset_enclosing_form(
         return FormActionCallbacks::default();
     }
     let mut controls = Vec::new();
-    collect_form_controls(inner, form_id, &mut controls);
+    collect_form_controls(inner, form_id, true, &mut controls);
     let mut out = FormActionCallbacks {
         handled: true,
         ..FormActionCallbacks::default()
@@ -51,27 +51,24 @@ fn reset_single_control(inner: &mut ViewTreeInner, cid: NodeId, out: &mut FormAc
                 .control(cid)
                 .and_then(|c| c.initial_checked)
                 .unwrap_or(false);
-            let mut toggled = false;
-            let toggled_chk = if let Some(node) = inner.node_mut(cid) {
-                if node.is_checked() != init_chk {
+            let (toggled, text_changed) = if let Some(node) = inner.node_mut(cid) {
+                let toggled = node.is_checked() != init_chk;
+                if toggled {
                     node.set_checked(init_chk);
-                    toggled = true;
-                    true
-                } else {
-                    false
                 }
+                let text_changed =
+                    crate::view_tree::controls::forms::sync_checkbox_checked_text(node, init_chk);
+                (toggled, text_changed)
             } else {
-                false
+                (false, false)
             };
-            if toggled_chk {
-                crate::view_tree::sync::notify_selector_state_change(inner, cid);
-            }
             if toggled {
+                crate::view_tree::sync::notify_selector_state_change(inner, cid);
                 if let Some(cb) = inner.control(cid).and_then(|c| c.on_checked_change.clone()) {
                     out.checked_cbs.push((cb, init_chk));
                 }
             }
-            false
+            text_changed
         }
         SemanticRole::ComboBox => reset_combobox_node(inner, cid, out),
         _ => reset_text_node(inner, cid, role, out),
@@ -93,7 +90,7 @@ fn reset_combobox_node(
         let init_idx = ctrl
             .select_options
             .iter()
-            .position(|(_, _, sel)| *sel)
+            .rposition(|(_, _, sel)| *sel)
             .unwrap_or(0);
         let val = ctrl
             .select_options
@@ -142,8 +139,30 @@ fn reset_text_node(
                 String::new()
             }
         });
+    let mut cleared_ime = false;
+    if let Some(ed) = inner.dom.text_edit_mut(cid) {
+        if !ed.ime_state.preedit.is_empty()
+            || ed.ime_state.preedit_cursor.is_some()
+            || ed.ime_state.pending_blur_commit.is_some()
+        {
+            ed.ime_state.preedit.clear();
+            ed.ime_state.preedit_cursor = None;
+            ed.ime_state.pending_blur_commit = None;
+            cleared_ime = true;
+        }
+    }
+    if inner.interaction.ime_target() == Some(cid) {
+        inner.interaction.set_ime_target(None);
+        cleared_ime = true;
+    }
     if inner.node(cid).is_none_or(|n| n.text == init_txt) {
-        return false;
+        if cleared_ime {
+            if let Some(node) = inner.node_mut(cid) {
+                node.set_text_dirty(true);
+            }
+            inner.mark_dirty();
+        }
+        return cleared_ime;
     }
     let char_len = init_txt.chars().count();
     if let Some(node) = inner.node_mut(cid) {
@@ -221,7 +240,7 @@ pub(crate) fn sync_select_selected_option(inner: &mut ViewTreeInner, nid: NodeId
         let fb = ctrl
             .select_options
             .iter()
-            .position(|(_, _, sel)| *sel)
+            .rposition(|(_, _, sel)| *sel)
             .unwrap_or(0);
         let val = ctrl.select_options[fb].0.clone();
         if ctrl.initial_text.is_none() {

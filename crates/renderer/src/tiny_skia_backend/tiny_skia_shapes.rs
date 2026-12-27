@@ -72,6 +72,84 @@ impl StyledBoxSkiaArgs {
     }
 }
 
+fn finite_or(v: f32, fallback: f32) -> f32 {
+    if v.is_finite() {
+        v
+    } else {
+        fallback
+    }
+}
+
+fn shift_linear_endpoints(
+    p0: tiny_skia::Point,
+    p1: tiny_skia::Point,
+    shift: f32,
+    period: f32,
+) -> (tiny_skia::Point, tiny_skia::Point) {
+    let (dx, dy) = (p1.x - p0.x, p1.y - p0.y);
+    (
+        tiny_skia::Point::from_xy(p0.x + dx * shift, p0.y + dy * shift),
+        tiny_skia::Point::from_xy(p0.x + dx * (shift + period), p0.y + dy * (shift + period)),
+    )
+}
+
+fn resolve_linear_gradient_stops(
+    grad: LinearGradient,
+    opacity: f32,
+    p0: tiny_skia::Point,
+    p1: tiny_skia::Point,
+) -> (
+    tiny_skia::Point,
+    tiny_skia::Point,
+    Vec<tiny_skia::GradientStop>,
+) {
+    let mut stops = Vec::new();
+    if !grad.extra_stops.is_empty() {
+        let mut out_pts = (p0, p1);
+        grad.extra_stops.with_stops(|raw| {
+            let first_p = raw.first().map_or(0.0, |s| finite_or(s.position, 0.0));
+            let end_p = raw.last().map_or(1.0, |s| finite_or(s.position, 1.0));
+            let (shift, period) = if grad.repeating {
+                (first_p, (end_p - first_p).clamp(1e-4, 1.0))
+            } else {
+                (0.0, 1.0)
+            };
+            out_pts = shift_linear_endpoints(p0, p1, shift, period);
+            for s in raw {
+                let pos = finite_or(s.position, shift);
+                stops.push(tiny_skia::GradientStop::new(
+                    ((pos - shift) / period).clamp(0.0, 1.0),
+                    to_skia_color(s.color, opacity),
+                ));
+            }
+        });
+        return (out_pts.0, out_pts.1, stops);
+    }
+    let [r0, r1, r2] = grad.stop_positions;
+    let (s0, s1, s2) = (finite_or(r0, 0.0), finite_or(r1, 0.5), finite_or(r2, 1.0));
+    let (shift, period) = if grad.repeating {
+        (s0, (s2 - s0).clamp(1e-4, 1.0))
+    } else {
+        (0.0, 1.0)
+    };
+    let (np0, np1) = shift_linear_endpoints(p0, p1, shift, period);
+    stops.push(tiny_skia::GradientStop::new(
+        ((s0 - shift) / period).clamp(0.0, 1.0),
+        to_skia_color(grad.start_color, opacity),
+    ));
+    if let Some(col) = grad.mid_color {
+        stops.push(tiny_skia::GradientStop::new(
+            ((s1 - shift) / period).clamp(0.0, 1.0),
+            to_skia_color(col, opacity),
+        ));
+    }
+    stops.push(tiny_skia::GradientStop::new(
+        ((s2 - shift) / period).clamp(0.0, 1.0),
+        to_skia_color(grad.end_color, opacity),
+    ));
+    (np0, np1, stops)
+}
+
 pub(super) fn fill_gradient_skia(
     pixmap: &mut tiny_skia::Pixmap,
     path: &tiny_skia::Path,
@@ -89,44 +167,9 @@ pub(super) fn fill_gradient_skia(
     let (hw, hh) = (0.5 * rect.width, 0.5 * rect.height);
     let half_proj = (dx.abs() * hw + dy.abs() * hh).max(1e-3);
     let (cx, cy) = (rect.x + hw, rect.y + hh);
-    let p0 = tiny_skia::Point::from_xy(cx - dx * half_proj, cy - dy * half_proj);
-    let mut p1 = tiny_skia::Point::from_xy(cx + dx * half_proj, cy + dy * half_proj);
-    let mut stops = Vec::new();
-    if !grad.extra_stops.is_empty() {
-        grad.extra_stops.with_stops(|raw| {
-            let max_p = if grad.repeating {
-                raw.last().map_or(1.0, |s| s.position).clamp(1e-4, 1.0)
-            } else {
-                1.0
-            };
-            p1 = tiny_skia::Point::from_xy(
-                p0.x + (p1.x - p0.x) * max_p,
-                p0.y + (p1.y - p0.y) * max_p,
-            );
-            for s in raw {
-                stops.push(tiny_skia::GradientStop::new(
-                    (s.position / max_p).clamp(0.0, 1.0),
-                    to_skia_color(s.color, opacity),
-                ));
-            }
-        });
-    } else {
-        let [p0_s, p1_s, p2_s] = grad.stop_positions;
-        stops.push(tiny_skia::GradientStop::new(
-            p0_s.clamp(0.0, 1.0),
-            to_skia_color(grad.start_color, opacity),
-        ));
-        if let Some(col) = grad.mid_color {
-            stops.push(tiny_skia::GradientStop::new(
-                p1_s.clamp(0.0, 1.0),
-                to_skia_color(col, opacity),
-            ));
-        }
-        stops.push(tiny_skia::GradientStop::new(
-            p2_s.clamp(0.0, 1.0),
-            to_skia_color(grad.end_color, opacity),
-        ));
-    }
+    let raw_p0 = tiny_skia::Point::from_xy(cx - dx * half_proj, cy - dy * half_proj);
+    let raw_p1 = tiny_skia::Point::from_xy(cx + dx * half_proj, cy + dy * half_proj);
+    let (p0, p1, stops) = resolve_linear_gradient_stops(grad, opacity, raw_p0, raw_p1);
     let spread = if grad.repeating {
         tiny_skia::SpreadMode::Repeat
     } else {
@@ -224,62 +267,178 @@ fn try_fill_sharp_rect_skia(
     true
 }
 
-pub(super) fn paint_styled_box_surfaces_skia(
+fn has_stacked_gradients_skia(a: &StyledBoxSkiaArgs) -> bool {
+    usize::from(a.background_gradient.is_some())
+        + usize::from(a.radial_gradient.is_some())
+        + usize::from(a.conic_gradient.is_some())
+        >= 2
+}
+
+fn paint_box_surface_group_skia(
     pixmap: &mut tiny_skia::Pixmap,
-    mask: Option<&tiny_skia::Mask>,
+    outer_path: &tiny_skia::Path,
     a: &StyledBoxSkiaArgs,
+    ctx: SkiaPaintCtx<'_>,
 ) {
-    let skia_tx = to_skia_transform(a.scaled_transform);
-    if !try_fill_sharp_rect_skia(pixmap, mask, a, skia_tx) {
-        let Some(outer_path) = build_skia_round_rect_4(
-            a.rect.x,
-            a.rect.y,
-            a.rect.width,
-            a.rect.height,
-            a.corner_radii,
-        ) else {
-            return;
-        };
-        if a.background_color.a > 0 {
-            fill_skia_path(
-                pixmap,
-                &outer_path,
-                a.background_color,
-                a.opacity,
-                skia_tx,
-                mask,
-            );
-        }
-        let ctx = SkiaPaintCtx {
-            opacity: a.opacity,
-            tx: skia_tx,
-            mask,
-        };
-        if let Some(grad) = a.background_gradient {
-            fill_gradient_skia(pixmap, &outer_path, a.rect, grad, ctx);
-        }
-        if let Some(rg) = a.radial_gradient {
-            super::tiny_skia_radial::fill_radial_gradient_skia(
-                pixmap,
-                &outer_path,
-                a.rect,
-                rg,
-                ctx,
-            );
-        }
-        if let Some(cg) = a.conic_gradient {
-            super::tiny_skia_conic::fill_conic_gradient_skia(pixmap, &outer_path, a.rect, cg, ctx);
-        }
+    if a.background_color.a > 0 {
+        fill_skia_path(
+            pixmap,
+            outer_path,
+            a.background_color,
+            ctx.opacity,
+            ctx.tx,
+            ctx.mask,
+        );
+    }
+    if let Some(grad) = a.background_gradient {
+        fill_gradient_skia(pixmap, outer_path, a.rect, grad, ctx);
+    }
+    if let Some(rg) = a.radial_gradient {
+        super::tiny_skia_radial::fill_radial_gradient_skia(pixmap, outer_path, a.rect, rg, ctx);
+    }
+    if let Some(cg) = a.conic_gradient {
+        super::tiny_skia_conic::fill_conic_gradient_skia(pixmap, outer_path, a.rect, cg, ctx);
     }
     if a.border_width > 0.0 && a.border_color.a > 0 {
         fill_inset_border_skia(
             pixmap,
             (a.rect, a.corner_radii, a.border_width),
             a.border_color,
-            (a.opacity, skia_tx, mask),
+            (ctx.opacity, ctx.tx, ctx.mask),
         );
     }
 }
 
-mod canvas_dispatch;
-pub(super) use self::canvas_dispatch::render_canvas_cmd_skia;
+fn render_inset_shadow_if_any(
+    pixmap: &mut tiny_skia::Pixmap,
+    shadow_cache: &mut super::tiny_skia_shadow_cache::ShadowPatchCache,
+    a: &StyledBoxSkiaArgs,
+    (opacity, scaled_transform, mask): (f32, Affine2, Option<&tiny_skia::Mask>),
+) {
+    if let Some(sh) = a.box_shadow.filter(|s| s.inset) {
+        let ctx = super::tiny_skia_prim::SkiaBoxEffectCtx {
+            rect: a.rect,
+            scaled_transform,
+            opacity,
+            border_width: a.border_width.max(0.0),
+            corner_radii: a.corner_radii,
+            mask,
+        };
+        super::tiny_skia_effects::render_box_shadow_skia(pixmap, shadow_cache, &ctx, sh);
+    }
+}
+
+fn try_paint_stacked_gradient_group_skia(
+    pixmap: &mut tiny_skia::Pixmap,
+    outer_path: &tiny_skia::Path,
+    mask: Option<&tiny_skia::Mask>,
+    shadow_cache: &mut super::tiny_skia_shadow_cache::ShadowPatchCache,
+    a: &StyledBoxSkiaArgs,
+    skia_tx: tiny_skia::Transform,
+) -> bool {
+    if !(a.opacity < 0.999 && has_stacked_gradients_skia(a)) {
+        return false;
+    }
+    let vp = (pixmap.width(), pixmap.height());
+    let bounds = crate::damage_expand::transform_padded_bounds_px(
+        a.rect,
+        0.0,
+        a.scaled_transform,
+        2.0,
+        vp,
+        1.0,
+    );
+    if bounds.is_empty() {
+        return false;
+    }
+    let Some(mut scratch) = tiny_skia::Pixmap::new(bounds.width, bounds.height) else {
+        return false;
+    };
+    let shifted_tx = skia_tx.post_translate(-(bounds.x as f32), -(bounds.y as f32));
+    paint_box_surface_group_skia(
+        &mut scratch,
+        outer_path,
+        a,
+        SkiaPaintCtx {
+            opacity: 1.0,
+            tx: shifted_tx,
+            mask: None,
+        },
+    );
+    let shifted_aff = Affine2 {
+        tx: a.scaled_transform.tx - bounds.x as f32,
+        ty: a.scaled_transform.ty - bounds.y as f32,
+        ..a.scaled_transform
+    };
+    render_inset_shadow_if_any(&mut scratch, shadow_cache, a, (1.0, shifted_aff, None));
+    let paint = tiny_skia::PixmapPaint {
+        opacity: a.opacity,
+        blend_mode: tiny_skia::BlendMode::SourceOver,
+        quality: tiny_skia::FilterQuality::Nearest,
+    };
+    pixmap.draw_pixmap(
+        bounds.x as i32,
+        bounds.y as i32,
+        scratch.as_ref(),
+        &paint,
+        tiny_skia::Transform::identity(),
+        mask,
+    );
+    true
+}
+
+pub(super) fn paint_styled_box_surfaces_skia(
+    pixmap: &mut tiny_skia::Pixmap,
+    mask: Option<&tiny_skia::Mask>,
+    shadow_cache: &mut super::tiny_skia_shadow_cache::ShadowPatchCache,
+    a: &StyledBoxSkiaArgs,
+) {
+    let skia_tx = to_skia_transform(a.scaled_transform);
+    if try_fill_sharp_rect_skia(pixmap, mask, a, skia_tx) {
+        if a.border_width > 0.0 && a.border_color.a > 0 {
+            fill_inset_border_skia(
+                pixmap,
+                (a.rect, a.corner_radii, a.border_width),
+                a.border_color,
+                (a.opacity, skia_tx, mask),
+            );
+        }
+        render_inset_shadow_if_any(
+            pixmap,
+            shadow_cache,
+            a,
+            (a.opacity, a.scaled_transform, mask),
+        );
+        return;
+    }
+    let Some(outer_path) = build_skia_round_rect_4(
+        a.rect.x,
+        a.rect.y,
+        a.rect.width,
+        a.rect.height,
+        a.corner_radii,
+    ) else {
+        return;
+    };
+    if try_paint_stacked_gradient_group_skia(pixmap, &outer_path, mask, shadow_cache, a, skia_tx) {
+        return;
+    }
+    paint_box_surface_group_skia(
+        pixmap,
+        &outer_path,
+        a,
+        SkiaPaintCtx {
+            opacity: a.opacity,
+            tx: skia_tx,
+            mask,
+        },
+    );
+    render_inset_shadow_if_any(
+        pixmap,
+        shadow_cache,
+        a,
+        (a.opacity, a.scaled_transform, mask),
+    );
+}
+
+pub(super) mod canvas_dispatch;

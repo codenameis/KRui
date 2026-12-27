@@ -1,16 +1,23 @@
 //! Platform-agnostic 2D vector drawing commands and `CanvasContext2D` recorded for
 //! `<canvas>` elements, compiled `<svg>` icons, and vector form controls.
 
-pub use crate::canvas_2d_batch::{
-    BatchMarker, BatchRect, BatchSegment, CanvasMarkerShape, CanvasStrokePaint,
-};
-use crate::canvas_2d_paint::{rect_to_path_segments, scale_color_alpha, CanvasState};
+mod batch;
+mod commands;
+mod dash;
+mod draw;
+mod draw_batch;
+mod paint;
+mod primitives;
 
-pub use crate::canvas_2d_commands::{
-    CanvasCommand, CanvasFillRule, CanvasLineCap, CanvasLineJoin, CanvasRedrawMode, PathSegment,
-    Size,
+pub use self::batch::{
+    apply_color_alpha, BatchMarker, BatchRect, BatchSegment, CanvasMarkerShape, CanvasStrokePaint,
 };
-pub use crate::canvas_2d_paint::{CanvasGradient, CanvasGradientStop, CanvasTextAlign};
+pub use self::commands::CanvasCommand;
+use self::paint::{rect_to_path_segments, scale_color_alpha, CanvasState};
+pub use self::paint::{CanvasGradient, CanvasGradientStop, CanvasTextAlign};
+pub use self::primitives::{
+    CanvasFillRule, CanvasLineCap, CanvasLineJoin, CanvasRedrawMode, PathSegment, Size,
+};
 use krui_style::{Affine2, Color};
 use std::rc::Rc;
 

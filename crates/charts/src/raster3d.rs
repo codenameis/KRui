@@ -40,6 +40,23 @@ pub(crate) struct TriShadeOpts<'a> {
     pub(crate) flat_rgb: Option<[u8; 3]>,
 }
 
+/// Computes the invalidation key tying a rasterized 3D pick buffer to scene revision, camera, and viewport.
+pub(crate) fn raster_state_key(
+    scene_rev: u64,
+    cam: &crate::chart3d_model::Camera3d,
+    size: Size,
+) -> (u64, [u32; 3], [u32; 2]) {
+    (
+        scene_rev,
+        [
+            cam.yaw_deg.to_bits(),
+            cam.pitch_deg.to_bits(),
+            cam.distance.to_bits(),
+        ],
+        [size.width.to_bits(), size.height.to_bits()],
+    )
+}
+
 /// Reusable 4× MSAA RGBA8 + depth + pick-ID buffer sized proportionally to stage pixels.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RasterBuffer3d {
@@ -47,6 +64,7 @@ pub(crate) struct RasterBuffer3d {
     pub(crate) height: u32,
     pub(crate) scale_x: f32,
     pub(crate) scale_y: f32,
+    pub(crate) state_key: Option<(u64, [u32; 3], [u32; 2])>,
     pub(super) sample_rgba: Vec<u8>,
     pub(super) sample_depth: Vec<f32>,
     pub(super) sample_mask: Vec<u8>,
@@ -83,6 +101,7 @@ impl RasterBuffer3d {
         self.sample_mask.fill(0);
         self.pick_id.fill(0);
         self.rgba.fill(0);
+        self.state_key = None;
         self.resolved = false;
     }
 
@@ -120,6 +139,11 @@ impl RasterBuffer3d {
                 return Some(prev.clone());
             }
         }
+        if let Some(prev) = self.cached_image.as_mut() {
+            if prev.try_reuse_rgba8(self.width, self.height, &self.rgba) {
+                return Some(prev.clone());
+            }
+        }
         let fresh = DecodedImage::from_rgba8(self.width, self.height, self.rgba.clone()).ok()?;
         self.cached_image = Some(fresh.clone());
         Some(fresh)
@@ -127,7 +151,7 @@ impl RasterBuffer3d {
 
     /// Looks up front-most pick ID (`0 = background`) under logical cursor coordinates.
     pub(crate) fn pick_at_logical(&self, cursor: [f32; 2]) -> u32 {
-        if self.width == 0 || self.height == 0 {
+        if self.width == 0 || self.height == 0 || !cursor[0].is_finite() || !cursor[1].is_finite() {
             return 0;
         }
         let cx = (cursor[0] * self.scale_x).round() as i32;
@@ -255,4 +279,30 @@ fn resolve_four_samples(samples: &[u8], mask: u8) -> [u8; 4] {
         linear_to_srgb(b_sum * inv_a),
         (avg_a * 255.0).round().clamp(0.0, 255.0) as u8,
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn resolve_decoded_image_reuses_unique_arc_buffer_and_advances_id() {
+        let mut buf = RasterBuffer3d::default();
+        buf.prepare(Size {
+            width: 32.0,
+            height: 32.0,
+        });
+        buf.rgba.fill(10);
+        let first = buf.resolve_decoded_image().expect("first image");
+        let first_id = first.id;
+        let first_ptr = Arc::as_ptr(&first.rgba8) as *const u8;
+        drop(first);
+
+        buf.rgba.fill(200);
+        let second = buf.resolve_decoded_image().expect("reused image");
+        assert_ne!(second.id, first_id);
+        assert_eq!(Arc::as_ptr(&second.rgba8) as *const u8, first_ptr);
+        assert_eq!(second.rgba8[0], 200);
+    }
 }

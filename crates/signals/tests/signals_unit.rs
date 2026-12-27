@@ -222,7 +222,7 @@ fn analytical_spring_converges_for_120hz_and_extreme_5s_lag_spike_all_regimes() 
 }
 
 #[test]
-fn frame_clock_shake_and_scope_disposal_return_all_counts_to_baseline() {
+fn frame_clock_spring_and_scope_disposal_return_all_counts_to_baseline() {
     reset_reactive_runtime();
     let mut clock = FrameClock::new();
     let root_sig = Signal::new(10_i32);
@@ -231,9 +231,6 @@ fn frame_clock_shake_and_scope_disposal_return_all_counts_to_baseline() {
     let scope = Scope::new();
     let (scoped_sig, run_count) = scope.run(|| {
         let s = Signal::new(100_i32);
-        let (shake_tx, trigger) = clock.shake(12.0, 20.0, 0.25);
-        trigger.set(true);
-        let _ = shake_tx.get();
         let _sp = clock.spring_to(0.0, Signal::new(10.0), 180.0, 20.0);
         let comp = Computed::new(move || root_sig.get() + s.get());
         let runs = Rc::new(Cell::new(0));
@@ -247,7 +244,7 @@ fn frame_clock_shake_and_scope_disposal_return_all_counts_to_baseline() {
     });
 
     assert_eq!(run_count.get(), 1);
-    assert!(clock.active_callback_count() >= 2);
+    assert!(clock.active_callback_count() >= 1);
     let _ = clock.tick(0.05);
 
     scope.dispose();
@@ -530,19 +527,6 @@ fn deferred_effect_coalesces_dirty_notifications_and_disposes_cleanly() {
     sig_a.set(99);
     assert_eq!(dirty_hits.get(), 10);
     assert_eq!(debug_stats(), baseline);
-}
-
-#[test]
-fn frame_clock_shake_nan_and_negative_duration_do_not_spin() {
-    reset_reactive_runtime();
-    let mut clock = FrameClock::new();
-    let (tx, trigger) = clock.shake(f32::NAN, f32::INFINITY, -5.0);
-    trigger.set(true);
-    assert!(clock.has_active_animations());
-    let _ = clock.tick(1.0 / 60.0);
-    let val = tx.get_untracked();
-    assert!(val.translate_x.is_finite() && val.translate_y.is_finite());
-    assert!(!clock.has_active_animations());
 }
 
 struct NoCloneDebugDisplay(i32);

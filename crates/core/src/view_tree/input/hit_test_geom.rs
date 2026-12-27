@@ -218,7 +218,14 @@ fn apply_node_world_rect(
 
 fn sync_scroll_container_bounds(inner: &mut ViewTreeInner, node_id: NodeId) {
     let max_scroll_x = compute_max_scroll_x(inner, node_id);
-    let max_scroll_y = compute_max_scroll_y(inner, node_id);
+    let ime_pad = if crate::view_tree::insets::focused_input_nearest_scroll_ancestor(inner)
+        == Some(node_id)
+    {
+        inner.style.viewport_insets().ime_bottom
+    } else {
+        0.0
+    };
+    let max_scroll_y = compute_max_scroll_y(inner, node_id) + ime_pad;
     let sc = inner.ensure_scroll(node_id);
     sc.cached_max_scroll_x = max_scroll_x;
     sc.cached_max_scroll_y = max_scroll_y;
@@ -298,7 +305,7 @@ fn finish_subtree_bounds_and_flags(
     world: LayoutRect,
     geom_changed: bool,
 ) {
-    use crate::view_tree::dom::dom_components::NodeFlags;
+    use crate::view_tree::dom::node::NodeFlags;
     let open_popover = inner.dom.open_popovers().contains(&node_id);
     let (fixed_or_tl, unbounded, any_dirty, final_bounds) = {
         let Some(parent) = inner.node(node_id) else {
@@ -366,12 +373,17 @@ pub(crate) fn refresh_node_visual_bounds_upward(inner: &mut ViewTreeInner, node_
         .map(|n| n.children.clone())
         .unwrap_or_default();
     let mut bounds_opt = compute_own_visual_bounds(disp, world, &paint);
-    if !clips {
-        for cid in child_ids {
-            let cb = inner.subtree_visual_bounds(cid);
-            if cb.width > 0.0 || cb.height > 0.0 || cb.x != 0.0 || cb.y != 0.0 {
-                union_rect_opt(&mut bounds_opt, cb);
-            }
+    for cid in child_ids {
+        if clips
+            && !inner
+                .node(cid)
+                .is_some_and(|c| c.has_fixed_or_top_layer_descendant())
+        {
+            continue;
+        }
+        let cb = inner.subtree_visual_bounds(cid);
+        if cb.width > 0.0 || cb.height > 0.0 || cb.x != 0.0 || cb.y != 0.0 {
+            union_rect_opt(&mut bounds_opt, cb);
         }
     }
     let next_bounds = bounds_opt.unwrap_or(LayoutRect {
@@ -381,6 +393,9 @@ pub(crate) fn refresh_node_visual_bounds_upward(inner: &mut ViewTreeInner, node_
         height: 0.0,
     });
     inner.set_subtree_visual_bounds(node_id, next_bounds);
+    let grow_escapes_clip = inner
+        .node(node_id)
+        .is_some_and(|n| n.has_fixed_or_top_layer_descendant());
     let mut grow = next_bounds;
     while let Some(pid) = cur_parent {
         let Some((parent_clips, next_parent)) = inner
@@ -389,7 +404,7 @@ pub(crate) fn refresh_node_visual_bounds_upward(inner: &mut ViewTreeInner, node_
         else {
             break;
         };
-        if parent_clips {
+        if parent_clips && !grow_escapes_clip {
             break;
         }
         let pb = inner.subtree_visual_bounds(pid);

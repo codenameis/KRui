@@ -190,6 +190,7 @@ impl ChartController {
         let legend = self
             .spec
             .with_untracked(|sp| self.theme.with_untracked(|t| build_legend_items(sp, t)));
+        self.last_hover_key.with_untracked(|c| c.set(None));
         self.legend_items.set(legend);
     }
 
@@ -202,6 +203,7 @@ impl ChartController {
     pub fn apply_chart_theme(&self, next: ChartTheme) {
         self.theme.set(next);
         let legend = self.spec.with_untracked(|sp| build_legend_items(sp, &next));
+        self.last_hover_key.with_untracked(|c| c.set(None));
         self.legend_items.set(legend);
     }
 

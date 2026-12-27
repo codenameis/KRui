@@ -26,7 +26,7 @@ impl RendererBackend for WgpuRenderer {
 
     fn render_scene(&mut self, scene: &PaintScene) -> FrameRenderStats {
         let max_dim = self.limits.max_viewport_dimension.max(1);
-        let scale = scene.scale_factor.clamp(1.0, 4.0);
+        let scale = crate::radii::sanitize_scale(scene.scale_factor);
         let vw = ((scene.width as f32 * scale).round() as u32).clamp(1, max_dim);
         let vh = ((scene.height as f32 * scale).round() as u32).clamp(1, max_dim);
         let exact_size = scene_uses_backdrop_blur(&scene.primitives)
@@ -78,7 +78,10 @@ impl RendererBackend for WgpuRenderer {
     }
 
     fn framebuffer_rgba(&mut self) -> Option<&[u8]> {
-        self.readback_framebuffer()
+        let timeout = self
+            .readback_timeout
+            .min(super::INTERACTIVE_READBACK_TIMEOUT);
+        self.try_readback_framebuffer_with_timeout(timeout).ok()
     }
 
     fn finish_gpu_work(&mut self) {

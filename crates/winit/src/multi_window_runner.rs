@@ -101,8 +101,18 @@ impl MultiWindowRunner {
         let logical = phys.to_logical::<u32>(scale);
         session.width = logical.width.max(1);
         session.height = logical.height.max(1);
+        let theme_scheme = win.theme().map(crate::frame_pacing::map_winit_theme);
+        let (lw, lh) = (session.width as f32, session.height as f32);
+        let tree = &mut session.tree;
+        session.reactive_session.enter(|| {
+            if let Some(scheme) = theme_scheme {
+                tree.set_system_color_scheme(scheme);
+            }
+            let _ = tree.sync_viewport_and_media(lw, lh);
+        });
         let arc_win = Arc::new(win);
         let win_id = arc_win.id();
+        let monitor_interval = crate::frame_pacing::active_monitor_interval(Some(&arc_win));
         let a11y_adapter =
             accesskit_winit::Adapter::with_event_loop_proxy(&arc_win, self.proxy.clone());
         arc_win.set_visible(true);
@@ -139,6 +149,8 @@ impl MultiWindowRunner {
                 pacing_mode,
                 resize_coalescer: ResizeCoalescer::new(now),
                 deferred_redraw_at: None,
+                monitor_interval,
+                a11y_state: crate::multi_window::A11ySyncState::Pending,
             },
         );
     }

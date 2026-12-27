@@ -68,18 +68,44 @@ pub struct EngineUiHost {
     config: EngineHostConfig,
 }
 
+fn sanitize_scale_factor(scale_factor: f32) -> f32 {
+    if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor.clamp(1.0, 4.0)
+    } else {
+        1.0
+    }
+}
+
+fn sanitize_dt_secs(dt_secs: f32) -> f32 {
+    if dt_secs.is_finite() && dt_secs >= 0.0 {
+        dt_secs
+    } else {
+        0.0
+    }
+}
+
 impl EngineUiHost {
     /// Initializes an engine UI host wired to an external [`tokio::runtime::Handle`] (`ExternalHandle`)
     /// with `DamageTrackingMode::DirtyFlagOnly` and a pre-reserved ping-pong `PaintScenePool`.
     pub fn new_with_tokio_handle(
         mut tree: ViewTree,
         tokio_handle: tokio::runtime::Handle,
-        config: EngineHostConfig,
+        mut config: EngineHostConfig,
     ) -> Self {
+        config.width = config.width.max(1);
+        config.height = config.height.max(1);
+        config.scale_factor = sanitize_scale_factor(config.scale_factor);
         if init_async_runtime_mode(AsyncRuntimeMode::ExternalHandle(tokio_handle)).is_err() {
             // Global async runtime mode was already initialized by the embedding process.
         }
         tree.set_scale_factor(config.scale_factor);
+        let logical_w = ((config.width as f32) / config.scale_factor)
+            .round()
+            .max(1.0);
+        let logical_h = ((config.height as f32) / config.scale_factor)
+            .round()
+            .max(1.0);
+        let _ = tree.sync_viewport_and_media(logical_w, logical_h);
         tree.set_damage_tracking_mode(DamageTrackingMode::DirtyFlagOnly);
         tree.apply_root_profile_attrs(RootProfileAttrs {
             tier: TierProfile::FullGpu,
@@ -151,12 +177,8 @@ impl EngineUiHost {
     pub fn set_viewport(&mut self, width: u32, height: u32, scale_factor: f32) {
         self.config.width = width.max(1);
         self.config.height = height.max(1);
-        self.config.scale_factor = scale_factor.clamp(1.0, 4.0);
-        let scale = if self.config.scale_factor.is_finite() && self.config.scale_factor > 0.0 {
-            self.config.scale_factor
-        } else {
-            1.0
-        };
+        let scale = sanitize_scale_factor(scale_factor);
+        self.config.scale_factor = scale;
         let logical_w = ((self.config.width as f32) / scale).round().max(1.0);
         let logical_h = ((self.config.height as f32) / scale).round().max(1.0);
         self.tree.set_scale_factor(scale);
@@ -165,17 +187,27 @@ impl EngineUiHost {
 
     /// Injects pointer press/move/release events from the game engine's input system.
     pub fn inject_pointer_down(&mut self, x: f32, y: f32) -> bool {
+        if !x.is_finite() || !y.is_finite() {
+            return false;
+        }
         self.tree.dispatch_pointer_down(x, y)
     }
 
     /// Injects pointer move events from the game engine's input system.
     pub fn inject_pointer_move(&mut self, x: f32, y: f32) -> bool {
+        if !x.is_finite() || !y.is_finite() {
+            return false;
+        }
         self.tree.dispatch_pointer_move(x, y)
     }
 
     /// Injects pointer release events from the game engine's input system.
     pub fn inject_pointer_up(&mut self, x: f32, y: f32) -> bool {
-        let moved = self.tree.dispatch_pointer_move(x, y);
+        let moved = if x.is_finite() && y.is_finite() {
+            self.tree.dispatch_pointer_move(x, y)
+        } else {
+            false
+        };
         let released = self.tree.dispatch_pointer_up();
         moved || released
     }
@@ -194,13 +226,10 @@ impl EngineUiHost {
     /// ping-pong back buffer in-place (preserving `Vec` capacity) and publishes the front snapshot.
     pub fn tick(&mut self, dt_secs: f32) -> (&PaintScene, bool) {
         let _ = krui_signals::poll_async_tasks();
-        self.clock.tick(dt_secs);
-        let _ = self.tree.tick_transitions(dt_secs);
-        let scale = if self.config.scale_factor.is_finite() && self.config.scale_factor > 0.0 {
-            self.config.scale_factor
-        } else {
-            1.0
-        };
+        let dt = sanitize_dt_secs(dt_secs);
+        self.clock.tick(dt);
+        let _ = self.tree.tick_transitions(dt);
+        let scale = sanitize_scale_factor(self.config.scale_factor);
         let logical_w = ((self.config.width as f32) / scale).round().max(1.0) as u32;
         let logical_h = ((self.config.height as f32) / scale).round().max(1.0) as u32;
         let _ = self
@@ -344,5 +373,41 @@ mod tests {
             std::thread::yield_now();
         }
         assert_eq!(sig.get(), 42);
+    }
+
+    #[test]
+    fn engine_host_sanitizes_non_finite_scale_and_dt() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let cfg = EngineHostConfig {
+            width: 800,
+            height: 600,
+            scale_factor: f32::NAN,
+            ..EngineHostConfig::default()
+        };
+        let mut host =
+            EngineUiHost::new_with_tokio_handle(ViewTree::new(), rt.handle().clone(), cfg);
+        assert_eq!(host.config.scale_factor, 1.0);
+        host.set_viewport(800, 600, f32::INFINITY);
+        assert_eq!(host.config.scale_factor, 1.0);
+        let (scene, _) = host.tick(f32::NAN);
+        assert_eq!((scene.width, scene.height), (800, 600));
+        assert!(scene.scale_factor.is_finite());
+        let (scene2, _) = host.tick(f32::INFINITY);
+        assert_eq!((scene2.width, scene2.height), (800, 600));
+        assert!(!host.inject_pointer_down(f32::NAN, 10.0));
+        assert!(!host.inject_pointer_move(10.0, f32::INFINITY));
+
+        let zero_cfg = EngineHostConfig {
+            width: 0,
+            height: 0,
+            ..EngineHostConfig::default()
+        };
+        let zero_host =
+            EngineUiHost::new_with_tokio_handle(ViewTree::new(), rt.handle().clone(), zero_cfg);
+        assert_eq!((zero_host.config.width, zero_host.config.height), (1, 1));
     }
 }

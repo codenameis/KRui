@@ -87,7 +87,7 @@ pub enum ObjectFit {
 }
 
 /// Controls whether the user can drag-select text on an element (`user-select: auto | none | text | all`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum UserSelect {
     /// Default element-dependent selection behavior.
     #[default]
@@ -101,7 +101,7 @@ pub enum UserSelect {
 }
 
 /// Compact 1-byte bitfield holding independent CSS paint boolean flags.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PaintFlags(u8);
 
 impl PaintFlags {
@@ -196,10 +196,6 @@ pub struct PaintStyle {
     pub border_radius: f32,
     /// Per-corner radii `[top_left, top_right, bottom_right, bottom_left]` in logical pixels.
     pub corner_radii: CornerRadii,
-    /// Legacy unused bottom indicator width (`0.0`; `border-bottom` uses standard per-side borders).
-    pub border_bottom_width: f32,
-    /// Legacy unused bottom indicator color.
-    pub border_bottom_color: Color,
     /// Optional paint-state per-side bottom border width override (`:focus` / `:disabled`).
     pub border_bottom_override: Option<f32>,
     /// Optional per-side border colors `[top, right, bottom, left]`.
@@ -280,8 +276,6 @@ impl Default for PaintStyle {
             bg_size_px_mask: 0,
             border_radius: 0.0,
             corner_radii: CornerRadii::ZERO,
-            border_bottom_width: 0.0,
-            border_bottom_color: Color::TRANSPARENT,
             border_bottom_override: None,
             border_side_colors: None,
             outline_width: 0.0,

@@ -54,15 +54,20 @@ impl ViewTree {
     pub fn dispatch_key_down(&mut self, key: &str) -> bool {
         let cb = {
             let inner = self.inner.borrow();
+            let modal = crate::view_tree::semantics::active_modal_dialog(&inner);
             let focused_nid = inner
                 .a11y_engine
                 .focused_id()
-                .and_then(|id| NodeId::try_from(id).ok());
+                .and_then(|id| NodeId::try_from(id).ok())
+                .filter(|&nid| {
+                    modal.is_none()
+                        || crate::view_tree::semantics::is_node_within_active_modal(&inner, nid)
+                });
             focused_nid
                 .filter(|&nid| inner.node(nid).is_some_and(|n| !n.is_disabled()))
                 .and_then(|nid| inner.listeners(nid)?.on_keydown.clone())
                 .or_else(|| {
-                    let rid = *inner.dom.roots().first()?;
+                    let rid = modal.or_else(|| inner.dom.roots().first().copied())?;
                     inner
                         .node(rid)
                         .filter(|n| !n.is_disabled())
@@ -113,6 +118,7 @@ impl ViewTree {
         if self.has_active_ime_preedit() {
             return false;
         }
+        self.flush_stale_blur_commit_if_focus_moved();
         let (focused_nid, is_multiline, multiline_cb, is_input_focused, change_cb) =
             prepare_enter_action(&mut self.inner.borrow_mut());
         if is_multiline {
@@ -162,7 +168,9 @@ impl ViewTree {
         mods: Mods,
         repeat: bool,
     ) -> KeyAction {
-        let is_password = self.focused_input_kind() == Some(crate::InputKind::Password);
+        let is_password = self
+            .with_focused_node(|n| Some(n.is_secret() || n.role == SemanticRole::PasswordInput))
+            .unwrap_or(false);
         if !is_password && self.has_active_ime_preedit() {
             return KeyAction::None;
         }
@@ -173,32 +181,57 @@ impl ViewTree {
         if matches!(key_info, KeyInfo::Escape) && self.exit_pointer_lock() {
             return KeyAction::None;
         }
-        let is_arrow_consuming_control = self
+        let (is_text_input, is_arrow_control) = self
             .with_focused_node(|n| {
-                Some(
-                    !n.is_disabled()
-                        && (n.role.is_text_editable()
-                            || matches!(
-                                n.role,
-                                SemanticRole::RadioButton
-                                    | SemanticRole::Slider
-                                    | SemanticRole::ComboBox
-                            )),
-                )
+                if n.is_disabled() {
+                    return Some((false, false));
+                }
+                let is_text = n.role.is_text_editable();
+                let is_arrow = matches!(
+                    n.role,
+                    SemanticRole::RadioButton | SemanticRole::Slider | SemanticRole::ComboBox
+                );
+                Some((is_text, is_arrow))
             })
-            .unwrap_or(false);
+            .unwrap_or((false, false));
+        if is_arrow_control && !is_text_input && !mods.is_shortcut_ctrl() && !mods.shift() {
+            if let Some(action) = arrow_control_key_action(key_info) {
+                return action;
+            }
+        }
+        let focused_ime_enabled = {
+            let inner = self.inner.borrow();
+            inner
+                .a11y_engine
+                .focused_id()
+                .and_then(|ak| NodeId::try_from(ak).ok())
+                .and_then(|nid| inner.text_edit(nid))
+                .is_some_and(|e| e.ime_state.enabled)
+        };
         let ime = if !is_password && self.has_active_ime_preedit() {
             crate::view_tree::ImeFocusMode::Composing
-        } else if !is_password && self.focused_ime_state().map(|s| s.enabled).unwrap_or(false) {
+        } else if !is_password && focused_ime_enabled {
             crate::view_tree::ImeFocusMode::EnabledIdle
         } else {
             crate::view_tree::ImeFocusMode::Disabled
         };
         let focus_state = FocusState {
-            is_input_focused: is_arrow_consuming_control,
+            is_input_focused: is_text_input,
             ime,
         };
         route_key_with_repeat(key_info, mods, &focus_state, repeat)
+    }
+}
+
+fn arrow_control_key_action(key_info: &KeyInfo) -> Option<KeyAction> {
+    match key_info {
+        KeyInfo::ArrowLeft => Some(KeyAction::CursorLeft),
+        KeyInfo::ArrowRight => Some(KeyAction::CursorRight),
+        KeyInfo::ArrowUp => Some(KeyAction::CursorUp),
+        KeyInfo::ArrowDown => Some(KeyAction::CursorDown),
+        KeyInfo::Home => Some(KeyAction::CursorHome),
+        KeyInfo::End => Some(KeyAction::CursorEnd),
+        _ => None,
     }
 }
 
@@ -233,8 +266,8 @@ fn prepare_enter_action(inner: &mut ViewTreeInner) -> EnterActionPrep {
         inner.mark_dirty();
         return (Some(id), true, pair, false, None);
     }
-    let is_inp = role.is_single_line_input();
-    let cb = if is_inp && !is_disabled {
+    let is_inp = role.is_single_line_input() && !is_disabled;
+    let cb = if is_inp {
         let changed = inner.dom.text_edit_mut(id).is_some_and(|ed| {
             if cur_text != ed.committed_value_on_focus {
                 ed.committed_value_on_focus = cur_text.clone();

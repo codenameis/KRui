@@ -1,11 +1,11 @@
 //! Flexbox, alignment, gap, and quad/two-axis edge shorthand helpers for `prop_layout`.
 
-use super::grid::split_top_level_ws;
 use super::keywords::{parse_align, parse_align_opt, parse_justify};
 use crate::calc_expr::{
     parse_dim_value, parse_length_px, parse_number_expr, CalcEvalCtx, CssDimValue,
 };
 use crate::computed_style::ComputedNodeStyle;
+use crate::css_split::split_top_level_ws;
 use krui_style::FlexDirection;
 
 pub(super) fn apply_flex_gap_prop(
@@ -167,85 +167,75 @@ fn apply_gap_shorthand(v: &str, ctx: CalcEvalCtx, style: &mut ComputedNodeStyle)
     }
 }
 
+fn parse_flex_pair(a: &str, b: &str, ctx: CalcEvalCtx) -> Option<(f32, f32, CssDimValue)> {
+    let pos_num = |s: &str| parse_number_expr(s, ctx).filter(|n| *n >= 0.0);
+    if let Some(grow) = pos_num(a) {
+        if let Some(shrink) = pos_num(b) {
+            return Some((grow, shrink, CssDimValue::Percent(0.0)));
+        }
+        return parse_dim_value(b, ctx).map(|basis| (grow, 1.0, basis));
+    }
+    Some((pos_num(b)?, 1.0, parse_dim_value(a, ctx)?))
+}
+
+fn parse_flex_triple(
+    a: &str,
+    b: &str,
+    c: &str,
+    ctx: CalcEvalCtx,
+) -> Option<(f32, f32, CssDimValue)> {
+    let pos_num = |s: &str| parse_number_expr(s, ctx).filter(|n| *n >= 0.0);
+    if let (Some(g), Some(s), Some(basis)) = (pos_num(a), pos_num(b), parse_dim_value(c, ctx)) {
+        return Some((g, s, basis));
+    }
+    Some((pos_num(b)?, pos_num(c)?, parse_dim_value(a, ctx)?))
+}
+
 fn parse_flex_shorthand(v: &str, ctx: CalcEvalCtx, style: &mut ComputedNodeStyle) -> bool {
+    let set_flex = |st: &mut ComputedNodeStyle, g, s, basis| {
+        st.layout.flex_grow = g;
+        st.layout.flex_shrink = s;
+        st.deferred_mut().flex_basis = basis;
+        true
+    };
     match v.to_ascii_lowercase().as_str() {
-        "none" => {
-            style.layout.flex_grow = 0.0;
-            style.layout.flex_shrink = 0.0;
-            style.deferred_mut().flex_basis = CssDimValue::Auto;
-            return true;
-        }
-        "auto" => {
-            style.layout.flex_grow = 1.0;
-            style.layout.flex_shrink = 1.0;
-            style.deferred_mut().flex_basis = CssDimValue::Auto;
-            return true;
-        }
-        "initial" => {
-            style.layout.flex_grow = 0.0;
-            style.layout.flex_shrink = 1.0;
-            style.deferred_mut().flex_basis = CssDimValue::Auto;
-            return true;
-        }
+        "none" => return set_flex(style, 0.0, 0.0, CssDimValue::Auto),
+        "auto" => return set_flex(style, 1.0, 1.0, CssDimValue::Auto),
+        "initial" => return set_flex(style, 0.0, 1.0, CssDimValue::Auto),
         _ => {}
     }
     let toks = split_top_level_ws(v);
-    match toks.as_slice() {
-        [t] => {
-            if let Some(grow) = parse_number_expr(t, ctx).filter(|n| *n >= 0.0) {
-                style.layout.flex_grow = grow;
-                style.layout.flex_shrink = 1.0;
-                style.deferred_mut().flex_basis = CssDimValue::Percent(0.0);
-                return true;
-            }
-            if let Some(basis) = parse_dim_value(t, ctx) {
-                style.layout.flex_grow = 1.0;
-                style.layout.flex_shrink = 1.0;
-                style.deferred_mut().flex_basis = basis;
-                return true;
-            }
-            false
-        }
-        [a, b] => {
-            let Some(grow) = parse_number_expr(a, ctx).filter(|n| *n >= 0.0) else {
-                return false;
-            };
-            if let Some(shrink) = parse_number_expr(b, ctx).filter(|n| *n >= 0.0) {
-                style.layout.flex_grow = grow;
-                style.layout.flex_shrink = shrink;
-                style.deferred_mut().flex_basis = CssDimValue::Percent(0.0);
-                true
-            } else if let Some(basis) = parse_dim_value(b, ctx) {
-                style.layout.flex_grow = grow;
-                style.layout.flex_shrink = 1.0;
-                style.deferred_mut().flex_basis = basis;
-                true
-            } else {
-                false
-            }
-        }
-        [a, b, c] => {
-            let (Some(g), Some(s), Some(basis)) = (
-                parse_number_expr(a, ctx).filter(|n| *n >= 0.0),
-                parse_number_expr(b, ctx).filter(|n| *n >= 0.0),
-                parse_dim_value(c, ctx),
-            ) else {
-                return false;
-            };
-            style.layout.flex_grow = g;
-            style.layout.flex_shrink = s;
-            style.deferred_mut().flex_basis = basis;
-            true
-        }
-        _ => false,
+    let parsed = match toks.as_slice() {
+        [t] => parse_number_expr(t, ctx)
+            .filter(|n| *n >= 0.0)
+            .map(|grow| (grow, 1.0, CssDimValue::Percent(0.0)))
+            .or_else(|| parse_dim_value(t, ctx).map(|basis| (1.0, 1.0, basis))),
+        [a, b] => parse_flex_pair(a, b, ctx),
+        [a, b, c] => parse_flex_triple(a, b, c, ctx),
+        _ => None,
+    };
+    parsed.is_some_and(|(g, s, basis)| set_flex(style, g, s, basis))
+}
+
+pub(super) fn parse_padding_dim(tok: &str, ctx: CalcEvalCtx) -> Option<CssDimValue> {
+    match parse_dim_value(tok, ctx)? {
+        CssDimValue::Px(v) if v.is_finite() && v >= 0.0 => Some(CssDimValue::Px(v)),
+        CssDimValue::Percent(v) if v.is_finite() && v >= 0.0 => Some(CssDimValue::Percent(v)),
+        CssDimValue::Calc(e) => Some(CssDimValue::Calc(e)),
+        _ => None,
     }
 }
 
-pub(super) fn apply_quad_dims(raw: &str, ctx: CalcEvalCtx, dst: &mut [CssDimValue; 4]) -> bool {
+pub(super) fn apply_quad_dims_with(
+    raw: &str,
+    ctx: CalcEvalCtx,
+    dst: &mut [CssDimValue; 4],
+    parse_dim: fn(&str, CalcEvalCtx) -> Option<CssDimValue>,
+) -> bool {
     let toks = split_top_level_ws(raw.trim());
     let mut vals = Vec::with_capacity(toks.len());
     for t in toks {
-        let Some(d) = parse_dim_value(t, ctx) else {
+        let Some(d) = parse_dim(t, ctx) else {
             return false;
         };
         vals.push(d);
@@ -277,21 +267,22 @@ pub(super) enum LogicalAxis {
     Block,
 }
 
-pub(super) fn apply_two_axis_dims(
+pub(super) fn apply_two_axis_dims_with(
     raw: &str,
     ctx: CalcEvalCtx,
     dst: &mut [CssDimValue; 4],
     axis: LogicalAxis,
+    parse_dim: fn(&str, CalcEvalCtx) -> Option<CssDimValue>,
 ) -> bool {
     let toks = split_top_level_ws(raw.trim());
     let (a, b) = match toks.as_slice() {
         [one] => {
-            let Some(d) = parse_dim_value(one, ctx) else {
+            let Some(d) = parse_dim(one, ctx) else {
                 return false;
             };
             (d.clone(), d)
         }
-        [s, e] => match (parse_dim_value(s, ctx), parse_dim_value(e, ctx)) {
+        [s, e] => match (parse_dim(s, ctx), parse_dim(e, ctx)) {
             (Some(da), Some(db)) => (da, db),
             _ => return false,
         },

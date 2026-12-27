@@ -71,7 +71,7 @@ impl CssEngine {
         } else {
             self.dom.append_child(p_idx, c_idx, &self.atoms);
         }
-        if old_parent.is_some() && (is_insert || old_parent != Some(p_idx)) {
+        if old_parent.is_some() {
             self.mark_detached_neighbors(old_parent, old_prev, old_next);
         }
         self.restyle
@@ -91,6 +91,14 @@ impl CssEngine {
         self.restyle.ensure_capacity(self.dom.slots.len());
         for (old_p, old_prev, old_next) in report.detached_from {
             self.mark_detached_neighbors(old_p, old_prev, old_next);
+        }
+        for ex_idx in report.detached_old {
+            self.restyle.clear_slot(ex_idx);
+            crate::restyle::mark_subtree_dirty(
+                &mut self.dom,
+                &mut self.restyle.has_dirty_descendant,
+                ex_idx,
+            );
         }
         for c_idx in report.linked {
             crate::restyle::mark_subtree_dirty(
@@ -144,6 +152,17 @@ impl CssEngine {
             }
         }
         if let Some(p) = parent_opt {
+            let neighbor_moved = prev_sib
+                .is_some_and(|s| self.dom.slots[s as usize].parent() != Some(p))
+                || next_sib.is_some_and(|s| self.dom.slots[s as usize].parent() != Some(p));
+            if neighbor_moved && (deps.uses_siblings() || deps.has_deps.uses_sibling_combinator()) {
+                let mut ch = self.dom.slots[p as usize].first_child();
+                while let Some(c_idx) = ch {
+                    let next = self.dom.slots[c_idx as usize].next_sibling();
+                    crate::restyle::mark_subtree_dirty(&mut self.dom, has_dirty, c_idx);
+                    ch = next;
+                }
+            }
             if deps.uses_empty() && self.dom.slots[p as usize].first_child().is_none() {
                 mark_single_node_dirty(&mut self.dom, has_dirty, p);
                 if deps.sibling_deps.tracks_empty() {

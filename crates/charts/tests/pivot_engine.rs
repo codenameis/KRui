@@ -166,7 +166,7 @@ fn pivot_transpose_drilldown_filter_sort_normalize_and_views() {
     assert!(ctrl
         .chart
         .dataset
-        .with_untracked(|d| matches!(d.series.first(), Some(SeriesData::Pie(_)))));
+        .with_untracked(|d| matches!(d.series().first(), Some(SeriesData::Pie(_)))));
 }
 
 #[test]

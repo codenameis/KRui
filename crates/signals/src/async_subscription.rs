@@ -195,6 +195,7 @@ fn start_subscription_driver<T: MaybeSend + 'static>(
                     });
                 }
             }
+            drop(tx);
             drop(_alive_guard);
             if !sched_bg.swap(true, Ordering::SeqCst) {
                 let sched_ui = Arc::clone(&sched_bg);
@@ -205,7 +206,10 @@ fn start_subscription_driver<T: MaybeSend + 'static>(
                 });
             }
         }),
-        Err(_) => return Rc::new(|| {}),
+        Err(_) => {
+            alive_bg.store(false, Ordering::Release);
+            return Rc::new(|| {});
+        }
     };
     slot.install_abort(0, join.abort_handle());
 
@@ -268,14 +272,16 @@ fn drain_tokio_subscription<T: 'static>(
         drain_scheduled.store(false, Ordering::SeqCst);
         return;
     };
-    drain_scheduled.store(false, Ordering::SeqCst);
     let Some(mut state) = ui_rc.borrow_mut().take() else {
+        drain_scheduled.store(false, Ordering::SeqCst);
         return;
     };
     let (disconnected, hit_cap) = drain_tokio_batch(&mut state, slot, owner_scope);
     if !disconnected && !slot.is_disposed() && is_scope_alive(owner_scope) {
         *ui_rc.borrow_mut() = Some(state);
-        if hit_cap && !drain_scheduled.swap(true, Ordering::SeqCst) {
+        drain_scheduled.store(false, Ordering::SeqCst);
+        let has_more = hit_cap || ui_rc.borrow().as_ref().is_some_and(|s| !s.rx.is_empty());
+        if has_more && !drain_scheduled.swap(true, Ordering::SeqCst) {
             let sched_ui = Arc::clone(drain_scheduled);
             let slot_ui = slot.clone();
             let alive_ui = Arc::clone(alive);
@@ -286,6 +292,7 @@ fn drain_tokio_subscription<T: 'static>(
     } else {
         state.rx.close();
         alive.store(false, Ordering::Release);
+        drain_scheduled.store(false, Ordering::SeqCst);
     }
 }
 

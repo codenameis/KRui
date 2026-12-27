@@ -4,7 +4,7 @@ use crate::arena::{
     RuntimeId, ScopeId, ScopedAsyncPoller, ScopedDtCallback, LOCAL_GEN_MASK, SESSION_TAG_SHIFT,
 };
 use crate::runtime::ReactiveRuntime;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Weak;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -56,23 +56,35 @@ pub(crate) fn wake_global_fallback_waker() {
 
 pub(crate) type UiTask = Box<dyn FnOnce() + Send>;
 
+struct WakerChannel {
+    waker: Option<Arc<dyn UiWaker>>,
+    ui_tasks: VecDeque<UiTask>,
+}
+
 pub(crate) struct SessionWakerState {
     pub(crate) runtime_id: RuntimeId,
-    pub(crate) waker: RwLock<Option<Arc<dyn UiWaker>>>,
-    pub(crate) ui_tasks: Mutex<VecDeque<UiTask>>,
+    channel: Mutex<WakerChannel>,
 }
 
 impl SessionWakerState {
     fn new(runtime_id: RuntimeId) -> Self {
         Self {
             runtime_id,
-            waker: RwLock::new(None),
-            ui_tasks: Mutex::new(VecDeque::new()),
+            channel: Mutex::new(WakerChannel {
+                waker: None,
+                ui_tasks: VecDeque::new(),
+            }),
         }
     }
 
+    fn lock_channel(&self) -> std::sync::MutexGuard<'_, WakerChannel> {
+        self.channel
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub(crate) fn try_wake(&self) -> bool {
-        let waker_opt = self.waker.read().ok().and_then(|guard| guard.clone());
+        let waker_opt = self.lock_channel().waker.clone();
         if let Some(waker) = waker_opt {
             waker.wake();
             return true;
@@ -85,34 +97,41 @@ impl SessionWakerState {
     }
 
     pub(crate) fn post_task(&self, task: UiTask) {
-        if let Ok(mut q) = self.ui_tasks.lock() {
-            q.push_back(task);
+        let waker_opt = {
+            let mut ch = self.lock_channel();
+            ch.ui_tasks.push_back(task);
+            ch.waker.clone()
+        };
+        if let Some(waker) = waker_opt {
+            waker.wake();
         }
-        self.wake();
     }
 
     pub(crate) fn set_waker(&self, next: Option<Arc<dyn UiWaker>>) {
-        let has_pending = next.is_some() && self.task_len() > 0;
-        if let Ok(mut guard) = self.waker.write() {
-            *guard = next;
-        }
-        if has_pending {
-            self.wake();
+        let wake_now = {
+            let mut ch = self.lock_channel();
+            ch.waker = next.clone();
+            if ch.ui_tasks.is_empty() {
+                None
+            } else {
+                next
+            }
+        };
+        if let Some(waker) = wake_now {
+            waker.wake();
         }
     }
 
     fn task_len(&self) -> usize {
-        self.ui_tasks.lock().map_or(0, |q| q.len())
+        self.lock_channel().ui_tasks.len()
     }
 
     fn pop_task(&self) -> Option<UiTask> {
-        self.ui_tasks.lock().ok()?.pop_front()
+        self.lock_channel().ui_tasks.pop_front()
     }
 
     fn clear_tasks(&self) {
-        if let Ok(mut q) = self.ui_tasks.lock() {
-            q.clear();
-        }
+        self.lock_channel().ui_tasks.clear();
     }
 }
 
@@ -209,7 +228,13 @@ pub(crate) fn allocate_fallback_gen_for_runtime(runtime_id: RuntimeId) -> Option
                 .fallback_by_runtime
                 .get(&runtime_id)
                 .and_then(|gens| gens.first().copied())
-                .and_then(|first_gen| tbl.fallback_owners.get(&first_gen).cloned())?;
+                .and_then(|first_gen| tbl.fallback_owners.get(&first_gen).cloned())
+                .or_else(|| {
+                    tbl.slots.iter().find_map(|slot| {
+                        let up = slot.weak.upgrade()?;
+                        (up.id == runtime_id).then(|| slot.weak.clone())
+                    })
+                })?;
             tbl.record_fallback_owner(runtime_id, gen, weak);
             Some(gen)
         })
@@ -224,33 +249,32 @@ pub(crate) struct ReactiveSessionInner {
     pub(crate) async_pollers: RefCell<Vec<ScopedAsyncPoller>>,
     pub(crate) frame_callbacks: RefCell<Vec<ScopedDtCallback>>,
     pub(crate) pending_disposals: RefCell<Vec<ScopeId>>,
+    pub(crate) pending_effect_disposals: RefCell<Vec<crate::arena::SubscriberId>>,
+    pub(crate) reset_epoch: Cell<u64>,
     pub(crate) waker_state: Arc<SessionWakerState>,
 }
 
 impl Drop for ReactiveSessionInner {
     fn drop(&mut self) {
         self.waker_state.clear_tasks();
-        let max_local = self
+        let (max_local, in_fallback) = self
             .runtime
             .try_borrow()
-            .map(|rt| rt.max_local_gen)
-            .unwrap_or(1);
-        if let Some(slot_idx) = self.tag_slot_index {
-            if THREAD_SESSIONS
-                .try_with(|table| {
-                    if let Ok(mut tbl) = table.try_borrow_mut() {
-                        if let Some(slot) = tbl.slots.get_mut(slot_idx) {
-                            slot.min_local_gen = max_local.saturating_add(1).min(LOCAL_GEN_MASK);
-                        }
-                    }
-                })
-                .is_err()
-            {
-                // [Domain Why]: TLS table is already torn down during thread exit.
-            }
-        } else if THREAD_SESSIONS
+            .map(|rt| (rt.max_local_gen, rt.runtime_tag_bits == 0))
+            .unwrap_or((1, false));
+        if THREAD_SESSIONS
             .try_with(|table| {
                 if let Ok(mut tbl) = table.try_borrow_mut() {
+                    if let Some(slot_idx) = self.tag_slot_index {
+                        if let Some(slot) = tbl.slots.get_mut(slot_idx) {
+                            let next_min = if in_fallback {
+                                LOCAL_GEN_MASK
+                            } else {
+                                max_local.saturating_add(1).min(LOCAL_GEN_MASK)
+                            };
+                            slot.min_local_gen = slot.min_local_gen.max(next_min);
+                        }
+                    }
                     tbl.release_fallback_runtime(self.id);
                 }
             })
@@ -263,7 +287,10 @@ impl Drop for ReactiveSessionInner {
 
 mod session;
 pub use self::session::{current_runtime_id, current_wake_handle, ReactiveSession};
-pub(crate) use self::session::{flush_deferred_scope_disposals, flush_session_disposals};
+pub(crate) use self::session::{
+    flush_deferred_scope_disposals, flush_session_disposals, live_async_poller_count,
+    poll_active_session_tasks,
+};
 
 thread_local! {
     static THREAD_SESSIONS: RefCell<ThreadSessionTable> = RefCell::new(ThreadSessionTable::default());
@@ -355,76 +382,81 @@ pub(crate) fn register_session_async_poller(poll: impl Fn() -> (bool, bool) + 's
     });
 }
 
-pub(crate) fn poll_active_session_tasks() -> bool {
-    let sess = active_session();
-    let mut any_active = sess.drain_ui_tasks();
-    let taken = {
-        let mut list = std::mem::take(&mut *sess.inner.async_pollers.borrow_mut());
-        list.retain(|entry| crate::is_scope_alive(entry.scope_id));
-        list
-    };
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    struct PollerRestoreGuard<'a> {
-        sess: &'a ReactiveSession,
-        remaining: std::vec::IntoIter<ScopedAsyncPoller>,
-        survivors: Vec<ScopedAsyncPoller>,
-    }
-    impl Drop for PollerRestoreGuard<'_> {
-        fn drop(&mut self) {
-            if let Ok(mut list) = self.sess.inner.async_pollers.try_borrow_mut() {
-                let newly_registered = std::mem::take(&mut *list);
-                self.survivors.extend(
-                    self.remaining
-                        .by_ref()
-                        .filter(|entry| crate::is_scope_alive(entry.scope_id)),
-                );
-                self.survivors.extend(
-                    newly_registered
-                        .into_iter()
-                        .filter(|entry| crate::is_scope_alive(entry.scope_id)),
-                );
-                *list = std::mem::take(&mut self.survivors);
-            }
+    struct CountingWaker(AtomicUsize);
+    impl UiWaker for CountingWaker {
+        fn wake(&self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
         }
     }
 
-    let cap = taken.len();
-    let mut guard = PollerRestoreGuard {
-        sess: &sess,
-        remaining: taken.into_iter(),
-        survivors: Vec::with_capacity(cap),
-    };
-    loop {
-        let Some(entry) = guard.remaining.next() else {
-            break;
-        };
-        if !crate::is_scope_alive(entry.scope_id) {
-            continue;
-        }
-        let (keep, active) = crate::Scope::from_id(entry.scope_id).run(&entry.poll);
-        if active {
-            any_active = true;
-        }
-        if keep && crate::is_scope_alive(entry.scope_id) {
-            guard.survivors.push(entry);
-        }
+    #[test]
+    fn set_waker_wakes_immediately_when_tasks_were_queued_first() {
+        let state = SessionWakerState::new(RuntimeId(99));
+        state.post_task(Box::new(|| {}));
+        let waker = Arc::new(CountingWaker(AtomicUsize::new(0)));
+        state.set_waker(Some(waker.clone()));
+        assert_eq!(waker.0.load(Ordering::Relaxed), 1);
     }
-    drop(guard);
-    flush_deferred_scope_disposals();
-    any_active
-}
 
-pub(crate) fn live_async_poller_count() -> usize {
-    let sess = active_session();
-    let count = if let Ok(mut list) = sess.inner.async_pollers.try_borrow_mut() {
-        list.retain(|entry| crate::is_scope_alive(entry.scope_id));
-        list.len()
-    } else if let Ok(list) = sess.inner.async_pollers.try_borrow() {
-        list.iter()
-            .filter(|e| crate::is_scope_alive(e.scope_id))
-            .count()
-    } else {
-        0
-    };
-    count
+    #[test]
+    fn live_async_poller_count_is_read_only_on_dead_scopes() {
+        let sess = ReactiveSession::new();
+        sess.enter(|| {
+            let scope = crate::Scope::new();
+            scope.run(|| crate::register_async_poller(|| true));
+            assert_eq!(live_async_poller_count(), 1);
+            scope.dispose();
+            assert_eq!(live_async_poller_count(), 0);
+            assert_eq!(
+                sess.inner.async_pollers.borrow().len(),
+                1,
+                "read-only count query must not mutate async_pollers"
+            );
+        });
+    }
+
+    #[test]
+    fn effect_dispose_queues_when_runtime_borrowed_and_flushes_after() {
+        let sess = ReactiveSession::new();
+        sess.enter(|| {
+            let eff = crate::Effect::new(|| {});
+            let rt_guard = sess.inner.runtime.borrow();
+            eff.dispose();
+            assert_eq!(sess.inner.pending_effect_disposals.borrow().len(), 1);
+            drop(rt_guard);
+            flush_session_disposals(&sess);
+            assert!(sess.inner.pending_effect_disposals.borrow().is_empty());
+        });
+    }
+
+    #[test]
+    fn saturated_tagged_session_reset_drop_prevents_aba_and_releases_fallback() {
+        let sess = ReactiveSession::new();
+        let sess_id = sess.id();
+        let slot_idx = sess.inner.tag_slot_index.expect("tagged slot");
+        let stale_scope = sess.enter(crate::Scope::new);
+        sess.inner.runtime.borrow_mut().max_local_gen = LOCAL_GEN_MASK;
+        sess.reset();
+        assert_eq!(sess.inner.runtime.borrow().runtime_tag_bits, 0);
+        drop(sess);
+
+        THREAD_SESSIONS.with(|table| {
+            let tbl = table.borrow();
+            assert!(!tbl.fallback_by_runtime.contains_key(&sess_id));
+            assert_eq!(tbl.slots[slot_idx].min_local_gen, LOCAL_GEN_MASK);
+        });
+
+        let sess2 = ReactiveSession::new();
+        assert_ne!(sess2.inner.tag_slot_index, Some(slot_idx));
+        sess2.enter(|| {
+            let live = crate::Scope::new();
+            stale_scope.dispose();
+            assert!(crate::is_scope_alive(live.id()));
+        });
+    }
 }

@@ -7,7 +7,7 @@ use crate::RasterizedGlyph;
 use krui_style::{FontFamilyStack, TextAlign, TextDirection, WhiteSpaceMode};
 
 #[derive(Clone, Copy)]
-pub(super) struct LineEllipsisSpec {
+pub(super) struct LineEllipsisSpec<'a> {
     pub(super) line_idx: usize,
     pub(super) max_lines: usize,
     pub(super) runs_count: usize,
@@ -16,6 +16,9 @@ pub(super) struct LineEllipsisSpec {
     pub(super) scale: f32,
     pub(super) default_family: FontFamilyStack,
     pub(super) deferred: bool,
+    pub(super) is_rtl: bool,
+    pub(super) line_origin_x: f32,
+    pub(super) glyph_advances: &'a [(f32, f32)],
 }
 
 #[derive(Clone, Copy)]
@@ -28,10 +31,13 @@ struct EllipsisShapeSpec {
 }
 
 #[derive(Clone, Copy)]
-struct EllipsisTruncateSpec {
+struct EllipsisTruncateSpec<'a> {
     shape: EllipsisShapeSpec,
     avail_w: f32,
     line_glyph_start: usize,
+    is_rtl: bool,
+    line_origin_x: f32,
+    glyph_advances: &'a [(f32, f32)],
 }
 
 /// Applies single-line `text-overflow: ellipsis` or final-line `line-clamp` ellipsis if triggered.
@@ -39,7 +45,7 @@ pub(super) fn maybe_apply_line_ellipsis(
     ctx: &mut FontContext,
     spans: &[SanitizedRichSpan],
     cfg: LineLayoutConfig,
-    spec: LineEllipsisSpec,
+    spec: LineEllipsisSpec<'_>,
     out: &mut ShapedRunsOutput,
 ) {
     let (line_w, end_c) = out
@@ -67,6 +73,9 @@ pub(super) fn maybe_apply_line_ellipsis(
                 shape,
                 avail_w: cfg.clamp_width.unwrap_or(line_w),
                 line_glyph_start: spec.glyph_start,
+                is_rtl: spec.is_rtl,
+                line_origin_x: spec.line_origin_x,
+                glyph_advances: spec.glyph_advances,
             },
             &mut out.glyphs,
         );
@@ -81,65 +90,44 @@ fn truncate_line_and_append_ellipsis(
     ctx: &mut FontContext,
     spans: &[SanitizedRichSpan],
     cfg: LineLayoutConfig,
-    req: EllipsisTruncateSpec,
+    req: EllipsisTruncateSpec<'_>,
     glyphs: &mut Vec<RasterizedGlyph>,
 ) -> f32 {
     let (ellip_w, mut ellip_glyphs) = shape_ellipsis_glyphs(ctx, spans, cfg, req.shape);
     let budget = (req.avail_w - ellip_w).max(0.0);
-    let slice = &mut glyphs[req.line_glyph_start..];
-    let min_x = slice
-        .iter()
-        .map(|g| g.x)
-        .filter(|x| x.is_finite())
-        .fold(f32::INFINITY, f32::min);
-    if min_x.is_finite() && min_x != 0.0 {
-        for g in slice.iter_mut() {
-            g.x -= min_x;
+    let origin = if req.line_origin_x.is_finite() {
+        req.line_origin_x
+    } else {
+        0.0
+    };
+    if origin != 0.0 {
+        for g in &mut glyphs[req.line_glyph_start..] {
+            g.x -= origin;
         }
     }
-    let is_rtl = cfg.direction == TextDirection::Rtl;
+    let adv_spans = compute_adv_spans(
+        &glyphs[req.line_glyph_start..],
+        origin,
+        req.glyph_advances,
+        req.shape.scale,
+    );
+    let is_rtl = req.is_rtl;
     let new_w = if is_rtl {
-        let max_r = slice
-            .iter()
-            .map(|g| g.x + (g.width as f32) / req.shape.scale)
-            .fold(0.0_f32, f32::max);
-        let cutoff = (max_r - budget).max(0.0);
-        let mut kept: Vec<RasterizedGlyph> = slice
-            .iter()
-            .filter(|g| g.x >= cutoff - 0.5)
-            .cloned()
-            .collect();
-        let shift = ellip_w - kept.iter().map(|g| g.x).fold(f32::INFINITY, f32::min);
-        let shift = if shift.is_finite() { shift } else { ellip_w };
-        for g in &mut kept {
-            g.x += shift;
-        }
-        glyphs.truncate(req.line_glyph_start);
-        glyphs.append(&mut ellip_glyphs);
-        let end_x = kept
-            .iter()
-            .map(|g| g.x + (g.width as f32) / req.shape.scale)
-            .fold(ellip_w, f32::max);
-        glyphs.extend(kept);
-        end_x.max(0.0)
+        truncate_rtl_slice(
+            &adv_spans,
+            budget,
+            ellip_w,
+            req.line_glyph_start,
+            (&mut ellip_glyphs, glyphs),
+        )
     } else {
-        let mut keep_count = 0_usize;
-        let mut prefix_end_x = 0.0_f32;
-        for g in slice.iter() {
-            let right = g.x + (g.width as f32) / req.shape.scale;
-            if right <= budget + 0.5 {
-                keep_count += 1;
-                prefix_end_x = prefix_end_x.max(right);
-            } else {
-                break;
-            }
-        }
-        glyphs.truncate(req.line_glyph_start + keep_count);
-        for mut eg in ellip_glyphs.drain(..) {
-            eg.x += prefix_end_x;
-            glyphs.push(eg);
-        }
-        (prefix_end_x + ellip_w).max(0.0)
+        truncate_ltr_slice(
+            &adv_spans,
+            budget,
+            ellip_w,
+            req.line_glyph_start,
+            (&mut ellip_glyphs, glyphs),
+        )
     };
     let align_dx = match cfg.align {
         TextAlign::Left if is_rtl => (req.avail_w - new_w).max(0.0),
@@ -153,6 +141,82 @@ fn truncate_line_and_append_ellipsis(
         }
     }
     new_w
+}
+
+fn compute_adv_spans(
+    slice: &[RasterizedGlyph],
+    origin: f32,
+    glyph_advances: &[(f32, f32)],
+    scale: f32,
+) -> Vec<(f32, f32)> {
+    slice
+        .iter()
+        .enumerate()
+        .map(|(i, g)| {
+            glyph_advances.get(i).map_or_else(
+                || (g.x, g.x + (g.width as f32) / scale),
+                |&(l, r)| (l - origin, r - origin),
+            )
+        })
+        .collect()
+}
+
+fn truncate_rtl_slice(
+    adv_spans: &[(f32, f32)],
+    budget: f32,
+    ellip_w: f32,
+    start: usize,
+    (ellip_glyphs, glyphs): (&mut Vec<RasterizedGlyph>, &mut Vec<RasterizedGlyph>),
+) -> f32 {
+    let max_r = adv_spans.iter().map(|&(_, r)| r).fold(0.0_f32, f32::max);
+    let cutoff = (max_r - budget).max(0.0);
+    let mut kept = Vec::new();
+    let mut min_l = f32::INFINITY;
+    for (g, &(l, r)) in glyphs[start..].iter().zip(adv_spans.iter()) {
+        if l >= cutoff - 0.5 {
+            min_l = min_l.min(l);
+            kept.push((g.clone(), r));
+        }
+    }
+    let shift = if min_l.is_finite() {
+        ellip_w - min_l
+    } else {
+        ellip_w
+    };
+    glyphs.truncate(start);
+    glyphs.append(ellip_glyphs);
+    let mut end_x = ellip_w;
+    for (mut g, r) in kept {
+        g.x += shift;
+        end_x = end_x.max(r + shift);
+        glyphs.push(g);
+    }
+    end_x.max(0.0)
+}
+
+fn truncate_ltr_slice(
+    adv_spans: &[(f32, f32)],
+    budget: f32,
+    ellip_w: f32,
+    start: usize,
+    (ellip_glyphs, glyphs): (&mut Vec<RasterizedGlyph>, &mut Vec<RasterizedGlyph>),
+) -> f32 {
+    let mut keep_count = 0_usize;
+    let mut prefix_end_x = 0.0_f32;
+    for &(_, r) in adv_spans {
+        if r <= budget + 0.5 {
+            keep_count += 1;
+            prefix_end_x = prefix_end_x.max(r);
+        } else {
+            break;
+        }
+    }
+    glyphs.truncate(start + keep_count);
+    for mut eg in ellip_glyphs.drain(..) {
+        eg.x += prefix_end_x;
+        glyphs.push(eg);
+    }
+    (prefix_end_x + ellip_w).max(0.0)
 }
 
 fn shape_ellipsis_glyphs(

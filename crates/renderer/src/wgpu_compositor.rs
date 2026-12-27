@@ -101,6 +101,7 @@ impl WgpuFrameResources {
             clamped: skipped,
             verts: 0,
             indices: 0,
+            bypass_budget: false,
         };
         self.segment.clear();
         self.current_frame_submits = 0;
@@ -150,9 +151,11 @@ impl WgpuFrameResources {
             .len()
             .min(limits.max_draw_commands_per_frame);
         let prims = &scene.primitives[..max_cmds];
-        let max_depth = (max_layer_nesting(prims)
-            + usize::from(scene_has_rounded_canvas_clip(prims, surface_scale)))
-        .min(MAX_LAYER_POOL_DEPTH);
+        let extra_layer = usize::from(
+            scene_has_rounded_canvas_clip(prims, surface_scale)
+                || scene_has_translucent_stacked_gradient(prims),
+        );
+        let max_depth = (max_layer_nesting(prims) + extra_layer).min(MAX_LAYER_POOL_DEPTH);
         self.layer_pool.ensure_count(
             ctx.device(),
             &ctx.aux_bgl,
@@ -180,7 +183,10 @@ pub(crate) fn scene_uses_backdrop_blur(prims: &[DrawPrimitive]) -> bool {
         matches!(
             p,
             DrawPrimitive::StyledBox { backdrop_blur_px, opacity, .. }
-                if *backdrop_blur_px > 0.5 && *opacity > 0.0
+                if backdrop_blur_px.is_finite()
+                    && *backdrop_blur_px > 0.5
+                    && opacity.is_finite()
+                    && *opacity > 0.0
         )
     })
 }
@@ -202,8 +208,37 @@ fn scene_has_rounded_canvas_clip(prims: &[DrawPrimitive], surface_scale: f32) ->
         matches!(
             p,
             DrawPrimitive::CanvasBatch { clip: Some(_), clip_radius, clip_radii, opacity, .. }
-                if (clip_radii.iter().copied().fold(*clip_radius, f32::max) * surface_scale) > 0.5
+                if opacity.is_finite()
                     && *opacity > 0.0
+                    && (clip_radii
+                        .iter()
+                        .copied()
+                        .filter(|v| v.is_finite())
+                        .fold(
+                            if clip_radius.is_finite() { *clip_radius } else { 0.0 },
+                            f32::max
+                        )
+                        * surface_scale)
+                        > 0.5
+        )
+    })
+}
+
+fn scene_has_translucent_stacked_gradient(prims: &[DrawPrimitive]) -> bool {
+    prims.iter().any(|p| {
+        matches!(
+            p,
+            DrawPrimitive::StyledBox {
+                opacity,
+                background_gradient,
+                radial_gradient,
+                conic_gradient,
+                ..
+            } if crate::radii::clamp01_finite(*opacity) < 0.999
+                && usize::from(background_gradient.is_some())
+                    + usize::from(radial_gradient.is_some())
+                    + usize::from(conic_gradient.is_some())
+                    >= 2
         )
     })
 }
@@ -253,5 +288,63 @@ fn ensure_swapchain_scene(
             aux_bg,
             blur_src_bg: None,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scene_has_translucent_stacked_gradient;
+    use krui_core::{DrawPrimitive, ResolvedRadialGradient};
+    use krui_layout::LayoutRect;
+    use krui_style::{Affine2, Color, GradientStopsRef, LinearGradient};
+
+    fn make_box(opacity: f32, radial: bool) -> DrawPrimitive {
+        DrawPrimitive::StyledBox {
+            rect: LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 32.0,
+                height: 32.0,
+            },
+            clip: None,
+            clip_radius: 0.0,
+            clip_radii: [0.0; 4],
+            transform: Affine2::IDENTITY,
+            opacity,
+            background_color: Color::TRANSPARENT,
+            background_gradient: Some(LinearGradient::two_stop(180.0, Color::BLACK, Color::WHITE)),
+            radial_gradient: radial.then_some(ResolvedRadialGradient {
+                center_dx: 0.0,
+                center_dy: 0.0,
+                radius_x: 16.0,
+                radius_y: 16.0,
+                inner_color: Color::BLACK,
+                outer_color: Color::WHITE,
+                inner_stop: 0.0,
+                outer_stop: 1.0,
+                extra_stops: GradientStopsRef::Empty,
+                repeating: false,
+            }),
+            conic_gradient: None,
+            border_color: Color::TRANSPARENT,
+            border_width: 0.0,
+            border_radius: 0.0,
+            corner_radii: [0.0; 4],
+            box_shadow: None,
+            backdrop_blur_px: 0.0,
+        }
+    }
+
+    #[test]
+    fn reserves_layer_slot_only_for_translucent_stacked_gradients() {
+        assert!(scene_has_translucent_stacked_gradient(&[make_box(
+            0.5, true
+        )]));
+        assert!(!scene_has_translucent_stacked_gradient(&[make_box(
+            1.0, true
+        )]));
+        assert!(!scene_has_translucent_stacked_gradient(&[make_box(
+            0.5, false
+        )]));
     }
 }

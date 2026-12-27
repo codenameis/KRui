@@ -23,7 +23,12 @@ pub(crate) fn tessellate_markers_batch(
 ) {
     let scale = tx_scale(phys_tx);
     for m in markers {
-        if m.radius <= 0.0 {
+        if !(m.x.is_finite()
+            && m.y.is_finite()
+            && m.radius.is_finite()
+            && m.radius > 0.0
+            && m.stroke_width.is_finite())
+        {
             continue;
         }
         let c = phys_tx.transform_point(m.x, m.y);
@@ -307,5 +312,68 @@ fn emit_ring_fan(
             i1 + 3,
             i1 + 2,
         ]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krui_style::Color;
+
+    #[test]
+    fn non_finite_markers_and_opacity_emit_zero_nan_vertices() {
+        let mut mesh = VertexBuffers::new();
+        let markers = [
+            BatchMarker {
+                x: f32::NAN,
+                y: 10.0,
+                radius: 4.0,
+                fill: Color::WHITE,
+                stroke: Color::BLACK,
+                stroke_width: 1.0,
+            },
+            BatchMarker {
+                x: 10.0,
+                y: 10.0,
+                radius: f32::INFINITY,
+                fill: Color::WHITE,
+                stroke: Color::BLACK,
+                stroke_width: 1.0,
+            },
+            BatchMarker {
+                x: 20.0,
+                y: 20.0,
+                radius: 5.0,
+                fill: Color::WHITE,
+                stroke: Color::BLACK,
+                stroke_width: 1.0,
+            },
+        ];
+        tessellate_markers_batch(
+            CanvasMarkerShape::Square,
+            &markers,
+            Affine2::IDENTITY,
+            1.0,
+            (100.0, 100.0),
+            &mut mesh,
+        );
+        assert!(!mesh.vertices.is_empty());
+        for v in &mesh.vertices {
+            assert!(v.position.iter().all(|x| x.is_finite()));
+            assert!(v.color.iter().all(|x| x.is_finite()));
+            assert!((0.0..=1.0).contains(&v.color[3]));
+        }
+        assert!(mesh.vertices.iter().any(|v| v.color[3] == 1.0));
+        assert_eq!(apply_opacity(Color::WHITE, f32::NAN)[3], 0.0);
+        let mut nan_mesh = VertexBuffers::new();
+        tessellate_markers_batch(
+            CanvasMarkerShape::Square,
+            &markers,
+            Affine2::IDENTITY,
+            f32::NAN,
+            (100.0, 100.0),
+            &mut nan_mesh,
+        );
+        assert!(nan_mesh.vertices.is_empty());
     }
 }

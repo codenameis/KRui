@@ -8,7 +8,7 @@ use crate::class_patch::{LayoutPatchOp, PaintPatchOp};
 use crate::easing::{lerp_f32, TransitionCurve};
 use crate::paint_style::PaintStyle;
 use crate::transition::TransitionMask;
-use crate::transition_lerp::interpolate_paint;
+use crate::transition_lerp::interpolate_paint_with_size;
 
 /// Single normalized keyframe stop (`0.0..=1.0`).
 #[derive(Clone, Debug, PartialEq)]
@@ -128,6 +128,25 @@ pub fn sample_keyframes_with_timing(
     progress_t: f32,
     default_timing: TransitionCurve,
 ) -> (PaintStyle, LayoutStyle) {
+    sample_keyframes_with_timing_and_size(
+        def,
+        base_paint,
+        base_layout,
+        progress_t,
+        default_timing,
+        (0.0, 0.0),
+    )
+}
+
+/// Evaluates `def` with real element `(box_w, box_h)` for percentage transforms and corner radii.
+pub fn sample_keyframes_with_timing_and_size(
+    def: &KeyframesDef,
+    base_paint: &PaintStyle,
+    base_layout: &LayoutStyle,
+    progress_t: f32,
+    default_timing: TransitionCurve,
+    box_size: (f32, f32),
+) -> (PaintStyle, LayoutStyle) {
     if def.stops.is_empty() {
         return (*base_paint, *base_layout);
     }
@@ -146,12 +165,10 @@ pub fn sample_keyframes_with_timing(
     };
     let paint_a = prev.apply_paint(&def.stops, base_paint);
     let paint_b = next.apply_paint(&def.stops, base_paint);
-    let out_paint = if local_t <= 0.0 {
+    let out_paint = if span <= 1e-5 {
         paint_a
-    } else if local_t >= 1.0 {
-        paint_b
     } else {
-        interpolate_paint(&paint_a, &paint_b, TransitionMask::ALL, local_t)
+        interpolate_paint_with_size(&paint_a, &paint_b, TransitionMask::ALL, local_t, box_size)
     };
     if !def.touches_layout {
         return (out_paint, *base_layout);
@@ -171,12 +188,15 @@ fn interpolate_layout_numeric(a: &LayoutStyle, b: &LayoutStyle, t: f32) -> Layou
     out.max_width = lerp_dim(a.max_width, b.max_width, t);
     out.max_height = lerp_dim(a.max_height, b.max_height, t);
     out.gap = lerp_f32(a.gap, b.gap, t).max(0.0);
-    out.set_padding_all(crate::transition_layout::lerp_edge_dims(
-        a.effective_padding_dims(),
-        b.effective_padding_dims(),
-        t,
-        true,
-    ));
+    out.set_padding_all_with_explicit(
+        crate::transition_layout::lerp_edge_dims(
+            a.effective_padding_dims(),
+            b.effective_padding_dims(),
+            t,
+            true,
+        ),
+        a.explicit_flags.padding_explicit() || b.explicit_flags.padding_explicit(),
+    );
     out.set_margin_all(crate::transition_layout::lerp_edge_dims(
         a.effective_margin_dims(),
         b.effective_margin_dims(),

@@ -2,7 +2,7 @@
 
 use crate::view_tree::clip_shape::compute_padding_box_clip;
 use crate::view_tree::paint::intersect_rects;
-use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
+use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_layout::LayoutRect;
 use krui_style::{DisplayMode, PositionMode};
 use std::collections::HashSet;
@@ -27,16 +27,53 @@ pub(super) fn rects_close(a: LayoutRect, b: LayoutRect) -> bool {
         && (a.height - b.height).abs() < 0.05
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ContainerViewSnapshot {
+    pub(super) cb: LayoutRect,
+    scroll: (f32, f32),
+    affine: krui_style::Affine2,
+    clip: LayoutRect,
+    has_3d: bool,
+}
+
+pub(super) fn container_view_snapshot(
+    inner: &ViewTreeInner,
+    cid: NodeId,
+    root_clip: LayoutRect,
+) -> Option<ContainerViewSnapshot> {
+    let n = inner.node(cid)?;
+    let cb = crate::view_tree::content_box::content_box_rect(n.world_rect, &n.style.layout);
+    let view = resolve_container_view(inner, cid, root_clip);
+    Some(ContainerViewSnapshot {
+        cb,
+        scroll: view.scroll,
+        affine: view.affine,
+        clip: view.clip,
+        has_3d: view.has_3d,
+    })
+}
+
+pub(super) fn container_view_matches(a: ContainerViewSnapshot, b: ContainerViewSnapshot) -> bool {
+    rects_close(a.cb, b.cb)
+        && rects_close(a.clip, b.clip)
+        && a.has_3d == b.has_3d
+        && (a.scroll.0 - b.scroll.0).abs() < 0.05
+        && (a.scroll.1 - b.scroll.1).abs() < 0.05
+        && (a.affine.a - b.affine.a).abs() < 1e-4
+        && (a.affine.b - b.affine.b).abs() < 1e-4
+        && (a.affine.c - b.affine.c).abs() < 1e-4
+        && (a.affine.d - b.affine.d).abs() < 1e-4
+        && (a.affine.tx - b.affine.tx).abs() < 0.05
+        && (a.affine.ty - b.affine.ty).abs() < 0.05
+}
+
 pub(super) fn collect_protected_ancestors(inner: &ViewTreeInner) -> HashSet<NodeId> {
     let mut out = HashSet::new();
     mark_ancestor_chain(inner, inner.interaction.ime_target(), &mut out);
     if let Some(raw) = inner.a11y_engine.focused_id() {
-        let found = inner
-            .dom
-            .nodes()
-            .iter()
-            .find(|n| n.alive() && A11yId::from(n.id).0 == raw)
-            .map(|n| n.id);
+        let found = NodeId::try_from(raw)
+            .ok()
+            .filter(|&id| inner.node(id).is_some());
         mark_ancestor_chain(inner, found, &mut out);
     }
     out
@@ -108,11 +145,26 @@ pub(super) fn collect_eligible_scroll_containers(inner: &ViewTreeInner) -> Vec<N
     out
 }
 
+pub(super) struct ContainerViewTransform {
+    pub(super) clip: LayoutRect,
+    pub(super) scroll: (f32, f32),
+    pub(super) affine: krui_style::Affine2,
+    pub(super) has_3d: bool,
+}
+
+pub(super) fn paint_uses_3d(ep: &krui_style::PaintStyle, rect: LayoutRect) -> bool {
+    ep.standalone_transform.perspective_px.is_some()
+        || ep.standalone_transform.preserve_3d
+        || crate::view_tree::paint_scene::paint_3d::planar_has_perspective(
+            ep.effective_mat4_for_rect(rect.x, rect.y, rect.width, rect.height),
+        )
+}
+
 pub(super) fn resolve_container_view(
     inner: &ViewTreeInner,
     cid: NodeId,
     root_clip: LayoutRect,
-) -> (LayoutRect, (f32, f32)) {
+) -> ContainerViewTransform {
     let mut chain = Vec::new();
     let mut cur = Some(cid);
     while let Some(id) = cur {
@@ -126,17 +178,24 @@ pub(super) fn resolve_container_view(
         cur = n.parent;
     }
     let (mut clip, mut sx, mut sy) = (root_clip, 0.0_f32, 0.0_f32);
+    let mut affine = krui_style::Affine2::IDENTITY;
+    let mut has_3d = false;
     for id in chain.into_iter().rev() {
         let Some(n) = inner.node(id) else {
             continue;
         };
+        let ep = inner.active_transition_paint(id, n.style.paint);
+        let mut r = n.world_rect;
+        r.x -= sx;
+        r.y -= sy;
+        has_3d |= paint_uses_3d(&ep, r);
+        let next_aff = affine * ep.effective_affine_for_rect(r.x, r.y, r.width, r.height);
         if n.style.layout.display != DisplayMode::Contents && n.style.layout.clips_overflow() {
-            let mut r = n.world_rect;
-            r.x -= sx;
-            r.y -= sy;
-            let (pad_clip, _) = compute_padding_box_clip(r, &n.style.paint, &n.style.layout);
-            clip = intersect_rects(clip, pad_clip);
+            let (pad_clip, _) = compute_padding_box_clip(r, &ep, &n.style.layout);
+            let screen_clip = crate::view_tree::hit_test::transform_rect_aabb(next_aff, pad_clip);
+            clip = intersect_rects(clip, screen_clip);
         }
+        affine = next_aff;
         if n.style.layout.is_scroll_container() {
             let d = inner
                 .scroll(id)
@@ -145,7 +204,12 @@ pub(super) fn resolve_container_view(
             sy += d.1;
         }
     }
-    (clip, (sx, sy))
+    ContainerViewTransform {
+        clip,
+        scroll: (sx, sy),
+        affine,
+        has_3d,
+    }
 }
 
 fn collect_direct_flow_children(inner: &ViewTreeInner, parent: NodeId, out: &mut Vec<NodeId>) {

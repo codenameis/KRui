@@ -2,7 +2,7 @@
 
 use crate::rule_index::{RawDeclaration, SheetFlags};
 
-const KNOWN_CSS_PROPS: &[&str] = &[
+pub(crate) const KNOWN_CSS_PROPS: &[&str] = &[
     "all",
     "display",
     "position",
@@ -89,9 +89,13 @@ const KNOWN_CSS_PROPS: &[&str] = &[
     "visibility",
     "pointer-events",
     "user-select",
+    "-webkit-user-select",
     "cursor",
+    "caret-color",
     "accent-color",
+    "scrollbar-color",
     "scrollbar-width",
+    "appearance",
     "object-fit",
     "background",
     "background-color",
@@ -119,7 +123,23 @@ const KNOWN_CSS_PROPS: &[&str] = &[
     "border-bottom-color",
     "border-left-color",
     "border-inline",
+    "border-inline-start",
+    "border-inline-end",
+    "border-inline-start-width",
+    "border-inline-end-width",
+    "border-inline-start-style",
+    "border-inline-end-style",
+    "border-inline-start-color",
+    "border-inline-end-color",
     "border-block",
+    "border-block-start",
+    "border-block-end",
+    "border-block-start-width",
+    "border-block-end-width",
+    "border-block-start-style",
+    "border-block-end-style",
+    "border-block-start-color",
+    "border-block-end-color",
     "border-radius",
     "border-top-left-radius",
     "border-top-right-radius",
@@ -137,8 +157,13 @@ const KNOWN_CSS_PROPS: &[&str] = &[
     "box-shadow",
     "filter",
     "backdrop-filter",
+    "-webkit-backdrop-filter",
     "transform",
     "transform-origin",
+    "perspective",
+    "perspective-origin",
+    "transform-style",
+    "backface-visibility",
     "translate",
     "rotate",
     "scale",
@@ -183,121 +208,18 @@ const KNOWN_CSS_PROPS: &[&str] = &[
     "container-name",
     "content-visibility",
     "contain-intrinsic-size",
+    "contain-intrinsic-width",
+    "contain-intrinsic-height",
 ];
 
 pub(super) fn is_known_css_property(name: &str) -> bool {
     KNOWN_CSS_PROPS.contains(&name)
 }
 
-pub(super) fn has_valid_var_syntax(raw: &str) -> bool {
-    if !delimiters_balanced(raw) {
-        return false;
-    }
-    let mut parser = cssparser::Parser::new(raw);
-    let mut saw_var = false;
-    validate_css_tokens(&mut parser, &mut saw_var) && saw_var
-}
-
-fn delimiters_balanced(raw: &str) -> bool {
-    let bytes = raw.as_bytes();
-    let mut stack: Vec<u8> = Vec::new();
-    let mut in_quote: Option<u8> = None;
-    let mut i = 0_usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(q) = in_quote {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == q {
-                in_quote = None;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            let Some(rel) = bytes[i + 2..].windows(2).position(|w| w == b"*/") else {
-                return false;
-            };
-            i += 2 + rel + 2;
-            continue;
-        }
-        match b {
-            b'"' | b'\'' => in_quote = Some(b),
-            b'(' => stack.push(b')'),
-            b'[' => stack.push(b']'),
-            b'{' => stack.push(b'}'),
-            b')' | b']' | b'}' if stack.pop() != Some(b) => return false,
-            _ => {}
-        }
-        i += 1;
-    }
-    in_quote.is_none() && stack.is_empty()
-}
-
-fn validate_css_tokens(parser: &mut cssparser::Parser<'_>, saw_var: &mut bool) -> bool {
-    loop {
-        let Ok(tok) = parser.next_including_whitespace_and_comments() else {
-            return true;
-        };
-        match tok {
-            cssparser::Token::BadString(_)
-            | cssparser::Token::BadUrl(_)
-            | cssparser::Token::CloseParenthesis
-            | cssparser::Token::CloseSquareBracket
-            | cssparser::Token::CloseCurlyBracket => return false,
-            cssparser::Token::Function(ref fname) if fname.eq_ignore_ascii_case("var") => {
-                *saw_var = true;
-                let ok = parser
-                    .parse_nested_block(|nested| validate_var_args(nested, saw_var))
-                    .is_ok();
-                if !ok {
-                    return false;
-                }
-            }
-            cssparser::Token::Function(_)
-            | cssparser::Token::ParenthesisBlock
-            | cssparser::Token::SquareBracketBlock
-            | cssparser::Token::CurlyBracketBlock => {
-                let ok = parser
-                    .parse_nested_block(|nested| {
-                        if validate_css_tokens(nested, saw_var) {
-                            Ok(())
-                        } else {
-                            Err(cssparser::ParseError::<()>::custom(()))
-                        }
-                    })
-                    .is_ok();
-                if !ok {
-                    return false;
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn validate_var_args(
-    nested: &mut cssparser::Parser<'_>,
-    saw_var: &mut bool,
-) -> Result<(), cssparser::ParseError<()>> {
-    match nested.next() {
-        Ok(cssparser::Token::Ident(ref id)) if id.starts_with("--") && id.len() > 2 => {}
-        _ => return Err(cssparser::ParseError::custom(())),
-    }
-    match nested.next() {
-        Err(_) => Ok(()),
-        Ok(cssparser::Token::Comma) => {
-            if validate_css_tokens(nested, saw_var) {
-                Ok(())
-            } else {
-                Err(cssparser::ParseError::custom(()))
-            }
-        }
-        Ok(_) => Err(cssparser::ParseError::custom(())),
-    }
-}
+mod tokens;
+pub(super) use tokens::{
+    contains_css_var_function, has_css_ident_token, has_relative_color_from, has_valid_var_syntax,
+};
 
 fn scan_value_unit_flags(raw: &str) -> (bool, bool, bool) {
     let bytes = raw.as_bytes();
@@ -347,9 +269,10 @@ pub(crate) fn scan_block_metadata(decls: &[RawDeclaration], flags: &mut SheetFla
         if has_cq {
             flags.set_container_units();
         }
+        let val_low = d.value.to_ascii_lowercase();
         if !flags.has_size_containers()
             && (d.name == "container-type" || d.name == "container")
-            && (d.value.contains("inline-size") || d.value.contains("size"))
+            && (val_low.contains("inline-size") || val_low.contains("size"))
         {
             flags.set_size_containers();
         }

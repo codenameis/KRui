@@ -90,10 +90,12 @@ pub struct KioskAppHost {
 impl KioskAppHost {
     /// Initializes kiosk async mode, applies `CpuKiosk` + `Bpp16Rgb565` profile attributes,
     /// enables `BoundingRects` damage tracking, and spawns the background DRM flush worker.
-    pub fn new<S>(mut tree: ViewTree, sink: S, config: KioskHostConfig) -> std::io::Result<Self>
+    pub fn new<S>(mut tree: ViewTree, sink: S, mut config: KioskHostConfig) -> std::io::Result<Self>
     where
         S: DrmPresentSink + Send + 'static,
     {
+        config.width = config.width.max(1);
+        config.height = config.height.max(1);
         let init_start = Instant::now();
         if init_async_runtime_mode(AsyncRuntimeMode::SingleWorkerKiosk).is_err() {
             // Global async runtime mode was already initialized by the embedding process.
@@ -111,6 +113,7 @@ impl KioskAppHost {
             split_area_ratio_x10: config.split_ratio_x10.min(u16::MAX as u64) as u16,
             max_rects_per_commit: 8,
         });
+        let _ = tree.sync_viewport_and_media(config.width as f32, config.height as f32);
         let renderer =
             TinySkiaRenderer::new(config.width, config.height, GpuResourceLimits::default());
         let scene = PaintScene::new(config.width, config.height, Color::BLACK);
@@ -163,8 +166,21 @@ impl KioskAppHost {
             };
         }
 
+        let full_fallback;
+        let effective_dirty: &[krui_style::DamageRect] =
+            if dirty_rects.is_empty() && !self.first_frame_done {
+                full_fallback = [krui_style::DamageRect::new(
+                    0,
+                    0,
+                    self.config.width,
+                    self.config.height,
+                )];
+                &full_fallback
+            } else {
+                &dirty_rects
+            };
         let plan = plan_dirtyfb_commits(
-            &dirty_rects,
+            effective_dirty,
             self.config.width,
             self.config.height,
             self.config.split_ratio_x10,
@@ -203,6 +219,15 @@ impl KioskAppHost {
             self.timings.first_flush_us = stats.last_flush_us;
         }
         stats
+    }
+
+    /// Blocks until `flush_seq` is attempted, propagating sink failure or worker shutdown.
+    pub fn try_wait_flushed(&mut self, flush_seq: u64) -> Result<FlushWorkerStats, String> {
+        let stats = self.worker.try_wait_until_flushed(flush_seq)?;
+        if self.timings.first_flush_us == 0 && stats.completed_seq > 0 {
+            self.timings.first_flush_us = stats.last_flush_us;
+        }
+        Ok(stats)
     }
 
     /// Returns the most recent sink commit error reported by the background flush worker.

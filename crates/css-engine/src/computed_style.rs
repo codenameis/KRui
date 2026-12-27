@@ -160,6 +160,7 @@ pub(crate) struct ComputedNodeStyle {
     pub(crate) selection_fg: Option<Color>,
     pub(crate) placeholder_color: Option<Color>,
     pub(crate) placeholder_opacity: f32,
+    pub(crate) outline_meta: crate::prop_paint::borders::OutlineMeta,
     #[cfg(feature = "taffy")]
     pub(crate) taffy_cache: crate::taffy_host::style_slot::TaffyStyleSlot,
 }
@@ -194,6 +195,7 @@ impl Default for ComputedNodeStyle {
             selection_fg: None,
             placeholder_color: None,
             placeholder_opacity: 1.0,
+            outline_meta: crate::prop_paint::borders::OutlineMeta::default(),
             #[cfg(feature = "taffy")]
             taffy_cache: crate::taffy_host::style_slot::TaffyStyleSlot::default(),
         }

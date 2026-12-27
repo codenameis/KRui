@@ -45,7 +45,7 @@ pub(super) fn emit_sc_body_direct(
         scene,
     );
     for (nid, mut env, is_sc) in queues.zero_pos {
-        let wrap = env.hoisted_clip.take();
+        let wrap = std::mem::replace(&mut env.hoisted_clip, super::HoistedClipStack::EMPTY);
         emit_with_hoisted_clip(wrap, scene, |s| {
             if is_sc {
                 emit_stacking_context(inner, nid, env, false, s);
@@ -57,7 +57,7 @@ pub(super) fn emit_sc_body_direct(
     if !queues.pos.is_empty() {
         queues.pos.sort_by_key(|c| c.1);
         for (nid, _, mut env) in queues.pos {
-            let wrap = env.hoisted_clip.take();
+            let wrap = std::mem::replace(&mut env.hoisted_clip, super::HoistedClipStack::EMPTY);
             emit_with_hoisted_clip(wrap, scene, |s| {
                 emit_stacking_context(inner, nid, env, false, s);
             });

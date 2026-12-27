@@ -62,11 +62,8 @@ fn tiny_skia_damaged_redraw_with_box_shadow_matches_full_render() {
 #[cfg(feature = "gpu")]
 #[test]
 fn wgpu_non_64_viewport_gaining_backdrop_blur_matches_full_render() {
-    let Some(mut damaged) =
-        krui_renderer::WgpuRenderer::try_new(200, 150, GpuResourceLimits::default())
-    else {
-        return;
-    };
+    let mut damaged = krui_renderer::WgpuRenderer::try_new(200, 150, GpuResourceLimits::default())
+        .expect("wgpu adapter required for GPU regression test");
     let mut base = PaintScene::new(200, 150, Color::rgba(25, 40, 80, 255));
     base.primitives.push(DrawPrimitive::StyledBox {
         rect: LayoutRect {
@@ -122,11 +119,8 @@ fn wgpu_non_64_viewport_gaining_backdrop_blur_matches_full_render() {
         .expect("wgpu damaged rgba")
         .to_vec();
 
-    let Some(mut full) =
-        krui_renderer::WgpuRenderer::try_new(200, 150, GpuResourceLimits::default())
-    else {
-        return;
-    };
+    let mut full = krui_renderer::WgpuRenderer::try_new(200, 150, GpuResourceLimits::default())
+        .expect("wgpu adapter required for GPU regression test");
     let _ = full.render_scene(&blurred);
     let full_px = full.framebuffer_rgba().expect("wgpu full rgba").to_vec();
     assert_eq!(damaged_px, full_px);

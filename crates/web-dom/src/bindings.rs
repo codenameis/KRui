@@ -1,10 +1,35 @@
 //! Reactive DOM text, class, attribute, and form-control property bindings.
 
-use crate::backend::{DomEventCallback, DomEventKind, DomNodeId};
+mod attr_safety;
+mod form_controls;
+mod rich_spans;
+
+pub(crate) use self::attr_safety::is_safe_html_attr;
+use self::attr_safety::is_safe_inline_style;
+use crate::backend::DomNodeId;
 use crate::tree::WebDomTree;
 use krui_signals::Effect;
-use krui_style::{Color, FontFamilyStack, StyledTextSpan};
-use krui_ui_types::{ButtonKind, InputKind};
+
+pub(crate) fn sync_node_classes_locked(
+    guard: &mut crate::tree::WebDomInner,
+    id: DomNodeId,
+) -> bool {
+    let mut merged: Vec<String> = Vec::new();
+    if let Some(meta) = guard.nodes.get(&id) {
+        for tok in meta.static_classes.iter().chain(
+            meta.dynamic_classes
+                .iter()
+                .flat_map(|(_, toks)| toks.iter()),
+        ) {
+            if !merged.iter().any(|existing| existing == tok) {
+                merged.push(tok.clone());
+            }
+        }
+    }
+    let refs: Vec<&str> = merged.iter().map(String::as_str).collect();
+    guard.backend.set_classes(id, &refs);
+    !merged.is_empty()
+}
 
 impl WebDomTree {
     pub(crate) fn has_node(&self, id: DomNodeId) -> bool {
@@ -25,16 +50,11 @@ impl WebDomTree {
 
     /// Sets static text or input `.value` depending on whether `id` is a form value control.
     pub fn set_static_text(&mut self, id: DomNodeId, text: &str) {
-        let is_val = {
-            let guard = self.inner.borrow();
-            guard
-                .nodes
-                .get(&id)
-                .map(|m| m.kind == crate::tree::DomNodeKind::ValueControl)
-                .unwrap_or(false)
-        };
         let mut guard = self.inner.borrow_mut();
-        if is_val {
+        let Some(meta) = guard.nodes.get(&id) else {
+            return;
+        };
+        if meta.kind == crate::tree::DomNodeKind::ValueControl {
             guard.backend.set_input_value(id, text);
         } else {
             guard.backend.set_text(id, text);
@@ -46,74 +66,57 @@ impl WebDomTree {
         let tree = self.clone();
         let eff = Effect::new(move || {
             let next = text_fn();
+            if !tree.has_node(id) {
+                return;
+            }
             let mut tree_mut = tree.clone();
             tree_mut.set_static_text(id, &next);
         });
         self.track_node_effect(id, eff);
     }
 
-    /// Replaces children of `id` with inline styled `<span>` runs matching `spans`.
-    pub fn set_rich_spans(&mut self, id: DomNodeId, spans: Vec<StyledTextSpan>) {
-        let old_children: Vec<DomNodeId> = {
-            self.inner
-                .borrow()
-                .nodes
-                .get(&id)
-                .map(|m| m.children.clone())
-                .unwrap_or_default()
-        };
-        for child_id in old_children {
-            self.remove_subtree(child_id);
-        }
-        for span_spec in spans {
-            let span_id = self.inner.borrow_mut().backend.create_element("span");
-            self.record_created_node(span_id, Some(id), false, None);
-            let css = format_rich_span_css(&span_spec);
-            let mut guard = self.inner.borrow_mut();
-            guard.backend.set_inline_style(span_id, &css);
-            guard.backend.set_text(span_id, &span_spec.text);
-            guard.backend.append_child(Some(id), span_id);
-        }
-    }
-
-    /// Reactively binds inline styled rich-text spans to `id`.
-    pub fn bind_dynamic_rich_spans(
-        &mut self,
-        id: DomNodeId,
-        spans_fn: impl Fn() -> Vec<StyledTextSpan> + 'static,
-    ) {
-        let tree = self.clone();
-        let eff = Effect::new(move || {
-            let next = spans_fn();
-            let mut tree_mut = tree.clone();
-            tree_mut.set_rich_spans(id, next);
-        });
-        self.track_node_effect(id, eff);
-    }
-
     /// Sets static CSS classes on `id`.
     pub fn set_element_classes(&mut self, id: DomNodeId, classes: &[&str]) {
-        self.inner.borrow_mut().backend.set_classes(id, classes);
+        if !self.has_node(id) {
+            return;
+        }
+        let mut guard = self.inner.borrow_mut();
+        if let Some(meta) = guard.nodes.get_mut(&id) {
+            meta.static_classes = classes.iter().map(|s| (*s).to_string()).collect();
+        }
+        let _ = sync_node_classes_locked(&mut guard, id);
     }
 
     /// Reactively toggles CSS class tokens produced by `class_fn` while preserving static classes.
     pub fn bind_dynamic_class(&mut self, id: DomNodeId, class_fn: impl Fn() -> String + 'static) {
+        let slot_id = {
+            let mut guard = self.inner.borrow_mut();
+            let Some(meta) = guard.nodes.get_mut(&id) else {
+                return;
+            };
+            meta.next_dyn_class_id = meta.next_dyn_class_id.wrapping_add(1);
+            let sid = meta.next_dyn_class_id;
+            meta.dynamic_classes.push((sid, Vec::new()));
+            sid
+        };
         let tree = self.clone();
-        let prev_tokens: std::rc::Rc<std::cell::RefCell<Vec<String>>> =
-            std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let eff = Effect::new(move || {
             let next_raw = class_fn();
+            if !tree.has_node(id) {
+                return;
+            }
             let next: Vec<String> = next_raw.split_whitespace().map(str::to_string).collect();
-            let old = std::mem::replace(&mut *prev_tokens.borrow_mut(), next.clone());
             let mut guard = tree.inner.borrow_mut();
-            for o in &old {
-                if !next.iter().any(|n| n == o) {
-                    guard.backend.toggle_class(id, o, false);
+            if let Some(meta) = guard.nodes.get_mut(&id) {
+                if let Some((_, toks)) =
+                    meta.dynamic_classes.iter_mut().find(|(s, _)| *s == slot_id)
+                {
+                    *toks = next;
+                } else {
+                    meta.dynamic_classes.push((slot_id, next));
                 }
             }
-            for n in &next {
-                guard.backend.toggle_class(id, n, true);
-            }
+            let _ = sync_node_classes_locked(&mut guard, id);
         });
         self.track_node_effect(id, eff);
     }
@@ -126,18 +129,46 @@ impl WebDomTree {
         name: impl Into<String>,
         value: impl Into<String>,
     ) {
+        if !self.has_node(id) {
+            return;
+        }
         let name = name.into().to_ascii_lowercase();
         let value = value.into();
+        if !is_safe_html_attr(&name, &value) {
+            self.remove_node_attr(id, &name);
+            return;
+        }
         let bool_enabled = !matches!(value.trim().to_ascii_lowercase().as_str(), "false" | "0");
         let (prev_id, slots) = {
             let mut guard = self.inner.borrow_mut();
+            let mut skip_set_attr = false;
             match name.as_str() {
                 "value" => guard.backend.set_input_value(id, &value),
-                "checked" => guard.backend.set_checked(id, bool_enabled),
-                "disabled" => guard.backend.set_disabled(id, bool_enabled),
+                "checked" => {
+                    guard.backend.set_checked(id, bool_enabled);
+                    skip_set_attr = !bool_enabled;
+                }
+                "disabled" => {
+                    guard.backend.set_disabled(id, bool_enabled);
+                    skip_set_attr = !bool_enabled;
+                }
+                "required" => skip_set_attr = !bool_enabled,
+                "class" => {
+                    let tokens: Vec<String> =
+                        value.split_whitespace().map(str::to_string).collect();
+                    if let Some(m) = guard.nodes.get_mut(&id) {
+                        m.static_classes = tokens;
+                    }
+                    let _ = sync_node_classes_locked(&mut guard, id);
+                    skip_set_attr = true;
+                }
                 _ => {}
             }
-            guard.backend.set_attr(id, &name, &value);
+            if !skip_set_attr {
+                guard.backend.set_attr(id, &name, &value);
+            } else if name != "class" {
+                guard.backend.remove_attr(id, &name);
+            }
             let prev = if name == "id" {
                 guard
                     .nodes
@@ -169,6 +200,9 @@ impl WebDomTree {
         let tree = self.clone();
         let eff = Effect::new(move || {
             let next = val_fn();
+            if !tree.has_node(id) {
+                return;
+            }
             let mut tree_mut = tree.clone();
             match next {
                 Some(v) => tree_mut.set_node_attr(id, name.clone(), v),
@@ -180,10 +214,12 @@ impl WebDomTree {
 
     /// Sets static inline `style="..."` CSS declaration text on `id`.
     pub fn set_inline_style(&mut self, id: DomNodeId, css_text: &str) {
-        self.inner
-            .borrow_mut()
-            .backend
-            .set_inline_style(id, css_text);
+        let safe = if is_safe_inline_style(css_text) {
+            css_text
+        } else {
+            ""
+        };
+        self.inner.borrow_mut().backend.set_inline_style(id, safe);
     }
 
     /// Reactively updates inline `style="..."` CSS declaration text on `id`.
@@ -195,7 +231,15 @@ impl WebDomTree {
         let tree = self.clone();
         let eff = Effect::new(move || {
             let next = style_fn();
-            tree.inner.borrow_mut().backend.set_inline_style(id, &next);
+            if !tree.has_node(id) {
+                return;
+            }
+            let safe = if is_safe_inline_style(&next) {
+                next.as_str()
+            } else {
+                ""
+            };
+            tree.inner.borrow_mut().backend.set_inline_style(id, safe);
         });
         self.track_node_effect(id, eff);
     }
@@ -250,6 +294,9 @@ impl WebDomTree {
 
     /// Appends a single static `<option>` entry inside `<select>` `id`.
     pub fn add_select_option(&mut self, id: DomNodeId, value: &str, label: &str, selected: bool) {
+        if !self.has_node(id) {
+            return;
+        }
         let mut guard = self.inner.borrow_mut();
         let opt_id = guard.backend.create_element("option");
         guard.backend.set_attr(opt_id, "value", value);
@@ -271,6 +318,19 @@ impl WebDomTree {
         let tree = self.clone();
         let eff = Effect::new(move || {
             let next = opts_fn();
+            if !tree.has_node(id) {
+                return;
+            }
+            let prev_children: Vec<DomNodeId> = tree
+                .inner
+                .borrow()
+                .nodes
+                .get(&id)
+                .map(|m| m.children.clone())
+                .unwrap_or_default();
+            if !prev_children.is_empty() {
+                tree.clone().remove_subtrees_batch(&prev_children);
+            }
             tree.inner
                 .borrow_mut()
                 .backend
@@ -278,155 +338,4 @@ impl WebDomTree {
         });
         self.track_node_effect(id, eff);
     }
-
-    /// Sets static `disabled` state on `id`.
-    pub fn set_disabled(&mut self, id: DomNodeId, disabled: bool) {
-        self.inner.borrow_mut().backend.set_disabled(id, disabled);
-    }
-
-    /// Reactively binds `disabled` state on `id`.
-    pub fn bind_disabled(&mut self, id: DomNodeId, val_fn: impl Fn() -> bool + 'static) {
-        let tree = self.clone();
-        let eff = Effect::new(move || {
-            let dis = val_fn();
-            tree.inner.borrow_mut().backend.set_disabled(id, dis);
-        });
-        self.track_node_effect(id, eff);
-    }
-
-    /// Sets static `required` attribute on `id`.
-    pub fn set_required(&mut self, id: DomNodeId, required: bool) {
-        let mut guard = self.inner.borrow_mut();
-        if required {
-            guard.backend.set_attr(id, "required", "true");
-        } else {
-            guard.backend.remove_attr(id, "required");
-        }
-    }
-
-    /// Reactively binds `required` attribute on `id`.
-    pub fn bind_required(&mut self, id: DomNodeId, val_fn: impl Fn() -> bool + 'static) {
-        let tree = self.clone();
-        let eff = Effect::new(move || {
-            let req = val_fn();
-            let mut tree_mut = tree.clone();
-            tree_mut.set_required(id, req);
-        });
-        self.track_node_effect(id, eff);
-    }
-
-    /// Sets `.checked` state on checkbox/radio `id`.
-    pub fn set_checked(&mut self, id: DomNodeId, checked: bool) {
-        self.inner.borrow_mut().backend.set_checked(id, checked);
-    }
-
-    /// Reactively binds `.checked` state on checkbox/radio `id`.
-    pub fn bind_checked(&mut self, id: DomNodeId, val_fn: impl Fn() -> bool + 'static) {
-        let tree = self.clone();
-        let eff = Effect::new(move || {
-            let chk = val_fn();
-            tree.inner.borrow_mut().backend.set_checked(id, chk);
-        });
-        self.track_node_effect(id, eff);
-    }
-
-    /// Binds a `change` listener reporting `.checked` boolean updates.
-    pub fn set_on_checked_change(&mut self, id: DomNodeId, handler: impl Fn(bool) + 'static) {
-        let session = self.inner.borrow().session.clone();
-        let cb = std::rc::Rc::new(handler);
-        self.inner.borrow_mut().backend.add_event_listener(
-            id,
-            DomEventKind::Change,
-            DomEventCallback::Bool(std::rc::Rc::new(move |checked| {
-                let f = std::rc::Rc::clone(&cb);
-                session.enter(move || f(checked));
-            })),
-        );
-    }
-
-    /// Sets `<label for="...">` attribute on `id`.
-    pub fn set_label_for(&mut self, id: DomNodeId, target: &str) {
-        self.set_node_attr(id, "for", target);
-    }
-
-    /// Sets `name="..."` form control attribute on `id`.
-    pub fn set_control_name(&mut self, id: DomNodeId, name: &str) {
-        self.set_node_attr(id, "name", name);
-    }
-
-    /// Configures `<button type="...">` on `id`.
-    pub fn set_button_kind(&mut self, id: DomNodeId, kind: ButtonKind) {
-        let t = match kind {
-            ButtonKind::Auto => return,
-            ButtonKind::Button => "button",
-            ButtonKind::Submit => "submit",
-            ButtonKind::Reset => "reset",
-        };
-        self.set_node_attr(id, "type", t);
-    }
-
-    /// Marks checkbox semantics (`type="checkbox"`) on `id`.
-    pub fn set_checkbox_role(&mut self, id: DomNodeId) {
-        self.set_node_attr(id, "type", "checkbox");
-    }
-
-    /// Marks radio semantics (`type="radio"`) on `id`.
-    pub fn set_radio_role(&mut self, id: DomNodeId) {
-        self.set_node_attr(id, "type", "radio");
-    }
-
-    /// Configures `<input type="range" min max step>` bounds on `id`.
-    pub fn set_range_bounds(&mut self, id: DomNodeId, min: f32, max: f32, step: f32) {
-        let mut guard = self.inner.borrow_mut();
-        guard.backend.set_attr(id, "type", "range");
-        guard.backend.set_attr(id, "min", &min.to_string());
-        guard.backend.set_attr(id, "max", &max.to_string());
-        guard.backend.set_attr(id, "step", &step.to_string());
-    }
-
-    /// Configures `<input type="...">` on `id`.
-    pub fn set_input_kind(&mut self, id: DomNodeId, kind: InputKind) {
-        let t = match kind {
-            InputKind::Text => "text",
-            InputKind::Password => "password",
-            InputKind::Number => "number",
-            InputKind::Email => "email",
-            InputKind::Search => "search",
-        };
-        self.set_node_attr(id, "type", t);
-    }
-
-    /// Records non-standard tag metadata via `data-krui-tag` on `id`.
-    pub fn set_custom_tag(&mut self, id: DomNodeId, tag: impl Into<String>) {
-        self.set_node_attr(id, "data-krui-tag", tag);
-    }
-}
-
-fn format_rich_span_css(span: &StyledTextSpan) -> String {
-    let family = match span.font_family {
-        FontFamilyStack::CosmicMono => "monospace",
-        FontFamilyStack::Serif => "serif",
-        FontFamilyStack::Custom(_) => {
-            if let Some(names) = span.font_family.custom_families() {
-                return format_span_with_family(span, &names.join(", "));
-            }
-            "sans-serif"
-        }
-        _ => "Roboto, sans-serif",
-    };
-    format_span_with_family(span, family)
-}
-
-fn format_span_with_family(span: &StyledTextSpan, family: &str) -> String {
-    let style = if span.italic { "italic" } else { "normal" };
-    let color_part = match span.color {
-        Some(Color { r, g, b, a }) => {
-            format!("color: rgba({r}, {g}, {b}, {:.4}); ", a as f32 / 255.0)
-        }
-        None => String::new(),
-    };
-    format!(
-        "font-weight: {}; font-style: {style}; font-family: {family}; {color_part}",
-        span.font_weight
-    )
 }

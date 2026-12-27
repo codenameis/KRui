@@ -45,11 +45,18 @@ fn make_pointer_down_handler(r: InputSignalRefs) -> PointerHandler {
             return;
         }
         let axis_px = layout.domain_px_at([ev.local_x, ev.local_y]);
+        let plot_span = layout
+            .pane_at_px(ev.local_x, ev.local_y)
+            .map_or(layout.x_range, |p| layout.domain_range_for_pane(p))
+            .span()
+            .abs()
+            .max(1.0);
         sig_vp.update(|vp| {
             vp.drag_anchor = Some(ViewportDragState {
                 kind: ViewportDragKind::PlotPan,
                 start_px: axis_px,
                 start_domain: vp.x_domain,
+                plot_span,
                 moved: false,
             });
         });
@@ -78,14 +85,14 @@ fn try_minimap_pointer_down(
             MinimapHit::InsideWindow => ViewportDragKind::MinimapMove,
             MinimapHit::OutsideJump(frac) => {
                 let full_span = vp.full_x_domain.span();
-                let center = vp.full_x_domain.min + frac * full_span;
+                let center = vp.full_x_domain.min() + frac * full_span;
                 let span = vp.x_domain.span().min(full_span);
                 let lo = (center - span * 0.5).clamp(
-                    vp.full_x_domain.min,
-                    (vp.full_x_domain.max - span).max(vp.full_x_domain.min),
+                    vp.full_x_domain.min(),
+                    (vp.full_x_domain.max() - span).max(vp.full_x_domain.min()),
                 );
                 vp.x_domain =
-                    crate::scale::Domain::normalized(lo, (lo + span).min(vp.full_x_domain.max));
+                    crate::scale::Domain::normalized(lo, (lo + span).min(vp.full_x_domain.max()));
                 vp.revision = vp.revision.wrapping_add(1);
                 ViewportDragKind::MinimapMove
             }
@@ -94,6 +101,7 @@ fn try_minimap_pointer_down(
             kind,
             start_px: ev.local_x,
             start_domain: vp.x_domain,
+            plot_span: mrect.width.max(1.0),
             moved: true,
         });
     });
@@ -127,7 +135,7 @@ fn make_pointer_move_handler(r: InputSignalRefs) -> PointerHandler {
                 ViewportDragKind::PlotPan => {
                     let axis_px = layout.domain_px_at([ev.local_x, ev.local_y]);
                     if anchor.moved || (axis_px - anchor.start_px).abs() >= 4.0 {
-                        apply_drag_pan(r, axis_px, layout.x_range.span().abs().max(1.0));
+                        apply_drag_pan(r, axis_px, anchor.plot_span);
                         return;
                     }
                 }
@@ -137,8 +145,7 @@ fn make_pointer_move_handler(r: InputSignalRefs) -> PointerHandler {
                     if let Some(mrect) = layout.minimap_rect {
                         sig_vp.update(|vp| vp.apply_minimap_drag(ev.local_x, mrect.x, mrect.width));
                         update_zoom_badge(sig_vp, r.texts.3);
-                        r.chrome.0.set(false);
-                        r.chrome.1.set(0.0);
+                        clear_interaction_chrome(r);
                     }
                     return;
                 }
@@ -164,22 +171,33 @@ fn apply_drag_pan(r: InputSignalRefs, axis_px: f32, plot_span: f32) {
             }
             vp.pan_from_anchor(axis_px, plot_span);
         });
-        r.chrome.0.set(false);
-        r.chrome.1.set(0.0);
+        clear_interaction_chrome(r);
     });
     update_zoom_badge(sig_vp, r.texts.3);
 }
 
 fn make_wheel_handler(r: InputSignalRefs) -> WheelHandler {
     WheelHandler::new(move |ev: WheelEvent| {
+        let (sig_spec, sig_data, sig_vp, _, _) = r.core;
+        if sig_spec.with_untracked(|sp| sig_data.with_untracked(|ds| has_non_cartesian(sp, ds))) {
+            return false;
+        }
         let size = r.measured.with_untracked(|c| c.get());
         let layout = r.layout(size);
-        let (_, _, sig_vp, _, _) = r.core;
+        if !ev.delta_x.is_finite()
+            || !ev.delta_y.is_finite()
+            || (ev.delta_x.abs() <= 0.01 && ev.delta_y.abs() <= 0.01)
+        {
+            return false;
+        }
         if let Some(mrect) = layout
             .minimap_rect
             .filter(|&mr| point_in_minimap([ev.local_x, ev.local_y], mr))
         {
             if ev.mods.ctrl() {
+                if ev.delta_y.abs() <= 0.01 {
+                    return false;
+                }
                 let frac = ((ev.local_x - mrect.x) / mrect.width.max(1.0)).clamp(0.0, 1.0);
                 let factor = if ev.delta_y > 0.0 { 0.85 } else { 1.18 };
                 sig_vp.update(|vp| vp.zoom_at_anchor(frac, factor));
@@ -196,20 +214,22 @@ fn make_wheel_handler(r: InputSignalRefs) -> WheelHandler {
             prevent_default_wheel();
             return true;
         }
-        if layout.pane_at_px(ev.local_x, ev.local_y).is_none() {
+        let Some(pane) = layout.pane_at_px(ev.local_x, ev.local_y) else {
             return false;
-        }
-        let plot_w = layout.x_range.span().abs().max(1.0);
+        };
+        let plot_w = layout.domain_range_for_pane(pane).span().abs().max(1.0);
         if ev.delta_x.abs() > 0.01 && ev.delta_x.abs() >= ev.delta_y.abs() {
             let frac = (ev.delta_x as f64 / plot_w as f64) * 1.15;
             sig_vp.update(|vp| vp.pan_by_fraction(frac));
         } else if ev.mods.shift() && ev.delta_y.abs() > 0.01 {
             let frac = (-ev.delta_y.signum() as f64) * 0.14;
             sig_vp.update(|vp| vp.pan_by_fraction(frac));
-        } else {
+        } else if ev.delta_y.abs() > 0.01 {
             let frac = layout.domain_frac_at([ev.local_x, ev.local_y]);
             let zoom_factor = if ev.delta_y > 0.0 { 0.85 } else { 1.18 };
             sig_vp.update(|vp| vp.zoom_at_anchor(frac, zoom_factor));
+        } else {
+            return false;
         }
         update_zoom_badge(sig_vp, r.texts.3);
         handle_hover_move([ev.local_x, ev.local_y], size, r);
@@ -233,7 +253,13 @@ fn clear_interaction_chrome(r: InputSignalRefs) {
 }
 
 fn handle_hover_move(cursor: [f32; 2], size: Size, r: InputSignalRefs) {
-    if cursor[0] < 0.0 || cursor[1] < 0.0 || cursor[0] > size.width || cursor[1] > size.height {
+    if !cursor[0].is_finite()
+        || !cursor[1].is_finite()
+        || cursor[0] < 0.0
+        || cursor[1] < 0.0
+        || cursor[0] > size.width
+        || cursor[1] > size.height
+    {
         clear_interaction_chrome(r);
         return;
     }
@@ -319,7 +345,7 @@ fn probe_hover_context(
                 (
                     hit,
                     spec.tooltip_mode,
-                    dataset.revision,
+                    dataset.revision(),
                     idle,
                     Size::new(size.width, max_h),
                 )
@@ -357,7 +383,7 @@ pub(crate) fn format_idle_summary(
     } else {
         &spec.title
     };
-    let bars = dataset.series.first().map_or(0, |s| s.len());
+    let bars = dataset.series().first().map_or(0, |s| s.len());
     let zoom = format_zoom_badge(vp);
     format!("{title}  |  {bars} pts  |  {zoom}")
 }

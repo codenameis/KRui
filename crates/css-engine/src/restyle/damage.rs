@@ -23,6 +23,7 @@ pub(crate) fn computed_visually_eq(a: &ComputedNodeStyle, b: &ComputedNodeStyle)
         && a.selection_fg == b.selection_fg
         && a.placeholder_color == b.placeholder_color
         && a.placeholder_opacity == b.placeholder_opacity
+        && a.outline_meta == b.outline_meta
 }
 
 #[inline]
@@ -77,6 +78,11 @@ fn layout_change_requires_relayout(
     old_no_border.border_edges = new.layout.border_edges;
     old_no_border.border_style_mask = new.layout.border_style_mask;
     if old_no_border != new.layout {
+        return true;
+    }
+    if old.paint.effective_border_edges(&old.layout)
+        != new.paint.effective_border_edges(&new.layout)
+    {
         return true;
     }
     has_element_children || !(is_fixed_border_box(old) && is_fixed_border_box(new))

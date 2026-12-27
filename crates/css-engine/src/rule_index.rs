@@ -43,12 +43,13 @@ pub(crate) struct IndexedRule {
 }
 
 /// Registered `@property` typed custom property descriptor.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PropertyDef {
     pub(crate) name: String,
     pub(crate) syntax: String,
     pub(crate) inherits: bool,
     pub(crate) initial_value: Option<String>,
+    pub(crate) media: Vec<MediaQueryList>,
 }
 
 /// Raw parsed keyframe stop prior to converting paint/layout patch operations.
@@ -64,10 +65,11 @@ pub(crate) struct RawKeyframeStop {
 pub(crate) struct RawKeyframesRule {
     pub(crate) name: String,
     pub(crate) stops: Vec<RawKeyframeStop>,
+    pub(crate) media: Vec<MediaQueryList>,
 }
 
 /// Raw `@font-face` descriptor bundle retained per stylesheet.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct RawFontFaceRule {
     pub(crate) family: String,
     pub(crate) src: String,
@@ -77,6 +79,7 @@ pub(crate) struct RawFontFaceRule {
     pub(crate) ascent_override: String,
     pub(crate) descent_override: String,
     pub(crate) line_gap_override: String,
+    pub(crate) media: Vec<MediaQueryList>,
 }
 
 const SF_CONTAINER_QUERIES: u8 = 1 << 0;

@@ -6,7 +6,8 @@ mod var_eval;
 mod var_scan;
 
 use crate::rule_index::PropertyDef;
-use property_syntax::{canonicalize_registered_value, validate_registered_syntax};
+use property_syntax::canonicalize_registered_value;
+pub(crate) use property_syntax::validate_registered_syntax;
 use std::collections::HashMap;
 use std::rc::Rc;
 pub(crate) use var_eval::contains_var_ascii;
@@ -150,39 +151,7 @@ pub(crate) fn resolve_custom_props(
 
     // [Perf Why]: Elements overriding a few vars without `@property` share parent `:root` via Rc.
     if registry.is_empty() {
-        let mut own = HashMap::with_capacity(raw_locals.len());
-        for (&k, v) in &raw_locals {
-            own.insert(k.to_owned(), v.clone());
-        }
-        let base = match parent {
-            Some(p) => CustomPropMap::with_parent(Rc::clone(p), own),
-            None => CustomPropMap {
-                parent: None,
-                depth: 0,
-                own,
-            },
-        };
-        if !any_var {
-            return Rc::new(base);
-        }
-        let mut resolved_own = HashMap::with_capacity(raw_locals.len());
-        let mut memo = VarMemo::new();
-        let mut keys: Vec<&str> = raw_locals.keys().copied().collect();
-        keys.sort_unstable();
-        premark_cyclic_custom_props(keys.iter().copied(), &base, &mut memo);
-        for name in keys {
-            let mut visiting = Vec::new();
-            let evaluated = eval_custom_prop_entry(name, &base, &mut visiting, &mut memo);
-            resolved_own.insert(name.to_owned(), evaluated);
-        }
-        return Rc::new(match parent {
-            Some(p) => CustomPropMap::with_parent(Rc::clone(p), resolved_own),
-            None => CustomPropMap {
-                parent: None,
-                depth: 0,
-                own: resolved_own,
-            },
-        });
+        return resolve_unregistered_custom_props(parent, &raw_locals, any_var);
     }
 
     let mut base = inherit_from_parent(parent_ref, registry);
@@ -195,13 +164,26 @@ pub(crate) fn resolve_custom_props(
     let mut keys: Vec<&str> = raw_locals.keys().copied().collect();
     keys.sort_unstable();
     if let Some(snap) = snapshot.as_ref() {
-        premark_cyclic_custom_props(keys.iter().copied(), snap, &mut resolved_locals);
+        resolve_cyclic_registered_fallbacks(
+            keys.iter().copied(),
+            snap,
+            parent_ref,
+            registry,
+            &mut resolved_locals,
+        );
     }
+    let reg_ctx = (!registry.is_empty()).then_some((registry, parent_ref));
     for name in keys {
         let evaluated = match snapshot.as_ref() {
             Some(snap) => {
                 let mut visiting = Vec::new();
-                eval_custom_prop_entry(name, snap, &mut visiting, &mut resolved_locals)
+                var_eval::eval_custom_prop_entry_with_reg(
+                    name,
+                    snap,
+                    &mut visiting,
+                    &mut resolved_locals,
+                    reg_ctx,
+                )
             }
             None => raw_locals.get(name).cloned().unwrap_or(None),
         };
@@ -210,6 +192,63 @@ pub(crate) fn resolve_custom_props(
     }
 
     Rc::new(base)
+}
+
+fn resolve_unregistered_custom_props(
+    parent: Option<&Rc<CustomPropMap>>,
+    raw_locals: &HashMap<&str, Option<String>>,
+    any_var: bool,
+) -> Rc<CustomPropMap> {
+    let mut own = HashMap::with_capacity(raw_locals.len());
+    for (&k, v) in raw_locals {
+        own.insert(k.to_owned(), v.clone());
+    }
+    let base = match parent {
+        Some(p) => CustomPropMap::with_parent(Rc::clone(p), own),
+        None => CustomPropMap {
+            parent: None,
+            depth: 0,
+            own,
+        },
+    };
+    if !any_var {
+        return Rc::new(base);
+    }
+    let mut resolved_own = HashMap::with_capacity(raw_locals.len());
+    let mut memo = VarMemo::new();
+    let mut keys: Vec<&str> = raw_locals.keys().copied().collect();
+    keys.sort_unstable();
+    premark_cyclic_custom_props(keys.iter().copied(), &base, &mut memo);
+    for name in keys {
+        let mut visiting = Vec::new();
+        let evaluated = eval_custom_prop_entry(name, &base, &mut visiting, &mut memo);
+        resolved_own.insert(name.to_owned(), evaluated);
+    }
+    Rc::new(match parent {
+        Some(p) => CustomPropMap::with_parent(Rc::clone(p), resolved_own),
+        None => CustomPropMap {
+            parent: None,
+            depth: 0,
+            own: resolved_own,
+        },
+    })
+}
+
+fn resolve_cyclic_registered_fallbacks<'a>(
+    keys: impl IntoIterator<Item = &'a str>,
+    snap: &CustomPropMap,
+    parent_ref: Option<&CustomPropMap>,
+    registry: &HashMap<String, PropertyDef>,
+    resolved_locals: &mut VarMemo,
+) {
+    premark_cyclic_custom_props(keys, snap, resolved_locals);
+    let cyclic_names: Vec<String> = resolved_locals.keys().cloned().collect();
+    for cyc_name in cyclic_names {
+        if registry.contains_key(&cyc_name) {
+            let fallback = validate_local_custom_prop(&cyc_name, None, parent_ref, registry);
+            resolved_locals.insert(cyc_name, (fallback, 0));
+        }
+    }
 }
 
 fn collect_raw_locals<'a>(

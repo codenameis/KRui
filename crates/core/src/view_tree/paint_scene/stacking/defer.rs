@@ -2,7 +2,8 @@
 
 use super::{
     creates_stacking_context, emit_stacking_context, emit_with_hoisted_clip, is_flex_or_grid,
-    is_top_layer_node, node_is_scroll_and_clip, HoistedClipWrap, StackEnv, StackingNodeRole,
+    is_top_layer_node, node_is_scroll_and_clip, HoistedClipStack, HoistedClipWrap, StackEnv,
+    StackingNodeRole,
 };
 use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::clip_shape::{compute_child_clip_layer, ClipState, LocalClipLayer};
@@ -81,7 +82,7 @@ fn emit_sc_participants(
     parts.neg_contexts.sort_by_key(|c| c.z_index);
     for child in &parts.neg_contexts {
         let env = StackEnv {
-            hoisted_clip: None,
+            hoisted_clip: HoistedClipStack::EMPTY,
             ..child.env
         };
         emit_with_hoisted_clip(child.env.hoisted_clip, scene, |s| {
@@ -93,7 +94,7 @@ fn emit_sc_participants(
         match item {
             Step5Item::Sc(child) => {
                 let env = StackEnv {
-                    hoisted_clip: None,
+                    hoisted_clip: HoistedClipStack::EMPTY,
                     ..child.env
                 };
                 emit_with_hoisted_clip(child.env.hoisted_clip, scene, |s| {
@@ -114,7 +115,7 @@ fn emit_sc_participants(
     parts.pos_contexts.sort_by_key(|c| c.z_index);
     for child in &parts.pos_contexts {
         let env = StackEnv {
-            hoisted_clip: None,
+            hoisted_clip: HoistedClipStack::EMPTY,
             ..child.env
         };
         emit_with_hoisted_clip(child.env.hoisted_clip, scene, |s| {
@@ -286,7 +287,8 @@ fn visit_child_paint_node(
         parts
             .zero_or_positioned
             .push(Step5Item::PositionedNonSc(new_idx));
-        if let Some(w) = env.hoisted_clip {
+        let pushed = env.hoisted_clip.len();
+        for w in env.hoisted_clip.iter_outer_to_inner() {
             push_op_to_target(
                 parts,
                 Some(new_idx),
@@ -298,7 +300,7 @@ fn visit_child_paint_node(
             );
         }
         collect_non_sc_subtree(inner, frame, env, parts, Some(new_idx));
-        if env.hoisted_clip.is_some() {
+        for _ in 0..pushed {
             push_op_to_target(parts, Some(new_idx), InFlowOp::PopClipLayer);
         }
     } else {
@@ -328,7 +330,7 @@ fn build_non_sc_child_env(frame: &NodePaintFrame, parent_env: StackEnv) -> Defer
         frame.clip,
     );
     let hoisted_clip = local_clip.map_or(inherited_hoisted, |lc| {
-        Some(HoistedClipWrap {
+        inherited_hoisted.with_pushed(HoistedClipWrap {
             bounds: clip_bounds.unwrap_or(frame.draw_rect),
             outer_clip: frame.clip,
             local_clip: lc,
@@ -365,10 +367,11 @@ fn collect_non_sc_subtree(
         .node(frame.node_id)
         .and_then(|n| n.children.first().copied())
         .is_some_and(|c| is_pseudo_before_node(inner, c));
+    let defer_content = leading_before || local_clip.is_some();
     push_op_to_target(
         parts,
         pos_idx,
-        if leading_before {
+        if defer_content {
             InFlowOp::NodeBoxOnly(frame_idx)
         } else {
             InFlowOp::NodeBoxAndContent(frame_idx)
@@ -384,6 +387,9 @@ fn collect_non_sc_subtree(
                 local_clip: lc,
             },
         );
+        if !leading_before {
+            push_op_to_target(parts, pos_idx, InFlowOp::NodeContentOnly(frame_idx));
+        }
     }
     for i in 0..child_len {
         let Some(cid) = inner

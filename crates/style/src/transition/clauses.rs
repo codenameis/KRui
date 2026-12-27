@@ -134,10 +134,7 @@ impl PartialEq for TransitionExtraClauses {
             (Self::Empty, Self::Empty) => true,
             (Self::Static(a), Self::Static(b)) => a == b,
             (Self::Interned(a), Self::Interned(b)) if a == b => true,
-            _ => {
-                let b_copy = other.with_extra(|s| s.to_vec());
-                self.with_extra(|a| a == b_copy.as_slice())
-            }
+            _ => self.with_extra(|a| other.with_extra(|b| a == b)),
         }
     }
 }
@@ -189,6 +186,7 @@ impl TransitionSpec {
                 clauses.len().min(u8::MAX as usize) as u8
             };
         }
+        out.explicit_props = true;
         out
     }
 

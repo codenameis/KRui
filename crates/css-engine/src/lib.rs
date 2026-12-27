@@ -25,6 +25,7 @@ mod cascade;
 mod color_parse;
 mod computed_style;
 pub mod css_scope;
+mod css_split;
 mod custom_props;
 mod dom;
 mod engine;

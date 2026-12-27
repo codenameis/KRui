@@ -135,6 +135,9 @@ impl MultiTouchRecognizer {
             contact.moved_past_hold = true;
         }
         if let Some(pinch_ids) = self.pinch.map(|p| (p.id_a, p.id_b)) {
+            if pointer_id != pinch_ids.0 && pointer_id != pinch_ids.1 {
+                return None;
+            }
             let ca = self.contacts.iter().find(|c| c.id == pinch_ids.0).copied();
             let cb = self.contacts.iter().find(|c| c.id == pinch_ids.1).copied();
             if let (Some(a), Some(b)) = (ca, cb) {

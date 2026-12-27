@@ -339,3 +339,218 @@ fn signal_read_signal_and_computed_try_with_returns_none_after_disposal() {
     assert!(comp.try_with(|_| 1).is_none());
     assert!(status_sig.try_with(|s| *s).is_none());
 }
+
+#[test]
+fn scope_pause_hierarchy_and_recycle_isolate_paused_state() {
+    reset_reactive_runtime();
+    let parent = Scope::new();
+    let child = parent.run(Scope::new);
+    let grand = child.run(Scope::new);
+
+    parent.set_paused(true);
+    assert!(is_scope_paused(parent.id()));
+    assert!(is_scope_paused(child.id()));
+    assert!(is_scope_paused(grand.id()));
+
+    child.set_paused(false);
+    assert!(
+        is_scope_paused(child.id()),
+        "child cannot unpause beneath paused parent"
+    );
+
+    child.set_paused(true);
+    grand.set_paused(false);
+    parent.set_paused(false);
+    assert!(!is_scope_paused(parent.id()));
+    assert!(is_scope_paused(child.id()));
+    assert!(is_scope_paused(grand.id()));
+
+    let recycled_source = Scope::new();
+    recycled_source.set_paused(true);
+    recycled_source.dispose();
+    let fresh = Scope::new();
+    assert!(!is_scope_paused(fresh.id()));
+}
+
+#[test]
+fn signal_set_without_effects_drops_values_immediately_and_reports_zero_retained() {
+    use std::sync::atomic::AtomicUsize;
+
+    #[derive(Clone, Debug)]
+    struct DropCounter(Arc<AtomicUsize>);
+    impl Drop for DropCounter {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    reset_reactive_runtime();
+    let drops = Arc::new(AtomicUsize::new(0));
+    let scope = Scope::new();
+    let sig = scope.run(|| Signal::new(DropCounter(Arc::clone(&drops))));
+    for _ in 0..1_000 {
+        sig.set(DropCounter(Arc::clone(&drops)));
+    }
+    assert_eq!(drops.load(Ordering::SeqCst), 999);
+    assert_eq!(debug_stats().retained_disposed_fallbacks, 0);
+    scope.dispose();
+    assert_eq!(drops.load(Ordering::SeqCst), 1_001);
+}
+
+#[test]
+fn signal_and_service_drop_reading_other_signal_never_panics() {
+    struct ReentrantDrop(Signal<i32>, Rc<Cell<i32>>);
+    impl Clone for ReentrantDrop {
+        fn clone(&self) -> Self {
+            Self(self.0, Rc::clone(&self.1))
+        }
+    }
+    impl Drop for ReentrantDrop {
+        fn drop(&mut self) {
+            self.1.set(self.0.get());
+        }
+    }
+
+    reset_reactive_runtime();
+    let other = Signal::new(42_i32);
+    let seen = Rc::new(Cell::new(0_i32));
+    let scope = Scope::new();
+    scope.run(|| {
+        let sig = Signal::new(ReentrantDrop(other, Rc::clone(&seen)));
+        sig.set(ReentrantDrop(other, Rc::clone(&seen)));
+        sig.set(ReentrantDrop(other, Rc::clone(&seen)));
+        assert_eq!(seen.get(), 42);
+        seen.set(0);
+        sig.reset_to_initial();
+        assert_eq!(seen.get(), 42);
+        seen.set(0);
+        let _ = sig.try_with(|_| {
+            sig.set(ReentrantDrop(other, Rc::clone(&seen)));
+            seen.set(0);
+            sig.update(|_| {});
+            assert_eq!(seen.get(), 42);
+        });
+
+        seen.set(0);
+        provide_service(ReentrantDrop(other, Rc::clone(&seen)));
+        provide_service(ReentrantDrop(other, Rc::clone(&seen)));
+        assert_eq!(seen.get(), 42);
+    });
+    seen.set(0);
+    scope.dispose();
+    assert_eq!(seen.get(), 42);
+}
+
+#[test]
+fn async_command_cancelled_by_pending_effect_is_never_polled() {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::atomic::AtomicUsize;
+    use std::task::{Context, Poll};
+
+    struct CountingFuture(Arc<AtomicUsize>);
+    impl Future for CountingFuture {
+        type Output = Result<i32, &'static str>;
+        fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Poll::Ready(Ok(1))
+        }
+    }
+
+    reset_reactive_runtime();
+    let polls = Arc::new(AtomicUsize::new(0));
+    let cmd = AsyncCommand::<i32, &'static str>::cancel_previous();
+    let _watcher = Effect::new(move || {
+        if cmd.is_pending.get() {
+            cmd.cancel();
+        }
+    });
+    let polls_c = Arc::clone(&polls);
+    assert!(cmd.execute(CountingFuture(polls_c)));
+    assert_eq!(polls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn root_signal_drop_reading_other_signal_does_not_abort_on_thread_exit() {
+    struct ReentrantDrop(Signal<i32>, Rc<Cell<i32>>);
+    impl Clone for ReentrantDrop {
+        fn clone(&self) -> Self {
+            Self(self.0, Rc::clone(&self.1))
+        }
+    }
+    impl Drop for ReentrantDrop {
+        fn drop(&mut self) {
+            self.1.set(self.0.get());
+        }
+    }
+
+    let handle = std::thread::spawn(|| {
+        reset_reactive_runtime();
+        let other = Signal::new(42_i32);
+        let seen = Rc::new(Cell::new(0_i32));
+        let _root_sig = Signal::new(ReentrantDrop(other, seen));
+    });
+    assert!(handle.join().is_ok());
+}
+
+#[test]
+fn session_reset_drop_reading_signal_does_not_borrow_mut_panic() {
+    struct ReadOnDrop(Signal<i32>, Rc<Cell<i32>>);
+    impl Clone for ReadOnDrop {
+        fn clone(&self) -> Self {
+            Self(self.0, Rc::clone(&self.1))
+        }
+    }
+    impl Drop for ReadOnDrop {
+        fn drop(&mut self) {
+            self.1.set(self.0.get());
+        }
+    }
+
+    let sess = ReactiveSession::new();
+    let seen = Rc::new(Cell::new(-1_i32));
+    sess.enter(|| {
+        let target = Signal::new(99_i32);
+        let _holder = Signal::new(ReadOnDrop(target, Rc::clone(&seen)));
+    });
+    sess.reset();
+    assert_eq!(seen.get(), 0);
+}
+
+#[test]
+fn register_scope_cleanup_from_other_session_attaches_to_target_session() {
+    let sess_a = ReactiveSession::new();
+    let sess_b = ReactiveSession::new();
+    let ran = Rc::new(Cell::new(false));
+    let ran_c = Rc::clone(&ran);
+
+    let scope_a = sess_a.enter(Scope::new);
+    sess_b.enter(|| {
+        scope_a.on_cleanup(move || ran_c.set(true));
+    });
+    sess_b.reset();
+    assert!(!ran.get(), "cleanup must not attach to sess_b");
+
+    sess_a.enter(|| scope_a.dispose());
+    assert!(ran.get(), "cleanup must run when target scope_a disposes");
+}
+
+#[test]
+fn cow_signal_update_panic_unwind_clears_overridden_during_update() {
+    reset_reactive_runtime();
+    let sig = Signal::new(10_i32);
+    sig.with(|borrowed| {
+        assert_eq!(*borrowed, 10);
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            sig.update(|v| {
+                sig.set(20);
+                *v = 30;
+                panic!("cow unwind");
+            });
+        }));
+        assert!(res.is_err());
+    });
+    assert_eq!(sig.get(), 10);
+    sig.update(|v| *v += 5);
+    assert_eq!(sig.get(), 15);
+}

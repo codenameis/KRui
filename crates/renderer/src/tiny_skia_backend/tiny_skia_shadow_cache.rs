@@ -4,6 +4,7 @@ use super::tiny_skia_prim::{eval_inset_shadow_cov, eval_outer_shadow_cov, SkiaBo
 use krui_style::BoxShadow;
 
 const MAX_SHADOW_CACHE_ENTRIES: usize = 8;
+const MAX_SHADOW_CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ShadowCacheKey {
@@ -36,11 +37,13 @@ struct CachedShadowEntry {
 pub(super) struct ShadowPatchCache {
     entries: Vec<CachedShadowEntry>,
     tick: u64,
+    total_bytes: usize,
 }
 
 impl ShadowPatchCache {
     pub(super) fn clear(&mut self) {
         self.entries.clear();
+        self.total_bytes = 0;
     }
 
     pub(super) fn try_draw_cached(
@@ -50,7 +53,14 @@ impl ShadowPatchCache {
         sh: BoxShadow,
     ) -> bool {
         let tx = ctx.scaled_transform;
-        if tx.b.abs() > 1e-5 || tx.c.abs() > 1e-5 || tx.a <= 1e-4 || tx.d <= 1e-4 {
+        if ![tx.a, tx.b, tx.c, tx.d, tx.tx, tx.ty]
+            .into_iter()
+            .all(f32::is_finite)
+            || tx.b.abs() > 1e-5
+            || tx.c.abs() > 1e-5
+            || tx.a <= 1e-4
+            || tx.d <= 1e-4
+        {
             return false;
         }
         let Some((key, rx_px, ry_px, pw, ph)) = build_key_and_metrics(ctx, sh) else {
@@ -66,16 +76,35 @@ impl ShadowPatchCache {
             else {
                 return false;
             };
-            if self.entries.len() >= MAX_SHADOW_CACHE_ENTRIES {
-                if let Some((victim, _)) = self
+            let patch_bytes = patch.data().len();
+            if patch_bytes > MAX_SHADOW_CACHE_BYTES {
+                let temp = CachedShadowEntry {
+                    key,
+                    rx_px,
+                    ry_px,
+                    inner_x,
+                    inner_y,
+                    last_tick: self.tick,
+                    pixmap: patch,
+                };
+                blit_cached_patch(dst, &temp, ctx);
+                return true;
+            }
+            while self.entries.len() >= MAX_SHADOW_CACHE_ENTRIES
+                || self.total_bytes.saturating_add(patch_bytes) > MAX_SHADOW_CACHE_BYTES
+            {
+                let Some((victim, _)) = self
                     .entries
                     .iter()
                     .enumerate()
                     .min_by_key(|(_, e)| e.last_tick)
-                {
-                    drop(self.entries.swap_remove(victim));
-                }
+                else {
+                    break;
+                };
+                let old = self.entries.swap_remove(victim);
+                self.total_bytes = self.total_bytes.saturating_sub(old.pixmap.data().len());
             }
+            self.total_bytes = self.total_bytes.saturating_add(patch_bytes);
             self.entries.push(CachedShadowEntry {
                 key,
                 rx_px,
@@ -96,6 +125,23 @@ fn build_key_and_metrics(
     ctx: &SkiaBoxEffectCtx<'_>,
     sh: BoxShadow,
 ) -> Option<(ShadowCacheKey, f32, f32, u32, u32)> {
+    let all_finite = [
+        ctx.rect.x,
+        ctx.rect.y,
+        ctx.rect.width,
+        ctx.rect.height,
+        ctx.border_width,
+        sh.offset_x,
+        sh.offset_y,
+        sh.blur_radius,
+        sh.spread_radius,
+    ]
+    .into_iter()
+    .chain(ctx.corner_radii)
+    .all(f32::is_finite);
+    if !all_finite {
+        return None;
+    }
     let (sx, sy) = (ctx.scaled_transform.a, ctx.scaled_transform.d);
     let (hw, hh) = (0.5 * ctx.rect.width, 0.5 * ctx.rect.height);
     let px_scale = 0.5 * (1.0 / sx + 1.0 / sy);
@@ -111,6 +157,9 @@ fn build_key_and_metrics(
     };
     let rx_px = (sx * ext_x).ceil();
     let ry_px = (sy * ext_y).ceil();
+    if ![ext_x, ext_y, rx_px, ry_px].into_iter().all(f32::is_finite) {
+        return None;
+    }
     let (pw, ph) = ((2.0 * rx_px) as u32, (2.0 * ry_px) as u32);
     if pw == 0 || ph == 0 || pw > 2048 || ph > 2048 {
         return None;
@@ -212,8 +261,8 @@ fn blit_cached_patch(
     let oy = (scy - entry.ry_px).round() as i32;
     let (dw, dh) = (dst.width() as i32, dst.height() as i32);
     let (pw, ph) = (entry.pixmap.width() as i32, entry.pixmap.height() as i32);
-    let (sy0, sy1) = ((-oy).max(0), (dh - oy).min(ph));
-    let (sx0, sx1) = ((-ox).max(0), (dw - ox).min(pw));
+    let (sy0, sy1) = (oy.saturating_neg().max(0), dh.saturating_sub(oy).min(ph));
+    let (sx0, sx1) = (ox.saturating_neg().max(0), dw.saturating_sub(ox).min(pw));
     if sx0 >= sx1 || sy0 >= sy1 {
         return;
     }

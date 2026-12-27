@@ -1,7 +1,7 @@
 //! Qualified style rule body parsing with CSS Nesting (`&`) and nested at-rules.
 
 use super::decls::{parse_raw_decl, validate_author_decl};
-use super::{classify_prelude, ParseCtx, TopAtPrelude};
+use super::{classify_prelude, commit_layer_stmt, push_layer_block, ParseCtx, TopAtPrelude};
 use crate::rule_index::RawDeclaration;
 use crate::selector_parse::{parse_nested_selector_list_str, SelectorList};
 use crate::StyleSheetOrigin;
@@ -110,7 +110,8 @@ impl<'i> AtRuleParser<'i> for BodyRuleParser<'_, '_, '_> {
         let start = input.position();
         while input.next().is_ok() {}
         let raw = input.slice_from(start);
-        Ok(classify_prelude(&name, raw, self.ctx))
+        let clean = crate::css_split::strip_css_comments(raw);
+        Ok(classify_prelude(&name, &clean, self.ctx))
     }
 
     fn rule_without_block(
@@ -119,11 +120,8 @@ impl<'i> AtRuleParser<'i> for BodyRuleParser<'_, '_, '_> {
         _start: &ParserState,
     ) -> Result<Self::AtRule, ()> {
         match prelude {
-            TopAtPrelude::LayerStmt => Ok(BodyItem::AlreadyHandled),
-            TopAtPrelude::LayerBlock { pushed_count } => {
-                let new_len = self.ctx.layer_stack.len().saturating_sub(pushed_count);
-                self.ctx.layer_stack.truncate(new_len);
-                Ok(BodyItem::AlreadyHandled)
+            TopAtPrelude::Layer(raw) => {
+                commit_layer_stmt(&raw, self.ctx).map(|()| BodyItem::AlreadyHandled)
             }
             _ => Err(()),
         }
@@ -137,12 +135,17 @@ impl<'i> AtRuleParser<'i> for BodyRuleParser<'_, '_, '_> {
     ) -> Result<Self::AtRule, ParseError<()>> {
         self.flush_pending();
         match prelude {
-            TopAtPrelude::LayerBlock { pushed_count } => {
-                parse_style_body(self.parent, input, self.ctx);
-                let new_len = self.ctx.layer_stack.len().saturating_sub(pushed_count);
-                self.ctx.layer_stack.truncate(new_len);
+            TopAtPrelude::Layer(raw) => {
+                if let Some(pushed_count) = push_layer_block(&raw, self.ctx) {
+                    parse_style_body(self.parent, input, self.ctx);
+                    let new_len = self.ctx.layer_stack.len().saturating_sub(pushed_count);
+                    self.ctx.layer_stack.truncate(new_len);
+                } else {
+                    while input.next().is_ok() {}
+                }
             }
             TopAtPrelude::Media(mq) => {
+                self.ctx.out.media_deps.merge(mq.deps);
                 self.ctx.media_stack.push(mq);
                 parse_style_body(self.parent, input, self.ctx);
                 self.ctx.media_stack.pop();
@@ -151,6 +154,7 @@ impl<'i> AtRuleParser<'i> for BodyRuleParser<'_, '_, '_> {
                 parse_style_body(self.parent, input, self.ctx);
             }
             TopAtPrelude::Container(Some(cq)) => {
+                self.ctx.out.flags.set_container_queries();
                 self.ctx.container_stack.push(cq);
                 parse_style_body(self.parent, input, self.ctx);
                 self.ctx.container_stack.pop();

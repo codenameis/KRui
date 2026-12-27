@@ -131,6 +131,17 @@ fn classify_touch_direct_drag(inner: &crate::view_tree::ViewTreeInner) -> TouchD
     TouchDirectDrag::None
 }
 
+pub(super) fn cancel_primary_touch_for_pinch(inner: &mut crate::view_tree::ViewTreeInner) {
+    let touch = inner.interaction.touch_mut();
+    touch.active_pointer = None;
+    touch.scrolled = false;
+    touch.velocity_y = 0.0;
+    if let Some(pid) = inner.interaction.clear_on_touch_scroll() {
+        crate::view_tree::sync::notify_selector_state_change(inner, pid);
+        inner.mark_dirty();
+    }
+}
+
 impl ViewTree {
     /// Dispatches a platform-neutral touch event with 8px drag slop and inertial fling on release.
     pub fn dispatch_touch(
@@ -175,14 +186,10 @@ impl ViewTree {
             let gesture = touch
                 .recognizer
                 .pointer_down(pointer_id, x, y, now_ms, Mods::default());
-            if matches!(gesture, Some(RecognizedGesture::Pinch(_))) {
-                touch.active_pointer = None;
-                touch.scrolled = false;
-                touch.velocity_y = 0.0;
-                if let Some(pid) = inner.interaction.clear_on_touch_scroll() {
-                    crate::view_tree::sync::notify_selector_state_change(&mut inner, pid);
-                    inner.mark_dirty();
-                }
+            let is_pinching = matches!(gesture, Some(RecognizedGesture::Pinch(_)))
+                || touch.recognizer.is_pinching();
+            if is_pinching {
+                cancel_primary_touch_for_pinch(&mut inner);
                 (false, gesture)
             } else if touch.active_pointer.is_some() {
                 (false, gesture)
@@ -206,25 +213,24 @@ impl ViewTree {
     }
 
     fn handle_touch_moved(&mut self, pointer_id: u64, x: f32, y: f32, dt_seconds: f32) -> bool {
-        let gesture = {
+        let (gesture, is_pinching) = {
             let mut inner = self.inner.borrow_mut();
             let touch = inner.interaction.touch_mut();
             let now_ms = touch.advance_clock_ms(dt_seconds);
-            touch
+            let gesture = touch
                 .recognizer
-                .pointer_move(pointer_id, x, y, now_ms, Mods::default())
+                .pointer_move(pointer_id, x, y, now_ms, Mods::default());
+            let is_pinching = matches!(gesture, Some(RecognizedGesture::Pinch(_)))
+                || inner.interaction.touch().recognizer.is_pinching();
+            if is_pinching {
+                cancel_primary_touch_for_pinch(&mut inner);
+            }
+            (gesture, is_pinching)
         };
         if let Some(RecognizedGesture::Pinch(ev)) = gesture {
             return dispatch_pinch_event(self, ev);
         }
-        if self
-            .inner
-            .borrow()
-            .interaction
-            .touch()
-            .recognizer
-            .is_pinching()
-        {
+        if is_pinching {
             return false;
         }
         self.handle_single_touch_drag_move(pointer_id, x, y, dt_seconds)

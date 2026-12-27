@@ -5,7 +5,9 @@ mod disk_io;
 pub(super) use disk_io::ensure_private_cache_dir;
 #[cfg(any(unix, test))]
 pub(super) use disk_io::parse_proc_effective_uid;
-pub(super) use disk_io::{hex_nibble, open_verified_cache_file, write_cache_file_atomic};
+pub(super) use disk_io::{
+    hex_nibble, open_verified_cache_file, prune_disk_cache_dir, write_cache_file_atomic,
+};
 
 use super::sha256::sha256_bytes;
 use std::collections::{HashMap, VecDeque};
@@ -17,6 +19,8 @@ use std::sync::Arc;
 
 pub(super) const MAX_MEMORY_CACHE_ENTRIES: usize = 256;
 pub(super) const MAX_MEMORY_CACHE_BYTES: usize = 32 * 1024 * 1024;
+pub(super) const MAX_DISK_CACHE_ENTRIES: usize = 256;
+pub(super) const MAX_DISK_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 pub(super) const CACHE_HEADER_FIXED_BYTES: usize = 4 + 32;
 const MAX_CREATE_ATTEMPTS: usize = 16;
 

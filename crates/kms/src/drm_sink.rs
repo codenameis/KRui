@@ -48,15 +48,17 @@ pub fn encode_damage_rect(
         out.clear();
         return 0;
     }
-    let bpp = match format {
-        DrmPixelFormat::Rgb565 => 2_usize,
-        DrmPixelFormat::Xrgb8888 => 4_usize,
+    let Some(fb_bytes) = (fb_w as usize)
+        .checked_mul(fb_h as usize)
+        .and_then(|px| px.checked_mul(4))
+    else {
+        out.clear();
+        return 0;
     };
-    let needed = (rect.width as usize)
-        .saturating_mul(rect.height as usize)
-        .saturating_mul(bpp);
-    out.resize(needed, 0);
-
+    if rgba8.len() < fb_bytes {
+        out.clear();
+        return 0;
+    }
     let x0 = rect.x.min(fb_w);
     let y0 = rect.y.min(fb_h);
     let w = rect.width.min(fb_w.saturating_sub(x0));
@@ -65,6 +67,18 @@ pub fn encode_damage_rect(
         out.clear();
         return 0;
     }
+    let bpp = match format {
+        DrmPixelFormat::Rgb565 => 2_usize,
+        DrmPixelFormat::Xrgb8888 => 4_usize,
+    };
+    let Some(needed) = (w as usize)
+        .checked_mul(h as usize)
+        .and_then(|px| px.checked_mul(bpp))
+    else {
+        out.clear();
+        return 0;
+    };
+    out.resize(needed, 0);
     match format {
         DrmPixelFormat::Rgb565 => convert_rgba8_to_rgb565_le_dithered(
             rgba8,
@@ -82,10 +96,17 @@ pub fn encode_damage_rect(
 
 fn encode_rect_xrgb8888(rgba8: &[u8], fb_w: u32, rect: DamageRect, out: &mut [u8]) -> usize {
     let mut written = 0_usize;
+    let fb_w_usize = fb_w as usize;
     for row in 0..rect.height {
-        let src_row_px = ((rect.y + row) * fb_w + rect.x) as usize;
+        let Some(src_row_px) = (rect.y as usize)
+            .checked_add(row as usize)
+            .and_then(|y| y.checked_mul(fb_w_usize))
+            .and_then(|off| off.checked_add(rect.x as usize))
+        else {
+            break;
+        };
         for col in 0..rect.width as usize {
-            let s = (src_row_px + col) * 4;
+            let s = src_row_px.saturating_add(col).saturating_mul(4);
             if s + 3 < rgba8.len() && written + 3 < out.len() {
                 // DRM XRGB8888 little-endian byte order: [B, G, R, X]
                 out[written] = rgba8[s + 2];
@@ -154,5 +175,15 @@ mod tests {
         assert_eq!(n565, 10 * 6 * 2);
         let n8888 = encode_damage_rect(&rgba, 40, 20, rect, DrmPixelFormat::Xrgb8888, &mut buf);
         assert_eq!(n8888, 10 * 6 * 4);
+    }
+
+    #[test]
+    fn encode_damage_rect_clamps_huge_rect_before_allocation() {
+        let rgba = vec![99_u8; 16 * 16 * 4];
+        let mut buf = Vec::new();
+        let huge = DamageRect::new(0, 0, u32::MAX, u32::MAX);
+        let n = encode_damage_rect(&rgba, 16, 16, huge, DrmPixelFormat::Xrgb8888, &mut buf);
+        assert_eq!(n, 16 * 16 * 4);
+        assert_eq!(buf.len(), 16 * 16 * 4);
     }
 }

@@ -66,23 +66,57 @@ pub(super) fn apply_pass1_decls(
     };
     let custom_props = Rc::clone(&style.inherited.custom_props);
     for d in input.decls {
-        if is_pass1_context_prop(d.name) {
+        if matches!(d.name, "direction" | "color-scheme") {
             let eff_cs = style.inherited.color_scheme.unwrap_or(env.cfg.color_scheme);
-            let col_ctx = ColorCtx {
-                current_color: style.paint.text_color,
-                color_scheme: eff_cs,
-            };
             let ctx = DeclApplyCtx {
                 custom_props: &custom_props,
                 parent_font_sz: input.parent_font_sz,
                 calc_ctx: base_calc_ctx,
-                color_ctx: col_ctx,
+                color_ctx: ColorCtx {
+                    current_color: style.paint.text_color,
+                    color_scheme: eff_cs,
+                },
                 default_display: input.default_display,
                 parent_style: input.parent_style,
                 slot_attrs: input.slot_attrs,
             };
             apply_standard_decl(d.name, d.value, &ctx, atoms, style);
         }
+    }
+    let parent_color = style.paint.text_color;
+    let eff_cs = style.inherited.color_scheme.unwrap_or(env.cfg.color_scheme);
+    let pass1b_ctx = DeclApplyCtx {
+        custom_props: &custom_props,
+        parent_font_sz: input.parent_font_sz,
+        calc_ctx: base_calc_ctx,
+        color_ctx: ColorCtx {
+            current_color: parent_color,
+            color_scheme: eff_cs,
+        },
+        default_display: input.default_display,
+        parent_style: input.parent_style,
+        slot_attrs: input.slot_attrs,
+    };
+    let has_font_sh = input.decls.iter().any(|d| d.name == "font");
+    let saved_non_fs = has_font_sh.then_some((style.text, style.inherited.text));
+    for d in input.decls {
+        if matches!(d.name, "font-size" | "font" | "color") {
+            apply_standard_decl(d.name, d.value, &pass1b_ctx, atoms, style);
+        }
+    }
+    if let Some((saved_text, saved_inh)) = saved_non_fs {
+        let resolved_fs = (
+            style.text.font_size,
+            style.inherited.font_size_px,
+            style.inherited.text.font_size,
+            style.inherited.text.color,
+        );
+        style.text = saved_text;
+        style.inherited.text = saved_inh;
+        style.text.font_size = resolved_fs.0;
+        style.inherited.font_size_px = resolved_fs.1;
+        style.inherited.text.font_size = resolved_fs.2;
+        style.inherited.text.color = resolved_fs.3;
     }
 }
 
@@ -115,11 +149,21 @@ pub(super) fn apply_pass2_decls(
         parent_style: input.parent_style,
         slot_attrs: input.slot_attrs,
     };
+    let resolved_fs = (
+        style.text.font_size,
+        style.inherited.font_size_px,
+        style.inherited.text.font_size,
+    );
     for d in input.decls {
         if (!d.name.starts_with("--") && !is_pass1_context_prop(d.name))
             || is_krui_bridge_custom_prop(d.name)
         {
             apply_standard_decl(d.name, d.value, &pass2_ctx, atoms, style);
+            if d.name == "font" {
+                style.text.font_size = resolved_fs.0;
+                style.inherited.font_size_px = resolved_fs.1;
+                style.inherited.text.font_size = resolved_fs.2;
+            }
         }
     }
 }
@@ -134,23 +178,19 @@ struct DeclApplyCtx<'a> {
     slot_attrs: &'a [(AtomId, String)],
 }
 
-fn apply_standard_decl(
+fn try_apply_css_wide_keyword(
     name: &str,
-    raw_value: &str,
+    trimmed: &str,
     ctx: &DeclApplyCtx<'_>,
-    atoms: &mut AtomPool,
     style: &mut ComputedNodeStyle,
-) {
-    let trimmed = raw_value.trim();
+) -> bool {
     if trimmed.eq_ignore_ascii_case("inherit") {
         reset_single_property(name, true, ctx.default_display, ctx.parent_style, style);
-        return;
-    }
-    if trimmed.eq_ignore_ascii_case("initial") {
+        true
+    } else if trimmed.eq_ignore_ascii_case("initial") {
         reset_single_property(name, false, ctx.default_display, ctx.parent_style, style);
-        return;
-    }
-    if trimmed.eq_ignore_ascii_case("unset")
+        true
+    } else if trimmed.eq_ignore_ascii_case("unset")
         || trimmed.eq_ignore_ascii_case("revert")
         || trimmed.eq_ignore_ascii_case("revert-layer")
     {
@@ -161,6 +201,21 @@ fn apply_standard_decl(
             ctx.parent_style,
             style,
         );
+        true
+    } else {
+        false
+    }
+}
+
+fn apply_standard_decl(
+    name: &str,
+    raw_value: &str,
+    ctx: &DeclApplyCtx<'_>,
+    atoms: &mut AtomPool,
+    style: &mut ComputedNodeStyle,
+) {
+    let trimmed = raw_value.trim();
+    if try_apply_css_wide_keyword(name, trimmed, ctx, style) {
         return;
     }
 
@@ -187,6 +242,9 @@ fn apply_standard_decl(
                 ctx.parent_style,
                 style,
             );
+            return;
+        }
+        if try_apply_css_wide_keyword(name, sub_tr, ctx, style) {
             return;
         }
         sub_tr

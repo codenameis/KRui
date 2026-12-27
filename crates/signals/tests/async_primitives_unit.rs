@@ -1,14 +1,13 @@
-//! Deterministic unit tests for `ReadSignal`, `KruiBindingField`, `PreviewDefault`,
-//! and local-poller paths of `AsyncQuery`, `AsyncCommand`, `AsyncWatch`, `AsyncSubscription`.
+//! Deterministic unit tests for `ReadSignal` and local-poller paths of
+//! `AsyncQuery`, `AsyncCommand`, `AsyncWatch`, `AsyncSubscription`.
 
 #![forbid(unsafe_code)]
 
 use futures_core::Stream;
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
-use krui_signals::debug_stats;
+use krui_signals::{debug_stats, AsyncCommand, AsyncStatus};
 use krui_signals::{
-    poll_async_tasks, reset_reactive_runtime, AsyncCommand, AsyncQuery, AsyncStatus,
-    AsyncSubscription, AsyncWatch, CommandPolicy, Computed, KruiBindingField, PreviewDefault,
+    poll_async_tasks, reset_reactive_runtime, AsyncQuery, AsyncSubscription, AsyncWatch, Computed,
     ReadSignal, Scope, Signal,
 };
 use std::cell::Cell;
@@ -114,29 +113,6 @@ fn read_signal_tracks_computed_and_respects_disposal() {
     assert!(!ro.is_alive());
     assert_eq!(ro.try_get(), None);
     assert_eq!(ro.try_with(|v| *v), None);
-}
-
-#[test]
-fn krui_binding_field_and_preview_default_cover_all_six_types() {
-    reset_reactive_runtime();
-    fn assert_binding<T: KruiBindingField + PreviewDefault>() -> T {
-        T::preview_default()
-    }
-
-    let sig: Signal<i32> = assert_binding();
-    let ro: ReadSignal<String> = assert_binding();
-    let comp: Computed<i32> = assert_binding();
-    let query: AsyncQuery<String, String> = assert_binding();
-    let cmd: AsyncCommand<(), String> = assert_binding();
-    let watch: AsyncWatch<i32> = assert_binding();
-
-    assert_eq!(sig.get_untracked(), 0);
-    assert_eq!(ro.get_untracked(), "");
-    assert_eq!(comp.get_untracked(), 0);
-    assert_eq!(query.status.get_untracked(), AsyncStatus::Idle);
-    assert_eq!(cmd.status.get_untracked(), AsyncStatus::Idle);
-    assert_eq!(cmd.policy(), CommandPolicy::DropWhilePending);
-    assert_eq!(watch.get_untracked(), 0);
 }
 
 #[test]
@@ -323,4 +299,29 @@ fn async_subscription_drain_caps_batch_per_tick() {
 
     assert_eq!(seen.borrow().last().copied(), Some(299));
     scope.dispose();
+}
+
+#[test]
+fn root_async_poller_reset_does_not_resurrect_pre_reset_poller() {
+    reset_reactive_runtime();
+    let old_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let new_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let old_c = Arc::clone(&old_calls);
+    let new_c = Arc::clone(&new_calls);
+    krui_signals::register_async_poller(move || {
+        let n = old_c.fetch_add(1, Ordering::Relaxed);
+        if n == 0 {
+            reset_reactive_runtime();
+            let nc = Arc::clone(&new_c);
+            krui_signals::register_async_poller(move || {
+                nc.fetch_add(1, Ordering::Relaxed);
+                true
+            });
+        }
+        true
+    });
+    let _ = poll_async_tasks();
+    let _ = poll_async_tasks();
+    assert_eq!(old_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(new_calls.load(Ordering::Relaxed), 1);
 }

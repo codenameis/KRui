@@ -1,9 +1,8 @@
 //! Scrollbar pointer dragging, wheel scroll chaining, keyboard scroll, and `ViewTree` scroll API.
 
 use super::{
-    compute_max_scroll_x, compute_max_scroll_y, compute_scrollbar_geometry,
-    compute_textarea_max_scroll_y, ScrollCallback, KEYBOARD_SCROLL_LINE_STEP_PX,
-    KEYBOARD_SCROLL_PAGE_FRACTION,
+    compute_scrollbar_geometry, compute_textarea_max_scroll_y, ScrollCallback,
+    KEYBOARD_SCROLL_LINE_STEP_PX, KEYBOARD_SCROLL_PAGE_FRACTION,
 };
 use crate::view_tree::hit_test::{
     effective_node_world_matrix_and_rect, hit_test_any_node, hit_test_scrollable_node,
@@ -93,9 +92,15 @@ pub(crate) fn apply_scrollbar_pointer_drag(
 }
 
 fn find_scrollable_ancestor_or_default(inner: &ViewTreeInner) -> Option<NodeId> {
+    let modal = crate::view_tree::controls::semantics::active_modal_dialog(inner);
     let check_chain = |start: Option<NodeId>| -> Option<NodeId> {
         let mut cur = start;
         while let Some(nid) = cur {
+            if modal.is_some()
+                && !crate::view_tree::controls::semantics::is_node_within_active_modal(inner, nid)
+            {
+                return None;
+            }
             let n = inner.node(nid)?;
             let is_scroll = n.style.layout.is_scroll_container();
             let max_y = inner
@@ -118,12 +123,18 @@ fn find_scrollable_ancestor_or_default(inner: &ViewTreeInner) -> Option<NodeId> 
     {
         return Some(found);
     }
-    let mut stack: Vec<NodeId> = inner.dom.roots().iter().rev().copied().collect();
+    let mut stack: Vec<NodeId> = if let Some(dlg_id) = modal {
+        vec![dlg_id]
+    } else {
+        inner.dom.roots().iter().rev().copied().collect()
+    };
     while let Some(nid) = stack.pop() {
         let Some(n) = inner.node(nid) else {
             continue;
         };
-        if n.style.layout.display == DisplayMode::None {
+        if n.style.layout.display == DisplayMode::None
+            || crate::view_tree::controls::semantics::is_node_semantically_hidden(inner, nid)
+        {
             continue;
         }
         let is_scroll = n.style.layout.is_scroll_container();
@@ -145,7 +156,6 @@ fn apply_scroll_step_on_node(
     inner: &mut ViewTreeInner,
     nid: NodeId,
     remaining_delta: &mut f32,
-    scroll_cbs: &mut Vec<ScrollCallback>,
 ) -> bool {
     let Some((role, is_disabled, is_scroll)) = inner.node(nid).map(|n| {
         (
@@ -169,9 +179,6 @@ fn apply_scroll_step_on_node(
             ed.scroll_y = next_scroll;
             ed.needs_caret_scroll = false;
             *remaining_delta += applied;
-            if let Some(cb) = inner.listeners(nid).and_then(|l| l.on_scroll.clone()) {
-                scroll_cbs.push(cb);
-            }
             inner.mark_node_structure_dirty(nid);
             return true;
         }
@@ -192,12 +199,40 @@ fn apply_scroll_step_on_node(
         if applied.abs() > 0.01 {
             sc.scroll_y = next_scroll;
             *remaining_delta += applied;
-            if let Some(cb) = inner.listeners(nid).and_then(|l| l.on_scroll.clone()) {
-                scroll_cbs.push(cb);
-            }
             inner.mark_scroll_dirty(nid, 0.0, applied);
             return true;
         }
+    }
+    false
+}
+
+fn apply_scroll_x_step_on_node(
+    inner: &mut ViewTreeInner,
+    nid: NodeId,
+    remaining_dx: &mut f32,
+) -> bool {
+    if !inner
+        .node(nid)
+        .is_some_and(|n| n.style.layout.is_scroll_container())
+    {
+        return false;
+    }
+    let max_scroll = inner
+        .scroll(nid)
+        .map(|s| s.cached_max_scroll_x)
+        .unwrap_or(0.0);
+    if max_scroll <= 0.0 {
+        return false;
+    }
+    let sc = inner.ensure_scroll(nid);
+    let old_scroll = sc.scroll_x.clamp(0.0, max_scroll);
+    let next_scroll = (old_scroll - *remaining_dx).clamp(0.0, max_scroll);
+    let applied = next_scroll - old_scroll;
+    if applied.abs() > 0.01 {
+        sc.scroll_x = next_scroll;
+        *remaining_dx += applied;
+        inner.mark_scroll_dirty(nid, applied, 0.0);
+        return true;
     }
     false
 }
@@ -254,25 +289,58 @@ impl ViewTree {
     }
 
     pub(crate) fn dispatch_scroll_internal(&mut self, x: f32, y: f32, delta_y: f32) -> bool {
-        if delta_y.abs() <= 0.001 {
+        self.dispatch_scroll_2d_internal(x, y, 0.0, delta_y)
+    }
+
+    pub(crate) fn dispatch_scroll_2d_internal(
+        &mut self,
+        x: f32,
+        y: f32,
+        delta_x: f32,
+        delta_y: f32,
+    ) -> bool {
+        let dx_valid = delta_x.is_finite() && delta_x.abs() > 0.001;
+        let dy_valid = delta_y.is_finite() && delta_y.abs() > 0.001;
+        if !dx_valid && !dy_valid {
             return false;
         }
         let (scroll_cbs, changed) = {
             let mut inner = self.inner.borrow_mut();
-            if let Some(popup_handled) = try_handle_select_popup_scroll(&mut inner, x, y, delta_y) {
-                return popup_handled;
+            if dy_valid {
+                if let Some(popup_handled) =
+                    try_handle_select_popup_scroll(&mut inner, x, y, delta_y)
+                {
+                    return popup_handled;
+                }
             }
+            let modal = crate::view_tree::semantics::active_modal_dialog(&inner);
             let mut cur =
                 hit_test_any_node(&inner, x, y).or_else(|| hit_test_scrollable_node(&inner, x, y));
-            let mut remaining = delta_y;
+            if let (Some(_), Some(start)) = (modal, cur) {
+                if !crate::view_tree::semantics::is_node_within_active_modal(&inner, start) {
+                    return false;
+                }
+            }
+            let mut rem_x = if dx_valid { delta_x } else { 0.0 };
+            let mut rem_y = if dy_valid { delta_y } else { 0.0 };
             let mut cbs = Vec::new();
             let mut any_changed = false;
             while let Some(nid) = cur {
-                if remaining.abs() <= 0.01 {
+                if rem_x.abs() <= 0.01 && rem_y.abs() <= 0.01 {
                     break;
                 }
-                if apply_scroll_step_on_node(&mut inner, nid, &mut remaining, &mut cbs) {
+                let moved_y =
+                    rem_y.abs() > 0.01 && apply_scroll_step_on_node(&mut inner, nid, &mut rem_y);
+                let moved_x =
+                    rem_x.abs() > 0.01 && apply_scroll_x_step_on_node(&mut inner, nid, &mut rem_x);
+                if moved_y || moved_x {
                     any_changed = true;
+                    if let Some(cb) = inner.listeners(nid).and_then(|l| l.on_scroll.clone()) {
+                        cbs.push(cb);
+                    }
+                }
+                if modal == Some(nid) {
+                    break;
                 }
                 cur = inner.node(nid).and_then(|n| n.parent);
             }
@@ -342,31 +410,5 @@ impl ViewTree {
     /// Scrolls the active scroll container up by one line (`ArrowUp`) without moving keyboard focus.
     pub fn dispatch_scroll_up(&mut self) -> bool {
         self.apply_keyboard_scroll_by(KeyboardScrollStep::LineUp)
-    }
-
-    /// Programmatically sets `(scroll_x, scroll_y)` (clamped to `[0, max_scroll]`) on an
-    /// `overflow-x`/`overflow-y` scroll container `node_id`.
-    pub fn set_scroll_offsets(&mut self, node_id: NodeId, scroll_x: f32, scroll_y: f32) -> bool {
-        let mut inner = self.inner.borrow_mut();
-        if inner.node(node_id).is_none_or(|n| n.is_anchor()) {
-            return false;
-        }
-        let max_x = compute_max_scroll_x(&inner, node_id);
-        let max_y = compute_max_scroll_y(&inner, node_id);
-        let sc = inner.ensure_scroll(node_id);
-        sc.cached_max_scroll_x = max_x;
-        sc.cached_max_scroll_y = max_y;
-        let nx = scroll_x.clamp(0.0, max_x);
-        let ny = scroll_y.clamp(0.0, max_y);
-        let dx = nx - sc.scroll_x;
-        let dy = ny - sc.scroll_y;
-        if dx.abs() > 0.01 || dy.abs() > 0.01 {
-            sc.scroll_x = nx;
-            sc.scroll_y = ny;
-            inner.mark_scroll_dirty(node_id, dx, dy);
-            true
-        } else {
-            false
-        }
     }
 }

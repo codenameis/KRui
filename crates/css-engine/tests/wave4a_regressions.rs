@@ -157,7 +157,7 @@ fn shorthand_invalid_second_token_leaves_style_untouched() {
             align-items: flex-start;
             justify-content: flex-start;
             container-name: shell;
-            container-type: normal;
+            container-type: inline-size;
         }
         .box {
             flex-flow: column invalid-wrap;
@@ -186,6 +186,18 @@ fn shorthand_invalid_second_token_leaves_style_untouched() {
     assert_eq!(
         layout.justify_content,
         krui_style::JustifyContent::FlexStart
+    );
+    assert_eq!(eng.container_type_axes(node), (true, false));
+
+    eng.apply_mutation(CssDomMutation::SetInlineStyle {
+        node,
+        css: "container: broken / invalid-type;".into(),
+    });
+    drop(eng.restyle());
+    assert_eq!(
+        eng.container_type_axes(node),
+        (true, false),
+        "invalid inline container shorthand must roll back cleanly"
     );
 }
 

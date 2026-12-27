@@ -2,7 +2,7 @@
 
 use crate::backend::DomNodeId;
 use crate::browser_svg::SVG_NS;
-use crate::svg_attr_policy::is_safe_svg_attr_value;
+use crate::svg_attr_policy::{is_safe_svg_attr_value, rewrite_svg_url_refs};
 use krui_ui_types::decode_svg_data_uri;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -69,12 +69,17 @@ const ALLOWED_ATTRS: [&str; 30] = [
     "clip-path",
 ];
 
+type SvgWaiter = (DomNodeId, web_sys::Element, u64);
+type InFlightSvgFetch = (u64, Vec<SvgWaiter>);
+
 #[derive(Default)]
 pub(super) struct SvgFetchState {
     cached: HashMap<String, String>,
-    in_flight: HashMap<String, Vec<(DomNodeId, web_sys::Element, u64)>>,
-    abort_controllers: HashMap<String, web_sys::AbortController>,
+    in_flight: HashMap<String, InFlightSvgFetch>,
+    abort_controllers: HashMap<String, (u64, web_sys::AbortController)>,
     req_seq: HashMap<DomNodeId, u64>,
+    next_fetch_id: u64,
+    next_scope_id: u64,
 }
 
 impl SvgFetchState {
@@ -84,10 +89,14 @@ impl SvgFetchState {
         next
     }
 
-    pub(super) fn remove_node(&mut self, id: DomNodeId) {
-        self.req_seq.remove(&id);
+    pub(super) fn next_scope_prefix(&mut self) -> String {
+        self.next_scope_id = self.next_scope_id.wrapping_add(1);
+        format!("krui-svg-{}-", self.next_scope_id)
+    }
+
+    pub(super) fn detach_waiters(&mut self, id: DomNodeId) {
         let mut emptied = Vec::new();
-        self.in_flight.retain(|url, waiters| {
+        self.in_flight.retain(|url, (_, waiters)| {
             waiters.retain(|(wid, _, _)| *wid != id);
             if waiters.is_empty() {
                 emptied.push(url.clone());
@@ -97,10 +106,15 @@ impl SvgFetchState {
             }
         });
         for url in emptied {
-            if let Some(ctrl) = self.abort_controllers.remove(&url) {
+            if let Some((_, ctrl)) = self.abort_controllers.remove(&url) {
                 ctrl.abort();
             }
         }
+    }
+
+    pub(super) fn remove_node(&mut self, id: DomNodeId) {
+        self.req_seq.remove(&id);
+        self.detach_waiters(id);
     }
 }
 
@@ -112,35 +126,50 @@ pub(super) fn load_svg_src(
     src: &str,
 ) {
     let trimmed = src.trim();
-    let seq = state.borrow_mut().bump_seq(id);
+    let seq = {
+        let mut st = state.borrow_mut();
+        st.detach_waiters(id);
+        st.bump_seq(id)
+    };
     if trimmed.is_empty() {
         clear_svg_element(target);
         return;
     }
-    if let Some(inline_xml) = decode_svg_data_uri(trimmed) {
-        apply_sanitized_svg_xml(doc, target, &inline_xml);
+    if trimmed.len() <= MAX_REMOTE_SVG_CHARS {
+        if let Some(inline_xml) = decode_svg_data_uri(trimmed) {
+            if inline_xml.len() <= MAX_REMOTE_SVG_CHARS {
+                let prefix = state.borrow_mut().next_scope_prefix();
+                apply_sanitized_svg_xml(doc, target, &inline_xml, &prefix);
+            }
+            return;
+        }
+    } else if trimmed.starts_with("data:") {
+        clear_svg_element(target);
         return;
     }
     let cached = state.borrow().cached.get(trimmed).cloned();
     if let Some(xml) = cached {
-        apply_sanitized_svg_xml(doc, target, &xml);
+        let prefix = state.borrow_mut().next_scope_prefix();
+        apply_sanitized_svg_xml(doc, target, &xml, &prefix);
         return;
     }
     let url = trimmed.to_string();
-    let controller_opt = {
+    let (fetch_id, controller_opt) = {
         let mut st = state.borrow_mut();
-        let waiters = st.in_flight.entry(url.clone()).or_default();
-        let first = waiters.is_empty();
-        waiters.push((id, target.clone(), seq));
-        if first {
-            let ctrl = web_sys::AbortController::new().ok();
-            if let Some(c) = &ctrl {
-                st.abort_controllers.insert(url.clone(), c.clone());
-            }
-            ctrl
-        } else {
+        if let Some((_, waiters)) = st.in_flight.get_mut(&url) {
+            waiters.push((id, target.clone(), seq));
             return;
         }
+        let fetch_id = st.next_fetch_id.wrapping_add(1);
+        st.next_fetch_id = fetch_id;
+        st.in_flight
+            .insert(url.clone(), (fetch_id, vec![(id, target.clone(), seq)]));
+        let ctrl = web_sys::AbortController::new().ok();
+        if let Some(c) = &ctrl {
+            st.abort_controllers
+                .insert(url.clone(), (fetch_id, c.clone()));
+        }
+        (fetch_id, ctrl)
     };
     let doc_clone = doc.clone();
     let state_clone = Rc::clone(state);
@@ -148,8 +177,25 @@ pub(super) fn load_svg_src(
         let fetched = fetch_svg_text(&url, controller_opt.as_ref()).await;
         let waiters = {
             let mut st = state_clone.borrow_mut();
-            st.abort_controllers.remove(&url);
-            st.in_flight.remove(&url).unwrap_or_default()
+            if st
+                .abort_controllers
+                .get(&url)
+                .is_some_and(|(fid, _)| *fid == fetch_id)
+            {
+                st.abort_controllers.remove(&url);
+            }
+            if st
+                .in_flight
+                .get(&url)
+                .is_some_and(|(fid, _)| *fid == fetch_id)
+            {
+                st.in_flight
+                    .remove(&url)
+                    .map(|(_, w)| w)
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            }
         };
         if let Some(xml) = fetched {
             {
@@ -162,8 +208,10 @@ pub(super) fn load_svg_src(
                 st.cached.insert(url, xml.clone());
             }
             for (nid, el, expected_seq) in waiters {
-                if state_clone.borrow().req_seq.get(&nid).copied() == Some(expected_seq) {
-                    apply_sanitized_svg_xml(&doc_clone, &el, &xml);
+                let matches = state_clone.borrow().req_seq.get(&nid).copied() == Some(expected_seq);
+                if matches {
+                    let prefix = state_clone.borrow_mut().next_scope_prefix();
+                    apply_sanitized_svg_xml(&doc_clone, &el, &xml, &prefix);
                 }
             }
         }
@@ -187,8 +235,8 @@ async fn fetch_svg_text(
         return None;
     }
     if let Ok(Some(len_str)) = resp.headers().get("content-length") {
-        if let Ok(len) = len_str.trim().parse::<usize>() {
-            if len > MAX_REMOTE_SVG_CHARS {
+        if let Ok(len) = len_str.trim().parse::<u64>() {
+            if len > MAX_REMOTE_SVG_CHARS as u64 {
                 if let Some(ctrl) = controller {
                     ctrl.abort();
                 }
@@ -233,7 +281,12 @@ fn clear_svg_element(svg: &web_sys::Element) {
     }
 }
 
-fn apply_sanitized_svg_xml(doc: &web_sys::Document, target: &web_sys::Element, xml: &str) {
+fn apply_sanitized_svg_xml(
+    doc: &web_sys::Document,
+    target: &web_sys::Element,
+    xml: &str,
+    scope_prefix: &str,
+) {
     let Ok(parser) = web_sys::DomParser::new() else {
         return;
     };
@@ -247,17 +300,21 @@ fn apply_sanitized_svg_xml(doc: &web_sys::Document, target: &web_sys::Element, x
         return;
     }
     clear_svg_element(target);
-    apply_root_presentation_attrs(target, &parsed_root);
+    apply_root_presentation_attrs(target, &parsed_root, scope_prefix);
     let mut cur = parsed_root.first_element_child();
     while let Some(child) = cur {
         cur = child.next_element_sibling();
-        if let Some(sanitized) = sanitize_svg_subtree(doc, &child, 0) {
+        if let Some(sanitized) = sanitize_svg_subtree(doc, &child, 0, scope_prefix) {
             drop(target.append_child(&sanitized));
         }
     }
 }
 
-fn apply_root_presentation_attrs(target: &web_sys::Element, parsed_root: &web_sys::Element) {
+fn apply_root_presentation_attrs(
+    target: &web_sys::Element,
+    parsed_root: &web_sys::Element,
+    scope_prefix: &str,
+) {
     if let Some(vb) = parsed_root
         .get_attribute("viewBox")
         .or_else(|| parsed_root.get_attribute("viewbox"))
@@ -276,7 +333,8 @@ fn apply_root_presentation_attrs(target: &web_sys::Element, parsed_root: &web_sy
     for attr in &ROOT_SVG_ATTRS[1..] {
         if let Some(val) = parsed_root.get_attribute(attr) {
             if is_safe_svg_attr_value(&val) {
-                drop(target.set_attribute(attr, &val));
+                let scoped = rewrite_svg_url_refs(&val, scope_prefix);
+                drop(target.set_attribute(attr, &scoped));
             }
         }
     }
@@ -300,6 +358,7 @@ fn sanitize_svg_subtree(
     doc: &web_sys::Document,
     src: &web_sys::Element,
     depth: usize,
+    scope_prefix: &str,
 ) -> Option<web_sys::Element> {
     if depth > 32 {
         return None;
@@ -318,13 +377,18 @@ fn sanitize_svg_subtree(
         let name = attr.name();
         let val = attr.value();
         if is_safe_svg_attr(&name) && is_safe_svg_attr_value(&val) {
-            drop(out.set_attribute(&name, &val));
+            let scoped = if name.eq_ignore_ascii_case("id") {
+                format!("{scope_prefix}{}", val.trim())
+            } else {
+                rewrite_svg_url_refs(&val, scope_prefix)
+            };
+            drop(out.set_attribute(&name, &scoped));
         }
     }
     let mut cur = src.first_element_child();
     while let Some(kid) = cur {
         cur = kid.next_element_sibling();
-        if let Some(clean_kid) = sanitize_svg_subtree(doc, &kid, depth + 1) {
+        if let Some(clean_kid) = sanitize_svg_subtree(doc, &kid, depth + 1, scope_prefix) {
             drop(out.append_child(&clean_kid));
         }
     }

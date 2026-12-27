@@ -17,14 +17,21 @@ use winit::window::CursorGrabMode;
 pub(crate) const WHEEL_LINE_STEP_PX: f32 = 40.0;
 
 #[inline]
-pub(crate) fn wheel_delta_to_logical(delta: MouseScrollDelta, scale_factor: f64) -> (f32, f32) {
-    match delta {
+pub(crate) fn wheel_delta_to_logical(
+    delta: MouseScrollDelta,
+    scale_factor: f64,
+) -> Option<(f32, f32)> {
+    if !scale_factor.is_finite() || scale_factor <= 0.0 {
+        return None;
+    }
+    let (dx, dy) = match delta {
         MouseScrollDelta::LineDelta(x, y) => (x * WHEEL_LINE_STEP_PX, y * WHEEL_LINE_STEP_PX),
         MouseScrollDelta::PixelDelta(pos) => {
             let l = pos.to_logical::<f32>(scale_factor);
             (l.x, l.y)
         }
-    }
+    };
+    (dx.is_finite() && dy.is_finite()).then_some((dx, dy))
 }
 
 #[inline]
@@ -67,14 +74,18 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     }
 
     pub(crate) fn drain_async_tasks_after_input(&mut self) {
-        self.session.reactive_session.enter(|| {
+        let rs = self.session.reactive_session.clone();
+        rs.enter(|| {
             let _ = krui_signals::poll_async_tasks();
+            let _ = self.hooks.on_turn_flush(&mut self.session);
         });
-        let _ = self.hooks.on_turn_flush(&mut self.session);
     }
 
     #[inline]
     pub(crate) fn request_redraw_only(&self) {
+        if self.is_occluded_or_zero_sized() {
+            return;
+        }
         if let Some(win) = &self.window {
             win.request_redraw();
         }
@@ -82,10 +93,19 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
 
     pub(crate) fn apply_resize(&mut self, width: u32, height: u32) {
         if width > 0 && height > 0 {
+            #[cfg(feature = "gpu")]
+            {
+                self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::Idle;
+            }
             let logical =
                 PhysicalSize::new(width, height).to_logical::<u32>(self.session.scale_factor);
             self.session.width = logical.width.max(1);
             self.session.height = logical.height.max(1);
+            let (lw, lh) = (self.session.width as f32, self.session.height as f32);
+            let tree = &mut self.session.tree;
+            self.session
+                .reactive_session
+                .enter(|| _ = tree.sync_viewport_and_media(lw, lh));
             if let Some(presenter) = &mut self.presenter {
                 presenter.resize(width, height);
             }
@@ -112,33 +132,56 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     }
 
     pub(crate) fn handle_coalesced_resize(&mut self, width: u32, height: u32) {
+        let now = Instant::now();
         self.resize_coalescer.queue(width, height);
-        self.last_resize_event = Some(Instant::now());
-        self.request_redraw_only();
+        self.last_resize_event = Some(now);
+        if self
+            .resize_coalescer
+            .is_due(now, self.cached_monitor_interval)
+        {
+            self.request_redraw_only();
+        }
     }
     pub(crate) fn sync_window_cursor_and_pointer_lock(&mut self) {
         let want_lock =
             self.visibility.is_focused() && self.session.tree.pointer_lock_node().is_some();
-        if want_lock != self.pointer_lock_active {
-            self.pointer_lock_active = want_lock;
+        if self.pointer_lock == crate::window_loop::host::PointerLockState::PendingUngrab
+            && !want_lock
+            && self.visibility.is_focused()
+        {
+            if let Some(win) = &self.window {
+                if win.set_cursor_grab(CursorGrabMode::None).is_ok() {
+                    self.pointer_lock = crate::window_loop::host::PointerLockState::Inactive;
+                }
+            }
+        }
+        if want_lock != self.pointer_lock.is_locked() {
             if let Some(win) = &self.window {
                 if want_lock {
                     let grab_ok = win
                         .set_cursor_grab(CursorGrabMode::Locked)
                         .or_else(|_| win.set_cursor_grab(CursorGrabMode::Confined))
                         .is_ok();
-                    self.pointer_lock_active = grab_ok;
+                    self.pointer_lock = if grab_ok {
+                        crate::window_loop::host::PointerLockState::Locked
+                    } else {
+                        crate::window_loop::host::PointerLockState::Inactive
+                    };
                     win.set_cursor_visible(!grab_ok);
                 } else {
-                    if win.set_cursor_grab(CursorGrabMode::None).is_err() {
-                        self.pointer_lock_active = false;
-                    }
+                    let ok = win.set_cursor_grab(CursorGrabMode::None).is_ok();
+                    self.pointer_lock = if ok {
+                        crate::window_loop::host::PointerLockState::Inactive
+                    } else {
+                        crate::window_loop::host::PointerLockState::PendingUngrab
+                    };
                     win.set_cursor_visible(true);
                 }
             }
         }
+        self.session.tree.flush_pending_restyle_if_dirty();
         let next_cursor = self.session.tree.hovered_cursor_kind();
-        if !self.pointer_lock_active && next_cursor != self.current_cursor_kind {
+        if !self.pointer_lock.is_locked() && next_cursor != self.current_cursor_kind {
             self.current_cursor_kind = next_cursor;
             if let Some(win) = &self.window {
                 apply_window_cursor(win, next_cursor, false);
@@ -147,7 +190,11 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     }
 
     pub(crate) fn handle_device_mouse_motion(&mut self, dx: f64, dy: f64) {
-        if !self.visibility.is_focused() || !self.pointer_lock_active {
+        if !self.visibility.is_focused() || !self.pointer_lock.is_locked() {
+            return;
+        }
+        let (fx, fy) = (dx as f32, dy as f32);
+        if !fx.is_finite() || !fy.is_finite() {
             return;
         }
         let mods = self.mods;
@@ -155,7 +202,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         if self
             .session
             .reactive_session
-            .enter(|| tree.dispatch_relative_pointer_motion(dx as f32, dy as f32, mods))
+            .enter(|| tree.dispatch_relative_pointer_motion(fx, fy, mods))
         {
             if let Some(win) = &self.window {
                 win.request_redraw();
@@ -245,8 +292,21 @@ mod tests {
     #[test]
     fn wheel_line_step_and_coalescing_helpers_behave_expectedly() {
         assert!((WHEEL_LINE_STEP_PX - 40.0).abs() < f32::EPSILON);
-        let d1 = wheel_delta_to_logical(MouseScrollDelta::LineDelta(0.0, -3.0), 1.0);
+        let d1 = wheel_delta_to_logical(MouseScrollDelta::LineDelta(0.0, -3.0), 1.0)
+            .expect("valid wheel delta");
         assert_eq!(d1, (0.0, -120.0));
+        assert_eq!(
+            wheel_delta_to_logical(MouseScrollDelta::LineDelta(f32::NAN, 1.0), 1.0),
+            None
+        );
+        assert_eq!(
+            wheel_delta_to_logical(MouseScrollDelta::LineDelta(0.0, 1.0), 0.0),
+            None
+        );
+        assert_eq!(
+            wheel_delta_to_logical(MouseScrollDelta::LineDelta(0.0, f32::INFINITY), 1.0),
+            None
+        );
         let d2 = accumulate_wheel_delta(Some(d1), (0.0, -40.0));
         assert_eq!(d2, (0.0, -160.0));
         assert!(should_skip_redundant_cursor_move(

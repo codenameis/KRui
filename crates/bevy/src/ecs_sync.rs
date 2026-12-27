@@ -2,6 +2,9 @@
 
 use krui_signals::{batch, Signal};
 
+/// Maximum queued UI -> ECS patches retained inside [`ReactiveEcsInspector`].
+pub const MAX_INSPECTOR_PENDING_PATCHES: usize = 4_096;
+
 /// Opaque 64-bit entity identifier (directly compatible with `bevy_ecs::entity::Entity::to_bits()`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct EntityHandle(pub u64);
@@ -15,6 +18,21 @@ pub struct TransformSnapshot {
     pub rotation_deg: [f32; 3],
     /// Non-uniform scale `[x, y, z]`.
     pub scale: [f32; 3],
+}
+
+impl TransformSnapshot {
+    /// Returns `true` when every translation, rotation, and scale component is finite.
+    pub const fn is_finite(&self) -> bool {
+        self.translation[0].is_finite()
+            && self.translation[1].is_finite()
+            && self.translation[2].is_finite()
+            && self.rotation_deg[0].is_finite()
+            && self.rotation_deg[1].is_finite()
+            && self.rotation_deg[2].is_finite()
+            && self.scale[0].is_finite()
+            && self.scale[1].is_finite()
+            && self.scale[2].is_finite()
+    }
 }
 
 impl Default for TransformSnapshot {
@@ -106,9 +124,19 @@ impl ReactiveEcsInspector {
             .find(|e| e.id == sel)
     }
 
+    /// Attempts to queue a UI-side inspector edit, returning `false` when at
+    /// [`MAX_INSPECTOR_PENDING_PATCHES`].
+    pub fn try_queue_patch(&mut self, entity: EntityHandle, patch: InspectorPatch) -> bool {
+        if self.pending_patches.len() >= MAX_INSPECTOR_PENDING_PATCHES {
+            return false;
+        }
+        self.pending_patches.push((entity, patch));
+        true
+    }
+
     /// Queues a UI-side inspector edit to be flushed into the ECS world on the next frame sync.
     pub fn queue_patch(&mut self, entity: EntityHandle, patch: InspectorPatch) {
-        self.pending_patches.push((entity, patch));
+        let _ = self.try_queue_patch(entity, patch);
     }
 
     /// Returns the number of queued UI -> ECS patches waiting to flush.

@@ -1,6 +1,6 @@
 //! `ViewTree` queries, hotspot visibility, compiled node allocation, and focus/root setters.
 
-use super::dom_components::{
+use super::dom::dom_store::{
     attach_compiled_node_to_parent, init_sparse_for_compiled_node, CompiledNodeSparseInit,
 };
 use super::node::{resolve_tag_semantic_role, sync_node_text_context, ElementNode};
@@ -71,18 +71,11 @@ impl ViewTree {
             .opacity;
         if node.is_disabled()
             || node.is_visibility_hidden()
+            || node.is_pointer_events_none()
             || node.style.layout.display == krui_style::DisplayMode::None
             || !eff_opacity.is_finite()
             || eff_opacity <= 0.0
             || crate::view_tree::controls::semantics::is_node_semantically_hidden(&inner, node_id)
-        {
-            return None;
-        }
-        let mut rect = node.world_rect;
-        if !rect.width.is_finite()
-            || !rect.height.is_finite()
-            || rect.width <= 0.0
-            || rect.height <= 0.0
         {
             return None;
         }
@@ -106,26 +99,42 @@ impl ViewTree {
             {
                 return None;
             }
-            if parent.style.layout.clips_overflow() {
-                let clip = crate::view_tree::content_box::content_box_rect(
-                    parent.world_rect,
-                    &parent.style.layout,
-                );
-                let x0 = rect.x.max(clip.x);
-                let y0 = rect.y.max(clip.y);
-                let x1 = (rect.x + rect.width).min(clip.x + clip.width);
-                let y1 = (rect.y + rect.height).min(clip.y + clip.height);
-                if x1 <= x0 || y1 <= y0 {
-                    return None;
-                }
-                rect = krui_layout::LayoutRect {
-                    x: x0,
-                    y: y0,
-                    width: x1 - x0,
-                    height: y1 - y0,
-                };
-            }
             anc = parent.parent;
+        }
+        let (world_affine, eff_rect, clip_bounds) =
+            crate::view_tree::input::hit_test::effective_node_world_matrix_rect_and_clip(
+                &inner, node_id,
+            );
+        if !eff_rect.width.is_finite()
+            || !eff_rect.height.is_finite()
+            || eff_rect.width <= 0.0
+            || eff_rect.height <= 0.0
+        {
+            return None;
+        }
+        let mut rect =
+            crate::view_tree::input::hit_test::transform_rect_aabb(world_affine, eff_rect);
+        if !rect.width.is_finite()
+            || !rect.height.is_finite()
+            || rect.width <= 0.0
+            || rect.height <= 0.0
+        {
+            return None;
+        }
+        if let Some(clip) = clip_bounds {
+            let x0 = rect.x.max(clip.x);
+            let y0 = rect.y.max(clip.y);
+            let x1 = (rect.x + rect.width).min(clip.x + clip.width);
+            let y1 = (rect.y + rect.height).min(clip.y + clip.height);
+            if x1 <= x0 || y1 <= y0 {
+                return None;
+            }
+            rect = krui_layout::LayoutRect {
+                x: x0,
+                y: y0,
+                width: x1 - x0,
+                height: y1 - y0,
+            };
         }
         Some(rect)
     }
@@ -190,6 +199,8 @@ impl ViewTree {
             },
         );
         if !attach_compiled_node_to_parent(&mut inner, parent, node_id, taffy_node) {
+            drop(inner);
+            self.drain_deferred_disposals();
             return node_id;
         }
         semantics::sync_semantic_visibility(&mut inner, node_id);
@@ -197,6 +208,8 @@ impl ViewTree {
         inner.sync_node_stacking_counters(node_id);
         inner.dirty.push_unseeded_transition_node(node_id);
         inner.mark_node_structure_dirty(node_id);
+        drop(inner);
+        self.drain_deferred_disposals();
         node_id
     }
 
@@ -314,5 +327,45 @@ impl ViewTree {
         };
         focus_cbs.invoke();
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visible_hotspot_rect_respects_pointer_events_none_and_world_transform_scroll_clip() {
+        let mut tree = ViewTree::new();
+        tree.add_author_stylesheet(
+            ".box { position: absolute; left: 0px; top: 0px; width: 200px; height: 100px; padding: 0px; border: 0px; margin: 0px; overflow: scroll; } \
+             .btn { position: absolute; left: 10px; top: 80px; width: 40px; height: 50px; padding: 0px; border: 0px; margin: 0px; transform: translate(20px, 0px); } \
+             .ghost { position: absolute; left: 0px; top: 0px; width: 20px; height: 20px; pointer-events: none; }",
+        );
+        let root = tree.create_element_node(None, "div", None, None, ElementRoleFlags::NONE);
+        tree.set_element_classes(root, &["box"]);
+        let btn =
+            tree.create_element_node(Some(root), "button", None, None, ElementRoleFlags::NONE);
+        tree.set_element_classes(btn, &["btn"]);
+        let ghost =
+            tree.create_element_node(Some(root), "button", None, None, ElementRoleFlags::NONE);
+        tree.set_element_classes(ghost, &["ghost"]);
+
+        drop(tree.build_paint_scene(300, 200));
+        assert!(tree.visible_hotspot_rect(ghost).is_none());
+        let before = tree.visible_hotspot_rect(btn).expect("visible btn hotspot");
+        assert!((before.x - 30.0).abs() < 1e-2, "got {before:?}");
+        assert!((before.y - 80.0).abs() < 1e-2, "got {before:?}");
+        assert!(
+            (before.height - 20.0).abs() < 1e-2,
+            "clipped to 100px box: {before:?}"
+        );
+
+        assert!(tree.set_scroll_offsets(root, 0.0, 20.0));
+        let after = tree
+            .visible_hotspot_rect(btn)
+            .expect("scrolled btn hotspot");
+        assert!((after.y - 60.0).abs() < 1e-2, "got {after:?}");
+        assert!((after.height - 40.0).abs() < 1e-2, "got {after:?}");
     }
 }

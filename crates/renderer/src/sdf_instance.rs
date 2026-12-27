@@ -118,7 +118,15 @@ pub(crate) fn encode_clip_geom(
     let Some(c) = clip else {
         return Some(([0.0, 0.0, -1.0, -1.0], [0.0; 4], 0.0));
     };
-    if c.width <= 0.0 || c.height <= 0.0 {
+    if !(c.x.is_finite()
+        && c.y.is_finite()
+        && c.width.is_finite()
+        && c.height.is_finite()
+        && c.width > 0.0
+        && c.height > 0.0
+        && scale.is_finite()
+        && scale > 0.0)
+    {
         return None;
     }
     let hw = 0.5 * c.width * scale;

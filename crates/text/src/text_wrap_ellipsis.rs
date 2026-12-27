@@ -224,16 +224,20 @@ fn split_single_keep_all_para(
         out.push((para_base, para_base + para.len()));
         return;
     }
-    let range_width = |s: usize, e: usize| -> f32 {
-        glyphs
-            .iter()
-            .filter(|&&(gs, ge, _)| ge > s && gs < e)
-            .map(|&(_, _, gw)| gw)
-            .sum()
-    };
-    let (mut cur_s, mut cur_e) = words[0];
+    let para_len = para.len();
+    let mut prefix = vec![0.0_f32; para_len + 1];
+    for &(gs, ge, gw) in glyphs {
+        if ge > gs && gs < para_len {
+            prefix[gs + 1] += gw;
+        }
+    }
+    for i in 1..=para_len {
+        prefix[i] += prefix[i - 1];
+    }
+    let (mut cur_s, mut cur_e) = (0, words[0].1);
     for &(ws, we) in words.iter().skip(1) {
-        if range_width(cur_s, we) <= max_w + 0.5 {
+        let span_w = prefix[we.min(para_len)] - prefix[cur_s.min(para_len)];
+        if span_w <= max_w + 0.5 {
             cur_e = we;
         } else {
             out.push((para_base + cur_s, para_base + cur_e));

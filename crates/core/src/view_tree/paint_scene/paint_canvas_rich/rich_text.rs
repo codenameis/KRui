@@ -3,12 +3,14 @@
 use super::{CanvasEmitCtx, CanvasEmitState};
 use crate::scene::{
     CanvasCommand, CanvasFillRule, CanvasTextAlign, DrawPrimitive, PaintScene, PathSegment,
+    ResolvedClipPath,
 };
 use crate::view_tree::clip_shape::{intersect_clip_states, ClipState};
 use crate::view_tree::hit_test::transform_rect_aabb;
 use crate::view_tree::ViewTreeInner;
 use krui_layout::LayoutRect;
-use krui_style::{Affine2, LineHeight, TextStyle};
+use krui_style::{Affine2, CssFilterEffect, LineHeight, TextStyle};
+use std::sync::Arc;
 
 pub(super) fn emit_interleaved_primitive_cmd(
     state: &mut CanvasEmitState,
@@ -25,6 +27,7 @@ pub(super) fn emit_interleaved_primitive_cmd(
         scene,
     );
     let eff_clip = intersect_active_rect_clips(ctx.clip, ctx.canvas_origin, &state.clips);
+    let complex_layers = push_complex_canvas_clip_layers(&state.clips, ctx, eff_clip, scene);
     let prim_tx = ctx.canvas_origin * state.local_tx;
     match cmd {
         CanvasCommand::DrawText {
@@ -65,6 +68,48 @@ pub(super) fn emit_interleaved_primitive_cmd(
         ),
         _ => {}
     }
+    for _ in 0..complex_layers {
+        scene.primitives.push(DrawPrimitive::PopLayer);
+    }
+}
+
+fn push_complex_canvas_clip_layers(
+    clips: &[(Affine2, Vec<PathSegment>, CanvasFillRule)],
+    ctx: CanvasEmitCtx,
+    eff_clip: ClipState,
+    scene: &mut PaintScene,
+) -> usize {
+    let mut complex_layers = 0_usize;
+    let layer_bounds = transform_rect_aabb(ctx.effective_transform, ctx.world_rect);
+    for (clip_tx, segs, fill_rule) in clips {
+        let combined = ctx.canvas_origin * *clip_tx;
+        let is_axis_rect = combined.b.abs() <= 1e-4
+            && combined.c.abs() <= 1e-4
+            && extract_axis_rect_from_segments(segs).is_some();
+        if !is_axis_rect {
+            let clip_rule = match fill_rule {
+                CanvasFillRule::NonZero => krui_style::ClipFillRule::NonZero,
+                CanvasFillRule::EvenOdd => krui_style::ClipFillRule::EvenOdd,
+            };
+            scene.primitives.push(DrawPrimitive::PushLayer {
+                bounds: layer_bounds,
+                clip: eff_clip.rect,
+                clip_radius: eff_clip.max_radius(),
+                clip_radii: eff_clip.radii,
+                local_clip: None,
+                clip_path: Some(ResolvedClipPath {
+                    fill_rule: clip_rule,
+                    segments: Arc::from(segs.as_slice()),
+                    transform: combined,
+                }),
+                perspective: None,
+                opacity: 1.0,
+                filter: CssFilterEffect::IDENTITY,
+            });
+            complex_layers += 1;
+        }
+    }
+    complex_layers
 }
 
 struct CanvasTextDrawSpec<'a> {
@@ -174,8 +219,12 @@ pub(super) fn intersect_active_rect_clips(
 ) -> ClipState {
     let mut cur = base;
     for (tx, segs, _) in clips {
+        let combined = canvas_origin * *tx;
+        if combined.b.abs() > 1e-4 || combined.c.abs() > 1e-4 {
+            continue;
+        }
         if let Some(rect) = extract_axis_rect_from_segments(segs) {
-            let aabb = transform_rect_aabb(canvas_origin * *tx, rect);
+            let aabb = transform_rect_aabb(combined, rect);
             cur = intersect_clip_states(cur, aabb, [0.0; 4]);
         }
     }

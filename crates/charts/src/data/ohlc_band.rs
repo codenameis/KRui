@@ -1,10 +1,24 @@
 //! Columnar OHLCV candlestick and upper/lower range band data buffers.
 
-use super::{slice_bounds, slice_bounds_range, trim_to_max};
+use super::{is_monotonic_finite, slice_bounds, slice_bounds_range, trim_to_max};
 use crate::scale::Domain;
 
+const HA_CHECKPOINT_STRIDE: usize = 64;
+
+fn compute_ha_pair(o: f64, h: f64, l: f64, c: f64, prev: Option<(f64, f64)>) -> Option<(f64, f64)> {
+    if !(o.is_finite() && h.is_finite() && l.is_finite() && c.is_finite()) {
+        return prev;
+    }
+    let ha_close = 0.25 * (o + h + l + c);
+    let ha_open = match prev {
+        Some((po, pc)) if po.is_finite() && pc.is_finite() => 0.5 * (po + pc),
+        _ => 0.5 * (o + c),
+    };
+    Some((ha_open, ha_close))
+}
+
 /// High-density financial OHLCV buffer stored as contiguous Structure-of-Arrays vectors.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct OhlcColumns {
     time: Vec<f64>,
     open: Vec<f64>,
@@ -12,7 +26,29 @@ pub struct OhlcColumns {
     low: Vec<f64>,
     close: Vec<f64>,
     volume: Vec<f64>,
+    ha_checkpoints: Vec<(f64, f64)>,
+    ha_prev_to_last: Option<(f64, f64)>,
+    ha_last: Option<(f64, f64)>,
+    is_sorted_finite: bool,
     revision: u64,
+}
+
+impl Default for OhlcColumns {
+    fn default() -> Self {
+        Self {
+            time: Vec::new(),
+            open: Vec::new(),
+            high: Vec::new(),
+            low: Vec::new(),
+            close: Vec::new(),
+            volume: Vec::new(),
+            ha_checkpoints: Vec::new(),
+            ha_prev_to_last: None,
+            ha_last: None,
+            is_sorted_finite: true,
+            revision: 0,
+        }
+    }
 }
 
 impl OhlcColumns {
@@ -42,25 +78,76 @@ impl OhlcColumns {
         low.truncate(len);
         close.truncate(len);
         volume.truncate(len);
-        Self {
+        let is_sorted_finite = is_monotonic_finite(&time);
+        let mut out = Self {
             time,
             open,
             high,
             low,
             close,
             volume,
+            ha_checkpoints: Vec::new(),
+            ha_prev_to_last: None,
+            ha_last: None,
+            is_sorted_finite,
             revision: 1,
+        };
+        out.rebuild_ha_checkpoints();
+        out
+    }
+
+    fn rebuild_ha_checkpoints(&mut self) {
+        let len = self.len();
+        self.ha_checkpoints.clear();
+        self.ha_prev_to_last = None;
+        self.ha_last = None;
+        let mut prev: Option<(f64, f64)> = None;
+        for i in 0..len {
+            let next =
+                compute_ha_pair(self.open[i], self.high[i], self.low[i], self.close[i], prev);
+            if i + 1 == len {
+                self.ha_prev_to_last = prev;
+                self.ha_last = next;
+            }
+            if i.is_multiple_of(HA_CHECKPOINT_STRIDE) {
+                self.ha_checkpoints
+                    .push(next.unwrap_or((f64::NAN, f64::NAN)));
+            }
+            prev = next;
         }
+    }
+
+    pub(crate) fn heikin_ashi_seed_before(&self, idx: usize) -> (usize, Option<(f64, f64)>) {
+        if idx == 0 {
+            return (0, None);
+        }
+        let cp_idx = (idx - 1) / HA_CHECKPOINT_STRIDE;
+        let Some(&(po, pc)) = self.ha_checkpoints.get(cp_idx) else {
+            return (0, None);
+        };
+        let seed = (po.is_finite() && pc.is_finite()).then_some((po, pc));
+        (cp_idx * HA_CHECKPOINT_STRIDE + 1, seed)
     }
 
     /// Appends a new completed or opening OHLCV bar (`ohlc = [open, high, low, close]`).
     pub fn append(&mut self, time: f64, [open, high, low, close]: [f64; 4], volume: f64) {
+        self.is_sorted_finite = self.is_sorted_finite
+            && time.is_finite()
+            && self.time.last().is_none_or(|&prev| prev <= time);
+        let idx = self.time.len();
         self.time.push(time);
         self.open.push(open);
         self.high.push(high);
         self.low.push(low);
         self.close.push(close);
         self.volume.push(volume);
+        let next = compute_ha_pair(open, high, low, close, self.ha_last);
+        self.ha_prev_to_last = self.ha_last;
+        self.ha_last = next;
+        if idx.is_multiple_of(HA_CHECKPOINT_STRIDE) {
+            self.ha_checkpoints
+                .push(next.unwrap_or((f64::NAN, f64::NAN)));
+        }
         self.revision = self.revision.wrapping_add(1);
     }
 
@@ -73,12 +160,25 @@ impl OhlcColumns {
         trimmed |= trim_to_max(&mut self.close, max_len);
         trimmed |= trim_to_max(&mut self.volume, max_len);
         if trimmed {
+            if !self.is_sorted_finite {
+                self.is_sorted_finite = is_monotonic_finite(&self.time);
+            }
+            self.rebuild_ha_checkpoints();
             self.revision = self.revision.wrapping_add(1);
         }
     }
 
+    /// Returns `true` when every stored timestamp is finite and sorted non-decreasing.
+    #[inline]
+    pub fn is_time_sorted_finite(&self) -> bool {
+        self.is_sorted_finite
+    }
+
     /// Updates the current open bar's `high`, `low`, `close`, and `volume` on a live market tick.
     pub fn update_last(&mut self, price: f64, delta_volume: f64) {
+        if !price.is_finite() {
+            return;
+        }
         let Some(last_c) = self.close.last_mut() else {
             return;
         };
@@ -89,8 +189,27 @@ impl OhlcColumns {
         if let Some(last_l) = self.low.last_mut() {
             *last_l = last_l.min(price);
         }
-        if let Some(last_v) = self.volume.last_mut() {
-            *last_v = (*last_v + delta_volume).max(0.0);
+        if delta_volume.is_finite() {
+            if let Some(last_v) = self.volume.last_mut() {
+                *last_v = (*last_v + delta_volume).max(0.0);
+            }
+        }
+        let len = self.len();
+        if len > 0 {
+            let last_i = len - 1;
+            let next = compute_ha_pair(
+                self.open[last_i],
+                self.high[last_i],
+                self.low[last_i],
+                self.close[last_i],
+                self.ha_prev_to_last,
+            );
+            self.ha_last = next;
+            if last_i.is_multiple_of(HA_CHECKPOINT_STRIDE) {
+                if let Some(slot) = self.ha_checkpoints.get_mut(last_i / HA_CHECKPOINT_STRIDE) {
+                    *slot = next.unwrap_or((f64::NAN, f64::NAN));
+                }
+            }
         }
         self.revision = self.revision.wrapping_add(1);
     }
@@ -170,12 +289,25 @@ impl OhlcColumns {
 }
 
 /// Columnar `[upper, lower]` envelope series (e.g., Bollinger Bands or confidence intervals).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BandColumns {
     x: Vec<f64>,
     upper: Vec<f64>,
     lower: Vec<f64>,
+    is_sorted_finite: bool,
     revision: u64,
+}
+
+impl Default for BandColumns {
+    fn default() -> Self {
+        Self {
+            x: Vec::new(),
+            upper: Vec::new(),
+            lower: Vec::new(),
+            is_sorted_finite: true,
+            revision: 0,
+        }
+    }
 }
 
 impl BandColumns {
@@ -185,16 +317,20 @@ impl BandColumns {
         x.truncate(len);
         upper.truncate(len);
         lower.truncate(len);
+        let is_sorted_finite = is_monotonic_finite(&x);
         Self {
             x,
             upper,
             lower,
+            is_sorted_finite,
             revision: 1,
         }
     }
 
     /// Appends a single `(x, upper, lower)` sample in-place.
     pub fn append(&mut self, x: f64, upper: f64, lower: f64) {
+        self.is_sorted_finite =
+            self.is_sorted_finite && x.is_finite() && self.x.last().is_none_or(|&prev| prev <= x);
         self.x.push(x);
         self.upper.push(upper);
         self.lower.push(lower);
@@ -207,8 +343,17 @@ impl BandColumns {
         trimmed |= trim_to_max(&mut self.upper, max_len);
         trimmed |= trim_to_max(&mut self.lower, max_len);
         if trimmed {
+            if !self.is_sorted_finite {
+                self.is_sorted_finite = is_monotonic_finite(&self.x);
+            }
             self.revision = self.revision.wrapping_add(1);
         }
+    }
+
+    /// Returns `true` when every stored X value is finite and sorted non-decreasing.
+    #[inline]
+    pub fn is_x_sorted_finite(&self) -> bool {
+        self.is_sorted_finite
     }
 
     /// Number of band points.

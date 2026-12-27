@@ -45,6 +45,8 @@ pub struct ViewportDragState {
     pub start_px: f32,
     /// Captured X domain at drag initiation.
     pub start_domain: Domain,
+    /// Pixel span of the dragged pane's domain axis (`>= 1.0`).
+    pub(crate) plot_span: f32,
     /// `true` once pointer exceeded drag dead-zone or clicked outside minimap window.
     pub moved: bool,
 }
@@ -91,17 +93,21 @@ impl ViewportState {
             return;
         }
         // If viewport was pinned to the right edge (auto-follow live stream), keep right edge aligned.
-        let at_right = (self.x_domain.max - old_full.max).abs() <= old_full.span() * 0.015;
-        if at_right && full.max > old_full.max {
+        let at_right = (self.x_domain.max() - old_full.max()).abs() <= old_full.span() * 0.015;
+        if at_right && full.max() > old_full.max() {
             let span = self.x_domain.span().min(full.span());
-            self.x_domain = Domain::normalized(full.max - span, full.max);
+            self.x_domain = Domain::normalized(full.max() - span, full.max());
             self.revision = self.revision.wrapping_add(1);
         }
     }
 
     /// Zooms X range anchored cleanly under normalized horizontal fraction `anchor_frac in 0..=1`.
     pub fn zoom_at_anchor(&mut self, anchor_frac: f32, zoom_factor: f64) {
-        if !self.initialized {
+        if !self.initialized
+            || !anchor_frac.is_finite()
+            || !zoom_factor.is_finite()
+            || zoom_factor <= 0.0
+        {
             return;
         }
         let frac = (anchor_frac as f64).clamp(0.0, 1.0);
@@ -109,16 +115,16 @@ impl ViewportState {
         let min_span = (full_span * 0.002).max(1e-6);
         let cur_span = self.x_domain.span();
         let new_span = (cur_span * zoom_factor).clamp(min_span, full_span);
-        let anchor_x = self.x_domain.min + cur_span * frac;
+        let anchor_x = self.x_domain.min() + cur_span * frac;
         let mut lo = anchor_x - new_span * frac;
         let mut hi = lo + new_span;
-        if lo < self.full_x_domain.min {
-            lo = self.full_x_domain.min;
-            hi = (lo + new_span).min(self.full_x_domain.max);
+        if lo < self.full_x_domain.min() {
+            lo = self.full_x_domain.min();
+            hi = (lo + new_span).min(self.full_x_domain.max());
         }
-        if hi > self.full_x_domain.max {
-            hi = self.full_x_domain.max;
-            lo = (hi - new_span).max(self.full_x_domain.min);
+        if hi > self.full_x_domain.max() {
+            hi = self.full_x_domain.max();
+            lo = (hi - new_span).max(self.full_x_domain.min());
         }
         self.x_domain = Domain::normalized(lo, hi);
         self.revision = self.revision.wrapping_add(1);
@@ -133,30 +139,33 @@ impl ViewportState {
 
     /// Pans visible X domain horizontally by `delta_data`, clamped cleanly inside `full_x_domain`.
     pub fn pan_by_data(&mut self, delta_data: f64) {
-        if !self.initialized {
+        if !self.initialized || !delta_data.is_finite() {
             return;
         }
-        let full_lo = self.full_x_domain.min;
-        let full_hi = self.full_x_domain.max;
+        let full_lo = self.full_x_domain.min();
+        let full_hi = self.full_x_domain.max();
         let span = self.x_domain.span().min(self.full_x_domain.span());
         let max_lo = (full_hi - span).max(full_lo);
-        let lo = (self.x_domain.min + delta_data).clamp(full_lo, max_lo);
+        let lo = (self.x_domain.min() + delta_data).clamp(full_lo, max_lo);
         self.x_domain = Domain::normalized(lo, (lo + span).min(full_hi));
         self.revision = self.revision.wrapping_add(1);
     }
 
     /// Pans visible X domain horizontally by `frac_of_visible` (`+` right, `-` left).
     pub fn pan_by_fraction(&mut self, frac_of_visible: f64) {
+        if !frac_of_visible.is_finite() {
+            return;
+        }
         self.pan_by_data(self.x_domain.span() * frac_of_visible);
     }
 
     /// Sets explicit `[lo, hi]` window edges clamped within `full_x_domain` and `min_span`.
     pub fn set_window_edges(&mut self, lo_in: f64, hi_in: f64) {
-        if !self.initialized {
+        if !self.initialized || !lo_in.is_finite() || !hi_in.is_finite() {
             return;
         }
-        let full_lo = self.full_x_domain.min;
-        let full_hi = self.full_x_domain.max;
+        let full_lo = self.full_x_domain.min();
+        let full_hi = self.full_x_domain.max();
         let full_span = self.full_x_domain.span();
         let min_span = (full_span * 0.002).max(1e-6).min(full_span);
         let mut lo = lo_in.clamp(full_lo, (full_hi - min_span).max(full_lo));
@@ -174,15 +183,15 @@ impl ViewportState {
         let Some(anchor) = self.drag_anchor else {
             return;
         };
-        if plot_w <= 1.0 {
+        if !cur_x_px.is_finite() || !plot_w.is_finite() || plot_w <= 1.0 {
             return;
         }
         let dx_data =
             ((anchor.start_px - cur_x_px) as f64 / plot_w as f64) * anchor.start_domain.span();
         let span = anchor.start_domain.span();
-        let max_lo = (self.full_x_domain.max - span).max(self.full_x_domain.min);
-        let lo = (anchor.start_domain.min + dx_data).clamp(self.full_x_domain.min, max_lo);
-        self.x_domain = Domain::normalized(lo, (lo + span).min(self.full_x_domain.max));
+        let max_lo = (self.full_x_domain.max() - span).max(self.full_x_domain.min());
+        let lo = (anchor.start_domain.min() + dx_data).clamp(self.full_x_domain.min(), max_lo);
+        self.x_domain = Domain::normalized(lo, (lo + span).min(self.full_x_domain.max()));
         self.revision = self.revision.wrapping_add(1);
     }
 
@@ -191,27 +200,33 @@ impl ViewportState {
         let Some(anchor) = self.drag_anchor else {
             return;
         };
-        if bar_w <= 1.0 || !self.initialized {
+        if !cur_px.is_finite()
+            || !bar_x.is_finite()
+            || !bar_w.is_finite()
+            || bar_w <= 1.0
+            || !self.initialized
+        {
             return;
         }
         let full_span = self.full_x_domain.span();
         let cursor_frac = ((cur_px - bar_x) / bar_w).clamp(0.0, 1.0) as f64;
-        let cursor_data = self.full_x_domain.min + cursor_frac * full_span;
+        let cursor_data = self.full_x_domain.min() + cursor_frac * full_span;
         match anchor.kind {
             ViewportDragKind::PlotPan => {}
             ViewportDragKind::MinimapMove => {
                 let d_data = ((cur_px - anchor.start_px) as f64 / bar_w as f64) * full_span;
                 let span = anchor.start_domain.span();
-                let max_lo = (self.full_x_domain.max - span).max(self.full_x_domain.min);
-                let lo = (anchor.start_domain.min + d_data).clamp(self.full_x_domain.min, max_lo);
-                self.x_domain = Domain::normalized(lo, (lo + span).min(self.full_x_domain.max));
+                let max_lo = (self.full_x_domain.max() - span).max(self.full_x_domain.min());
+                let lo =
+                    (anchor.start_domain.min() + d_data).clamp(self.full_x_domain.min(), max_lo);
+                self.x_domain = Domain::normalized(lo, (lo + span).min(self.full_x_domain.max()));
                 self.revision = self.revision.wrapping_add(1);
             }
             ViewportDragKind::MinimapResizeLeft => {
-                self.set_window_edges(cursor_data, anchor.start_domain.max);
+                self.set_window_edges(cursor_data, anchor.start_domain.max());
             }
             ViewportDragKind::MinimapResizeRight => {
-                self.set_window_edges(anchor.start_domain.min, cursor_data);
+                self.set_window_edges(anchor.start_domain.min(), cursor_data);
             }
         }
     }
@@ -249,26 +264,26 @@ pub fn compute_full_x_domain(
         match dataset.get(spec.id) {
             Some(SeriesData::Xy(col)) => {
                 if let Some(d) = col.x_bounds() {
-                    lo = lo.min(d.min);
-                    hi = hi.max(d.max);
+                    lo = lo.min(d.min());
+                    hi = hi.max(d.max());
                 }
             }
             Some(SeriesData::Ohlc(ohlc)) => {
                 if let Some(d) = ohlc.x_bounds() {
-                    lo = lo.min(d.min);
-                    hi = hi.max(d.max);
+                    lo = lo.min(d.min());
+                    hi = hi.max(d.max());
                 }
             }
             Some(SeriesData::Band(band)) => {
                 if let Some(d) = band.x_bounds() {
-                    lo = lo.min(d.min);
-                    hi = hi.max(d.max);
+                    lo = lo.min(d.min());
+                    hi = hi.max(d.max());
                 }
             }
             Some(SeriesData::Heatmap(g)) => {
                 has_heatmap = true;
                 lo = lo.min(-0.5);
-                hi = hi.max((g.cols.max(1) as f64) - 0.5);
+                hi = hi.max((g.cols().max(1) as f64) - 0.5);
             }
             Some(SeriesData::Pie(_)) | Some(SeriesData::Radar(_)) | None => {}
         }

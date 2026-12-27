@@ -73,6 +73,7 @@ pub(crate) enum PseudoClass {
     State(DomElementState),
     Root,
     Host,
+    HostFn(SelectorList),
     Empty,
     AnyLink,
     DirRtl,
@@ -260,6 +261,13 @@ fn compound_specificity(c: &CompoundSelector) -> (u32, u32, u32) {
                     .map(|r| r.complex.specificity)
                     .max()
                     .unwrap_or(0);
+                id_c += best >> 16;
+                cls_c += (best >> 8) & 0xff;
+                tag_c += best & 0xff;
+            }
+            PseudoClass::HostFn(list) => {
+                cls_c += 1;
+                let best = max_list_specificity(list);
                 id_c += best >> 16;
                 cls_c += (best >> 8) & 0xff;
                 tag_c += best & 0xff;

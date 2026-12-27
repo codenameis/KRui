@@ -70,19 +70,6 @@ impl<'a> ParseCtx<'a> {
         (!self.layer_stack.is_empty()).then(|| self.layer_stack.join("."))
     }
 
-    fn push_layer_decl(&mut self, part: &str) -> String {
-        let trimmed = part.trim();
-        let full = if self.layer_stack.is_empty() {
-            trimmed.to_owned()
-        } else {
-            format!("{}.{trimmed}", self.layer_stack.join("."))
-        };
-        if !self.out.layer_decls.contains(&full) {
-            self.out.layer_decls.push(full.clone());
-        }
-        full
-    }
-
     fn next_anon_layer_part(&mut self) -> String {
         let id = self.anon_layer_seq;
         self.anon_layer_seq = self.anon_layer_seq.saturating_add(1);
@@ -147,8 +134,7 @@ struct TopRuleParser<'ctx, 'a> {
 }
 
 enum TopAtPrelude {
-    LayerBlock { pushed_count: usize },
-    LayerStmt,
+    Layer(String),
     Media(MediaQueryList),
     Supports(bool),
     Container(Option<ContainerQuery>),
@@ -192,7 +178,8 @@ impl<'i> AtRuleParser<'i> for TopRuleParser<'_, '_> {
         let start = input.position();
         while input.next().is_ok() {}
         let raw = input.slice_from(start);
-        Ok(classify_prelude(&name, raw, self.ctx))
+        let clean = crate::css_split::strip_css_comments(raw);
+        Ok(classify_prelude(&name, &clean, self.ctx))
     }
 
     fn rule_without_block(
@@ -201,12 +188,7 @@ impl<'i> AtRuleParser<'i> for TopRuleParser<'_, '_> {
         _start: &ParserState,
     ) -> Result<(), ()> {
         match prelude {
-            TopAtPrelude::LayerStmt => Ok(()),
-            TopAtPrelude::LayerBlock { pushed_count } => {
-                let new_len = self.ctx.layer_stack.len().saturating_sub(pushed_count);
-                self.ctx.layer_stack.truncate(new_len);
-                Ok(())
-            }
+            TopAtPrelude::Layer(raw) => commit_layer_stmt(&raw, self.ctx),
             _ => Err(()),
         }
     }
@@ -222,51 +204,86 @@ impl<'i> AtRuleParser<'i> for TopRuleParser<'_, '_> {
     }
 }
 
+fn is_valid_layer_ident(seg: &str) -> bool {
+    let mut chars = seg.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    let first_ok = first.is_ascii_alphabetic() || first == '_' || first == '-' || !first.is_ascii();
+    first_ok && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || !c.is_ascii())
+}
+
+fn parse_valid_layer_segments(raw: &str) -> Option<Vec<String>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut out = Vec::new();
+    for seg in trimmed.split('.') {
+        if !is_valid_layer_ident(seg) {
+            return None;
+        }
+        out.push(seg.to_owned());
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn commit_layer_stmt(raw: &str, ctx: &mut ParseCtx<'_>) -> Result<(), ()> {
+    if raw.trim().is_empty() {
+        return Err(());
+    }
+    let mut groups = Vec::new();
+    for part in raw.split(',') {
+        groups.push(parse_valid_layer_segments(part).ok_or(())?);
+    }
+    let base_prefix = ctx.current_layer_name();
+    for segs in groups {
+        let mut running = base_prefix.clone();
+        for seg in segs {
+            let full = match running {
+                Some(ref p) => format!("{p}.{seg}"),
+                None => seg,
+            };
+            if !ctx.out.layer_decls.contains(&full) {
+                ctx.out.layer_decls.push(full.clone());
+            }
+            running = Some(full);
+        }
+    }
+    Ok(())
+}
+
+fn push_layer_block(raw: &str, ctx: &mut ParseCtx<'_>) -> Option<usize> {
+    if raw.contains(',') {
+        return None;
+    }
+    let base_prefix = ctx.current_layer_name();
+    let segments = if raw.trim().is_empty() {
+        vec![ctx.next_anon_layer_part()]
+    } else {
+        parse_valid_layer_segments(raw)?
+    };
+    let mut running = base_prefix;
+    for seg in &segments {
+        let full = match running {
+            Some(ref p) => format!("{p}.{seg}"),
+            None => seg.clone(),
+        };
+        if !ctx.out.layer_decls.contains(&full) {
+            ctx.out.layer_decls.push(full.clone());
+        }
+        ctx.layer_stack.push(seg.clone());
+        running = Some(full);
+    }
+    Some(segments.len())
+}
+
 fn classify_prelude(name: &str, raw: &str, ctx: &mut ParseCtx<'_>) -> TopAtPrelude {
     match parse_at_prelude(name, raw, ctx.atoms, &mut supports_property_value) {
-        AtPrelude::Layer(names_raw) => {
-            if names_raw.contains(',') {
-                for part in names_raw.split(',') {
-                    if !part.trim().is_empty() {
-                        ctx.push_layer_decl(part);
-                    }
-                }
-                TopAtPrelude::LayerStmt
-            } else if names_raw.trim().is_empty() {
-                let anon = ctx.next_anon_layer_part();
-                ctx.push_layer_decl(&anon);
-                ctx.layer_stack.push(anon);
-                TopAtPrelude::LayerBlock { pushed_count: 1 }
-            } else {
-                // Keep possibility of either `@layer x;` statement or `@layer a.b { ... }` block.
-                let segments: Vec<String> = names_raw
-                    .split('.')
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                for seg in &segments {
-                    ctx.push_layer_decl(seg);
-                    ctx.layer_stack.push(seg.clone());
-                }
-                if segments.is_empty() {
-                    TopAtPrelude::Ignore
-                } else {
-                    TopAtPrelude::LayerBlock {
-                        pushed_count: segments.len(),
-                    }
-                }
-            }
-        }
-        AtPrelude::Media(q) => {
-            let mq = resolve_media(&q);
-            ctx.out.media_deps.merge(mq.deps);
-            TopAtPrelude::Media(mq)
-        }
+        AtPrelude::Layer(names_raw) => TopAtPrelude::Layer(names_raw),
+        AtPrelude::Media(q) => TopAtPrelude::Media(resolve_media(&q)),
         AtPrelude::Supports(ok) => TopAtPrelude::Supports(ok),
-        AtPrelude::Container(c) => {
-            ctx.out.flags.set_container_queries();
-            TopAtPrelude::Container(resolve_container(&c, ctx.atoms))
-        }
+        AtPrelude::Container(c) => TopAtPrelude::Container(resolve_container(&c, ctx.atoms)),
         AtPrelude::Scope(frame) => TopAtPrelude::Scope(frame),
         AtPrelude::Property(p) => TopAtPrelude::Property(p),
         AtPrelude::Keyframes(k) => TopAtPrelude::Keyframes(k),
@@ -277,15 +294,17 @@ fn classify_prelude(name: &str, raw: &str, ctx: &mut ParseCtx<'_>) -> TopAtPrelu
 
 fn execute_top_at_block<'i>(prelude: TopAtPrelude, input: &mut Parser<'i>, ctx: &mut ParseCtx<'_>) {
     match prelude {
-        TopAtPrelude::LayerBlock { pushed_count } => {
-            parse_rule_list(input, ctx);
-            let new_len = ctx.layer_stack.len().saturating_sub(pushed_count);
-            ctx.layer_stack.truncate(new_len);
-        }
-        TopAtPrelude::LayerStmt => {
-            // Unexpected block after comma list; clean up nothing extra needed.
+        TopAtPrelude::Layer(raw) => {
+            if let Some(pushed_count) = push_layer_block(&raw, ctx) {
+                parse_rule_list(input, ctx);
+                let new_len = ctx.layer_stack.len().saturating_sub(pushed_count);
+                ctx.layer_stack.truncate(new_len);
+            } else {
+                while input.next().is_ok() {}
+            }
         }
         TopAtPrelude::Media(mq) => {
+            ctx.out.media_deps.merge(mq.deps);
             ctx.media_stack.push(mq);
             parse_rule_list(input, ctx);
             ctx.media_stack.pop();
@@ -295,6 +314,7 @@ fn execute_top_at_block<'i>(prelude: TopAtPrelude, input: &mut Parser<'i>, ctx: 
         }
         TopAtPrelude::Supports(false) | TopAtPrelude::Ignore => while input.next().is_ok() {},
         TopAtPrelude::Container(Some(cq)) => {
+            ctx.out.flags.set_container_queries();
             ctx.container_stack.push(cq);
             parse_rule_list(input, ctx);
             ctx.container_stack.pop();
@@ -306,17 +326,20 @@ fn execute_top_at_block<'i>(prelude: TopAtPrelude, input: &mut Parser<'i>, ctx: 
             ctx.scope_stack.pop();
         }
         TopAtPrelude::Property(name) => {
-            if let Some(prop) = parse_property_block(name, input) {
+            if let Some(mut prop) = parse_property_block(name, input) {
+                prop.media = ctx.media_stack.clone();
                 ctx.out.properties.push(prop);
             }
         }
         TopAtPrelude::Keyframes(name) => {
-            if let Some(kf) = parse_keyframes_block(name, input) {
+            if let Some(mut kf) = parse_keyframes_block(name, input) {
+                kf.media = ctx.media_stack.clone();
                 ctx.out.keyframes.push(kf);
             }
         }
         TopAtPrelude::FontFace => {
-            if let Some(ff) = parse_font_face_block(input) {
+            if let Some(mut ff) = parse_font_face_block(input) {
+                ff.media = ctx.media_stack.clone();
                 ctx.out.font_faces.push(ff);
             }
         }

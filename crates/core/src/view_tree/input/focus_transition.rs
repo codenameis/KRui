@@ -17,10 +17,29 @@ pub(crate) struct FocusTransitionCallbacks {
     pub(crate) blur_change: Option<BlurChangeCallback>,
     pub(crate) on_blur: Option<Rc<dyn Fn()>>,
     pub(crate) on_focus: Option<Rc<dyn Fn()>>,
+    pub(crate) on_scroll: Vec<Rc<dyn Fn()>>,
 }
 
 impl FocusTransitionCallbacks {
-    /// Invokes pending transition callbacks in `on_input(preedit) -> on_change -> on_blur -> on_focus` order.
+    /// Combines earlier blur callbacks with a subsequent transition's callbacks.
+    pub(crate) fn merge(mut self, later: Self) -> Self {
+        if self.ime_blur_input.is_none() {
+            self.ime_blur_input = later.ime_blur_input;
+        }
+        if self.blur_change.is_none() {
+            self.blur_change = later.blur_change;
+        }
+        if self.on_blur.is_none() {
+            self.on_blur = later.on_blur;
+        }
+        if later.on_focus.is_some() {
+            self.on_focus = later.on_focus;
+        }
+        self.on_scroll.extend(later.on_scroll);
+        self
+    }
+
+    /// Invokes pending transition callbacks in `on_input(preedit) -> on_change -> on_blur -> on_focus -> on_scroll` order.
     pub(crate) fn invoke(self) {
         if let Some((Some(on_input), val)) = self.ime_blur_input {
             batch(|| on_input(val));
@@ -33,6 +52,9 @@ impl FocusTransitionCallbacks {
         }
         if let Some(focus_cb) = self.on_focus {
             batch(|| focus_cb());
+        }
+        for cb in self.on_scroll {
+            batch(|| cb());
         }
     }
 }
@@ -70,7 +92,7 @@ pub(crate) fn transition_focus_with_origin(
     let ime_blur_input = auto_commit_ime_on_blur(inner, old_focus, new_focus);
     let blur_change = take_pending_blur_change(inner, old_focus, new_focus);
     let (on_blur, on_focus) = collect_focus_listeners(inner, old_focus, new_focus);
-    if old_focus != new_focus {
+    let on_scroll = if old_focus != new_focus {
         inner.dirty.mark_a11y_dirty();
         if let Some(old_id) = old_focus {
             crate::view_tree::transitions::commit_node_transitions_from_style(inner, old_id, None);
@@ -80,12 +102,22 @@ pub(crate) fn transition_focus_with_origin(
             crate::view_tree::transitions::commit_node_transitions_from_style(inner, new_id, None);
             crate::view_tree::sync::notify_selector_state_change(inner, new_id);
         }
-    }
+        if inner.style.viewport_insets().ime_bottom > 0.0
+            || inner.style.ime_padded_scroll_node().is_some()
+        {
+            crate::view_tree::insets::sync_ime_scroll_padding(inner)
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
     FocusTransitionCallbacks {
         ime_blur_input,
         blur_change,
         on_blur,
         on_focus,
+        on_scroll,
     }
 }
 
@@ -141,7 +173,13 @@ fn collect_focusable_subtree(inner: &ViewTreeInner, node_id: NodeId, out: &mut V
     {
         return;
     }
-    if !n.is_visibility_hidden() && !n.is_disabled() && n.role.is_focusable() {
+    let has_focus_listener = inner
+        .listeners(node_id)
+        .is_some_and(|l| l.on_focus.is_some() || l.on_blur.is_some());
+    if !n.is_visibility_hidden()
+        && !n.is_disabled()
+        && (n.role.is_focusable() || has_focus_listener)
+    {
         out.push(A11yId::from(node_id).0);
     }
     for &child_id in &n.children {
@@ -171,8 +209,23 @@ pub(crate) fn apply_disabled_state_change(
     if !disabled {
         return None;
     }
-    if let Some(ed) = inner.dom.text_edit_mut(node_id) {
-        ed.selection_anchor_char_idx = None;
+    let (had_preedit, had_pending_blur) =
+        inner
+            .dom
+            .text_edit_mut(node_id)
+            .map_or((false, false), |ed| {
+                ed.selection_anchor_char_idx = None;
+                let hp = !ed.ime_state.preedit.is_empty() || ed.ime_state.preedit_cursor.is_some();
+                let hb = ed.ime_state.pending_blur_commit.is_some();
+                ed.ime_state.preedit.clear();
+                ed.ime_state.preedit_cursor = None;
+                ed.ime_state.pending_blur_commit = None;
+                (hp, hb)
+            });
+    if had_preedit {
+        if let Some(node) = inner.node_mut(node_id) {
+            node.set_text_dirty(true);
+        }
     }
     if inner
         .interaction
@@ -187,7 +240,15 @@ pub(crate) fn apply_disabled_state_change(
         Some(cbs)
     } else {
         inner.interaction.release_disabled_node(node_id);
-        None
+        if had_pending_blur {
+            let blur_change = take_pending_blur_change(inner, Some(node_id), None);
+            blur_change.map(|bc| FocusTransitionCallbacks {
+                blur_change: Some(bc),
+                ..FocusTransitionCallbacks::default()
+            })
+        } else {
+            None
+        }
     }
 }
 

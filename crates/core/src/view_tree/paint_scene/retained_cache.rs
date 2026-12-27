@@ -44,7 +44,7 @@ impl SubtreeEnvKey {
         env: &StackEnv,
         is_sc_entry: bool,
     ) -> Option<Self> {
-        if env.hoisted_clip.is_some() || env.parent_3d.is_some() {
+        if !env.hoisted_clip.is_empty() || env.parent_3d.is_some() {
             return None;
         }
         let vp = inner.dirty.current_paint_viewport();
@@ -274,7 +274,7 @@ mod tests {
         let env = StackEnv {
             scroll: (0.0, 0.0),
             clip: crate::view_tree::clip_shape::ClipState::NONE,
-            hoisted_clip: None,
+            hoisted_clip: crate::view_tree::paint_scene::stacking_env::HoistedClipStack::EMPTY,
             affine: Affine2::IDENTITY,
             opacity: 1.0,
             inherited_color: None,

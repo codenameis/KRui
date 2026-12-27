@@ -211,7 +211,8 @@ impl Affine2 {
     /// Computes the inverse affine matrix, or returns `None` if singular (`det == 0`).
     pub fn inverse(self) -> Option<Self> {
         if self.is_exact_translation() {
-            return Some(Self::translation(-self.tx, -self.ty));
+            return (self.tx.is_finite() && self.ty.is_finite())
+                .then(|| Self::translation(-self.tx, -self.ty));
         }
         if self.is_axis_aligned() {
             if !(self.a.is_finite()

@@ -148,11 +148,6 @@ impl Scope {
         self.run(crate::use_shared::<T>)
     }
 
-    /// Looks up a shared typed [`crate::Navigator<R>`] from this `Scope` or its ancestors.
-    pub fn use_navigator<R: Clone + PartialEq + 'static>(self) -> Option<crate::Navigator<R>> {
-        self.run(crate::use_navigator::<R>)
-    }
-
     /// Disposes all child scopes, `Effect`s, `Signal`s/`Computed`s, and `FrameClock` drivers
     /// owned by this `Scope`, returning their arena slots to the free lists.
     pub fn dispose(self) {

@@ -49,6 +49,9 @@ pub(super) fn index_system_families(
 ) -> HashMap<String, Vec<SystemFaceEntry>> {
     let mut map: HashMap<String, Vec<SystemFaceEntry>> = HashMap::new();
     for face in font_system.db().faces() {
+        if face.post_script_name.starts_with("__krui_ff_") {
+            continue;
+        }
         for (fam_name, _) in &face.families {
             let bucket = map.entry(fam_name.to_ascii_lowercase()).or_default();
             let shared_name = bucket

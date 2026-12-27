@@ -92,6 +92,12 @@ impl WindowSpec {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum A11ySyncState {
+    Pending,
+    Ready,
+}
+
 pub(crate) struct ManagedWindow {
     pub(crate) window: Arc<Window>,
     pub(crate) session: EngineSession,
@@ -110,12 +116,32 @@ pub(crate) struct ManagedWindow {
     pub(crate) pacing_mode: FramePacingMode,
     pub(crate) resize_coalescer: ResizeCoalescer,
     pub(crate) deferred_redraw_at: Option<Instant>,
+    pub(crate) monitor_interval: std::time::Duration,
+    pub(crate) a11y_state: A11ySyncState,
 }
 
 impl ManagedWindow {
+    pub(crate) fn sync_cursor_kind(&mut self) {
+        let tree = &mut self.session.tree;
+        let next_cursor = self.session.reactive_session.enter(|| {
+            tree.flush_pending_restyle_if_dirty();
+            tree.hovered_cursor_kind()
+        });
+        if next_cursor != self.cursor_kind {
+            self.cursor_kind = next_cursor;
+            apply_window_cursor(&self.window, next_cursor, false);
+        }
+    }
+
     pub(crate) fn sync_and_redraw(&mut self) {
+        self.sync_cursor_kind();
         sync_window_ime_cursor_area_cached(&self.window, &self.session.tree, &mut self.ime_cache);
-        self.window.request_redraw();
+        if self.window.is_minimized() != Some(true)
+            && self.window.inner_size().width > 0
+            && self.window.inner_size().height > 0
+        {
+            self.window.request_redraw();
+        }
     }
 
     pub(crate) fn apply_resize(&mut self, width: u32, height: u32) {
@@ -126,6 +152,11 @@ impl ManagedWindow {
             .to_logical::<u32>(self.session.scale_factor);
         self.session.width = logical.width.max(1);
         self.session.height = logical.height.max(1);
+        let (lw, lh) = (self.session.width as f32, self.session.height as f32);
+        let tree = &mut self.session.tree;
+        self.session
+            .reactive_session
+            .enter(|| _ = tree.sync_viewport_and_media(lw, lh));
         if let Some(presenter) = &mut self.presenter {
             presenter.resize(width, height);
         }
@@ -139,7 +170,10 @@ impl ManagedWindow {
             return;
         }
         let now = Instant::now();
-        if let Some((rw, rh)) = self.resize_coalescer.take_pending(now) {
+        if let Some((rw, rh)) = self
+            .resize_coalescer
+            .take_if_due(now, self.monitor_interval)
+        {
             self.apply_resize(rw, rh);
         }
         let dt = now
@@ -150,11 +184,12 @@ impl ManagedWindow {
         let is_drag = self.is_left_mouse_down;
         let session = &mut self.session;
         let (w, h) = (session.width, session.height);
-        let damage = session.reactive_session.enter(|| {
+        let (did_relayout, damage) = session.reactive_session.enter(|| {
             let _ = krui_signals::poll_async_tasks();
             if session.clock.has_active_animations() {
                 let _ = session.clock.tick(dt);
             }
+            session.tree.flush_pending_restyle_if_dirty();
             if session.tree.has_active_transitions() {
                 let _ = session.tree.tick_transitions(dt);
             }
@@ -164,7 +199,6 @@ impl ManagedWindow {
             session
                 .tree
                 .build_paint_scene_with_damage_into(w, h, &mut session.cached_scene)
-                .1
         });
         session.last_frame_damage = damage;
         let mut full_buf = [krui_style::DamageRect::default(); 1];
@@ -183,11 +217,25 @@ impl ManagedWindow {
                 .render_scene_damaged(&session.cached_scene, dirty, shifts);
         }
         sync_window_ime_cursor_area_cached(&self.window, &session.tree, &mut self.ime_cache);
-        self.a11y_adapter
-            .update_if_active(|| session.tree.build_a11y_tree_update());
+        let a11y_dirty = did_relayout
+            || session.last_frame_damage.full_repaint
+            || !session.last_frame_damage.rects.is_empty()
+            || self.a11y_state == A11ySyncState::Pending;
+        if a11y_dirty {
+            if !self.resize_coalescer.has_pending() && !session.tree.has_active_ime_preedit() {
+                self.a11y_adapter
+                    .update_if_active(|| session.tree.build_a11y_tree_update());
+                self.a11y_state = A11ySyncState::Ready;
+            } else {
+                self.a11y_state = A11ySyncState::Pending;
+            }
+        }
     }
 
     pub(crate) fn handle_touch(&mut self, touch: Touch) {
+        if !touch.location.x.is_finite() || !touch.location.y.is_finite() {
+            return;
+        }
         let now = Instant::now();
         let dt = now
             .duration_since(self.last_touch_time)
@@ -201,6 +249,9 @@ impl ManagedWindow {
         };
         let x = (touch.location.x / scale) as f32;
         let y = (touch.location.y / scale) as f32;
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
         let phase = touch_phase_from_winit(touch.phase);
         if phase == krui_core::TouchPhaseKind::Started {
             self.last_caret_activity = now;
@@ -224,6 +275,7 @@ impl ManagedWindow {
         let (drag, hover, next_cursor) = self.session.reactive_session.enter(|| {
             let d = is_down && tree.dispatch_pointer_drag(lx, ly);
             let h = tree.dispatch_pointer_move_with_mods(lx, ly, mods);
+            tree.flush_pending_restyle_if_dirty();
             (d, h, tree.hovered_cursor_kind())
         });
         if next_cursor != self.cursor_kind {
@@ -303,10 +355,11 @@ impl MultiWindowApp {
                 let mut session =
                     EngineSession::new_isolated(spec.width, spec.height, self.preference);
                 let build = spec.build;
-                session
-                    .reactive_session
-                    .clone()
-                    .enter(|| build(&mut session));
+                let (lw, lh) = (session.width as f32, session.height as f32);
+                session.reactive_session.clone().enter(|| {
+                    let _ = session.tree.sync_viewport_and_media(lw, lh);
+                    build(&mut session);
+                });
                 session
             })
             .collect()

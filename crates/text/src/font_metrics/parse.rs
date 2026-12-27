@@ -102,14 +102,28 @@ fn extract_fvar_axes(face: &TtfFace<'_>) -> Vec<FvarAxisInfo> {
     };
     fvar.axes
         .into_iter()
-        .map(|ax| FvarAxisInfo {
-            tag: ax.tag.to_bytes(),
-            min: ax.min_value,
-            def: ax.def_value,
-            max: ax.max_value,
+        .filter_map(|ax| {
+            if !ax.min_value.is_finite() || !ax.max_value.is_finite() || ax.min_value > ax.max_value
+            {
+                return None;
+            }
+            let def = if ax.def_value.is_finite() {
+                ax.def_value.clamp(ax.min_value, ax.max_value)
+            } else {
+                ax.min_value
+            };
+            Some(FvarAxisInfo {
+                tag: ax.tag.to_bytes(),
+                min: ax.min_value,
+                def,
+                max: ax.max_value,
+            })
         })
         .collect()
 }
+
+const MAX_CUSTOM_FONT_FACES: usize = 256;
+const MAX_FACE_META_CACHE: usize = 512;
 
 pub(crate) fn register_font_face_rules(
     font_system: &mut FontSystem,
@@ -120,7 +134,13 @@ pub(crate) fn register_font_face_rules(
     let mut added_any = false;
     for rule in rules {
         let dedup = hash_font_face_rule(rule);
-        if custom_faces.iter().any(|f| f.dedup_hash == dedup) {
+        if custom_faces
+            .iter()
+            .any(|f| f.dedup_hash == dedup && font_face_rules_eq(&f.dedup_rule, rule))
+        {
+            continue;
+        }
+        if custom_faces.len() >= MAX_CUSTOM_FONT_FACES {
             continue;
         }
         if register_single_rule(font_system, face_meta_cache, custom_faces, rule, dedup) {
@@ -244,9 +264,13 @@ fn push_aliased_face(
         .map_or_else(CachedFaceMeta::default, |f| {
             extract_face_meta_from_bytes(f.data(), index)
         });
+    if face_meta_cache.len() >= MAX_FACE_META_CACHE {
+        face_meta_cache.clear();
+    }
     face_meta_cache.insert(real_id, base_meta.with_overrides(rule.metrics_override));
     Some(RegisteredFontFace {
         dedup_hash,
+        dedup_rule: rule.clone(),
         family_lower: rule.family.to_ascii_lowercase(),
         cosmic_family_name: alias,
         face_id: real_id,
@@ -259,37 +283,132 @@ fn push_aliased_face(
     })
 }
 
+fn font_face_rules_eq(a: &FontFaceRule, b: &FontFaceRule) -> bool {
+    let opt_bits = |v: Option<f32>| v.map(f32::to_bits);
+    a.family == b.family
+        && a.container_format == b.container_format
+        && a.weight_min == b.weight_min
+        && a.weight_max == b.weight_max
+        && a.style == b.style
+        && a.unicode_ranges == b.unicode_ranges
+        && a.sources == b.sources
+        && opt_bits(a.metrics_override.ascent_pct) == opt_bits(b.metrics_override.ascent_pct)
+        && opt_bits(a.metrics_override.descent_pct) == opt_bits(b.metrics_override.descent_pct)
+        && opt_bits(a.metrics_override.line_gap_pct) == opt_bits(b.metrics_override.line_gap_pct)
+}
+
+fn fnv_mix(h: &mut u64, bytes: &[u8]) {
+    for &b in bytes {
+        *h ^= u64::from(b);
+        *h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+}
+
+fn fnv_mix_bytes(h: &mut u64, bytes: &[u8]) {
+    fnv_mix(h, &(bytes.len() as u64).to_le_bytes());
+    fnv_mix(h, bytes);
+}
+
 fn hash_font_face_rule(r: &FontFaceRule) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut mix = |bytes: &[u8]| {
-        for &b in bytes {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
-    };
-    mix(r.family.as_bytes());
-    mix(&r.weight_min.to_le_bytes());
-    mix(&r.weight_max.to_le_bytes());
-    mix(&[r.style as u8]);
+    fnv_mix_bytes(&mut h, r.family.as_bytes());
+    fnv_mix(&mut h, &[r.container_format as u8, r.style as u8]);
+    fnv_mix(&mut h, &r.weight_min.to_le_bytes());
+    fnv_mix(&mut h, &r.weight_max.to_le_bytes());
+    fnv_mix(&mut h, &(r.unicode_ranges.len() as u64).to_le_bytes());
     for ur in &r.unicode_ranges {
-        mix(&ur.start.to_le_bytes());
-        mix(&ur.end.to_le_bytes());
+        fnv_mix(&mut h, &ur.start.to_le_bytes());
+        fnv_mix(&mut h, &ur.end.to_le_bytes());
     }
     for opt in [
         r.metrics_override.ascent_pct,
         r.metrics_override.descent_pct,
         r.metrics_override.line_gap_pct,
     ] {
-        mix(&opt.map_or(u32::MAX, f32::to_bits).to_le_bytes());
+        fnv_mix(&mut h, &opt.map_or(u32::MAX, f32::to_bits).to_le_bytes());
     }
+    fnv_mix(&mut h, &(r.sources.len() as u64).to_le_bytes());
     for s in &r.sources {
         match s {
-            FontFaceSource::Local(n) => mix(n.as_bytes()),
+            FontFaceSource::Local(n) => {
+                fnv_mix(&mut h, &[0]);
+                fnv_mix_bytes(&mut h, n.as_bytes());
+            }
             FontFaceSource::Embedded(b) => {
-                mix(&(b.len() as u64).to_le_bytes());
-                mix(b);
+                fnv_mix(&mut h, &[1]);
+                fnv_mix_bytes(&mut h, b);
             }
         }
     }
     h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krui_style::FontFaceMetricsOverride;
+
+    #[test]
+    fn font_face_dedup_checks_structure_and_hash_separates_boundaries() {
+        let base = FontFaceRule {
+            family: "ab".to_owned(),
+            sources: vec![FontFaceSource::Local("c".to_owned())],
+            container_format: krui_style::FontContainerFormat::Sfnt,
+            weight_min: 400,
+            weight_max: 400,
+            style: FontStyleSlope::Normal,
+            unicode_ranges: Vec::new(),
+            metrics_override: FontFaceMetricsOverride::default(),
+        };
+        let shifted = FontFaceRule {
+            family: "a".to_owned(),
+            sources: vec![FontFaceSource::Local("bc".to_owned())],
+            ..base.clone()
+        };
+        assert_ne!(hash_font_face_rule(&base), hash_font_face_rule(&shifted));
+        assert!(!font_face_rules_eq(&base, &shifted));
+        assert!(font_face_rules_eq(&base, &base));
+
+        let mut nan_rule = base.clone();
+        nan_rule.metrics_override.ascent_pct = Some(f32::NAN);
+        assert!(font_face_rules_eq(&nan_rule, &nan_rule));
+        assert_eq!(
+            hash_font_face_rule(&nan_rule),
+            hash_font_face_rule(&nan_rule)
+        );
+    }
+
+    #[test]
+    fn font_face_registry_enforces_max_custom_faces_cap() {
+        let mut fs = FontSystem::new();
+        let Some(sample_family) = fs
+            .db()
+            .faces()
+            .find_map(|f| f.families.first().map(|(n, _)| n.clone()))
+        else {
+            return;
+        };
+        let mut meta = HashMap::new();
+        let mut custom = Vec::new();
+        let rules: Vec<FontFaceRule> = (0..(MAX_CUSTOM_FONT_FACES + 8))
+            .map(|i| FontFaceRule {
+                family: format!("CapFont{i}"),
+                sources: vec![FontFaceSource::Local(sample_family.clone())],
+                container_format: krui_style::FontContainerFormat::Sfnt,
+                weight_min: 400,
+                weight_max: 400,
+                style: FontStyleSlope::Normal,
+                unicode_ranges: Vec::new(),
+                metrics_override: FontFaceMetricsOverride::default(),
+            })
+            .collect();
+        assert!(register_font_face_rules(
+            &mut fs,
+            &mut meta,
+            &mut custom,
+            &rules
+        ));
+        assert_eq!(custom.len(), MAX_CUSTOM_FONT_FACES);
+        assert!(meta.len() <= MAX_FACE_META_CACHE);
+    }
 }

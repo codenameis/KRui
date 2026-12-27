@@ -2,13 +2,14 @@
 
 use super::tessellate_clip_path_mask;
 use crate::blur_pass::{plan_dual_kawase_steps, DualKawasePlanRequest};
+use crate::damage_expand::dual_kawase_blur_pad_px;
 use crate::gpu_context::GpuContext;
 use crate::sdf_instance::{
     encode_clip_geom, SdfQuadInstance, SurfaceFrameTransform, KIND_SAMPLE_AUX_TEX,
 };
 use crate::tessellate::vertex::GpuVertex;
 use crate::wgpu_compositor::frame_resources::{
-    ActiveLayer, AuxBinding, EncoderSegment, LayerSlotKind, RecordEnv, SegmentOp,
+    ActiveLayer, AuxBinding, EncoderSegment, LayerSlotKind, RecordCounters, RecordEnv, SegmentOp,
     WgpuFrameResources,
 };
 use crate::wgpu_pipeline::FormatPipelines;
@@ -59,6 +60,9 @@ pub(crate) fn build_perspective_composite_instance(
         return None;
     }
     let h = quad.inv_homography;
+    if !h.iter().all(|v| v.is_finite()) {
+        return None;
+    }
     let has_mat = filter.has_color_matrix();
     let m = filter.to_color_matrix_4x5();
     Some(SdfQuadInstance {
@@ -91,7 +95,7 @@ pub(crate) fn build_perspective_composite_instance(
         uv_rect: [h[0], h[1], h[2], h[3]],
         shadow_params: [h[4], h[5], h[6], h[7]],
         extra_params: [
-            opacity.clamp(0.0, 1.0),
+            crate::radii::clamp01_finite(opacity),
             h[8],
             1.0 / sf.phys_w,
             1.0 / sf.phys_h,
@@ -108,34 +112,36 @@ pub(crate) fn push_popped_composite_op(
     popped: &ActiveLayer,
     parent_tid: usize,
     env: &RecordEnv<'_>,
-    initialized: &mut [bool],
+    (initialized, counters): (&mut [bool], &mut RecordCounters),
     (inst, aux): (SdfQuadInstance, AuxBinding),
 ) {
     if let Some(cp) = popped.clip_path.as_ref() {
-        if let Some((base_v, idx_range)) = tessellate_clip_path_mask(segment, cp, env.sf) {
-            let clear = if !initialized[parent_tid] {
-                initialized[parent_tid] = true;
-                if parent_tid == 0 {
-                    env.clear_color
-                } else {
-                    Some(Color::TRANSPARENT)
-                }
-            } else {
-                None
-            };
-            let inst_idx = segment.effects_instances.len() as u32;
-            segment.effects_instances.push(inst);
-            segment.ops.push(SegmentOp::StencilClipComposite {
-                target_id: parent_tid,
-                load_clear: clear,
-                pass_scissor: env.root_scissor.filter(|_| parent_tid == 0),
-                mask_index_range: idx_range,
-                mask_base_vertex: base_v,
-                sdf_inst_idx: inst_idx,
-                aux,
-            });
+        let Some((base_v, idx_range)) = tessellate_clip_path_mask(segment, cp, env, counters)
+        else {
             return;
-        }
+        };
+        let clear = if !initialized[parent_tid] {
+            initialized[parent_tid] = true;
+            if parent_tid == 0 {
+                env.clear_color
+            } else {
+                Some(Color::TRANSPARENT)
+            }
+        } else {
+            None
+        };
+        let inst_idx = segment.effects_instances.len() as u32;
+        segment.effects_instances.push(inst);
+        segment.ops.push(SegmentOp::StencilClipComposite {
+            target_id: parent_tid,
+            load_clear: clear,
+            pass_scissor: env.root_scissor.filter(|_| parent_tid == 0),
+            mask_index_range: idx_range,
+            mask_base_vertex: base_v,
+            sdf_inst_idx: inst_idx,
+            aux,
+        });
+        return;
     }
     segment.push_sdf(
         parent_tid,
@@ -270,7 +276,9 @@ fn draw_stencil_mask_and_quad<'a>(
         (res.segment.effects_instances.len() * std::mem::size_of::<SdfQuadInstance>()) as u64;
     let v_bytes = (res.segment.canvas_verts.len() * std::mem::size_of::<GpuVertex>()) as u64;
     let i_bytes = (res.segment.canvas_indices.len() * std::mem::size_of::<u32>()) as u64;
-    let [sx, sy, sw, sh] = scissor.unwrap_or([0, 0, vw, vh]);
+    let Some([sx, sy, sw, sh]) = crate::wgpu_compositor_exec::clamp_scissor(scissor, vw, vh) else {
+        return;
+    };
     let (stencil_write, sdf_stencil_test) =
         pipes.stencil_pipelines(ctx.device(), ctx.shader(), ctx.pipeline_layout());
     rpass.set_viewport(0.0, 0.0, vw as f32, vh as f32, 0.0, 1.0);
@@ -291,21 +299,42 @@ fn draw_stencil_mask_and_quad<'a>(
     rpass.draw(0..6, sdf_idx..sdf_idx + 1);
 }
 
+fn resolve_perspective_src_rect(
+    src_rect: LayoutRect,
+    aux: AuxBinding,
+    bounds: Option<[f32; 4]>,
+    surface_scale: f32,
+) -> LayoutRect {
+    match (matches!(aux, AuxBinding::BlurredHalfB), bounds) {
+        (true, Some(b)) => {
+            let s = surface_scale.max(1e-3);
+            LayoutRect {
+                x: b[0] / s,
+                y: b[1] / s,
+                width: (b[2] - b[0]) / s,
+                height: (b[3] - b[1]) / s,
+            }
+        }
+        _ => src_rect,
+    }
+}
+
 pub(crate) fn pop_layer_into_parent(
     segment: &mut EncoderSegment,
     popped: &ActiveLayer,
     parent_tid: usize,
     env: &RecordEnv<'_>,
-    initialized: &mut [bool],
+    (initialized, counters): (&mut [bool], &mut RecordCounters),
 ) {
     let LayerSlotKind::Offscreen(pool_idx) = popped.kind else {
         return;
     };
     if initialized[1 + pool_idx] {
         let mut bounds = popped.drawn_bounds;
-        let aux = if popped.filter.blur_px > 0.5 {
+        let aux = if popped.filter.blur_px.is_finite() && popped.filter.blur_px > 0.5 {
             if let Some(b) = bounds {
-                let pad = (popped.filter.blur_px * env.sf.surface_scale * 2.5).ceil();
+                let pad =
+                    dual_kawase_blur_pad_px(popped.filter.blur_px, env.sf.surface_scale).ceil();
                 let padded = [
                     (b[0] - pad).max(0.0),
                     (b[1] - pad).max(0.0),
@@ -318,7 +347,7 @@ pub(crate) fn pop_layer_into_parent(
                     DualKawasePlanRequest {
                         src_target_id: 1 + pool_idx,
                         vp_size: env.vp_size,
-                        box_bounds: padded,
+                        box_bounds: b,
                         blur_phys_px: popped.filter.blur_px * env.sf.surface_scale,
                         uniform_align: env.ctx.blur_uniform_align,
                     },
@@ -335,12 +364,14 @@ pub(crate) fn pop_layer_into_parent(
             AuxBinding::Layer(pool_idx)
         };
         let inst_opt = if let Some((src_rect, mat4)) = popped.perspective {
+            let blur_src_rect =
+                resolve_perspective_src_rect(src_rect, aux, bounds, env.sf.surface_scale);
             build_perspective_composite_instance(
                 PerspectiveCompositeSpec {
                     clip: popped.clip,
                     clip_radius: popped.clip_radius,
                     clip_radii: popped.clip_radii,
-                    src_rect,
+                    src_rect: blur_src_rect,
                     mat4,
                     opacity: popped.opacity,
                     filter: popped.filter,
@@ -362,7 +393,14 @@ pub(crate) fn pop_layer_into_parent(
             )
         };
         if let Some(inst) = inst_opt {
-            push_popped_composite_op(segment, popped, parent_tid, env, initialized, (inst, aux));
+            push_popped_composite_op(
+                segment,
+                popped,
+                parent_tid,
+                env,
+                (initialized, counters),
+                (inst, aux),
+            );
         }
     }
 }

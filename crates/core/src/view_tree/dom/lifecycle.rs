@@ -170,30 +170,54 @@ fn finalize_batch_unmount_parents(
     }
 }
 
+pub(crate) fn dispose_deferred_handles(effects: Vec<Effect>, scopes: Vec<Scope>) {
+    for eff in effects {
+        eff.dispose();
+    }
+    for scope in scopes {
+        scope.dispose();
+    }
+}
+
 pub(crate) fn unmount_node_subtree(inner: &mut ViewTreeInner, node_id: NodeId) {
     if let Some((effects, scopes)) = unmount_node_inner(inner, node_id) {
-        for eff in effects {
-            eff.dispose();
-        }
-        for scope in scopes {
-            scope.dispose();
-        }
+        inner.dom.defer_disposals(effects, scopes);
     }
 }
 
 impl ViewTree {
+    pub(crate) fn attach_effect(&self, id: NodeId, effect: Effect) {
+        let attached = {
+            let mut inner = self.inner.borrow_mut();
+            if inner.node(id).is_some() {
+                inner.push_effect(id, effect);
+                true
+            } else {
+                false
+            }
+        };
+        if !attached {
+            effect.dispose();
+        }
+        self.drain_deferred_disposals();
+    }
+
+    pub(crate) fn drain_deferred_disposals(&self) {
+        let (effects, scopes) = self.inner.borrow_mut().dom.take_deferred_disposals();
+        if !effects.is_empty() || !scopes.is_empty() {
+            dispose_deferred_handles(effects, scopes);
+        }
+    }
+
     /// Unmounts `node_id`, any nested `<if>`/`<for>` anchor subtrees, and all sparse component entries.
     pub fn unmount(&mut self, node_id: NodeId) -> bool {
         let Some((effects, scopes)) = unmount_node_inner(&mut self.inner.borrow_mut(), node_id)
         else {
+            self.drain_deferred_disposals();
             return false;
         };
-        for eff in effects {
-            eff.dispose();
-        }
-        for scope in scopes {
-            scope.dispose();
-        }
+        dispose_deferred_handles(effects, scopes);
+        self.drain_deferred_disposals();
         true
     }
 
@@ -203,12 +227,8 @@ impl ViewTree {
             return;
         }
         let (effects, scopes) = unmount_nodes_batch_inner(&mut self.inner.borrow_mut(), node_ids);
-        for eff in effects {
-            eff.dispose();
-        }
-        for scope in scopes {
-            scope.dispose();
-        }
+        dispose_deferred_handles(effects, scopes);
+        self.drain_deferred_disposals();
     }
 }
 
@@ -360,5 +380,46 @@ mod tests {
             tree.node_cached_text_layout_count()
                 <= crate::scene::ResolvedMemoryBudget::LOW_MEMORY.max_cached_text_layouts
         );
+    }
+
+    #[test]
+    fn unmount_node_subtree_defers_scope_cleanup_outside_refmut() {
+        krui_signals::ReactiveSession::new().enter(|| {
+            let mut tree = ViewTree::new();
+            let node = tree.create_element_node(
+                None,
+                "button",
+                None,
+                None,
+                crate::view_tree::ElementRoleFlags::BUTTON,
+            );
+            assert!(tree.set_node_pointer_capture(node));
+            let ran = std::rc::Rc::new(std::cell::Cell::new(false));
+            let ran_c = std::rc::Rc::clone(&ran);
+            let scope = Scope::new();
+            let weak = std::rc::Rc::downgrade(&tree.inner);
+            scope.on_cleanup(move || {
+                ran_c.set(true);
+                if let Some(rc) = weak.upgrade() {
+                    let mut t = ViewTree { inner: rc };
+                    assert!(!t.release_node_pointer_capture(node));
+                }
+            });
+            tree.inner
+                .borrow_mut()
+                .dom
+                .sparse_mut()
+                .directive_scopes
+                .entry(node)
+                .or_default()
+                .push(scope);
+            {
+                let mut inner = tree.inner.borrow_mut();
+                unmount_node_subtree(&mut inner, node);
+            }
+            tree.drain_deferred_disposals();
+            assert!(ran.get());
+            assert!(!tree.release_node_pointer_capture(node));
+        });
     }
 }

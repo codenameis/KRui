@@ -26,19 +26,14 @@ use crate::arena::{
     TrackingFrame, LOCAL_GEN_MASK,
 };
 pub use crate::arena::{
-    CallbackId, ComputedId, EffectId, FastPathTransform, RuntimeId, RuntimeStats, ScopeId,
-    SignalId, SubscriberId,
+    CallbackId, ComputedId, EffectId, RuntimeId, RuntimeStats, ScopeId, SignalId, SubscriberId,
 };
 use std::any::Any;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
-use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
-
-pub(crate) type ScopeCleanupEntry = (ScopeId, Option<Arc<AtomicBool>>, Rc<dyn Fn()>);
 
 pub(crate) struct ResetCleanups {
-    pub(crate) scope: Vec<ScopeCleanupEntry>,
+    pub(crate) scope: Vec<Rc<dyn Fn()>>,
     pub(crate) deferred: Vec<Rc<dyn Fn()>>,
 }
 
@@ -69,14 +64,15 @@ pub(crate) struct ReactiveRuntime {
     pub(crate) deferred_drops: Vec<Rc<dyn Fn()>>,
     pub(crate) deferred_value_drops: Vec<Rc<dyn Any>>,
     pub(crate) deferred_cleanups: Vec<Rc<dyn Fn()>>,
-    pub(crate) scope_cleanups: Vec<ScopeCleanupEntry>,
     pub(crate) updating_signals: Vec<SignalId>,
 }
 
 impl Drop for ReactiveRuntime {
     fn drop(&mut self) {
-        for (_, _, cb) in std::mem::take(&mut self.scope_cleanups) {
-            cb();
+        for slot in &mut self.scopes {
+            for (_, cb) in std::mem::take(&mut slot.cleanups) {
+                cb();
+            }
         }
         for cb in std::mem::take(&mut self.deferred_cleanups) {
             cb();
@@ -122,7 +118,6 @@ impl ReactiveRuntime {
             deferred_drops: Vec::new(),
             deferred_value_drops: Vec::new(),
             deferred_cleanups: Vec::new(),
-            scope_cleanups: Vec::new(),
             updating_signals: Vec::new(),
         }
     }
@@ -149,23 +144,35 @@ impl ReactiveRuntime {
         }
     }
 
-    pub(crate) fn reset_in_place(&mut self) -> ResetCleanups {
-        let scope = std::mem::take(&mut self.scope_cleanups);
-        let deferred = std::mem::take(&mut self.deferred_cleanups);
-        let (next_gen, _saturated) = if self.runtime_tag_bits != 0 {
-            let next_local = self
-                .max_local_gen
-                .saturating_add(1)
-                .clamp(1, LOCAL_GEN_MASK);
-            (self.runtime_tag_bits | next_local, false)
-        } else {
-            match session_hub::allocate_fallback_gen_for_runtime(self.runtime_id) {
-                Some(gen) => (gen, false),
-                None => (0, true),
+    pub(crate) fn reset_in_place(&mut self) -> (Self, ResetCleanups) {
+        let mut scope = Vec::new();
+        for slot in &mut self.scopes {
+            for (_, cb) in std::mem::take(&mut slot.cleanups) {
+                scope.push(cb);
             }
+        }
+        let deferred = std::mem::take(&mut self.deferred_cleanups);
+        let (tag_bits, next_gen) = if self.runtime_tag_bits != 0 {
+            if self.max_local_gen < LOCAL_GEN_MASK {
+                let next_local = self.max_local_gen.saturating_add(1);
+                (self.runtime_tag_bits, self.runtime_tag_bits | next_local)
+            } else {
+                (
+                    0,
+                    session_hub::allocate_fallback_gen_for_runtime(self.runtime_id).unwrap_or(0),
+                )
+            }
+        } else {
+            (
+                0,
+                session_hub::allocate_fallback_gen_for_runtime(self.runtime_id).unwrap_or(0),
+            )
         };
-        *self = Self::new_with_tag(self.runtime_id, self.runtime_tag_bits, next_gen);
-        ResetCleanups { scope, deferred }
+        let old = std::mem::replace(
+            self,
+            Self::new_with_tag(self.runtime_id, tag_bits, next_gen),
+        );
+        (old, ResetCleanups { scope, deferred })
     }
 
     pub(crate) fn read_active_scope_id(&self) -> ScopeId {

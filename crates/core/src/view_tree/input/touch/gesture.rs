@@ -4,7 +4,7 @@ use super::{
     ActiveFling, FlingState, FLING_DECAY_PER_SEC, MAX_FLING_DT_SECONDS, MIN_FLING_SPEED_PX_PER_SEC,
     STOP_FLING_SPEED_PX_PER_SEC,
 };
-use crate::view_tree::dom::dom_components::EventListeners;
+use crate::view_tree::dom::dom_store::EventListeners;
 use crate::view_tree::pointer_events::compute_node_local_coords;
 use crate::view_tree::ViewTree;
 use krui_signals::{batch, FrameClock, Scope};
@@ -28,7 +28,10 @@ impl ViewTree {
             let gesture = touch
                 .recognizer
                 .pointer_up(pointer_id, x, y, now_ms, Mods::default());
-            if touch.active_pointer != Some(pointer_id) {
+            if matches!(gesture, Some(RecognizedGesture::Pinch(_))) {
+                super::cancel_primary_touch_for_pinch(&mut inner);
+                (gesture, false, false, 0.0)
+            } else if touch.active_pointer != Some(pointer_id) {
                 (gesture, false, false, 0.0)
             } else {
                 touch.active_pointer = None;
@@ -103,8 +106,14 @@ fn dispatch_bubble_gesture<E: Copy>(
         if !inner.dom.sparse().listeners.values().any(has_any) {
             return false;
         }
+        let modal = crate::view_tree::semantics::active_modal_dialog(&inner);
         let mut out = Vec::new();
         let mut cur = crate::view_tree::hit_test::hit_test_any_node(&inner, x, y);
+        if let (Some(_), Some(start)) = (modal, cur) {
+            if !crate::view_tree::semantics::is_node_within_active_modal(&inner, start) {
+                return false;
+            }
+        }
         while let Some(nid) = cur {
             let Some(node) = inner.node(nid) else { break };
             if !node.is_disabled() {
@@ -112,6 +121,9 @@ fn dispatch_bubble_gesture<E: Copy>(
                     let (lx, ly) = compute_node_local_coords(&inner, nid, x, y);
                     out.push((cb, lx, ly));
                 }
+            }
+            if modal == Some(nid) {
+                break;
             }
             cur = node.parent;
         }
@@ -185,7 +197,7 @@ fn spawn_touch_fling(tree: &ViewTree, clock: &mut FrameClock, x: f32, y: f32, ve
             state: Rc::clone(&state),
         });
     }
-    let mut tree_cb = tree.clone();
+    let tree_weak = Rc::downgrade(&tree.inner);
     let st_cb = Rc::clone(&state);
     let st_active = Rc::downgrade(&state);
     scope.run(|| {
@@ -199,6 +211,14 @@ fn spawn_touch_fling(tree: &ViewTree, clock: &mut FrameClock, x: f32, y: f32, ve
             if !is_active || dt <= 0.0 {
                 return;
             }
+            let Some(rc) = tree_weak.upgrade() else {
+                let mut st = st_cb.borrow_mut();
+                st.active = false;
+                st.velocity_y = 0.0;
+                scope.dispose();
+                return;
+            };
+            let mut tree_cb = ViewTree { inner: rc };
             let moved = (vy * dt).abs() > 0.01 && tree_cb.dispatch_scroll_internal(px, py, vy * dt);
             let next_v = vy * (-FLING_DECAY_PER_SEC * dt).exp();
             let done = !moved || next_v.abs() < STOP_FLING_SPEED_PX_PER_SEC;
@@ -212,12 +232,9 @@ fn spawn_touch_fling(tree: &ViewTree, clock: &mut FrameClock, x: f32, y: f32, ve
                 }
             }
             if done {
-                tree_cb
-                    .inner
-                    .borrow_mut()
-                    .interaction
-                    .touch_mut()
-                    .clear_matching_fling(&st_cb);
+                if let Ok(mut inner) = tree_cb.inner.try_borrow_mut() {
+                    inner.interaction.touch_mut().clear_matching_fling(&st_cb);
+                }
                 scope.dispose();
             }
         });

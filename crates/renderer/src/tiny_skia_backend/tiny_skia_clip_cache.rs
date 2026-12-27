@@ -11,8 +11,22 @@ const MAX_CACHED_CLIP_MASKS: usize = 4;
 struct ClipMaskKey {
     w: u32,
     h: u32,
-    q_rect: [i32; 4],
-    q_radii: [i32; 4],
+    q_rect: [u32; 4],
+    q_radii: [u32; 4],
+}
+
+#[inline]
+fn quantize_coord_bits(v: f32) -> u32 {
+    let q = if v.abs() <= 1e6 {
+        (v * 16.0).round()
+    } else {
+        v
+    };
+    if q == 0.0 {
+        0.0_f32.to_bits()
+    } else {
+        q.to_bits()
+    }
 }
 
 struct CachedClipMask {
@@ -48,18 +62,29 @@ impl ClipMaskCache {
         scale: f32,
     ) -> Option<&tiny_skia::Mask> {
         let rect = clip?;
+        if !scale.is_finite()
+            || scale <= 0.0
+            || !rect.x.is_finite()
+            || !rect.y.is_finite()
+            || !rect.width.is_finite()
+            || !rect.height.is_finite()
+            || !clip_radius.is_finite()
+            || !clip_radii.iter().all(|r| r.is_finite())
+        {
+            return None;
+        }
         self.tick = self.tick.wrapping_add(1);
         let radii_phys = effective_radii_4(clip_radius, clip_radii).map(|r| (r * scale).max(0.0));
         let key = ClipMaskKey {
             w,
             h,
             q_rect: [
-                (rect.x * scale * 16.0).round() as i32,
-                (rect.y * scale * 16.0).round() as i32,
-                (rect.width * scale * 16.0).round() as i32,
-                (rect.height * scale * 16.0).round() as i32,
+                quantize_coord_bits(rect.x * scale),
+                quantize_coord_bits(rect.y * scale),
+                quantize_coord_bits(rect.width * scale),
+                quantize_coord_bits(rect.height * scale),
             ],
-            q_radii: radii_phys.map(|r| (r * 16.0).round() as i32),
+            q_radii: radii_phys.map(quantize_coord_bits),
         };
         if let Some(pos) = self.entries.iter().position(|e| e.key == key) {
             self.entries[pos].last_tick = self.tick;
@@ -71,8 +96,12 @@ impl ClipMaskCache {
             (rect.width * scale).max(0.0),
             (rect.height * scale).max(0.0),
         );
-        let y0 = ((rect.y * scale).floor() as i32 - 2).clamp(0, h as i32) as u32;
-        let y1 = (((rect.y + rect.height) * scale).ceil() as i32 + 2).clamp(0, h as i32) as u32;
+        let y0 = ((rect.y * scale).floor() as i32)
+            .saturating_sub(2)
+            .clamp(0, h as i32) as u32;
+        let y1 = (((rect.y + rect.height) * scale).ceil() as i32)
+            .saturating_add(2)
+            .clamp(0, h as i32) as u32;
         if cw > 0.0 && ch > 0.0 {
             if let Some(path) =
                 build_skia_round_rect_4(rect.x * scale, rect.y * scale, cw, ch, radii_phys)
@@ -163,4 +192,39 @@ pub(super) fn aabb_needs_clip_mask(
         || (tr > 0.05 && bx1 > cx1 - tr - 1.0 && by0 < cy0 + tr + 1.0)
         || (br > 0.05 && bx1 > cx1 - br - 1.0 && by1 > cy1 - br - 1.0)
         || (bl > 0.05 && bx0 < cx0 + bl + 1.0 && by1 > cy1 - bl - 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_mask_key_avoids_large_negative_collision_and_rejects_non_finite() {
+        assert_ne!(quantize_coord_bits(-2e8), quantize_coord_bits(-3e8));
+        assert_eq!(quantize_coord_bits(-0.0), quantize_coord_bits(0.0));
+        let mut cache = ClipMaskCache::default();
+        let bad = LayoutRect {
+            x: f32::NAN,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+        };
+        assert!(cache
+            .get_or_build_4((64, 64), Some(bad), 0.0, [0.0; 4], 1.0)
+            .is_none());
+        assert!(cache
+            .get_or_build_4(
+                (64, 64),
+                Some(LayoutRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 10.0,
+                    height: 10.0
+                }),
+                f32::INFINITY,
+                [0.0; 4],
+                1.0
+            )
+            .is_none());
+    }
 }

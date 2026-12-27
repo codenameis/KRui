@@ -2,7 +2,9 @@
 
 use crate::backend::DomNodeId;
 use crate::browser_canvas2d::CanvasBinding;
-use crate::browser_events::{attach_delegated_ripple_listener, RegisteredListener};
+use crate::browser_events::{
+    attach_delegated_ripple_listener, RegisteredListener, TapState, INITIAL_TAP_STATE,
+};
 use crate::browser_svg_fetch::SvgFetchState;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -12,6 +14,8 @@ use wasm_bindgen::JsCast;
 struct LiveNodeEntry {
     node: web_sys::Node,
     is_composing: Rc<Cell<bool>>,
+    pointer_positions: Rc<RefCell<HashMap<i32, (f32, f32)>>>,
+    last_tap: Rc<Cell<TapState>>,
     listeners: Vec<RegisteredListener>,
     canvas: Option<CanvasBinding>,
     blob_url: Option<String>,
@@ -89,6 +93,8 @@ impl BrowserDomBackend {
             LiveNodeEntry {
                 node,
                 is_composing: Rc::new(Cell::new(false)),
+                pointer_positions: Rc::new(RefCell::new(HashMap::new())),
+                last_tap: Rc::new(Cell::new(INITIAL_TAP_STATE)),
                 listeners: Vec::new(),
                 canvas: None,
                 blob_url: None,
@@ -97,10 +103,11 @@ impl BrowserDomBackend {
         id
     }
 
-    fn parent_node(&self, parent: Option<DomNodeId>) -> &web_sys::Node {
-        parent
-            .and_then(|pid| self.nodes.get(&pid).map(|e| &e.node))
-            .unwrap_or_else(|| self.root.as_ref())
+    fn parent_node(&self, parent: Option<DomNodeId>) -> Option<&web_sys::Node> {
+        match parent {
+            None => Some(self.root.as_ref()),
+            Some(pid) => self.nodes.get(&pid).map(|e| &e.node),
+        }
     }
 
     fn create_blob_url(&self, mime: &str, bytes: &[u8]) -> Option<String> {

@@ -201,7 +201,7 @@ fn emit_interleaved_canvas_cmd(
             h,
             radius,
             color,
-        } if clips_are_all_axis_rects(&state.clips) => {
+        } if clips_are_all_axis_rects(ctx.canvas_origin, &state.clips) => {
             emit_interleaved_fill_rect(
                 state,
                 ctx,
@@ -225,10 +225,16 @@ fn emit_interleaved_canvas_cmd(
     }
 }
 
-fn clips_are_all_axis_rects(clips: &[(Affine2, Vec<PathSegment>, CanvasFillRule)]) -> bool {
-    clips
-        .iter()
-        .all(|(_, segs, _)| extract_axis_rect_from_segments(segs).is_some())
+fn clips_are_all_axis_rects(
+    canvas_origin: Affine2,
+    clips: &[(Affine2, Vec<PathSegment>, CanvasFillRule)],
+) -> bool {
+    clips.iter().all(|(clip_tx, segs, _)| {
+        let combined = canvas_origin * *clip_tx;
+        combined.b.abs() <= 1e-4
+            && combined.c.abs() <= 1e-4
+            && extract_axis_rect_from_segments(segs).is_some()
+    })
 }
 
 struct CanvasFillRectSpec {

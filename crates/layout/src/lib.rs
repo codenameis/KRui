@@ -68,6 +68,7 @@ pub struct LayoutEngine {
     pass_token: u32,
     override_nodes: Vec<NodeId>,
     override_pos: std::collections::HashMap<NodeId, usize>,
+    cv_skipped_count: usize,
 }
 
 impl Default for LayoutEngine {
@@ -99,6 +100,7 @@ impl LayoutEngine {
             pass_token: 0,
             override_nodes: vec![synthetic_root],
             override_pos,
+            cv_skipped_count: 0,
         }
     }
 
@@ -296,7 +298,7 @@ impl LayoutEngine {
 
     /// Marks `node` and its ancestors up to the synthetic root dirty for incremental relayout.
     pub fn mark_dirty(&mut self, node: NodeId) {
-        mark_dirty_in_slots(&mut self.slots, node);
+        mark_dirty_in_slots(&mut self.slots, node, self.cv_skipped_count > 0);
     }
 
     /// Drops boxed Taffy [`Cache`] allocations on strict descendants of `root` to reclaim offscreen memory.
@@ -369,7 +371,12 @@ impl LayoutEngine {
     }
 
     fn detach_child_from_parent(&mut self, parent: NodeId, child: NodeId) {
-        detach_child_from_parent_in_slots(&mut self.slots, parent, child);
+        detach_child_from_parent_in_slots(
+            &mut self.slots,
+            parent,
+            child,
+            self.cv_skipped_count > 0,
+        );
     }
 
     fn compute_if_dirty_inner(
@@ -481,5 +488,38 @@ mod tests {
         for (i, &id) in engine.override_nodes.iter().enumerate() {
             assert_eq!(engine.override_pos.get(&id).copied(), Some(i));
         }
+    }
+
+    #[test]
+    fn unhiding_display_none_container_propagates_dirty_and_restores_child_size() {
+        let mut engine = LayoutEngine::new();
+        let wrap = engine.create_node(&LayoutStyle {
+            display: krui_style::DisplayMode::Flex,
+            ..LayoutStyle::default()
+        });
+        let child = engine.create_node(&LayoutStyle {
+            width: krui_style::Dimension::Px(120.0),
+            height: krui_style::Dimension::Px(28.0),
+            ..LayoutStyle::default()
+        });
+        engine.append_root(wrap);
+        engine.append_child(wrap, child);
+
+        assert!(engine.compute_if_dirty(wrap, 400.0, 300.0));
+        assert_eq!(engine.local_rect(child).width, 120.0);
+
+        engine.set_layout_override(
+            wrap,
+            LayoutStyle {
+                display: krui_style::DisplayMode::None,
+                ..LayoutStyle::default()
+            },
+        );
+        assert!(engine.compute_if_dirty(wrap, 400.0, 300.0));
+        assert_eq!(engine.local_rect(child).width, 0.0);
+
+        engine.clear_layout_override(wrap);
+        assert!(engine.compute_if_dirty(wrap, 400.0, 300.0));
+        assert_eq!(engine.local_rect(child).width, 120.0);
     }
 }

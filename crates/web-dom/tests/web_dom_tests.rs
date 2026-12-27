@@ -55,6 +55,7 @@ fn retained_ops_dedup_stylesheets_place_anchor_nodes_and_cleanup_subtrees() {
     tree.set_css_var(item_a, "--bad-open-fn", "var(--x");
     tree.set_css_var(item_a, "--bad-open-brk", "[");
     tree.set_css_var(item_a, "--bad-misnest", "([)]");
+    tree.set_css_var(item_a, "--bad-url", "url(https://evil.example/x)");
     tree.set_css_var(item_a, "--bad\u{200B}zw", "1px");
     tree.set_css_var(item_a, "--bad\u{2060}wj", "1px");
     with_mock(&tree, |mock| {
@@ -168,4 +169,132 @@ fn unmounted_node_paint_effect_is_disposed_and_does_not_resurrect_node() {
     with_mock(&tree, |mock| {
         assert!(mock.node(child).is_none());
     });
+}
+
+#[test]
+fn unmounted_rich_spans_do_not_spawn_orphans_and_layout_resets_emit_zero_px() {
+    let mut tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
+    let root = tree.create_html_element(None, "div");
+    let child = tree.create_html_element(Some(root), "div");
+    let trigger = Signal::new(0_u32);
+    tree.bind_dynamic_rich_spans(child, move || {
+        let n = trigger.get();
+        vec![krui_style::StyledTextSpan {
+            text: format!("run-{n}"),
+            font_weight: 400,
+            italic: false,
+            font_family: krui_style::FontFamilyStack::default(),
+            color: None,
+            variations: krui_style::FontVariationList::default(),
+        }]
+    });
+    tree.unmount_dom_node(child);
+    let root_children_after_unmount = with_mock(&tree, |mock| mock.children_of(root).to_vec());
+    trigger.set(1);
+    tree.set_rich_spans(
+        child,
+        vec![krui_style::StyledTextSpan {
+            text: "orphan".to_string(),
+            font_weight: 400,
+            italic: false,
+            font_family: krui_style::FontFamilyStack::default(),
+            color: None,
+            variations: krui_style::FontVariationList::default(),
+        }],
+    );
+    with_mock(&tree, |mock| {
+        assert!(mock.node(child).is_none());
+        assert_eq!(mock.children_of(root), root_children_after_unmount);
+    });
+
+    let box_id = tree.create_html_element(Some(root), "div");
+    let gap_sig = Signal::new(12.0_f32);
+    tree.bind_layout_eval(
+        box_id,
+        move || gap_sig.get(),
+        |ls, v| {
+            ls.gap = v;
+            ls.margin = krui_style::Edges::all(v);
+            ls.padding = krui_style::Edges::all(v);
+        },
+    );
+    gap_sig.set(0.0);
+    with_mock(&tree, |mock| {
+        let n = mock.node(box_id).expect("box node exists");
+        assert_eq!(n.style_props.get("gap").map(String::as_str), Some("0.00px"));
+        assert_eq!(
+            n.style_props.get("margin").map(String::as_str),
+            Some("0.00px 0.00px 0.00px 0.00px")
+        );
+        assert_eq!(
+            n.style_props.get("padding").map(String::as_str),
+            Some("0.00px 0.00px 0.00px 0.00px")
+        );
+    });
+}
+
+#[test]
+fn wave5a_selective_styles_bool_attr_reparent_and_canvas_watcher_replace() {
+    let mut tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
+    let root = tree.create_html_element(None, "div");
+    let p1 = tree.create_html_element(Some(root), "div");
+    let p2 = tree.create_html_element(Some(root), "div");
+    let child = tree.create_html_element(Some(p1), "div");
+
+    let w_sig = Signal::new(120.0_f32);
+    tree.bind_layout_eval(
+        child,
+        move || w_sig.get(),
+        |ls, v| ls.width = krui_style::Dimension::Px(v),
+    );
+    let o_sig = Signal::new(0.5_f32);
+    tree.bind_paint_eval(child, move || o_sig.get(), |ps, v| ps.opacity = v);
+    tree.set_node_attr(child, "disabled", "true");
+    tree.set_node_attr(child, "disabled", "false");
+    with_mock(&tree, |mock| {
+        let n = mock.node(child).expect("child exists");
+        assert_eq!(
+            n.style_props.get("width").map(String::as_str),
+            Some("120.00px")
+        );
+        assert!(!n.style_props.contains_key("gap"));
+        assert!(!n.style_props.contains_key("margin"));
+        assert!(!n.style_props.contains_key("padding"));
+        assert_eq!(
+            n.style_props.get("opacity").map(String::as_str),
+            Some("0.5000")
+        );
+        assert!(!n.style_props.contains_key("transform"));
+        assert!(!n.attrs.contains_key("disabled"));
+    });
+
+    let anchor = tree.create_anchor_node(Some(p2));
+    tree.place_dom_nodes_before_anchor(Some(p2), anchor, &[child]);
+    tree.unmount_dom_node(p1);
+    with_mock(&tree, |mock| {
+        assert!(mock.node(p1).is_none());
+        assert!(mock.node(child).is_some());
+        assert_eq!(mock.children_of(p2), &[child, anchor]);
+    });
+
+    let canvas = tree.create_html_element(Some(root), "canvas");
+    let sig = Signal::new(0_u32);
+    let ticks = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+    for _ in 0..3 {
+        let t = std::rc::Rc::clone(&ticks);
+        tree.set_canvas_draw(
+            canvas,
+            krui_ui_types::CanvasDraw::new(move |_ctx, _sz| {
+                let _ = sig.get();
+                t.set(t.get() + 1);
+            }),
+        );
+    }
+    let before = ticks.get();
+    sig.set(1);
+    assert_eq!(
+        ticks.get() - before,
+        1,
+        "replaced canvas watcher must fire once"
+    );
 }

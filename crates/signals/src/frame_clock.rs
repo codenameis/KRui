@@ -3,15 +3,11 @@
 pub use crate::spring::step_analytical_spring;
 use crate::spring::SPRING_SETTLE_EPSILON;
 
-use crate::arena::{FastPathTransform, ScopedDtCallback};
+use crate::arena::ScopedDtCallback;
 use crate::runtime::session_hub::active_session;
 use crate::{batch, current_scope_id, is_scope_alive, ScopeId, Signal};
 use std::cell::Cell;
 use std::rc::Rc;
-
-const MIN_ANIM_DURATION_SECONDS: f32 = 0.01;
-const SHAKE_VERTICAL_FREQ_RATIO: f32 = 1.3;
-const SHAKE_VERTICAL_AMP_RATIO: f32 = 0.25;
 
 /// Registers a UI-thread poller for `Resource<T>` or background async tasks that drains
 /// completed background callbacks on each frame tick.
@@ -73,13 +69,18 @@ fn run_session_frame_callbacks(dt_seconds: f32) {
         return;
     }
 
+    let start_epoch = sess.inner.reset_epoch.get();
     struct FrameCallbackRestoreGuard<'a> {
         sess: &'a crate::runtime::session_hub::ReactiveSession,
+        start_epoch: u64,
         remaining: std::vec::IntoIter<ScopedDtCallback>,
         processed: Vec<ScopedDtCallback>,
     }
     impl Drop for FrameCallbackRestoreGuard<'_> {
         fn drop(&mut self) {
+            if self.sess.inner.reset_epoch.get() != self.start_epoch {
+                return;
+            }
             if let Ok(mut list) = self.sess.inner.frame_callbacks.try_borrow_mut() {
                 let newly_added = std::mem::take(&mut *list);
                 self.processed.extend(
@@ -100,15 +101,22 @@ fn run_session_frame_callbacks(dt_seconds: f32) {
     let cap = taken.len();
     let mut guard = FrameCallbackRestoreGuard {
         sess: &sess,
+        start_epoch,
         remaining: taken.into_iter(),
         processed: Vec::with_capacity(cap),
     };
     for mut entry in guard.remaining.by_ref() {
+        if sess.inner.reset_epoch.get() != start_epoch {
+            break;
+        }
         if is_scope_alive(entry.scope_id) {
             if !crate::is_scope_paused(entry.scope_id) {
                 let scope = crate::Scope::from_id(entry.scope_id);
                 let cb = &mut entry.callback;
                 scope.run(|| cb(dt_seconds));
+            }
+            if sess.inner.reset_epoch.get() != start_epoch {
+                break;
             }
             if is_scope_alive(entry.scope_id) {
                 guard.processed.push(entry);
@@ -229,131 +237,6 @@ impl FrameClock {
         tick_info
     }
 
-    /// Creates a fast-path horizontal/vertical `shake()` animation signal pre-wired to compositor-only
-    /// `FastPathTransform` (`translate_x`, `translate_y`).
-    pub fn shake(
-        &mut self,
-        amplitude_px: f32,
-        frequency_hz: f32,
-        duration_seconds: f32,
-    ) -> (Signal<FastPathTransform>, Signal<bool>) {
-        let amp = if amplitude_px.is_finite() {
-            amplitude_px
-        } else {
-            0.0
-        };
-        let freq = if frequency_hz.is_finite() {
-            frequency_hz
-        } else {
-            0.0
-        };
-        let dur = if duration_seconds.is_finite() {
-            duration_seconds.max(MIN_ANIM_DURATION_SECONDS)
-        } else {
-            MIN_ANIM_DURATION_SECONDS
-        };
-        let transform_sig = Signal::new_frame_driven(FastPathTransform::IDENTITY);
-        let trigger_sig = Signal::new(false);
-        let remaining_cell = Rc::new(Cell::new(0.0_f32));
-
-        let rem_for_check = remaining_cell.clone();
-        self.register_active_check(move || {
-            trigger_sig.get_untracked()
-                || rem_for_check.get() > 0.0
-                || transform_sig.get_untracked() != FastPathTransform::IDENTITY
-        });
-
-        self.on_frame(move |tick| {
-            let mut remaining = remaining_cell.get();
-            if trigger_sig.get_untracked() {
-                remaining = dur;
-                trigger_sig.set(false);
-            }
-
-            if remaining > 0.0 {
-                remaining = (remaining - tick.dt_seconds).max(0.0);
-                remaining_cell.set(remaining);
-                if remaining == 0.0 {
-                    transform_sig.set_if_changed(FastPathTransform::IDENTITY);
-                    return;
-                }
-                let progress = 1.0 - (remaining / dur);
-                let decay = (1.0 - progress).powi(2);
-                let phase = progress * dur * freq * std::f32::consts::TAU;
-                let dx = phase.sin() * amp * decay;
-                let dy = (phase * SHAKE_VERTICAL_FREQ_RATIO).cos()
-                    * (amp * SHAKE_VERTICAL_AMP_RATIO)
-                    * decay;
-                transform_sig.set(FastPathTransform {
-                    translate_x: dx,
-                    translate_y: dy,
-                    ..FastPathTransform::IDENTITY
-                });
-            } else {
-                remaining_cell.set(0.0);
-                transform_sig.set_if_changed(FastPathTransform::IDENTITY);
-            }
-        });
-
-        (transform_sig, trigger_sig)
-    }
-
-    /// Creates a fast-path directional `nudge()` impulse animation signal pre-wired to compositor-only
-    /// `FastPathTransform`.
-    pub fn nudge(
-        &mut self,
-        offset_x: f32,
-        offset_y: f32,
-        duration_seconds: f32,
-    ) -> (Signal<FastPathTransform>, Signal<bool>) {
-        let ox = if offset_x.is_finite() { offset_x } else { 0.0 };
-        let oy = if offset_y.is_finite() { offset_y } else { 0.0 };
-        let dur = if duration_seconds.is_finite() {
-            duration_seconds.max(MIN_ANIM_DURATION_SECONDS)
-        } else {
-            MIN_ANIM_DURATION_SECONDS
-        };
-        let transform_sig = Signal::new_frame_driven(FastPathTransform::IDENTITY);
-        let trigger_sig = Signal::new(false);
-        let remaining_cell = Rc::new(Cell::new(0.0_f32));
-
-        let rem_for_check = remaining_cell.clone();
-        self.register_active_check(move || {
-            trigger_sig.get_untracked()
-                || rem_for_check.get() > 0.0
-                || transform_sig.get_untracked() != FastPathTransform::IDENTITY
-        });
-
-        self.on_frame(move |tick| {
-            let mut remaining = remaining_cell.get();
-            if trigger_sig.get_untracked() {
-                remaining = dur;
-                trigger_sig.set(false);
-            }
-
-            if remaining > 0.0 {
-                remaining = (remaining - tick.dt_seconds).max(0.0);
-                remaining_cell.set(remaining);
-                if remaining == 0.0 {
-                    transform_sig.set_if_changed(FastPathTransform::IDENTITY);
-                    return;
-                }
-                let t = 1.0 - (remaining / dur);
-                let envelope = (t * std::f32::consts::PI).sin();
-                transform_sig.set(FastPathTransform {
-                    translate_x: ox * envelope,
-                    translate_y: oy * envelope,
-                    ..FastPathTransform::IDENTITY
-                });
-            } else {
-                remaining_cell.set(0.0);
-                transform_sig.set_if_changed(FastPathTransform::IDENTITY);
-            }
-        });
-
-        (transform_sig, trigger_sig)
-    }
-
     /// Creates an exact closed-form analytical spring driver (`spring_to`) that smoothly animates
     /// a `f32` value toward `target` on every frame clock tick without Euler instability on large `dt`.
     pub fn spring_to(
@@ -369,17 +252,26 @@ impl FrameClock {
 
         let vel_for_check = velocity_cell.clone();
         self.register_active_check(move || {
-            let goal = target.get_untracked();
+            let raw_goal = target.get_untracked();
+            let goal = if raw_goal.is_finite() { raw_goal } else { 0.0 };
             let pos = current.get_untracked();
-            (goal - pos).abs() >= SPRING_SETTLE_EPSILON
-                || vel_for_check.get().abs() >= SPRING_SETTLE_EPSILON
+            let vel = vel_for_check.get();
+            !pos.is_finite()
+                || !vel.is_finite()
+                || (goal - pos).abs() >= SPRING_SETTLE_EPSILON
+                || vel.abs() >= SPRING_SETTLE_EPSILON
         });
 
         self.on_frame(move |tick| {
-            let goal = target.get_untracked();
+            let raw_goal = target.get_untracked();
+            let goal = if raw_goal.is_finite() { raw_goal } else { 0.0 };
             let pos = current.get_untracked();
             let vel = velocity_cell.get();
-            if (goal - pos).abs() < SPRING_SETTLE_EPSILON && vel.abs() < SPRING_SETTLE_EPSILON {
+            if pos.is_finite()
+                && vel.is_finite()
+                && (goal - pos).abs() < SPRING_SETTLE_EPSILON
+                && vel.abs() < SPRING_SETTLE_EPSILON
+            {
                 current.set_if_changed(goal);
                 velocity_cell.set(0.0);
                 return;
@@ -391,5 +283,58 @@ impl FrameClock {
         });
 
         current
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    #[test]
+    fn root_frame_callback_reset_does_not_resurrect_pre_reset_callback() {
+        crate::reset_reactive_runtime();
+        let old_calls = Arc::new(AtomicUsize::new(0));
+        let new_calls = Arc::new(AtomicUsize::new(0));
+        let old_c = Arc::clone(&old_calls);
+        let new_c = Arc::clone(&new_calls);
+        register_session_frame_callback(move |_| {
+            let n = old_c.fetch_add(1, Ordering::Relaxed);
+            if n == 0 {
+                crate::reset_reactive_runtime();
+                let nc = Arc::clone(&new_c);
+                register_session_frame_callback(move |_| {
+                    nc.fetch_add(1, Ordering::Relaxed);
+                });
+            }
+        });
+        let mut clock = FrameClock::new();
+        let _ = clock.tick(0.016);
+        let _ = clock.tick(0.016);
+        assert_eq!(old_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(new_calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn spring_to_handles_non_finite_target_initial_and_damping() {
+        crate::reset_reactive_runtime();
+        let mut clock = FrameClock::new();
+        let inf_target = Signal::new(f32::INFINITY);
+        let s_inf = clock.spring_to(0.0, inf_target, 100.0, 20.0);
+        let _ = clock.tick(0.016);
+        assert_eq!(s_inf.get_untracked(), 0.0);
+        assert!(!clock.has_active_animations());
+
+        let target_10 = Signal::new(10.0);
+        let s_nan_init = clock.spring_to(f32::NAN, target_10, 100.0, 20.0);
+        assert!(clock.has_active_animations());
+        let _ = clock.tick(0.016);
+        assert_eq!(s_nan_init.get_untracked(), 10.0);
+
+        let s_nan_damp = clock.spring_to(0.0, target_10, 100.0, f32::NAN);
+        let _ = clock.tick(0.016);
+        assert_eq!(s_nan_damp.get_untracked(), 10.0);
+        assert!(!clock.has_active_animations());
     }
 }

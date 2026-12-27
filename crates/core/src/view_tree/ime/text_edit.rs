@@ -1,21 +1,45 @@
 //! Focused `<input>` / `<textarea>` and selectable text editing, IME auto-commit on blur,
 //! grapheme-cluster deletion, and text selection.
 
-use crate::view_tree::dom_components::NodeEditBorrow;
 use crate::view_tree::form_submit::{refresh_control_validity_if_needed, select_display_label};
 use crate::view_tree::grapheme::{
-    push_undo_snapshot, sanitize_multiline_text, sanitize_single_line_text,
+    push_undo_snapshot, sanitize_multiline_text, sanitize_single_line_text, TextEditSnapshot,
 };
 use crate::view_tree::node::{
     byte_to_char_idx, char_to_byte_idx, delete_active_selection_in_node,
-    snap_char_to_grapheme_boundary, sync_node_text_context,
+    snap_char_to_grapheme_boundary, sync_node_text_context, ElementNode, ImeState,
 };
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_signals::batch;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 mod actions;
+
+/// Sparse text editing, selection, IME composition, undo/redo, and inner scroll state
+/// allocated only for `<input>`, `<textarea>`, and actively selected text nodes.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TextEditData {
+    pub(crate) placeholder: String,
+    pub(crate) committed_value_on_focus: String,
+    pub(crate) cursor_char_idx: usize,
+    pub(crate) selection_anchor_char_idx: Option<usize>,
+    pub(crate) preferred_x: Option<f32>,
+    pub(crate) needs_caret_scroll: bool,
+    pub(crate) ime_state: ImeState,
+    pub(crate) undo_stack: VecDeque<TextEditSnapshot>,
+    pub(crate) redo_stack: VecDeque<TextEditSnapshot>,
+    pub(crate) scroll_x: f32,
+    pub(crate) scroll_y: f32,
+}
+
+/// Split mutable borrow bundle combining an [`ElementNode`] with its [`TextEditData`] and input listener.
+pub(crate) struct NodeEditBorrow<'a> {
+    pub(crate) node: &'a mut ElementNode,
+    pub(crate) edit: &'a mut TextEditData,
+    pub(crate) on_input: Option<Rc<dyn Fn(String)>>,
+}
 
 pub(crate) type InputCallbackPair = (Option<Rc<dyn Fn(String)>>, String);
 
@@ -190,10 +214,14 @@ impl ViewTree {
         let mut inner = self.inner.borrow_mut();
         let ak_id = inner.a11y_engine.focused_id()?;
         let nid = NodeId::try_from(ak_id).ok()?;
-        if inner
-            .node(nid)
-            .is_none_or(|n| n.is_disabled() || !n.role.is_text_editable())
-        {
+        if inner.node(nid).is_none_or(|n| {
+            !n.alive()
+                || n.is_disabled()
+                || !n.role.is_text_editable()
+                || n.is_visibility_hidden()
+                || crate::view_tree::semantics::is_node_semantically_hidden(&inner, nid)
+                || !crate::view_tree::semantics::is_node_within_active_modal(&inner, nid)
+        }) {
             return None;
         }
         let result = {
@@ -241,10 +269,24 @@ impl ViewTree {
                 .focused_id()
                 .and_then(|ak_id| NodeId::try_from(ak_id).ok())
         })?;
-        if inner
-            .node(nid)
-            .is_none_or(|n| n.is_disabled() || !n.role.is_text_editable())
-        {
+        let allow_blurred_commit = !is_ime_preedit
+            && inner.interaction.ime_target() == Some(nid)
+            && inner
+                .dom
+                .sparse()
+                .text_edits
+                .get(&nid)
+                .is_some_and(|e| e.ime_state.pending_blur_commit.is_some());
+        let blocked = inner.node(nid).is_none_or(|n| {
+            n.is_disabled()
+                || !n.role.is_text_editable()
+                || (!allow_blurred_commit && n.is_visibility_hidden())
+        }) || (!allow_blurred_commit
+            && (crate::view_tree::controls::semantics::is_node_semantically_hidden(&inner, nid)
+                || !crate::view_tree::controls::semantics::is_node_within_active_modal(
+                    &inner, nid,
+                )));
+        if blocked {
             if inner.interaction.ime_target() == Some(nid) {
                 inner.interaction.set_ime_target(None);
             }
@@ -266,6 +308,7 @@ impl ViewTree {
                     &mut inner, nid,
                 );
             } else {
+                crate::view_tree::form_submit::refresh_control_validity_if_needed(&mut inner, nid);
                 sync_node_text_context(&mut inner, nid);
                 inner.dirty.mark_a11y_dirty();
             }
@@ -280,6 +323,7 @@ impl ViewTree {
         if key_text.chars().any(|c| c.is_control()) {
             return false;
         }
+        self.flush_stale_blur_commit_if_focus_moved();
         let Some((cb, updated_text)) = self.with_focused_input(|ctx| {
             if ctx.edit.ime_state.enabled || !ctx.edit.ime_state.preedit.is_empty() {
                 return None;

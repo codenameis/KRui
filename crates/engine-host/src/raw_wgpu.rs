@@ -76,8 +76,9 @@ impl RawWgpuViewport {
         texture_id: ExternalTextureId,
         mut config: RawWgpuViewportConfig,
     ) -> Self {
-        config.width = config.width.max(1);
-        config.height = config.height.max(1);
+        let max_dim = gpu.device().limits().max_texture_dimension_2d.max(1);
+        config.width = config.width.clamp(1, max_dim);
+        config.height = config.height.clamp(1, max_dim);
         let requested_samples = if gpu.memory_budget().is_low_memory {
             1
         } else {
@@ -104,8 +105,9 @@ impl RawWgpuViewport {
     /// Returns `true` when targets were resized.
     pub fn resize(&mut self, width: u32, height: u32) -> bool {
         self.pending_size = None;
-        let nw = width.max(1);
-        let nh = height.max(1);
+        let max_dim = self.gpu.device().limits().max_texture_dimension_2d.max(1);
+        let nw = width.clamp(1, max_dim);
+        let nh = height.clamp(1, max_dim);
         if self.config.width == nw && self.config.height == nh {
             return false;
         }
@@ -148,9 +150,17 @@ impl RawWgpuViewport {
         let Some(rect) = tree.node_layout(node_id) else {
             return false;
         };
-        let scale = scale_factor.clamp(1.0, 4.0);
-        let pw = (rect.width * scale).round().max(1.0) as u32;
-        let ph = (rect.height * scale).round().max(1.0) as u32;
+        if !rect.width.is_finite() || !rect.height.is_finite() {
+            return false;
+        }
+        let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+            scale_factor.clamp(1.0, 4.0)
+        } else {
+            1.0
+        };
+        let max_dim = self.gpu.device().limits().max_texture_dimension_2d.max(1);
+        let pw = ((rect.width * scale).round().max(1.0) as u32).clamp(1, max_dim);
+        let ph = ((rect.height * scale).round().max(1.0) as u32).clamp(1, max_dim);
         let lw = rect.width.round().max(1.0) as u32;
         let lh = rect.height.round().max(1.0) as u32;
         if pw == self.config.width && ph == self.config.height {
@@ -272,7 +282,7 @@ impl RawWgpuViewport {
                             Some(d) => wgpu::LoadOp::Clear(d),
                             None => wgpu::LoadOp::Load,
                         },
-                        store: wgpu::StoreOp::Discard,
+                        store: wgpu::StoreOp::Store,
                     }),
                     stencil_ops: None,
                 });

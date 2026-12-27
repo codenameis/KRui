@@ -9,6 +9,9 @@ use krui_style::DamageRect;
 /// Union-bounding-box bloat threshold (`15` => `1.5x` individual rect area sum).
 pub const UNION_BLOAT_SPLIT_RATIO_X10: u64 = 15;
 
+/// Maximum separate `DIRTYFB` clusters retained before collapsing to a full viewport commit.
+pub const MAX_DIRTYFB_CLUSTERS: usize = 16;
+
 /// Output of [`plan_dirtyfb_commits`] describing sequential `DIRTYFB` batches for one frame.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct DrmCommitPlan {
@@ -28,13 +31,17 @@ pub fn plan_dirtyfb_commits(
     split_ratio_x10: u64,
 ) -> DrmCommitPlan {
     let ratio = split_ratio_x10.max(10);
-    let mut clusters: Vec<DamageRect> = Vec::with_capacity(rects.len().min(16));
+    let mut clusters: Vec<DamageRect> = Vec::with_capacity(rects.len().min(MAX_DIRTYFB_CLUSTERS));
     for &raw in rects {
         let Some(clamped) = clamp_rect(raw, viewport_w, viewport_h) else {
             continue;
         };
         if let Some(target_idx) = find_merge_cluster(&clusters, clamped, ratio) {
             clusters[target_idx] = union_rect(clusters[target_idx], clamped);
+        } else if clusters.len() >= MAX_DIRTYFB_CLUSTERS {
+            clusters.clear();
+            clusters.push(DamageRect::new(0, 0, viewport_w, viewport_h));
+            break;
         } else {
             clusters.push(clamped);
         }

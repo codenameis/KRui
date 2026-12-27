@@ -28,14 +28,14 @@ pub(super) fn to_skia_transform(m: Affine2) -> tiny_skia::Transform {
 }
 
 pub(super) fn to_skia_color(c: Color, opacity: f32) -> tiny_skia::Color {
-    let a = ((c.a as f32 / 255.0) * opacity.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    let a = ((c.a as f32 / 255.0) * crate::radii::clamp01_finite(opacity)).clamp(0.0, 1.0);
     tiny_skia::Color::from_rgba(
         c.r as f32 / 255.0,
         c.g as f32 / 255.0,
         c.b as f32 / 255.0,
         a,
     )
-    .unwrap_or(tiny_skia::Color::BLACK)
+    .unwrap_or(tiny_skia::Color::TRANSPARENT)
 }
 
 pub(super) fn append_round_rect_4_subpath(
@@ -288,11 +288,31 @@ pub(super) fn build_skia_gradient_shader(
             stops,
         } => {
             let outer_r = r1.max(*r0).max(1e-3);
-            let inner_t = (r0 / outer_r).clamp(0.0, 1.0);
-            let skia_stops = convert_stops(stops, opacity, inner_t, 1.0);
+            let (start, end, skia_stops) = if *r0 > *r1 {
+                let rev: Vec<_> = stops
+                    .iter()
+                    .rev()
+                    .map(|s| CanvasGradientStop {
+                        offset: 1.0 - s.offset,
+                        color: s.color,
+                    })
+                    .collect();
+                (
+                    tiny_skia::Point::from_xy(*x1, *y1),
+                    tiny_skia::Point::from_xy(*x0, *y0),
+                    convert_stops(&rev, opacity, (*r1 / outer_r).clamp(0.0, 1.0), 1.0),
+                )
+            } else {
+                let inner_t = (r0 / outer_r).clamp(0.0, 1.0);
+                (
+                    tiny_skia::Point::from_xy(*x0, *y0),
+                    tiny_skia::Point::from_xy(*x1, *y1),
+                    convert_stops(stops, opacity, inner_t, 1.0),
+                )
+            };
             tiny_skia::RadialGradient::new(
-                tiny_skia::Point::from_xy(*x0, *y0),
-                tiny_skia::Point::from_xy(*x1, *y1),
+                start,
+                end,
                 outer_r,
                 skia_stops,
                 tiny_skia::SpreadMode::Pad,

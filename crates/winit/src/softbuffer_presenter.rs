@@ -64,6 +64,7 @@ pub struct SoftbufferPresenter {
     renderer: TinySkiaRenderer,
     width: u32,
     height: u32,
+    max_viewport_dimension: u32,
     configured_size: (u32, u32),
     surface_valid: bool,
 }
@@ -90,6 +91,7 @@ impl SoftbufferPresenter {
             renderer,
             width: w,
             height: h,
+            max_viewport_dimension: limits.max_viewport_dimension,
             configured_size: (w, h),
             surface_valid: false,
         })
@@ -97,10 +99,14 @@ impl SoftbufferPresenter {
 
     /// Updates the target physical surface dimensions when the window resizes.
     pub fn resize(&mut self, width: u32, height: u32) {
-        if width > 0 && height > 0 && (self.width != width || self.height != height) {
-            self.width = width;
-            self.height = height;
-            self.surface_valid = false;
+        if width > 0 && height > 0 {
+            let clamped_w = width.clamp(1, self.max_viewport_dimension);
+            let clamped_h = height.clamp(1, self.max_viewport_dimension);
+            if self.width != clamped_w || self.height != clamped_h {
+                self.width = clamped_w;
+                self.height = clamped_h;
+                self.surface_valid = false;
+            }
         }
     }
 

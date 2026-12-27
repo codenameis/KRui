@@ -111,28 +111,31 @@ impl Drop for SignalReadGuard {
     }
 }
 
+pub(crate) enum ReplacedSlotValue<T> {
+    Direct(T),
+    Erased(Rc<dyn Any>),
+}
+
 pub(crate) fn store_value_in_slot<T: 'static>(
     slot: &mut SignalSlot,
-    deferred_drops: &mut Vec<Rc<dyn Any>>,
     new_value: T,
-) {
+) -> ReplacedSlotValue<T> {
     let prev = std::mem::replace(&mut slot.value, empty_any_rc());
     match Rc::downcast::<T>(prev) {
         Ok(mut typed_rc) => {
             if Rc::strong_count(&typed_rc) == 1 {
                 if let Some(mut_ref) = Rc::get_mut(&mut typed_rc) {
                     let old_val = std::mem::replace(mut_ref, new_value);
-                    deferred_drops.push(Rc::new(old_val));
                     slot.value = typed_rc;
-                    return;
+                    return ReplacedSlotValue::Direct(old_val);
                 }
             }
-            deferred_drops.push(typed_rc);
             slot.value = Rc::new(new_value);
+            ReplacedSlotValue::Erased(typed_rc)
         }
         Err(other) => {
-            deferred_drops.push(other);
             slot.value = Rc::new(new_value);
+            ReplacedSlotValue::Erased(other)
         }
     }
 }
@@ -179,8 +182,16 @@ pub(crate) fn record_active_subscription(rt: &mut ReactiveRuntime, sig_id: Signa
         sub_slot.dependencies.push(sig_id);
     }
 
+    let mut raised = false;
     let sub_slot = &mut rt.subscribers[sub_id.index as usize];
     if !sub_slot.kind.is_effect() {
-        sub_slot.depth = sub_slot.depth.max(upstream_depth.saturating_add(1));
+        let next_depth = sub_slot.depth.max(upstream_depth.saturating_add(1));
+        if next_depth > sub_slot.depth {
+            sub_slot.depth = next_depth;
+            raised = true;
+        }
+    }
+    if raised {
+        rt.propagate_depth_from(sub_id);
     }
 }

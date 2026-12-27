@@ -10,6 +10,8 @@ use crate::prop_text::apply_text_prop;
 mod supports;
 
 pub(crate) use self::supports::scan_block_metadata;
+#[cfg(test)]
+pub(crate) use self::supports::KNOWN_CSS_PROPS;
 use self::supports::{has_valid_var_syntax, is_known_css_property};
 use crate::rule_index::RawDeclaration;
 use cssparser::{parse_important, Delimiter, ParseError, Parser, Token};
@@ -118,15 +120,16 @@ pub(crate) fn supports_property_value(prop: &str, val: &str, atoms: &mut AtomPoo
     }
     let pl = p.to_ascii_lowercase();
     let vl = v.to_ascii_lowercase();
-    if pl.starts_with("-moz-") || (pl.starts_with("-webkit-") && pl != "-webkit-line-clamp") {
+    if pl.starts_with("-moz-") {
         return false;
     }
-    if matches!(pl.as_str(), "color" | "background-color" | "border-color") && vl.contains("from ")
+    if matches!(pl.as_str(), "color" | "background-color" | "border-color")
+        && supports::has_relative_color_from(v)
     {
         return false;
     }
     if matches!(pl.as_str(), "grid-template-rows" | "grid-template-columns")
-        && vl.contains("subgrid")
+        && supports::has_css_ident_token(v, "subgrid")
     {
         return false;
     }
@@ -136,7 +139,7 @@ pub(crate) fn supports_property_value(prop: &str, val: &str, atoms: &mut AtomPoo
     ) {
         return is_known_css_property(&pl);
     }
-    if vl.contains("var(") {
+    if supports::contains_css_var_function(v) {
         return is_known_css_property(&pl) && has_valid_var_syntax(v);
     }
     let mut scratch = ComputedNodeStyle::default();

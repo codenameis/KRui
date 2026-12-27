@@ -80,9 +80,20 @@ impl PartialEq for GradientStop {
 impl Eq for GradientStop {}
 
 static GRADIENT_STOPS: OnceLock<RwLock<BoundedSliceInterner<GradientStop>>> = OnceLock::new();
+static EPHEMERAL_GRADIENT_STOPS: OnceLock<RwLock<BoundedSliceInterner<GradientStop>>> =
+    OnceLock::new();
+const MAX_EPHEMERAL_GRADIENT_STOPS: usize = 1_024;
 
 fn stops_store() -> &'static RwLock<BoundedSliceInterner<GradientStop>> {
     GRADIENT_STOPS.get_or_init(|| RwLock::new(BoundedSliceInterner::default()))
+}
+
+fn ephemeral_stops_store() -> &'static RwLock<BoundedSliceInterner<GradientStop>> {
+    EPHEMERAL_GRADIENT_STOPS.get_or_init(|| {
+        RwLock::new(BoundedSliceInterner::with_max_slots(
+            MAX_EPHEMERAL_GRADIENT_STOPS,
+        ))
+    })
 }
 
 fn hash_stops(stops: &[GradientStop]) -> u64 {
@@ -97,12 +108,20 @@ fn hash_stops(stops: &[GradientStop]) -> u64 {
     h
 }
 
-fn intern_gradient_stops(stops: Vec<GradientStop>) -> u32 {
+fn intern_gradient_stops(stops: Vec<GradientStop>) -> Option<u32> {
     let key_hash = hash_stops(&stops);
     let mut write = stops_store()
         .write()
         .unwrap_or_else(|poison| poison.into_inner());
-    write.intern_with(stops, key_hash, |a, b| a == b)
+    write.intern_evicting_with(stops, key_hash, |a, b| a == b)
+}
+
+fn intern_ephemeral_stops(stops: Vec<GradientStop>) -> Option<u32> {
+    let key_hash = hash_stops(&stops);
+    let mut write = ephemeral_stops_store()
+        .write()
+        .unwrap_or_else(|poison| poison.into_inner());
+    write.intern_evicting_with(stops, key_hash, |a, b| a == b)
 }
 
 /// `Copy` + `const`-constructible handle to ordered multi-stop gradient colors.
@@ -112,6 +131,7 @@ pub enum GradientStopsRef {
     Empty,
     Static(&'static [GradientStop]),
     Interned(u32),
+    Ephemeral(u32),
 }
 
 impl GradientStopsRef {
@@ -129,7 +149,7 @@ impl GradientStopsRef {
         if stops.is_empty() {
             Self::Empty
         } else {
-            Self::Interned(intern_gradient_stops(stops.to_vec()))
+            intern_gradient_stops(stops.to_vec()).map_or(Self::Empty, Self::Interned)
         }
     }
 
@@ -145,6 +165,13 @@ impl GradientStopsRef {
             Self::Static(s) => f(s),
             Self::Interned(idx) => {
                 let arc = stops_store().read().ok().and_then(|s| s.get(idx));
+                match arc {
+                    Some(a) => f(&a),
+                    None => f(&[]),
+                }
+            }
+            Self::Ephemeral(idx) => {
+                let arc = ephemeral_stops_store().read().ok().and_then(|s| s.get(idx));
                 match arc {
                     Some(a) => f(&a),
                     None => f(&[]),
@@ -193,7 +220,58 @@ impl GradientStopsRef {
         } else {
             0.5
         };
-        (Self::from_stops(&resolved_vec), Some([first, mid, last]))
+        (
+            intern_ephemeral_stops(resolved_vec).map_or(Self::Empty, Self::Ephemeral),
+            Some([first, mid, last]),
+        )
+    }
+
+    /// Resolves any pixel-unit stops against `span_px` into a caller-owned buffer without interning.
+    pub fn resolve_stops_for_span(
+        self,
+        span_px: f32,
+        out: &mut Vec<GradientStop>,
+    ) -> Option<[f32; 3]> {
+        out.clear();
+        if self.is_empty() {
+            return None;
+        }
+        let denom = if span_px.is_finite() {
+            span_px.max(1.0)
+        } else {
+            1.0
+        };
+        let has_px = self.with_stops(|stops| {
+            if !stops.iter().any(|s| s.is_px) {
+                return false;
+            }
+            out.reserve(stops.len());
+            for s in stops {
+                out.push(GradientStop {
+                    color: s.color,
+                    position: if s.is_px {
+                        (s.position / denom).clamp(0.0, 1.0)
+                    } else {
+                        s.position.clamp(0.0, 1.0)
+                    },
+                    is_px: false,
+                });
+            }
+            true
+        });
+        if !has_px {
+            return None;
+        }
+        let first = out.first().map_or(0.0, |s| s.position);
+        let last = out.last().map_or(1.0, |s| s.position);
+        let mid = if out.len() == 3 {
+            out[1].position
+        } else if out.len() > 3 && out.len() % 2 == 1 {
+            out[out.len() / 2].position
+        } else {
+            0.5
+        };
+        Some([first, mid, last])
     }
 
     /// Returns a fast deterministic 64-bit content hash for GPU LUT caching.
@@ -208,10 +286,7 @@ impl PartialEq for GradientStopsRef {
             (Self::Empty, Self::Empty) => true,
             (Self::Static(a), Self::Static(b)) => a == b,
             (Self::Interned(a), Self::Interned(b)) if a == b => true,
-            _ => {
-                let copy_b: Vec<GradientStop> = other.with_stops(|s| s.to_vec());
-                self.with_stops(|a| a == copy_b.as_slice())
-            }
+            _ => self.with_stops(|a| other.with_stops(|b| a == b)),
         }
     }
 }

@@ -1,9 +1,9 @@
 //! Transparent Overlay Layer: 60/120fps crosshair, axis badges, and hovered Halo Ring (0 PushClip).
 
 use crate::data::SeriesData;
-use crate::ids::ScaleKind;
 use crate::pane::{ChartSpec, ComputedChartLayout};
-use crate::render_axes::apply_line_dash;
+use crate::render_axes::stroke_dashed_segments;
+use crate::scale::Scale;
 use crate::style::{PieStyle, SeriesStyle};
 use crate::theme::ChartTheme;
 use crate::tooltip::format_scalar_compact;
@@ -79,8 +79,11 @@ fn draw_pie_slice_highlight(
     size: krui_ui_types::Size,
     theme: &ChartTheme,
 ) {
-    let total: f64 = slices.iter().map(|s| s.value.max(0.0)).sum();
-    if total <= 1e-9 || hit.index >= slices.len() {
+    let total: f64 = slices
+        .iter()
+        .map(crate::data::PieSlice::finite_positive_value)
+        .sum();
+    if !(total.is_finite() && total > 1e-9) || hit.index >= slices.len() {
         return;
     }
     let cx = size.width * 0.5;
@@ -89,7 +92,7 @@ fn draw_pie_slice_highlight(
     let gap_rad = (style.pad_px / outer_r.max(1.0)).clamp(0.0, 0.04);
     let mut start = -FRAC_PI_2;
     for (idx, sl) in slices.iter().enumerate() {
-        let sweep = ((sl.value.max(0.0) / total) as f32) * TAU;
+        let sweep = ((sl.finite_positive_value() / total) as f32) * TAU;
         if idx == hit.index {
             let a0 = start + gap_rad * 0.5;
             let a1 = (start + sweep - gap_rad * 0.5).max(a0 + 0.01);
@@ -140,9 +143,7 @@ fn draw_crosshair_lines(
             color: theme.interaction.crosshair,
         });
     }
-    apply_line_dash(ctx, crate::ids::LineDash::Dashed);
-    ctx.stroke_segments_batch(segs, 1.0);
-    ctx.set_line_dash(&[]);
+    stroke_dashed_segments(ctx, &segs, 1.0, &[6.0, 4.0]);
 }
 
 #[derive(Clone, Copy)]
@@ -188,7 +189,7 @@ fn draw_crosshair_badges(
     }
     if let Some(ax) = active_pane.axes.first() {
         let val = ax.scale.from_px(cursor[1], ax.y_range);
-        let y_txt = format_axis_badge(spec, ax.scale_kind, val);
+        let y_txt = format_axis_badge(spec, ax.scale, ax.value_suffix, val);
         let by = clamp_safe(
             cursor[1] - 9.0,
             active_pane.plot.y,
@@ -231,7 +232,7 @@ fn draw_horizontal_crosshair_badges(
 
     if let (Some(bottom), Some(ax)) = (layout.panes.last(), active_pane.axes.first()) {
         let val = ax.scale.from_px(cursor[0], ax.y_range);
-        let x_txt = format_axis_badge(spec, ax.scale_kind, val);
+        let x_txt = format_axis_badge(spec, ax.scale, ax.value_suffix, val);
         let bx = clamp_safe(
             cursor[0],
             bottom.plot.x + 30.0,
@@ -256,7 +257,7 @@ fn format_domain_badge(spec: &ChartSpec, x_value: f64) -> String {
     format_scalar_compact(x_value)
 }
 
-fn format_axis_badge(spec: &ChartSpec, kind: ScaleKind, val: f64) -> String {
+fn format_axis_badge(spec: &ChartSpec, scale: Scale, suffix: &str, val: f64) -> String {
     if !spec.y_categories.is_empty() {
         let idx = val.round() as isize;
         if idx >= 0 {
@@ -265,9 +266,18 @@ fn format_axis_badge(spec: &ChartSpec, kind: ScaleKind, val: f64) -> String {
             }
         }
     }
-    match kind {
-        ScaleKind::Percent => format!("{val:.1}%"),
-        _ => format_scalar_compact(val),
+    if let Scale::Percent { anchor, .. } = scale {
+        let pct = (val / anchor - 1.0) * 100.0;
+        return if pct.is_finite() {
+            format!("{pct:+.1}%")
+        } else {
+            "—".to_string()
+        };
+    }
+    if suffix == "%" {
+        format!("{val:.1}%")
+    } else {
+        format_scalar_compact(val)
     }
 }
 

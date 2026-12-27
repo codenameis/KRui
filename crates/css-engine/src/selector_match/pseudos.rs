@@ -27,15 +27,28 @@ pub(super) fn matches_attr(
         }
     } else if attr.name == atoms.wk.class {
         let slot_cls = dom.slot_classes(node_idx);
-        raw_owned = slot_cls
-            .iter()
-            .map(|&c| atoms.as_str(c))
-            .collect::<Vec<_>>()
-            .join(" ");
-        if slot_cls.is_empty() && dom.slot_attr_value(node_idx, attr.name).is_none() {
-            return false;
+        if !slot_cls.is_empty() {
+            raw_owned = slot_cls
+                .iter()
+                .map(|&c| atoms.as_str(c))
+                .collect::<Vec<_>>()
+                .join(" ");
+            raw_owned.as_str()
+        } else {
+            match dom.slot_attr_value(node_idx, attr.name) {
+                Some(v) => v,
+                None => return false,
+            }
         }
-        raw_owned.as_str()
+    } else if attr.name == atoms.wk.style {
+        if slot.has_inline_css() {
+            dom.slot_inline_css(node_idx)
+        } else {
+            match dom.slot_attr_value(node_idx, attr.name) {
+                Some(v) => v,
+                None => return false,
+            }
+        }
     } else {
         match dom.slot_attr_value(node_idx, attr.name) {
             Some(v) => v,
@@ -46,13 +59,15 @@ pub(super) fn matches_attr(
 }
 
 fn match_attr_op(actual: &str, expected: &str, op: AttrOp, ci: bool) -> bool {
-    let eq = |a: &str, b: &str| {
+    let eq_bytes = |a: &[u8], b: &[u8]| {
         if ci {
             a.eq_ignore_ascii_case(b)
         } else {
             a == b
         }
     };
+    let eq = |a: &str, b: &str| eq_bytes(a.as_bytes(), b.as_bytes());
+    let (ab, eb) = (actual.as_bytes(), expected.as_bytes());
     match op {
         AttrOp::Exists => true,
         AttrOp::Exact => eq(actual, expected),
@@ -60,20 +75,12 @@ fn match_attr_op(actual: &str, expected: &str, op: AttrOp, ci: bool) -> bool {
             !expected.is_empty() && actual.split_ascii_whitespace().any(|w| eq(w, expected))
         }
         AttrOp::DashMatch => {
-            eq(actual, expected)
-                || (actual.len() > expected.len()
-                    && eq(&actual[..expected.len()], expected)
-                    && actual.as_bytes()[expected.len()] == b'-')
+            eq_bytes(ab, eb)
+                || (ab.len() > eb.len() && eq_bytes(&ab[..eb.len()], eb) && ab[eb.len()] == b'-')
         }
-        AttrOp::Prefix => {
-            !expected.is_empty()
-                && actual.len() >= expected.len()
-                && eq(&actual[..expected.len()], expected)
-        }
+        AttrOp::Prefix => !eb.is_empty() && ab.len() >= eb.len() && eq_bytes(&ab[..eb.len()], eb),
         AttrOp::Suffix => {
-            !expected.is_empty()
-                && actual.len() >= expected.len()
-                && eq(&actual[actual.len() - expected.len()..], expected)
+            !eb.is_empty() && ab.len() >= eb.len() && eq_bytes(&ab[ab.len() - eb.len()..], eb)
         }
         AttrOp::Substring => {
             if expected.is_empty() {
@@ -100,6 +107,10 @@ pub(super) fn matches_pseudo(
     match pseudo {
         PseudoClass::State(req) => slot.state.contains(*req),
         PseudoClass::Root | PseudoClass::Host => dom.root_element == Some(node_idx),
+        PseudoClass::HostFn(list) => {
+            dom.root_element == Some(node_idx)
+                && matches_selector_list_cached(dom, atoms, node_idx, list, cache)
+        }
         PseudoClass::Empty => is_node_empty(dom, slot),
         PseudoClass::AnyLink => {
             slot.tag == atoms.intern_readonly("a")
@@ -241,7 +252,9 @@ fn has_candidate_matches(
     complex: &ComplexSelector,
     cache: Option<&MatchCache>,
 ) -> bool {
-    if !matches_compound(dom, atoms, first_idx, &complex.components[0], cache) {
+    if complex.pseudo_never_matches
+        || !matches_compound(dom, atoms, first_idx, &complex.components[0], cache)
+    {
         return false;
     }
     if complex.components.len() == 1 {

@@ -43,7 +43,9 @@ pub(super) fn resample_interpolated_stops(
     out
 }
 
-pub(super) fn split_color_interpolation(s: &str) -> (&str, Option<(MixSpace, HueMethod)>) {
+pub(super) type ColorInterp = (MixSpace, HueMethod);
+
+pub(super) fn split_color_interpolation(s: &str) -> Result<(&str, Option<ColorInterp>), ()> {
     let bytes = s.as_bytes();
     for i in 0..bytes.len() {
         if i + 3 <= bytes.len()
@@ -64,18 +66,26 @@ pub(super) fn split_color_interpolation(s: &str) -> (&str, Option<(MixSpace, Hue
                 Some("lch") => MixSpace::Lch,
                 Some("srgb-linear") => MixSpace::SrgbLinear,
                 Some("srgb") => MixSpace::Srgb,
-                _ => return (geom, None),
+                _ => return Err(()),
             };
-            let hue = match toks.get(1).map(String::as_str) {
-                Some("longer") => HueMethod::Longer,
-                Some("increasing") => HueMethod::Increasing,
-                Some("decreasing") => HueMethod::Decreasing,
-                _ => HueMethod::Shorter,
+            let is_polar = matches!(space, MixSpace::Oklch | MixSpace::Lch);
+            let parse_hue = |h: &str| match h {
+                "shorter" => Some(HueMethod::Shorter),
+                "longer" => Some(HueMethod::Longer),
+                "increasing" => Some(HueMethod::Increasing),
+                "decreasing" => Some(HueMethod::Decreasing),
+                _ => None,
             };
-            return (geom, Some((space, hue)));
+            let hue = match toks.get(1..).unwrap_or(&[]) {
+                [] => HueMethod::Shorter,
+                [h] if is_polar => parse_hue(h).ok_or(())?,
+                [h, kw] if is_polar && kw == "hue" => parse_hue(h).ok_or(())?,
+                _ => return Err(()),
+            };
+            return Ok((geom, Some((space, hue))));
         }
     }
-    (s, None)
+    Ok((s, None))
 }
 
 pub(super) fn split_at_keyword(s: &str) -> Option<(&str, &str)> {
@@ -92,48 +102,9 @@ pub(super) fn split_at_keyword(s: &str) -> Option<(&str, &str)> {
     None
 }
 
-pub(super) fn split_outer_function(s: &str) -> Option<(&str, &str)> {
-    let open = s.find('(')?;
-    if !s.ends_with(')') {
-        return None;
-    }
-    let mut depth = 0_u32;
-    for (i, &b) in s.as_bytes().iter().enumerate() {
-        match b {
-            b'(' => depth += 1,
-            b')' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return (i + 1 == s.len())
-                        .then(|| (s[..open].trim(), &s[open + 1..s.len() - 1]));
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
+use crate::css_split::split_outer_function;
 
 pub(super) fn strip_outer_fn_ci<'a>(s: &'a str, fn_name: &str) -> Option<&'a str> {
     let (name, inner) = split_outer_function(s)?;
     name.eq_ignore_ascii_case(fn_name).then_some(inner)
-}
-
-pub(in crate::prop_paint) fn split_top_level_commas(s: &str) -> Vec<&str> {
-    let mut depth = 0_u32;
-    let mut start = 0_usize;
-    let mut out = Vec::new();
-    for (i, &b) in s.as_bytes().iter().enumerate() {
-        match b {
-            b'(' => depth += 1,
-            b')' => depth = depth.saturating_sub(1),
-            b',' if depth == 0 => {
-                out.push(s[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    out.push(s[start..].trim());
-    out
 }

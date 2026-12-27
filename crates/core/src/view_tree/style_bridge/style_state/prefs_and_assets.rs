@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 const MAX_SVG_SRC_CACHE_ENTRIES: usize = 128;
+const MAX_MEDIA_DIAGNOSTICS: usize = 64;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct MotionFlags {
@@ -56,6 +57,7 @@ pub(super) struct StyleAssetStore {
     pub(super) asset_loader: Option<Arc<dyn AssetLoader>>,
     pub(super) svg_src_cache: HashMap<String, SvgVectorTemplate>,
     pub(super) svg_src_order: VecDeque<String>,
+    pub(super) media_diagnostics: VecDeque<String>,
     pub(super) image_dedup: crate::view_tree::style_bridge::image_dedup::DecodedImageCache,
     pub(super) text_interner: HashSet<Arc<str>>,
 }
@@ -64,6 +66,7 @@ pub(super) struct ViewportContainerMetrics {
     pub(super) scale_factor: f32,
     pub(super) last_viewport: (f32, f32),
     pub(super) viewport_insets: ViewportInsets,
+    pub(super) ime_padded_scroll_node: Option<NodeId>,
     pub(super) container_type_changed: bool,
     pub(super) size_container_nodes: HashSet<NodeId>,
 }
@@ -74,6 +77,7 @@ impl Default for ViewportContainerMetrics {
             scale_factor: DEFAULT_SCALE_FACTOR,
             last_viewport: (DEFAULT_VIEWPORT_WIDTH_PX, DEFAULT_VIEWPORT_HEIGHT_PX),
             viewport_insets: ViewportInsets::default(),
+            ime_padded_scroll_node: None,
             container_type_changed: false,
             size_container_nodes: HashSet::new(),
         }
@@ -175,6 +179,22 @@ impl StyleSyncState {
         self.assets.asset_loader = Some(loader);
     }
 
+    pub(crate) fn push_media_diagnostic(&mut self, msg: String) {
+        while self.assets.media_diagnostics.len() >= MAX_MEDIA_DIAGNOSTICS {
+            drop(self.assets.media_diagnostics.pop_front());
+        }
+        self.assets.media_diagnostics.push_back(msg);
+    }
+
+    pub(crate) fn take_media_diagnostics(&mut self) -> Vec<String> {
+        self.assets.media_diagnostics.drain(..).collect()
+    }
+
+    pub(crate) fn clear_svg_cache(&mut self) {
+        self.assets.svg_src_cache.clear();
+        self.assets.svg_src_order.clear();
+    }
+
     #[inline]
     pub(crate) fn cached_svg(&self, key: &str) -> Option<SvgVectorTemplate> {
         self.assets.svg_src_cache.get(key).cloned()
@@ -248,6 +268,16 @@ impl StyleSyncState {
     #[inline]
     pub(crate) fn viewport_insets(&self) -> ViewportInsets {
         self.viewport.viewport_insets
+    }
+
+    #[inline]
+    pub(crate) fn ime_padded_scroll_node(&self) -> Option<NodeId> {
+        self.viewport.ime_padded_scroll_node
+    }
+
+    #[inline]
+    pub(crate) fn set_ime_padded_scroll_node(&mut self, node: Option<NodeId>) {
+        self.viewport.ime_padded_scroll_node = node;
     }
 
     pub(crate) fn set_viewport_insets(&mut self, sanitized: ViewportInsets) -> bool {

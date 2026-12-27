@@ -238,7 +238,7 @@ fn router_outlet_synchronous_redirect_mounts_final_route() {
         ViewFragment::new(move |t, p| {
             m.borrow_mut().push(r.clone());
             if r == Route::Login {
-                if let Some(nav) = krui_signals::use_navigator::<Route>() {
+                if let Some(nav) = krui_core::use_navigator::<Route>() {
                     nav.replace(Route::Dashboard);
                 }
             }

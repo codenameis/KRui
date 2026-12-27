@@ -209,7 +209,7 @@ pub(crate) fn record_node_slot_if_active(
         || self_end_len < start_len
         || env.parent_3d.is_some()
         || env.in_layer_or_perspective
-        || env.hoisted_clip.is_some()
+        || !env.hoisted_clip.is_empty()
         || frame.layout.clips_overflow()
         || frame.layout.is_scroll_container()
         || frame.effective_paint.clip_path.is_some()

@@ -237,11 +237,12 @@ fn parse_light_dark_fn(inner: &str, ctx: ColorCtx) -> Option<Color> {
     if args.len() != 2 {
         return None;
     }
-    let chosen = match ctx.color_scheme {
-        ColorScheme::Dark => args[1],
-        ColorScheme::Light => args[0],
-    };
-    parse_color_with_ctx(chosen, ctx)
+    let light = parse_color_with_ctx(args[0], ctx)?;
+    let dark = parse_color_with_ctx(args[1], ctx)?;
+    Some(match ctx.color_scheme {
+        ColorScheme::Dark => dark,
+        ColorScheme::Light => light,
+    })
 }
 
 fn parse_mix_method(raw: &str) -> Option<(MixSpace, HueMethod)> {
@@ -261,16 +262,18 @@ fn parse_mix_method(raw: &str) -> Option<(MixSpace, HueMethod)> {
         "lch" => MixSpace::Lch,
         _ => return None,
     };
-    let hue = if toks.len() >= 3 {
-        match toks[2].as_str() {
-            "shorter" => HueMethod::Shorter,
-            "longer" => HueMethod::Longer,
-            "increasing" => HueMethod::Increasing,
-            "decreasing" => HueMethod::Decreasing,
-            _ => HueMethod::Shorter,
+    let hue = match toks.len() {
+        2 => HueMethod::Shorter,
+        4 if toks[3] == "hue" && matches!(space, MixSpace::Oklch | MixSpace::Lch) => {
+            match toks[2].as_str() {
+                "shorter" => HueMethod::Shorter,
+                "longer" => HueMethod::Longer,
+                "increasing" => HueMethod::Increasing,
+                "decreasing" => HueMethod::Decreasing,
+                _ => return None,
+            }
         }
-    } else {
-        HueMethod::Shorter
+        _ => return None,
     };
     Some((space, hue))
 }
@@ -300,7 +303,7 @@ fn normalize_mix_weights(p1: Option<f32>, p2: Option<f32>) -> Option<(f32, f32, 
         (Some(a), Some(b)) => (a, b),
     };
     let sum = v1 + v2;
-    if sum <= 0.0 || v1 < 0.0 || v2 < 0.0 {
+    if !sum.is_finite() || sum <= 0.0 || v1 < 0.0 || v2 < 0.0 {
         return None;
     }
     let alpha_mult = if sum < 100.0 { sum * 0.01 } else { 1.0 };
@@ -308,22 +311,23 @@ fn normalize_mix_weights(p1: Option<f32>, p2: Option<f32>) -> Option<(f32, f32, 
 }
 
 fn split_channels_and_alpha(inner: &str) -> Option<(Vec<&str>, Option<&str>)> {
-    if inner.contains(',') {
-        let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
-        if parts.len() == 3 {
-            return Some((parts, None));
+    let comma_parts = crate::css_split::split_top_level_commas(inner);
+    if comma_parts.len() > 1 {
+        if comma_parts.len() == 3 {
+            return Some((comma_parts, None));
         }
-        if parts.len() == 4 {
-            return Some((parts[..3].to_vec(), Some(parts[3])));
+        if comma_parts.len() == 4 {
+            return Some((comma_parts[..3].to_vec(), Some(comma_parts[3])));
         }
         return None;
     }
-    let (main, alpha) = if let Some((l, r)) = inner.split_once('/') {
-        (l.trim(), Some(r.trim()))
-    } else {
-        (inner.trim(), None)
+    let slash_parts = crate::css_split::split_top_level_slash(inner);
+    let (main, alpha) = match slash_parts.as_slice() {
+        [only] => (only.trim(), None),
+        [l, r] => (l.trim(), Some(r.trim())),
+        _ => return None,
     };
-    Some((split_top_level_ws(main), alpha))
+    Some((crate::css_split::split_top_level_ws(main), alpha))
 }
 
 fn parse_alpha_token(opt: Option<&str>) -> Option<f32> {
@@ -340,9 +344,14 @@ fn parse_channel(tok: &str, pct_100: f32, num_scale: f32) -> Option<f32> {
         return Some(0.0);
     }
     if let Some(p) = t.strip_suffix('%') {
-        return Some(p.trim().parse::<f32>().ok()? * 0.01 * pct_100);
+        return Some(p.trim().parse::<f32>().ok()? * 0.01 * pct_100).filter(|v| v.is_finite());
     }
-    Some(t.parse::<f32>().ok()? * num_scale)
+    if t.contains('(') {
+        return crate::calc_expr::parse_number_expr(t, crate::calc_expr::CalcEvalCtx::default())
+            .map(|n| n * num_scale)
+            .filter(|v| v.is_finite());
+    }
+    Some(t.parse::<f32>().ok()? * num_scale).filter(|v| v.is_finite())
 }
 
 fn parse_pct_val(tok: &str) -> Option<f32> {
@@ -355,95 +364,27 @@ fn parse_hue_deg(tok: &str) -> Option<f32> {
     if s.eq_ignore_ascii_case("none") {
         return Some(0.0);
     }
+    if s.contains('(') {
+        return crate::calc_expr::parse_angle_deg(s).or_else(|| {
+            crate::calc_expr::parse_number_expr(s, crate::calc_expr::CalcEvalCtx::default())
+        });
+    }
     let mut parser = Parser::new(s);
     let deg = match parser.next() {
         Ok(Token::Number { value, .. }) => *value,
-        Ok(Token::Dimension { value, unit, .. }) => {
-            if unit.eq_ignore_ascii_case("deg") {
-                *value
-            } else if unit.eq_ignore_ascii_case("rad") {
-                value.to_degrees()
-            } else if unit.eq_ignore_ascii_case("grad") {
-                *value * 0.9
-            } else if unit.eq_ignore_ascii_case("turn") {
-                *value * 360.0
-            } else {
-                return None;
-            }
-        }
+        Ok(Token::Dimension { value, unit, .. }) => match unit.to_ascii_lowercase().as_str() {
+            "deg" => *value,
+            "rad" => value.to_degrees(),
+            "grad" => *value * 0.9,
+            "turn" => *value * 360.0,
+            _ => return None,
+        },
         _ => return None,
     };
-    parser.is_exhausted().then_some(deg)
+    parser
+        .is_exhausted()
+        .then_some(deg)
+        .filter(|v| v.is_finite())
 }
 
-fn split_outer_function(s: &str) -> Option<(&str, &str)> {
-    let open = s.find('(')?;
-    if !s.ends_with(')') {
-        return None;
-    }
-    let mut depth = 0_u32;
-    for (i, &b) in s.as_bytes().iter().enumerate() {
-        match b {
-            b'(' => depth += 1,
-            b')' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return (i + 1 == s.len())
-                        .then(|| (s[..open].trim(), &s[open + 1..s.len() - 1]));
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn split_top_level_commas(s: &str) -> Vec<&str> {
-    let mut depth = 0_u32;
-    let mut start = 0_usize;
-    let mut out = Vec::new();
-    for (i, &b) in s.as_bytes().iter().enumerate() {
-        match b {
-            b'(' => depth += 1,
-            b')' => depth = depth.saturating_sub(1),
-            b',' if depth == 0 => {
-                out.push(s[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    out.push(s[start..].trim());
-    out
-}
-
-fn split_top_level_ws(s: &str) -> Vec<&str> {
-    let mut depth = 0_u32;
-    let mut start: Option<usize> = None;
-    let mut out = Vec::new();
-    for (i, &b) in s.as_bytes().iter().enumerate() {
-        match b {
-            b'(' => {
-                if start.is_none() {
-                    start = Some(i);
-                }
-                depth += 1;
-            }
-            b')' => depth = depth.saturating_sub(1),
-            _ if b.is_ascii_whitespace() && depth == 0 => {
-                if let Some(st) = start.take() {
-                    out.push(&s[st..i]);
-                }
-            }
-            _ => {
-                if start.is_none() {
-                    start = Some(i);
-                }
-            }
-        }
-    }
-    if let Some(st) = start {
-        out.push(&s[st..]);
-    }
-    out
-}
+use crate::css_split::{split_outer_function, split_top_level_commas, split_top_level_ws};

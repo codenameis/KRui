@@ -158,47 +158,110 @@ pub(super) fn submit_readback_copy(
     context.queue().submit(std::iter::once(encoder.finish()));
 }
 
+pub(super) struct ReadbackLayout {
+    pub(super) bytes_per_row: u32,
+    pub(super) required_bytes: u64,
+    pub(super) pixel_bytes: usize,
+}
+
+pub(super) fn compute_readback_layout(vw: u32, vh: u32) -> Result<ReadbackLayout, String> {
+    let row_unpadded = u64::from(vw)
+        .checked_mul(4)
+        .ok_or_else(|| format!("Readback row width overflow for ({vw}, {vh})"))?;
+    let bytes_per_row_u64 = row_unpadded
+        .checked_add(255)
+        .map(|n| n & !255)
+        .ok_or_else(|| format!("Readback row alignment overflow for ({vw}, {vh})"))?;
+    let bytes_per_row = u32::try_from(bytes_per_row_u64)
+        .map_err(|_| format!("Readback bytes_per_row exceeds u32 for ({vw}, {vh})"))?;
+    let required_bytes = bytes_per_row_u64
+        .checked_mul(u64::from(vh))
+        .ok_or_else(|| format!("Readback staging size overflow for ({vw}, {vh})"))?;
+    let pixel_bytes_u64 = row_unpadded
+        .checked_mul(u64::from(vh))
+        .ok_or_else(|| format!("Readback pixel buffer overflow for ({vw}, {vh})"))?;
+    let pixel_bytes = usize::try_from(pixel_bytes_u64)
+        .map_err(|_| format!("Readback pixel buffer exceeds usize for ({vw}, {vh})"))?;
+    Ok(ReadbackLayout {
+        bytes_per_row,
+        required_bytes,
+        pixel_bytes,
+    })
+}
+
+pub(crate) const DEFAULT_READBACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+pub(crate) const INTERACTIVE_READBACK_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_millis(100);
+
 pub(super) fn copy_mapped_staging_to_pixels(
     context: &GpuContext,
     readback_pixels: &mut Vec<u8>,
     readback_buf: &wgpu::Buffer,
     (vw, vh, bytes_per_row, required_bytes): (u32, u32, u32, u64),
-) -> bool {
+    timeout: std::time::Duration,
+) -> Result<(), String> {
     let slice = readback_buf.slice(0..required_bytes);
     let (map_tx, map_rx) = std::sync::mpsc::sync_channel::<Result<(), wgpu::BufferAsyncError>>(1);
     slice.map_async(wgpu::MapMode::Read, move |res| {
         drop(map_tx.send(res));
     });
-    if context
-        .device()
-        .poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: Some(std::time::Duration::from_secs(5)),
-        })
-        .is_err()
-    {
+    if let Err(err) = context.device().poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: Some(timeout),
+    }) {
         readback_pixels.clear();
-        readback_buf.unmap();
-        return false;
+        return Err(format!("GPU readback poll failed or timed out: {err:?}"));
     }
-    if !matches!(map_rx.try_recv(), Ok(Ok(()))) {
-        readback_pixels.clear();
-        readback_buf.unmap();
-        return false;
+    match map_rx.try_recv() {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => {
+            readback_pixels.clear();
+            return Err(format!("GPU readback map_async failed: {err}"));
+        }
+        Err(_) => {
+            readback_pixels.clear();
+            return Err("GPU readback map_async callback did not complete".to_string());
+        }
     }
-    let Ok(mapped) = slice.get_mapped_range() else {
-        readback_pixels.clear();
-        readback_buf.unmap();
-        return false;
+    let mapped = match slice.get_mapped_range() {
+        Ok(m) => m,
+        Err(err) => {
+            readback_pixels.clear();
+            readback_buf.unmap();
+            return Err(format!("GPU readback get_mapped_range failed: {err}"));
+        }
     };
-    readback_pixels.resize((vw * vh * 4) as usize, 0);
+    let layout = compute_readback_layout(vw, vh)?;
+    let row_bytes = usize::try_from(u64::from(vw).saturating_mul(4))
+        .map_err(|_| format!("Readback row bytes exceed usize for ({vw}, {vh})"))?;
+    readback_pixels.resize(layout.pixel_bytes, 0);
     for row in 0..vh as usize {
         let src_start = row * bytes_per_row as usize;
-        let dst_start = row * (vw as usize * 4);
-        readback_pixels[dst_start..dst_start + (vw as usize * 4)]
-            .copy_from_slice(&mapped[src_start..src_start + (vw as usize * 4)]);
+        let dst_start = row * row_bytes;
+        readback_pixels[dst_start..dst_start + row_bytes]
+            .copy_from_slice(&mapped[src_start..src_start + row_bytes]);
     }
     drop(mapped);
     readback_buf.unmap();
-    true
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compute_readback_layout;
+
+    #[test]
+    fn compute_readback_layout_rejects_u32_overflow() {
+        assert!(compute_readback_layout(u32::MAX, 2).is_err());
+        #[cfg(target_pointer_width = "64")]
+        {
+            let large = compute_readback_layout(65_536, 65_536).expect("64-bit layout fits");
+            assert_eq!(large.pixel_bytes, 65_536 * 65_536 * 4);
+            assert_eq!(large.required_bytes, 65_536_u64 * 65_536 * 4);
+        }
+        let ok = compute_readback_layout(10, 4).expect("valid readback layout");
+        assert_eq!(ok.bytes_per_row, 256);
+        assert_eq!(ok.required_bytes, 1_024);
+        assert_eq!(ok.pixel_bytes, 160);
+    }
 }

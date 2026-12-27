@@ -224,8 +224,11 @@ impl DirtyTracker {
         if self.paint_dirty == PaintDirtyLevel::FullStructure {
             return;
         }
+        if self.pending_scroll_shift.is_some() {
+            self.mark_full_dirty();
+            return;
+        }
         self.paint_dirty = PaintDirtyLevel::PaintOnly;
-        self.pending_scroll_shift = None;
         if !self.dirty_paint_only_nodes.contains(&id) {
             if self.dirty_paint_only_nodes.len() < MAX_PAINT_ONLY_DIRTY_NODES {
                 self.dirty_paint_only_nodes.push(id);
@@ -242,19 +245,16 @@ impl DirtyTracker {
         delta_scroll_x: f32,
         delta_scroll_y: f32,
     ) {
-        if self.paint_dirty == PaintDirtyLevel::Clean {
-            self.paint_dirty = PaintDirtyLevel::PaintOnly;
-        }
         if !delta_scroll_x.is_finite()
             || !delta_scroll_y.is_finite()
             || self.paint_dirty == PaintDirtyLevel::FullStructure
             || !self.dirty_paint_only_nodes.is_empty()
         {
-            self.pending_scroll_shift = None;
-            if !delta_scroll_x.is_finite() || !delta_scroll_y.is_finite() {
-                self.paint_dirty = PaintDirtyLevel::FullStructure;
-            }
+            self.mark_full_dirty();
             return;
+        }
+        if self.paint_dirty == PaintDirtyLevel::Clean {
+            self.paint_dirty = PaintDirtyLevel::PaintOnly;
         }
         match self.pending_scroll_shift {
             None => {

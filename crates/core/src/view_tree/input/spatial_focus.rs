@@ -88,12 +88,18 @@ fn step_directional_focus(
         return Some(candidates[0].node);
     };
     let (cx, cy) = rect_center(candidates[cur_idx].rect);
+    if !cx.is_finite() || !cy.is_finite() {
+        return None;
+    }
     let mut best: Option<(f32, NodeId)> = None;
     for (idx, cand) in candidates.iter().enumerate() {
         if idx == cur_idx {
             continue;
         }
         let (tx, ty) = rect_center(cand.rect);
+        if !tx.is_finite() || !ty.is_finite() {
+            continue;
+        }
         let (primary, perp) = match dir {
             SpatialNavDirection::Up => (cy - ty, (tx - cx).abs()),
             SpatialNavDirection::Down => (ty - cy, (tx - cx).abs()),
@@ -105,7 +111,7 @@ fn step_directional_focus(
             continue;
         }
         let score = primary * primary + 6.25 * perp * perp;
-        if best.is_none_or(|(best_score, _)| score < best_score) {
+        if score.is_finite() && best.is_none_or(|(best_score, _)| score < best_score) {
             best = Some((score, cand.node));
         }
     }

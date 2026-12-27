@@ -2,8 +2,8 @@
 
 use crate::backend::DomNodeId;
 use crate::tree::WebDomTree;
-use krui_signals::{Effect, FastPathTransform, Signal};
-use krui_style::{Dimension, Edges, LayoutStyle, PaintStyle};
+use krui_signals::{Effect, Signal};
+use krui_style::{Dimension, FastPathTransform, LayoutStyle, PaintStyle};
 
 impl WebDomTree {
     /// Reactively binds a `PaintStyle` slot directly to a [`Signal`].
@@ -24,23 +24,60 @@ impl WebDomTree {
         apply: fn(&mut PaintStyle, T),
     ) {
         let tree = self.clone();
+        let wrote_mask = std::cell::Cell::new(0_u8);
+        let last_opacity = std::cell::Cell::new(1.0_f32);
+        let last_tf = std::cell::Cell::new(FastPathTransform::default());
+        let base = PaintStyle::default();
         let eff = Effect::new(move || {
             let val = eval();
             if !tree.has_node(id) {
                 return;
             }
-            let mut ps = PaintStyle::default();
+            let mut ps = base;
             apply(&mut ps, val);
+            let mut mask = wrote_mask.get();
+            if finite_transform_differs(ps.transform, base.transform) {
+                mask |= 1;
+            }
+            if ps.opacity.is_finite() && (ps.opacity - base.opacity).abs() > 1e-6 {
+                mask |= 2;
+            }
+            wrote_mask.set(mask);
             let mut guard = tree.inner.borrow_mut();
-            let tr = ps.transform;
-            let tf = format!(
-                "translate({:.3}px, {:.3}px) rotate({:.3}deg) scale({:.4}, {:.4})",
-                tr.translate_x, tr.translate_y, tr.rotate_deg, tr.scale_x, tr.scale_y
-            );
-            guard.backend.set_style_property(id, "transform", &tf);
-            guard
-                .backend
-                .set_style_property(id, "opacity", &format!("{:.4}", ps.opacity));
+            if (mask & 1) != 0 {
+                let mut cur = last_tf.get();
+                let tr = ps.transform;
+                if tr.translate_x.is_finite() {
+                    cur.translate_x = tr.translate_x;
+                }
+                if tr.translate_y.is_finite() {
+                    cur.translate_y = tr.translate_y;
+                }
+                if tr.rotate_deg.is_finite() {
+                    cur.rotate_deg = tr.rotate_deg;
+                }
+                if tr.scale_x.is_finite() {
+                    cur.scale_x = tr.scale_x;
+                }
+                if tr.scale_y.is_finite() {
+                    cur.scale_y = tr.scale_y;
+                }
+                last_tf.set(cur);
+                let tf = format!(
+                    "translate({:.3}px, {:.3}px) rotate({:.3}deg) scale({:.4}, {:.4})",
+                    cur.translate_x, cur.translate_y, cur.rotate_deg, cur.scale_x, cur.scale_y
+                );
+                guard.backend.set_style_property(id, "transform", &tf);
+            }
+            if (mask & 2) != 0 {
+                if ps.opacity.is_finite() {
+                    last_opacity.set(ps.opacity.clamp(0.0, 1.0));
+                }
+                let op = last_opacity.get();
+                guard
+                    .backend
+                    .set_style_property(id, "opacity", &format!("{op:.4}"));
+            }
         });
         self.track_node_effect(id, eff);
     }
@@ -103,14 +140,37 @@ impl WebDomTree {
     /// Reactively binds a composite [`FastPathTransform`] onto CSS `transform`.
     pub fn bind_paint_fast_transform(&mut self, id: DomNodeId, sig: Signal<FastPathTransform>) {
         let tree = self.clone();
+        let last = std::cell::Cell::new(FastPathTransform::default());
+        let has_valid = std::cell::Cell::new(false);
         let eff = Effect::new(move || {
             let t = sig.get();
             if !tree.has_node(id) {
                 return;
             }
+            let mut cur = last.get();
+            let mut any = false;
+            for (dst, src) in [
+                (&mut cur.translate_x, t.translate_x),
+                (&mut cur.translate_y, t.translate_y),
+                (&mut cur.rotate_deg, t.rotate_deg),
+                (&mut cur.scale_x, t.scale_x),
+                (&mut cur.scale_y, t.scale_y),
+            ] {
+                if src.is_finite() {
+                    *dst = src;
+                    any = true;
+                }
+            }
+            if any {
+                has_valid.set(true);
+            }
+            if !has_valid.get() {
+                return;
+            }
+            last.set(cur);
             let css = format!(
                 "translate({:.3}px, {:.3}px) rotate({:.3}deg) scale({:.4}, {:.4})",
-                t.translate_x, t.translate_y, t.rotate_deg, t.scale_x, t.scale_y
+                cur.translate_x, cur.translate_y, cur.rotate_deg, cur.scale_x, cur.scale_y
             );
             let mut guard = tree.inner.borrow_mut();
             guard.backend.set_style_property(id, "transform", &css);
@@ -126,6 +186,7 @@ impl WebDomTree {
         mutate: fn(&mut LayoutStyle, f32),
     ) {
         let tree = self.clone();
+        let state = std::cell::Cell::new(LayoutEvalState::default());
         let eff = Effect::new(move || {
             let val = eval();
             if !tree.has_node(id) {
@@ -133,7 +194,8 @@ impl WebDomTree {
             }
             let mut ls = LayoutStyle::default();
             mutate(&mut ls, val);
-            apply_layout_diff_to_css(&tree, id, &ls);
+            let next = apply_layout_diff_to_css(&tree, id, &ls, state.get());
+            state.set(next);
         });
         self.track_node_effect(id, eff);
     }
@@ -193,7 +255,7 @@ impl WebDomTree {
         let tree = self.clone();
         let eff = Effect::new(move || {
             let v = val_fn();
-            if !tree.has_node(id) {
+            if !v.is_finite() || !tree.has_node(id) {
                 return;
             }
             tree.inner
@@ -205,47 +267,133 @@ impl WebDomTree {
     }
 }
 
-fn apply_layout_diff_to_css(tree: &WebDomTree, id: DomNodeId, ls: &LayoutStyle) {
-    let mut guard = tree.inner.borrow_mut();
-    let b = guard.backend.as_mut();
-    if let Dimension::Px(w) = ls.width {
-        b.set_style_property(id, "width", &format!("{w:.2}px"));
-    }
-    if let Dimension::Px(h) = ls.height {
-        b.set_style_property(id, "height", &format!("{h:.2}px"));
-    }
-    for (prop, dim) in [
-        ("top", ls.inset.top),
-        ("right", ls.inset.right),
-        ("bottom", ls.inset.bottom),
-        ("left", ls.inset.left),
-    ] {
-        if let Dimension::Px(v) = dim {
+#[derive(Clone, Copy, Default)]
+struct LayoutEvalState {
+    mask: u16,
+    gap: f32,
+    margin: [f32; 4],
+    padding: [f32; 4],
+}
+
+fn sync_dim_px_prop(
+    b: &mut dyn crate::backend::DomBackend,
+    id: DomNodeId,
+    (prop, bit): (&str, u16),
+    dim: Dimension,
+    mask: &mut u16,
+) {
+    if let Dimension::Px(v) = dim {
+        if v.is_finite() {
+            *mask |= bit;
             b.set_style_property(id, prop, &format!("{v:.2}px"));
         }
-    }
-    if ls.gap != 0.0 {
-        b.set_style_property(id, "gap", &format!("{:.2}px", ls.gap));
-    }
-    if ls.margin != Edges::ZERO {
-        let m = ls.margin;
-        let css = format!(
-            "{:.2}px {:.2}px {:.2}px {:.2}px",
-            m.top, m.right, m.bottom, m.left
-        );
-        b.set_style_property(id, "margin", &css);
-    }
-    if ls.padding != Edges::ZERO {
-        let p = ls.padding;
-        let css = format!(
-            "{:.2}px {:.2}px {:.2}px {:.2}px",
-            p.top, p.right, p.bottom, p.left
-        );
-        b.set_style_property(id, "padding", &css);
+    } else if let Dimension::Percent(p) = dim {
+        if p.is_finite() {
+            *mask |= bit;
+            b.set_style_property(id, prop, &format!("{p:.2}%"));
+        }
+    } else if (*mask & bit) != 0 {
+        *mask &= !bit;
+        b.set_style_property(id, prop, "");
     }
 }
 
+fn finite_transform_differs(a: krui_style::Transform2D, b: krui_style::Transform2D) -> bool {
+    (a.translate_x.is_finite() && a.translate_x != b.translate_x)
+        || (a.translate_y.is_finite() && a.translate_y != b.translate_y)
+        || (a.rotate_deg.is_finite() && a.rotate_deg != b.rotate_deg)
+        || (a.scale_x.is_finite() && a.scale_x != b.scale_x)
+        || (a.scale_y.is_finite() && a.scale_y != b.scale_y)
+}
+
+fn edges_differ_finite(a: krui_style::Edges, b: krui_style::Edges) -> bool {
+    [
+        (a.top, b.top),
+        (a.right, b.right),
+        (a.bottom, b.bottom),
+        (a.left, b.left),
+    ]
+    .into_iter()
+    .any(|(x, y)| x.is_finite() && x != y)
+}
+
+fn apply_layout_diff_to_css(
+    tree: &WebDomTree,
+    id: DomNodeId,
+    ls: &LayoutStyle,
+    mut st: LayoutEvalState,
+) -> LayoutEvalState {
+    let base = LayoutStyle::default();
+    if ls.gap.is_finite() && ls.gap != base.gap {
+        st.mask |= 1;
+    }
+    if edges_differ_finite(ls.margin, base.margin) {
+        st.mask |= 2;
+    }
+    if edges_differ_finite(ls.padding, base.padding) {
+        st.mask |= 4;
+    }
+    let mut guard = tree.inner.borrow_mut();
+    let b = guard.backend.as_mut();
+    for (spec, dim) in [
+        (("width", 1_u16 << 3), ls.width),
+        (("height", 1_u16 << 4), ls.height),
+        (("top", 1_u16 << 5), ls.inset.top),
+        (("right", 1_u16 << 6), ls.inset.right),
+        (("bottom", 1_u16 << 7), ls.inset.bottom),
+        (("left", 1_u16 << 8), ls.inset.left),
+    ] {
+        sync_dim_px_prop(b, id, spec, dim, &mut st.mask);
+    }
+    if (st.mask & 1) != 0 {
+        if ls.gap.is_finite() {
+            st.gap = ls.gap;
+        }
+        b.set_style_property(id, "gap", &format!("{:.2}px", st.gap));
+    }
+    if (st.mask & 2) != 0 {
+        for (dst, v) in st.margin.iter_mut().zip([
+            ls.margin.top,
+            ls.margin.right,
+            ls.margin.bottom,
+            ls.margin.left,
+        ]) {
+            if v.is_finite() {
+                *dst = v;
+            }
+        }
+        let [t, r, bo, l] = st.margin;
+        b.set_style_property(
+            id,
+            "margin",
+            &format!("{t:.2}px {r:.2}px {bo:.2}px {l:.2}px"),
+        );
+    }
+    if (st.mask & 4) != 0 {
+        for (dst, v) in st.padding.iter_mut().zip([
+            ls.padding.top,
+            ls.padding.right,
+            ls.padding.bottom,
+            ls.padding.left,
+        ]) {
+            if v.is_finite() {
+                *dst = v;
+            }
+        }
+        let [t, r, bo, l] = st.padding;
+        b.set_style_property(
+            id,
+            "padding",
+            &format!("{t:.2}px {r:.2}px {bo:.2}px {l:.2}px"),
+        );
+    }
+    st
+}
+
 fn update_translate_axis(tree: &WebDomTree, id: DomNodeId, axis: usize, val: f32) {
+    if !val.is_finite() {
+        return;
+    }
     let mut guard = tree.inner.borrow_mut();
     let Some(meta) = guard.nodes.get_mut(&id) else {
         return;
@@ -261,14 +409,17 @@ fn update_translate_axis(tree: &WebDomTree, id: DomNodeId, axis: usize, val: f32
 }
 
 fn update_scale_axes(tree: &WebDomTree, id: DomNodeId, sx: Option<f32>, sy: Option<f32>) {
+    if sx.is_none_or(|v| !v.is_finite()) && sy.is_none_or(|v| !v.is_finite()) {
+        return;
+    }
     let mut guard = tree.inner.borrow_mut();
     let Some(meta) = guard.nodes.get_mut(&id) else {
         return;
     };
-    if let Some(x) = sx {
+    if let Some(x) = sx.filter(|v| v.is_finite()) {
         meta.paint_scale[0] = x;
     }
-    if let Some(y) = sy {
+    if let Some(y) = sy.filter(|v| v.is_finite()) {
         meta.paint_scale[1] = y;
     }
     let [cx, cy] = meta.paint_scale;

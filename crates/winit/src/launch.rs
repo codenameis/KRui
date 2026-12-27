@@ -2,8 +2,8 @@
 
 use crate::app_icon::WindowOptions;
 use crate::frame_pacing::{
-    run_headless_window_session, KruiWinitEvent, NoopWindowHooks, ResizeCoalescer,
-    WindowEventHooks, WinitProxyUiWaker, WinitWakeHandle,
+    KruiWinitEvent, NoopWindowHooks, ResizeCoalescer, WindowEventHooks, WinitProxyUiWaker,
+    WinitWakeHandle,
 };
 use crate::ime_adapter::WinitImeStateCache;
 use crate::session::EngineSession;
@@ -14,8 +14,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use winit::event_loop::EventLoop;
 
-/// Launches an interactive native desktop window for `session` (or runs headless verification
-/// if `--headless` is passed on the command line).
+/// Launches an interactive native desktop window for `session`.
 pub fn run_app_window(title: &str, session: EngineSession) {
     run_app_window_with_hooks(title, session, NoopWindowHooks);
 }
@@ -29,6 +28,20 @@ pub fn run_app_window_with_hooks<H: WindowEventHooks>(
     run_app_window_with_options(title, session, hooks, WindowOptions::default());
 }
 
+/// Runs an explicit headless session for `frames` frames without spawning an OS window.
+pub fn run_headless_session<H: WindowEventHooks>(
+    session: &mut EngineSession,
+    hooks: &mut H,
+    frames: usize,
+) {
+    let total = frames.max(1);
+    for _ in 0..total {
+        let rs = session.reactive_session.clone();
+        let _ = rs.enter(|| hooks.on_turn_flush(session));
+        let _ = session.step_frame(1.0 / 120.0);
+    }
+}
+
 /// Launches an interactive native desktop window with [`WindowEventHooks`] and [`WindowOptions`].
 pub fn run_app_window_with_options<H: WindowEventHooks>(
     title: &str,
@@ -36,13 +49,10 @@ pub fn run_app_window_with_options<H: WindowEventHooks>(
     mut hooks: H,
     options: WindowOptions,
 ) {
-    if std::env::args().any(|a| a == "--headless") {
-        run_headless_window_session(title, &mut session, &mut hooks);
-        return;
-    }
     let Ok(event_loop) = EventLoop::<KruiWinitEvent>::with_user_event().build() else {
         eprintln!("krui-winit: failed to build event loop; running headless fallback");
-        let _ = hooks.on_turn_flush(&mut session);
+        let rs = session.reactive_session.clone();
+        let _ = rs.enter(|| hooks.on_turn_flush(&mut session));
         let _ = session.step_frame(1.0 / 120.0);
         return;
     };
@@ -54,7 +64,8 @@ pub fn run_app_window_with_options<H: WindowEventHooks>(
     session.reactive_session.enter(|| {
         krui_signals::set_ui_waker(Some(Arc::new(WinitProxyUiWaker::new(proxy.clone()))));
     });
-    let _ = hooks.on_turn_flush(&mut session);
+    let rs = session.reactive_session.clone();
+    let _ = rs.enter(|| hooks.on_turn_flush(&mut session));
     let now = Instant::now();
     let start_hidden = options.start_hidden;
     let mut host = StandardWindowHost {
@@ -78,7 +89,7 @@ pub fn run_app_window_with_options<H: WindowEventHooks>(
         },
         mods: Mods::default(),
         current_cursor_kind: HoveredCursorKind::Default,
-        pointer_lock_active: false,
+        pointer_lock: crate::window_loop::host::PointerLockState::Inactive,
         ime_cache: WinitImeStateCache::default(),
         epoch: now,
         last_frame: now,
@@ -91,6 +102,9 @@ pub fn run_app_window_with_options<H: WindowEventHooks>(
         deferred_redraw_at: None,
         pending_cursor_pos: None,
         pending_wheel_delta: None,
+        repaint_mode: crate::window_loop::host::RepaintMode::Normal,
+        #[cfg(feature = "gpu")]
+        wgpu_upgrade_state: crate::window_loop::host::WgpuUpgradeState::Idle,
     };
     if let Err(err) = event_loop.run_app(&mut host) {
         eprintln!("krui-winit: window event loop exited with error: {err}");

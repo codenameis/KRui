@@ -31,7 +31,7 @@ pub(super) fn parse_pseudo_element<'i>(
 pub(super) fn parse_pseudo_class<'i>(
     parser: &mut Parser<'i>,
     atoms: &mut AtomPool,
-    pseudo_el: &mut Option<PseudoElementKind>,
+    (pseudo_el, has_pseudo_el): (&mut Option<PseudoElementKind>, &mut bool),
     never_matches: &mut bool,
 ) -> Result<Option<PseudoClass>, ()> {
     let Ok(tok) = parser.next_including_whitespace() else {
@@ -41,9 +41,10 @@ pub(super) fn parse_pseudo_class<'i>(
     match tok {
         Token::Ident(name) => {
             if let Some(legacy_el) = legacy_single_colon_pseudo_el(&name) {
-                if pseudo_el.is_some() || *never_matches {
+                if *has_pseudo_el {
                     return Err(());
                 }
+                *has_pseudo_el = true;
                 *pseudo_el = Some(legacy_el);
                 return Ok(None);
             }
@@ -152,7 +153,7 @@ fn parse_fn_pseudo_class<'i>(
         "dir" => parse_dir_fn(parser).map(Some),
         "host" => {
             let list = parse_nested_list(parser, atoms, false)?;
-            Ok(Some(PseudoClass::Is(list)))
+            Ok(Some(PseudoClass::HostFn(list)))
         }
         _ => Err(()),
     }
@@ -163,12 +164,18 @@ fn parse_nested_list<'i>(
     atoms: &mut AtomPool,
     forgiving: bool,
 ) -> Result<SelectorList, ()> {
-    parser
+    let mut list = parser
         .parse_nested_block(|p| {
             parse_selector_list(p, atoms, forgiving).map_err(|()| ParseError::<()>::custom(()))
         })
         .ok()
-        .ok_or(())
+        .ok_or(())?;
+    if forgiving {
+        list.0.retain(|sel| sel.pseudo_element.is_none());
+    } else if list.0.iter().any(|sel| sel.pseudo_element.is_some()) {
+        return Err(());
+    }
+    Ok(list)
 }
 
 fn parse_nth_child_fn<'i>(
@@ -186,10 +193,12 @@ fn parse_nth_child_fn<'i>(
                 if !kw.eq_ignore_ascii_case("of") {
                     return Err(ParseError::<()>::custom(()));
                 }
-                Some(
-                    parse_selector_list(p, atoms, false)
-                        .map_err(|()| ParseError::<()>::custom(()))?,
-                )
+                let of_list = parse_selector_list(p, atoms, false)
+                    .map_err(|()| ParseError::<()>::custom(()))?;
+                if of_list.0.iter().any(|sel| sel.pseudo_element.is_some()) {
+                    return Err(ParseError::<()>::custom(()));
+                }
+                Some(of_list)
             };
             Ok::<_, ParseError<()>>(PseudoClass::NthChild { a, b, from_end, of })
         })

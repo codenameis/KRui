@@ -49,6 +49,11 @@ impl CssEngine {
             );
             any_marked = true;
         }
+        if changed_attrs.contains(&self.atoms.wk.style) {
+            self.restyle
+                .mark_mutation(&mut self.dom, &self.rules, idx, MutationKind::InlineStyle);
+            any_marked = true;
+        }
         let watched_attrs = self.filter_watched_attrs(&changed_attrs);
         if !watched_attrs.is_empty() {
             self.restyle.mark_mutation(
@@ -87,6 +92,15 @@ impl CssEngine {
         if atom == self.atoms.wk.style {
             self.restyle
                 .mark_mutation(&mut self.dom, &self.rules, idx, MutationKind::InlineStyle);
+            let deps = &self.rules.selector_deps;
+            if deps.watches_attr(atom) || deps.has_deps.arg_deps.matches_attr(atom) {
+                self.restyle.mark_mutation(
+                    &mut self.dom,
+                    &self.rules,
+                    idx,
+                    MutationKind::Attr { changed: &[atom] },
+                );
+            }
             return;
         }
         if atom == self.atoms.wk.id {
@@ -222,6 +236,11 @@ impl CssEngine {
         width_px: Option<f32>,
         height_px: Option<f32>,
     ) -> bool {
+        if width_px.is_some_and(|w| !w.is_finite() || w < 0.0)
+            || height_px.is_some_and(|h| !h.is_finite() || h < 0.0)
+        {
+            return false;
+        }
         let Some(idx) = self.dom.resolve_live(node) else {
             return false;
         };

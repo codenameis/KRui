@@ -48,7 +48,7 @@ pub(super) fn next_env_for_frame(frame: &NodePaintFrame, env: StackEnv) -> Direc
         frame.clip,
     );
     let hoisted_clip = local_clip.map_or(env.hoisted_clip, |lc| {
-        Some(HoistedClipWrap {
+        env.hoisted_clip.with_pushed(HoistedClipWrap {
             bounds: clip_bounds.unwrap_or(frame.draw_rect),
             outer_clip: frame.clip,
             local_clip: lc,
@@ -131,7 +131,7 @@ fn emit_direct_self_and_slot(
     let leading_before = order == DirectContentOrder::LeadingBefore;
     if frame.self_visible {
         emit_node_self_box_primitives(frame, scene);
-        if !leading_before {
+        if !leading_before && !local_clip {
             emit_node_self_content_primitives(inner, frame, scene);
         }
     }
@@ -191,6 +191,9 @@ fn emit_direct_non_sc_uncached(
     );
     if let Some(lc) = local_clip {
         push_local_clip_layer(scene, frame, clip_bounds, lc);
+        if frame.self_visible && !leading_before {
+            emit_node_self_content_primitives(inner, frame, scene);
+        }
     }
     let culled_before = inner.dirty.culled_subtrees_count();
     if frame.child_len > 0 {
@@ -212,25 +215,46 @@ fn emit_direct_non_sc_uncached(
         crate::view_tree::paint_scene::slot_patch::record_scroll_slot_and_thumb(
             inner,
             frame,
-            child_env.clip,
-            local_clip,
-            start_len,
+            crate::view_tree::paint_scene::slot_patch::ScrollSlotCapture {
+                child_clip: child_env.clip,
+                local_clip,
+                prim_start: start_len,
+                in_layer_or_perspective: env.in_layer_or_perspective || env.parent_3d.is_some(),
+            },
             scene,
         );
     }
     let queues_clean = queues.zero_pos.len() == z0_before && queues.pos.len() == zp_before;
-    if frame.child_len > 0
+    let can_slot = frame.child_len > 0
         && local_clip.is_none()
         && !is_scroll
         && !leading_before
         && queues_clean
-        && inner.dirty.culled_subtrees_count() == culled_before
-    {
-        record_direct_container_slot(inner, frame, &env, (start_len, self_end_len), scene);
+        && inner.dirty.culled_subtrees_count() == culled_before;
+    finish_direct_non_sc_capture(
+        inner,
+        frame,
+        &env,
+        (start_len, self_end_len),
+        (can_slot, queues_clean),
+        scene,
+    );
+}
+
+fn finish_direct_non_sc_capture(
+    inner: &mut ViewTreeInner,
+    frame: &NodePaintFrame,
+    env: &StackEnv,
+    (start_len, self_end_len): (usize, usize),
+    (can_slot, queues_clean): (bool, bool),
+    scene: &mut PaintScene,
+) {
+    if can_slot {
+        record_direct_container_slot(inner, frame, env, (start_len, self_end_len), scene);
     }
     crate::view_tree::paint_scene::retained_cache::finish_subtree_capture(
         inner,
-        &env,
+        env,
         crate::view_tree::paint_scene::retained_cache::SubtreeCaptureSpan {
             node_id: frame.node_id,
             kind:

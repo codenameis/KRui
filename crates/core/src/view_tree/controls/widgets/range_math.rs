@@ -52,8 +52,8 @@ pub(crate) fn sanitize_range_bounds((min, max, step): (f32, f32, f32)) -> (f32, 
     } else {
         lo.max(RANGE_DEFAULT_MAX)
     };
-    let st = if step.is_finite() {
-        step.abs().max(RANGE_MIN_STEP)
+    let st = if step.is_finite() && step > 0.0 {
+        step.max(RANGE_MIN_STEP)
     } else {
         RANGE_DEFAULT_STEP
     };
@@ -61,12 +61,17 @@ pub(crate) fn sanitize_range_bounds((min, max, step): (f32, f32, f32)) -> (f32, 
 }
 
 /// Quantizes `raw` to `(min, max, step)` and clamps to `[min, max]`.
-pub(super) fn quantize_range_value(raw: f32, bounds: (f32, f32, f32)) -> f32 {
+pub(crate) fn quantize_range_value(raw: f32, bounds: (f32, f32, f32)) -> f32 {
     let (lo, hi, st) = sanitize_range_bounds(bounds);
-    let safe_raw = if raw.is_finite() { raw } else { lo };
-    let clamped = safe_raw.clamp(lo, hi);
-    let steps = ((clamped - lo) / st).round();
-    (lo + steps * st).clamp(lo, hi)
+    let (lo64, hi64, st64) = (f64::from(lo), f64::from(hi), f64::from(st));
+    let safe_raw = if raw.is_finite() {
+        f64::from(raw)
+    } else {
+        lo64
+    };
+    let clamped = safe_raw.clamp(lo64, hi64);
+    let steps = ((clamped - lo64) / st64).round();
+    (lo64 + steps * st64).clamp(lo64, hi64) as f32
 }
 
 /// Parses `text` as a range value, falling back to `min` if empty or invalid, and quantizes to `(min, max, step)`.
@@ -83,8 +88,8 @@ pub(crate) fn parse_and_clamp_range_value(text: &str, bounds: (f32, f32, f32)) -
 
 /// Formats a quantized range `f32` value cleanly without trailing float noise.
 pub(crate) fn format_range_value(val: f32) -> String {
-    let rounded = (f64::from(val) * 10_000.0).round() / 10_000.0;
-    if (rounded - rounded.round()).abs() < 1e-5 {
+    let rounded = (f64::from(val) * 1_000_000.0).round() / 1_000_000.0;
+    if rounded.abs() < 1e15 && (rounded - rounded.round()).abs() < 1e-7 {
         format!("{}", rounded.round() as i64)
     } else {
         format!("{rounded}")
@@ -183,7 +188,8 @@ pub(super) fn emit_slider_primitives(spec: SliderEmitSpec<'_>, scene: &mut Paint
     } = spec;
     let clean = sanitize_range_bounds(bounds);
     let val = parse_and_clamp_range_value(text, clean);
-    let ratio = ((val - clean.0) / (clean.1 - clean.0).max(RANGE_MIN_STEP)).clamp(0.0, 1.0);
+    let span = (f64::from(clean.1) - f64::from(clean.0)).max(f64::from(RANGE_MIN_STEP));
+    let ratio = ((f64::from(val) - f64::from(clean.0)) / span).clamp(0.0, 1.0) as f32;
     let (track_x, track_w) = slider_track_bounds_x(world_rect);
     let tr = SLIDER_TRACK_HEIGHT_PX * 0.5;
     let track_color = if paint.background_color.a > 0 {

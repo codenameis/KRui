@@ -9,7 +9,7 @@ pub(super) mod transforms;
 use crate::calc_expr::{parse_number_expr, CalcEvalCtx};
 use crate::color_parse::{parse_color_with_ctx, ColorCtx};
 use crate::computed_style::ComputedNodeStyle;
-use crate::prop_layout::grid::split_top_level_ws;
+use crate::css_split::split_top_level_ws;
 use anim::apply_transition_or_anim_prop;
 use borders::apply_border_or_shadow_prop;
 use gradients::apply_background_prop;

@@ -44,7 +44,6 @@ pub mod mock_backend;
 mod mock_dispatch;
 mod retained_ops;
 pub mod slots;
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod svg_attr_policy;
 pub mod tree;
 pub mod ua_css;

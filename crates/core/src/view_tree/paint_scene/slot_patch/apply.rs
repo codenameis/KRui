@@ -10,12 +10,17 @@ use crate::view_tree::paint::{emit_scrollbar_thumb, NodePaintFrame, ScrollbarThu
 use crate::view_tree::ViewTreeInner;
 use krui_style::DamageRect;
 
+pub(crate) struct ScrollSlotCapture {
+    pub(crate) child_clip: ClipState,
+    pub(crate) local_clip: Option<LocalClipLayer>,
+    pub(crate) prim_start: usize,
+    pub(crate) in_layer_or_perspective: bool,
+}
+
 pub(crate) fn record_scroll_slot_and_thumb(
     inner: &mut ViewTreeInner,
     frame: &NodePaintFrame,
-    child_clip: ClipState,
-    local_clip: Option<LocalClipLayer>,
-    prim_start: usize,
+    capture: ScrollSlotCapture,
     scene: &mut PaintScene,
 ) {
     emit_scrollbar_thumb(
@@ -34,16 +39,17 @@ pub(crate) fn record_scroll_slot_and_thumb(
     let prim_end = scene.primitives.len();
     inner.dirty.record_scroll_container(ScrollContainerRecord {
         node_id: frame.node_id,
-        next_clip: child_clip,
-        local_clip,
+        next_clip: capture.child_clip,
+        local_clip: capture.local_clip,
         world_rect: frame.world_rect,
         affine: frame.effective_transform,
         opacity: frame.effective_opacity,
         bg_flags: ScrollBgFlags::from_paint(&frame.effective_paint, frame.effective_opacity),
-        prim_range: (prim_start, prim_end),
+        prim_range: (capture.prim_start, prim_end),
         scrollbar_width: frame.layout.scrollbar_width,
         scale: inner.style.scale_factor(),
         viewport: (scene.width, scene.height),
+        in_layer_or_perspective: capture.in_layer_or_perspective,
     });
 }
 

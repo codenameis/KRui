@@ -1,4 +1,4 @@
-use crate::view_tree::dom_components::NodeEditBorrow;
+use crate::view_tree::ime::text_edit::NodeEditBorrow;
 use crate::view_tree::key_routing::CARET_RIGHT_MARGIN;
 use krui_layout::LayoutRect;
 use krui_style::CompiledStyle;

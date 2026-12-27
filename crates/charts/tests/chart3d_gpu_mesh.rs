@@ -90,13 +90,13 @@ fn gpu_mesh_builder_generates_valid_indexed_geometry_for_all_3d_modes() {
                 floor_projection: VisibilityMode::Visible,
                 ..Chart3dSpec::default()
             },
-            Chart3dDataset::Surface(Surface3dData {
-                nx: 16,
-                nz: 16,
-                x_labels: (0..16).map(|i| format!("X{i}")).collect(),
-                z_labels: (0..16).map(|i| format!("Z{i}")).collect(),
-                y_values: (0..256).map(|i| 15.0 + (i as f64) * 0.25).collect(),
-            }),
+            Chart3dDataset::Surface(Surface3dData::new(
+                16,
+                16,
+                (0..16).map(|i| format!("X{i}")).collect(),
+                (0..16).map(|i| format!("Z{i}")).collect(),
+                (0..256).map(|i| 15.0 + (i as f64) * 0.25).collect(),
+            )),
         ),
         (
             Chart3dSpec {
@@ -104,13 +104,13 @@ fn gpu_mesh_builder_generates_valid_indexed_geometry_for_all_3d_modes() {
                 color_map: ColorMap3d::Ocean,
                 ..Chart3dSpec::default()
             },
-            Chart3dDataset::Bar3d(Bar3dData {
-                rows: 3,
-                cols: 3,
-                row_labels: vec!["R0".into(), "R1".into(), "R2".into()],
-                col_labels: vec!["C0".into(), "C1".into(), "C2".into()],
-                values: vec![12.0, 28.0, 39.0, 19.0, 44.0, 31.0, 14.0, 25.0, 37.0],
-            }),
+            Chart3dDataset::Bar3d(Bar3dData::new(
+                3,
+                3,
+                vec!["R0".into(), "R1".into(), "R2".into()],
+                vec!["C0".into(), "C1".into(), "C2".into()],
+                vec![12.0, 28.0, 39.0, 19.0, 44.0, 31.0, 14.0, 25.0, 37.0],
+            )),
         ),
         (
             Chart3dSpec {
@@ -118,12 +118,12 @@ fn gpu_mesh_builder_generates_valid_indexed_geometry_for_all_3d_modes() {
                 color_map: ColorMap3d::Thermal,
                 ..Chart3dSpec::default()
             },
-            Chart3dDataset::Scatter3d(Scatter3dData {
-                xs: (-6..6).map(|i| i as f64 * 0.08).collect(),
-                ys: (0..12).map(|i| 10.0 + i as f64 * 7.0).collect(),
-                zs: (-6..6).map(|i| -i as f64 * 0.07).collect(),
-                labels: (0..12).map(|i| format!("P{i}")).collect(),
-            }),
+            Chart3dDataset::Scatter3d(Scatter3dData::new(
+                (-6..6).map(|i| i as f64 * 0.08).collect(),
+                (0..12).map(|i| 10.0 + i as f64 * 7.0).collect(),
+                (-6..6).map(|i| -i as f64 * 0.07).collect(),
+                (0..12).map(|i| format!("P{i}")).collect(),
+            )),
         ),
     ];
 
@@ -161,13 +161,13 @@ fn hover_same_3d_item_deduplicates_dom_signals_and_orbit_skips_scene_revision() 
             kind: Chart3dKind::Bar3d,
             ..Chart3dSpec::default()
         };
-        let ds = Chart3dDataset::Bar3d(Bar3dData {
-            rows: 3,
-            cols: 3,
-            row_labels: vec!["R0".into(), "R1".into(), "R2".into()],
-            col_labels: vec!["C0".into(), "C1".into(), "C2".into()],
-            values: vec![20.0, 28.0, 35.0, 24.0, 62.0, 30.0, 18.0, 26.0, 41.0],
-        });
+        let ds = Chart3dDataset::Bar3d(Bar3dData::new(
+            3,
+            3,
+            vec!["R0".into(), "R1".into(), "R2".into()],
+            vec!["C0".into(), "C1".into(), "C2".into()],
+            vec![20.0, 28.0, 35.0, 24.0, 62.0, 30.0, 18.0, 26.0, 41.0],
+        ));
         let ctrl = Chart3dController::new(spec, ds, ChartTheme::trading_dark_kr());
         let stage = Size::new(720.0, 440.0);
         drop(ctrl.render_overlay_for_test(stage));
@@ -244,13 +244,13 @@ fn make_88x88_surface(phase: f64) -> Chart3dDataset {
             y_values.push(18.0 * (x + phase).sin() * (z - phase * 0.5).cos());
         }
     }
-    Chart3dDataset::Surface(Surface3dData {
+    Chart3dDataset::Surface(Surface3dData::new(
         nx,
         nz,
-        x_labels: (0..nx).map(|i| format!("X{i}")).collect(),
-        z_labels: (0..nz).map(|i| format!("Z{i}")).collect(),
+        (0..nx).map(|i| format!("X{i}")).collect(),
+        (0..nz).map(|i| format!("Z{i}")).collect(),
         y_values,
-    })
+    ))
 }
 
 #[test]

@@ -283,7 +283,7 @@ impl ViewTree {
     /// Waiting during positive `delay_ms` avoids redundant `paint_dirty` repaints.
     pub fn tick_transitions(&mut self, dt_seconds: f32) -> usize {
         let safe_dt = if dt_seconds.is_finite() && dt_seconds > 0.0 {
-            dt_seconds
+            dt_seconds.min(10.0)
         } else {
             0.0
         };
@@ -325,10 +325,9 @@ impl ViewTree {
         inner.dom.sparse().active_transitions.len() + layout_count + kf_count
     }
 
-    /// Returns `true` when any CSS paint/layout transition or `@keyframes` track is active.
+    /// Returns `true` when any CSS paint/layout transition or `@keyframes` track is active without mutating state.
     pub fn has_active_transitions(&self) -> bool {
-        let mut inner = self.inner.borrow_mut();
-        crate::view_tree::sync::flush_pending_restyle(&mut inner);
+        let inner = self.inner.borrow();
         !inner.style.animations_paused()
             && (!inner.dom.sparse().active_transitions.is_empty()
                 || !inner.dom.sparse().active_layout_transitions.is_empty()
@@ -374,10 +373,9 @@ impl ViewTree {
         min_delay.map(|d| d.ceil().max(1.0) as u64)
     }
 
-    /// Evaluates the effective composited `PaintStyle` for `node_id` (states + transitions + `@keyframes`).
+    /// Evaluates the effective composited `PaintStyle` for `node_id` without mutating state.
     pub fn node_effective_paint(&self, node_id: NodeId) -> Option<PaintStyle> {
-        let mut inner = self.inner.borrow_mut();
-        crate::view_tree::sync::flush_pending_restyle(&mut inner);
+        let inner = self.inner.borrow();
         let raw_paint = {
             let n = inner.node(node_id)?;
             if !n.alive() || n.is_anchor() {
@@ -385,13 +383,12 @@ impl ViewTree {
             }
             n.style.paint
         };
-        Some(inner.resolve_transitioned_node_paint(node_id, raw_paint))
+        Some(inner.active_transition_paint(node_id, raw_paint))
     }
 
-    /// Returns the number of currently active CSS compositor/layout transitions.
+    /// Returns the number of currently active CSS compositor/layout transitions without mutating state.
     pub fn active_transition_count(&self) -> usize {
-        let mut inner = self.inner.borrow_mut();
-        crate::view_tree::sync::flush_pending_restyle(&mut inner);
+        let inner = self.inner.borrow();
         if inner.style.animations_paused() {
             0
         } else {
@@ -421,9 +418,13 @@ fn mark_progressed_transition_node(inner: &mut ViewTreeInner, nid: NodeId) {
     if let Some(slot) = inner.dirty.paint_slot(nid) {
         if let Some(node) = inner.node(nid).filter(|n| n.alive() && !n.is_anchor()) {
             let eff = inner.active_transition_paint(nid, node.style.paint);
-            let role = crate::view_tree::stacking::StackingNodeRole::for_child(
-                slot.env.parent_is_flex_or_grid,
-            );
+            let role = if node.parent.is_none() {
+                crate::view_tree::stacking::StackingNodeRole::RootOrTopLayer
+            } else {
+                crate::view_tree::stacking::StackingNodeRole::for_child(
+                    slot.env.parent_is_flex_or_grid,
+                )
+            };
             let now_sc = crate::view_tree::stacking::creates_stacking_context(node, &eff, role);
             let prev_group_op = slot.mode.self_only() && slot.base_opacity < 0.999;
             let next_group_op =

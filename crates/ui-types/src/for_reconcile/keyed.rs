@@ -12,6 +12,9 @@ pub(super) type HashedReconcileOut<T, K, N> = (
     Vec<(Signal<T>, T)>,
 );
 
+type IndexedForEntry<T, K, N> = (usize, KeyedForEntry<T, K, N>);
+type OldKeyedEntryMap<T, K, N> = HashMap<K, VecDeque<IndexedForEntry<T, K, N>>>;
+
 pub(super) fn reconcile_keyed_hashed<H, T, K, M>(
     host: &mut H,
     parent: Option<H::NodeId>,
@@ -26,18 +29,17 @@ where
     K: Eq + Hash + Clone,
     M: Fn(&mut H, Option<H::NodeId>, Signal<T>) -> Vec<H::NodeId> + ?Sized,
 {
-    let mut old_map: HashMap<K, VecDeque<KeyedForEntry<T, K, H::NodeId>>> =
-        HashMap::with_capacity(old_entries.len());
-    for entry in old_entries {
+    let mut old_map: OldKeyedEntryMap<T, K, H::NodeId> = HashMap::with_capacity(old_entries.len());
+    for (orig_idx, entry) in old_entries.into_iter().enumerate() {
         old_map
             .entry(entry.key.clone())
             .or_default()
-            .push_back(entry);
+            .push_back((orig_idx, entry));
     }
     let mut next_entries = Vec::with_capacity(keyed_new.len());
     let mut sig_updates = Vec::new();
     for (key, item_val) in keyed_new {
-        if let Some(entry) = pop_hashed_entry(&mut old_map, &key) {
+        if let Some((_, entry)) = pop_hashed_entry(&mut old_map, &key) {
             let unchanged = entry
                 .item_sig
                 .try_with(|prev| eq_fn(prev, &item_val))
@@ -56,14 +58,20 @@ where
             ));
         }
     }
-    let leftovers = old_map.into_values().flatten().collect();
+    let mut indexed_leftovers: Vec<IndexedForEntry<T, K, H::NodeId>> =
+        old_map.into_values().flatten().collect();
+    indexed_leftovers.sort_unstable_by_key(|(idx, _)| *idx);
+    let leftovers = indexed_leftovers
+        .into_iter()
+        .map(|(_, entry)| entry)
+        .collect();
     (next_entries, leftovers, sig_updates)
 }
 
 fn pop_hashed_entry<T: 'static, K: Eq + Hash, N>(
-    map: &mut HashMap<K, VecDeque<KeyedForEntry<T, K, N>>>,
+    map: &mut OldKeyedEntryMap<T, K, N>,
     key: &K,
-) -> Option<KeyedForEntry<T, K, N>> {
+) -> Option<IndexedForEntry<T, K, N>> {
     let queue = map.get_mut(key)?;
     let entry = queue.pop_front();
     if queue.is_empty() {

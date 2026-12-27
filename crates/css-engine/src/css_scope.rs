@@ -59,6 +59,26 @@ fn is_grouping_at_rule(at: &str) -> bool {
     )
 }
 
+fn rewrite_scope_prelude(prelude: &str, kebab_tag: &str) -> String {
+    let mut parser = Parser::new(prelude);
+    let mut out = String::with_capacity(prelude.len() + kebab_tag.len() * 2 + 16);
+    loop {
+        let before = parser.position();
+        let Ok(tok) = parser.next_including_whitespace_and_comments() else {
+            break;
+        };
+        if matches!(tok, Token::ParenthesisBlock) {
+            let inner = read_block_inner_slice(&mut parser).unwrap_or("");
+            out.push('(');
+            out.push_str(&selector::scope_selector_list(inner.trim(), kebab_tag));
+            out.push(')');
+        } else {
+            out.push_str(slice_between(&parser, before, parser.position()));
+        }
+    }
+    out
+}
+
 fn read_keyframes_name(parser: &mut Parser<'_>) -> Option<String> {
     loop {
         match parser.next() {
@@ -169,7 +189,11 @@ fn rewrite_at_rule(
                     out.push_str(body);
                     out.push('}');
                 } else if is_group {
-                    out.push_str(prelude);
+                    if at_name.eq_ignore_ascii_case("scope") {
+                        out.push_str(&rewrite_scope_prelude(prelude, kebab_tag));
+                    } else {
+                        out.push_str(prelude);
+                    }
                     out.push('{');
                     rewrite_stylesheet_block(body, kebab_tag, keyframes, out);
                     out.push('}');
@@ -292,8 +316,19 @@ enum DeclTok {
     Colon,
     Semicolon,
     Block,
+    FunctionBlock,
+    ParenBlock,
+    SquareBlock,
     Other,
     Eof,
+}
+
+fn copy_nested_block(parser: &mut Parser<'_>, open_slice: &str, close: char, out: &mut String) {
+    out.push_str(open_slice);
+    if let Some(inner) = read_block_inner_slice(parser) {
+        out.push_str(inner);
+        out.push(close);
+    }
 }
 
 fn rewrite_declaration_body(
@@ -317,6 +352,9 @@ fn rewrite_declaration_body(
             Ok(Token::Colon) => DeclTok::Colon,
             Ok(Token::Semicolon) => DeclTok::Semicolon,
             Ok(Token::CurlyBracketBlock) => DeclTok::Block,
+            Ok(Token::Function(_)) => DeclTok::FunctionBlock,
+            Ok(Token::ParenthesisBlock) => DeclTok::ParenBlock,
+            Ok(Token::SquareBracketBlock) => DeclTok::SquareBlock,
             Ok(_) => DeclTok::Other,
             Err(_) => DeclTok::Eof,
         };
@@ -350,6 +388,12 @@ fn rewrite_declaration_body(
                 let scoped = scoped_kf_name(&s, kebab_tag);
                 push_escaped_css_string(&scoped, out);
             }
+            DeclTok::FunctionBlock => {
+                let open = parser.slice_from(start);
+                copy_nested_block(&mut parser, open, ')', out);
+            }
+            DeclTok::ParenBlock => copy_nested_block(&mut parser, "(", ')', out),
+            DeclTok::SquareBlock => copy_nested_block(&mut parser, "[", ']', out),
             DeclTok::Block => {
                 let inner = read_block_inner_slice(&mut parser).unwrap_or("");
                 out.push('{');
@@ -397,6 +441,20 @@ mod tests {
         );
         assert!(out.contains("url(https://ex.com/a/*v1*/b.svg)"));
         assert!(out.contains("a[data-u=\"]x:y\"][data-c=\"ko-btn\"]"));
+    }
+
+    #[test]
+    fn preserves_trailing_and_nested_function_calls_with_keyframes() {
+        let css = "@keyframes p { to { opacity: 1; } } .x { color: var(--fg) } .y { transform: translateX(calc(10px + var(--dx))); }";
+        let out = scope_component_css(css, "c").unwrap();
+        assert!(
+            out.contains(".x[data-c=\"c\"] { color: var(--fg) }"),
+            "got: {out:?}"
+        );
+        assert!(
+            out.contains("transform: translateX(calc(10px + var(--dx)));"),
+            "got: {out:?}"
+        );
     }
 
     #[test]

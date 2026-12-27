@@ -47,7 +47,9 @@ impl CssEngine {
         };
         engine.register_ua_sheet(UA_SHARED_CSS, false);
         engine.register_ua_sheet(UA_UNSTYLED_CSS, true);
-        engine.rules.rebuild(&engine.atoms, engine.config.unstyled);
+        engine
+            .rules
+            .rebuild(&engine.atoms, engine.config.unstyled, engine.config);
         engine
     }
 
@@ -89,12 +91,25 @@ impl CssEngine {
     pub fn set_inline_style_if_changed(&mut self, node: CssNodeId, css: String) -> bool {
         if let Some(idx) = self.dom.resolve_live(node) {
             if self.dom.set_inline_css(idx, css) {
+                let style_atom = self.atoms.wk.style;
                 self.restyle.mark_mutation(
                     &mut self.dom,
                     &self.rules,
                     idx,
                     crate::restyle::MutationKind::InlineStyle,
                 );
+                let deps = &self.rules.selector_deps;
+                if deps.watches_attr(style_atom) || deps.has_deps.arg_deps.matches_attr(style_atom)
+                {
+                    self.restyle.mark_mutation(
+                        &mut self.dom,
+                        &self.rules,
+                        idx,
+                        crate::restyle::MutationKind::Attr {
+                            changed: &[style_atom],
+                        },
+                    );
+                }
                 return true;
             }
         }
@@ -134,7 +149,8 @@ impl CssEngine {
             is_unstyled_ua: false,
             parsed,
         });
-        self.rules.rebuild(&self.atoms, self.config.unstyled);
+        self.rules
+            .rebuild(&self.atoms, self.config.unstyled, self.config);
         self.restyle.invalidate_lowering_cache();
         self.restyle.all_dirty = true;
         handle
@@ -168,7 +184,8 @@ impl CssEngine {
             return false;
         };
         self.rules.sheets.remove(pos);
-        self.rules.rebuild(&self.atoms, self.config.unstyled);
+        self.rules
+            .rebuild(&self.atoms, self.config.unstyled, self.config);
         self.restyle.invalidate_lowering_cache();
         self.restyle.all_dirty = true;
         true
@@ -177,7 +194,7 @@ impl CssEngine {
     pub fn set_unstyled(&mut self, unstyled: bool) {
         if self.config.unstyled != unstyled {
             self.config.unstyled = unstyled;
-            self.rules.rebuild(&self.atoms, unstyled);
+            self.rules.rebuild(&self.atoms, unstyled, self.config);
             self.restyle.invalidate_lowering_cache();
             self.restyle.all_dirty = true;
         }
@@ -187,7 +204,8 @@ impl CssEngine {
         self.rules
             .sheets
             .retain(|s| s.origin == StyleSheetOrigin::UserAgent);
-        self.rules.rebuild(&self.atoms, self.config.unstyled);
+        self.rules
+            .rebuild(&self.atoms, self.config.unstyled, self.config);
         self.restyle.invalidate_lowering_cache();
         self.restyle.all_dirty = true;
     }
@@ -239,7 +257,8 @@ impl CssEngine {
     }
 
     fn finish_stylesheet_swap(&mut self, root_vars_only: bool) {
-        self.rules.rebuild(&self.atoms, self.config.unstyled);
+        self.rules
+            .rebuild(&self.atoms, self.config.unstyled, self.config);
         self.restyle.invalidate_lowering_cache();
         if root_vars_only {
             if let Some(root_idx) = self.dom.root_element {
@@ -248,5 +267,12 @@ impl CssEngine {
             }
         }
         self.restyle.all_dirty = true;
+    }
+}
+
+#[cfg(test)]
+impl CssEngine {
+    pub(crate) fn atom_str(&self, id: crate::atoms::AtomId) -> &str {
+        self.atoms.as_str(id)
     }
 }

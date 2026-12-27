@@ -6,7 +6,8 @@ use super::restyle_sync::flush_pending_restyle;
 use super::viewport_quarantine_geom::FALSE_TOKENS;
 use super::viewport_quarantine_geom::{
     collect_container_items, collect_eligible_scroll_containers, collect_protected_ancestors,
-    item_subtree_quarantinable, rects_close, resolve_container_view, should_item_sleep,
+    container_view_matches, container_view_snapshot, item_subtree_quarantinable, rects_close,
+    resolve_container_view, should_item_sleep, ContainerViewSnapshot,
 };
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_layout::{LayoutRect, QuarantineInvalidation};
@@ -40,6 +41,7 @@ pub(crate) struct AutoQuarantineState {
     cached_containers: Vec<(NodeId, Vec<NodeId>)>,
     last_scrolls: HashMap<NodeId, (f32, f32)>,
     last_container_rects: HashMap<NodeId, LayoutRect>,
+    last_container_views: HashMap<NodeId, ContainerViewSnapshot>,
     last_viewport: (f32, f32),
     last_focus: Option<u64>,
     last_ime_target: Option<NodeId>,
@@ -54,6 +56,7 @@ impl Default for AutoQuarantineState {
             cached_containers: Vec::new(),
             last_scrolls: HashMap::new(),
             last_container_rects: HashMap::new(),
+            last_container_views: HashMap::new(),
             last_viewport: (0.0, 0.0),
             last_focus: None,
             last_ime_target: None,
@@ -77,6 +80,7 @@ impl AutoQuarantineState {
         self.entries.remove(&id);
         self.last_scrolls.remove(&id);
         self.last_container_rects.remove(&id);
+        self.last_container_views.remove(&id);
         self.needs_rescan = true;
     }
 
@@ -85,6 +89,7 @@ impl AutoQuarantineState {
         self.cached_containers.clear();
         self.last_scrolls.clear();
         self.last_container_rects.clear();
+        self.last_container_views.clear();
         self.needs_rescan = true;
     }
 }
@@ -140,7 +145,7 @@ pub(crate) fn sync_auto_quarantine_for_viewport(
     if !inner.style.auto_quarantine().enabled || vw <= 0.0 || vh <= 0.0 {
         return false;
     }
-    if can_fast_skip_scan(inner, vw, vh) {
+    if !layout_ran && can_fast_skip_scan(inner, vw, vh) {
         return false;
     }
     if layout_ran {
@@ -208,13 +213,16 @@ fn can_fast_skip_scan(inner: &ViewTreeInner, vw: f32, vh: f32) -> bool {
             .scroll(cid)
             .is_some_and(|s| (s.scroll_x - sx).abs() < 0.05 && (s.scroll_y - sy).abs() < 0.05)
     });
+    let root_clip = LayoutRect {
+        x: 0.0,
+        y: 0.0,
+        width: vw,
+        height: vh,
+    };
     scrolls_ok
-        && aq.last_container_rects.iter().all(|(&cid, &prev)| {
-            inner.node(cid).is_some_and(|n| {
-                let cb =
-                    crate::view_tree::content_box::content_box_rect(n.world_rect, &n.style.layout);
-                rects_close(cb, prev)
-            })
+        && aq.last_container_views.iter().all(|(&cid, &prev)| {
+            container_view_snapshot(inner, cid, root_clip)
+                .is_some_and(|cur| container_view_matches(cur, prev))
         })
 }
 
@@ -267,20 +275,20 @@ fn record_scan_snapshot(inner: &mut ViewTreeInner, vw: f32, vh: f32) {
             )
         })
         .collect();
-    let rects: HashMap<NodeId, LayoutRect> = inner
+    let root_clip = LayoutRect {
+        x: 0.0,
+        y: 0.0,
+        width: vw,
+        height: vh,
+    };
+    let views: HashMap<NodeId, ContainerViewSnapshot> = inner
         .style
         .auto_quarantine()
         .cached_containers
         .iter()
-        .filter_map(|(cid, _)| {
-            inner.node(*cid).map(|n| {
-                (
-                    *cid,
-                    crate::view_tree::content_box::content_box_rect(n.world_rect, &n.style.layout),
-                )
-            })
-        })
+        .filter_map(|(cid, _)| container_view_snapshot(inner, *cid, root_clip).map(|v| (*cid, v)))
         .collect();
+    let rects: HashMap<NodeId, LayoutRect> = views.iter().map(|(&cid, v)| (cid, v.cb)).collect();
     let (focus, ime) = (
         inner.a11y_engine.focused_id(),
         inner.interaction.ime_target(),
@@ -288,6 +296,7 @@ fn record_scan_snapshot(inner: &mut ViewTreeInner, vw: f32, vh: f32) {
     let aq = inner.style.auto_quarantine_mut();
     aq.last_scrolls = scrolls;
     aq.last_container_rects = rects;
+    aq.last_container_views = views;
     aq.last_viewport = (vw, vh);
     aq.last_focus = focus;
     aq.last_ime_target = ime;
@@ -306,16 +315,31 @@ fn plan_quarantine_deltas(
     };
     let (mut to_wake, mut to_sleep) = (Vec::new(), Vec::new());
     for (cid, items) in &inner.style.auto_quarantine().cached_containers {
-        let (clip, scroll) = resolve_container_view(inner, *cid, root_clip);
+        let view = resolve_container_view(inner, *cid, root_clip);
         for &item_id in items {
             let Some(node) = inner.node(item_id) else {
                 continue;
             };
             let was_sleeping = node.is_quarantined();
-            let want_sleep = !protected.contains(&item_id)
+            let mut scrolled = node.world_rect;
+            scrolled.x -= view.scroll.0;
+            scrolled.y -= view.scroll.1;
+            let item_paint = inner.active_transition_paint(item_id, node.style.paint);
+            let item_has_3d = super::viewport_quarantine_geom::paint_uses_3d(&item_paint, scrolled);
+            let item_aff = view.affine
+                * item_paint.effective_affine_for_rect(
+                    scrolled.x,
+                    scrolled.y,
+                    scrolled.width,
+                    scrolled.height,
+                );
+            let screen_rect = crate::view_tree::hit_test::transform_rect_aabb(item_aff, scrolled);
+            let want_sleep = !view.has_3d
+                && !item_has_3d
+                && !protected.contains(&item_id)
                 && !node.has_fixed_or_top_layer_descendant()
                 && !inner.style.content_visibility().contains(item_id)
-                && should_item_sleep(node.world_rect, scroll, clip, was_sleeping);
+                && should_item_sleep(screen_rect, (0.0, 0.0), view.clip, was_sleeping);
             if was_sleeping && !want_sleep {
                 to_wake.push(item_id);
             } else if !was_sleeping && want_sleep {
@@ -342,7 +366,13 @@ fn apply_quarantine_deltas(
         flush_pending_restyle(inner);
     }
     let (vw, vh) = inner.style.last_viewport();
-    outcome.need_relayout || inner.layout_engine.needs_layout(vw, vh)
+    let need_relayout = outcome.need_relayout || inner.layout_engine.needs_layout(vw, vh);
+    if !need_relayout && !to_wake.is_empty() {
+        for root_id in inner.dom.roots().to_vec() {
+            crate::view_tree::hit_test::update_world_rects_recursive(inner, root_id, 0.0, 0.0);
+        }
+    }
+    need_relayout
 }
 
 fn sleep_single_node(inner: &mut ViewTreeInner, id: NodeId, scroll_container: NodeId) {

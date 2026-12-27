@@ -16,17 +16,34 @@ pub(super) fn parse_relative_complex_for_nesting<'i>(
 ) -> Result<ComplexSelector, ()> {
     let leading = parse_optional_combinator(parser);
     let mut complex = parse_complex_selector(parser, atoms, true)?;
+    let filtered_parent = SelectorList(
+        parent
+            .0
+            .iter()
+            .filter(|s| s.pseudo_element.is_none())
+            .cloned()
+            .collect(),
+    );
+    if filtered_parent.0.is_empty() {
+        return Err(());
+    }
     let has_amp = complex.components.iter().any(|c| c.has_nesting_amp);
     if has_amp {
         for comp in &mut complex.components {
             if comp.has_nesting_amp {
                 comp.has_nesting_amp = false;
-                comp.pseudos.push(PseudoClass::Is(parent.clone()));
+                comp.pseudos.push(PseudoClass::Is(filtered_parent.clone()));
             }
+        }
+        if let Some(comb) = leading {
+            let mut parent_comp = CompoundSelector::default();
+            parent_comp.pseudos.push(PseudoClass::Is(filtered_parent));
+            complex.components.insert(0, parent_comp);
+            complex.combinators.insert(0, comb);
         }
     } else {
         let mut parent_comp = CompoundSelector::default();
-        parent_comp.pseudos.push(PseudoClass::Is(parent.clone()));
+        parent_comp.pseudos.push(PseudoClass::Is(filtered_parent));
         complex.components.insert(0, parent_comp);
         complex
             .combinators
@@ -63,7 +80,7 @@ pub(crate) fn parse_complex_selector<'i>(
     components.push(first);
 
     while let Some(comb) = parse_next_combinator(parser)? {
-        if pseudo_element.is_some() || pseudo_never_matches {
+        if pseudo_element.is_some() {
             return Err(());
         }
         let (next_comp, pe, nm) = parse_compound_selector(parser, atoms, allow_amp)?;
@@ -124,6 +141,7 @@ fn parse_compound_selector<'i>(
 ) -> Result<(CompoundSelector, Option<PseudoElementKind>, bool), ()> {
     let mut comp = CompoundSelector::default();
     let mut pseudo_el = None;
+    let mut has_pseudo_el = false;
     let mut never_matches = false;
 
     skip_leading_whitespace(parser);
@@ -137,6 +155,9 @@ fn parse_compound_selector<'i>(
         let state = parser.state();
         match parser.next_including_whitespace() {
             Ok(Token::IDHash(id)) => {
+                if has_pseudo_el {
+                    return Err(());
+                }
                 let atom = atoms.intern(id);
                 comp.id_count = comp.id_count.saturating_add(1);
                 if let Some(existing) = comp.id {
@@ -147,25 +168,41 @@ fn parse_compound_selector<'i>(
                     comp.id = Some(atom);
                 }
             }
-            Ok(Token::Delim('.')) => comp.classes.push(parse_ident_after_dot(parser, atoms)?),
+            Ok(Token::Delim('.')) => {
+                if has_pseudo_el {
+                    return Err(());
+                }
+                comp.classes.push(parse_ident_after_dot(parser, atoms)?);
+            }
             Ok(Token::SquareBracketBlock) => {
+                if has_pseudo_el {
+                    return Err(());
+                }
                 let Ok(attr) = parser.parse_nested_block(|p| parse_attr_selector(p, atoms)) else {
                     return Err(());
                 };
                 comp.attrs.push(attr);
             }
             Ok(Token::Colon) => {
+                if has_pseudo_el {
+                    return Err(());
+                }
                 if !handle_colon_token(
                     parser,
                     atoms,
                     &mut comp,
-                    &mut pseudo_el,
+                    (&mut pseudo_el, &mut has_pseudo_el),
                     &mut never_matches,
                 )? {
                     return Err(());
                 }
             }
-            Ok(Token::Delim('&')) if allow_amp => comp.has_nesting_amp = true,
+            Ok(Token::Delim('&')) if allow_amp => {
+                if has_pseudo_el {
+                    return Err(());
+                }
+                comp.has_nesting_amp = true;
+            }
             Ok(Token::WhiteSpace(_) | Token::Delim('>' | '+' | '~') | Token::Comma) | Err(_) => {
                 parser.reset(&state);
                 break;
@@ -234,21 +271,22 @@ fn handle_colon_token<'i>(
     parser: &mut Parser<'i>,
     atoms: &mut AtomPool,
     comp: &mut CompoundSelector,
-    pseudo_el: &mut Option<PseudoElementKind>,
+    (pseudo_el, has_pseudo_el): (&mut Option<PseudoElementKind>, &mut bool),
     never_matches: &mut bool,
 ) -> Result<bool, ()> {
     let state = parser.state();
     if matches!(parser.next_including_whitespace(), Ok(Token::Colon)) {
-        if pseudo_el.is_some() || *never_matches {
+        if *has_pseudo_el {
             return Ok(false);
         }
         let (kind, nm) = parse_pseudo_element(parser)?;
+        *has_pseudo_el = true;
         *pseudo_el = kind;
         *never_matches |= nm;
         return Ok(true);
     }
     parser.reset(&state);
-    let pc = parse_pseudo_class(parser, atoms, pseudo_el, never_matches)?;
+    let pc = parse_pseudo_class(parser, atoms, (pseudo_el, has_pseudo_el), never_matches)?;
     if let Some(p) = pc {
         comp.pseudos.push(p);
     }

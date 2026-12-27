@@ -9,6 +9,57 @@ use crate::line_layout::{LineLayoutConfig, ShapedRunsOutput};
 use crate::TextLineMetrics;
 use krui_style::{FontFamilyStack, TextAlign, TextDirection};
 
+pub(super) fn is_trailing_nl_needed(
+    buffer: &cosmic_text::Buffer,
+    line_offsets: &[usize],
+    text: &str,
+    max_lines: usize,
+    runs_count: usize,
+) -> bool {
+    let last_at_end = buffer
+        .layout_runs()
+        .take(max_lines)
+        .last()
+        .is_some_and(|r| line_offsets.get(r.line_i).copied().unwrap_or(0) >= text.len());
+    text.ends_with('\n') && runs_count < max_lines && !last_at_end
+}
+
+pub(super) fn merge_run_face_meta(
+    ctx: &mut FontContext,
+    strut: &crate::font_metrics::CachedFaceMeta,
+    run: &cosmic_text::LayoutRun<'_>,
+) -> crate::font_metrics::CachedFaceMeta {
+    let mut out = strut.clone();
+    for g in run.glyphs.iter() {
+        let gm = ctx.ensure_face_meta(g.font_id);
+        out.ascent_em = out.ascent_em.max(gm.ascent_em);
+        out.descent_em = out.descent_em.max(gm.descent_em);
+        out.line_gap_em = out.line_gap_em.max(gm.line_gap_em);
+    }
+    out
+}
+
+pub(super) fn paragraph_base_is_rtl(text: &str, direction: TextDirection) -> bool {
+    match direction {
+        TextDirection::Rtl => true,
+        TextDirection::Ltr => false,
+        TextDirection::Auto => unicode_bidi::BidiInfo::new(text, None)
+            .paragraphs
+            .first()
+            .is_some_and(|p| p.level.is_rtl()),
+    }
+}
+
+pub(crate) fn detect_has_rtl(sanitized_text: &str, direction: TextDirection) -> bool {
+    let default_level = match direction {
+        TextDirection::Auto => None,
+        TextDirection::Ltr => Some(unicode_bidi::Level::ltr()),
+        TextDirection::Rtl => Some(unicode_bidi::Level::rtl()),
+    };
+    direction == TextDirection::Rtl
+        || unicode_bidi::BidiInfo::new(sanitized_text, default_level).has_rtl()
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct RunSpanMeta {
     pub(super) line_idx: usize,
@@ -29,7 +80,7 @@ pub(super) fn rasterize_single_cosmic_run(
     run: &cosmic_text::LayoutRun<'_>,
     visited: &mut [u8],
     out: &mut ShapedRunsOutput,
-) {
+) -> (f32, Vec<(f32, f32)>) {
     let PreparedShapingInput {
         spans,
         text,
@@ -47,7 +98,15 @@ pub(super) fn rasterize_single_cosmic_run(
     } = meta;
     let baseline_y = line_top + lbox.baseline_offset;
     let varied_advances = collect_varied_glyph_boxes(ctx, spans, run, cfg);
+    let line_origin_x = compute_line_origin_x(&varied_advances.0);
+    let mut glyph_advances = if rasterize_glyphs {
+        Vec::with_capacity(run.glyphs.len())
+    } else {
+        Vec::new()
+    };
     let line_w = (run.line_w + varied_advances.1).max(0.0);
+    // [Domain Why]: `measured_width` records pre-ellipsis intrinsic width to match
+    // `measure_styled_text` parity; post-ellipsis line width lives in `lines[i].line_width`.
     out.measured_width = out.measured_width.max(line_w);
     out.measured_height = out.measured_height.max(line_top + lbox.line_height);
     let (mut sc, mut ec) = (char_count, 0_usize);
@@ -74,7 +133,9 @@ pub(super) fn rasterize_single_cosmic_run(
                 cs: cs as u32,
                 ce: ce as u32,
             };
-            push_run_glyph(ctx, input, meta, g, range, out);
+            if push_run_glyph(ctx, input, meta, g, range, out) {
+                glyph_advances.push((adj_x, adj_x + adj_w));
+            }
         }
     }
     if sc > ec {
@@ -99,6 +160,20 @@ pub(super) fn rasterize_single_cosmic_run(
         start_char: sc,
         end_char: ec,
     });
+    (line_origin_x, glyph_advances)
+}
+
+fn compute_line_origin_x(boxes: &[(f32, f32)]) -> f32 {
+    let raw = boxes
+        .iter()
+        .map(|&(ax, _)| ax)
+        .filter(|x| x.is_finite())
+        .fold(f32::INFINITY, f32::min);
+    if raw.is_finite() {
+        raw
+    } else {
+        0.0
+    }
 }
 
 fn push_run_glyph(
@@ -108,7 +183,7 @@ fn push_run_glyph(
     g: &cosmic_text::LayoutGlyph,
     range: CosmicGlyphRange,
     out: &mut ShapedRunsOutput,
-) {
+) -> bool {
     let span_fam = input
         .spans
         .get(g.metadata)
@@ -125,7 +200,9 @@ fn push_run_glyph(
     if let Some(rg) = rasterize_single_cosmic_glyph(ctx, input.text, g, range, style, meta.deferred)
     {
         out.glyphs.push(rg);
+        return true;
     }
+    false
 }
 
 fn collect_varied_glyph_boxes(
@@ -136,15 +213,27 @@ fn collect_varied_glyph_boxes(
 ) -> (Vec<(f32, f32)>, f32) {
     let mut raw = Vec::with_capacity(run.glyphs.len());
     let mut shift = 0.0_f32;
+    let mut cached_key: Option<(cosmic_text::fontdb::ID, usize, u32)> = None;
+    let mut cached_active = Vec::new();
+    let mut cached_font: Option<std::sync::Arc<cosmic_text::Font>> = None;
     for g in run.glyphs.iter() {
-        let (w, vars) = span_weight_and_vars(spans, g.metadata);
-        let meta = ctx.ensure_face_meta(g.font_id);
-        let active = resolve_active_fvar_settings(&meta, g.font_size, w, vars);
+        let key = (g.font_id, g.metadata, g.font_size.to_bits());
+        if cached_key != Some(key) {
+            let (w, vars) = span_weight_and_vars(spans, g.metadata);
+            let meta = ctx.ensure_face_meta(g.font_id);
+            cached_active = resolve_active_fvar_settings(&meta, g.font_size, w, vars);
+            cached_font = if !cached_active.is_empty() {
+                ctx.font_system.get_font(g.font_id)
+            } else {
+                None
+            };
+            cached_key = Some(key);
+        }
         let mut gw = g.w;
-        if !active.is_empty() && !g.level.is_rtl() {
-            if let Some(font) = ctx.font_system.get_font(g.font_id) {
+        if !cached_active.is_empty() && !g.level.is_rtl() {
+            if let Some(ref font) = cached_font {
                 if let Some(new_adv) =
-                    varied_glyph_advance_px(&font, g.glyph_id, g.font_size, &active)
+                    varied_glyph_advance_px(font, g.glyph_id, g.font_size, &cached_active)
                 {
                     gw = new_adv;
                 }
@@ -154,7 +243,7 @@ fn collect_varied_glyph_boxes(
         raw.push((g.x + shift, gw));
         shift += gw - g.w;
     }
-    if cfg.max_width.is_some() && shift.abs() > 1e-3 {
+    if (cfg.max_width.is_some() || cfg.clamp_width.is_some()) && shift.abs() > 1e-3 {
         let align_fix = match cfg.align {
             TextAlign::Center => -0.5 * shift,
             TextAlign::Right => -shift,

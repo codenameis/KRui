@@ -29,11 +29,10 @@ pub fn step_analytical_spring(
     if !k.is_finite() || k <= 1e-6 {
         return (target, 0.0);
     }
-    let c = if damping.is_finite() {
-        (damping as f64).max(0.0)
-    } else {
-        0.0
-    };
+    if !damping.is_finite() || !stiffness.is_finite() {
+        return (target, 0.0);
+    }
+    let c = (damping as f64).max(0.0);
     let t = dt as f64;
     let x0 = (pos as f64) - (target as f64);
     let v0 = vel as f64;
@@ -46,14 +45,19 @@ pub fn step_analytical_spring(
     let zeta = c / (2.0 * omega0);
     let (x_next, v_next) = eval_oscillator_regime(x0, v0, omega0, zeta, t);
 
-    if !x_next.is_finite()
-        || !v_next.is_finite()
+    if !x_next.is_finite() || !v_next.is_finite() {
+        return (target, 0.0);
+    }
+    let next_pos = ((target as f64) + x_next) as f32;
+    let next_vel = v_next as f32;
+    if !next_pos.is_finite()
+        || !next_vel.is_finite()
         || (x_next.abs() < SPRING_SETTLE_EPSILON as f64
             && v_next.abs() < SPRING_SETTLE_EPSILON as f64)
     {
         (target, 0.0)
     } else {
-        (((target as f64) + x_next) as f32, v_next as f32)
+        (next_pos, next_vel)
     }
 }
 
@@ -102,5 +106,21 @@ fn eval_oscillator_regime(x0: f64, v0: f64, omega0: f64, zeta: f64, t: f64) -> (
             (r2 * t).exp()
         };
         (c1 * e1 + c2 * e2, c1 * r1 * e1 + c2 * r2 * e2)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn analytical_spring_guards_post_cast_f32_overflow() {
+        let (p1, v1) = step_analytical_spring(0.0, 0.0, 1e25, f32::MAX, 0.0, 0.001);
+        assert!(p1.is_finite() && v1.is_finite());
+        assert_eq!((p1, v1), (1e25, 0.0));
+
+        let (p2, v2) = step_analytical_spring(-f32::MAX, 0.0, f32::MAX, 100.0, 0.0, 0.314);
+        assert!(p2.is_finite() && v2.is_finite());
+        assert_eq!((p2, v2), (f32::MAX, 0.0));
     }
 }

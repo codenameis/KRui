@@ -125,7 +125,19 @@ impl SvgVectorTemplate {
     /// Materializes `self` into scaled [`CanvasCommand`]s for `rect` and `current_color`.
     pub fn to_canvas_commands(&self, rect: LayoutRect, current_color: Color) -> Vec<CanvasCommand> {
         let [vb_x, vb_y, vb_w, vb_h] = self.view_box;
-        if vb_w <= 0.0 || vb_h <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 {
+        if !(vb_x.is_finite()
+            && vb_y.is_finite()
+            && vb_w.is_finite()
+            && vb_h.is_finite()
+            && rect.x.is_finite()
+            && rect.y.is_finite()
+            && rect.width.is_finite()
+            && rect.height.is_finite()
+            && vb_w > 0.0
+            && vb_h > 0.0
+            && rect.width > 0.0
+            && rect.height > 0.0)
+        {
             return Vec::new();
         }
         let scale = (rect.width / vb_w).min(rect.height / vb_h);
@@ -218,6 +230,9 @@ fn emit_scaled_svg_primitive(ctx: &mut CanvasContext2D, op: &SvgVectorOp, tf: Sv
             line_width,
             color,
         } => {
+            if !(*line_width > 0.0 && line_width.is_finite()) {
+                return;
+            }
             ctx.stroke_rect(
                 krui_style::LayoutRect {
                     x: x * tf.scale + tf.ox,
@@ -246,13 +261,18 @@ fn emit_scaled_svg_primitive(ctx: &mut CanvasContext2D, op: &SvgVectorOp, tf: Sv
             radius,
             line_width,
             color,
-        } => ctx.stroke_circle(
-            cx * tf.scale + tf.ox,
-            cy * tf.scale + tf.oy,
-            radius * tf.scale,
-            (line_width * tf.scale).max(0.05),
-            color.resolve(tf.current_color),
-        ),
+        } => {
+            if !(*line_width > 0.0 && line_width.is_finite()) {
+                return;
+            }
+            ctx.stroke_circle(
+                cx * tf.scale + tf.ox,
+                cy * tf.scale + tf.oy,
+                radius * tf.scale,
+                (line_width * tf.scale).max(0.05),
+                color.resolve(tf.current_color),
+            );
+        }
         SvgVectorOp::FillPath { .. } | SvgVectorOp::StrokePath { .. } => {}
     }
 }
@@ -275,6 +295,9 @@ fn emit_stroke_path(
     stroke: SvgStrokeSpec,
     tf: SvgTransform,
 ) {
+    if !(stroke.line_width.is_finite() && stroke.line_width > 0.0) {
+        return;
+    }
     ctx.set_line_cap(stroke.line_cap);
     ctx.set_line_join(stroke.line_join);
     replay_scaled_path(ctx, segments, tf.scale, tf.ox, tf.oy);
@@ -337,7 +360,17 @@ pub fn compute_object_fit_placement(
     src_h: f32,
     fit: ObjectFit,
 ) -> (LayoutRect, [f32; 4]) {
-    if box_rect.width <= 0.0 || box_rect.height <= 0.0 || src_w <= 0.0 || src_h <= 0.0 {
+    if !(box_rect.x.is_finite()
+        && box_rect.y.is_finite()
+        && box_rect.width.is_finite()
+        && box_rect.height.is_finite()
+        && src_w.is_finite()
+        && src_h.is_finite()
+        && box_rect.width > 0.0
+        && box_rect.height > 0.0
+        && src_w > 0.0
+        && src_h > 0.0)
+    {
         return (box_rect, [0.0, 0.0, 1.0, 1.0]);
     }
     match fit {

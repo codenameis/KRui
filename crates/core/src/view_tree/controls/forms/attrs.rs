@@ -38,7 +38,7 @@ impl ViewTree {
                 t.set_required(node_id, req);
             }
         });
-        self.inner.borrow_mut().push_effect(node_id, effect);
+        self.attach_effect(node_id, effect);
     }
 
     /// Configures `<button type="button|submit|reset">` behavior on `node_id`.
@@ -168,7 +168,7 @@ impl ViewTree {
                 t.set_select_options(node_id, opts);
             }
         });
-        self.inner.borrow_mut().push_effect(node_id, effect);
+        self.attach_effect(node_id, effect);
     }
 
     /// Returns the human-readable `<option>` label for the currently selected value of a `<select>` node.
@@ -200,10 +200,8 @@ impl ViewTree {
         let mut inner = self.inner.borrow_mut();
         let clean = sanitize_untrusted_text(title);
         if inner.node(node_id).is_some() {
-            if !inner.dom.sparse().aria_labels.contains_key(&node_id) && !clean.is_empty() {
-                inner.dom.set_aria_label(node_id, clean.clone());
-            }
             inner.ensure_control(node_id).title = Some(clean);
+            inner.dirty.mark_a11y_dirty();
         }
     }
 
@@ -231,6 +229,6 @@ impl ViewTree {
                 t.set_title(node_id, &text);
             }
         });
-        self.inner.borrow_mut().push_effect(node_id, effect);
+        self.attach_effect(node_id, effect);
     }
 }

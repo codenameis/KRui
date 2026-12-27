@@ -1,7 +1,7 @@
 //! Chrome Layer tooltip formatting, docked summary builder, legend items, and edge-flip layout.
 
 use crate::data::{ChartDataset, SeriesData};
-use crate::hit_test::nearest_sorted_index;
+use crate::hit_test::nearest_index_ordered;
 use crate::ids::{ScaleKind, StrokeColor, VisibilityMode};
 use crate::pane::ChartSpec;
 use crate::scale::format_tick_value;
@@ -168,24 +168,24 @@ fn format_x_title(spec: &ChartSpec, dataset: &ChartDataset, hit: &HoverHit) -> S
         }
     }
     if let Some(SeriesData::Radar(rad)) = dataset.get(hit.series) {
-        if let Some(ax_name) = rad.axes.get(hit.index) {
+        if let Some(ax_name) = rad.axes().get(hit.index) {
             return ax_name.clone();
         }
     }
     if let Some(SeriesData::Heatmap(grid)) = dataset.get(hit.series) {
-        let cols = grid.cols.max(1);
+        let cols = grid.cols().max(1);
         let r = hit.index / cols;
         let c = hit.index % cols;
         let col_lbl = spec
             .x_categories
             .get(c)
-            .or_else(|| grid.x_labels.get(c))
+            .or_else(|| grid.x_labels().get(c))
             .cloned()
             .unwrap_or_else(|| format!("C{c}"));
         let row_lbl = spec
             .y_categories
             .get(r)
-            .or_else(|| grid.y_labels.get(r))
+            .or_else(|| grid.y_labels().get(r))
             .cloned()
             .unwrap_or_else(|| format!("R{r}"));
         return format!("{col_lbl} · {row_lbl}");
@@ -211,7 +211,7 @@ fn format_series_hover(
     let base_col = resolve_series_legend_color(spec, theme);
     match data {
         SeriesData::Xy(c) => {
-            let idx = nearest_sorted_index(c.x(), hit.x_value)?;
+            let idx = nearest_index_ordered(c.x(), c.is_x_sorted_finite(), hit.x_value)?;
             let y = c.y().get(idx).copied()?;
             let s = if y.is_finite() {
                 format_scalar_compact(y)
@@ -221,7 +221,7 @@ fn format_series_hover(
             Some((s, base_col))
         }
         SeriesData::Ohlc(o) => {
-            let idx = nearest_sorted_index(o.time(), hit.x_value)?;
+            let idx = nearest_index_ordered(o.time(), o.is_time_sorted_finite(), hit.x_value)?;
             if matches!(spec.style, SeriesStyle::Bar(_)) {
                 return Some((
                     format_scalar_compact(o.volume().get(idx).copied()?),
@@ -251,7 +251,7 @@ fn format_series_hover(
             ))
         }
         SeriesData::Band(b) => {
-            let idx = nearest_sorted_index(b.x(), hit.x_value)?;
+            let idx = nearest_index_ordered(b.x(), b.is_x_sorted_finite(), hit.x_value)?;
             Some((
                 format!(
                     "{}..{}",
@@ -261,30 +261,41 @@ fn format_series_hover(
                 base_col,
             ))
         }
-        SeriesData::Heatmap(g) => {
-            let v = g.values.get(hit.index).copied()?;
+        SeriesData::Heatmap(g) if spec.id == hit.series => {
+            let v = g.values().get(hit.index).copied()?;
             Some((format_scalar_compact(v), base_col))
         }
         SeriesData::Pie(slices) if spec.id == hit.series => {
-            let sl = slices.get(hit.index)?;
-            let total: f64 = slices.iter().map(|p| p.value.max(0.0)).sum();
-            let pct = if total > 1e-9 {
-                sl.value / total * 100.0
-            } else {
-                0.0
-            };
-            let col = sl.color.unwrap_or_else(|| theme.series_color(hit.index));
-            Some((
-                format!("{} ({pct:.1}%)", format_scalar_compact(sl.value)),
-                col,
-            ))
+            format_pie_hover(slices, hit.index, theme)
         }
-        SeriesData::Radar(r) => {
-            let v = r.values.get(hit.index).copied()?;
+        SeriesData::Radar(r) if spec.id == hit.series => {
+            let v = r.values().get(hit.index).copied()?;
             Some((format_scalar_compact(v), base_col))
         }
         _ => None,
     }
+}
+
+fn format_pie_hover(
+    slices: &[crate::data::PieSlice],
+    index: usize,
+    theme: &ChartTheme,
+) -> Option<(String, Color)> {
+    let sl = slices.get(index)?;
+    let total: f64 = slices
+        .iter()
+        .map(crate::data::PieSlice::finite_positive_value)
+        .sum();
+    let pct = if total.is_finite() && total > 1e-9 {
+        sl.finite_positive_value() / total * 100.0
+    } else {
+        0.0
+    };
+    let col = sl.color.unwrap_or_else(|| theme.series_color(index));
+    Some((
+        format!("{} ({pct:.1}%)", format_scalar_compact(sl.value)),
+        col,
+    ))
 }
 
 /// Estimates floating tooltip card dimensions `(width, height)` to prevent right/bottom clipping.

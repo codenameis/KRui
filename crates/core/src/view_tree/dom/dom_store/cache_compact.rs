@@ -1,4 +1,4 @@
-use super::super::dom_components::NodeFlags;
+use super::super::node::NodeFlags;
 use super::DomStore;
 use crate::view_tree::paint_scene::dirty_tracker::StackingCounterDelta;
 use crate::view_tree::NodeId;

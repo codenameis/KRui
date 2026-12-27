@@ -100,7 +100,7 @@ pub(super) fn step_layer_op_skia(
 
 fn overflow_layer_entry(inline_opacity: &mut f32, opacity: f32) -> SkiaLayerEntry {
     let prev_op = *inline_opacity;
-    *inline_opacity = (prev_op * opacity.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    *inline_opacity = crate::radii::clamp01_finite(prev_op * crate::radii::clamp01_finite(opacity));
     SkiaLayerEntry::Overflow(prev_op)
 }
 

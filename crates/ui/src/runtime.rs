@@ -19,6 +19,16 @@ pub struct TurnFlushOutcome {
     pub passes_executed: u8,
 }
 
+/// Policy controlling whether `reconcile` runs when child `Emit<T>` draining hits its pass cap.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NonQuiescentCommitPolicy {
+    /// Skip reconciling partial non-quiescent state and report failure.
+    #[default]
+    SkipReconcile,
+    /// Commit whatever work completed before clearing residual pending emits.
+    CommitPartial,
+}
+
 /// Error returned when child `Emit<T>` cascades fail to settle within `MAX_EMIT_DRAIN_PASSES`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TurnFlushError {
@@ -41,6 +51,7 @@ struct MountedTree<V: ComponentInstance<Ctx>, Ctx> {
     root: V,
     state: V::MountState,
     emit_cap_hit: bool,
+    pending_reconcile_from_cap: bool,
     emit_cap_overflow_count: u64,
 }
 
@@ -56,6 +67,8 @@ where
     runtime: RuntimeHandle,
     events: Rc<RefCell<Vec<DispatchedEvent>>>,
     mounted: Option<MountedTree<V, Ctx>>,
+    non_quiescent_policy: NonQuiescentCommitPolicy,
+    last_flush_error: Option<TurnFlushError>,
     _ctx: std::marker::PhantomData<fn(&Ctx)>,
 }
 
@@ -67,8 +80,23 @@ impl<V: ComponentInstance<Ctx>, Ctx> UiTurnDriver<V, Ctx> {
             runtime,
             events: Rc::new(RefCell::new(Vec::new())),
             mounted: None,
+            non_quiescent_policy: NonQuiescentCommitPolicy::SkipReconcile,
+            last_flush_error: None,
             _ctx: std::marker::PhantomData,
         }
+    }
+
+    /// Configures whether partial state is reconciled when `Emit<T>` draining hits its pass cap.
+    #[must_use]
+    pub const fn with_non_quiescent_policy(mut self, policy: NonQuiescentCommitPolicy) -> Self {
+        self.non_quiescent_policy = policy;
+        self
+    }
+
+    /// Returns the error from the most recent flush, if any.
+    #[must_use]
+    pub const fn last_flush_error(&self) -> Option<TurnFlushError> {
+        self.last_flush_error
     }
 
     /// Mounts the root component once into a `krui_core::ViewTree` and performs initial reconcile.
@@ -91,6 +119,7 @@ impl<V: ComponentInstance<Ctx>, Ctx> UiTurnDriver<V, Ctx> {
             root,
             state,
             emit_cap_hit: false,
+            pending_reconcile_from_cap: false,
             emit_cap_overflow_count: 0,
         });
     }
@@ -160,7 +189,7 @@ impl<V: ComponentInstance<Ctx>, Ctx> UiTurnDriver<V, Ctx> {
     ) -> bool {
         match self.try_flush_turn_with_bridge(bridge, ctx) {
             Ok(outcome) => outcome.did_work,
-            Err(_) => true,
+            Err(_) => self.non_quiescent_policy == NonQuiescentCommitPolicy::CommitPartial,
         }
     }
 
@@ -171,6 +200,7 @@ impl<V: ComponentInstance<Ctx>, Ctx> UiTurnDriver<V, Ctx> {
         bridge: &mut dyn RetainedTreeBridge,
         ctx: &Ctx,
     ) -> Result<TurnFlushOutcome, TurnFlushError> {
+        self.last_flush_error = None;
         let Some(mounted) = self.mounted.as_mut() else {
             return Ok(TurnFlushOutcome {
                 did_work: false,
@@ -189,43 +219,43 @@ impl<V: ComponentInstance<Ctx>, Ctx> UiTurnDriver<V, Ctx> {
         let mut passes_executed = 0_u8;
         for _ in 0..MAX_EMIT_DRAIN_PASSES {
             passes_executed = passes_executed.saturating_add(1);
-            let mut pass_work = false;
-            for job in self.runtime.drain_completed_jobs() {
-                let consumed = mounted
-                    .root
-                    .apply_completed_job(&mut mounted.state, job)
-                    .is_none();
-                pass_work |= consumed;
-            }
-            if mounted.root.drain_child_emits(&mut mounted.state) {
-                pass_work = true;
-            }
-            if !pass_work {
+            if !drain_one_pass(mounted, &self.runtime) {
                 quiescent = true;
                 break;
             }
             did_work = true;
+        }
+        if !quiescent {
+            quiescent = !drain_one_pass(mounted, &self.runtime);
         }
         mounted.emit_cap_hit = !quiescent;
         if !quiescent {
             mounted.emit_cap_overflow_count = mounted.emit_cap_overflow_count.saturating_add(1);
             mounted.root.clear_pending_emits(&mut mounted.state);
         }
-
-        if did_work {
+        let repair_pending = quiescent && std::mem::take(&mut mounted.pending_reconcile_from_cap);
+        let did_any_work = did_work || repair_pending;
+        let should_reconcile = did_any_work
+            && (quiescent || self.non_quiescent_policy == NonQuiescentCommitPolicy::CommitPartial);
+        if should_reconcile {
             mounted
                 .root
                 .reconcile(&mut mounted.state, bridge, ctx, &self.runtime);
         }
         if quiescent {
             Ok(TurnFlushOutcome {
-                did_work,
+                did_work: did_any_work,
                 passes_executed,
             })
         } else {
-            Err(TurnFlushError::EmitPassCapExceeded {
+            if self.non_quiescent_policy == NonQuiescentCommitPolicy::SkipReconcile && did_work {
+                mounted.pending_reconcile_from_cap = true;
+            }
+            let err = TurnFlushError::EmitPassCapExceeded {
                 max_passes: MAX_EMIT_DRAIN_PASSES,
-            })
+            };
+            self.last_flush_error = Some(err);
+            Err(err)
         }
     }
 
@@ -287,6 +317,24 @@ impl<V: ComponentInstance<Ctx>, Ctx> UiTurnDriver<V, Ctx> {
     pub const fn runtime(&self) -> &RuntimeHandle {
         &self.runtime
     }
+}
+
+fn drain_one_pass<V: ComponentInstance<Ctx>, Ctx>(
+    mounted: &mut MountedTree<V, Ctx>,
+    runtime: &RuntimeHandle,
+) -> bool {
+    let mut pass_work = false;
+    for job in runtime.drain_completed_jobs() {
+        let consumed = mounted
+            .root
+            .apply_completed_job(&mut mounted.state, job)
+            .is_none();
+        pass_work |= consumed;
+    }
+    if mounted.root.drain_child_emits(&mut mounted.state) {
+        pass_work = true;
+    }
+    pass_work
 }
 
 #[cfg(all(test, feature = "native-engine"))]
@@ -386,7 +434,124 @@ mod tests {
             }
         );
         assert!(driver.last_flush_hit_emit_cap());
+        assert_eq!(driver.last_flush_error(), Some(err));
         assert_eq!(driver.emit_cap_overflow_count(), 1);
         assert_eq!(driver.mounted.as_ref().expect("mounted").root.cleared, 1);
+        assert!(!driver.flush_turn(&mut tree, &()));
+    }
+
+    struct CountdownComponent {
+        remaining: usize,
+        reconciles: u32,
+    }
+
+    impl ComponentInstance<()> for CountdownComponent {
+        type MountState = BridgeNodeId;
+
+        fn create(_ctx: &(), _owner_id: ComponentId, _runtime: &RuntimeHandle) -> Self {
+            Self {
+                remaining: 0,
+                reconciles: 0,
+            }
+        }
+        fn mount(
+            &mut self,
+            _owner_id: ComponentId,
+            tree: &mut dyn RetainedTreeBridge,
+            parent: Option<BridgeNodeId>,
+            _ctx: &(),
+            _runtime: &RuntimeHandle,
+        ) -> Self::MountState {
+            tree.create_element(parent, "div")
+        }
+        fn root_node(state: &Self::MountState) -> BridgeNodeId {
+            *state
+        }
+        fn set_external_classes(
+            &mut self,
+            _state: &mut Self::MountState,
+            _classes: &[&str],
+            _tree: &mut dyn RetainedTreeBridge,
+        ) {
+        }
+        fn dispatch_event(
+            &mut self,
+            _state: &mut Self::MountState,
+            _event: &DispatchedEvent,
+            _ctx: &(),
+            _runtime: &RuntimeHandle,
+        ) -> bool {
+            false
+        }
+        fn apply_completed_job(
+            &mut self,
+            _state: &mut Self::MountState,
+            job: CompletedJob,
+        ) -> Option<CompletedJob> {
+            Some(job)
+        }
+        fn drain_child_emits(&mut self, _state: &mut Self::MountState) -> bool {
+            if self.remaining > 0 {
+                self.remaining -= 1;
+                true
+            } else {
+                false
+            }
+        }
+        fn clear_pending_emits(&mut self, _state: &mut Self::MountState) {
+            self.remaining = 0;
+        }
+        fn reconcile(
+            &mut self,
+            _state: &mut Self::MountState,
+            _tree: &mut dyn RetainedTreeBridge,
+            _ctx: &(),
+            _runtime: &RuntimeHandle,
+        ) {
+            self.reconciles += 1;
+        }
+        fn unmount(self, state: Self::MountState, tree: &mut dyn RetainedTreeBridge) {
+            tree.unmount(state);
+        }
+    }
+
+    #[test]
+    fn exact_32_pass_cascade_settles_and_33_recovers_next_turn() {
+        let mut tree = ViewTree::new();
+        let rt = RuntimeHandle::new(Arc::new(ManualAsyncBridge::new()));
+        let mut d = UiTurnDriver::<CountdownComponent, ()>::new(rt);
+        d.mount(&mut tree, &());
+        d.mounted.as_mut().expect("m").root.remaining = MAX_EMIT_DRAIN_PASSES;
+        let out = d.try_flush_turn(&mut tree, &()).expect("32 must settle");
+        assert_eq!(
+            out,
+            TurnFlushOutcome {
+                did_work: true,
+                passes_executed: MAX_EMIT_DRAIN_PASSES as u8,
+            }
+        );
+
+        d.mounted.as_mut().expect("m").root.remaining = MAX_EMIT_DRAIN_PASSES + 1;
+        assert!(d.try_flush_turn(&mut tree, &()).is_err());
+        let rec_before = d.mounted.as_ref().expect("m").root.reconciles;
+        assert!(d.flush_turn(&mut tree, &()));
+        assert_eq!(
+            d.mounted.as_ref().expect("m").root.reconciles,
+            rec_before + 1
+        );
+    }
+
+    #[test]
+    fn commit_partial_policy_reconciles_immediately_on_cap_hit() {
+        let mut tree = ViewTree::new();
+        let rt = RuntimeHandle::new(Arc::new(ManualAsyncBridge::new()));
+        let mut d = UiTurnDriver::<CountdownComponent, ()>::new(rt)
+            .with_non_quiescent_policy(NonQuiescentCommitPolicy::CommitPartial);
+        d.mount(&mut tree, &());
+        let rec0 = d.mounted.as_ref().expect("m").root.reconciles;
+        d.mounted.as_mut().expect("m").root.remaining = MAX_EMIT_DRAIN_PASSES + 5;
+        assert!(d.flush_turn(&mut tree, &()));
+        assert!(d.last_flush_hit_emit_cap());
+        assert_eq!(d.mounted.as_ref().expect("m").root.reconciles, rec0 + 1);
     }
 }

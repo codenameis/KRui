@@ -7,7 +7,12 @@ use crate::owner::{
 use jni::objects::{JClass, JIntArray, JString};
 use jni::sys::{jboolean, jfloat, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
+use std::cell::RefCell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+
+thread_local! {
+    static JNI_INT_SCRATCH: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
+}
 
 const fn to_jbool(value: bool) -> jboolean {
     if value {
@@ -74,6 +79,14 @@ fn dispatch_session_op(
             })
         })
         .unwrap_or(0),
+        16 => dispatch_bool_session(session_id, move |s| {
+            let scheme = if flag != JNI_FALSE {
+                krui_style::ColorScheme::Dark
+            } else {
+                krui_style::ColorScheme::Light
+            };
+            s.set_system_color_scheme(scheme)
+        }),
         _ => 0,
     }
 }
@@ -221,17 +234,21 @@ pub extern "system" fn Java_dev_krui_android_KruiBridge_nativeCopyFramebuffer(
             return JNI_FALSE;
         };
         let dst_cap = dst_len.max(0) as usize;
-        let pixels = with_registered_session(session_id, move |s| {
-            s.with_framebuffer_argb(|_w, _h, px| {
-                if dst_cap < px.len() {
-                    return None;
-                }
-                Some(px.to_vec())
-            })
-            .flatten()
-        })
-        .flatten();
-        let copied = pixels.is_some_and(|buf| env.set_int_array_region(&out_argb, 0, &buf).is_ok());
+        let mut scratch = JNI_INT_SCRATCH.with(|c| std::mem::take(&mut *c.borrow_mut()));
+        let result = with_registered_session(session_id, move |s| {
+            let ok = s
+                .copy_framebuffer_argb_into(&mut scratch, dst_cap)
+                .is_some();
+            (scratch, ok)
+        });
+        let copied = match result {
+            Some((buf, ok)) => {
+                let wrote = ok && env.set_int_array_region(&out_argb, 0, &buf).is_ok();
+                JNI_INT_SCRATCH.with(|c| *c.borrow_mut() = buf);
+                wrote
+            }
+            None => false,
+        };
         to_jbool(copied)
     })
 }
@@ -309,17 +326,23 @@ pub extern "system" fn Java_dev_krui_android_KruiBridge_nativeCopyWidgetData(
             return JNI_FALSE;
         };
         let dst_cap = dst_len.max(0) as usize;
-        let data = with_registered_widget_host(widget_id, move |w| {
-            if is_hotspots != JNI_FALSE {
-                w.with_packed_hotspots(|buf| (dst_cap >= buf.len()).then(|| buf.to_vec()))
-                    .flatten()
+        let mut scratch = JNI_INT_SCRATCH.with(|c| std::mem::take(&mut *c.borrow_mut()));
+        let result = with_registered_widget_host(widget_id, move |w| {
+            let ok = if is_hotspots != JNI_FALSE {
+                w.copy_packed_hotspots_into(&mut scratch, dst_cap).is_some()
             } else {
-                w.with_snapshot_argb(|_w, _h, px| (dst_cap >= px.len()).then(|| px.to_vec()))
-                    .flatten()
+                w.copy_snapshot_argb_into(&mut scratch, dst_cap).is_some()
+            };
+            (scratch, ok)
+        });
+        let copied = match result {
+            Some((buf, ok)) => {
+                let wrote = ok && copy_checked_ints(&env, &out_ints, dst_len, &buf);
+                JNI_INT_SCRATCH.with(|c| *c.borrow_mut() = buf);
+                wrote
             }
-        })
-        .flatten();
-        let copied = data.is_some_and(|buf| copy_checked_ints(&env, &out_ints, dst_len, &buf));
+            None => false,
+        };
         to_jbool(copied)
     })
 }

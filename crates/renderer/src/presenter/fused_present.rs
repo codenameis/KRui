@@ -108,7 +108,7 @@ pub(super) fn update_and_present_composed_target(
         scene,
         dirty,
         scroll_shifts,
-        (vw, vh),
+        (vw, vh, limits.max_draw_commands_per_frame),
         surface_scale,
         (*composed_valid).then_some(*last_composed_clear).flatten(),
     );
@@ -334,6 +334,7 @@ fn record_full_to_composed(
         clamped: skipped,
         verts: 0,
         indices: 0,
+        bypass_budget: false,
     };
     resources.segment.clear();
     resources.current_frame_submits = 0;

@@ -16,14 +16,14 @@ struct StaticListStore {
 
 #[derive(Clone, Default)]
 struct EphemeralSlot {
-    generation: u16,
+    generation: u64,
     ops: Option<Arc<[TransformOp]>>,
 }
 
 struct EphemeralRingStore {
     slots: Vec<EphemeralSlot>,
     cursor: usize,
-    round: u16,
+    round: u64,
 }
 
 impl Default for EphemeralRingStore {
@@ -61,21 +61,17 @@ impl Hasher for FnvHasher {
 }
 
 fn op_raw_words(op: TransformOp) -> [u32; 16] {
-    let f = |v: f32| {
-        if v == 0.0 {
-            0.0_f32.to_bits()
-        } else {
-            v.to_bits()
-        }
-    };
+    let f = crate::calc_len::f32_canonical_bits;
     let mut out = [0u32; 16];
     match op {
         TransformOp::Translate3d(x, y, z) => {
             out[0] = f(x.px);
             out[1] = f(x.pct);
-            out[2] = f(y.px);
-            out[3] = f(y.pct);
-            out[4] = f(z);
+            out[2] = x.calc.raw_id();
+            out[3] = f(y.px);
+            out[4] = f(y.pct);
+            out[5] = y.calc.raw_id();
+            out[6] = f(z);
         }
         TransformOp::Scale3d(x, y, z) => {
             out[0] = f(x);
@@ -154,13 +150,13 @@ pub(super) fn try_intern_transform_ops(ops: &[TransformOp]) -> Option<u32> {
     Some(idx)
 }
 
-pub(super) fn alloc_ephemeral_ops(ops: &[TransformOp]) -> (u16, u16) {
+pub(super) fn alloc_ephemeral_ops(ops: &[TransformOp]) -> (u32, u64) {
     let mut write = ephemeral_store()
         .write()
         .unwrap_or_else(|poison| poison.into_inner());
     if write.slots.len() < EPHEMERAL_RING_CAP {
-        let slot = write.slots.len() as u16;
-        let gen = 1_u16;
+        let slot = write.slots.len() as u32;
+        let gen = 1_u64;
         write.slots.push(EphemeralSlot {
             generation: gen,
             ops: Some(Arc::from(ops)),
@@ -172,13 +168,13 @@ pub(super) fn alloc_ephemeral_ops(ops: &[TransformOp]) -> (u16, u16) {
     write.cursor += 1;
     if write.cursor >= EPHEMERAL_RING_CAP {
         write.cursor = 0;
-        write.round = write.round.wrapping_add(1).max(2);
+        write.round = write.round.saturating_add(1);
     }
     write.slots[slot] = EphemeralSlot {
         generation: gen,
         ops: Some(Arc::from(ops)),
     };
-    (slot as u16, gen)
+    (slot as u32, gen)
 }
 
 pub(super) fn read_static_ops(idx: u32) -> Option<Arc<[TransformOp]>> {
@@ -188,7 +184,7 @@ pub(super) fn read_static_ops(idx: u32) -> Option<Arc<[TransformOp]>> {
         .and_then(|st| st.entries.get(idx as usize).cloned())
 }
 
-pub(super) fn read_ephemeral_ops(slot: u16, gen: u16) -> Option<Arc<[TransformOp]>> {
+pub(super) fn read_ephemeral_ops(slot: u32, gen: u64) -> Option<Arc<[TransformOp]>> {
     ephemeral_store().read().ok().and_then(|st| {
         let entry = st.slots.get(slot as usize)?;
         (entry.generation == gen)
@@ -223,7 +219,7 @@ mod tests {
     fn alloc_ephemeral_ops_keeps_round_generation_on_last_slot_before_wrap() {
         let _g = test_guard();
         let op = [TransformOp::RotateZ(1.0)];
-        let mut prev = (0_u16, 0_u16);
+        let mut prev = (0_u32, 0_u64);
         let mut wrapped_zero = None;
         for _ in 0..(EPHEMERAL_RING_CAP * 2 + 2) {
             let cur = alloc_ephemeral_ops(&op);
@@ -242,8 +238,8 @@ mod tests {
             "wrapped slot 0 generation {zero_gen} must exceed prior last slot {last_gen}"
         );
         // Second full wrap must keep slot CAP-1 on zero_gen (not prematurely bumped).
-        let mut penultimate_gen = 0_u16;
-        let mut final_slot_gen = 0_u16;
+        let mut penultimate_gen = 0_u64;
+        let mut final_slot_gen = 0_u64;
         for _ in 0..EPHEMERAL_RING_CAP {
             let (slot, gen) = alloc_ephemeral_ops(&op);
             if slot as usize == EPHEMERAL_RING_CAP - 2 {
@@ -256,5 +252,42 @@ mod tests {
             final_slot_gen, penultimate_gen,
             "last slot of ring must share round generation with penultimate slot"
         );
+    }
+
+    #[test]
+    fn transform_hash_canonicalizes_zero_nan_and_distinguishes_calc_len() {
+        let _g = test_guard();
+        let neg_zero = [TransformOp::RotateZ(-0.0)];
+        let pos_zero = [TransformOp::RotateZ(0.0)];
+        assert_eq!(hash_transform_ops(&neg_zero), hash_transform_ops(&pos_zero));
+        assert_eq!(
+            try_intern_transform_ops(&neg_zero),
+            try_intern_transform_ops(&pos_zero)
+        );
+        let nan_a = [TransformOp::RotateZ(f32::from_bits(0x7fc0_0001))];
+        let nan_b = [TransformOp::RotateZ(f32::from_bits(0x7fc0_0042))];
+        assert_eq!(nan_a, nan_b);
+        assert_eq!(hash_transform_ops(&nan_a), hash_transform_ops(&nan_b));
+        let calc_a = crate::calc_len::CalcLenRef::from_ops(vec![
+            crate::calc_len::CalcLenOp::Px(10.0),
+            crate::calc_len::CalcLenOp::PctFraction(0.5),
+            crate::calc_len::CalcLenOp::Min(2),
+        ]);
+        let calc_b = crate::calc_len::CalcLenRef::from_ops(vec![
+            crate::calc_len::CalcLenOp::Px(20.0),
+            crate::calc_len::CalcLenOp::PctFraction(0.5),
+            crate::calc_len::CalcLenOp::Min(2),
+        ]);
+        let op_a = [TransformOp::Translate3d(
+            crate::transform3d::TransformLength::calc_expr(calc_a),
+            crate::transform3d::TransformLength::ZERO,
+            0.0,
+        )];
+        let op_b = [TransformOp::Translate3d(
+            crate::transform3d::TransformLength::calc_expr(calc_b),
+            crate::transform3d::TransformLength::ZERO,
+            0.0,
+        )];
+        assert_ne!(hash_transform_ops(&op_a), hash_transform_ops(&op_b));
     }
 }

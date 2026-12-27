@@ -351,7 +351,15 @@ impl TransitionCurve {
     #[inline]
     pub fn sample_with_before(self, t: f32, before: bool) -> f32 {
         match self {
-            Self::Linear => t,
+            Self::Linear => {
+                if t.is_nan() || t == f32::NEG_INFINITY {
+                    0.0
+                } else if t == f32::INFINITY {
+                    1.0
+                } else {
+                    t
+                }
+            }
             Self::Ease => solve_cubic_bezier(0.25, 0.1, 0.25, 1.0, t),
             Self::EaseIn => solve_cubic_bezier(0.42, 0.0, 1.0, 1.0, t),
             Self::EaseOut => solve_cubic_bezier(0.0, 0.0, 0.58, 1.0, t),

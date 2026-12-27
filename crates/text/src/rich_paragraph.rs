@@ -9,12 +9,10 @@ use crate::font_stacks::SanitizedRichSpan;
 use crate::line_layout::LineLayoutConfig;
 use crate::rasterize::measure_with_cosmic;
 use crate::text_wrap_ellipsis::normalize_spans_white_space;
-use crate::{
-    build_shaped_layout, RichTextSpan, ShapedTextLayout, TextEngine, MIN_SHAPING_FONT_SIZE_PX,
-};
+use crate::{build_shaped_layout, RichTextSpan, ShapedTextLayout, TextEngine};
 use krui_style::{
     sanitize_untrusted_text, FontFamilyStack, FontVariationList, StyledTextSpan, TextAlign,
-    TextStyle,
+    TextStyle, WhiteSpaceMode,
 };
 use std::sync::Arc;
 
@@ -84,6 +82,7 @@ impl TextEngine {
         style: &TextStyle,
         max_width: Option<f32>,
     ) -> (f32, f32) {
+        let max_width = crate::cache::sanitize_max_width(max_width);
         let (clean_spans, span_keys, full_text) = prepare_styled_spans(spans, style);
         if full_text.is_empty() {
             return (0.0, 0.0);
@@ -94,23 +93,27 @@ impl TextEngine {
             TextAlign::Left
         };
         let epoch = self.current_epoch();
-        let cache_key = build_rich_cache_key(span_keys, style, max_width, eff_align, 1.0, epoch);
+        let mut cache_key =
+            build_rich_cache_key(span_keys, style, max_width, eff_align, 1.0, epoch);
         if let Some(cached) = self.measure_cache.get_and_touch(&cache_key) {
             return cached;
         }
         if let Some(shaped) = self.layout_cache.peek(&cache_key) {
             return (shaped.measured_width.ceil(), shaped.measured_height.ceil());
         }
-        let safe_fs = style.font_size.max(MIN_SHAPING_FONT_SIZE_PX);
+        let safe_fs = crate::cache::sanitize_font_size(style.font_size);
         let cfg = LineLayoutConfig::from_style(style, max_width, eff_align);
-        let result = self.with_font_context(|ctx| {
-            let (mut mw, mut mh) = measure_with_cosmic(ctx, &clean_spans, &full_text, cfg);
-            if mw == 0.0 && !full_text.trim().is_empty() {
-                let lh = style.line_height.resolve_px(safe_fs, safe_fs * 1.2);
+        let (result, post_epoch) = self.with_font_context_and_epoch(|ctx| {
+            let (mut mw, mut mh, needs_fallback) =
+                measure_with_cosmic(ctx, &clean_spans, &full_text, cfg);
+            if needs_fallback {
+                let lh = crate::cache::sanitize_line_height(style.line_height, safe_fs)
+                    .resolve_px(safe_fs, safe_fs * 1.2);
                 (mw, mh) = measure_fallback_dimensions(&full_text, safe_fs, lh, cfg.max_width);
             }
             (mw.ceil(), mh.ceil())
         });
+        cache_key.font_face_epoch = post_epoch;
         self.measure_cache.insert(cache_key, result);
         result
     }
@@ -123,11 +126,8 @@ impl TextEngine {
         max_width: Option<f32>,
         scale_factor: f32,
     ) -> Arc<ShapedTextLayout> {
-        let scale = if scale_factor.is_finite() {
-            scale_factor.clamp(0.25, 8.0)
-        } else {
-            1.0
-        };
+        let max_width = crate::cache::sanitize_max_width(max_width);
+        let scale = crate::cache::sanitize_scale(scale_factor);
         let (clean_spans, span_keys, full_text) = prepare_styled_spans(spans, style);
         let eff_align = if max_width.is_some() {
             style.text_align
@@ -135,7 +135,8 @@ impl TextEngine {
             TextAlign::Left
         };
         let epoch = self.current_epoch();
-        let cache_key = build_rich_cache_key(span_keys, style, max_width, eff_align, scale, epoch);
+        let mut cache_key =
+            build_rich_cache_key(span_keys, style, max_width, eff_align, scale, epoch);
         if let Some(cached) = self.layout_cache.get_and_touch(&cache_key) {
             return cached;
         }
@@ -152,9 +153,11 @@ impl TextEngine {
             });
         }
         let deferred = self.uses_deferred_glyphs();
-        let result = Arc::new(self.with_font_context(|ctx| {
+        let (layout, post_epoch) = self.with_font_context_and_epoch(|ctx| {
             build_shaped_layout(ctx, &fallback_spans, full_text, cfg, scale, deferred)
-        }));
+        });
+        let result = Arc::new(layout);
+        cache_key.font_face_epoch = post_epoch;
         self.layout_cache.insert(cache_key, Arc::clone(&result));
         result
     }
@@ -178,14 +181,16 @@ impl TextEngine {
         max_width: Option<f32>,
         scale_factor: f32,
     ) -> ShapedTextLayout {
-        let scale = if scale_factor.is_finite() {
-            scale_factor.clamp(0.25, 8.0)
-        } else {
-            1.0
-        };
+        let max_width = crate::cache::sanitize_max_width(max_width);
+        let scale = crate::cache::sanitize_scale(scale_factor);
         let epoch = self.current_epoch();
-        let (clean_spans, span_keys, full_text) = sanitize_rich_spans(spans);
-        let cache_key = TextCacheKey {
+        let (clean_spans, span_keys, full_text) = sanitize_rich_spans(spans, style.white_space);
+        let eff_align = if max_width.is_some() {
+            style.text_align
+        } else {
+            TextAlign::Left
+        };
+        let mut cache_key = TextCacheKey {
             spans: span_keys,
             font_size_q: quantize_font_size(style.font_size),
             line_height_q: quantize_style_line_height(style.line_height, style.font_size),
@@ -198,7 +203,7 @@ impl TextEngine {
             text_overflow_ellipsis: style.text_overflow_ellipsis,
             line_clamp: style.line_clamp,
             max_width_q: quantize_max_width(max_width),
-            text_align: style.text_align,
+            text_align: eff_align,
             direction: style.direction,
             scale_pct: quantize_scale(scale),
             font_face_epoch: epoch,
@@ -208,11 +213,13 @@ impl TextEngine {
             return (*cached).clone();
         }
         self.perf.shape_calls += 1;
-        let cfg = LineLayoutConfig::from_style(style, max_width, style.text_align);
+        let cfg = LineLayoutConfig::from_style(style, max_width, eff_align);
         let deferred = self.uses_deferred_glyphs();
-        let result = Arc::new(self.with_font_context(|ctx| {
+        let (layout, post_epoch) = self.with_font_context_and_epoch(|ctx| {
             build_shaped_layout(ctx, &clean_spans, full_text, cfg, scale, deferred)
-        }));
+        });
+        let result = Arc::new(layout);
+        cache_key.font_face_epoch = post_epoch;
         self.layout_cache.insert(cache_key, Arc::clone(&result));
         (*result).clone()
     }
@@ -220,36 +227,12 @@ impl TextEngine {
 
 fn sanitize_rich_spans(
     spans: &[RichTextSpan],
+    white_space: WhiteSpaceMode,
 ) -> (Vec<SanitizedRichSpan>, Vec<SpanStyleKey>, String) {
     let mut clean_spans = Vec::with_capacity(spans.len());
-    let mut span_keys = Vec::with_capacity(spans.len());
-    let mut full_text = String::new();
-    let mut prev_ws = true;
     for sp in spans {
-        let raw_clean = sanitize_untrusted_text(&sp.text);
-        let mut clean = String::with_capacity(raw_clean.len());
-        for ch in raw_clean.chars() {
-            if ch.is_whitespace() {
-                if !prev_ws {
-                    clean.push(' ');
-                    prev_ws = true;
-                }
-            } else {
-                clean.push(ch);
-                prev_ws = false;
-            }
-        }
-        full_text.push_str(&clean);
-        span_keys.push(SpanStyleKey {
-            text: clean.clone(),
-            font_weight: normalize_font_weight(sp.font_weight),
-            italic: sp.italic,
-            font_family: sp.font_family,
-            color: sp.color.map(|c| [c.r, c.g, c.b, c.a]),
-            variations: quantize_variations(FontVariationList::EMPTY),
-        });
         clean_spans.push(SanitizedRichSpan {
-            text: clean,
+            text: sanitize_untrusted_text(&sp.text),
             font_weight: sp.font_weight,
             italic: sp.italic,
             font_family: sp.font_family,
@@ -257,5 +240,17 @@ fn sanitize_rich_spans(
             variations: FontVariationList::EMPTY,
         });
     }
+    let full_text = normalize_spans_white_space(&mut clean_spans, white_space);
+    let span_keys = clean_spans
+        .iter()
+        .map(|sp| SpanStyleKey {
+            text: sp.text.clone(),
+            font_weight: normalize_font_weight(sp.font_weight),
+            italic: sp.italic,
+            font_family: sp.font_family,
+            color: sp.color.map(|c| [c.r, c.g, c.b, c.a]),
+            variations: quantize_variations(FontVariationList::EMPTY),
+        })
+        .collect();
     (clean_spans, span_keys, full_text)
 }

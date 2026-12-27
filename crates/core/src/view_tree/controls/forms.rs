@@ -5,12 +5,104 @@ use crate::view_tree::controls::{
     format_range_value, parse_and_clamp_range_value, select_radio_in_group,
     CHECKABLE_DEFAULT_SIZE_PX, SLIDER_DEFAULT_HEIGHT_PX, SLIDER_DEFAULT_MIN_WIDTH_PX,
 };
+use crate::view_tree::form_submit::ButtonKind;
 use crate::view_tree::node::{sync_node_text_context, ClickTarget, InputTarget};
-use crate::view_tree::{A11yId, NodeId, PointerEvent, PointerTarget, ViewTree, ViewTreeInner};
+use crate::view_tree::{
+    A11yId, InputKind, NodeId, PointerEvent, PointerTarget, ViewTree, ViewTreeInner,
+};
 use krui_a11y::SemanticRole;
-use krui_signals::{batch, Effect};
+use krui_signals::Effect;
 use krui_style::{Dimension, Edges};
 use std::rc::Rc;
+
+/// Sparse form control metadata (`<select>` options, radio groups, range bounds, validation flags).
+#[derive(Clone)]
+pub(crate) struct ControlData {
+    pub(crate) input_kind: InputKind,
+    pub(crate) title: Option<String>,
+    pub(crate) label_for: Option<String>,
+    pub(crate) control_name: Option<String>,
+    pub(crate) range_bounds: (f32, f32, f32),
+    pub(crate) is_required: bool,
+    pub(crate) button_kind: ButtonKind,
+    pub(crate) select_options: Vec<(String, String, bool)>,
+    pub(crate) selected_option_idx: Option<usize>,
+    pub(crate) initial_text: Option<String>,
+    pub(crate) initial_checked: Option<bool>,
+    pub(crate) on_checked_change: Option<Rc<dyn Fn(bool)>>,
+    pub(crate) on_submit: Option<Rc<dyn Fn()>>,
+    pub(crate) on_reset: Option<Rc<dyn Fn()>>,
+}
+
+impl Default for ControlData {
+    fn default() -> Self {
+        Self {
+            input_kind: InputKind::Text,
+            title: None,
+            label_for: None,
+            control_name: None,
+            range_bounds: (0.0, 100.0, 1.0),
+            is_required: false,
+            button_kind: ButtonKind::Auto,
+            select_options: Vec::new(),
+            selected_option_idx: None,
+            initial_text: None,
+            initial_checked: None,
+            on_checked_change: None,
+            on_submit: None,
+            on_reset: None,
+        }
+    }
+}
+
+pub(crate) fn sync_checkbox_checked_text(
+    node: &mut crate::view_tree::ElementNode,
+    checked: bool,
+) -> bool {
+    if node.role != SemanticRole::Checkbox {
+        return false;
+    }
+    if !(node.text.is_empty() || node.text == "true" || node.text == "false") {
+        return false;
+    }
+    let next = if checked { "true" } else { "false" };
+    if node.text == next {
+        return false;
+    }
+    node.text = next.to_string();
+    node.set_text_dirty(true);
+    true
+}
+
+pub(crate) fn record_initial_checked(
+    inner: &mut ViewTreeInner,
+    node_id: NodeId,
+    role: SemanticRole,
+    checked: bool,
+) {
+    if role == SemanticRole::RadioButton {
+        let peers = crate::view_tree::controls::collect_radio_group_peers(inner, node_id, false);
+        let has_true = peers
+            .iter()
+            .any(|&p| inner.control(p).and_then(|c| c.initial_checked) == Some(true));
+        if has_true {
+            let c = inner.ensure_control(node_id);
+            c.initial_checked.get_or_insert(false);
+            return;
+        }
+        let prev = inner.control(node_id).and_then(|c| c.initial_checked);
+        if checked && prev.is_none() {
+            inner.ensure_control(node_id).initial_checked = Some(true);
+            for pid in peers.into_iter().filter(|&p| p != node_id) {
+                let c = inner.ensure_control(pid);
+                c.initial_checked.get_or_insert(false);
+            }
+            return;
+        }
+    }
+    let c = inner.ensure_control(node_id);
+    c.initial_checked.get_or_insert(checked);
+}
 
 pub(crate) fn apply_checkable_default_layout(
     inner: &mut ViewTreeInner,
@@ -177,6 +269,21 @@ impl ViewTree {
         self.configure_checkable_control(node_id, SemanticRole::RadioButton, 4.0);
     }
 
+    fn prepare_non_text_control(inner: &mut ViewTreeInner, node_id: NodeId) -> bool {
+        if inner.node(node_id).is_none() {
+            return false;
+        }
+        crate::view_tree::dom::dom_attrs::clear_ime_on_input_switch(inner, node_id);
+        if let Some(node) = inner.node_mut(node_id) {
+            node.set_secret(false);
+        }
+        inner
+            .a11y_engine
+            .register_focusable(A11yId::from(node_id).0);
+        inner.dom.remove_text_edit(node_id);
+        true
+    }
+
     fn configure_checkable_control(
         &mut self,
         node_id: NodeId,
@@ -184,26 +291,46 @@ impl ViewTree {
         fallback_pad_px: f32,
     ) {
         let mut inner = self.inner.borrow_mut();
-        inner
-            .a11y_engine
-            .register_focusable(A11yId::from(node_id).0);
-        inner.dom.remove_text_edit(node_id);
+        if !Self::prepare_non_text_control(&mut inner, node_id) {
+            return;
+        }
+        let ty = match role {
+            SemanticRole::RadioButton => "radio",
+            _ => "checkbox",
+        };
+        if crate::view_tree::node::upsert_raw_node_attr(
+            &mut inner,
+            node_id,
+            "type",
+            Some(ty.to_string()),
+        ) {
+            crate::view_tree::sync::sync_node_attrs_to_stylo(&mut inner, node_id);
+            inner.mark_restyle_pending();
+        }
         apply_checkable_default_layout(&mut inner, node_id, role, fallback_pad_px);
     }
 
     /// Configures `node_id` as an `<input type="range">` (`SemanticRole::Slider`) with `(min, max, step)`.
     pub fn set_range_bounds(&mut self, node_id: NodeId, min: f32, max: f32, step: f32) {
         let mut inner = self.inner.borrow_mut();
-        inner
-            .a11y_engine
-            .register_focusable(A11yId::from(node_id).0);
-        inner.dom.remove_text_edit(node_id);
+        if !Self::prepare_non_text_control(&mut inner, node_id) {
+            return;
+        }
         let bounds = crate::view_tree::controls::sanitize_range_bounds((min, max, step));
         if let Some(node) = inner.node_mut(node_id) {
             node.text = format_range_value(parse_and_clamp_range_value(&node.text, bounds));
         }
         if inner.node(node_id).is_some() {
             inner.ensure_control(node_id).range_bounds = bounds;
+        }
+        if crate::view_tree::node::upsert_raw_node_attr(
+            &mut inner,
+            node_id,
+            "type",
+            Some("range".to_string()),
+        ) {
+            crate::view_tree::sync::sync_node_attrs_to_stylo(&mut inner, node_id);
+            inner.mark_restyle_pending();
         }
         apply_slider_default_layout(&mut inner, node_id);
     }
@@ -221,36 +348,32 @@ impl ViewTree {
 
     /// Sets the `checked` state of `node_id` (enforcing radio-group single selection if `node_id` is a `RadioButton`).
     pub fn set_checked(&mut self, node_id: NodeId, checked: bool) {
-        let cbs = {
-            let mut inner = self.inner.borrow_mut();
-            let Some(role) = inner.node(node_id).map(|n| n.role) else {
-                return;
-            };
-            {
-                let ctrl = inner.ensure_control(node_id);
-                if ctrl.initial_checked.is_none() {
-                    ctrl.initial_checked = Some(checked);
-                }
-            }
-            if role == SemanticRole::RadioButton && checked {
-                select_radio_in_group(&mut inner, node_id)
-            } else {
-                let mut changed = false;
-                if let Some(node) = inner.node_mut(node_id) {
-                    if node.is_checked() != checked {
-                        node.set_checked(checked);
-                        changed = true;
-                    }
-                }
-                if changed {
-                    inner.mark_node_structure_dirty(node_id);
-                    crate::view_tree::sync::notify_selector_state_change(&mut inner, node_id);
-                }
-                Vec::new()
-            }
+        let mut inner = self.inner.borrow_mut();
+        let Some(role) = inner.node(node_id).map(|n| n.role) else {
+            return;
         };
-        for (cb, val) in cbs {
-            batch(|| cb(val));
+        record_initial_checked(&mut inner, node_id, role, checked);
+        if role == SemanticRole::RadioButton && checked {
+            drop(select_radio_in_group(&mut inner, node_id));
+        } else {
+            let mut changed = false;
+            let mut text_changed = false;
+            if let Some(node) = inner.node_mut(node_id) {
+                if node.is_checked() != checked {
+                    node.set_checked(checked);
+                    changed = true;
+                }
+                text_changed = sync_checkbox_checked_text(node, checked);
+            }
+            if changed {
+                crate::view_tree::form_submit::refresh_control_validity_if_needed(
+                    &mut inner, node_id,
+                );
+                inner.mark_node_structure_dirty(node_id);
+                crate::view_tree::sync::notify_selector_state_change(&mut inner, node_id);
+            } else if text_changed {
+                inner.mark_node_structure_dirty(node_id);
+            }
         }
     }
 
@@ -275,7 +398,7 @@ impl ViewTree {
                 t.set_checked(node_id, checked);
             }
         });
-        self.inner.borrow_mut().push_effect(node_id, effect);
+        self.attach_effect(node_id, effect);
     }
 
     /// Attaches a `checked`-change callback (`bind:checked`) to `node_id`.

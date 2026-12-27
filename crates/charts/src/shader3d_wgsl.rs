@@ -1,6 +1,6 @@
 //! Authoritative WGSL 4× MSAA PBR shader, 40-byte vertex layout, and 192-byte UBO packer for 3D charts.
 
-use crate::chart3d_data::{Camera3d, Chart3dKind, Chart3dSpec};
+use crate::chart3d_model::{Camera3d, Chart3dKind, Chart3dSpec};
 use krui_ui_types::Size;
 
 /// Vertex stride in bytes (`pos3 + normal3 + params4 = 40`).
@@ -175,7 +175,7 @@ fn vs_main(in: VsIn) -> VsOut {
     out.clip_pos = select(u.mvp * vec4<f32>(in.pos, 1.0), vec4<f32>(in.pos.xy, 0.9999, 1.0), in.params.w <= -3.5);
     if in.params.w <= -1.5 {
         out.color = vec4<f32>(0.004, 0.007, 0.015, in.params.z);
-    } else if in.params.w <= -0.8 {
+    } else if in.params.w <= -0.97 {
         let wcol = select(vec3<f32>(0.063, 0.091, 0.138), vec3<f32>(0.296, 0.366, 0.479), u.cam_pos.w > 0.5);
         out.color = vec4<f32>(wcol, in.params.z);
     } else if in.params.w < 0.0 {

@@ -36,11 +36,12 @@ KRui는 **HTML/CSS 문법을 닮은 `.htmlx` + 동반 `.css` + `#[derive(Widget)
 
 ---
 
-## 2. 클린 코드 · 설계 경계 · 린트 가드레일
+## 2. 클린 코드 · 설계 경계 · 인지 가독성 가드레일
 
-- **모듈 경계 & 비대화 방지**: `ViewTreeInner` 필드 ≤ 8개(현행 7개), `view_tree.rs`는 `pub mod static_ir;` 외 추가 `pub mod` 금지. 레거시 `mod.rs` 및 `utils.rs`/`helpers.rs`/`common.rs`/`manager.rs` 금지.
-- **크레이트 DAG & 루트 린트**: `krui-style`·`krui-signals` 순환 의존 금지. `crates/*` 루트에 `clippy::disallowed_methods`/`disallowed_macros`/`await_holding_lock`/`await_holding_refcell_ref`를 적용합니다.
-- **크기 & 린트 무결성**: 단방향 의존(`플랫폼/I/O → 도메인`), `pub(crate)` 기본. **파일 ≤ 800줄(신규/분할 프로덕션 ≤ 450줄 목표), 함수 ≤ 80줄**. 프로덕션 `unwrap`/`expect`/`panic!`/`todo!`/`unimplemented!`/`dbg!` 금지. 단일 루트 `clippy.toml` + `[workspace.lints.clippy]` 임계값 완화 금지, `#[allow(...)]` 금지, `#[ignore]` 테스트 우회 금지.
+- **파일 상한 서킷 브레이커(`≤ 800`줄) & 과도한 슬라이싱 금지**: 파일 `≤ 800`줄(`tests/probe_and_bench_gates.rs` 기준)은 폭주 방지 상한선일 뿐 구형 `450`줄 같은 분할 목표가 아닙니다. `500`줄 미만의 응집된 단일 책임 모듈(상태 기계, 파서, 단일 렌더 패스, 단일 `match` 라우터)을 조기 분할하거나 `_part2`/`_aux`/`_ext`/`_ops`/`_wave*` 수평 조각 파일을 생성하는 행위를 금지합니다. 분할로 인해 형제 파일 간 상호 참조(`A <-> B` 순환)가 생기거나 `private` 필드를 `pub(crate)`로 열어야 한다면 단일 응집 모듈로 재병합(또는 순수 값 리프 모듈 하향 추출)하며, 인라인 `#[cfg(test)]` 때문에 총 800줄을 넘길 때만 시나리오 테스트를 `tests/`로 분리합니다.
+- **Anti-God-Object & 얕은 통과 래퍼 금지**: `ViewTreeInner` 필드 `≤ 8`개(현행 7개), `view_tree.rs`는 `pub mod static_ir;` 외 추가 `pub mod` 금지. 레거시 `mod.rs` 및 수평 역할 파일(`utils.rs`/`helpers.rs`/`common.rs`/`manager.rs`/`types.rs`/`errors.rs`) 금지. 직교 수명주기(영속 토폴로지, 일시적 포커스/IME, 비동기 I/O, 렌더 캐시)를 한 구조체에 몰아넣는 **God Struct(`10+` 직교 필드 / 만능 `&mut self`)**를 금지하고 응집된 하위 구조체와 좁은 필드 빌림(`&self.a, &mut self.b`)으로 분리합니다. 실질 불변식·권한 축소(`#[repr(transparent)]`)·크레이트 DIP·Orphan Rule 목적이 없는 **`3+`단계 1줄 통과 위임 체인** 및 `1:1` 복사 Config DTO를 금지합니다.
+- **인지 가독성(Cognitive Clarity) & 선형 흐름**: 파일 상단에 공개 타입·진입점을 먼저 배치하고 핵심 로직 → 비공개 헬퍼 → `#[cfg(test)] mod tests` 순서로 읽히는 **Top-Down 배치**를 유지합니다. 함수 `≤ 120`줄 · 인지 복잡도 `≤ 20`(`clippy.toml` 상한; 일반 함수는 `20~80`줄 선형 흐름 권장) 내에서 1회용 마이크로 헬퍼 난도질(`helper_shattering`) 없이 위에서 아래로 읽히게 작성합니다.
+- **크레이트 DAG & 린트 무결성**: 단방향 의존(`플랫폼/I/O → 도메인`), `krui-style`·`krui-signals` 및 서브시스템 간 순환 의존 금지, 기본 가시성 `private`(부모-자식 서브모듈은 `pub(super)`, 크레이트 내부 교차 경계만 최소 `pub(crate)`). `crates/*` 루트에 `[lints] workspace = true`(`clippy::disallowed_methods`/`disallowed_macros`/`await_holding_lock`/`await_holding_refcell_ref` 등)를 적용합니다. 프로덕션 `unwrap`/`expect`/`panic!`/`todo!`/`unimplemented!`/`unreachable!`/`dbg!` 금지, 에이전트의 임의 `clippy.toml` + `[workspace.lints.clippy]` 임계값 완화 금지, `#[allow(...)]`·Tier-1 `#[expect]` 금지, `#[ignore]` 테스트 우회 금지.
 
 ---
 
@@ -56,7 +57,7 @@ KRui는 **HTML/CSS 문법을 닮은 `.htmlx` + 동반 `.css` + `#[derive(Widget)
 ## 4. 작업 루프 요약 (상세: `docs/AGENTS_WORKFLOW_AND_GATES.md`)
 
 1. **Propose**: 대상 크레이트·파일·실행 경로·의존성 방향을 먼저 기술합니다.
-2. **Probe**: `cargo fmt --all -- --check`, 전체 및 피처 조합 `cargo clippy ... -- -D warnings`, `cargo test --workspace`, `cargo test -p ui --no-default-features --features web-dom`, `cargo test --doc --workspace`를 실행합니다.
+2. **Probe**: `cargo fmt --all -- --check`, 전체 및 피처 조합 `cargo clippy ... -- -D warnings`, `cargo test --workspace`, `cargo test -p ui --no-default-features --features web-dom`, `cargo test --doc --workspace`(로컬에 `archgate` 설치 시 무설치형 `archgate scan . --diff --no-cache --format text` 병행 가능, 저장소 내 설정/캐시 파일 생성 금지)를 실행합니다.
 3. **Compose**: 통과분만 반영하고 결함은 회귀 테스트로 고정합니다.
 
 ---
@@ -73,3 +74,11 @@ KRui는 **HTML/CSS 문법을 닮은 `.htmlx` + 동반 `.css` + `#[derive(Widget)
 | 하드코딩 색상·개발자 경로 | `tests/anti_hardcode_lint_gate.rs` | `apps/showcase/src`·`crates/ui/src` `Color::rgb(a)` 0건, 프로덕션 개발자 경로 0건 |
 | 안전·모듈 위생·코어 비대화 | `tests/probe_and_bench_gates.rs` | `#![forbid(unsafe_code)]`(`android-ffi` 예외 `0 unsafe {}`·`<=10 #[no_mangle]`), `mod.rs`/`utils.rs` 0건, 파일 `<=800`줄, `ViewTreeInner` `<=8`필드 |
 | Clippy · 순환 의존 · 린트 우회 | `Cargo.toml`, `clippy.toml` | 전 크레이트 `[lints] workspace = true`, Tier-1 `#[expect]`·`#[allow]` 0건 |
+
+---
+
+## 6. Antigravity 에이전트 · 규칙 · 스킬 매핑
+
+- **자동 로드 규칙(`*.rs, Cargo.toml`)**: `.agents/rules/rust-invariants.md`
+- **독립 적대적 코드 감사 서브에이전트**: `.agents/agents/rust-ste-reviewer/agent.md`
+- **전용 Rust 스킬**: `.agents/skills/rust-ufe`, `.agents/skills/rust-ste-builder`, `.agents/skills/rust-ste-reviewer`, `.agents/skills/rust-ste-harness`

@@ -1,8 +1,10 @@
 //! Accessibility ID conversion (`A11yId` <-> `NodeId`) and `accesskit::TreeUpdate` generation.
 
-use crate::view_tree::controls::{activate_control_node, format_range_value};
+use crate::view_tree::controls::{
+    activate_control_node, format_range_value, quantize_range_value, sanitize_range_bounds,
+};
 use crate::view_tree::form_submit::refresh_control_validity_if_needed;
-use crate::view_tree::grapheme::apply_bound_text_update;
+use crate::view_tree::grapheme::{push_undo_snapshot, sanitize_single_line_text};
 use crate::view_tree::hit_test::{
     effective_node_world_matrix_and_rect, effective_node_world_matrix_rect_and_clip,
     transform_rect_aabb,
@@ -99,12 +101,12 @@ impl ViewTree {
     /// preedit is active), incorporating ancestor `(scroll_x, scroll_y)`, CSS `transform` matrices,
     /// and ancestor scroll/overflow clip bounds.
     pub fn focused_ime_cursor_area(&self) -> Option<LayoutRect> {
-        let mut inner = self.inner.borrow_mut();
+        let inner = self.inner.borrow();
         let nid = crate::view_tree::ime_host::resolve_host_input_node_id(&inner)?;
         let (world_affine, eff_rect, clip_bounds) =
             effective_node_world_matrix_rect_and_clip(&inner, nid);
         let caret_w = DEFAULT_CARET_WIDTH_PX;
-        let local_caret = resolve_ime_local_caret_rect(&mut inner, nid, eff_rect, caret_w)?;
+        let local_caret = resolve_ime_local_caret_rect(&inner, nid, eff_rect, caret_w)?;
         let mut world_caret = transform_rect_aabb(world_affine, local_caret);
         if let Some(clip) = clip_bounds.filter(|c| c.width > 0.0 && c.height > 0.0) {
             let w = world_caret.width.clamp(1.0_f32.min(clip.width), clip.width);
@@ -127,9 +129,12 @@ impl ViewTree {
     pub fn set_aria_label(&mut self, node_id: NodeId, label: &str) {
         let mut inner = self.inner.borrow_mut();
         if inner.node(node_id).is_some() {
-            inner
-                .dom
-                .set_aria_label(node_id, sanitize_untrusted_text(label));
+            let clean = sanitize_untrusted_text(label);
+            if clean.is_empty() {
+                inner.dom.clear_aria_label(node_id);
+            } else {
+                inner.dom.set_aria_label(node_id, clean);
+            }
             inner.dirty.mark_a11y_dirty();
         }
     }
@@ -160,12 +165,16 @@ impl ViewTree {
             if let Some(rc) = tree_weak.upgrade() {
                 let mut inner = rc.borrow_mut();
                 if inner.node(node_id).is_some() {
-                    inner.dom.set_aria_label(node_id, new_label);
+                    if new_label.is_empty() {
+                        inner.dom.clear_aria_label(node_id);
+                    } else {
+                        inner.dom.set_aria_label(node_id, new_label);
+                    }
                     inner.dirty.mark_a11y_dirty();
                 }
             }
         });
-        self.inner.borrow_mut().push_effect(node_id, effect);
+        self.attach_effect(node_id, effect);
     }
 
     /// Reactively binds a whitespace-separated dynamic `class="..."` formatter to `node_id`.
@@ -190,7 +199,7 @@ impl ViewTree {
                 crate::view_tree::sync::set_element_classes_inner(&mut inner, node_id, &classes);
             }
         });
-        self.inner.borrow_mut().push_effect(node_id, effect);
+        self.attach_effect(node_id, effect);
     }
 
     /// Returns `true` when accessibility structure, labels, values, or bounds changed since the last build.
@@ -215,8 +224,14 @@ impl ViewTree {
         inner.style.set_last_viewport((viewport_w, viewport_h));
         let mut descriptors = Vec::with_capacity(inner.dom.nodes().len() + 1);
         let mut root_children = Vec::new();
-        let roots = inner.dom.roots().to_vec();
-        for &r in &roots {
+        let active_roots = if let Some(dlg_id) =
+            crate::view_tree::controls::semantics::active_modal_dialog(&inner)
+        {
+            vec![dlg_id]
+        } else {
+            inner.dom.roots().to_vec()
+        };
+        for &r in &active_roots {
             collect_a11y_child_ids(&inner, r, &mut root_children);
         }
         descriptors.push(A11yNodeDescriptor {
@@ -226,8 +241,10 @@ impl ViewTree {
             value: None,
             url: None,
             is_checked: None,
+            label_origin: krui_a11y::LabelOrigin::Fallback,
             is_secret: false,
             is_disabled: false,
+            focusability: krui_a11y::Focusability::NotFocusable,
             bounds: LayoutRect {
                 x: 0.0,
                 y: 0.0,
@@ -236,7 +253,7 @@ impl ViewTree {
             },
             children: root_children,
         });
-        for root_id in roots {
+        for root_id in active_roots {
             collect_visible_a11y_descriptors(&inner, root_id, &mut descriptors);
         }
         let update = inner
@@ -261,7 +278,9 @@ impl ViewTree {
         };
         {
             let inner = self.inner.borrow();
-            if !is_node_a11y_visible(&inner, nid) || inner.node(nid).is_none_or(|n| n.is_disabled())
+            if !is_node_a11y_visible(&inner, nid)
+                || !crate::view_tree::controls::semantics::is_node_within_active_modal(&inner, nid)
+                || inner.node(nid).is_none_or(|n| n.is_disabled())
             {
                 return false;
             }
@@ -272,7 +291,13 @@ impl ViewTree {
             accesskit::Action::SetValue => {
                 let raw_val = match &req.data {
                     Some(accesskit::ActionData::Value(v)) => v.to_string(),
-                    Some(accesskit::ActionData::NumericValue(n)) => format_range_value(*n as f32),
+                    Some(accesskit::ActionData::NumericValue(n)) => {
+                        let v = *n as f32;
+                        if !n.is_finite() || !v.is_finite() {
+                            return false;
+                        }
+                        format_range_value(v)
+                    }
                     _ => return false,
                 };
                 self.apply_accesskit_set_value(nid, &raw_val)
@@ -283,61 +308,85 @@ impl ViewTree {
 
     fn apply_accesskit_click(&mut self, nid: NodeId) -> bool {
         let _ = self.set_focus_to_node(nid);
-        let (ctrl_act, click_cb) = {
+        let (ctrl_act, click_cb, fwd_click_cb, post_target) = {
             let mut inner = self.inner.borrow_mut();
             let act = activate_control_node(&mut inner, nid);
-            let cb = inner
-                .node(nid)
-                .filter(|n| !n.is_disabled())
-                .and_then(|_| inner.listeners(nid))
-                .and_then(|l| l.on_click.clone());
-            (act, cb)
+            let alive = inner.node(nid).is_some_and(|n| !n.is_disabled());
+            let cb = alive
+                .then(|| inner.listeners(nid).and_then(|l| l.on_click.clone()))
+                .flatten();
+            let fcb = alive
+                .then(|| crate::view_tree::semantics::take_forwarded_label_click(&inner, nid))
+                .flatten();
+            let pt = tree_build::resolve_a11y_label_click_target(&inner, nid).unwrap_or(nid);
+            (act, cb, fcb, pt)
         };
         let mut handled = false;
         if let Some(act) = ctrl_act {
             act.invoke();
             handled = true;
         }
-        if let Some(cb) = click_cb {
+        for cb in [click_cb, fwd_click_cb].into_iter().flatten() {
             batch(|| cb());
             handled = true;
         }
-        handled |= invoke_post_activation_actions(self, nid);
+        handled |= invoke_post_activation_actions(self, post_target);
         handled
     }
 
     fn apply_accesskit_set_value(&mut self, nid: NodeId, raw_val: &str) -> bool {
         let (input_cb, change_cb) = {
             let mut inner = self.inner.borrow_mut();
-            let is_focused = inner.a11y_engine.focused_id() == Some(A11yId::from(nid).0);
             let Some((role, is_disabled)) = inner.node(nid).map(|n| (n.role, n.is_disabled()))
             else {
                 return false;
             };
-            if is_disabled {
+            if is_disabled || !(role.is_text_editable() || role == SemanticRole::Slider) {
                 return false;
             }
-            let _ = apply_bound_text_update(&mut inner, nid, raw_val, is_focused);
-            let val = inner.node(nid).map(|n| n.text.clone()).unwrap_or_default();
-            if role.is_text_editable() || inner.dom.sparse().text_edits.contains_key(&nid) {
-                let ed = inner.ensure_text_edit(nid);
-                ed.committed_value_on_focus = val.clone();
-                ed.cursor_char_idx = val.chars().count();
-                ed.selection_anchor_char_idx = None;
-                ed.needs_caret_scroll = true;
+            let Some(new_text) = normalize_accesskit_value(&inner, nid, role, raw_val) else {
+                return false;
+            };
+            let had_ime = inner.dom.sparse().text_edits.get(&nid).is_some_and(|e| {
+                !e.ime_state.preedit.is_empty() || e.ime_state.pending_blur_commit.is_some()
+            }) || inner.interaction.ime_target() == Some(nid);
+            let same_text = inner.node(nid).is_some_and(|n| n.text == new_text);
+            if same_text && !had_ime {
+                return true;
+            }
+            let defer_blur_chg = tree_build::has_deferred_blur_change(&inner, nid);
+            if !same_text && role.is_text_editable() {
+                if let Some(mut ctx) = inner.node_edit_mut(nid) {
+                    push_undo_snapshot(&mut ctx);
+                }
             }
             if let Some(node) = inner.node_mut(nid) {
+                node.text = new_text.clone();
                 node.set_text_dirty(true);
             }
-            let icb = inner
-                .listeners(nid)
-                .and_then(|l| l.on_input.clone())
-                .map(|cb| (cb, val.clone()));
-            let ccb = inner
-                .listeners(nid)
-                .and_then(|l| l.on_change.clone())
-                .map(|cb| (cb, val));
+            if role.is_text_editable() || inner.dom.sparse().text_edits.contains_key(&nid) {
+                let ed = inner.ensure_text_edit(nid);
+                ed.committed_value_on_focus = new_text.clone();
+                ed.cursor_char_idx = new_text.chars().count();
+                ed.selection_anchor_char_idx = None;
+                ed.ime_state.preedit.clear();
+                ed.ime_state.preedit_cursor = None;
+                ed.ime_state.pending_blur_commit = None;
+                ed.needs_caret_scroll = true;
+            }
+            if inner.interaction.ime_target() == Some(nid) {
+                inner.interaction.set_ime_target(None);
+            }
+            let icb = (!same_text)
+                .then(|| inner.listeners(nid).and_then(|l| l.on_input.clone()))
+                .flatten()
+                .map(|cb| (cb, new_text.clone()));
+            let ccb = (!same_text || defer_blur_chg)
+                .then(|| inner.listeners(nid).and_then(|l| l.on_change.clone()))
+                .flatten()
+                .map(|cb| (cb, new_text));
             refresh_control_validity_if_needed(&mut inner, nid);
+            crate::view_tree::sync::notify_selector_state_change(&mut inner, nid);
             sync_node_text_context(&mut inner, nid);
             inner.mark_dirty();
             (icb, ccb)
@@ -349,5 +398,72 @@ impl ViewTree {
             batch(|| cb(v));
         }
         true
+    }
+}
+
+fn normalize_accesskit_value(
+    inner: &crate::view_tree::ViewTreeInner,
+    nid: NodeId,
+    role: SemanticRole,
+    raw_val: &str,
+) -> Option<String> {
+    if role == SemanticRole::Slider {
+        let parsed = raw_val
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite())?;
+        let bounds = sanitize_range_bounds(
+            inner
+                .control(nid)
+                .map(|c| c.range_bounds)
+                .unwrap_or((0.0, 100.0, 1.0)),
+        );
+        return Some(format_range_value(quantize_range_value(parsed, bounds)));
+    }
+    Some(if role.is_single_line_input() {
+        sanitize_single_line_text(raw_val)
+    } else {
+        sanitize_untrusted_text(raw_val)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modal_dialog_rejects_accesskit_action_on_background_node() {
+        let mut tree = ViewTree::new();
+        let root = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        let bg_btn = tree.create_element_node(
+            Some(root),
+            "button",
+            None,
+            Some("BG".into()),
+            crate::view_tree::ElementRoleFlags::BUTTON,
+        );
+        let dlg = tree.create_element_node(
+            Some(root),
+            "dialog",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        drop(tree.build_paint_scene(300, 200));
+        assert!(tree.show_modal_dialog(dlg));
+        drop(tree.build_paint_scene(300, 200));
+        let req = accesskit::ActionRequest {
+            action: accesskit::Action::Focus,
+            target: accesskit::NodeId(A11yId::from(bg_btn).0),
+            data: None,
+        };
+        assert!(!tree.dispatch_accesskit_action(&req));
     }
 }

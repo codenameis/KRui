@@ -164,6 +164,8 @@ impl ViewTree {
             world_rect_us,
             paint_us,
         });
+        drop(inner);
+        self.drain_deferred_disposals();
         (did_relayout, out)
     }
 }

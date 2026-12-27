@@ -9,6 +9,12 @@ pub(crate) struct ShiftScratch {
     tex: Option<((u32, u32), wgpu::TextureFormat, wgpu::Texture)>,
 }
 
+impl Drop for ShiftScratch {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
 impl ShiftScratch {
     pub(crate) fn clear(&mut self) {
         if let Some((_, _, old_tex)) = self.tex.take() {

@@ -1,6 +1,6 @@
 //! Interactive 3D orbit/zoom handlers, Z-buffer hover picking, and tooltip positioning.
 
-use crate::chart3d_data::{Camera3d, Chart3dDataset, Chart3dSpec, Hit3d};
+use crate::chart3d_model::{Camera3d, Chart3dDataset, Chart3dSpec, Hit3d};
 use crate::raster3d::RasterBuffer3d;
 use crate::render_3d::{pick_3d_from_buffer_with_bounds, pick_3d_point_with_bounds};
 use crate::render_3d_chrome::Axis3dMeta;
@@ -59,8 +59,16 @@ pub(crate) fn build_3d_handlers(
     let down = PointerHandler::new(move |ev: PointerEvent| {
         if ev.click_count >= 2 {
             let cam = Camera3d::default();
-            r.camera.set(cam);
-            r.cam_status.set(format_cam_badge(&cam));
+            let idle = r.spec.with_untracked(format_idle_3d);
+            r.last_hit_key.with_untracked(|c| c.set(0));
+            batch(move || {
+                r.camera.set(cam);
+                r.cam_status.set(format_cam_badge(&cam));
+                r.active_hit.set(None);
+                r.tt_vis.set(false);
+                r.tt_op.set(0.0);
+                r.docked.set(idle);
+            });
             return;
         }
         if ev.button == PointerButton::Primary {
@@ -84,11 +92,15 @@ pub(crate) fn build_3d_handlers(
     });
     let mv = make_move_handler(r);
     let wheel = WheelHandler::new(move |ev: WheelEvent| {
+        if !ev.delta_y.is_finite() || ev.delta_y == 0.0 {
+            return false;
+        }
         let factor = if ev.delta_y > 0.0 { 0.90 } else { 1.11 };
         let mut cam = r.camera.get_untracked();
         cam.distance = (cam.distance * factor).clamp(1.55, 4.4);
         r.camera.set(cam);
         r.cam_status.set(format_cam_badge(&cam));
+        r.last_hit_key.with_untracked(|c| c.set(0));
         pick_3d_at([ev.local_x, ev.local_y], r);
         prevent_default_wheel();
         true
@@ -98,6 +110,9 @@ pub(crate) fn build_3d_handlers(
 
 fn make_move_handler(r: Refs3d) -> PointerHandler {
     PointerHandler::new(move |ev: PointerEvent| {
+        if !ev.local_x.is_finite() || !ev.local_y.is_finite() {
+            return;
+        }
         if ev.buttons == 0 && r.drag_state.with_untracked(Option::is_some) {
             r.drag_state.set(None);
         }
@@ -127,7 +142,13 @@ fn make_move_handler(r: Refs3d) -> PointerHandler {
 fn pick_3d_at(cursor: [f32; 2], r: Refs3d) {
     let size = r.measured.with_untracked(|c| c.get());
     let idle = r.spec.with_untracked(format_idle_3d);
-    if cursor[0] < 0.0 || cursor[1] < 0.0 || cursor[0] > size.width || cursor[1] > size.height {
+    if !cursor[0].is_finite()
+        || !cursor[1].is_finite()
+        || cursor[0] < 0.0
+        || cursor[1] < 0.0
+        || cursor[0] > size.width
+        || cursor[1] > size.height
+    {
         r.last_hit_key.with_untracked(|c| c.set(0));
         batch(move || {
             r.active_hit.set(None);
@@ -138,6 +159,7 @@ fn pick_3d_at(cursor: [f32; 2], r: Refs3d) {
         return;
     }
     let cam = r.camera.get_untracked();
+    let expected_key = crate::raster3d::raster_state_key(r.scene_rev.get_untracked(), &cam, size);
     let y_bounds = r.axis_meta.with_untracked(|m| m.y_bounds);
     let hit = r.dataset.with_untracked(|ds| {
         r.raster.with_untracked(|cell| {
@@ -146,7 +168,9 @@ fn pick_3d_at(cursor: [f32; 2], r: Refs3d) {
                 buf: Some(cell.take()),
             };
             match guard.buf.as_ref() {
-                Some(buf) if buf.width > 0 && buf.height > 0 => {
+                Some(buf)
+                    if buf.width > 0 && buf.height > 0 && buf.state_key == Some(expected_key) =>
+                {
                     pick_3d_from_buffer_with_bounds(buf, ds, y_bounds, &cam, size, cursor)
                 }
                 _ => pick_3d_point_with_bounds(ds, y_bounds, &cam, size, cursor),
@@ -157,14 +181,17 @@ fn pick_3d_at(cursor: [f32; 2], r: Refs3d) {
 }
 
 pub(crate) fn refresh_hovered_readout(r: Refs3d, y_bounds: (f64, f64)) {
-    let Some(prev) = r.active_hit.with_untracked(Clone::clone) else {
+    let Some(prev_key) = r
+        .active_hit
+        .with_untracked(|h| h.as_ref().map(|hit| hit.hit_key))
+    else {
         return;
     };
     let size = r.measured.with_untracked(|c| c.get());
     let cam = r.camera.get_untracked();
     let next = r
         .dataset
-        .with_untracked(|ds| hit_3d_by_key(ds, prev.hit_key, y_bounds, &cam, size));
+        .with_untracked(|ds| hit_3d_by_key(ds, prev_key, y_bounds, &cam, size));
     if let Some(h) = next {
         batch(move || {
             r.tt_title.set(h.label.clone());
@@ -178,6 +205,15 @@ pub(crate) fn refresh_hovered_readout(r: Refs3d, y_bounds: (f64, f64)) {
             r.docked.set(format!("{}  |  {}", h.label, h.value_text));
             r.active_hit.set(Some(h));
         });
+    } else {
+        let idle = r.spec.with_untracked(format_idle_3d);
+        r.last_hit_key.with_untracked(|c| c.set(0));
+        batch(move || {
+            r.active_hit.set(None);
+            r.tt_vis.set(false);
+            r.tt_op.set(0.0);
+            r.docked.set(idle);
+        });
     }
 }
 
@@ -186,8 +222,9 @@ fn apply_3d_pick_result(cursor: [f32; 2], size: Size, hit: Option<Hit3d>, idle: 
     let prev_key = r.last_hit_key.with_untracked(|c| c.get());
     if next_key == prev_key {
         if let Some(ref h) = hit {
-            let [cw, ch] =
-                estimate_tooltip_card_size(&h.label, &r.tt_items.with_untracked(Clone::clone));
+            let [cw, ch] = r
+                .tt_items
+                .with_untracked(|items| estimate_tooltip_card_size(&h.label, items));
             let pos = compute_3d_hud_tooltip_pos(cursor, size, cw, ch);
             batch(move || {
                 r.tt_x.set(pos[0]);
@@ -288,6 +325,7 @@ pub(crate) fn build_3d_pinch_handler(r: Refs3d) -> PinchHandler {
                     }
                     last_center.set(Some((ev.center_x, ev.center_y)));
                 }
+                r.last_hit_key.with_untracked(|c| c.set(0));
                 batch(move || {
                     r.camera.set(cam);
                     r.cam_status.set(format_cam_badge(&cam));

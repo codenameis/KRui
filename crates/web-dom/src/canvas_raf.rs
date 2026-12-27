@@ -68,9 +68,21 @@ mod wasm_raf {
         let watcher = Effect::new_deferred(move || {
             schedule_node_dirty(&weak_dirty, id);
         });
-        if let Some(meta) = tree.inner.borrow_mut().nodes.get_mut(&id) {
-            meta.canvas.dirty = true;
-            meta.canvas.watcher = Some(watcher);
+        let (prev_watcher, missing) = {
+            let mut guard = tree.inner.borrow_mut();
+            if let Some(meta) = guard.nodes.get_mut(&id) {
+                meta.canvas.dirty = true;
+                (meta.canvas.watcher.replace(watcher), None)
+            } else {
+                (None, Some(watcher))
+            }
+        };
+        if let Some(old) = prev_watcher {
+            old.dispose();
+        }
+        if let Some(unused) = missing {
+            unused.dispose();
+            return;
         }
         enqueue_raf(&weak);
     }
@@ -112,7 +124,12 @@ mod wasm_raf {
                 ));
             }
             if let Some(cb) = cell.as_ref() {
-                drop(win.request_animation_frame(cb.as_ref().unchecked_ref()));
+                if win
+                    .request_animation_frame(cb.as_ref().unchecked_ref())
+                    .is_err()
+                {
+                    RAF_PENDING.with(|p| p.set(false));
+                }
             }
         });
     }
@@ -153,14 +170,17 @@ fn is_browser_backend(tree: &WebDomTree) -> bool {
 pub(crate) fn bind_reactive_canvas(tree: &mut WebDomTree, id: DomNodeId, attach_observer: bool) {
     if attach_observer {
         let session = tree.inner.borrow().session.clone();
-        let tree_for_obs = tree.clone();
+        let weak = Rc::downgrade(&tree.inner);
         tree.inner
             .borrow_mut()
             .backend
             .attach_canvas_resize_observer(
                 id,
                 Rc::new(move || {
-                    let t = tree_for_obs.clone();
+                    let Some(rc) = weak.upgrade() else {
+                        return;
+                    };
+                    let t = WebDomTree { inner: rc };
                     session.enter(move || {
                         krui_signals::untracked(|| t.redraw_canvas_tracked(id));
                     });
@@ -173,12 +193,31 @@ pub(crate) fn bind_reactive_canvas(tree: &mut WebDomTree, id: DomNodeId, attach_
         return;
     }
     let _ = is_browser_backend(tree);
-    let tree_c = tree.clone();
-    let eff = Effect::new(move || {
-        if !tree_c.has_node(id) {
+    let weak = Rc::downgrade(&tree.inner);
+    let eff = Effect::new_deferred(move || {
+        let Some(rc) = weak.upgrade() else {
+            return;
+        };
+        let t = WebDomTree { inner: rc };
+        if !t.has_node(id) {
             return;
         }
-        tree_c.request_canvas_redraw(id);
+        t.request_canvas_redraw(id);
     });
-    tree.track_node_effect(id, eff);
+    let (prev_watcher, missing) = {
+        let mut guard = tree.inner.borrow_mut();
+        if let Some(meta) = guard.nodes.get_mut(&id) {
+            (meta.canvas.watcher.replace(eff), None)
+        } else {
+            (None, Some(eff))
+        }
+    };
+    if let Some(old) = prev_watcher {
+        old.dispose();
+    }
+    if let Some(unused) = missing {
+        unused.dispose();
+        return;
+    }
+    tree.request_canvas_redraw(id);
 }

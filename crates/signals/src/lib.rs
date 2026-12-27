@@ -26,19 +26,15 @@ mod async_local;
 mod async_query;
 mod async_subscription;
 mod async_watch;
-mod binding_field;
 mod callback;
 mod context;
 mod derived;
-mod for_key;
 mod frame_clock;
 mod read_signal;
 mod resource;
-mod router;
 pub mod runtime;
 mod signal_ops;
 mod spring;
-mod template_scalar;
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub mod tokio_bridge;
 mod update_guard;
@@ -49,32 +45,25 @@ pub use async_command::{AsyncCommand, CommandPolicy};
 pub use async_query::AsyncQuery;
 pub use async_subscription::AsyncSubscription;
 pub use async_watch::AsyncWatch;
-pub use binding_field::{KruiBindingField, PreviewDefault};
 pub use callback::Callback;
 pub use context::{
     computed, effect, on_frame, provide_service, provide_shared, resource, signal, try_use_service,
-    try_use_shared, use_navigator, use_service, use_service_or_default, use_shared, with_service,
+    try_use_shared, use_service, use_service_or_default, use_shared, with_service,
 };
 pub use derived::{Computed, Effect};
-pub use for_key::{KruiEqProbe, KruiFallbackEq, KruiFallbackForKey, KruiForKey, KruiForKeyProbe};
 pub use frame_clock::{
     poll_async_tasks, register_async_poller, register_async_poller_with_retention,
     step_analytical_spring, FrameClock, FrameTick,
 };
 pub use read_signal::ReadSignal;
 pub use resource::{register_local_future_spawner, LocalFutureSpawner, Resource};
-pub use router::{Navigator, RouteEntryMeta};
 pub use runtime::session_hub::{
     current_runtime_id, current_wake_handle, ReactiveSession, SessionWakeHandle,
 };
 pub use runtime::{
     batch, current_scope_id, debug_stats, is_scope_alive, is_scope_paused, reset_reactive_runtime,
-    total_subscriber_executions, untracked, CallbackId, ComputedId, EffectId, FastPathTransform,
-    RuntimeId, RuntimeStats, Scope, ScopeId, SignalId, SubscriberId,
-};
-pub use template_scalar::{
-    with_krui_for_source, IntoKruiTemplateScalar, KruiBoolCondition, KruiIterableSource,
-    KruiLoopItem, KruiTemplateScalar,
+    total_subscriber_executions, untracked, CallbackId, ComputedId, EffectId, RuntimeId,
+    RuntimeStats, Scope, ScopeId, SignalId, SubscriberId,
 };
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub use tokio_bridge::{
@@ -233,16 +222,20 @@ impl<T: 'static> Signal<T> {
 
     /// Returns `true` if this signal's slot is still alive (not disposed).
     pub fn is_alive(self) -> bool {
-        RUNTIME.with(|rt| rt.borrow().is_signal_alive(self.id))
+        RUNTIME
+            .try_with(|rt| rt.borrow().is_signal_alive(self.id))
+            .unwrap_or(false)
     }
 
     /// Returns `true` if this signal is driven by the per-frame animation clock.
     pub fn is_frame_driven(self) -> bool {
-        RUNTIME.with(|rt| {
-            let rt = rt.borrow();
-            rt.is_signal_alive(self.id)
-                && rt.signals[self.id.index as usize].flags.is_frame_driven()
-        })
+        RUNTIME
+            .try_with(|rt| {
+                let rt = rt.borrow();
+                rt.is_signal_alive(self.id)
+                    && rt.signals[self.id.index as usize].flags.is_frame_driven()
+            })
+            .unwrap_or(false)
     }
 
     /// Borrows a live signal's value without cloning, returning `None` if its `Scope` was disposed
@@ -253,24 +246,27 @@ impl<T: 'static> Signal<T> {
 
     fn try_with_inner<R>(self, track: bool, f: impl FnOnce(&T) -> R) -> Option<R> {
         ensure_signal_up_to_date(self.id);
-        let val_rc = RUNTIME.with(|rt| {
-            let mut rt = rt.borrow_mut();
-            if !rt.is_signal_alive(self.id) {
-                return None;
-            }
-            if rt.signals[self.id.index as usize]
-                .flags
-                .is_updating_in_place()
-            {
-                return None;
-            }
-            if track {
-                record_active_subscription(&mut rt, self.id);
-            }
-            let slot = &mut rt.signals[self.id.index as usize];
-            slot.borrow_depth += 1;
-            Some(slot.value.clone())
-        })?;
+        let val_rc = RUNTIME
+            .try_with(|rt| {
+                let mut rt = rt.borrow_mut();
+                if !rt.is_signal_alive(self.id) {
+                    return None;
+                }
+                if rt.signals[self.id.index as usize]
+                    .flags
+                    .is_updating_in_place()
+                {
+                    return None;
+                }
+                if track {
+                    record_active_subscription(&mut rt, self.id);
+                }
+                let slot = &mut rt.signals[self.id.index as usize];
+                slot.borrow_depth += 1;
+                Some(slot.value.clone())
+            })
+            .ok()
+            .flatten()?;
 
         let _read_guard = SignalReadGuard { id: self.id };
         let val_ref = val_rc.downcast_ref::<T>()?;

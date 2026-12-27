@@ -11,6 +11,7 @@ pub(crate) struct ReplaceChildrenReport {
     pub prev_empty: bool,
     pub now_empty: bool,
     pub linked: Vec<u32>,
+    pub detached_old: Vec<u32>,
     pub detached_from: Vec<(Option<u32>, Option<u32>, Option<u32>)>,
 }
 
@@ -55,10 +56,12 @@ impl DomArena {
         atoms: &AtomPool,
     ) -> ReplaceChildrenReport {
         let prev_empty = self.slots[parent as usize].first_child().is_none();
+        let mut old_children = Vec::new();
         let mut existing = self.slots[parent as usize].first_child();
         while let Some(ex) = existing {
             let next = self.slots.get(ex as usize).and_then(DomSlot::next_sibling);
             self.detach_index(ex);
+            old_children.push(ex);
             existing = next;
         }
         let mut linked = Vec::with_capacity(child_ids.len());
@@ -96,11 +99,19 @@ impl DomArena {
         for &c_idx in &linked {
             self.refresh_bloom_subtree(c_idx, atoms);
         }
+        let detached_old: Vec<u32> = old_children
+            .into_iter()
+            .filter(|&ex| self.slots[ex as usize].parent() != Some(parent))
+            .collect();
+        for &ex in &detached_old {
+            self.refresh_bloom_subtree(ex, atoms);
+        }
         let now_empty = linked.is_empty();
         ReplaceChildrenReport {
             prev_empty,
             now_empty,
             linked,
+            detached_old,
             detached_from,
         }
     }

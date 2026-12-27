@@ -1,8 +1,8 @@
 //! Stacked, grouped, and single XY bar series rendering with optional OHLC volume coloring.
 
 use crate::data::{ChartDataset, OhlcColumns, SeriesData, XyColumns};
-use crate::decimate::visible_index_range;
-use crate::ids::{BarMode, PaneId, StrokeColor};
+use crate::decimate::visible_index_range_ordered;
+use crate::ids::{AxisId, BarMode, PaneId, StrokeColor};
 use crate::pane::{ChartSpec, ComputedChartLayout, PlotRenderTarget};
 use crate::scale::PixelRange;
 use crate::style::{BarStyle, SeriesSpec, SeriesStyle};
@@ -65,7 +65,7 @@ pub(super) fn render_stacked_or_grouped_bars(
             bar_series_width_and_offset(cols, bs, grouped_count, ordinal, (layout, x_range));
         emit_xy_bar_series(
             cols,
-            s.pane,
+            (s.pane, s.y_axis),
             XyBarDraw {
                 style: bs,
                 color,
@@ -86,9 +86,9 @@ pub(super) fn render_stacked_or_grouped_bars(
 }
 
 struct BarStackAcc<'a> {
-    totals: &'a HashMap<(PaneId, u8, u64), f64>,
-    pos: HashMap<(PaneId, u8, u64), f64>,
-    neg: HashMap<(PaneId, u8, u64), f64>,
+    totals: &'a HashMap<(PaneId, AxisId, u8, u64), f64>,
+    pos: HashMap<(PaneId, AxisId, u8, u64), f64>,
+    neg: HashMap<(PaneId, AxisId, u8, u64), f64>,
 }
 
 fn bar_series_width_and_offset(
@@ -98,7 +98,12 @@ fn bar_series_width_and_offset(
     grouped_ordinal: &mut usize,
     (layout, x_range): (&ComputedChartLayout, PixelRange),
 ) -> (f32, f32) {
-    let vis = visible_index_range(cols.x(), layout.x_domain.min, layout.x_domain.max);
+    let vis = visible_index_range_ordered(
+        cols.x(),
+        cols.is_x_sorted_finite(),
+        layout.x_domain.min(),
+        layout.x_domain.max(),
+    );
     let slot_px = compute_slot_width(cols, &vis, layout, x_range);
     match bs.mode {
         BarMode::Grouped => {
@@ -122,7 +127,7 @@ struct XyBarDraw<'a> {
 
 fn emit_xy_bar_series(
     cols: &XyColumns,
-    pane_id: PaneId,
+    pane_axis: (PaneId, AxisId),
     bar: XyBarDraw<'_>,
     target: PlotRenderTarget<'_>,
     stack: &mut BarStackAcc<'_>,
@@ -141,7 +146,12 @@ fn emit_xy_bar_series(
         axis: ax,
     } = target;
     let x_range = layout.domain_range_for_pane(pane);
-    let vis = visible_index_range(cols.x(), layout.x_domain.min, layout.x_domain.max);
+    let vis = visible_index_range_ordered(
+        cols.x(),
+        cols.is_x_sorted_finite(),
+        layout.x_domain.min(),
+        layout.x_domain.max(),
+    );
     let horiz = layout.orientation.is_horizontal();
     let (left, right) = (pane.plot.x, pane.plot.x + pane.plot.width);
     let (top, bot) = (pane.plot.y, pane.plot.y + pane.plot.height);
@@ -165,7 +175,7 @@ fn emit_xy_bar_series(
             }
         });
         let center = layout.x_scale.to_px(x, x_range) + x_offset;
-        let (v0, v1) = resolve_bar_interval(pane_id, x, raw_y, bs, stack);
+        let (v0, v1) = resolve_bar_interval(pane_axis, x, raw_y, bs, stack);
         if horiz {
             let x0 = ax.scale.to_px(v0, ax.y_range).clamp(left, right);
             let x1 = ax.scale.to_px(v1, ax.y_range).clamp(left, right);
@@ -200,7 +210,7 @@ fn canonical_f64_bits(v: f64) -> u64 {
 }
 
 fn resolve_bar_interval(
-    pane_id: PaneId,
+    (pane_id, axis_id): (PaneId, AxisId),
     x: f64,
     raw_y: f64,
     bs: &BarStyle,
@@ -208,7 +218,7 @@ fn resolve_bar_interval(
 ) -> (f64, f64) {
     match bs.mode {
         BarMode::Stacked | BarMode::Stacked100Pct => {
-            let key = (pane_id, bs.stack_group, canonical_f64_bits(x));
+            let key = (pane_id, axis_id, bs.stack_group, canonical_f64_bits(x));
             let denom = if bs.mode == BarMode::Stacked100Pct {
                 stack.totals.get(&key).copied().unwrap_or(1.0).max(1e-9)
             } else {
@@ -234,7 +244,7 @@ fn resolve_bar_interval(
 
 fn compute_stack_totals(
     bars: &[(&SeriesSpec, &BarStyle, &XyColumns)],
-) -> HashMap<(PaneId, u8, u64), f64> {
+) -> HashMap<(PaneId, AxisId, u8, u64), f64> {
     let mut totals = HashMap::new();
     for (s, bs, cols) in bars {
         if bs.mode != BarMode::Stacked100Pct {
@@ -242,7 +252,7 @@ fn compute_stack_totals(
         }
         for (&x, &y) in cols.x().iter().zip(cols.y().iter()) {
             if x.is_finite() && y.is_finite() {
-                let key = (s.pane, bs.stack_group, canonical_f64_bits(x));
+                let key = (s.pane, s.y_axis, bs.stack_group, canonical_f64_bits(x));
                 *totals.entry(key).or_insert(0.0) += y.abs();
             }
         }

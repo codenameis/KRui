@@ -1,6 +1,9 @@
 //! GPU partial-damage planning, backdrop/shadow rect expansion, and layer-balanced primitive filtering.
 
-use crate::damage_expand::{expand_damage_rects, transform_bounds_px};
+use crate::damage_expand::{
+    dual_kawase_blur_pad_px, expand_damage_rects, glyph_batch_bounds, local_box_shadow_pad,
+    merge_overlapping_damage_rects, transform_bounds_px, transform_padded_bounds_px,
+};
 use krui_core::{DrawPrimitive, PaintScene, ScrollShiftHint};
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect};
@@ -34,7 +37,7 @@ fn collect_external_texture_damage(
             ..
         } = prim
         {
-            if *opacity > 0.0 {
+            if opacity.is_finite() && *opacity > 0.0 {
                 let bounds = transform_bounds_px(*rect, *transform, 3.0, scale, vp);
                 if !bounds.is_empty() {
                     out.push(bounds);
@@ -50,7 +53,7 @@ pub(crate) fn plan_damage_render(
     scene: &PaintScene,
     dirty: &[DamageRect],
     scroll_shifts: &[ScrollShiftHint],
-    vp: (u32, u32),
+    vp_and_limit: (u32, u32, usize),
     scale: f32,
     prev_valid_clear: Option<Color>,
 ) -> DamagePlan {
@@ -59,27 +62,28 @@ pub(crate) fn plan_damage_render(
         return DamagePlan::FullRepaint;
     }
 
-    let (vw, vh) = vp;
+    let (vw, vh, max_cmds) = vp_and_limit;
+    let vp = (vw, vh);
+    let prims = &scene.primitives[..scene.primitives.len().min(max_cmds)];
     let mut rects: Vec<DamageRect> = dirty
         .iter()
         .map(|r| r.clamp_to(vw, vh))
         .filter(|r| !r.is_empty())
         .collect();
-    collect_external_texture_damage(&scene.primitives, scale, vp, &mut rects);
+    collect_external_texture_damage(prims, scale, vp, &mut rects);
     if rects.is_empty() && scroll_shifts.is_empty() {
         return DamagePlan::NoOp;
     }
 
     let fb_area = (vw as u64) * (vh as u64);
-    merge_overlapping_rects(&mut rects);
+    merge_overlapping_damage_rects(&mut rects);
     let pre_area: u64 = rects.iter().map(|r| r.area()).sum();
     if fb_area == 0 || pre_area.saturating_mul(100) >= fb_area.saturating_mul(FULL_REDRAW_AREA_PCT)
     {
         return DamagePlan::FullRepaint;
     }
 
-    let max_cmds = scene.primitives.len();
-    expand_damage_rects(&scene.primitives[..max_cmds], &mut rects, scale, vp);
+    expand_damage_rects(prims, &mut rects, scale, vp);
     merge_damage_rects_in_place(&mut rects);
 
     let dmg_area: u64 = rects.iter().map(|r| r.area()).sum();
@@ -89,31 +93,25 @@ pub(crate) fn plan_damage_render(
     if rects.is_empty() && !scroll_shifts.is_empty() {
         return DamagePlan::FullRepaint;
     }
+    if scroll_shifts.iter().any(|s| {
+        if s.dx_px != 0 && s.dy_px != 0 {
+            return true;
+        }
+        let clip = s.clip_rect_px.clamp_to(vw, vh);
+        !clip.is_empty()
+            && (s.dx_px != 0 || s.dy_px != 0)
+            && (s.dx_px.unsigned_abs() >= clip.width || s.dy_px.unsigned_abs() >= clip.height)
+    }) {
+        return DamagePlan::FullRepaint;
+    }
     DamagePlan::Partial {
         rects,
         shifts: scroll_shifts.to_vec(),
     }
 }
 
-fn merge_overlapping_rects(rects: &mut Vec<DamageRect>) {
-    let mut i = 0;
-    while i < rects.len() {
-        let mut j = i + 1;
-        while j < rects.len() {
-            if rects[i].intersects(rects[j]) {
-                rects[i] = rects[i].union(rects[j]);
-                rects.swap_remove(j);
-                j = i + 1;
-            } else {
-                j += 1;
-            }
-        }
-        i += 1;
-    }
-}
-
 fn merge_damage_rects_in_place(rects: &mut Vec<DamageRect>) {
-    merge_overlapping_rects(rects);
+    merge_overlapping_damage_rects(rects);
     if rects.len() > MAX_GPU_DAMAGE_RECTS {
         let mut combined = rects[0];
         for &r in &rects[1..] {
@@ -122,35 +120,6 @@ fn merge_damage_rects_in_place(rects: &mut Vec<DamageRect>) {
         rects.clear();
         rects.push(combined);
     }
-}
-
-fn glyph_batch_bounds(
-    origin_x: f32,
-    origin_y: f32,
-    glyphs: &[krui_text::RasterizedGlyph],
-) -> Option<LayoutRect> {
-    if glyphs.is_empty() {
-        return None;
-    }
-    let (mut min_x, mut min_y, mut max_x, mut max_y) = (
-        f32::INFINITY,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-        f32::NEG_INFINITY,
-    );
-    for g in glyphs {
-        let (gx, gy) = (origin_x + g.x, origin_y + g.y);
-        min_x = min_x.min(gx);
-        min_y = min_y.min(gy);
-        max_x = max_x.max(gx + g.width as f32);
-        max_y = max_y.max(gy + g.height as f32);
-    }
-    Some(LayoutRect {
-        x: min_x,
-        y: min_y,
-        width: (max_x - min_x).max(0.0),
-        height: (max_y - min_y).max(0.0),
-    })
 }
 
 fn primitive_overlaps_rect(
@@ -167,17 +136,13 @@ fn primitive_overlaps_rect(
             backdrop_blur_px,
             ..
         } => {
-            let shadow_pad = box_shadow.map_or(0.0, |s| {
-                s.blur_radius.max(0.0) * 3.0 * scale
-                    + s.spread_radius.abs() * scale
-                    + s.offset_x.abs().max(s.offset_y.abs()) * scale
-            });
-            let blur_pad = if *backdrop_blur_px > 0.5 {
-                (*backdrop_blur_px * scale * 3.0).max(16.0) + 4.0
+            let local_sh = local_box_shadow_pad(*box_shadow);
+            let blur_pad = if backdrop_blur_px.is_finite() && *backdrop_blur_px > 0.5 {
+                dual_kawase_blur_pad_px(*backdrop_blur_px, scale) + 4.0
             } else {
                 0.0
             };
-            transform_bounds_px(*rect, *transform, 3.0 + shadow_pad.max(blur_pad), scale, vp)
+            transform_padded_bounds_px(*rect, local_sh, *transform, 3.0 + blur_pad, vp, scale)
         }
         DrawPrimitive::Image {
             rect, transform, ..
@@ -205,8 +170,8 @@ fn primitive_overlaps_rect(
             filter,
             ..
         } => {
-            let pad = if filter.blur_px > 0.5 {
-                (filter.blur_px * scale * 3.0).max(16.0) + 4.0
+            let pad = if filter.blur_px.is_finite() && filter.blur_px > 0.5 {
+                dual_kawase_blur_pad_px(filter.blur_px, scale) + 4.0
             } else {
                 3.0
             };
@@ -230,26 +195,26 @@ fn primitive_overlaps_rect(
 }
 
 /// Filters `prims` to those overlapping `dmg` while keeping `PushLayer`/`PopLayer` pairs balanced.
-pub(crate) fn filter_primitives_for_damage(
+pub(crate) fn filter_primitives_for_damage_indexed(
     prims: &[DrawPrimitive],
     dmg: DamageRect,
     scale: f32,
     vp: (u32, u32),
-) -> Vec<DrawPrimitive> {
+) -> Vec<(Option<usize>, DrawPrimitive)> {
     let mut out = Vec::with_capacity(prims.len().min(64));
     let mut layer_stack: Vec<(usize, bool)> = Vec::new();
-    for prim in prims {
+    for (idx, prim) in prims.iter().enumerate() {
         match prim {
             DrawPrimitive::PushLayer { .. } => {
                 let start = out.len();
                 let hit = primitive_overlaps_rect(prim, dmg, scale, vp);
-                out.push(prim.clone());
+                out.push((Some(idx), prim.clone()));
                 layer_stack.push((start, hit));
             }
             DrawPrimitive::PopLayer => {
                 if let Some((start, hit)) = layer_stack.pop() {
                     if hit {
-                        out.push(DrawPrimitive::PopLayer);
+                        out.push((Some(idx), DrawPrimitive::PopLayer));
                         if let Some((_, parent_hit)) = layer_stack.last_mut() {
                             *parent_hit = true;
                         }
@@ -267,19 +232,32 @@ pub(crate) fn filter_primitives_for_damage(
                             *h = true;
                         }
                     }
-                    out.push(prim.clone());
+                    out.push((Some(idx), prim.clone()));
                 }
             }
         }
     }
     while let Some((start, hit)) = layer_stack.pop() {
         if hit {
-            out.push(DrawPrimitive::PopLayer);
+            out.push((None, DrawPrimitive::PopLayer));
         } else {
             out.truncate(start);
         }
     }
     out
+}
+
+#[cfg(test)]
+pub(crate) fn filter_primitives_for_damage(
+    prims: &[DrawPrimitive],
+    dmg: DamageRect,
+    scale: f32,
+    vp: (u32, u32),
+) -> Vec<DrawPrimitive> {
+    filter_primitives_for_damage_indexed(prims, dmg, scale, vp)
+        .into_iter()
+        .map(|(_, p)| p)
+        .collect()
 }
 
 #[cfg(test)]
@@ -319,7 +297,14 @@ mod tests {
                 height: 60.0,
             },
         );
-        match plan_damage_render(&small, &[], &[], (400, 300), 1.0, Some(Color::BLACK)) {
+        match plan_damage_render(
+            &small,
+            &[],
+            &[],
+            (400, 300, usize::MAX),
+            1.0,
+            Some(Color::BLACK),
+        ) {
             DamagePlan::Partial { rects, .. } => {
                 assert!(rects
                     .iter()
@@ -339,7 +324,18 @@ mod tests {
             },
         );
         assert!(matches!(
-            plan_damage_render(&large, &[], &[], (400, 300), 1.0, Some(Color::BLACK)),
+            plan_damage_render(&small, &[], &[], (400, 300, 0), 1.0, Some(Color::BLACK)),
+            DamagePlan::NoOp
+        ));
+        assert!(matches!(
+            plan_damage_render(
+                &large,
+                &[],
+                &[],
+                (400, 300, usize::MAX),
+                1.0,
+                Some(Color::BLACK),
+            ),
             DamagePlan::FullRepaint
         ));
     }
@@ -410,5 +406,89 @@ mod tests {
         assert_eq!(closed.len(), 2);
         assert!(matches!(closed[0], DrawPrimitive::PushLayer { .. }));
         assert!(matches!(closed[1], DrawPrimitive::PopLayer));
+    }
+
+    #[test]
+    fn diagonal_scroll_shift_falls_back_to_full_repaint() {
+        let scene = PaintScene {
+            width: 400,
+            height: 300,
+            scale_factor: 1.0,
+            clear_color: Color::rgb(12, 16, 20),
+            primitives: Vec::new(),
+        };
+        let shift = ScrollShiftHint {
+            clip_rect_px: DamageRect::new(0, 0, 200, 200),
+            dx_px: 4,
+            dy_px: 6,
+        };
+        let plan = plan_damage_render(
+            &scene,
+            &[DamageRect::new(0, 0, 40, 20)],
+            &[shift],
+            (400, 300, usize::MAX),
+            1.0,
+            Some(scene.clear_color),
+        );
+        assert!(matches!(plan, DamagePlan::FullRepaint));
+    }
+
+    #[test]
+    fn huge_and_infinite_blur_pad_stay_clamped_to_dual_kawase_limit() {
+        let offscreen = DrawPrimitive::StyledBox {
+            rect: LayoutRect {
+                x: 600.0,
+                y: 0.0,
+                width: 40.0,
+                height: 40.0,
+            },
+            clip: None,
+            clip_radius: 0.0,
+            clip_radii: [0.0; 4],
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            background_color: Color::WHITE,
+            background_gradient: None,
+            radial_gradient: None,
+            conic_gradient: None,
+            border_color: Color::TRANSPARENT,
+            border_width: 0.0,
+            border_radius: 0.0,
+            corner_radii: [0.0; 4],
+            box_shadow: None,
+            backdrop_blur_px: 5000.0,
+        };
+        let dmg = DamageRect::new(0, 0, 20, 20);
+        assert!(!primitive_overlaps_rect(&offscreen, dmg, 1.0, (800, 600)));
+        let mut inf_box = offscreen;
+        if let DrawPrimitive::StyledBox {
+            backdrop_blur_px, ..
+        } = &mut inf_box
+        {
+            *backdrop_blur_px = f32::INFINITY;
+        }
+        assert!(!primitive_overlaps_rect(&inf_box, dmg, 1.0, (800, 600)));
+    }
+
+    #[test]
+    fn record_counters_bypass_budget_deduplicates_charged_primitives() {
+        use crate::wgpu_compositor::frame_resources::RecordCounters;
+        let limits = krui_core::GpuResourceLimits {
+            max_vertices_per_frame: 4,
+            max_indices_per_frame: 6,
+            ..krui_core::GpuResourceLimits::default()
+        };
+        let mut c = RecordCounters {
+            clamped: 0,
+            verts: 0,
+            indices: 0,
+            bypass_budget: false,
+        };
+        assert!(c.try_reserve(4, 6, &limits));
+        assert!(!c.try_reserve(4, 6, &limits));
+        assert_eq!(c.clamped, 1);
+        c.bypass_budget = true;
+        assert!(c.try_reserve(4, 6, &limits));
+        assert_eq!((c.verts, c.indices, c.clamped), (4, 6, 1));
     }
 }

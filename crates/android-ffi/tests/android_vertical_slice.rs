@@ -442,3 +442,102 @@ fn android_jni_non_finite_floats_are_sanitized() {
     assert!(op2.is_finite() && (0.0..=1.0).contains(&op2));
     assert_eq!(session.logical_size(), (400, 300));
 }
+
+#[test]
+fn set_composing_text_out_of_span_cursor_positions_land_in_surrounding_text() {
+    let mut session = AndroidSession::new(400, 600, 1.0, false);
+    let (id1, _, _, s1, _) = mount_ime_inputs(&mut session);
+    session.reactive_session.enter(|| {
+        s1.set("ab".to_string());
+        let _ = session.tree.set_focus_to_node(id1);
+    });
+    assert!(session.set_selection_utf16(1, 1));
+    assert!(session.set_composing_text("한", 2));
+    let after_end = session.editing_state().expect("editing state after +2");
+    assert_eq!(after_end.text, "a한b");
+    assert_eq!(after_end.selection, "a한b".len().."a한b".len());
+    assert!(after_end.composing.is_none());
+
+    session.reactive_session.enter(|| {
+        s1.set("ab".to_string());
+    });
+    assert!(session.set_selection_utf16(1, 1));
+    assert!(session.set_composing_text("한", -1));
+    let after_start = session.editing_state().expect("editing state after -1");
+    assert_eq!(after_start.text, "a한b");
+    assert_eq!(after_start.selection, 0..0);
+    assert!(after_start.composing.is_none());
+}
+
+#[test]
+fn android_wave5b_argb_reuse_and_color_scheme() {
+    use krui_style::ColorScheme;
+
+    let mut session = AndroidSession::new(400, 300, 1.0, false);
+    session.tree.add_author_stylesheet(
+        ".swatch { width: 80px; height: 40px; background: rgba(255, 0, 0, 0.5); } \
+         @media (prefers-color-scheme: dark) { .swatch { width: 160px; } }",
+    );
+    let sw = session.reactive_session.enter(|| {
+        let root = session.tree.create_html_element(None, "div");
+        let child = session.tree.create_html_element(Some(root), "div");
+        session.tree.set_element_classes(child, &["swatch"]);
+        child
+    });
+    assert!(session.step_frame(0.016));
+    let mut reuse_buf = Vec::new();
+    let dims1 = session.copy_framebuffer_argb_into(&mut reuse_buf, 400 * 300);
+    assert_eq!(dims1, Some((400, 300)));
+    let cap_after_first = reuse_buf.capacity();
+    assert_eq!(
+        session.copy_framebuffer_argb_into(&mut reuse_buf, 400 * 300),
+        Some((400, 300))
+    );
+    assert_eq!(reuse_buf.capacity(), cap_after_first);
+    assert!(session
+        .copy_framebuffer_argb_into(&mut reuse_buf, 10)
+        .is_none());
+    let px = reuse_buf[0] as u32;
+    let (a, r, g, b) = (
+        (px >> 24) & 0xFF,
+        (px >> 16) & 0xFF,
+        (px >> 8) & 0xFF,
+        px & 0xFF,
+    );
+    assert_eq!(a, 255);
+    assert!(
+        r > 200 && g < 160 && b < 160,
+        "expected blended red swatch pixel, got ARGB=({a},{r},{g},{b})"
+    );
+
+    assert!(session.set_system_color_scheme(ColorScheme::Dark));
+    assert!(session.step_frame(0.016));
+    assert_eq!(
+        session.tree.node_layout(sw).expect("swatch layout").width,
+        160.0
+    );
+}
+
+#[test]
+fn android_wave5b_reversed_sel_and_focus_commit() {
+    let mut session = AndroidSession::new(400, 300, 1.0, false);
+    let (id1, id2, _, s1, s2) = mount_ime_inputs(&mut session);
+    session.reactive_session.enter(|| {
+        s1.set("hello".to_string());
+        s2.set("world".to_string());
+        let _ = session.tree.set_focus_to_node(id1);
+    });
+    assert!(session.set_selection_utf16(4, 1));
+    assert_eq!(
+        session.editing_state().expect("normalized sel").selection,
+        1..4
+    );
+    assert!(session.set_composing_text("한", 1));
+    let _ = session
+        .reactive_session
+        .enter(|| session.tree.set_focus_to_node(id2));
+    assert!(session.commit_text("하", 0));
+    let st2 = session.editing_state().expect("focus moved state");
+    assert_eq!(st2.text, "world");
+    assert_eq!(st2.selection, 5..5);
+}

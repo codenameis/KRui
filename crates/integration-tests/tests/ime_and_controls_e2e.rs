@@ -96,13 +96,14 @@ fn ime_target_pins_over_password_focus_and_defers_blur_change_until_commit() {
     assert!(tree.ime_enabled());
     assert!(tree.ime_preedit("かん", Some((0, "かん".len()))));
     assert!(tree.set_focus_to_node(pw));
-    assert_eq!(tree.focused_input_kind(), Some(InputKind::Text));
+    assert_eq!(tree.focused_input_kind(), Some(InputKind::Password));
     assert!(
         changes.borrow().is_empty(),
         "on_change must wait for final IME commit"
     );
     assert!(tree.ime_commit("漢"));
     assert_eq!(tree.node_text(input_a).as_deref(), Some("漢"));
+    assert_eq!(tree.node_text(pw).as_deref(), Some(""));
     assert_eq!(*changes.borrow(), vec!["漢".to_string()]);
     assert_eq!(tree.focused_input_kind(), Some(InputKind::Password));
 }
@@ -217,4 +218,102 @@ fn htmlx_semantic_input_attrs_and_focus_blur_events_sync_to_view_tree() {
     assert!(harness.tree().clone().set_focus_to_node(chk.into()));
     harness.flush_turn();
     assert_eq!(harness.node_text(counts).as_deref(), Some("1:1"));
+}
+
+#[test]
+fn password_ime_delete_surrounding_and_set_selection_map_masked_bullet_bytes() {
+    let mut tree = ViewTree::new();
+    let root = tree.create_element_node(None, "div", None, None, ElementRoleFlags::NONE);
+    let pw = tree.create_element_node(
+        Some(root),
+        "input",
+        None,
+        None,
+        ElementRoleFlags::INPUT.with(ElementRoleFlags::SECRET, true),
+    );
+    drop(tree.build_paint_scene(320, 80));
+    assert!(tree.set_focus_to_node(pw));
+    assert!(tree.dispatch_key_text("abcd"));
+    let st = tree.focused_editing_state().expect("password state");
+    assert_eq!(st.text, "••••");
+    assert_eq!(st.selection, 12..12);
+
+    assert!(tree.ime_delete_surrounding(3, 0));
+    assert_eq!(tree.node_text(pw).as_deref(), Some("abc"));
+
+    assert!(tree.ime_set_selection(3..6));
+    assert_eq!(tree.selected_text(), None);
+    let sel_state = tree.focused_editing_state().expect("selected state");
+    assert_eq!(sel_state.selection, 3..6);
+    assert_eq!(tree.node_selection_anchor_char_idx(pw), Some(1));
+}
+
+#[test]
+fn pending_blur_commit_does_not_lock_out_password_field_or_lose_on_change() {
+    use krui_core::{KeyAction, KeyInfo, Mods};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let mut tree = ViewTree::new();
+    let root = tree.create_element_node(None, "div", None, None, ElementRoleFlags::NONE);
+    let input_a =
+        tree.create_element_node(Some(root), "input", None, None, ElementRoleFlags::INPUT);
+    let pw = tree.create_element_node(
+        Some(root),
+        "input",
+        None,
+        None,
+        ElementRoleFlags::INPUT.with(ElementRoleFlags::SECRET, true),
+    );
+    let changes: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let changes_c = Rc::clone(&changes);
+    tree.set_on_change(input_a, move |val| changes_c.borrow_mut().push(val));
+    drop(tree.build_paint_scene(640, 240));
+
+    assert!(tree.set_focus_to_node(input_a));
+    assert!(tree.ime_enabled());
+    assert!(tree.ime_preedit("한", Some((0, "한".len()))));
+    assert!(tree.set_focus_to_node(pw));
+
+    let routed = tree.dispatch_routed_key(
+        &KeyInfo::Character {
+            logical: "x".to_string(),
+            text: Some("x".to_string()),
+        },
+        Mods::default(),
+        false,
+    );
+    assert_ne!(routed, KeyAction::None);
+    assert!(tree.dispatch_key_text("x"));
+    assert_eq!(tree.node_text(pw).as_deref(), Some("x"));
+    assert_eq!(*changes.borrow(), vec!["한".to_string()]);
+    assert_eq!(tree.focused_input_kind(), Some(InputKind::Password));
+}
+
+#[test]
+fn pending_blur_commit_flushes_and_routes_new_preedit_to_focused_input() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let mut tree = ViewTree::new();
+    let root = tree.create_element_node(None, "div", None, None, ElementRoleFlags::NONE);
+    let input_a =
+        tree.create_element_node(Some(root), "input", None, None, ElementRoleFlags::INPUT);
+    let input_b =
+        tree.create_element_node(Some(root), "input", None, None, ElementRoleFlags::INPUT);
+    let changes: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let changes_c = Rc::clone(&changes);
+    tree.set_on_change(input_a, move |val| changes_c.borrow_mut().push(val));
+    drop(tree.build_paint_scene(640, 240));
+
+    assert!(tree.set_focus_to_node(input_a));
+    assert!(tree.ime_enabled());
+    assert!(tree.ime_preedit("한", Some((0, "한".len()))));
+    assert!(tree.set_focus_to_node(input_b));
+
+    assert!(tree.ime_preedit("가", None));
+    assert!(tree.ime_commit("가"));
+    assert_eq!(tree.node_text(input_a).as_deref(), Some("한"));
+    assert_eq!(tree.node_text(input_b).as_deref(), Some("가"));
+    assert_eq!(*changes.borrow(), vec!["한".to_string()]);
 }

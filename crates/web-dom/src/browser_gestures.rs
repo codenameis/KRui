@@ -109,15 +109,24 @@ fn attach_pointer_gesture(
 ) -> Option<RegisteredListener> {
     let recognizer = Rc::new(RefCell::new(MultiTouchRecognizer::default()));
     let timer_handle = Rc::new(Cell::new(None));
+    let last_mods = Rc::new(Cell::new(Mods::default()));
     let timer_cb = build_long_press_timer_closure(
         node,
         &recognizer,
         &timer_handle,
+        &last_mods,
         matches!(cb, GestureCallback::LongPress(_)).then(|| cb.clone()),
     );
 
-    let down_cl = build_down_closure(node, &recognizer, &timer_handle, timer_cb.as_ref(), &cb);
-    let move_cl = build_move_closure(node, &recognizer, &timer_handle, &cb);
+    let down_cl = build_down_closure(
+        node,
+        &recognizer,
+        &timer_handle,
+        &last_mods,
+        timer_cb.as_ref(),
+        &cb,
+    );
+    let move_cl = build_move_closure(node, &recognizer, &timer_handle, &last_mods, &cb);
     let up_cl = build_up_closure(node, &recognizer, &timer_handle, &cb, false);
     let cancel_cl = build_up_closure(node, &recognizer, &timer_handle, &cb, true);
 
@@ -154,21 +163,34 @@ fn attach_pointer_gesture(
     })
 }
 
+fn monotonic_now_ms() -> u64 {
+    let ms = web_sys::window()
+        .and_then(|w| w.performance())
+        .map_or(0.0, |p| p.now());
+    if ms.is_finite() && ms >= 0.0 {
+        ms as u64
+    } else {
+        0
+    }
+}
+
 fn build_long_press_timer_closure(
     node: &web_sys::Node,
     recognizer: &Rc<RefCell<MultiTouchRecognizer>>,
     timer_handle: &Rc<Cell<Option<i32>>>,
+    last_mods: &Rc<Cell<Mods>>,
     cb_opt: Option<GestureCallback>,
 ) -> Option<Rc<Closure<dyn FnMut()>>> {
     let cb = cb_opt?;
     let node_ref = node.clone();
     let rec = Rc::clone(recognizer);
     let th = Rc::clone(timer_handle);
+    let mods = Rc::clone(last_mods);
     Some(Rc::new(Closure::wrap(Box::new(move || {
         th.set(None);
         let lp = rec
             .borrow_mut()
-            .poll_long_press(js_sys::Date::now() as u64, Mods::default());
+            .poll_long_press(monotonic_now_ms(), mods.get());
         if let Some(g) = lp {
             let _ = dispatch_recognized(&node_ref, &cb, g);
         }
@@ -187,22 +209,26 @@ fn build_down_closure(
     node: &web_sys::Node,
     recognizer: &Rc<RefCell<MultiTouchRecognizer>>,
     timer_handle: &Rc<Cell<Option<i32>>>,
+    last_mods: &Rc<Cell<Mods>>,
     timer_cb: Option<&Rc<Closure<dyn FnMut()>>>,
     cb: &GestureCallback,
 ) -> Closure<dyn FnMut(web_sys::PointerEvent)> {
     let node_ref = node.clone();
     let rec = Rc::clone(recognizer);
     let th = Rc::clone(timer_handle);
+    let mods_cell = Rc::clone(last_mods);
     let tcb = timer_cb.cloned();
     let cb = cb.clone();
     Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
-        let now_ms = js_sys::Date::now() as u64;
+        let now_ms = monotonic_now_ms();
+        let mods = mods_from_pointer(&ev);
+        mods_cell.set(mods);
         let g = rec.borrow_mut().pointer_down(
             ev.pointer_id() as u64,
             ev.client_x() as f32,
             ev.client_y() as f32,
             now_ms,
-            mods_from_pointer(&ev),
+            mods,
         );
         if rec.borrow().active_count() > 1 {
             clear_pending_timer(&th);
@@ -234,19 +260,23 @@ fn build_move_closure(
     node: &web_sys::Node,
     recognizer: &Rc<RefCell<MultiTouchRecognizer>>,
     timer_handle: &Rc<Cell<Option<i32>>>,
+    last_mods: &Rc<Cell<Mods>>,
     cb: &GestureCallback,
 ) -> Closure<dyn FnMut(web_sys::PointerEvent)> {
     let node_ref = node.clone();
     let rec = Rc::clone(recognizer);
     let th = Rc::clone(timer_handle);
+    let mods_cell = Rc::clone(last_mods);
     let cb = cb.clone();
     Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
+        let mods = mods_from_pointer(&ev);
+        mods_cell.set(mods);
         let g = rec.borrow_mut().pointer_move(
             ev.pointer_id() as u64,
             ev.client_x() as f32,
             ev.client_y() as f32,
-            js_sys::Date::now() as u64,
-            mods_from_pointer(&ev),
+            monotonic_now_ms(),
+            mods,
         );
         if let Some(gesture) = g {
             clear_pending_timer(&th);
@@ -279,7 +309,7 @@ fn build_up_closure(
                 pid,
                 ev.client_x() as f32,
                 ev.client_y() as f32,
-                js_sys::Date::now() as u64,
+                monotonic_now_ms(),
                 mods,
             )
         };

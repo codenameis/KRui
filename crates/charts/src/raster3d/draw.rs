@@ -120,14 +120,32 @@ impl RasterBuffer3d {
         radii_px: [f32; 2],
         max_alpha: f32,
     ) {
+        if self.width == 0
+            || self.height == 0
+            || !center_px[0].is_finite()
+            || !center_px[1].is_finite()
+            || !depth.is_finite()
+            || !radii_px[0].is_finite()
+            || !radii_px[1].is_finite()
+            || !max_alpha.is_finite()
+            || max_alpha <= 0.0
+        {
+            return;
+        }
         let cx = center_px[0] * self.scale_x;
         let cy = center_px[1] * self.scale_y;
         let rx = (radii_px[0] * self.scale_x).max(2.0);
         let ry = (radii_px[1] * self.scale_y).max(2.0);
+        if !cx.is_finite() || !cy.is_finite() || !rx.is_finite() || !ry.is_finite() {
+            return;
+        }
         let min_x = (cx - rx).floor().max(0.0) as i32;
         let max_x = (cx + rx).ceil().min((self.width as i32 - 1) as f32) as i32;
         let min_y = (cy - ry).floor().max(0.0) as i32;
         let max_y = (cy + ry).ceil().min((self.height as i32 - 1) as f32) as i32;
+        if min_x > max_x || min_y > max_y {
+            return;
+        }
         let w = self.width as usize;
 
         for py in min_y..=max_y {
@@ -160,9 +178,18 @@ impl RasterBuffer3d {
     ) {
         let (x0, y0) = (p0[0] * self.scale_x, p0[1] * self.scale_y);
         let (x1, y1) = (p1[0] * self.scale_x, p1[1] * self.scale_y);
+        if !(x0.is_finite()
+            && y0.is_finite()
+            && x1.is_finite()
+            && y1.is_finite()
+            && d0.is_finite()
+            && d1.is_finite())
+        {
+            return;
+        }
         let (abx, aby) = (x1 - x0, y1 - y0);
         let len2 = abx * abx + aby * aby;
-        if len2 <= 1e-6 {
+        if !(len2.is_finite() && len2 > 1e-6) {
             return;
         }
         let half_w = 0.56 * self.scale_x.max(1.0);
@@ -176,6 +203,9 @@ impl RasterBuffer3d {
         x_hi = x_hi.ceil().min((self.width as i32 - 1) as f32);
         y_lo = y_lo.floor().max(0.0);
         y_hi = y_hi.ceil().min((self.height as i32 - 1) as f32);
+        if x_lo > x_hi || y_lo > y_hi {
+            return;
+        }
         let major_x = abx.abs() >= aby.abs();
         if major_x {
             for px in (x_lo as i32)..=(x_hi as i32) {

@@ -55,12 +55,18 @@ pub(super) fn sample_steps(count: u16, pos: StepPosition, t: f32, before: bool) 
         return if t.is_sign_positive() { 1.0 } else { 0.0 };
     }
     let n = f64::from(count.max(1));
-    let prod = f64::from(t) * n;
+    let raw_prod = f64::from(t) * n;
+    let nearest = raw_prod.round();
+    let prod = if (nearest - raw_prod).abs() < 1e-6 {
+        nearest
+    } else {
+        raw_prod
+    };
     let mut step = prod.floor() as i32;
     if matches!(pos, StepPosition::JumpStart | StepPosition::JumpBoth) {
         step = step.saturating_add(1);
     }
-    if before && (prod - prod.round()).abs() < 1e-6 {
+    if before && (prod - prod.floor()).abs() < 1e-6 {
         step = step.saturating_sub(1);
     }
     if t >= 0.0 && step < 0 {
@@ -151,7 +157,7 @@ fn cubic_bezier_deriv(p1: f32, p2: f32, u: f32) -> f32 {
 
 /// Evaluates a CSS `cubic-bezier(x1, y1, x2, y2)` easing curve at `target_x`.
 pub fn solve_cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, target_x: f32) -> f32 {
-    if !target_x.is_finite() || target_x <= 0.0 {
+    if target_x.is_nan() || target_x <= 0.0 {
         return 0.0;
     }
     if target_x >= 1.0 {
@@ -192,4 +198,28 @@ pub fn solve_cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, target_x: f32) -> 
         u = 0.5 * (lo + hi);
     }
     cubic_bezier_coord(y1, y2, u)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sample_steps_before_near_integer_does_not_double_decrement() {
+        let got = sample_steps(10, StepPosition::JumpEnd, 0.7_f32, true);
+        assert!(
+            (got - 0.6).abs() < 1e-5,
+            "expected 0.6 for count=10 JumpEnd t=0.7 before=true, got {got}"
+        );
+        let exact = sample_steps(10, StepPosition::JumpEnd, 0.7_f32, false);
+        assert!(
+            (exact - 0.7).abs() < 1e-5,
+            "expected 0.7 for count=10 JumpEnd t=0.7 before=false, got {exact}"
+        );
+        let exact_hundred = sample_steps(100, StepPosition::JumpEnd, 0.29_f32, false);
+        assert!(
+            (exact_hundred - 0.29).abs() < 1e-5,
+            "expected 0.29 for count=100 JumpEnd t=0.29 before=false, got {exact_hundred}"
+        );
+    }
 }

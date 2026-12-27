@@ -1,14 +1,36 @@
 //! Paragraph wrapping and zero-glyph-allocation measurement entrypoints for `arithmetic_wrap`.
 
 use super::{
-    emit_single_wrapped_slice, split_hard_line_slices, CachedShapedParagraph, WrapEmitState,
-    WrappedSliceEmitCtx,
+    emit_single_wrapped_slice, split_hard_line_slices, CachedShapedParagraph, VisualSlice,
+    WrapEmitState, WrappedSliceEmitCtx,
 };
 use crate::font_metrics::{compute_w3c_line_box, CachedFaceMeta, LineEdgeRole};
 use crate::line_layout::LineLayoutConfig;
-use crate::{RasterizedGlyph, ShapedTextLayout, TextLineMetrics, MIN_SHAPING_FONT_SIZE_PX};
+use crate::{RasterizedGlyph, ShapedTextLayout, TextLineMetrics};
 use krui_style::{TextAlign, TextStyle};
 use std::sync::Arc;
+
+fn collect_wrapped_slices(
+    sanitized_text: &str,
+    lines: &[TextLineMetrics],
+    char_x_offsets: &[f32],
+    max_w: f32,
+    style: &TextStyle,
+) -> Vec<VisualSlice> {
+    let chars: Vec<char> = sanitized_text.chars().collect();
+    let mut slices = Vec::new();
+    for hl_idx in 0..lines.len() {
+        slices.extend(split_hard_line_slices(
+            lines,
+            char_x_offsets,
+            &chars,
+            hl_idx,
+            max_w,
+            style,
+        ));
+    }
+    slices
+}
 
 pub(crate) fn wrap_cached_paragraph(
     cached: &CachedShapedParagraph,
@@ -18,6 +40,7 @@ pub(crate) fn wrap_cached_paragraph(
     scale: f32,
     ellipsis: Option<&(f32, Arc<[RasterizedGlyph]>)>,
 ) -> ShapedTextLayout {
+    let max_width = crate::cache::sanitize_max_width(max_width);
     let cfg = LineLayoutConfig::from_style(style, max_width, eff_align);
     let un = &cached.unwrapped;
     let needs_ellipsis = style.text_overflow_ellipsis && max_width.is_some();
@@ -29,30 +52,25 @@ pub(crate) fn wrap_cached_paragraph(
     if cfg.max_width.is_none() && !needs_ellipsis && !needs_clamp && !needs_align {
         return un.clone();
     }
-    let chars: Vec<char> = un.sanitized_text.chars().collect();
     let max_w = if style.white_space.allows_wrap() {
         max_width.unwrap_or(f32::INFINITY).max(0.0)
     } else {
         f32::INFINITY
     };
-    let mut slices = Vec::new();
-    for hl_idx in 0..un.lines.len() {
-        slices.extend(split_hard_line_slices(
-            &un.lines,
-            &un.char_x_offsets,
-            &chars,
-            hl_idx,
-            max_w,
-            style,
-        ));
-    }
+    let slices = collect_wrapped_slices(
+        &un.sanitized_text,
+        &un.lines,
+        &un.char_x_offsets,
+        max_w,
+        style,
+    );
     if slices.is_empty() {
         return un.clone();
     }
     let max_lines = cfg.line_clamp.map_or(usize::MAX, |n| (n as usize).max(1));
     let raw_count = slices.len();
     let kept_count = raw_count.min(max_lines);
-    let safe_fs = style.font_size.max(MIN_SHAPING_FONT_SIZE_PX);
+    let safe_fs = crate::cache::sanitize_font_size(style.font_size);
     let mut st = WrapEmitState {
         x_offsets: vec![0.0_f32; un.char_x_offsets.len()],
         line_indices: vec![0_usize; un.char_line_indices.len()],
@@ -123,6 +141,7 @@ pub(crate) fn measure_paragraph_metrics(input: ParagraphMeasureInput<'_>) -> ((f
         style,
         max_width,
     } = input;
+    let max_width = crate::cache::sanitize_max_width(max_width);
     let max_lines = style.line_clamp.map_or(usize::MAX, |n| (n as usize).max(1));
     let wraps =
         style.white_space.allows_wrap() && max_width.is_some_and(|mw| unwrapped_w > mw + 0.5);
@@ -132,24 +151,13 @@ pub(crate) fn measure_paragraph_metrics(input: ParagraphMeasureInput<'_>) -> ((f
     if !wraps && !clamps && !ellipsizes {
         return ((unwrapped_w, unwrapped_h), true);
     }
-    let chars: Vec<char> = sanitized_text.chars().collect();
     let max_w = max_width.unwrap_or(f32::INFINITY).max(0.0);
-    let mut slices = Vec::new();
-    for hl_idx in 0..lines.len() {
-        slices.extend(split_hard_line_slices(
-            lines,
-            char_x_offsets,
-            &chars,
-            hl_idx,
-            max_w,
-            style,
-        ));
-    }
+    let slices = collect_wrapped_slices(sanitized_text, lines, char_x_offsets, max_w, style);
     if slices.is_empty() {
         return ((unwrapped_w, unwrapped_h), false);
     }
     let kept_count = slices.len().min(max_lines);
-    let safe_fs = style.font_size.max(MIN_SHAPING_FONT_SIZE_PX);
+    let safe_fs = crate::cache::sanitize_font_size(style.font_size);
     let mut cur_y = 0.0_f32;
     let mut max_line_w = 0.0_f32;
     for (line_idx, &sl) in slices.iter().take(kept_count).enumerate() {

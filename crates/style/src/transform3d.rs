@@ -41,7 +41,7 @@ impl TransformLength {
     pub const ZERO: Self = Self {
         px: 0.0,
         pct: 0.0,
-        calc: CalcLenRef(0),
+        calc: CalcLenRef::EMPTY,
     };
 
     #[inline]
@@ -49,7 +49,7 @@ impl TransformLength {
         Self {
             px,
             pct: 0.0,
-            calc: CalcLenRef(0),
+            calc: CalcLenRef::EMPTY,
         }
     }
 
@@ -58,7 +58,7 @@ impl TransformLength {
         Self {
             px: 0.0,
             pct,
-            calc: CalcLenRef(0),
+            calc: CalcLenRef::EMPTY,
         }
     }
 
@@ -73,7 +73,7 @@ impl TransformLength {
 
     #[inline]
     pub fn resolve(self, box_span: f32) -> f32 {
-        let v = if self.calc.0 != 0 {
+        let v = if !self.calc.is_empty() {
             self.calc.eval(box_span)
         } else {
             self.px + box_span * (self.pct * 0.01)
@@ -87,13 +87,13 @@ impl TransformLength {
 
     #[inline]
     pub fn lerp(self, other: Self, t: f32) -> Self {
-        if self.calc.0 != 0 || other.calc.0 != 0 {
+        if !self.calc.is_empty() || !other.calc.is_empty() {
             return if t < 0.5 { self } else { other };
         }
         Self {
             px: lerp_f32(self.px, other.px, t),
             pct: lerp_f32(self.pct, other.pct, t),
-            calc: CalcLenRef(0),
+            calc: CalcLenRef::EMPTY,
         }
     }
 }

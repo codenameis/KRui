@@ -13,7 +13,9 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
 
     pub(crate) fn queue_mouse_wheel(&mut self, delta: MouseScrollDelta) {
         self.flush_pending_cursor_move();
-        let next = wheel_delta_to_logical(delta, self.session.scale_factor);
+        let Some(next) = wheel_delta_to_logical(delta, self.session.scale_factor) else {
+            return;
+        };
         self.pending_wheel_delta = Some(accumulate_wheel_delta(self.pending_wheel_delta, next));
     }
 
@@ -37,8 +39,11 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     pub(crate) fn handle_cursor_moved(&mut self, position: PhysicalPosition<f64>) {
         let prev_pos = self.cursor_pos;
         let logical = position.to_logical::<f32>(self.session.scale_factor);
+        if !logical.x.is_finite() || !logical.y.is_finite() {
+            return;
+        }
         self.cursor_pos = (logical.x, logical.y);
-        if self.pointer_lock_active {
+        if self.pointer_lock.is_locked() {
             return;
         }
         let hook_captured = self.hook_has_pointer_capture();
@@ -95,7 +100,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
 
     pub(crate) fn handle_cursor_left(&mut self) {
         self.flush_pending_pointer_input();
-        if self.pointer_lock_active {
+        if self.pointer_lock.is_locked() {
             return;
         }
         let tree = &mut self.session.tree;
@@ -112,6 +117,9 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     }
 
     pub(crate) fn dispatch_wheel_delta(&mut self, dx: f32, dy: f32) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
         if let Some((mx, my)) = self.map_cursor_to_tree() {
             let rs = self.session.reactive_session.clone();
             if let Some(hook_effect) = rs.enter(|| {
@@ -153,14 +161,16 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             return (pos, false);
         }
         let was_hook = (self.hook_pointer_buttons & bit) != 0;
+        if !was_hook {
+            let release_pos = self
+                .map_cursor_for_capture_or_hover()
+                .or_else(|| self.map_cursor_to_tree());
+            return (release_pos, false);
+        }
         self.hook_pointer_buttons &= !bit;
-        let release_pos = if was_hook {
-            self.map_cursor_for_capture_or_hover()
-                .or(Some(self.cursor_pos))
-        } else {
-            self.map_cursor_for_capture_or_hover()
-                .or_else(|| self.map_cursor_to_tree())
-        };
+        let release_pos = self
+            .map_cursor_for_capture_or_hover()
+            .or(Some(self.cursor_pos));
         if let Some((mx, my)) = release_pos {
             let eff = rs.enter(|| {
                 self.hooks
@@ -208,8 +218,8 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
                     tree.dispatch_pointer_button((mx, my), ptr_btn, pressed, mods, timestamp_ms);
             });
             self.drain_async_tasks_after_input();
-            let tick_effect = self.hooks.on_tick(&mut self.session);
-            self.apply_hook_effect(tick_effect);
+            let rs = self.session.reactive_session.clone();
+            drop(rs.enter(|| self.hooks.on_tick(&mut self.session)));
             self.sync_window_cursor_and_pointer_lock();
             self.sync_and_redraw();
         }
@@ -232,8 +242,8 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
                 );
             });
             self.drain_async_tasks_after_input();
-            let tick_effect = self.hooks.on_tick(&mut self.session);
-            self.apply_hook_effect(tick_effect);
+            let rs = self.session.reactive_session.clone();
+            drop(rs.enter(|| self.hooks.on_tick(&mut self.session)));
             self.sync_and_redraw();
         }
     }
@@ -242,6 +252,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         self.is_left_mouse_down = false;
         let mods = self.mods;
         let released_at = self.map_cursor_for_capture_or_hover();
+        let timestamp_ms = self.epoch.elapsed().as_millis() as u64;
         let tree = &mut self.session.tree;
         self.session.reactive_session.enter(|| {
             if let Some((mx, my)) = released_at {
@@ -250,15 +261,15 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
                     krui_core::PointerButton::Primary,
                     false,
                     mods,
-                    0,
+                    timestamp_ms,
                 );
             } else {
                 tree.end_pointer_drag();
             }
         });
         self.drain_async_tasks_after_input();
-        let tick_effect = self.hooks.on_tick(&mut self.session);
-        self.apply_hook_effect(tick_effect);
+        let rs = self.session.reactive_session.clone();
+        drop(rs.enter(|| self.hooks.on_tick(&mut self.session)));
         self.sync_and_redraw();
     }
 
@@ -273,8 +284,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             if self.hook_pointer_buttons != 0 {
                 self.hook_pointer_buttons = 0;
                 let rs = self.session.reactive_session.clone();
-                let cancel_effect = rs.enter(|| self.hooks.on_pointer_cancel(&mut self.session));
-                self.apply_hook_effect(cancel_effect);
+                drop(rs.enter(|| self.hooks.on_pointer_cancel(&mut self.session)));
             }
             let tree = &mut self.session.tree;
             self.session
@@ -295,9 +305,19 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             .as_secs_f32()
             .clamp(0.0001, 0.05);
         self.last_touch_time = now;
-        let scale = self.session.scale_factor.max(1.0);
+        if !touch.location.x.is_finite() || !touch.location.y.is_finite() {
+            return;
+        }
+        let scale = if self.session.scale_factor.is_finite() && self.session.scale_factor > 0.0 {
+            self.session.scale_factor
+        } else {
+            1.0
+        };
         let lx = (touch.location.x / scale) as f32;
         let ly = (touch.location.y / scale) as f32;
+        if !lx.is_finite() || !ly.is_finite() {
+            return;
+        }
         let Some((mx, my)) = self.map_logical_point_to_tree(lx, ly) else {
             return;
         };
@@ -311,9 +331,12 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             let _ = tree.dispatch_touch(clock, touch.id, phase, (mx, my), dt);
         });
         self.drain_async_tasks_after_input();
-        let tick_effect = self.hooks.on_tick(&mut self.session);
-        self.apply_hook_effect(tick_effect);
-        self.request_redraw_only();
+        let rs = self.session.reactive_session.clone();
+        if rs.enter(|| self.hooks.on_tick(&mut self.session)).is_some() {
+            self.sync_and_redraw();
+        } else {
+            self.request_redraw_only();
+        }
     }
 }
 

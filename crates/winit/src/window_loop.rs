@@ -17,7 +17,6 @@ pub use crate::frame_pacing::{
     compute_window_idle_control_flow, key_info_from_logical_key, key_info_from_winit,
     monitor_refresh_interval, touch_phase_from_winit, AnimationActivity, CaretBlinkState,
     IdlePacingInput, KruiWinitEvent, ResizeCoalescer, WindowEventHooks, CARET_BLINK_IDLE_TIMEOUT,
-    FRAME_PACE_120HZ,
 };
 use crate::softbuffer_presenter::DesktopWindowPresenter;
 pub(crate) use host::{ActiveTrayHost, StandardWindowHost};
@@ -57,9 +56,15 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     }
 
     fn handle_redraw(&mut self) {
+        if self.is_occluded_or_zero_sized() {
+            return;
+        }
         self.flush_pending_pointer_input();
         let now = Instant::now();
-        if let Some((rw, rh)) = self.resize_coalescer.take_pending(now) {
+        if let Some((rw, rh)) = self
+            .resize_coalescer
+            .take_if_due(now, self.cached_monitor_interval)
+        {
             self.apply_resize(rw, rh);
         }
         let dt = now
@@ -68,25 +73,34 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             .clamp(1.0 / 2000.0, 0.05);
         self.last_frame = now;
         let frame_start = Instant::now();
-        let _ = self.hooks.on_turn_flush(&mut self.session);
+        let rs = self.session.reactive_session.clone();
+        let _ = rs.enter(|| self.hooks.on_turn_flush(&mut self.session));
         let (lw, lh) = (self.session.width, self.session.height);
         self.tick_frame_animations(lw, lh, dt);
         self.build_frame_scene_damaged(lw, lh);
-        self.hooks.on_before_present(&mut self.session, dt);
+        rs.enter(|| self.hooks.on_before_present(&mut self.session, dt));
         if self.session.tree.is_paint_dirty() {
             let first_damage = std::mem::take(&mut self.session.last_frame_damage);
             self.build_frame_scene_damaged(lw, lh);
             crate::session::merge_frame_damage(&mut self.session.last_frame_damage, first_damage);
         }
         #[cfg(feature = "gpu")]
-        if self.session.renderer.poll_gpu_upgrade()
-            || (self.session.renderer.backend_kind() == krui_core::ActiveBackendKind::Wgpu
-                && self
-                    .presenter
-                    .as_ref()
-                    .is_some_and(DesktopWindowPresenter::is_softbuffer))
         {
-            self.upgrade_presenter_to_wgpu();
+            let gpu_upgraded = self.session.renderer.poll_gpu_upgrade();
+            if gpu_upgraded {
+                self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::Idle;
+            }
+            if gpu_upgraded
+                || (self.wgpu_upgrade_state
+                    != crate::window_loop::host::WgpuUpgradeState::SurfaceFailed
+                    && self.session.renderer.backend_kind() == krui_core::ActiveBackendKind::Wgpu
+                    && self
+                        .presenter
+                        .as_ref()
+                        .is_some_and(DesktopWindowPresenter::is_softbuffer))
+            {
+                self.upgrade_presenter_to_wgpu();
+            }
         }
         self.present_and_sync_frame(lw, lh, frame_start);
     }
@@ -123,10 +137,17 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     fn build_frame_scene_damaged(&mut self, lw: u32, lh: u32) {
         let cached = &mut self.session.cached_scene;
         let tree = &mut self.session.tree;
-        let damage = self
+        let mut damage = self
             .session
             .reactive_session
             .enter(|| tree.build_paint_scene_with_damage_into(lw, lh, cached).1);
+        if std::mem::replace(
+            &mut self.repaint_mode,
+            crate::window_loop::host::RepaintMode::Normal,
+        ) == crate::window_loop::host::RepaintMode::ForceFull
+        {
+            damage.full_repaint = true;
+        }
         self.session.last_frame_damage = damage;
     }
 
@@ -160,37 +181,55 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
 
     #[cfg(feature = "gpu")]
     fn upgrade_presenter_to_wgpu(&mut self) {
-        self.presenter = None;
-        if let Some(arc_win) = &self.window {
-            let phys = arc_win.inner_size();
-            self.presenter = DesktopWindowPresenter::try_create_with_pacing(
-                arc_win.clone(),
-                &self.session,
-                phys.width.max(1),
-                phys.height.max(1),
-                GpuResourceLimits::default(),
-                self.options.pacing_mode,
-            );
+        let Some(arc_win) = self.window.clone() else {
+            return;
+        };
+        let phys = arc_win.inner_size();
+        if let Some(wgpu_presenter) = krui_renderer::WindowSurfacePresenter::try_new_with_pacing(
+            arc_win.clone(),
+            self.session.renderer.gpu_context(),
+            phys.width.max(1),
+            phys.height.max(1),
+            GpuResourceLimits::default(),
+            self.options.pacing_mode,
+        ) {
+            self.presenter = Some(DesktopWindowPresenter::Wgpu(Box::new(wgpu_presenter)));
+            self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::Idle;
             self.session.last_frame_damage.full_repaint = true;
+            self.repaint_mode = crate::window_loop::host::RepaintMode::ForceFull;
+            arc_win.request_redraw();
+        } else {
+            self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::SurfaceFailed;
+            if self.presenter.is_none() {
+                self.ensure_presenter_for_window(&arc_win);
+            }
         }
     }
 
+    pub(crate) fn is_occluded_or_zero_sized(&self) -> bool {
+        self.visibility.is_hidden()
+            || self.window.as_ref().is_some_and(|w| {
+                w.is_minimized() == Some(true)
+                    || w.inner_size().width == 0
+                    || w.inner_size().height == 0
+            })
+    }
+
     fn compute_wait_flags(&mut self) -> (bool, bool) {
-        let is_minimized = self.window.as_ref().is_some_and(|w| {
-            w.is_minimized() == Some(true)
-                || w.inner_size().width == 0
-                || w.inner_size().height == 0
-        });
-        let occluded = self.visibility.is_hidden() || is_minimized;
+        let occluded = self.is_occluded_or_zero_sized();
         let is_drag_autoscrolling =
             self.is_left_mouse_down && self.session.tree.is_text_drag_selecting();
+        self.session.tree.flush_pending_restyle_if_dirty();
         let has_anim = !occluded
             && (self
                 .session
                 .reactive_session
                 .enter(|| self.session.clock.has_active_animations())
                 || self.session.tree.has_active_transitions()
-                || self.hooks.has_active_animations(&self.session)
+                || self
+                    .session
+                    .reactive_session
+                    .enter(|| self.hooks.has_active_animations(&self.session))
                 || is_drag_autoscrolling);
         (occluded, has_anim)
     }

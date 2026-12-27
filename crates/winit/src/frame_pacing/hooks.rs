@@ -1,4 +1,4 @@
-//! Window event hooks, input/key/cursor conversion helpers, and headless session driver.
+//! Window event hooks and input/key/cursor conversion helpers.
 
 use super::WinitWakeHandle;
 use crate::session::EngineSession;
@@ -167,35 +167,6 @@ pub fn key_info_from_logical_key(logical_key: &Key, text: Option<&str>) -> KeyIn
 /// Converts a `winit::event::KeyEvent` into a platform-agnostic [`KeyInfo`].
 pub fn key_info_from_winit(event: &KeyEvent) -> KeyInfo {
     key_info_from_logical_key(&event.logical_key, event.text.as_deref())
-}
-
-pub(crate) fn run_headless_window_session<H: WindowEventHooks>(
-    title: &str,
-    session: &mut EngineSession,
-    hooks: &mut H,
-) {
-    let _ = hooks.on_turn_flush(session);
-    let first = session.step_frame(1.0 / 120.0);
-    {
-        let tree = &mut session.tree;
-        session.reactive_session.enter(|| {
-            let _ = tree.dispatch_key_tab(false);
-            let _ = tree.dispatch_key_activate();
-            let _ = tree.dispatch_key_tab(false);
-            let _ = tree.dispatch_text_input("A4");
-        });
-    }
-    let _ = hooks.on_turn_flush(session);
-    for _ in 0..120 {
-        let _ = hooks.on_turn_flush(session);
-        let _ = session.step_frame(1.0 / 120.0);
-    }
-    let _summary = (
-        title,
-        session.tree.node_count(),
-        first.total_relayout_passes,
-        first.total_frame_us,
-    );
 }
 
 pub(crate) fn cursor_icon_from_kind(kind: HoveredCursorKind) -> Option<CursorIcon> {

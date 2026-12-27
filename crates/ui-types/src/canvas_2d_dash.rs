@@ -1,6 +1,6 @@
 //! Path flattening and stroke-dash subdivision helpers for `CanvasContext2D`.
 
-use super::PathSegment;
+use super::{CanvasContext2D, PathSegment};
 
 const CURVE_FLATTEN_STEPS: usize = 16;
 const MAX_DASH_STEPS_PER_SEGMENT: usize = 8_192;
@@ -33,6 +33,7 @@ pub(crate) fn dash_path_segments(
 }
 
 fn flatten_subpaths(segments: &[PathSegment]) -> Vec<Vec<(f32, f32)>> {
+    let _ = CanvasContext2D::new;
     let mut polys: Vec<Vec<(f32, f32)>> = Vec::new();
     let mut cur: Vec<(f32, f32)> = Vec::new();
     for &seg in segments {

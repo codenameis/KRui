@@ -242,7 +242,6 @@ impl AsyncControlSlot {
         guard.take_cancel()
     }
 
-    #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
     pub(crate) fn is_live_generation(&self, gen: u64) -> bool {
         let guard = self.lock_inner();
         !guard.disposed && guard.generation == gen

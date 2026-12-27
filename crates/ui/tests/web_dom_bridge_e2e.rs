@@ -3,11 +3,15 @@
 //! via `ui::UiTurnDriver::mount_web`, dispatching synthetic events, and verifying teardown.
 
 mod support_web {
+    pub mod nested_branch;
+    pub mod nested_if_float;
     pub mod web_counter;
 }
 
 use krui_web::{MockDomBackend, WebDomTree};
 use std::sync::Arc;
+use support_web::nested_branch::NestedBranch;
+use support_web::nested_if_float::NestedIfFloat;
 use support_web::web_counter::WebCounter;
 use ui::{ManualAsyncBridge, RuntimeHandle, UiTurnDriver};
 
@@ -145,6 +149,101 @@ fn click_stop_modifier_halts_bubbling_on_web_dom_bridge() {
             "1/2",
             "@click.stop must prevent bubbling to parent @click"
         );
+    });
+
+    driver.unmount_web(&mut web_tree);
+}
+
+#[test]
+fn nested_children_inside_if_and_each_stay_inside_their_parent_element() {
+    let mut web_tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
+    let runtime = RuntimeHandle::new(Arc::new(ManualAsyncBridge::new()));
+    let mut driver = UiTurnDriver::<NestedBranch, ()>::new(runtime);
+    driver.mount_web(&mut web_tree, &());
+
+    let (toggle_btn, seed_btn, rev_btn, if_host, each_host) = with_mock(&web_tree, |mock| {
+        (
+            mock.find_by_html_id("toggle-btn").expect("toggle-btn"),
+            mock.find_by_html_id("seed-btn").expect("seed-btn"),
+            mock.find_by_html_id("rev-btn").expect("rev-btn"),
+            mock.find_by_html_id("if-host").expect("if-host"),
+            mock.find_by_html_id("each-host").expect("each-host"),
+        )
+    });
+
+    with_mock_mut(&mut web_tree, |mock| {
+        mock.dispatch_click(toggle_btn);
+        mock.dispatch_click(seed_btn);
+    });
+    assert!(driver.flush_turn_web(&mut web_tree, &()));
+
+    with_mock(&web_tree, |mock| {
+        let if_kids = mock.children_of(if_host);
+        assert_eq!(if_kids.len(), 2, "if-host must only contain card + anchor");
+        let if_card = if_kids[0];
+        assert_eq!(mock.children_of(if_card).len(), 1);
+        assert_eq!(collect_text(mock, if_card), "안쪽 텍스트");
+
+        let each_kids = mock.children_of(each_host);
+        assert_eq!(
+            each_kids.len(),
+            3,
+            "each-host must only contain 2 li cards + anchor"
+        );
+        assert_eq!(mock.children_of(each_kids[0]).len(), 1);
+        assert_eq!(mock.children_of(each_kids[1]).len(), 1);
+        assert_eq!(collect_text(mock, each_kids[0]), "첫째");
+        assert_eq!(collect_text(mock, each_kids[1]), "둘째");
+    });
+
+    with_mock_mut(&mut web_tree, |mock| {
+        mock.dispatch_click(rev_btn);
+    });
+    assert!(driver.flush_turn_web(&mut web_tree, &()));
+
+    with_mock(&web_tree, |mock| {
+        let each_kids = mock.children_of(each_host);
+        assert_eq!(each_kids.len(), 3);
+        assert_eq!(collect_text(mock, each_kids[0]), "둘째");
+        assert_eq!(collect_text(mock, each_kids[1]), "첫째");
+    });
+
+    driver.unmount_web(&mut web_tree);
+}
+
+#[test]
+fn nested_if_else_if_and_f32_literal_compile_and_toggle_without_shadowing() {
+    let mut web_tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
+    let runtime = RuntimeHandle::new(Arc::new(ManualAsyncBridge::new()));
+    let mut driver = UiTurnDriver::<NestedIfFloat, ()>::new(runtime);
+    driver.mount_web(&mut web_tree, &());
+
+    let (outer_btn, inner_btn, high_btn) = with_mock(&web_tree, |mock| {
+        (
+            mock.find_by_html_id("outer-btn").expect("outer-btn"),
+            mock.find_by_html_id("inner-btn").expect("inner-btn"),
+            mock.find_by_html_id("high-btn").expect("high-btn"),
+        )
+    });
+    with_mock_mut(&mut web_tree, |mock| mock.dispatch_click(outer_btn));
+    assert!(driver.flush_turn_web(&mut web_tree, &()));
+    with_mock(&web_tree, |mock| {
+        let lbl = mock.find_by_html_id("state-label").expect("state-label");
+        assert_eq!(collect_text(mock, lbl), "inner-off");
+    });
+
+    with_mock_mut(&mut web_tree, |mock| mock.dispatch_click(high_btn));
+    assert!(driver.flush_turn_web(&mut web_tree, &()));
+    with_mock(&web_tree, |mock| {
+        let lbl = mock.find_by_html_id("state-label").expect("state-label");
+        assert_eq!(collect_text(mock, lbl), "ratio-high");
+    });
+
+    with_mock_mut(&mut web_tree, |mock| mock.dispatch_click(inner_btn));
+    assert!(driver.flush_turn_web(&mut web_tree, &()));
+    with_mock(&web_tree, |mock| {
+        let lbl = mock.find_by_html_id("state-label").expect("state-label");
+        assert_eq!(collect_text(mock, lbl), "inner-on");
     });
 
     driver.unmount_web(&mut web_tree);

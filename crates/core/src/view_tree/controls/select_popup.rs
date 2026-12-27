@@ -36,6 +36,12 @@ pub(crate) fn open_select_popup(inner: &mut ViewTreeInner, select_id: NodeId) ->
 
 pub(crate) fn close_select_popup(inner: &mut ViewTreeInner) -> bool {
     if inner.interaction.take_select_popup().is_some() {
+        if let Some(hid) = inner.interaction.take_hovered_node() {
+            crate::view_tree::sync::notify_selector_state_change(inner, hid);
+        }
+        if let Some(pid) = inner.interaction.take_pressed_node() {
+            crate::view_tree::sync::notify_selector_state_change(inner, pid);
+        }
         inner.mark_dirty();
         true
     } else {
@@ -194,7 +200,8 @@ pub(crate) fn try_handle_select_popup_pointer_move(
         .map(|c| c.select_options.len())
         .unwrap_or(0);
     let mut changed = false;
-    if inner.interaction.take_hovered_node().is_some() {
+    if let Some(hid) = inner.interaction.take_hovered_node() {
+        crate::view_tree::sync::notify_selector_state_change(inner, hid);
         changed = true;
     }
     if let Some(popup) = inner.interaction.select_popup_mut() {

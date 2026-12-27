@@ -262,12 +262,15 @@ fn parse_placement_atom(raw: &str) -> Option<GridPlacementAtom> {
 
 fn strip_ci_fn<'a>(s: &'a str, fn_name: &str) -> Option<&'a str> {
     let t = s.trim();
-    let prefix_len = fn_name.len() + 1;
-    if t.len() <= prefix_len || !t.ends_with(')') {
+    let fn_bytes = fn_name.as_bytes();
+    let prefix_len = fn_bytes.len() + 1;
+    let bytes = t.as_bytes();
+    if bytes.len() <= prefix_len || bytes.last().copied() != Some(b')') {
         return None;
     }
-    if t[..fn_name.len()].eq_ignore_ascii_case(fn_name) && t.as_bytes()[fn_name.len()] == b'(' {
-        Some(&t[prefix_len..t.len() - 1])
+    let head = bytes.get(..fn_bytes.len())?;
+    if head.eq_ignore_ascii_case(fn_bytes) && bytes.get(fn_bytes.len()) == Some(&b'(') {
+        t.get(prefix_len..bytes.len() - 1)
     } else {
         None
     }
@@ -286,33 +289,4 @@ fn split_first_comma(s: &str) -> Option<(&str, &str)> {
     None
 }
 
-pub(crate) fn split_top_level_ws(s: &str) -> Vec<&str> {
-    let mut depth = 0_u32;
-    let mut start: Option<usize> = None;
-    let mut out = Vec::new();
-    for (i, &b) in s.as_bytes().iter().enumerate() {
-        match b {
-            b'(' => {
-                if start.is_none() {
-                    start = Some(i);
-                }
-                depth += 1;
-            }
-            b')' => depth = depth.saturating_sub(1),
-            _ if b.is_ascii_whitespace() && depth == 0 => {
-                if let Some(st) = start.take() {
-                    out.push(&s[st..i]);
-                }
-            }
-            _ => {
-                if start.is_none() {
-                    start = Some(i);
-                }
-            }
-        }
-    }
-    if let Some(st) = start {
-        out.push(&s[st..]);
-    }
-    out
-}
+pub(crate) use crate::css_split::split_top_level_ws;

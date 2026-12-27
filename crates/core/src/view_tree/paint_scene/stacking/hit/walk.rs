@@ -65,7 +65,9 @@ fn collect_hit_sc_child(
         return;
     }
     if n.is_anchor() || n.style.layout.display == DisplayMode::Contents {
-        collect_hit_sc_parts(inner, &n.children, env, pt, parts);
+        if !crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, cid) {
+            collect_hit_sc_parts(inner, &n.children, env, pt, parts);
+        }
         return;
     }
     if n.style.layout.display == DisplayMode::None {
@@ -124,7 +126,9 @@ fn collect_hit_sc_child(
         parent_is_flex_or_grid: is_flex_or_grid(n.style.layout.display),
         ..env
     };
-    collect_hit_sc_parts(inner, &n.children, next_env, pt, parts);
+    if !crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, cid) {
+        collect_hit_sc_parts(inner, &n.children, next_env, pt, parts);
+    }
 }
 
 pub(super) fn hit_test_non_sc_inflow_child(

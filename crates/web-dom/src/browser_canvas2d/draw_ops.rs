@@ -157,7 +157,13 @@ pub(super) fn draw_decoded_rgba(
     dst: LayoutRect,
     alpha: f32,
 ) {
-    if w == 0 || h == 0 || rgba.len() != (w as usize) * (h as usize) * 4 {
+    let Some(expected_len) = (w as usize)
+        .checked_mul(h as usize)
+        .and_then(|px| px.checked_mul(4))
+    else {
+        return;
+    };
+    if w == 0 || h == 0 || rgba.len() != expected_len {
         return;
     }
     SCRATCH_RGBA_CANVAS.with(|slot| {

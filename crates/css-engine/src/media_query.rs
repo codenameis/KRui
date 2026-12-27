@@ -4,13 +4,14 @@ mod eval;
 mod range_syntax;
 
 use crate::atoms::{AtomId, AtomPool};
+use crate::css_split::split_top_level_commas;
 use crate::{DeviceConfig, PointerKind};
 use eval::{
     eval_container_cond, eval_media_query, eval_supports_expr, parse_container_expr,
     parse_single_media_query,
 };
 use krui_style::ColorScheme;
-use range_syntax::{split_top_level_commas, strip_outer_parens};
+use range_syntax::strip_outer_parens;
 
 const DEP_VIEWPORT: u8 = 1 << 0;
 const DEP_POINTER: u8 = 1 << 1;
@@ -100,6 +101,7 @@ enum MediaFeature {
     Or(Vec<MediaFeature>),
     Not(Box<MediaFeature>),
     Const(bool),
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -157,7 +159,7 @@ pub(crate) enum ContainerCond {
     And(Vec<ContainerCond>),
     Or(Vec<ContainerCond>),
     Not(Box<ContainerCond>),
-    Const(bool),
+    Unknown,
 }
 
 /// Parsed `@container [<name>] <condition>` rule header.

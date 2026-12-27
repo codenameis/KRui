@@ -81,32 +81,18 @@ pub(crate) struct FontContext {
     system_families: HashMap<String, Vec<SystemFaceEntry>>,
     cmap_cache: HashMap<(FontId, char), bool>,
     pub(crate) font_face_epoch: u64,
+    pub(crate) is_shared: bool,
     pub(crate) remaining_system_fonts_loaded: bool,
     pub(crate) deferred_font_paths: Vec<PathBuf>,
     pub(crate) checked_deferred_families: HashSet<String>,
     pub(crate) missing_chars: HashSet<char>,
+    pub(crate) epoch_tracker: loader::DeferredEpochTracker,
     pub(crate) swash_rasterize_ops: u32,
     pub(crate) glyph_bitmap_cache: BoundedLruCache<GlyphBitmapKey, CachedDecodedGlyph>,
     pub(crate) glyph_metrics_cache: BoundedLruCache<GlyphBitmapKey, GlyphPlacementMetrics>,
 }
 
 impl FontContext {
-    pub(crate) fn merged_face_meta_for_char(
-        &mut self,
-        candidates: &[&'static str],
-        ch: char,
-        weight: u16,
-        italic: bool,
-    ) -> Option<CachedFaceMeta> {
-        let req_w = normalize_font_weight(weight);
-        for cand in candidates {
-            if let Some(m) = self.match_first_in_family(cand, Some(ch), req_w, italic) {
-                return Some(self.ensure_face_meta(m.face_id));
-            }
-        }
-        None
-    }
-
     pub(crate) fn ensure_stack_resolved(&mut self, font_family: FontFamilyStack) {
         if self.resolved_stacks.contains_key(&font_family) {
             return;
@@ -126,7 +112,7 @@ impl FontContext {
         if let Some(m) = self.face_meta_cache.get(&face_id) {
             return m.clone();
         }
-        let meta = if let Some(font) = self.font_system.get_font(face_id) {
+        let raw_meta = if let Some(font) = self.font_system.get_font(face_id) {
             let idx = self
                 .font_system
                 .db()
@@ -136,6 +122,17 @@ impl FontContext {
         } else {
             CachedFaceMeta::default()
         };
+        let meta = self
+            .custom_faces
+            .iter()
+            .find(|cf| cf.face_id == face_id)
+            .map_or_else(
+                || raw_meta.clone(),
+                |cf| raw_meta.with_overrides(cf.dedup_rule.metrics_override),
+            );
+        if self.face_meta_cache.len() >= 512 {
+            self.face_meta_cache.clear();
+        }
         self.face_meta_cache.insert(face_id, meta.clone());
         meta
     }
@@ -193,6 +190,7 @@ impl FontContext {
                 return (AttrsOwned::new(attrs), meta);
             }
         }
+        self.epoch_tracker.mark_strut_fallback();
         let fallback = Attrs::new()
             .family(generic_fallback_family(font_family))
             .weight(Weight(req_w));
@@ -334,8 +332,16 @@ impl FontContext {
                     return Some(m);
                 }
             }
+            for &script_fam in loader::script_fallback_families_for_char(ch) {
+                if let Some(m) =
+                    self.match_first_in_family(script_fam, Some(ch), req_weight, italic)
+                {
+                    return Some(m);
+                }
+            }
         }
         if self.missing_chars.len() >= loader::MAX_MISSING_CHAR_CACHE {
+            self.epoch_tracker.mark_missing_overflowed();
             self.missing_chars.clear();
         }
         self.missing_chars.insert(ch);
