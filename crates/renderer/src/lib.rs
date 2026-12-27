@@ -99,14 +99,16 @@ pub use dual_atlas::{
 pub use gpu_context::GpuContext;
 #[cfg(feature = "gpu")]
 pub use hybrid::HybridMode;
-pub use krui_core::{
-    ActiveBackendKind, CanvasCommand, CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasGradient,
-    CanvasGradientStop, CanvasLineCap, CanvasLineJoin, CanvasRedrawMode, CanvasTextAlign,
-    DecodedImage, DrawPrimitive, ExtensibleEvent, ExternalTextureId, FrameRenderStats,
-    GpuResourceLimits, ImageId, ImageSource, MemoryBudgetProfile, PaintScene, PathSegment,
-    RenderBackendPreference, ResolvedMemoryBudget, Size,
+pub use krui_scene::{
+    ActiveBackendKind, BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasContext2D,
+    CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
+    CanvasRedrawMode, CanvasTextAlign, DecodedGlyphBitmap, DeferredGlyphSource, DrawPrimitive,
+    ExtensibleEvent, FrameRenderStats, GpuResourceLimits, InlineGlyphSource, MemoryBudgetProfile,
+    PaintScene, PathSegment, PositionedGlyph, RenderBackendPreference, ResolvedMemoryBudget,
+    ScrollShiftHint, Size,
 };
 pub use krui_style::FramePacingMode;
+pub use krui_ui_types::{DecodedImage, ExternalTextureId, ImageId, ImageSource};
 #[cfg(feature = "gpu")]
 pub use presenter::{select_present_mode, WindowSurfacePresenter};
 #[cfg(feature = "gpu")]
@@ -216,6 +218,13 @@ impl GlyphAtlasPacker {
         self.glyph_cache.len()
     }
 
+    #[cfg(feature = "gpu")]
+    pub(crate) fn lookup_glyph_uv(&self, cache_key: u64) -> Option<[f32; 4]> {
+        (cache_key != 0)
+            .then(|| self.glyph_cache.get(&cache_key).copied())
+            .flatten()
+    }
+
     /// Looks up or packs a glyph alpha mask by its stable `cache_key` (no per-byte hashing!).
     ///
     /// Never clears the atlas mid-frame so earlier glyph UVs emitted in the same frame remain valid.
@@ -323,7 +332,7 @@ pub trait RendererBackend {
         &mut self,
         scene: &PaintScene,
         dirty: &[krui_style::DamageRect],
-        scroll_shifts: &[krui_core::ScrollShiftHint],
+        scroll_shifts: &[krui_scene::ScrollShiftHint],
     ) -> FrameRenderStats {
         let _ = (dirty, scroll_shifts);
         self.render_scene(scene)

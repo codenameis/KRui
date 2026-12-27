@@ -199,6 +199,7 @@ fn apply_data_uri_image(inner: &mut ViewTreeInner, node_id: NodeId, trimmed: &st
                 media.image_source = None;
                 media.svg_template = Some(tpl);
                 media.svg_cached = None;
+                media.host_mounted_image = false;
             }
             Err(e) => {
                 crate::view_tree::media_nodes::clear_media_visuals(inner, node_id);
@@ -472,5 +473,42 @@ mod tests {
                 &["dir_a/photo.png".to_string(), "dir_b/photo.png".to_string()]
             );
         });
+    }
+
+    #[test]
+    fn apply_data_uri_image_clears_host_mounted_image_flag() {
+        let mut tree = ViewTree::new();
+        let img = tree.create_element_node(
+            None,
+            "img",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        let decoded = DecodedImage::from_rgba8(1, 1, vec![255, 0, 0, 255]).expect("1x1 image");
+        tree.set_node_decoded_image(img, decoded);
+        assert!(
+            tree.inner
+                .borrow()
+                .media(img)
+                .expect("media")
+                .host_mounted_image
+        );
+
+        let weak = Rc::downgrade(&tree.inner);
+        let svg_data_uri =
+            "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect width='4' height='4' fill='red'/></svg>";
+        schedule_dynamic_image_load(
+            &tree.inner,
+            &weak,
+            img,
+            svg_data_uri.to_string(),
+            PathBuf::new(),
+        );
+        let inner = tree.inner.borrow();
+        let media = inner.media(img).expect("media");
+        assert!(media.image_source.is_none());
+        assert!(media.svg_template.is_some());
+        assert!(!media.host_mounted_image);
     }
 }

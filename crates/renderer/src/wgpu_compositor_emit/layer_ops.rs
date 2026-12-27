@@ -6,7 +6,7 @@ use crate::wgpu_frame_resources::{
     accumulate_active_layer_bounds, ActiveLayer, EncoderSegment, LayerSlotKind, RecordCounters,
     RecordEnv,
 };
-use krui_core::DrawPrimitive;
+use krui_scene::DrawPrimitive;
 use krui_style::BoxShadow;
 
 pub(super) struct LayerRecordState {

@@ -14,7 +14,7 @@ use crate::wgpu_frame_resources::{
     build_wgpu_frame_stats, idle_layer_pool_cap, make_record_env, RecordCounters, RootLoadOp,
     WgpuFrameResources, MAX_LAYER_POOL_DEPTH,
 };
-use krui_core::{
+use krui_scene::{
     ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint,
 };
 use krui_style::{Color, DamageRect};

@@ -4,10 +4,10 @@ use super::{
     has_css_decl_injection, is_pseudo_node, is_valid_custom_prop_name,
     node_or_pseudo_uses_hover_pointer, node_or_pseudo_uses_latched_pointer, pseudo_host_of,
 };
-use crate::scene::{ResolvedConicGradient, ResolvedRadialGradient};
 use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_rect;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_layout::LayoutRect;
+use krui_scene::{ResolvedConicGradient, ResolvedRadialGradient};
 use krui_style::{resolve_radial_geometry, PaintStyle};
 
 pub(crate) fn sync_effective_inline_style(inner: &mut ViewTreeInner, node_id: NodeId) {

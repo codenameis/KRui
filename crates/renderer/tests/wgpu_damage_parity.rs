@@ -1,12 +1,11 @@
 #![cfg(test)]
 #![forbid(unsafe_code)]
 
-use krui_core::{
-    DrawPrimitive, ExternalTextureId, GpuResourceLimits, ImageSource, PaintScene, ScrollShiftHint,
-};
-use krui_layout::LayoutRect;
 use krui_renderer::{RendererBackend, WgpuRenderer};
+use krui_scene::{DrawPrimitive, GpuResourceLimits, PaintScene, ScrollShiftHint};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, BoxShadow, Color, DamageRect};
+use krui_ui_types::{ExternalTextureId, ImageSource};
 use std::sync::Mutex;
 
 static GPU_TEST_LOCK: Mutex<()> = Mutex::new(());

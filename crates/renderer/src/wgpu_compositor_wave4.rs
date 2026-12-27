@@ -15,8 +15,8 @@ use crate::wgpu_frame_resources::{
     RecordEnv, SegmentOp, WgpuFrameResources,
 };
 use crate::wgpu_pipeline::FormatPipelines;
-use krui_core::ResolvedClipPath;
-use krui_layout::LayoutRect;
+use krui_scene::ResolvedClipPath;
+use krui_style::LayoutRect;
 use krui_style::{compute_projective_quad, Affine2, ClipFillRule, Color, CssFilterEffect, Mat4};
 use lyon_tessellation::{
     BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, VertexBuffers,

@@ -9,10 +9,10 @@ use crate::sdf_instance::{SdfQuadInstance, SurfaceFrameTransform};
 use crate::tessellate_vertex::GpuVertex;
 use crate::wgpu_pipeline::{create_frame_uniform_buffer_and_bg, create_lean_buffer};
 use crate::wgpu_scroll_shift::ShiftScratch;
-use krui_core::{
+use krui_scene::{
     ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, ResolvedClipPath,
 };
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, CssFilterEffect, Mat4};
 use std::ops::Range;
 use std::sync::Arc;
@@ -272,7 +272,7 @@ pub(crate) struct RecordEnv<'a> {
     pub out_is_sampleable: bool,
     pub use_swapchain_scene: bool,
     pub root_scissor: Option<[u32; 4]>,
-    pub pending_scroll: Option<(&'a wgpu::Texture, &'a [krui_core::ScrollShiftHint])>,
+    pub pending_scroll: Option<(&'a wgpu::Texture, &'a [krui_scene::ScrollShiftHint])>,
     pub limits: GpuResourceLimits,
 }
 

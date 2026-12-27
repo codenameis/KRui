@@ -3,8 +3,8 @@
 
 use crate::radii::{clamp01_finite, finite_or_zero};
 use bytemuck::{Pod, Zeroable};
-use krui_core::{ResolvedConicGradient, ResolvedRadialGradient};
-use krui_layout::LayoutRect;
+use krui_scene::{ResolvedConicGradient, ResolvedRadialGradient};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, BoxShadow, Color, GradientStopsRef, LinearGradient};
 
 pub(crate) const KIND_STYLED_BOX: u32 = 0;

@@ -42,13 +42,13 @@ pub(super) fn update_node_input_scroll(
         .node(node_id)
         .and_then(|n| n.cached_text_layout.as_ref())
         .map(|s| {
-            let ln = s.line_for_char(active_cursor_char);
+            let ln = s.shaped.line_for_char(active_cursor_char);
             (
-                s.cursor_x_for_char(active_cursor_char),
-                s.measured_width,
+                s.shaped.cursor_x_for_char(active_cursor_char),
+                s.shaped.measured_width,
                 ln.line_top,
                 ln.line_height.max(1.0),
-                s.measured_height,
+                s.shaped.measured_height,
             )
         })
         .unwrap_or((0.0, 0.0, 0.0, fallback_lh.max(1.0), 0.0));
@@ -181,7 +181,9 @@ fn extract_node_display_and_meta(
         && !n.text_dirty()
         && n.last_shaped_key == zero_w_key
         && n.cached_text_layout.as_deref().is_some_and(|c| {
-            c.lines.len() <= 1 && !c.has_rtl && max_w.is_none_or(|mw| c.measured_width + 0.5 <= mw)
+            c.shaped.lines.len() <= 1
+                && !c.shaped.has_rtl
+                && max_w.is_none_or(|mw| c.shaped.measured_width + 0.5 <= mw)
         });
     let reshape = n.text_dirty()
         || n.cached_text_layout.is_none()

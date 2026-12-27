@@ -5,7 +5,7 @@ use crate::tessellate_vertex::{
     apply_opacity, push_colored_quad, push_solid_tri, to_ndc, tx_scale, GpuVertex,
 };
 use crate::ATLAS_SIZE;
-use krui_core::{BatchMarker, CanvasMarkerShape};
+use krui_scene::{BatchMarker, CanvasMarkerShape};
 use krui_style::Affine2;
 use lyon_tessellation::VertexBuffers;
 

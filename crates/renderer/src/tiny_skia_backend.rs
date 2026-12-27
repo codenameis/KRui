@@ -30,15 +30,15 @@ pub use rgb565_dither::convert_rgba8_to_rgb565_le_dithered;
 #[cfg(test)]
 use crate::RendererBackend;
 #[cfg(test)]
-use krui_core::GpuResourceLimits;
+use krui_scene::GpuResourceLimits;
 #[cfg(test)]
-use krui_core::{DrawPrimitive, PaintScene};
-#[cfg(test)]
-use krui_layout::LayoutRect;
+use krui_scene::{DrawPrimitive, PaintScene};
 #[cfg(test)]
 use krui_style::Affine2;
 #[cfg(test)]
 use krui_style::Color;
+#[cfg(test)]
+use krui_style::LayoutRect;
 
 #[cfg(test)]
 mod tests {

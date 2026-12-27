@@ -204,6 +204,7 @@ pub(crate) fn resolve_ime_local_caret_rect(
         inner
             .node(nid)
             .and_then(|n| n.cached_text_layout.as_deref())
+            .map(|c| c.shaped.as_ref())
     });
     compute_ime_scrolled_caret_rect(
         inner,

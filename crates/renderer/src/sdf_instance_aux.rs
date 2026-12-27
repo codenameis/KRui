@@ -6,12 +6,12 @@ use crate::sdf_instance::{
     ScreenBoundsProjection, SdfQuadInstance, SurfaceFrameTransform, KIND_COLOR_GLYPH,
     KIND_IMAGE_TEX, KIND_MASK_GLYPH, KIND_SAMPLE_AUX_TEX,
 };
-use krui_layout::LayoutRect;
+use krui_scene::PositionedGlyph;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color};
-use krui_text::RasterizedGlyph;
 
 pub(crate) struct GlyphQuadSpec<'a> {
-    pub(crate) g: &'a RasterizedGlyph,
+    pub(crate) g: &'a PositionedGlyph,
     pub(crate) slot: GlyphSlot,
     pub(crate) origin: (f32, f32),
     pub(crate) clip: Option<LayoutRect>,
@@ -364,7 +364,7 @@ fn prepare_local_layer_clip(
 }
 
 fn compute_glyph_center(
-    g: &RasterizedGlyph,
+    g: &PositionedGlyph,
     origin: (f32, f32),
     transform: Affine2,
     sf: SurfaceFrameTransform,

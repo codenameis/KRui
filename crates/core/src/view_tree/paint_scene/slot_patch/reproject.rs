@@ -1,7 +1,6 @@
 //! Container `self_only` fast-patch and `Aff(2)` subtree transform reprojection.
 
 use super::{PaintSlot, ScrollContainerSlot, SlotPatchCommit};
-use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::paint::{
     emit_node_self_box_primitives, emit_node_self_content_primitives, node_needs_group_opacity,
     prepare_node_paint_frame, NodePaintFrame,
@@ -12,6 +11,7 @@ use crate::view_tree::style_bridge::perspective_geom::{
 };
 use crate::view_tree::style_bridge::stacking_env::{creates_stacking_context, StackingNodeRole};
 use crate::view_tree::{NodeId, ViewTreeInner};
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::{Affine2, DamageRect};
 use std::collections::HashMap;
 
@@ -427,8 +427,8 @@ pub(super) fn shift_scroll_slots(
 
 #[cfg(test)]
 mod tests {
-    use crate::scene::{DrawPrimitive, PaintScene};
     use crate::view_tree::ViewTree;
+    use krui_scene::{DrawPrimitive, PaintScene};
     use krui_style::{Affine2, DamageTrackingMode, TransitionMask};
 
     #[test]

@@ -184,17 +184,16 @@ pub(crate) fn hit_test_node_char_at_local(
                     &node.style,
                     node.role,
                     local_rect.width,
-                    s.measured_width,
+                    s.shaped.measured_width,
                 )
             })
             .unwrap_or(cb.x - local_rect.x);
         let local_x = lx - (local_rect.x + origin_x_off) + scroll_x;
         let local_y = ly - cb.y + scroll_y;
         let count = node.text.chars().count();
-        let raw_clicked = node
-            .cached_text_layout
-            .as_ref()
-            .map_or(count, |shaped| shaped.hit_test(local_x, local_y).min(count));
+        let raw_clicked = node.cached_text_layout.as_ref().map_or(count, |cached| {
+            cached.shaped.hit_test(local_x, local_y).min(count)
+        });
         (
             snap_char_to_grapheme_boundary(&node.text, raw_clicked),
             count,
@@ -378,10 +377,9 @@ pub(crate) fn compute_drag_autoscroll_step(
     let cb = content_box_rect(rect, &node.style.layout);
     let (left, right) = (cb.x, cb.x + cb.width);
     let (top, bottom) = (cb.y, cb.y + cb.height);
-    let (mw, mh) = node
-        .cached_text_layout
-        .as_ref()
-        .map_or((0.0, 0.0), |s| (s.measured_width, s.measured_height));
+    let (mw, mh) = node.cached_text_layout.as_ref().map_or((0.0, 0.0), |s| {
+        (s.shaped.measured_width, s.shaped.measured_height)
+    });
     let single_line = node.role.is_single_line_input();
     let multi_line = node.role == SemanticRole::MultilineTextInput;
     let max_sx = (mw - (right - left)).max(0.0);

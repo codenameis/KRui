@@ -1,11 +1,11 @@
 //! Top-Layer native `title="..."` plain tooltip overlay rendered above all DOM clip containers.
 
-use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::clip_shape::transform_rect_aabb;
 use crate::view_tree::focus_pointer::find_hovered_title_anchor;
 use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_rect;
 use crate::view_tree::ViewTreeInner;
 use krui_layout::LayoutRect;
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::{Affine2, UA_POPUP_BORDER_COLOR, UA_TOOLTIP_BG_COLOR, UA_TOOLTIP_FG_COLOR};
 
 const TOOLTIP_FONT_SIZE_PX: f32 = 12.0;
@@ -77,6 +77,7 @@ pub(crate) fn emit_hover_tooltip_overlay(
         box_shadow: None,
         backdrop_blur_px: 0.0,
     });
+    let (glyphs, glyph_source) = crate::view_tree::node::build_scene_glyph_run(&shaped.glyphs);
     scene.primitives.push(DrawPrimitive::TextGlyphs {
         origin_x: box_rect.x + TOOLTIP_PAD_X_PX,
         origin_y: box_rect.y + TOOLTIP_PAD_Y_PX,
@@ -86,7 +87,8 @@ pub(crate) fn emit_hover_tooltip_overlay(
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         color: fg,
-        glyphs: shaped.glyphs,
+        glyphs,
+        glyph_source,
     });
 }
 

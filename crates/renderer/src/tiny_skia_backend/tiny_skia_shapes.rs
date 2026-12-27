@@ -6,8 +6,8 @@ use super::tiny_skia_prim::{
     to_skia_transform, SkiaPaintCtx,
 };
 use crate::radii::effective_radii_4;
-use krui_core::{DrawPrimitive, ResolvedConicGradient, ResolvedRadialGradient};
-use krui_layout::LayoutRect;
+use krui_scene::{DrawPrimitive, ResolvedConicGradient, ResolvedRadialGradient};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, BoxShadow, Color, LinearGradient};
 
 pub(super) struct StyledBoxSkiaArgs {

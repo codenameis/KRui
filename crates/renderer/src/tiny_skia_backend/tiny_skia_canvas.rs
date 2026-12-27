@@ -10,9 +10,9 @@ use super::tiny_skia_prim::{
     build_skia_gradient_shader, build_skia_path, to_skia_transform, SkiaPaintCtx,
 };
 use super::tiny_skia_shapes::canvas_dispatch as d;
-use krui_core::{CanvasCommand, CanvasFillRule, CanvasGradient};
-use krui_layout::LayoutRect;
+use krui_scene::{CanvasCommand, CanvasFillRule, CanvasGradient};
 use krui_style::Affine2;
+use krui_style::LayoutRect;
 
 #[derive(Clone, Copy)]
 pub(super) struct SkiaCanvasTransform {
@@ -58,7 +58,7 @@ pub(crate) fn rasterize_canvas_batch_to_decoded(
     viewport: LayoutRect,
     surface_scale: f32,
     commands: &[CanvasCommand],
-) -> Option<krui_core::DecodedImage> {
+) -> Option<krui_ui_types::DecodedImage> {
     if !viewport.width.is_finite()
         || !viewport.height.is_finite()
         || viewport.width <= 0.0
@@ -75,7 +75,7 @@ pub(crate) fn rasterize_canvas_batch_to_decoded(
     let base_tx = Affine2::scale(sx, sy);
     render_canvas_with_base_mask(&mut pixmap, base_tx, 1.0, None, commands);
     let straight = unpremultiply_rgba8(pixmap.data());
-    krui_core::DecodedImage::from_rgba8(pw, ph, straight).ok()
+    krui_ui_types::DecodedImage::from_rgba8(pw, ph, straight).ok()
 }
 
 enum PushedClipMask {
@@ -117,7 +117,7 @@ impl SkiaCanvasState<'_> {
     fn push_clip(
         &mut self,
         dims: (u32, u32),
-        segments: &[krui_core::PathSegment],
+        segments: &[krui_scene::PathSegment],
         fill_rule: CanvasFillRule,
     ) {
         let prev = match self.pushed_clips.last() {
@@ -241,7 +241,7 @@ fn render_canvas_with_base_mask(
 fn intersect_skia_path_mask(
     (w, h): (u32, u32),
     prev_mask: Option<&tiny_skia::Mask>,
-    segments: &[krui_core::PathSegment],
+    segments: &[krui_scene::PathSegment],
     fill_rule: CanvasFillRule,
     skia_tx: tiny_skia::Transform,
 ) -> Option<tiny_skia::Mask> {
@@ -265,7 +265,7 @@ fn intersect_skia_path_mask(
 
 fn fill_grad_skia(
     pixmap: &mut tiny_skia::Pixmap,
-    (segments, fill_rule): (&[krui_core::PathSegment], CanvasFillRule),
+    (segments, fill_rule): (&[krui_scene::PathSegment], CanvasFillRule),
     gradient: &CanvasGradient,
     c: SkiaPaintCtx<'_>,
 ) {

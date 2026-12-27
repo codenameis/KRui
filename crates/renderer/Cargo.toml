@@ -10,10 +10,9 @@ default = ["gpu"]
 gpu = ["dep:bytemuck", "dep:lyon_tessellation", "dep:lyon_path", "dep:pollster", "dep:wgpu"]
 
 [dependencies]
-krui-core = { workspace = true }
+krui-scene = { workspace = true }
+krui-ui-types = { workspace = true }
 krui-style = { workspace = true }
-krui-layout = { workspace = true }
-krui-text = { workspace = true, features = ["system-fonts"] }
 tiny-skia = { workspace = true }
 image = { workspace = true }
 bytemuck = { workspace = true, optional = true }
@@ -33,6 +32,9 @@ wgpu = { workspace = true, optional = true, features = ["vulkan"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+krui-text = { workspace = true, features = ["system-fonts"] }
 
 [[test]]
 name = "media_svg_gpu_aa_tests"

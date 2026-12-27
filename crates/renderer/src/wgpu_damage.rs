@@ -4,8 +4,8 @@ use crate::damage_expand::{
     dual_kawase_blur_pad_px, expand_damage_rects, glyph_batch_bounds, local_box_shadow_pad,
     merge_overlapping_damage_rects, transform_bounds_px, transform_padded_bounds_px,
 };
-use krui_core::{DrawPrimitive, PaintScene, ScrollShiftHint};
-use krui_layout::LayoutRect;
+use krui_scene::{DrawPrimitive, PaintScene, ScrollShiftHint};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect};
 
 const FULL_REDRAW_AREA_PCT: u64 = 65;
@@ -33,7 +33,7 @@ fn collect_external_texture_damage(
             rect,
             transform,
             opacity,
-            source: krui_core::ImageSource::External { .. },
+            source: krui_ui_types::ImageSource::External { .. },
             ..
         } = prim
         {
@@ -276,8 +276,8 @@ mod tests {
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             border_radius: 0.0,
-            source: krui_core::ImageSource::External {
-                id: krui_core::ExternalTextureId(42),
+            source: krui_ui_types::ImageSource::External {
+                id: krui_ui_types::ExternalTextureId(42),
                 width: img_rect.width as u32,
                 height: img_rect.height as u32,
             },
@@ -473,10 +473,10 @@ mod tests {
     #[test]
     fn record_counters_bypass_budget_deduplicates_charged_primitives() {
         use crate::wgpu_frame_resources::RecordCounters;
-        let limits = krui_core::GpuResourceLimits {
+        let limits = krui_scene::GpuResourceLimits {
             max_vertices_per_frame: 4,
             max_indices_per_frame: 6,
-            ..krui_core::GpuResourceLimits::default()
+            ..krui_scene::GpuResourceLimits::default()
         };
         let mut c = RecordCounters {
             clamped: 0,

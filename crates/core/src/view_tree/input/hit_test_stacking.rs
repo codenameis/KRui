@@ -405,8 +405,8 @@ fn resolve_sc_reverse_hit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::PaintScene;
     use crate::view_tree::ViewTree;
+    use krui_scene::PaintScene;
     use krui_style::{BoxShadow, Color, CompiledStyle, Dimension, PositionMode};
 
     fn abs_card_style(x: f32, y: f32, pos: PositionMode) -> CompiledStyle {

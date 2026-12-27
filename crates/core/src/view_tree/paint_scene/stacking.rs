@@ -13,7 +13,6 @@ pub(crate) use crate::view_tree::style_bridge::stacking_env::{
 };
 use toplayer::emit_top_layer_pass;
 
-use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::clip_path_resolve::resolve_clip_path;
 use crate::view_tree::clip_shape::{compute_child_clip_layer, ClipState};
 use crate::view_tree::paint::{
@@ -22,6 +21,7 @@ use crate::view_tree::paint::{
 };
 use crate::view_tree::semantics::is_node_semantically_hidden;
 use crate::view_tree::{NodeId, ViewTreeInner};
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::{Affine2, CssFilterEffect, DisplayMode, Mat4, PositionMode};
 
 pub(super) fn emit_with_hoisted_clip(

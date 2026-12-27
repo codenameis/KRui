@@ -3,11 +3,15 @@ name = "krui-a11y"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "AccessKit semantic tree integration, keyboard focus navigation, and secret-field masking for KRui"
+description = "Platform-neutral accessibility tree, keyboard focus navigation, secret-field masking, and optional AccessKit adapter for KRui"
+
+[features]
+default = ["accesskit"]
+accesskit = ["dep:accesskit"]
 
 [dependencies]
-accesskit = { workspace = true }
-krui-layout = { workspace = true }
+krui-style = { workspace = true }
+accesskit = { workspace = true, optional = true }
 
 [lints]
 workspace = true

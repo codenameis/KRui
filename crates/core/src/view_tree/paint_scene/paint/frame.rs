@@ -4,7 +4,6 @@ use super::{
     compute_frame_inherited_text_color, node_has_text_or_input, paint_has_base_box_visuals,
     NodePaintFrame, NodeScrollState, NodeTextFlags,
 };
-use crate::scene::PaintScene;
 use crate::view_tree::clip_shape::{resolve_node_visibility, ClipState, NodeClipScope};
 use crate::view_tree::paint_box_layers::{emit_base_and_shadow_boxes, emit_extra_box_layers};
 use crate::view_tree::paint_canvas::emit_node_indicator_or_canvas_primitives;
@@ -13,6 +12,7 @@ use crate::view_tree::style_bridge::stacking_env::StackEnv;
 use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
+use krui_scene::PaintScene;
 use krui_style::{Affine2, Color, DisplayMode, PositionMode};
 use std::rc::Rc;
 

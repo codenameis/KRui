@@ -282,10 +282,10 @@ fn step_radio_group_focus(
 mod tests {
     use super::range_math::{emit_slider_primitives, SliderEmitSpec};
     use super::*;
-    use crate::scene::{DrawPrimitive, PaintScene};
     use crate::view_tree::clip_shape::ClipState;
     use crate::view_tree::ViewTree;
     use krui_layout::LayoutRect;
+    use krui_scene::{DrawPrimitive, PaintScene};
     use krui_style::{Affine2, CompiledStyle};
     use krui_style::{Color, PaintStyle};
 

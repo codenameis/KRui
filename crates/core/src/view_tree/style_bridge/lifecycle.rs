@@ -362,7 +362,7 @@ mod tests {
     #[test]
     fn bounded_cached_text_layouts_evicts_under_low_memory_profile() {
         let mut tree = ViewTree::new();
-        tree.set_memory_budget_profile(crate::scene::MemoryBudgetProfile::LowMemory);
+        tree.set_memory_budget_profile(krui_scene::MemoryBudgetProfile::LowMemory);
         let root = tree.create_element_node(
             None,
             "div",
@@ -380,11 +380,11 @@ mod tests {
             );
             tree.set_static_text(item, &format!("unique item #{i} text payload"));
         }
-        let mut scene = crate::scene::PaintScene::new(800, 600, krui_style::Color::WHITE);
+        let mut scene = krui_scene::PaintScene::new(800, 600, krui_style::Color::WHITE);
         drop(tree.build_paint_scene_with_damage_into(800, 600, &mut scene));
         assert!(
             tree.node_cached_text_layout_count()
-                <= crate::scene::ResolvedMemoryBudget::LOW_MEMORY.max_cached_text_layouts
+                <= krui_scene::ResolvedMemoryBudget::LOW_MEMORY.max_cached_text_layouts
         );
     }
 

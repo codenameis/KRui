@@ -17,9 +17,9 @@ use crate::wgpu_frame_resources::{
     accumulate_active_layer_bounds, ActiveLayer, AuxBinding, LayerSlotKind, PassDrawItem,
     RecordCounters, RecordEnv, WgpuFrameResources,
 };
-use krui_core::ImageSource;
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color};
+use krui_ui_types::ImageSource;
 use std::sync::{Arc, MutexGuard};
 
 fn reserve_canvas_budget(
@@ -27,7 +27,7 @@ fn reserve_canvas_budget(
     vert_len: usize,
     idx_len: usize,
     counters: &mut RecordCounters,
-    limits: &krui_core::GpuResourceLimits,
+    limits: &krui_scene::GpuResourceLimits,
 ) -> bool {
     if counters.bypass_budget {
         return true;
@@ -52,7 +52,7 @@ pub(crate) struct CanvasBatchDraw<'a> {
     pub(crate) clip: MediaClip,
     pub(crate) transform: Affine2,
     pub(crate) opacity: f32,
-    pub(crate) commands: &'a Arc<[krui_core::CanvasCommand]>,
+    pub(crate) commands: &'a Arc<[krui_scene::CanvasCommand]>,
 }
 
 pub(crate) struct ImageQuadDraw<'a> {
@@ -71,7 +71,8 @@ pub(crate) struct TextGlyphDraw<'a> {
     pub(crate) transform: Affine2,
     pub(crate) opacity: f32,
     pub(crate) color: Color,
-    pub(crate) glyphs: &'a [krui_text::RasterizedGlyph],
+    pub(crate) glyphs: &'a [krui_scene::PositionedGlyph],
+    pub(crate) glyph_source: Option<&'a dyn krui_scene::DeferredGlyphSource>,
 }
 
 struct CanvasMeshDraw<'a> {
@@ -102,7 +103,7 @@ impl WgpuFrameResources {
         if opacity <= 0.0 {
             return;
         }
-        if commands.iter().any(krui_core::CanvasCommand::is_push_clip) {
+        if commands.iter().any(krui_scene::CanvasCommand::is_push_clip) {
             self.emit_clipped_canvas_batch(target_id, draw, env, initialized, counters);
             return;
         }
@@ -371,16 +372,20 @@ impl WgpuFrameResources {
             return;
         }
         let mut atlas_guard = Some(crate::gpu_context::lock_unpoisoned(&env.ctx.atlas));
-        for g in draw.glyphs {
+        for (glyph_idx, g) in draw.glyphs.iter().enumerate() {
             if g.width == 0 || g.height == 0 {
                 continue;
             }
             if !counters.try_reserve(4, 6, &env.limits) {
                 break;
             }
-            let Some(slot) =
-                self.resolve_or_pack_glyph(&mut atlas_guard, g, env, layer_stack, start_cursors)
-            else {
+            let Some(slot) = self.resolve_or_pack_glyph(
+                &mut atlas_guard,
+                (glyph_idx, g, draw.glyph_source),
+                env,
+                layer_stack,
+                start_cursors,
+            ) else {
                 continue;
             };
             self.push_glyph_quad(
@@ -399,7 +404,7 @@ impl WgpuFrameResources {
     fn push_glyph_quad(
         &mut self,
         target: GlyphQuadTarget<'_, '_>,
-        g: &krui_text::RasterizedGlyph,
+        g: &krui_scene::PositionedGlyph,
         slot: crate::dual_atlas::GlyphSlot,
         draw: &TextGlyphDraw<'_>,
     ) {
@@ -475,7 +480,11 @@ impl WgpuFrameResources {
     fn resolve_or_pack_glyph<'a>(
         &mut self,
         atlas_guard: &mut Option<MutexGuard<'a, SharedGpuAtlas>>,
-        g: &krui_text::RasterizedGlyph,
+        (glyph_idx, g, glyph_source): (
+            usize,
+            &krui_scene::PositionedGlyph,
+            Option<&dyn krui_scene::DeferredGlyphSource>,
+        ),
         env: &RecordEnv<'a>,
         layer_stack: &mut [ActiveLayer],
         start_cursors: &mut (usize, usize, usize),
@@ -487,45 +496,28 @@ impl WgpuFrameResources {
         if let Some(hit) = cached_slot {
             return Some(hit);
         }
-        if g.alpha_mask.is_empty() && g.color_rgba.is_none() {
-            drop(atlas_guard.take());
-            let decoded = krui_text::rasterize_deferred_glyph(g)?;
-            let (is_color, raw): (bool, &[u8]) = match &decoded.color_rgba {
-                Some(rgba) => (true, rgba.as_ref()),
-                None => (false, decoded.alpha_mask.as_ref()),
-            };
-            self.pack_glyph_with_guard(
-                atlas_guard,
-                GlyphPackInput {
-                    cache_key: g.cache_key,
-                    w: g.width,
-                    h: g.height,
-                    is_color,
-                    raw,
-                },
-                env,
-                layer_stack,
-                start_cursors,
-            )
-        } else {
-            let (is_color, raw): (bool, &[u8]) = match &g.color_rgba {
-                Some(rgba) => (true, rgba.as_ref()),
-                None => (false, g.alpha_mask.as_ref()),
-            };
-            self.pack_glyph_with_guard(
-                atlas_guard,
-                GlyphPackInput {
-                    cache_key: g.cache_key,
-                    w: g.width,
-                    h: g.height,
-                    is_color,
-                    raw,
-                },
-                env,
-                layer_stack,
-                start_cursors,
-            )
-        }
+        drop(atlas_guard.take());
+        let decoded = glyph_source?.resolve_glyph(glyph_idx, g.cache_key)?;
+        // [Domain Why]: Reject bitmaps whose color channel shape disagrees with g.is_color so
+        // lookup_cached_slot and try_pack_glyph never target opposite atlas arrays.
+        let (is_color, raw): (bool, &[u8]) = match (g.is_color, &decoded.color_rgba) {
+            (true, Some(rgba)) => (true, rgba.as_ref()),
+            (false, None) => (false, decoded.alpha_mask.as_ref()),
+            _ => return None,
+        };
+        self.pack_glyph_with_guard(
+            atlas_guard,
+            GlyphPackInput {
+                cache_key: g.cache_key,
+                w: g.width,
+                h: g.height,
+                is_color,
+                raw,
+            },
+            env,
+            layer_stack,
+            start_cursors,
+        )
     }
 
     fn pack_glyph_with_guard<'a>(
@@ -588,10 +580,10 @@ mod tests {
 
     #[test]
     fn reserve_canvas_budget_respects_bypass_and_counts_clamped_once() {
-        let limits = krui_core::GpuResourceLimits {
+        let limits = krui_scene::GpuResourceLimits {
             max_vertices_per_frame: 600,
             max_indices_per_frame: 900,
-            ..krui_core::GpuResourceLimits::default()
+            ..krui_scene::GpuResourceLimits::default()
         };
         let mut c = RecordCounters {
             clamped: 0,

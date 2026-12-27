@@ -320,8 +320,8 @@ fn scan_tab_anchor_subtree(
 
 #[cfg(test)]
 mod tests {
-    use crate::scene::PaintScene;
     use crate::view_tree::ViewTree;
+    use krui_scene::PaintScene;
 
     #[test]
     fn hover_diff_updates_divergent_sibling_branches_and_preserves_shared_ancestors() {

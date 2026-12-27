@@ -1,14 +1,14 @@
 #![cfg(test)]
 #![forbid(unsafe_code)]
 
-use krui_layout::LayoutRect;
 use krui_renderer::{
-    CanvasCommand, CanvasContext2D, CanvasMeshCache, CanvasTessellateSpec, DecodedImage,
-    DrawPrimitive, ExternalTextureId, GpuContext, GpuResourceLimits, ImageSource, PaintScene,
-    RendererBackend, TinySkiaRenderer, WgpuRenderer,
+    CanvasCommand, CanvasContext2D, CanvasMeshCache, CanvasTessellateSpec, DecodedGlyphBitmap,
+    DecodedImage, DrawPrimitive, ExternalTextureId, GpuContext, GpuResourceLimits, ImageSource,
+    InlineGlyphSource, PaintScene, PositionedGlyph, RendererBackend, TinySkiaRenderer,
+    WgpuRenderer,
 };
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color};
-use krui_text::RasterizedGlyph;
 use std::sync::{Arc, Mutex};
 
 static GPU_MEDIA_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -203,15 +203,12 @@ fn push_rounded_curve_canvas_and_glyph(scene: &mut PaintScene) {
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         color: Color::WHITE,
-        glyphs: Arc::from(vec![RasterizedGlyph {
+        glyphs: Arc::from([PositionedGlyph {
             cache_key: 8801,
             x: 0.0,
             y: 0.0,
             width: 32,
             height: 32,
-            alpha_mask: Arc::from(vec![255_u8; 32 * 32]),
-            color_rgba: None,
-            raster_desc: None,
             is_notdef: false,
             is_color: false,
             span_index: 0,
@@ -219,6 +216,14 @@ fn push_rounded_curve_canvas_and_glyph(scene: &mut PaintScene) {
             char_end: 1,
             glyph_color: None,
         }]),
+        glyph_source: Some(Arc::new(InlineGlyphSource::single(
+            8801,
+            DecodedGlyphBitmap {
+                alpha_mask: Arc::from(vec![255_u8; 32 * 32]),
+                color_rgba: None,
+                is_color: false,
+            },
+        ))),
     });
 }
 

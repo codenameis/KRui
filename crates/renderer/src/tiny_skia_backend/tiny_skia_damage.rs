@@ -6,9 +6,9 @@ use super::tiny_skia_filter::{record_offscreen_prim_bounds, step_layer_op_skia, 
 use super::tiny_skia_prim::to_skia_color;
 use crate::damage_expand::{glyph_batch_bounds, local_box_shadow_pad, transform_padded_bounds_px};
 use crate::RendererBackend;
-use krui_core::{ActiveBackendKind, DrawPrimitive, FrameRenderStats, PaintScene, ScrollShiftHint};
+use krui_scene::{ActiveBackendKind, DrawPrimitive, FrameRenderStats, PaintScene, ScrollShiftHint};
 #[cfg(test)]
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect};
 
 const FULL_REDRAW_AREA_PCT: u64 = 65;
@@ -416,7 +416,7 @@ fn apply_scroll_shifts_skia(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use krui_core::GpuResourceLimits;
+    use krui_scene::GpuResourceLimits;
     use krui_style::Affine2;
 
     fn mk_box(x: f32, y: f32, w: f32, h: f32, col: Color) -> DrawPrimitive {

@@ -1,9 +1,9 @@
 //! CSS `conic-gradient(...)` rasterization parity for `TinySkiaRenderer`.
 
 use super::tiny_skia_prim::SkiaPaintCtx;
-use krui_core::ResolvedConicGradient;
-use krui_layout::LayoutRect;
+use krui_scene::ResolvedConicGradient;
 use krui_style::sample_premul_rgba;
+use krui_style::LayoutRect;
 use std::f32::consts::TAU;
 
 const MAX_CONIC_RASTER_DIM: u32 = 2048;

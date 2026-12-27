@@ -1,13 +1,14 @@
 #![cfg(test)]
 #![forbid(unsafe_code)]
 
-use krui_core::{PathSegment, SvgColor, SvgVectorOp, SvgVectorTemplate};
-use krui_layout::LayoutRect;
 use krui_renderer::{
     CanvasCommand, CanvasContext2D, CanvasFillRule, CanvasLineCap, CanvasLineJoin, DecodedImage,
     DrawPrimitive, GpuResourceLimits, ImageSource, PaintScene, RendererBackend, WgpuRenderer,
 };
+use krui_scene::PathSegment;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color};
+use krui_ui_types::{SvgColor, SvgVectorOp, SvgVectorTemplate};
 use std::sync::{Arc, Mutex};
 
 static GPU_MEDIA_TEST_LOCK: Mutex<()> = Mutex::new(());

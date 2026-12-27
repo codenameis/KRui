@@ -1,9 +1,9 @@
 //! Checkbox/radio/slider/range math helpers, activation callbacks, and control decoration indicators.
 
-use crate::scene::{CanvasContext2D, DrawPrimitive, PaintScene};
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::focus_transition::FocusTransitionCallbacks;
 use krui_layout::LayoutRect;
+use krui_scene::{CanvasContext2D, DrawPrimitive, PaintScene};
 use krui_signals::batch;
 use krui_style::{Affine2, Color, PaintStyle, UA_SLIDER_TRACK_COLOR};
 use std::rc::Rc;
@@ -147,8 +147,8 @@ pub(super) fn emit_combo_chevron(
     let cx = (w - 11.0).max(w * 0.5);
     let cy = h * 0.5;
     let mut ctx = CanvasContext2D::with_size(w, h);
-    ctx.set_line_cap(crate::scene::CanvasLineCap::Round);
-    ctx.set_line_join(crate::scene::CanvasLineJoin::Round);
+    ctx.set_line_cap(krui_scene::CanvasLineCap::Round);
+    ctx.set_line_join(krui_scene::CanvasLineJoin::Round);
     ctx.begin_path();
     ctx.move_to(cx - 3.5, cy - 1.5);
     ctx.line_to(cx, cy + 2.5);

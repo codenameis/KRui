@@ -11,8 +11,8 @@ gpu = ["krui-renderer/gpu", "dep:wgpu"]
 tray = ["dep:tray-icon"]
 
 [dependencies]
-krui-core = { workspace = true }
-krui-a11y = { workspace = true }
+krui-core = { workspace = true, features = ["accesskit"] }
+krui-a11y = { workspace = true, features = ["accesskit"] }
 krui-signals = { workspace = true, features = ["tokio"] }
 krui-style = { workspace = true }
 krui-renderer = { workspace = true }

@@ -4,9 +4,10 @@ use super::tiny_skia_clip_cache::ClipMaskCache;
 use super::tiny_skia_prim::{
     build_skia_path, build_skia_round_rect, build_skia_round_rect_4, to_skia_transform,
 };
-use krui_core::{DecodedImage, ImageId, ImageSource, ResolvedClipPath};
-use krui_layout::LayoutRect;
+use krui_scene::ResolvedClipPath;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, ClipFillRule, Mat4};
+use krui_ui_types::{DecodedImage, ImageId, ImageSource};
 
 const MAX_SKIA_IMAGE_CACHE_ENTRIES: usize = 64;
 const MAX_SKIA_IMAGE_CACHE_BYTES: usize = 64 * 1024 * 1024;

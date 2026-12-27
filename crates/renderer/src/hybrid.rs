@@ -1,7 +1,7 @@
 //! GPU-first adaptive rendering policy and on-demand asynchronous GPU escalation.
 
 use crate::gpu_context::GpuContext;
-use krui_core::{DrawPrimitive, GpuResourceLimits, PaintScene};
+use krui_scene::{DrawPrimitive, GpuResourceLimits, PaintScene};
 use std::sync::{Arc, Condvar, Mutex};
 
 const SLOW_RASTER_THRESHOLD_US: u128 = 6_500;
@@ -158,7 +158,7 @@ impl HybridController {
                 ..
             } => filter.blur_px > 0.5 || perspective.is_some(),
             DrawPrimitive::Image { source, .. } => {
-                matches!(source, krui_core::ImageSource::External { .. })
+                matches!(source, krui_ui_types::ImageSource::External { .. })
             }
             _ => false,
         })
@@ -265,7 +265,7 @@ impl HybridController {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use krui_layout::LayoutRect;
+    use krui_style::LayoutRect;
     use krui_style::{Color, CssFilterEffect};
 
     #[test]

@@ -2,9 +2,9 @@
 
 #![forbid(unsafe_code)]
 
-use krui_core::{CanvasCommand, DrawPrimitive, GpuResourceLimits, PaintScene, PathSegment};
-use krui_layout::LayoutRect;
 use krui_renderer::{RendererBackend, TinySkiaRenderer};
+use krui_scene::{CanvasCommand, DrawPrimitive, GpuResourceLimits, PaintScene, PathSegment};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, BoxShadow, Color, DamageRect};
 
 fn styled_box(
@@ -128,7 +128,7 @@ fn tiny_skia_extreme_coords_and_non_finite_canvas_path_do_not_panic() {
                 PathSegment::LineTo(f32::INFINITY, 10.0),
                 PathSegment::Close,
             ],
-            fill_rule: krui_core::CanvasFillRule::NonZero,
+            fill_rule: krui_scene::CanvasFillRule::NonZero,
             color: Color::rgb(255, 0, 0),
         }]
         .into(),
@@ -210,7 +210,7 @@ fn tiny_skia_stacked_gradients_apply_group_opacity_without_double_blend() {
             Color::rgb(255, 0, 0),
             Color::rgb(255, 0, 0),
         )),
-        radial_gradient: Some(krui_core::ResolvedRadialGradient {
+        radial_gradient: Some(krui_scene::ResolvedRadialGradient {
             center_dx: 0.0,
             center_dy: 0.0,
             radius_x: 32.0,
@@ -318,9 +318,9 @@ fn round10_reversed_radial_and_clamped_damage_dim() {
                 PathSegment::LineTo(0.0, 64.0),
                 PathSegment::Close,
             ],
-            fill_rule: krui_core::CanvasFillRule::NonZero,
+            fill_rule: krui_scene::CanvasFillRule::NonZero,
             alpha: 1.0,
-            gradient: krui_core::CanvasGradient::Radial {
+            gradient: krui_scene::CanvasGradient::Radial {
                 x0: 32.0,
                 y0: 32.0,
                 r0: 30.0,
@@ -328,11 +328,11 @@ fn round10_reversed_radial_and_clamped_damage_dim() {
                 y1: 32.0,
                 r1: 0.0,
                 stops: vec![
-                    krui_core::CanvasGradientStop {
+                    krui_scene::CanvasGradientStop {
                         offset: 0.0,
                         color: Color::rgb(255, 0, 0),
                     },
-                    krui_core::CanvasGradientStop {
+                    krui_scene::CanvasGradientStop {
                         offset: 1.0,
                         color: Color::rgb(0, 0, 255),
                     },
@@ -388,9 +388,9 @@ fn round11_offcenter_reversed_radial_inset_group_and_infinite_thresholds() {
                 PathSegment::LineTo(0.0, 64.0),
                 PathSegment::Close,
             ],
-            fill_rule: krui_core::CanvasFillRule::NonZero,
+            fill_rule: krui_scene::CanvasFillRule::NonZero,
             alpha: 1.0,
-            gradient: krui_core::CanvasGradient::Radial {
+            gradient: krui_scene::CanvasGradient::Radial {
                 x0: 10.0,
                 y0: 32.0,
                 r0: 30.0,
@@ -398,11 +398,11 @@ fn round11_offcenter_reversed_radial_inset_group_and_infinite_thresholds() {
                 y1: 32.0,
                 r1: 5.0,
                 stops: vec![
-                    krui_core::CanvasGradientStop {
+                    krui_scene::CanvasGradientStop {
                         offset: 0.0,
                         color: Color::rgb(255, 0, 0),
                     },
-                    krui_core::CanvasGradientStop {
+                    krui_scene::CanvasGradientStop {
                         offset: 1.0,
                         color: Color::rgb(0, 0, 255),
                     },
@@ -445,7 +445,7 @@ fn round11_inset_shadow_group_opacity_and_infinite_blur_guard() {
             end_color: Color::rgb(255, 0, 0),
             extra_stops: krui_style::GradientStopsRef::Empty,
         }),
-        radial_gradient: Some(krui_core::ResolvedRadialGradient {
+        radial_gradient: Some(krui_scene::ResolvedRadialGradient {
             center_dx: 0.0,
             center_dy: 0.0,
             radius_x: 32.0,
@@ -542,7 +542,7 @@ fn round12_renderer_gradients_and_canvas_bounds() {
         background_color: Color::TRANSPARENT,
         background_gradient: None,
         radial_gradient: None,
-        conic_gradient: Some(krui_core::ResolvedConicGradient {
+        conic_gradient: Some(krui_scene::ResolvedConicGradient {
             from_angle_deg: 0.0,
             center_dx: 0.0,
             center_dy: 0.0,

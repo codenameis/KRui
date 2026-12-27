@@ -1,9 +1,9 @@
 //! Bounded GPU LRU cache for decoded `<img>` RGBA8 textures (`ImageGpuCache`) and host
 //! `ExternalTextureRegistry` mapping [`ExternalTextureId`] -> external `wgpu::TextureView`s.
 
-use krui_core::{DecodedImage, ExternalTextureId, ImageId};
-use krui_layout::LayoutRect;
 use krui_style::Affine2;
+use krui_style::LayoutRect;
+use krui_ui_types::{DecodedImage, ExternalTextureId, ImageId};
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 

@@ -14,7 +14,8 @@ use crate::wgpu_pipeline::{
 };
 pub(crate) use backend_select::resolve_gpu_power_preference;
 use backend_select::{candidate_single_backends, request_adapter_device, resolve_adapter_budget};
-use krui_core::{DecodedImage, ExternalTextureId, MemoryBudgetProfile, ResolvedMemoryBudget};
+use krui_scene::{MemoryBudgetProfile, ResolvedMemoryBudget};
+use krui_ui_types::{DecodedImage, ExternalTextureId};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 

@@ -4,8 +4,8 @@ mod merge;
 pub(crate) use self::merge::merge_damage_rects;
 use self::merge::{diff_snapshots, glyph_run_world_rect, transform_and_clamp};
 use super::damage_hash::hash_primitive;
-use crate::scene::{DrawPrimitive, PaintScene};
 use krui_layout::LayoutRect;
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::{Affine2, Color, DamageRect, DamageTrackingMode};
 
 pub(super) const PRIMITIVE_AA_PAD_PX: f32 = 2.0;
@@ -49,7 +49,7 @@ impl DamageTracker {
     }
 
     /// Computes structured damage output (rects + `full_repaint`) for `scene`.
-    pub fn compute_damage_output(&mut self, scene: &PaintScene) -> crate::scene::FrameDamageOutput {
+    pub fn compute_damage_output(&mut self, scene: &PaintScene) -> krui_scene::FrameDamageOutput {
         let DamageTrackingMode::BoundingRects {
             split_area_ratio_x10,
             max_rects_per_commit,
@@ -59,7 +59,7 @@ impl DamageTracker {
             self.prev_scale_bits = scene.scale_factor.to_bits();
             self.prev_clear = scene.clear_color;
             self.force_full = false;
-            return crate::scene::FrameDamageOutput {
+            return krui_scene::FrameDamageOutput {
                 rects: Vec::new(),
                 scroll_shift: None,
                 full_repaint: true,
@@ -92,7 +92,7 @@ impl DamageTracker {
         self.prev_scale_bits = scene.scale_factor.to_bits();
         self.prev_clear = scene.clear_color;
         self.force_full = false;
-        crate::scene::FrameDamageOutput {
+        krui_scene::FrameDamageOutput {
             rects: out,
             scroll_shift: None,
             full_repaint: full_invalidate,

@@ -6,13 +6,15 @@ license.workspace = true
 description = "Platform-agnostic ViewTree, layout/input dispatch, accessibility, and PaintScene for KRui"
 
 [features]
-default = []
+default = ["accesskit"]
+accesskit = ["krui-a11y/accesskit"]
 system-fonts = ["krui-text/system-fonts"]
 
 [dependencies]
 krui-signals = { workspace = true }
 krui-style = { workspace = true }
 krui-ui-types = { workspace = true, features = ["image-decode", "svg-runtime"] }
+krui-scene = { workspace = true }
 krui-css-engine = { workspace = true }
 krui-layout = { workspace = true }
 krui-text = { workspace = true }
@@ -27,3 +29,19 @@ krui-text = { workspace = true, features = ["system-fonts"] }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "round7_core_regressions"
+required-features = ["accesskit"]
+
+[[test]]
+name = "round12_core_regressions"
+required-features = ["accesskit"]
+
+[[test]]
+name = "wave2_core_audit_regressions"
+required-features = ["accesskit"]
+
+[[test]]
+name = "wave4_core_input_and_restyle_regressions"
+required-features = ["accesskit"]

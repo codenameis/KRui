@@ -2,9 +2,9 @@
 //! helpers for `TinySkiaRenderer` offscreen compositing.
 
 use crate::damage_expand::{glyph_batch_bounds, local_box_shadow_pad};
-use krui_core::DrawPrimitive;
-use krui_layout::LayoutRect;
+use krui_scene::DrawPrimitive;
 use krui_style::Affine2;
+use krui_style::LayoutRect;
 
 pub(super) fn acquire_pooled_layer_pixmap(
     pool: &mut Vec<(tiny_skia::Pixmap, Option<[u32; 4]>)>,
@@ -98,7 +98,7 @@ fn transformed_rect_phys(
 fn glyph_bounds_phys(
     ox: f32,
     oy: f32,
-    glyphs: &[krui_text::RasterizedGlyph],
+    glyphs: &[krui_scene::PositionedGlyph],
     tx: Affine2,
     scale: f32,
     vp: (u32, u32),

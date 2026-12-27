@@ -9,13 +9,86 @@ pub use self::roles_and_cursor::{
     ElementAttrs, ElementRoleFlags, FocusOrigin, HoveredCursorKind, ViewFragment,
 };
 use krui_a11y::SemanticRole;
-use krui_layout::LayoutRect;
-use krui_style::{CompiledStyle, TextStyle};
+use krui_style::{CompiledStyle, LayoutRect, TextStyle};
 use krui_text::ShapedTextLayout;
 pub use krui_ui_types::{ClickBinding, ClickTarget, InputTarget};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
+
+#[derive(Debug)]
+struct ShapedGlyphSource {
+    glyphs: Arc<[krui_text::RasterizedGlyph]>,
+}
+
+impl krui_scene::DeferredGlyphSource for ShapedGlyphSource {
+    fn resolve_glyph(
+        &self,
+        glyph_index: usize,
+        cache_key: u64,
+    ) -> Option<krui_scene::DecodedGlyphBitmap> {
+        let g = self
+            .glyphs
+            .get(glyph_index)
+            .filter(|g| g.cache_key == cache_key)
+            .or_else(|| self.glyphs.iter().find(|g| g.cache_key == cache_key))?;
+        let decoded = krui_text::rasterize_deferred_glyph(g)?;
+        Some(krui_scene::DecodedGlyphBitmap {
+            alpha_mask: decoded.alpha_mask,
+            color_rgba: decoded.color_rgba,
+            is_color: decoded.is_color,
+        })
+    }
+}
+
+pub(crate) fn build_scene_glyph_run(
+    glyphs: &Arc<[krui_text::RasterizedGlyph]>,
+) -> (
+    Arc<[krui_scene::PositionedGlyph]>,
+    Option<Arc<dyn krui_scene::DeferredGlyphSource>>,
+) {
+    if glyphs.is_empty() {
+        return (Arc::from([]), None);
+    }
+    let positioned: Arc<[krui_scene::PositionedGlyph]> = glyphs
+        .iter()
+        .map(|g| krui_scene::PositionedGlyph {
+            x: g.x,
+            y: g.y,
+            width: g.width,
+            height: g.height,
+            cache_key: g.cache_key,
+            is_notdef: g.is_notdef,
+            is_color: g.is_color,
+            span_index: g.span_index,
+            char_start: g.char_start,
+            char_end: g.char_end,
+            glyph_color: g.glyph_color,
+        })
+        .collect();
+    let source: Arc<dyn krui_scene::DeferredGlyphSource> = Arc::new(ShapedGlyphSource {
+        glyphs: Arc::clone(glyphs),
+    });
+    (positioned, Some(source))
+}
+
+/// Cached shaped text paired with its pre-converted scene glyph run and deferred bitmap resolver.
+pub(crate) struct CachedNodeTextLayout {
+    pub(crate) shaped: Arc<ShapedTextLayout>,
+    pub(crate) scene_glyphs: Arc<[krui_scene::PositionedGlyph]>,
+    pub(crate) glyph_source: Option<Arc<dyn krui_scene::DeferredGlyphSource>>,
+}
+
+impl CachedNodeTextLayout {
+    pub(crate) fn from_shaped(shaped: Arc<ShapedTextLayout>) -> Self {
+        let (scene_glyphs, glyph_source) = build_scene_glyph_run(&shaped.glyphs);
+        Self {
+            shaped,
+            scene_glyphs,
+            glyph_source,
+        }
+    }
+}
 
 thread_local! {
     static DEFAULT_COMPILED_STYLE: Rc<CompiledStyle> = Rc::new(CompiledStyle::default());
@@ -175,7 +248,7 @@ pub(crate) struct ElementNode {
     pub(crate) style: Rc<CompiledStyle>,
     pub(crate) world_rect: LayoutRect,
     pub(crate) text: String,
-    pub(crate) cached_text_layout: Option<Arc<ShapedTextLayout>>,
+    pub(crate) cached_text_layout: Option<Arc<CachedNodeTextLayout>>,
     pub(crate) last_shaped_key: u64,
     pub(crate) stylo_node: Option<krui_css_engine::CssNodeId>,
     pub(crate) text_stylo_node: Option<krui_css_engine::CssNodeId>,

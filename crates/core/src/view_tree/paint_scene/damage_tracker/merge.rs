@@ -8,7 +8,7 @@ pub(super) fn glyph_run_world_rect(
     origin_x: f32,
     origin_y: f32,
     transform: Affine2,
-    glyphs: &[krui_text::RasterizedGlyph],
+    glyphs: &[krui_scene::PositionedGlyph],
 ) -> Option<(LayoutRect, Affine2, f32)> {
     let (mut min_x, mut min_y, mut max_x, mut max_y) = (
         f32::INFINITY,

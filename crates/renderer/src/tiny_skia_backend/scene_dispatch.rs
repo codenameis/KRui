@@ -12,8 +12,8 @@ use super::tiny_skia_prim::{to_skia_color, SkiaBoxEffectCtx};
 use super::tiny_skia_shadow_cache::ShadowPatchCache;
 use super::tiny_skia_shapes::{paint_styled_box_surfaces_skia, StyledBoxSkiaArgs};
 use crate::RendererBackend;
-use krui_core::{ActiveBackendKind, DrawPrimitive, FrameRenderStats, PaintScene};
-use krui_layout::LayoutRect;
+use krui_scene::{ActiveBackendKind, DrawPrimitive, FrameRenderStats, PaintScene};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color};
 
 impl RendererBackend for TinySkiaRenderer {
@@ -62,7 +62,7 @@ impl RendererBackend for TinySkiaRenderer {
         &mut self,
         scene: &PaintScene,
         dirty: &[krui_style::DamageRect],
-        scroll_shifts: &[krui_core::ScrollShiftHint],
+        scroll_shifts: &[krui_scene::ScrollShiftHint],
     ) -> FrameRenderStats {
         let scale = crate::radii::sanitize_scale(scene.scale_factor);
         let max_dim = self.limits.max_viewport_dimension.max(1);
@@ -228,6 +228,7 @@ fn render_text_prim_skia(
         opacity,
         color,
         glyphs,
+        glyph_source,
     } = prim
     else {
         return (0, 0);
@@ -243,7 +244,10 @@ fn render_text_prim_skia(
             clip_radii: *clip_radii,
         },
         (*transform, scale, *opacity * inline_opacity, *color),
-        glyphs,
+        super::tiny_skia_glyphs::GlyphRun {
+            glyphs,
+            source: glyph_source.as_deref(),
+        },
     )
 }
 
@@ -302,7 +306,7 @@ fn render_text_glyphs_skia(
     glyph_cache: &mut SkiaGlyphCache,
     placement: GlyphClipPlacement,
     (transform, scale, opacity, color): (Affine2, f32, f32, Color),
-    glyphs: &[krui_text::RasterizedGlyph],
+    run: super::tiny_skia_glyphs::GlyphRun<'_>,
 ) -> (usize, usize) {
     let GlyphClipPlacement {
         origin,
@@ -310,7 +314,7 @@ fn render_text_glyphs_skia(
         clip_radius,
         clip_radii,
     } = placement;
-    if !opacity.is_finite() || opacity <= 0.0 || glyphs.is_empty() {
+    if !opacity.is_finite() || opacity <= 0.0 || run.glyphs.is_empty() {
         return (0, 0);
     }
     let has_round_clip =
@@ -336,8 +340,8 @@ fn render_text_glyphs_skia(
         opacity,
         color,
     };
-    rasterize_glyphs_skia(pixmap, glyph_cache, params, glyphs);
-    (glyphs.len() * 4, glyphs.len() * 6)
+    rasterize_glyphs_skia(pixmap, glyph_cache, params, run);
+    (run.glyphs.len() * 4, run.glyphs.len() * 6)
 }
 
 fn render_styled_box_skia(

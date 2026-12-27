@@ -13,11 +13,11 @@ use crate::wgpu_damage::{plan_damage_render, DamagePlan};
 use crate::wgpu_damage_exec::{composite_scene_damaged, DamagedRenderTarget};
 use crate::wgpu_frame_resources::{RootLoadOp, WgpuFrameResources};
 use crate::RendererBackend;
-use krui_core::{
-    ActiveBackendKind, ExternalTextureId, FrameRenderStats, GpuResourceLimits, PaintScene,
-    ScrollShiftHint,
+use krui_scene::{
+    ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint,
 };
 use krui_style::{Color, DamageRect};
+use krui_ui_types::ExternalTextureId;
 use std::sync::Arc;
 
 /// Primary GPU-accelerated renderer powered by `wgpu` (Vulkan/DX12/Metal/GLES/WebGPU).

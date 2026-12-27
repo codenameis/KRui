@@ -3,12 +3,12 @@
 
 #![forbid(unsafe_code)]
 
-use krui_core::{
+use krui_renderer::{RendererBackend, TinySkiaRenderer};
+use krui_scene::{
     BatchMarker, BatchRect, BatchSegment, CanvasContext2D, CanvasGradient, CanvasLineCap,
     CanvasMarkerShape, CanvasStrokePaint, DrawPrimitive, GpuResourceLimits, PaintScene,
 };
-use krui_layout::LayoutRect;
-use krui_renderer::{RendererBackend, TinySkiaRenderer};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color};
 use std::sync::Arc;
 

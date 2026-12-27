@@ -1,6 +1,6 @@
 //! Single-backend selection, memory budget resolution, and `wgpu::Device` creation.
 
-use krui_core::{MemoryBudgetProfile, ResolvedMemoryBudget};
+use krui_scene::{MemoryBudgetProfile, ResolvedMemoryBudget};
 
 const GPU_PREF_TOKENS: &[(&str, wgpu::PowerPreference)] = &[
     ("high", wgpu::PowerPreference::HighPerformance),

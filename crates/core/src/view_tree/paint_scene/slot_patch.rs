@@ -6,12 +6,12 @@ pub(super) use self::apply::try_fast_patch_nodes;
 pub(crate) use self::apply::{record_scroll_slot_and_thumb, ScrollSlotCapture};
 
 use self::reproject::{shift_paint_slots, shift_scroll_slots};
-use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::clip_shape::{ClipState, LocalClipLayer};
 use crate::view_tree::paint_scene::damage_tracker::bounds_of_primitives_px;
 use crate::view_tree::style_bridge::stacking_env::StackEnv;
 use crate::view_tree::NodeId;
 use krui_layout::LayoutRect;
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::{Affine2, Color, DamageRect, ScrollbarWidth};
 use std::collections::HashMap;
 
@@ -347,8 +347,8 @@ impl PaintSlotTable {
 
 #[cfg(test)]
 mod tests {
-    use crate::scene::PaintScene;
     use crate::view_tree::ViewTree;
+    use krui_scene::PaintScene;
     use krui_style::{Color, CompiledStyle, DamageTrackingMode, Dimension};
 
     fn make_input_style() -> CompiledStyle {

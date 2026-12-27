@@ -8,9 +8,9 @@ use crate::sdf_instance::{
     KIND_STYLED_BOX,
 };
 use bytemuck::{Pod, Zeroable};
-use krui_layout::LayoutRect;
+use krui_scene::PositionedGlyph;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color};
-use krui_text::RasterizedGlyph;
 
 /// Per-pass uniform (`32` bytes) bound at `@group(1) @binding(0)` for `vs_lean` / `fs_lean`.
 #[repr(C)]
@@ -275,7 +275,7 @@ impl LeanQuadInstance {
 
     /// Encodes a pure-translation monochrome or color glyph into 64 bytes when lossless.
     pub(crate) fn try_from_glyph(
-        g: &RasterizedGlyph,
+        g: &PositionedGlyph,
         slot: GlyphSlot,
         args: LeanGlyphQuadArgs,
     ) -> LeanEncodeResult {
@@ -349,7 +349,6 @@ mod tests {
     use crate::sdf_instance::SdfQuadInstance;
     use crate::wgpu_compositor_exec::{submit_recorded_segment, SegmentSubmitPhase, SubmitTarget};
     use crate::wgpu_frame_resources::{AuxBinding, WgpuFrameResources};
-    use std::sync::Arc;
 
     #[test]
     fn lean_quad_instance_size_is_64_bytes() {
@@ -460,7 +459,9 @@ mod tests {
         Color { r, g, b, a }
     }
 
-    fn build_parity_fixtures() -> ([BoxInstanceSpec; 2], RasterizedGlyph, RasterizedGlyph) {
+    type GlyphFixture = (PositionedGlyph, Vec<u8>);
+
+    fn build_parity_fixtures() -> ([BoxInstanceSpec; 2], GlyphFixture, GlyphFixture) {
         let boxes = [
             sample_box_spec(
                 LayoutRect {
@@ -492,7 +493,7 @@ mod tests {
                 (test_color(255, 240, 120, 255), 5.0, [2.0, 12.0, 18.0, 8.0]),
             ),
         ];
-        let mask_g = RasterizedGlyph {
+        let mask_g = PositionedGlyph {
             x: 16.0,
             y: 68.0,
             width: 12,
@@ -504,15 +505,9 @@ mod tests {
             char_start: 0,
             char_end: 1,
             glyph_color: Some(test_color(250, 250, 250, 255)),
-            alpha_mask: Arc::from(
-                (0..144)
-                    .map(|i| (((i * 19) % 255) as u8).max(16))
-                    .collect::<Vec<_>>(),
-            ),
-            color_rgba: None,
-            raster_desc: None,
         };
-        let color_g = RasterizedGlyph {
+        let mask_bytes: Vec<u8> = (0..144).map(|i| (((i * 19) % 255) as u8).max(16)).collect();
+        let color_g = PositionedGlyph {
             x: 42.0,
             y: 68.0,
             width: 10,
@@ -524,22 +519,18 @@ mod tests {
             char_start: 1,
             char_end: 2,
             glyph_color: None,
-            alpha_mask: Arc::from(vec![255_u8; 100]),
-            color_rgba: Some(Arc::from(
-                (0..100)
-                    .flat_map(|i| [(i * 2) as u8, (255 - i) as u8, 180, 210])
-                    .collect::<Vec<_>>(),
-            )),
-            raster_desc: None,
         };
-        (boxes, mask_g, color_g)
+        let color_bytes: Vec<u8> = (0..100)
+            .flat_map(|i| [(i * 2) as u8, (255 - i) as u8, 180, 210])
+            .collect();
+        (boxes, (mask_g, mask_bytes), (color_g, color_bytes))
     }
 
     fn render_parity_pass(
         (ctx, res): (&GpuContext, &mut WgpuFrameResources),
         (view, w, h, use_lean): (&wgpu::TextureView, u32, u32, bool),
         boxes: &[BoxInstanceSpec; 2],
-        glyphs: &[(&RasterizedGlyph, GlyphSlot); 2],
+        glyphs: &[(&PositionedGlyph, GlyphSlot); 2],
         sf: SurfaceFrameTransform,
     ) {
         let mut init = [false; 1];
@@ -632,22 +623,16 @@ mod tests {
             phys_w: w as f32,
             phys_h: h as f32,
         };
-        let (boxes, mask_g, color_g) = build_parity_fixtures();
+        let (boxes, (mask_g, mask_bytes), (color_g, color_bytes)) = build_parity_fixtures();
         let (mask_slot, color_slot) = {
             let mut guard = lock_unpoisoned(&ctx.atlas);
             let ms = guard
                 .packer
-                .try_pack_glyph(mask_g.cache_key, 12, 12, false, &mask_g.alpha_mask)
+                .try_pack_glyph(mask_g.cache_key, 12, 12, false, &mask_bytes)
                 .expect("pack mask glyph");
             let cs = guard
                 .packer
-                .try_pack_glyph(
-                    color_g.cache_key,
-                    10,
-                    10,
-                    true,
-                    color_g.color_rgba.as_deref().unwrap_or(&[]),
-                )
+                .try_pack_glyph(color_g.cache_key, 10, 10, true, &color_bytes)
                 .expect("pack color glyph");
             (ms, cs)
         };

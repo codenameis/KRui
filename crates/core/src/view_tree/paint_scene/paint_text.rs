@@ -3,7 +3,6 @@
 
 mod emit;
 use self::emit::{ensure_node_shaped_text_layout, update_node_input_scroll};
-use crate::scene::PaintScene;
 use crate::view_tree::clip_shape::{intersect_clip_states, ClipState};
 use crate::view_tree::content_box::{single_line_input_align_dx, text_clip_box_rect};
 use crate::view_tree::ime_actions::{resolve_editable_line_caret_rect, CaretRectGeom};
@@ -18,6 +17,7 @@ use crate::view_tree::style_bridge::clip_shape::transform_rect_aabb;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
+use krui_scene::PaintScene;
 use krui_style::{Affine2, Color, CompiledStyle, PaintStyle};
 
 const UA_CARET_WIDTH_PX: f32 = 2.0;
@@ -187,8 +187,8 @@ fn emit_shaped_and_caret_if_needed(
     let cursor_x = inner
         .node(node_id)
         .and_then(|n| n.cached_text_layout.as_deref())
-        .map_or(dx0, |shaped| {
-            emit_shaped_glyph_and_ime_primitives(scene, shaped, style, meta, ctx)
+        .map_or(dx0, |cached| {
+            emit_shaped_glyph_and_ime_primitives(scene, cached, style, meta, ctx)
         });
     if is_focused && inner.interaction.caret_visible() && ctx.is_inp_role() {
         let empty_lh = inner.text_engine.measure_empty_line_height(&style.text);
@@ -197,6 +197,7 @@ fn emit_shaped_and_caret_if_needed(
                 inner
                     .node(node_id)
                     .and_then(|n| n.cached_text_layout.as_deref())
+                    .map(|c| c.shaped.as_ref())
             })
             .flatten();
         let crect = resolve_editable_line_caret_rect(

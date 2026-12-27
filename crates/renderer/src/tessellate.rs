@@ -7,9 +7,9 @@ use crate::tessellate_primitives::{
 use crate::tessellate_vertex::apply_opacity;
 pub use crate::tessellate_vertex::GpuVertex;
 use crate::GlyphAtlasPacker;
-use krui_core::{DrawPrimitive, GpuResourceLimits, PaintScene};
-use krui_layout::LayoutRect;
+use krui_scene::{DrawPrimitive, GpuResourceLimits, PaintScene};
 use krui_style::Affine2;
+use krui_style::LayoutRect;
 use lyon_tessellation::{FillTessellator, StrokeTessellator, VertexBuffers};
 
 /// A contiguous index range sharing the same physical scissor rectangle `[x, y, width, height]`.
@@ -242,6 +242,7 @@ fn tessellate_primitive(
             opacity,
             color,
             glyphs,
+            glyph_source,
             ..
         } => tessellate_text_glyphs(
             ctx,
@@ -254,6 +255,7 @@ fn tessellate_primitive(
                 color: *color,
             },
             glyphs,
+            glyph_source.as_deref(),
         ),
         DrawPrimitive::CanvasBatch {
             viewport,
@@ -279,7 +281,7 @@ pub(crate) struct StandaloneCanvasSpec {
 
 /// Standalone `lyon` tessellator for `<canvas>` 2D vector commands used by `CanvasMeshCache`.
 pub(crate) fn tessellate_canvas_commands_standalone(
-    commands: &[krui_core::CanvasCommand],
+    commands: &[krui_scene::CanvasCommand],
     spec: StandaloneCanvasSpec,
     limits: GpuResourceLimits,
 ) -> (Vec<GpuVertex>, Vec<u32>, bool) {
@@ -379,7 +381,7 @@ fn tessellate_canvas_batch(
     viewport: LayoutRect,
     transform: Affine2,
     opacity: f32,
-    commands: &[krui_core::CanvasCommand],
+    commands: &[krui_scene::CanvasCommand],
 ) -> bool {
     if opacity <= 0.0 {
         return false;
@@ -446,7 +448,8 @@ fn tessellate_text_glyphs(
     ctx: &mut TessellationContext,
     atlas: &mut GlyphAtlasPacker,
     args: TessTextArgs,
-    glyphs: &[krui_text::RasterizedGlyph],
+    glyphs: &[krui_scene::PositionedGlyph],
+    glyph_source: Option<&dyn krui_scene::DeferredGlyphSource>,
 ) -> bool {
     let TessTextArgs {
         origin_x,
@@ -461,27 +464,32 @@ fn tessellate_text_glyphs(
     let pure_trans = transform.is_pure_translation();
     let col = apply_opacity(color, opacity);
     let mut glyph_clamped = false;
-    for g in glyphs.iter() {
+    for (glyph_idx, g) in glyphs.iter().enumerate() {
+        if g.width == 0 || g.height == 0 {
+            continue;
+        }
         if ctx.mesh.vertices.len() + 4 > ctx.limits.max_vertices_per_frame
             || ctx.mesh.indices.len() + 6 > ctx.limits.max_indices_per_frame
         {
             glyph_clamped = true;
             break;
         }
-        let deferred = if g.alpha_mask.is_empty() {
-            let Some(decoded) = krui_text::rasterize_deferred_glyph(g) else {
+        let uv_rect = if let Some(hit) = atlas.lookup_glyph_uv(g.cache_key) {
+            hit
+        } else {
+            let Some(decoded) = glyph_source.and_then(|s| s.resolve_glyph(glyph_idx, g.cache_key))
+            else {
                 continue;
             };
-            Some(decoded)
-        } else {
-            None
-        };
-        let mask: &[u8] = match deferred.as_ref() {
-            Some(d) => d.alpha_mask.as_ref(),
-            None => &g.alpha_mask,
-        };
-        let Some(uv_rect) = atlas.pack_glyph_by_key(g.cache_key, g.width, g.height, mask) else {
-            continue;
+            let Some(uv) = atlas.pack_glyph_by_key(
+                g.cache_key,
+                g.width,
+                g.height,
+                decoded.alpha_mask.as_ref(),
+            ) else {
+                continue;
+            };
+            uv
         };
         let lx = origin_x + g.x;
         let ly = origin_y + g.y;

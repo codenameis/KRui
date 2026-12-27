@@ -9,8 +9,8 @@ use super::tiny_skia_layer_bounds::{
     clip_rect_phys, estimate_prim_phys_bounds, intersect_bounds, union_bounds,
 };
 use crate::MAX_LAYER_POOL_DEPTH;
-use krui_core::{DrawPrimitive, ResolvedClipPath};
-use krui_layout::LayoutRect;
+use krui_scene::{DrawPrimitive, ResolvedClipPath};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, CssFilterEffect, Mat4};
 
 pub(super) struct SkiaOffscreenLayer {
@@ -355,7 +355,7 @@ pub(super) fn apply_layer_filter_skia(
 mod tests {
     use super::*;
     use crate::RendererBackend;
-    use krui_core::{GpuResourceLimits, PaintScene};
+    use krui_scene::{GpuResourceLimits, PaintScene};
     use krui_style::Color;
 
     fn mk_box(x: f32, y: f32, w: f32, h: f32, col: Color) -> DrawPrimitive {

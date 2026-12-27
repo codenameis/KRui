@@ -1,14 +1,14 @@
 //! Interleaved `<canvas>` text, image, and clip-rect primitive helpers.
 
 use super::{CanvasEmitCtx, CanvasEmitState};
-use crate::scene::{
-    CanvasCommand, CanvasFillRule, CanvasTextAlign, DrawPrimitive, PaintScene, PathSegment,
-    ResolvedClipPath,
-};
 use crate::view_tree::clip_shape::transform_rect_aabb;
 use crate::view_tree::clip_shape::{intersect_clip_states, ClipState};
 use crate::view_tree::ViewTreeInner;
 use krui_layout::LayoutRect;
+use krui_scene::{
+    CanvasCommand, CanvasFillRule, CanvasTextAlign, DrawPrimitive, PaintScene, PathSegment,
+    ResolvedClipPath,
+};
 use krui_style::{Affine2, CssFilterEffect, LineHeight, TextStyle};
 use std::sync::Arc;
 
@@ -163,6 +163,7 @@ fn push_canvas_text_primitive(
         CanvasTextAlign::Center => -shaped.measured_width * 0.5,
         CanvasTextAlign::Right => -shaped.measured_width,
     };
+    let (glyphs, glyph_source) = crate::view_tree::node::build_scene_glyph_run(&shaped.glyphs);
     scene.primitives.push(DrawPrimitive::TextGlyphs {
         origin_x: 0.0,
         origin_y: 0.0,
@@ -172,7 +173,8 @@ fn push_canvas_text_primitive(
         transform: world_tx * Affine2::translation(x + align_dx, y),
         opacity,
         color,
-        glyphs: shaped.glyphs,
+        glyphs,
+        glyph_source,
     });
 }
 

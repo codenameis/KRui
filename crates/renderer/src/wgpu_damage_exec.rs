@@ -11,10 +11,10 @@ use crate::wgpu_frame_resources::{
     idle_layer_pool_cap, make_record_env, AuxBinding, EncoderSegment, RecordCounters, RootLoadOp,
     WgpuFrameResources, MAX_LAYER_POOL_DEPTH,
 };
-use krui_core::{
+use krui_scene::{
     ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint,
 };
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect};
 use std::sync::Arc;
 

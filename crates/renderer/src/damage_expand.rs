@@ -1,7 +1,7 @@
 //! Feature-independent damage rectangle expansion for shadows, `backdrop-filter`, and blurred layers.
 
-use krui_core::DrawPrimitive;
-use krui_layout::LayoutRect;
+use krui_scene::DrawPrimitive;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, BoxShadow, DamageRect};
 
 /// Returns the Dual-Kawase blur halo padding in physical pixels matching `plan_dual_kawase_steps`.
@@ -46,7 +46,7 @@ pub(crate) fn local_box_shadow_pad(shadow: Option<BoxShadow>) -> f32 {
 pub(crate) fn glyph_batch_bounds(
     origin_x: f32,
     origin_y: f32,
-    glyphs: &[krui_text::RasterizedGlyph],
+    glyphs: &[krui_scene::PositionedGlyph],
 ) -> Option<LayoutRect> {
     if glyphs.is_empty() {
         return None;

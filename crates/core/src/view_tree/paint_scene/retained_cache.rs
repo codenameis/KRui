@@ -6,9 +6,9 @@ pub(crate) use self::store::{
     subtree_culled_by_viewport, try_replay_cached_subtree, CaptureEntryKind, NodeSlotSpan,
     SubtreeCaptureSpan,
 };
-use crate::scene::DrawPrimitive;
 use crate::view_tree::style_bridge::stacking_env::StackEnv;
 use crate::view_tree::{NodeId, ViewTreeInner};
+use krui_scene::DrawPrimitive;
 use krui_style::Color;
 use std::collections::HashMap;
 
@@ -129,7 +129,7 @@ impl Default for RetainedPaintCache {
 }
 
 impl RetainedPaintCache {
-    pub(crate) fn set_memory_budget(&mut self, budget: crate::scene::ResolvedMemoryBudget) {
+    pub(crate) fn set_memory_budget(&mut self, budget: krui_scene::ResolvedMemoryBudget) {
         let (max_entries, max_total_prims) = if budget.is_low_memory {
             (
                 LOW_MEM_MAX_RETAINED_SUBTREE_ENTRIES,
@@ -223,8 +223,8 @@ impl RetainedPaintCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::PaintScene;
     use crate::view_tree::ViewTree;
+    use krui_scene::PaintScene;
     use krui_style::{Affine2, Color, CompiledStyle, DamageTrackingMode, Dimension};
 
     fn test_box_style() -> CompiledStyle {
@@ -407,7 +407,7 @@ mod tests {
     #[test]
     fn retained_paint_cache_enforces_low_memory_budget() {
         let mut cache = RetainedPaintCache::default();
-        cache.set_memory_budget(crate::scene::ResolvedMemoryBudget::LOW_MEMORY);
+        cache.set_memory_budget(krui_scene::ResolvedMemoryBudget::LOW_MEMORY);
         let dummy_key = SubtreeEnvKey {
             flags_bits: 0,
             scroll_x_bits: 0,

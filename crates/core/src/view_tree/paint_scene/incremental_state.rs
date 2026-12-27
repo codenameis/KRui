@@ -1,6 +1,5 @@
 //! `ViewTreeInner` dirty-tracking facade and `build_paint_scene_with_damage_into` orchestration.
 
-use crate::scene::{FrameDamageOutput, PaintScene, SceneBuildPerfStats, SceneBuildPhaseTimings};
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::paint::{emit_scrollbar_thumb, relayout_roots_if_dirty, ScrollbarThumbSpec};
 use crate::view_tree::paint_canvas::refresh_dirty_canvases;
@@ -9,6 +8,7 @@ use crate::view_tree::paint_scene::slot_patch::try_fast_patch_nodes;
 use crate::view_tree::select_popup::emit_select_popup_overlay;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_layout::LayoutRect;
+use krui_scene::{FrameDamageOutput, PaintScene, SceneBuildPerfStats, SceneBuildPhaseTimings};
 use krui_style::{Affine2, Color};
 use std::sync::Arc;
 
@@ -217,7 +217,7 @@ fn commit_rebuilt_scene_damage(
     viewport_w: u32,
     viewport_h: u32,
     clear_color: Color,
-    scroll_hint: Option<(crate::scene::ScrollShiftHint, Vec<krui_style::DamageRect>)>,
+    scroll_hint: Option<(krui_scene::ScrollShiftHint, Vec<krui_style::DamageRect>)>,
     scene: &mut PaintScene,
 ) -> FrameDamageOutput {
     rebuild_full_scene_into(inner, viewport_w, viewport_h, clear_color, scene);

@@ -2,11 +2,11 @@
 
 #![forbid(unsafe_code)]
 
-use krui_core::{
+use krui_renderer::{GlyphAtlasPacker, RendererBackend, TinySkiaRenderer};
+use krui_scene::{
     DrawPrimitive, GpuResourceLimits, PaintScene, ResolvedRadialGradient, ScrollShiftHint,
 };
-use krui_layout::LayoutRect;
-use krui_renderer::{GlyphAtlasPacker, RendererBackend, TinySkiaRenderer};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect};
 
 fn solid_box(x: f32, y: f32, w: f32, h: f32, bg: Color) -> DrawPrimitive {
@@ -195,12 +195,12 @@ fn glyph_atlas_packer_rejects_overflowing_width() {
 
 #[cfg(feature = "gpu")]
 mod gpu_tests {
-    use krui_core::{
+    use krui_renderer::{AtlasPackError, CanvasMeshCache, CanvasTessellateSpec, DualGlyphAtlas};
+    use krui_scene::{
         CanvasCommand, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
         CanvasStrokePaint, GpuResourceLimits,
     };
-    use krui_layout::LayoutRect;
-    use krui_renderer::{AtlasPackError, CanvasMeshCache, CanvasTessellateSpec, DualGlyphAtlas};
+    use krui_style::LayoutRect;
     use krui_style::{Affine2, Color};
     use std::sync::Arc;
 
@@ -388,7 +388,7 @@ mod gpu_tests {
         assert!(saw_red && saw_green);
 
         let nan_rects: Arc<[CanvasCommand]> = Arc::from([CanvasCommand::FillRectsBatch {
-            rects: vec![krui_core::BatchRect {
+            rects: vec![krui_scene::BatchRect {
                 x: f32::NAN,
                 y: 0.0,
                 w: 10.0,

@@ -1,13 +1,13 @@
 #![cfg(test)]
 #![forbid(unsafe_code)]
 
-use krui_layout::LayoutRect;
 use krui_renderer::{
-    AdaptiveRenderer, CanvasContext2D, DrawPrimitive, GpuContext, GpuResourceLimits, PaintScene,
-    RenderBackendPreference, RendererBackend, TinySkiaRenderer, WgpuRenderer,
+    AdaptiveRenderer, CanvasContext2D, DecodedGlyphBitmap, DrawPrimitive, GpuContext,
+    GpuResourceLimits, InlineGlyphSource, PaintScene, PositionedGlyph, RenderBackendPreference,
+    RendererBackend, TinySkiaRenderer, WgpuRenderer,
 };
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color};
-use krui_text::RasterizedGlyph;
 use std::sync::{Arc, Mutex};
 
 static GPU_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -137,37 +137,41 @@ fn dual_kawase_backdrop_blur_dramatically_reduces_checkerboard_variance() {
     assert_eq!(px_at(gpu_fb_blur, 128, 12, 4)[0], 0);
 }
 
-fn make_color_emoji(key: u64, x: f32, rgba: [u8; 4]) -> RasterizedGlyph {
-    RasterizedGlyph {
-        cache_key: key,
-        x,
-        y: 0.0,
-        width: 4,
-        height: 4,
-        alpha_mask: Arc::from(vec![255_u8; 16]),
-        color_rgba: Some(Arc::from(rgba.repeat(16))),
-        raster_desc: None,
-        is_notdef: false,
-        is_color: true,
-        span_index: 0,
-        char_start: 0,
-        char_end: 1,
-        glyph_color: None,
-    }
+fn make_color_emoji(key: u64, x: f32, rgba: [u8; 4]) -> (PositionedGlyph, DecodedGlyphBitmap) {
+    (
+        PositionedGlyph {
+            cache_key: key,
+            x,
+            y: 0.0,
+            width: 4,
+            height: 4,
+            is_notdef: false,
+            is_color: true,
+            span_index: 0,
+            char_start: 0,
+            char_end: 1,
+            glyph_color: None,
+        },
+        DecodedGlyphBitmap {
+            alpha_mask: Arc::from(vec![255_u8; 16]),
+            color_rgba: Some(Arc::from(rgba.repeat(16))),
+            is_color: true,
+        },
+    )
 }
 
 #[test]
 fn color_emoji_and_multi_page_atlas_eviction_never_drop_a_single_glyph() {
     let mut emoji_scene = PaintScene::new(80, 32, Color::BLACK);
-    let span_g = RasterizedGlyph {
+    let (e1, b1) = make_color_emoji(9001, 0.0, [240, 30, 40, 255]);
+    let (e2, b2) = make_color_emoji(9002, 16.0, [30, 230, 60, 255]);
+    let (e3, b3) = make_color_emoji(9003, 32.0, [40, 90, 250, 255]);
+    let span_g = PositionedGlyph {
         cache_key: 9004,
         x: 48.0,
         y: 0.0,
         width: 4,
         height: 4,
-        alpha_mask: Arc::from(vec![255_u8; 16]),
-        color_rgba: None,
-        raster_desc: None,
         is_notdef: false,
         is_color: false,
         span_index: 1,
@@ -180,6 +184,11 @@ fn color_emoji_and_multi_page_atlas_eviction_never_drop_a_single_glyph() {
             a: 255,
         }),
     };
+    let span_b = DecodedGlyphBitmap {
+        alpha_mask: Arc::from(vec![255_u8; 16]),
+        color_rgba: None,
+        is_color: false,
+    };
     emoji_scene.primitives.push(DrawPrimitive::TextGlyphs {
         origin_x: 8.0,
         origin_y: 8.0,
@@ -189,12 +198,13 @@ fn color_emoji_and_multi_page_atlas_eviction_never_drop_a_single_glyph() {
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         color: Color::WHITE,
-        glyphs: Arc::from(vec![
-            make_color_emoji(9001, 0.0, [240, 30, 40, 255]),
-            make_color_emoji(9002, 16.0, [30, 230, 60, 255]),
-            make_color_emoji(9003, 32.0, [40, 90, 250, 255]),
-            span_g,
-        ]),
+        glyphs: Arc::from([e1, e2, e3, span_g]),
+        glyph_source: Some(Arc::new(InlineGlyphSource::from_entries([
+            (9001, b1),
+            (9002, b2),
+            (9003, b3),
+            (9004, span_b),
+        ]))),
     });
     render_on_both_backends(&emoji_scene, |label, fb, w, _| {
         assert_eq!(px_at(fb, w, 9, 9), [240, 30, 40, 255], "[{label}] red");
@@ -209,6 +219,7 @@ fn color_emoji_and_multi_page_atlas_eviction_never_drop_a_single_glyph() {
 fn verify_atlas_stress_zero_dropped_glyphs() {
     let (glyph_count, cols) = (1_450_usize, 50_usize);
     let mut glyphs = Vec::with_capacity(glyph_count);
+    let mut entries = Vec::with_capacity(glyph_count);
     for idx in 0..glyph_count {
         let mut mask = vec![0_u8; 64 * 64];
         mask[0] = 255;
@@ -216,15 +227,13 @@ fn verify_atlas_stress_zero_dropped_glyphs() {
         mask[64] = 255;
         mask[65] = 255;
         mask[128 + (idx % 60)] = ((idx % 250) + 1) as u8;
-        glyphs.push(RasterizedGlyph {
-            cache_key: 50_000 + idx as u64,
+        let key = 50_000 + idx as u64;
+        glyphs.push(PositionedGlyph {
+            cache_key: key,
             x: ((idx % cols) * 4) as f32,
             y: ((idx / cols) * 4) as f32,
             width: 64,
             height: 64,
-            alpha_mask: Arc::from(mask),
-            color_rgba: None,
-            raster_desc: None,
             is_notdef: false,
             is_color: false,
             span_index: 0,
@@ -232,6 +241,14 @@ fn verify_atlas_stress_zero_dropped_glyphs() {
             char_end: 1,
             glyph_color: None,
         });
+        entries.push((
+            key,
+            DecodedGlyphBitmap {
+                alpha_mask: Arc::from(mask),
+                color_rgba: None,
+                is_color: false,
+            },
+        ));
     }
     let mut scene = PaintScene::new(280, 200, Color::BLACK);
     scene.primitives.push(DrawPrimitive::TextGlyphs {
@@ -244,6 +261,7 @@ fn verify_atlas_stress_zero_dropped_glyphs() {
         opacity: 1.0,
         color: Color::WHITE,
         glyphs: Arc::from(glyphs),
+        glyph_source: Some(Arc::new(InlineGlyphSource::from_entries(entries))),
     });
 
     render_on_both_backends(&scene, |label, fb, w, _| {

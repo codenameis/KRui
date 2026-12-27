@@ -1,8 +1,5 @@
 //! `<canvas>` 2D command recording, media (`<img>`/`<svg>`) scene emission, and control indicators.
 
-use crate::scene::{
-    CanvasCommand, CanvasContext2D, CanvasDraw, CanvasRedrawMode, DrawPrimitive, PaintScene, Size,
-};
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::content_box::content_box_rect;
 use crate::view_tree::controls::{
@@ -10,6 +7,9 @@ use crate::view_tree::controls::{
 };
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_layout::LayoutRect;
+use krui_scene::{
+    CanvasCommand, CanvasContext2D, CanvasDraw, CanvasRedrawMode, DrawPrimitive, PaintScene, Size,
+};
 use krui_style::{Affine2, Color, LayoutStyle, PaintStyle};
 use krui_ui_types::compute_object_fit_placement;
 use std::sync::Arc;

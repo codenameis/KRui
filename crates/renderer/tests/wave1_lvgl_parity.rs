@@ -2,15 +2,54 @@
 
 #![forbid(unsafe_code)]
 
-use krui_core::ScrollShiftHint;
-use krui_layout::LayoutRect;
 use krui_renderer::{
-    DrawPrimitive, GpuContext, GpuResourceLimits, MemoryBudgetProfile, PaintScene, RendererBackend,
+    DecodedGlyphBitmap, DeferredGlyphSource, DrawPrimitive, GpuContext, GpuResourceLimits,
+    InlineGlyphSource, MemoryBudgetProfile, PaintScene, PositionedGlyph, RendererBackend,
     TinySkiaRenderer, WgpuRenderer,
 };
+use krui_scene::ScrollShiftHint;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect, TextStyle};
 use krui_text::{RasterizedGlyph, TextEngine};
 use std::sync::Arc;
+
+#[derive(Debug)]
+struct TestShapedGlyphSource(Arc<[RasterizedGlyph]>);
+
+impl DeferredGlyphSource for TestShapedGlyphSource {
+    fn resolve_glyph(&self, glyph_index: usize, cache_key: u64) -> Option<DecodedGlyphBitmap> {
+        let g = self
+            .0
+            .get(glyph_index)
+            .filter(|g| g.cache_key == cache_key)
+            .or_else(|| self.0.iter().find(|g| g.cache_key == cache_key))?;
+        let d = krui_text::rasterize_deferred_glyph(g)?;
+        Some(DecodedGlyphBitmap {
+            alpha_mask: d.alpha_mask,
+            color_rgba: d.color_rgba,
+            is_color: d.is_color,
+        })
+    }
+}
+
+fn to_positioned(glyphs: &[RasterizedGlyph]) -> Arc<[PositionedGlyph]> {
+    glyphs
+        .iter()
+        .map(|g| PositionedGlyph {
+            x: g.x,
+            y: g.y,
+            width: g.width,
+            height: g.height,
+            cache_key: g.cache_key,
+            is_notdef: g.is_notdef,
+            is_color: g.is_color,
+            span_index: g.span_index,
+            char_start: g.char_start,
+            char_end: g.char_end,
+            glyph_color: g.glyph_color,
+        })
+        .collect()
+}
 
 fn make_box(x: f32, y: f32, w: f32, h: f32, color: Color) -> DrawPrimitive {
     DrawPrimitive::StyledBox {
@@ -162,26 +201,33 @@ fn damaged_partial_render_uses_single_submit_and_matches_full_frame() {
 fn build_atlas_eviction_scene(glyph_count: usize) -> PaintScene {
     let mut scene = PaintScene::new(256, 128, Color::BLACK);
     let mut glyphs = Vec::with_capacity(glyph_count);
+    let mut entries = Vec::with_capacity(glyph_count);
     for idx in 0..glyph_count {
         let mut mask = vec![0_u8; 64 * 64];
         mask[0] = ((idx % 200) + 20) as u8;
         mask[64 * 32 + 32] = 255;
-        glyphs.push(RasterizedGlyph {
+        let key = 900_000 + idx as u64;
+        glyphs.push(PositionedGlyph {
             x: (idx % 16) as f32,
             y: (idx / 16) as f32,
             width: 64,
             height: 64,
-            cache_key: 900_000 + idx as u64,
+            cache_key: key,
             is_notdef: false,
             is_color: false,
             span_index: 0,
             char_start: 0,
             char_end: 1,
             glyph_color: None,
-            alpha_mask: Arc::from(mask),
-            color_rgba: None,
-            raster_desc: None,
         });
+        entries.push((
+            key,
+            DecodedGlyphBitmap {
+                alpha_mask: Arc::from(mask),
+                color_rgba: None,
+                is_color: false,
+            },
+        ));
     }
     scene.primitives.push(DrawPrimitive::TextGlyphs {
         origin_x: 0.0,
@@ -193,6 +239,7 @@ fn build_atlas_eviction_scene(glyph_count: usize) -> PaintScene {
         opacity: 1.0,
         color: Color::WHITE,
         glyphs: Arc::from(glyphs),
+        glyph_source: Some(Arc::new(InlineGlyphSource::from_entries(entries))),
     });
     scene
 }
@@ -223,7 +270,8 @@ fn deferred_glyph_layout_retains_zero_cpu_bitmap_bytes_and_survives_atlas_evicti
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         color: Color::WHITE,
-        glyphs: Arc::clone(&shaped.glyphs),
+        glyphs: to_positioned(&shaped.glyphs),
+        glyph_source: Some(Arc::new(TestShapedGlyphSource(Arc::clone(&shaped.glyphs)))),
     });
 
     let mut cpu = TinySkiaRenderer::new(260, 48, GpuResourceLimits::default());

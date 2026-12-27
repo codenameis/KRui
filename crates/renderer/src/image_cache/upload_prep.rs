@@ -1,6 +1,6 @@
 //! Premultiplied sRGB pixel conversion, linear downsampling, and mipmap upload helpers.
 
-use krui_core::DecodedImage;
+use krui_ui_types::DecodedImage;
 use std::sync::OnceLock;
 
 static SRGB_TO_LINEAR_LUT: OnceLock<[f32; 256]> = OnceLock::new();

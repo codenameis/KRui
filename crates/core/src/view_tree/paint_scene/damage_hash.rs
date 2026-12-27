@@ -2,9 +2,9 @@
 
 mod canvas;
 
-use crate::scene::{DrawPrimitive, ResolvedConicGradient, ResolvedRadialGradient};
 use canvas::{hash_canvas_cmd, hash_path_segments};
 use krui_layout::LayoutRect;
+use krui_scene::{DrawPrimitive, ResolvedConicGradient, ResolvedRadialGradient};
 use krui_style::{Affine2, ClipFillRule};
 use std::hash::{Hash, Hasher};
 
@@ -217,6 +217,7 @@ fn hash_text_glyphs(h: &mut impl Hasher, prim: &DrawPrimitive) {
         opacity,
         color,
         glyphs,
+        glyph_source,
     } = prim
     else {
         return;
@@ -226,6 +227,7 @@ fn hash_text_glyphs(h: &mut impl Hasher, prim: &DrawPrimitive) {
     hash_clip_opt(h, *clip, *clip_radius, *clip_radii);
     hash_affine(h, *transform);
     [color.r, color.g, color.b, color.a].hash(h);
+    glyph_source.is_some().hash(h);
     glyphs.len().hash(h);
     for g in glyphs.iter() {
         g.cache_key.hash(h);
@@ -356,7 +358,7 @@ pub(super) fn hash_primitive(prim: &DrawPrimitive) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::CanvasCommand;
+    use krui_scene::CanvasCommand;
     use krui_style::{Color, LinearGradient};
     use krui_ui_types::{CanvasFillRule, CanvasLineCap, CanvasTextAlign, PathSegment};
     use krui_ui_types::{ExternalTextureId, ImageSource};
@@ -395,6 +397,7 @@ mod tests {
             opacity: 1.0,
             color: Color::BLACK,
             glyphs: Arc::from([]),
+            glyph_source: None,
         };
         let mut tx_text = base_text.clone();
         if let DrawPrimitive::TextGlyphs { transform, .. } = &mut tx_text {

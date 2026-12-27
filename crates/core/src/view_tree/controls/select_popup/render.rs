@@ -2,10 +2,10 @@ use super::geometry::{
     compute_select_popup_geometry, resolve_current_select_index, SelectPopupGeometry,
     SelectPopupScrollbar, SelectPopupState, SELECT_POPUP_PADDING_PX, SELECT_POPUP_ROW_HEIGHT_PX,
 };
-use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::ViewTreeInner;
 use krui_layout::LayoutRect;
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::{
     Affine2, Color, ScrollbarWidth, UA_AUTO_ACCENT_COLOR, UA_POPUP_BG_COLOR, UA_POPUP_BORDER_COLOR,
     UA_PRIMARY_TEXT_COLOR, UA_SECONDARY_TEXT_COLOR,
@@ -211,6 +211,7 @@ fn emit_single_select_popup_row(
         inner.style.scale_factor(),
     );
     let text_y = row_y + ((SELECT_POPUP_ROW_HEIGHT_PX - shaped.measured_height) * 0.5).max(2.0);
+    let (glyphs, glyph_source) = crate::view_tree::node::build_scene_glyph_run(&shaped.glyphs);
     scene.primitives.push(DrawPrimitive::TextGlyphs {
         origin_x: geom.popup_rect.x + SELECT_POPUP_TEXT_INSET_X_PX,
         origin_y: text_y,
@@ -220,6 +221,7 @@ fn emit_single_select_popup_row(
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         color: text_color,
-        glyphs: shaped.glyphs,
+        glyphs,
+        glyph_source,
     });
 }

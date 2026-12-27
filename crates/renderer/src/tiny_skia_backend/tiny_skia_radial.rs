@@ -1,8 +1,8 @@
 //! CSS `radial-gradient(...)` rasterization parity for `TinySkiaRenderer`.
 
 use super::tiny_skia_prim::{to_skia_color, SkiaPaintCtx};
-use krui_core::ResolvedRadialGradient;
-use krui_layout::LayoutRect;
+use krui_scene::ResolvedRadialGradient;
+use krui_style::LayoutRect;
 
 /// Fills `outer_path` with a premultiplied elliptical/circular radial gradient matching wgpu SDF.
 pub(super) fn fill_radial_gradient_skia(

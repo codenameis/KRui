@@ -140,10 +140,11 @@ fn apply_node_world_rect(
         && node.style.text.direction != TextDirection::Rtl
         && !node.style.text.text_overflow_ellipsis
         && node.style.text.line_clamp.is_none()
-        && node
-            .cached_text_layout
-            .as_deref()
-            .is_some_and(|c| c.lines.len() <= 1 && !c.has_rtl && inner_w >= c.measured_width + 0.5);
+        && node.cached_text_layout.as_deref().is_some_and(|c| {
+            c.shaped.lines.len() <= 1
+                && !c.shaped.has_rtl
+                && inner_w >= c.shaped.measured_width + 0.5
+        });
     let clear_text =
         width_changed && !is_single_line && !keep_fitting && node.cached_text_layout.is_some();
     node.world_rect = world;

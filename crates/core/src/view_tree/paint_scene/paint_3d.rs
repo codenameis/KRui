@@ -1,7 +1,6 @@
 //! Wave 4C CSS 3D transforms (`perspective`, `perspective-origin`, `transform-style: preserve-3d`,
 //! `backface-visibility`) painting and depth-sort helpers.
 
-use crate::scene::{DrawPrimitive, PaintScene, ResolvedClipPath};
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::paint::{
     emit_backdrop_blur_prelayer, emit_node_self_box_primitives, emit_node_self_content_primitives,
@@ -14,6 +13,7 @@ use crate::view_tree::style_bridge::perspective_geom::{
 use crate::view_tree::style_bridge::stacking_env::StackEnv;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_layout::LayoutRect;
+use krui_scene::{DrawPrimitive, PaintScene, ResolvedClipPath};
 use krui_style::{Affine2, Mat4};
 
 /// Control-flow decision returned to `emit_stacking_context` after evaluating 3D & layer state.

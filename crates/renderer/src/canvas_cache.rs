@@ -3,9 +3,10 @@
 
 use crate::tessellate::{tessellate_canvas_commands_standalone, GpuVertex, StandaloneCanvasSpec};
 use crate::tiny_skia_backend::tiny_skia_canvas::rasterize_canvas_batch_to_decoded;
-use krui_core::{CanvasCommand, DecodedImage, GpuResourceLimits};
-use krui_layout::LayoutRect;
+use krui_scene::{CanvasCommand, GpuResourceLimits};
 use krui_style::Affine2;
+use krui_style::LayoutRect;
+use krui_ui_types::DecodedImage;
 use std::sync::{Arc, Weak};
 
 const MAX_CANVAS_CACHE_ENTRIES: usize = 64;

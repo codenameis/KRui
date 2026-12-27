@@ -1,18 +1,43 @@
-//! Platform-agnostic scene primitives, 2D canvas drawing commands, and security path validation.
+//! # `krui-scene`
+//!
+//! Backend- and text-shaper-neutral display list (`PaintScene`, `DrawPrimitive`), resource budget
+//! descriptors, run-scoped deferred glyph resolution, and ping-pong scene pooling.
 
-use krui_style::{Affine2, Color};
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::await_holding_lock,
+        clippy::await_holding_refcell_ref
+    )
+)]
+
+mod glyphs;
+mod primitives;
+mod snapshot;
+
+pub use glyphs::{DecodedGlyphBitmap, DeferredGlyphSource, InlineGlyphSource, PositionedGlyph};
 pub use krui_ui_types::{
     BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasContext2D, CanvasDraw,
     CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
     CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign, PathSegment, Size,
 };
+pub use primitives::{
+    ActiveBackendKind, DrawPrimitive, FrameDamageOutput, FrameRenderStats, PaintScene,
+    RenderBackendPreference, ResolvedClipPath, ResolvedConicGradient, ResolvedRadialGradient,
+    SceneBuildPerfStats, SceneBuildPhaseTimings, ScrollShiftHint,
+};
+pub use snapshot::{DynamicSlotBuffer, DynamicSlotOverride, PaintScenePool};
 
-/// Clamps per-scene GPU/CPU resource usage so adversarial or pathological content
-/// degrades gracefully instead of exhausting memory or hanging the driver (Section 6).
 /// Host memory tier used to size GPU atlases, caches, and runtime LRU bounds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MemoryBudgetProfile {
-    /// Selects low-memory limits on `KRUI_LOW_MEMORY`, ARM Linux, or weak GPUs; desktop otherwise.
+    /// Selects low-memory limits on ARM Linux or explicit host overrides; desktop otherwise.
     #[default]
     Auto,
     /// Lean unified desktop limits (4 mask layers, 2 color layers, 32 MB image cache).
@@ -117,6 +142,7 @@ const fn is_constrained_host() -> bool {
     ))
 }
 
+/// Hard per-frame resource caps preventing driver hangs or OOM on pathological content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GpuResourceLimits {
     pub max_viewport_dimension: u32,
@@ -139,6 +165,7 @@ impl Default for GpuResourceLimits {
 impl GpuResourceLimits {
     /// Returns a normalized copy where `max_viewport_dimension >= 1` so `clamp(1, max_viewport_dimension)`
     /// never panics even if a caller passes `0`.
+    #[must_use]
     pub const fn normalized(self) -> Self {
         Self {
             max_viewport_dimension: if self.max_viewport_dimension == 0 {
@@ -154,7 +181,7 @@ impl GpuResourceLimits {
 }
 
 /// Extensible event envelope so custom game-engine or 6DoF VR/AR controller events can
-/// flow alongside standard desktop/web UI events without breaking changes (Section 3.7).
+/// flow alongside standard desktop/web UI events without breaking changes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExtensibleEvent<CustomPayload = ()> {
     PointerDown { x: f32, y: f32 },
@@ -165,59 +192,91 @@ pub enum ExtensibleEvent<CustomPayload = ()> {
     Custom(CustomPayload),
 }
 
-/// Box-relative resolved CSS `radial-gradient(...)` geometry and stop endpoints.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ResolvedRadialGradient {
-    /// Horizontal center offset from the box's geometric center in logical px.
-    pub center_dx: f32,
-    /// Vertical center offset from the box's geometric center in logical px.
-    pub center_dy: f32,
-    /// Horizontal outer gradient semi-axis in logical px.
-    pub radius_x: f32,
-    /// Vertical outer gradient semi-axis in logical px.
-    pub radius_y: f32,
-    /// Inner stop RGBA color (`0%`).
-    pub inner_color: Color,
-    /// Outer stop RGBA color (`100%`).
-    pub outer_color: Color,
-    /// Normalized inner stop position (`0.0..=1.0`).
-    pub inner_stop: f32,
-    /// Normalized outer stop position (`0.0..=1.0`).
-    pub outer_stop: f32,
-    /// Full stop list when > 2 stops or repeating gradient is authored.
-    pub extra_stops: krui_style::GradientStopsRef,
-    /// `true` for `repeating-radial-gradient(...)`.
-    pub repeating: bool,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krui_style::{Affine2, Color};
+    use std::sync::Arc;
 
-/// Resolved vector `clip-path` geometry in world coordinates relative to box transform.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ResolvedClipPath {
-    /// Fill rule (`NonZero` or `EvenOdd`).
-    pub fill_rule: krui_style::ClipFillRule,
-    /// Closed/subpath segments in logical layout space prior to `transform`.
-    pub segments: std::sync::Arc<[PathSegment]>,
-    /// Cumulative ancestor + node `Affine2` transform matrix.
-    pub transform: Affine2,
-}
+    fn sample_glyph(key: u64, x: f32) -> PositionedGlyph {
+        PositionedGlyph {
+            x,
+            y: 0.0,
+            width: 4,
+            height: 6,
+            cache_key: key,
+            is_notdef: false,
+            is_color: false,
+            span_index: 0,
+            char_start: 0,
+            char_end: 1,
+            glyph_color: None,
+        }
+    }
 
-/// Box-relative resolved CSS `conic-gradient(...)` geometry and stop ramp.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ResolvedConicGradient {
-    /// Horizontal center offset from box center in logical px.
-    pub center_dx: f32,
-    /// Vertical center offset from box center in logical px.
-    pub center_dy: f32,
-    /// Starting angle in degrees clockwise from 12 o'clock.
-    pub from_angle_deg: f32,
-    /// Ordered gradient stop list.
-    pub stops: krui_style::GradientStopsRef,
-    /// `true` for `repeating-conic-gradient(...)`.
-    pub repeating: bool,
-}
+    #[test]
+    fn inline_glyph_source_resolves_indexed_and_fallback_keys() {
+        let b1 = DecodedGlyphBitmap {
+            alpha_mask: Arc::from([10_u8, 20]),
+            color_rgba: None,
+            is_color: false,
+        };
+        let b2 = DecodedGlyphBitmap {
+            alpha_mask: Arc::from([30_u8, 40]),
+            color_rgba: None,
+            is_color: false,
+        };
+        let src = InlineGlyphSource::from_entries([(101, b1.clone()), (202, b2.clone())]);
+        assert_eq!(src.resolve_glyph(0, 101), Some(b1));
+        assert_eq!(src.resolve_glyph(99, 202), Some(b2));
+        assert!(src.resolve_glyph(0, 999).is_none());
+    }
 
-mod primitives;
-pub use self::primitives::{
-    ActiveBackendKind, DrawPrimitive, FrameDamageOutput, FrameRenderStats, PaintScene,
-    RenderBackendPreference, SceneBuildPerfStats, SceneBuildPhaseTimings, ScrollShiftHint,
-};
+    #[test]
+    fn text_glyphs_eq_compares_presence_not_source_pointer() {
+        let g = sample_glyph(77, 1.5);
+        let copy_g = g;
+        assert_eq!(g, copy_g);
+
+        let bmp = DecodedGlyphBitmap {
+            alpha_mask: Arc::from([255_u8]),
+            color_rgba: None,
+            is_color: false,
+        };
+        let mk = |with_src: bool| DrawPrimitive::TextGlyphs {
+            origin_x: 1.0,
+            origin_y: 2.0,
+            clip: None,
+            clip_radius: 0.0,
+            clip_radii: [0.0; 4],
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            color: Color::WHITE,
+            glyphs: Arc::from([g]),
+            glyph_source: with_src
+                .then(|| Arc::new(InlineGlyphSource::single(77, bmp.clone())) as Arc<_>),
+        };
+        let with_src_a = mk(true);
+        let with_src_b = mk(true);
+        if let (
+            DrawPrimitive::TextGlyphs {
+                glyph_source: Some(src_a),
+                ..
+            },
+            DrawPrimitive::TextGlyphs {
+                glyph_source: Some(src_b),
+                ..
+            },
+        ) = (&with_src_a, &with_src_b)
+        {
+            assert_ne!(
+                Arc::as_ptr(src_a).cast::<()>(),
+                Arc::as_ptr(src_b).cast::<()>()
+            );
+        } else {
+            panic!("expected TextGlyphs with distinct glyph_source Arcs");
+        }
+        assert_eq!(with_src_a, with_src_b);
+        assert_ne!(with_src_a, mk(false));
+    }
+}

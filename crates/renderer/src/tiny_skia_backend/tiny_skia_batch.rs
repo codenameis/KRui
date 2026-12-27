@@ -4,7 +4,7 @@ use super::tiny_skia_prim::{
     build_skia_gradient_shader, fill_skia_path, stroke_skia_path_styled, to_skia_color,
     SkiaPaintCtx,
 };
-use krui_core::{
+use krui_scene::{
     BatchMarker, BatchRect, BatchSegment, CanvasLineCap, CanvasLineJoin, CanvasMarkerShape,
     CanvasStrokePaint,
 };

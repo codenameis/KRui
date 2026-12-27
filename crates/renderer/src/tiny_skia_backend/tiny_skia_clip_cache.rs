@@ -3,7 +3,7 @@
 
 use super::tiny_skia_prim::build_skia_round_rect_4;
 use crate::radii::effective_radii_4;
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 
 const MAX_CACHED_CLIP_MASKS: usize = 4;
 

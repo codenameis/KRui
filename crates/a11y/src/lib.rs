@@ -16,9 +16,11 @@
     )
 )]
 
+#[cfg(feature = "accesskit")]
 pub use accesskit;
+#[cfg(feature = "accesskit")]
 use accesskit::{Action, Node, NodeId as AkNodeId, Rect, Role, Toggled, Tree, TreeUpdate};
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 
 /// Semantic role for a KRui element in the accessibility tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +45,7 @@ pub enum SemanticRole {
 }
 
 impl SemanticRole {
+    #[cfg(feature = "accesskit")]
     pub const fn to_accesskit_role(self) -> Role {
         match self {
             Self::Window => Role::Window,
@@ -134,7 +137,152 @@ pub struct A11yNodeDescriptor {
     pub children: Vec<u64>,
 }
 
-/// Manages keyboard focus navigation (`Tab` / `Shift+Tab`) and builds `accesskit::TreeUpdate` snapshots.
+/// Platform-neutral accessibility action supported by a KRui node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum A11yAction {
+    Focus,
+    Click,
+    SetValue,
+}
+
+/// Optional payload carried by an [`A11yActionRequest`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum A11yActionData {
+    Value(String),
+    NumericValue(f64),
+}
+
+/// Platform-neutral assistive-technology action targeting node ID `target`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct A11yActionRequest {
+    pub action: A11yAction,
+    pub target: u64,
+    pub data: Option<A11yActionData>,
+}
+
+impl A11yActionRequest {
+    /// Converts an `accesskit::ActionRequest` into a neutral request, returning `None` for unsupported actions.
+    #[cfg(feature = "accesskit")]
+    #[must_use]
+    pub fn from_accesskit(req: &accesskit::ActionRequest) -> Option<Self> {
+        let action = match req.action {
+            Action::Focus => A11yAction::Focus,
+            Action::Click => A11yAction::Click,
+            Action::SetValue => A11yAction::SetValue,
+            _ => return None,
+        };
+        let data = match &req.data {
+            Some(accesskit::ActionData::Value(v)) => Some(A11yActionData::Value(v.to_string())),
+            Some(accesskit::ActionData::NumericValue(n)) => Some(A11yActionData::NumericValue(*n)),
+            _ => None,
+        };
+        Some(Self {
+            action,
+            target: req.target.0,
+            data,
+        })
+    }
+}
+
+#[cfg(feature = "accesskit")]
+impl TryFrom<&accesskit::ActionRequest> for A11yActionRequest {
+    type Error = ();
+
+    fn try_from(req: &accesskit::ActionRequest) -> Result<Self, Self::Error> {
+        Self::from_accesskit(req).ok_or(())
+    }
+}
+
+/// Platform-neutral accessibility node snapshot with secret masking already enforced.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccessNode {
+    pub id: u64,
+    pub role: SemanticRole,
+    pub bounds: LayoutRect,
+    pub label: Option<String>,
+    pub value: Option<String>,
+    pub url: Option<String>,
+    pub is_checked: Option<bool>,
+    pub is_disabled: bool,
+    pub actions: Vec<A11yAction>,
+    pub children: Vec<u64>,
+}
+
+impl AccessNode {
+    /// Returns `true` when this node advertises `action`.
+    #[must_use]
+    pub fn supports_action(&self, action: A11yAction) -> bool {
+        self.actions.contains(&action)
+    }
+}
+
+/// Platform-neutral semantic accessibility tree snapshot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccessTree {
+    pub root_id: u64,
+    pub focus_id: u64,
+    pub nodes: Vec<AccessNode>,
+}
+
+impl AccessTree {
+    /// Converts this neutral snapshot into an `accesskit::TreeUpdate`, widening bounds to `f64` before adding.
+    #[cfg(feature = "accesskit")]
+    #[must_use]
+    pub fn into_accesskit_update(self) -> TreeUpdate {
+        let mut nodes = Vec::with_capacity(self.nodes.len());
+        let finite_or_zero = |v: f32| if v.is_finite() { v } else { 0.0 };
+        for src in self.nodes {
+            let mut node = Node::new(src.role.to_accesskit_role());
+            let bx = f64::from(finite_or_zero(src.bounds.x));
+            let by = f64::from(finite_or_zero(src.bounds.y));
+            let bw = f64::from(finite_or_zero(src.bounds.width).max(0.0));
+            let bh = f64::from(finite_or_zero(src.bounds.height).max(0.0));
+            node.set_bounds(Rect {
+                x0: bx,
+                y0: by,
+                x1: bx + bw,
+                y1: by + bh,
+            });
+            if let Some(label) = src.label {
+                node.set_label(label);
+            }
+            if let Some(val) = src.value {
+                node.set_value(val);
+            }
+            if let Some(url) = src.url {
+                node.set_url(url);
+            }
+            if let Some(checked) = src.is_checked {
+                node.set_toggled(if checked {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                });
+            }
+            if src.is_disabled {
+                node.set_disabled();
+            } else {
+                for act in src.actions {
+                    let ak_act = match act {
+                        A11yAction::Focus => Action::Focus,
+                        A11yAction::Click => Action::Click,
+                        A11yAction::SetValue => Action::SetValue,
+                    };
+                    node.add_action(ak_act);
+                }
+            }
+            node.set_children(src.children.into_iter().map(AkNodeId).collect::<Vec<_>>());
+            nodes.push((AkNodeId(src.id), node));
+        }
+        TreeUpdate {
+            nodes,
+            tree: Some(Tree::new(AkNodeId(self.root_id))),
+            focus: AkNodeId(self.focus_id),
+        }
+    }
+}
+
+/// Manages keyboard focus navigation (`Tab` / `Shift+Tab`) and builds neutral or `accesskit` snapshots.
 #[derive(Clone, Debug, Default)]
 pub struct AccessibilityEngine {
     focusable_order: Vec<u64>,
@@ -222,13 +370,13 @@ impl AccessibilityEngine {
         Some(prev_id)
     }
 
-    /// Builds an `accesskit::TreeUpdate` from the current view descriptors while enforcing
+    /// Builds a platform-neutral [`AccessTree`] from the current view descriptors while enforcing
     /// Section 6 secret/password masking.
-    pub fn build_tree_update(
+    pub fn build_access_tree(
         &mut self,
         descriptors: &[A11yNodeDescriptor],
         root_id: u64,
-    ) -> TreeUpdate {
+    ) -> AccessTree {
         self.focusable_order.clear();
         self.focusable_set.clear();
         let mut nodes = Vec::with_capacity(descriptors.len());
@@ -241,84 +389,92 @@ impl AccessibilityEngine {
             {
                 self.focusable_order.push(desc.id);
             }
-            nodes.push((AkNodeId(desc.id), Self::build_single_node(desc, &live_ids)));
+            nodes.push(Self::build_single_access_node(desc, &live_ids));
         }
 
-        let focus_ak_id = self
+        let focus_id = self
             .focused_id
             .filter(|id| self.focusable_set.contains(id))
             .unwrap_or(root_id);
         self.focused_id = self.focused_id.filter(|id| self.focusable_set.contains(id));
 
-        TreeUpdate {
+        AccessTree {
+            root_id,
+            focus_id,
             nodes,
-            tree: Some(Tree::new(AkNodeId(root_id))),
-            focus: AkNodeId(focus_ak_id),
         }
     }
 
-    fn build_single_node(
+    /// Builds an `accesskit::TreeUpdate` from the current view descriptors while enforcing
+    /// Section 6 secret/password masking.
+    #[cfg(feature = "accesskit")]
+    pub fn build_tree_update(
+        &mut self,
+        descriptors: &[A11yNodeDescriptor],
+        root_id: u64,
+    ) -> TreeUpdate {
+        self.build_access_tree(descriptors, root_id)
+            .into_accesskit_update()
+    }
+
+    fn build_single_access_node(
         desc: &A11yNodeDescriptor,
         live_ids: &std::collections::HashSet<u64>,
-    ) -> Node {
-        let mut node = Node::new(desc.role.to_accesskit_role());
+    ) -> AccessNode {
         let finite_or_zero = |v: f32| if v.is_finite() { v } else { 0.0 };
-        let bx = finite_or_zero(desc.bounds.x);
-        let by = finite_or_zero(desc.bounds.y);
-        let bw = finite_or_zero(desc.bounds.width).max(0.0);
-        let bh = finite_or_zero(desc.bounds.height).max(0.0);
-        node.set_bounds(Rect {
-            x0: f64::from(bx),
-            y0: f64::from(by),
-            x1: f64::from(bx) + f64::from(bw),
-            y1: f64::from(by) + f64::from(bh),
-        });
+        let bounds = LayoutRect {
+            x: finite_or_zero(desc.bounds.x),
+            y: finite_or_zero(desc.bounds.y),
+            width: finite_or_zero(desc.bounds.width).max(0.0),
+            height: finite_or_zero(desc.bounds.height).max(0.0),
+        };
         let mask = desc.is_secret || desc.role == SemanticRole::PasswordInput;
-        if let Some(label) = &desc.label {
-            let safe_label = if mask && desc.label_origin != LabelOrigin::ExplicitAria {
-                "Password input"
+        let label = desc.label.as_ref().map(|label| {
+            if mask && desc.label_origin != LabelOrigin::ExplicitAria {
+                "Password input".to_string()
             } else {
-                label.as_str()
-            };
-            node.set_label(safe_label);
-        }
-        if let Some(val) = &desc.value {
-            node.set_value(if mask {
-                Self::MASKED_SECRET_PLACEHOLDER
-            } else {
-                val.as_str()
-            });
-        }
-        if let Some(url) = &desc.url {
-            if !mask && !url.is_empty() {
-                node.set_url(url.as_str());
+                label.clone()
             }
-        }
-        if let Some(checked) = desc.is_checked {
-            node.set_toggled(if checked {
-                Toggled::True
+        });
+        let value = desc.value.as_ref().map(|val| {
+            if mask {
+                Self::MASKED_SECRET_PLACEHOLDER.to_string()
             } else {
-                Toggled::False
-            });
+                val.clone()
+            }
+        });
+        let url = desc
+            .url
+            .as_ref()
+            .filter(|url| !mask && !url.is_empty())
+            .cloned();
+        let mut actions = Vec::new();
+        if !desc.is_disabled {
+            Self::attach_node_actions(&mut actions, desc);
         }
-        if desc.is_disabled {
-            node.set_disabled();
-        } else {
-            Self::attach_node_actions(&mut node, desc);
+        let children = desc
+            .children
+            .iter()
+            .copied()
+            .filter(|cid| live_ids.contains(cid))
+            .collect();
+        AccessNode {
+            id: desc.id,
+            role: desc.role,
+            bounds,
+            label,
+            value,
+            url,
+            is_checked: desc.is_checked,
+            is_disabled: desc.is_disabled,
+            actions,
+            children,
         }
-        node.set_children(
-            desc.children
-                .iter()
-                .filter(|cid| live_ids.contains(cid))
-                .map(|&cid| AkNodeId(cid))
-                .collect::<Vec<_>>(),
-        );
-        node
     }
 
-    fn attach_node_actions(node: &mut Node, desc: &A11yNodeDescriptor) {
+    fn attach_node_actions(actions: &mut Vec<A11yAction>, desc: &A11yNodeDescriptor) {
         if desc.focusability == Focusability::Focusable {
-            node.add_action(Action::Focus);
+            actions.push(A11yAction::Focus);
         }
         if matches!(
             desc.role,
@@ -328,15 +484,15 @@ impl AccessibilityEngine {
                 | SemanticRole::RadioButton
                 | SemanticRole::ComboBox
         ) {
-            node.add_action(Action::Click);
+            actions.push(A11yAction::Click);
         }
         if desc.role.is_text_editable() || desc.role == SemanticRole::Slider {
-            node.add_action(Action::SetValue);
+            actions.push(A11yAction::SetValue);
         }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "accesskit"))]
 mod tests {
     use super::*;
 

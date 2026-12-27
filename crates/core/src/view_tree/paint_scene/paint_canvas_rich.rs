@@ -4,10 +4,10 @@ mod rich_text;
 use self::rich_text::{
     emit_interleaved_primitive_cmd, extract_axis_rect_from_segments, intersect_active_rect_clips,
 };
-use crate::scene::{CanvasCommand, CanvasFillRule, DrawPrimitive, PaintScene, PathSegment};
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_layout::LayoutRect;
+use krui_scene::{CanvasCommand, CanvasFillRule, DrawPrimitive, PaintScene, PathSegment};
 use krui_style::Affine2;
 use std::sync::Arc;
 

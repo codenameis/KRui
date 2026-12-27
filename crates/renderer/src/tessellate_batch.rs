@@ -8,7 +8,7 @@ use crate::tessellate_batch_aa::{
     EndCapKind,
 };
 use crate::tessellate_vertex::{apply_opacity, push_colored_quad, tx_scale, GpuVertex};
-use krui_core::{BatchRect, BatchSegment, CanvasGradient, CanvasLineCap, CanvasStrokePaint};
+use krui_scene::{BatchRect, BatchSegment, CanvasGradient, CanvasLineCap, CanvasStrokePaint};
 use krui_style::Affine2;
 use lyon_tessellation::VertexBuffers;
 
@@ -374,7 +374,7 @@ fn sample_grad_bias(
 #[cfg(test)]
 mod tests {
     use super::sample_grad_bias;
-    use krui_core::{CanvasGradient, CanvasGradientStop};
+    use krui_scene::{CanvasGradient, CanvasGradientStop};
     use krui_style::Color;
 
     #[test]

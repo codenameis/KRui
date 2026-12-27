@@ -117,7 +117,7 @@ impl Default for ViewTree {
 impl ViewTree {
     /// Creates an empty `ViewTree`.
     pub fn new() -> Self {
-        let budget = crate::scene::MemoryBudgetProfile::Auto.resolve();
+        let budget = krui_scene::MemoryBudgetProfile::Auto.resolve();
         let mut style = style_bridge::style_state::StyleSyncState::new();
         style.set_lowering_cache_limit(budget.max_lowering_cache_entries);
         let mut dirty = paint_scene::dirty_tracker::DirtyTracker::default();
@@ -154,8 +154,8 @@ impl ViewTree {
         added
     }
 
-    /// Updates runtime text/style/cache memory bounds from an explicit [`crate::scene::MemoryBudgetProfile`].
-    pub fn set_memory_budget_profile(&mut self, profile: crate::scene::MemoryBudgetProfile) {
+    /// Updates runtime text/style/cache memory bounds from an explicit [`krui_scene::MemoryBudgetProfile`].
+    pub fn set_memory_budget_profile(&mut self, profile: krui_scene::MemoryBudgetProfile) {
         let budget = profile.resolve();
         let mut inner = self.inner.borrow_mut();
         inner

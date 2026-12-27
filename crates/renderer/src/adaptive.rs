@@ -7,7 +7,7 @@ use crate::hybrid::{self, HybridMode};
 #[cfg(feature = "gpu")]
 use crate::wgpu_backend::WgpuRenderer;
 use crate::{RendererBackend, TinySkiaRenderer};
-use krui_core::{
+use krui_scene::{
     ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, RenderBackendPreference,
 };
 #[cfg(feature = "gpu")]
@@ -209,7 +209,7 @@ impl AdaptiveRenderer {
         &mut self,
         scene: &PaintScene,
         dirty: &[krui_style::DamageRect],
-        scroll_shifts: &[krui_core::ScrollShiftHint],
+        scroll_shifts: &[krui_scene::ScrollShiftHint],
     ) -> FrameRenderStats {
         #[cfg(feature = "gpu")]
         let t0 = {

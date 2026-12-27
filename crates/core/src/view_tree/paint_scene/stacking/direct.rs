@@ -5,13 +5,13 @@ use super::{
     creates_stacking_context, emit_stacking_context, emit_with_hoisted_clip, is_flex_or_grid,
     is_top_layer_node, StackEnv, StackingNodeRole,
 };
-use crate::scene::PaintScene;
 use crate::view_tree::paint::{
     emit_node_self_content_primitives, prepare_node_paint_frame, NodePaintFrame,
 };
 use crate::view_tree::pointer_vars::is_pseudo_before_node;
 use crate::view_tree::semantics::is_node_semantically_hidden;
 use crate::view_tree::{NodeId, ViewTreeInner};
+use krui_scene::PaintScene;
 use krui_style::{DisplayMode, PositionMode};
 use pass::{emit_direct_non_sc_subtree, emit_positioned_non_sc_direct, next_env_for_frame};
 

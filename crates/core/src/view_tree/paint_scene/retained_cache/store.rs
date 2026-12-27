@@ -1,13 +1,13 @@
 //! Cache hostility checks, subtree replay/capture, viewport culling, and paint-slot recording.
 
 use super::SubtreeEnvKey;
-use crate::scene::{CanvasRedrawMode, DrawPrimitive, PaintScene};
 use crate::view_tree::clip_shape::intersect_rects;
 use crate::view_tree::node::ElementNode;
 use crate::view_tree::paint::NodePaintFrame;
 use crate::view_tree::paint_scene::slot_patch::{PaintSlotRecord, SlotModeFlags};
 use crate::view_tree::style_bridge::stacking_env::{is_top_layer_node, StackEnv};
 use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
+use krui_scene::{CanvasRedrawMode, DrawPrimitive, PaintScene};
 use krui_style::{Affine2, DisplayMode, PositionMode};
 
 pub(crate) fn node_is_cache_hostile(inner: &ViewTreeInner, id: NodeId) -> bool {

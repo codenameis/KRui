@@ -58,7 +58,10 @@ pub use krui_ui_types::{
 };
 
 #[cfg(feature = "native-engine")]
-pub use krui_a11y::{A11yNodeDescriptor, AccessibilityEngine, SemanticRole};
+pub use krui_a11y::{
+    A11yAction, A11yActionData, A11yActionRequest, A11yNodeDescriptor, AccessNode, AccessTree,
+    AccessibilityEngine, SemanticRole,
+};
 #[cfg(feature = "native-engine")]
 pub use krui_core::{
     caret_rect, collect_widget_hotspots, create_router, key_name_for_keydown, next_spatial_focus,
@@ -96,6 +99,8 @@ pub use krui_renderer::{
 };
 #[cfg(all(feature = "native-engine", not(feature = "desktop")))]
 pub use krui_renderer::{AdaptiveRenderer, RendererBackend, TinySkiaRenderer};
+#[cfg(feature = "native-engine")]
+pub use krui_scene::{DeferredGlyphSource, InlineGlyphSource, PositionedGlyph};
 pub use krui_signals::{
     batch, computed, current_runtime_id, current_wake_handle, debug_stats, effect, is_scope_paused,
     on_frame, poll_async_tasks, provide_service, provide_shared, register_async_poller,

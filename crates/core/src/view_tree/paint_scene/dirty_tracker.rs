@@ -2,13 +2,13 @@
 
 mod ops;
 
-use crate::scene::{PaintScene, SceneBuildPerfStats, SceneBuildPhaseTimings};
 pub(crate) use crate::view_tree::dom::dom_store::components::StackingCounterDelta;
 use crate::view_tree::paint_scene::damage_tracker::DamageTracker;
 use crate::view_tree::paint_scene::retained_cache::RetainedPaintCache;
 use crate::view_tree::paint_scene::slot_patch::PaintSlotTable;
 use crate::view_tree::NodeId;
 use krui_layout::LayoutRect;
+use krui_scene::{PaintScene, SceneBuildPerfStats, SceneBuildPhaseTimings};
 use std::sync::Arc;
 
 const MAX_PAINT_ONLY_DIRTY_NODES: usize = 256;
@@ -69,7 +69,7 @@ impl DirtyTracker {
         self.deferred_redraw_delay = None;
     }
 
-    pub(crate) fn set_memory_budget(&mut self, budget: crate::scene::ResolvedMemoryBudget) {
+    pub(crate) fn set_memory_budget(&mut self, budget: krui_scene::ResolvedMemoryBudget) {
         self.retained_cache.set_memory_budget(budget);
     }
 

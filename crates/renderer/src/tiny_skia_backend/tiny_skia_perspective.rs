@@ -1,6 +1,6 @@
 //! Bilinear inverse-homography warping for CSS `perspective` 3D offscreen layers in `TinySkiaRenderer`.
 
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{compute_projective_quad, inverse_project_point, Mat4};
 
 #[inline]

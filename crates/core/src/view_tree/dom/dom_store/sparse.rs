@@ -3,10 +3,10 @@
 use super::components::{
     ControlData, MediaData, NodeEditBorrow, PointerAndPseudoData, ScrollData, TextEditData,
 };
-use crate::scene::{CanvasCommand, CanvasDraw, CanvasRedrawMode};
 use crate::view_tree::dom::transition_slots::{ActiveLayoutTransition, ActivePaintTransition};
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
+use krui_scene::{CanvasCommand, CanvasDraw, CanvasRedrawMode};
 use krui_signals::{Effect, Scope};
 use krui_style::CompiledStyle;
 use krui_ui_types::{InputKind, LongPressEvent, PinchEvent, PointerEvent, SwipeEvent, WheelEvent};

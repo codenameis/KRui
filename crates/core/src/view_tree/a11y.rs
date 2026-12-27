@@ -1,4 +1,4 @@
-//! Accessibility ID conversion (`A11yId` <-> `NodeId`) and `accesskit::TreeUpdate` generation.
+//! Accessibility ID conversion (`A11yId` <-> `NodeId`), neutral `AccessTree` generation, and optional `accesskit` bridge.
 
 use crate::view_tree::clip_shape::transform_rect_aabb;
 use crate::view_tree::controls::{
@@ -16,10 +16,15 @@ use crate::view_tree::style_bridge::world_geom::{
     effective_node_world_matrix_and_rect, effective_node_world_matrix_rect_and_clip,
 };
 use crate::view_tree::{NodeId, ViewTree};
-use krui_a11y::{accesskit, A11yNodeDescriptor, AccessibilityEngine, SemanticRole};
-use krui_layout::LayoutRect;
+#[cfg(feature = "accesskit")]
+use krui_a11y::accesskit;
+use krui_a11y::{
+    A11yAction, A11yActionData, A11yActionRequest, A11yNodeDescriptor, AccessTree,
+    AccessibilityEngine, SemanticRole,
+};
 use krui_signals::{batch, Effect};
 use krui_style::sanitize_untrusted_text;
+use krui_style::LayoutRect;
 use std::rc::Rc;
 
 mod tree_build;
@@ -174,18 +179,14 @@ impl ViewTree {
         self.inner.borrow().dirty.is_a11y_dirty()
     }
 
-    /// Builds and returns the current `accesskit::TreeUpdate` using the latest viewport dimensions.
-    pub fn build_a11y_tree_update(&mut self) -> accesskit::TreeUpdate {
+    /// Builds and returns the current platform-neutral [`AccessTree`] using the latest viewport dimensions.
+    pub fn build_current_access_tree(&mut self) -> AccessTree {
         let (vw, vh) = self.inner.borrow().style.last_viewport();
-        self.build_accessibility_tree(vw, vh)
+        self.build_access_tree(vw, vh)
     }
 
-    /// Builds and returns the current `accesskit::TreeUpdate` (with secret masking enforced).
-    pub fn build_accessibility_tree(
-        &mut self,
-        viewport_w: f32,
-        viewport_h: f32,
-    ) -> accesskit::TreeUpdate {
+    /// Builds and returns the current platform-neutral [`AccessTree`] (with secret masking enforced).
+    pub fn build_access_tree(&mut self, viewport_w: f32, viewport_h: f32) -> AccessTree {
         let mut inner = self.inner.borrow_mut();
         inner.style.set_last_viewport((viewport_w, viewport_h));
         let mut descriptors = Vec::with_capacity(inner.dom.nodes().len() + 1);
@@ -222,24 +223,35 @@ impl ViewTree {
         for root_id in active_roots {
             collect_visible_a11y_descriptors(&inner, root_id, &mut descriptors);
         }
-        let update = inner
+        let tree = inner
             .a11y_engine
-            .build_tree_update(&descriptors, AccessibilityEngine::ROOT_A11Y_ID);
+            .build_access_tree(&descriptors, AccessibilityEngine::ROOT_A11Y_ID);
         let order = crate::view_tree::focus_transition::collect_enabled_focusable_order(&inner);
         inner.a11y_engine.sync_focusable_order(order);
         inner.dirty.clear_a11y_dirty();
-        update
+        tree
     }
 
-    /// Dispatches an owned `accesskit_winit` [`accesskit::ActionRequest`] into the `ViewTree`.
-    pub fn dispatch_a11y_action(&mut self, req: accesskit::ActionRequest) -> bool {
-        self.dispatch_accesskit_action(&req)
+    /// Builds and returns the current `accesskit::TreeUpdate` using the latest viewport dimensions.
+    #[cfg(feature = "accesskit")]
+    pub fn build_a11y_tree_update(&mut self) -> accesskit::TreeUpdate {
+        self.build_current_access_tree().into_accesskit_update()
     }
 
-    /// Dispatches an OS assistive-technology [`accesskit::ActionRequest`] (`Focus`, `Click`, `SetValue`)
-    /// into the `ViewTree`.
-    pub fn dispatch_accesskit_action(&mut self, req: &accesskit::ActionRequest) -> bool {
-        let Ok(nid) = NodeId::try_from(req.target.0) else {
+    /// Builds and returns the current `accesskit::TreeUpdate` (with secret masking enforced).
+    #[cfg(feature = "accesskit")]
+    pub fn build_accessibility_tree(
+        &mut self,
+        viewport_w: f32,
+        viewport_h: f32,
+    ) -> accesskit::TreeUpdate {
+        self.build_access_tree(viewport_w, viewport_h)
+            .into_accesskit_update()
+    }
+
+    /// Dispatches a platform-neutral [`A11yActionRequest`] (`Focus`, `Click`, `SetValue`) into the `ViewTree`.
+    pub fn dispatch_neutral_a11y_action(&mut self, req: &A11yActionRequest) -> bool {
+        let Ok(nid) = NodeId::try_from(req.target) else {
             return false;
         };
         {
@@ -252,24 +264,39 @@ impl ViewTree {
             }
         }
         match req.action {
-            accesskit::Action::Focus => self.set_focus_to_node(nid),
-            accesskit::Action::Click => self.apply_accesskit_click(nid),
-            accesskit::Action::SetValue => {
+            A11yAction::Focus => self.set_focus_to_node(nid),
+            A11yAction::Click => self.apply_accesskit_click(nid),
+            A11yAction::SetValue => {
                 let raw_val = match &req.data {
-                    Some(accesskit::ActionData::Value(v)) => v.to_string(),
-                    Some(accesskit::ActionData::NumericValue(n)) => {
+                    Some(A11yActionData::Value(v)) => v.clone(),
+                    Some(A11yActionData::NumericValue(n)) => {
                         let v = *n as f32;
                         if !n.is_finite() || !v.is_finite() {
                             return false;
                         }
                         format_range_value(v)
                     }
-                    _ => return false,
+                    None => return false,
                 };
                 self.apply_accesskit_set_value(nid, &raw_val)
             }
-            _ => false,
         }
+    }
+
+    /// Dispatches an owned `accesskit_winit` [`accesskit::ActionRequest`] into the `ViewTree`.
+    #[cfg(feature = "accesskit")]
+    pub fn dispatch_a11y_action(&mut self, req: accesskit::ActionRequest) -> bool {
+        self.dispatch_accesskit_action(&req)
+    }
+
+    /// Dispatches an OS assistive-technology [`accesskit::ActionRequest`] (`Focus`, `Click`, `SetValue`)
+    /// into the `ViewTree`.
+    #[cfg(feature = "accesskit")]
+    pub fn dispatch_accesskit_action(&mut self, req: &accesskit::ActionRequest) -> bool {
+        let Some(neutral) = A11yActionRequest::from_accesskit(req) else {
+            return false;
+        };
+        self.dispatch_neutral_a11y_action(&neutral)
     }
 
     fn apply_accesskit_click(&mut self, nid: NodeId) -> bool {
@@ -398,6 +425,42 @@ fn normalize_accesskit_value(
 mod tests {
     use super::*;
 
+    #[test]
+    fn modal_dialog_rejects_neutral_a11y_action_on_background_node() {
+        let mut tree = ViewTree::new();
+        let root = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        let bg_btn = tree.create_element_node(
+            Some(root),
+            "button",
+            None,
+            Some("BG".into()),
+            crate::view_tree::ElementRoleFlags::BUTTON,
+        );
+        let dlg = tree.create_element_node(
+            Some(root),
+            "dialog",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        drop(tree.build_paint_scene(300, 200));
+        assert!(tree.show_modal_dialog(dlg));
+        drop(tree.build_paint_scene(300, 200));
+        let req = A11yActionRequest {
+            action: A11yAction::Focus,
+            target: A11yId::from(bg_btn).0,
+            data: None,
+        };
+        assert!(!tree.dispatch_neutral_a11y_action(&req));
+    }
+
+    #[cfg(feature = "accesskit")]
     #[test]
     fn modal_dialog_rejects_accesskit_action_on_background_node() {
         let mut tree = ViewTree::new();

@@ -2,9 +2,9 @@
 
 #![forbid(unsafe_code)]
 
-use krui_core::{DrawPrimitive, GpuResourceLimits, PaintScene};
-use krui_layout::LayoutRect;
 use krui_renderer::{RendererBackend, TinySkiaRenderer};
+use krui_scene::{DrawPrimitive, GpuResourceLimits, PaintScene};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, BoxShadow, Color, DamageRect};
 
 fn shadow_scene(bg: Color) -> PaintScene {

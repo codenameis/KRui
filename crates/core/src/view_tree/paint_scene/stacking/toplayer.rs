@@ -2,11 +2,11 @@
 //! for active `<dialog open>` and `[popover]` overlays above document Stacking Contexts.
 
 use super::{emit_stacking_context, StackEnv};
-use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::pointer_vars::backdrop_pseudo_of;
 use crate::view_tree::style_bridge::stacking_env::{collect_top_layer_entries, TopLayerEntry};
 use crate::view_tree::ViewTreeInner;
 use krui_layout::LayoutRect;
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::Affine2;
 
 pub(super) fn emit_top_layer_pass(
@@ -74,8 +74,8 @@ struct BackdropQuadSpec {
     opacity: f32,
     background_color: krui_style::Color,
     background_gradient: Option<krui_style::LinearGradient>,
-    radial_gradient: Option<crate::scene::ResolvedRadialGradient>,
-    conic_gradient: Option<crate::scene::ResolvedConicGradient>,
+    radial_gradient: Option<krui_scene::ResolvedRadialGradient>,
+    conic_gradient: Option<krui_scene::ResolvedConicGradient>,
     border_color: krui_style::Color,
     border_width: f32,
     backdrop_blur_px: f32,

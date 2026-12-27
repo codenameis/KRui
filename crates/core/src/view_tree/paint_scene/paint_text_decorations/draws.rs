@@ -4,12 +4,12 @@ use super::{
     emit_ime_underlines, emit_text_selection_and_clause_boxes, ImeUnderlineSpec,
     TextSelectionDrawSpec,
 };
-use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::content_box::{
     compute_text_origin_x_offset, content_box_rect, single_line_input_align_dx,
 };
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::{Affine2, AlignItems, Color, CompiledStyle, DisplayMode};
 
 pub(in crate::view_tree::paint_scene) type ShapedNodeTextMeta = (
@@ -98,11 +98,12 @@ fn resolve_shaped_text_layout_positions(
 
 pub(in crate::view_tree::paint_scene) fn emit_shaped_glyph_and_ime_primitives(
     scene: &mut PaintScene,
-    shaped: &krui_text::ShapedTextLayout,
+    cached: &crate::view_tree::node::CachedNodeTextLayout,
     style: &CompiledStyle,
     meta: ShapedNodeTextMeta,
     ctx: TextDrawContext,
 ) -> f32 {
+    let shaped = cached.shaped.as_ref();
     let (active_cursor_char, preedit_range, clause_range, is_secret, sel_anchor) = meta;
     let (origin_x, origin_y, cursor_x) =
         resolve_shaped_text_layout_positions(shaped, style, active_cursor_char, ctx);
@@ -119,7 +120,7 @@ pub(in crate::view_tree::paint_scene) fn emit_shaped_glyph_and_ime_primitives(
         },
     );
     let glyphs = recolor_selected_glyphs_if_needed(
-        &shaped.glyphs,
+        &cached.scene_glyphs,
         sel_anchor,
         active_cursor_char,
         ctx.selection_fg,
@@ -134,6 +135,7 @@ pub(in crate::view_tree::paint_scene) fn emit_shaped_glyph_and_ime_primitives(
         opacity: ctx.opacity,
         color: ctx.text_color,
         glyphs,
+        glyph_source: cached.glyph_source.clone(),
     });
     if !is_secret {
         if let Some(preedit_range) = preedit_range {
@@ -155,11 +157,11 @@ pub(in crate::view_tree::paint_scene) fn emit_shaped_glyph_and_ime_primitives(
 }
 
 fn recolor_selected_glyphs_if_needed(
-    glyphs: &std::sync::Arc<[krui_text::RasterizedGlyph]>,
+    glyphs: &std::sync::Arc<[krui_scene::PositionedGlyph]>,
     sel_anchor: Option<usize>,
     active_cursor_char: usize,
     selection_fg: Option<Color>,
-) -> std::sync::Arc<[krui_text::RasterizedGlyph]> {
+) -> std::sync::Arc<[krui_scene::PositionedGlyph]> {
     let Some(fg) = selection_fg else {
         return glyphs.clone();
     };

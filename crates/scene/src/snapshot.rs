@@ -1,7 +1,7 @@
 //! Ping-pong `PaintScenePool` and high-frequency `DynamicSlotBuffer` for zero-allocation
 //! steady-state frame submission (`krui-engine-host` 120 FPS & `krui-kms` CPU partial refresh).
 
-use crate::scene::{DrawPrimitive, PaintScene};
+use crate::primitives::{DrawPrimitive, PaintScene};
 use krui_style::{Affine2, Color, DynamicSlotId};
 
 /// Double-buffered `PaintScene` pool that retains heap `Vec<DrawPrimitive>` capacity across frames
@@ -162,7 +162,7 @@ fn apply_override_to_primitive(prim: &mut DrawPrimitive, ov: DynamicSlotOverride
 #[cfg(test)]
 mod tests {
     use super::*;
-    use krui_layout::LayoutRect;
+    use krui_style::LayoutRect;
 
     fn sample_box(x: f32) -> DrawPrimitive {
         DrawPrimitive::StyledBox {

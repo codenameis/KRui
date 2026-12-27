@@ -6,9 +6,9 @@ mod borders;
 pub(super) use self::borders::emit_base_and_shadow_boxes;
 use self::borders::emit_outline_layer;
 pub(crate) use self::borders::{emit_scrollbar_thumb, ScrollbarThumbSpec};
-use crate::scene::{CanvasCommand, DrawPrimitive, PaintScene, PathSegment};
 use crate::view_tree::paint::{push_flat_box, FlatBoxSpec, NodePaintFrame};
 use krui_layout::LayoutRect;
+use krui_scene::{CanvasCommand, DrawPrimitive, PaintScene, PathSegment};
 use krui_style::{Color, LayoutStyle, PaintStyle};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use std::sync::Arc;
@@ -168,8 +168,8 @@ fn emit_rounded_per_side_borders(
                 cmds.push(CanvasCommand::StrokePath {
                     segments,
                     line_width: w,
-                    line_cap: crate::scene::CanvasLineCap::Butt,
-                    line_join: crate::scene::CanvasLineJoin::Miter,
+                    line_cap: krui_scene::CanvasLineCap::Butt,
+                    line_join: krui_scene::CanvasLineJoin::Miter,
                     color: c,
                 });
             }

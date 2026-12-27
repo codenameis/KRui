@@ -1,6 +1,6 @@
 //! Swapchain `PresentMode` selection, surface configuration, and texture acquisition.
 
-use krui_core::GpuResourceLimits;
+use krui_scene::GpuResourceLimits;
 use krui_style::FramePacingMode;
 
 /// Selects the optimal `wgpu::PresentMode` from `available` for `pacing`.

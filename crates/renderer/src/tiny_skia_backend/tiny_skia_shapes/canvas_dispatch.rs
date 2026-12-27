@@ -4,7 +4,7 @@ use super::super::tiny_skia_prim::{
     build_skia_path, build_skia_round_rect, fill_skia_path, fill_skia_path_with_rule,
     stroke_skia_path_styled, SkiaPaintCtx,
 };
-use krui_core::{CanvasFillRule, CanvasLineCap, CanvasLineJoin, PathSegment};
+use krui_scene::{CanvasFillRule, CanvasLineCap, CanvasLineJoin, PathSegment};
 use krui_style::Color;
 
 fn to_skia_fill_rule(rule: CanvasFillRule) -> tiny_skia::FillRule {

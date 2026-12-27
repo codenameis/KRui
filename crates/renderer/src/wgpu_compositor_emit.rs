@@ -12,7 +12,7 @@ use crate::wgpu_frame_resources::{
     accumulate_active_layer_bounds, ActiveLayer, AuxBinding, LayerSlotKind, RecordCounters,
     RecordEnv, WgpuFrameResources,
 };
-use krui_core::DrawPrimitive;
+use krui_scene::DrawPrimitive;
 use krui_style::BoxShadow;
 
 struct PrimRecordCtx<'a, 'b> {
@@ -203,6 +203,7 @@ impl WgpuFrameResources {
             opacity,
             color,
             glyphs,
+            glyph_source,
         } = prim
         else {
             return;
@@ -220,6 +221,7 @@ impl WgpuFrameResources {
                 opacity: crate::radii::clamp01_finite(*opacity) * ctx.inline_opacity,
                 color: *color,
                 glyphs,
+                glyph_source: glyph_source.as_deref(),
             },
             crate::wgpu_compositor_media::GlyphEmitCtx {
                 env: ctx.env,

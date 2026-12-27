@@ -5,7 +5,6 @@ use super::{
     is_top_layer_node, node_is_scroll_and_clip, HoistedClipStack, HoistedClipWrap, StackEnv,
     StackingNodeRole,
 };
-use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::clip_shape::{compute_child_clip_layer, ClipState, LocalClipLayer};
 use crate::view_tree::paint::{
     emit_node_self_box_primitives, emit_node_self_content_primitives, emit_scrollbar_thumb,
@@ -15,6 +14,7 @@ use crate::view_tree::pointer_vars::is_pseudo_before_node;
 use crate::view_tree::semantics::is_node_semantically_hidden;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_layout::LayoutRect;
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::{Affine2, Color, DisplayMode, PositionMode};
 
 struct HoistedSc {

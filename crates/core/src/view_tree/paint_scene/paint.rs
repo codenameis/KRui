@@ -7,7 +7,6 @@ pub(super) use frame::{
     node_has_indicator_or_replaced_content, prepare_node_paint_frame,
 };
 
-use crate::scene::{DrawPrimitive, PaintScene, ResolvedConicGradient, ResolvedRadialGradient};
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::node::ElementNode;
 use crate::view_tree::paint_box_layers::paint_has_extra_box_layers;
@@ -16,6 +15,7 @@ use crate::view_tree::style_bridge::world_rects::update_world_rects_recursive;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
+use krui_scene::{DrawPrimitive, PaintScene, ResolvedConicGradient, ResolvedRadialGradient};
 use krui_style::{Affine2, Color, DamageRect, DamageTrackingMode};
 
 /// Minimum highlight box height (logical px).

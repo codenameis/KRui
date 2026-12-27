@@ -7,10 +7,9 @@ use crate::gpu_context::{resolve_gpu_power_preference, GpuContext};
 use crate::wgpu_damage::{plan_damage_render, DamagePlan};
 use crate::wgpu_frame_resources::WgpuFrameResources;
 use crate::wgpu_pipeline::create_sampleable_target;
-use krui_core::{
-    ExternalTextureId, FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint,
-};
+use krui_scene::{FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint};
 use krui_style::{Color, DamageRect, FramePacingMode};
+use krui_ui_types::ExternalTextureId;
 use std::sync::Arc;
 
 const DIRECT_PRESENT_FULL_REPAINT_THRESHOLD: u32 = 2;

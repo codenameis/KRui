@@ -21,31 +21,31 @@
 )]
 
 mod app_widget;
-mod scene;
-mod scene_snapshot;
 mod view_tree;
 
 pub use app_widget::{
     collect_widget_hotspots, WidgetActionBinding, WidgetHotspot, WidgetRenderConfig,
     WidgetSizeClass, WidgetSnapshot, MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE,
 };
+#[cfg(feature = "accesskit")]
 pub use krui_a11y::accesskit;
-pub use krui_layout::LayoutRect;
+pub use krui_a11y::{A11yAction, A11yActionData, A11yActionRequest, AccessNode, AccessTree};
+pub use krui_scene::{
+    ActiveBackendKind, BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasContext2D,
+    CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
+    CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign, DecodedGlyphBitmap,
+    DeferredGlyphSource, DrawPrimitive, DynamicSlotBuffer, DynamicSlotOverride, ExtensibleEvent,
+    FrameDamageOutput, FrameRenderStats, GpuResourceLimits, InlineGlyphSource, MemoryBudgetProfile,
+    PaintScene, PaintScenePool, PathSegment, PositionedGlyph, RenderBackendPreference,
+    ResolvedClipPath, ResolvedConicGradient, ResolvedMemoryBudget, ResolvedRadialGradient,
+    SceneBuildPerfStats, SceneBuildPhaseTimings, ScrollShiftHint, Size,
+};
+pub use krui_style::LayoutRect;
 pub use krui_ui_types::{
     compute_object_fit_placement, decode_svg_data_uri, is_remote_url, AbortToken, AssetLoader,
     DecodedImage, ExternalTextureId, ImageId, ImageSource, SvgColor, SvgVectorOp,
     SvgVectorTemplate, TaskSpawner, Timestamp,
 };
-pub use scene::{
-    ActiveBackendKind, BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasContext2D,
-    CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
-    CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign, DrawPrimitive,
-    ExtensibleEvent, FrameDamageOutput, FrameRenderStats, GpuResourceLimits, MemoryBudgetProfile,
-    PaintScene, PathSegment, RenderBackendPreference, ResolvedClipPath, ResolvedConicGradient,
-    ResolvedMemoryBudget, ResolvedRadialGradient, SceneBuildPerfStats, SceneBuildPhaseTimings,
-    ScrollShiftHint, Size,
-};
-pub use scene_snapshot::{DynamicSlotBuffer, DynamicSlotOverride, PaintScenePool};
 pub use view_tree::{
     caret_rect, create_router, key_name_for_keydown, next_spatial_focus, prevent_default_key,
     prevent_default_wheel, route_key, route_key_with_repeat, use_navigator, utf16_to_utf8_offset,

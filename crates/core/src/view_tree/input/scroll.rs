@@ -106,7 +106,9 @@ pub(crate) fn compute_textarea_max_scroll_y(inner: &mut ViewTreeInner, nid: Node
             n.world_rect,
             Rc::clone(&n.style),
             n.text.clone(),
-            n.cached_text_layout.as_ref().map(|s| s.measured_height),
+            n.cached_text_layout
+                .as_ref()
+                .map(|s| s.shaped.measured_height),
         )
     }) else {
         return 0.0;

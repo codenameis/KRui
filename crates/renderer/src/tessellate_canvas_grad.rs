@@ -3,7 +3,7 @@
 use crate::tessellate_aa::AA_TOLERANCE_PHYS_PX;
 use crate::tessellate_vertex::{apply_opacity, build_custom_lyon_path, to_ndc, GpuVertex};
 use crate::ATLAS_SIZE;
-use krui_core::{CanvasFillRule, CanvasGradient, PathSegment};
+use krui_scene::{CanvasFillRule, CanvasGradient, PathSegment};
 use krui_style::Affine2;
 use lyon_tessellation::{
     BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, VertexBuffers,

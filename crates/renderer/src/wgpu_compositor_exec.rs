@@ -39,7 +39,7 @@ pub(crate) fn submit_recorded_segment_with_pending_scroll(
     target: SubmitTarget<'_>,
     use_swapchain_scene: bool,
     phase: SegmentSubmitPhase,
-    pending_scroll: Option<(&wgpu::Texture, &[krui_core::ScrollShiftHint])>,
+    pending_scroll: Option<(&wgpu::Texture, &[krui_scene::ScrollShiftHint])>,
 ) {
     let is_final_segment = phase == SegmentSubmitPhase::Final;
     let SubmitTarget {

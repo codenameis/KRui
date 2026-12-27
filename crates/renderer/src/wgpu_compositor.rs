@@ -8,7 +8,7 @@ use crate::wgpu_frame_resources::{
     RootLoadOp, WgpuFrameResources, MAX_LAYER_POOL_DEPTH,
 };
 use crate::wgpu_pipeline::create_sampleable_target;
-use krui_core::{DrawPrimitive, FrameRenderStats, GpuResourceLimits, PaintScene};
+use krui_scene::{DrawPrimitive, FrameRenderStats, GpuResourceLimits, PaintScene};
 
 /// Target surface descriptor passed to [`WgpuFrameResources::composite_scene`].
 pub struct CompositeTarget<'a> {
@@ -283,8 +283,8 @@ fn ensure_swapchain_scene(
 #[cfg(test)]
 mod tests {
     use super::scene_has_translucent_stacked_gradient;
-    use krui_core::{DrawPrimitive, ResolvedRadialGradient};
-    use krui_layout::LayoutRect;
+    use krui_scene::{DrawPrimitive, ResolvedRadialGradient};
+    use krui_style::LayoutRect;
     use krui_style::{Affine2, Color, GradientStopsRef, LinearGradient};
 
     fn make_box(opacity: f32, radial: bool) -> DrawPrimitive {

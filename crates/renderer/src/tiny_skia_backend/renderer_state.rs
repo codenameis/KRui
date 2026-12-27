@@ -6,7 +6,7 @@ use super::tiny_skia_glyphs::SkiaGlyphCache;
 use super::tiny_skia_images::SkiaImageCache;
 use super::tiny_skia_layer_bounds::acquire_pooled_layer_pixmap;
 use super::tiny_skia_shadow_cache::ShadowPatchCache;
-use krui_core::GpuResourceLimits;
+use krui_scene::GpuResourceLimits;
 use krui_style::Color;
 
 /// Pure-Rust CPU rasterizer backend built on `tiny-skia` (Section 3.5).

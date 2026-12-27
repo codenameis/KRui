@@ -1,10 +1,10 @@
 //! Scroll-blit (`ScrollShiftHint`) scene overlay, fixed-element, and backdrop safety guards.
 
-use crate::scene::{DrawPrimitive, PaintScene, ScrollShiftHint};
 use crate::view_tree::paint_scene::damage_tracker::primitive_bounds_px;
 use crate::view_tree::paint_scene::slot_patch::ScrollContainerSlot;
 use crate::view_tree::ViewTreeInner;
 use krui_layout::LayoutRect;
+use krui_scene::{DrawPrimitive, PaintScene, ScrollShiftHint};
 use krui_style::{Affine2, DamageRect, DisplayMode};
 
 fn has_active_fixed_node(inner: &ViewTreeInner) -> bool {

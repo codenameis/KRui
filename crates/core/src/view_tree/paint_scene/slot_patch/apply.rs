@@ -4,10 +4,10 @@ use super::reproject::{
     commit_fast_patch_entries, try_prepare_slot_patch, PatchViewportPx, PreparedSlotPatch,
 };
 use super::{ScrollBgFlags, ScrollContainerRecord};
-use crate::scene::PaintScene;
 use crate::view_tree::clip_shape::{ClipState, LocalClipLayer};
 use crate::view_tree::paint::{emit_scrollbar_thumb, NodePaintFrame, ScrollbarThumbSpec};
 use crate::view_tree::ViewTreeInner;
+use krui_scene::PaintScene;
 use krui_style::DamageRect;
 
 pub(crate) struct ScrollSlotCapture {

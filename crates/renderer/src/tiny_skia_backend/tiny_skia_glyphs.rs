@@ -1,9 +1,14 @@
 //! Glyph blitting and premultiplied alpha blending for `TinySkiaRenderer`.
 
-use krui_layout::LayoutRect;
-use krui_style::{Affine2, Color};
-use krui_text::{DecodedGlyphBitmap, RasterizedGlyph};
+use krui_scene::{DecodedGlyphBitmap, DeferredGlyphSource, PositionedGlyph};
+use krui_style::{Affine2, Color, LayoutRect};
 use std::collections::HashMap;
+
+#[derive(Clone, Copy)]
+pub(super) struct GlyphRun<'a> {
+    pub glyphs: &'a [PositionedGlyph],
+    pub source: Option<&'a dyn DeferredGlyphSource>,
+}
 
 pub(super) struct GlyphBlitParams<'a> {
     pub origin_x: f32,
@@ -55,10 +60,15 @@ impl SkiaGlyphCache {
         self.total_bytes = 0;
     }
 
-    fn get_or_insert(&mut self, g: &RasterizedGlyph) -> Option<(&[u8], Option<&[u8]>)> {
+    fn get_or_insert(
+        &mut self,
+        glyph_idx: usize,
+        cache_key: u64,
+        glyph_source: Option<&dyn DeferredGlyphSource>,
+    ) -> Option<(&[u8], Option<&[u8]>)> {
         self.tick = self.tick.wrapping_add(1);
-        if !self.entries.contains_key(&g.cache_key) {
-            let decoded = krui_text::rasterize_deferred_glyph(g)?;
+        if !self.entries.contains_key(&cache_key) {
+            let decoded = glyph_source?.resolve_glyph(glyph_idx, cache_key)?;
             let bytes =
                 decoded.alpha_mask.len() + decoded.color_rgba.as_ref().map_or(0, |b| b.len());
             if bytes > MAX_GLYPH_CACHE_BYTES {
@@ -77,12 +87,12 @@ impl SkiaGlyphCache {
                 }
             }
             self.total_bytes = self.total_bytes.saturating_add(bytes);
-            self.entries.insert(g.cache_key, (self.tick, decoded));
-        } else if let Some((t, _)) = self.entries.get_mut(&g.cache_key) {
+            self.entries.insert(cache_key, (self.tick, decoded));
+        } else if let Some((t, _)) = self.entries.get_mut(&cache_key) {
             *t = self.tick;
         }
         self.entries
-            .get(&g.cache_key)
+            .get(&cache_key)
             .map(|(_, b)| (b.alpha_mask.as_ref(), b.color_rgba.as_deref()))
     }
 }
@@ -91,7 +101,7 @@ pub(super) fn rasterize_glyphs_skia(
     pixmap: &mut tiny_skia::Pixmap,
     glyph_cache: &mut SkiaGlyphCache,
     params: GlyphBlitParams<'_>,
-    glyphs: &[RasterizedGlyph],
+    run: GlyphRun<'_>,
 ) {
     let (pw, ph) = (pixmap.width() as i32, pixmap.height() as i32);
     let bounds = compute_clip_pixel_bounds(pw, ph, params.clip, params.scale);
@@ -106,20 +116,10 @@ pub(super) fn rasterize_glyphs_skia(
     }
     let pixels = pixmap.data_mut();
     if params.transform.is_pure_translation() {
-        blit_translated_glyphs(pixels, pw, clip_box, glyph_cache, &params, glyphs);
+        blit_translated_glyphs(pixels, pw, clip_box, glyph_cache, &params, run);
     } else {
-        blit_affine_glyphs(pixels, pw, clip_box, glyph_cache, &params, glyphs);
+        blit_affine_glyphs(pixels, pw, clip_box, glyph_cache, &params, run);
     }
-}
-
-fn resolve_glyph_pixels<'a>(
-    g: &'a RasterizedGlyph,
-    glyph_cache: &'a mut SkiaGlyphCache,
-) -> Option<(&'a [u8], Option<&'a [u8]>)> {
-    if !g.alpha_mask.is_empty() || g.color_rgba.is_some() {
-        return Some((g.alpha_mask.as_ref(), g.color_rgba.as_deref()));
-    }
-    glyph_cache.get_or_insert(g)
 }
 
 fn sample_glyph_pixel(
@@ -175,7 +175,7 @@ fn blit_translated_glyphs(
     clip_box: ClipPixelBounds,
     glyph_cache: &mut SkiaGlyphCache,
     params: &GlyphBlitParams<'_>,
-    glyphs: &[RasterizedGlyph],
+    run: GlyphRun<'_>,
 ) {
     let ClipPixelBounds {
         x0: clip_x0,
@@ -183,7 +183,7 @@ fn blit_translated_glyphs(
         x1: clip_x1,
         y1: clip_y1,
     } = clip_box;
-    for g in glyphs {
+    for (glyph_idx, g) in run.glyphs.iter().enumerate() {
         if g.width == 0 || g.height == 0 {
             continue;
         }
@@ -201,7 +201,8 @@ fn blit_translated_glyphs(
         if row_start >= row_end || col_start >= col_end {
             continue;
         }
-        let Some((alpha, rgba)) = resolve_glyph_pixels(g, glyph_cache) else {
+        let Some((alpha, rgba)) = glyph_cache.get_or_insert(glyph_idx, g.cache_key, run.source)
+        else {
             continue;
         };
         for row in row_start..row_end {
@@ -233,7 +234,7 @@ fn blit_affine_glyphs(
     clip_box: ClipPixelBounds,
     glyph_cache: &mut SkiaGlyphCache,
     params: &GlyphBlitParams<'_>,
-    glyphs: &[RasterizedGlyph],
+    run: GlyphRun<'_>,
 ) {
     let ClipPixelBounds {
         x0: clip_x0,
@@ -245,7 +246,7 @@ fn blit_affine_glyphs(
     let Some(inv) = eff_tx.inverse() else {
         return;
     };
-    for g in glyphs {
+    for (glyph_idx, g) in run.glyphs.iter().enumerate() {
         if g.width == 0 || g.height == 0 {
             continue;
         }
@@ -271,7 +272,8 @@ fn blit_affine_glyphs(
         if min_x >= max_x || min_y >= max_y {
             continue;
         }
-        let Some((alpha, rgba)) = resolve_glyph_pixels(g, glyph_cache) else {
+        let Some((alpha, rgba)) = glyph_cache.get_or_insert(glyph_idx, g.cache_key, run.source)
+        else {
             continue;
         };
 

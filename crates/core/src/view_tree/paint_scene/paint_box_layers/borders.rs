@@ -1,11 +1,11 @@
 //! Base box, outer/inset shadows, outline ring, and scrollbar thumb primitive emission.
 
 use super::has_non_uniform_per_side_border;
-use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::paint::{push_flat_box, FlatBoxSpec, NodePaintFrame};
 use crate::view_tree::scroll::{compute_scrollbar_geometry, SCROLLBAR_THUMB_OPACITY_FACTOR};
 use krui_layout::LayoutRect;
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::{Affine2, Color};
 
 pub(super) fn emit_outline_layer(f: &NodePaintFrame, corners: [f32; 4], scene: &mut PaintScene) {

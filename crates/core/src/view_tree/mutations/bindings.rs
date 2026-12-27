@@ -2,7 +2,6 @@
 
 mod slot_binds;
 
-use crate::scene::{CanvasDraw, CanvasRedrawMode};
 use crate::view_tree::focus_transition::apply_disabled_state_change;
 use crate::view_tree::grapheme::{
     map_char_idx_across_text_update, sanitize_multiline_text, sanitize_single_line_text,
@@ -11,6 +10,7 @@ use crate::view_tree::node::{ClickTarget, InputTarget};
 use crate::view_tree::style_bridge::content_box::sync_node_text_context;
 use crate::view_tree::{A11yId, ClickBinding, NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
+use krui_scene::{CanvasDraw, CanvasRedrawMode};
 use krui_signals::Effect;
 use krui_style::sanitize_untrusted_text;
 use std::rc::Rc;

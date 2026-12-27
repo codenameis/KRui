@@ -164,9 +164,12 @@ impl DomStore {
             let target = self.max_cached_text_layouts.saturating_sub(1);
             self.evict_cached_text_layouts_to(target, Some(id.index as usize));
         }
+        let cached = std::sync::Arc::new(
+            crate::view_tree::node::CachedNodeTextLayout::from_shaped(shaped),
+        );
         let inserted_new = if let Some(node) = self.node_mut(id) {
             let was_none = node.cached_text_layout.is_none();
-            node.cached_text_layout = Some(shaped);
+            node.cached_text_layout = Some(cached);
             node.last_shaped_key = shaped_key;
             node.set_text_dirty(false);
             node.set_text_cache_recent(true);
