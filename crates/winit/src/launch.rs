@@ -37,7 +37,10 @@ pub fn run_headless_session<H: WindowEventHooks>(
     let total = frames.max(1);
     for _ in 0..total {
         let rs = session.reactive_session.clone();
-        let _ = rs.enter(|| hooks.on_turn_flush(session));
+        let _ = rs.enter(|| {
+            let _polled = krui_signals::poll_async_tasks();
+            hooks.on_turn_flush(session)
+        });
         let _ = session.step_frame(1.0 / 120.0);
     }
 }
@@ -65,7 +68,10 @@ pub fn run_app_window_with_options<H: WindowEventHooks>(
         krui_signals::set_ui_waker(Some(Arc::new(WinitProxyUiWaker::new(proxy.clone()))));
     });
     let rs = session.reactive_session.clone();
-    let _ = rs.enter(|| hooks.on_turn_flush(&mut session));
+    let _ = rs.enter(|| {
+        let _polled = krui_signals::poll_async_tasks();
+        hooks.on_turn_flush(&mut session)
+    });
     let now = Instant::now();
     let start_hidden = options.start_hidden;
     let mut host = StandardWindowHost {

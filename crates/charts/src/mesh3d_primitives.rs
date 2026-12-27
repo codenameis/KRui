@@ -1,7 +1,7 @@
 //! Zero-allocation 3D GPU primitive builders for chamfered `Bar3d` columns and subdivided `Scatter3d` icospheres.
 
 use crate::chart3d_model::{Bar3dData, Scatter3dData};
-use crate::mesh3d::geometry::{
+use crate::mesh3d_geometry::{
     emit_floor_shadow_verts, push_quad_indices, push_quad_verts, push_vert, Chart3dMeshScratch,
     FloorShadowQuad, MeshBuildFlags,
 };

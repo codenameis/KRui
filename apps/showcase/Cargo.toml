@@ -23,19 +23,18 @@ required-features = ["web-dom"]
 
 [features]
 default = ["desktop"]
-desktop = ["ui/desktop", "dep:tokio"]
+desktop = ["ui/desktop"]
 web-dom = ["ui/web-dom", "dep:krui-web"]
 web-gpu-3d = ["web-dom"]
 
 [dependencies]
-tokio = { workspace = true, optional = true }
 ui = { path = "../../crates/ui", default-features = false }
 krui-web = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Document", "Element", "Performance", "Window", "console"] }
+web-sys = { version = "0.3", features = ["Document", "Element", "Window", "console"] }
 
 [lints]
 workspace = true

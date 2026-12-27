@@ -1,12 +1,13 @@
 //! Ownership `Scope` handle, `untracked`, and `batch` combinators for `krui-signals`.
 
-use crate::arena::{ScopeId, ScopeStackEntry};
-use crate::runtime::{
-    drain_deferred_drops_only, is_scope_paused, set_scope_paused, BatchDepthGuard, ScopeStackGuard,
-    UntrackedGuard, RUNTIME,
+use super::api::{is_scope_paused, register_scope_cleanup, set_scope_paused};
+use super::propagation::{BatchDepthGuard, ScopeStackGuard, UntrackedGuard};
+use super::session_hub::{
+    active_session, drain_deferred_drops_only, flush_deferred_scope_disposals,
+    flush_session_disposals, is_scope_alive_raw, ReactiveSession, RUNTIME,
 };
+use crate::arena::{ScopeId, ScopeStackEntry, ScopedAsyncPoller};
 use std::cell::RefCell;
-use std::future::Future;
 use std::marker::PhantomData;
 
 /// Returns the currently active `ScopeId`.
@@ -16,16 +17,7 @@ pub fn current_scope_id() -> ScopeId {
 
 /// Returns `true` if `scope_id` has not been disposed.
 pub fn is_scope_alive(scope_id: ScopeId) -> bool {
-    if scope_id == ScopeId::ROOT {
-        return true;
-    }
-    let Some(sess) = super::session_hub::session_for_generation(scope_id.generation) else {
-        return false;
-    };
-    sess.inner
-        .runtime
-        .try_borrow()
-        .is_ok_and(|rt| rt.is_scope_alive(scope_id))
+    is_scope_alive_raw(scope_id)
 }
 
 /// Ownership scope for reactive `Signal`s, `Computed`s, `Effect`s, and `FrameClock` drivers.
@@ -117,35 +109,11 @@ impl Scope {
     /// Registers a one-shot cleanup callback executed automatically when this `Scope` disposes.
     pub fn on_cleanup(self, cb: impl FnOnce() + 'static) {
         let cell = RefCell::new(Some(Box::new(cb) as Box<dyn FnOnce()>));
-        crate::runtime::register_scope_cleanup(self.id, None, move || {
+        register_scope_cleanup(self.id, None, move || {
             if let Some(f) = cell.borrow_mut().take() {
                 f();
             }
         });
-    }
-
-    /// Creates a reactive asynchronous [`Resource<T>`](crate::Resource) owned by this `Scope`.
-    pub fn resource<S, T, Fut>(
-        self,
-        source: impl Fn() -> S + 'static,
-        fetcher: impl Fn(S) -> Fut + 'static,
-    ) -> crate::Resource<T>
-    where
-        S: PartialEq + Clone + 'static,
-        T: 'static,
-        Fut: Future<Output = T> + 'static,
-    {
-        self.run(|| crate::Resource::new(source, fetcher))
-    }
-
-    /// Provides a shared service value `T` inside this `Scope`.
-    pub fn provide_shared<T: Clone + 'static>(self, value: T) {
-        self.run(|| crate::provide_shared(value));
-    }
-
-    /// Looks up a shared service value `T` from this `Scope` or its ancestors.
-    pub fn use_shared<T: Clone + 'static>(self) -> Option<T> {
-        self.run(crate::use_shared::<T>)
     }
 
     /// Disposes all child scopes, `Effect`s, `Signal`s/`Computed`s, and `FrameClock` drivers
@@ -167,7 +135,7 @@ impl Scope {
             }
             if disposed_now {
                 drain_deferred_drops_only();
-                super::session_hub::flush_session_disposals(&sess);
+                flush_session_disposals(&sess);
             }
         });
     }
@@ -207,4 +175,100 @@ pub fn batch<R>(f: impl FnOnce() -> R) -> R {
         flush_on_zero: true,
     };
     f()
+}
+
+impl ReactiveSession {
+    /// Drains pending UI tasks and polls all registered async pollers belonging to this session.
+    pub fn poll_async_tasks(&self) -> bool {
+        self.enter(poll_active_session_tasks)
+    }
+
+    pub(crate) fn drain_ui_tasks(&self) -> bool {
+        let limit = self.inner.waker_state.task_len();
+        if limit == 0 {
+            return false;
+        }
+        let mut ran = false;
+        batch(|| {
+            for _ in 0..limit {
+                let Some(task) = self.inner.waker_state.pop_task() else {
+                    break;
+                };
+                ran = true;
+                task();
+            }
+        });
+        ran
+    }
+}
+
+pub(crate) fn poll_active_session_tasks() -> bool {
+    let sess = active_session();
+    let mut any_active = sess.drain_ui_tasks();
+    let taken = {
+        let mut list = std::mem::take(&mut *sess.inner.async_pollers.borrow_mut());
+        list.retain(|entry| is_scope_alive(entry.scope_id));
+        list
+    };
+
+    let start_epoch = sess.inner.reset_epoch.get();
+    struct PollerRestoreGuard<'a> {
+        sess: &'a ReactiveSession,
+        start_epoch: u64,
+        remaining: std::vec::IntoIter<ScopedAsyncPoller>,
+        survivors: Vec<ScopedAsyncPoller>,
+    }
+    impl Drop for PollerRestoreGuard<'_> {
+        fn drop(&mut self) {
+            if self.sess.inner.reset_epoch.get() != self.start_epoch {
+                return;
+            }
+            if let Ok(mut list) = self.sess.inner.async_pollers.try_borrow_mut() {
+                let newly_registered = std::mem::take(&mut *list);
+                self.survivors.extend(
+                    self.remaining
+                        .by_ref()
+                        .filter(|entry| is_scope_alive(entry.scope_id)),
+                );
+                self.survivors.extend(
+                    newly_registered
+                        .into_iter()
+                        .filter(|entry| is_scope_alive(entry.scope_id)),
+                );
+                *list = std::mem::take(&mut self.survivors);
+            }
+        }
+    }
+
+    let cap = taken.len();
+    let mut guard = PollerRestoreGuard {
+        sess: &sess,
+        start_epoch,
+        remaining: taken.into_iter(),
+        survivors: Vec::with_capacity(cap),
+    };
+    loop {
+        if sess.inner.reset_epoch.get() != start_epoch {
+            break;
+        }
+        let Some(entry) = guard.remaining.next() else {
+            break;
+        };
+        if !is_scope_alive(entry.scope_id) {
+            continue;
+        }
+        let (keep, active) = Scope::from_id(entry.scope_id).run(&entry.poll);
+        if sess.inner.reset_epoch.get() != start_epoch {
+            break;
+        }
+        if active {
+            any_active = true;
+        }
+        if keep && is_scope_alive(entry.scope_id) {
+            guard.survivors.push(entry);
+        }
+    }
+    drop(guard);
+    flush_deferred_scope_disposals();
+    any_active
 }

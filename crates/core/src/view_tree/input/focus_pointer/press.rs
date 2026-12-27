@@ -4,16 +4,21 @@ use super::{notify_pressed_pair, take_pointer_up_callback, PointerCallback};
 use crate::view_tree::controls::{apply_slider_pointer_at, ControlActivationCallbacks};
 use crate::view_tree::events::activate_control_on_pointer_release;
 use crate::view_tree::focus_transition::{transition_focus, FocusTransitionCallbacks};
+use crate::view_tree::form_submit::invoke_post_activation_actions;
 use crate::view_tree::hit_test::{
-    effective_node_world_matrix_and_rect, hit_test_hover_node, hit_test_interactive_node,
-    node_contains_screen_point,
+    hit_test_hover_node, hit_test_interactive_node, node_contains_screen_point,
 };
 use crate::view_tree::key_routing::Mods;
-use crate::view_tree::media_nodes::invoke_post_activation_actions;
-use crate::view_tree::paint_text_decorations::apply_text_selection_drag;
-use crate::view_tree::pointer_capture::{run_pointer_down, SelectionGranularity};
+use crate::view_tree::pointer_capture::run_pointer_down;
 use crate::view_tree::scroll::apply_scrollbar_pointer_drag;
 use crate::view_tree::select_popup::hit_select_popup_row;
+use crate::view_tree::style_bridge::semantic_visibility::{
+    is_node_a11y_visible, is_node_within_active_modal,
+};
+use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_rect;
+use crate::view_tree::text_selection_granularity::{
+    apply_text_selection_drag, SelectionGranularity,
+};
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_signals::batch;
@@ -41,7 +46,7 @@ fn resolve_pointer_up_inner(
     let pressed = inner.interaction.take_pressed_node();
     notify_pressed_pair(inner, pressed, None);
     if let Some(nid) = inner.interaction.take_selecting_node() {
-        if let Some(ed) = inner.dom.text_edit_mut(nid) {
+        if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid) {
             if ed.selection_anchor_char_idx == Some(ed.cursor_char_idx) {
                 ed.selection_anchor_char_idx = None;
             }
@@ -58,9 +63,7 @@ fn resolve_pointer_up_inner(
         .then(|| hit_test_hover_node(inner, x, y))
         .flatten();
     if crate::view_tree::pointer_capture::set_hovered_node_and_notify(inner, hover_hit) {
-        if inner.dirty.tooltip_drawn_last_frame()
-            || crate::view_tree::tooltip_paint::has_active_hover_tooltip_target(inner)
-        {
+        if inner.dirty.tooltip_drawn_last_frame() || super::has_active_hover_tooltip_target(inner) {
             inner.mark_dirty();
         } else {
             inner.mark_restyle_pending();
@@ -200,7 +203,7 @@ impl ViewTree {
             .interaction
             .set_selection_granularity(SelectionGranularity::Char);
         if let Some(nid) = inner.interaction.take_selecting_node() {
-            if let Some(ed) = inner.dom.text_edit_mut(nid) {
+            if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid) {
                 if ed.selection_anchor_char_idx == Some(ed.cursor_char_idx) {
                     ed.selection_anchor_char_idx = None;
                 }
@@ -233,8 +236,8 @@ pub(crate) fn set_focus_to_node_inner(
     let has_focus_listener = inner
         .listeners(node_id)
         .is_some_and(|l| l.on_focus.is_some() || l.on_blur.is_some());
-    let can_focus = crate::view_tree::a11y::is_node_a11y_visible(inner, node_id)
-        && crate::view_tree::controls::semantics::is_node_within_active_modal(inner, node_id)
+    let can_focus = is_node_a11y_visible(inner, node_id)
+        && is_node_within_active_modal(inner, node_id)
         && inner
             .node(node_id)
             .is_some_and(|n| !n.is_disabled() && (n.role.is_focusable() || has_focus_listener));

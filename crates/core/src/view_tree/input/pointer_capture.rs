@@ -17,21 +17,6 @@ use krui_style::DisplayMode;
 const MULTI_CLICK_MAX_MS: u64 = 500;
 const MULTI_CLICK_MAX_DIST_PX: f32 = 4.0;
 
-/// Selection expansion mode recorded on pointer-down (single / double / triple click).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum SelectionGranularity {
-    #[default]
-    Char,
-    Word {
-        anchor_start: usize,
-        anchor_end: usize,
-    },
-    Line {
-        anchor_start: usize,
-        anchor_end: usize,
-    },
-}
-
 /// Platform-agnostic click cadence tracker for double- and triple-click selection.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct MultiClickTracker {
@@ -119,7 +104,7 @@ impl ViewTreeInner {
     }
 
     pub(crate) fn clear_selection_on_node(&mut self, id: NodeId) -> bool {
-        if let Some(ed) = self.dom.text_edit_mut(id) {
+        if let Some(ed) = self.dom.sparse_mut().text_edits.get_mut(&id) {
             if ed.selection_anchor_char_idx.take().is_some() {
                 self.mark_node_paint_only_dirty(id);
                 return true;
@@ -130,7 +115,7 @@ impl ViewTreeInner {
 
     pub(crate) fn clear_other_text_selections(&mut self, keep: Option<NodeId>) -> bool {
         let mut changed = false;
-        for (&id, ed) in self.dom.text_edits_iter_mut() {
+        for (&id, ed) in self.dom.sparse_mut().text_edits.iter_mut() {
             if Some(id) != keep && ed.selection_anchor_char_idx.take().is_some() {
                 changed = true;
             }
@@ -242,7 +227,8 @@ impl ViewTreeInner {
 
     pub(crate) fn resolve_tab_target_from_anchor(&self, shift: bool) -> Option<NodeId> {
         let anchor = self.interaction.tab_anchor_node()?;
-        let allowed_order = crate::view_tree::focus_pointer::collect_enabled_focusable_order(self);
+        let allowed_order =
+            crate::view_tree::focus_transition::collect_enabled_focusable_order(self);
         if allowed_order.is_empty() {
             return None;
         }

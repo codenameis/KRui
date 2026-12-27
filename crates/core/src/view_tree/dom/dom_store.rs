@@ -2,18 +2,20 @@
 //! root/top-layer registries, and node lifecycle state for `ViewTreeInner`.
 
 mod cache_compact;
+pub(crate) mod components;
 mod sparse;
-mod sparse_ops;
 
+pub(crate) use self::components::PseudoKind;
 pub(crate) use self::sparse::{
-    attach_compiled_node_to_parent, init_sparse_for_compiled_node, CompiledNodeSparseInit,
-    EventListeners, SparseComponents,
+    init_sparse_for_compiled_node, CompiledNodeSparseInit, EventListeners, SparseComponents,
 };
 use super::node::ElementNode;
-use crate::view_tree::NodeId;
+use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_css_engine::CssNodeId;
 use krui_signals::{Effect, Scope};
-use krui_style::PositionMode;
+use krui_style::{AnimationListRef, PositionMode, StyledTextSpan};
+use std::rc::Rc;
+use std::sync::Arc;
 
 const INITIAL_NODE_SLOT_CAPACITY: usize = 64;
 
@@ -112,7 +114,7 @@ impl DomStore {
     }
 
     #[inline]
-    pub(super) fn sparse_mut(&mut self) -> &mut SparseComponents {
+    pub(crate) fn sparse_mut(&mut self) -> &mut SparseComponents {
         &mut self.sparse
     }
 
@@ -317,7 +319,7 @@ impl DomStore {
         anchor_id: NodeId,
         flat_nodes: Vec<NodeId>,
     ) {
-        super::control_flow::remove_flattened_nodes(&mut self.roots, &flat_nodes);
+        remove_flattened_nodes(&mut self.roots, &flat_nodes);
         let pos = self
             .roots
             .iter()
@@ -392,5 +394,83 @@ impl DomStore {
     #[inline]
     pub(crate) fn in_mount_batch(&self) -> bool {
         self.mount_batch_depth > 0
+    }
+
+    #[inline]
+    pub(crate) fn set_rich_spans(&mut self, id: NodeId, spans: Option<Arc<[StyledTextSpan]>>) {
+        match spans {
+            Some(s) => {
+                self.sparse.rich_spans.insert(id, s);
+            }
+            None => {
+                self.sparse.rich_spans.remove(&id);
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn sync_last_target_style(&mut self, id: NodeId) {
+        let keep = self.node(id).and_then(|n| {
+            let needs = n.style.paint.transition.is_active()
+                || n.animate_flip()
+                || self.sparse.active_transitions.contains_key(&id)
+                || self.sparse.active_layout_transitions.contains_key(&id);
+            needs.then(|| Rc::clone(&n.style))
+        });
+        match keep {
+            Some(rc) => {
+                self.sparse.last_target_styles.insert(id, rc);
+            }
+            None => {
+                self.sparse.last_target_styles.remove(&id);
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set_last_cascaded_animations(&mut self, id: NodeId, anims: AnimationListRef) {
+        if anims.is_empty() {
+            self.sparse.last_cascaded_animations.remove(&id);
+        } else {
+            self.sparse.last_cascaded_animations.insert(id, anims);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn clear_transitions(&mut self) {
+        self.sparse.clear_transitions();
+        for node in &mut self.nodes {
+            if node.alive() {
+                node.set_style_initialized(false);
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn add_active_hover_pointer_node(&mut self, id: NodeId) {
+        if !self.sparse.active_hover_pointer_nodes.contains(&id) {
+            self.sparse.active_hover_pointer_nodes.push(id);
+        }
+    }
+}
+
+pub(crate) fn remove_flattened_nodes(children: &mut Vec<NodeId>, flat_nodes: &[NodeId]) {
+    if flat_nodes.len() > 16 {
+        let remove_set: std::collections::HashSet<NodeId> = flat_nodes.iter().copied().collect();
+        children.retain(|cid| !remove_set.contains(cid));
+    } else {
+        children.retain(|cid| !flat_nodes.contains(cid));
+    }
+}
+
+impl ViewTreeInner {
+    pub(crate) fn sync_node_stacking_counters_inner(&mut self, id: NodeId) {
+        let delta = self.dom.sync_node_stacking_flags(id);
+        self.dirty.apply_stacking_delta(delta);
+    }
+
+    pub(crate) fn dec_stacking_counters_before_unmount(&mut self, idx: usize) {
+        let delta = self.dom.clear_unmounted_stacking_flags(idx);
+        self.dirty.apply_stacking_delta(delta);
     }
 }

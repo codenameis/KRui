@@ -1,5 +1,5 @@
-//! Shared `.htmlx` + `Widget`/`View` showcase components and pure-CSS benchmark services
-//! used by both desktop (`krui-showcase`) and WebAssembly (`krui-showcase-wasm`) entrypoints.
+//! Shared `.htmlx` + `Widget`/`View` showcase components used by both desktop (`krui-showcase`)
+//! and WebAssembly (`krui-showcase-wasm`) entrypoints.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -15,10 +15,8 @@
     )
 )]
 
-pub mod stress_bench;
 pub mod ui;
 
-use crate::stress_bench::{LocalStressBenchService, StressBenchService};
 use crate::ui::pages::main_page::{ControlItem, ItemService};
 use ::ui::{Async, Provide, Use};
 use std::sync::{
@@ -63,7 +61,6 @@ impl ItemService for RemoteItemService {
 /// Root dependency-injection context shared across desktop and WebAssembly showcase hosts.
 pub struct ShowcaseApp {
     items: Use<dyn ItemService>,
-    stress: Use<dyn StressBenchService>,
 }
 
 impl ShowcaseApp {
@@ -72,7 +69,6 @@ impl ShowcaseApp {
     pub fn new() -> Self {
         Self {
             items: Use::from_arc(Arc::new(RemoteItemService::new())),
-            stress: Use::from_arc(Arc::new(LocalStressBenchService)),
         }
     }
 }
@@ -86,11 +82,5 @@ impl Default for ShowcaseApp {
 impl Provide<dyn ItemService> for ShowcaseApp {
     fn provide(&self) -> Use<dyn ItemService> {
         self.items.clone()
-    }
-}
-
-impl Provide<dyn StressBenchService> for ShowcaseApp {
-    fn provide(&self) -> Use<dyn StressBenchService> {
-        self.stress.clone()
     }
 }

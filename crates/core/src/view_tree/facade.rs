@@ -1,9 +1,9 @@
 //! `ViewTree` queries, hotspot visibility, compiled node allocation, and focus/root setters.
 
-use super::dom::dom_store::{
-    attach_compiled_node_to_parent, init_sparse_for_compiled_node, CompiledNodeSparseInit,
-};
-use super::node::{resolve_tag_semantic_role, sync_node_text_context, ElementNode};
+use super::dom::dom_store::{init_sparse_for_compiled_node, CompiledNodeSparseInit};
+use super::node::{resolve_tag_semantic_role, ElementNode};
+use super::style_bridge::content_box::sync_node_text_context;
+use super::style_bridge::sync::attach_compiled_node_to_parent;
 use super::{
     focus_pointer, node, semantics, A11yId, ElementAttrs, ElementRoleFlags, InputKind, NodeId,
     ViewTree,
@@ -102,7 +102,7 @@ impl ViewTree {
             anc = parent.parent;
         }
         let (world_affine, eff_rect, clip_bounds) =
-            crate::view_tree::input::hit_test::effective_node_world_matrix_rect_and_clip(
+            crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_rect_and_clip(
                 &inner, node_id,
             );
         if !eff_rect.width.is_finite()
@@ -112,8 +112,7 @@ impl ViewTree {
         {
             return None;
         }
-        let mut rect =
-            crate::view_tree::input::hit_test::transform_rect_aabb(world_affine, eff_rect);
+        let mut rect = crate::view_tree::clip_shape::transform_rect_aabb(world_affine, eff_rect);
         if !rect.width.is_finite()
             || !rect.height.is_finite()
             || rect.width <= 0.0
@@ -181,7 +180,7 @@ impl ViewTree {
             })
         });
         if let Some(label) = aria_label {
-            inner.dom.set_aria_label(node_id, label);
+            inner.dom.sparse_mut().aria_labels.insert(node_id, label);
         }
         if role.is_focusable() {
             inner

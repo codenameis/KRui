@@ -1,12 +1,30 @@
 //! Render-pass item encoding, aux bind-group resolution, scissor clamping, and premultiplied clear.
 
-use super::{DrawPassCtx, PassBufferSizes};
 use crate::gpu_context::GpuContext;
 use crate::lean_instance::LeanQuadInstance;
 use crate::sdf_instance::SdfQuadInstance;
-use crate::tessellate::GpuVertex;
-use crate::wgpu_compositor::frame_resources::{AuxBinding, PassDrawItem, WgpuFrameResources};
+use crate::tessellate_vertex::GpuVertex;
+use crate::wgpu_frame_resources::{clamp_scissor, AuxBinding, PassDrawItem, WgpuFrameResources};
+use crate::wgpu_pipeline::FormatPipelines;
 use krui_style::Color;
+
+pub(super) struct DrawPassCtx<'a> {
+    pub(super) pipes: &'a FormatPipelines,
+    pub(super) atlas_bg: &'a wgpu::BindGroup,
+    pub(super) view: &'a wgpu::TextureView,
+    pub(super) load_clear: Option<Color>,
+    pub(super) target_is_srgb: bool,
+    pub(super) vp_size: (u32, u32),
+    pub(super) pass_scissor: Option<[u32; 4]>,
+}
+
+#[derive(Clone, Copy)]
+struct PassBufferSizes {
+    lean_bytes: u64,
+    sdf_bytes: u64,
+    v_bytes: u64,
+    i_bytes: u64,
+}
 
 pub(super) fn encode_draw_pass(
     encoder: &mut wgpu::CommandEncoder,
@@ -140,16 +158,6 @@ pub(super) fn resolve_aux_bg<'a>(
         AuxBinding::Layer(idx) => &res.layer_pool.layers[idx].aux_bg,
         AuxBinding::Custom(idx) => &res.segment.aux_bind_groups[idx],
     }
-}
-
-pub(crate) fn clamp_scissor(scissor: Option<[u32; 4]>, vw: u32, vh: u32) -> Option<[u32; 4]> {
-    let [sx, sy, sw, sh] = scissor.unwrap_or([0, 0, vw, vh]);
-    if vw == 0 || vh == 0 || sx >= vw || sy >= vh || sw == 0 || sh == 0 {
-        return None;
-    }
-    let w = sw.min(vw - sx);
-    let h = sh.min(vh - sy);
-    (w > 0 && h > 0).then_some([sx, sy, w, h])
 }
 
 fn intersect_scissors(a: [u32; 4], b: [u32; 4]) -> Option<[u32; 4]> {

@@ -1,11 +1,10 @@
 //! Draw primitives, scene container, backend policies, damage metadata, and path checks.
 
 use super::{CanvasCommand, ResolvedClipPath, ResolvedConicGradient, ResolvedRadialGradient};
-use crate::media::ImageSource;
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color};
 use krui_text::RasterizedGlyph;
-use std::path::{Path, PathBuf};
+use krui_ui_types::ImageSource;
 
 /// A draw item in a frame's `PaintScene`, combining layout bounds with compositor-only
 /// `Affine2` transform matrix, `opacity`, and optional ancestor clip rectangle (`overflow: hidden/scroll`).
@@ -177,19 +176,6 @@ pub enum RenderBackendPreference {
     ForceTinySkia,
     /// Explicitly request the CPU fallback rasterizer (`TinySkiaRenderer` + `softbuffer` desktop blitting).
     CpuFallback,
-}
-
-/// Validates and canonicalizes an external file path (from drag-and-drop or clipboard paste)
-/// before any filesystem access is permitted (Section 6).
-pub fn validate_external_file_path(untrusted_path: &Path) -> Result<PathBuf, String> {
-    let path_str = untrusted_path
-        .to_str()
-        .ok_or_else(|| "Rejected non-UTF8 external path".to_string())?;
-    if path_str.contains('\0') {
-        return Err("Rejected external path containing NUL byte".to_string());
-    }
-    std::fs::canonicalize(untrusted_path)
-        .map_err(|e| format!("Failed to canonicalize external path `{path_str}`: {e}"))
 }
 
 /// Safe rectangular region shift hint emitted on clean single-axis integer scroll frames so

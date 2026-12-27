@@ -10,9 +10,9 @@ use geometry::{
 pub(crate) use geometry::{OverlayStack, SelectPopupState};
 
 use crate::view_tree::controls::ControlActivationCallbacks;
-use crate::view_tree::focus_pointer::FocusTransitionCallbacks;
-use crate::view_tree::form_submit::refresh_control_validity_if_needed;
-use crate::view_tree::node::sync_node_text_context;
+use crate::view_tree::focus_transition::FocusTransitionCallbacks;
+use crate::view_tree::style_bridge::content_box::sync_node_text_context;
+use crate::view_tree::style_bridge::semantic_visibility::refresh_control_validity_if_needed;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_layout::LayoutRect;
 mod render;
@@ -82,7 +82,7 @@ pub(crate) fn commit_select_option_index(
             node.text = val.clone();
             node.set_text_dirty(true);
         }
-        if let Some(ed) = inner.dom.text_edit_mut(select_id) {
+        if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&select_id) {
             ed.committed_value_on_focus = val.clone();
         }
         let (icb, ccb) = if changed {

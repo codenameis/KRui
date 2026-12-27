@@ -248,7 +248,7 @@ impl StyleSharingCache {
         let pseudos =
             build_pseudos_from_items(env, atoms, (node_idx, &base), &pseudo_items, interner);
         let vp_mask = take_vp_unit_mask();
-        super::sync_pseudo_paint_fields(&pseudos, &mut base);
+        sync_pseudo_paint_fields(&pseudos, &mut base);
         let computed = interner.intern(base);
         let rules_inline_hash = super::damage::compute_rules_inline_hash(
             rule_keys.iter().map(|&(id, _)| id),
@@ -299,5 +299,25 @@ impl StyleSharingCache {
             vp_mask: hit.vp_mask,
             slot_flags: hit.slot_flags,
         })
+    }
+}
+
+pub(crate) fn sync_pseudo_paint_fields(
+    pseudos: &[Option<Rc<ComputedNodeStyle>>; 5],
+    base: &mut ComputedNodeStyle,
+) {
+    if let Some(ref sel) = pseudos[pseudo_idx(PseudoElementKind::Selection)] {
+        if sel.paint.background_color.a > 0 {
+            base.paint.selection_background = Some(sel.paint.background_color);
+        }
+        if sel.inherited.color.is_some() {
+            base.paint.selection_color = Some(sel.paint.text_color);
+        }
+    }
+    if let Some(ref ph) = pseudos[pseudo_idx(PseudoElementKind::Placeholder)] {
+        if ph.inherited.color.is_some() {
+            base.paint.placeholder_color = Some(ph.paint.text_color);
+        }
+        base.paint.placeholder_opacity = ph.paint.opacity;
     }
 }

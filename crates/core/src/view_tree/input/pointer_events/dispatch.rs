@@ -11,7 +11,7 @@ use crate::view_tree::key_routing::Mods;
 use crate::view_tree::select_popup::try_handle_select_popup_scroll;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_signals::batch;
-use krui_ui_types::events::scope_prevent_default_wheel;
+use krui_ui_types::scope_prevent_default_wheel;
 
 impl ViewTree {
     pub(super) fn dispatch_aux_button_down(

@@ -1,6 +1,5 @@
 //! `<canvas>` 2D command recording, media (`<img>`/`<svg>`) scene emission, and control indicators.
 
-use crate::media::compute_object_fit_placement;
 use crate::scene::{
     CanvasCommand, CanvasContext2D, CanvasDraw, CanvasRedrawMode, DrawPrimitive, PaintScene, Size,
 };
@@ -11,7 +10,8 @@ use crate::view_tree::controls::{
 };
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_layout::LayoutRect;
-use krui_style::{Affine2, BoxShadow, Color, LayoutStyle, PaintStyle};
+use krui_style::{Affine2, Color, LayoutStyle, PaintStyle};
+use krui_ui_types::compute_object_fit_placement;
 use std::sync::Arc;
 
 /// Evaluates dirty or per-frame `<canvas>` callbacks outside `ViewTreeInner`'s `RefCell` borrow
@@ -68,7 +68,7 @@ pub(crate) fn refresh_dirty_canvases(tree: &ViewTree) {
         let cmds: Arc<[CanvasCommand]> = Arc::from(ctx.into_commands());
         let mut inner = tree.inner.borrow_mut();
         if inner.node(nid).is_some() {
-            if let Some(cv) = inner.dom.canvas_mut(nid) {
+            if let Some(cv) = inner.dom.sparse_mut().canvases.get_mut(&nid) {
                 cv.canvas_commands = cmds;
                 cv.canvas_dirty = false;
             }
@@ -185,7 +185,7 @@ fn emit_node_svg_commands(
         fg,
     } = spec;
     let commands = {
-        let Some(media) = inner.dom.media_mut(node_id) else {
+        let Some(media) = inner.dom.sparse_mut().media.get_mut(&node_id) else {
             return;
         };
         let Some(svg) = media.svg_template.as_ref() else {
@@ -217,69 +217,6 @@ fn emit_node_svg_commands(
             opacity: op,
             commands,
         });
-    }
-}
-
-/// Expands `aabb` to enclose all outer CSS `box-shadow` layers on `paint`.
-pub(crate) fn pad_aabb_for_paint_shadows(
-    aabb: LayoutRect,
-    paint: &krui_style::PaintStyle,
-) -> LayoutRect {
-    if paint.shadow_stack.is_empty() {
-        let mut out = pad_aabb_for_box_shadow(aabb, paint.box_shadow);
-        if let Some(sec) = paint.secondary_shadow {
-            let r = pad_aabb_for_box_shadow(aabb, Some(sec));
-            let min_x = out.x.min(r.x);
-            let min_y = out.y.min(r.y);
-            let max_x = (out.x + out.width).max(r.x + r.width);
-            let max_y = (out.y + out.height).max(r.y + r.height);
-            out = LayoutRect {
-                x: min_x,
-                y: min_y,
-                width: (max_x - min_x).max(0.0),
-                height: (max_y - min_y).max(0.0),
-            };
-        }
-        return out;
-    }
-    let (mut min_x, mut min_y) = (aabb.x, aabb.y);
-    let (mut max_x, mut max_y) = (aabb.x + aabb.width, aabb.y + aabb.height);
-    for &sh in paint.shadow_stack.as_slice() {
-        if !sh.inset {
-            let r = pad_aabb_for_box_shadow(aabb, Some(sh));
-            min_x = min_x.min(r.x);
-            min_y = min_y.min(r.y);
-            max_x = max_x.max(r.x + r.width);
-            max_y = max_y.max(r.y + r.height);
-        }
-    }
-    LayoutRect {
-        x: min_x,
-        y: min_y,
-        width: (max_x - min_x).max(0.0),
-        height: (max_y - min_y).max(0.0),
-    }
-}
-
-/// Expands an AABB to enclose any CSS `box_shadow` extent so offscreen-rect boxes whose shadow
-/// enters the clip viewport are not prematurely culled.
-pub(crate) fn pad_aabb_for_box_shadow(aabb: LayoutRect, shadow: Option<BoxShadow>) -> LayoutRect {
-    let Some(s) = shadow else {
-        return aabb;
-    };
-    if s.inset {
-        return aabb;
-    }
-    let blur_and_spread = s.blur_radius.max(0.0) * 2.5 + s.spread_radius.max(0.0);
-    let pad_left = (blur_and_spread - s.offset_x).max(0.0);
-    let pad_right = (blur_and_spread + s.offset_x).max(0.0);
-    let pad_top = (blur_and_spread - s.offset_y).max(0.0);
-    let pad_bottom = (blur_and_spread + s.offset_y).max(0.0);
-    LayoutRect {
-        x: aabb.x - pad_left,
-        y: aabb.y - pad_top,
-        width: aabb.width + pad_left + pad_right,
-        height: aabb.height + pad_top + pad_bottom,
     }
 }
 

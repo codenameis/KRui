@@ -1,11 +1,10 @@
 use super::insert_clean_str_at_cursor;
 use crate::view_tree::grapheme::{
-    push_undo_snapshot, sanitize_multiline_text, sanitize_single_line_text,
+    char_to_byte_idx, delete_active_selection_in_node, next_grapheme_char_idx,
+    prev_grapheme_char_idx, push_undo_snapshot, sanitize_multiline_text, sanitize_single_line_text,
+    snap_char_to_grapheme_boundary,
 };
-use crate::view_tree::node::{
-    char_to_byte_idx, delete_active_selection_in_node, is_node_text_selectable,
-    next_grapheme_char_idx, prev_grapheme_char_idx, snap_char_to_grapheme_boundary,
-};
+use crate::view_tree::node::is_node_text_selectable;
 use crate::view_tree::{NodeId, ViewTree};
 use krui_a11y::SemanticRole;
 use krui_signals::batch;

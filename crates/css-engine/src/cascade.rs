@@ -231,7 +231,7 @@ fn resolve_active_decls_after_all<'a>(
         if reset::is_all_keyword(tr) {
             return Some(tr.to_owned());
         }
-        if context::contains_var_call(tr) {
+        if crate::css_split::contains_var_ascii(tr) {
             return match crate::custom_props::substitute_var_refs(tr, &custom_snapshot) {
                 Some(sub) if reset::is_all_keyword(sub.trim()) => Some(sub.trim().to_owned()),
                 _ => Some("unset".to_owned()),
@@ -265,7 +265,7 @@ fn apply_preserved_direction(
 ) {
     let tr = raw.trim();
     let owned;
-    let val = if context::contains_var_call(tr) {
+    let val = if crate::css_split::contains_var_ascii(tr) {
         let Some(sub) = crate::custom_props::substitute_var_refs(tr, custom_props) else {
             reset::reset_single_property(
                 "direction",

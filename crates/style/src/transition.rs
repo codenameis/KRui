@@ -2,7 +2,7 @@
 
 mod clauses;
 pub use self::clauses::{parse_transition_property_list, TransitionExtraClauses};
-pub use crate::easing::{LinearCurveRef, LinearStop, StepPosition, TransitionCurve};
+use crate::easing::TransitionCurve;
 use crate::transition_layout::LayoutTransitionMask;
 
 /// Bitmask of visual `PaintStyle` properties eligible for zero-relayout transitions.
@@ -331,7 +331,7 @@ use self::parse::{parse_single_transition_clause, property_bit};
 
 #[cfg(test)]
 mod tests {
-    use super::{StepPosition, TransitionCurve};
+    use crate::easing::{StepPosition, TransitionCurve};
 
     #[test]
     fn default_is_w3c_ease_and_steps_linear_work() {

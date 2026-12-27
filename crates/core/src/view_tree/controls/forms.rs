@@ -5,54 +5,49 @@ use crate::view_tree::controls::{
     format_range_value, parse_and_clamp_range_value, select_radio_in_group,
     CHECKABLE_DEFAULT_SIZE_PX, SLIDER_DEFAULT_HEIGHT_PX, SLIDER_DEFAULT_MIN_WIDTH_PX,
 };
-use crate::view_tree::form_submit::ButtonKind;
-use crate::view_tree::node::{sync_node_text_context, ClickTarget, InputTarget};
+use crate::view_tree::style_bridge::content_box::sync_node_text_context;
 use crate::view_tree::{
-    A11yId, InputKind, NodeId, PointerEvent, PointerTarget, ViewTree, ViewTreeInner,
+    A11yId, ClickTarget, InputKind, InputTarget, NodeId, PointerEvent, PointerTarget, ViewTree,
+    ViewTreeInner,
 };
 use krui_a11y::SemanticRole;
 use krui_signals::Effect;
 use krui_style::{Dimension, Edges};
 use std::rc::Rc;
 
-/// Sparse form control metadata (`<select>` options, radio groups, range bounds, validation flags).
-#[derive(Clone)]
-pub(crate) struct ControlData {
-    pub(crate) input_kind: InputKind,
-    pub(crate) title: Option<String>,
-    pub(crate) label_for: Option<String>,
-    pub(crate) control_name: Option<String>,
-    pub(crate) range_bounds: (f32, f32, f32),
-    pub(crate) is_required: bool,
-    pub(crate) button_kind: ButtonKind,
-    pub(crate) select_options: Vec<(String, String, bool)>,
-    pub(crate) selected_option_idx: Option<usize>,
-    pub(crate) initial_text: Option<String>,
-    pub(crate) initial_checked: Option<bool>,
-    pub(crate) on_checked_change: Option<Rc<dyn Fn(bool)>>,
-    pub(crate) on_submit: Option<Rc<dyn Fn()>>,
-    pub(crate) on_reset: Option<Rc<dyn Fn()>>,
+pub(crate) fn clear_ime_on_input_switch(inner: &mut ViewTreeInner, node_id: NodeId) {
+    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&node_id) {
+        ed.ime_state.preedit.clear();
+        ed.ime_state.preedit_cursor = None;
+        ed.ime_state.pending_blur_commit = None;
+    }
+    if inner.interaction.ime_target() == Some(node_id) {
+        inner.interaction.set_ime_target(None);
+    }
 }
 
-impl Default for ControlData {
-    fn default() -> Self {
-        Self {
-            input_kind: InputKind::Text,
-            title: None,
-            label_for: None,
-            control_name: None,
-            range_bounds: (0.0, 100.0, 1.0),
-            is_required: false,
-            button_kind: ButtonKind::Auto,
-            select_options: Vec::new(),
-            selected_option_idx: None,
-            initial_text: None,
-            initial_checked: None,
-            on_checked_change: None,
-            on_submit: None,
-            on_reset: None,
-        }
+pub(crate) fn apply_input_kind_transition(
+    inner: &mut ViewTreeInner,
+    node_id: NodeId,
+    kind: InputKind,
+) {
+    inner.ensure_control(node_id).input_kind = kind;
+    let is_pwd = kind == InputKind::Password;
+    clear_ime_on_input_switch(inner, node_id);
+    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&node_id) {
+        ed.ime_state.enabled = !is_pwd;
     }
+    if let Some(node) = inner.node_mut(node_id) {
+        node.set_secret(is_pwd);
+        node.role = if is_pwd {
+            SemanticRole::PasswordInput
+        } else {
+            SemanticRole::TextInput
+        };
+        node.set_text_dirty(true);
+    }
+    sync_node_text_context(inner, node_id);
+    inner.mark_node_structure_dirty(node_id);
 }
 
 pub(crate) fn sync_checkbox_checked_text(
@@ -81,7 +76,9 @@ pub(crate) fn record_initial_checked(
     checked: bool,
 ) {
     if role == SemanticRole::RadioButton {
-        let peers = crate::view_tree::controls::collect_radio_group_peers(inner, node_id, false);
+        let peers = crate::view_tree::style_bridge::semantic_visibility::collect_radio_group_peers(
+            inner, node_id, false,
+        );
         let has_true = peers
             .iter()
             .any(|&p| inner.control(p).and_then(|c| c.initial_checked) == Some(true));
@@ -273,14 +270,14 @@ impl ViewTree {
         if inner.node(node_id).is_none() {
             return false;
         }
-        crate::view_tree::dom::dom_attrs::clear_ime_on_input_switch(inner, node_id);
+        clear_ime_on_input_switch(inner, node_id);
         if let Some(node) = inner.node_mut(node_id) {
             node.set_secret(false);
         }
         inner
             .a11y_engine
             .register_focusable(A11yId::from(node_id).0);
-        inner.dom.remove_text_edit(node_id);
+        inner.dom.sparse_mut().text_edits.remove(&node_id);
         true
     }
 
@@ -366,7 +363,7 @@ impl ViewTree {
                 text_changed = sync_checkbox_checked_text(node, checked);
             }
             if changed {
-                crate::view_tree::form_submit::refresh_control_validity_if_needed(
+                crate::view_tree::style_bridge::semantic_visibility::refresh_control_validity_if_needed(
                     &mut inner, node_id,
                 );
                 inner.mark_node_structure_dirty(node_id);
@@ -439,5 +436,29 @@ impl ViewTree {
     /// Attaches an `onchange` handler that receives `"true"`/`"false"` when a checkbox toggles.
     pub fn set_on_checked_input(&mut self, node_id: NodeId, callback: impl InputTarget) {
         self.set_on_input(node_id, callback);
+    }
+
+    /// Sets the virtual keyboard [`InputKind`] (`Text`, `Password`, `Number`, `Email`, `Search`) on `node_id`.
+    pub fn set_input_kind(&mut self, node_id: NodeId, kind: InputKind) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.node(node_id).is_none() {
+            return;
+        }
+        apply_input_kind_transition(&mut inner, node_id, kind);
+    }
+
+    /// Returns the [`InputKind`] configured on `node_id`, or `None` if `node_id` is stale.
+    pub fn node_input_kind(&self, node_id: NodeId) -> Option<InputKind> {
+        let inner = self.inner.borrow();
+        let n = inner.node(node_id)?;
+        if n.is_secret() || n.role == SemanticRole::PasswordInput {
+            Some(InputKind::Password)
+        } else {
+            Some(
+                inner
+                    .control(node_id)
+                    .map_or(InputKind::Text, |c| c.input_kind),
+            )
+        }
     }
 }

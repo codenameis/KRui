@@ -9,10 +9,10 @@ pub(super) use frame::{
 
 use crate::scene::{DrawPrimitive, PaintScene, ResolvedConicGradient, ResolvedRadialGradient};
 use crate::view_tree::clip_shape::ClipState;
-use crate::view_tree::hit_test::update_world_rects_recursive;
 use crate::view_tree::node::ElementNode;
 use crate::view_tree::paint_box_layers::paint_has_extra_box_layers;
 pub(crate) use crate::view_tree::paint_box_layers::{emit_scrollbar_thumb, ScrollbarThumbSpec};
+use crate::view_tree::style_bridge::world_rects::update_world_rects_recursive;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
@@ -76,20 +76,18 @@ fn run_layout_pass(inner: &mut ViewTreeInner, vw: f32, vh: f32) -> bool {
 }
 
 fn update_all_world_rects_timed(inner: &mut ViewTreeInner) -> u64 {
-    use crate::view_tree::paint_scene::incremental_state::{probe_elapsed_us, probe_now};
-    let tw = probe_now();
+    let tw = inner.dirty.probe_now_us();
     let roots = inner.dom.roots().to_vec();
     for &root_id in &roots {
         update_world_rects_recursive(inner, root_id, 0.0, 0.0);
     }
-    probe_elapsed_us(tw)
+    inner.dirty.probe_elapsed_from(tw)
 }
 
 fn run_layout_and_world_step(inner: &mut ViewTreeInner, vw: f32, vh: f32) -> (bool, u64, u64) {
-    use crate::view_tree::paint_scene::incremental_state::{probe_elapsed_us, probe_now};
-    let tl = probe_now();
+    let tl = inner.dirty.probe_now_us();
     let ran = run_layout_pass(inner, vw, vh);
-    let lu = probe_elapsed_us(tl);
+    let lu = inner.dirty.probe_elapsed_from(tl);
     let wu = if ran {
         update_all_world_rects_timed(inner)
     } else {
@@ -103,7 +101,6 @@ pub(crate) fn relayout_roots_if_dirty(
     viewport_w: u32,
     viewport_h: u32,
 ) -> (bool, u64, u64) {
-    use crate::view_tree::paint_scene::incremental_state::{probe_elapsed_us, probe_now};
     let (vw, vh) = (viewport_w as f32, viewport_h as f32);
     let viewport_changed = crate::view_tree::sync::sync_viewport_and_flush_restyle(inner, vw, vh);
     let (mut did_relayout, mut layout_us, mut world_rect_us) =
@@ -115,13 +112,14 @@ pub(crate) fn relayout_roots_if_dirty(
             || inner.style.has_tracked_size_containers())
     {
         for _ in 0..4 {
-            let tr = probe_now();
+            let tr = inner.dirty.probe_now_us();
             let cq_changed =
                 crate::view_tree::style_bridge::resolver::sync_container_sizes_and_restyle(
                     inner,
                     container_type_changed,
                 );
-            inner.dirty.add_restyle_us(probe_elapsed_us(tr));
+            let elapsed = inner.dirty.probe_elapsed_from(tr);
+            inner.dirty.add_restyle_us(elapsed);
             if !cq_changed {
                 break;
             }
@@ -164,22 +162,10 @@ pub(crate) fn relayout_roots_if_dirty(
         inner.dirty.mark_a11y_dirty();
         crate::view_tree::transitions::seed_initial_transition_baselines(inner);
     }
-    if inner.dom.has_pending_flip_origins() {
+    if !inner.dom.sparse().pending_flip_origins.is_empty() {
         crate::view_tree::flip::commit_pending_flip_transitions(inner);
     }
     (did_relayout, layout_us, world_rect_us)
-}
-
-pub(crate) fn intersect_rects(a: LayoutRect, b: LayoutRect) -> LayoutRect {
-    let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
-    let x1 = (a.x + a.width).min(b.x + b.width).max(x0);
-    let y1 = (a.y + a.height).min(b.y + b.height).max(y0);
-    LayoutRect {
-        x: x0,
-        y: y0,
-        width: x1 - x0,
-        height: y1 - y0,
-    }
 }
 
 pub(crate) struct FlatBoxSpec {

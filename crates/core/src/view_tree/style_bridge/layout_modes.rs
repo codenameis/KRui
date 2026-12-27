@@ -243,7 +243,7 @@ fn sync_flow_child_recursive(inner: &mut ViewTreeInner, cid: NodeId) {
     if disp == DisplayMode::Contents {
         sync_flow_children_effective_layout(inner, cid);
     } else if let Some(tn) = tn_opt {
-        crate::view_tree::semantics::set_effective_taffy_layout(inner, cid, tn, lay);
+        super::semantic_visibility::set_effective_taffy_layout(inner, cid, tn, lay);
     }
 }
 

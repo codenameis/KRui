@@ -6,9 +6,7 @@ pub(crate) use super::restyle_sync::{
     sync_node_text_to_stylo, sync_stylo_children_for_container, sync_viewport_and_flush_restyle,
 };
 
-use crate::view_tree::dom::dom_store::{
-    attach_compiled_node_to_parent, init_sparse_for_compiled_node, CompiledNodeSparseInit,
-};
+use crate::view_tree::dom::dom_store::{init_sparse_for_compiled_node, CompiledNodeSparseInit};
 use crate::view_tree::node::{resolve_tag_semantic_role, ElementNode, ElementRoleFlags};
 use crate::view_tree::{A11yId, NodeId, ViewTree, ViewTreeInner};
 use krui_css_engine::{CssDomMutation, CssNodeId, DomElementState, StyleSheetHandle};
@@ -278,7 +276,7 @@ impl ViewTree {
             retained
         });
         if let Some(label) = aria_label {
-            inner.dom.set_aria_label(node_id, label);
+            inner.dom.sparse_mut().aria_labels.insert(node_id, label);
         }
         if role.is_focusable() {
             inner
@@ -391,7 +389,7 @@ pub(crate) fn set_inline_style_inner(inner: &mut ViewTreeInner, node_id: NodeId,
         if entry.author_inline_style.is_none() {
             return;
         }
-        if let Some(entry_mut) = inner.dom.pseudo_pointer_mut(node_id) {
+        if let Some(entry_mut) = inner.dom.sparse_mut().pseudo_pointer.get_mut(&node_id) {
             entry_mut.author_inline_style = None;
         }
         crate::view_tree::pointer_vars::sync_effective_inline_style(inner, node_id);
@@ -418,4 +416,42 @@ fn hash_stylesheets(sheets: &[&str]) -> u64 {
         s.hash(&mut h);
     }
     h.finish()
+}
+
+pub(crate) fn attach_compiled_node_to_parent(
+    inner: &mut ViewTreeInner,
+    parent: Option<NodeId>,
+    node_id: NodeId,
+    taffy_node: krui_layout::LayoutNodeId,
+) -> bool {
+    if let Some(pid) = parent {
+        if inner.node(pid).and_then(|p| p.taffy_node).is_some() {
+            if let Some(pnode) = inner.node_mut(pid) {
+                pnode.children.push(node_id);
+            }
+            crate::view_tree::layout_modes::sync_after_dom_attach(
+                inner,
+                Some(pid),
+                node_id,
+                taffy_node,
+            );
+            inner.style.auto_quarantine_mut().mark_needs_rescan();
+            true
+        } else {
+            inner
+                .a11y_engine
+                .unregister_focusable(A11yId::from(node_id).0);
+            let idx = node_id.index as usize;
+            inner.dec_stacking_counters_before_unmount(idx);
+            let (orphan_sn, orphan_ts) = inner.dom.release_orphan_slot(node_id);
+            inner.style.dispose_stylo_subtrees(orphan_sn, orphan_ts);
+            inner.layout_engine.remove_node(taffy_node);
+            false
+        }
+    } else {
+        inner.dom.push_root(node_id);
+        crate::view_tree::layout_modes::sync_after_dom_attach(inner, None, node_id, taffy_node);
+        inner.style.auto_quarantine_mut().mark_needs_rescan();
+        true
+    }
 }

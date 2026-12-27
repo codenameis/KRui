@@ -2,10 +2,6 @@
 
 use crate::blur_pass::OffscreenLayerTarget;
 use crate::gpu_context::GpuContext;
-use crate::wgpu_compositor::frame_resources::{
-    build_wgpu_frame_stats, make_record_env, RecordCounters, RootLoadOp, MAX_LAYER_POOL_DEPTH,
-};
-use crate::wgpu_compositor::{idle_layer_pool_cap, WgpuFrameResources};
 use crate::wgpu_compositor_exec::{
     encode_aux_blit_to_view, encode_segment_ops_into_encoder, prepare_segment_for_encoder,
     push_swapchain_blit_instance, AuxBlitSpec, SubmitTarget,
@@ -13,6 +9,10 @@ use crate::wgpu_compositor_exec::{
 use crate::wgpu_damage::{plan_damage_render, DamagePlan};
 use crate::wgpu_damage_exec::{
     encode_damaged_frame_into_encoder, record_damaged_scene_into_segment, DamagedRenderTarget,
+};
+use crate::wgpu_frame_resources::{
+    build_wgpu_frame_stats, idle_layer_pool_cap, make_record_env, RecordCounters, RootLoadOp,
+    WgpuFrameResources, MAX_LAYER_POOL_DEPTH,
 };
 use krui_core::{
     ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint,
@@ -316,7 +316,7 @@ fn record_full_to_composed(
     let env = make_record_env(
         context,
         scene,
-        crate::wgpu_compositor::frame_resources::RecordEnvSpec {
+        crate::wgpu_frame_resources::RecordEnvSpec {
             clear_color: root_clear,
             out_view: &target.view,
             out_format: target.format,

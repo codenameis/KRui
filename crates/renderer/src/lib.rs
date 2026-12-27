@@ -56,6 +56,8 @@ mod tessellate_batch_markers;
 mod tessellate_canvas_grad;
 #[cfg(feature = "gpu")]
 mod tessellate_primitives;
+#[cfg(feature = "gpu")]
+mod tessellate_vertex;
 mod tiny_skia_backend;
 #[cfg(feature = "gpu")]
 mod wgpu_backend;
@@ -75,6 +77,8 @@ mod wgpu_compositor_wave4;
 mod wgpu_damage;
 #[cfg(feature = "gpu")]
 mod wgpu_damage_exec;
+#[cfg(feature = "gpu")]
+mod wgpu_frame_resources;
 #[cfg(feature = "gpu")]
 mod wgpu_pipeline;
 #[cfg(feature = "gpu")]

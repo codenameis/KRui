@@ -1,13 +1,13 @@
 //! Offscreen CSS `filter` pipeline (`blur` + W3C color matrix), sub-bounds layer
 //! compositing, and dirty-region pooling for `TinySkiaRenderer`.
 
+use super::renderer_state::TinySkiaRenderer;
 use super::tiny_skia_blur::{blur_sub_pixmap_multiscale, sample_blurred_bilinear};
 use super::tiny_skia_clip_cache::ClipMaskCache;
 use super::tiny_skia_images::composite_layer_skia;
 use super::tiny_skia_layer_bounds::{
     clip_rect_phys, estimate_prim_phys_bounds, intersect_bounds, union_bounds,
 };
-use super::TinySkiaRenderer;
 use crate::MAX_LAYER_POOL_DEPTH;
 use krui_core::{DrawPrimitive, ResolvedClipPath};
 use krui_layout::LayoutRect;

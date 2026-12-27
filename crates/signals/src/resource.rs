@@ -415,6 +415,22 @@ fn take_slot_if_gen<T>(slot: &ActiveFutureSlot<T>, target_gen: u64) -> Option<In
     }
 }
 
+impl crate::Scope {
+    /// Creates a reactive asynchronous [`Resource<T>`] owned by this `Scope`.
+    pub fn resource<S, T, Fut>(
+        self,
+        source: impl Fn() -> S + 'static,
+        fetcher: impl Fn(S) -> Fut + 'static,
+    ) -> Resource<T>
+    where
+        S: PartialEq + Clone + 'static,
+        T: 'static,
+        Fut: std::future::Future<Output = T> + 'static,
+    {
+        self.run(|| Resource::new(source, fetcher))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,11 +1,11 @@
 //! Platform-agnostic scene primitives, 2D canvas drawing commands, and security path validation.
 
-pub use crate::canvas_2d::{
+use krui_style::{Affine2, Color};
+pub use krui_ui_types::{
     BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasContext2D, CanvasDraw,
     CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
     CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign, PathSegment, Size,
 };
-use krui_style::{Affine2, Color};
 
 /// Clamps per-scene GPU/CPU resource usage so adversarial or pathological content
 /// degrades gracefully instead of exhausting memory or hanging the driver (Section 6).
@@ -79,21 +79,28 @@ impl ResolvedMemoryBudget {
 }
 
 impl MemoryBudgetProfile {
-    /// Reads `KRUI_LOW_MEMORY` when set to a recognized boolean literal.
+    /// Resolves this profile into concrete atlas, cache, and LRU bounds without inspecting env vars.
     #[must_use]
-    pub fn env_override() -> Option<bool> {
-        env_low_memory_override()
+    pub const fn resolve(self) -> ResolvedMemoryBudget {
+        self.resolve_with_override(None)
     }
 
-    /// Resolves this profile into concrete atlas, cache, and LRU bounds.
+    /// Resolves this profile with an optional host-supplied low-memory override.
     #[must_use]
-    pub fn resolve(self) -> ResolvedMemoryBudget {
+    pub const fn resolve_with_override(
+        self,
+        low_memory_override: Option<bool>,
+    ) -> ResolvedMemoryBudget {
         match self {
             Self::Desktop => ResolvedMemoryBudget::DESKTOP,
             Self::LowMemory => ResolvedMemoryBudget::LOW_MEMORY,
             Self::LvglClass => ResolvedMemoryBudget::LVGL_CLASS,
             Self::Auto => {
-                if Self::env_override().unwrap_or_else(is_constrained_host) {
+                let use_low = match low_memory_override {
+                    Some(v) => v,
+                    None => is_constrained_host(),
+                };
+                if use_low {
                     ResolvedMemoryBudget::LOW_MEMORY
                 } else {
                     ResolvedMemoryBudget::DESKTOP
@@ -108,37 +115,6 @@ const fn is_constrained_host() -> bool {
         target_os = "linux",
         any(target_arch = "aarch64", target_arch = "arm")
     ))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-const LOW_MEMORY_ENV_VAR: &str = "KRUI_LOW_MEMORY";
-#[cfg(not(target_arch = "wasm32"))]
-const LOW_MEMORY_TRUTHY_TOKENS: &[&str] = &["1", "true", "yes", "on"];
-#[cfg(not(target_arch = "wasm32"))]
-const LOW_MEMORY_FALSY_TOKENS: &[&str] = &["0", "false", "no", "off"];
-
-#[cfg(not(target_arch = "wasm32"))]
-fn env_low_memory_override() -> Option<bool> {
-    let val = std::env::var(LOW_MEMORY_ENV_VAR).ok()?;
-    let trimmed = val.trim();
-    if LOW_MEMORY_TRUTHY_TOKENS
-        .iter()
-        .any(|token| trimmed.eq_ignore_ascii_case(token))
-    {
-        Some(true)
-    } else if LOW_MEMORY_FALSY_TOKENS
-        .iter()
-        .any(|token| trimmed.eq_ignore_ascii_case(token))
-    {
-        Some(false)
-    } else {
-        None
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn env_low_memory_override() -> Option<bool> {
-    None
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,7 +218,6 @@ pub struct ResolvedConicGradient {
 
 mod primitives;
 pub use self::primitives::{
-    validate_external_file_path, ActiveBackendKind, DrawPrimitive, FrameDamageOutput,
-    FrameRenderStats, PaintScene, RenderBackendPreference, SceneBuildPerfStats,
-    SceneBuildPhaseTimings, ScrollShiftHint,
+    ActiveBackendKind, DrawPrimitive, FrameDamageOutput, FrameRenderStats, PaintScene,
+    RenderBackendPreference, SceneBuildPerfStats, SceneBuildPhaseTimings, ScrollShiftHint,
 };

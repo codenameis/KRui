@@ -1,16 +1,121 @@
 //! Text click granularity (single/double/triple-click, Shift+Click) and drag-edge autoscroll helpers.
 
-use crate::view_tree::content_box::content_box_rect;
-use crate::view_tree::hit_test::effective_node_world_matrix_and_rect;
-use crate::view_tree::node::{
-    is_node_text_selectable, prev_grapheme_char_idx, snap_char_to_grapheme_boundary,
-};
-use crate::view_tree::paint_text::compute_text_origin_x_offset;
-use crate::view_tree::pointer_capture::SelectionGranularity;
+use crate::view_tree::content_box::{compute_text_origin_x_offset, content_box_rect};
+use crate::view_tree::grapheme::{prev_grapheme_char_idx, snap_char_to_grapheme_boundary};
+use crate::view_tree::node::is_node_text_selectable;
+use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_rect;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
 use unicode_segmentation::UnicodeSegmentation;
+
+/// Selection expansion mode recorded on pointer-down (single / double / triple click).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SelectionGranularity {
+    #[default]
+    Char,
+    Word {
+        anchor_start: usize,
+        anchor_end: usize,
+    },
+    Line {
+        anchor_start: usize,
+        anchor_end: usize,
+    },
+}
+
+pub(crate) fn apply_text_selection_drag(inner: &mut ViewTreeInner, x: f32, y: f32) -> bool {
+    let Some(nid) = inner.interaction.selecting_node() else {
+        return false;
+    };
+    if !inner.node(nid).is_some_and(is_node_text_selectable) {
+        return false;
+    }
+    let (world_affine, local_rect) = effective_node_world_matrix_and_rect(inner, nid);
+    let Some((lx, ly)) = world_affine.inverse().map(|inv| inv.transform_point(x, y)) else {
+        return false;
+    };
+    let Some((drag_char, char_count, text, is_single_line)) =
+        hit_test_node_char_at_local(inner, nid, lx, ly, local_rect)
+    else {
+        return false;
+    };
+    let is_secret = inner.node(nid).is_some_and(|n| n.is_secret());
+    let gran = inner.interaction.selection_granularity();
+    let ed = inner.ensure_text_edit(nid);
+    let target = DragSelectionTarget {
+        drag_char,
+        char_count,
+        text: &text,
+        is_single_line,
+        is_secret,
+    };
+    let (next_anchor, next_cursor) =
+        resolve_drag_selection_range(gran, &target, ed.selection_anchor_char_idx);
+    if ed.selection_anchor_char_idx != next_anchor || ed.cursor_char_idx != next_cursor {
+        ed.selection_anchor_char_idx = next_anchor;
+        ed.cursor_char_idx = next_cursor;
+        ed.preferred_x = None;
+        ed.needs_caret_scroll = true;
+        let _ = inner.interaction.set_caret_visible(true);
+        inner.mark_dirty();
+        true
+    } else {
+        false
+    }
+}
+
+struct DragSelectionTarget<'a> {
+    drag_char: usize,
+    char_count: usize,
+    text: &'a str,
+    is_single_line: bool,
+    is_secret: bool,
+}
+
+fn resolve_drag_selection_range(
+    gran: SelectionGranularity,
+    target: &DragSelectionTarget<'_>,
+    current_anchor: Option<usize>,
+) -> (Option<usize>, usize) {
+    match gran {
+        SelectionGranularity::Char => (current_anchor, target.drag_char),
+        SelectionGranularity::Word {
+            anchor_start,
+            anchor_end,
+        } => {
+            if target.is_secret {
+                return (Some(0), target.char_count);
+            }
+            let span = word_bounds_for_char(target.text, target.drag_char);
+            compute_granularity_drag_span((anchor_start, anchor_end), span)
+        }
+        SelectionGranularity::Line {
+            anchor_start,
+            anchor_end,
+        } => {
+            if target.is_single_line {
+                (Some(0), target.char_count)
+            } else {
+                let span = line_bounds_for_char(target.text, target.drag_char);
+                compute_granularity_drag_span((anchor_start, anchor_end), span)
+            }
+        }
+    }
+}
+
+fn compute_granularity_drag_span(
+    (anchor_start, anchor_end): (usize, usize),
+    (span_start, span_end): (usize, usize),
+) -> (Option<usize>, usize) {
+    if span_start < anchor_start {
+        (Some(anchor_end), span_start)
+    } else if span_end > anchor_end {
+        (Some(anchor_start), span_end)
+    } else {
+        (Some(anchor_start), anchor_end)
+    }
+}
 
 const AUTOSCROLL_GAIN: f32 = 6.0;
 const AUTOSCROLL_MIN_PX_PER_SEC: f32 = 64.0;

@@ -2,7 +2,7 @@
 
 use crate::blur_pass::{AllocatedBlurChain, BlurSourceKind, BlurStep, BlurTargetKind};
 use crate::gpu_context::GpuContext;
-use crate::wgpu_compositor::frame_resources::WgpuFrameResources;
+use crate::wgpu_frame_resources::WgpuFrameResources;
 
 #[derive(Clone, Copy)]
 pub(crate) struct BlurOutputSpec<'a> {

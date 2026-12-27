@@ -1,6 +1,6 @@
 use super::super::node::NodeFlags;
+use super::components::StackingCounterDelta;
 use super::DomStore;
-use crate::view_tree::paint_scene::dirty_tracker::StackingCounterDelta;
 use crate::view_tree::NodeId;
 use krui_text::ShapedTextLayout;
 

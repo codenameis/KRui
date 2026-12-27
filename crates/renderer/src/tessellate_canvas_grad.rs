@@ -1,7 +1,7 @@
 //! Gradient mesh tessellation for `CanvasCommand::FillGradient` on the `wgpu` backend.
 
-use crate::tessellate::vertex::{apply_opacity, build_custom_lyon_path, to_ndc, GpuVertex};
 use crate::tessellate_aa::AA_TOLERANCE_PHYS_PX;
+use crate::tessellate_vertex::{apply_opacity, build_custom_lyon_path, to_ndc, GpuVertex};
 use crate::ATLAS_SIZE;
 use krui_core::{CanvasFillRule, CanvasGradient, PathSegment};
 use krui_style::Affine2;

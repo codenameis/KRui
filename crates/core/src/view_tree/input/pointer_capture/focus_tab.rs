@@ -4,10 +4,11 @@ use crate::view_tree::focus_pointer::apply_pointer_down_at_opts;
 use crate::view_tree::hit_test::node_contains_screen_point;
 use crate::view_tree::key_routing::Mods;
 use crate::view_tree::node::{is_node_text_selectable, NodeId};
-use crate::view_tree::paint_text_decorations::apply_text_selection_drag;
 use crate::view_tree::scroll::try_start_scrollbar_pointer_down;
 use crate::view_tree::select_popup::hit_select_popup_row;
-use crate::view_tree::text_selection_granularity::compute_drag_autoscroll_step;
+use crate::view_tree::text_selection_granularity::{
+    apply_text_selection_drag, compute_drag_autoscroll_step,
+};
 use crate::view_tree::{ViewTree, ViewTreeInner};
 use krui_signals::batch;
 

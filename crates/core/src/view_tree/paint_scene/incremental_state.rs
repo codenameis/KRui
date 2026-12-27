@@ -4,44 +4,13 @@ use crate::scene::{FrameDamageOutput, PaintScene, SceneBuildPerfStats, SceneBuil
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::paint::{emit_scrollbar_thumb, relayout_roots_if_dirty, ScrollbarThumbSpec};
 use crate::view_tree::paint_canvas::refresh_dirty_canvases;
-use crate::view_tree::paint_scene::retained_cache::sync_node_stacking_counters_inner;
 use crate::view_tree::paint_scene::scroll_shift_guard::compute_safe_scroll_shift;
 use crate::view_tree::paint_scene::slot_patch::try_fast_patch_nodes;
 use crate::view_tree::select_popup::emit_select_popup_overlay;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color};
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) type ProbeStamp = std::time::Instant;
-#[cfg(target_arch = "wasm32")]
-#[derive(Clone, Copy)]
-pub(crate) struct ProbeStamp;
-
-#[inline]
-pub(crate) fn probe_now() -> ProbeStamp {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::time::Instant::now()
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        ProbeStamp
-    }
-}
-
-#[inline]
-pub(crate) fn probe_elapsed_us(t0: ProbeStamp) -> u64 {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        t0.elapsed().as_micros() as u64
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = t0;
-        0
-    }
-}
+use std::sync::Arc;
 
 impl ViewTreeInner {
     #[inline]
@@ -74,7 +43,7 @@ impl ViewTreeInner {
 
     pub(crate) fn mark_hover_state_changed(&mut self) {
         let has_target = self.dirty.tooltip_drawn_last_frame()
-            || crate::view_tree::tooltip_paint::has_active_hover_tooltip_target(self);
+            || crate::view_tree::focus_pointer::has_active_hover_tooltip_target(self);
         self.dirty.mark_hover_tooltip_dirty(has_target);
     }
 
@@ -104,7 +73,7 @@ impl ViewTreeInner {
     }
 
     pub(crate) fn sync_node_stacking_counters(&mut self, id: NodeId) {
-        sync_node_stacking_counters_inner(self, id);
+        self.sync_node_stacking_counters_inner(id);
     }
 }
 
@@ -135,6 +104,11 @@ impl ViewTree {
         inner.text_engine.reset_perf_counters();
     }
 
+    /// Installs a host-supplied monotonic microsecond clock for phase timing metrics.
+    pub fn set_phase_clock(&mut self, clock: Option<Arc<dyn Fn() -> u64 + Send + Sync>>) {
+        self.inner.borrow_mut().dirty.set_phase_clock(clock);
+    }
+
     /// Returns the microsecond phase timings of the most recent scene build cycle.
     #[must_use]
     pub fn last_phase_timings(&self) -> SceneBuildPhaseTimings {
@@ -154,9 +128,9 @@ impl ViewTree {
         refresh_dirty_canvases(self);
 
         let mut inner = self.inner.borrow_mut();
-        let tp = probe_now();
+        let tp = inner.dirty.probe_now_us();
         let out = assemble_scene_damage(&mut inner, did_relayout, viewport_w, viewport_h, scene);
-        let paint_us = probe_elapsed_us(tp);
+        let paint_us = inner.dirty.probe_elapsed_from(tp);
         let restyle_us = inner.dirty.take_pending_restyle_us();
         inner.dirty.set_last_phase_timings(SceneBuildPhaseTimings {
             restyle_us,
@@ -254,106 +228,6 @@ fn commit_rebuilt_scene_damage(
         .commit_rebuilt_damage(viewport_w, viewport_h, scale_now, scene, scroll_hint)
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum RestyleKind {
-    Initial,
-    Incremental {
-        dmg: krui_css_engine::StyleDamage,
-        content_or_pseudo_changed: bool,
-    },
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct PrevNodePaintFlags(u8);
-
-impl PrevNodePaintFlags {
-    pub(crate) const EMPTY: Self = Self(0);
-    const PARENT_IS_FG: u8 = 1 << 0;
-    const CREATED_SC: u8 = 1 << 1;
-    const HAD_GROUP_OPACITY: u8 = 1 << 2;
-
-    #[inline]
-    pub(crate) const fn with_parent_fg(self, on: bool) -> Self {
-        Self(if on {
-            self.0 | Self::PARENT_IS_FG
-        } else {
-            self.0
-        })
-    }
-
-    #[inline]
-    pub(crate) const fn with_created_sc(self, on: bool) -> Self {
-        Self(if on {
-            self.0 | Self::CREATED_SC
-        } else {
-            self.0
-        })
-    }
-
-    #[inline]
-    pub(crate) const fn with_group_opacity(self, on: bool) -> Self {
-        Self(if on {
-            self.0 | Self::HAD_GROUP_OPACITY
-        } else {
-            self.0
-        })
-    }
-
-    #[inline]
-    const fn parent_is_fg(self) -> bool {
-        (self.0 & Self::PARENT_IS_FG) != 0
-    }
-
-    #[inline]
-    const fn created_sc(self) -> bool {
-        (self.0 & Self::CREATED_SC) != 0
-    }
-
-    #[inline]
-    const fn had_group_opacity(self) -> bool {
-        (self.0 & Self::HAD_GROUP_OPACITY) != 0
-    }
-}
-
-pub(crate) fn finalize_stylo_node_dirty(
-    inner: &mut ViewTreeInner,
-    vid: NodeId,
-    restyle: RestyleKind,
-    prev_state: PrevNodePaintFlags,
-) {
-    let next_sc = crate::view_tree::paint_scene::retained_cache::node_creates_sc(
-        inner,
-        vid,
-        prev_state.parent_is_fg(),
-    )
-    .unwrap_or(false);
-    let next_group_op = inner
-        .node(vid)
-        .is_some_and(|n| n.style.paint.opacity < 0.999);
-    let paint_only_eligible = matches!(
-        restyle,
-        RestyleKind::Incremental {
-            dmg: krui_css_engine::StyleDamage::Repaint,
-            content_or_pseudo_changed: false,
-        }
-    );
-    if paint_only_eligible
-        && prev_state.created_sc() == next_sc
-        && prev_state.had_group_opacity() == next_group_op
-        && !inner.style.has_keyframe_node(vid)
-    {
-        inner.mark_node_paint_only_dirty(vid);
-    } else {
-        inner.mark_node_structure_dirty(vid);
-    }
-}
-
-pub(crate) fn paint_needs_unbounded_upward(paint: &krui_style::PaintStyle) -> bool {
-    paint.has_non_identity_transform()
-        || paint.standalone_transform.perspective_px.is_some()
-        || paint.standalone_transform.preserve_3d
-}
-
 fn rebuild_full_scene_into(
     inner: &mut ViewTreeInner,
     viewport_w: u32,
@@ -396,4 +270,36 @@ fn rebuild_full_scene_into(
     inner
         .dirty
         .set_tooltip_drawn_last_frame(scene.primitives.len() > before_tip);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn injected_phase_clock_drives_timings_and_clears_when_removed() {
+        let ticks = Arc::new(AtomicU64::new(0));
+        let ticks_cb = Arc::clone(&ticks);
+        let mut tree = ViewTree::new();
+        tree.set_phase_clock(Some(Arc::new(move || {
+            ticks_cb.fetch_add(10, Ordering::Relaxed)
+        })));
+        let root = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        tree.set_inline_style(root, "width: 40px; height: 20px;");
+        let mut scene = PaintScene::new(100, 100, Color::TRANSPARENT);
+        drop(tree.build_paint_scene_with_damage_into(100, 100, &mut scene));
+        assert!(tree.last_phase_timings().paint_us > 0);
+
+        tree.set_phase_clock(None);
+        tree.set_inline_style(root, "width: 50px; height: 20px;");
+        drop(tree.build_paint_scene_with_damage_into(100, 100, &mut scene));
+        assert_eq!(tree.last_phase_timings().paint_us, 0);
+    }
 }

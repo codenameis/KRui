@@ -1,13 +1,39 @@
 //! Exhaustive FNV-1a hashing for [`krui_style::PaintStyle`], transforms, gradients, shadows, and clips.
 
-use super::hash::{hash_color, hash_f32, hash_opt_color, hash_opt_f32};
 use krui_style::{
     AnimationListRef, AnimationSpec, BoxShadow, ClipCoord, ClipPathCmd, ClipRadius, ClipShape,
-    ConicGradient, CssFilterEffect, LinearGradient, OriginAxis, PaintStyle, RadialCoord,
+    Color, ConicGradient, CssFilterEffect, LinearGradient, OriginAxis, PaintStyle, RadialCoord,
     RadialGradient, StandaloneTransform, StaticAnimationSpec, TransformLength, TransformListRef,
     TransitionClause, TransitionSpec, TranslateAxis,
 };
 use std::hash::{Hash, Hasher};
+
+#[inline]
+pub(super) fn hash_f32(v: f32, h: &mut impl Hasher) {
+    let bits = if v == 0.0 { 0_u32 } else { v.to_bits() };
+    bits.hash(h);
+}
+
+#[inline]
+pub(super) fn hash_opt_f32(v: Option<f32>, h: &mut impl Hasher) {
+    v.is_some().hash(h);
+    if let Some(x) = v {
+        hash_f32(x, h);
+    }
+}
+
+#[inline]
+pub(super) fn hash_color(c: Color, h: &mut impl Hasher) {
+    u32::from_le_bytes([c.r, c.g, c.b, c.a]).hash(h);
+}
+
+#[inline]
+pub(super) fn hash_opt_color(c: Option<Color>, h: &mut impl Hasher) {
+    c.is_some().hash(h);
+    if let Some(col) = c {
+        hash_color(col, h);
+    }
+}
 
 fn hash_radial_coord(rc: RadialCoord, h: &mut impl Hasher) {
     std::mem::discriminant(&rc).hash(h);

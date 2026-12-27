@@ -476,7 +476,7 @@ mod tests {
     #[test]
     fn trim_idle_caches_clears_both_svg_src_cache_and_order() {
         let mut st = StyleSyncState::new();
-        let tpl = crate::media::SvgVectorTemplate {
+        let tpl = krui_ui_types::SvgVectorTemplate {
             view_box: [0.0, 0.0, 1.0, 1.0],
             intrinsic_size: (1.0, 1.0),
             ops: std::sync::Arc::from([]),

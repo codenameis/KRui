@@ -1,15 +1,15 @@
 //! Secondary sparse tables owned by [`super::DomStore`] and `ViewTreeInner` sparse accessors.
 
+use super::components::{
+    ControlData, MediaData, NodeEditBorrow, PointerAndPseudoData, ScrollData, TextEditData,
+};
 use crate::scene::{CanvasCommand, CanvasDraw, CanvasRedrawMode};
-use crate::view_tree::controls::forms::ControlData;
-use crate::view_tree::dom::media_nodes::MediaData;
-use crate::view_tree::ime::text_edit::{NodeEditBorrow, TextEditData};
-use crate::view_tree::input::scroll::ScrollData;
-use crate::view_tree::transitions::ActivePaintTransition;
-use crate::view_tree::{InputKind, NodeId, ViewTree, ViewTreeInner};
+use crate::view_tree::dom::transition_slots::{ActiveLayoutTransition, ActivePaintTransition};
+use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_signals::{Effect, Scope};
 use krui_style::CompiledStyle;
+use krui_ui_types::{InputKind, LongPressEvent, PinchEvent, PointerEvent, SwipeEvent, WheelEvent};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -21,14 +21,14 @@ pub(crate) struct EventListeners {
     pub(crate) stop_click_propagation: bool,
     pub(crate) on_focus: Option<Rc<dyn Fn()>>,
     pub(crate) on_blur: Option<Rc<dyn Fn()>>,
-    pub(crate) on_pointer_down: Option<Rc<dyn Fn(crate::view_tree::PointerEvent)>>,
-    pub(crate) on_pointer_up: Option<Rc<dyn Fn(crate::view_tree::PointerEvent)>>,
-    pub(crate) on_pointer_move: Option<Rc<dyn Fn(crate::view_tree::PointerEvent)>>,
-    pub(crate) on_context_menu: Option<Rc<dyn Fn(crate::view_tree::PointerEvent)>>,
-    pub(crate) on_wheel: Option<Rc<dyn Fn(crate::view_tree::WheelEvent) -> bool>>,
-    pub(crate) on_swipe: Option<Rc<dyn Fn(crate::view_tree::SwipeEvent) -> bool>>,
-    pub(crate) on_pinch: Option<Rc<dyn Fn(crate::view_tree::PinchEvent) -> bool>>,
-    pub(crate) on_long_press: Option<Rc<dyn Fn(crate::view_tree::LongPressEvent) -> bool>>,
+    pub(crate) on_pointer_down: Option<Rc<dyn Fn(PointerEvent)>>,
+    pub(crate) on_pointer_up: Option<Rc<dyn Fn(PointerEvent)>>,
+    pub(crate) on_pointer_move: Option<Rc<dyn Fn(PointerEvent)>>,
+    pub(crate) on_context_menu: Option<Rc<dyn Fn(PointerEvent)>>,
+    pub(crate) on_wheel: Option<Rc<dyn Fn(WheelEvent) -> bool>>,
+    pub(crate) on_swipe: Option<Rc<dyn Fn(SwipeEvent) -> bool>>,
+    pub(crate) on_pinch: Option<Rc<dyn Fn(PinchEvent) -> bool>>,
+    pub(crate) on_long_press: Option<Rc<dyn Fn(LongPressEvent) -> bool>>,
     pub(crate) on_scroll: Option<Rc<dyn Fn()>>,
     pub(crate) on_input: Option<Rc<dyn Fn(String)>>,
     pub(crate) on_change: Option<Rc<dyn Fn(String)>>,
@@ -99,12 +99,10 @@ pub(crate) struct SparseComponents {
     pub(crate) aria_labels: HashMap<NodeId, String>,
     pub(crate) last_target_styles: HashMap<NodeId, Rc<CompiledStyle>>,
     pub(crate) active_transitions: HashMap<NodeId, ActivePaintTransition>,
-    pub(crate) active_layout_transitions:
-        HashMap<NodeId, crate::view_tree::transitions_layout::ActiveLayoutTransition>,
+    pub(crate) active_layout_transitions: HashMap<NodeId, ActiveLayoutTransition>,
     pub(crate) last_cascaded_animations: HashMap<NodeId, krui_style::AnimationListRef>,
     pub(crate) rich_spans: HashMap<NodeId, Arc<[krui_style::StyledTextSpan]>>,
-    pub(crate) pseudo_pointer:
-        HashMap<NodeId, crate::view_tree::pointer_vars::PointerAndPseudoData>,
+    pub(crate) pseudo_pointer: HashMap<NodeId, PointerAndPseudoData>,
     pub(crate) active_hover_pointer_nodes: Vec<NodeId>,
     pub(crate) directive_scopes: HashMap<NodeId, Vec<Scope>>,
     pub(crate) pending_flip_origins: HashMap<NodeId, (f32, f32)>,
@@ -300,11 +298,18 @@ impl ViewTreeInner {
     }
 
     #[inline]
-    pub(crate) fn ensure_pseudo_pointer(
-        &mut self,
-        id: NodeId,
-    ) -> &mut crate::view_tree::pointer_vars::PointerAndPseudoData {
+    pub(crate) fn ensure_pseudo_pointer(&mut self, id: NodeId) -> &mut PointerAndPseudoData {
         self.dom.sparse_mut().pseudo_pointer.entry(id).or_default()
+    }
+
+    #[inline]
+    pub(crate) fn media(&self, id: NodeId) -> Option<&MediaData> {
+        self.dom.sparse().media.get(&id)
+    }
+
+    #[inline]
+    pub(crate) fn ensure_media(&mut self, id: NodeId) -> &mut MediaData {
+        self.dom.sparse_mut().media.entry(id).or_default()
     }
 
     #[inline]
@@ -401,45 +406,5 @@ pub(crate) fn init_sparse_for_compiled_node(
     }
     if init.is_scroll {
         let _ = inner.ensure_scroll(node_id);
-    }
-}
-
-pub(crate) fn attach_compiled_node_to_parent(
-    inner: &mut ViewTreeInner,
-    parent: Option<NodeId>,
-    node_id: NodeId,
-    taffy_node: krui_layout::LayoutNodeId,
-) -> bool {
-    if let Some(pid) = parent {
-        if inner.node(pid).and_then(|p| p.taffy_node).is_some() {
-            if let Some(pnode) = inner.node_mut(pid) {
-                pnode.children.push(node_id);
-            }
-            crate::view_tree::layout_modes::sync_after_dom_attach(
-                inner,
-                Some(pid),
-                node_id,
-                taffy_node,
-            );
-            inner.style.auto_quarantine_mut().mark_needs_rescan();
-            true
-        } else {
-            inner
-                .a11y_engine
-                .unregister_focusable(crate::view_tree::A11yId::from(node_id).0);
-            let idx = node_id.index as usize;
-            crate::view_tree::paint_scene::retained_cache::dec_stacking_counters_before_unmount(
-                inner, idx,
-            );
-            let (orphan_sn, orphan_ts) = inner.dom.release_orphan_slot(node_id);
-            inner.style.dispose_stylo_subtrees(orphan_sn, orphan_ts);
-            inner.layout_engine.remove_node(taffy_node);
-            false
-        }
-    } else {
-        inner.dom.push_root(node_id);
-        crate::view_tree::layout_modes::sync_after_dom_attach(inner, None, node_id, taffy_node);
-        inner.style.auto_quarantine_mut().mark_needs_rescan();
-        true
     }
 }

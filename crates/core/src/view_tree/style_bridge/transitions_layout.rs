@@ -2,7 +2,9 @@
 //! `padding`, `margin`, `gap`, `inset`, `border-width`, `flex*`, `font-size`).
 
 use crate::view_tree::content_box::sync_node_text_context;
-use crate::view_tree::transitions::SlotTiming;
+pub(crate) use crate::view_tree::dom::transition_slots::{
+    ActiveLayoutTransition, RunningLayoutSlot, SlotTiming,
+};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::{
     apply_layout_masked_lerp, layout_differs_on_mask, CompiledStyle, LayoutLerpEndpoint,
@@ -24,21 +26,6 @@ const LAYOUT_BITS: [u16; 13] = [
     LayoutTransitionMask::FLEX,
     LayoutTransitionMask::FONT_SIZE,
 ];
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct RunningLayoutSlot {
-    pub(crate) bit: u16,
-    pub(crate) from: (LayoutStyle, f32),
-    pub(crate) to: (LayoutStyle, f32),
-    pub(crate) reversing_adjusted_start: (LayoutStyle, f32),
-    pub(crate) timing: SlotTiming,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct ActiveLayoutTransition {
-    pub(crate) latest_target: (LayoutStyle, f32),
-    pub(crate) slots: Vec<RunningLayoutSlot>,
-}
 
 impl ActiveLayoutTransition {
     pub(crate) fn sample_layout(&self) -> (LayoutStyle, f32) {
@@ -167,7 +154,11 @@ pub(crate) fn commit_node_layout_transition(
 ) -> Option<(LayoutStyle, f32)> {
     let next_target = (next_layout, next_fs);
     if inner.style.animations_paused() || !spec.has_layout_transition() {
-        inner.dom.remove_active_layout_transition(node_id);
+        inner
+            .dom
+            .sparse_mut()
+            .active_layout_transitions
+            .remove(&node_id);
         return None;
     }
     if inner.dom.in_mount_batch() || inner.layout_engine.relayout_passes() == 0 {
@@ -181,14 +172,15 @@ pub(crate) fn commit_node_layout_transition(
         .map(|s| (s.layout, s.text.font_size))
         .or_else(|| prev_style_fallback.map(|s| (s.layout, s.text.font_size)))?;
     let clauses = spec.collect_clauses();
-    let mut active =
-        inner
-            .dom
-            .take_active_layout_transition(node_id)
-            .unwrap_or(ActiveLayoutTransition {
-                latest_target: next_target,
-                slots: Vec::new(),
-            });
+    let mut active = inner
+        .dom
+        .sparse_mut()
+        .active_layout_transitions
+        .remove(&node_id)
+        .unwrap_or(ActiveLayoutTransition {
+            latest_target: next_target,
+            slots: Vec::new(),
+        });
     active.latest_target = next_target;
     for bit in LAYOUT_BITS {
         let cl = find_layout_clause(&clauses, bit);
@@ -198,7 +190,11 @@ pub(crate) fn commit_node_layout_transition(
         return None;
     }
     let eff = active.sample_layout();
-    inner.dom.set_active_layout_transition(node_id, active);
+    inner
+        .dom
+        .sparse_mut()
+        .active_layout_transitions
+        .insert(node_id, active);
     Some(eff)
 }
 
@@ -218,7 +214,7 @@ pub(crate) fn apply_effective_node_layout_to_taffy(
         taffy_upd = node.taffy_node;
     }
     if let Some(tn) = taffy_upd {
-        crate::view_tree::semantics::set_effective_taffy_layout(inner, node_id, tn, eff_layout);
+        super::semantic_visibility::set_effective_taffy_layout(inner, node_id, tn, eff_layout);
         sync_node_text_context(inner, node_id);
     }
 }
@@ -238,7 +234,12 @@ pub(crate) fn tick_layout_transitions(inner: &mut ViewTreeInner, dt_ms: f32) -> 
     let mut apply_list: Vec<(NodeId, LayoutStyle, f32)> = Vec::new();
     let mut finished = Vec::new();
     for id in ids {
-        let Some(tr) = inner.dom.active_layout_transition_mut(id) else {
+        let Some(tr) = inner
+            .dom
+            .sparse_mut()
+            .active_layout_transitions
+            .get_mut(&id)
+        else {
             continue;
         };
         let mut any_progressed = false;
@@ -259,7 +260,7 @@ pub(crate) fn tick_layout_transitions(inner: &mut ViewTreeInner, dt_ms: f32) -> 
         }
     }
     for id in finished {
-        inner.dom.remove_active_layout_transition(id);
+        inner.dom.sparse_mut().active_layout_transitions.remove(&id);
     }
     let has_updates = !apply_list.is_empty();
     for (id, lay, fs) in apply_list {

@@ -10,7 +10,7 @@ pub(crate) use rounding_cache::{
 };
 
 use crate::layout_to_taffy::layout_style_to_taffy;
-use crate::{CssEngine, CssNodeId};
+use crate::CssNodeId;
 use krui_style::LayoutStyle;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -65,17 +65,6 @@ pub trait TaffyLayoutHost {
         available_space: Size<AvailableSpace>,
         run_mode: RunMode,
     ) -> Size<f32>;
-}
-
-/// Runs Taffy 0.15 layout (Block, Flexbox, Grid, `calc()`, OOF) directly against [`CssEngine`].
-pub fn run_taffy_layout(
-    engine: &CssEngine,
-    host: &mut impl TaffyLayoutHost,
-    root: NodeId,
-    available_space: Size<AvailableSpace>,
-    use_rounding: bool,
-) {
-    engine.run_taffy_layout(host, root, available_space, use_rounding);
 }
 
 /// Runs standalone Taffy 0.15 layout using only [`TaffyLayoutHost::layout_style_override`] nodes.

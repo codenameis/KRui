@@ -1,7 +1,8 @@
 //! Scope-hierarchy dependency context and Setup-Once ergonomic hook helpers for Track 2 components.
 
 use crate::frame_clock::register_session_frame_callback;
-use crate::runtime::{ScopeId, RUNTIME};
+use crate::runtime::session_hub::RUNTIME;
+use crate::runtime::ScopeId;
 use crate::{Computed, Effect, Resource, Scope, Signal};
 use std::any::{Any, TypeId};
 use std::future::Future;
@@ -130,4 +131,16 @@ pub fn with_service<T: Clone + 'static, R>(service: T, f: impl FnOnce() -> R) ->
         provide_service(service);
         f()
     })
+}
+
+impl Scope {
+    /// Provides a shared service value `T` inside this `Scope`.
+    pub fn provide_shared<T: Clone + 'static>(self, value: T) {
+        self.run(|| provide_shared(value));
+    }
+
+    /// Looks up a shared service value `T` from this `Scope` or its ancestors.
+    pub fn use_shared<T: Clone + 'static>(self) -> Option<T> {
+        self.run(use_shared::<T>)
+    }
 }

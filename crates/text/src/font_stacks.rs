@@ -16,6 +16,7 @@ use cosmic_text::fontdb::ID as FontId;
 use cosmic_text::{Attrs, AttrsOwned, CacheKey, Family, FontSystem, Style, SwashCache, Weight};
 use krui_style::{FontFamilyStack, FontStyleSlope};
 use std::collections::{HashMap, HashSet};
+#[cfg(feature = "system-fonts")]
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
@@ -83,7 +84,9 @@ pub(crate) struct FontContext {
     pub(crate) font_face_epoch: u64,
     pub(crate) is_shared: bool,
     pub(crate) remaining_system_fonts_loaded: bool,
+    #[cfg(feature = "system-fonts")]
     pub(crate) deferred_font_paths: Vec<PathBuf>,
+    #[cfg(feature = "system-fonts")]
     pub(crate) checked_deferred_families: HashSet<String>,
     pub(crate) missing_chars: HashSet<char>,
     pub(crate) epoch_tracker: loader::DeferredEpochTracker,
@@ -324,8 +327,10 @@ impl FontContext {
                 return Some(m);
             }
         }
-        if crate::font_presets::env_full_system_fonts_enabled()
-            && self.ensure_remaining_system_fonts()
+        if matches!(
+            crate::shared_font_policy(),
+            crate::SystemFontPolicy::FullSystem
+        ) && self.ensure_remaining_system_fonts()
         {
             for &cand in candidates {
                 if let Some(m) = self.match_first_in_family(cand, Some(ch), req_weight, italic) {
@@ -352,7 +357,7 @@ impl FontContext {
 mod spans;
 pub(crate) use self::spans::{populate_buffer_lines, shape_rich_cosmic_buffer};
 
-#[cfg(test)]
+#[cfg(all(test, feature = "system-fonts"))]
 mod tests {
     use super::*;
     use crate::TextEngine;
@@ -366,8 +371,10 @@ mod tests {
             drop(ctx.resolve_char_face(&candidates, ch, 400, false));
         }
         #[cfg(target_os = "windows")]
-        if !std::env::var("KRUI_FULL_SYSTEM_FONTS").is_ok_and(|v| matches!(v.trim(), "1" | "true"))
-        {
+        if !matches!(
+            crate::shared_font_policy(),
+            crate::SystemFontPolicy::FullSystem
+        ) {
             assert!(
                 !ctx.remaining_system_fonts_loaded,
                 "core Latin/Korean/Emoji scripts must not trigger full system font loading"

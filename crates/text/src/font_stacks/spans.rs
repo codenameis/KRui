@@ -92,6 +92,12 @@ pub(crate) fn shape_rich_cosmic_buffer(
             (s.font_family, s.font_weight, s.italic)
         });
     let (strut_attrs, strut_meta) = ctx.resolve_strut(base_fam, base_w, base_it);
+    // [Domain Why]: cosmic-text panics inside `shape_until_scroll` when fontdb has zero faces;
+    // return an empty Buffer so callers fall back cleanly to arithmetic shaping.
+    if ctx.font_system.db().faces().next().is_none() {
+        let empty = Buffer::new_empty(Metrics::new(cfg.font_size, safe_cosmic_lh));
+        return ((empty, Vec::new()), strut_meta);
+    }
     let ranged_attrs = build_ranged_span_attrs(ctx, spans);
     let line_align = resolve_cosmic_align(cfg.align, cfg.direction, cfg.clamp_width.is_some());
 

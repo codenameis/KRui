@@ -1,6 +1,7 @@
 //! Public runtime query/pause/cleanup/deferred-drop entrypoints for `runtime`.
 
-use super::{session_hub, CLEANUP_PRUNE_THRESHOLD, RUNTIME};
+use super::session_hub::{self, RUNTIME};
+use super::state::CLEANUP_PRUNE_THRESHOLD;
 use crate::arena::{RuntimeStats, ScopeId};
 use std::rc::Rc;
 
@@ -199,36 +200,4 @@ pub fn debug_stats() -> RuntimeStats {
             retained_disposed_fallbacks,
         }
     })
-}
-
-pub(crate) fn drain_deferred_drops_only() {
-    loop {
-        let (drops, val_drops, cleanups) = RUNTIME
-            .try_with(|rt| {
-                rt.try_borrow_mut()
-                    .ok()
-                    .map(|mut g| {
-                        (
-                            std::mem::take(&mut g.deferred_drops),
-                            std::mem::take(&mut g.deferred_value_drops),
-                            std::mem::take(&mut g.deferred_cleanups),
-                        )
-                    })
-                    .unwrap_or_default()
-            })
-            .unwrap_or_default();
-        if drops.is_empty() && val_drops.is_empty() && cleanups.is_empty() {
-            break;
-        }
-        for cb in cleanups {
-            cb();
-        }
-        drop(drops);
-        drop(val_drops);
-    }
-}
-
-pub(crate) fn drain_deferred_drops() {
-    drain_deferred_drops_only();
-    session_hub::flush_deferred_scope_disposals();
 }

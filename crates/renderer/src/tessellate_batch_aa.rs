@@ -1,6 +1,6 @@
 //! Physical-pixel 3-strip AA fringe ribbons for batched 2D `<canvas>` lines & polylines.
 
-use crate::tessellate::vertex::{to_ndc, GpuVertex};
+use crate::tessellate_vertex::{to_ndc, GpuVertex};
 use crate::ATLAS_SIZE;
 use lyon_tessellation::VertexBuffers;
 

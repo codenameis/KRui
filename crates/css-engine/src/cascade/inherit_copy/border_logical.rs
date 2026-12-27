@@ -119,7 +119,7 @@ pub(super) fn copy_border_or_logical_prop(
     if copy_border_radius_prop(prop, src, dst, rtl) {
         return true;
     }
-    let prop = crate::cascade::reverts::canonical_physical_prop(prop, rtl).unwrap_or(prop);
+    let prop = crate::logical_props::canonical_physical_prop(prop, rtl).unwrap_or(prop);
     match prop {
         "border" => copy_border_mask(0x0F, src, dst),
         "border-top" | "border-block-start" => copy_border_mask(0x01, src, dst),
@@ -179,7 +179,7 @@ fn copy_border_radius_prop(
         | "border-start-end-radius"
         | "border-end-end-radius"
         | "border-end-start-radius" => {
-            if let Some(idx) = crate::prop_paint::borders::logical_corner_index(prop, rtl) {
+            if let Some(idx) = crate::logical_props::logical_corner_index(prop, rtl) {
                 let (dst_r, src_r) = match idx {
                     0 => (
                         &mut dst.paint.corner_radii.top_left,

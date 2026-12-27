@@ -147,7 +147,7 @@ fn cascade_independent_transform_reset_and_inherit_copy() {
     assert_eq!(indep_tf.scale_x, 2.0);
     assert!(matches!(
         indep_tf.translate_x,
-        krui_style::standalone_transform::TranslateAxis::Px(x) if x == 0.0
+        krui_style::TranslateAxis::Px(x) if x == 0.0
     ));
     let inh_p = eng.paint_style(inh).expect("inh paint");
     let inh_l = eng.layout_style(inh).expect("inh layout");

@@ -1,8 +1,9 @@
 //! Sub-rectangle clipped partial CPU rasterization (`render_scene_damaged`) for `TinySkiaRenderer`.
 
+use super::renderer_state::{SkiaRenderCaches, TinySkiaRenderer};
+use super::scene_dispatch::render_primitive_skia;
 use super::tiny_skia_filter::{record_offscreen_prim_bounds, step_layer_op_skia, SkiaLayerState};
 use super::tiny_skia_prim::to_skia_color;
-use super::{render_primitive_skia, SkiaRenderCaches, TinySkiaRenderer};
 use crate::damage_expand::{glyph_batch_bounds, local_box_shadow_pad, transform_padded_bounds_px};
 use crate::RendererBackend;
 use krui_core::{ActiveBackendKind, DrawPrimitive, FrameRenderStats, PaintScene, ScrollShiftHint};

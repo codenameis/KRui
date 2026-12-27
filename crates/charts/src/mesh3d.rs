@@ -1,12 +1,10 @@
 //! Zero-allocation streaming 3D GPU mesh & wall builders with topology-cached index buffers.
 
-pub(crate) mod geometry;
-
 use crate::chart3d_model::{Chart3dDataset, Chart3dKind, Chart3dSpec, Surface3dData};
+pub use crate::mesh3d_geometry::Chart3dMeshScratch;
+use crate::mesh3d_geometry::{push_quad_indices, push_quad_verts, push_vert, MeshBuildFlags};
 use crate::mesh3d_primitives::{build_bars_into, build_scatter_into};
 use crate::shader3d_wgsl::{Chart3dGpuMesh, Chart3dGpuVertex};
-pub use geometry::Chart3dMeshScratch;
-use geometry::{push_quad_indices, push_quad_verts, push_vert, MeshBuildFlags};
 
 /// Rebuilds studio backdrop and camera-facing glass back walls/grid ribbons into `scratch`.
 pub fn rebuild_chart3d_walls_into(scratch: &mut Chart3dMeshScratch, (bx, bz): (f32, f32)) {

@@ -1,12 +1,10 @@
 //! IME caret rectangle shaping and scroll offset calculation (read-only query helpers).
 
+use crate::view_tree::content_box::{compute_shaped_width_key, single_line_input_align_dx};
 use crate::view_tree::grapheme::{
     update_input_scroll_x, update_textarea_scroll_y, TextareaScrollMetrics,
 };
-use crate::view_tree::key_routing::{resolve_editable_line_caret_rect, CaretRectGeom};
 use crate::view_tree::node::compute_node_shaped_key;
-use crate::view_tree::paint_text::compute_shaped_width_key;
-use crate::view_tree::paint_text_decorations::single_line_input_align_dx;
 use crate::view_tree::text_edit::compose_node_display_and_ime_ranges;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
@@ -14,6 +12,117 @@ use krui_layout::LayoutRect;
 use krui_style::CompiledStyle;
 use krui_text::ShapedTextLayout;
 use std::rc::Rc;
+
+/// Minimum height (logical px) for an input caret rectangle when container space allows.
+const MIN_CARET_HEIGHT: f32 = 12.0;
+/// Right-edge safety margin (logical px) so the caret remains visible inside the input border.
+pub const CARET_RIGHT_MARGIN: f32 = 5.0;
+
+pub(crate) struct CaretRectGeom<'a> {
+    pub(crate) world_rect: LayoutRect,
+    pub(crate) effective_border_width: f32,
+    pub(crate) role: SemanticRole,
+    pub(crate) shaped: Option<&'a ShapedTextLayout>,
+    pub(crate) cursor_char: usize,
+    pub(crate) cursor_x: f32,
+    pub(crate) scroll_y: f32,
+    pub(crate) empty_line_height: f32,
+    pub(crate) caret_width: f32,
+}
+
+pub(crate) fn resolve_editable_line_caret_rect(
+    geom: CaretRectGeom<'_>,
+    style: &CompiledStyle,
+) -> LayoutRect {
+    let CaretRectGeom {
+        world_rect,
+        effective_border_width,
+        role,
+        shaped: shaped_opt,
+        cursor_char: active_cursor_char,
+        cursor_x,
+        scroll_y,
+        empty_line_height,
+        caret_width,
+    } = geom;
+    let cb = crate::view_tree::content_box::content_box_rect(world_rect, &style.layout);
+    let clip_box = crate::view_tree::content_box::text_clip_box_rect(
+        world_rect,
+        &style.layout,
+        effective_border_width,
+    );
+    let edges = style.layout.effective_border_edges();
+    let br = edges.right.max(effective_border_width).max(0.0);
+    let min_x = cb.x;
+    let right_reserve =
+        crate::view_tree::content_box::CARET_RIGHT_RESERVE_PX.min(br + CARET_RIGHT_MARGIN);
+    let max_x = (world_rect.x + world_rect.width - br - right_reserve).max(min_x);
+    let x = (min_x + cursor_x.max(0.0)).clamp(min_x, max_x);
+
+    let min_h = MIN_CARET_HEIGHT.min(clip_box.height.max(1.0));
+    let (raw_y, raw_h) = if let Some(shaped) = shaped_opt.filter(|s| !s.lines.is_empty()) {
+        let origin_y = if role.is_single_line_input() {
+            cb.y + (cb.height - shaped.measured_height) * 0.5
+        } else {
+            cb.y - scroll_y
+        };
+        let ln = shaped.line_for_char(active_cursor_char);
+        let h = ln.line_height.max(min_h);
+        let mid = origin_y + ln.line_top + ln.line_height * 0.5;
+        (mid - h * 0.5, h)
+    } else {
+        let h = empty_line_height.max(min_h);
+        let y = if role.is_single_line_input() {
+            cb.y + (cb.height - h) * 0.5
+        } else {
+            cb.y - scroll_y
+        };
+        (y, h)
+    };
+    let (y, height) = clamp_vertical_span(raw_y, raw_h, clip_box);
+    LayoutRect {
+        x,
+        y,
+        width: caret_width.max(1.0),
+        height,
+    }
+}
+
+pub(crate) fn clamp_vertical_span(raw_y: f32, raw_h: f32, clip: LayoutRect) -> (f32, f32) {
+    if clip.height <= 0.0 {
+        return (raw_y, raw_h.max(1.0));
+    }
+    let clip_bottom = clip.y + clip.height;
+    let h = raw_h.clamp(1.0_f32.min(clip.height), clip.height);
+    let y = raw_y.clamp(clip.y, (clip_bottom - h).max(clip.y));
+    (y, h)
+}
+
+/// Computes the local-space caret rectangle (`LayoutRect`) for an `<input>` node given its
+/// `world_rect`, `style`, `cursor_x` offset (relative to `content_box_rect.x`), and `caret_width`.
+pub fn caret_rect(
+    world_rect: LayoutRect,
+    style: &CompiledStyle,
+    cursor_x: f32,
+    caret_width: f32,
+) -> LayoutRect {
+    let fs = style.text.font_size.max(8.0);
+    let fallback_lh = style.text.line_height.resolve_px(fs, fs * 1.2);
+    resolve_editable_line_caret_rect(
+        CaretRectGeom {
+            world_rect,
+            effective_border_width: style.paint.border_width,
+            role: SemanticRole::TextInput,
+            shaped: None,
+            cursor_char: 0,
+            cursor_x,
+            scroll_y: 0.0,
+            empty_line_height: fallback_lh,
+            caret_width,
+        },
+        style,
+    )
+}
 
 type ImeNodeShapeState = (
     SemanticRole,

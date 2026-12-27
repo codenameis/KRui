@@ -8,45 +8,10 @@ use self::radius_shadow::{
 };
 use crate::calc_expr::{parse_length_px, CalcEvalCtx};
 use crate::color_parse::{parse_color_with_ctx, ColorCtx};
-use crate::computed_style::ComputedNodeStyle;
+use crate::computed_style::{ComputedNodeStyle, OutlineLineMode};
 use crate::css_split::split_top_level_ws;
+use crate::logical_props::{canonical_physical_prop, logical_corner_index};
 use krui_style::{Color, TextDirection};
-
-/// Tracks whether `outline-style` has been explicitly set to visible, hidden/none, or left unset.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) enum OutlineLineMode {
-    #[default]
-    Unset,
-    None,
-    Visible,
-}
-
-/// Preserves authored `outline-width` independently from `outline-style` across declaration orders.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct OutlineMeta {
-    pub(crate) raw_width: Option<f32>,
-    pub(crate) style: OutlineLineMode,
-}
-
-impl OutlineMeta {
-    pub(crate) fn effective_width(self) -> f32 {
-        match self.style {
-            OutlineLineMode::None => 0.0,
-            OutlineLineMode::Visible => self.raw_width.unwrap_or(3.0),
-            OutlineLineMode::Unset => self.raw_width.unwrap_or(0.0),
-        }
-    }
-}
-
-pub(crate) fn logical_corner_index(prop: &str, rtl: bool) -> Option<usize> {
-    match prop {
-        "border-start-start-radius" => Some(usize::from(rtl)),
-        "border-start-end-radius" => Some(usize::from(!rtl)),
-        "border-end-end-radius" => Some(if rtl { 3 } else { 2 }),
-        "border-end-start-radius" => Some(if rtl { 2 } else { 3 }),
-        _ => None,
-    }
-}
 
 pub(super) fn parse_outline_style_keyword(v: &str) -> Option<bool> {
     if v.eq_ignore_ascii_case("auto") {
@@ -63,8 +28,7 @@ pub(crate) fn apply_border_or_shadow_prop(
     style: &mut ComputedNodeStyle,
 ) -> bool {
     let v = value.trim();
-    let name =
-        crate::cascade::reverts::canonical_physical_prop(name, is_rtl(style)).unwrap_or(name);
+    let name = canonical_physical_prop(name, is_rtl(style)).unwrap_or(name);
     match name {
         "border" => parse_border_all(v, 0x0F, calc_ctx, color_ctx, style),
         "border-top" => parse_border_all(v, 0x01, calc_ctx, color_ctx, style),

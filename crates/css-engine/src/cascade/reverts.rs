@@ -3,7 +3,7 @@
 pub(super) mod shorthand;
 mod shorthand_anim;
 mod shorthand_box;
-pub(crate) use self::shorthand_box::canonical_physical_prop;
+use crate::logical_props::canonical_physical_prop;
 mod shorthand_extract;
 use self::shorthand::{
     collect_surviving_fallbacks, collect_transitive_longhands, has_surviving_shorthand_in_scope,
@@ -87,9 +87,9 @@ fn prune_prop_indices<'a>(
     d: &MatchedDecl<'a>,
     ctx: RevertCtx,
 ) {
-    let canon = shorthand_box::canonical_physical_prop(prop, ctx.rtl).unwrap_or(prop);
+    let canon = canonical_physical_prop(prop, ctx.rtl).unwrap_or(prop);
     for (&k, indices) in by_prop.iter_mut() {
-        if shorthand_box::canonical_physical_prop(k, ctx.rtl).unwrap_or(k) != canon {
+        if canonical_physical_prop(k, ctx.rtl).unwrap_or(k) != canon {
             continue;
         }
         indices.retain(|&idx| {
@@ -250,7 +250,7 @@ pub(super) fn resolve_all_reverts<'a>(
             any_revert = true;
             continue;
         }
-        if d.name.starts_with("--") || !super::context::contains_var_call(d.value) {
+        if d.name.starts_with("--") || !crate::css_split::contains_var_ascii(d.value) {
             continue;
         }
         let Some(sub) = crate::custom_props::substitute_var_refs(d.value, custom_props) else {

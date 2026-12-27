@@ -19,6 +19,30 @@ use taffy::{
     TraversePartialTree,
 };
 
+/// Runs Taffy 0.15 layout (Block, Flexbox, Grid, `calc()`, OOF) directly against [`CssEngine`].
+pub fn run_taffy_layout(
+    engine: &CssEngine,
+    host: &mut impl TaffyLayoutHost,
+    root: NodeId,
+    available_space: Size<AvailableSpace>,
+    use_rounding: bool,
+) {
+    run_engine_taffy_layout(engine, host, root, available_space, use_rounding);
+}
+
+impl CssEngine {
+    /// Runs Taffy 0.15 layout directly against this engine's computed styles.
+    pub fn run_taffy_layout<H: TaffyLayoutHost>(
+        &self,
+        host: &mut H,
+        root: NodeId,
+        available_space: Size<AvailableSpace>,
+        use_rounding: bool,
+    ) {
+        run_engine_taffy_layout(self, host, root, available_space, use_rounding);
+    }
+}
+
 /// Runs Taffy 0.15 layout over the [`TaffyLayoutHost`] tree using styles computed in [`CssEngine`].
 pub(crate) fn run_engine_taffy_layout<H: TaffyLayoutHost>(
     engine: &CssEngine,

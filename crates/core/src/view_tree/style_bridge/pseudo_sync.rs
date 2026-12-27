@@ -3,13 +3,13 @@
 mod resolve;
 use self::resolve::{alloc_pseudo_node, clear_backdrop_link, remove_pseudo_helper};
 pub(crate) use self::resolve::{apply_box_meta_fields, compute_dom_element_state};
+use super::semantic_visibility::sync_semantic_visibility;
 use crate::view_tree::content_box::sync_node_text_context;
 use crate::view_tree::keyframes_driver::sync_node_css_animations;
 use crate::view_tree::layout_modes::sync_container_taffy_children;
 use crate::view_tree::pointer_vars::{
     backdrop_pseudo_of, is_pseudo_before_node, is_pseudo_node, PseudoKind,
 };
-use crate::view_tree::semantics::sync_semantic_visibility;
 use crate::view_tree::transitions::commit_node_transitions_from_style;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_css_engine::{BoxMeta, CssNodeId, PseudoElementKind};
@@ -236,7 +236,7 @@ fn sync_backdrop_pseudo(
     host_stylo: CssNodeId,
     existing: Option<NodeId>,
 ) -> bool {
-    let is_top_layer_candidate = crate::view_tree::stacking::is_top_layer_node(inner, host_id);
+    let is_top_layer_candidate = super::stacking_env::is_top_layer_node(inner, host_id);
     if !is_top_layer_candidate {
         if let Some(bd_id) = existing {
             clear_backdrop_link(inner, host_id);

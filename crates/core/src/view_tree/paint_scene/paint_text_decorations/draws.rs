@@ -5,134 +5,72 @@ use super::{
     TextSelectionDrawSpec,
 };
 use crate::scene::{DrawPrimitive, PaintScene};
-use crate::view_tree::hit_test::effective_node_world_matrix_and_rect;
-use crate::view_tree::node::is_node_text_selectable;
-use crate::view_tree::paint_text::{compute_text_origins, ShapedNodeTextMeta, TextDrawContext};
-use crate::view_tree::pointer_capture::SelectionGranularity;
-use crate::view_tree::text_selection_granularity::{
-    hit_test_node_char_at_local, line_bounds_for_char, word_bounds_for_char,
+use crate::view_tree::content_box::{
+    compute_text_origin_x_offset, content_box_rect, single_line_input_align_dx,
 };
-use crate::view_tree::ViewTreeInner;
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
-use krui_style::{Color, CompiledStyle};
+use krui_style::{Affine2, AlignItems, Color, CompiledStyle, DisplayMode};
 
-pub(crate) fn single_line_input_align_dx(
+pub(in crate::view_tree::paint_scene) type ShapedNodeTextMeta = (
+    usize,
+    Option<(usize, usize)>,
+    Option<(usize, usize)>,
+    bool,
+    Option<usize>,
+);
+
+#[derive(Clone, Copy)]
+pub(in crate::view_tree::paint_scene) struct TextDrawContext {
+    pub(in crate::view_tree::paint_scene) world_rect: LayoutRect,
+    pub(in crate::view_tree::paint_scene) local_clip: LayoutRect,
+    pub(in crate::view_tree::paint_scene) effective_border_width: f32,
+    pub(in crate::view_tree::paint_scene) role: SemanticRole,
+    pub(in crate::view_tree::paint_scene) showing_placeholder: bool,
+    pub(in crate::view_tree::paint_scene) scroll_x: f32,
+    pub(in crate::view_tree::paint_scene) scroll_y: f32,
+    pub(in crate::view_tree::paint_scene) text_color: Color,
+    pub(in crate::view_tree::paint_scene) caret_color: Color,
+    pub(in crate::view_tree::paint_scene) selection_bg: Color,
+    pub(in crate::view_tree::paint_scene) selection_fg: Option<Color>,
+    pub(in crate::view_tree::paint_scene) custom_selection_bg: bool,
+    pub(in crate::view_tree::paint_scene) clip_bounds: Option<LayoutRect>,
+    pub(in crate::view_tree::paint_scene) clip_radius: f32,
+    pub(in crate::view_tree::paint_scene) clip_radii: [f32; 4],
+    pub(in crate::view_tree::paint_scene) transform: Affine2,
+    pub(in crate::view_tree::paint_scene) opacity: f32,
+}
+
+impl TextDrawContext {
+    pub(in crate::view_tree::paint_scene) fn is_inp_role(self) -> bool {
+        self.role.is_text_editable()
+    }
+}
+
+pub(in crate::view_tree::paint_scene) fn compute_text_origins(
     style: &CompiledStyle,
     role: SemanticRole,
-    eff_rect: LayoutRect,
-    measured_w: f32,
-) -> f32 {
-    if !role.is_single_line_input() {
-        return 0.0;
-    }
-    let zero_rect = LayoutRect {
-        x: 0.0,
-        y: 0.0,
-        width: eff_rect.width.max(0.0),
-        height: 0.0,
-    };
-    let cb = crate::view_tree::content_box::content_box_rect(zero_rect, &style.layout);
-    let origin_x = crate::view_tree::paint_text::compute_text_origin_x_offset(
-        style,
+    world_rect: LayoutRect,
+    shaped: &krui_text::ShapedTextLayout,
+) -> (f32, f32) {
+    let cb = content_box_rect(world_rect, &style.layout);
+    let origin_x = world_rect.x
+        + compute_text_origin_x_offset(style, role, world_rect.width, shaped.measured_width);
+    let is_single_line = matches!(
         role,
-        eff_rect.width.max(0.0),
-        measured_w,
+        SemanticRole::Button
+            | SemanticRole::ComboBox
+            | SemanticRole::TextInput
+            | SemanticRole::PasswordInput
     );
-    (origin_x - cb.x).max(0.0)
-}
-
-pub(crate) fn apply_text_selection_drag(inner: &mut ViewTreeInner, x: f32, y: f32) -> bool {
-    let Some(nid) = inner.interaction.selecting_node() else {
-        return false;
-    };
-    if !inner.node(nid).is_some_and(is_node_text_selectable) {
-        return false;
-    }
-    let (world_affine, local_rect) = effective_node_world_matrix_and_rect(inner, nid);
-    let Some((lx, ly)) = world_affine.inverse().map(|inv| inv.transform_point(x, y)) else {
-        return false;
-    };
-    let Some((drag_char, char_count, text, is_single_line)) =
-        hit_test_node_char_at_local(inner, nid, lx, ly, local_rect)
-    else {
-        return false;
-    };
-    let is_secret = inner.node(nid).is_some_and(|n| n.is_secret());
-    let gran = inner.interaction.selection_granularity();
-    let ed = inner.ensure_text_edit(nid);
-    let target = DragSelectionTarget {
-        drag_char,
-        char_count,
-        text: &text,
-        is_single_line,
-        is_secret,
-    };
-    let (next_anchor, next_cursor) =
-        resolve_drag_selection_range(gran, &target, ed.selection_anchor_char_idx);
-    if ed.selection_anchor_char_idx != next_anchor || ed.cursor_char_idx != next_cursor {
-        ed.selection_anchor_char_idx = next_anchor;
-        ed.cursor_char_idx = next_cursor;
-        ed.preferred_x = None;
-        ed.needs_caret_scroll = true;
-        let _ = inner.interaction.set_caret_visible(true);
-        inner.mark_dirty();
-        true
+    let is_flex_centered =
+        style.layout.display == DisplayMode::Flex && style.layout.align_items == AlignItems::Center;
+    let origin_y = if is_single_line || (!role.is_text_editable() && is_flex_centered) {
+        cb.y + (cb.height - shaped.measured_height) * 0.5
     } else {
-        false
-    }
-}
-
-struct DragSelectionTarget<'a> {
-    drag_char: usize,
-    char_count: usize,
-    text: &'a str,
-    is_single_line: bool,
-    is_secret: bool,
-}
-
-fn resolve_drag_selection_range(
-    gran: SelectionGranularity,
-    target: &DragSelectionTarget<'_>,
-    current_anchor: Option<usize>,
-) -> (Option<usize>, usize) {
-    match gran {
-        SelectionGranularity::Char => (current_anchor, target.drag_char),
-        SelectionGranularity::Word {
-            anchor_start,
-            anchor_end,
-        } => {
-            if target.is_secret {
-                return (Some(0), target.char_count);
-            }
-            let span = word_bounds_for_char(target.text, target.drag_char);
-            compute_granularity_drag_span((anchor_start, anchor_end), span)
-        }
-        SelectionGranularity::Line {
-            anchor_start,
-            anchor_end,
-        } => {
-            if target.is_single_line {
-                (Some(0), target.char_count)
-            } else {
-                let span = line_bounds_for_char(target.text, target.drag_char);
-                compute_granularity_drag_span((anchor_start, anchor_end), span)
-            }
-        }
-    }
-}
-
-fn compute_granularity_drag_span(
-    (anchor_start, anchor_end): (usize, usize),
-    (span_start, span_end): (usize, usize),
-) -> (Option<usize>, usize) {
-    if span_start < anchor_start {
-        (Some(anchor_end), span_start)
-    } else if span_end > anchor_end {
-        (Some(anchor_start), span_end)
-    } else {
-        (Some(anchor_start), anchor_end)
-    }
+        cb.y
+    };
+    (origin_x, origin_y)
 }
 
 fn resolve_shaped_text_layout_positions(

@@ -1,5 +1,8 @@
+pub(crate) use crate::view_tree::dom::dom_store::components::{
+    byte_to_char_idx, char_to_byte_idx, snap_char_to_grapheme_boundary,
+};
 use crate::view_tree::ime::text_edit::NodeEditBorrow;
-use crate::view_tree::key_routing::CARET_RIGHT_MARGIN;
+use crate::view_tree::ime_actions::CARET_RIGHT_MARGIN;
 use krui_layout::LayoutRect;
 use krui_style::CompiledStyle;
 use unicode_segmentation::UnicodeSegmentation;
@@ -99,18 +102,6 @@ pub(crate) fn delete_active_selection_in_node(ctx: &mut NodeEditBorrow<'_>) -> b
     }
 }
 
-pub(crate) fn char_to_byte_idx(s: &str, char_idx: usize) -> usize {
-    s.char_indices()
-        .nth(char_idx)
-        .map(|(b, _)| b)
-        .unwrap_or(s.len())
-}
-
-pub(crate) fn byte_to_char_idx(s: &str, byte_idx: usize) -> usize {
-    let clamped = byte_idx.min(s.len());
-    s.char_indices().take_while(|&(b, _)| b < clamped).count()
-}
-
 /// Returns the character index of the grapheme cluster boundary immediately before `cur_char_idx`.
 pub(crate) fn prev_grapheme_char_idx(s: &str, cur_char_idx: usize) -> usize {
     if cur_char_idx == 0 {
@@ -135,27 +126,6 @@ pub(crate) fn next_grapheme_char_idx(s: &str, cur_char_idx: usize) -> usize {
         let g_chars = g.chars().count();
         if acc + g_chars > cur_char_idx {
             return acc + g_chars;
-        }
-        acc += g_chars;
-    }
-    acc
-}
-
-/// Snaps an arbitrary character index `target_char_idx` to the nearest extended grapheme cluster boundary.
-pub(crate) fn snap_char_to_grapheme_boundary(s: &str, target_char_idx: usize) -> usize {
-    let mut acc = 0;
-    for g in UnicodeSegmentation::graphemes(s, true) {
-        let g_chars = g.chars().count();
-        if target_char_idx <= acc {
-            return acc;
-        }
-        if target_char_idx < acc + g_chars {
-            let (dist_start, dist_end) = (target_char_idx - acc, (acc + g_chars) - target_char_idx);
-            return if dist_start <= dist_end {
-                acc
-            } else {
-                acc + g_chars
-            };
         }
         acc += g_chars;
     }

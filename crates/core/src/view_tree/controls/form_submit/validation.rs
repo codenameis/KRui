@@ -1,9 +1,7 @@
-use super::{
-    collect_form_controls, find_enclosing_form, try_submit_enclosing_form, ButtonKind,
-    FormActionCallbacks,
-};
+use super::{collect_form_controls, try_submit_enclosing_form, ButtonKind, FormActionCallbacks};
 use crate::view_tree::controls::format_range_value;
-use crate::view_tree::node::sync_node_text_context;
+use crate::view_tree::style_bridge::content_box::sync_node_text_context;
+use crate::view_tree::style_bridge::semantic_visibility::find_enclosing_form;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 
@@ -108,7 +106,7 @@ fn reset_combobox_node(
         node.text = init_val.clone();
         node.set_text_dirty(true);
     }
-    if let Some(ed) = inner.dom.text_edit_mut(cid) {
+    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&cid) {
         ed.committed_value_on_focus = init_val.clone();
     }
     if let Some(l) = inner.listeners(cid) {
@@ -140,7 +138,7 @@ fn reset_text_node(
             }
         });
     let mut cleared_ime = false;
-    if let Some(ed) = inner.dom.text_edit_mut(cid) {
+    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&cid) {
         if !ed.ime_state.preedit.is_empty()
             || ed.ime_state.preedit_cursor.is_some()
             || ed.ime_state.pending_blur_commit.is_some()
@@ -169,7 +167,7 @@ fn reset_text_node(
         node.text = init_txt.clone();
         node.set_text_dirty(true);
     }
-    if let Some(ed) = inner.dom.text_edit_mut(cid) {
+    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&cid) {
         ed.committed_value_on_focus = init_txt.clone();
         ed.cursor_char_idx = char_len;
         ed.selection_anchor_char_idx = None;
@@ -253,7 +251,7 @@ pub(crate) fn sync_select_selected_option(inner: &mut ViewTreeInner, nid: NodeId
         if let Some(node) = inner.node_mut(nid) {
             node.text = val.clone();
         }
-        if let Some(ed) = inner.dom.text_edit_mut(nid) {
+        if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid) {
             ed.committed_value_on_focus = val;
         }
     }

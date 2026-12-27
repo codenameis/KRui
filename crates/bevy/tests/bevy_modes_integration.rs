@@ -5,11 +5,10 @@
 #![forbid(unsafe_code)]
 
 use krui_bevy::{
-    BevyEditorConfig, BevyEditorViewportHost, BevyHudConfig, BevyInPassHudHost, EcsSyncBridge,
-    EntityHandle, EntityNodeSnapshot, InspectorPatch, TransformSnapshot,
+    BevyEditorConfig, BevyEditorViewportHost, EcsSyncBridge, EngineHostConfig, EngineUiHost,
+    EntityHandle, EntityNodeSnapshot, GpuContext, InspectorPatch, TransformSnapshot,
 };
 use krui_core::{ExternalTextureId, Mods, PointerButton, ViewTree};
-use krui_renderer::GpuContext;
 use krui_style::{Color, CompiledStyle, Dimension, LayoutStyle, PaintStyle};
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -248,31 +247,32 @@ fn bevy_mode_b_in_pass_hud_preserves_3d_pixels_and_zero_relayouts() {
         .enable_all()
         .build()
         .expect("tokio runtime");
-    let mut hud = BevyInPassHudHost::new(
+    let mut hud = EngineUiHost::new_with_tokio_handle(
         build_hud_tree(),
         rt.handle().clone(),
-        BevyHudConfig {
+        EngineHostConfig {
             width: 160,
             height: 120,
             scale_factor: 1.0,
             target_format: wgpu::TextureFormat::Rgba8Unorm,
+            ..EngineHostConfig::default()
         },
     );
     hud.attach_gpu_context(gpu.clone());
-    let _ = hud.forward_cursor_moved(20.0, 10.0);
-    assert!(!hud.forward_pointer_button(
+    let _ = hud.inject_pointer_move(20.0, 10.0);
+    assert!(!hud.inject_pointer_button(
         (140.0, 100.0),
         PointerButton::Secondary,
         true,
         Mods::default(),
         0
     ));
-    let _ = hud.forward_mouse_wheel(20.0, 10.0, 0.0, -10.0, Mods::default());
+    let _ = hud.inject_mouse_wheel(20.0, 10.0, 0.0, -10.0, Mods::default());
 
     let (tex_3d, view_3d) = create_cleared_3d_target(gpu.device(), gpu.queue());
     let _ = hud.tick(1.0 / 60.0);
     let base_relayouts = hud.relayout_passes();
-    let _ = hud.composite_over_3d_view(&view_3d).expect("composite HUD");
+    let _ = hud.render_overlay_to_view(&view_3d).expect("composite HUD");
 
     let px = read_rgba_texture(gpu.device(), gpu.queue(), &tex_3d, 160, 120);
     let (hud_idx, bg_idx) = ((10 * 160 + 20) * 4, (100 * 160 + 130) * 4);
@@ -333,30 +333,31 @@ fn bevy_mode_b_rejects_non_finite_pointer_and_wheel_inputs() {
         .enable_all()
         .build()
         .expect("tokio runtime");
-    let mut hud = BevyInPassHudHost::new(
+    let mut hud = EngineUiHost::new_with_tokio_handle(
         build_hud_tree(),
         rt.handle().clone(),
-        BevyHudConfig {
+        EngineHostConfig {
             width: 160,
             height: 120,
             scale_factor: 1.0,
             target_format: wgpu::TextureFormat::Rgba8Unorm,
+            ..EngineHostConfig::default()
         },
     );
-    assert!(!hud.forward_pointer_button(
+    assert!(!hud.inject_pointer_button(
         (f32::NAN, 10.0),
         PointerButton::Primary,
         true,
         Mods::default(),
         0
     ));
-    assert!(!hud.forward_pointer_button(
+    assert!(!hud.inject_pointer_button(
         (10.0, f32::INFINITY),
         PointerButton::Primary,
         true,
         Mods::default(),
         0
     ));
-    assert!(!hud.forward_mouse_wheel(f32::NAN, 10.0, 0.0, 1.0, Mods::default()));
-    assert!(!hud.forward_mouse_wheel(10.0, 10.0, f32::INFINITY, 1.0, Mods::default()));
+    assert!(!hud.inject_mouse_wheel(f32::NAN, 10.0, 0.0, 1.0, Mods::default()));
+    assert!(!hud.inject_mouse_wheel(10.0, 10.0, f32::INFINITY, 1.0, Mods::default()));
 }

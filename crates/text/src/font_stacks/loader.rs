@@ -3,15 +3,17 @@
 use super::span_attrs::index_system_families;
 use super::{FontContext, SHARED_FONT_FACE_EPOCH};
 use crate::font_metrics::register_font_face_rules;
-use crate::font_presets::{
-    load_matching_deferred_family_files, purge_symbol_and_dingbat_faces,
-    resolve_builtin_multilingual_stacks,
-};
+#[cfg(feature = "system-fonts")]
+use crate::font_presets::load_matching_deferred_family_files;
+use crate::font_presets::{purge_symbol_and_dingbat_faces, resolve_builtin_multilingual_stacks};
 use cosmic_text::{fontdb, FontSystem, Style, SwashCache};
 use krui_style::{FontFaceRule, FontStyleSlope};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+#[cfg(feature = "system-fonts")]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use swash::scale::ScaleContext;
 
 pub(super) const MAX_MISSING_CHAR_CACHE: usize = 1_024;
@@ -19,11 +21,13 @@ pub(super) const MAX_SWASH_RASTERIZE_OPS_BEFORE_RESET: u32 = 4_096;
 
 const FLAG_MISSING_OVERFLOWED: u8 = 1 << 0;
 const FLAG_STRUT_FALLBACK: u8 = 1 << 1;
+#[cfg(feature = "system-fonts")]
 const FLAG_FAILED_OVERFLOWED: u8 = 1 << 2;
 
 #[derive(Default)]
 pub(crate) struct DeferredEpochTracker {
     flags: u8,
+    #[cfg(feature = "system-fonts")]
     failed_families: HashSet<String>,
 }
 
@@ -36,6 +40,7 @@ impl DeferredEpochTracker {
         self.flags |= FLAG_STRUT_FALLBACK;
     }
 
+    #[cfg(feature = "system-fonts")]
     fn record_failed_family(&mut self, low: String) {
         if self.failed_families.len() >= 512 {
             self.flags |= FLAG_FAILED_OVERFLOWED;
@@ -44,6 +49,7 @@ impl DeferredEpochTracker {
         self.failed_families.insert(low);
     }
 
+    #[cfg(feature = "system-fonts")]
     fn needs_epoch_bump(&self, new_faces: &[(cosmic_text::fontdb::ID, Vec<String>)]) -> bool {
         (self.flags != 0)
             || new_faces
@@ -55,6 +61,7 @@ impl DeferredEpochTracker {
         self.flags = 0;
     }
 
+    #[cfg(feature = "system-fonts")]
     fn clear_all(&mut self) {
         self.flags = 0;
         self.failed_families.clear();
@@ -139,11 +146,35 @@ pub(super) fn script_fallback_families_for_char(ch: char) -> &'static [&'static 
 }
 
 impl FontContext {
+    pub(crate) fn new_empty() -> Self {
+        Self::from_font_system_with_flag(
+            FontSystem::new_with_locale_and_db("en-US".to_owned(), fontdb::Database::new()),
+            true,
+            Vec::new(),
+        )
+    }
+
     pub(crate) fn new() -> Self {
+        #[cfg(feature = "system-fonts")]
+        {
+            match crate::shared_font_policy() {
+                crate::SystemFontPolicy::None => Self::new_empty(),
+                crate::SystemFontPolicy::CoreSelective => Self::new_system(false),
+                crate::SystemFontPolicy::FullSystem => Self::new_system(true),
+            }
+        }
+        #[cfg(not(feature = "system-fonts"))]
+        {
+            Self::new_empty()
+        }
+    }
+
+    #[cfg(feature = "system-fonts")]
+    fn new_system(full_system: bool) -> Self {
         #[cfg(target_os = "windows")]
         {
             let (db, loaded_all, deferred_paths) =
-                crate::windows_font_loader::load_core_windows_font_db();
+                crate::windows_font_loader::load_core_windows_font_db(full_system);
             Self::from_font_system_with_flag(
                 FontSystem::new_with_locale_and_db("en-US".to_owned(), db),
                 loaded_all,
@@ -156,7 +187,7 @@ impl FontContext {
         ))]
         {
             let (db, loaded_all, deferred_paths) =
-                crate::linux_font_loader::load_core_linux_font_db();
+                crate::linux_font_loader::load_core_linux_font_db(full_system);
             Self::from_font_system_with_flag(
                 FontSystem::new_with_locale_and_db("en-US".to_owned(), db),
                 loaded_all,
@@ -171,10 +202,12 @@ impl FontContext {
             ))
         ))]
         {
+            let _ = full_system;
             Self::from_font_system_with_flag(FontSystem::new(), true, Vec::new())
         }
     }
 
+    #[cfg(feature = "system-fonts")]
     pub(crate) fn new_from_dirs(dirs: &[&Path]) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         let mut db = fontdb::Database::new();
@@ -193,11 +226,28 @@ impl FontContext {
         )
     }
 
+    pub(crate) fn load_font_bytes(&mut self, bytes: Arc<[u8]>) -> usize {
+        let before = self.font_system.db().faces().count();
+        self.font_system
+            .db_mut()
+            .load_font_source(fontdb::Source::Binary(Arc::new(bytes)));
+        let added = self.font_system.db().faces().count().saturating_sub(before);
+        if added > 0 {
+            self.system_families = index_system_families(&self.font_system);
+            self.missing_chars.clear();
+            self.epoch_tracker.reset_flags();
+            self.bump_font_face_epoch(self.is_shared);
+        }
+        added
+    }
+
     fn from_font_system_with_flag(
         mut font_system: FontSystem,
         remaining_system_fonts_loaded: bool,
         deferred_font_paths: Vec<PathBuf>,
     ) -> Self {
+        #[cfg(not(feature = "system-fonts"))]
+        drop(deferred_font_paths);
         purge_symbol_and_dingbat_faces(&mut font_system);
         let system_families = index_system_families(&font_system);
         let resolved_stacks = resolve_builtin_multilingual_stacks();
@@ -213,7 +263,9 @@ impl FontContext {
             font_face_epoch: 0,
             is_shared: false,
             remaining_system_fonts_loaded,
+            #[cfg(feature = "system-fonts")]
             deferred_font_paths,
+            #[cfg(feature = "system-fonts")]
             checked_deferred_families: HashSet::new(),
             missing_chars: HashSet::new(),
             epoch_tracker: DeferredEpochTracker::default(),
@@ -264,6 +316,7 @@ impl FontContext {
         }
     }
 
+    #[cfg(feature = "system-fonts")]
     fn finalize_deferred_family_load(&mut self, prev_faces: &HashSet<cosmic_text::fontdb::ID>) {
         let new_faces: Vec<(cosmic_text::fontdb::ID, Vec<String>)> = self
             .font_system
@@ -299,53 +352,68 @@ impl FontContext {
     }
 
     pub(super) fn try_load_deferred_family(&mut self, family_name: &str) -> bool {
-        if self.remaining_system_fonts_loaded || self.deferred_font_paths.is_empty() {
-            return false;
+        #[cfg(not(feature = "system-fonts"))]
+        {
+            let _ = family_name;
+            false
         }
-        let low = family_name.to_ascii_lowercase();
-        if self.checked_deferred_families.contains(&low) {
-            return false;
+        #[cfg(feature = "system-fonts")]
+        {
+            if self.remaining_system_fonts_loaded || self.deferred_font_paths.is_empty() {
+                return false;
+            }
+            let low = family_name.to_ascii_lowercase();
+            if self.checked_deferred_families.contains(&low) {
+                return false;
+            }
+            if self.checked_deferred_families.len() >= 512 {
+                self.checked_deferred_families.clear();
+            }
+            self.checked_deferred_families.insert(low.clone());
+            let prev_faces: HashSet<cosmic_text::fontdb::ID> =
+                self.font_system.db().faces().map(|f| f.id).collect();
+            let loaded = load_matching_deferred_family_files(
+                self.font_system.db_mut(),
+                &mut self.deferred_font_paths,
+                family_name,
+            );
+            if loaded {
+                purge_symbol_and_dingbat_faces(&mut self.font_system);
+                self.system_families = index_system_families(&self.font_system);
+                self.finalize_deferred_family_load(&prev_faces);
+            } else {
+                self.epoch_tracker.record_failed_family(low);
+            }
+            loaded
         }
-        if self.checked_deferred_families.len() >= 512 {
-            self.checked_deferred_families.clear();
-        }
-        self.checked_deferred_families.insert(low.clone());
-        let prev_faces: HashSet<cosmic_text::fontdb::ID> =
-            self.font_system.db().faces().map(|f| f.id).collect();
-        let loaded = load_matching_deferred_family_files(
-            self.font_system.db_mut(),
-            &mut self.deferred_font_paths,
-            family_name,
-        );
-        if loaded {
-            purge_symbol_and_dingbat_faces(&mut self.font_system);
-            self.system_families = index_system_families(&self.font_system);
-            self.finalize_deferred_family_load(&prev_faces);
-        } else {
-            self.epoch_tracker.record_failed_family(low);
-        }
-        loaded
     }
 
     pub(crate) fn ensure_remaining_system_fonts(&mut self) -> bool {
-        if self.remaining_system_fonts_loaded {
-            return false;
+        #[cfg(not(feature = "system-fonts"))]
+        {
+            false
         }
-        self.remaining_system_fonts_loaded = true;
-        self.checked_deferred_families.clear();
-        self.missing_chars.clear();
-        self.epoch_tracker.clear_all();
-        let pending = std::mem::take(&mut self.deferred_font_paths);
-        if !pending.is_empty() {
-            let db = self.font_system.db_mut();
-            for path in pending {
-                drop(db.load_font_file(&path));
+        #[cfg(feature = "system-fonts")]
+        {
+            if self.remaining_system_fonts_loaded {
+                return false;
             }
-            purge_symbol_and_dingbat_faces(&mut self.font_system);
-            self.system_families = index_system_families(&self.font_system);
-            self.bump_font_face_epoch(false);
+            self.remaining_system_fonts_loaded = true;
+            self.checked_deferred_families.clear();
+            self.missing_chars.clear();
+            self.epoch_tracker.clear_all();
+            let pending = std::mem::take(&mut self.deferred_font_paths);
+            if !pending.is_empty() {
+                let db = self.font_system.db_mut();
+                for path in pending {
+                    drop(db.load_font_file(&path));
+                }
+                purge_symbol_and_dingbat_faces(&mut self.font_system);
+                self.system_families = index_system_families(&self.font_system);
+                self.bump_font_face_epoch(false);
+            }
+            true
         }
-        true
     }
 
     pub(crate) fn register_font_faces_internal(
@@ -382,6 +450,7 @@ impl FontContext {
 mod tests {
     use super::super::*;
 
+    #[cfg(feature = "system-fonts")]
     #[test]
     fn resolve_char_face_caches_missing_glyph_without_loading_all_system_fonts() {
         let db = super::fontdb::Database::new();
@@ -402,6 +471,7 @@ mod tests {
             .is_none());
     }
 
+    #[cfg(feature = "system-fonts")]
     #[test]
     fn match_system_face_does_not_read_unused_static_weights() {
         let mut ctx = FontContext::new();
@@ -411,6 +481,7 @@ mod tests {
         assert_eq!(ctx.face_meta_cache.len(), before);
     }
 
+    #[cfg(feature = "system-fonts")]
     #[test]
     fn missing_glyph_in_one_family_does_not_poison_explicit_font_stack() {
         let mut ctx = FontContext::new();
@@ -434,6 +505,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "system-fonts")]
     #[test]
     fn ascii_shaping_does_not_materialize_cjk_or_emoji_font_bytes() {
         let mut ctx = FontContext::new();
@@ -532,6 +604,7 @@ mod tests {
         assert!(!ctx.has_matching_face_loaded("Segoe UI Variable", 600, true));
     }
 
+    #[cfg(feature = "system-fonts")]
     #[test]
     fn deferred_font_load_bumps_epoch_only_when_resolving_missing_or_fallback() {
         let mut sys = FontContext::new();

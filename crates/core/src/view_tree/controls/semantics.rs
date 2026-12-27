@@ -3,16 +3,18 @@
 
 mod popover;
 pub(crate) use self::popover::{
-    active_modal_dialog, blur_focus_if_outside_active_modal, close_descendant_popovers,
-    collect_press_notification_pair, dismiss_light_popovers_on_pointer_down,
-    find_last_visible_modal_dialog, handle_escape_top_layer, is_descendant_of,
-    is_node_within_active_modal, progress_fill_ratio, set_popover_open_state,
-    take_forwarded_label_click,
+    blur_focus_if_outside_active_modal, close_descendant_popovers, collect_press_notification_pair,
+    dismiss_light_popovers_on_pointer_down, handle_escape_top_layer, progress_fill_ratio,
+    set_popover_open_state, take_forwarded_label_click,
 };
-use crate::view_tree::node::{sync_node_text_context, upsert_raw_node_attr};
+use crate::view_tree::node::upsert_raw_node_attr;
+pub(crate) use crate::view_tree::style_bridge::semantic_visibility::{
+    active_modal_dialog, find_last_visible_modal_dialog, is_descendant_of,
+    is_node_semantically_hidden, is_node_within_active_modal, is_popover_open, node_attr_value,
+    node_bool_attr, node_has_attr, set_effective_taffy_layout, sync_semantic_visibility,
+};
 use crate::view_tree::sync::notify_selector_state_change;
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_style::{DisplayMode, LayoutStyle};
 
 pub(super) fn set_overlay_open_or_modal_attr(
     inner: &mut ViewTreeInner,
@@ -32,240 +34,6 @@ pub(super) fn set_overlay_open_or_modal_attr(
         inner.mark_dirty();
     } else {
         inner.mark_restyle_pending();
-    }
-}
-
-/// Returns `true` if `node_id` currently carries the HTML attribute `name` (case-insensitive).
-pub(crate) fn node_has_attr(inner: &ViewTreeInner, node_id: NodeId, name: &str) -> bool {
-    node_attr_value(inner, node_id, name).is_some()
-}
-
-/// Returns the trimmed string value of attribute `name` on `node_id`, if present.
-pub(crate) fn node_attr_value<'a>(
-    inner: &'a ViewTreeInner,
-    node_id: NodeId,
-    name: &str,
-) -> Option<&'a str> {
-    let entry = inner.dom.sparse().pseudo_pointer.get(&node_id)?;
-    entry
-        .attrs
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case(name))
-        .map(|(_, v)| v.as_str())
-}
-
-/// Returns `true` if `node_id` currently carries a truthy HTML boolean attribute `name`
-/// (case-insensitive; `"false"` and `"0"` disable it, matching `dom_attrs::attr_bool_enabled`).
-pub(crate) fn node_bool_attr(inner: &ViewTreeInner, node_id: NodeId, name: &str) -> bool {
-    crate::view_tree::dom::dom_attrs::attr_bool_enabled(node_attr_value(inner, node_id, name))
-}
-
-/// Returns `true` if `node_id` is an open modal `<dialog>` (`open` + `modal` / `show_modal_dialog`).
-#[inline]
-pub(crate) fn is_modal_dialog_open(inner: &ViewTreeInner, node_id: NodeId) -> bool {
-    inner.node(node_id).is_some_and(|n| {
-        n.alive()
-            && !n.is_anchor()
-            && n._tag == "dialog"
-            && node_bool_attr(inner, node_id, "open")
-            && node_bool_attr(inner, node_id, "modal")
-    })
-}
-
-/// Returns `true` if `[popover]` node `node_id` is currently promoted in the open popover stack.
-#[inline]
-pub(crate) fn is_popover_open(inner: &ViewTreeInner, node_id: NodeId) -> bool {
-    inner
-        .dom
-        .sparse()
-        .pseudo_pointer
-        .get(&node_id)
-        .is_some_and(|e| e.popover_open)
-}
-
-fn enclosing_non_anchor_parent(inner: &ViewTreeInner, node_id: NodeId) -> Option<NodeId> {
-    let mut cur = inner.node(node_id)?.parent;
-    for _ in 0..inner.dom.nodes().len() {
-        let pid = cur?;
-        let p = inner.node(pid)?;
-        if !p.is_anchor() {
-            return Some(pid);
-        }
-        cur = p.parent;
-    }
-    None
-}
-
-/// Returns `true` when `node_id` is suppressed by HTML5 semantic state (`hidden`, closed `<dialog>`,
-/// closed `[popover]`, `::backdrop` helper node, or body of closed `<details>`).
-fn is_node_directly_semantically_hidden(inner: &ViewTreeInner, node_id: NodeId) -> bool {
-    let Some(n) = inner.node(node_id) else {
-        return true;
-    };
-    if !n.alive() || n.is_anchor() {
-        return false;
-    }
-    if inner.dom.open_popovers().is_empty()
-        && inner.dom.sparse().pseudo_pointer.is_empty()
-        && n._tag != "dialog"
-        && enclosing_non_anchor_parent(inner, node_id)
-            .and_then(|p| inner.node(p))
-            .is_none_or(|p| p._tag != "details")
-    {
-        return false;
-    }
-    let pe = inner.dom.sparse().pseudo_pointer.get(&node_id);
-    let mut is_pseudo = false;
-    if let Some(entry) = pe {
-        if entry.pseudo_kind == Some(crate::view_tree::pointer_vars::PseudoKind::Backdrop) {
-            return true;
-        }
-        is_pseudo = entry.pseudo_kind.is_some();
-        let mut has_popover = false;
-        for (k, v) in &entry.attrs {
-            if k.eq_ignore_ascii_case("hidden")
-                && crate::view_tree::dom::dom_attrs::attr_bool_enabled(Some(v.as_str()))
-            {
-                return true;
-            }
-            if k.eq_ignore_ascii_case("popover") {
-                has_popover = true;
-            }
-        }
-        if has_popover && !entry.popover_open {
-            return true;
-        }
-    }
-    if n._tag == "dialog" && !node_bool_attr(inner, node_id, "open") {
-        return true;
-    }
-    if !is_pseudo && n._tag != "summary" {
-        if let Some(pid) = enclosing_non_anchor_parent(inner, node_id) {
-            if inner.node(pid).is_some_and(|p| p._tag == "details")
-                && !node_bool_attr(inner, pid, "open")
-            {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// Returns `true` when `node_id` or any ancestor is suppressed by HTML5 semantic state (`hidden`,
-/// closed `<dialog>`, closed `[popover]`, `::backdrop` helper node, or body of closed `<details>`).
-pub(crate) fn is_node_semantically_hidden(inner: &ViewTreeInner, node_id: NodeId) -> bool {
-    let Some(n) = inner.node(node_id) else {
-        return true;
-    };
-    if !n.alive() || n.is_anchor() {
-        return false;
-    }
-    let mut cur = Some(node_id);
-    for _ in 0..inner.dom.nodes().len() {
-        let Some(nid) = cur else {
-            break;
-        };
-        if is_node_directly_semantically_hidden(inner, nid) {
-            return true;
-        }
-        cur = inner.node(nid).and_then(|node| node.parent);
-    }
-    false
-}
-
-fn parent_is_flex_or_grid_container(inner: &ViewTreeInner, node_id: NodeId) -> bool {
-    let mut cur = inner.node(node_id).and_then(|n| n.parent);
-    while let Some(pid) = cur {
-        let Some(p) = inner.node(pid) else {
-            return false;
-        };
-        if p.is_anchor() || p.style.layout.display == DisplayMode::Contents {
-            cur = p.parent;
-            continue;
-        }
-        return p.style.layout.is_flex_or_grid_container();
-    }
-    false
-}
-
-/// Applies `raw_layout` to `taffy_node`, forcing `DisplayMode::None` while semantically hidden
-/// and blockifying inline-level items when out-of-flow or inside a Flex/Grid container.
-pub(crate) fn set_effective_taffy_layout(
-    inner: &mut ViewTreeInner,
-    node_id: NodeId,
-    taffy_node: krui_layout::LayoutNodeId,
-    mut raw_layout: LayoutStyle,
-) {
-    if is_node_directly_semantically_hidden(inner, node_id) {
-        raw_layout.display = DisplayMode::None;
-        inner
-            .layout_engine
-            .set_layout_override(taffy_node, raw_layout);
-        return;
-    }
-    let uses_stylo = inner.node(node_id).is_some_and(|n| n.stylo_node.is_some());
-    let has_explicit_override = inner.dom.sparse().layout_slot_nodes.contains(&node_id)
-        || inner.style.has_keyframe_node(node_id)
-        || inner
-            .dom
-            .sparse()
-            .active_layout_transitions
-            .contains_key(&node_id);
-    if uses_stylo && !has_explicit_override {
-        inner.layout_engine.clear_layout_override(taffy_node);
-        return;
-    }
-    if raw_layout.position.is_out_of_flow() || parent_is_flex_or_grid_container(inner, node_id) {
-        raw_layout.blockify_in_place();
-    }
-    inner
-        .layout_engine
-        .set_layout_override(taffy_node, raw_layout);
-}
-
-/// Synchronizes Taffy visibility (`DisplayMode::None` vs authored `display`) for `node_id`, plus
-/// non-`<summary>` children when `node_id` is `<details>`.
-pub(crate) fn sync_semantic_visibility(inner: &mut ViewTreeInner, node_id: NodeId) {
-    let Some((taffy_opt, raw_layout, tag, children)) = inner
-        .node(node_id)
-        .filter(|n| n.alive() && !n.is_anchor())
-        .map(|n| (n.taffy_node, n.style.layout, n._tag, n.children.clone()))
-    else {
-        return;
-    };
-    if let Some(tn) = taffy_opt {
-        set_effective_taffy_layout(inner, node_id, tn, raw_layout);
-        sync_node_text_context(inner, node_id);
-    }
-    if tag == "details" {
-        for cid in children {
-            sync_details_child_recursive(inner, cid);
-        }
-    }
-    inner.mark_dirty();
-}
-
-fn sync_details_child_recursive(inner: &mut ViewTreeInner, cid: NodeId) {
-    let Some((is_anchor, tn_opt, raw_layout)) = inner
-        .node(cid)
-        .filter(|n| n.alive())
-        .map(|n| (n.is_anchor(), n.taffy_node, n.style.layout))
-    else {
-        return;
-    };
-    if is_anchor {
-        let mounted = inner
-            .anchor(cid)
-            .map(|a| a.mounted_nodes.clone())
-            .unwrap_or_default();
-        for mid in mounted {
-            sync_details_child_recursive(inner, mid);
-        }
-        return;
-    }
-    if let Some(tn) = tn_opt {
-        set_effective_taffy_layout(inner, cid, tn, raw_layout);
-        sync_node_text_context(inner, cid);
     }
 }
 
@@ -348,7 +116,7 @@ pub(crate) fn resolve_popover_trigger(
 /// Blurs focus if the currently focused node is semantically hidden (directly or via ancestor).
 pub(crate) fn blur_focus_if_semantically_hidden(
     inner: &mut ViewTreeInner,
-) -> Option<crate::view_tree::focus_pointer::FocusTransitionCallbacks> {
+) -> Option<crate::view_tree::focus_transition::FocusTransitionCallbacks> {
     let fid = inner
         .a11y_engine
         .focused_id()
@@ -356,7 +124,7 @@ pub(crate) fn blur_focus_if_semantically_hidden(
     if !is_node_semantically_hidden(inner, fid) {
         return None;
     }
-    let cbs = crate::view_tree::focus_pointer::transition_focus(inner, None);
+    let cbs = crate::view_tree::focus_transition::transition_focus(inner, None);
     inner.mark_node_paint_only_dirty(fid);
     Some(cbs)
 }
@@ -367,7 +135,7 @@ pub(crate) fn handle_semantic_post_click(
     activated_id: NodeId,
 ) -> (
     bool,
-    Option<crate::view_tree::focus_pointer::FocusTransitionCallbacks>,
+    Option<crate::view_tree::focus_transition::FocusTransitionCallbacks>,
 ) {
     let details_changed = try_toggle_details_from_click(inner, activated_id);
     let mut changed = details_changed;
@@ -396,8 +164,10 @@ pub(crate) fn handle_semantic_post_click(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view_tree::style_bridge::semantic_visibility::is_node_directly_semantically_hidden;
     use crate::view_tree::ViewTree;
     use crate::ElementRoleFlags;
+    use krui_style::LayoutStyle;
 
     #[test]
     fn deep_70_level_popover_child_does_not_light_dismiss() {

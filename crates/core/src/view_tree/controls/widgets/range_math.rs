@@ -2,7 +2,7 @@
 
 use crate::scene::{CanvasContext2D, DrawPrimitive, PaintScene};
 use crate::view_tree::clip_shape::ClipState;
-use crate::view_tree::focus_pointer::FocusTransitionCallbacks;
+use crate::view_tree::focus_transition::FocusTransitionCallbacks;
 use krui_layout::LayoutRect;
 use krui_signals::batch;
 use krui_style::{Affine2, Color, PaintStyle, UA_SLIDER_TRACK_COLOR};

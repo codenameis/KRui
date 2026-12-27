@@ -100,14 +100,41 @@ fn env_backend_override() -> Option<wgpu::Backends> {
     None
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+const LOW_MEMORY_ENV_VAR: &str = "KRUI_LOW_MEMORY";
+#[cfg(not(target_arch = "wasm32"))]
+const LOW_MEMORY_TRUTHY_TOKENS: &[&str] = &["1", "true", "yes", "on"];
+#[cfg(not(target_arch = "wasm32"))]
+const LOW_MEMORY_FALSY_TOKENS: &[&str] = &["0", "false", "no", "off"];
+
+fn env_low_memory_override() -> Option<bool> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let val = std::env::var(LOW_MEMORY_ENV_VAR).ok()?;
+        let trimmed = val.trim();
+        if LOW_MEMORY_TRUTHY_TOKENS
+            .iter()
+            .any(|token| trimmed.eq_ignore_ascii_case(token))
+        {
+            return Some(true);
+        }
+        if LOW_MEMORY_FALSY_TOKENS
+            .iter()
+            .any(|token| trimmed.eq_ignore_ascii_case(token))
+        {
+            return Some(false);
+        }
+    }
+    None
+}
+
 pub(super) fn resolve_adapter_budget(
     profile: MemoryBudgetProfile,
     adapter: Option<&wgpu::Adapter>,
 ) -> ResolvedMemoryBudget {
-    let mut budget = profile.resolve();
-    if matches!(profile, MemoryBudgetProfile::Auto)
-        && MemoryBudgetProfile::env_override() != Some(false)
-    {
+    let env_override = env_low_memory_override();
+    let mut budget = profile.resolve_with_override(env_override);
+    if matches!(profile, MemoryBudgetProfile::Auto) && env_override != Some(false) {
         if let Some(ad) = adapter {
             let info = ad.get_info();
             let limits = ad.limits();

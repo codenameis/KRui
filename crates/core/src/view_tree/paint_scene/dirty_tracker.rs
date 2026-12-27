@@ -3,11 +3,13 @@
 mod ops;
 
 use crate::scene::{PaintScene, SceneBuildPerfStats, SceneBuildPhaseTimings};
+pub(crate) use crate::view_tree::dom::dom_store::components::StackingCounterDelta;
 use crate::view_tree::paint_scene::damage_tracker::DamageTracker;
 use crate::view_tree::paint_scene::retained_cache::RetainedPaintCache;
 use crate::view_tree::paint_scene::slot_patch::PaintSlotTable;
 use crate::view_tree::NodeId;
 use krui_layout::LayoutRect;
+use std::sync::Arc;
 
 const MAX_PAINT_ONLY_DIRTY_NODES: usize = 256;
 
@@ -17,13 +19,6 @@ pub(crate) enum A11ySyncState {
     #[default]
     Dirty,
     Clean,
-}
-
-/// Signed delta for live `<dialog>` and negative `z-index` stacking counters.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct StackingCounterDelta {
-    pub(crate) dialog: i32,
-    pub(crate) neg_z: i32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,6 +50,7 @@ pub(crate) struct DirtyTracker {
     subtree_visual_bounds: Vec<LayoutRect>,
     unseeded_transition_nodes: Vec<NodeId>,
     deferred_redraw_delay: Option<std::time::Duration>,
+    phase_clock: Option<Arc<dyn Fn() -> u64 + Send + Sync>>,
 }
 
 impl DirtyTracker {

@@ -59,6 +59,29 @@ impl AsyncWakeBridge for TokioWinitBridge {
     }
 }
 
+impl krui_ui_types::TaskSpawner for TokioWinitBridge {
+    fn spawn(&self, task: Box<dyn FnOnce() + Send>) {
+        drop(self.tokio_rt.spawn(async move {
+            task();
+        }));
+    }
+
+    fn spawn_blocking(
+        &self,
+        task: Box<dyn FnOnce() + Send>,
+    ) -> Result<krui_ui_types::AbortToken, String> {
+        let join_handle = self.tokio_rt.spawn_blocking(task);
+        let abort_handle = join_handle.abort_handle();
+        Ok(krui_ui_types::AbortToken::new(move || {
+            abort_handle.abort();
+        }))
+    }
+
+    fn wake_ui(&self) {
+        <Self as AsyncWakeBridge>::wake_ui(self);
+    }
+}
+
 struct DesktopHooks<'a, V: ViewRoot<Ctx>, Ctx> {
     driver: UiTurnDriver<V, Ctx>,
     ctx: &'a Ctx,
@@ -109,6 +132,10 @@ pub fn try_launch_with_title<V: ViewRoot<Ctx>, Ctx>(
         DEFAULT_WINDOW_HEIGHT,
         RenderBackendPreference::Auto,
     );
+    session
+        .tree
+        .set_asset_loader(Arc::new(krui_assets::FsAssetLoader::new()));
+    session.tree.set_task_spawner(bridge.clone());
     driver.mount(&mut session.tree, ctx);
     let hooks = DesktopHooks {
         driver,
@@ -132,6 +159,10 @@ pub fn run_headless<V: ViewRoot<Ctx>, Ctx>(ctx: &Ctx, frames: usize) -> Result<(
         DEFAULT_WINDOW_HEIGHT,
         RenderBackendPreference::ForceTinySkia,
     );
+    session
+        .tree
+        .set_asset_loader(Arc::new(krui_assets::FsAssetLoader::new()));
+    session.tree.set_task_spawner(bridge.clone());
     driver.mount(&mut session.tree, ctx);
     let mut hooks = DesktopHooks {
         driver,

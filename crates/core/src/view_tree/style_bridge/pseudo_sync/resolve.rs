@@ -63,7 +63,7 @@ pub(super) fn remove_pseudo_helper(
 }
 
 pub(super) fn clear_backdrop_link(inner: &mut ViewTreeInner, host_id: NodeId) {
-    if let Some(entry) = inner.dom.pseudo_pointer_mut(host_id) {
+    if let Some(entry) = inner.dom.sparse_mut().pseudo_pointer.get_mut(&host_id) {
         entry.backdrop_pseudo = None;
     }
 }

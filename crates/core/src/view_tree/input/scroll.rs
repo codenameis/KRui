@@ -3,19 +3,13 @@
 
 mod bar_drag;
 pub(crate) use self::bar_drag::{apply_scrollbar_pointer_drag, try_start_scrollbar_pointer_down};
+pub(crate) use crate::view_tree::style_bridge::world_geom::{
+    compute_max_scroll_x, compute_max_scroll_y,
+};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_layout::LayoutRect;
-use krui_style::{DisplayMode, ScrollbarWidth};
+use krui_style::ScrollbarWidth;
 use std::rc::Rc;
-
-/// Sparse scroll offsets and cached content overflow bounds for `overflow: scroll` and `<ul>` containers.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ScrollData {
-    pub(crate) scroll_x: f32,
-    pub(crate) scroll_y: f32,
-    pub(crate) cached_max_scroll_x: f32,
-    pub(crate) cached_max_scroll_y: f32,
-}
 
 /// Minimum scroll container height (logical px) required to display a vertical scrollbar.
 pub const SCROLLBAR_MIN_CONTAINER_HEIGHT_PX: f32 = 24.0;
@@ -104,84 +98,6 @@ pub(crate) fn compute_scrollbar_geometry(
         movable_track_height: movable_h,
         max_scroll_y,
     })
-}
-
-pub(crate) fn compute_max_scroll_y(inner: &ViewTreeInner, nid: NodeId) -> f32 {
-    let Some(container) = inner.node(nid) else {
-        return 0.0;
-    };
-    let top = container.world_rect.y;
-    let vh = container.world_rect.height;
-    if vh <= 0.0 {
-        return 0.0;
-    }
-    let edges = container.style.layout.effective_border_edges();
-    let trail_y = container.style.layout.padding.bottom.max(0.0) + edges.bottom.max(0.0);
-    let mut max_bottom = top + vh;
-    let mut stack = container.children.clone();
-    while let Some(cid) = stack.pop() {
-        let Some(ch) = inner.node(cid) else {
-            continue;
-        };
-        if ch.is_anchor()
-            || ch.style.layout.display == DisplayMode::None
-            || ch.style.layout.position == krui_style::PositionMode::Fixed
-            || crate::view_tree::controls::semantics::is_node_semantically_hidden(inner, cid)
-        {
-            continue;
-        }
-        let child_mb = if ch.parent == Some(nid) {
-            ch.style.layout.margin.bottom.max(0.0)
-        } else {
-            0.0
-        };
-        max_bottom = max_bottom.max(ch.world_rect.y + ch.world_rect.height + child_mb + trail_y);
-        if !ch.style.layout.clips_overflow()
-            && !crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, cid)
-        {
-            stack.extend_from_slice(&ch.children);
-        }
-    }
-    (max_bottom - (top + vh)).max(0.0)
-}
-
-pub(crate) fn compute_max_scroll_x(inner: &ViewTreeInner, nid: NodeId) -> f32 {
-    let Some(container) = inner.node(nid) else {
-        return 0.0;
-    };
-    let left = container.world_rect.x;
-    let vw = container.world_rect.width;
-    if vw <= 0.0 {
-        return 0.0;
-    }
-    let edges = container.style.layout.effective_border_edges();
-    let trail_x = container.style.layout.padding.right.max(0.0) + edges.right.max(0.0);
-    let mut max_right = left + vw;
-    let mut stack = container.children.clone();
-    while let Some(cid) = stack.pop() {
-        let Some(ch) = inner.node(cid) else {
-            continue;
-        };
-        if ch.is_anchor()
-            || ch.style.layout.display == DisplayMode::None
-            || ch.style.layout.position == krui_style::PositionMode::Fixed
-            || crate::view_tree::controls::semantics::is_node_semantically_hidden(inner, cid)
-        {
-            continue;
-        }
-        let child_mr = if ch.parent == Some(nid) {
-            ch.style.layout.margin.right.max(0.0)
-        } else {
-            0.0
-        };
-        max_right = max_right.max(ch.world_rect.x + ch.world_rect.width + child_mr + trail_x);
-        if !ch.style.layout.clips_overflow()
-            && !crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, cid)
-        {
-            stack.extend_from_slice(&ch.children);
-        }
-    }
-    (max_right - (left + vw)).max(0.0)
 }
 
 pub(crate) fn compute_textarea_max_scroll_y(inner: &mut ViewTreeInner, nid: NodeId) -> f32 {

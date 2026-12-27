@@ -1,6 +1,6 @@
 //! Selective Linux / BSD font loader with minimal core boot and on-demand family fallback.
 
-use crate::font_presets::{env_full_system_fonts_enabled, is_font_file_extension};
+use crate::font_presets::is_font_file_extension;
 use cosmic_text::fontdb;
 use std::path::{Path, PathBuf};
 
@@ -110,10 +110,10 @@ fn configure_generic_families(db: &mut fontdb::Database) {
     }
 }
 
-/// Loads minimal core Linux fonts on boot unless `KRUI_FULL_SYSTEM_FONTS=1`.
-pub(crate) fn load_core_linux_font_db() -> (fontdb::Database, bool, Vec<PathBuf>) {
+/// Loads Linux fonts on boot according to `full_system`.
+pub(crate) fn load_core_linux_font_db(full_system: bool) -> (fontdb::Database, bool, Vec<PathBuf>) {
     let mut db = fontdb::Database::new();
-    if env_full_system_fonts_enabled() {
+    if full_system {
         db.load_system_fonts();
         return (db, true, Vec::new());
     }

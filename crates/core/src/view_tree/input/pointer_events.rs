@@ -1,16 +1,14 @@
 //! Viewport pointer button capture, `oncontextmenu`, `onwheel`, and OS pointer-lock dispatch.
 
 mod dispatch;
-use crate::view_tree::hit_test::effective_node_world_matrix_and_rect;
 use crate::view_tree::key_routing::{KeydownOutcome, Mods};
+use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_rect;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
-pub use krui_ui_types::events::{
-    prevent_default_wheel, LongPressHandler, LongPressTarget, PinchHandler, PinchTarget,
-    PointerButton, PointerEvent, PointerHandler, PointerTarget, SwipeHandler, SwipeTarget,
+pub use krui_ui_types::{
+    prevent_default_wheel, GestureConfig, GesturePhase, LongPressEvent, LongPressHandler,
+    LongPressTarget, PinchEvent, PinchHandler, PinchTarget, PointerButton, PointerEvent,
+    PointerHandler, PointerTarget, SwipeDirection, SwipeEvent, SwipeHandler, SwipeTarget,
     WheelEvent, WheelHandler, WheelTarget,
-};
-pub use krui_ui_types::gestures::{
-    GestureConfig, GesturePhase, LongPressEvent, PinchEvent, SwipeDirection, SwipeEvent,
 };
 use std::rc::Rc;
 

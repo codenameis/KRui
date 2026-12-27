@@ -18,8 +18,7 @@ pub(crate) fn capture_flip_first_positions(inner: &mut ViewTreeInner, ordered_no
         .iter()
         .filter_map(|&nid| {
             inner.node(nid).filter(|n| n.alive() && n.animate_flip())?;
-            let (aff, rect) =
-                crate::view_tree::hit_test::effective_node_world_matrix_and_rect(inner, nid);
+            let (aff, rect) = super::world_geom::effective_node_world_matrix_and_rect(inner, nid);
             let (sx, sy) = aff.transform_point(rect.x, rect.y);
             if !(sx.is_finite() && sy.is_finite()) {
                 return None;
@@ -28,7 +27,11 @@ pub(crate) fn capture_flip_first_positions(inner: &mut ViewTreeInner, ordered_no
         })
         .collect();
     for (nid, origin) in origins {
-        inner.dom.record_flip_origin(nid, origin);
+        inner
+            .dom
+            .sparse_mut()
+            .pending_flip_origins
+            .insert(nid, origin);
     }
 }
 
@@ -36,7 +39,12 @@ pub(crate) fn capture_flip_first_positions(inner: &mut ViewTreeInner, ordered_no
 /// whenever a moved item specifies a non-zero CSS `transition: transform`. Items with `transition: none`
 /// (`duration_ms == 0`) clear any residual `TRANSFORM` slot and snap immediately.
 pub(crate) fn commit_pending_flip_transitions(inner: &mut ViewTreeInner) {
-    let pending = inner.dom.take_pending_flip_origins();
+    let pending: Vec<(NodeId, (f32, f32))> = inner
+        .dom
+        .sparse_mut()
+        .pending_flip_origins
+        .drain()
+        .collect();
     if pending.is_empty() || inner.style.animations_paused() {
         return;
     }
@@ -45,12 +53,10 @@ pub(crate) fn commit_pending_flip_transitions(inner: &mut ViewTreeInner) {
             let Some(node) = inner.node(nid).filter(|n| n.alive() && n.animate_flip()) else {
                 continue;
             };
-            let (aff, rect) =
-                crate::view_tree::hit_test::effective_node_world_matrix_and_rect(inner, nid);
+            let (aff, rect) = super::world_geom::effective_node_world_matrix_and_rect(inner, nid);
             let (sx, sy) = aff.transform_point(rect.x, rect.y);
             let pinv = node.parent.and_then(|pid| {
-                let (paff, _) =
-                    crate::view_tree::hit_test::effective_node_world_matrix_and_rect(inner, pid);
+                let (paff, _) = super::world_geom::effective_node_world_matrix_and_rect(inner, pid);
                 paff.inverse()
             });
             (sx, sy, pinv)
@@ -89,14 +95,15 @@ pub(crate) fn commit_pending_flip_transitions(inner: &mut ViewTreeInner) {
         from_paint.transform.translate_x += dx;
         from_paint.transform.translate_y += dy;
 
-        let mut active =
-            inner
-                .dom
-                .take_active_paint_transition(nid)
-                .unwrap_or(ActivePaintTransition {
-                    latest_target: raw_paint,
-                    slots: Vec::new(),
-                });
+        let mut active = inner
+            .dom
+            .sparse_mut()
+            .active_transitions
+            .remove(&nid)
+            .unwrap_or(ActivePaintTransition {
+                latest_target: raw_paint,
+                slots: Vec::new(),
+            });
         active.latest_target = raw_paint;
         active
             .slots
@@ -108,7 +115,11 @@ pub(crate) fn commit_pending_flip_transitions(inner: &mut ViewTreeInner) {
             &from_paint,
             SlotTiming::new(cl.duration_ms, cl.delay_ms, cl.curve),
         ));
-        inner.dom.set_active_paint_transition(nid, active);
+        inner
+            .dom
+            .sparse_mut()
+            .active_transitions
+            .insert(nid, active);
         inner.dom.sync_last_target_style(nid);
         inner.mark_unbounded_visual_upward(nid);
         inner.mark_node_structure_dirty(nid);
@@ -116,13 +127,17 @@ pub(crate) fn commit_pending_flip_transitions(inner: &mut ViewTreeInner) {
 }
 
 fn clear_transform_slot(inner: &mut ViewTreeInner, nid: NodeId) {
-    let Some(mut active) = inner.dom.take_active_paint_transition(nid) else {
+    let Some(mut active) = inner.dom.sparse_mut().active_transitions.remove(&nid) else {
         return;
     };
     active
         .slots
         .retain(|slot| slot.bit != TransitionMask::TRANSFORM);
     if !active.slots.is_empty() {
-        inner.dom.set_active_paint_transition(nid, active);
+        inner
+            .dom
+            .sparse_mut()
+            .active_transitions
+            .insert(nid, active);
     }
 }

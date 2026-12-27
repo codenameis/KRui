@@ -11,11 +11,6 @@
     </button>
   </header>
 
-  <stress-panel
-    @spawn-batch="on_spawn_stress_batch($value)"
-    @clear-chips="on_clear_chips"
-  />
-
   <section class="chip-grid">
     <template each="item in items" key="item.id" d:count="2">
       <item-chip

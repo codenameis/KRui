@@ -1,8 +1,10 @@
 //! Top-Layer native `title="..."` plain tooltip overlay rendered above all DOM clip containers.
 
 use crate::scene::{DrawPrimitive, PaintScene};
-use crate::view_tree::hit_test::{effective_node_world_matrix_and_rect, transform_rect_aabb};
-use crate::view_tree::{NodeId, ViewTreeInner};
+use crate::view_tree::clip_shape::transform_rect_aabb;
+use crate::view_tree::focus_pointer::find_hovered_title_anchor;
+use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_rect;
+use crate::view_tree::ViewTreeInner;
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, UA_POPUP_BORDER_COLOR, UA_TOOLTIP_BG_COLOR, UA_TOOLTIP_FG_COLOR};
 
@@ -16,13 +18,6 @@ const TOOLTIP_MAX_WIDTH_PX: f32 = 280.0;
 const TOOLTIP_VIEWPORT_MARGIN_PX: f32 = 6.0;
 const TOOLTIP_BORDER_WIDTH_PX: f32 = 1.0;
 const TOOLTIP_CORNER_RADIUS_PX: f32 = 6.0;
-
-/// Returns `true` when the hovered node or any ancestor carries a tooltip `title="..."`.
-pub(crate) fn has_active_hover_tooltip_target(inner: &ViewTreeInner) -> bool {
-    !inner.interaction.has_select_popup()
-        && inner.interaction.pressed_node().is_none()
-        && find_hovered_title_anchor(inner).is_some()
-}
 
 /// Emits a viewport-clamped plain tooltip in the Top-Layer (`clip: None`) when the hovered
 /// node or any ancestor has a non-empty `title="..."` attribute.
@@ -93,22 +88,6 @@ pub(crate) fn emit_hover_tooltip_overlay(
         color: fg,
         glyphs: shaped.glyphs,
     });
-}
-
-fn find_hovered_title_anchor(inner: &ViewTreeInner) -> Option<(NodeId, String)> {
-    let mut cur = inner.interaction.hovered_node();
-    while let Some(nid) = cur {
-        if let Some(title) = inner
-            .control(nid)
-            .and_then(|c| c.title.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            return Some((nid, title.to_string()));
-        }
-        cur = inner.node(nid).and_then(|n| n.parent);
-    }
-    None
 }
 
 fn compute_tooltip_box_rect(

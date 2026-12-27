@@ -8,7 +8,7 @@ use self::layer_ops::{
     LayerRecordState,
 };
 use crate::sdf_instance::{BoxInstanceSpec, SdfQuadInstance};
-use crate::wgpu_compositor::frame_resources::{
+use crate::wgpu_frame_resources::{
     accumulate_active_layer_bounds, ActiveLayer, AuxBinding, LayerSlotKind, RecordCounters,
     RecordEnv, WgpuFrameResources,
 };

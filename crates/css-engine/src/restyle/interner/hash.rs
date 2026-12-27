@@ -1,11 +1,11 @@
 //! Exhaustive FNV-1a hashing for [`crate::computed_style::ComputedNodeStyle`] interning.
 
-use super::hash_paint::hash_paint_fields;
+use super::hash_paint::{hash_color, hash_f32, hash_opt_color, hash_opt_f32, hash_paint_fields};
 use crate::calc_expr::{CssDimValue, DeferredCalc};
 use crate::computed_style::{AnimationLonghands, ComputedNodeStyle, TransitionLonghands};
 use krui_style::{
-    Color, ContainIntrinsicAxis, Dimension, Edges, FontVariationList, GridLinePair,
-    GridPlacementAtom, InheritedTextProps, InsetEdges, LineHeight,
+    ContainIntrinsicAxis, Dimension, Edges, FontVariationList, GridLinePair, GridPlacementAtom,
+    InheritedTextProps, InsetEdges, LineHeight,
 };
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -58,33 +58,6 @@ impl Hasher for Fnv1aHasher {
     #[inline]
     fn write_usize(&mut self, i: usize) {
         self.mix(i as u64);
-    }
-}
-
-#[inline]
-pub(super) fn hash_f32(v: f32, h: &mut impl Hasher) {
-    let bits = if v == 0.0 { 0_u32 } else { v.to_bits() };
-    bits.hash(h);
-}
-
-#[inline]
-pub(super) fn hash_opt_f32(v: Option<f32>, h: &mut impl Hasher) {
-    v.is_some().hash(h);
-    if let Some(x) = v {
-        hash_f32(x, h);
-    }
-}
-
-#[inline]
-pub(super) fn hash_color(c: Color, h: &mut impl Hasher) {
-    u32::from_le_bytes([c.r, c.g, c.b, c.a]).hash(h);
-}
-
-#[inline]
-pub(super) fn hash_opt_color(c: Option<Color>, h: &mut impl Hasher) {
-    c.is_some().hash(h);
-    if let Some(col) = c {
-        hash_color(col, h);
     }
 }
 

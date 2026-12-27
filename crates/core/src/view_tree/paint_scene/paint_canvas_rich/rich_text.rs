@@ -5,8 +5,8 @@ use crate::scene::{
     CanvasCommand, CanvasFillRule, CanvasTextAlign, DrawPrimitive, PaintScene, PathSegment,
     ResolvedClipPath,
 };
+use crate::view_tree::clip_shape::transform_rect_aabb;
 use crate::view_tree::clip_shape::{intersect_clip_states, ClipState};
-use crate::view_tree::hit_test::transform_rect_aabb;
 use crate::view_tree::ViewTreeInner;
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, CssFilterEffect, LineHeight, TextStyle};
@@ -177,7 +177,7 @@ fn push_canvas_text_primitive(
 }
 
 fn push_canvas_image_primitive(
-    source: &crate::media::ImageSource,
+    source: &krui_ui_types::ImageSource,
     src_rect: Option<[f32; 4]>,
     dst_rect: LayoutRect,
     (world_tx, clip, opacity): (Affine2, ClipState, f32),

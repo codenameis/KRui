@@ -5,13 +5,13 @@ use crate::view_tree::clip_shape::{
     compute_padding_box_clip, intersect_clip_states, resolve_node_visibility, ClipState,
     NodeClipScope,
 };
-pub(crate) use crate::view_tree::hit_test_geom::update_world_rects_recursive;
 use crate::view_tree::hit_test_geom::{point_inside_clip, point_inside_rounded_rect};
 use crate::view_tree::node::{is_node_text_selectable, ElementNode};
+use crate::view_tree::style_bridge::clip_shape::transform_rect_aabb;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
-use krui_style::{Affine2, DisplayMode, PositionMode};
+use krui_style::Affine2;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HitFilter {
@@ -19,115 +19,6 @@ pub(crate) enum HitFilter {
     Hover,
     Scrollable,
     AnyVisible,
-}
-
-fn effective_node_world_matrix_rect_and_clip_state(
-    inner: &ViewTreeInner,
-    node_id: NodeId,
-) -> (Affine2, LayoutRect, ClipState) {
-    let chain = collect_ancestor_chain(inner, node_id);
-    let (mut scroll_offset_x, mut scroll_offset_y) = (0.0, 0.0);
-    let mut accum_affine = Affine2::IDENTITY;
-    let mut current_rect = LayoutRect::default();
-    let mut clip_state = ClipState::NONE;
-    let mut current_node_clip = ClipState::NONE;
-
-    for cid in chain {
-        let Some(n) = inner.node(cid) else {
-            break;
-        };
-        if n.style.layout.display == DisplayMode::Contents {
-            continue;
-        }
-        if n.style.layout.position == PositionMode::Fixed {
-            scroll_offset_x = 0.0;
-            scroll_offset_y = 0.0;
-            clip_state = ClipState::NONE;
-        } else if crate::view_tree::stacking::is_top_layer_node(inner, cid) {
-            clip_state = ClipState::NONE;
-        }
-        current_node_clip = clip_state;
-        let eff_paint = inner.active_transition_paint(cid, n.style.paint);
-        let mut rect = n.world_rect;
-        rect.x -= scroll_offset_x;
-        rect.y -= scroll_offset_y;
-        let (rect, sticky_d) = crate::view_tree::sticky_pos::resolve_sticky_world_rect(
-            inner,
-            cid,
-            (scroll_offset_x, scroll_offset_y),
-            rect,
-        );
-        scroll_offset_x -= sticky_d.0;
-        scroll_offset_y -= sticky_d.1;
-        accum_affine = accum_affine
-            * eff_paint.effective_affine_for_rect(rect.x, rect.y, rect.width, rect.height);
-        current_rect = rect;
-
-        let is_scroll = n.style.layout.is_scroll_container();
-        if n.style.layout.clips_overflow() {
-            let (pad_rect, pad_radii) = compute_padding_box_clip(rect, &eff_paint, &n.style.layout);
-            let transformed_clip = transform_rect_aabb(accum_affine, pad_rect);
-            clip_state = intersect_clip_states(clip_state, transformed_clip, pad_radii);
-        }
-        if is_scroll {
-            if let Some(sc) = inner.scroll(cid) {
-                scroll_offset_x += sc.scroll_x;
-                scroll_offset_y += sc.scroll_y;
-            }
-        }
-    }
-
-    (accum_affine, current_rect, current_node_clip)
-}
-
-/// Computes the cumulative `Affine2` world transform matrix, un-transformed scrolled `world_rect`,
-/// and inherited `clip: Option<LayoutRect>` for `node_id`.
-pub(crate) fn effective_node_world_matrix_rect_and_clip(
-    inner: &ViewTreeInner,
-    node_id: NodeId,
-) -> (Affine2, LayoutRect, Option<LayoutRect>) {
-    let (aff, rect, cs) = effective_node_world_matrix_rect_and_clip_state(inner, node_id);
-    (aff, rect, cs.rect)
-}
-
-fn collect_ancestor_chain(inner: &ViewTreeInner, node_id: NodeId) -> Vec<NodeId> {
-    let mut chain = Vec::with_capacity(8);
-    let mut cur = Some(node_id);
-    while let Some(cid) = cur {
-        let Some(n) = inner.node(cid) else {
-            break;
-        };
-        chain.push(cid);
-        cur = n.parent;
-    }
-    chain.reverse();
-    chain
-}
-
-pub(crate) fn effective_node_world_matrix_and_rect(
-    inner: &ViewTreeInner,
-    node_id: NodeId,
-) -> (Affine2, LayoutRect) {
-    let (aff, rect, _) = effective_node_world_matrix_rect_and_clip(inner, node_id);
-    (aff, rect)
-}
-
-/// Computes the axis-aligned screen-space bounding rectangle of `rect` transformed by `affine`.
-pub(crate) fn transform_rect_aabb(affine: Affine2, rect: LayoutRect) -> LayoutRect {
-    let (x0, y0) = affine.transform_point(rect.x, rect.y);
-    let (x1, y1) = affine.transform_point(rect.x + rect.width, rect.y);
-    let (x2, y2) = affine.transform_point(rect.x + rect.width, rect.y + rect.height);
-    let (x3, y3) = affine.transform_point(rect.x, rect.y + rect.height);
-    let min_x = x0.min(x1).min(x2).min(x3);
-    let max_x = x0.max(x1).max(x2).max(x3);
-    let min_y = y0.min(y1).min(y2).min(y3);
-    let max_y = y0.max(y1).max(y2).max(y3);
-    LayoutRect {
-        x: min_x,
-        y: min_y,
-        width: (max_x - min_x).max(0.0),
-        height: (max_y - min_y).max(0.0),
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +34,7 @@ pub(crate) fn node_contains_screen_point(
     x: f32,
     y: f32,
 ) -> bool {
-    crate::view_tree::paint_scene::paint_3d_hit::node_contains_point_3d(inner, node_id, x, y)
+    super::hit_test_3d::node_contains_point_3d(inner, node_id, x, y)
 }
 
 /// Finds the topmost interactive or selectable node containing `(x, y)` in reverse paint order.
@@ -172,7 +63,7 @@ fn hit_test_with_filter(
     y: f32,
     filter: HitFilter,
 ) -> Option<NodeId> {
-    crate::view_tree::stacking::hit_test_stacked_scene(inner, x, y, filter)
+    super::hit_test_stacking::hit_test_stacked_scene(inner, x, y, filter)
 }
 
 #[derive(Clone, Copy)]

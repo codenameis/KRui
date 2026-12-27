@@ -1,6 +1,7 @@
 //! Top-Layer `<select>` dropdown popup state types and viewport/scroll geometry helpers.
 
-use crate::view_tree::hit_test::{effective_node_world_matrix_and_rect, transform_rect_aabb};
+use crate::view_tree::clip_shape::transform_rect_aabb;
+use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_rect;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;

@@ -1,11 +1,11 @@
 //! Offscreen layer stack operations and backdrop-blur eligibility checks for `wgpu_compositor_emit`.
 
 use crate::sdf_instance::BoxInstanceSpec;
-use crate::wgpu_compositor::frame_resources::{
+use crate::wgpu_compositor_wave4::pop_layer_into_parent;
+use crate::wgpu_frame_resources::{
     accumulate_active_layer_bounds, ActiveLayer, EncoderSegment, LayerSlotKind, RecordCounters,
     RecordEnv,
 };
-use crate::wgpu_compositor_wave4::pop_layer_into_parent;
 use krui_core::DrawPrimitive;
 use krui_style::BoxShadow;
 
@@ -119,7 +119,7 @@ pub(crate) enum WgpuPrimBudgetState {
 }
 
 pub(super) fn flush_remaining_layers(
-    segment: &mut crate::wgpu_compositor::frame_resources::EncoderSegment,
+    segment: &mut crate::wgpu_frame_resources::EncoderSegment,
     layers: &mut LayerRecordState,
     env: &RecordEnv<'_>,
     (initialized, counters): (&mut [bool], &mut RecordCounters),
@@ -140,7 +140,7 @@ pub(super) fn flush_remaining_layers(
 }
 
 pub(super) fn step_layer_op_budgeted(
-    segment: &mut crate::wgpu_compositor::frame_resources::EncoderSegment,
+    segment: &mut crate::wgpu_frame_resources::EncoderSegment,
     (orig_idx, prim): (Option<usize>, &DrawPrimitive),
     budget: &mut (&mut [WgpuPrimBudgetState], &mut usize),
     layers: &mut LayerRecordState,
@@ -174,7 +174,7 @@ pub(super) fn step_layer_op_budgeted(
 }
 
 pub(super) fn plan_box_backdrop_blur_in_segment(
-    segment: &mut crate::wgpu_compositor::frame_resources::EncoderSegment,
+    segment: &mut crate::wgpu_frame_resources::EncoderSegment,
     target_id: usize,
     spec: &BoxInstanceSpec,
     backdrop_blur_px: f32,
@@ -209,7 +209,7 @@ pub(super) fn plan_box_backdrop_blur_in_segment(
     segment.blur_count += steps.len();
     segment
         .ops
-        .push(crate::wgpu_compositor::frame_resources::SegmentOp::BlurChain { steps });
+        .push(crate::wgpu_frame_resources::SegmentOp::BlurChain { steps });
     Some(blur_inst)
 }
 

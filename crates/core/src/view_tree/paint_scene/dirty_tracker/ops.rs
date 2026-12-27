@@ -12,6 +12,7 @@ use crate::view_tree::paint_scene::slot_patch::{
 use crate::view_tree::NodeId;
 use krui_layout::LayoutRect;
 use krui_style::{Color, DamageRect, DamageTrackingMode};
+use std::sync::Arc;
 
 impl DirtyTracker {
     /// Takes the pending paint-only node list without cloning; callers MUST restore it via
@@ -166,6 +167,23 @@ impl DirtyTracker {
     #[inline]
     pub(crate) fn last_phase_timings(&self) -> SceneBuildPhaseTimings {
         self.last_phase_timings
+    }
+
+    pub(crate) fn set_phase_clock(&mut self, clock: Option<Arc<dyn Fn() -> u64 + Send + Sync>>) {
+        self.phase_clock = clock;
+    }
+
+    #[inline]
+    pub(crate) fn probe_now_us(&self) -> Option<u64> {
+        self.phase_clock.as_ref().map(|clk| clk())
+    }
+
+    #[inline]
+    pub(crate) fn probe_elapsed_from(&self, start_us: Option<u64>) -> u64 {
+        match (start_us, self.phase_clock.as_ref()) {
+            (Some(t0), Some(clk)) => clk().saturating_sub(t0),
+            _ => 0,
+        }
     }
 
     #[inline]

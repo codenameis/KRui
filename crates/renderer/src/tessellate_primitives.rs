@@ -1,6 +1,5 @@
 //! Lyon 2D path construction and fill/stroke tessellation helpers for `krui-renderer`.
 
-use crate::tessellate::vertex::{apply_opacity, build_custom_lyon_path, to_ndc, GpuVertex};
 use crate::tessellate_aa::{
     tessellate_aa_fill, tessellate_aa_hairline_stroke, tessellate_aa_scaled_stroke,
     to_lyon_fill_rule, to_lyon_line_cap, to_lyon_line_join, AaStrokeTarget,
@@ -10,6 +9,7 @@ use crate::tessellate_batch::{
     BatchStrokeEnv,
 };
 use crate::tessellate_batch_markers::tessellate_markers_batch;
+use crate::tessellate_vertex::{apply_opacity, build_custom_lyon_path, to_ndc, GpuVertex};
 use crate::ATLAS_SIZE;
 use krui_core::CanvasCommand;
 use krui_style::Affine2;

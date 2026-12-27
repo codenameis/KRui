@@ -3,11 +3,14 @@
 use super::restyle_commit::{
     commit_relayout_damage, write_styled_fields, RelayoutDamageInput, RestyleWriteCtx,
 };
+use super::restyle_commit::{
+    finalize_stylo_node_dirty, paint_needs_unbounded_upward, PrevNodePaintFlags, RestyleKind,
+};
 use crate::view_tree::content_box::sync_node_text_context;
 use crate::view_tree::keyframes_driver::sync_node_css_animations;
 use crate::view_tree::node::default_compiled_style;
 use crate::view_tree::pseudo_sync::sync_pseudo_elements_for_node;
-use crate::view_tree::semantics::sync_semantic_visibility;
+use crate::view_tree::style_bridge::semantic_visibility::sync_semantic_visibility;
 use crate::view_tree::transitions::commit_node_paint_transition_from_prev;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_css_engine::{CssNodeId, StyleDamage};
@@ -121,7 +124,7 @@ pub(super) struct RestylePassFlags {
 struct PreRestyleSnapshot {
     prev_target_style: Option<Rc<CompiledStyle>>,
     prev_bounds_affect: bool,
-    prev_dp_sc: crate::view_tree::paint_scene::incremental_state::PrevNodePaintFlags,
+    prev_dp_sc: PrevNodePaintFlags,
     needs_unbounded: bool,
 }
 
@@ -147,11 +150,13 @@ fn capture_pre_restyle_snapshot(
         .node(vid)
         .and_then(|n| n.parent)
         .and_then(|pid| inner.node(pid))
-        .is_some_and(|p| crate::view_tree::stacking::is_flex_or_grid(p.style.layout.display));
-    let prev_dp_sc = crate::view_tree::paint_scene::incremental_state::PrevNodePaintFlags::EMPTY
+        .is_some_and(|p| {
+            crate::view_tree::style_bridge::stacking_env::is_flex_or_grid(p.style.layout.display)
+        });
+    let prev_dp_sc = PrevNodePaintFlags::EMPTY
         .with_parent_fg(parent_fg)
         .with_created_sc(
-            crate::view_tree::paint_scene::retained_cache::node_creates_sc(inner, vid, parent_fg)
+            crate::view_tree::style_bridge::stacking_env::node_creates_sc(inner, vid, parent_fg)
                 .unwrap_or(false),
         )
         .with_group_opacity(
@@ -159,8 +164,7 @@ fn capture_pre_restyle_snapshot(
                 .node(vid)
                 .is_some_and(|n| n.style.paint.opacity < 0.999),
         );
-    let needs_unbounded =
-        crate::view_tree::paint_scene::incremental_state::paint_needs_unbounded_upward(next_paint);
+    let needs_unbounded = paint_needs_unbounded_upward(next_paint);
     PreRestyleSnapshot {
         prev_target_style,
         prev_bounds_affect,
@@ -227,7 +231,7 @@ pub(super) fn apply_stylo_node_damage(
         inner.mark_unbounded_visual_upward(vid);
     }
     if !flags.is_bulk && dmg != StyleDamage::Relayout && snap.prev_bounds_affect {
-        crate::view_tree::hit_test_geom::refresh_node_visual_bounds_upward(inner, vid);
+        crate::view_tree::style_bridge::world_rects::refresh_node_visual_bounds_upward(inner, vid);
     }
     let commit_flags = TransitionCommitFlags::EMPTY
         .with(TransitionCommitFlags::INITIAL, is_initial)
@@ -287,7 +291,7 @@ struct FinishTransitionSpec<'a> {
     next_fs: f32,
     next_anims: krui_style::AnimationListRef,
     flags: TransitionCommitFlags,
-    prev_dp_sc: crate::view_tree::paint_scene::incremental_state::PrevNodePaintFlags,
+    prev_dp_sc: PrevNodePaintFlags,
     prev_target_style: Option<&'a CompiledStyle>,
 }
 
@@ -300,7 +304,7 @@ fn finish_stylo_damage_transitions(inner: &mut ViewTreeInner, spec: FinishTransi
     let snap_transition =
         is_initial || (is_bulk && is_node_offscreen_for_bulk_transition(inner, spec.vid));
     if snap_transition {
-        inner.dom.remove_active_paint_transition(spec.vid);
+        inner.dom.sparse_mut().active_transitions.remove(&spec.vid);
         sync_semantic_visibility(inner, spec.vid);
         if has_stylo_paint {
             sync_node_css_animations(inner, spec.vid, spec.next_anims);
@@ -332,18 +336,13 @@ fn finish_stylo_damage_transitions(inner: &mut ViewTreeInner, spec: FinishTransi
     let pseudo_changed = sync_pseudo_elements_for_node(inner, spec.vid, spec.sid);
     if !is_bulk {
         let restyle = if is_initial {
-            crate::view_tree::paint_scene::incremental_state::RestyleKind::Initial
+            RestyleKind::Initial
         } else {
-            crate::view_tree::paint_scene::incremental_state::RestyleKind::Incremental {
+            RestyleKind::Incremental {
                 dmg: spec.dmg,
                 content_or_pseudo_changed: text_changed || pseudo_changed,
             }
         };
-        crate::view_tree::paint_scene::incremental_state::finalize_stylo_node_dirty(
-            inner,
-            spec.vid,
-            restyle,
-            spec.prev_dp_sc,
-        );
+        finalize_stylo_node_dirty(inner, spec.vid, restyle, spec.prev_dp_sc);
     }
 }

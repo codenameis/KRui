@@ -84,6 +84,7 @@ pub(crate) fn deferred_font_path_matches_family(path: &std::path::Path, family_n
     false
 }
 
+#[cfg(feature = "system-fonts")]
 pub(crate) fn load_matching_deferred_family_files(
     db: &mut cosmic_text::fontdb::Database,
     pending: &mut Vec<std::path::PathBuf>,
@@ -103,13 +104,4 @@ pub(crate) fn load_matching_deferred_family_files(
     }
     *pending = keep;
     db.faces().count() > before_faces
-}
-
-pub(crate) fn env_full_system_fonts_enabled() -> bool {
-    std::env::var("KRUI_FULL_SYSTEM_FONTS").is_ok_and(|raw| {
-        matches!(
-            raw.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        )
-    })
 }

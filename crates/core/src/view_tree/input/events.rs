@@ -3,24 +3,19 @@
 use crate::view_tree::controls::{
     activate_control_node, resolve_label_target_node, ControlActivationCallbacks,
 };
-use crate::view_tree::focus_pointer::{apply_pointer_down_at_opts, transition_focus_with_origin};
+use crate::view_tree::focus_pointer::apply_pointer_down_at_opts;
+use crate::view_tree::focus_transition::transition_focus_with_origin;
+use crate::view_tree::form_submit::invoke_post_activation_actions;
 use crate::view_tree::key_routing::Mods;
-use crate::view_tree::media_nodes::invoke_post_activation_actions;
 use crate::view_tree::node::FocusOrigin;
 use crate::view_tree::pointer_events::{
     build_pointer_event_for_node, PointerButton, PointerEventMeta,
 };
-pub(crate) use crate::view_tree::scroll::compute_max_scroll_y;
 use crate::view_tree::select_popup::{close_select_popup, toggle_select_popup_on_click};
-use crate::view_tree::text_selection_granularity::{
-    apply_click_selection_from_local_coords, ClickSelectionRequest,
-};
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_signals::batch;
 use std::rc::Rc;
-
-pub(crate) type BlurChangeCallback = (Rc<dyn Fn(String)>, String);
 
 pub(crate) fn activate_control_on_pointer_release(
     inner: &mut ViewTreeInner,
@@ -38,60 +33,6 @@ pub(crate) fn activate_control_on_pointer_release(
         let has_act = act.is_some();
         (act, has_act)
     }
-}
-
-pub(crate) fn take_pending_blur_change(
-    inner: &mut ViewTreeInner,
-    old_focus: Option<NodeId>,
-    new_focus: Option<NodeId>,
-) -> Option<BlurChangeCallback> {
-    if old_focus == new_focus {
-        return None;
-    }
-    let old_nid = old_focus?;
-    if inner
-        .text_edit(old_nid)
-        .is_some_and(|e| e.ime_state.pending_blur_commit.is_some())
-    {
-        return None;
-    }
-    let cur_text = inner.node(old_nid)?.text.clone();
-    let changed = inner.dom.text_edit_mut(old_nid).is_some_and(|ed| {
-        if cur_text != ed.committed_value_on_focus {
-            ed.committed_value_on_focus = cur_text.clone();
-            true
-        } else {
-            false
-        }
-    });
-    if changed {
-        inner
-            .listeners(old_nid)
-            .and_then(|l| l.on_change.clone())
-            .map(|cb| (cb, cur_text))
-    } else {
-        None
-    }
-}
-
-pub(crate) fn mark_focus_entered(inner: &mut ViewTreeInner, new_focus: Option<NodeId>) {
-    let Some(nid) = new_focus else {
-        return;
-    };
-    let Some((role, cur_text)) = inner.node(nid).map(|n| (n.role, n.text.clone())) else {
-        return;
-    };
-    if role.is_text_editable() || inner.dom.sparse().text_edits.contains_key(&nid) {
-        inner.ensure_text_edit(nid).committed_value_on_focus = cur_text;
-    }
-}
-
-pub(crate) fn apply_click_caret_and_selection_opts(
-    inner: &mut ViewTreeInner,
-    nid: NodeId,
-    req: ClickSelectionRequest,
-) {
-    apply_click_selection_from_local_coords(inner, nid, req);
 }
 
 /// Collects click handlers from `start_id` upward in bubble order, stopping on disabled nodes
@@ -153,7 +94,7 @@ impl ViewTree {
                 transition_focus_with_origin(&mut inner, None, FocusOrigin::Programmatic);
             let mut changed = had_focus || had_sel_owner || focus_cbs.ime_blur_input.is_some();
             inner.interaction.clear_focus_pointer_state();
-            for (_, ed) in inner.dom.text_edits_iter_mut() {
+            for ed in inner.dom.sparse_mut().text_edits.values_mut() {
                 if ed.selection_anchor_char_idx.take().is_some() {
                     changed = true;
                 }
@@ -215,7 +156,7 @@ impl ViewTree {
 }
 
 struct ResolvedClickDispatch {
-    focus_cbs: crate::view_tree::focus_pointer::FocusTransitionCallbacks,
+    focus_cbs: crate::view_tree::focus_transition::FocusTransitionCallbacks,
     slider_act: Option<ControlActivationCallbacks>,
     ptr_down_cb: Option<crate::view_tree::focus_pointer::PointerCallback>,
     ptr_up_cb: Option<crate::view_tree::focus_pointer::PointerCallback>,
@@ -286,7 +227,7 @@ fn resolve_dispatch_click_inner(
 }
 
 fn invoke_click_side_effects(
-    focus_cbs: crate::view_tree::focus_pointer::FocusTransitionCallbacks,
+    focus_cbs: crate::view_tree::focus_transition::FocusTransitionCallbacks,
     slider_act: Option<ControlActivationCallbacks>,
     ptr_down_cb: Option<crate::view_tree::focus_pointer::PointerCallback>,
     ptr_up_cb: Option<crate::view_tree::focus_pointer::PointerCallback>,
@@ -317,7 +258,7 @@ impl ViewTree {
             changed = true;
         }
         if let Some(tid) = inner.interaction.take_ime_target() {
-            if let Some(ed) = inner.dom.text_edit_mut(tid) {
+            if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&tid) {
                 ed.ime_state.preedit.clear();
                 ed.ime_state.preedit_cursor = None;
                 ed.ime_state.pending_blur_commit = None;

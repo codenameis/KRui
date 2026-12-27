@@ -1,6 +1,6 @@
 //! Safe-area & software-keyboard (`IME`) viewport insets for mobile and notched displays.
 
-use crate::view_tree::scroll::compute_max_scroll_y;
+use super::world_geom::compute_max_scroll_y;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_layout::LayoutRect;
 

@@ -7,8 +7,8 @@ use crate::fallback::populate_fallback_unwrapped_metrics;
 use crate::font_stacks::SanitizedRichSpan;
 use crate::line_layout::LineLayoutConfig;
 use crate::rasterize::{
-    build_byte_to_char_table, measure_with_cosmic, shape_cosmic_runs_inner, GlyphOutputMode,
-    PreparedShapingInput,
+    build_byte_to_char_table, measure_with_cosmic, shape_cosmic_runs_inner, CosmicShapeRuns,
+    GlyphOutputMode, PreparedShapingInput,
 };
 use crate::{
     build_shaped_layout, build_shaped_layout_with_meta, detect_has_rtl, RasterizedGlyph,
@@ -324,21 +324,29 @@ impl TextEngine {
         let cfg = LineLayoutConfig::from_style(&un_style, None, TextAlign::Left);
         let has_rtl = detect_has_rtl(sanitized_text, style.direction);
         let (byte_to_char, char_count) = build_byte_to_char_table(sanitized_text);
-        let ((mut runs_out, strut_meta, line_meta, glyph_count), post_epoch) = self
-            .with_font_context_and_epoch(|ctx| {
-                shape_cosmic_runs_inner(
-                    ctx,
-                    PreparedShapingInput {
-                        spans: &spans,
-                        text: sanitized_text,
-                        byte_to_char: &byte_to_char,
-                        char_count,
-                    },
-                    cfg,
-                    1.0,
-                    GlyphOutputMode::MeasureOnly,
-                )
-            });
+        let (
+            CosmicShapeRuns {
+                out: mut runs_out,
+                strut_meta,
+                line_meta,
+                glyph_count,
+                ..
+            },
+            post_epoch,
+        ) = self.with_font_context_and_epoch(|ctx| {
+            shape_cosmic_runs_inner(
+                ctx,
+                PreparedShapingInput {
+                    spans: &spans,
+                    text: sanitized_text,
+                    byte_to_char: &byte_to_char,
+                    char_count,
+                },
+                cfg,
+                1.0,
+                GlyphOutputMode::MeasureOnly,
+            )
+        });
         if glyph_count == 0 && !sanitized_text.trim().is_empty() {
             let fallback_lh = crate::cache::sanitize_line_height(cfg.line_height, cfg.font_size)
                 .resolve_px(cfg.font_size, cfg.font_size * 1.2);
@@ -390,8 +398,20 @@ impl TextEngine {
         };
         let cfg = LineLayoutConfig::from_style(style, max_width, eff_align);
         self.with_font_context_and_epoch(|ctx| {
-            let (mw, mh, _) = measure_with_cosmic(ctx, &spans, sanitized_text, cfg);
-            (mw, mh)
+            let (mw, mh, needs_fallback) = measure_with_cosmic(ctx, &spans, sanitized_text, cfg);
+            if needs_fallback {
+                let fallback_lh =
+                    crate::cache::sanitize_line_height(cfg.line_height, cfg.font_size)
+                        .resolve_px(cfg.font_size, cfg.font_size * 1.2);
+                crate::fallback::measure_fallback_dimensions(
+                    sanitized_text,
+                    cfg.font_size,
+                    fallback_lh,
+                    cfg.max_width,
+                )
+            } else {
+                (mw, mh)
+            }
         })
     }
 }

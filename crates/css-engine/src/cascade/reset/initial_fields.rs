@@ -168,10 +168,8 @@ fn reset_transform_or_effect_initial(prop: &str, style: &mut ComputedNodeStyle) 
     match prop {
         "transform" => style.paint.transform_list = TransformListRef::Empty,
         "translate" => {
-            style.paint.standalone_transform.translate_x =
-                krui_style::standalone_transform::TranslateAxis::ZERO;
-            style.paint.standalone_transform.translate_y =
-                krui_style::standalone_transform::TranslateAxis::ZERO;
+            style.paint.standalone_transform.translate_x = krui_style::TranslateAxis::ZERO;
+            style.paint.standalone_transform.translate_y = krui_style::TranslateAxis::ZERO;
         }
         "rotate" => style.paint.standalone_transform.rotate_deg = 0.0,
         "scale" => {
@@ -179,15 +177,13 @@ fn reset_transform_or_effect_initial(prop: &str, style: &mut ComputedNodeStyle) 
             style.paint.standalone_transform.scale_y = 1.0;
         }
         "transform-origin" => {
-            style.paint.standalone_transform.origin_x = krui_style::origin_axis::OriginAxis::CENTER;
-            style.paint.standalone_transform.origin_y = krui_style::origin_axis::OriginAxis::CENTER;
+            style.paint.standalone_transform.origin_x = krui_style::OriginAxis::CENTER;
+            style.paint.standalone_transform.origin_y = krui_style::OriginAxis::CENTER;
         }
         "perspective" => style.paint.standalone_transform.perspective_px = None,
         "perspective-origin" => {
-            style.paint.standalone_transform.perspective_origin_x =
-                krui_style::origin_axis::OriginAxis::CENTER;
-            style.paint.standalone_transform.perspective_origin_y =
-                krui_style::origin_axis::OriginAxis::CENTER;
+            style.paint.standalone_transform.perspective_origin_x = krui_style::OriginAxis::CENTER;
+            style.paint.standalone_transform.perspective_origin_y = krui_style::OriginAxis::CENTER;
         }
         "transform-style" => style.paint.standalone_transform.preserve_3d = false,
         "backface-visibility" => style.paint.standalone_transform.backface_visible = true,

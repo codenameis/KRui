@@ -4,7 +4,8 @@ use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
 use krui_style::{
-    Dimension, DisplayMode, LayoutStyle, LineHeight, PositionMode, TextStyle, WhiteSpaceMode,
+    CompiledStyle, Dimension, DisplayMode, JustifyContent, LayoutStyle, LineHeight, PositionMode,
+    TextAlign, TextAlignOrigin, TextDirection, TextStyle, WhiteSpaceMode,
 };
 use std::rc::Rc;
 
@@ -146,9 +147,7 @@ fn sync_node_text_context_inner(
     }) else {
         return false;
     };
-    if let Some(dirtied) =
-        crate::view_tree::media_nodes::try_sync_media_intrinsic_context(inner, node_id, taffy_node)
-    {
+    if let Some(dirtied) = try_sync_media_intrinsic_context(inner, node_id, taffy_node) {
         return dirtied;
     }
     if has_children
@@ -159,7 +158,10 @@ fn sync_node_text_context_inner(
     {
         return inner.layout_engine.set_text_context(taffy_node, None);
     }
-    let composed = crate::view_tree::text_edit::compose_node_display_and_ime_ranges(inner, node_id);
+    let composed =
+        crate::view_tree::dom::dom_store::components::compose_node_display_and_ime_ranges(
+            inner, node_id,
+        );
     let effective_raw = if composed.display_string.is_empty() {
         inner
             .text_edit(node_id)
@@ -209,4 +211,126 @@ fn sync_node_text_context_inner(
             .set_text_context_with_dirty(taffy_node, Some(ctx), false);
     }
     inner.layout_engine.set_text_context(taffy_node, Some(ctx))
+}
+
+/// Synchronizes Taffy intrinsic measurement when `node_id` backs an `<img>` or `<svg>`.
+pub(crate) fn try_sync_media_intrinsic_context(
+    inner: &mut ViewTreeInner,
+    node_id: NodeId,
+    taffy_node: krui_layout::LayoutNodeId,
+) -> Option<bool> {
+    let intrinsic = inner.media(node_id).and_then(|m| {
+        if let Some(krui_ui_types::ImageSource::Decoded(img)) = &m.image_source {
+            Some((img.width as f32, img.height as f32))
+        } else {
+            m.svg_template.as_ref().map(|t| t.intrinsic_size)
+        }
+    });
+    let (iw, ih) = intrinsic?;
+    let ctx = krui_layout::TextContext {
+        intrinsic_size: Some((iw, ih)),
+        ..Default::default()
+    };
+    Some(inner.layout_engine.set_text_context(taffy_node, Some(ctx)))
+}
+
+pub(crate) fn compute_shaped_width_key(
+    role: SemanticRole,
+    style: &CompiledStyle,
+    rect_width: f32,
+) -> (Option<f32>, u32) {
+    let is_single_line = matches!(
+        role,
+        SemanticRole::Button
+            | SemanticRole::ComboBox
+            | SemanticRole::TextInput
+            | SemanticRole::PasswordInput
+    );
+    if rect_width > 0.0 && !is_single_line {
+        let cb = content_box_rect(
+            LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: rect_width,
+                height: 0.0,
+            },
+            &style.layout,
+        );
+        let max_w = cb.width.max(1.0);
+        (Some(max_w), (max_w * 100.0).round() as u32)
+    } else {
+        (None, 0)
+    }
+}
+
+pub(crate) fn compute_text_origin_x_offset(
+    style: &CompiledStyle,
+    role: SemanticRole,
+    rect_width: f32,
+    measured_width: f32,
+) -> f32 {
+    let cb = content_box_rect(
+        LayoutRect {
+            x: 0.0,
+            y: 0.0,
+            width: rect_width,
+            height: 0.0,
+        },
+        &style.layout,
+    );
+    let is_single_line = matches!(
+        role,
+        SemanticRole::Button
+            | SemanticRole::ComboBox
+            | SemanticRole::TextInput
+            | SemanticRole::PasswordInput
+    );
+    let shaped_had_max_w = rect_width > 0.0 && !is_single_line;
+    let is_flex = style.layout.display == DisplayMode::Flex;
+    let align_offset = if shaped_had_max_w
+        && (style.text.text_align != TextAlign::Left || style.text.direction == TextDirection::Rtl)
+    {
+        0.0
+    } else {
+        match style.text.text_align {
+            TextAlign::Center => ((cb.width - measured_width) * 0.5).max(0.0),
+            TextAlign::Right => (cb.width - measured_width).max(0.0),
+            TextAlign::Left if style.text.direction == TextDirection::Rtl => {
+                (cb.width - measured_width).max(0.0)
+            }
+            TextAlign::Left
+                if style.text.text_align_origin == TextAlignOrigin::Default
+                    && is_flex
+                    && !role.is_text_editable() =>
+            {
+                match style.layout.justify_content {
+                    JustifyContent::Center => ((cb.width - measured_width) * 0.5).max(0.0),
+                    JustifyContent::FlexEnd => (cb.width - measured_width).max(0.0),
+                    _ => 0.0,
+                }
+            }
+            TextAlign::Left => 0.0,
+        }
+    };
+    cb.x + align_offset
+}
+
+pub(crate) fn single_line_input_align_dx(
+    style: &CompiledStyle,
+    role: SemanticRole,
+    eff_rect: LayoutRect,
+    measured_w: f32,
+) -> f32 {
+    if !role.is_single_line_input() {
+        return 0.0;
+    }
+    let zero_rect = LayoutRect {
+        x: 0.0,
+        y: 0.0,
+        width: eff_rect.width.max(0.0),
+        height: 0.0,
+    };
+    let cb = content_box_rect(zero_rect, &style.layout);
+    let origin_x = compute_text_origin_x_offset(style, role, eff_rect.width.max(0.0), measured_w);
+    (origin_x - cb.x).max(0.0)
 }

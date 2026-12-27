@@ -1,12 +1,17 @@
 //! IME composition state machine (`ime_enabled`, `ime_preedit`, `ime_commit`, `ime_finish_composing`, `ime_disabled`).
 
 mod caret_rect;
-pub(crate) use caret_rect::resolve_ime_local_caret_rect;
+pub use self::caret_rect::{caret_rect, CARET_RIGHT_MARGIN};
+pub(crate) use self::caret_rect::{
+    clamp_vertical_span, resolve_editable_line_caret_rect, resolve_ime_local_caret_rect,
+    CaretRectGeom,
+};
 
 use crate::view_tree::grapheme::{
-    push_undo_snapshot, sanitize_multiline_text, sanitize_single_line_text,
+    char_to_byte_idx, delete_active_selection_in_node, push_undo_snapshot, sanitize_multiline_text,
+    sanitize_single_line_text,
 };
-use crate::view_tree::node::{char_to_byte_idx, delete_active_selection_in_node, ImeState};
+use crate::view_tree::node::ImeState;
 use crate::view_tree::text_edit::insert_clean_str_at_cursor;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
@@ -67,7 +72,7 @@ impl ViewTree {
             if !is_stale_blur {
                 return;
             }
-            if let Some(ed) = inner.dom.text_edit_mut(old_nid) {
+            if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&old_nid) {
                 ed.ime_state.pending_blur_commit = None;
             }
             inner.interaction.set_ime_target(None);
@@ -281,14 +286,19 @@ fn flush_deferred_blur_change(
         return None;
     }
     let cur_text = inner.node(nid)?.text.clone();
-    let changed = inner.dom.text_edit_mut(nid).is_some_and(|ed| {
-        if cur_text != ed.committed_value_on_focus {
-            ed.committed_value_on_focus = cur_text.clone();
-            true
-        } else {
-            false
-        }
-    });
+    let changed = inner
+        .dom
+        .sparse_mut()
+        .text_edits
+        .get_mut(&nid)
+        .is_some_and(|ed| {
+            if cur_text != ed.committed_value_on_focus {
+                ed.committed_value_on_focus = cur_text.clone();
+                true
+            } else {
+                false
+            }
+        });
     changed
         .then(|| inner.listeners(nid).and_then(|l| l.on_change.clone()))
         .flatten()

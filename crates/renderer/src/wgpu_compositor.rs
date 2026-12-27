@@ -1,25 +1,14 @@
 //! Compositor frame resources, segment recording, and `PushLayer`/`PopLayer` stack.
 
-pub(crate) mod frame_resources;
-
 use crate::blur_pass::OffscreenLayerTarget;
 use crate::gpu_context::GpuContext;
 use crate::wgpu_compositor_exec::{submit_recorded_segment, SegmentSubmitPhase, SubmitTarget};
-use crate::wgpu_pipeline::create_sampleable_target;
-pub use frame_resources::RootLoadOp;
-pub(crate) use frame_resources::WgpuFrameResources;
-use frame_resources::{
-    build_wgpu_frame_stats, make_record_env, RecordCounters, RecordEnvSpec, MAX_LAYER_POOL_DEPTH,
+use crate::wgpu_frame_resources::{
+    build_wgpu_frame_stats, idle_layer_pool_cap, make_record_env, RecordCounters, RecordEnvSpec,
+    RootLoadOp, WgpuFrameResources, MAX_LAYER_POOL_DEPTH,
 };
+use crate::wgpu_pipeline::create_sampleable_target;
 use krui_core::{DrawPrimitive, FrameRenderStats, GpuResourceLimits, PaintScene};
-
-pub(crate) fn idle_layer_pool_cap(ctx: &GpuContext) -> usize {
-    if ctx.memory_budget().is_low_memory {
-        0
-    } else {
-        1
-    }
-}
 
 /// Target surface descriptor passed to [`WgpuFrameResources::composite_scene`].
 pub struct CompositeTarget<'a> {

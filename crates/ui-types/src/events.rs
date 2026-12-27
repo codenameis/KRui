@@ -1,11 +1,10 @@
 //! Pattern-neutral UI event payloads, handler wrappers, and form control kind enums
 //! shared across `krui-core` and `krui-web`.
 
-pub(crate) mod input_primitives;
 mod targets;
 
 use crate::gestures::{LongPressEvent, PinchEvent, SwipeEvent};
-pub use input_primitives::{
+pub use crate::input_primitives::{
     clear_prevent_default_key, clear_prevent_default_wheel, prevent_default_key,
     prevent_default_wheel, scope_prevent_default_key, scope_prevent_default_wheel,
     take_prevent_default_key, take_prevent_default_wheel, ButtonKind, InputKind, KeydownOutcome,

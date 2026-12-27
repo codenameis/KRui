@@ -21,7 +21,6 @@ pub(crate) use invalidation::{
 };
 use krui_style::DEFAULT_FONT_SIZE_PX;
 use lowering_cache::LoweringCacheInner;
-pub(super) use pseudos::sync_pseudo_paint_fields;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;

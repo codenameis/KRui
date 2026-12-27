@@ -58,8 +58,9 @@ impl ItemService for GatedService {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let rx = self.gates.lock().expect("gates").remove(0);
         let drop_tx = self.drop_txs.lock().expect("drops").remove(0);
+        let guard = DropGuard(drop_tx);
         Async::new(async move {
-            let _guard = DropGuard(drop_tx);
+            let _guard = guard;
             let _ = id;
             match rx.await {
                 Ok(res) => res,

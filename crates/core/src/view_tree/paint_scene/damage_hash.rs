@@ -38,13 +38,13 @@ fn hash_clip_opt(
     }
 }
 
-pub(super) fn hash_image_source(h: &mut impl Hasher, source: &crate::media::ImageSource) {
+pub(super) fn hash_image_source(h: &mut impl Hasher, source: &krui_ui_types::ImageSource) {
     match source {
-        crate::media::ImageSource::Decoded(img) => {
+        krui_ui_types::ImageSource::Decoded(img) => {
             1_u8.hash(h);
             img.id.0.hash(h);
         }
-        crate::media::ImageSource::External { id, width, height } => {
+        krui_ui_types::ImageSource::External { id, width, height } => {
             2_u8.hash(h);
             id.0.hash(h);
             width.hash(h);
@@ -356,10 +356,10 @@ pub(super) fn hash_primitive(prim: &DrawPrimitive) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::media::{ExternalTextureId, ImageSource};
     use crate::scene::CanvasCommand;
     use krui_style::{Color, LinearGradient};
     use krui_ui_types::{CanvasFillRule, CanvasLineCap, CanvasTextAlign, PathSegment};
+    use krui_ui_types::{ExternalTextureId, ImageSource};
     use std::sync::Arc;
 
     fn sample_rect(x: f32) -> LayoutRect {

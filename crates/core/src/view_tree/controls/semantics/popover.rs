@@ -1,17 +1,17 @@
 //! Popover light-dismiss, `Escape` top-layer stack, label forwarding, and `<dialog>` API.
 
 use super::{
-    is_modal_dialog_open, is_node_semantically_hidden, is_popover_open, node_attr_value,
+    active_modal_dialog, find_last_visible_modal_dialog, is_descendant_of,
+    is_node_semantically_hidden, is_node_within_active_modal, is_popover_open, node_attr_value,
     node_has_attr, resolve_popover_trigger, set_overlay_open_or_modal_attr,
     sync_semantic_visibility,
 };
 use crate::view_tree::controls::resolve_label_target_node;
-use crate::view_tree::focus_pointer::FocusTransitionCallbacks;
+use crate::view_tree::focus_transition::FocusTransitionCallbacks;
 use crate::view_tree::node::ElementNode;
 use crate::view_tree::select_popup::close_select_popup;
 use crate::view_tree::sync::notify_selector_state_change;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
-use krui_style::DisplayMode;
 
 /// Blurs current focus if it lies inside `overlay_id`'s subtree (inclusive).
 pub(crate) fn blur_focus_if_inside_overlay(
@@ -25,7 +25,7 @@ pub(crate) fn blur_focus_if_inside_overlay(
     if fid != overlay_id && !is_descendant_of(inner, fid, overlay_id) {
         return None;
     }
-    let cbs = crate::view_tree::focus_pointer::transition_focus(inner, None);
+    let cbs = crate::view_tree::focus_transition::transition_focus(inner, None);
     inner.mark_node_paint_only_dirty(fid);
     Some(cbs)
 }
@@ -46,7 +46,7 @@ pub(crate) fn set_popover_open_state(
         None
     } else {
         inner.dom.close_popover(pop_id);
-        if let Some(e) = inner.dom.pseudo_pointer_mut(pop_id) {
+        if let Some(e) = inner.dom.sparse_mut().pseudo_pointer.get_mut(&pop_id) {
             e.popover_open = false;
         }
         blur_focus_if_inside_overlay(inner, pop_id)
@@ -94,40 +94,10 @@ pub(crate) fn dismiss_light_popovers_on_pointer_down(
     (changed, merged_blur)
 }
 
-pub(crate) fn is_descendant_of(inner: &ViewTreeInner, mut node: NodeId, ancestor: NodeId) -> bool {
-    for _ in 0..inner.dom.nodes().len() {
-        let Some(pid) = inner.node(node).and_then(|n| n.parent) else {
-            return false;
-        };
-        if pid == ancestor {
-            return true;
-        }
-        node = pid;
-    }
-    false
-}
-
-/// Returns the topmost visible, semantically unhidden open modal `<dialog>`, if any.
-pub(crate) fn active_modal_dialog(inner: &ViewTreeInner) -> Option<NodeId> {
-    let mut open_dlg = None;
-    for &root_id in inner.dom.roots() {
-        find_last_visible_modal_dialog(inner, root_id, &mut open_dlg);
-    }
-    open_dlg
-}
-
-/// Returns `true` when no modal `<dialog>` is open or `node_id` is inside the active modal.
-pub(crate) fn is_node_within_active_modal(inner: &ViewTreeInner, node_id: NodeId) -> bool {
-    let Some(dlg_id) = active_modal_dialog(inner) else {
-        return true;
-    };
-    node_id == dlg_id || is_descendant_of(inner, node_id, dlg_id)
-}
-
 /// Blurs current focus if a modal `<dialog>` is open and focus sits outside its subtree.
 pub(crate) fn blur_focus_if_outside_active_modal(
     inner: &mut ViewTreeInner,
-) -> Option<crate::view_tree::focus_pointer::FocusTransitionCallbacks> {
+) -> Option<crate::view_tree::focus_transition::FocusTransitionCallbacks> {
     let dlg_id = active_modal_dialog(inner)?;
     let fid = inner
         .a11y_engine
@@ -136,7 +106,7 @@ pub(crate) fn blur_focus_if_outside_active_modal(
     if fid == dlg_id || is_descendant_of(inner, fid, dlg_id) {
         return None;
     }
-    let cbs = crate::view_tree::focus_pointer::transition_focus(inner, None);
+    let cbs = crate::view_tree::focus_transition::transition_focus(inner, None);
     inner.mark_node_paint_only_dirty(fid);
     Some(cbs)
 }
@@ -208,30 +178,6 @@ pub(crate) fn handle_escape_top_layer(
         return Some(blur);
     }
     None
-}
-
-/// Finds the last visible, semantically unhidden open modal `<dialog>` in DOM pre-order.
-pub(crate) fn find_last_visible_modal_dialog(
-    inner: &ViewTreeInner,
-    node_id: NodeId,
-    last_open: &mut Option<NodeId>,
-) {
-    let Some(n) = inner.node(node_id) else {
-        return;
-    };
-    if !n.alive()
-        || n.style.layout.display == DisplayMode::None
-        || is_node_semantically_hidden(inner, node_id)
-        || (n.is_pointer_events_none() && n.style.paint.opacity <= 0.0)
-    {
-        return;
-    }
-    if !n.is_visibility_hidden() && is_modal_dialog_open(inner, node_id) {
-        *last_open = Some(node_id);
-    }
-    for &child_id in &n.children {
-        find_last_visible_modal_dialog(inner, child_id, last_open);
-    }
 }
 
 /// Returns both a `<label>` node and its associated control target when `nid_opt` is a `<label>`.

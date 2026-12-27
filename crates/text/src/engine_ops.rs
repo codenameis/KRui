@@ -61,12 +61,35 @@ impl TextEngine {
         )
     }
 
+    /// Initializes an isolated Sans-IO `TextEngine` with an empty font database.
+    pub fn new_isolated_empty() -> Self {
+        Self::build_with_backend(
+            FontBackend::Isolated(Mutex::new(Box::new(FontContext::new_empty()))),
+            DEFAULT_TEXT_CACHE_CAPACITY,
+        )
+    }
+
     /// Initializes an isolated `TextEngine` loading only fonts found inside `dirs` (embedded/Pi deployments).
+    #[cfg(feature = "system-fonts")]
     pub fn new_isolated_with_font_dirs(dirs: &[&std::path::Path]) -> Self {
         Self::build_with_backend(
             FontBackend::Isolated(Mutex::new(Box::new(FontContext::new_from_dirs(dirs)))),
             DEFAULT_TEXT_CACHE_CAPACITY,
         )
+    }
+
+    /// Loads encoded font bytes (`TTF`/`OTF`/`TTC`) into this engine's font database
+    /// and clears shaping caches when at least one new face is added.
+    pub fn load_font_bytes(&mut self, bytes: Arc<[u8]>) -> usize {
+        let added = self.with_font_context(|ctx| ctx.load_font_bytes(bytes));
+        if added > 0 {
+            self.shaping_cache.clear();
+            self.measure_l1_cache.clear();
+            self.layout_cache.clear();
+            self.measure_cache.clear();
+            self.ellipsis_cache.clear();
+        }
+        added
     }
 
     /// Resizes shaping, layout, and measurement LRU cache capacities cleanly, evicting excess entries.
@@ -368,5 +391,38 @@ impl TextEngine {
         scale_factor: f32,
     ) -> ShapedTextLayout {
         (*self.shape_styled_text_shared(raw_text, style, max_width, scale_factor)).clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn isolated_empty_engine_rejects_bad_font_bytes_and_shapes_fallback() {
+        let mut engine = TextEngine::new_isolated_empty();
+        assert_eq!(
+            engine.load_font_bytes(Arc::from(b"not-a-font".as_slice())),
+            0
+        );
+        let style = TextStyle::default();
+        let (mw, mh) = engine.measure_styled_text("KRui", &style, None);
+        assert!(mw.is_finite() && mw > 0.0 && mh.is_finite() && mh > 0.0);
+        let shaped = engine.shape_styled_text("KRui", &style, None, 1.0);
+        assert!(shaped.measured_width.is_finite() && shaped.measured_width > 0.0);
+
+        #[cfg(feature = "system-fonts")]
+        {
+            let sys = FontContext::new();
+            let sample_path = sys.font_system.db().faces().find_map(|f| match &f.source {
+                cosmic_text::fontdb::Source::File(p) => Some(p.clone()),
+                _ => None,
+            });
+            if let Some(path) = sample_path {
+                if let Ok(bytes) = std::fs::read(&path) {
+                    assert!(engine.load_font_bytes(Arc::from(bytes)) >= 1);
+                }
+            }
+        }
     }
 }

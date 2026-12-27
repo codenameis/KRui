@@ -1,9 +1,9 @@
 //! Pointer capture, focus-origin, selection, multi-click, touch, and overlay accessors.
 
 use super::InteractionState;
-use crate::view_tree::pointer_capture::SelectionGranularity;
 use crate::view_tree::pointer_events::PointerButton;
 use crate::view_tree::select_popup::SelectPopupState;
+use crate::view_tree::text_selection_granularity::SelectionGranularity;
 use crate::view_tree::touch::TouchTracker;
 use crate::view_tree::NodeId;
 

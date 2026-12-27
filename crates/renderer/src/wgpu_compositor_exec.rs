@@ -1,12 +1,11 @@
 //! GPU command encoder submission for `WgpuFrameResources` recorded segments.
 
 mod pass_encode;
-pub(crate) use self::pass_encode::clamp_scissor;
 
 use crate::gpu_context::GpuContext;
 use crate::sdf_instance::{SdfQuadInstance, SurfaceFrameTransform};
 use crate::wgpu_blur_exec::{prepare_blur_resources, BlurOutputSpec};
-use crate::wgpu_compositor::frame_resources::{SegmentOp, WgpuFrameResources};
+use crate::wgpu_frame_resources::{SegmentOp, WgpuFrameResources};
 use crate::wgpu_pipeline::FormatPipelines;
 use std::sync::Arc;
 
@@ -248,7 +247,4 @@ pub(crate) fn push_swapchain_blit_instance(
 }
 
 mod aux_blit;
-use self::aux_blit::{
-    encode_segment_op, upload_atlas_and_geometry_buffers, DrawPassCtx, PassBufferSizes,
-    SegmentEncodeCtx,
-};
+use self::aux_blit::{encode_segment_op, upload_atlas_and_geometry_buffers, SegmentEncodeCtx};

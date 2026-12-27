@@ -14,7 +14,7 @@ use crate::standalone_transform::StandaloneTransform;
 use crate::transform3d::lerp_transform_list;
 use crate::transition::{TransitionClause, TransitionMask, TransitionSpec};
 
-pub use crate::easing::{lerp_f32, solve_cubic_bezier};
+use crate::easing::lerp_f32;
 
 /// Linearly interpolates RGBA color channels using premultiplied alpha and
 /// preserving visible RGB endpoints across transparent transitions.

@@ -93,6 +93,7 @@ fn duplicate_img_file_and_bytes_share_single_decoded_image_and_free_on_unmount()
     std::fs::write(&tmp.0, &file_png).expect("write temp png");
 
     let mut tree = ViewTree::new();
+    tree.set_asset_loader(Arc::new(krui_assets::FsAssetLoader::new()));
     let root = tree.create_element_node(None, "div", None, None, krui_core::ElementRoleFlags::NONE);
     tree.set_inline_style(root, "display: flex; flex-wrap: wrap; width: 640px;");
     mount_20_imgs_with_loader(&mut tree, root, |t, img| {
@@ -344,6 +345,15 @@ fn password_input_masks_editing_state_and_double_click_selects_all() {
         "dragging after double-click on password field must keep full selection"
     );
     tree.dispatch_pointer_up_at(80.0, 16.0);
+    assert_eq!(tree.focused_node_id(), Some(pw));
+    let released_state = tree
+        .focused_editing_state()
+        .expect("editing state after pointer release");
+    assert_eq!(
+        released_state.selection,
+        0..(expected_chars * bullet_bytes),
+        "pointer release on password field must preserve full selection"
+    );
 }
 
 #[test]

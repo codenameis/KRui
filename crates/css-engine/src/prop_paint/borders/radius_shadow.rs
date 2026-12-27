@@ -143,11 +143,11 @@ pub(super) fn parse_outline_shorthand(
         }
         return false;
     }
-    style.outline_meta = super::OutlineMeta {
+    style.outline_meta = crate::computed_style::OutlineMeta {
         raw_width: w,
         style: match vis {
-            Some(true) => super::OutlineLineMode::Visible,
-            Some(false) | None => super::OutlineLineMode::None,
+            Some(true) => crate::computed_style::OutlineLineMode::Visible,
+            Some(false) | None => crate::computed_style::OutlineLineMode::None,
         },
     };
     style.paint.outline_width = style.outline_meta.effective_width();

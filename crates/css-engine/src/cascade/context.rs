@@ -88,8 +88,6 @@ pub(crate) fn find_ancestor_container_dims(
     (None, None)
 }
 
-pub(super) use crate::css_split::contains_var_ascii as contains_var_call;
-
 /// HTML default display fallback matching browser / KRui semantics when no rule sets `display`.
 pub(crate) fn default_display_for_tag(tag_lower: &str) -> DisplayMode {
     match tag_lower {

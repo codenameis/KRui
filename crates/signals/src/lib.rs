@@ -32,11 +32,11 @@ mod derived;
 mod frame_clock;
 mod read_signal;
 mod resource;
-pub mod runtime;
+pub(crate) mod runtime;
 mod signal_ops;
 mod spring;
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-pub mod tokio_bridge;
+pub(crate) mod tokio_bridge;
 mod update_guard;
 mod waker;
 

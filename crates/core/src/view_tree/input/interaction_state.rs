@@ -3,9 +3,10 @@
 mod hover_focus;
 
 use crate::view_tree::node::FocusOrigin;
-use crate::view_tree::pointer_capture::{MultiClickTracker, SelectionGranularity};
+use crate::view_tree::pointer_capture::MultiClickTracker;
 use crate::view_tree::pointer_events::PointerButton;
 use crate::view_tree::select_popup::OverlayStack;
+use crate::view_tree::text_selection_granularity::SelectionGranularity;
 use crate::view_tree::touch::TouchTracker;
 use crate::view_tree::NodeId;
 
@@ -168,13 +169,19 @@ impl InteractionState {
 
     pub(crate) fn clear_on_window_blur(&mut self) -> (Option<NodeId>, bool) {
         let old_press = self.pressed_node.take();
-        let mut changed = self.pointer_focus.pointer_capture.take().is_some()
-            || self.pointer_focus.aux_button_capture.take().is_some()
-            || self.pointer_focus.pointer_lock.take().is_some()
-            || self.pointer_focus.pointer_inside_captured
+        let had_capture = self.pointer_focus.pointer_capture.take().is_some();
+        let had_aux = self.pointer_focus.aux_button_capture.take().is_some();
+        let had_lock = self.pointer_focus.pointer_lock.take().is_some();
+        let had_inside = self.pointer_focus.pointer_inside_captured;
+        let had_selecting = self.selecting_node.take().is_some();
+        let had_scrollbar = self.scrollbar_drag.take().is_some();
+        let mut changed = had_capture
+            || had_aux
+            || had_lock
+            || had_inside
             || old_press.is_some()
-            || self.selecting_node.take().is_some()
-            || self.scrollbar_drag.take().is_some();
+            || had_selecting
+            || had_scrollbar;
         self.pointer_focus.held_buttons = 0;
         self.pointer_focus.pointer_inside_captured = false;
         self.pointer_focus.selection_granularity = SelectionGranularity::Char;
@@ -303,5 +310,46 @@ impl InteractionState {
     #[inline]
     pub(crate) fn set_focus_origin(&mut self, origin: FocusOrigin) {
         self.pointer_focus.focus_origin = origin;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_on_window_blur_clears_all_captures_without_short_circuiting() {
+        let node = NodeId {
+            index: 1,
+            generation: 1,
+        };
+        let mut state = InteractionState {
+            pressed_node: Some(node),
+            pointer_focus: PointerFocusState {
+                pointer_capture: Some(node),
+                aux_button_capture: Some((node, PointerButton::Secondary)),
+                pointer_lock: Some(node),
+                pointer_inside_captured: true,
+                ..PointerFocusState::default()
+            },
+            selecting_node: Some(node),
+            scrollbar_drag: Some((node, 12.0)),
+            last_pointer_pos: Some((40.0, 50.0)),
+            caret_visible: true,
+            ..InteractionState::default()
+        };
+
+        let (old_press, changed) = state.clear_on_window_blur();
+        assert_eq!(old_press, Some(node));
+        assert!(changed);
+        assert!(state.pressed_node.is_none());
+        assert!(state.pointer_focus.pointer_capture.is_none());
+        assert!(state.pointer_focus.aux_button_capture.is_none());
+        assert!(state.pointer_focus.pointer_lock.is_none());
+        assert!(!state.pointer_focus.pointer_inside_captured);
+        assert!(state.selecting_node.is_none());
+        assert!(state.scrollbar_drag.is_none());
+        assert!(state.last_pointer_pos.is_none());
+        assert!(!state.caret_visible);
     }
 }

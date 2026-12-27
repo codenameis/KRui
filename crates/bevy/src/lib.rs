@@ -6,8 +6,7 @@
 //! not link `bevy_render` or exchange raw Bevy `wgpu` handles. Instead it provides two host modes:
 //! - **Mode A (`mode_a::BevyEditorViewportHost`)**: Displays a host-supplied `wgpu 31` offscreen
 //!   `wgpu::TextureView` (`ExternalTextureId`) alongside a bidirectional ECS Inspector bridge.
-//! - **Mode B (`mode_b::BevyInPassHudHost`)**: Composites KRui HUD overlays directly onto a
-//!   host-owned `wgpu 31` `wgpu::Device` & `wgpu::Queue` (`krui-engine-host` + `LoadOp::Load`).
+//! - **In-Pass HUD**: Re-exports `krui_engine_host::{EngineHostConfig, EngineUiHost, GpuContext}`.
 //!
 //! Enable feature `bevy-ecs` for direct `bevy_ecs::world::World` + `bevy_app::Plugin` bindings.
 
@@ -29,7 +28,6 @@
 pub mod bevy_world;
 pub mod ecs_sync;
 pub mod mode_a;
-pub mod mode_b;
 
 #[cfg(feature = "bevy-ecs")]
 pub use bevy_world::{BevyWorldAdapter, KruiBevyHudResource, KruiBevyPlugin, KruiInspectable};
@@ -37,7 +35,7 @@ pub use ecs_sync::{
     EcsSyncBridge, EntityHandle, EntityNodeSnapshot, InspectorPatch, ReactiveEcsInspector,
     TransformSnapshot,
 };
+pub use krui_engine_host::{EngineHostConfig, EngineUiHost, GpuContext};
 pub use mode_a::{BevyEditorConfig, BevyEditorViewportHost};
-pub use mode_b::{BevyHudConfig, BevyInPassHudHost};
 #[cfg(feature = "bevy-ecs")]
 pub use {bevy_app, bevy_ecs};

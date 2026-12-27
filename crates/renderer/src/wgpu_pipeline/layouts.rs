@@ -2,7 +2,7 @@
 
 use crate::lean_instance::{LeanQuadInstance, LEAN_INSTANCE_ATTRIBUTES};
 use crate::sdf_instance::{SdfQuadInstance, SDF_INSTANCE_ATTRIBUTES};
-use crate::tessellate::GpuVertex;
+use crate::tessellate_vertex::GpuVertex;
 
 const CANVAS_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
     wgpu::VertexAttribute {

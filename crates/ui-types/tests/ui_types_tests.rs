@@ -239,7 +239,7 @@ fn frame_clock_shake_and_scope_disposal_return_all_counts_to_baseline() {
         debug_stats, register_async_poller, reset_reactive_runtime, Computed, Effect, FrameClock,
         Scope, Signal,
     };
-    use krui_ui_types::FrameClockTransformExt;
+    use krui_ui_types::shake_transform;
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -251,7 +251,7 @@ fn frame_clock_shake_and_scope_disposal_return_all_counts_to_baseline() {
     let scope = Scope::new();
     let (scoped_sig, run_count) = scope.run(|| {
         let s = Signal::new(100_i32);
-        let (shake_tx, trigger) = clock.shake(12.0, 20.0, 0.25);
+        let (shake_tx, trigger) = shake_transform(&mut clock, 12.0, 20.0, 0.25);
         trigger.set(true);
         let _ = shake_tx.get();
         let _sp = clock.spring_to(0.0, Signal::new(10.0), 180.0, 20.0);
@@ -286,44 +286,15 @@ fn frame_clock_shake_and_scope_disposal_return_all_counts_to_baseline() {
 #[test]
 fn frame_clock_shake_nan_and_negative_duration_do_not_spin() {
     use krui_signals::{reset_reactive_runtime, FrameClock};
-    use krui_ui_types::FrameClockTransformExt;
+    use krui_ui_types::shake_transform;
 
     reset_reactive_runtime();
     let mut clock = FrameClock::new();
-    let (tx, trigger) = clock.shake(f32::NAN, f32::INFINITY, -5.0);
+    let (tx, trigger) = shake_transform(&mut clock, f32::NAN, f32::INFINITY, -5.0);
     trigger.set(true);
     assert!(clock.has_active_animations());
     let _ = clock.tick(1.0 / 60.0);
     let val = tx.get_untracked();
     assert!(val.translate_x.is_finite() && val.translate_y.is_finite());
     assert!(!clock.has_active_animations());
-}
-
-#[test]
-fn krui_binding_field_and_preview_default_cover_all_six_types() {
-    use krui_signals::{
-        reset_reactive_runtime, AsyncCommand, AsyncQuery, AsyncStatus, AsyncWatch, CommandPolicy,
-        Computed, ReadSignal, Signal,
-    };
-    use krui_ui_types::{KruiBindingField, PreviewDefault};
-
-    reset_reactive_runtime();
-    fn assert_binding<T: KruiBindingField + PreviewDefault>() -> T {
-        T::preview_default()
-    }
-
-    let sig: Signal<i32> = assert_binding();
-    let ro: ReadSignal<String> = assert_binding();
-    let comp: Computed<i32> = assert_binding();
-    let query: AsyncQuery<String, String> = assert_binding();
-    let cmd: AsyncCommand<(), String> = assert_binding();
-    let watch: AsyncWatch<i32> = assert_binding();
-
-    assert_eq!(sig.get_untracked(), 0);
-    assert_eq!(ro.get_untracked(), "");
-    assert_eq!(comp.get_untracked(), 0);
-    assert_eq!(query.status.get_untracked(), AsyncStatus::Idle);
-    assert_eq!(cmd.status.get_untracked(), AsyncStatus::Idle);
-    assert_eq!(cmd.policy(), CommandPolicy::DropWhilePending);
-    assert_eq!(watch.get_untracked(), 0);
 }

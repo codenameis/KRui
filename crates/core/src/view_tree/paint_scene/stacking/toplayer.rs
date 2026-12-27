@@ -1,103 +1,13 @@
 //! HTML5 Top-Layer discovery, environment computation, `::backdrop` emission, and painting
 //! for active `<dialog open>` and `[popover]` overlays above document Stacking Contexts.
 
-use super::{emit_stacking_context, is_top_layer_node, node_is_scroll_and_clip, StackEnv};
+use super::{emit_stacking_context, StackEnv};
 use crate::scene::{DrawPrimitive, PaintScene};
-use crate::view_tree::pointer_vars::{backdrop_pseudo_of, is_pseudo_node};
-use crate::view_tree::semantics::{is_modal_dialog_open, is_node_semantically_hidden};
-use crate::view_tree::{NodeId, ViewTreeInner};
+use crate::view_tree::pointer_vars::backdrop_pseudo_of;
+use crate::view_tree::style_bridge::stacking_env::{collect_top_layer_entries, TopLayerEntry};
+use crate::view_tree::ViewTreeInner;
 use krui_layout::LayoutRect;
-use krui_style::{Affine2, DisplayMode, PositionMode};
-
-pub(super) struct TopLayerEntry {
-    pub(super) node_id: NodeId,
-    pub(super) scroll: (f32, f32),
-    pub(super) affine: Affine2,
-    pub(super) is_dialog: bool,
-}
-
-pub(super) fn collect_top_layer_entries(inner: &ViewTreeInner) -> Vec<TopLayerEntry> {
-    let has_dialog = inner.dirty.has_live_dialogs();
-    if inner.dom.open_popovers().is_empty() && !has_dialog {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    if has_dialog {
-        for &root_id in inner.dom.roots() {
-            scan_dialogs_dom_order(inner, root_id, &mut out);
-        }
-    }
-    for &pid in inner.dom.open_popovers() {
-        if is_top_layer_node(inner, pid) {
-            let (scroll, affine) = compute_top_layer_env(inner, pid);
-            out.push(TopLayerEntry {
-                node_id: pid,
-                scroll,
-                affine,
-                is_dialog: false,
-            });
-        }
-    }
-    out
-}
-
-fn scan_dialogs_dom_order(inner: &ViewTreeInner, id: NodeId, out: &mut Vec<TopLayerEntry>) {
-    let Some(n) = inner.node(id).filter(|n| n.alive()) else {
-        return;
-    };
-    if !n.is_anchor()
-        && (n.style.layout.display == DisplayMode::None || is_node_semantically_hidden(inner, id))
-    {
-        return;
-    }
-    if !n.is_anchor() && !is_pseudo_node(inner, id) && is_modal_dialog_open(inner, id) {
-        let (scroll, affine) = compute_top_layer_env(inner, id);
-        out.push(TopLayerEntry {
-            node_id: id,
-            scroll,
-            affine,
-            is_dialog: true,
-        });
-    }
-    for &cid in &n.children {
-        scan_dialogs_dom_order(inner, cid, out);
-    }
-}
-
-fn compute_top_layer_env(inner: &ViewTreeInner, node_id: NodeId) -> ((f32, f32), Affine2) {
-    let mut chain = Vec::new();
-    let mut cur = inner.node(node_id).and_then(|n| n.parent);
-    while let Some(pid) = cur {
-        chain.push(pid);
-        cur = inner.node(pid).and_then(|n| n.parent);
-    }
-    chain.reverse();
-    let (mut scroll, mut affine) = ((0.0_f32, 0.0_f32), Affine2::IDENTITY);
-    for cid in chain {
-        let Some(n) = inner.node(cid) else { break };
-        if n.is_anchor() || n.style.layout.display == DisplayMode::Contents {
-            continue;
-        }
-        if n.style.layout.position == PositionMode::Fixed {
-            scroll = (0.0, 0.0);
-        }
-        let rect = LayoutRect {
-            x: n.world_rect.x - scroll.0,
-            y: n.world_rect.y - scroll.1,
-            width: n.world_rect.width,
-            height: n.world_rect.height,
-        };
-        let eff = inner.active_transition_paint(cid, n.style.paint);
-        affine = affine * eff.effective_affine_for_rect(rect.x, rect.y, rect.width, rect.height);
-        if node_is_scroll_and_clip(&n.style.layout).0 {
-            if let Some(sc) = inner.scroll(cid) {
-                scroll.0 += sc.scroll_x;
-                scroll.1 += sc.scroll_y;
-            }
-        }
-    }
-    (scroll, affine)
-}
+use krui_style::Affine2;
 
 pub(super) fn emit_top_layer_pass(
     inner: &mut ViewTreeInner,

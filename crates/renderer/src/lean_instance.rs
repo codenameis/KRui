@@ -347,8 +347,8 @@ mod tests {
     use super::*;
     use crate::gpu_context::{lock_unpoisoned, GpuContext};
     use crate::sdf_instance::SdfQuadInstance;
-    use crate::wgpu_compositor::frame_resources::{AuxBinding, WgpuFrameResources};
     use crate::wgpu_compositor_exec::{submit_recorded_segment, SegmentSubmitPhase, SubmitTarget};
+    use crate::wgpu_frame_resources::{AuxBinding, WgpuFrameResources};
     use std::sync::Arc;
 
     #[test]

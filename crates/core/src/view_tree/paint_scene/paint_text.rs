@@ -2,62 +2,25 @@
 //! caret primitive emission for `ViewTree`.
 
 mod emit;
-pub(crate) use self::emit::compute_text_origin_x_offset;
-pub(super) use self::emit::compute_text_origins;
 use self::emit::{ensure_node_shaped_text_layout, update_node_input_scroll};
 use crate::scene::PaintScene;
 use crate::view_tree::clip_shape::{intersect_clip_states, ClipState};
-use crate::view_tree::content_box::{content_box_rect, text_clip_box_rect};
-use crate::view_tree::hit_test::transform_rect_aabb;
-use crate::view_tree::key_routing::{resolve_editable_line_caret_rect, CaretRectGeom};
+use crate::view_tree::content_box::{single_line_input_align_dx, text_clip_box_rect};
+use crate::view_tree::ime_actions::{resolve_editable_line_caret_rect, CaretRectGeom};
 use crate::view_tree::paint::{
     emit_scrollbar_thumb, push_flat_box, FlatBoxSpec, ScrollbarThumbSpec,
 };
 use crate::view_tree::paint_text_decorations::{
-    build_text_draw_ctx, emit_shaped_glyph_and_ime_primitives, single_line_input_align_dx,
+    build_text_draw_ctx, emit_shaped_glyph_and_ime_primitives, ShapedNodeTextMeta, TextDrawContext,
     TextDrawCtxInput,
 };
+use crate::view_tree::style_bridge::clip_shape::transform_rect_aabb;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color, CompiledStyle, PaintStyle};
 
 const UA_CARET_WIDTH_PX: f32 = 2.0;
-
-pub(super) type ShapedNodeTextMeta = (
-    usize,
-    Option<(usize, usize)>,
-    Option<(usize, usize)>,
-    bool,
-    Option<usize>,
-);
-
-#[derive(Clone, Copy)]
-pub(super) struct TextDrawContext {
-    pub(super) world_rect: LayoutRect,
-    pub(super) local_clip: LayoutRect,
-    pub(super) effective_border_width: f32,
-    pub(super) role: SemanticRole,
-    pub(super) showing_placeholder: bool,
-    pub(super) scroll_x: f32,
-    pub(super) scroll_y: f32,
-    pub(super) text_color: Color,
-    pub(super) caret_color: Color,
-    pub(super) selection_bg: Color,
-    pub(super) selection_fg: Option<Color>,
-    pub(super) custom_selection_bg: bool,
-    pub(super) clip_bounds: Option<LayoutRect>,
-    pub(super) clip_radius: f32,
-    pub(super) clip_radii: [f32; 4],
-    pub(super) transform: Affine2,
-    pub(super) opacity: f32,
-}
-
-impl TextDrawContext {
-    pub(super) fn is_inp_role(self) -> bool {
-        self.role.is_text_editable()
-    }
-}
 
 struct TextCaretTarget {
     node_id: NodeId,
@@ -72,35 +35,7 @@ pub(super) struct InputScrollQuery<'a> {
     pub(super) style: &'a CompiledStyle,
 }
 
-pub(crate) fn compute_shaped_width_key(
-    role: SemanticRole,
-    style: &CompiledStyle,
-    rect_width: f32,
-) -> (Option<f32>, u32) {
-    let is_single_line = matches!(
-        role,
-        SemanticRole::Button
-            | SemanticRole::ComboBox
-            | SemanticRole::TextInput
-            | SemanticRole::PasswordInput
-    );
-    if rect_width > 0.0 && !is_single_line {
-        let cb = content_box_rect(
-            LayoutRect {
-                x: 0.0,
-                y: 0.0,
-                width: rect_width,
-                height: 0.0,
-            },
-            &style.layout,
-        );
-        let max_w = cb.width.max(1.0);
-        (Some(max_w), (max_w * 100.0).round() as u32)
-    } else {
-        (None, 0)
-    }
-}
-
+pub(crate) use crate::view_tree::content_box::compute_shaped_width_key;
 pub(crate) struct NodeTextEmitSpec<'a> {
     pub(crate) node_id: NodeId,
     pub(crate) style: &'a CompiledStyle,

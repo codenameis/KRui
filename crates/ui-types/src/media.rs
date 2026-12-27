@@ -1,12 +1,9 @@
 //! Retained raster image (`<img>`), external GPU texture (`ExternalTexture`), and
 //! compiled vector `<svg>` template primitives shared across `krui-core` and `krui-web`.
 
-pub(crate) mod image;
-
 use crate::canvas_2d::{
     CanvasCommand, CanvasContext2D, CanvasFillRule, CanvasLineCap, CanvasLineJoin, PathSegment,
 };
-pub use image::{DecodedImage, ExternalTextureId, ImageId, ImageSource};
 use krui_style::{Color, LayoutRect, ObjectFit};
 use std::sync::Arc;
 

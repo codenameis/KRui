@@ -2,12 +2,11 @@
 
 use super::SubtreeEnvKey;
 use crate::scene::{CanvasRedrawMode, DrawPrimitive, PaintScene};
+use crate::view_tree::clip_shape::intersect_rects;
 use crate::view_tree::node::ElementNode;
-use crate::view_tree::paint::{intersect_rects, NodePaintFrame};
+use crate::view_tree::paint::NodePaintFrame;
 use crate::view_tree::paint_scene::slot_patch::{PaintSlotRecord, SlotModeFlags};
-use crate::view_tree::paint_scene::stacking_env::{
-    creates_stacking_context, is_top_layer_node, StackEnv, StackingNodeRole,
-};
+use crate::view_tree::style_bridge::stacking_env::{is_top_layer_node, StackEnv};
 use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
 use krui_style::{Affine2, DisplayMode, PositionMode};
 
@@ -154,32 +153,6 @@ pub(crate) fn subtree_culled_by_viewport(
         || sx > vis.x + vis.width + 2.0
         || sy + b.height < vis.y - 2.0
         || sy > vis.y + vis.height + 2.0
-}
-
-pub(crate) fn node_creates_sc(
-    inner: &ViewTreeInner,
-    node_id: NodeId,
-    parent_is_fg: bool,
-) -> Option<bool> {
-    let n = inner.node(node_id)?;
-    let is_root = inner.dom.roots().contains(&node_id);
-    let is_tl = is_top_layer_node(inner, node_id);
-    let role = if is_root || is_tl {
-        StackingNodeRole::RootOrTopLayer
-    } else {
-        StackingNodeRole::for_child(parent_is_fg)
-    };
-    Some(creates_stacking_context(n, &n.style.paint, role))
-}
-
-pub(crate) fn sync_node_stacking_counters_inner(inner: &mut ViewTreeInner, id: NodeId) {
-    let delta = inner.dom.sync_node_stacking_flags(id);
-    inner.dirty.apply_stacking_delta(delta);
-}
-
-pub(crate) fn dec_stacking_counters_before_unmount(inner: &mut ViewTreeInner, idx: usize) {
-    let delta = inner.dom.clear_unmounted_stacking_flags(idx);
-    inner.dirty.apply_stacking_delta(delta);
 }
 
 #[derive(Clone, Copy)]

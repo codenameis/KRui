@@ -33,7 +33,7 @@ pub fn register_async_poller_with_retention(poll: impl Fn() -> (bool, bool) + 's
 /// Releases borrows before invoking callbacks so re-entrant `register_async_poller` calls never
 /// panic. Returns `true` if any task ran or remains active.
 pub fn poll_async_tasks() -> bool {
-    crate::runtime::session_hub::poll_active_session_tasks()
+    crate::runtime::scope::poll_active_session_tasks()
 }
 
 /// Frame timing information passed to `on_frame` callbacks by the renderer's vblank clock.

@@ -3,7 +3,7 @@
 use super::batch::{BatchMarker, BatchRect, BatchSegment, CanvasMarkerShape, CanvasStrokePaint};
 use super::paint::{CanvasGradient, CanvasTextAlign};
 use super::primitives::{CanvasFillRule, CanvasLineCap, CanvasLineJoin, PathSegment};
-use crate::media::image::ImageSource;
+use crate::image_source::ImageSource;
 use krui_style::{Affine2, Color, LayoutRect};
 
 /// Recorded 2D vector command executed by `wgpu`, `tiny-skia`, or browser `CanvasRenderingContext2d`.

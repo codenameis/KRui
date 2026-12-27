@@ -14,20 +14,21 @@ charts = ["dep:krui-charts"]
 tokio = ["krui-signals/tokio", "dep:tokio"]
 native-engine = [
     "tokio",
+    "dep:krui-assets",
     "dep:krui-core",
-    "krui-core/tokio",
     "dep:krui-layout",
     "dep:krui-text",
+    "krui-text/system-fonts",
     "dep:krui-a11y",
     "dep:krui-renderer",
     "dep:accesskit",
     "dep:image",
     "krui-ui-types/image-decode",
 ]
-http-assets = ["native-engine", "dep:ureq"]
+http-assets = ["dep:krui-assets", "krui-assets/http"]
 web-dom = ["dep:krui-web"]
 web-gpu-3d = ["web-dom"]
-desktop = ["native-engine", "dep:krui-css-engine", "krui-renderer/gpu", "krui-winit/gpu", "dep:krui-winit", "dep:pollster", "dep:wgpu", "dep:winit"]
+desktop = ["native-engine", "dep:krui-assets", "dep:krui-css-engine", "krui-renderer/gpu", "krui-winit/gpu", "dep:krui-winit", "dep:pollster", "dep:wgpu", "dep:winit"]
 desktop-lite = ["native-engine", "dep:krui-winit", "dep:winit"]
 bevy = ["desktop", "dep:krui-bevy"]
 tray = ["desktop", "krui-winit/tray"]
@@ -35,6 +36,7 @@ kiosk = ["native-engine"]
 
 [dependencies]
 krui-ui-types = { workspace = true }
+krui-assets = { workspace = true, optional = true }
 krui-charts = { workspace = true, optional = true }
 krui-core = { workspace = true, optional = true }
 krui-css-engine = { workspace = true, optional = true }
@@ -55,7 +57,6 @@ image = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { workspace = true, optional = true }
-ureq = { workspace = true, optional = true }
 
 [workspace]
 resolver = "2"
@@ -65,6 +66,7 @@ members = [
     "crates/signals",
     "crates/style",
     "crates/ui-types",
+    "crates/assets",
     "crates/ui",
     "crates/ui-macros",
     "crates/charts",
@@ -94,9 +96,10 @@ rust-version = "1.91"
 krui-signals = { path = "crates/signals" }
 krui-style = { path = "crates/style" }
 krui-ui-types = { path = "crates/ui-types" }
+krui-assets = { path = "crates/assets", default-features = false }
 krui-css-engine = { path = "crates/css-engine" }
 krui-layout = { path = "crates/layout", default-features = false }
-krui-text = { path = "crates/text" }
+krui-text = { path = "crates/text", default-features = false }
 krui-a11y = { path = "crates/a11y" }
 krui-core = { path = "crates/core", default-features = false }
 krui-renderer = { path = "crates/renderer", default-features = false }

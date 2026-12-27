@@ -1,12 +1,14 @@
 //! `<select>` option selection and `<form>` validation (`required`, `type="email|number"`),
 //! submission (`onsubmit`), and reset (`onreset`) execution.
 
-use crate::view_tree::controls::{
-    collect_radio_group_peers, CheckedCallback, ControlActivationCallbacks, StringValCallback,
+use crate::view_tree::controls::{CheckedCallback, ControlActivationCallbacks, StringValCallback};
+pub(crate) use crate::view_tree::dom::dom_store::components::select_display_label;
+use crate::view_tree::focus_transition::{transition_focus, FocusTransitionCallbacks};
+use crate::view_tree::style_bridge::content_box::sync_node_text_context;
+use crate::view_tree::style_bridge::semantic_visibility::{
+    find_enclosing_form, refresh_control_validity_if_needed, validate_control_node,
 };
-use crate::view_tree::focus_pointer::{transition_focus, FocusTransitionCallbacks};
-use crate::view_tree::node::sync_node_text_context;
-use crate::view_tree::{InputKind, NodeId, ViewTreeInner};
+use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_signals::batch;
 use krui_style::DisplayMode;
@@ -46,33 +48,67 @@ impl FormActionCallbacks {
     }
 }
 
-/// Returns the human-readable `<option>` label for the currently selected value of a `<select>` (`ComboBox`) node.
-pub(crate) fn select_display_label(inner: &ViewTreeInner, nid: NodeId) -> String {
-    let Some(node) = inner.node(nid) else {
-        return String::new();
+/// Runs enclosing `<form>`, `<details>`/`<summary>`, `[popovertarget]`, and `<a href>` actions after activation.
+pub(crate) fn invoke_post_activation_actions(
+    tree: &crate::view_tree::ViewTree,
+    node_id: NodeId,
+) -> bool {
+    let (sem_handled, sem_blur, form_act, link_act) = {
+        let mut inner = tree.inner.borrow_mut();
+        let (sem_handled, sem_blur) =
+            crate::view_tree::semantics::handle_semantic_post_click(&mut inner, node_id);
+        let max_depth = inner.dom.nodes().len();
+        let mut btn_target = None;
+        let mut href = None;
+        let mut cur = Some(node_id);
+        for _ in 0..max_depth {
+            let Some(cid) = cur else {
+                break;
+            };
+            let Some(node) = inner.node(cid) else {
+                break;
+            };
+            if node.is_disabled() {
+                btn_target = None;
+                href = None;
+                break;
+            }
+            if btn_target.is_none() && (node._tag == "button" || node.role == SemanticRole::Button)
+            {
+                btn_target = Some(cid);
+            }
+            if href.is_none() {
+                href = inner
+                    .media(cid)
+                    .and_then(|m| m.link_href.clone())
+                    .filter(|u| !u.is_empty());
+            }
+            if btn_target.is_some() && href.is_some() {
+                break;
+            }
+            cur = node.parent;
+        }
+        let form_act = btn_target
+            .map(|bid| trigger_button_form_action(&mut inner, bid))
+            .unwrap_or_default();
+        let link_act = href.map(|url| {
+            inner.dom.sparse_mut().last_activated_link = Some(url.clone());
+            (url, inner.dom.sparse().on_link_activate.clone())
+        });
+        (sem_handled, sem_blur, form_act, link_act)
     };
-    let Some(ctrl) = inner.control(nid) else {
-        return node.text.clone();
-    };
-    if ctrl.select_options.is_empty() {
-        return node.text.clone();
+    if let Some(cbs) = sem_blur {
+        cbs.invoke();
     }
-    if let Some((_, label, _)) = ctrl
-        .select_options
-        .iter()
-        .find(|(val, _, _)| *val == node.text)
-    {
-        return label.clone();
-    }
-    if let Some(idx) = ctrl.selected_option_idx {
-        if let Some((_, label, _)) = ctrl.select_options.get(idx) {
-            return label.clone();
+    let mut handled = sem_handled || form_act.handled;
+    form_act.invoke();
+    if let Some((url, maybe_cb)) = link_act {
+        handled = true;
+        if let Some(cb) = maybe_cb {
+            batch(|| cb(url));
         }
     }
-    ctrl.select_options
-        .first()
-        .map(|(_, label, _)| label.clone())
-        .unwrap_or_else(|| node.text.clone())
+    handled
 }
 
 pub(crate) fn step_select_option(
@@ -118,7 +154,7 @@ pub(crate) fn step_select_option(
         node.text = val.clone();
         node.set_text_dirty(true);
     }
-    if let Some(ed) = inner.dom.text_edit_mut(nid) {
+    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid) {
         ed.committed_value_on_focus = val.clone();
     }
     let (input_cb, change_cb) = inner.listeners(nid).map_or((None, None), |l| {
@@ -135,84 +171,6 @@ pub(crate) fn step_select_option(
         change_cb,
         ..ControlActivationCallbacks::default()
     })
-}
-
-pub(crate) fn find_enclosing_form(inner: &ViewTreeInner, mut cur_id: NodeId) -> Option<NodeId> {
-    loop {
-        let node = inner.node(cur_id)?;
-        if node.role == SemanticRole::Form {
-            return Some(cur_id);
-        }
-        cur_id = node.parent?;
-    }
-}
-
-fn is_valid_email_address(raw: &str) -> bool {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.contains(char::is_whitespace) {
-        return false;
-    }
-    let mut parts = trimmed.split('@');
-    let local = parts.next().unwrap_or("");
-    let domain = parts.next().unwrap_or("");
-    !local.is_empty() && !domain.is_empty() && parts.next().is_none()
-}
-
-pub(crate) fn validate_control_node(inner: &ViewTreeInner, nid: NodeId) -> bool {
-    let Some(node) = inner.node(nid) else {
-        return true;
-    };
-    if node.is_disabled() || node.is_anchor() {
-        return true;
-    }
-    let is_required = inner.control(nid).is_some_and(|c| c.is_required);
-    if is_required {
-        match node.role {
-            SemanticRole::Checkbox => {
-                if !node.is_checked() {
-                    return false;
-                }
-            }
-            SemanticRole::RadioButton => {
-                let any_checked = collect_radio_group_peers(inner, nid, false)
-                    .into_iter()
-                    .any(|pid| inner.node(pid).is_some_and(|p| p.is_checked()));
-                if !any_checked {
-                    return false;
-                }
-            }
-            _ => {
-                if node.text.trim().is_empty() {
-                    return false;
-                }
-            }
-        }
-    }
-    let trimmed = node.text.trim();
-    if !trimmed.is_empty() && node.role.is_single_line_input() {
-        let input_kind = inner
-            .control(nid)
-            .map(|c| c.input_kind)
-            .unwrap_or(InputKind::Text);
-        match input_kind {
-            InputKind::Email if !is_valid_email_address(trimmed) => return false,
-            InputKind::Number if !trimmed.parse::<f64>().is_ok_and(|n| n.is_finite()) => {
-                return false;
-            }
-            _ => {}
-        }
-    }
-    true
-}
-
-pub(crate) fn refresh_control_validity_if_needed(inner: &mut ViewTreeInner, nid: NodeId) {
-    if inner.node(nid).is_some_and(|n| n.is_invalid()) && validate_control_node(inner, nid) {
-        if let Some(node) = inner.node_mut(nid) {
-            node.set_invalid(false);
-            inner.mark_dirty();
-        }
-        crate::view_tree::sync::notify_selector_state_change(inner, nid);
-    }
 }
 
 pub(super) fn collect_form_controls(

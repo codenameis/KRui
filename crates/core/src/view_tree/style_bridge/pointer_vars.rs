@@ -7,30 +7,9 @@ pub(crate) use self::sync::{
     latch_pointer_down_ancestors, resolve_conic_gradient_for_node,
     resolve_radial_gradient_for_node, sync_effective_inline_style, update_hover_pointer_coords,
 };
+pub(crate) use crate::view_tree::dom::dom_store::components::PseudoKind;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_style::PaintStyle;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PseudoKind {
-    Before,
-    After,
-    Backdrop,
-}
-
-/// Sparse per-node pseudo-element, custom-tag, HTML attribute, and pointer-variable state.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct PointerAndPseudoData {
-    pub(crate) pseudo_host: Option<NodeId>,
-    pub(crate) pseudo_kind: Option<PseudoKind>,
-    pub(crate) backdrop_pseudo: Option<NodeId>,
-    pub(crate) popover_open: bool,
-    pub(crate) custom_tag: Option<String>,
-    pub(crate) author_inline_style: Option<String>,
-    pub(crate) css_vars: Vec<(String, String)>,
-    pub(crate) latched_pointer_xy: Option<(f32, f32)>,
-    pub(crate) hover_pointer_xy: Option<(f32, f32)>,
-    pub(crate) attrs: Vec<(String, String)>,
-}
 
 impl ViewTree {
     /// Stores the original lowercase/custom tag name (`HtmlTag::Custom`) for runtime CSS matching.
@@ -167,7 +146,7 @@ impl ViewTree {
             entry.pseudo_host = Some(host_id);
         }
         inner.ensure_pseudo_pointer(host_id).backdrop_pseudo = Some(backdrop_id);
-        crate::view_tree::semantics::sync_semantic_visibility(&mut inner, backdrop_id);
+        super::semantic_visibility::sync_semantic_visibility(&mut inner, backdrop_id);
         inner.mark_dirty();
     }
 

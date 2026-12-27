@@ -7,7 +7,7 @@ use super::paint::{
 };
 use super::primitives::{CanvasFillRule, PathSegment};
 use super::CanvasContext2D;
-use crate::media::ImageSource;
+use crate::image_source::ImageSource;
 use krui_style::{Color, LayoutRect};
 
 impl CanvasContext2D {

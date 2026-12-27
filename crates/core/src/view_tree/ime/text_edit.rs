@@ -1,45 +1,22 @@
 //! Focused `<input>` / `<textarea>` and selectable text editing, IME auto-commit on blur,
 //! grapheme-cluster deletion, and text selection.
 
-use crate::view_tree::form_submit::{refresh_control_validity_if_needed, select_display_label};
-use crate::view_tree::grapheme::{
-    push_undo_snapshot, sanitize_multiline_text, sanitize_single_line_text, TextEditSnapshot,
+pub(crate) use crate::view_tree::dom::dom_store::components::{
+    compose_node_display_and_ime_ranges, NodeEditBorrow,
 };
-use crate::view_tree::node::{
-    byte_to_char_idx, char_to_byte_idx, delete_active_selection_in_node,
-    snap_char_to_grapheme_boundary, sync_node_text_context, ElementNode, ImeState,
+use crate::view_tree::grapheme::{
+    char_to_byte_idx, delete_active_selection_in_node, push_undo_snapshot, sanitize_multiline_text,
+    sanitize_single_line_text, snap_char_to_grapheme_boundary, sync_node_text_context,
+};
+use crate::view_tree::style_bridge::semantic_visibility::{
+    is_node_semantically_hidden, is_node_within_active_modal, refresh_control_validity_if_needed,
 };
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_signals::batch;
-use std::collections::VecDeque;
 use std::rc::Rc;
 
 mod actions;
-
-/// Sparse text editing, selection, IME composition, undo/redo, and inner scroll state
-/// allocated only for `<input>`, `<textarea>`, and actively selected text nodes.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct TextEditData {
-    pub(crate) placeholder: String,
-    pub(crate) committed_value_on_focus: String,
-    pub(crate) cursor_char_idx: usize,
-    pub(crate) selection_anchor_char_idx: Option<usize>,
-    pub(crate) preferred_x: Option<f32>,
-    pub(crate) needs_caret_scroll: bool,
-    pub(crate) ime_state: ImeState,
-    pub(crate) undo_stack: VecDeque<TextEditSnapshot>,
-    pub(crate) redo_stack: VecDeque<TextEditSnapshot>,
-    pub(crate) scroll_x: f32,
-    pub(crate) scroll_y: f32,
-}
-
-/// Split mutable borrow bundle combining an [`ElementNode`] with its [`TextEditData`] and input listener.
-pub(crate) struct NodeEditBorrow<'a> {
-    pub(crate) node: &'a mut ElementNode,
-    pub(crate) edit: &'a mut TextEditData,
-    pub(crate) on_input: Option<Rc<dyn Fn(String)>>,
-}
 
 pub(crate) type InputCallbackPair = (Option<Rc<dyn Fn(String)>>, String);
 
@@ -115,95 +92,6 @@ pub(crate) fn auto_commit_ime_on_blur(
     Some((cb, updated_text))
 }
 
-pub(crate) struct ComposedInputDisplay {
-    pub(crate) display_string: String,
-    pub(crate) active_caret_char: usize,
-    pub(crate) preedit_range: Option<(usize, usize)>,
-    pub(crate) clause_range: Option<(usize, usize)>,
-}
-
-/// Builds the combined display string (`text` with `ime_state.preedit` spliced at `cursor_char_idx`)
-/// and returns its caret and IME preedit/clause character ranges.
-pub(crate) fn compose_node_display_and_ime_ranges(
-    inner: &ViewTreeInner,
-    node_id: NodeId,
-) -> ComposedInputDisplay {
-    let Some(node) = inner.node(node_id) else {
-        return ComposedInputDisplay {
-            display_string: String::new(),
-            active_caret_char: 0,
-            preedit_range: None,
-            clause_range: None,
-        };
-    };
-    if node.role == SemanticRole::ComboBox {
-        let label = select_display_label(inner, node_id);
-        let len = label.chars().count();
-        return ComposedInputDisplay {
-            display_string: label,
-            active_caret_char: len,
-            preedit_range: None,
-            clause_range: None,
-        };
-    }
-    let ed = inner.text_edit(node_id);
-    let raw_cur = ed.map_or(0, |e| e.cursor_char_idx);
-    let preedit = ed.map_or("", |e| e.ime_state.preedit.as_str());
-    let preedit_cursor = ed.and_then(|e| e.ime_state.preedit_cursor);
-    let base_chars = node.text.chars().count();
-    let cur_idx = snap_char_to_grapheme_boundary(&node.text, raw_cur.min(base_chars));
-    let preedit_chars = preedit.chars().count();
-
-    if node.is_secret() {
-        return ComposedInputDisplay {
-            display_string: "•".repeat(base_chars + preedit_chars),
-            active_caret_char: cur_idx + preedit_chars,
-            preedit_range: None,
-            clause_range: None,
-        };
-    }
-    if preedit.is_empty() {
-        return ComposedInputDisplay {
-            display_string: node.text.clone(),
-            active_caret_char: cur_idx,
-            preedit_range: None,
-            clause_range: None,
-        };
-    }
-    build_spliced_preedit_display(&node.text, cur_idx, preedit, preedit_chars, preedit_cursor)
-}
-
-fn build_spliced_preedit_display(
-    base_text: &str,
-    cur_idx: usize,
-    preedit: &str,
-    preedit_chars: usize,
-    preedit_cursor: Option<(usize, usize)>,
-) -> ComposedInputDisplay {
-    let byte_idx = char_to_byte_idx(base_text, cur_idx);
-    let mut combined = String::with_capacity(base_text.len() + preedit.len());
-    combined.push_str(&base_text[..byte_idx]);
-    combined.push_str(preedit);
-    combined.push_str(&base_text[byte_idx..]);
-
-    let preedit_range = Some((cur_idx, cur_idx + preedit_chars));
-    let (active_caret_char, clause_range) = match preedit_cursor {
-        Some((b_start, b_end)) => {
-            let c_start = cur_idx + byte_to_char_idx(preedit, b_start);
-            let c_end = cur_idx + byte_to_char_idx(preedit, b_end);
-            let (start, end) = (c_start.min(c_end), c_start.max(c_end));
-            (end, (start < end).then_some((start, end)))
-        }
-        None => (cur_idx + preedit_chars, None),
-    };
-    ComposedInputDisplay {
-        display_string: combined,
-        active_caret_char,
-        preedit_range,
-        clause_range,
-    }
-}
-
 impl ViewTree {
     /// Invokes `f` with mutable access to the currently focused `<input>` / `<textarea>` node and its
     /// sparse `TextEditData`, synchronizing Taffy `TextContext` when `text_dirty` is set.
@@ -219,8 +107,8 @@ impl ViewTree {
                 || n.is_disabled()
                 || !n.role.is_text_editable()
                 || n.is_visibility_hidden()
-                || crate::view_tree::semantics::is_node_semantically_hidden(&inner, nid)
-                || !crate::view_tree::semantics::is_node_within_active_modal(&inner, nid)
+                || is_node_semantically_hidden(&inner, nid)
+                || !is_node_within_active_modal(&inner, nid)
         }) {
             return None;
         }
@@ -282,10 +170,8 @@ impl ViewTree {
                 || !n.role.is_text_editable()
                 || (!allow_blurred_commit && n.is_visibility_hidden())
         }) || (!allow_blurred_commit
-            && (crate::view_tree::controls::semantics::is_node_semantically_hidden(&inner, nid)
-                || !crate::view_tree::controls::semantics::is_node_within_active_modal(
-                    &inner, nid,
-                )));
+            && (is_node_semantically_hidden(&inner, nid)
+                || !is_node_within_active_modal(&inner, nid)));
         if blocked {
             if inner.interaction.ime_target() == Some(nid) {
                 inner.interaction.set_ime_target(None);
@@ -308,7 +194,7 @@ impl ViewTree {
                     &mut inner, nid,
                 );
             } else {
-                crate::view_tree::form_submit::refresh_control_validity_if_needed(&mut inner, nid);
+                refresh_control_validity_if_needed(&mut inner, nid);
                 sync_node_text_context(&mut inner, nid);
                 inner.dirty.mark_a11y_dirty();
             }

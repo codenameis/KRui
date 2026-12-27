@@ -1,14 +1,13 @@
 //! Atlas/geometry buffer upload and per-op segment command encoding helpers.
 
-use super::pass_encode::{encode_draw_pass, premul_clear_color, resolve_aux_bg};
+use super::pass_encode::{encode_draw_pass, premul_clear_color, resolve_aux_bg, DrawPassCtx};
 use crate::gpu_context::GpuContext;
 use crate::lean_instance::FrameUniform;
 use crate::wgpu_blur_exec::encode_blur_step;
-use crate::wgpu_compositor::frame_resources::{AuxBinding, SegmentOp, WgpuFrameResources};
+use crate::wgpu_frame_resources::{AuxBinding, SegmentOp, WgpuFrameResources};
 use crate::wgpu_pipeline::{
     create_canvas_buffers, create_lean_buffer, create_sdf_buffer, FormatPipelines,
 };
-use krui_style::Color;
 use std::sync::Arc;
 
 pub(super) fn upload_atlas_and_geometry_buffers(
@@ -129,24 +128,6 @@ struct StencilOpSpec {
     sdf_inst_idx: u32,
     aux: AuxBinding,
     root_scissor: Option<[u32; 4]>,
-}
-
-pub(super) struct DrawPassCtx<'a> {
-    pub(super) pipes: &'a FormatPipelines,
-    pub(super) atlas_bg: &'a wgpu::BindGroup,
-    pub(super) view: &'a wgpu::TextureView,
-    pub(super) load_clear: Option<Color>,
-    pub(super) target_is_srgb: bool,
-    pub(super) vp_size: (u32, u32),
-    pub(super) pass_scissor: Option<[u32; 4]>,
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct PassBufferSizes {
-    pub(super) lean_bytes: u64,
-    pub(super) sdf_bytes: u64,
-    pub(super) v_bytes: u64,
-    pub(super) i_bytes: u64,
 }
 
 pub(super) fn encode_segment_op(

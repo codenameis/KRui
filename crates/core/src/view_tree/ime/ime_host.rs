@@ -1,7 +1,7 @@
 //! Platform-neutral IME abstraction (`EditingState`, `ImeEvent`, `InputKind`, `EditorActionKind`, `TextInputHost`)
 //! and UTF-8 <-> UTF-16 byte/code-unit range conversion for Android (`InputConnection`) and iOS (`UITextInput`).
 
-use crate::view_tree::node::{
+use crate::view_tree::grapheme::{
     byte_to_char_idx, char_to_byte_idx, next_grapheme_char_idx, prev_grapheme_char_idx,
     snap_char_to_grapheme_boundary,
 };

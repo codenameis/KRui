@@ -1,17 +1,17 @@
 //! Keyboard focus navigation (`Tab`/`Shift+Tab`), keydown, activation, Enter/Space, and routed key dispatch.
 
 use crate::view_tree::controls::activate_control_node;
-use crate::view_tree::events::BlurChangeCallback;
-use crate::view_tree::focus_pointer::{
-    collect_enabled_focusable_order, transition_focus_with_origin,
+use crate::view_tree::focus_transition::{
+    collect_enabled_focusable_order, transition_focus_with_origin, BlurChangeCallback,
 };
+use crate::view_tree::form_submit::invoke_post_activation_actions;
 use crate::view_tree::form_submit::try_submit_enclosing_form;
 use crate::view_tree::key_routing::{
     key_name_for_keydown, route_key_with_repeat, scope_prevent_default_key, FocusState, KeyAction,
     KeyInfo, Mods,
 };
-use crate::view_tree::media_nodes::invoke_post_activation_actions;
-use crate::view_tree::node::{sync_node_text_context, FocusOrigin};
+use crate::view_tree::node::FocusOrigin;
+use crate::view_tree::style_bridge::content_box::sync_node_text_context;
 use crate::view_tree::text_edit::insert_clean_str_at_cursor;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
@@ -268,14 +268,19 @@ fn prepare_enter_action(inner: &mut ViewTreeInner) -> EnterActionPrep {
     }
     let is_inp = role.is_single_line_input() && !is_disabled;
     let cb = if is_inp {
-        let changed = inner.dom.text_edit_mut(id).is_some_and(|ed| {
-            if cur_text != ed.committed_value_on_focus {
-                ed.committed_value_on_focus = cur_text.clone();
-                true
-            } else {
-                false
-            }
-        });
+        let changed = inner
+            .dom
+            .sparse_mut()
+            .text_edits
+            .get_mut(&id)
+            .is_some_and(|ed| {
+                if cur_text != ed.committed_value_on_focus {
+                    ed.committed_value_on_focus = cur_text.clone();
+                    true
+                } else {
+                    false
+                }
+            });
         if changed {
             inner
                 .listeners(id)

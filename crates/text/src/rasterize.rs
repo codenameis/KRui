@@ -138,13 +138,21 @@ pub(crate) enum GlyphOutputMode {
     Deferred,
 }
 
+pub(crate) struct CosmicShapeRuns {
+    pub(crate) out: ShapedRunsOutput,
+    pub(crate) strut_meta: CachedFaceMeta,
+    pub(crate) line_meta: CachedFaceMeta,
+    pub(crate) glyph_count: usize,
+    pub(crate) had_no_runs: bool,
+}
+
 pub(crate) fn shape_cosmic_runs_inner(
     ctx: &mut FontContext,
     input: PreparedShapingInput<'_>,
     cfg: LineLayoutConfig,
     scale: f32,
     mode: GlyphOutputMode,
-) -> (ShapedRunsOutput, CachedFaceMeta, CachedFaceMeta, usize) {
+) -> CosmicShapeRuns {
     let (spans, sanitized_text, char_count) = (input.spans, input.text, input.char_count);
     let mut out = ShapedRunsOutput {
         char_x_offsets: vec![0.0; char_count + 1],
@@ -221,7 +229,13 @@ pub(crate) fn shape_cosmic_runs_inner(
         &mut out,
     );
     ctx.maybe_reset_swash_cache();
-    (out, strut_meta, merged_line_meta, glyph_count)
+    CosmicShapeRuns {
+        out,
+        strut_meta,
+        line_meta: merged_line_meta,
+        glyph_count,
+        had_no_runs: runs_count == 0,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -394,8 +408,13 @@ pub(crate) fn build_shaped_layout_with_meta(
         byte_to_char: &byte_to_char,
         char_count,
     };
-    let (mut runs_out, strut_meta, line_meta, glyph_count) =
-        shape_cosmic_runs_inner(ctx, input, cfg, scale, mode);
+    let CosmicShapeRuns {
+        out: mut runs_out,
+        strut_meta,
+        line_meta,
+        glyph_count,
+        had_no_runs,
+    } = shape_cosmic_runs_inner(ctx, input, cfg, scale, mode);
     let base_fam = spans
         .first()
         .map_or(FontFamilyStack::FluentUI, |s| s.font_family);
@@ -406,10 +425,7 @@ pub(crate) fn build_shaped_layout_with_meta(
             .take(l.end_char.saturating_sub(l.start_char))
             .any(|c| !c.is_whitespace())
     });
-    if glyph_count == 0
-        && (runs_out.lines.is_empty() || kept_non_ws)
-        && !sanitized_text.trim().is_empty()
-    {
+    if glyph_count == 0 && (had_no_runs || kept_non_ws) && !sanitized_text.trim().is_empty() {
         let fallback_lh = crate::cache::sanitize_line_height(cfg.line_height, cfg.font_size)
             .resolve_px(cfg.font_size, cfg.font_size * 1.2);
         populate_fallback_glyphs(
@@ -443,7 +459,7 @@ pub(crate) fn build_shaped_layout_with_meta(
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "system-fonts"))]
 mod tests {
     use crate::TextEngine;
     use krui_style::TextStyle;

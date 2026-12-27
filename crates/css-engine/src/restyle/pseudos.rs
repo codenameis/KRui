@@ -2,11 +2,11 @@ use super::damage::{classify_damage, compute_style_key_hashed, EMPTY_RULES_INLIN
 use super::sharing::StyleSharingCache;
 use super::RestyleStore;
 use crate::atoms::AtomPool;
-use crate::computed_style::{pseudo_idx, ComputedInherited, ComputedNodeStyle};
+use crate::computed_style::{ComputedInherited, ComputedNodeStyle};
 use crate::dom::{DomArena, DomSlot};
 use crate::rule_index::RuleIndex;
 use crate::selector_match::MatchCache;
-use crate::{DeviceConfig, PseudoElementKind, RestyleReport, StyleDamage};
+use crate::{DeviceConfig, RestyleReport, StyleDamage};
 use krui_style::DisplayMode;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -173,24 +173,4 @@ pub(super) fn node_has_element_children(dom: &DomArena, idx: usize) -> bool {
         child = slot.next_sibling();
     }
     false
-}
-
-pub(crate) fn sync_pseudo_paint_fields(
-    pseudos: &[Option<Rc<ComputedNodeStyle>>; 5],
-    base: &mut ComputedNodeStyle,
-) {
-    if let Some(ref sel) = pseudos[pseudo_idx(PseudoElementKind::Selection)] {
-        if sel.paint.background_color.a > 0 {
-            base.paint.selection_background = Some(sel.paint.background_color);
-        }
-        if sel.inherited.color.is_some() {
-            base.paint.selection_color = Some(sel.paint.text_color);
-        }
-    }
-    if let Some(ref ph) = pseudos[pseudo_idx(PseudoElementKind::Placeholder)] {
-        if ph.inherited.color.is_some() {
-            base.paint.placeholder_color = Some(ph.paint.text_color);
-        }
-        base.paint.placeholder_opacity = ph.paint.opacity;
-    }
 }

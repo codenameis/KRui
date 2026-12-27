@@ -3,8 +3,9 @@ use super::{
     next_grapheme_char_idx, prev_grapheme_char_idx, resolve_host_input_node_id, EditingState,
     EditorActionKind, ImeEvent, InputKind, TextInputHost,
 };
-use crate::view_tree::grapheme::push_undo_snapshot;
-use crate::view_tree::node::{byte_to_char_idx, char_to_byte_idx, snap_char_to_grapheme_boundary};
+use crate::view_tree::grapheme::{
+    byte_to_char_idx, char_to_byte_idx, push_undo_snapshot, snap_char_to_grapheme_boundary,
+};
 use crate::view_tree::ViewTree;
 use krui_a11y::SemanticRole;
 use krui_signals::batch;

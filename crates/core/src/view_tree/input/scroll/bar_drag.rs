@@ -4,11 +4,10 @@ use super::{
     compute_scrollbar_geometry, compute_textarea_max_scroll_y, ScrollCallback,
     KEYBOARD_SCROLL_LINE_STEP_PX, KEYBOARD_SCROLL_PAGE_FRACTION,
 };
-use crate::view_tree::hit_test::{
-    effective_node_world_matrix_and_rect, hit_test_any_node, hit_test_scrollable_node,
-};
+use crate::view_tree::hit_test::{hit_test_any_node, hit_test_scrollable_node};
 use crate::view_tree::node::ClickTarget;
 use crate::view_tree::select_popup::try_handle_select_popup_scroll;
+use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_rect;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_signals::batch;

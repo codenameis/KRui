@@ -9,7 +9,7 @@ use self::reproject::{shift_paint_slots, shift_scroll_slots};
 use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::clip_shape::{ClipState, LocalClipLayer};
 use crate::view_tree::paint_scene::damage_tracker::bounds_of_primitives_px;
-use crate::view_tree::paint_scene::stacking_env::StackEnv;
+use crate::view_tree::style_bridge::stacking_env::StackEnv;
 use crate::view_tree::NodeId;
 use krui_layout::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect, ScrollbarWidth};
@@ -300,7 +300,7 @@ impl PaintSlotTable {
             height: vp.1 as f32,
         };
         let rect = next_clip.rect.unwrap_or(vp_rect);
-        let cl = crate::view_tree::paint::intersect_rects(rect, vp_rect);
+        let cl = crate::view_tree::clip_shape::intersect_rects(rect, vp_rect);
         let x0 = ((cl.x * s).round().max(0.0) as u32).min(phys_w);
         let y0 = ((cl.y * s).round().max(0.0) as u32).min(phys_h);
         let x1 = (((cl.x + cl.width) * s).round().max(0.0) as u32).min(phys_w);

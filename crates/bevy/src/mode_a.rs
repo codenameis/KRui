@@ -3,8 +3,7 @@
 
 use crate::ecs_sync::{EcsSyncBridge, ReactiveEcsInspector};
 use krui_core::{ExternalTextureId, NodeId, ViewTree};
-use krui_engine_host::{RawWgpuTargets, RawWgpuViewport, RawWgpuViewportConfig};
-use krui_renderer::GpuContext;
+use krui_engine_host::{GpuContext, RawWgpuTargets, RawWgpuViewport, RawWgpuViewportConfig};
 use std::sync::Arc;
 
 /// Configuration for [`BevyEditorViewportHost`].
@@ -67,9 +66,7 @@ impl BevyEditorViewportHost {
     /// Registers an external Bevy `RenderTarget` `wgpu::TextureView` directly on this viewport's
     /// [`ExternalTextureId`] slot without copying pixels.
     pub fn register_bevy_render_target(&self, view: &wgpu::TextureView) {
-        self.viewport
-            .gpu_context()
-            .register_external_texture(self.viewport.texture_id(), view);
+        self.viewport.register_external_texture(view);
     }
 
     /// Returns mutable access to the underlying [`RawWgpuViewport`].

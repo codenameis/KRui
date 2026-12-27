@@ -32,6 +32,7 @@ mod engine;
 mod layer_prelude;
 #[cfg(feature = "taffy")]
 mod layout_to_taffy;
+mod logical_props;
 mod media_query;
 mod prop_layout;
 mod prop_paint;
@@ -49,7 +50,9 @@ mod taffy_host;
 pub use engine::CssEngine;
 pub use layer_prelude::build_effective_layer_prelude;
 #[cfg(feature = "taffy")]
-pub use taffy_host::{run_taffy_layout, run_taffy_layout_standalone, TaffyLayoutHost};
+pub use taffy_adapter::run_taffy_layout;
+#[cfg(feature = "taffy")]
+pub use taffy_host::{run_taffy_layout_standalone, TaffyLayoutHost};
 
 use krui_style::{
     ColorScheme, ContainIntrinsicSize, ContentVisibility, DisplayMode, Edges, ObjectFit,

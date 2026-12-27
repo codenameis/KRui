@@ -1,7 +1,6 @@
 //! Viewport/media sync, quarantine, restyle execution, style queries, and layout dispatch.
 
 use super::CssEngine;
-#[cfg(any(feature = "taffy", test))]
 use crate::computed_style::ComputedNodeStyle;
 use crate::prop_paint::keyframes::{compile_keyframes_def, KeyframeCompileCtx};
 use crate::{BoxMeta, CssDiagnostic, CssNodeId, CssPerfCounters, PointerKind, RestyleReport};
@@ -255,21 +254,12 @@ impl CssEngine {
 
     #[must_use]
     pub fn container_type_axes(&self, node: CssNodeId) -> (bool, bool) {
-        let Some(idx) = self.dom.resolve_live(node) else {
-            return (false, false);
-        };
-        let Some(comp) = self
-            .restyle
-            .computed
-            .get(idx as usize)
-            .and_then(|o| o.as_ref())
-        else {
+        let Some(comp) = self.computed_style_borrowed(node) else {
             return (false, false);
         };
         (comp.container.inline_size, comp.container.block_size)
     }
 
-    #[cfg(any(feature = "taffy", test))]
     #[must_use]
     pub(crate) fn computed_style_borrowed(&self, node: CssNodeId) -> Option<&ComputedNodeStyle> {
         let idx = self.dom.resolve_live(node)?;
@@ -334,22 +324,5 @@ impl CssEngine {
 
     pub fn reset_perf_counters(&mut self) {
         self.restyle.counters.set(CssPerfCounters::default());
-    }
-
-    #[cfg(feature = "taffy")]
-    pub fn run_taffy_layout<H: crate::TaffyLayoutHost>(
-        &self,
-        host: &mut H,
-        root: taffy::NodeId,
-        available_space: taffy::Size<taffy::AvailableSpace>,
-        use_rounding: bool,
-    ) {
-        crate::taffy_adapter::run_engine_taffy_layout(
-            self,
-            host,
-            root,
-            available_space,
-            use_rounding,
-        );
     }
 }

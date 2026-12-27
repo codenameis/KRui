@@ -2,8 +2,6 @@
 
 use super::content_visibility::read_content_box_size;
 use super::restyle_sync::flush_pending_restyle;
-#[cfg(not(target_arch = "wasm32"))]
-use super::viewport_quarantine_geom::FALSE_TOKENS;
 use super::viewport_quarantine_geom::{
     collect_container_items, collect_eligible_scroll_containers, collect_protected_ancestors,
     container_view_matches, container_view_snapshot, item_subtree_quarantinable, rects_close,
@@ -51,7 +49,7 @@ pub(crate) struct AutoQuarantineState {
 impl Default for AutoQuarantineState {
     fn default() -> Self {
         Self {
-            enabled: env_quarantine_default(),
+            enabled: true,
             entries: HashMap::new(),
             cached_containers: Vec::new(),
             last_scrolls: HashMap::new(),
@@ -92,20 +90,6 @@ impl AutoQuarantineState {
         self.last_container_views.clear();
         self.needs_rescan = true;
     }
-}
-
-fn env_quarantine_default() -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Ok(raw) = std::env::var("KRUI_AUTO_QUARANTINE") {
-        let trimmed = raw.trim();
-        if FALSE_TOKENS
-            .iter()
-            .any(|tok| trimmed.eq_ignore_ascii_case(tok))
-        {
-            return false;
-        }
-    }
-    true
 }
 
 pub(crate) fn set_auto_quarantine_enabled(inner: &mut ViewTreeInner, enabled: bool) {
@@ -333,7 +317,7 @@ fn plan_quarantine_deltas(
                     scrolled.width,
                     scrolled.height,
                 );
-            let screen_rect = crate::view_tree::hit_test::transform_rect_aabb(item_aff, scrolled);
+            let screen_rect = super::clip_shape::transform_rect_aabb(item_aff, scrolled);
             let want_sleep = !view.has_3d
                 && !item_has_3d
                 && !protected.contains(&item_id)
@@ -369,7 +353,7 @@ fn apply_quarantine_deltas(
     let need_relayout = outcome.need_relayout || inner.layout_engine.needs_layout(vw, vh);
     if !need_relayout && !to_wake.is_empty() {
         for root_id in inner.dom.roots().to_vec() {
-            crate::view_tree::hit_test::update_world_rects_recursive(inner, root_id, 0.0, 0.0);
+            super::world_rects::update_world_rects_recursive(inner, root_id, 0.0, 0.0);
         }
     }
     need_relayout

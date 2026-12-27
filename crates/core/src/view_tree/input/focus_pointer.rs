@@ -5,22 +5,21 @@ pub(crate) use self::press::set_focus_to_node_inner;
 use crate::view_tree::controls::{
     apply_slider_pointer_at, resolve_label_target_node, ControlActivationCallbacks,
 };
-use crate::view_tree::events::apply_click_caret_and_selection_opts;
-pub(crate) use crate::view_tree::focus_transition::{
-    apply_disabled_state_change, collect_enabled_focusable_order, transition_focus,
-    transition_focus_with_origin, FocusTransitionCallbacks,
-};
-use crate::view_tree::hit_test::{effective_node_world_matrix_and_rect, hit_test_interactive_node};
+use crate::view_tree::focus_transition::{transition_focus_with_origin, FocusTransitionCallbacks};
+use crate::view_tree::hit_test::hit_test_interactive_node;
 use crate::view_tree::key_routing::Mods;
 use crate::view_tree::node::{is_node_text_selectable, FocusOrigin};
-use crate::view_tree::pointer_capture::SelectionGranularity;
 use crate::view_tree::pointer_events::{
     build_pointer_event_for_node, PointerButton, PointerEvent, PointerEventMeta,
 };
 use crate::view_tree::select_popup::{
     close_select_popup, commit_select_option_index, hit_select_popup_row,
 };
-use crate::view_tree::text_selection_granularity::{ClickSelectionBehavior, ClickSelectionRequest};
+use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_rect;
+use crate::view_tree::text_selection_granularity::{
+    apply_click_selection_from_local_coords, ClickSelectionBehavior, ClickSelectionRequest,
+    SelectionGranularity,
+};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_style::UserSelect;
@@ -282,7 +281,7 @@ fn apply_hit_local_pointer_down(
         inner.interaction.set_selecting_node(Some(nid));
         return act;
     }
-    apply_click_caret_and_selection_opts(
+    apply_click_selection_from_local_coords(
         inner,
         nid,
         ClickSelectionRequest {
@@ -293,5 +292,28 @@ fn apply_hit_local_pointer_down(
             click_count: ctx.click_count,
         },
     );
+    None
+}
+
+/// Returns `true` when the hovered node or any ancestor carries a tooltip `title="..."`.
+pub(crate) fn has_active_hover_tooltip_target(inner: &ViewTreeInner) -> bool {
+    !inner.interaction.has_select_popup()
+        && inner.interaction.pressed_node().is_none()
+        && find_hovered_title_anchor(inner).is_some()
+}
+
+pub(crate) fn find_hovered_title_anchor(inner: &ViewTreeInner) -> Option<(NodeId, String)> {
+    let mut cur = inner.interaction.hovered_node();
+    while let Some(nid) = cur {
+        if let Some(title) = inner
+            .control(nid)
+            .and_then(|c| c.title.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some((nid, title.to_string()));
+        }
+        cur = inner.node(nid).and_then(|n| n.parent);
+    }
     None
 }

@@ -4,8 +4,8 @@ mod fused_present;
 
 use crate::blur_pass::OffscreenLayerTarget;
 use crate::gpu_context::{resolve_gpu_power_preference, GpuContext};
-use crate::wgpu_compositor::WgpuFrameResources;
 use crate::wgpu_damage::{plan_damage_render, DamagePlan};
+use crate::wgpu_frame_resources::WgpuFrameResources;
 use crate::wgpu_pipeline::create_sampleable_target;
 use krui_core::{
     ExternalTextureId, FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint,

@@ -8,7 +8,7 @@ pub(super) fn reset_border_or_outline_initial(prop: &str, style: &mut ComputedNo
     if reset_border_radius_or_outline_initial(prop, style, rtl) {
         return true;
     }
-    let prop = crate::cascade::reverts::canonical_physical_prop(prop, rtl).unwrap_or(prop);
+    let prop = crate::logical_props::canonical_physical_prop(prop, rtl).unwrap_or(prop);
     match prop {
         "border" => {
             style.layout.border_width = 0.0;
@@ -79,12 +79,12 @@ fn reset_border_radius_or_outline_initial(
         | "border-start-end-radius"
         | "border-end-end-radius"
         | "border-end-start-radius" => {
-            if let Some(idx) = crate::prop_paint::borders::logical_corner_index(prop, rtl) {
+            if let Some(idx) = crate::logical_props::logical_corner_index(prop, rtl) {
                 reset_corner_radius(idx, style);
             }
         }
         "outline" => {
-            style.outline_meta = crate::prop_paint::borders::OutlineMeta::default();
+            style.outline_meta = crate::computed_style::OutlineMeta::default();
             style.paint.outline_width = 0.0;
             style.paint.outline_offset = 0.0;
             style.paint.outline_color = Color::TRANSPARENT;
@@ -94,7 +94,7 @@ fn reset_border_radius_or_outline_initial(
             style.paint.outline_width = style.outline_meta.effective_width();
         }
         "outline-style" => {
-            style.outline_meta.style = crate::prop_paint::borders::OutlineLineMode::None;
+            style.outline_meta.style = crate::computed_style::OutlineLineMode::None;
             style.paint.outline_width = style.outline_meta.effective_width();
         }
         "outline-color" => style.paint.outline_color = Color::TRANSPARENT,

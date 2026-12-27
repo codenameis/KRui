@@ -2,7 +2,9 @@
 
 use crate::view_tree::keyframes_driver::resync_all_keyframes;
 use crate::view_tree::layout_modes::sync_node_layout_mode_if_changed;
-use crate::view_tree::semantics::sync_semantic_visibility;
+use crate::view_tree::style_bridge::semantic_visibility::{
+    set_effective_taffy_layout, sync_semantic_visibility,
+};
 use crate::view_tree::transitions_layout::{
     apply_effective_node_layout_to_taffy, commit_node_layout_transition,
 };
@@ -173,7 +175,7 @@ pub(super) fn commit_relayout_damage(
             inner.layout_engine.mark_dirty(tn);
         } else if let Some(eff_layout) = inner.node(vid).map(|n| n.style.layout) {
             if eff_layout != prev_layout {
-                crate::view_tree::semantics::set_effective_taffy_layout(inner, vid, tn, eff_layout);
+                set_effective_taffy_layout(inner, vid, tn, eff_layout);
                 inner.layout_engine.mark_dirty(tn);
             }
         }
@@ -192,4 +194,104 @@ pub(super) fn sync_keyframes_and_fonts(inner: &mut ViewTreeInner) {
         dom.invalidate_all_text_caches(|tn| layout_engine.mark_dirty(tn));
         inner.mark_dirty();
     }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum RestyleKind {
+    Initial,
+    Incremental {
+        dmg: krui_css_engine::StyleDamage,
+        content_or_pseudo_changed: bool,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PrevNodePaintFlags(u8);
+
+impl PrevNodePaintFlags {
+    pub(super) const EMPTY: Self = Self(0);
+    const PARENT_IS_FG: u8 = 1 << 0;
+    const CREATED_SC: u8 = 1 << 1;
+    const HAD_GROUP_OPACITY: u8 = 1 << 2;
+
+    #[inline]
+    pub(super) const fn with_parent_fg(self, on: bool) -> Self {
+        Self(if on {
+            self.0 | Self::PARENT_IS_FG
+        } else {
+            self.0
+        })
+    }
+
+    #[inline]
+    pub(super) const fn with_created_sc(self, on: bool) -> Self {
+        Self(if on {
+            self.0 | Self::CREATED_SC
+        } else {
+            self.0
+        })
+    }
+
+    #[inline]
+    pub(super) const fn with_group_opacity(self, on: bool) -> Self {
+        Self(if on {
+            self.0 | Self::HAD_GROUP_OPACITY
+        } else {
+            self.0
+        })
+    }
+
+    #[inline]
+    const fn parent_is_fg(self) -> bool {
+        (self.0 & Self::PARENT_IS_FG) != 0
+    }
+
+    #[inline]
+    const fn created_sc(self) -> bool {
+        (self.0 & Self::CREATED_SC) != 0
+    }
+
+    #[inline]
+    const fn had_group_opacity(self) -> bool {
+        (self.0 & Self::HAD_GROUP_OPACITY) != 0
+    }
+}
+
+pub(super) fn finalize_stylo_node_dirty(
+    inner: &mut ViewTreeInner,
+    vid: NodeId,
+    restyle: RestyleKind,
+    prev_state: PrevNodePaintFlags,
+) {
+    let next_sc = crate::view_tree::style_bridge::stacking_env::node_creates_sc(
+        inner,
+        vid,
+        prev_state.parent_is_fg(),
+    )
+    .unwrap_or(false);
+    let next_group_op = inner
+        .node(vid)
+        .is_some_and(|n| n.style.paint.opacity < 0.999);
+    let paint_only_eligible = matches!(
+        restyle,
+        RestyleKind::Incremental {
+            dmg: krui_css_engine::StyleDamage::Repaint,
+            content_or_pseudo_changed: false,
+        }
+    );
+    if paint_only_eligible
+        && prev_state.created_sc() == next_sc
+        && prev_state.had_group_opacity() == next_group_op
+        && !inner.style.has_keyframe_node(vid)
+    {
+        inner.mark_node_paint_only_dirty(vid);
+    } else {
+        inner.mark_node_structure_dirty(vid);
+    }
+}
+
+pub(super) fn paint_needs_unbounded_upward(paint: &krui_style::PaintStyle) -> bool {
+    paint.has_non_identity_transform()
+        || paint.standalone_transform.perspective_px.is_some()
+        || paint.standalone_transform.preserve_3d
 }

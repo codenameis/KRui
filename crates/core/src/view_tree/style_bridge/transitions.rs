@@ -2,11 +2,9 @@
 //! `color`, `border-*`, `box-shadow`, `backdrop-filter`, `outline*`, gradients) plus unified
 //! W3C per-property slot reversing and delay/wake timing inside `ViewTree`.
 
-mod channels;
-mod timing;
-
-use self::channels::{sync_paint_slot, TransitionChannelValue};
-pub(crate) use self::timing::SlotTiming;
+pub(crate) use crate::view_tree::dom::transition_slots::{
+    sync_paint_slot, ActivePaintTransition, RunningPaintSlot, SlotTiming,
+};
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_style::{CompiledStyle, PaintStyle, TransitionClause, TransitionMask};
 use std::rc::Rc;
@@ -25,43 +23,6 @@ const PAINT_BITS: [u16; 12] = [
     TransitionMask::RADIAL_GRADIENT,
     TransitionMask::FILTER,
 ];
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct RunningPaintSlot {
-    pub(crate) bit: u16,
-    pub(crate) from: TransitionChannelValue,
-    pub(crate) to: TransitionChannelValue,
-    pub(crate) reversing_adjusted_start: TransitionChannelValue,
-    pub(crate) timing: SlotTiming,
-}
-
-impl RunningPaintSlot {
-    pub(crate) fn from_paint(
-        bit: u16,
-        from: &PaintStyle,
-        to: &PaintStyle,
-        reversing_adjusted_start: &PaintStyle,
-        timing: SlotTiming,
-    ) -> Self {
-        Self {
-            bit,
-            from: TransitionChannelValue::extract(from, bit),
-            to: TransitionChannelValue::extract(to, bit),
-            reversing_adjusted_start: TransitionChannelValue::extract(
-                reversing_adjusted_start,
-                bit,
-            ),
-            timing,
-        }
-    }
-}
-
-/// Active per-node compositor paint transition slots.
-#[derive(Clone, Debug)]
-pub(crate) struct ActivePaintTransition {
-    pub(crate) latest_target: PaintStyle,
-    pub(crate) slots: Vec<RunningPaintSlot>,
-}
 
 impl ActivePaintTransition {
     pub(crate) fn sample_paint(&self, box_size: (f32, f32)) -> PaintStyle {
@@ -197,12 +158,12 @@ impl ViewTreeInner {
         sync_target_map: bool,
     ) -> PaintStyle {
         if self.style.animations_paused() {
-            self.dom.remove_last_target_style(id);
-            self.dom.remove_active_paint_transition(id);
+            self.dom.sparse_mut().last_target_styles.remove(&id);
+            self.dom.sparse_mut().active_transitions.remove(&id);
             return raw_paint;
         }
         if !raw_paint.transition.is_active() {
-            self.dom.remove_active_paint_transition(id);
+            self.dom.sparse_mut().active_transitions.remove(&id);
             if sync_target_map {
                 self.dom.sync_last_target_style(id);
             }
@@ -231,13 +192,15 @@ impl ViewTreeInner {
             self.update_last_target_paint_entry(id, raw_paint);
         }
         let clauses = raw_paint.transition.collect_clauses();
-        let mut active =
-            self.dom
-                .take_active_paint_transition(id)
-                .unwrap_or(ActivePaintTransition {
-                    latest_target: raw_paint,
-                    slots: Vec::new(),
-                });
+        let mut active = self
+            .dom
+            .sparse_mut()
+            .active_transitions
+            .remove(&id)
+            .unwrap_or(ActivePaintTransition {
+                latest_target: raw_paint,
+                slots: Vec::new(),
+            });
         let box_size = self
             .dom
             .node(id)
@@ -258,7 +221,7 @@ impl ViewTreeInner {
             return raw_paint;
         }
         let sampled = active.sample_paint(box_size);
-        self.dom.set_active_paint_transition(id, active);
+        self.dom.sparse_mut().active_transitions.insert(id, active);
         sampled
     }
 
@@ -274,7 +237,7 @@ impl ViewTreeInner {
         }) else {
             return;
         };
-        self.dom.set_last_target_style(id, next_rc);
+        self.dom.sparse_mut().last_target_styles.insert(id, next_rc);
     }
 }
 
@@ -295,7 +258,7 @@ impl ViewTree {
         }
         let mut finished = Vec::new();
         let mut progressed_nodes = Vec::new();
-        for (&id, tr) in inner.dom.active_paint_transitions_iter_mut() {
+        for (&id, tr) in inner.dom.sparse_mut().active_transitions.iter_mut() {
             let mut node_progressed = false;
             for slot in &mut tr.slots {
                 let was_delay = slot.timing.is_in_delay();
@@ -314,7 +277,7 @@ impl ViewTree {
             }
         }
         for id in finished {
-            inner.dom.remove_active_paint_transition(id);
+            inner.dom.sparse_mut().active_transitions.remove(&id);
         }
         for id in progressed_nodes {
             mark_progressed_transition_node(&mut inner, id);
@@ -419,13 +382,11 @@ fn mark_progressed_transition_node(inner: &mut ViewTreeInner, nid: NodeId) {
         if let Some(node) = inner.node(nid).filter(|n| n.alive() && !n.is_anchor()) {
             let eff = inner.active_transition_paint(nid, node.style.paint);
             let role = if node.parent.is_none() {
-                crate::view_tree::stacking::StackingNodeRole::RootOrTopLayer
+                super::stacking_env::StackingNodeRole::RootOrTopLayer
             } else {
-                crate::view_tree::stacking::StackingNodeRole::for_child(
-                    slot.env.parent_is_flex_or_grid,
-                )
+                super::stacking_env::StackingNodeRole::for_child(slot.env.parent_is_flex_or_grid)
             };
-            let now_sc = crate::view_tree::stacking::creates_stacking_context(node, &eff, role);
+            let now_sc = super::stacking_env::creates_stacking_context(node, &eff, role);
             let prev_group_op = slot.mode.self_only() && slot.base_opacity < 0.999;
             let next_group_op =
                 slot.mode.self_only() && (slot.env.opacity * eff.opacity).clamp(0.0, 1.0) < 0.999;

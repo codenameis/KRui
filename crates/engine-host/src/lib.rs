@@ -21,9 +21,10 @@ pub use raw_wgpu::{RawWgpuTargets, RawWgpuViewport, RawWgpuViewportConfig};
 
 use krui_core::{
     DynamicSlotBuffer, DynamicSlotOverride, ExternalTextureId, FrameRenderStats, GpuResourceLimits,
-    PaintScene, PaintScenePool, ViewTree,
+    Mods, PaintScene, PaintScenePool, PointerButton, ViewTree,
 };
-use krui_renderer::{GpuContext, WgpuRenderer};
+pub use krui_renderer::GpuContext;
+use krui_renderer::WgpuRenderer;
 use krui_signals::{init_async_runtime_mode, AsyncRuntimeMode, FrameClock};
 use krui_style::{
     Color, ColorDepthBits, DamageTrackingMode, DisplayShape, DynamicSlotId, RootProfileAttrs,
@@ -210,6 +211,30 @@ impl EngineUiHost {
         };
         let released = self.tree.dispatch_pointer_up();
         moved || released
+    }
+
+    /// Injects a pointer button press/release event with modifier state from the engine input loop.
+    pub fn inject_pointer_button(
+        &mut self,
+        pos: (f32, f32),
+        button: PointerButton,
+        pressed: bool,
+        mods: Mods,
+        timestamp_ms: u64,
+    ) -> bool {
+        if !pos.0.is_finite() || !pos.1.is_finite() {
+            return false;
+        }
+        self.tree
+            .dispatch_pointer_button(pos, button, pressed, mods, timestamp_ms)
+    }
+
+    /// Injects a mouse wheel scroll event from the engine input loop.
+    pub fn inject_mouse_wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, mods: Mods) -> bool {
+        if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() {
+            return false;
+        }
+        self.tree.dispatch_wheel(x, y, dx, dy, mods)
     }
 
     /// Maps a [`DynamicSlotId`] to a primitive index in the assembled scene.

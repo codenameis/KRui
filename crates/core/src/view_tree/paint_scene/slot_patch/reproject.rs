@@ -7,8 +7,10 @@ use crate::view_tree::paint::{
     prepare_node_paint_frame, NodePaintFrame,
 };
 use crate::view_tree::paint_scene::damage_tracker::bounds_of_primitives_px;
-use crate::view_tree::paint_scene::paint_3d::{compute_node_3d_mat, planar_has_perspective};
-use crate::view_tree::paint_scene::stacking_env::{creates_stacking_context, StackingNodeRole};
+use crate::view_tree::style_bridge::perspective_geom::{
+    compute_node_3d_mat, planar_has_perspective,
+};
+use crate::view_tree::style_bridge::stacking_env::{creates_stacking_context, StackingNodeRole};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::{Affine2, DamageRect};
 use std::collections::HashMap;

@@ -1,6 +1,6 @@
 //! Rounded-corner clip intersection checks for Wgpu canvas mesh layers.
 
-use crate::wgpu_compositor::frame_resources::RecordEnv;
+use crate::wgpu_frame_resources::RecordEnv;
 use krui_layout::LayoutRect;
 
 struct RoundedCornerClipSpec {
@@ -12,7 +12,7 @@ struct RoundedCornerClipSpec {
 }
 
 pub(super) fn canvas_needs_rounded_layer(
-    verts: &[crate::tessellate::GpuVertex],
+    verts: &[crate::tessellate_vertex::GpuVertex],
     indices: &[u32],
     clip: Option<LayoutRect>,
     (clip_radius, clip_radii): (f32, [f32; 4]),
@@ -41,7 +41,7 @@ pub(super) fn canvas_needs_rounded_layer(
 }
 
 fn verts_touch_rounded_corners(
-    verts: &[crate::tessellate::GpuVertex],
+    verts: &[crate::tessellate_vertex::GpuVertex],
     indices: &[u32],
     spec: RoundedCornerClipSpec,
 ) -> bool {

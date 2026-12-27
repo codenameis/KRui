@@ -2,13 +2,12 @@
 
 mod store;
 pub(crate) use self::store::{
-    dec_stacking_counters_before_unmount, finish_subtree_capture, node_creates_sc,
-    node_is_cache_hostile, record_node_slot_if_active, subtree_culled_by_viewport,
-    sync_node_stacking_counters_inner, try_replay_cached_subtree, CaptureEntryKind, NodeSlotSpan,
+    finish_subtree_capture, node_is_cache_hostile, record_node_slot_if_active,
+    subtree_culled_by_viewport, try_replay_cached_subtree, CaptureEntryKind, NodeSlotSpan,
     SubtreeCaptureSpan,
 };
 use crate::scene::DrawPrimitive;
-use crate::view_tree::paint_scene::stacking_env::StackEnv;
+use crate::view_tree::style_bridge::stacking_env::StackEnv;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::Color;
 use std::collections::HashMap;
@@ -274,7 +273,7 @@ mod tests {
         let env = StackEnv {
             scroll: (0.0, 0.0),
             clip: crate::view_tree::clip_shape::ClipState::NONE,
-            hoisted_clip: crate::view_tree::paint_scene::stacking_env::HoistedClipStack::EMPTY,
+            hoisted_clip: crate::view_tree::style_bridge::stacking_env::HoistedClipStack::EMPTY,
             affine: Affine2::IDENTITY,
             opacity: 1.0,
             inherited_color: None,

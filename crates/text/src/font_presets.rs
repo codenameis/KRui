@@ -341,16 +341,16 @@ pub(crate) fn generic_fallback_family(font_family: FontFamilyStack) -> Family<'s
     }
 }
 
+#[cfg(feature = "system-fonts")]
 mod resolve;
-#[cfg(test)]
+#[cfg(all(feature = "system-fonts", test))]
 use self::resolve::deferred_font_path_matches_family;
-#[cfg(any(test, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "system-fonts", any(test, not(target_arch = "wasm32"))))]
 pub(crate) use self::resolve::is_font_file_extension;
-pub(crate) use self::resolve::{
-    env_full_system_fonts_enabled, load_matching_deferred_family_files,
-};
+#[cfg(feature = "system-fonts")]
+pub(crate) use self::resolve::load_matching_deferred_family_files;
 
-#[cfg(test)]
+#[cfg(all(feature = "system-fonts", test))]
 mod tests {
     use super::*;
     use std::path::Path;

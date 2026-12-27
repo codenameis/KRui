@@ -5,7 +5,7 @@ use super::{
     node_or_pseudo_uses_hover_pointer, node_or_pseudo_uses_latched_pointer, pseudo_host_of,
 };
 use crate::scene::{ResolvedConicGradient, ResolvedRadialGradient};
-use crate::view_tree::hit_test::effective_node_world_matrix_and_rect;
+use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_rect;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_layout::LayoutRect;
 use krui_style::{resolve_radial_geometry, PaintStyle};
@@ -105,7 +105,7 @@ fn snapshot_zero_transition_active_subtree(inner: &mut ViewTreeInner, host_id: N
             continue;
         }
         if !node.style.paint.transition.is_active() {
-            inner.dom.remove_active_paint_transition(tid);
+            inner.dom.sparse_mut().active_transitions.remove(&tid);
             inner.dom.sync_last_target_style(tid);
         }
     }
@@ -156,9 +156,11 @@ fn clear_stale_hover_pointer_coords(inner: &mut ViewTreeInner, active_hover_user
     }
     inner
         .dom
-        .retain_active_hover_pointer_nodes(|id| active_hover_users.contains(id));
+        .sparse_mut()
+        .active_hover_pointer_nodes
+        .retain(|id| active_hover_users.contains(id));
     for id in stale {
-        if let Some(e) = inner.dom.pseudo_pointer_mut(id) {
+        if let Some(e) = inner.dom.sparse_mut().pseudo_pointer.get_mut(&id) {
             e.hover_pointer_xy = None;
         }
         if node_or_pseudo_uses_hover_pointer(inner, id) {

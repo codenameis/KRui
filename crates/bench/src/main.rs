@@ -23,8 +23,8 @@ mod css_stress;
 mod stress;
 
 use krui::{
-    reset_reactive_runtime, ActiveBackendKind, Callback, Computed, EngineSession, FrameClock,
-    FrameClockTransformExt, FrameTelemetry, RenderBackendPreference, Signal, ViewTree,
+    reset_reactive_runtime, shake_transform, ActiveBackendKind, Callback, Computed, EngineSession,
+    FrameClock, FrameTelemetry, RenderBackendPreference, Signal, ViewTree,
 };
 
 const WARMUP_FRAMES: usize = 30;
@@ -50,7 +50,7 @@ struct BenchViewState {
 }
 
 fn mount_bench_view(tree: &mut ViewTree, clock: &mut FrameClock) -> BenchViewState {
-    let (shake_tx, shake_trigger) = clock.shake(10.0, 22.0, 0.35);
+    let (shake_tx, shake_trigger) = shake_transform(clock, 10.0, 22.0, 0.35);
     let spring_target_x = Signal::new(260.0_f32);
     let spring_x = clock.spring_to(0.0, spring_target_x, 180.0, 22.0);
     let pulse_count = Signal::new(0_i32);

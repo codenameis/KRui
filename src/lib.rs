@@ -28,29 +28,33 @@ compile_error!("Enable either `native-engine` (default) or `web-dom`.");
 pub use krui_web as web;
 
 #[cfg(all(feature = "http-assets", not(target_arch = "wasm32")))]
-mod http_asset_loader;
-
-#[cfg(all(feature = "http-assets", not(target_arch = "wasm32")))]
-pub use http_asset_loader::HttpAssetLoader;
+pub use krui_assets::HttpAssetLoader;
+#[cfg(all(
+    any(feature = "native-engine", feature = "http-assets"),
+    not(target_arch = "wasm32")
+))]
+pub use krui_assets::{validate_external_file_path, CompositeAssetLoader, FsAssetLoader};
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+mod tokio_spawner;
 pub use krui_ui_types::{decode_svg_data_uri, is_data_uri, is_remote_url, AssetLoader};
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+pub use tokio_spawner::TokioTaskSpawner;
 
 #[cfg(feature = "charts")]
 pub use krui_charts as charts;
 pub use krui_ui_types::{
-    apply_color_alpha, prevent_default_key, prevent_default_wheel, with_krui_for_source,
-    BareDirectiveUnitArg, BareDirectiveZeroArg, BatchMarker, BatchRect, BatchSegment, ButtonKind,
-    CanvasCommand, CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop,
-    CanvasLineCap, CanvasLineJoin, CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint,
-    CanvasTextAlign, ClickBinding, ClickTarget, DecodedImage, DirectiveControl, ExternalTextureId,
-    FrameClockTransformExt, GestureConfig, GesturePhase, ImageId, ImageSource, InputKind,
-    InputTarget, IntoDirectiveControl, IntoKruiTemplateScalar, InvokeBareDirective, KeydownOutcome,
-    KruiBindingField, KruiBoolCondition, KruiEqProbe, KruiFallbackEq, KruiFallbackForKey,
-    KruiForKey, KruiForKeyProbe, KruiIterableSource, KruiLoopItem, KruiTemplateScalar, LayoutRect,
-    LongPressEvent, LongPressHandler, LongPressTarget, Mods, MultiTouchRecognizer, PathSegment,
-    PinchEvent, PinchHandler, PinchTarget, PointerButton, PointerEvent, PointerHandler,
-    PointerTarget, PreviewDefault, RecognizedGesture, Size, SvgColor, SvgVectorOp,
-    SvgVectorTemplate, SwipeDirection, SwipeEvent, SwipeHandler, SwipeTarget, WheelEvent,
-    WheelHandler, WheelTarget,
+    apply_color_alpha, nudge_transform, prevent_default_key, prevent_default_wheel,
+    shake_transform, AbortToken, BareDirectiveUnitArg, BareDirectiveZeroArg, BatchMarker,
+    BatchRect, BatchSegment, ButtonKind, CanvasCommand, CanvasContext2D, CanvasDraw,
+    CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
+    CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign, ClickBinding,
+    ClickTarget, DecodedImage, DirectiveControl, ExternalTextureId, GestureConfig, GesturePhase,
+    ImageId, ImageSource, InputKind, InputTarget, IntoDirectiveControl, InvokeBareDirective,
+    KeydownOutcome, LayoutRect, LongPressEvent, LongPressHandler, LongPressTarget, Mods,
+    MultiTouchRecognizer, PathSegment, PinchEvent, PinchHandler, PinchTarget, PointerButton,
+    PointerEvent, PointerHandler, PointerTarget, RecognizedGesture, Size, SvgColor, SvgVectorOp,
+    SvgVectorTemplate, SwipeDirection, SwipeEvent, SwipeHandler, SwipeTarget, TaskSpawner,
+    Timestamp, WheelEvent, WheelHandler, WheelTarget,
 };
 
 #[cfg(feature = "native-engine")]
@@ -59,17 +63,16 @@ pub use krui_a11y::{A11yNodeDescriptor, AccessibilityEngine, SemanticRole};
 pub use krui_core::{
     caret_rect, collect_widget_hotspots, create_router, key_name_for_keydown, next_spatial_focus,
     route_key, route_key_with_repeat, use_navigator, utf16_to_utf8_offset, utf16_to_utf8_range,
-    utf8_to_utf16_offset, utf8_to_utf16_range, validate_external_file_path, A11yId,
-    ActiveBackendKind, CalibrationPair, DirectiveContext, DrawPrimitive, DynamicSlotBuffer,
-    DynamicSlotOverride, EditingState, EditorActionKind, ElementHandle, ExtensibleEvent,
-    FocusOrigin, FocusState, FocusableCandidate, FrameDamageOutput, FrameRenderStats,
-    GpuResourceLimits, Hangul2BulsikAutomaton, HangulStep, HoveredCursorKind, ImeEvent, ImeState,
-    KeyAction, KeyInfo, Navigator, PaintScene, PaintScenePool, RenderBackendPreference,
-    RouteEntryMeta, Router, RouterOutlet, SceneBuildPerfStats, SceneBuildPhaseTimings,
-    ScrollShiftHint, SpatialNavDirection, TextEditSnapshot, TextInputHost, TouchCalibrationMatrix,
-    TouchPhaseKind, ViewportInsets, WidgetActionBinding, WidgetHotspot, WidgetRenderConfig,
-    WidgetSizeClass, WidgetSnapshot, A11Y_ID_OFFSET, MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE,
-    MIN_WIDGET_SCALE, TOUCH_SLOP_PX,
+    utf8_to_utf16_offset, utf8_to_utf16_range, A11yId, ActiveBackendKind, CalibrationPair,
+    DirectiveContext, DrawPrimitive, DynamicSlotBuffer, DynamicSlotOverride, EditingState,
+    EditorActionKind, ElementHandle, ExtensibleEvent, FocusOrigin, FocusState, FocusableCandidate,
+    FrameDamageOutput, FrameRenderStats, GpuResourceLimits, Hangul2BulsikAutomaton, HangulStep,
+    HoveredCursorKind, ImeEvent, ImeState, KeyAction, KeyInfo, Navigator, PaintScene,
+    PaintScenePool, RenderBackendPreference, RouteEntryMeta, Router, RouterOutlet,
+    SceneBuildPerfStats, SceneBuildPhaseTimings, ScrollShiftHint, SpatialNavDirection,
+    TextEditSnapshot, TextInputHost, TouchCalibrationMatrix, TouchPhaseKind, ViewportInsets,
+    WidgetActionBinding, WidgetHotspot, WidgetRenderConfig, WidgetSizeClass, WidgetSnapshot,
+    A11Y_ID_OFFSET, MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE, TOUCH_SLOP_PX,
 };
 #[cfg(any(
     all(not(target_arch = "wasm32"), feature = "native-engine"),
@@ -124,8 +127,9 @@ pub use krui_style::{
 };
 #[cfg(feature = "native-engine")]
 pub use krui_text::{
-    compute_ime_visuals, DecodedGlyphBitmap, ImeUnderlineSegment, ImeVisualGeometry,
-    RasterizedGlyph, RichTextSpan, ShapedTextLayout, TextEditBuffer, TextEngine, TextLineMetrics,
+    compute_ime_visuals, init_shared_font_policy, load_shared_font_bytes, DecodedGlyphBitmap,
+    ImeUnderlineSegment, ImeVisualGeometry, RasterizedGlyph, RichTextSpan, ShapedTextLayout,
+    SystemFontPolicy, TextEditBuffer, TextEngine, TextLineMetrics,
 };
 #[cfg(all(feature = "web-dom", test))]
 pub use krui_web::MockDomBackend;

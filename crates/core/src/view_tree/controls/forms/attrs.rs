@@ -4,7 +4,8 @@ use crate::view_tree::form_submit::{
     select_display_label, sync_select_selected_option, try_reset_enclosing_form,
     try_submit_enclosing_form, ButtonKind,
 };
-use crate::view_tree::node::{sync_node_text_context, ClickTarget};
+use crate::view_tree::node::ClickTarget;
+use crate::view_tree::style_bridge::content_box::sync_node_text_context;
 use crate::view_tree::{NodeId, ViewTree};
 use krui_signals::Effect;
 use krui_style::sanitize_untrusted_text;
@@ -116,7 +117,7 @@ impl ViewTree {
             if let Some(node) = inner.node_mut(node_id) {
                 node.text = val.clone();
             }
-            if let Some(ed) = inner.dom.text_edit_mut(node_id) {
+            if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&node_id) {
                 ed.committed_value_on_focus = val;
             }
         }

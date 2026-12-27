@@ -34,6 +34,7 @@ mod ids;
 mod indicators;
 mod market_pivot;
 mod mesh3d;
+mod mesh3d_geometry;
 mod mesh3d_primitives;
 mod pane;
 mod pivot_controller;

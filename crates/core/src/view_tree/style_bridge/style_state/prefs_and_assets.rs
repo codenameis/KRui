@@ -4,7 +4,6 @@ use super::{
     StyleSyncState, DEFAULT_SCALE_FACTOR, DEFAULT_VIEWPORT_HEIGHT_PX, DEFAULT_VIEWPORT_WIDTH_PX,
     MAX_SCALE_FACTOR, MIN_SCALE_FACTOR, SCALE_FACTOR_CHANGE_EPSILON,
 };
-use crate::media::SvgVectorTemplate;
 use crate::view_tree::insets::ViewportInsets;
 use crate::view_tree::style_bridge::content_visibility::ContentVisibilityTracker;
 use crate::view_tree::style_bridge::keyframes_driver::KeyframeDriver;
@@ -12,7 +11,8 @@ use crate::view_tree::style_bridge::viewport_quarantine::AutoQuarantineState;
 use crate::view_tree::NodeId;
 use krui_css_engine::StyleSheetHandle;
 use krui_style::{ColorScheme, ColorSchemePreference, FontFaceRule, ReducedMotionPreference};
-use krui_ui_types::AssetLoader;
+use krui_ui_types::SvgVectorTemplate;
+use krui_ui_types::{AssetLoader, TaskSpawner};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -55,6 +55,7 @@ impl Default for ThemeMotionPrefs {
 pub(super) struct StyleAssetStore {
     pub(super) embedded_fonts: HashMap<String, Arc<[u8]>>,
     pub(super) asset_loader: Option<Arc<dyn AssetLoader>>,
+    pub(super) task_spawner: Option<Arc<dyn TaskSpawner>>,
     pub(super) svg_src_cache: HashMap<String, SvgVectorTemplate>,
     pub(super) svg_src_order: VecDeque<String>,
     pub(super) media_diagnostics: VecDeque<String>,
@@ -177,6 +178,16 @@ impl StyleSyncState {
     #[inline]
     pub(crate) fn set_asset_loader(&mut self, loader: Arc<dyn AssetLoader>) {
         self.assets.asset_loader = Some(loader);
+    }
+
+    #[inline]
+    pub(crate) fn task_spawner(&self) -> Option<Arc<dyn TaskSpawner>> {
+        self.assets.task_spawner.clone()
+    }
+
+    #[inline]
+    pub(crate) fn set_task_spawner(&mut self, spawner: Arc<dyn TaskSpawner>) {
+        self.assets.task_spawner = Some(spawner);
     }
 
     pub(crate) fn push_media_diagnostic(&mut self, msg: String) {

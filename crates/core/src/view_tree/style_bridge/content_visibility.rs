@@ -1,8 +1,6 @@
 //! Viewport-driven `content-visibility: auto | hidden` layout/paint skip tracking.
 
-use crate::view_tree::clip_shape::compute_padding_box_clip;
-use crate::view_tree::hit_test::transform_rect_aabb;
-use crate::view_tree::paint::intersect_rects;
+use super::clip_shape::{compute_padding_box_clip, intersect_rects, transform_rect_aabb};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_css_engine::BoxMeta;
 use krui_layout::{LayoutNodeId, LayoutRect};

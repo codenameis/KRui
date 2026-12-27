@@ -1,10 +1,96 @@
 //! Four-corner CSS padding-box clip geometry (`overflow: hidden | scroll`) and clip intersection.
 
-use crate::view_tree::hit_test::transform_rect_aabb;
-use crate::view_tree::paint::intersect_rects;
-use crate::view_tree::paint_canvas::pad_aabb_for_paint_shadows;
 use krui_layout::LayoutRect;
-use krui_style::{Affine2, LayoutStyle, PaintStyle};
+use krui_style::{Affine2, BoxShadow, LayoutStyle, PaintStyle};
+
+/// Returns the intersection rectangle of `a` and `b` (clamped to non-negative size).
+pub(crate) fn intersect_rects(a: LayoutRect, b: LayoutRect) -> LayoutRect {
+    let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
+    let x1 = (a.x + a.width).min(b.x + b.width).max(x0);
+    let y1 = (a.y + a.height).min(b.y + b.height).max(y0);
+    LayoutRect {
+        x: x0,
+        y: y0,
+        width: x1 - x0,
+        height: y1 - y0,
+    }
+}
+
+/// Expands `aabb` to enclose all outer CSS `box-shadow` layers on `paint`.
+pub(crate) fn pad_aabb_for_paint_shadows(aabb: LayoutRect, paint: &PaintStyle) -> LayoutRect {
+    if paint.shadow_stack.is_empty() {
+        let mut out = pad_aabb_for_box_shadow(aabb, paint.box_shadow);
+        if let Some(sec) = paint.secondary_shadow {
+            let r = pad_aabb_for_box_shadow(aabb, Some(sec));
+            let min_x = out.x.min(r.x);
+            let min_y = out.y.min(r.y);
+            let max_x = (out.x + out.width).max(r.x + r.width);
+            let max_y = (out.y + out.height).max(r.y + r.height);
+            out = LayoutRect {
+                x: min_x,
+                y: min_y,
+                width: (max_x - min_x).max(0.0),
+                height: (max_y - min_y).max(0.0),
+            };
+        }
+        return out;
+    }
+    let (mut min_x, mut min_y) = (aabb.x, aabb.y);
+    let (mut max_x, mut max_y) = (aabb.x + aabb.width, aabb.y + aabb.height);
+    for &sh in paint.shadow_stack.as_slice() {
+        if !sh.inset {
+            let r = pad_aabb_for_box_shadow(aabb, Some(sh));
+            min_x = min_x.min(r.x);
+            min_y = min_y.min(r.y);
+            max_x = max_x.max(r.x + r.width);
+            max_y = max_y.max(r.y + r.height);
+        }
+    }
+    LayoutRect {
+        x: min_x,
+        y: min_y,
+        width: (max_x - min_x).max(0.0),
+        height: (max_y - min_y).max(0.0),
+    }
+}
+
+fn pad_aabb_for_box_shadow(aabb: LayoutRect, shadow: Option<BoxShadow>) -> LayoutRect {
+    let Some(s) = shadow else {
+        return aabb;
+    };
+    if s.inset {
+        return aabb;
+    }
+    let blur_and_spread = s.blur_radius.max(0.0) * 2.5 + s.spread_radius.max(0.0);
+    let pad_left = (blur_and_spread - s.offset_x).max(0.0);
+    let pad_right = (blur_and_spread + s.offset_x).max(0.0);
+    let pad_top = (blur_and_spread - s.offset_y).max(0.0);
+    let pad_bottom = (blur_and_spread + s.offset_y).max(0.0);
+    LayoutRect {
+        x: aabb.x - pad_left,
+        y: aabb.y - pad_top,
+        width: aabb.width + pad_left + pad_right,
+        height: aabb.height + pad_top + pad_bottom,
+    }
+}
+
+/// Computes the axis-aligned screen-space bounding rectangle of `rect` transformed by `affine`.
+pub(crate) fn transform_rect_aabb(affine: Affine2, rect: LayoutRect) -> LayoutRect {
+    let (x0, y0) = affine.transform_point(rect.x, rect.y);
+    let (x1, y1) = affine.transform_point(rect.x + rect.width, rect.y);
+    let (x2, y2) = affine.transform_point(rect.x + rect.width, rect.y + rect.height);
+    let (x3, y3) = affine.transform_point(rect.x, rect.y + rect.height);
+    let min_x = x0.min(x1).min(x2).min(x3);
+    let max_x = x0.max(x1).max(x2).max(x3);
+    let min_y = y0.min(y1).min(y2).min(y3);
+    let max_y = y0.max(y1).max(y2).max(y3);
+    LayoutRect {
+        x: min_x,
+        y: min_y,
+        width: (max_x - min_x).max(0.0),
+        height: (max_y - min_y).max(0.0),
+    }
+}
 
 /// Active ancestor clip bounds with independent `[top_left, top_right, bottom_right, bottom_left]`
 /// corner radii in logical CSS pixels.

@@ -1,20 +1,18 @@
 //! Input scroll clamping, text origin alignment, and shaped-layout cache management.
 
-use super::{compute_shaped_width_key, InputScrollQuery, ShapedNodeTextMeta};
-use crate::view_tree::content_box::{content_box_rect, effective_node_text_style};
+use super::{compute_shaped_width_key, InputScrollQuery};
+use crate::view_tree::content_box::effective_node_text_style;
 use crate::view_tree::grapheme::{
     textarea_visible_inner_height, update_input_scroll_x, update_textarea_scroll_y,
     TextareaScrollMetrics,
 };
 use crate::view_tree::node::compute_node_shaped_key;
+use crate::view_tree::paint_text_decorations::ShapedNodeTextMeta;
 use crate::view_tree::text_edit::compose_node_display_and_ime_ranges;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
-use krui_style::{
-    AlignItems, CompiledStyle, DisplayMode, JustifyContent, TextAlign, TextAlignOrigin,
-    TextDirection,
-};
+use krui_style::{CompiledStyle, TextAlign, TextDirection};
 
 pub(super) fn update_node_input_scroll(
     inner: &mut ViewTreeInner,
@@ -32,7 +30,7 @@ pub(super) fn update_node_input_scroll(
         return (0.0, 0.0, 0.0);
     }
     if showing_placeholder {
-        if let Some(ed) = inner.dom.text_edit_mut(node_id) {
+        if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&node_id) {
             ed.scroll_x = 0.0;
             ed.scroll_y = 0.0;
             ed.needs_caret_scroll = false;
@@ -78,84 +76,6 @@ pub(super) fn update_node_input_scroll(
         let max_scroll_y = (measured_h.max(line_top + line_h) - inner_h).max(0.0);
         (0.0, ed.scroll_y, max_scroll_y)
     }
-}
-
-pub(crate) fn compute_text_origin_x_offset(
-    style: &CompiledStyle,
-    role: SemanticRole,
-    rect_width: f32,
-    measured_width: f32,
-) -> f32 {
-    let cb = content_box_rect(
-        LayoutRect {
-            x: 0.0,
-            y: 0.0,
-            width: rect_width,
-            height: 0.0,
-        },
-        &style.layout,
-    );
-    let is_single_line = matches!(
-        role,
-        SemanticRole::Button
-            | SemanticRole::ComboBox
-            | SemanticRole::TextInput
-            | SemanticRole::PasswordInput
-    );
-    let shaped_had_max_w = rect_width > 0.0 && !is_single_line;
-    let is_flex = style.layout.display == DisplayMode::Flex;
-    let align_offset = if shaped_had_max_w
-        && (style.text.text_align != TextAlign::Left || style.text.direction == TextDirection::Rtl)
-    {
-        0.0
-    } else {
-        match style.text.text_align {
-            TextAlign::Center => ((cb.width - measured_width) * 0.5).max(0.0),
-            TextAlign::Right => (cb.width - measured_width).max(0.0),
-            TextAlign::Left if style.text.direction == TextDirection::Rtl => {
-                (cb.width - measured_width).max(0.0)
-            }
-            TextAlign::Left
-                if style.text.text_align_origin == TextAlignOrigin::Default
-                    && is_flex
-                    && !role.is_text_editable() =>
-            {
-                match style.layout.justify_content {
-                    JustifyContent::Center => ((cb.width - measured_width) * 0.5).max(0.0),
-                    JustifyContent::FlexEnd => (cb.width - measured_width).max(0.0),
-                    _ => 0.0,
-                }
-            }
-            TextAlign::Left => 0.0,
-        }
-    };
-    cb.x + align_offset
-}
-
-pub(in crate::view_tree::paint_scene) fn compute_text_origins(
-    style: &CompiledStyle,
-    role: SemanticRole,
-    world_rect: LayoutRect,
-    shaped: &krui_text::ShapedTextLayout,
-) -> (f32, f32) {
-    let cb = content_box_rect(world_rect, &style.layout);
-    let origin_x = world_rect.x
-        + compute_text_origin_x_offset(style, role, world_rect.width, shaped.measured_width);
-    let is_single_line = matches!(
-        role,
-        SemanticRole::Button
-            | SemanticRole::ComboBox
-            | SemanticRole::TextInput
-            | SemanticRole::PasswordInput
-    );
-    let is_flex_centered =
-        style.layout.display == DisplayMode::Flex && style.layout.align_items == AlignItems::Center;
-    let origin_y = if is_single_line || (!role.is_text_editable() && is_flex_centered) {
-        cb.y + (cb.height - shaped.measured_height) * 0.5
-    } else {
-        cb.y
-    };
-    (origin_x, origin_y)
 }
 
 pub(super) fn ensure_node_shaped_text_layout(
@@ -269,7 +189,7 @@ fn extract_node_display_and_meta(
     let has_preedit = ed.is_some_and(|e| !e.ime_state.preedit.is_empty());
     if !reshape && !showing_placeholder && !has_preedit && n.role != SemanticRole::ComboBox {
         let active_caret = ed.map_or(0, |e| {
-            crate::view_tree::node::snap_char_to_grapheme_boundary(
+            crate::view_tree::dom::dom_store::components::snap_char_to_grapheme_boundary(
                 &n.text,
                 e.cursor_char_idx.min(n.text.chars().count()),
             )

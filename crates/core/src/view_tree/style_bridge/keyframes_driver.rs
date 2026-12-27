@@ -329,7 +329,7 @@ pub(super) fn apply_layout_if_changed(
         taffy_upd = node.taffy_node;
     }
     if let Some(tn) = taffy_upd {
-        crate::view_tree::semantics::set_effective_taffy_layout(inner, node_id, tn, target);
+        super::semantic_visibility::set_effective_taffy_layout(inner, node_id, tn, target);
         sync_node_text_context(inner, node_id);
     }
     inner.mark_dirty();

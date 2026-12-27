@@ -274,7 +274,7 @@ pub(in crate::cascade) fn known_shorthand_entries(
 }
 
 fn resolve_canon(prop: &str, rtl: bool) -> &str {
-    super::shorthand_box::canonical_physical_prop(prop, rtl).unwrap_or(prop)
+    crate::logical_props::canonical_physical_prop(prop, rtl).unwrap_or(prop)
 }
 
 pub(super) fn shorthand_longhands(name: &str) -> &'static [&'static str] {
@@ -311,7 +311,7 @@ pub(super) fn collect_transitive_longhands(
     out: &mut SmallVec<[&'static str; 16]>,
 ) {
     for &child in shorthand_longhands_dir(name, rtl) {
-        let canon = super::shorthand_box::canonical_physical_prop(child, rtl).unwrap_or(child);
+        let canon = crate::logical_props::canonical_physical_prop(child, rtl).unwrap_or(child);
         if !out.contains(&canon) {
             out.push(canon);
         }
@@ -339,7 +339,7 @@ pub(super) fn has_surviving_shorthand_in_scope<'a>(
 }
 
 fn push_leaf_longhands(prop: &'static str, rtl: bool, leaves: &mut SmallVec<[&'static str; 16]>) {
-    let canon = super::shorthand_box::canonical_physical_prop(prop, rtl).unwrap_or(prop);
+    let canon = crate::logical_props::canonical_physical_prop(prop, rtl).unwrap_or(prop);
     let sub = shorthand_longhands(canon);
     if sub.is_empty() {
         if !leaves.contains(&canon) {
@@ -357,7 +357,7 @@ pub(super) fn collect_surviving_fallbacks<'a>(
     revert_decl: &MatchedDecl<'a>,
     ctx: super::RevertCtx,
 ) -> SmallVec<[MatchedDecl<'a>; 4]> {
-    let canon = super::shorthand_box::canonical_physical_prop(revert_decl.name, ctx.rtl)
+    let canon = crate::logical_props::canonical_physical_prop(revert_decl.name, ctx.rtl)
         .unwrap_or(revert_decl.name);
     let sub = shorthand_longhands(canon);
     if sub.is_empty() {

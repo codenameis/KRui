@@ -5,14 +5,12 @@
 use super::paint_3d::{self, Sc3dEnter};
 mod defer;
 mod direct;
-pub(super) mod hit;
 mod toplayer;
 
-pub(crate) use super::stacking_env::{
+pub(crate) use crate::view_tree::style_bridge::stacking_env::{
     creates_stacking_context, is_flex_or_grid, is_top_layer_node, node_is_scroll_and_clip,
     HoistedClipStack, HoistedClipWrap, SceneFastFlags, StackEnv, StackingNodeRole,
 };
-pub(crate) use hit::hit_test_stacked_scene;
 use toplayer::emit_top_layer_pass;
 
 use crate::scene::{DrawPrimitive, PaintScene};

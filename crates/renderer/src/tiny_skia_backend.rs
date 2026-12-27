@@ -2,7 +2,9 @@
 //! pooled `PushLayer`/`PopLayer` compositing, exact inset borders, gradients, shadows, and blur.
 
 mod png_export;
+mod renderer_state;
 mod rgb565_dither;
+mod scene_dispatch;
 mod tiny_skia_batch;
 mod tiny_skia_blur;
 pub(crate) mod tiny_skia_canvas;
@@ -20,11 +22,14 @@ mod tiny_skia_radial;
 mod tiny_skia_shadow_cache;
 mod tiny_skia_shapes;
 
+#[cfg(feature = "gpu")]
 pub(crate) use png_export::save_premultiplied_rgba_png;
+pub use renderer_state::TinySkiaRenderer;
 pub use rgb565_dither::convert_rgba8_to_rgb565_le_dithered;
 
 #[cfg(test)]
 use crate::RendererBackend;
+#[cfg(test)]
 use krui_core::GpuResourceLimits;
 #[cfg(test)]
 use krui_core::{DrawPrimitive, PaintScene};
@@ -32,121 +37,8 @@ use krui_core::{DrawPrimitive, PaintScene};
 use krui_layout::LayoutRect;
 #[cfg(test)]
 use krui_style::Affine2;
+#[cfg(test)]
 use krui_style::Color;
-use tiny_skia_clip_cache::ClipMaskCache;
-use tiny_skia_glyphs::SkiaGlyphCache;
-use tiny_skia_images::SkiaImageCache;
-use tiny_skia_layer_bounds::acquire_pooled_layer_pixmap;
-use tiny_skia_shadow_cache::ShadowPatchCache;
-
-/// Pure-Rust CPU rasterizer backend built on `tiny-skia` (Section 3.5).
-pub struct TinySkiaRenderer {
-    pixmap: Option<tiny_skia::Pixmap>,
-    target_width: u32,
-    target_height: u32,
-    mask_cache: ClipMaskCache,
-    shadow_cache: ShadowPatchCache,
-    image_cache: SkiaImageCache,
-    glyph_cache: SkiaGlyphCache,
-    layer_pool: Vec<(tiny_skia::Pixmap, Option<[u32; 4]>)>,
-    limits: GpuResourceLimits,
-    has_rendered: bool,
-    last_clear: Option<Color>,
-}
-
-impl TinySkiaRenderer {
-    /// Creates a new CPU fallback renderer for `(width, height)` bounded by `limits` (pixmap allocated lazily on first render).
-    pub fn new(width: u32, height: u32, limits: GpuResourceLimits) -> Self {
-        let limits = limits.normalized();
-        let w = width.clamp(1, limits.max_viewport_dimension);
-        let h = height.clamp(1, limits.max_viewport_dimension);
-        Self {
-            pixmap: None,
-            target_width: w,
-            target_height: h,
-            mask_cache: ClipMaskCache::default(),
-            shadow_cache: ShadowPatchCache::default(),
-            image_cache: SkiaImageCache::default(),
-            glyph_cache: SkiaGlyphCache::default(),
-            layer_pool: Vec::new(),
-            limits,
-            has_rendered: false,
-            last_clear: None,
-        }
-    }
-
-    /// Exports the current RGBA framebuffer as a PNG image.
-    pub fn save_png(&self, path: impl AsRef<std::path::Path>) -> Result<(), String> {
-        let Some(pm) = self.pixmap.as_ref() else {
-            return Err("TinySkiaRenderer has not rendered a frame yet".to_owned());
-        };
-        save_premultiplied_rgba_png(pm.width(), pm.height(), pm.data(), path)
-    }
-
-    /// Returns the physical width of the current RGBA framebuffer in pixels.
-    pub fn physical_width(&self) -> u32 {
-        self.pixmap
-            .as_ref()
-            .map_or(self.target_width, tiny_skia::Pixmap::width)
-    }
-
-    /// Returns the physical height of the current RGBA framebuffer in pixels.
-    pub fn physical_height(&self) -> u32 {
-        self.pixmap
-            .as_ref()
-            .map_or(self.target_height, tiny_skia::Pixmap::height)
-    }
-
-    /// Returns `(cache_hits, mask_allocations)` for the reusable clip `Mask` LRU cache.
-    pub fn clip_mask_stats(&self) -> (u64, u64) {
-        self.mask_cache.stats()
-    }
-
-    /// Releases idle cached clip/shadow masks and scratch layers while keeping the active framebuffer.
-    pub fn trim_idle_resources(&mut self) {
-        self.mask_cache.clear();
-        self.shadow_cache.clear();
-        self.image_cache.clear();
-        self.glyph_cache.clear();
-        if self.layer_pool.len() > 1 {
-            self.layer_pool.drain(1..);
-        }
-    }
-
-    fn ensure_pixmap(&mut self, width: u32, height: u32) -> bool {
-        let max_dim = self.limits.max_viewport_dimension.max(1);
-        let w = width.clamp(1, max_dim);
-        let h = height.clamp(1, max_dim);
-        self.target_width = w;
-        self.target_height = h;
-        let needs_alloc = self
-            .pixmap
-            .as_ref()
-            .is_none_or(|pm| pm.width() != w || pm.height() != h);
-        if needs_alloc {
-            let Some(new_pm) = tiny_skia::Pixmap::new(w, h) else {
-                return false;
-            };
-            self.pixmap = Some(new_pm);
-            self.layer_pool.clear();
-        }
-        true
-    }
-
-    fn acquire_layer_pixmap(&mut self, w: u32, h: u32) -> Option<tiny_skia::Pixmap> {
-        acquire_pooled_layer_pixmap(&mut self.layer_pool, w, h)
-    }
-}
-
-struct SkiaRenderCaches<'a> {
-    mask: &'a mut ClipMaskCache,
-    shadow: &'a mut ShadowPatchCache,
-    image: &'a mut SkiaImageCache,
-    glyph: &'a mut SkiaGlyphCache,
-}
-
-mod scene_dispatch;
-use self::scene_dispatch::render_primitive_skia;
 
 #[cfg(test)]
 mod tests {

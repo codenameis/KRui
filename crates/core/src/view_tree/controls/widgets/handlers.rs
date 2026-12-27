@@ -6,7 +6,7 @@ use super::range_math::{
 };
 use crate::scene::{CanvasContext2D, DrawPrimitive, PaintScene};
 use crate::view_tree::content_box::content_box_rect;
-use crate::view_tree::focus_pointer::FocusTransitionCallbacks;
+use crate::view_tree::focus_transition::FocusTransitionCallbacks;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
@@ -45,7 +45,7 @@ pub(crate) fn apply_slider_pointer_at(
         node.text = formatted.clone();
         formatted
     };
-    if let Some(ed) = inner.dom.text_edit_mut(nid) {
+    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid) {
         ed.committed_value_on_focus = next_str.clone();
     }
     let (input_cb, change_cb) = extract_input_change_cbs(inner, nid, &next_str);

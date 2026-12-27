@@ -3,14 +3,14 @@
 use crate::gpu_context::GpuContext;
 use crate::lean_instance::{LeanEncodeResult, LeanQuadInstance};
 use crate::sdf_instance::{BoxInstanceSpec, SdfQuadInstance, SurfaceFrameTransform};
-use crate::wgpu_compositor::frame_resources::{
-    make_record_env, AuxBinding, EncoderSegment, RecordCounters, RootLoadOp, WgpuFrameResources,
-    MAX_LAYER_POOL_DEPTH,
-};
 use crate::wgpu_compositor_exec::{
     encode_segment_ops_into_encoder, prepare_segment_for_encoder, SubmitTarget,
 };
 use crate::wgpu_damage::filter_primitives_for_damage_indexed;
+use crate::wgpu_frame_resources::{
+    idle_layer_pool_cap, make_record_env, AuxBinding, EncoderSegment, RecordCounters, RootLoadOp,
+    WgpuFrameResources, MAX_LAYER_POOL_DEPTH,
+};
 use krui_core::{
     ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint,
 };
@@ -130,7 +130,7 @@ pub(crate) fn record_damaged_scene_into_segment(
         let mut env = make_record_env(
             ctx,
             scene,
-            crate::wgpu_compositor::frame_resources::RecordEnvSpec {
+            crate::wgpu_frame_resources::RecordEnvSpec {
                 clear_color: None,
                 out_view: target.view,
                 out_format: target.format,
@@ -240,56 +240,6 @@ pub(crate) fn composite_scene_damaged(
     res.current_frame_submits = res.current_frame_submits.saturating_add(1);
     res.last_frame_submit_count = res.current_frame_submits;
     res.root_blur_src_bg = None;
-    res.layer_pool
-        .trim_idle(crate::wgpu_compositor::idle_layer_pool_cap(ctx));
+    res.layer_pool.trim_idle(idle_layer_pool_cap(ctx));
     stats
-}
-
-/// Returns whether `KRUI_VERIFY_DAMAGE_PARITY` enables full-frame readback parity verification.
-pub(crate) fn damage_parity_env_enabled() -> bool {
-    std::env::var("KRUI_VERIFY_DAMAGE_PARITY")
-        .ok()
-        .is_some_and(|raw| {
-            let trimmed = raw.trim();
-            trimmed.parse::<u8>() == Ok(1)
-                || trimmed
-                    .to_ascii_lowercase()
-                    .parse::<bool>()
-                    .unwrap_or(false)
-        })
-}
-
-/// Checks incremental framebuffer parity against a full render when `KRUI_VERIFY_DAMAGE_PARITY` is set.
-pub(crate) fn verify_offscreen_parity_if_enabled(
-    ctx: &std::sync::Arc<GpuContext>,
-    scene: &PaintScene,
-    damaged_rgba: &[u8],
-    limits: GpuResourceLimits,
-) {
-    if !damage_parity_env_enabled() {
-        return;
-    }
-    let mut reference = crate::WgpuRenderer::from_context(
-        ctx.clone(),
-        wgpu::TextureFormat::Rgba8Unorm,
-        scene.width,
-        scene.height,
-        limits,
-    );
-    let _ = crate::RendererBackend::render_scene(&mut reference, scene);
-    if let Some(ref_rgba) = reference.readback_framebuffer() {
-        let max_diff = ref_rgba
-            .iter()
-            .zip(damaged_rgba.iter())
-            .map(|(&a, &b)| a.abs_diff(b))
-            .max()
-            .unwrap_or(0);
-        if max_diff > 0 || ref_rgba.len() != damaged_rgba.len() {
-            eprintln!(
-                "[krui-renderer] KRUI_VERIFY_DAMAGE_PARITY mismatch: max_diff={max_diff}, len=({}, {})",
-                damaged_rgba.len(),
-                ref_rgba.len()
-            );
-        }
-    }
 }

@@ -235,6 +235,11 @@ impl RawWgpuViewport {
         &self.color_view
     }
 
+    /// Registers an external `wgpu::TextureView` directly onto this viewport's texture slot.
+    pub fn register_external_texture(&self, view: &wgpu::TextureView) {
+        self.gpu.register_external_texture(self.texture_id, view);
+    }
+
     /// Records custom `wgpu` commands targeting this viewport and submits them to the shared queue.
     pub fn render<F>(&self, label: &str, record: F)
     where

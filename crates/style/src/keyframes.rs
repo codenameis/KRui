@@ -1,8 +1,5 @@
 //! Two-tier `@keyframes` and CSS `animation` model + interpolation helpers.
 
-pub use crate::animation_spec::{
-    AnimationDirection, AnimationFillMode, AnimationListRef, AnimationSpec, StaticAnimationSpec,
-};
 use crate::box_layout::LayoutStyle;
 use crate::class_patch::{LayoutPatchOp, PaintPatchOp};
 use crate::easing::{lerp_f32, TransitionCurve};

@@ -19,33 +19,32 @@
     )
 )]
 
-pub mod asset_loader;
-pub mod binding_field;
-pub mod canvas_2d;
+mod asset_loader;
+mod canvas_2d;
 pub mod control_flow;
-pub mod directive;
-pub mod events;
-pub mod fast_path_anim;
-pub mod for_key;
+mod directive;
+mod events;
+mod fast_path_anim;
 pub mod for_reconcile;
-pub mod gestures;
-pub mod hangul_automaton;
-pub mod media;
-pub mod svg_codec;
+mod gestures;
+mod hangul_automaton;
+mod image_source;
+mod input_primitives;
+mod media;
+mod svg_codec;
 #[cfg(feature = "svg-runtime")]
-pub mod svg_primitives;
+mod svg_primitives;
 #[cfg(feature = "svg-runtime")]
-pub mod svg_runtime_parse;
+mod svg_runtime_parse;
 #[cfg(feature = "svg-runtime")]
 mod svg_runtime_path;
 #[cfg(feature = "svg-runtime")]
 mod svg_runtime_xml;
-pub mod template_scalar;
+mod task_spawner;
 
 pub use asset_loader::{
     decode_svg_data_uri, is_data_uri, is_remote_url, AssetLoader, MAX_SVG_ASSET_BYTES,
 };
-pub use binding_field::{KruiBindingField, PreviewDefault};
 pub use canvas_2d::{
     apply_color_alpha, BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasContext2D,
     CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
@@ -64,21 +63,18 @@ pub use events::{
     PreventDefaultKeyGuard, PreventDefaultWheelGuard, SwipeHandler, SwipeTarget, WheelEvent,
     WheelHandler, WheelTarget,
 };
-pub use fast_path_anim::FrameClockTransformExt;
-pub use for_key::{KruiEqProbe, KruiFallbackEq, KruiFallbackForKey, KruiForKey, KruiForKeyProbe};
+pub use fast_path_anim::{nudge_transform, shake_transform};
 pub use gestures::{
     GestureConfig, GesturePhase, LongPressEvent, MultiTouchRecognizer, PinchEvent,
     RecognizedGesture, SwipeDirection, SwipeEvent,
 };
 pub use hangul_automaton::{Hangul2BulsikAutomaton, HangulStep};
+pub use image_source::{DecodedImage, ExternalTextureId, ImageId, ImageSource};
 pub use krui_signals::{
-    AsyncCommand, AsyncQuery, AsyncStatus, AsyncSubscription, AsyncWatch, ReadSignal,
+    AsyncCommand, AsyncQuery, AsyncStatus, AsyncSubscription, AsyncWatch, ReadSignal, UiWaker,
 };
 pub use krui_style::{FastPathTransform, LayoutRect};
-pub use media::{
-    compute_object_fit_placement, DecodedImage, ExternalTextureId, ImageId, ImageSource, SvgColor,
-    SvgVectorOp, SvgVectorTemplate,
-};
+pub use media::{compute_object_fit_placement, SvgColor, SvgVectorOp, SvgVectorTemplate};
 pub use svg_codec::{decode_svg_template_compact, encode_svg_template_compact};
 #[cfg(feature = "svg-runtime")]
 pub use svg_primitives::{
@@ -90,7 +86,4 @@ pub use svg_primitives::{
 pub use svg_runtime_parse::parse_svg_markup_to_template;
 #[cfg(feature = "svg-runtime")]
 pub use svg_runtime_path::parse_svg_path_data;
-pub use template_scalar::{
-    with_krui_for_source, IntoKruiTemplateScalar, KruiBoolCondition, KruiIterableSource,
-    KruiLoopItem, KruiTemplateScalar,
-};
+pub use task_spawner::{AbortToken, TaskSpawner, Timestamp};

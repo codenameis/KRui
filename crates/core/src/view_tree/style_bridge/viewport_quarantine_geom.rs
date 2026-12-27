@@ -1,7 +1,6 @@
 //! Pure geometry and DOM-topology inspection helpers for automatic offscreen quarantine.
 
-use crate::view_tree::clip_shape::compute_padding_box_clip;
-use crate::view_tree::paint::intersect_rects;
+use super::clip_shape::{compute_padding_box_clip, intersect_rects};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_layout::LayoutRect;
 use krui_style::{DisplayMode, PositionMode};
@@ -155,9 +154,12 @@ pub(super) struct ContainerViewTransform {
 pub(super) fn paint_uses_3d(ep: &krui_style::PaintStyle, rect: LayoutRect) -> bool {
     ep.standalone_transform.perspective_px.is_some()
         || ep.standalone_transform.preserve_3d
-        || crate::view_tree::paint_scene::paint_3d::planar_has_perspective(
-            ep.effective_mat4_for_rect(rect.x, rect.y, rect.width, rect.height),
-        )
+        || super::perspective_geom::planar_has_perspective(ep.effective_mat4_for_rect(
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height,
+        ))
 }
 
 pub(super) fn resolve_container_view(
@@ -192,7 +194,7 @@ pub(super) fn resolve_container_view(
         let next_aff = affine * ep.effective_affine_for_rect(r.x, r.y, r.width, r.height);
         if n.style.layout.display != DisplayMode::Contents && n.style.layout.clips_overflow() {
             let (pad_clip, _) = compute_padding_box_clip(r, &ep, &n.style.layout);
-            let screen_clip = crate::view_tree::hit_test::transform_rect_aabb(next_aff, pad_clip);
+            let screen_clip = super::clip_shape::transform_rect_aabb(next_aff, pad_clip);
             clip = intersect_rects(clip, screen_clip);
         }
         affine = next_aff;

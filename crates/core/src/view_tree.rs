@@ -1,53 +1,55 @@
 //! Retained `ViewTree` core structure, node lifecycle, and CSS cascade integration.
 
+pub(crate) mod a11y;
 pub(crate) mod controls;
 pub(crate) mod dom;
 mod facade;
 pub(crate) mod ime;
 pub(crate) mod input;
+pub(crate) mod mutations;
 pub(crate) mod paint_scene;
 pub(crate) mod style_bridge;
 
-pub(crate) use controls::{a11y, select_popup};
-pub(crate) use controls::{form_submit, semantics};
-pub(crate) use dom::lifecycle::unmount_node_subtree;
-pub(crate) use dom::{control_flow, directives, media_nodes, node, router_outlet};
+pub(crate) use controls::select_popup;
+pub(crate) use controls::{focus_transition, form_submit, semantics};
+pub(crate) use dom::node;
 pub(crate) use ime::{grapheme, ime_actions, text_selection_granularity};
-pub(crate) use ime::{hangul_automaton, ime_host, text_edit};
+pub(crate) use ime::{ime_host, text_edit};
+pub(crate) use input::hit_test_geom;
 pub(crate) use input::{
     events, focus_pointer, hit_test, key_routing, pointer_capture, pointer_events, scroll,
     spatial_focus, touch, touch_calib,
 };
-pub(crate) use input::{focus_transition, hit_test_geom};
+pub(crate) use mutations::{control_flow, directives, media_nodes, router_outlet};
 pub(crate) use paint_scene::paint;
 pub(crate) use paint_scene::{
-    paint_box_layers, paint_canvas, paint_text, paint_text_decorations, stacking, sticky_pos,
-    tooltip_paint,
+    paint_box_layers, paint_canvas, paint_text, paint_text_decorations, stacking, tooltip_paint,
 };
+pub(crate) use style_bridge::lifecycle::unmount_node_subtree;
 pub(crate) use style_bridge::{
     clip_path_resolve, clip_shape, content_box, flip, keyframes_driver, layout_modes, pointer_vars,
-    pseudo_sync, transitions, transitions_layout,
+    pseudo_sync, sticky_pos, transitions, transitions_layout,
 };
 pub(crate) use style_bridge::{insets, sync};
 
-pub use a11y::{A11yId, A11Y_ID_OFFSET};
 pub use control_flow::BranchMountFn;
-pub use directives::{DirectiveArgProbe, DirectiveContext, ElementHandle, FallbackDirectiveArg};
+pub use directives::{DirectiveContext, ElementHandle};
 pub use form_submit::ButtonKind;
 pub use grapheme::TextEditSnapshot;
-pub use hangul_automaton::{Hangul2BulsikAutomaton, HangulStep};
+pub use ime_actions::{caret_rect, CARET_RIGHT_MARGIN};
 pub use ime_host::{
     utf16_to_utf8_offset, utf16_to_utf8_range, utf8_to_utf16_offset, utf8_to_utf16_range,
     EditingState, EditorActionKind, ImeEvent, InputKind, TextInputHost,
 };
 pub use insets::ViewportInsets;
 pub use key_routing::{
-    caret_rect, key_name_for_keydown, prevent_default_key, route_key, route_key_with_repeat,
-    FocusState, ImeFocusMode, KeyAction, KeyInfo, KeydownOutcome, Mods, CARET_RIGHT_MARGIN,
+    key_name_for_keydown, prevent_default_key, route_key, route_key_with_repeat, FocusState,
+    ImeFocusMode, KeyAction, KeyInfo, KeydownOutcome, Mods,
 };
+pub use krui_ui_types::{Hangul2BulsikAutomaton, HangulStep};
 pub use node::{
-    ClickBinding, ClickTarget, ElementAttrs, ElementRoleFlags, FocusOrigin, HoveredCursorKind,
-    ImeState, InputTarget, NodeId, ViewFragment,
+    A11yId, ClickBinding, ClickTarget, ElementAttrs, ElementRoleFlags, FocusOrigin,
+    HoveredCursorKind, ImeState, InputTarget, NodeId, ViewFragment, A11Y_ID_OFFSET,
 };
 pub use pointer_events::{
     prevent_default_wheel, GestureConfig, GesturePhase, LongPressEvent, LongPressHandler,
@@ -135,6 +137,21 @@ impl ViewTree {
                 dirty,
             })),
         }
+    }
+
+    /// Loads encoded SFNT font bytes (`TTF`/`OTF`/`TTC`) into the engine's font database
+    /// and clears cached text layouts when at least one new face is added.
+    pub fn load_font_bytes(&mut self, bytes: std::sync::Arc<[u8]>) -> usize {
+        let mut inner = self.inner.borrow_mut();
+        let added = inner.text_engine.load_font_bytes(bytes);
+        if added > 0 {
+            let roots = inner.dom.roots().to_vec();
+            for root in roots {
+                inner.dom.clear_subtree_cached_text_layouts(root);
+            }
+            inner.mark_dirty();
+        }
+        added
     }
 
     /// Updates runtime text/style/cache memory bounds from an explicit [`crate::scene::MemoryBudgetProfile`].

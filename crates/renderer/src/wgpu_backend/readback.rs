@@ -1,7 +1,7 @@
 //! Offscreen RGBA8 target allocation and synchronous staging readback helpers for `WgpuRenderer`.
 
 use crate::gpu_context::GpuContext;
-use crate::wgpu_compositor::WgpuFrameResources;
+use crate::wgpu_frame_resources::WgpuFrameResources;
 use krui_style::Color;
 
 pub(super) fn ensure_offscreen_target_ref<'t>(

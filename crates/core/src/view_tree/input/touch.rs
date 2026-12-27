@@ -299,9 +299,10 @@ impl ViewTree {
 mod tests {
     use super::*;
     use krui_style::{CompiledStyle, Dimension, DisplayMode, FlexDirection};
-    use krui_ui_types::events::{LongPressHandler, PinchHandler, SwipeHandler};
-    use krui_ui_types::gestures::{GesturePhase, SwipeDirection};
-    use krui_ui_types::{LongPressEvent, PinchEvent, SwipeEvent};
+    use krui_ui_types::{
+        GesturePhase, LongPressEvent, LongPressHandler, PinchEvent, PinchHandler, SwipeDirection,
+        SwipeEvent, SwipeHandler,
+    };
     use std::cell::Cell;
 
     fn make_gesture_tree() -> (ViewTree, crate::NodeId, FrameClock) {

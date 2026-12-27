@@ -22,7 +22,9 @@ fn clipped_box_px(
     (phys_w, phys_h): (u32, u32),
     inward: bool,
 ) -> DamageRect {
-    let eff = pclip.map_or(rect, |c| crate::view_tree::paint::intersect_rects(rect, c));
+    let eff = pclip.map_or(rect, |c| {
+        crate::view_tree::clip_shape::intersect_rects(rect, c)
+    });
     let (x0, y0) = if inward {
         ((eff.x * scale).ceil(), (eff.y * scale).ceil())
     } else {
@@ -224,7 +226,7 @@ fn has_unsafe_scroll_shift_ancestor(
         ) != Affine2::IDENTITY;
         let has_3d = ep.standalone_transform.perspective_px.is_some()
             || ep.standalone_transform.preserve_3d
-            || crate::view_tree::paint_scene::paint_3d::planar_has_perspective(
+            || crate::view_tree::style_bridge::perspective_geom::planar_has_perspective(
                 ep.effective_mat4_for_rect(
                     anc.world_rect.x,
                     anc.world_rect.y,

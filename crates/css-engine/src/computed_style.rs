@@ -140,6 +140,32 @@ pub(crate) struct AnimationLonghands {
     pub(crate) play_states: Option<Vec<bool>>,
 }
 
+/// Tracks whether `outline-style` has been explicitly set to visible, hidden/none, or left unset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum OutlineLineMode {
+    #[default]
+    Unset,
+    None,
+    Visible,
+}
+
+/// Preserves authored `outline-width` independently from `outline-style` across declaration orders.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct OutlineMeta {
+    pub(crate) raw_width: Option<f32>,
+    pub(crate) style: OutlineLineMode,
+}
+
+impl OutlineMeta {
+    pub(crate) fn effective_width(self) -> f32 {
+        match self.style {
+            OutlineLineMode::None => 0.0,
+            OutlineLineMode::Visible => self.raw_width.unwrap_or(3.0),
+            OutlineLineMode::Unset => self.raw_width.unwrap_or(0.0),
+        }
+    }
+}
+
 /// Complete computed style for an element or pseudo-element.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ComputedNodeStyle {
@@ -160,7 +186,7 @@ pub(crate) struct ComputedNodeStyle {
     pub(crate) selection_fg: Option<Color>,
     pub(crate) placeholder_color: Option<Color>,
     pub(crate) placeholder_opacity: f32,
-    pub(crate) outline_meta: crate::prop_paint::borders::OutlineMeta,
+    pub(crate) outline_meta: OutlineMeta,
     #[cfg(feature = "taffy")]
     pub(crate) taffy_cache: crate::taffy_host::style_slot::TaffyStyleSlot,
 }
@@ -195,7 +221,7 @@ impl Default for ComputedNodeStyle {
             selection_fg: None,
             placeholder_color: None,
             placeholder_opacity: 1.0,
-            outline_meta: crate::prop_paint::borders::OutlineMeta::default(),
+            outline_meta: OutlineMeta::default(),
             #[cfg(feature = "taffy")]
             taffy_cache: crate::taffy_host::style_slot::TaffyStyleSlot::default(),
         }

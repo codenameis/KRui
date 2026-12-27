@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "BiDi-aware, CJK/Korean/Emoji-capable text shaping and glyph rasterization via cosmic-text for KRui"
 
+[features]
+default = ["system-fonts"]
+system-fonts = ["cosmic-text/fontconfig"]
+
 [dependencies]
 krui-style = { workspace = true }
 cosmic-text = { workspace = true }
@@ -12,8 +16,25 @@ swash = { workspace = true }
 unicode-bidi = { workspace = true }
 unicode-segmentation = { workspace = true }
 
-[target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))'.dependencies]
-cosmic-text = { workspace = true, features = ["fontconfig"] }
-
 [lints]
 workspace = true
+
+[[test]]
+name = "phase3_text_upgrade"
+required-features = ["system-fonts"]
+
+[[test]]
+name = "round7_text_regressions"
+required-features = ["system-fonts"]
+
+[[test]]
+name = "text_cache_equivalence"
+required-features = ["system-fonts"]
+
+[[test]]
+name = "text_tests"
+required-features = ["system-fonts"]
+
+[[test]]
+name = "wave2b_nowrap_align"
+required-features = ["system-fonts"]

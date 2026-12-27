@@ -8,10 +8,6 @@ pub(crate) use self::roles_and_cursor::{is_node_text_selectable, resolve_tag_sem
 pub use self::roles_and_cursor::{
     ElementAttrs, ElementRoleFlags, FocusOrigin, HoveredCursorKind, ViewFragment,
 };
-pub(crate) use crate::view_tree::grapheme::{
-    byte_to_char_idx, char_to_byte_idx, delete_active_selection_in_node, next_grapheme_char_idx,
-    prev_grapheme_char_idx, snap_char_to_grapheme_boundary, sync_node_text_context,
-};
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
 use krui_style::{CompiledStyle, TextStyle};
@@ -107,6 +103,50 @@ impl NodeId {
     pub const fn new(index: u32, generation: u32) -> Self {
         Self { index, generation }
     }
+}
+
+/// Offset added to `NodeId` indices when generating `accesskit` node IDs (`1` is reserved for root window).
+pub const A11Y_ID_OFFSET: u64 = 10;
+
+/// Strongly-typed wrapper around an `accesskit` 64-bit node identifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct A11yId(pub u64);
+
+impl From<NodeId> for A11yId {
+    fn from(node_id: NodeId) -> Self {
+        let high = (node_id.generation as u64) << 32;
+        let low = (node_id.index as u64) + A11Y_ID_OFFSET;
+        Self(high | low)
+    }
+}
+
+impl TryFrom<A11yId> for NodeId {
+    type Error = ();
+
+    fn try_from(a11y_id: A11yId) -> Result<Self, Self::Error> {
+        let generation = (a11y_id.0 >> 32) as u32;
+        let low = a11y_id.0 & 0xFFFF_FFFF;
+        if low >= A11Y_ID_OFFSET {
+            Ok(NodeId {
+                index: (low - A11Y_ID_OFFSET) as u32,
+                generation,
+            })
+        } else {
+            Err(())
+        }
+    }
+}
+
+impl TryFrom<u64> for NodeId {
+    type Error = ();
+
+    fn try_from(raw_ak_id: u64) -> Result<Self, Self::Error> {
+        Self::try_from(A11yId(raw_ak_id))
+    }
+}
+
+pub(crate) fn attr_bool_enabled(value: Option<&str>) -> bool {
+    value.is_some_and(|raw| !matches!(raw.trim().to_ascii_lowercase().as_str(), "false" | "0"))
 }
 
 /// Parameters for allocating a retained [`ElementNode`] without wide positional argument lists.
@@ -420,7 +460,7 @@ pub(crate) fn upsert_raw_node_attr(
             entry.attrs.push((key.to_string(), val));
             true
         }
-    } else if let Some(entry) = inner.dom.pseudo_pointer_mut(node_id) {
+    } else if let Some(entry) = inner.dom.sparse_mut().pseudo_pointer.get_mut(&node_id) {
         let before_len = entry.attrs.len();
         entry.attrs.retain(|(k, _)| k != key);
         entry.attrs.len() != before_len

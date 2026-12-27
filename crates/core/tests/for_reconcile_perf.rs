@@ -3,7 +3,6 @@
 use krui_core::{NodeId, PaintScene, ViewTree};
 use krui_signals::{ReactiveSession, Signal};
 use krui_style::{Color, DamageTrackingMode};
-use krui_ui_types::{with_krui_for_source, KruiEqProbe, KruiForKey, KruiForKeyProbe};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -71,11 +70,11 @@ fn mount_perf_row(
 }
 
 fn eq_row_item(a: &RowItem, b: &RowItem) -> bool {
-    KruiEqProbe(a, b).krui_items_equal()
+    a == b
 }
 
-fn key_row_item(it: &RowItem) -> KruiForKey {
-    KruiForKeyProbe(&it.id).to_krui_for_key()
+fn key_row_item(it: &RowItem) -> u32 {
+    it.id
 }
 
 #[test]
@@ -96,7 +95,11 @@ fn for_same_keys_skips_unchanged_items_and_avoids_relayout() {
         let runs_clone = Rc::clone(&text_runs);
         tree.mount_for_sliced(
             Some(scroll),
-            move |cb| with_krui_for_source(&rows, cb),
+            move |cb| {
+                if rows.try_with(|v| cb(v.as_slice())).is_none() {
+                    cb(&[]);
+                }
+            },
             (key_row_item, eq_row_item),
             move |t, p, sig| mount_perf_row(t, p, sig, &runs_clone),
             None,
@@ -192,11 +195,12 @@ fn for_sliced_reorder_insert_duplicate_and_remove_preserves_identity_and_order()
         let empty_c = Rc::clone(&empty_node);
         tree.mount_for_sliced(
             Some(parent),
-            move |cb| with_krui_for_source(&items, cb),
-            (
-                |it: &(u32, &'static str)| KruiForKeyProbe(&it.0).to_krui_for_key(),
-                |a, b| KruiEqProbe(a, b).krui_items_equal(),
-            ),
+            move |cb| {
+                if items.try_with(|v| cb(v.as_slice())).is_none() {
+                    cb(&[]);
+                }
+            },
+            (|it: &(u32, &'static str)| it.0, |a, b| a == b),
             move |t, p, s| mount_labeled_row(t, p, s, &mounted_c),
             Some(Rc::new(move |t, p| mount_empty_placeholder(t, p, &empty_c))),
         );

@@ -209,14 +209,14 @@ pub(crate) fn notify_children_mutation_inner(inner: &mut ViewTreeInner, parent: 
 }
 
 pub(crate) fn sync_viewport_and_flush_restyle(inner: &mut ViewTreeInner, vw: f32, vh: f32) -> bool {
-    let t0 = crate::view_tree::paint_scene::incremental_state::probe_now();
+    let t0 = inner.dirty.probe_now_us();
     let mut viewport_changed = false;
     if inner.style.sync_viewport(vw, vh) {
         inner.mark_dirty();
         viewport_changed = true;
     }
     flush_pending_restyle(inner);
-    let elapsed = crate::view_tree::paint_scene::incremental_state::probe_elapsed_us(t0);
+    let elapsed = inner.dirty.probe_elapsed_from(t0);
     inner.dirty.add_restyle_us(elapsed);
     viewport_changed
 }
@@ -283,7 +283,7 @@ pub(crate) fn reapply_node_style_from_stylo(
             .node(vid)
             .and_then(|n| n.taffy_node.map(|t| (t, n.style.layout)))
         {
-            crate::view_tree::semantics::set_effective_taffy_layout(inner, vid, tn, lay);
+            super::semantic_visibility::set_effective_taffy_layout(inner, vid, tn, lay);
             inner.layout_engine.mark_dirty(tn);
             inner.mark_node_structure_dirty(vid);
         }

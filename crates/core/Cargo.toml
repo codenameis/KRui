@@ -6,8 +6,8 @@ license.workspace = true
 description = "Platform-agnostic ViewTree, layout/input dispatch, accessibility, and PaintScene for KRui"
 
 [features]
-default = ["tokio"]
-tokio = ["krui-signals/tokio"]
+default = []
+system-fonts = ["krui-text/system-fonts"]
 
 [dependencies]
 krui-signals = { workspace = true }
@@ -20,6 +20,10 @@ krui-a11y = { workspace = true }
 image = { workspace = true }
 unicode-segmentation = { workspace = true }
 slotmap = { workspace = true }
+
+[dev-dependencies]
+krui-assets = { workspace = true }
+krui-text = { workspace = true, features = ["system-fonts"] }
 
 [lints]
 workspace = true

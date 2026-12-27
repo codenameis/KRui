@@ -9,12 +9,14 @@ pub(crate) use range_math::{
 };
 use range_math::{RANGE_DEFAULT_MAX, RANGE_DEFAULT_STEP};
 
-use crate::view_tree::focus_pointer::{transition_focus, FocusTransitionCallbacks};
-use crate::view_tree::form_submit::{refresh_control_validity_if_needed, step_select_option};
+use crate::view_tree::focus_transition::{transition_focus, FocusTransitionCallbacks};
+use crate::view_tree::form_submit::step_select_option;
 use crate::view_tree::select_popup::{activate_select_keyboard, step_open_select_popup};
+use crate::view_tree::style_bridge::semantic_visibility::{
+    collect_radio_group_peers, refresh_control_validity_if_needed,
+};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_style::DisplayMode;
 
 mod handlers;
 pub(crate) use handlers::{
@@ -67,76 +69,6 @@ fn find_first_focusable_descendant(inner: &ViewTreeInner, root_id: NodeId) -> Op
         }
     }
     None
-}
-
-struct RadioPeerFilter<'a> {
-    group_name: Option<&'a str>,
-    fallback_parent: Option<NodeId>,
-    form_id: Option<NodeId>,
-    visible_only: bool,
-}
-
-pub(crate) fn collect_radio_group_peers(
-    inner: &ViewTreeInner,
-    radio_id: NodeId,
-    visible_only: bool,
-) -> Vec<NodeId> {
-    let Some(target) = inner.node(radio_id) else {
-        return Vec::new();
-    };
-    let group_name = inner
-        .control(radio_id)
-        .and_then(|c| c.control_name.clone())
-        .filter(|s| !s.is_empty());
-    let filter = RadioPeerFilter {
-        group_name: group_name.as_deref(),
-        fallback_parent: target.parent,
-        form_id: crate::view_tree::form_submit::find_enclosing_form(inner, radio_id),
-        visible_only,
-    };
-    let mut order = Vec::new();
-    for &root_id in inner.dom.roots() {
-        collect_radio_peers_recursive(inner, root_id, &filter, &mut order);
-    }
-    order
-}
-
-fn collect_radio_peers_recursive(
-    inner: &ViewTreeInner,
-    node_id: NodeId,
-    filter: &RadioPeerFilter<'_>,
-    out: &mut Vec<NodeId>,
-) {
-    let Some(n) = inner.node(node_id) else {
-        return;
-    };
-    if n.is_anchor()
-        || (filter.visible_only
-            && (n.style.layout.display == DisplayMode::None
-                || crate::view_tree::controls::semantics::is_node_semantically_hidden(
-                    inner, node_id,
-                )))
-    {
-        return;
-    }
-    if n.role == SemanticRole::RadioButton {
-        let peer_name = inner
-            .control(node_id)
-            .and_then(|c| c.control_name.as_deref());
-        let same_form =
-            crate::view_tree::form_submit::find_enclosing_form(inner, node_id) == filter.form_id;
-        let same_group = same_form
-            && match filter.group_name {
-                Some(g) => peer_name == Some(g),
-                None => peer_name.unwrap_or("").is_empty() && n.parent == filter.fallback_parent,
-            };
-        if same_group {
-            out.push(node_id);
-        }
-    }
-    for &cid in &n.children {
-        collect_radio_peers_recursive(inner, cid, filter, out);
-    }
 }
 
 pub(crate) fn select_radio_in_group(
@@ -309,7 +241,7 @@ fn step_slider_control(
     if let Some(node) = inner.node_mut(focused_nid) {
         node.text = next_str.clone();
     }
-    if let Some(ed) = inner.dom.text_edit_mut(focused_nid) {
+    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&focused_nid) {
         ed.committed_value_on_focus = next_str.clone();
     }
     let (input_cb, change_cb) = extract_input_change_cbs(inner, focused_nid, &next_str);

@@ -2,13 +2,13 @@
 //! cursor-offset scroll resolution for `ViewTree`.
 
 mod draws;
-pub(super) use self::draws::emit_shaped_glyph_and_ime_primitives;
-pub(crate) use self::draws::{apply_text_selection_drag, single_line_input_align_dx};
+pub(super) use self::draws::{
+    emit_shaped_glyph_and_ime_primitives, ShapedNodeTextMeta, TextDrawContext,
+};
 use crate::scene::{DrawPrimitive, PaintScene};
 use crate::view_tree::clip_shape::ClipState;
-use crate::view_tree::key_routing::clamp_vertical_span;
+use crate::view_tree::ime_actions::clamp_vertical_span;
 use crate::view_tree::paint::{push_flat_box, FlatBoxSpec, MIN_TEXT_HIGHLIGHT_HEIGHT_PX};
-use crate::view_tree::paint_text::TextDrawContext;
 use krui_a11y::SemanticRole;
 use krui_layout::LayoutRect;
 use krui_style::{

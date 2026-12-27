@@ -472,7 +472,7 @@ mod tests {
 
     #[test]
     fn record_counters_bypass_budget_deduplicates_charged_primitives() {
-        use crate::wgpu_compositor::frame_resources::RecordCounters;
+        use crate::wgpu_frame_resources::RecordCounters;
         let limits = krui_core::GpuResourceLimits {
             max_vertices_per_frame: 4,
             max_indices_per_frame: 6,
