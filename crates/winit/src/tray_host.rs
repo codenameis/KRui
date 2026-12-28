@@ -1,19 +1,22 @@
-//! OS tray icon lifecycle, `tray-icon`/`muda` native menu builder, and [`WindowCommand`] executor.
+//! OS tray icon lifecycle and `tray-icon`/`muda` native menu builder.
 
-use crate::frame_pacing::{KruiWinitEvent, WindowEventHooks};
-use crate::tray::{TrayConfig, TrayMenuItem, WindowCommand};
-use crate::window_loop::host::{ActiveTrayHost, StandardWindowHost, WindowVisibility};
-use krui_host_api::HostedApp;
-use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
-
+use crate::frame_pacing::KruiWinitEvent;
 #[cfg(feature = "tray")]
 use crate::tray::{TrayClickButton, TrayEvent};
+use crate::tray::{TrayConfig, TrayMenuItem};
 #[cfg(feature = "tray")]
 use tray_icon::menu::{
     CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
 };
 #[cfg(feature = "tray")]
 use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use winit::event_loop::EventLoopProxy;
+
+/// Owned native system tray handle dropped cleanly on exit.
+pub(crate) struct ActiveTrayHost {
+    #[cfg(feature = "tray")]
+    tray: tray_icon::TrayIcon,
+}
 
 #[cfg(feature = "tray")]
 fn map_mouse_button(button: MouseButton) -> TrayClickButton {
@@ -161,70 +164,5 @@ impl ActiveTrayHost {
         self.tray.set_menu(Some(Box::new(build_native_menu(items))));
         #[cfg(not(feature = "tray"))]
         let _ = items;
-    }
-}
-
-fn reveal_host_window<A: HostedApp, H: WindowEventHooks<A>>(host: &mut StandardWindowHost<A, H>) {
-    host.visibility.reveal();
-    if let Some(win) = &host.window {
-        win.set_visible(true);
-        win.set_minimized(false);
-        win.focus_window();
-        win.request_redraw();
-    }
-}
-
-fn hide_host_window<A: HostedApp, H: WindowEventHooks<A>>(host: &mut StandardWindowHost<A, H>) {
-    host.visibility = WindowVisibility::Hidden;
-    host.is_left_mouse_down = false;
-    host.hook_pointer_buttons = 0;
-    if let Some(win) = &host.window {
-        win.set_visible(false);
-    }
-}
-
-/// Applies a [`WindowCommand`] returned by a tray handler or window close policy.
-pub(crate) fn apply_window_command_to_host<A: HostedApp, H: WindowEventHooks<A>>(
-    host: &mut StandardWindowHost<A, H>,
-    event_loop: &ActiveEventLoop,
-    cmd: WindowCommand,
-) {
-    match cmd {
-        WindowCommand::None => {}
-        WindowCommand::ShowWindow => reveal_host_window(host),
-        WindowCommand::HideToTray => hide_host_window(host),
-        WindowCommand::ToggleWindowVisibility => {
-            if host.visibility.is_hidden() {
-                reveal_host_window(host);
-            } else {
-                hide_host_window(host);
-            }
-        }
-        WindowCommand::Quit => {
-            host.tray_host = None;
-            event_loop.exit();
-        }
-        WindowCommand::SetCloseBehavior(behavior) => {
-            host.options.close_behavior = behavior;
-        }
-        WindowCommand::SetTrayTooltip(tip) => {
-            if let Some(tray) = &host.tray_host {
-                tray.set_tooltip(&tip);
-            }
-        }
-        WindowCommand::RebuildTrayMenu(items) => {
-            if let Some(tray) = &host.tray_host {
-                tray.set_menu(&items);
-            }
-        }
-        WindowCommand::UpdateCloseBehaviorAndMenu {
-            close_behavior,
-            menu_items,
-        } => {
-            host.options.close_behavior = close_behavior;
-            if let Some(tray) = &host.tray_host {
-                tray.set_menu(&menu_items);
-            }
-        }
     }
 }

@@ -2,10 +2,11 @@
 
 #![forbid(unsafe_code)]
 
-use krui::{
-    caret_rect, Color, CompiledStyle, ElementRoleFlags, GpuResourceLimits, LayoutRect, NodeId,
-    RendererBackend, TinySkiaRenderer, ViewTree,
-};
+use krui_core::{caret_rect, ElementRoleFlags, ViewTree};
+use krui_renderer::{RendererBackend, TinySkiaRenderer};
+use krui_scene::GpuResourceLimits;
+use krui_style::{Color, CompiledStyle, LayoutRect};
+use krui_ui_types::NodeId;
 
 fn elem(
     tree: &mut ViewTree,

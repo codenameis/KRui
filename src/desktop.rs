@@ -1,7 +1,7 @@
 //! Desktop `krui-winit` + `tokio` convenience launcher (`krui::launch`).
 
-use krui_core::RenderBackendPreference;
 use krui_native::NativeApp;
+use krui_scene::RenderBackendPreference;
 use krui_winit::{run_app_window, EngineSession};
 use std::sync::Arc;
 use ui::{NonQuiescentCommitPolicy, ViewRoot};

@@ -3,8 +3,9 @@
 //! A free (MIT/Apache-2.0), performance-first, cross-platform Rust GUI engine.
 //!
 //! Front-end `.htmlx` + `#[derive(Widget)]`/`#[derive(View)]` authoring lives in the `ui` crate.
-//! This root crate re-exports the retained-mode engine core (`krui-core`, `krui-style`,
-//! `krui-layout`, `krui-text`, `krui-a11y`, `krui-renderer`, `krui-winit`, `krui-signals`).
+//! This slim umbrella crate re-exports `ui`, `krui-native`, `krui-host-api`, `krui-scene`,
+//! `krui-winit`, `krui-assets`, `krui-web`, `krui-charts`, `krui-ui-types`, `krui-signals`,
+//! and `krui-style`.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -47,7 +48,7 @@ pub use desktop::{launch, launch_with_title, run_headless, try_launch_with_title
 #[cfg(all(feature = "http-assets", not(target_arch = "wasm32")))]
 pub use krui_assets::HttpAssetLoader;
 #[cfg(all(
-    any(feature = "native-engine", feature = "http-assets"),
+    any(feature = "desktop", feature = "desktop-lite", feature = "http-assets"),
     not(target_arch = "wasm32")
 ))]
 pub use krui_assets::{validate_external_file_path, CompositeAssetLoader, FsAssetLoader};
@@ -75,41 +76,13 @@ pub use krui_ui_types::{
     TaskSpawner, Timestamp, UiDomEventKind, WheelEvent, WheelHandler, WheelTarget, A11Y_ID_OFFSET,
 };
 
-#[cfg(feature = "native-engine")]
-pub use krui_a11y::{
-    A11yAction, A11yActionData, A11yActionRequest, A11yNodeDescriptor, AccessNode, AccessTree,
-    AccessibilityEngine, SemanticRole,
+#[cfg(feature = "native")]
+pub use krui_scene::{
+    ActiveBackendKind, DeferredGlyphSource, DrawPrimitive, DynamicSlotBuffer, DynamicSlotOverride,
+    FrameDamageOutput, FrameRenderStats, GpuResourceLimits, InlineGlyphSource, PaintScene,
+    PaintScenePool, PositionedGlyph, RenderBackendPreference, SceneBuildPerfStats,
+    SceneBuildPhaseTimings, ScrollShiftHint,
 };
-#[cfg(feature = "native-engine")]
-pub use krui_core::{
-    caret_rect, collect_widget_hotspots, create_router, key_name_for_keydown, next_spatial_focus,
-    route_key, route_key_with_repeat, use_navigator, utf16_to_utf8_offset, utf16_to_utf8_range,
-    utf8_to_utf16_offset, utf8_to_utf16_range, ActiveBackendKind, BranchMountFn, CalibrationPair,
-    CoreApp, CoreWidgetApp, DirectiveContext, DrawPrimitive, DynamicSlotBuffer,
-    DynamicSlotOverride, EditingState, EditorActionKind, ElementAttrs, ElementHandle,
-    ElementRoleFlags, ExtensibleEvent, FocusOrigin, FocusState, FocusableCandidate,
-    FrameDamageOutput, FrameRenderStats, GpuResourceLimits, Hangul2BulsikAutomaton, HangulStep,
-    HoveredCursorKind, ImeEvent, ImeState, KeyAction, KeyInfo, Navigator, PaintScene,
-    PaintScenePool, RenderBackendPreference, RouteEntryMeta, Router, RouterOutlet,
-    SceneBuildPerfStats, SceneBuildPhaseTimings, ScrollShiftHint, SpatialNavDirection,
-    TextEditSnapshot, TextInputHost, TouchCalibrationMatrix, TouchPhaseKind, ViewFragment,
-    ViewTree, ViewportInsets, WidgetActionBinding, WidgetHotspot, WidgetRenderConfig,
-    WidgetSizeClass, WidgetSnapshot, MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE,
-    TOUCH_SLOP_PX,
-};
-#[cfg(feature = "native-engine")]
-pub use krui_layout::{LayoutEngine, TextContext};
-#[cfg(feature = "native-engine")]
-pub use krui_renderer::convert_rgba8_to_rgb565_le_dithered;
-#[cfg(all(feature = "native-engine", feature = "desktop"))]
-pub use krui_renderer::{
-    AdaptiveRenderer, DualGlyphAtlas, GpuContext, RendererBackend, TinySkiaRenderer, WgpuRenderer,
-    WindowSurfacePresenter,
-};
-#[cfg(all(feature = "native-engine", not(feature = "desktop")))]
-pub use krui_renderer::{AdaptiveRenderer, RendererBackend, TinySkiaRenderer};
-#[cfg(feature = "native-engine")]
-pub use krui_scene::{DeferredGlyphSource, InlineGlyphSource, PositionedGlyph};
 pub use krui_signals::{
     batch, computed, current_runtime_id, current_wake_handle, debug_stats, effect, is_scope_paused,
     on_frame, poll_async_tasks, provide_service, provide_shared, register_async_poller,
@@ -138,12 +111,6 @@ pub use krui_style::{
     ReducedMotionPreference, RootProfileAttrs, TextAlign, TextAlignOrigin, TextDirection,
     TextPatchOp, TextStyle, TierProfile, Transform2D, TransitionCurve, TransitionMask,
     TransitionSpec, UserSelect, MAX_GRID_TRACKS,
-};
-#[cfg(feature = "native-engine")]
-pub use krui_text::{
-    compute_ime_visuals, init_shared_font_policy, load_shared_font_bytes, DecodedGlyphBitmap,
-    ImeUnderlineSegment, ImeVisualGeometry, RasterizedGlyph, RichTextSpan, ShapedTextLayout,
-    SystemFontPolicy, TextEditBuffer, TextEngine, TextLineMetrics,
 };
 #[cfg(all(feature = "web-dom", test))]
 pub use krui_web::MockDomBackend;

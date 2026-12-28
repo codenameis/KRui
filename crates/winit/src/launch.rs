@@ -1,12 +1,12 @@
 //! Interactive desktop window entrypoints (`run_app_window*`).
 
-use crate::app_icon::WindowOptions;
 use crate::frame_pacing::{
     KruiWinitEvent, NoopWindowHooks, ResizeCoalescer, WindowEventHooks, WinitProxyUiWaker,
     WinitWakeHandle,
 };
 use crate::ime_adapter::WinitImeStateCache;
 use crate::session::EngineSession;
+use crate::tray::WindowOptions;
 use crate::tray_host::install_tray_event_forwarders;
 use crate::window_loop::host::{
     PointerLockState, RepaintMode, StandardWindowHost, WindowVisibility,

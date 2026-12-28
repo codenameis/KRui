@@ -2,6 +2,7 @@
 //! and pointer capture for drag interactions (`canvas`, sliders, splitters, 3D viewports).
 
 pub(crate) mod dom_listener;
+mod gestures;
 mod pointer;
 
 use crate::backend::{DomEventCallback, DomEventKind, ListenerId};
@@ -51,13 +52,13 @@ pub(crate) fn attach_listener(
         }
         (DomEventKind::Wheel, DomEventCallback::Wheel(cb)) => attach_wheel(id, node, target, cb),
         (DomEventKind::Swipe, DomEventCallback::Swipe(cb)) => {
-            super::browser_gestures::attach_swipe_listener(id, node, target, cb)
+            gestures::attach_swipe_listener(id, node, target, cb)
         }
         (DomEventKind::Pinch, DomEventCallback::Pinch(cb)) => {
-            super::browser_gestures::attach_pinch_listener(id, node, target, cb)
+            gestures::attach_pinch_listener(id, node, target, cb)
         }
         (DomEventKind::LongPress, DomEventCallback::LongPress(cb)) => {
-            super::browser_gestures::attach_long_press_listener(id, node, target, cb)
+            gestures::attach_long_press_listener(id, node, target, cb)
         }
         (DomEventKind::KeyDown, DomEventCallback::Text(cb)) => attach_keydown(id, target, cb),
         (

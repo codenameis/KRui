@@ -31,7 +31,7 @@ pub mod tray;
 pub mod tray_host;
 pub mod window_loop;
 
-pub use app_icon::{AppIcon, AppIconError, CloseBehavior, WindowOptions, MAX_ICON_DIMENSION};
+pub use app_icon::{AppIcon, AppIconError, CloseBehavior, MAX_ICON_DIMENSION};
 pub use clipboard::{get_clipboard_text, set_clipboard_text};
 pub use frame_pacing::{
     compute_idle_control_flow, compute_idle_control_flow_with_interval,
@@ -57,7 +57,7 @@ pub use session::{EngineSession, FrameTelemetry};
 pub use softbuffer_presenter::{pack_premultiplied_rgba_to_softbuffer_u32, SoftbufferPresenter};
 pub use tray::{
     resolve_close_request_command, TrayClickButton, TrayConfig, TrayEvent, TrayMenuItem,
-    WindowCommand,
+    WindowCommand, WindowOptions,
 };
 #[cfg(feature = "tray")]
 pub use tray_host::build_native_menu;

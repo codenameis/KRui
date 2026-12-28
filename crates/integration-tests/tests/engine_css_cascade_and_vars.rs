@@ -3,7 +3,9 @@
 #![cfg(test)]
 #![forbid(unsafe_code)]
 
-use krui::{Color, ElementRoleFlags, NodeId, ViewTree};
+use krui_core::{ElementRoleFlags, ViewTree};
+use krui_style::Color;
+use krui_ui_types::NodeId;
 
 fn elem(
     tree: &mut ViewTree,

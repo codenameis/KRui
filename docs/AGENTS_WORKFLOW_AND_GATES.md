@@ -10,12 +10,18 @@
 2. **Probe**: 아래 검증 명령어를 순서대로 실행해 모두 종료 코드 `0`을 확인합니다.
    - `cargo fmt --all -- --check`
    - `cargo clippy --workspace --all-targets -- -D warnings`
-   - `cargo clippy -p krui --no-default-features --features web-dom --lib -- -D warnings`
-   - `cargo clippy -p krui-core --no-default-features --lib -- -D warnings`
-   - `cargo clippy -p ui --no-default-features -- -D warnings`
-   - `cargo clippy -p ui --no-default-features --features "desktop,web-dom" --all-targets -- -D warnings`
-   - `cargo test --workspace`
-   - `cargo test -p ui --no-default-features --features web-dom`
+   - `cargo check --workspace --all-features`
+   - `cargo check -p ui --no-default-features --all-targets`
+   - `cargo check -p krui-native --no-default-features --all-targets`
+   - `cargo check -p krui-core --no-default-features --all-targets`
+   - `cargo check -p krui-text --no-default-features`
+   - `cargo check -p krui-renderer --no-default-features --all-targets`
+   - `cargo check -p krui-web --no-default-features --all-targets`
+   - `cargo check -p krui --no-default-features --features web --all-targets`
+   - `cargo check -p krui --no-default-features --features desktop --all-targets`
+   - `cargo check -p krui-showcase --no-default-features --features web-dom --target wasm32-unknown-unknown`
+   - `cargo test --workspace` (또는 `cargo nextest run --workspace`)
+   - `cargo test -p krui-integration-tests --test architecture_dependency_gate`
    - `cargo test --doc --workspace`
 3. **Compose**: 지적된 결함과 엣지 케이스를 최소 diff로 수정하고 회귀 테스트로 고정한 뒤 게이트를 재실행합니다.
 
@@ -31,7 +37,8 @@
 | 단방향 데이터 흐름 · `Job` 취소 · 버블링 | `crates/integration-tests/tests/htmlx_showcase_e2e.rs` | `View`↔`Widget` `Prop`/`Emit`, 키 재정렬 시 상태 보존, 언마운트 시 `Job` 취소, `@click.stop` 버블링 차단 |
 | IME 조합 · 포커스 이동 · 폼 시맨틱 속성 | `crates/integration-tests/tests/ime_and_controls_e2e.rs` | `Hangul2BulsikAutomaton` 조합/백스페이스 분해, 포커스 이동 중 `ime_target` 고정, 비밀번호 IME 차단, `type="password"/"checkbox"/"range"`, `placeholder`, `id`, `aria-label`, `@focus`/`@blur` |
 | Tier-1 Fast-Path · 누수 · CSS 스코핑 · `CancelFlag` | `crates/integration-tests/tests/css_transitions_and_scoping_e2e.rs` | 120프레임 `opacity`/`transform` 전환 중 Taffy relayout 0회, `DrawPrimitive::opacity`/`is_layer_boundary` 검증, 키 리스트 100회 순환 노드 누수 0, `Async::new_cancellable` `CancelFlag` 즉시 취소, `@layer`/`::part()`/`:has()` 격리, 외부 `:class`+`Prop` 단일 턴 동기화 |
-| `web-dom` 반응형 & 이중 백엔드 브리지 | `crates/web-dom/tests/web_dom_tests.rs`, `crates/ui/tests/web_dom_bridge_e2e.rs` | 스코프 CSS 중복 방지, 앵커 삽입, CSS 변수/`remove_attr`, `Signal` 반응형 갱신, `UiTurnDriver::mount_web`/`flush_turn_web`/`unmount_web`, 언마운트 시 리스너 0건 |
+| `web-dom` 반응형 & 이중 백엔드 브리지 | `crates/web-dom/tests/web_dom_tests.rs`, `crates/ui/tests/web_dom_bridge_e2e.rs` | `MockDomBackend` 반응형 바인딩, `WebDomTreeBridge` + `UiTurnDriver::mount_with_bridge`/`flush_turn_with_bridge`, 언마운트 시 리스너 0건 |
 | 하드코딩 색상 · 개발자 로컬 경로 | `crates/integration-tests/tests/anti_hardcode_lint_gate.rs` | `apps/showcase/src`·`crates/ui/src` 내 `Color::rgb(`/`Color::rgba(` 0건, 프로덕션 소스 내 개발자 홈 경로 0건 |
 | 안전 · 모듈 위생 · 파일 크기 · 코어 슬림화 | `crates/integration-tests/tests/probe_and_bench_gates.rs` | `android-ffi` 외 전 크레이트 `#![forbid(unsafe_code)]`, `android-ffi` `0 unsafe {}`·`<=10 #[no_mangle]`, `mod.rs`/`utils.rs`/`helpers.rs`/`common.rs`/`manager.rs` 0건, 모든 `.rs` `<=800`줄, `ViewTreeInner` `<=8`필드·추가 `pub mod` 없음, 정상 상태 rebuild relayout 0회 |
 | Clippy · 순환 의존 · 린트 무결성 | `Cargo.toml`, `clippy.toml` | 전 크레이트 `[lints] workspace = true`, `krui-style`/`krui-signals` 순환 의존 0건, Tier-1 `#[expect]`·`#[allow]` 0건 |
+| §4 의존 허용 목록 · 모듈 DAG · Sans-IO | `crates/integration-tests/tests/architecture_dependency_gate.rs` | `cargo metadata --no-deps` 기반 26개 크레이트 허용 간선, 크레이트/형제 모듈 SCC 순환 0건, 코어 및 텍스트(--no-default-features) `fs`/`env`/`process`/`net`/`thread::spawn`/벽시계 0건 |

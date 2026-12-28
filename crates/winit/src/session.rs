@@ -247,9 +247,11 @@ impl<A: HostedApp> EngineSession<A> {
         &mut self,
         mut platform: PlatformOutput,
     ) -> (bool, Option<String>) {
+        let prev_a11y = self.last_platform.a11y_dirty;
+        let prev_title = self.last_platform.window_title.take();
         let clipboard = std::mem::take(&mut platform.clipboard);
-        let mut title = platform.window_title.take();
-        let mut a11y_dirty = platform.a11y_dirty;
+        let mut title = platform.window_title.take().or(prev_title);
+        let mut a11y_dirty = prev_a11y || platform.a11y_dirty;
         platform.a11y_dirty = false;
         self.last_platform = platform;
         if let Some(mut after_paste) = apply_platform_clipboard(&mut self.app, clipboard) {
@@ -266,10 +268,8 @@ impl<A: HostedApp> EngineSession<A> {
 
     pub(crate) fn absorb_standalone_platform(&mut self, platform: PlatformOutput) {
         let (a11y_dirty, title) = self.drain_platform_side_effects(platform);
-        self.last_platform.a11y_dirty |= a11y_dirty;
-        if title.is_some() {
-            self.last_platform.window_title = title;
-        }
+        self.last_platform.a11y_dirty = a11y_dirty;
+        self.last_platform.window_title = title;
     }
 
     pub(crate) fn present_frame<R>(
@@ -565,6 +565,43 @@ mod tests {
                 now,
             ),
             ControlFlow::WaitUntil(last + interval)
+        );
+    }
+
+    #[test]
+    fn absorb_standalone_platform_preserves_prior_one_shots_across_calls() {
+        let mut session = EngineSession::new(
+            krui_core::CoreApp::new(),
+            320,
+            240,
+            krui_scene::RenderBackendPreference::ForceTinySkia,
+        );
+        let first = PlatformOutput {
+            a11y_dirty: true,
+            window_title: Some("KRui Headless".into()),
+            ..PlatformOutput::default()
+        };
+        let second = PlatformOutput {
+            a11y_dirty: false,
+            window_title: None,
+            ..PlatformOutput::default()
+        };
+        session.absorb_standalone_platform(first);
+        session.absorb_standalone_platform(second);
+        assert!(session.last_platform.a11y_dirty);
+        assert_eq!(
+            session.last_platform.window_title.as_deref(),
+            Some("KRui Headless")
+        );
+        let (drained_a11y, drained_title) =
+            session.drain_platform_side_effects(PlatformOutput::default());
+        assert!(drained_a11y);
+        assert_eq!(drained_title.as_deref(), Some("KRui Headless"));
+        assert!(!session.last_platform.a11y_dirty);
+        assert_eq!(session.last_platform.window_title, None);
+        assert_eq!(
+            session.drain_platform_side_effects(PlatformOutput::default()),
+            (false, None)
         );
     }
 }

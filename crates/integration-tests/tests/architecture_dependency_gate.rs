@@ -1,0 +1,406 @@
+#![cfg(test)]
+#![forbid(unsafe_code)]
+//! CI architecture gate enforcing §4 internal dependency allowlist, crate/module DAG acyclicity,
+//! and Sans-IO engine purity via `cargo metadata --no-deps` and `syn` AST inspection.
+
+mod architecture_dependency_gate {
+    pub mod ast_scan;
+    pub mod metadata_graph;
+}
+
+use architecture_dependency_gate::ast_scan::{
+    collect_rs_files, find_all_nested_sibling_sccs, scan_module_deps, scan_sans_io_file,
+    verify_text_font_loader_gating,
+};
+use architecture_dependency_gate::metadata_graph::{find_sccs, parse_internal_deps};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::process::Command;
+
+const VERIFY_TOOL_DEPS: &[&str] = &[
+    "krui",
+    "ui",
+    "krui-native",
+    "krui-host-api",
+    "krui-core",
+    "krui-scene",
+    "krui-css-engine",
+    "krui-layout",
+    "krui-text",
+    "krui-a11y",
+    "krui-renderer",
+    "krui-web",
+    "krui-charts",
+    "krui-assets",
+    "krui-winit",
+    "krui-ui-types",
+    "krui-signals",
+    "krui-style",
+];
+
+const SHELL_DEPS: &[&str] = &[
+    "krui-host-api",
+    "krui-scene",
+    "krui-a11y",
+    "krui-renderer",
+    "krui-ui-types",
+    "krui-style",
+];
+
+const ALLOWED_INTERNAL_DEPS: &[(&str, &[&str])] = &[
+    ("krui-style", &[]),
+    ("krui-signals", &[]),
+    ("krui-ui-types", &["krui-style", "krui-signals"]),
+    ("krui-css-engine", &["krui-style"]),
+    ("krui-text", &["krui-style"]),
+    ("krui-a11y", &["krui-style"]),
+    ("krui-layout", &["krui-css-engine", "krui-style"]),
+    ("ui-macros", &["krui-css-engine"]),
+    ("krui-scene", &["krui-ui-types", "krui-style"]),
+    (
+        "krui-charts",
+        &["krui-ui-types", "krui-signals", "krui-style"],
+    ),
+    ("krui-web", &["krui-ui-types", "krui-signals", "krui-style"]),
+    ("krui-assets", &["krui-ui-types"]),
+    (
+        "ui",
+        &["ui-macros", "krui-ui-types", "krui-signals", "krui-style"],
+    ),
+    (
+        "krui-host-api",
+        &["krui-scene", "krui-a11y", "krui-ui-types", "krui-style"],
+    ),
+    (
+        "krui-renderer",
+        &["krui-scene", "krui-text", "krui-ui-types", "krui-style"],
+    ),
+    (
+        "krui-core",
+        &[
+            "krui-host-api",
+            "krui-scene",
+            "krui-layout",
+            "krui-css-engine",
+            "krui-text",
+            "krui-a11y",
+            "krui-ui-types",
+            "krui-signals",
+            "krui-style",
+        ],
+    ),
+    ("krui-winit", SHELL_DEPS),
+    ("krui-android-ffi", SHELL_DEPS),
+    ("krui-kms", SHELL_DEPS),
+    ("krui-engine-host", SHELL_DEPS),
+    (
+        "krui-native",
+        &[
+            "ui",
+            "krui-core",
+            "krui-host-api",
+            "krui-scene",
+            "krui-a11y",
+            "krui-ui-types",
+            "krui-signals",
+            "krui-style",
+        ],
+    ),
+    (
+        "krui-bevy",
+        &[
+            "krui-engine-host",
+            "krui-host-api",
+            "krui-core",
+            "krui-signals",
+            "krui-ui-types",
+            "krui-style",
+        ],
+    ),
+    (
+        "krui",
+        &[
+            "ui",
+            "krui-signals",
+            "krui-style",
+            "krui-ui-types",
+            "krui-charts",
+            "krui-native",
+            "krui-host-api",
+            "krui-scene",
+            "krui-winit",
+            "krui-assets",
+            "krui-web",
+        ],
+    ),
+    (
+        "krui-showcase",
+        &["krui", "ui", "krui-ui-types", "krui-signals", "krui-style"],
+    ),
+    ("krui-bench", VERIFY_TOOL_DEPS),
+    ("krui-integration-tests", VERIFY_TOOL_DEPS),
+];
+
+const SANS_IO_CRATES: &[&str] = &[
+    "crates/core/src",
+    "crates/css-engine/src",
+    "crates/layout/src",
+    "crates/scene/src",
+    "crates/a11y/src",
+    "crates/host-api/src",
+    "crates/style/src",
+    "crates/signals/src",
+    "crates/ui/src",
+    "crates/ui-types/src",
+    "crates/text/src",
+];
+
+fn validate_allowlist_and_dag(
+    graph: &BTreeMap<String, BTreeSet<String>>,
+    allowlist: &[(&str, &[&str])],
+) -> Vec<String> {
+    let allowed_map: BTreeMap<&str, BTreeSet<&str>> = allowlist
+        .iter()
+        .map(|(k, vs)| (*k, vs.iter().copied().collect()))
+        .collect();
+    let mut violations = Vec::new();
+    for (pkg, deps) in graph {
+        let Some(allowed) = allowed_map.get(pkg.as_str()) else {
+            violations.push(format!("unlisted workspace crate `{pkg}` in §4 allowlist"));
+            continue;
+        };
+        for dep in deps {
+            if !allowed.contains(dep.as_str()) {
+                violations.push(format!("forbidden internal dependency: `{pkg}` -> `{dep}`"));
+            }
+        }
+    }
+    for scc in find_sccs(graph) {
+        violations.push(format!("workspace crate cycle: {}", scc.join(" <-> ")));
+    }
+    violations
+}
+
+#[test]
+fn workspace_internal_dependencies_match_section4_allowlist() {
+    let root = krui_integration_tests::workspace_root();
+    let output = Command::new("cargo")
+        .args([
+            "metadata",
+            "--no-deps",
+            "--format-version",
+            "1",
+            "--manifest-path",
+            &root.join("Cargo.toml").to_string_lossy(),
+        ])
+        .output()
+        .expect("run cargo metadata");
+    assert!(
+        output.status.success(),
+        "cargo metadata failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json = String::from_utf8(output.stdout).expect("utf-8 cargo metadata");
+    let graph = parse_internal_deps(&json).expect("parse cargo metadata JSON");
+    assert!(
+        graph.len() >= 26,
+        "expected >= 26 workspace members, got {}",
+        graph.len()
+    );
+    let violations = validate_allowlist_and_dag(&graph, ALLOWED_INTERNAL_DEPS);
+    assert!(
+        violations.is_empty(),
+        "§4 dependency / DAG violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn workspace_internal_modules_have_zero_sibling_cycles() {
+    let root = krui_integration_tests::workspace_root();
+    let mut violations = Vec::new();
+    for entry in fs::read_dir(root.join("crates"))
+        .expect("read crates dir")
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if matches!(name.as_str(), "integration-tests" | "bench") {
+            continue;
+        }
+        let src_dir = entry.path().join("src");
+        if !src_dir.is_dir() {
+            continue;
+        }
+        violations.extend(
+            find_all_nested_sibling_sccs(&name, &src_dir).expect("scan nested module cycles"),
+        );
+    }
+    assert!(
+        violations.is_empty(),
+        "internal sibling-module cycles detected:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn sans_io_crates_forbid_fs_env_process_net_thread_spawn_and_wall_clock() {
+    let root = krui_integration_tests::workspace_root();
+    let mut violations = Vec::new();
+    for rel in SANS_IO_CRATES {
+        let is_text = *rel == "crates/text/src";
+        let mut files = Vec::new();
+        collect_rs_files(&root.join(rel), &mut files);
+        for path in files {
+            let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if is_text && matches!(fname, "linux_font_loader.rs" | "windows_font_loader.rs") {
+                continue;
+            }
+            let src = fs::read_to_string(&path).expect("read Sans-IO source");
+            let label = path.to_string_lossy();
+            violations.extend(scan_sans_io_file(&label, &src, is_text));
+        }
+    }
+    let text_lib = fs::read_to_string(root.join("crates/text/src/lib.rs")).expect("read text lib");
+    violations.extend(verify_text_font_loader_gating(&text_lib));
+    assert!(
+        violations.is_empty(),
+        "Sans-IO purity violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn allowlist_and_cycle_validators_reject_forbidden_edges_unlisted_crates_and_cycles() {
+    let mk = |pairs: &[(&str, &[&str])]| -> BTreeMap<String, BTreeSet<String>> {
+        pairs
+            .iter()
+            .map(|(k, vs)| (k.to_string(), vs.iter().map(|v| v.to_string()).collect()))
+            .collect()
+    };
+    let bad = mk(&[
+        ("ui", &["krui-core"]),
+        ("krui", &["krui-core"]),
+        ("krui-bevy", &["krui-renderer"]),
+        ("mystery-crate", &[]),
+        ("a", &["b"]),
+        ("b", &["c"]),
+        ("c", &["a"]),
+    ]);
+    let errs = validate_allowlist_and_dag(&bad, ALLOWED_INTERNAL_DEPS);
+    assert!(errs.iter().any(|e| e.contains("`ui` -> `krui-core`")));
+    assert!(errs.iter().any(|e| e.contains("`krui` -> `krui-core`")));
+    assert!(errs
+        .iter()
+        .any(|e| e.contains("`krui-bevy` -> `krui-renderer`")));
+    assert!(errs.iter().any(|e| e.contains("mystery-crate")));
+    assert!(errs.iter().any(|e| e.contains("a <-> b <-> c")));
+}
+
+#[test]
+fn json_parser_handles_escapes_dep_kinds_and_rejects_malformed_inputs() {
+    let ok_json = r#"{"packages":[
+        {"name":"app","desc":"a\n\"b\"\uD83D\uDE00","dependencies":[
+            {"name":"lib_norm","kind":null},
+            {"name":"lib_build","kind":"build"},
+            {"name":"lib_dev","kind":"dev"},
+            {"name":"lib_tgt","kind":null,"target":"cfg(unix)"},
+            {"name":"ext_dep","kind":null}
+        ]},
+        {"name":"lib_norm","dependencies":[]},
+        {"name":"lib_build","dependencies":[]},
+        {"name":"lib_dev","dependencies":[]},
+        {"name":"lib_tgt","dependencies":[]}
+    ]}"#;
+    let graph = parse_internal_deps(ok_json).expect("valid metadata JSON");
+    assert_eq!(
+        graph["app"],
+        ["lib_build", "lib_norm", "lib_tgt"]
+            .into_iter()
+            .map(String::from)
+            .collect()
+    );
+    assert!(parse_internal_deps(r#"{"packages":[{"name":"a","dependencies":[]}]} tail"#).is_err());
+    assert!(parse_internal_deps(r#"{"packages":[{"name":"a"}]}"#).is_err());
+    assert!(parse_internal_deps(r#"{"packages":[{"name":"a","dependencies":"bad"}]}"#).is_err());
+    assert!(
+        parse_internal_deps(r#"{"packages":[{"name":"\uD800\u0041","dependencies":[]}]}"#).is_err()
+    );
+    assert!(parse_internal_deps(r#"{"packages":[{"name":"\uDC00","dependencies":[]}]}"#).is_err());
+}
+
+#[test]
+fn sans_io_and_module_cycle_ast_scanners_catch_bypasses_and_ignore_cfg_test() {
+    let bad_src = r#"
+        use std::env;
+        use std::time::Instant as Clock;
+        use std::thread;
+        use std as s;
+        use s::net;
+        pub fn run() {
+            let _ = Clock::now();
+            let _ = thread::spawn(|| {});
+            let _ = s::fs::read("x");
+            let _ = <std::time::Instant>::now();
+            let _ = std::thread::scope(|_| {});
+            let _ = std::thread::park_timeout(std::time::Duration::from_millis(1));
+            let _ = std::thread::sleep_ms(1);
+            let _ok = std::thread::panicking();
+        }
+        #[cfg(any(feature = "system-fonts", target_os = "windows"))]
+        fn sneaky() { let _ = std::fs::read("y"); }
+        #[cfg(all(feature = "system-fonts", target_os = "windows"))]
+        fn properly_gated() { let _ = std::fs::read("z"); }
+        #[cfg(test)]
+        mod tests { fn ok() { let _ = std::fs::read("fixture"); } }
+    "#;
+    let errs = scan_sans_io_file("sample.rs", bad_src, true);
+    for needle in [
+        "std::env",
+        "std::net",
+        "std::time::Instant::now",
+        "std::thread::spawn",
+        "std::fs::read",
+        "UFCS path `std::time::Instant::now`",
+        "std::thread::scope",
+        "std::thread::park_timeout",
+        "std::thread::sleep_ms",
+    ] {
+        assert!(
+            errs.iter().any(|e| e.contains(needle)),
+            "expected `{needle}` in {errs:?}"
+        );
+    }
+    assert_eq!(
+        errs.iter().filter(|e| e.contains("std::fs::read")).count(),
+        2,
+        "expected both s::fs::read and cfg(any(...)) sneaky() to be flagged (and properly_gated() skipped): {errs:?}"
+    );
+    assert!(!errs.iter().any(|e| e.contains("panicking")));
+    assert!(!errs.iter().any(|e| e.contains("fixture")));
+    assert!(!verify_text_font_loader_gating(
+        r#"
+            #[cfg(feature = "system-fonts")]
+            mod linux_font_loader;
+            #[cfg(any(feature = "system-fonts", target_os = "windows"))]
+            mod windows_font_loader;
+            "#
+    )
+    .is_empty());
+    assert!(!verify_text_font_loader_gating(
+        r#"
+            #[cfg(feature = "system-fonts")]
+            mod linux_font_loader;
+            #[cfg(feature = "system-fonts")]
+            mod windows_font_loader;
+            mod windows_font_loader;
+            "#
+    )
+    .is_empty());
+
+    let super_deps = scan_module_deps("use super::b::item;", &["crate"], "a", 1).expect("parse");
+    assert_eq!(super_deps, vec!["b".to_string()]);
+    let nested_deps =
+        scan_module_deps("use super::super::b::item;", &["crate"], "a", 2).expect("parse");
+    assert_eq!(nested_deps, vec!["b".to_string()]);
+    assert!(scan_module_deps("fn broken( {", &["crate"], "a", 1).is_err());
+}

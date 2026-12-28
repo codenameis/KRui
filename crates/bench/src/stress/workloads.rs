@@ -3,7 +3,10 @@
 mod excel_grid;
 pub(crate) use excel_grid::{mount_excel_grid, step_excel_grid};
 
-use krui::{Callback, Computed, CoreApp, EngineSession, NodeId, Signal};
+use krui_core::{CoreApp, ElementRoleFlags, ViewTree};
+use krui_signals::{Callback, Computed, Signal};
+use krui_ui_types::NodeId;
+use krui_winit::EngineSession;
 
 const GALLERY_CARD_COUNT: usize = 500;
 const VIRTUAL_TOTAL_ROWS: usize = 10_000;
@@ -164,7 +167,7 @@ fn mount_gallery_dom(session: &mut EngineSession<CoreApp>, b: GalleryDomBindings
         "button",
         Some("toggle-btn".into()),
         None,
-        krui::ElementRoleFlags::BUTTON,
+        ElementRoleFlags::BUTTON,
     );
     tree.set_element_classes(btn, &["action-btn"]);
     tree.set_on_click(btn, on_toggle);
@@ -175,7 +178,7 @@ fn mount_gallery_dom(session: &mut EngineSession<CoreApp>, b: GalleryDomBindings
         "span",
         Some("pill-badge".into()),
         None,
-        krui::ElementRoleFlags::NONE,
+        ElementRoleFlags::NONE,
     );
     tree.set_element_classes(pill, &["pill"]);
     tree.set_static_text(pill, "Mode");
@@ -185,7 +188,7 @@ fn mount_gallery_dom(session: &mut EngineSession<CoreApp>, b: GalleryDomBindings
         "input",
         Some("ime-input".into()),
         None,
-        krui::ElementRoleFlags::INPUT,
+        ElementRoleFlags::INPUT,
     );
     tree.set_inline_style(
         inp,
@@ -195,7 +198,7 @@ fn mount_gallery_dom(session: &mut EngineSession<CoreApp>, b: GalleryDomBindings
     mount_gallery_cards(tree, shell, cards);
 }
 
-fn mount_gallery_cards(tree: &mut krui::ViewTree, shell: NodeId, cards: Signal<Vec<GalleryCard>>) {
+fn mount_gallery_cards(tree: &mut ViewTree, shell: NodeId, cards: Signal<Vec<GalleryCard>>) {
     let gallery = tree.create_html_element(Some(shell), "ul");
     tree.set_element_classes(gallery, &["gallery"]);
     tree.mount_for(
@@ -300,7 +303,7 @@ pub(crate) fn mount_virtual_list(
         "ul",
         Some("vlist-scroll".into()),
         None,
-        krui::ElementRoleFlags::NONE,
+        ElementRoleFlags::NONE,
     );
     tree.set_element_classes(vscroll, &["vscroll"]);
     tree.mount_for(

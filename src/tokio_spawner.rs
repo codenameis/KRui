@@ -54,7 +54,7 @@ impl TaskSpawner for TokioTaskSpawner {
     }
 }
 
-#[cfg(all(test, feature = "native-engine"))]
+#[cfg(all(test, feature = "desktop", not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use krui_assets::FsAssetLoader;

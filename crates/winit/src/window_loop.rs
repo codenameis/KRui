@@ -16,7 +16,8 @@ pub use crate::frame_pacing::{
     ResizeCoalescer, WindowEventHooks, CARET_BLINK_IDLE_TIMEOUT,
 };
 use crate::softbuffer_presenter::DesktopWindowPresenter;
-pub(crate) use host::{ActiveTrayHost, RepaintMode, StandardWindowHost};
+pub(crate) use crate::tray_host::ActiveTrayHost;
+pub(crate) use host::{apply_window_command_to_host, RepaintMode, StandardWindowHost};
 use krui_host_api::{
     ClipboardRequest, HostInputEvent, HostedApp, InputOutcome, NextFrame, PlatformOutput,
     PollOutcome,

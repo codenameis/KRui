@@ -7,8 +7,13 @@ publish = false
 description = "Controlled 120/144Hz performance and CSS stress benchmark binary for KRui"
 
 [dependencies]
-krui = { workspace = true, features = ["desktop"] }
+krui-core = { workspace = true, features = ["system-fonts"] }
 krui-css-engine = { workspace = true }
+krui-scene = { workspace = true }
+krui-signals = { workspace = true }
+krui-style = { workspace = true }
+krui-ui-types = { workspace = true }
+krui-winit = { workspace = true, features = ["gpu"] }
 
 [lints]
 workspace = true

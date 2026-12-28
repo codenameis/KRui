@@ -22,10 +22,11 @@
 mod css_stress;
 mod stress;
 
-use krui::{
-    reset_reactive_runtime, shake_transform, ActiveBackendKind, Callback, Computed, CoreApp,
-    EngineSession, FrameClock, FrameTelemetry, RenderBackendPreference, Signal, ViewTree,
-};
+use krui_core::{CoreApp, ElementRoleFlags, ViewTree};
+use krui_scene::{ActiveBackendKind, RenderBackendPreference};
+use krui_signals::{reset_reactive_runtime, Callback, Computed, FrameClock, Signal};
+use krui_ui_types::shake_transform;
+use krui_winit::{EngineSession, FrameTelemetry};
 
 const WARMUP_FRAMES: usize = 30;
 const MEASURED_FRAMES: usize = 300;
@@ -89,7 +90,7 @@ fn mount_bench_view(tree: &mut ViewTree, clock: &mut FrameClock) -> BenchViewSta
         "button",
         Some("bench-btn".into()),
         None,
-        krui::ElementRoleFlags::BUTTON,
+        ElementRoleFlags::BUTTON,
     );
     tree.set_element_classes(btn, &["bench-btn"]);
     tree.set_on_click(btn, on_activate);

@@ -2,10 +2,11 @@
 
 #![forbid(unsafe_code)]
 
-use krui::{
-    Color, DamageTrackingMode, ElementRoleFlags, GpuResourceLimits, NodeId, PaintScene,
-    RendererBackend, TinySkiaRenderer, ViewTree,
-};
+use krui_core::{ElementRoleFlags, ViewTree};
+use krui_renderer::{RendererBackend, TinySkiaRenderer};
+use krui_scene::{GpuResourceLimits, PaintScene};
+use krui_style::{Color, DamageTrackingMode};
+use krui_ui_types::NodeId;
 
 fn elem(
     tree: &mut ViewTree,

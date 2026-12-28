@@ -1,23 +1,18 @@
 //! Core `StandardWindowHost`, `WindowVisibility`, and tray handle definitions for `window_loop`.
 
-use crate::app_icon::WindowOptions;
 use crate::frame_pacing::{KruiWinitEvent, ResizeCoalescer, WindowEventHooks};
 use crate::ime_adapter::WinitImeStateCache;
 use crate::session::EngineSession;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
+use crate::tray::{WindowCommand, WindowOptions};
+use crate::tray_host::ActiveTrayHost;
 use krui_host_api::{HostedApp, NextFrame};
 use krui_style::CursorStyle;
 use krui_ui_types::{Mods, Timestamp};
 use std::sync::Arc;
 use std::time::Instant;
-use winit::event_loop::EventLoopProxy;
+use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::window::Window;
-
-/// Owned native system tray handle dropped cleanly on exit.
-pub(crate) struct ActiveTrayHost {
-    #[cfg(feature = "tray")]
-    pub(crate) tray: tray_icon::TrayIcon,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WindowVisibility {
@@ -126,6 +121,71 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
                 win.set_title(&title);
             }
             self.last_window_title = title;
+        }
+    }
+}
+
+fn reveal_host_window<A: HostedApp, H: WindowEventHooks<A>>(host: &mut StandardWindowHost<A, H>) {
+    host.visibility.reveal();
+    if let Some(win) = &host.window {
+        win.set_visible(true);
+        win.set_minimized(false);
+        win.focus_window();
+        win.request_redraw();
+    }
+}
+
+fn hide_host_window<A: HostedApp, H: WindowEventHooks<A>>(host: &mut StandardWindowHost<A, H>) {
+    host.visibility = WindowVisibility::Hidden;
+    host.is_left_mouse_down = false;
+    host.hook_pointer_buttons = 0;
+    if let Some(win) = &host.window {
+        win.set_visible(false);
+    }
+}
+
+/// Applies a [`WindowCommand`] returned by a tray handler or window close policy.
+pub(crate) fn apply_window_command_to_host<A: HostedApp, H: WindowEventHooks<A>>(
+    host: &mut StandardWindowHost<A, H>,
+    event_loop: &ActiveEventLoop,
+    cmd: WindowCommand,
+) {
+    match cmd {
+        WindowCommand::None => {}
+        WindowCommand::ShowWindow => reveal_host_window(host),
+        WindowCommand::HideToTray => hide_host_window(host),
+        WindowCommand::ToggleWindowVisibility => {
+            if host.visibility.is_hidden() {
+                reveal_host_window(host);
+            } else {
+                hide_host_window(host);
+            }
+        }
+        WindowCommand::Quit => {
+            host.tray_host = None;
+            event_loop.exit();
+        }
+        WindowCommand::SetCloseBehavior(behavior) => {
+            host.options.close_behavior = behavior;
+        }
+        WindowCommand::SetTrayTooltip(tip) => {
+            if let Some(tray) = &host.tray_host {
+                tray.set_tooltip(&tip);
+            }
+        }
+        WindowCommand::RebuildTrayMenu(items) => {
+            if let Some(tray) = &host.tray_host {
+                tray.set_menu(&items);
+            }
+        }
+        WindowCommand::UpdateCloseBehaviorAndMenu {
+            close_behavior,
+            menu_items,
+        } => {
+            host.options.close_behavior = close_behavior;
+            if let Some(tray) = &host.tray_host {
+                tray.set_menu(&menu_items);
+            }
         }
     }
 }

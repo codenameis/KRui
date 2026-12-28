@@ -2,10 +2,10 @@
 
 mod workloads;
 
-use krui::{
-    reset_reactive_runtime, ActiveBackendKind, CoreApp, EngineSession, RenderBackendPreference,
-    SceneBuildPerfStats,
-};
+use krui_core::CoreApp;
+use krui_scene::{ActiveBackendKind, RenderBackendPreference, SceneBuildPerfStats};
+use krui_signals::reset_reactive_runtime;
+use krui_winit::EngineSession;
 
 const STRESS_WARMUP_FRAMES: usize = 30;
 const STRESS_MEASURED_FRAMES: usize = 200;

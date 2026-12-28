@@ -1,5 +1,6 @@
 //! Browser HTML5 `<canvas>` 2D renderer executing [`CanvasDraw`] + `ResizeObserver`.
 
+mod batch;
 mod draw_ops;
 pub(crate) mod paint_style;
 
@@ -283,7 +284,7 @@ fn execute_complex_command(
         } => {
             draw_decoded_rgba(ctx, &img.rgba8, img.width, img.height, *dst_rect, *alpha);
         }
-        other if super::browser_canvas2d_batch::execute_batch_command(ctx, other) => {}
+        other if batch::execute_batch_command(ctx, other) => {}
         _ => {}
     }
 }

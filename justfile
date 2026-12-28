@@ -13,15 +13,19 @@ fast:
     cargo clippy --workspace --all-targets -- -D warnings
     @if (Get-Command ast-grep -ErrorAction SilentlyContinue) { ast-grep scan; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } else { Write-Output "DEGRADED (tool missing): ast-grep not installed" }
 
+# Architecture §4 dependency allowlist, module DAG, and Sans-IO gate
+arch-gate:
+    cargo test -p krui-integration-tests --test architecture_dependency_gate
+
 # Run on feature completion (nextest skips doctests, so run --doc explicitly)
 [unix]
-verify: fast
+verify: fast arch-gate
     @if command -v cargo-nextest >/dev/null 2>&1; then cargo nextest run --workspace; else cargo test --workspace; fi
     cargo test --doc --workspace
     cargo doc --workspace --no-deps
 
 [windows]
-verify: fast
+verify: fast arch-gate
     @if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) { cargo nextest run --workspace; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } else { cargo test --workspace; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
     cargo test --doc --workspace
     cargo doc --workspace --no-deps

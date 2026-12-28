@@ -2,7 +2,9 @@
 
 #![forbid(unsafe_code)]
 
-use krui::{ElementRoleFlags, LayoutRect, NodeId, ViewTree};
+use krui_core::{ElementRoleFlags, ViewTree};
+use krui_style::LayoutRect;
+use krui_ui_types::NodeId;
 
 fn elem(
     tree: &mut ViewTree,

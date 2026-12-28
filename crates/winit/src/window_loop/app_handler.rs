@@ -1,11 +1,13 @@
 //! `winit::application::ApplicationHandler` implementation for `StandardWindowHost`.
 
-use super::{ActiveTrayHost, KruiWinitEvent, StandardWindowHost, WindowEventHooks};
+use super::{
+    apply_window_command_to_host, ActiveTrayHost, KruiWinitEvent, StandardWindowHost,
+    WindowEventHooks,
+};
 use crate::frame_pacing::{active_monitor_interval, map_winit_theme, mods_from_winit};
 use crate::ime_adapter::ime_event_from_winit;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
 use crate::tray::resolve_close_request_command;
-use crate::tray_host::apply_window_command_to_host;
 use krui_a11y::A11yActionRequest;
 use krui_host_api::{HostEnvPatch, HostImeCommand, HostInputEvent, HostedApp};
 use krui_scene::GpuResourceLimits;

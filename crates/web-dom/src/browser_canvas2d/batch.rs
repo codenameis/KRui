@@ -1,8 +1,6 @@
 //! Batched HTML5 `<canvas>` 2D command execution minimizing WASM-JS boundary crossings.
 
-use super::browser_canvas2d::paint_style::{
-    build_js_canvas_gradient, cap_str, color_css, join_str,
-};
+use super::paint_style::{build_js_canvas_gradient, cap_str, color_css, join_str};
 use krui_style::Color;
 use krui_ui_types::{
     BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasLineCap, CanvasMarkerShape,

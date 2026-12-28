@@ -9,34 +9,17 @@ description = "KRui — A free, performance-first, cross-platform Rust GUI frame
 workspace = true
 
 [features]
-default = ["native-engine", "desktop", "tray", "http-assets", "charts"]
+default = ["desktop", "tray", "http-assets", "charts"]
 charts = ["dep:krui-charts"]
 tokio = ["krui-signals/tokio", "dep:tokio"]
-native-engine = [
-    "tokio",
-    "dep:krui-assets",
-    "dep:krui-core",
-    "dep:krui-layout",
-    "dep:krui-text",
-    "krui-text/system-fonts",
-    "dep:krui-a11y",
-    "krui-a11y/accesskit",
-    "krui-core/accesskit",
-    "dep:krui-scene",
-    "dep:krui-renderer",
-    "dep:accesskit",
-    "dep:image",
-    "krui-ui-types/image-decode",
-]
 http-assets = ["dep:krui-assets", "krui-assets/http"]
 web-dom = ["dep:krui-web"]
+web = ["web-dom"]
 web-gpu-3d = ["web-dom"]
-native = ["native-engine", "dep:krui-native", "dep:krui-host-api"]
-desktop = ["native", "dep:krui-assets", "dep:krui-css-engine", "krui-native/tokio", "krui-renderer/gpu", "krui-winit/gpu", "dep:krui-winit", "dep:pollster", "dep:wgpu", "dep:winit"]
-desktop-lite = ["native", "krui-native/tokio", "dep:krui-winit", "dep:winit"]
-bevy = ["desktop", "dep:krui-bevy"]
+native = ["dep:krui-native", "dep:krui-host-api", "dep:krui-scene", "krui-native/system-fonts", "krui-ui-types/image-decode"]
+desktop = ["native", "tokio", "dep:krui-assets", "krui-native/tokio", "krui-native/accesskit", "krui-winit/gpu", "dep:krui-winit"]
+desktop-lite = ["native", "tokio", "dep:krui-assets", "krui-native/tokio", "krui-native/accesskit", "dep:krui-winit"]
 tray = ["desktop", "krui-winit/tray"]
-kiosk = ["native-engine"]
 
 [dependencies]
 ui = { workspace = true, default-features = false }
@@ -45,26 +28,18 @@ krui-native = { workspace = true, optional = true }
 krui-ui-types = { workspace = true }
 krui-assets = { workspace = true, optional = true }
 krui-charts = { workspace = true, optional = true }
-krui-core = { workspace = true, optional = true }
-krui-css-engine = { workspace = true, optional = true }
 krui-web = { workspace = true, optional = true }
 krui-winit = { workspace = true, optional = true }
 krui-signals = { workspace = true }
 krui-style = { workspace = true }
-krui-layout = { workspace = true, optional = true }
-krui-text = { workspace = true, optional = true }
-krui-a11y = { workspace = true, optional = true }
 krui-scene = { workspace = true, optional = true }
-krui-renderer = { workspace = true, optional = true }
-krui-bevy = { workspace = true, features = ["bevy-ecs"], optional = true }
-accesskit = { workspace = true, optional = true }
-pollster = { workspace = true, optional = true }
-wgpu = { workspace = true, optional = true }
-winit = { workspace = true, optional = true }
-image = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { workspace = true, optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+krui-core = { workspace = true }
+image = { workspace = true }
 
 [workspace]
 resolver = "2"
@@ -119,7 +94,6 @@ krui-native = { path = "crates/native", default-features = false }
 krui-renderer = { path = "crates/renderer", default-features = false }
 krui-winit = { path = "crates/winit", default-features = false }
 krui-engine-host = { path = "crates/engine-host" }
-krui-bevy = { path = "crates/bevy" }
 krui-web = { path = "crates/web-dom" }
 ui = { path = "crates/ui", default-features = false }
 ui-macros = { path = "crates/ui-macros" }

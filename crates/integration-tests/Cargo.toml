@@ -12,8 +12,12 @@ desktop = ["krui/desktop", "krui/tray", "krui/http-assets"]
 
 [dev-dependencies]
 krui = { workspace = true, default-features = false }
-krui-core = { workspace = true }
+krui-core = { workspace = true, features = ["accesskit", "system-fonts"] }
 krui-native = { workspace = true, features = ["test-harness", "tokio"] }
+krui-renderer = { workspace = true }
+krui-scene = { workspace = true }
+krui-style = { workspace = true }
+krui-ui-types = { workspace = true }
 ui = { workspace = true, default-features = false, features = ["test-harness"] }
 syn = { workspace = true }
 proc-macro2 = { version = "1", features = ["span-locations"] }

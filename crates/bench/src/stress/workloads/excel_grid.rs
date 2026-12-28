@@ -1,7 +1,11 @@
 //! Excel-style 1,000×20 virtual canvas grid stress workload for `krui-bench`.
 
 use super::{GridViewportState, EXCEL_COLS, EXCEL_ROWS};
-use krui::{CanvasContext2D, CanvasDraw, Color, CoreApp, EngineSession, Signal, Size};
+use krui_core::{CoreApp, ElementRoleFlags};
+use krui_signals::Signal;
+use krui_style::Color;
+use krui_ui_types::{CanvasContext2D, CanvasDraw, Size};
+use krui_winit::EngineSession;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -96,7 +100,7 @@ pub(crate) fn mount_excel_grid(session: &mut EngineSession<CoreApp>, dt: f32) ->
         "canvas",
         Some("grid-canvas".into()),
         None,
-        krui::ElementRoleFlags::CANVAS,
+        ElementRoleFlags::CANVAS,
     );
     tree.set_inline_style(canvas, "width: 1280px; height: 720px; background: #0f172a;");
     tree.set_canvas_draw(canvas, draw_grid);
