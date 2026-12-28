@@ -3,9 +3,9 @@
 use super::super::node::{ElementNode, ImeState, NodeId};
 use crate::view_tree::ViewTreeInner;
 use krui_a11y::SemanticRole;
-use krui_scene::CanvasCommand;
 use krui_signals::Scope;
 use krui_style::Color;
+use krui_ui_types::CanvasCommand;
 use krui_ui_types::{ButtonKind, ImageSource, InputKind, SvgVectorTemplate};
 use std::collections::VecDeque;
 use std::rc::Rc;

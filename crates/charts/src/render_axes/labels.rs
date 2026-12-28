@@ -219,7 +219,7 @@ fn draw_y_axis_labels(
 
 fn draw_reference_badge(
     ctx: &mut CanvasContext2D,
-    rect: krui_ui_types::LayoutRect,
+    rect: krui_style::LayoutRect,
     label: &str,
     (text_pos, align): ([f32; 2], CanvasTextAlign),
     (color, theme): (krui_style::Color, &ChartTheme),
@@ -256,7 +256,7 @@ pub(super) fn draw_reference_line(
             let bx = (px - pw * 0.5).clamp(pane.plot.x, pane.plot.x + pane.plot.width - pw);
             draw_reference_badge(
                 ctx,
-                krui_ui_types::LayoutRect {
+                krui_style::LayoutRect {
                     x: bx,
                     y: pane.plot.y + 2.0,
                     width: pw,
@@ -298,7 +298,7 @@ pub(super) fn draw_reference_line(
             let px = pane.plot.x + pane.plot.width - pw - 2.0;
             draw_reference_badge(
                 ctx,
-                krui_ui_types::LayoutRect {
+                krui_style::LayoutRect {
                     x: px,
                     y: label_y - 1.0,
                     width: pw,

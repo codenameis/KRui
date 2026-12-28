@@ -49,7 +49,6 @@ pub use ime_adapter::{
     sync_window_ime_cursor_area, sync_window_ime_cursor_area_cached, ImePlatformSink,
     RecordedImeOp, RecordedImeSink, WinitImeStateCache, WinitTextInputHost,
 };
-pub use krui_style::FramePacingMode;
 pub use launch::{
     run_app_window, run_app_window_with_hooks, run_app_window_with_options, run_headless_session,
 };

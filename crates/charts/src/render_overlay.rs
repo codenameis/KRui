@@ -288,7 +288,7 @@ fn draw_badge_pill(
     theme: &ChartTheme,
 ) {
     ctx.fill_round_rect(
-        krui_ui_types::LayoutRect {
+        krui_style::LayoutRect {
             x: bx,
             y: by,
             width: bw,

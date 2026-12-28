@@ -358,8 +358,8 @@ pub(super) fn hash_primitive(prim: &DrawPrimitive) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use krui_scene::CanvasCommand;
     use krui_style::{Color, LinearGradient};
+    use krui_ui_types::CanvasCommand;
     use krui_ui_types::{CanvasFillRule, CanvasLineCap, CanvasTextAlign, PathSegment};
     use krui_ui_types::{ExternalTextureId, ImageSource};
     use std::sync::Arc;

@@ -2,13 +2,16 @@
 #![forbid(unsafe_code)]
 
 use krui_renderer::{
-    CanvasCommand, CanvasContext2D, CanvasMeshCache, CanvasTessellateSpec, DecodedGlyphBitmap,
-    DecodedImage, DrawPrimitive, ExternalTextureId, GpuContext, GpuResourceLimits, ImageSource,
-    InlineGlyphSource, PaintScene, PositionedGlyph, RendererBackend, TinySkiaRenderer,
+    CanvasMeshCache, CanvasTessellateSpec, GpuContext, RendererBackend, TinySkiaRenderer,
     WgpuRenderer,
+};
+use krui_scene::{
+    DecodedGlyphBitmap, DrawPrimitive, GpuResourceLimits, InlineGlyphSource, PaintScene,
+    PositionedGlyph,
 };
 use krui_style::LayoutRect;
 use krui_style::{Affine2, Color};
+use krui_ui_types::{CanvasCommand, CanvasContext2D, DecodedImage, ExternalTextureId, ImageSource};
 use std::sync::{Arc, Mutex};
 
 static GPU_MEDIA_TEST_LOCK: Mutex<()> = Mutex::new(());

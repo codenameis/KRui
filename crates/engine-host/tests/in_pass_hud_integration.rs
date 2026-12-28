@@ -4,7 +4,8 @@
 #![forbid(unsafe_code)]
 
 use krui_core::{CoreApp, ViewTree};
-use krui_engine_host::{EngineHostConfig, EngineUiHost, GpuContext};
+use krui_engine_host::{EngineHostConfig, EngineUiHost};
+use krui_renderer::GpuContext;
 use krui_style::{Color, CompiledStyle, Dimension, LayoutStyle, PaintStyle};
 use krui_ui_types::{Mods, PointerButton};
 use std::sync::mpsc;

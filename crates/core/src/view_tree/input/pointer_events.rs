@@ -4,11 +4,12 @@ mod dispatch;
 use crate::view_tree::key_routing::{KeydownOutcome, Mods};
 use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_rect;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
-pub use krui_ui_reactive::{LongPressTarget, PinchTarget, PointerTarget, SwipeTarget, WheelTarget};
-pub use krui_ui_types::{
-    prevent_default_wheel, GestureConfig, GesturePhase, LongPressEvent, LongPressHandler,
-    PinchEvent, PinchHandler, PointerButton, PointerEvent, PointerHandler, SwipeDirection,
-    SwipeEvent, SwipeHandler, WheelEvent, WheelHandler,
+pub(crate) use krui_ui_reactive::{
+    LongPressTarget, PinchTarget, PointerTarget, SwipeTarget, WheelTarget,
+};
+pub(crate) use krui_ui_types::{
+    LongPressEvent, LongPressHandler, PinchEvent, PinchHandler, PointerButton, PointerEvent,
+    PointerHandler, SwipeEvent, SwipeHandler, WheelEvent, WheelHandler,
 };
 use std::rc::Rc;
 

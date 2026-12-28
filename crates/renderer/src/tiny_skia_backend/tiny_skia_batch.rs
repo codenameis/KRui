@@ -4,11 +4,11 @@ use super::tiny_skia_prim::{
     build_skia_gradient_shader, fill_skia_path, stroke_skia_path_styled, to_skia_color,
     SkiaPaintCtx,
 };
-use krui_scene::{
+use krui_style::Color;
+use krui_ui_types::{
     BatchMarker, BatchRect, BatchSegment, CanvasLineCap, CanvasLineJoin, CanvasMarkerShape,
     CanvasStrokePaint,
 };
-use krui_style::Color;
 
 /// Batched 2D chart primitive helpers called directly from the exhaustive `CanvasCommand` match.
 pub(super) fn render_rects_batch(

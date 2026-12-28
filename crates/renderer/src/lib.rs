@@ -86,6 +86,7 @@ mod wgpu_pipeline;
 #[cfg(feature = "gpu")]
 mod wgpu_scroll_shift;
 
+use krui_scene::{ActiveBackendKind, FrameRenderStats, PaintScene};
 use std::collections::HashMap;
 #[cfg(feature = "gpu")]
 use std::sync::Arc;
@@ -103,16 +104,6 @@ pub use external_viewport::{
 };
 #[cfg(feature = "gpu")]
 pub use gpu_context::GpuContext;
-pub use krui_scene::{
-    ActiveBackendKind, BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasContext2D,
-    CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
-    CanvasRedrawMode, CanvasTextAlign, DecodedGlyphBitmap, DeferredGlyphSource, DrawPrimitive,
-    ExtensibleEvent, FrameRenderStats, GpuApiBackend, GpuPowerPreference, GpuResourceLimits,
-    InlineGlyphSource, MemoryBudgetProfile, PaintScene, PathSegment, PositionedGlyph,
-    RenderBackendPreference, RendererRuntimeConfig, ResolvedMemoryBudget, ScrollShiftHint, Size,
-};
-pub use krui_style::FramePacingMode;
-pub use krui_ui_types::{DecodedImage, ExternalTextureId, ImageId, ImageSource};
 #[cfg(feature = "gpu")]
 pub use presenter::{select_present_mode, SurfacePresenterConfig, WindowSurfacePresenter};
 #[cfg(feature = "gpu")]

@@ -1,6 +1,6 @@
 //! Monomorphic, key-preserving retained list reconciler for `<template each="item in items" key="expr">`.
 
-use crate::bridge::{BridgeNodeId, RetainedTreeBridge};
+use krui_ui_types::{BridgeNodeId, RetainedTreeBridge};
 use std::any::{Any, TypeId};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};

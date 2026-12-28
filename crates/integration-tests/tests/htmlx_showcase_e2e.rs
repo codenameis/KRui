@@ -97,7 +97,7 @@ fn showcase_full_unidirectional_flow_and_keyed_state_preservation() {
 
 fn assert_initial_state(
     harness: &TestHarness<'_, MainPage, TestApp>,
-) -> (ui::BridgeNodeId, ui::BridgeNodeId) {
+) -> (krui_ui_types::BridgeNodeId, krui_ui_types::BridgeNodeId) {
     assert!(harness.find_nodes_by_class("chip").is_empty());
     let console = harness.find_nodes_by_class("console")[0];
     assert_eq!(harness.node_text(console).as_deref().unwrap_or(""), "");
@@ -114,8 +114,8 @@ fn assert_initial_state(
 fn verify_first_job_and_chip_click(
     harness: &mut TestHarness<'_, MainPage, TestApp>,
     svc: &GatedService,
-    req_btn: ui::BridgeNodeId,
-    console: ui::BridgeNodeId,
+    req_btn: krui_ui_types::BridgeNodeId,
+    console: krui_ui_types::BridgeNodeId,
 ) {
     let (tx1, _drop1) = svc.enqueue();
     harness.click_node(req_btn);
@@ -158,7 +158,7 @@ fn verify_first_job_and_chip_click(
 fn verify_keyed_reorder_preserves_state(
     harness: &mut TestHarness<'_, MainPage, TestApp>,
     svc: &GatedService,
-    req_btn: ui::BridgeNodeId,
+    req_btn: krui_ui_types::BridgeNodeId,
 ) {
     let (tx2, _drop2) = svc.enqueue();
     harness.click_node(req_btn);

@@ -1,9 +1,11 @@
 //! Shared stateless `tiny-skia` geometry, color, path, gradient, and SDF shadow primitives.
 
 use crate::radii::{flatten_arc_to_cubics, normalize_radii_4};
-use krui_scene::{CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin, PathSegment};
 use krui_style::LayoutRect;
 use krui_style::{Affine2, Color};
+use krui_ui_types::{
+    CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin, PathSegment,
+};
 
 const CIRCLE_KAPPA: f32 = 0.552_284_8;
 

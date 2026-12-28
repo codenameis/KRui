@@ -81,7 +81,6 @@ pub use input_routing::{
     next_spatial_focus, CalibrationPair, FocusState, FocusableCandidate, ImeFocusMode, KeyAction,
     KeyInfo, SpatialNavDirection, TouchCalibrationMatrix, TouchPhaseKind, ViewportInsets,
 };
-pub use krui_style::{FastPathTransform, LayoutRect};
 pub use media::{compute_object_fit_placement, SvgColor, SvgVectorOp, SvgVectorTemplate};
 pub use svg_codec::{decode_svg_template_compact, encode_svg_template_compact};
 #[cfg(feature = "svg-runtime")]

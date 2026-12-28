@@ -1,14 +1,16 @@
 //! Round 12 regression tests for `krui-core` Wave A fixes.
 
-use krui_core::{DrawPrimitive, ElementRoleFlags, ViewTree};
+use krui_core::{ElementRoleFlags, ViewTree};
+use krui_scene::DrawPrimitive;
 use krui_signals::{Scope, Signal};
 use krui_style::Dimension;
+use krui_ui_types::NodeId;
 
 fn elem(
     tree: &mut ViewTree,
-    parent: Option<krui_core::NodeId>,
+    parent: Option<krui_ui_types::NodeId>,
     tag: &'static str,
-) -> krui_core::NodeId {
+) -> krui_ui_types::NodeId {
     tree.create_element_node(parent, tag, None, None, ElementRoleFlags::NONE)
 }
 
@@ -299,7 +301,7 @@ fn round13_stale_blur_commit_hidden_ime_and_stale_role_guards() {
     tree.set_checkbox_role(dead);
     tree.set_range_bounds(dead, 0.0, 10.0, 1.0);
     let ak = tree.build_accessibility_tree(200.0, 200.0);
-    let dead_ak = krui_core::A11yId::from(dead).0;
+    let dead_ak = krui_ui_types::A11yId::from(dead).0;
     assert!(!ak.nodes.iter().any(|(id, _)| id.0 == dead_ak));
 }
 
@@ -332,7 +334,7 @@ fn round13_close_dialog_closes_descendant_open_popovers() {
 
 #[test]
 fn round13_router_direct_dead_anchor_unmount_leaks_zero_nodes() {
-    use krui_core::{NodeId, Router, RouterOutlet, ViewFragment};
+    use krui_core::{Router, RouterOutlet, ViewFragment};
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -400,7 +402,7 @@ fn round14_dialog_open_attr_close_and_role_switch_secret_cleanup() {
     tree.set_range_bounds(n, 0.0, 100.0, 1.0);
     tree.set_static_text(n, "42");
     let ak = tree.build_accessibility_tree(200.0, 200.0);
-    let nid = krui_core::A11yId::from(n).0;
+    let nid = krui_ui_types::A11yId::from(n).0;
     let node = ak.nodes.iter().find(|(id, _)| id.0 == nid).expect("slider");
     assert_eq!(node.1.value(), Some("42"));
     assert_ne!(node.1.value(), Some("••••"));

@@ -16,8 +16,7 @@
 )]
 
 use krui_host_api::{EngineHudExt, HostEnvPatch, HostInputEvent};
-pub use krui_renderer::GpuContext;
-use krui_renderer::WgpuRenderer;
+use krui_renderer::{GpuContext, WgpuRenderer};
 use krui_scene::{DynamicSlotOverride, FrameRenderStats, GpuResourceLimits, PaintScene};
 use krui_style::{
     ColorDepthBits, DamageTrackingMode, DisplayShape, DynamicSlotId, RootProfileAttrs, TierProfile,

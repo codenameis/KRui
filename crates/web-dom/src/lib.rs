@@ -50,7 +50,6 @@ mod ui_bridge;
 pub use backend::{DomBackend, DomEventCallback, DomEventKind, DomMutation, DomNodeId, ListenerId};
 #[cfg(target_arch = "wasm32")]
 pub use browser_backend::BrowserDomBackend;
-pub use krui_ui_types::{CanvasFillRule, CanvasLineCap, CanvasLineJoin};
 pub use mock_backend::{MockDomBackend, MockDomNode, MockImeState};
 pub use tree::{WebBranchMountFn, WebDomTree, WebMount, WebViewFragment};
 pub use ui_bridge::WebDomTreeBridge;

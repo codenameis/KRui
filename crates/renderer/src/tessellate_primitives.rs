@@ -11,8 +11,8 @@ use crate::tessellate_batch::{
 use crate::tessellate_batch_markers::tessellate_markers_batch;
 use crate::tessellate_vertex::{apply_opacity, build_custom_lyon_path, to_ndc, GpuVertex};
 use crate::ATLAS_SIZE;
-use krui_scene::CanvasCommand;
 use krui_style::Affine2;
+use krui_ui_types::CanvasCommand;
 use lyon_path::math::point;
 use lyon_path::Path as LyonPath;
 use lyon_tessellation::{
@@ -50,9 +50,9 @@ impl<'a> CanvasTessEnv<'a> {
 
     fn grad(
         &mut self,
-        segments: &[krui_scene::PathSegment],
-        fill_rule: krui_scene::CanvasFillRule,
-        gradient: &krui_scene::CanvasGradient,
+        segments: &[krui_ui_types::PathSegment],
+        fill_rule: krui_ui_types::CanvasFillRule,
+        gradient: &krui_ui_types::CanvasGradient,
         alpha: f32,
     ) {
         let env = (self.phys_tx, self.opacity, self.vp);
@@ -90,8 +90,8 @@ impl<'a> CanvasTessEnv<'a> {
 
     fn fill_custom(
         &mut self,
-        segments: &[krui_scene::PathSegment],
-        rule: krui_scene::CanvasFillRule,
+        segments: &[krui_ui_types::PathSegment],
+        rule: krui_ui_types::CanvasFillRule,
         c: krui_style::Color,
     ) {
         let p = build_custom_lyon_path(segments, self.phys_tx);
@@ -110,7 +110,7 @@ impl<'a> CanvasTessEnv<'a> {
         &mut self,
         (x1, y1, x2, y2): (f32, f32, f32, f32),
         lw: f32,
-        cap: krui_scene::CanvasLineCap,
+        cap: krui_ui_types::CanvasLineCap,
         c: krui_style::Color,
     ) {
         self.stroke_with(
@@ -122,8 +122,12 @@ impl<'a> CanvasTessEnv<'a> {
 
     fn stroke_custom(
         &mut self,
-        segments: &[krui_scene::PathSegment],
-        (lw, cap, join): (f32, krui_scene::CanvasLineCap, krui_scene::CanvasLineJoin),
+        segments: &[krui_ui_types::PathSegment],
+        (lw, cap, join): (
+            f32,
+            krui_ui_types::CanvasLineCap,
+            krui_ui_types::CanvasLineJoin,
+        ),
         c: krui_style::Color,
     ) {
         self.stroke_with(

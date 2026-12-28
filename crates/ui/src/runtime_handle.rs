@@ -1,6 +1,7 @@
 //! Shared runtime handle for component/event ID allocation and completed async job delivery.
 
-use crate::bridge::{AsyncWakeBridge, CompletedJob, ComponentId, EventTargetId};
+use crate::bridge::{AsyncWakeBridge, CompletedJob, ComponentId};
+use krui_ui_types::EventTargetId;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 #[cfg(feature = "test-harness")]

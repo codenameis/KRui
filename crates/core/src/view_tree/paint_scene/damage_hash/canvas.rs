@@ -1,7 +1,7 @@
 //! Exhaustive canvas command and vector path hashing for [`super::hash_primitive`].
 
 use super::{hash_affine, hash_image_source, hash_rect};
-use krui_scene::{CanvasCommand, CanvasStrokePaint};
+use krui_ui_types::{CanvasCommand, CanvasStrokePaint};
 use krui_ui_types::{CanvasGradient, PathSegment};
 use std::hash::{Hash, Hasher};
 

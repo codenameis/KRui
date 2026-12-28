@@ -6,9 +6,9 @@ use crate::view_tree::grapheme::{
     snap_char_to_grapheme_boundary,
 };
 use crate::view_tree::{NodeId, ViewTreeInner};
-pub use krui_ui_types::{
-    clamp_to_char_boundary_floor, utf16_to_utf8_offset, utf16_to_utf8_range, utf8_to_utf16_offset,
-    utf8_to_utf16_range, EditingState, EditorActionKind, ImeEvent, InputKind, TextInputHost,
+pub(crate) use krui_ui_types::{
+    clamp_to_char_boundary_floor, EditingState, EditorActionKind, ImeEvent, InputKind,
+    TextInputHost,
 };
 
 mod editing;

@@ -26,11 +26,7 @@ mod ports;
 mod runtime;
 mod runtime_handle;
 
-pub use bridge::{
-    AbortToken, AsyncWakeBridge, BridgeNodeId, CompletedJob, ComponentId, DispatchedEvent,
-    EventKind, EventModifiers, EventTargetId, JobApplyFn, NodeId, RetainedTreeBridge,
-    UiDomEventKind,
-};
+pub use bridge::{AbortToken, AsyncWakeBridge, CompletedJob, ComponentId, JobApplyFn};
 pub use component::{assert_widget_node, ComponentInstance, IntoHtmlAttr, ViewRoot, WidgetNode};
 #[cfg(feature = "test-harness")]
 pub use harness::ManualAsyncBridge;
@@ -42,10 +38,7 @@ pub use ui_macros::{View, Widget};
 /// Internal runtime namespace reserved strictly for `ui-macros` generated code.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::bridge::{
-        BridgeNodeId, CompletedJob, ComponentId, DispatchedEvent, EventKind, EventModifiers,
-        EventTargetId, NodeId, RetainedTreeBridge, UiDomEventKind,
-    };
+    pub use crate::bridge::{CompletedJob, ComponentId};
     pub use crate::component::{
         __port_token, assert_widget_node, merge_class_lists, ComponentInstance, IntoHtmlAttr,
         PortAccessToken, ViewRoot, WidgetNode,
@@ -53,4 +46,8 @@ pub mod __private {
     pub use crate::keyed_list::{AnyListKey, KeyedListEntry, KeyedListOps, KeyedListState};
     pub use crate::ports::{Emit, Job, Prop, Provide, Use};
     pub use crate::runtime_handle::RuntimeHandle;
+    pub use krui_ui_types::{
+        BridgeNodeId, DispatchedEvent, EventKind, EventModifiers, EventTargetId, NodeId,
+        RetainedTreeBridge, UiDomEventKind,
+    };
 }

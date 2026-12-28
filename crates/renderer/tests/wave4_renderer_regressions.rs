@@ -196,12 +196,13 @@ fn glyph_atlas_packer_rejects_overflowing_width() {
 #[cfg(feature = "gpu")]
 mod gpu_tests {
     use krui_renderer::{AtlasPackError, CanvasMeshCache, CanvasTessellateSpec, DualGlyphAtlas};
-    use krui_scene::{
-        CanvasCommand, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
-        CanvasStrokePaint, GpuResourceLimits,
-    };
+    use krui_scene::GpuResourceLimits;
     use krui_style::LayoutRect;
     use krui_style::{Affine2, Color};
+    use krui_ui_types::{
+        CanvasCommand, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
+        CanvasStrokePaint,
+    };
     use std::sync::Arc;
 
     fn base_spec(opacity: f32, max_verts: usize) -> CanvasTessellateSpec {
@@ -388,7 +389,7 @@ mod gpu_tests {
         assert!(saw_red && saw_green);
 
         let nan_rects: Arc<[CanvasCommand]> = Arc::from([CanvasCommand::FillRectsBatch {
-            rects: vec![krui_scene::BatchRect {
+            rects: vec![krui_ui_types::BatchRect {
                 x: f32::NAN,
                 y: 0.0,
                 w: 10.0,

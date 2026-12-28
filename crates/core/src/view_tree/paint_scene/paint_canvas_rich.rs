@@ -6,9 +6,10 @@ use self::rich_text::{
 };
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_scene::{CanvasCommand, CanvasFillRule, DrawPrimitive, PaintScene, PathSegment};
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::Affine2;
 use krui_style::LayoutRect;
+use krui_ui_types::{CanvasCommand, CanvasFillRule, PathSegment};
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]

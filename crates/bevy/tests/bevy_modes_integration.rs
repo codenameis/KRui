@@ -10,10 +10,10 @@ fn bevy_viewport_control_syncs_viewport_and_ecs_inspector() {
         BevyViewportConfig, BevyViewportControl, EcsSyncBridge, EntityHandle, EntityNodeSnapshot,
         InspectorPatch, TransformSnapshot,
     };
-    use krui_core::{CoreApp, ExternalTextureId, ViewTree};
+    use krui_core::{CoreApp, ViewTree};
     use krui_renderer::GpuContext;
     use krui_style::{Color, CompiledStyle, Dimension, LayoutStyle, PaintStyle};
-    use krui_ui_types::Timestamp;
+    use krui_ui_types::{ExternalTextureId, Timestamp};
     use std::collections::HashMap;
 
     struct MockEcsWorld {

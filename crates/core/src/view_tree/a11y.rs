@@ -7,7 +7,7 @@ use crate::view_tree::controls::{
 use crate::view_tree::form_submit::invoke_post_activation_actions;
 use crate::view_tree::grapheme::{push_undo_snapshot, sanitize_single_line_text};
 use crate::view_tree::ime_actions::resolve_ime_local_caret_rect;
-pub use crate::view_tree::node::A11yId;
+pub(crate) use crate::view_tree::node::A11yId;
 use crate::view_tree::style_bridge::content_box::sync_node_text_context;
 use crate::view_tree::style_bridge::semantic_visibility::{
     is_node_a11y_visible, refresh_control_validity_if_needed,

@@ -2,19 +2,15 @@
 //! scroll-shift guards, rotated canvas clips, keyframes, quarantine, media diagnostics,
 //! re-entrant unmount cleanup, 2-finger pinch capture release, and pure CQS queries.
 
-use krui_core::{
-    CanvasCommand, DrawPrimitive, ElementRoleFlags, PaintScene, TouchPhaseKind, ViewTree,
-};
+use krui_core::{ElementRoleFlags, ViewTree};
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_signals::ReactiveSession;
 use krui_style::{Color, DamageTrackingMode};
+use krui_ui_types::{A11yId, CanvasCommand, CanvasContext2D, NodeId, TouchPhaseKind};
 use std::cell::Cell;
 use std::rc::Rc;
 
-fn elem(
-    tree: &mut ViewTree,
-    parent: Option<krui_core::NodeId>,
-    tag: &'static str,
-) -> krui_core::NodeId {
+fn elem(tree: &mut ViewTree, parent: Option<NodeId>, tag: &'static str) -> NodeId {
     tree.create_element_node(parent, tag, None, None, ElementRoleFlags::NONE)
 }
 
@@ -63,7 +59,7 @@ fn modal_dialog_traps_focus_a11y_and_scroll() {
     assert!(tree.set_focus_to_node(dlg_btn));
 
     let update = tree.build_accessibility_tree(400.0, 300.0);
-    let bg_a11y = krui_core::A11yId::from(bg_btn).0;
+    let bg_a11y = A11yId::from(bg_btn).0;
     assert!(!update.nodes.iter().any(|(id, _)| id.0 == bg_a11y));
 
     let _ = tree.dispatch_page_down();
@@ -133,7 +129,7 @@ fn rotated_canvas_clip_keeps_fill_rect_inside_canvas_batch() {
     tree.add_author_stylesheet(".cv { width: 200px; height: 200px; }");
     let cv = tree.create_element_node(None, "canvas", None, None, ElementRoleFlags::CANVAS);
     tree.set_element_classes(cv, &["cv"]);
-    tree.set_canvas_draw(cv, |ctx: &mut krui_core::CanvasContext2D, _size| {
+    tree.set_canvas_draw(cv, |ctx: &mut CanvasContext2D, _size| {
         ctx.rotate(30_f32.to_radians());
         ctx.clip_rect(10.0, 10.0, 70.0, 70.0);
         ctx.fill_rect(0.0, 0.0, 100.0, 100.0, Color::rgb(255, 0, 0));

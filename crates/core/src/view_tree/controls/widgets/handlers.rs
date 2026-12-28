@@ -8,9 +8,10 @@ use crate::view_tree::content_box::content_box_rect;
 use crate::view_tree::focus_transition::FocusTransitionCallbacks;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_scene::{CanvasContext2D, DrawPrimitive, PaintScene};
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::LayoutRect;
 use krui_style::{Color, LayoutStyle, PaintStyle};
+use krui_ui_types::CanvasContext2D;
 use std::sync::Arc;
 
 pub(crate) fn apply_slider_pointer_at(
@@ -209,8 +210,8 @@ fn emit_checkbox_indicator(
     let (ox, oy) = (cb.x - world_rect.x, cb.y - world_rect.y);
     let (cw, ch) = (cb.width.max(2.0), cb.height.max(2.0));
     let mut ctx = CanvasContext2D::with_size(w, h);
-    ctx.set_line_cap(krui_scene::CanvasLineCap::Round);
-    ctx.set_line_join(krui_scene::CanvasLineJoin::Round);
+    ctx.set_line_cap(krui_ui_types::CanvasLineCap::Round);
+    ctx.set_line_join(krui_ui_types::CanvasLineJoin::Round);
     ctx.begin_path();
     ctx.move_to(ox + cw * 0.14, oy + ch * 0.52);
     ctx.line_to(ox + cw * 0.40, oy + ch * 0.78);

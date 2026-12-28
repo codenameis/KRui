@@ -8,8 +8,8 @@ use crate::tessellate_batch_aa::{
     EndCapKind,
 };
 use crate::tessellate_vertex::{apply_opacity, push_colored_quad, tx_scale, GpuVertex};
-use krui_scene::{BatchRect, BatchSegment, CanvasGradient, CanvasLineCap, CanvasStrokePaint};
 use krui_style::Affine2;
+use krui_ui_types::{BatchRect, BatchSegment, CanvasGradient, CanvasLineCap, CanvasStrokePaint};
 use lyon_tessellation::VertexBuffers;
 
 /// Fast-path tessellation for solid axis-aligned rectangles; returns `true` if handled.
@@ -374,8 +374,8 @@ fn sample_grad_bias(
 #[cfg(test)]
 mod tests {
     use super::sample_grad_bias;
-    use krui_scene::{CanvasGradient, CanvasGradientStop};
     use krui_style::Color;
+    use krui_ui_types::{CanvasGradient, CanvasGradientStop};
 
     #[test]
     fn sample_grad_bias_picks_adjacent_interior_hard_stops() {

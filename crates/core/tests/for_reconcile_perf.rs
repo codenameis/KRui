@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 
-use krui_core::{NodeId, PaintScene, ViewTree};
+use krui_core::ViewTree;
+use krui_scene::PaintScene;
 use krui_signals::{ReactiveSession, Signal};
 use krui_style::{Color, DamageTrackingMode};
+use krui_ui_types::NodeId;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

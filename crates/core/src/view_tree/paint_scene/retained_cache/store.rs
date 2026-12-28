@@ -7,8 +7,9 @@ use crate::view_tree::paint::NodePaintFrame;
 use crate::view_tree::paint_scene::slot_patch::{PaintSlotRecord, SlotModeFlags};
 use crate::view_tree::style_bridge::stacking_env::{is_top_layer_node, StackEnv};
 use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
-use krui_scene::{CanvasRedrawMode, DrawPrimitive, PaintScene};
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::{Affine2, DisplayMode, PositionMode};
+use krui_ui_types::CanvasRedrawMode;
 
 pub(crate) fn node_is_cache_hostile(inner: &ViewTreeInner, id: NodeId) -> bool {
     let Some(node) = inner.node(id) else {

@@ -22,11 +22,6 @@ mod primitives;
 mod snapshot;
 
 pub use glyphs::{DecodedGlyphBitmap, DeferredGlyphSource, InlineGlyphSource, PositionedGlyph};
-pub use krui_ui_types::{
-    BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasContext2D, CanvasDraw,
-    CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
-    CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign, PathSegment, Size,
-};
 pub use primitives::{
     ActiveBackendKind, DrawPrimitive, FrameDamageOutput, FrameRenderStats, GpuApiBackend,
     GpuPowerPreference, PaintScene, RenderBackendPreference, ResolvedClipPath,

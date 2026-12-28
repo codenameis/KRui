@@ -3,9 +3,10 @@
 #![forbid(unsafe_code)]
 
 use krui_renderer::{RendererBackend, TinySkiaRenderer};
-use krui_scene::{CanvasCommand, DrawPrimitive, GpuResourceLimits, PaintScene, PathSegment};
+use krui_scene::{DrawPrimitive, GpuResourceLimits, PaintScene};
 use krui_style::LayoutRect;
 use krui_style::{Affine2, BoxShadow, Color, DamageRect};
+use krui_ui_types::{CanvasCommand, PathSegment};
 
 fn styled_box(
     rect: LayoutRect,
@@ -128,7 +129,7 @@ fn tiny_skia_extreme_coords_and_non_finite_canvas_path_do_not_panic() {
                 PathSegment::LineTo(f32::INFINITY, 10.0),
                 PathSegment::Close,
             ],
-            fill_rule: krui_scene::CanvasFillRule::NonZero,
+            fill_rule: krui_ui_types::CanvasFillRule::NonZero,
             color: Color::rgb(255, 0, 0),
         }]
         .into(),
@@ -318,9 +319,9 @@ fn round10_reversed_radial_and_clamped_damage_dim() {
                 PathSegment::LineTo(0.0, 64.0),
                 PathSegment::Close,
             ],
-            fill_rule: krui_scene::CanvasFillRule::NonZero,
+            fill_rule: krui_ui_types::CanvasFillRule::NonZero,
             alpha: 1.0,
-            gradient: krui_scene::CanvasGradient::Radial {
+            gradient: krui_ui_types::CanvasGradient::Radial {
                 x0: 32.0,
                 y0: 32.0,
                 r0: 30.0,
@@ -328,11 +329,11 @@ fn round10_reversed_radial_and_clamped_damage_dim() {
                 y1: 32.0,
                 r1: 0.0,
                 stops: vec![
-                    krui_scene::CanvasGradientStop {
+                    krui_ui_types::CanvasGradientStop {
                         offset: 0.0,
                         color: Color::rgb(255, 0, 0),
                     },
-                    krui_scene::CanvasGradientStop {
+                    krui_ui_types::CanvasGradientStop {
                         offset: 1.0,
                         color: Color::rgb(0, 0, 255),
                     },
@@ -388,9 +389,9 @@ fn round11_offcenter_reversed_radial_inset_group_and_infinite_thresholds() {
                 PathSegment::LineTo(0.0, 64.0),
                 PathSegment::Close,
             ],
-            fill_rule: krui_scene::CanvasFillRule::NonZero,
+            fill_rule: krui_ui_types::CanvasFillRule::NonZero,
             alpha: 1.0,
-            gradient: krui_scene::CanvasGradient::Radial {
+            gradient: krui_ui_types::CanvasGradient::Radial {
                 x0: 10.0,
                 y0: 32.0,
                 r0: 30.0,
@@ -398,11 +399,11 @@ fn round11_offcenter_reversed_radial_inset_group_and_infinite_thresholds() {
                 y1: 32.0,
                 r1: 5.0,
                 stops: vec![
-                    krui_scene::CanvasGradientStop {
+                    krui_ui_types::CanvasGradientStop {
                         offset: 0.0,
                         color: Color::rgb(255, 0, 0),
                     },
-                    krui_scene::CanvasGradientStop {
+                    krui_ui_types::CanvasGradientStop {
                         offset: 1.0,
                         color: Color::rgb(0, 0, 255),
                     },

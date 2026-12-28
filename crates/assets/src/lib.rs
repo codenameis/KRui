@@ -30,4 +30,3 @@ pub use fs_loader::{
 };
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 pub use http::HttpAssetLoader;
-pub use krui_ui_types::{is_data_uri, is_remote_url, AssetLoader};

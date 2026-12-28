@@ -432,9 +432,10 @@ fn wake_single_node(inner: &mut ViewTreeInner, id: NodeId, force_relayout: bool)
 
 #[cfg(test)]
 mod tests {
-    use crate::view_tree::{Mods, NodeId, ViewTree};
+    use crate::view_tree::{NodeId, ViewTree};
     use krui_scene::PaintScene;
     use krui_style::Color;
+    use krui_ui_types::Mods;
 
     fn mount_long_list(count: usize, extra_attr: &str) -> (ViewTree, NodeId, Vec<NodeId>) {
         let mut tree = ViewTree::new();

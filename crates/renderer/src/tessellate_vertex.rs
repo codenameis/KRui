@@ -3,8 +3,8 @@
 use crate::radii::flatten_arc_to_cubics;
 use crate::ATLAS_SIZE;
 use bytemuck::{Pod, Zeroable};
-use krui_scene::PathSegment;
 use krui_style::{Affine2, Color};
+use krui_ui_types::PathSegment;
 use lyon_path::math::point;
 use lyon_path::Path as LyonPath;
 use lyon_tessellation::VertexBuffers;

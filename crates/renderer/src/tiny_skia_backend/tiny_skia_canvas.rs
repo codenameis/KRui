@@ -10,9 +10,9 @@ use super::tiny_skia_prim::{
     build_skia_gradient_shader, build_skia_path, to_skia_transform, SkiaPaintCtx,
 };
 use super::tiny_skia_shapes::canvas_dispatch as d;
-use krui_scene::{CanvasCommand, CanvasFillRule, CanvasGradient};
 use krui_style::Affine2;
 use krui_style::LayoutRect;
+use krui_ui_types::{CanvasCommand, CanvasFillRule, CanvasGradient};
 
 #[derive(Clone, Copy)]
 pub(super) struct SkiaCanvasTransform {
@@ -117,7 +117,7 @@ impl SkiaCanvasState<'_> {
     fn push_clip(
         &mut self,
         dims: (u32, u32),
-        segments: &[krui_scene::PathSegment],
+        segments: &[krui_ui_types::PathSegment],
         fill_rule: CanvasFillRule,
     ) {
         let prev = match self.pushed_clips.last() {
@@ -241,7 +241,7 @@ fn render_canvas_with_base_mask(
 fn intersect_skia_path_mask(
     (w, h): (u32, u32),
     prev_mask: Option<&tiny_skia::Mask>,
-    segments: &[krui_scene::PathSegment],
+    segments: &[krui_ui_types::PathSegment],
     fill_rule: CanvasFillRule,
     skia_tx: tiny_skia::Transform,
 ) -> Option<tiny_skia::Mask> {
@@ -265,7 +265,7 @@ fn intersect_skia_path_mask(
 
 fn fill_grad_skia(
     pixmap: &mut tiny_skia::Pixmap,
-    (segments, fill_rule): (&[krui_scene::PathSegment], CanvasFillRule),
+    (segments, fill_rule): (&[krui_ui_types::PathSegment], CanvasFillRule),
     gradient: &CanvasGradient,
     c: SkiaPaintCtx<'_>,
 ) {

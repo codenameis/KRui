@@ -11,7 +11,7 @@ pub use self::roles_and_cursor::{
 use krui_a11y::SemanticRole;
 use krui_style::{CompiledStyle, LayoutRect, TextStyle};
 use krui_text::ShapedTextLayout;
-pub use krui_ui_reactive::{ClickBinding, ClickTarget, InputTarget};
+pub(crate) use krui_ui_reactive::{ClickBinding, ClickTarget, InputTarget};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -161,7 +161,7 @@ pub struct ImeState {
     pub(crate) pending_blur_commit: Option<(usize, usize, String)>,
 }
 
-pub use krui_ui_types::{A11yId, NodeId, A11Y_ID_OFFSET};
+pub(crate) use krui_ui_types::{A11yId, NodeId};
 
 pub(crate) fn attr_bool_enabled(value: Option<&str>) -> bool {
     value.is_some_and(|raw| !matches!(raw.trim().to_ascii_lowercase().as_str(), "false" | "0"))

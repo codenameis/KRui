@@ -1,8 +1,9 @@
 //! Resolution and hit-testing of CSS `clip-path` (`polygon()`, `path()`, `circle()`, `ellipse()`, `inset()`).
 
-use krui_scene::{PathSegment, ResolvedClipPath};
+use krui_scene::ResolvedClipPath;
 use krui_style::LayoutRect;
 use krui_style::{Affine2, ClipCoord, ClipFillRule, ClipPathCmd, ClipRadius, ClipShape};
+use krui_ui_types::PathSegment;
 use std::f32::consts::TAU;
 use std::sync::Arc;
 

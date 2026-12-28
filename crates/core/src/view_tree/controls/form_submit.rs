@@ -12,7 +12,7 @@ use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_signals::batch;
 use krui_style::DisplayMode;
-pub use krui_ui_types::ButtonKind;
+pub(crate) use krui_ui_types::ButtonKind;
 use std::rc::Rc;
 
 mod validation;

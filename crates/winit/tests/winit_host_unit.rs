@@ -3,15 +3,16 @@
 #![cfg(test)]
 #![forbid(unsafe_code)]
 
-use krui_core::{
-    caret_rect, key_name_for_keydown, route_key, A11yId, FocusState, ImeEvent, KeyAction, KeyInfo,
-    LayoutRect, Mods, RenderBackendPreference, TouchPhaseKind, ViewFragment, ViewTree,
-    ViewportInsets,
-};
+use krui_core::{caret_rect, key_name_for_keydown, route_key, ViewFragment, ViewTree};
+use krui_scene::RenderBackendPreference;
 use krui_signals::{spawn_tokio_task, FrameClock, Signal};
 use krui_style::{
-    CompiledStyle, Dimension, DisplayMode, FlexDirection, OverflowMode, PaintStyle, TextAlign,
-    TextStyle,
+    CompiledStyle, Dimension, DisplayMode, FlexDirection, LayoutRect, OverflowMode, PaintStyle,
+    TextAlign, TextStyle,
+};
+use krui_ui_types::{
+    A11yId, FocusState, ImeEvent, ImeFocusMode, KeyAction, KeyInfo, Mods, NodeId, TouchPhaseKind,
+    ViewportInsets,
 };
 use krui_winit::{
     compute_window_idle_control_flow, key_info_from_logical_key, sync_ime_host_with_sink,
@@ -51,12 +52,12 @@ fn aligned_input_style(w: f32, h: f32, pad: f32, align: TextAlign) -> CompiledSt
 
 fn box_node(
     tree: &mut ViewTree,
-    parent: Option<krui_core::NodeId>,
+    parent: Option<NodeId>,
     tag: &'static str,
     id: Option<&str>,
     style: CompiledStyle,
     (is_btn, is_inp): (bool, bool),
-) -> krui_core::NodeId {
+) -> NodeId {
     tree.create_compiled_node(
         parent,
         tag,
@@ -71,7 +72,7 @@ fn box_node(
     )
 }
 
-fn assert_right_aligned_ime_and_overflow(tree: &mut ViewTree, rgt: krui_core::NodeId) {
+fn assert_right_aligned_ime_and_overflow(tree: &mut ViewTree, rgt: NodeId) {
     assert!(tree.set_focus_to_node(rgt));
     let rgt_empty_area = tree
         .focused_ime_cursor_area()
@@ -194,7 +195,7 @@ fn password_input_suppresses_ime_and_desktop_cursor_area() {
         Mods::default(),
         &FocusState {
             is_input_focused: true,
-            ime: krui_core::ImeFocusMode::Disabled,
+            ime: ImeFocusMode::Disabled,
         },
     );
     assert_eq!(routed, KeyAction::Backspace);
@@ -388,7 +389,7 @@ fn viewport_insets_scrolls_obscured_input_above_ime_and_clamps_on_hide() {
     assert_eq!(tree.scroll_offset_y(sc), Some(0.0));
 }
 
-fn build_scrollable_touch_tree(clicks: Rc<Cell<u32>>) -> (ViewTree, krui_core::NodeId) {
+fn build_scrollable_touch_tree(clicks: Rc<Cell<u32>>) -> (ViewTree, NodeId) {
     let mut tree = ViewTree::new();
     let mut sc_style = box_style(300.0, 200.0);
     sc_style.layout.overflow = OverflowMode::Scroll;
@@ -571,7 +572,9 @@ fn monitor_refresh_interval_supports_144_240_360_540hz_without_120hz_cap() {
 
 #[test]
 fn ime_cursor_area_cache_skips_subpixel_jitter_and_a11y_gates_preedit() {
-    use krui_core::{ImeEvent, LayoutRect, TextInputHost, ViewTree};
+    use krui_core::ViewTree;
+    use krui_style::LayoutRect;
+    use krui_ui_types::{ImeEvent, TextInputHost};
     use krui_winit::WinitTextInputHost;
 
     let mut tree = ViewTree::new();
@@ -645,12 +648,7 @@ fn round14_headless_hooks_enter_isolated_reactive_session() {
     let core = CoreApp::new_isolated();
     let rs = core.reactive_session().clone();
     let sig = rs.enter(|| Signal::new(1_i32));
-    let mut session = EngineSession::new(
-        core,
-        160,
-        120,
-        krui_core::RenderBackendPreference::ForceTinySkia,
-    );
+    let mut session = EngineSession::new(core, 160, 120, RenderBackendPreference::ForceTinySkia);
     let outer = ReactiveSession::new();
     let mut hook = FlushHook(sig);
     outer.enter(|| run_headless_session(&mut session, &mut hook, 1));

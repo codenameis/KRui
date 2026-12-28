@@ -58,7 +58,8 @@ impl TaskSpawner for TokioTaskSpawner {
 mod tests {
     use super::*;
     use krui_assets::FsAssetLoader;
-    use krui_core::{DrawPrimitive, ViewTree};
+    use krui_core::ViewTree;
+    use krui_scene::DrawPrimitive;
     use std::collections::hash_map::RandomState;
     use std::hash::BuildHasher;
     use std::path::PathBuf;

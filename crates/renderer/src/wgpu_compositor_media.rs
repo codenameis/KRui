@@ -52,7 +52,7 @@ pub(crate) struct CanvasBatchDraw<'a> {
     pub(crate) clip: MediaClip,
     pub(crate) transform: Affine2,
     pub(crate) opacity: f32,
-    pub(crate) commands: &'a Arc<[krui_scene::CanvasCommand]>,
+    pub(crate) commands: &'a Arc<[krui_ui_types::CanvasCommand]>,
 }
 
 pub(crate) struct ImageQuadDraw<'a> {
@@ -103,7 +103,10 @@ impl WgpuFrameResources {
         if opacity <= 0.0 {
             return;
         }
-        if commands.iter().any(krui_scene::CanvasCommand::is_push_clip) {
+        if commands
+            .iter()
+            .any(krui_ui_types::CanvasCommand::is_push_clip)
+        {
             self.emit_clipped_canvas_batch(target_id, draw, env, initialized, counters);
             return;
         }

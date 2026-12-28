@@ -2,7 +2,7 @@
 
 use crate::tessellate_vertex::{to_ndc, GpuVertex};
 use crate::ATLAS_SIZE;
-use krui_scene::{CanvasFillRule, CanvasLineCap, CanvasLineJoin};
+use krui_ui_types::{CanvasFillRule, CanvasLineCap, CanvasLineJoin};
 use lyon_path::Path as LyonPath;
 use lyon_tessellation::{
     BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, LineCap, LineJoin,

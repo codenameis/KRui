@@ -2,11 +2,12 @@
 
 #![forbid(unsafe_code)]
 
-use krui_core::{
-    collect_widget_hotspots, ViewTree, WidgetActionBinding, WidgetHotspot, WidgetRenderConfig,
-    WidgetSizeClass, WidgetSnapshot, MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE,
-};
+use krui_core::{collect_widget_hotspots, ViewTree};
 use krui_style::{ColorScheme, CompiledStyle, Dimension, DisplayMode, FlexDirection};
+use krui_ui_types::{
+    NodeId, WidgetActionBinding, WidgetHotspot, WidgetRenderConfig, WidgetSizeClass,
+    WidgetSnapshot, MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE,
+};
 
 fn rect_style(w: f32, h: f32) -> CompiledStyle {
     let mut s = CompiledStyle::default();
@@ -133,7 +134,7 @@ fn directive_self_unmount_triggers_on_destroy_cleanup() {
         Some(root),
         move || show.get().then_some(0),
         vec![std::rc::Rc::new(
-            move |t: &mut ViewTree, p: Option<krui_core::NodeId>| {
+            move |t: &mut ViewTree, p: Option<NodeId>| {
                 let child = t.create_compiled_node(
                     p,
                     "div",

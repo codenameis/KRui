@@ -4,7 +4,7 @@ use super::world_geom::compute_max_scroll_y;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_style::LayoutRect;
 
-pub use krui_ui_types::ViewportInsets;
+pub(crate) use krui_ui_types::ViewportInsets;
 
 const IME_FOCUS_CLEARANCE_PX: f32 = 8.0;
 

@@ -1,8 +1,8 @@
 //! Shared 4-step unidirectional frame turn driver (`UiTurnDriver`).
 
-use crate::bridge::{BridgeNodeId, DispatchedEvent, RetainedTreeBridge};
 use crate::component::ComponentInstance;
 use crate::runtime_handle::RuntimeHandle;
+use krui_ui_types::{BridgeNodeId, DispatchedEvent, RetainedTreeBridge};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -258,8 +258,9 @@ fn drain_one_pass<V: ComponentInstance<Ctx>, Ctx>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bridge::{CompletedJob, ComponentId, EventModifiers, EventTargetId, UiDomEventKind};
+    use crate::bridge::{CompletedJob, ComponentId};
     use crate::harness::ManualAsyncBridge;
+    use krui_ui_types::{EventModifiers, EventTargetId, UiDomEventKind};
     use std::sync::Arc;
 
     #[derive(Default)]

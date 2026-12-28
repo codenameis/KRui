@@ -5,8 +5,9 @@ mod support_controls {
     pub mod controls_form;
 }
 
-use krui_core::{ElementRoleFlags, Hangul2BulsikAutomaton, InputKind, ViewTree};
+use krui_core::{ElementRoleFlags, ViewTree};
 use krui_native::TestHarness;
+use krui_ui_types::{Hangul2BulsikAutomaton, InputKind};
 use support_controls::controls_form::ControlsForm;
 
 #[test]
@@ -250,7 +251,7 @@ fn password_ime_delete_surrounding_and_set_selection_map_masked_bullet_bytes() {
 
 #[test]
 fn pending_blur_commit_does_not_lock_out_password_field_or_lose_on_change() {
-    use krui_core::{KeyAction, KeyInfo, Mods};
+    use krui_ui_types::{KeyAction, KeyInfo, Mods};
     use std::cell::RefCell;
     use std::rc::Rc;
 

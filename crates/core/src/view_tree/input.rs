@@ -13,6 +13,4 @@ pub(crate) mod key_routing;
 pub(crate) mod pointer_capture;
 pub(crate) mod pointer_events;
 pub(crate) mod scroll;
-pub(crate) mod spatial_focus;
 pub(crate) mod touch;
-pub(crate) mod touch_calib;

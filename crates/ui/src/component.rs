@@ -1,7 +1,8 @@
 //! Marker and lifecycle traits implemented by `#[derive(Widget)]` and `#[derive(View)]`.
 
-use crate::bridge::{BridgeNodeId, CompletedJob, ComponentId, DispatchedEvent, RetainedTreeBridge};
+use crate::bridge::{CompletedJob, ComponentId};
 use crate::runtime_handle::RuntimeHandle;
+use krui_ui_types::{BridgeNodeId, DispatchedEvent, RetainedTreeBridge};
 
 /// Marker trait implemented exclusively by `#[derive(Widget)]` components.
 ///

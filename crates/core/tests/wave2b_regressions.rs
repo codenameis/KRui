@@ -3,7 +3,9 @@
 
 #![forbid(unsafe_code)]
 
-use krui_core::{DrawPrimitive, PathSegment, ViewTree, ViewportInsets};
+use krui_core::ViewTree;
+use krui_scene::DrawPrimitive;
+use krui_ui_types::{PathSegment, ViewportInsets};
 
 #[test]
 fn ellipse_default_clip_path_produces_finite_vertices() {

@@ -144,7 +144,7 @@ pub(crate) fn draw_colormap_bar(
     }
     ctx.fill_rects_batch(rects);
     ctx.stroke_rect(
-        krui_ui_types::LayoutRect {
+        krui_style::LayoutRect {
             x: bx,
             y: top,
             width: 14.0,

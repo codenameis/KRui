@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
-use krui_core::{CanvasCommand, CanvasDraw, CanvasRedrawMode, DrawPrimitive, PaintScene, ViewTree};
+use krui_core::ViewTree;
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::{Color, CompiledStyle, DamageTrackingMode, Dimension, DisplayMode, FlexDirection};
+use krui_ui_types::{CanvasCommand, CanvasDraw, CanvasRedrawMode};
 use std::cell::Cell;
 use std::rc::Rc;
 

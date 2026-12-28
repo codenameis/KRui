@@ -4,12 +4,13 @@
 #![forbid(unsafe_code)]
 
 use krui_renderer::{RendererBackend, TinySkiaRenderer};
-use krui_scene::{
-    BatchMarker, BatchRect, BatchSegment, CanvasContext2D, CanvasGradient, CanvasLineCap,
-    CanvasMarkerShape, CanvasStrokePaint, DrawPrimitive, GpuResourceLimits, PaintScene,
-};
+use krui_scene::{DrawPrimitive, GpuResourceLimits, PaintScene};
 use krui_style::LayoutRect;
 use krui_style::{Affine2, Color};
+use krui_ui_types::{
+    BatchMarker, BatchRect, BatchSegment, CanvasContext2D, CanvasGradient, CanvasLineCap,
+    CanvasMarkerShape, CanvasStrokePaint,
+};
 use std::sync::Arc;
 
 const WHITE: Color = Color {

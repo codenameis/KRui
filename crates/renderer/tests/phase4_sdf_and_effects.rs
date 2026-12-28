@@ -1,9 +1,8 @@
 #![cfg(test)]
 #![forbid(unsafe_code)]
 
-use krui_renderer::{
-    DrawPrimitive, GpuResourceLimits, PaintScene, RendererBackend, TinySkiaRenderer, WgpuRenderer,
-};
+use krui_renderer::{RendererBackend, TinySkiaRenderer, WgpuRenderer};
+use krui_scene::{DrawPrimitive, GpuResourceLimits, PaintScene};
 use krui_style::LayoutRect;
 use krui_style::{Affine2, BoxShadow, Color, LinearGradient};
 use std::sync::Mutex;

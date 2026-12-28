@@ -2,10 +2,11 @@
 
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::focus_transition::FocusTransitionCallbacks;
-use krui_scene::{CanvasContext2D, DrawPrimitive, PaintScene};
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_signals::batch;
 use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, PaintStyle, UA_SLIDER_TRACK_COLOR};
+use krui_ui_types::CanvasContext2D;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -147,8 +148,8 @@ pub(super) fn emit_combo_chevron(
     let cx = (w - 11.0).max(w * 0.5);
     let cy = h * 0.5;
     let mut ctx = CanvasContext2D::with_size(w, h);
-    ctx.set_line_cap(krui_scene::CanvasLineCap::Round);
-    ctx.set_line_join(krui_scene::CanvasLineJoin::Round);
+    ctx.set_line_cap(krui_ui_types::CanvasLineCap::Round);
+    ctx.set_line_join(krui_ui_types::CanvasLineJoin::Round);
     ctx.begin_path();
     ctx.move_to(cx - 3.5, cy - 1.5);
     ctx.line_to(cx, cy + 2.5);

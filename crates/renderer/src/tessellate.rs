@@ -281,7 +281,7 @@ pub(crate) struct StandaloneCanvasSpec {
 
 /// Standalone `lyon` tessellator for `<canvas>` 2D vector commands used by `CanvasMeshCache`.
 pub(crate) fn tessellate_canvas_commands_standalone(
-    commands: &[krui_scene::CanvasCommand],
+    commands: &[krui_ui_types::CanvasCommand],
     spec: StandaloneCanvasSpec,
     limits: GpuResourceLimits,
 ) -> (Vec<GpuVertex>, Vec<u32>, bool) {
@@ -381,7 +381,7 @@ fn tessellate_canvas_batch(
     viewport: LayoutRect,
     transform: Affine2,
     opacity: f32,
-    commands: &[krui_scene::CanvasCommand],
+    commands: &[krui_ui_types::CanvasCommand],
 ) -> bool {
     if opacity <= 0.0 {
         return false;

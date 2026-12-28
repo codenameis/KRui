@@ -6,12 +6,13 @@ use crate::view_tree::controls::{
     emit_control_indicator_primitives, ControlIndicatorCtx, IndicatorLayer,
 };
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
-use krui_scene::{
-    CanvasCommand, CanvasContext2D, CanvasDraw, CanvasRedrawMode, DrawPrimitive, PaintScene, Size,
-};
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, LayoutStyle, PaintStyle};
-use krui_ui_types::compute_object_fit_placement;
+use krui_ui_types::{
+    compute_object_fit_placement, CanvasCommand, CanvasContext2D, CanvasDraw, CanvasRedrawMode,
+    Size,
+};
 use std::sync::Arc;
 
 /// Evaluates dirty or per-frame `<canvas>` callbacks outside `ViewTreeInner`'s `RefCell` borrow

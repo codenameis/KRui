@@ -2,19 +2,17 @@
 //! `content-visibility` reset, modal traps & overlay blur, IME pinning & selection preservation,
 //! control validity/routing/AccessKit guards, horizontal wheel, and non-finite input rejection.
 
-use krui_core::{
-    accesskit, A11yId, CalibrationPair, ElementRoleFlags, InputKind, KeyAction, KeyInfo, Mods,
-    PaintScene, TouchCalibrationMatrix, ViewTree,
-};
+use krui_a11y::accesskit;
+use krui_core::{ElementRoleFlags, ViewTree};
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::Color;
+use krui_ui_types::{
+    A11yId, CalibrationPair, InputKind, KeyAction, KeyInfo, Mods, NodeId, TouchCalibrationMatrix,
+};
 use std::cell::Cell;
 use std::rc::Rc;
 
-fn elem(
-    tree: &mut ViewTree,
-    parent: Option<krui_core::NodeId>,
-    tag: &'static str,
-) -> krui_core::NodeId {
+fn elem(tree: &mut ViewTree, parent: Option<NodeId>, tag: &'static str) -> NodeId {
     tree.create_element_node(parent, tag, None, None, ElementRoleFlags::NONE)
 }
 
@@ -44,7 +42,7 @@ fn concurrent_scroll_and_paint_only_dirty_updates_rendered_scroll_position() {
     drop(tree.build_paint_scene_with_damage_into(200, 200, &mut scene));
     let find_first_red_y = |s: &PaintScene| -> Option<f32> {
         s.primitives.iter().find_map(|p| match p {
-            krui_core::DrawPrimitive::StyledBox {
+            DrawPrimitive::StyledBox {
                 rect,
                 background_color,
                 ..
@@ -108,7 +106,7 @@ fn tier1_keyframe_node_still_relayouts_and_stylesheet_swap_clears_cv_skip() {
     assert_eq!(tree.node_layout(cv_child).expect("cv child").height, 30.0);
     assert!(scene.primitives.iter().any(|p| matches!(
         p,
-        krui_core::DrawPrimitive::StyledBox {
+        DrawPrimitive::StyledBox {
             background_color, ..
         } if *background_color == Color::rgb(10, 200, 30)
     )));

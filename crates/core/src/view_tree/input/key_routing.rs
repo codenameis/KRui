@@ -1,9 +1,8 @@
 //! Pure, platform-agnostic key router (`route_key`, `KeyInfo`, `Mods`, `FocusState`, `KeyAction`)
 //! and unified `<input>` caret rectangle geometry (`caret_rect`).
 
-pub use krui_ui_types::{
-    prevent_default_key, scope_prevent_default_key, FocusState, ImeFocusMode, KeyAction, KeyInfo,
-    KeydownOutcome, Mods,
+pub(crate) use krui_ui_types::{
+    scope_prevent_default_key, FocusState, ImeFocusMode, KeyAction, KeyInfo, KeydownOutcome, Mods,
 };
 
 /// Pure, platform-agnostic key router that maps `(event, mods, state)` to a [`KeyAction`].

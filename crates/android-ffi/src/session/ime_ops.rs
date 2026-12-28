@@ -3,7 +3,8 @@
 use super::AndroidSession;
 use crate::ime_bridge::editor_action_from_android_code;
 use krui_host_api::HostImeCommand;
-use krui_ui_types::{EditingState, LayoutRect};
+use krui_style::LayoutRect;
+use krui_ui_types::EditingState;
 
 impl AndroidSession {
     /// Dispatches Android `InputConnection.setComposingText(text, newCursorPosition)`.

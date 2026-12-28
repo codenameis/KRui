@@ -4,12 +4,10 @@ use super::{CanvasEmitCtx, CanvasEmitState};
 use crate::view_tree::clip_shape::transform_rect_aabb;
 use crate::view_tree::clip_shape::{intersect_clip_states, ClipState};
 use crate::view_tree::ViewTreeInner;
-use krui_scene::{
-    CanvasCommand, CanvasFillRule, CanvasTextAlign, DrawPrimitive, PaintScene, PathSegment,
-    ResolvedClipPath,
-};
+use krui_scene::{DrawPrimitive, PaintScene, ResolvedClipPath};
 use krui_style::LayoutRect;
 use krui_style::{Affine2, CssFilterEffect, LineHeight, TextStyle};
+use krui_ui_types::{CanvasCommand, CanvasFillRule, CanvasTextAlign, PathSegment};
 use std::sync::Arc;
 
 pub(super) fn emit_interleaved_primitive_cmd(

@@ -66,6 +66,7 @@ pub use tokio_spawner::TokioTaskSpawner;
 
 #[cfg(feature = "charts")]
 pub use krui_charts as charts;
+pub use krui_style::LayoutRect;
 pub use krui_ui_reactive::{
     nudge_transform, set_session_ui_waker, set_ui_waker, shake_transform, ClickBinding,
     ClickTarget, InputTarget, LongPressTarget, PinchTarget, PointerTarget, SwipeTarget,
@@ -78,7 +79,7 @@ pub use krui_ui_types::{
     CanvasGradientStop, CanvasLineCap, CanvasLineJoin, CanvasMarkerShape, CanvasRedrawMode,
     CanvasStrokePaint, CanvasTextAlign, DecodedImage, DirectiveControl, DispatchedEvent, EventKind,
     EventModifiers, EventTargetId, ExternalTextureId, GestureConfig, GesturePhase, ImageId,
-    ImageSource, InputKind, IntoDirectiveControl, InvokeBareDirective, KeydownOutcome, LayoutRect,
+    ImageSource, InputKind, IntoDirectiveControl, InvokeBareDirective, KeydownOutcome,
     LongPressEvent, LongPressHandler, Mods, MultiTouchRecognizer, NodeId, PathSegment, PinchEvent,
     PinchHandler, PointerButton, PointerEvent, PointerHandler, RecognizedGesture,
     RetainedTreeBridge, Size, SvgColor, SvgVectorOp, SvgVectorTemplate, SwipeDirection, SwipeEvent,

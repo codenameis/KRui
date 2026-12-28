@@ -3,21 +3,16 @@
 //! mixed layout+paint keyframes, horizontal scroll with vertical scrollbar, sticky bounds,
 //! `content-visibility` transitions, dead-node media errors, SVG clearing, and watcher disposal.
 
-use krui_core::{
-    CanvasContext2D, CanvasRedrawMode, DecodedImage, DrawPrimitive, ElementRoleFlags, ImageId,
-    PaintScene, ViewTree,
-};
+use krui_core::{ElementRoleFlags, ViewTree};
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_signals::{ReactiveSession, Signal};
 use krui_style::{Affine2, Color, DamageTrackingMode};
+use krui_ui_types::{CanvasContext2D, CanvasRedrawMode, DecodedImage, ImageId, NodeId};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-fn elem(
-    tree: &mut ViewTree,
-    parent: Option<krui_core::NodeId>,
-    tag: &'static str,
-) -> krui_core::NodeId {
+fn elem(tree: &mut ViewTree, parent: Option<NodeId>, tag: &'static str) -> NodeId {
     tree.create_element_node(parent, tag, None, None, ElementRoleFlags::NONE)
 }
 

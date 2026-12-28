@@ -10,9 +10,9 @@ use crate::view_tree::node::{ClickTarget, InputTarget};
 use crate::view_tree::style_bridge::content_box::sync_node_text_context;
 use crate::view_tree::{A11yId, ClickBinding, NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_scene::{CanvasDraw, CanvasRedrawMode};
 use krui_signals::Effect;
 use krui_style::sanitize_untrusted_text;
+use krui_ui_types::{CanvasDraw, CanvasRedrawMode};
 use std::rc::Rc;
 
 fn normalize_bound_text(

@@ -220,7 +220,7 @@ mod tests {
         let (scene, _) = bridge.tree.build_paint_scene(320, 200);
         let find_y = |r: u8, b: u8| {
             scene.primitives.iter().find_map(|p| match p {
-                krui_core::DrawPrimitive::StyledBox {
+                krui_scene::DrawPrimitive::StyledBox {
                     rect,
                     background_color,
                     ..

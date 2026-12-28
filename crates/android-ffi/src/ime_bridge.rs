@@ -1,12 +1,10 @@
 //! Platform-neutral Android `TextInputHost`, UTF-16 bridge re-exports, and InputConnection event mappers.
 
 use krui_host_api::ImeOutput;
-pub use krui_ui_types::{
-    composing_cursor_bytes, compute_utf8_delete_surrounding, resolve_relative_utf16_cursor,
-};
-use krui_ui_types::{
-    EditingState, EditorActionKind, InputKind, LayoutRect, TextInputHost, TouchPhaseKind,
-};
+use krui_style::LayoutRect;
+#[cfg(test)]
+use krui_ui_types::{composing_cursor_bytes, resolve_relative_utf16_cursor};
+use krui_ui_types::{EditingState, EditorActionKind, InputKind, TextInputHost, TouchPhaseKind};
 
 /// Safe Rust-owned state mirror implementing [`TextInputHost`] for Android `InputMethodManager` / `EditorInfo`.
 #[derive(Clone, Debug, Default)]

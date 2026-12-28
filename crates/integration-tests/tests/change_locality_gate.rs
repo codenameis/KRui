@@ -503,6 +503,106 @@ fn module_and_test_filenames_follow_role_naming_and_ratchet() {
     assert!(violations.is_empty(), "{}", violations.join("\n"));
 }
 
+fn has_doc_hidden(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|a| {
+        a.path().is_ident("doc") && a.parse_args::<syn::Ident>().is_ok_and(|id| id == "hidden")
+    })
+}
+
+fn is_workspace_crate_ident(ident: &str) -> bool {
+    ident.starts_with("krui_") || matches!(ident, "krui" | "ui" | "ui_macros")
+}
+
+fn scan_public_workspace_reexports(label: &str, src: &str) -> Vec<String> {
+    let Ok(ast) = syn::parse_file(src) else {
+        return vec![format!("{label}: parse error")];
+    };
+    struct ReexportScanner<'a> {
+        label: &'a str,
+        in_ui_private_mod: bool,
+        violations: Vec<String>,
+    }
+    impl<'ast> Visit<'ast> for ReexportScanner<'_> {
+        fn visit_item(&mut self, item: &'ast Item) {
+            if is_cfg_test(item_attrs(item)) {
+                return;
+            }
+            if let Item::Mod(m) = item {
+                let prev = self.in_ui_private_mod;
+                if self.label == "crates/ui/src/lib.rs"
+                    && m.ident == "__private"
+                    && has_doc_hidden(&m.attrs)
+                {
+                    self.in_ui_private_mod = true;
+                }
+                visit::visit_item_mod(self, m);
+                self.in_ui_private_mod = prev;
+                return;
+            }
+            if let Item::Use(u) = item {
+                if matches!(u.vis, syn::Visibility::Public(_)) {
+                    let mut roots = BTreeSet::new();
+                    collect_root_use_idents(&u.tree, &mut roots);
+                    for root in roots {
+                        if !is_workspace_crate_ident(&root) {
+                            continue;
+                        }
+                        let allowed_ui_macros =
+                            self.label == "crates/ui/src/lib.rs" && root == "ui_macros";
+                        let allowed_ui_private = self.in_ui_private_mod;
+                        if !allowed_ui_macros && !allowed_ui_private {
+                            self.violations.push(format!(
+                                "{}: forbidden `pub use {root}::...` outside facade",
+                                self.label
+                            ));
+                        }
+                    }
+                }
+                return;
+            }
+            visit::visit_item(self, item);
+        }
+    }
+    let mut s = ReexportScanner {
+        label,
+        in_ui_private_mod: false,
+        violations: Vec::new(),
+    };
+    s.visit_file(&ast);
+    s.violations
+}
+
+#[test]
+fn only_facade_reexports_workspace_crates() {
+    let root = krui_integration_tests::workspace_root();
+    let mut violations = Vec::new();
+    for entry in fs::read_dir(root.join("crates"))
+        .expect("read crates dir")
+        .flatten()
+    {
+        let crate_dir = entry.file_name().to_string_lossy().to_string();
+        if matches!(crate_dir.as_str(), "integration-tests" | "bench") {
+            continue;
+        }
+        let src_dir = entry.path().join("src");
+        if !src_dir.is_dir() {
+            continue;
+        }
+        let mut files = Vec::new();
+        collect_rs_files(&src_dir, &mut files);
+        for path in files {
+            let src = fs::read_to_string(&path).expect("read source");
+            let label = rel_slash(&root, &path);
+            violations.extend(scan_public_workspace_reexports(&label, &src));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "P4b facade-only re-export violations:\n{}",
+        violations.join("\n")
+    );
+}
+
 #[test]
 fn ast_and_suffix_scanners_handle_synthetic_cases() {
     let bad = r#"
@@ -522,6 +622,22 @@ fn ast_and_suffix_scanners_handle_synthetic_cases() {
     let (errs, dp) = scan_contract_wildcards("synth.rs", bad);
     assert!(dp);
     assert_eq!(errs.len(), 1);
+    let reexport_bad = r#"
+        pub use krui_ui_types::NodeId;
+        pub(crate) use krui_ui_types::Size;
+        #[cfg(test)]
+        mod tests { pub use krui_scene::PaintScene; }
+    "#;
+    assert_eq!(
+        scan_public_workspace_reexports("crates/sample/src/lib.rs", reexport_bad).len(),
+        1
+    );
+    let reexport_ui = r#"
+        pub use ui_macros::{View, Widget};
+        #[doc(hidden)]
+        pub mod __private { pub use krui_ui_types::NodeId; }
+    "#;
+    assert!(scan_public_workspace_reexports("crates/ui/src/lib.rs", reexport_ui).is_empty());
     assert!(!has_banned_suffix("shorthand_extract"));
     assert!(has_banned_suffix("foo_ext"));
     assert!(has_banned_suffix("foo_aux"));

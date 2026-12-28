@@ -3,19 +3,18 @@
 //! `Ctrl+Backspace`/`Enter` blur-commit flushes, deferred SC `local_clip`, over-constrained sticky,
 //! and root-node background transition fast-patching.
 
-use krui_core::{
-    CanvasCommand, DrawPrimitive, ElementRoleFlags, ExternalTextureId, ImageSource, ImeEvent,
-    PaintScene, ViewTree,
-};
+use krui_core::{ElementRoleFlags, ViewTree};
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::Color;
+use krui_ui_types::{CanvasCommand, ExternalTextureId, ImageSource, ImeEvent};
 use std::cell::Cell;
 use std::rc::Rc;
 
 fn elem(
     tree: &mut ViewTree,
-    parent: Option<krui_core::NodeId>,
+    parent: Option<krui_ui_types::NodeId>,
     tag: &'static str,
-) -> krui_core::NodeId {
+) -> krui_ui_types::NodeId {
     tree.create_element_node(parent, tag, None, None, ElementRoleFlags::NONE)
 }
 

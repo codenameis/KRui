@@ -18,7 +18,7 @@ pub(super) const FLING_DECAY_PER_SEC: f32 = 6.0;
 const VELOCITY_EMA_ALPHA: f32 = 0.6;
 pub(super) const MAX_FLING_DT_SECONDS: f32 = 0.05;
 
-pub use krui_ui_types::TouchPhaseKind;
+pub(crate) use krui_ui_types::TouchPhaseKind;
 
 pub(super) struct FlingState {
     pub(super) active: bool,
@@ -294,7 +294,7 @@ mod tests {
     };
     use std::cell::Cell;
 
-    fn make_gesture_tree() -> (ViewTree, crate::NodeId, FrameClock) {
+    fn make_gesture_tree() -> (ViewTree, krui_ui_types::NodeId, FrameClock) {
         let mut tree = ViewTree::new();
         let mut style = CompiledStyle::default();
         style.layout.display = DisplayMode::Flex;

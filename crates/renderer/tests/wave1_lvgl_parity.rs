@@ -2,12 +2,11 @@
 
 #![forbid(unsafe_code)]
 
-use krui_renderer::{
-    DecodedGlyphBitmap, DeferredGlyphSource, DrawPrimitive, GpuContext, GpuResourceLimits,
-    InlineGlyphSource, MemoryBudgetProfile, PaintScene, PositionedGlyph, RendererBackend,
-    TinySkiaRenderer, WgpuRenderer,
+use krui_renderer::{GpuContext, RendererBackend, TinySkiaRenderer, WgpuRenderer};
+use krui_scene::{
+    DecodedGlyphBitmap, DeferredGlyphSource, DrawPrimitive, GpuResourceLimits, InlineGlyphSource,
+    MemoryBudgetProfile, PaintScene, PositionedGlyph, ScrollShiftHint,
 };
-use krui_scene::ScrollShiftHint;
 use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect, TextStyle};
 use krui_text::{RasterizedGlyph, TextEngine};

@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 #![cfg(test)]
-use krui_core::{DrawPrimitive, ImageSource, PaintScene, ViewFragment, ViewTree};
+use krui_core::{ViewFragment, ViewTree};
+use krui_scene::{DrawPrimitive, PaintScene};
 use krui_signals::Signal;
 use krui_style::{Color, Dimension};
+use krui_ui_types::{ImageId, ImageSource, Mods, NodeId, TouchPhaseKind};
 use std::cell::Cell;
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -44,7 +46,7 @@ fn unique_temp_png_path(label: &str) -> TempFileGuard {
     TempFileGuard(path)
 }
 
-fn assert_all_share_image(imgs: &[(krui_core::ImageId, Arc<[u8]>)]) -> krui_core::ImageId {
+fn assert_all_share_image(imgs: &[(ImageId, Arc<[u8]>)]) -> ImageId {
     let (first_id, first_ptr) = &imgs[0];
     for (id, ptr) in &imgs[1..] {
         assert_eq!(id, first_id);
@@ -55,8 +57,8 @@ fn assert_all_share_image(imgs: &[(krui_core::ImageId, Arc<[u8]>)]) -> krui_core
 
 fn mount_20_imgs_with_loader(
     tree: &mut ViewTree,
-    parent: krui_core::NodeId,
-    mut load: impl FnMut(&mut ViewTree, krui_core::NodeId),
+    parent: NodeId,
+    mut load: impl FnMut(&mut ViewTree, NodeId),
 ) {
     for _ in 0..20 {
         let img = tree.create_element_node(
@@ -71,7 +73,7 @@ fn mount_20_imgs_with_loader(
     }
 }
 
-fn collect_image_sources(scene: &PaintScene) -> Vec<(krui_core::ImageId, Arc<[u8]>)> {
+fn collect_image_sources(scene: &PaintScene) -> Vec<(ImageId, Arc<[u8]>)> {
     scene
         .primitives
         .iter()
@@ -308,7 +310,7 @@ fn password_input_masks_editing_state_and_double_click_selects_all() {
     tree.set_inline_style(pw, "width: 240px; height: 32px;");
     tree.set_static_text(pw, "alpha beta gamma");
     drop(tree.build_paint_scene(320, 120));
-    tree.dispatch_pointer_down_with_mods_at_time(20.0, 16.0, krui_core::Mods::default(), 100);
+    tree.dispatch_pointer_down_with_mods_at_time(20.0, 16.0, Mods::default(), 100);
     tree.dispatch_pointer_up_at(20.0, 16.0);
 
     let state = tree
@@ -324,7 +326,7 @@ fn password_input_masks_editing_state_and_double_click_selects_all() {
     assert!(state.text.is_char_boundary(state.selection.end));
     assert!(state.composing.is_none());
 
-    tree.dispatch_pointer_down_with_mods_at_time(20.0, 16.0, krui_core::Mods::default(), 200);
+    tree.dispatch_pointer_down_with_mods_at_time(20.0, 16.0, Mods::default(), 200);
     let sel_state = tree
         .focused_editing_state()
         .expect("editing state after double click");
@@ -416,7 +418,7 @@ fn pinch_gesture_releases_pointer_capture_and_suppresses_click() {
         &mut tree,
         &mut clock,
         1,
-        krui_core::TouchPhaseKind::Started,
+        TouchPhaseKind::Started,
         40.0,
         40.0,
     );
@@ -424,44 +426,23 @@ fn pinch_gesture_releases_pointer_capture_and_suppresses_click() {
         &mut tree,
         &mut clock,
         2,
-        krui_core::TouchPhaseKind::Started,
+        TouchPhaseKind::Started,
         100.0,
         40.0,
     );
     assert!(pinches.get() >= 1);
-    touch(
-        &mut tree,
-        &mut clock,
-        1,
-        krui_core::TouchPhaseKind::Ended,
-        40.0,
-        40.0,
-    );
-    touch(
-        &mut tree,
-        &mut clock,
-        2,
-        krui_core::TouchPhaseKind::Ended,
-        100.0,
-        40.0,
-    );
+    touch(&mut tree, &mut clock, 1, TouchPhaseKind::Ended, 40.0, 40.0);
+    touch(&mut tree, &mut clock, 2, TouchPhaseKind::Ended, 100.0, 40.0);
     assert_eq!(clicks1.get(), 0);
 
     touch(
         &mut tree,
         &mut clock,
         3,
-        krui_core::TouchPhaseKind::Started,
+        TouchPhaseKind::Started,
         40.0,
         100.0,
     );
-    touch(
-        &mut tree,
-        &mut clock,
-        3,
-        krui_core::TouchPhaseKind::Ended,
-        40.0,
-        100.0,
-    );
+    touch(&mut tree, &mut clock, 3, TouchPhaseKind::Ended, 40.0, 100.0);
     assert_eq!(clicks2.get(), 1);
 }

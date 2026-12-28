@@ -1,9 +1,5 @@
-//! Frontend job cancellation, async wake contracts, and neutral bridge re-exports.
+//! Frontend job cancellation and async wake contracts.
 
-pub use krui_ui_types::{
-    BridgeNodeId, DispatchedEvent, EventKind, EventModifiers, EventTargetId, NodeId,
-    RetainedTreeBridge, UiDomEventKind,
-};
 use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;

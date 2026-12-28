@@ -17,8 +17,7 @@ pub(crate) use ime::{grapheme, ime_actions, text_selection_granularity};
 pub(crate) use ime::{ime_host, text_edit};
 pub(crate) use input::hit_test_geom;
 pub(crate) use input::{
-    events, focus_pointer, hit_test, key_routing, pointer_capture, pointer_events, scroll,
-    spatial_focus, touch, touch_calib,
+    events, focus_pointer, hit_test, key_routing, pointer_capture, pointer_events, scroll, touch,
 };
 pub(crate) use mutations::{control_flow, directives, media_nodes, router_outlet};
 pub(crate) use paint_scene::paint;
@@ -34,35 +33,21 @@ pub(crate) use style_bridge::{insets, sync};
 
 pub use control_flow::BranchMountFn;
 pub use directives::{DirectiveContext, ElementHandle};
-pub use form_submit::ButtonKind;
+pub(crate) use form_submit::ButtonKind;
 pub use grapheme::TextEditSnapshot;
 pub use ime_actions::{caret_rect, CARET_RIGHT_MARGIN};
-pub use ime_host::{
-    utf16_to_utf8_offset, utf16_to_utf8_range, utf8_to_utf16_offset, utf8_to_utf16_range,
-    EditingState, EditorActionKind, ImeEvent, InputKind, TextInputHost,
-};
-pub use insets::ViewportInsets;
-pub use key_routing::{
-    key_name_for_keydown, prevent_default_key, route_key, route_key_with_repeat, FocusState,
-    ImeFocusMode, KeyAction, KeyInfo, KeydownOutcome, Mods,
-};
-pub use krui_ui_types::{Hangul2BulsikAutomaton, HangulStep};
+pub(crate) use ime_host::InputKind;
+pub(crate) use key_routing::ImeFocusMode;
+pub use key_routing::{key_name_for_keydown, route_key, route_key_with_repeat};
+pub(crate) use node::{A11yId, ClickBinding, ClickTarget, InputTarget, NodeId};
 pub use node::{
-    A11yId, ClickBinding, ClickTarget, ElementAttrs, ElementRoleFlags, FocusOrigin,
-    HoveredCursorKind, ImeState, InputTarget, NodeId, ViewFragment, A11Y_ID_OFFSET,
+    ElementAttrs, ElementRoleFlags, FocusOrigin, HoveredCursorKind, ImeState, ViewFragment,
 };
-pub use pointer_events::{
-    prevent_default_wheel, GestureConfig, GesturePhase, LongPressEvent, LongPressHandler,
-    LongPressTarget, PinchEvent, PinchHandler, PinchTarget, PointerButton, PointerEvent,
-    PointerHandler, PointerTarget, SwipeDirection, SwipeEvent, SwipeHandler, SwipeTarget,
-    WheelEvent, WheelHandler, WheelTarget,
-};
+pub(crate) use pointer_events::{PointerEvent, PointerTarget};
 pub use router_outlet::{
     create_router, use_navigator, Navigator, RouteEntryMeta, Router, RouterOutlet,
 };
-pub use spatial_focus::{next_spatial_focus, FocusableCandidate, SpatialNavDirection};
-pub use touch::{TouchPhaseKind, TOUCH_SLOP_PX};
-pub use touch_calib::{CalibrationPair, TouchCalibrationMatrix};
+pub use touch::TOUCH_SLOP_PX;
 
 use krui_a11y::AccessibilityEngine;
 use krui_css_engine::layout::LayoutEngine;

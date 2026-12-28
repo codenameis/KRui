@@ -75,7 +75,7 @@ fn fill_studio_backdrop(ctx: &mut CanvasContext2D, size: Size, theme: &ChartThem
         grad.add_stop(1.0, rgba(0xee, 0xf2, 0xf7, 255));
     }
     ctx.fill_rect_gradient(
-        krui_ui_types::LayoutRect {
+        krui_style::LayoutRect {
             x: 0.0,
             y: 0.0,
             width: size.width,

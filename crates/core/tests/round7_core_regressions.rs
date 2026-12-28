@@ -4,16 +4,18 @@
 //! reset, IME preedit/blur-commit undo snapshots, non-repeatable route scope disposal, and single
 //! `on_scroll` emission on diagonal 2D wheel events.
 
-use krui_core::{accesskit, ElementRoleFlags, ImeEvent, Mods, ViewTree};
+use krui_a11y::accesskit;
+use krui_core::{ElementRoleFlags, ViewTree};
 use krui_signals::{Effect, Signal};
+use krui_ui_types::{A11yId, ImeEvent, Mods, ViewportInsets};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 fn elem(
     tree: &mut ViewTree,
-    parent: Option<krui_core::NodeId>,
+    parent: Option<krui_ui_types::NodeId>,
     tag: &'static str,
-) -> krui_core::NodeId {
+) -> krui_ui_types::NodeId {
     tree.create_element_node(parent, tag, None, None, ElementRoleFlags::NONE)
 }
 
@@ -273,7 +275,7 @@ fn noop_accesskit_set_value_skips_callbacks_and_ime_inset_targets_only_focused_s
     tree.set_on_change(input, move |_| c2.set(c2.get() + 1));
     assert!(tree.dispatch_a11y_action(accesskit::ActionRequest {
         action: accesskit::Action::SetValue,
-        target: accesskit::NodeId(krui_core::A11yId::from(input).0),
+        target: accesskit::NodeId(A11yId::from(input).0),
         data: Some(accesskit::ActionData::Value("hello".into())),
     }));
     assert_eq!(calls.get(), 0);
@@ -281,9 +283,9 @@ fn noop_accesskit_set_value_skips_callbacks_and_ime_inset_targets_only_focused_s
     assert!(tree.set_focus_to_node(input));
 
     tree.set_viewport_insets(
-        krui_core::ViewportInsets {
+        ViewportInsets {
             ime_bottom: 120.0,
-            ..krui_core::ViewportInsets::default()
+            ..ViewportInsets::default()
         },
         400.0,
     );
@@ -309,7 +311,7 @@ fn round9_accesskit_edit_preserves_initial_text_clears_preedit_and_rejects_bad_s
     tree.ime_preedit("ㅎ", Some((3, 3)));
     assert!(tree.dispatch_a11y_action(accesskit::ActionRequest {
         action: accesskit::Action::SetValue,
-        target: accesskit::NodeId(krui_core::A11yId::from(input).0),
+        target: accesskit::NodeId(A11yId::from(input).0),
         data: Some(accesskit::ActionData::Value("bob".into())),
     }));
     assert_eq!(tree.node_text(input).as_deref(), Some("bob"));
@@ -319,7 +321,7 @@ fn round9_accesskit_edit_preserves_initial_text_clears_preedit_and_rejects_bad_s
     );
     assert!(tree.dispatch_a11y_action(accesskit::ActionRequest {
         action: accesskit::Action::Click,
-        target: accesskit::NodeId(krui_core::A11yId::from(reset).0),
+        target: accesskit::NodeId(A11yId::from(reset).0),
         data: None,
     }));
     assert_eq!(tree.node_text(input).as_deref(), Some(""));
@@ -335,19 +337,19 @@ fn round9_accesskit_edit_preserves_initial_text_clears_preedit_and_rejects_bad_s
     tree.set_on_change(slider, move |_| sc.set(sc.get() + 1));
     assert!(!tree.dispatch_a11y_action(accesskit::ActionRequest {
         action: accesskit::Action::SetValue,
-        target: accesskit::NodeId(krui_core::A11yId::from(slider).0),
+        target: accesskit::NodeId(A11yId::from(slider).0),
         data: Some(accesskit::ActionData::Value("abc".into())),
     }));
     assert_eq!(slider_calls.get(), 0);
     assert!(tree.dispatch_a11y_action(accesskit::ActionRequest {
         action: accesskit::Action::SetValue,
-        target: accesskit::NodeId(krui_core::A11yId::from(slider).0),
+        target: accesskit::NodeId(A11yId::from(slider).0),
         data: Some(accesskit::ActionData::NumericValue(0.00001)),
     }));
     assert_eq!(tree.node_text(slider).as_deref(), Some("0.00001"));
     assert!(!tree.dispatch_a11y_action(accesskit::ActionRequest {
         action: accesskit::Action::SetValue,
-        target: accesskit::NodeId(krui_core::A11yId::from(slider).0),
+        target: accesskit::NodeId(A11yId::from(slider).0),
         data: Some(accesskit::ActionData::NumericValue(f64::NAN)),
     }));
 }
@@ -422,18 +424,18 @@ fn round10_modal_isolation_popover_remove_escape_same_value_ime_href_and_fixed_i
     drop(tree.build_paint_scene(400, 400));
     let _ = tree.dispatch_a11y_action(accesskit::ActionRequest {
         action: accesskit::Action::Click,
-        target: accesskit::NodeId(krui_core::A11yId::from(lbl).0),
+        target: accesskit::NodeId(A11yId::from(lbl).0),
         data: None,
     });
     let _ = tree.dispatch_a11y_action(accesskit::ActionRequest {
         action: accesskit::Action::Click,
-        target: accesskit::NodeId(krui_core::A11yId::from(trig).0),
+        target: accesskit::NodeId(A11yId::from(trig).0),
         data: None,
     });
     assert_eq!(bg_clicks.get(), 0);
     // Close modal before inspecting background a11y tree so closed popover absence proves trigger isolation.
     assert!(tree.close_dialog(dlg));
-    let bg_pop_a11y = krui_core::A11yId::from(bg_pop).0;
+    let bg_pop_a11y = A11yId::from(bg_pop).0;
     let upd_bg = tree.build_accessibility_tree(400.0, 400.0);
     assert!(!upd_bg.nodes.iter().any(|(id, _)| id.0 == bg_pop_a11y));
 
@@ -446,7 +448,7 @@ fn round10_modal_isolation_popover_remove_escape_same_value_ime_href_and_fixed_i
     tree.set_node_attr(hid_trig, "popovertarget", "hid-pop");
     let _ = tree.dispatch_a11y_action(accesskit::ActionRequest {
         action: accesskit::Action::Click,
-        target: accesskit::NodeId(krui_core::A11yId::from(hid_trig).0),
+        target: accesskit::NodeId(A11yId::from(hid_trig).0),
         data: None,
     });
     tree.set_node_attr(hid_wrap, "hidden", "");
@@ -465,7 +467,7 @@ fn round10_modal_isolation_popover_remove_escape_same_value_ime_href_and_fixed_i
     tree.set_node_attr(pop_trig, "popovertarget", "man-pop");
     let _ = tree.dispatch_a11y_action(accesskit::ActionRequest {
         action: accesskit::Action::Click,
-        target: accesskit::NodeId(krui_core::A11yId::from(pop_trig).0),
+        target: accesskit::NodeId(A11yId::from(pop_trig).0),
         data: None,
     });
     assert!(tree.set_focus_to_node(pop_btn));
@@ -528,9 +530,9 @@ fn round10_same_value_ime_href_blur_and_fixed_insets() {
     drop(tree.build_paint_scene(400, 400));
     assert!(tree.set_focus_to_node(fix_input));
     tree.set_viewport_insets(
-        krui_core::ViewportInsets {
+        ViewportInsets {
             ime_bottom: 180.0,
-            ..krui_core::ViewportInsets::default()
+            ..ViewportInsets::default()
         },
         400.0,
     );
@@ -552,7 +554,7 @@ fn round11_modal_escape_details_select_value_and_a11y_forwarding() {
     tree.set_node_attr(pop_trig, "popovertarget", "bg-open");
     let _ = tree.dispatch_a11y_action(accesskit::ActionRequest {
         action: accesskit::Action::Click,
-        target: accesskit::NodeId(krui_core::A11yId::from(pop_trig).0),
+        target: accesskit::NodeId(A11yId::from(pop_trig).0),
         data: None,
     });
     let dlg = elem(&mut tree, None, "dialog");
@@ -570,7 +572,7 @@ fn round11_modal_escape_details_select_value_and_a11y_forwarding() {
     drop(tree.build_paint_scene(400, 400));
     let _ = tree.dispatch_a11y_action(accesskit::ActionRequest {
         action: accesskit::Action::Click,
-        target: accesskit::NodeId(krui_core::A11yId::from(sum).0),
+        target: accesskit::NodeId(A11yId::from(sum).0),
         data: None,
     });
     assert_eq!(tree.node_attr(det, "open").as_deref(), Some(""));
@@ -617,7 +619,7 @@ fn round11_accesskit_label_forwards_click_and_submit_and_validity_updates() {
     tree.set_node_attr(lbl, "for", "save-btn");
     let _ = tree.dispatch_a11y_action(accesskit::ActionRequest {
         action: accesskit::Action::Click,
-        target: accesskit::NodeId(krui_core::A11yId::from(lbl).0),
+        target: accesskit::NodeId(A11yId::from(lbl).0),
         data: None,
     });
     assert_eq!(clicks.get(), 1);
@@ -660,7 +662,7 @@ fn round11_deferred_blur_change_and_wide_range_quantize() {
     assert!(tree.set_focus_to_node(other));
     let _ = tree.dispatch_a11y_action(accesskit::ActionRequest {
         action: accesskit::Action::SetValue,
-        target: accesskit::NodeId(krui_core::A11yId::from(blur_inp).0),
+        target: accesskit::NodeId(A11yId::from(blur_inp).0),
         data: Some(accesskit::ActionData::Value("가".into())),
     });
     assert_eq!(changes.get(), 1);
@@ -691,17 +693,17 @@ fn round11_non_finite_insets_and_router_dead_anchor_reentrancy() {
     drop(tree.build_paint_scene(200, 200));
     assert!(tree.set_focus_to_node(inp));
     tree.set_viewport_insets(
-        krui_core::ViewportInsets {
+        ViewportInsets {
             ime_bottom: 120.0,
-            ..krui_core::ViewportInsets::default()
+            ..ViewportInsets::default()
         },
         f32::NAN,
     );
     assert_eq!(tree.node_scroll_y(sc), Some(0.0));
     tree.set_viewport_insets(
-        krui_core::ViewportInsets {
+        ViewportInsets {
             ime_bottom: f32::INFINITY,
-            ..krui_core::ViewportInsets::default()
+            ..ViewportInsets::default()
         },
         200.0,
     );

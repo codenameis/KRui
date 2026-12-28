@@ -2,13 +2,15 @@
 #![forbid(unsafe_code)]
 
 use krui_renderer::{
-    tessellate_scene_for_surface_with_scale_batched, tessellate_scene_to_mesh, ActiveBackendKind,
-    AdaptiveRenderer, CanvasContext2D, DrawPrimitive, GlyphAtlasPacker, GpuResourceLimits,
-    PaintScene, RenderBackendPreference, RendererBackend, TinySkiaRenderer, WgpuRenderer,
-    ATLAS_SIZE,
+    tessellate_scene_for_surface_with_scale_batched, tessellate_scene_to_mesh, AdaptiveRenderer,
+    GlyphAtlasPacker, RendererBackend, TinySkiaRenderer, WgpuRenderer, ATLAS_SIZE,
+};
+use krui_scene::{
+    ActiveBackendKind, DrawPrimitive, GpuResourceLimits, PaintScene, RenderBackendPreference,
 };
 use krui_style::LayoutRect;
 use krui_style::{Affine2, Color};
+use krui_ui_types::CanvasContext2D;
 
 #[test]
 fn tiny_skia_fallback_initializes_without_theme_coupling() {
@@ -168,8 +170,8 @@ fn glyph_atlas_persists_cached_glyphs_and_defers_overflow_to_between_frames() {
     assert!(!packer.overflow_pending);
 }
 
-fn sample_glyph(cache_key: u64, x: f32) -> krui_renderer::PositionedGlyph {
-    krui_renderer::PositionedGlyph {
+fn sample_glyph(cache_key: u64, x: f32) -> krui_scene::PositionedGlyph {
+    krui_scene::PositionedGlyph {
         cache_key,
         x,
         y: 0.0,
@@ -184,8 +186,8 @@ fn sample_glyph(cache_key: u64, x: f32) -> krui_renderer::PositionedGlyph {
     }
 }
 
-fn solid_glyph_bitmap(len: usize) -> krui_renderer::DecodedGlyphBitmap {
-    krui_renderer::DecodedGlyphBitmap {
+fn solid_glyph_bitmap(len: usize) -> krui_scene::DecodedGlyphBitmap {
+    krui_scene::DecodedGlyphBitmap {
         alpha_mask: std::sync::Arc::from(vec![255_u8; len]),
         color_rgba: None,
         is_color: false,
@@ -249,7 +251,7 @@ fn build_resource_test_scene() -> PaintScene {
         color: Color::WHITE,
         glyphs: std::sync::Arc::from(vec![sample_glyph(1, 0.0), sample_glyph(2, 10.0)]),
         glyph_source: Some(std::sync::Arc::new(
-            krui_renderer::InlineGlyphSource::from_entries([
+            krui_scene::InlineGlyphSource::from_entries([
                 (1, solid_glyph_bitmap(64)),
                 (2, solid_glyph_bitmap(64)),
             ]),
@@ -348,9 +350,10 @@ fn check_external_view_glyph_scale_invariance() {
         opacity: 1.0,
         color: Color::WHITE,
         glyphs: std::sync::Arc::from([sample_glyph(77, 0.0)]),
-        glyph_source: Some(std::sync::Arc::new(
-            krui_renderer::InlineGlyphSource::single(77, solid_glyph_bitmap(64)),
-        )),
+        glyph_source: Some(std::sync::Arc::new(krui_scene::InlineGlyphSource::single(
+            77,
+            solid_glyph_bitmap(64),
+        ))),
     });
     let mut atlas = GlyphAtlasPacker::new();
     let (verts_1x, _, _, _) = tessellate_scene_for_surface_with_scale_batched(
@@ -399,7 +402,7 @@ fn check_wgpu_readback_staging_reuse(scene: &PaintScene) {
 fn tiny_skia_blits_color_emoji_rgba_and_span_glyph_color() {
     let mut scene = PaintScene::new(64, 64, Color::BLACK);
     let emoji_rgba = vec![20_u8, 180, 240, 255];
-    let color_glyph = krui_renderer::PositionedGlyph {
+    let color_glyph = krui_scene::PositionedGlyph {
         cache_key: 501,
         x: 0.0,
         y: 0.0,
@@ -412,7 +415,7 @@ fn tiny_skia_blits_color_emoji_rgba_and_span_glyph_color() {
         char_end: 1,
         glyph_color: None,
     };
-    let span_glyph = krui_renderer::PositionedGlyph {
+    let span_glyph = krui_scene::PositionedGlyph {
         cache_key: 502,
         x: 10.0,
         y: 0.0,
@@ -441,10 +444,10 @@ fn tiny_skia_blits_color_emoji_rgba_and_span_glyph_color() {
         color: Color::WHITE,
         glyphs: std::sync::Arc::from([color_glyph, span_glyph]),
         glyph_source: Some(std::sync::Arc::new(
-            krui_renderer::InlineGlyphSource::from_entries([
+            krui_scene::InlineGlyphSource::from_entries([
                 (
                     501,
-                    krui_renderer::DecodedGlyphBitmap {
+                    krui_scene::DecodedGlyphBitmap {
                         alpha_mask: std::sync::Arc::from([255_u8]),
                         color_rgba: Some(std::sync::Arc::from(emoji_rgba)),
                         is_color: true,

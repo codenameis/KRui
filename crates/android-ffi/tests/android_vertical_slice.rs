@@ -9,12 +9,12 @@ use krui_a11y::{AccessTree, SemanticRole};
 use krui_android_ffi::{
     create_registered_session, destroy_registered_session, with_registered_session, AndroidSession,
 };
-use krui_core::{CoreApp, ElementAttrs, ElementRoleFlags, NodeId, ViewTree};
+use krui_core::{CoreApp, ElementAttrs, ElementRoleFlags, ViewTree};
 use krui_host_api::{Frame, HostEnvPatch, HostInputEvent, HostedApp, InputOutcome, PollOutcome};
 use krui_scene::{FrameDamageOutput, PaintScene};
 use krui_signals::{ReactiveSession, Signal};
 use krui_style::{Color, CompiledStyle, Dimension, DisplayMode, FlexDirection, OverflowMode};
-use krui_ui_types::{Size, Timestamp, UiWaker};
+use krui_ui_types::{NodeId, Size, Timestamp, UiWaker};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -435,7 +435,8 @@ fn android_registered_session_panic_and_reentrancy_keep_owner_alive() {
 
 #[test]
 fn android_step_frame_advances_css_transitions_and_resize_updates_media_query() {
-    use krui_core::{collect_widget_hotspots, WidgetActionBinding};
+    use krui_core::collect_widget_hotspots;
+    use krui_ui_types::WidgetActionBinding;
 
     let mut ts = TestSession::new(400, 300, 1.0, false);
     let box_id = ts.with_tree_reactive(|tree| {
