@@ -8,7 +8,7 @@ use krui_bevy::{
     BevyEditorConfig, BevyEditorViewportHost, EcsSyncBridge, EngineHostConfig, EngineUiHost,
     EntityHandle, EntityNodeSnapshot, GpuContext, InspectorPatch, TransformSnapshot,
 };
-use krui_core::{ExternalTextureId, Mods, PointerButton, ViewTree};
+use krui_core::{CoreApp, ExternalTextureId, Mods, PointerButton, ViewTree};
 use krui_style::{Color, CompiledStyle, Dimension, LayoutStyle, PaintStyle};
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -132,6 +132,7 @@ fn bevy_mode_a_editor_host_syncs_viewport_and_ecs_inspector() {
         krui_core::ElementRoleFlags::NONE,
     );
     drop(tree.build_paint_scene(160, 120));
+    let mut app = CoreApp::from_tree(tree);
 
     let ent = EntityHandle(42);
     let mut world = MockEcsWorld {
@@ -147,7 +148,7 @@ fn bevy_mode_a_editor_host_syncs_viewport_and_ecs_inspector() {
         )]),
     };
 
-    let (_, pulled_first) = host.sync_frame(&mut tree, vp_node, 1.0, &mut world);
+    let (_, pulled_first) = host.sync_frame(&mut app, vp_node, 1.0, &mut world);
     assert!(pulled_first);
     assert_eq!(host.viewport().size(), (160, 120));
     host.inspector().select(Some(ent));
@@ -158,7 +159,7 @@ fn bevy_mode_a_editor_host_syncs_viewport_and_ecs_inspector() {
 
     host.inspector_mut()
         .queue_patch(ent, InspectorPatch::SetName("MainCamera".into()));
-    let (applied, pulled_after) = host.sync_frame(&mut tree, vp_node, 1.0, &mut world);
+    let (applied, pulled_after) = host.sync_frame(&mut app, vp_node, 1.0, &mut world);
     assert_eq!(applied, 1);
     assert!(pulled_after);
     assert_eq!(world.entities[&ent].name, "MainCamera");
@@ -243,13 +244,8 @@ fn create_cleared_3d_target(
 #[test]
 fn bevy_mode_b_in_pass_hud_preserves_3d_pixels_and_zero_relayouts() {
     let gpu = GpuContext::try_new().expect("wgpu adapter required");
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let mut hud = EngineUiHost::new_with_tokio_handle(
-        build_hud_tree(),
-        rt.handle().clone(),
+    let mut hud = EngineUiHost::new(
+        CoreApp::from_tree(build_hud_tree()),
         EngineHostConfig {
             width: 160,
             height: 120,
@@ -329,13 +325,8 @@ fn real_bevy_ecs_world_plugin_syncs_entities_bidirectionally() {
 
 #[test]
 fn bevy_mode_b_rejects_non_finite_pointer_and_wheel_inputs() {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let mut hud = EngineUiHost::new_with_tokio_handle(
-        build_hud_tree(),
-        rt.handle().clone(),
+    let mut hud = EngineUiHost::new(
+        CoreApp::from_tree(build_hud_tree()),
         EngineHostConfig {
             width: 160,
             height: 120,

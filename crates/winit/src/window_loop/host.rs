@@ -5,7 +5,9 @@ use crate::frame_pacing::{KruiWinitEvent, ResizeCoalescer, WindowEventHooks};
 use crate::ime_adapter::WinitImeStateCache;
 use crate::session::EngineSession;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
-use krui_core::{HoveredCursorKind, Mods};
+use krui_host_api::{HostedApp, NextFrame};
+use krui_style::CursorStyle;
+use krui_ui_types::{Mods, Timestamp};
 use std::sync::Arc;
 use std::time::Instant;
 use winit::event_loop::EventLoopProxy;
@@ -76,10 +78,10 @@ impl PointerLockState {
     }
 }
 
-pub(crate) struct StandardWindowHost<H: WindowEventHooks> {
+pub(crate) struct StandardWindowHost<A: HostedApp, H: WindowEventHooks<A>> {
     pub(crate) base_title: String,
     pub(crate) last_window_title: String,
-    pub(crate) session: EngineSession,
+    pub(crate) session: EngineSession<A>,
     pub(crate) hooks: H,
     pub(crate) options: WindowOptions,
     pub(crate) window: Option<Arc<Window>>,
@@ -89,10 +91,12 @@ pub(crate) struct StandardWindowHost<H: WindowEventHooks> {
     pub(crate) proxy: EventLoopProxy<KruiWinitEvent>,
     pub(crate) cursor_pos: (f32, f32),
     pub(crate) is_left_mouse_down: bool,
+    pub(crate) a11y_dirty: bool,
+    pub(crate) last_next_frame: NextFrame,
     pub(crate) hook_pointer_buttons: u8,
     pub(crate) visibility: WindowVisibility,
     pub(crate) mods: Mods,
-    pub(crate) current_cursor_kind: HoveredCursorKind,
+    pub(crate) current_cursor_style: CursorStyle,
     pub(crate) pointer_lock: PointerLockState,
     pub(crate) ime_cache: WinitImeStateCache,
     pub(crate) epoch: Instant,
@@ -109,4 +113,19 @@ pub(crate) struct StandardWindowHost<H: WindowEventHooks> {
     pub(crate) repaint_mode: RepaintMode,
     #[cfg(feature = "gpu")]
     pub(crate) wgpu_upgrade_state: WgpuUpgradeState,
+}
+
+impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
+    pub(crate) fn now_ts(&self) -> Timestamp {
+        Timestamp::from_micros(self.epoch.elapsed().as_micros() as u64)
+    }
+
+    pub(crate) fn apply_platform_window_title(&mut self, title: String) {
+        if title != self.last_window_title {
+            if let Some(win) = &self.window {
+                win.set_title(&title);
+            }
+            self.last_window_title = title;
+        }
+    }
 }

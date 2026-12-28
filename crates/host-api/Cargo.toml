@@ -1,0 +1,15 @@
+[package]
+name = "krui-host-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Platform-neutral HostedApp, EngineHudExt, and WidgetSnapshotApp host shell contracts for KRui"
+
+[dependencies]
+krui-scene = { workspace = true }
+krui-a11y = { workspace = true, default-features = false }
+krui-ui-types = { workspace = true }
+krui-style = { workspace = true }
+
+[lints]
+workspace = true

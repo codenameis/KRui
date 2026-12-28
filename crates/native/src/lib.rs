@@ -1,7 +1,4 @@
-//! Executor-neutral native composition crate connecting `ui` components to `krui-core::ViewTree`.
-//!
-//! Hosts [`ViewTreeBridge`] and optional [`TestHarness`] (`test-harness` feature). Host contract
-//! integration (`krui-host-api` / `HostedApp`) will attach here in the next architectural step.
+//! Executor-neutral native composition crate connecting `ui` components to `krui-core::CoreApp`.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -17,10 +14,12 @@
     )
 )]
 
+mod app;
 mod bridge;
 #[cfg(feature = "test-harness")]
 mod harness;
 
+pub use app::{NativeApp, NativeAppBuilder};
 pub use bridge::ViewTreeBridge;
 #[cfg(feature = "test-harness")]
 pub use harness::TestHarness;

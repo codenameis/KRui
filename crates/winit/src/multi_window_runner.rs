@@ -7,12 +7,15 @@ use event_dispatch::{
 
 use crate::frame_pacing::ResizeCoalescer;
 use crate::ime_adapter::{sync_window_ime_cursor_area_cached, WinitImeStateCache};
-use crate::multi_window::{KruiMultiWindowEvent, ManagedWindow, MultiWindowApp, SessionUiWaker};
+use crate::multi_window::{
+    A11ySyncState, KruiMultiWindowEvent, ManagedWindow, MultiWindowApp, WindowUiWaker,
+};
 use crate::session::EngineSession;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
-use krui_core::{GpuResourceLimits, HoveredCursorKind, Mods};
-use krui_signals::{RuntimeId, UiWaker};
-use krui_style::FramePacingMode;
+use krui_host_api::{HostEnvPatch, HostedApp};
+use krui_scene::GpuResourceLimits;
+use krui_style::{CursorStyle, FramePacingMode};
+use krui_ui_types::{Mods, UiWaker};
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -63,53 +66,42 @@ impl MultiWindowRunner {
                     continue;
                 }
             };
+            let win_id = win.id();
+            let mut app = (spec.build)();
+            let waker: Arc<dyn UiWaker> = Arc::new(WindowUiWaker {
+                window_id: win_id,
+                proxy: self.proxy.clone(),
+            });
+            app.set_waker(waker);
             #[cfg(feature = "gpu")]
-            let mut session = EngineSession::new_isolated_with_shared_gpu(
+            let session = EngineSession::with_shared_gpu(
+                app,
                 spec.width,
                 spec.height,
                 self.app.shared_gpu.clone(),
                 self.app.preference,
             );
             #[cfg(not(feature = "gpu"))]
-            let mut session =
-                EngineSession::new_isolated(spec.width, spec.height, self.app.preference);
-            let runtime_id = session.reactive_session.id();
-            let waker: Arc<dyn UiWaker> = Arc::new(SessionUiWaker {
-                runtime_id,
-                proxy: self.proxy.clone(),
-            });
-            let build = spec.build;
-            let pacing_mode = spec.pacing_mode;
-            session.reactive_session.clone().enter(|| {
-                krui_signals::set_ui_waker(Some(waker));
-                build(&mut session);
-            });
-            self.finish_window_mount(win, session, runtime_id, pacing_mode);
+            let session = EngineSession::new(app, spec.width, spec.height, self.app.preference);
+            self.finish_window_mount(win, session, spec.pacing_mode);
         }
     }
 
     fn finish_window_mount(
         &mut self,
         win: Window,
-        mut session: EngineSession,
-        runtime_id: RuntimeId,
+        mut session: EngineSession<Box<dyn HostedApp>>,
         pacing_mode: FramePacingMode,
     ) {
         let scale = win.scale_factor();
-        session.set_scale_factor(scale);
         let phys = win.inner_size();
-        let logical = phys.to_logical::<u32>(scale);
-        session.width = logical.width.max(1);
-        session.height = logical.height.max(1);
-        let theme_scheme = win.theme().map(crate::frame_pacing::map_winit_theme);
-        let (lw, lh) = (session.width as f32, session.height as f32);
-        let tree = &mut session.tree;
-        session.reactive_session.enter(|| {
-            if let Some(scheme) = theme_scheme {
-                tree.set_system_color_scheme(scheme);
-            }
-            let _ = tree.sync_viewport_and_media(lw, lh);
-        });
+        session.set_physical_size(phys.width, phys.height, scale);
+        if let Some(scheme) = win.theme().map(crate::frame_pacing::map_winit_theme) {
+            session.app_mut().configure(HostEnvPatch {
+                color_scheme: Some(scheme),
+                ..HostEnvPatch::default()
+            });
+        }
         let arc_win = Arc::new(win);
         let win_id = arc_win.id();
         let monitor_interval = crate::frame_pacing::active_monitor_interval(Some(&arc_win));
@@ -118,52 +110,46 @@ impl MultiWindowRunner {
         arc_win.set_visible(true);
         let presenter = DesktopWindowPresenter::try_create_with_pacing(
             arc_win.clone(),
-            &session,
+            &session.renderer,
             phys.width.max(1),
             phys.height.max(1),
             GpuResourceLimits::default(),
             pacing_mode,
         );
-        let mut ime_cache = WinitImeStateCache::default();
-        sync_window_ime_cursor_area_cached(&arc_win, &session.tree, &mut ime_cache);
-        arc_win.request_redraw();
         let now = Instant::now();
-        self.app.runtime_to_window.insert(runtime_id, win_id);
-        self.app.windows.insert(
-            win_id,
-            ManagedWindow {
-                window: arc_win,
-                session,
-                presenter,
-                a11y_adapter,
-                cursor_pos: (0.0, 0.0),
-                is_left_mouse_down: false,
-                is_window_focused: true,
-                mods: Mods::default(),
-                cursor_kind: HoveredCursorKind::Default,
-                ime_cache,
-                epoch: now,
-                last_frame: now,
-                last_touch_time: now,
-                last_caret_activity: now,
-                pacing_mode,
-                resize_coalescer: ResizeCoalescer::new(now),
-                deferred_redraw_at: None,
-                monitor_interval,
-                a11y_state: crate::multi_window::A11ySyncState::Pending,
-            },
+        let mut mw = ManagedWindow {
+            window: arc_win,
+            session,
+            presenter,
+            a11y_adapter,
+            cursor_pos: (0.0, 0.0),
+            is_left_mouse_down: false,
+            is_window_focused: true,
+            a11y_state: A11ySyncState::Ready,
+            mods: Mods::default(),
+            cursor_style: CursorStyle::Default,
+            ime_cache: WinitImeStateCache::default(),
+            epoch: now,
+            last_frame: now,
+            last_touch_time: now,
+            last_caret_activity: now,
+            pacing_mode,
+            resize_coalescer: ResizeCoalescer::new(now),
+            deferred_redraw_at: None,
+            monitor_interval,
+        };
+        drop(mw.poll_and_absorb(now));
+        sync_window_ime_cursor_area_cached(
+            &mw.window,
+            &mw.session.last_platform.ime,
+            &mut mw.ime_cache,
         );
+        mw.window.request_redraw();
+        self.app.windows.insert(win_id, mw);
     }
 
     fn close_window(&mut self, event_loop: &ActiveEventLoop, window_id: WindowId) {
-        if let Some(mw) = self.app.windows.remove(&window_id) {
-            let rid = mw.session.reactive_session.id();
-            self.app.runtime_to_window.remove(&rid);
-            let isolated_session = mw.session.reactive_session.clone();
-            isolated_session.enter(|| krui_signals::set_ui_waker(None));
-            drop(mw);
-            isolated_session.reset();
-        }
+        drop(self.app.windows.remove(&window_id));
         if self.app.windows.is_empty() {
             event_loop.exit();
         }
@@ -183,7 +169,7 @@ impl ApplicationHandler<KruiMultiWindowEvent> for MultiWindowRunner {
                 let phys = mw.window.inner_size();
                 mw.presenter = DesktopWindowPresenter::try_create_with_pacing(
                     mw.window.clone(),
-                    &mw.session,
+                    &mw.session.renderer,
                     phys.width.max(1),
                     phys.height.max(1),
                     GpuResourceLimits::default(),
@@ -218,14 +204,10 @@ impl ApplicationHandler<KruiMultiWindowEvent> for MultiWindowRunner {
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: KruiMultiWindowEvent) {
         match event {
-            KruiMultiWindowEvent::WakeSession(rid) => {
-                if let Some(&wid) = self.app.runtime_to_window.get(&rid) {
-                    if let Some(mw) = self.app.windows.get_mut(&wid) {
-                        mw.session
-                            .reactive_session
-                            .enter(|| _ = krui_signals::poll_async_tasks());
-                        mw.sync_and_redraw();
-                    }
+            KruiMultiWindowEvent::WakeWindow(wid) => {
+                if let Some(mw) = self.app.windows.get_mut(&wid) {
+                    drop(mw.poll_and_absorb(Instant::now()));
+                    mw.sync_and_redraw();
                 }
             }
             KruiMultiWindowEvent::AccessKit(ak) => handle_accesskit_event(self, ak),

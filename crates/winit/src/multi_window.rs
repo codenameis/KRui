@@ -1,27 +1,33 @@
-//! Shared-GPU multi-window host (`MultiWindowApp`, `WindowSpec`) with isolated per-window `ReactiveSession`s.
+//! Shared-GPU multi-window host (`MultiWindowApp`, `WindowSpec`) over isolated [`HostedApp`]s.
 
 use crate::app_icon::AppIcon;
-use crate::frame_pacing::{apply_window_cursor, touch_phase_from_winit, ResizeCoalescer};
+use crate::frame_pacing::{
+    absorb_deferred_redraw, apply_window_cursor, touch_phase_from_winit, ResizeCoalescer,
+};
 use crate::ime_adapter::{sync_window_ime_cursor_area_cached, WinitImeStateCache};
 use crate::session::EngineSession;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
-use krui_core::{HoveredCursorKind, Mods, RenderBackendPreference};
+use krui_host_api::{
+    ClipboardRequest, HostInputEvent, HostedApp, InputOutcome, NextFrame, PlatformOutput,
+    PollOutcome,
+};
 #[cfg(feature = "gpu")]
 use krui_renderer::GpuContext;
-use krui_signals::{RuntimeId, UiWaker};
-use krui_style::FramePacingMode;
+use krui_scene::RenderBackendPreference;
+use krui_style::{CursorStyle, FramePacingMode};
+use krui_ui_types::{Mods, Timestamp, TouchPhaseKind, UiWaker};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use winit::event::Touch;
 use winit::event_loop::EventLoopProxy;
 use winit::window::{Window, WindowId};
 
-/// User event envelope routing per-session async wakes and AccessKit events across multiple windows.
+/// User event envelope routing per-window async wakes and AccessKit events across multiple windows.
 #[derive(Debug)]
 pub enum KruiMultiWindowEvent {
-    /// Wakes only the window owning `RuntimeId`.
-    WakeSession(RuntimeId),
+    /// Wakes only the window matching `WindowId`.
+    WakeWindow(WindowId),
     /// AccessKit accessibility event tagged with its destination `WindowId`.
     AccessKit(accesskit_winit::Event),
 }
@@ -32,16 +38,16 @@ impl From<accesskit_winit::Event> for KruiMultiWindowEvent {
     }
 }
 
-pub(crate) struct SessionUiWaker {
-    pub(crate) runtime_id: RuntimeId,
+pub(crate) struct WindowUiWaker {
+    pub(crate) window_id: WindowId,
     pub(crate) proxy: EventLoopProxy<KruiMultiWindowEvent>,
 }
 
-impl UiWaker for SessionUiWaker {
+impl UiWaker for WindowUiWaker {
     fn wake(&self) {
         drop(
             self.proxy
-                .send_event(KruiMultiWindowEvent::WakeSession(self.runtime_id)),
+                .send_event(KruiMultiWindowEvent::WakeWindow(self.window_id)),
         );
     }
 }
@@ -58,16 +64,16 @@ pub struct WindowSpec {
     pub icon: Option<AppIcon>,
     /// Frame pacing / swapchain presentation policy (`LowLatency` by default).
     pub pacing_mode: FramePacingMode,
-    pub(crate) build: Box<dyn FnOnce(&mut EngineSession)>,
+    pub(crate) build: Box<dyn FnOnce() -> Box<dyn HostedApp>>,
 }
 
 impl WindowSpec {
-    /// Creates a new [`WindowSpec`] that populates its isolated [`EngineSession`] via `build`.
+    /// Creates a new [`WindowSpec`] whose factory constructs an isolated [`HostedApp`].
     pub fn new(
         title: impl Into<String>,
         width: u32,
         height: u32,
-        build: impl FnOnce(&mut EngineSession) + 'static,
+        build: impl FnOnce() -> Box<dyn HostedApp> + 'static,
     ) -> Self {
         Self {
             title: title.into(),
@@ -94,20 +100,33 @@ impl WindowSpec {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum A11ySyncState {
-    Pending,
     Ready,
+    Pending,
+}
+
+impl A11ySyncState {
+    pub(crate) fn mark_if(&mut self, dirty: bool) {
+        if dirty {
+            *self = Self::Pending;
+        }
+    }
+
+    pub(crate) const fn is_pending(self) -> bool {
+        matches!(self, Self::Pending)
+    }
 }
 
 pub(crate) struct ManagedWindow {
     pub(crate) window: Arc<Window>,
-    pub(crate) session: EngineSession,
+    pub(crate) session: EngineSession<Box<dyn HostedApp>>,
     pub(crate) presenter: Option<DesktopWindowPresenter>,
     pub(crate) a11y_adapter: accesskit_winit::Adapter,
     pub(crate) cursor_pos: (f32, f32),
     pub(crate) is_left_mouse_down: bool,
     pub(crate) is_window_focused: bool,
+    pub(crate) a11y_state: A11ySyncState,
     pub(crate) mods: Mods,
-    pub(crate) cursor_kind: HoveredCursorKind,
+    pub(crate) cursor_style: CursorStyle,
     pub(crate) ime_cache: WinitImeStateCache,
     pub(crate) epoch: Instant,
     pub(crate) last_frame: Instant,
@@ -117,25 +136,74 @@ pub(crate) struct ManagedWindow {
     pub(crate) resize_coalescer: ResizeCoalescer,
     pub(crate) deferred_redraw_at: Option<Instant>,
     pub(crate) monitor_interval: std::time::Duration,
-    pub(crate) a11y_state: A11ySyncState,
 }
 
 impl ManagedWindow {
-    pub(crate) fn sync_cursor_kind(&mut self) {
-        let tree = &mut self.session.tree;
-        let next_cursor = self.session.reactive_session.enter(|| {
-            tree.flush_pending_restyle_if_dirty();
-            tree.hovered_cursor_kind()
-        });
-        if next_cursor != self.cursor_kind {
-            self.cursor_kind = next_cursor;
+    pub(crate) fn now_ts(&self) -> Timestamp {
+        Timestamp::from_micros(self.epoch.elapsed().as_micros() as u64)
+    }
+
+    pub(crate) fn absorb_platform_output(&mut self, platform: PlatformOutput) -> bool {
+        let (a11y_dirty, title) = self.session.drain_platform_side_effects(platform);
+        let prev = self.a11y_state.is_pending();
+        self.a11y_state.mark_if(a11y_dirty);
+        if let Some(t) = title {
+            self.window.set_title(&t);
+        }
+        a11y_dirty && !prev
+    }
+
+    pub(crate) fn absorb_next_frame(
+        &mut self,
+        next: NextFrame,
+        now_ts: Timestamp,
+        now: Instant,
+    ) -> bool {
+        let deferred_delay = match next {
+            NextFrame::WakeAt(ts) => {
+                Some(Duration::from_micros(ts.saturating_duration_since(now_ts)))
+            }
+            NextFrame::Idle | NextFrame::Immediate => None,
+        };
+        absorb_deferred_redraw(&mut self.deferred_redraw_at, deferred_delay, now)
+    }
+
+    pub(crate) fn poll_and_absorb(&mut self, now: Instant) -> PollOutcome {
+        let now_ts = self.now_ts();
+        let mut poll = self.session.app_mut().poll(now_ts);
+        let platform = std::mem::take(&mut poll.platform);
+        let newly_a11y = self.absorb_platform_output(platform);
+        let deferred_due = self.absorb_next_frame(poll.next_frame, now_ts, now);
+        poll.needs_frame |= newly_a11y || deferred_due;
+        poll
+    }
+
+    pub(crate) fn dispatch_input(&mut self, event: HostInputEvent) -> InputOutcome {
+        let mut outcome = self.session.app_mut().input(event);
+        let had_clipboard = !matches!(outcome.platform.clipboard, ClipboardRequest::None);
+        let platform = std::mem::take(&mut outcome.platform);
+        let newly_a11y = self.absorb_platform_output(platform);
+        if newly_a11y || had_clipboard {
+            outcome.needs_frame = true;
+        }
+        outcome
+    }
+
+    pub(crate) fn sync_cursor_style(&mut self) {
+        let next_cursor = self.session.last_platform.cursor;
+        if next_cursor != self.cursor_style {
+            self.cursor_style = next_cursor;
             apply_window_cursor(&self.window, next_cursor, false);
         }
     }
 
     pub(crate) fn sync_and_redraw(&mut self) {
-        self.sync_cursor_kind();
-        sync_window_ime_cursor_area_cached(&self.window, &self.session.tree, &mut self.ime_cache);
+        self.sync_cursor_style();
+        sync_window_ime_cursor_area_cached(
+            &self.window,
+            &self.session.last_platform.ime,
+            &mut self.ime_cache,
+        );
         if self.window.is_minimized() != Some(true)
             && self.window.inner_size().width > 0
             && self.window.inner_size().height > 0
@@ -148,15 +216,8 @@ impl ManagedWindow {
         if width == 0 || height == 0 {
             return;
         }
-        let logical = winit::dpi::PhysicalSize::new(width, height)
-            .to_logical::<u32>(self.session.scale_factor);
-        self.session.width = logical.width.max(1);
-        self.session.height = logical.height.max(1);
-        let (lw, lh) = (self.session.width as f32, self.session.height as f32);
-        let tree = &mut self.session.tree;
         self.session
-            .reactive_session
-            .enter(|| _ = tree.sync_viewport_and_media(lw, lh));
+            .set_physical_size(width, height, self.session.scale_factor);
         if let Some(presenter) = &mut self.presenter {
             presenter.resize(width, height);
         }
@@ -174,61 +235,35 @@ impl ManagedWindow {
             .resize_coalescer
             .take_if_due(now, self.monitor_interval)
         {
-            self.apply_resize(rw, rh);
+            self.apply_resize(rw, height_or_one(rh));
         }
-        let dt = now
-            .duration_since(self.last_frame)
-            .as_secs_f32()
-            .clamp(1.0 / 2000.0, 0.05);
         self.last_frame = now;
-        let is_drag = self.is_left_mouse_down;
-        let session = &mut self.session;
-        let (w, h) = (session.width, session.height);
-        let (did_relayout, damage) = session.reactive_session.enter(|| {
-            let _ = krui_signals::poll_async_tasks();
-            if session.clock.has_active_animations() {
-                let _ = session.clock.tick(dt);
-            }
-            session.tree.flush_pending_restyle_if_dirty();
-            if session.tree.has_active_transitions() {
-                let _ = session.tree.tick_transitions(dt);
-            }
-            if is_drag && session.tree.is_text_drag_selecting() {
-                let _ = session.tree.tick_pointer_drag_autoscroll(dt);
-            }
-            session
-                .tree
-                .build_paint_scene_with_damage_into(w, h, &mut session.cached_scene)
-        });
-        session.last_frame_damage = damage;
-        let mut full_buf = [krui_style::DamageRect::default(); 1];
-        let (dirty, shifts) = crate::session::resolve_damage_slices(
-            &session.last_frame_damage,
-            w,
-            h,
-            session.scale_factor,
-            &mut full_buf,
+        let now_ts = self.now_ts();
+        let presenter = &mut self.presenter;
+        let (_, next_frame, platform) =
+            self.session
+                .present_frame(now_ts, |renderer, scene, dirty, shifts| {
+                    if let Some(p) = presenter {
+                        let _ = p.present_scene_damaged(scene, dirty, shifts);
+                    } else {
+                        let _ = renderer.render_scene_damaged(scene, dirty, shifts);
+                    }
+                });
+        let _ = self.absorb_platform_output(platform);
+        let _ = self.absorb_next_frame(next_frame, now_ts, now);
+        self.sync_cursor_style();
+        sync_window_ime_cursor_area_cached(
+            &self.window,
+            &self.session.last_platform.ime,
+            &mut self.ime_cache,
         );
-        if let Some(presenter) = &mut self.presenter {
-            let _ = presenter.present_scene_damaged(&session.cached_scene, dirty, shifts);
-        } else {
-            let _ = session
-                .renderer
-                .render_scene_damaged(&session.cached_scene, dirty, shifts);
-        }
-        sync_window_ime_cursor_area_cached(&self.window, &session.tree, &mut self.ime_cache);
-        let a11y_dirty = did_relayout
-            || session.last_frame_damage.full_repaint
-            || !session.last_frame_damage.rects.is_empty()
-            || self.a11y_state == A11ySyncState::Pending;
-        if a11y_dirty {
-            if !self.resize_coalescer.has_pending() && !session.tree.has_active_ime_preedit() {
-                self.a11y_adapter
-                    .update_if_active(|| session.tree.build_a11y_tree_update());
-                self.a11y_state = A11ySyncState::Ready;
-            } else {
-                self.a11y_state = A11ySyncState::Pending;
-            }
+        if self.a11y_state.is_pending()
+            && !self.resize_coalescer.has_pending()
+            && !self.session.last_platform.ime.state.has_preedit()
+        {
+            self.a11y_adapter
+                .update_if_active(|| self.session.app_mut().semantics().into_accesskit_update());
+            self.a11y_state = A11ySyncState::Ready;
         }
     }
 
@@ -242,25 +277,23 @@ impl ManagedWindow {
             .as_secs_f32()
             .clamp(0.0001, 0.05);
         self.last_touch_time = now;
-        let scale = if self.session.scale_factor.is_finite() && self.session.scale_factor > 0.0 {
-            self.session.scale_factor
-        } else {
-            1.0
-        };
+        let scale = crate::session::sanitize_scale_f64(self.session.scale_factor);
         let x = (touch.location.x / scale) as f32;
         let y = (touch.location.y / scale) as f32;
         if !x.is_finite() || !y.is_finite() {
             return;
         }
         let phase = touch_phase_from_winit(touch.phase);
-        if phase == krui_core::TouchPhaseKind::Started {
+        if phase == TouchPhaseKind::Started {
             self.last_caret_activity = now;
         }
-        let tree = &mut self.session.tree;
-        let clock = &mut self.session.clock;
-        self.session.reactive_session.enter(|| {
-            let _ = tree.dispatch_touch(clock, touch.id, phase, (x, y), dt);
-        });
+        drop(self.dispatch_input(HostInputEvent::Touch {
+            id: touch.id,
+            phase,
+            x,
+            y,
+            dt_secs: dt,
+        }));
         self.sync_and_redraw();
     }
 
@@ -271,20 +304,25 @@ impl ManagedWindow {
             self.last_caret_activity = Instant::now();
         }
         let mods = self.mods;
-        let tree = &mut self.session.tree;
-        let (drag, hover, next_cursor) = self.session.reactive_session.enter(|| {
-            let d = is_down && tree.dispatch_pointer_drag(lx, ly);
-            let h = tree.dispatch_pointer_move_with_mods(lx, ly, mods);
-            tree.flush_pending_restyle_if_dirty();
-            (d, h, tree.hovered_cursor_kind())
-        });
-        if next_cursor != self.cursor_kind {
-            self.cursor_kind = next_cursor;
-            apply_window_cursor(&self.window, next_cursor, false);
-        }
+        let drag = is_down
+            && self
+                .dispatch_input(HostInputEvent::PointerDrag { x: lx, y: ly, mods })
+                .handled;
+        let hover = self
+            .dispatch_input(HostInputEvent::PointerMove { x: lx, y: ly, mods })
+            .handled;
+        self.sync_cursor_style();
         if drag || hover {
             self.window.request_redraw();
         }
+    }
+}
+
+const fn height_or_one(h: u32) -> u32 {
+    if h == 0 {
+        1
+    } else {
+        h
     }
 }
 
@@ -295,7 +333,6 @@ pub struct MultiWindowApp {
     pub(crate) preference: RenderBackendPreference,
     pub(crate) pending_specs: Vec<WindowSpec>,
     pub(crate) windows: HashMap<WindowId, ManagedWindow>,
-    pub(crate) runtime_to_window: HashMap<RuntimeId, WindowId>,
 }
 
 impl MultiWindowApp {
@@ -323,7 +360,6 @@ impl MultiWindowApp {
             preference,
             pending_specs: Vec::new(),
             windows: HashMap::new(),
-            runtime_to_window: HashMap::new(),
         }
     }
 
@@ -339,27 +375,22 @@ impl MultiWindowApp {
     }
 
     /// Instantiates all queued windows into isolated headless [`EngineSession`]s sharing `shared_gpu`.
-    pub fn build_headless_sessions(&mut self) -> Vec<EngineSession> {
+    pub fn build_headless_sessions(&mut self) -> Vec<EngineSession<Box<dyn HostedApp>>> {
         let specs = std::mem::take(&mut self.pending_specs);
         specs
             .into_iter()
             .map(|spec| {
+                let app = (spec.build)();
                 #[cfg(feature = "gpu")]
-                let mut session = EngineSession::new_isolated_with_shared_gpu(
+                let session = EngineSession::with_shared_gpu(
+                    app,
                     spec.width,
                     spec.height,
                     self.shared_gpu.clone(),
                     self.preference,
                 );
                 #[cfg(not(feature = "gpu"))]
-                let mut session =
-                    EngineSession::new_isolated(spec.width, spec.height, self.preference);
-                let build = spec.build;
-                let (lw, lh) = (session.width as f32, session.height as f32);
-                session.reactive_session.clone().enter(|| {
-                    let _ = session.tree.sync_viewport_and_media(lw, lh);
-                    build(&mut session);
-                });
+                let session = EngineSession::new(app, spec.width, spec.height, self.preference);
                 session
             })
             .collect()

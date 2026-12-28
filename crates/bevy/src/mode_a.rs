@@ -2,8 +2,9 @@
 //! inside an [`ExternalTextureId`] viewport slot with bidirectional ECS inspector sync.
 
 use crate::ecs_sync::{EcsSyncBridge, ReactiveEcsInspector};
-use krui_core::{ExternalTextureId, NodeId, ViewTree};
 use krui_engine_host::{GpuContext, RawWgpuTargets, RawWgpuViewport, RawWgpuViewportConfig};
+use krui_host_api::EngineHudExt;
+use krui_ui_types::{ExternalTextureId, NodeId};
 use std::sync::Arc;
 
 /// Configuration for [`BevyEditorViewportHost`].
@@ -101,14 +102,14 @@ impl BevyEditorViewportHost {
     /// and pulls refreshed ECS snapshots into KRui signals. Returns `(applied_patches, pulled)`.
     pub fn sync_frame(
         &mut self,
-        tree: &mut ViewTree,
+        app: &mut dyn EngineHudExt,
         viewport_node: NodeId,
         scale_factor: f32,
         ecs: &mut impl EcsSyncBridge,
     ) -> (usize, bool) {
         let _ = self
             .viewport
-            .sync_with_node(tree, viewport_node, scale_factor);
+            .sync_with_node(app, viewport_node, scale_factor);
         let applied = self.inspector.flush_to_ecs(ecs);
         let pulled = self.inspector.pull_from_ecs(ecs);
         (applied, pulled)

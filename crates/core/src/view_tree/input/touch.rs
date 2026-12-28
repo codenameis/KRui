@@ -18,18 +18,7 @@ pub(super) const FLING_DECAY_PER_SEC: f32 = 6.0;
 const VELOCITY_EMA_ALPHA: f32 = 0.6;
 pub(super) const MAX_FLING_DT_SECONDS: f32 = 0.05;
 
-/// Platform-neutral touch contact lifecycle phase.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TouchPhaseKind {
-    /// Finger touched down on the surface.
-    Started,
-    /// Finger moved while in contact with the surface.
-    Moved,
-    /// Finger lifted cleanly from the surface.
-    Ended,
-    /// OS cancelled the gesture (e.g., palm rejection or window blur).
-    Cancelled,
-}
+pub use krui_ui_types::TouchPhaseKind;
 
 pub(super) struct FlingState {
     pub(super) active: bool,

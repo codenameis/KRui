@@ -28,6 +28,7 @@
     )
 )]
 
+mod factories;
 pub mod ime_bridge;
 pub mod jni_entrypoints;
 mod owner;
@@ -35,6 +36,9 @@ pub mod session;
 pub mod wear_host;
 pub mod widget_host;
 
+pub use factories::{
+    set_android_app_factory, set_android_widget_factory, AndroidAppFactory, AndroidWidgetFactory,
+};
 pub use ime_bridge::{
     composing_cursor_bytes, compute_utf8_delete_surrounding, editor_action_from_android_code,
     input_kind_to_android_code, touch_phase_from_android_action, AndroidTextInputHost,
@@ -46,6 +50,4 @@ pub use owner::{
 };
 pub use session::AndroidSession;
 pub use wear_host::{WearDisplayMode, WearHostConfig, WearHostState, WearRenderBackend};
-pub use widget_host::{
-    AndroidWidgetHost, WidgetActionHandler, WIDGET_ACTION_INCREMENT, WIDGET_ACTION_RESET,
-};
+pub use widget_host::{AndroidWidgetHost, WIDGET_ACTION_INCREMENT, WIDGET_ACTION_RESET};

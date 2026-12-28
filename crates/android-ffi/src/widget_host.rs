@@ -1,96 +1,49 @@
-//! Headless offscreen mobile home-screen widget snapshot & action host (`TinySkiaRenderer`).
+//! Headless offscreen mobile home-screen widget snapshot & action host over [`WidgetSnapshotApp`].
 
-use krui_core::{
-    collect_widget_hotspots, GpuResourceLimits, NodeId, PaintScene, ViewTree, WidgetActionBinding,
-    WidgetRenderConfig, WidgetSnapshot,
-};
+use krui_host_api::WidgetSnapshotApp;
 use krui_renderer::{RendererBackend, TinySkiaRenderer};
-use krui_signals::{poll_async_tasks, ReactiveSession, Signal};
-use krui_style::ColorScheme;
+use krui_scene::{GpuResourceLimits, PaintScene};
+use krui_style::{Color, ColorScheme};
+use krui_ui_types::{WidgetHotspot, WidgetRenderConfig, WidgetSnapshot};
 
-/// Default widget increment action ID emitted by the sample counter widget.
+/// Default widget increment action ID emitted by the reference counter widget.
 pub const WIDGET_ACTION_INCREMENT: u32 = 1;
-/// Default widget reset action ID emitted by the sample counter widget.
+/// Default widget reset action ID emitted by the reference counter widget.
 pub const WIDGET_ACTION_RESET: u32 = 2;
 
-const DEFAULT_COUNTER_WIDGET_CSS: &str = r#"
-.widget-card {
-    width: 100%;
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    padding: 12px;
-    row-gap: 8px;
-    background-color: #f8fafc;
-    border: 1px solid #cbd5e1;
-    border-radius: 16px;
+struct EmptyWidgetApp {
+    scene: PaintScene,
 }
-.widget-title {
-    font-size: 13px;
-    color: #475569;
-}
-.widget-count {
-    font-size: 24px;
-    color: #0f172a;
-}
-.widget-row {
-    display: flex;
-    flex-direction: row;
-    column-gap: 8px;
-}
-.widget-btn {
-    width: 96px;
-    height: 36px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 6px 12px;
-    border-radius: 10px;
-    font-size: 14px;
-}
-.widget-btn-primary {
-    background-color: #0284c7;
-    color: #ffffff;
-}
-.widget-btn-secondary {
-    background-color: #e2e8f0;
-    color: #0f172a;
-}
-@media (prefers-color-scheme: dark) {
-    .widget-card {
-        background-color: #111827;
-        border-color: #334155;
-    }
-    .widget-title {
-        color: #cbd5e1;
-    }
-    .widget-count {
-        color: #f8fafc;
-    }
-    .widget-btn-primary {
-        background-color: #38bdf8;
-        color: #0f172a;
-    }
-    .widget-btn-secondary {
-        background-color: #1e293b;
-        color: #e2e8f0;
-    }
-}
-"#;
 
-/// Callback invoked when a widget action ID is triggered from the OS home-screen launcher.
-pub type WidgetActionHandler = Box<dyn FnMut(u32) -> bool>;
+impl EmptyWidgetApp {
+    fn new(config: WidgetRenderConfig) -> Self {
+        let (lw, lh) = config.logical_size();
+        Self {
+            scene: PaintScene::new(lw, lh, Color::TRANSPARENT),
+        }
+    }
+}
 
-/// Offscreen software-rendered host for a mobile home-screen widget backed by `ViewTree` + `TinySkiaRenderer`.
+impl WidgetSnapshotApp for EmptyWidgetApp {
+    fn resize(&mut self, config: WidgetRenderConfig) {
+        let (lw, lh) = config.logical_size();
+        self.scene = PaintScene::new(lw, lh, Color::TRANSPARENT);
+    }
+
+    fn render_scene(&mut self) -> (&PaintScene, Vec<WidgetHotspot>) {
+        (&self.scene, Vec::new())
+    }
+
+    fn dispatch_action(&mut self, _action_id: u32) -> bool {
+        false
+    }
+}
+
+/// Offscreen software-rendered host for a mobile home-screen widget wrapping [`WidgetSnapshotApp`].
 pub struct AndroidWidgetHost {
-    /// Isolated reactive runtime owning all widget signals and bindings.
-    pub reactive_session: ReactiveSession,
-    /// Platform-neutral UI tree laid out at [`WidgetRenderConfig::logical_size`].
-    pub tree: ViewTree,
+    app: Box<dyn WidgetSnapshotApp>,
     renderer: TinySkiaRenderer,
     config: WidgetRenderConfig,
-    bindings: Vec<WidgetActionBinding>,
-    action_handler: Option<WidgetActionHandler>,
     last_snapshot: Option<WidgetSnapshot>,
     revision: u64,
     argb_scratch: Vec<i32>,
@@ -98,70 +51,50 @@ pub struct AndroidWidgetHost {
 }
 
 impl AndroidWidgetHost {
-    /// Creates an empty [`AndroidWidgetHost`] configured for `(width_px, height_px)` and `scale_factor`.
+    /// Creates an [`AndroidWidgetHost`] using the registered [`crate::AndroidWidgetFactory`]
+    /// (or an empty fallback when no factory is registered).
     pub fn new(width_px: u32, height_px: u32, scale_factor: f32, dark_mode: bool) -> Self {
-        let scheme = scheme_from_dark_flag(dark_mode);
-        let config =
-            WidgetRenderConfig::from_physical_px(width_px, height_px, scale_factor, scheme);
-        let (lw, lh) = config.logical_size();
-        let reactive_session = ReactiveSession::new();
-        let (tree, renderer) = reactive_session.enter(|| {
-            let mut tree = ViewTree::new();
-            tree.set_scale_factor(config.sanitized_scale());
-            tree.set_system_color_scheme(scheme);
-            let renderer = TinySkiaRenderer::new(lw, lh, GpuResourceLimits::default());
-            (tree, renderer)
-        });
-        Self {
-            reactive_session,
-            tree,
-            renderer,
-            config,
-            bindings: Vec::new(),
-            action_handler: None,
-            last_snapshot: None,
-            revision: 0,
-            argb_scratch: Vec::new(),
-            hotspot_scratch: Vec::new(),
-        }
+        let config = WidgetRenderConfig::from_physical_px(
+            width_px,
+            height_px,
+            scale_factor,
+            scheme_from_dark_flag(dark_mode),
+        );
+        let app = crate::factories::build_default_widget(config)
+            .unwrap_or_else(|| Box::new(EmptyWidgetApp::new(config)));
+        Self::from_config(app, config)
     }
 
-    /// Creates an [`AndroidWidgetHost`] pre-populated with KRui's reactive counter sample widget.
-    pub fn new_default_widget(
+    /// Creates an [`AndroidWidgetHost`] wrapping an explicit [`WidgetSnapshotApp`].
+    pub fn with_app(
+        app: Box<dyn WidgetSnapshotApp>,
         width_px: u32,
         height_px: u32,
         scale_factor: f32,
         dark_mode: bool,
     ) -> Self {
-        let mut host = Self::new(width_px, height_px, scale_factor, dark_mode);
-        let count_sig = host.reactive_session.enter(|| Signal::new(0_i32));
-        let bindings = host
-            .reactive_session
-            .enter(|| mount_default_counter_widget(&mut host.tree, count_sig));
-        host.bindings = bindings;
-        host.set_action_handler(move |action_id| match action_id {
-            WIDGET_ACTION_INCREMENT => {
-                count_sig.update(|c| *c = c.saturating_add(1));
-                true
-            }
-            WIDGET_ACTION_RESET => {
-                count_sig.set(0);
-                true
-            }
-            _ => false,
-        });
-        host
+        let config = WidgetRenderConfig::from_physical_px(
+            width_px,
+            height_px,
+            scale_factor,
+            scheme_from_dark_flag(dark_mode),
+        );
+        Self::from_config(app, config)
     }
 
-    /// Replaces the widget tree using `mount` and registers exported hotspot action bindings.
-    pub fn mount_widget(&mut self, mount: impl FnOnce(&mut ViewTree) -> Vec<WidgetActionBinding>) {
-        let tree = &mut self.tree;
-        self.bindings = self.reactive_session.enter(|| mount(tree));
-    }
-
-    /// Registers a handler invoked whenever [`Self::dispatch_action`] receives an `action_id`.
-    pub fn set_action_handler(&mut self, handler: impl FnMut(u32) -> bool + 'static) {
-        self.action_handler = Some(Box::new(handler));
+    fn from_config(mut app: Box<dyn WidgetSnapshotApp>, config: WidgetRenderConfig) -> Self {
+        let (lw, lh) = config.logical_size();
+        app.resize(config);
+        let renderer = TinySkiaRenderer::new(lw, lh, GpuResourceLimits::default());
+        Self {
+            app,
+            renderer,
+            config,
+            last_snapshot: None,
+            revision: 0,
+            argb_scratch: Vec::new(),
+            hotspot_scratch: Vec::new(),
+        }
     }
 
     /// Resizes the widget surface and updates OS light/dark theme scheme via pure-CSS `@media`.
@@ -175,28 +108,16 @@ impl AndroidWidgetHost {
         let scheme = scheme_from_dark_flag(dark_mode);
         self.config =
             WidgetRenderConfig::from_physical_px(width_px, height_px, scale_factor, scheme);
-        let (lw, lh) = self.config.logical_size();
-        let scale = self.config.sanitized_scale();
-        let tree = &mut self.tree;
-        self.reactive_session.enter(|| {
-            tree.set_scale_factor(scale);
-            tree.set_system_color_scheme(scheme);
-            let _ = tree.sync_viewport_and_media(lw as f32, lh as f32);
-        });
+        self.app.resize(self.config);
         true
     }
 
-    /// Builds layout + paint scene and renders a fresh offscreen [`WidgetSnapshot`].
+    /// Renders a fresh offscreen [`WidgetSnapshot`] from the hosted [`WidgetSnapshotApp`].
     pub fn render_snapshot(&mut self) -> Option<&WidgetSnapshot> {
         let (lw, lh) = self.config.logical_size();
         let scale = self.config.sanitized_scale();
-        let tree = &mut self.tree;
-        let scene: PaintScene = self.reactive_session.enter(|| {
-            let _ = poll_async_tasks();
-            let _ = tree.sync_viewport_and_media(lw as f32, lh as f32);
-            tree.build_paint_scene(lw, lh).0
-        });
-        let _ = self.renderer.render_scene(&scene);
+        let (scene, hotspots) = self.app.render_scene();
+        let _ = self.renderer.render_scene(scene);
         let (pw, ph) = self.renderer.framebuffer_dimensions()?;
         let rgba = self.renderer.framebuffer_rgba()?;
         let expected_bytes = (pw as usize).checked_mul(ph as usize)?.checked_mul(4)?;
@@ -209,14 +130,13 @@ impl AndroidWidgetHost {
                 straight_rgba.extend_from_slice(&[r, g, b, a]);
             } else {
                 straight_rgba.extend_from_slice(&[
-                    crate::session::unpremultiply_channel(r, a),
-                    crate::session::unpremultiply_channel(g, a),
-                    crate::session::unpremultiply_channel(b, a),
+                    crate::factories::unpremultiply_channel(r, a),
+                    crate::factories::unpremultiply_channel(g, a),
+                    crate::factories::unpremultiply_channel(b, a),
                     a,
                 ]);
             }
         }
-        let hotspots = collect_widget_hotspots(&self.tree, &self.bindings);
         self.revision = self.revision.saturating_add(1);
         self.last_snapshot = Some(WidgetSnapshot {
             width_px: pw,
@@ -233,22 +153,7 @@ impl AndroidWidgetHost {
 
     /// Dispatches a home-screen tap `action_id` and re-renders the widget snapshot if handled.
     pub fn dispatch_action(&mut self, action_id: u32) -> bool {
-        let handled = if let Some(handler) = &mut self.action_handler {
-            self.reactive_session.enter(|| handler(action_id))
-        } else if let Some(rect) = self
-            .bindings
-            .iter()
-            .find(|b| b.action_id == action_id)
-            .and_then(|b| self.tree.node_layout(b.node_id))
-        {
-            let tree = &mut self.tree;
-            self.reactive_session.enter(|| {
-                tree.dispatch_click(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5)
-            })
-        } else {
-            false
-        };
-        if handled {
+        if self.app.dispatch_action(action_id) {
             return self.render_snapshot().is_some();
         }
         false
@@ -272,7 +177,7 @@ impl AndroidWidgetHost {
         ((i64::from(snap.width_px)) << 32) | i64::from(snap.height_px)
     }
 
-    /// Returns the number of clickable [`krui_core::WidgetHotspot`] targets in the latest snapshot.
+    /// Returns the number of clickable [`WidgetHotspot`] targets in the latest snapshot.
     pub fn hotspot_count(&self) -> usize {
         self.last_snapshot.as_ref().map_or(0, |s| s.hotspots.len())
     }
@@ -337,92 +242,4 @@ const fn scheme_from_dark_flag(dark_mode: bool) -> ColorScheme {
     } else {
         ColorScheme::Light
     }
-}
-
-fn mount_default_counter_widget(
-    tree: &mut ViewTree,
-    count_sig: Signal<i32>,
-) -> Vec<WidgetActionBinding> {
-    tree.set_unstyled(true);
-    tree.set_document_stylesheets(&[DEFAULT_COUNTER_WIDGET_CSS]);
-
-    let root = tree.create_element_node(
-        None,
-        "div",
-        Some("widget-root".to_string()),
-        None,
-        krui_core::ElementRoleFlags::NONE,
-    );
-    tree.set_element_classes(root, &["widget-card"]);
-
-    let _title = mount_widget_text(tree, root, "p", &["widget-title"], "KRui Counter Widget");
-    let readout = tree.create_element_node(
-        Some(root),
-        "h2",
-        Some("widget-count".to_string()),
-        None,
-        krui_core::ElementRoleFlags::NONE,
-    );
-    tree.set_element_classes(readout, &["widget-count"]);
-    tree.bind_dynamic_text(readout, move || format!("Count: {}", count_sig.get()));
-
-    let row = tree.create_element_node(
-        Some(root),
-        "div",
-        None,
-        None,
-        krui_core::ElementRoleFlags::NONE,
-    );
-    tree.set_element_classes(row, &["widget-row"]);
-
-    let inc_btn = mount_widget_button(tree, row, &["widget-btn", "widget-btn-primary"], "+1 Count");
-    let reset_btn =
-        mount_widget_button(tree, row, &["widget-btn", "widget-btn-secondary"], "Reset");
-    vec![
-        WidgetActionBinding {
-            node_id: inc_btn,
-            action_id: WIDGET_ACTION_INCREMENT,
-        },
-        WidgetActionBinding {
-            node_id: reset_btn,
-            action_id: WIDGET_ACTION_RESET,
-        },
-    ]
-}
-
-fn mount_widget_text(
-    tree: &mut ViewTree,
-    parent: NodeId,
-    tag: &'static str,
-    classes: &[&str],
-    label: &str,
-) -> NodeId {
-    let nid = tree.create_element_node(
-        Some(parent),
-        tag,
-        None,
-        None,
-        krui_core::ElementRoleFlags::NONE,
-    );
-    tree.set_element_classes(nid, classes);
-    tree.set_static_text(nid, label);
-    nid
-}
-
-fn mount_widget_button(
-    tree: &mut ViewTree,
-    parent: NodeId,
-    classes: &[&str],
-    label: &str,
-) -> NodeId {
-    let nid = tree.create_element_node(
-        Some(parent),
-        "button",
-        None,
-        None,
-        krui_core::ElementRoleFlags::BUTTON,
-    );
-    tree.set_element_classes(nid, classes);
-    tree.set_static_text(nid, label);
-    nid
 }

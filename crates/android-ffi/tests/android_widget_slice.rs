@@ -4,13 +4,37 @@
 #![forbid(unsafe_code)]
 
 use krui_android_ffi::{
-    create_registered_widget_host, destroy_registered_widget_host, with_registered_widget_host,
-    AndroidWidgetHost, WIDGET_ACTION_INCREMENT, WIDGET_ACTION_RESET,
+    create_registered_widget_host, destroy_registered_widget_host, set_android_widget_factory,
+    with_registered_widget_host, AndroidWidgetHost, WIDGET_ACTION_INCREMENT, WIDGET_ACTION_RESET,
 };
+use krui_core::CoreWidgetApp;
+use krui_style::ColorScheme;
+use krui_ui_types::WidgetRenderConfig;
+
+fn make_counter_widget_host(
+    width_px: u32,
+    height_px: u32,
+    scale_factor: f32,
+    dark_mode: bool,
+) -> AndroidWidgetHost {
+    let scheme = if dark_mode {
+        ColorScheme::Dark
+    } else {
+        ColorScheme::Light
+    };
+    let cfg = WidgetRenderConfig::from_physical_px(width_px, height_px, scale_factor, scheme);
+    AndroidWidgetHost::with_app(
+        Box::new(CoreWidgetApp::new_default_counter(cfg)),
+        width_px,
+        height_px,
+        scale_factor,
+        dark_mode,
+    )
+}
 
 #[test]
 fn android_widget_renders_initial_snapshot_and_hotspots() {
-    let mut host = AndroidWidgetHost::new_default_widget(640, 320, 2.0, false);
+    let mut host = make_counter_widget_host(640, 320, 2.0, false);
     assert_eq!(host.revision(), 0);
     assert_eq!(host.packed_snapshot_size(), 0);
 
@@ -44,7 +68,7 @@ fn android_widget_renders_initial_snapshot_and_hotspots() {
 
 #[test]
 fn android_widget_updates_pixels_on_actions_and_dark_mode() {
-    let mut host = AndroidWidgetHost::new_default_widget(640, 320, 2.0, false);
+    let mut host = make_counter_widget_host(640, 320, 2.0, false);
     let base_pixels = host
         .render_snapshot()
         .expect("initial widget render")
@@ -77,6 +101,9 @@ fn android_widget_updates_pixels_on_actions_and_dark_mode() {
 
 #[test]
 fn widget_handle_registry_tracks_lifecycle_and_rejects_stale_ids() {
+    set_android_widget_factory(Box::new(|cfg| {
+        Box::new(CoreWidgetApp::new_default_counter(cfg))
+    }));
     let wid = create_registered_widget_host(480, 240, 1.5, false);
     assert!(wid > 0);
     assert_eq!(

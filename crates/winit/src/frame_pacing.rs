@@ -1,9 +1,8 @@
 //! Helper utilities (`KruiWinitEvent`, `compute_idle_control_flow`, `key_info_from_winit`,
-//! `apply_key_action`, `WindowEventHooks`) for `krui-winit`.
+//! `WindowEventHooks`) for `krui-winit`.
 
 mod hooks;
 pub(crate) mod idle_flow;
-pub(crate) mod key_action;
 
 pub(crate) use self::hooks::{
     apply_window_cursor, mods_from_winit, mouse_button_code, pointer_button_from_winit,
@@ -17,10 +16,8 @@ pub use idle_flow::{
     IdleControlInput, InputFocusState, TrayIdleState, TrayWindowVisibility, WindowFocusState,
     WindowIdleInput, CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
 };
-pub use key_action::apply_key_action;
-use krui_core::TouchPhaseKind;
-use krui_signals::UiWaker;
 use krui_style::FramePacingMode;
+use krui_ui_types::{TouchPhaseKind, UiWaker};
 use std::time::{Duration, Instant};
 use winit::event::TouchPhase;
 use winit::event_loop::{ControlFlow, EventLoopProxy};

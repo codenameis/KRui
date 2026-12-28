@@ -1,5 +1,5 @@
-//! 3D game/simulation engine in-pass UI host (`krui-engine-host`) with shared `wgpu::Device`,
-//! external `tokio::runtime::Handle` reuse, ping-pong `PaintScenePool`, and 0-relayout fast-path.
+//! 3D game/simulation engine in-pass UI host (`krui-engine-host`) consuming [`EngineHudExt`]
+//! with shared `wgpu::Device`, zero-relayout dynamic slots, and sanitized input/render boundaries.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -19,31 +19,25 @@ mod raw_wgpu;
 
 pub use raw_wgpu::{RawWgpuTargets, RawWgpuViewport, RawWgpuViewportConfig};
 
-use krui_core::{
-    DynamicSlotBuffer, DynamicSlotOverride, ExternalTextureId, FrameRenderStats, GpuResourceLimits,
-    Mods, PaintScene, PaintScenePool, PointerButton, ViewTree,
-};
+use krui_host_api::{EngineHudExt, HostEnvPatch, HostInputEvent};
 pub use krui_renderer::GpuContext;
 use krui_renderer::WgpuRenderer;
-use krui_signals::{init_async_runtime_mode, AsyncRuntimeMode, FrameClock};
+use krui_scene::{DynamicSlotOverride, FrameRenderStats, GpuResourceLimits, PaintScene};
 use krui_style::{
-    Color, ColorDepthBits, DamageTrackingMode, DisplayShape, DynamicSlotId, RootProfileAttrs,
-    TierProfile,
+    ColorDepthBits, DamageTrackingMode, DisplayShape, DynamicSlotId, RootProfileAttrs, TierProfile,
 };
+use krui_ui_types::{ExternalTextureId, Mods, PointerButton, Size, Timestamp};
 use std::sync::Arc;
+
+const MAX_ENGINE_DT_SECS: f32 = 0.1;
 
 /// Configuration for [`EngineUiHost`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EngineHostConfig {
-    /// Target viewport width in physical/logical pixels.
     pub width: u32,
-    /// Target viewport height in physical/logical pixels.
     pub height: u32,
-    /// Display DPI scale factor (`1.0..=4.0`).
     pub scale_factor: f32,
-    /// Color format of the external engine render target (`wgpu::TextureFormat`).
     pub target_format: wgpu::TextureFormat,
-    /// Initial `PaintScene` primitive capacity reserved across ping-pong scene buffers.
     pub initial_primitive_capacity: usize,
 }
 
@@ -59,14 +53,12 @@ impl Default for EngineHostConfig {
     }
 }
 
-/// Embedded UI host for 120 FPS 3D engines, reusing the host's GPU device and Tokio runtime.
-pub struct EngineUiHost {
-    tree: ViewTree,
-    clock: FrameClock,
-    scene_pool: PaintScenePool,
-    dynamic_slots: DynamicSlotBuffer,
+/// Embedded UI host for 120 FPS 3D engines, reusing the host's GPU device and consuming [`EngineHudExt`].
+pub struct EngineUiHost<A: EngineHudExt> {
+    app: A,
     renderer: Option<WgpuRenderer>,
     config: EngineHostConfig,
+    elapsed_us: u64,
 }
 
 fn sanitize_scale_factor(scale_factor: f32) -> f32 {
@@ -79,54 +71,55 @@ fn sanitize_scale_factor(scale_factor: f32) -> f32 {
 
 fn sanitize_dt_secs(dt_secs: f32) -> f32 {
     if dt_secs.is_finite() && dt_secs >= 0.0 {
-        dt_secs
+        dt_secs.min(MAX_ENGINE_DT_SECS)
     } else {
         0.0
     }
 }
 
-impl EngineUiHost {
-    /// Initializes an engine UI host wired to an external [`tokio::runtime::Handle`] (`ExternalHandle`)
-    /// with `DamageTrackingMode::DirtyFlagOnly` and a pre-reserved ping-pong `PaintScenePool`.
-    pub fn new_with_tokio_handle(
-        mut tree: ViewTree,
-        tokio_handle: tokio::runtime::Handle,
-        mut config: EngineHostConfig,
-    ) -> Self {
+fn sanitize_dynamic_slot_override(mut ovr: DynamicSlotOverride) -> DynamicSlotOverride {
+    if let Some(t) = ovr.transform {
+        if ![t.a, t.b, t.c, t.d, t.tx, t.ty]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            ovr.transform = None;
+        }
+    }
+    if let Some(op) = ovr.opacity {
+        ovr.opacity = op.is_finite().then(|| op.clamp(0.0, 1.0));
+    }
+    ovr
+}
+
+impl<A: EngineHudExt> EngineUiHost<A> {
+    /// Initializes an engine UI host wrapping any [`EngineHudExt`] implementation.
+    pub fn new(mut app: A, mut config: EngineHostConfig) -> Self {
         config.width = config.width.max(1);
         config.height = config.height.max(1);
         config.scale_factor = sanitize_scale_factor(config.scale_factor);
-        if init_async_runtime_mode(AsyncRuntimeMode::ExternalHandle(tokio_handle)).is_err() {
-            // Global async runtime mode was already initialized by the embedding process.
-        }
-        tree.set_scale_factor(config.scale_factor);
-        let logical_w = ((config.width as f32) / config.scale_factor)
-            .round()
-            .max(1.0);
-        let logical_h = ((config.height as f32) / config.scale_factor)
-            .round()
-            .max(1.0);
-        let _ = tree.sync_viewport_and_media(logical_w, logical_h);
-        tree.set_damage_tracking_mode(DamageTrackingMode::DirtyFlagOnly);
-        tree.apply_root_profile_attrs(RootProfileAttrs {
-            tier: TierProfile::FullGpu,
-            shape: DisplayShape::Rectangular,
-            color_depth: ColorDepthBits::Bpp24OrMore,
-            reduced_motion: false,
-        });
-        let scene_pool = PaintScenePool::new(
-            config.width,
-            config.height,
-            Color::TRANSPARENT,
-            config.initial_primitive_capacity,
+        app.resize(
+            Size {
+                width: config.width as f32,
+                height: config.height as f32,
+            },
+            config.scale_factor,
         );
+        app.configure(HostEnvPatch {
+            damage_mode: Some(DamageTrackingMode::DirtyFlagOnly),
+            root_profile: Some(RootProfileAttrs {
+                tier: TierProfile::FullGpu,
+                shape: DisplayShape::Rectangular,
+                color_depth: ColorDepthBits::Bpp24OrMore,
+                reduced_motion: false,
+            }),
+            ..HostEnvPatch::default()
+        });
         Self {
-            tree,
-            clock: FrameClock::new(),
-            scene_pool,
-            dynamic_slots: DynamicSlotBuffer::default(),
+            app,
             renderer: None,
             config,
+            elapsed_us: 0,
         }
     }
 
@@ -180,37 +173,39 @@ impl EngineUiHost {
         self.config.height = height.max(1);
         let scale = sanitize_scale_factor(scale_factor);
         self.config.scale_factor = scale;
-        let logical_w = ((self.config.width as f32) / scale).round().max(1.0);
-        let logical_h = ((self.config.height as f32) / scale).round().max(1.0);
-        self.tree.set_scale_factor(scale);
-        let _ = self.tree.sync_viewport_and_media(logical_w, logical_h);
+        self.app.resize(
+            Size {
+                width: self.config.width as f32,
+                height: self.config.height as f32,
+            },
+            scale,
+        );
     }
 
-    /// Injects pointer press/move/release events from the game engine's input system.
+    /// Injects pointer press events from the game engine's input system.
     pub fn inject_pointer_down(&mut self, x: f32, y: f32) -> bool {
-        if !x.is_finite() || !y.is_finite() {
-            return false;
-        }
-        self.tree.dispatch_pointer_down(x, y)
+        self.app.input(HostInputEvent::PointerDown { x, y }).handled
     }
 
     /// Injects pointer move events from the game engine's input system.
     pub fn inject_pointer_move(&mut self, x: f32, y: f32) -> bool {
-        if !x.is_finite() || !y.is_finite() {
-            return false;
-        }
-        self.tree.dispatch_pointer_move(x, y)
+        self.app
+            .input(HostInputEvent::PointerMove {
+                x,
+                y,
+                mods: Mods::default(),
+            })
+            .handled
     }
 
     /// Injects pointer release events from the game engine's input system.
     pub fn inject_pointer_up(&mut self, x: f32, y: f32) -> bool {
-        let moved = if x.is_finite() && y.is_finite() {
-            self.tree.dispatch_pointer_move(x, y)
-        } else {
-            false
-        };
-        let released = self.tree.dispatch_pointer_up();
-        moved || released
+        self.app
+            .input(HostInputEvent::PointerUp {
+                x: x.is_finite().then_some(x),
+                y: y.is_finite().then_some(y),
+            })
+            .handled
     }
 
     /// Injects a pointer button press/release event with modifier state from the engine input loop.
@@ -222,57 +217,50 @@ impl EngineUiHost {
         mods: Mods,
         timestamp_ms: u64,
     ) -> bool {
-        if !pos.0.is_finite() || !pos.1.is_finite() {
-            return false;
-        }
-        self.tree
-            .dispatch_pointer_button(pos, button, pressed, mods, timestamp_ms)
+        self.app
+            .input(HostInputEvent::PointerButton {
+                x: pos.0,
+                y: pos.1,
+                button,
+                pressed,
+                mods,
+                now: Timestamp::from_millis(timestamp_ms),
+            })
+            .handled
     }
 
     /// Injects a mouse wheel scroll event from the engine input loop.
     pub fn inject_mouse_wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, mods: Mods) -> bool {
-        if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() {
-            return false;
-        }
-        self.tree.dispatch_wheel(x, y, dx, dy, mods)
+        self.app
+            .input(HostInputEvent::Wheel { x, y, dx, dy, mods })
+            .handled
     }
 
     /// Maps a [`DynamicSlotId`] to a primitive index in the assembled scene.
     pub fn bind_dynamic_slot(&mut self, id: DynamicSlotId, primitive_idx: usize) {
-        self.dynamic_slots.bind_primitive(id, primitive_idx);
+        self.app.bind_dynamic_slot(id, primitive_idx);
     }
 
     /// Updates a high-frequency HUD transform/opacity/color override for zero-relayout injection.
     pub fn set_dynamic_slot_override(&mut self, id: DynamicSlotId, ovr: DynamicSlotOverride) {
-        self.dynamic_slots.set_override(id, ovr);
+        let clean = sanitize_dynamic_slot_override(ovr);
+        self.app.set_dynamic_slot(id, clean);
     }
 
-    /// Advances frame clock, CSS transitions, and async pollers by `dt_secs`, then updates the
-    /// ping-pong back buffer in-place (preserving `Vec` capacity) and publishes the front snapshot.
+    /// Advances host monotonic time by clamped `dt_secs` and builds the next frame snapshot.
     pub fn tick(&mut self, dt_secs: f32) -> (&PaintScene, bool) {
-        let _ = krui_signals::poll_async_tasks();
         let dt = sanitize_dt_secs(dt_secs);
-        self.clock.tick(dt);
-        let _ = self.tree.tick_transitions(dt);
-        let scale = sanitize_scale_factor(self.config.scale_factor);
-        let logical_w = ((self.config.width as f32) / scale).round().max(1.0) as u32;
-        let logical_h = ((self.config.height as f32) / scale).round().max(1.0) as u32;
-        let _ = self
-            .tree
-            .sync_viewport_and_media(logical_w as f32, logical_h as f32);
-        let back = self
-            .scene_pool
-            .acquire_back(logical_w, logical_h, Color::TRANSPARENT, scale);
-        let (did_relayout, _) = self.tree.build_paint_scene_into(logical_w, logical_h, back);
-        self.dynamic_slots.apply_to_scene(back);
-        (self.scene_pool.publish_back(), did_relayout)
+        let step_us = (dt * 1_000_000.0).round() as u64;
+        self.elapsed_us = self.elapsed_us.saturating_add(step_us);
+        let frame = self.app.frame(Timestamp::from_micros(self.elapsed_us));
+        (frame.scene, frame.did_relayout)
     }
 
     /// Composites the latest published front [`PaintScene`] onto the engine's `wgpu::TextureView`
     /// using `LoadOp::Load` so 3D scene contents underneath remain intact.
     pub fn render_overlay_to_view(&mut self, view: &wgpu::TextureView) -> Option<FrameRenderStats> {
         let renderer = self.renderer.as_mut()?;
-        let scene = self.scene_pool.front();
+        let scene = self.app.current_scene();
         Some(renderer.render_overlay_to_view(
             scene,
             view,
@@ -281,26 +269,36 @@ impl EngineUiHost {
         ))
     }
 
-    /// Returns mutable access to the hosted [`ViewTree`].
-    pub fn tree_mut(&mut self) -> &mut ViewTree {
-        &mut self.tree
+    /// Returns shared access to the hosted [`EngineHudExt`] app.
+    #[must_use]
+    pub const fn app(&self) -> &A {
+        &self.app
     }
 
-    /// Returns backing primitive capacities `[buf0, buf1]` from the ping-pong [`PaintScenePool`].
+    /// Returns mutable access to the hosted [`EngineHudExt`] app.
+    pub fn app_mut(&mut self) -> &mut A {
+        &mut self.app
+    }
+
+    /// Returns backing primitive capacities `[buf0, buf1]` from the app's ping-pong scene pool.
+    #[must_use]
     pub fn scene_pool_capacities(&self) -> [usize; 2] {
-        self.scene_pool.capacities()
+        self.app.scene_pool_capacities()
     }
 
-    /// Returns cumulative Taffy layout passes performed on this host's `ViewTree`.
+    /// Returns cumulative Taffy layout passes performed by the hosted app.
+    #[must_use]
     pub fn relayout_passes(&self) -> u64 {
-        self.tree.relayout_passes()
+        self.app.relayout_passes()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use krui_style::{Affine2, CompiledStyle, Dimension, LayoutStyle, PaintStyle};
+    use krui_core::{CoreApp, ElementAttrs, ElementRoleFlags, ViewTree};
+    use krui_signals::{init_async_runtime_mode, AsyncRuntimeMode, Signal};
+    use krui_style::{Affine2, Color, CompiledStyle, Dimension, LayoutStyle, PaintStyle};
 
     fn hud_box(w: f32, h: f32, color: Color) -> CompiledStyle {
         CompiledStyle {
@@ -318,38 +316,49 @@ mod tests {
     }
 
     #[test]
-    fn engine_host_120_frames_steady_state_zero_reallocs_and_zero_relayouts() {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("tokio current_thread runtime");
+    fn sanitizers_clamp_dt_and_reject_non_finite_slot_overrides() {
+        assert_eq!(sanitize_dt_secs(f32::NAN), 0.0);
+        assert_eq!(sanitize_dt_secs(-1.0), 0.0);
+        assert_eq!(sanitize_dt_secs(5.0), MAX_ENGINE_DT_SECS);
+        let clean = sanitize_dynamic_slot_override(DynamicSlotOverride {
+            transform: Some(Affine2::translation(f32::INFINITY, 1.0)),
+            opacity: Some(2.5),
+            background_color: None,
+        });
+        assert_eq!(clean.transform, None);
+        assert_eq!(clean.opacity, Some(1.0));
+        let nan_opacity = sanitize_dynamic_slot_override(DynamicSlotOverride {
+            transform: Some(Affine2::translation(3.0, 4.0)),
+            opacity: Some(f32::NAN),
+            background_color: None,
+        });
+        assert_eq!(nan_opacity.transform, Some(Affine2::translation(3.0, 4.0)));
+        assert_eq!(nan_opacity.opacity, None);
+    }
 
+    #[test]
+    fn engine_host_120_frames_steady_state_zero_reallocs_and_zero_relayouts() {
         let mut tree = ViewTree::new();
         let root = tree.create_compiled_node(
             None,
             "div",
-            krui_core::ElementAttrs::default(),
+            ElementAttrs::default(),
             hud_box(1280.0, 720.0, Color::BLACK),
-            krui_core::ElementRoleFlags::NONE,
+            ElementRoleFlags::NONE,
         );
         for _ in 0..8 {
             tree.create_compiled_node(
                 Some(root),
                 "div",
-                krui_core::ElementAttrs::default(),
+                ElementAttrs::default(),
                 hud_box(120.0, 32.0, Color::WHITE),
-                krui_core::ElementRoleFlags::NONE,
+                ElementRoleFlags::NONE,
             );
         }
 
-        let mut host = EngineUiHost::new_with_tokio_handle(
-            tree,
-            rt.handle().clone(),
-            EngineHostConfig::default(),
-        );
+        let mut host = EngineUiHost::new(CoreApp::from_tree(tree), EngineHostConfig::default());
         host.bind_dynamic_slot(DynamicSlotId(0), 1);
 
-        // Warmup ping & pong buffers.
         for _ in 0..2 {
             let _ = host.tick(1.0 / 120.0);
         }
@@ -384,13 +393,16 @@ mod tests {
             .enable_all()
             .build()
             .expect("tokio runtime");
-        let tree = ViewTree::new();
-        let mut host = EngineUiHost::new_with_tokio_handle(
-            tree,
-            rt.handle().clone(),
+        if let Err(err) =
+            init_async_runtime_mode(AsyncRuntimeMode::ExternalHandle(rt.handle().clone()))
+        {
+            eprintln!("async runtime already initialized: {err:?}");
+        }
+        let mut host = EngineUiHost::new(
+            CoreApp::from_tree(ViewTree::new()),
             EngineHostConfig::default(),
         );
-        let sig = krui_signals::Signal::new(0_i32);
+        let sig = Signal::new(0_i32);
         let _handle = krui_signals::spawn_tokio_task(async { 42 }, move |v| sig.set(v));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while sig.get() != 42 && std::time::Instant::now() < deadline {
@@ -402,19 +414,13 @@ mod tests {
 
     #[test]
     fn engine_host_sanitizes_non_finite_scale_and_dt() {
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .expect("tokio runtime");
         let cfg = EngineHostConfig {
             width: 800,
             height: 600,
             scale_factor: f32::NAN,
             ..EngineHostConfig::default()
         };
-        let mut host =
-            EngineUiHost::new_with_tokio_handle(ViewTree::new(), rt.handle().clone(), cfg);
+        let mut host = EngineUiHost::new(CoreApp::from_tree(ViewTree::new()), cfg);
         assert_eq!(host.config.scale_factor, 1.0);
         host.set_viewport(800, 600, f32::INFINITY);
         assert_eq!(host.config.scale_factor, 1.0);
@@ -431,8 +437,7 @@ mod tests {
             height: 0,
             ..EngineHostConfig::default()
         };
-        let zero_host =
-            EngineUiHost::new_with_tokio_handle(ViewTree::new(), rt.handle().clone(), zero_cfg);
+        let zero_host = EngineUiHost::new(CoreApp::from_tree(ViewTree::new()), zero_cfg);
         assert_eq!((zero_host.config.width, zero_host.config.height), (1, 1));
     }
 }

@@ -2,8 +2,9 @@
 //! `wgpu::RenderPass` / command encoders, MSAA resolve, depth buffer, and automatic
 //! zero-copy registration to [`ExternalTextureId`] on KRui's shared [`GpuContext`].
 
-use krui_core::{ExternalTextureId, NodeId, ViewTree};
+use krui_host_api::EngineHudExt;
 use krui_renderer::GpuContext;
+use krui_ui_types::{ExternalTextureId, NodeId};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -129,25 +130,25 @@ impl RawWgpuViewport {
     }
 
     /// Synchronizes this viewport's physical size and `ExternalTexture` binding with `node_id`'s
-    /// latest laid-out bounds in `tree`. Returns `true` when the GPU targets were reallocated.
+    /// latest laid-out bounds in `app`. Returns `true` when the GPU targets were reallocated.
     pub fn sync_with_node(
         &mut self,
-        tree: &mut ViewTree,
+        app: &mut dyn EngineHudExt,
         node_id: NodeId,
         scale_factor: f32,
     ) -> bool {
-        self.sync_with_node_at(tree, node_id, scale_factor, Instant::now())
+        self.sync_with_node_at(app, node_id, scale_factor, Instant::now())
     }
 
     /// Clock-explicit variant of [`RawWgpuViewport::sync_with_node`] for deterministic resize testing.
     pub fn sync_with_node_at(
         &mut self,
-        tree: &mut ViewTree,
+        app: &mut dyn EngineHudExt,
         node_id: NodeId,
         scale_factor: f32,
         now: Instant,
     ) -> bool {
-        let Some(rect) = tree.node_layout(node_id) else {
+        let Some(rect) = app.node_layout(node_id) else {
             return false;
         };
         if !rect.width.is_finite() || !rect.height.is_finite() {
@@ -166,7 +167,7 @@ impl RawWgpuViewport {
         if pw == self.config.width && ph == self.config.height {
             self.pending_size = None;
             self.steady_syncs_since_resize = self.steady_syncs_since_resize.saturating_add(1);
-            tree.mount_external_texture(node_id, self.texture_id, lw, lh);
+            app.mount_external_texture(node_id, self.texture_id, lw, lh);
             return false;
         }
         let remaining = (self.steady_syncs_since_resize == 0)
@@ -179,14 +180,18 @@ impl RawWgpuViewport {
             .filter(|d| !d.is_zero());
         if let Some(wait) = remaining {
             self.pending_size = Some((pw, ph));
-            tree.mount_external_texture(node_id, self.texture_id, lw, lh);
-            tree.schedule_deferred_redraw(wait);
+            app.mount_external_texture(node_id, self.texture_id, lw, lh);
+            app.schedule_deferred_redraw(
+                u64::try_from(wait.as_micros().div_ceil(1_000))
+                    .unwrap_or(u64::MAX)
+                    .max(1),
+            );
             return false;
         }
         let resized = self.resize(pw, ph);
         self.last_resize_at = Some(now);
         self.steady_syncs_since_resize = 0;
-        tree.mount_external_texture(node_id, self.texture_id, lw, lh);
+        app.mount_external_texture(node_id, self.texture_id, lw, lh);
         resized
     }
 
@@ -277,13 +282,15 @@ impl RawWgpuViewport {
     ) where
         F: FnOnce(&mut wgpu::RenderPass<'_>),
     {
+        let safe_color = sanitize_clear_color(clear_color);
+        let safe_depth = sanitize_clear_depth(clear_depth);
         self.render(label, |_device, _queue, encoder, targets| {
             let depth_att = targets
                 .depth_view
                 .map(|view| wgpu::RenderPassDepthStencilAttachment {
                     view,
                     depth_ops: Some(wgpu::Operations {
-                        load: match clear_depth {
+                        load: match safe_depth {
                             Some(d) => wgpu::LoadOp::Clear(d),
                             None => wgpu::LoadOp::Load,
                         },
@@ -303,7 +310,7 @@ impl RawWgpuViewport {
                     depth_slice: None,
                     resolve_target: targets.resolve_target,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear_color),
+                        load: wgpu::LoadOp::Clear(safe_color),
                         store: color_store,
                     },
                 })],
@@ -329,6 +336,26 @@ fn normalize_sample_count(count: u32) -> u32 {
     } else {
         1
     }
+}
+
+fn sanitize_clear_color(color: wgpu::Color) -> wgpu::Color {
+    let ch = |v: f64| if v.is_finite() { v } else { 0.0 };
+    wgpu::Color {
+        r: ch(color.r),
+        g: ch(color.g),
+        b: ch(color.b),
+        a: ch(color.a),
+    }
+}
+
+fn sanitize_clear_depth(depth: Option<f32>) -> Option<f32> {
+    depth.map(|d| {
+        if d.is_finite() {
+            d.clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    })
 }
 
 struct AllocatedTargets {
@@ -396,5 +423,28 @@ fn allocate_viewport_targets(
         color_view,
         msaa_tex,
         depth_tex,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_color_and_depth_reject_non_finite_values() {
+        let color = sanitize_clear_color(wgpu::Color {
+            r: f64::NAN,
+            g: f64::INFINITY,
+            b: f64::NEG_INFINITY,
+            a: 0.75,
+        });
+        assert_eq!(color.r, 0.0);
+        assert_eq!(color.g, 0.0);
+        assert_eq!(color.b, 0.0);
+        assert_eq!(color.a, 0.75);
+        assert_eq!(sanitize_clear_depth(Some(f32::NAN)), Some(1.0));
+        assert_eq!(sanitize_clear_depth(Some(-0.5)), Some(0.0));
+        assert_eq!(sanitize_clear_depth(Some(2.0)), Some(1.0));
+        assert_eq!(sanitize_clear_depth(None), None);
     }
 }

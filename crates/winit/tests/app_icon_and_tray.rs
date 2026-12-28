@@ -62,7 +62,8 @@ fn app_icon_validation_and_winit_conversion() {
     let ok = AppIcon::from_rgba(vec![255; 16 * 16 * 4], 16, 16).expect("valid 16x16 RGBA");
     assert_eq!(ok.rgba().len(), 1024);
 
-    let spec = WindowSpec::new("Test", 320, 200, |_| {}).with_icon(ok.clone());
+    let spec = WindowSpec::new("Test", 320, 200, || Box::new(krui_core::CoreApp::new()))
+        .with_icon(ok.clone());
     assert_eq!(spec.icon.as_ref().map(AppIcon::width), Some(16));
 }
 

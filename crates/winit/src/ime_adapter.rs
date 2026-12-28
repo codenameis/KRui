@@ -1,6 +1,8 @@
 //! `TextInputHost` adapter, platform sink abstraction, and event conversion for `winit::window::Window`.
 
-use krui_core::{EditingState, ImeEvent, InputKind, LayoutRect, TextInputHost, ViewTree};
+use krui_host_api::ImeOutput;
+use krui_style::LayoutRect;
+use krui_ui_types::{EditingState, ImeEvent, InputKind, TextInputHost};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::Ime;
 use winit::window::{ImePurpose, Window};
@@ -133,7 +135,7 @@ impl<'a, S: ImePlatformSink> WinitTextInputHost<'a, S> {
         self
     }
 
-    /// Returns the most recent [`EditingState`] pushed by [`ViewTree::sync_text_input_host`], if any.
+    /// Returns the most recent [`EditingState`] pushed by [`sync_ime_output_to_host`], if any.
     pub fn last_editing_state(&self) -> Option<&EditingState> {
         self.last_state.as_ref()
     }
@@ -239,49 +241,65 @@ pub fn ime_event_from_winit(ime: Ime) -> ImeEvent {
     }
 }
 
-/// Synchronizes the OS IME allowed state, candidate popup position, and [`EditingState`] with the focused `<input>`.
-pub fn sync_window_ime_cursor_area(win: &Window, tree: &ViewTree) {
+/// Applies a [`HostedApp`] [`ImeOutput`] snapshot to any [`TextInputHost`].
+pub fn sync_ime_output_to_host<H: TextInputHost>(host: &mut H, ime: &ImeOutput) {
+    host.set_focused_node_identity(ime.focused_node_identity);
+    if ime.show_keyboard {
+        host.show_keyboard(ime.input_kind);
+        if let Some(rect) = ime.cursor_area {
+            host.set_ime_cursor_area(rect);
+        }
+        if let Some(state) = &ime.editing_state {
+            host.update_editing_state(state);
+        }
+    } else {
+        host.hide_keyboard();
+    }
+}
+
+/// Synchronizes the OS IME allowed state, candidate popup position, and [`EditingState`] with `ime`.
+pub fn sync_window_ime_cursor_area(win: &Window, ime: &ImeOutput) {
     let mut host = WinitTextInputHost::new(win);
-    tree.sync_text_input_host(&mut host);
+    sync_ime_output_to_host(&mut host, ime);
 }
 
 /// Synchronizes the OS IME state using `cache` so unchanged IME cursor/allowed state does not spam the OS window.
 pub fn sync_window_ime_cursor_area_cached(
     win: &Window,
-    tree: &ViewTree,
+    ime: &ImeOutput,
     cache: &mut WinitImeStateCache,
 ) {
-    sync_window_ime_cursor_area_cached_with_offset(win, tree, cache, (0.0, 0.0));
+    sync_window_ime_cursor_area_cached_with_offset(win, ime, cache, (0.0, 0.0));
 }
 
 /// Synchronizes the OS IME state with an outer-window logical content offset (`DeviceFramePreset::content_origin()`).
 pub fn sync_window_ime_cursor_area_cached_with_offset(
     win: &Window,
-    tree: &ViewTree,
+    ime: &ImeOutput,
     cache: &mut WinitImeStateCache,
     content_offset: (f32, f32),
 ) {
     let mut host = WinitTextInputHost::with_cache(win, cache).with_content_offset(content_offset);
-    tree.sync_text_input_host(&mut host);
+    sync_ime_output_to_host(&mut host, ime);
 }
 
-/// Synchronizes a [`ViewTree`]'s IME host state into an arbitrary [`ImePlatformSink`] (including test recorders).
+/// Synchronizes an [`ImeOutput`] snapshot into an arbitrary [`ImePlatformSink`] (including test recorders).
 pub fn sync_ime_host_with_sink<S: ImePlatformSink>(
     sink: S,
-    tree: &ViewTree,
+    ime: &ImeOutput,
     cache: &mut WinitImeStateCache,
 ) {
-    sync_ime_host_with_sink_and_offset(sink, tree, cache, (0.0, 0.0));
+    sync_ime_host_with_sink_and_offset(sink, ime, cache, (0.0, 0.0));
 }
 
-/// Synchronizes a [`ViewTree`]'s IME host state into `sink` with an explicit outer-window `content_offset`.
+/// Synchronizes an [`ImeOutput`] snapshot into `sink` with an explicit outer-window `content_offset`.
 pub fn sync_ime_host_with_sink_and_offset<S: ImePlatformSink>(
     sink: S,
-    tree: &ViewTree,
+    ime: &ImeOutput,
     cache: &mut WinitImeStateCache,
     content_offset: (f32, f32),
 ) {
     let mut host =
         WinitTextInputHost::with_sink(sink, Some(cache)).with_content_offset(content_offset);
-    tree.sync_text_input_host(&mut host);
+    sync_ime_output_to_host(&mut host, ime);
 }

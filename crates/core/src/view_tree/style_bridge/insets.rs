@@ -4,38 +4,9 @@ use super::world_geom::compute_max_scroll_y;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_layout::LayoutRect;
 
+pub use krui_ui_types::ViewportInsets;
+
 const IME_FOCUS_CLEARANCE_PX: f32 = 8.0;
-
-/// Screen-edge safe-area and software keyboard obstruction insets in logical pixels.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct ViewportInsets {
-    /// Top system bar or display cutout inset (logical px).
-    pub top: f32,
-    /// Right system edge or display cutout inset (logical px).
-    pub right: f32,
-    /// Bottom navigation bar or home indicator inset (logical px).
-    pub bottom: f32,
-    /// Left system edge or display cutout inset (logical px).
-    pub left: f32,
-    /// Software keyboard (`IME`) height from the bottom edge of the viewport (logical px).
-    pub ime_bottom: f32,
-}
-
-#[inline]
-fn sanitize_non_neg_finite(v: f32) -> f32 {
-    if v.is_finite() {
-        v.max(0.0)
-    } else {
-        0.0
-    }
-}
-
-impl ViewportInsets {
-    /// Returns the total bottom obstruction in logical pixels (`max(bottom, ime_bottom)`).
-    pub fn bottom_obstruction(&self) -> f32 {
-        sanitize_non_neg_finite(self.bottom).max(sanitize_non_neg_finite(self.ime_bottom))
-    }
-}
 
 #[inline]
 fn merge_finite_non_neg(prev: f32, next: f32) -> f32 {
@@ -183,7 +154,12 @@ fn scroll_focused_input_above_ime(
     let max_scroll = compute_max_scroll_y(inner, anc_id) + insets.ime_bottom;
     let sc = inner.ensure_scroll(anc_id);
     sc.cached_max_scroll_y = max_scroll;
-    let next_scroll = (sc.scroll_y + needed).clamp(0.0, max_scroll);
+    let safe_max = if max_scroll.is_finite() {
+        max_scroll.max(0.0)
+    } else {
+        0.0
+    };
+    let next_scroll = (sc.scroll_y + needed).max(0.0).min(safe_max);
     if (sc.scroll_y - next_scroll).abs() <= 0.01 {
         return callbacks;
     }

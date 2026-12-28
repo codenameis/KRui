@@ -23,7 +23,13 @@
 /// Declarative `.htmlx` + `Widget`/`View` frontend crate.
 pub use ::ui;
 #[cfg(feature = "native")]
-pub use krui_native::{self as native, ViewTreeBridge};
+pub use krui_host_api::{
+    ClipboardRequest, EngineHudExt, Frame, HostEnvPatch, HostImeCommand, HostInputEvent, HostedApp,
+    ImeOutput, ImeSessionState, InputOutcome, NextFrame, PlatformOutput, PointerInteractionState,
+    PollOutcome, WidgetSnapshotApp,
+};
+#[cfg(feature = "native")]
+pub use krui_native::{self as native, NativeApp, NativeAppBuilder, ViewTreeBridge};
 /// Browser native DOM backend module (`krui-web`), always exposed when `web-dom` is enabled.
 #[cfg(feature = "web-dom")]
 pub use krui_web as web;
@@ -79,14 +85,15 @@ pub use krui_core::{
     caret_rect, collect_widget_hotspots, create_router, key_name_for_keydown, next_spatial_focus,
     route_key, route_key_with_repeat, use_navigator, utf16_to_utf8_offset, utf16_to_utf8_range,
     utf8_to_utf16_offset, utf8_to_utf16_range, ActiveBackendKind, BranchMountFn, CalibrationPair,
-    DirectiveContext, DrawPrimitive, DynamicSlotBuffer, DynamicSlotOverride, EditingState,
-    EditorActionKind, ElementAttrs, ElementHandle, ElementRoleFlags, ExtensibleEvent, FocusOrigin,
-    FocusState, FocusableCandidate, FrameDamageOutput, FrameRenderStats, GpuResourceLimits,
-    Hangul2BulsikAutomaton, HangulStep, HoveredCursorKind, ImeEvent, ImeState, KeyAction, KeyInfo,
-    Navigator, PaintScene, PaintScenePool, RenderBackendPreference, RouteEntryMeta, Router,
-    RouterOutlet, SceneBuildPerfStats, SceneBuildPhaseTimings, ScrollShiftHint,
-    SpatialNavDirection, TextEditSnapshot, TextInputHost, TouchCalibrationMatrix, TouchPhaseKind,
-    ViewFragment, ViewTree, ViewportInsets, WidgetActionBinding, WidgetHotspot, WidgetRenderConfig,
+    CoreApp, CoreWidgetApp, DirectiveContext, DrawPrimitive, DynamicSlotBuffer,
+    DynamicSlotOverride, EditingState, EditorActionKind, ElementAttrs, ElementHandle,
+    ElementRoleFlags, ExtensibleEvent, FocusOrigin, FocusState, FocusableCandidate,
+    FrameDamageOutput, FrameRenderStats, GpuResourceLimits, Hangul2BulsikAutomaton, HangulStep,
+    HoveredCursorKind, ImeEvent, ImeState, KeyAction, KeyInfo, Navigator, PaintScene,
+    PaintScenePool, RenderBackendPreference, RouteEntryMeta, Router, RouterOutlet,
+    SceneBuildPerfStats, SceneBuildPhaseTimings, ScrollShiftHint, SpatialNavDirection,
+    TextEditSnapshot, TextInputHost, TouchCalibrationMatrix, TouchPhaseKind, ViewFragment,
+    ViewTree, ViewportInsets, WidgetActionBinding, WidgetHotspot, WidgetRenderConfig,
     WidgetSizeClass, WidgetSnapshot, MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE,
     TOUCH_SLOP_PX,
 };
@@ -147,17 +154,17 @@ pub use krui_web::{
 };
 #[cfg(any(feature = "desktop", feature = "desktop-lite"))]
 pub use krui_winit::{
-    apply_key_action, compute_idle_control_flow, compute_paced_idle_control_flow,
+    compute_idle_control_flow, compute_paced_idle_control_flow,
     compute_tray_aware_idle_control_flow, compute_window_idle_control_flow, get_clipboard_text,
     ime_event_from_winit, key_info_from_logical_key, key_info_from_winit, monitor_refresh_interval,
     pack_premultiplied_rgba_to_softbuffer_u32, resolve_close_request_command, run_app_window,
     run_app_window_with_hooks, run_app_window_with_options, set_clipboard_text,
-    sync_window_ime_cursor_area, touch_phase_from_winit, AnimationActivity, AppIcon, AppIconError,
-    CaretBlinkState, CloseBehavior, EngineSession, FrameTelemetry, IdlePacingInput,
-    KruiMultiWindowEvent, KruiWinitEvent, MultiWindowApp, SoftbufferPresenter, TrayClickButton,
-    TrayConfig, TrayEvent, TrayIdleState, TrayMenuItem, WindowCommand, WindowEventHooks,
-    WindowOptions, WindowSpec, WinitTextInputHost, WinitWakeHandle, CARET_BLINK_IDLE_TIMEOUT,
-    FRAME_PACE_120HZ,
+    sync_ime_output_to_host, sync_window_ime_cursor_area, touch_phase_from_winit,
+    AnimationActivity, AppIcon, AppIconError, CaretBlinkState, CloseBehavior, EngineSession,
+    FrameTelemetry, IdlePacingInput, KruiMultiWindowEvent, KruiWinitEvent, MultiWindowApp,
+    SoftbufferPresenter, TrayClickButton, TrayConfig, TrayEvent, TrayIdleState, TrayMenuItem,
+    WindowCommand, WindowEventHooks, WindowOptions, WindowSpec, WinitTextInputHost,
+    WinitWakeHandle, CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
 };
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub use tokio;

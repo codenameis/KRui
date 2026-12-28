@@ -10,17 +10,17 @@ default = []
 bevy-ecs = ["dep:bevy_ecs", "dep:bevy_app"]
 
 [dependencies]
-krui-core = { workspace = true }
 krui-engine-host = { workspace = true }
+krui-host-api = { workspace = true }
 krui-signals = { workspace = true }
+krui-ui-types = { workspace = true }
 wgpu = { workspace = true }
 bevy_ecs = { version = "0.15", optional = true }
 bevy_app = { version = "0.15", optional = true }
 
 [dev-dependencies]
+krui-core = { workspace = true, default-features = false }
 krui-style = { workspace = true }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { workspace = true }
 
 [lints]

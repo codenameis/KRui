@@ -31,15 +31,16 @@ native-engine = [
 http-assets = ["dep:krui-assets", "krui-assets/http"]
 web-dom = ["dep:krui-web"]
 web-gpu-3d = ["web-dom"]
-native = ["native-engine", "dep:krui-native"]
-desktop = ["native", "dep:krui-assets", "dep:krui-css-engine", "krui-renderer/gpu", "krui-winit/gpu", "dep:krui-winit", "dep:pollster", "dep:wgpu", "dep:winit"]
-desktop-lite = ["native", "dep:krui-winit", "dep:winit"]
+native = ["native-engine", "dep:krui-native", "dep:krui-host-api"]
+desktop = ["native", "dep:krui-assets", "dep:krui-css-engine", "krui-native/tokio", "krui-renderer/gpu", "krui-winit/gpu", "dep:krui-winit", "dep:pollster", "dep:wgpu", "dep:winit"]
+desktop-lite = ["native", "krui-native/tokio", "dep:krui-winit", "dep:winit"]
 bevy = ["desktop", "dep:krui-bevy"]
 tray = ["desktop", "krui-winit/tray"]
 kiosk = ["native-engine"]
 
 [dependencies]
 ui = { workspace = true, default-features = false }
+krui-host-api = { workspace = true, optional = true }
 krui-native = { workspace = true, optional = true }
 krui-ui-types = { workspace = true }
 krui-assets = { workspace = true, optional = true }
@@ -82,6 +83,7 @@ members = [
     "crates/text",
     "crates/a11y",
     "crates/scene",
+    "crates/host-api",
     "crates/core",
     "crates/native",
     "crates/renderer",
@@ -111,6 +113,7 @@ krui-layout = { path = "crates/layout", default-features = false }
 krui-text = { path = "crates/text", default-features = false }
 krui-a11y = { path = "crates/a11y", default-features = false }
 krui-scene = { path = "crates/scene" }
+krui-host-api = { path = "crates/host-api" }
 krui-core = { path = "crates/core", default-features = false }
 krui-native = { path = "crates/native", default-features = false }
 krui-renderer = { path = "crates/renderer", default-features = false }

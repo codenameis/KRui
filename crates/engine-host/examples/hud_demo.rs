@@ -1,4 +1,4 @@
-//! Minimal runnable headless `krui-engine-host` 120 FPS ping-pong HUD demo binary.
+//! Minimal runnable headless `krui-engine-host` 120 FPS ping-pong HUD demo example.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -14,8 +14,9 @@
     )
 )]
 
-use krui_core::{DynamicSlotOverride, ViewTree};
+use krui_core::{CoreApp, DynamicSlotOverride, ElementAttrs, ElementRoleFlags, ViewTree};
 use krui_engine_host::{EngineHostConfig, EngineUiHost};
+use krui_signals::{init_async_runtime_mode, AsyncRuntimeMode};
 use krui_style::{
     Affine2, Color, CompiledStyle, Dimension, DynamicSlotId, LayoutStyle, PaintStyle,
 };
@@ -39,25 +40,28 @@ fn main() -> std::io::Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
+    if let Err(err) = init_async_runtime_mode(AsyncRuntimeMode::ExternalHandle(rt.handle().clone()))
+    {
+        eprintln!("async runtime already initialized: {err:?}");
+    }
 
     let mut tree = ViewTree::new();
     let root = tree.create_compiled_node(
         None,
         "div",
-        krui_core::ElementAttrs::default(),
+        ElementAttrs::default(),
         hud_panel(1280.0, 720.0, Color::BLACK),
-        krui_core::ElementRoleFlags::NONE,
+        ElementRoleFlags::NONE,
     );
     tree.create_compiled_node(
         Some(root),
         "div",
-        krui_core::ElementAttrs::default(),
+        ElementAttrs::default(),
         hud_panel(160.0, 32.0, Color::WHITE),
-        krui_core::ElementRoleFlags::NONE,
+        ElementRoleFlags::NONE,
     );
 
-    let mut host =
-        EngineUiHost::new_with_tokio_handle(tree, rt.handle().clone(), EngineHostConfig::default());
+    let mut host = EngineUiHost::new(CoreApp::from_tree(tree), EngineHostConfig::default());
     host.bind_dynamic_slot(DynamicSlotId(0), 1);
     for _ in 0..2 {
         let _ = host.tick(1.0 / 120.0);

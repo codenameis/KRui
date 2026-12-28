@@ -34,7 +34,7 @@ pub mod window_loop;
 pub use app_icon::{AppIcon, AppIconError, CloseBehavior, WindowOptions, MAX_ICON_DIMENSION};
 pub use clipboard::{get_clipboard_text, set_clipboard_text};
 pub use frame_pacing::{
-    apply_key_action, compute_idle_control_flow, compute_idle_control_flow_with_interval,
+    compute_idle_control_flow, compute_idle_control_flow_with_interval,
     compute_paced_idle_control_flow, compute_tray_aware_idle_control_flow,
     compute_tray_aware_idle_control_flow_with_interval, compute_window_idle_control_flow,
     compute_window_idle_control_flow_with_interval, key_info_from_logical_key, key_info_from_winit,
@@ -44,9 +44,9 @@ pub use frame_pacing::{
     WinitWakeHandle, CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
 };
 pub use ime_adapter::{
-    ime_event_from_winit, sync_ime_host_with_sink, sync_window_ime_cursor_area,
-    sync_window_ime_cursor_area_cached, ImePlatformSink, RecordedImeOp, RecordedImeSink,
-    WinitImeStateCache, WinitTextInputHost,
+    ime_event_from_winit, sync_ime_host_with_sink, sync_ime_output_to_host,
+    sync_window_ime_cursor_area, sync_window_ime_cursor_area_cached, ImePlatformSink,
+    RecordedImeOp, RecordedImeSink, WinitImeStateCache, WinitTextInputHost,
 };
 pub use krui_style::FramePacingMode;
 pub use launch::{

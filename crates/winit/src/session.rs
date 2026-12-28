@@ -1,19 +1,22 @@
-//! Frame-budget telemetry (`FrameTelemetry`) and `EngineSession` runner.
+//! Frame-budget telemetry (`FrameTelemetry`) and `EngineSession` runner over [`HostedApp`].
 
-#[cfg(feature = "gpu")]
-use krui_core::ExternalTextureId;
-use krui_core::{
-    FrameDamageOutput, FrameRenderStats, GpuResourceLimits, NodeId, PaintScene,
-    RenderBackendPreference, ScrollShiftHint, ViewFragment, ViewTree,
-};
+use krui_a11y::A11yActionRequest;
+use krui_host_api::{ClipboardRequest, HostEnvPatch, HostInputEvent, HostedApp, PlatformOutput};
 use krui_renderer::AdaptiveRenderer;
 #[cfg(feature = "gpu")]
 use krui_renderer::GpuContext;
-use krui_signals::FrameClock;
-use krui_style::{Color, DamageRect, DamageTrackingMode};
+use krui_scene::{
+    FrameDamageOutput, FrameRenderStats, GpuResourceLimits, PaintScene, RenderBackendPreference,
+    ScrollShiftHint,
+};
+use krui_style::{DamageRect, DamageTrackingMode};
+#[cfg(feature = "gpu")]
+use krui_ui_types::ExternalTextureId;
+use krui_ui_types::{KeyInfo, Mods, Size, Timestamp};
 #[cfg(feature = "gpu")]
 use std::sync::Arc;
 use std::time::Instant;
+use winit::dpi::PhysicalSize;
 
 /// Per-frame timing and budget report (Section 4).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,26 +54,42 @@ impl FrameTelemetry {
     }
 }
 
-/// High-level KRui engine session combining `ReactiveSession`, `ViewTree`, `FrameClock`, and `AdaptiveRenderer`.
-pub struct EngineSession {
-    pub reactive_session: krui_signals::ReactiveSession,
-    pub tree: ViewTree,
-    pub clock: FrameClock,
+#[derive(Default)]
+struct FrameStepCounters {
+    elapsed_us: u64,
+    frame_number: u64,
+    total_relayout_passes: u64,
+}
+
+/// High-level KRui desktop session pairing any [`HostedApp`] with [`AdaptiveRenderer`].
+pub struct EngineSession<A: HostedApp> {
+    app: A,
     pub renderer: AdaptiveRenderer,
+    /// Logical viewport width in pixels.
     pub width: u32,
+    /// Logical viewport height in pixels.
     pub height: u32,
     /// Display DPI scale factor (default `1.0`). Layout runs in logical pixels while
     /// surface rendering runs at physical resolution.
     pub scale_factor: f64,
-    /// Most recent incremental frame damage summary emitted by `build_paint_scene_with_damage_into`.
+    /// Most recent incremental frame damage summary emitted by [`HostedApp::frame`].
     pub last_frame_damage: FrameDamageOutput,
-    pub(crate) cached_scene: PaintScene,
+    pub(crate) last_platform: PlatformOutput,
+    counters: FrameStepCounters,
 }
 
 pub(crate) const WIN_DAMAGE_MODE: DamageTrackingMode = DamageTrackingMode::BoundingRects {
     split_area_ratio_x10: 15,
     max_rects_per_commit: 32,
 };
+
+pub(crate) fn sanitize_scale_f64(scale_factor: f64) -> f64 {
+    if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor.clamp(1.0, 4.0)
+    } else {
+        1.0
+    }
+}
 
 pub(crate) fn resolve_damage_slices<'a>(
     damage: &'a FrameDamageOutput,
@@ -80,11 +99,7 @@ pub(crate) fn resolve_damage_slices<'a>(
     full_buf: &'a mut [DamageRect; 1],
 ) -> (&'a [DamageRect], &'a [ScrollShiftHint]) {
     if damage.full_repaint {
-        let s = if scale_factor.is_finite() {
-            (scale_factor as f32).clamp(1.0, 4.0)
-        } else {
-            1.0
-        };
+        let s = sanitize_scale_f64(scale_factor) as f32;
         let pw = ((width.max(1) as f32 * s).round() as u32).max(1);
         let ph = ((height.max(1) as f32 * s).round() as u32).max(1);
         full_buf[0] = DamageRect::new(0, 0, pw, ph);
@@ -94,6 +109,7 @@ pub(crate) fn resolve_damage_slices<'a>(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn merge_frame_damage(dst: &mut FrameDamageOutput, earlier: FrameDamageOutput) {
     if earlier.full_repaint
         || dst.full_repaint
@@ -130,135 +146,217 @@ pub(crate) fn clamp_display_native_deadline(
     flow
 }
 
-impl EngineSession {
-    /// Creates a new `EngineSession` bound to the current active [`krui_signals::ReactiveSession`].
-    pub fn new(width: u32, height: u32, preference: RenderBackendPreference) -> Self {
-        let reactive_session = krui_signals::ReactiveSession::current();
-        let renderer =
-            AdaptiveRenderer::new(width, height, preference, GpuResourceLimits::default());
-        let mut tree = reactive_session.enter(ViewTree::new);
-        tree.set_damage_tracking_mode(WIN_DAMAGE_MODE);
-        let _ = tree.sync_viewport_and_media(width.max(1) as f32, height.max(1) as f32);
-        let clock = reactive_session.enter(FrameClock::new);
+pub(crate) fn apply_platform_clipboard(
+    app: &mut dyn HostedApp,
+    clipboard: ClipboardRequest,
+) -> Option<PlatformOutput> {
+    match clipboard {
+        ClipboardRequest::None => None,
+        ClipboardRequest::Write(text) => {
+            crate::clipboard::set_clipboard_text(&text);
+            None
+        }
+        ClipboardRequest::Read => {
+            let text = crate::clipboard::get_clipboard_text();
+            (!text.is_empty()).then(|| app.input(HostInputEvent::ClipboardPaste(text)).platform)
+        }
+    }
+}
+
+impl<A: HostedApp> EngineSession<A> {
+    /// Creates a new `EngineSession` wrapping `app` with logical size `(width, height)`.
+    pub fn new(mut app: A, width: u32, height: u32, preference: RenderBackendPreference) -> Self {
+        let (lw, lh) = (width.max(1), height.max(1));
+        let renderer = AdaptiveRenderer::new(lw, lh, preference, GpuResourceLimits::default());
+        app.configure(HostEnvPatch {
+            damage_mode: Some(WIN_DAMAGE_MODE),
+            ..HostEnvPatch::default()
+        });
+        app.resize(
+            Size {
+                width: lw as f32,
+                height: lh as f32,
+            },
+            1.0,
+        );
         Self {
-            reactive_session,
-            tree,
-            clock,
+            app,
             renderer,
-            width,
-            height,
+            width: lw,
+            height: lh,
             scale_factor: 1.0,
             last_frame_damage: FrameDamageOutput::default(),
-            cached_scene: PaintScene::new(width.max(1), height.max(1), Color::TRANSPARENT),
+            last_platform: PlatformOutput::default(),
+            counters: FrameStepCounters::default(),
         }
     }
 
-    /// Creates an `EngineSession` owning a brand-new isolated [`krui_signals::ReactiveSession`].
-    pub fn new_isolated(width: u32, height: u32, preference: RenderBackendPreference) -> Self {
-        let reactive_session = krui_signals::ReactiveSession::new();
-        reactive_session.enter(|| {
-            let renderer =
-                AdaptiveRenderer::new(width, height, preference, GpuResourceLimits::default());
-            let mut tree = ViewTree::new();
-            tree.set_damage_tracking_mode(WIN_DAMAGE_MODE);
-            let _ = tree.sync_viewport_and_media(width.max(1) as f32, height.max(1) as f32);
-            Self {
-                reactive_session: reactive_session.clone(),
-                tree,
-                clock: FrameClock::new(),
-                renderer,
-                width,
-                height,
-                scale_factor: 1.0,
-                last_frame_damage: FrameDamageOutput::default(),
-                cached_scene: PaintScene::new(width.max(1), height.max(1), Color::TRANSPARENT),
-            }
-        })
-    }
-
-    /// Creates an isolated `EngineSession` sharing an existing `Arc<krui_renderer::GpuContext>`
+    /// Creates an `EngineSession` sharing an existing `Arc<krui_renderer::GpuContext>`
     /// (falling back to `fallback_preference` when `gpu_context` is `None`).
     #[cfg(feature = "gpu")]
-    pub fn new_isolated_with_shared_gpu(
+    pub fn with_shared_gpu(
+        mut app: A,
         width: u32,
         height: u32,
-        gpu_context: Option<std::sync::Arc<krui_renderer::GpuContext>>,
+        gpu_context: Option<Arc<GpuContext>>,
         fallback_preference: RenderBackendPreference,
     ) -> Self {
-        let reactive_session = krui_signals::ReactiveSession::new();
-        reactive_session.enter(|| {
-            let limits = GpuResourceLimits::default();
-            let renderer = match gpu_context {
-                Some(ctx) => AdaptiveRenderer::from_shared_gpu_context(ctx, width, height, limits),
-                None => AdaptiveRenderer::new(width, height, fallback_preference, limits),
-            };
-            let mut tree = ViewTree::new();
-            tree.set_damage_tracking_mode(WIN_DAMAGE_MODE);
-            let _ = tree.sync_viewport_and_media(width.max(1) as f32, height.max(1) as f32);
-            Self {
-                reactive_session: reactive_session.clone(),
-                tree,
-                clock: FrameClock::new(),
-                renderer,
-                width,
-                height,
-                scale_factor: 1.0,
-                last_frame_damage: FrameDamageOutput::default(),
-                cached_scene: PaintScene::new(width.max(1), height.max(1), Color::TRANSPARENT),
+        let (lw, lh) = (width.max(1), height.max(1));
+        let limits = GpuResourceLimits::default();
+        let renderer = match gpu_context {
+            Some(ctx) => AdaptiveRenderer::from_shared_gpu_context(ctx, lw, lh, limits),
+            None => AdaptiveRenderer::new(lw, lh, fallback_preference, limits),
+        };
+        app.configure(HostEnvPatch {
+            damage_mode: Some(WIN_DAMAGE_MODE),
+            ..HostEnvPatch::default()
+        });
+        app.resize(
+            Size {
+                width: lw as f32,
+                height: lh as f32,
+            },
+            1.0,
+        );
+        Self {
+            app,
+            renderer,
+            width: lw,
+            height: lh,
+            scale_factor: 1.0,
+            last_frame_damage: FrameDamageOutput::default(),
+            last_platform: PlatformOutput::default(),
+            counters: FrameStepCounters::default(),
+        }
+    }
+
+    /// Borrows the hosted [`HostedApp`].
+    #[must_use]
+    pub const fn app(&self) -> &A {
+        &self.app
+    }
+
+    /// Mutably borrows the hosted [`HostedApp`].
+    pub fn app_mut(&mut self) -> &mut A {
+        &mut self.app
+    }
+
+    /// Executes clipboard side effects immediately and returns `(a11y_dirty, window_title)`
+    /// without retaining any stale [`ClipboardRequest`] in `self.last_platform`.
+    pub(crate) fn drain_platform_side_effects(
+        &mut self,
+        mut platform: PlatformOutput,
+    ) -> (bool, Option<String>) {
+        let clipboard = std::mem::take(&mut platform.clipboard);
+        let mut title = platform.window_title.take();
+        let mut a11y_dirty = platform.a11y_dirty;
+        platform.a11y_dirty = false;
+        self.last_platform = platform;
+        if let Some(mut after_paste) = apply_platform_clipboard(&mut self.app, clipboard) {
+            a11y_dirty |= after_paste.a11y_dirty;
+            if let Some(t) = after_paste.window_title.take() {
+                title = Some(t);
             }
-        })
+            drop(std::mem::take(&mut after_paste.clipboard));
+            after_paste.a11y_dirty = false;
+            self.last_platform.merge_from(after_paste);
+        }
+        (a11y_dirty, title)
+    }
+
+    pub(crate) fn absorb_standalone_platform(&mut self, platform: PlatformOutput) {
+        let (a11y_dirty, title) = self.drain_platform_side_effects(platform);
+        self.last_platform.a11y_dirty |= a11y_dirty;
+        if title.is_some() {
+            self.last_platform.window_title = title;
+        }
+    }
+
+    pub(crate) fn present_frame<R>(
+        &mut self,
+        now: Timestamp,
+        present: impl FnOnce(&mut AdaptiveRenderer, &PaintScene, &[DamageRect], &[ScrollShiftHint]) -> R,
+    ) -> (R, krui_host_api::NextFrame, PlatformOutput) {
+        let frame = self.app.frame(now);
+        if frame.did_relayout {
+            self.counters.total_relayout_passes =
+                self.counters.total_relayout_passes.saturating_add(1);
+        }
+        let damage_copy = frame.damage.clone();
+        let mut full_buf = [DamageRect::default(); 1];
+        let (dirty, shifts) = resolve_damage_slices(
+            &damage_copy,
+            self.width,
+            self.height,
+            self.scale_factor,
+            &mut full_buf,
+        );
+        let result = present(&mut self.renderer, frame.scene, dirty, shifts);
+        let next_frame = frame.next_frame;
+        let platform = frame.platform;
+        self.last_frame_damage = damage_copy;
+        (result, next_frame, platform)
+    }
+
+    /// Updates both physical pixel dimensions and display DPI scale factor, keeping
+    /// `self.width`/`self.height` logical and passing physical pixels into [`HostedApp::resize`].
+    pub fn set_physical_size(&mut self, phys_w: u32, phys_h: u32, scale_factor: f64) {
+        let scale = sanitize_scale_f64(scale_factor);
+        let pw = phys_w.max(1);
+        let ph = phys_h.max(1);
+        let logical = PhysicalSize::new(pw, ph).to_logical::<u32>(scale);
+        self.scale_factor = scale;
+        self.width = logical.width.max(1);
+        self.height = logical.height.max(1);
+        self.app.resize(
+            Size {
+                width: pw as f32,
+                height: ph as f32,
+            },
+            scale as f32,
+        );
     }
 
     /// Updates the display DPI scale factor (`ScaleFactorChanged`).
     pub fn set_scale_factor(&mut self, scale_factor: f64) {
-        if scale_factor.is_finite() && scale_factor > 0.0 {
-            self.scale_factor = scale_factor;
-            self.tree.set_scale_factor(scale_factor as f32);
-        }
+        let scale = sanitize_scale_f64(scale_factor);
+        self.scale_factor = scale;
+        let pw = ((self.width.max(1) as f64) * scale).round().max(1.0) as f32;
+        let ph = ((self.height.max(1) as f64) * scale).round().max(1.0) as f32;
+        self.app.resize(
+            Size {
+                width: pw,
+                height: ph,
+            },
+            scale as f32,
+        );
     }
 
-    /// Resizes the logical viewport and updates active `@media` breakpoints and `vw`/`dvh` bindings.
+    /// Resizes the logical viewport and forwards physical dimensions to [`HostedApp::resize`].
     pub fn resize(&mut self, width: u32, height: u32) {
         self.width = width.max(1);
         self.height = height.max(1);
-        let _ = self
-            .tree
-            .sync_viewport_and_media(self.width as f32, self.height as f32);
+        let scale = sanitize_scale_f64(self.scale_factor);
+        let pw = ((self.width as f64) * scale).round().max(1.0) as f32;
+        let ph = ((self.height as f64) * scale).round().max(1.0) as f32;
+        self.app.resize(
+            Size {
+                width: pw,
+                height: ph,
+            },
+            scale as f32,
+        );
     }
 
-    /// Replaces the current root view with `fragment` and triggers a smooth spring-based
-    /// slide + fade-in page transition driven by `self.clock`.
-    pub fn transition_to_view(&mut self, fragment: ViewFragment) -> Vec<NodeId> {
-        let tree = &mut self.tree;
-        let clock = &mut self.clock;
-        self.reactive_session
-            .enter(|| tree.transition_to(clock, fragment))
-    }
-
-    /// Evaluates `build` inside a fresh page `Scope` and triggers a smooth spring-based
-    /// slide + fade-in page transition driven by `self.clock`.
-    pub fn transition_to_view_with(
-        &mut self,
-        build: impl FnOnce(&mut FrameClock) -> ViewFragment,
-    ) -> Vec<NodeId> {
-        let tree = &mut self.tree;
-        let clock = &mut self.clock;
-        self.reactive_session
-            .enter(|| tree.transition_to_with(clock, build))
-    }
-
-    /// Routes and executes a key-down event against `self.tree` with zero hardcoded global key hijacks.
-    pub fn handle_key_down(
-        &mut self,
-        key_info: &krui_core::KeyInfo,
-        mods: krui_core::Mods,
-        repeat: bool,
-    ) -> bool {
-        let tree = &mut self.tree;
-        self.reactive_session.enter(|| {
-            let action = tree.dispatch_routed_key(key_info, mods, repeat);
-            crate::frame_pacing::key_action::apply_key_action(tree, action)
-        })
+    /// Routes and executes a key-down event through [`HostedApp::input`], handling clipboard requests.
+    pub fn handle_key_down(&mut self, key_info: &KeyInfo, mods: Mods, repeat: bool) -> bool {
+        let outcome = self.app.input(HostInputEvent::Key {
+            info: key_info.clone(),
+            mods,
+            repeat,
+        });
+        self.absorb_standalone_platform(outcome.platform);
+        outcome.handled
     }
 
     /// Returns the shared `Arc<GpuContext>`, initializing lazily if running in Hybrid mode.
@@ -296,60 +394,70 @@ impl EngineSession {
         }
     }
 
-    /// Advances the frame clock by `dt_seconds`, runs layout (only if dirty), renders the scene,
-    /// and returns `FrameTelemetry` for frame-budget verification.
+    /// Advances session time by `dt_seconds`, builds and renders the scene, and returns `FrameTelemetry`.
     pub fn step_frame(&mut self, dt_seconds: f32) -> FrameTelemetry {
         self.step_frame_internal(dt_seconds, false)
     }
 
-    /// Advances the frame clock by `dt_seconds`, renders the scene, and waits for GPU completion
-    /// (`device.poll(wgpu::Maintain::Wait)`) before recording `total_frame_us`.
+    /// Advances session time by `dt_seconds`, renders the scene, and waits for GPU completion.
     pub fn step_frame_with_gpu_wait(&mut self, dt_seconds: f32) -> FrameTelemetry {
         self.step_frame_internal(dt_seconds, true)
     }
 
-    /// Dispatches an `accesskit::ActionRequest` (`Focus`, `Click`, `SetValue`) to the active `ViewTree`.
-    pub fn dispatch_accesskit_action(
-        &mut self,
-        request: &krui_core::accesskit::ActionRequest,
-    ) -> bool {
-        let tree = &mut self.tree;
-        self.reactive_session
-            .enter(|| tree.dispatch_accesskit_action(request))
+    /// Dispatches an `accesskit::ActionRequest` (`Focus`, `Click`, `SetValue`) via neutral conversion.
+    pub fn dispatch_accesskit_action(&mut self, request: &accesskit::ActionRequest) -> bool {
+        let Some(neutral) = A11yActionRequest::from_accesskit(request) else {
+            return false;
+        };
+        let outcome = self.app.input(HostInputEvent::A11yAction(neutral));
+        self.absorb_standalone_platform(outcome.platform);
+        outcome.handled
     }
 
     fn step_frame_internal(&mut self, dt_seconds: f32, wait_for_gpu: bool) -> FrameTelemetry {
         let start = Instant::now();
-        let clock = &mut self.clock;
-        let tree = &mut self.tree;
-        let renderer = &mut self.renderer;
-        let cached_scene = &mut self.cached_scene;
-        let last_damage = &mut self.last_frame_damage;
-        let (width, height, scale) = (self.width, self.height, self.scale_factor);
-        self.reactive_session.enter(|| {
-            let tick = clock.tick(dt_seconds);
-            let _ = tree.sync_viewport_and_media(width.max(1) as f32, height.max(1) as f32);
-            let _ = tree.tick_transitions(dt_seconds);
-            let (layout_ran, damage) =
-                tree.build_paint_scene_with_damage_into(width, height, cached_scene);
-            *last_damage = damage;
-            let mut full_buf = [DamageRect::default(); 1];
-            let (dirty, shifts) =
-                resolve_damage_slices(last_damage, width, height, scale, &mut full_buf);
-            let render_stats = renderer.render_scene_damaged(cached_scene, dirty, shifts);
-            if wait_for_gpu {
-                renderer.finish_gpu_work();
-            }
-            let total_frame_us = start.elapsed().as_micros() as u64;
-
-            FrameTelemetry {
-                frame_number: tick.frame_number,
-                total_frame_us,
-                layout_ran,
-                total_relayout_passes: tree.relayout_passes(),
-                render_stats,
-            }
-        })
+        // Match CoreApp's 100ms frame delta clamp so elapsed_us never drifts ahead of app time.
+        let dt = if dt_seconds.is_finite() {
+            dt_seconds.clamp(0.0, 0.1)
+        } else {
+            0.0
+        };
+        let step_us = (dt * 1_000_000.0).round() as u64;
+        self.counters.elapsed_us = self.counters.elapsed_us.saturating_add(step_us);
+        self.counters.frame_number = self.counters.frame_number.saturating_add(1);
+        let now = Timestamp::from_micros(self.counters.elapsed_us);
+        let frame = self.app.frame(now);
+        let layout_ran = frame.did_relayout;
+        if layout_ran {
+            self.counters.total_relayout_passes =
+                self.counters.total_relayout_passes.saturating_add(1);
+        }
+        let damage_copy = frame.damage.clone();
+        let platform_copy = frame.platform;
+        let mut full_buf = [DamageRect::default(); 1];
+        let (dirty, shifts) = resolve_damage_slices(
+            &damage_copy,
+            self.width,
+            self.height,
+            self.scale_factor,
+            &mut full_buf,
+        );
+        let render_stats = self
+            .renderer
+            .render_scene_damaged(frame.scene, dirty, shifts);
+        if wait_for_gpu {
+            self.renderer.finish_gpu_work();
+        }
+        self.last_frame_damage = damage_copy;
+        self.absorb_standalone_platform(platform_copy);
+        let total_frame_us = start.elapsed().as_micros() as u64;
+        FrameTelemetry {
+            frame_number: self.counters.frame_number,
+            total_frame_us,
+            layout_ran,
+            total_relayout_passes: self.counters.total_relayout_passes,
+            render_stats,
+        }
     }
 }
 

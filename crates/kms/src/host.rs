@@ -4,43 +4,33 @@ use crate::commit_planner::{plan_dirtyfb_commits, UNION_BLOAT_SPLIT_RATIO_X10};
 use crate::drm_sink::{DrmPixelFormat, DrmPresentSink};
 use crate::evdev_input::{EvdevInputEvent, KioskInputRouter};
 use crate::flush_worker::{FlushWorker, FlushWorkerStats};
-use krui_core::{
-    FocusableCandidate, FrameRenderStats, GpuResourceLimits, NodeId, PaintScene, ViewTree,
-};
+use krui_a11y::AccessTree;
+use krui_host_api::{HostEnvPatch, HostedApp};
 use krui_renderer::{RendererBackend, TinySkiaRenderer};
-use krui_signals::{init_async_runtime_mode, poll_async_tasks, AsyncRuntimeMode, FrameClock};
+use krui_scene::{FrameRenderStats, GpuResourceLimits};
 use krui_style::{
-    Color, ColorDepthBits, DamageTrackingMode, DisplayShape, RootProfileAttrs, TierProfile,
+    ColorDepthBits, DamageRect, DamageTrackingMode, DisplayShape, RootProfileAttrs, TierProfile,
 };
+use krui_ui_types::{FocusableCandidate, NodeId, Size, Timestamp};
 use std::time::Instant;
 
 /// Stage-by-stage kiosk cold-start timing telemetry (microseconds).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BootStageTimings {
-    /// Host initialization and tokio single-worker startup overhead (`us`).
     pub host_init_us: u64,
-    /// Initial `:root` profile + Stylo cascade + Taffy layout duration (`us`).
     pub first_layout_us: u64,
-    /// First `TinySkiaRenderer` rasterization pass (`us`).
     pub first_render_us: u64,
-    /// First `DIRTYFB` encode + background flush completion (`us`).
     pub first_flush_us: u64,
 }
 
 /// Configuration for [`KioskAppHost`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KioskHostConfig {
-    /// Physical framebuffer width (e.g. `480` on PiTFT 3.5").
     pub width: u32,
-    /// Physical framebuffer height (e.g. `320` on PiTFT 3.5").
     pub height: u32,
-    /// Target DRM buffer pixel format (`Rgb565` or `Xrgb8888`).
     pub format: DrmPixelFormat,
-    /// `hx8357d` union-bbox split ratio (`15` = split when `union_area > 1.5x * sum_area`).
     pub split_ratio_x10: u64,
-    /// Enable 2-bulsik Hangul IME automaton for keyboard/OSK input.
     pub hangul_enabled: bool,
-    /// Set `@media (prefers-reduced-motion: reduce)` (`data-krui-motion="reduce"`).
     pub reduced_motion: bool,
 }
 
@@ -60,80 +50,78 @@ impl Default for KioskHostConfig {
 /// Per-frame output returned by [`KioskAppHost::render_and_submit`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct KioskFrameReport {
-    /// Background flush sequence id (`0` if scene was idle with zero damage).
     pub flush_seq: u64,
-    /// Whether Taffy ran a relayout pass this frame.
     pub did_relayout: bool,
-    /// Number of raw damage rects emitted by `DamageTracker`.
     pub damage_rect_count: usize,
-    /// Number of planned `DIRTYFB` SPI commits submitted.
     pub commit_count: usize,
-    /// CPU rasterizer frame statistics.
     pub stats: FrameRenderStats,
 }
 
-/// Self-contained embedded kiosk host pairing `TinySkiaRenderer`, partial `DamageTracker`,
-/// `hx8357d` `DIRTYFB` commit planning, background `FlushWorker`, and `evdev` input routing.
-pub struct KioskAppHost {
-    tree: ViewTree,
-    clock: FrameClock,
+/// Self-contained embedded kiosk host pairing any [`HostedApp`] with `TinySkiaRenderer`,
+/// partial `DamageTracker`, `hx8357d` `DIRTYFB` commit planning, and background `FlushWorker`.
+pub struct KioskAppHost<A: HostedApp> {
+    app: A,
     renderer: TinySkiaRenderer,
-    scene: PaintScene,
     worker: FlushWorker,
     input: KioskInputRouter,
     config: KioskHostConfig,
     timings: BootStageTimings,
     first_frame_done: bool,
+    elapsed_us: u64,
     last_render_instant: Option<Instant>,
 }
 
-impl KioskAppHost {
-    /// Initializes kiosk async mode, applies `CpuKiosk` + `Bpp16Rgb565` profile attributes,
-    /// enables `BoundingRects` damage tracking, and spawns the background DRM flush worker.
-    pub fn new<S>(mut tree: ViewTree, sink: S, mut config: KioskHostConfig) -> std::io::Result<Self>
+impl<A: HostedApp> KioskAppHost<A> {
+    /// Initializes `CpuKiosk` profile attributes, `BoundingRects` damage tracking, and the
+    /// background DRM flush worker around any [`HostedApp`].
+    pub fn new<S>(mut app: A, sink: S, mut config: KioskHostConfig) -> std::io::Result<Self>
     where
         S: DrmPresentSink + Send + 'static,
     {
         config.width = config.width.max(1);
         config.height = config.height.max(1);
         let init_start = Instant::now();
-        if init_async_runtime_mode(AsyncRuntimeMode::SingleWorkerKiosk).is_err() {
-            // Global async runtime mode was already initialized by the embedding process.
-        }
-        tree.apply_root_profile_attrs(RootProfileAttrs {
-            tier: TierProfile::CpuKiosk,
-            shape: DisplayShape::Rectangular,
-            color_depth: match config.format {
-                DrmPixelFormat::Rgb565 => ColorDepthBits::Bpp16Rgb565,
-                DrmPixelFormat::Xrgb8888 => ColorDepthBits::Bpp24OrMore,
+        app.resize(
+            Size {
+                width: config.width as f32,
+                height: config.height as f32,
             },
-            reduced_motion: config.reduced_motion,
+            1.0,
+        );
+        app.configure(HostEnvPatch {
+            root_profile: Some(RootProfileAttrs {
+                tier: TierProfile::CpuKiosk,
+                shape: DisplayShape::Rectangular,
+                color_depth: match config.format {
+                    DrmPixelFormat::Rgb565 => ColorDepthBits::Bpp16Rgb565,
+                    DrmPixelFormat::Xrgb8888 => ColorDepthBits::Bpp24OrMore,
+                },
+                reduced_motion: config.reduced_motion,
+            }),
+            damage_mode: Some(DamageTrackingMode::BoundingRects {
+                split_area_ratio_x10: config.split_ratio_x10.min(u16::MAX as u64) as u16,
+                max_rects_per_commit: 8,
+            }),
+            ..HostEnvPatch::default()
         });
-        tree.set_damage_tracking_mode(DamageTrackingMode::BoundingRects {
-            split_area_ratio_x10: config.split_ratio_x10.min(u16::MAX as u64) as u16,
-            max_rects_per_commit: 8,
-        });
-        let _ = tree.sync_viewport_and_media(config.width as f32, config.height as f32);
         let renderer =
             TinySkiaRenderer::new(config.width, config.height, GpuResourceLimits::default());
-        let scene = PaintScene::new(config.width, config.height, Color::BLACK);
         let worker = FlushWorker::spawn(sink, config.format)?;
         let mut input = KioskInputRouter::default();
-        input.set_hangul_enabled(config.hangul_enabled, &mut tree);
+        input.set_hangul_enabled(config.hangul_enabled, &mut app);
         let timings = BootStageTimings {
             host_init_us: init_start.elapsed().as_micros() as u64,
             ..Default::default()
         };
         Ok(Self {
-            tree,
-            clock: FrameClock::new(),
+            app,
             renderer,
-            scene,
             worker,
             input,
             config,
             timings,
             first_frame_done: false,
+            elapsed_us: 0,
             last_render_instant: None,
         })
     }
@@ -142,24 +130,19 @@ impl KioskAppHost {
     /// commits, and hands off encoding/SPI transfer to [`FlushWorker`] without blocking UI work.
     pub fn render_and_submit(&mut self) -> KioskFrameReport {
         let now = Instant::now();
-        let dt_secs = self
+        let dt_us = self
             .last_render_instant
             .replace(now)
-            .map_or(0.0, |prev| (now - prev).as_secs_f32().clamp(0.0, 0.1));
-        let _ = poll_async_tasks();
-        self.clock.tick(dt_secs);
-        let _ = self.tree.tick_transitions(dt_secs);
+            .map_or(0, |prev| (now - prev).as_micros().min(100_000) as u64);
+        self.elapsed_us = self.elapsed_us.saturating_add(dt_us);
         let layout_t0 = Instant::now();
-        let (did_relayout, dirty_rects) = self.tree.build_paint_scene_into(
-            self.config.width,
-            self.config.height,
-            &mut self.scene,
-        );
+        let frame = self.app.frame(Timestamp::from_micros(self.elapsed_us));
         let layout_us = layout_t0.elapsed().as_micros() as u64;
-        if dirty_rects.is_empty() && self.first_frame_done {
+        let dirty_rects = &frame.damage.rects;
+        if !frame.damage.full_repaint && dirty_rects.is_empty() && self.first_frame_done {
             return KioskFrameReport {
                 flush_seq: 0,
-                did_relayout,
+                did_relayout: frame.did_relayout,
                 damage_rect_count: 0,
                 commit_count: 0,
                 stats: FrameRenderStats::default(),
@@ -167,17 +150,12 @@ impl KioskAppHost {
         }
 
         let full_fallback;
-        let effective_dirty: &[krui_style::DamageRect] =
-            if dirty_rects.is_empty() && !self.first_frame_done {
-                full_fallback = [krui_style::DamageRect::new(
-                    0,
-                    0,
-                    self.config.width,
-                    self.config.height,
-                )];
+        let effective_dirty: &[DamageRect] =
+            if frame.damage.full_repaint || (dirty_rects.is_empty() && !self.first_frame_done) {
+                full_fallback = [DamageRect::new(0, 0, self.config.width, self.config.height)];
                 &full_fallback
             } else {
-                &dirty_rects
+                dirty_rects
             };
         let plan = plan_dirtyfb_commits(
             effective_dirty,
@@ -188,7 +166,7 @@ impl KioskAppHost {
         let render_t0 = Instant::now();
         let stats = self
             .renderer
-            .render_scene_damaged(&self.scene, &plan.commits);
+            .render_scene_damaged(frame.scene, &plan.commits);
         let render_us = render_t0.elapsed().as_micros() as u64;
 
         let flush_seq = if let Some(rgba8) = self.renderer.framebuffer_rgba() {
@@ -205,7 +183,7 @@ impl KioskAppHost {
         }
         KioskFrameReport {
             flush_seq,
-            did_relayout,
+            did_relayout: frame.did_relayout,
             damage_rect_count: dirty_rects.len(),
             commit_count: plan.commits.len(),
             stats,
@@ -236,25 +214,31 @@ impl KioskAppHost {
         self.worker.last_error()
     }
 
-    /// Dispatches one `evdev` hardware input event into the managed `ViewTree`.
+    /// Dispatches one `evdev` hardware input event into the hosted [`HostedApp`].
     pub fn dispatch_evdev(
         &mut self,
         event: EvdevInputEvent,
         focusables: &[FocusableCandidate],
         current_focus: Option<NodeId>,
     ) -> bool {
-        self.input.dispatch(
-            &mut self.tree,
-            &mut self.clock,
-            event,
-            focusables,
-            current_focus,
-        )
+        self.input
+            .dispatch(&mut self.app, event, focusables, current_focus)
     }
 
-    /// Provides mutable access to the hosted [`ViewTree`].
-    pub fn tree_mut(&mut self) -> &mut ViewTree {
-        &mut self.tree
+    /// Returns the current accessibility semantics tree from the hosted app.
+    pub fn semantics(&mut self) -> AccessTree {
+        self.app.semantics()
+    }
+
+    /// Returns shared access to the hosted [`HostedApp`].
+    #[must_use]
+    pub const fn app(&self) -> &A {
+        &self.app
+    }
+
+    /// Returns mutable access to the hosted [`HostedApp`].
+    pub fn app_mut(&mut self) -> &mut A {
+        &mut self.app
     }
 
     /// Provides mutable access to [`KioskInputRouter`] (calibration / IME toggle).
@@ -263,6 +247,7 @@ impl KioskAppHost {
     }
 
     /// Returns measured cold-boot stage timings in microseconds.
+    #[must_use]
     pub fn boot_timings(&self) -> BootStageTimings {
         self.timings
     }
@@ -272,8 +257,11 @@ impl KioskAppHost {
 mod tests {
     use super::*;
     use crate::drm_sink::MockDrmSink;
+    use krui_core::{CoreApp, ElementAttrs, ElementRoleFlags, ViewTree};
     use krui_signals::Signal;
-    use krui_style::{CompiledStyle, Dimension, InsetEdges, LayoutStyle, PaintStyle, PositionMode};
+    use krui_style::{
+        Color, CompiledStyle, Dimension, InsetEdges, LayoutStyle, PaintStyle, PositionMode,
+    };
 
     fn abs_box(x: f32, y: f32, w: f32, h: f32, color: Color) -> CompiledStyle {
         CompiledStyle {
@@ -304,52 +292,102 @@ mod tests {
         let root = tree.create_compiled_node(
             None,
             "div",
-            krui_core::ElementAttrs::default(),
+            ElementAttrs::default(),
             abs_box(0.0, 0.0, 480.0, 320.0, Color::BLACK),
-            krui_core::ElementRoleFlags::NONE,
+            ElementRoleFlags::NONE,
         );
         let tl_node = tree.create_compiled_node(
             Some(root),
             "div",
-            krui_core::ElementAttrs::default(),
+            ElementAttrs::default(),
             abs_box(10.0, 10.0, 40.0, 20.0, Color::WHITE),
-            krui_core::ElementRoleFlags::NONE,
+            ElementRoleFlags::NONE,
         );
         let br_node = tree.create_compiled_node(
             Some(root),
             "div",
-            krui_core::ElementAttrs::default(),
+            ElementAttrs::default(),
             abs_box(420.0, 280.0, 40.0, 20.0, Color::WHITE),
-            krui_core::ElementRoleFlags::NONE,
+            ElementRoleFlags::NONE,
         );
         let sig_tl = Signal::new(1.0_f32);
         let sig_br = Signal::new(1.0_f32);
         tree.bind_paint_opacity(tl_node, sig_tl);
         tree.bind_paint_opacity(br_node, sig_br);
 
-        let mut host = KioskAppHost::new(tree, sink, KioskHostConfig::default()).unwrap();
+        let mut host =
+            KioskAppHost::new(CoreApp::from_tree(tree), sink, KioskHostConfig::default()).unwrap();
         let first = host.render_and_submit();
         assert_eq!(first.commit_count, 1);
         let _ = host.wait_flushed(first.flush_seq);
         assert_eq!(commits.lock().unwrap()[0].payload_bytes, 480 * 320 * 2);
 
-        // Idle frame emits 0 commits (0% SPI/CPU burn).
         let idle = host.render_and_submit();
         assert_eq!(idle.commit_count, 0);
 
-        // Small local change emits 1 small partial commit strictly below full screen size.
         sig_tl.set(0.5);
         let partial = host.render_and_submit();
         assert_eq!(partial.commit_count, 1);
         let _ = host.wait_flushed(partial.flush_seq);
         assert!(commits.lock().unwrap().last().unwrap().payload_bytes < 480 * 320 * 2);
 
-        // Distant changes split into 2 DIRTYFB commits instead of bloating to union bbox.
         sig_tl.set(0.8);
         sig_br.set(0.4);
         let split = host.render_and_submit();
         assert_eq!(split.commit_count, 2);
         let _ = host.wait_flushed(split.flush_seq);
         assert_eq!(commits.lock().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn kiosk_router_reads_live_password_kind_without_swallowing_or_leaking_hangul() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let sink = MockDrmSink::new();
+        let mut tree = ViewTree::new();
+        let root = tree.create_compiled_node(
+            None,
+            "div",
+            ElementAttrs::default(),
+            abs_box(0.0, 0.0, 480.0, 320.0, Color::BLACK),
+            ElementRoleFlags::NONE,
+        );
+        let pw = tree.create_compiled_node(
+            Some(root),
+            "input",
+            ElementAttrs::default(),
+            abs_box(10.0, 10.0, 200.0, 40.0, Color::WHITE),
+            ElementRoleFlags::INPUT.union(ElementRoleFlags::SECRET),
+        );
+        let text_inp = tree.create_compiled_node(
+            Some(root),
+            "input",
+            ElementAttrs::default(),
+            abs_box(10.0, 60.0, 200.0, 40.0, Color::WHITE),
+            ElementRoleFlags::INPUT,
+        );
+        let pw_val = Rc::new(RefCell::new(String::new()));
+        let text_val = Rc::new(RefCell::new(String::new()));
+        let pw_val_c = Rc::clone(&pw_val);
+        let text_val_c = Rc::clone(&text_val);
+        tree.set_on_input(pw, move |v| *pw_val_c.borrow_mut() = v);
+        tree.set_on_input(text_inp, move |v| *text_val_c.borrow_mut() = v);
+
+        let mut host =
+            KioskAppHost::new(CoreApp::from_tree(tree), sink, KioskHostConfig::default()).unwrap();
+        drop(
+            host.app_mut()
+                .input(krui_host_api::HostInputEvent::FocusNode(pw)),
+        );
+        assert!(host.dispatch_evdev(EvdevInputEvent::AsciiKey('r'), &[], None));
+        assert_eq!(pw_val.borrow().as_str(), "r");
+
+        drop(
+            host.app_mut()
+                .input(krui_host_api::HostInputEvent::FocusNode(text_inp)),
+        );
+        host.input.flush_hangul_to_app(&mut host.app);
+        assert_eq!(text_val.borrow().as_str(), "");
     }
 }

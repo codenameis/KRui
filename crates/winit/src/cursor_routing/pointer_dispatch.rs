@@ -3,10 +3,12 @@
 use super::{accumulate_wheel_delta, should_skip_redundant_cursor_move, wheel_delta_to_logical};
 use crate::frame_pacing::mouse_button_code;
 use crate::window_loop::{StandardWindowHost, WindowEventHooks};
+use krui_host_api::{HostInputEvent, HostedApp};
+use krui_ui_types::{Mods, PointerButton, TouchPhaseKind};
 use winit::dpi::PhysicalPosition;
 use winit::event::{MouseButton, MouseScrollDelta};
 
-impl<H: WindowEventHooks> StandardWindowHost<H> {
+impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
     pub(crate) fn queue_cursor_moved(&mut self, position: PhysicalPosition<f64>) {
         self.pending_cursor_pos = Some(position);
     }
@@ -52,16 +54,13 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             return;
         }
         let mapped = self.map_cursor_for_capture_state(hook_captured);
-        let rs = self.session.reactive_session.clone();
         if hook_captured {
             if is_same_logical_pos(prev_pos, self.cursor_pos) {
                 return;
             }
             let hook_changed = mapped.is_some_and(|(mx, my)| {
-                rs.enter(|| {
-                    self.hooks
-                        .on_pointer_moved(&mut self.session, mx, my, self.mods)
-                })
+                self.hooks
+                    .on_pointer_moved(&mut self.session, mx, my, self.mods)
             });
             if hook_changed {
                 if let Some(win) = &self.window {
@@ -75,20 +74,18 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             self.last_caret_activity = std::time::Instant::now();
         }
         let mods = self.mods;
-        let tree = &mut self.session.tree;
-        let (drag_changed, hover_changed) = rs.enter(|| {
-            let drag = is_down && mapped.is_some_and(|(mx, my)| tree.dispatch_pointer_drag(mx, my));
-            let hover = match mapped {
-                Some((mx, my)) => tree.dispatch_pointer_move_with_mods(mx, my, mods),
-                None => tree.dispatch_pointer_move_with_mods(-10_000.0, -10_000.0, mods),
-            };
-            (drag, hover)
-        });
+        let drag_changed = is_down
+            && mapped.is_some_and(|(mx, my)| {
+                self.dispatch_app_input(HostInputEvent::PointerDrag { x: mx, y: my, mods })
+                    .handled
+            });
+        let (hx, hy) = mapped.unwrap_or((-10_000.0, -10_000.0));
+        let hover_changed = self
+            .dispatch_app_input(HostInputEvent::PointerMove { x: hx, y: hy, mods })
+            .handled;
         let hook_changed = mapped.is_some_and(|(mx, my)| {
-            rs.enter(|| {
-                self.hooks
-                    .on_pointer_moved(&mut self.session, mx, my, self.mods)
-            })
+            self.hooks
+                .on_pointer_moved(&mut self.session, mx, my, self.mods)
         });
         self.sync_window_cursor_and_pointer_lock();
         if drag_changed || hover_changed || hook_changed {
@@ -103,11 +100,9 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         if self.pointer_lock.is_locked() {
             return;
         }
-        let tree = &mut self.session.tree;
         if self
-            .session
-            .reactive_session
-            .enter(|| tree.dispatch_pointer_leave())
+            .dispatch_app_input(HostInputEvent::PointerLeave)
+            .handled
         {
             if let Some(win) = &self.window {
                 win.request_redraw();
@@ -121,20 +116,24 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             return;
         }
         if let Some((mx, my)) = self.map_cursor_to_tree() {
-            let rs = self.session.reactive_session.clone();
-            if let Some(hook_effect) = rs.enter(|| {
+            if let Some(hook_effect) =
                 self.hooks
                     .on_mouse_wheel(&mut self.session, mx, my, dy, self.mods)
-            }) {
+            {
                 self.drain_async_tasks_after_input();
                 self.apply_hook_effect(Some(hook_effect));
                 return;
             }
             let mods = self.mods;
-            let tree = &mut self.session.tree;
-            let wheel_changed = rs.enter(|| tree.dispatch_wheel(mx, my, dx, dy, mods));
+            let outcome = self.dispatch_app_input(HostInputEvent::Wheel {
+                x: mx,
+                y: my,
+                dx,
+                dy,
+                mods,
+            });
             self.drain_async_tasks_after_input();
-            if wheel_changed {
+            if outcome.handled {
                 if let Some(win) = &self.window {
                     win.request_redraw();
                 }
@@ -144,15 +143,13 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
 
     fn try_route_button_to_hook(&mut self, code: u8, pressed: bool) -> (Option<(f32, f32)>, bool) {
         let bit = button_capture_bit(code);
-        let rs = self.session.reactive_session.clone();
         if pressed {
             let pos = self.map_cursor_to_tree();
             if let Some((mx, my)) = pos {
-                let eff = rs.enter(|| {
+                if let Some(hook_effect) =
                     self.hooks
                         .on_pointer_button(&mut self.session, (mx, my), code, true, self.mods)
-                });
-                if let Some(hook_effect) = eff {
+                {
                     self.hook_pointer_buttons |= bit;
                     self.apply_hook_effect(Some(hook_effect));
                     return (pos, true);
@@ -172,11 +169,10 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             .map_cursor_for_capture_or_hover()
             .or(Some(self.cursor_pos));
         if let Some((mx, my)) = release_pos {
-            let eff = rs.enter(|| {
+            if let Some(hook_effect) =
                 self.hooks
                     .on_pointer_button(&mut self.session, (mx, my), code, false, self.mods)
-            });
-            if let Some(hook_effect) = eff {
+            {
                 self.apply_hook_effect(Some(hook_effect));
                 return (release_pos, true);
             }
@@ -189,7 +185,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         let Some(code) = mouse_button_code(button) else {
             return;
         };
-        let Some(ptr_btn) = krui_core::PointerButton::from_code(code) else {
+        let Some(ptr_btn) = PointerButton::from_code(code) else {
             return;
         };
         if pressed {
@@ -209,17 +205,18 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             self.sync_window_cursor_and_pointer_lock();
             return;
         }
-        let timestamp_ms = self.epoch.elapsed().as_millis() as u64;
+        let now = self.now_ts();
         if let Some((mx, my)) = hook_pos {
-            let mods = self.mods;
-            let tree = &mut self.session.tree;
-            self.session.reactive_session.enter(|| {
-                let _ =
-                    tree.dispatch_pointer_button((mx, my), ptr_btn, pressed, mods, timestamp_ms);
-            });
+            drop(self.dispatch_app_input(HostInputEvent::PointerButton {
+                x: mx,
+                y: my,
+                button: ptr_btn,
+                pressed,
+                mods: self.mods,
+                now,
+            }));
             self.drain_async_tasks_after_input();
-            let rs = self.session.reactive_session.clone();
-            drop(rs.enter(|| self.hooks.on_tick(&mut self.session)));
+            drop(self.hooks.on_tick(&mut self.session));
             self.sync_window_cursor_and_pointer_lock();
             self.sync_and_redraw();
         }
@@ -228,48 +225,40 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     pub(crate) fn handle_left_mouse_pressed(&mut self) {
         self.is_left_mouse_down = true;
         self.last_caret_activity = std::time::Instant::now();
-        let timestamp_ms = self.epoch.elapsed().as_millis() as u64;
+        let now = self.now_ts();
         if let Some((mx, my)) = self.map_cursor_to_tree() {
-            let mods = self.mods;
-            let tree = &mut self.session.tree;
-            self.session.reactive_session.enter(|| {
-                let _ = tree.dispatch_pointer_button(
-                    (mx, my),
-                    krui_core::PointerButton::Primary,
-                    true,
-                    mods,
-                    timestamp_ms,
-                );
-            });
+            drop(self.dispatch_app_input(HostInputEvent::PointerButton {
+                x: mx,
+                y: my,
+                button: PointerButton::Primary,
+                pressed: true,
+                mods: self.mods,
+                now,
+            }));
             self.drain_async_tasks_after_input();
-            let rs = self.session.reactive_session.clone();
-            drop(rs.enter(|| self.hooks.on_tick(&mut self.session)));
+            drop(self.hooks.on_tick(&mut self.session));
             self.sync_and_redraw();
         }
     }
 
     pub(crate) fn handle_left_mouse_released(&mut self) {
         self.is_left_mouse_down = false;
-        let mods = self.mods;
         let released_at = self.map_cursor_for_capture_or_hover();
-        let timestamp_ms = self.epoch.elapsed().as_millis() as u64;
-        let tree = &mut self.session.tree;
-        self.session.reactive_session.enter(|| {
-            if let Some((mx, my)) = released_at {
-                let _ = tree.dispatch_pointer_button(
-                    (mx, my),
-                    krui_core::PointerButton::Primary,
-                    false,
-                    mods,
-                    timestamp_ms,
-                );
-            } else {
-                tree.end_pointer_drag();
-            }
-        });
+        let now = self.now_ts();
+        if let Some((mx, my)) = released_at {
+            drop(self.dispatch_app_input(HostInputEvent::PointerButton {
+                x: mx,
+                y: my,
+                button: PointerButton::Primary,
+                pressed: false,
+                mods: self.mods,
+                now,
+            }));
+        } else {
+            drop(self.dispatch_app_input(HostInputEvent::PointerUp { x: None, y: None }));
+        }
         self.drain_async_tasks_after_input();
-        let rs = self.session.reactive_session.clone();
-        drop(rs.enter(|| self.hooks.on_tick(&mut self.session)));
+        drop(self.hooks.on_tick(&mut self.session));
         self.sync_and_redraw();
     }
 
@@ -280,19 +269,14 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             self.last_caret_activity = std::time::Instant::now();
         } else {
             self.is_left_mouse_down = false;
-            self.mods = krui_core::Mods::default();
+            self.mods = Mods::default();
             if self.hook_pointer_buttons != 0 {
                 self.hook_pointer_buttons = 0;
-                let rs = self.session.reactive_session.clone();
-                drop(rs.enter(|| self.hooks.on_pointer_cancel(&mut self.session)));
+                drop(self.hooks.on_pointer_cancel(&mut self.session));
             }
-            let tree = &mut self.session.tree;
-            self.session
-                .reactive_session
-                .enter(|| tree.dispatch_window_focus_lost());
-            self.drain_async_tasks_after_input();
         }
-        let _ = self.session.tree.set_caret_visible(focused);
+        drop(self.dispatch_app_input(HostInputEvent::WindowFocusChanged(focused)));
+        self.drain_async_tasks_after_input();
         self.sync_window_cursor_and_pointer_lock();
         self.sync_and_redraw();
     }
@@ -308,11 +292,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         if !touch.location.x.is_finite() || !touch.location.y.is_finite() {
             return;
         }
-        let scale = if self.session.scale_factor.is_finite() && self.session.scale_factor > 0.0 {
-            self.session.scale_factor
-        } else {
-            1.0
-        };
+        let scale = crate::session::sanitize_scale_f64(self.session.scale_factor);
         let lx = (touch.location.x / scale) as f32;
         let ly = (touch.location.y / scale) as f32;
         if !lx.is_finite() || !ly.is_finite() {
@@ -322,17 +302,18 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             return;
         };
         let phase = crate::frame_pacing::touch_phase_from_winit(touch.phase);
-        if phase == krui_core::TouchPhaseKind::Started {
+        if phase == TouchPhaseKind::Started {
             self.last_caret_activity = now;
         }
-        let tree = &mut self.session.tree;
-        let clock = &mut self.session.clock;
-        self.session.reactive_session.enter(|| {
-            let _ = tree.dispatch_touch(clock, touch.id, phase, (mx, my), dt);
-        });
+        drop(self.dispatch_app_input(HostInputEvent::Touch {
+            id: touch.id,
+            phase,
+            x: mx,
+            y: my,
+            dt_secs: dt,
+        }));
         self.drain_async_tasks_after_input();
-        let rs = self.session.reactive_session.clone();
-        if rs.enter(|| self.hooks.on_tick(&mut self.session)).is_some() {
+        if self.hooks.on_tick(&mut self.session).is_some() {
             self.sync_and_redraw();
         } else {
             self.request_redraw_only();

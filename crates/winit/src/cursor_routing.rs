@@ -9,8 +9,8 @@ use pointer_dispatch::is_same_logical_pos;
 use crate::frame_pacing::apply_window_cursor;
 use crate::ime_adapter::sync_window_ime_cursor_area_cached_with_offset;
 use crate::window_loop::{StandardWindowHost, WindowEventHooks};
+use krui_host_api::{HostInputEvent, HostedApp};
 use std::time::Instant;
-use winit::dpi::PhysicalSize;
 use winit::event::MouseScrollDelta;
 use winit::window::CursorGrabMode;
 
@@ -51,7 +51,7 @@ pub(crate) fn should_skip_redundant_cursor_move(
     !pointer_captured && is_same_logical_pos(prev_pos, cur_pos)
 }
 
-impl<H: WindowEventHooks> StandardWindowHost<H> {
+impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
     fn current_ime_content_origin(&self) -> (f32, f32) {
         (0.0, 0.0)
     }
@@ -61,7 +61,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         if let Some(win) = &self.window {
             sync_window_ime_cursor_area_cached_with_offset(
                 win,
-                &self.session.tree,
+                &self.session.last_platform.ime,
                 &mut self.ime_cache,
                 offset,
             );
@@ -74,11 +74,8 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     }
 
     pub(crate) fn drain_async_tasks_after_input(&mut self) {
-        let rs = self.session.reactive_session.clone();
-        rs.enter(|| {
-            let _ = krui_signals::poll_async_tasks();
-            let _ = self.hooks.on_turn_flush(&mut self.session);
-        });
+        drop(self.poll_and_absorb(Instant::now()));
+        let _ = self.hooks.on_turn_flush(&mut self.session);
     }
 
     #[inline]
@@ -97,15 +94,8 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             {
                 self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::Idle;
             }
-            let logical =
-                PhysicalSize::new(width, height).to_logical::<u32>(self.session.scale_factor);
-            self.session.width = logical.width.max(1);
-            self.session.height = logical.height.max(1);
-            let (lw, lh) = (self.session.width as f32, self.session.height as f32);
-            let tree = &mut self.session.tree;
             self.session
-                .reactive_session
-                .enter(|| _ = tree.sync_viewport_and_media(lw, lh));
+                .set_physical_size(width, height, self.session.scale_factor);
             if let Some(presenter) = &mut self.presenter {
                 presenter.resize(width, height);
             }
@@ -113,7 +103,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     }
 
     pub(crate) fn update_caret_blink(&mut self, now: Instant) -> bool {
-        let is_input_focused = self.session.tree.focused_input_rect().is_some();
+        let is_input_focused = self.session.last_platform.focused_input_present;
         if !is_input_focused {
             return false;
         }
@@ -123,7 +113,10 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         } else {
             self.visibility.is_focused()
         };
-        if self.session.tree.set_caret_visible(blink_on) {
+        if self
+            .dispatch_app_input(HostInputEvent::SetCaretVisible(blink_on))
+            .handled
+        {
             if let Some(win) = &self.window {
                 win.request_redraw();
             }
@@ -142,9 +135,10 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
             self.request_redraw_only();
         }
     }
+
     pub(crate) fn sync_window_cursor_and_pointer_lock(&mut self) {
         let want_lock =
-            self.visibility.is_focused() && self.session.tree.pointer_lock_node().is_some();
+            self.visibility.is_focused() && self.session.last_platform.pointer_state.is_locked();
         if self.pointer_lock == crate::window_loop::host::PointerLockState::PendingUngrab
             && !want_lock
             && self.visibility.is_focused()
@@ -179,10 +173,9 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
                 }
             }
         }
-        self.session.tree.flush_pending_restyle_if_dirty();
-        let next_cursor = self.session.tree.hovered_cursor_kind();
-        if !self.pointer_lock.is_locked() && next_cursor != self.current_cursor_kind {
-            self.current_cursor_kind = next_cursor;
+        let next_cursor = self.session.last_platform.cursor;
+        if !self.pointer_lock.is_locked() && next_cursor != self.current_cursor_style {
+            self.current_cursor_style = next_cursor;
             if let Some(win) = &self.window {
                 apply_window_cursor(win, next_cursor, false);
             }
@@ -197,18 +190,18 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
         if !fx.is_finite() || !fy.is_finite() {
             return;
         }
-        let mods = self.mods;
-        let tree = &mut self.session.tree;
-        if self
-            .session
-            .reactive_session
-            .enter(|| tree.dispatch_relative_pointer_motion(fx, fy, mods))
-        {
+        let outcome = self.dispatch_app_input(HostInputEvent::RelativePointerMotion {
+            dx: fx,
+            dy: fy,
+            mods: self.mods,
+        });
+        if outcome.needs_frame {
             if let Some(win) = &self.window {
                 win.request_redraw();
             }
         }
     }
+
     pub(crate) fn map_logical_point_to_tree(&self, x: f32, y: f32) -> Option<(f32, f32)> {
         Some((x, y))
     }
@@ -223,7 +216,7 @@ impl<H: WindowEventHooks> StandardWindowHost<H> {
     }
 
     pub(crate) fn map_cursor_for_capture_state(&self, hook_captured: bool) -> Option<(f32, f32)> {
-        if hook_captured || self.session.tree.captured_pointer_node().is_some() {
+        if hook_captured || self.session.last_platform.pointer_state.is_captured() {
             return Some(self.cursor_pos);
         }
         self.map_cursor_to_tree()
@@ -242,14 +235,18 @@ mod tests {
     };
     use crate::frame_pacing::WindowEventHooks;
     use crate::session::EngineSession;
-    use krui_core::RenderBackendPreference;
+    use krui_core::CoreApp;
+    use krui_scene::RenderBackendPreference;
     use krui_signals::{ReactiveSession, Signal};
     use winit::event::MouseScrollDelta;
 
     struct CancelHook(bool, Signal<i32>);
 
-    impl WindowEventHooks for CancelHook {
-        fn on_pointer_cancel(&mut self, _session: &mut EngineSession) -> Option<Option<String>> {
+    impl WindowEventHooks<CoreApp> for CancelHook {
+        fn on_pointer_cancel(
+            &mut self,
+            _session: &mut EngineSession<CoreApp>,
+        ) -> Option<Option<String>> {
             self.0 = true;
             self.1.set(42);
             Some(None)
@@ -271,16 +268,17 @@ mod tests {
 
     #[test]
     fn hook_cancel_and_reactive_session_enter_update_session_signal() {
+        let core = CoreApp::new_isolated();
+        let rs = core.reactive_session().clone();
         let mut session =
-            EngineSession::new_isolated(320, 240, RenderBackendPreference::ForceTinySkia);
-        let sig = session.reactive_session.enter(|| Signal::new(1));
+            EngineSession::new(core, 320, 240, RenderBackendPreference::ForceTinySkia);
+        let sig = rs.enter(|| Signal::new(1));
         let outer = ReactiveSession::new();
-        let rs = session.reactive_session.clone();
         let mut hook = CancelHook(false, sig);
         let res = outer.enter(|| rs.enter(|| hook.on_pointer_cancel(&mut session)));
         assert_eq!(res, Some(None));
         assert!(hook.0);
-        assert_eq!(session.reactive_session.enter(|| sig.get()), 42);
+        assert_eq!(rs.enter(|| sig.get()), 42);
     }
 
     #[test]

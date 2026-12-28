@@ -2,22 +2,24 @@
 
 use super::WinitWakeHandle;
 use crate::session::EngineSession;
-use krui_core::{HoveredCursorKind, KeyInfo, Mods};
+use krui_host_api::HostedApp;
+use krui_style::CursorStyle;
+use krui_ui_types::{KeyInfo, Mods, PointerButton};
 use winit::event::{KeyEvent, Modifiers, MouseButton};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
 
 /// Optional application hooks for customizing window keyboard shortcuts, navigation, and window titles.
-pub trait WindowEventHooks {
+pub trait WindowEventHooks<A: HostedApp> {
     /// Invoked on event loop ticks; returning `Some(...)` triggers optional preview path reload + redraw.
-    fn on_tick(&mut self, _session: &mut EngineSession) -> Option<Option<String>> {
+    fn on_tick(&mut self, _session: &mut EngineSession<A>) -> Option<Option<String>> {
         None
     }
 
     /// Invoked before standard key routing; returning `Some(...)` consumes the key event.
     fn on_key_down(
         &mut self,
-        _session: &mut EngineSession,
+        _session: &mut EngineSession<A>,
         _key_info: &KeyInfo,
         _mods: Mods,
     ) -> Option<Option<String>> {
@@ -28,7 +30,7 @@ pub trait WindowEventHooks {
     /// `button`: `0` = left, `1` = middle, `2` = right. Returning `Some(...)` consumes the event.
     fn on_pointer_button(
         &mut self,
-        _session: &mut EngineSession,
+        _session: &mut EngineSession<A>,
         _pos: (f32, f32),
         _button: u8,
         _pressed: bool,
@@ -38,14 +40,14 @@ pub trait WindowEventHooks {
     }
 
     /// Invoked when an active hook-captured pointer interaction is cancelled.
-    fn on_pointer_cancel(&mut self, _session: &mut EngineSession) -> Option<Option<String>> {
+    fn on_pointer_cancel(&mut self, _session: &mut EngineSession<A>) -> Option<Option<String>> {
         None
     }
 
     /// Invoked after pointer movement has been routed through the view tree.
     fn on_pointer_moved(
         &mut self,
-        _session: &mut EngineSession,
+        _session: &mut EngineSession<A>,
         _x: f32,
         _y: f32,
         _mods: Mods,
@@ -56,7 +58,7 @@ pub trait WindowEventHooks {
     /// Invoked before standard scroll routing; returning `Some(...)` consumes the wheel event.
     fn on_mouse_wheel(
         &mut self,
-        _session: &mut EngineSession,
+        _session: &mut EngineSession<A>,
         _x: f32,
         _y: f32,
         _dy: f32,
@@ -66,20 +68,20 @@ pub trait WindowEventHooks {
     }
 
     /// Invoked on each frame right before scene presentation.
-    fn on_before_present(&mut self, _session: &mut EngineSession, _dt_secs: f32) {}
+    fn on_before_present(&mut self, _session: &mut EngineSession<A>, _dt_secs: f32) {}
 
     /// Returns `true` when external host animations require continuous 120Hz frame pacing.
-    fn has_active_animations(&self, _session: &EngineSession) -> bool {
+    fn has_active_animations(&self, _session: &EngineSession<A>) -> bool {
         false
     }
 
     /// Invoked at the start of every redraw with real frame delta `dt_secs`.
-    fn on_frame(&mut self, _session: &mut EngineSession, _dt_secs: f32) {}
+    fn on_frame(&mut self, _session: &mut EngineSession<A>, _dt_secs: f32) {}
 
     /// Invoked after rendering each frame; returning `Some(title)` updates the native window title.
     fn on_after_frame(
         &mut self,
-        _session: &EngineSession,
+        _session: &EngineSession<A>,
         _frame_us: u128,
         _reload_count: u64,
     ) -> Option<String> {
@@ -89,14 +91,17 @@ pub trait WindowEventHooks {
     /// Invoked when the system tray icon is clicked or a native tray menu item is activated.
     fn on_tray_event(
         &mut self,
-        _session: &mut EngineSession,
+        _session: &mut EngineSession<A>,
         _event: &crate::tray::TrayEvent,
     ) -> crate::tray::WindowCommand {
         crate::tray::WindowCommand::None
     }
 
     /// Polled on event-loop turns to execute UI-initiated window or tray commands.
-    fn take_window_command(&mut self, _session: &mut EngineSession) -> crate::tray::WindowCommand {
+    fn take_window_command(
+        &mut self,
+        _session: &mut EngineSession<A>,
+    ) -> crate::tray::WindowCommand {
         crate::tray::WindowCommand::None
     }
 
@@ -104,13 +109,14 @@ pub trait WindowEventHooks {
     fn on_wake_handle_ready(&mut self, _handle: WinitWakeHandle) {}
 
     /// Runs one frontend turn flush (completed jobs, emit drain, retained-tree prop/binding patch).
-    fn on_turn_flush(&mut self, _session: &mut EngineSession) -> bool {
+    fn on_turn_flush(&mut self, _session: &mut EngineSession<A>) -> bool {
         false
     }
 }
 
 pub(crate) struct NoopWindowHooks;
-impl WindowEventHooks for NoopWindowHooks {}
+impl<A: HostedApp> WindowEventHooks<A> for NoopWindowHooks {}
+impl<A: HostedApp> WindowEventHooks<A> for () {}
 
 pub(crate) fn mouse_button_code(button: MouseButton) -> Option<u8> {
     match button {
@@ -123,8 +129,8 @@ pub(crate) fn mouse_button_code(button: MouseButton) -> Option<u8> {
     }
 }
 
-pub(crate) fn pointer_button_from_winit(button: MouseButton) -> Option<krui_core::PointerButton> {
-    mouse_button_code(button).and_then(krui_core::PointerButton::from_code)
+pub(crate) fn pointer_button_from_winit(button: MouseButton) -> Option<PointerButton> {
+    mouse_button_code(button).and_then(PointerButton::from_code)
 }
 
 /// Converts a `winit::keyboard::Key` and optional text slice into a platform-agnostic [`KeyInfo`].
@@ -169,45 +175,45 @@ pub fn key_info_from_winit(event: &KeyEvent) -> KeyInfo {
     key_info_from_logical_key(&event.logical_key, event.text.as_deref())
 }
 
-pub(crate) fn cursor_icon_from_kind(kind: HoveredCursorKind) -> Option<CursorIcon> {
-    Some(match kind {
-        HoveredCursorKind::None => return None,
-        HoveredCursorKind::Default => CursorIcon::Default,
-        HoveredCursorKind::Pointer => CursorIcon::Pointer,
-        HoveredCursorKind::Text => CursorIcon::Text,
-        HoveredCursorKind::Crosshair => CursorIcon::Crosshair,
-        HoveredCursorKind::Move => CursorIcon::Move,
-        HoveredCursorKind::Grab => CursorIcon::Grab,
-        HoveredCursorKind::Grabbing => CursorIcon::Grabbing,
-        HoveredCursorKind::EwResize => CursorIcon::EwResize,
-        HoveredCursorKind::NsResize => CursorIcon::NsResize,
-        HoveredCursorKind::NeswResize => CursorIcon::NeswResize,
-        HoveredCursorKind::NwseResize => CursorIcon::NwseResize,
-        HoveredCursorKind::ColResize => CursorIcon::ColResize,
-        HoveredCursorKind::RowResize => CursorIcon::RowResize,
-        HoveredCursorKind::NotAllowed => CursorIcon::NotAllowed,
-        HoveredCursorKind::Wait => CursorIcon::Wait,
-        HoveredCursorKind::Progress => CursorIcon::Progress,
-        HoveredCursorKind::ZoomIn => CursorIcon::ZoomIn,
-        HoveredCursorKind::ZoomOut => CursorIcon::ZoomOut,
-        HoveredCursorKind::Help => CursorIcon::Help,
-        HoveredCursorKind::Copy => CursorIcon::Copy,
-        HoveredCursorKind::Alias => CursorIcon::Alias,
-        HoveredCursorKind::Cell => CursorIcon::Cell,
-        HoveredCursorKind::AllScroll => CursorIcon::AllScroll,
+pub(crate) fn cursor_icon_from_style(style: CursorStyle) -> Option<CursorIcon> {
+    Some(match style {
+        CursorStyle::None => return None,
+        CursorStyle::Auto | CursorStyle::Default => CursorIcon::Default,
+        CursorStyle::Pointer => CursorIcon::Pointer,
+        CursorStyle::Text => CursorIcon::Text,
+        CursorStyle::Crosshair => CursorIcon::Crosshair,
+        CursorStyle::Move => CursorIcon::Move,
+        CursorStyle::Grab => CursorIcon::Grab,
+        CursorStyle::Grabbing => CursorIcon::Grabbing,
+        CursorStyle::EwResize => CursorIcon::EwResize,
+        CursorStyle::NsResize => CursorIcon::NsResize,
+        CursorStyle::NeswResize => CursorIcon::NeswResize,
+        CursorStyle::NwseResize => CursorIcon::NwseResize,
+        CursorStyle::ColResize => CursorIcon::ColResize,
+        CursorStyle::RowResize => CursorIcon::RowResize,
+        CursorStyle::NotAllowed => CursorIcon::NotAllowed,
+        CursorStyle::Wait => CursorIcon::Wait,
+        CursorStyle::Progress => CursorIcon::Progress,
+        CursorStyle::ZoomIn => CursorIcon::ZoomIn,
+        CursorStyle::ZoomOut => CursorIcon::ZoomOut,
+        CursorStyle::Help => CursorIcon::Help,
+        CursorStyle::Copy => CursorIcon::Copy,
+        CursorStyle::Alias => CursorIcon::Alias,
+        CursorStyle::Cell => CursorIcon::Cell,
+        CursorStyle::AllScroll => CursorIcon::AllScroll,
     })
 }
 
 pub(crate) fn apply_window_cursor(
     win: &winit::window::Window,
-    kind: HoveredCursorKind,
+    style: CursorStyle,
     pointer_locked: bool,
 ) {
     if pointer_locked {
         win.set_cursor_visible(false);
         return;
     }
-    match cursor_icon_from_kind(kind) {
+    match cursor_icon_from_style(style) {
         Some(icon) => {
             win.set_cursor(icon);
             win.set_cursor_visible(true);

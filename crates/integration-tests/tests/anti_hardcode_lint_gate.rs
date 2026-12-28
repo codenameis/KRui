@@ -387,6 +387,7 @@ fn tier_a_runtime_crates_forbid_hardcoded_theme_or_test_sniffing_branches() {
         "crates/ui-types/src",
         "crates/assets/src",
         "crates/scene/src",
+        "crates/host-api/src",
         "crates/native/src",
         "crates/charts/src",
         "crates/ui-macros/src",

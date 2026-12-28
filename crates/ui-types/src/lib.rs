@@ -30,7 +30,9 @@ pub mod for_reconcile;
 mod gestures;
 mod hangul_automaton;
 mod image_source;
+mod ime;
 mod input_primitives;
+mod input_routing;
 mod media;
 mod svg_codec;
 #[cfg(feature = "svg-runtime")]
@@ -42,6 +44,7 @@ mod svg_runtime_path;
 #[cfg(feature = "svg-runtime")]
 mod svg_runtime_xml;
 mod task_spawner;
+mod widget_snapshot;
 
 pub use asset_loader::{
     decode_svg_data_uri, is_data_uri, is_remote_url, AssetLoader, MAX_SVG_ASSET_BYTES,
@@ -75,6 +78,15 @@ pub use gestures::{
 };
 pub use hangul_automaton::{Hangul2BulsikAutomaton, HangulStep};
 pub use image_source::{DecodedImage, ExternalTextureId, ImageId, ImageSource};
+pub use ime::{
+    clamp_to_char_boundary_floor, composing_cursor_bytes, compute_utf8_delete_surrounding,
+    resolve_relative_utf16_cursor, utf16_to_utf8_offset, utf16_to_utf8_range, utf8_to_utf16_offset,
+    utf8_to_utf16_range, EditingState, EditorActionKind, ImeEvent, TextInputHost,
+};
+pub use input_routing::{
+    next_spatial_focus, CalibrationPair, FocusState, FocusableCandidate, ImeFocusMode, KeyAction,
+    KeyInfo, SpatialNavDirection, TouchCalibrationMatrix, TouchPhaseKind, ViewportInsets,
+};
 pub use krui_signals::{
     AsyncCommand, AsyncQuery, AsyncStatus, AsyncSubscription, AsyncWatch, ReadSignal, UiWaker,
 };
@@ -92,3 +104,7 @@ pub use svg_runtime_parse::parse_svg_markup_to_template;
 #[cfg(feature = "svg-runtime")]
 pub use svg_runtime_path::parse_svg_path_data;
 pub use task_spawner::{AbortToken, TaskSpawner, Timestamp};
+pub use widget_snapshot::{
+    WidgetActionBinding, WidgetHotspot, WidgetRenderConfig, WidgetSizeClass, WidgetSnapshot,
+    MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE,
+};

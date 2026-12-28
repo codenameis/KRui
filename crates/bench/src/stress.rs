@@ -3,7 +3,7 @@
 mod workloads;
 
 use krui::{
-    reset_reactive_runtime, ActiveBackendKind, EngineSession, RenderBackendPreference,
+    reset_reactive_runtime, ActiveBackendKind, CoreApp, EngineSession, RenderBackendPreference,
     SceneBuildPerfStats,
 };
 
@@ -37,9 +37,9 @@ fn env_u64(name: &str, default: u64) -> u64 {
         .unwrap_or(default)
 }
 
-fn new_wgpu_session(w: u32, h: u32) -> Option<EngineSession> {
+fn new_wgpu_session(w: u32, h: u32) -> Option<EngineSession<CoreApp>> {
     reset_reactive_runtime();
-    let session = EngineSession::new(w, h, RenderBackendPreference::ForceWgpu);
+    let session = EngineSession::new(CoreApp::new(), w, h, RenderBackendPreference::ForceWgpu);
     if session.renderer.backend_kind() != ActiveBackendKind::Wgpu {
         return None;
     }
@@ -103,8 +103,8 @@ fn bench_sparse_2500(warmup: usize, measured: usize, inject_slow_us: u64) -> Opt
     }
     let baseline = session.step_frame_with_gpu_wait(STRESS_DT);
     let relayout_before = baseline.total_relayout_passes;
-    let warm_culled = session.tree.perf_scene_stats().culled_subtrees;
-    session.tree.reset_perf_scene_stats();
+    let warm_culled = session.app().tree().perf_scene_stats().culled_subtrees;
+    session.app_mut().tree_mut().reset_perf_scene_stats();
     let mut samples = Vec::with_capacity(measured);
     let mut relayout_after = relayout_before;
     let mut hover_relayouts = 0_u64;
@@ -122,7 +122,7 @@ fn bench_sparse_2500(warmup: usize, measured: usize, inject_slow_us: u64) -> Opt
         }
         samples.push(t.total_frame_us.saturating_add(inject_slow_us));
     }
-    let stats = session.tree.perf_scene_stats();
+    let stats = session.app().tree().perf_scene_stats();
     let mut res = summarize_samples(
         "sparse_2500_interaction",
         samples,
@@ -148,7 +148,7 @@ fn bench_virtual_list(warmup: usize, measured: usize, inject_slow_us: u64) -> Op
     let relayout_before = session
         .step_frame_with_gpu_wait(STRESS_DT)
         .total_relayout_passes;
-    session.tree.reset_perf_scene_stats();
+    session.app_mut().tree_mut().reset_perf_scene_stats();
     let mut samples = Vec::with_capacity(measured);
     let mut relayout_after = relayout_before;
     for _ in 0..measured {
@@ -157,7 +157,7 @@ fn bench_virtual_list(warmup: usize, measured: usize, inject_slow_us: u64) -> Op
         relayout_after = t.total_relayout_passes;
         samples.push(t.total_frame_us.saturating_add(inject_slow_us));
     }
-    let stats = session.tree.perf_scene_stats();
+    let stats = session.app().tree().perf_scene_stats();
     Some(summarize_samples(
         "virtual_list_10k_scroll",
         samples,
@@ -182,7 +182,7 @@ fn bench_resize_2500(warmup: usize, inject_slow_us: u64) -> Option<StressResult>
     let relayout_before = session
         .step_frame_with_gpu_wait(STRESS_DT)
         .total_relayout_passes;
-    session.tree.reset_perf_scene_stats();
+    session.app_mut().tree_mut().reset_perf_scene_stats();
     let steps = env_u64("KRUI_BENCH_RESIZE_STEPS", RESIZE_SWEEP_WIDTHS as u64) as usize;
     let mut samples = Vec::with_capacity(steps.max(1));
     let mut relayout_after = relayout_before;
@@ -193,7 +193,7 @@ fn bench_resize_2500(warmup: usize, inject_slow_us: u64) -> Option<StressResult>
         relayout_after = t.total_relayout_passes;
         samples.push(t.total_frame_us.saturating_add(inject_slow_us));
     }
-    let stats = session.tree.perf_scene_stats();
+    let stats = session.app().tree().perf_scene_stats();
     Some(summarize_samples(
         "resize_2500_drag",
         samples,
@@ -217,7 +217,7 @@ fn bench_excel_grid(warmup: usize, measured: usize, inject_slow_us: u64) -> Opti
     let relayout_before = session
         .step_frame_with_gpu_wait(STRESS_DT)
         .total_relayout_passes;
-    session.tree.reset_perf_scene_stats();
+    session.app_mut().tree_mut().reset_perf_scene_stats();
     let mut samples = Vec::with_capacity(measured);
     let mut relayout_after = relayout_before;
     for i in 0..measured {
@@ -226,7 +226,7 @@ fn bench_excel_grid(warmup: usize, measured: usize, inject_slow_us: u64) -> Opti
         relayout_after = t.total_relayout_passes;
         samples.push(t.total_frame_us.saturating_add(inject_slow_us));
     }
-    let stats = session.tree.perf_scene_stats();
+    let stats = session.app().tree().perf_scene_stats();
     Some(summarize_samples(
         "excel_grid_1000x20",
         samples,

@@ -1,6 +1,5 @@
 //! Dedicated safe owner thread storing `!Send` [`AndroidSession`] and [`AndroidWidgetHost`]
-//! handle tables so JNI calls from arbitrary Android threads (UI/Render/Binder/Input) never
-//! silently drop, deadlock, or permanently break handle storage. Zero `unsafe`.
+//! handle tables (zero `unsafe`).
 
 use crate::session::AndroidSession;
 use crate::widget_host::AndroidWidgetHost;
@@ -170,11 +169,7 @@ pub fn register_session_with(factory: impl FnOnce() -> AndroidSession + Send + '
         |tables, sid, session| {
             tables.sessions.insert(sid, session);
         },
-        |session| {
-            let reactive = session.reactive_session.clone();
-            drop(session);
-            reactive.reset();
-        },
+        drop,
     )
 }
 
@@ -195,16 +190,7 @@ pub fn destroy_registered_session(session_id: i64) -> bool {
     if session_id <= 0 {
         return false;
     }
-    exec_on_owner(move |tables| {
-        let Some(session) = tables.sessions.remove(&session_id) else {
-            return false;
-        };
-        let reactive = session.reactive_session.clone();
-        drop(session);
-        reactive.reset();
-        true
-    })
-    .unwrap_or(false)
+    exec_on_owner(move |tables| tables.sessions.remove(&session_id).is_some()).unwrap_or(false)
 }
 
 /// Safely executes `f` against a registered [`AndroidSession`] on the shared owner thread,
@@ -243,15 +229,11 @@ pub fn register_widget_host_with(
         |tables, wid, host| {
             tables.widgets.insert(wid, host);
         },
-        |host| {
-            let reactive = host.reactive_session.clone();
-            drop(host);
-            reactive.reset();
-        },
+        drop,
     )
 }
 
-/// Creates and registers a default counter widget host, returning its positive opaque ID.
+/// Creates and registers a widget host using the registered [`AndroidWidgetFactory`], returning its ID.
 pub fn create_registered_widget_host(
     width_px: i32,
     height_px: i32,
@@ -260,9 +242,7 @@ pub fn create_registered_widget_host(
 ) -> i64 {
     let w = width_px.max(1) as u32;
     let h = height_px.max(1) as u32;
-    register_widget_host_with(move || {
-        AndroidWidgetHost::new_default_widget(w, h, scale_factor, dark_mode)
-    })
+    register_widget_host_with(move || AndroidWidgetHost::new(w, h, scale_factor, dark_mode))
 }
 
 /// Removes and drops a registered widget host, returning `true` if the ID existed.
@@ -270,16 +250,7 @@ pub fn destroy_registered_widget_host(widget_id: i64) -> bool {
     if widget_id <= 0 {
         return false;
     }
-    exec_on_owner(move |tables| {
-        let Some(host) = tables.widgets.remove(&widget_id) else {
-            return false;
-        };
-        let reactive = host.reactive_session.clone();
-        drop(host);
-        reactive.reset();
-        true
-    })
-    .unwrap_or(false)
+    exec_on_owner(move |tables| tables.widgets.remove(&widget_id).is_some()).unwrap_or(false)
 }
 
 /// Safely executes `f` against a registered [`AndroidWidgetHost`] on the shared owner thread,

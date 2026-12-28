@@ -2,16 +2,18 @@
 
 use super::MultiWindowRunner;
 use crate::frame_pacing::{
-    absorb_deferred_redraw, active_monitor_interval, compute_paced_idle_control_flow,
-    key_info_from_winit, map_winit_theme, merge_deadline_control_flow, merge_resize_control_flow,
-    mods_from_winit, pointer_button_from_winit, AnimationActivity, CaretBlinkState,
-    IdlePacingInput, CARET_BLINK_IDLE_TIMEOUT,
+    active_monitor_interval, compute_paced_idle_control_flow, key_info_from_winit, map_winit_theme,
+    merge_deadline_control_flow, merge_resize_control_flow, mods_from_winit,
+    pointer_button_from_winit, AnimationActivity, CaretBlinkState, IdlePacingInput,
+    CARET_BLINK_IDLE_TIMEOUT,
 };
 use crate::ime_adapter::ime_event_from_winit;
-use crate::multi_window::ManagedWindow;
+use crate::multi_window::{A11ySyncState, ManagedWindow};
 use crate::softbuffer_presenter::DesktopWindowPresenter;
-use krui_core::Mods;
+use krui_a11y::A11yActionRequest;
+use krui_host_api::{HostEnvPatch, HostImeCommand, HostInputEvent, NextFrame};
 use krui_style::FramePacingMode;
+use krui_ui_types::{Mods, Timestamp};
 use std::time::Instant;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ControlFlow;
@@ -22,16 +24,16 @@ pub(super) fn handle_accesskit_event(runner: &mut MultiWindowRunner, ak: accessk
     };
     match ak.window_event {
         accesskit_winit::WindowEvent::InitialTreeRequested => {
-            let tree = &mut mw.session.tree;
             mw.a11y_adapter
-                .update_if_active(|| tree.build_a11y_tree_update());
+                .update_if_active(|| mw.session.app_mut().semantics().into_accesskit_update());
+            mw.a11y_state = A11ySyncState::Ready;
         }
         accesskit_winit::WindowEvent::ActionRequested(req) => {
-            let handled = mw
-                .session
-                .reactive_session
-                .enter(|| mw.session.tree.dispatch_a11y_action(req));
-            if handled {
+            let Some(neutral) = A11yActionRequest::from_accesskit(&req) else {
+                return;
+            };
+            let outcome = mw.dispatch_input(HostInputEvent::A11yAction(neutral));
+            if outcome.handled {
                 mw.sync_and_redraw();
             }
         }
@@ -55,11 +57,14 @@ pub(super) fn dispatch_managed_window_event(mw: &mut ManagedWindow, event: Windo
             mw.monitor_interval = active_monitor_interval(Some(&mw.window));
         }
         WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-            mw.session.set_scale_factor(scale_factor);
             mw.monitor_interval = active_monitor_interval(Some(&mw.window));
             mw.ime_cache.invalidate_cursor_area();
             let phys = mw.window.inner_size();
-            mw.apply_resize(phys.width, phys.height);
+            mw.session
+                .set_physical_size(phys.width, phys.height, scale_factor);
+            if let Some(presenter) = &mut mw.presenter {
+                presenter.resize(phys.width, phys.height);
+            }
             mw.resize_coalescer.mark_flushed(Instant::now());
             mw.sync_and_redraw();
         }
@@ -71,12 +76,8 @@ pub(super) fn dispatch_managed_window_event(mw: &mut ManagedWindow, event: Windo
             }
         }
         WindowEvent::CursorLeft { .. } => {
-            let tree = &mut mw.session.tree;
-            let dirty = mw
-                .session
-                .reactive_session
-                .enter(|| tree.dispatch_pointer_leave());
-            mw.sync_cursor_kind();
+            let dirty = mw.dispatch_input(HostInputEvent::PointerLeave).handled;
+            mw.sync_cursor_style();
             if dirty {
                 mw.window.request_redraw();
             }
@@ -89,29 +90,28 @@ pub(super) fn dispatch_managed_window_event(mw: &mut ManagedWindow, event: Windo
         WindowEvent::Focused(focused) => handle_managed_focus(mw, focused),
         WindowEvent::Ime(ime) => {
             mw.last_caret_activity = Instant::now();
-            let tree = &mut mw.session.tree;
-            mw.session.reactive_session.enter(|| {
-                let _ = tree.dispatch_ime_event(ime_event_from_winit(ime));
-                let _ = krui_signals::poll_async_tasks();
-            });
+            drop(mw.dispatch_input(HostInputEvent::Ime(HostImeCommand::Event(
+                ime_event_from_winit(ime),
+            ))));
+            drop(mw.poll_and_absorb(Instant::now()));
             mw.sync_and_redraw();
         }
         WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
             mw.last_caret_activity = Instant::now();
-            let _ = mw
-                .session
-                .handle_key_down(&key_info_from_winit(&event), mw.mods, event.repeat);
-            mw.session
-                .reactive_session
-                .enter(|| _ = krui_signals::poll_async_tasks());
+            drop(mw.dispatch_input(HostInputEvent::Key {
+                info: key_info_from_winit(&event),
+                mods: mw.mods,
+                repeat: event.repeat,
+            }));
+            drop(mw.poll_and_absorb(Instant::now()));
             mw.sync_and_redraw();
         }
         WindowEvent::ThemeChanged(theme) => {
             let scheme = map_winit_theme(theme);
-            let tree = &mut mw.session.tree;
-            mw.session
-                .reactive_session
-                .enter(|| tree.set_system_color_scheme(scheme));
+            mw.session.app_mut().configure(HostEnvPatch {
+                color_scheme: Some(scheme),
+                ..HostEnvPatch::default()
+            });
             mw.sync_and_redraw();
         }
         WindowEvent::RedrawRequested => mw.handle_redraw(),
@@ -126,13 +126,16 @@ fn handle_managed_wheel(mw: &mut ManagedWindow, delta: MouseScrollDelta) {
         return;
     };
     let (cx, cy) = mw.cursor_pos;
-    let mods = mw.mods;
-    let tree = &mut mw.session.tree;
     let dirty = mw
-        .session
-        .reactive_session
-        .enter(|| tree.dispatch_wheel(cx, cy, dx, dy, mods));
-    mw.sync_cursor_kind();
+        .dispatch_input(HostInputEvent::Wheel {
+            x: cx,
+            y: cy,
+            dx,
+            dy,
+            mods: mw.mods,
+        })
+        .handled;
+    mw.sync_cursor_style();
     if dirty {
         mw.window.request_redraw();
     }
@@ -143,18 +146,21 @@ fn handle_managed_mouse_button(mw: &mut ManagedWindow, button: MouseButton, pres
         return;
     };
     let (cx, cy) = mw.cursor_pos;
-    let mods = mw.mods;
-    let ms = mw.epoch.elapsed().as_millis() as u64;
+    let now = Timestamp::from_micros(mw.epoch.elapsed().as_micros() as u64);
     if button == MouseButton::Left {
         mw.is_left_mouse_down = pressed;
     }
     if pressed {
         mw.last_caret_activity = Instant::now();
     }
-    let tree = &mut mw.session.tree;
-    mw.session
-        .reactive_session
-        .enter(|| _ = tree.dispatch_pointer_button((cx, cy), ptr_btn, pressed, mods, ms));
+    drop(mw.dispatch_input(HostInputEvent::PointerButton {
+        x: cx,
+        y: cy,
+        button: ptr_btn,
+        pressed,
+        mods: mw.mods,
+        now,
+    }));
     mw.sync_and_redraw();
 }
 
@@ -165,12 +171,8 @@ fn handle_managed_focus(mw: &mut ManagedWindow, focused: bool) {
     } else {
         mw.is_left_mouse_down = false;
         mw.mods = Mods::default();
-        let tree = &mut mw.session.tree;
-        mw.session
-            .reactive_session
-            .enter(|| tree.dispatch_window_focus_lost());
     }
-    let _ = mw.session.tree.set_caret_visible(focused);
+    drop(mw.dispatch_input(HostInputEvent::WindowFocusChanged(focused)));
     mw.sync_and_redraw();
 }
 
@@ -180,7 +182,8 @@ pub(super) fn step_managed_window_wait(mw: &mut ManagedWindow, now: Instant) -> 
         mw.apply_resize(rw, rh);
         mw.window.request_redraw();
     }
-    let is_input = mw.session.tree.focused_input_rect().is_some();
+    let poll = mw.poll_and_absorb(now);
+    let is_input = mw.session.last_platform.focused_input_present;
     let idle = now.duration_since(mw.last_caret_activity);
     if is_input {
         let blink_on = if mw.is_window_focused && idle < CARET_BLINK_IDLE_TIMEOUT {
@@ -188,28 +191,17 @@ pub(super) fn step_managed_window_wait(mw: &mut ManagedWindow, now: Instant) -> 
         } else {
             mw.is_window_focused
         };
-        if mw.session.tree.set_caret_visible(blink_on) {
+        if mw
+            .dispatch_input(HostInputEvent::SetCaretVisible(blink_on))
+            .handled
+        {
             mw.window.request_redraw();
         }
     }
     let is_min = mw.window.is_minimized() == Some(true)
         || mw.window.inner_size().width == 0
         || mw.window.inner_size().height == 0;
-    let drag = mw.is_left_mouse_down && mw.session.tree.is_text_drag_selecting();
-    mw.session.tree.flush_pending_restyle_if_dirty();
-    let has_anim = !is_min
-        && (mw
-            .session
-            .reactive_session
-            .enter(|| mw.session.clock.has_active_animations())
-            || mw.session.tree.has_active_transitions()
-            || drag);
-    let deferred_due = absorb_deferred_redraw(
-        &mut mw.deferred_redraw_at,
-        mw.session.tree.take_deferred_redraw_delay(),
-        now,
-    );
-    let dirty = !is_min && mw.session.tree.is_paint_dirty();
+    let has_anim = !is_min && matches!(poll.next_frame, NextFrame::Immediate);
     let vsync_paced = mw
         .presenter
         .as_ref()
@@ -218,7 +210,7 @@ pub(super) fn step_managed_window_wait(mw: &mut ManagedWindow, now: Instant) -> 
         && (vsync_paced
             || mw.pacing_mode == FramePacingMode::Uncapped
             || now.duration_since(mw.last_frame) >= interval);
-    if dirty || anim_due || (!is_min && deferred_due) {
+    if !is_min && (poll.needs_frame || anim_due) {
         mw.window.request_redraw();
     }
     let should_blink =

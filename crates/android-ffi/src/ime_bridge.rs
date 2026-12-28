@@ -1,8 +1,11 @@
-//! Platform-neutral Android `TextInputHost`, UTF-16 bridge math, and InputConnection event mappers.
+//! Platform-neutral Android `TextInputHost`, UTF-16 bridge re-exports, and InputConnection event mappers.
 
-use krui_core::{
-    utf16_to_utf8_offset, utf8_to_utf16_range, EditingState, EditorActionKind, InputKind,
-    LayoutRect, TextInputHost, TouchPhaseKind,
+use krui_host_api::ImeOutput;
+pub use krui_ui_types::{
+    composing_cursor_bytes, compute_utf8_delete_surrounding, resolve_relative_utf16_cursor,
+};
+use krui_ui_types::{
+    EditingState, EditorActionKind, InputKind, LayoutRect, TextInputHost, TouchPhaseKind,
 };
 
 /// Safe Rust-owned state mirror implementing [`TextInputHost`] for Android `InputMethodManager` / `EditorInfo`.
@@ -20,6 +23,24 @@ pub struct AndroidTextInputHost {
     pub editing_state: EditingState,
     /// Stable node identity key (`A11yId`) of the currently focused input, if any.
     pub focused_node_key: Option<u64>,
+}
+
+impl AndroidTextInputHost {
+    /// Synchronizes this state mirror from a [`HostedApp`] [`ImeOutput`] snapshot.
+    pub fn sync_from_output(&mut self, ime: &ImeOutput) {
+        self.set_focused_node_identity(ime.focused_node_identity);
+        if ime.show_keyboard {
+            self.show_keyboard(ime.input_kind);
+            if let Some(rect) = ime.cursor_area {
+                self.set_ime_cursor_area(rect);
+            }
+            if let Some(state) = &ime.editing_state {
+                self.update_editing_state(state);
+            }
+        } else {
+            self.hide_keyboard();
+        }
+    }
 }
 
 impl TextInputHost for AndroidTextInputHost {
@@ -83,69 +104,6 @@ pub const fn touch_phase_from_android_action(action_masked: i32) -> Option<Touch
         3 => Some(TouchPhaseKind::Cancelled),
         _ => None,
     }
-}
-
-/// Computes the UTF-8 byte cursor range within `text` from Android's `newCursorPosition`
-/// for intra-composing positions (`0..=1`). Out-of-span positions (`< 0` or `> 1`) must be
-/// resolved against full surrounding text via [`resolve_relative_utf16_cursor`].
-///
-/// Follows Android `InputConnection.setComposingText`:
-/// - `new_cursor_position > 0`: relative to the end of `text`, offset by `new_cursor_position - 1` UTF-16 units.
-/// - `new_cursor_position <= 0`: relative to the start of `text`, clamped to `0`.
-pub fn composing_cursor_bytes(text: &str, new_cursor_position: i32) -> Option<(usize, usize)> {
-    if text.is_empty() {
-        return None;
-    }
-    let u16_len = text.encode_utf16().count();
-    let target_u16 = if new_cursor_position > 0 {
-        u16_len
-            .saturating_add((new_cursor_position - 1) as usize)
-            .min(u16_len)
-    } else {
-        0
-    };
-    let pos_u8 = utf16_to_utf8_offset(text, target_u16);
-    Some((pos_u8, pos_u8))
-}
-
-/// Resolves Android `InputConnection` relative `newCursorPosition` in UTF-16 units against `full_text`
-/// after `range_u8` holds the newly committed or composing text.
-pub fn resolve_relative_utf16_cursor(
-    full_text: &str,
-    range_u8: std::ops::Range<usize>,
-    new_cursor_position: i32,
-) -> usize {
-    let range_u16 = utf8_to_utf16_range(full_text, range_u8);
-    let total_u16 = full_text.encode_utf16().count();
-    let target_u16 = if new_cursor_position > 0 {
-        range_u16
-            .end
-            .saturating_add((new_cursor_position - 1) as usize)
-            .min(total_u16)
-    } else {
-        let back = i64::from(new_cursor_position).unsigned_abs() as usize;
-        range_u16.start.saturating_sub(back)
-    };
-    utf16_to_utf8_offset(full_text, target_u16)
-}
-
-/// Converts Android `InputConnection.deleteSurroundingText(beforeLength, afterLength)` UTF-16 code-unit
-/// counts around `state.selection` into exact UTF-8 byte counts `(before_bytes, after_bytes)`.
-pub fn compute_utf8_delete_surrounding(
-    state: &EditingState,
-    before_u16: i32,
-    after_u16: i32,
-) -> (usize, usize) {
-    let sel_u8 = state.selection.clone();
-    let sel_u16 = utf8_to_utf16_range(&state.text, sel_u8.clone());
-    let b0_u16 = sel_u16.start.saturating_sub(before_u16.max(0) as usize);
-    let a1_u16 = sel_u16.end.saturating_add(after_u16.max(0) as usize);
-    let b0_u8 = utf16_to_utf8_offset(&state.text, b0_u16);
-    let a1_u8 = utf16_to_utf8_offset(&state.text, a1_u16);
-    (
-        sel_u8.start.saturating_sub(b0_u8),
-        a1_u8.saturating_sub(sel_u8.end),
-    )
 }
 
 #[cfg(test)]

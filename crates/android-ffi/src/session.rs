@@ -1,23 +1,91 @@
-//! Safe Android lifecycle session (`AndroidSession`) and handle table (zero `unsafe`).
+//! Safe Android lifecycle session (`AndroidSession`) over [`HostedApp`] (zero `unsafe`).
 
 mod ime_ops;
 
 use crate::ime_bridge::{
     input_kind_to_android_code, touch_phase_from_android_action, AndroidTextInputHost,
 };
-use krui_core::{GpuResourceLimits, RenderBackendPreference, ViewTree, ViewportInsets};
+use krui_a11y::AccessTree;
+use krui_host_api::{
+    Frame, HostEnvPatch, HostInputEvent, HostedApp, ImeOutput, InputOutcome, NextFrame,
+    PlatformOutput, PollOutcome,
+};
 use krui_renderer::AdaptiveRenderer;
-use krui_signals::{poll_async_tasks, FrameClock, ReactiveSession};
+use krui_scene::{FrameDamageOutput, GpuResourceLimits, PaintScene, RenderBackendPreference};
+use krui_style::{Color, ColorScheme};
+use krui_ui_types::{Size, Timestamp, UiWaker, ViewportInsets};
+use std::sync::Arc;
 
-/// Complete Android-hosted KRui session owning an isolated `ReactiveSession`, `ViewTree`,
-/// `FrameClock`, recoverable `AdaptiveRenderer`, and `AndroidTextInputHost`.
+struct EmptyHostedApp {
+    scene: PaintScene,
+    damage: FrameDamageOutput,
+}
+
+impl EmptyHostedApp {
+    fn new(w: u32, h: u32) -> Self {
+        Self {
+            scene: PaintScene::new(w.max(1), h.max(1), Color::TRANSPARENT),
+            damage: FrameDamageOutput::default(),
+        }
+    }
+}
+
+impl HostedApp for EmptyHostedApp {
+    fn set_waker(&mut self, _waker: Arc<dyn UiWaker>) {}
+
+    fn resize(&mut self, size: Size, _scale: f32) {
+        let w = if size.width.is_finite() {
+            size.width.round().max(1.0) as u32
+        } else {
+            1
+        };
+        let h = if size.height.is_finite() {
+            size.height.round().max(1.0) as u32
+        } else {
+            1
+        };
+        self.scene = PaintScene::new(w, h, Color::TRANSPARENT);
+    }
+
+    fn configure(&mut self, _patch: HostEnvPatch) {}
+    fn invalidate_damage(&mut self) {}
+    fn trim_idle_memory(&mut self) {}
+
+    fn poll(&mut self, _now: Timestamp) -> PollOutcome {
+        PollOutcome::default()
+    }
+
+    fn input(&mut self, _event: HostInputEvent) -> InputOutcome {
+        InputOutcome::default()
+    }
+
+    fn frame(&mut self, _now: Timestamp) -> Frame<'_> {
+        Frame {
+            scene: &self.scene,
+            damage: &self.damage,
+            did_relayout: false,
+            next_frame: NextFrame::Idle,
+            platform: PlatformOutput::default(),
+        }
+    }
+
+    fn semantics(&mut self) -> AccessTree {
+        AccessTree {
+            root_id: 0,
+            focus_id: 0,
+            nodes: Vec::new(),
+        }
+    }
+
+    fn ime_output(&self) -> ImeOutput {
+        ImeOutput::default()
+    }
+}
+
+/// Complete Android-hosted KRui session wrapping any [`HostedApp`], recoverable
+/// [`AdaptiveRenderer`], and [`AndroidTextInputHost`].
 pub struct AndroidSession {
-    /// Isolated reactive runtime owning all signals, effects, and async tasks for this session.
-    pub reactive_session: ReactiveSession,
-    /// Platform-neutral UI tree, layout engine, touch tracker, and IME state machine.
-    pub tree: ViewTree,
-    /// Animation and inertial fling clock tied to this session.
-    pub clock: FrameClock,
+    app: Box<dyn HostedApp>,
     /// Surface renderer (`None` between `on_surface_destroyed` and `on_surface_created`).
     pub renderer: Option<AdaptiveRenderer>,
     /// Safe state mirror implementing `TextInputHost` for `KruiView.kt`.
@@ -30,35 +98,48 @@ pub struct AndroidSession {
     surface_alive: bool,
     preview_address: Option<String>,
     argb_scratch: Vec<i32>,
+    elapsed_us: u64,
 }
 
 impl AndroidSession {
-    /// Creates a new isolated [`AndroidSession`] with safe software fallback when `prefer_gpu` is false.
+    /// Creates an [`AndroidSession`] using the registered Rust app factory (or an empty fallback).
     pub fn new(width_px: u32, height_px: u32, scale_factor: f32, prefer_gpu: bool) -> Self {
+        let scale = sanitize_scale(scale_factor);
+        let (lw, lh) = compute_logical_size(width_px, height_px, scale);
+        let app = crate::factories::build_default_app(width_px, height_px, scale, prefer_gpu)
+            .unwrap_or_else(|| Box::new(EmptyHostedApp::new(lw, lh)));
+        Self::with_app(app, width_px, height_px, scale, prefer_gpu)
+    }
+
+    /// Creates an [`AndroidSession`] hosting `app` with safe software fallback when `prefer_gpu` is false.
+    pub fn with_app(
+        mut app: Box<dyn HostedApp>,
+        width_px: u32,
+        height_px: u32,
+        scale_factor: f32,
+        prefer_gpu: bool,
+    ) -> Self {
         let scale = sanitize_scale(scale_factor);
         let (logical_width, logical_height) = compute_logical_size(width_px, height_px, scale);
         let pref = backend_preference(prefer_gpu);
-        let reactive_session = ReactiveSession::new();
-        let (tree, clock, renderer, ime_host) = reactive_session.enter(|| {
-            let renderer = AdaptiveRenderer::new(
-                logical_width,
-                logical_height,
-                pref,
-                GpuResourceLimits::default(),
-            );
-            let mut tree = ViewTree::new();
-            tree.set_scale_factor(scale);
-            let _ = tree.sync_viewport_and_media(logical_width as f32, logical_height as f32);
-            let mut ime_host = AndroidTextInputHost::default();
-            tree.sync_text_input_host(&mut ime_host);
-            (tree, FrameClock::new(), renderer, ime_host)
-        });
-        Self {
-            reactive_session,
-            tree,
-            clock,
+        let renderer = AdaptiveRenderer::new(
+            logical_width,
+            logical_height,
+            pref,
+            GpuResourceLimits::default(),
+        );
+        app.resize(
+            Size {
+                width: width_px.max(1) as f32,
+                height: height_px.max(1) as f32,
+            },
+            scale,
+        );
+        let initial_poll = app.poll(Timestamp::default());
+        let mut session = Self {
+            app,
             renderer: Some(renderer),
-            ime_host,
+            ime_host: AndroidTextInputHost::default(),
             prefer_gpu,
             scale_factor: scale,
             logical_width,
@@ -67,7 +148,26 @@ impl AndroidSession {
             surface_alive: true,
             preview_address: None,
             argb_scratch: Vec::new(),
-        }
+            elapsed_us: 0,
+        };
+        session.sync_ime_from_output(&initial_poll.platform.ime);
+        session
+    }
+
+    /// Borrows the hosted [`HostedApp`].
+    #[must_use]
+    pub fn app(&self) -> &dyn HostedApp {
+        self.app.as_ref()
+    }
+
+    /// Mutably borrows the hosted [`HostedApp`].
+    pub fn app_mut(&mut self) -> &mut dyn HostedApp {
+        self.app.as_mut()
+    }
+
+    /// Returns the current accessibility semantics tree snapshot from the hosted app.
+    pub fn semantics(&mut self) -> AccessTree {
+        self.app.semantics()
     }
 
     /// Returns the current logical viewport dimensions `(width, height)`.
@@ -85,6 +185,14 @@ impl AndroidSession {
         self.surface_alive
     }
 
+    pub(crate) fn now_ts(&self) -> Timestamp {
+        Timestamp::from_micros(self.elapsed_us)
+    }
+
+    pub(crate) fn sync_ime_from_output(&mut self, ime: &ImeOutput) {
+        self.ime_host.sync_from_output(ime);
+    }
+
     /// Creates or restores the backing renderer when Android `SurfaceHolder.surfaceCreated` fires.
     pub fn on_surface_created(&mut self, width_px: u32, height_px: u32, scale_factor: f32) -> bool {
         self.update_dimensions(width_px, height_px, scale_factor);
@@ -93,20 +201,20 @@ impl AndroidSession {
             self.logical_height,
             backend_preference(self.prefer_gpu),
         );
-        let tree = &mut self.tree;
-        let insets = self.insets;
-        let ime_host = &mut self.ime_host;
         if self.renderer.is_none() {
-            let renderer = self
-                .reactive_session
-                .enter(|| AdaptiveRenderer::new(w, h, pref, GpuResourceLimits::default()));
-            self.renderer = Some(renderer);
+            self.renderer = Some(AdaptiveRenderer::new(
+                w,
+                h,
+                pref,
+                GpuResourceLimits::default(),
+            ));
         }
-        self.reactive_session.enter(|| {
-            let _ = tree.sync_viewport_and_media(w as f32, h as f32);
-            tree.set_viewport_insets(insets, h as f32);
-            tree.sync_text_input_host(ime_host);
+        self.app.configure(HostEnvPatch {
+            viewport_insets: Some(self.insets),
+            ..HostEnvPatch::default()
         });
+        let poll = self.app.poll(self.now_ts());
+        self.sync_ime_from_output(&poll.platform.ime);
         self.surface_alive = true;
         true
     }
@@ -114,18 +222,16 @@ impl AndroidSession {
     /// Updates logical size when Android `SurfaceHolder.surfaceChanged` fires.
     pub fn on_surface_resized(&mut self, width_px: u32, height_px: u32, scale_factor: f32) -> bool {
         self.update_dimensions(width_px, height_px, scale_factor);
-        let (w, h, insets) = (self.logical_width, self.logical_height, self.insets);
-        let tree = &mut self.tree;
-        let ime_host = &mut self.ime_host;
-        self.reactive_session.enter(|| {
-            let _ = tree.sync_viewport_and_media(w as f32, h as f32);
-            tree.set_viewport_insets(insets, h as f32);
-            tree.sync_text_input_host(ime_host);
+        self.app.configure(HostEnvPatch {
+            viewport_insets: Some(self.insets),
+            ..HostEnvPatch::default()
         });
+        let poll = self.app.poll(self.now_ts());
+        self.sync_ime_from_output(&poll.platform.ime);
         true
     }
 
-    /// Drops the GPU/SW surface renderer cleanly while preserving `ViewTree`, `Signal`s, and IME state.
+    /// Drops the GPU/SW surface renderer cleanly while preserving app state and IME mirror.
     pub fn on_surface_destroyed(&mut self) -> bool {
         self.renderer = None;
         self.surface_alive = false;
@@ -149,17 +255,16 @@ impl AndroidSession {
             left: sanitize_non_negative_px(left_px) / s,
             ime_bottom: sanitize_non_negative_px(ime_bottom_px) / s,
         };
-        let (h, insets) = (self.logical_height as f32, self.insets);
-        let tree = &mut self.tree;
-        let ime_host = &mut self.ime_host;
-        self.reactive_session.enter(|| {
-            tree.set_viewport_insets(insets, h);
-            tree.sync_text_input_host(ime_host);
-            tree.is_paint_dirty()
-        })
+        self.app.configure(HostEnvPatch {
+            viewport_insets: Some(self.insets),
+            ..HostEnvPatch::default()
+        });
+        let poll = self.app.poll(self.now_ts());
+        self.sync_ime_from_output(&poll.platform.ime);
+        poll.needs_frame
     }
 
-    /// Routes an Android `MotionEvent` into [`ViewTree::dispatch_touch`] in logical pixels.
+    /// Routes an Android `MotionEvent` into [`HostedApp::input`] in logical pixels.
     pub fn on_touch(
         &mut self,
         pointer_id: u64,
@@ -175,94 +280,68 @@ impl AndroidSession {
             return false;
         }
         let s = self.scale_factor.max(1.0);
-        let lx = x_px / s;
-        let ly = y_px / s;
         let dt = if dt_seconds.is_finite() {
             dt_seconds.max(0.0)
         } else {
             0.0
         };
-        let tree = &mut self.tree;
-        let clock = &mut self.clock;
-        let ime_host = &mut self.ime_host;
-        self.reactive_session.enter(|| {
-            let handled = tree.dispatch_touch(clock, pointer_id, phase, (lx, ly), dt);
-            tree.sync_text_input_host(ime_host);
-            handled
-        })
+        let outcome = self.app.input(HostInputEvent::Touch {
+            id: pointer_id,
+            phase,
+            x: x_px / s,
+            y: y_px / s,
+            dt_secs: dt,
+        });
+        self.sync_ime_from_output(&outcome.platform.ime);
+        outcome.handled
     }
 
     /// Advances async tasks, animations, layout, and rendering for one frame.
     pub fn step_frame(&mut self, dt_seconds: f32) -> bool {
-        let (w, h) = (self.logical_width, self.logical_height);
-        let tree = &mut self.tree;
-        let clock = &mut self.clock;
-        let renderer = &mut self.renderer;
-        let ime_host = &mut self.ime_host;
-        self.reactive_session.enter(|| {
-            let _ = poll_async_tasks();
-            let dt = if dt_seconds.is_finite() {
-                dt_seconds.clamp(0.0001, 0.05)
-            } else {
-                1.0 / 60.0
-            };
-            if clock.has_active_animations() {
-                let _ = clock.tick(dt);
-            }
-            tree.flush_pending_restyle_if_dirty();
-            if tree.has_active_transitions() {
-                let _ = tree.tick_transitions(dt);
-            }
-            let (scene, _) = tree.build_paint_scene(w, h);
-            if let Some(r) = renderer.as_mut() {
-                let _ = r.render_scene(&scene);
-            }
-            tree.sync_text_input_host(ime_host);
-            true
-        })
+        let dt = if dt_seconds.is_finite() {
+            dt_seconds.clamp(0.0001, 0.05)
+        } else {
+            1.0 / 60.0
+        };
+        self.elapsed_us = self
+            .elapsed_us
+            .saturating_add((dt * 1_000_000.0).round() as u64);
+        let now_ts = self.now_ts();
+        let frame = self.app.frame(now_ts);
+        if let Some(r) = self.renderer.as_mut() {
+            let _ = r.render_scene(frame.scene);
+        }
+        let ime = frame.platform.ime;
+        self.sync_ime_from_output(&ime);
+        true
     }
 
     /// Polls async work and reports whether another frame needs scheduling.
     pub fn poll_needs_frame(&mut self) -> bool {
-        let tree = &self.tree;
-        let clock = &self.clock;
-        self.reactive_session.enter(|| {
-            let _ = poll_async_tasks();
-            tree.is_paint_dirty()
-                || tree.has_pending_restyle()
-                || clock.has_active_animations()
-                || tree.has_active_transitions()
-        })
+        let poll = self.app.poll(self.now_ts());
+        self.sync_ime_from_output(&poll.platform.ime);
+        poll.needs_frame || matches!(poll.next_frame, NextFrame::Immediate)
     }
 
-    /// Synchronizes `ime_host` and returns `true` when Android's soft keyboard should be active.
+    /// Synchronizes `ime_host` from live app state and returns `true` when Android's soft keyboard should be active.
     pub fn should_show_keyboard(&mut self) -> bool {
-        let tree = &mut self.tree;
-        let ime_host = &mut self.ime_host;
-        self.reactive_session.enter(|| {
-            tree.sync_text_input_host(ime_host);
-            ime_host.keyboard_visible
-        })
+        let ime = self.app.ime_output();
+        self.ime_host.sync_from_output(&ime);
+        self.ime_host.keyboard_visible
     }
 
-    /// Synchronizes `ime_host` and returns the Android `INPUT_KIND_*` integer code.
+    /// Synchronizes `ime_host` from live app state and returns the Android `INPUT_KIND_*` integer code.
     pub fn input_kind_code(&mut self) -> i32 {
-        let tree = &mut self.tree;
-        let ime_host = &mut self.ime_host;
-        self.reactive_session.enter(|| {
-            tree.sync_text_input_host(ime_host);
-            input_kind_to_android_code(ime_host.input_kind)
-        })
+        let ime = self.app.ime_output();
+        self.ime_host.sync_from_output(&ime);
+        input_kind_to_android_code(self.ime_host.input_kind)
     }
 
-    /// Synchronizes `ime_host` and returns the stable focused node identity (`0` when unfocused).
+    /// Synchronizes `ime_host` from live app state and returns the stable focused node identity (`0` when unfocused).
     pub fn focused_node_key(&mut self) -> i64 {
-        let tree = &mut self.tree;
-        let ime_host = &mut self.ime_host;
-        self.reactive_session.enter(|| {
-            tree.sync_text_input_host(ime_host);
-            ime_host.focused_node_key.unwrap_or(0) as i64
-        })
+        let ime = self.app.ime_output();
+        self.ime_host.sync_from_output(&ime);
+        self.ime_host.focused_node_key.unwrap_or(0) as i64
     }
 
     /// Returns packed physical framebuffer dimensions `(width << 32) | height`, or `0` when unavailable.
@@ -278,13 +357,14 @@ impl AndroidSession {
     }
 
     /// Updates the OS light/dark color scheme for `@media (prefers-color-scheme: ...)`.
-    pub fn set_system_color_scheme(&mut self, scheme: krui_style::ColorScheme) -> bool {
-        let tree = &mut self.tree;
-        self.reactive_session.enter(|| {
-            tree.set_system_color_scheme(scheme);
-            tree.flush_pending_restyle_if_dirty();
-            tree.is_paint_dirty()
-        })
+    pub fn set_system_color_scheme(&mut self, scheme: ColorScheme) -> bool {
+        self.app.configure(HostEnvPatch {
+            color_scheme: Some(scheme),
+            ..HostEnvPatch::default()
+        });
+        let poll = self.app.poll(self.now_ts());
+        self.sync_ime_from_output(&poll.platform.ime);
+        poll.needs_frame
     }
 
     /// Converts the latest rendered RGBA8 framebuffer into straight Android `ARGB_8888` `i32`
@@ -325,10 +405,13 @@ impl AndroidSession {
         let (lw, lh) = compute_logical_size(width_px, height_px, scale);
         self.logical_width = lw;
         self.logical_height = lh;
-        let tree = &mut self.tree;
-        self.reactive_session.enter(|| {
-            tree.set_scale_factor(scale);
-        });
+        self.app.resize(
+            Size {
+                width: width_px.max(1) as f32,
+                height: height_px.max(1) as f32,
+            },
+            scale,
+        );
     }
 }
 
@@ -362,12 +445,6 @@ const fn backend_preference(prefer_gpu: bool) -> RenderBackendPreference {
     }
 }
 
-#[inline]
-pub(crate) fn unpremultiply_channel(c: u8, a: u8) -> u8 {
-    let a32 = u32::from(a);
-    ((u32::from(c) * 255 + a32 / 2) / a32).min(255) as u8
-}
-
 pub(crate) fn pack_premultiplied_rgba_to_argb8888(
     rgba: &[u8],
     pixel_count: usize,
@@ -380,9 +457,9 @@ pub(crate) fn pack_premultiplied_rgba_to_argb8888(
             255 => (0xFF_u32 << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b),
             0 => 0,
             alpha => {
-                let ur = u32::from(unpremultiply_channel(r, alpha));
-                let ug = u32::from(unpremultiply_channel(g, alpha));
-                let ub = u32::from(unpremultiply_channel(b, alpha));
+                let ur = u32::from(crate::factories::unpremultiply_channel(r, alpha));
+                let ug = u32::from(crate::factories::unpremultiply_channel(g, alpha));
+                let ub = u32::from(crate::factories::unpremultiply_channel(b, alpha));
                 (u32::from(alpha) << 24) | (ur << 16) | (ug << 8) | ub
             }
         };

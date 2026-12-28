@@ -3,7 +3,7 @@
 mod excel_grid;
 pub(crate) use excel_grid::{mount_excel_grid, step_excel_grid};
 
-use krui::{Callback, Computed, EngineSession, NodeId, Signal};
+use krui::{Callback, Computed, CoreApp, EngineSession, NodeId, Signal};
 
 const GALLERY_CARD_COUNT: usize = 500;
 const VIRTUAL_TOTAL_ROWS: usize = 10_000;
@@ -73,7 +73,7 @@ pub(crate) struct Sparse2500Handle {
     pub input_id: Option<NodeId>,
 }
 
-pub(crate) fn mount_sparse_2500(session: &mut EngineSession, dt: f32) -> Sparse2500Handle {
+pub(crate) fn mount_sparse_2500(session: &mut EngineSession<CoreApp>, dt: f32) -> Sparse2500Handle {
     let active = Signal::new(false);
     let hits = Signal::new(0_u32);
     let input_text = Signal::new(String::new());
@@ -105,12 +105,13 @@ pub(crate) fn mount_sparse_2500(session: &mut EngineSession, dt: f32) -> Sparse2
     );
     let _ = session.step_frame_with_gpu_wait(dt);
     let btn_center = session
-        .tree
+        .app()
+        .tree()
         .find_by_id("toggle-btn")
-        .and_then(|id| session.tree.node_layout(id))
+        .and_then(|id| session.app().tree().node_layout(id))
         .map(|r| (r.x + r.width * 0.5, r.y + r.height * 0.5))
         .unwrap_or((120.0, 36.0));
-    let input_id = session.tree.find_by_id("ime-input");
+    let input_id = session.app().tree().find_by_id("ime-input");
     Sparse2500Handle {
         active,
         hits,
@@ -129,7 +130,7 @@ struct GalleryDomBindings {
     on_toggle: Callback<()>,
 }
 
-fn mount_gallery_dom(session: &mut EngineSession, b: GalleryDomBindings) {
+fn mount_gallery_dom(session: &mut EngineSession<CoreApp>, b: GalleryDomBindings) {
     let GalleryDomBindings {
         cards,
         btn_class,
@@ -138,7 +139,7 @@ fn mount_gallery_dom(session: &mut EngineSession, b: GalleryDomBindings) {
         input_text,
         on_toggle,
     } = b;
-    let tree = &mut session.tree;
+    let tree = session.app_mut().tree_mut();
     tree.add_author_stylesheet(
         r#"
         .shell { display: flex; flex-direction: column; width: 100%; height: 100%; background: #0f172a; color: #e2e8f0; }
@@ -222,7 +223,11 @@ fn mount_gallery_cards(tree: &mut krui::ViewTree, shell: NodeId, cards: Signal<V
     );
 }
 
-pub(crate) fn step_sparse_2500(session: &mut EngineSession, h: &Sparse2500Handle, step: usize) {
+pub(crate) fn step_sparse_2500(
+    session: &mut EngineSession<CoreApp>,
+    h: &Sparse2500Handle,
+    step: usize,
+) {
     match step % 3 {
         0 => {
             let offset = if (step / 3).is_multiple_of(2) {
@@ -231,7 +236,8 @@ pub(crate) fn step_sparse_2500(session: &mut EngineSession, h: &Sparse2500Handle
                 420.0
             };
             let _ = session
-                .tree
+                .app_mut()
+                .tree_mut()
                 .dispatch_pointer_move(h.btn_center.0 + offset, h.btn_center.1);
         }
         1 => {
@@ -240,20 +246,20 @@ pub(crate) fn step_sparse_2500(session: &mut EngineSession, h: &Sparse2500Handle
         }
         _ => {
             if let Some(id) = h.input_id {
-                let _ = session.tree.set_focus_to_node(id);
+                let _ = session.app_mut().tree_mut().set_focus_to_node(id);
                 let phase = (step / 3) % 4;
                 match phase {
                     0 => {
-                        let _ = session.tree.dispatch_ime_preedit("ㅎ");
+                        let _ = session.app_mut().tree_mut().dispatch_ime_preedit("ㅎ");
                     }
                     1 => {
-                        let _ = session.tree.dispatch_ime_preedit("하");
+                        let _ = session.app_mut().tree_mut().dispatch_ime_preedit("하");
                     }
                     2 => {
-                        let _ = session.tree.dispatch_ime_preedit("한");
+                        let _ = session.app_mut().tree_mut().dispatch_ime_preedit("한");
                     }
                     _ => {
-                        let _ = session.tree.dispatch_text_input("한");
+                        let _ = session.app_mut().tree_mut().dispatch_text_input("한");
                         if h.input_text.get().len() > 24 {
                             h.input_text.set(String::new());
                         }
@@ -271,9 +277,12 @@ pub(crate) struct VirtualListHandle {
     pub local_scroll_y: f32,
 }
 
-pub(crate) fn mount_virtual_list(session: &mut EngineSession, dt: f32) -> VirtualListHandle {
+pub(crate) fn mount_virtual_list(
+    session: &mut EngineSession<CoreApp>,
+    dt: f32,
+) -> VirtualListHandle {
     let rows = Signal::new(make_virtual_rows(0));
-    let tree = &mut session.tree;
+    let tree = session.app_mut().tree_mut();
     tree.add_author_stylesheet(
         r#"
         .vshell { width: 100%; height: 100%; background: #0f172a; color: #f8fafc; }
@@ -315,7 +324,7 @@ pub(crate) fn mount_virtual_list(session: &mut EngineSession, dt: f32) -> Virtua
         None,
     );
     let _ = session.step_frame_with_gpu_wait(dt);
-    let scroll_id = session.tree.find_by_id("vlist-scroll");
+    let scroll_id = session.app().tree().find_by_id("vlist-scroll");
     VirtualListHandle {
         rows,
         scroll_id,
@@ -325,7 +334,7 @@ pub(crate) fn mount_virtual_list(session: &mut EngineSession, dt: f32) -> Virtua
 }
 
 pub(crate) fn step_virtual_list(
-    session: &mut EngineSession,
+    session: &mut EngineSession<CoreApp>,
     h: &mut VirtualListHandle,
     sub_row_only: bool,
 ) {
@@ -340,5 +349,8 @@ pub(crate) fn step_virtual_list(
     } else if h.local_scroll_y > 1200.0 {
         h.local_scroll_y = 4.0;
     }
-    let _ = session.tree.set_scroll_offsets(id, 0.0, h.local_scroll_y);
+    let _ = session
+        .app_mut()
+        .tree_mut()
+        .set_scroll_offsets(id, 0.0, h.local_scroll_y);
 }

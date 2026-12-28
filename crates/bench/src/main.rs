@@ -23,8 +23,8 @@ mod css_stress;
 mod stress;
 
 use krui::{
-    reset_reactive_runtime, shake_transform, ActiveBackendKind, Callback, Computed, EngineSession,
-    FrameClock, FrameTelemetry, RenderBackendPreference, Signal, ViewTree,
+    reset_reactive_runtime, shake_transform, ActiveBackendKind, Callback, Computed, CoreApp,
+    EngineSession, FrameClock, FrameTelemetry, RenderBackendPreference, Signal, ViewTree,
 };
 
 const WARMUP_FRAMES: usize = 30;
@@ -125,30 +125,33 @@ fn mount_bench_view(tree: &mut ViewTree, clock: &mut FrameClock) -> BenchViewSta
 
 fn step_and_prepare_warm_session(
     preference: RenderBackendPreference,
-) -> Option<(u64, u64, EngineSession, BenchViewState, u64)> {
+) -> Option<(u64, u64, EngineSession<CoreApp>, BenchViewState, u64)> {
     reset_reactive_runtime();
 
-    let mut session = EngineSession::new(BENCH_WIDTH, BENCH_HEIGHT, preference);
+    let mut session = EngineSession::new(CoreApp::new(), BENCH_WIDTH, BENCH_HEIGHT, preference);
     if matches!(preference, RenderBackendPreference::ForceWgpu)
         && session.renderer.backend_kind() != ActiveBackendKind::Wgpu
     {
         return None;
     }
 
-    let _cold_state = mount_bench_view(&mut session.tree, &mut session.clock);
+    let (tree, clock) = session.app_mut().tree_and_clock_mut();
+    let _cold_state = mount_bench_view(tree, clock);
     let cold_first_frame_us = session
         .step_frame_with_gpu_wait(FRAME_DT_SECONDS)
         .total_frame_us;
     drop(session);
 
-    let mut warm_session = EngineSession::new(BENCH_WIDTH, BENCH_HEIGHT, preference);
-    let warm_state = mount_bench_view(&mut warm_session.tree, &mut warm_session.clock);
+    let mut warm_session =
+        EngineSession::new(CoreApp::new(), BENCH_WIDTH, BENCH_HEIGHT, preference);
+    let (warm_tree, warm_clock) = warm_session.app_mut().tree_and_clock_mut();
+    let warm_state = mount_bench_view(warm_tree, warm_clock);
     let warm_first_frame_us = warm_session
         .step_frame_with_gpu_wait(FRAME_DT_SECONDS)
         .total_frame_us;
 
-    let _ = warm_session.tree.dispatch_key_tab(false);
-    let _ = warm_session.tree.dispatch_key_activate();
+    let _ = warm_session.app_mut().tree_mut().dispatch_key_tab(false);
+    let _ = warm_session.app_mut().tree_mut().dispatch_key_activate();
     if warm_state.pulse_count.get() < 1 {
         return None;
     }

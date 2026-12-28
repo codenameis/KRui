@@ -6,7 +6,9 @@ use crate::ime_adapter::ime_event_from_winit;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
 use crate::tray::resolve_close_request_command;
 use crate::tray_host::apply_window_command_to_host;
-use krui_core::GpuResourceLimits;
+use krui_a11y::A11yActionRequest;
+use krui_host_api::{HostEnvPatch, HostImeCommand, HostInputEvent, HostedApp};
+use krui_scene::GpuResourceLimits;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -15,7 +17,9 @@ use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
 
-impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowHost<H> {
+impl<A: HostedApp, H: WindowEventHooks<A>> ApplicationHandler<KruiWinitEvent>
+    for StandardWindowHost<A, H>
+{
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         self.presenter = None;
     }
@@ -44,20 +48,15 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
             return;
         };
         let scale_factor = win.scale_factor();
-        self.session.set_scale_factor(scale_factor);
         let phys_size = win.inner_size();
-        let logical = phys_size.to_logical::<u32>(scale_factor);
-        self.session.width = logical.width.max(1);
-        self.session.height = logical.height.max(1);
-        let theme_scheme = win.theme().map(map_winit_theme);
-        let (lw, lh) = (self.session.width as f32, self.session.height as f32);
-        let tree = &mut self.session.tree;
-        self.session.reactive_session.enter(|| {
-            if let Some(scheme) = theme_scheme {
-                tree.set_system_color_scheme(scheme);
-            }
-            let _ = tree.sync_viewport_and_media(lw, lh);
-        });
+        self.session
+            .set_physical_size(phys_size.width, phys_size.height, scale_factor);
+        if let Some(scheme) = win.theme().map(map_winit_theme) {
+            self.session.app_mut().configure(HostEnvPatch {
+                color_scheme: Some(scheme),
+                ..HostEnvPatch::default()
+            });
+        }
 
         let arc_win = Arc::new(win);
         let a11y_adapter =
@@ -70,7 +69,7 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
         }
         self.presenter = DesktopWindowPresenter::try_create_with_pacing(
             arc_win.clone(),
-            &self.session,
+            &self.session.renderer,
             phys_size.width.max(1),
             phys_size.height.max(1),
             GpuResourceLimits::default(),
@@ -86,11 +85,10 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.flush_pending_pointer_input();
-        let rs = self.session.reactive_session.clone();
-        let tick_effect = rs.enter(|| self.hooks.on_tick(&mut self.session));
+        let tick_effect = self.hooks.on_tick(&mut self.session);
         let tick_requested = tick_effect.is_some();
         self.apply_hook_effect(tick_effect);
-        let hook_cmd = rs.enter(|| self.hooks.take_window_command(&mut self.session));
+        let hook_cmd = self.hooks.take_window_command(&mut self.session);
         apply_window_command_to_host(self, event_loop, hook_cmd);
 
         let now = Instant::now();
@@ -102,7 +100,7 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
             if let Some(presenter) = &mut self.presenter {
                 presenter.trim_idle_resources();
             }
-            self.session.tree.trim_idle_memory();
+            self.session.app_mut().trim_idle_memory();
         }
         let interval = self.cached_monitor_interval;
         if let Some((rw, rh)) = self.resize_coalescer.take_if_due(now, interval) {
@@ -115,20 +113,13 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: KruiWinitEvent) {
         match event {
             KruiWinitEvent::Tray(tray_ev) => {
-                let cmd = self
-                    .session
-                    .reactive_session
-                    .clone()
-                    .enter(|| self.hooks.on_tray_event(&mut self.session, &tray_ev));
+                let cmd = self.hooks.on_tray_event(&mut self.session, &tray_ev);
                 apply_window_command_to_host(self, event_loop, cmd);
             }
             KruiWinitEvent::WakeUi => {
-                let rs = self.session.reactive_session.clone();
-                rs.enter(|| {
-                    let _ = krui_signals::poll_async_tasks();
-                    let _ = self.hooks.on_turn_flush(&mut self.session);
-                    drop(self.hooks.on_tick(&mut self.session));
-                });
+                drop(self.poll_and_absorb(Instant::now()));
+                let _ = self.hooks.on_turn_flush(&mut self.session);
+                drop(self.hooks.on_tick(&mut self.session));
                 if !self.is_occluded_or_zero_sized() {
                     self.sync_and_redraw();
                 }
@@ -136,19 +127,20 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
             KruiWinitEvent::AccessKit(ak_event) => match ak_event.window_event {
                 accesskit_winit::WindowEvent::InitialTreeRequested => {
                     if let Some(adapter) = &mut self.a11y_adapter {
-                        adapter.update_if_active(|| self.session.tree.build_a11y_tree_update());
+                        adapter.update_if_active(|| {
+                            self.session.app_mut().semantics().into_accesskit_update()
+                        });
+                        self.a11y_dirty = false;
                     }
                 }
                 accesskit_winit::WindowEvent::ActionRequested(req) => {
-                    let tree = &mut self.session.tree;
-                    let handled = self
-                        .session
-                        .reactive_session
-                        .enter(|| tree.dispatch_a11y_action(req));
-                    if handled {
+                    let Some(neutral) = A11yActionRequest::from_accesskit(&req) else {
+                        return;
+                    };
+                    let outcome = self.dispatch_app_input(HostInputEvent::A11yAction(neutral));
+                    if outcome.handled {
                         self.drain_async_tasks_after_input();
-                        let rs = self.session.reactive_session.clone();
-                        drop(rs.enter(|| self.hooks.on_tick(&mut self.session)));
+                        drop(self.hooks.on_tick(&mut self.session));
                         self.sync_and_redraw();
                     }
                 }
@@ -182,12 +174,17 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 self.flush_pending_pointer_input();
-                self.session.set_scale_factor(scale_factor);
                 self.ime_cache.invalidate_cursor_area();
                 self.cached_monitor_interval = active_monitor_interval(self.window.as_deref());
                 if let Some(size) = self.window.as_ref().map(|w| w.inner_size()) {
-                    self.apply_resize(size.width, size.height);
+                    self.session
+                        .set_physical_size(size.width, size.height, scale_factor);
+                    if let Some(presenter) = &mut self.presenter {
+                        presenter.resize(size.width, size.height);
+                    }
                     self.resize_coalescer.mark_flushed(Instant::now());
+                } else {
+                    self.session.set_scale_factor(scale_factor);
                 }
                 self.sync_and_redraw();
             }
@@ -203,10 +200,11 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
             WindowEvent::Ime(ime_ev) => {
                 self.flush_pending_pointer_input();
                 self.last_caret_activity = Instant::now();
-                let tree = &mut self.session.tree;
-                self.session.reactive_session.enter(|| {
-                    let _ = tree.dispatch_ime_event(ime_event_from_winit(ime_ev));
-                });
+                drop(
+                    self.dispatch_app_input(HostInputEvent::Ime(HostImeCommand::Event(
+                        ime_event_from_winit(ime_ev),
+                    ))),
+                );
                 self.drain_async_tasks_after_input();
                 self.request_redraw_only();
             }
@@ -215,10 +213,10 @@ impl<H: WindowEventHooks> ApplicationHandler<KruiWinitEvent> for StandardWindowH
             }
             WindowEvent::ThemeChanged(theme) => {
                 let scheme = map_winit_theme(theme);
-                let tree = &mut self.session.tree;
-                self.session
-                    .reactive_session
-                    .enter(|| tree.set_system_color_scheme(scheme));
+                self.session.app_mut().configure(HostEnvPatch {
+                    color_scheme: Some(scheme),
+                    ..HostEnvPatch::default()
+                });
                 self.sync_and_redraw();
             }
             WindowEvent::RedrawRequested => self.handle_redraw(),

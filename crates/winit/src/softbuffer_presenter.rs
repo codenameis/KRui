@@ -1,12 +1,12 @@
 //! CPU fallback desktop window presenter backed by `softbuffer` and `TinySkiaRenderer`.
 
-use crate::session::EngineSession;
-#[cfg(feature = "gpu")]
-use krui_core::ActiveBackendKind;
-use krui_core::{FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint};
+use krui_renderer::AdaptiveRenderer;
 #[cfg(feature = "gpu")]
 use krui_renderer::WindowSurfacePresenter;
 use krui_renderer::{RendererBackend, TinySkiaRenderer};
+#[cfg(feature = "gpu")]
+use krui_scene::ActiveBackendKind;
+use krui_scene::{FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint};
 use krui_style::DamageRect;
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -276,17 +276,17 @@ pub(crate) enum DesktopWindowPresenter {
 impl DesktopWindowPresenter {
     pub(crate) fn try_create_with_pacing(
         window: Arc<Window>,
-        session: &EngineSession,
+        renderer: &AdaptiveRenderer,
         width: u32,
         height: u32,
         limits: GpuResourceLimits,
         pacing: krui_style::FramePacingMode,
     ) -> Option<Self> {
         #[cfg(feature = "gpu")]
-        if session.renderer.backend_kind() == ActiveBackendKind::Wgpu {
+        if renderer.backend_kind() == ActiveBackendKind::Wgpu {
             if let Some(wgpu_presenter) = WindowSurfacePresenter::try_new_with_pacing(
                 window.clone(),
-                session.renderer.gpu_context(),
+                renderer.gpu_context(),
                 width,
                 height,
                 limits,
@@ -296,7 +296,7 @@ impl DesktopWindowPresenter {
             }
         }
         #[cfg(not(feature = "gpu"))]
-        let _ = (session, pacing);
+        let _ = (renderer, pacing);
         SoftbufferPresenter::try_new(window, width, height, limits)
             .map(|p| Self::Softbuffer(Box::new(p)))
     }

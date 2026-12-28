@@ -1,7 +1,7 @@
 //! Excel-style 1,000×20 virtual canvas grid stress workload for `krui-bench`.
 
 use super::{GridViewportState, EXCEL_COLS, EXCEL_ROWS};
-use krui::{CanvasContext2D, CanvasDraw, Color, EngineSession, Signal, Size};
+use krui::{CanvasContext2D, CanvasDraw, Color, CoreApp, EngineSession, Signal, Size};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -47,7 +47,7 @@ fn make_excel_draw_cb(
     })
 }
 
-pub(crate) fn mount_excel_grid(session: &mut EngineSession, dt: f32) -> ExcelGridHandle {
+pub(crate) fn mount_excel_grid(session: &mut EngineSession<CoreApp>, dt: f32) -> ExcelGridHandle {
     let mut initial_cells = Vec::with_capacity(EXCEL_ROWS * EXCEL_COLS);
     for r in 0..EXCEL_ROWS {
         for c in 0..EXCEL_COLS {
@@ -63,7 +63,7 @@ pub(crate) fn mount_excel_grid(session: &mut EngineSession, dt: f32) -> ExcelGri
     });
     let formula = Signal::new("=SUM(A1:T10)".to_string());
     let draw_grid = make_excel_draw_cb(state, Rc::clone(&cells));
-    let tree = &mut session.tree;
+    let tree = session.app_mut().tree_mut();
     tree.add_author_stylesheet(
         r#"
         .xshell { display: flex; flex-direction: column; width: 100%; height: 100%; background: #0f172a; color: #f8fafc; }

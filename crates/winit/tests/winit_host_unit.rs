@@ -201,7 +201,9 @@ fn password_input_suppresses_ime_and_desktop_cursor_area() {
 
     let mut sink = RecordedImeSink::default();
     let mut cache = WinitImeStateCache::default();
-    sync_ime_host_with_sink(&mut sink, &tree, &mut cache);
+    let mut app = krui_core::CoreApp::from_tree(tree);
+    let ime_out = app.take_platform_output().ime;
+    sync_ime_host_with_sink(&mut sink, &ime_out, &mut cache);
     assert!(sink.ops.contains(&RecordedImeOp::SetAllowed(false)));
     assert!(!sink
         .ops
@@ -473,38 +475,54 @@ fn touch_drag_scrolls_starts_inertial_fling_and_cleans_up_on_completion() {
 
 #[test]
 fn multi_window_app_isolates_sessions_shares_gpu_context_and_avoids_offscreen_alloc() {
+    use krui_core::CoreApp;
+    use krui_signals::RuntimeId;
+
     let mut app = MultiWindowApp::new(RenderBackendPreference::Auto);
-    app.add_window(WindowSpec::new("Win A", 320, 240, |sess| {
-        let s = Signal::new(10_i32);
-        let root = sess.tree.create_compiled_node(
-            None,
-            "div",
-            krui_core::ElementAttrs::default(),
-            box_style(320.0, 240.0),
-            krui_core::ElementRoleFlags::NONE,
-        );
-        sess.tree
-            .bind_dynamic_text(root, move || s.get().to_string());
-        spawn_tokio_task(async { 1_u8 }, |_| {});
-    }));
-    app.add_window(WindowSpec::new("Win B", 320, 240, |_sess| {
-        drop(ViewFragment::new(|tree, parent| {
-            vec![tree.create_compiled_node(
-                parent,
+    let rid0 = Rc::new(Cell::new(None::<RuntimeId>));
+    let rid1 = Rc::new(Cell::new(None::<RuntimeId>));
+    let rid0_c = Rc::clone(&rid0);
+    let rid1_c = Rc::clone(&rid1);
+    app.add_window(WindowSpec::new("Win A", 320, 240, move || {
+        let mut core = CoreApp::new_isolated();
+        rid0_c.set(Some(core.reactive_session().id()));
+        core.with_tree_reactive(|tree| {
+            let s = Signal::new(10_i32);
+            let root = tree.create_compiled_node(
+                None,
                 "div",
                 krui_core::ElementAttrs::default(),
-                box_style(100.0, 40.0),
+                box_style(320.0, 240.0),
                 krui_core::ElementRoleFlags::NONE,
-            )]
-        }));
-        let s = Signal::new(20_i32);
-        assert_eq!(s.get(), 20);
+            );
+            tree.bind_dynamic_text(root, move || s.get().to_string());
+            spawn_tokio_task(async { 1_u8 }, |_| {});
+        });
+        Box::new(core)
+    }));
+    app.add_window(WindowSpec::new("Win B", 320, 240, move || {
+        let core = CoreApp::new_isolated();
+        rid1_c.set(Some(core.reactive_session().id()));
+        core.enter_reactive(|| {
+            drop(ViewFragment::new(|tree, parent| {
+                vec![tree.create_compiled_node(
+                    parent,
+                    "div",
+                    krui_core::ElementAttrs::default(),
+                    box_style(100.0, 40.0),
+                    krui_core::ElementRoleFlags::NONE,
+                )]
+            }));
+            let s = Signal::new(20_i32);
+            assert_eq!(s.get(), 20);
+        });
+        Box::new(core)
     }));
     let sessions = app.build_headless_sessions();
     assert_eq!(sessions.len(), 2);
     assert_ne!(
-        sessions[0].reactive_session.id(),
-        sessions[1].reactive_session.id()
+        rid0.get().expect("win A runtime id"),
+        rid1.get().expect("win B runtime id")
     );
     assert!(!sessions[0].renderer.has_offscreen_target());
     assert!(!sessions[1].renderer.has_offscreen_target());
@@ -611,22 +629,30 @@ fn ime_cursor_area_cache_skips_subpixel_jitter_and_a11y_gates_preedit() {
 
 #[test]
 fn round14_headless_hooks_enter_isolated_reactive_session() {
+    use krui_core::CoreApp;
     use krui_signals::{ReactiveSession, Signal};
     use krui_winit::{run_headless_session, EngineSession, WindowEventHooks};
 
     struct FlushHook(Signal<i32>);
-    impl WindowEventHooks for FlushHook {
-        fn on_turn_flush(&mut self, _session: &mut EngineSession) -> bool {
-            self.0.set(77);
+    impl WindowEventHooks<CoreApp> for FlushHook {
+        fn on_turn_flush(&mut self, session: &mut EngineSession<CoreApp>) -> bool {
+            let sig = self.0;
+            session.app().enter_reactive(|| sig.set(77));
             true
         }
     }
 
-    let mut session =
-        EngineSession::new_isolated(160, 120, krui_core::RenderBackendPreference::ForceTinySkia);
-    let sig = session.reactive_session.enter(|| Signal::new(1_i32));
+    let core = CoreApp::new_isolated();
+    let rs = core.reactive_session().clone();
+    let sig = rs.enter(|| Signal::new(1_i32));
+    let mut session = EngineSession::new(
+        core,
+        160,
+        120,
+        krui_core::RenderBackendPreference::ForceTinySkia,
+    );
     let outer = ReactiveSession::new();
     let mut hook = FlushHook(sig);
     outer.enter(|| run_headless_session(&mut session, &mut hook, 1));
-    assert_eq!(session.reactive_session.enter(|| sig.get()), 77);
+    assert_eq!(rs.enter(|| sig.get()), 77);
 }

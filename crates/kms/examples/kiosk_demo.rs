@@ -1,4 +1,4 @@
-//! Minimal runnable headless `krui-kms` PiTFT 3.5" (`480x320` RGB565) demo binary.
+//! Minimal runnable headless `krui-kms` PiTFT 3.5" (`480x320` RGB565) demo example.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -14,9 +14,9 @@
     )
 )]
 
-use krui_core::ViewTree;
+use krui_core::{CoreApp, ElementAttrs, ElementRoleFlags, ViewTree};
 use krui_kms::{KioskAppHost, KioskHostConfig, MockDrmSink};
-use krui_signals::Signal;
+use krui_signals::{init_async_runtime_mode, AsyncRuntimeMode, Signal};
 use krui_style::{
     Color, CompiledStyle, Dimension, InsetEdges, LayoutStyle, PaintStyle, PositionMode,
 };
@@ -43,27 +43,30 @@ fn panel_style(x: f32, y: f32, w: f32, h: f32, color: Color) -> CompiledStyle {
 }
 
 fn main() -> std::io::Result<()> {
+    if let Err(err) = init_async_runtime_mode(AsyncRuntimeMode::SingleWorkerKiosk) {
+        eprintln!("async runtime already initialized: {err:?}");
+    }
     let sink = MockDrmSink::new();
     let commits = sink.log_handle();
     let mut tree = ViewTree::new();
     let root = tree.create_compiled_node(
         None,
         "div",
-        krui_core::ElementAttrs::default(),
+        ElementAttrs::default(),
         panel_style(0.0, 0.0, 480.0, 320.0, Color::BLACK),
-        krui_core::ElementRoleFlags::NONE,
+        ElementRoleFlags::NONE,
     );
     let badge = tree.create_compiled_node(
         Some(root),
         "div",
-        krui_core::ElementAttrs::default(),
+        ElementAttrs::default(),
         panel_style(24.0, 24.0, 96.0, 36.0, Color::WHITE),
-        krui_core::ElementRoleFlags::NONE,
+        ElementRoleFlags::NONE,
     );
     let badge_opacity = Signal::new(1.0_f32);
     tree.bind_paint_opacity(badge, badge_opacity);
 
-    let mut host = KioskAppHost::new(tree, sink, KioskHostConfig::default())?;
+    let mut host = KioskAppHost::new(CoreApp::from_tree(tree), sink, KioskHostConfig::default())?;
     let f1 = host.render_and_submit();
     let _ = host.wait_flushed(f1.flush_seq);
     badge_opacity.set(0.6);

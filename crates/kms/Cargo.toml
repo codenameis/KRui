@@ -3,13 +3,19 @@ name = "krui-kms"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Linux DRM DumbBuffer + DIRTYFB union-bbox commit planner and evdev kiosk host for KRui"
+description = "Linux DRM DumbBuffer + DIRTYFB union-bbox commit planner and evdev kiosk host consuming HostedApp"
 
 [dependencies]
-krui-core = { workspace = true }
+krui-host-api = { workspace = true }
+krui-scene = { workspace = true }
+krui-a11y = { workspace = true, default-features = false }
 krui-renderer = { workspace = true }
-krui-signals = { workspace = true, features = ["tokio"] }
+krui-ui-types = { workspace = true }
 krui-style = { workspace = true }
+
+[dev-dependencies]
+krui-core = { workspace = true, default-features = false }
+krui-signals = { workspace = true, features = ["tokio"] }
 
 [lints]
 workspace = true

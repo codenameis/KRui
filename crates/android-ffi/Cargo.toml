@@ -9,11 +9,17 @@ description = "Safe JNI + Kotlin host bridge and lifecycle controller for KRui o
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-krui-signals = { workspace = true }
-krui-style = { workspace = true }
-krui-core = { workspace = true }
+krui-host-api = { workspace = true }
+krui-scene = { workspace = true }
+krui-a11y = { workspace = true, default-features = false }
 krui-renderer = { workspace = true }
+krui-ui-types = { workspace = true }
+krui-style = { workspace = true }
 jni = { workspace = true }
+
+[dev-dependencies]
+krui-core = { workspace = true, default-features = false, features = ["system-fonts"] }
+krui-signals = { workspace = true }
 
 [features]
 default = []

@@ -68,6 +68,38 @@ impl HoveredCursorKind {
             C::AllScroll => Self::AllScroll,
         })
     }
+
+    /// Converts this resolved cursor shape back into a CSS [`krui_style::CursorStyle`].
+    #[must_use]
+    pub const fn into_cursor_style(self) -> krui_style::CursorStyle {
+        use krui_style::CursorStyle as C;
+        match self {
+            Self::Default => C::Default,
+            Self::None => C::None,
+            Self::Pointer => C::Pointer,
+            Self::Text => C::Text,
+            Self::Crosshair => C::Crosshair,
+            Self::Move => C::Move,
+            Self::Grab => C::Grab,
+            Self::Grabbing => C::Grabbing,
+            Self::EwResize => C::EwResize,
+            Self::NsResize => C::NsResize,
+            Self::NeswResize => C::NeswResize,
+            Self::NwseResize => C::NwseResize,
+            Self::ColResize => C::ColResize,
+            Self::RowResize => C::RowResize,
+            Self::NotAllowed => C::NotAllowed,
+            Self::Wait => C::Wait,
+            Self::Progress => C::Progress,
+            Self::ZoomIn => C::ZoomIn,
+            Self::ZoomOut => C::ZoomOut,
+            Self::Help => C::Help,
+            Self::Copy => C::Copy,
+            Self::Alias => C::Alias,
+            Self::Cell => C::Cell,
+            Self::AllScroll => C::AllScroll,
+        }
+    }
 }
 
 type OnceFragmentFn = Box<dyn FnOnce(&mut ViewTree, Option<NodeId>) -> Vec<NodeId>>;

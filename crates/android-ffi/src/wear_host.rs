@@ -1,8 +1,9 @@
 //! Wear OS host profile controller (`DisplayShape::Round`, rotary bezel spatial focus navigation,
 //! Vulkan-first `wgpu` vs low-power `ANativeWindow` CPU partial mode, and ambient pause state).
 
-use krui_core::{next_spatial_focus, FocusableCandidate, NodeId, SpatialNavDirection, ViewTree};
+use krui_host_api::{HostEnvPatch, HostInputEvent, HostedApp};
 use krui_style::{ColorDepthBits, DamageTrackingMode, DisplayShape, RootProfileAttrs, TierProfile};
+use krui_ui_types::{next_spatial_focus, FocusableCandidate, NodeId, SpatialNavDirection};
 
 /// Wear OS rendering strategy selected according to screen complexity (scrolling vs static watchface).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,8 +58,8 @@ pub struct WearHostState {
 }
 
 impl WearHostState {
-    /// Initializes Wear OS host state and configures `tree` for round bezel layout & damage mode.
-    pub fn new(tree: &mut ViewTree, config: WearHostConfig) -> Self {
+    /// Initializes Wear OS host state and configures `app` for round bezel layout & damage mode.
+    pub fn new(app: &mut dyn HostedApp, config: WearHostConfig) -> Self {
         let state = Self {
             config,
             runtime: WearRuntimeState {
@@ -66,7 +67,7 @@ impl WearHostState {
                 focused_node: None,
             },
         };
-        state.sync_tree_profile(tree);
+        state.sync_app_profile(app, None);
         state
     }
 
@@ -82,19 +83,20 @@ impl WearHostState {
 
     /// Switches between [`WearDisplayMode::Active`] and [`WearDisplayMode::Ambient`], pausing
     /// animations and reducing root motion preference during ambient mode.
-    pub fn set_display_mode(&mut self, tree: &mut ViewTree, mode: WearDisplayMode) {
+    pub fn set_display_mode(&mut self, app: &mut dyn HostedApp, mode: WearDisplayMode) {
         self.runtime.display_mode = mode;
-        if self.config.pause_animations_in_ambient {
-            tree.set_animations_paused(mode == WearDisplayMode::Ambient);
-        }
-        self.sync_tree_profile(tree);
+        let paused = self
+            .config
+            .pause_animations_in_ambient
+            .then_some(mode == WearDisplayMode::Ambient);
+        self.sync_app_profile(app, paused);
     }
 
     /// Routes a physical rotary bezel / crown detent tick (`+n` clockwise, `-n` counter-clockwise)
-    /// into spatial focus selection over `candidates` and focuses the chosen node in `tree`.
+    /// into spatial focus selection over `candidates` and focuses the chosen node in `app`.
     pub fn on_rotary_detent(
         &mut self,
-        tree: &mut ViewTree,
+        app: &mut dyn HostedApp,
         detent_delta: i32,
         candidates: &[FocusableCandidate],
     ) -> Option<NodeId> {
@@ -111,7 +113,7 @@ impl WearHostState {
         for _ in 0..steps {
             if let Some(next_nid) = next_spatial_focus(candidates, cur, dir) {
                 cur = Some(next_nid);
-                if tree.set_focus_to_node(next_nid) {
+                if app.input(HostInputEvent::FocusNode(next_nid)).handled {
                     self.runtime.focused_node = Some(next_nid);
                 }
             }
@@ -119,17 +121,11 @@ impl WearHostState {
         cur
     }
 
-    fn sync_tree_profile(&self, tree: &mut ViewTree) {
+    fn sync_app_profile(&self, app: &mut dyn HostedApp, animations_paused: Option<bool>) {
         let tier = match self.config.render_backend {
             WearRenderBackend::VulkanWgpu => TierProfile::FullGpu,
             WearRenderBackend::CpuNativeWindowPartial => TierProfile::CpuKiosk,
         };
-        tree.apply_root_profile_attrs(RootProfileAttrs {
-            tier,
-            shape: DisplayShape::Round,
-            color_depth: ColorDepthBits::Bpp24OrMore,
-            reduced_motion: self.runtime.display_mode == WearDisplayMode::Ambient,
-        });
         let tracking = match self.config.render_backend {
             WearRenderBackend::VulkanWgpu => DamageTrackingMode::DirtyFlagOnly,
             WearRenderBackend::CpuNativeWindowPartial => DamageTrackingMode::BoundingRects {
@@ -137,23 +133,33 @@ impl WearHostState {
                 max_rects_per_commit: 6,
             },
         };
-        tree.set_damage_tracking_mode(tracking);
+        app.configure(HostEnvPatch {
+            root_profile: Some(RootProfileAttrs {
+                tier,
+                shape: DisplayShape::Round,
+                color_depth: ColorDepthBits::Bpp24OrMore,
+                reduced_motion: self.runtime.display_mode == WearDisplayMode::Ambient,
+            }),
+            damage_mode: Some(tracking),
+            animations_paused,
+            ..HostEnvPatch::default()
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use krui_core::LayoutRect;
-    use krui_style::CompiledStyle;
+    use krui_core::{CoreApp, ElementAttrs, ElementRoleFlags, ViewTree};
+    use krui_style::{CompiledStyle, LayoutRect};
 
     fn focusable_button(tree: &mut ViewTree) -> NodeId {
         tree.create_compiled_node(
             None,
             "button",
-            krui_core::ElementAttrs::default(),
+            ElementAttrs::default(),
             CompiledStyle::default(),
-            krui_core::ElementRoleFlags::BUTTON,
+            ElementRoleFlags::BUTTON,
         )
     }
 
@@ -162,6 +168,7 @@ mod tests {
         let mut tree = ViewTree::new();
         let b0 = focusable_button(&mut tree);
         let b1 = focusable_button(&mut tree);
+        let mut app = CoreApp::from_tree(tree);
         let candidates = [
             FocusableCandidate {
                 node: b0,
@@ -186,7 +193,7 @@ mod tests {
         ];
 
         let mut wear = WearHostState::new(
-            &mut tree,
+            &mut app,
             WearHostConfig {
                 diameter_px: 454,
                 render_backend: WearRenderBackend::CpuNativeWindowPartial,
@@ -194,18 +201,18 @@ mod tests {
             },
         );
         assert!(matches!(
-            tree.damage_tracking_mode(),
+            app.tree().damage_tracking_mode(),
             DamageTrackingMode::BoundingRects { .. }
         ));
-        assert!(!tree.animations_paused());
+        assert!(!app.tree().animations_paused());
 
-        assert_eq!(wear.on_rotary_detent(&mut tree, 1, &candidates), Some(b0));
-        assert_eq!(wear.on_rotary_detent(&mut tree, 1, &candidates), Some(b1));
-        assert_eq!(wear.on_rotary_detent(&mut tree, -1, &candidates), Some(b0));
+        assert_eq!(wear.on_rotary_detent(&mut app, 1, &candidates), Some(b0));
+        assert_eq!(wear.on_rotary_detent(&mut app, 1, &candidates), Some(b1));
+        assert_eq!(wear.on_rotary_detent(&mut app, -1, &candidates), Some(b0));
 
-        wear.set_display_mode(&mut tree, WearDisplayMode::Ambient);
-        assert!(tree.animations_paused());
-        wear.set_display_mode(&mut tree, WearDisplayMode::Active);
-        assert!(!tree.animations_paused());
+        wear.set_display_mode(&mut app, WearDisplayMode::Ambient);
+        assert!(app.tree().animations_paused());
+        wear.set_display_mode(&mut app, WearDisplayMode::Active);
+        assert!(!app.tree().animations_paused());
     }
 }

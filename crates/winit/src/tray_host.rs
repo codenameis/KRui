@@ -3,6 +3,7 @@
 use crate::frame_pacing::{KruiWinitEvent, WindowEventHooks};
 use crate::tray::{TrayConfig, TrayMenuItem, WindowCommand};
 use crate::window_loop::host::{ActiveTrayHost, StandardWindowHost, WindowVisibility};
+use krui_host_api::HostedApp;
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 
 #[cfg(feature = "tray")]
@@ -163,7 +164,7 @@ impl ActiveTrayHost {
     }
 }
 
-fn reveal_host_window<H: WindowEventHooks>(host: &mut StandardWindowHost<H>) {
+fn reveal_host_window<A: HostedApp, H: WindowEventHooks<A>>(host: &mut StandardWindowHost<A, H>) {
     host.visibility.reveal();
     if let Some(win) = &host.window {
         win.set_visible(true);
@@ -173,7 +174,7 @@ fn reveal_host_window<H: WindowEventHooks>(host: &mut StandardWindowHost<H>) {
     }
 }
 
-fn hide_host_window<H: WindowEventHooks>(host: &mut StandardWindowHost<H>) {
+fn hide_host_window<A: HostedApp, H: WindowEventHooks<A>>(host: &mut StandardWindowHost<A, H>) {
     host.visibility = WindowVisibility::Hidden;
     host.is_left_mouse_down = false;
     host.hook_pointer_buttons = 0;
@@ -183,8 +184,8 @@ fn hide_host_window<H: WindowEventHooks>(host: &mut StandardWindowHost<H>) {
 }
 
 /// Applies a [`WindowCommand`] returned by a tray handler or window close policy.
-pub(crate) fn apply_window_command_to_host<H: WindowEventHooks>(
-    host: &mut StandardWindowHost<H>,
+pub(crate) fn apply_window_command_to_host<A: HostedApp, H: WindowEventHooks<A>>(
+    host: &mut StandardWindowHost<A, H>,
     event_loop: &ActiveEventLoop,
     cmd: WindowCommand,
 ) {
