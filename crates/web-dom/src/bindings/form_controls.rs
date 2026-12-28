@@ -132,6 +132,7 @@ impl WebDomTree {
             InputKind::Number => "number",
             InputKind::Email => "email",
             InputKind::Search => "search",
+            _ => "text",
         };
         self.set_node_attr(id, "type", t);
     }

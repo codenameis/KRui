@@ -32,6 +32,7 @@ use std::sync::Arc;
 
 /// Scheduling hint returned by [`HostedApp::poll`] and [`HostedApp::frame`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NextFrame {
     #[default]
     Idle,
@@ -41,6 +42,7 @@ pub enum NextFrame {
 
 /// Active state of the IME session on the currently focused editable control.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ImeSessionState {
     #[default]
     Inactive,
@@ -75,6 +77,7 @@ pub struct ImeOutput {
 
 /// Pointer capture / lock state reported to OS window shells.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PointerInteractionState {
     #[default]
     Normal,
@@ -98,6 +101,7 @@ impl PointerInteractionState {
 
 /// One-shot clipboard operation requested by the app during input handling.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ClipboardRequest {
     #[default]
     None,

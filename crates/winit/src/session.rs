@@ -163,6 +163,7 @@ pub(crate) fn apply_platform_clipboard(
                     .platform
             })
         }
+        _ => None,
     }
 }
 

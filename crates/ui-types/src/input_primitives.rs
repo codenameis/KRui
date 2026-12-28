@@ -161,6 +161,7 @@ pub enum ButtonKind {
 
 /// Virtual keyboard / HTML input type hint for `<input>` elements.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum InputKind {
     /// Standard plain-text input (`<input type="text">`).
     #[default]

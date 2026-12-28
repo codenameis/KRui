@@ -164,6 +164,7 @@ impl ManagedWindow {
                 Some(Duration::from_micros(ts.saturating_duration_since(now_ts)))
             }
             NextFrame::Idle | NextFrame::Immediate => None,
+            _ => None,
         };
         absorb_deferred_redraw(&mut self.deferred_redraw_at, deferred_delay, now)
     }

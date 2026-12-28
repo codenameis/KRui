@@ -80,6 +80,7 @@ pub const fn input_kind_to_android_code(kind: InputKind) -> i32 {
         InputKind::Number => 2,
         InputKind::Email => 3,
         InputKind::Search => 5,
+        _ => 0,
     }
 }
 
