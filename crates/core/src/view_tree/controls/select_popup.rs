@@ -14,7 +14,7 @@ use crate::view_tree::focus_transition::FocusTransitionCallbacks;
 use crate::view_tree::style_bridge::content_box::sync_node_text_context;
 use crate::view_tree::style_bridge::semantic_visibility::refresh_control_validity_if_needed;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 mod render;
 pub(crate) use render::emit_select_popup_overlay;
 

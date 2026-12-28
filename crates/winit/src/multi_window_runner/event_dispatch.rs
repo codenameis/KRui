@@ -7,11 +7,10 @@ use crate::frame_pacing::{
     pointer_button_from_winit, AnimationActivity, CaretBlinkState, IdlePacingInput,
     CARET_BLINK_IDLE_TIMEOUT,
 };
-use crate::ime_adapter::ime_event_from_winit;
 use crate::multi_window::{A11ySyncState, ManagedWindow};
 use crate::softbuffer_presenter::DesktopWindowPresenter;
 use krui_a11y::A11yActionRequest;
-use krui_host_api::{HostEnvPatch, HostImeCommand, HostInputEvent, NextFrame};
+use krui_host_api::{HostEnvPatch, NextFrame};
 use krui_style::FramePacingMode;
 use krui_ui_types::{Mods, Timestamp};
 use std::time::Instant;
@@ -32,7 +31,7 @@ pub(super) fn handle_accesskit_event(runner: &mut MultiWindowRunner, ak: accessk
             let Some(neutral) = A11yActionRequest::from_accesskit(&req) else {
                 return;
             };
-            let outcome = mw.dispatch_input(HostInputEvent::A11yAction(neutral));
+            let outcome = mw.dispatch_input(crate::input_translate::a11y_action(neutral));
             if outcome.handled {
                 mw.sync_and_redraw();
             }
@@ -76,7 +75,9 @@ pub(super) fn dispatch_managed_window_event(mw: &mut ManagedWindow, event: Windo
             }
         }
         WindowEvent::CursorLeft { .. } => {
-            let dirty = mw.dispatch_input(HostInputEvent::PointerLeave).handled;
+            let dirty = mw
+                .dispatch_input(crate::input_translate::pointer_leave())
+                .handled;
             mw.sync_cursor_style();
             if dirty {
                 mw.window.request_redraw();
@@ -90,19 +91,17 @@ pub(super) fn dispatch_managed_window_event(mw: &mut ManagedWindow, event: Windo
         WindowEvent::Focused(focused) => handle_managed_focus(mw, focused),
         WindowEvent::Ime(ime) => {
             mw.last_caret_activity = Instant::now();
-            drop(mw.dispatch_input(HostInputEvent::Ime(HostImeCommand::Event(
-                ime_event_from_winit(ime),
-            ))));
+            drop(mw.dispatch_input(crate::input_translate::ime(ime)));
             drop(mw.poll_and_absorb(Instant::now()));
             mw.sync_and_redraw();
         }
         WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
             mw.last_caret_activity = Instant::now();
-            drop(mw.dispatch_input(HostInputEvent::Key {
-                info: key_info_from_winit(&event),
-                mods: mw.mods,
-                repeat: event.repeat,
-            }));
+            drop(mw.dispatch_input(crate::input_translate::key(
+                key_info_from_winit(&event),
+                mw.mods,
+                event.repeat,
+            )));
             drop(mw.poll_and_absorb(Instant::now()));
             mw.sync_and_redraw();
         }
@@ -127,13 +126,15 @@ fn handle_managed_wheel(mw: &mut ManagedWindow, delta: MouseScrollDelta) {
     };
     let (cx, cy) = mw.cursor_pos;
     let dirty = mw
-        .dispatch_input(HostInputEvent::Wheel {
-            x: cx,
-            y: cy,
-            dx,
-            dy,
-            mods: mw.mods,
-        })
+        .dispatch_input(crate::input_translate::wheel(
+            crate::input_translate::WheelInput {
+                x: cx,
+                y: cy,
+                dx,
+                dy,
+                mods: mw.mods,
+            },
+        ))
         .handled;
     mw.sync_cursor_style();
     if dirty {
@@ -153,14 +154,16 @@ fn handle_managed_mouse_button(mw: &mut ManagedWindow, button: MouseButton, pres
     if pressed {
         mw.last_caret_activity = Instant::now();
     }
-    drop(mw.dispatch_input(HostInputEvent::PointerButton {
-        x: cx,
-        y: cy,
-        button: ptr_btn,
-        pressed,
-        mods: mw.mods,
-        now,
-    }));
+    drop(mw.dispatch_input(crate::input_translate::pointer_button(
+        crate::input_translate::PointerButtonInput {
+            x: cx,
+            y: cy,
+            button: ptr_btn,
+            pressed,
+            mods: mw.mods,
+            now,
+        },
+    )));
     mw.sync_and_redraw();
 }
 
@@ -172,7 +175,7 @@ fn handle_managed_focus(mw: &mut ManagedWindow, focused: bool) {
         mw.is_left_mouse_down = false;
         mw.mods = Mods::default();
     }
-    drop(mw.dispatch_input(HostInputEvent::WindowFocusChanged(focused)));
+    drop(mw.dispatch_input(crate::input_translate::window_focus_changed(focused)));
     mw.sync_and_redraw();
 }
 
@@ -192,7 +195,7 @@ pub(super) fn step_managed_window_wait(mw: &mut ManagedWindow, now: Instant) -> 
             mw.is_window_focused
         };
         if mw
-            .dispatch_input(HostInputEvent::SetCaretVisible(blink_on))
+            .dispatch_input(crate::input_translate::set_caret_visible(blink_on))
             .handled
         {
             mw.window.request_redraw();

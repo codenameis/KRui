@@ -5,11 +5,10 @@ use super::{
     WindowEventHooks,
 };
 use crate::frame_pacing::{active_monitor_interval, map_winit_theme, mods_from_winit};
-use crate::ime_adapter::ime_event_from_winit;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
 use crate::tray::resolve_close_request_command;
 use krui_a11y::A11yActionRequest;
-use krui_host_api::{HostEnvPatch, HostImeCommand, HostInputEvent, HostedApp};
+use krui_host_api::{HostEnvPatch, HostedApp};
 use krui_scene::GpuResourceLimits;
 use std::sync::Arc;
 use std::time::Instant;
@@ -139,7 +138,8 @@ impl<A: HostedApp, H: WindowEventHooks<A>> ApplicationHandler<KruiWinitEvent>
                     let Some(neutral) = A11yActionRequest::from_accesskit(&req) else {
                         return;
                     };
-                    let outcome = self.dispatch_app_input(HostInputEvent::A11yAction(neutral));
+                    let outcome =
+                        self.dispatch_app_input(crate::input_translate::a11y_action(neutral));
                     if outcome.handled {
                         self.drain_async_tasks_after_input();
                         drop(self.hooks.on_tick(&mut self.session));
@@ -202,11 +202,7 @@ impl<A: HostedApp, H: WindowEventHooks<A>> ApplicationHandler<KruiWinitEvent>
             WindowEvent::Ime(ime_ev) => {
                 self.flush_pending_pointer_input();
                 self.last_caret_activity = Instant::now();
-                drop(
-                    self.dispatch_app_input(HostInputEvent::Ime(HostImeCommand::Event(
-                        ime_event_from_winit(ime_ev),
-                    ))),
-                );
+                drop(self.dispatch_app_input(crate::input_translate::ime(ime_ev)));
                 self.drain_async_tasks_after_input();
                 self.request_redraw_only();
             }

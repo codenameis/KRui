@@ -7,7 +7,7 @@ pub(crate) use crate::view_tree::style_bridge::world_geom::{
     compute_max_scroll_x, compute_max_scroll_y,
 };
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::ScrollbarWidth;
 use std::rc::Rc;
 

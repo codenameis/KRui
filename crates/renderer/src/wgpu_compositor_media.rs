@@ -9,10 +9,10 @@ use crate::lean_instance::{LeanEncodeResult, LeanQuadInstance};
 use crate::sdf_instance::SdfQuadInstance;
 use crate::tessellate::compute_physical_scissor;
 use crate::tessellate_vertex::GpuVertex;
+use crate::wgpu_compositor_effects::pop_layer_into_parent;
 use crate::wgpu_compositor_exec::{
     submit_recorded_segment_with_pending_scroll, SegmentSubmitPhase, SubmitTarget,
 };
-use crate::wgpu_compositor_wave4::pop_layer_into_parent;
 use crate::wgpu_frame_resources::{
     accumulate_active_layer_bounds, ActiveLayer, AuxBinding, LayerSlotKind, PassDrawItem,
     RecordCounters, RecordEnv, WgpuFrameResources,
@@ -291,7 +291,7 @@ impl WgpuFrameResources {
         }
         let is_premul = matches!(source, ImageSource::Decoded(_));
         let Some(inst) = SdfQuadInstance::image_quad(
-            crate::sdf_instance_aux::ImageQuadSpec {
+            crate::sdf_instance_layers::ImageQuadSpec {
                 rect,
                 uv_rect,
                 clip,
@@ -452,7 +452,7 @@ impl WgpuFrameResources {
             LeanEncodeResult::Empty => {}
             LeanEncodeResult::Fallback => {
                 if let Some(inst) = SdfQuadInstance::glyph(
-                    crate::sdf_instance_aux::GlyphQuadSpec {
+                    crate::sdf_instance_layers::GlyphQuadSpec {
                         g,
                         slot,
                         origin,

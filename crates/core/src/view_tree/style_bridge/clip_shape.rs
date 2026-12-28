@@ -1,6 +1,6 @@
 //! Four-corner CSS padding-box clip geometry (`overflow: hidden | scroll`) and clip intersection.
 
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, BoxShadow, LayoutStyle, PaintStyle};
 
 /// Returns the intersection rectangle of `a` and `b` (clamped to non-negative size).

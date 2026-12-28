@@ -223,7 +223,10 @@ pub(crate) fn filter_primitives_for_damage_indexed(
                     }
                 }
             }
-            _ => {
+            DrawPrimitive::StyledBox { .. }
+            | DrawPrimitive::TextGlyphs { .. }
+            | DrawPrimitive::CanvasBatch { .. }
+            | DrawPrimitive::Image { .. } => {
                 let inside_layer = !layer_stack.is_empty();
                 let hits = primitive_overlaps_rect(prim, dmg, scale, vp);
                 if inside_layer || hits {

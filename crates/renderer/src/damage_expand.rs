@@ -192,7 +192,12 @@ fn classify_prim_expansion(
             let exp = transform_bounds_px(eff_bounds, Affine2::IDENTITY, pad, scale, vp);
             Some((core, exp, true))
         }
-        _ => None,
+        DrawPrimitive::StyledBox { .. }
+        | DrawPrimitive::TextGlyphs { .. }
+        | DrawPrimitive::CanvasBatch { .. }
+        | DrawPrimitive::Image { .. }
+        | DrawPrimitive::PushLayer { .. }
+        | DrawPrimitive::PopLayer => None,
     }
 }
 

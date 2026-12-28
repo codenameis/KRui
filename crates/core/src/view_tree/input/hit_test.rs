@@ -10,8 +10,8 @@ use crate::view_tree::node::{is_node_text_selectable, ElementNode};
 use crate::view_tree::style_bridge::clip_shape::transform_rect_aabb;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_layout::LayoutRect;
 use krui_style::Affine2;
+use krui_style::LayoutRect;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HitFilter {

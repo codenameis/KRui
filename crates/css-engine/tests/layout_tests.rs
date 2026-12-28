@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use krui_layout::LayoutEngine;
+use krui_css_engine::layout::LayoutEngine;
 use krui_style::{
     Dimension, DisplayMode, Edges, FlexDirection, GridTrack, GridTrackList, InsetEdges,
     LayoutStyle, OverflowMode, PositionMode,
@@ -282,7 +282,10 @@ fn hybrid_stylo_sibling_text_context_and_subtree_removal() {
     engine.append_root(sibling);
     assert!(!engine.has_ever_laid_out(sibling));
     assert!(!engine.has_text_context(sibling));
-    engine.set_text_context(sibling, Some(krui_layout::TextContext::default()));
+    engine.set_text_context(
+        sibling,
+        Some(krui_css_engine::layout::TextContext::default()),
+    );
     assert!(engine.has_text_context(sibling));
     assert!(engine.compute_if_dirty_with_stylo(&stylo, 300.0, 200.0, |_, _| (0.0, 0.0)));
     assert!(engine.was_touched_in_last_pass(sibling));

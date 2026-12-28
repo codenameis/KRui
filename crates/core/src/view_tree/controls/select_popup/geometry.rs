@@ -4,7 +4,7 @@ use crate::view_tree::clip_shape::transform_rect_aabb;
 use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_rect;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{Color, ScrollbarWidth};
 
 pub(super) const SELECT_POPUP_ROW_HEIGHT_PX: f32 = 30.0;

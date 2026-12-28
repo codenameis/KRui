@@ -68,7 +68,7 @@ impl DomStore {
 
     pub(crate) fn invalidate_all_text_caches(
         &mut self,
-        mut on_taffy: impl FnMut(krui_layout::LayoutNodeId),
+        mut on_taffy: impl FnMut(krui_css_engine::layout::LayoutNodeId),
     ) {
         for n in &mut self.nodes {
             if n.alive() && !n.is_anchor() {

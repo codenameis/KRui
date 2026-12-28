@@ -94,7 +94,10 @@ pub(super) fn step_layer_op_skia(
             );
             true
         }
-        _ => false,
+        DrawPrimitive::StyledBox { .. }
+        | DrawPrimitive::TextGlyphs { .. }
+        | DrawPrimitive::CanvasBatch { .. }
+        | DrawPrimitive::Image { .. } => false,
     }
 }
 

@@ -8,8 +8,8 @@ use crate::view_tree::content_box::content_box_rect;
 use crate::view_tree::focus_transition::FocusTransitionCallbacks;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_layout::LayoutRect;
 use krui_scene::{CanvasContext2D, DrawPrimitive, PaintScene};
+use krui_style::LayoutRect;
 use krui_style::{Color, LayoutStyle, PaintStyle};
 use std::sync::Arc;
 

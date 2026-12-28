@@ -22,6 +22,7 @@ pub mod clipboard;
 mod cursor_routing;
 mod frame_pacing;
 pub mod ime_adapter;
+mod input_translate;
 pub mod launch;
 pub mod multi_window;
 mod multi_window_runner;

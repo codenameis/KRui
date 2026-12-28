@@ -188,7 +188,7 @@ fn hash_draw_image(
     h: &mut impl Hasher,
     source: &krui_ui_types::ImageSource,
     src_rect: Option<[f32; 4]>,
-    dst_rect: krui_layout::LayoutRect,
+    dst_rect: krui_style::LayoutRect,
     alpha: f32,
 ) {
     hash_image_source(h, source);

@@ -3,7 +3,7 @@
 use super::{accumulate_wheel_delta, should_skip_redundant_cursor_move, wheel_delta_to_logical};
 use crate::frame_pacing::mouse_button_code;
 use crate::window_loop::{StandardWindowHost, WindowEventHooks};
-use krui_host_api::{HostInputEvent, HostedApp};
+use krui_host_api::HostedApp;
 use krui_ui_types::{Mods, PointerButton, TouchPhaseKind};
 use winit::dpi::PhysicalPosition;
 use winit::event::{MouseButton, MouseScrollDelta};
@@ -76,12 +76,16 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         let mods = self.mods;
         let drag_changed = is_down
             && mapped.is_some_and(|(mx, my)| {
-                self.dispatch_app_input(HostInputEvent::PointerDrag { x: mx, y: my, mods })
-                    .handled
+                self.dispatch_app_input(crate::input_translate::pointer_drag(
+                    crate::input_translate::PointerMoveInput { x: mx, y: my, mods },
+                ))
+                .handled
             });
         let (hx, hy) = mapped.unwrap_or((-10_000.0, -10_000.0));
         let hover_changed = self
-            .dispatch_app_input(HostInputEvent::PointerMove { x: hx, y: hy, mods })
+            .dispatch_app_input(crate::input_translate::pointer_move(
+                crate::input_translate::PointerMoveInput { x: hx, y: hy, mods },
+            ))
             .handled;
         let hook_changed = mapped.is_some_and(|(mx, my)| {
             self.hooks
@@ -101,7 +105,7 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             return;
         }
         if self
-            .dispatch_app_input(HostInputEvent::PointerLeave)
+            .dispatch_app_input(crate::input_translate::pointer_leave())
             .handled
         {
             if let Some(win) = &self.window {
@@ -125,13 +129,15 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
                 return;
             }
             let mods = self.mods;
-            let outcome = self.dispatch_app_input(HostInputEvent::Wheel {
-                x: mx,
-                y: my,
-                dx,
-                dy,
-                mods,
-            });
+            let outcome = self.dispatch_app_input(crate::input_translate::wheel(
+                crate::input_translate::WheelInput {
+                    x: mx,
+                    y: my,
+                    dx,
+                    dy,
+                    mods,
+                },
+            ));
             self.drain_async_tasks_after_input();
             if outcome.handled {
                 if let Some(win) = &self.window {
@@ -207,14 +213,18 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         }
         let now = self.now_ts();
         if let Some((mx, my)) = hook_pos {
-            drop(self.dispatch_app_input(HostInputEvent::PointerButton {
-                x: mx,
-                y: my,
-                button: ptr_btn,
-                pressed,
-                mods: self.mods,
-                now,
-            }));
+            drop(
+                self.dispatch_app_input(crate::input_translate::pointer_button(
+                    crate::input_translate::PointerButtonInput {
+                        x: mx,
+                        y: my,
+                        button: ptr_btn,
+                        pressed,
+                        mods: self.mods,
+                        now,
+                    },
+                )),
+            );
             self.drain_async_tasks_after_input();
             drop(self.hooks.on_tick(&mut self.session));
             self.sync_window_cursor_and_pointer_lock();
@@ -227,14 +237,18 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         self.last_caret_activity = std::time::Instant::now();
         let now = self.now_ts();
         if let Some((mx, my)) = self.map_cursor_to_tree() {
-            drop(self.dispatch_app_input(HostInputEvent::PointerButton {
-                x: mx,
-                y: my,
-                button: PointerButton::Primary,
-                pressed: true,
-                mods: self.mods,
-                now,
-            }));
+            drop(
+                self.dispatch_app_input(crate::input_translate::pointer_button(
+                    crate::input_translate::PointerButtonInput {
+                        x: mx,
+                        y: my,
+                        button: PointerButton::Primary,
+                        pressed: true,
+                        mods: self.mods,
+                        now,
+                    },
+                )),
+            );
             self.drain_async_tasks_after_input();
             drop(self.hooks.on_tick(&mut self.session));
             self.sync_and_redraw();
@@ -246,16 +260,20 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         let released_at = self.map_cursor_for_capture_or_hover();
         let now = self.now_ts();
         if let Some((mx, my)) = released_at {
-            drop(self.dispatch_app_input(HostInputEvent::PointerButton {
-                x: mx,
-                y: my,
-                button: PointerButton::Primary,
-                pressed: false,
-                mods: self.mods,
-                now,
-            }));
+            drop(
+                self.dispatch_app_input(crate::input_translate::pointer_button(
+                    crate::input_translate::PointerButtonInput {
+                        x: mx,
+                        y: my,
+                        button: PointerButton::Primary,
+                        pressed: false,
+                        mods: self.mods,
+                        now,
+                    },
+                )),
+            );
         } else {
-            drop(self.dispatch_app_input(HostInputEvent::PointerUp { x: None, y: None }));
+            drop(self.dispatch_app_input(crate::input_translate::pointer_up_none()));
         }
         self.drain_async_tasks_after_input();
         drop(self.hooks.on_tick(&mut self.session));
@@ -275,7 +293,7 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
                 drop(self.hooks.on_pointer_cancel(&mut self.session));
             }
         }
-        drop(self.dispatch_app_input(HostInputEvent::WindowFocusChanged(focused)));
+        drop(self.dispatch_app_input(crate::input_translate::window_focus_changed(focused)));
         self.drain_async_tasks_after_input();
         self.sync_window_cursor_and_pointer_lock();
         self.sync_and_redraw();
@@ -305,13 +323,15 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         if phase == TouchPhaseKind::Started {
             self.last_caret_activity = now;
         }
-        drop(self.dispatch_app_input(HostInputEvent::Touch {
-            id: touch.id,
-            phase,
-            x: mx,
-            y: my,
-            dt_secs: dt,
-        }));
+        drop(self.dispatch_app_input(crate::input_translate::touch(
+            crate::input_translate::TouchInput {
+                id: touch.id,
+                phase,
+                x: mx,
+                y: my,
+                dt_secs: dt,
+            },
+        )));
         self.drain_async_tasks_after_input();
         if self.hooks.on_tick(&mut self.session).is_some() {
             self.sync_and_redraw();

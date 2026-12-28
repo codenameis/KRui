@@ -19,7 +19,6 @@ krui-ui-types = { workspace = true, features = ["image-decode", "svg-runtime"] }
 krui-scene = { workspace = true }
 krui-host-api = { workspace = true }
 krui-css-engine = { workspace = true }
-krui-layout = { workspace = true }
 krui-text = { workspace = true }
 krui-a11y = { workspace = true }
 image = { workspace = true }

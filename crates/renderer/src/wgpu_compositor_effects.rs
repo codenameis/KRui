@@ -577,7 +577,7 @@ pub(crate) fn pop_layer_into_parent(
             )
         } else {
             SdfQuadInstance::composite_layer(
-                crate::sdf_instance_aux::CompositeLayerSpec {
+                crate::sdf_instance_layers::CompositeLayerSpec {
                     clip: popped.clip,
                     clip_radius: popped.clip_radius,
                     clip_radii_raw: popped.clip_radii,

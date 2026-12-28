@@ -8,11 +8,11 @@ description = "Optional Bevy 0.15 ECS inspector control and ExternalViewport ada
 
 [features]
 default = ["viewport"]
-viewport = ["dep:krui-renderer", "dep:wgpu"]
+viewport = ["dep:krui-host-api", "dep:krui-renderer", "dep:wgpu"]
 bevy-ecs = ["dep:bevy_ecs", "dep:bevy_app"]
 
 [dependencies]
-krui-host-api = { workspace = true }
+krui-host-api = { workspace = true, optional = true }
 krui-renderer = { workspace = true, features = ["gpu"], optional = true }
 krui-signals = { workspace = true }
 krui-ui-types = { workspace = true }

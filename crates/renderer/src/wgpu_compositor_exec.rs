@@ -72,7 +72,7 @@ pub(crate) fn submit_recorded_segment_with_pending_scroll(
             sampleable: out_is_sampleable,
         },
     );
-    crate::wgpu_compositor_wave4::ensure_stencil_target_if_needed(res, ctx, (vw, vh));
+    crate::wgpu_compositor_effects::ensure_stencil_target_if_needed(res, ctx, (vw, vh));
 
     let desc = wgpu::CommandEncoderDescriptor {
         label: Some("KRui Phase4 Compositor Encoder"),
@@ -212,7 +212,7 @@ pub(crate) fn prepare_segment_for_encoder(
 ) -> Arc<wgpu::BindGroup> {
     let atlas_bg = upload_atlas_and_geometry_buffers(res, ctx, out.size);
     prepare_blur_resources(res, ctx, out);
-    crate::wgpu_compositor_wave4::ensure_stencil_target_if_needed(res, ctx, out.size);
+    crate::wgpu_compositor_effects::ensure_stencil_target_if_needed(res, ctx, out.size);
     atlas_bg
 }
 
@@ -228,7 +228,7 @@ pub(crate) fn push_swapchain_blit_instance(
         phys_h: vh as f32,
     };
     SdfQuadInstance::composite_layer(
-        crate::sdf_instance_aux::CompositeLayerSpec {
+        crate::sdf_instance_layers::CompositeLayerSpec {
             clip: None,
             clip_radius: 0.0,
             clip_radii_raw: [0.0; 4],

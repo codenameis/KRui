@@ -4,7 +4,7 @@ use crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped;
 use crate::view_tree::style_bridge::semantic_visibility::is_node_semantically_hidden;
 use crate::view_tree::style_bridge::stacking_env::{is_top_layer_node, StackEnv};
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{
     compute_projective_quad, mat4_perspective_origin, Affine2, DisplayMode, Mat4, PaintStyle,
     PositionMode, ProjectiveQuad,

@@ -1,6 +1,6 @@
 //! Offscreen quarantine configuration, text measurement context, cache eviction, and slot geometry helpers.
 
-use crate::host::LayoutNodeSlot;
+use crate::layout::host::LayoutNodeSlot;
 use slotmap::{DefaultKey, SlotMap};
 use std::sync::Arc;
 use taffy::{ClearState, NodeId};
@@ -14,7 +14,7 @@ pub enum QuarantineInvalidation {
     PreserveLayout,
 }
 
-/// Text and media measurement context attached to leaf nodes in [`crate::LayoutEngine`].
+/// Text and media measurement context attached to leaf nodes in [`crate::layout::LayoutEngine`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextContext {
     /// Measured plain text string (shared via `Arc<str>` to deduplicate repeated DOM labels).
@@ -137,7 +137,7 @@ pub(super) fn detach_child_from_parent_in_slots(
     }
 }
 
-impl crate::LayoutEngine {
+impl crate::layout::LayoutEngine {
     /// Returns `true` if `node` currently stores an explicit `TextContext`.
     pub fn has_text_context(&self, node: NodeId) -> bool {
         self.slots
@@ -243,7 +243,7 @@ impl crate::LayoutEngine {
 #[cfg(test)]
 mod tests {
     use super::QuarantineInvalidation;
-    use crate::LayoutEngine;
+    use crate::layout::LayoutEngine;
     use krui_style::LayoutStyle;
 
     #[test]

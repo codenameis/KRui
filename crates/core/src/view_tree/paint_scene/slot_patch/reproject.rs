@@ -99,7 +99,7 @@ fn emit_self_into_scratch(
 fn reproject_primitive(
     prim: &DrawPrimitive,
     delta: Affine2,
-    expected_clip: Option<krui_layout::LayoutRect>,
+    expected_clip: Option<krui_style::LayoutRect>,
 ) -> Option<DrawPrimitive> {
     let mut cloned = prim.clone();
     match &mut cloned {

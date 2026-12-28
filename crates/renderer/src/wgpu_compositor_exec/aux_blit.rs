@@ -231,11 +231,11 @@ fn encode_stencil_clip_op(
         .filter(|_| op.target_id == 0 && !seg_ctx.use_swapchain_scene);
     let aux_bg = resolve_aux_bg(res, ctx, op.aux);
     let (vw, vh) = seg_ctx.vp_size;
-    crate::wgpu_compositor_wave4::encode_stencil_clip_composite(
+    crate::wgpu_compositor_effects::encode_stencil_clip_composite(
         encoder,
         res,
         ctx,
-        crate::wgpu_compositor_wave4::StencilCompositeSpec {
+        crate::wgpu_compositor_effects::StencilCompositeSpec {
             pipes: pass_pipes,
             view,
             load_clear: op.load_clear,

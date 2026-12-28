@@ -21,7 +21,7 @@ const INITIAL_NODE_SLOT_CAPACITY: usize = 64;
 
 /// Outcome of releasing a single DOM node slot so callers can teardown Taffy/Stylo/effects.
 pub(crate) struct ReleasedNodeSlot {
-    pub(crate) taffy_node: Option<krui_layout::LayoutNodeId>,
+    pub(crate) taffy_node: Option<krui_css_engine::layout::LayoutNodeId>,
     pub(crate) stylo_node: Option<CssNodeId>,
     pub(crate) text_stylo_node: Option<CssNodeId>,
     pub(crate) effects: Vec<Effect>,
@@ -348,7 +348,9 @@ impl DomStore {
         self.fixed_nodes.retain(|&fid| fid != id);
     }
 
-    pub(crate) fn prune_and_collect_fixed_taffy(&mut self) -> Vec<krui_layout::LayoutNodeId> {
+    pub(crate) fn prune_and_collect_fixed_taffy(
+        &mut self,
+    ) -> Vec<krui_css_engine::layout::LayoutNodeId> {
         let nodes = &self.nodes;
         self.fixed_nodes.retain(|id| {
             nodes

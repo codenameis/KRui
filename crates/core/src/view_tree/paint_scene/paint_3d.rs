@@ -12,8 +12,8 @@ use crate::view_tree::style_bridge::perspective_geom::{
 };
 use crate::view_tree::style_bridge::stacking_env::StackEnv;
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_layout::LayoutRect;
 use krui_scene::{DrawPrimitive, PaintScene, ResolvedClipPath};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Mat4};
 
 /// Control-flow decision returned to `emit_stacking_context` after evaluating 3D & layer state.

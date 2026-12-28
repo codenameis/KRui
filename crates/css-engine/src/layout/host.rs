@@ -1,8 +1,8 @@
-//! `SlotMap` layout node storage and [`TaffyLayoutHost`] adapter for [`crate::LayoutEngine`].
+//! `SlotMap` layout node storage and [`TaffyLayoutHost`] adapter for [`crate::layout::LayoutEngine`].
 
-use crate::measure::measure_taffy_leaf;
-use crate::TextContext;
-use krui_css_engine::{CssNodeId, TaffyLayoutHost};
+use crate::layout::measure::measure_taffy_leaf;
+use crate::layout::TextContext;
+use crate::{CssNodeId, TaffyLayoutHost};
 use krui_style::{AlignItems, Dimension, DisplayMode, FlexDirection, LayoutStyle, PositionMode};
 use slotmap::{DefaultKey, Key, SlotMap, SparseSecondaryMap};
 use taffy::prelude::{AvailableSpace, Size};

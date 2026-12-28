@@ -287,13 +287,15 @@ impl ManagedWindow {
         if phase == TouchPhaseKind::Started {
             self.last_caret_activity = now;
         }
-        drop(self.dispatch_input(HostInputEvent::Touch {
-            id: touch.id,
-            phase,
-            x,
-            y,
-            dt_secs: dt,
-        }));
+        drop(self.dispatch_input(crate::input_translate::touch(
+            crate::input_translate::TouchInput {
+                id: touch.id,
+                phase,
+                x,
+                y,
+                dt_secs: dt,
+            },
+        )));
         self.sync_and_redraw();
     }
 
@@ -306,10 +308,14 @@ impl ManagedWindow {
         let mods = self.mods;
         let drag = is_down
             && self
-                .dispatch_input(HostInputEvent::PointerDrag { x: lx, y: ly, mods })
+                .dispatch_input(crate::input_translate::pointer_drag(
+                    crate::input_translate::PointerMoveInput { x: lx, y: ly, mods },
+                ))
                 .handled;
         let hover = self
-            .dispatch_input(HostInputEvent::PointerMove { x: lx, y: ly, mods })
+            .dispatch_input(crate::input_translate::pointer_move(
+                crate::input_translate::PointerMoveInput { x: lx, y: ly, mods },
+            ))
             .handled;
         self.sync_cursor_style();
         if drag || hover {

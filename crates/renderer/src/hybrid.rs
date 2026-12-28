@@ -115,7 +115,9 @@ impl HybridController {
             DrawPrimitive::Image { source, .. } => {
                 matches!(source, krui_ui_types::ImageSource::External { .. })
             }
-            _ => false,
+            DrawPrimitive::TextGlyphs { .. }
+            | DrawPrimitive::CanvasBatch { .. }
+            | DrawPrimitive::PopLayer => false,
         })
     }
 

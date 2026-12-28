@@ -8,7 +8,8 @@ use super::viewport_quarantine_geom::{
     resolve_container_view, should_item_sleep, ContainerViewSnapshot,
 };
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_layout::{LayoutRect, QuarantineInvalidation};
+use krui_css_engine::layout::QuarantineInvalidation;
+use krui_style::LayoutRect;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug)]

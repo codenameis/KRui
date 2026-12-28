@@ -9,16 +9,21 @@ description = "Pure-Rust CSS engine built on cssparser 0.38 and KRui style types
 
 [features]
 default = ["taffy"]
-taffy = ["dep:taffy"]
+taffy = ["dep:taffy", "dep:slotmap"]
 
 [dependencies]
 krui-style = { workspace = true }
 cssparser = "0.38"
 smallvec = "1.15"
+slotmap = { workspace = true, optional = true }
 taffy = { workspace = true, optional = true }
 
 [[test]]
 name = "bridge_basics"
+required-features = ["taffy"]
+
+[[test]]
+name = "layout_tests"
 required-features = ["taffy"]
 
 [[test]]

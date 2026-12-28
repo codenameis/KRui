@@ -63,7 +63,7 @@ impl ViewTree {
     }
 
     /// Returns the visible, enabled, clip-intersected world rect of `node_id` for widget hotspots.
-    pub(crate) fn visible_hotspot_rect(&self, node_id: NodeId) -> Option<krui_layout::LayoutRect> {
+    pub(crate) fn visible_hotspot_rect(&self, node_id: NodeId) -> Option<krui_style::LayoutRect> {
         let inner = self.inner.borrow();
         let node = inner.node(node_id)?;
         let eff_opacity = inner
@@ -128,7 +128,7 @@ impl ViewTree {
             if x1 <= x0 || y1 <= y0 {
                 return None;
             }
-            rect = krui_layout::LayoutRect {
+            rect = krui_style::LayoutRect {
                 x: x0,
                 y: y0,
                 width: x1 - x0,

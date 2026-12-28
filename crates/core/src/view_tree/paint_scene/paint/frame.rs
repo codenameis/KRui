@@ -11,8 +11,8 @@ use crate::view_tree::paint_text::{emit_node_text_primitives, NodeTextEmitSpec};
 use crate::view_tree::style_bridge::stacking_env::StackEnv;
 use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_layout::LayoutRect;
 use krui_scene::PaintScene;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, DisplayMode, PositionMode};
 use std::rc::Rc;
 

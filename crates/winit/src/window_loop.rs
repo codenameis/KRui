@@ -95,11 +95,11 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             self.apply_hook_effect(Some(hook_effect));
             return;
         }
-        drop(self.dispatch_app_input(HostInputEvent::Key {
-            info: key_info,
-            mods: self.mods,
-            repeat: event.repeat,
-        }));
+        drop(self.dispatch_app_input(crate::input_translate::key(
+            key_info,
+            self.mods,
+            event.repeat,
+        )));
         self.drain_async_tasks_after_input();
         self.sync_window_cursor_and_pointer_lock();
         self.request_redraw_only();

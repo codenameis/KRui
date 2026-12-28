@@ -10,7 +10,7 @@ use crate::view_tree::style_bridge::perspective_geom::{
 };
 use crate::view_tree::style_bridge::stacking_env::{is_top_layer_node, StackEnv};
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{inverse_project_point, Affine2, DisplayMode, Mat4, PaintStyle, PositionMode};
 
 /// Walks ancestors of occluded node `occ` to find the nearest visible matching node for `filter`.

@@ -43,7 +43,7 @@ mod radii;
 #[cfg(feature = "gpu")]
 mod sdf_instance;
 #[cfg(feature = "gpu")]
-mod sdf_instance_aux;
+mod sdf_instance_layers;
 #[cfg(feature = "gpu")]
 mod tessellate;
 #[cfg(feature = "gpu")]
@@ -68,13 +68,13 @@ mod wgpu_blur_exec;
 #[cfg(feature = "gpu")]
 mod wgpu_compositor;
 #[cfg(feature = "gpu")]
+mod wgpu_compositor_effects;
+#[cfg(feature = "gpu")]
 mod wgpu_compositor_emit;
 #[cfg(feature = "gpu")]
 mod wgpu_compositor_exec;
 #[cfg(feature = "gpu")]
 mod wgpu_compositor_media;
-#[cfg(feature = "gpu")]
-mod wgpu_compositor_wave4;
 #[cfg(feature = "gpu")]
 mod wgpu_damage;
 #[cfg(feature = "gpu")]

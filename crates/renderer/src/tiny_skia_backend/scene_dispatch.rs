@@ -206,7 +206,9 @@ pub(super) fn render_primitive_skia(
         DrawPrimitive::Image { .. } => {
             render_image_prim_skia(pixmap, caches, prim, scale, scale_tx, inline_opacity)
         }
-        _ => (0, 0),
+        DrawPrimitive::StyledBox { .. }
+        | DrawPrimitive::PushLayer { .. }
+        | DrawPrimitive::PopLayer => (0, 0),
     }
 }
 

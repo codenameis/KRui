@@ -371,7 +371,7 @@ impl WgpuFrameResources {
             self.segment.effects_instances.len(),
             self.segment.canvas_verts.len(),
         );
-        crate::wgpu_compositor_wave4::emit_box_gradient_stack(
+        crate::wgpu_compositor_effects::emit_box_gradient_stack(
             &mut self.segment,
             &mut self.gradient_luts,
             off_tid,
@@ -391,7 +391,7 @@ impl WgpuFrameResources {
             }
         }
         accumulate_active_layer_bounds(&mut temp_stack, &self.segment, start, ctx.env);
-        crate::wgpu_compositor_wave4::pop_layer_into_parent(
+        crate::wgpu_compositor_effects::pop_layer_into_parent(
             &mut self.segment,
             &temp_stack[0],
             target_id,
@@ -410,7 +410,7 @@ impl WgpuFrameResources {
         initialized: &mut [bool],
     ) {
         self.emit_outer_shadow_and_blur(target_id, spec, fx, env, initialized);
-        crate::wgpu_compositor_wave4::emit_box_gradient_stack(
+        crate::wgpu_compositor_effects::emit_box_gradient_stack(
             &mut self.segment,
             &mut self.gradient_luts,
             target_id,

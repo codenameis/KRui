@@ -14,8 +14,8 @@ pub(crate) use crate::view_tree::paint_box_layers::{emit_scrollbar_thumb, Scroll
 use crate::view_tree::style_bridge::world_rects::update_world_rects_recursive;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_layout::LayoutRect;
 use krui_scene::{DrawPrimitive, PaintScene, ResolvedConicGradient, ResolvedRadialGradient};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect, DamageTrackingMode};
 
 /// Minimum highlight box height (logical px).

@@ -7,8 +7,8 @@ use crate::view_tree::paint_scene::scroll_shift_guard::compute_safe_scroll_shift
 use crate::view_tree::paint_scene::slot_patch::try_fast_patch_nodes;
 use crate::view_tree::select_popup::emit_select_popup_overlay;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
-use krui_layout::LayoutRect;
 use krui_scene::{FrameDamageOutput, PaintScene, SceneBuildPerfStats, SceneBuildPhaseTimings};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color};
 use std::sync::Arc;
 

@@ -4,8 +4,8 @@ mod merge;
 pub(crate) use self::merge::merge_damage_rects;
 use self::merge::{diff_snapshots, glyph_run_world_rect, transform_and_clamp};
 use super::damage_hash::hash_primitive;
-use krui_layout::LayoutRect;
 use krui_scene::{DrawPrimitive, PaintScene};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect, DamageTrackingMode};
 
 pub(super) const PRIMITIVE_AA_PAD_PX: f32 = 2.0;
@@ -245,7 +245,10 @@ fn collect_primitive_snaps(
                     blur_pad_sum = (blur_pad_sum - bp).max(0.0);
                 }
             }
-            _ => {}
+            DrawPrimitive::StyledBox { .. }
+            | DrawPrimitive::TextGlyphs { .. }
+            | DrawPrimitive::CanvasBatch { .. }
+            | DrawPrimitive::Image { .. } => {}
         }
         out.push(snap);
     }

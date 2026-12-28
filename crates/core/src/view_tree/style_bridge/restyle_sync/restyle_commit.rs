@@ -16,7 +16,7 @@ use std::rc::Rc;
 pub(super) struct StyledFieldWrite {
     pub(super) prev_dp: (DisplayMode, PositionMode),
     pub(super) prev_layout: LayoutStyle,
-    pub(super) taffy_opt: Option<krui_layout::LayoutNodeId>,
+    pub(super) taffy_opt: Option<krui_css_engine::layout::LayoutNodeId>,
     pub(super) text_changed: bool,
 }
 
@@ -111,7 +111,7 @@ pub(super) struct RelayoutDamageInput<'a> {
     pub(super) next_layout: LayoutStyle,
     pub(super) transition_spec: krui_style::TransitionSpec,
     pub(super) font_size: f32,
-    pub(super) taffy_opt: Option<krui_layout::LayoutNodeId>,
+    pub(super) taffy_opt: Option<krui_css_engine::layout::LayoutNodeId>,
     pub(super) is_initial: bool,
     pub(super) has_layout_slot: bool,
     pub(super) prev_target_style: Option<&'a CompiledStyle>,

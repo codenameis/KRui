@@ -6,11 +6,11 @@ use crate::view_tree::paint_scene::slot_patch::{
     PaintSlot, PaintSlotRecord, ScrollContainerRecord, ScrollContainerSlot, SlotPatchCommit,
 };
 use crate::view_tree::NodeId;
-use krui_layout::LayoutRect;
 use krui_scene::{
     DrawPrimitive, FrameDamageOutput, PaintScene, SceneBuildPerfStats, SceneBuildPhaseTimings,
     ScrollShiftHint,
 };
+use krui_style::LayoutRect;
 use krui_style::{Color, DamageRect, DamageTrackingMode};
 use std::sync::Arc;
 

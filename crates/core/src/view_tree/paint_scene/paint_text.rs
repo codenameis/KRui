@@ -16,8 +16,8 @@ use crate::view_tree::paint_text_decorations::{
 use crate::view_tree::style_bridge::clip_shape::transform_rect_aabb;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_layout::LayoutRect;
 use krui_scene::PaintScene;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, CompiledStyle, PaintStyle};
 
 const UA_CARET_WIDTH_PX: f32 = 2.0;

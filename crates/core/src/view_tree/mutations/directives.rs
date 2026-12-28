@@ -2,8 +2,8 @@
 //! reactive option update dispatch, pointer capture helpers, and unmount cleanup.
 
 use crate::view_tree::{NodeId, PointerEvent, ViewTree, ViewTreeInner};
-use krui_layout::LayoutRect;
 use krui_signals::{untracked, Effect, Scope};
+use krui_style::LayoutRect;
 use krui_ui_types::{DirectiveControl, IntoDirectiveControl, InvokeBareDirective};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};

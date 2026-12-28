@@ -2,35 +2,21 @@
 //!
 //! Taffy 0.15 Flexbox, Block, and CSS Grid solver integration for KRui.
 //!
-//! Backs each layout node in a `SlotMap` slot that implements [`krui_css_engine::TaffyLayoutHost`],
+//! Backs each layout node in a `SlotMap` slot that implements [`crate::TaffyLayoutHost`],
 //! reading CSS properties zero-copy from [`CssEngine`] while allowing explicit [`LayoutStyle`]
 //! overrides for the synthetic root, `LayoutSlot` bindings, Tier-2 transitions, and standalone tests.
-
-#![forbid(unsafe_code)]
-#![cfg_attr(
-    not(test),
-    deny(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::await_holding_lock,
-        clippy::await_holding_refcell_ref
-    )
-)]
 
 mod host;
 mod measure;
 mod quarantine;
 mod tree;
 
+use crate::{run_taffy_layout, run_taffy_layout_standalone, CssEngine, CssNodeId};
 use host::{
     push_override_node_o1, sync_override_membership_slot, synthetic_root_layout_style, LayoutHost,
     LayoutNodeSlot, LayoutSparseTables,
 };
-use krui_css_engine::{run_taffy_layout, run_taffy_layout_standalone, CssEngine, CssNodeId};
-pub use krui_style::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::LayoutStyle;
 pub use measure::MIN_MEASURED_FONT_SIZE_PX;
 use quarantine::{
@@ -442,7 +428,7 @@ mod tests {
     fn plain_stylo_nodes_allocate_zero_sparse_entries_and_remove_subtree_clears_sparse() {
         let mut engine = LayoutEngine::new();
         let baseline = sparse_total_entries(&engine.sparse); // synthetic root override only
-        let mut css = krui_css_engine::CssEngine::new(krui_css_engine::DeviceConfig::default());
+        let mut css = crate::CssEngine::new(crate::DeviceConfig::default());
         let parent_css = css.alloc_element("div");
         let child_css = css.alloc_element("span");
         let parent = engine.create_stylo_node(parent_css);
@@ -475,7 +461,7 @@ mod tests {
         for (i, &id) in engine.override_nodes.iter().enumerate() {
             assert_eq!(engine.override_pos.get(&id).copied(), Some(i));
         }
-        let mut css = krui_css_engine::CssEngine::new(krui_css_engine::DeviceConfig::default());
+        let mut css = crate::CssEngine::new(crate::DeviceConfig::default());
         let sa = css.alloc_element("div");
         engine.set_stylo_node(a, Some(sa));
         engine.set_layout_override(a, LayoutStyle::default());

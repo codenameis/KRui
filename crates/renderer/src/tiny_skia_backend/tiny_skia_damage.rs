@@ -259,7 +259,10 @@ fn scene_requires_full_redraw(primitives: &[DrawPrimitive]) -> bool {
             perspective,
             ..
         } => *filter != krui_style::CssFilterEffect::default() || perspective.is_some(),
-        _ => false,
+        DrawPrimitive::TextGlyphs { .. }
+        | DrawPrimitive::CanvasBatch { .. }
+        | DrawPrimitive::Image { .. }
+        | DrawPrimitive::PopLayer => false,
     })
 }
 

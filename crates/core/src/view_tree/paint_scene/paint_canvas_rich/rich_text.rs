@@ -4,11 +4,11 @@ use super::{CanvasEmitCtx, CanvasEmitState};
 use crate::view_tree::clip_shape::transform_rect_aabb;
 use crate::view_tree::clip_shape::{intersect_clip_states, ClipState};
 use crate::view_tree::ViewTreeInner;
-use krui_layout::LayoutRect;
 use krui_scene::{
     CanvasCommand, CanvasFillRule, CanvasTextAlign, DrawPrimitive, PaintScene, PathSegment,
     ResolvedClipPath,
 };
+use krui_style::LayoutRect;
 use krui_style::{Affine2, CssFilterEffect, LineHeight, TextStyle};
 use std::sync::Arc;
 
@@ -66,7 +66,20 @@ pub(super) fn emit_interleaved_primitive_cmd(
             (prim_tx, eff_clip, ctx.effective_opacity * *alpha),
             scene,
         ),
-        _ => {}
+        CanvasCommand::FillRect { .. }
+        | CanvasCommand::StrokeRect { .. }
+        | CanvasCommand::FillCircle { .. }
+        | CanvasCommand::StrokeLine { .. }
+        | CanvasCommand::FillPath { .. }
+        | CanvasCommand::StrokePath { .. }
+        | CanvasCommand::SetTransform(_)
+        | CanvasCommand::PushClip { .. }
+        | CanvasCommand::PopClip
+        | CanvasCommand::FillGradient { .. }
+        | CanvasCommand::FillRectsBatch { .. }
+        | CanvasCommand::StrokePolyline { .. }
+        | CanvasCommand::StrokeSegmentsBatch { .. }
+        | CanvasCommand::DrawMarkersBatch { .. } => {}
     }
     for _ in 0..complex_layers {
         scene.primitives.push(DrawPrimitive::PopLayer);

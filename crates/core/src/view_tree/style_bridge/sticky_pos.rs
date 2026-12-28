@@ -3,7 +3,7 @@
 
 use crate::view_tree::content_box::{content_box_rect, text_clip_box_rect};
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{Dimension, DisplayMode, InsetEdges, PositionMode};
 
 /// Clamps `scrolled_rect` (`node.world_rect - scroll_offset`) for `position: sticky` elements

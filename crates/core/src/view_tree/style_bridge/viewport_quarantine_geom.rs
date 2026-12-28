@@ -2,7 +2,7 @@
 
 use super::clip_shape::{compute_padding_box_clip, intersect_rects};
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{DisplayMode, PositionMode};
 use std::collections::HashSet;
 

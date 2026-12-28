@@ -8,8 +8,8 @@ use crate::view_tree::node::compute_node_shaped_key;
 use crate::view_tree::text_edit::compose_node_display_and_ime_ranges;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_layout::LayoutRect;
 use krui_style::CompiledStyle;
+use krui_style::LayoutRect;
 use krui_text::ShapedTextLayout;
 use std::rc::Rc;
 

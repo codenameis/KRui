@@ -1,7 +1,7 @@
 //! Frame-budget telemetry (`FrameTelemetry`) and `EngineSession` runner over [`HostedApp`].
 
 use krui_a11y::A11yActionRequest;
-use krui_host_api::{ClipboardRequest, HostEnvPatch, HostInputEvent, HostedApp, PlatformOutput};
+use krui_host_api::{ClipboardRequest, HostEnvPatch, HostedApp, PlatformOutput};
 use krui_renderer::AdaptiveRenderer;
 #[cfg(feature = "gpu")]
 use krui_renderer::GpuContext;
@@ -158,7 +158,10 @@ pub(crate) fn apply_platform_clipboard(
         }
         ClipboardRequest::Read => {
             let text = crate::clipboard::get_clipboard_text();
-            (!text.is_empty()).then(|| app.input(HostInputEvent::ClipboardPaste(text)).platform)
+            (!text.is_empty()).then(|| {
+                app.input(crate::input_translate::clipboard_paste(text))
+                    .platform
+            })
         }
     }
 }
@@ -388,11 +391,9 @@ impl<A: HostedApp> EngineSession<A> {
 
     /// Routes and executes a key-down event through [`HostedApp::input`], handling clipboard requests.
     pub fn handle_key_down(&mut self, key_info: &KeyInfo, mods: Mods, repeat: bool) -> bool {
-        let outcome = self.app.input(HostInputEvent::Key {
-            info: key_info.clone(),
-            mods,
-            repeat,
-        });
+        let outcome = self
+            .app
+            .input(crate::input_translate::key(key_info.clone(), mods, repeat));
         self.absorb_standalone_platform(outcome.platform);
         outcome.handled
     }
@@ -447,7 +448,7 @@ impl<A: HostedApp> EngineSession<A> {
         let Some(neutral) = A11yActionRequest::from_accesskit(request) else {
             return false;
         };
-        let outcome = self.app.input(HostInputEvent::A11yAction(neutral));
+        let outcome = self.app.input(crate::input_translate::a11y_action(neutral));
         self.absorb_standalone_platform(outcome.platform);
         outcome.handled
     }

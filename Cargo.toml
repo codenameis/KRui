@@ -57,7 +57,6 @@ members = [
     "crates/ui-macros",
     "crates/charts",
     "crates/css-engine",
-    "crates/layout",
     "crates/text",
     "crates/a11y",
     "crates/scene",
@@ -89,7 +88,6 @@ krui-ui-types = { path = "crates/ui-types" }
 krui-ui-reactive = { path = "crates/ui-reactive" }
 krui-assets = { path = "crates/assets", default-features = false }
 krui-css-engine = { path = "crates/css-engine" }
-krui-layout = { path = "crates/layout", default-features = false }
 krui-text = { path = "crates/text", default-features = false }
 krui-a11y = { path = "crates/a11y", default-features = false }
 krui-scene = { path = "crates/scene" }
@@ -153,9 +151,6 @@ strip = "symbols"
 opt-level = 3
 
 [profile.release.package.krui-core]
-opt-level = 3
-
-[profile.release.package.krui-layout]
 opt-level = 3
 
 [profile.release.package.krui-text]

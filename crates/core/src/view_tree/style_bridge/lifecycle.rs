@@ -11,7 +11,7 @@ impl ViewTreeInner {
     ) -> (Scope, Vec<Effect>, Vec<Scope>) {
         let out = self.dom.reset_for_replace_root(next_scope);
         self.style.reset_for_tree_replace(&out.stylo_to_dispose);
-        self.layout_engine = krui_layout::LayoutEngine::new();
+        self.layout_engine = krui_css_engine::layout::LayoutEngine::new();
         self.a11y_engine = krui_a11y::AccessibilityEngine::new();
         self.interaction.reset_for_tree_replace();
         self.dirty.reset();

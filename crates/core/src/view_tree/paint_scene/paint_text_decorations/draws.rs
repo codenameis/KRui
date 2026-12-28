@@ -8,8 +8,8 @@ use crate::view_tree::content_box::{
     compute_text_origin_x_offset, content_box_rect, single_line_input_align_dx,
 };
 use krui_a11y::SemanticRole;
-use krui_layout::LayoutRect;
 use krui_scene::{DrawPrimitive, PaintScene};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, AlignItems, Color, CompiledStyle, DisplayMode};
 
 pub(in crate::view_tree::paint_scene) type ShapedNodeTextMeta = (

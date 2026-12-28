@@ -1,7 +1,7 @@
 //! Rounded-corner SDF hit-test containment, clip-shape point checks, and layout rect propagation.
 
 use crate::view_tree::clip_shape::{compute_padding_box_clip, normalize_radii_4_core, ClipState};
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, LayoutStyle, PaintStyle};
 
 /// Returns `true` when `pt` falls inside the padding box clip rect when `clips_self` is active.

@@ -3,8 +3,8 @@
 mod canvas;
 
 use canvas::{hash_canvas_cmd, hash_path_segments};
-use krui_layout::LayoutRect;
 use krui_scene::{DrawPrimitive, ResolvedConicGradient, ResolvedRadialGradient};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, ClipFillRule};
 use std::hash::{Hash, Hasher};
 

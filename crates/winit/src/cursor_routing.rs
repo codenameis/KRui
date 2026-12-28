@@ -9,7 +9,7 @@ use pointer_dispatch::is_same_logical_pos;
 use crate::frame_pacing::apply_window_cursor;
 use crate::ime_adapter::sync_window_ime_cursor_area_cached_with_offset;
 use crate::window_loop::{StandardWindowHost, WindowEventHooks};
-use krui_host_api::{HostInputEvent, HostedApp};
+use krui_host_api::HostedApp;
 use std::time::Instant;
 use winit::event::MouseScrollDelta;
 use winit::window::CursorGrabMode;
@@ -114,7 +114,7 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             self.visibility.is_focused()
         };
         if self
-            .dispatch_app_input(HostInputEvent::SetCaretVisible(blink_on))
+            .dispatch_app_input(crate::input_translate::set_caret_visible(blink_on))
             .handled
         {
             if let Some(win) = &self.window {
@@ -190,11 +190,9 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         if !fx.is_finite() || !fy.is_finite() {
             return;
         }
-        let outcome = self.dispatch_app_input(HostInputEvent::RelativePointerMotion {
-            dx: fx,
-            dy: fy,
-            mods: self.mods,
-        });
+        let outcome = self.dispatch_app_input(crate::input_translate::relative_pointer_motion(
+            fx, fy, self.mods,
+        ));
         if outcome.needs_frame {
             if let Some(win) = &self.window {
                 win.request_redraw();

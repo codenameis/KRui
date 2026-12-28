@@ -6,9 +6,9 @@ use self::rich_text::{
 };
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_layout::LayoutRect;
 use krui_scene::{CanvasCommand, CanvasFillRule, DrawPrimitive, PaintScene, PathSegment};
 use krui_style::Affine2;
+use krui_style::LayoutRect;
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]

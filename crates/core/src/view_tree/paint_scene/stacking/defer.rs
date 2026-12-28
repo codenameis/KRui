@@ -13,8 +13,8 @@ use crate::view_tree::paint::{
 use crate::view_tree::pointer_vars::is_pseudo_before_node;
 use crate::view_tree::semantics::is_node_semantically_hidden;
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_layout::LayoutRect;
 use krui_scene::{DrawPrimitive, PaintScene};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, DisplayMode, PositionMode};
 
 struct HoistedSc {

@@ -279,19 +279,14 @@ impl AndroidSession {
         if !x_px.is_finite() || !y_px.is_finite() {
             return false;
         }
-        let s = self.scale_factor.max(1.0);
-        let dt = if dt_seconds.is_finite() {
-            dt_seconds.max(0.0)
-        } else {
-            0.0
-        };
-        let outcome = self.app.input(HostInputEvent::Touch {
-            id: pointer_id,
+        let outcome = self.app.input(crate::input_translate::translate_touch(
+            pointer_id,
             phase,
-            x: x_px / s,
-            y: y_px / s,
-            dt_secs: dt,
-        });
+            x_px,
+            y_px,
+            self.scale_factor,
+            dt_seconds,
+        ));
         self.sync_ime_from_output(&outcome.platform.ime);
         outcome.handled
     }

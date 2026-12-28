@@ -1,6 +1,6 @@
 //! Intrinsic text and media leaf measurement helpers for Taffy 0.15 callbacks.
 
-use crate::TextContext;
+use crate::layout::TextContext;
 use taffy::prelude::{AvailableSpace, Size};
 
 /// Minimum font size (logical px) used when calculating intrinsic line height for empty inputs/buttons.

@@ -1,7 +1,7 @@
 //! Wear OS host profile controller (`DisplayShape::Round`, rotary bezel spatial focus navigation,
 //! Vulkan-first `wgpu` vs low-power `ANativeWindow` CPU partial mode, and ambient pause state).
 
-use krui_host_api::{HostEnvPatch, HostInputEvent, HostedApp};
+use krui_host_api::{HostEnvPatch, HostedApp};
 use krui_style::{ColorDepthBits, DamageTrackingMode, DisplayShape, RootProfileAttrs, TierProfile};
 use krui_ui_types::{next_spatial_focus, FocusableCandidate, NodeId, SpatialNavDirection};
 
@@ -113,7 +113,10 @@ impl WearHostState {
         for _ in 0..steps {
             if let Some(next_nid) = next_spatial_focus(candidates, cur, dir) {
                 cur = Some(next_nid);
-                if app.input(HostInputEvent::FocusNode(next_nid)).handled {
+                if app
+                    .input(crate::input_translate::translate_focus_node(next_nid))
+                    .handled
+                {
                     self.runtime.focused_node = Some(next_nid);
                 }
             }

@@ -10,8 +10,8 @@ use crate::view_tree::clip_shape::{ClipState, LocalClipLayer};
 use crate::view_tree::paint_scene::damage_tracker::bounds_of_primitives_px;
 use crate::view_tree::style_bridge::stacking_env::StackEnv;
 use crate::view_tree::NodeId;
-use krui_layout::LayoutRect;
 use krui_scene::{DrawPrimitive, PaintScene};
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect, ScrollbarWidth};
 use std::collections::HashMap;
 

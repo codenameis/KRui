@@ -3,8 +3,8 @@ pub(crate) use crate::view_tree::dom::dom_store::components::{
 };
 use crate::view_tree::ime::text_edit::NodeEditBorrow;
 use crate::view_tree::ime_actions::CARET_RIGHT_MARGIN;
-use krui_layout::LayoutRect;
 use krui_style::CompiledStyle;
+use krui_style::LayoutRect;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Computes the visible inner horizontal width of a single-line `<input>` box.

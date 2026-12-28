@@ -2,7 +2,7 @@
 
 use super::AndroidSession;
 use crate::ime_bridge::editor_action_from_android_code;
-use krui_host_api::{HostImeCommand, HostInputEvent};
+use krui_host_api::HostImeCommand;
 use krui_ui_types::{EditingState, LayoutRect};
 
 impl AndroidSession {
@@ -76,7 +76,7 @@ impl AndroidSession {
     }
 
     fn dispatch_ime_command(&mut self, cmd: HostImeCommand) -> bool {
-        let outcome = self.app.input(HostInputEvent::Ime(cmd));
+        let outcome = self.app.input(crate::input_translate::translate_ime(cmd));
         self.sync_ime_from_output(&outcome.platform.ime);
         outcome.handled
     }

@@ -9,8 +9,8 @@ use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::ime_actions::clamp_vertical_span;
 use crate::view_tree::paint::{push_flat_box, FlatBoxSpec, MIN_TEXT_HIGHLIGHT_HEIGHT_PX};
 use krui_a11y::SemanticRole;
-use krui_layout::LayoutRect;
 use krui_scene::{DrawPrimitive, PaintScene};
+use krui_style::LayoutRect;
 use krui_style::{
     Affine2, Color, PaintStyle, UA_IME_TARGET_BG_COLOR, UA_PRIMARY_TEXT_COLOR,
     UA_SELECTION_BG_COLOR, UA_SELECTION_BORDER_COLOR,

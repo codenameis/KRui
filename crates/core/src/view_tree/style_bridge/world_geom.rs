@@ -8,7 +8,7 @@ use super::semantic_visibility::is_node_semantically_hidden;
 use super::stacking_env::is_top_layer_node;
 use super::sticky_pos::resolve_sticky_world_rect;
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, DisplayMode, PositionMode};
 
 fn collect_ancestor_chain(inner: &ViewTreeInner, node_id: NodeId) -> Vec<NodeId> {

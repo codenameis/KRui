@@ -4,8 +4,8 @@ use super::geometry::{
 };
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::ViewTreeInner;
-use krui_layout::LayoutRect;
 use krui_scene::{DrawPrimitive, PaintScene};
+use krui_style::LayoutRect;
 use krui_style::{
     Affine2, Color, ScrollbarWidth, UA_AUTO_ACCENT_COLOR, UA_POPUP_BG_COLOR, UA_POPUP_BORDER_COLOR,
     UA_PRIMARY_TEXT_COLOR, UA_SECONDARY_TEXT_COLOR,

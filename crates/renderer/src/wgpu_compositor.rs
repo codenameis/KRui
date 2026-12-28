@@ -241,7 +241,10 @@ fn max_layer_nesting(prims: &[DrawPrimitive]) -> usize {
                 max_d = max_d.max(cur);
             }
             DrawPrimitive::PopLayer => cur = cur.saturating_sub(1),
-            _ => {}
+            DrawPrimitive::StyledBox { .. }
+            | DrawPrimitive::TextGlyphs { .. }
+            | DrawPrimitive::CanvasBatch { .. }
+            | DrawPrimitive::Image { .. } => {}
         }
     }
     max_d.min(MAX_LAYER_POOL_DEPTH)

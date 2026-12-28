@@ -6,8 +6,8 @@ use crate::view_tree::node::ElementNode;
 use crate::view_tree::pointer_vars::PseudoKind;
 use crate::view_tree::{unmount_node_subtree, NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
+use krui_css_engine::layout::LayoutNodeId as TaffyNodeId;
 use krui_css_engine::{BoxMeta, DomElementState};
-use krui_layout::LayoutNodeId as TaffyNodeId;
 use krui_style::{CompiledStyle, PaintStyle};
 use std::rc::Rc;
 

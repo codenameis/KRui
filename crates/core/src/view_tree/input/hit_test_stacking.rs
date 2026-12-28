@@ -20,7 +20,7 @@ use crate::view_tree::style_bridge::stacking_env::{
     SceneFastFlags, StackEnv,
 };
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, PaintStyle};
 
 pub(super) struct HitScEntry {

@@ -7,8 +7,8 @@ use crate::view_tree::paint_scene::damage_tracker::DamageTracker;
 use crate::view_tree::paint_scene::retained_cache::RetainedPaintCache;
 use crate::view_tree::paint_scene::slot_patch::PaintSlotTable;
 use crate::view_tree::NodeId;
-use krui_layout::LayoutRect;
 use krui_scene::{PaintScene, SceneBuildPerfStats, SceneBuildPhaseTimings};
+use krui_style::LayoutRect;
 use std::sync::Arc;
 
 const MAX_PAINT_ONLY_DIRTY_NODES: usize = 256;

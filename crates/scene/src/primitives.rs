@@ -133,23 +133,25 @@ pub enum DrawPrimitive {
 
 impl PartialEq for DrawPrimitive {
     fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::StyledBox { .. }, Self::StyledBox { .. }) => styled_box_eq(self, other),
+        match self {
+            Self::StyledBox { .. } => {
+                matches!(other, Self::StyledBox { .. }) && styled_box_eq(self, other)
+            }
             // [Domain Why]: Compare glyph_source by presence only so distinct ViewTrees with
             // identical positioned runs compare equal without forcing eager rasterization.
-            (
-                Self::TextGlyphs {
-                    origin_x: ox1,
-                    origin_y: oy1,
-                    clip: c1,
-                    clip_radius: cr1,
-                    clip_radii: crs1,
-                    transform: t1,
-                    opacity: o1,
-                    color: col1,
-                    glyphs: g1,
-                    glyph_source: gs1,
-                },
+            Self::TextGlyphs {
+                origin_x: ox1,
+                origin_y: oy1,
+                clip: c1,
+                clip_radius: cr1,
+                clip_radii: crs1,
+                transform: t1,
+                opacity: o1,
+                color: col1,
+                glyphs: g1,
+                glyph_source: gs1,
+            } => matches!(
+                other,
                 Self::TextGlyphs {
                     origin_x: ox2,
                     origin_y: oy2,
@@ -161,22 +163,20 @@ impl PartialEq for DrawPrimitive {
                     color: col2,
                     glyphs: g2,
                     glyph_source: gs2,
-                },
-            ) => {
-                (ox1, oy1, c1, cr1, crs1, t1, o1, col1, g1)
+                } if (ox1, oy1, c1, cr1, crs1, t1, o1, col1, g1)
                     == (ox2, oy2, c2, cr2, crs2, t2, o2, col2, g2)
                     && gs1.is_some() == gs2.is_some()
-            }
-            (
-                Self::CanvasBatch {
-                    viewport: v1,
-                    clip: c1,
-                    clip_radius: cr1,
-                    clip_radii: crs1,
-                    transform: t1,
-                    opacity: o1,
-                    commands: cmd1,
-                },
+            ),
+            Self::CanvasBatch {
+                viewport: v1,
+                clip: c1,
+                clip_radius: cr1,
+                clip_radii: crs1,
+                transform: t1,
+                opacity: o1,
+                commands: cmd1,
+            } => matches!(
+                other,
                 Self::CanvasBatch {
                     viewport: v2,
                     clip: c2,
@@ -185,20 +185,20 @@ impl PartialEq for DrawPrimitive {
                     transform: t2,
                     opacity: o2,
                     commands: cmd2,
-                },
-            ) => (v1, c1, cr1, crs1, t1, o1, cmd1) == (v2, c2, cr2, crs2, t2, o2, cmd2),
-            (
-                Self::Image {
-                    rect: r1,
-                    uv_rect: u1,
-                    clip: c1,
-                    clip_radius: cr1,
-                    clip_radii: crs1,
-                    transform: t1,
-                    opacity: o1,
-                    border_radius: br1,
-                    source: s1,
-                },
+                } if (v1, c1, cr1, crs1, t1, o1, cmd1) == (v2, c2, cr2, crs2, t2, o2, cmd2)
+            ),
+            Self::Image {
+                rect: r1,
+                uv_rect: u1,
+                clip: c1,
+                clip_radius: cr1,
+                clip_radii: crs1,
+                transform: t1,
+                opacity: o1,
+                border_radius: br1,
+                source: s1,
+            } => matches!(
+                other,
                 Self::Image {
                     rect: r2,
                     uv_rect: u2,
@@ -209,22 +209,21 @@ impl PartialEq for DrawPrimitive {
                     opacity: o2,
                     border_radius: br2,
                     source: s2,
-                },
-            ) => {
-                (r1, u1, c1, cr1, crs1, t1, o1, br1, s1) == (r2, u2, c2, cr2, crs2, t2, o2, br2, s2)
-            }
-            (
-                Self::PushLayer {
-                    bounds: b1,
-                    clip: c1,
-                    clip_radius: cr1,
-                    clip_radii: crs1,
-                    local_clip: lc1,
-                    clip_path: cp1,
-                    perspective: p1,
-                    opacity: o1,
-                    filter: f1,
-                },
+                } if (r1, u1, c1, cr1, crs1, t1, o1, br1, s1)
+                    == (r2, u2, c2, cr2, crs2, t2, o2, br2, s2)
+            ),
+            Self::PushLayer {
+                bounds: b1,
+                clip: c1,
+                clip_radius: cr1,
+                clip_radii: crs1,
+                local_clip: lc1,
+                clip_path: cp1,
+                perspective: p1,
+                opacity: o1,
+                filter: f1,
+            } => matches!(
+                other,
                 Self::PushLayer {
                     bounds: b2,
                     clip: c2,
@@ -235,13 +234,10 @@ impl PartialEq for DrawPrimitive {
                     perspective: p2,
                     opacity: o2,
                     filter: f2,
-                },
-            ) => {
-                (b1, c1, cr1, crs1, lc1, cp1, p1, o1, f1)
+                } if (b1, c1, cr1, crs1, lc1, cp1, p1, o1, f1)
                     == (b2, c2, cr2, crs2, lc2, cp2, p2, o2, f2)
-            }
-            (Self::PopLayer, Self::PopLayer) => true,
-            _ => false,
+            ),
+            Self::PopLayer => matches!(other, Self::PopLayer),
         }
     }
 }

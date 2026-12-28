@@ -1,7 +1,7 @@
 //! Structural tree mutation methods for [`LayoutEngine`].
 
-use crate::host::LayoutNodeSlot;
-use crate::LayoutEngine;
+use crate::layout::host::LayoutNodeSlot;
+use crate::layout::LayoutEngine;
 use slotmap::{DefaultKey, Key};
 use std::collections::HashSet;
 use taffy::NodeId;
@@ -67,7 +67,7 @@ impl LayoutEngine {
             self.cv_skipped_count = self.cv_skipped_count.saturating_sub(1);
         }
         self.sparse.remove(key);
-        crate::host::remove_override_node_o1(
+        crate::layout::host::remove_override_node_o1(
             &mut self.override_nodes,
             &mut self.override_pos,
             node,
@@ -107,7 +107,7 @@ impl LayoutEngine {
                     self.cv_skipped_count = self.cv_skipped_count.saturating_sub(1);
                 }
                 self.sparse.remove(key);
-                crate::host::remove_override_node_o1(
+                crate::layout::host::remove_override_node_o1(
                     &mut self.override_nodes,
                     &mut self.override_pos,
                     cur,

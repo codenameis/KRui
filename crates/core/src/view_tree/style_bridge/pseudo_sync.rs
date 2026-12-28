@@ -12,8 +12,8 @@ use crate::view_tree::pointer_vars::{
 };
 use crate::view_tree::transitions::commit_node_transitions_from_style;
 use crate::view_tree::{NodeId, ViewTreeInner};
+use krui_css_engine::layout::LayoutNodeId as TaffyNodeId;
 use krui_css_engine::{BoxMeta, CssNodeId, PseudoElementKind};
-use krui_layout::LayoutNodeId as TaffyNodeId;
 use krui_style::{sanitize_untrusted_text, CompiledStyle, DisplayMode, TextStyle};
 use std::rc::Rc;
 

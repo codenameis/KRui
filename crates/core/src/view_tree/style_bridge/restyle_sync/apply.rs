@@ -283,7 +283,7 @@ struct FinishTransitionSpec<'a> {
     vid: NodeId,
     sid: CssNodeId,
     dmg: StyleDamage,
-    taffy_opt: Option<krui_layout::LayoutNodeId>,
+    taffy_opt: Option<krui_css_engine::layout::LayoutNodeId>,
     prev_dp: (DisplayMode, PositionMode),
     prev_layout: LayoutStyle,
     next_layout: LayoutStyle,

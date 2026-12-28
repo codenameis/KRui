@@ -6,7 +6,7 @@ use super::world_geom::{compute_max_scroll_x, compute_max_scroll_y};
 use crate::view_tree::dom::node::NodeFlags;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{BoxShadow, DisplayMode, PaintStyle, PositionMode, TextAlign, TextDirection};
 
 /// Recursively propagates local Taffy rects into `world_rect` coordinates, invalidates cached

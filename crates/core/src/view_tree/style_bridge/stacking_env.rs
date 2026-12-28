@@ -7,7 +7,7 @@ use crate::view_tree::clip_shape::{ClipState, LocalClipLayer};
 use crate::view_tree::node::ElementNode;
 use crate::view_tree::pointer_vars::is_pseudo_node;
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, DisplayMode, Mat4, PaintStyle, PositionMode};
 
 #[derive(Clone, Copy)]

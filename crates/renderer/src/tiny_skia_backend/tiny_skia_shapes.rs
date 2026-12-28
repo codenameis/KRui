@@ -67,7 +67,11 @@ impl StyledBoxSkiaArgs {
                 box_shadow: *box_shadow,
                 backdrop_blur_px: *backdrop_blur_px,
             }),
-            _ => None,
+            DrawPrimitive::TextGlyphs { .. }
+            | DrawPrimitive::CanvasBatch { .. }
+            | DrawPrimitive::Image { .. }
+            | DrawPrimitive::PushLayer { .. }
+            | DrawPrimitive::PopLayer => None,
         }
     }
 }

@@ -31,6 +31,8 @@ mod dom;
 mod engine;
 mod layer_prelude;
 #[cfg(feature = "taffy")]
+pub mod layout;
+#[cfg(feature = "taffy")]
 mod layout_to_taffy;
 mod logical_props;
 mod media_query;

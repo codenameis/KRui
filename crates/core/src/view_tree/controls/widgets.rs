@@ -284,8 +284,8 @@ mod tests {
     use super::*;
     use crate::view_tree::clip_shape::ClipState;
     use crate::view_tree::ViewTree;
-    use krui_layout::LayoutRect;
     use krui_scene::{DrawPrimitive, PaintScene};
+    use krui_style::LayoutRect;
     use krui_style::{Affine2, CompiledStyle};
     use krui_style::{Color, PaintStyle};
 

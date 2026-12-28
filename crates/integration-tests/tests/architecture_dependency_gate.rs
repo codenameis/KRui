@@ -27,7 +27,6 @@ const VERIFY_TOOL_DEPS: &[&str] = &[
     "krui-core",
     "krui-scene",
     "krui-css-engine",
-    "krui-layout",
     "krui-text",
     "krui-a11y",
     "krui-renderer",
@@ -50,26 +49,70 @@ const SHELL_DEPS: &[&str] = &[
     "krui-style",
 ];
 
-const ALLOWED_INTERNAL_DEPS: &[(&str, &[&str])] = &[
-    ("krui-style", &[]),
-    ("krui-signals", &[]),
-    ("krui-ui-types", &["krui-style"]),
-    (
+struct AllowedCrateEntry {
+    name: &'static str,
+    reason: &'static str,
+    deps: &'static [&'static str],
+}
+
+const fn entry(
+    name: &'static str,
+    reason: &'static str,
+    deps: &'static [&'static str],
+) -> AllowedCrateEntry {
+    AllowedCrateEntry { name, reason, deps }
+}
+
+const ALLOWED_INTERNAL_DEPS: &[AllowedCrateEntry] = &[
+    entry("krui-style", "R4(dep): zero-dep pure CSS value leaf", &[]),
+    entry(
+        "krui-signals",
+        "R4(dep): zero-dep reactive kernel leaf",
+        &[],
+    ),
+    entry(
+        "krui-ui-types",
+        "R4(dep): pure host-neutral contracts without signals",
+        &["krui-style"],
+    ),
+    entry(
         "krui-ui-reactive",
+        "R4(dep): orphan-rule bridge joining ui-types and signals",
         &["krui-ui-types", "krui-signals", "krui-style"],
     ),
-    ("krui-css-engine", &["krui-style"]),
-    ("krui-text", &["krui-style"]),
-    ("krui-a11y", &["krui-style"]),
-    ("krui-layout", &["krui-css-engine", "krui-style"]),
-    ("ui-macros", &["krui-css-engine"]),
-    ("krui-scene", &["krui-ui-types", "krui-style"]),
-    (
+    entry(
+        "krui-css-engine",
+        "R4(opt-dep): sole CSS+Taffy owner (taffy feature-gated)",
+        &["krui-style"],
+    ),
+    entry(
+        "krui-text",
+        "R4(opt-dep): cosmic-text owner isolating system-fonts OS I/O",
+        &["krui-style"],
+    ),
+    entry(
+        "krui-a11y",
+        "R4(dep): neutral AccessTree shared by core and shells",
+        &["krui-style"],
+    ),
+    entry(
+        "ui-macros",
+        "R4(target): host proc-macro crate for .htmlx/css_scope",
+        &["krui-css-engine"],
+    ),
+    entry(
+        "krui-scene",
+        "R4(dep): pure display list decoupling renderer from host-api",
+        &["krui-ui-types", "krui-style"],
+    ),
+    entry(
         "krui-charts",
+        "R4(opt-dep): optional Sans-IO 2D/3D chart user control",
         &["krui-ui-types", "krui-signals", "krui-style"],
     ),
-    (
+    entry(
         "krui-web",
+        "R4(target): wasm32 browser DOM + canvas island backend",
         &[
             "krui-ui-reactive",
             "krui-ui-types",
@@ -77,22 +120,32 @@ const ALLOWED_INTERNAL_DEPS: &[(&str, &[&str])] = &[
             "krui-style",
         ],
     ),
-    ("krui-assets", &["krui-ui-types"]),
-    ("ui", &["ui-macros", "krui-ui-types"]),
-    (
+    entry(
+        "krui-assets",
+        "R4(target): I/O asset loader adapter isolated from Sans-IO core",
+        &["krui-ui-types"],
+    ),
+    entry(
+        "ui",
+        "R4(dep): backend-neutral frontend isolated from signals/core",
+        &["ui-macros", "krui-ui-types"],
+    ),
+    entry(
         "krui-host-api",
+        "R4(dep): HostedApp contract consumed by shells without core",
         &["krui-scene", "krui-a11y", "krui-ui-types", "krui-style"],
     ),
-    (
+    entry(
         "krui-renderer",
+        "R4(opt-dep): isolates wgpu/tiny-skia behind gpu feature",
         &["krui-scene", "krui-ui-types", "krui-style"],
     ),
-    (
+    entry(
         "krui-core",
+        "R4(dep): Sans-IO retained engine decoupled from shells/IO",
         &[
             "krui-host-api",
             "krui-scene",
-            "krui-layout",
             "krui-css-engine",
             "krui-text",
             "krui-a11y",
@@ -102,12 +155,29 @@ const ALLOWED_INTERNAL_DEPS: &[(&str, &[&str])] = &[
             "krui-style",
         ],
     ),
-    ("krui-winit", SHELL_DEPS),
-    ("krui-android-ffi", SHELL_DEPS),
-    ("krui-kms", SHELL_DEPS),
-    ("krui-engine-host", SHELL_DEPS),
-    (
+    entry(
+        "krui-winit",
+        "R4(target): desktop winit windowing/OS shell",
+        SHELL_DEPS,
+    ),
+    entry(
+        "krui-android-ffi",
+        "R4(target): Android JNI cdylib shell (sanctioned-unsafe)",
+        SHELL_DEPS,
+    ),
+    entry(
+        "krui-kms",
+        "R4(target): Linux DRM/evdev kiosk shell",
+        SHELL_DEPS,
+    ),
+    entry(
+        "krui-engine-host",
+        "R4(target): 3D engine in-pass HUD shell",
+        SHELL_DEPS,
+    ),
+    entry(
         "krui-native",
+        "R4(dep): sole composition root wiring ui and krui-core",
         &[
             "ui",
             "krui-core",
@@ -118,8 +188,9 @@ const ALLOWED_INTERNAL_DEPS: &[(&str, &[&str])] = &[
             "krui-style",
         ],
     ),
-    (
+    entry(
         "krui-bevy",
+        "R4(opt-dep): isolates optional bevy_ecs/bevy_app/viewport",
         &[
             "krui-host-api",
             "krui-renderer",
@@ -127,8 +198,9 @@ const ALLOWED_INTERNAL_DEPS: &[(&str, &[&str])] = &[
             "krui-ui-types",
         ],
     ),
-    (
+    entry(
         "krui",
+        "R4(dep): unified SDK facade and platform launcher",
         &[
             "ui",
             "krui-signals",
@@ -144,9 +216,21 @@ const ALLOWED_INTERNAL_DEPS: &[(&str, &[&str])] = &[
             "krui-web",
         ],
     ),
-    ("krui-showcase", &["krui", "ui"]),
-    ("krui-bench", VERIFY_TOOL_DEPS),
-    ("krui-integration-tests", VERIFY_TOOL_DEPS),
+    entry(
+        "krui-showcase",
+        "R4(target): reference desktop and wasm32 showcase app",
+        &["krui", "ui"],
+    ),
+    entry(
+        "krui-bench",
+        "R4(target): isolated benchmark harness binary",
+        VERIFY_TOOL_DEPS,
+    ),
+    entry(
+        "krui-integration-tests",
+        "R4(target): isolated workspace verification suite",
+        VERIFY_TOOL_DEPS,
+    ),
 ];
 
 const FORBIDDEN_HOST_AND_RENDER_TARGETS: &[&str] = &[
@@ -178,7 +262,7 @@ const FORBIDDEN_TRANSITIVE_DEPS: &[(&str, &[&str])] = &[
     ("ui", FORBIDDEN_UI_FRONTEND_TARGETS),
     (
         "krui-charts",
-        &["krui-core", "krui-native", "krui-layout", "krui-css-engine"],
+        &["krui-core", "krui-native", "krui-css-engine"],
     ),
     (
         "krui-bevy",
@@ -189,7 +273,6 @@ const FORBIDDEN_TRANSITIVE_DEPS: &[(&str, &[&str])] = &[
 const SANS_IO_CRATES: &[&str] = &[
     "crates/core/src",
     "crates/css-engine/src",
-    "crates/layout/src",
     "crates/scene/src",
     "crates/a11y/src",
     "crates/host-api/src",
@@ -205,13 +288,21 @@ const SANS_IO_CRATES: &[&str] = &[
 
 fn validate_allowlist_and_dag(
     graph: &BTreeMap<String, BTreeSet<String>>,
-    allowlist: &[(&str, &[&str])],
+    allowlist: &[AllowedCrateEntry],
 ) -> Vec<String> {
     let allowed_map: BTreeMap<&str, BTreeSet<&str>> = allowlist
         .iter()
-        .map(|(k, vs)| (*k, vs.iter().copied().collect()))
+        .map(|e| (e.name, e.deps.iter().copied().collect()))
         .collect();
     let mut violations = Vec::new();
+    for e in allowlist {
+        if e.reason.trim().is_empty() {
+            violations.push(format!(
+                "R4 missing existence reason for crate `{}`",
+                e.name
+            ));
+        }
+    }
     for (pkg, deps) in graph {
         let Some(allowed) = allowed_map.get(pkg.as_str()) else {
             violations.push(format!("unlisted workspace crate `{pkg}` in §4 allowlist"));
@@ -279,8 +370,8 @@ fn workspace_internal_dependencies_match_section4_allowlist() {
     let json = run_cargo_metadata_json();
     let graph = parse_internal_deps(&json).expect("parse cargo metadata JSON");
     assert!(
-        graph.len() >= 27,
-        "expected >= 27 workspace members, got {}",
+        graph.len() >= 26,
+        "expected >= 26 workspace members, got {}",
         graph.len()
     );
     let violations = validate_allowlist_and_dag(&graph, ALLOWED_INTERNAL_DEPS);
@@ -303,8 +394,8 @@ fn all_workspace_crates_are_unpublished() {
     let json = run_cargo_metadata_json();
     let flags = parse_publish_flags(&json).expect("parse publish flags");
     assert!(
-        flags.len() >= 27,
-        "expected >= 27 workspace members, got {}",
+        flags.len() >= 26,
+        "expected >= 26 workspace members, got {}",
         flags.len()
     );
     let published: Vec<&str> = flags

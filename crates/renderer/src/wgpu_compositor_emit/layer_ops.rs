@@ -1,7 +1,7 @@
 //! Offscreen layer stack operations and backdrop-blur eligibility checks for `wgpu_compositor_emit`.
 
 use crate::sdf_instance::BoxInstanceSpec;
-use crate::wgpu_compositor_wave4::pop_layer_into_parent;
+use crate::wgpu_compositor_effects::pop_layer_into_parent;
 use crate::wgpu_frame_resources::{
     accumulate_active_layer_bounds, ActiveLayer, EncoderSegment, LayerSlotKind, RecordCounters,
     RecordEnv,
@@ -107,7 +107,10 @@ pub(super) fn handle_layer_op(
             }
             true
         }
-        _ => false,
+        DrawPrimitive::StyledBox { .. }
+        | DrawPrimitive::TextGlyphs { .. }
+        | DrawPrimitive::CanvasBatch { .. }
+        | DrawPrimitive::Image { .. } => false,
     }
 }
 

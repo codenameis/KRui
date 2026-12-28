@@ -11,7 +11,7 @@ use crate::view_tree::paint_text_decorations::ShapedNodeTextMeta;
 use crate::view_tree::text_edit::compose_node_display_and_ime_ranges;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{CompiledStyle, TextAlign, TextDirection};
 
 pub(super) fn update_node_input_scroll(

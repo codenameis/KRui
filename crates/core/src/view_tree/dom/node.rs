@@ -175,7 +175,7 @@ pub(crate) struct ElementNodeInit {
     pub(crate) element_id: Option<String>,
     pub(crate) role: SemanticRole,
     pub(crate) is_secret: bool,
-    pub(crate) taffy_node: krui_layout::LayoutNodeId,
+    pub(crate) taffy_node: krui_css_engine::layout::LayoutNodeId,
     pub(crate) style: Rc<CompiledStyle>,
 }
 
@@ -187,7 +187,7 @@ pub(crate) struct ElementNode {
     pub(crate) role: SemanticRole,
     pub(crate) parent: Option<NodeId>,
     pub(crate) children: Vec<NodeId>,
-    pub(crate) taffy_node: Option<krui_layout::LayoutNodeId>,
+    pub(crate) taffy_node: Option<krui_css_engine::layout::LayoutNodeId>,
     pub(crate) _tag: &'static str,
     pub(crate) element_id: Option<Box<str>>,
     pub(crate) style: Rc<CompiledStyle>,
@@ -435,7 +435,7 @@ impl ElementNode {
         self.flags.set(NodeFlags::TEXT_CACHE_RECENT, v);
     }
 
-    pub(crate) fn clear_for_unmount(&mut self) -> Option<krui_layout::LayoutNodeId> {
+    pub(crate) fn clear_for_unmount(&mut self) -> Option<krui_css_engine::layout::LayoutNodeId> {
         self.flags.set(NodeFlags::ALIVE, false);
         self.flags.set(NodeFlags::ANIMATE_FLIP, false);
         self.flags.set(NodeFlags::STYLE_INITIALIZED, false);

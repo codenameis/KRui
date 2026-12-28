@@ -65,7 +65,7 @@ pub use touch::{TouchPhaseKind, TOUCH_SLOP_PX};
 pub use touch_calib::{CalibrationPair, TouchCalibrationMatrix};
 
 use krui_a11y::AccessibilityEngine;
-use krui_layout::LayoutEngine;
+use krui_css_engine::layout::LayoutEngine;
 use krui_signals::{FrameClock, Scope, Signal};
 use krui_text::TextEngine;
 use node::ElementNode;

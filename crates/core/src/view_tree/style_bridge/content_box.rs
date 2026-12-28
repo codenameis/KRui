@@ -2,7 +2,7 @@
 
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{
     CompiledStyle, Dimension, DisplayMode, JustifyContent, LayoutStyle, LineHeight, PositionMode,
     TextAlign, TextAlignOrigin, TextDirection, TextStyle, WhiteSpaceMode,
@@ -98,8 +98,8 @@ fn has_in_flow_child(inner: &ViewTreeInner, children: &[NodeId]) -> bool {
 
 fn is_single_token_measure_invariant(
     inner: &mut ViewTreeInner,
-    taffy_node: krui_layout::LayoutNodeId,
-    ctx: &krui_layout::TextContext,
+    taffy_node: krui_css_engine::layout::LayoutNodeId,
+    ctx: &krui_css_engine::layout::TextContext,
 ) -> bool {
     let ViewTreeInner {
         layout_engine,
@@ -197,7 +197,7 @@ fn sync_node_text_context_inner(
     if fixed_editable_box {
         return false;
     }
-    let ctx = krui_layout::TextContext {
+    let ctx = krui_css_engine::layout::TextContext {
         text: inner.style.intern_text(&effective_raw),
         text_style: effective_node_text_style(role, style.text),
         min_line_height,
@@ -217,7 +217,7 @@ fn sync_node_text_context_inner(
 pub(crate) fn try_sync_media_intrinsic_context(
     inner: &mut ViewTreeInner,
     node_id: NodeId,
-    taffy_node: krui_layout::LayoutNodeId,
+    taffy_node: krui_css_engine::layout::LayoutNodeId,
 ) -> Option<bool> {
     let intrinsic = inner.media(node_id).and_then(|m| {
         if let Some(krui_ui_types::ImageSource::Decoded(img)) = &m.image_source {
@@ -227,7 +227,7 @@ pub(crate) fn try_sync_media_intrinsic_context(
         }
     });
     let (iw, ih) = intrinsic?;
-    let ctx = krui_layout::TextContext {
+    let ctx = krui_css_engine::layout::TextContext {
         intrinsic_size: Some((iw, ih)),
         ..Default::default()
     };

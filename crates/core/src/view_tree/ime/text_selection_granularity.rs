@@ -6,7 +6,7 @@ use crate::view_tree::node::is_node_text_selectable;
 use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_rect;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Selection expansion mode recorded on pointer-down (single / double / triple click).

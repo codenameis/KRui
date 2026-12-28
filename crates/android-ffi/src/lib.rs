@@ -30,6 +30,7 @@
 
 mod factories;
 pub mod ime_bridge;
+mod input_translate;
 pub mod jni_entrypoints;
 mod owner;
 pub mod session;

@@ -11,8 +11,8 @@ use crate::view_tree::paint_scene::stacking::{
 };
 use crate::view_tree::pointer_vars::is_pseudo_before_node;
 use crate::view_tree::{NodeId, ViewTreeInner};
-use krui_layout::LayoutRect;
 use krui_scene::{DrawPrimitive, PaintScene};
+use krui_style::LayoutRect;
 
 pub(super) fn emit_positioned_non_sc_direct(
     inner: &mut ViewTreeInner,

@@ -5,9 +5,9 @@ use super::{emit_stacking_context, StackEnv};
 use crate::view_tree::pointer_vars::backdrop_pseudo_of;
 use crate::view_tree::style_bridge::stacking_env::{collect_top_layer_entries, TopLayerEntry};
 use crate::view_tree::ViewTreeInner;
-use krui_layout::LayoutRect;
 use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::Affine2;
+use krui_style::LayoutRect;
 
 pub(super) fn emit_top_layer_pass(
     inner: &mut ViewTreeInner,

@@ -576,7 +576,7 @@ mod tests {
                     .push_lean(0, &mut init, Some(Color::BLACK), None, li);
             } else {
                 let inst = SdfQuadInstance::glyph(
-                    crate::sdf_instance_aux::GlyphQuadSpec {
+                    crate::sdf_instance_layers::GlyphQuadSpec {
                         g,
                         slot,
                         origin: (0.0, 0.0),

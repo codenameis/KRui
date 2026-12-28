@@ -1,7 +1,7 @@
 //! Glyph bounds, transform clamping, snapshot diffing, and damage rect coalescing.
 
 use super::{TrackedPrimSnap, PRIMITIVE_AA_PAD_PX};
-use krui_layout::LayoutRect;
+use krui_style::LayoutRect;
 use krui_style::{Affine2, DamageRect};
 
 pub(super) fn glyph_run_world_rect(
