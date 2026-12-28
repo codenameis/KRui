@@ -11,7 +11,7 @@ pub trait WidgetNode {}
 
 /// Marker trait implemented exclusively by `#[derive(View)]` components.
 ///
-/// Required by `ui::launch::<RootView, _>(&app)` so standalone `Widget`s cannot become app roots.
+/// Required by `krui::launch::<RootView, _>(&app)` so standalone `Widget`s cannot become app roots.
 pub trait ViewRoot<Ctx>: ComponentInstance<Ctx> {}
 
 /// Hidden convention marker discouraging accidental direct calls to generated

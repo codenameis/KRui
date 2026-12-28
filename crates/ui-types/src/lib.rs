@@ -20,6 +20,7 @@
 )]
 
 mod asset_loader;
+mod bridge;
 mod canvas_2d;
 pub mod control_flow;
 mod directive;
@@ -44,6 +45,10 @@ mod task_spawner;
 
 pub use asset_loader::{
     decode_svg_data_uri, is_data_uri, is_remote_url, AssetLoader, MAX_SVG_ASSET_BYTES,
+};
+pub use bridge::{
+    A11yId, BridgeNodeId, DispatchedEvent, EventKind, EventModifiers, EventTargetId, NodeId,
+    RetainedTreeBridge, UiDomEventKind, A11Y_ID_OFFSET,
 };
 pub use canvas_2d::{
     apply_color_alpha, BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasContext2D,

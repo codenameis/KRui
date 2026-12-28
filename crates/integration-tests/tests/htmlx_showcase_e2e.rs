@@ -1,5 +1,5 @@
 #![cfg(test)]
-//! End-to-end runtime verification of `.htmlx` + `Widget`/`View` over `ui::TestHarness`.
+//! End-to-end runtime verification of `.htmlx` + `Widget`/`View` over `krui_native::TestHarness`.
 
 mod support_e2e {
     pub mod item_chip;
@@ -7,6 +7,7 @@ mod support_e2e {
     pub mod stop_bubble;
 }
 
+use krui_native::TestHarness;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     mpsc, Arc, Mutex,
@@ -15,7 +16,7 @@ use std::time::Duration;
 use support_e2e::main_page::{ControlItem, ItemService, MainPage};
 use support_e2e::stop_bubble::StopBubble;
 use tokio::sync::oneshot;
-use ui::{Async, Provide, TestHarness, Use};
+use ui::{Async, Provide, Use};
 
 struct GatedService {
     next_id: AtomicU64,

@@ -20,13 +20,13 @@ use krui_showcase::ShowcaseApp;
 fn main() -> std::process::ExitCode {
     if std::env::args().any(|arg| arg == "--headless") {
         let app = ShowcaseApp::new();
-        if let Err(err) = ::ui::run_headless::<MainPage, _>(&app, 120) {
+        if let Err(err) = krui::run_headless::<MainPage, _>(&app, 120) {
             eprintln!("[krui-showcase --headless] {err}");
             return std::process::ExitCode::FAILURE;
         }
         return std::process::ExitCode::SUCCESS;
     }
     let app = ShowcaseApp::new();
-    ::ui::launch::<MainPage, _>(&app);
+    krui::launch::<MainPage, _>(&app);
     std::process::ExitCode::SUCCESS
 }

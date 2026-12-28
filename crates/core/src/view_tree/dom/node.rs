@@ -161,62 +161,7 @@ pub struct ImeState {
     pub(crate) pending_blur_commit: Option<(usize, usize, String)>,
 }
 
-/// Generational identifier for a retained node inside `ViewTree`.
-///
-/// Accessing a `ViewTree` with a stale `NodeId` (whose slot was unmounted or replaced)
-/// safely returns `None` or is ignored without panicking.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct NodeId {
-    pub index: u32,
-    pub generation: u32,
-}
-
-impl NodeId {
-    /// Creates a new `NodeId` from `index` and `generation`.
-    pub const fn new(index: u32, generation: u32) -> Self {
-        Self { index, generation }
-    }
-}
-
-/// Offset added to `NodeId` indices when generating `accesskit` node IDs (`1` is reserved for root window).
-pub const A11Y_ID_OFFSET: u64 = 10;
-
-/// Strongly-typed wrapper around an `accesskit` 64-bit node identifier.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct A11yId(pub u64);
-
-impl From<NodeId> for A11yId {
-    fn from(node_id: NodeId) -> Self {
-        let high = (node_id.generation as u64) << 32;
-        let low = (node_id.index as u64) + A11Y_ID_OFFSET;
-        Self(high | low)
-    }
-}
-
-impl TryFrom<A11yId> for NodeId {
-    type Error = ();
-
-    fn try_from(a11y_id: A11yId) -> Result<Self, Self::Error> {
-        let generation = (a11y_id.0 >> 32) as u32;
-        let low = a11y_id.0 & 0xFFFF_FFFF;
-        if low >= A11Y_ID_OFFSET {
-            Ok(NodeId {
-                index: (low - A11Y_ID_OFFSET) as u32,
-                generation,
-            })
-        } else {
-            Err(())
-        }
-    }
-}
-
-impl TryFrom<u64> for NodeId {
-    type Error = ();
-
-    fn try_from(raw_ak_id: u64) -> Result<Self, Self::Error> {
-        Self::try_from(A11yId(raw_ak_id))
-    }
-}
+pub use krui_ui_types::{A11yId, NodeId, A11Y_ID_OFFSET};
 
 pub(crate) fn attr_bool_enabled(value: Option<&str>) -> bool {
     value.is_some_and(|raw| !matches!(raw.trim().to_ascii_lowercase().as_str(), "false" | "0"))

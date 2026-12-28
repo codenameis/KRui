@@ -8,9 +8,10 @@ mod support_scoping {
 }
 
 use krui_core::{ElementRoleFlags, ViewTree};
+use krui_native::TestHarness;
 use std::sync::{Arc, Mutex};
 use support_scoping::scoped_host::{CancelProbeService, ScopedHost};
-use ui::{Async, CancelFlag, ManualAsyncBridge, Provide, TestHarness, Use};
+use ui::{Async, CancelFlag, ManualAsyncBridge, Provide, Use};
 
 struct CaptureProbeService {
     flags: Arc<Mutex<Vec<CancelFlag>>>,
@@ -124,12 +125,12 @@ fn keyed_list_100_cycles_leak_zero_nodes_and_css_scoping_isolates_part() {
     let sibling_badge = harness.find_nodes_by_class("sibling-badge")[0];
     let chip_op = harness
         .tree()
-        .node_effective_paint(chip_badge.into())
+        .node_effective_paint(chip_badge)
         .expect("chip badge paint")
         .opacity;
     let sibling_op = harness
         .tree()
-        .node_effective_paint(sibling_badge.into())
+        .node_effective_paint(sibling_badge)
         .expect("sibling badge paint")
         .opacity;
     assert!(

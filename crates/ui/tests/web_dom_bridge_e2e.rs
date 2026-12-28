@@ -1,6 +1,7 @@
 #![cfg(test)]
 //! E2E test mounting a real `.htmlx` `#[derive(View)]` component onto `krui_web::WebDomTree`
-//! via `ui::UiTurnDriver::mount_web`, dispatching synthetic events, and verifying teardown.
+//! via `krui_web::WebDomTreeBridge` + `ui::UiTurnDriver::mount_with_bridge`, dispatching synthetic
+//! events, and verifying teardown.
 
 mod support_web {
     pub mod nested_branch;
@@ -8,12 +9,57 @@ mod support_web {
     pub mod web_counter;
 }
 
-use krui_web::{MockDomBackend, WebDomTree};
+use krui_web::{MockDomBackend, WebDomTree, WebDomTreeBridge};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use support_web::nested_branch::NestedBranch;
 use support_web::nested_if_float::NestedIfFloat;
 use support_web::web_counter::WebCounter;
-use ui::{ManualAsyncBridge, RuntimeHandle, UiTurnDriver};
+use ui::{AbortToken, AsyncWakeBridge, ComponentInstance, RuntimeHandle, UiTurnDriver};
+
+struct NoopAsyncBridge;
+
+impl AsyncWakeBridge for NoopAsyncBridge {
+    fn spawn_task(
+        &self,
+        _task: Pin<Box<dyn Future<Output = ()> + Send + 'static>>,
+        cancelled: Arc<AtomicBool>,
+    ) -> AbortToken {
+        AbortToken::new(cancelled, None)
+    }
+
+    fn wake_ui(&self) {}
+}
+
+fn mount_web<V: ComponentInstance<Ctx>, Ctx>(
+    driver: &mut UiTurnDriver<V, Ctx>,
+    tree: &mut WebDomTree,
+    ctx: &Ctx,
+) {
+    let mut bridge =
+        WebDomTreeBridge::with_waker(tree, driver.event_queue(), driver.runtime().ui_waker());
+    driver.mount_with_bridge(&mut bridge, ctx);
+}
+
+fn flush_turn_web<V: ComponentInstance<Ctx>, Ctx>(
+    driver: &mut UiTurnDriver<V, Ctx>,
+    tree: &mut WebDomTree,
+    ctx: &Ctx,
+) -> bool {
+    let mut bridge =
+        WebDomTreeBridge::with_waker(tree, driver.event_queue(), driver.runtime().ui_waker());
+    driver.flush_turn_with_bridge(&mut bridge, ctx)
+}
+
+fn unmount_web<V: ComponentInstance<Ctx>, Ctx>(
+    driver: &mut UiTurnDriver<V, Ctx>,
+    tree: &mut WebDomTree,
+) {
+    let mut bridge = WebDomTreeBridge::new(tree, driver.event_queue());
+    driver.unmount_with_bridge(&mut bridge);
+}
 
 fn with_mock<R>(tree: &WebDomTree, f: impl FnOnce(&MockDomBackend) -> R) -> R {
     tree.with_backend_ref(|b| {
@@ -52,9 +98,9 @@ fn collect_text(mock: &MockDomBackend, id: krui_web::DomNodeId) -> String {
 #[test]
 fn htmlx_view_mounts_handles_events_updates_each_list_and_unmounts_on_web_dom() {
     let mut web_tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
-    let runtime = RuntimeHandle::new(Arc::new(ManualAsyncBridge::new()));
+    let runtime = RuntimeHandle::new(Arc::new(NoopAsyncBridge));
     let mut driver = UiTurnDriver::<WebCounter, ()>::new(runtime);
-    driver.mount_web(&mut web_tree, &());
+    mount_web(&mut driver, &mut web_tree, &());
 
     let (add_btn, name_input, count_out, row_list) = with_mock(&web_tree, |mock| {
         assert!(!mock.stylesheets().is_empty());
@@ -70,7 +116,7 @@ fn htmlx_view_mounts_handles_events_updates_each_list_and_unmounts_on_web_dom() 
         mock.dispatch_click(add_btn);
         mock.dispatch_input(name_input, "KRui");
     });
-    assert!(driver.flush_turn_web(&mut web_tree, &()));
+    assert!(flush_turn_web(&mut driver, &mut web_tree, &()));
 
     with_mock(&web_tree, |mock| {
         assert_eq!(collect_text(mock, count_out), "1:KRui");
@@ -90,7 +136,7 @@ fn htmlx_view_mounts_handles_events_updates_each_list_and_unmounts_on_web_dom() 
         mock.dispatch_click(add_btn);
         mock.dispatch_input(name_input, "");
     });
-    assert!(driver.flush_turn_web(&mut web_tree, &()));
+    assert!(flush_turn_web(&mut driver, &mut web_tree, &()));
     with_mock(&web_tree, |mock| {
         assert_eq!(collect_text(mock, count_out), "2:");
         assert_eq!(
@@ -105,7 +151,7 @@ fn htmlx_view_mounts_handles_events_updates_each_list_and_unmounts_on_web_dom() 
         );
     });
 
-    driver.unmount_web(&mut web_tree);
+    unmount_web(&mut driver, &mut web_tree);
     with_mock(&web_tree, |mock| {
         assert_eq!(mock.active_listener_count(), 0);
         assert!(mock.find_by_html_id("web-root").is_none());
@@ -115,9 +161,9 @@ fn htmlx_view_mounts_handles_events_updates_each_list_and_unmounts_on_web_dom() 
 #[test]
 fn click_stop_modifier_halts_bubbling_on_web_dom_bridge() {
     let mut web_tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
-    let runtime = RuntimeHandle::new(Arc::new(ManualAsyncBridge::new()));
+    let runtime = RuntimeHandle::new(Arc::new(NoopAsyncBridge));
     let mut driver = UiTurnDriver::<WebCounter, ()>::new(runtime);
-    driver.mount_web(&mut web_tree, &());
+    mount_web(&mut driver, &mut web_tree, &());
 
     let (inner_bubble, inner_stop, bubble_out) = with_mock(&web_tree, |mock| {
         (
@@ -130,7 +176,7 @@ fn click_stop_modifier_halts_bubbling_on_web_dom_bridge() {
     with_mock(&web_tree, |mock| {
         mock.dispatch_click_bubbling(inner_bubble);
     });
-    assert!(driver.flush_turn_web(&mut web_tree, &()));
+    assert!(flush_turn_web(&mut driver, &mut web_tree, &()));
     with_mock(&web_tree, |mock| {
         assert_eq!(
             collect_text(mock, bubble_out),
@@ -142,7 +188,7 @@ fn click_stop_modifier_halts_bubbling_on_web_dom_bridge() {
     with_mock(&web_tree, |mock| {
         mock.dispatch_click_bubbling(inner_stop);
     });
-    assert!(driver.flush_turn_web(&mut web_tree, &()));
+    assert!(flush_turn_web(&mut driver, &mut web_tree, &()));
     with_mock(&web_tree, |mock| {
         assert_eq!(
             collect_text(mock, bubble_out),
@@ -151,15 +197,15 @@ fn click_stop_modifier_halts_bubbling_on_web_dom_bridge() {
         );
     });
 
-    driver.unmount_web(&mut web_tree);
+    unmount_web(&mut driver, &mut web_tree);
 }
 
 #[test]
 fn nested_children_inside_if_and_each_stay_inside_their_parent_element() {
     let mut web_tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
-    let runtime = RuntimeHandle::new(Arc::new(ManualAsyncBridge::new()));
+    let runtime = RuntimeHandle::new(Arc::new(NoopAsyncBridge));
     let mut driver = UiTurnDriver::<NestedBranch, ()>::new(runtime);
-    driver.mount_web(&mut web_tree, &());
+    mount_web(&mut driver, &mut web_tree, &());
 
     let (toggle_btn, seed_btn, rev_btn, if_host, each_host) = with_mock(&web_tree, |mock| {
         (
@@ -175,7 +221,7 @@ fn nested_children_inside_if_and_each_stay_inside_their_parent_element() {
         mock.dispatch_click(toggle_btn);
         mock.dispatch_click(seed_btn);
     });
-    assert!(driver.flush_turn_web(&mut web_tree, &()));
+    assert!(flush_turn_web(&mut driver, &mut web_tree, &()));
 
     with_mock(&web_tree, |mock| {
         let if_kids = mock.children_of(if_host);
@@ -199,7 +245,7 @@ fn nested_children_inside_if_and_each_stay_inside_their_parent_element() {
     with_mock_mut(&mut web_tree, |mock| {
         mock.dispatch_click(rev_btn);
     });
-    assert!(driver.flush_turn_web(&mut web_tree, &()));
+    assert!(flush_turn_web(&mut driver, &mut web_tree, &()));
 
     with_mock(&web_tree, |mock| {
         let each_kids = mock.children_of(each_host);
@@ -208,15 +254,15 @@ fn nested_children_inside_if_and_each_stay_inside_their_parent_element() {
         assert_eq!(collect_text(mock, each_kids[1]), "첫째");
     });
 
-    driver.unmount_web(&mut web_tree);
+    unmount_web(&mut driver, &mut web_tree);
 }
 
 #[test]
 fn nested_if_else_if_and_f32_literal_compile_and_toggle_without_shadowing() {
     let mut web_tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
-    let runtime = RuntimeHandle::new(Arc::new(ManualAsyncBridge::new()));
+    let runtime = RuntimeHandle::new(Arc::new(NoopAsyncBridge));
     let mut driver = UiTurnDriver::<NestedIfFloat, ()>::new(runtime);
-    driver.mount_web(&mut web_tree, &());
+    mount_web(&mut driver, &mut web_tree, &());
 
     let (outer_btn, inner_btn, high_btn) = with_mock(&web_tree, |mock| {
         (
@@ -226,25 +272,25 @@ fn nested_if_else_if_and_f32_literal_compile_and_toggle_without_shadowing() {
         )
     });
     with_mock_mut(&mut web_tree, |mock| mock.dispatch_click(outer_btn));
-    assert!(driver.flush_turn_web(&mut web_tree, &()));
+    assert!(flush_turn_web(&mut driver, &mut web_tree, &()));
     with_mock(&web_tree, |mock| {
         let lbl = mock.find_by_html_id("state-label").expect("state-label");
         assert_eq!(collect_text(mock, lbl), "inner-off");
     });
 
     with_mock_mut(&mut web_tree, |mock| mock.dispatch_click(high_btn));
-    assert!(driver.flush_turn_web(&mut web_tree, &()));
+    assert!(flush_turn_web(&mut driver, &mut web_tree, &()));
     with_mock(&web_tree, |mock| {
         let lbl = mock.find_by_html_id("state-label").expect("state-label");
         assert_eq!(collect_text(mock, lbl), "ratio-high");
     });
 
     with_mock_mut(&mut web_tree, |mock| mock.dispatch_click(inner_btn));
-    assert!(driver.flush_turn_web(&mut web_tree, &()));
+    assert!(flush_turn_web(&mut driver, &mut web_tree, &()));
     with_mock(&web_tree, |mock| {
         let lbl = mock.find_by_html_id("state-label").expect("state-label");
         assert_eq!(collect_text(mock, lbl), "inner-on");
     });
 
-    driver.unmount_web(&mut web_tree);
+    unmount_web(&mut driver, &mut web_tree);
 }

@@ -1,31 +1,29 @@
-//! Concrete [`RetainedTreeBridge`] adapter targeting `krui_web::WebDomTree`.
+//! Concrete [`RetainedTreeBridge`] adapter targeting [`WebDomTree`].
 
-use crate::bridge::{
-    AsyncWakeBridge, BridgeNodeId, DispatchedEvent, EventKind, EventModifiers, EventTargetId,
-    RetainedTreeBridge, UiDomEventKind,
+use crate::{DomNodeId, WebDomTree};
+use krui_ui_types::{
+    BridgeNodeId, DispatchedEvent, EventKind, EventModifiers, EventTargetId, RetainedTreeBridge,
+    UiDomEventKind, UiWaker,
 };
-use krui_web::{DomNodeId, WebDomTree};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Maps `krui_web::DomNodeId` onto `BridgeNodeId` using generation `0`.
 #[inline]
 const fn to_bridge_id(id: DomNodeId) -> BridgeNodeId {
     BridgeNodeId::new(id.0, 0)
 }
 
-/// Maps `BridgeNodeId` back onto `krui_web::DomNodeId`.
 #[inline]
 const fn to_dom_id(id: BridgeNodeId) -> DomNodeId {
     DomNodeId(id.index)
 }
 
-/// Concrete [`RetainedTreeBridge`] mounting `.htmlx` `Widget`/`View` trees onto `krui_web::WebDomTree`.
+/// Concrete [`RetainedTreeBridge`] mounting declarative frontend trees onto [`WebDomTree`].
 pub struct WebDomTreeBridge<'a> {
     tree: &'a mut WebDomTree,
     events: Rc<RefCell<Vec<DispatchedEvent>>>,
-    wake: Option<Arc<dyn AsyncWakeBridge>>,
+    waker: Option<Arc<dyn UiWaker>>,
 }
 
 impl<'a> WebDomTreeBridge<'a> {
@@ -35,33 +33,33 @@ impl<'a> WebDomTreeBridge<'a> {
         Self {
             tree,
             events,
-            wake: None,
+            waker: None,
         }
     }
 
-    /// Creates a bridge that wakes the host event loop (`AsyncWakeBridge::wake_ui`) on DOM events.
+    /// Creates a bridge that wakes the host event loop (`UiWaker::wake`) on DOM events.
     #[must_use]
-    pub fn with_wake(
+    pub fn with_waker(
         tree: &'a mut WebDomTree,
         events: Rc<RefCell<Vec<DispatchedEvent>>>,
-        wake: Arc<dyn AsyncWakeBridge>,
+        waker: Arc<dyn UiWaker>,
     ) -> Self {
         Self {
             tree,
             events,
-            wake: Some(wake),
+            waker: Some(waker),
         }
     }
 }
 
 fn push_and_wake(
     queue: &Rc<RefCell<Vec<DispatchedEvent>>>,
-    wake: &Option<Arc<dyn AsyncWakeBridge>>,
+    waker: &Option<Arc<dyn UiWaker>>,
     event: DispatchedEvent,
 ) {
     queue.borrow_mut().push(event);
-    if let Some(w) = wake {
-        w.wake_ui();
+    if let Some(w) = waker {
+        w.wake();
     }
 }
 
@@ -130,11 +128,11 @@ impl RetainedTreeBridge for WebDomTreeBridge<'_> {
         let dom_id = to_dom_id(node);
         let notify = |ev: EventKind| {
             let queue = Rc::clone(&self.events);
-            let wake = self.wake.clone();
+            let waker = self.waker.clone();
             move || {
                 push_and_wake(
                     &queue,
-                    &wake,
+                    &waker,
                     DispatchedEvent {
                         target,
                         kind: ev.clone(),
@@ -144,11 +142,11 @@ impl RetainedTreeBridge for WebDomTreeBridge<'_> {
         };
         let text = |mk: fn(String) -> EventKind| {
             let queue = Rc::clone(&self.events);
-            let wake = self.wake.clone();
+            let waker = self.waker.clone();
             move |val: String| {
                 push_and_wake(
                     &queue,
-                    &wake,
+                    &waker,
                     DispatchedEvent {
                         target,
                         kind: mk(val),
@@ -175,5 +173,85 @@ impl RetainedTreeBridge for WebDomTreeBridge<'_> {
     fn drain_events(&mut self) -> Vec<DispatchedEvent> {
         let mut guard = self.events.borrow_mut();
         std::mem::take(&mut *guard)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::MockDomBackend;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct CountingWaker(AtomicU64);
+
+    impl UiWaker for CountingWaker {
+        fn wake(&self) {
+            self.0.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    #[test]
+    fn web_dom_bridge_queues_events_wakes_and_cleans_up_listeners() {
+        let mut tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let waker = Arc::new(CountingWaker(AtomicU64::new(0)));
+        let mut bridge = WebDomTreeBridge::with_waker(&mut tree, Rc::clone(&events), waker.clone());
+
+        let root = bridge.create_element(None, "div");
+        let btn = bridge.create_element(Some(root), "button");
+        bridge.set_attr(btn, "id", "action");
+        let anchor = bridge.create_anchor(Some(root));
+        let item_a = bridge.create_element(Some(root), "span");
+        let item_b = bridge.create_element(Some(root), "span");
+        bridge.place_nodes_before_anchor(Some(root), anchor, &[item_b, item_a]);
+        let target = EventTargetId(7);
+        bridge.set_event_listener(
+            btn,
+            UiDomEventKind::Click,
+            EventModifiers::default(),
+            target,
+        );
+
+        let btn_dom = bridge.tree.with_backend_ref(|b| {
+            let mock = b
+                .as_any()
+                .and_then(|a| a.downcast_ref::<MockDomBackend>())
+                .expect("MockDomBackend");
+            assert_eq!(
+                mock.children_of(to_dom_id(root)),
+                vec![
+                    to_dom_id(btn),
+                    to_dom_id(item_b),
+                    to_dom_id(item_a),
+                    to_dom_id(anchor)
+                ]
+            );
+            mock.find_by_html_id("action").expect("action button")
+        });
+        bridge.tree.with_backend_mut(|b| {
+            let mock = b
+                .as_any_mut()
+                .and_then(|a| a.downcast_mut::<MockDomBackend>())
+                .expect("MockDomBackend");
+            mock.dispatch_click(btn_dom);
+        });
+
+        assert_eq!(waker.0.load(Ordering::Acquire), 1);
+        assert_eq!(
+            bridge.drain_events(),
+            vec![DispatchedEvent {
+                target,
+                kind: EventKind::Click,
+            }]
+        );
+
+        bridge.unmount(root);
+        let active_listeners = bridge.tree.with_backend_ref(|b| {
+            b.as_any()
+                .and_then(|a| a.downcast_ref::<MockDomBackend>())
+                .expect("MockDomBackend")
+                .active_listener_count()
+        });
+        assert_eq!(active_listeners, 0);
     }
 }

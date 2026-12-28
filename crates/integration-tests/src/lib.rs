@@ -1,6 +1,6 @@
 //! Workspace integration-test support crate (`publish = false`).
 //!
-//! Hosts `.htmlx` compile-fail guards, end-to-end `ui::TestHarness` tests, and pure engine tests
+//! Hosts `.htmlx` compile-fail guards, end-to-end `krui_native::TestHarness` tests, and pure engine tests
 //! outside the root `krui` crate so `wasm32` `web-dom` dependency graphs stay clean.
 
 #![forbid(unsafe_code)]

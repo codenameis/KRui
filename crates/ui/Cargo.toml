@@ -6,27 +6,15 @@ license.workspace = true
 description = "HTMLx + Widget/View unidirectional retained UI frontend for KRui"
 
 [features]
-default = ["native-engine"]
-native-engine = ["dep:krui-core"]
-desktop = ["native-engine", "dep:krui-assets", "dep:krui-winit", "dep:krui-signals", "krui-signals/tokio", "dep:tokio"]
-web-dom = ["dep:krui-web"]
+default = []
+test-harness = []
 
 [dependencies]
 ui-macros = { workspace = true }
-krui-assets = { workspace = true, optional = true }
-krui-core = { workspace = true, optional = true }
-krui-signals = { workspace = true, optional = true }
 krui-ui-types = { workspace = true }
-krui-web = { workspace = true, optional = true }
-krui-winit = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true }
 
 [dev-dependencies]
 krui-web = { workspace = true }
-
-[[test]]
-name = "web_dom_bridge_e2e"
-required-features = ["web-dom"]
 
 [lints]
 workspace = true

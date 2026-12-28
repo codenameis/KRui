@@ -24,15 +24,16 @@ impl TempCrate {
         fs::create_dir_all(&dir).expect("create temp crate dir");
 
         let ws_root = krui_integration_tests::workspace_root();
+        let ws_root_str = ws_root.to_string_lossy().replace('\\', "/");
         let ui_path = ws_root.join("crates/ui");
         let ui_path_str = ui_path.to_string_lossy().replace('\\', "/");
-        let features = if use_desktop {
-            r#"features = ["desktop"]"#
+        let krui_dep = if use_desktop {
+            format!("krui = {{ path = \"{ws_root_str}\", default-features = false, features = [\"desktop\"] }}\n")
         } else {
-            "default-features = false"
+            String::new()
         };
         let manifest = format!(
-            "[package]\nname = \"cf-{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nui = {{ path = \"{ui_path_str}\", {features} }}\n"
+            "[package]\nname = \"cf-{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nui = {{ path = \"{ui_path_str}\", default-features = false }}\n{krui_dep}"
         );
         fs::write(dir.join("Cargo.toml"), manifest).expect("write temp Cargo.toml");
         let lock_src = ws_root.join("Cargo.lock");
@@ -272,7 +273,7 @@ fn rejects_widget_view_boundary_violations() {
         &[
             (
                 "src/main.rs",
-                "mod chip;\nfn main() { let ctx = (); ::ui::launch::<chip::Chip, _>(&ctx); }",
+                "mod chip;\nfn main() { let ctx = (); ::krui::launch::<chip::Chip, _>(&ctx); }",
             ),
             (
                 "src/chip.rs",
@@ -286,7 +287,7 @@ fn rejects_widget_view_boundary_violations() {
     assert_case(
         "missing_nested_provide",
         &[
-            ("src/main.rs", "mod child_view;\nmod parent_view;\nstruct EmptyApp;\nfn main() { let app = EmptyApp; ::ui::launch::<parent_view::ParentView, _>(&app); }"),
+            ("src/main.rs", "mod child_view;\nmod parent_view;\nstruct EmptyApp;\nfn main() { let app = EmptyApp; ::krui::launch::<parent_view::ParentView, _>(&app); }"),
             ("src/child_view.rs", "use ui::{Use, View};\npub trait SubSvc: Send + Sync {}\n#[derive(View)]\npub struct ChildView { svc: Use<dyn SubSvc> }"),
             ("src/child_view.htmlx", "<section></section>"),
             ("src/parent_view.rs", "use crate::child_view::ChildView;\nuse ui::View;\n#[derive(View)]\npub struct ParentView {}"),

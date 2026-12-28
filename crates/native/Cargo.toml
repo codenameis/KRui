@@ -1,0 +1,22 @@
+[package]
+name = "krui-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Executor-neutral native composition crate connecting declarative ui components to krui-core::ViewTree"
+
+[features]
+default = []
+tokio = ["dep:tokio"]
+test-harness = ["dep:ui", "ui/test-harness"]
+
+[dependencies]
+ui = { workspace = true, default-features = false, optional = true }
+krui-core = { workspace = true, default-features = false }
+krui-ui-types = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { workspace = true, optional = true }
+
+[lints]
+workspace = true

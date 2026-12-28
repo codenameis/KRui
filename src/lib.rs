@@ -20,12 +20,23 @@
     )
 )]
 
-#[cfg(not(any(feature = "native-engine", feature = "web-dom")))]
-compile_error!("Enable either `native-engine` (default) or `web-dom`.");
-
+/// Declarative `.htmlx` + `Widget`/`View` frontend crate.
+pub use ::ui;
+#[cfg(feature = "native")]
+pub use krui_native::{self as native, ViewTreeBridge};
 /// Browser native DOM backend module (`krui-web`), always exposed when `web-dom` is enabled.
 #[cfg(feature = "web-dom")]
 pub use krui_web as web;
+#[cfg(all(
+    any(feature = "desktop", feature = "desktop-lite"),
+    not(target_arch = "wasm32")
+))]
+mod desktop;
+#[cfg(all(
+    any(feature = "desktop", feature = "desktop-lite"),
+    not(target_arch = "wasm32")
+))]
+pub use desktop::{launch, launch_with_title, run_headless, try_launch_with_title};
 
 #[cfg(all(feature = "http-assets", not(target_arch = "wasm32")))]
 pub use krui_assets::HttpAssetLoader;
@@ -44,17 +55,18 @@ pub use tokio_spawner::TokioTaskSpawner;
 pub use krui_charts as charts;
 pub use krui_ui_types::{
     apply_color_alpha, nudge_transform, prevent_default_key, prevent_default_wheel,
-    shake_transform, AbortToken, BareDirectiveUnitArg, BareDirectiveZeroArg, BatchMarker,
-    BatchRect, BatchSegment, ButtonKind, CanvasCommand, CanvasContext2D, CanvasDraw,
+    shake_transform, A11yId, AbortToken, BareDirectiveUnitArg, BareDirectiveZeroArg, BatchMarker,
+    BatchRect, BatchSegment, BridgeNodeId, ButtonKind, CanvasCommand, CanvasContext2D, CanvasDraw,
     CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
     CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign, ClickBinding,
-    ClickTarget, DecodedImage, DirectiveControl, ExternalTextureId, GestureConfig, GesturePhase,
-    ImageId, ImageSource, InputKind, InputTarget, IntoDirectiveControl, InvokeBareDirective,
-    KeydownOutcome, LayoutRect, LongPressEvent, LongPressHandler, LongPressTarget, Mods,
-    MultiTouchRecognizer, PathSegment, PinchEvent, PinchHandler, PinchTarget, PointerButton,
-    PointerEvent, PointerHandler, PointerTarget, RecognizedGesture, Size, SvgColor, SvgVectorOp,
-    SvgVectorTemplate, SwipeDirection, SwipeEvent, SwipeHandler, SwipeTarget, TaskSpawner,
-    Timestamp, WheelEvent, WheelHandler, WheelTarget,
+    ClickTarget, DecodedImage, DirectiveControl, DispatchedEvent, EventKind, EventModifiers,
+    EventTargetId, ExternalTextureId, GestureConfig, GesturePhase, ImageId, ImageSource, InputKind,
+    InputTarget, IntoDirectiveControl, InvokeBareDirective, KeydownOutcome, LayoutRect,
+    LongPressEvent, LongPressHandler, LongPressTarget, Mods, MultiTouchRecognizer, NodeId,
+    PathSegment, PinchEvent, PinchHandler, PinchTarget, PointerButton, PointerEvent,
+    PointerHandler, PointerTarget, RecognizedGesture, RetainedTreeBridge, Size, SvgColor,
+    SvgVectorOp, SvgVectorTemplate, SwipeDirection, SwipeEvent, SwipeHandler, SwipeTarget,
+    TaskSpawner, Timestamp, UiDomEventKind, WheelEvent, WheelHandler, WheelTarget, A11Y_ID_OFFSET,
 };
 
 #[cfg(feature = "native-engine")]
@@ -66,27 +78,17 @@ pub use krui_a11y::{
 pub use krui_core::{
     caret_rect, collect_widget_hotspots, create_router, key_name_for_keydown, next_spatial_focus,
     route_key, route_key_with_repeat, use_navigator, utf16_to_utf8_offset, utf16_to_utf8_range,
-    utf8_to_utf16_offset, utf8_to_utf16_range, A11yId, ActiveBackendKind, CalibrationPair,
+    utf8_to_utf16_offset, utf8_to_utf16_range, ActiveBackendKind, BranchMountFn, CalibrationPair,
     DirectiveContext, DrawPrimitive, DynamicSlotBuffer, DynamicSlotOverride, EditingState,
-    EditorActionKind, ElementHandle, ExtensibleEvent, FocusOrigin, FocusState, FocusableCandidate,
-    FrameDamageOutput, FrameRenderStats, GpuResourceLimits, Hangul2BulsikAutomaton, HangulStep,
-    HoveredCursorKind, ImeEvent, ImeState, KeyAction, KeyInfo, Navigator, PaintScene,
-    PaintScenePool, RenderBackendPreference, RouteEntryMeta, Router, RouterOutlet,
-    SceneBuildPerfStats, SceneBuildPhaseTimings, ScrollShiftHint, SpatialNavDirection,
-    TextEditSnapshot, TextInputHost, TouchCalibrationMatrix, TouchPhaseKind, ViewportInsets,
-    WidgetActionBinding, WidgetHotspot, WidgetRenderConfig, WidgetSizeClass, WidgetSnapshot,
-    A11Y_ID_OFFSET, MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE, TOUCH_SLOP_PX,
-};
-#[cfg(any(
-    all(not(target_arch = "wasm32"), feature = "native-engine"),
-    all(
-        target_arch = "wasm32",
-        feature = "native-engine",
-        not(feature = "web-dom")
-    )
-))]
-pub use krui_core::{
-    BranchMountFn, ElementAttrs, ElementRoleFlags, NodeId, ViewFragment, ViewTree,
+    EditorActionKind, ElementAttrs, ElementHandle, ElementRoleFlags, ExtensibleEvent, FocusOrigin,
+    FocusState, FocusableCandidate, FrameDamageOutput, FrameRenderStats, GpuResourceLimits,
+    Hangul2BulsikAutomaton, HangulStep, HoveredCursorKind, ImeEvent, ImeState, KeyAction, KeyInfo,
+    Navigator, PaintScene, PaintScenePool, RenderBackendPreference, RouteEntryMeta, Router,
+    RouterOutlet, SceneBuildPerfStats, SceneBuildPhaseTimings, ScrollShiftHint,
+    SpatialNavDirection, TextEditSnapshot, TextInputHost, TouchCalibrationMatrix, TouchPhaseKind,
+    ViewFragment, ViewTree, ViewportInsets, WidgetActionBinding, WidgetHotspot, WidgetRenderConfig,
+    WidgetSizeClass, WidgetSnapshot, MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE,
+    TOUCH_SLOP_PX,
 };
 #[cfg(feature = "native-engine")]
 pub use krui_layout::{LayoutEngine, TextContext};
@@ -139,18 +141,9 @@ pub use krui_text::{
 #[cfg(all(feature = "web-dom", test))]
 pub use krui_web::MockDomBackend;
 #[cfg(feature = "web-dom")]
-pub use krui_web::{DomBackend, DomMutation, WebMount};
-#[cfg(any(
-    all(target_arch = "wasm32", feature = "web-dom"),
-    all(
-        not(target_arch = "wasm32"),
-        feature = "web-dom",
-        not(feature = "native-engine")
-    )
-))]
 pub use krui_web::{
-    DomNodeId as NodeId, WebBranchMountFn as BranchMountFn, WebDomTree as ViewTree,
-    WebViewFragment as ViewFragment,
+    DomBackend, DomMutation, DomNodeId, WebBranchMountFn, WebDomTree, WebDomTreeBridge, WebMount,
+    WebViewFragment,
 };
 #[cfg(any(feature = "desktop", feature = "desktop-lite"))]
 pub use krui_winit::{

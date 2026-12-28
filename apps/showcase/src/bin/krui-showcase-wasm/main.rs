@@ -16,9 +16,9 @@
 
 #[cfg(target_arch = "wasm32")]
 mod wasm_host {
+    use krui::web::{WebDomTree, WebDomTreeBridge};
     use krui_showcase::ui::pages::main_page::MainPage;
     use krui_showcase::ShowcaseApp;
-    use krui_web::WebDomTree;
     use std::any::Any;
     use std::cell::RefCell;
     use std::future::Future;
@@ -154,10 +154,15 @@ mod wasm_host {
         let mut tree = WebDomTree::new();
         let _ = tree.register_scoped_stylesheet(
             "krui-ua-baseline",
-            &krui_web::ua_css::build_ua_stylesheet(true),
+            &krui::web::ua_css::build_ua_stylesheet(true),
         );
         let mut driver = UiTurnDriver::<MainPage, ShowcaseApp>::new(runtime);
-        driver.mount_web(&mut tree, &app);
+        let mut bridge = WebDomTreeBridge::with_waker(
+            &mut tree,
+            driver.event_queue(),
+            driver.runtime().ui_waker(),
+        );
+        driver.mount_with_bridge(&mut bridge, &app);
 
         if let Some(el) = win
             .document()
@@ -184,7 +189,12 @@ mod wasm_host {
             *scheduled_cb.borrow_mut() = false;
             if let Ok(mut guard) = mounted_cb.try_borrow_mut() {
                 let MountedWasmShowcase { tree, driver, app } = &mut *guard;
-                let _ = driver.flush_turn_web(tree, app);
+                let mut bridge = WebDomTreeBridge::with_waker(
+                    tree,
+                    driver.event_queue(),
+                    driver.runtime().ui_waker(),
+                );
+                let _ = driver.flush_turn_with_bridge(&mut bridge, app);
             } else {
                 if RAF_SCHEDULER
                     .try_with(|cell| {
@@ -226,9 +236,9 @@ fn main() -> Result<(), &'static str> {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    use krui::web::{MockDomBackend, WebDomTree, WebDomTreeBridge};
     use krui_showcase::ui::pages::main_page::MainPage;
     use krui_showcase::ShowcaseApp;
-    use krui_web::{MockDomBackend, WebDomTree};
     use std::sync::Arc;
     use ui::{ManualAsyncBridge, RuntimeHandle, UiTurnDriver};
 
@@ -239,7 +249,8 @@ mod tests {
         let runtime = RuntimeHandle::new(bridge);
         let mut tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
         let mut driver = UiTurnDriver::<MainPage, ShowcaseApp>::new(runtime);
-        driver.mount_web(&mut tree, &app);
+        let mut dom_bridge = WebDomTreeBridge::new(&mut tree, driver.event_queue());
+        driver.mount_with_bridge(&mut dom_bridge, &app);
 
         let root_count = tree.with_backend_ref(|b| {
             b.as_any()
@@ -250,7 +261,8 @@ mod tests {
         });
         assert!(root_count > 0, "expected MainPage root in WebDomTree");
 
-        driver.unmount_web(&mut tree);
+        let mut dom_bridge = WebDomTreeBridge::new(&mut tree, driver.event_queue());
+        driver.unmount_with_bridge(&mut dom_bridge);
         let listeners_after = tree.with_backend_ref(|b| {
             b.as_any()
                 .and_then(|a| a.downcast_ref::<MockDomBackend>())

@@ -1,7 +1,7 @@
-//! Declarative `.htmlx` + `#[derive(Widget)]` / `#[derive(View)]` frontend crate.
+//! Backend-neutral declarative `.htmlx` + `#[derive(Widget)]` / `#[derive(View)]` frontend crate.
 //!
-//! Connects unidirectional `Prop`/`Emit`/`Use`/`Job` components to the preserved `krui-core`
-//! retained `ViewTree` and optional `krui-winit` desktop event loop.
+//! Connects unidirectional `Prop`/`Emit`/`Use`/`Job` components to any [`RetainedTreeBridge`]
+//! implementation without depending on concrete engine, windowing, or async runtime crates.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -19,41 +19,32 @@
 
 mod bridge;
 mod component;
-#[cfg(feature = "desktop")]
-mod desktop;
+#[cfg(any(feature = "test-harness", test))]
 mod harness;
 mod keyed_list;
 mod ports;
 mod runtime;
 mod runtime_handle;
-#[cfg(feature = "web-dom")]
-mod web_bridge;
 
-#[cfg(feature = "native-engine")]
-pub use bridge::ViewTreeBridge;
 pub use bridge::{
     AbortToken, AsyncWakeBridge, BridgeNodeId, CompletedJob, ComponentId, DispatchedEvent,
-    EventKind, EventModifiers, EventTargetId, JobApplyFn, RetainedTreeBridge, UiDomEventKind,
+    EventKind, EventModifiers, EventTargetId, JobApplyFn, NodeId, RetainedTreeBridge,
+    UiDomEventKind,
 };
 pub use component::{assert_widget_node, ComponentInstance, IntoHtmlAttr, ViewRoot, WidgetNode};
-#[cfg(feature = "desktop")]
-pub use desktop::{launch, launch_with_title, run_headless, try_launch_with_title};
+#[cfg(feature = "test-harness")]
 pub use harness::ManualAsyncBridge;
-#[cfg(feature = "native-engine")]
-pub use harness::TestHarness;
 pub use ports::{Async, CancelFlag, Emit, Job, Prop, Provide, Use};
 pub use runtime::{NonQuiescentCommitPolicy, TurnFlushError, TurnFlushOutcome, UiTurnDriver};
 pub use runtime_handle::RuntimeHandle;
 pub use ui_macros::{View, Widget};
-#[cfg(feature = "web-dom")]
-pub use web_bridge::WebDomTreeBridge;
 
 /// Internal runtime namespace reserved strictly for `ui-macros` generated code.
 #[doc(hidden)]
 pub mod __private {
     pub use crate::bridge::{
         BridgeNodeId, CompletedJob, ComponentId, DispatchedEvent, EventKind, EventModifiers,
-        EventTargetId, RetainedTreeBridge, UiDomEventKind,
+        EventTargetId, NodeId, RetainedTreeBridge, UiDomEventKind,
     };
     pub use crate::component::{
         __port_token, assert_widget_node, merge_class_lists, ComponentInstance, IntoHtmlAttr,
@@ -62,6 +53,4 @@ pub mod __private {
     pub use crate::keyed_list::{AnyListKey, KeyedListEntry, KeyedListOps, KeyedListState};
     pub use crate::ports::{Emit, Job, Prop, Provide, Use};
     pub use crate::runtime_handle::RuntimeHandle;
-    #[cfg(feature = "native-engine")]
-    pub use krui_core::NodeId;
 }

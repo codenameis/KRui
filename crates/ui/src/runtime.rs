@@ -1,12 +1,8 @@
 //! Shared 4-step unidirectional frame turn driver (`UiTurnDriver`).
 
-#[cfg(feature = "native-engine")]
-use crate::bridge::ViewTreeBridge;
 use crate::bridge::{BridgeNodeId, DispatchedEvent, RetainedTreeBridge};
 use crate::component::ComponentInstance;
 use crate::runtime_handle::RuntimeHandle;
-#[cfg(feature = "native-engine")]
-use krui_core::ViewTree;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -99,13 +95,6 @@ impl<V: ComponentInstance<Ctx>, Ctx> UiTurnDriver<V, Ctx> {
         self.last_flush_error
     }
 
-    /// Mounts the root component once into a `krui_core::ViewTree` and performs initial reconcile.
-    #[cfg(feature = "native-engine")]
-    pub fn mount(&mut self, tree: &mut ViewTree, ctx: &Ctx) {
-        let mut bridge = ViewTreeBridge::new(tree, Rc::clone(&self.events));
-        self.mount_with_bridge(&mut bridge, ctx);
-    }
-
     /// Mounts the root component once onto any [`RetainedTreeBridge`] implementation.
     pub fn mount_with_bridge(&mut self, bridge: &mut dyn RetainedTreeBridge, ctx: &Ctx) {
         if self.mounted.is_some() {
@@ -122,63 +111,6 @@ impl<V: ComponentInstance<Ctx>, Ctx> UiTurnDriver<V, Ctx> {
             pending_reconcile_from_cap: false,
             emit_cap_overflow_count: 0,
         });
-    }
-
-    /// Mounts the root component once onto a `krui_web::WebDomTree`.
-    #[cfg(feature = "web-dom")]
-    pub fn mount_web(&mut self, tree: &mut krui_web::WebDomTree, ctx: &Ctx) {
-        let mut bridge = crate::web_bridge::WebDomTreeBridge::with_wake(
-            tree,
-            Rc::clone(&self.events),
-            self.runtime.async_bridge(),
-        );
-        self.mount_with_bridge(&mut bridge, ctx);
-    }
-
-    /// Executes one full frontend turn flush against a `krui_core::ViewTree`.
-    #[cfg(feature = "native-engine")]
-    pub fn flush_turn(&mut self, tree: &mut ViewTree, ctx: &Ctx) -> bool {
-        let mut bridge = ViewTreeBridge::new(tree, Rc::clone(&self.events));
-        self.flush_turn_with_bridge(&mut bridge, ctx)
-    }
-
-    /// Executes one full frontend turn flush against a `krui_web::WebDomTree`.
-    #[cfg(feature = "web-dom")]
-    pub fn flush_turn_web(&mut self, tree: &mut krui_web::WebDomTree, ctx: &Ctx) -> bool {
-        let mut bridge = crate::web_bridge::WebDomTreeBridge::with_wake(
-            tree,
-            Rc::clone(&self.events),
-            self.runtime.async_bridge(),
-        );
-        self.flush_turn_with_bridge(&mut bridge, ctx)
-    }
-
-    /// Executes one full frontend turn flush against a `krui_core::ViewTree`, returning an error
-    /// if child `Emit<T>` draining exceeded `MAX_EMIT_DRAIN_PASSES`.
-    #[cfg(feature = "native-engine")]
-    pub fn try_flush_turn(
-        &mut self,
-        tree: &mut ViewTree,
-        ctx: &Ctx,
-    ) -> Result<TurnFlushOutcome, TurnFlushError> {
-        let mut bridge = ViewTreeBridge::new(tree, Rc::clone(&self.events));
-        self.try_flush_turn_with_bridge(&mut bridge, ctx)
-    }
-
-    /// Executes one full frontend turn flush against a `krui_web::WebDomTree`, returning an error
-    /// if child `Emit<T>` draining exceeded `MAX_EMIT_DRAIN_PASSES`.
-    #[cfg(feature = "web-dom")]
-    pub fn try_flush_turn_web(
-        &mut self,
-        tree: &mut krui_web::WebDomTree,
-        ctx: &Ctx,
-    ) -> Result<TurnFlushOutcome, TurnFlushError> {
-        let mut bridge = crate::web_bridge::WebDomTreeBridge::with_wake(
-            tree,
-            Rc::clone(&self.events),
-            self.runtime.async_bridge(),
-        );
-        self.try_flush_turn_with_bridge(&mut bridge, ctx)
     }
 
     /// Executes one full frontend turn flush against any [`RetainedTreeBridge`].
@@ -259,20 +191,6 @@ impl<V: ComponentInstance<Ctx>, Ctx> UiTurnDriver<V, Ctx> {
         }
     }
 
-    /// Unmounts the root component from a `krui_core::ViewTree`.
-    #[cfg(feature = "native-engine")]
-    pub fn unmount(&mut self, tree: &mut ViewTree) {
-        let mut bridge = ViewTreeBridge::new(tree, Rc::clone(&self.events));
-        self.unmount_with_bridge(&mut bridge);
-    }
-
-    /// Unmounts the root component from a `krui_web::WebDomTree`.
-    #[cfg(feature = "web-dom")]
-    pub fn unmount_web(&mut self, tree: &mut krui_web::WebDomTree) {
-        let mut bridge = crate::web_bridge::WebDomTreeBridge::new(tree, Rc::clone(&self.events));
-        self.unmount_with_bridge(&mut bridge);
-    }
-
     /// Unmounts the root component and drops it, cancelling all active `Job` slots immediately.
     pub fn unmount_with_bridge(&mut self, bridge: &mut dyn RetainedTreeBridge) {
         if let Some(mounted) = self.mounted.take() {
@@ -337,12 +255,64 @@ fn drain_one_pass<V: ComponentInstance<Ctx>, Ctx>(
     pass_work
 }
 
-#[cfg(all(test, feature = "native-engine"))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bridge::{CompletedJob, ComponentId};
+    use crate::bridge::{CompletedJob, ComponentId, EventModifiers, EventTargetId, UiDomEventKind};
     use crate::harness::ManualAsyncBridge;
     use std::sync::Arc;
+
+    #[derive(Default)]
+    struct MockRetainedBridge {
+        next_id: u32,
+    }
+
+    impl MockRetainedBridge {
+        fn alloc_id(&mut self) -> BridgeNodeId {
+            let id = self.next_id;
+            self.next_id = self.next_id.saturating_add(1);
+            BridgeNodeId::new(id, 0)
+        }
+    }
+
+    impl RetainedTreeBridge for MockRetainedBridge {
+        fn register_scoped_stylesheet(&mut self, _scope_key: &'static str, _css: &str) {}
+        fn create_element(
+            &mut self,
+            _parent: Option<BridgeNodeId>,
+            _tag: &'static str,
+        ) -> BridgeNodeId {
+            self.alloc_id()
+        }
+        fn create_anchor(&mut self, _parent: Option<BridgeNodeId>) -> BridgeNodeId {
+            self.alloc_id()
+        }
+        fn place_nodes_before_anchor(
+            &mut self,
+            _parent: Option<BridgeNodeId>,
+            _anchor: BridgeNodeId,
+            _nodes: &[BridgeNodeId],
+        ) {
+        }
+        fn unmount(&mut self, _node: BridgeNodeId) {}
+        fn set_text(&mut self, _node: BridgeNodeId, _text: &str) {}
+        fn set_attr(&mut self, _node: BridgeNodeId, _name: &str, _value: &str) {}
+        fn remove_attr(&mut self, _node: BridgeNodeId, _name: &str) {}
+        fn set_classes(&mut self, _node: BridgeNodeId, _classes: &[&str]) {}
+        fn set_css_var(&mut self, _node: BridgeNodeId, _name: &str, _value: &str) {}
+        fn set_disabled(&mut self, _node: BridgeNodeId, _disabled: bool) {}
+        fn set_event_listener(
+            &mut self,
+            _node: BridgeNodeId,
+            _kind: UiDomEventKind,
+            _modifiers: EventModifiers,
+            _target: EventTargetId,
+        ) {
+        }
+        fn drain_events(&mut self) -> Vec<DispatchedEvent> {
+            Vec::new()
+        }
+    }
 
     struct LoopingComponent {
         cleared: u32,
@@ -420,12 +390,12 @@ mod tests {
 
     #[test]
     fn try_flush_turn_reports_emit_pass_cap_overflow_and_clears_queue() {
-        let mut tree = ViewTree::new();
+        let mut tree = MockRetainedBridge::default();
         let rt = RuntimeHandle::new(Arc::new(ManualAsyncBridge::new()));
         let mut driver = UiTurnDriver::<LoopingComponent, ()>::new(rt);
-        driver.mount(&mut tree, &());
+        driver.mount_with_bridge(&mut tree, &());
         let err = driver
-            .try_flush_turn(&mut tree, &())
+            .try_flush_turn_with_bridge(&mut tree, &())
             .expect_err("looping emits must hit pass cap");
         assert_eq!(
             err,
@@ -437,7 +407,7 @@ mod tests {
         assert_eq!(driver.last_flush_error(), Some(err));
         assert_eq!(driver.emit_cap_overflow_count(), 1);
         assert_eq!(driver.mounted.as_ref().expect("mounted").root.cleared, 1);
-        assert!(!driver.flush_turn(&mut tree, &()));
+        assert!(!driver.flush_turn_with_bridge(&mut tree, &()));
     }
 
     struct CountdownComponent {
@@ -517,12 +487,14 @@ mod tests {
 
     #[test]
     fn exact_32_pass_cascade_settles_and_33_recovers_next_turn() {
-        let mut tree = ViewTree::new();
+        let mut tree = MockRetainedBridge::default();
         let rt = RuntimeHandle::new(Arc::new(ManualAsyncBridge::new()));
         let mut d = UiTurnDriver::<CountdownComponent, ()>::new(rt);
-        d.mount(&mut tree, &());
+        d.mount_with_bridge(&mut tree, &());
         d.mounted.as_mut().expect("m").root.remaining = MAX_EMIT_DRAIN_PASSES;
-        let out = d.try_flush_turn(&mut tree, &()).expect("32 must settle");
+        let out = d
+            .try_flush_turn_with_bridge(&mut tree, &())
+            .expect("32 must settle");
         assert_eq!(
             out,
             TurnFlushOutcome {
@@ -532,9 +504,9 @@ mod tests {
         );
 
         d.mounted.as_mut().expect("m").root.remaining = MAX_EMIT_DRAIN_PASSES + 1;
-        assert!(d.try_flush_turn(&mut tree, &()).is_err());
+        assert!(d.try_flush_turn_with_bridge(&mut tree, &()).is_err());
         let rec_before = d.mounted.as_ref().expect("m").root.reconciles;
-        assert!(d.flush_turn(&mut tree, &()));
+        assert!(d.flush_turn_with_bridge(&mut tree, &()));
         assert_eq!(
             d.mounted.as_ref().expect("m").root.reconciles,
             rec_before + 1
@@ -543,14 +515,14 @@ mod tests {
 
     #[test]
     fn commit_partial_policy_reconciles_immediately_on_cap_hit() {
-        let mut tree = ViewTree::new();
+        let mut tree = MockRetainedBridge::default();
         let rt = RuntimeHandle::new(Arc::new(ManualAsyncBridge::new()));
         let mut d = UiTurnDriver::<CountdownComponent, ()>::new(rt)
             .with_non_quiescent_policy(NonQuiescentCommitPolicy::CommitPartial);
-        d.mount(&mut tree, &());
+        d.mount_with_bridge(&mut tree, &());
         let rec0 = d.mounted.as_ref().expect("m").root.reconciles;
         d.mounted.as_mut().expect("m").root.remaining = MAX_EMIT_DRAIN_PASSES + 5;
-        assert!(d.flush_turn(&mut tree, &()));
+        assert!(d.flush_turn_with_bridge(&mut tree, &()));
         assert!(d.last_flush_hit_emit_cap());
         assert_eq!(d.mounted.as_ref().expect("m").root.reconciles, rec0 + 1);
     }

@@ -47,6 +47,7 @@ pub mod slots;
 pub(crate) mod svg_attr_policy;
 pub mod tree;
 pub mod ua_css;
+mod ui_bridge;
 
 pub use backend::{DomBackend, DomEventCallback, DomEventKind, DomMutation, DomNodeId, ListenerId};
 #[cfg(target_arch = "wasm32")]
@@ -54,6 +55,7 @@ pub use browser_backend::BrowserDomBackend;
 pub use krui_ui_types::{CanvasFillRule, CanvasLineCap, CanvasLineJoin};
 pub use mock_backend::{MockDomBackend, MockDomNode, MockImeState};
 pub use tree::{WebBranchMountFn, WebDomTree, WebMount, WebViewFragment};
+pub use ui_bridge::WebDomTreeBridge;
 
 #[cfg(target_arch = "wasm32")]
 fn spawn_wasm_local_future(fut: std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>) {

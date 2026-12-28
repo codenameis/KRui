@@ -1,15 +1,15 @@
-//! Desktop `krui-winit` + `tokio` launcher (`ui::launch`).
+//! Desktop `krui-winit` + `tokio` convenience launcher (`krui::launch`).
 
-use crate::bridge::{AbortToken, AsyncWakeBridge};
-use crate::component::ViewRoot;
-use crate::runtime::UiTurnDriver;
-use crate::runtime_handle::RuntimeHandle;
 use krui_core::RenderBackendPreference;
+use krui_native::ViewTreeBridge;
 use krui_winit::{run_app_window_with_hooks, EngineSession, WindowEventHooks, WinitWakeHandle};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
+use ui::{
+    AbortToken, AsyncWakeBridge, NonQuiescentCommitPolicy, RuntimeHandle, UiTurnDriver, ViewRoot,
+};
 
 const DEFAULT_WINDOW_WIDTH: u32 = 1024;
 const DEFAULT_WINDOW_HEIGHT: u32 = 720;
@@ -94,14 +94,45 @@ impl<V: ViewRoot<Ctx>, Ctx> WindowEventHooks for DesktopHooks<'_, V, Ctx> {
     }
 
     fn on_turn_flush(&mut self, session: &mut EngineSession) -> bool {
-        match self.driver.try_flush_turn(&mut session.tree, self.ctx) {
+        let mut view_bridge = ViewTreeBridge::new(&mut session.tree, self.driver.event_queue());
+        match self
+            .driver
+            .try_flush_turn_with_bridge(&mut view_bridge, self.ctx)
+        {
             Ok(outcome) => outcome.did_work,
             Err(err) => {
-                eprintln!("[ui::desktop] turn flush error: {err:?}");
+                eprintln!("[krui::desktop] turn flush error: {err:?}");
                 true
             }
         }
     }
+}
+
+fn build_desktop_session<V: ViewRoot<Ctx>, Ctx>(
+    ctx: &Ctx,
+    backend: RenderBackendPreference,
+) -> Result<(EngineSession, DesktopHooks<'_, V, Ctx>), &'static str> {
+    let handle = krui_signals::try_tokio_handle()
+        .map_err(|_| "failed to initialize shared tokio runtime")?;
+    let bridge = Arc::new(TokioWinitBridge::new(handle));
+    let runtime = RuntimeHandle::new(bridge.clone());
+    let mut driver: UiTurnDriver<V, Ctx> = UiTurnDriver::new(runtime)
+        .with_non_quiescent_policy(NonQuiescentCommitPolicy::CommitPartial);
+    let mut session = EngineSession::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT, backend);
+    session
+        .tree
+        .set_asset_loader(Arc::new(krui_assets::FsAssetLoader::new()));
+    session.tree.set_task_spawner(bridge.clone());
+    let mut view_bridge = ViewTreeBridge::new(&mut session.tree, driver.event_queue());
+    driver.mount_with_bridge(&mut view_bridge, ctx);
+    Ok((
+        session,
+        DesktopHooks {
+            driver,
+            ctx,
+            bridge,
+        },
+    ))
 }
 
 /// Launches a native desktop window hosting root view `V` bound statically to `ctx`.
@@ -112,7 +143,7 @@ pub fn launch<V: ViewRoot<Ctx>, Ctx>(ctx: &Ctx) {
 /// Launches a native desktop window with an explicit window `title`.
 pub fn launch_with_title<V: ViewRoot<Ctx>, Ctx>(title: &str, ctx: &Ctx) {
     if let Err(err) = try_launch_with_title::<V, Ctx>(title, ctx) {
-        eprintln!("[ui::launch_with_title] {err}");
+        eprintln!("[krui::launch_with_title] {err}");
     }
 }
 
@@ -121,54 +152,15 @@ pub fn try_launch_with_title<V: ViewRoot<Ctx>, Ctx>(
     title: &str,
     ctx: &Ctx,
 ) -> Result<(), &'static str> {
-    let handle = krui_signals::try_tokio_handle()
-        .map_err(|_| "failed to initialize shared tokio runtime")?;
-    let bridge = Arc::new(TokioWinitBridge::new(handle));
-    let runtime = RuntimeHandle::new(bridge.clone());
-    let mut driver: UiTurnDriver<V, Ctx> = UiTurnDriver::new(runtime)
-        .with_non_quiescent_policy(crate::NonQuiescentCommitPolicy::CommitPartial);
-    let mut session = EngineSession::new(
-        DEFAULT_WINDOW_WIDTH,
-        DEFAULT_WINDOW_HEIGHT,
-        RenderBackendPreference::Auto,
-    );
-    session
-        .tree
-        .set_asset_loader(Arc::new(krui_assets::FsAssetLoader::new()));
-    session.tree.set_task_spawner(bridge.clone());
-    driver.mount(&mut session.tree, ctx);
-    let hooks = DesktopHooks {
-        driver,
-        ctx,
-        bridge,
-    };
+    let (session, hooks) = build_desktop_session::<V, Ctx>(ctx, RenderBackendPreference::Auto)?;
     run_app_window_with_hooks(title, session, hooks);
     Ok(())
 }
 
 /// Runs a headless software-rendered frontend session for `frames` frames without opening a window.
 pub fn run_headless<V: ViewRoot<Ctx>, Ctx>(ctx: &Ctx, frames: usize) -> Result<(), &'static str> {
-    let handle = krui_signals::try_tokio_handle()
-        .map_err(|_| "failed to initialize shared tokio runtime")?;
-    let bridge = Arc::new(TokioWinitBridge::new(handle));
-    let runtime = RuntimeHandle::new(bridge.clone());
-    let mut driver: UiTurnDriver<V, Ctx> = UiTurnDriver::new(runtime)
-        .with_non_quiescent_policy(crate::NonQuiescentCommitPolicy::CommitPartial);
-    let mut session = EngineSession::new(
-        DEFAULT_WINDOW_WIDTH,
-        DEFAULT_WINDOW_HEIGHT,
-        RenderBackendPreference::ForceTinySkia,
-    );
-    session
-        .tree
-        .set_asset_loader(Arc::new(krui_assets::FsAssetLoader::new()));
-    session.tree.set_task_spawner(bridge.clone());
-    driver.mount(&mut session.tree, ctx);
-    let mut hooks = DesktopHooks {
-        driver,
-        ctx,
-        bridge,
-    };
+    let (mut session, mut hooks) =
+        build_desktop_session::<V, Ctx>(ctx, RenderBackendPreference::ForceTinySkia)?;
     krui_winit::run_headless_session(&mut session, &mut hooks, frames);
     Ok(())
 }

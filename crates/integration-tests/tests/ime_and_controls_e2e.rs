@@ -6,8 +6,8 @@ mod support_controls {
 }
 
 use krui_core::{ElementRoleFlags, Hangul2BulsikAutomaton, InputKind, ViewTree};
+use krui_native::TestHarness;
 use support_controls::controls_form::ControlsForm;
-use ui::TestHarness;
 
 #[test]
 fn hangul_two_bulsik_composes_and_decomposes_cleanly() {
@@ -190,32 +190,32 @@ fn htmlx_semantic_input_attrs_and_focus_blur_events_sync_to_view_tree() {
     let root = harness.root_node().expect("root form node");
     assert_eq!(harness.node_attr(root, "id").as_deref(), Some("main-form"));
     assert_eq!(
-        harness.tree().node_aria_label(root.into()).as_deref(),
+        harness.tree().node_aria_label(root).as_deref(),
         Some("설정 폼")
     );
 
     let pw = harness.find_nodes_by_class("pw")[0];
     assert_eq!(
-        harness.tree().node_input_kind(pw.into()),
+        harness.tree().node_input_kind(pw),
         Some(InputKind::Password)
     );
     assert_eq!(
-        harness.tree().node_placeholder(pw.into()).as_deref(),
+        harness.tree().node_placeholder(pw).as_deref(),
         Some("핀 입력")
     );
 
     let rng = harness.find_nodes_by_class("rng")[0];
-    assert_eq!(harness.tree().node_range_value(rng.into()), Some(0.0));
+    assert_eq!(harness.tree().node_range_value(rng), Some(0.0));
 
     let counts = harness.find_nodes_by_class("focus-counts")[0];
     assert_eq!(harness.node_text(counts).as_deref(), Some("0:0"));
 
-    assert!(harness.tree().clone().set_focus_to_node(pw.into()));
+    assert!(harness.tree().clone().set_focus_to_node(pw));
     harness.flush_turn();
     assert_eq!(harness.node_text(counts).as_deref(), Some("1:0"));
 
     let chk = harness.find_nodes_by_class("chk")[0];
-    assert!(harness.tree().clone().set_focus_to_node(chk.into()));
+    assert!(harness.tree().clone().set_focus_to_node(chk));
     harness.flush_turn();
     assert_eq!(harness.node_text(counts).as_deref(), Some("1:1"));
 }
