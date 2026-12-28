@@ -1,55 +1,36 @@
 //! Single-backend selection, memory budget resolution, and `wgpu::Device` creation.
 
-use krui_scene::{MemoryBudgetProfile, ResolvedMemoryBudget};
+use krui_scene::{GpuApiBackend, GpuPowerPreference, MemoryBudgetProfile, ResolvedMemoryBudget};
 
-const GPU_PREF_TOKENS: &[(&str, wgpu::PowerPreference)] = &[
-    ("high", wgpu::PowerPreference::HighPerformance),
-    ("high-performance", wgpu::PowerPreference::HighPerformance),
-    ("discrete", wgpu::PowerPreference::HighPerformance),
-    ("low", wgpu::PowerPreference::LowPower),
-    ("low-power", wgpu::PowerPreference::LowPower),
-    ("integrated", wgpu::PowerPreference::LowPower),
-];
-
-const WGPU_BACKEND_TOKENS: &[(&str, wgpu::Backends)] = &[
-    ("dx12", wgpu::Backends::DX12),
-    ("vulkan", wgpu::Backends::VULKAN),
-    ("vk", wgpu::Backends::VULKAN),
-    ("metal", wgpu::Backends::METAL),
-    ("mtl", wgpu::Backends::METAL),
-    ("gl", wgpu::Backends::GL),
-    ("opengl", wgpu::Backends::GL),
-    ("gles", wgpu::Backends::GL),
-    ("webgpu", wgpu::Backends::BROWSER_WEBGPU),
-    ("browser", wgpu::Backends::BROWSER_WEBGPU),
-];
-
-/// Resolves the active [`wgpu::PowerPreference`] from `KRUI_GPU_PREFERENCE` (`high` / `low`),
-/// falling back to `default` (`HighPerformance` for default desktop usage).
-pub(crate) fn resolve_gpu_power_preference(
-    default: wgpu::PowerPreference,
-) -> wgpu::PowerPreference {
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Ok(raw) = std::env::var("KRUI_GPU_PREFERENCE") {
-        let trimmed = raw.trim();
-        if let Some((_, pref)) = GPU_PREF_TOKENS
-            .iter()
-            .find(|(tok, _)| trimmed.eq_ignore_ascii_case(tok))
-        {
-            return *pref;
-        }
+/// Converts a pure [`GpuPowerPreference`] into `wgpu::PowerPreference`.
+pub(crate) const fn to_wgpu_power_preference(pref: GpuPowerPreference) -> wgpu::PowerPreference {
+    match pref {
+        GpuPowerPreference::HighPerformance => wgpu::PowerPreference::HighPerformance,
+        GpuPowerPreference::LowPower => wgpu::PowerPreference::LowPower,
+        GpuPowerPreference::None => wgpu::PowerPreference::None,
     }
-    default
+}
+
+/// Converts an explicit [`GpuApiBackend`] override into `wgpu::Backends`.
+pub(crate) const fn to_wgpu_backends_override(api: GpuApiBackend) -> Option<wgpu::Backends> {
+    match api {
+        GpuApiBackend::Auto => None,
+        GpuApiBackend::Vulkan => Some(wgpu::Backends::VULKAN),
+        GpuApiBackend::Dx12 => Some(wgpu::Backends::DX12),
+        GpuApiBackend::Metal => Some(wgpu::Backends::METAL),
+        GpuApiBackend::Gl => Some(wgpu::Backends::GL),
+        GpuApiBackend::BrowserWebGpu => Some(wgpu::Backends::BROWSER_WEBGPU),
+    }
 }
 
 /// Returns ordered single-backend bitflags (`wgpu::Backends`) filtered against compile-time
 /// enabled `wgpu` backend features so initialization never probes multiple drivers simultaneously.
-pub(super) fn candidate_single_backends() -> Vec<wgpu::Backends> {
+pub(super) fn candidate_single_backends(api_backend: GpuApiBackend) -> Vec<wgpu::Backends> {
     let enabled = wgpu::Instance::enabled_backend_features();
     if enabled.is_empty() {
         return Vec::new();
     }
-    if let Some(explicit) = env_backend_override() {
+    if let Some(explicit) = to_wgpu_backends_override(api_backend) {
         let filtered = explicit.intersection(enabled);
         return if filtered.is_empty() {
             Vec::new()
@@ -88,53 +69,12 @@ fn os_default_backend_order() -> &'static [wgpu::Backends] {
     }
 }
 
-fn env_backend_override() -> Option<wgpu::Backends> {
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Ok(raw) = std::env::var("KRUI_WGPU_BACKEND") {
-        let trimmed = raw.trim();
-        return WGPU_BACKEND_TOKENS
-            .iter()
-            .find(|(tok, _)| trimmed.eq_ignore_ascii_case(tok))
-            .map(|(_, backend)| *backend);
-    }
-    None
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-const LOW_MEMORY_ENV_VAR: &str = "KRUI_LOW_MEMORY";
-#[cfg(not(target_arch = "wasm32"))]
-const LOW_MEMORY_TRUTHY_TOKENS: &[&str] = &["1", "true", "yes", "on"];
-#[cfg(not(target_arch = "wasm32"))]
-const LOW_MEMORY_FALSY_TOKENS: &[&str] = &["0", "false", "no", "off"];
-
-fn env_low_memory_override() -> Option<bool> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let val = std::env::var(LOW_MEMORY_ENV_VAR).ok()?;
-        let trimmed = val.trim();
-        if LOW_MEMORY_TRUTHY_TOKENS
-            .iter()
-            .any(|token| trimmed.eq_ignore_ascii_case(token))
-        {
-            return Some(true);
-        }
-        if LOW_MEMORY_FALSY_TOKENS
-            .iter()
-            .any(|token| trimmed.eq_ignore_ascii_case(token))
-        {
-            return Some(false);
-        }
-    }
-    None
-}
-
 pub(super) fn resolve_adapter_budget(
     profile: MemoryBudgetProfile,
     adapter: Option<&wgpu::Adapter>,
 ) -> ResolvedMemoryBudget {
-    let env_override = env_low_memory_override();
-    let mut budget = profile.resolve_with_override(env_override);
-    if matches!(profile, MemoryBudgetProfile::Auto) && env_override != Some(false) {
+    let mut budget = profile.resolve_with_override(None);
+    if matches!(profile, MemoryBudgetProfile::Auto) {
         if let Some(ad) = adapter {
             let info = ad.get_info();
             let limits = ad.limits();
@@ -183,7 +123,7 @@ mod tests {
     #[test]
     fn candidate_backends_are_single_bits_within_enabled_features() {
         let enabled = wgpu::Instance::enabled_backend_features();
-        for b in candidate_single_backends() {
+        for b in candidate_single_backends(GpuApiBackend::Auto) {
             assert!(enabled.contains(b));
             assert_eq!(b.bits().count_ones(), 1);
         }

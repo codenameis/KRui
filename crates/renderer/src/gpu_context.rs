@@ -12,9 +12,14 @@ use crate::wgpu_pipeline::{
     create_dummy_aux_bind_group, create_frame_uniform_bind_group_layout, create_mask_atlas_texture,
     AtlasTextureViewSpec, FormatPipelines,
 };
-pub(crate) use backend_select::resolve_gpu_power_preference;
-use backend_select::{candidate_single_backends, request_adapter_device, resolve_adapter_budget};
-use krui_scene::{MemoryBudgetProfile, ResolvedMemoryBudget};
+use backend_select::{
+    candidate_single_backends, request_adapter_device, resolve_adapter_budget,
+    to_wgpu_backends_override, to_wgpu_power_preference,
+};
+use krui_scene::{
+    GpuApiBackend, GpuPowerPreference, MemoryBudgetProfile, RendererRuntimeConfig,
+    ResolvedMemoryBudget,
+};
 use krui_ui_types::{DecodedImage, ExternalTextureId};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -37,6 +42,7 @@ pub struct GpuContext {
     pub(crate) atlas_bgl: wgpu::BindGroupLayout,
     pub(crate) frame_bgl: wgpu::BindGroupLayout,
     budget: ResolvedMemoryBudget,
+    verify_damage_parity: bool,
     pub(crate) aux_bgl: wgpu::BindGroupLayout,
     pub(crate) _dummy_aux_tex: wgpu::Texture,
     pub(crate) dummy_aux_bg: wgpu::BindGroup,
@@ -49,12 +55,26 @@ pub struct GpuContext {
 }
 
 impl GpuContext {
-    /// Probes the system for a `wgpu` adapter (defaulting to `PowerPreference::HighPerformance`,
-    /// overridable via `KRUI_GPU_PREFERENCE`).
+    /// Probes the system for a `wgpu` adapter using default [`RendererRuntimeConfig`].
     pub fn try_new() -> Option<Arc<Self>> {
-        Self::try_new_with_power_preference(resolve_gpu_power_preference(
-            wgpu::PowerPreference::HighPerformance,
-        ))
+        Self::try_new_with_config(RendererRuntimeConfig::default())
+    }
+
+    /// Probes the system for a `wgpu` adapter using an explicit injected [`RendererRuntimeConfig`].
+    pub fn try_new_with_config(config: RendererRuntimeConfig) -> Option<Arc<Self>> {
+        let _guard = GPU_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let resolved_pref = to_wgpu_power_preference(config.power_preference);
+        for backend in candidate_single_backends(config.api_backend) {
+            if let Some(ctx) = Self::probe_headless_backends(
+                backend,
+                resolved_pref,
+                config.memory_budget,
+                config.verify_damage_parity,
+            ) {
+                return Some(ctx);
+            }
+        }
+        None
     }
 
     /// Probes the system for a `wgpu` adapter with an explicit [`wgpu::PowerPreference`].
@@ -64,25 +84,28 @@ impl GpuContext {
         Self::try_new_with_memory_budget(power_preference, MemoryBudgetProfile::Auto)
     }
 
-    /// Probes the system sequentially per single backend (`KRUI_WGPU_BACKEND` or OS order).
+    /// Probes the system sequentially per single backend (OS default order).
     pub fn try_new_with_memory_budget(
         power_preference: wgpu::PowerPreference,
         profile: MemoryBudgetProfile,
     ) -> Option<Arc<Self>> {
-        let _guard = GPU_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let resolved_pref = resolve_gpu_power_preference(power_preference);
-        for backend in candidate_single_backends() {
-            if let Some(ctx) = Self::probe_headless_backends(backend, resolved_pref, profile) {
-                return Some(ctx);
-            }
-        }
-        None
+        let mapped_pref = match power_preference {
+            wgpu::PowerPreference::LowPower => GpuPowerPreference::LowPower,
+            wgpu::PowerPreference::HighPerformance => GpuPowerPreference::HighPerformance,
+            wgpu::PowerPreference::None => GpuPowerPreference::None,
+        };
+        Self::try_new_with_config(RendererRuntimeConfig {
+            power_preference: mapped_pref,
+            memory_budget: profile,
+            ..RendererRuntimeConfig::default()
+        })
     }
 
     fn probe_headless_backends(
         backends: wgpu::Backends,
         power_preference: wgpu::PowerPreference,
         profile: MemoryBudgetProfile,
+        verify_damage_parity: bool,
     ) -> Option<Arc<Self>> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends,
@@ -102,17 +125,31 @@ impl GpuContext {
             device,
             queue,
             profile,
+            verify_damage_parity,
         ))
     }
 
-    /// Creates a `GpuContext` + `wgpu::Surface` guaranteed compatible with `window_target`.
-    pub(crate) fn try_new_for_surface(
+    /// Creates a `GpuContext` + `wgpu::Surface` compatible with `window_target`.
+    pub(crate) fn try_new_for_surface_with_config(
         window_target: impl Into<wgpu::SurfaceTarget<'static>>,
-        power_preference: wgpu::PowerPreference,
+        config: RendererRuntimeConfig,
     ) -> Option<(Arc<Self>, wgpu::Surface<'static>)> {
         let _guard = GPU_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let backend = wgpu::Backends::PRIMARY | wgpu::Backends::GL;
-        let resolved_pref = resolve_gpu_power_preference(power_preference);
+        let enabled = wgpu::Instance::enabled_backend_features();
+        if enabled.is_empty() {
+            return None;
+        }
+        let backend = match to_wgpu_backends_override(config.api_backend) {
+            Some(explicit) => {
+                let filtered = explicit.intersection(enabled);
+                if filtered.is_empty() {
+                    return None;
+                }
+                filtered
+            }
+            None => (wgpu::Backends::PRIMARY | wgpu::Backends::GL).intersection(enabled),
+        };
+        let resolved_pref = to_wgpu_power_preference(config.power_preference);
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: backend,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -131,9 +168,30 @@ impl GpuContext {
             Some(adapter),
             device,
             queue,
-            MemoryBudgetProfile::Auto,
+            config.memory_budget,
+            config.verify_damage_parity,
         );
         Some((ctx, surface))
+    }
+
+    /// Creates a `GpuContext` + `wgpu::Surface` guaranteed compatible with `window_target`.
+    pub(crate) fn try_new_for_surface(
+        window_target: impl Into<wgpu::SurfaceTarget<'static>>,
+        power_preference: wgpu::PowerPreference,
+    ) -> Option<(Arc<Self>, wgpu::Surface<'static>)> {
+        let mapped_pref = match power_preference {
+            wgpu::PowerPreference::LowPower => GpuPowerPreference::LowPower,
+            wgpu::PowerPreference::HighPerformance => GpuPowerPreference::HighPerformance,
+            wgpu::PowerPreference::None => GpuPowerPreference::None,
+        };
+        Self::try_new_for_surface_with_config(
+            window_target,
+            RendererRuntimeConfig {
+                power_preference: mapped_pref,
+                api_backend: GpuApiBackend::Auto,
+                ..RendererRuntimeConfig::default()
+            },
+        )
     }
 
     /// Wraps an external host's `wgpu::Device` and `wgpu::Queue` in a shared `Arc<GpuContext>`.
@@ -147,7 +205,11 @@ impl GpuContext {
         queue: wgpu::Queue,
         profile: MemoryBudgetProfile,
     ) -> Arc<Self> {
-        Self::build(None, None, device, queue, profile)
+        Self::build(None, None, device, queue, profile, false)
+    }
+
+    pub(crate) const fn verify_damage_parity(&self) -> bool {
+        self.verify_damage_parity
     }
 
     fn build(
@@ -156,6 +218,7 @@ impl GpuContext {
         device: wgpu::Device,
         queue: wgpu::Queue,
         profile: MemoryBudgetProfile,
+        verify_damage_parity: bool,
     ) -> Arc<Self> {
         let budget = resolve_adapter_budget(profile, adapter.as_ref());
         let atlas_bgl = create_atlas_bind_group_layout(&device);
@@ -210,6 +273,7 @@ impl GpuContext {
             atlas_bgl,
             frame_bgl,
             budget,
+            verify_damage_parity,
             aux_bgl,
             _dummy_aux_tex: dummy_tex,
             dummy_aux_bg: dummy_bg,

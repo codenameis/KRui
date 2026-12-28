@@ -392,6 +392,105 @@ pub enum RenderBackendPreference {
     CpuFallback,
 }
 
+impl RenderBackendPreference {
+    /// Parses a `KRUI_BACKEND` token without touching process environment variables.
+    #[must_use]
+    pub fn parse_env_token(raw: &str) -> Option<Self> {
+        const TOKENS: &[(&str, RenderBackendPreference)] = &[
+            ("", RenderBackendPreference::Auto),
+            ("auto", RenderBackendPreference::Auto),
+            ("performance", RenderBackendPreference::Auto),
+            ("perf", RenderBackendPreference::Auto),
+            ("gpu", RenderBackendPreference::Auto),
+            ("wgpu", RenderBackendPreference::Auto),
+            ("hybrid", RenderBackendPreference::Hybrid),
+            ("balanced", RenderBackendPreference::Hybrid),
+            ("cpu", RenderBackendPreference::ForceTinySkia),
+            ("power-save", RenderBackendPreference::ForceTinySkia),
+            ("powersave", RenderBackendPreference::ForceTinySkia),
+            ("eco", RenderBackendPreference::ForceTinySkia),
+            ("skia", RenderBackendPreference::ForceTinySkia),
+            ("tinyskia", RenderBackendPreference::ForceTinySkia),
+            ("lite", RenderBackendPreference::ForceTinySkia),
+            ("softbuffer", RenderBackendPreference::ForceTinySkia),
+        ];
+        let trimmed = raw.trim();
+        TOKENS
+            .iter()
+            .find(|(tok, _)| trimmed.eq_ignore_ascii_case(tok))
+            .map(|(_, mode)| *mode)
+    }
+}
+
+/// Graphics adapter power tier injected from host entrypoints (replaces `KRUI_GPU_PREFERENCE` reads).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum GpuPowerPreference {
+    /// Prefer discrete / high-performance adapters.
+    #[default]
+    HighPerformance,
+    /// Prefer integrated / low-power adapters.
+    LowPower,
+    /// Defer adapter power selection to the graphics driver (`wgpu::PowerPreference::None`).
+    None,
+}
+
+impl GpuPowerPreference {
+    /// Parses a `KRUI_GPU_PREFERENCE` token without touching process environment variables.
+    #[must_use]
+    pub fn parse_env_token(raw: &str) -> Option<Self> {
+        const TOKENS: &[(&str, GpuPowerPreference)] = &[
+            ("high", GpuPowerPreference::HighPerformance),
+            ("high-performance", GpuPowerPreference::HighPerformance),
+            ("discrete", GpuPowerPreference::HighPerformance),
+            ("low", GpuPowerPreference::LowPower),
+            ("low-power", GpuPowerPreference::LowPower),
+            ("integrated", GpuPowerPreference::LowPower),
+        ];
+        let trimmed = raw.trim();
+        TOKENS
+            .iter()
+            .find(|(tok, _)| trimmed.eq_ignore_ascii_case(tok))
+            .map(|(_, pref)| *pref)
+    }
+}
+
+/// Explicit graphics API override injected from host entrypoints (replaces `KRUI_WGPU_BACKEND` reads).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum GpuApiBackend {
+    /// Probe enabled OS-ordered single backends automatically.
+    #[default]
+    Auto,
+    Vulkan,
+    Dx12,
+    Metal,
+    Gl,
+    BrowserWebGpu,
+}
+
+impl GpuApiBackend {
+    /// Parses a `KRUI_WGPU_BACKEND` token without touching process environment variables.
+    #[must_use]
+    pub fn parse_env_token(raw: &str) -> Option<Self> {
+        const TOKENS: &[(&str, GpuApiBackend)] = &[
+            ("vulkan", GpuApiBackend::Vulkan),
+            ("vk", GpuApiBackend::Vulkan),
+            ("dx12", GpuApiBackend::Dx12),
+            ("metal", GpuApiBackend::Metal),
+            ("mtl", GpuApiBackend::Metal),
+            ("gl", GpuApiBackend::Gl),
+            ("opengl", GpuApiBackend::Gl),
+            ("gles", GpuApiBackend::Gl),
+            ("webgpu", GpuApiBackend::BrowserWebGpu),
+            ("browser", GpuApiBackend::BrowserWebGpu),
+        ];
+        let trimmed = raw.trim();
+        TOKENS
+            .iter()
+            .find(|(tok, _)| trimmed.eq_ignore_ascii_case(tok))
+            .map(|(_, backend)| *backend)
+    }
+}
+
 /// Safe rectangular region shift hint emitted on clean single-axis integer scroll frames so
 /// GPU backends can copy prior frame pixels via `ShiftScratch` and only redraw the exposed strip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

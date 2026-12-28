@@ -344,6 +344,15 @@ pub(crate) fn scan_sans_io_file(label: &str, src: &str, skip_system_fonts: bool)
             {
                 return;
             }
+            if let Item::ExternCrate(ec) = item {
+                if ec.ident == "std" {
+                    if let Some((_, rename)) = &ec.rename {
+                        self.aliases
+                            .insert(rename.to_string(), vec!["std".to_string()]);
+                    }
+                }
+                return;
+            }
             if let Item::Use(u) = item {
                 let (mut cur, mut expanded) = (Vec::new(), Vec::new());
                 expand_use_tree(&u.tree, &mut cur, &mut expanded);
@@ -361,13 +370,22 @@ pub(crate) fn scan_sans_io_file(label: &str, src: &str, skip_system_fonts: bool)
                 }
                 return;
             }
-            if let Item::Mod(_) = item {
+            if matches!(item, Item::Mod(_) | Item::Fn(_)) {
                 let saved = self.aliases.clone();
                 visit::visit_item(self, item);
                 self.aliases = saved;
                 return;
             }
             visit::visit_item(self, item);
+        }
+        fn visit_block(&mut self, block: &'ast syn::Block) {
+            let saved = self.aliases.clone();
+            visit::visit_block(self, block);
+            self.aliases = saved;
+        }
+        fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+            scan_macro_tokens(self.label, &self.aliases, &mac.tokens, &mut self.violations);
+            visit::visit_macro(self, mac);
         }
         fn visit_expr_path(&mut self, node: &'ast ExprPath) {
             if let Some(qself) = &node.qself {
@@ -400,6 +418,59 @@ pub(crate) fn scan_sans_io_file(label: &str, src: &str, skip_system_fonts: bool)
     };
     s.visit_file(&ast);
     s.violations
+}
+
+pub(crate) fn scan_env_only_file(label: &str, src: &str) -> Vec<String> {
+    scan_sans_io_file(label, src, false)
+        .into_iter()
+        .filter(|msg| msg.contains("std::env"))
+        .collect()
+}
+
+fn scan_macro_tokens(
+    label: &str,
+    aliases: &BTreeMap<String, Vec<String>>,
+    tokens: &proc_macro2::TokenStream,
+    violations: &mut Vec<String>,
+) {
+    use proc_macro2::TokenTree;
+    let trees: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    let mut i = 0;
+    while i < trees.len() {
+        match &trees[i] {
+            TokenTree::Group(g) => {
+                scan_macro_tokens(label, aliases, &g.stream(), violations);
+                i += 1;
+            }
+            TokenTree::Ident(id) => {
+                let mut segs = vec![id.to_string()];
+                let mut j = i + 1;
+                while j + 2 < trees.len() {
+                    let is_colons = matches!(
+                        (&trees[j], &trees[j + 1]),
+                        (TokenTree::Punct(p1), TokenTree::Punct(p2))
+                            if p1.as_char() == ':'
+                                && p2.as_char() == ':'
+                                && p1.spacing() == proc_macro2::Spacing::Joint
+                    );
+                    let TokenTree::Ident(next_id) = &trees[j + 2] else {
+                        break;
+                    };
+                    if !is_colons {
+                        break;
+                    }
+                    segs.push(next_id.to_string());
+                    j += 3;
+                }
+                let resolved = resolve_with_aliases(&segs, aliases);
+                if let Some(bad) = is_forbidden_sans_io_path(&resolved) {
+                    violations.push(format!("{label}: forbidden Sans-IO macro path `{bad}`"));
+                }
+                i = j;
+            }
+            _ => i += 1,
+        }
+    }
 }
 
 pub(crate) fn verify_text_font_loader_gating(text_lib_src: &str) -> Vec<String> {

@@ -1,7 +1,10 @@
-//! Desktop `krui-winit` + `tokio` convenience launcher (`krui::launch`).
+//! Desktop `krui-winit` + `tokio` convenience launcher (`krui::launch`) and sole `KRUI_*` env parser.
 
 use krui_native::NativeApp;
-use krui_scene::RenderBackendPreference;
+use krui_scene::{
+    GpuApiBackend, GpuPowerPreference, MemoryBudgetProfile, RenderBackendPreference,
+    RendererRuntimeConfig,
+};
 use krui_winit::{run_app_window, EngineSession};
 use std::sync::Arc;
 use ui::{NonQuiescentCommitPolicy, ViewRoot};
@@ -9,10 +12,87 @@ use ui::{NonQuiescentCommitPolicy, ViewRoot};
 const DEFAULT_WINDOW_WIDTH: u32 = 1024;
 const DEFAULT_WINDOW_HEIGHT: u32 = 720;
 
-fn build_desktop_session<V: ViewRoot<Ctx>, Ctx>(
-    ctx: &Ctx,
-    backend: RenderBackendPreference,
-) -> Result<EngineSession<NativeApp<V, Ctx, &Ctx>>, &'static str> {
+/// Parses `KRUI_*` renderer environment variables into a pure [`RendererRuntimeConfig`].
+#[must_use]
+pub fn renderer_config_from_env() -> RendererRuntimeConfig {
+    let backend_preference = std::env::var("KRUI_BACKEND")
+        .ok()
+        .and_then(|raw| RenderBackendPreference::parse_env_token(&raw))
+        .unwrap_or_default();
+    let power_preference = std::env::var("KRUI_GPU_PREFERENCE")
+        .ok()
+        .and_then(|raw| GpuPowerPreference::parse_env_token(&raw))
+        .unwrap_or_default();
+    let api_backend = std::env::var("KRUI_WGPU_BACKEND")
+        .ok()
+        .and_then(|raw| GpuApiBackend::parse_env_token(&raw))
+        .unwrap_or_default();
+    let memory_budget = std::env::var("KRUI_LOW_MEMORY")
+        .ok()
+        .and_then(|raw| MemoryBudgetProfile::parse_low_memory_flag(&raw))
+        .unwrap_or_default();
+    let verify_damage_parity = std::env::var("KRUI_VERIFY_DAMAGE_PARITY")
+        .ok()
+        .is_some_and(|raw| {
+            let trimmed = raw.trim();
+            trimmed.parse::<u8>() == Ok(1)
+                || trimmed
+                    .to_ascii_lowercase()
+                    .parse::<bool>()
+                    .unwrap_or(false)
+        });
+    RendererRuntimeConfig {
+        backend_preference,
+        power_preference,
+        api_backend,
+        memory_budget,
+        verify_damage_parity,
+    }
+}
+
+fn build_desktop_session<V: ViewRoot<Ctx> + 'static, Ctx: 'static>(
+    ctx: Ctx,
+    config: RendererRuntimeConfig,
+) -> Result<EngineSession<NativeApp<V, Ctx, Ctx>>, &'static str> {
+    let handle = krui_signals::try_tokio_handle()
+        .map_err(|_| "failed to initialize shared tokio runtime")?;
+    let app = NativeApp::<V, Ctx, Ctx>::builder(ctx)
+        .asset_loader(Arc::new(krui_assets::FsAssetLoader::new()))
+        .with_tokio_handle(handle)
+        .non_quiescent_policy(NonQuiescentCommitPolicy::CommitPartial)
+        .build();
+    Ok(EngineSession::with_config(
+        app,
+        DEFAULT_WINDOW_WIDTH,
+        DEFAULT_WINDOW_HEIGHT,
+        config,
+    ))
+}
+
+/// Launches a native desktop window hosting root view `V` bound to owned `ctx`.
+pub fn launch<V: ViewRoot<Ctx> + 'static, Ctx: 'static>(ctx: Ctx) {
+    launch_with_title::<V, Ctx>("KRui Application", ctx);
+}
+
+/// Launches a native desktop window with an explicit window `title`.
+pub fn launch_with_title<V: ViewRoot<Ctx> + 'static, Ctx: 'static>(title: &str, ctx: Ctx) {
+    if let Err(err) = try_launch_with_title::<V, Ctx>(title, ctx) {
+        eprintln!("[krui::launch_with_title] {err}");
+    }
+}
+
+/// Launches a native desktop window reusing KRui's shared Tokio runtime handle.
+pub fn try_launch_with_title<V: ViewRoot<Ctx> + 'static, Ctx: 'static>(
+    title: &str,
+    ctx: Ctx,
+) -> Result<(), &'static str> {
+    let session = build_desktop_session::<V, Ctx>(ctx, renderer_config_from_env())?;
+    run_app_window(title, session);
+    Ok(())
+}
+
+/// Runs a headless software-rendered frontend session for `frames` frames without opening a window.
+pub fn run_headless<V: ViewRoot<Ctx>, Ctx>(ctx: &Ctx, frames: usize) -> Result<(), &'static str> {
     let handle = krui_signals::try_tokio_handle()
         .map_err(|_| "failed to initialize shared tokio runtime")?;
     let app = NativeApp::<V, Ctx, &Ctx>::builder(ctx)
@@ -20,39 +100,12 @@ fn build_desktop_session<V: ViewRoot<Ctx>, Ctx>(
         .with_tokio_handle(handle)
         .non_quiescent_policy(NonQuiescentCommitPolicy::CommitPartial)
         .build();
-    Ok(EngineSession::new(
-        app,
-        DEFAULT_WINDOW_WIDTH,
-        DEFAULT_WINDOW_HEIGHT,
-        backend,
-    ))
-}
-
-/// Launches a native desktop window hosting root view `V` bound statically to `ctx`.
-pub fn launch<V: ViewRoot<Ctx>, Ctx>(ctx: &Ctx) {
-    launch_with_title::<V, Ctx>("KRui Application", ctx);
-}
-
-/// Launches a native desktop window with an explicit window `title`.
-pub fn launch_with_title<V: ViewRoot<Ctx>, Ctx>(title: &str, ctx: &Ctx) {
-    if let Err(err) = try_launch_with_title::<V, Ctx>(title, ctx) {
-        eprintln!("[krui::launch_with_title] {err}");
-    }
-}
-
-/// Launches a native desktop window reusing KRui's shared Tokio runtime handle.
-pub fn try_launch_with_title<V: ViewRoot<Ctx>, Ctx>(
-    title: &str,
-    ctx: &Ctx,
-) -> Result<(), &'static str> {
-    let session = build_desktop_session::<V, Ctx>(ctx, RenderBackendPreference::Auto)?;
-    run_app_window(title, session);
-    Ok(())
-}
-
-/// Runs a headless software-rendered frontend session for `frames` frames without opening a window.
-pub fn run_headless<V: ViewRoot<Ctx>, Ctx>(ctx: &Ctx, frames: usize) -> Result<(), &'static str> {
-    let mut session = build_desktop_session::<V, Ctx>(ctx, RenderBackendPreference::ForceTinySkia)?;
+    let config = RendererRuntimeConfig {
+        backend_preference: RenderBackendPreference::ForceTinySkia,
+        ..RendererRuntimeConfig::default()
+    };
+    let mut session =
+        EngineSession::with_config(app, DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT, config);
     krui_winit::run_headless_session(&mut session, &mut (), frames);
     Ok(())
 }

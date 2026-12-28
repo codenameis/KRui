@@ -3,58 +3,32 @@
 use super::paint_style::{build_js_canvas_gradient, cap_str, color_css, join_str};
 use krui_style::Color;
 use krui_ui_types::{
-    BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasLineCap, CanvasMarkerShape,
+    BatchMarker, BatchRect, BatchSegment, CanvasLineCap, CanvasLineJoin, CanvasMarkerShape,
     CanvasStrokePaint,
 };
 
-/// Executes batched 2D canvas primitives; returns `true` when handled.
-pub(crate) fn execute_batch_command(
-    ctx: &web_sys::CanvasRenderingContext2d,
-    cmd: &CanvasCommand,
-) -> bool {
-    match cmd {
-        CanvasCommand::FillRectsBatch { rects } => {
-            draw_rects_batch(ctx, rects);
-            true
-        }
-        CanvasCommand::StrokeSegmentsBatch {
-            segments,
-            line_width,
-            line_cap,
-        } => {
-            draw_segments_batch(ctx, segments, *line_width, *line_cap);
-            true
-        }
-        CanvasCommand::StrokePolyline {
-            points,
-            line_width,
-            line_cap,
-            line_join,
-            paint,
-            dash,
-            dash_offset,
-        } => {
-            draw_polyline_batch(
-                ctx,
-                points,
-                (*line_width, *line_cap, *line_join),
-                paint,
-                (dash, *dash_offset),
-            );
-            true
-        }
-        CanvasCommand::DrawMarkersBatch { shape, markers } => {
-            draw_markers_batch(ctx, *shape, markers);
-            true
-        }
-        _ => false,
-    }
+/// Named stroke context replacing anonymous tuples in [`draw_polyline_batch`].
+pub(super) struct PolylineStrokeSpec<'a> {
+    pub points: &'a [[f32; 2]],
+    pub line_width: f32,
+    pub line_cap: CanvasLineCap,
+    pub line_join: CanvasLineJoin,
+    pub paint: &'a CanvasStrokePaint,
+    pub dash: &'a [f32],
+    pub dash_offset: f32,
 }
 
-fn draw_rects_batch(ctx: &web_sys::CanvasRenderingContext2d, rects: &[BatchRect]) {
+pub(super) fn draw_rects_batch(ctx: &web_sys::CanvasRenderingContext2d, rects: &[BatchRect]) {
     let mut last_color: Option<Color> = None;
     for r in rects {
-        if r.w <= 0.0 || r.h <= 0.0 || r.color.a == 0 {
+        if !r.x.is_finite()
+            || !r.y.is_finite()
+            || !r.w.is_finite()
+            || !r.h.is_finite()
+            || r.w <= 0.0
+            || r.h <= 0.0
+            || r.color.a == 0
+        {
             continue;
         }
         if last_color != Some(r.color) {
@@ -65,18 +39,26 @@ fn draw_rects_batch(ctx: &web_sys::CanvasRenderingContext2d, rects: &[BatchRect]
     }
 }
 
-fn draw_segments_batch(
+pub(super) fn draw_segments_batch(
     ctx: &web_sys::CanvasRenderingContext2d,
     segments: &[BatchSegment],
     line_width: f32,
     line_cap: CanvasLineCap,
 ) {
+    if !line_width.is_finite() || line_width <= 0.0 {
+        return;
+    }
     ctx.set_line_width(line_width as f64);
     ctx.set_line_cap(cap_str(line_cap));
     let mut cur_color: Option<Color> = None;
     let mut has_path = false;
     for s in segments {
-        if s.color.a == 0 {
+        if s.color.a == 0
+            || !s.x1.is_finite()
+            || !s.y1.is_finite()
+            || !s.x2.is_finite()
+            || !s.y2.is_finite()
+        {
             continue;
         }
         if cur_color != Some(s.color) {
@@ -96,48 +78,76 @@ fn draw_segments_batch(
     }
 }
 
-fn draw_polyline_batch(
+pub(super) fn draw_polyline_batch(
     ctx: &web_sys::CanvasRenderingContext2d,
-    points: &[[f32; 2]],
-    (line_width, line_cap, line_join): (f32, CanvasLineCap, krui_ui_types::CanvasLineJoin),
-    paint: &CanvasStrokePaint,
-    (dash, dash_offset): (&[f32], f32),
+    spec: &PolylineStrokeSpec<'_>,
 ) {
-    if points.len() < 2 {
+    if spec.points.len() < 2
+        || !spec.line_width.is_finite()
+        || spec.line_width <= 0.0
+        || !spec.dash_offset.is_finite()
+    {
         return;
     }
-    if !dash.is_empty() {
-        let arr = js_sys::Array::new();
-        for &d in dash {
-            arr.push(&wasm_bindgen::JsValue::from_f64(d as f64));
-        }
-        drop(ctx.set_line_dash(&arr));
-        ctx.set_line_dash_offset(dash_offset as f64);
-    }
-    ctx.set_line_width(line_width as f64);
-    ctx.set_line_cap(cap_str(line_cap));
-    ctx.set_line_join(join_str(line_join));
-    match paint {
+    match spec.paint {
         CanvasStrokePaint::Solid(c) => ctx.set_stroke_style_str(&color_css(*c)),
         CanvasStrokePaint::Gradient(g) => {
-            if let Some(js_grad) = build_js_canvas_gradient(ctx, g, 1.0) {
-                ctx.set_stroke_style_canvas_gradient(&js_grad);
-            }
+            let Some(js_grad) = build_js_canvas_gradient(ctx, g, 1.0) else {
+                return;
+            };
+            ctx.set_stroke_style_canvas_gradient(&js_grad);
         }
     }
-    ctx.begin_path();
-    ctx.move_to(points[0][0] as f64, points[0][1] as f64);
-    for pt in &points[1..] {
-        ctx.line_to(pt[0] as f64, pt[1] as f64);
+    let has_dash = !spec.dash.is_empty();
+    let mut applied_dash = false;
+    if has_dash {
+        let arr = js_sys::Array::new();
+        for &d in spec.dash {
+            if d.is_finite() && d >= 0.0 {
+                arr.push(&wasm_bindgen::JsValue::from_f64(d as f64));
+            }
+        }
+        if arr.length() > 0 {
+            drop(ctx.set_line_dash(&arr));
+            ctx.set_line_dash_offset(spec.dash_offset as f64);
+            applied_dash = true;
+        }
     }
-    ctx.stroke();
-    if !dash.is_empty() {
+    ctx.set_line_width(spec.line_width as f64);
+    ctx.set_line_cap(cap_str(spec.line_cap));
+    ctx.set_line_join(join_str(spec.line_join));
+    ctx.begin_path();
+    let mut pending_start: Option<[f32; 2]> = None;
+    let mut in_run = false;
+    let mut has_segment = false;
+    for &pt in spec.points {
+        if !pt[0].is_finite() || !pt[1].is_finite() {
+            pending_start = None;
+            in_run = false;
+            continue;
+        }
+        if !in_run {
+            if let Some(start) = pending_start.replace(pt) {
+                ctx.move_to(start[0] as f64, start[1] as f64);
+                ctx.line_to(pt[0] as f64, pt[1] as f64);
+                in_run = true;
+                has_segment = true;
+                pending_start = None;
+            }
+        } else {
+            ctx.line_to(pt[0] as f64, pt[1] as f64);
+        }
+    }
+    if has_segment {
+        ctx.stroke();
+    }
+    if applied_dash {
         drop(ctx.set_line_dash(&js_sys::Array::new()));
         ctx.set_line_dash_offset(0.0);
     }
 }
 
-fn draw_markers_batch(
+pub(super) fn draw_markers_batch(
     ctx: &web_sys::CanvasRenderingContext2d,
     shape: CanvasMarkerShape,
     markers: &[BatchMarker],
@@ -146,7 +156,7 @@ fn draw_markers_batch(
     let mut last_stroke: Option<Color> = None;
     let mut last_sw = -1.0_f32;
     for m in markers {
-        if m.radius <= 0.0 {
+        if !m.x.is_finite() || !m.y.is_finite() || !m.radius.is_finite() || m.radius <= 0.0 {
             continue;
         }
         let line_only = matches!(shape, CanvasMarkerShape::Cross | CanvasMarkerShape::Plus);
@@ -164,7 +174,10 @@ fn draw_markers_batch(
             m.stroke_width
         };
         let sc = if m.stroke.a > 0 { m.stroke } else { m.fill };
-        if sw > 0.0 && sc.a > 0 && (line_only || shape == CanvasMarkerShape::Ring || m.stroke.a > 0)
+        if sw.is_finite()
+            && sw > 0.0
+            && sc.a > 0
+            && (line_only || shape == CanvasMarkerShape::Ring || m.stroke.a > 0)
         {
             if last_stroke != Some(sc) {
                 ctx.set_stroke_style_str(&color_css(sc));

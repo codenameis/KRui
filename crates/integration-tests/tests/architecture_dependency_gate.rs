@@ -9,8 +9,8 @@ mod architecture_dependency_gate {
 }
 
 use architecture_dependency_gate::ast_scan::{
-    collect_rs_files, find_all_nested_sibling_sccs, scan_module_deps, scan_sans_io_file,
-    verify_text_font_loader_gating,
+    collect_rs_files, find_all_nested_sibling_sccs, scan_env_only_file, scan_module_deps,
+    scan_sans_io_file, verify_text_font_loader_gating,
 };
 use architecture_dependency_gate::metadata_graph::{find_sccs, parse_internal_deps};
 use std::collections::{BTreeMap, BTreeSet};
@@ -403,4 +403,50 @@ fn sans_io_and_module_cycle_ast_scanners_catch_bypasses_and_ignore_cfg_test() {
         scan_module_deps("use super::super::b::item;", &["crate"], "a", 2).expect("parse");
     assert_eq!(nested_deps, vec!["b".to_string()]);
     assert!(scan_module_deps("fn broken( {", &["crate"], "a", 1).is_err());
+}
+
+#[test]
+fn renderer_forbids_direct_env_var_reads() {
+    let root = krui_integration_tests::workspace_root();
+    let mut files = Vec::new();
+    collect_rs_files(&root.join("crates/renderer/src"), &mut files);
+    assert!(!files.is_empty(), "expected renderer sources to inspect");
+    let mut violations = Vec::new();
+    for path in files {
+        let src = fs::read_to_string(&path).expect("read renderer source");
+        let label = path.to_string_lossy();
+        violations.extend(scan_env_only_file(&label, &src));
+    }
+    assert!(
+        violations.is_empty(),
+        "krui-renderer must receive config via RendererRuntimeConfig instead of std::env:\n{}",
+        violations.join("\n")
+    );
+
+    let bad = "use std::env;\nuse std as s;\nfn f() { let _ = s::env::var(\"X\"); }";
+    let caught = scan_env_only_file("synthetic.rs", bad);
+    assert!(caught.iter().any(|e| e.contains("use `std::env`")));
+    assert!(caught.iter().any(|e| e.contains("path `std::env::var`")));
+
+    let bad_extern = "extern crate std as s;\nfn f() { let _ = s::env::var(\"X\"); }";
+    assert!(scan_env_only_file("extern.rs", bad_extern)
+        .iter()
+        .any(|e| e.contains("path `std::env::var`")));
+
+    let bad_macro = "fn f() { let _ = format!(\"{}\", std::env::var(\"X\").unwrap_or_default()); }\nmacro_rules! e { () => { std::env::var(\"X\") }; }";
+    let macro_hits = scan_env_only_file("macro.rs", bad_macro);
+    assert_eq!(
+        macro_hits
+            .iter()
+            .filter(|e| e.contains("macro path `std::env::var`"))
+            .count(),
+        2,
+        "expected both format! and macro_rules! env reads to be flagged: {macro_hits:?}"
+    );
+
+    let scoped_ok = "fn a() { use std as s; let _ = s::hint::black_box(1); }\nmod s { pub mod env { pub fn var(_: &str) {} } }\nfn b() { s::env::var(\"OK\"); }";
+    assert!(
+        scan_env_only_file("scoped.rs", scoped_ok).is_empty(),
+        "function-local alias must not leak into sibling functions"
+    );
 }

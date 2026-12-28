@@ -273,7 +273,7 @@ fn rejects_widget_view_boundary_violations() {
         &[
             (
                 "src/main.rs",
-                "mod chip;\nfn main() { let ctx = (); ::krui::launch::<chip::Chip, _>(&ctx); }",
+                "mod chip;\nfn main() { let ctx = (); ::krui::launch::<chip::Chip, _>(ctx); }",
             ),
             (
                 "src/chip.rs",
@@ -287,7 +287,7 @@ fn rejects_widget_view_boundary_violations() {
     assert_case(
         "missing_nested_provide",
         &[
-            ("src/main.rs", "mod child_view;\nmod parent_view;\nstruct EmptyApp;\nfn main() { let app = EmptyApp; ::krui::launch::<parent_view::ParentView, _>(&app); }"),
+            ("src/main.rs", "mod child_view;\nmod parent_view;\nstruct EmptyApp;\nfn main() { let app = EmptyApp; ::krui::launch::<parent_view::ParentView, _>(app); }"),
             ("src/child_view.rs", "use ui::{Use, View};\npub trait SubSvc: Send + Sync {}\n#[derive(View)]\npub struct ChildView { svc: Use<dyn SubSvc> }"),
             ("src/child_view.htmlx", "<section></section>"),
             ("src/parent_view.rs", "use crate::child_view::ChildView;\nuse ui::View;\n#[derive(View)]\npub struct ParentView {}"),

@@ -7,7 +7,7 @@ use krui_renderer::AdaptiveRenderer;
 use krui_renderer::GpuContext;
 use krui_scene::{
     FrameDamageOutput, FrameRenderStats, GpuResourceLimits, PaintScene, RenderBackendPreference,
-    ScrollShiftHint,
+    RendererRuntimeConfig, ScrollShiftHint,
 };
 use krui_style::{DamageRect, DamageTrackingMode};
 #[cfg(feature = "gpu")]
@@ -165,9 +165,23 @@ pub(crate) fn apply_platform_clipboard(
 
 impl<A: HostedApp> EngineSession<A> {
     /// Creates a new `EngineSession` wrapping `app` with logical size `(width, height)`.
-    pub fn new(mut app: A, width: u32, height: u32, preference: RenderBackendPreference) -> Self {
+    pub fn new(app: A, width: u32, height: u32, preference: RenderBackendPreference) -> Self {
+        Self::with_config(
+            app,
+            width,
+            height,
+            RendererRuntimeConfig {
+                backend_preference: preference,
+                ..RendererRuntimeConfig::default()
+            },
+        )
+    }
+
+    /// Creates a new `EngineSession` wrapping `app` using an explicit [`RendererRuntimeConfig`].
+    pub fn with_config(mut app: A, width: u32, height: u32, config: RendererRuntimeConfig) -> Self {
         let (lw, lh) = (width.max(1), height.max(1));
-        let renderer = AdaptiveRenderer::new(lw, lh, preference, GpuResourceLimits::default());
+        let renderer =
+            AdaptiveRenderer::new_with_config(lw, lh, config, GpuResourceLimits::default());
         app.configure(HostEnvPatch {
             damage_mode: Some(WIN_DAMAGE_MODE),
             ..HostEnvPatch::default()
@@ -195,17 +209,41 @@ impl<A: HostedApp> EngineSession<A> {
     /// (falling back to `fallback_preference` when `gpu_context` is `None`).
     #[cfg(feature = "gpu")]
     pub fn with_shared_gpu(
-        mut app: A,
+        app: A,
         width: u32,
         height: u32,
         gpu_context: Option<Arc<GpuContext>>,
         fallback_preference: RenderBackendPreference,
     ) -> Self {
+        Self::with_shared_gpu_and_config(
+            app,
+            width,
+            height,
+            gpu_context,
+            RendererRuntimeConfig {
+                backend_preference: fallback_preference,
+                ..RendererRuntimeConfig::default()
+            },
+        )
+    }
+
+    /// Creates an `EngineSession` sharing an existing `Arc<krui_renderer::GpuContext>` while
+    /// preserving every field of the injected [`RendererRuntimeConfig`].
+    #[cfg(feature = "gpu")]
+    pub fn with_shared_gpu_and_config(
+        mut app: A,
+        width: u32,
+        height: u32,
+        gpu_context: Option<Arc<GpuContext>>,
+        config: RendererRuntimeConfig,
+    ) -> Self {
         let (lw, lh) = (width.max(1), height.max(1));
         let limits = GpuResourceLimits::default();
         let renderer = match gpu_context {
-            Some(ctx) => AdaptiveRenderer::from_shared_gpu_context(ctx, lw, lh, limits),
-            None => AdaptiveRenderer::new(lw, lh, fallback_preference, limits),
+            Some(ctx) => {
+                AdaptiveRenderer::from_shared_gpu_context_with_config(ctx, lw, lh, limits, config)
+            }
+            None => AdaptiveRenderer::new_with_config(lw, lh, config, limits),
         };
         app.configure(HostEnvPatch {
             damage_mode: Some(WIN_DAMAGE_MODE),

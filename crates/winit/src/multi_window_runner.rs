@@ -74,15 +74,16 @@ impl MultiWindowRunner {
             });
             app.set_waker(waker);
             #[cfg(feature = "gpu")]
-            let session = EngineSession::with_shared_gpu(
+            let session = EngineSession::with_shared_gpu_and_config(
                 app,
                 spec.width,
                 spec.height,
                 self.app.shared_gpu.clone(),
-                self.app.preference,
+                self.app.renderer_config,
             );
             #[cfg(not(feature = "gpu"))]
-            let session = EngineSession::new(app, spec.width, spec.height, self.app.preference);
+            let session =
+                EngineSession::with_config(app, spec.width, spec.height, self.app.renderer_config);
             self.finish_window_mount(win, session, spec.pacing_mode);
         }
     }

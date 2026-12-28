@@ -1,63 +1,11 @@
 //! GPU-first adaptive rendering policy and on-demand asynchronous GPU escalation.
 
 use crate::gpu_context::GpuContext;
-use krui_scene::{DrawPrimitive, GpuResourceLimits, PaintScene};
+use krui_scene::{DrawPrimitive, GpuResourceLimits, PaintScene, RendererRuntimeConfig};
 use std::sync::{Arc, Condvar, Mutex};
 
 const SLOW_RASTER_THRESHOLD_US: u128 = 6_500;
 const SLOW_RASTER_STREAK_TRIGGER: u8 = 2;
-
-/// Startup/runtime backend mode resolved from `KRUI_BACKEND` (`gpu`/performance default, `hybrid`/balanced, or `cpu`/power-save).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum HybridMode {
-    /// Start on zero-overhead `tiny-skia` CPU and escalate lazily to `wgpu` on GPU triggers.
-    Hybrid,
-    /// Eagerly initialize `wgpu` at startup (`Performance > Balanced > Power-Save` default).
-    #[default]
-    ForceGpu,
-    /// Stay on CPU (`tiny-skia`) without probing `wgpu`.
-    ForceCpu,
-}
-
-const HYBRID_MODE_TOKENS: &[(&str, HybridMode)] = &[
-    ("", HybridMode::ForceGpu),
-    ("auto", HybridMode::ForceGpu),
-    ("performance", HybridMode::ForceGpu),
-    ("perf", HybridMode::ForceGpu),
-    ("gpu", HybridMode::ForceGpu),
-    ("wgpu", HybridMode::ForceGpu),
-    ("hybrid", HybridMode::Hybrid),
-    ("balanced", HybridMode::Hybrid),
-    ("cpu", HybridMode::ForceCpu),
-    ("power-save", HybridMode::ForceCpu),
-    ("powersave", HybridMode::ForceCpu),
-    ("eco", HybridMode::ForceCpu),
-    ("skia", HybridMode::ForceCpu),
-    ("tinyskia", HybridMode::ForceCpu),
-    ("lite", HybridMode::ForceCpu),
-    ("softbuffer", HybridMode::ForceCpu),
-];
-
-impl HybridMode {
-    /// Resolves [`HybridMode`] from the `KRUI_BACKEND` environment variable (defaults to `ForceGpu`).
-    #[must_use]
-    pub fn from_env() -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Ok(raw) = std::env::var("KRUI_BACKEND") {
-            return Self::parse_str(&raw);
-        }
-        Self::default()
-    }
-
-    #[must_use]
-    pub(crate) fn parse_str(raw: &str) -> Self {
-        let trimmed = raw.trim();
-        HYBRID_MODE_TOKENS
-            .iter()
-            .find(|(tok, _)| trimmed.eq_ignore_ascii_case(tok))
-            .map_or(Self::default(), |(_, mode)| *mode)
-    }
-}
 
 enum ProbeState {
     Idle,
@@ -122,17 +70,24 @@ pub(crate) struct HybridController {
     probe: Arc<SharedProbeSlot>,
     slow_raster_streak: u8,
     upgraded: bool,
+    config: RendererRuntimeConfig,
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) limits: GpuResourceLimits,
 }
 
 impl HybridController {
-    pub(crate) fn new(width: u32, height: u32, limits: GpuResourceLimits) -> Self {
+    pub(crate) fn new_with_config(
+        width: u32,
+        height: u32,
+        limits: GpuResourceLimits,
+        config: RendererRuntimeConfig,
+    ) -> Self {
         Self {
             probe: Arc::new(SharedProbeSlot::new()),
             slow_raster_streak: 0,
             upgraded: false,
+            config,
             width,
             height,
             limits,
@@ -183,7 +138,7 @@ impl HybridController {
         };
         if should_run {
             let guard = ProbeFinishGuard(Some(Arc::clone(&self.probe)));
-            let res = GpuContext::try_new();
+            let res = GpuContext::try_new_with_config(self.config);
             guard.complete(res.clone());
             return res;
         }
@@ -223,15 +178,16 @@ impl HybridController {
             *guard = ProbeState::Running;
         }
         let slot = Arc::clone(&self.probe);
+        let cfg = self.config;
         let spawned = std::thread::Builder::new()
             .name("krui-gpu-probe".to_string())
             .spawn(move || {
                 let guard = ProbeFinishGuard(Some(slot));
-                guard.complete(GpuContext::try_new());
+                guard.complete(GpuContext::try_new_with_config(cfg));
             });
         if spawned.is_err() {
             let guard = ProbeFinishGuard(Some(Arc::clone(&self.probe)));
-            guard.complete(GpuContext::try_new());
+            guard.complete(GpuContext::try_new_with_config(cfg));
         }
     }
 
@@ -267,23 +223,6 @@ mod tests {
     use super::*;
     use krui_style::LayoutRect;
     use krui_style::{Color, CssFilterEffect};
-
-    #[test]
-    fn hybrid_mode_parses_backend_env_tokens() {
-        assert_eq!(HybridMode::parse_str(""), HybridMode::ForceGpu);
-        assert_eq!(HybridMode::parse_str("auto"), HybridMode::ForceGpu);
-        assert_eq!(HybridMode::parse_str("performance"), HybridMode::ForceGpu);
-        assert_eq!(HybridMode::parse_str("perf"), HybridMode::ForceGpu);
-        assert_eq!(HybridMode::parse_str("gpu"), HybridMode::ForceGpu);
-        assert_eq!(HybridMode::parse_str("wgpu"), HybridMode::ForceGpu);
-        assert_eq!(HybridMode::parse_str("hybrid"), HybridMode::Hybrid);
-        assert_eq!(HybridMode::parse_str("balanced"), HybridMode::Hybrid);
-        assert_eq!(HybridMode::parse_str("cpu"), HybridMode::ForceCpu);
-        assert_eq!(HybridMode::parse_str("power-save"), HybridMode::ForceCpu);
-        assert_eq!(HybridMode::parse_str("powersave"), HybridMode::ForceCpu);
-        assert_eq!(HybridMode::parse_str("eco"), HybridMode::ForceCpu);
-        assert_eq!(HybridMode::parse_str("softbuffer"), HybridMode::ForceCpu);
-    }
 
     #[test]
     fn scene_requires_gpu_only_for_blur_perspective_or_external_texture() {

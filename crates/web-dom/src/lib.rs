@@ -29,6 +29,8 @@ mod browser_canvas2d;
 #[cfg(target_arch = "wasm32")]
 mod browser_events;
 #[cfg(target_arch = "wasm32")]
+pub mod browser_launch;
+#[cfg(target_arch = "wasm32")]
 mod browser_svg;
 #[cfg(target_arch = "wasm32")]
 mod browser_svg_fetch;

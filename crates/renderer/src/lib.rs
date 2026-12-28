@@ -97,20 +97,18 @@ pub use dual_atlas::{
 };
 #[cfg(feature = "gpu")]
 pub use gpu_context::GpuContext;
-#[cfg(feature = "gpu")]
-pub use hybrid::HybridMode;
 pub use krui_scene::{
     ActiveBackendKind, BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasContext2D,
     CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
     CanvasRedrawMode, CanvasTextAlign, DecodedGlyphBitmap, DeferredGlyphSource, DrawPrimitive,
-    ExtensibleEvent, FrameRenderStats, GpuResourceLimits, InlineGlyphSource, MemoryBudgetProfile,
-    PaintScene, PathSegment, PositionedGlyph, RenderBackendPreference, ResolvedMemoryBudget,
-    ScrollShiftHint, Size,
+    ExtensibleEvent, FrameRenderStats, GpuApiBackend, GpuPowerPreference, GpuResourceLimits,
+    InlineGlyphSource, MemoryBudgetProfile, PaintScene, PathSegment, PositionedGlyph,
+    RenderBackendPreference, RendererRuntimeConfig, ResolvedMemoryBudget, ScrollShiftHint, Size,
 };
 pub use krui_style::FramePacingMode;
 pub use krui_ui_types::{DecodedImage, ExternalTextureId, ImageId, ImageSource};
 #[cfg(feature = "gpu")]
-pub use presenter::{select_present_mode, WindowSurfacePresenter};
+pub use presenter::{select_present_mode, SurfacePresenterConfig, WindowSurfacePresenter};
 #[cfg(feature = "gpu")]
 pub use sdf_instance::SdfQuadInstance;
 #[cfg(feature = "gpu")]

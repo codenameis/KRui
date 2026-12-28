@@ -5,11 +5,11 @@ mod draw_ops;
 pub(crate) mod paint_style;
 
 use draw_ops::{
-    apply_affine, clip_with_rule, draw_decoded_rgba, draw_fill_rect, draw_text, fill_gradient,
-    fill_with_rule, replay_segments,
+    apply_affine, clip_with_rule, draw_decoded_rgba, draw_fill_circle, draw_fill_path,
+    draw_fill_rect, draw_stroke_line, draw_stroke_path, draw_stroke_rect, draw_text, fill_gradient,
+    replay_segments,
 };
-use krui_ui_types::{CanvasCommand, Size};
-use paint_style::{cap_str, color_css, join_str};
+use krui_ui_types::{CanvasCommand as C, ImageSource, Size};
 use std::cell::Cell;
 use std::rc::Rc;
 use wasm_bindgen::closure::Closure;
@@ -114,7 +114,7 @@ pub(crate) fn render_canvas_commands(
     canvas: &web_sys::HtmlCanvasElement,
     binding: Option<&CanvasBinding>,
     size: Size,
-    commands: &[CanvasCommand],
+    commands: &[C],
 ) {
     let dpr = binding
         .map(|b| b.cached_dpr.get().max(1.0))
@@ -151,13 +151,9 @@ pub(crate) fn render_canvas_commands(
     ctx2d.restore();
 }
 
-fn execute_command(
-    ctx: &web_sys::CanvasRenderingContext2d,
-    cmd: &CanvasCommand,
-    backing_scale: (f32, f32),
-) {
+fn execute_command(ctx: &web_sys::CanvasRenderingContext2d, cmd: &C, backing_scale: (f32, f32)) {
     match cmd {
-        CanvasCommand::FillRect {
+        C::FillRect {
             x,
             y,
             w,
@@ -165,36 +161,21 @@ fn execute_command(
             radius,
             color,
         } => draw_fill_rect(ctx, (*x, *y, *w, *h), *radius, *color),
-        CanvasCommand::StrokeRect {
+        C::StrokeRect {
             x,
             y,
             w,
             h,
             line_width,
             color,
-        } => {
-            ctx.set_stroke_style_str(&color_css(*color));
-            ctx.set_line_width(*line_width as f64);
-            ctx.stroke_rect(*x as f64, *y as f64, *w as f64, *h as f64);
-        }
-        CanvasCommand::FillCircle {
+        } => draw_stroke_rect(ctx, (*x, *y, *w, *h), *line_width, *color),
+        C::FillCircle {
             cx,
             cy,
             radius,
             color,
-        } => {
-            ctx.begin_path();
-            drop(ctx.arc(
-                *cx as f64,
-                *cy as f64,
-                (*radius).max(0.0) as f64,
-                0.0,
-                std::f64::consts::TAU,
-            ));
-            ctx.set_fill_style_str(&color_css(*color));
-            ctx.fill();
-        }
-        CanvasCommand::StrokeLine {
+        } => draw_fill_circle(ctx, *cx, *cy, *radius, *color),
+        C::StrokeLine {
             x1,
             y1,
             x2,
@@ -202,50 +183,21 @@ fn execute_command(
             line_width,
             line_cap,
             color,
-        } => {
-            ctx.begin_path();
-            ctx.move_to(*x1 as f64, *y1 as f64);
-            ctx.line_to(*x2 as f64, *y2 as f64);
-            ctx.set_line_cap(cap_str(*line_cap));
-            ctx.set_line_width(*line_width as f64);
-            ctx.set_stroke_style_str(&color_css(*color));
-            ctx.stroke();
-        }
-        other => execute_complex_command(ctx, other, backing_scale),
-    }
-}
-
-fn execute_complex_command(
-    ctx: &web_sys::CanvasRenderingContext2d,
-    cmd: &CanvasCommand,
-    backing_scale: (f32, f32),
-) {
-    match cmd {
-        CanvasCommand::FillPath {
+        } => draw_stroke_line(ctx, (*x1, *y1, *x2, *y2), *line_width, *line_cap, *color),
+        C::FillPath {
             segments,
             fill_rule,
             color,
-        } => {
-            replay_segments(ctx, segments);
-            ctx.set_fill_style_str(&color_css(*color));
-            fill_with_rule(ctx, *fill_rule);
-        }
-        CanvasCommand::StrokePath {
+        } => draw_fill_path(ctx, segments, *fill_rule, *color),
+        C::StrokePath {
             segments,
             line_width,
             line_cap,
             line_join,
             color,
-        } => {
-            replay_segments(ctx, segments);
-            ctx.set_line_cap(cap_str(*line_cap));
-            ctx.set_line_join(join_str(*line_join));
-            ctx.set_line_width(*line_width as f64);
-            ctx.set_stroke_style_str(&color_css(*color));
-            ctx.stroke();
-        }
-        CanvasCommand::SetTransform(m) => apply_affine(ctx, *m, backing_scale),
-        CanvasCommand::PushClip {
+        } => draw_stroke_path(ctx, segments, *line_width, *line_cap, *line_join, *color),
+        C::SetTransform(m) => apply_affine(ctx, *m, backing_scale),
+        C::PushClip {
             segments,
             fill_rule,
         } => {
@@ -253,14 +205,14 @@ fn execute_complex_command(
             replay_segments(ctx, segments);
             clip_with_rule(ctx, *fill_rule);
         }
-        CanvasCommand::PopClip => ctx.restore(),
-        CanvasCommand::FillGradient {
+        C::PopClip => ctx.restore(),
+        C::FillGradient {
             segments,
             fill_rule,
             gradient,
             alpha,
         } => fill_gradient(ctx, segments, *fill_rule, gradient, *alpha),
-        CanvasCommand::DrawText {
+        C::DrawText {
             text,
             x,
             y,
@@ -276,15 +228,44 @@ fn execute_complex_command(
             *color,
             *align,
         ),
-        CanvasCommand::DrawImage {
-            source: krui_ui_types::ImageSource::Decoded(img),
+        C::DrawImage {
+            source,
             dst_rect,
             alpha,
             ..
+        } => match source {
+            ImageSource::Decoded(img) => {
+                draw_decoded_rgba(ctx, &img.rgba8, img.width, img.height, *dst_rect, *alpha);
+            }
+            // [Domain Why]: External GPU texture handles are unsupported on 2D DOM canvas slots.
+            ImageSource::External { .. } => {}
+        },
+        C::FillRectsBatch { rects } => batch::draw_rects_batch(ctx, rects),
+        C::StrokeSegmentsBatch {
+            segments,
+            line_width,
+            line_cap,
+        } => batch::draw_segments_batch(ctx, segments, *line_width, *line_cap),
+        C::StrokePolyline {
+            points,
+            line_width,
+            line_cap,
+            line_join,
+            paint,
+            dash,
+            dash_offset,
         } => {
-            draw_decoded_rgba(ctx, &img.rgba8, img.width, img.height, *dst_rect, *alpha);
+            let spec = batch::PolylineStrokeSpec {
+                points,
+                line_width: *line_width,
+                line_cap: *line_cap,
+                line_join: *line_join,
+                paint,
+                dash,
+                dash_offset: *dash_offset,
+            };
+            batch::draw_polyline_batch(ctx, &spec);
         }
-        other if batch::execute_batch_command(ctx, other) => {}
-        _ => {}
+        C::DrawMarkersBatch { shape, markers } => batch::draw_markers_batch(ctx, *shape, markers),
     }
 }

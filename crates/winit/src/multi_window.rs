@@ -13,7 +13,7 @@ use krui_host_api::{
 };
 #[cfg(feature = "gpu")]
 use krui_renderer::GpuContext;
-use krui_scene::RenderBackendPreference;
+use krui_scene::{RenderBackendPreference, RendererRuntimeConfig};
 use krui_style::{CursorStyle, FramePacingMode};
 use krui_ui_types::{Mods, Timestamp, TouchPhaseKind, UiWaker};
 use std::collections::HashMap;
@@ -330,7 +330,7 @@ const fn height_or_one(h: u32) -> u32 {
 pub struct MultiWindowApp {
     #[cfg(feature = "gpu")]
     pub(crate) shared_gpu: Option<Arc<GpuContext>>,
-    pub(crate) preference: RenderBackendPreference,
+    pub(crate) renderer_config: RendererRuntimeConfig,
     pub(crate) pending_specs: Vec<WindowSpec>,
     pub(crate) windows: HashMap<WindowId, ManagedWindow>,
 }
@@ -338,26 +338,27 @@ pub struct MultiWindowApp {
 impl MultiWindowApp {
     /// Creates a multi-window host probing at most one shared `Arc<GpuContext>`.
     pub fn new(preference: RenderBackendPreference) -> Self {
+        Self::with_config(RendererRuntimeConfig {
+            backend_preference: preference,
+            ..RendererRuntimeConfig::default()
+        })
+    }
+
+    /// Creates a multi-window host using an explicit injected [`RendererRuntimeConfig`].
+    pub fn with_config(renderer_config: RendererRuntimeConfig) -> Self {
         #[cfg(feature = "gpu")]
-        let shared_gpu = match preference {
+        let shared_gpu = match renderer_config.backend_preference {
             RenderBackendPreference::ForceTinySkia
             | RenderBackendPreference::CpuFallback
             | RenderBackendPreference::Hybrid => None,
-            RenderBackendPreference::ForceWgpu => GpuContext::try_new(),
-            RenderBackendPreference::Auto => {
-                if krui_renderer::HybridMode::from_env() == krui_renderer::HybridMode::ForceGpu {
-                    GpuContext::try_new()
-                } else {
-                    None
-                }
+            RenderBackendPreference::ForceWgpu | RenderBackendPreference::Auto => {
+                GpuContext::try_new_with_config(renderer_config)
             }
         };
-        #[cfg(not(feature = "gpu"))]
-        let _ = preference;
         Self {
             #[cfg(feature = "gpu")]
             shared_gpu,
-            preference,
+            renderer_config,
             pending_specs: Vec::new(),
             windows: HashMap::new(),
         }
@@ -382,15 +383,16 @@ impl MultiWindowApp {
             .map(|spec| {
                 let app = (spec.build)();
                 #[cfg(feature = "gpu")]
-                let session = EngineSession::with_shared_gpu(
+                let session = EngineSession::with_shared_gpu_and_config(
                     app,
                     spec.width,
                     spec.height,
                     self.shared_gpu.clone(),
-                    self.preference,
+                    self.renderer_config,
                 );
                 #[cfg(not(feature = "gpu"))]
-                let session = EngineSession::new(app, spec.width, spec.height, self.preference);
+                let session =
+                    EngineSession::with_config(app, spec.width, spec.height, self.renderer_config);
                 session
             })
             .collect()

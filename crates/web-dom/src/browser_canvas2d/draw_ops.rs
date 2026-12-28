@@ -1,8 +1,10 @@
 //! Canvas 2D primitive drawing, path replay, gradient fill, text, and RGBA blit helpers.
 
-use super::paint_style::{build_js_canvas_gradient, color_css};
+use super::paint_style::{build_js_canvas_gradient, cap_str, color_css, join_str};
 use krui_style::{Affine2, Color, LayoutRect};
-use krui_ui_types::{CanvasFillRule, CanvasGradient, CanvasTextAlign, PathSegment};
+use krui_ui_types::{
+    CanvasFillRule, CanvasGradient, CanvasLineCap, CanvasLineJoin, CanvasTextAlign, PathSegment,
+};
 use std::cell::RefCell;
 use wasm_bindgen::{Clamped, JsCast};
 
@@ -12,6 +14,16 @@ pub(super) fn draw_fill_rect(
     r: f32,
     color: Color,
 ) {
+    if !x.is_finite()
+        || !y.is_finite()
+        || !w.is_finite()
+        || !h.is_finite()
+        || !r.is_finite()
+        || w <= 0.0
+        || h <= 0.0
+    {
+        return;
+    }
     ctx.set_fill_style_str(&color_css(color));
     if r <= 0.1 {
         ctx.fill_rect(x as f64, y as f64, w as f64, h as f64);
@@ -211,4 +223,103 @@ pub(super) fn draw_decoded_rgba(
             ctx.restore();
         }
     });
+}
+
+pub(super) fn draw_stroke_rect(
+    ctx: &web_sys::CanvasRenderingContext2d,
+    (x, y, w, h): (f32, f32, f32, f32),
+    line_width: f32,
+    color: Color,
+) {
+    if !x.is_finite()
+        || !y.is_finite()
+        || !w.is_finite()
+        || !h.is_finite()
+        || !line_width.is_finite()
+        || w <= 0.0
+        || h <= 0.0
+        || line_width <= 0.0
+    {
+        return;
+    }
+    ctx.set_stroke_style_str(&color_css(color));
+    ctx.set_line_width(line_width as f64);
+    ctx.stroke_rect(x as f64, y as f64, w as f64, h as f64);
+}
+
+pub(super) fn draw_fill_circle(
+    ctx: &web_sys::CanvasRenderingContext2d,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    color: Color,
+) {
+    if !cx.is_finite() || !cy.is_finite() || !radius.is_finite() || radius <= 0.0 {
+        return;
+    }
+    ctx.begin_path();
+    drop(ctx.arc(
+        cx as f64,
+        cy as f64,
+        radius as f64,
+        0.0,
+        std::f64::consts::TAU,
+    ));
+    ctx.set_fill_style_str(&color_css(color));
+    ctx.fill();
+}
+
+pub(super) fn draw_stroke_line(
+    ctx: &web_sys::CanvasRenderingContext2d,
+    (x1, y1, x2, y2): (f32, f32, f32, f32),
+    line_width: f32,
+    line_cap: CanvasLineCap,
+    color: Color,
+) {
+    if !x1.is_finite()
+        || !y1.is_finite()
+        || !x2.is_finite()
+        || !y2.is_finite()
+        || !line_width.is_finite()
+        || line_width <= 0.0
+    {
+        return;
+    }
+    ctx.begin_path();
+    ctx.move_to(x1 as f64, y1 as f64);
+    ctx.line_to(x2 as f64, y2 as f64);
+    ctx.set_line_cap(cap_str(line_cap));
+    ctx.set_line_width(line_width as f64);
+    ctx.set_stroke_style_str(&color_css(color));
+    ctx.stroke();
+}
+
+pub(super) fn draw_fill_path(
+    ctx: &web_sys::CanvasRenderingContext2d,
+    segments: &[PathSegment],
+    fill_rule: CanvasFillRule,
+    color: Color,
+) {
+    replay_segments(ctx, segments);
+    ctx.set_fill_style_str(&color_css(color));
+    fill_with_rule(ctx, fill_rule);
+}
+
+pub(super) fn draw_stroke_path(
+    ctx: &web_sys::CanvasRenderingContext2d,
+    segments: &[PathSegment],
+    line_width: f32,
+    line_cap: CanvasLineCap,
+    line_join: CanvasLineJoin,
+    color: Color,
+) {
+    if !line_width.is_finite() || line_width <= 0.0 {
+        return;
+    }
+    replay_segments(ctx, segments);
+    ctx.set_line_cap(cap_str(line_cap));
+    ctx.set_line_join(join_str(line_join));
+    ctx.set_line_width(line_width as f64);
+    ctx.set_stroke_style_str(&color_css(color));
+    ctx.stroke();
 }

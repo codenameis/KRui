@@ -210,13 +210,16 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             return;
         };
         let phys = arc_win.inner_size();
-        if let Some(wgpu_presenter) = krui_renderer::WindowSurfacePresenter::try_new_with_pacing(
+        if let Some(wgpu_presenter) = krui_renderer::WindowSurfacePresenter::try_new_with_config(
             arc_win.clone(),
             self.session.renderer.gpu_context(),
-            phys.width.max(1),
-            phys.height.max(1),
-            GpuResourceLimits::default(),
-            self.options.pacing_mode,
+            krui_renderer::SurfacePresenterConfig {
+                width: phys.width.max(1),
+                height: phys.height.max(1),
+                limits: GpuResourceLimits::default(),
+                pacing: self.options.pacing_mode,
+                runtime_config: self.session.renderer.runtime_config(),
+            },
         ) {
             self.presenter = Some(DesktopWindowPresenter::Wgpu(Box::new(wgpu_presenter)));
             self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::Idle;

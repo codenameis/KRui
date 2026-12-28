@@ -28,11 +28,22 @@ pub use krui_ui_types::{
     CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign, PathSegment, Size,
 };
 pub use primitives::{
-    ActiveBackendKind, DrawPrimitive, FrameDamageOutput, FrameRenderStats, PaintScene,
-    RenderBackendPreference, ResolvedClipPath, ResolvedConicGradient, ResolvedRadialGradient,
-    SceneBuildPerfStats, SceneBuildPhaseTimings, ScrollShiftHint,
+    ActiveBackendKind, DrawPrimitive, FrameDamageOutput, FrameRenderStats, GpuApiBackend,
+    GpuPowerPreference, PaintScene, RenderBackendPreference, ResolvedClipPath,
+    ResolvedConicGradient, ResolvedRadialGradient, SceneBuildPerfStats, SceneBuildPhaseTimings,
+    ScrollShiftHint,
 };
 pub use snapshot::{DynamicSlotBuffer, DynamicSlotOverride, PaintScenePool};
+
+/// Pure renderer runtime configuration injected by entrypoints (zero `std::env` reads in `krui-renderer`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RendererRuntimeConfig {
+    pub backend_preference: RenderBackendPreference,
+    pub power_preference: GpuPowerPreference,
+    pub api_backend: GpuApiBackend,
+    pub memory_budget: MemoryBudgetProfile,
+    pub verify_damage_parity: bool,
+}
 
 /// Host memory tier used to size GPU atlases, caches, and runtime LRU bounds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -46,6 +57,27 @@ pub enum MemoryBudgetProfile {
     LowMemory,
     /// Ultra-lean LVGL-class profile (512x512 mask atlas, direct swapchain present, tight caches).
     LvglClass,
+}
+
+impl MemoryBudgetProfile {
+    /// Parses a `KRUI_LOW_MEMORY` boolean flag token without touching process environment variables.
+    #[must_use]
+    pub fn parse_low_memory_flag(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        if ["1", "true", "yes", "on"]
+            .iter()
+            .any(|tok| trimmed.eq_ignore_ascii_case(tok))
+        {
+            Some(Self::LowMemory)
+        } else if ["0", "false", "no", "off"]
+            .iter()
+            .any(|tok| trimmed.eq_ignore_ascii_case(tok))
+        {
+            Some(Self::Desktop)
+        } else {
+            None
+        }
+    }
 }
 
 /// Concrete resource limits resolved from a [`MemoryBudgetProfile`].
@@ -278,5 +310,78 @@ mod tests {
         }
         assert_eq!(with_src_a, with_src_b);
         assert_ne!(with_src_a, mk(false));
+    }
+
+    #[test]
+    fn renderer_runtime_config_parsers_handle_tokens_case_and_invalid_values() {
+        assert_eq!(
+            RenderBackendPreference::parse_env_token("  GPU "),
+            Some(RenderBackendPreference::Auto)
+        );
+        for tok in ["", "auto", "performance", "perf", "gpu", "wgpu"] {
+            assert_eq!(
+                RenderBackendPreference::parse_env_token(tok),
+                Some(RenderBackendPreference::Auto),
+                "token `{tok}`"
+            );
+        }
+        for tok in ["hybrid", "balanced"] {
+            assert_eq!(
+                RenderBackendPreference::parse_env_token(tok),
+                Some(RenderBackendPreference::Hybrid),
+                "token `{tok}`"
+            );
+        }
+        for tok in [
+            "cpu",
+            "power-save",
+            "powersave",
+            "eco",
+            "skia",
+            "tinyskia",
+            "lite",
+            "softbuffer",
+        ] {
+            assert_eq!(
+                RenderBackendPreference::parse_env_token(tok),
+                Some(RenderBackendPreference::ForceTinySkia),
+                "token `{tok}`"
+            );
+        }
+        assert_eq!(RenderBackendPreference::parse_env_token("unknown"), None);
+
+        assert_eq!(
+            GpuPowerPreference::parse_env_token("HIGH"),
+            Some(GpuPowerPreference::HighPerformance)
+        );
+        assert_eq!(
+            GpuPowerPreference::parse_env_token("integrated"),
+            Some(GpuPowerPreference::LowPower)
+        );
+        assert_eq!(GpuPowerPreference::parse_env_token("mid"), None);
+
+        assert_eq!(
+            GpuApiBackend::parse_env_token("VK"),
+            Some(GpuApiBackend::Vulkan)
+        );
+        assert_eq!(
+            GpuApiBackend::parse_env_token("dx12"),
+            Some(GpuApiBackend::Dx12)
+        );
+        assert_eq!(
+            GpuApiBackend::parse_env_token("browser"),
+            Some(GpuApiBackend::BrowserWebGpu)
+        );
+        assert_eq!(GpuApiBackend::parse_env_token("d3d9"), None);
+
+        assert_eq!(
+            MemoryBudgetProfile::parse_low_memory_flag(" true "),
+            Some(MemoryBudgetProfile::LowMemory)
+        );
+        assert_eq!(
+            MemoryBudgetProfile::parse_low_memory_flag("0"),
+            Some(MemoryBudgetProfile::Desktop)
+        );
+        assert_eq!(MemoryBudgetProfile::parse_low_memory_flag("maybe"), None);
     }
 }

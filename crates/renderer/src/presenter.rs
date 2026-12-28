@@ -1,13 +1,19 @@
 //! Hardware-accelerated `wgpu::Surface` presenter sharing `Arc<GpuContext>`.
 
 mod fused_present;
+mod surface_ops;
 
+pub use self::surface_ops::select_present_mode;
+pub(crate) use self::surface_ops::select_present_mode_for_backend;
+use self::surface_ops::{acquire_surface_texture, build_surface_config};
 use crate::blur_pass::OffscreenLayerTarget;
-use crate::gpu_context::{resolve_gpu_power_preference, GpuContext};
+use crate::gpu_context::GpuContext;
 use crate::wgpu_damage::{plan_damage_render, DamagePlan};
 use crate::wgpu_frame_resources::WgpuFrameResources;
 use crate::wgpu_pipeline::create_sampleable_target;
-use krui_scene::{FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint};
+use krui_scene::{
+    FrameRenderStats, GpuResourceLimits, PaintScene, RendererRuntimeConfig, ScrollShiftHint,
+};
 use krui_style::{Color, DamageRect, FramePacingMode};
 use krui_ui_types::ExternalTextureId;
 use std::sync::Arc;
@@ -29,11 +35,6 @@ pub struct WindowSurfacePresenter {
     pacing_mode: FramePacingMode,
 }
 
-mod surface_ops;
-pub use self::surface_ops::select_present_mode;
-pub(crate) use self::surface_ops::select_present_mode_for_backend;
-use self::surface_ops::{acquire_surface_texture, build_surface_config};
-
 struct ComposedCacheState<'a> {
     composed_valid: &'a mut bool,
     last_composed_clear: &'a mut Option<Color>,
@@ -45,8 +46,18 @@ struct TargetFormatSpec {
     target_format: wgpu::TextureFormat,
 }
 
+/// Configuration passed to [`WindowSurfacePresenter::try_new_with_config`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SurfacePresenterConfig {
+    pub width: u32,
+    pub height: u32,
+    pub limits: GpuResourceLimits,
+    pub pacing: FramePacingMode,
+    pub runtime_config: RendererRuntimeConfig,
+}
+
 impl WindowSurfacePresenter {
-    /// Creates a new `WindowSurfacePresenter` (default `PowerPreference::HighPerformance`, overridable via `KRUI_GPU_PREFERENCE`).
+    /// Creates a new `WindowSurfacePresenter` with default [`RendererRuntimeConfig`].
     pub fn try_new(
         window_target: impl Into<wgpu::SurfaceTarget<'static>>,
         width: u32,
@@ -58,7 +69,7 @@ impl WindowSurfacePresenter {
             width,
             height,
             limits,
-            resolve_gpu_power_preference(wgpu::PowerPreference::HighPerformance),
+            wgpu::PowerPreference::HighPerformance,
         )
     }
 
@@ -91,24 +102,54 @@ impl WindowSurfacePresenter {
         limits: GpuResourceLimits,
         pacing: FramePacingMode,
     ) -> Option<Self> {
+        Self::try_new_with_config(
+            window_target,
+            shared_context,
+            SurfacePresenterConfig {
+                width,
+                height,
+                limits,
+                pacing,
+                runtime_config: RendererRuntimeConfig::default(),
+            },
+        )
+    }
+
+    /// Creates a `WindowSurfacePresenter` reusing `shared_context` (when surface-compatible) with an
+    /// explicit [`SurfacePresenterConfig`].
+    pub fn try_new_with_config(
+        window_target: impl Into<wgpu::SurfaceTarget<'static>>,
+        shared_context: Option<Arc<GpuContext>>,
+        spec: SurfacePresenterConfig,
+    ) -> Option<Self> {
         let target: wgpu::SurfaceTarget<'static> = window_target.into();
         if let Some(ctx) = shared_context {
             if let (Some(inst), Some(adapter)) = (ctx.instance(), ctx.adapter()) {
                 if let Ok(surface) = inst.create_surface(target) {
                     if adapter.is_surface_supported(&surface) {
                         return Self::configure_from_parts(
-                            surface, ctx, width, height, limits, pacing,
+                            surface,
+                            ctx,
+                            spec.width,
+                            spec.height,
+                            spec.limits,
+                            spec.pacing,
                         );
                     }
                 }
                 return None;
             }
         }
-        let (ctx, surface) = GpuContext::try_new_for_surface(
-            target,
-            resolve_gpu_power_preference(wgpu::PowerPreference::HighPerformance),
-        )?;
-        Self::configure_from_parts(surface, ctx, width, height, limits, pacing)
+        let (ctx, surface) =
+            GpuContext::try_new_for_surface_with_config(target, spec.runtime_config)?;
+        Self::configure_from_parts(
+            surface,
+            ctx,
+            spec.width,
+            spec.height,
+            spec.limits,
+            spec.pacing,
+        )
     }
 
     /// Creates a new `WindowSurfacePresenter` with an explicit [`wgpu::PowerPreference`].

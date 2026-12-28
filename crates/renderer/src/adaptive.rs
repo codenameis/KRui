@@ -3,20 +3,22 @@
 #[cfg(feature = "gpu")]
 use crate::gpu_context::GpuContext;
 #[cfg(feature = "gpu")]
-use crate::hybrid::{self, HybridMode};
+use crate::hybrid;
 #[cfg(feature = "gpu")]
 use crate::wgpu_backend::WgpuRenderer;
 use crate::{RendererBackend, TinySkiaRenderer};
 use krui_scene::{
     ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, RenderBackendPreference,
+    RendererRuntimeConfig,
 };
 #[cfg(feature = "gpu")]
 use std::sync::Arc;
 
-/// High-level renderer wrapper starting in CPU-first hybrid mode (`Auto`) with seamless
-/// on-demand `wgpu` escalation, or forcing `wgpu` / `tiny-skia` when explicitly configured.
+/// High-level renderer wrapper starting in CPU-first hybrid mode or probing `wgpu` first (`Auto`),
+/// or forcing `wgpu` / `tiny-skia` when explicitly configured via [`RendererRuntimeConfig`].
 pub struct AdaptiveRenderer {
     backend: Box<dyn RendererBackend>,
+    runtime_config: RendererRuntimeConfig,
     #[cfg(feature = "gpu")]
     hybrid: Option<hybrid::HybridController>,
 }
@@ -29,18 +31,32 @@ impl AdaptiveRenderer {
         preference: RenderBackendPreference,
         limits: GpuResourceLimits,
     ) -> Result<Self, String> {
+        let config = RendererRuntimeConfig {
+            backend_preference: preference,
+            ..RendererRuntimeConfig::default()
+        };
+        Self::try_new_with_config(width, height, config, limits)
+    }
+
+    /// Creates an `AdaptiveRenderer` using an explicit injected [`RendererRuntimeConfig`].
+    pub fn try_new_with_config(
+        width: u32,
+        height: u32,
+        config: RendererRuntimeConfig,
+        limits: GpuResourceLimits,
+    ) -> Result<Self, String> {
         #[cfg(feature = "gpu")]
         let mut hybrid_ctrl: Option<hybrid::HybridController> = None;
-        let backend: Box<dyn RendererBackend> = match preference {
+        let backend: Box<dyn RendererBackend> = match config.backend_preference {
             RenderBackendPreference::ForceTinySkia | RenderBackendPreference::CpuFallback => {
                 Box::new(TinySkiaRenderer::new(width, height, limits))
             }
             #[cfg(feature = "gpu")]
             RenderBackendPreference::ForceWgpu => {
                 let wgpu_renderer =
-                    WgpuRenderer::try_new(width, height, limits).ok_or_else(|| {
-                        "ForceWgpu requested, but no wgpu adapter is available".to_string()
-                    })?;
+                    WgpuRenderer::try_new_with_config(width, height, limits, config).ok_or_else(
+                        || "ForceWgpu requested, but no wgpu adapter is available".to_string(),
+                    )?;
                 Box::new(wgpu_renderer)
             }
             #[cfg(not(feature = "gpu"))]
@@ -52,7 +68,9 @@ impl AdaptiveRenderer {
             }
             #[cfg(feature = "gpu")]
             RenderBackendPreference::Hybrid => {
-                hybrid_ctrl = Some(hybrid::HybridController::new(width, height, limits));
+                hybrid_ctrl = Some(hybrid::HybridController::new_with_config(
+                    width, height, limits, config,
+                ));
                 Box::new(TinySkiaRenderer::new(width, height, limits))
             }
             #[cfg(not(feature = "gpu"))]
@@ -60,26 +78,22 @@ impl AdaptiveRenderer {
                 Box::new(TinySkiaRenderer::new(width, height, limits))
             }
             #[cfg(feature = "gpu")]
-            RenderBackendPreference::Auto => match HybridMode::from_env() {
-                HybridMode::ForceGpu => {
-                    if let Some(wgpu_renderer) = WgpuRenderer::try_new(width, height, limits) {
-                        Box::new(wgpu_renderer)
-                    } else {
-                        Box::new(TinySkiaRenderer::new(width, height, limits))
-                    }
-                }
-                HybridMode::ForceCpu => Box::new(TinySkiaRenderer::new(width, height, limits)),
-                HybridMode::Hybrid => {
-                    hybrid_ctrl = Some(hybrid::HybridController::new(width, height, limits));
+            RenderBackendPreference::Auto => {
+                if let Some(wgpu_renderer) =
+                    WgpuRenderer::try_new_with_config(width, height, limits, config)
+                {
+                    Box::new(wgpu_renderer)
+                } else {
                     Box::new(TinySkiaRenderer::new(width, height, limits))
                 }
-            },
+            }
             #[cfg(not(feature = "gpu"))]
             RenderBackendPreference::Auto => Box::new(TinySkiaRenderer::new(width, height, limits)),
         };
 
         Ok(Self {
             backend,
+            runtime_config: config,
             #[cfg(feature = "gpu")]
             hybrid: hybrid_ctrl,
         })
@@ -94,6 +108,24 @@ impl AdaptiveRenderer {
         height: u32,
         limits: GpuResourceLimits,
     ) -> Self {
+        let runtime_config = RendererRuntimeConfig {
+            verify_damage_parity: context.verify_damage_parity(),
+            ..RendererRuntimeConfig::default()
+        };
+        Self::from_shared_gpu_context_with_config(context, width, height, limits, runtime_config)
+    }
+
+    /// Creates a GPU-backed `AdaptiveRenderer` sharing an existing [`GpuContext`] while
+    /// preserving the caller's injected [`RendererRuntimeConfig`].
+    #[cfg(feature = "gpu")]
+    pub fn from_shared_gpu_context_with_config(
+        context: Arc<GpuContext>,
+        width: u32,
+        height: u32,
+        limits: GpuResourceLimits,
+        mut runtime_config: RendererRuntimeConfig,
+    ) -> Self {
+        runtime_config.verify_damage_parity |= context.verify_damage_parity();
         let backend: Box<dyn RendererBackend> = Box::new(WgpuRenderer::from_context(
             context,
             wgpu::TextureFormat::Rgba8Unorm,
@@ -103,13 +135,20 @@ impl AdaptiveRenderer {
         ));
         Self {
             backend,
+            runtime_config,
             hybrid: None,
         }
     }
 
-    fn new_tiny_skia(width: u32, height: u32, limits: GpuResourceLimits) -> Self {
+    fn new_tiny_skia(
+        width: u32,
+        height: u32,
+        limits: GpuResourceLimits,
+        config: RendererRuntimeConfig,
+    ) -> Self {
         Self {
             backend: Box::new(TinySkiaRenderer::new(width, height, limits)),
+            runtime_config: config,
             #[cfg(feature = "gpu")]
             hybrid: None,
         }
@@ -121,8 +160,28 @@ impl AdaptiveRenderer {
         preference: RenderBackendPreference,
         limits: GpuResourceLimits,
     ) -> Self {
-        Self::try_new(width, height, preference, limits)
-            .unwrap_or_else(|_| Self::new_tiny_skia(width, height, limits))
+        let config = RendererRuntimeConfig {
+            backend_preference: preference,
+            ..RendererRuntimeConfig::default()
+        };
+        Self::new_with_config(width, height, config, limits)
+    }
+
+    /// Creates an `AdaptiveRenderer` from `config`, falling back to `TinySkiaRenderer` on probe failure.
+    pub fn new_with_config(
+        width: u32,
+        height: u32,
+        config: RendererRuntimeConfig,
+        limits: GpuResourceLimits,
+    ) -> Self {
+        Self::try_new_with_config(width, height, config, limits)
+            .unwrap_or_else(|_| Self::new_tiny_skia(width, height, limits, config))
+    }
+
+    /// Returns the injected [`RendererRuntimeConfig`] associated with this renderer.
+    #[must_use]
+    pub const fn runtime_config(&self) -> RendererRuntimeConfig {
+        self.runtime_config
     }
 
     pub fn backend_kind(&self) -> ActiveBackendKind {

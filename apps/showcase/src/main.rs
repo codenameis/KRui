@@ -27,6 +27,6 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
     let app = ShowcaseApp::new();
-    krui::launch::<MainPage, _>(&app);
+    krui::launch::<MainPage, _>(app);
     std::process::ExitCode::SUCCESS
 }

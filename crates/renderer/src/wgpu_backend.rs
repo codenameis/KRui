@@ -7,14 +7,15 @@ use readback::{
     INTERACTIVE_READBACK_TIMEOUT,
 };
 
-use crate::gpu_context::{resolve_gpu_power_preference, GpuContext};
+use crate::gpu_context::GpuContext;
 use crate::wgpu_compositor::{scene_uses_backdrop_blur, scene_uses_stencil_clip};
 use crate::wgpu_damage::{plan_damage_render, DamagePlan};
 use crate::wgpu_damage_exec::{composite_scene_damaged, DamagedRenderTarget};
 use crate::wgpu_frame_resources::{RootLoadOp, WgpuFrameResources};
 use crate::RendererBackend;
 use krui_scene::{
-    ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint,
+    ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, RendererRuntimeConfig,
+    ScrollShiftHint,
 };
 use krui_style::{Color, DamageRect};
 use krui_ui_types::ExternalTextureId;
@@ -39,14 +40,26 @@ pub struct WgpuRenderer {
 }
 
 impl WgpuRenderer {
-    /// Probes the system for a `wgpu` adapter and creates a GPU renderer with a new [`GpuContext`].
+    /// Probes the system for a `wgpu` adapter and creates a GPU renderer with default [`RendererRuntimeConfig`].
     pub fn try_new(width: u32, height: u32, limits: GpuResourceLimits) -> Option<Self> {
-        Self::try_new_with_power_preference(
+        Self::try_new_with_config(width, height, limits, RendererRuntimeConfig::default())
+    }
+
+    /// Probes the system for a `wgpu` adapter using an explicit injected [`RendererRuntimeConfig`].
+    pub fn try_new_with_config(
+        width: u32,
+        height: u32,
+        limits: GpuResourceLimits,
+        config: RendererRuntimeConfig,
+    ) -> Option<Self> {
+        let ctx = GpuContext::try_new_with_config(config)?;
+        Some(Self::from_context(
+            ctx,
+            wgpu::TextureFormat::Rgba8Unorm,
             width,
             height,
             limits,
-            resolve_gpu_power_preference(wgpu::PowerPreference::HighPerformance),
-        )
+        ))
     }
 
     /// Probes the system for a `wgpu` adapter with an explicit [`wgpu::PowerPreference`].
@@ -400,7 +413,7 @@ impl WgpuRenderer {
                 self.has_rendered = true;
                 self.last_composed_clear = Some(scene.clear_color);
                 self.readback_dirty = true;
-                if damage_parity_env_enabled() {
+                if self.context.verify_damage_parity() {
                     let ctx = self.context.clone();
                     let limits = self.limits;
                     if let Some(px) = self.readback_framebuffer().map(<[u8]>::to_vec) {
@@ -517,28 +530,14 @@ fn offscreen_size_matches_for_damage(
     target_size == vp && (!exact_size || backing_size == vp)
 }
 
-/// Returns whether `KRUI_VERIFY_DAMAGE_PARITY` enables full-frame readback parity verification.
-fn damage_parity_env_enabled() -> bool {
-    std::env::var("KRUI_VERIFY_DAMAGE_PARITY")
-        .ok()
-        .is_some_and(|raw| {
-            let trimmed = raw.trim();
-            trimmed.parse::<u8>() == Ok(1)
-                || trimmed
-                    .to_ascii_lowercase()
-                    .parse::<bool>()
-                    .unwrap_or(false)
-        })
-}
-
-/// Checks incremental framebuffer parity against a full render when `KRUI_VERIFY_DAMAGE_PARITY` is set.
+/// Checks incremental framebuffer parity against a full render when enabled in `GpuContext` config.
 fn verify_offscreen_parity_if_enabled(
     ctx: &Arc<GpuContext>,
     scene: &PaintScene,
     damaged_rgba: &[u8],
     limits: GpuResourceLimits,
 ) {
-    if !damage_parity_env_enabled() {
+    if !ctx.verify_damage_parity() {
         return;
     }
     let mut reference = WgpuRenderer::from_context(
@@ -558,7 +557,7 @@ fn verify_offscreen_parity_if_enabled(
             .unwrap_or(0);
         if max_diff > 0 || ref_rgba.len() != damaged_rgba.len() {
             eprintln!(
-                "[krui-renderer] KRUI_VERIFY_DAMAGE_PARITY mismatch: max_diff={max_diff}, len=({}, {})",
+                "[krui-renderer] verify_damage_parity mismatch: max_diff={max_diff}, len=({}, {})",
                 damaged_rgba.len(),
                 ref_rgba.len()
             );

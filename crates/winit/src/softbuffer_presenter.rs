@@ -284,13 +284,16 @@ impl DesktopWindowPresenter {
     ) -> Option<Self> {
         #[cfg(feature = "gpu")]
         if renderer.backend_kind() == ActiveBackendKind::Wgpu {
-            if let Some(wgpu_presenter) = WindowSurfacePresenter::try_new_with_pacing(
+            if let Some(wgpu_presenter) = WindowSurfacePresenter::try_new_with_config(
                 window.clone(),
                 renderer.gpu_context(),
-                width,
-                height,
-                limits,
-                pacing,
+                krui_renderer::SurfacePresenterConfig {
+                    width,
+                    height,
+                    limits,
+                    pacing,
+                    runtime_config: renderer.runtime_config(),
+                },
             ) {
                 return Some(Self::Wgpu(Box::new(wgpu_presenter)));
             }

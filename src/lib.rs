@@ -43,7 +43,13 @@ mod desktop;
     any(feature = "desktop", feature = "desktop-lite"),
     not(target_arch = "wasm32")
 ))]
-pub use desktop::{launch, launch_with_title, run_headless, try_launch_with_title};
+pub use desktop::{
+    launch, launch_with_title, renderer_config_from_env, run_headless, try_launch_with_title,
+};
+#[cfg(all(feature = "web-dom", target_arch = "wasm32"))]
+mod web_launch;
+#[cfg(all(feature = "web-dom", target_arch = "wasm32"))]
+pub use web_launch::{launch, launch_with_title};
 
 #[cfg(all(feature = "http-assets", not(target_arch = "wasm32")))]
 pub use krui_assets::HttpAssetLoader;
@@ -79,9 +85,10 @@ pub use krui_ui_types::{
 #[cfg(feature = "native")]
 pub use krui_scene::{
     ActiveBackendKind, DeferredGlyphSource, DrawPrimitive, DynamicSlotBuffer, DynamicSlotOverride,
-    FrameDamageOutput, FrameRenderStats, GpuResourceLimits, InlineGlyphSource, PaintScene,
-    PaintScenePool, PositionedGlyph, RenderBackendPreference, SceneBuildPerfStats,
-    SceneBuildPhaseTimings, ScrollShiftHint,
+    FrameDamageOutput, FrameRenderStats, GpuApiBackend, GpuPowerPreference, GpuResourceLimits,
+    InlineGlyphSource, MemoryBudgetProfile, PaintScene, PaintScenePool, PositionedGlyph,
+    RenderBackendPreference, RendererRuntimeConfig, SceneBuildPerfStats, SceneBuildPhaseTimings,
+    ScrollShiftHint,
 };
 pub use krui_signals::{
     batch, computed, current_runtime_id, current_wake_handle, debug_stats, effect, is_scope_paused,
