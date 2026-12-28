@@ -25,6 +25,7 @@ tray = ["desktop", "krui-winit/tray"]
 ui = { workspace = true, default-features = false }
 krui-host-api = { workspace = true, optional = true }
 krui-native = { workspace = true, optional = true }
+krui-ui-reactive = { workspace = true }
 krui-ui-types = { workspace = true }
 krui-assets = { workspace = true, optional = true }
 krui-charts = { workspace = true, optional = true }
@@ -49,6 +50,7 @@ members = [
     "crates/signals",
     "crates/style",
     "crates/ui-types",
+    "crates/ui-reactive",
     "crates/assets",
     "crates/ui",
     "crates/ui-macros",
@@ -82,6 +84,7 @@ rust-version = "1.91"
 krui-signals = { path = "crates/signals" }
 krui-style = { path = "crates/style" }
 krui-ui-types = { path = "crates/ui-types" }
+krui-ui-reactive = { path = "crates/ui-reactive" }
 krui-assets = { path = "crates/assets", default-features = false }
 krui-css-engine = { path = "crates/css-engine" }
 krui-layout = { path = "crates/layout", default-features = false }

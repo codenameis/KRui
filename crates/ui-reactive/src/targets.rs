@@ -1,10 +1,10 @@
 //! Pattern-neutral event target traits and `Callback` / closure / `Rc<dyn Fn>` implementations.
 
-use super::{
+use krui_signals::{Callback, Computed};
+use krui_ui_types::{
     prevent_default_key, KeydownOutcome, LongPressEvent, LongPressHandler, PinchEvent,
     PinchHandler, PointerEvent, PointerHandler, SwipeEvent, SwipeHandler, WheelEvent, WheelHandler,
 };
-use krui_signals::{Callback, Computed};
 use std::rc::Rc;
 
 impl ClickTarget for Callback<()> {

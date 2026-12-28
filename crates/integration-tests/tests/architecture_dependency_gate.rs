@@ -12,7 +12,9 @@ use architecture_dependency_gate::ast_scan::{
     collect_rs_files, find_all_nested_sibling_sccs, scan_env_only_file, scan_module_deps,
     scan_sans_io_file, verify_text_font_loader_gating,
 };
-use architecture_dependency_gate::metadata_graph::{find_sccs, parse_internal_deps};
+use architecture_dependency_gate::metadata_graph::{
+    find_sccs, find_transitive_path, parse_internal_deps,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::process::Command;
@@ -33,6 +35,7 @@ const VERIFY_TOOL_DEPS: &[&str] = &[
     "krui-charts",
     "krui-assets",
     "krui-winit",
+    "krui-ui-reactive",
     "krui-ui-types",
     "krui-signals",
     "krui-style",
@@ -50,7 +53,11 @@ const SHELL_DEPS: &[&str] = &[
 const ALLOWED_INTERNAL_DEPS: &[(&str, &[&str])] = &[
     ("krui-style", &[]),
     ("krui-signals", &[]),
-    ("krui-ui-types", &["krui-style", "krui-signals"]),
+    ("krui-ui-types", &["krui-style"]),
+    (
+        "krui-ui-reactive",
+        &["krui-ui-types", "krui-signals", "krui-style"],
+    ),
     ("krui-css-engine", &["krui-style"]),
     ("krui-text", &["krui-style"]),
     ("krui-a11y", &["krui-style"]),
@@ -61,12 +68,17 @@ const ALLOWED_INTERNAL_DEPS: &[(&str, &[&str])] = &[
         "krui-charts",
         &["krui-ui-types", "krui-signals", "krui-style"],
     ),
-    ("krui-web", &["krui-ui-types", "krui-signals", "krui-style"]),
-    ("krui-assets", &["krui-ui-types"]),
     (
-        "ui",
-        &["ui-macros", "krui-ui-types", "krui-signals", "krui-style"],
+        "krui-web",
+        &[
+            "krui-ui-reactive",
+            "krui-ui-types",
+            "krui-signals",
+            "krui-style",
+        ],
     ),
+    ("krui-assets", &["krui-ui-types"]),
+    ("ui", &["ui-macros", "krui-ui-types"]),
     (
         "krui-host-api",
         &["krui-scene", "krui-a11y", "krui-ui-types", "krui-style"],
@@ -84,6 +96,7 @@ const ALLOWED_INTERNAL_DEPS: &[(&str, &[&str])] = &[
             "krui-css-engine",
             "krui-text",
             "krui-a11y",
+            "krui-ui-reactive",
             "krui-ui-types",
             "krui-signals",
             "krui-style",
@@ -123,6 +136,7 @@ const ALLOWED_INTERNAL_DEPS: &[(&str, &[&str])] = &[
             "ui",
             "krui-signals",
             "krui-style",
+            "krui-ui-reactive",
             "krui-ui-types",
             "krui-charts",
             "krui-native",
@@ -141,6 +155,40 @@ const ALLOWED_INTERNAL_DEPS: &[(&str, &[&str])] = &[
     ("krui-integration-tests", VERIFY_TOOL_DEPS),
 ];
 
+const FORBIDDEN_HOST_AND_RENDER_TARGETS: &[&str] = &[
+    "krui-signals",
+    "krui-ui-reactive",
+    "krui-core",
+    "ui",
+    "krui-native",
+    "krui-web",
+];
+
+const FORBIDDEN_UI_FRONTEND_TARGETS: &[&str] = &[
+    "krui-signals",
+    "krui-ui-reactive",
+    "krui-core",
+    "krui-winit",
+];
+
+const FORBIDDEN_TRANSITIVE_DEPS: &[(&str, &[&str])] = &[
+    ("krui-ui-types", &["krui-signals"]),
+    ("krui-winit", FORBIDDEN_HOST_AND_RENDER_TARGETS),
+    ("krui-engine-host", FORBIDDEN_HOST_AND_RENDER_TARGETS),
+    ("krui-kms", FORBIDDEN_HOST_AND_RENDER_TARGETS),
+    ("krui-android-ffi", FORBIDDEN_HOST_AND_RENDER_TARGETS),
+    ("krui-host-api", FORBIDDEN_HOST_AND_RENDER_TARGETS),
+    ("krui-renderer", FORBIDDEN_HOST_AND_RENDER_TARGETS),
+    ("krui-scene", FORBIDDEN_HOST_AND_RENDER_TARGETS),
+    ("krui-assets", FORBIDDEN_HOST_AND_RENDER_TARGETS),
+    ("ui", FORBIDDEN_UI_FRONTEND_TARGETS),
+    (
+        "krui-charts",
+        &["krui-core", "krui-native", "krui-layout", "krui-css-engine"],
+    ),
+    ("krui-bevy", &["krui-core", "krui-native", "krui-winit"]),
+];
+
 const SANS_IO_CRATES: &[&str] = &[
     "crates/core/src",
     "crates/css-engine/src",
@@ -151,6 +199,7 @@ const SANS_IO_CRATES: &[&str] = &[
     "crates/style/src",
     "crates/signals/src",
     "crates/ui/src",
+    "crates/ui-reactive/src",
     "crates/ui-types/src",
     "crates/text/src",
 ];
@@ -181,6 +230,30 @@ fn validate_allowlist_and_dag(
     violations
 }
 
+fn validate_forbidden_transitive_deps(
+    graph: &BTreeMap<String, BTreeSet<String>>,
+    rules: &[(&str, &[&str])],
+) -> Vec<String> {
+    let mut violations = Vec::new();
+    for &(origin, forbidden_targets) in rules {
+        if !graph.contains_key(origin) {
+            violations.push(format!(
+                "missing workspace crate `{origin}` for transitive dependency rule"
+            ));
+            continue;
+        }
+        for &target in forbidden_targets {
+            if let Some(path) = find_transitive_path(graph, origin, target) {
+                violations.push(format!(
+                    "forbidden transitive dependency: {}",
+                    path.join(" -> ")
+                ));
+            }
+        }
+    }
+    violations
+}
+
 #[test]
 fn workspace_internal_dependencies_match_section4_allowlist() {
     let root = krui_integration_tests::workspace_root();
@@ -203,8 +276,8 @@ fn workspace_internal_dependencies_match_section4_allowlist() {
     let json = String::from_utf8(output.stdout).expect("utf-8 cargo metadata");
     let graph = parse_internal_deps(&json).expect("parse cargo metadata JSON");
     assert!(
-        graph.len() >= 26,
-        "expected >= 26 workspace members, got {}",
+        graph.len() >= 27,
+        "expected >= 27 workspace members, got {}",
         graph.len()
     );
     let violations = validate_allowlist_and_dag(&graph, ALLOWED_INTERNAL_DEPS);
@@ -212,6 +285,13 @@ fn workspace_internal_dependencies_match_section4_allowlist() {
         violations.is_empty(),
         "§4 dependency / DAG violations:\n{}",
         violations.join("\n")
+    );
+    let transitive_violations =
+        validate_forbidden_transitive_deps(&graph, FORBIDDEN_TRANSITIVE_DEPS);
+    assert!(
+        transitive_violations.is_empty(),
+        "§4 forbidden transitive reachability violations:\n{}",
+        transitive_violations.join("\n")
     );
 }
 
@@ -294,6 +374,17 @@ fn allowlist_and_cycle_validators_reject_forbidden_edges_unlisted_crates_and_cyc
         .any(|e| e.contains("`krui-bevy` -> `krui-renderer`")));
     assert!(errs.iter().any(|e| e.contains("mystery-crate")));
     assert!(errs.iter().any(|e| e.contains("a <-> b <-> c")));
+
+    let trans_graph = mk(&[
+        ("krui-winit", &["krui-host-api"]),
+        ("krui-host-api", &["krui-ui-types"]),
+        ("krui-ui-types", &["krui-signals"]),
+        ("krui-signals", &[]),
+    ]);
+    let trans_errs =
+        validate_forbidden_transitive_deps(&trans_graph, &[("krui-winit", &["krui-signals"])]);
+    assert_eq!(trans_errs.len(), 1);
+    assert!(trans_errs[0].contains("krui-winit -> krui-host-api -> krui-ui-types -> krui-signals"));
 }
 
 #[test]

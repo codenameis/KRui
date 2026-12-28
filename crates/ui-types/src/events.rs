@@ -1,8 +1,6 @@
 //! Pattern-neutral UI event payloads, handler wrappers, and form control kind enums
 //! shared across `krui-core` and `krui-web`.
 
-mod targets;
-
 use crate::gestures::{LongPressEvent, PinchEvent, SwipeEvent};
 pub use crate::input_primitives::{
     clear_prevent_default_key, clear_prevent_default_wheel, prevent_default_key,
@@ -11,10 +9,6 @@ pub use crate::input_primitives::{
     Mods, PointerButton, PreventDefaultKeyGuard, PreventDefaultWheelGuard,
 };
 use std::rc::Rc;
-pub use targets::{
-    ClickBinding, ClickTarget, InputTarget, LongPressTarget, PinchTarget, PointerTarget,
-    SwipeTarget, WheelTarget,
-};
 
 /// Detailed pointer payload passed to `PointerHandler` callbacks.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]

@@ -13,6 +13,7 @@ system-fonts = ["krui-text/system-fonts"]
 [dependencies]
 krui-signals = { workspace = true }
 krui-style = { workspace = true }
+krui-ui-reactive = { workspace = true }
 krui-ui-types = { workspace = true, features = ["image-decode", "svg-runtime"] }
 krui-scene = { workspace = true }
 krui-host-api = { workspace = true }

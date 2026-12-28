@@ -1,6 +1,6 @@
 //! Minimal zero-dependency JSON parser for `cargo metadata --no-deps` and Tarjan SCC detector.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Debug)]
 enum JsonVal {
@@ -359,4 +359,43 @@ pub(crate) fn find_sccs(graph: &BTreeMap<String, BTreeSet<String>>) -> Vec<Vec<S
         }
     }
     t.sccs
+}
+
+pub(crate) fn find_transitive_path(
+    graph: &BTreeMap<String, BTreeSet<String>>,
+    start: &str,
+    target: &str,
+) -> Option<Vec<String>> {
+    if !graph.contains_key(start) {
+        return None;
+    }
+    let mut visited = BTreeSet::new();
+    let mut parent: BTreeMap<String, String> = BTreeMap::new();
+    let mut queue = VecDeque::new();
+    visited.insert(start.to_string());
+    queue.push_back(start.to_string());
+
+    while let Some(curr) = queue.pop_front() {
+        let Some(neighbors) = graph.get(&curr) else {
+            continue;
+        };
+        for next in neighbors {
+            if !visited.insert(next.clone()) {
+                continue;
+            }
+            parent.insert(next.clone(), curr.clone());
+            if next == target {
+                let mut path = vec![target.to_string()];
+                let mut cursor = target.to_string();
+                while let Some(prev) = parent.get(&cursor) {
+                    path.push(prev.clone());
+                    cursor = prev.clone();
+                }
+                path.reverse();
+                return Some(path);
+            }
+            queue.push_back(next.clone());
+        }
+    }
+    None
 }

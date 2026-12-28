@@ -8,6 +8,7 @@ description = "Browser DOM + native CSS + <canvas> slot backend for KRui (zero w
 [dependencies]
 krui-signals = { workspace = true }
 krui-style = { workspace = true }
+krui-ui-reactive = { workspace = true }
 krui-ui-types = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

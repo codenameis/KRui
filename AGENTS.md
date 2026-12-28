@@ -74,7 +74,7 @@ KRui는 **HTML/CSS 문법을 닮은 `.htmlx` + 동반 `.css` + `#[derive(Widget)
 | 하드코딩 색상·개발자 경로 | `tests/anti_hardcode_lint_gate.rs` | `apps/showcase/src`·`crates/ui/src` `Color::rgb(a)` 0건, 프로덕션 개발자 경로 0건 |
 | 안전·모듈 위생·코어 비대화 | `tests/probe_and_bench_gates.rs` | `#![forbid(unsafe_code)]`(`android-ffi` 예외 `0 unsafe {}`·`<=10 #[no_mangle]`), `mod.rs`/`utils.rs` 0건, 파일 `<=800`줄, `ViewTreeInner` `<=8`필드 |
 | Clippy · 순환 의존 · 린트 우회 | `Cargo.toml`, `clippy.toml` | 전 크레이트 `[lints] workspace = true`, Tier-1 `#[expect]`·`#[allow]` 0건 |
-| §4 의존 허용 목록 · 모듈 DAG · Sans-IO | `crates/integration-tests/tests/architecture_dependency_gate.rs` | `cargo metadata --no-deps` 기반 26개 크레이트 허용 간선, 크레이트/형제 모듈 SCC 순환 0건, 코어 및 텍스트(--no-default-features) `fs`/`env`/`process`/`net`/`thread::spawn`/벽시계 0건, `krui-renderer` `std::env` 0건 |
+| §4 의존 허용 목록 · 모듈 DAG · Sans-IO | `crates/integration-tests/tests/architecture_dependency_gate.rs` | `cargo metadata --no-deps` 기반 27개 크레이트 허용 간선 + 전이 도달 금지(`Shells`/`host-api`/`renderer`/`scene`/`assets`/`ui` -/-> `krui-signals`/`krui-ui-reactive`), 크레이트/형제 모듈 SCC 순환 0건, 코어 및 텍스트(--no-default-features) `fs`/`env`/`process`/`net`/`thread::spawn`/벽시계 0건, `krui-renderer` `std::env` 0건 |
 
 ---
 

@@ -9,7 +9,7 @@ pub(crate) use self::storage::{
     session_for_generation, set_global_fallback_waker, wake_global_fallback_waker, RUNTIME,
 };
 pub use self::storage::{
-    current_runtime_id, current_wake_handle, ReactiveSession, SessionWakeHandle, UiWaker,
+    current_runtime_id, current_wake_handle, ReactiveSession, SessionWakeHandle, WakeCallback,
 };
 #[cfg(test)]
 use self::storage::{SessionWakerState, THREAD_SESSIONS};
@@ -21,20 +21,16 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
-    struct CountingWaker(AtomicUsize);
-    impl UiWaker for CountingWaker {
-        fn wake(&self) {
-            self.0.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-
     #[test]
     fn set_waker_wakes_immediately_when_tasks_were_queued_first() {
         let state = SessionWakerState::new(RuntimeId(99));
         state.post_task(Box::new(|| {}));
-        let waker = Arc::new(CountingWaker(AtomicUsize::new(0)));
-        state.set_waker(Some(waker.clone()));
-        assert_eq!(waker.0.load(Ordering::Relaxed), 1);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_cb = Arc::clone(&wakes);
+        state.set_waker(Some(Arc::new(move || {
+            wakes_cb.fetch_add(1, Ordering::Relaxed);
+        })));
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
     }
 
     #[test]

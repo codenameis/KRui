@@ -1,0 +1,14 @@
+[package]
+name = "krui-ui-reactive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Reactive control-flow reconcilers, signal event-target adapters, fast-path FrameClock animations, and UiWaker bridge for KRui"
+
+[dependencies]
+krui-ui-types = { workspace = true }
+krui-signals = { workspace = true }
+krui-style = { workspace = true }
+
+[lints]
+workspace = true

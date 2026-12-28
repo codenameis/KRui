@@ -543,18 +543,15 @@ fn tokio_async_watch_delivers_batched_updates() {
 
 #[test]
 fn paused_scope_interval_skips_background_wakes_until_resumed() {
-    use krui_signals::{spawn_tokio_interval, ReactiveSession, UiWaker};
+    use krui_signals::{spawn_tokio_interval, ReactiveSession};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    struct CountingWaker(AtomicUsize);
-    impl UiWaker for CountingWaker {
-        fn wake(&self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
-        }
-    }
 
     let sess = ReactiveSession::new();
-    let waker = Arc::new(CountingWaker(AtomicUsize::new(0)));
-    sess.set_ui_waker(Some(waker.clone()));
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_cb = Arc::clone(&wakes);
+    sess.set_wake_callback(Some(Arc::new(move || {
+        wakes_cb.fetch_add(1, Ordering::SeqCst);
+    })));
     sess.enter(|| {
         let scope = Scope::new();
         scope.set_paused(true);
@@ -571,13 +568,13 @@ fn paused_scope_interval_skips_background_wakes_until_resumed() {
             drop(cv.wait_timeout(guard, Duration::from_millis(40)));
         }
         assert_eq!(
-            waker.0.load(Ordering::SeqCst),
+            wakes.load(Ordering::SeqCst),
             0,
             "paused scope interval must not wake UI loop"
         );
         scope.set_paused(false);
         assert!(wait_until(Duration::from_secs(2), || {
-            waker.0.load(Ordering::SeqCst) > 0 && ticks.get() > 0
+            wakes.load(Ordering::SeqCst) > 0 && ticks.get() > 0
         }));
         scope.dispose();
     });

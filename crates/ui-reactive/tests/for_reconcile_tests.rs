@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use krui_signals::{Effect, Scope, Signal};
-use krui_ui_types::for_reconcile::{
+use krui_ui_reactive::for_reconcile::{
     apply_sliced_for_plan, plan_sliced_for_update, reconcile_for_list, AnchorTarget, ForListState,
     ForMounters, ForReconcileHost,
 };

@@ -11,8 +11,9 @@ use krui_host_api::{
 use krui_scene::{
     DynamicSlotBuffer, DynamicSlotOverride, FrameDamageOutput, PaintScene, PaintScenePool,
 };
-use krui_signals::{poll_async_tasks, set_ui_waker, FrameClock, ReactiveSession};
+use krui_signals::{poll_async_tasks, FrameClock, ReactiveSession};
 use krui_style::{Color, DamageTrackingMode, DynamicSlotId, LayoutRect};
+use krui_ui_reactive::set_ui_waker;
 use krui_ui_types::{ExternalTextureId, Size, Timestamp, UiWaker};
 use std::sync::Arc;
 use std::time::Duration;

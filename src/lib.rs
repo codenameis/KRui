@@ -66,20 +66,24 @@ pub use tokio_spawner::TokioTaskSpawner;
 
 #[cfg(feature = "charts")]
 pub use krui_charts as charts;
+pub use krui_ui_reactive::{
+    nudge_transform, set_session_ui_waker, set_ui_waker, shake_transform, ClickBinding,
+    ClickTarget, InputTarget, LongPressTarget, PinchTarget, PointerTarget, SwipeTarget,
+    WheelTarget,
+};
 pub use krui_ui_types::{
-    apply_color_alpha, nudge_transform, prevent_default_key, prevent_default_wheel,
-    shake_transform, A11yId, AbortToken, BareDirectiveUnitArg, BareDirectiveZeroArg, BatchMarker,
-    BatchRect, BatchSegment, BridgeNodeId, ButtonKind, CanvasCommand, CanvasContext2D, CanvasDraw,
-    CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
-    CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign, ClickBinding,
-    ClickTarget, DecodedImage, DirectiveControl, DispatchedEvent, EventKind, EventModifiers,
-    EventTargetId, ExternalTextureId, GestureConfig, GesturePhase, ImageId, ImageSource, InputKind,
-    InputTarget, IntoDirectiveControl, InvokeBareDirective, KeydownOutcome, LayoutRect,
-    LongPressEvent, LongPressHandler, LongPressTarget, Mods, MultiTouchRecognizer, NodeId,
-    PathSegment, PinchEvent, PinchHandler, PinchTarget, PointerButton, PointerEvent,
-    PointerHandler, PointerTarget, RecognizedGesture, RetainedTreeBridge, Size, SvgColor,
-    SvgVectorOp, SvgVectorTemplate, SwipeDirection, SwipeEvent, SwipeHandler, SwipeTarget,
-    TaskSpawner, Timestamp, UiDomEventKind, WheelEvent, WheelHandler, WheelTarget, A11Y_ID_OFFSET,
+    apply_color_alpha, prevent_default_key, prevent_default_wheel, A11yId, AbortToken,
+    BareDirectiveUnitArg, BareDirectiveZeroArg, BatchMarker, BatchRect, BatchSegment, BridgeNodeId,
+    ButtonKind, CanvasCommand, CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasGradient,
+    CanvasGradientStop, CanvasLineCap, CanvasLineJoin, CanvasMarkerShape, CanvasRedrawMode,
+    CanvasStrokePaint, CanvasTextAlign, DecodedImage, DirectiveControl, DispatchedEvent, EventKind,
+    EventModifiers, EventTargetId, ExternalTextureId, GestureConfig, GesturePhase, ImageId,
+    ImageSource, InputKind, IntoDirectiveControl, InvokeBareDirective, KeydownOutcome, LayoutRect,
+    LongPressEvent, LongPressHandler, Mods, MultiTouchRecognizer, NodeId, PathSegment, PinchEvent,
+    PinchHandler, PointerButton, PointerEvent, PointerHandler, RecognizedGesture,
+    RetainedTreeBridge, Size, SvgColor, SvgVectorOp, SvgVectorTemplate, SwipeDirection, SwipeEvent,
+    SwipeHandler, TaskSpawner, Timestamp, UiDomEventKind, UiWaker, WheelEvent, WheelHandler,
+    A11Y_ID_OFFSET,
 };
 
 #[cfg(feature = "native")]
@@ -93,13 +97,13 @@ pub use krui_scene::{
 pub use krui_signals::{
     batch, computed, current_runtime_id, current_wake_handle, debug_stats, effect, is_scope_paused,
     on_frame, poll_async_tasks, provide_service, provide_shared, register_async_poller,
-    register_local_future_spawner, reset_reactive_runtime, resource, set_ui_waker, signal,
+    register_local_future_spawner, reset_reactive_runtime, resource, set_wake_callback, signal,
     step_analytical_spring, total_subscriber_executions, try_use_service, try_use_shared,
     untracked, use_service, use_service_or_default, use_shared, wake_ui_loop, with_service,
     AsyncCommand, AsyncQuery, AsyncStatus, AsyncSubscription, AsyncWatch, Callback, CallbackId,
     CommandPolicy, Computed, ComputedId, Effect, EffectId, FrameClock, FrameTick,
     LocalFutureSpawner, ReactiveSession, ReadSignal, Resource, RuntimeId, RuntimeStats, Scope,
-    ScopeId, SessionWakeHandle, Signal, SignalId, SubscriberId, UiWaker,
+    ScopeId, SessionWakeHandle, Signal, SignalId, SubscriberId, WakeCallback,
 };
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub use krui_signals::{

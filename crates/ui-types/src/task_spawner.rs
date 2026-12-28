@@ -90,6 +90,12 @@ impl AbortToken {
     }
 }
 
+/// Thread-safe UI loop wakeup trait supplied by windowing/embed hosts (e.g. `winit`, Android JNI).
+pub trait UiWaker: Send + Sync + 'static {
+    /// Signals the host UI event loop to wake up from idle sleep and pump queued async work.
+    fn wake(&self);
+}
+
 /// Executor-neutral task spawner injected into Sans-IO engine instances by hosts.
 pub trait TaskSpawner: Send + Sync + 'static {
     /// Schedules a lightweight non-blocking closure on the host executor.

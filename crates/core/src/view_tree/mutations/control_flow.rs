@@ -8,7 +8,9 @@ use crate::view_tree::dom::dom_store::remove_flattened_nodes;
 use crate::view_tree::node::ElementNode;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_signals::{untracked, Effect, Scope};
-use krui_ui_types::control_flow::{reconcile_if_branch, AnchorTarget, IfBranchHost, IfBranchState};
+use krui_ui_reactive::control_flow::{
+    reconcile_if_branch, AnchorTarget, IfBranchHost, IfBranchState,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 

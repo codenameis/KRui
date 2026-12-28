@@ -12,6 +12,7 @@ krui-css-engine = { workspace = true }
 krui-scene = { workspace = true }
 krui-signals = { workspace = true }
 krui-style = { workspace = true }
+krui-ui-reactive = { workspace = true }
 krui-ui-types = { workspace = true }
 krui-winit = { workspace = true, features = ["gpu"] }
 

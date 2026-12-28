@@ -3,10 +3,13 @@
 use crate::backend::{DomEventCallback, DomEventKind, DomNodeId};
 use crate::tree::WebDomTree;
 use krui_signals::{Effect, ReactiveSession};
+use krui_ui_reactive::{
+    ClickBinding, ClickTarget, InputTarget, LongPressTarget, PinchTarget, PointerTarget,
+    SwipeTarget, WheelTarget,
+};
 use krui_ui_types::{
-    CanvasDraw, ClickBinding, ClickTarget, InputTarget, KeydownOutcome, LongPressEvent,
-    LongPressHandler, LongPressTarget, PinchEvent, PinchHandler, PinchTarget, PointerTarget,
-    SvgVectorTemplate, SwipeEvent, SwipeHandler, SwipeTarget, WheelTarget,
+    CanvasDraw, KeydownOutcome, LongPressEvent, LongPressHandler, PinchEvent, PinchHandler,
+    SvgVectorTemplate, SwipeEvent, SwipeHandler,
 };
 use std::rc::Rc;
 

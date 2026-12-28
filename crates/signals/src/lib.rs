@@ -2,7 +2,7 @@
 //!
 //! Fine-grained, glitch-free reactive primitives (`Signal`, `Computed`, `Effect`, `Scope`, `batch`)
 //! with 8-byte `!Send + !Sync` `Copy` handles, push-pull topological propagation, dynamic dependency
-//! re-tracking, `UiWaker` event-loop wakeups, and analytical `FrameClock` animation drivers.
+//! re-tracking, `WakeCallback` event-loop wakeups, and analytical `FrameClock` animation drivers.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -71,7 +71,7 @@ pub use tokio_bridge::{
     spawn_tokio_task_with_status, try_tokio_handle, try_tokio_runtime, AsyncRuntimeMode,
     AsyncTaskHandle, StreamSink,
 };
-pub use waker::{set_ui_waker, wake_ui_loop, UiWaker};
+pub use waker::{set_wake_callback, wake_ui_loop, WakeCallback};
 
 use runtime::{ensure_signal_up_to_date, RUNTIME};
 use signal_ops::{allocate_signal_slot, record_active_subscription, SignalReadGuard};

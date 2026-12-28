@@ -685,25 +685,25 @@ flowchart LR
 
 ### Phase 1. 순환 절단 및 순수 코어 I/O 격리 (`T-01` ~ `T-04`)
 
-- [ ] **T-01** [해결: A-02] `krui-core` 내부 직접 `std::fs` 호출 및 전역 `OnceLock` OS 워커 스레드 풀을 `AssetLoader`/비동기 실행기 경계로 격리
+- [x] **T-01** [해결: A-02] `krui-core` 내부 직접 `std::fs` 호출 및 전역 `OnceLock` OS 워커 스레드 풀을 `AssetLoader`/비동기 실행기 경계로 격리
   - **대상 파일:** `crates/ui-types/src/asset_loader.rs`, `crates/core/src/view_tree/dom/media_nodes/image_load.rs`, `crates/core/src/view_tree/dom/svg_loader.rs`, `crates/core/src/view_tree/dom/asset_pool.rs`, `crates/core/src/scene/primitives.rs`, `crates/winit/src/session.rs`
   - **선행 조건:** 없음
   - **구체 작업:** `AssetLoader` 계약(또는 동반 `LocalAssetResolver`)이 로컬 파일 바이트 제한 읽기 및 경로 정규화(`validate_external_file_path`)를 담당하도록 확장하고, 기본 호스트용 `FsAssetLoader`는 호스트/어댑터 계층에 배치한다. `image_load.rs`와 `svg_loader.rs`의 `std::fs::File::open` 직접 분기를 `AssetLoader` 호출로 일원화하고 `asset_pool.rs`의 영구 전역 `OnceLock<BoundedAssetPool>`을 주입 가능한 백그라운드 작업 스포너로 대체한다.
   - **완료 검증:** `crates/core/src` 내 `std::fs` 및 `std::thread::Builder` 참조 검색 결과 `0`건 확인, `cargo test -p krui-core` 및 `cargo test -p krui-integration-tests` 통과.
 
-- [ ] **T-02** [해결: A-03] `krui-core` 및 `krui-text`의 암묵적 `std::env`·`Instant::now`·OS 폰트 디렉터리 직접 스캔을 호스트 설정 주입으로 분리
+- [x] **T-02** [해결: A-03] `krui-core` 및 `krui-text`의 암묵적 `std::env`·`Instant::now`·OS 폰트 디렉터리 직접 스캔을 호스트 설정 주입으로 분리
   - **대상 파일:** `crates/core/src/scene.rs`, `crates/core/src/view_tree.rs`, `crates/core/src/view_tree/style_bridge/viewport_quarantine.rs`, `crates/core/src/view_tree/paint_scene/incremental_state.rs`, `crates/text/src/font_presets/resolve.rs`, `crates/text/src/windows_font_loader.rs`, `crates/text/src/linux_font_loader.rs`, `crates/winit/src/session.rs`
   - **선행 조건:** `T-01 완료 후`
   - **구체 작업:** `MemoryBudgetProfile::Auto`의 `KRUI_LOW_MEMORY` 파싱과 `KRUI_AUTO_QUARANTINE`·`KRUI_FULL_SYSTEM_FONTS` 환경변수 읽기를 L4 호스트(`krui-winit`, `krui-kms`, `krui-bench`) 부트스트랩 코드로 이동하고, `ViewTree`와 `TextEngine`은 순수 설정값(`ViewTreeConfig` / 폰트 경로 또는 바이트 슬라이스 / 선택적 프로브 타임스탬프 콜백)만 받도록 정리한다.
   - **완료 검증:** `crates/core/src` 내 `std::env` 및 `Instant::now` 참조 `0`건 확인, `cargo test -p krui-core -p krui-text -p krui-winit` 통과.
 
-- [ ] **T-03** [해결: A-04] `krui-core::view_tree` 공유 데이터 모델 하향 추출로 6개 형제 서브시스템(`130`파일) 순환 의존 단절
+- [x] **T-03** [해결: A-04] `krui-core::view_tree` 공유 데이터 모델 하향 추출로 6개 형제 서브시스템(`130`파일) 순환 의존 단절
   - **대상 파일:** `crates/core/src/view_tree.rs`, `crates/core/src/view_tree/dom/dom_store/sparse.rs`, `crates/core/src/view_tree/dom/dom_store/cache_compact.rs`, `crates/core/src/view_tree/dom/bindings.rs`, `crates/core/src/view_tree/controls/widgets/range_math.rs`, `crates/core/src/view_tree/input/hit_test.rs`, `crates/core/src/view_tree/paint_scene/paint_3d_hit.rs`, `crates/core/src/view_tree/style_bridge/restyle_sync.rs`
   - **선행 조건:** `T-02 완료 후`
   - **구체 작업:** 하위 `dom`과 `input`이 상위 서브시스템을 역참조하게 만드는 순수 값/수학 요소(`TextEditData` 데이터 구조체, `ScrollData`, `StackingCounterDelta`, `format_range_value` 순수 수치 포매터, `node_contains_point_3d` 순수 기하 히트 함수, 프로브 타이머 헬퍼)를 최하위 `dom`(또는 `view_tree` 리프 모델 모듈)로 이동하여 `dom <- style_bridge <- {ime, controls} <- input <- paint_scene` 단방향 의존 그래프를 확립한다.
   - **완료 검증:** `view_tree::dom`에서 `controls`/`ime`/`input`/`paint_scene` 참조 `0`건 및 `view_tree::input`에서 `paint_scene` 참조 `0`건 확인, `cargo test -p krui-core` 및 `cargo test -p krui-integration-tests` 전체 통과.
 
-- [ ] **T-04** [해결: A-06] `krui-css-engine` 내 `OutlineMeta` 및 논리 속성 매핑 분리로 6개 탑레벨 모듈 순환 해소
+- [x] **T-04** [해결: A-06] `krui-css-engine` 내 `OutlineMeta` 및 논리 속성 매핑 분리로 6개 탑레벨 모듈 순환 해소
   - **대상 파일:** `crates/css-engine/src/computed_style.rs`, `crates/css-engine/src/prop_paint/borders.rs`, `crates/css-engine/src/cascade/reverts.rs`, `crates/css-engine/src/cascade.rs`
   - **선행 조건:** 없음 (`T-01`~`T-03`과 독립)
   - **구체 작업:** `prop_paint::borders::OutlineMeta` 순수 데이터 구조체를 `computed_style.rs`로 이동해 `computed_style -> prop_paint` 역방향 참조를 제거하고, `cascade::reverts::canonical_physical_prop` 순수 문자열 매핑 함수를 리프 헬퍼로 이동해 `prop_paint -> cascade` 역참조를 끊는다.
@@ -713,19 +713,19 @@ flowchart LR
 
 ### Phase 2. 크레이트 · 레이어 경계 위반 정리 (`T-05` ~ `T-07`)
 
-- [ ] **T-05** [해결: A-05, B-04] `krui-a11y`·`krui-renderer`의 불필요 `krui-layout`/`krui-core` 결합 제거 및 다중 재노출 정리
+- [x] **T-05** [해결: A-05, B-04] `krui-a11y`·`krui-renderer`의 불필요 `krui-layout`/`krui-core` 결합 제거 및 다중 재노출 정리
   - **대상 파일:** `crates/a11y/Cargo.toml`, `crates/a11y/src/lib.rs`, `crates/renderer/Cargo.toml`, `crates/renderer/src/lib.rs` 외 `LayoutRect` import 파일 26개, `crates/ui-types/src/lib.rs`, `crates/core/src/lib.rs`, `crates/core/src/scene.rs`
   - **선행 조건:** `T-01`, `T-02 완료 후` (`scene.rs` 내 `std::fs`/`std::env` 제거 상태)
   - **구체 작업:** ① `krui-a11y`의 의존성을 `krui-layout`에서 `krui-style`로 교체(`use krui_style::LayoutRect;`)하고, ② `krui-renderer`의 `krui-layout` 의존성을 제거해 `krui-style::LayoutRect`을 직접 사용한다. ③ 순수 장면 데이터(`PaintScene`, `DrawPrimitive`, `MemoryBudgetProfile`, `GpuResourceLimits`, `ScrollShiftHint` 등)를 `krui-ui-types`로 하향 이동하여 `krui-renderer -> krui-core` 의존성을 끊고, `krui-core/src/lib.rs`의 껍데기 모듈(`pub mod canvas_2d`, `pub mod media`)을 정리한다.
   - **완료 검증:** `cargo tree -p krui-a11y`에 `krui-layout`/`krui-css-engine`/`taffy` 미포함 확인, `cargo tree -p krui-renderer`에 `krui-core`/`krui-layout` 미포함 확인, `cargo test --workspace` 통과.
 
-- [ ] **T-06** [해결: A-01] `crates/ui/src/desktop.rs` 데스크톱 런처를 상위 `krui-winit` 호스트 계층으로 역전 이동
+- [x] **T-06** [해결: A-01] `crates/ui/src/desktop.rs` 데스크톱 런처를 상위 `krui-winit` 호스트 계층으로 역전 이동
   - **대상 파일:** `crates/ui/Cargo.toml`, `crates/ui/src/lib.rs`, `crates/ui/src/desktop.rs`, `crates/winit/Cargo.toml`, `crates/winit/src/lib.rs`, `apps/showcase/Cargo.toml`, `apps/showcase/src/main.rs`
   - **선행 조건:** 없음
   - **구체 작업:** `crates/ui/src/desktop.rs`(`TokioWinitBridge`, `launch`, `launch_with_title`, `try_launch_with_title`, `run_headless`)를 `krui-winit`의 선택 피처(예: `ui-host = ["dep:ui", "krui-signals/tokio", "dep:tokio"]`) 모듈로 이동하고 `crates/ui/Cargo.toml`에서 `krui-winit` 의존성을 완전히 삭제한다. `apps/showcase` 데스크톱 바이너리가 `krui-winit` 런처를 정방향 호출하도록 갱신한다.
   - **완료 검증:** `cargo tree -p ui --all-features` 출력에 `krui-winit` 및 `winit`이 `0`건임을 확인하고, `cargo test -p ui` · `cargo test -p krui-winit` · `cargo run -p krui-showcase -- --headless` 통과 확인.
 
-- [ ] **T-07** [해결: A-07] `ui::harness`의 테스트 전용 피처 격리 및 루트 `krui` 내 `http_asset_loader` 인프라 경계 분리
+- [x] **T-07** [해결: A-07] `ui::harness`의 테스트 전용 피처 격리 및 루트 `krui` 내 `http_asset_loader` 인프라 경계 분리
   - **대상 파일:** `crates/ui/Cargo.toml`, `crates/ui/src/lib.rs`, `crates/ui/src/harness.rs`, `crates/integration-tests/Cargo.toml`, `Cargo.toml`, `src/lib.rs`, `src/http_asset_loader.rs`
   - **선행 조건:** `T-06 완료 후`
   - **구체 작업:** `crates/ui/src/harness.rs`(`TestHarness`, `ManualAsyncBridge` 및 내부 `tokio::runtime::Builder`)를 `#[cfg(any(test, feature = "test-harness"))]`로 게이팅해 일반 프로덕션 `ui` 빌드에서 제외(`crates/integration-tests`에서만 `ui/test-harness` 활성화)하고, 루트 `krui`의 `http_asset_loader`를 선택적 인프라 어댑터 경계로 명확히 격리하여 기본 파사드 오염을 줄인다.
@@ -735,19 +735,19 @@ flowchart LR
 
 ### Phase 3. 과잉 계층 통합 및 평탄화 (`T-08` ~ `T-10`)
 
-- [ ] **T-08** [해결: B-01, B-03] 미사용 레거시 `.krui` 호환 트레이트 4종 삭제 및 단일 구현 `FrameClockTransformExt` 인라인
+- [x] **T-08** [해결: B-01, B-03] 미사용 레거시 `.krui` 호환 트레이트 4종 삭제 및 단일 구현 `FrameClockTransformExt` 인라인
   - **대상 파일:** `crates/ui-types/src/lib.rs`, `crates/ui-types/src/binding_field.rs`, `crates/ui-types/src/for_key.rs`, `crates/ui-types/src/template_scalar.rs`, `crates/ui-types/src/template_scalar/conversions.rs`, `crates/ui-types/src/fast_path_anim.rs`, `crates/core/src/view_tree/dom/directives.rs`, `crates/core/src/view_tree.rs`, `crates/core/src/lib.rs`, `src/lib.rs`, `src/bin/krui-bench/main.rs`
   - **선행 조건:** `T-05 완료 후`
   - **구체 작업:** 프로덕션 호출처가 전무한 구형 `.krui` 매크로 보조 모듈(`binding_field.rs`, `for_key.rs`, `template_scalar*`) 및 미사용 `FallbackDirectiveArg`/`DirectiveArgProbe`를 삭제하고 관련 레거시 단위 테스트를 정리한다. `FrameClockTransformExt`(`shake`, `nudge`)는 단일 구현 트레이트를 제거하고 일반 순수 헬퍼 함수로 인라인한다.
   - **완료 검증:** 삭제된 심볼(`KruiBindingField`, `PreviewDefault`, `KruiFallbackForKey`, `IntoKruiTemplateScalar`, `FallbackDirectiveArg`, `FrameClockTransformExt`) 워크스페이스 검색 `0`건 확인, `cargo check --workspace --all-targets` 및 `cargo test --workspace` 통과.
 
-- [ ] **T-09** [해결: B-02] `krui-bevy::mode_b`의 77% 통과 래퍼 `BevyInPassHudHost` 및 중복 DTO `BevyHudConfig` 평탄화
+- [x] **T-09** [해결: B-02] `krui-bevy::mode_b`의 77% 통과 래퍼 `BevyInPassHudHost` 및 중복 DTO `BevyHudConfig` 평탄화
   - **대상 파일:** `crates/engine-host/src/lib.rs`, `crates/bevy/src/lib.rs`, `crates/bevy/src/mode_b.rs`, `crates/bevy/tests/bevy_modes_integration.rs`
   - **선행 조건:** 없음
   - **구체 작업:** `mode_b.rs`가 유일하게 추가하던 포인터/휠 좌표 `is_finite()` 방어 헬퍼 2개를 `krui_engine_host::EngineUiHost` 본체에 통합한 뒤, 1:1 위임 래퍼인 `BevyInPassHudHost`와 중복 DTO `BevyHudConfig`를 제거하고 `krui-bevy`에서 `krui_engine_host::{EngineUiHost, EngineHostConfig}`를 직접 재노출(또는 타입 별칭 최소화)한다.
   - **완료 검증:** `crates/bevy/src/mode_b.rs` 제거 확인, `cargo test -p krui-engine-host -p krui-bevy` 전체 통과.
 
-- [ ] **T-10** [해결: B-05] `krui-core` 내부 `DomStore`(`sparse_ops.rs` 79%) · `ElementNode`(`node.rs` 85%) 5단계 얇은 프록시 체인 평탄화
+- [x] **T-10** [해결: B-05] `krui-core` 내부 `DomStore`(`sparse_ops.rs` 79%) · `ElementNode`(`node.rs` 85%) 5단계 얇은 프록시 체인 평탄화
   - **대상 파일:** `crates/core/src/view_tree.rs`, `crates/core/src/view_tree/dom/dom_store.rs`, `crates/core/src/view_tree/dom/dom_store/sparse.rs`, `crates/core/src/view_tree/dom/dom_store/sparse_ops.rs`, `crates/core/src/view_tree/dom/node.rs`, `crates/core/src/view_tree/dom/node/flags.rs`, `crates/core/src/view_tree/paint_scene/incremental_state.rs`
   - **선행 조건:** `T-03 완료 후`
   - **구체 작업:** `krui-core` 내부 전용(`pub(crate)`)인 `DomStore::sparse`와 `ElementNode::flags`(`NodeFlags`)를 서브시스템에 직접 노출하고, 실질 불변식 검증이 없는 `sparse_ops.rs`의 1줄 `HashMap` 전달 메서드 22개 및 `ElementNode`의 1줄 비트플래그 래퍼 34개를 제거해 `ViewTree -> dom.sparse / node.flags` 2~3단계 호출로 단축한다(`sync_last_target_style`처럼 실제 복합 조건을 가진 메서드만 유지).
@@ -761,16 +761,18 @@ flowchart LR
 
 | Phase | 단계 목표 | 전체 | 완료 | 진행 중 | 남음 |
 |---|---|---:|---:|---:|---:|
-| **Phase 1** | 순환 절단 및 순수 코어 I/O 격리 (`T-01` ~ `T-04`) | 4 | 0 | 0 | 4 |
-| **Phase 2** | 크레이트 · 레이어 경계 위반 정리 (`T-05` ~ `T-07`) | 3 | 0 | 0 | 3 |
-| **Phase 3** | 과잉 계층 통합 및 평탄화 (`T-08` ~ `T-10`) | 3 | 0 | 0 | 3 |
-| **총계** | **전수 감사 기반 High-ROI 아키텍처 정비** | **10** | **0** | **0** | **10** |
+| **Phase 1** | 순환 절단 및 순수 코어 I/O 격리 (`T-01` ~ `T-04`) | 4 | 4 | 0 | 0 |
+| **Phase 2** | 크레이트 · 레이어 경계 위반 정리 (`T-05` ~ `T-07`) | 3 | 3 | 0 | 0 |
+| **Phase 3** | 과잉 계층 통합 및 평탄화 (`T-08` ~ `T-10`) | 3 | 3 | 0 | 0 |
+| **총계** | **전수 감사 기반 High-ROI 아키텍처 정비** | **10** | **10** | **0** | **0** |
 
 ### 6.2 `As-Is` 기준점 및 변경 이력 로그
 
 | 일시 | 기준 커밋 | 완료 태스크 | 구조 변경 요약 | 검증 결과 |
 |---|---|---|---|---|
 | `2026-12-27` | `0594e8c` (`main`) | 초기 전수 감사 | 21개 크레이트 · `src/**/*.rs` 658개 모듈 전수 매핑, Axis A 8건 · Axis B 5건 진단 및 `T-01`~`T-10` 로드맵 수립 (소스 무수정) | Read-Only 감사 완료 |
+| `2026-12-28` | `10c9dd5` (`main`) | `T-01` ~ `T-10` 일괄 완료 (Step 1~6) | `krui-assets`·`krui-scene`·`krui-host-api`·`krui-native`·`krui-bench` 분리(26개 멤버), `krui-core` Sans-IO 순수화 및 `view_tree`/CSS 순환 절단, `HostedApp`/`RetainedTreeBridge` 이중 경계 및 §4 직접 의존 게이트 확립 | `architecture_dependency_gate` 및 전체 워크스페이스 통과 |
+| `2026-12-28` | `10c9dd5+` (`main`) | 후속 보완 `N-01` ~ `N-03` | `krui-ui-reactive` 분리(27개 멤버), `UiWaker` 정본 `krui-ui-types` 이동 및 `krui-signals::WakeCallback` 순수화, §4 전이 도달 금지 게이트(`Shells`/`host-api`/`renderer`/`scene`/`assets`/`ui` -/-> `krui-signals`) 추가 및 문서 동기화 | `cargo tree` 전이 0건, §4 게이트·전체 테스트 통과 |
 
 ### 6.3 복사해서 바로 쓰는 Antigravity 세션 재개 프롬프트
 

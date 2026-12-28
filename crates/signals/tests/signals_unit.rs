@@ -1,4 +1,4 @@
-//! Unit and regression tests for `krui-signals` (`Signal`, `Computed`, `Effect`, `Scope`, `FrameClock`, `UiWaker`).
+//! Unit and regression tests for `krui-signals` (`Signal`, `Computed`, `Effect`, `Scope`, `FrameClock`, `WakeCallback`).
 
 #![forbid(unsafe_code)]
 
@@ -19,9 +19,12 @@ struct CountingWaker {
     wakes: AtomicUsize,
 }
 
-impl UiWaker for CountingWaker {
-    fn wake(&self) {
-        self.wakes.fetch_add(1, Ordering::SeqCst);
+impl CountingWaker {
+    fn callback(self: &Arc<Self>) -> WakeCallback {
+        let this = Arc::clone(self);
+        Arc::new(move || {
+            this.wakes.fetch_add(1, Ordering::SeqCst);
+        })
     }
 }
 
@@ -265,7 +268,7 @@ fn ui_waker_wakes_across_threads_and_clears_cleanly() {
     let waker = Arc::new(CountingWaker {
         wakes: AtomicUsize::new(0),
     });
-    set_ui_waker(Some(waker.clone()));
+    set_wake_callback(Some(waker.callback()));
 
     std::thread::spawn(|| {
         wake_ui_loop();
@@ -274,7 +277,7 @@ fn ui_waker_wakes_across_threads_and_clears_cleanly() {
     .expect("join background thread");
 
     assert_eq!(waker.wakes.load(Ordering::SeqCst), 1);
-    set_ui_waker(None);
+    set_wake_callback(None);
     wake_ui_loop();
     assert_eq!(waker.wakes.load(Ordering::SeqCst), 1);
 }
@@ -321,8 +324,8 @@ fn multi_session_isolation_prevents_waker_override_and_cross_aliasing() {
     let waker_b = Arc::new(CountingWaker {
         wakes: AtomicUsize::new(0),
     });
-    sess_a.set_ui_waker(Some(waker_a.clone()));
-    sess_b.set_ui_waker(Some(waker_b.clone()));
+    sess_a.set_wake_callback(Some(waker_a.callback()));
+    sess_b.set_wake_callback(Some(waker_b.callback()));
 
     let sig_a = sess_a.enter(|| Signal::new("session-a".to_string()));
     let sig_b = sess_b.enter(|| Signal::new("session-b".to_string()));
@@ -381,19 +384,16 @@ fn tokio_task_and_stream_deliver_on_session_ui_thread() {
         gate: (std::sync::Mutex<()>, std::sync::Condvar),
     }
 
-    impl UiWaker for SignalWake {
-        fn wake(&self) {
-            self.wakes.fetch_add(1, Ordering::SeqCst);
-            self.gate.1.notify_all();
-        }
-    }
-
     let sess = ReactiveSession::new();
     let waker = Arc::new(SignalWake {
         wakes: AtomicUsize::new(0),
         gate: (std::sync::Mutex::new(()), std::sync::Condvar::new()),
     });
-    sess.set_ui_waker(Some(waker.clone()));
+    let waker_cb = Arc::clone(&waker);
+    sess.set_wake_callback(Some(Arc::new(move || {
+        waker_cb.wakes.fetch_add(1, Ordering::SeqCst);
+        waker_cb.gate.1.notify_all();
+    })));
 
     let (done_sig, stream_sum) = sess.enter(|| {
         let done = Signal::new(String::new());

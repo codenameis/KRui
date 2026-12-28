@@ -11,17 +11,14 @@ use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
-/// Thread-safe UI loop wakeup trait supplied by windowing/embed hosts (e.g. `winit`, Android JNI).
-pub trait UiWaker: Send + Sync + 'static {
-    /// Signals the host UI event loop to wake up from idle sleep and pump queued async work.
-    fn wake(&self);
-}
+/// Thread-safe UI loop wakeup callback supplied by host bridges or tests.
+pub type WakeCallback = Arc<dyn Fn() + Send + Sync>;
 
 const MAX_SESSION_TAGS: usize = 4095;
 
 pub(super) static NEXT_RUNTIME_ID: AtomicU32 = AtomicU32::new(1);
 static FALLBACK_LOCAL_GEN: AtomicU32 = AtomicU32::new(1);
-static GLOBAL_FALLBACK_WAKER: OnceLock<RwLock<Option<Arc<dyn UiWaker>>>> = OnceLock::new();
+static GLOBAL_FALLBACK_WAKER: OnceLock<RwLock<Option<WakeCallback>>> = OnceLock::new();
 
 fn next_fallback_gen() -> Option<u32> {
     loop {
@@ -39,7 +36,7 @@ fn next_fallback_gen() -> Option<u32> {
     }
 }
 
-pub(crate) fn set_global_fallback_waker(next: Option<Arc<dyn UiWaker>>) {
+pub(crate) fn set_global_fallback_waker(next: Option<WakeCallback>) {
     let lock = GLOBAL_FALLBACK_WAKER.get_or_init(|| RwLock::new(None));
     if let Ok(mut guard) = lock.write() {
         *guard = next;
@@ -51,14 +48,14 @@ pub(crate) fn wake_global_fallback_waker() {
         .get()
         .and_then(|lock| lock.read().ok().and_then(|guard| guard.clone()));
     if let Some(waker) = waker_opt {
-        waker.wake();
+        waker();
     }
 }
 
 pub(crate) type UiTask = Box<dyn FnOnce() + Send>;
 
 struct WakerChannel {
-    waker: Option<Arc<dyn UiWaker>>,
+    waker: Option<WakeCallback>,
     ui_tasks: VecDeque<UiTask>,
 }
 
@@ -87,7 +84,7 @@ impl SessionWakerState {
     pub(crate) fn try_wake(&self) -> bool {
         let waker_opt = self.lock_channel().waker.clone();
         if let Some(waker) = waker_opt {
-            waker.wake();
+            waker();
             return true;
         }
         false
@@ -104,11 +101,11 @@ impl SessionWakerState {
             ch.waker.clone()
         };
         if let Some(waker) = waker_opt {
-            waker.wake();
+            waker();
         }
     }
 
-    pub(crate) fn set_waker(&self, next: Option<Arc<dyn UiWaker>>) {
+    pub(crate) fn set_waker(&self, next: Option<WakeCallback>) {
         let wake_now = {
             let mut ch = self.lock_channel();
             ch.waker = next.clone();
@@ -119,7 +116,7 @@ impl SessionWakerState {
             }
         };
         if let Some(waker) = wake_now {
-            waker.wake();
+            waker();
         }
     }
 
@@ -304,7 +301,7 @@ impl ReactiveSession {
         active_session()
     }
 
-    /// Creates a brand-new isolated reactive session with its own `RuntimeId`, arena, and `UiWaker`.
+    /// Creates a brand-new isolated reactive session with its own `RuntimeId`, arena, and `WakeCallback`.
     pub fn new() -> Self {
         let id = RuntimeId(NEXT_RUNTIME_ID.fetch_add(1, Ordering::Relaxed));
         let (slot_idx, tag_bits, initial_gen) =
@@ -353,8 +350,8 @@ impl ReactiveSession {
         }
     }
 
-    /// Installs or clears the OS `UiWaker` for this session.
-    pub fn set_ui_waker(&self, waker: Option<Arc<dyn UiWaker>>) {
+    /// Installs or clears the wake callback for this session.
+    pub fn set_wake_callback(&self, waker: Option<WakeCallback>) {
         self.inner.waker_state.set_waker(waker);
     }
 

@@ -22,11 +22,8 @@
 mod asset_loader;
 mod bridge;
 mod canvas_2d;
-pub mod control_flow;
 mod directive;
 mod events;
-mod fast_path_anim;
-pub mod for_reconcile;
 mod gestures;
 mod hangul_automaton;
 mod image_source;
@@ -65,13 +62,10 @@ pub use directive::{
 pub use events::{
     clear_prevent_default_key, clear_prevent_default_wheel, prevent_default_key,
     prevent_default_wheel, scope_prevent_default_key, scope_prevent_default_wheel,
-    take_prevent_default_key, take_prevent_default_wheel, ButtonKind, ClickBinding, ClickTarget,
-    InputKind, InputTarget, KeydownOutcome, LongPressHandler, LongPressTarget, Mods, PinchHandler,
-    PinchTarget, PointerButton, PointerEvent, PointerHandler, PointerTarget,
-    PreventDefaultKeyGuard, PreventDefaultWheelGuard, SwipeHandler, SwipeTarget, WheelEvent,
-    WheelHandler, WheelTarget,
+    take_prevent_default_key, take_prevent_default_wheel, ButtonKind, InputKind, KeydownOutcome,
+    LongPressHandler, Mods, PinchHandler, PointerButton, PointerEvent, PointerHandler,
+    PreventDefaultKeyGuard, PreventDefaultWheelGuard, SwipeHandler, WheelEvent, WheelHandler,
 };
-pub use fast_path_anim::{nudge_transform, shake_transform};
 pub use gestures::{
     GestureConfig, GesturePhase, LongPressEvent, MultiTouchRecognizer, PinchEvent,
     RecognizedGesture, SwipeDirection, SwipeEvent,
@@ -87,9 +81,6 @@ pub use input_routing::{
     next_spatial_focus, CalibrationPair, FocusState, FocusableCandidate, ImeFocusMode, KeyAction,
     KeyInfo, SpatialNavDirection, TouchCalibrationMatrix, TouchPhaseKind, ViewportInsets,
 };
-pub use krui_signals::{
-    AsyncCommand, AsyncQuery, AsyncStatus, AsyncSubscription, AsyncWatch, ReadSignal, UiWaker,
-};
 pub use krui_style::{FastPathTransform, LayoutRect};
 pub use media::{compute_object_fit_placement, SvgColor, SvgVectorOp, SvgVectorTemplate};
 pub use svg_codec::{decode_svg_template_compact, encode_svg_template_compact};
@@ -103,7 +94,7 @@ pub use svg_primitives::{
 pub use svg_runtime_parse::parse_svg_markup_to_template;
 #[cfg(feature = "svg-runtime")]
 pub use svg_runtime_path::parse_svg_path_data;
-pub use task_spawner::{AbortToken, TaskSpawner, Timestamp};
+pub use task_spawner::{AbortToken, TaskSpawner, Timestamp, UiWaker};
 pub use widget_snapshot::{
     WidgetActionBinding, WidgetHotspot, WidgetRenderConfig, WidgetSizeClass, WidgetSnapshot,
     MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE,

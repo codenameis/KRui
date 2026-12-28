@@ -11,7 +11,7 @@ pub use self::roles_and_cursor::{
 use krui_a11y::SemanticRole;
 use krui_style::{CompiledStyle, LayoutRect, TextStyle};
 use krui_text::ShapedTextLayout;
-pub use krui_ui_types::{ClickBinding, ClickTarget, InputTarget};
+pub use krui_ui_reactive::{ClickBinding, ClickTarget, InputTarget};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
