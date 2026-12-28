@@ -4,14 +4,14 @@ use crate::view_tree::style_bridge::content_box::sync_node_text_context;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_signals::{Effect, Scope};
 use krui_ui_types::{
-    decode_svg_data_uri, is_remote_url, parse_svg_markup_to_template, AssetLoader,
-    SvgVectorTemplate, TaskSpawner, MAX_SVG_ASSET_BYTES,
+    AssetLoader, MAX_SVG_ASSET_BYTES, SvgVectorTemplate, TaskSpawner, decode_svg_data_uri,
+    is_remote_url, parse_svg_markup_to_template,
 };
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 impl ViewTree {
     /// Registers a host-provided [`AssetLoader`] for SVG and media URI loading.
@@ -488,9 +488,10 @@ mod tests {
             );
             tree.set_asset_loader(Arc::new(StubSvgLoader));
             tree.set_node_svg_src(n1, "https://example.test/icon.svg");
-            assert!(tree
-                .node_media_error(n1)
-                .is_some_and(|e| e.contains("TaskSpawner")));
+            assert!(
+                tree.node_media_error(n1)
+                    .is_some_and(|e| e.contains("TaskSpawner"))
+            );
 
             let spawner = Arc::new(RecordingSpawner::default());
             let spawner_trait: Arc<dyn TaskSpawner> = spawner.clone();
@@ -615,13 +616,16 @@ mod tests {
         tree.set_asset_loader(Arc::new(StubSvgLoader));
         tree.set_task_spawner(spawner.clone());
         tree.set_node_svg_src_in_dir(fresh, PathBuf::from("dir_a"), "data:image/png;base64,AAAA");
-        assert!(tree
-            .node_media_error(fresh)
-            .is_some_and(|e| e.contains("data URI")));
-        assert!(spawner
-            .tasks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_empty());
+        assert!(
+            tree.node_media_error(fresh)
+                .is_some_and(|e| e.contains("data URI"))
+        );
+        assert!(
+            spawner
+                .tasks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+        );
     }
 }

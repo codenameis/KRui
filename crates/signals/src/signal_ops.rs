@@ -1,8 +1,8 @@
 //! Low-level `SignalSlot` read guards, in-place `Rc` storage reuse, and dependency subscription recording.
 
-use crate::arena::{empty_any_rc, SignalFlags, SignalSlot, TrackingFrame};
+use crate::arena::{SignalFlags, SignalSlot, TrackingFrame, empty_any_rc};
 use crate::runtime::{
-    flush_pending_subscribers, ReactiveRuntime, ScopeId, SignalId, SubscriberId, RUNTIME,
+    RUNTIME, ReactiveRuntime, ScopeId, SignalId, SubscriberId, flush_pending_subscribers,
 };
 use std::any::Any;
 use std::rc::Rc;
@@ -58,15 +58,18 @@ pub(crate) fn allocate_signal_slot(
         }
     };
     if let Some(prod_id) = producer
-        && rt.is_subscriber_alive(prod_id) {
-            rt.subscribers[prod_id.index as usize].produced_signal = Some(id);
-        }
+        && rt.is_subscriber_alive(prod_id)
+    {
+        rt.subscribers[prod_id.index as usize].produced_signal = Some(id);
+    }
     let scope_id = rt.active_scope_id_mut();
     if scope_id != ScopeId::ROOT
         && let Some(scope_slot) = rt.scopes.get_mut(scope_id.index as usize)
-            && scope_slot.alive && scope_slot.generation == scope_id.generation {
-                scope_slot.owned_signals.push(id);
-            }
+        && scope_slot.alive
+        && scope_slot.generation == scope_id.generation
+    {
+        scope_slot.owned_signals.push(id);
+    }
     id
 }
 
@@ -121,11 +124,12 @@ pub(crate) fn store_value_in_slot<T: 'static>(
     match Rc::downcast::<T>(prev) {
         Ok(mut typed_rc) => {
             if Rc::strong_count(&typed_rc) == 1
-                && let Some(mut_ref) = Rc::get_mut(&mut typed_rc) {
-                    let old_val = std::mem::replace(mut_ref, new_value);
-                    slot.value = typed_rc;
-                    return ReplacedSlotValue::Direct(old_val);
-                }
+                && let Some(mut_ref) = Rc::get_mut(&mut typed_rc)
+            {
+                let old_val = std::mem::replace(mut_ref, new_value);
+                slot.value = typed_rc;
+                return ReplacedSlotValue::Direct(old_val);
+            }
             slot.value = Rc::new(new_value);
             ReplacedSlotValue::Erased(typed_rc)
         }

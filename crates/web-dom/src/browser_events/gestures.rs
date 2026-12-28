@@ -1,8 +1,8 @@
 //! Browser DOM pointer + trackpad gesture bridge backed by shared [`MultiTouchRecognizer`].
 
 use super::dom_listener::{
-    mods_from_mouse, mods_from_pointer, read_local_xy, wheel_delta_scale, ListenerClosure,
-    RegisteredListener,
+    ListenerClosure, RegisteredListener, mods_from_mouse, mods_from_pointer, read_local_xy,
+    wheel_delta_scale,
 };
 use crate::backend::ListenerId;
 use krui_ui_types::{
@@ -11,8 +11,8 @@ use krui_ui_types::{
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 
 type SwipeCb = Rc<dyn Fn(SwipeEvent) -> bool>;
 type PinchCb = Rc<dyn Fn(PinchEvent) -> bool>;
@@ -33,9 +33,10 @@ struct TimerCleanup {
 impl TimerCleanup {
     fn clear_now(&self) {
         if let Some(id) = self.handle.take()
-            && let Some(w) = web_sys::window() {
-                w.clear_timeout_with_handle(id);
-            }
+            && let Some(w) = web_sys::window()
+        {
+            w.clear_timeout_with_handle(id);
+        }
     }
 }
 
@@ -198,9 +199,10 @@ fn build_long_press_timer_closure(
 
 fn clear_pending_timer(th: &Cell<Option<i32>>) {
     if let Some(id) = th.take()
-        && let Some(w) = web_sys::window() {
-            w.clear_timeout_with_handle(id);
-        }
+        && let Some(w) = web_sys::window()
+    {
+        w.clear_timeout_with_handle(id);
+    }
 }
 
 fn build_down_closure(
@@ -241,14 +243,16 @@ fn build_down_closure(
                 && let Ok(hid) = w.set_timeout_with_callback_and_timeout_and_arguments_0(
                     (**hold_cb).as_ref().unchecked_ref(),
                     delay,
-                ) {
-                    th.set(Some(hid));
-                }
+                )
+            {
+                th.set(Some(hid));
+            }
         }
         if let Some(gesture) = g
-            && dispatch_recognized(&node_ref, &cb, gesture) {
-                ev.prevent_default();
-            }
+            && dispatch_recognized(&node_ref, &cb, gesture)
+        {
+            ev.prevent_default();
+        }
     }) as Box<dyn FnMut(web_sys::PointerEvent)>)
 }
 
@@ -310,9 +314,10 @@ fn build_up_closure(
             )
         };
         if let Some(gesture) = g
-            && dispatch_recognized(&node_ref, &cb, gesture) {
-                ev.prevent_default();
-            }
+            && dispatch_recognized(&node_ref, &cb, gesture)
+        {
+            ev.prevent_default();
+        }
     }) as Box<dyn FnMut(web_sys::PointerEvent)>)
 }
 

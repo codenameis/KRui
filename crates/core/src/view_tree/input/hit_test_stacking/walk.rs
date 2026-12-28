@@ -1,16 +1,16 @@
 //! Non-stacking inflow and stacking child hit-test collection and traversal.
 
 use super::geom::compute_sc_in_child_clip;
-use super::{subtree_culled_by_point, HitScEntry, HitScParts, HitStep5};
+use super::{HitScEntry, HitScParts, HitStep5, subtree_culled_by_point};
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::hit_test::{
-    compute_node_hit_geometry, resolve_self_or_occluded_hit, subtree_scroll_and_clip, HitFilter,
-    HitResolveContext, HitTransformState, NodePaintGeom, PointerHit,
+    HitFilter, HitResolveContext, HitTransformState, NodePaintGeom, PointerHit,
+    compute_node_hit_geometry, resolve_self_or_occluded_hit, subtree_scroll_and_clip,
 };
 use crate::view_tree::pointer_vars::is_pseudo_node;
 use crate::view_tree::style_bridge::semantic_visibility::is_node_semantically_hidden;
 use crate::view_tree::style_bridge::stacking_env::{
-    creates_stacking_context, is_flex_or_grid, is_top_layer_node, StackEnv, StackingNodeRole,
+    StackEnv, StackingNodeRole, creates_stacking_context, is_flex_or_grid, is_top_layer_node,
 };
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::{DisplayMode, PositionMode};

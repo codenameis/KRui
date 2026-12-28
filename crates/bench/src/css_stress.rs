@@ -7,7 +7,7 @@ use krui_css_engine::{
     StyleSheetHandle, StyleSheetOrigin,
 };
 use std::time::Instant;
-use stylesheet::{build_stress_stylesheet, StressTheme, CARDS_PER_SECTION};
+use stylesheet::{CARDS_PER_SECTION, StressTheme, build_stress_stylesheet};
 
 /// Configurable workload sizes for pure CSS engine benchmarks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

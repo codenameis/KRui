@@ -4,13 +4,13 @@
 mod backend_select;
 
 use crate::blur_pass::BlurPipelineShared;
-use crate::dual_atlas::{DualGlyphAtlas, DUAL_ATLAS_SIZE};
+use crate::dual_atlas::{DUAL_ATLAS_SIZE, DualGlyphAtlas};
 use crate::image_cache::{ExternalTextureRegistry, ImageGpuCache};
 use crate::wgpu_pipeline::{
-    compile_format_pipelines, create_atlas_bind_group_layout, create_aux_bind_group_layout,
-    create_color_atlas_texture, create_dual_atlas_bind_group, create_dual_atlas_sampler,
-    create_dummy_aux_bind_group, create_frame_uniform_bind_group_layout, create_mask_atlas_texture,
-    AtlasTextureViewSpec, FormatPipelines,
+    AtlasTextureViewSpec, FormatPipelines, compile_format_pipelines,
+    create_atlas_bind_group_layout, create_aux_bind_group_layout, create_color_atlas_texture,
+    create_dual_atlas_bind_group, create_dual_atlas_sampler, create_dummy_aux_bind_group,
+    create_frame_uniform_bind_group_layout, create_mask_atlas_texture,
 };
 use backend_select::{
     candidate_single_backends, request_adapter_device, resolve_adapter_budget,

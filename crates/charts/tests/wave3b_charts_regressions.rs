@@ -3,10 +3,11 @@
 #![forbid(unsafe_code)]
 
 use krui_charts::{
-    compute_chart_layout, AxisId, BandColumns, BandStyle, CandleStyleConfig, ChartController,
-    ChartDataset, ChartOrientation, ChartPaneSpec, ChartSpec, ChartTheme, Domain, EventMarker,
-    LineDash, LineStyle, MarkerShape, MarkerVisibility, OhlcColumns, PaneId, PointMarker,
-    ReferenceLine, SeriesData, SeriesSpec, SeriesStyle, VisibilityMode, XyColumns, YAxisSpec,
+    AxisId, BandColumns, BandStyle, CandleStyleConfig, ChartController, ChartDataset,
+    ChartOrientation, ChartPaneSpec, ChartSpec, ChartTheme, Domain, EventMarker, LineDash,
+    LineStyle, MarkerShape, MarkerVisibility, OhlcColumns, PaneId, PointMarker, ReferenceLine,
+    SeriesData, SeriesSpec, SeriesStyle, VisibilityMode, XyColumns, YAxisSpec,
+    compute_chart_layout,
 };
 use krui_style::Color;
 use krui_ui_types::{CanvasCommand, Size};

@@ -3,7 +3,7 @@
 
 use crate::view_tree::controls::{CheckedCallback, ControlActivationCallbacks, StringValCallback};
 pub(crate) use crate::view_tree::dom::dom_store::components::select_display_label;
-use crate::view_tree::focus_transition::{transition_focus, FocusTransitionCallbacks};
+use crate::view_tree::focus_transition::{FocusTransitionCallbacks, transition_focus};
 use crate::view_tree::style_bridge::content_box::sync_node_text_context;
 use crate::view_tree::style_bridge::semantic_visibility::{
     find_enclosing_form, refresh_control_validity_if_needed, validate_control_node,

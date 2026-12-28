@@ -114,7 +114,9 @@ fn classify_field_type(
             if is_port_ident {
                 return Err(syn::Error::new(
                     span,
-                    format!("port field `{name}` must use a direct or `ui::`/`crate::` path (max 2 segments)"),
+                    format!(
+                        "port field `{name}` must use a direct or `ui::`/`crate::` path (max 2 segments)"
+                    ),
                 ));
             }
             false

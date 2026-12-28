@@ -1,16 +1,16 @@
 mod ellipsis;
 mod glyph_decode;
 
-use self::ellipsis::{maybe_apply_line_ellipsis, LineEllipsisSpec};
+use self::ellipsis::{LineEllipsisSpec, maybe_apply_line_ellipsis};
 pub(crate) use self::glyph_decode::{
-    rasterize_deferred_desc, rasterize_single_cosmic_glyph, CosmicGlyphRange, CosmicGlyphStyle,
+    CosmicGlyphRange, CosmicGlyphStyle, rasterize_deferred_desc, rasterize_single_cosmic_glyph,
 };
-use crate::font_metrics::{compute_w3c_line_box, CachedFaceMeta, LineBoxMetrics, LineEdgeRole};
-use crate::font_stacks::{shape_rich_cosmic_buffer, FontContext, SanitizedRichSpan};
-pub use crate::font_var_raster::{decode_swash_image, DecodedGlyphBitmap};
+use crate::TextLineMetrics;
+use crate::font_metrics::{CachedFaceMeta, LineBoxMetrics, LineEdgeRole, compute_w3c_line_box};
+use crate::font_stacks::{FontContext, SanitizedRichSpan, shape_rich_cosmic_buffer};
+pub use crate::font_var_raster::{DecodedGlyphBitmap, decode_swash_image};
 use crate::font_var_raster::{resolve_active_fvar_settings, varied_glyph_advance_px};
 use crate::line_layout::{LineLayoutConfig, ShapedRunsOutput};
-use crate::TextLineMetrics;
 use krui_style::{FontFamilyStack, FontVariationList};
 
 pub(crate) fn measure_with_cosmic(
@@ -85,13 +85,13 @@ fn compute_run_varied_width(
         let meta = ctx.ensure_face_meta(g.font_id);
         let active = resolve_active_fvar_settings(&meta, g.font_size, w, vars);
         let mut gw = g.w;
-        if !active.is_empty() && !g.level.is_rtl()
+        if !active.is_empty()
+            && !g.level.is_rtl()
             && let Some(font) = ctx.font_system.get_font(g.font_id)
-                && let Some(new_adv) =
-                    varied_glyph_advance_px(&font, g.glyph_id, g.font_size, &active)
-                {
-                    gw = new_adv;
-                }
+            && let Some(new_adv) = varied_glyph_advance_px(&font, g.glyph_id, g.font_size, &active)
+        {
+            gw = new_adv;
+        }
         delta += (gw + letter_spacing_px).max(0.0) - g.w;
     }
     (run.line_w + delta).max(0.0)
@@ -364,8 +364,8 @@ fn finalize_cosmic_runs(
 mod runs;
 pub(crate) use self::runs::detect_has_rtl;
 use self::runs::{
-    is_trailing_nl_needed, merge_run_face_meta, paragraph_base_is_rtl, rasterize_single_cosmic_run,
-    RunSpanMeta,
+    RunSpanMeta, is_trailing_nl_needed, merge_run_face_meta, paragraph_base_is_rtl,
+    rasterize_single_cosmic_run,
 };
 
 pub(crate) fn build_shaped_layout(
@@ -387,7 +387,7 @@ pub(crate) fn build_shaped_layout_with_meta(
     scale: f32,
     deferred: bool,
 ) -> (crate::ShapedTextLayout, CachedFaceMeta, CachedFaceMeta) {
-    use crate::fallback::{populate_fallback_glyphs, FallbackGlyphOpts};
+    use crate::fallback::{FallbackGlyphOpts, populate_fallback_glyphs};
     use crate::font_stacks::is_cjk_or_hangul;
     use std::sync::Arc;
     use unicode_segmentation::UnicodeSegmentation;

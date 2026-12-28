@@ -3,8 +3,8 @@
 
 use krui_host_api::{HostImeCommand, HostInputEvent, HostedApp};
 use krui_ui_types::{
-    next_spatial_focus, FocusableCandidate, Hangul2BulsikAutomaton, ImeEvent, InputKind, NodeId,
-    SpatialNavDirection, TouchCalibrationMatrix, TouchPhaseKind,
+    FocusableCandidate, Hangul2BulsikAutomaton, ImeEvent, InputKind, NodeId, SpatialNavDirection,
+    TouchCalibrationMatrix, TouchPhaseKind, next_spatial_focus,
 };
 
 /// Abstracted Linux `evdev` input events consumed by [`KioskInputRouter`].
@@ -234,24 +234,25 @@ impl KioskInputRouter {
         if is_password {
             self.hangul = Hangul2BulsikAutomaton::new();
         } else if self.hangul_enabled
-            && let Some(step) = self.hangul.backspace() {
-                let (text, cursor_offset) = match step.composing {
-                    Some(comp) => {
-                        let mut buf = [0_u8; 4];
-                        let s = comp.encode_utf8(&mut buf).to_string();
-                        let len = s.len();
-                        (s, Some((len, len)))
-                    }
-                    None => (String::new(), None),
-                };
-                return self.send(
-                    app,
-                    HostInputEvent::Ime(HostImeCommand::Event(ImeEvent::Preedit {
-                        text,
-                        cursor_offset,
-                    })),
-                );
-            }
+            && let Some(step) = self.hangul.backspace()
+        {
+            let (text, cursor_offset) = match step.composing {
+                Some(comp) => {
+                    let mut buf = [0_u8; 4];
+                    let s = comp.encode_utf8(&mut buf).to_string();
+                    let len = s.len();
+                    (s, Some((len, len)))
+                }
+                None => (String::new(), None),
+            };
+            return self.send(
+                app,
+                HostInputEvent::Ime(HostImeCommand::Event(ImeEvent::Preedit {
+                    text,
+                    cursor_offset,
+                })),
+            );
+        }
         self.send(app, HostInputEvent::Backspace)
     }
 

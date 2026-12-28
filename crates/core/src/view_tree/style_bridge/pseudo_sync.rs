@@ -8,13 +8,13 @@ use crate::view_tree::content_box::sync_node_text_context;
 use crate::view_tree::keyframes_driver::sync_node_css_animations;
 use crate::view_tree::layout_modes::sync_container_taffy_children;
 use crate::view_tree::pointer_vars::{
-    backdrop_pseudo_of, is_pseudo_before_node, is_pseudo_node, PseudoKind,
+    PseudoKind, backdrop_pseudo_of, is_pseudo_before_node, is_pseudo_node,
 };
 use crate::view_tree::transitions::commit_node_transitions_from_style;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_css_engine::layout::LayoutNodeId as TaffyNodeId;
 use krui_css_engine::{BoxMeta, CssNodeId, PseudoElementKind};
-use krui_style::{sanitize_untrusted_text, CompiledStyle, DisplayMode, TextStyle};
+use krui_style::{CompiledStyle, DisplayMode, TextStyle, sanitize_untrusted_text};
 use std::rc::Rc;
 
 pub(crate) fn sync_pseudo_elements_for_node(

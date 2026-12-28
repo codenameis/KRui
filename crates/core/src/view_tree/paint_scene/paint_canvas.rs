@@ -3,15 +3,15 @@
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::content_box::content_box_rect;
 use crate::view_tree::controls::{
-    emit_control_indicator_primitives, ControlIndicatorCtx, IndicatorLayer,
+    ControlIndicatorCtx, IndicatorLayer, emit_control_indicator_primitives,
 };
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, LayoutStyle, PaintStyle};
 use krui_ui_types::{
-    compute_object_fit_placement, CanvasCommand, CanvasContext2D, CanvasDraw, CanvasRedrawMode,
-    Size,
+    CanvasCommand, CanvasContext2D, CanvasDraw, CanvasRedrawMode, Size,
+    compute_object_fit_placement,
 };
 use std::sync::Arc;
 

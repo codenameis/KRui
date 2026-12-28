@@ -11,7 +11,7 @@ use krui_host_api::{
 use krui_scene::{
     DynamicSlotBuffer, DynamicSlotOverride, FrameDamageOutput, PaintScene, PaintScenePool,
 };
-use krui_signals::{poll_async_tasks, FrameClock, ReactiveSession};
+use krui_signals::{FrameClock, ReactiveSession, poll_async_tasks};
 use krui_style::{Color, DamageTrackingMode, DynamicSlotId, LayoutRect};
 use krui_ui_reactive::set_ui_waker;
 use krui_ui_types::{ExternalTextureId, Size, Timestamp, UiWaker};
@@ -523,9 +523,9 @@ fn sanitize_slot_override(mut ovr: DynamicSlotOverride) -> DynamicSlotOverride {
         && ![t.a, t.b, t.c, t.d, t.tx, t.ty]
             .iter()
             .all(|v| v.is_finite())
-        {
-            ovr.transform = None;
-        }
+    {
+        ovr.transform = None;
+    }
     if let Some(op) = ovr.opacity {
         ovr.opacity = op.is_finite().then(|| op.clamp(0.0, 1.0));
     }

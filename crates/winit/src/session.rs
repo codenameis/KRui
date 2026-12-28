@@ -136,11 +136,10 @@ pub(crate) fn clamp_display_native_deadline(
         pacing,
         krui_style::FramePacingMode::DisplayNative | krui_style::FramePacingMode::LowLatency
     ) && has_anim
-        && let winit::event_loop::ControlFlow::WaitUntil(t) = flow {
-            return winit::event_loop::ControlFlow::WaitUntil(
-                t.min((last_frame + interval).max(now)),
-            );
-        }
+        && let winit::event_loop::ControlFlow::WaitUntil(t) = flow
+    {
+        return winit::event_loop::ControlFlow::WaitUntil(t.min((last_frame + interval).max(now)));
+    }
     flow
 }
 
@@ -416,12 +415,13 @@ impl<A: HostedApp> EngineSession<A> {
         id: ExternalTextureId,
         view: &wgpu::TextureView,
     ) -> bool {
-        match self.renderer.gpu_context() { Some(ctx) => {
-            ctx.register_external_texture(id, view);
-            true
-        } _ => {
-            false
-        }}
+        match self.renderer.gpu_context() {
+            Some(ctx) => {
+                ctx.register_external_texture(id, view);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Unregisters a previously registered [`ExternalTextureId`] binding.

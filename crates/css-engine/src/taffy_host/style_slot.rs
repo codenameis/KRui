@@ -1,6 +1,6 @@
 //! Lazy cached Taffy style slot stored on [`crate::computed_style::ComputedNodeStyle`].
 
-use super::{style_cache_invariance_override, CacheInvariance, NeutralIdent};
+use super::{CacheInvariance, NeutralIdent, style_cache_invariance_override};
 use crate::layout_to_taffy::layout_style_to_taffy;
 use krui_style::DisplayMode;
 use std::cell::OnceCell;

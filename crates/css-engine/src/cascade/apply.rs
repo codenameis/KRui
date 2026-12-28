@@ -1,19 +1,19 @@
 //! Two-pass declaration application, `var()` substitution, and `content: attr(...)` expansion.
 
+use super::CascadeEnv;
 use super::reset::{is_inherited_property, reset_single_property};
 use super::reverts::{
-    contains_attr_ascii, expand_content_attr, is_krui_bridge_custom_prop, is_pass1_context_prop,
-    MatchedDecl,
+    MatchedDecl, contains_attr_ascii, expand_content_attr, is_krui_bridge_custom_prop,
+    is_pass1_context_prop,
 };
-use super::CascadeEnv;
 use crate::atoms::{AtomId, AtomPool};
 use crate::calc_expr::CalcEvalCtx;
 use crate::color_parse::ColorCtx;
 use crate::computed_style::ComputedNodeStyle;
 use crate::css_split::contains_var_ascii;
 use crate::custom_props::{
-    is_krui_pointer_var, resolve_custom_props, substitute_var_refs, substitute_var_refs_preserving,
-    CustomPropMap,
+    CustomPropMap, is_krui_pointer_var, resolve_custom_props, substitute_var_refs,
+    substitute_var_refs_preserving,
 };
 use crate::prop_layout::apply_layout_prop;
 use crate::prop_paint::apply_paint_prop;

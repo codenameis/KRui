@@ -1,13 +1,13 @@
 //! Per-node paint-frame preparation and self box/content emission helpers for `paint.rs`.
 
 use super::{
-    compute_frame_inherited_text_color, node_has_text_or_input, paint_has_base_box_visuals,
-    NodePaintFrame, NodeScrollState, NodeTextFlags,
+    NodePaintFrame, NodeScrollState, NodeTextFlags, compute_frame_inherited_text_color,
+    node_has_text_or_input, paint_has_base_box_visuals,
 };
-use crate::view_tree::clip_shape::{resolve_node_visibility, ClipState, NodeClipScope};
+use crate::view_tree::clip_shape::{ClipState, NodeClipScope, resolve_node_visibility};
 use crate::view_tree::paint_box_layers::{emit_base_and_shadow_boxes, emit_extra_box_layers};
 use crate::view_tree::paint_canvas::emit_node_indicator_or_canvas_primitives;
-use crate::view_tree::paint_text::{emit_node_text_primitives, NodeTextEmitSpec};
+use crate::view_tree::paint_text::{NodeTextEmitSpec, emit_node_text_primitives};
 use crate::view_tree::style_bridge::stacking_env::StackEnv;
 use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;

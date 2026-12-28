@@ -13,11 +13,7 @@ fn resolve_axis_radius(r: ClipRadius, pos: f32, extent: f32) -> f32 {
         ClipRadius::ClosestSide => pos.abs().min((extent - pos).abs()),
         ClipRadius::FarthestSide => pos.abs().max((extent - pos).abs()),
     };
-    if raw.is_finite() {
-        raw.max(0.0)
-    } else {
-        0.0
-    }
+    if raw.is_finite() { raw.max(0.0) } else { 0.0 }
 }
 
 fn push_ellipse_segments(segs: &mut Vec<PathSegment>, cx: f32, cy: f32, rx: f32, ry: f32) {
@@ -274,9 +270,10 @@ fn flatten_arc_segment(
     if polys.is_empty() {
         polys.push(vec![start_pt]);
     } else if let Some(p) = polys.last_mut()
-        && ((start_pt.0 - cur.0).abs() > 1e-4 || (start_pt.1 - cur.1).abs() > 1e-4) {
-            p.push(start_pt);
-        }
+        && ((start_pt.0 - cur.0).abs() > 1e-4 || (start_pt.1 - cur.1).abs() > 1e-4)
+    {
+        p.push(start_pt);
+    }
     *cur = start_pt;
     if let Some(p) = polys.last_mut() {
         for s in 1..=16 {
@@ -416,9 +413,10 @@ pub(crate) fn point_in_resolved_clip_path(sx: f32, sy: f32, clip: &ResolvedClipP
         }
         if poly.len() >= 3
             && let (Some(&first), Some(&last)) = (poly.first(), poly.last())
-                && first != last {
-                    accumulate_edge_hit((px, py), last, first, &mut crossings, &mut winding);
-                }
+            && first != last
+        {
+            accumulate_edge_hit((px, py), last, first, &mut crossings, &mut winding);
+        }
     }
     match clip.fill_rule {
         ClipFillRule::NonZero => winding != 0,

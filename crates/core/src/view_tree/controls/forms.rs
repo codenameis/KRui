@@ -2,8 +2,8 @@
 
 mod attrs;
 use crate::view_tree::controls::{
-    format_range_value, parse_and_clamp_range_value, select_radio_in_group,
     CHECKABLE_DEFAULT_SIZE_PX, SLIDER_DEFAULT_HEIGHT_PX, SLIDER_DEFAULT_MIN_WIDTH_PX,
+    format_range_value, parse_and_clamp_range_value, select_radio_in_group,
 };
 use crate::view_tree::style_bridge::content_box::sync_node_text_context;
 use crate::view_tree::{

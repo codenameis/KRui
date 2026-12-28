@@ -312,12 +312,11 @@ fn hit_test_heatmap_2d(
         if let (Some(SeriesData::Heatmap(grid)), Some(ax)) = (
             dataset.get(s.id),
             pane.axes.iter().find(|a| a.id == s.y_axis),
-        )
-            && let Some(hm) =
-                sample_heatmap_2d_hit(grid, s.id, (layout, pane, ax), (cursor_px, target_x))
-            {
-                return Some(hm);
-            }
+        ) && let Some(hm) =
+            sample_heatmap_2d_hit(grid, s.id, (layout, pane, ax), (cursor_px, target_x))
+        {
+            return Some(hm);
+        }
     }
     None
 }

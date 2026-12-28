@@ -6,7 +6,7 @@ use crate::view_tree::node::is_node_text_selectable;
 use crate::view_tree::{HoveredCursorKind, NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_signals::Effect;
-use krui_style::{sanitize_untrusted_text, DisplayMode, PositionMode, StyledTextSpan};
+use krui_style::{DisplayMode, PositionMode, StyledTextSpan, sanitize_untrusted_text};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -203,9 +203,10 @@ pub(crate) fn sync_after_dom_detach(
         sync_root_and_fixed_taffy(inner);
     }
     if let Some(pid) = parent
-        && has_contents_ancestor(inner, pid) {
-            sync_container_taffy_children(inner, Some(pid));
-        }
+        && has_contents_ancestor(inner, pid)
+    {
+        sync_container_taffy_children(inner, Some(pid));
+    }
 }
 
 pub(crate) fn sync_flow_children_effective_layout(inner: &mut ViewTreeInner, container_id: NodeId) {
@@ -331,10 +332,10 @@ impl ViewTree {
         let inner = self.inner.borrow();
         if let Some(cap_id) = inner.interaction.pointer_capture()
             && let Some(node) = inner.node(cap_id).filter(|n| !n.is_disabled())
-                && let Some(explicit) = HoveredCursorKind::from_css_cursor(node.style.paint.cursor)
-                {
-                    return explicit;
-                }
+            && let Some(explicit) = HoveredCursorKind::from_css_cursor(node.style.paint.cursor)
+        {
+            return explicit;
+        }
         if inner
             .interaction
             .select_popup()

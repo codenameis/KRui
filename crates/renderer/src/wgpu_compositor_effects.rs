@@ -1,23 +1,23 @@
 //! Wave 4 `wgpu` helpers: multi-stop/conic gradient LUT binding, stencil clip masks, and 3D perspective layers.
 
-use crate::blur_pass::{plan_dual_kawase_steps, DualKawasePlanRequest};
+use crate::blur_pass::{DualKawasePlanRequest, plan_dual_kawase_steps};
 use crate::damage_expand::dual_kawase_blur_pad_px;
 use crate::gpu_context::GpuContext;
 use crate::gradient_lut_cache::GradientLutCache;
 use crate::lean_instance::{LeanEncodeResult, LeanQuadInstance};
 use crate::sdf_instance::{
-    encode_clip_geom, BoxInstanceSpec, SdfQuadInstance, SurfaceFrameTransform, KIND_SAMPLE_AUX_TEX,
+    BoxInstanceSpec, KIND_SAMPLE_AUX_TEX, SdfQuadInstance, SurfaceFrameTransform, encode_clip_geom,
 };
 use crate::tessellate_aa::AA_TOLERANCE_PHYS_PX;
-use crate::tessellate_vertex::{build_custom_lyon_path, to_ndc, GpuVertex};
+use crate::tessellate_vertex::{GpuVertex, build_custom_lyon_path, to_ndc};
 use crate::wgpu_frame_resources::{
-    clamp_scissor, ActiveLayer, AuxBinding, EncoderSegment, LayerSlotKind, RecordCounters,
-    RecordEnv, SegmentOp, WgpuFrameResources,
+    ActiveLayer, AuxBinding, EncoderSegment, LayerSlotKind, RecordCounters, RecordEnv, SegmentOp,
+    WgpuFrameResources, clamp_scissor,
 };
 use crate::wgpu_pipeline::FormatPipelines;
 use krui_scene::ResolvedClipPath;
 use krui_style::LayoutRect;
-use krui_style::{compute_projective_quad, Affine2, ClipFillRule, Color, CssFilterEffect, Mat4};
+use krui_style::{Affine2, ClipFillRule, Color, CssFilterEffect, Mat4, compute_projective_quad};
 use lyon_tessellation::{
     BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, VertexBuffers,
 };

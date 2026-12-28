@@ -2,8 +2,8 @@
 #![forbid(unsafe_code)]
 
 use krui_css_engine::{
-    run_taffy_layout, CssDomMutation, CssEngine, CssNodeId, DeviceConfig, DomElementState,
-    ElementAttr, PointerKind, PseudoElementKind, StyleDamage, StyleSheetOrigin, TaffyLayoutHost,
+    CssDomMutation, CssEngine, CssNodeId, DeviceConfig, DomElementState, ElementAttr, PointerKind,
+    PseudoElementKind, StyleDamage, StyleSheetOrigin, TaffyLayoutHost, run_taffy_layout,
 };
 use krui_style::ColorScheme;
 use std::collections::HashMap;

@@ -165,11 +165,7 @@ fn emit_xy_bar_series(
         let bar_color = linked_ohlc.map_or(color, |(ohlc, bull, bear)| {
             match (ohlc.open().get(i), ohlc.close().get(i)) {
                 (Some(&open), Some(&close)) if open.is_finite() && close.is_finite() => {
-                    if close >= open {
-                        bull
-                    } else {
-                        bear
-                    }
+                    if close >= open { bull } else { bear }
                 }
                 _ => color,
             }
@@ -287,7 +283,7 @@ fn compute_slot_width(
 mod tests {
     use super::*;
     use crate::ids::{AxisId, SeriesId, VisibilityMode};
-    use crate::pane::{compute_chart_layout_for_viewport, ChartPaneSpec, YAxisSpec};
+    use crate::pane::{ChartPaneSpec, YAxisSpec, compute_chart_layout_for_viewport};
     use crate::viewport::ViewportState;
     use krui_ui_types::{CanvasCommand, Size};
 

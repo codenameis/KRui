@@ -3,8 +3,8 @@
 //! so OS clipboard stalls never freeze the UI event loop.
 
 use krui_style::sanitize_untrusted_text;
-use std::sync::mpsc::{self, SyncSender};
 use std::sync::Mutex;
+use std::sync::mpsc::{self, SyncSender};
 use std::time::Duration;
 
 const CLIPBOARD_QUEUE_CAPACITY: usize = 16;
@@ -259,20 +259,21 @@ pub fn get_clipboard_text() -> String {
     };
     let (reply_tx, reply_rx) = mpsc::sync_channel(1);
     if send_clipboard_req_with_respawn(ClipboardReq::Get(reply_tx)).is_ok()
-        && let Ok(Some(os_text)) = reply_rx.recv_timeout(CLIPBOARD_READ_TIMEOUT) {
-            let mut st = lock_clipboard_state();
-            if st.seq != seq_before {
-                return st.internal_text.clone();
-            }
-            let (use_val, clear_desync) = resolve_os_clipboard_read(&mut st.failed_os, &os_text);
-            if clear_desync {
-                st.desynced = false;
-            }
-            if use_val {
-                return sanitize_untrusted_text(&os_text);
-            }
+        && let Ok(Some(os_text)) = reply_rx.recv_timeout(CLIPBOARD_READ_TIMEOUT)
+    {
+        let mut st = lock_clipboard_state();
+        if st.seq != seq_before {
             return st.internal_text.clone();
         }
+        let (use_val, clear_desync) = resolve_os_clipboard_read(&mut st.failed_os, &os_text);
+        if clear_desync {
+            st.desynced = false;
+        }
+        if use_val {
+            return sanitize_untrusted_text(&os_text);
+        }
+        return st.internal_text.clone();
+    }
     lock_clipboard_state().internal_text.clone()
 }
 

@@ -1,6 +1,6 @@
 //! Typed navigation history stack metadata and `Copy` [`Navigator<R>`] handle.
 
-use krui_signals::{try_use_service, Signal};
+use krui_signals::{Signal, try_use_service};
 
 /// One route instance in a Keep-Alive navigation stack paired with a unique monotonic `entry_id`.
 #[derive(Clone, Debug, PartialEq, Eq)]

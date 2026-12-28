@@ -2,8 +2,8 @@
 
 use super::super::state::ReactiveRuntime;
 use crate::arena::{
-    RuntimeId, ScopeId, ScopedAsyncPoller, ScopedDtCallback, SubscriberId, LOCAL_GEN_MASK,
-    SESSION_TAG_SHIFT,
+    LOCAL_GEN_MASK, RuntimeId, SESSION_TAG_SHIFT, ScopeId, ScopedAsyncPoller, ScopedDtCallback,
+    SubscriberId,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -109,11 +109,7 @@ impl SessionWakerState {
         let wake_now = {
             let mut ch = self.lock_channel();
             ch.waker = next.clone();
-            if ch.ui_tasks.is_empty() {
-                None
-            } else {
-                next
-            }
+            if ch.ui_tasks.is_empty() { None } else { next }
         };
         if let Some(waker) = wake_now {
             waker();
@@ -262,14 +258,15 @@ impl Drop for ReactiveSessionInner {
             .try_with(|table| {
                 if let Ok(mut tbl) = table.try_borrow_mut() {
                     if let Some(slot_idx) = self.tag_slot_index
-                        && let Some(slot) = tbl.slots.get_mut(slot_idx) {
-                            let next_min = if in_fallback {
-                                LOCAL_GEN_MASK
-                            } else {
-                                max_local.saturating_add(1).min(LOCAL_GEN_MASK)
-                            };
-                            slot.min_local_gen = slot.min_local_gen.max(next_min);
-                        }
+                        && let Some(slot) = tbl.slots.get_mut(slot_idx)
+                    {
+                        let next_min = if in_fallback {
+                            LOCAL_GEN_MASK
+                        } else {
+                            max_local.saturating_add(1).min(LOCAL_GEN_MASK)
+                        };
+                        slot.min_local_gen = slot.min_local_gen.max(next_min);
+                    }
                     tbl.release_fallback_runtime(self.id);
                 }
             })

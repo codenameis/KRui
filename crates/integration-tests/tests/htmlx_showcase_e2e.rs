@@ -9,8 +9,9 @@ mod support_e2e {
 
 use krui_native::TestHarness;
 use std::sync::{
+    Arc, Mutex,
     atomic::{AtomicU64, Ordering},
-    mpsc, Arc, Mutex,
+    mpsc,
 };
 use std::time::Duration;
 use support_e2e::main_page::{ControlItem, ItemService, MainPage};
@@ -120,10 +121,12 @@ fn verify_first_job_and_chip_click(
     let (tx1, _drop1) = svc.enqueue();
     harness.click_node(req_btn);
     assert!(harness.node_is_disabled(req_btn));
-    assert!(harness
-        .node_text(console)
-        .unwrap_or_default()
-        .contains("가져오는 중"));
+    assert!(
+        harness
+            .node_text(console)
+            .unwrap_or_default()
+            .contains("가져오는 중")
+    );
 
     tx1.send(Ok(ControlItem {
         id: 1,
@@ -142,10 +145,12 @@ fn verify_first_job_and_chip_click(
 
     harness.click_node(titles[0]);
     let chips = harness.find_nodes_by_class("chip");
-    assert!(harness
-        .node_classes(chips[0])
-        .iter()
-        .any(|c| c == "is-visited"));
+    assert!(
+        harness
+            .node_classes(chips[0])
+            .iter()
+            .any(|c| c == "is-visited")
+    );
     let badges = harness.find_nodes_by_class("chip-badge");
     assert_eq!(badges.len(), 1);
     assert_eq!(harness.node_text(badges[0]).as_deref(), Some("1회 클릭"));

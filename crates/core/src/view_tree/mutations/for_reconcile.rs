@@ -1,13 +1,13 @@
 //! Keyed `<for>` + `<empty>` reconciliation with zero-clone slice fast-paths for `ViewTree`.
 
 use crate::view_tree::control_flow::{
-    set_anchor_owned_scopes, BranchMountFn, ViewTreeReconcileHost,
+    BranchMountFn, ViewTreeReconcileHost, set_anchor_owned_scopes,
 };
 use crate::view_tree::{NodeId, ViewTree};
-use krui_signals::{untracked, Effect, Scope, Signal};
+use krui_signals::{Effect, Scope, Signal, untracked};
 use krui_ui_reactive::for_reconcile::{
-    apply_sliced_for_plan, plan_sliced_for_update, reconcile_for_list, AnchorTarget, ForListState,
-    ForMounters, ForReconcileHost, SlicedForPlan,
+    AnchorTarget, ForListState, ForMounters, ForReconcileHost, SlicedForPlan,
+    apply_sliced_for_plan, plan_sliced_for_update, reconcile_for_list,
 };
 use std::cell::RefCell;
 use std::hash::Hash;

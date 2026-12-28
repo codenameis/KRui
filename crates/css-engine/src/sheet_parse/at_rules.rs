@@ -3,7 +3,7 @@
 
 use super::decls::parse_raw_decl;
 use crate::atoms::AtomPool;
-use crate::media_query::{eval_supports_condition, ContainerQuery, MediaQueryList};
+use crate::media_query::{ContainerQuery, MediaQueryList, eval_supports_condition};
 use crate::rule_index::{
     PropertyDef, RawDeclaration, RawFontFaceRule, RawKeyframeStop, RawKeyframesRule,
 };
@@ -268,13 +268,14 @@ fn merge_equal_keyframe_stops(stops: Vec<RawKeyframeStop>) -> Vec<RawKeyframeSto
     let mut merged: Vec<RawKeyframeStop> = Vec::with_capacity(stops.len());
     for mut stop in stops {
         if let Some(prev) = merged.last_mut()
-            && (prev.offset - stop.offset).abs() < 1e-5 {
-                prev.decls.append(&mut stop.decls);
-                if stop.easing_raw.is_some() {
-                    prev.easing_raw = stop.easing_raw;
-                }
-                continue;
+            && (prev.offset - stop.offset).abs() < 1e-5
+        {
+            prev.decls.append(&mut stop.decls);
+            if stop.easing_raw.is_some() {
+                prev.easing_raw = stop.easing_raw;
             }
+            continue;
+        }
         merged.push(stop);
     }
     merged
@@ -291,9 +292,11 @@ fn parse_keyframe_offsets(raw: &str) -> Vec<f32> {
             out.push(1.0);
         } else if let Some(num_s) = p.strip_suffix('%')
             && let Ok(pct) = num_s.trim().parse::<f32>()
-                && pct.is_finite() && (0.0..=100.0).contains(&pct) {
-                    out.push(pct * 0.01);
-                }
+            && pct.is_finite()
+            && (0.0..=100.0).contains(&pct)
+        {
+            out.push(pct * 0.01);
+        }
     }
     out
 }

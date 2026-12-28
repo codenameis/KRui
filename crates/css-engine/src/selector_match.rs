@@ -6,10 +6,10 @@ mod pseudos;
 
 pub(crate) use cache::MatchCache;
 
+use crate::PseudoElementKind;
 use crate::atoms::AtomPool;
 use crate::dom::DomArena;
 use crate::selector_parse::{Combinator, ComplexSelector, CompoundSelector, SelectorList};
-use crate::PseudoElementKind;
 use dom_ops::{element_parent, prev_element_sibling};
 use pseudos::{matches_attr, matches_pseudo};
 
@@ -78,13 +78,15 @@ fn bloom_allows_ancestors(
         }
         let comp = &selector.components[idx];
         if let Some(tag) = comp.tag
-            && (anc_bloom & atoms.bloom_mask(tag)) != atoms.bloom_mask(tag) {
-                return false;
-            }
+            && (anc_bloom & atoms.bloom_mask(tag)) != atoms.bloom_mask(tag)
+        {
+            return false;
+        }
         if let Some(id) = comp.id
-            && (anc_bloom & atoms.bloom_mask(id)) != atoms.bloom_mask(id) {
-                return false;
-            }
+            && (anc_bloom & atoms.bloom_mask(id)) != atoms.bloom_mask(id)
+        {
+            return false;
+        }
         for &cls in &comp.classes {
             if (anc_bloom & atoms.bloom_mask(cls)) != atoms.bloom_mask(cls) {
                 return false;
@@ -205,9 +207,10 @@ fn compute_scope_proximity(
                 break;
             }
             if let Some(ref limit) = frame.limit
-                && matches_selector_list_cached(dom, atoms, idx, limit, cache) {
-                    return None;
-                }
+                && matches_selector_list_cached(dom, atoms, idx, limit, cache)
+            {
+                return None;
+            }
             cur = element_parent(dom, idx);
             hops = hops.saturating_add(1);
         }
@@ -230,13 +233,15 @@ pub(crate) fn matches_compound(
         return false;
     }
     if let Some(tag) = comp.tag
-        && slot.tag != tag {
-            return false;
-        }
+        && slot.tag != tag
+    {
+        return false;
+    }
     if let Some(id) = comp.id
-        && slot.id_attr() != Some(id) {
-            return false;
-        }
+        && slot.id_attr() != Some(id)
+    {
+        return false;
+    }
     if !comp.classes.is_empty() {
         let slot_cls = dom.slot_classes(node_idx);
         for &cls in &comp.classes {

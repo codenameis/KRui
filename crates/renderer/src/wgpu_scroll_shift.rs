@@ -49,10 +49,9 @@ impl ShiftScratch {
             .as_ref()
             .map_or(req_h, |((_, ch), _, _)| (*ch).max(req_h))
             .min(max_dim);
-        if needs_new
-            && let Some((_, _, old_tex)) = self.tex.take() {
-                old_tex.destroy();
-            }
+        if needs_new && let Some((_, _, old_tex)) = self.tex.take() {
+            old_tex.destroy();
+        }
         Some(
             &self
                 .tex

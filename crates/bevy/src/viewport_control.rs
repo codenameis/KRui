@@ -116,17 +116,18 @@ impl BevyViewportControl {
         ecs: &mut impl EcsSyncBridge,
     ) -> (usize, bool) {
         if let Some(rect) = app.node_layout(viewport_node)
-            && let Some(res) = self.viewport.sync_layout(rect, scale_factor, now) {
-                app.mount_external_texture(
-                    viewport_node,
-                    self.viewport.texture_id(),
-                    res.logical_size.0,
-                    res.logical_size.1,
-                );
-                if let Some(ms) = res.deferred_redraw_ms {
-                    app.schedule_deferred_redraw(ms);
-                }
+            && let Some(res) = self.viewport.sync_layout(rect, scale_factor, now)
+        {
+            app.mount_external_texture(
+                viewport_node,
+                self.viewport.texture_id(),
+                res.logical_size.0,
+                res.logical_size.1,
+            );
+            if let Some(ms) = res.deferred_redraw_ms {
+                app.schedule_deferred_redraw(ms);
             }
+        }
         let applied = self.inspector.flush_to_ecs(ecs);
         let pulled = self.inspector.pull_from_ecs(ecs);
         (applied, pulled)

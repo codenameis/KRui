@@ -101,9 +101,11 @@ pub(super) fn emit_expr_display_ref(
     match expr {
         Expr::Path(parts) => {
             if let Some(first) = parts.first()
-                && spec.is_job_field(first) && parts.len() == 1 {
-                    return inner;
-                }
+                && spec.is_job_field(first)
+                && parts.len() == 1
+            {
+                return inner;
+            }
             quote! { &(#inner) }
         }
         _ => inner,

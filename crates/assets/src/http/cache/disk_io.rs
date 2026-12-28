@@ -1,6 +1,6 @@
 //! Secure disk cache file opening, atomic writes, and directory permission checks.
 
-use super::{random_hex_suffix, MAX_CREATE_ATTEMPTS};
+use super::{MAX_CREATE_ATTEMPTS, random_hex_suffix};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
@@ -307,12 +307,13 @@ fn cleanup_tmp_with_err(op: &str, target: &Path, tmp_path: &Path, err: std::io::
         target.display()
     );
     if let Err(rm_err) = std::fs::remove_file(tmp_path)
-        && rm_err.kind() != std::io::ErrorKind::NotFound {
-            msg.push_str(&format!(
-                "; failed removing temp `{}`: {rm_err}",
-                tmp_path.display()
-            ));
-        }
+        && rm_err.kind() != std::io::ErrorKind::NotFound
+    {
+        msg.push_str(&format!(
+            "; failed removing temp `{}`: {rm_err}",
+            tmp_path.display()
+        ));
+    }
     msg
 }
 

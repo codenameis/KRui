@@ -37,9 +37,11 @@ fn collect_keyframes_in_block(css: &str, names: &mut BTreeSet<String>) {
         let is_group = is_grouping_at_rule(at);
         if is_kf {
             if let Some(name) = read_keyframes_name(&mut parser)
-                && !name.is_empty() && !name.eq_ignore_ascii_case("none") {
-                    names.insert(name);
-                }
+                && !name.is_empty()
+                && !name.eq_ignore_ascii_case("none")
+            {
+                names.insert(name);
+            }
             skip_until_block_or_semi(&mut parser);
         } else if is_group {
             if let Some(body) = take_next_block_body(&mut parser) {

@@ -95,7 +95,7 @@ use std::sync::Arc;
 pub use canvas_cache::{CanvasMeshCache, CanvasTessellateSpec};
 #[cfg(feature = "gpu")]
 pub use dual_atlas::{
-    AtlasPackError, DualGlyphAtlas, GlyphSlot, COLOR_ATLAS_LAYERS, DUAL_ATLAS_SIZE,
+    AtlasPackError, COLOR_ATLAS_LAYERS, DUAL_ATLAS_SIZE, DualGlyphAtlas, GlyphSlot,
     MASK_ATLAS_LAYERS,
 };
 #[cfg(feature = "gpu")]
@@ -105,16 +105,16 @@ pub use external_viewport::{
 #[cfg(feature = "gpu")]
 pub use gpu_context::GpuContext;
 #[cfg(feature = "gpu")]
-pub use presenter::{select_present_mode, SurfacePresenterConfig, WindowSurfacePresenter};
+pub use presenter::{SurfacePresenterConfig, WindowSurfacePresenter, select_present_mode};
 #[cfg(feature = "gpu")]
 pub use sdf_instance::SdfQuadInstance;
 #[cfg(feature = "gpu")]
 pub use tessellate::{
-    tessellate_scene_for_surface, tessellate_scene_for_surface_batched,
+    GpuDrawBatch, GpuVertex, tessellate_scene_for_surface, tessellate_scene_for_surface_batched,
     tessellate_scene_for_surface_with_scale_batched, tessellate_scene_to_mesh,
-    tessellate_scene_with_atlas, GpuDrawBatch, GpuVertex,
+    tessellate_scene_with_atlas,
 };
-pub use tiny_skia_backend::{convert_rgba8_to_rgb565_le_dithered, TinySkiaRenderer};
+pub use tiny_skia_backend::{TinySkiaRenderer, convert_rgba8_to_rgb565_le_dithered};
 #[cfg(feature = "gpu")]
 pub use wgpu_backend::WgpuRenderer;
 

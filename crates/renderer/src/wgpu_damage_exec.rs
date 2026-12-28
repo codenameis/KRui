@@ -4,12 +4,12 @@ use crate::gpu_context::GpuContext;
 use crate::lean_instance::{LeanEncodeResult, LeanQuadInstance};
 use crate::sdf_instance::{BoxInstanceSpec, SdfQuadInstance, SurfaceFrameTransform};
 use crate::wgpu_compositor_exec::{
-    encode_segment_ops_into_encoder, prepare_segment_for_encoder, SubmitTarget,
+    SubmitTarget, encode_segment_ops_into_encoder, prepare_segment_for_encoder,
 };
 use crate::wgpu_damage::filter_primitives_for_damage_indexed;
 use crate::wgpu_frame_resources::{
-    idle_layer_pool_cap, make_record_env, AuxBinding, EncoderSegment, RecordCounters, RootLoadOp,
-    WgpuFrameResources, MAX_LAYER_POOL_DEPTH,
+    AuxBinding, EncoderSegment, MAX_LAYER_POOL_DEPTH, RecordCounters, RootLoadOp,
+    WgpuFrameResources, idle_layer_pool_cap, make_record_env,
 };
 use krui_scene::{
     ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint,

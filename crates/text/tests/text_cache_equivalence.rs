@@ -5,7 +5,7 @@
 use krui_style::{
     LineHeight, OverflowWrapMode, TextAlign, TextStyle, WhiteSpaceMode, WordBreakMode,
 };
-use krui_text::{compute_ime_visuals, TextEngine, DEFAULT_TEXT_CACHE_CAPACITY};
+use krui_text::{DEFAULT_TEXT_CACHE_CAPACITY, TextEngine, compute_ime_visuals};
 
 fn base_style(align: TextAlign) -> TextStyle {
     TextStyle {

@@ -1,6 +1,6 @@
 //! Gradient color-stop interpolation resampling and top-level token splitters.
 
-use crate::color_parse::{mix_colors, HueMethod, MixSpace, MixWeights};
+use crate::color_parse::{HueMethod, MixSpace, MixWeights, mix_colors};
 use krui_style::GradientStop;
 
 pub(super) fn resample_interpolated_stops(

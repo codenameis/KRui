@@ -1,13 +1,13 @@
 //! Touch end/cancel lifecycle, gesture bubbling, and inertial fling scheduling.
 
 use super::{
-    ActiveFling, FlingState, FLING_DECAY_PER_SEC, MAX_FLING_DT_SECONDS, MIN_FLING_SPEED_PX_PER_SEC,
+    ActiveFling, FLING_DECAY_PER_SEC, FlingState, MAX_FLING_DT_SECONDS, MIN_FLING_SPEED_PX_PER_SEC,
     STOP_FLING_SPEED_PX_PER_SEC,
 };
+use crate::view_tree::ViewTree;
 use crate::view_tree::dom::dom_store::EventListeners;
 use crate::view_tree::pointer_events::compute_node_local_coords;
-use crate::view_tree::ViewTree;
-use krui_signals::{batch, FrameClock, Scope};
+use krui_signals::{FrameClock, Scope, batch};
 use krui_ui_types::{LongPressEvent, Mods, PinchEvent, RecognizedGesture, SwipeEvent};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -110,16 +110,18 @@ fn dispatch_bubble_gesture<E: Copy>(
         let mut out = Vec::new();
         let mut cur = crate::view_tree::hit_test::hit_test_any_node(&inner, x, y);
         if let (Some(_), Some(start)) = (modal, cur)
-            && !crate::view_tree::semantics::is_node_within_active_modal(&inner, start) {
-                return false;
-            }
+            && !crate::view_tree::semantics::is_node_within_active_modal(&inner, start)
+        {
+            return false;
+        }
         while let Some(nid) = cur {
             let Some(node) = inner.node(nid) else { break };
             if !node.is_disabled()
-                && let Some(cb) = inner.listeners(nid).and_then(extract) {
-                    let (lx, ly) = compute_node_local_coords(&inner, nid, x, y);
-                    out.push((cb, lx, ly));
-                }
+                && let Some(cb) = inner.listeners(nid).and_then(extract)
+            {
+                let (lx, ly) = compute_node_local_coords(&inner, nid, x, y);
+                out.push((cb, lx, ly));
+            }
             if modal == Some(nid) {
                 break;
             }

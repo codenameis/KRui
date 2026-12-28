@@ -9,7 +9,7 @@ use crate::dom::DomArena;
 use crate::media_query::MediaDeps;
 use crate::selector_match::ScopeFrame;
 use crate::selector_parse::{
-    collect_selector_deps, collect_selector_deps_as_ancestor, SelectorDeps,
+    SelectorDeps, collect_selector_deps, collect_selector_deps_as_ancestor,
 };
 use crate::{DeviceConfig, PseudoElementKind, StyleSheetOrigin};
 use smallvec::SmallVec;
@@ -102,9 +102,10 @@ impl RuleBucketSet {
             push_bucket(tag_rules, out);
         }
         if let Some(id_atom) = slot.id_attr()
-            && let Some(id_rules) = self.id_buckets.get(&id_atom) {
-                push_bucket(id_rules, out);
-            }
+            && let Some(id_rules) = self.id_buckets.get(&id_atom)
+        {
+            push_bucket(id_rules, out);
+        }
         for cls in dom.slot_classes(node_idx) {
             if let Some(cls_rules) = self.class_buckets.get(cls) {
                 push_bucket(cls_rules, out);

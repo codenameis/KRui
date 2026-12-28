@@ -3,8 +3,8 @@
 use crate::font_stacks::is_cjk_or_hangul;
 use crate::line_layout::ShapedRunsOutput;
 use crate::{
-    build_hollow_notdef_mask, record_notdef_glyph_warning, RasterizedGlyph, TextLineMetrics,
-    FALLBACK_CJK_ADVANCE_MULTIPLIER, FALLBACK_LATIN_ADVANCE_RATIO,
+    FALLBACK_CJK_ADVANCE_MULTIPLIER, FALLBACK_LATIN_ADVANCE_RATIO, RasterizedGlyph,
+    TextLineMetrics, build_hollow_notdef_mask, record_notdef_glyph_warning,
 };
 use krui_style::{Color, FontFamilyStack};
 

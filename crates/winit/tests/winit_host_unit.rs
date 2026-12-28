@@ -3,9 +3,9 @@
 #![cfg(test)]
 #![forbid(unsafe_code)]
 
-use krui_core::{caret_rect, key_name_for_keydown, route_key, ViewFragment, ViewTree};
+use krui_core::{ViewFragment, ViewTree, caret_rect, key_name_for_keydown, route_key};
 use krui_scene::RenderBackendPreference;
-use krui_signals::{spawn_tokio_task, FrameClock, Signal};
+use krui_signals::{FrameClock, Signal, spawn_tokio_task};
 use krui_style::{
     CompiledStyle, Dimension, DisplayMode, FlexDirection, LayoutRect, OverflowMode, PaintStyle,
     TextAlign, TextStyle,
@@ -15,10 +15,10 @@ use krui_ui_types::{
     ViewportInsets,
 };
 use krui_winit::{
-    compute_window_idle_control_flow, key_info_from_logical_key, sync_ime_host_with_sink,
-    AnimationActivity, InputFocusState, MultiWindowApp, RecordedImeOp, RecordedImeSink,
-    WindowFocusState, WindowIdleInput, WindowSpec, WinitImeStateCache, CARET_BLINK_IDLE_TIMEOUT,
-    FRAME_PACE_120HZ,
+    AnimationActivity, CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ, InputFocusState, MultiWindowApp,
+    RecordedImeOp, RecordedImeSink, WindowFocusState, WindowIdleInput, WindowSpec,
+    WinitImeStateCache, compute_window_idle_control_flow, key_info_from_logical_key,
+    sync_ime_host_with_sink,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -206,10 +206,12 @@ fn password_input_suppresses_ime_and_desktop_cursor_area() {
     let ime_out = app.take_platform_output().ime;
     sync_ime_host_with_sink(&mut sink, &ime_out, &mut cache);
     assert!(sink.ops.contains(&RecordedImeOp::SetAllowed(false)));
-    assert!(!sink
-        .ops
-        .iter()
-        .any(|op| matches!(op, RecordedImeOp::SetCursorArea(_))));
+    assert!(
+        !sink
+            .ops
+            .iter()
+            .any(|op| matches!(op, RecordedImeOp::SetCursorArea(_)))
+    );
     assert!(A11yId::from(pw).0 > 0);
 }
 
@@ -634,7 +636,7 @@ fn ime_cursor_area_cache_skips_subpixel_jitter_and_a11y_gates_preedit() {
 fn round14_headless_hooks_enter_isolated_reactive_session() {
     use krui_core::CoreApp;
     use krui_signals::{ReactiveSession, Signal};
-    use krui_winit::{run_headless_session, EngineSession, WindowEventHooks};
+    use krui_winit::{EngineSession, WindowEventHooks, run_headless_session};
 
     struct FlushHook(Signal<i32>);
     impl WindowEventHooks<CoreApp> for FlushHook {

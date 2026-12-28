@@ -1,7 +1,7 @@
 //! Control-flow (`<template if>` / `<template else>` / `<template each>`) code generation.
 
 mod each_gen;
-pub(super) use each_gen::{emit_each_node, EachSpec};
+pub(super) use each_gen::{EachSpec, emit_each_node};
 
 use super::emit_ctx::{CodegenCtx, EmitListFn, EmitScope, GeneratedBlock};
 use super::expr_gen::{collect_child_tags, emit_expr};

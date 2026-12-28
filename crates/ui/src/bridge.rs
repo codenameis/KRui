@@ -3,8 +3,8 @@
 use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Stable unique identifier assigned to each mounted component instance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

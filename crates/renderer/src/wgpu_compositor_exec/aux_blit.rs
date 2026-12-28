@@ -1,12 +1,12 @@
 //! Atlas/geometry buffer upload and per-op segment command encoding helpers.
 
-use super::pass_encode::{encode_draw_pass, premul_clear_color, resolve_aux_bg, DrawPassCtx};
+use super::pass_encode::{DrawPassCtx, encode_draw_pass, premul_clear_color, resolve_aux_bg};
 use crate::gpu_context::GpuContext;
 use crate::lean_instance::FrameUniform;
 use crate::wgpu_blur_exec::encode_blur_step;
 use crate::wgpu_frame_resources::{AuxBinding, SegmentOp, WgpuFrameResources};
 use crate::wgpu_pipeline::{
-    create_canvas_buffers, create_lean_buffer, create_sdf_buffer, FormatPipelines,
+    FormatPipelines, create_canvas_buffers, create_lean_buffer, create_sdf_buffer,
 };
 use std::sync::Arc;
 

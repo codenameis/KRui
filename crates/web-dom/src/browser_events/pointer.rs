@@ -1,13 +1,13 @@
 //! Browser pointer event listener attachment, delta tracking, and double-tap detection.
 
-use super::dom_listener::{mods_from_pointer, read_local_xy, ListenerClosure, RegisteredListener};
+use super::dom_listener::{ListenerClosure, RegisteredListener, mods_from_pointer, read_local_xy};
 use crate::backend::{DomEventKind, ListenerId};
 use krui_ui_types::{PointerButton, PointerEvent};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 
 type PtrPosMap = Rc<RefCell<HashMap<i32, (f32, f32)>>>;
 
@@ -133,9 +133,10 @@ pub(super) fn attach_pointer(
             }
         } else if kind == DomEventKind::PointerUp {
             if let Some(el) = node_ref.dyn_ref::<web_sys::Element>()
-                && el.has_pointer_capture(ev.pointer_id()) {
-                    drop(el.release_pointer_capture(ev.pointer_id()));
-                }
+                && el.has_pointer_capture(ev.pointer_id())
+            {
+                drop(el.release_pointer_capture(ev.pointer_id()));
+            }
         } else if kind == DomEventKind::ContextMenu {
             ev.prevent_default();
         }
@@ -200,9 +201,10 @@ fn attach_pointer_companion(
             pos_cancel.borrow_mut().remove(&ev.pointer_id());
             last_tap.set((0, -1, f64::NEG_INFINITY, 0.0, 0.0, 0));
             if let Some(el) = node_ref.dyn_ref::<web_sys::Element>()
-                && el.has_pointer_capture(ev.pointer_id()) {
-                    drop(el.release_pointer_capture(ev.pointer_id()));
-                }
+                && el.has_pointer_capture(ev.pointer_id())
+            {
+                drop(el.release_pointer_capture(ev.pointer_id()));
+            }
             cb(to_pointer_event_with_deltas(
                 &node_ref,
                 &ev,

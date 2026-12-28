@@ -5,7 +5,7 @@ use crate::calc_expr::CalcEvalCtx;
 use crate::color_parse::ColorCtx;
 use crate::computed_style::ComputedNodeStyle;
 use crate::custom_props::{
-    is_krui_pointer_var, substitute_var_refs, substitute_var_refs_preserving, CustomPropMap,
+    CustomPropMap, is_krui_pointer_var, substitute_var_refs, substitute_var_refs_preserving,
 };
 use crate::prop_layout::apply_layout_prop;
 use crate::prop_paint::apply_paint_prop;

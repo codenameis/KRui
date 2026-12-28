@@ -1,18 +1,18 @@
 //! Pure-Rust interactive 3D chart controller with zero-relayout orbit, reactive data binding, and 3-layer drawing.
 
 use crate::chart3d_interaction::{
-    build_3d_handlers, build_3d_pinch_handler, format_cam_badge, format_idle_3d,
-    refresh_hovered_readout, RasterGuard, Refs3d,
+    RasterGuard, Refs3d, build_3d_handlers, build_3d_pinch_handler, format_cam_badge,
+    format_idle_3d, refresh_hovered_readout,
 };
 use crate::chart3d_model::{
-    advance_live_wave, Camera3d, CameraPreset3d, Chart3dDataset, Chart3dSpec, ColorMap3d,
+    Camera3d, CameraPreset3d, Chart3dDataset, Chart3dSpec, ColorMap3d, advance_live_wave,
 };
 use crate::raster3d::RasterBuffer3d;
-use crate::render_3d::{render_3d_chrome_with_meta, render_3d_data_layer_with_buffer, Chart3dView};
+use crate::render_3d::{Chart3dView, render_3d_chrome_with_meta, render_3d_data_layer_with_buffer};
 use crate::render_3d_chrome::compute_axis_3d_meta;
 use crate::theme::ChartTheme;
 use crate::tooltip::TooltipItem;
-use krui_signals::{batch, Effect, Signal};
+use krui_signals::{Effect, Signal, batch};
 use krui_ui_types::{CanvasDraw, PinchHandler, PointerHandler, Size, WheelHandler};
 use std::cell::Cell;
 

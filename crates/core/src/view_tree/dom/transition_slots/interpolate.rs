@@ -2,8 +2,8 @@
 
 use super::{RunningPaintSlot, SlotTiming, TransitionChannelValue};
 use krui_style::{
-    lerp_color, lerp_f32, lerp_opt_conic, lerp_opt_linear, lerp_opt_radial, lerp_opt_shadow,
-    paint_differs_on_mask, PaintStyle, ShadowStack, TransitionClause, TransitionMask,
+    PaintStyle, ShadowStack, TransitionClause, TransitionMask, lerp_color, lerp_f32,
+    lerp_opt_conic, lerp_opt_linear, lerp_opt_radial, lerp_opt_shadow, paint_differs_on_mask,
 };
 
 pub(super) fn lerp_box_decor_channel(

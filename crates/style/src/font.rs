@@ -69,9 +69,10 @@ impl FontFamilyStack {
             return Self::FluentUI;
         }
         if let Ok(guard) = font_interner().read()
-            && let Some(&id) = guard.lookup.get(&cleaned) {
-                return Self::Custom(id);
-            }
+            && let Some(&id) = guard.lookup.get(&cleaned)
+        {
+            return Self::Custom(id);
+        }
         let Ok(mut guard) = font_interner().write() else {
             return Self::FluentUI;
         };

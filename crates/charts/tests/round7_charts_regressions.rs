@@ -3,11 +3,11 @@
 #![forbid(unsafe_code)]
 
 use krui_charts::{
-    build_chart3d_gpu_mesh, decimate_ohlc_buckets, hit_test_chart, AggFn, AxisId, CandleKind,
-    Chart3dDataset, Chart3dSpec, ChartController, ChartDataset, ChartSpec, ChartTheme,
-    DataPivotEngine, Domain, HeatmapGrid, HeatmapStyle, LineStyle, NormalizeMode, OhlcColumns,
-    PaneId, PieSlice, PivotCell, PivotSpec, PivotTable, PixelRange, Scale, ScaleKind, SeriesData,
-    SeriesSpec, SeriesStyle, SortOrder, Surface3dData, VisibilityMode, XyColumns, CHART_3D_WGSL,
+    AggFn, AxisId, CHART_3D_WGSL, CandleKind, Chart3dDataset, Chart3dSpec, ChartController,
+    ChartDataset, ChartSpec, ChartTheme, DataPivotEngine, Domain, HeatmapGrid, HeatmapStyle,
+    LineStyle, NormalizeMode, OhlcColumns, PaneId, PieSlice, PivotCell, PivotSpec, PivotTable,
+    PixelRange, Scale, ScaleKind, SeriesData, SeriesSpec, SeriesStyle, SortOrder, Surface3dData,
+    VisibilityMode, XyColumns, build_chart3d_gpu_mesh, decimate_ohlc_buckets, hit_test_chart,
 };
 use krui_style::Color;
 use krui_ui_types::{CanvasCommand, Size, WheelEvent};
@@ -75,9 +75,10 @@ fn decimation_reversed_x_range_and_non_finite_ohlcv_skip_bad_rows() {
         &mut out,
     );
     assert_eq!(out.len(), 2);
-    assert!(out
-        .iter()
-        .all(|b| b.volume.is_finite() && b.x_px.is_finite()));
+    assert!(
+        out.iter()
+            .all(|b| b.volume.is_finite() && b.x_px.is_finite())
+    );
 }
 
 #[test]
@@ -265,9 +266,11 @@ fn round8_pivot_unknown_filter_and_col_dim_return_empty() {
         }],
         ..PivotSpec::default()
     };
-    assert!(DataPivotEngine::evaluate(&table, &bad_filter)
-        .cells
-        .is_empty());
+    assert!(
+        DataPivotEngine::evaluate(&table, &bad_filter)
+            .cells
+            .is_empty()
+    );
     let bad_col = PivotSpec {
         row_dims: vec!["Region".into()],
         col_dim: Some("MissingCol".into()),

@@ -79,29 +79,29 @@ pub use ids::{
     MarkerShape, MarkerVisibility, MarketConvention, MinimapMode, PaneId, ScaleKind, SeriesId,
     StrokeColor, ThemePresetKind, TooltipMode, TooltipTrigger, VisibilityMode,
 };
-pub use indicators::{bollinger_bands, ema, macd, rsi, sma, BollingerOutput, MacdOutput};
+pub use indicators::{BollingerOutput, MacdOutput, bollinger_bands, ema, macd, rsi, sma};
 pub use market_pivot::{
-    compute_market_pivots, detect_swing_pivots, market_pivots_to_references,
-    normalize_anchor_return, swing_pivots_to_events, MarketPivotLevels, MarketPivotMethod,
-    SwingKind, SwingPivot,
+    MarketPivotLevels, MarketPivotMethod, SwingKind, SwingPivot, compute_market_pivots,
+    detect_swing_pivots, market_pivots_to_references, normalize_anchor_return,
+    swing_pivots_to_events,
 };
 pub use mesh3d::{
-    build_chart3d_gpu_mesh, rebuild_chart3d_data_into, rebuild_chart3d_walls_into,
-    Chart3dMeshScratch,
+    Chart3dMeshScratch, build_chart3d_gpu_mesh, rebuild_chart3d_data_into,
+    rebuild_chart3d_walls_into,
 };
 pub use pane::{
-    compute_chart_layout, ChartPaneSpec, ChartSpec, ComputedChartLayout, PaneRects, YAxisSpec,
+    ChartPaneSpec, ChartSpec, ComputedChartLayout, PaneRects, YAxisSpec, compute_chart_layout,
 };
 pub use pivot_controller::PivotChartController;
 pub use pivot_engine::{DataPivotEngine, PivotResult};
 pub use pivot_model::{
     AggFn, NormalizeMode, PivotCell, PivotChartView, PivotFilter, PivotSpec, PivotTable, SortOrder,
 };
-pub use scale::{format_tick_value, generate_ticks, Domain, PixelRange, Scale};
+pub use scale::{Domain, PixelRange, Scale, format_tick_value, generate_ticks};
 pub use scratch::{MergedOhlc, RenderScratch};
 pub use shader3d_wgsl::{
-    pack_chart3d_uniforms, Chart3dGpuMesh, Chart3dGpuVertex, Chart3dPassKind, Chart3dThemeTone,
-    CHART_3D_UNIFORM_BYTES, CHART_3D_VERTEX_STRIDE, CHART_3D_WGSL,
+    CHART_3D_UNIFORM_BYTES, CHART_3D_VERTEX_STRIDE, CHART_3D_WGSL, Chart3dGpuMesh,
+    Chart3dGpuVertex, Chart3dPassKind, Chart3dThemeTone, pack_chart3d_uniforms,
 };
 pub use style::{
     AreaStyle, BandStyle, BarStyle, CandleStyleConfig, EventMarker, HeatmapStyle, LineStyle,
@@ -109,10 +109,10 @@ pub use style::{
     SeriesStyle,
 };
 pub use theme::{
-    color_to_css, rgba, AxisTokens, ChartTheme, FinancialTokens, InteractionTokens, SurfaceTokens,
+    AxisTokens, ChartTheme, FinancialTokens, InteractionTokens, SurfaceTokens, color_to_css, rgba,
 };
 pub use tooltip::{
-    build_legend_items, build_tooltip_snapshot, compute_tooltip_position, format_scalar_compact,
-    LegendItem, TooltipItem, TooltipSnapshot,
+    LegendItem, TooltipItem, TooltipSnapshot, build_legend_items, build_tooltip_snapshot,
+    compute_tooltip_position, format_scalar_compact,
 };
-pub use viewport::{compute_full_x_domain, HoverHit, InteractionState, ViewportState};
+pub use viewport::{HoverHit, InteractionState, ViewportState, compute_full_x_domain};

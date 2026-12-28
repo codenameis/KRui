@@ -71,9 +71,10 @@ pub(crate) fn mark_single_node_dirty(
     idx: u32,
 ) {
     if let Some(s) = dom.slots.get_mut(idx as usize)
-        && s.is_alive() {
-            s.set_dirty(true);
-        }
+        && s.is_alive()
+    {
+        s.set_dirty(true);
+    }
     mark_node_and_ancestors_dirty(dom, has_dirty_descendant, idx);
 }
 
@@ -92,9 +93,10 @@ pub(crate) fn mark_subtree_dirty(
         }
         slot.set_dirty(true);
         if slot.first_child().is_some()
-            && let Some(flag) = has_dirty_descendant.get_mut(cur as usize) {
-                *flag = true;
-            }
+            && let Some(flag) = has_dirty_descendant.get_mut(cur as usize)
+        {
+            *flag = true;
+        }
         let mut ch = slot.first_child();
         while let Some(c_idx) = ch {
             stack.push(c_idx);

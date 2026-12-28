@@ -5,12 +5,12 @@ use crate::raster3d::RasterBuffer3d;
 use crate::render_3d::{pick_3d_from_buffer_with_bounds, pick_3d_point_with_bounds};
 use crate::render_3d_chrome::Axis3dMeta;
 use crate::render_3d_pick::hit_3d_by_key;
-use crate::theme::{color_to_css, ChartTheme};
-use crate::tooltip::{estimate_tooltip_card_size, TooltipItem};
-use krui_signals::{batch, Signal};
+use crate::theme::{ChartTheme, color_to_css};
+use crate::tooltip::{TooltipItem, estimate_tooltip_card_size};
+use krui_signals::{Signal, batch};
 use krui_ui_types::{
-    prevent_default_wheel, GesturePhase, PinchEvent, PinchHandler, PointerButton, PointerEvent,
-    PointerHandler, Size, WheelEvent, WheelHandler,
+    GesturePhase, PinchEvent, PinchHandler, PointerButton, PointerEvent, PointerHandler, Size,
+    WheelEvent, WheelHandler, prevent_default_wheel,
 };
 use std::cell::Cell;
 use std::rc::Rc;

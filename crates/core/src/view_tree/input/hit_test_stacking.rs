@@ -3,21 +3,21 @@
 mod geom;
 mod walk;
 use geom::{
-    active_visible_hit_node, compute_sc_in_child_clip, node_culled_by_visual_bounds,
-    resolve_sc_scroll_and_clip, ScHitSelfBehavior,
+    ScHitSelfBehavior, active_visible_hit_node, compute_sc_in_child_clip,
+    node_culled_by_visual_bounds, resolve_sc_scroll_and_clip,
 };
 use walk::{collect_hit_sc_parts, hit_test_non_sc_inflow_child, hit_test_non_sc_inflow_node};
 
 use super::hit_test_3d;
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::hit_test::{
-    compute_node_hit_geometry, node_matches_role, subtree_scroll_and_clip, HitFilter,
-    HitTransformState, NodePaintGeom, PointerHit,
+    HitFilter, HitTransformState, NodePaintGeom, PointerHit, compute_node_hit_geometry,
+    node_matches_role, subtree_scroll_and_clip,
 };
 use crate::view_tree::style_bridge::perspective_geom::sorted_preserve_3d_children;
 use crate::view_tree::style_bridge::stacking_env::{
-    collect_top_layer_entries, is_flex_or_grid, is_top_layer_node, HoistedClipStack,
-    SceneFastFlags, StackEnv,
+    HoistedClipStack, SceneFastFlags, StackEnv, collect_top_layer_entries, is_flex_or_grid,
+    is_top_layer_node,
 };
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::LayoutRect;
@@ -59,7 +59,7 @@ pub(crate) fn hit_test_stacked_scene(
         match hit_test_stacking_context(inner, root_id, root_env, false, (x, y), filter) {
             Some(PointerHit::Matched(hit)) => return Some(hit),
             Some(PointerHit::Occluded(occ)) => {
-                return hit_test_3d::resolve_occluded_ancestor(inner, occ, filter)
+                return hit_test_3d::resolve_occluded_ancestor(inner, occ, filter);
             }
             None => {}
         }
@@ -294,9 +294,11 @@ pub(super) fn hit_test_stacking_context(
     }
     let mut parts = HitScParts::default();
     if let Some(cpt) = prep.child_pt
-        && (prep.in_child_clip || n.has_fixed_or_top_layer_descendant()) && !cv_skipped {
-            collect_hit_sc_parts(inner, &n.children, child_env, cpt, &mut parts);
-        }
+        && (prep.in_child_clip || n.has_fixed_or_top_layer_descendant())
+        && !cv_skipped
+    {
+        collect_hit_sc_parts(inner, &n.children, child_env, cpt, &mut parts);
+    }
     resolve_sc_reverse_hit(
         inner,
         ScReverseHitCtx {
@@ -465,10 +467,12 @@ mod tests {
         drop(tree.build_paint_scene_with_damage_into(300, 300, &mut scene));
         let inner = tree.inner.borrow();
         let root_env = StackEnv::top_layer((0.0, 0.0), Affine2::IDENTITY);
-        assert!(!inner
-            .node(off_plain)
-            .expect("off_plain")
-            .has_unbounded_visual());
+        assert!(
+            !inner
+                .node(off_plain)
+                .expect("off_plain")
+                .has_unbounded_visual()
+        );
         assert!(subtree_culled_by_point(
             &inner,
             off_plain,

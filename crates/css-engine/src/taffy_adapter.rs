@@ -2,15 +2,15 @@
 
 mod calc_table;
 mod tree_impl;
-use calc_table::{apply_deferred_calcs, CalcTable};
+use calc_table::{CalcTable, apply_deferred_calcs};
 
-use crate::layout_to_taffy::layout_style_to_taffy;
-use crate::taffy_host::style_slot::{is_inline_display, CachedTaffyStyle};
-use crate::taffy_host::{
-    resolve_lp_or_zero, round_layout_with_skip, style_cache_invariance_override, CacheInvariance,
-    NeutralIdent, TaffyLayoutHost,
-};
 use crate::CssEngine;
+use crate::layout_to_taffy::layout_style_to_taffy;
+use crate::taffy_host::style_slot::{CachedTaffyStyle, is_inline_display};
+use crate::taffy_host::{
+    CacheInvariance, NeutralIdent, TaffyLayoutHost, resolve_lp_or_zero, round_layout_with_skip,
+    style_cache_invariance_override,
+};
 use std::collections::{HashMap, HashSet};
 use taffy::{
     AlignItems, AvailableSpace, AxisStaticEdge, AxisStaticPosition, BlockContext,
@@ -157,13 +157,15 @@ impl<H: TaffyLayoutHost> EngineTaffyTree<'_, H> {
     #[inline]
     fn lookup_cached(&self, node: NodeId) -> Option<&CachedTaffyStyle> {
         if !self.override_styles.is_empty()
-            && let Some(ov) = self.override_styles.get(&node) {
-                return Some(ov);
-            }
+            && let Some(ov) = self.override_styles.get(&node)
+        {
+            return Some(ov);
+        }
         if !self.deferred_calc_styles.is_empty()
-            && let Some(dc) = self.deferred_calc_styles.get(&node) {
-                return Some(dc);
-            }
+            && let Some(dc) = self.deferred_calc_styles.get(&node)
+        {
+            return Some(dc);
+        }
         self.host
             .css_node_for_layout(node)
             .and_then(|cid| self.engine.computed_style_borrowed(cid))
@@ -191,9 +193,10 @@ impl<H: TaffyLayoutHost> EngineTaffyTree<'_, H> {
     #[inline]
     fn is_inline_node(&self, node: NodeId) -> bool {
         if !self.override_styles.is_empty()
-            && let Some(ov) = self.override_styles.get(&node) {
-                return ov.is_inline;
-            }
+            && let Some(ov) = self.override_styles.get(&node)
+        {
+            return ov.is_inline;
+        }
         if let Some(comp) = self
             .host
             .css_node_for_layout(node)

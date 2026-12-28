@@ -3,13 +3,13 @@
 mod range_math;
 pub(crate) use range_math::quantize_range_value;
 pub(crate) use range_math::{
-    format_range_value, parse_and_clamp_range_value, sanitize_range_bounds, CheckedCallback,
-    ControlActivationCallbacks, IndicatorLayer, StringValCallback, CHECKABLE_DEFAULT_SIZE_PX,
-    SLIDER_DEFAULT_HEIGHT_PX, SLIDER_DEFAULT_MIN_WIDTH_PX,
+    CHECKABLE_DEFAULT_SIZE_PX, CheckedCallback, ControlActivationCallbacks, IndicatorLayer,
+    SLIDER_DEFAULT_HEIGHT_PX, SLIDER_DEFAULT_MIN_WIDTH_PX, StringValCallback, format_range_value,
+    parse_and_clamp_range_value, sanitize_range_bounds,
 };
 use range_math::{RANGE_DEFAULT_MAX, RANGE_DEFAULT_STEP};
 
-use crate::view_tree::focus_transition::{transition_focus, FocusTransitionCallbacks};
+use crate::view_tree::focus_transition::{FocusTransitionCallbacks, transition_focus};
 use crate::view_tree::form_submit::step_select_option;
 use crate::view_tree::select_popup::{activate_select_keyboard, step_open_select_popup};
 use crate::view_tree::style_bridge::semantic_visibility::{
@@ -20,7 +20,7 @@ use krui_a11y::SemanticRole;
 
 mod handlers;
 pub(crate) use handlers::{
-    apply_slider_pointer_at, emit_control_indicator_primitives, ControlIndicatorCtx,
+    ControlIndicatorCtx, apply_slider_pointer_at, emit_control_indicator_primitives,
 };
 
 /// Resolves the target control `NodeId` associated with a `<label>` node (via `for="..."` or first focusable descendant).
@@ -81,10 +81,11 @@ pub(crate) fn select_radio_in_group(
         let should_check = pid == radio_id;
         let mut toggled = false;
         if let Some(peer) = inner.node_mut(pid)
-            && peer.is_checked() != should_check {
-                peer.set_checked(should_check);
-                toggled = true;
-            }
+            && peer.is_checked() != should_check
+        {
+            peer.set_checked(should_check);
+            toggled = true;
+        }
         if toggled {
             if let Some(cb) = inner.control(pid).and_then(|c| c.on_checked_change.clone()) {
                 cbs.push((cb, should_check));
@@ -279,10 +280,10 @@ fn step_radio_group_focus(
 
 #[cfg(test)]
 mod tests {
-    use super::range_math::{emit_slider_primitives, SliderEmitSpec};
+    use super::range_math::{SliderEmitSpec, emit_slider_primitives};
     use super::*;
-    use crate::view_tree::clip_shape::ClipState;
     use crate::view_tree::ViewTree;
+    use crate::view_tree::clip_shape::ClipState;
     use krui_scene::{DrawPrimitive, PaintScene};
     use krui_style::LayoutRect;
     use krui_style::{Affine2, CompiledStyle};

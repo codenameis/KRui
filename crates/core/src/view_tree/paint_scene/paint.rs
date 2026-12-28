@@ -10,7 +10,7 @@ pub(super) use frame::{
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::node::ElementNode;
 use crate::view_tree::paint_box_layers::paint_has_extra_box_layers;
-pub(crate) use crate::view_tree::paint_box_layers::{emit_scrollbar_thumb, ScrollbarThumbSpec};
+pub(crate) use crate::view_tree::paint_box_layers::{ScrollbarThumbSpec, emit_scrollbar_thumb};
 use crate::view_tree::style_bridge::world_rects::update_world_rects_recursive;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
@@ -392,8 +392,9 @@ fn compute_frame_inherited_text_color(
     inherited_text_color: Option<Color>,
 ) -> Option<Color> {
     if effective_paint.flags.inherits_text_color()
-        && let Some(inh_c) = inherited_text_color {
-            effective_paint.text_color = inh_c;
-        }
+        && let Some(inh_c) = inherited_text_color
+    {
+        effective_paint.text_color = inh_c;
+    }
     resolve_inherited_text_color(effective_paint, inherited_text_color)
 }

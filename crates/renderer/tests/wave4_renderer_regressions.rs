@@ -397,10 +397,12 @@ mod gpu_tests {
                 color: red,
             }],
         }]);
-        assert!(cache
-            .get_or_tessellate(&nan_rects, base_spec(1.0, 16_384))
-            .0
-            .is_empty());
+        assert!(
+            cache
+                .get_or_tessellate(&nan_rects, base_spec(1.0, 16_384))
+                .0
+                .is_empty()
+        );
 
         let huge_pts: Vec<[f32; 2]> = (0..200).map(|i| [i as f32, 20.0]).collect();
         let huge_line: Arc<[CanvasCommand]> = Arc::from([CanvasCommand::StrokePolyline {

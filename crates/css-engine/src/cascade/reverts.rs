@@ -9,9 +9,9 @@ use self::shorthand::{
     collect_surviving_fallbacks, collect_transitive_longhands, has_surviving_shorthand_in_scope,
 };
 
+use crate::StyleSheetOrigin;
 use crate::atoms::{AtomId, AtomPool};
 use crate::rule_index::{IndexedRule, RawDeclaration};
-use crate::StyleSheetOrigin;
 use smallvec::SmallVec;
 use std::collections::HashMap;
 

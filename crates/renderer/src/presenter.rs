@@ -8,7 +8,7 @@ pub(crate) use self::surface_ops::select_present_mode_for_backend;
 use self::surface_ops::{acquire_surface_texture, build_surface_config};
 use crate::blur_pass::OffscreenLayerTarget;
 use crate::gpu_context::GpuContext;
-use crate::wgpu_damage::{plan_damage_render, DamagePlan};
+use crate::wgpu_damage::{DamagePlan, plan_damage_render};
 use crate::wgpu_frame_resources::WgpuFrameResources;
 use crate::wgpu_pipeline::create_sampleable_target;
 use krui_scene::{
@@ -124,20 +124,22 @@ impl WindowSurfacePresenter {
     ) -> Option<Self> {
         let target: wgpu::SurfaceTarget<'static> = window_target.into();
         if let Some(ctx) = shared_context
-            && let (Some(inst), Some(adapter)) = (ctx.instance(), ctx.adapter()) {
-                if let Ok(surface) = inst.create_surface(target)
-                    && adapter.is_surface_supported(&surface) {
-                        return Self::configure_from_parts(
-                            surface,
-                            ctx,
-                            spec.width,
-                            spec.height,
-                            spec.limits,
-                            spec.pacing,
-                        );
-                    }
-                return None;
+            && let (Some(inst), Some(adapter)) = (ctx.instance(), ctx.adapter())
+        {
+            if let Ok(surface) = inst.create_surface(target)
+                && adapter.is_surface_supported(&surface)
+            {
+                return Self::configure_from_parts(
+                    surface,
+                    ctx,
+                    spec.width,
+                    spec.height,
+                    spec.limits,
+                    spec.pacing,
+                );
             }
+            return None;
+        }
         let (ctx, surface) =
             GpuContext::try_new_for_surface_with_config(target, spec.runtime_config)?;
         Self::configure_from_parts(
@@ -299,9 +301,10 @@ impl WindowSurfacePresenter {
         if composed_target
             .as_ref()
             .is_some_and(|t| t.size != (spec.vw, spec.vh) || t.format != format)
-            && let Some(old) = composed_target.take() {
-                old.destroy();
-            }
+            && let Some(old) = composed_target.take()
+        {
+            old.destroy();
+        }
         if composed_target.is_none() {
             *cache.composed_valid = false;
             *cache.last_composed_clear = None;

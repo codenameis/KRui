@@ -1,6 +1,6 @@
 //! CSS Grid property parsers (`grid-template-columns/rows`, `repeat`, `minmax`, `grid-column/row`, `grid-auto-flow`).
 
-use crate::calc_expr::{parse_dim_value, CalcEvalCtx, CssDimValue};
+use crate::calc_expr::{CalcEvalCtx, CssDimValue, parse_dim_value};
 use krui_style::{
     AutoRepeatMode, GridAutoFlow, GridLinePair, GridMaxTrack, GridMinTrack, GridPlacementAtom,
     GridTrack, GridTrackList, LayoutStyle, MAX_GRID_TRACKS,

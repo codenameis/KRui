@@ -1,12 +1,12 @@
 //! Per-line cosmic run rasterization, varied advance collection, and char offset recording.
 
-use super::glyph_decode::{rasterize_single_cosmic_glyph, CosmicGlyphRange, CosmicGlyphStyle};
-use super::{span_weight_and_vars, PreparedShapingInput};
+use super::glyph_decode::{CosmicGlyphRange, CosmicGlyphStyle, rasterize_single_cosmic_glyph};
+use super::{PreparedShapingInput, span_weight_and_vars};
+use crate::TextLineMetrics;
 use crate::font_metrics::LineBoxMetrics;
 use crate::font_stacks::{FontContext, SanitizedRichSpan};
 use crate::font_var_raster::{resolve_active_fvar_settings, varied_glyph_advance_px};
 use crate::line_layout::{LineLayoutConfig, ShapedRunsOutput};
-use crate::TextLineMetrics;
 use krui_style::{FontFamilyStack, TextAlign, TextDirection};
 
 pub(super) fn is_trailing_nl_needed(
@@ -169,11 +169,7 @@ fn compute_line_origin_x(boxes: &[(f32, f32)]) -> f32 {
         .map(|&(ax, _)| ax)
         .filter(|x| x.is_finite())
         .fold(f32::INFINITY, f32::min);
-    if raw.is_finite() {
-        raw
-    } else {
-        0.0
-    }
+    if raw.is_finite() { raw } else { 0.0 }
 }
 
 fn push_run_glyph(
@@ -230,13 +226,14 @@ fn collect_varied_glyph_boxes(
             cached_key = Some(key);
         }
         let mut gw = g.w;
-        if !cached_active.is_empty() && !g.level.is_rtl()
+        if !cached_active.is_empty()
+            && !g.level.is_rtl()
             && let Some(ref font) = cached_font
-                && let Some(new_adv) =
-                    varied_glyph_advance_px(font, g.glyph_id, g.font_size, &cached_active)
-                {
-                    gw = new_adv;
-                }
+            && let Some(new_adv) =
+                varied_glyph_advance_px(font, g.glyph_id, g.font_size, &cached_active)
+        {
+            gw = new_adv;
+        }
         gw = (gw + cfg.letter_spacing_px).max(0.0);
         raw.push((g.x + shift, gw));
         shift += gw - g.w;

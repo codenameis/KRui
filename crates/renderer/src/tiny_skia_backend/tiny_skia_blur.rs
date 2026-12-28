@@ -1,7 +1,7 @@
 //! Multiscale separable box-blur, fixed-point bilinear upsampling, and CPU `backdrop-filter: blur()` compositing.
 
 use super::tiny_skia_prim::{
-    project_aabb, row_linear_inner_skip, sd_round_rect_prenorm, smoothstep, SkiaBoxEffectCtx,
+    SkiaBoxEffectCtx, project_aabb, row_linear_inner_skip, sd_round_rect_prenorm, smoothstep,
 };
 use krui_style::Affine2;
 

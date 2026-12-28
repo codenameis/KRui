@@ -1,6 +1,6 @@
 //! CSS `clip-path` basic-shape representations (`polygon()`, `path()`, `circle()`, `ellipse()`, `inset()`).
 
-use crate::calc_len::{f32_canonical_bits, f32_eq_canonical, hash_mix, BoundedSliceInterner};
+use crate::calc_len::{BoundedSliceInterner, f32_canonical_bits, f32_eq_canonical, hash_mix};
 use std::sync::{OnceLock, RwLock};
 
 /// SVG / CSS polygon fill rule.

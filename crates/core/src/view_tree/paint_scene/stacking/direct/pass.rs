@@ -1,13 +1,13 @@
 //! Non-stacking subtree emission, local clip layers, and retained slot capture.
 
-use super::{emit_direct_children, DirectChildPass, DirectStepQueues};
-use crate::view_tree::clip_shape::{compute_child_clip_layer, LocalClipLayer};
+use super::{DirectChildPass, DirectStepQueues, emit_direct_children};
+use crate::view_tree::clip_shape::{LocalClipLayer, compute_child_clip_layer};
 use crate::view_tree::paint::{
-    emit_node_self_box_primitives, emit_node_self_content_primitives, prepare_node_paint_frame,
-    NodePaintFrame,
+    NodePaintFrame, emit_node_self_box_primitives, emit_node_self_content_primitives,
+    prepare_node_paint_frame,
 };
 use crate::view_tree::paint_scene::stacking::{
-    is_flex_or_grid, node_is_scroll_and_clip, HoistedClipWrap, StackEnv,
+    HoistedClipWrap, StackEnv, is_flex_or_grid, node_is_scroll_and_clip,
 };
 use crate::view_tree::pointer_vars::is_pseudo_before_node;
 use crate::view_tree::{NodeId, ViewTreeInner};

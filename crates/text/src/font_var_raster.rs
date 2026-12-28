@@ -1,13 +1,13 @@
 use crate::font_metrics::{CachedFaceMeta, FvarAxisInfo};
+use cosmic_text::SwashImage;
 use cosmic_text::rustybuzz::Variation as RbVariation;
 use cosmic_text::ttf_parser::{GlyphId as TtfGlyphId, Tag as TtfTag};
-use cosmic_text::SwashImage;
 use krui_style::FontVariationList;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::Vector;
-use swash::{tag_from_bytes, Setting};
+use swash::{Setting, tag_from_bytes};
 
 /// Decoded bitmap payload from a `cosmic-text` / `swash` rasterized glyph image.
 #[derive(Clone, Debug, PartialEq, Eq)]

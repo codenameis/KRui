@@ -3,14 +3,14 @@
 mod layer_ops;
 pub(crate) use self::layer_ops::WgpuPrimBudgetState;
 use self::layer_ops::{
-    active_offscreen_tid, flush_remaining_layers, handle_layer_op, has_stacked_gradients,
-    plan_box_backdrop_blur_in_segment, step_layer_op_budgeted, styled_box_quad_count,
-    LayerRecordState,
+    LayerRecordState, active_offscreen_tid, flush_remaining_layers, handle_layer_op,
+    has_stacked_gradients, plan_box_backdrop_blur_in_segment, step_layer_op_budgeted,
+    styled_box_quad_count,
 };
 use crate::sdf_instance::{BoxInstanceSpec, SdfQuadInstance};
 use crate::wgpu_frame_resources::{
-    accumulate_active_layer_bounds, ActiveLayer, AuxBinding, LayerSlotKind, RecordCounters,
-    RecordEnv, WgpuFrameResources,
+    ActiveLayer, AuxBinding, LayerSlotKind, RecordCounters, RecordEnv, WgpuFrameResources,
+    accumulate_active_layer_bounds,
 };
 use krui_scene::DrawPrimitive;
 use krui_style::BoxShadow;
@@ -313,15 +313,16 @@ impl WgpuFrameResources {
         let blur_inst =
             self.plan_box_backdrop_blur(target_id, spec, backdrop_blur_px, env, initialized);
         if let Some(sh) = box_shadow.filter(|s| !s.inset)
-            && let Some(sh_inst) = SdfQuadInstance::box_shadow(spec, sh, env.sf) {
-                self.segment.push_sdf(
-                    target_id,
-                    initialized,
-                    (env.clear_color, env.root_scissor),
-                    sh_inst,
-                    AuxBinding::Dummy,
-                );
-            }
+            && let Some(sh_inst) = SdfQuadInstance::box_shadow(spec, sh, env.sf)
+        {
+            self.segment.push_sdf(
+                target_id,
+                initialized,
+                (env.clear_color, env.root_scissor),
+                sh_inst,
+                AuxBinding::Dummy,
+            );
+        }
         if let Some(bi) = blur_inst {
             self.segment.push_sdf(
                 target_id,
@@ -379,15 +380,16 @@ impl WgpuFrameResources {
             ctx.env,
         );
         if let Some(sh) = fx.0.filter(|s| s.inset)
-            && let Some(sh_inst) = SdfQuadInstance::box_shadow(&inner, sh, ctx.env.sf) {
-                self.segment.push_sdf(
-                    off_tid,
-                    ctx.initialized,
-                    (ctx.env.clear_color, ctx.env.root_scissor),
-                    sh_inst,
-                    AuxBinding::Dummy,
-                );
-            }
+            && let Some(sh_inst) = SdfQuadInstance::box_shadow(&inner, sh, ctx.env.sf)
+        {
+            self.segment.push_sdf(
+                off_tid,
+                ctx.initialized,
+                (ctx.env.clear_color, ctx.env.root_scissor),
+                sh_inst,
+                AuxBinding::Dummy,
+            );
+        }
         accumulate_active_layer_bounds(&mut temp_stack, &self.segment, start, ctx.env);
         crate::wgpu_compositor_effects::pop_layer_into_parent(
             &mut self.segment,
@@ -417,15 +419,16 @@ impl WgpuFrameResources {
             env,
         );
         if let Some(sh) = fx.0.filter(|s| s.inset)
-            && let Some(sh_inst) = SdfQuadInstance::box_shadow(spec, sh, env.sf) {
-                self.segment.push_sdf(
-                    target_id,
-                    initialized,
-                    (env.clear_color, env.root_scissor),
-                    sh_inst,
-                    AuxBinding::Dummy,
-                );
-            }
+            && let Some(sh_inst) = SdfQuadInstance::box_shadow(spec, sh, env.sf)
+        {
+            self.segment.push_sdf(
+                target_id,
+                initialized,
+                (env.clear_color, env.root_scissor),
+                sh_inst,
+                AuxBinding::Dummy,
+            );
+        }
     }
 
     fn plan_box_backdrop_blur(

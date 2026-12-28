@@ -7,7 +7,7 @@
 
 use krui_a11y::{AccessTree, SemanticRole};
 use krui_android_ffi::{
-    create_registered_session, destroy_registered_session, with_registered_session, AndroidSession,
+    AndroidSession, create_registered_session, destroy_registered_session, with_registered_session,
 };
 use krui_core::{CoreApp, ElementAttrs, ElementRoleFlags, ViewTree};
 use krui_host_api::{Frame, HostEnvPatch, HostInputEvent, HostedApp, InputOutcome, PollOutcome};
@@ -607,10 +607,11 @@ fn android_wave5b_argb_reuse_and_color_scheme() {
         Some((400, 300))
     );
     assert_eq!(reuse_buf.capacity(), cap_after_first);
-    assert!(ts
-        .session
-        .copy_framebuffer_argb_into(&mut reuse_buf, 10)
-        .is_none());
+    assert!(
+        ts.session
+            .copy_framebuffer_argb_into(&mut reuse_buf, 10)
+            .is_none()
+    );
     let px = reuse_buf[0] as u32;
     let (a, r, g, b) = (
         (px >> 24) & 0xFF,

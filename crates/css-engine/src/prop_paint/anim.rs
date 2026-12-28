@@ -67,7 +67,7 @@ pub(crate) fn finalize_transition_longhands(style: &mut ComputedNodeStyle) {
         .filter(|p| !p.is_empty())
         .unwrap_or(&default_props);
     let explicit_props = lh.properties.is_some();
-    if props.len() == 1 && props[0].0 .0 == 0 && props[0].1 .0 == 0 {
+    if props.len() == 1 && props[0].0.0 == 0 && props[0].1.0 == 0 {
         style.paint.transition = TransitionSpec::NONE;
         style.paint.transition.explicit_props = explicit_props;
         return;

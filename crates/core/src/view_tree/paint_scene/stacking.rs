@@ -8,16 +8,16 @@ mod direct;
 mod toplayer;
 
 pub(crate) use crate::view_tree::style_bridge::stacking_env::{
-    creates_stacking_context, is_flex_or_grid, is_top_layer_node, node_is_scroll_and_clip,
     HoistedClipStack, HoistedClipWrap, SceneFastFlags, StackEnv, StackingNodeRole,
+    creates_stacking_context, is_flex_or_grid, is_top_layer_node, node_is_scroll_and_clip,
 };
 use toplayer::emit_top_layer_pass;
 
 use crate::view_tree::clip_path_resolve::resolve_clip_path;
-use crate::view_tree::clip_shape::{compute_child_clip_layer, ClipState};
+use crate::view_tree::clip_shape::{ClipState, compute_child_clip_layer};
 use crate::view_tree::paint::{
-    emit_node_self_box_primitives, emit_node_self_content_primitives,
-    node_has_indicator_or_replaced_content, prepare_node_paint_frame, NodePaintFrame,
+    NodePaintFrame, emit_node_self_box_primitives, emit_node_self_content_primitives,
+    node_has_indicator_or_replaced_content, prepare_node_paint_frame,
 };
 use crate::view_tree::semantics::is_node_semantically_hidden;
 use crate::view_tree::{NodeId, ViewTreeInner};

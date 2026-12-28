@@ -4,8 +4,8 @@
 #![forbid(unsafe_code)]
 
 use krui_android_ffi::{
-    create_registered_widget_host, destroy_registered_widget_host, set_android_widget_factory,
-    with_registered_widget_host, AndroidWidgetHost, WIDGET_ACTION_INCREMENT, WIDGET_ACTION_RESET,
+    AndroidWidgetHost, WIDGET_ACTION_INCREMENT, WIDGET_ACTION_RESET, create_registered_widget_host,
+    destroy_registered_widget_host, set_android_widget_factory, with_registered_widget_host,
 };
 use krui_core::CoreWidgetApp;
 use krui_style::ColorScheme;

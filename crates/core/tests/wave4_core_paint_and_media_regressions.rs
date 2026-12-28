@@ -240,9 +240,10 @@ fn dead_node_media_errors_and_canvas_mode_switch_disposes_watcher() {
         let dead = elem(&mut tree, Some(root), "img");
         assert!(tree.unmount(dead));
         assert!(tree.set_node_image_bytes(dead, &[1, 2, 3]).is_err());
-        assert!(tree
-            .set_node_image_file(dead, "nonexistent_wave3b.png")
-            .is_err());
+        assert!(
+            tree.set_node_image_file(dead, "nonexistent_wave3b.png")
+                .is_err()
+        );
 
         let sig = Signal::new(1_u32);
         let draws = Rc::new(Cell::new(0_u32));

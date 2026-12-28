@@ -2,7 +2,7 @@
 //! `ActivePaintTransition` `Transform` slots without extra layout passes during playback.
 
 use crate::view_tree::transitions::{
-    find_paint_clause, ActivePaintTransition, RunningPaintSlot, SlotTiming,
+    ActivePaintTransition, RunningPaintSlot, SlotTiming, find_paint_clause,
 };
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::TransitionMask;

@@ -1,11 +1,11 @@
 //! Radial and conic gradient headers, pointer coordinates, and stop list parsing.
 
 use super::tokens::{
-    resample_interpolated_stops, split_at_keyword, split_color_interpolation, strip_outer_fn_ci,
-    ColorInterp,
+    ColorInterp, resample_interpolated_stops, split_at_keyword, split_color_interpolation,
+    strip_outer_fn_ci,
 };
-use crate::calc_expr::{parse_angle_deg, parse_dim_value, CalcEvalCtx, CssDimValue};
-use crate::color_parse::{parse_color_with_ctx, ColorCtx};
+use crate::calc_expr::{CalcEvalCtx, CssDimValue, parse_angle_deg, parse_dim_value};
+use crate::color_parse::{ColorCtx, parse_color_with_ctx};
 use crate::css_split::{split_top_level_commas, split_top_level_ws};
 use krui_style::{
     Color, ConicGradient, GradientStop, GradientStopsRef, RadialCoord, RadialGradient,

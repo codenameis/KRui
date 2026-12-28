@@ -483,9 +483,10 @@ fn allowlist_and_cycle_validators_reject_forbidden_edges_unlisted_crates_and_cyc
     let errs = validate_allowlist_and_dag(&bad, ALLOWED_INTERNAL_DEPS);
     assert!(errs.iter().any(|e| e.contains("`ui` -> `krui-core`")));
     assert!(errs.iter().any(|e| e.contains("`krui` -> `krui-core`")));
-    assert!(errs
-        .iter()
-        .any(|e| e.contains("`krui-bevy` -> `krui-engine-host`")));
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("`krui-bevy` -> `krui-engine-host`"))
+    );
     assert!(errs.iter().any(|e| e.contains("mystery-crate")));
     assert!(errs.iter().any(|e| e.contains("a <-> b <-> c")));
 
@@ -593,25 +594,29 @@ fn sans_io_and_module_cycle_ast_scanners_catch_bypasses_and_ignore_cfg_test() {
     );
     assert!(!errs.iter().any(|e| e.contains("panicking")));
     assert!(!errs.iter().any(|e| e.contains("fixture")));
-    assert!(!verify_text_font_loader_gating(
-        r#"
+    assert!(
+        !verify_text_font_loader_gating(
+            r#"
             #[cfg(feature = "system-fonts")]
             mod linux_font_loader;
             #[cfg(any(feature = "system-fonts", target_os = "windows"))]
             mod windows_font_loader;
             "#
-    )
-    .is_empty());
-    assert!(!verify_text_font_loader_gating(
-        r#"
+        )
+        .is_empty()
+    );
+    assert!(
+        !verify_text_font_loader_gating(
+            r#"
             #[cfg(feature = "system-fonts")]
             mod linux_font_loader;
             #[cfg(feature = "system-fonts")]
             mod windows_font_loader;
             mod windows_font_loader;
             "#
-    )
-    .is_empty());
+        )
+        .is_empty()
+    );
 
     let super_deps = scan_module_deps("use super::b::item;", &["crate"], "a", 1).expect("parse");
     assert_eq!(super_deps, vec!["b".to_string()]);
@@ -645,9 +650,11 @@ fn renderer_forbids_direct_env_var_reads() {
     assert!(caught.iter().any(|e| e.contains("path `std::env::var`")));
 
     let bad_extern = "extern crate std as s;\nfn f() { let _ = s::env::var(\"X\"); }";
-    assert!(scan_env_only_file("extern.rs", bad_extern)
-        .iter()
-        .any(|e| e.contains("path `std::env::var`")));
+    assert!(
+        scan_env_only_file("extern.rs", bad_extern)
+            .iter()
+            .any(|e| e.contains("path `std::env::var`"))
+    );
 
     let bad_macro = "fn f() { let _ = format!(\"{}\", std::env::var(\"X\").unwrap_or_default()); }\nmacro_rules! e { () => { std::env::var(\"X\") }; }";
     let macro_hits = scan_env_only_file("macro.rs", bad_macro);

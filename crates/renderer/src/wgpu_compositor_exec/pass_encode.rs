@@ -4,7 +4,7 @@ use crate::gpu_context::GpuContext;
 use crate::lean_instance::LeanQuadInstance;
 use crate::sdf_instance::SdfQuadInstance;
 use crate::tessellate_vertex::GpuVertex;
-use crate::wgpu_frame_resources::{clamp_scissor, AuxBinding, PassDrawItem, WgpuFrameResources};
+use crate::wgpu_frame_resources::{AuxBinding, PassDrawItem, WgpuFrameResources, clamp_scissor};
 use crate::wgpu_pipeline::FormatPipelines;
 use krui_style::Color;
 

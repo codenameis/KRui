@@ -1,6 +1,6 @@
 //! Attribute, inline-style, state, text-emptiness, and container-size mutations.
 
-use super::{classes_watched, collect_changed_classes, CssEngine};
+use super::{CssEngine, classes_watched, collect_changed_classes};
 use crate::atoms::AtomId;
 use crate::restyle::MutationKind;
 use crate::{CssDomMutation, CssNodeId};

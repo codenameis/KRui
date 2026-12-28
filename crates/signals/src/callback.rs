@@ -2,7 +2,7 @@
 
 use crate::arena::{CallbackId, CallbackSlot};
 use crate::runtime::session_hub::{active_session, session_for_generation};
-use crate::runtime::{ScopeId, RUNTIME};
+use crate::runtime::{RUNTIME, ScopeId};
 use std::any::Any;
 use std::fmt;
 use std::marker::PhantomData;
@@ -171,8 +171,10 @@ fn allocate_callback_slot(
     let scope_id = rt.active_scope_id_mut();
     if scope_id != ScopeId::ROOT
         && let Some(scope_slot) = rt.scopes.get_mut(scope_id.index as usize)
-            && scope_slot.alive && scope_slot.generation == scope_id.generation {
-                scope_slot.owned_callbacks.push(id);
-            }
+        && scope_slot.alive
+        && scope_slot.generation == scope_id.generation
+    {
+        scope_slot.owned_callbacks.push(id);
+    }
     id
 }

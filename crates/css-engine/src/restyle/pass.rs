@@ -2,12 +2,12 @@
 
 use super::damage::{classify_damage, compute_style_key_hashed, inherited_visually_eq};
 use super::pseudos::{
-    compute_child_blockify, node_has_element_children, RestyleFlags, RestylePassCtx,
+    RestyleFlags, RestylePassCtx, compute_child_blockify, node_has_element_children,
 };
 use super::sharing::{self, AncestorCascadeHints, StyleSharingCache};
-use super::{fast_paths, RestyleStore};
+use super::{RestyleStore, fast_paths};
 use crate::atoms::AtomPool;
-use crate::cascade::{compute_element_style, CascadeEnv};
+use crate::cascade::{CascadeEnv, compute_element_style};
 use crate::computed_style::ComputedNodeStyle;
 use crate::dom::DomArena;
 use crate::rule_index::RuleIndex;
@@ -327,9 +327,10 @@ impl RestyleStore {
             has_elem_kids,
         );
         if dmg != StyleDamage::None
-            && let Some(cid) = ctx.dom.node_id_at(node_idx) {
-                ctx.report.nodes.insert(cid, dmg);
-            }
+            && let Some(cid) = ctx.dom.node_id_at(node_idx)
+        {
+            ctx.report.nodes.insert(cid, dmg);
+        }
         self.commit_element_bundle(ctx, node_idx, old_style.as_deref(), &bundle, parent_style);
         (
             Some(bundle.style),

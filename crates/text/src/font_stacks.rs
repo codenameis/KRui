@@ -4,13 +4,13 @@
 mod keep_all;
 mod loader;
 mod span_attrs;
-pub use span_attrs::is_cjk_or_hangul;
 pub(crate) use span_attrs::SanitizedRichSpan;
+pub use span_attrs::is_cjk_or_hangul;
 use span_attrs::{MatchedFace, SystemFaceEntry};
 
-use crate::cache::{normalize_font_weight, BoundedLruCache};
-use crate::font_metrics::{extract_face_meta_from_bytes, CachedFaceMeta, RegisteredFontFace};
-use crate::font_presets::{expand_stack_candidates, generic_fallback_family, ResolvedFontStack};
+use crate::cache::{BoundedLruCache, normalize_font_weight};
+use crate::font_metrics::{CachedFaceMeta, RegisteredFontFace, extract_face_meta_from_bytes};
+use crate::font_presets::{ResolvedFontStack, expand_stack_candidates, generic_fallback_family};
 use crate::font_var_raster::{DecodedGlyphBitmap, ResolvedAxisSetting};
 use cosmic_text::fontdb::ID as FontId;
 use cosmic_text::{Attrs, AttrsOwned, CacheKey, Family, FontSystem, Style, SwashCache, Weight};
@@ -18,8 +18,8 @@ use krui_style::{FontFamilyStack, FontStyleSlope};
 use std::collections::{HashMap, HashSet};
 #[cfg(feature = "system-fonts")]
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use swash::scale::ScaleContext;
 use swash::zeno::Placement;
 
@@ -115,16 +115,17 @@ impl FontContext {
         if let Some(m) = self.face_meta_cache.get(&face_id) {
             return m.clone();
         }
-        let raw_meta = match self.font_system.get_font(face_id) { Some(font) => {
-            let idx = self
-                .font_system
-                .db()
-                .face(face_id)
-                .map_or(0, |info| info.index);
-            extract_face_meta_from_bytes(font.data(), idx)
-        } _ => {
-            CachedFaceMeta::default()
-        }};
+        let raw_meta = match self.font_system.get_font(face_id) {
+            Some(font) => {
+                let idx = self
+                    .font_system
+                    .db()
+                    .face(face_id)
+                    .map_or(0, |info| info.index);
+                extract_face_meta_from_bytes(font.data(), idx)
+            }
+            _ => CachedFaceMeta::default(),
+        };
         let meta = self
             .custom_faces
             .iter()
@@ -165,11 +166,11 @@ impl FontContext {
         self.ensure_stack_resolved(font_family);
         if !self.remaining_system_fonts_loaded
             && let Some(&fam) = font_family.custom_families().and_then(|f| f.first())
-                && crate::font_presets::expand_generic_keyword(fam).is_none()
-                    && !self.has_matching_face_loaded(fam, weight, italic)
-                {
-                    let _ = self.try_load_deferred_family(fam);
-                }
+            && crate::font_presets::expand_generic_keyword(fam).is_none()
+            && !self.has_matching_face_loaded(fam, weight, italic)
+        {
+            let _ = self.try_load_deferred_family(fam);
+        }
         let candidates = self
             .resolved_stacks
             .get(&font_family)

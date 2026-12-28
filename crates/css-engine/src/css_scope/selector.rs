@@ -331,14 +331,15 @@ fn render_compound_items(items: &[CompoundItem<'_>], kebab_tag: &str) -> String 
             CompoundItem::Simple(s) => out.push_str(s),
             CompoundItem::Pseudo { name, arg, raw } => {
                 if let Some(inner) = arg
-                    && matches!(name.as_str(), ":is" | ":where" | ":not" | ":has") {
-                        let scoped = scope_selector_list(inner, kebab_tag);
-                        out.push_str(name);
-                        out.push('(');
-                        out.push_str(&scoped);
-                        out.push(')');
-                        continue;
-                    }
+                    && matches!(name.as_str(), ":is" | ":where" | ":not" | ":has")
+                {
+                    let scoped = scope_selector_list(inner, kebab_tag);
+                    out.push_str(name);
+                    out.push('(');
+                    out.push_str(&scoped);
+                    out.push(')');
+                    continue;
+                }
                 out.push_str(raw);
             }
         }
@@ -348,7 +349,7 @@ fn render_compound_items(items: &[CompoundItem<'_>], kebab_tag: &str) -> String 
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_compound_parts, scope_selector_list, CompoundItem};
+    use super::{CompoundItem, parse_compound_parts, scope_selector_list};
 
     #[test]
     fn host_multi_branch_distributes_child_selector() {

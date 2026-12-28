@@ -1,14 +1,14 @@
 //! Per-restyle-pass element + pseudo style-sharing cache keyed on `(tag, parent, container, matched_rules)`.
 
+use crate::PseudoElementKind;
 use crate::atoms::{AtomId, AtomPool};
 use crate::calc_expr::{reset_vp_unit_mask, take_vp_unit_mask};
 use crate::cascade::{
-    build_computed_style, collect_effective_decls, finish_pseudo_style_from_decls, CascadeEnv,
-    CascadeTarget, MatchedDecl, MatchedRuleKey,
+    CascadeEnv, CascadeTarget, MatchedDecl, MatchedRuleKey, build_computed_style,
+    collect_effective_decls, finish_pseudo_style_from_decls,
 };
-use crate::computed_style::{pseudo_idx, ComputedNodeStyle};
+use crate::computed_style::{ComputedNodeStyle, pseudo_idx};
 use crate::rule_index::RawDeclaration;
-use crate::PseudoElementKind;
 use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -234,10 +234,9 @@ impl StyleSharingCache {
             pseudo_keys: &pseudo_keys,
         };
         let hash = lookup.hash_u64();
-        if can_share
-            && let Some(hit) = self.lookup_shared(hash, &lookup) {
-                return hit;
-            }
+        if can_share && let Some(hit) = self.lookup_shared(hash, &lookup) {
+            return hit;
+        }
 
         let slot_flags = compute_bundle_slot_flags(&decls, &pseudo_items);
 

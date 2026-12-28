@@ -20,8 +20,8 @@ pub mod ui;
 use crate::ui::pages::main_page::{ControlItem, ItemService};
 use ::ui::{Async, Provide, Use};
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
     Arc,
+    atomic::{AtomicU64, Ordering},
 };
 
 /// In-memory demo item service producing numbered control items asynchronously.

@@ -1,13 +1,13 @@
 //! Cursor navigation (`ArrowLeft/Right/Up/Down/Home/End`), `Shift` selection extension,
 //! `Ctrl` word navigation/deletion, Undo/Redo stack execution, and `<input>` kind/scroll inspection.
 
+use crate::view_tree::ViewTree;
 use crate::view_tree::controls::step_focused_control;
 use crate::view_tree::grapheme::{
     next_grapheme_char_idx, next_word_char_idx, prev_grapheme_char_idx, prev_word_char_idx,
     snap_char_to_grapheme_boundary,
 };
 use crate::view_tree::ime::text_edit::NodeEditBorrow;
-use crate::view_tree::ViewTree;
 use krui_a11y::SemanticRole;
 
 mod motion;
@@ -45,40 +45,41 @@ fn compute_multiline_motion_target(
     motion: CursorMotion,
 ) -> usize {
     if matches!(motion, CursorMotion::LineUp | CursorMotion::LineDown)
-        && let Some(cached) = ctx.node.cached_text_layout.as_ref() {
-            let shaped = cached.shaped.as_ref();
-            if shaped.lines.len() > 1 {
-                let x = ctx
-                    .edit
-                    .preferred_x
-                    .unwrap_or_else(|| shaped.cursor_x_for_char(cur));
-                ctx.edit.preferred_x = Some(x);
-                let cur_line = shaped.line_for_char(cur);
-                let idx = shaped
-                    .lines
-                    .iter()
-                    .position(|l| (l.line_top - cur_line.line_top).abs() < 0.5)
-                    .unwrap_or(0);
-                if motion == CursorMotion::LineUp {
-                    if idx == 0 {
-                        return 0;
-                    }
-                    let prev = &shaped.lines[idx - 1];
-                    return snap_char_to_grapheme_boundary(
-                        &ctx.node.text,
-                        shaped.hit_test(x, prev.line_top + prev.line_height * 0.5),
-                    );
+        && let Some(cached) = ctx.node.cached_text_layout.as_ref()
+    {
+        let shaped = cached.shaped.as_ref();
+        if shaped.lines.len() > 1 {
+            let x = ctx
+                .edit
+                .preferred_x
+                .unwrap_or_else(|| shaped.cursor_x_for_char(cur));
+            ctx.edit.preferred_x = Some(x);
+            let cur_line = shaped.line_for_char(cur);
+            let idx = shaped
+                .lines
+                .iter()
+                .position(|l| (l.line_top - cur_line.line_top).abs() < 0.5)
+                .unwrap_or(0);
+            if motion == CursorMotion::LineUp {
+                if idx == 0 {
+                    return 0;
                 }
-                if idx + 1 >= shaped.lines.len() {
-                    return ctx.node.text.chars().count();
-                }
-                let next = &shaped.lines[idx + 1];
+                let prev = &shaped.lines[idx - 1];
                 return snap_char_to_grapheme_boundary(
                     &ctx.node.text,
-                    shaped.hit_test(x, next.line_top + next.line_height * 0.5),
+                    shaped.hit_test(x, prev.line_top + prev.line_height * 0.5),
                 );
             }
+            if idx + 1 >= shaped.lines.len() {
+                return ctx.node.text.chars().count();
+            }
+            let next = &shaped.lines[idx + 1];
+            return snap_char_to_grapheme_boundary(
+                &ctx.node.text,
+                shaped.hit_test(x, next.line_top + next.line_height * 0.5),
+            );
         }
+    }
     compute_logical_multiline_target(&ctx.node.text, cur, motion)
 }
 

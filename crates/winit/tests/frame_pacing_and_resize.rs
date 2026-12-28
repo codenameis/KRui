@@ -4,8 +4,8 @@
 
 use krui_style::FramePacingMode;
 use krui_winit::{
-    compute_paced_idle_control_flow, AnimationActivity, CaretBlinkState, IdlePacingInput,
-    ResizeCoalescer,
+    AnimationActivity, CaretBlinkState, IdlePacingInput, ResizeCoalescer,
+    compute_paced_idle_control_flow,
 };
 use std::time::{Duration, Instant};
 use winit::event_loop::ControlFlow;

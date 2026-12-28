@@ -359,11 +359,7 @@ impl Drop for ExternalViewport {
 }
 
 fn normalize_sample_count(count: u32) -> u32 {
-    if count >= 4 {
-        4
-    } else {
-        1
-    }
+    if count >= 4 { 4 } else { 1 }
 }
 
 fn sanitize_clear_color(color: wgpu::Color) -> wgpu::Color {

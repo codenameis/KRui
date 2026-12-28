@@ -1,10 +1,10 @@
 //! Qualified style rule body parsing with CSS Nesting (`&`) and nested at-rules.
 
 use super::decls::{parse_raw_decl, validate_author_decl};
-use super::{classify_prelude, commit_layer_stmt, push_layer_block, ParseCtx, TopAtPrelude};
-use crate::rule_index::RawDeclaration;
-use crate::selector_parse::{parse_nested_selector_list_str, SelectorList};
+use super::{ParseCtx, TopAtPrelude, classify_prelude, commit_layer_stmt, push_layer_block};
 use crate::StyleSheetOrigin;
+use crate::rule_index::RawDeclaration;
+use crate::selector_parse::{SelectorList, parse_nested_selector_list_str};
 use cssparser::{
     AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserState,
     QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser,

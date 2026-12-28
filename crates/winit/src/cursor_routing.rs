@@ -116,9 +116,10 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         if self
             .dispatch_app_input(crate::input_translate::set_caret_visible(blink_on))
             .handled
-            && let Some(win) = &self.window {
-                win.request_redraw();
-            }
+            && let Some(win) = &self.window
+        {
+            win.request_redraw();
+        }
         true
     }
 
@@ -141,32 +142,34 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             && !want_lock
             && self.visibility.is_focused()
             && let Some(win) = &self.window
-                && win.set_cursor_grab(CursorGrabMode::None).is_ok() {
-                    self.pointer_lock = crate::window_loop::host::PointerLockState::Inactive;
-                }
+            && win.set_cursor_grab(CursorGrabMode::None).is_ok()
+        {
+            self.pointer_lock = crate::window_loop::host::PointerLockState::Inactive;
+        }
         if want_lock != self.pointer_lock.is_locked()
-            && let Some(win) = &self.window {
-                if want_lock {
-                    let grab_ok = win
-                        .set_cursor_grab(CursorGrabMode::Locked)
-                        .or_else(|_| win.set_cursor_grab(CursorGrabMode::Confined))
-                        .is_ok();
-                    self.pointer_lock = if grab_ok {
-                        crate::window_loop::host::PointerLockState::Locked
-                    } else {
-                        crate::window_loop::host::PointerLockState::Inactive
-                    };
-                    win.set_cursor_visible(!grab_ok);
+            && let Some(win) = &self.window
+        {
+            if want_lock {
+                let grab_ok = win
+                    .set_cursor_grab(CursorGrabMode::Locked)
+                    .or_else(|_| win.set_cursor_grab(CursorGrabMode::Confined))
+                    .is_ok();
+                self.pointer_lock = if grab_ok {
+                    crate::window_loop::host::PointerLockState::Locked
                 } else {
-                    let ok = win.set_cursor_grab(CursorGrabMode::None).is_ok();
-                    self.pointer_lock = if ok {
-                        crate::window_loop::host::PointerLockState::Inactive
-                    } else {
-                        crate::window_loop::host::PointerLockState::PendingUngrab
-                    };
-                    win.set_cursor_visible(true);
-                }
+                    crate::window_loop::host::PointerLockState::Inactive
+                };
+                win.set_cursor_visible(!grab_ok);
+            } else {
+                let ok = win.set_cursor_grab(CursorGrabMode::None).is_ok();
+                self.pointer_lock = if ok {
+                    crate::window_loop::host::PointerLockState::Inactive
+                } else {
+                    crate::window_loop::host::PointerLockState::PendingUngrab
+                };
+                win.set_cursor_visible(true);
             }
+        }
         let next_cursor = self.session.last_platform.cursor;
         if !self.pointer_lock.is_locked() && next_cursor != self.current_cursor_style {
             self.current_cursor_style = next_cursor;
@@ -188,9 +191,10 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             fx, fy, self.mods,
         ));
         if outcome.needs_frame
-            && let Some(win) = &self.window {
-                win.request_redraw();
-            }
+            && let Some(win) = &self.window
+        {
+            win.request_redraw();
+        }
     }
 
     pub(crate) fn map_logical_point_to_tree(&self, x: f32, y: f32) -> Option<(f32, f32)> {
@@ -221,8 +225,8 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
 #[cfg(test)]
 mod tests {
     use super::{
-        accumulate_wheel_delta, button_capture_bit, is_same_logical_pos,
-        should_skip_redundant_cursor_move, wheel_delta_to_logical, WHEEL_LINE_STEP_PX,
+        WHEEL_LINE_STEP_PX, accumulate_wheel_delta, button_capture_bit, is_same_logical_pos,
+        should_skip_redundant_cursor_move, wheel_delta_to_logical,
     };
     use crate::frame_pacing::WindowEventHooks;
     use crate::session::EngineSession;

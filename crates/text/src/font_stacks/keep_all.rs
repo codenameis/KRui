@@ -1,6 +1,6 @@
 //! `word-break: keep-all` cosmic buffer shaping built on top of `text_wrap_ellipsis` line slices.
 
-use super::{populate_buffer_lines, FontContext};
+use super::{FontContext, populate_buffer_lines};
 use crate::line_layout::LineLayoutConfig;
 use crate::text_wrap_ellipsis::compute_keep_all_line_slices;
 use cosmic_text::{Align, AttrsOwned, Buffer, Metrics, Wrap};

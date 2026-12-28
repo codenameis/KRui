@@ -1,7 +1,7 @@
 //! Dedicated non-blocking background flush worker separating SPI `DIRTYFB` ioctl latency
 //! from the KRui reactive event/render thread.
 
-use crate::drm_sink::{encode_damage_rect, DrmPixelFormat, DrmPresentSink};
+use crate::drm_sink::{DrmPixelFormat, DrmPresentSink, encode_damage_rect};
 use krui_style::DamageRect;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -401,10 +401,12 @@ mod tests {
         let mut worker = FlushWorker::spawn(sink, DrmPixelFormat::Rgb565).expect("spawn worker");
         let seq = worker.submit_frame(&[0_u8; 4], 4, 4, &[DamageRect::new(0, 0, 2, 2)]);
         assert!(worker.try_wait_until_flushed(seq).is_err());
-        assert!(committed
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty());
+        assert!(
+            committed
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty()
+        );
     }
 
     #[test]

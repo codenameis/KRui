@@ -2,7 +2,7 @@
 //! grapheme-cluster deletion, and text selection.
 
 pub(crate) use crate::view_tree::dom::dom_store::components::{
-    compose_node_display_and_ime_ranges, NodeEditBorrow,
+    NodeEditBorrow, compose_node_display_and_ime_ranges,
 };
 use crate::view_tree::grapheme::{
     char_to_byte_idx, delete_active_selection_in_node, push_undo_snapshot, sanitize_multiline_text,

@@ -1,8 +1,8 @@
 //! Span-style and width-independent L1 paragraph shaping/measurement cache keys.
 
 use super::{
-    normalize_font_weight, quantize_font_size, quantize_letter_spacing, quantize_scale,
-    quantize_style_line_height, quantize_variations, QuantizedLineHeight, QuantizedVariations,
+    QuantizedLineHeight, QuantizedVariations, normalize_font_weight, quantize_font_size,
+    quantize_letter_spacing, quantize_scale, quantize_style_line_height, quantize_variations,
 };
 use krui_style::{
     FontFamilyStack, TextBoxEdge, TextBoxTrim, TextDirection, TextStyle, WhiteSpaceMode,

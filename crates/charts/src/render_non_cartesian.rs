@@ -7,8 +7,8 @@ use crate::style::{PieStyle, RadarStyle, SeriesSpec, SeriesStyle};
 use crate::theme::ChartTheme;
 use crate::tooltip::format_scalar_compact;
 use krui_ui_types::{
-    apply_color_alpha, BatchMarker, BatchSegment, CanvasContext2D, CanvasMarkerShape,
-    CanvasStrokePaint, CanvasTextAlign, Size,
+    BatchMarker, BatchSegment, CanvasContext2D, CanvasMarkerShape, CanvasStrokePaint,
+    CanvasTextAlign, Size, apply_color_alpha,
 };
 use std::f32::consts::{FRAC_PI_2, TAU};
 

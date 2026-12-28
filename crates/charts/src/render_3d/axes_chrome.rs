@@ -4,7 +4,7 @@ use super::Chart3dView;
 use crate::chart3d_model::{Camera3d, Chart3dSpec};
 use crate::ids::ScaleKind;
 use crate::render_3d_chrome::{Axis3dMeta, DeferredText3d};
-use crate::scale::{format_tick_value, generate_ticks, nice_tick_step, Domain};
+use crate::scale::{Domain, format_tick_value, generate_ticks, nice_tick_step};
 use krui_ui_types::{BatchSegment, CanvasContext2D, CanvasTextAlign, Size};
 
 pub(super) fn draw_3d_front_axes_and_ticks(
@@ -162,10 +162,11 @@ fn draw_y_left_ticks(
     let mut min_x = f32::INFINITY;
     for [cx, cz] in candidates {
         if let Some((p, _)) = cam.project([cx, 0.42, cz], size)
-            && p[0] < min_x {
-                min_x = p[0];
-                corner = [cx, cz];
-            }
+            && p[0] < min_x
+        {
+            min_x = p[0];
+            corner = [cx, cz];
+        }
     }
     let dom = Domain::normalized(v_min, v_max);
     let y_ticks = generate_ticks(dom, ScaleKind::Linear, 5);

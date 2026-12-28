@@ -4,8 +4,8 @@
 use crate::dual_atlas::GlyphSlot;
 use crate::radii::{effective_radii_4, normalize_radii_4};
 use crate::sdf_instance::{
-    encode_clip_geom, BoxInstanceSpec, SurfaceFrameTransform, KIND_COLOR_GLYPH, KIND_MASK_GLYPH,
-    KIND_STYLED_BOX,
+    BoxInstanceSpec, KIND_COLOR_GLYPH, KIND_MASK_GLYPH, KIND_STYLED_BOX, SurfaceFrameTransform,
+    encode_clip_geom,
 };
 use bytemuck::{Pod, Zeroable};
 use krui_scene::PositionedGlyph;
@@ -345,9 +345,9 @@ impl LeanQuadInstance {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gpu_context::{lock_unpoisoned, GpuContext};
+    use crate::gpu_context::{GpuContext, lock_unpoisoned};
     use crate::sdf_instance::SdfQuadInstance;
-    use crate::wgpu_compositor_exec::{submit_recorded_segment, SegmentSubmitPhase, SubmitTarget};
+    use crate::wgpu_compositor_exec::{SegmentSubmitPhase, SubmitTarget, submit_recorded_segment};
     use crate::wgpu_frame_resources::{AuxBinding, WgpuFrameResources};
 
     #[test]

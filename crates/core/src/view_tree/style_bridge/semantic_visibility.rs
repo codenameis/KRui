@@ -109,13 +109,14 @@ pub(crate) fn is_node_directly_semantically_hidden(inner: &ViewTreeInner, node_i
     if n._tag == "dialog" && !node_bool_attr(inner, node_id, "open") {
         return true;
     }
-    if !is_pseudo && n._tag != "summary"
+    if !is_pseudo
+        && n._tag != "summary"
         && let Some(pid) = enclosing_non_anchor_parent(inner, node_id)
-            && inner.node(pid).is_some_and(|p| p._tag == "details")
-                && !node_bool_attr(inner, pid, "open")
-            {
-                return true;
-            }
+        && inner.node(pid).is_some_and(|p| p._tag == "details")
+        && !node_bool_attr(inner, pid, "open")
+    {
+        return true;
+    }
     false
 }
 

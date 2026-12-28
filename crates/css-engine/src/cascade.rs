@@ -7,11 +7,11 @@ mod inherit_copy;
 pub(super) mod reset;
 pub(crate) mod reverts;
 
-use apply::{apply_pass1_decls, apply_pass2_decls, resolve_node_custom_props, ElementPassInput};
+use apply::{ElementPassInput, apply_pass1_decls, apply_pass2_decls, resolve_node_custom_props};
 use context::matches_container_stack;
 pub(crate) use context::{default_display_for_tag, find_ancestor_container_dims};
 pub(crate) use reverts::MatchedDecl;
-use reverts::{build_rule_cascade_key, CascadeKey};
+use reverts::{CascadeKey, build_rule_cascade_key};
 
 use crate::atoms::AtomPool;
 use crate::computed_style::ComputedNodeStyle;
@@ -20,7 +20,7 @@ use crate::dom::DomArena;
 use crate::prop_paint::anim::{finalize_animation_longhands, finalize_transition_longhands};
 use crate::prop_paint::borders::sync_border_colors_current_color;
 use crate::rule_index::{IndexedRule, RawDeclaration, RuleIndex};
-use crate::selector_match::{match_complex_selector_cached, MatchCache};
+use crate::selector_match::{MatchCache, match_complex_selector_cached};
 use crate::sheet_parse::parse_inline_declarations;
 use crate::{DeviceConfig, PseudoElementKind};
 use krui_style::DisplayMode;
@@ -197,10 +197,10 @@ pub(crate) fn build_computed_style(
     if style.paint.bg_size_px_mask == 0
         && let (Some(rg), Some((sx, sy))) =
             (&mut style.paint.radial_gradient, style.paint.bg_size_scale)
-        {
-            rg.size_scale_x = sx;
-            rg.size_scale_y = sy;
-        }
+    {
+        rg.size_scale_x = sx;
+        rg.size_scale_y = sy;
+    }
     finalize_transition_longhands(&mut style);
     finalize_animation_longhands(&mut style);
     style.transition_lh = None;

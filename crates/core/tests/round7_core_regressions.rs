@@ -239,10 +239,12 @@ fn removing_href_unregisters_focusable_link_and_empty_aria_label_falls_back() {
     assert!(tree.set_focus_to_node(a));
     tree.remove_node_attr(a, "href");
     let u_link = tree.build_accessibility_tree(200.0, 100.0);
-    assert!(!u_link
-        .nodes
-        .iter()
-        .any(|(_, n)| n.role() == accesskit::Role::Link));
+    assert!(
+        !u_link
+            .nodes
+            .iter()
+            .any(|(_, n)| n.role() == accesskit::Role::Link)
+    );
 
     let btn = elem(&mut tree, None, "button");
     tree.set_title(btn, "Save");

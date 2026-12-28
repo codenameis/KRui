@@ -2,9 +2,9 @@
 
 use super::BrowserDomBackend;
 use crate::backend::{DomBackend, DomEventCallback, DomEventKind, DomNodeId, ListenerId};
-use crate::browser_canvas2d::{canvas_logical_size, render_canvas_commands, CanvasBinding};
+use crate::browser_canvas2d::{CanvasBinding, canvas_logical_size, render_canvas_commands};
 use crate::browser_events::attach_listener;
-use crate::browser_svg::{populate_svg_children, SVG_NS};
+use crate::browser_svg::{SVG_NS, populate_svg_children};
 use crate::browser_svg_fetch::load_svg_src;
 use crate::ua_css::{replace_inline_asset_token, rewrite_inline_asset_urls};
 use krui_style::ColorSchemePreference;
@@ -164,9 +164,10 @@ impl DomBackend for BrowserDomBackend {
                 ta.set_value(value);
             }
         } else if let Some(sel) = entry.node.dyn_ref::<web_sys::HtmlSelectElement>()
-            && sel.value() != value {
-                sel.set_value(value);
-            }
+            && sel.value() != value
+        {
+            sel.set_value(value);
+        }
     }
 
     fn set_checked(&mut self, id: DomNodeId, checked: bool) {
@@ -174,9 +175,10 @@ impl DomBackend for BrowserDomBackend {
             .nodes
             .get(&id)
             .and_then(|e| e.node.dyn_ref::<web_sys::HtmlInputElement>())
-            && inp.checked() != checked {
-                inp.set_checked(checked);
-            }
+            && inp.checked() != checked
+        {
+            inp.set_checked(checked);
+        }
     }
 
     fn set_disabled(&mut self, id: DomNodeId, disabled: bool) {
@@ -374,9 +376,10 @@ impl DomBackend for BrowserDomBackend {
 
     fn submit_canvas_commands(&mut self, id: DomNodeId, size: Size, commands: &[CanvasCommand]) {
         if let Some(entry) = self.nodes.get(&id)
-            && let Some(canvas) = entry.node.dyn_ref::<web_sys::HtmlCanvasElement>() {
-                render_canvas_commands(canvas, entry.canvas.as_ref(), size, commands);
-            }
+            && let Some(canvas) = entry.node.dyn_ref::<web_sys::HtmlCanvasElement>()
+        {
+            render_canvas_commands(canvas, entry.canvas.as_ref(), size, commands);
+        }
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {

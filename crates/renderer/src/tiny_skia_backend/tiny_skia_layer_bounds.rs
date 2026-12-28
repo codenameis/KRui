@@ -12,12 +12,14 @@ pub(super) fn acquire_pooled_layer_pixmap(
     h: u32,
 ) -> Option<tiny_skia::Pixmap> {
     if let Some((mut px, dirty)) = pool.pop()
-        && px.width() == w && px.height() == h {
-            if let Some(bounds) = dirty {
-                zero_pixmap_subrect(&mut px, bounds);
-            }
-            return Some(px);
+        && px.width() == w
+        && px.height() == h
+    {
+        if let Some(bounds) = dirty {
+            zero_pixmap_subrect(&mut px, bounds);
         }
+        return Some(px);
+    }
     tiny_skia::Pixmap::new(w, h)
 }
 

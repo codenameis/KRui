@@ -1,7 +1,7 @@
-use super::damage::computed_visually_eq;
 use super::RestyleStore;
-use crate::computed_style::ComputedNodeStyle;
+use super::damage::computed_visually_eq;
 use crate::BoxMeta;
+use crate::computed_style::ComputedNodeStyle;
 use krui_style::{CompiledStyle, InheritedTextProps};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};

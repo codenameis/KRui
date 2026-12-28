@@ -2,7 +2,7 @@
 
 use super::CssEngine;
 use crate::computed_style::ComputedNodeStyle;
-use crate::prop_paint::keyframes::{compile_keyframes_def, KeyframeCompileCtx};
+use crate::prop_paint::keyframes::{KeyframeCompileCtx, compile_keyframes_def};
 use crate::{BoxMeta, CssDiagnostic, CssNodeId, CssPerfCounters, PointerKind, RestyleReport};
 use krui_style::{
     ColorScheme, CompiledStyle, FontFaceRule, InheritedTextProps, KeyframesDef, LayoutStyle,

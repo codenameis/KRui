@@ -1,6 +1,6 @@
 //! Shared multi-stop gradient slices and CSS `conic-gradient(...)` style types.
 
-use crate::calc_len::{f32_canonical_bits, f32_eq_canonical, hash_mix, BoundedSliceInterner};
+use crate::calc_len::{BoundedSliceInterner, f32_canonical_bits, f32_eq_canonical, hash_mix};
 use crate::color::Color;
 use std::sync::{OnceLock, RwLock};
 

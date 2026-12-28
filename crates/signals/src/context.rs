@@ -1,8 +1,8 @@
 //! Scope-hierarchy dependency context and Setup-Once ergonomic hook helpers for Track 2 components.
 
 use crate::frame_clock::register_session_frame_callback;
-use crate::runtime::session_hub::RUNTIME;
 use crate::runtime::ScopeId;
+use crate::runtime::session_hub::RUNTIME;
 use crate::{Computed, Effect, Resource, Scope, Signal};
 use std::any::{Any, TypeId};
 use std::future::Future;

@@ -8,7 +8,7 @@ use crate::typography::{
     FontVariationList, LineHeight, OverflowWrapMode, TextBoxEdge, TextBoxTrim, WhiteSpaceMode,
     WordBreakMode,
 };
-use crate::{TextAlign, TextAlignOrigin, TextDirection, DEFAULT_FONT_SIZE_PX, DEFAULT_FONT_WEIGHT};
+use crate::{DEFAULT_FONT_SIZE_PX, DEFAULT_FONT_WEIGHT, TextAlign, TextAlignOrigin, TextDirection};
 
 /// Typography and text-shaping properties that affect intrinsic text measurement and Taffy layout.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -243,11 +243,7 @@ impl InheritedTextProps {
 }
 
 const fn pick_opt<T: Copy>(child: &Option<T>, parent: &Option<T>) -> Option<T> {
-    if child.is_some() {
-        *child
-    } else {
-        *parent
-    }
+    if child.is_some() { *child } else { *parent }
 }
 
 /// Combined element style bundle (`LayoutStyle`, `TextStyle`, `PaintStyle`) with interactive

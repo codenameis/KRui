@@ -7,7 +7,7 @@ mod expr_gen;
 mod nodes;
 
 use crate::htmlx_parse::ElementIr;
-use crate::struct_analyze::{kebab_to_pascal, ComponentKind, ComponentSpec, FieldRole};
+use crate::struct_analyze::{ComponentKind, ComponentSpec, FieldRole, kebab_to_pascal};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use std::collections::BTreeSet;

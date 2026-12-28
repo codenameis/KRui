@@ -3,8 +3,8 @@
 use crate::sdf_instance::BoxInstanceSpec;
 use crate::wgpu_compositor_effects::pop_layer_into_parent;
 use crate::wgpu_frame_resources::{
-    accumulate_active_layer_bounds, ActiveLayer, EncoderSegment, LayerSlotKind, RecordCounters,
-    RecordEnv,
+    ActiveLayer, EncoderSegment, LayerSlotKind, RecordCounters, RecordEnv,
+    accumulate_active_layer_bounds,
 };
 use krui_scene::DrawPrimitive;
 use krui_style::BoxShadow;
@@ -257,7 +257,7 @@ pub(super) fn should_plan_backdrop_blur(
 
 #[cfg(test)]
 mod tests {
-    use super::{should_plan_backdrop_blur, BlurTargetCapabilities};
+    use super::{BlurTargetCapabilities, should_plan_backdrop_blur};
 
     #[test]
     fn preserve_non_sampleable_root_skips_backdrop_blur() {

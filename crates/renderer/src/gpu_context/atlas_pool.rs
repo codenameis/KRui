@@ -2,8 +2,8 @@
 
 use crate::dual_atlas::DualGlyphAtlas;
 use crate::wgpu_pipeline::{
-    create_color_atlas_texture, create_dual_atlas_bind_group, create_mask_atlas_texture,
-    AtlasTextureViewSpec,
+    AtlasTextureViewSpec, create_color_atlas_texture, create_dual_atlas_bind_group,
+    create_mask_atlas_texture,
 };
 use std::sync::Arc;
 

@@ -354,9 +354,11 @@ mod tests {
             tree.dispatch_touch(&mut clock, 1, TouchPhaseKind::Ended, (100.0, 200.0), 0.02);
             let phases = pinch_phases.borrow();
             assert_eq!(phases.first().map(|p| p.0), Some(GesturePhase::Start));
-            assert!(phases
-                .iter()
-                .any(|p| p.0 == GesturePhase::Update && p.1 > 1.5));
+            assert!(
+                phases
+                    .iter()
+                    .any(|p| p.0 == GesturePhase::Update && p.1 > 1.5)
+            );
             assert_eq!(phases.last().map(|p| p.0), Some(GesturePhase::End));
 
             tree.dispatch_touch(&mut clock, 3, TouchPhaseKind::Started, (40.0, 120.0), 0.05);

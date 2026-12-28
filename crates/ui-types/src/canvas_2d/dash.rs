@@ -69,9 +69,10 @@ fn flatten_subpaths(segments: &[PathSegment]) -> Vec<Vec<(f32, f32)>> {
             ),
             PathSegment::Close => {
                 if let Some(&first) = cur.first()
-                    && cur.last().copied() != Some(first) {
-                        cur.push(first);
-                    }
+                    && cur.last().copied() != Some(first)
+                {
+                    cur.push(first);
+                }
                 if cur.len() >= 2 {
                     polys.push(std::mem::take(&mut cur));
                 }

@@ -1,14 +1,14 @@
 //! Deferred 7-step Stacking Context emission used when a subtree contains negative `z-index`.
 
 use super::{
-    creates_stacking_context, emit_stacking_context, emit_with_hoisted_clip, is_flex_or_grid,
-    is_top_layer_node, node_is_scroll_and_clip, HoistedClipStack, HoistedClipWrap, StackEnv,
-    StackingNodeRole,
+    HoistedClipStack, HoistedClipWrap, StackEnv, StackingNodeRole, creates_stacking_context,
+    emit_stacking_context, emit_with_hoisted_clip, is_flex_or_grid, is_top_layer_node,
+    node_is_scroll_and_clip,
 };
-use crate::view_tree::clip_shape::{compute_child_clip_layer, ClipState, LocalClipLayer};
+use crate::view_tree::clip_shape::{ClipState, LocalClipLayer, compute_child_clip_layer};
 use crate::view_tree::paint::{
-    emit_node_self_box_primitives, emit_node_self_content_primitives, emit_scrollbar_thumb,
-    prepare_node_paint_frame, NodePaintFrame, ScrollbarThumbSpec,
+    NodePaintFrame, ScrollbarThumbSpec, emit_node_self_box_primitives,
+    emit_node_self_content_primitives, emit_scrollbar_thumb, prepare_node_paint_frame,
 };
 use crate::view_tree::pointer_vars::is_pseudo_before_node;
 use crate::view_tree::semantics::is_node_semantically_hidden;

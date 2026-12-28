@@ -1,6 +1,6 @@
 //! Built-in semantic chart color packs and static WCAG-contrast palette specifications.
 
-use crate::theme::{rgba, SurfaceTokens};
+use crate::theme::{SurfaceTokens, rgba};
 use krui_style::Color;
 
 pub(super) const LIGHT_GRID_ALPHA: u8 = 0xd0;

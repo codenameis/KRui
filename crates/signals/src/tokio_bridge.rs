@@ -1,8 +1,8 @@
 //! Built-in multi-threaded `tokio` async runtime and `Scope`-aware task/stream/timer bridges.
 
 use crate::frame_clock::register_async_poller_with_retention;
-use crate::runtime::session_hub::{current_wake_handle, SessionWakeHandle};
-use crate::{batch, current_scope_id, is_scope_alive, ScopeId};
+use crate::runtime::session_hub::{SessionWakeHandle, current_wake_handle};
+use crate::{ScopeId, batch, current_scope_id, is_scope_alive};
 use std::cell::RefCell;
 use std::future::Future;
 use std::marker::PhantomData;

@@ -10,11 +10,7 @@ const MIN_CONTENT_PROBE_WIDTH_PX: f32 = 1.0;
 
 #[inline]
 fn sanitize_nonneg(v: f32) -> f32 {
-    if v.is_finite() {
-        v.max(0.0)
-    } else {
-        0.0
-    }
+    if v.is_finite() { v.max(0.0) } else { 0.0 }
 }
 
 #[inline]

@@ -1,6 +1,6 @@
 //! 4× RGSS MSAA software Z-buffered 3D triangle, sphere-impostor, soft-shadow, and AA capsule rasterizer.
 
-use crate::shading3d::{blend_straight_over, linear_to_srgb, srgb_to_linear, ShadeFlags};
+use crate::shading3d::{ShadeFlags, blend_straight_over, linear_to_srgb, srgb_to_linear};
 use krui_ui_types::{DecodedImage, Size};
 
 const TARGET_SUPERSAMPLE: f32 = 1.5;
@@ -133,15 +133,16 @@ impl RasterBuffer3d {
     pub(crate) fn resolve_decoded_image(&mut self) -> Option<DecodedImage> {
         if let Some(prev) = self.cached_image.as_ref()
             && prev.width == self.width
-                && prev.height == self.height
-                && prev.rgba8.as_ref() == self.rgba.as_slice()
-            {
-                return Some(prev.clone());
-            }
+            && prev.height == self.height
+            && prev.rgba8.as_ref() == self.rgba.as_slice()
+        {
+            return Some(prev.clone());
+        }
         if let Some(prev) = self.cached_image.as_mut()
-            && prev.try_reuse_rgba8(self.width, self.height, &self.rgba) {
-                return Some(prev.clone());
-            }
+            && prev.try_reuse_rgba8(self.width, self.height, &self.rgba)
+        {
+            return Some(prev.clone());
+        }
         let fresh = DecodedImage::from_rgba8(self.width, self.height, self.rgba.clone()).ok()?;
         self.cached_image = Some(fresh.clone());
         Some(fresh)

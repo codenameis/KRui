@@ -77,9 +77,9 @@ fn sanitize_dynamic_slot_override(mut ovr: DynamicSlotOverride) -> DynamicSlotOv
         && ![t.a, t.b, t.c, t.d, t.tx, t.ty]
             .iter()
             .all(|v| v.is_finite())
-        {
-            ovr.transform = None;
-        }
+    {
+        ovr.transform = None;
+    }
     if let Some(op) = ovr.opacity {
         ovr.opacity = op.is_finite().then(|| op.clamp(0.0, 1.0));
     }
@@ -291,7 +291,7 @@ impl<A: EngineHudExt> EngineUiHost<A> {
 mod tests {
     use super::*;
     use krui_core::{CoreApp, ElementAttrs, ElementRoleFlags, ViewTree};
-    use krui_signals::{init_async_runtime_mode, AsyncRuntimeMode, Signal};
+    use krui_signals::{AsyncRuntimeMode, Signal, init_async_runtime_mode};
     use krui_style::{Affine2, Color, CompiledStyle, Dimension, LayoutStyle, PaintStyle};
 
     fn hud_box(w: f32, h: f32, color: Color) -> CompiledStyle {

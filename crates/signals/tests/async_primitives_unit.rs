@@ -5,18 +5,18 @@
 
 use futures_core::Stream;
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
-use krui_signals::{debug_stats, AsyncCommand, AsyncStatus};
+use krui_signals::{AsyncCommand, AsyncStatus, debug_stats};
 use krui_signals::{
-    poll_async_tasks, reset_reactive_runtime, AsyncQuery, AsyncSubscription, AsyncWatch, Computed,
-    ReadSignal, Scope, Signal,
+    AsyncQuery, AsyncSubscription, AsyncWatch, Computed, ReadSignal, Scope, Signal,
+    poll_async_tasks, reset_reactive_runtime,
 };
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 
 struct DropCounterStream<S> {

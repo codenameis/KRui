@@ -131,25 +131,26 @@ impl<'ast> Visit<'ast> for HardcodeAstScan<'_> {
 
     fn visit_expr_call(&mut self, node: &'ast ExprCall) {
         if self.check_colors
-            && let syn::Expr::Path(ep) = &*node.func {
-                let path_s = ep
-                    .path
-                    .segments
-                    .iter()
-                    .map(|s| s.ident.to_string())
-                    .collect::<Vec<_>>()
-                    .join("::");
-                if matches!(
-                    path_s.as_str(),
-                    "Color::rgb" | "Color::rgba" | "Color::from_rgba8" | "theme::rgba"
-                ) || path_s.ends_with("::Color::rgb")
-                    || path_s.ends_with("::Color::rgba")
-                    || path_s.ends_with("::Color::from_rgba8")
-                {
-                    self.violations
-                        .push(format!("{} calls `{path_s}(...)`", self.path.display()));
-                }
+            && let syn::Expr::Path(ep) = &*node.func
+        {
+            let path_s = ep
+                .path
+                .segments
+                .iter()
+                .map(|s| s.ident.to_string())
+                .collect::<Vec<_>>()
+                .join("::");
+            if matches!(
+                path_s.as_str(),
+                "Color::rgb" | "Color::rgba" | "Color::from_rgba8" | "theme::rgba"
+            ) || path_s.ends_with("::Color::rgb")
+                || path_s.ends_with("::Color::rgba")
+                || path_s.ends_with("::Color::from_rgba8")
+            {
+                self.violations
+                    .push(format!("{} calls `{path_s}(...)`", self.path.display()));
             }
+        }
         visit::visit_expr_call(self, node);
     }
 
@@ -307,9 +308,10 @@ impl<'ast> Visit<'ast> for BranchSniffScan<'_> {
         if matches!(node.op, syn::BinOp::Eq(_) | syn::BinOp::Ne(_)) {
             for side in [&*node.left, &*node.right] {
                 if let syn::Expr::Lit(el) = side
-                    && let syn::Lit::Str(ls) = &el.lit {
-                        self.flag_if_needle("cmp literal", &ls.value());
-                    }
+                    && let syn::Lit::Str(ls) = &el.lit
+                {
+                    self.flag_if_needle("cmp literal", &ls.value());
+                }
             }
         }
         visit::visit_expr_binary(self, node);
@@ -323,9 +325,10 @@ impl<'ast> Visit<'ast> for BranchSniffScan<'_> {
         ) {
             for arg in &node.args {
                 if let syn::Expr::Lit(el) = arg
-                    && let syn::Lit::Str(ls) = &el.lit {
-                        self.flag_if_needle(&format!("method `{name}` literal"), &ls.value());
-                    }
+                    && let syn::Lit::Str(ls) = &el.lit
+                {
+                    self.flag_if_needle(&format!("method `{name}` literal"), &ls.value());
+                }
             }
         }
         visit::visit_expr_method_call(self, node);

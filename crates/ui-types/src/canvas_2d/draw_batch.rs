@@ -1,11 +1,11 @@
 //! Batch drawing methods implemented on [`super::CanvasContext2D`].
 
+use super::CanvasContext2D;
 use super::batch::{
-    apply_color_alpha, scale_gradient_alpha, BatchMarker, BatchRect, BatchSegment,
-    CanvasMarkerShape, CanvasStrokePaint,
+    BatchMarker, BatchRect, BatchSegment, CanvasMarkerShape, CanvasStrokePaint, apply_color_alpha,
+    scale_gradient_alpha,
 };
 use super::commands::CanvasCommand;
-use super::CanvasContext2D;
 
 impl CanvasContext2D {
     /// Appends a single batched command filling many axis-aligned rectangles.

@@ -3,7 +3,7 @@
 use crate::backend::DomNodeId;
 use crate::browser_canvas2d::CanvasBinding;
 use crate::browser_events::{
-    attach_delegated_ripple_listener, RegisteredListener, TapState, INITIAL_TAP_STATE,
+    INITIAL_TAP_STATE, RegisteredListener, TapState, attach_delegated_ripple_listener,
 };
 use crate::browser_svg_fetch::SvgFetchState;
 use std::cell::{Cell, RefCell};

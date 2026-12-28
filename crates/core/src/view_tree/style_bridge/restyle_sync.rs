@@ -2,7 +2,7 @@
 
 mod apply;
 mod restyle_commit;
-use apply::{apply_stylo_node_damage, RestylePassFlags};
+use apply::{RestylePassFlags, apply_stylo_node_damage};
 
 use crate::view_tree::pointer_vars::is_pseudo_node;
 use crate::view_tree::{NodeId, ViewTreeInner};
@@ -281,11 +281,11 @@ pub(crate) fn reapply_node_style_from_stylo(
         && let Some((tn, lay)) = inner
             .node(vid)
             .and_then(|n| n.taffy_node.map(|t| (t, n.style.layout)))
-        {
-            super::semantic_visibility::set_effective_taffy_layout(inner, vid, tn, lay);
-            inner.layout_engine.mark_dirty(tn);
-            inner.mark_node_structure_dirty(vid);
-        }
+    {
+        super::semantic_visibility::set_effective_taffy_layout(inner, vid, tn, lay);
+        inner.layout_engine.mark_dirty(tn);
+        inner.mark_node_structure_dirty(vid);
+    }
 }
 
 pub(super) fn finish_replace_author_stylesheets(inner: &mut ViewTreeInner) {

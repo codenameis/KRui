@@ -3,8 +3,8 @@
 use crate::backend::{DomEventCallback, DomEventKind, DomNodeId};
 use crate::mock_backend::{MockDomBackend, MockDomNode};
 use krui_ui_types::{
-    scope_prevent_default_key, scope_prevent_default_wheel, LongPressEvent, PinchEvent,
-    PointerEvent, SwipeEvent, WheelEvent,
+    LongPressEvent, PinchEvent, PointerEvent, SwipeEvent, WheelEvent, scope_prevent_default_key,
+    scope_prevent_default_wheel,
 };
 
 impl MockDomBackend {
@@ -242,9 +242,10 @@ impl MockDomBackend {
         let mut consumed = false;
         for cb in handlers {
             if let DomEventCallback::Swipe(f) = cb
-                && f(ev) {
-                    consumed = true;
-                }
+                && f(ev)
+            {
+                consumed = true;
+            }
         }
         consumed
     }
@@ -260,9 +261,10 @@ impl MockDomBackend {
         let mut consumed = false;
         for cb in handlers {
             if let DomEventCallback::Pinch(f) = cb
-                && f(ev) {
-                    consumed = true;
-                }
+                && f(ev)
+            {
+                consumed = true;
+            }
         }
         consumed
     }
@@ -278,9 +280,10 @@ impl MockDomBackend {
         let mut consumed = false;
         for cb in handlers {
             if let DomEventCallback::LongPress(f) = cb
-                && f(ev) {
-                    consumed = true;
-                }
+                && f(ev)
+            {
+                consumed = true;
+            }
         }
         consumed
     }

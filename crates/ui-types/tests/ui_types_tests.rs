@@ -2,9 +2,9 @@
 
 use krui_style::Color;
 use krui_ui_types::{
-    clear_prevent_default_key, prevent_default_key, take_prevent_default_key, CanvasCommand,
-    CanvasContext2D, KeydownOutcome, PointerButton, PointerEvent, PointerHandler, Size, WheelEvent,
-    WheelHandler,
+    CanvasCommand, CanvasContext2D, KeydownOutcome, PointerButton, PointerEvent, PointerHandler,
+    Size, WheelEvent, WheelHandler, clear_prevent_default_key, prevent_default_key,
+    take_prevent_default_key,
 };
 
 #[test]
@@ -42,9 +42,9 @@ fn event_handlers_and_prevent_default_work_without_core() {
 #[test]
 fn compact_svg_codec_round_trips_and_rejects_truncated_bytes() {
     use krui_ui_types::{
-        decode_svg_data_uri, decode_svg_template_compact, encode_svg_template_compact,
         CanvasFillRule, CanvasLineCap, CanvasLineJoin, PathSegment, SvgColor, SvgVectorOp,
-        SvgVectorTemplate,
+        SvgVectorTemplate, decode_svg_data_uri, decode_svg_template_compact,
+        encode_svg_template_compact,
     };
     use std::sync::Arc;
 
@@ -106,7 +106,7 @@ fn compact_svg_codec_round_trips_and_rejects_truncated_bytes() {
 #[cfg(feature = "svg-runtime")]
 #[test]
 fn runtime_svg_parser_parses_material_and_lucide_icons_and_skips_scripts() {
-    use krui_ui_types::{parse_svg_markup_to_template, SvgColor, SvgVectorOp};
+    use krui_ui_types::{SvgColor, SvgVectorOp, parse_svg_markup_to_template};
 
     let svg = r##"<?xml version="1.0"?>
     <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -161,8 +161,8 @@ fn hangul_automaton_composes_2bulsik_jamo_without_core() {
 #[test]
 fn prevent_default_scope_guards_isolate_nested_early_return_and_panic() {
     use krui_ui_types::{
-        prevent_default_wheel, scope_prevent_default_key, scope_prevent_default_wheel,
-        take_prevent_default_wheel, PreventDefaultKeyGuard, PreventDefaultWheelGuard,
+        PreventDefaultKeyGuard, PreventDefaultWheelGuard, prevent_default_wheel,
+        scope_prevent_default_key, scope_prevent_default_wheel, take_prevent_default_wheel,
     };
 
     // Nested dispatch preserves outer flag without leaking inner state.

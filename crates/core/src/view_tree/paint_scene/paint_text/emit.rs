@@ -1,10 +1,10 @@
 //! Input scroll clamping, text origin alignment, and shaped-layout cache management.
 
-use super::{compute_shaped_width_key, InputScrollQuery};
+use super::{InputScrollQuery, compute_shaped_width_key};
 use crate::view_tree::content_box::effective_node_text_style;
 use crate::view_tree::grapheme::{
-    textarea_visible_inner_height, update_input_scroll_x, update_textarea_scroll_y,
-    TextareaScrollMetrics,
+    TextareaScrollMetrics, textarea_visible_inner_height, update_input_scroll_x,
+    update_textarea_scroll_y,
 };
 use crate::view_tree::node::compute_node_shaped_key;
 use crate::view_tree::paint_text_decorations::ShapedNodeTextMeta;

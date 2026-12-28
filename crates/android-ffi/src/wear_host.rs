@@ -3,7 +3,7 @@
 
 use krui_host_api::{HostEnvPatch, HostedApp};
 use krui_style::{ColorDepthBits, DamageTrackingMode, DisplayShape, RootProfileAttrs, TierProfile};
-use krui_ui_types::{next_spatial_focus, FocusableCandidate, NodeId, SpatialNavDirection};
+use krui_ui_types::{FocusableCandidate, NodeId, SpatialNavDirection, next_spatial_focus};
 
 /// Wear OS rendering strategy selected according to screen complexity (scrolling vs static watchface).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

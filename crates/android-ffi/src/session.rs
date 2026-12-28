@@ -3,7 +3,7 @@
 mod ime_ops;
 
 use crate::ime_bridge::{
-    input_kind_to_android_code, touch_phase_from_android_action, AndroidTextInputHost,
+    AndroidTextInputHost, input_kind_to_android_code, touch_phase_from_android_action,
 };
 use krui_a11y::AccessTree;
 use krui_host_api::{
@@ -411,11 +411,7 @@ impl AndroidSession {
 }
 
 fn sanitize_non_negative_px(v: f32) -> f32 {
-    if v.is_finite() {
-        v.max(0.0)
-    } else {
-        0.0
-    }
+    if v.is_finite() { v.max(0.0) } else { 0.0 }
 }
 
 fn sanitize_scale(scale_factor: f32) -> f32 {

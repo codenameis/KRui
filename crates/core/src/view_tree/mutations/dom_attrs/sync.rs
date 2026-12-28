@@ -1,6 +1,6 @@
 //! Image, value, input `type`, and range-bound attribute synchronization.
 
-use super::{stored_attr_f32, AttrDeferredCallbacks};
+use super::{AttrDeferredCallbacks, stored_attr_f32};
 use crate::view_tree::controls::forms::{apply_input_kind_transition, clear_ime_on_input_switch};
 use crate::view_tree::controls::{
     format_range_value, parse_and_clamp_range_value, sanitize_range_bounds,

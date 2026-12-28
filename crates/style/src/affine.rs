@@ -3,7 +3,7 @@
 use std::ops::Mul;
 
 mod transform2d;
-pub use self::transform2d::{fast_sin_cos_deg, fast_sin_cos_rad, Transform2D};
+pub use self::transform2d::{Transform2D, fast_sin_cos_deg, fast_sin_cos_rad};
 
 /// Unified 2D affine transformation matrix (`2x3`):
 /// - `x' = a * x + c * y + tx`

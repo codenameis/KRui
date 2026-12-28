@@ -1,6 +1,6 @@
 //! Sphere impostor, contact shadow disc, and anti-aliased depth capsule rasterization.
 
-use super::{MsaaFragment, RasterBuffer3d, MASK_ALL_SAMPLES, RGSS_OFFSETS};
+use super::{MASK_ALL_SAMPLES, MsaaFragment, RGSS_OFFSETS, RasterBuffer3d};
 use crate::shading3d::{blend_straight_over, shade_sphere_studio, smoothstep};
 
 impl RasterBuffer3d {

@@ -2,7 +2,7 @@
 
 use crate::view_tree::content_box::{compute_shaped_width_key, single_line_input_align_dx};
 use crate::view_tree::grapheme::{
-    update_input_scroll_x, update_textarea_scroll_y, TextareaScrollMetrics,
+    TextareaScrollMetrics, update_input_scroll_x, update_textarea_scroll_y,
 };
 use crate::view_tree::node::compute_node_shaped_key;
 use crate::view_tree::text_edit::compose_node_display_and_ime_ranges;

@@ -4,7 +4,7 @@ mod attr_safety;
 use self::attr_safety::{is_forbidden_raw_attr, is_legacy_layout_attr, is_unsafe_url_attr};
 pub(super) use self::attr_safety::{is_ident, validate_design_attr};
 
-use crate::expr_parse::{parse_expr, Expr};
+use crate::expr_parse::{Expr, parse_expr};
 use crate::struct_analyze::ComponentSpec;
 use proc_macro2::Span;
 
@@ -240,13 +240,17 @@ pub(super) fn classify_attrs(
         if is_legacy_layout_attr(&name_low) {
             return Err(syn::Error::new(
                 span,
-                format!("inline/legacy layout attribute `{name}` is forbidden in `.htmlx`; move styling to `<name>.css`"),
+                format!(
+                    "inline/legacy layout attribute `{name}` is forbidden in `.htmlx`; move styling to `<name>.css`"
+                ),
             ));
         }
         if is_forbidden_raw_attr(name) {
             return Err(syn::Error::new(
                 span,
-                format!("unsafe HTML attribute `{name}` is forbidden in `.htmlx`; use `@event` bindings instead"),
+                format!(
+                    "unsafe HTML attribute `{name}` is forbidden in `.htmlx`; use `@event` bindings instead"
+                ),
             ));
         }
         if let Some(binding_name) = name.strip_prefix(':') {
@@ -298,7 +302,9 @@ pub(super) fn classify_attrs(
         } else if is_custom_component {
             return Err(syn::Error::new(
                 span,
-                format!("static attribute `{name}` is unsupported on custom component tags; pass a `:prop` or set it inside the child template"),
+                format!(
+                    "static attribute `{name}` is unsupported on custom component tags; pass a `:prop` or set it inside the child template"
+                ),
             ));
         } else {
             parsed.static_attrs.push((name.to_string(), val));
@@ -363,7 +369,9 @@ fn parse_colon_binding(
         if !style_prop.starts_with("--") || style_prop.len() <= 2 {
             return Err(syn::Error::new(
                 span,
-                format!("`:style.{style_prop}` is forbidden; only CSS custom properties (`:style.--name`) may be bound"),
+                format!(
+                    "`:style.{style_prop}` is forbidden; only CSS custom properties (`:style.--name`) may be bound"
+                ),
             ));
         }
         let expr = parse_expr(val, span, spec, loop_vars)?;
@@ -372,12 +380,13 @@ fn parse_colon_binding(
     }
     let expr = parse_expr(val, span, spec, loop_vars)?;
     if let crate::expr_parse::Expr::Str(ref lit) = expr
-        && attr_safety::is_unsafe_url_attr(&bind_low, lit) {
-            return Err(syn::Error::new(
-                span,
-                format!("unsafe URL literal in `:{binding_name}` binding"),
-            ));
-        }
+        && attr_safety::is_unsafe_url_attr(&bind_low, lit)
+    {
+        return Err(syn::Error::new(
+            span,
+            format!("unsafe URL literal in `:{binding_name}` binding"),
+        ));
+    }
     parsed.bound_attrs.push((
         if is_custom_component {
             binding_name.to_string()

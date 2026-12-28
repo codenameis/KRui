@@ -1,10 +1,10 @@
 //! Fast-path direct vertex tessellation for batched canvas point markers (`wgpu`).
 
+use crate::ATLAS_SIZE;
 use crate::tessellate_batch_aa::emit_phys_segment;
 use crate::tessellate_vertex::{
-    apply_opacity, push_colored_quad, push_solid_tri, to_ndc, tx_scale, GpuVertex,
+    GpuVertex, apply_opacity, push_colored_quad, push_solid_tri, to_ndc, tx_scale,
 };
-use crate::ATLAS_SIZE;
 use krui_style::Affine2;
 use krui_ui_types::{BatchMarker, CanvasMarkerShape};
 use lyon_tessellation::VertexBuffers;

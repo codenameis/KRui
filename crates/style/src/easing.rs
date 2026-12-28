@@ -29,11 +29,7 @@ fn linear_registry() -> &'static RwLock<LinearStopPool> {
 
 #[inline]
 fn canon_f32(v: f32) -> f32 {
-    if v == 0.0 {
-        0.0
-    } else {
-        v
-    }
+    if v == 0.0 { 0.0 } else { v }
 }
 
 #[inline]
@@ -115,17 +111,18 @@ impl LinearCurveRef {
         }
         let hash = hash_linear_stops(&stops);
         if let Ok(read) = linear_registry().read()
-            && let Some(bucket) = read.buckets.get(&hash) {
-                for &idx in bucket {
-                    if read
-                        .entries
-                        .get(idx as usize)
-                        .is_some_and(|e| stops_bit_eq(e.as_ref(), &stops))
-                    {
-                        return Self::Interned(idx);
-                    }
+            && let Some(bucket) = read.buckets.get(&hash)
+        {
+            for &idx in bucket {
+                if read
+                    .entries
+                    .get(idx as usize)
+                    .is_some_and(|e| stops_bit_eq(e.as_ref(), &stops))
+                {
+                    return Self::Interned(idx);
                 }
             }
+        }
         let mut reg = linear_registry().write().unwrap_or_else(|e| e.into_inner());
         if let Some(bucket) = reg.buckets.get(&hash) {
             for &idx in bucket {

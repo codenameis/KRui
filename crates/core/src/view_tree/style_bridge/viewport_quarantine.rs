@@ -3,9 +3,9 @@
 use super::content_visibility::read_content_box_size;
 use super::restyle_sync::flush_pending_restyle;
 use super::viewport_quarantine_geom::{
-    collect_container_items, collect_eligible_scroll_containers, collect_protected_ancestors,
-    container_view_matches, container_view_snapshot, item_subtree_quarantinable, rects_close,
-    resolve_container_view, should_item_sleep, ContainerViewSnapshot,
+    ContainerViewSnapshot, collect_container_items, collect_eligible_scroll_containers,
+    collect_protected_ancestors, container_view_matches, container_view_snapshot,
+    item_subtree_quarantinable, rects_close, resolve_container_view, should_item_sleep,
 };
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_css_engine::layout::QuarantineInvalidation;
@@ -638,11 +638,13 @@ mod tests {
             assert!(!did_relayout, "clean scroll must trigger 0 relayouts");
         }
         assert_eq!(tree.relayout_passes(), base_relayouts);
-        assert!(!tree
-            .inner
-            .borrow()
-            .dom
-            .node_flags_quarantined(sections[148]));
+        assert!(
+            !tree
+                .inner
+                .borrow()
+                .dom
+                .node_flags_quarantined(sections[148])
+        );
     }
 
     #[test]
@@ -698,21 +700,25 @@ mod tests {
         let mut scene = PaintScene::new(400, 400, Color::TRANSPARENT);
         drop(tree.build_paint_scene_with_damage_into(400, 400, &mut scene));
         let mut inner = tree.inner.borrow_mut();
-        assert!(inner
-            .style
-            .auto_quarantine()
-            .entries
-            .contains_key(&rows[150]));
+        assert!(
+            inner
+                .style
+                .auto_quarantine()
+                .entries
+                .contains_key(&rows[150])
+        );
         for entry in inner.style.auto_quarantine_mut().entries.values_mut() {
             entry.deferred_layout_dirty = false;
         }
         super::mark_dirty_sleeping_containers(&mut inner, 400.0, 400.0);
-        assert!(inner
-            .style
-            .auto_quarantine()
-            .entries
-            .values()
-            .filter(|e| e.sleeping)
-            .all(|e| !e.deferred_layout_dirty));
+        assert!(
+            inner
+                .style
+                .auto_quarantine()
+                .entries
+                .values()
+                .filter(|e| e.sleeping)
+                .all(|e| !e.deferred_layout_dirty)
+        );
     }
 }

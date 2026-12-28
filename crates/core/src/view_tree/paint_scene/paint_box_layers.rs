@@ -5,8 +5,8 @@
 mod borders;
 pub(super) use self::borders::emit_base_and_shadow_boxes;
 use self::borders::emit_outline_layer;
-pub(crate) use self::borders::{emit_scrollbar_thumb, ScrollbarThumbSpec};
-use crate::view_tree::paint::{push_flat_box, FlatBoxSpec, NodePaintFrame};
+pub(crate) use self::borders::{ScrollbarThumbSpec, emit_scrollbar_thumb};
+use crate::view_tree::paint::{FlatBoxSpec, NodePaintFrame, push_flat_box};
 use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::LayoutRect;
 use krui_style::{Color, LayoutStyle, PaintStyle};

@@ -14,8 +14,8 @@
     )
 )]
 
-use krui_showcase::ui::pages::main_page::MainPage;
 use krui_showcase::ShowcaseApp;
+use krui_showcase::ui::pages::main_page::MainPage;
 
 fn main() -> Result<(), &'static str> {
     #[cfg(target_arch = "wasm32")]
@@ -34,8 +34,8 @@ fn main() -> Result<(), &'static str> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use krui::web::{MockDomBackend, WebDomTree, WebDomTreeBridge};
-    use krui_showcase::ui::pages::main_page::MainPage;
     use krui_showcase::ShowcaseApp;
+    use krui_showcase::ui::pages::main_page::MainPage;
     use std::sync::Arc;
     use ui::{ManualAsyncBridge, RuntimeHandle, UiTurnDriver};
 

@@ -1,7 +1,7 @@
 //! Compositor-level CSS `transition` parsing and non-layout paint interpolation.
 
 mod clauses;
-pub use self::clauses::{parse_transition_property_list, TransitionExtraClauses};
+pub use self::clauses::{TransitionExtraClauses, parse_transition_property_list};
 use crate::easing::TransitionCurve;
 use crate::transition_layout::LayoutTransitionMask;
 

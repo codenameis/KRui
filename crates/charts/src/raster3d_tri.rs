@@ -1,11 +1,11 @@
 //! 4× RGSS MSAA triangle setup, centroid barycentric interpolation, and linear PBR fragment shading.
 
 use crate::raster3d::{
-    MsaaFragment, RasterBuffer3d, TriShadeOpts, TriVert3d, MASK_ALL_SAMPLES, RGSS_OFFSETS,
+    MASK_ALL_SAMPLES, MsaaFragment, RGSS_OFFSETS, RasterBuffer3d, TriShadeOpts, TriVert3d,
 };
 use crate::shading3d::{
-    apply_bar_bevel, apply_surface_overlays, norm3, shade_studio_pbr, ShadeFlags, StudioMaterial,
-    SurfaceOverlayInput,
+    ShadeFlags, StudioMaterial, SurfaceOverlayInput, apply_bar_bevel, apply_surface_overlays,
+    norm3, shade_studio_pbr,
 };
 
 impl RasterBuffer3d {

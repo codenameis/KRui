@@ -4,9 +4,9 @@
 #![forbid(unsafe_code)]
 
 use krui_style::{
-    is_bidi_control_char, sanitize_untrusted_text, BoxShadow, Color, FontFamilyStack, GridTrack,
-    GridTrackList, HtmlTag, InheritedTextProps, LayoutStyle, PaintStyle, TextAlign, TextDirection,
-    TextStyle, TransitionCurve,
+    BoxShadow, Color, FontFamilyStack, GridTrack, GridTrackList, HtmlTag, InheritedTextProps,
+    LayoutStyle, PaintStyle, TextAlign, TextDirection, TextStyle, TransitionCurve,
+    is_bidi_control_char, sanitize_untrusted_text,
 };
 use std::collections::HashSet;
 

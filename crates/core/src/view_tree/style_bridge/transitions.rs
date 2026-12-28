@@ -3,7 +3,7 @@
 //! W3C per-property slot reversing and delay/wake timing inside `ViewTree`.
 
 pub(crate) use crate::view_tree::dom::transition_slots::{
-    sync_paint_slot, ActivePaintTransition, RunningPaintSlot, SlotTiming,
+    ActivePaintTransition, RunningPaintSlot, SlotTiming, sync_paint_slot,
 };
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_style::{CompiledStyle, PaintStyle, TransitionClause, TransitionMask};
@@ -379,22 +379,23 @@ impl ViewTree {
 
 fn mark_progressed_transition_node(inner: &mut ViewTreeInner, nid: NodeId) {
     if let Some(slot) = inner.dirty.paint_slot(nid)
-        && let Some(node) = inner.node(nid).filter(|n| n.alive() && !n.is_anchor()) {
-            let eff = inner.active_transition_paint(nid, node.style.paint);
-            let role = if node.parent.is_none() {
-                super::stacking_env::StackingNodeRole::RootOrTopLayer
-            } else {
-                super::stacking_env::StackingNodeRole::for_child(slot.env.parent_is_flex_or_grid)
-            };
-            let now_sc = super::stacking_env::creates_stacking_context(node, &eff, role);
-            let prev_group_op = slot.mode.self_only() && slot.base_opacity < 0.999;
-            let next_group_op =
-                slot.mode.self_only() && (slot.env.opacity * eff.opacity).clamp(0.0, 1.0) < 0.999;
-            if now_sc == slot.mode.is_sc() && !prev_group_op && !next_group_op {
-                inner.mark_node_paint_only_dirty(nid);
-                return;
-            }
+        && let Some(node) = inner.node(nid).filter(|n| n.alive() && !n.is_anchor())
+    {
+        let eff = inner.active_transition_paint(nid, node.style.paint);
+        let role = if node.parent.is_none() {
+            super::stacking_env::StackingNodeRole::RootOrTopLayer
+        } else {
+            super::stacking_env::StackingNodeRole::for_child(slot.env.parent_is_flex_or_grid)
+        };
+        let now_sc = super::stacking_env::creates_stacking_context(node, &eff, role);
+        let prev_group_op = slot.mode.self_only() && slot.base_opacity < 0.999;
+        let next_group_op =
+            slot.mode.self_only() && (slot.env.opacity * eff.opacity).clamp(0.0, 1.0) < 0.999;
+        if now_sc == slot.mode.is_sc() && !prev_group_op && !next_group_op {
+            inner.mark_node_paint_only_dirty(nid);
+            return;
         }
+    }
     inner.mark_node_structure_dirty(nid);
 }
 

@@ -1,8 +1,8 @@
 //! Scrollbar pointer dragging, wheel scroll chaining, keyboard scroll, and `ViewTree` scroll API.
 
 use super::{
-    compute_scrollbar_geometry, compute_textarea_max_scroll_y, ScrollCallback,
-    KEYBOARD_SCROLL_LINE_STEP_PX, KEYBOARD_SCROLL_PAGE_FRACTION,
+    KEYBOARD_SCROLL_LINE_STEP_PX, KEYBOARD_SCROLL_PAGE_FRACTION, ScrollCallback,
+    compute_scrollbar_geometry, compute_textarea_max_scroll_y,
 };
 use crate::view_tree::hit_test::{hit_test_any_node, hit_test_scrollable_node};
 use crate::view_tree::node::ClickTarget;
@@ -308,16 +308,17 @@ impl ViewTree {
             if dy_valid
                 && let Some(popup_handled) =
                     try_handle_select_popup_scroll(&mut inner, x, y, delta_y)
-                {
-                    return popup_handled;
-                }
+            {
+                return popup_handled;
+            }
             let modal = crate::view_tree::semantics::active_modal_dialog(&inner);
             let mut cur =
                 hit_test_any_node(&inner, x, y).or_else(|| hit_test_scrollable_node(&inner, x, y));
             if let (Some(_), Some(start)) = (modal, cur)
-                && !crate::view_tree::semantics::is_node_within_active_modal(&inner, start) {
-                    return false;
-                }
+                && !crate::view_tree::semantics::is_node_within_active_modal(&inner, start)
+            {
+                return false;
+            }
             let mut rem_x = if dx_valid { delta_x } else { 0.0 };
             let mut rem_y = if dy_valid { delta_y } else { 0.0 };
             let mut cbs = Vec::new();

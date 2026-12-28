@@ -1,12 +1,12 @@
 //! `ViewTree` queries, hotspot visibility, compiled node allocation, and focus/root setters.
 
-use super::dom::dom_store::{init_sparse_for_compiled_node, CompiledNodeSparseInit};
-use super::node::{resolve_tag_semantic_role, ElementNode};
+use super::dom::dom_store::{CompiledNodeSparseInit, init_sparse_for_compiled_node};
+use super::node::{ElementNode, resolve_tag_semantic_role};
 use super::style_bridge::content_box::sync_node_text_context;
 use super::style_bridge::sync::attach_compiled_node_to_parent;
 use super::{
-    focus_pointer, node, semantics, A11yId, ElementAttrs, ElementRoleFlags, InputKind, NodeId,
-    ViewTree,
+    A11yId, ElementAttrs, ElementRoleFlags, InputKind, NodeId, ViewTree, focus_pointer, node,
+    semantics,
 };
 use krui_style::{
     ColorDepthBits, CompiledStyle, DisplayShape, ReducedMotionPreference, RootProfileAttrs,

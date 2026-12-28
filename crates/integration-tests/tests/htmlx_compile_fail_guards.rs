@@ -28,7 +28,9 @@ impl TempCrate {
         let ui_path = ws_root.join("crates/ui");
         let ui_path_str = ui_path.to_string_lossy().replace('\\', "/");
         let krui_dep = if use_desktop {
-            format!("krui = {{ path = \"{ws_root_str}\", default-features = false, features = [\"desktop\"] }}\n")
+            format!(
+                "krui = {{ path = \"{ws_root_str}\", default-features = false, features = [\"desktop\"] }}\n"
+            )
         } else {
             String::new()
         };
@@ -198,10 +200,19 @@ fn rejects_binding_typos_and_type_mismatches() {
         "prop_typo",
         &[
             ("src/lib.rs", "pub mod child;\npub mod parent;"),
-            ("src/child.rs", "use ui::{Prop, Widget};\n#[derive(Widget)]\npub struct ChildItem { title: Prop<String> }"),
+            (
+                "src/child.rs",
+                "use ui::{Prop, Widget};\n#[derive(Widget)]\npub struct ChildItem { title: Prop<String> }",
+            ),
             ("src/child.htmlx", "<span>{{ title }}</span>"),
-            ("src/parent.rs", "use crate::child::ChildItem;\nuse ui::View;\n#[derive(View)]\npub struct Parent { label: String }"),
-            ("src/parent.htmlx", "<div><child-item :titel=\"label\" /></div>"),
+            (
+                "src/parent.rs",
+                "use crate::child::ChildItem;\nuse ui::View;\n#[derive(View)]\npub struct Parent { label: String }",
+            ),
+            (
+                "src/parent.htmlx",
+                "<div><child-item :titel=\"label\" /></div>",
+            ),
         ],
         false,
         &["__ui_set_prop_titel"],
@@ -210,10 +221,19 @@ fn rejects_binding_typos_and_type_mismatches() {
         "prop_type_mismatch",
         &[
             ("src/lib.rs", "pub mod child;\npub mod parent;"),
-            ("src/child.rs", "use ui::{Prop, Widget};\n#[derive(Widget)]\npub struct ChildItem { id: Prop<u64> }"),
+            (
+                "src/child.rs",
+                "use ui::{Prop, Widget};\n#[derive(Widget)]\npub struct ChildItem { id: Prop<u64> }",
+            ),
             ("src/child.htmlx", "<span>{{ id }}</span>"),
-            ("src/parent.rs", "use crate::child::ChildItem;\nuse ui::View;\n#[derive(View)]\npub struct Parent { bad_id: String }"),
-            ("src/parent.htmlx", "<div><child-item :id=\"bad_id\" /></div>"),
+            (
+                "src/parent.rs",
+                "use crate::child::ChildItem;\nuse ui::View;\n#[derive(View)]\npub struct Parent { bad_id: String }",
+            ),
+            (
+                "src/parent.htmlx",
+                "<div><child-item :id=\"bad_id\" /></div>",
+            ),
         ],
         false,
         &["E0308"],
@@ -222,10 +242,19 @@ fn rejects_binding_typos_and_type_mismatches() {
         "emit_typo",
         &[
             ("src/lib.rs", "pub mod child;\npub mod parent;"),
-            ("src/child.rs", "use ui::{Emit, Widget};\n#[derive(Widget)]\npub struct ChildItem { select: Emit<u64> }"),
+            (
+                "src/child.rs",
+                "use ui::{Emit, Widget};\n#[derive(Widget)]\npub struct ChildItem { select: Emit<u64> }",
+            ),
             ("src/child.htmlx", "<button></button>"),
-            ("src/parent.rs", "use crate::child::ChildItem;\nuse ui::View;\n#[derive(View)]\npub struct Parent {}\nimpl Parent { fn on_sel(&mut self, _v: u64) {} }"),
-            ("src/parent.htmlx", "<div><child-item @selct=\"on_sel($value)\" /></div>"),
+            (
+                "src/parent.rs",
+                "use crate::child::ChildItem;\nuse ui::View;\n#[derive(View)]\npub struct Parent {}\nimpl Parent { fn on_sel(&mut self, _v: u64) {} }",
+            ),
+            (
+                "src/parent.htmlx",
+                "<div><child-item @selct=\"on_sel($value)\" /></div>",
+            ),
         ],
         false,
         &["__ui_drain_emit_selct"],
@@ -234,10 +263,19 @@ fn rejects_binding_typos_and_type_mismatches() {
         "emit_type_mismatch",
         &[
             ("src/lib.rs", "pub mod child;\npub mod parent;"),
-            ("src/child.rs", "use ui::{Emit, Widget};\n#[derive(Widget)]\npub struct ChildItem { select: Emit<String> }"),
+            (
+                "src/child.rs",
+                "use ui::{Emit, Widget};\n#[derive(Widget)]\npub struct ChildItem { select: Emit<String> }",
+            ),
             ("src/child.htmlx", "<button></button>"),
-            ("src/parent.rs", "use crate::child::ChildItem;\nuse ui::View;\n#[derive(View)]\npub struct Parent {}\nimpl Parent { fn on_sel(&mut self, _v: u64) {} }"),
-            ("src/parent.htmlx", "<div><child-item @select=\"on_sel($value)\" /></div>"),
+            (
+                "src/parent.rs",
+                "use crate::child::ChildItem;\nuse ui::View;\n#[derive(View)]\npub struct Parent {}\nimpl Parent { fn on_sel(&mut self, _v: u64) {} }",
+            ),
+            (
+                "src/parent.htmlx",
+                "<div><child-item @select=\"on_sel($value)\" /></div>",
+            ),
         ],
         false,
         &["E0308"],
@@ -250,7 +288,10 @@ fn rejects_widget_view_boundary_violations() {
         "widget_with_use",
         &[
             ("src/lib.rs", "pub mod bad;"),
-            ("src/bad.rs", "use ui::{Use, Widget};\npub trait Svc {}\n#[derive(Widget)]\npub struct Bad { svc: Use<dyn Svc> }"),
+            (
+                "src/bad.rs",
+                "use ui::{Use, Widget};\npub trait Svc {}\n#[derive(Widget)]\npub struct Bad { svc: Use<dyn Svc> }",
+            ),
             ("src/bad.htmlx", "<div></div>"),
         ],
         false,
@@ -260,9 +301,15 @@ fn rejects_widget_view_boundary_violations() {
         "widget_with_view_child",
         &[
             ("src/lib.rs", "pub mod inner_view;\npub mod bad_widget;"),
-            ("src/inner_view.rs", "use ui::View;\n#[derive(View)]\npub struct InnerView {}"),
+            (
+                "src/inner_view.rs",
+                "use ui::View;\n#[derive(View)]\npub struct InnerView {}",
+            ),
             ("src/inner_view.htmlx", "<div></div>"),
-            ("src/bad_widget.rs", "use crate::inner_view::InnerView;\nuse ui::Widget;\n#[derive(Widget)]\npub struct BadWidget {}"),
+            (
+                "src/bad_widget.rs",
+                "use crate::inner_view::InnerView;\nuse ui::Widget;\n#[derive(Widget)]\npub struct BadWidget {}",
+            ),
             ("src/bad_widget.htmlx", "<div><inner-view /></div>"),
         ],
         false,
@@ -287,10 +334,19 @@ fn rejects_widget_view_boundary_violations() {
     assert_case(
         "missing_nested_provide",
         &[
-            ("src/main.rs", "mod child_view;\nmod parent_view;\nstruct EmptyApp;\nfn main() { let app = EmptyApp; ::krui::launch::<parent_view::ParentView, _>(app); }"),
-            ("src/child_view.rs", "use ui::{Use, View};\npub trait SubSvc: Send + Sync {}\n#[derive(View)]\npub struct ChildView { svc: Use<dyn SubSvc> }"),
+            (
+                "src/main.rs",
+                "mod child_view;\nmod parent_view;\nstruct EmptyApp;\nfn main() { let app = EmptyApp; ::krui::launch::<parent_view::ParentView, _>(app); }",
+            ),
+            (
+                "src/child_view.rs",
+                "use ui::{Use, View};\npub trait SubSvc: Send + Sync {}\n#[derive(View)]\npub struct ChildView { svc: Use<dyn SubSvc> }",
+            ),
             ("src/child_view.htmlx", "<section></section>"),
-            ("src/parent_view.rs", "use crate::child_view::ChildView;\nuse ui::View;\n#[derive(View)]\npub struct ParentView {}"),
+            (
+                "src/parent_view.rs",
+                "use crate::child_view::ChildView;\nuse ui::View;\n#[derive(View)]\npub struct ParentView {}",
+            ),
             ("src/parent_view.htmlx", "<main><child-view /></main>"),
         ],
         true,
@@ -317,7 +373,10 @@ fn rejects_component_file_layout_violations() {
         "two_components_one_file",
         &[
             ("src/lib.rs", "pub mod bad;"),
-            ("src/bad.rs", "use ui::Widget;\n#[derive(Widget)]\npub struct WidgetOne {}\n#[derive(Widget)]\npub struct WidgetTwo {}"),
+            (
+                "src/bad.rs",
+                "use ui::Widget;\n#[derive(Widget)]\npub struct WidgetOne {}\n#[derive(Widget)]\npub struct WidgetTwo {}",
+            ),
             ("src/bad.htmlx", "<div></div>"),
         ],
         false,

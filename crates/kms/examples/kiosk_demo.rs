@@ -16,7 +16,7 @@
 
 use krui_core::{CoreApp, ElementAttrs, ElementRoleFlags, ViewTree};
 use krui_kms::{KioskAppHost, KioskHostConfig, MockDrmSink};
-use krui_signals::{init_async_runtime_mode, AsyncRuntimeMode, Signal};
+use krui_signals::{AsyncRuntimeMode, Signal, init_async_runtime_mode};
 use krui_style::{
     Color, CompiledStyle, Dimension, InsetEdges, LayoutStyle, PaintStyle, PositionMode,
 };

@@ -2,11 +2,11 @@
 
 use super::pseudo::{parse_pseudo_class, parse_pseudo_element};
 use super::{
-    compute_complex_specificity, AttrOp, AttrSelector, Combinator, ComplexSelector,
-    CompoundSelector, PseudoClass, SelectorList,
+    AttrOp, AttrSelector, Combinator, ComplexSelector, CompoundSelector, PseudoClass, SelectorList,
+    compute_complex_specificity,
 };
-use crate::atoms::{AtomId, AtomPool};
 use crate::PseudoElementKind;
+use crate::atoms::{AtomId, AtomPool};
 use cssparser::{ParseError, Parser, Token};
 
 pub(super) fn parse_relative_complex_for_nesting<'i>(

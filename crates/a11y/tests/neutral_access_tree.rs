@@ -102,7 +102,7 @@ fn neutral_access_tree_masks_secrets_sanitizes_bounds_and_tracks_focus() {
 #[cfg(feature = "accesskit")]
 #[test]
 fn neutral_action_request_converts_from_accesskit() {
-    use krui_a11y::{accesskit, A11yActionData, A11yActionRequest};
+    use krui_a11y::{A11yActionData, A11yActionRequest, accesskit};
 
     let set_val = accesskit::ActionRequest {
         action: accesskit::Action::SetValue,

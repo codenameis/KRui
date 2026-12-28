@@ -1,8 +1,8 @@
 use super::extract_input_change_cbs;
 use super::range_math::{
-    self, emit_combo_chevron, emit_slider_primitives, format_range_value, push_indicator_rect,
-    quantize_range_value, sanitize_range_bounds, ControlActivationCallbacks, IndicatorLayer,
-    SliderEmitSpec, RANGE_DEFAULT_MAX, RANGE_DEFAULT_STEP,
+    self, ControlActivationCallbacks, IndicatorLayer, RANGE_DEFAULT_MAX, RANGE_DEFAULT_STEP,
+    SliderEmitSpec, emit_combo_chevron, emit_slider_primitives, format_range_value,
+    push_indicator_rect, quantize_range_value, sanitize_range_bounds,
 };
 use crate::view_tree::content_box::content_box_rect;
 use crate::view_tree::focus_transition::FocusTransitionCallbacks;

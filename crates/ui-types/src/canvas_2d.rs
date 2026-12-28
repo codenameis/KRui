@@ -10,11 +10,11 @@ mod paint;
 mod primitives;
 
 pub use self::batch::{
-    apply_color_alpha, BatchMarker, BatchRect, BatchSegment, CanvasMarkerShape, CanvasStrokePaint,
+    BatchMarker, BatchRect, BatchSegment, CanvasMarkerShape, CanvasStrokePaint, apply_color_alpha,
 };
 pub use self::commands::CanvasCommand;
-use self::paint::{rect_to_path_segments, scale_color_alpha, CanvasState};
 pub use self::paint::{CanvasGradient, CanvasGradientStop, CanvasTextAlign};
+use self::paint::{CanvasState, rect_to_path_segments, scale_color_alpha};
 pub use self::primitives::{
     CanvasFillRule, CanvasLineCap, CanvasLineJoin, CanvasRedrawMode, PathSegment, Size,
 };

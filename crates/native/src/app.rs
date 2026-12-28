@@ -13,10 +13,10 @@ use std::borrow::Borrow;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 use ui::{
     AbortToken, AsyncWakeBridge, ComponentInstance, NonQuiescentCommitPolicy, RuntimeHandle,
     UiTurnDriver, ViewRoot,
@@ -77,9 +77,10 @@ impl AsyncWakeBridge for TokioNativeBridge {
 
     fn wake_ui(&self) {
         if let Ok(guard) = self.waker.lock()
-            && let Some(waker) = guard.as_ref() {
-                waker.wake();
-            }
+            && let Some(waker) = guard.as_ref()
+        {
+            waker.wake();
+        }
     }
 }
 

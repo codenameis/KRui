@@ -1,6 +1,6 @@
 use super::super::node::NodeFlags;
-use super::components::StackingCounterDelta;
 use super::DomStore;
+use super::components::StackingCounterDelta;
 use crate::view_tree::NodeId;
 use krui_text::ShapedTextLayout;
 
@@ -239,15 +239,15 @@ impl DomStore {
                 continue;
             }
             if let Some(n) = self.nodes.get_mut(idx)
-                && n.cached_text_layout.is_some() {
-                    if n.text_cache_recent() {
-                        n.set_text_cache_recent(false);
-                        continue;
-                    }
-                    n.cached_text_layout = None;
-                    self.cached_text_layout_entries =
-                        self.cached_text_layout_entries.saturating_sub(1);
+                && n.cached_text_layout.is_some()
+            {
+                if n.text_cache_recent() {
+                    n.set_text_cache_recent(false);
+                    continue;
                 }
+                n.cached_text_layout = None;
+                self.cached_text_layout_entries = self.cached_text_layout_entries.saturating_sub(1);
+            }
         }
     }
 }

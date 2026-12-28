@@ -1,9 +1,9 @@
 //! Top-Layer native `title="..."` plain tooltip overlay rendered above all DOM clip containers.
 
+use crate::view_tree::ViewTreeInner;
 use crate::view_tree::clip_shape::transform_rect_aabb;
 use crate::view_tree::focus_pointer::find_hovered_title_anchor;
 use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_rect;
-use crate::view_tree::ViewTreeInner;
 use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::LayoutRect;
 use krui_style::{Affine2, UA_POPUP_BORDER_COLOR, UA_TOOLTIP_BG_COLOR, UA_TOOLTIP_FG_COLOR};

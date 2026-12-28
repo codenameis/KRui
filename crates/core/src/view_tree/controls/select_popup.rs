@@ -3,11 +3,11 @@
 //! and keyboard navigation.
 
 mod geometry;
-use geometry::{
-    compute_select_popup_geometry, resolve_current_select_index, scroll_row_into_view,
-    SELECT_POPUP_ROW_HEIGHT_PX,
-};
 pub(crate) use geometry::{OverlayStack, SelectPopupState};
+use geometry::{
+    SELECT_POPUP_ROW_HEIGHT_PX, compute_select_popup_geometry, resolve_current_select_index,
+    scroll_row_into_view,
+};
 
 use crate::view_tree::controls::ControlActivationCallbacks;
 use crate::view_tree::focus_transition::FocusTransitionCallbacks;
@@ -188,10 +188,11 @@ pub(crate) fn try_handle_select_popup_pointer_move(
     };
     if !geom.popup_rect.contains(x, y) {
         if let Some(popup) = inner.interaction.select_popup_mut()
-            && popup.pointer_hovered {
-                popup.pointer_hovered = false;
-                inner.mark_dirty();
-            }
+            && popup.pointer_hovered
+        {
+            popup.pointer_hovered = false;
+            inner.mark_dirty();
+        }
         return None;
     }
     let opt_len = inner

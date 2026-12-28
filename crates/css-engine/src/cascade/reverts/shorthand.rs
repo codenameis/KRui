@@ -268,8 +268,8 @@ const SHORTHAND_MAP: &[(&str, &[&str])] = &[
 ];
 
 #[cfg(test)]
-pub(in crate::cascade) fn known_shorthand_entries(
-) -> &'static [(&'static str, &'static [&'static str])] {
+pub(in crate::cascade) fn known_shorthand_entries()
+-> &'static [(&'static str, &'static [&'static str])] {
     SHORTHAND_MAP
 }
 
@@ -410,13 +410,14 @@ fn extract_surviving_fallback_for_prop<'a>(
                     entry.value,
                     prop_canon,
                 )
-            }) {
-                return MatchedDecl {
-                    key,
-                    name: prop,
-                    value: tok,
-                };
-            }
+            })
+        {
+            return MatchedDecl {
+                key,
+                name: prop,
+                value: tok,
+            };
+        }
     }
     MatchedDecl {
         key,

@@ -1,13 +1,13 @@
 //! [`TextEngine`] constructors, cache management, shaping, measurement, and layout assembly.
 
 use crate::cache::{BoundedLruCache, SingleTextKeyFields};
-use crate::font_metrics::{compute_w3c_line_box, LineEdgeRole};
-use crate::font_stacks::{FontContext, SanitizedRichSpan, SHARED_FONT_FACE_EPOCH};
+use crate::font_metrics::{LineEdgeRole, compute_w3c_line_box};
+use crate::font_stacks::{FontContext, SHARED_FONT_FACE_EPOCH, SanitizedRichSpan};
 use crate::line_layout::LineLayoutConfig;
 use crate::shaping_cache::LayoutResolveQuery;
 use crate::{
-    build_shaped_layout, text_wrap_ellipsis, with_shared_fonts, FontBackend, ShapedTextLayout,
-    TextEngine, TextPerfCounters, DEFAULT_TEXT_CACHE_CAPACITY,
+    DEFAULT_TEXT_CACHE_CAPACITY, FontBackend, ShapedTextLayout, TextEngine, TextPerfCounters,
+    build_shaped_layout, text_wrap_ellipsis, with_shared_fonts,
 };
 use krui_style::{FontFaceRule, TextAlign, TextStyle};
 use std::sync::atomic::Ordering;
@@ -244,10 +244,11 @@ impl TextEngine {
             return cached;
         }
         if let Some(w) = max_width
-            && let Some(cached) = self.peek_unwrapped_measure(&clean_text, style, epoch, w) {
-                self.perf.l1_hits += 1;
-                return cached;
-            }
+            && let Some(cached) = self.peek_unwrapped_measure(&clean_text, style, epoch, w)
+        {
+            self.perf.l1_hits += 1;
+            return cached;
+        }
         if let Some(shaped) = self
             .layout_cache
             .peek_by_hash(hash, |k| fields.matches_key(&clean_text, k))
@@ -418,9 +419,10 @@ mod tests {
                 _ => None,
             });
             if let Some(path) = sample_path
-                && let Ok(bytes) = std::fs::read(&path) {
-                    assert!(engine.load_font_bytes(Arc::from(bytes)) >= 1);
-                }
+                && let Ok(bytes) = std::fs::read(&path)
+            {
+                assert!(engine.load_font_bytes(Arc::from(bytes)) >= 1);
+            }
         }
     }
 }

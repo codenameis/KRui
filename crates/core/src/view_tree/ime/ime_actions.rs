@@ -1,10 +1,10 @@
 //! IME composition state machine (`ime_enabled`, `ime_preedit`, `ime_commit`, `ime_finish_composing`, `ime_disabled`).
 
 mod caret_rect;
-pub use self::caret_rect::{caret_rect, CARET_RIGHT_MARGIN};
+pub use self::caret_rect::{CARET_RIGHT_MARGIN, caret_rect};
 pub(crate) use self::caret_rect::{
-    clamp_vertical_span, resolve_editable_line_caret_rect, resolve_ime_local_caret_rect,
-    CaretRectGeom,
+    CaretRectGeom, clamp_vertical_span, resolve_editable_line_caret_rect,
+    resolve_ime_local_caret_rect,
 };
 
 use crate::view_tree::grapheme::{
@@ -259,10 +259,9 @@ impl ViewTree {
         }) else {
             return false;
         };
-        if had_pending_blur
-            && let Some(blur) = flush_deferred_blur_change(&self.inner, nid) {
-                batch(|| (blur.callback)(blur.value));
-            }
+        if had_pending_blur && let Some(blur) = flush_deferred_blur_change(&self.inner, nid) {
+            batch(|| (blur.callback)(blur.value));
+        }
         true
     }
 }

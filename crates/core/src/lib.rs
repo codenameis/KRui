@@ -29,8 +29,8 @@ pub use app_widget::collect_widget_hotspots;
 pub use core_app::CoreApp;
 pub use core_widget_app::{CoreWidgetApp, WIDGET_ACTION_INCREMENT, WIDGET_ACTION_RESET};
 pub use view_tree::{
-    caret_rect, create_router, key_name_for_keydown, route_key, route_key_with_repeat,
-    use_navigator, BranchMountFn, DirectiveContext, ElementAttrs, ElementHandle, ElementRoleFlags,
-    FocusOrigin, HoveredCursorKind, ImeState, Navigator, RouteEntryMeta, Router, RouterOutlet,
-    TextEditSnapshot, ViewFragment, ViewTree, CARET_RIGHT_MARGIN, TOUCH_SLOP_PX,
+    BranchMountFn, CARET_RIGHT_MARGIN, DirectiveContext, ElementAttrs, ElementHandle,
+    ElementRoleFlags, FocusOrigin, HoveredCursorKind, ImeState, Navigator, RouteEntryMeta, Router,
+    RouterOutlet, TOUCH_SLOP_PX, TextEditSnapshot, ViewFragment, ViewTree, caret_rect,
+    create_router, key_name_for_keydown, route_key, route_key_with_repeat, use_navigator,
 };

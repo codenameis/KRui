@@ -163,10 +163,11 @@ fn popover_attr_removal_updates_a11y_and_blurs_outside_modal() {
     tree.set_node_attr(dlg, "modal", "");
     assert!(tree.set_focus_to_node(outside));
     let u1 = tree.build_accessibility_tree(200.0, 200.0);
-    assert!(u1
-        .nodes
-        .iter()
-        .any(|(_, n)| n.label() == Some("outside-btn")));
+    assert!(
+        u1.nodes
+            .iter()
+            .any(|(_, n)| n.label() == Some("outside-btn"))
+    );
 
     tree.remove_node_attr(dlg, "popover");
     assert_eq!(tree.focused_node_id(), None);
@@ -177,10 +178,11 @@ fn popover_attr_removal_updates_a11y_and_blurs_outside_modal() {
             .any(|(_, n)| n.label() == Some("outside-btn")),
         "removing popover on open modal dialog must mark a11y dirty and isolate tree"
     );
-    assert!(u2
-        .nodes
-        .iter()
-        .any(|(_, n)| n.label() == Some("inside-btn")));
+    assert!(
+        u2.nodes
+            .iter()
+            .any(|(_, n)| n.label() == Some("inside-btn"))
+    );
 }
 
 #[test]

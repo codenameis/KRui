@@ -2,8 +2,8 @@
 
 use super::tiny_skia_prim::SkiaPaintCtx;
 use krui_scene::ResolvedConicGradient;
-use krui_style::sample_premul_rgba;
 use krui_style::LayoutRect;
+use krui_style::sample_premul_rgba;
 use std::f32::consts::TAU;
 
 const MAX_CONIC_RASTER_DIM: u32 = 2048;
@@ -38,11 +38,7 @@ fn conic_scale_pair(skia_tx: tiny_skia::Transform) -> (f32, f32) {
 }
 
 fn finite_or(v: f32, fallback: f32) -> f32 {
-    if v.is_finite() {
-        v
-    } else {
-        fallback
-    }
+    if v.is_finite() { v } else { fallback }
 }
 
 fn rasterize_conic_ramp(

@@ -6,15 +6,15 @@
 
 use futures_core::Stream;
 use krui_signals::{
-    debug_stats, poll_async_tasks, reset_reactive_runtime, AsyncCommand, AsyncQuery, AsyncStatus,
-    AsyncSubscription, AsyncWatch, Effect, Scope, Signal,
+    AsyncCommand, AsyncQuery, AsyncStatus, AsyncSubscription, AsyncWatch, Effect, Scope, Signal,
+    debug_stats, poll_async_tasks, reset_reactive_runtime,
 };
 use std::cell::Cell;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -228,9 +228,11 @@ fn tokio_async_command_cancel_previous_and_non_clone_execute() {
     assert!(wait_until(Duration::from_secs(2), || {
         raw_cmd.status.get_untracked() == AsyncStatus::Ready
     }));
-    assert!(raw_cmd
-        .last_value
-        .with_untracked(|v| v.as_ref() == Some(&NonCloneOut(42))));
+    assert!(
+        raw_cmd
+            .last_value
+            .with_untracked(|v| v.as_ref() == Some(&NonCloneOut(42)))
+    );
 
     scope.dispose();
 }
@@ -543,7 +545,7 @@ fn tokio_async_watch_delivers_batched_updates() {
 
 #[test]
 fn paused_scope_interval_skips_background_wakes_until_resumed() {
-    use krui_signals::{spawn_tokio_interval, ReactiveSession};
+    use krui_signals::{ReactiveSession, spawn_tokio_interval};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let sess = ReactiveSession::new();

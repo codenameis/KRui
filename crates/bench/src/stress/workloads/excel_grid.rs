@@ -1,6 +1,6 @@
 //! Excel-style 1,000×20 virtual canvas grid stress workload for `krui-bench`.
 
-use super::{GridViewportState, EXCEL_COLS, EXCEL_ROWS};
+use super::{EXCEL_COLS, EXCEL_ROWS, GridViewportState};
 use krui_core::{CoreApp, ElementRoleFlags};
 use krui_signals::Signal;
 use krui_style::Color;

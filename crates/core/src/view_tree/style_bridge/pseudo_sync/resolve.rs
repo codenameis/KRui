@@ -4,7 +4,7 @@ use crate::view_tree::content_box::sync_node_text_context;
 use crate::view_tree::layout_modes::sync_container_taffy_children;
 use crate::view_tree::node::ElementNode;
 use crate::view_tree::pointer_vars::PseudoKind;
-use crate::view_tree::{unmount_node_subtree, NodeId, ViewTreeInner};
+use crate::view_tree::{NodeId, ViewTreeInner, unmount_node_subtree};
 use krui_a11y::SemanticRole;
 use krui_css_engine::layout::LayoutNodeId as TaffyNodeId;
 use krui_css_engine::{BoxMeta, DomElementState};
@@ -35,14 +35,13 @@ pub(super) fn alloc_pseudo_node(
     let entry = inner.ensure_pseudo_pointer(pid);
     entry.pseudo_kind = Some(kind);
     entry.pseudo_host = Some(host_id);
-    if !is_backdrop
-        && let Some(host) = inner.node_mut(host_id) {
-            if kind == PseudoKind::Before {
-                host.children.insert(0, pid);
-            } else {
-                host.children.push(pid);
-            }
+    if !is_backdrop && let Some(host) = inner.node_mut(host_id) {
+        if kind == PseudoKind::Before {
+            host.children.insert(0, pid);
+        } else {
+            host.children.push(pid);
         }
+    }
     inner.dirty.push_unseeded_transition_node(pid);
     (pid, taffy_node, true)
 }
@@ -136,9 +135,10 @@ fn add_node_control_states(
         }
     }
     if let Some(ctrl) = inner.control(node_id)
-        && ctrl.is_required {
-            state = state.union(DomElementState::REQUIRED);
-        }
+        && ctrl.is_required
+    {
+        state = state.union(DomElementState::REQUIRED);
+    }
     let pp = inner.dom.sparse().pseudo_pointer.get(&node_id);
     let has_attr = |k: &str| pp.is_some_and(|p| p.attrs.iter().any(|(ak, _)| ak == k));
     if has_attr("indeterminate") {

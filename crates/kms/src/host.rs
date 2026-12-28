@@ -1,6 +1,6 @@
 //! End-to-end Linux DRM DumbBuffer + `evdev` kiosk host (`KioskAppHost`).
 
-use crate::commit_planner::{plan_dirtyfb_commits, UNION_BLOAT_SPLIT_RATIO_X10};
+use crate::commit_planner::{UNION_BLOAT_SPLIT_RATIO_X10, plan_dirtyfb_commits};
 use crate::drm_sink::{DrmPixelFormat, DrmPresentSink};
 use crate::evdev_input::{EvdevInputEvent, KioskInputRouter};
 use crate::flush_worker::{FlushWorker, FlushWorkerStats};

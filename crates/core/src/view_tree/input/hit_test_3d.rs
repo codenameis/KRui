@@ -1,17 +1,17 @@
 //! Wave 4C CSS 3D hit-testing and inverse-homography helpers paired with `paint_3d.rs`.
 
 use crate::view_tree::clip_path_resolve::{point_in_resolved_clip_path, resolve_clip_path};
-use crate::view_tree::clip_shape::{compute_padding_box_clip, intersect_clip_states, ClipState};
-use crate::view_tree::hit_test::{node_matches_role, HitFilter};
+use crate::view_tree::clip_shape::{ClipState, compute_padding_box_clip, intersect_clip_states};
+use crate::view_tree::hit_test::{HitFilter, node_matches_role};
 use crate::view_tree::hit_test_geom::{point_inside_clip, point_inside_rounded_rect};
 use crate::view_tree::style_bridge::clip_shape::transform_rect_aabb;
 use crate::view_tree::style_bridge::perspective_geom::{
-    compute_child_3d_context, compute_node_3d_mat, evaluate_perspective_layer, PerspectiveEval,
+    PerspectiveEval, compute_child_3d_context, compute_node_3d_mat, evaluate_perspective_layer,
 };
-use crate::view_tree::style_bridge::stacking_env::{is_top_layer_node, StackEnv};
+use crate::view_tree::style_bridge::stacking_env::{StackEnv, is_top_layer_node};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::LayoutRect;
-use krui_style::{inverse_project_point, Affine2, DisplayMode, Mat4, PaintStyle, PositionMode};
+use krui_style::{Affine2, DisplayMode, Mat4, PaintStyle, PositionMode, inverse_project_point};
 
 /// Walks ancestors of occluded node `occ` to find the nearest visible matching node for `filter`.
 pub(super) fn resolve_occluded_ancestor(
@@ -161,9 +161,10 @@ pub(crate) fn point_inside_box_with_3d(
             lx,
             ly,
             &resolve_clip_path(cp, world_rect, Affine2::IDENTITY),
-        ) {
-            return false;
-        }
+        )
+    {
+        return false;
+    }
     point_inside_rounded_rect(
         lx,
         ly,
@@ -250,9 +251,10 @@ fn step_ancestor_3d(
     let eval = evaluate_perspective_layer(cur.p3d, cur.aff, &ep, wr);
     let mut next_aff = cur.aff * ep.effective_affine_for_rect(wr.x, wr.y, wr.width, wr.height);
     if let PerspectiveEval::Flat2D { combined_3d } = eval
-        && cur.p3d.is_some() {
-            next_aff = combined_3d.to_affine2_projected();
-        }
+        && cur.p3d.is_some()
+    {
+        next_aff = combined_3d.to_affine2_projected();
+    }
     if is_target {
         let inv_h = match eval {
             PerspectiveEval::CulledBackface => return AncestorStep::Hit(false),
@@ -288,9 +290,10 @@ fn step_ancestor_3d(
     };
     cur.opacity = eff_opacity;
     if n.style.layout.is_scroll_container()
-        && let Some(sc) = inner.scroll(cid) {
-            cur.scroll = (cur.scroll.0 + sc.scroll_x, cur.scroll.1 + sc.scroll_y);
-        }
+        && let Some(sc) = inner.scroll(cid)
+    {
+        cur.scroll = (cur.scroll.0 + sc.scroll_x, cur.scroll.1 + sc.scroll_y);
+    }
     AncestorStep::Continue
 }
 

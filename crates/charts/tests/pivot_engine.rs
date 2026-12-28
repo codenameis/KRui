@@ -163,10 +163,11 @@ fn pivot_transpose_drilldown_filter_sort_normalize_and_views() {
     }
 
     // Verify Pie produces SeriesData::Pie
-    assert!(ctrl
-        .chart
-        .dataset
-        .with_untracked(|d| matches!(d.series().first(), Some(SeriesData::Pie(_)))));
+    assert!(
+        ctrl.chart
+            .dataset
+            .with_untracked(|d| matches!(d.series().first(), Some(SeriesData::Pie(_))))
+    );
 }
 
 #[test]

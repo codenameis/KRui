@@ -2,11 +2,11 @@
 
 use crate::view_tree::clip_path_resolve::{point_in_resolved_clip_path, resolve_clip_path};
 use crate::view_tree::clip_shape::{
-    compute_padding_box_clip, intersect_clip_states, resolve_node_visibility, ClipState,
-    NodeClipScope,
+    ClipState, NodeClipScope, compute_padding_box_clip, intersect_clip_states,
+    resolve_node_visibility,
 };
 use crate::view_tree::hit_test_geom::{point_inside_clip, point_inside_rounded_rect};
-use crate::view_tree::node::{is_node_text_selectable, ElementNode};
+use crate::view_tree::node::{ElementNode, is_node_text_selectable};
 use crate::view_tree::style_bridge::clip_shape::transform_rect_aabb;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;

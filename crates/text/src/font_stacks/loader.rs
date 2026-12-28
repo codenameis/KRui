@@ -6,14 +6,14 @@ use crate::font_metrics::register_font_face_rules;
 #[cfg(feature = "system-fonts")]
 use crate::font_presets::load_matching_deferred_family_files;
 use crate::font_presets::{purge_symbol_and_dingbat_faces, resolve_builtin_multilingual_stacks};
-use cosmic_text::{fontdb, FontSystem, Style, SwashCache};
+use cosmic_text::{FontSystem, Style, SwashCache, fontdb};
 use krui_style::{FontFaceRule, FontStyleSlope};
 use std::collections::{HashMap, HashSet};
 #[cfg(feature = "system-fonts")]
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use swash::scale::ScaleContext;
 
 pub(super) const MAX_MISSING_CHAR_CACHE: usize = 1_024;
@@ -460,15 +460,17 @@ mod tests {
             vec![PathBuf::from("nonexistent_custom_font.ttf")],
         );
         let candidates = crate::font_presets::expand_stack_candidates(FontFamilyStack::FluentUI);
-        assert!(ctx
-            .resolve_char_face(&candidates, '\u{E999}', 400, false)
-            .is_none());
+        assert!(
+            ctx.resolve_char_face(&candidates, '\u{E999}', 400, false)
+                .is_none()
+        );
         assert!(!ctx.remaining_system_fonts_loaded);
         assert_eq!(ctx.deferred_font_paths.len(), 1);
         assert!(ctx.missing_chars.contains(&'\u{E999}'));
-        assert!(ctx
-            .resolve_char_face(&candidates, '\u{E999}', 400, false)
-            .is_none());
+        assert!(
+            ctx.resolve_char_face(&candidates, '\u{E999}', 400, false)
+                .is_none()
+        );
     }
 
     #[cfg(feature = "system-fonts")]
@@ -486,9 +488,10 @@ mod tests {
     fn missing_glyph_in_one_family_does_not_poison_explicit_font_stack() {
         let mut ctx = FontContext::new();
         let none_stack = ["NoSuchFontFamilyForTest"];
-        assert!(ctx
-            .resolve_char_face(&none_stack, 'A', 400, false)
-            .is_none());
+        assert!(
+            ctx.resolve_char_face(&none_stack, 'A', 400, false)
+                .is_none()
+        );
         assert!(ctx.missing_chars.contains(&'A'));
 
         let segoe_or_dejavu = [
@@ -635,9 +638,11 @@ mod tests {
             false,
             vec![path.clone()],
         );
-        assert!(missing_ctx
-            .resolve_char_face(&["NoSuchFamily"], 'A', 400, false)
-            .is_none());
+        assert!(
+            missing_ctx
+                .resolve_char_face(&["NoSuchFamily"], 'A', 400, false)
+                .is_none()
+        );
         assert!(missing_ctx.missing_chars.contains(&'A'));
         assert!(missing_ctx.try_load_deferred_family(&fam));
         assert_eq!(missing_ctx.font_face_epoch, 1);

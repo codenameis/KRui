@@ -10,8 +10,8 @@ use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use ui::{AbortToken, AsyncWakeBridge, RuntimeHandle, UiTurnDriver, ViewRoot};
 
 struct WasmAsyncBridge;
@@ -64,8 +64,8 @@ pub fn launch_with_title<V: ViewRoot<Ctx> + 'static, Ctx: 'static>(title: &str, 
     let mounted = Rc::new(RefCell::new(MountedWasmApp { tree, driver, ctx }));
     let mounted_cb = Rc::clone(&mounted);
     let _started = start_browser_raf_loop(
-        Box::new(move || {
-            match mounted_cb.try_borrow_mut() { Ok(mut guard) => {
+        Box::new(move || match mounted_cb.try_borrow_mut() {
+            Ok(mut guard) => {
                 let MountedWasmApp { tree, driver, ctx } = &mut *guard;
                 let mut bridge = WebDomTreeBridge::with_waker(
                     tree,
@@ -73,9 +73,10 @@ pub fn launch_with_title<V: ViewRoot<Ctx> + 'static, Ctx: 'static>(title: &str, 
                     driver.runtime().ui_waker(),
                 );
                 let _ = driver.flush_turn_with_bridge(&mut bridge, ctx);
-            } _ => {
+            }
+            _ => {
                 schedule_browser_raf_turn();
-            }}
+            }
         }),
         Box::new(mounted),
     );

@@ -4,8 +4,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use syn::visit::{self, Visit};
 use syn::Item;
+use syn::visit::{self, Visit};
 
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -55,10 +55,9 @@ fn workspace_manifests_inherit_workspace_lints_and_clippy_budget() {
         if in_members && line.starts_with(']') {
             break;
         }
-        if in_members
-            && let Some(m) = line.strip_prefix('"').and_then(|s| s.split('"').next()) {
-                members.push(m.to_string());
-            }
+        if in_members && let Some(m) = line.strip_prefix('"').and_then(|s| s.split('"').next()) {
+            members.push(m.to_string());
+        }
     }
     assert!(members.len() >= 20, "expected >= 20 workspace members");
     for member in members {
@@ -163,9 +162,10 @@ fn expect_meta_is_unsafe_code(ml: &syn::MetaList) -> bool {
     let mut only_unsafe = true;
     for arg in &args {
         if let syn::Meta::NameValue(nv) = arg
-            && nv.path.is_ident("reason") {
-                continue;
-            }
+            && nv.path.is_ident("reason")
+        {
+            continue;
+        }
         lint_count += 1;
         if !matches!(arg, syn::Meta::Path(p) if p.is_ident("unsafe_code")) {
             only_unsafe = false;
@@ -181,11 +181,12 @@ impl LintAttrScanner<'_> {
             if let syn::Meta::List(ml) = meta
                 && let Ok(args) = ml.parse_args_with(
                     syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
-                ) {
-                    for inner in &args {
-                        self.check_meta(inner);
-                    }
+                )
+            {
+                for inner in &args {
+                    self.check_meta(inner);
                 }
+            }
             return;
         }
         if path.is_ident("allow") {
@@ -222,13 +223,14 @@ impl LintAttrScanner<'_> {
         }
         if path.is_ident("cfg_attr")
             && let syn::Meta::List(ml) = meta
-                && let Ok(args) = ml.parse_args_with(
-                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
-                ) {
-                    for inner in args.iter().skip(1) {
-                        self.check_meta(inner);
-                    }
-                }
+            && let Ok(args) = ml.parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            )
+        {
+            for inner in args.iter().skip(1) {
+                self.check_meta(inner);
+            }
+        }
     }
 }
 

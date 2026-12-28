@@ -3,10 +3,10 @@
 
 use crate::gestures::{LongPressEvent, PinchEvent, SwipeEvent};
 pub use crate::input_primitives::{
-    clear_prevent_default_key, clear_prevent_default_wheel, prevent_default_key,
-    prevent_default_wheel, scope_prevent_default_key, scope_prevent_default_wheel,
-    take_prevent_default_key, take_prevent_default_wheel, ButtonKind, InputKind, KeydownOutcome,
-    Mods, PointerButton, PreventDefaultKeyGuard, PreventDefaultWheelGuard,
+    ButtonKind, InputKind, KeydownOutcome, Mods, PointerButton, PreventDefaultKeyGuard,
+    PreventDefaultWheelGuard, clear_prevent_default_key, clear_prevent_default_wheel,
+    prevent_default_key, prevent_default_wheel, scope_prevent_default_key,
+    scope_prevent_default_wheel, take_prevent_default_key, take_prevent_default_wheel,
 };
 use std::rc::Rc;
 

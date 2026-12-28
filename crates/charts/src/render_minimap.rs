@@ -6,7 +6,7 @@ use crate::theme::ChartTheme;
 use crate::viewport::ViewportState;
 use krui_style::{Color, LayoutRect};
 use krui_ui_types::{
-    apply_color_alpha, CanvasContext2D, CanvasLineCap, CanvasLineJoin, CanvasStrokePaint,
+    CanvasContext2D, CanvasLineCap, CanvasLineJoin, CanvasStrokePaint, apply_color_alpha,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -1,12 +1,12 @@
 //! Write, update, default-fallback read, and clone helpers for [`Signal`].
 
-use crate::runtime::{self, ensure_signal_up_to_date, flush_pending_subscribers, RUNTIME};
-use crate::signal_ops::{record_active_subscription, store_value_in_slot, SignalReadGuard};
-use crate::update_guard::{
-    acquire_signal_for_update, finish_signal_update, InPlaceUpdateGuard, UpdateAcquire,
-    UpdatingFlagGuard,
-};
 use crate::Signal;
+use crate::runtime::{self, RUNTIME, ensure_signal_up_to_date, flush_pending_subscribers};
+use crate::signal_ops::{SignalReadGuard, record_active_subscription, store_value_in_slot};
+use crate::update_guard::{
+    InPlaceUpdateGuard, UpdateAcquire, UpdatingFlagGuard, acquire_signal_for_update,
+    finish_signal_update,
+};
 use std::any::Any;
 use std::rc::Rc;
 

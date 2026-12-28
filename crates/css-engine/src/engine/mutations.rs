@@ -5,8 +5,8 @@ mod attr_sync;
 use super::CssEngine;
 use crate::atoms::AtomId;
 use crate::restyle::{
-    mark_has_anchors, mark_next_siblings_dirty, mark_prev_siblings_dirty, mark_single_node_dirty,
-    MutationKind,
+    MutationKind, mark_has_anchors, mark_next_siblings_dirty, mark_prev_siblings_dirty,
+    mark_single_node_dirty,
 };
 use crate::{CssDomMutation, CssNodeId};
 use smallvec::SmallVec;
@@ -144,10 +144,11 @@ impl CssEngine {
             }
             if (deps.uses_reverse_structural() || deps.has_deps.uses_sibling_combinator())
                 && prev_sib.is_some()
-                && let Some(psib) = prev_sib {
-                    crate::restyle::mark_subtree_dirty(&mut self.dom, has_dirty, psib);
-                    mark_prev_siblings_dirty(&mut self.dom, has_dirty, psib);
-                }
+                && let Some(psib) = prev_sib
+            {
+                crate::restyle::mark_subtree_dirty(&mut self.dom, has_dirty, psib);
+                mark_prev_siblings_dirty(&mut self.dom, has_dirty, psib);
+            }
         }
         if let Some(p) = parent_opt {
             let neighbor_moved = prev_sib
@@ -200,14 +201,15 @@ impl CssEngine {
                 namespace,
             } => {
                 if let Some(idx) = self.dom.resolve_live(node)
-                    && self.dom.set_tag(idx, &mut self.atoms, &tag_name, namespace) {
-                        self.restyle.mark_mutation(
-                            &mut self.dom,
-                            &self.rules,
-                            idx,
-                            MutationKind::Structural,
-                        );
-                    }
+                    && self.dom.set_tag(idx, &mut self.atoms, &tag_name, namespace)
+                {
+                    self.restyle.mark_mutation(
+                        &mut self.dom,
+                        &self.rules,
+                        idx,
+                        MutationKind::Structural,
+                    );
+                }
             }
             CssDomMutation::SetClasses { node, classes } => {
                 self.apply_classes_mutation(node, &classes);

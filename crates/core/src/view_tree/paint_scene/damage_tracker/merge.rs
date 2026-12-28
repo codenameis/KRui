@@ -1,6 +1,6 @@
 //! Glyph bounds, transform clamping, snapshot diffing, and damage rect coalescing.
 
-use super::{TrackedPrimSnap, PRIMITIVE_AA_PAD_PX};
+use super::{PRIMITIVE_AA_PAD_PX, TrackedPrimSnap};
 use krui_style::LayoutRect;
 use krui_style::{Affine2, DamageRect};
 
@@ -91,10 +91,11 @@ fn push_coalesced_rect(dirty: &mut Vec<DamageRect>, r: DamageRect) {
         return;
     }
     if let Some(last) = dirty.last_mut()
-        && last.intersects(r) {
-            *last = last.union(r);
-            return;
-        }
+        && last.intersects(r)
+    {
+        *last = last.union(r);
+        return;
+    }
     dirty.push(r);
 }
 

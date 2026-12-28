@@ -2,17 +2,21 @@
 //! without loss inside a bounded buffer to a UI-local `!Send` callback.
 
 use crate::async_backbone::{
-    run_in_live_owner_batch, AsyncControlSlot, BoxedAsyncStream, MaybeSend,
+    AsyncControlSlot, BoxedAsyncStream, MaybeSend, run_in_live_owner_batch,
 };
-use crate::{is_scope_alive, Signal};
+use crate::{Signal, is_scope_alive};
 use futures_core::Stream;
 use std::cell::RefCell;
 use std::fmt;
 use std::marker::PhantomData;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
+use crate::Scope;
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+use crate::SignalId;
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 use crate::async_backbone::NextStreamItem;
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
@@ -21,10 +25,6 @@ use crate::async_local::SessionTaskWaker;
 use crate::frame_clock::register_async_poller_with_retention;
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
 use crate::resource::current_local_future_spawner;
-#[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
-use crate::Scope;
-#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-use crate::SignalId;
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
 use std::future::Future;
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
@@ -216,9 +216,10 @@ fn start_subscription_driver<T: MaybeSend + 'static>(
     Rc::new(move || {
         if let Some(cell) = ui_weak.upgrade()
             && let Ok(mut guard) = cell.try_borrow_mut()
-                && let Some(mut st) = guard.take() {
-                    st.rx.close();
-                }
+            && let Some(mut st) = guard.take()
+        {
+            st.rx.close();
+        }
     })
 }
 

@@ -2,15 +2,15 @@
 //! and zero-allocation read-only signal exposure (`AGENTS.md` / Wave 3).
 
 use crate::frame_clock::register_async_poller_with_retention;
-use crate::runtime::session_hub::{current_wake_handle, SessionWakeHandle};
-use crate::{batch, is_scope_alive, untracked, Effect, Scope, Signal};
+use crate::runtime::session_hub::{SessionWakeHandle, current_wake_handle};
+use crate::{Effect, Scope, Signal, batch, is_scope_alive, untracked};
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 
 /// Local single-threaded async task spawner hook registered by WASM hosts (`wasm-bindgen-futures`).
@@ -299,9 +299,10 @@ impl<T: 'static> ResourceRuntime<T> {
             *slot = None;
         }
         if let Ok(mut w_slot) = self.local_waker.try_borrow_mut()
-            && let Some(w) = w_slot.take() {
-                w.wake();
-            }
+            && let Some(w) = w_slot.take()
+        {
+            w.wake();
+        }
         next_gen
     }
 
@@ -399,9 +400,10 @@ impl<T: 'static> ResourceRuntime<T> {
 
 fn clear_slot_if_gen<T>(slot: &ActiveFutureSlot<T>, target_gen: u64) {
     if let Ok(mut guard) = slot.try_borrow_mut()
-        && guard.as_ref().is_some_and(|f| f.generation == target_gen) {
-            *guard = None;
-        }
+        && guard.as_ref().is_some_and(|f| f.generation == target_gen)
+    {
+        *guard = None;
+    }
 }
 
 fn take_slot_if_gen<T>(slot: &ActiveFutureSlot<T>, target_gen: u64) -> Option<InFlightFuture<T>> {

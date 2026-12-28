@@ -1,10 +1,10 @@
 //! Bounded O(1) LRU cache, quantized cache keys, perf counters, and `.notdef` deduplication for `krui-text`.
 
-pub(crate) use crate::lru::BoundedLruCache;
 use crate::MIN_SHAPING_FONT_SIZE_PX;
+pub(crate) use crate::lru::BoundedLruCache;
 use krui_style::{
-    FontFamilyStack, FontVariationList, LineHeight, OverflowWrapMode, TextAlign, TextBoxEdge,
-    TextBoxTrim, TextDirection, TextStyle, WhiteSpaceMode, WordBreakMode, MAX_FONT_VARIATIONS,
+    FontFamilyStack, FontVariationList, LineHeight, MAX_FONT_VARIATIONS, OverflowWrapMode,
+    TextAlign, TextBoxEdge, TextBoxTrim, TextDirection, TextStyle, WhiteSpaceMode, WordBreakMode,
 };
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
@@ -219,10 +219,10 @@ pub(crate) fn quantize_letter_spacing(px: f32) -> i32 {
 }
 
 mod keys;
-use self::keys::{hash_span_parts, SpanHashFields};
 pub(crate) use self::keys::{
     L1MeasureKey, L1MeasureKeyFields, L1ShapingKey, L1ShapingKeyFields, SpanStyleKey,
 };
+use self::keys::{SpanHashFields, hash_span_parts};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TextCacheKey {

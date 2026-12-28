@@ -101,9 +101,10 @@ pub(super) fn ensure_readback_staging_buf_ref<'t>(
     if staging_buf
         .as_ref()
         .is_some_and(|(_, cap)| *cap < required_bytes)
-        && let Some((old_buf, _)) = staging_buf.take() {
-            old_buf.destroy();
-        }
+        && let Some((old_buf, _)) = staging_buf.take()
+    {
+        old_buf.destroy();
+    }
     &staging_buf
         .get_or_insert_with(|| {
             let new_buf = device.create_buffer(&wgpu::BufferDescriptor {

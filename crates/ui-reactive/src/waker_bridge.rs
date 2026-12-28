@@ -1,6 +1,6 @@
 //! Bridges host-neutral [`krui_ui_types::UiWaker`] handles into `krui-signals` session wake callbacks.
 
-use krui_signals::{set_wake_callback, ReactiveSession, WakeCallback};
+use krui_signals::{ReactiveSession, WakeCallback, set_wake_callback};
 use krui_ui_types::UiWaker;
 use std::sync::Arc;
 

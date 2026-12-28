@@ -1,13 +1,13 @@
 //! CSS color, typography, BiDi direction, text-box trim/edge, line-clamp, and `content` parser.
 
-use crate::calc_expr::{parse_dim_value, parse_length_px, CalcEvalCtx, CssDimValue};
-use crate::color_parse::{parse_color_with_ctx, ColorCtx};
+use crate::calc_expr::{CalcEvalCtx, CssDimValue, parse_dim_value, parse_length_px};
+use crate::color_parse::{ColorCtx, parse_color_with_ctx};
 use crate::computed_style::ComputedNodeStyle;
 use crate::css_split::split_top_level_ws;
 use krui_style::{
-    parse_css_font_weight, parse_text_box_shorthand, ColorScheme, FontFamilyStack,
-    FontVariationList, LineHeight, OverflowWrapMode, TextAlign, TextAlignOrigin, TextBoxEdge,
-    TextBoxTrim, TextDirection, WhiteSpaceMode, WordBreakMode,
+    ColorScheme, FontFamilyStack, FontVariationList, LineHeight, OverflowWrapMode, TextAlign,
+    TextAlignOrigin, TextBoxEdge, TextBoxTrim, TextDirection, WhiteSpaceMode, WordBreakMode,
+    parse_css_font_weight, parse_text_box_shorthand,
 };
 
 pub(crate) fn apply_text_prop(

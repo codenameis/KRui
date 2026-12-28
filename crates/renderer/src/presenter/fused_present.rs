@@ -3,16 +3,16 @@
 use crate::blur_pass::OffscreenLayerTarget;
 use crate::gpu_context::GpuContext;
 use crate::wgpu_compositor_exec::{
-    encode_aux_blit_to_view, encode_segment_ops_into_encoder, prepare_segment_for_encoder,
-    push_swapchain_blit_instance, AuxBlitSpec, SubmitTarget,
+    AuxBlitSpec, SubmitTarget, encode_aux_blit_to_view, encode_segment_ops_into_encoder,
+    prepare_segment_for_encoder, push_swapchain_blit_instance,
 };
-use crate::wgpu_damage::{plan_damage_render, DamagePlan};
+use crate::wgpu_damage::{DamagePlan, plan_damage_render};
 use crate::wgpu_damage_exec::{
-    encode_damaged_frame_into_encoder, record_damaged_scene_into_segment, DamagedRenderTarget,
+    DamagedRenderTarget, encode_damaged_frame_into_encoder, record_damaged_scene_into_segment,
 };
 use crate::wgpu_frame_resources::{
-    build_wgpu_frame_stats, idle_layer_pool_cap, make_record_env, RecordCounters, RootLoadOp,
-    WgpuFrameResources, MAX_LAYER_POOL_DEPTH,
+    MAX_LAYER_POOL_DEPTH, RecordCounters, RootLoadOp, WgpuFrameResources, build_wgpu_frame_stats,
+    idle_layer_pool_cap, make_record_env,
 };
 use krui_scene::{
     ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint,

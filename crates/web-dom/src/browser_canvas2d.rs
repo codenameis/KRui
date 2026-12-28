@@ -12,8 +12,8 @@ use draw_ops::{
 use krui_ui_types::{CanvasCommand as C, ImageSource, Size};
 use std::cell::Cell;
 use std::rc::Rc;
-use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 
 pub(crate) struct CanvasBinding {
     observer: web_sys::ResizeObserver,

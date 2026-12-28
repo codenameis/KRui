@@ -6,7 +6,7 @@ use crate::view_tree::select_popup::close_select_popup;
 use crate::view_tree::style_bridge::semantic_visibility::{
     find_last_visible_modal_dialog, is_node_semantically_hidden,
 };
-use crate::view_tree::text_edit::{auto_commit_ime_on_blur, InputCallbackPair};
+use crate::view_tree::text_edit::{InputCallbackPair, auto_commit_ime_on_blur};
 use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
 use krui_signals::batch;
 use krui_style::DisplayMode;
@@ -274,10 +274,9 @@ pub(crate) fn apply_disabled_state_change(
             ed.ime_state.pending_blur_commit = None;
             (hp, hb)
         });
-    if had_preedit
-        && let Some(node) = inner.node_mut(node_id) {
-            node.set_text_dirty(true);
-        }
+    if had_preedit && let Some(node) = inner.node_mut(node_id) {
+        node.set_text_dirty(true);
+    }
     if inner
         .interaction
         .select_popup()

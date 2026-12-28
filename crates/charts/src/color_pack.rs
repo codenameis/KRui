@@ -2,9 +2,9 @@
 
 mod palettes;
 pub use palettes::ChartColorPack;
-use palettes::{static_spec_for_pack, DARK_GRID_ALPHA, LIGHT_GRID_ALPHA, OPAQUE_ALPHA};
+use palettes::{DARK_GRID_ALPHA, LIGHT_GRID_ALPHA, OPAQUE_ALPHA, static_spec_for_pack};
 
-use crate::theme::{rgba, AxisTokens, ChartTheme, InteractionTokens, SurfaceTokens};
+use crate::theme::{AxisTokens, ChartTheme, InteractionTokens, SurfaceTokens, rgba};
 use krui_style::{Color, ColorScheme};
 
 const FULL_CIRCLE_DEG: f32 = 360.0;

@@ -1,9 +1,9 @@
 //! Recursive `.htmlx` element and custom-component code generator.
 
 use super::component_node::{
-    emit_component_node, emit_html_event, emit_text_node, HtmlEventTarget,
+    HtmlEventTarget, emit_component_node, emit_html_event, emit_text_node,
 };
-use super::control_flow::{emit_each_node, emit_if_node, EachSpec, IfSpec};
+use super::control_flow::{EachSpec, IfSpec, emit_each_node, emit_if_node};
 use super::emit_ctx::{CodegenCtx, EmitScope, GeneratedBlock, RootCodegen};
 use super::expr_gen::{emit_attr_or_var_value, emit_expr, emit_html_attr_opt, emit_text_format};
 use crate::htmlx_parse::{ElementIr, TemplateNode};

@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use krui_core::{caret_rect, ElementRoleFlags, ViewTree};
+use krui_core::{ElementRoleFlags, ViewTree, caret_rect};
 use krui_renderer::{RendererBackend, TinySkiaRenderer};
 use krui_scene::GpuResourceLimits;
 use krui_style::{Color, CompiledStyle, LayoutRect};

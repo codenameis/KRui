@@ -44,27 +44,28 @@ mod task_spawner;
 mod widget_snapshot;
 
 pub use asset_loader::{
-    decode_svg_data_uri, is_data_uri, is_remote_url, AssetLoader, MAX_SVG_ASSET_BYTES,
+    AssetLoader, MAX_SVG_ASSET_BYTES, decode_svg_data_uri, is_data_uri, is_remote_url,
 };
 pub use bridge::{
-    A11yId, BridgeNodeId, DispatchedEvent, EventKind, EventModifiers, EventTargetId, NodeId,
-    RetainedTreeBridge, UiDomEventKind, A11Y_ID_OFFSET,
+    A11Y_ID_OFFSET, A11yId, BridgeNodeId, DispatchedEvent, EventKind, EventModifiers,
+    EventTargetId, NodeId, RetainedTreeBridge, UiDomEventKind,
 };
 pub use canvas_2d::{
-    apply_color_alpha, BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasContext2D,
-    CanvasDraw, CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
+    BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasContext2D, CanvasDraw,
+    CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
     CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign, PathSegment, Size,
+    apply_color_alpha,
 };
 pub use directive::{
     BareDirectiveUnitArg, BareDirectiveZeroArg, DirectiveControl, IntoDirectiveControl,
     InvokeBareDirective,
 };
 pub use events::{
-    clear_prevent_default_key, clear_prevent_default_wheel, prevent_default_key,
-    prevent_default_wheel, scope_prevent_default_key, scope_prevent_default_wheel,
-    take_prevent_default_key, take_prevent_default_wheel, ButtonKind, InputKind, KeydownOutcome,
-    LongPressHandler, Mods, PinchHandler, PointerButton, PointerEvent, PointerHandler,
-    PreventDefaultKeyGuard, PreventDefaultWheelGuard, SwipeHandler, WheelEvent, WheelHandler,
+    ButtonKind, InputKind, KeydownOutcome, LongPressHandler, Mods, PinchHandler, PointerButton,
+    PointerEvent, PointerHandler, PreventDefaultKeyGuard, PreventDefaultWheelGuard, SwipeHandler,
+    WheelEvent, WheelHandler, clear_prevent_default_key, clear_prevent_default_wheel,
+    prevent_default_key, prevent_default_wheel, scope_prevent_default_key,
+    scope_prevent_default_wheel, take_prevent_default_key, take_prevent_default_wheel,
 };
 pub use gestures::{
     GestureConfig, GesturePhase, LongPressEvent, MultiTouchRecognizer, PinchEvent,
@@ -73,21 +74,22 @@ pub use gestures::{
 pub use hangul_automaton::{Hangul2BulsikAutomaton, HangulStep};
 pub use image_source::{DecodedImage, ExternalTextureId, ImageId, ImageSource};
 pub use ime::{
-    clamp_to_char_boundary_floor, composing_cursor_bytes, compute_utf8_delete_surrounding,
-    resolve_relative_utf16_cursor, utf16_to_utf8_offset, utf16_to_utf8_range, utf8_to_utf16_offset,
-    utf8_to_utf16_range, EditingState, EditorActionKind, ImeEvent, TextInputHost,
+    EditingState, EditorActionKind, ImeEvent, TextInputHost, clamp_to_char_boundary_floor,
+    composing_cursor_bytes, compute_utf8_delete_surrounding, resolve_relative_utf16_cursor,
+    utf8_to_utf16_offset, utf8_to_utf16_range, utf16_to_utf8_offset, utf16_to_utf8_range,
 };
 pub use input_routing::{
-    next_spatial_focus, CalibrationPair, FocusState, FocusableCandidate, ImeFocusMode, KeyAction,
-    KeyInfo, SpatialNavDirection, TouchCalibrationMatrix, TouchPhaseKind, ViewportInsets,
+    CalibrationPair, FocusState, FocusableCandidate, ImeFocusMode, KeyAction, KeyInfo,
+    SpatialNavDirection, TouchCalibrationMatrix, TouchPhaseKind, ViewportInsets,
+    next_spatial_focus,
 };
-pub use media::{compute_object_fit_placement, SvgColor, SvgVectorOp, SvgVectorTemplate};
+pub use media::{SvgColor, SvgVectorOp, SvgVectorTemplate, compute_object_fit_placement};
 pub use svg_codec::{decode_svg_template_compact, encode_svg_template_compact};
 #[cfg(feature = "svg-runtime")]
 pub use svg_primitives::{
-    build_svg_ellipse_segments, parse_svg_fill_rule, parse_svg_length, parse_svg_line_cap,
-    parse_svg_line_join, parse_svg_paint, parse_svg_points, parse_svg_view_box,
-    push_svg_circle_ops, push_svg_line_ops, push_svg_path_ops, push_svg_rect_ops, SvgPaintState,
+    SvgPaintState, build_svg_ellipse_segments, parse_svg_fill_rule, parse_svg_length,
+    parse_svg_line_cap, parse_svg_line_join, parse_svg_paint, parse_svg_points, parse_svg_view_box,
+    push_svg_circle_ops, push_svg_line_ops, push_svg_path_ops, push_svg_rect_ops,
 };
 #[cfg(feature = "svg-runtime")]
 pub use svg_runtime_parse::parse_svg_markup_to_template;
@@ -95,6 +97,6 @@ pub use svg_runtime_parse::parse_svg_markup_to_template;
 pub use svg_runtime_path::parse_svg_path_data;
 pub use task_spawner::{AbortToken, TaskSpawner, Timestamp, UiWaker};
 pub use widget_snapshot::{
-    WidgetActionBinding, WidgetHotspot, WidgetRenderConfig, WidgetSizeClass, WidgetSnapshot,
-    MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE,
+    MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE, WidgetActionBinding, WidgetHotspot,
+    WidgetRenderConfig, WidgetSizeClass, WidgetSnapshot,
 };

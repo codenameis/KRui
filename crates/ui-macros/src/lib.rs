@@ -26,7 +26,7 @@ mod struct_analyze;
 
 use proc_macro::TokenStream;
 use std::path::{Path, PathBuf};
-use syn::{parse_macro_input, DeriveInput};
+use syn::{DeriveInput, parse_macro_input};
 
 /// Derives a domain-isolated reusable UI widget backed by sibling `<name>.htmlx` and optional `<name>.css`.
 #[proc_macro_derive(Widget)]

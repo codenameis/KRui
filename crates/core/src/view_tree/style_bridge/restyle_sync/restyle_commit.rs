@@ -162,21 +162,21 @@ pub(super) fn commit_relayout_damage(
         apply_effective_node_layout_to_taffy(inner, vid, sampled_layout, sampled_fs);
     } else if let Some(tn) = taffy_opt {
         if inner.style.has_tier2_keyframe_node(vid) {
-            if has_layout_slot
-                && let Some(eff) = inner.node(vid).map(|n| n.style.layout) {
-                    inner
-                        .style
-                        .keyframes_mut()
-                        .update_base_layout_if_tracked(vid, eff);
-                }
+            if has_layout_slot && let Some(eff) = inner.node(vid).map(|n| n.style.layout) {
+                inner
+                    .style
+                    .keyframes_mut()
+                    .update_base_layout_if_tracked(vid, eff);
+            }
             let _ = crate::view_tree::keyframes_driver::sync_node_tier2_layout(inner, vid);
         } else if !has_layout_slot {
             inner.layout_engine.mark_dirty(tn);
         } else if let Some(eff_layout) = inner.node(vid).map(|n| n.style.layout)
-            && eff_layout != prev_layout {
-                set_effective_taffy_layout(inner, vid, tn, eff_layout);
-                inner.layout_engine.mark_dirty(tn);
-            }
+            && eff_layout != prev_layout
+        {
+            set_effective_taffy_layout(inner, vid, tn, eff_layout);
+            inner.layout_engine.mark_dirty(tn);
+        }
     }
 }
 

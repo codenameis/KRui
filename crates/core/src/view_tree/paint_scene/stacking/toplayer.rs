@@ -1,10 +1,10 @@
 //! HTML5 Top-Layer discovery, environment computation, `::backdrop` emission, and painting
 //! for active `<dialog open>` and `[popover]` overlays above document Stacking Contexts.
 
-use super::{emit_stacking_context, StackEnv};
-use crate::view_tree::pointer_vars::backdrop_pseudo_of;
-use crate::view_tree::style_bridge::stacking_env::{collect_top_layer_entries, TopLayerEntry};
+use super::{StackEnv, emit_stacking_context};
 use crate::view_tree::ViewTreeInner;
+use crate::view_tree::pointer_vars::backdrop_pseudo_of;
+use crate::view_tree::style_bridge::stacking_env::{TopLayerEntry, collect_top_layer_entries};
 use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::Affine2;
 use krui_style::LayoutRect;

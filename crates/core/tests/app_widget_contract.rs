@@ -2,11 +2,11 @@
 
 #![forbid(unsafe_code)]
 
-use krui_core::{collect_widget_hotspots, ViewTree};
+use krui_core::{ViewTree, collect_widget_hotspots};
 use krui_style::{ColorScheme, CompiledStyle, Dimension, DisplayMode, FlexDirection};
 use krui_ui_types::{
-    NodeId, WidgetActionBinding, WidgetHotspot, WidgetRenderConfig, WidgetSizeClass,
-    WidgetSnapshot, MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE,
+    MAX_WIDGET_EDGE_PX, MAX_WIDGET_SCALE, MIN_WIDGET_SCALE, NodeId, WidgetActionBinding,
+    WidgetHotspot, WidgetRenderConfig, WidgetSizeClass, WidgetSnapshot,
 };
 
 fn rect_style(w: f32, h: f32) -> CompiledStyle {
@@ -219,7 +219,7 @@ fn directive_translate3d_reapplier_cleans_up_when_disabled() {
 
 #[test]
 fn router_outlet_synchronous_redirect_mounts_final_route() {
-    use krui_core::{create_router, RouterOutlet, ViewFragment};
+    use krui_core::{RouterOutlet, ViewFragment, create_router};
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -239,9 +239,10 @@ fn router_outlet_synchronous_redirect_mounts_final_route() {
         ViewFragment::new(move |t, p| {
             m.borrow_mut().push(r.clone());
             if r == Route::Login
-                && let Some(nav) = krui_core::use_navigator::<Route>() {
-                    nav.replace(Route::Dashboard);
-                }
+                && let Some(nav) = krui_core::use_navigator::<Route>()
+            {
+                nav.replace(Route::Dashboard);
+            }
             vec![t.create_compiled_node(
                 p,
                 "div",

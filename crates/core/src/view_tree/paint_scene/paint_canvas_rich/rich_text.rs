@@ -1,9 +1,9 @@
 //! Interleaved `<canvas>` text, image, and clip-rect primitive helpers.
 
 use super::{CanvasEmitCtx, CanvasEmitState};
-use crate::view_tree::clip_shape::transform_rect_aabb;
-use crate::view_tree::clip_shape::{intersect_clip_states, ClipState};
 use crate::view_tree::ViewTreeInner;
+use crate::view_tree::clip_shape::transform_rect_aabb;
+use crate::view_tree::clip_shape::{ClipState, intersect_clip_states};
 use krui_scene::{DrawPrimitive, PaintScene, ResolvedClipPath};
 use krui_style::LayoutRect;
 use krui_style::{Affine2, CssFilterEffect, LineHeight, TextStyle};

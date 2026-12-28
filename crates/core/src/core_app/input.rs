@@ -3,8 +3,8 @@
 use super::CoreApp;
 use krui_host_api::{ClipboardRequest, HostImeCommand, HostInputEvent};
 use krui_ui_types::{
-    composing_cursor_bytes, compute_utf8_delete_surrounding, resolve_relative_utf16_cursor,
-    utf16_to_utf8_range, ImeEvent, KeyAction, PointerButton,
+    ImeEvent, KeyAction, PointerButton, composing_cursor_bytes, compute_utf8_delete_surrounding,
+    resolve_relative_utf16_cursor, utf16_to_utf8_range,
 };
 
 pub(super) fn dispatch_host_input(app: &mut CoreApp, event: HostInputEvent) -> bool {
@@ -245,14 +245,15 @@ fn apply_set_composing_utf16(tree: &mut crate::ViewTree, text: &str, new_cursor_
             return ok;
         }
         if let Some(after) = tree.focused_editing_state()
-            && let Some(comp_range) = after.composing.clone() {
-                let pos =
-                    resolve_relative_utf16_cursor(&after.text, comp_range.clone(), new_cursor_pos);
-                if pos < comp_range.start || pos > comp_range.end {
-                    let _ = tree.ime_finish_composing();
-                    let _ = tree.dispatch_ime_event(ImeEvent::SetSelection(pos..pos));
-                }
+            && let Some(comp_range) = after.composing.clone()
+        {
+            let pos =
+                resolve_relative_utf16_cursor(&after.text, comp_range.clone(), new_cursor_pos);
+            if pos < comp_range.start || pos > comp_range.end {
+                let _ = tree.ime_finish_composing();
+                let _ = tree.dispatch_ime_event(ImeEvent::SetSelection(pos..pos));
             }
+        }
     }
     ok
 }
@@ -260,27 +261,29 @@ fn apply_set_composing_utf16(tree: &mut crate::ViewTree, text: &str, new_cursor_
 fn apply_commit_utf16(tree: &mut crate::ViewTree, text: &str, new_cursor_pos: i32) -> bool {
     let before = tree.ime_commit_target_state();
     let ok = tree.dispatch_ime_event(ImeEvent::Commit(text.to_string()));
-    if ok && new_cursor_pos != 1
-        && let Some((commit_key, prev)) = before {
-            let start_u8 = prev
-                .composing
-                .as_ref()
-                .map_or(prev.selection.start, |r| r.start);
-            let end_u8 = start_u8.saturating_add(text.len());
-            if tree.focused_ime_node_key() != Some(commit_key) {
-                return ok;
-            }
-            if let Some(after) = tree.focused_editing_state() {
-                let clamped_end = after.text.floor_char_boundary(end_u8.min(after.text.len()));
-                let clamped_start = after.text.floor_char_boundary(start_u8.min(clamped_end));
-                let pos = resolve_relative_utf16_cursor(
-                    &after.text,
-                    clamped_start..clamped_end,
-                    new_cursor_pos,
-                );
-                let _ = tree.dispatch_ime_event(ImeEvent::SetSelection(pos..pos));
-            }
+    if ok
+        && new_cursor_pos != 1
+        && let Some((commit_key, prev)) = before
+    {
+        let start_u8 = prev
+            .composing
+            .as_ref()
+            .map_or(prev.selection.start, |r| r.start);
+        let end_u8 = start_u8.saturating_add(text.len());
+        if tree.focused_ime_node_key() != Some(commit_key) {
+            return ok;
         }
+        if let Some(after) = tree.focused_editing_state() {
+            let clamped_end = after.text.floor_char_boundary(end_u8.min(after.text.len()));
+            let clamped_start = after.text.floor_char_boundary(start_u8.min(clamped_end));
+            let pos = resolve_relative_utf16_cursor(
+                &after.text,
+                clamped_start..clamped_end,
+                new_cursor_pos,
+            );
+            let _ = tree.dispatch_ime_event(ImeEvent::SetSelection(pos..pos));
+        }
+    }
     ok
 }
 

@@ -1,12 +1,12 @@
 //! Derived reactive signals (`Computed`, `Effect`).
 
+use crate::Signal;
 use crate::arena::SubscriberKind;
 use crate::runtime::propagation::{
-    allocate_subscriber_slot, run_computed_tracking, run_effect_tracking, set_subscriber_callback,
-    EFFECT_TOPO_DEPTH,
+    EFFECT_TOPO_DEPTH, allocate_subscriber_slot, run_computed_tracking, run_effect_tracking,
+    set_subscriber_callback,
 };
-use crate::runtime::{BatchDepthGuard, ComputedId, EffectId, SubscriberId, RUNTIME};
-use crate::Signal;
+use crate::runtime::{BatchDepthGuard, ComputedId, EffectId, RUNTIME, SubscriberId};
 use std::fmt;
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -227,17 +227,18 @@ impl Effect {
         else {
             return;
         };
-        sess.enter(|| {
-            match sess.inner.runtime.try_borrow_mut() { Ok(mut rt_mut) => {
+        sess.enter(|| match sess.inner.runtime.try_borrow_mut() {
+            Ok(mut rt_mut) => {
                 rt_mut.dispose_subscriber(self.id);
                 drop(rt_mut);
                 crate::runtime::drain_deferred_drops();
-            } _ => {
+            }
+            _ => {
                 sess.inner
                     .pending_effect_disposals
                     .borrow_mut()
                     .push(self.id);
-            }}
+            }
         });
     }
 }

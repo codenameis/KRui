@@ -3,11 +3,11 @@
 
 mod draws;
 pub(super) use self::draws::{
-    emit_shaped_glyph_and_ime_primitives, ShapedNodeTextMeta, TextDrawContext,
+    ShapedNodeTextMeta, TextDrawContext, emit_shaped_glyph_and_ime_primitives,
 };
 use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::ime_actions::clamp_vertical_span;
-use crate::view_tree::paint::{push_flat_box, FlatBoxSpec, MIN_TEXT_HIGHLIGHT_HEIGHT_PX};
+use crate::view_tree::paint::{FlatBoxSpec, MIN_TEXT_HIGHLIGHT_HEIGHT_PX, push_flat_box};
 use krui_a11y::SemanticRole;
 use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::LayoutRect;

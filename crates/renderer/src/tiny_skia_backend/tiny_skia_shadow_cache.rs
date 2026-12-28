@@ -1,6 +1,6 @@
 //! Bounded LRU `ShadowPatchCache` for axis-aligned `BoxShadow` rasterization in `TinySkiaRenderer`.
 
-use super::tiny_skia_prim::{eval_inset_shadow_cov, eval_outer_shadow_cov, SkiaBoxEffectCtx};
+use super::tiny_skia_prim::{SkiaBoxEffectCtx, eval_inset_shadow_cov, eval_outer_shadow_cov};
 use krui_style::BoxShadow;
 
 const MAX_SHADOW_CACHE_ENTRIES: usize = 8;

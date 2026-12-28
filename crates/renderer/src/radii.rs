@@ -28,11 +28,7 @@ pub(crate) fn clamp01_finite(raw: f32) -> f32 {
 #[cfg(feature = "gpu")]
 #[inline]
 pub(crate) fn finite_or_zero(raw: f32) -> f32 {
-    if raw.is_finite() {
-        raw
-    } else {
-        0.0
-    }
+    if raw.is_finite() { raw } else { 0.0 }
 }
 
 /// Resolves 4-corner radii `[tl, tr, br, bl]`, falling back to uniform `border_radius`

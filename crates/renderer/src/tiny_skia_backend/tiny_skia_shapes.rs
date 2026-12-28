@@ -2,8 +2,8 @@
 //! and `<canvas>` path helpers for `TinySkiaRenderer`.
 
 use super::tiny_skia_prim::{
-    append_round_rect_4_subpath, build_skia_round_rect_4, fill_skia_path, to_skia_color,
-    to_skia_transform, SkiaPaintCtx,
+    SkiaPaintCtx, append_round_rect_4_subpath, build_skia_round_rect_4, fill_skia_path,
+    to_skia_color, to_skia_transform,
 };
 use crate::radii::effective_radii_4;
 use krui_scene::{DrawPrimitive, ResolvedConicGradient, ResolvedRadialGradient};
@@ -77,11 +77,7 @@ impl StyledBoxSkiaArgs {
 }
 
 fn finite_or(v: f32, fallback: f32) -> f32 {
-    if v.is_finite() {
-        v
-    } else {
-        fallback
-    }
+    if v.is_finite() { v } else { fallback }
 }
 
 fn shift_linear_endpoints(

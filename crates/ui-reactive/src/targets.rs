@@ -2,8 +2,8 @@
 
 use krui_signals::{Callback, Computed};
 use krui_ui_types::{
-    prevent_default_key, KeydownOutcome, LongPressEvent, LongPressHandler, PinchEvent,
-    PinchHandler, PointerEvent, PointerHandler, SwipeEvent, SwipeHandler, WheelEvent, WheelHandler,
+    KeydownOutcome, LongPressEvent, LongPressHandler, PinchEvent, PinchHandler, PointerEvent,
+    PointerHandler, SwipeEvent, SwipeHandler, WheelEvent, WheelHandler, prevent_default_key,
 };
 use std::rc::Rc;
 

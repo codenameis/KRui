@@ -1,4 +1,4 @@
-use cosmic_text::fontdb::{Style, ID as FontId};
+use cosmic_text::fontdb::{ID as FontId, Style};
 use krui_style::{
     FontFaceMetricsOverride, FontFaceRule, FontStyleSlope, LineHeight, TextBoxEdge, TextBoxTrim,
     TextOverEdge, TextUnderEdge, UnicodeRange,

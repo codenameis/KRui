@@ -27,7 +27,7 @@ mod runtime;
 mod runtime_handle;
 
 pub use bridge::{AbortToken, AsyncWakeBridge, CompletedJob, ComponentId, JobApplyFn};
-pub use component::{assert_widget_node, ComponentInstance, IntoHtmlAttr, ViewRoot, WidgetNode};
+pub use component::{ComponentInstance, IntoHtmlAttr, ViewRoot, WidgetNode, assert_widget_node};
 #[cfg(feature = "test-harness")]
 pub use harness::ManualAsyncBridge;
 pub use ports::{Async, CancelFlag, Emit, Job, Prop, Provide, Use};
@@ -40,8 +40,8 @@ pub use ui_macros::{View, Widget};
 pub mod __private {
     pub use crate::bridge::{CompletedJob, ComponentId};
     pub use crate::component::{
-        __port_token, assert_widget_node, merge_class_lists, ComponentInstance, IntoHtmlAttr,
-        PortAccessToken, ViewRoot, WidgetNode,
+        __port_token, ComponentInstance, IntoHtmlAttr, PortAccessToken, ViewRoot, WidgetNode,
+        assert_widget_node, merge_class_lists,
     };
     pub use crate::keyed_list::{AnyListKey, KeyedListEntry, KeyedListOps, KeyedListState};
     pub use crate::ports::{Emit, Job, Prop, Provide, Use};

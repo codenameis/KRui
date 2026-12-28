@@ -298,12 +298,14 @@ mod tests {
         let inspector = ReactiveEcsInspector::new();
         inspector.entities.set(seed.clone());
         let snaps_arc = Arc::clone(&hud.latest_snapshots);
-        assert!(std::thread::spawn(move || {
-            let _guard = snaps_arc.lock().expect("lock before panic");
-            panic!("intentional poison for regression test");
-        })
-        .join()
-        .is_err());
+        assert!(
+            std::thread::spawn(move || {
+                let _guard = snaps_arc.lock().expect("lock before panic");
+                panic!("intentional poison for regression test");
+            })
+            .join()
+            .is_err()
+        );
         assert!(hud.try_snapshots().is_err());
         hud.copy_into_inspector(&inspector);
         assert_eq!(

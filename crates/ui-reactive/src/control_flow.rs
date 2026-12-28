@@ -179,17 +179,19 @@ mod tests {
         fn unmount_branch(&mut self, scope: Option<Scope>, nodes: Vec<Self::NodeId>) {
             self.unmount_calls += 1;
             if !self.core_order
-                && let Some(s) = scope {
-                    s.dispose();
-                }
+                && let Some(s) = scope
+            {
+                s.dispose();
+            }
             for id in nodes {
                 self.live_nodes.retain(|&n| n != id);
                 self.log.borrow_mut().push(format!("node:{id}"));
             }
             if self.core_order
-                && let Some(s) = scope {
-                    s.dispose();
-                }
+                && let Some(s) = scope
+            {
+                s.dispose();
+            }
         }
 
         fn commit_branch(

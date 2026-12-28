@@ -8,7 +8,7 @@ use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_scene::{ResolvedConicGradient, ResolvedRadialGradient};
 use krui_style::LayoutRect;
-use krui_style::{resolve_radial_geometry, PaintStyle};
+use krui_style::{PaintStyle, resolve_radial_geometry};
 
 pub(crate) fn sync_effective_inline_style(inner: &mut ViewTreeInner, node_id: NodeId) {
     let Some(stylo_id) = inner.node(node_id).and_then(|n| n.stylo_node) else {
@@ -18,18 +18,16 @@ pub(crate) fn sync_effective_inline_style(inner: &mut ViewTreeInner, node_id: No
     let inject_hover = node_or_pseudo_uses_hover_pointer(inner, node_id);
     let mut css = String::new();
     if let Some(entry) = inner.dom.sparse().pseudo_pointer.get(&node_id) {
-        if inject_latched
-            && let Some((lx, ly)) = entry.latched_pointer_xy {
-                css.push_str(&format!(
-                    "--krui-pointer-x: {lx:.3}px; --krui-pointer-y: {ly:.3}px; "
-                ));
-            }
-        if inject_hover
-            && let Some((hx, hy)) = entry.hover_pointer_xy {
-                css.push_str(&format!(
-                    "--krui-hover-x: {hx:.3}px; --krui-hover-y: {hy:.3}px; "
-                ));
-            }
+        if inject_latched && let Some((lx, ly)) = entry.latched_pointer_xy {
+            css.push_str(&format!(
+                "--krui-pointer-x: {lx:.3}px; --krui-pointer-y: {ly:.3}px; "
+            ));
+        }
+        if inject_hover && let Some((hx, hy)) = entry.hover_pointer_xy {
+            css.push_str(&format!(
+                "--krui-hover-x: {hx:.3}px; --krui-hover-y: {hy:.3}px; "
+            ));
+        }
         if let Some(author) = entry.author_inline_style.as_deref() {
             css.push_str(author);
             if !author.is_empty() && !author.trim_end().ends_with(';') {

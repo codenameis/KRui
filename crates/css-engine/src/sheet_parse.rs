@@ -9,11 +9,11 @@ use crate::atoms::AtomPool;
 use crate::media_query::{ContainerQuery, MediaQueryList};
 use crate::rule_index::{ParsedStylesheet, RawDeclaration, RuleBlock};
 use crate::selector_match::ScopeFrame;
-use crate::selector_parse::{parse_selector_list, SelectorList};
+use crate::selector_parse::{SelectorList, parse_selector_list};
 use crate::{CssDiagnostic, StyleSheetOrigin};
 use at_rules::{
-    parse_at_prelude, parse_font_face_block, parse_keyframes_block, parse_property_block,
-    resolve_container, resolve_media, AtPrelude,
+    AtPrelude, parse_at_prelude, parse_font_face_block, parse_keyframes_block,
+    parse_property_block, resolve_container, resolve_media,
 };
 use cssparser::{
     AtRuleParser, CowRcStr, ParseError, Parser, ParserState, QualifiedRuleParser, StyleSheetParser,

@@ -1,8 +1,8 @@
 //! Batched 2D chart primitive rasterization for `TinySkiaRenderer`.
 
 use super::tiny_skia_prim::{
-    build_skia_gradient_shader, fill_skia_path, stroke_skia_path_styled, to_skia_color,
-    SkiaPaintCtx,
+    SkiaPaintCtx, build_skia_gradient_shader, fill_skia_path, stroke_skia_path_styled,
+    to_skia_color,
 };
 use krui_style::Color;
 use krui_ui_types::{

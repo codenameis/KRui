@@ -164,9 +164,9 @@ pub(crate) fn handle_semantic_post_click(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::view_tree::style_bridge::semantic_visibility::is_node_directly_semantically_hidden;
-    use crate::view_tree::ViewTree;
     use crate::ElementRoleFlags;
+    use crate::view_tree::ViewTree;
+    use crate::view_tree::style_bridge::semantic_visibility::is_node_directly_semantically_hidden;
     use krui_style::LayoutStyle;
 
     #[test]

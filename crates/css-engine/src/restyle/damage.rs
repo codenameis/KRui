@@ -1,8 +1,8 @@
 //! `StyleDamage` classification, visual computed-style equality (ignoring `--*` maps), and cache keys.
 
+use crate::StyleDamage;
 use crate::calc_expr::CssDimValue;
 use crate::computed_style::{ComputedInherited, ComputedNodeStyle};
-use crate::StyleDamage;
 use krui_style::{BoxSizing, Dimension};
 use std::rc::Rc;
 

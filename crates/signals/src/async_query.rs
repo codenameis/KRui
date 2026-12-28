@@ -2,22 +2,22 @@
 //! `Scope` cancellation and zero `Send` requirement on local factory closures.
 
 use crate::async_backbone::{
-    run_in_live_owner_batch, run_owner_batch, AsyncControlSlot, AsyncStatus, BoxedAsyncFuture,
-    MaybeSend,
+    AsyncControlSlot, AsyncStatus, BoxedAsyncFuture, MaybeSend, run_in_live_owner_batch,
+    run_owner_batch,
 };
-use crate::{is_scope_alive, ReadSignal, Signal, SignalId};
+use crate::{ReadSignal, Signal, SignalId, is_scope_alive};
 use std::cell::RefCell;
 use std::fmt;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::rc::Rc;
 
+#[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
+use crate::async_backbone::BoxedAsyncFuture as LocalFut;
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 use crate::async_backbone::spawn_cancellable_oneshot;
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
-use crate::async_backbone::BoxedAsyncFuture as LocalFut;
-#[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
-use crate::async_local::{spawn_cancellable_local_with_abort, LocalActiveSlot};
+use crate::async_local::{LocalActiveSlot, spawn_cancellable_local_with_abort};
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
 use std::cell::Cell;
 

@@ -3,15 +3,15 @@
 
 mod emit;
 use self::emit::{ensure_node_shaped_text_layout, update_node_input_scroll};
-use crate::view_tree::clip_shape::{intersect_clip_states, ClipState};
+use crate::view_tree::clip_shape::{ClipState, intersect_clip_states};
 use crate::view_tree::content_box::{single_line_input_align_dx, text_clip_box_rect};
-use crate::view_tree::ime_actions::{resolve_editable_line_caret_rect, CaretRectGeom};
+use crate::view_tree::ime_actions::{CaretRectGeom, resolve_editable_line_caret_rect};
 use crate::view_tree::paint::{
-    emit_scrollbar_thumb, push_flat_box, FlatBoxSpec, ScrollbarThumbSpec,
+    FlatBoxSpec, ScrollbarThumbSpec, emit_scrollbar_thumb, push_flat_box,
 };
 use crate::view_tree::paint_text_decorations::{
-    build_text_draw_ctx, emit_shaped_glyph_and_ime_primitives, ShapedNodeTextMeta, TextDrawContext,
-    TextDrawCtxInput,
+    ShapedNodeTextMeta, TextDrawContext, TextDrawCtxInput, build_text_draw_ctx,
+    emit_shaped_glyph_and_ime_primitives,
 };
 use crate::view_tree::style_bridge::clip_shape::transform_rect_aabb;
 use crate::view_tree::{NodeId, ViewTreeInner};

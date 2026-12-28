@@ -14,8 +14,8 @@
     )
 )]
 
-use krui_showcase::ui::pages::main_page::MainPage;
 use krui_showcase::ShowcaseApp;
+use krui_showcase::ui::pages::main_page::MainPage;
 
 fn main() -> std::process::ExitCode {
     if std::env::args().any(|arg| arg == "--headless") {

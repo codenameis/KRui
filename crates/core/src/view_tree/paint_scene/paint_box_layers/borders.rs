@@ -2,8 +2,8 @@
 
 use super::has_non_uniform_per_side_border;
 use crate::view_tree::clip_shape::ClipState;
-use crate::view_tree::paint::{push_flat_box, FlatBoxSpec, NodePaintFrame};
-use crate::view_tree::scroll::{compute_scrollbar_geometry, SCROLLBAR_THUMB_OPACITY_FACTOR};
+use crate::view_tree::paint::{FlatBoxSpec, NodePaintFrame, push_flat_box};
+use crate::view_tree::scroll::{SCROLLBAR_THUMB_OPACITY_FACTOR, compute_scrollbar_geometry};
 use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::LayoutRect;
 use krui_style::{Affine2, Color};

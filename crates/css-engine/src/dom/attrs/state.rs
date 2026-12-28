@@ -1,9 +1,9 @@
 //! Attribute map commits, ancestor Bloom refresh, unit dependency flags, and arena compaction.
 
 use super::super::{DomArena, DomSlot, SLOT_HAS_ATTRS, SLOT_USES_CQ, SLOT_USES_VH, SLOT_USES_VW};
+use crate::ElementAttr;
 use crate::atoms::{AtomId, AtomPool};
 use crate::calc_expr::{UNIT_CQ, VP_UNIT_H, VP_UNIT_W};
-use crate::ElementAttr;
 use std::collections::HashMap;
 use std::hash::Hash;
 

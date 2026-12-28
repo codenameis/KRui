@@ -26,7 +26,7 @@ mod http;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use fs_loader::{
-    validate_external_file_path, CompositeAssetLoader, FsAssetLoader, DEFAULT_MAX_LOCAL_ASSET_BYTES,
+    CompositeAssetLoader, DEFAULT_MAX_LOCAL_ASSET_BYTES, FsAssetLoader, validate_external_file_path,
 };
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 pub use http::HttpAssetLoader;

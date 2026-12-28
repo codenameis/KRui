@@ -12,8 +12,8 @@ mod support_web {
 use krui_web::{MockDomBackend, WebDomTree, WebDomTreeBridge};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use support_web::nested_branch::NestedBranch;
 use support_web::nested_if_float::NestedIfFloat;
 use support_web::web_counter::WebCounter;

@@ -9,8 +9,8 @@ pub(crate) use self::eval::{resync_all_keyframes, sync_node_css_animations, tick
 use crate::view_tree::content_box::sync_node_text_context;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::{
-    sample_keyframes_with_timing_and_size, AnimationSpec, DisplayMode, KeyframesDef, LayoutStyle,
-    PaintStyle,
+    AnimationSpec, DisplayMode, KeyframesDef, LayoutStyle, PaintStyle,
+    sample_keyframes_with_timing_and_size,
 };
 use std::collections::HashMap;
 
@@ -77,9 +77,10 @@ impl KeyframeDriver {
 
     pub(crate) fn update_base_layout_if_tracked(&mut self, id: NodeId, base: LayoutStyle) {
         if let Some(st) = self.nodes.get_mut(&id)
-            && st.base_layout.is_some() {
-                st.base_layout = Some(base);
-            }
+            && st.base_layout.is_some()
+        {
+            st.base_layout = Some(base);
+        }
     }
 }
 
@@ -126,10 +127,11 @@ pub(super) fn is_node_in_animation_viewport(inner: &ViewTreeInner, node_id: Node
                 return false;
             }
             if pnode.style.layout.is_scroll_container()
-                && let Some(sc) = inner.scroll(pid) {
-                    sx += sc.scroll_x;
-                    sy += sc.scroll_y;
-                }
+                && let Some(sc) = inner.scroll(pid)
+            {
+                sx += sc.scroll_x;
+                sy += sc.scroll_y;
+            }
             if pnode.style.layout.position == krui_style::PositionMode::Fixed {
                 break;
             }

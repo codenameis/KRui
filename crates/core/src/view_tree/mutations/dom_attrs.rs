@@ -166,9 +166,9 @@ pub(crate) fn set_node_attr_inner(
             if matches!(deferred, AttrDeferredCallbacks::None)
                 && let Some(cbs) =
                     crate::view_tree::controls::semantics::blur_focus_if_outside_active_modal(inner)
-                {
-                    deferred = AttrDeferredCallbacks::Focus(cbs);
-                }
+            {
+                deferred = AttrDeferredCallbacks::Focus(cbs);
+            }
         }
         crate::view_tree::sync::sync_node_attrs_to_stylo(inner, node_id);
         crate::view_tree::sync::notify_selector_state_change(inner, node_id);
@@ -177,10 +177,12 @@ pub(crate) fn set_node_attr_inner(
         } else {
             inner.mark_restyle_pending();
         }
-    } else if key == "value" && new_val_clone.is_some()
-        && let Some(tag) = inner.node(node_id).map(|n| n._tag) {
-            sync::sync_value_attr(inner, node_id, tag, new_val_clone.as_deref().unwrap_or(""));
-        }
+    } else if key == "value"
+        && new_val_clone.is_some()
+        && let Some(tag) = inner.node(node_id).map(|n| n._tag)
+    {
+        sync::sync_value_attr(inner, node_id, tag, new_val_clone.as_deref().unwrap_or(""));
+    }
     deferred
 }
 
@@ -378,9 +380,10 @@ fn sync_href_attr(
         && matches!(
             node.role,
             SemanticRole::GenericContainer | SemanticRole::Label
-        ) {
-            node.role = SemanticRole::Link;
-        }
+        )
+    {
+        node.role = SemanticRole::Link;
+    }
     inner
         .a11y_engine
         .register_focusable(A11yId::from(node_id).0);

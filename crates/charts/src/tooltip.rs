@@ -6,7 +6,7 @@ use crate::ids::{ScaleKind, StrokeColor, VisibilityMode};
 use crate::pane::ChartSpec;
 use crate::scale::format_tick_value;
 use crate::style::{SeriesSpec, SeriesStyle};
-use crate::theme::{color_to_css, ChartTheme};
+use crate::theme::{ChartTheme, color_to_css};
 use crate::viewport::HoverHit;
 use krui_style::Color;
 use krui_ui_types::Size;
@@ -163,13 +163,15 @@ pub fn build_tooltip_snapshot(
 
 fn format_x_title(spec: &ChartSpec, dataset: &ChartDataset, hit: &HoverHit) -> String {
     if let Some(SeriesData::Pie(slices)) = dataset.get(hit.series)
-        && let Some(sl) = slices.get(hit.index) {
-            return sl.label.clone();
-        }
+        && let Some(sl) = slices.get(hit.index)
+    {
+        return sl.label.clone();
+    }
     if let Some(SeriesData::Radar(rad)) = dataset.get(hit.series)
-        && let Some(ax_name) = rad.axes().get(hit.index) {
-            return ax_name.clone();
-        }
+        && let Some(ax_name) = rad.axes().get(hit.index)
+    {
+        return ax_name.clone();
+    }
     if let Some(SeriesData::Heatmap(grid)) = dataset.get(hit.series) {
         let cols = grid.cols().max(1);
         let r = hit.index / cols;
@@ -190,9 +192,10 @@ fn format_x_title(spec: &ChartSpec, dataset: &ChartDataset, hit: &HoverHit) -> S
     }
     let idx = hit.x_value.round() as isize;
     if idx >= 0
-        && let Some(lbl) = spec.x_categories.get(idx as usize) {
-            return lbl.clone();
-        }
+        && let Some(lbl) = spec.x_categories.get(idx as usize)
+    {
+        return lbl.clone();
+    }
     format!(
         "X {}",
         format_tick_value(hit.x_value, 1.0, ScaleKind::Linear)

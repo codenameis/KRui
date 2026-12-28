@@ -1,6 +1,6 @@
 //! Bidirectional ECS <-> KRui `Signal` synchronization primitives and bridge trait.
 
-use krui_signals::{batch, Signal};
+use krui_signals::{Signal, batch};
 
 /// Maximum queued UI -> ECS patches retained inside [`ReactiveEcsInspector`].
 pub const MAX_INSPECTOR_PENDING_PATCHES: usize = 4_096;

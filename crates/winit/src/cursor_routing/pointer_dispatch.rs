@@ -62,10 +62,9 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
                 self.hooks
                     .on_pointer_moved(&mut self.session, mx, my, self.mods)
             });
-            if hook_changed
-                && let Some(win) = &self.window {
-                    win.request_redraw();
-                }
+            if hook_changed && let Some(win) = &self.window {
+                win.request_redraw();
+            }
             return;
         }
         let is_down = self.is_left_mouse_down;
@@ -92,9 +91,10 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         });
         self.sync_window_cursor_and_pointer_lock();
         if (drag_changed || hover_changed || hook_changed)
-            && let Some(win) = &self.window {
-                win.request_redraw();
-            }
+            && let Some(win) = &self.window
+        {
+            win.request_redraw();
+        }
     }
 
     pub(crate) fn handle_cursor_left(&mut self) {
@@ -105,9 +105,10 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         if self
             .dispatch_app_input(crate::input_translate::pointer_leave())
             .handled
-            && let Some(win) = &self.window {
-                win.request_redraw();
-            }
+            && let Some(win) = &self.window
+        {
+            win.request_redraw();
+        }
         self.sync_window_cursor_and_pointer_lock();
     }
 
@@ -136,9 +137,10 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             ));
             self.drain_async_tasks_after_input();
             if outcome.handled
-                && let Some(win) = &self.window {
-                    win.request_redraw();
-                }
+                && let Some(win) = &self.window
+            {
+                win.request_redraw();
+            }
         }
     }
 
@@ -150,11 +152,11 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
                 && let Some(hook_effect) =
                     self.hooks
                         .on_pointer_button(&mut self.session, (mx, my), code, true, self.mods)
-                {
-                    self.hook_pointer_buttons |= bit;
-                    self.apply_hook_effect(Some(hook_effect));
-                    return (pos, true);
-                }
+            {
+                self.hook_pointer_buttons |= bit;
+                self.apply_hook_effect(Some(hook_effect));
+                return (pos, true);
+            }
             return (pos, false);
         }
         let was_hook = (self.hook_pointer_buttons & bit) != 0;
@@ -172,10 +174,10 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             && let Some(hook_effect) =
                 self.hooks
                     .on_pointer_button(&mut self.session, (mx, my), code, false, self.mods)
-            {
-                self.apply_hook_effect(Some(hook_effect));
-                return (release_pos, true);
-            }
+        {
+            self.apply_hook_effect(Some(hook_effect));
+            return (release_pos, true);
+        }
         (release_pos, was_hook)
     }
 
@@ -336,11 +338,7 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
 
 #[inline]
 pub(super) const fn button_capture_bit(code: u8) -> u8 {
-    if code < 8 {
-        1u8 << code
-    } else {
-        0
-    }
+    if code < 8 { 1u8 << code } else { 0 }
 }
 
 #[inline]

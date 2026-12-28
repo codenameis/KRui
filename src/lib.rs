@@ -57,10 +57,10 @@ pub use krui_assets::HttpAssetLoader;
     any(feature = "desktop", feature = "desktop-lite", feature = "http-assets"),
     not(target_arch = "wasm32")
 ))]
-pub use krui_assets::{validate_external_file_path, CompositeAssetLoader, FsAssetLoader};
+pub use krui_assets::{CompositeAssetLoader, FsAssetLoader, validate_external_file_path};
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 mod tokio_spawner;
-pub use krui_ui_types::{decode_svg_data_uri, is_data_uri, is_remote_url, AssetLoader};
+pub use krui_ui_types::{AssetLoader, decode_svg_data_uri, is_data_uri, is_remote_url};
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub use tokio_spawner::TokioTaskSpawner;
 
@@ -68,23 +68,22 @@ pub use tokio_spawner::TokioTaskSpawner;
 pub use krui_charts as charts;
 pub use krui_style::LayoutRect;
 pub use krui_ui_reactive::{
-    nudge_transform, set_session_ui_waker, set_ui_waker, shake_transform, ClickBinding,
-    ClickTarget, InputTarget, LongPressTarget, PinchTarget, PointerTarget, SwipeTarget,
-    WheelTarget,
+    ClickBinding, ClickTarget, InputTarget, LongPressTarget, PinchTarget, PointerTarget,
+    SwipeTarget, WheelTarget, nudge_transform, set_session_ui_waker, set_ui_waker, shake_transform,
 };
 pub use krui_ui_types::{
-    apply_color_alpha, prevent_default_key, prevent_default_wheel, A11yId, AbortToken,
-    BareDirectiveUnitArg, BareDirectiveZeroArg, BatchMarker, BatchRect, BatchSegment, BridgeNodeId,
-    ButtonKind, CanvasCommand, CanvasContext2D, CanvasDraw, CanvasFillRule, CanvasGradient,
-    CanvasGradientStop, CanvasLineCap, CanvasLineJoin, CanvasMarkerShape, CanvasRedrawMode,
-    CanvasStrokePaint, CanvasTextAlign, DecodedImage, DirectiveControl, DispatchedEvent, EventKind,
-    EventModifiers, EventTargetId, ExternalTextureId, GestureConfig, GesturePhase, ImageId,
-    ImageSource, InputKind, IntoDirectiveControl, InvokeBareDirective, KeydownOutcome,
-    LongPressEvent, LongPressHandler, Mods, MultiTouchRecognizer, NodeId, PathSegment, PinchEvent,
-    PinchHandler, PointerButton, PointerEvent, PointerHandler, RecognizedGesture,
-    RetainedTreeBridge, Size, SvgColor, SvgVectorOp, SvgVectorTemplate, SwipeDirection, SwipeEvent,
-    SwipeHandler, TaskSpawner, Timestamp, UiDomEventKind, UiWaker, WheelEvent, WheelHandler,
-    A11Y_ID_OFFSET,
+    A11Y_ID_OFFSET, A11yId, AbortToken, BareDirectiveUnitArg, BareDirectiveZeroArg, BatchMarker,
+    BatchRect, BatchSegment, BridgeNodeId, ButtonKind, CanvasCommand, CanvasContext2D, CanvasDraw,
+    CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
+    CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign, DecodedImage,
+    DirectiveControl, DispatchedEvent, EventKind, EventModifiers, EventTargetId, ExternalTextureId,
+    GestureConfig, GesturePhase, ImageId, ImageSource, InputKind, IntoDirectiveControl,
+    InvokeBareDirective, KeydownOutcome, LongPressEvent, LongPressHandler, Mods,
+    MultiTouchRecognizer, NodeId, PathSegment, PinchEvent, PinchHandler, PointerButton,
+    PointerEvent, PointerHandler, RecognizedGesture, RetainedTreeBridge, Size, SvgColor,
+    SvgVectorOp, SvgVectorTemplate, SwipeDirection, SwipeEvent, SwipeHandler, TaskSpawner,
+    Timestamp, UiDomEventKind, UiWaker, WheelEvent, WheelHandler, apply_color_alpha,
+    prevent_default_key, prevent_default_wheel,
 };
 
 #[cfg(feature = "native")]
@@ -96,33 +95,33 @@ pub use krui_scene::{
     ScrollShiftHint,
 };
 pub use krui_signals::{
-    batch, computed, current_runtime_id, current_wake_handle, debug_stats, effect, is_scope_paused,
-    on_frame, poll_async_tasks, provide_service, provide_shared, register_async_poller,
-    register_local_future_spawner, reset_reactive_runtime, resource, set_wake_callback, signal,
-    step_analytical_spring, total_subscriber_executions, try_use_service, try_use_shared,
-    untracked, use_service, use_service_or_default, use_shared, wake_ui_loop, with_service,
     AsyncCommand, AsyncQuery, AsyncStatus, AsyncSubscription, AsyncWatch, Callback, CallbackId,
     CommandPolicy, Computed, ComputedId, Effect, EffectId, FrameClock, FrameTick,
     LocalFutureSpawner, ReactiveSession, ReadSignal, Resource, RuntimeId, RuntimeStats, Scope,
-    ScopeId, SessionWakeHandle, Signal, SignalId, SubscriberId, WakeCallback,
+    ScopeId, SessionWakeHandle, Signal, SignalId, SubscriberId, WakeCallback, batch, computed,
+    current_runtime_id, current_wake_handle, debug_stats, effect, is_scope_paused, on_frame,
+    poll_async_tasks, provide_service, provide_shared, register_async_poller,
+    register_local_future_spawner, reset_reactive_runtime, resource, set_wake_callback, signal,
+    step_analytical_spring, total_subscriber_executions, try_use_service, try_use_shared,
+    untracked, use_service, use_service_or_default, use_shared, wake_ui_loop, with_service,
 };
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub use krui_signals::{
-    init_async_runtime_mode, spawn_tokio_interval, spawn_tokio_stream, spawn_tokio_task,
-    spawn_tokio_task_with_status, try_tokio_handle, try_tokio_runtime, AsyncRuntimeMode,
-    AsyncTaskHandle, StreamSink,
+    AsyncRuntimeMode, AsyncTaskHandle, StreamSink, init_async_runtime_mode, spawn_tokio_interval,
+    spawn_tokio_stream, spawn_tokio_task, spawn_tokio_task_with_status, try_tokio_handle,
+    try_tokio_runtime,
 };
 pub use krui_style::{
-    is_bidi_control_char, sanitize_untrusted_text, Affine2, AlignItems, AnimationDirection,
-    AnimationFillMode, AnimationSpec, BoxShadow, Color, ColorDepthBits, ColorScheme,
-    ColorSchemePreference, CompiledStyle, CornerRadii, CssFilterEffect, CursorStyle, DamageRect,
-    DamageTrackingMode, Dimension, DisplayMode, DisplayShape, DynamicSlotId, Edges,
-    FastPathTransform, FlexDirection, FontFamilyStack, FramePacingMode, GridTrack, GridTrackList,
-    InheritedTextProps, InsetEdges, JustifyContent, KeyframeStop, KeyframesDef, LayoutPatchOp,
-    LayoutStyle, LinearGradient, ObjectFit, OverflowMode, PaintPatchOp, PaintStyle, PositionMode,
-    ReducedMotionPreference, RootProfileAttrs, TextAlign, TextAlignOrigin, TextDirection,
-    TextPatchOp, TextStyle, TierProfile, Transform2D, TransitionCurve, TransitionMask,
-    TransitionSpec, UserSelect, MAX_GRID_TRACKS,
+    Affine2, AlignItems, AnimationDirection, AnimationFillMode, AnimationSpec, BoxShadow, Color,
+    ColorDepthBits, ColorScheme, ColorSchemePreference, CompiledStyle, CornerRadii,
+    CssFilterEffect, CursorStyle, DamageRect, DamageTrackingMode, Dimension, DisplayMode,
+    DisplayShape, DynamicSlotId, Edges, FastPathTransform, FlexDirection, FontFamilyStack,
+    FramePacingMode, GridTrack, GridTrackList, InheritedTextProps, InsetEdges, JustifyContent,
+    KeyframeStop, KeyframesDef, LayoutPatchOp, LayoutStyle, LinearGradient, MAX_GRID_TRACKS,
+    ObjectFit, OverflowMode, PaintPatchOp, PaintStyle, PositionMode, ReducedMotionPreference,
+    RootProfileAttrs, TextAlign, TextAlignOrigin, TextDirection, TextPatchOp, TextStyle,
+    TierProfile, Transform2D, TransitionCurve, TransitionMask, TransitionSpec, UserSelect,
+    is_bidi_control_char, sanitize_untrusted_text,
 };
 #[cfg(all(feature = "web-dom", test))]
 pub use krui_web::MockDomBackend;
@@ -133,17 +132,17 @@ pub use krui_web::{
 };
 #[cfg(any(feature = "desktop", feature = "desktop-lite"))]
 pub use krui_winit::{
-    compute_idle_control_flow, compute_paced_idle_control_flow,
-    compute_tray_aware_idle_control_flow, compute_window_idle_control_flow, get_clipboard_text,
-    ime_event_from_winit, key_info_from_logical_key, key_info_from_winit, monitor_refresh_interval,
+    AnimationActivity, AppIcon, AppIconError, CARET_BLINK_IDLE_TIMEOUT, CaretBlinkState,
+    CloseBehavior, EngineSession, FRAME_PACE_120HZ, FrameTelemetry, IdlePacingInput,
+    KruiMultiWindowEvent, KruiWinitEvent, MultiWindowApp, SoftbufferPresenter, TrayClickButton,
+    TrayConfig, TrayEvent, TrayIdleState, TrayMenuItem, WindowCommand, WindowEventHooks,
+    WindowOptions, WindowSpec, WinitTextInputHost, WinitWakeHandle, compute_idle_control_flow,
+    compute_paced_idle_control_flow, compute_tray_aware_idle_control_flow,
+    compute_window_idle_control_flow, get_clipboard_text, ime_event_from_winit,
+    key_info_from_logical_key, key_info_from_winit, monitor_refresh_interval,
     pack_premultiplied_rgba_to_softbuffer_u32, resolve_close_request_command, run_app_window,
     run_app_window_with_hooks, run_app_window_with_options, set_clipboard_text,
     sync_ime_output_to_host, sync_window_ime_cursor_area, touch_phase_from_winit,
-    AnimationActivity, AppIcon, AppIconError, CaretBlinkState, CloseBehavior, EngineSession,
-    FrameTelemetry, IdlePacingInput, KruiMultiWindowEvent, KruiWinitEvent, MultiWindowApp,
-    SoftbufferPresenter, TrayClickButton, TrayConfig, TrayEvent, TrayIdleState, TrayMenuItem,
-    WindowCommand, WindowEventHooks, WindowOptions, WindowSpec, WinitTextInputHost,
-    WinitWakeHandle, CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
 };
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub use tokio;

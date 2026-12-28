@@ -7,9 +7,9 @@
 use crate::view_tree::dom::dom_store::remove_flattened_nodes;
 use crate::view_tree::node::ElementNode;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
-use krui_signals::{untracked, Effect, Scope};
+use krui_signals::{Effect, Scope, untracked};
 use krui_ui_reactive::control_flow::{
-    reconcile_if_branch, AnchorTarget, IfBranchHost, IfBranchState,
+    AnchorTarget, IfBranchHost, IfBranchState, reconcile_if_branch,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -162,9 +162,10 @@ fn expand_anchor_nodes_recursive(inner: &ViewTreeInner, nodes: &[NodeId], out: &
             continue;
         };
         if n.is_anchor()
-            && let Some(anc) = inner.anchor(nid) {
-                expand_anchor_nodes_recursive(inner, &anc.mounted_nodes, out);
-            }
+            && let Some(anc) = inner.anchor(nid)
+        {
+            expand_anchor_nodes_recursive(inner, &anc.mounted_nodes, out);
+        }
         out.push(nid);
     }
 }

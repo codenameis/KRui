@@ -2,11 +2,11 @@
 
 mod pass;
 use super::{
-    creates_stacking_context, emit_stacking_context, emit_with_hoisted_clip, is_flex_or_grid,
-    is_top_layer_node, StackEnv, StackingNodeRole,
+    StackEnv, StackingNodeRole, creates_stacking_context, emit_stacking_context,
+    emit_with_hoisted_clip, is_flex_or_grid, is_top_layer_node,
 };
 use crate::view_tree::paint::{
-    emit_node_self_content_primitives, prepare_node_paint_frame, NodePaintFrame,
+    NodePaintFrame, emit_node_self_content_primitives, prepare_node_paint_frame,
 };
 use crate::view_tree::pointer_vars::is_pseudo_before_node;
 use crate::view_tree::semantics::is_node_semantically_hidden;
@@ -95,10 +95,9 @@ pub(super) fn emit_direct_children(
         }
         visit_direct_child(inner, cid, env, queues, scene, emit_inflow);
     }
-    if !emitted_self
-        && let Some(f) = sc_self.filter(|f| f.self_visible) {
-            emit_node_self_content_primitives(inner, f, scene);
-        }
+    if !emitted_self && let Some(f) = sc_self.filter(|f| f.self_visible) {
+        emit_node_self_content_primitives(inner, f, scene);
+    }
 }
 
 fn visit_direct_child(
@@ -202,9 +201,9 @@ fn is_transparent_passthrough_wrapper(
         && inner
             .node(*only_child)
             .is_some_and(|c| c.children.is_empty())
-        {
-            return None;
-        }
+    {
+        return None;
+    }
     let sparse = inner.dom.sparse();
     if inner.a11y_engine.focused_id() == Some(crate::view_tree::A11yId::from(nid).0)
         || sparse.active_transitions.contains_key(&nid)
@@ -258,9 +257,8 @@ fn try_transparent_wrapper_passthrough(
         };
         visit_direct_child(inner, cid, child_env, queues, scene, emit_inflow);
     }
-    if emit_inflow
-        && let Some(node) = inner.node_mut(nid) {
-            node.set_subtree_paint_dirty(false);
-        }
+    if emit_inflow && let Some(node) = inner.node_mut(nid) {
+        node.set_subtree_paint_dirty(false);
+    }
     true
 }

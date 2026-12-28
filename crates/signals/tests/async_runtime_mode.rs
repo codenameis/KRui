@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 #![cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 
-use krui_signals::{init_async_runtime_mode, try_tokio_handle, AsyncRuntimeMode};
+use krui_signals::{AsyncRuntimeMode, init_async_runtime_mode, try_tokio_handle};
 
 #[test]
 fn external_handle_mode_reuses_host_runtime_and_rejects_second_init() {

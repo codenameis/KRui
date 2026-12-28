@@ -6,18 +6,18 @@ pub(crate) mod host;
 mod redraw_ops;
 use redraw_ops::{present_scene_and_check_upgrade, refresh_window_title, sync_a11y_tree_if_ready};
 
+pub use crate::frame_pacing::{
+    AnimationActivity, CARET_BLINK_IDLE_TIMEOUT, CaretBlinkState, IdlePacingInput, KruiWinitEvent,
+    ResizeCoalescer, WindowEventHooks, compute_idle_control_flow, compute_paced_idle_control_flow,
+    compute_window_idle_control_flow, key_info_from_logical_key, key_info_from_winit,
+    monitor_refresh_interval, touch_phase_from_winit,
+};
 use crate::frame_pacing::{
     absorb_deferred_redraw, merge_deadline_control_flow, merge_resize_control_flow,
 };
-pub use crate::frame_pacing::{
-    compute_idle_control_flow, compute_paced_idle_control_flow, compute_window_idle_control_flow,
-    key_info_from_logical_key, key_info_from_winit, monitor_refresh_interval,
-    touch_phase_from_winit, AnimationActivity, CaretBlinkState, IdlePacingInput, KruiWinitEvent,
-    ResizeCoalescer, WindowEventHooks, CARET_BLINK_IDLE_TIMEOUT,
-};
 use crate::softbuffer_presenter::DesktopWindowPresenter;
 pub(crate) use crate::tray_host::ActiveTrayHost;
-pub(crate) use host::{apply_window_command_to_host, RepaintMode, StandardWindowHost};
+pub(crate) use host::{RepaintMode, StandardWindowHost, apply_window_command_to_host};
 use krui_host_api::{
     ClipboardRequest, HostInputEvent, HostedApp, InputOutcome, NextFrame, PlatformOutput,
     PollOutcome,
@@ -221,18 +221,21 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
                 pacing: self.options.pacing_mode,
                 runtime_config: self.session.renderer.runtime_config(),
             },
-        ) { Some(wgpu_presenter) => {
-            self.presenter = Some(DesktopWindowPresenter::Wgpu(Box::new(wgpu_presenter)));
-            self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::Idle;
-            self.session.last_frame_damage.full_repaint = true;
-            self.repaint_mode = RepaintMode::ForceFull;
-            arc_win.request_redraw();
-        } _ => {
-            self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::SurfaceFailed;
-            if self.presenter.is_none() {
-                self.ensure_presenter_for_window(&arc_win);
+        ) {
+            Some(wgpu_presenter) => {
+                self.presenter = Some(DesktopWindowPresenter::Wgpu(Box::new(wgpu_presenter)));
+                self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::Idle;
+                self.session.last_frame_damage.full_repaint = true;
+                self.repaint_mode = RepaintMode::ForceFull;
+                arc_win.request_redraw();
             }
-        }}
+            _ => {
+                self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::SurfaceFailed;
+                if self.presenter.is_none() {
+                    self.ensure_presenter_for_window(&arc_win);
+                }
+            }
+        }
     }
 
     pub(crate) fn is_occluded_or_zero_sized(&self) -> bool {
@@ -267,10 +270,13 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             && (vsync_paced
                 || pacing == FramePacingMode::Uncapped
                 || now.duration_since(self.last_frame) >= interval);
-        if !tick_requested && !occluded && (poll.needs_frame || anim_due)
-            && let Some(win) = &self.window {
-                win.request_redraw();
-            }
+        if !tick_requested
+            && !occluded
+            && (poll.needs_frame || anim_due)
+            && let Some(win) = &self.window
+        {
+            win.request_redraw();
+        }
         let should_blink = !occluded
             && is_input_focused
             && self.visibility.is_focused()

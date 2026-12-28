@@ -23,9 +23,10 @@ pub(crate) fn ancestor_is_flex_or_grid(
         .and_then(|p| dom.slots[p as usize].parent());
     while let Some(anc_idx) = cursor {
         if let Some(anc_style) = computed.get(anc_idx as usize).and_then(|o| o.as_deref())
-            && !matches!(anc_style.layout.display, DisplayMode::Contents) {
-                return anc_style.layout.is_flex_or_grid_container();
-            }
+            && !matches!(anc_style.layout.display, DisplayMode::Contents)
+        {
+            return anc_style.layout.is_flex_or_grid_container();
+        }
         cursor = dom.slots[anc_idx as usize].parent();
     }
     false

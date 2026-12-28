@@ -1,21 +1,21 @@
 #![forbid(unsafe_code)]
 
 use krui_signals::{
-    debug_stats, register_async_poller, reset_reactive_runtime, wake_ui_loop, Computed, Effect,
-    FrameClock, ReactiveSession, Scope, Signal,
+    Computed, Effect, FrameClock, ReactiveSession, Scope, Signal, debug_stats,
+    register_async_poller, reset_reactive_runtime, wake_ui_loop,
 };
 use krui_ui_reactive::{
-    set_session_ui_waker, set_ui_waker, shake_transform, ClickBinding, InputTarget, PointerTarget,
-    WheelTarget,
+    ClickBinding, InputTarget, PointerTarget, WheelTarget, set_session_ui_waker, set_ui_waker,
+    shake_transform,
 };
 use krui_ui_types::{
-    clear_prevent_default_key, prevent_default_key, take_prevent_default_key, KeydownOutcome,
-    PointerButton, PointerEvent, PointerHandler, UiWaker, WheelEvent, WheelHandler,
+    KeydownOutcome, PointerButton, PointerEvent, PointerHandler, UiWaker, WheelEvent, WheelHandler,
+    clear_prevent_default_key, prevent_default_key, take_prevent_default_key,
 };
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct CountingUiWaker(AtomicUsize);
 

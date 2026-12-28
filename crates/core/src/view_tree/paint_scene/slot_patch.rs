@@ -3,13 +3,13 @@
 mod apply;
 mod reproject;
 pub(super) use self::apply::try_fast_patch_nodes;
-pub(crate) use self::apply::{record_scroll_slot_and_thumb, ScrollSlotCapture};
+pub(crate) use self::apply::{ScrollSlotCapture, record_scroll_slot_and_thumb};
 
 use self::reproject::{shift_paint_slots, shift_scroll_slots};
+use crate::view_tree::NodeId;
 use crate::view_tree::clip_shape::{ClipState, LocalClipLayer};
 use crate::view_tree::paint_scene::damage_tracker::bounds_of_primitives_px;
 use crate::view_tree::style_bridge::stacking_env::StackEnv;
-use crate::view_tree::NodeId;
 use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::LayoutRect;
 use krui_style::{Affine2, Color, DamageRect, ScrollbarWidth};
@@ -26,11 +26,7 @@ impl SlotModeFlags {
 
     #[inline]
     pub(crate) const fn with(self, flag: Self, enabled: bool) -> Self {
-        if enabled {
-            Self(self.0 | flag.0)
-        } else {
-            self
-        }
+        if enabled { Self(self.0 | flag.0) } else { self }
     }
 
     #[inline]

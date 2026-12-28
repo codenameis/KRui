@@ -8,10 +8,10 @@ use cssparser::{Parser, Token};
 use krui_style::Dimension;
 use reduce::{combine_add_sub, combine_div, combine_mul, negate_val, reduce_clamp, reduce_min_max};
 pub(crate) use units::{
-    record_vp_unit_mask, reset_vp_unit_mask, take_vp_unit_mask, CalcEvalCtx, UNIT_CQ, VP_UNIT_H,
-    VP_UNIT_W,
+    CalcEvalCtx, UNIT_CQ, VP_UNIT_H, VP_UNIT_W, record_vp_unit_mask, reset_vp_unit_mask,
+    take_vp_unit_mask,
 };
-use units::{resolve_length_unit, FINITE_INFINITY_PX};
+use units::{FINITE_INFINITY_PX, resolve_length_unit};
 
 /// Deferred layout math expression supporting mixed `px + %`, `min`, `max`, and `clamp`.
 #[derive(Clone, Debug, PartialEq)]

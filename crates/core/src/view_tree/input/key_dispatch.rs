@@ -2,13 +2,13 @@
 
 use crate::view_tree::controls::activate_control_node;
 use crate::view_tree::focus_transition::{
-    collect_enabled_focusable_order, transition_focus_with_origin, BlurChangeCallback,
+    BlurChangeCallback, collect_enabled_focusable_order, transition_focus_with_origin,
 };
 use crate::view_tree::form_submit::invoke_post_activation_actions;
 use crate::view_tree::form_submit::try_submit_enclosing_form;
 use crate::view_tree::key_routing::{
-    key_name_for_keydown, route_key_with_repeat, scope_prevent_default_key, FocusState, KeyAction,
-    KeyInfo, Mods,
+    FocusState, KeyAction, KeyInfo, Mods, key_name_for_keydown, route_key_with_repeat,
+    scope_prevent_default_key,
 };
 use crate::view_tree::node::FocusOrigin;
 use crate::view_tree::style_bridge::content_box::sync_node_text_context;
@@ -194,10 +194,14 @@ impl ViewTree {
                 Some((is_text, is_arrow))
             })
             .unwrap_or((false, false));
-        if is_arrow_control && !is_text_input && !mods.is_shortcut_ctrl() && !mods.shift()
-            && let Some(action) = arrow_control_key_action(key_info) {
-                return action;
-            }
+        if is_arrow_control
+            && !is_text_input
+            && !mods.is_shortcut_ctrl()
+            && !mods.shift()
+            && let Some(action) = arrow_control_key_action(key_info)
+        {
+            return action;
+        }
         let focused_ime_enabled = {
             let inner = self.inner.borrow();
             inner

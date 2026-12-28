@@ -7,9 +7,9 @@ use krui_ui_types::BridgeNodeId;
 use std::future::Future;
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 use std::pin::Pin;
+use std::sync::Arc;
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
 use std::time::Duration;
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 use ui::AbortToken;

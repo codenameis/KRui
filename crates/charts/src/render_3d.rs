@@ -3,16 +3,16 @@
 use crate::chart3d_model::{Camera3d, Chart3dDataset, Chart3dSpec, Hit3d};
 use crate::raster3d::RasterBuffer3d;
 use crate::render_3d_chrome::{
-    compute_axis_3d_meta, draw_colormap_bar, draw_orientation_triad, flush_deferred_texts,
-    Axis3dMeta,
+    Axis3dMeta, compute_axis_3d_meta, draw_colormap_bar, draw_orientation_triad,
+    flush_deferred_texts,
 };
 use crate::render_3d_pick::render_3d_overlay_layer;
 pub(crate) use crate::render_3d_pick::{
     pick_3d_from_buffer_with_bounds, pick_3d_point_with_bounds,
 };
-use crate::theme::{rgba, ChartTheme};
+use crate::theme::{ChartTheme, rgba};
 use krui_style::Color;
-use krui_ui_types::{apply_color_alpha, BatchSegment, CanvasContext2D, CanvasGradient, Size};
+use krui_ui_types::{BatchSegment, CanvasContext2D, CanvasGradient, Size, apply_color_alpha};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Chart3dView<'a> {

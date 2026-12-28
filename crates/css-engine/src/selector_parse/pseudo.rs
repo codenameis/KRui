@@ -1,6 +1,6 @@
 //! Pseudo-class and pseudo-element parsing helpers for `selector_parse`.
 
-use super::{parse_relative_selector_list, parse_selector_list, PseudoClass, SelectorList};
+use super::{PseudoClass, SelectorList, parse_relative_selector_list, parse_selector_list};
 use crate::atoms::AtomPool;
 use crate::{DomElementState, PseudoElementKind};
 use cssparser::{ParseError, Parser, Token};

@@ -7,8 +7,8 @@ mod store;
 pub use algebra::TransformListRef;
 pub use polar::lerp_transform_list;
 
-use crate::affine::{fast_sin_cos_deg, Affine2};
-use crate::calc_len::{f32_eq_canonical, CalcLenRef};
+use crate::affine::{Affine2, fast_sin_cos_deg};
+use crate::calc_len::{CalcLenRef, f32_eq_canonical};
 use crate::layout_rect::LayoutRect;
 use crate::origin_axis::OriginAxis;
 use std::ops::Mul;
@@ -78,11 +78,7 @@ impl TransformLength {
         } else {
             self.px + box_span * (self.pct * 0.01)
         };
-        if v.is_finite() {
-            v
-        } else {
-            0.0
-        }
+        if v.is_finite() { v } else { 0.0 }
     }
 
     #[inline]

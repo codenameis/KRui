@@ -1,12 +1,12 @@
 //! Gradient, dash-aware fill/stroke, text, and image drawing methods on [`super::CanvasContext2D`].
 
+use super::CanvasContext2D;
 use super::commands::CanvasCommand;
 use super::paint::{
-    circle_to_path_segments, dash_path_segments, rect_to_path_segments, CanvasGradient,
-    CanvasTextAlign,
+    CanvasGradient, CanvasTextAlign, circle_to_path_segments, dash_path_segments,
+    rect_to_path_segments,
 };
 use super::primitives::{CanvasFillRule, PathSegment};
-use super::CanvasContext2D;
 use crate::image_source::ImageSource;
 use krui_style::{Color, LayoutRect};
 

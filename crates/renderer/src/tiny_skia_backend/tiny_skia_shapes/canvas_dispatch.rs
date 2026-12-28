@@ -1,8 +1,8 @@
 //! `<canvas>` shape draw helpers called from the single `tiny_skia_canvas` dispatch.
 
 use super::super::tiny_skia_prim::{
-    build_skia_path, build_skia_round_rect, fill_skia_path, fill_skia_path_with_rule,
-    stroke_skia_path_styled, SkiaPaintCtx,
+    SkiaPaintCtx, build_skia_path, build_skia_round_rect, fill_skia_path, fill_skia_path_with_rule,
+    stroke_skia_path_styled,
 };
 use krui_style::Color;
 use krui_ui_types::{CanvasFillRule, CanvasLineCap, CanvasLineJoin, PathSegment};
@@ -20,10 +20,12 @@ pub(in crate::tiny_skia_backend) fn draw_fill_rect(
     color: Color,
     c: SkiaPaintCtx<'_>,
 ) {
-    if w > 0.0 && h > 0.0
-        && let Some(p) = build_skia_round_rect(x, y, w, h, radius) {
-            fill_skia_path(pm, &p, color, c.opacity, c.tx, c.mask);
-        }
+    if w > 0.0
+        && h > 0.0
+        && let Some(p) = build_skia_round_rect(x, y, w, h, radius)
+    {
+        fill_skia_path(pm, &p, color, c.opacity, c.tx, c.mask);
+    }
 }
 
 pub(in crate::tiny_skia_backend) fn draw_stroke_rect(
@@ -33,17 +35,20 @@ pub(in crate::tiny_skia_backend) fn draw_stroke_rect(
     color: Color,
     c: SkiaPaintCtx<'_>,
 ) {
-    if w > 0.0 && h > 0.0 && line_width > 0.0
-        && let Some(r) = tiny_skia::Rect::from_xywh(x, y, w, h) {
-            let p = tiny_skia::PathBuilder::from_rect(r);
-            let style = (
-                color,
-                line_width,
-                CanvasLineCap::Butt,
-                CanvasLineJoin::Miter,
-            );
-            stroke_skia_path_styled(pm, &p, style, c);
-        }
+    if w > 0.0
+        && h > 0.0
+        && line_width > 0.0
+        && let Some(r) = tiny_skia::Rect::from_xywh(x, y, w, h)
+    {
+        let p = tiny_skia::PathBuilder::from_rect(r);
+        let style = (
+            color,
+            line_width,
+            CanvasLineCap::Butt,
+            CanvasLineJoin::Miter,
+        );
+        stroke_skia_path_styled(pm, &p, style, c);
+    }
 }
 
 pub(in crate::tiny_skia_backend) fn draw_fill_circle(
@@ -53,9 +58,10 @@ pub(in crate::tiny_skia_backend) fn draw_fill_circle(
     c: SkiaPaintCtx<'_>,
 ) {
     if radius > 0.0
-        && let Some(p) = tiny_skia::PathBuilder::from_circle(cx, cy, radius) {
-            fill_skia_path(pm, &p, color, c.opacity, c.tx, c.mask);
-        }
+        && let Some(p) = tiny_skia::PathBuilder::from_circle(cx, cy, radius)
+    {
+        fill_skia_path(pm, &p, color, c.opacity, c.tx, c.mask);
+    }
 }
 
 pub(in crate::tiny_skia_backend) fn draw_stroke_line(

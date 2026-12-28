@@ -1,10 +1,10 @@
 //! CSS `var(--name, fallback)` evaluation and cycle detection.
 
+use super::CustomPropMap;
 use super::var_scan::{
     advance_css_ignored_span, advance_css_outside_escape, find_matching_paren, is_css_ident_char,
     is_valid_var_name, match_var_call_at, split_first_comma, strip_css_comments_trimmed,
 };
-use super::CustomPropMap;
 use std::collections::HashMap;
 
 const MAX_VAR_EXPANSION_BYTES: usize = 65_536;
@@ -317,18 +317,19 @@ fn eval_var_call(inner: &str, env: &mut VarEvalEnv<'_>, depth: usize) -> (VarEva
     }
     let mut best_rel = 0_usize;
     if env.should_preserve.is_none()
-        && let Some((cached, rel_depth)) = env.memo.get(var_name).cloned() {
-            if depth.saturating_add(rel_depth) > MAX_VAR_DEPTH {
-                return (VarEval::LimitExceeded, rel_depth);
-            }
-            return match cached {
-                Some(s) => (VarEval::Value(s), rel_depth),
-                None => {
-                    let (fb_res, fb_rel) = eval_fallback(fallback_opt, env, depth);
-                    (fb_res, rel_depth.max(fb_rel))
-                }
-            };
+        && let Some((cached, rel_depth)) = env.memo.get(var_name).cloned()
+    {
+        if depth.saturating_add(rel_depth) > MAX_VAR_DEPTH {
+            return (VarEval::LimitExceeded, rel_depth);
         }
+        return match cached {
+            Some(s) => (VarEval::Value(s), rel_depth),
+            None => {
+                let (fb_res, fb_rel) = eval_fallback(fallback_opt, env, depth);
+                (fb_res, rel_depth.max(fb_rel))
+            }
+        };
+    }
     if let Some(Some(val)) = env.props.get(var_name) {
         let entry_idx = env.visiting.len();
         env.visiting.push(var_name.to_owned());

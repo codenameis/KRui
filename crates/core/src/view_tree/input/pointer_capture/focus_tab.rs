@@ -3,7 +3,7 @@
 use crate::view_tree::focus_pointer::apply_pointer_down_at_opts;
 use crate::view_tree::hit_test::node_contains_screen_point;
 use crate::view_tree::key_routing::Mods;
-use crate::view_tree::node::{is_node_text_selectable, NodeId};
+use crate::view_tree::node::{NodeId, is_node_text_selectable};
 use crate::view_tree::scroll::try_start_scrollbar_pointer_down;
 use crate::view_tree::select_popup::hit_select_popup_row;
 use crate::view_tree::text_selection_granularity::{
@@ -23,17 +23,18 @@ pub(crate) fn run_pointer_down(
     let (focus_cbs, slider_act, ptr_down_cb, changed) = {
         let mut inner = tree.inner.borrow_mut();
         if hit_select_popup_row(&inner, x, y).is_none() {
-            match try_start_scrollbar_pointer_down(&mut inner, x, y) { Some(scb) => {
-                inner.interaction.set_last_pointer_pos(Some((x, y)));
-                if let Some((sid, _)) = inner.interaction.scrollbar_drag() {
-                    inner.interaction.set_pointer_capture(Some(sid));
-                    inner.interaction.set_pointer_inside_captured(true);
+            match try_start_scrollbar_pointer_down(&mut inner, x, y) {
+                Some(scb) => {
+                    inner.interaction.set_last_pointer_pos(Some((x, y)));
+                    if let Some((sid, _)) = inner.interaction.scrollbar_drag() {
+                        inner.interaction.set_pointer_capture(Some(sid));
+                        inner.interaction.set_pointer_inside_captured(true);
+                    }
+                    scroll_cb = scb;
+                    (Default::default(), None, None, true)
                 }
-                scroll_cb = scb;
-                (Default::default(), None, None, true)
-            } _ => {
-                apply_pointer_down_at_opts(&mut inner, x, y, mods, timestamp_ms)
-            }}
+                _ => apply_pointer_down_at_opts(&mut inner, x, y, mods, timestamp_ms),
+            }
         } else {
             apply_pointer_down_at_opts(&mut inner, x, y, mods, timestamp_ms)
         }
@@ -124,11 +125,12 @@ impl ViewTree {
             &mut inner, None, -10_000.0, -10_000.0,
         );
         if let Some(cid) = inner.interaction.pointer_capture()
-            && inner.interaction.pointer_inside_captured() {
-                inner.interaction.set_pointer_inside_captured(false);
-                crate::view_tree::sync::notify_selector_state_change(&mut inner, cid);
-                changed = true;
-            }
+            && inner.interaction.pointer_inside_captured()
+        {
+            inner.interaction.set_pointer_inside_captured(false);
+            crate::view_tree::sync::notify_selector_state_change(&mut inner, cid);
+            changed = true;
+        }
         if changed {
             if inner.dirty.tooltip_drawn_last_frame() {
                 inner.mark_dirty();

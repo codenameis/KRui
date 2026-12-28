@@ -1,8 +1,8 @@
 //! Scroll-blit (`ScrollShiftHint`) scene overlay, fixed-element, and backdrop safety guards.
 
+use crate::view_tree::ViewTreeInner;
 use crate::view_tree::paint_scene::damage_tracker::primitive_bounds_px;
 use crate::view_tree::paint_scene::slot_patch::ScrollContainerSlot;
-use crate::view_tree::ViewTreeInner;
 use krui_scene::{DrawPrimitive, PaintScene, ScrollShiftHint};
 use krui_style::LayoutRect;
 use krui_style::{Affine2, DamageRect, DisplayMode};
@@ -185,19 +185,20 @@ fn collect_exposed_scroll_strips(
         rects.push(DamageRect::new(clip.x, clip.y, strip_w, clip.height));
     }
     if let Some(sb) = scrollbar_strip_px
-        && !sb.is_empty() {
-            rects.push(sb);
-            if dx_px != 0 {
-                let x0 = (i64::from(sb.x) + i64::from(dx_px)).max(i64::from(clip.x));
-                let x1 = (i64::from(sb.x) + i64::from(sb.width) + i64::from(dx_px))
-                    .min(i64::from(clip.x) + i64::from(clip.width));
-                let y0 = sb.y.max(clip.y);
-                let y1 = (sb.y + sb.height).min(clip.y + clip.height);
-                if x1 > x0 && y1 > y0 {
-                    rects.push(DamageRect::new(x0 as u32, y0, (x1 - x0) as u32, y1 - y0));
-                }
+        && !sb.is_empty()
+    {
+        rects.push(sb);
+        if dx_px != 0 {
+            let x0 = (i64::from(sb.x) + i64::from(dx_px)).max(i64::from(clip.x));
+            let x1 = (i64::from(sb.x) + i64::from(sb.width) + i64::from(dx_px))
+                .min(i64::from(clip.x) + i64::from(clip.width));
+            let y0 = sb.y.max(clip.y);
+            let y1 = (sb.y + sb.height).min(clip.y + clip.height);
+            if x1 > x0 && y1 > y0 {
+                rects.push(DamageRect::new(x0 as u32, y0, (x1 - x0) as u32, y1 - y0));
             }
         }
+    }
     rects
 }
 

@@ -1,4 +1,4 @@
-use super::{collect_form_controls, try_submit_enclosing_form, ButtonKind, FormActionCallbacks};
+use super::{ButtonKind, FormActionCallbacks, collect_form_controls, try_submit_enclosing_form};
 use crate::view_tree::controls::format_range_value;
 use crate::view_tree::style_bridge::content_box::sync_node_text_context;
 use crate::view_tree::style_bridge::semantic_visibility::find_enclosing_form;
@@ -142,12 +142,12 @@ fn reset_text_node(
         && (!ed.ime_state.preedit.is_empty()
             || ed.ime_state.preedit_cursor.is_some()
             || ed.ime_state.pending_blur_commit.is_some())
-        {
-            ed.ime_state.preedit.clear();
-            ed.ime_state.preedit_cursor = None;
-            ed.ime_state.pending_blur_commit = None;
-            cleared_ime = true;
-        }
+    {
+        ed.ime_state.preedit.clear();
+        ed.ime_state.preedit_cursor = None;
+        ed.ime_state.pending_blur_commit = None;
+        cleared_ime = true;
+    }
     if inner.interaction.ime_target() == Some(cid) {
         inner.interaction.set_ime_target(None);
         cleared_ime = true;

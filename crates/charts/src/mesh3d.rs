@@ -2,7 +2,7 @@
 
 use crate::chart3d_model::{Chart3dDataset, Chart3dKind, Chart3dSpec, Surface3dData};
 pub use crate::mesh3d_geometry::Chart3dMeshScratch;
-use crate::mesh3d_geometry::{push_quad_indices, push_quad_verts, push_vert, MeshBuildFlags};
+use crate::mesh3d_geometry::{MeshBuildFlags, push_quad_indices, push_quad_verts, push_vert};
 use crate::mesh3d_primitives::{build_bars_into, build_scatter_into};
 use crate::shader3d_wgsl::{Chart3dGpuMesh, Chart3dGpuVertex};
 

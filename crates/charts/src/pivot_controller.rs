@@ -7,7 +7,7 @@ use crate::pivot_model::{
 };
 use crate::theme::ChartTheme;
 use crate::tooltip::format_scalar_compact;
-use krui_signals::{batch, Signal};
+use krui_signals::{Signal, batch};
 use krui_style::ColorScheme;
 
 /// Interactive BI pivot controller wrapping [`ChartController`] (`0` `Rc<RefCell>`, `0` `Arc<Mutex>`).

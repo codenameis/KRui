@@ -1,7 +1,7 @@
 //! Shared async status types, conditional `Send` marker, and single-slot cancellation backbone.
 
-use crate::runtime::session_hub::{current_wake_handle, SessionWakeHandle};
-use crate::{batch, current_scope_id, is_scope_alive, Scope, ScopeId};
+use crate::runtime::session_hub::{SessionWakeHandle, current_wake_handle};
+use crate::{Scope, ScopeId, batch, current_scope_id, is_scope_alive};
 use futures_core::Stream;
 use std::fmt;
 use std::future::Future;
@@ -61,7 +61,7 @@ pub(crate) type BoxedAsyncStream<I> = Pin<Box<dyn Stream<Item = I> + Send + 'sta
 pub(crate) type BoxedAsyncStream<I> = Pin<Box<dyn Stream<Item = I> + 'static>>;
 
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-pub(crate) use tokio_ops::{spawn_cancellable_oneshot, NextStreamItem};
+pub(crate) use tokio_ops::{NextStreamItem, spawn_cancellable_oneshot};
 
 pub(crate) struct CancelPayload {
     #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
@@ -219,7 +219,10 @@ impl AsyncControlSlot {
 
     pub(crate) fn finish_if_live(&self, generation: u64) -> Option<ScopeId> {
         is_scope_alive(self.owner_scope)
-            .then(|| self.finish_generation(generation).then_some(self.owner_scope))
+            .then(|| {
+                self.finish_generation(generation)
+                    .then_some(self.owner_scope)
+            })
             .flatten()
     }
 

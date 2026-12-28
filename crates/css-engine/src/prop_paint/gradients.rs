@@ -1,8 +1,8 @@
 //! Background (`background`, `background-color`, `background-image`, `background-size`,
 //! `background-position`) and gradient (`linear-gradient`, `radial-gradient`, `conic-gradient`) parsers.
 
-use crate::calc_expr::{parse_angle_deg, parse_dim_value, CalcEvalCtx, CssDimValue};
-use crate::color_parse::{parse_color_with_ctx, ColorCtx};
+use crate::calc_expr::{CalcEvalCtx, CssDimValue, parse_angle_deg, parse_dim_value};
+use crate::color_parse::{ColorCtx, parse_color_with_ctx};
 use crate::computed_style::ComputedNodeStyle;
 use crate::css_split::{split_outer_function, split_top_level_commas, split_top_level_ws};
 use krui_style::{Color, GradientStopsRef, LinearGradient, RadialCoord};
@@ -11,7 +11,7 @@ mod radial_conic;
 mod tokens;
 pub(crate) use radial_conic::parse_radial_coord;
 use radial_conic::{parse_conic_gradient, parse_gradient_stops, parse_radial_gradient};
-use tokens::{resample_interpolated_stops, split_color_interpolation, ColorInterp};
+use tokens::{ColorInterp, resample_interpolated_stops, split_color_interpolation};
 
 pub(crate) fn apply_background_prop(
     name: &str,
@@ -123,12 +123,11 @@ fn apply_bg_shorthand_layer(
             continue;
         }
         for seg in split_top_level_slash(t) {
-            if is_last
-                && let Some(c) = parse_color_with_ctx(seg, color_ctx) {
-                    staged.paint.background_color = c;
-                    *any = true;
-                    continue;
-                }
+            if is_last && let Some(c) = parse_color_with_ctx(seg, color_ctx) {
+                staged.paint.background_color = c;
+                *any = true;
+                continue;
+            }
             let mut img_probe = staged.clone();
             if apply_bg_image(seg, calc_ctx, color_ctx, &mut img_probe) {
                 if !*has_image {

@@ -5,8 +5,8 @@
 use krui_signals::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct CustomProfile {
@@ -103,11 +103,7 @@ fn dynamic_conditional_computed_retracks_and_avoids_diamond_glitches() {
 
     let branch = Computed::new(move || {
         evals_c.set(evals_c.get() + 1);
-        if cond.get() {
-            a.get()
-        } else {
-            b.get()
-        }
+        if cond.get() { a.get() } else { b.get() }
     });
     assert_eq!(branch.get(), 10);
     assert_eq!(evals.get(), 1);
@@ -171,11 +167,7 @@ fn memoized_computed_skips_downstream_computed_and_effects_when_unchanged() {
     let down_c = down_evals.clone();
     let label = Computed::new(move || {
         down_c.set(down_c.get() + 1);
-        if is_even.get() {
-            "짝수"
-        } else {
-            "홀수"
-        }
+        if is_even.get() { "짝수" } else { "홀수" }
     });
     assert_eq!(label.get(), "짝수");
     assert_eq!(down_evals.get(), 1);

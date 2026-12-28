@@ -3,11 +3,11 @@
 #![forbid(unsafe_code)]
 
 use krui_charts::{
-    compute_chart_layout, AggFn, AxisId, BandColumns, BarMode, BarStyle, ChartController,
-    ChartDataset, ChartOrientation, ChartPaneSpec, ChartSpec, ChartTheme, Domain, LineStyle,
-    NormalizeMode, OhlcColumns, PaneId, PivotCell, PivotChartController, PivotSpec, PivotTable,
-    PixelRange, PointMarker, RadarData, RadarStyle, Scale, ScaleKind, SeriesData, SeriesSpec,
-    SeriesStyle, StrokeColor, VisibilityMode, XyColumns, YAxisSpec,
+    AggFn, AxisId, BandColumns, BarMode, BarStyle, ChartController, ChartDataset, ChartOrientation,
+    ChartPaneSpec, ChartSpec, ChartTheme, Domain, LineStyle, NormalizeMode, OhlcColumns, PaneId,
+    PivotCell, PivotChartController, PivotSpec, PivotTable, PixelRange, PointMarker, RadarData,
+    RadarStyle, Scale, ScaleKind, SeriesData, SeriesSpec, SeriesStyle, StrokeColor, VisibilityMode,
+    XyColumns, YAxisSpec, compute_chart_layout,
 };
 use krui_style::Color;
 use krui_ui_types::{CanvasCommand, CanvasGradient, CanvasStrokePaint, Size};
@@ -590,7 +590,7 @@ fn monotone_cubic_avoids_overshoot_and_hit_test_handles_unsorted_and_dup_x() {
 
 #[test]
 fn hit_test_handles_unsorted_nan_and_duplicate_x_points() {
-    use krui_charts::{hit_test_chart, nearest_sorted_index, TooltipTrigger};
+    use krui_charts::{TooltipTrigger, hit_test_chart, nearest_sorted_index};
 
     assert_eq!(
         nearest_sorted_index(&[10.0, f64::NAN, 2.0, 5.0], 2.1),
@@ -688,10 +688,11 @@ fn horizontal_curve_negative_area_dashed_grid_and_3d_nan_safety() {
         Chart3dDataset::Surface(s3),
         ChartTheme::dark(),
     );
-    assert!(!c3
-        .render_data_for_test(Size::new(20.0, 20.0))
-        .into_commands()
-        .is_empty());
+    assert!(
+        !c3.render_data_for_test(Size::new(20.0, 20.0))
+            .into_commands()
+            .is_empty()
+    );
     assert!(!c3.tick_orbit(f32::NAN));
     assert!(c3.camera.get_untracked().yaw_deg.is_finite());
 }

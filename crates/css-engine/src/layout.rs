@@ -11,22 +11,22 @@ mod measure;
 mod quarantine;
 mod tree;
 
-use crate::{run_taffy_layout, run_taffy_layout_standalone, CssEngine, CssNodeId};
+use crate::{CssEngine, CssNodeId, run_taffy_layout, run_taffy_layout_standalone};
 use host::{
-    push_override_node_o1, sync_override_membership_slot, synthetic_root_layout_style, LayoutHost,
-    LayoutNodeSlot, LayoutSparseTables,
+    LayoutHost, LayoutNodeSlot, LayoutSparseTables, push_override_node_o1,
+    sync_override_membership_slot, synthetic_root_layout_style,
 };
 use krui_style::LayoutRect;
 use krui_style::LayoutStyle;
 pub use measure::MIN_MEASURED_FONT_SIZE_PX;
+pub use quarantine::{QuarantineInvalidation, TextContext};
 use quarantine::{
     content_size_in_slot, detach_child_from_parent_in_slots, evict_subtree_caches_in_slots,
     mark_dirty_in_slots, resolved_border_in_slot, resolved_padding_in_slot,
 };
-pub use quarantine::{QuarantineInvalidation, TextContext};
 use slotmap::{DefaultKey, SlotMap};
-use taffy::prelude::{AvailableSpace, Size};
 pub use taffy::NodeId as LayoutNodeId;
+use taffy::prelude::{AvailableSpace, Size};
 use taffy::{Cache, Layout, NodeId};
 
 fn sanitize_viewport(width: f32, height: f32) -> (f32, f32) {
@@ -169,61 +169,64 @@ impl LayoutEngine {
     pub fn set_stylo_node(&mut self, node: NodeId, stylo_node: Option<CssNodeId>) {
         let key: DefaultKey = node.into();
         if let Some(slot) = self.slots.get_mut(key)
-            && slot.stylo_node != stylo_node {
-                slot.stylo_node = stylo_node;
-                if stylo_node.is_none() && !slot.flags.has_fallback() {
-                    slot.flags.set_fallback(true);
-                    self.sparse.fallback_styles.insert(key, Box::default());
-                } else if stylo_node.is_some() && slot.flags.has_fallback() {
-                    slot.flags.set_fallback(false);
-                    self.sparse.fallback_styles.remove(key);
-                }
-                sync_override_membership_slot(
-                    &self.slots,
-                    &mut self.override_nodes,
-                    &mut self.override_pos,
-                    node,
-                );
-                self.mark_dirty(node);
+            && slot.stylo_node != stylo_node
+        {
+            slot.stylo_node = stylo_node;
+            if stylo_node.is_none() && !slot.flags.has_fallback() {
+                slot.flags.set_fallback(true);
+                self.sparse.fallback_styles.insert(key, Box::default());
+            } else if stylo_node.is_some() && slot.flags.has_fallback() {
+                slot.flags.set_fallback(false);
+                self.sparse.fallback_styles.remove(key);
             }
+            sync_override_membership_slot(
+                &self.slots,
+                &mut self.override_nodes,
+                &mut self.override_pos,
+                node,
+            );
+            self.mark_dirty(node);
+        }
     }
 
     /// Sets an explicit [`LayoutStyle`] override on `node` (used by `LayoutSlot` and Tier-2 transitions).
     pub fn set_layout_override(&mut self, node: NodeId, style: LayoutStyle) {
         let key: DefaultKey = node.into();
         if let Some(slot) = self.slots.get_mut(key)
-            && self.sparse.override_styles.get(key).map(Box::as_ref) != Some(&style) {
-                match self.sparse.override_styles.get_mut(key) {
-                    Some(existing) => **existing = style,
-                    None => {
-                        self.sparse.override_styles.insert(key, Box::new(style));
-                    }
+            && self.sparse.override_styles.get(key).map(Box::as_ref) != Some(&style)
+        {
+            match self.sparse.override_styles.get_mut(key) {
+                Some(existing) => **existing = style,
+                None => {
+                    self.sparse.override_styles.insert(key, Box::new(style));
                 }
-                slot.flags.set_override(true);
-                sync_override_membership_slot(
-                    &self.slots,
-                    &mut self.override_nodes,
-                    &mut self.override_pos,
-                    node,
-                );
-                self.mark_dirty(node);
             }
+            slot.flags.set_override(true);
+            sync_override_membership_slot(
+                &self.slots,
+                &mut self.override_nodes,
+                &mut self.override_pos,
+                node,
+            );
+            self.mark_dirty(node);
+        }
     }
 
     /// Removes any explicit [`LayoutStyle`] override on `node`, restoring its Stylo or fallback style.
     pub fn clear_layout_override(&mut self, node: NodeId) {
         let key: DefaultKey = node.into();
         if let Some(slot) = self.slots.get_mut(key)
-            && self.sparse.override_styles.remove(key).is_some() {
-                slot.flags.set_override(false);
-                sync_override_membership_slot(
-                    &self.slots,
-                    &mut self.override_nodes,
-                    &mut self.override_pos,
-                    node,
-                );
-                self.mark_dirty(node);
-            }
+            && self.sparse.override_styles.remove(key).is_some()
+        {
+            slot.flags.set_override(false);
+            sync_override_membership_slot(
+                &self.slots,
+                &mut self.override_nodes,
+                &mut self.override_pos,
+                node,
+            );
+            self.mark_dirty(node);
+        }
     }
 
     /// Returns the total number of live layout nodes (including the synthetic root).
@@ -318,9 +321,10 @@ impl LayoutEngine {
         viewport_height: f32,
     ) -> bool {
         if let Some(root_slot) = self.slots.get(self.synthetic_root.into())
-            && !root_slot.children.contains(&root) {
-                self.append_root(root);
-            }
+            && !root_slot.children.contains(&root)
+        {
+            self.append_root(root);
+        }
         self.compute_if_dirty_with_measure(viewport_width, viewport_height, |_, _| (0.0, 0.0))
     }
 

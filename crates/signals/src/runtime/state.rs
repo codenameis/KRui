@@ -2,8 +2,8 @@
 
 pub(crate) use crate::arena::ComputedState;
 use crate::arena::{
-    bump_preserving_tag, CallbackId, CallbackSlot, RuntimeId, ScopeId, ScopeSlot, ScopeStackEntry,
-    SignalId, SignalSlot, SubscriberId, SubscriberSlot, TrackingFrame, LOCAL_GEN_MASK,
+    CallbackId, CallbackSlot, LOCAL_GEN_MASK, RuntimeId, ScopeId, ScopeSlot, ScopeStackEntry,
+    SignalId, SignalSlot, SubscriberId, SubscriberSlot, TrackingFrame, bump_preserving_tag,
 };
 use std::any::Any;
 use std::collections::{BTreeSet, HashMap};
@@ -295,9 +295,9 @@ impl ReactiveRuntime {
                 .scopes
                 .get_mut(owner_scope.index as usize)
                 .filter(|s| s.alive && s.generation == owner_scope.generation)
-            {
-                scope_slot.owned_subscribers.retain(|&s| s != sub_id);
-            }
+        {
+            scope_slot.owned_subscribers.retain(|&s| s != sub_id);
+        }
         if let Some(rscope) = run_scope {
             self.dispose_scope_recursive(rscope);
         }
@@ -310,14 +310,13 @@ impl ReactiveRuntime {
         let deps = std::mem::take(&mut sub_slot.dependencies);
         for sig_id in deps {
             if let Some(sig_slot) = self.signals.get_mut(sig_id.index as usize)
-                && sig_slot.generation == sig_id.generation {
-                    sig_slot.subscribers.retain(|&s| s != sub_id);
-                    if sig_slot.last_subscribed_run_id != 0
-                        && sig_slot.last_subscribed_sub == sub_id
-                    {
-                        sig_slot.last_subscribed_run_id = 0;
-                    }
+                && sig_slot.generation == sig_id.generation
+            {
+                sig_slot.subscribers.retain(|&s| s != sub_id);
+                if sig_slot.last_subscribed_run_id != 0 && sig_slot.last_subscribed_sub == sub_id {
+                    sig_slot.last_subscribed_run_id = 0;
                 }
+            }
         }
     }
 
@@ -338,14 +337,16 @@ impl ReactiveRuntime {
         } else {
             let idx = self.scopes.len() as u32;
             let generation = self.generation_base;
-            self.scopes.push(ScopeSlot::new(generation, effective_parent));
+            self.scopes
+                .push(ScopeSlot::new(generation, effective_parent));
             (idx, generation)
         };
         let new_id = ScopeId { index, generation };
         if let Some(pid) = effective_parent
-            && let Some(p) = self.scopes.get_mut(pid.index as usize) {
-                p.owned_children.push(new_id);
-            }
+            && let Some(p) = self.scopes.get_mut(pid.index as usize)
+        {
+            p.owned_children.push(new_id);
+        }
         new_id
     }
 
@@ -394,9 +395,9 @@ impl ReactiveRuntime {
                 .scopes
                 .get_mut(pid.index as usize)
                 .filter(|p| p.alive && p.generation == pid.generation)
-            {
-                parent_slot.owned_children.retain(|&c| c != scope_id);
-            }
+        {
+            parent_slot.owned_children.retain(|&c| c != scope_id);
+        }
 
         for child_id in children {
             self.dispose_scope_recursive(child_id);

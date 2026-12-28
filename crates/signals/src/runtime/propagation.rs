@@ -1,6 +1,6 @@
 //! Glitch-free push-pull propagation, topological ordering, and dynamic dependency tracking.
 
-use super::session_hub::{drain_deferred_drops, RUNTIME};
+use super::session_hub::{RUNTIME, drain_deferred_drops};
 use super::state::ReactiveRuntime;
 use crate::arena::{
     ComputedState, ScopeId, ScopeStackEntry, SignalId, SubscriberId, SubscriberKind,
@@ -123,9 +123,10 @@ pub(crate) fn ensure_computed_up_to_date(comp_id: SubscriberId) {
         let mut prods = Vec::new();
         for &dep_sig in &slot.dependencies {
             if rt_ref.is_signal_alive(dep_sig)
-                && let Some(p) = rt_ref.signals[dep_sig.index as usize].producer {
-                    prods.push(p);
-                }
+                && let Some(p) = rt_ref.signals[dep_sig.index as usize].producer
+            {
+                prods.push(p);
+            }
         }
         (ComputedState::Check, prods)
     });
@@ -324,9 +325,9 @@ pub(crate) fn allocate_subscriber_slot(depth: u32, kind: SubscriberKind) -> Subs
                 .scopes
                 .get_mut(scope_id.index as usize)
                 .filter(|s| s.alive && s.generation == scope_id.generation)
-            {
-                s.owned_subscribers.push(id);
-            }
+        {
+            s.owned_subscribers.push(id);
+        }
         id
     })
 }
@@ -377,11 +378,12 @@ impl ReactiveRuntime {
                     .filter(|s| {
                         s.alive && s.generation == down_id.generation && !s.kind.is_effect()
                     })
-                    && down.depth < min_child_depth {
-                        old_depth = down.depth;
-                        down.depth = min_child_depth;
-                        raised = true;
-                    }
+                    && down.depth < min_child_depth
+                {
+                    old_depth = down.depth;
+                    down.depth = min_child_depth;
+                    raised = true;
+                }
                 if raised {
                     if self.pending_subscribers.remove(&(old_depth, down_id)) {
                         self.pending_subscribers.insert((min_child_depth, down_id));
@@ -399,9 +401,10 @@ impl Drop for ScopeStackGuard {
         if RUNTIME
             .try_with(|rt| {
                 if let Ok(mut rt_mut) = rt.try_borrow_mut()
-                    && rt_mut.scope_stack.len() > 1 {
-                        rt_mut.scope_stack.pop();
-                    }
+                    && rt_mut.scope_stack.len() > 1
+                {
+                    rt_mut.scope_stack.pop();
+                }
             })
             .is_err()
         {
@@ -446,12 +449,12 @@ impl Drop for TrackingFrameGuard {
                 };
                 if let Some(frame) = rt_mut.tracking_stack.pop()
                     && let Some(sub) = rt_mut.subscribers.get_mut(frame.sub_id.index as usize)
-                        && sub.alive
-                            && sub.generation == frame.sub_id.generation
-                            && sub.state == ComputedState::Computing
-                        {
-                            sub.state = ComputedState::Clean;
-                        }
+                    && sub.alive
+                    && sub.generation == frame.sub_id.generation
+                    && sub.state == ComputedState::Computing
+                {
+                    sub.state = ComputedState::Clean;
+                }
                 rt_mut.can_flush_immediately()
                     && !rt_mut.pending_subscribers.is_empty()
                     && !std::thread::panicking()
@@ -469,15 +472,14 @@ pub(crate) struct BatchDepthGuard {
 impl Drop for BatchDepthGuard {
     fn drop(&mut self) {
         let should_flush = RUNTIME
-            .try_with(|rt| {
-                match rt.try_borrow_mut() { Ok(mut rt_mut) => {
+            .try_with(|rt| match rt.try_borrow_mut() {
+                Ok(mut rt_mut) => {
                     rt_mut.batch_depth = rt_mut.batch_depth.saturating_sub(1);
                     self.flush_on_zero
                         && rt_mut.can_flush_immediately()
                         && !std::thread::panicking()
-                } _ => {
-                    false
-                }}
+                }
+                _ => false,
             })
             .unwrap_or(false);
         if should_flush {

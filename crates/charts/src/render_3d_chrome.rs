@@ -2,11 +2,11 @@
 
 use crate::chart3d_model::{Bar3dData, Camera3d, Chart3dDataset, Chart3dSpec, Surface3dData};
 use crate::render_3d_pick::slice_bounds_f64;
-use crate::theme::{rgba, ChartTheme};
+use crate::theme::{ChartTheme, rgba};
 use crate::tooltip::format_scalar_compact;
 use krui_style::Color;
 use krui_ui_types::{
-    apply_color_alpha, BatchRect, BatchSegment, CanvasContext2D, CanvasTextAlign, Size,
+    BatchRect, BatchSegment, CanvasContext2D, CanvasTextAlign, Size, apply_color_alpha,
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]

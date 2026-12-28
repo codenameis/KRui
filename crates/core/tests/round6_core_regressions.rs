@@ -116,10 +116,11 @@ fn svg_data_uri_replace_invalidates_cache_and_errors_clear_stale_svg() {
 
     tree.mount_external_texture(img, ExternalTextureId(7), 40, 40);
     let (s3, _) = tree.build_paint_scene(100, 100);
-    assert!(!s3
-        .primitives
-        .iter()
-        .any(|p| matches!(p, DrawPrimitive::CanvasBatch { .. })));
+    assert!(
+        !s3.primitives
+            .iter()
+            .any(|p| matches!(p, DrawPrimitive::CanvasBatch { .. }))
+    );
     assert!(s3.primitives.iter().any(|p| matches!(
         p,
         DrawPrimitive::Image {
@@ -135,28 +136,31 @@ fn svg_data_uri_replace_invalidates_cache_and_errors_clear_stale_svg() {
     drop(tree.build_paint_scene(100, 100));
     tree.set_node_attr(img, "src", "data:text/plain,not-an-image");
     let (s4, _) = tree.build_paint_scene(100, 100);
-    assert!(!s4
-        .primitives
-        .iter()
-        .any(|p| matches!(p, DrawPrimitive::CanvasBatch { .. })));
+    assert!(
+        !s4.primitives
+            .iter()
+            .any(|p| matches!(p, DrawPrimitive::CanvasBatch { .. }))
+    );
 
     tree.set_node_attr(img, "src", blue_svg);
     drop(tree.build_paint_scene(100, 100));
     assert!(tree.set_node_image_bytes(img, b"not-an-image").is_err());
     let (s5, _) = tree.build_paint_scene(100, 100);
-    assert!(!s5
-        .primitives
-        .iter()
-        .any(|p| matches!(p, DrawPrimitive::CanvasBatch { .. })));
+    assert!(
+        !s5.primitives
+            .iter()
+            .any(|p| matches!(p, DrawPrimitive::CanvasBatch { .. }))
+    );
 
     tree.set_node_attr(img, "src", blue_svg);
     drop(tree.build_paint_scene(100, 100));
     tree.load_node_image_src_async(img, "");
     let (s6, _) = tree.build_paint_scene(100, 100);
-    assert!(!s6
-        .primitives
-        .iter()
-        .any(|p| matches!(p, DrawPrimitive::CanvasBatch { .. })));
+    assert!(
+        !s6.primitives
+            .iter()
+            .any(|p| matches!(p, DrawPrimitive::CanvasBatch { .. }))
+    );
 }
 
 #[test]

@@ -4,8 +4,8 @@
 
 use krui_style::{FontFamilyStack, LineHeight, TextStyle};
 use krui_text::{
-    build_hollow_notdef_mask, notdef_warning_count, record_notdef_glyph_warning, ShapedTextLayout,
-    TextEngine, MAX_TEXT_CACHE_ENTRIES,
+    MAX_TEXT_CACHE_ENTRIES, ShapedTextLayout, TextEngine, build_hollow_notdef_mask,
+    notdef_warning_count, record_notdef_glyph_warning,
 };
 use std::sync::Arc;
 

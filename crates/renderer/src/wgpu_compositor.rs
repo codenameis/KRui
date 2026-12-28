@@ -2,10 +2,10 @@
 
 use crate::blur_pass::OffscreenLayerTarget;
 use crate::gpu_context::GpuContext;
-use crate::wgpu_compositor_exec::{submit_recorded_segment, SegmentSubmitPhase, SubmitTarget};
+use crate::wgpu_compositor_exec::{SegmentSubmitPhase, SubmitTarget, submit_recorded_segment};
 use crate::wgpu_frame_resources::{
-    build_wgpu_frame_stats, idle_layer_pool_cap, make_record_env, RecordCounters, RecordEnvSpec,
-    RootLoadOp, WgpuFrameResources, MAX_LAYER_POOL_DEPTH,
+    MAX_LAYER_POOL_DEPTH, RecordCounters, RecordEnvSpec, RootLoadOp, WgpuFrameResources,
+    build_wgpu_frame_stats, idle_layer_pool_cap, make_record_env,
 };
 use crate::wgpu_pipeline::create_sampleable_target;
 use krui_scene::{DrawPrimitive, FrameRenderStats, GpuResourceLimits, PaintScene};

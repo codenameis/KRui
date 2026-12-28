@@ -2,7 +2,7 @@
 //! reactive option update dispatch, pointer capture helpers, and unmount cleanup.
 
 use crate::view_tree::{NodeId, PointerEvent, ViewTree, ViewTreeInner};
-use krui_signals::{untracked, Effect, Scope};
+use krui_signals::{Effect, Scope, untracked};
 use krui_style::LayoutRect;
 use krui_ui_types::{DirectiveControl, IntoDirectiveControl, InvokeBareDirective};
 use std::cell::{Cell, RefCell};
@@ -227,9 +227,10 @@ fn register_capture_release_on_cleanup(
     scope.on_cleanup(move || {
         if let Some(rc) = tree_weak.upgrade()
             && let Ok(mut inner) = rc.try_borrow_mut()
-                && inner.interaction.pointer_capture() == Some(node_id) {
-                    inner.interaction.clear_pointer_capture_state();
-                }
+            && inner.interaction.pointer_capture() == Some(node_id)
+        {
+            inner.interaction.clear_pointer_capture_state();
+        }
     });
 }
 
@@ -362,10 +363,11 @@ fn update_or_remount_directive<T, F, R>(
         if entry.control.has_update() {
             entry.control.call_update(next_opts);
             if krui_signals::is_scope_alive(owner_scope.id())
-                && let Ok(mut g) = active.try_borrow_mut() {
-                    *g = Some(entry);
-                    return;
-                }
+                && let Ok(mut g) = active.try_borrow_mut()
+            {
+                *g = Some(entry);
+                return;
+            }
             entry.control.destroy();
             entry.instance_scope.dispose();
             return;
@@ -385,13 +387,14 @@ fn update_or_remount_directive<T, F, R>(
     let control = instance_scope.run(|| (*action_ref)(ctx, next_opts).into_directive_control());
     drop(action_ref);
     if krui_signals::is_scope_alive(owner_scope.id())
-        && let Ok(mut g) = active.try_borrow_mut() {
-            *g = Some(ActiveDirectiveEntry {
-                instance_scope,
-                control,
-            });
-            return;
-        }
+        && let Ok(mut g) = active.try_borrow_mut()
+    {
+        *g = Some(ActiveDirectiveEntry {
+            instance_scope,
+            control,
+        });
+        return;
+    }
     control.destroy();
     instance_scope.dispose();
 }

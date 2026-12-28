@@ -152,13 +152,15 @@ impl<S: ImePlatformSink> TextInputHost for WinitTextInputHost<'_, S> {
     fn set_focused_node_identity(&mut self, node_key: Option<u64>) {
         if let Some(cache) = &mut self.cache {
             if let (Some(prev), Some(next)) = (cache.active_node, node_key)
-                && prev != next && cache.allowed == Some(true) {
-                    self.sink.set_ime_allowed(false);
-                    cache.allowed = None;
-                    cache.kind = None;
-                    cache.cursor_area = None;
-                    cache.reset_count += 1;
-                }
+                && prev != next
+                && cache.allowed == Some(true)
+            {
+                self.sink.set_ime_allowed(false);
+                cache.allowed = None;
+                cache.kind = None;
+                cache.cursor_area = None;
+                cache.reset_count += 1;
+            }
             cache.active_node = node_key;
         }
     }

@@ -2,8 +2,8 @@
 
 mod layouts;
 use layouts::{
-    canvas_vbuf_layout, create_premul_pipeline, depth_stencil_state, lean_vbuf_layout,
-    sdf_vbuf_layout, PremulPipelineSpec,
+    PremulPipelineSpec, canvas_vbuf_layout, create_premul_pipeline, depth_stencil_state,
+    lean_vbuf_layout, sdf_vbuf_layout,
 };
 pub(crate) use layouts::{
     create_canvas_buffers, create_lean_buffer, create_sampleable_target, create_sdf_buffer,

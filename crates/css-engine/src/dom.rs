@@ -151,11 +151,7 @@ impl DomSlot {
 
     #[inline]
     const fn opt_slot(raw: u32) -> Option<u32> {
-        if raw == NO_SLOT {
-            None
-        } else {
-            Some(raw)
-        }
+        if raw == NO_SLOT { None } else { Some(raw) }
     }
 
     #[inline]

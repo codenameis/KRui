@@ -6,7 +6,7 @@ use event_dispatch::{
 };
 
 use crate::frame_pacing::ResizeCoalescer;
-use crate::ime_adapter::{sync_window_ime_cursor_area_cached, WinitImeStateCache};
+use crate::ime_adapter::{WinitImeStateCache, sync_window_ime_cursor_area_cached};
 use crate::multi_window::{
     A11ySyncState, KruiMultiWindowEvent, ManagedWindow, MultiWindowApp, WindowUiWaker,
 };

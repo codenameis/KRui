@@ -27,11 +27,7 @@ impl DeferredCalc {
                 v.min(hi_v).max(lo_v)
             }
         };
-        if v.is_finite() {
-            v
-        } else {
-            0.0
-        }
+        if v.is_finite() { v } else { 0.0 }
     }
 
     #[must_use]

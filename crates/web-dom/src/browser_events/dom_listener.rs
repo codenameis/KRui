@@ -3,8 +3,8 @@
 use crate::backend::ListenerId;
 use krui_ui_types::Mods;
 use std::any::Any;
-use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 
 pub(crate) struct RegisteredListener {
     pub(crate) id: ListenerId,

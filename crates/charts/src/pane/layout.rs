@@ -9,7 +9,7 @@ use crate::ids::{AxisId, AxisSide, MinimapMode, PaneId};
 use crate::scale::{Domain, PixelRange, Scale};
 use crate::style::SeriesStyle;
 use crate::theme::ChartTheme;
-use crate::viewport::{compute_full_x_domain, ViewportState};
+use crate::viewport::{ViewportState, compute_full_x_domain};
 use krui_style::LayoutRect;
 use krui_ui_types::Size;
 use std::collections::HashMap;
@@ -255,16 +255,17 @@ fn compute_axis_y_domain(
                 continue;
             }
             if b.mode == crate::ids::BarMode::Stacked
-                && let SeriesData::Xy(col) = data {
-                    accumulate_stacked_bar_sums(
-                        col,
-                        b.stack_group,
-                        x_domain,
-                        &mut stacked_pos,
-                        &mut stacked_neg,
-                    );
-                    continue;
-                }
+                && let SeriesData::Xy(col) = data
+            {
+                accumulate_stacked_bar_sums(
+                    col,
+                    b.stack_group,
+                    x_domain,
+                    &mut stacked_pos,
+                    &mut stacked_neg,
+                );
+                continue;
+            }
         } else if matches!(s.style, SeriesStyle::Area(_)) {
             include_zero = true;
         }

@@ -1,7 +1,7 @@
 //! Bounded GPU LRU cache of 256x1 premultiplied RGBA8 gradient lookup textures (`t_aux`).
 
 use crate::gpu_context::GpuContext;
-use krui_style::{rasterize_lut_rgba8, GradientStopsRef};
+use krui_style::{GradientStopsRef, rasterize_lut_rgba8};
 use std::sync::{Arc, Weak};
 
 const LUT_WIDTH: u32 = 256;
@@ -69,16 +69,16 @@ impl GradientLutCache {
                 .iter()
                 .enumerate()
                 .min_by_key(|(_, e)| e.last_tick)
-            {
-                let evicted = self.entries.swap_remove(victim);
-                let weak = Arc::downgrade(&evicted.aux_bg);
-                drop(evicted.aux_bg);
-                if weak.strong_count() == 0 {
-                    evicted.tex.destroy();
-                } else {
-                    self.deferred_destroy.push((evicted.tex, weak));
-                }
+        {
+            let evicted = self.entries.swap_remove(victim);
+            let weak = Arc::downgrade(&evicted.aux_bg);
+            drop(evicted.aux_bg);
+            if weak.strong_count() == 0 {
+                evicted.tex.destroy();
+            } else {
+                self.deferred_destroy.push((evicted.tex, weak));
             }
+        }
         let ret = Arc::clone(&aux_bg);
         self.entries.push(CachedGradientLut {
             key,

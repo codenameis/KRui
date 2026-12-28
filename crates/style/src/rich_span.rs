@@ -1,9 +1,9 @@
 //! Multi-span inline paragraph model (`StyledTextSpan`) and generated pseudo-element specification (`PseudoElementSpec`).
 
+use crate::CompiledStyle;
 use crate::color::Color;
 use crate::font::FontFamilyStack;
 use crate::typography::FontVariationList;
-use crate::CompiledStyle;
 
 /// Shared rich-text inline run stored on `krui-layout::TextContext` and shaped by `krui-text`.
 #[derive(Clone, Debug, PartialEq)]

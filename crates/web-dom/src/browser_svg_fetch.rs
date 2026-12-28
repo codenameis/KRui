@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
-use wasm_bindgen_futures::{spawn_local, JsFuture};
+use wasm_bindgen_futures::{JsFuture, spawn_local};
 
 const MAX_REMOTE_SVG_CHARS: usize = 2 * 1024 * 1024;
 const MAX_CACHED_SVGS: usize = 128;
@@ -201,9 +201,10 @@ pub(super) fn load_svg_src(
             {
                 let mut st = state_clone.borrow_mut();
                 if st.cached.len() >= MAX_CACHED_SVGS
-                    && let Some(evict) = st.cached.keys().next().cloned() {
-                        st.cached.remove(&evict);
-                    }
+                    && let Some(evict) = st.cached.keys().next().cloned()
+                {
+                    st.cached.remove(&evict);
+                }
                 st.cached.insert(url, xml.clone());
             }
             for (nid, el, expected_seq) in waiters {
@@ -235,12 +236,13 @@ async fn fetch_svg_text(
     }
     if let Ok(Some(len_str)) = resp.headers().get("content-length")
         && let Ok(len) = len_str.trim().parse::<u64>()
-            && len > MAX_REMOTE_SVG_CHARS as u64 {
-                if let Some(ctrl) = controller {
-                    ctrl.abort();
-                }
-                return None;
-            }
+        && len > MAX_REMOTE_SVG_CHARS as u64
+    {
+        if let Some(ctrl) = controller {
+            ctrl.abort();
+        }
+        return None;
+    }
     let body = resp.body()?;
     let reader: web_sys::ReadableStreamDefaultReader = body.get_reader().dyn_into().ok()?;
     let mut bytes = Vec::new();
@@ -329,10 +331,11 @@ fn apply_root_presentation_attrs(
     }
     for attr in &ROOT_SVG_ATTRS[1..] {
         if let Some(val) = parsed_root.get_attribute(attr)
-            && is_safe_svg_attr_value(&val) {
-                let scoped = rewrite_svg_url_refs(&val, scope_prefix);
-                drop(target.set_attribute(attr, &scoped));
-            }
+            && is_safe_svg_attr_value(&val)
+        {
+            let scoped = rewrite_svg_url_refs(&val, scope_prefix);
+            drop(target.set_attribute(attr, &scoped));
+        }
     }
     if parsed_root.get_attribute("fill").is_none() && parsed_root.get_attribute("stroke").is_none()
     {

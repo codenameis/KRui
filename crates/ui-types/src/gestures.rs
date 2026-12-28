@@ -165,9 +165,10 @@ mod tests {
         for (idx, ((sx, sy), (ex, ey), expected_dir)) in cases.into_iter().enumerate() {
             let t0 = (idx as u64) * 500;
             assert!(r.pointer_down(1, sx, sy, t0, Mods::default()).is_none());
-            assert!(r
-                .pointer_move(1, ex, ey, t0 + 40, Mods::default())
-                .is_none());
+            assert!(
+                r.pointer_move(1, ex, ey, t0 + 40, Mods::default())
+                    .is_none()
+            );
             let out = r.pointer_up(1, ex, ey, t0 + 80, Mods::default());
             let Some(RecognizedGesture::Swipe(sw)) = out else {
                 panic!("expected Swipe for {expected_dir:?}, got {out:?}");
@@ -181,9 +182,10 @@ mod tests {
     #[test]
     fn recognizes_two_finger_pinch_zoom_pan_and_cleanup() {
         let mut r = MultiTouchRecognizer::default();
-        assert!(r
-            .pointer_down(1, 100.0, 100.0, 0, Mods::default())
-            .is_none());
+        assert!(
+            r.pointer_down(1, 100.0, 100.0, 0, Mods::default())
+                .is_none()
+        );
         let start = r.pointer_down(2, 200.0, 100.0, 10, Mods::default());
         assert!(matches!(
             start,

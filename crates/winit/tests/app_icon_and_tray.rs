@@ -4,10 +4,10 @@
 #![forbid(unsafe_code)]
 
 use krui_winit::{
-    compute_tray_aware_idle_control_flow, resolve_close_request_command, AnimationActivity,
-    AppIcon, AppIconError, CloseBehavior, InputFocusState, TrayClickButton, TrayConfig, TrayEvent,
-    TrayIdleState, TrayMenuItem, TrayWindowVisibility, WindowCommand, WindowFocusState,
-    WindowOptions, WindowSpec, MAX_ICON_DIMENSION,
+    AnimationActivity, AppIcon, AppIconError, CloseBehavior, InputFocusState, MAX_ICON_DIMENSION,
+    TrayClickButton, TrayConfig, TrayEvent, TrayIdleState, TrayMenuItem, TrayWindowVisibility,
+    WindowCommand, WindowFocusState, WindowOptions, WindowSpec,
+    compute_tray_aware_idle_control_flow, resolve_close_request_command,
 };
 use std::time::{Duration, Instant};
 use winit::event_loop::ControlFlow;

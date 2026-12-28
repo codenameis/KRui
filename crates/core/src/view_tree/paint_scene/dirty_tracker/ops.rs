@@ -1,11 +1,11 @@
 //! Paint-slot splicing, damage commit, retained-cache delegation, and idle trimming.
 
 use super::DirtyTracker;
+use crate::view_tree::NodeId;
 use crate::view_tree::paint_scene::retained_cache::SubtreeEnvKey;
 use crate::view_tree::paint_scene::slot_patch::{
     PaintSlot, PaintSlotRecord, ScrollContainerRecord, ScrollContainerSlot, SlotPatchCommit,
 };
-use crate::view_tree::NodeId;
 use krui_scene::{
     DrawPrimitive, FrameDamageOutput, PaintScene, SceneBuildPerfStats, SceneBuildPhaseTimings,
     ScrollShiftHint,

@@ -1,7 +1,7 @@
 //! Raster image handles (`ImageId`, `DecodedImage`), external GPU texture slots, and [`ImageSource`].
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_IMAGE_ID: AtomicU64 = AtomicU64::new(1);
 

@@ -1,9 +1,9 @@
 //! Single-line `text-overflow: ellipsis` and final-line `line-clamp` glyph truncation.
 
-use super::{rasterize_single_cosmic_glyph, CosmicGlyphRange, CosmicGlyphStyle};
-use crate::font_stacks::{shape_rich_cosmic_buffer, FontContext, SanitizedRichSpan};
-use crate::line_layout::{LineLayoutConfig, ShapedRunsOutput};
+use super::{CosmicGlyphRange, CosmicGlyphStyle, rasterize_single_cosmic_glyph};
 use crate::RasterizedGlyph;
+use crate::font_stacks::{FontContext, SanitizedRichSpan, shape_rich_cosmic_buffer};
+use crate::line_layout::{LineLayoutConfig, ShapedRunsOutput};
 use krui_style::{FontFamilyStack, TextAlign, TextDirection, WhiteSpaceMode};
 
 #[derive(Clone, Copy)]

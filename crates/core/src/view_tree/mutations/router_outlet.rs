@@ -7,13 +7,13 @@
 mod lifecycle;
 mod navigator;
 use self::lifecycle::{
-    abort_dead, abort_mounted_dead, dispose_all_kept_routes, teardown_outgoing_and_popped_routes,
-    EntryRestoreGuard, KeptRouteEntry, OutletRuntimeState,
+    EntryRestoreGuard, KeptRouteEntry, OutletRuntimeState, abort_dead, abort_mounted_dead,
+    dispose_all_kept_routes, teardown_outgoing_and_popped_routes,
 };
-pub use self::navigator::{use_navigator, Navigator, RouteEntryMeta};
+pub use self::navigator::{Navigator, RouteEntryMeta, use_navigator};
 
 use crate::view_tree::{NodeId, ViewFragment, ViewTree, ViewTreeInner};
-use krui_signals::{provide_shared, untracked, Effect, Scope};
+use krui_signals::{Effect, Scope, provide_shared, untracked};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 

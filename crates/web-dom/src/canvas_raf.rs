@@ -53,8 +53,8 @@ mod wasm_raf {
     use krui_signals::Effect;
     use std::cell::{Cell, RefCell};
     use std::rc::{Rc, Weak};
-    use wasm_bindgen::closure::Closure;
     use wasm_bindgen::JsCast;
+    use wasm_bindgen::closure::Closure;
 
     thread_local! {
         static RAF_PENDING: Cell<bool> = const { Cell::new(false) };
@@ -127,9 +127,9 @@ mod wasm_raf {
                 && win
                     .request_animation_frame(cb.as_ref().unchecked_ref())
                     .is_err()
-                {
-                    RAF_PENDING.with(|p| p.set(false));
-                }
+            {
+                RAF_PENDING.with(|p| p.set(false));
+            }
         });
     }
 

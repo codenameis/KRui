@@ -123,13 +123,14 @@ fn hash_transform_ops(ops: &[TransformOp]) -> u64 {
 pub(super) fn try_intern_transform_ops(ops: &[TransformOp]) -> Option<u32> {
     let h = hash_transform_ops(ops);
     if let Ok(read) = static_store().read()
-        && let Some(bucket) = read.index_by_hash.get(&h) {
-            for &idx in bucket {
-                if read.entries[idx as usize].as_ref() == ops {
-                    return Some(idx);
-                }
+        && let Some(bucket) = read.index_by_hash.get(&h)
+    {
+        for &idx in bucket {
+            if read.entries[idx as usize].as_ref() == ops {
+                return Some(idx);
             }
         }
+    }
     let mut write = static_store()
         .write()
         .unwrap_or_else(|poison| poison.into_inner());

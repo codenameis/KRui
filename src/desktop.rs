@@ -5,7 +5,7 @@ use krui_scene::{
     GpuApiBackend, GpuPowerPreference, MemoryBudgetProfile, RenderBackendPreference,
     RendererRuntimeConfig,
 };
-use krui_winit::{run_app_window, EngineSession};
+use krui_winit::{EngineSession, run_app_window};
 use std::sync::Arc;
 use ui::{NonQuiescentCommitPolicy, ViewRoot};
 

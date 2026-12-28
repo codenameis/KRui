@@ -14,8 +14,8 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::BuildHasher;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) const MAX_MEMORY_CACHE_ENTRIES: usize = 256;
 pub(super) const MAX_MEMORY_CACHE_BYTES: usize = 32 * 1024 * 1024;

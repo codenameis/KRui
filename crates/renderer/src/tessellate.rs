@@ -1,12 +1,12 @@
 //! Lyon 2D vector tessellation for `PaintScene` and `<canvas>` commands.
 
+use crate::GlyphAtlasPacker;
 use crate::tessellate_primitives::{
     build_rect_lyon_path, push_transformed_textured_quad, tessellate_canvas_cmd, tessellate_fill,
     tessellate_stroke,
 };
-use crate::tessellate_vertex::apply_opacity;
 pub use crate::tessellate_vertex::GpuVertex;
-use crate::GlyphAtlasPacker;
+use crate::tessellate_vertex::apply_opacity;
 use krui_scene::{DrawPrimitive, GpuResourceLimits, PaintScene};
 use krui_style::Affine2;
 use krui_style::LayoutRect;

@@ -4,10 +4,10 @@ mod dash;
 use self::dash::split_dashed_polyline;
 
 use crate::tessellate_batch_aa::{
-    aa_stroke_profile, emit_aa_phys_segment, emit_aa_polyline_run, emit_aa_polyline_run_caps,
-    EndCapKind,
+    EndCapKind, aa_stroke_profile, emit_aa_phys_segment, emit_aa_polyline_run,
+    emit_aa_polyline_run_caps,
 };
-use crate::tessellate_vertex::{apply_opacity, push_colored_quad, tx_scale, GpuVertex};
+use crate::tessellate_vertex::{GpuVertex, apply_opacity, push_colored_quad, tx_scale};
 use krui_style::Affine2;
 use krui_ui_types::{BatchRect, BatchSegment, CanvasGradient, CanvasLineCap, CanvasStrokePaint};
 use lyon_tessellation::VertexBuffers;

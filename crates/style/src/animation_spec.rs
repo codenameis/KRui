@@ -203,17 +203,18 @@ fn intern_anim_list_into(
 fn intern_anim_list(items: Vec<AnimationSpec>) -> Option<u32> {
     let hash = hash_anim_list(&items);
     if let Ok(read) = anim_store().read()
-        && let Some(bucket) = read.buckets.get(&hash) {
-            for &idx in bucket {
-                if read
-                    .entries
-                    .get(idx as usize)
-                    .is_some_and(|e| e.as_ref() == items.as_slice())
-                {
-                    return Some(idx);
-                }
+        && let Some(bucket) = read.buckets.get(&hash)
+    {
+        for &idx in bucket {
+            if read
+                .entries
+                .get(idx as usize)
+                .is_some_and(|e| e.as_ref() == items.as_slice())
+            {
+                return Some(idx);
             }
         }
+    }
     let mut write = anim_store()
         .write()
         .unwrap_or_else(|poison| poison.into_inner());

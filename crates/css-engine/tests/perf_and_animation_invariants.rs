@@ -80,12 +80,14 @@ fn scoped_has_and_shared_vars_prevent_sibling_or_ghost_damage() {
     let (mut eng, items, [btn, hover_card, rip, card, input]) = build_scoped_stress_fixture();
 
     // Ghost `::before`/`::after` without `content` must not materialize from `*, *::before, *::after`.
-    assert!(eng
-        .pseudo_paint_style(items[0], PseudoElementKind::Before)
-        .is_none());
-    assert!(eng
-        .pseudo_paint_style(items[0], PseudoElementKind::After)
-        .is_none());
+    assert!(
+        eng.pseudo_paint_style(items[0], PseudoElementKind::Before)
+            .is_none()
+    );
+    assert!(
+        eng.pseudo_paint_style(items[0], PseudoElementKind::After)
+            .is_none()
+    );
 
     // `bg_size_scale` (`1000%`) syncs onto `radial_gradient.size_scale_x`.
     let hc_rg = eng
@@ -252,9 +254,11 @@ fn keyframes_resolves_var_color_and_preserves_gradients() {
     assert_eq!(glow.stops.len(), 3);
 
     let s0 = &glow.stops[0].paint_ops;
-    assert!(s0
-        .iter()
-        .any(|op| matches!(op, PaintPatchOp::TextColor(c) if *c == Color::rgb(0x11, 0x22, 0x33))));
+    assert!(
+        s0.iter().any(
+            |op| matches!(op, PaintPatchOp::TextColor(c) if *c == Color::rgb(0x11, 0x22, 0x33))
+        )
+    );
     assert!(s0.iter().any(|op| matches!(
         op,
         PaintPatchOp::BackgroundColor(c) if *c == Color::rgb(0xff, 0x00, 0xaa)
@@ -265,18 +269,22 @@ fn keyframes_resolves_var_color_and_preserves_gradients() {
     )));
 
     let s1 = &glow.stops[1].paint_ops;
-    assert!(s1
-        .iter()
-        .any(|op| matches!(op, PaintPatchOp::ShadowStack(_))));
-    assert!(s1
-        .iter()
-        .any(|op| matches!(op, PaintPatchOp::BorderSideColors(Some(_)))));
+    assert!(
+        s1.iter()
+            .any(|op| matches!(op, PaintPatchOp::ShadowStack(_)))
+    );
+    assert!(
+        s1.iter()
+            .any(|op| matches!(op, PaintPatchOp::BorderSideColors(Some(_))))
+    );
 
     let s2 = &glow.stops[2].paint_ops;
-    assert!(s2
-        .iter()
-        .any(|op| matches!(op, PaintPatchOp::BackgroundGradient(None))));
-    assert!(s2
-        .iter()
-        .any(|op| matches!(op, PaintPatchOp::RadialGradient(None))));
+    assert!(
+        s2.iter()
+            .any(|op| matches!(op, PaintPatchOp::BackgroundGradient(None)))
+    );
+    assert!(
+        s2.iter()
+            .any(|op| matches!(op, PaintPatchOp::RadialGradient(None)))
+    );
 }

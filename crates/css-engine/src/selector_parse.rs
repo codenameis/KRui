@@ -3,7 +3,7 @@
 pub(super) mod deps;
 pub(super) mod pseudo;
 
-pub(crate) use deps::{collect_selector_deps, collect_selector_deps_as_ancestor, SelectorDeps};
+pub(crate) use deps::{SelectorDeps, collect_selector_deps, collect_selector_deps_as_ancestor};
 
 use crate::atoms::{AtomId, AtomPool};
 use crate::{DomElementState, PseudoElementKind};
@@ -216,11 +216,7 @@ pub(crate) fn parse_relative_selector_list<'i>(
             Ok(_) => return Err(()),
         }
     }
-    if out.is_empty() {
-        Err(())
-    } else {
-        Ok(out)
-    }
+    if out.is_empty() { Err(()) } else { Ok(out) }
 }
 
 mod parse;

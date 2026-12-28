@@ -1,10 +1,10 @@
 //! Per-node Stylo `StyleDamage` extraction, transition commit, and pseudo-element sync.
 
 use super::restyle_commit::{
-    commit_relayout_damage, write_styled_fields, RelayoutDamageInput, RestyleWriteCtx,
+    PrevNodePaintFlags, RestyleKind, finalize_stylo_node_dirty, paint_needs_unbounded_upward,
 };
 use super::restyle_commit::{
-    finalize_stylo_node_dirty, paint_needs_unbounded_upward, PrevNodePaintFlags, RestyleKind,
+    RelayoutDamageInput, RestyleWriteCtx, commit_relayout_damage, write_styled_fields,
 };
 use crate::view_tree::content_box::sync_node_text_context;
 use crate::view_tree::keyframes_driver::sync_node_css_animations;
@@ -94,10 +94,11 @@ fn is_node_offscreen_for_bulk_transition(inner: &ViewTreeInner, vid: NodeId) -> 
             break;
         }
         if p.style.layout.is_scroll_container()
-            && let Some(sc) = inner.scroll(pid) {
-                sx += sc.scroll_x;
-                sy += sc.scroll_y;
-            }
+            && let Some(sc) = inner.scroll(pid)
+        {
+            sx += sc.scroll_x;
+            sy += sc.scroll_y;
+        }
         cur = p.parent;
     }
     let x = b.x - sx;

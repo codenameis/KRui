@@ -153,9 +153,10 @@ fn remote_image_without_loader_records_explicit_media_error() {
         assert!(!tree.take_media_diagnostics().is_empty());
 
         tree.load_node_image_src_async(img, "https://example.invalid/pic2.png");
-        assert!(tree
-            .node_media_error(img)
-            .is_some_and(|e| e.contains("AssetLoader")));
+        assert!(
+            tree.node_media_error(img)
+                .is_some_and(|e| e.contains("AssetLoader"))
+        );
         assert!(!tree.take_media_diagnostics().is_empty());
     });
 }

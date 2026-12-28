@@ -75,7 +75,7 @@ pub use clip_path::{
 pub use color::Color;
 pub use cursor::CursorStyle;
 pub use easing::{
-    lerp_f32, solve_cubic_bezier, LinearCurveRef, LinearStop, StepPosition, TransitionCurve,
+    LinearCurveRef, LinearStop, StepPosition, TransitionCurve, lerp_f32, solve_cubic_bezier,
 };
 pub use fast_path_transform::FastPathTransform;
 pub use filter::CssFilterEffect;
@@ -84,22 +84,22 @@ pub use font_face::{
     FontContainerFormat, FontFaceMetricsOverride, FontFaceRule, FontFaceSource, FontStyleSlope,
     UnicodeRange,
 };
-pub use gradient_radial::{resolve_radial_geometry, PointerCoordPair, RadialCoord, RadialGradient};
+pub use gradient_radial::{PointerCoordPair, RadialCoord, RadialGradient, resolve_radial_geometry};
 pub use gradient_stops::{
-    rasterize_lut_rgba8, sample_premul_rgba, ConicGradient, GradientStop, GradientStopsRef,
+    ConicGradient, GradientStop, GradientStopsRef, rasterize_lut_rgba8, sample_premul_rgba,
 };
 pub use grid::{
     AutoRepeatMode, GridAutoFlow, GridLinePair, GridMaxTrack, GridMinTrack, GridPlacementAtom,
     GridTrack, GridTrackList, MAX_GRID_TRACKS,
 };
 pub use homography3d::{
-    compute_projective_quad, inverse_project_point, mat4_has_perspective, mat4_perspective_origin,
-    ProjectiveQuad,
+    ProjectiveQuad, compute_projective_quad, inverse_project_point, mat4_has_perspective,
+    mat4_perspective_origin,
 };
 pub use html_tag::HtmlTag;
 pub use keyframes::{
-    sample_keyframes, sample_keyframes_with_timing, sample_keyframes_with_timing_and_size,
-    KeyframeStop, KeyframesDef,
+    KeyframeStop, KeyframesDef, sample_keyframes, sample_keyframes_with_timing,
+    sample_keyframes_with_timing_and_size,
 };
 pub use layout_rect::LayoutRect;
 pub use paint_style::{BoxShadow, LinearGradient, ObjectFit, PaintStyle, UserSelect};
@@ -108,17 +108,16 @@ pub use profile::{
     RootProfileAttrs, TierProfile,
 };
 pub use rich_span::{PseudoElementSpec, StyledTextSpan};
-pub use shadow_stack::{ShadowStack, MAX_BOX_SHADOW_LAYERS};
+pub use shadow_stack::{MAX_BOX_SHADOW_LAYERS, ShadowStack};
 pub use standalone_transform::{OriginAxis, StandaloneTransform, TranslateAxis};
-pub use transform3d::{lerp_transform_list, Mat4, TransformLength, TransformListRef, TransformOp};
+pub use transform3d::{Mat4, TransformLength, TransformListRef, TransformOp, lerp_transform_list};
 pub use transition::{
-    paint_property_bit, parse_transition_delay_ms, parse_transition_property_list,
-    parse_transition_time_ms, TransitionClause, TransitionExtraClauses, TransitionMask,
-    TransitionSpec,
+    TransitionClause, TransitionExtraClauses, TransitionMask, TransitionSpec, paint_property_bit,
+    parse_transition_delay_ms, parse_transition_property_list, parse_transition_time_ms,
 };
 pub use transition_layout::{
-    apply_layout_masked_lerp, layout_differs_on_mask, layout_property_bit, LayoutLerpEndpoint,
-    LayoutTransitionMask,
+    LayoutLerpEndpoint, LayoutTransitionMask, apply_layout_masked_lerp, layout_differs_on_mask,
+    layout_property_bit,
 };
 pub use transition_lerp::{
     apply_masked_lerp, apply_masked_lerp_with_size, interpolate_paint, interpolate_paint_with_size,
@@ -126,9 +125,9 @@ pub use transition_lerp::{
     paint_differs_on_mask, sample_paint_clauses, sample_paint_clauses_with_size,
 };
 pub use typography::{
-    parse_css_font_weight, parse_text_box_shorthand, FontVariation, FontVariationList, LineHeight,
-    OverflowWrapMode, TextBoxEdge, TextBoxTrim, TextOverEdge, TextUnderEdge, WhiteSpaceMode,
-    WordBreakMode, MAX_FONT_VARIATIONS,
+    FontVariation, FontVariationList, LineHeight, MAX_FONT_VARIATIONS, OverflowWrapMode,
+    TextBoxEdge, TextBoxTrim, TextOverEdge, TextUnderEdge, WhiteSpaceMode, WordBreakMode,
+    parse_css_font_weight, parse_text_box_shorthand,
 };
 
 /// Default body font size in logical pixels.

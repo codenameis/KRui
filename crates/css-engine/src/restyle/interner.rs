@@ -2,7 +2,7 @@
 
 mod hash;
 mod hash_paint;
-use self::hash::{hash_computed_style, Fnv1aHasher};
+use self::hash::{Fnv1aHasher, hash_computed_style};
 use crate::computed_style::ComputedNodeStyle;
 use smallvec::SmallVec;
 use std::collections::HashMap;

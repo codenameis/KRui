@@ -3,14 +3,14 @@
 use crate::asset_loader::MAX_SVG_ASSET_BYTES;
 use crate::media::{SvgVectorOp, SvgVectorTemplate};
 use crate::svg_primitives::{
-    build_svg_ellipse_segments, parse_svg_fill_rule, parse_svg_length, parse_svg_line_cap,
-    parse_svg_line_join, parse_svg_paint, parse_svg_points, parse_svg_view_box,
-    push_svg_circle_ops, push_svg_line_ops, push_svg_path_ops, push_svg_rect_ops, SvgPaintState,
+    SvgPaintState, build_svg_ellipse_segments, parse_svg_fill_rule, parse_svg_length,
+    parse_svg_line_cap, parse_svg_line_join, parse_svg_paint, parse_svg_points, parse_svg_view_box,
+    push_svg_circle_ops, push_svg_line_ops, push_svg_path_ops, push_svg_rect_ops,
 };
 use crate::svg_runtime_path::parse_svg_path_data;
 use crate::svg_runtime_xml::{
-    consume_closing_tag, find_attr, parse_open_tag, skip_until_closing_tag, skip_ws_comments_pis,
-    OpenTag,
+    OpenTag, consume_closing_tag, find_attr, parse_open_tag, skip_until_closing_tag,
+    skip_ws_comments_pis,
 };
 use std::sync::Arc;
 
@@ -167,9 +167,10 @@ fn emit_shape_element(
         "line" => emit_line(attrs, paint, ops),
         "polyline" | "polygon" => {
             if let Some(pts) = find_attr(attrs, "points")
-                && let Ok(segs) = parse_svg_points(pts, tag == "polygon") {
-                    push_svg_path_ops(ops, segs, paint);
-                }
+                && let Ok(segs) = parse_svg_points(pts, tag == "polygon")
+            {
+                push_svg_path_ops(ops, segs, paint);
+            }
         }
         _ => {}
     }

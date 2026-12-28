@@ -683,16 +683,18 @@ fn round13_css_wave_b_regressions() {
         eng.text_style(fn_calc).expect("fn_calc").0.line_height,
         krui_style::LineHeight::Px(24.0)
     );
-    assert!(eng
-        .paint_style(grad)
-        .expect("grad")
-        .background_gradient
-        .is_some());
-    assert!(eng
-        .paint_style(anim_stop)
-        .expect("anim_stop")
-        .animations
-        .is_empty());
+    assert!(
+        eng.paint_style(grad)
+            .expect("grad")
+            .background_gradient
+            .is_some()
+    );
+    assert!(
+        eng.paint_style(anim_stop)
+            .expect("anim_stop")
+            .animations
+            .is_empty()
+    );
 }
 
 #[test]

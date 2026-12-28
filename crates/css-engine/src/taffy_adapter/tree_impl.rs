@@ -2,7 +2,7 @@
 
 use super::EngineTaffyTree;
 use crate::taffy_host::style_slot::CachedTaffyStyle;
-use crate::taffy_host::{normalize_cache_input, HostChildIter, NeutralIdent, TaffyLayoutHost};
+use crate::taffy_host::{HostChildIter, NeutralIdent, TaffyLayoutHost, normalize_cache_input};
 use taffy::{
     BlockContext, BoxGenerationMode, CacheTree, CoreStyle, Layout, LayoutBlockContainer,
     LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput,

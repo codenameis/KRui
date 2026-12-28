@@ -1,8 +1,8 @@
 //! `winit::application::ApplicationHandler` implementation for `StandardWindowHost`.
 
 use super::{
-    apply_window_command_to_host, ActiveTrayHost, KruiWinitEvent, StandardWindowHost,
-    WindowEventHooks,
+    ActiveTrayHost, KruiWinitEvent, StandardWindowHost, WindowEventHooks,
+    apply_window_command_to_host,
 };
 use crate::frame_pacing::{active_monitor_interval, map_winit_theme, mods_from_winit};
 use crate::softbuffer_presenter::DesktopWindowPresenter;

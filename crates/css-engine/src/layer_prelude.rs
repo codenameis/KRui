@@ -102,10 +102,11 @@ pub fn build_effective_layer_prelude(sheets: &[&str]) -> Cow<'static, str> {
             if let Some(ci) = canonical_layer_index(name) {
                 next_canon = Some(ci);
             } else if let Some(ci) = next_canon
-                && !seen.contains(&name) {
-                    seen.push(name);
-                    rev_buckets[ci].push(name);
-                }
+                && !seen.contains(&name)
+            {
+                seen.push(name);
+                rev_buckets[ci].push(name);
+            }
         }
     }
     if rev_buckets.iter().all(Vec::is_empty) {
@@ -121,7 +122,7 @@ pub fn build_effective_layer_prelude(sheets: &[&str]) -> Cow<'static, str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_effective_layer_prelude, AUTHOR_LAYER_ORDER_PRELUDE};
+    use super::{AUTHOR_LAYER_ORDER_PRELUDE, build_effective_layer_prelude};
 
     #[test]
     fn layer_prelude_hoists_author_pre_layers_only_before_canonical_layers() {

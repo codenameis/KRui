@@ -11,11 +11,11 @@ use crate::tessellate::compute_physical_scissor;
 use crate::tessellate_vertex::GpuVertex;
 use crate::wgpu_compositor_effects::pop_layer_into_parent;
 use crate::wgpu_compositor_exec::{
-    submit_recorded_segment_with_pending_scroll, SegmentSubmitPhase, SubmitTarget,
+    SegmentSubmitPhase, SubmitTarget, submit_recorded_segment_with_pending_scroll,
 };
 use crate::wgpu_frame_resources::{
-    accumulate_active_layer_bounds, ActiveLayer, AuxBinding, LayerSlotKind, PassDrawItem,
-    RecordCounters, RecordEnv, WgpuFrameResources,
+    ActiveLayer, AuxBinding, LayerSlotKind, PassDrawItem, RecordCounters, RecordEnv,
+    WgpuFrameResources, accumulate_active_layer_bounds,
 };
 use krui_style::LayoutRect;
 use krui_style::{Affine2, Color};

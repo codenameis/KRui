@@ -52,10 +52,13 @@ pub(super) fn sync_a11y_tree_if_ready<A: HostedApp>(
     has_pending_resize: bool,
 ) {
     if let Some(adapter) = a11y_adapter
-        && *a11y_dirty && !has_pending_resize && !session.last_platform.ime.state.has_preedit() {
-            adapter.update_if_active(|| session.app_mut().semantics().into_accesskit_update());
-            *a11y_dirty = false;
-        }
+        && *a11y_dirty
+        && !has_pending_resize
+        && !session.last_platform.ime.state.has_preedit()
+    {
+        adapter.update_if_active(|| session.app_mut().semantics().into_accesskit_update());
+        *a11y_dirty = false;
+    }
 }
 
 pub(super) fn refresh_window_title<A: HostedApp, H: WindowEventHooks<A>>(
@@ -70,8 +73,9 @@ pub(super) fn refresh_window_title<A: HostedApp, H: WindowEventHooks<A>>(
     }
     if let Some(new_title) = hooks.on_after_frame(session, frame_us, reload_count)
         && let Some((win, last_title)) = title_target
-            && new_title != *last_title {
-                win.set_title(&new_title);
-                *last_title = new_title;
-            }
+        && new_title != *last_title
+    {
+        win.set_title(&new_title);
+        *last_title = new_title;
+    }
 }

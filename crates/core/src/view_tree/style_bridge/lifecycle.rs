@@ -105,9 +105,10 @@ fn detach_top_roots_from_surviving_parents(
     }
     for &pid_opt in &parents {
         if let Some(pid) = pid_opt
-            && let Some(pnode) = inner.node_mut(pid) {
-                pnode.children.retain(|c| !top_remove.contains(c));
-            }
+            && let Some(pnode) = inner.node_mut(pid)
+        {
+            pnode.children.retain(|c| !top_remove.contains(c));
+        }
     }
     parents
 }
@@ -125,10 +126,11 @@ fn cleanup_unmounted_descendant_links(
         .filter(|e| e.pseudo_kind == Some(crate::view_tree::dom::dom_store::PseudoKind::Backdrop))
         .and_then(|e| e.pseudo_host)
         && !seen.contains(&host_id)
-            && let Some(host_entry) = inner.dom.sparse_mut().pseudo_pointer.get_mut(&host_id)
-                && host_entry.backdrop_pseudo == Some(node_id) {
-                    host_entry.backdrop_pseudo = None;
-                }
+        && let Some(host_entry) = inner.dom.sparse_mut().pseudo_pointer.get_mut(&host_id)
+        && host_entry.backdrop_pseudo == Some(node_id)
+    {
+        host_entry.backdrop_pseudo = None;
+    }
     inner.dom.unregister_fixed_node(node_id);
     inner
         .node(node_id)

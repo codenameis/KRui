@@ -2,10 +2,10 @@
 
 use super::MultiWindowRunner;
 use crate::frame_pacing::{
+    AnimationActivity, CARET_BLINK_IDLE_TIMEOUT, CaretBlinkState, IdlePacingInput,
     active_monitor_interval, compute_paced_idle_control_flow, key_info_from_winit, map_winit_theme,
     merge_deadline_control_flow, merge_resize_control_flow, mods_from_winit,
-    pointer_button_from_winit, AnimationActivity, CaretBlinkState, IdlePacingInput,
-    CARET_BLINK_IDLE_TIMEOUT,
+    pointer_button_from_winit,
 };
 use crate::multi_window::{A11ySyncState, ManagedWindow};
 use crate::softbuffer_presenter::DesktopWindowPresenter;

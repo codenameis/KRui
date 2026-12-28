@@ -2,13 +2,13 @@
 
 mod hover_focus;
 
+use crate::view_tree::NodeId;
 use crate::view_tree::node::FocusOrigin;
 use crate::view_tree::pointer_capture::MultiClickTracker;
 use crate::view_tree::pointer_events::PointerButton;
 use crate::view_tree::select_popup::OverlayStack;
 use crate::view_tree::text_selection_granularity::SelectionGranularity;
 use crate::view_tree::touch::TouchTracker;
-use crate::view_tree::NodeId;
 
 /// Grouped focus origin, text selection ownership, pointer capture, and multi-click state.
 #[derive(Clone, Copy, Debug, Default)]

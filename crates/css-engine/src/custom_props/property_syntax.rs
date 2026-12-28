@@ -1,10 +1,10 @@
 //! CSS `@property` typed syntax canonicalization and value validation.
 
 use crate::calc_expr::{
-    parse_angle_deg, parse_dim_value, parse_duration_ms, parse_length_px, parse_number_expr,
-    CalcEvalCtx, CssDimValue,
+    CalcEvalCtx, CssDimValue, parse_angle_deg, parse_dim_value, parse_duration_ms, parse_length_px,
+    parse_number_expr,
 };
-use crate::color_parse::{parse_color_with_ctx, ColorCtx};
+use crate::color_parse::{ColorCtx, parse_color_with_ctx};
 
 pub(super) fn canonicalize_registered_value(syntax: &str, value: &str) -> String {
     let syn = syntax.trim();
@@ -22,11 +22,13 @@ pub(super) fn canonicalize_registered_value(syntax: &str, value: &str) -> String
             _ => {}
         }
     }
-    if accepts_length && !accepts_number
+    if accepts_length
+        && !accepts_number
         && let Ok(num) = value.trim().parse::<f32>()
-            && num == 0.0 {
-                return "0px".to_owned();
-            }
+        && num == 0.0
+    {
+        return "0px".to_owned();
+    }
     value.to_owned()
 }
 

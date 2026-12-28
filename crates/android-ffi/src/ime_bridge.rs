@@ -2,9 +2,9 @@
 
 use krui_host_api::ImeOutput;
 use krui_style::LayoutRect;
+use krui_ui_types::{EditingState, EditorActionKind, InputKind, TextInputHost, TouchPhaseKind};
 #[cfg(test)]
 use krui_ui_types::{composing_cursor_bytes, resolve_relative_utf16_cursor};
-use krui_ui_types::{EditingState, EditorActionKind, InputKind, TextInputHost, TouchPhaseKind};
 
 /// Safe Rust-owned state mirror implementing [`TextInputHost`] for Android `InputMethodManager` / `EditorInfo`.
 #[derive(Clone, Debug, Default)]

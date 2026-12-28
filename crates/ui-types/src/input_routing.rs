@@ -328,11 +328,7 @@ pub struct ViewportInsets {
 
 #[inline]
 fn sanitize_non_neg_finite(v: f32) -> f32 {
-    if v.is_finite() {
-        v.max(0.0)
-    } else {
-        0.0
-    }
+    if v.is_finite() { v.max(0.0) } else { 0.0 }
 }
 
 impl ViewportInsets {

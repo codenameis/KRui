@@ -17,11 +17,7 @@ fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
 #[inline]
 fn resolve_px_pct(px: f32, pct: f32, box_span: f32) -> f32 {
     let resolved = px + box_span * (pct * PCT_TO_RATIO);
-    if resolved.is_finite() {
-        resolved
-    } else {
-        0.0
-    }
+    if resolved.is_finite() { resolved } else { 0.0 }
 }
 
 /// Single axis of CSS `translate` (`px`, element-size `%`, or affine `calc(px + %)`).

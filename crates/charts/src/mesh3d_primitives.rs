@@ -2,8 +2,8 @@
 
 use crate::chart3d_model::{Bar3dData, Scatter3dData};
 use crate::mesh3d_geometry::{
-    emit_floor_shadow_verts, push_quad_indices, push_quad_verts, push_vert, Chart3dMeshScratch,
-    FloorShadowQuad, MeshBuildFlags,
+    Chart3dMeshScratch, FloorShadowQuad, MeshBuildFlags, emit_floor_shadow_verts,
+    push_quad_indices, push_quad_verts, push_vert,
 };
 use crate::render_3d_pick::slice_bounds_f64;
 use crate::shader3d_wgsl::Chart3dGpuVertex;

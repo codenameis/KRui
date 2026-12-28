@@ -3,13 +3,13 @@
 mod storage;
 
 pub(crate) use self::storage::{
-    active_session, drain_deferred_drops, drain_deferred_drops_only,
+    RUNTIME, active_session, drain_deferred_drops, drain_deferred_drops_only,
     flush_deferred_scope_disposals, flush_session_disposals, has_entered_session,
     is_scope_alive_raw, live_async_poller_count, register_session_async_poller,
-    session_for_generation, set_global_fallback_waker, wake_global_fallback_waker, RUNTIME,
+    session_for_generation, set_global_fallback_waker, wake_global_fallback_waker,
 };
 pub use self::storage::{
-    current_runtime_id, current_wake_handle, ReactiveSession, SessionWakeHandle, WakeCallback,
+    ReactiveSession, SessionWakeHandle, WakeCallback, current_runtime_id, current_wake_handle,
 };
 #[cfg(test)]
 use self::storage::{SessionWakerState, THREAD_SESSIONS};
@@ -17,9 +17,9 @@ use self::storage::{SessionWakerState, THREAD_SESSIONS};
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::arena::{RuntimeId, LOCAL_GEN_MASK};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use crate::arena::{LOCAL_GEN_MASK, RuntimeId};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn set_waker_wakes_immediately_when_tasks_were_queued_first() {

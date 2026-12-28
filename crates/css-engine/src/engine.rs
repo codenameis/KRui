@@ -90,28 +90,28 @@ impl CssEngine {
     /// Updates inline CSS on `node` and returns `true` only when the string changed and marked restyle dirty.
     pub fn set_inline_style_if_changed(&mut self, node: CssNodeId, css: String) -> bool {
         if let Some(idx) = self.dom.resolve_live(node)
-            && self.dom.set_inline_css(idx, css) {
-                let style_atom = self.atoms.wk.style;
+            && self.dom.set_inline_css(idx, css)
+        {
+            let style_atom = self.atoms.wk.style;
+            self.restyle.mark_mutation(
+                &mut self.dom,
+                &self.rules,
+                idx,
+                crate::restyle::MutationKind::InlineStyle,
+            );
+            let deps = &self.rules.selector_deps;
+            if deps.watches_attr(style_atom) || deps.has_deps.arg_deps.matches_attr(style_atom) {
                 self.restyle.mark_mutation(
                     &mut self.dom,
                     &self.rules,
                     idx,
-                    crate::restyle::MutationKind::InlineStyle,
+                    crate::restyle::MutationKind::Attr {
+                        changed: &[style_atom],
+                    },
                 );
-                let deps = &self.rules.selector_deps;
-                if deps.watches_attr(style_atom) || deps.has_deps.arg_deps.matches_attr(style_atom)
-                {
-                    self.restyle.mark_mutation(
-                        &mut self.dom,
-                        &self.rules,
-                        idx,
-                        crate::restyle::MutationKind::Attr {
-                            changed: &[style_atom],
-                        },
-                    );
-                }
-                return true;
             }
+            return true;
+        }
         false
     }
 
@@ -259,11 +259,10 @@ impl CssEngine {
         self.rules
             .rebuild(&self.atoms, self.config.unstyled, self.config);
         self.restyle.invalidate_lowering_cache();
-        if root_vars_only
-            && let Some(root_idx) = self.dom.root_element {
-                self.restyle.mark_single(&mut self.dom, root_idx);
-                return;
-            }
+        if root_vars_only && let Some(root_idx) = self.dom.root_element {
+            self.restyle.mark_single(&mut self.dom, root_idx);
+            return;
+        }
         self.restyle.all_dirty = true;
     }
 }

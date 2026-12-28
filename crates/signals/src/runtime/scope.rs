@@ -3,8 +3,8 @@
 use super::api::{is_scope_paused, register_scope_cleanup, set_scope_paused};
 use super::propagation::{BatchDepthGuard, ScopeStackGuard, UntrackedGuard};
 use super::session_hub::{
-    active_session, drain_deferred_drops_only, flush_deferred_scope_disposals,
-    flush_session_disposals, is_scope_alive_raw, ReactiveSession, RUNTIME,
+    RUNTIME, ReactiveSession, active_session, drain_deferred_drops_only,
+    flush_deferred_scope_disposals, flush_session_disposals, is_scope_alive_raw,
 };
 use crate::arena::{ScopeId, ScopeStackEntry, ScopedAsyncPoller};
 use std::cell::RefCell;
@@ -127,12 +127,15 @@ impl Scope {
         };
         sess.enter(|| {
             let mut disposed_now = false;
-            match sess.inner.runtime.try_borrow_mut() { Ok(mut rt_mut) => {
-                rt_mut.dispose_scope_recursive(self.id);
-                disposed_now = true;
-            } _ => {
-                sess.inner.pending_disposals.borrow_mut().push(self.id);
-            }}
+            match sess.inner.runtime.try_borrow_mut() {
+                Ok(mut rt_mut) => {
+                    rt_mut.dispose_scope_recursive(self.id);
+                    disposed_now = true;
+                }
+                _ => {
+                    sess.inner.pending_disposals.borrow_mut().push(self.id);
+                }
+            }
             if disposed_now {
                 drain_deferred_drops_only();
                 flush_session_disposals(&sess);

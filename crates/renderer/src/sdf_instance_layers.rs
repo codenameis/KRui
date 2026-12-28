@@ -2,9 +2,9 @@
 
 use crate::dual_atlas::GlyphSlot;
 use crate::sdf_instance::{
-    encode_clip_geom, prepare_box_common, project_screen_bounds, BoxInstanceSpec,
-    ScreenBoundsProjection, SdfQuadInstance, SurfaceFrameTransform, KIND_COLOR_GLYPH,
-    KIND_IMAGE_TEX, KIND_MASK_GLYPH, KIND_SAMPLE_AUX_TEX,
+    BoxInstanceSpec, KIND_COLOR_GLYPH, KIND_IMAGE_TEX, KIND_MASK_GLYPH, KIND_SAMPLE_AUX_TEX,
+    ScreenBoundsProjection, SdfQuadInstance, SurfaceFrameTransform, encode_clip_geom,
+    prepare_box_common, project_screen_bounds,
 };
 use krui_scene::PositionedGlyph;
 use krui_style::LayoutRect;
@@ -439,34 +439,38 @@ mod tests {
                 corner_radii: [0.0; 4],
             };
             assert!(SdfQuadInstance::backdrop_blur_box(&box_spec, sf).is_none());
-            assert!(SdfQuadInstance::image_quad(
-                ImageQuadSpec {
-                    rect,
-                    uv_rect: [0.0, 0.0, 1.0, 1.0],
-                    clip: None,
-                    clip_radius: 0.0,
-                    clip_radii: [0.0; 4],
-                    transform: Affine2::IDENTITY,
-                    opacity,
-                    border_radius: 0.0,
-                    is_premultiplied: false,
-                },
-                sf,
-            )
-            .is_none());
-            assert!(SdfQuadInstance::composite_layer(
-                CompositeLayerSpec {
-                    clip: None,
-                    clip_radius: 0.0,
-                    clip_radii_raw: [0.0; 4],
-                    local_clip: None,
-                    drawn_bounds: Some([0.0, 0.0, 20.0, 20.0]),
-                    opacity,
-                    filter: krui_style::CssFilterEffect::IDENTITY,
-                },
-                sf,
-            )
-            .is_none());
+            assert!(
+                SdfQuadInstance::image_quad(
+                    ImageQuadSpec {
+                        rect,
+                        uv_rect: [0.0, 0.0, 1.0, 1.0],
+                        clip: None,
+                        clip_radius: 0.0,
+                        clip_radii: [0.0; 4],
+                        transform: Affine2::IDENTITY,
+                        opacity,
+                        border_radius: 0.0,
+                        is_premultiplied: false,
+                    },
+                    sf,
+                )
+                .is_none()
+            );
+            assert!(
+                SdfQuadInstance::composite_layer(
+                    CompositeLayerSpec {
+                        clip: None,
+                        clip_radius: 0.0,
+                        clip_radii_raw: [0.0; 4],
+                        local_clip: None,
+                        drawn_bounds: Some([0.0, 0.0, 20.0, 20.0]),
+                        opacity,
+                        filter: krui_style::CssFilterEffect::IDENTITY,
+                    },
+                    sf,
+                )
+                .is_none()
+            );
         }
     }
 }

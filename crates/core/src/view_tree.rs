@@ -35,7 +35,7 @@ pub use control_flow::BranchMountFn;
 pub use directives::{DirectiveContext, ElementHandle};
 pub(crate) use form_submit::ButtonKind;
 pub use grapheme::TextEditSnapshot;
-pub use ime_actions::{caret_rect, CARET_RIGHT_MARGIN};
+pub use ime_actions::{CARET_RIGHT_MARGIN, caret_rect};
 pub(crate) use ime_host::InputKind;
 pub(crate) use key_routing::ImeFocusMode;
 pub use key_routing::{key_name_for_keydown, route_key, route_key_with_repeat};
@@ -45,7 +45,7 @@ pub use node::{
 };
 pub(crate) use pointer_events::{PointerEvent, PointerTarget};
 pub use router_outlet::{
-    create_router, use_navigator, Navigator, RouteEntryMeta, Router, RouterOutlet,
+    Navigator, RouteEntryMeta, Router, RouterOutlet, create_router, use_navigator,
 };
 pub use touch::TOUCH_SLOP_PX;
 

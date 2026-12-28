@@ -2,24 +2,24 @@
 //! and immediate `Stream` drop upon `Scope::dispose()`.
 
 use crate::async_backbone::{AsyncControlSlot, BoxedAsyncStream, MaybeSend};
-use crate::{is_scope_alive, ReadSignal, Signal, SignalId};
+use crate::{ReadSignal, Signal, SignalId, is_scope_alive};
 use futures_core::Stream;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
-use crate::async_backbone::run_in_live_owner_batch;
+use crate::Scope;
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 use crate::async_backbone::NextStreamItem;
+#[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
+use crate::async_backbone::run_in_live_owner_batch;
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
 use crate::async_local::SessionTaskWaker;
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
 use crate::frame_clock::register_async_poller_with_retention;
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
 use crate::resource::current_local_future_spawner;
-#[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
-use crate::Scope;
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
 use std::cell::RefCell;
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]

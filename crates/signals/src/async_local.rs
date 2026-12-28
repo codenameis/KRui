@@ -2,17 +2,17 @@
 
 #![cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
 
-use crate::async_backbone::{run_in_live_owner_batch, AsyncControlSlot, BoxedAsyncFuture};
+use crate::async_backbone::{AsyncControlSlot, BoxedAsyncFuture, run_in_live_owner_batch};
 use crate::frame_clock::register_async_poller_with_retention;
 use crate::resource::current_local_future_spawner;
 use crate::runtime::session_hub::SessionWakeHandle;
-use crate::{is_scope_alive, Scope};
+use crate::{Scope, is_scope_alive};
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 
 pub(crate) type LocalPendingTask<O> = (
@@ -119,13 +119,16 @@ impl<O: 'static> Future for CancellableLocalFuture<O> {
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let this = self.as_mut().get_mut();
-        if !this.slot.is_live_generation(this.generation) || !is_scope_alive(this.slot.owner_scope()) {
+        if !this.slot.is_live_generation(this.generation)
+            || !is_scope_alive(this.slot.owner_scope())
+        {
             this.on_complete = None;
             this.on_abort = None;
             return Poll::Ready(());
         }
         this.slot.set_local_waker(this.generation, cx.waker());
-        let mut guard = LocalPollGuard::new(&this.slot, this.generation, None, this.on_abort.take());
+        let mut guard =
+            LocalPollGuard::new(&this.slot, this.generation, None, this.on_abort.take());
         let polled = this.fut.as_mut().poll(cx);
         guard.disarm();
         this.on_abort = guard.on_abort.take();

@@ -38,11 +38,11 @@ pub mod wear_host;
 pub mod widget_host;
 
 pub use factories::{
-    set_android_app_factory, set_android_widget_factory, AndroidAppFactory, AndroidWidgetFactory,
+    AndroidAppFactory, AndroidWidgetFactory, set_android_app_factory, set_android_widget_factory,
 };
 pub use ime_bridge::{
-    editor_action_from_android_code, input_kind_to_android_code, touch_phase_from_android_action,
-    AndroidTextInputHost,
+    AndroidTextInputHost, editor_action_from_android_code, input_kind_to_android_code,
+    touch_phase_from_android_action,
 };
 pub use owner::{
     create_registered_session, create_registered_widget_host, destroy_registered_session,

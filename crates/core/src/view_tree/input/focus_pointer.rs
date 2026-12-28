@@ -3,22 +3,22 @@
 mod press;
 pub(crate) use self::press::set_focus_to_node_inner;
 use crate::view_tree::controls::{
-    apply_slider_pointer_at, resolve_label_target_node, ControlActivationCallbacks,
+    ControlActivationCallbacks, apply_slider_pointer_at, resolve_label_target_node,
 };
-use crate::view_tree::focus_transition::{transition_focus_with_origin, FocusTransitionCallbacks};
+use crate::view_tree::focus_transition::{FocusTransitionCallbacks, transition_focus_with_origin};
 use crate::view_tree::hit_test::hit_test_interactive_node;
 use crate::view_tree::key_routing::Mods;
-use crate::view_tree::node::{is_node_text_selectable, FocusOrigin};
+use crate::view_tree::node::{FocusOrigin, is_node_text_selectable};
 use crate::view_tree::pointer_events::{
-    build_pointer_event_for_node, PointerButton, PointerEvent, PointerEventMeta,
+    PointerButton, PointerEvent, PointerEventMeta, build_pointer_event_for_node,
 };
 use crate::view_tree::select_popup::{
     close_select_popup, commit_select_option_index, hit_select_popup_row,
 };
 use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_rect;
 use crate::view_tree::text_selection_granularity::{
-    apply_click_selection_from_local_coords, ClickSelectionBehavior, ClickSelectionRequest,
-    SelectionGranularity,
+    ClickSelectionBehavior, ClickSelectionRequest, SelectionGranularity,
+    apply_click_selection_from_local_coords,
 };
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;

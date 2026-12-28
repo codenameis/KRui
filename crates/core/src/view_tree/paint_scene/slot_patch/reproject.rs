@@ -2,14 +2,14 @@
 
 use super::{PaintSlot, ScrollContainerSlot, SlotPatchCommit};
 use crate::view_tree::paint::{
-    emit_node_self_box_primitives, emit_node_self_content_primitives, node_needs_group_opacity,
-    prepare_node_paint_frame, NodePaintFrame,
+    NodePaintFrame, emit_node_self_box_primitives, emit_node_self_content_primitives,
+    node_needs_group_opacity, prepare_node_paint_frame,
 };
 use crate::view_tree::paint_scene::damage_tracker::bounds_of_primitives_px;
 use crate::view_tree::style_bridge::perspective_geom::{
     compute_node_3d_mat, planar_has_perspective,
 };
-use crate::view_tree::style_bridge::stacking_env::{creates_stacking_context, StackingNodeRole};
+use crate::view_tree::style_bridge::stacking_env::{StackingNodeRole, creates_stacking_context};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::{Affine2, DamageRect};
@@ -696,8 +696,8 @@ mod tests {
     }
 
     #[test]
-    fn culled_offscreen_child_under_clean_panel_with_hostile_card_appears_after_transform_into_view(
-    ) {
+    fn culled_offscreen_child_under_clean_panel_with_hostile_card_appears_after_transform_into_view()
+     {
         let mut tree = ViewTree::new();
         tree.set_damage_tracking_mode(DamageTrackingMode::BoundingRects {
             split_area_ratio_x10: 15,

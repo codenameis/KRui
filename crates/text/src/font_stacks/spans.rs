@@ -1,8 +1,8 @@
 //! Rich span attribute segmentation and `cosmic_text::Buffer` line population.
 
-use super::keep_all::shape_keep_all_cosmic_buffer;
-use super::span_attrs::{make_span_attrs, resolve_cosmic_align, MatchedFace, SanitizedRichSpan};
 use super::FontContext;
+use super::keep_all::shape_keep_all_cosmic_buffer;
+use super::span_attrs::{MatchedFace, SanitizedRichSpan, make_span_attrs, resolve_cosmic_align};
 use crate::cache::normalize_font_weight;
 use crate::font_metrics::CachedFaceMeta;
 use crate::line_layout::LineLayoutConfig;

@@ -2,8 +2,8 @@
 
 use krui_signals::{Effect, Scope, Signal};
 use krui_ui_reactive::for_reconcile::{
-    apply_sliced_for_plan, plan_sliced_for_update, reconcile_for_list, AnchorTarget, ForListState,
-    ForMounters, ForReconcileHost,
+    AnchorTarget, ForListState, ForMounters, ForReconcileHost, apply_sliced_for_plan,
+    plan_sliced_for_update, reconcile_for_list,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -434,7 +434,7 @@ fn preserves_distinct_disposal_orders_and_scope_alloc_policy() {
             );
         }
         let st = raw.borrow();
-        
+
         (
             st.disposal_log.borrow().clone(),
             st.committed_scope_caps.clone(),

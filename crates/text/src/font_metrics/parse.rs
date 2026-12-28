@@ -1,9 +1,9 @@
 //! OpenType metric/axis parsing and `@font-face` registration into `cosmic_text::fontdb`.
 
 use super::{CachedFaceMeta, FvarAxisInfo, RegisteredFontFace};
-use cosmic_text::fontdb::{self, FaceInfo, Language, Source, Style, Weight, ID as FontId};
-use cosmic_text::ttf_parser::{Face as TtfFace, Tag as TtfTag};
 use cosmic_text::FontSystem;
+use cosmic_text::fontdb::{self, FaceInfo, ID as FontId, Language, Source, Style, Weight};
+use cosmic_text::ttf_parser::{Face as TtfFace, Tag as TtfTag};
 use krui_style::{FontFaceRule, FontFaceSource, FontStyleSlope};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -62,10 +62,11 @@ pub(crate) fn extract_face_meta_from_bytes(data: &[u8], index: u32) -> CachedFac
 
 fn has_os2_use_typo_metrics_bit(face: &TtfFace<'_>) -> bool {
     if let Some(raw_os2) = face.raw_face().table(TtfTag::from_bytes(b"OS/2"))
-        && raw_os2.len() >= 64 {
-            let fs_selection = u16::from_be_bytes([raw_os2[62], raw_os2[63]]);
-            return (fs_selection & 0x0080) != 0;
-        }
+        && raw_os2.len() >= 64
+    {
+        let fs_selection = u16::from_be_bytes([raw_os2[62], raw_os2[63]]);
+        return (fs_selection & 0x0080) != 0;
+    }
     face.tables()
         .os2
         .is_some_and(|o| o.use_typographic_metrics())
@@ -169,10 +170,11 @@ fn register_single_rule(
                         rule,
                         (local_src, local_idx, stretch, mono),
                         dedup_hash,
-                    ) {
-                        custom_faces.push(reg);
-                        return true;
-                    }
+                    )
+                {
+                    custom_faces.push(reg);
+                    return true;
+                }
             }
             FontFaceSource::Embedded(bytes) => {
                 if TtfFace::parse(bytes, 0).is_ok() {

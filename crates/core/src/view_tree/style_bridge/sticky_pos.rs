@@ -73,15 +73,16 @@ fn resolve_scrollport_rect(
     scroll_offset: (f32, f32),
 ) -> LayoutRect {
     if let Some(sid) = sc_id
-        && let Some(sc_node) = inner.node(sid) {
-            let self_sc = inner
-                .scroll(sid)
-                .map_or((0.0, 0.0), |s| (s.scroll_x, s.scroll_y));
-            let mut wr = sc_node.world_rect;
-            wr.x -= scroll_offset.0 - self_sc.0;
-            wr.y -= scroll_offset.1 - self_sc.1;
-            return text_clip_box_rect(wr, &sc_node.style.layout, 0.0);
-        }
+        && let Some(sc_node) = inner.node(sid)
+    {
+        let self_sc = inner
+            .scroll(sid)
+            .map_or((0.0, 0.0), |s| (s.scroll_x, s.scroll_y));
+        let mut wr = sc_node.world_rect;
+        wr.x -= scroll_offset.0 - self_sc.0;
+        wr.y -= scroll_offset.1 - self_sc.1;
+        return text_clip_box_rect(wr, &sc_node.style.layout, 0.0);
+    }
     LayoutRect {
         x: 0.0,
         y: 0.0,
@@ -120,13 +121,14 @@ fn clamp_rect_to_sticky_bounds(
 ) -> LayoutRect {
     let top_min = resolve_inset_opt(inset.top, sp.height).map(|off| sp.y + off);
     if let Some(min_y) = top_min
-        && rect.y < min_y {
-            let clamped = match cb {
-                Some(c) => min_y.min((c.y + c.height - rect.height).max(c.y)),
-                None => min_y,
-            };
-            rect.y = rect.y.max(clamped);
-        }
+        && rect.y < min_y
+    {
+        let clamped = match cb {
+            Some(c) => min_y.min((c.y + c.height - rect.height).max(c.y)),
+            None => min_y,
+        };
+        rect.y = rect.y.max(clamped);
+    }
     if let Some(bot_off) = resolve_inset_opt(inset.bottom, sp.height) {
         let max_y = sp.y + sp.height - bot_off - rect.height;
         if top_min.is_none_or(|min_y| min_y <= max_y) && rect.y > max_y {
@@ -139,13 +141,14 @@ fn clamp_rect_to_sticky_bounds(
     }
     let left_min = resolve_inset_opt(inset.left, sp.width).map(|off| sp.x + off);
     if let Some(min_x) = left_min
-        && rect.x < min_x {
-            let clamped = match cb {
-                Some(c) => min_x.min((c.x + c.width - rect.width).max(c.x)),
-                None => min_x,
-            };
-            rect.x = rect.x.max(clamped);
-        }
+        && rect.x < min_x
+    {
+        let clamped = match cb {
+            Some(c) => min_x.min((c.x + c.width - rect.width).max(c.x)),
+            None => min_x,
+        };
+        rect.x = rect.x.max(clamped);
+    }
     if let Some(right_off) = resolve_inset_opt(inset.right, sp.width) {
         let max_x = sp.x + sp.width - right_off - rect.width;
         if left_min.is_none_or(|min_x| min_x <= max_x) && rect.x > max_x {

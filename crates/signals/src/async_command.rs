@@ -1,17 +1,17 @@
 //! Mutation command primitive (`AsyncCommand<T, E>`) with concurrency policies
 //! (`DropWhilePending`, `CancelPrevious`) and UI-local `!Send` completion callbacks.
 
-#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-use crate::async_backbone::spawn_cancellable_oneshot;
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
 use crate::async_backbone::BoxedAsyncFuture as LocalFut;
+#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
+use crate::async_backbone::spawn_cancellable_oneshot;
 use crate::async_backbone::{
-    run_in_live_owner_batch, run_owner_batch, AsyncControlSlot, AsyncStatus, BoxedAsyncFuture,
-    CancelPayload, MaybeSend,
+    AsyncControlSlot, AsyncStatus, BoxedAsyncFuture, CancelPayload, MaybeSend,
+    run_in_live_owner_batch, run_owner_batch,
 };
 #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
-use crate::async_local::{spawn_cancellable_local_with_abort, LocalActiveSlot};
-use crate::{is_scope_alive, ReadSignal, Signal, SignalId};
+use crate::async_local::{LocalActiveSlot, spawn_cancellable_local_with_abort};
+use crate::{ReadSignal, Signal, SignalId, is_scope_alive};
 use std::cell::RefCell;
 use std::fmt;
 use std::future::Future;
@@ -396,7 +396,8 @@ fn commit_command_with_clone<T: Clone + 'static, E: Clone + 'static>(
     ids: CommandSignalIds,
     res: Result<T, E>,
 ) {
-    let Some((owner_scope, cb_opt)) = validate_and_take_callback::<T, E>(ctrl_id, slot, generation) else {
+    let Some((owner_scope, cb_opt)) = validate_and_take_callback::<T, E>(ctrl_id, slot, generation)
+    else {
         return;
     };
     let cb_res = cb_opt.as_ref().map(|_| res.clone());
@@ -410,7 +411,8 @@ fn commit_command_without_clone<T: 'static, E: 'static>(
     ids: CommandSignalIds,
     res: Result<T, E>,
 ) {
-    let Some((owner_scope, _cb_opt)) = validate_and_take_callback::<T, E>(ctrl_id, slot, generation)
+    let Some((owner_scope, _cb_opt)) =
+        validate_and_take_callback::<T, E>(ctrl_id, slot, generation)
     else {
         return;
     };

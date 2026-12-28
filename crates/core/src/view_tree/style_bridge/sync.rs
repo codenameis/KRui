@@ -6,8 +6,8 @@ pub(crate) use super::restyle_sync::{
     sync_node_text_to_stylo, sync_stylo_children_for_container, sync_viewport_and_flush_restyle,
 };
 
-use crate::view_tree::dom::dom_store::{init_sparse_for_compiled_node, CompiledNodeSparseInit};
-use crate::view_tree::node::{resolve_tag_semantic_role, ElementNode, ElementRoleFlags};
+use crate::view_tree::dom::dom_store::{CompiledNodeSparseInit, init_sparse_for_compiled_node};
+use crate::view_tree::node::{ElementNode, ElementRoleFlags, resolve_tag_semantic_role};
 use crate::view_tree::{A11yId, NodeId, ViewTree, ViewTreeInner};
 use krui_css_engine::{CssDomMutation, CssNodeId, DomElementState, StyleSheetHandle};
 use krui_signals::Effect;
@@ -326,9 +326,10 @@ fn resolve_stylo_parent(inner: &ViewTreeInner, mut cur: Option<NodeId>) -> CssNo
             break;
         };
         if !pnode.is_anchor()
-            && let Some(sid) = pnode.stylo_node {
-                return sid;
-            }
+            && let Some(sid) = pnode.stylo_node
+        {
+            return sid;
+        }
         cur = pnode.parent;
     }
     inner.style.stylo_body_root()

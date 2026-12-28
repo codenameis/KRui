@@ -9,9 +9,9 @@ use krui_style::{
     GridAutoFlow, GridLinePair, GridMaxTrack, GridMinTrack, GridPlacementAtom, GridTrack,
     GridTrackList, InsetEdges, JustifyContent, LayoutStyle, OverflowMode, PositionMode,
 };
+use taffy::CheapCloneStr;
 use taffy::prelude::*;
 use taffy::style::TrackSizingFunction;
-use taffy::CheapCloneStr;
 
 /// Converts a KRui [`LayoutStyle`] into a generic Taffy 0.15 [`Style<S>`].
 #[must_use]

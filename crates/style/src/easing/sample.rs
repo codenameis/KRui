@@ -119,10 +119,9 @@ pub(super) fn sample_linear_stops(stops: &[LinearStop], x: f32, before: bool) ->
             stops[last].y
         };
     }
-    if before
-        && let Some(first_eq) = stops.iter().position(|s| (s.t - x).abs() <= 1e-6) {
-            return stops[first_eq].y;
-        }
+    if before && let Some(first_eq) = stops.iter().position(|s| (s.t - x).abs() <= 1e-6) {
+        return stops[first_eq].y;
+    }
     let a = stops.iter().rposition(|s| s.t <= x).unwrap_or(0);
     if a == last {
         return stops[last].y;

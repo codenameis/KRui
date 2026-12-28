@@ -2,12 +2,12 @@
 
 use crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped;
 use crate::view_tree::style_bridge::semantic_visibility::is_node_semantically_hidden;
-use crate::view_tree::style_bridge::stacking_env::{is_top_layer_node, StackEnv};
+use crate::view_tree::style_bridge::stacking_env::{StackEnv, is_top_layer_node};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::LayoutRect;
 use krui_style::{
-    compute_projective_quad, mat4_perspective_origin, Affine2, DisplayMode, Mat4, PaintStyle,
-    PositionMode, ProjectiveQuad,
+    Affine2, DisplayMode, Mat4, PaintStyle, PositionMode, ProjectiveQuad, compute_projective_quad,
+    mat4_perspective_origin,
 };
 
 /// Result of evaluating a node's 4x4 projective transform state for paint or hit-testing.
@@ -132,11 +132,7 @@ fn node_center_z(inner: &ViewTreeInner, nid: NodeId, env: StackEnv) -> f32 {
     let (cx, cy) = (wr.x + 0.5 * wr.width, wr.y + 0.5 * wr.height);
     let sz = m.0[2] * cx + m.0[6] * cy + m.0[14];
     let sw = m.0[3] * cx + m.0[7] * cy + m.0[15];
-    if sw.abs() > 1e-4 {
-        sz / sw
-    } else {
-        sz
-    }
+    if sw.abs() > 1e-4 { sz / sw } else { sz }
 }
 
 fn collect_preserve_3d_nodes(

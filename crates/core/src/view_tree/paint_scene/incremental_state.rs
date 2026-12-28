@@ -1,7 +1,7 @@
 //! `ViewTreeInner` dirty-tracking facade and `build_paint_scene_with_damage_into` orchestration.
 
 use crate::view_tree::clip_shape::ClipState;
-use crate::view_tree::paint::{emit_scrollbar_thumb, relayout_roots_if_dirty, ScrollbarThumbSpec};
+use crate::view_tree::paint::{ScrollbarThumbSpec, emit_scrollbar_thumb, relayout_roots_if_dirty};
 use crate::view_tree::paint_canvas::refresh_dirty_canvases;
 use crate::view_tree::paint_scene::scroll_shift_guard::compute_safe_scroll_shift;
 use crate::view_tree::paint_scene::slot_patch::try_fast_patch_nodes;
@@ -181,14 +181,15 @@ fn assemble_scene_damage(
         && !inner.dirty.is_scene_structure_dirty()
         && inner.dirty.has_dirty_paint_only_nodes()
         && same_sig
-        && let Some(fast_rects) = try_fast_patch_nodes(inner, scene, scale, phys_w, phys_h) {
-            inner.clear_paint_dirty();
-            return FrameDamageOutput {
-                rects: fast_rects,
-                scroll_shift: None,
-                full_repaint: false,
-            };
-        }
+        && let Some(fast_rects) = try_fast_patch_nodes(inner, scene, scale, phys_w, phys_h)
+    {
+        inner.clear_paint_dirty();
+        return FrameDamageOutput {
+            rects: fast_rects,
+            scroll_shift: None,
+            full_repaint: false,
+        };
+    }
 
     let scroll_hint = if !did_relayout
         && !inner.dirty.is_scene_structure_dirty()

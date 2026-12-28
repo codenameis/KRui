@@ -2,7 +2,7 @@
 //! and unified `<input>` caret rectangle geometry (`caret_rect`).
 
 pub(crate) use krui_ui_types::{
-    scope_prevent_default_key, FocusState, ImeFocusMode, KeyAction, KeyInfo, KeydownOutcome, Mods,
+    FocusState, ImeFocusMode, KeyAction, KeyInfo, KeydownOutcome, Mods, scope_prevent_default_key,
 };
 
 /// Pure, platform-agnostic key router that maps `(event, mods, state)` to a [`KeyAction`].

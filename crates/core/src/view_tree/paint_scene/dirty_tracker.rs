@@ -2,11 +2,11 @@
 
 mod ops;
 
+use crate::view_tree::NodeId;
 pub(crate) use crate::view_tree::dom::dom_store::components::StackingCounterDelta;
 use crate::view_tree::paint_scene::damage_tracker::DamageTracker;
 use crate::view_tree::paint_scene::retained_cache::RetainedPaintCache;
 use crate::view_tree::paint_scene::slot_patch::PaintSlotTable;
-use crate::view_tree::NodeId;
 use krui_scene::{PaintScene, SceneBuildPerfStats, SceneBuildPhaseTimings};
 use krui_style::LayoutRect;
 use std::sync::Arc;

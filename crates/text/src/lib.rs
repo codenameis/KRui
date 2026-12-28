@@ -42,24 +42,24 @@ mod text_wrap_ellipsis;
 #[cfg(all(feature = "system-fonts", target_os = "windows"))]
 mod windows_font_loader;
 
-pub use cache::{
-    notdef_warning_count, record_notdef_glyph_warning, TextPerfCounters,
-    DEFAULT_TEXT_CACHE_CAPACITY, MAX_FONT_WEIGHT, MAX_TEXT_CACHE_ENTRIES, MIN_FONT_WEIGHT,
-};
 use cache::{BoundedLruCache, L1MeasureKey, L1ShapingKey, TextCacheKey};
-pub use editor::{
-    compute_ime_visuals, next_grapheme_char_idx, prev_grapheme_char_idx,
-    snap_char_to_grapheme_boundary, ImeUnderlineSegment, ImeVisualGeometry, TextEditBuffer,
-    DEFAULT_CANDIDATE_CARET_WIDTH_PX, MAX_EDIT_UNDO_HISTORY, MIN_IME_SEGMENT_WIDTH_PX,
+pub use cache::{
+    DEFAULT_TEXT_CACHE_CAPACITY, MAX_FONT_WEIGHT, MAX_TEXT_CACHE_ENTRIES, MIN_FONT_WEIGHT,
+    TextPerfCounters, notdef_warning_count, record_notdef_glyph_warning,
 };
-pub use font_stacks::is_cjk_or_hangul;
+pub use editor::{
+    DEFAULT_CANDIDATE_CARET_WIDTH_PX, ImeUnderlineSegment, ImeVisualGeometry,
+    MAX_EDIT_UNDO_HISTORY, MIN_IME_SEGMENT_WIDTH_PX, TextEditBuffer, compute_ime_visuals,
+    next_grapheme_char_idx, prev_grapheme_char_idx, snap_char_to_grapheme_boundary,
+};
 use font_stacks::FontContext;
+pub use font_stacks::is_cjk_or_hangul;
 pub use line_layout::{
-    build_hollow_notdef_mask, empty_alpha_mask, DeferredGlyphDesc, RasterizedGlyph, RichTextSpan,
-    ShapedTextLayout, TextLineMetrics,
+    DeferredGlyphDesc, RasterizedGlyph, RichTextSpan, ShapedTextLayout, TextLineMetrics,
+    build_hollow_notdef_mask, empty_alpha_mask,
 };
 use rasterize::rasterize_deferred_desc;
-pub use rasterize::{decode_swash_image, DecodedGlyphBitmap};
+pub use rasterize::{DecodedGlyphBitmap, decode_swash_image};
 use shaping_cache::{CachedMeasuredParagraph, CachedShapedParagraph, EllipsisStyleKey};
 use std::sync::{Arc, Mutex, OnceLock};
 

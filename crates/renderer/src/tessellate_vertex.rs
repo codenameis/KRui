@@ -1,12 +1,12 @@
 //! Shared `GpuVertex`, color/NDC conversions, and custom `PathSegment` builder for tessellation.
 
-use crate::radii::flatten_arc_to_cubics;
 use crate::ATLAS_SIZE;
+use crate::radii::flatten_arc_to_cubics;
 use bytemuck::{Pod, Zeroable};
 use krui_style::{Affine2, Color};
 use krui_ui_types::PathSegment;
-use lyon_path::math::point;
 use lyon_path::Path as LyonPath;
+use lyon_path::math::point;
 use lyon_tessellation::VertexBuffers;
 
 const SOLID_WHITE_UV: [f32; 2] = [1.5 / ATLAS_SIZE as f32, 1.5 / ATLAS_SIZE as f32];

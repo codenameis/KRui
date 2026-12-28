@@ -1,11 +1,11 @@
 //! Paragraph-level L1 shaping metadata, glyph range indexing, and cached ellipsis shaping.
 
-use crate::arithmetic_wrap::{measure_paragraph_metrics, ParagraphMeasureInput};
-use crate::cache::{quantize_font_size, quantize_scale, quantize_variations, QuantizedVariations};
+use crate::arithmetic_wrap::{ParagraphMeasureInput, measure_paragraph_metrics};
+use crate::cache::{QuantizedVariations, quantize_font_size, quantize_scale, quantize_variations};
 use crate::font_metrics::CachedFaceMeta;
-use crate::font_stacks::{shape_rich_cosmic_buffer, FontContext, SanitizedRichSpan};
+use crate::font_stacks::{FontContext, SanitizedRichSpan, shape_rich_cosmic_buffer};
 use crate::line_layout::LineLayoutConfig;
-use crate::rasterize::{rasterize_single_cosmic_glyph, CosmicGlyphRange, CosmicGlyphStyle};
+use crate::rasterize::{CosmicGlyphRange, CosmicGlyphStyle, rasterize_single_cosmic_glyph};
 use crate::{RasterizedGlyph, ShapedTextLayout, TextLineMetrics};
 use krui_style::{FontFamilyStack, TextAlign, TextDirection, TextStyle, WhiteSpaceMode};
 use std::sync::Arc;

@@ -5,7 +5,7 @@ use crate::core_app::ReactiveSessionGuard;
 use crate::view_tree::{ElementRoleFlags, NodeId, ViewTree};
 use krui_host_api::WidgetSnapshotApp;
 use krui_scene::PaintScene;
-use krui_signals::{poll_async_tasks, ReactiveSession, Signal};
+use krui_signals::{ReactiveSession, Signal, poll_async_tasks};
 use krui_style::Color;
 use krui_ui_types::{WidgetActionBinding, WidgetHotspot, WidgetRenderConfig};
 

@@ -1,19 +1,19 @@
 //! Pointer, minimap drag, wheel zoom/pan, and hover tooltip handlers for [`super::super::ChartController`].
 
-use super::{has_non_cartesian, InputSignalRefs};
+use super::{InputSignalRefs, has_non_cartesian};
 use crate::data::ChartDataset;
 use crate::hit_test::hit_test_chart;
 use crate::ids::TooltipMode;
-use crate::pane::{compute_chart_layout_for_viewport, ChartSpec, ComputedChartLayout};
-use crate::render_minimap::{hit_test_minimap, point_in_minimap, MinimapHit};
+use crate::pane::{ChartSpec, ComputedChartLayout, compute_chart_layout_for_viewport};
+use crate::render_minimap::{MinimapHit, hit_test_minimap, point_in_minimap};
 use crate::tooltip::{
     build_tooltip_snapshot, compute_smart_tooltip_position, estimate_tooltip_card_size,
 };
 use crate::viewport::{InteractionState, ViewportDragKind, ViewportDragState, ViewportState};
-use krui_signals::{batch, Signal};
+use krui_signals::{Signal, batch};
 use krui_ui_types::{
-    prevent_default_wheel, PointerButton, PointerEvent, PointerHandler, Size, WheelEvent,
-    WheelHandler,
+    PointerButton, PointerEvent, PointerHandler, Size, WheelEvent, WheelHandler,
+    prevent_default_wheel,
 };
 
 pub(crate) fn build_input_handlers(

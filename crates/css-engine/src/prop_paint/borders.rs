@@ -6,8 +6,8 @@ use self::radius_shadow::{
     apply_box_shadow, expand_quad, is_valid_line_style, parse_border_line_width,
     parse_border_radius_shorthand, parse_outline_shorthand, set_corner_radius,
 };
-use crate::calc_expr::{parse_length_px, CalcEvalCtx};
-use crate::color_parse::{parse_color_with_ctx, ColorCtx};
+use crate::calc_expr::{CalcEvalCtx, parse_length_px};
+use crate::color_parse::{ColorCtx, parse_color_with_ctx};
 use crate::computed_style::{ComputedNodeStyle, OutlineLineMode};
 use crate::css_split::split_top_level_ws;
 use crate::logical_props::{canonical_physical_prop, logical_corner_index};
@@ -115,20 +115,23 @@ fn parse_border_all(
 
     for t in toks {
         if active.is_none()
-            && let Some(is_vis) = is_valid_line_style(t) {
-                active = Some(is_vis);
-                continue;
-            }
+            && let Some(is_vis) = is_valid_line_style(t)
+        {
+            active = Some(is_vis);
+            continue;
+        }
         if width_px.is_none()
-            && let Some(px) = parse_border_line_width(t, calc_ctx) {
-                width_px = Some(px);
-                continue;
-            }
+            && let Some(px) = parse_border_line_width(t, calc_ctx)
+        {
+            width_px = Some(px);
+            continue;
+        }
         if color.is_none()
-            && let Some(c) = parse_color_with_ctx(t, color_ctx) {
-                color = Some(c);
-                continue;
-            }
+            && let Some(c) = parse_color_with_ctx(t, color_ctx)
+        {
+            color = Some(c);
+            continue;
+        }
         return false;
     }
 

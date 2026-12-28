@@ -14,8 +14,8 @@ use crate::style::{AreaStyle, LineStyle, SeriesSpec, SeriesStyle};
 use crate::theme::ChartTheme;
 use krui_style::Color;
 use krui_ui_types::{
-    apply_color_alpha, CanvasContext2D, CanvasGradient, CanvasLineCap, CanvasLineJoin,
-    CanvasStrokePaint,
+    CanvasContext2D, CanvasGradient, CanvasLineCap, CanvasLineJoin, CanvasStrokePaint,
+    apply_color_alpha,
 };
 
 /// Draws all visible `Line`, `Area`, `Band`, and `Scatter` series onto the Data Layer canvas.

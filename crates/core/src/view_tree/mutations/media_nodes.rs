@@ -6,10 +6,10 @@ mod links;
 use crate::view_tree::dom::dom_store::components::BytesImageCacheKey;
 use crate::view_tree::style_bridge::content_box::sync_node_text_context;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
+use image_load::{MAX_IMAGE_FILE_BYTES, schedule_dynamic_image_load};
 pub(crate) use image_load::{
     cancel_pending_image_load as cancel_img_load, cancel_pending_svg_load as cancel_svg_load,
 };
-use image_load::{schedule_dynamic_image_load, MAX_IMAGE_FILE_BYTES};
 use krui_signals::{Effect, Scope};
 use krui_ui_types::{DecodedImage, ExternalTextureId, ImageSource, SvgVectorTemplate};
 use std::path::{Path, PathBuf};

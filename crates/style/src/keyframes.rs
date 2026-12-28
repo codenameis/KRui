@@ -2,7 +2,7 @@
 
 use crate::box_layout::LayoutStyle;
 use crate::class_patch::{LayoutPatchOp, PaintPatchOp};
-use crate::easing::{lerp_f32, TransitionCurve};
+use crate::easing::{TransitionCurve, lerp_f32};
 use crate::paint_style::PaintStyle;
 use crate::transition::TransitionMask;
 use crate::transition_lerp::interpolate_paint_with_size;

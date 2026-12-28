@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use krui_signals::{
-    debug_stats, provide_shared, reset_reactive_runtime, use_shared, Effect, Scope, Signal,
+    Effect, Scope, Signal, debug_stats, provide_shared, reset_reactive_runtime, use_shared,
 };
 use std::cell::Cell;
 use std::rc::Rc;

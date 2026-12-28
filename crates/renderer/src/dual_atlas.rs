@@ -3,7 +3,7 @@
 
 mod page;
 
-use page::{fnv1a_glyph_hash, upload_layer_rows, AtlasLayerPage};
+use page::{AtlasLayerPage, fnv1a_glyph_hash, upload_layer_rows};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 

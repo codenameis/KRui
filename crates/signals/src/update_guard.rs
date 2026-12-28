@@ -1,7 +1,7 @@
 //! In-place / CoW `Signal::update` acquisition guards and post-update subscriber flushing.
 
 use crate::arena::empty_any_rc;
-use crate::runtime::{flush_pending_subscribers, SignalId, RUNTIME};
+use crate::runtime::{RUNTIME, SignalId, flush_pending_subscribers};
 use std::any::Any;
 use std::rc::Rc;
 

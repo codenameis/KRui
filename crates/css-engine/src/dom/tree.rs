@@ -1,11 +1,11 @@
 //! Tree mutation and disposal operations on [`DomArena`].
 
 use super::{
-    DomArena, DomSlot, CLASS_LEN_OVERFLOW, NO_SLOT, SLOT_HAS_ATTRS, SLOT_HAS_CONTAINER_SIZE,
+    CLASS_LEN_OVERFLOW, DomArena, DomSlot, NO_SLOT, SLOT_HAS_ATTRS, SLOT_HAS_CONTAINER_SIZE,
     SLOT_HAS_INLINE_CSS, SLOT_USES_CQ, SLOT_USES_VH, SLOT_USES_VW,
 };
-use crate::atoms::AtomPool;
 use crate::CssNodeId;
+use crate::atoms::AtomPool;
 
 pub(crate) struct ReplaceChildrenReport {
     pub prev_empty: bool,

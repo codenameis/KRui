@@ -1,7 +1,7 @@
 //! Physical-pixel geometric Fringe AA and subpixel hairline energy conservation for `<canvas>`/`<svg>`.
 
-use crate::tessellate_vertex::{to_ndc, GpuVertex};
 use crate::ATLAS_SIZE;
+use crate::tessellate_vertex::{GpuVertex, to_ndc};
 use krui_ui_types::{CanvasFillRule, CanvasLineCap, CanvasLineJoin};
 use lyon_path::Path as LyonPath;
 use lyon_tessellation::{

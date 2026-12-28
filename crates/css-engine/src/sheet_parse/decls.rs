@@ -9,12 +9,12 @@ use crate::prop_paint::apply_paint_prop;
 use crate::prop_text::apply_text_prop;
 mod supports;
 
-pub(crate) use self::supports::scan_block_metadata;
 #[cfg(test)]
 pub(crate) use self::supports::KNOWN_CSS_PROPS;
+pub(crate) use self::supports::scan_block_metadata;
 use self::supports::{has_valid_var_syntax, is_known_css_property};
 use crate::rule_index::RawDeclaration;
-use cssparser::{parse_important, Delimiter, ParseError, Parser, Token};
+use cssparser::{Delimiter, ParseError, Parser, Token, parse_important};
 
 /// Captures a single declaration inside a CSS rule or inline style attribute.
 pub(super) fn parse_raw_decl<'i>(

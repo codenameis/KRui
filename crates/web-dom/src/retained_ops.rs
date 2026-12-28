@@ -36,10 +36,9 @@ impl WebDomTree {
             id
         };
         self.record_created_node(id, parent, is_value_control, None);
-        if is_svg
-            && let Some(meta) = self.inner.borrow_mut().nodes.get_mut(&id) {
-                meta.kind = crate::tree::DomNodeKind::Svg;
-            }
+        if is_svg && let Some(meta) = self.inner.borrow_mut().nodes.get_mut(&id) {
+            meta.kind = crate::tree::DomNodeKind::Svg;
+        }
         id
     }
 

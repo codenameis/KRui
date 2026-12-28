@@ -121,8 +121,8 @@ fn bevy_viewport_control_syncs_viewport_and_ecs_inspector() {
 #[test]
 fn real_bevy_ecs_world_plugin_syncs_entities_bidirectionally() {
     use krui_bevy::{
-        bevy_world::sync_world_and_inspector, EntityHandle, InspectorPatch, KruiBevyHudResource,
-        KruiBevyPlugin, KruiInspectable, ReactiveEcsInspector, TransformSnapshot,
+        EntityHandle, InspectorPatch, KruiBevyHudResource, KruiBevyPlugin, KruiInspectable,
+        ReactiveEcsInspector, TransformSnapshot, bevy_world::sync_world_and_inspector,
     };
 
     let mut app = bevy_app::App::new();

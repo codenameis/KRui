@@ -1,8 +1,8 @@
 //! Form validation, submission/reset, `<select>` options, and `title` tooltip API.
 
 use crate::view_tree::form_submit::{
-    select_display_label, sync_select_selected_option, try_reset_enclosing_form,
-    try_submit_enclosing_form, ButtonKind,
+    ButtonKind, select_display_label, sync_select_selected_option, try_reset_enclosing_form,
+    try_submit_enclosing_form,
 };
 use crate::view_tree::node::ClickTarget;
 use crate::view_tree::style_bridge::content_box::sync_node_text_context;

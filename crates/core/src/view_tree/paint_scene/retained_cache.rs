@@ -2,9 +2,9 @@
 
 mod store;
 pub(crate) use self::store::{
-    finish_subtree_capture, node_is_cache_hostile, record_node_slot_if_active,
-    subtree_culled_by_viewport, try_replay_cached_subtree, CaptureEntryKind, NodeSlotSpan,
-    SubtreeCaptureSpan,
+    CaptureEntryKind, NodeSlotSpan, SubtreeCaptureSpan, finish_subtree_capture,
+    node_is_cache_hostile, record_node_slot_if_active, subtree_culled_by_viewport,
+    try_replay_cached_subtree,
 };
 use crate::view_tree::style_bridge::stacking_env::StackEnv;
 use crate::view_tree::{NodeId, ViewTreeInner};
@@ -301,21 +301,23 @@ mod tests {
         assert!(tree.set_focus_to_node(inp));
         drop(tree.build_paint_scene_with_damage_into(400, 200, &mut scene));
         let key = sibling_env_key(&tree);
-        assert!(tree
-            .inner
-            .borrow()
-            .dirty
-            .try_get_cached_subtree(card, &key)
-            .is_some());
+        assert!(
+            tree.inner
+                .borrow()
+                .dirty
+                .try_get_cached_subtree(card, &key)
+                .is_some()
+        );
         tree.reset_perf_scene_stats();
         let _ = tree.set_caret_visible(false);
         drop(tree.build_paint_scene_with_damage_into(400, 200, &mut scene));
-        assert!(tree
-            .inner
-            .borrow()
-            .dirty
-            .try_get_cached_subtree(card, &key)
-            .is_some());
+        assert!(
+            tree.inner
+                .borrow()
+                .dirty
+                .try_get_cached_subtree(card, &key)
+                .is_some()
+        );
         assert!(tree.perf_scene_stats().slot_fast_patches >= 1);
     }
 

@@ -263,20 +263,24 @@ fn stops_max_span(stops: GradientStopsRef, repeating: bool) -> f32 {
 }
 
 pub(crate) fn box_gradient_lut(spec: &BoxInstanceSpec) -> Option<(GradientStopsRef, f32)> {
-    if spec.background_gradient.is_none() && spec.radial_gradient.is_none()
+    if spec.background_gradient.is_none()
+        && spec.radial_gradient.is_none()
         && let Some(cg) = spec.conic_gradient
-            && !cg.stops.is_empty() {
-                return Some((cg.stops, stops_max_span(cg.stops, cg.repeating)));
-            }
+        && !cg.stops.is_empty()
+    {
+        return Some((cg.stops, stops_max_span(cg.stops, cg.repeating)));
+    }
     if spec.background_gradient.is_none()
         && let Some(rg) = spec.radial_gradient
-            && !rg.extra_stops.is_empty() {
-                return Some((rg.extra_stops, stops_max_span(rg.extra_stops, rg.repeating)));
-            }
+        && !rg.extra_stops.is_empty()
+    {
+        return Some((rg.extra_stops, stops_max_span(rg.extra_stops, rg.repeating)));
+    }
     if let Some(lg) = spec.background_gradient
-        && !lg.extra_stops.is_empty() {
-            return Some((lg.extra_stops, stops_max_span(lg.extra_stops, lg.repeating)));
-        }
+        && !lg.extra_stops.is_empty()
+    {
+        return Some((lg.extra_stops, stops_max_span(lg.extra_stops, lg.repeating)));
+    }
     None
 }
 
@@ -427,14 +431,17 @@ impl SdfQuadInstance {
             return None;
         }
         let c = prepare_box_common(spec, sf, (0.0, 0.0), (2.0, 2.0))?;
-        if spec.background_gradient.is_none() && spec.radial_gradient.is_none()
-            && let Some(cg) = spec.conic_gradient {
-                return Some(build_conic_box(spec, cg, &c, sf.surface_scale));
-            }
         if spec.background_gradient.is_none()
-            && let Some(rg) = spec.radial_gradient {
-                return Some(build_radial_box(spec, rg, &c, sf.surface_scale));
-            }
+            && spec.radial_gradient.is_none()
+            && let Some(cg) = spec.conic_gradient
+        {
+            return Some(build_conic_box(spec, cg, &c, sf.surface_scale));
+        }
+        if spec.background_gradient.is_none()
+            && let Some(rg) = spec.radial_gradient
+        {
+            return Some(build_radial_box(spec, rg, &c, sf.surface_scale));
+        }
         let (has_grad, rep_flag, grad_s, grad_e, angle_rad, mid_col, stop_uv) =
             encode_linear_gradient(spec.background_gradient);
         Some(Self {

@@ -11,7 +11,7 @@ pub(crate) use property_syntax::validate_registered_syntax;
 use std::collections::HashMap;
 use std::rc::Rc;
 pub(crate) use var_eval::contains_var_ascii;
-use var_eval::{eval_custom_prop_entry, expand_var_string, premark_cyclic_custom_props, VarMemo};
+use var_eval::{VarMemo, eval_custom_prop_entry, expand_var_string, premark_cyclic_custom_props};
 
 const MAX_CUSTOM_PROP_DEPTH: u8 = 16;
 
@@ -315,9 +315,10 @@ fn validate_local_custom_prop(
         return evaluated;
     };
     if let Some(ref s) = evaluated
-        && validate_registered_syntax(&def.syntax, s) {
-            return Some(canonicalize_registered_value(&def.syntax, s));
-        }
+        && validate_registered_syntax(&def.syntax, s)
+    {
+        return Some(canonicalize_registered_value(&def.syntax, s));
+    }
     let init_canon = def
         .initial_value
         .as_deref()
@@ -384,13 +385,15 @@ fn inherit_from_parent(
         }
     }
     for (name, def) in registry {
-        if (!def.inherits || parent.is_none()) && !out.contains_key(name)
-            && let Some(ref init) = def.initial_value {
-                out.insert(
-                    name.clone(),
-                    Some(canonicalize_registered_value(&def.syntax, init)),
-                );
-            }
+        if (!def.inherits || parent.is_none())
+            && !out.contains_key(name)
+            && let Some(ref init) = def.initial_value
+        {
+            out.insert(
+                name.clone(),
+                Some(canonicalize_registered_value(&def.syntax, init)),
+            );
+        }
     }
     out
 }

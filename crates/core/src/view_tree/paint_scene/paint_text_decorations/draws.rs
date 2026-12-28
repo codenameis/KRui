@@ -1,8 +1,8 @@
 //! Text selection drag resolution and shaped glyph/IME primitive emission.
 
 use super::{
-    emit_ime_underlines, emit_text_selection_and_clause_boxes, ImeUnderlineSpec,
-    TextSelectionDrawSpec,
+    ImeUnderlineSpec, TextSelectionDrawSpec, emit_ime_underlines,
+    emit_text_selection_and_clause_boxes,
 };
 use crate::view_tree::content_box::{
     compute_text_origin_x_offset, content_box_rect, single_line_input_align_dx,
@@ -137,21 +137,20 @@ pub(in crate::view_tree::paint_scene) fn emit_shaped_glyph_and_ime_primitives(
         glyphs,
         glyph_source: cached.glyph_source.clone(),
     });
-    if !is_secret
-        && let Some(preedit_range) = preedit_range {
-            emit_ime_underlines(
-                scene,
-                shaped,
-                ImeUnderlineSpec {
-                    origin_x,
-                    origin_y,
-                    preedit_range,
-                    clause_range,
-                    scale_factor: scene.scale_factor,
-                    ctx,
-                },
-            );
-        }
+    if !is_secret && let Some(preedit_range) = preedit_range {
+        emit_ime_underlines(
+            scene,
+            shaped,
+            ImeUnderlineSpec {
+                origin_x,
+                origin_y,
+                preedit_range,
+                clause_range,
+                scale_factor: scene.scale_factor,
+                ctx,
+            },
+        );
+    }
     cursor_x
 }
 

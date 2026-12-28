@@ -1,10 +1,10 @@
 #![forbid(unsafe_code)]
 
 use krui_charts::{
-    build_chart3d_gpu_mesh, pack_chart3d_uniforms, rebuild_chart3d_data_into, Bar3dData, Camera3d,
-    Chart3dController, Chart3dDataset, Chart3dKind, Chart3dMeshScratch, Chart3dPassKind,
-    Chart3dSpec, Chart3dThemeTone, ChartTheme, ColorMap3d, Scatter3dData, Surface3dData,
-    VisibilityMode, CHART_3D_UNIFORM_BYTES, CHART_3D_VERTEX_STRIDE,
+    Bar3dData, CHART_3D_UNIFORM_BYTES, CHART_3D_VERTEX_STRIDE, Camera3d, Chart3dController,
+    Chart3dDataset, Chart3dKind, Chart3dMeshScratch, Chart3dPassKind, Chart3dSpec,
+    Chart3dThemeTone, ChartTheme, ColorMap3d, Scatter3dData, Surface3dData, VisibilityMode,
+    build_chart3d_gpu_mesh, pack_chart3d_uniforms, rebuild_chart3d_data_into,
 };
 use krui_signals::{Effect, ReactiveSession, Signal};
 use krui_ui_types::{CanvasCommand, PointerButton, PointerEvent, Size};
@@ -145,11 +145,12 @@ fn gpu_mesh_builder_generates_valid_indexed_geometry_for_all_3d_modes() {
             Chart3dPassKind::Scene,
         );
         assert_eq!(u.len(), CHART_3D_UNIFORM_BYTES as usize);
-        assert!(u
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .all(|&c| f32::from_le_bytes(c).is_finite()));
+        assert!(
+            u.as_chunks::<4>()
+                .0
+                .iter()
+                .all(|&c| f32::from_le_bytes(c).is_finite())
+        );
     }
 }
 

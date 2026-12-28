@@ -1,12 +1,12 @@
 use super::{
-    build_node_editing_state, clamp_to_char_boundary_floor, compute_surrounding_delete_char_range,
-    next_grapheme_char_idx, prev_grapheme_char_idx, resolve_host_input_node_id, EditingState,
-    EditorActionKind, ImeEvent, InputKind, TextInputHost,
+    EditingState, EditorActionKind, ImeEvent, InputKind, TextInputHost, build_node_editing_state,
+    clamp_to_char_boundary_floor, compute_surrounding_delete_char_range, next_grapheme_char_idx,
+    prev_grapheme_char_idx, resolve_host_input_node_id,
 };
+use crate::view_tree::ViewTree;
 use crate::view_tree::grapheme::{
     byte_to_char_idx, char_to_byte_idx, push_undo_snapshot, snap_char_to_grapheme_boundary,
 };
-use crate::view_tree::ViewTree;
 use krui_a11y::SemanticRole;
 use krui_signals::batch;
 use std::ops::Range;

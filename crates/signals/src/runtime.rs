@@ -13,10 +13,10 @@ pub use self::api::{
     debug_stats, is_scope_paused, reset_reactive_runtime, total_subscriber_executions,
 };
 pub(crate) use self::propagation::{
-    ensure_signal_up_to_date, flush_pending_subscribers, BatchDepthGuard,
+    BatchDepthGuard, ensure_signal_up_to_date, flush_pending_subscribers,
 };
-pub use self::scope::{batch, current_scope_id, is_scope_alive, untracked, Scope};
-pub(crate) use self::session_hub::{drain_deferred_drops, RUNTIME};
+pub use self::scope::{Scope, batch, current_scope_id, is_scope_alive, untracked};
+pub(crate) use self::session_hub::{RUNTIME, drain_deferred_drops};
 pub(crate) use self::state::ReactiveRuntime;
 pub use crate::arena::{
     CallbackId, ComputedId, EffectId, RuntimeId, RuntimeStats, ScopeId, SignalId, SubscriberId,

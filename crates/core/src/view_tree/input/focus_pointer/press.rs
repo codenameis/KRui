@@ -1,9 +1,9 @@
 //! Pointer release, click activation, drag dispatch, and programmatic focus assignment.
 
-use super::{notify_pressed_pair, take_pointer_up_callback, PointerCallback};
-use crate::view_tree::controls::{apply_slider_pointer_at, ControlActivationCallbacks};
+use super::{PointerCallback, notify_pressed_pair, take_pointer_up_callback};
+use crate::view_tree::controls::{ControlActivationCallbacks, apply_slider_pointer_at};
 use crate::view_tree::events::activate_control_on_pointer_release;
-use crate::view_tree::focus_transition::{transition_focus, FocusTransitionCallbacks};
+use crate::view_tree::focus_transition::{FocusTransitionCallbacks, transition_focus};
 use crate::view_tree::form_submit::invoke_post_activation_actions;
 use crate::view_tree::hit_test::{
     hit_test_hover_node, hit_test_interactive_node, node_contains_screen_point,
@@ -17,7 +17,7 @@ use crate::view_tree::style_bridge::semantic_visibility::{
 };
 use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_rect;
 use crate::view_tree::text_selection_granularity::{
-    apply_text_selection_drag, SelectionGranularity,
+    SelectionGranularity, apply_text_selection_drag,
 };
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
@@ -47,9 +47,10 @@ fn resolve_pointer_up_inner(
     notify_pressed_pair(inner, pressed, None);
     if let Some(nid) = inner.interaction.take_selecting_node()
         && let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid)
-            && ed.selection_anchor_char_idx == Some(ed.cursor_char_idx) {
-                ed.selection_anchor_char_idx = None;
-            }
+        && ed.selection_anchor_char_idx == Some(ed.cursor_char_idx)
+    {
+        ed.selection_anchor_char_idx = None;
+    }
     inner
         .interaction
         .set_selection_granularity(SelectionGranularity::Char);
@@ -202,9 +203,10 @@ impl ViewTree {
             .set_selection_granularity(SelectionGranularity::Char);
         if let Some(nid) = inner.interaction.take_selecting_node()
             && let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid)
-                && ed.selection_anchor_char_idx == Some(ed.cursor_char_idx) {
-                    ed.selection_anchor_char_idx = None;
-                }
+            && ed.selection_anchor_char_idx == Some(ed.cursor_char_idx)
+        {
+            ed.selection_anchor_char_idx = None;
+        }
     }
 }
 

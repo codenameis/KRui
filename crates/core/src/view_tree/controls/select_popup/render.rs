@@ -1,9 +1,9 @@
 use super::geometry::{
-    compute_select_popup_geometry, resolve_current_select_index, SelectPopupGeometry,
-    SelectPopupScrollbar, SelectPopupState, SELECT_POPUP_PADDING_PX, SELECT_POPUP_ROW_HEIGHT_PX,
+    SELECT_POPUP_PADDING_PX, SELECT_POPUP_ROW_HEIGHT_PX, SelectPopupGeometry, SelectPopupScrollbar,
+    SelectPopupState, compute_select_popup_geometry, resolve_current_select_index,
 };
-use crate::view_tree::clip_shape::ClipState;
 use crate::view_tree::ViewTreeInner;
+use crate::view_tree::clip_shape::ClipState;
 use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::LayoutRect;
 use krui_style::{

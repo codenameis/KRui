@@ -110,18 +110,19 @@ pub(in crate::view_tree) fn sync_ime_scroll_padding(
     let mut callbacks = Vec::new();
     if prev_target != new_target {
         if let Some(old_id) = prev_target
-            && inner.node(old_id).is_some() {
-                let natural_max = compute_max_scroll_y(inner, old_id);
-                let sc = inner.ensure_scroll(old_id);
-                sc.cached_max_scroll_y = natural_max;
-                if sc.scroll_y > natural_max {
-                    sc.scroll_y = natural_max;
-                    inner.mark_dirty();
-                    if let Some(cb) = inner.listeners(old_id).and_then(|l| l.on_scroll.clone()) {
-                        callbacks.push(cb);
-                    }
+            && inner.node(old_id).is_some()
+        {
+            let natural_max = compute_max_scroll_y(inner, old_id);
+            let sc = inner.ensure_scroll(old_id);
+            sc.cached_max_scroll_y = natural_max;
+            if sc.scroll_y > natural_max {
+                sc.scroll_y = natural_max;
+                inner.mark_dirty();
+                if let Some(cb) = inner.listeners(old_id).and_then(|l| l.on_scroll.clone()) {
+                    callbacks.push(cb);
                 }
             }
+        }
         inner.style.set_ime_padded_scroll_node(new_target);
     }
     if let Some(cur_id) = new_target {

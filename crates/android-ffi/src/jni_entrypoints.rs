@@ -4,22 +4,18 @@ use crate::owner::{
     create_registered_session, create_registered_widget_host, destroy_registered_session,
     destroy_registered_widget_host, with_registered_session, with_registered_widget_host,
 };
-use jni::objects::{JClass, JIntArray, JString};
-use jni::sys::{jboolean, jfloat, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
+use jni::objects::{JClass, JIntArray, JString};
+use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jfloat, jint, jlong};
 use std::cell::RefCell;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 thread_local! {
     static JNI_INT_SCRATCH: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
 }
 
 const fn to_jbool(value: bool) -> jboolean {
-    if value {
-        JNI_TRUE
-    } else {
-        JNI_FALSE
-    }
+    if value { JNI_TRUE } else { JNI_FALSE }
 }
 
 /// Guards an `extern "system"` JNI boundary so a Rust panic never unwinds into the JVM (preventing UB).

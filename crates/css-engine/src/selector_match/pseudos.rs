@@ -5,7 +5,7 @@ use super::dom_ops::{
     prev_element_sibling, resolved_dir_is_rtl, visit_children, visit_descendants,
     visit_following_siblings,
 };
-use super::{matches_compound, matches_selector_list_cached, MatchCache};
+use super::{MatchCache, matches_compound, matches_selector_list_cached};
 use crate::atoms::{AtomId, AtomPool};
 use crate::dom::{DomArena, DomSlot};
 use crate::selector_parse::{
@@ -196,9 +196,10 @@ fn matches_nth_child(
         return matches_an_plus_b(a, b, mc.nth_child_index(dom, parent, node_idx, from_end));
     }
     if let Some(filter) = of
-        && !matches_selector_list_cached(dom, atoms, node_idx, filter, cache) {
-            return false;
-        }
+        && !matches_selector_list_cached(dom, atoms, node_idx, filter, cache)
+    {
+        return false;
+    }
     let mut count = 1_i32;
     let mut cur = if from_end {
         next_element_sibling(dom, node_idx)

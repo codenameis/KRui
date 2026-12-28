@@ -1,12 +1,12 @@
 //! Single-glyph Swash rasterization, deferred descriptor creation, and glyph bitmap decoding.
 
-use crate::fallback::{build_cosmic_notdef_glyph, NotdefGlyphGeom, NotdefGlyphMeta};
+use crate::fallback::{NotdefGlyphGeom, NotdefGlyphMeta, build_cosmic_notdef_glyph};
 use crate::font_stacks::FontContext;
 use crate::font_var_raster::{
-    compute_glyph_atlas_cache_key, decode_swash_image, rasterize_variable_glyph,
-    resolve_active_fvar_settings, DecodedGlyphBitmap,
+    DecodedGlyphBitmap, compute_glyph_atlas_cache_key, decode_swash_image,
+    rasterize_variable_glyph, resolve_active_fvar_settings,
 };
-use crate::{empty_alpha_mask, record_notdef_glyph_warning, DeferredGlyphDesc, RasterizedGlyph};
+use crate::{DeferredGlyphDesc, RasterizedGlyph, empty_alpha_mask, record_notdef_glyph_warning};
 use krui_style::{Color, FontFamilyStack, FontVariationList};
 use std::sync::Arc;
 

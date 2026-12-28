@@ -1,7 +1,7 @@
 //! Wrapped slice alignment, glyph remapping, cached ellipsis placement, and line emission.
 
 use super::{CachedShapedParagraph, VisualSlice};
-use crate::font_metrics::{compute_w3c_line_box, CachedFaceMeta, LineEdgeRole};
+use crate::font_metrics::{CachedFaceMeta, LineEdgeRole, compute_w3c_line_box};
 use crate::line_layout::LineLayoutConfig;
 use crate::{RasterizedGlyph, TextLineMetrics};
 use krui_style::{TextAlign, TextDirection, TextStyle};

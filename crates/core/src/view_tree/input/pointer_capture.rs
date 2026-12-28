@@ -6,9 +6,9 @@ pub(crate) use self::focus_tab::{run_pointer_down, set_hovered_node_and_notify};
 use crate::view_tree::focus_pointer::PointerCallback;
 use crate::view_tree::hit_test::node_contains_screen_point;
 use crate::view_tree::key_routing::Mods;
-use crate::view_tree::node::{is_node_text_selectable, FocusOrigin, NodeId};
+use crate::view_tree::node::{FocusOrigin, NodeId, is_node_text_selectable};
 use crate::view_tree::pointer_events::{
-    build_pointer_event_for_node, PointerButton, PointerEventMeta,
+    PointerButton, PointerEventMeta, build_pointer_event_for_node,
 };
 use crate::view_tree::{A11yId, ViewTreeInner};
 use krui_a11y::SemanticRole;
@@ -105,10 +105,11 @@ impl ViewTreeInner {
 
     pub(crate) fn clear_selection_on_node(&mut self, id: NodeId) -> bool {
         if let Some(ed) = self.dom.sparse_mut().text_edits.get_mut(&id)
-            && ed.selection_anchor_char_idx.take().is_some() {
-                self.mark_node_paint_only_dirty(id);
-                return true;
-            }
+            && ed.selection_anchor_char_idx.take().is_some()
+        {
+            self.mark_node_paint_only_dirty(id);
+            return true;
+        }
         false
     }
 
@@ -217,10 +218,12 @@ impl ViewTreeInner {
                 self.interaction.set_selection_owner(Some(target));
             }
             self.mark_dirty();
-        } else if !selectable && new_focus.is_none()
-            && let Some(prev) = self.interaction.take_selection_owner() {
-                self.clear_selection_on_node(prev);
-            }
+        } else if !selectable
+            && new_focus.is_none()
+            && let Some(prev) = self.interaction.take_selection_owner()
+        {
+            self.clear_selection_on_node(prev);
+        }
     }
 
     pub(crate) fn resolve_tab_target_from_anchor(&self, shift: bool) -> Option<NodeId> {
@@ -256,11 +259,7 @@ impl ViewTreeInner {
         }
         if !scan.seen_anchor {
             return if topmost_modal.is_some() {
-                if shift {
-                    scan.last
-                } else {
-                    scan.first
-                }
+                if shift { scan.last } else { scan.first }
             } else {
                 None
             };
@@ -366,20 +365,26 @@ mod tests {
         drop(tree.build_paint_scene_with_damage_into(300, 120, &mut scene));
         let inner = tree.inner.borrow();
         assert_eq!(inner.interaction.hovered_node(), Some(right));
-        assert!(inner
-            .node(root)
-            .unwrap()
-            .last_stylo_state
-            .intersects(krui_css_engine::DomElementState::HOVER));
-        assert!(inner
-            .node(right)
-            .unwrap()
-            .last_stylo_state
-            .intersects(krui_css_engine::DomElementState::HOVER));
-        assert!(!inner
-            .node(left)
-            .unwrap()
-            .last_stylo_state
-            .intersects(krui_css_engine::DomElementState::HOVER));
+        assert!(
+            inner
+                .node(root)
+                .unwrap()
+                .last_stylo_state
+                .intersects(krui_css_engine::DomElementState::HOVER)
+        );
+        assert!(
+            inner
+                .node(right)
+                .unwrap()
+                .last_stylo_state
+                .intersects(krui_css_engine::DomElementState::HOVER)
+        );
+        assert!(
+            !inner
+                .node(left)
+                .unwrap()
+                .last_stylo_state
+                .intersects(krui_css_engine::DomElementState::HOVER)
+        );
     }
 }

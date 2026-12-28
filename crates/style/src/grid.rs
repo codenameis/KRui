@@ -1,6 +1,6 @@
 //! CSS Grid track sizing and placement (`GridTrack`, `GridTrackList`, `GridLinePair`) for `LayoutStyle`.
 
-use crate::calc_len::{f32_canonical_bits, f32_eq_canonical, BoundedSliceInterner};
+use crate::calc_len::{BoundedSliceInterner, f32_canonical_bits, f32_eq_canonical};
 use std::hash::{Hash, Hasher};
 use std::sync::{OnceLock, RwLock};
 
@@ -136,11 +136,7 @@ pub enum GridTrack {
 }
 
 fn norm_f32(v: f32) -> f32 {
-    if v == 0.0 {
-        0.0
-    } else {
-        v
-    }
+    if v == 0.0 { 0.0 } else { v }
 }
 
 fn canonicalize_track(track: GridTrack) -> GridTrack {

@@ -102,17 +102,18 @@ impl ClipMaskCache {
         let y1 = (((rect.y + rect.height) * scale).ceil() as i32)
             .saturating_add(2)
             .clamp(0, h as i32) as u32;
-        if cw > 0.0 && ch > 0.0
+        if cw > 0.0
+            && ch > 0.0
             && let Some(path) =
                 build_skia_round_rect_4(rect.x * scale, rect.y * scale, cw, ch, radii_phys)
-            {
-                mask.fill_path(
-                    &path,
-                    tiny_skia::FillRule::Winding,
-                    true,
-                    tiny_skia::Transform::identity(),
-                );
-            }
+        {
+            mask.fill_path(
+                &path,
+                tiny_skia::FillRule::Winding,
+                true,
+                tiny_skia::Transform::identity(),
+            );
+        }
         self.entries.push(CachedClipMask {
             key,
             mask,
@@ -208,22 +209,26 @@ mod tests {
             width: 10.0,
             height: 10.0,
         };
-        assert!(cache
-            .get_or_build_4((64, 64), Some(bad), 0.0, [0.0; 4], 1.0)
-            .is_none());
-        assert!(cache
-            .get_or_build_4(
-                (64, 64),
-                Some(LayoutRect {
-                    x: 0.0,
-                    y: 0.0,
-                    width: 10.0,
-                    height: 10.0
-                }),
-                f32::INFINITY,
-                [0.0; 4],
-                1.0
-            )
-            .is_none());
+        assert!(
+            cache
+                .get_or_build_4((64, 64), Some(bad), 0.0, [0.0; 4], 1.0)
+                .is_none()
+        );
+        assert!(
+            cache
+                .get_or_build_4(
+                    (64, 64),
+                    Some(LayoutRect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 10.0,
+                        height: 10.0
+                    }),
+                    f32::INFINITY,
+                    [0.0; 4],
+                    1.0
+                )
+                .is_none()
+        );
     }
 }

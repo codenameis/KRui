@@ -1,6 +1,6 @@
-use super::damage::{classify_damage, compute_style_key_hashed, EMPTY_RULES_INLINE_HASH};
-use super::sharing::StyleSharingCache;
 use super::RestyleStore;
+use super::damage::{EMPTY_RULES_INLINE_HASH, classify_damage, compute_style_key_hashed};
+use super::sharing::StyleSharingCache;
 use crate::atoms::AtomPool;
 use crate::computed_style::{ComputedInherited, ComputedNodeStyle};
 use crate::dom::{DomArena, DomSlot};
@@ -131,9 +131,10 @@ impl RestyleStore {
             classify_damage(old_style.as_deref(), &new_style, &empty_p, &empty_p, false)
         };
         if dmg != StyleDamage::None
-            && let Some(cid) = ctx.dom.node_id_at(node_idx) {
-                ctx.report.nodes.insert(cid, dmg);
-            }
+            && let Some(cid) = ctx.dom.node_id_at(node_idx)
+        {
+            ctx.report.nodes.insert(cid, dmg);
+        }
         self.node_keys[idx] = compute_style_key_hashed(
             ctx.rules.epoch,
             EMPTY_RULES_INLINE_HASH,

@@ -70,16 +70,18 @@ pub(crate) fn deferred_font_path_matches_family(path: &std::path::Path, family_n
     if fam_alnum.len() >= 3 && stem_alnum.starts_with(&fam_alnum) {
         return true;
     }
-    if !fam_alnum.starts_with("microsoft") && !fam_alnum.starts_with("noto")
-        && let Some(first_word) = trimmed.split_whitespace().next() {
-            let word_alnum = normalized_alnum_lower(first_word);
-            if word_alnum.len() >= 4
-                && !matches!(word_alnum.as_str(), "sans" | "serif" | "mono" | "font")
-                && stem_alnum.starts_with(&word_alnum)
-            {
-                return true;
-            }
+    if !fam_alnum.starts_with("microsoft")
+        && !fam_alnum.starts_with("noto")
+        && let Some(first_word) = trimmed.split_whitespace().next()
+    {
+        let word_alnum = normalized_alnum_lower(first_word);
+        if word_alnum.len() >= 4
+            && !matches!(word_alnum.as_str(), "sans" | "serif" | "mono" | "font")
+            && stem_alnum.starts_with(&word_alnum)
+        {
+            return true;
         }
+    }
     false
 }
 

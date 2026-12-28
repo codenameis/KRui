@@ -1,7 +1,7 @@
 //! Bounded LRU mesh cache for `DrawPrimitive::CanvasBatch` so static `<canvas>` / `<svg>`
 //! vector paths avoid CPU `lyon` re-tessellation on subsequent frames and stay ABA-safe via `Weak`.
 
-use crate::tessellate::{tessellate_canvas_commands_standalone, GpuVertex, StandaloneCanvasSpec};
+use crate::tessellate::{GpuVertex, StandaloneCanvasSpec, tessellate_canvas_commands_standalone};
 use crate::tiny_skia_backend::tiny_skia_canvas::rasterize_canvas_batch_to_decoded;
 use krui_scene::GpuResourceLimits;
 use krui_style::Affine2;

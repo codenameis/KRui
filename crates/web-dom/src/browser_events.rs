@@ -7,15 +7,15 @@ mod pointer;
 
 use crate::backend::{DomEventCallback, DomEventKind, ListenerId};
 pub(crate) use dom_listener::RegisteredListener;
-use dom_listener::{mods_from_mouse, read_local_xy, wheel_delta_scale, ListenerClosure};
-use krui_ui_types::{scope_prevent_default_key, scope_prevent_default_wheel, WheelEvent};
+use dom_listener::{ListenerClosure, mods_from_mouse, read_local_xy, wheel_delta_scale};
+use krui_ui_types::{WheelEvent, scope_prevent_default_key, scope_prevent_default_wheel};
 use pointer::attach_pointer;
-pub(crate) use pointer::{TapState, INITIAL_TAP_STATE};
+pub(crate) use pointer::{INITIAL_TAP_STATE, TapState};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 
 fn read_element_text_value(node: &web_sys::Node) -> String {
     if let Some(el) = node.dyn_ref::<web_sys::HtmlInputElement>() {
@@ -104,9 +104,10 @@ fn attach_ime_input(
             return;
         }
         if let Some(ie) = ev.dyn_ref::<web_sys::InputEvent>()
-            && ie.is_composing() {
-                return;
-            }
+            && ie.is_composing()
+        {
+            return;
+        }
         cb_input(read_element_text_value(&node_ref));
     }) as Box<dyn FnMut(web_sys::Event)>);
 

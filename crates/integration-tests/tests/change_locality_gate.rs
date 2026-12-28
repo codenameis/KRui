@@ -442,12 +442,13 @@ fn external_engine_libraries_have_single_owner_crates() {
             let used = prod_external_lib_uses(&src);
             for lib in used {
                 if let Some(allowed) = owners.get(lib.as_str())
-                    && !allowed.contains(&pkg.as_str()) {
-                        violations.push(format!(
-                            "R3 violation: `{pkg}` ({}) uses `{lib}` (allowed owners: {allowed:?})",
-                            rel_slash(&root, &path)
-                        ));
-                    }
+                    && !allowed.contains(&pkg.as_str())
+                {
+                    violations.push(format!(
+                        "R3 violation: `{pkg}` ({}) uses `{lib}` (allowed owners: {allowed:?})",
+                        rel_slash(&root, &path)
+                    ));
+                }
             }
         }
     }

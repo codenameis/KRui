@@ -7,13 +7,13 @@ mod sha256;
 mod ssrf;
 
 use cache::{
+    CACHE_HEADER_FIXED_BYTES, MAX_DISK_CACHE_BYTES, MAX_DISK_CACHE_ENTRIES, MemoryCache,
     cache_file_path, decode_verified_cache_entry, default_private_cache_dir,
     encode_verified_cache_entry, open_verified_cache_file, prune_disk_cache_dir,
-    write_cache_file_atomic, MemoryCache, CACHE_HEADER_FIXED_BYTES, MAX_DISK_CACHE_BYTES,
-    MAX_DISK_CACHE_ENTRIES,
+    write_cache_file_atomic,
 };
-use krui_ui_types::{is_remote_url, AssetLoader, MAX_SVG_ASSET_BYTES};
-use ssrf::{resolve_redirect_url, validate_http_target_syntax, PublicIpResolver};
+use krui_ui_types::{AssetLoader, MAX_SVG_ASSET_BYTES, is_remote_url};
+use ssrf::{PublicIpResolver, resolve_redirect_url, validate_http_target_syntax};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
@@ -208,7 +208,7 @@ impl AssetLoader for HttpAssetLoader {
 #[cfg(test)]
 mod tests {
     use super::cache::{
-        hex_nibble, next_tmp_seq, MAX_MEMORY_CACHE_BYTES, MAX_MEMORY_CACHE_ENTRIES,
+        MAX_MEMORY_CACHE_BYTES, MAX_MEMORY_CACHE_ENTRIES, hex_nibble, next_tmp_seq,
     };
     use super::sha256::sha256_bytes;
     use super::*;
@@ -340,12 +340,16 @@ mod tests {
             .entries
             .len();
         assert_eq!(len, MAX_MEMORY_CACHE_ENTRIES);
-        assert!(loader
-            .cached_bytes("https://example.test/icon_0.svg")
-            .is_none());
-        assert!(loader
-            .cached_bytes("https://example.test/icon_7.svg")
-            .is_none());
+        assert!(
+            loader
+                .cached_bytes("https://example.test/icon_0.svg")
+                .is_none()
+        );
+        assert!(
+            loader
+                .cached_bytes("https://example.test/icon_7.svg")
+                .is_none()
+        );
         assert_eq!(
             loader.cached_bytes("https://example.test/icon_8.svg"),
             Some(vec![8])

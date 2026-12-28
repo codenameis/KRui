@@ -1,6 +1,6 @@
 //! Local filesystem and composite [`AssetLoader`] implementations for non-`wasm32` hosts.
 
-use krui_ui_types::{is_data_uri, is_remote_url, AssetLoader};
+use krui_ui_types::{AssetLoader, is_data_uri, is_remote_url};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};

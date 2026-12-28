@@ -5,10 +5,10 @@ mod spaces;
 
 use cssparser::{Parser, Token};
 use krui_style::{Color, ColorScheme};
+pub(crate) use spaces::{HueMethod, MixSpace, MixWeights, mix_colors};
 use spaces::{
     float_rgba_to_color, hsl_to_srgb, lab_to_srgb, oklab_to_srgb, parse_extra_named_color,
 };
-pub(crate) use spaces::{mix_colors, HueMethod, MixSpace, MixWeights};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ColorCtx {

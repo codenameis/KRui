@@ -2,9 +2,9 @@
 
 use crate::app_icon::AppIcon;
 use crate::frame_pacing::{
-    absorb_deferred_redraw, apply_window_cursor, touch_phase_from_winit, ResizeCoalescer,
+    ResizeCoalescer, absorb_deferred_redraw, apply_window_cursor, touch_phase_from_winit,
 };
-use crate::ime_adapter::{sync_window_ime_cursor_area_cached, WinitImeStateCache};
+use crate::ime_adapter::{WinitImeStateCache, sync_window_ime_cursor_area_cached};
 use crate::session::EngineSession;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
 use krui_host_api::{
@@ -326,11 +326,7 @@ impl ManagedWindow {
 }
 
 const fn height_or_one(h: u32) -> u32 {
-    if h == 0 {
-        1
-    } else {
-        h
-    }
+    if h == 0 { 1 } else { h }
 }
 
 /// Multi-window desktop application host sharing one `Arc<GpuContext>` across isolated `EngineSession`s.

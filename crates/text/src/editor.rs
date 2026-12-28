@@ -1,6 +1,7 @@
 //! Grapheme-aware single-line and multiline [`TextEditBuffer`] with preferred-X vertical
 //! cursor navigation, selection expansion, bounded Undo/Redo, and clipboard helpers.
 
+use crate::ShapedTextLayout;
 use crate::grapheme_nav::{
     char_to_byte_idx, closest_grapheme_on_line, line_end_char_idx, line_start_char_idx,
     next_word_char_idx, normalize_editor_text, prev_word_char_idx,
@@ -9,10 +10,9 @@ pub use crate::grapheme_nav::{
     next_grapheme_char_idx, prev_grapheme_char_idx, snap_char_to_grapheme_boundary,
 };
 pub use crate::ime_geometry::{
-    compute_ime_visuals, ImeUnderlineSegment, ImeVisualGeometry, DEFAULT_CANDIDATE_CARET_WIDTH_PX,
-    MIN_IME_SEGMENT_WIDTH_PX,
+    DEFAULT_CANDIDATE_CARET_WIDTH_PX, ImeUnderlineSegment, ImeVisualGeometry,
+    MIN_IME_SEGMENT_WIDTH_PX, compute_ime_visuals,
 };
-use crate::ShapedTextLayout;
 use std::collections::VecDeque;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -172,12 +172,11 @@ impl TextEditBuffer {
     /// Moves the cursor left by one extended grapheme cluster (or collapses to selection start).
     pub fn move_left(&mut self, extend_selection: bool) -> bool {
         self.preferred_x = None;
-        if !extend_selection
-            && let Some(range) = self.selection_range() {
-                self.selection_anchor = None;
-                self.cursor = range.start;
-                return true;
-            }
+        if !extend_selection && let Some(range) = self.selection_range() {
+            self.selection_anchor = None;
+            self.cursor = range.start;
+            return true;
+        }
         let target = prev_grapheme_char_idx(&self.text, self.cursor);
         self.apply_cursor_move(target, extend_selection)
     }
@@ -185,12 +184,11 @@ impl TextEditBuffer {
     /// Moves the cursor right by one extended grapheme cluster (or collapses to selection end).
     pub fn move_right(&mut self, extend_selection: bool) -> bool {
         self.preferred_x = None;
-        if !extend_selection
-            && let Some(range) = self.selection_range() {
-                self.selection_anchor = None;
-                self.cursor = range.end;
-                return true;
-            }
+        if !extend_selection && let Some(range) = self.selection_range() {
+            self.selection_anchor = None;
+            self.cursor = range.end;
+            return true;
+        }
         let target = next_grapheme_char_idx(&self.text, self.cursor);
         self.apply_cursor_move(target, extend_selection)
     }

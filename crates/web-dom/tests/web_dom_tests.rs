@@ -78,11 +78,13 @@ fn retained_ops_dedup_stylesheets_place_anchor_nodes_and_cleanup_subtrees() {
 
     tree.remove_node_attr(item_a, "data-state");
     with_mock(&tree, |mock| {
-        assert!(!mock
-            .node(item_a)
-            .expect("item_a node")
-            .attrs
-            .contains_key("data-state"));
+        assert!(
+            !mock
+                .node(item_a)
+                .expect("item_a node")
+                .attrs
+                .contains_key("data-state")
+        );
     });
 
     tree.set_on_click(item_a, || {});

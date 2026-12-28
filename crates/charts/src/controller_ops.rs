@@ -1,7 +1,7 @@
 //! Render pass execution and interactive pointer/wheel handler builders for [`super::ChartController`].
 
 use crate::data::ChartDataset;
-use crate::pane::{compute_chart_layout_for_viewport, ChartSpec, ComputedChartLayout};
+use crate::pane::{ChartSpec, ComputedChartLayout, compute_chart_layout_for_viewport};
 use crate::render_axes::{render_axes_and_zones, render_foreground_annotations};
 use crate::render_bars_candles::render_bars_candles_heatmaps;
 use crate::render_cartesian::render_cartesian_lines_and_bands;

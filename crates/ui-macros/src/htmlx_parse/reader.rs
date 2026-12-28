@@ -1,6 +1,6 @@
 //! Character-level `.htmlx` tokenizer and recursive-descent raw element reader.
 
-use super::rules::{is_void_tag, RawAttr};
+use super::rules::{RawAttr, is_void_tag};
 use proc_macro2::Span;
 
 pub(super) enum RawNode {

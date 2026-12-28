@@ -4,9 +4,9 @@
 use krui_core::{ElementRoleFlags, ViewTree};
 use std::fs;
 use std::path::{Path, PathBuf};
+use syn::Item;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
-use syn::Item;
 
 struct UnsafeAstCounter {
     count: usize,
@@ -217,20 +217,22 @@ impl ExportAttrAstCounter {
             if let syn::Meta::List(ml) = meta
                 && let Ok(args) = ml.parse_args_with(
                     syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
-                ) {
-                    for inner in &args {
-                        self.count_meta(inner);
-                    }
+                )
+            {
+                for inner in &args {
+                    self.count_meta(inner);
                 }
+            }
         } else if p.is_ident("cfg_attr")
             && let syn::Meta::List(ml) = meta
-                && let Ok(args) = ml.parse_args_with(
-                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
-                ) {
-                    for inner in args.iter().skip(1) {
-                        self.count_meta(inner);
-                    }
-                }
+            && let Ok(args) = ml.parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            )
+        {
+            for inner in args.iter().skip(1) {
+                self.count_meta(inner);
+            }
+        }
     }
 }
 

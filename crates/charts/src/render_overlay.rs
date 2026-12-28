@@ -9,8 +9,8 @@ use crate::theme::ChartTheme;
 use crate::tooltip::format_scalar_compact;
 use crate::viewport::{HoverHit, InteractionState};
 use krui_ui_types::{
-    apply_color_alpha, BatchMarker, BatchSegment, CanvasContext2D, CanvasMarkerShape,
-    CanvasStrokePaint, CanvasTextAlign,
+    BatchMarker, BatchSegment, CanvasContext2D, CanvasMarkerShape, CanvasStrokePaint,
+    CanvasTextAlign, apply_color_alpha,
 };
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -155,11 +155,7 @@ struct CrosshairAnchor<'a> {
 fn clamp_safe(v: f32, lo: f32, hi: f32) -> f32 {
     let a = if lo.is_finite() { lo } else { 0.0 };
     let b = if hi.is_finite() { hi.max(a) } else { a };
-    if v.is_finite() {
-        v.clamp(a, b)
-    } else {
-        a
-    }
+    if v.is_finite() { v.clamp(a, b) } else { a }
 }
 
 fn draw_crosshair_badges(
@@ -250,9 +246,10 @@ fn draw_horizontal_crosshair_badges(
 fn format_domain_badge(spec: &ChartSpec, x_value: f64) -> String {
     let idx = x_value.round() as isize;
     if idx >= 0
-        && let Some(cat) = spec.x_categories.get(idx as usize) {
-            return cat.clone();
-        }
+        && let Some(cat) = spec.x_categories.get(idx as usize)
+    {
+        return cat.clone();
+    }
     format_scalar_compact(x_value)
 }
 
@@ -260,9 +257,10 @@ fn format_axis_badge(spec: &ChartSpec, scale: Scale, suffix: &str, val: f64) -> 
     if !spec.y_categories.is_empty() {
         let idx = val.round() as isize;
         if idx >= 0
-            && let Some(cat) = spec.y_categories.get(idx as usize) {
-                return cat.clone();
-            }
+            && let Some(cat) = spec.y_categories.get(idx as usize)
+        {
+            return cat.clone();
+        }
     }
     if let Scale::Percent { anchor, .. } = scale {
         let pct = (val / anchor - 1.0) * 100.0;

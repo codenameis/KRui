@@ -8,10 +8,10 @@ use krui_style::sanitize_untrusted_text;
 mod word_ops;
 pub(crate) use crate::view_tree::content_box::sync_node_text_context;
 pub(crate) use word_ops::{
-    byte_to_char_idx, char_to_byte_idx, delete_active_selection_in_node, next_grapheme_char_idx,
-    next_word_char_idx, prev_grapheme_char_idx, prev_word_char_idx, snap_char_to_grapheme_boundary,
-    textarea_visible_inner_height, update_input_scroll_x, update_textarea_scroll_y,
-    TextareaScrollMetrics,
+    TextareaScrollMetrics, byte_to_char_idx, char_to_byte_idx, delete_active_selection_in_node,
+    next_grapheme_char_idx, next_word_char_idx, prev_grapheme_char_idx, prev_word_char_idx,
+    snap_char_to_grapheme_boundary, textarea_visible_inner_height, update_input_scroll_x,
+    update_textarea_scroll_y,
 };
 
 /// Maximum number of undo/redo snapshots retained per `<input>` / `<textarea>` node.

@@ -10,14 +10,14 @@ mod pass;
 mod pseudos;
 mod sharing;
 
+use crate::CssPerfCounters;
 use crate::computed_style::ComputedNodeStyle;
 use crate::custom_props::CustomPropMap;
 use crate::dom::DomArena;
 use crate::rule_index::{RawDeclaration, RuleIndex};
-use crate::CssPerfCounters;
 pub(crate) use invalidation::{
-    mark_has_anchors, mark_mutation_dirty, mark_next_siblings_dirty, mark_prev_siblings_dirty,
-    mark_single_node_dirty, mark_subtree_dirty, MutationKind,
+    MutationKind, mark_has_anchors, mark_mutation_dirty, mark_next_siblings_dirty,
+    mark_prev_siblings_dirty, mark_single_node_dirty, mark_subtree_dirty,
 };
 use krui_style::DEFAULT_FONT_SIZE_PX;
 use lowering_cache::LoweringCacheInner;
@@ -139,9 +139,10 @@ impl RestyleStore {
 
     fn has_any_dirty_work(&self, dom: &DomArena) -> bool {
         if let Some(root_idx) = dom.root_element
-            && self.slot_needs_work(dom, root_idx, false) {
-                return true;
-            }
+            && self.slot_needs_work(dom, root_idx, false)
+        {
+            return true;
+        }
         dom.orphan_roots
             .iter()
             .copied()

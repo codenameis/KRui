@@ -1,7 +1,7 @@
 //! Click, window focus loss, cursor selection, and focus clearing dispatch on `ViewTree`.
 
 use crate::view_tree::controls::{
-    activate_control_node, resolve_label_target_node, ControlActivationCallbacks,
+    ControlActivationCallbacks, activate_control_node, resolve_label_target_node,
 };
 use crate::view_tree::focus_pointer::apply_pointer_down_at_opts;
 use crate::view_tree::focus_transition::transition_focus_with_origin;
@@ -9,7 +9,7 @@ use crate::view_tree::form_submit::invoke_post_activation_actions;
 use crate::view_tree::key_routing::Mods;
 use crate::view_tree::node::FocusOrigin;
 use crate::view_tree::pointer_events::{
-    build_pointer_event_for_node, PointerButton, PointerEventMeta,
+    PointerButton, PointerEventMeta, build_pointer_event_for_node,
 };
 use crate::view_tree::select_popup::{close_select_popup, toggle_select_popup_on_click};
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};

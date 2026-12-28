@@ -316,18 +316,19 @@ pub fn parse_text_box_shorthand(raw: &str) -> Option<(TextBoxTrim, TextBoxEdge)>
         return Some((t, edge));
     }
     if let Some(&last) = toks.last()
-        && let Some(t) = TextBoxTrim::parse_css(last) {
-            let edge = TextBoxEdge::parse_css(&toks[..toks.len() - 1].join(" "))?;
-            return Some((t, edge));
-        }
+        && let Some(t) = TextBoxTrim::parse_css(last)
+    {
+        let edge = TextBoxEdge::parse_css(&toks[..toks.len() - 1].join(" "))?;
+        return Some((t, edge));
+    }
     let edge = TextBoxEdge::parse_css(trimmed)?;
     Some((TextBoxTrim::TrimBoth, edge))
 }
 
 mod variations;
 pub use self::variations::{
-    parse_css_font_weight, FontVariation, FontVariationList, OverflowWrapMode, WhiteSpaceMode,
-    WordBreakMode,
+    FontVariation, FontVariationList, OverflowWrapMode, WhiteSpaceMode, WordBreakMode,
+    parse_css_font_weight,
 };
 
 #[cfg(test)]

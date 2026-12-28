@@ -294,9 +294,10 @@ impl DesktopWindowPresenter {
                     pacing,
                     runtime_config: renderer.runtime_config(),
                 },
-            ) {
-                return Some(Self::Wgpu(Box::new(wgpu_presenter)));
-            }
+            )
+        {
+            return Some(Self::Wgpu(Box::new(wgpu_presenter)));
+        }
         #[cfg(not(feature = "gpu"))]
         let _ = (renderer, pacing);
         SoftbufferPresenter::try_new(window, width, height, limits)

@@ -36,12 +36,14 @@ fn collect_external_texture_damage(
             source: krui_ui_types::ImageSource::External { .. },
             ..
         } = prim
-            && opacity.is_finite() && *opacity > 0.0 {
-                let bounds = transform_bounds_px(*rect, *transform, 3.0, scale, vp);
-                if !bounds.is_empty() {
-                    out.push(bounds);
-                }
+            && opacity.is_finite()
+            && *opacity > 0.0
+        {
+            let bounds = transform_bounds_px(*rect, *transform, 3.0, scale, vp);
+            if !bounds.is_empty() {
+                out.push(bounds);
             }
+        }
     }
 }
 
@@ -307,9 +309,11 @@ mod tests {
             Some(Color::BLACK),
         ) {
             DamagePlan::Partial { rects, .. } => {
-                assert!(rects
-                    .iter()
-                    .any(|r| r.intersects(DamageRect::new(10, 10, 80, 60))));
+                assert!(
+                    rects
+                        .iter()
+                        .any(|r| r.intersects(DamageRect::new(10, 10, 80, 60)))
+                );
             }
             _ => panic!("expected Partial damage plan for <65% ExternalTexture"),
         }

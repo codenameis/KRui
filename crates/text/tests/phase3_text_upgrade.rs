@@ -9,8 +9,8 @@
 use cosmic_text::{Placement, SwashContent, SwashImage};
 use krui_style::{Color, FontFamilyStack, LineHeight, TextAlign, TextDirection, TextStyle};
 use krui_text::{
-    compute_ime_visuals, decode_swash_image, RichTextSpan, ShapedTextLayout, TextEditBuffer,
-    TextEngine,
+    RichTextSpan, ShapedTextLayout, TextEditBuffer, TextEngine, compute_ime_visuals,
+    decode_swash_image,
 };
 
 fn simple_style(
@@ -202,18 +202,24 @@ fn shape_rich_text_wraps_multi_span_paragraph_and_preserves_span_metadata() {
 
     assert!(wrapped.lines.len() >= 2, "Expected rich paragraph to wrap");
     assert!(wrapped.measured_height > unwrapped.measured_height);
-    assert!(wrapped
-        .glyphs
-        .iter()
-        .any(|g| g.span_index == 0 && g.glyph_color.is_none()));
-    assert!(wrapped
-        .glyphs
-        .iter()
-        .any(|g| g.span_index == 1 && g.glyph_color.is_none()));
-    assert!(wrapped
-        .glyphs
-        .iter()
-        .any(|g| g.span_index == 2 && g.glyph_color == Some(code_color)));
+    assert!(
+        wrapped
+            .glyphs
+            .iter()
+            .any(|g| g.span_index == 0 && g.glyph_color.is_none())
+    );
+    assert!(
+        wrapped
+            .glyphs
+            .iter()
+            .any(|g| g.span_index == 1 && g.glyph_color.is_none())
+    );
+    assert!(
+        wrapped
+            .glyphs
+            .iter()
+            .any(|g| g.span_index == 2 && g.glyph_color == Some(code_color))
+    );
 }
 
 const ZWJ_SAMPLE: &str = "한글🇰🇷👨‍👩‍👧‍👦끝";
@@ -334,9 +340,11 @@ fn multiline_ime_visuals_splits_underlines_onto_line2() {
         assert_eq!(seg.line_index, 1, "IME underline must be on line index 1");
         assert!(seg.y > 0.0, "Line 2 IME underline must have y > 0.0");
     }
-    assert!(visuals
-        .underline_segments
-        .iter()
-        .any(|s| s.is_target_clause));
+    assert!(
+        visuals
+            .underline_segments
+            .iter()
+            .any(|s| s.is_target_clause)
+    );
     assert!(visuals.candidate_cursor_rect.1 > 0.0);
 }

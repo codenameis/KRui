@@ -1,7 +1,7 @@
 //! Physical-pixel 3-strip AA fringe ribbons for batched 2D `<canvas>` lines & polylines.
 
-use crate::tessellate_vertex::{to_ndc, GpuVertex};
 use crate::ATLAS_SIZE;
+use crate::tessellate_vertex::{GpuVertex, to_ndc};
 use lyon_tessellation::VertexBuffers;
 
 const SOLID_WHITE_UV: [f32; 2] = [1.5 / ATLAS_SIZE as f32, 1.5 / ATLAS_SIZE as f32];
@@ -177,9 +177,10 @@ fn filter_consecutive_points(
             continue;
         }
         if let Some(&prev) = out_p.last()
-            && (pts[i][0] - prev[0]).hypot(pts[i][1] - prev[1]) <= 1e-3 {
-                continue;
-            }
+            && (pts[i][0] - prev[0]).hypot(pts[i][1] - prev[1]) <= 1e-3
+        {
+            continue;
+        }
         out_p.push(pts[i]);
         out_c.push(cols[i]);
     }
@@ -457,10 +458,11 @@ mod tests {
         assert!(mesh.vertices.iter().any(|v| v.color[3] > 0.9));
         assert!(mesh.vertices.iter().any(|v| v.color[3] == 0.0));
         assert!(!mesh.indices.is_empty());
-        assert!(mesh
-            .vertices
-            .iter()
-            .all(|v| v.position[0].is_finite() && v.position[1].is_finite()));
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|v| v.position[0].is_finite() && v.position[1].is_finite())
+        );
     }
 
     #[test]

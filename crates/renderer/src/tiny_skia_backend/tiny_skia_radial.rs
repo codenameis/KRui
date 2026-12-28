@@ -1,6 +1,6 @@
 //! CSS `radial-gradient(...)` rasterization parity for `TinySkiaRenderer`.
 
-use super::tiny_skia_prim::{to_skia_color, SkiaPaintCtx};
+use super::tiny_skia_prim::{SkiaPaintCtx, to_skia_color};
 use krui_scene::ResolvedRadialGradient;
 use krui_style::LayoutRect;
 

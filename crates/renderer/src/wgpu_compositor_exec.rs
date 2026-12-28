@@ -4,7 +4,7 @@ mod pass_encode;
 
 use crate::gpu_context::GpuContext;
 use crate::sdf_instance::{SdfQuadInstance, SurfaceFrameTransform};
-use crate::wgpu_blur_exec::{prepare_blur_resources, BlurOutputSpec};
+use crate::wgpu_blur_exec::{BlurOutputSpec, prepare_blur_resources};
 use crate::wgpu_frame_resources::{SegmentOp, WgpuFrameResources};
 use crate::wgpu_pipeline::FormatPipelines;
 use std::sync::Arc;
@@ -142,20 +142,21 @@ pub(crate) fn encode_segment_ops_into_encoder(
         encode_segment_op(encoder, res, ctx, &seg_ctx, op_idx);
     }
     if let Some(blit_idx) = final_blit_idx
-        && let Some(sc) = res.swapchain_scene.as_ref() {
-            encode_aux_blit_to_view(
-                encoder,
-                AuxBlitSpec {
-                    res,
-                    ctx,
-                    atlas_bg,
-                    aux_bg: &sc.aux_bg,
-                    pipes: &out_pipes,
-                    out_view,
-                    blit_idx,
-                },
-            );
-        }
+        && let Some(sc) = res.swapchain_scene.as_ref()
+    {
+        encode_aux_blit_to_view(
+            encoder,
+            AuxBlitSpec {
+                res,
+                ctx,
+                atlas_bg,
+                aux_bg: &sc.aux_bg,
+                pipes: &out_pipes,
+                out_view,
+                blit_idx,
+            },
+        );
+    }
 }
 
 /// Named parameters for full-screen swapchain aux-texture blits.
@@ -246,4 +247,4 @@ pub(crate) fn push_swapchain_blit_instance(
 }
 
 mod aux_blit;
-use self::aux_blit::{encode_segment_op, upload_atlas_and_geometry_buffers, SegmentEncodeCtx};
+use self::aux_blit::{SegmentEncodeCtx, encode_segment_op, upload_atlas_and_geometry_buffers};

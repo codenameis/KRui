@@ -1,10 +1,10 @@
 //! `border-radius`, `outline`, `box-shadow`, and border token parsers.
 
-use crate::calc_expr::{parse_dim_value, parse_length_px, CalcEvalCtx, CssDimValue};
-use crate::color_parse::{parse_color_with_ctx, ColorCtx};
+use crate::calc_expr::{CalcEvalCtx, CssDimValue, parse_dim_value, parse_length_px};
+use crate::color_parse::{ColorCtx, parse_color_with_ctx};
 use crate::computed_style::ComputedNodeStyle;
 use crate::css_split::{split_top_level_commas, split_top_level_ws};
-use krui_style::{BoxShadow, ShadowStack, MAX_BOX_SHADOW_LAYERS};
+use krui_style::{BoxShadow, MAX_BOX_SHADOW_LAYERS, ShadowStack};
 
 pub(super) fn parse_border_radius_shorthand(
     v: &str,
@@ -75,9 +75,10 @@ pub(super) fn set_corner_radius(
         return false;
     };
     if let Some(second) = toks.get(1)
-        && parse_radius_val(second, calc_ctx).is_none() {
-            return false;
-        }
+        && parse_radius_val(second, calc_ctx).is_none()
+    {
+        return false;
+    }
     let cr = &mut style.paint.corner_radii;
     match corner {
         0 => cr.top_left = r,
@@ -123,20 +124,23 @@ pub(super) fn parse_outline_shorthand(
     let mut col = None;
     for t in toks {
         if vis.is_none()
-            && let Some(is_vis) = super::parse_outline_style_keyword(t) {
-                vis = Some(is_vis);
-                continue;
-            }
+            && let Some(is_vis) = super::parse_outline_style_keyword(t)
+        {
+            vis = Some(is_vis);
+            continue;
+        }
         if w.is_none()
-            && let Some(px) = parse_border_line_width(t, calc_ctx) {
-                w = Some(px);
-                continue;
-            }
+            && let Some(px) = parse_border_line_width(t, calc_ctx)
+        {
+            w = Some(px);
+            continue;
+        }
         if col.is_none()
-            && let Some(c) = parse_color_with_ctx(t, color_ctx) {
-                col = Some(c);
-                continue;
-            }
+            && let Some(c) = parse_color_with_ctx(t, color_ctx)
+        {
+            col = Some(c);
+            continue;
+        }
         return false;
     }
     style.outline_meta = crate::computed_style::OutlineMeta {

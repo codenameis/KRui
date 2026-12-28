@@ -57,7 +57,9 @@ fn render_on_both_backends(
             verified_backends += 1;
         }
         None if require_gpu_in_tests() => {
-            panic!("Wgpu adapter required when `gpu` feature is enabled (set KRUI_ALLOW_NO_GPU=1 only on headless CI)");
+            panic!(
+                "Wgpu adapter required when `gpu` feature is enabled (set KRUI_ALLOW_NO_GPU=1 only on headless CI)"
+            );
         }
         None => {}
     }

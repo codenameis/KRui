@@ -1,11 +1,11 @@
 //! First-class `FrameClock`, closed-form analytical spring physics, and compositor animation drivers.
 
-pub use crate::spring::step_analytical_spring;
 use crate::spring::SPRING_SETTLE_EPSILON;
+pub use crate::spring::step_analytical_spring;
 
 use crate::arena::ScopedDtCallback;
 use crate::runtime::session_hub::active_session;
-use crate::{batch, current_scope_id, is_scope_alive, ScopeId, Signal};
+use crate::{ScopeId, Signal, batch, current_scope_id, is_scope_alive};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -289,8 +289,8 @@ impl FrameClock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn root_frame_callback_reset_does_not_resurrect_pre_reset_callback() {

@@ -7,7 +7,7 @@ use super::tiny_skia_batch::{
 };
 use super::tiny_skia_clip_cache::ClipMaskCache;
 use super::tiny_skia_prim::{
-    build_skia_gradient_shader, build_skia_path, to_skia_transform, SkiaPaintCtx,
+    SkiaPaintCtx, build_skia_gradient_shader, build_skia_path, to_skia_transform,
 };
 use super::tiny_skia_shapes::canvas_dispatch as d;
 use krui_style::Affine2;
@@ -358,17 +358,19 @@ mod tests {
             (f32::NAN, 20.0),
             (20.0, f32::INFINITY),
         ] {
-            assert!(rasterize_canvas_batch_to_decoded(
-                LayoutRect {
-                    x: 0.0,
-                    y: 0.0,
-                    width: w,
-                    height: h,
-                },
-                1.0,
-                &[],
-            )
-            .is_none());
+            assert!(
+                rasterize_canvas_batch_to_decoded(
+                    LayoutRect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: w,
+                        height: h,
+                    },
+                    1.0,
+                    &[],
+                )
+                .is_none()
+            );
         }
     }
 }

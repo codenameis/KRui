@@ -24,7 +24,7 @@ mod stress;
 
 use krui_core::{CoreApp, ElementRoleFlags, ViewTree};
 use krui_scene::{ActiveBackendKind, RenderBackendPreference};
-use krui_signals::{reset_reactive_runtime, Callback, Computed, FrameClock, Signal};
+use krui_signals::{Callback, Computed, FrameClock, Signal, reset_reactive_runtime};
 use krui_ui_reactive::shake_transform;
 use krui_winit::{EngineSession, FrameTelemetry};
 

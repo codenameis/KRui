@@ -3,13 +3,13 @@
 mod reader;
 mod rules;
 
-pub(crate) use rules::{is_standard_html_tag, is_valid_custom_tag, EventBinding, ParsedAttrs};
+pub(crate) use rules::{EventBinding, ParsedAttrs, is_standard_html_tag, is_valid_custom_tag};
 
-use crate::expr_parse::{parse_expr, Expr};
+use crate::expr_parse::{Expr, parse_expr};
 use crate::struct_analyze::ComponentSpec;
 use proc_macro2::Span;
 use reader::{HtmlxReader, RawNode};
-use rules::{classify_attrs, is_ident, validate_design_attr, validate_tag_name, RawAttr};
+use rules::{RawAttr, classify_attrs, is_ident, validate_design_attr, validate_tag_name};
 
 #[derive(Clone, Debug)]
 pub(crate) enum TextPart {

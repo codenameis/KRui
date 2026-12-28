@@ -1,9 +1,9 @@
 //! Arbitrary-length `TransitionClause` interned overflow storage and W3C list-cycling helpers.
 
 use super::{
-    TransitionClause, TransitionCurve, TransitionMask, TransitionSpec, MAX_TRANSITION_CLAUSES,
+    MAX_TRANSITION_CLAUSES, TransitionClause, TransitionCurve, TransitionMask, TransitionSpec,
 };
-use crate::transition_layout::{layout_property_bit, LayoutTransitionMask};
+use crate::transition_layout::{LayoutTransitionMask, layout_property_bit};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -42,17 +42,18 @@ fn hash_clause_list(items: &[TransitionClause]) -> u64 {
 fn intern_extra_clauses(items: Vec<TransitionClause>) -> Option<u32> {
     let hash = hash_clause_list(&items);
     if let Ok(read) = clause_store().read()
-        && let Some(bucket) = read.buckets.get(&hash) {
-            for &idx in bucket {
-                if read
-                    .entries
-                    .get(idx as usize)
-                    .is_some_and(|e| e.as_ref() == items.as_slice())
-                {
-                    return Some(idx);
-                }
+        && let Some(bucket) = read.buckets.get(&hash)
+    {
+        for &idx in bucket {
+            if read
+                .entries
+                .get(idx as usize)
+                .is_some_and(|e| e.as_ref() == items.as_slice())
+            {
+                return Some(idx);
             }
         }
+    }
     let mut write = clause_store()
         .write()
         .unwrap_or_else(|poison| poison.into_inner());

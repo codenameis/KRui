@@ -7,7 +7,7 @@ mod sparse;
 
 pub(crate) use self::components::PseudoKind;
 pub(crate) use self::sparse::{
-    init_sparse_for_compiled_node, CompiledNodeSparseInit, EventListeners, SparseComponents,
+    CompiledNodeSparseInit, EventListeners, SparseComponents, init_sparse_for_compiled_node,
 };
 use super::node::ElementNode;
 use crate::view_tree::{NodeId, ViewTreeInner};

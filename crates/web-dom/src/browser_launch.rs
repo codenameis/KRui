@@ -9,8 +9,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
-use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 
 type RafClosureSlot = Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>>;
 
@@ -30,9 +30,9 @@ impl RafScheduler {
             && let Ok(id) = self
                 .win
                 .request_animation_frame(cb.as_ref().unchecked_ref())
-            {
-                self.raf_id.set(Some(id));
-            }
+        {
+            self.raf_id.set(Some(id));
+        }
     }
 
     fn cancel(&self) {
@@ -127,9 +127,10 @@ pub fn spawn_abortable_local_future(
     wasm_bindgen_futures::spawn_local(wrapped);
     Box::new(move || {
         if let Ok(mut slot) = waker_abort.lock()
-            && let Some(w) = slot.take() {
-                w.wake();
-            }
+            && let Some(w) = slot.take()
+        {
+            w.wake();
+        }
     })
 }
 

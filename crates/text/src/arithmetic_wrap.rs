@@ -2,7 +2,7 @@
 
 mod measure;
 
-pub(crate) use measure::{measure_paragraph_metrics, wrap_cached_paragraph, ParagraphMeasureInput};
+pub(crate) use measure::{ParagraphMeasureInput, measure_paragraph_metrics, wrap_cached_paragraph};
 
 use crate::font_metrics::CachedFaceMeta;
 use crate::font_stacks::is_cjk_or_hangul;
@@ -235,4 +235,4 @@ fn take_next_visual_slice(
 }
 
 mod layout;
-use self::layout::{emit_single_wrapped_slice, WrapEmitState, WrappedSliceEmitCtx};
+use self::layout::{WrapEmitState, WrappedSliceEmitCtx, emit_single_wrapped_slice};

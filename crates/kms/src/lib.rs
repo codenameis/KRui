@@ -24,9 +24,9 @@ pub mod evdev_input;
 pub mod flush_worker;
 pub mod host;
 
-pub use commit_planner::{plan_dirtyfb_commits, DrmCommitPlan, UNION_BLOAT_SPLIT_RATIO_X10};
+pub use commit_planner::{DrmCommitPlan, UNION_BLOAT_SPLIT_RATIO_X10, plan_dirtyfb_commits};
 pub use drm_sink::{
-    encode_damage_rect, DrmFrameCommit, DrmPixelFormat, DrmPresentSink, MockDrmSink,
+    DrmFrameCommit, DrmPixelFormat, DrmPresentSink, MockDrmSink, encode_damage_rect,
 };
 pub use evdev_input::{EvdevInputEvent, KioskInputRouter};
 pub use flush_worker::{FlushWorker, FlushWorkerStats};

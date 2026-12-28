@@ -1,6 +1,6 @@
 use crate::view_tree::grapheme::{
-    char_to_byte_idx, delete_active_selection_in_node, next_word_char_idx, prev_word_char_idx,
-    push_undo_snapshot, snap_char_to_grapheme_boundary, TextEditSnapshot, MAX_TEXT_UNDO_HISTORY,
+    MAX_TEXT_UNDO_HISTORY, TextEditSnapshot, char_to_byte_idx, delete_active_selection_in_node,
+    next_word_char_idx, prev_word_char_idx, push_undo_snapshot, snap_char_to_grapheme_boundary,
 };
 use crate::view_tree::{NodeId, ViewTree};
 use krui_a11y::SemanticRole;

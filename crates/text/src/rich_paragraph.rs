@@ -1,18 +1,18 @@
 //! Styled multi-span rich paragraph measurement and shaping helpers for [`TextEngine`].
 
 use crate::cache::{
-    normalize_font_weight, quantize_font_size, quantize_letter_spacing, quantize_max_width,
-    quantize_scale, quantize_style_line_height, quantize_variations, SpanStyleKey, TextCacheKey,
+    SpanStyleKey, TextCacheKey, normalize_font_weight, quantize_font_size, quantize_letter_spacing,
+    quantize_max_width, quantize_scale, quantize_style_line_height, quantize_variations,
 };
 use crate::fallback::measure_fallback_dimensions;
 use crate::font_stacks::SanitizedRichSpan;
 use crate::line_layout::LineLayoutConfig;
 use crate::rasterize::measure_with_cosmic;
 use crate::text_wrap_ellipsis::normalize_spans_white_space;
-use crate::{build_shaped_layout, RichTextSpan, ShapedTextLayout, TextEngine};
+use crate::{RichTextSpan, ShapedTextLayout, TextEngine, build_shaped_layout};
 use krui_style::{
-    sanitize_untrusted_text, FontFamilyStack, FontVariationList, StyledTextSpan, TextAlign,
-    TextStyle, WhiteSpaceMode,
+    FontFamilyStack, FontVariationList, StyledTextSpan, TextAlign, TextStyle, WhiteSpaceMode,
+    sanitize_untrusted_text,
 };
 use std::sync::Arc;
 

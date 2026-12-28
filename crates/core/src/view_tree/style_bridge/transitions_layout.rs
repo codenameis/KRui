@@ -7,8 +7,8 @@ pub(crate) use crate::view_tree::dom::transition_slots::{
 };
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::{
-    apply_layout_masked_lerp, layout_differs_on_mask, CompiledStyle, LayoutLerpEndpoint,
-    LayoutStyle, LayoutTransitionMask, TransitionClause, TransitionSpec,
+    CompiledStyle, LayoutLerpEndpoint, LayoutStyle, LayoutTransitionMask, TransitionClause,
+    TransitionSpec, apply_layout_masked_lerp, layout_differs_on_mask,
 };
 
 const LAYOUT_BITS: [u16; 13] = [

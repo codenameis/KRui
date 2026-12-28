@@ -4,7 +4,7 @@
 use super::store::{
     alloc_ephemeral_ops, read_ephemeral_ops, read_static_ops, try_intern_transform_ops,
 };
-use super::{eval_ops_affine2_at_rect, Mat4, TransformLength, TransformOp};
+use super::{Mat4, TransformLength, TransformOp, eval_ops_affine2_at_rect};
 use crate::affine::{Affine2, Transform2D};
 use crate::calc_len::f32_eq_canonical;
 use crate::layout_rect::LayoutRect;
@@ -78,24 +78,26 @@ fn try_pack_inline(ops: &[TransformOp]) -> Option<TransformListRef> {
         let mut sx = 1.0f32;
         let mut sy = 1.0f32;
         if let Some(&TransformOp::Translate3d(lx, ly, tz)) = ops.get(idx)
-            && tz.abs() <= 1e-6 {
-                tx = lx;
-                ty = ly;
-                ops_mask |= OP_TRANSLATE_2D;
-                idx += 1;
-            }
+            && tz.abs() <= 1e-6
+        {
+            tx = lx;
+            ty = ly;
+            ops_mask |= OP_TRANSLATE_2D;
+            idx += 1;
+        }
         if let Some(&TransformOp::RotateZ(deg)) = ops.get(idx) {
             rot_deg = deg;
             ops_mask |= OP_ROTATE_Z;
             idx += 1;
         }
         if let Some(&TransformOp::Scale3d(scale_x, scale_y, sz)) = ops.get(idx)
-            && (sz - 1.0).abs() <= 1e-6 {
-                sx = scale_x;
-                sy = scale_y;
-                ops_mask |= OP_SCALE_2D;
-                idx += 1;
-            }
+            && (sz - 1.0).abs() <= 1e-6
+        {
+            sx = scale_x;
+            sy = scale_y;
+            ops_mask |= OP_SCALE_2D;
+            idx += 1;
+        }
         if idx == ops.len() && ops_mask != 0 {
             return Some(TransformListRef::Trs2d {
                 ops_mask,

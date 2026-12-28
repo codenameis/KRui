@@ -1,28 +1,28 @@
 //! Width-independent L1 paragraph shaping cache and per-style ellipsis cache helpers.
 
-use crate::arithmetic_wrap::wrap_cached_paragraph;
 pub(crate) use crate::arithmetic_wrap::CachedShapedParagraph;
+use crate::arithmetic_wrap::wrap_cached_paragraph;
 use crate::cache::{L1MeasureKeyFields, L1ShapingKey, L1ShapingKeyFields};
 use crate::fallback::populate_fallback_unwrapped_metrics;
 use crate::font_stacks::SanitizedRichSpan;
 use crate::line_layout::LineLayoutConfig;
 use crate::rasterize::{
-    build_byte_to_char_table, measure_with_cosmic, shape_cosmic_runs_inner, CosmicShapeRuns,
-    GlyphOutputMode, PreparedShapingInput,
+    CosmicShapeRuns, GlyphOutputMode, PreparedShapingInput, build_byte_to_char_table,
+    measure_with_cosmic, shape_cosmic_runs_inner,
 };
 use crate::{
-    build_shaped_layout, build_shaped_layout_with_meta, detect_has_rtl, RasterizedGlyph,
-    ShapedTextLayout, TextEngine,
+    RasterizedGlyph, ShapedTextLayout, TextEngine, build_shaped_layout,
+    build_shaped_layout_with_meta, detect_has_rtl,
 };
 use krui_style::{TextAlign, TextStyle};
 use std::sync::Arc;
 
 mod paragraph;
 pub(crate) use self::paragraph::{
-    compute_hard_line_glyph_ranges, shape_ellipsis, CachedMeasuredParagraph, EllipsisStyleKey,
-    LayoutResolveQuery,
+    CachedMeasuredParagraph, EllipsisStyleKey, LayoutResolveQuery, compute_hard_line_glyph_ranges,
+    shape_ellipsis,
 };
-use self::paragraph::{eval_l1_para_or_none, needs_bidi_direct, L1ParaMetrics};
+use self::paragraph::{L1ParaMetrics, eval_l1_para_or_none, needs_bidi_direct};
 
 type EllipsisResult = (Option<(f32, Arc<[RasterizedGlyph]>)>, u64);
 

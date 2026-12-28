@@ -3,14 +3,14 @@
 #![forbid(unsafe_code)]
 
 use krui_charts::{
-    bollinger_bands, compute_chart_layout, compute_market_pivots, compute_tooltip_position,
-    decimate_ohlc_buckets, detect_swing_pivots, ema, format_tick_value, macd,
-    normalize_anchor_return, rsi, sma, visible_index_range, AxisId, AxisSide, Bar3dData,
-    CandleKind, CandleStyleConfig, Chart3dController, Chart3dDataset, Chart3dKind, Chart3dSpec,
-    ChartController, ChartDataset, ChartPaneSpec, ChartSpec, ChartTheme, ColorMap3d, Domain,
-    LineStyle, MarketPivotMethod, MergedOhlc, MinimapMode, OhlcColumns, PaneId, PixelRange, Scale,
-    ScaleKind, Scatter3dData, SeriesData, SeriesSpec, SeriesStyle, StrokeColor, Surface3dData,
-    SwingKind, VisibilityMode, XyColumns, YAxisSpec,
+    AxisId, AxisSide, Bar3dData, CandleKind, CandleStyleConfig, Chart3dController, Chart3dDataset,
+    Chart3dKind, Chart3dSpec, ChartController, ChartDataset, ChartPaneSpec, ChartSpec, ChartTheme,
+    ColorMap3d, Domain, LineStyle, MarketPivotMethod, MergedOhlc, MinimapMode, OhlcColumns, PaneId,
+    PixelRange, Scale, ScaleKind, Scatter3dData, SeriesData, SeriesSpec, SeriesStyle, StrokeColor,
+    Surface3dData, SwingKind, VisibilityMode, XyColumns, YAxisSpec, bollinger_bands,
+    compute_chart_layout, compute_market_pivots, compute_tooltip_position, decimate_ohlc_buckets,
+    detect_swing_pivots, ema, format_tick_value, macd, normalize_anchor_return, rsi, sma,
+    visible_index_range,
 };
 use krui_style::Color;
 use krui_ui_types::{
@@ -76,12 +76,16 @@ fn market_pivots_all_four_methods_and_swings_exact() {
         vec![100.0; 5],
     );
     let swings = detect_swing_pivots(&ohlc, 1, 1);
-    assert!(swings
-        .iter()
-        .any(|s| s.kind == SwingKind::High && s.index == 2 && (s.y - 20.0).abs() < 1e-9));
-    assert!(swings
-        .iter()
-        .any(|s| s.kind == SwingKind::Low && s.index == 1 && (s.y - 8.0).abs() < 1e-9));
+    assert!(
+        swings
+            .iter()
+            .any(|s| s.kind == SwingKind::High && s.index == 2 && (s.y - 20.0).abs() < 1e-9)
+    );
+    assert!(
+        swings
+            .iter()
+            .any(|s| s.kind == SwingKind::Low && s.index == 1 && (s.y - 8.0).abs() < 1e-9)
+    );
 
     let ret = normalize_anchor_return(&[100.0, 110.0, 95.0], 0);
     assert!((ret[0] - 0.0).abs() < 1e-9);
@@ -336,10 +340,12 @@ fn click_shows_tooltip_and_wheel_zoom_resyncs_hover() {
     let dom_after = ctrl.viewport.get_untracked().x_domain;
     assert!(dom_after.span() < dom_before.span());
     assert!(ctrl.tooltip_visible.get_untracked());
-    assert!(!ctrl
-        .render_overlay_for_test(Size::new(600.0, 320.0))
-        .commands()
-        .is_empty());
+    assert!(
+        !ctrl
+            .render_overlay_for_test(Size::new(600.0, 320.0))
+            .commands()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -352,20 +358,24 @@ fn commercial_3d_charts_render_orbit_and_pick_samples() {
         (0..16).map(|i| (i as f64) * 3.0 + 10.0).collect(),
     ));
     let ctrl = Chart3dController::new(Chart3dSpec::default(), surf, ChartTheme::trading_dark_kr());
-    assert!(!ctrl
-        .render_data_for_test(Size::new(600.0, 380.0))
-        .commands()
-        .is_empty());
+    assert!(
+        !ctrl
+            .render_data_for_test(Size::new(600.0, 380.0))
+            .commands()
+            .is_empty()
+    );
     ctrl.on_pointer_move.call(PointerEvent {
         local_x: 290.0,
         local_y: 205.0,
         ..PointerEvent::default()
     });
     assert!(ctrl.tooltip_visible.get_untracked());
-    assert!(!ctrl
-        .render_overlay_for_test(Size::new(600.0, 380.0))
-        .commands()
-        .is_empty());
+    assert!(
+        !ctrl
+            .render_overlay_for_test(Size::new(600.0, 380.0))
+            .commands()
+            .is_empty()
+    );
 
     let yaw0 = ctrl.camera.get_untracked().yaw_deg;
     ctrl.toggle_auto_orbit();
@@ -388,10 +398,12 @@ fn commercial_3d_charts_render_orbit_and_pick_samples() {
         },
         bar_ds,
     );
-    assert!(!ctrl
-        .render_data_for_test(Size::new(600.0, 380.0))
-        .commands()
-        .is_empty());
+    assert!(
+        !ctrl
+            .render_data_for_test(Size::new(600.0, 380.0))
+            .commands()
+            .is_empty()
+    );
 
     let sc_ds = Chart3dDataset::Scatter3d(Scatter3dData::new(
         vec![-0.2, 0.2, 0.0],
@@ -406,10 +418,12 @@ fn commercial_3d_charts_render_orbit_and_pick_samples() {
         },
         sc_ds,
     );
-    assert!(!ctrl
-        .render_data_for_test(Size::new(600.0, 380.0))
-        .commands()
-        .is_empty());
+    assert!(
+        !ctrl
+            .render_data_for_test(Size::new(600.0, 380.0))
+            .commands()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -458,15 +472,17 @@ fn minimap_auto_mode_and_pointer_drag_resize_jump_control_viewport() {
 
     ctrl.set_minimap_mode(MinimapMode::Always);
     let sp_a = ctrl.spec.get_untracked();
-    assert!(compute_chart_layout(
-        &sp_a,
-        &ds,
-        ctrl.viewport.get_untracked().x_domain,
-        stage,
-        &th
-    )
-    .minimap_rect
-    .is_some());
+    assert!(
+        compute_chart_layout(
+            &sp_a,
+            &ds,
+            ctrl.viewport.get_untracked().x_domain,
+            stage,
+            &th
+        )
+        .minimap_rect
+        .is_some()
+    );
 
     ctrl.set_minimap_mode(MinimapMode::AutoWhenZoomed);
     ctrl.zoom_center(0.35);

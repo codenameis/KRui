@@ -1,8 +1,8 @@
 //! 2x2 complex-rotor polar matrix interpolation and transform-list interpolation.
 
 use super::algebra::TransformListRef;
-use super::{eval_ops_affine2_at_rect, Mat4, TransformLength, TransformOp};
-use crate::affine::{fast_sin_cos_rad, Affine2};
+use super::{Mat4, TransformLength, TransformOp, eval_ops_affine2_at_rect};
+use crate::affine::{Affine2, fast_sin_cos_rad};
 use crate::layout_rect::LayoutRect;
 use crate::origin_axis::OriginAxis;
 use std::ops::Mul;

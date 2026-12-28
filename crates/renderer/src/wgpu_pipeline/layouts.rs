@@ -1,7 +1,7 @@
 //! Vertex buffer layouts, premultiplied pipeline builder, and target/buffer allocators for `wgpu_pipeline`.
 
-use crate::lean_instance::{LeanQuadInstance, LEAN_INSTANCE_ATTRIBUTES};
-use crate::sdf_instance::{SdfQuadInstance, SDF_INSTANCE_ATTRIBUTES};
+use crate::lean_instance::{LEAN_INSTANCE_ATTRIBUTES, LeanQuadInstance};
+use crate::sdf_instance::{SDF_INSTANCE_ATTRIBUTES, SdfQuadInstance};
 use crate::tessellate_vertex::GpuVertex;
 
 const CANVAS_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [

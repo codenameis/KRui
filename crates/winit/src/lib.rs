@@ -35,29 +35,29 @@ pub mod window_loop;
 pub use app_icon::{AppIcon, AppIconError, CloseBehavior, MAX_ICON_DIMENSION};
 pub use clipboard::{get_clipboard_text, set_clipboard_text};
 pub use frame_pacing::{
-    compute_idle_control_flow, compute_idle_control_flow_with_interval,
+    AnimationActivity, CARET_BLINK_IDLE_TIMEOUT, CaretBlinkState, FRAME_PACE_120HZ,
+    IdleControlInput, IdlePacingInput, InputFocusState, KruiWinitEvent, ResizeCoalescer,
+    TrayIdleState, TrayWindowVisibility, WindowEventHooks, WindowFocusState, WindowIdleInput,
+    WinitWakeHandle, compute_idle_control_flow, compute_idle_control_flow_with_interval,
     compute_paced_idle_control_flow, compute_tray_aware_idle_control_flow,
     compute_tray_aware_idle_control_flow_with_interval, compute_window_idle_control_flow,
     compute_window_idle_control_flow_with_interval, key_info_from_logical_key, key_info_from_winit,
-    monitor_refresh_interval, touch_phase_from_winit, AnimationActivity, CaretBlinkState,
-    IdleControlInput, IdlePacingInput, InputFocusState, KruiWinitEvent, ResizeCoalescer,
-    TrayIdleState, TrayWindowVisibility, WindowEventHooks, WindowFocusState, WindowIdleInput,
-    WinitWakeHandle, CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
+    monitor_refresh_interval, touch_phase_from_winit,
 };
 pub use ime_adapter::{
+    ImePlatformSink, RecordedImeOp, RecordedImeSink, WinitImeStateCache, WinitTextInputHost,
     ime_event_from_winit, sync_ime_host_with_sink, sync_ime_output_to_host,
-    sync_window_ime_cursor_area, sync_window_ime_cursor_area_cached, ImePlatformSink,
-    RecordedImeOp, RecordedImeSink, WinitImeStateCache, WinitTextInputHost,
+    sync_window_ime_cursor_area, sync_window_ime_cursor_area_cached,
 };
 pub use launch::{
     run_app_window, run_app_window_with_hooks, run_app_window_with_options, run_headless_session,
 };
 pub use multi_window::{KruiMultiWindowEvent, MultiWindowApp, WindowSpec};
 pub use session::{EngineSession, FrameTelemetry};
-pub use softbuffer_presenter::{pack_premultiplied_rgba_to_softbuffer_u32, SoftbufferPresenter};
+pub use softbuffer_presenter::{SoftbufferPresenter, pack_premultiplied_rgba_to_softbuffer_u32};
 pub use tray::{
-    resolve_close_request_command, TrayClickButton, TrayConfig, TrayEvent, TrayMenuItem,
-    WindowCommand, WindowOptions,
+    TrayClickButton, TrayConfig, TrayEvent, TrayMenuItem, WindowCommand, WindowOptions,
+    resolve_close_request_command,
 };
 #[cfg(feature = "tray")]
 pub use tray_host::build_native_menu;

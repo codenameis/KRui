@@ -1,10 +1,10 @@
 //! Paragraph wrapping and zero-glyph-allocation measurement entrypoints for `arithmetic_wrap`.
 
 use super::{
-    emit_single_wrapped_slice, split_hard_line_slices, CachedShapedParagraph, VisualSlice,
-    WrapEmitState, WrappedSliceEmitCtx,
+    CachedShapedParagraph, VisualSlice, WrapEmitState, WrappedSliceEmitCtx,
+    emit_single_wrapped_slice, split_hard_line_slices,
 };
-use crate::font_metrics::{compute_w3c_line_box, CachedFaceMeta, LineEdgeRole};
+use crate::font_metrics::{CachedFaceMeta, LineEdgeRole, compute_w3c_line_box};
 use crate::line_layout::LineLayoutConfig;
 use crate::{RasterizedGlyph, ShapedTextLayout, TextLineMetrics};
 use krui_style::{TextAlign, TextStyle};

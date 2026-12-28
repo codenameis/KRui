@@ -17,7 +17,7 @@
 use krui_core::{CoreApp, ElementAttrs, ElementRoleFlags, ViewTree};
 use krui_engine_host::{EngineHostConfig, EngineUiHost};
 use krui_scene::DynamicSlotOverride;
-use krui_signals::{init_async_runtime_mode, AsyncRuntimeMode};
+use krui_signals::{AsyncRuntimeMode, init_async_runtime_mode};
 use krui_style::{
     Affine2, Color, CompiledStyle, Dimension, DynamicSlotId, LayoutStyle, PaintStyle,
 };

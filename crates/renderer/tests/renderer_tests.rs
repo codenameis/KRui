@@ -2,8 +2,8 @@
 #![forbid(unsafe_code)]
 
 use krui_renderer::{
-    tessellate_scene_for_surface_with_scale_batched, tessellate_scene_to_mesh, AdaptiveRenderer,
-    GlyphAtlasPacker, RendererBackend, TinySkiaRenderer, WgpuRenderer, ATLAS_SIZE,
+    ATLAS_SIZE, AdaptiveRenderer, GlyphAtlasPacker, RendererBackend, TinySkiaRenderer,
+    WgpuRenderer, tessellate_scene_for_surface_with_scale_batched, tessellate_scene_to_mesh,
 };
 use krui_scene::{
     ActiveBackendKind, DrawPrimitive, GpuResourceLimits, PaintScene, RenderBackendPreference,

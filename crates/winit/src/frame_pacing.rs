@@ -5,16 +5,16 @@ mod hooks;
 pub(crate) mod idle_flow;
 
 pub(crate) use self::hooks::{
-    apply_window_cursor, mods_from_winit, mouse_button_code, pointer_button_from_winit,
-    NoopWindowHooks,
+    NoopWindowHooks, apply_window_cursor, mods_from_winit, mouse_button_code,
+    pointer_button_from_winit,
 };
-pub use self::hooks::{key_info_from_logical_key, key_info_from_winit, WindowEventHooks};
+pub use self::hooks::{WindowEventHooks, key_info_from_logical_key, key_info_from_winit};
 pub use idle_flow::{
-    compute_idle_control_flow, compute_idle_control_flow_with_interval,
-    compute_tray_aware_idle_control_flow, compute_tray_aware_idle_control_flow_with_interval,
-    compute_window_idle_control_flow, compute_window_idle_control_flow_with_interval,
-    IdleControlInput, InputFocusState, TrayIdleState, TrayWindowVisibility, WindowFocusState,
-    WindowIdleInput, CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ,
+    CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ, IdleControlInput, InputFocusState, TrayIdleState,
+    TrayWindowVisibility, WindowFocusState, WindowIdleInput, compute_idle_control_flow,
+    compute_idle_control_flow_with_interval, compute_tray_aware_idle_control_flow,
+    compute_tray_aware_idle_control_flow_with_interval, compute_window_idle_control_flow,
+    compute_window_idle_control_flow_with_interval,
 };
 use krui_style::FramePacingMode;
 use krui_ui_types::{TouchPhaseKind, UiWaker};

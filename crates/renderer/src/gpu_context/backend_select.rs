@@ -75,15 +75,15 @@ pub(super) fn resolve_adapter_budget(
 ) -> ResolvedMemoryBudget {
     let mut budget = profile.resolve_with_override(None);
     if matches!(profile, MemoryBudgetProfile::Auto)
-        && let Some(ad) = adapter {
-            let info = ad.get_info();
-            let limits = ad.limits();
-            if matches!(info.device_type, wgpu::DeviceType::Cpu)
-                || limits.max_texture_array_layers < 8
-            {
-                budget = ResolvedMemoryBudget::LOW_MEMORY;
-            }
+        && let Some(ad) = adapter
+    {
+        let info = ad.get_info();
+        let limits = ad.limits();
+        if matches!(info.device_type, wgpu::DeviceType::Cpu) || limits.max_texture_array_layers < 8
+        {
+            budget = ResolvedMemoryBudget::LOW_MEMORY;
         }
+    }
     budget
 }
 

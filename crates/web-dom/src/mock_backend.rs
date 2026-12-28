@@ -183,9 +183,10 @@ impl DomBackend for MockDomBackend {
             return false;
         }
         if let Some(pid) = parent
-            && (!self.nodes.contains_key(&pid) || self.creates_cycle(Some(pid), child)) {
-                return false;
-            }
+            && (!self.nodes.contains_key(&pid) || self.creates_cycle(Some(pid), child))
+        {
+            return false;
+        }
         let anchor_present = match parent {
             Some(pid) => self
                 .nodes
@@ -296,9 +297,11 @@ impl DomBackend for MockDomBackend {
 
     fn set_input_value(&mut self, id: DomNodeId, value: &str) {
         if let Some(node) = self.nodes.get_mut(&id)
-            && node.ime_state != MockImeState::Composing && node.value != value {
-                node.value = value.to_string();
-            }
+            && node.ime_state != MockImeState::Composing
+            && node.value != value
+        {
+            node.value = value.to_string();
+        }
         self.mutations.push(DomMutation::SetInputValue {
             id,
             value: value.to_string(),

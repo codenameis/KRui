@@ -1,20 +1,20 @@
 //! Lyon 2D path construction and fill/stroke tessellation helpers for `krui-renderer`.
 
+use crate::ATLAS_SIZE;
 use crate::tessellate_aa::{
-    tessellate_aa_fill, tessellate_aa_hairline_stroke, tessellate_aa_scaled_stroke,
-    to_lyon_fill_rule, to_lyon_line_cap, to_lyon_line_join, AaStrokeTarget,
+    AaStrokeTarget, tessellate_aa_fill, tessellate_aa_hairline_stroke, tessellate_aa_scaled_stroke,
+    to_lyon_fill_rule, to_lyon_line_cap, to_lyon_line_join,
 };
 use crate::tessellate_batch::{
-    tessellate_fill_rects_batch, tessellate_polyline_stroke, tessellate_segments_batch,
-    BatchStrokeEnv,
+    BatchStrokeEnv, tessellate_fill_rects_batch, tessellate_polyline_stroke,
+    tessellate_segments_batch,
 };
 use crate::tessellate_batch_markers::tessellate_markers_batch;
-use crate::tessellate_vertex::{apply_opacity, build_custom_lyon_path, to_ndc, GpuVertex};
-use crate::ATLAS_SIZE;
+use crate::tessellate_vertex::{GpuVertex, apply_opacity, build_custom_lyon_path, to_ndc};
 use krui_style::Affine2;
 use krui_ui_types::CanvasCommand;
-use lyon_path::math::point;
 use lyon_path::Path as LyonPath;
+use lyon_path::math::point;
 use lyon_tessellation::{
     BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, LineCap, LineJoin,
     StrokeOptions, StrokeTessellator, StrokeVertex, VertexBuffers,

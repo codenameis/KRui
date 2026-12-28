@@ -4,10 +4,10 @@ mod flags;
 mod roles_and_cursor;
 
 pub(crate) use self::flags::NodeFlags;
-pub(crate) use self::roles_and_cursor::{is_node_text_selectable, resolve_tag_semantic_role};
 pub use self::roles_and_cursor::{
     ElementAttrs, ElementRoleFlags, FocusOrigin, HoveredCursorKind, ViewFragment,
 };
+pub(crate) use self::roles_and_cursor::{is_node_text_selectable, resolve_tag_semantic_role};
 use krui_a11y::SemanticRole;
 use krui_style::{CompiledStyle, LayoutRect, TextStyle};
 use krui_text::ShapedTextLayout;

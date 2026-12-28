@@ -6,8 +6,8 @@
 use krui_signals::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[test]
 fn signal_update_reentrant_get_with_and_set_if_changed_never_panics() {
@@ -177,9 +177,10 @@ fn dynamic_cyclic_computed_returns_cached_value_without_stack_overflow() {
 
     let c1 = Computed::new(move || {
         if trigger.get()
-            && let Some(c2) = c2_for_c1.get() {
-                return c2.get() + 1;
-            }
+            && let Some(c2) = c2_for_c1.get()
+        {
+            return c2.get() + 1;
+        }
         10
     });
     let c2 = Computed::new(move || if trigger.get() { c1.get() + 1 } else { 20 });

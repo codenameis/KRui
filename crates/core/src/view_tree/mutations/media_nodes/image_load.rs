@@ -5,14 +5,14 @@ use crate::view_tree::style_bridge::content_box::sync_node_text_context;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_signals::Scope;
 use krui_ui_types::{
-    decode_svg_data_uri, is_remote_url, parse_svg_markup_to_template, AssetLoader, DecodedImage,
-    ImageSource, TaskSpawner,
+    AssetLoader, DecodedImage, ImageSource, TaskSpawner, decode_svg_data_uri, is_remote_url,
+    parse_svg_markup_to_template,
 };
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Maximum encoded image payload size (`64 MiB`) accepted from an [`AssetLoader`].
 pub(super) const MAX_IMAGE_FILE_BYTES: usize = 64 * 1024 * 1024;
@@ -496,8 +496,7 @@ mod tests {
         );
 
         let weak = Rc::downgrade(&tree.inner);
-        let svg_data_uri =
-            "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect width='4' height='4' fill='red'/></svg>";
+        let svg_data_uri = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect width='4' height='4' fill='red'/></svg>";
         schedule_dynamic_image_load(
             &tree.inner,
             &weak,

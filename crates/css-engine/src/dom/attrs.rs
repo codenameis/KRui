@@ -1,10 +1,10 @@
 mod state;
 
 use super::{
-    DomArena, CLASS_LEN_OVERFLOW, SLOT_HAS_ATTRS, SLOT_HAS_CONTAINER_SIZE, SLOT_HAS_INLINE_CSS,
+    CLASS_LEN_OVERFLOW, DomArena, SLOT_HAS_ATTRS, SLOT_HAS_CONTAINER_SIZE, SLOT_HAS_INLINE_CSS,
 };
-use crate::atoms::{AtomId, AtomPool};
 use crate::ElementNamespace;
+use crate::atoms::{AtomId, AtomPool};
 use smallvec::SmallVec;
 
 impl DomArena {

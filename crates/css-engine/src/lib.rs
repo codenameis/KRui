@@ -54,7 +54,7 @@ pub use layer_prelude::build_effective_layer_prelude;
 #[cfg(feature = "taffy")]
 pub use taffy_adapter::run_taffy_layout;
 #[cfg(feature = "taffy")]
-pub use taffy_host::{run_taffy_layout_standalone, TaffyLayoutHost};
+pub use taffy_host::{TaffyLayoutHost, run_taffy_layout_standalone};
 
 use krui_style::{
     ColorScheme, ContainIntrinsicSize, ContentVisibility, DisplayMode, Edges, ObjectFit,

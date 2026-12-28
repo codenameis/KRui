@@ -2,11 +2,11 @@
 
 use crate::chart3d_model::{Camera3d, Chart3dDataset, Chart3dSpec, Hit3d};
 use crate::raster3d::RasterBuffer3d;
-use crate::scale::{nice_tick_step, Domain};
+use crate::scale::{Domain, nice_tick_step};
 use crate::theme::ChartTheme;
 use krui_style::Color;
 use krui_ui_types::{
-    apply_color_alpha, BatchMarker, BatchSegment, CanvasContext2D, CanvasMarkerShape, Size,
+    BatchMarker, BatchSegment, CanvasContext2D, CanvasMarkerShape, Size, apply_color_alpha,
 };
 
 /// Renders 3D hover XYZ projection drop-lines onto active back walls + point halo ring.

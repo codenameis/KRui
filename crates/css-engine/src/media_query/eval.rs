@@ -35,7 +35,7 @@ pub(super) fn parse_single_media_query(raw: &str, deps: &mut MediaDeps) -> Optio
                     negated: false,
                     media_type: MediaType::All,
                     feature: Some(MediaFeature::Const(false)),
-                })
+                });
             }
         };
         s = strip_leading_kw(rest, "and").unwrap_or(rest).trim();
@@ -62,11 +62,7 @@ enum TriBool {
 impl TriBool {
     #[inline]
     const fn from_bool(b: bool) -> Self {
-        if b {
-            Self::True
-        } else {
-            Self::False
-        }
+        if b { Self::True } else { Self::False }
     }
 
     #[inline]

@@ -325,9 +325,5 @@ fn vec_angle(ux: f64, uy: f64, vx: f64, vy: f64) -> f64 {
         .sqrt()
         .max(1e-18);
     let ang = (dot / len).clamp(-1.0, 1.0).acos();
-    if ux * vy - uy * vx < 0.0 {
-        -ang
-    } else {
-        ang
-    }
+    if ux * vy - uy * vx < 0.0 { -ang } else { ang }
 }

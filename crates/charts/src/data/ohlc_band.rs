@@ -190,9 +190,10 @@ impl OhlcColumns {
             *last_l = last_l.min(price);
         }
         if delta_volume.is_finite()
-            && let Some(last_v) = self.volume.last_mut() {
-                *last_v = (*last_v + delta_volume).max(0.0);
-            }
+            && let Some(last_v) = self.volume.last_mut()
+        {
+            *last_v = (*last_v + delta_volume).max(0.0);
+        }
         let len = self.len();
         if len > 0 {
             let last_i = len - 1;
@@ -205,9 +206,10 @@ impl OhlcColumns {
             );
             self.ha_last = next;
             if last_i.is_multiple_of(HA_CHECKPOINT_STRIDE)
-                && let Some(slot) = self.ha_checkpoints.get_mut(last_i / HA_CHECKPOINT_STRIDE) {
-                    *slot = next.unwrap_or((f64::NAN, f64::NAN));
-                }
+                && let Some(slot) = self.ha_checkpoints.get_mut(last_i / HA_CHECKPOINT_STRIDE)
+            {
+                *slot = next.unwrap_or((f64::NAN, f64::NAN));
+            }
         }
         self.revision = self.revision.wrapping_add(1);
     }

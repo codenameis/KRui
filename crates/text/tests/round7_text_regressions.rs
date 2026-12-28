@@ -67,10 +67,12 @@ fn non_finite_font_face_metrics_overrides_are_ignored_safely() {
     let shaped = engine.shape_styled_text("Hello Round7", &style, None, 1.0);
     assert!(shaped.measured_width.is_finite() && shaped.measured_width > 0.0);
     assert!(shaped.measured_height.is_finite() && shaped.measured_height > 0.0);
-    assert!(shaped
-        .lines
-        .iter()
-        .all(|l| l.baseline_y.is_finite() && l.line_height.is_finite()));
+    assert!(
+        shaped
+            .lines
+            .iter()
+            .all(|l| l.baseline_y.is_finite() && l.line_height.is_finite())
+    );
 }
 
 #[test]
@@ -198,10 +200,12 @@ fn font_relative_line_height_cache_keys_distinguish_sizes_and_reject_non_finite(
     s_huge_ov.font_family = FontFamilyStack::intern_custom(&["Round8HugeOverride", "sans-serif"]);
     let l_huge_ov = engine.shape_styled_text("Line", &s_huge_ov, None, 1.0);
     assert!(l_huge_ov.measured_height.is_finite() && l_huge_ov.measured_height > 0.0);
-    assert!(l_huge_ov
-        .lines
-        .iter()
-        .all(|l| l.baseline_y.is_finite() && l.line_height.is_finite()));
+    assert!(
+        l_huge_ov
+            .lines
+            .iter()
+            .all(|l| l.baseline_y.is_finite() && l.line_height.is_finite())
+    );
 }
 
 #[test]
