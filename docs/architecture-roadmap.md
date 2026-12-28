@@ -757,7 +757,7 @@ flowchart LR
 
 ## 6. 다음 세션 재개 가이드 (`Resume Protocol`)
 
-### 6.1 진행 상태 요약 표
+### 6.1 진행 상태 요약 표 (Superseded by [ADR-0002](decisions/0002-final-architecture-freeze.md))
 
 | Phase | 단계 목표 | 전체 | 완료 | 진행 중 | 남음 |
 |---|---|---:|---:|---:|---:|
@@ -773,6 +773,7 @@ flowchart LR
 | `2026-12-27` | `0594e8c` (`main`) | 초기 전수 감사 | 21개 크레이트 · `src/**/*.rs` 658개 모듈 전수 매핑, Axis A 8건 · Axis B 5건 진단 및 `T-01`~`T-10` 로드맵 수립 (소스 무수정) | Read-Only 감사 완료 |
 | `2026-12-28` | `10c9dd5` (`main`) | `T-01` ~ `T-10` 일괄 완료 (Step 1~6) | `krui-assets`·`krui-scene`·`krui-host-api`·`krui-native`·`krui-bench` 분리(26개 멤버), `krui-core` Sans-IO 순수화 및 `view_tree`/CSS 순환 절단, `HostedApp`/`RetainedTreeBridge` 이중 경계 및 §4 직접 의존 게이트 확립 | `architecture_dependency_gate` 및 전체 워크스페이스 통과 |
 | `2026-12-28` | `10c9dd5+` (`main`) | 후속 보완 `N-01` ~ `N-03` | `krui-ui-reactive` 분리(27개 멤버), `UiWaker` 정본 `krui-ui-types` 이동 및 `krui-signals::WakeCallback` 순수화, §4 전이 도달 금지 게이트(`Shells`/`host-api`/`renderer`/`scene`/`assets`/`ui` -/-> `krui-signals`) 추가 및 문서 동기화 | `cargo tree` 전이 0건, §4 게이트·전체 테스트 통과 |
+| `2026-12-28` | `249b8ee+` (`main`) | 최종 동결 `P0` ~ `P7` (`ADR-0002`) | `krui-layout`→`krui-css-engine::layout` 병합(26개 멤버), `ExternalViewport`→`krui-renderer`, `krui-bevy` Sans-IO 컨트롤 재분류, `input_translate.rs` 통합, R1~R5 + `only_facade_reexports_workspace_crates` + `wasm_footprint_gate` + Edition 2024 전환 + `SANCTIONED_UNSAFE_SHELLS` 일반화 | `just verify`(869 nextest) · `just targets` · raw wasm `1,172,446` B 통과 |
 
 ### 6.3 복사해서 바로 쓰는 Antigravity 세션 재개 프롬프트
 

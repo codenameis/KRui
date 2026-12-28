@@ -21,6 +21,12 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+const SANCTIONED_UNSAFE_SHELLS: &[&str] = &["android-ffi", "shell-ios"];
+const SANCTIONED_FFI_ENTRYPOINT_FILES: &[&str] = &[
+    "android-ffi/src/jni_entrypoints.rs",
+    "shell-ios/src/ffi_entrypoints.rs",
+];
+
 fn parse_manifest_lint_inheritance(text: &str) -> (bool, bool) {
     let mut section = String::new();
     let mut inherits_lints = false;
@@ -69,10 +75,11 @@ fn workspace_manifests_inherit_workspace_lints_and_clippy_budget() {
             "{} must inherit `[lints] workspace = true`",
             manifest.display()
         );
-        let is_android_ffi = member.replace('\\', "/").ends_with("android-ffi");
+        let norm = member.replace('\\', "/");
+        let is_sanctioned_shell = SANCTIONED_UNSAFE_SHELLS.iter().any(|s| norm.ends_with(s));
         assert!(
-            !has_override || is_android_ffi,
-            "{} must not override `[lints.*]` outside android-ffi",
+            !has_override || is_sanctioned_shell,
+            "{} must not override `[lints.*]` outside sanctioned shells ({SANCTIONED_UNSAFE_SHELLS:?})",
             manifest.display()
         );
     }
@@ -216,7 +223,7 @@ impl LintAttrScanner<'_> {
                 .get_ident()
                 .map_or_else(|| "export".to_string(), ToString::to_string);
             self.violations.push(format!(
-                "{}: forbidden `{name}` attribute outside android-ffi",
+                "{}: forbidden `{name}` attribute outside sanctioned FFI entrypoints",
                 self.path.display()
             ));
             return;
@@ -430,10 +437,12 @@ fn production_sources_forbid_allow_and_non_jni_expect() {
         let src = fs::read_to_string(&path).expect("read rs");
         scan_review_allow_comments(&path, &src, &mut violations);
         let ast = syn::parse_file(&src).expect("parse rs");
-        let allow_jni = path.ends_with(Path::new("android-ffi/src/jni_entrypoints.rs"));
+        let allow_ffi_expect = SANCTIONED_FFI_ENTRYPOINT_FILES
+            .iter()
+            .any(|rel| path.ends_with(Path::new(rel)));
         let mut scanner = LintAttrScanner {
             path: &path,
-            allow_jni_unsafe_expect: allow_jni,
+            allow_jni_unsafe_expect: allow_ffi_expect,
             jni_unsafe_expects: 0,
             violations: &mut violations,
         };

@@ -1,7 +1,7 @@
 # ADR-0001: KRui v3.1 Tier Coexistence Architecture (SPI Kiosk ~ 120FPS 3D Engine ~ Wear OS ~ Web DOM)
 
 - **Date**: 2026-11-25
-- **Status**: Accepted (Approved by user)
+- **Status**: Partially superseded by [ADR-0002](0002-final-architecture-freeze.md) (Stylo 0.22 has been replaced by pure-Rust `krui-css-engine` with merged `layout` module over `taffy 0.15`; `krui-compiler`/`krui-macros` replaced by `.htmlx` + `ui-macros`; unsafe/cross-platform freeze governed by ADR-0002)
 
 ## Context
 

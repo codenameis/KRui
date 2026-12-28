@@ -1,50 +1,177 @@
 # KRui Architecture & Design Decisions
 
-This document records the architecture of **KRui** across all **27 workspace members** (root `krui`, `apps/showcase`, and 25 `crates/*` packages) using the compile-time `.htmlx` + co-located `.css` + `#[derive(Widget)]` / `#[derive(View)]` pipeline over dual trait boundaries: `RetainedTreeBridge` (`krui-native::ViewTreeBridge` and `krui-web::WebDomTreeBridge`) and `HostedApp` (`krui-core::CoreApp` and `krui-native::NativeApp`).
+This document records the frozen architecture of **KRui** (**Rust Edition 2024**, **26 workspace members**: root `krui`, `apps/showcase`, and 24 `crates/*` packages, all `publish = false`) governed by [ADR-0002](docs/decisions/0002-final-architecture-freeze.md). KRui builds unidirectional UIs from compile-time `.htmlx` + co-located `.css` + `#[derive(Widget)]` / `#[derive(View)]` over dual trait boundaries: `krui_ui_types::RetainedTreeBridge` (`krui-native::ViewTreeBridge` / `krui-web::WebDomTreeBridge`) and `krui_host_api::HostedApp` (`krui-core::CoreApp` / `krui-native::NativeApp`).
 
 ---
 
-## 1. Workspace Layout (27 Workspace Members)
+## 1. Layered Architecture
 
-Dependencies flow strictly downward per §4 allowlist (enforced by [`crates/integration-tests/tests/architecture_dependency_gate.rs`](crates/integration-tests/tests/architecture_dependency_gate.rs)). `krui-css-engine` is the **sole CSS owner**, and engine crates are Sans-IO.
+```mermaid
+flowchart TD
+  classDef found fill:#f4f4f4,stroke:#777
+  classDef contract fill:#e8f0ff,stroke:#46a
+  classDef engine fill:#ffe,stroke:#995
+  classDef front fill:#fef0e0,stroke:#c80
+  classDef ctrl fill:#e6ffe6,stroke:#090,stroke-width:2px
+  classDef shell fill:#efe,stroke:#575
+  classDef planned fill:#fff,stroke:#999,stroke-dasharray:5 5
+  classDef app fill:#eef,stroke:#557
+
+  subgraph APPS["Apps / SDK"]
+    krui["krui (facade + launch)"]:::app
+    showcase["krui-showcase"]:::app
+  end
+
+  subgraph SHELLS["Shells (HostedApp consumers)"]
+    winit["krui-winit"]:::shell
+    ehost["krui-engine-host"]:::shell
+    kms["krui-kms"]:::shell
+    andr["krui-android-ffi"]:::shell
+    ios["krui-shell-ios (planned)"]:::planned
+  end
+
+  subgraph CONTROLS["Controls (Sans-IO)"]
+    charts["krui-charts"]:::ctrl
+    bevy["krui-bevy"]:::ctrl
+  end
+
+  subgraph BACKENDS["Backends / Adapters"]
+    native["krui-native"]:::front
+    web["krui-web"]:::front
+    renderer["krui-renderer (+ ExternalViewport)"]:::front
+    assets["krui-assets"]:::front
+  end
+
+  subgraph FRONT["Frontend"]
+    ui["ui"]:::front
+    macros["ui-macros"]:::front
+  end
+
+  subgraph ENGINE["Native Engine (Sans-IO)"]
+    core["krui-core"]:::engine
+    css["krui-css-engine (+ layout)"]:::engine
+    text["krui-text"]:::engine
+  end
+
+  subgraph REACTIVE["Reactive Binding"]
+    reactive["krui-ui-reactive"]:::contract
+  end
+
+  subgraph CONTRACTS["Contracts (signals-free)"]
+    hostapi["krui-host-api"]:::contract
+    scene["krui-scene"]:::contract
+    a11y["krui-a11y"]:::contract
+    uitypes["krui-ui-types"]:::contract
+  end
+
+  subgraph FOUND["Foundation"]
+    signals["krui-signals"]:::found
+    style["krui-style"]:::found
+  end
+
+  showcase --> krui
+  showcase --> ui
+  krui --> native
+  krui --> web
+  krui --> winit
+  krui --> charts
+  krui --> assets
+  winit --> hostapi
+  winit --> renderer
+  ehost --> hostapi
+  ehost --> renderer
+  kms --> hostapi
+  kms --> renderer
+  andr --> hostapi
+  andr --> renderer
+  ios -.-> hostapi
+  ios -.-> renderer
+  charts --> signals
+  charts --> uitypes
+  bevy --> signals
+  bevy --> uitypes
+  bevy -- "feature viewport" --> renderer
+  bevy -- "feature viewport" --> hostapi
+  native --> core
+  native --> ui
+  native --> hostapi
+  web --> reactive
+  ui --> uitypes
+  ui --> macros
+  macros --> css
+  renderer --> scene
+  assets --> uitypes
+  core --> hostapi
+  core --> reactive
+  core --> css
+  core --> text
+  css --> style
+  text --> style
+  reactive --> uitypes
+  reactive --> signals
+  hostapi --> scene
+  hostapi --> a11y
+  hostapi --> uitypes
+  scene --> uitypes
+  a11y --> style
+  uitypes --> style
+```
+
+---
+
+## 2. Platform Matrix
+
+| Platform | Shell | Render | IME Owner | Status |
+|---|---|---|---|---|
+| Windows / macOS / Linux | `krui-winit` | `wgpu` (DX12/Vulkan/Metal), `tiny-skia` fallback | winit `Ime` | Primary |
+| 3D Engine HUD | `krui-engine-host` | Shared engine `wgpu::Device` (`WgpuRenderer`) | Engine input forwarding | Primary |
+| Android / Wear OS | `krui-android-ffi` (sanctioned-unsafe) | CPU `ARGB_8888` copy (target: `ANativeWindow` -> `wgpu`) | Kotlin `InputConnection` | Experimental |
+| iOS | `krui-shell-ios` (planned, sanctioned-unsafe) | Target: `CAMetalLayer` -> `wgpu` Metal | Swift `UITextInput` | Planned |
+| Web (`wasm32`) | `krui::launch` + `krui-web` | Browser DOM + native CSS + canvas islands | Browser native | Experimental |
+| Linux kiosk | `krui-kms` | DRM dumb buffer (CPU) | `evdev` | Experimental |
+
+---
+
+## 3. Workspace Layout (26 Workspace Members)
+
+Dependencies flow strictly downward per `ALLOWED_INTERNAL_DEPS` and `FORBIDDEN_TRANSITIVE_DEPS` in [`crates/integration-tests/tests/architecture_dependency_gate.rs`](crates/integration-tests/tests/architecture_dependency_gate.rs). Every manifest is `publish = false`.
 
 | Member Path | Crate Name | Domain Capability | `unsafe` Policy |
 |---|---|---|---|
-| [`.`](src/lib.rs) | `krui` | Slim umbrella SDK & unified desktop/`wasm32` launcher (`krui::launch`, sole `KRUI_*` env parser `renderer_config_from_env`) with additive `desktop`, `desktop-lite`, `native`, `tray`, `http-assets`, `charts`, `tokio`, `web`, `web-dom`, `web-gpu-3d` features (no direct `core`/`renderer`/`bevy` deps) | `#![forbid(unsafe_code)]` |
-| [`apps/showcase`](apps/showcase/src/main.rs) | `krui-showcase` | Reference `.htmlx` desktop/WASM showcase exercising pure CSS and cancellable `Async::new_cancellable` jobs | `#![forbid(unsafe_code)]` |
-| [`crates/signals`](crates/signals/src/lib.rs) | `krui-signals` | Session-isolated `!Send + !Sync` `Copy` reactive primitives (`Signal`, `Computed`, `Effect`, `Resource`, `Scope`, `FrameClock`, `WakeCallback`, `tokio_bridge`, `runtime/{propagation,scope,session_hub}`) over acyclic `arena_types` | `#![forbid(unsafe_code)]` |
-| [`crates/style`](crates/style/src/lib.rs) | `krui-style` | Pure CSS data model (`layout_types/box_primitives`, `easing`, `animation_spec`, `transition/clauses`, `paint_types`, `ColorScheme`, `CursorStyle`, `Affine2`, text sanitization) | `#![forbid(unsafe_code)]` |
-| [`crates/ui-types`](crates/ui-types/src/lib.rs) | `krui-ui-types` | Pure host-neutral contract crate depending only on `krui-style` (`NodeId`, `RetainedTreeBridge`, canonical `UiWaker`, `Hangul2BulsikAutomaton`, `ime`, `input_routing`, `widget_snapshot`, `TaskSpawner`, `AbortToken`, `Timestamp`, `AssetLoader`, SVG template parser, `CanvasCommand`) | `#![forbid(unsafe_code)]` |
-| [`crates/ui-reactive`](crates/ui-reactive/src/lib.rs) | `krui-ui-reactive` | Reactive bridge combining `krui-ui-types` + `krui-signals` (`control_flow`, `for_reconcile`, `*Target`/`ClickBinding` signal event adapters, `shake_transform`/`nudge_transform`, `set_ui_waker`/`set_session_ui_waker`) | `#![forbid(unsafe_code)]` |
-| [`crates/assets`](crates/assets/src/lib.rs) | `krui-assets` | Local `FsAssetLoader` + `CompositeAssetLoader` and opt-in `feature = "http"` `HttpAssetLoader` injected into Sans-IO engine via `AssetLoader` | `#![forbid(unsafe_code)]` |
-| [`crates/css-engine`](crates/css-engine/src/lib.rs) | `krui-css-engine` | **Sole CSS owner**: `cssparser` + `taffy 0.15` cascade, selectors, custom properties, `@layer`, `@media`, `@supports`, `@keyframes`, container queries, and transitions | `#![forbid(unsafe_code)]` |
-| [`crates/layout`](crates/layout/src/lib.rs) | `krui-layout` | Taffy (`0.15`) Flexbox, CSS Grid, and block layout solver | `#![forbid(unsafe_code)]` |
-| [`crates/text`](crates/text/src/lib.rs) | `krui-text` | Sans-IO `cosmic-text` shaping core, Unicode BiDi, glyph rasterization, `TextEditBuffer`, plus opt-in `system-fonts` OS loader feature | `#![forbid(unsafe_code)]` |
-| [`crates/a11y`](crates/a11y/src/lib.rs) | `krui-a11y` | Neutral `AccessTree` / `A11yActionRequest` semantic builder (secret masking, focus order) with optional `accesskit` conversion feature | `#![forbid(unsafe_code)]` |
-| [`crates/scene`](crates/scene/src/lib.rs) | `krui-scene` | Pure display-list contract (`PaintScene`, `DrawPrimitive`, `PaintScenePool`, `DynamicSlotBuffer`, `FrameDamageOutput`, `ScrollShiftHint`, `PositionedGlyph`, `DeferredGlyphSource`) decoupled from `krui-text` | `#![forbid(unsafe_code)]` |
-| [`crates/host-api`](crates/host-api/src/lib.rs) | `krui-host-api` | Platform-neutral host shell contract (`HostedApp`, `EngineHudExt`, `WidgetSnapshotApp`, `Frame`, `NextFrame`, `InputOutcome`, `PollOutcome`, `PlatformOutput`, `ImeOutput`) | `#![forbid(unsafe_code)]` |
-| [`crates/charts`](crates/charts/src/lib.rs) | `krui-charts` | Backend-neutral 2D/3D chart primitives (re-exported under `krui/charts`) | `#![forbid(unsafe_code)]` |
-| [`crates/core`](crates/core/src/lib.rs) | `krui-core` | 100% Sans-IO `ViewTree` (`ViewTreeInner` <= 8 fields; no `tokio`/`fs`/`env`/`thread`), non-`Clone` `CoreApp` (`impl HostedApp + EngineHudExt`), and `CoreWidgetApp` (`impl WidgetSnapshotApp`) | `#![forbid(unsafe_code)]` |
-| [`crates/native`](crates/native/src/lib.rs) | `krui-native` | Executor-neutral composition crate (`NativeApp::builder()`, `ViewTreeBridge`, opt-in `tokio`, `system-fonts`, `accesskit`, `test-harness` `TestHarness`) | `#![forbid(unsafe_code)]` |
-| [`crates/renderer`](crates/renderer/src/lib.rs) | `krui-renderer` | `WgpuRenderer` (SDF quads, blur, LRU texture cache) and `TinySkiaRenderer` CPU fallback consuming `krui-scene` + injected `RendererRuntimeConfig` (zero `krui-core`/`krui-layout`/`std::env` deps) | `#![forbid(unsafe_code)]` |
-| [`crates/winit`](crates/winit/src/lib.rs) | `krui-winit` | **Primary Production Host**: Desktop single/multi-window `winit` loop consuming `HostedApp` (`EngineSession<A: HostedApp>`), IME/AccessKit/clipboard/tray bridges | `#![forbid(unsafe_code)]` |
-| [`crates/engine-host`](crates/engine-host/src/lib.rs) | `krui-engine-host` | **Primary Production Host**: In-pass 3D engine UI host consuming `EngineHudExt`, external `wgpu::Device`/`Queue`, `RawWgpuViewport` (`examples/hud_demo.rs`) | `#![forbid(unsafe_code)]` |
-| [`crates/kms`](crates/kms/src/lib.rs) | `krui-kms` | **Experimental Preview**: Linux DRM DumbBuffer + `DIRTYFB` union-bbox commit planner and `evdev` kiosk router consuming `HostedApp` (`examples/kiosk_demo.rs`) | `#![forbid(unsafe_code)]` |
-| [`crates/bevy`](crates/bevy/src/lib.rs) | `krui-bevy` | **Experimental Preview**: Bevy ECS `mode_a` sync host over `krui-engine-host` + `EngineHudExt` (zero direct `krui-renderer` dep) | `#![forbid(unsafe_code)]` |
-| [`crates/android-ffi`](crates/android-ffi/src/lib.rs) | `krui-android-ffi` | **Experimental Preview**: Safe Android JNI boundary consuming `Box<dyn HostedApp>` / `Box<dyn WidgetSnapshotApp>` (`0` `unsafe {}` blocks, `7` `#[no_mangle]` exports, neutral `krui-a11y` without `accesskit`) | `#![deny(unsafe_code)]` |
-| [`crates/web-dom`](crates/web-dom/src/lib.rs) | `krui-web` | **Experimental Preview**: Standalone browser DOM + native CSS + `<canvas>` backend with `WebDomTreeBridge` (`impl RetainedTreeBridge`) and host-runnable `MockDomBackend` | `#![forbid(unsafe_code)]` |
-| [`crates/ui-macros`](crates/ui-macros/src/lib.rs) | `ui-macros` | Compile-time proc-macro crate for `#[derive(Widget)]` / `#[derive(View)]`, `.htmlx` parser/validator, `css_scope`, `struct_analyze`, and `const _: () = { ... };` codegen | `#![forbid(unsafe_code)]` |
-| [`crates/ui`](crates/ui/src/lib.rs) | `ui` | Backend-neutral unidirectional runtime (`Prop`, `Emit`, `Use`, `Provide`, `Async`, `CancelFlag`, `Job`, `UiTurnDriver`, `default = []`, `test-harness = []`; zero `core`/`web`/`winit`/`tokio` deps) | `#![forbid(unsafe_code)]` |
-| [`crates/integration-tests`](crates/integration-tests/Cargo.toml) | `krui-integration-tests` | Isolated workspace verification crate (`publish = false`): compile-fail guards, E2E UI/IME/transition/scoping suites, engine suites, and §4 dependency/cycle/Sans-IO gates | `#![forbid(unsafe_code)]` |
-| [`crates/bench`](crates/bench/src/main.rs) | `krui-bench` | Controlled 120/144Hz performance and CSS stress benchmark binary (`publish = false`) depending directly on low-level engine crates | `#![forbid(unsafe_code)]` |
+| [`.`](src/lib.rs) | `krui` | Slim umbrella SDK facade & unified desktop/`wasm32` launcher (`krui::launch`, sole `KRUI_*` env parser) with additive features (`desktop`, `desktop-lite`, `native`, `tray`, `http-assets`, `charts`, `tokio`, `web`, `web-dom`, `web-gpu-3d`) | `#![forbid(unsafe_code)]` |
+| [`apps/showcase`](apps/showcase/src/main.rs) | `krui-showcase` | Reference `.htmlx` desktop/WASM showcase (depends only on `krui` and `ui`) | `#![forbid(unsafe_code)]` |
+| [`crates/signals`](crates/signals/src/lib.rs) | `krui-signals` | Zero-dep session-isolated `!Send + !Sync` reactive primitives (`Signal`, `Computed`, `Effect`, `Resource`, `Scope`, `FrameClock`, `WakeCallback`) | `#![forbid(unsafe_code)]` |
+| [`crates/style`](crates/style/src/lib.rs) | `krui-style` | Zero-dep pure CSS value/geometry model (`LayoutRect`, `Color`, `Affine2`, `DamageRect`, easing, animations, transitions) | `#![forbid(unsafe_code)]` |
+| [`crates/ui-types`](crates/ui-types/src/lib.rs) | `krui-ui-types` | Pure host-neutral contract crate depending only on `krui-style` (`NodeId`, `RetainedTreeBridge`, canonical `UiWaker`, `Hangul2BulsikAutomaton`, `InputKind`, `CanvasCommand`, `AssetLoader`, SVG codec) | `#![forbid(unsafe_code)]` |
+| [`crates/ui-reactive`](crates/ui-reactive/src/lib.rs) | `krui-ui-reactive` | Orphan-rule reactive binding crate (`control_flow`, `for_reconcile`, `*Target`/`ClickBinding` adapters, `shake_transform`/`nudge_transform`, `set_ui_waker`) | `#![forbid(unsafe_code)]` |
+| [`crates/assets`](crates/assets/src/lib.rs) | `krui-assets` | Local `FsAssetLoader` + `CompositeAssetLoader` and opt-in `feature = "http"` `HttpAssetLoader` | `#![forbid(unsafe_code)]` |
+| [`crates/css-engine`](crates/css-engine/src/lib.rs) | `krui-css-engine` | **Sole CSS & Layout owner**: `cssparser` cascade, selectors, variables, `@layer`/`@media`/`@supports`/`@keyframes`, plus merged `layout` module owning `taffy 0.15` (`feature = "taffy"`) | `#![forbid(unsafe_code)]` |
+| [`crates/text`](crates/text/src/lib.rs) | `krui-text` | Sans-IO `cosmic-text` shaping core, Unicode BiDi, glyph rasterization, `TextEditBuffer`, opt-in `system-fonts` | `#![forbid(unsafe_code)]` |
+| [`crates/a11y`](crates/a11y/src/lib.rs) | `krui-a11y` | Neutral `AccessTree` / `A11yActionRequest` semantic builder (secret masking, focus order) with optional `accesskit` | `#![forbid(unsafe_code)]` |
+| [`crates/scene`](crates/scene/src/lib.rs) | `krui-scene` | Pure display-list contract (`PaintScene`, `DrawPrimitive`, `PaintScenePool`, `DynamicSlotBuffer`, `FrameDamageOutput`, `ScrollShiftHint`, `DeferredGlyphSource`) | `#![forbid(unsafe_code)]` |
+| [`crates/host-api`](crates/host-api/src/lib.rs) | `krui-host-api` | Platform-neutral shell contract (`HostedApp`, `EngineHudExt`, `WidgetSnapshotApp`, `Frame`, `#[non_exhaustive] NextFrame`/`ImeSessionState`/`PointerInteractionState`/`ClipboardRequest`) | `#![forbid(unsafe_code)]` |
+| [`crates/charts`](crates/charts/src/lib.rs) | `krui-charts` | Optional Sans-IO 2D/3D chart user control (`SANS_IO_CRATES`) | `#![forbid(unsafe_code)]` |
+| [`crates/bevy`](crates/bevy/src/lib.rs) | `krui-bevy` | Optional Sans-IO Bevy ECS inspector and `BevyViewportControl` adapter (`feature = "viewport"` gates `krui-renderer`, `krui-host-api`, `wgpu`) | `#![forbid(unsafe_code)]` |
+| [`crates/core`](crates/core/src/lib.rs) | `krui-core` | 100% Sans-IO `ViewTree` (`ViewTreeInner` <= 8 fields), `CoreApp` (`impl HostedApp + EngineHudExt`), `CoreWidgetApp` (`impl WidgetSnapshotApp`) | `#![forbid(unsafe_code)]` |
+| [`crates/native`](crates/native/src/lib.rs) | `krui-native` | Sole composition root wiring `ui` and `krui-core` (`NativeApp::builder()`, `ViewTreeBridge`, opt-in `tokio`/`system-fonts`/`accesskit`/`test-harness`) | `#![forbid(unsafe_code)]` |
+| [`crates/renderer`](crates/renderer/src/lib.rs) | `krui-renderer` | `WgpuRenderer`, `TinySkiaRenderer`, and `ExternalViewport` (`#[cfg(feature = "gpu")]`, zero `krui-core`/`std::env`/`krui-text` deps) | `#![forbid(unsafe_code)]` |
+| [`crates/winit`](crates/winit/src/lib.rs) | `krui-winit` | **Primary Production Shell**: Desktop single/multi-window `winit` loop with unified `input_translate.rs` | `#![forbid(unsafe_code)]` |
+| [`crates/engine-host`](crates/engine-host/src/lib.rs) | `krui-engine-host` | **Primary Production Shell**: In-pass 3D engine UI host over shared `wgpu::Device`/`Queue` via `WgpuRenderer` | `#![forbid(unsafe_code)]` |
+| [`crates/kms`](crates/kms/src/lib.rs) | `krui-kms` | **Experimental Preview Shell**: Linux DRM DumbBuffer + `DIRTYFB` planner and `evdev` kiosk router | `#![forbid(unsafe_code)]` |
+| [`crates/android-ffi`](crates/android-ffi/src/lib.rs) | `krui-android-ffi` | **Experimental Preview Shell (Sanctioned-Unsafe)**: Android JNI boundary (`0` `unsafe {}` blocks, `7` `#[unsafe(no_mangle)]` exports, unified `input_translate.rs`) | `#![deny(unsafe_code)]` |
+| [`crates/web-dom`](crates/web-dom/src/lib.rs) | `krui-web` | **Experimental Preview Backend**: Browser DOM + native CSS + canvas islands (`WebDomTreeBridge`, `MockDomBackend`) | `#![forbid(unsafe_code)]` |
+| [`crates/ui-macros`](crates/ui-macros/src/lib.rs) | `ui-macros` | Proc-macro crate for `#[derive(Widget)]` / `#[derive(View)]`, `.htmlx`, `css_scope` (zero `taffy`/`slotmap`) | `#![forbid(unsafe_code)]` |
+| [`crates/ui`](crates/ui/src/lib.rs) | `ui` | Backend-neutral unidirectional runtime (`Prop`, `Emit`, `Use`, `Provide`, `Async`, `CancelFlag`, `Job`, `UiTurnDriver`; zero `signals`/`core`/`web` deps) | `#![forbid(unsafe_code)]` |
+| [`crates/integration-tests`](crates/integration-tests/Cargo.toml) | `krui-integration-tests` | Isolated CI gates (`architecture_dependency_gate`, `change_locality_gate`, `wasm_footprint_gate`, `probe_and_bench_gates`, `bench_and_lint_gates`, `htmlx_compile_fail_guards`, E2E suites) | `#![forbid(unsafe_code)]` |
+| [`crates/bench`](crates/bench/src/main.rs) | `krui-bench` | Controlled 120/144Hz performance and CSS stress benchmark binary | `#![forbid(unsafe_code)]` |
 
 ---
 
-## 2. Key Architectural Invariants
+## 4. Key Architectural Invariants
 
-1. **Dual Trait Boundaries (`RetainedTreeBridge` + `HostedApp`)**: `ui::UiTurnDriver` drives `krui-native::ViewTreeBridge` and `krui-web::WebDomTreeBridge` through `krui_ui_types::RetainedTreeBridge` (with zero direct or transitive dependency on `krui-signals`, `krui-ui-reactive`, `krui-core`, or `krui-winit`); all 4 native shells (`krui-winit`, `krui-engine-host`, `krui-kms`, `krui-android-ffi`), plus `krui-host-api`, `krui-renderer`, `krui-scene`, and `krui-assets`, consume pure contracts without directly or transitively depending on `krui-core`, `krui-signals`, `krui-ui-reactive`, or `ui`.
-2. **Sealed Unidirectional Ports & Component Hygiene**: `#[derive(Widget)]` prohibits `Use<S>` and nested `View` components; `#[derive(View)]` isolates generated `impl ComponentInstance` inside `const _: () = { ... };`. Generated `__ui_set_prop_*` / `__ui_drain_emit_*` helpers require sealed `PortAccessToken`, and `UiTurnDriver` clears residual emit queues when `MAX_EMIT_DRAIN_PASSES` (32) is hit.
-3. **Single CSS Owner & Scoped Styles**: `krui-css-engine` owns all CSS parsing/cascade/variables in pure safe Rust (`#![forbid(unsafe_code)]`). `ui-macros::css_scope` scopes component `.css` rules across statement at-rules (`@layer`, `@import`), functional pseudos (`:is`, `:where`, `:not`, `:has`), `:host`, and `data-host-c`/`data-tag`-anchored `::part()`.
-4. **Tier-1 Zero-Relayout Fast Path & Deferred Glyphs**: `opacity` and `transform` transitions interpolate without invoking Taffy layout (`0` relayouts over 120 frames). `krui-scene::DrawPrimitive::TextGlyphs` holds per-run `Arc<dyn DeferredGlyphSource>` so `PositionedGlyph` stays `Copy` and `krui-scene`/`krui-renderer` remain decoupled from `krui-core`/`krui-layout`.
-5. **Acyclic Workspace & Enforced §4 Gate**: `crates/integration-tests/tests/architecture_dependency_gate.rs` parses `cargo metadata --no-deps --format-version 1` and runs `syn` AST checks to block forbidden direct edges, forbidden transitive reachability (`Shells`/`host-api`/`renderer`/`scene`/`assets`/`ui` -/-> `krui-signals`/`krui-ui-reactive`), crate/sibling-module SCC cycles, Sans-IO violations (`fs`/`env`/`process`/`net`/`thread::spawn`/`Instant::now`/`SystemTime::now`), and direct `std::env` reads inside `krui-renderer`.
-6. **OS-Owned IME, Neutral A11y & Cancellable Async**: `ime_target` stays pinned across mid-composition focus changes; password fields disable IME (`InputKind::Password`); `krui-a11y::AccessTree` masks secrets identically across shells with optional `accesskit` conversion. `Async::new_cancellable` passes a cooperative `CancelFlag` cancelled immediately on `Job` supersede or component unmount.
+1. **Dual Trait Boundaries & Transitive Isolation**: `ui::UiTurnDriver` drives `ViewTreeBridge` / `WebDomTreeBridge` via `krui_ui_types::RetainedTreeBridge`; shells consume `HostedApp` without direct or transitive reachability to `krui-signals`, `krui-ui-reactive`, `krui-core`, `ui`, `krui-native`, or `krui-web`.
+2. **Facade-Only Re-Exports & Contract Evolution**: Intermediate crates do not `pub use krui_*` (`only_facade_reexports_workspace_crates`). Shell-consumed output/state enums (`NextFrame`, `ImeSessionState`, `PointerInteractionState`, `ClipboardRequest`, `InputKind`) carry `#[non_exhaustive]`; input/draw enums remain closed for exhaustive compiler checks.
+3. **Change-Locality Rules (R1–R5)**: Zero wildcard `_ =>` on contract enums, single `input_translate.rs` per shell, single-owner external engine crates, mandatory R4 crate justification, and banned chunk suffixes (`change_locality_gate.rs`).
+4. **WASM DOM-Primary & Size Budget**: `wasm_footprint_gate.rs` keeps native engine/GPU crates out of `wasm32` builds and keeps `taffy`/`slotmap` out of `ui-macros`. `just targets` enforces raw `wasm-release <= 1,231,127` bytes (P0 baseline `1,172,501` B + 5%).
+5. **Sanctioned-Unsafe 2-Shell Policy**: Only `android-ffi` and planned `shell-ios` may declare `#![deny(unsafe_code)]` (`SANCTIONED_UNSAFE_SHELLS`, currently capped at `0` `unsafe {}` blocks and `<= 10` exports). Every other crate and binary declares `#![forbid(unsafe_code)]`.
+6. **Edition 2024 & Zero-Deception Gates**: Workspace targets Rust Edition 2024 with `[lints] workspace = true`, zero `#[allow(...)]`, zero non-sanctioned `#[expect(...)]`, and `<= 800` total lines per `.rs` file.

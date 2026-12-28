@@ -12,16 +12,16 @@ KRui는 **HTML/CSS 문법을 닮은 `.htmlx` + 동반 `.css` + `#[derive(Widget)
 | 1 | **IME 최우선**: 한/일/영 조합·변환·후보창 위치 OS 네이티브 수준 지원 (`Hangul2BulsikAutomaton` + `ime_target` 고정) |
 | 2 | **낮은 진입 장벽**: HTML5 표준 태그 기반 `.htmlx` + 동반 `.css` + `ui`/`ui-macros` 단방향 컴포넌트 모델 |
 | 3 | **이중 경계 계약**: `krui_ui_types::RetainedTreeBridge`(`krui-native::ViewTreeBridge` / `krui-web::WebDomTreeBridge`)와 `krui_host_api::HostedApp`(`krui-core::CoreApp` / `krui-native::NativeApp`)으로 프런트엔드와 호스트 셸 분리 |
-| 4 | **티어 구분 명시**: Primary Production(`krui-winit`, `krui-engine-host`), Experimental Preview(`krui-kms`, `krui-android-ffi`, `krui-web`, `krui-bevy`) |
+| 4 | **티어 구분 명시**: Primary Production(`krui-winit`, `krui-engine-host`), Experimental Preview(`krui-kms`, `krui-android-ffi`, `krui-web`), Planned(`krui-shell-ios`), Sans-IO Controls(`krui-charts`, `krui-bevy`) |
 | 5 | **고성능**: 정적 UI 유휴 0% CPU, Tier-1 컴포지터 Fast-Path 0-relayout, Tier-2 레이아웃 변경 국소 dirty |
-| 6 | **순수 CSS 단일 소유**: `krui-css-engine`(`cssparser` + `taffy 0.15`, `#![forbid(unsafe_code)]`) 단독 CSS 파싱·캐스케이드·변수·스코핑 |
+| 6 | **순수 CSS & 레이아웃 단일 소유**: `krui-css-engine`(`cssparser` + 선택적 `layout` 모듈 `taffy 0.15`, `#![forbid(unsafe_code)]`) 단독 CSS 파싱·캐스케이드·변수·레이아웃 |
 | 7 | **단방향 포트 & 비동기**: `Prop<T>` / `Emit<T>` / `Use<S>` / `Provide<S>` / `Job<C>` / `Async<T>`(`CancelFlag`) + `UiTurnDriver` 4단계 턴 루프 |
 
 ---
 
 ## 1. 절대 규칙 (Guardrails)
 
-1. **`unsafe` 최소화**: 전 크레이트 `#![forbid(unsafe_code)]`. 유일한 예외는 `krui-android-ffi`뿐이며 `#![deny(unsafe_code)]`, 직접 `unsafe {}` 0줄, FFI `#[no_mangle]` ≤ 10개(현행 7개, `// SAFETY:` 주석 필수).
+1. **`unsafe` 최소화 (ADR-0002)**: 전 크레이트 `#![forbid(unsafe_code)]`. 예외는 **sanctioned-unsafe 모바일 셸 2개**(`krui-android-ffi`, 계획 `krui-shell-ios`)뿐이며 `#![deny(unsafe_code)]`, 블록마다 `// SAFETY:` 필수, `unsafe {}` 블록 수 및 FFI `#[unsafe(no_mangle)]` 내보내기 상한(현행 `0`블록 / `7`내보내기, 상한 `0`/`10`)을 `probe_and_bench_gates.rs` AST 게이트로 강제합니다.
 2. **컴파일 타임 `.htmlx`/`.css` 전개**: `ui-macros`는 형제 `<name>.htmlx` 및 선택적 `<name>.css`를 컴파일 타임에 전개하며 `include_bytes!`로 Cargo 변경 추적을 겁니다(파일 쓰기 `std::fs::write` 금지).
 3. **단일 CSS 소유 & 비차단 진단**: CSS 파싱·캐스케이드·변수는 `krui-css-engine` 단독 담당합니다. 미지원 선언은 W3C drop + 진단, 마크업/포트/바인딩 오류는 `syn::Error`(패닉 금지)로 차단합니다.
 4. **2계층 Fast-Path 불변식**:
@@ -67,14 +67,16 @@ KRui는 **HTML/CSS 문법을 닮은 `.htmlx` + 동반 `.css` + `#[derive(Widget)
 | 반복 실수 유형 | 강제 수단 | 핵심 불변식 |
 |---|---|---|
 | `.htmlx` 문법·포트·계층 위반 | `crates/integration-tests/tests/htmlx_compile_fail_guards.rs` | 단일 루트, `key` 필수, `Prop`/`Emit` 타입·오타, `Widget` 내 `Use`/`View` 차단 |
-| 단방향 턴·키 리스트·`Job` 취소 회귀 | `tests/htmlx_showcase_e2e.rs`, `tests/css_transitions_and_scoping_e2e.rs` | `Job` 취소(`CancelFlag`), 키 순서 변경 시 자식 상태 보존, 100회 순환 누수 0 |
-| Tier-1 Fast-Path · CSS 스코핑 이탈 | `tests/css_transitions_and_scoping_e2e.rs`, `crates/ui-macros/src/css_scope.rs` | 120프레임 `opacity`/`transform` relayout 0회, `@layer`/`::part()`/`:has()` 격리 |
-| IME 조합 · 시맨틱 폼 속성 회귀 | `tests/ime_and_controls_e2e.rs` | 두벌식 조합/분해, 포커스 이동 중 `ime_target` 유지, 비밀번호 IME 차단, `type`/`placeholder`/`@focus`/`@blur` |
+| 단방향 턴·키 리스트·`Job` 취소 회귀 | `crates/integration-tests/tests/htmlx_showcase_e2e.rs`, `crates/integration-tests/tests/css_transitions_and_scoping_e2e.rs` | `Job` 취소(`CancelFlag`), 키 순서 변경 시 자식 상태 보존, 100회 순환 누수 0 |
+| Tier-1 Fast-Path · CSS 스코핑 이탈 | `crates/integration-tests/tests/css_transitions_and_scoping_e2e.rs`, `crates/ui-macros/src/css_scope.rs` | 120프레임 `opacity`/`transform` relayout 0회, `@layer`/`::part()`/`:has()` 격리 |
+| IME 조합 · 시맨틱 폼 속성 회귀 | `crates/integration-tests/tests/ime_and_controls_e2e.rs` | 두벌식 조합/분해, 포커스 이동 중 `ime_target` 유지, 비밀번호 IME 차단, `type`/`placeholder`/`@focus`/`@blur` |
 | `web-dom` 이중 백엔드 브리지 결함 | `crates/web-dom/tests/web_dom_tests.rs`, `crates/ui/tests/web_dom_bridge_e2e.rs` | `MockDomBackend` 반응형 바인딩, `WebDomTreeBridge` + `mount_with_bridge`/`flush_turn_with_bridge` 및 리스너 정리 |
-| 하드코딩 색상·개발자 경로 | `tests/anti_hardcode_lint_gate.rs` | `apps/showcase/src`·`crates/ui/src` `Color::rgb(a)` 0건, 프로덕션 개발자 경로 0건 |
-| 안전·모듈 위생·코어 비대화 | `tests/probe_and_bench_gates.rs` | `#![forbid(unsafe_code)]`(`android-ffi` 예외 `0 unsafe {}`·`<=10 #[no_mangle]`), `mod.rs`/`utils.rs` 0건, 파일 `<=800`줄, `ViewTreeInner` `<=8`필드 |
-| Clippy · 순환 의존 · 린트 우회 | `Cargo.toml`, `clippy.toml` | 전 크레이트 `[lints] workspace = true`, Tier-1 `#[expect]`·`#[allow]` 0건 |
-| §4 의존 허용 목록 · 모듈 DAG · Sans-IO | `crates/integration-tests/tests/architecture_dependency_gate.rs` | `cargo metadata --no-deps` 기반 27개 크레이트 허용 간선 + 전이 도달 금지(`Shells`/`host-api`/`renderer`/`scene`/`assets`/`ui` -/-> `krui-signals`/`krui-ui-reactive`), 크레이트/형제 모듈 SCC 순환 0건, 코어 및 텍스트(--no-default-features) `fs`/`env`/`process`/`net`/`thread::spawn`/벽시계 0건, `krui-renderer` `std::env` 0건 |
+| 하드코딩 색상·개발자 경로 | `crates/integration-tests/tests/anti_hardcode_lint_gate.rs` | `apps/showcase/src`·`crates/ui/src` `Color::rgb(a)` 0건, 프로덕션 개발자 경로 0건 |
+| 안전·모듈 위생·코어 비대화 | `crates/integration-tests/tests/probe_and_bench_gates.rs`, `crates/integration-tests/tests/bench_and_lint_gates.rs` | `#![forbid(unsafe_code)]`(sanctioned-unsafe `android-ffi`/`shell-ios` 예외: 현행 `0 unsafe {}`·`<=10 #[unsafe(no_mangle)]`), `mod.rs`/`utils.rs` 0건, 파일 `<=800`줄, `ViewTreeInner` `<=8`필드 |
+| Clippy · 순환 의존 · 린트 우회 | `Cargo.toml`, `clippy.toml` | Edition 2024, 전 크레이트 `[lints] workspace = true`, Tier-1 `#[expect]`·`#[allow]` 0건 |
+| §4 의존 허용 목록 · 모듈 DAG · Sans-IO | `crates/integration-tests/tests/architecture_dependency_gate.rs` | `cargo metadata --no-deps` 기반 26개 크레이트 허용 간선(R4 이유 필수)·`publish = false`·전이 도달 금지(`Shells`/`host-api`/`renderer`/`scene`/`assets`/`ui` -/-> `krui-signals`/`krui-ui-reactive`, `charts`/`bevy` Sans-IO 포함), 크레이트/형제 모듈 SCC 순환 0건, `krui-renderer` `std::env` 0건 |
+| 변경 국소화(R1–R5) · 파사드 전용 재노출 | `crates/integration-tests/tests/change_locality_gate.rs` | 계약 enum wildcard 0건 + `DrawPrimitive` 파일 수 ratchet, 셸당 `input_translate.rs` 1곳, 외부 엔진 단일 소유, 조각 접미사 금지·`_ops`/이력 테스트 ratchet, 중간 크레이트 `pub use krui_*` 0건 |
+| WASM 의존성 발자국 · `ui-macros` 경량화 | `crates/integration-tests/tests/wasm_footprint_gate.rs`, `just targets` | `wasm32` 금지 크레이트 0건(`-e normal,no-proc-macro`), `ui-macros` `taffy`/`slotmap` 0건, raw `wasm-release <= 1,231,127` B |
 
 ---
 

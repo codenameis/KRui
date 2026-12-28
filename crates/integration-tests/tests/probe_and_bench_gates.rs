@@ -256,36 +256,54 @@ impl<'ast> Visit<'ast> for ExportAttrAstCounter {
     }
 }
 
-fn check_android_ffi_unsafe_budget(root: &Path) {
-    let lib_rs = root.join("crates/android-ffi/src/lib.rs");
-    let content = fs::read_to_string(&lib_rs).expect("read android-ffi lib.rs");
-    assert!(
-        has_inner_unsafe_lint(&content, "deny"),
-        "crates/android-ffi/src/lib.rs must declare `#![deny(unsafe_code)]`"
-    );
-    let mut ffi_files = Vec::new();
-    collect_rs_files(&root.join("crates/android-ffi/src"), &mut ffi_files);
-    let mut no_mangle_count = 0usize;
-    for path in ffi_files {
-        let src = fs::read_to_string(&path).expect("read ffi source");
-        let ast = syn::parse_file(&src).expect("parse ffi source");
-        let mut counter = UnsafeAstCounter { count: 0 };
-        counter.visit_file(&ast);
-        assert_eq!(
-            counter.count,
-            0,
-            "android-ffi must keep 0 `unsafe` blocks/fns/impls/traits, found {} in {}",
-            counter.count,
-            path.display()
+const SANCTIONED_UNSAFE_SHELLS: &[(&str, usize, usize)] = &[
+    // (crate_dir_name, max_unsafe_blocks, max_exports)
+    ("android-ffi", 0, 10),
+    ("shell-ios", 0, 10),
+];
+
+fn is_sanctioned_unsafe_lib_root(path: &Path) -> bool {
+    SANCTIONED_UNSAFE_SHELLS
+        .iter()
+        .any(|(name, _, _)| path.ends_with(Path::new(&format!("{name}/src/lib.rs"))))
+}
+
+fn check_sanctioned_unsafe_shells(root: &Path) {
+    for &(name, max_unsafe_blocks, max_exports) in SANCTIONED_UNSAFE_SHELLS {
+        let crate_dir = root.join("crates").join(name);
+        let lib_rs = crate_dir.join("src/lib.rs");
+        if !lib_rs.is_file() {
+            continue;
+        }
+        let content = fs::read_to_string(&lib_rs).expect("read sanctioned shell lib.rs");
+        assert!(
+            has_inner_unsafe_lint(&content, "deny"),
+            "{} must declare `#![deny(unsafe_code)]`",
+            lib_rs.display()
         );
-        let mut exports = ExportAttrAstCounter { count: 0 };
-        exports.visit_file(&ast);
-        no_mangle_count += exports.count;
+        let mut ffi_files = Vec::new();
+        collect_rs_files(&crate_dir.join("src"), &mut ffi_files);
+        let mut unsafe_count = 0usize;
+        let mut export_count = 0usize;
+        for path in ffi_files {
+            let src = fs::read_to_string(&path).expect("read sanctioned shell source");
+            let ast = syn::parse_file(&src).expect("parse sanctioned shell source");
+            let mut counter = UnsafeAstCounter { count: 0 };
+            counter.visit_file(&ast);
+            unsafe_count += counter.count;
+            let mut exports = ExportAttrAstCounter { count: 0 };
+            exports.visit_file(&ast);
+            export_count += exports.count;
+        }
+        assert!(
+            unsafe_count <= max_unsafe_blocks,
+            "{name} must keep <= {max_unsafe_blocks} `unsafe` items/blocks, found {unsafe_count}"
+        );
+        assert!(
+            export_count <= max_exports,
+            "{name} must expose <= {max_exports} exported symbols, found {export_count}"
+        );
     }
-    assert!(
-        no_mangle_count <= 10,
-        "android-ffi must expose <= 10 exported symbols, found {no_mangle_count}"
-    );
 }
 
 fn collect_root_targets(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -323,9 +341,9 @@ fn crate_roots_enforce_unsafe_policy() {
         root_files.len()
     );
 
-    check_android_ffi_unsafe_budget(&root);
+    check_sanctioned_unsafe_shells(&root);
     for path in root_files {
-        if path.ends_with(Path::new("android-ffi/src/lib.rs")) {
+        if is_sanctioned_unsafe_lib_root(&path) {
             continue;
         }
         let src = fs::read_to_string(&path).expect("read crate/bin root");
