@@ -3,6 +3,7 @@ name = "krui-scene"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Backend- and shaper-neutral display list (PaintScene, DrawPrimitive), deferred glyph source contract, and scene pooling for KRui"
 
 [dependencies]

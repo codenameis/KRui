@@ -3,6 +3,7 @@ name = "krui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "KRui — A free, performance-first, cross-platform Rust GUI framework with compile-time HTML+CSS"
 
 [lints]
@@ -78,6 +79,7 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
+publish = false
 rust-version = "1.91"
 
 [workspace.dependencies]

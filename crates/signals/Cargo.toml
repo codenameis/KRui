@@ -3,6 +3,7 @@ name = "krui-signals"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Fine-grained, glitch-free batched reactive signals and frame-clock animations for KRui"
 
 [features]

@@ -3,6 +3,7 @@ name = "krui-winit"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Desktop winit window host, event loop, arboard clipboard, EngineSession, and live preview watcher for KRui"
 
 [features]

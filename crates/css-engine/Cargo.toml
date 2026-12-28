@@ -3,6 +3,7 @@ name = "krui-css-engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 description = "Pure-Rust CSS engine built on cssparser 0.38 and KRui style types with optional Taffy 0.15 layout integration"
 

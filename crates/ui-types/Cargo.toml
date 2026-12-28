@@ -3,6 +3,7 @@ name = "krui-ui-types"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Lightweight shared UI descriptors, input event traits, 2D canvas commands, and SVG/media types for KRui"
 
 [features]

@@ -3,6 +3,7 @@ name = "krui-text"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "BiDi-aware, CJK/Korean/Emoji-capable text shaping and glyph rasterization via cosmic-text for KRui"
 
 [features]

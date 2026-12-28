@@ -3,6 +3,7 @@ name = "krui-bevy"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Optional Bevy 0.15 engine adapter for KRui (Mode A offscreen RenderTarget host + ECS sync + EngineUiHost re-export)"
 
 [features]

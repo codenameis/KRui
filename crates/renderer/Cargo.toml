@@ -3,6 +3,7 @@ name = "krui-renderer"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Dual wgpu + tiny-skia rendering engine, lyon 2D canvas tessellator, and 3D/VR-AR extensibility hooks for KRui"
 
 [features]

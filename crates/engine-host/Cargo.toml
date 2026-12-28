@@ -3,6 +3,7 @@ name = "krui-engine-host"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "3D game/simulation engine in-pass UI host consuming EngineHudExt with shared wgpu Device/Queue"
 
 [dependencies]

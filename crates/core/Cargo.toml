@@ -3,6 +3,7 @@ name = "krui-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Platform-agnostic ViewTree, layout/input dispatch, accessibility, and PaintScene for KRui"
 
 [features]

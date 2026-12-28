@@ -239,36 +239,43 @@ fn collect_normal_build_deps(
     deps
 }
 
-pub(crate) fn parse_internal_deps(
-    json: &str,
-) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
+fn parse_metadata_packages(json: &str) -> Result<Vec<BTreeMap<String, JsonVal>>, String> {
     let mut parser = JsonParser {
         bytes: json.as_bytes(),
         pos: 0,
     };
-    let JsonVal::Object(root) = parser.parse_val()? else {
+    let JsonVal::Object(mut root) = parser.parse_val()? else {
         return Err("metadata root must be JSON object".into());
     };
     parser.skip_ws();
     if parser.pos != parser.bytes.len() {
         return Err(format!("trailing bytes in JSON at {}", parser.pos));
     }
-    let Some(JsonVal::Array(pkgs)) = root.get("packages") else {
+    let Some(JsonVal::Array(pkgs)) = root.remove("packages") else {
         return Err("metadata missing packages array".into());
     };
+    Ok(pkgs
+        .into_iter()
+        .filter_map(|p| match p {
+            JsonVal::Object(obj) => Some(obj),
+            _ => None,
+        })
+        .collect())
+}
+
+pub(crate) fn parse_internal_deps(
+    json: &str,
+) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
+    let pkgs = parse_metadata_packages(json)?;
     let ws_names: BTreeSet<String> = pkgs
         .iter()
-        .filter_map(|p| match p {
-            JsonVal::Object(obj) => match obj.get("name") {
-                Some(JsonVal::Str(n)) => Some(n.clone()),
-                _ => None,
-            },
+        .filter_map(|obj| match obj.get("name") {
+            Some(JsonVal::Str(n)) => Some(n.clone()),
             _ => None,
         })
         .collect();
     let mut graph = BTreeMap::new();
-    for pkg in pkgs {
-        let JsonVal::Object(obj) = pkg else { continue };
+    for obj in &pkgs {
         let Some(JsonVal::Str(name)) = obj.get("name") else {
             continue;
         };
@@ -278,6 +285,20 @@ pub(crate) fn parse_internal_deps(
         graph.insert(name.clone(), collect_normal_build_deps(raw, &ws_names));
     }
     Ok(graph)
+}
+
+/// Returns `pkg -> is_unpublished` where Cargo represents `publish = false` as `"publish": []`.
+pub(crate) fn parse_publish_flags(json: &str) -> Result<BTreeMap<String, bool>, String> {
+    let pkgs = parse_metadata_packages(json)?;
+    let mut flags = BTreeMap::new();
+    for obj in &pkgs {
+        let Some(JsonVal::Str(name)) = obj.get("name") else {
+            continue;
+        };
+        let unpublished = matches!(obj.get("publish"), Some(JsonVal::Array(arr)) if arr.is_empty());
+        flags.insert(name.clone(), unpublished);
+    }
+    Ok(flags)
 }
 
 struct Tarjan<'a> {

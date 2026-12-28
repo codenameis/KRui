@@ -3,6 +3,7 @@ name = "krui-assets"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Filesystem, composite, and optional HTTP(S) AssetLoader implementations for KRui"
 
 [features]

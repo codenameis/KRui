@@ -13,7 +13,7 @@ use architecture_dependency_gate::ast_scan::{
     scan_sans_io_file, verify_text_font_loader_gating,
 };
 use architecture_dependency_gate::metadata_graph::{
-    find_sccs, find_transitive_path, parse_internal_deps,
+    find_sccs, find_transitive_path, parse_internal_deps, parse_publish_flags,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -85,7 +85,7 @@ const ALLOWED_INTERNAL_DEPS: &[(&str, &[&str])] = &[
     ),
     (
         "krui-renderer",
-        &["krui-scene", "krui-text", "krui-ui-types", "krui-style"],
+        &["krui-scene", "krui-ui-types", "krui-style"],
     ),
     (
         "krui-core",
@@ -115,7 +115,6 @@ const ALLOWED_INTERNAL_DEPS: &[(&str, &[&str])] = &[
             "krui-scene",
             "krui-a11y",
             "krui-ui-types",
-            "krui-signals",
             "krui-style",
         ],
     ),
@@ -124,10 +123,8 @@ const ALLOWED_INTERNAL_DEPS: &[(&str, &[&str])] = &[
         &[
             "krui-engine-host",
             "krui-host-api",
-            "krui-core",
             "krui-signals",
             "krui-ui-types",
-            "krui-style",
         ],
     ),
     (
@@ -147,10 +144,7 @@ const ALLOWED_INTERNAL_DEPS: &[(&str, &[&str])] = &[
             "krui-web",
         ],
     ),
-    (
-        "krui-showcase",
-        &["krui", "ui", "krui-ui-types", "krui-signals", "krui-style"],
-    ),
+    ("krui-showcase", &["krui", "ui"]),
     ("krui-bench", VERIFY_TOOL_DEPS),
     ("krui-integration-tests", VERIFY_TOOL_DEPS),
 ];
@@ -202,6 +196,7 @@ const SANS_IO_CRATES: &[&str] = &[
     "crates/ui-reactive/src",
     "crates/ui-types/src",
     "crates/text/src",
+    "crates/charts/src",
 ];
 
 fn validate_allowlist_and_dag(
@@ -254,8 +249,7 @@ fn validate_forbidden_transitive_deps(
     violations
 }
 
-#[test]
-fn workspace_internal_dependencies_match_section4_allowlist() {
+fn run_cargo_metadata_json() -> String {
     let root = krui_integration_tests::workspace_root();
     let output = Command::new("cargo")
         .args([
@@ -273,7 +267,12 @@ fn workspace_internal_dependencies_match_section4_allowlist() {
         "cargo metadata failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let json = String::from_utf8(output.stdout).expect("utf-8 cargo metadata");
+    String::from_utf8(output.stdout).expect("utf-8 cargo metadata")
+}
+
+#[test]
+fn workspace_internal_dependencies_match_section4_allowlist() {
+    let json = run_cargo_metadata_json();
     let graph = parse_internal_deps(&json).expect("parse cargo metadata JSON");
     assert!(
         graph.len() >= 27,
@@ -292,6 +291,26 @@ fn workspace_internal_dependencies_match_section4_allowlist() {
         transitive_violations.is_empty(),
         "§4 forbidden transitive reachability violations:\n{}",
         transitive_violations.join("\n")
+    );
+}
+
+#[test]
+fn all_workspace_crates_are_unpublished() {
+    let json = run_cargo_metadata_json();
+    let flags = parse_publish_flags(&json).expect("parse publish flags");
+    assert!(
+        flags.len() >= 27,
+        "expected >= 27 workspace members, got {}",
+        flags.len()
+    );
+    let published: Vec<&str> = flags
+        .iter()
+        .filter(|(_, unpublished)| !**unpublished)
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert!(
+        published.is_empty(),
+        "all workspace crates must set publish = false (or publish.workspace = true): {published:?}"
     );
 }
 
@@ -417,6 +436,17 @@ fn json_parser_handles_escapes_dep_kinds_and_rejects_malformed_inputs() {
         parse_internal_deps(r#"{"packages":[{"name":"\uD800\u0041","dependencies":[]}]}"#).is_err()
     );
     assert!(parse_internal_deps(r#"{"packages":[{"name":"\uDC00","dependencies":[]}]}"#).is_err());
+    let pub_flags = parse_publish_flags(
+        r#"{"packages":[
+            {"name":"priv","publish":[]},
+            {"name":"def","publish":null},
+            {"name":"pub_reg","publish":["crates-io"]}
+        ]}"#,
+    )
+    .expect("valid publish flags JSON");
+    assert!(pub_flags["priv"]);
+    assert!(!pub_flags["def"]);
+    assert!(!pub_flags["pub_reg"]);
 }
 
 #[test]

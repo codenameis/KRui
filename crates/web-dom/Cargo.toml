@@ -3,6 +3,7 @@ name = "krui-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Browser DOM + native CSS + <canvas> slot backend for KRui (zero wgpu, stylo, taffy, or cosmic-text)"
 
 [dependencies]

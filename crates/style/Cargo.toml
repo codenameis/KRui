@@ -3,6 +3,7 @@ name = "krui-style"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Compiled static layout/paint styles, zero-cost design system themes, and text security sanitization for KRui"
 
 [features]

@@ -3,6 +3,7 @@ name = "krui-android-ffi"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Safe JNI + Kotlin host bridge and lifecycle controller for KRui on Android"
 
 [lib]

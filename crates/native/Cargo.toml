@@ -3,6 +3,7 @@ name = "krui-native"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Executor-neutral native composition crate connecting declarative ui components to krui-core::CoreApp"
 
 [features]

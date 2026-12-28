@@ -3,6 +3,7 @@ name = "krui-charts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Data-oriented high-performance 2D financial/analytical charts and interactive BI pivot engine for KRui"
 
 [features]

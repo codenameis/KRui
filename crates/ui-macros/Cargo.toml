@@ -3,6 +3,7 @@ name = "ui-macros"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Compile-time .htmlx parser, CSS scoper, and #[derive(Widget)]/#[derive(View)] proc-macros"
 
 [lib]
