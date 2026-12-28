@@ -101,11 +101,10 @@ impl RuleBucketSet {
         if let Some(tag_rules) = self.tag_buckets.get(&slot.tag) {
             push_bucket(tag_rules, out);
         }
-        if let Some(id_atom) = slot.id_attr() {
-            if let Some(id_rules) = self.id_buckets.get(&id_atom) {
+        if let Some(id_atom) = slot.id_attr()
+            && let Some(id_rules) = self.id_buckets.get(&id_atom) {
                 push_bucket(id_rules, out);
             }
-        }
         for cls in dom.slot_classes(node_idx) {
             if let Some(cls_rules) = self.class_buckets.get(cls) {
                 push_bucket(cls_rules, out);

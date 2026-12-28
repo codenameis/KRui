@@ -69,13 +69,12 @@ fn decode_percent_utf8(input: &str) -> Option<String> {
     let mut out = Vec::with_capacity(raw.len());
     let mut i = 0;
     while i < raw.len() {
-        if raw[i] == b'%' && i + 2 < raw.len() {
-            if let (Some(hi), Some(lo)) = (hex_val(raw[i + 1]), hex_val(raw[i + 2])) {
+        if raw[i] == b'%' && i + 2 < raw.len()
+            && let (Some(hi), Some(lo)) = (hex_val(raw[i + 1]), hex_val(raw[i + 2])) {
                 out.push((hi << 4) | lo);
                 i += 3;
                 continue;
             }
-        }
         out.push(raw[i]);
         i += 1;
     }

@@ -325,11 +325,10 @@ fn resolve_stylo_parent(inner: &ViewTreeInner, mut cur: Option<NodeId>) -> CssNo
         let Some(pnode) = inner.node(pid) else {
             break;
         };
-        if !pnode.is_anchor() {
-            if let Some(sid) = pnode.stylo_node {
+        if !pnode.is_anchor()
+            && let Some(sid) = pnode.stylo_node {
                 return sid;
             }
-        }
         cur = pnode.parent;
     }
     inner.style.stylo_body_root()

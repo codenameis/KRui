@@ -137,8 +137,8 @@ pub(in crate::view_tree::paint_scene) fn emit_shaped_glyph_and_ime_primitives(
         glyphs,
         glyph_source: cached.glyph_source.clone(),
     });
-    if !is_secret {
-        if let Some(preedit_range) = preedit_range {
+    if !is_secret
+        && let Some(preedit_range) = preedit_range {
             emit_ime_underlines(
                 scene,
                 shaped,
@@ -152,7 +152,6 @@ pub(in crate::view_tree::paint_scene) fn emit_shaped_glyph_and_ime_primitives(
                 },
             );
         }
-    }
     cursor_x
 }
 

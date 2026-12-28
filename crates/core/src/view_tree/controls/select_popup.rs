@@ -187,12 +187,11 @@ pub(crate) fn try_handle_select_popup_pointer_move(
         return None;
     };
     if !geom.popup_rect.contains(x, y) {
-        if let Some(popup) = inner.interaction.select_popup_mut() {
-            if popup.pointer_hovered {
+        if let Some(popup) = inner.interaction.select_popup_mut()
+            && popup.pointer_hovered {
                 popup.pointer_hovered = false;
                 inner.mark_dirty();
             }
-        }
         return None;
     }
     let opt_len = inner

@@ -162,16 +162,14 @@ pub fn build_tooltip_snapshot(
 }
 
 fn format_x_title(spec: &ChartSpec, dataset: &ChartDataset, hit: &HoverHit) -> String {
-    if let Some(SeriesData::Pie(slices)) = dataset.get(hit.series) {
-        if let Some(sl) = slices.get(hit.index) {
+    if let Some(SeriesData::Pie(slices)) = dataset.get(hit.series)
+        && let Some(sl) = slices.get(hit.index) {
             return sl.label.clone();
         }
-    }
-    if let Some(SeriesData::Radar(rad)) = dataset.get(hit.series) {
-        if let Some(ax_name) = rad.axes().get(hit.index) {
+    if let Some(SeriesData::Radar(rad)) = dataset.get(hit.series)
+        && let Some(ax_name) = rad.axes().get(hit.index) {
             return ax_name.clone();
         }
-    }
     if let Some(SeriesData::Heatmap(grid)) = dataset.get(hit.series) {
         let cols = grid.cols().max(1);
         let r = hit.index / cols;
@@ -191,11 +189,10 @@ fn format_x_title(spec: &ChartSpec, dataset: &ChartDataset, hit: &HoverHit) -> S
         return format!("{col_lbl} · {row_lbl}");
     }
     let idx = hit.x_value.round() as isize;
-    if idx >= 0 {
-        if let Some(lbl) = spec.x_categories.get(idx as usize) {
+    if idx >= 0
+        && let Some(lbl) = spec.x_categories.get(idx as usize) {
             return lbl.clone();
         }
-    }
     format!(
         "X {}",
         format_tick_value(hit.x_value, 1.0, ScaleKind::Linear)

@@ -233,8 +233,8 @@ impl KioskInputRouter {
         let is_password = app.ime_output().input_kind == InputKind::Password;
         if is_password {
             self.hangul = Hangul2BulsikAutomaton::new();
-        } else if self.hangul_enabled {
-            if let Some(step) = self.hangul.backspace() {
+        } else if self.hangul_enabled
+            && let Some(step) = self.hangul.backspace() {
                 let (text, cursor_offset) = match step.composing {
                     Some(comp) => {
                         let mut buf = [0_u8; 4];
@@ -252,7 +252,6 @@ impl KioskInputRouter {
                     })),
                 );
             }
-        }
         self.send(app, HostInputEvent::Backspace)
     }
 

@@ -157,14 +157,13 @@ pub fn key_info_from_logical_key(logical_key: &Key, text: Option<&str>) -> KeyIn
         },
         Key::Named(named) => KeyInfo::Other(format!("{named:?}")),
         Key::Unidentified(_) | Key::Dead(_) => {
-            if let Some(raw) = text {
-                if !raw.is_empty() && !raw.chars().all(char::is_control) {
+            if let Some(raw) = text
+                && !raw.is_empty() && !raw.chars().all(char::is_control) {
                     return KeyInfo::Character {
                         logical: raw.clone(),
                         text: Some(raw),
                     };
                 }
-            }
             KeyInfo::Other(String::new())
         }
     }

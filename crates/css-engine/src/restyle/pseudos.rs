@@ -130,11 +130,10 @@ impl RestyleStore {
         } else {
             classify_damage(old_style.as_deref(), &new_style, &empty_p, &empty_p, false)
         };
-        if dmg != StyleDamage::None {
-            if let Some(cid) = ctx.dom.node_id_at(node_idx) {
+        if dmg != StyleDamage::None
+            && let Some(cid) = ctx.dom.node_id_at(node_idx) {
                 ctx.report.nodes.insert(cid, dmg);
             }
-        }
         self.node_keys[idx] = compute_style_key_hashed(
             ctx.rules.epoch,
             EMPTY_RULES_INLINE_HASH,

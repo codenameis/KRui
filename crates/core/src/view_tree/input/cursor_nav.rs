@@ -44,8 +44,8 @@ fn compute_multiline_motion_target(
     cur: usize,
     motion: CursorMotion,
 ) -> usize {
-    if matches!(motion, CursorMotion::LineUp | CursorMotion::LineDown) {
-        if let Some(cached) = ctx.node.cached_text_layout.as_ref() {
+    if matches!(motion, CursorMotion::LineUp | CursorMotion::LineDown)
+        && let Some(cached) = ctx.node.cached_text_layout.as_ref() {
             let shaped = cached.shaped.as_ref();
             if shaped.lines.len() > 1 {
                 let x = ctx
@@ -79,7 +79,6 @@ fn compute_multiline_motion_target(
                 );
             }
         }
-    }
     compute_logical_multiline_target(&ctx.node.text, cur, motion)
 }
 

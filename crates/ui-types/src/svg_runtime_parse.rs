@@ -166,11 +166,10 @@ fn emit_shape_element(
         "ellipse" => emit_ellipse(attrs, paint, ops),
         "line" => emit_line(attrs, paint, ops),
         "polyline" | "polygon" => {
-            if let Some(pts) = find_attr(attrs, "points") {
-                if let Ok(segs) = parse_svg_points(pts, tag == "polygon") {
+            if let Some(pts) = find_attr(attrs, "points")
+                && let Ok(segs) = parse_svg_points(pts, tag == "polygon") {
                     push_svg_path_ops(ops, segs, paint);
                 }
-            }
         }
         _ => {}
     }

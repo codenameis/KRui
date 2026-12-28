@@ -176,11 +176,10 @@ fn dynamic_cyclic_computed_returns_cached_value_without_stack_overflow() {
     let c2_for_c1 = c2_slot.clone();
 
     let c1 = Computed::new(move || {
-        if trigger.get() {
-            if let Some(c2) = c2_for_c1.get() {
+        if trigger.get()
+            && let Some(c2) = c2_for_c1.get() {
                 return c2.get() + 1;
             }
-        }
         10
     });
     let c2 = Computed::new(move || if trigger.get() { c1.get() + 1 } else { 20 });

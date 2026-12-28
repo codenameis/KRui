@@ -123,10 +123,10 @@ impl WindowSurfacePresenter {
         spec: SurfacePresenterConfig,
     ) -> Option<Self> {
         let target: wgpu::SurfaceTarget<'static> = window_target.into();
-        if let Some(ctx) = shared_context {
-            if let (Some(inst), Some(adapter)) = (ctx.instance(), ctx.adapter()) {
-                if let Ok(surface) = inst.create_surface(target) {
-                    if adapter.is_surface_supported(&surface) {
+        if let Some(ctx) = shared_context
+            && let (Some(inst), Some(adapter)) = (ctx.instance(), ctx.adapter()) {
+                if let Ok(surface) = inst.create_surface(target)
+                    && adapter.is_surface_supported(&surface) {
                         return Self::configure_from_parts(
                             surface,
                             ctx,
@@ -136,10 +136,8 @@ impl WindowSurfacePresenter {
                             spec.pacing,
                         );
                     }
-                }
                 return None;
             }
-        }
         let (ctx, surface) =
             GpuContext::try_new_for_surface_with_config(target, spec.runtime_config)?;
         Self::configure_from_parts(
@@ -301,11 +299,9 @@ impl WindowSurfacePresenter {
         if composed_target
             .as_ref()
             .is_some_and(|t| t.size != (spec.vw, spec.vh) || t.format != format)
-        {
-            if let Some(old) = composed_target.take() {
+            && let Some(old) = composed_target.take() {
                 old.destroy();
             }
-        }
         if composed_target.is_none() {
             *cache.composed_valid = false;
             *cache.last_composed_clear = None;

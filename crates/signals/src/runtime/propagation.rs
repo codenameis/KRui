@@ -122,11 +122,10 @@ pub(crate) fn ensure_computed_up_to_date(comp_id: SubscriberId) {
         }
         let mut prods = Vec::new();
         for &dep_sig in &slot.dependencies {
-            if rt_ref.is_signal_alive(dep_sig) {
-                if let Some(p) = rt_ref.signals[dep_sig.index as usize].producer {
+            if rt_ref.is_signal_alive(dep_sig)
+                && let Some(p) = rt_ref.signals[dep_sig.index as usize].producer {
                     prods.push(p);
                 }
-            }
         }
         (ComputedState::Check, prods)
     });
@@ -303,11 +302,11 @@ pub(crate) fn allocate_subscriber_slot(depth: u32, kind: SubscriberKind) -> Subs
             slot.callback = None;
             (idx, slot.generation)
         } else {
-            let gen = rt.alloc_fresh_gen();
+            let generation = rt.alloc_fresh_gen();
             let idx = rt.subscribers.len() as u32;
             rt.subscribers.push(SubscriberSlot {
-                generation: gen,
-                alive: gen != 0,
+                generation,
+                alive: generation != 0,
                 kind,
                 state: ComputedState::Clean,
                 depth,
@@ -317,18 +316,17 @@ pub(crate) fn allocate_subscriber_slot(depth: u32, kind: SubscriberKind) -> Subs
                 dependencies: Vec::new(),
                 callback: None,
             });
-            (idx, gen)
+            (idx, generation)
         };
         let id = SubscriberId { index, generation };
-        if scope_id != ScopeId::ROOT {
-            if let Some(s) = rt
+        if scope_id != ScopeId::ROOT
+            && let Some(s) = rt
                 .scopes
                 .get_mut(scope_id.index as usize)
                 .filter(|s| s.alive && s.generation == scope_id.generation)
             {
                 s.owned_subscribers.push(id);
             }
-        }
         id
     })
 }
@@ -379,13 +377,11 @@ impl ReactiveRuntime {
                     .filter(|s| {
                         s.alive && s.generation == down_id.generation && !s.kind.is_effect()
                     })
-                {
-                    if down.depth < min_child_depth {
+                    && down.depth < min_child_depth {
                         old_depth = down.depth;
                         down.depth = min_child_depth;
                         raised = true;
                     }
-                }
                 if raised {
                     if self.pending_subscribers.remove(&(old_depth, down_id)) {
                         self.pending_subscribers.insert((min_child_depth, down_id));
@@ -402,11 +398,10 @@ impl Drop for ScopeStackGuard {
     fn drop(&mut self) {
         if RUNTIME
             .try_with(|rt| {
-                if let Ok(mut rt_mut) = rt.try_borrow_mut() {
-                    if rt_mut.scope_stack.len() > 1 {
+                if let Ok(mut rt_mut) = rt.try_borrow_mut()
+                    && rt_mut.scope_stack.len() > 1 {
                         rt_mut.scope_stack.pop();
                     }
-                }
             })
             .is_err()
         {
@@ -449,16 +444,14 @@ impl Drop for TrackingFrameGuard {
                 let Ok(mut rt_mut) = rt.try_borrow_mut() else {
                     return false;
                 };
-                if let Some(frame) = rt_mut.tracking_stack.pop() {
-                    if let Some(sub) = rt_mut.subscribers.get_mut(frame.sub_id.index as usize) {
-                        if sub.alive
+                if let Some(frame) = rt_mut.tracking_stack.pop()
+                    && let Some(sub) = rt_mut.subscribers.get_mut(frame.sub_id.index as usize)
+                        && sub.alive
                             && sub.generation == frame.sub_id.generation
                             && sub.state == ComputedState::Computing
                         {
                             sub.state = ComputedState::Clean;
                         }
-                    }
-                }
                 rt_mut.can_flush_immediately()
                     && !rt_mut.pending_subscribers.is_empty()
                     && !std::thread::panicking()
@@ -477,14 +470,14 @@ impl Drop for BatchDepthGuard {
     fn drop(&mut self) {
         let should_flush = RUNTIME
             .try_with(|rt| {
-                if let Ok(mut rt_mut) = rt.try_borrow_mut() {
+                match rt.try_borrow_mut() { Ok(mut rt_mut) => {
                     rt_mut.batch_depth = rt_mut.batch_depth.saturating_sub(1);
                     self.flush_on_zero
                         && rt_mut.can_flush_immediately()
                         && !std::thread::panicking()
-                } else {
+                } _ => {
                     false
-                }
+                }}
             })
             .unwrap_or(false);
         if should_flush {

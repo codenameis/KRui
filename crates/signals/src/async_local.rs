@@ -63,7 +63,7 @@ impl Wake for SessionTaskWaker {
 
 struct LocalPollGuard<'a> {
     slot: &'a AsyncControlSlot,
-    gen: u64,
+    generation: u64,
     reg_flag: Option<&'a Rc<Cell<bool>>>,
     on_abort: Option<Box<dyn FnOnce()>>,
     disarmed: bool,
@@ -72,13 +72,13 @@ struct LocalPollGuard<'a> {
 impl<'a> LocalPollGuard<'a> {
     fn new(
         slot: &'a AsyncControlSlot,
-        gen: u64,
+        generation: u64,
         reg_flag: Option<&'a Rc<Cell<bool>>>,
         on_abort: Option<Box<dyn FnOnce()>>,
     ) -> Self {
         Self {
             slot,
-            gen,
+            generation,
             reg_flag,
             on_abort,
             disarmed: false,
@@ -98,7 +98,7 @@ impl Drop for LocalPollGuard<'_> {
         if let Some(abort) = self.on_abort.take() {
             abort();
         } else {
-            let _ = self.slot.finish_generation(self.gen);
+            let _ = self.slot.finish_generation(self.generation);
         }
         if let Some(flag) = self.reg_flag {
             flag.set(false);
@@ -108,7 +108,7 @@ impl Drop for LocalPollGuard<'_> {
 
 struct CancellableLocalFuture<O> {
     slot: AsyncControlSlot,
-    gen: u64,
+    generation: u64,
     fut: BoxedAsyncFuture<O>,
     on_complete: Option<Box<dyn FnOnce(O)>>,
     on_abort: Option<Box<dyn FnOnce()>>,
@@ -119,23 +119,23 @@ impl<O: 'static> Future for CancellableLocalFuture<O> {
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let this = self.as_mut().get_mut();
-        if !this.slot.is_live_generation(this.gen) || !is_scope_alive(this.slot.owner_scope()) {
+        if !this.slot.is_live_generation(this.generation) || !is_scope_alive(this.slot.owner_scope()) {
             this.on_complete = None;
             this.on_abort = None;
             return Poll::Ready(());
         }
-        this.slot.set_local_waker(this.gen, cx.waker());
-        let mut guard = LocalPollGuard::new(&this.slot, this.gen, None, this.on_abort.take());
+        this.slot.set_local_waker(this.generation, cx.waker());
+        let mut guard = LocalPollGuard::new(&this.slot, this.generation, None, this.on_abort.take());
         let polled = this.fut.as_mut().poll(cx);
         guard.disarm();
         this.on_abort = guard.on_abort.take();
         match polled {
             Poll::Ready(val) => {
                 this.on_abort = None;
-                if this.slot.clear_abort_if_gen(this.gen) {
-                    if let Some(cb) = this.on_complete.take() {
-                        run_in_live_owner_batch(this.slot.owner_scope(), || cb(val));
-                    }
+                if this.slot.clear_abort_if_gen(this.generation)
+                    && let Some(cb) = this.on_complete.take()
+                {
+                    run_in_live_owner_batch(this.slot.owner_scope(), || cb(val));
                 }
                 Poll::Ready(())
             }
@@ -146,7 +146,7 @@ impl<O: 'static> Future for CancellableLocalFuture<O> {
 
 pub(crate) fn spawn_cancellable_local_with_abort<O, OnComplete, OnAbort>(
     slot: AsyncControlSlot,
-    gen: u64,
+    generation: u64,
     fut: BoxedAsyncFuture<O>,
     (local_active, poller_registered): (&LocalActiveSlot<O>, &Rc<Cell<bool>>),
     on_complete: OnComplete,
@@ -156,13 +156,13 @@ pub(crate) fn spawn_cancellable_local_with_abort<O, OnComplete, OnAbort>(
     OnComplete: FnOnce(O) + 'static,
     OnAbort: FnOnce() + 'static,
 {
-    if !slot.is_live_generation(gen) || !is_scope_alive(slot.owner_scope()) {
+    if !slot.is_live_generation(generation) || !is_scope_alive(slot.owner_scope()) {
         return;
     }
     if let Some(spawn_local) = current_local_future_spawner() {
         spawn_local(Box::pin(CancellableLocalFuture {
             slot,
-            gen,
+            generation,
             fut,
             on_complete: Some(Box::new(on_complete)),
             on_abort: Some(Box::new(on_abort)),
@@ -177,7 +177,7 @@ pub(crate) fn spawn_cancellable_local_with_abort<O, OnComplete, OnAbort>(
     let mut cx = Context::from_waker(&waker);
     let mut guard = LocalPollGuard::new(
         &slot,
-        gen,
+        generation,
         Some(poller_registered),
         Some(Box::new(on_abort)),
     );
@@ -187,17 +187,18 @@ pub(crate) fn spawn_cancellable_local_with_abort<O, OnComplete, OnAbort>(
     drop(guard);
     match polled {
         Poll::Ready(val) => {
-            if slot.clear_abort_if_gen(gen) {
+            if slot.clear_abort_if_gen(generation) {
                 run_in_live_owner_batch(owner_scope, || on_complete(val));
             }
             return;
         }
         Poll::Pending => {
-            if !slot.is_live_generation(gen) || !is_scope_alive(owner_scope) {
+            if !slot.is_live_generation(generation) || !is_scope_alive(owner_scope) {
                 return;
             }
             let abort_box = abort_cb.unwrap_or_else(|| Box::new(|| {}));
-            *local_active.borrow_mut() = Some((gen, boxed_fut, Box::new(on_complete), abort_box));
+            *local_active.borrow_mut() =
+                Some((generation, boxed_fut, Box::new(on_complete), abort_box));
             if waker_state.take_woken() {
                 waker_state.wake_session();
             }
@@ -231,17 +232,17 @@ fn poll_local_active_slot<O: 'static>(
         reg_flag.set(false);
         return (false, false);
     }
-    let Some((gen, mut fut, cb, on_abort)) = local_active.borrow_mut().take() else {
+    let Some((generation, mut fut, cb, on_abort)) = local_active.borrow_mut().take() else {
         reg_flag.set(false);
         return (false, false);
     };
-    if !slot.is_live_generation(gen) {
+    if !slot.is_live_generation(generation) {
         reg_flag.set(false);
         return (false, false);
     }
     let waker = waker_state.reset_and_as_waker();
     let mut cx = Context::from_waker(&waker);
-    let mut guard = LocalPollGuard::new(slot, gen, Some(reg_flag), Some(on_abort));
+    let mut guard = LocalPollGuard::new(slot, generation, Some(reg_flag), Some(on_abort));
     let polled = fut.as_mut().poll(&mut cx);
     guard.disarm();
     let abort_cb = guard.on_abort.take();
@@ -251,16 +252,16 @@ fn poll_local_active_slot<O: 'static>(
             if !has_newer {
                 reg_flag.set(false);
             }
-            if slot.clear_abort_if_gen(gen) {
+            if slot.clear_abort_if_gen(generation) {
                 run_in_live_owner_batch(owner_scope, || cb(val));
                 return (has_newer, true);
             }
             (has_newer, false)
         }
         Poll::Pending => {
-            if slot.is_live_generation(gen) && is_scope_alive(owner_scope) {
+            if slot.is_live_generation(generation) && is_scope_alive(owner_scope) {
                 let abort_box = abort_cb.unwrap_or_else(|| Box::new(|| {}));
-                *local_active.borrow_mut() = Some((gen, fut, cb, abort_box));
+                *local_active.borrow_mut() = Some((generation, fut, cb, abort_box));
                 if waker_state.take_woken() {
                     waker_state.wake_session();
                 }

@@ -519,14 +519,13 @@ fn compute_dt_secs(prev: Option<Timestamp>, now: Timestamp) -> f32 {
 }
 
 fn sanitize_slot_override(mut ovr: DynamicSlotOverride) -> DynamicSlotOverride {
-    if let Some(t) = ovr.transform {
-        if ![t.a, t.b, t.c, t.d, t.tx, t.ty]
+    if let Some(t) = ovr.transform
+        && ![t.a, t.b, t.c, t.d, t.tx, t.ty]
             .iter()
             .all(|v| v.is_finite())
         {
             ovr.transform = None;
         }
-    }
     if let Some(op) = ovr.opacity {
         ovr.opacity = op.is_finite().then(|| op.clamp(0.0, 1.0));
     }

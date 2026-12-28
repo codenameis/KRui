@@ -176,11 +176,10 @@ fn filter_consecutive_points(
         if !(pts[i][0].is_finite() && pts[i][1].is_finite()) {
             continue;
         }
-        if let Some(&prev) = out_p.last() {
-            if (pts[i][0] - prev[0]).hypot(pts[i][1] - prev[1]) <= 1e-3 {
+        if let Some(&prev) = out_p.last()
+            && (pts[i][0] - prev[0]).hypot(pts[i][1] - prev[1]) <= 1e-3 {
                 continue;
             }
-        }
         out_p.push(pts[i]);
         out_c.push(cols[i]);
     }

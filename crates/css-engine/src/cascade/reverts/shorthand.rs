@@ -397,8 +397,8 @@ fn extract_surviving_fallback_for_prop<'a>(
                 value: entry.value,
             };
         }
-        if covers_longhand(entry.name, prop_canon, ctx.rtl) {
-            if let Some(tok) = super::shorthand_box::extract_side_from_box_shorthand(
+        if covers_longhand(entry.name, prop_canon, ctx.rtl)
+            && let Some(tok) = super::shorthand_box::extract_side_from_box_shorthand(
                 entry.name,
                 entry.value,
                 prop_canon,
@@ -417,7 +417,6 @@ fn extract_surviving_fallback_for_prop<'a>(
                     value: tok,
                 };
             }
-        }
     }
     MatchedDecl {
         key,

@@ -211,7 +211,7 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             return;
         };
         let phys = arc_win.inner_size();
-        if let Some(wgpu_presenter) = krui_renderer::WindowSurfacePresenter::try_new_with_config(
+        match krui_renderer::WindowSurfacePresenter::try_new_with_config(
             arc_win.clone(),
             self.session.renderer.gpu_context(),
             krui_renderer::SurfacePresenterConfig {
@@ -221,18 +221,18 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
                 pacing: self.options.pacing_mode,
                 runtime_config: self.session.renderer.runtime_config(),
             },
-        ) {
+        ) { Some(wgpu_presenter) => {
             self.presenter = Some(DesktopWindowPresenter::Wgpu(Box::new(wgpu_presenter)));
             self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::Idle;
             self.session.last_frame_damage.full_repaint = true;
             self.repaint_mode = RepaintMode::ForceFull;
             arc_win.request_redraw();
-        } else {
+        } _ => {
             self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::SurfaceFailed;
             if self.presenter.is_none() {
                 self.ensure_presenter_for_window(&arc_win);
             }
-        }
+        }}
     }
 
     pub(crate) fn is_occluded_or_zero_sized(&self) -> bool {
@@ -267,11 +267,10 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             && (vsync_paced
                 || pacing == FramePacingMode::Uncapped
                 || now.duration_since(self.last_frame) >= interval);
-        if !tick_requested && !occluded && (poll.needs_frame || anim_due) {
-            if let Some(win) = &self.window {
+        if !tick_requested && !occluded && (poll.needs_frame || anim_due)
+            && let Some(win) = &self.window {
                 win.request_redraw();
             }
-        }
         let should_blink = !occluded
             && is_input_focused
             && self.visibility.is_focused()

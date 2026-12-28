@@ -72,21 +72,19 @@ impl CssEngine {
 
     #[must_use]
     pub fn canvas_background(&self, root_node: CssNodeId) -> Color {
-        if let Some(bg) = self.paint_style(root_node).map(|p| p.background_color) {
-            if bg.a > 0 {
+        if let Some(bg) = self.paint_style(root_node).map(|p| p.background_color)
+            && bg.a > 0 {
                 return bg;
             }
-        }
         let Some(root_idx) = self.dom.resolve_live(root_node) else {
             return Color::TRANSPARENT;
         };
         let mut child = self.dom.slots[root_idx as usize].first_child();
         while let Some(c_idx) = child {
-            if self.dom.slots[c_idx as usize].tag == self.atoms.wk.body {
-                if let Some(bg) = self.slot_opaque_bg(c_idx).map(|(c, _)| c) {
+            if self.dom.slots[c_idx as usize].tag == self.atoms.wk.body
+                && let Some(bg) = self.slot_opaque_bg(c_idx).map(|(c, _)| c) {
                     return bg;
                 }
-            }
             child = self.dom.slots[c_idx as usize].next_sibling();
         }
         Color::TRANSPARENT
@@ -102,11 +100,10 @@ impl CssEngine {
         let mut inner = self.dom.slots[parent_idx as usize].first_child();
         while let Some(ic) = inner {
             let islot = &self.dom.slots[ic as usize];
-            if islot.is_alive() && islot.is_element() && islot.tag == self.atoms.wk.body {
-                if let Some(hit) = self.slot_opaque_bg(ic) {
+            if islot.is_alive() && islot.is_element() && islot.tag == self.atoms.wk.body
+                && let Some(hit) = self.slot_opaque_bg(ic) {
                     return Some(hit);
                 }
-            }
             inner = islot.next_sibling();
         }
         None
@@ -138,17 +135,15 @@ impl CssEngine {
         doc_html: CssNodeId,
         doc_body: CssNodeId,
     ) -> (Color, Option<CssNodeId>) {
-        if let Some(body_idx) = self.dom.resolve_live(doc_body) {
-            if let Some((bg, id)) = self.find_author_canvas_bg(body_idx) {
+        if let Some(body_idx) = self.dom.resolve_live(doc_body)
+            && let Some((bg, id)) = self.find_author_canvas_bg(body_idx) {
                 return (bg, Some(id));
             }
-        }
         for candidate in [doc_html, doc_body] {
-            if let Some(bg) = self.paint_style(candidate).map(|p| p.background_color) {
-                if bg.a > 0 {
+            if let Some(bg) = self.paint_style(candidate).map(|p| p.background_color)
+                && bg.a > 0 {
                     return (bg, Some(candidate));
                 }
-            }
         }
         (Color::WHITE, None)
     }

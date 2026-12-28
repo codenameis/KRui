@@ -153,28 +153,26 @@ fn allocate_callback_slot(
             generation: slot.generation,
         }
     } else {
-        let gen = rt.alloc_fresh_gen();
-        if gen == 0 {
+        let generation = rt.alloc_fresh_gen();
+        if generation == 0 {
             return CallbackId::NOOP;
         }
         let idx = rt.callbacks.len() as u32;
         rt.callbacks.push(CallbackSlot {
-            generation: gen,
+            generation,
             alive: true,
             invoker,
         });
         CallbackId {
             index: idx,
-            generation: gen,
+            generation,
         }
     };
     let scope_id = rt.active_scope_id_mut();
-    if scope_id != ScopeId::ROOT {
-        if let Some(scope_slot) = rt.scopes.get_mut(scope_id.index as usize) {
-            if scope_slot.alive && scope_slot.generation == scope_id.generation {
+    if scope_id != ScopeId::ROOT
+        && let Some(scope_slot) = rt.scopes.get_mut(scope_id.index as usize)
+            && scope_slot.alive && scope_slot.generation == scope_id.generation {
                 scope_slot.owned_callbacks.push(id);
             }
-        }
-    }
     id
 }

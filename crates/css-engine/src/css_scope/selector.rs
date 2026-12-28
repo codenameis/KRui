@@ -158,7 +158,7 @@ fn parse_compound_parts<'a>(compound: &'a str) -> CompoundParts<'a> {
         let before = parser.position();
         let Ok(tok) = parser.next() else { break };
         match tok {
-            Token::Ident(ref id) if at_start => {
+            Token::Ident(id) if at_start => {
                 lead_tag = Some(id.as_ref().to_owned());
                 simple_start = Some(before);
                 at_start = false;
@@ -220,13 +220,13 @@ fn parse_pseudo_item<'a>(
     });
     let prefix = if double_colon.is_ok() { "::" } else { ":" };
     match parser.next() {
-        Ok(Token::Function(ref fname)) => {
+        Ok(Token::Function(fname)) => {
             let key = format!("{prefix}{}", fname.to_ascii_lowercase());
             let inner = read_block_inner_slice(parser).unwrap_or("");
             let raw = parser.slice_from(colon_pos);
             Some((key, Some(inner), raw))
         }
-        Ok(Token::Ident(ref id)) => {
+        Ok(Token::Ident(id)) => {
             let key = format!("{prefix}{}", id.to_ascii_lowercase());
             let raw = parser.slice_from(colon_pos);
             Some((key, None, raw))
@@ -330,8 +330,8 @@ fn render_compound_items(items: &[CompoundItem<'_>], kebab_tag: &str) -> String 
         match item {
             CompoundItem::Simple(s) => out.push_str(s),
             CompoundItem::Pseudo { name, arg, raw } => {
-                if let Some(inner) = arg {
-                    if matches!(name.as_str(), ":is" | ":where" | ":not" | ":has") {
+                if let Some(inner) = arg
+                    && matches!(name.as_str(), ":is" | ":where" | ":not" | ":has") {
                         let scoped = scope_selector_list(inner, kebab_tag);
                         out.push_str(name);
                         out.push('(');
@@ -339,7 +339,6 @@ fn render_compound_items(items: &[CompoundItem<'_>], kebab_tag: &str) -> String 
                         out.push(')');
                         continue;
                     }
-                }
                 out.push_str(raw);
             }
         }

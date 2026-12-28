@@ -278,8 +278,7 @@ pub(crate) fn reapply_node_style_from_stylo(
             .active_layout_transitions
             .contains_key(&vid)
         && !inner.style.has_tier2_keyframe_node(vid)
-    {
-        if let Some((tn, lay)) = inner
+        && let Some((tn, lay)) = inner
             .node(vid)
             .and_then(|n| n.taffy_node.map(|t| (t, n.style.layout)))
         {
@@ -287,7 +286,6 @@ pub(crate) fn reapply_node_style_from_stylo(
             inner.layout_engine.mark_dirty(tn);
             inner.mark_node_structure_dirty(vid);
         }
-    }
 }
 
 pub(super) fn finish_replace_author_stylesheets(inner: &mut ViewTreeInner) {

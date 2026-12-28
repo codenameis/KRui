@@ -63,9 +63,9 @@ impl<T: 'static, E: 'static> CommandCtrl<T, E> {
         }
     }
 
-    fn set_on_done(&self, gen: u64, on_done: Option<DoneCallback<T, E>>) {
+    fn set_on_done(&self, generation: u64, on_done: Option<DoneCallback<T, E>>) {
         if let Ok(mut slot) = self.pending_on_done.try_borrow_mut() {
-            *slot = on_done.map(|cb| (gen, cb));
+            *slot = on_done.map(|cb| (generation, cb));
         }
     }
 
@@ -293,10 +293,10 @@ impl<T: 'static, E: 'static> AsyncCommand<T, E> {
         if !is_scope_alive(owner_scope) {
             return false;
         }
-        let Some((gen, cancel_prev)) = acquire_command_slot(&ctrl) else {
+        let Some((generation, cancel_prev)) = acquire_command_slot(&ctrl) else {
             return false;
         };
-        ctrl.set_on_done(gen, on_done);
+        ctrl.set_on_done(generation, on_done);
         cancel_prev.cancel();
         ctrl.clear_local_active();
 
@@ -312,10 +312,10 @@ impl<T: 'static, E: 'static> AsyncCommand<T, E> {
             }
         });
 
-        if !ctrl.slot.is_live_generation(gen) || !is_scope_alive(owner_scope) {
+        if !ctrl.slot.is_live_generation(generation) || !is_scope_alive(owner_scope) {
             return true;
         }
-        self.dispatch_future(&ctrl, gen, ids, fut, commit_fn);
+        self.dispatch_future(&ctrl, generation, ids, fut, commit_fn);
         true
     }
 
@@ -323,7 +323,7 @@ impl<T: 'static, E: 'static> AsyncCommand<T, E> {
     fn dispatch_future(
         self,
         ctrl: &Rc<CommandCtrl<T, E>>,
-        gen: u64,
+        generation: u64,
         ids: CommandSignalIds,
         fut: BoxedAsyncFuture<Result<T, E>>,
         commit_fn: fn(SignalId, &AsyncControlSlot, u64, CommandSignalIds, Result<T, E>),
@@ -336,10 +336,10 @@ impl<T: 'static, E: 'static> AsyncCommand<T, E> {
         let slot_abort = ctrl.slot.clone();
         spawn_cancellable_oneshot(
             ctrl.slot.clone(),
-            gen,
+            generation,
             fut,
-            move |res| commit_fn(ctrl_id, &slot_done, gen, ids, res),
-            move || commit_command_abort::<T, E>(ctrl_id, &slot_abort, gen, ids),
+            move |res| commit_fn(ctrl_id, &slot_done, generation, ids, res),
+            move || commit_command_abort::<T, E>(ctrl_id, &slot_abort, generation, ids),
         );
     }
 
@@ -347,7 +347,7 @@ impl<T: 'static, E: 'static> AsyncCommand<T, E> {
     fn dispatch_future(
         self,
         ctrl: &Rc<CommandCtrl<T, E>>,
-        gen: u64,
+        generation: u64,
         ids: CommandSignalIds,
         fut: LocalFut<Result<T, E>>,
         commit_fn: fn(SignalId, &AsyncControlSlot, u64, CommandSignalIds, Result<T, E>),
@@ -357,11 +357,11 @@ impl<T: 'static, E: 'static> AsyncCommand<T, E> {
         let slot_abort = ctrl.slot.clone();
         spawn_cancellable_local_with_abort(
             ctrl.slot.clone(),
-            gen,
+            generation,
             fut,
             (&ctrl.local_active, &ctrl.poller_registered),
-            move |res| commit_fn(ctrl_id, &slot_done, gen, ids, res),
-            move || commit_command_abort::<T, E>(ctrl_id, &slot_abort, gen, ids),
+            move |res| commit_fn(ctrl_id, &slot_done, generation, ids, res),
+            move || commit_command_abort::<T, E>(ctrl_id, &slot_abort, generation, ids),
         );
     }
 }
@@ -373,7 +373,7 @@ fn acquire_command_slot<T: 'static, E: 'static>(
         CommandPolicy::DropWhilePending => ctrl
             .slot
             .try_begin_if_idle()
-            .map(|gen| (gen, CancelPayload::empty())),
+            .map(|generation| (generation, CancelPayload::empty())),
         CommandPolicy::CancelPrevious => ctrl.slot.begin_generation(),
     }
 }
@@ -381,22 +381,22 @@ fn acquire_command_slot<T: 'static, E: 'static>(
 fn validate_and_take_callback<T: 'static, E: 'static>(
     ctrl_id: SignalId,
     slot: &AsyncControlSlot,
-    gen: u64,
+    generation: u64,
 ) -> Option<(crate::ScopeId, Option<DoneCallback<T, E>>)> {
-    let owner_scope = slot.finish_if_live(gen)?;
+    let owner_scope = slot.finish_if_live(generation)?;
     let ctrl_sig = Signal::<Rc<CommandCtrl<T, E>>>::from_id(ctrl_id);
     let ctrl = ctrl_sig.try_with_untracked(Rc::clone)?;
-    Some((owner_scope, ctrl.take_on_done_for_gen(gen)))
+    Some((owner_scope, ctrl.take_on_done_for_gen(generation)))
 }
 
 fn commit_command_with_clone<T: Clone + 'static, E: Clone + 'static>(
     ctrl_id: SignalId,
     slot: &AsyncControlSlot,
-    gen: u64,
+    generation: u64,
     ids: CommandSignalIds,
     res: Result<T, E>,
 ) {
-    let Some((owner_scope, cb_opt)) = validate_and_take_callback::<T, E>(ctrl_id, slot, gen) else {
+    let Some((owner_scope, cb_opt)) = validate_and_take_callback::<T, E>(ctrl_id, slot, generation) else {
         return;
     };
     let cb_res = cb_opt.as_ref().map(|_| res.clone());
@@ -406,11 +406,11 @@ fn commit_command_with_clone<T: Clone + 'static, E: Clone + 'static>(
 fn commit_command_without_clone<T: 'static, E: 'static>(
     ctrl_id: SignalId,
     slot: &AsyncControlSlot,
-    gen: u64,
+    generation: u64,
     ids: CommandSignalIds,
     res: Result<T, E>,
 ) {
-    let Some((owner_scope, _cb_opt)) = validate_and_take_callback::<T, E>(ctrl_id, slot, gen)
+    let Some((owner_scope, _cb_opt)) = validate_and_take_callback::<T, E>(ctrl_id, slot, generation)
     else {
         return;
     };
@@ -454,15 +454,15 @@ fn commit_signals_and_run_callback<T: 'static, E: 'static>(
 fn commit_command_abort<T: 'static, E: 'static>(
     ctrl_id: SignalId,
     slot: &AsyncControlSlot,
-    gen: u64,
+    generation: u64,
     ids: CommandSignalIds,
 ) {
-    let Some(owner_scope) = slot.finish_if_live(gen) else {
+    let Some(owner_scope) = slot.finish_if_live(generation) else {
         return;
     };
     let ctrl_sig = Signal::<Rc<CommandCtrl<T, E>>>::from_id(ctrl_id);
     if let Some(ctrl) = ctrl_sig.try_with_untracked(Rc::clone) {
-        drop(ctrl.take_on_done_for_gen(gen));
+        drop(ctrl.take_on_done_for_gen(generation));
     }
     run_owner_batch(owner_scope, move || {
         let pending_sig = Signal::<bool>::from_id(ids.is_pending);

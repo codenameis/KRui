@@ -194,14 +194,13 @@ pub(crate) fn build_computed_style(
     sync_border_colors_current_color(&mut style);
     style.paint.sync_computed_border_width();
     style.layout.border_style_mask = style.paint.border_style_mask;
-    if style.paint.bg_size_px_mask == 0 {
-        if let (Some(rg), Some((sx, sy))) =
+    if style.paint.bg_size_px_mask == 0
+        && let (Some(rg), Some((sx, sy))) =
             (&mut style.paint.radial_gradient, style.paint.bg_size_scale)
         {
             rg.size_scale_x = sx;
             rg.size_scale_y = sy;
         }
-    }
     finalize_transition_longhands(&mut style);
     finalize_animation_longhands(&mut style);
     style.transition_lh = None;

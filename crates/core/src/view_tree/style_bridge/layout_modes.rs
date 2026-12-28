@@ -202,11 +202,10 @@ pub(crate) fn sync_after_dom_detach(
     if was_fixed || parent.is_none() {
         sync_root_and_fixed_taffy(inner);
     }
-    if let Some(pid) = parent {
-        if has_contents_ancestor(inner, pid) {
+    if let Some(pid) = parent
+        && has_contents_ancestor(inner, pid) {
             sync_container_taffy_children(inner, Some(pid));
         }
-    }
 }
 
 pub(crate) fn sync_flow_children_effective_layout(inner: &mut ViewTreeInner, container_id: NodeId) {
@@ -330,14 +329,12 @@ impl ViewTree {
     /// Returns the appropriate OS cursor shape for the captured or hovered element without mutating state.
     pub fn hovered_cursor_kind(&self) -> HoveredCursorKind {
         let inner = self.inner.borrow();
-        if let Some(cap_id) = inner.interaction.pointer_capture() {
-            if let Some(node) = inner.node(cap_id).filter(|n| !n.is_disabled()) {
-                if let Some(explicit) = HoveredCursorKind::from_css_cursor(node.style.paint.cursor)
+        if let Some(cap_id) = inner.interaction.pointer_capture()
+            && let Some(node) = inner.node(cap_id).filter(|n| !n.is_disabled())
+                && let Some(explicit) = HoveredCursorKind::from_css_cursor(node.style.paint.cursor)
                 {
                     return explicit;
                 }
-            }
-        }
         if inner
             .interaction
             .select_popup()

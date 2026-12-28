@@ -31,7 +31,7 @@ pub(crate) fn hash_mix(h: &mut u64, val: u64) {
 
 struct InternEntry<T> {
     data: Arc<[T]>,
-    gen: u16,
+    generation: u16,
     key_hash: u64,
 }
 
@@ -65,9 +65,9 @@ impl<T> BoundedSliceInterner<T> {
             return None;
         }
         let slot_idx = (id & 0xFFFF) as usize;
-        let gen = (id >> 16) as u16;
+        let generation = (id >> 16) as u16;
         let entry = self.slots.get(slot_idx)?;
-        (gen != 0 && entry.gen == gen).then(|| Arc::clone(&entry.data))
+        (generation != 0 && entry.generation == generation).then(|| Arc::clone(&entry.data))
     }
 
     fn find_existing(
@@ -79,11 +79,11 @@ impl<T> BoundedSliceInterner<T> {
         let indices = self.buckets.get(&key_hash)?;
         for &id in indices {
             let slot_idx = (id & 0xFFFF) as usize;
-            let gen = (id >> 16) as u16;
+            let generation = (id >> 16) as u16;
             if self
                 .slots
                 .get(slot_idx)
-                .is_some_and(|e| e.gen == gen && eq_fn(&e.data, items))
+                .is_some_and(|e| e.generation == generation && eq_fn(&e.data, items))
             {
                 return Some(id);
             }
@@ -107,7 +107,7 @@ impl<T> BoundedSliceInterner<T> {
         let slot_idx = self.slots.len();
         self.slots.push(InternEntry {
             data: Arc::from(items),
-            gen: 1,
+            generation: 1,
             key_hash,
         });
         let id = (1_u32 << 16) | (slot_idx as u32);
@@ -128,7 +128,7 @@ impl<T> BoundedSliceInterner<T> {
             let slot_idx = self.slots.len();
             self.slots.push(InternEntry {
                 data: Arc::from(items),
-                gen: 1,
+                generation: 1,
                 key_hash,
             });
             let id = (1_u32 << 16) | (slot_idx as u32);
@@ -138,7 +138,7 @@ impl<T> BoundedSliceInterner<T> {
         let slot_idx = self.evict_cursor % self.max_slots;
         self.evict_cursor = (slot_idx + 1) % self.max_slots;
         let entry = self.slots.get_mut(slot_idx)?;
-        let old_id = ((entry.gen as u32) << 16) | (slot_idx as u32);
+        let old_id = ((entry.generation as u32) << 16) | (slot_idx as u32);
         let old_hash = entry.key_hash;
         if let Some(bucket) = self.buckets.get_mut(&old_hash) {
             bucket.retain(|&id| id != old_id);
@@ -146,13 +146,13 @@ impl<T> BoundedSliceInterner<T> {
                 self.buckets.remove(&old_hash);
             }
         }
-        let next_gen = if entry.gen == u16::MAX {
+        let next_gen = if entry.generation == u16::MAX {
             1
         } else {
-            entry.gen + 1
+            entry.generation + 1
         };
         entry.data = Arc::from(items);
-        entry.gen = next_gen;
+        entry.generation = next_gen;
         entry.key_hash = key_hash;
         let new_id = ((next_gen as u32) << 16) | (slot_idx as u32);
         self.buckets.entry(key_hash).or_default().push(new_id);

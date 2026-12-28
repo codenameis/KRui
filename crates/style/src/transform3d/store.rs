@@ -122,15 +122,14 @@ fn hash_transform_ops(ops: &[TransformOp]) -> u64 {
 
 pub(super) fn try_intern_transform_ops(ops: &[TransformOp]) -> Option<u32> {
     let h = hash_transform_ops(ops);
-    if let Ok(read) = static_store().read() {
-        if let Some(bucket) = read.index_by_hash.get(&h) {
+    if let Ok(read) = static_store().read()
+        && let Some(bucket) = read.index_by_hash.get(&h) {
             for &idx in bucket {
                 if read.entries[idx as usize].as_ref() == ops {
                     return Some(idx);
                 }
             }
         }
-    }
     let mut write = static_store()
         .write()
         .unwrap_or_else(|poison| poison.into_inner());
@@ -156,25 +155,25 @@ pub(super) fn alloc_ephemeral_ops(ops: &[TransformOp]) -> (u32, u64) {
         .unwrap_or_else(|poison| poison.into_inner());
     if write.slots.len() < EPHEMERAL_RING_CAP {
         let slot = write.slots.len() as u32;
-        let gen = 1_u64;
+        let generation = 1_u64;
         write.slots.push(EphemeralSlot {
-            generation: gen,
+            generation,
             ops: Some(Arc::from(ops)),
         });
-        return (slot, gen);
+        return (slot, generation);
     }
     let slot = write.cursor;
-    let gen = write.round;
+    let generation = write.round;
     write.cursor += 1;
     if write.cursor >= EPHEMERAL_RING_CAP {
         write.cursor = 0;
         write.round = write.round.saturating_add(1);
     }
     write.slots[slot] = EphemeralSlot {
-        generation: gen,
+        generation,
         ops: Some(Arc::from(ops)),
     };
-    (slot as u32, gen)
+    (slot as u32, generation)
 }
 
 pub(super) fn read_static_ops(idx: u32) -> Option<Arc<[TransformOp]>> {
@@ -184,10 +183,10 @@ pub(super) fn read_static_ops(idx: u32) -> Option<Arc<[TransformOp]>> {
         .and_then(|st| st.entries.get(idx as usize).cloned())
 }
 
-pub(super) fn read_ephemeral_ops(slot: u32, gen: u64) -> Option<Arc<[TransformOp]>> {
+pub(super) fn read_ephemeral_ops(slot: u32, generation: u64) -> Option<Arc<[TransformOp]>> {
     ephemeral_store().read().ok().and_then(|st| {
         let entry = st.slots.get(slot as usize)?;
-        (entry.generation == gen)
+        (entry.generation == generation)
             .then(|| entry.ops.as_ref().cloned())
             .flatten()
     })
@@ -241,11 +240,11 @@ mod tests {
         let mut penultimate_gen = 0_u64;
         let mut final_slot_gen = 0_u64;
         for _ in 0..EPHEMERAL_RING_CAP {
-            let (slot, gen) = alloc_ephemeral_ops(&op);
+            let (slot, generation) = alloc_ephemeral_ops(&op);
             if slot as usize == EPHEMERAL_RING_CAP - 2 {
-                penultimate_gen = gen;
+                penultimate_gen = generation;
             } else if slot as usize == EPHEMERAL_RING_CAP - 1 {
-                final_slot_gen = gen;
+                final_slot_gen = generation;
             }
         }
         assert_eq!(

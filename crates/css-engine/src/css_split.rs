@@ -222,13 +222,12 @@ pub(crate) fn split_outer_function(s: &str) -> Option<(&str, &str)> {
             prev_ident = false;
             continue;
         }
-        if open.is_some() {
-            if let Some(end) = skip_unquoted_url(s, bytes, i, prev_ident) {
+        if open.is_some()
+            && let Some(end) = skip_unquoted_url(s, bytes, i, prev_ident) {
                 i = end;
                 prev_ident = false;
                 continue;
             }
-        }
         if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
             i = skip_comment(bytes, i);
             prev_ident = false;

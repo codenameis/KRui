@@ -39,13 +39,12 @@ fn parse_single_tolerant_clause(clause_s: &str) -> Option<TransitionClause> {
     let (mut curve, mut saw_curve, mut saw_prop) = (TransitionCurve::Ease, false, false);
     let (mut p_mask, mut l_mask) = (None, None);
     for tok in toks {
-        if !saw_dur {
-            if let Some(ms) = parse_transition_time_ms(tok) {
+        if !saw_dur
+            && let Some(ms) = parse_transition_time_ms(tok) {
                 dur = ms;
                 saw_dur = true;
                 continue;
             }
-        }
         if let Some(d_ms) = parse_transition_delay_ms(tok) {
             if !saw_dur || saw_delay {
                 return None;
@@ -250,13 +249,12 @@ fn parse_single_animation(raw: &str) -> Option<AnimationSpec> {
         none_in_fill: false,
     };
     for tok in toks {
-        if (seen.mask & AnimSeen::DUR) == 0 {
-            if let Some(ms) = parse_duration_ms(tok).filter(|m| *m >= 0) {
+        if (seen.mask & AnimSeen::DUR) == 0
+            && let Some(ms) = parse_duration_ms(tok).filter(|m| *m >= 0) {
                 spec.duration_ms = ms as u32;
                 seen.mask |= AnimSeen::DUR;
                 continue;
             }
-        }
         if let Some(d_ms) = parse_duration_ms(tok) {
             if (seen.mask & AnimSeen::DUR) == 0 || !seen.claim(AnimSeen::DELAY) {
                 return None;

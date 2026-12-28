@@ -93,12 +93,11 @@ fn is_node_offscreen_for_bulk_transition(inner: &ViewTreeInner, vid: NodeId) -> 
         if p.style.layout.position == PositionMode::Fixed {
             break;
         }
-        if p.style.layout.is_scroll_container() {
-            if let Some(sc) = inner.scroll(pid) {
+        if p.style.layout.is_scroll_container()
+            && let Some(sc) = inner.scroll(pid) {
                 sx += sc.scroll_x;
                 sy += sc.scroll_y;
             }
-        }
         cur = p.parent;
     }
     let x = b.x - sx;

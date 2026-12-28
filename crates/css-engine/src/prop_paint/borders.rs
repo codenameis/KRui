@@ -114,24 +114,21 @@ fn parse_border_all(
     let mut color: Option<Color> = None;
 
     for t in toks {
-        if active.is_none() {
-            if let Some(is_vis) = is_valid_line_style(t) {
+        if active.is_none()
+            && let Some(is_vis) = is_valid_line_style(t) {
                 active = Some(is_vis);
                 continue;
             }
-        }
-        if width_px.is_none() {
-            if let Some(px) = parse_border_line_width(t, calc_ctx) {
+        if width_px.is_none()
+            && let Some(px) = parse_border_line_width(t, calc_ctx) {
                 width_px = Some(px);
                 continue;
             }
-        }
-        if color.is_none() {
-            if let Some(c) = parse_color_with_ctx(t, color_ctx) {
+        if color.is_none()
+            && let Some(c) = parse_color_with_ctx(t, color_ctx) {
                 color = Some(c);
                 continue;
             }
-        }
         return false;
     }
 

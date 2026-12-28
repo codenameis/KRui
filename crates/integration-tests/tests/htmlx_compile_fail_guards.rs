@@ -33,7 +33,7 @@ impl TempCrate {
             String::new()
         };
         let manifest = format!(
-            "[package]\nname = \"cf-{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nui = {{ path = \"{ui_path_str}\", default-features = false }}\n{krui_dep}"
+            "[package]\nname = \"cf-{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nui = {{ path = \"{ui_path_str}\", default-features = false }}\n{krui_dep}"
         );
         fs::write(dir.join("Cargo.toml"), manifest).expect("write temp Cargo.toml");
         let lock_src = ws_root.join("Cargo.lock");

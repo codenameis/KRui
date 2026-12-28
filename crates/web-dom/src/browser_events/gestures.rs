@@ -32,11 +32,10 @@ struct TimerCleanup {
 
 impl TimerCleanup {
     fn clear_now(&self) {
-        if let Some(id) = self.handle.take() {
-            if let Some(w) = web_sys::window() {
+        if let Some(id) = self.handle.take()
+            && let Some(w) = web_sys::window() {
                 w.clear_timeout_with_handle(id);
             }
-        }
     }
 }
 
@@ -198,11 +197,10 @@ fn build_long_press_timer_closure(
 }
 
 fn clear_pending_timer(th: &Cell<Option<i32>>) {
-    if let Some(id) = th.take() {
-        if let Some(w) = web_sys::window() {
+    if let Some(id) = th.take()
+        && let Some(w) = web_sys::window() {
             w.clear_timeout_with_handle(id);
         }
-    }
 }
 
 fn build_down_closure(
@@ -239,20 +237,18 @@ fn build_down_closure(
                 .config()
                 .long_press_duration_ms
                 .min(i32::MAX as u64) as i32;
-            if let Some(w) = web_sys::window() {
-                if let Ok(hid) = w.set_timeout_with_callback_and_timeout_and_arguments_0(
+            if let Some(w) = web_sys::window()
+                && let Ok(hid) = w.set_timeout_with_callback_and_timeout_and_arguments_0(
                     (**hold_cb).as_ref().unchecked_ref(),
                     delay,
                 ) {
                     th.set(Some(hid));
                 }
-            }
         }
-        if let Some(gesture) = g {
-            if dispatch_recognized(&node_ref, &cb, gesture) {
+        if let Some(gesture) = g
+            && dispatch_recognized(&node_ref, &cb, gesture) {
                 ev.prevent_default();
             }
-        }
     }) as Box<dyn FnMut(web_sys::PointerEvent)>)
 }
 
@@ -313,11 +309,10 @@ fn build_up_closure(
                 mods,
             )
         };
-        if let Some(gesture) = g {
-            if dispatch_recognized(&node_ref, &cb, gesture) {
+        if let Some(gesture) = g
+            && dispatch_recognized(&node_ref, &cb, gesture) {
                 ev.prevent_default();
             }
-        }
     }) as Box<dyn FnMut(web_sys::PointerEvent)>)
 }
 

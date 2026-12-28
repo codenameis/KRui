@@ -461,15 +461,13 @@ impl ViewTree {
         if mode == CanvasRedrawMode::Reactive {
             let tree_weak = Rc::downgrade(&self.inner);
             let watcher = Effect::new_deferred(move || {
-                if let Some(rc) = tree_weak.upgrade() {
-                    if let Ok(mut inner) = rc.try_borrow_mut() {
-                        if inner.node(node_id).is_some() {
+                if let Some(rc) = tree_weak.upgrade()
+                    && let Ok(mut inner) = rc.try_borrow_mut()
+                        && inner.node(node_id).is_some() {
                             inner.ensure_canvas(node_id).canvas_dirty = true;
                             inner.mark_node_structure_dirty(node_id);
                             krui_signals::wake_ui_loop();
                         }
-                    }
-                }
             });
             let prev_dup = {
                 let mut inner = self.inner.borrow_mut();

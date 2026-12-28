@@ -312,8 +312,8 @@ impl WgpuFrameResources {
     ) {
         let blur_inst =
             self.plan_box_backdrop_blur(target_id, spec, backdrop_blur_px, env, initialized);
-        if let Some(sh) = box_shadow.filter(|s| !s.inset) {
-            if let Some(sh_inst) = SdfQuadInstance::box_shadow(spec, sh, env.sf) {
+        if let Some(sh) = box_shadow.filter(|s| !s.inset)
+            && let Some(sh_inst) = SdfQuadInstance::box_shadow(spec, sh, env.sf) {
                 self.segment.push_sdf(
                     target_id,
                     initialized,
@@ -322,7 +322,6 @@ impl WgpuFrameResources {
                     AuxBinding::Dummy,
                 );
             }
-        }
         if let Some(bi) = blur_inst {
             self.segment.push_sdf(
                 target_id,
@@ -379,8 +378,8 @@ impl WgpuFrameResources {
             &inner,
             ctx.env,
         );
-        if let Some(sh) = fx.0.filter(|s| s.inset) {
-            if let Some(sh_inst) = SdfQuadInstance::box_shadow(&inner, sh, ctx.env.sf) {
+        if let Some(sh) = fx.0.filter(|s| s.inset)
+            && let Some(sh_inst) = SdfQuadInstance::box_shadow(&inner, sh, ctx.env.sf) {
                 self.segment.push_sdf(
                     off_tid,
                     ctx.initialized,
@@ -389,7 +388,6 @@ impl WgpuFrameResources {
                     AuxBinding::Dummy,
                 );
             }
-        }
         accumulate_active_layer_bounds(&mut temp_stack, &self.segment, start, ctx.env);
         crate::wgpu_compositor_effects::pop_layer_into_parent(
             &mut self.segment,
@@ -418,8 +416,8 @@ impl WgpuFrameResources {
             spec,
             env,
         );
-        if let Some(sh) = fx.0.filter(|s| s.inset) {
-            if let Some(sh_inst) = SdfQuadInstance::box_shadow(spec, sh, env.sf) {
+        if let Some(sh) = fx.0.filter(|s| s.inset)
+            && let Some(sh_inst) = SdfQuadInstance::box_shadow(spec, sh, env.sf) {
                 self.segment.push_sdf(
                     target_id,
                     initialized,
@@ -428,7 +426,6 @@ impl WgpuFrameResources {
                     AuxBinding::Dummy,
                 );
             }
-        }
     }
 
     fn plan_box_backdrop_blur(

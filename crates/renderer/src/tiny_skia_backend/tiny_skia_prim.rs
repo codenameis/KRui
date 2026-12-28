@@ -332,14 +332,13 @@ fn convert_stops(
 ) -> Vec<tiny_skia::GradientStop> {
     let span = (range_end - range_start).max(1e-5);
     let mut out = Vec::with_capacity(stops.len() + 1);
-    if range_start > 0.0 {
-        if let Some(first) = stops.first() {
+    if range_start > 0.0
+        && let Some(first) = stops.first() {
             out.push(tiny_skia::GradientStop::new(
                 0.0,
                 to_skia_color(first.color, opacity),
             ));
         }
-    }
     for s in stops {
         let pos = (range_start + s.offset.clamp(0.0, 1.0) * span).clamp(0.0, 1.0);
         out.push(tiny_skia::GradientStop::new(

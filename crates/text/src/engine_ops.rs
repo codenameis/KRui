@@ -243,12 +243,11 @@ impl TextEngine {
             self.perf.l2_hits += 1;
             return cached;
         }
-        if let Some(w) = max_width {
-            if let Some(cached) = self.peek_unwrapped_measure(&clean_text, style, epoch, w) {
+        if let Some(w) = max_width
+            && let Some(cached) = self.peek_unwrapped_measure(&clean_text, style, epoch, w) {
                 self.perf.l1_hits += 1;
                 return cached;
             }
-        }
         if let Some(shaped) = self
             .layout_cache
             .peek_by_hash(hash, |k| fields.matches_key(&clean_text, k))
@@ -418,11 +417,10 @@ mod tests {
                 cosmic_text::fontdb::Source::File(p) => Some(p.clone()),
                 _ => None,
             });
-            if let Some(path) = sample_path {
-                if let Ok(bytes) = std::fs::read(&path) {
+            if let Some(path) = sample_path
+                && let Ok(bytes) = std::fs::read(&path) {
                     assert!(engine.load_font_bytes(Arc::from(bytes)) >= 1);
                 }
-            }
         }
     }
 }

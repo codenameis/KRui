@@ -26,14 +26,13 @@ impl RafScheduler {
         if self.raf_id.get().is_some() {
             return;
         }
-        if let Some(cb) = self.cb_slot.borrow().as_ref() {
-            if let Ok(id) = self
+        if let Some(cb) = self.cb_slot.borrow().as_ref()
+            && let Ok(id) = self
                 .win
                 .request_animation_frame(cb.as_ref().unchecked_ref())
             {
                 self.raf_id.set(Some(id));
             }
-        }
     }
 
     fn cancel(&self) {
@@ -127,11 +126,10 @@ pub fn spawn_abortable_local_future(
     };
     wasm_bindgen_futures::spawn_local(wrapped);
     Box::new(move || {
-        if let Ok(mut slot) = waker_abort.lock() {
-            if let Some(w) = slot.take() {
+        if let Ok(mut slot) = waker_abort.lock()
+            && let Some(w) = slot.take() {
                 w.wake();
             }
-        }
     })
 }
 

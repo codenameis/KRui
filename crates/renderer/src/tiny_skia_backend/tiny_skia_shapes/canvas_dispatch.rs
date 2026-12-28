@@ -20,11 +20,10 @@ pub(in crate::tiny_skia_backend) fn draw_fill_rect(
     color: Color,
     c: SkiaPaintCtx<'_>,
 ) {
-    if w > 0.0 && h > 0.0 {
-        if let Some(p) = build_skia_round_rect(x, y, w, h, radius) {
+    if w > 0.0 && h > 0.0
+        && let Some(p) = build_skia_round_rect(x, y, w, h, radius) {
             fill_skia_path(pm, &p, color, c.opacity, c.tx, c.mask);
         }
-    }
 }
 
 pub(in crate::tiny_skia_backend) fn draw_stroke_rect(
@@ -34,8 +33,8 @@ pub(in crate::tiny_skia_backend) fn draw_stroke_rect(
     color: Color,
     c: SkiaPaintCtx<'_>,
 ) {
-    if w > 0.0 && h > 0.0 && line_width > 0.0 {
-        if let Some(r) = tiny_skia::Rect::from_xywh(x, y, w, h) {
+    if w > 0.0 && h > 0.0 && line_width > 0.0
+        && let Some(r) = tiny_skia::Rect::from_xywh(x, y, w, h) {
             let p = tiny_skia::PathBuilder::from_rect(r);
             let style = (
                 color,
@@ -45,7 +44,6 @@ pub(in crate::tiny_skia_backend) fn draw_stroke_rect(
             );
             stroke_skia_path_styled(pm, &p, style, c);
         }
-    }
 }
 
 pub(in crate::tiny_skia_backend) fn draw_fill_circle(
@@ -54,11 +52,10 @@ pub(in crate::tiny_skia_backend) fn draw_fill_circle(
     color: Color,
     c: SkiaPaintCtx<'_>,
 ) {
-    if radius > 0.0 {
-        if let Some(p) = tiny_skia::PathBuilder::from_circle(cx, cy, radius) {
+    if radius > 0.0
+        && let Some(p) = tiny_skia::PathBuilder::from_circle(cx, cy, radius) {
             fill_skia_path(pm, &p, color, c.opacity, c.tx, c.mask);
         }
-    }
 }
 
 pub(in crate::tiny_skia_backend) fn draw_stroke_line(

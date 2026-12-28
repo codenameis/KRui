@@ -90,12 +90,11 @@ fn push_coalesced_rect(dirty: &mut Vec<DamageRect>, r: DamageRect) {
     if r.is_empty() {
         return;
     }
-    if let Some(last) = dirty.last_mut() {
-        if last.intersects(r) {
+    if let Some(last) = dirty.last_mut()
+        && last.intersects(r) {
             *last = last.union(r);
             return;
         }
-    }
     dirty.push(r);
 }
 

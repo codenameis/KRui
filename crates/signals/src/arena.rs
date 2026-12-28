@@ -14,9 +14,9 @@ pub(crate) const LOCAL_GEN_MASK: u32 = (1 << SESSION_TAG_SHIFT) - 1;
 ///
 /// Returns `(next_generation, saturated)`. When `saturated` is `true`, `next_generation` has
 /// local bits `0` (never matching any live handle) and the caller must retire the arena slot.
-pub(crate) fn bump_preserving_tag(gen: u32) -> (u32, bool) {
-    let tag = gen & !LOCAL_GEN_MASK;
-    let local = gen & LOCAL_GEN_MASK;
+pub(crate) fn bump_preserving_tag(generation: u32) -> (u32, bool) {
+    let tag = generation & !LOCAL_GEN_MASK;
+    let local = generation & LOCAL_GEN_MASK;
     if local >= LOCAL_GEN_MASK {
         (tag, true)
     } else {

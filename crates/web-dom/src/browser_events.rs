@@ -35,13 +35,14 @@ fn read_element_checked(node: &web_sys::Node) -> bool {
         .unwrap_or(false)
 }
 
+pub(crate) type PointerListenerState = (Rc<RefCell<HashMap<i32, (f32, f32)>>>, Rc<Cell<TapState>>);
+
 /// Attaches a DOM event listener on `node` and returns a disposable [`RegisteredListener`].
 pub(crate) fn attach_listener(
     id: ListenerId,
     node: &web_sys::Node,
     is_composing: Rc<Cell<bool>>,
-    pointer_positions: Rc<RefCell<HashMap<i32, (f32, f32)>>>,
-    last_tap: Rc<Cell<TapState>>,
+    pointer_state: PointerListenerState,
     kind: DomEventKind,
     handler: DomEventCallback,
 ) -> Option<RegisteredListener> {
@@ -67,7 +68,7 @@ pub(crate) fn attach_listener(
             | DomEventKind::PointerMove
             | DomEventKind::ContextMenu,
             DomEventCallback::Pointer(cb),
-        ) => attach_pointer(id, node, target, kind, cb, pointer_positions, last_tap),
+        ) => attach_pointer(id, node, target, kind, cb, pointer_state),
         (DomEventKind::Change, DomEventCallback::Bool(cb)) => {
             attach_checked_change(id, node, target, cb)
         }
@@ -102,11 +103,10 @@ fn attach_ime_input(
         if comp_flag.get() {
             return;
         }
-        if let Some(ie) = ev.dyn_ref::<web_sys::InputEvent>() {
-            if ie.is_composing() {
+        if let Some(ie) = ev.dyn_ref::<web_sys::InputEvent>()
+            && ie.is_composing() {
                 return;
             }
-        }
         cb_input(read_element_text_value(&node_ref));
     }) as Box<dyn FnMut(web_sys::Event)>);
 

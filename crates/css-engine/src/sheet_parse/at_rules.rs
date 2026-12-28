@@ -267,15 +267,14 @@ pub(super) fn parse_keyframes_block<'i>(
 fn merge_equal_keyframe_stops(stops: Vec<RawKeyframeStop>) -> Vec<RawKeyframeStop> {
     let mut merged: Vec<RawKeyframeStop> = Vec::with_capacity(stops.len());
     for mut stop in stops {
-        if let Some(prev) = merged.last_mut() {
-            if (prev.offset - stop.offset).abs() < 1e-5 {
+        if let Some(prev) = merged.last_mut()
+            && (prev.offset - stop.offset).abs() < 1e-5 {
                 prev.decls.append(&mut stop.decls);
                 if stop.easing_raw.is_some() {
                     prev.easing_raw = stop.easing_raw;
                 }
                 continue;
             }
-        }
         merged.push(stop);
     }
     merged
@@ -290,13 +289,11 @@ fn parse_keyframe_offsets(raw: &str) -> Vec<f32> {
             out.push(0.0);
         } else if p.eq_ignore_ascii_case("to") {
             out.push(1.0);
-        } else if let Some(num_s) = p.strip_suffix('%') {
-            if let Ok(pct) = num_s.trim().parse::<f32>() {
-                if pct.is_finite() && (0.0..=100.0).contains(&pct) {
+        } else if let Some(num_s) = p.strip_suffix('%')
+            && let Ok(pct) = num_s.trim().parse::<f32>()
+                && pct.is_finite() && (0.0..=100.0).contains(&pct) {
                     out.push(pct * 0.01);
                 }
-            }
-        }
     }
     out
 }

@@ -162,14 +162,14 @@ fn mark_dirty_sleeping_containers(inner: &mut ViewTreeInner, vw: f32, vh: f32) {
         .auto_quarantine()
         .last_container_rects
         .iter()
-        .filter(|(&cid, prev)| {
+        .filter(|&(&cid, prev)| {
             vp_changed
                 || inner.node(cid).is_none_or(|n| {
                     let cb = crate::view_tree::content_box::content_box_rect(
                         n.world_rect,
                         &n.style.layout,
                     );
-                    !rects_close(cb, **prev)
+                    !rects_close(cb, *prev)
                 })
         })
         .map(|(&cid, _)| cid)
@@ -231,7 +231,7 @@ fn rebuild_cached_topology(inner: &mut ViewTreeInner) -> WakeOutcome {
         .auto_quarantine()
         .entries
         .iter()
-        .filter(|(&id, e)| e.sleeping && !live_items.contains(&id))
+        .filter(|&(&id, e)| e.sleeping && !live_items.contains(&id))
         .map(|(&id, _)| id)
         .collect();
     let mut stale = WakeOutcome::default();

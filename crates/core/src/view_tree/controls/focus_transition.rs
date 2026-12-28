@@ -274,11 +274,10 @@ pub(crate) fn apply_disabled_state_change(
             ed.ime_state.pending_blur_commit = None;
             (hp, hb)
         });
-    if had_preedit {
-        if let Some(node) = inner.node_mut(node_id) {
+    if had_preedit
+        && let Some(node) = inner.node_mut(node_id) {
             node.set_text_dirty(true);
         }
-    }
     if inner
         .interaction
         .select_popup()

@@ -214,26 +214,23 @@ impl ExportAttrAstCounter {
             return;
         }
         if p.is_ident("unsafe") {
-            if let syn::Meta::List(ml) = meta {
-                if let Ok(args) = ml.parse_args_with(
+            if let syn::Meta::List(ml) = meta
+                && let Ok(args) = ml.parse_args_with(
                     syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
                 ) {
                     for inner in &args {
                         self.count_meta(inner);
                     }
                 }
-            }
-        } else if p.is_ident("cfg_attr") {
-            if let syn::Meta::List(ml) = meta {
-                if let Ok(args) = ml.parse_args_with(
+        } else if p.is_ident("cfg_attr")
+            && let syn::Meta::List(ml) = meta
+                && let Ok(args) = ml.parse_args_with(
                     syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
                 ) {
                     for inner in args.iter().skip(1) {
                         self.count_meta(inner);
                     }
                 }
-            }
-        }
     }
 }
 

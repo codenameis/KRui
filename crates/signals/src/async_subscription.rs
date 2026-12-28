@@ -214,13 +214,11 @@ fn start_subscription_driver<T: MaybeSend + 'static>(
     slot.install_abort(0, join.abort_handle());
 
     Rc::new(move || {
-        if let Some(cell) = ui_weak.upgrade() {
-            if let Ok(mut guard) = cell.try_borrow_mut() {
-                if let Some(mut st) = guard.take() {
+        if let Some(cell) = ui_weak.upgrade()
+            && let Ok(mut guard) = cell.try_borrow_mut()
+                && let Some(mut st) = guard.take() {
                     st.rx.close();
                 }
-            }
-        }
     })
 }
 
@@ -365,10 +363,10 @@ fn start_subscription_driver<T: 'static>(
     }
 
     Rc::new(move || {
-        if let Some(cell) = state_drop.upgrade() {
-            if let Ok(mut guard) = cell.try_borrow_mut() {
-                *guard = None;
-            }
+        if let Some(cell) = state_drop.upgrade()
+            && let Ok(mut guard) = cell.try_borrow_mut()
+        {
+            *guard = None;
         }
     })
 }

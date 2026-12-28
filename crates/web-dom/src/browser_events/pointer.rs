@@ -113,8 +113,7 @@ pub(super) fn attach_pointer(
     target: web_sys::EventTarget,
     kind: DomEventKind,
     cb: Rc<dyn Fn(PointerEvent)>,
-    positions: PtrPosMap,
-    last_tap: Rc<Cell<TapState>>,
+    (positions, last_tap): (PtrPosMap, Rc<Cell<TapState>>),
 ) -> Option<RegisteredListener> {
     let event_name = match kind {
         DomEventKind::PointerDown => "pointerdown",
@@ -133,11 +132,10 @@ pub(super) fn attach_pointer(
                 drop(el.set_pointer_capture(ev.pointer_id()));
             }
         } else if kind == DomEventKind::PointerUp {
-            if let Some(el) = node_ref.dyn_ref::<web_sys::Element>() {
-                if el.has_pointer_capture(ev.pointer_id()) {
+            if let Some(el) = node_ref.dyn_ref::<web_sys::Element>()
+                && el.has_pointer_capture(ev.pointer_id()) {
                     drop(el.release_pointer_capture(ev.pointer_id()));
                 }
-            }
         } else if kind == DomEventKind::ContextMenu {
             ev.prevent_default();
         }
@@ -201,11 +199,10 @@ fn attach_pointer_companion(
         let cancel_cb = Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
             pos_cancel.borrow_mut().remove(&ev.pointer_id());
             last_tap.set((0, -1, f64::NEG_INFINITY, 0.0, 0.0, 0));
-            if let Some(el) = node_ref.dyn_ref::<web_sys::Element>() {
-                if el.has_pointer_capture(ev.pointer_id()) {
+            if let Some(el) = node_ref.dyn_ref::<web_sys::Element>()
+                && el.has_pointer_capture(ev.pointer_id()) {
                     drop(el.release_pointer_capture(ev.pointer_id()));
                 }
-            }
             cb(to_pointer_event_with_deltas(
                 &node_ref,
                 &ev,

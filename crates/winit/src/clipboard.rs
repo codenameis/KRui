@@ -258,8 +258,8 @@ pub fn get_clipboard_text() -> String {
         st.seq
     };
     let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-    if send_clipboard_req_with_respawn(ClipboardReq::Get(reply_tx)).is_ok() {
-        if let Ok(Some(os_text)) = reply_rx.recv_timeout(CLIPBOARD_READ_TIMEOUT) {
+    if send_clipboard_req_with_respawn(ClipboardReq::Get(reply_tx)).is_ok()
+        && let Ok(Some(os_text)) = reply_rx.recv_timeout(CLIPBOARD_READ_TIMEOUT) {
             let mut st = lock_clipboard_state();
             if st.seq != seq_before {
                 return st.internal_text.clone();
@@ -273,7 +273,6 @@ pub fn get_clipboard_text() -> String {
             }
             return st.internal_text.clone();
         }
-    }
     lock_clipboard_state().internal_text.clone()
 }
 

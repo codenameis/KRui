@@ -283,8 +283,8 @@ impl DesktopWindowPresenter {
         pacing: krui_style::FramePacingMode,
     ) -> Option<Self> {
         #[cfg(feature = "gpu")]
-        if renderer.backend_kind() == ActiveBackendKind::Wgpu {
-            if let Some(wgpu_presenter) = WindowSurfacePresenter::try_new_with_config(
+        if renderer.backend_kind() == ActiveBackendKind::Wgpu
+            && let Some(wgpu_presenter) = WindowSurfacePresenter::try_new_with_config(
                 window.clone(),
                 renderer.gpu_context(),
                 krui_renderer::SurfacePresenterConfig {
@@ -297,7 +297,6 @@ impl DesktopWindowPresenter {
             ) {
                 return Some(Self::Wgpu(Box::new(wgpu_presenter)));
             }
-        }
         #[cfg(not(feature = "gpu"))]
         let _ = (renderer, pacing);
         SoftbufferPresenter::try_new(window, width, height, limits)

@@ -194,11 +194,10 @@ impl ViewTree {
                 Some((is_text, is_arrow))
             })
             .unwrap_or((false, false));
-        if is_arrow_control && !is_text_input && !mods.is_shortcut_ctrl() && !mods.shift() {
-            if let Some(action) = arrow_control_key_action(key_info) {
+        if is_arrow_control && !is_text_input && !mods.is_shortcut_ctrl() && !mods.shift()
+            && let Some(action) = arrow_control_key_action(key_info) {
                 return action;
             }
-        }
         let focused_ime_enabled = {
             let inner = self.inner.borrow();
             inner

@@ -95,11 +95,10 @@ pub(super) fn emit_direct_children(
         }
         visit_direct_child(inner, cid, env, queues, scene, emit_inflow);
     }
-    if !emitted_self {
-        if let Some(f) = sc_self.filter(|f| f.self_visible) {
+    if !emitted_self
+        && let Some(f) = sc_self.filter(|f| f.self_visible) {
             emit_node_self_content_primitives(inner, f, scene);
         }
-    }
 }
 
 fn visit_direct_child(
@@ -199,14 +198,13 @@ fn is_transparent_passthrough_wrapper(
         return None;
     }
     // Keep the lowest single-child wrapper above a leaf eligible as a `RetainedPaintCache` boundary.
-    if let [only_child] = n.children.as_slice() {
-        if inner
+    if let [only_child] = n.children.as_slice()
+        && inner
             .node(*only_child)
             .is_some_and(|c| c.children.is_empty())
         {
             return None;
         }
-    }
     let sparse = inner.dom.sparse();
     if inner.a11y_engine.focused_id() == Some(crate::view_tree::A11yId::from(nid).0)
         || sparse.active_transitions.contains_key(&nid)
@@ -260,10 +258,9 @@ fn try_transparent_wrapper_passthrough(
         };
         visit_direct_child(inner, cid, child_env, queues, scene, emit_inflow);
     }
-    if emit_inflow {
-        if let Some(node) = inner.node_mut(nid) {
+    if emit_inflow
+        && let Some(node) = inner.node_mut(nid) {
             node.set_subtree_paint_dirty(false);
         }
-    }
     true
 }

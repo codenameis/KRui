@@ -315,12 +315,11 @@ pub fn parse_text_box_shorthand(raw: &str) -> Option<(TextBoxTrim, TextBoxEdge)>
         let edge = TextBoxEdge::parse_css(&toks[1..].join(" "))?;
         return Some((t, edge));
     }
-    if let Some(&last) = toks.last() {
-        if let Some(t) = TextBoxTrim::parse_css(last) {
+    if let Some(&last) = toks.last()
+        && let Some(t) = TextBoxTrim::parse_css(last) {
             let edge = TextBoxEdge::parse_css(&toks[..toks.len() - 1].join(" "))?;
             return Some((t, edge));
         }
-    }
     let edge = TextBoxEdge::parse_css(trimmed)?;
     Some((TextBoxTrim::TrimBoth, edge))
 }

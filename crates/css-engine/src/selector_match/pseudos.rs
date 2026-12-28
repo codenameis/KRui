@@ -195,11 +195,10 @@ fn matches_nth_child(
     if let (None, Some(mc)) = (of, cache) {
         return matches_an_plus_b(a, b, mc.nth_child_index(dom, parent, node_idx, from_end));
     }
-    if let Some(filter) = of {
-        if !matches_selector_list_cached(dom, atoms, node_idx, filter, cache) {
+    if let Some(filter) = of
+        && !matches_selector_list_cached(dom, atoms, node_idx, filter, cache) {
             return false;
         }
-    }
     let mut count = 1_i32;
     let mut cur = if from_end {
         next_element_sibling(dom, node_idx)

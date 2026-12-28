@@ -193,30 +193,30 @@ impl ThreadSessionTable {
     pub(super) fn record_fallback_owner(
         &mut self,
         runtime_id: RuntimeId,
-        gen: u32,
+        generation: u32,
         weak: Weak<ReactiveSessionInner>,
     ) {
-        if gen == 0 {
+        if generation == 0 {
             return;
         }
-        self.fallback_owners.insert(gen, weak);
+        self.fallback_owners.insert(generation, weak);
         self.fallback_by_runtime
             .entry(runtime_id)
             .or_default()
-            .push(gen);
+            .push(generation);
     }
 
     fn release_fallback_runtime(&mut self, runtime_id: RuntimeId) {
         if let Some(gens) = self.fallback_by_runtime.remove(&runtime_id) {
-            for gen in gens {
-                self.fallback_owners.remove(&gen);
+            for generation in gens {
+                self.fallback_owners.remove(&generation);
             }
         }
     }
 }
 
 pub(crate) fn allocate_fallback_gen_for_runtime(runtime_id: RuntimeId) -> Option<u32> {
-    let gen = next_fallback_gen()?;
+    let generation = next_fallback_gen()?;
     THREAD_SESSIONS
         .try_with(|table| {
             let mut tbl = table.try_borrow_mut().ok()?;
@@ -231,8 +231,8 @@ pub(crate) fn allocate_fallback_gen_for_runtime(runtime_id: RuntimeId) -> Option
                         (up.id == runtime_id).then(|| slot.weak.clone())
                     })
                 })?;
-            tbl.record_fallback_owner(runtime_id, gen, weak);
-            Some(gen)
+            tbl.record_fallback_owner(runtime_id, generation, weak);
+            Some(generation)
         })
         .ok()
         .flatten()
@@ -261,8 +261,8 @@ impl Drop for ReactiveSessionInner {
         if THREAD_SESSIONS
             .try_with(|table| {
                 if let Ok(mut tbl) = table.try_borrow_mut() {
-                    if let Some(slot_idx) = self.tag_slot_index {
-                        if let Some(slot) = tbl.slots.get_mut(slot_idx) {
+                    if let Some(slot_idx) = self.tag_slot_index
+                        && let Some(slot) = tbl.slots.get_mut(slot_idx) {
                             let next_min = if in_fallback {
                                 LOCAL_GEN_MASK
                             } else {
@@ -270,7 +270,6 @@ impl Drop for ReactiveSessionInner {
                             };
                             slot.min_local_gen = slot.min_local_gen.max(next_min);
                         }
-                    }
                     tbl.release_fallback_runtime(self.id);
                 }
             })
@@ -429,16 +428,16 @@ pub(crate) fn has_entered_session() -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) fn session_for_generation(gen: u32) -> Option<ReactiveSession> {
-    if gen == 0 {
+pub(crate) fn session_for_generation(generation: u32) -> Option<ReactiveSession> {
+    if generation == 0 {
         return None;
     }
-    let tag = (gen >> SESSION_TAG_SHIFT) as usize;
+    let tag = (generation >> SESSION_TAG_SHIFT) as usize;
     if tag == 0 {
         return THREAD_SESSIONS
             .try_with(|table| {
                 let tbl = table.try_borrow().ok()?;
-                let inner = tbl.fallback_owners.get(&gen)?.upgrade()?;
+                let inner = tbl.fallback_owners.get(&generation)?.upgrade()?;
                 Some(ReactiveSession { inner })
             })
             .ok()

@@ -127,12 +127,12 @@ impl Scope {
         };
         sess.enter(|| {
             let mut disposed_now = false;
-            if let Ok(mut rt_mut) = sess.inner.runtime.try_borrow_mut() {
+            match sess.inner.runtime.try_borrow_mut() { Ok(mut rt_mut) => {
                 rt_mut.dispose_scope_recursive(self.id);
                 disposed_now = true;
-            } else {
+            } _ => {
                 sess.inner.pending_disposals.borrow_mut().push(self.id);
-            }
+            }}
             if disposed_now {
                 drain_deferred_drops_only();
                 flush_session_disposals(&sess);

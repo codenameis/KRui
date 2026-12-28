@@ -180,12 +180,11 @@ impl EncoderSegment {
         else {
             return;
         };
-        if let Some(PassDrawItem::LeanBatch { range }) = items.last_mut() {
-            if range.end == idx {
+        if let Some(PassDrawItem::LeanBatch { range }) = items.last_mut()
+            && range.end == idx {
                 range.end = idx + 1;
                 return;
             }
-        }
         items.push(PassDrawItem::LeanBatch {
             range: idx..idx + 1,
         });
@@ -205,12 +204,11 @@ impl EncoderSegment {
         else {
             return;
         };
-        if let Some(PassDrawItem::SdfBatch { range, aux: prev }) = items.last_mut() {
-            if *prev == aux && range.end == idx {
+        if let Some(PassDrawItem::SdfBatch { range, aux: prev }) = items.last_mut()
+            && *prev == aux && range.end == idx {
                 range.end = idx + 1;
                 return;
             }
-        }
         items.push(PassDrawItem::SdfBatch {
             range: idx..idx + 1,
             aux,

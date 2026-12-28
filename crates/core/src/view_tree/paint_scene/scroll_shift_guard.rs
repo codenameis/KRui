@@ -184,8 +184,8 @@ fn collect_exposed_scroll_strips(
         let strip_w = (dx_px.unsigned_abs() + aa_pad).min(clip.width);
         rects.push(DamageRect::new(clip.x, clip.y, strip_w, clip.height));
     }
-    if let Some(sb) = scrollbar_strip_px {
-        if !sb.is_empty() {
+    if let Some(sb) = scrollbar_strip_px
+        && !sb.is_empty() {
             rects.push(sb);
             if dx_px != 0 {
                 let x0 = (i64::from(sb.x) + i64::from(dx_px)).max(i64::from(clip.x));
@@ -198,7 +198,6 @@ fn collect_exposed_scroll_strips(
                 }
             }
         }
-    }
     rects
 }
 

@@ -238,8 +238,8 @@ impl DomStore {
             if skip_idx == Some(idx) {
                 continue;
             }
-            if let Some(n) = self.nodes.get_mut(idx) {
-                if n.cached_text_layout.is_some() {
+            if let Some(n) = self.nodes.get_mut(idx)
+                && n.cached_text_layout.is_some() {
                     if n.text_cache_recent() {
                         n.set_text_cache_recent(false);
                         continue;
@@ -248,7 +248,6 @@ impl DomStore {
                     self.cached_text_layout_entries =
                         self.cached_text_layout_entries.saturating_sub(1);
                 }
-            }
         }
     }
 }

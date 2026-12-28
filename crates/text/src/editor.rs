@@ -172,13 +172,12 @@ impl TextEditBuffer {
     /// Moves the cursor left by one extended grapheme cluster (or collapses to selection start).
     pub fn move_left(&mut self, extend_selection: bool) -> bool {
         self.preferred_x = None;
-        if !extend_selection {
-            if let Some(range) = self.selection_range() {
+        if !extend_selection
+            && let Some(range) = self.selection_range() {
                 self.selection_anchor = None;
                 self.cursor = range.start;
                 return true;
             }
-        }
         let target = prev_grapheme_char_idx(&self.text, self.cursor);
         self.apply_cursor_move(target, extend_selection)
     }
@@ -186,13 +185,12 @@ impl TextEditBuffer {
     /// Moves the cursor right by one extended grapheme cluster (or collapses to selection end).
     pub fn move_right(&mut self, extend_selection: bool) -> bool {
         self.preferred_x = None;
-        if !extend_selection {
-            if let Some(range) = self.selection_range() {
+        if !extend_selection
+            && let Some(range) = self.selection_range() {
                 self.selection_anchor = None;
                 self.cursor = range.end;
                 return true;
             }
-        }
         let target = next_grapheme_char_idx(&self.text, self.cursor);
         self.apply_cursor_move(target, extend_selection)
     }

@@ -378,8 +378,8 @@ impl ViewTree {
 }
 
 fn mark_progressed_transition_node(inner: &mut ViewTreeInner, nid: NodeId) {
-    if let Some(slot) = inner.dirty.paint_slot(nid) {
-        if let Some(node) = inner.node(nid).filter(|n| n.alive() && !n.is_anchor()) {
+    if let Some(slot) = inner.dirty.paint_slot(nid)
+        && let Some(node) = inner.node(nid).filter(|n| n.alive() && !n.is_anchor()) {
             let eff = inner.active_transition_paint(nid, node.style.paint);
             let role = if node.parent.is_none() {
                 super::stacking_env::StackingNodeRole::RootOrTopLayer
@@ -395,7 +395,6 @@ fn mark_progressed_transition_node(inner: &mut ViewTreeInner, nid: NodeId) {
                 return;
             }
         }
-    }
     inner.mark_node_structure_dirty(nid);
 }
 

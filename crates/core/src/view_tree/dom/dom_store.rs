@@ -132,19 +132,19 @@ impl DomStore {
 
     pub(crate) fn alloc_node(&mut self, build: impl FnOnce(NodeId) -> ElementNode) -> NodeId {
         let (slot_idx, generation) = if let Some(free_idx) = self.free_nodes.pop() {
-            let gen = self
+            let generation = self
                 .generations
                 .get(free_idx as usize)
                 .copied()
                 .unwrap_or(0);
-            (free_idx, gen)
+            (free_idx, generation)
         } else {
             let idx = self.nodes.len() as u32;
             if (idx as usize) >= self.generations.len() {
                 self.generations.push(0);
             }
-            let gen = self.generations.get(idx as usize).copied().unwrap_or(0);
-            (idx, gen)
+            let generation = self.generations.get(idx as usize).copied().unwrap_or(0);
+            (idx, generation)
         };
         let node_id = NodeId::new(slot_idx, generation);
         let node = build(node_id);
@@ -191,8 +191,8 @@ impl DomStore {
                 let sn = node.stylo_node.take();
                 let ts = node.text_stylo_node.take();
                 let tn = node.clear_for_unmount();
-                if let Some(gen) = self.generations.get_mut(idx) {
-                    *gen = gen.wrapping_add(1);
+                if let Some(generation) = self.generations.get_mut(idx) {
+                    *generation = generation.wrapping_add(1);
                 }
                 self.free_nodes.push(id.index);
                 (tn, sn, ts)
@@ -232,8 +232,8 @@ impl DomStore {
                 let sn = orphan.stylo_node.take();
                 let ts = orphan.text_stylo_node.take();
                 let _ = orphan.clear_for_unmount();
-                if let Some(gen) = self.generations.get_mut(idx) {
-                    *gen = gen.wrapping_add(1);
+                if let Some(generation) = self.generations.get_mut(idx) {
+                    *generation = generation.wrapping_add(1);
                 }
                 self.free_nodes.push(id.index);
                 (sn, ts)
@@ -244,9 +244,9 @@ impl DomStore {
     fn prepare_reset(&mut self, next_scope: Scope) -> (Scope, Vec<CssNodeId>) {
         let old_scope = std::mem::replace(&mut self.root_scope, next_scope);
         let mut stylo_to_dispose = Vec::new();
-        for (node, gen) in self.nodes.iter_mut().zip(self.generations.iter_mut()) {
+        for (node, generation) in self.nodes.iter_mut().zip(self.generations.iter_mut()) {
             if node.alive() {
-                *gen = gen.wrapping_add(1);
+                *generation = generation.wrapping_add(1);
                 if let Some(tid) = node.text_stylo_node.take() {
                     stylo_to_dispose.push(tid);
                 }

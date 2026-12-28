@@ -306,14 +306,13 @@ fn cleanup_tmp_with_err(op: &str, target: &Path, tmp_path: &Path, err: std::io::
         "Failed HTTP asset cache {op} for `{}`: {err}",
         target.display()
     );
-    if let Err(rm_err) = std::fs::remove_file(tmp_path) {
-        if rm_err.kind() != std::io::ErrorKind::NotFound {
+    if let Err(rm_err) = std::fs::remove_file(tmp_path)
+        && rm_err.kind() != std::io::ErrorKind::NotFound {
             msg.push_str(&format!(
                 "; failed removing temp `{}`: {rm_err}",
                 tmp_path.display()
             ));
         }
-    }
     msg
 }
 

@@ -35,15 +35,14 @@ pub(super) fn alloc_pseudo_node(
     let entry = inner.ensure_pseudo_pointer(pid);
     entry.pseudo_kind = Some(kind);
     entry.pseudo_host = Some(host_id);
-    if !is_backdrop {
-        if let Some(host) = inner.node_mut(host_id) {
+    if !is_backdrop
+        && let Some(host) = inner.node_mut(host_id) {
             if kind == PseudoKind::Before {
                 host.children.insert(0, pid);
             } else {
                 host.children.push(pid);
             }
         }
-    }
     inner.dirty.push_unseeded_transition_node(pid);
     (pid, taffy_node, true)
 }
@@ -136,11 +135,10 @@ fn add_node_control_states(
             state = state.union(DomElementState::PLACEHOLDER_SHOWN);
         }
     }
-    if let Some(ctrl) = inner.control(node_id) {
-        if ctrl.is_required {
+    if let Some(ctrl) = inner.control(node_id)
+        && ctrl.is_required {
             state = state.union(DomElementState::REQUIRED);
         }
-    }
     let pp = inner.dom.sparse().pseudo_pointer.get(&node_id);
     let has_attr = |k: &str| pp.is_some_and(|p| p.attrs.iter().any(|(ak, _)| ak == k));
     if has_attr("indeterminate") {

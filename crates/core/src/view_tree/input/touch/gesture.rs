@@ -109,19 +109,17 @@ fn dispatch_bubble_gesture<E: Copy>(
         let modal = crate::view_tree::semantics::active_modal_dialog(&inner);
         let mut out = Vec::new();
         let mut cur = crate::view_tree::hit_test::hit_test_any_node(&inner, x, y);
-        if let (Some(_), Some(start)) = (modal, cur) {
-            if !crate::view_tree::semantics::is_node_within_active_modal(&inner, start) {
+        if let (Some(_), Some(start)) = (modal, cur)
+            && !crate::view_tree::semantics::is_node_within_active_modal(&inner, start) {
                 return false;
             }
-        }
         while let Some(nid) = cur {
             let Some(node) = inner.node(nid) else { break };
-            if !node.is_disabled() {
-                if let Some(cb) = inner.listeners(nid).and_then(extract) {
+            if !node.is_disabled()
+                && let Some(cb) = inner.listeners(nid).and_then(extract) {
                     let (lx, ly) = compute_node_local_coords(&inner, nid, x, y);
                     out.push((cb, lx, ly));
                 }
-            }
             if modal == Some(nid) {
                 break;
             }

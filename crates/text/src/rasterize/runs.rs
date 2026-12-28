@@ -230,15 +230,13 @@ fn collect_varied_glyph_boxes(
             cached_key = Some(key);
         }
         let mut gw = g.w;
-        if !cached_active.is_empty() && !g.level.is_rtl() {
-            if let Some(ref font) = cached_font {
-                if let Some(new_adv) =
+        if !cached_active.is_empty() && !g.level.is_rtl()
+            && let Some(ref font) = cached_font
+                && let Some(new_adv) =
                     varied_glyph_advance_px(font, g.glyph_id, g.font_size, &cached_active)
                 {
                     gw = new_adv;
                 }
-            }
-        }
         gw = (gw + cfg.letter_spacing_px).max(0.0);
         raw.push((g.x + shift, gw));
         shift += gw - g.w;

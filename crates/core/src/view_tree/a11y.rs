@@ -348,11 +348,10 @@ impl ViewTree {
                 return true;
             }
             let defer_blur_chg = tree_build::has_deferred_blur_change(&inner, nid);
-            if !same_text && role.is_text_editable() {
-                if let Some(mut ctx) = inner.node_edit_mut(nid) {
+            if !same_text && role.is_text_editable()
+                && let Some(mut ctx) = inner.node_edit_mut(nid) {
                     push_undo_snapshot(&mut ctx);
                 }
-            }
             if let Some(node) = inner.node_mut(nid) {
                 node.text = new_text.clone();
                 node.set_text_dirty(true);

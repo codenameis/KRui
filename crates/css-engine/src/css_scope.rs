@@ -36,11 +36,10 @@ fn collect_keyframes_in_block(css: &str, names: &mut BTreeSet<String>) {
             at.eq_ignore_ascii_case("keyframes") || at.eq_ignore_ascii_case("-webkit-keyframes");
         let is_group = is_grouping_at_rule(at);
         if is_kf {
-            if let Some(name) = read_keyframes_name(&mut parser) {
-                if !name.is_empty() && !name.eq_ignore_ascii_case("none") {
+            if let Some(name) = read_keyframes_name(&mut parser)
+                && !name.is_empty() && !name.eq_ignore_ascii_case("none") {
                     names.insert(name);
                 }
-            }
             skip_until_block_or_semi(&mut parser);
         } else if is_group {
             if let Some(body) = take_next_block_body(&mut parser) {
@@ -147,7 +146,7 @@ fn rewrite_stylesheet_block(
             Token::WhiteSpace(_) | Token::Comment(_) => {
                 out.push_str(parser.slice_from(lead_start));
             }
-            Token::AtKeyword(ref at) => {
+            Token::AtKeyword(at) => {
                 let at_name = at.as_ref().to_owned();
                 rewrite_at_rule(lead_start, &at_name, &mut parser, kebab_tag, keyframes, out);
             }
@@ -286,10 +285,10 @@ fn rewrite_keyframes_prelude(
     loop {
         let start = parser.position();
         let matched = match parser.next_including_whitespace_and_comments() {
-            Ok(Token::Ident(ref id)) if !replaced && keyframes.contains(id.as_ref()) => {
+            Ok(Token::Ident(id)) if !replaced && keyframes.contains(id.as_ref()) => {
                 Some((id.as_ref().to_owned(), false))
             }
-            Ok(Token::QuotedString(ref s)) if !replaced && keyframes.contains(s.as_ref()) => {
+            Ok(Token::QuotedString(s)) if !replaced && keyframes.contains(s.as_ref()) => {
                 Some((s.as_ref().to_owned(), true))
             }
             Ok(_) => None,

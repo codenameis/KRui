@@ -238,11 +238,10 @@ fn router_outlet_synchronous_redirect_mounts_final_route() {
         let m = Rc::clone(&mounted_c);
         ViewFragment::new(move |t, p| {
             m.borrow_mut().push(r.clone());
-            if r == Route::Login {
-                if let Some(nav) = krui_core::use_navigator::<Route>() {
+            if r == Route::Login
+                && let Some(nav) = krui_core::use_navigator::<Route>() {
                     nav.replace(Route::Dashboard);
                 }
-            }
             vec![t.create_compiled_node(
                 p,
                 "div",

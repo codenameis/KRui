@@ -63,8 +63,8 @@ impl GradientLutCache {
         }
         let rgba = stops.with_stops(|s| rasterize_lut_rgba8(s, LUT_WIDTH as usize, span));
         let (tex, aux_bg) = upload_lut_texture(ctx, &rgba);
-        if self.entries.len() >= MAX_LUT_CACHE_ENTRIES {
-            if let Some((victim, _)) = self
+        if self.entries.len() >= MAX_LUT_CACHE_ENTRIES
+            && let Some((victim, _)) = self
                 .entries
                 .iter()
                 .enumerate()
@@ -79,7 +79,6 @@ impl GradientLutCache {
                     self.deferred_destroy.push((evicted.tex, weak));
                 }
             }
-        }
         let ret = Arc::clone(&aux_bg);
         self.entries.push(CachedGradientLut {
             key,

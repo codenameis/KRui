@@ -371,14 +371,13 @@ fn parse_colon_binding(
         return Ok(());
     }
     let expr = parse_expr(val, span, spec, loop_vars)?;
-    if let crate::expr_parse::Expr::Str(ref lit) = expr {
-        if attr_safety::is_unsafe_url_attr(&bind_low, lit) {
+    if let crate::expr_parse::Expr::Str(ref lit) = expr
+        && attr_safety::is_unsafe_url_attr(&bind_low, lit) {
             return Err(syn::Error::new(
                 span,
                 format!("unsafe URL literal in `:{binding_name}` binding"),
             ));
         }
-    }
     parsed.bound_attrs.push((
         if is_custom_component {
             binding_name.to_string()

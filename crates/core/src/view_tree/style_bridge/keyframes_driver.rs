@@ -76,11 +76,10 @@ impl KeyframeDriver {
     }
 
     pub(crate) fn update_base_layout_if_tracked(&mut self, id: NodeId, base: LayoutStyle) {
-        if let Some(st) = self.nodes.get_mut(&id) {
-            if st.base_layout.is_some() {
+        if let Some(st) = self.nodes.get_mut(&id)
+            && st.base_layout.is_some() {
                 st.base_layout = Some(base);
             }
-        }
     }
 }
 
@@ -126,12 +125,11 @@ pub(super) fn is_node_in_animation_viewport(inner: &ViewTreeInner, node_id: Node
             if pnode.is_quarantined() {
                 return false;
             }
-            if pnode.style.layout.is_scroll_container() {
-                if let Some(sc) = inner.scroll(pid) {
+            if pnode.style.layout.is_scroll_container()
+                && let Some(sc) = inner.scroll(pid) {
                     sx += sc.scroll_x;
                     sy += sc.scroll_y;
                 }
-            }
             if pnode.style.layout.position == krui_style::PositionMode::Fixed {
                 break;
             }

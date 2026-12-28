@@ -203,8 +203,8 @@ fn collect_primitive_snaps(
                 bounds: DamageRect::new(0, 0, phys_w, phys_h),
                 signature: hash_primitive(prim),
             });
-        } else if blur_pad_sum > 0.0 {
-            if let Some(ref mut s) = snap {
+        } else if blur_pad_sum > 0.0
+            && let Some(ref mut s) = snap {
                 let pad = (blur_pad_sum * scale).ceil().max(0.0) as u32;
                 let x0 = s.bounds.x.saturating_sub(pad);
                 let y0 = s.bounds.y.saturating_sub(pad);
@@ -222,7 +222,6 @@ fn collect_primitive_snaps(
                     .min(phys_h);
                 s.bounds = DamageRect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0));
             }
-        }
         match prim {
             DrawPrimitive::PushLayer {
                 perspective,

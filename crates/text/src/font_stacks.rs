@@ -115,16 +115,16 @@ impl FontContext {
         if let Some(m) = self.face_meta_cache.get(&face_id) {
             return m.clone();
         }
-        let raw_meta = if let Some(font) = self.font_system.get_font(face_id) {
+        let raw_meta = match self.font_system.get_font(face_id) { Some(font) => {
             let idx = self
                 .font_system
                 .db()
                 .face(face_id)
                 .map_or(0, |info| info.index);
             extract_face_meta_from_bytes(font.data(), idx)
-        } else {
+        } _ => {
             CachedFaceMeta::default()
-        };
+        }};
         let meta = self
             .custom_faces
             .iter()
@@ -163,15 +163,13 @@ impl FontContext {
         italic: bool,
     ) -> (AttrsOwned, CachedFaceMeta) {
         self.ensure_stack_resolved(font_family);
-        if !self.remaining_system_fonts_loaded {
-            if let Some(&fam) = font_family.custom_families().and_then(|f| f.first()) {
-                if crate::font_presets::expand_generic_keyword(fam).is_none()
+        if !self.remaining_system_fonts_loaded
+            && let Some(&fam) = font_family.custom_families().and_then(|f| f.first())
+                && crate::font_presets::expand_generic_keyword(fam).is_none()
                     && !self.has_matching_face_loaded(fam, weight, italic)
                 {
                     let _ = self.try_load_deferred_family(fam);
                 }
-            }
-        }
         let candidates = self
             .resolved_stacks
             .get(&font_family)

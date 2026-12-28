@@ -89,8 +89,8 @@ impl CssEngine {
 
     /// Updates inline CSS on `node` and returns `true` only when the string changed and marked restyle dirty.
     pub fn set_inline_style_if_changed(&mut self, node: CssNodeId, css: String) -> bool {
-        if let Some(idx) = self.dom.resolve_live(node) {
-            if self.dom.set_inline_css(idx, css) {
+        if let Some(idx) = self.dom.resolve_live(node)
+            && self.dom.set_inline_css(idx, css) {
                 let style_atom = self.atoms.wk.style;
                 self.restyle.mark_mutation(
                     &mut self.dom,
@@ -112,7 +112,6 @@ impl CssEngine {
                 }
                 return true;
             }
-        }
         false
     }
 
@@ -260,12 +259,11 @@ impl CssEngine {
         self.rules
             .rebuild(&self.atoms, self.config.unstyled, self.config);
         self.restyle.invalidate_lowering_cache();
-        if root_vars_only {
-            if let Some(root_idx) = self.dom.root_element {
+        if root_vars_only
+            && let Some(root_idx) = self.dom.root_element {
                 self.restyle.mark_single(&mut self.dom, root_idx);
                 return;
             }
-        }
         self.restyle.all_dirty = true;
     }
 }

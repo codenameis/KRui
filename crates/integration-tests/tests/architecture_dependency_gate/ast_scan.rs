@@ -167,11 +167,10 @@ pub(crate) fn scan_module_deps(
                 (hops > 0 && hops == self.super_depth_to_dir && segs.len() > hops)
                     .then(|| &segs[hops])
             };
-            if let Some(t) = target {
-                if t != self.self_mod && t != "self" && t != "super" {
+            if let Some(t) = target
+                && t != self.self_mod && t != "self" && t != "super" {
                     self.deps.insert(t.clone());
                 }
-            }
         }
     }
     impl<'ast> Visit<'ast> for Collector<'_> {
@@ -250,11 +249,10 @@ fn find_dir_sibling_sccs(
         let deps = scan_module_deps(&src, prefix, &mod_name, super_depth)
             .map_err(|e| format!("{}: {e}", path.display()))?;
         for dep in deps {
-            if nodes.contains(&dep) {
-                if let Some(entry) = graph.get_mut(&mod_name) {
+            if nodes.contains(&dep)
+                && let Some(entry) = graph.get_mut(&mod_name) {
                     entry.insert(dep);
                 }
-            }
         }
     }
     Ok(find_sccs(&graph))
@@ -345,12 +343,11 @@ pub(crate) fn scan_sans_io_file(label: &str, src: &str, skip_system_fonts: bool)
                 return;
             }
             if let Item::ExternCrate(ec) = item {
-                if ec.ident == "std" {
-                    if let Some((_, rename)) = &ec.rename {
+                if ec.ident == "std"
+                    && let Some((_, rename)) = &ec.rename {
                         self.aliases
                             .insert(rename.to_string(), vec!["std".to_string()]);
                     }
-                }
                 return;
             }
             if let Item::Use(u) = item {
@@ -362,11 +359,10 @@ pub(crate) fn scan_sans_io_file(label: &str, src: &str, skip_system_fonts: bool)
                         self.violations
                             .push(format!("{}: forbidden Sans-IO use `{bad}`", self.label));
                     }
-                    if resolved.first().is_some_and(|s| s == "std") {
-                        if let Some(local) = alias {
+                    if resolved.first().is_some_and(|s| s == "std")
+                        && let Some(local) = alias {
                             self.aliases.insert(local, resolved);
                         }
-                    }
                 }
                 return;
             }
@@ -388,9 +384,9 @@ pub(crate) fn scan_sans_io_file(label: &str, src: &str, skip_system_fonts: bool)
             visit::visit_macro(self, mac);
         }
         fn visit_expr_path(&mut self, node: &'ast ExprPath) {
-            if let Some(qself) = &node.qself {
-                if qself.position == 0 {
-                    if let Type::Path(tp) = &*qself.ty {
+            if let Some(qself) = &node.qself
+                && qself.position == 0
+                    && let Type::Path(tp) = &*qself.ty {
                         let mut combined: Vec<String> = tp
                             .path
                             .segments
@@ -400,8 +396,6 @@ pub(crate) fn scan_sans_io_file(label: &str, src: &str, skip_system_fonts: bool)
                         combined.extend(node.path.segments.iter().map(|s| s.ident.to_string()));
                         self.check_resolved("UFCS path", &combined);
                     }
-                }
-            }
             visit::visit_expr_path(self, node);
         }
         fn visit_path(&mut self, path: &'ast syn::Path) {

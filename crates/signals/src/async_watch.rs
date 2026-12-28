@@ -384,10 +384,10 @@ fn start_watch_stream<T: 'static>(
         move || {
             alive_cleanup.store(false, Ordering::Release);
             slot_cleanup.mark_disposed().cancel();
-            if let Some(cell) = stream_cleanup.upgrade() {
-                if let Ok(mut guard) = cell.try_borrow_mut() {
-                    *guard = None;
-                }
+            if let Some(cell) = stream_cleanup.upgrade()
+                && let Ok(mut guard) = cell.try_borrow_mut()
+            {
+                *guard = None;
             }
         },
     );

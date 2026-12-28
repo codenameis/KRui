@@ -69,12 +69,11 @@ pub(crate) fn effective_node_world_matrix_rect_and_clip_state(
             let transformed_clip = transform_rect_aabb(accum_affine, pad_rect);
             clip_state = intersect_clip_states(clip_state, transformed_clip, pad_radii);
         }
-        if is_scroll {
-            if let Some(sc) = inner.scroll(cid) {
+        if is_scroll
+            && let Some(sc) = inner.scroll(cid) {
                 scroll_offset_x += sc.scroll_x;
                 scroll_offset_y += sc.scroll_y;
             }
-        }
     }
 
     (accum_affine, current_rect, current_node_clip)

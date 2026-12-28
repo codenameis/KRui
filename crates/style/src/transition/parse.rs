@@ -81,12 +81,11 @@ pub(super) fn parse_single_transition_clause(clause: &str) -> Option<TransitionC
     let (mut dur, mut delay, mut saw_dur, mut saw_delay, mut saw_curve, mut curve) =
         (None, 0_i32, false, false, false, TransitionCurve::Ease);
     for tok in tokens {
-        if !saw_dur {
-            if let Some(ms) = parse_transition_time_ms(tok) {
+        if !saw_dur
+            && let Some(ms) = parse_transition_time_ms(tok) {
                 (dur, saw_dur) = (Some(ms), true);
                 continue;
             }
-        }
         if let Some(d_ms) = parse_transition_delay_ms(tok) {
             if saw_dur && !saw_delay {
                 (delay, saw_delay) = (d_ms, true);

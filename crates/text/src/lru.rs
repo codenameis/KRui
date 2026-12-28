@@ -269,11 +269,10 @@ impl<K: Eq + Hash, V: Clone> BoundedLruCache<K, V> {
         };
         if remove_entry {
             self.buckets.remove(&hash);
-        } else if let Some(only) = replace_with_one {
-            if let Some(slot) = self.buckets.get_mut(&hash) {
+        } else if let Some(only) = replace_with_one
+            && let Some(slot) = self.buckets.get_mut(&hash) {
                 *slot = BucketSlot::One(only);
             }
-        }
     }
 
     fn detach(&mut self, idx: usize) {
@@ -327,14 +326,14 @@ impl<K: Eq + Hash, V: Clone> BoundedLruCache<K, V> {
             return false;
         };
         self.detach(victim);
-        if let Some(old) = self.nodes[victim].take() {
+        match self.nodes[victim].take() { Some(old) => {
             self.bucket_remove(old.hash, victim);
             self.free.push(victim);
             self.len -= 1;
             true
-        } else {
+        } _ => {
             false
-        }
+        }}
     }
 }
 

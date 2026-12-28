@@ -249,22 +249,20 @@ fn draw_horizontal_crosshair_badges(
 
 fn format_domain_badge(spec: &ChartSpec, x_value: f64) -> String {
     let idx = x_value.round() as isize;
-    if idx >= 0 {
-        if let Some(cat) = spec.x_categories.get(idx as usize) {
+    if idx >= 0
+        && let Some(cat) = spec.x_categories.get(idx as usize) {
             return cat.clone();
         }
-    }
     format_scalar_compact(x_value)
 }
 
 fn format_axis_badge(spec: &ChartSpec, scale: Scale, suffix: &str, val: f64) -> String {
     if !spec.y_categories.is_empty() {
         let idx = val.round() as isize;
-        if idx >= 0 {
-            if let Some(cat) = spec.y_categories.get(idx as usize) {
+        if idx >= 0
+            && let Some(cat) = spec.y_categories.get(idx as usize) {
                 return cat.clone();
             }
-        }
     }
     if let Scale::Percent { anchor, .. } = scale {
         let pct = (val / anchor - 1.0) * 100.0;

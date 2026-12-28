@@ -65,11 +65,10 @@ fn tier1_transition_runs_120_frames_with_zero_relayouts() {
             !did_relayout,
             "Tier-1 opacity/transform transition must trigger 0 Taffy relayouts"
         );
-        if let Some(paint) = tree.node_effective_paint(box_id) {
-            if paint.opacity > 0.3 && paint.opacity < 0.95 {
+        if let Some(paint) = tree.node_effective_paint(box_id)
+            && paint.opacity > 0.3 && paint.opacity < 0.95 {
                 saw_mid_opacity = true;
             }
-        }
         final_scene = Some(scene);
     }
     assert!(

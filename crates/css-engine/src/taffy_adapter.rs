@@ -156,16 +156,14 @@ impl<H: TaffyLayoutHost> EngineTaffyTree<'_, H> {
 
     #[inline]
     fn lookup_cached(&self, node: NodeId) -> Option<&CachedTaffyStyle> {
-        if !self.override_styles.is_empty() {
-            if let Some(ov) = self.override_styles.get(&node) {
+        if !self.override_styles.is_empty()
+            && let Some(ov) = self.override_styles.get(&node) {
                 return Some(ov);
             }
-        }
-        if !self.deferred_calc_styles.is_empty() {
-            if let Some(dc) = self.deferred_calc_styles.get(&node) {
+        if !self.deferred_calc_styles.is_empty()
+            && let Some(dc) = self.deferred_calc_styles.get(&node) {
                 return Some(dc);
             }
-        }
         self.host
             .css_node_for_layout(node)
             .and_then(|cid| self.engine.computed_style_borrowed(cid))
@@ -192,11 +190,10 @@ impl<H: TaffyLayoutHost> EngineTaffyTree<'_, H> {
 
     #[inline]
     fn is_inline_node(&self, node: NodeId) -> bool {
-        if !self.override_styles.is_empty() {
-            if let Some(ov) = self.override_styles.get(&node) {
+        if !self.override_styles.is_empty()
+            && let Some(ov) = self.override_styles.get(&node) {
                 return ov.is_inline;
             }
-        }
         if let Some(comp) = self
             .host
             .css_node_for_layout(node)

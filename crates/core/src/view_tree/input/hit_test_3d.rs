@@ -156,15 +156,14 @@ pub(crate) fn point_inside_box_with_3d(
     let Some((lx, ly)) = local else {
         return false;
     };
-    if let Some(cp) = eff_paint.clip_path {
-        if !point_in_resolved_clip_path(
+    if let Some(cp) = eff_paint.clip_path
+        && !point_in_resolved_clip_path(
             lx,
             ly,
             &resolve_clip_path(cp, world_rect, Affine2::IDENTITY),
         ) {
             return false;
         }
-    }
     point_inside_rounded_rect(
         lx,
         ly,
@@ -250,11 +249,10 @@ fn step_ancestor_3d(
     let preserve_3d = ep.standalone_transform.preserve_3d && !flattens_3d;
     let eval = evaluate_perspective_layer(cur.p3d, cur.aff, &ep, wr);
     let mut next_aff = cur.aff * ep.effective_affine_for_rect(wr.x, wr.y, wr.width, wr.height);
-    if let PerspectiveEval::Flat2D { combined_3d } = eval {
-        if cur.p3d.is_some() {
+    if let PerspectiveEval::Flat2D { combined_3d } = eval
+        && cur.p3d.is_some() {
             next_aff = combined_3d.to_affine2_projected();
         }
-    }
     if is_target {
         let inv_h = match eval {
             PerspectiveEval::CulledBackface => return AncestorStep::Hit(false),
@@ -289,11 +287,10 @@ fn step_ancestor_3d(
         next_aff
     };
     cur.opacity = eff_opacity;
-    if n.style.layout.is_scroll_container() {
-        if let Some(sc) = inner.scroll(cid) {
+    if n.style.layout.is_scroll_container()
+        && let Some(sc) = inner.scroll(cid) {
             cur.scroll = (cur.scroll.0 + sc.scroll_x, cur.scroll.1 + sc.scroll_y);
         }
-    }
     AncestorStep::Continue
 }
 

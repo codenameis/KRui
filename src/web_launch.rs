@@ -65,7 +65,7 @@ pub fn launch_with_title<V: ViewRoot<Ctx> + 'static, Ctx: 'static>(title: &str, 
     let mounted_cb = Rc::clone(&mounted);
     let _started = start_browser_raf_loop(
         Box::new(move || {
-            if let Ok(mut guard) = mounted_cb.try_borrow_mut() {
+            match mounted_cb.try_borrow_mut() { Ok(mut guard) => {
                 let MountedWasmApp { tree, driver, ctx } = &mut *guard;
                 let mut bridge = WebDomTreeBridge::with_waker(
                     tree,
@@ -73,9 +73,9 @@ pub fn launch_with_title<V: ViewRoot<Ctx> + 'static, Ctx: 'static>(title: &str, 
                     driver.runtime().ui_waker(),
                 );
                 let _ = driver.flush_turn_with_bridge(&mut bridge, ctx);
-            } else {
+            } _ => {
                 schedule_browser_raf_turn();
-            }
+            }}
         }),
         Box::new(mounted),
     );

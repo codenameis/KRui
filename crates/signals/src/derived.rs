@@ -228,16 +228,16 @@ impl Effect {
             return;
         };
         sess.enter(|| {
-            if let Ok(mut rt_mut) = sess.inner.runtime.try_borrow_mut() {
+            match sess.inner.runtime.try_borrow_mut() { Ok(mut rt_mut) => {
                 rt_mut.dispose_subscriber(self.id);
                 drop(rt_mut);
                 crate::runtime::drain_deferred_drops();
-            } else {
+            } _ => {
                 sess.inner
                     .pending_effect_disposals
                     .borrow_mut()
                     .push(self.id);
-            }
+            }}
         });
     }
 }

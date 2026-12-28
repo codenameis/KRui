@@ -254,8 +254,8 @@ fn compute_axis_y_domain(
                 }
                 continue;
             }
-            if b.mode == crate::ids::BarMode::Stacked {
-                if let SeriesData::Xy(col) = data {
+            if b.mode == crate::ids::BarMode::Stacked
+                && let SeriesData::Xy(col) = data {
                     accumulate_stacked_bar_sums(
                         col,
                         b.stack_group,
@@ -265,7 +265,6 @@ fn compute_axis_y_domain(
                     );
                     continue;
                 }
-            }
         } else if matches!(s.style, SeriesStyle::Area(_)) {
             include_zero = true;
         }

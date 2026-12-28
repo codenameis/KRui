@@ -57,11 +57,10 @@ fn update_world_rects_inner(
     {
         return;
     }
-    if size_changed {
-        if let Some(cv) = inner.dom.sparse_mut().canvases.get_mut(&node_id) {
+    if size_changed
+        && let Some(cv) = inner.dom.sparse_mut().canvases.get_mut(&node_id) {
             cv.canvas_dirty = true;
         }
-    }
     let cv_skipped = inner
         .node(node_id)
         .and_then(|n| n.taffy_node)

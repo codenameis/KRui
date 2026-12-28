@@ -141,8 +141,8 @@ pub(crate) fn encode_segment_ops_into_encoder(
     for op_idx in 0..res.segment.ops.len() {
         encode_segment_op(encoder, res, ctx, &seg_ctx, op_idx);
     }
-    if let Some(blit_idx) = final_blit_idx {
-        if let Some(sc) = res.swapchain_scene.as_ref() {
+    if let Some(blit_idx) = final_blit_idx
+        && let Some(sc) = res.swapchain_scene.as_ref() {
             encode_aux_blit_to_view(
                 encoder,
                 AuxBlitSpec {
@@ -156,7 +156,6 @@ pub(crate) fn encode_segment_ops_into_encoder(
                 },
             );
         }
-    }
 }
 
 /// Named parameters for full-screen swapchain aux-texture blits.

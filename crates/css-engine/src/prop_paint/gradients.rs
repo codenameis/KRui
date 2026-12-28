@@ -123,13 +123,12 @@ fn apply_bg_shorthand_layer(
             continue;
         }
         for seg in split_top_level_slash(t) {
-            if is_last {
-                if let Some(c) = parse_color_with_ctx(seg, color_ctx) {
+            if is_last
+                && let Some(c) = parse_color_with_ctx(seg, color_ctx) {
                     staged.paint.background_color = c;
                     *any = true;
                     continue;
                 }
-            }
             let mut img_probe = staged.clone();
             if apply_bg_image(seg, calc_ctx, color_ctx, &mut img_probe) {
                 if !*has_image {

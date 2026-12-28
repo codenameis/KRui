@@ -314,11 +314,10 @@ fn validate_local_custom_prop(
     let Some(def) = registry.get(name) else {
         return evaluated;
     };
-    if let Some(ref s) = evaluated {
-        if validate_registered_syntax(&def.syntax, s) {
+    if let Some(ref s) = evaluated
+        && validate_registered_syntax(&def.syntax, s) {
             return Some(canonicalize_registered_value(&def.syntax, s));
         }
-    }
     let init_canon = def
         .initial_value
         .as_deref()
@@ -385,14 +384,13 @@ fn inherit_from_parent(
         }
     }
     for (name, def) in registry {
-        if (!def.inherits || parent.is_none()) && !out.contains_key(name) {
-            if let Some(ref init) = def.initial_value {
+        if (!def.inherits || parent.is_none()) && !out.contains_key(name)
+            && let Some(ref init) = def.initial_value {
                 out.insert(
                     name.clone(),
                     Some(canonicalize_registered_value(&def.syntax, init)),
                 );
             }
-        }
     }
     out
 }

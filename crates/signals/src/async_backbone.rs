@@ -175,10 +175,10 @@ impl AsyncControlSlot {
     }
 
     #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-    pub(crate) fn install_abort(&self, gen: u64, handle: tokio::task::AbortHandle) {
+    pub(crate) fn install_abort(&self, generation: u64, handle: tokio::task::AbortHandle) {
         let abort_now = {
             let mut guard = self.lock_inner();
-            if guard.disposed || guard.generation != gen {
+            if guard.disposed || guard.generation != generation {
                 Some(handle)
             } else {
                 guard.abort_handle = Some(handle);
@@ -191,25 +191,25 @@ impl AsyncControlSlot {
     }
 
     #[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
-    pub(crate) fn set_local_waker(&self, gen: u64, waker: &Waker) {
+    pub(crate) fn set_local_waker(&self, generation: u64, waker: &Waker) {
         let mut guard = self.lock_inner();
-        if !guard.disposed && guard.generation == gen {
+        if !guard.disposed && guard.generation == generation {
             guard.local_waker = Some(waker.clone());
         }
     }
 
-    pub(crate) fn clear_abort_if_gen(&self, gen: u64) -> bool {
+    pub(crate) fn clear_abort_if_gen(&self, generation: u64) -> bool {
         let mut guard = self.lock_inner();
-        if guard.disposed || guard.generation != gen {
+        if guard.disposed || guard.generation != generation {
             return false;
         }
         drop(guard.take_cancel());
         true
     }
 
-    pub(crate) fn finish_generation(&self, gen: u64) -> bool {
+    pub(crate) fn finish_generation(&self, generation: u64) -> bool {
         let mut guard = self.lock_inner();
-        if guard.disposed || guard.generation != gen {
+        if guard.disposed || guard.generation != generation {
             return false;
         }
         guard.in_flight = false;
@@ -217,9 +217,9 @@ impl AsyncControlSlot {
         true
     }
 
-    pub(crate) fn finish_if_live(&self, gen: u64) -> Option<ScopeId> {
+    pub(crate) fn finish_if_live(&self, generation: u64) -> Option<ScopeId> {
         is_scope_alive(self.owner_scope)
-            .then(|| self.finish_generation(gen).then_some(self.owner_scope))
+            .then(|| self.finish_generation(generation).then_some(self.owner_scope))
             .flatten()
     }
 
@@ -242,9 +242,9 @@ impl AsyncControlSlot {
         guard.take_cancel()
     }
 
-    pub(crate) fn is_live_generation(&self, gen: u64) -> bool {
+    pub(crate) fn is_live_generation(&self, generation: u64) -> bool {
         let guard = self.lock_inner();
-        !guard.disposed && guard.generation == gen
+        !guard.disposed && guard.generation == generation
     }
 
     pub(crate) fn is_disposed(&self) -> bool {
@@ -294,7 +294,7 @@ mod tokio_ops {
 
     pub(crate) fn spawn_cancellable_oneshot<O, OnComplete, OnAbort>(
         slot: AsyncControlSlot,
-        gen: u64,
+        generation: u64,
         fut: BoxedAsyncFuture<O>,
         on_complete: OnComplete,
         on_abort: OnAbort,
@@ -312,18 +312,18 @@ mod tokio_ops {
             let slot_guard = slot_bg.clone();
             let guard = PanicOrAbortGuard {
                 on_unwind: Some(move || {
-                    if slot_guard.clear_abort_if_gen(gen) {
+                    if slot_guard.clear_abort_if_gen(generation) {
                         slot_guard.wake().post_to_ui(on_abort);
                     }
                 }),
             };
             let output = fut.await;
             guard.disarm();
-            if slot_bg.clear_abort_if_gen(gen) {
+            if slot_bg.clear_abort_if_gen(generation) {
                 slot_bg.wake().post_to_ui(move || on_complete(output));
             }
         });
-        slot.install_abort(gen, join.abort_handle());
+        slot.install_abort(generation, join.abort_handle());
     }
 }
 

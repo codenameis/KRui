@@ -100,11 +100,10 @@ pub(super) fn emit_expr_display_ref(
     let inner = emit_expr(expr, spec, loop_vars);
     match expr {
         Expr::Path(parts) => {
-            if let Some(first) = parts.first() {
-                if spec.is_job_field(first) && parts.len() == 1 {
+            if let Some(first) = parts.first()
+                && spec.is_job_field(first) && parts.len() == 1 {
                     return inner;
                 }
-            }
             quote! { &(#inner) }
         }
         _ => inner,

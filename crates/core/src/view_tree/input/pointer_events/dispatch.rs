@@ -293,16 +293,15 @@ fn find_context_menu_handler(
     mods: Mods,
 ) -> Option<PointerCallback> {
     let modal = crate::view_tree::semantics::active_modal_dialog(inner);
-    if let (Some(_), Some(s)) = (modal, start) {
-        if !crate::view_tree::semantics::is_node_within_active_modal(inner, s) {
+    if let (Some(_), Some(s)) = (modal, start)
+        && !crate::view_tree::semantics::is_node_within_active_modal(inner, s) {
             return None;
         }
-    }
     let mut cur = start;
     while let Some(nid) = cur {
         let Some(node) = inner.node(nid) else { break };
-        if !node.is_disabled() {
-            if let Some(cb) = inner.listeners(nid).and_then(|l| l.on_context_menu.clone()) {
+        if !node.is_disabled()
+            && let Some(cb) = inner.listeners(nid).and_then(|l| l.on_context_menu.clone()) {
                 let ev = build_pointer_event_for_node(
                     inner,
                     nid,
@@ -316,7 +315,6 @@ fn find_context_menu_handler(
                 );
                 return Some((cb, ev));
             }
-        }
         if modal == Some(nid) {
             break;
         }
@@ -333,17 +331,16 @@ fn collect_wheel_handlers(
     mods: Mods,
 ) -> Vec<WheelCallback> {
     let modal = crate::view_tree::semantics::active_modal_dialog(inner);
-    if let (Some(_), Some(s)) = (modal, start) {
-        if !crate::view_tree::semantics::is_node_within_active_modal(inner, s) {
+    if let (Some(_), Some(s)) = (modal, start)
+        && !crate::view_tree::semantics::is_node_within_active_modal(inner, s) {
             return Vec::new();
         }
-    }
     let mut out = Vec::new();
     let mut cur = start;
     while let Some(nid) = cur {
         let Some(node) = inner.node(nid) else { break };
-        if !node.is_disabled() {
-            if let Some(cb) = inner.listeners(nid).and_then(|l| l.on_wheel.clone()) {
+        if !node.is_disabled()
+            && let Some(cb) = inner.listeners(nid).and_then(|l| l.on_wheel.clone()) {
                 let (local_x, local_y) = compute_node_local_coords(inner, nid, x, y);
                 out.push((
                     cb,
@@ -358,7 +355,6 @@ fn collect_wheel_handlers(
                     },
                 ));
             }
-        }
         if modal == Some(nid) {
             break;
         }

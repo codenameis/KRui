@@ -326,11 +326,10 @@ impl RestyleStore {
             &bundle.pseudos,
             has_elem_kids,
         );
-        if dmg != StyleDamage::None {
-            if let Some(cid) = ctx.dom.node_id_at(node_idx) {
+        if dmg != StyleDamage::None
+            && let Some(cid) = ctx.dom.node_id_at(node_idx) {
                 ctx.report.nodes.insert(cid, dmg);
             }
-        }
         self.commit_element_bundle(ctx, node_idx, old_style.as_deref(), &bundle, parent_style);
         (
             Some(bundle.style),

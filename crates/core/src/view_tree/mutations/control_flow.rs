@@ -161,11 +161,10 @@ fn expand_anchor_nodes_recursive(inner: &ViewTreeInner, nodes: &[NodeId], out: &
         let Some(n) = inner.node(nid) else {
             continue;
         };
-        if n.is_anchor() {
-            if let Some(anc) = inner.anchor(nid) {
+        if n.is_anchor()
+            && let Some(anc) = inner.anchor(nid) {
                 expand_anchor_nodes_recursive(inner, &anc.mounted_nodes, out);
             }
-        }
         out.push(nid);
     }
 }

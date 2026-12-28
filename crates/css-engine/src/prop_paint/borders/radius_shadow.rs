@@ -74,11 +74,10 @@ pub(super) fn set_corner_radius(
     let Some((r, is_pct)) = parse_radius_val(toks[0], calc_ctx) else {
         return false;
     };
-    if let Some(second) = toks.get(1) {
-        if parse_radius_val(second, calc_ctx).is_none() {
+    if let Some(second) = toks.get(1)
+        && parse_radius_val(second, calc_ctx).is_none() {
             return false;
         }
-    }
     let cr = &mut style.paint.corner_radii;
     match corner {
         0 => cr.top_left = r,
@@ -123,24 +122,21 @@ pub(super) fn parse_outline_shorthand(
     let mut vis = None;
     let mut col = None;
     for t in toks {
-        if vis.is_none() {
-            if let Some(is_vis) = super::parse_outline_style_keyword(t) {
+        if vis.is_none()
+            && let Some(is_vis) = super::parse_outline_style_keyword(t) {
                 vis = Some(is_vis);
                 continue;
             }
-        }
-        if w.is_none() {
-            if let Some(px) = parse_border_line_width(t, calc_ctx) {
+        if w.is_none()
+            && let Some(px) = parse_border_line_width(t, calc_ctx) {
                 w = Some(px);
                 continue;
             }
-        }
-        if col.is_none() {
-            if let Some(c) = parse_color_with_ctx(t, color_ctx) {
+        if col.is_none()
+            && let Some(c) = parse_color_with_ctx(t, color_ctx) {
                 col = Some(c);
                 continue;
             }
-        }
         return false;
     }
     style.outline_meta = crate::computed_style::OutlineMeta {

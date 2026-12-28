@@ -23,7 +23,7 @@ pub(crate) fn run_pointer_down(
     let (focus_cbs, slider_act, ptr_down_cb, changed) = {
         let mut inner = tree.inner.borrow_mut();
         if hit_select_popup_row(&inner, x, y).is_none() {
-            if let Some(scb) = try_start_scrollbar_pointer_down(&mut inner, x, y) {
+            match try_start_scrollbar_pointer_down(&mut inner, x, y) { Some(scb) => {
                 inner.interaction.set_last_pointer_pos(Some((x, y)));
                 if let Some((sid, _)) = inner.interaction.scrollbar_drag() {
                     inner.interaction.set_pointer_capture(Some(sid));
@@ -31,9 +31,9 @@ pub(crate) fn run_pointer_down(
                 }
                 scroll_cb = scb;
                 (Default::default(), None, None, true)
-            } else {
+            } _ => {
                 apply_pointer_down_at_opts(&mut inner, x, y, mods, timestamp_ms)
-            }
+            }}
         } else {
             apply_pointer_down_at_opts(&mut inner, x, y, mods, timestamp_ms)
         }
@@ -123,13 +123,12 @@ impl ViewTree {
         crate::view_tree::pointer_vars::update_hover_pointer_coords(
             &mut inner, None, -10_000.0, -10_000.0,
         );
-        if let Some(cid) = inner.interaction.pointer_capture() {
-            if inner.interaction.pointer_inside_captured() {
+        if let Some(cid) = inner.interaction.pointer_capture()
+            && inner.interaction.pointer_inside_captured() {
                 inner.interaction.set_pointer_inside_captured(false);
                 crate::view_tree::sync::notify_selector_state_change(&mut inner, cid);
                 changed = true;
             }
-        }
         if changed {
             if inner.dirty.tooltip_drawn_last_frame() {
                 inner.mark_dirty();

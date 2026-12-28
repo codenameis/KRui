@@ -48,8 +48,8 @@ pub(super) fn compute_surrounding_delete_char_range(
 
 /// Single authoritative resolver for the `<input>` node that owns the active [`TextInputHost`] session.
 pub(crate) fn resolve_host_input_node_id(inner: &ViewTreeInner) -> Option<NodeId> {
-    if let Some(target_nid) = inner.interaction.ime_target() {
-        if let Some(node) = inner.node(target_nid) {
+    if let Some(target_nid) = inner.interaction.ime_target()
+        && let Some(node) = inner.node(target_nid) {
             let has_pending_ime = inner
                 .text_edit(target_nid)
                 .is_some_and(|e| !e.ime_state.preedit.is_empty());
@@ -57,18 +57,14 @@ pub(crate) fn resolve_host_input_node_id(inner: &ViewTreeInner) -> Option<NodeId
                 return Some(target_nid);
             }
         }
-    }
     if let Some(focused_nid) = inner
         .a11y_engine
         .focused_id()
         .and_then(|ak_id| NodeId::try_from(ak_id).ok())
-    {
-        if let Some(node) = inner.node(focused_nid) {
-            if !node.is_disabled() && node.role.is_text_editable() {
+        && let Some(node) = inner.node(focused_nid)
+            && !node.is_disabled() && node.role.is_text_editable() {
                 return Some(focused_nid);
             }
-        }
-    }
     None
 }
 

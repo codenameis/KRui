@@ -316,8 +316,8 @@ fn eval_var_call(inner: &str, env: &mut VarEvalEnv<'_>, depth: usize) -> (VarEva
         return (VarEval::Cycle(root_idx), 0);
     }
     let mut best_rel = 0_usize;
-    if env.should_preserve.is_none() {
-        if let Some((cached, rel_depth)) = env.memo.get(var_name).cloned() {
+    if env.should_preserve.is_none()
+        && let Some((cached, rel_depth)) = env.memo.get(var_name).cloned() {
             if depth.saturating_add(rel_depth) > MAX_VAR_DEPTH {
                 return (VarEval::LimitExceeded, rel_depth);
             }
@@ -329,7 +329,6 @@ fn eval_var_call(inner: &str, env: &mut VarEvalEnv<'_>, depth: usize) -> (VarEva
                 }
             };
         }
-    }
     if let Some(Some(val)) = env.props.get(var_name) {
         let entry_idx = env.visiting.len();
         env.visiting.push(var_name.to_owned());

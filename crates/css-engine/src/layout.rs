@@ -168,8 +168,8 @@ impl LayoutEngine {
     /// Associates or clears the paired [`CssNodeId`] for `node` and marks it dirty if changed.
     pub fn set_stylo_node(&mut self, node: NodeId, stylo_node: Option<CssNodeId>) {
         let key: DefaultKey = node.into();
-        if let Some(slot) = self.slots.get_mut(key) {
-            if slot.stylo_node != stylo_node {
+        if let Some(slot) = self.slots.get_mut(key)
+            && slot.stylo_node != stylo_node {
                 slot.stylo_node = stylo_node;
                 if stylo_node.is_none() && !slot.flags.has_fallback() {
                     slot.flags.set_fallback(true);
@@ -186,14 +186,13 @@ impl LayoutEngine {
                 );
                 self.mark_dirty(node);
             }
-        }
     }
 
     /// Sets an explicit [`LayoutStyle`] override on `node` (used by `LayoutSlot` and Tier-2 transitions).
     pub fn set_layout_override(&mut self, node: NodeId, style: LayoutStyle) {
         let key: DefaultKey = node.into();
-        if let Some(slot) = self.slots.get_mut(key) {
-            if self.sparse.override_styles.get(key).map(Box::as_ref) != Some(&style) {
+        if let Some(slot) = self.slots.get_mut(key)
+            && self.sparse.override_styles.get(key).map(Box::as_ref) != Some(&style) {
                 match self.sparse.override_styles.get_mut(key) {
                     Some(existing) => **existing = style,
                     None => {
@@ -209,14 +208,13 @@ impl LayoutEngine {
                 );
                 self.mark_dirty(node);
             }
-        }
     }
 
     /// Removes any explicit [`LayoutStyle`] override on `node`, restoring its Stylo or fallback style.
     pub fn clear_layout_override(&mut self, node: NodeId) {
         let key: DefaultKey = node.into();
-        if let Some(slot) = self.slots.get_mut(key) {
-            if self.sparse.override_styles.remove(key).is_some() {
+        if let Some(slot) = self.slots.get_mut(key)
+            && self.sparse.override_styles.remove(key).is_some() {
                 slot.flags.set_override(false);
                 sync_override_membership_slot(
                     &self.slots,
@@ -226,7 +224,6 @@ impl LayoutEngine {
                 );
                 self.mark_dirty(node);
             }
-        }
     }
 
     /// Returns the total number of live layout nodes (including the synthetic root).
@@ -320,11 +317,10 @@ impl LayoutEngine {
         viewport_width: f32,
         viewport_height: f32,
     ) -> bool {
-        if let Some(root_slot) = self.slots.get(self.synthetic_root.into()) {
-            if !root_slot.children.contains(&root) {
+        if let Some(root_slot) = self.slots.get(self.synthetic_root.into())
+            && !root_slot.children.contains(&root) {
                 self.append_root(root);
             }
-        }
         self.compute_if_dirty_with_measure(viewport_width, viewport_height, |_, _| (0.0, 0.0))
     }
 

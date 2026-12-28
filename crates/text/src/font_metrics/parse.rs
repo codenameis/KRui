@@ -61,12 +61,11 @@ pub(crate) fn extract_face_meta_from_bytes(data: &[u8], index: u32) -> CachedFac
 }
 
 fn has_os2_use_typo_metrics_bit(face: &TtfFace<'_>) -> bool {
-    if let Some(raw_os2) = face.raw_face().table(TtfTag::from_bytes(b"OS/2")) {
-        if raw_os2.len() >= 64 {
+    if let Some(raw_os2) = face.raw_face().table(TtfTag::from_bytes(b"OS/2"))
+        && raw_os2.len() >= 64 {
             let fs_selection = u16::from_be_bytes([raw_os2[62], raw_os2[63]]);
             return (fs_selection & 0x0080) != 0;
         }
-    }
     face.tables()
         .os2
         .is_some_and(|o| o.use_typographic_metrics())
@@ -163,8 +162,7 @@ fn register_single_rule(
             FontFaceSource::Local(local_name) => {
                 if let Some((local_src, local_idx, stretch, mono)) =
                     find_local_face_source(font_system, local_name, rule)
-                {
-                    if let Some(reg) = push_aliased_face(
+                    && let Some(reg) = push_aliased_face(
                         font_system,
                         face_meta_cache,
                         slot_idx,
@@ -175,7 +173,6 @@ fn register_single_rule(
                         custom_faces.push(reg);
                         return true;
                     }
-                }
             }
             FontFaceSource::Embedded(bytes) => {
                 if TtfFace::parse(bytes, 0).is_ok() {

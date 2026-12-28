@@ -85,15 +85,13 @@ fn compute_run_varied_width(
         let meta = ctx.ensure_face_meta(g.font_id);
         let active = resolve_active_fvar_settings(&meta, g.font_size, w, vars);
         let mut gw = g.w;
-        if !active.is_empty() && !g.level.is_rtl() {
-            if let Some(font) = ctx.font_system.get_font(g.font_id) {
-                if let Some(new_adv) =
+        if !active.is_empty() && !g.level.is_rtl()
+            && let Some(font) = ctx.font_system.get_font(g.font_id)
+                && let Some(new_adv) =
                     varied_glyph_advance_px(&font, g.glyph_id, g.font_size, &active)
                 {
                     gw = new_adv;
                 }
-            }
-        }
         delta += (gw + letter_spacing_px).max(0.0) - g.w;
     }
     (run.line_w + delta).max(0.0)

@@ -267,7 +267,7 @@ impl<T: 'static, E: 'static> AsyncQuery<T, E> {
         if !is_scope_alive(owner_scope) {
             return;
         }
-        let Some((gen, cancel_prev)) = ctrl.slot.begin_generation() else {
+        let Some((generation, cancel_prev)) = ctrl.slot.begin_generation() else {
             return;
         };
         cancel_prev.cancel();
@@ -285,17 +285,17 @@ impl<T: 'static, E: 'static> AsyncQuery<T, E> {
             }
         });
 
-        if !ctrl.slot.is_live_generation(gen) || !is_scope_alive(owner_scope) {
+        if !ctrl.slot.is_live_generation(generation) || !is_scope_alive(owner_scope) {
             return;
         }
-        self.dispatch_future(ctrl, gen, ids, fut);
+        self.dispatch_future(ctrl, generation, ids, fut);
     }
 
     #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
     fn dispatch_future(
         self,
         ctrl: &Rc<QueryCtrl<T, E>>,
-        gen: u64,
+        generation: u64,
         ids: QuerySignalIds,
         fut: BoxedAsyncFuture<Result<T, E>>,
     ) where
@@ -304,15 +304,15 @@ impl<T: 'static, E: 'static> AsyncQuery<T, E> {
     {
         let slot_done = ctrl.slot.clone();
         let slot_abort = ctrl.slot.clone();
-        if !ctrl.slot.is_live_generation(gen) || !is_scope_alive(ctrl.slot.owner_scope()) {
+        if !ctrl.slot.is_live_generation(generation) || !is_scope_alive(ctrl.slot.owner_scope()) {
             return;
         }
         spawn_cancellable_oneshot(
             ctrl.slot.clone(),
-            gen,
+            generation,
             fut,
-            move |res| commit_query_result(&slot_done, gen, ids, res),
-            move || commit_query_abort(&slot_abort, gen, ids),
+            move |res| commit_query_result(&slot_done, generation, ids, res),
+            move || commit_query_abort(&slot_abort, generation, ids),
         );
     }
 
@@ -320,33 +320,33 @@ impl<T: 'static, E: 'static> AsyncQuery<T, E> {
     fn dispatch_future(
         self,
         ctrl: &Rc<QueryCtrl<T, E>>,
-        gen: u64,
+        generation: u64,
         ids: QuerySignalIds,
         fut: LocalFut<Result<T, E>>,
     ) {
         let slot_done = ctrl.slot.clone();
         let slot_abort = ctrl.slot.clone();
-        if !ctrl.slot.is_live_generation(gen) || !is_scope_alive(ctrl.slot.owner_scope()) {
+        if !ctrl.slot.is_live_generation(generation) || !is_scope_alive(ctrl.slot.owner_scope()) {
             return;
         }
         spawn_cancellable_local_with_abort(
             ctrl.slot.clone(),
-            gen,
+            generation,
             fut,
             (&ctrl.local_active, &ctrl.poller_registered),
-            move |res| commit_query_result(&slot_done, gen, ids, res),
-            move || commit_query_abort(&slot_abort, gen, ids),
+            move |res| commit_query_result(&slot_done, generation, ids, res),
+            move || commit_query_abort(&slot_abort, generation, ids),
         );
     }
 }
 
 fn commit_query_result<T: 'static, E: 'static>(
     slot: &AsyncControlSlot,
-    gen: u64,
+    generation: u64,
     ids: QuerySignalIds,
     res: Result<T, E>,
 ) {
-    let Some(owner_scope) = slot.finish_if_live(gen) else {
+    let Some(owner_scope) = slot.finish_if_live(generation) else {
         return;
     };
     run_owner_batch(owner_scope, move || {
@@ -373,8 +373,8 @@ fn commit_query_result<T: 'static, E: 'static>(
     });
 }
 
-fn commit_query_abort(slot: &AsyncControlSlot, gen: u64, ids: QuerySignalIds) {
-    let Some(owner_scope) = slot.finish_if_live(gen) else {
+fn commit_query_abort(slot: &AsyncControlSlot, generation: u64, ids: QuerySignalIds) {
+    let Some(owner_scope) = slot.finish_if_live(generation) else {
         return;
     };
     run_owner_batch(owner_scope, move || {

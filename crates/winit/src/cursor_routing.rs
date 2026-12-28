@@ -116,11 +116,9 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         if self
             .dispatch_app_input(crate::input_translate::set_caret_visible(blink_on))
             .handled
-        {
-            if let Some(win) = &self.window {
+            && let Some(win) = &self.window {
                 win.request_redraw();
             }
-        }
         true
     }
 
@@ -142,15 +140,12 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         if self.pointer_lock == crate::window_loop::host::PointerLockState::PendingUngrab
             && !want_lock
             && self.visibility.is_focused()
-        {
-            if let Some(win) = &self.window {
-                if win.set_cursor_grab(CursorGrabMode::None).is_ok() {
+            && let Some(win) = &self.window
+                && win.set_cursor_grab(CursorGrabMode::None).is_ok() {
                     self.pointer_lock = crate::window_loop::host::PointerLockState::Inactive;
                 }
-            }
-        }
-        if want_lock != self.pointer_lock.is_locked() {
-            if let Some(win) = &self.window {
+        if want_lock != self.pointer_lock.is_locked()
+            && let Some(win) = &self.window {
                 if want_lock {
                     let grab_ok = win
                         .set_cursor_grab(CursorGrabMode::Locked)
@@ -172,7 +167,6 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
                     win.set_cursor_visible(true);
                 }
             }
-        }
         let next_cursor = self.session.last_platform.cursor;
         if !self.pointer_lock.is_locked() && next_cursor != self.current_cursor_style {
             self.current_cursor_style = next_cursor;
@@ -193,11 +187,10 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         let outcome = self.dispatch_app_input(crate::input_translate::relative_pointer_motion(
             fx, fy, self.mods,
         ));
-        if outcome.needs_frame {
-            if let Some(win) = &self.window {
+        if outcome.needs_frame
+            && let Some(win) = &self.window {
                 win.request_redraw();
             }
-        }
     }
 
     pub(crate) fn map_logical_point_to_tree(&self, x: f32, y: f32) -> Option<(f32, f32)> {

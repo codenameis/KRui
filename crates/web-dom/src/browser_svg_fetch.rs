@@ -200,11 +200,10 @@ pub(super) fn load_svg_src(
         if let Some(xml) = fetched {
             {
                 let mut st = state_clone.borrow_mut();
-                if st.cached.len() >= MAX_CACHED_SVGS {
-                    if let Some(evict) = st.cached.keys().next().cloned() {
+                if st.cached.len() >= MAX_CACHED_SVGS
+                    && let Some(evict) = st.cached.keys().next().cloned() {
                         st.cached.remove(&evict);
                     }
-                }
                 st.cached.insert(url, xml.clone());
             }
             for (nid, el, expected_seq) in waiters {
@@ -234,16 +233,14 @@ async fn fetch_svg_text(
     if !resp.ok() {
         return None;
     }
-    if let Ok(Some(len_str)) = resp.headers().get("content-length") {
-        if let Ok(len) = len_str.trim().parse::<u64>() {
-            if len > MAX_REMOTE_SVG_CHARS as u64 {
+    if let Ok(Some(len_str)) = resp.headers().get("content-length")
+        && let Ok(len) = len_str.trim().parse::<u64>()
+            && len > MAX_REMOTE_SVG_CHARS as u64 {
                 if let Some(ctrl) = controller {
                     ctrl.abort();
                 }
                 return None;
             }
-        }
-    }
     let body = resp.body()?;
     let reader: web_sys::ReadableStreamDefaultReader = body.get_reader().dyn_into().ok()?;
     let mut bytes = Vec::new();
@@ -331,12 +328,11 @@ fn apply_root_presentation_attrs(
         drop(target.set_attribute("viewBox", &format!("0 0 {w} {h}")));
     }
     for attr in &ROOT_SVG_ATTRS[1..] {
-        if let Some(val) = parsed_root.get_attribute(attr) {
-            if is_safe_svg_attr_value(&val) {
+        if let Some(val) = parsed_root.get_attribute(attr)
+            && is_safe_svg_attr_value(&val) {
                 let scoped = rewrite_svg_url_refs(&val, scope_prefix);
                 drop(target.set_attribute(attr, &scoped));
             }
-        }
     }
     if parsed_root.get_attribute("fill").is_none() && parsed_root.get_attribute("stroke").is_none()
     {

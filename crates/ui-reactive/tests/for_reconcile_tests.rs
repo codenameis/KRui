@@ -434,11 +434,11 @@ fn preserves_distinct_disposal_orders_and_scope_alloc_policy() {
             );
         }
         let st = raw.borrow();
-        let out = (
+        
+        (
             st.disposal_log.borrow().clone(),
             st.committed_scope_caps.clone(),
-        );
-        out
+        )
     };
 
     let (core_log, core_caps) = run(true);

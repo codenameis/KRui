@@ -161,12 +161,11 @@ fn draw_y_left_ticks(
     let mut corner = [bx, -bz];
     let mut min_x = f32::INFINITY;
     for [cx, cz] in candidates {
-        if let Some((p, _)) = cam.project([cx, 0.42, cz], size) {
-            if p[0] < min_x {
+        if let Some((p, _)) = cam.project([cx, 0.42, cz], size)
+            && p[0] < min_x {
                 min_x = p[0];
                 corner = [cx, cz];
             }
-        }
     }
     let dom = Domain::normalized(v_min, v_max);
     let y_ticks = generate_ticks(dom, ScaleKind::Linear, 5);

@@ -244,8 +244,8 @@ fn apply_set_composing_utf16(tree: &mut crate::ViewTree, text: &str, new_cursor_
         if before_key.is_some() && tree.focused_ime_node_key() != before_key {
             return ok;
         }
-        if let Some(after) = tree.focused_editing_state() {
-            if let Some(comp_range) = after.composing.clone() {
+        if let Some(after) = tree.focused_editing_state()
+            && let Some(comp_range) = after.composing.clone() {
                 let pos =
                     resolve_relative_utf16_cursor(&after.text, comp_range.clone(), new_cursor_pos);
                 if pos < comp_range.start || pos > comp_range.end {
@@ -253,7 +253,6 @@ fn apply_set_composing_utf16(tree: &mut crate::ViewTree, text: &str, new_cursor_
                     let _ = tree.dispatch_ime_event(ImeEvent::SetSelection(pos..pos));
                 }
             }
-        }
     }
     ok
 }
@@ -261,8 +260,8 @@ fn apply_set_composing_utf16(tree: &mut crate::ViewTree, text: &str, new_cursor_
 fn apply_commit_utf16(tree: &mut crate::ViewTree, text: &str, new_cursor_pos: i32) -> bool {
     let before = tree.ime_commit_target_state();
     let ok = tree.dispatch_ime_event(ImeEvent::Commit(text.to_string()));
-    if ok && new_cursor_pos != 1 {
-        if let Some((commit_key, prev)) = before {
+    if ok && new_cursor_pos != 1
+        && let Some((commit_key, prev)) = before {
             let start_u8 = prev
                 .composing
                 .as_ref()
@@ -282,7 +281,6 @@ fn apply_commit_utf16(tree: &mut crate::ViewTree, text: &str, new_cursor_pos: i3
                 let _ = tree.dispatch_ime_event(ImeEvent::SetSelection(pos..pos));
             }
         }
-    }
     ok
 }
 

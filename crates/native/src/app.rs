@@ -76,11 +76,10 @@ impl AsyncWakeBridge for TokioNativeBridge {
     }
 
     fn wake_ui(&self) {
-        if let Ok(guard) = self.waker.lock() {
-            if let Some(waker) = guard.as_ref() {
+        if let Ok(guard) = self.waker.lock()
+            && let Some(waker) = guard.as_ref() {
                 waker.wake();
             }
-        }
     }
 }
 

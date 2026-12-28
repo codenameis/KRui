@@ -325,9 +325,9 @@ fn hash_transform_list(tl: TransformListRef, h: &mut impl Hasher) {
             }
         }
         TransformListRef::Interned(idx) => idx.hash(h),
-        TransformListRef::Ephemeral { slot, gen } => {
+        TransformListRef::Ephemeral { slot, generation } => {
             slot.hash(h);
-            gen.hash(h);
+            generation.hash(h);
         }
     }
 }

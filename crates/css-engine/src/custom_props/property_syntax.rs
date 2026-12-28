@@ -22,13 +22,11 @@ pub(super) fn canonicalize_registered_value(syntax: &str, value: &str) -> String
             _ => {}
         }
     }
-    if accepts_length && !accepts_number {
-        if let Ok(num) = value.trim().parse::<f32>() {
-            if num == 0.0 {
+    if accepts_length && !accepts_number
+        && let Ok(num) = value.trim().parse::<f32>()
+            && num == 0.0 {
                 return "0px".to_owned();
             }
-        }
-    }
     value.to_owned()
 }
 

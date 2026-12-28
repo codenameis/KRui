@@ -202,8 +202,8 @@ fn intern_anim_list_into(
 
 fn intern_anim_list(items: Vec<AnimationSpec>) -> Option<u32> {
     let hash = hash_anim_list(&items);
-    if let Ok(read) = anim_store().read() {
-        if let Some(bucket) = read.buckets.get(&hash) {
+    if let Ok(read) = anim_store().read()
+        && let Some(bucket) = read.buckets.get(&hash) {
             for &idx in bucket {
                 if read
                     .entries
@@ -214,7 +214,6 @@ fn intern_anim_list(items: Vec<AnimationSpec>) -> Option<u32> {
                 }
             }
         }
-    }
     let mut write = anim_store()
         .write()
         .unwrap_or_else(|poison| poison.into_inner());

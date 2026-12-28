@@ -123,14 +123,13 @@ mod wasm_raf {
                     Box::new(flush_pending_raf_trees) as Box<dyn FnMut()>
                 ));
             }
-            if let Some(cb) = cell.as_ref() {
-                if win
+            if let Some(cb) = cell.as_ref()
+                && win
                     .request_animation_frame(cb.as_ref().unchecked_ref())
                     .is_err()
                 {
                     RAF_PENDING.with(|p| p.set(false));
                 }
-            }
         });
     }
 

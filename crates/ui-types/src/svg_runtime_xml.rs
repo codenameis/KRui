@@ -214,14 +214,12 @@ pub(crate) fn skip_until_closing_tag(src: &str, cursor: &mut usize, tag: &str, d
             && rest_bytes
                 .get(open_bytes.len())
                 .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>' || *b == b'/')
-        {
-            if let Ok(open) = parse_open_tag(src, cursor) {
+            && let Ok(open) = parse_open_tag(src, cursor) {
                 if !open.self_closing {
                     nested += 1;
                 }
                 continue;
             }
-        }
         if !raw_text_mode
             && rest_bytes.len() > 1
             && rest_bytes[0] == b'<'

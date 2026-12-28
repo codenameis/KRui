@@ -77,16 +77,14 @@ fn bloom_allows_ancestors(
             continue;
         }
         let comp = &selector.components[idx];
-        if let Some(tag) = comp.tag {
-            if (anc_bloom & atoms.bloom_mask(tag)) != atoms.bloom_mask(tag) {
+        if let Some(tag) = comp.tag
+            && (anc_bloom & atoms.bloom_mask(tag)) != atoms.bloom_mask(tag) {
                 return false;
             }
-        }
-        if let Some(id) = comp.id {
-            if (anc_bloom & atoms.bloom_mask(id)) != atoms.bloom_mask(id) {
+        if let Some(id) = comp.id
+            && (anc_bloom & atoms.bloom_mask(id)) != atoms.bloom_mask(id) {
                 return false;
             }
-        }
         for &cls in &comp.classes {
             if (anc_bloom & atoms.bloom_mask(cls)) != atoms.bloom_mask(cls) {
                 return false;
@@ -206,11 +204,10 @@ fn compute_scope_proximity(
                 matched_root = Some(hops);
                 break;
             }
-            if let Some(ref limit) = frame.limit {
-                if matches_selector_list_cached(dom, atoms, idx, limit, cache) {
+            if let Some(ref limit) = frame.limit
+                && matches_selector_list_cached(dom, atoms, idx, limit, cache) {
                     return None;
                 }
-            }
             cur = element_parent(dom, idx);
             hops = hops.saturating_add(1);
         }
@@ -232,16 +229,14 @@ pub(crate) fn matches_compound(
     if !slot.is_alive() || !slot.is_element() {
         return false;
     }
-    if let Some(tag) = comp.tag {
-        if slot.tag != tag {
+    if let Some(tag) = comp.tag
+        && slot.tag != tag {
             return false;
         }
-    }
-    if let Some(id) = comp.id {
-        if slot.id_attr() != Some(id) {
+    if let Some(id) = comp.id
+        && slot.id_attr() != Some(id) {
             return false;
         }
-    }
     if !comp.classes.is_empty() {
         let slot_cls = dom.slot_classes(node_idx);
         for &cls in &comp.classes {

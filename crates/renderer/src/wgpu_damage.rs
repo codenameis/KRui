@@ -36,14 +36,12 @@ fn collect_external_texture_damage(
             source: krui_ui_types::ImageSource::External { .. },
             ..
         } = prim
-        {
-            if opacity.is_finite() && *opacity > 0.0 {
+            && opacity.is_finite() && *opacity > 0.0 {
                 let bounds = transform_bounds_px(*rect, *transform, 3.0, scale, vp);
                 if !bounds.is_empty() {
                     out.push(bounds);
                 }
             }
-        }
     }
 }
 

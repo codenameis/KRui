@@ -259,11 +259,10 @@ impl ViewTree {
         }) else {
             return false;
         };
-        if had_pending_blur {
-            if let Some(blur) = flush_deferred_blur_change(&self.inner, nid) {
+        if had_pending_blur
+            && let Some(blur) = flush_deferred_blur_change(&self.inner, nid) {
                 batch(|| (blur.callback)(blur.value));
             }
-        }
         true
     }
 }

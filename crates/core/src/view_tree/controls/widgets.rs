@@ -80,12 +80,11 @@ pub(crate) fn select_radio_in_group(
     for &pid in &peers {
         let should_check = pid == radio_id;
         let mut toggled = false;
-        if let Some(peer) = inner.node_mut(pid) {
-            if peer.is_checked() != should_check {
+        if let Some(peer) = inner.node_mut(pid)
+            && peer.is_checked() != should_check {
                 peer.set_checked(should_check);
                 toggled = true;
             }
-        }
         if toggled {
             if let Some(cb) = inner.control(pid).and_then(|c| c.on_checked_change.clone()) {
                 cbs.push((cb, should_check));

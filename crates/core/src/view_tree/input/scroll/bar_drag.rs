@@ -305,21 +305,19 @@ impl ViewTree {
         }
         let (scroll_cbs, changed) = {
             let mut inner = self.inner.borrow_mut();
-            if dy_valid {
-                if let Some(popup_handled) =
+            if dy_valid
+                && let Some(popup_handled) =
                     try_handle_select_popup_scroll(&mut inner, x, y, delta_y)
                 {
                     return popup_handled;
                 }
-            }
             let modal = crate::view_tree::semantics::active_modal_dialog(&inner);
             let mut cur =
                 hit_test_any_node(&inner, x, y).or_else(|| hit_test_scrollable_node(&inner, x, y));
-            if let (Some(_), Some(start)) = (modal, cur) {
-                if !crate::view_tree::semantics::is_node_within_active_modal(&inner, start) {
+            if let (Some(_), Some(start)) = (modal, cur)
+                && !crate::view_tree::semantics::is_node_within_active_modal(&inner, start) {
                     return false;
                 }
-            }
             let mut rem_x = if dx_valid { delta_x } else { 0.0 };
             let mut rem_y = if dy_valid { delta_y } else { 0.0 };
             let mut cbs = Vec::new();

@@ -130,8 +130,8 @@ impl<'ast> Visit<'ast> for HardcodeAstScan<'_> {
     }
 
     fn visit_expr_call(&mut self, node: &'ast ExprCall) {
-        if self.check_colors {
-            if let syn::Expr::Path(ep) = &*node.func {
+        if self.check_colors
+            && let syn::Expr::Path(ep) = &*node.func {
                 let path_s = ep
                     .path
                     .segments
@@ -150,7 +150,6 @@ impl<'ast> Visit<'ast> for HardcodeAstScan<'_> {
                         .push(format!("{} calls `{path_s}(...)`", self.path.display()));
                 }
             }
-        }
         visit::visit_expr_call(self, node);
     }
 
@@ -307,11 +306,10 @@ impl<'ast> Visit<'ast> for BranchSniffScan<'_> {
     fn visit_expr_binary(&mut self, node: &'ast syn::ExprBinary) {
         if matches!(node.op, syn::BinOp::Eq(_) | syn::BinOp::Ne(_)) {
             for side in [&*node.left, &*node.right] {
-                if let syn::Expr::Lit(el) = side {
-                    if let syn::Lit::Str(ls) = &el.lit {
+                if let syn::Expr::Lit(el) = side
+                    && let syn::Lit::Str(ls) = &el.lit {
                         self.flag_if_needle("cmp literal", &ls.value());
                     }
-                }
             }
         }
         visit::visit_expr_binary(self, node);
@@ -324,11 +322,10 @@ impl<'ast> Visit<'ast> for BranchSniffScan<'_> {
             "starts_with" | "ends_with" | "contains" | "eq_ignore_ascii_case"
         ) {
             for arg in &node.args {
-                if let syn::Expr::Lit(el) = arg {
-                    if let syn::Lit::Str(ls) = &el.lit {
+                if let syn::Expr::Lit(el) = arg
+                    && let syn::Lit::Str(ls) = &el.lit {
                         self.flag_if_needle(&format!("method `{name}` literal"), &ls.value());
                     }
-                }
             }
         }
         visit::visit_expr_method_call(self, node);

@@ -114,8 +114,8 @@ impl LinearCurveRef {
             st.y = canon_f32(st.y);
         }
         let hash = hash_linear_stops(&stops);
-        if let Ok(read) = linear_registry().read() {
-            if let Some(bucket) = read.buckets.get(&hash) {
+        if let Ok(read) = linear_registry().read()
+            && let Some(bucket) = read.buckets.get(&hash) {
                 for &idx in bucket {
                     if read
                         .entries
@@ -126,7 +126,6 @@ impl LinearCurveRef {
                     }
                 }
             }
-        }
         let mut reg = linear_registry().write().unwrap_or_else(|e| e.into_inner());
         if let Some(bucket) = reg.buckets.get(&hash) {
             for &idx in bucket {

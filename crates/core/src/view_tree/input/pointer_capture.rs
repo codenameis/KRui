@@ -104,12 +104,11 @@ impl ViewTreeInner {
     }
 
     pub(crate) fn clear_selection_on_node(&mut self, id: NodeId) -> bool {
-        if let Some(ed) = self.dom.sparse_mut().text_edits.get_mut(&id) {
-            if ed.selection_anchor_char_idx.take().is_some() {
+        if let Some(ed) = self.dom.sparse_mut().text_edits.get_mut(&id)
+            && ed.selection_anchor_char_idx.take().is_some() {
                 self.mark_node_paint_only_dirty(id);
                 return true;
             }
-        }
         false
     }
 
@@ -218,11 +217,10 @@ impl ViewTreeInner {
                 self.interaction.set_selection_owner(Some(target));
             }
             self.mark_dirty();
-        } else if !selectable && new_focus.is_none() {
-            if let Some(prev) = self.interaction.take_selection_owner() {
+        } else if !selectable && new_focus.is_none()
+            && let Some(prev) = self.interaction.take_selection_owner() {
                 self.clear_selection_on_node(prev);
             }
-        }
     }
 
     pub(crate) fn resolve_tab_target_from_anchor(&self, shift: bool) -> Option<NodeId> {

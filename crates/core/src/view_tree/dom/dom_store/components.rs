@@ -254,11 +254,10 @@ pub(crate) fn select_display_label(inner: &ViewTreeInner, nid: NodeId) -> String
     {
         return label.clone();
     }
-    if let Some(idx) = ctrl.selected_option_idx {
-        if let Some((_, label, _)) = ctrl.select_options.get(idx) {
+    if let Some(idx) = ctrl.selected_option_idx
+        && let Some((_, label, _)) = ctrl.select_options.get(idx) {
             return label.clone();
         }
-    }
     ctrl.select_options
         .first()
         .map(|(_, label, _)| label.clone())

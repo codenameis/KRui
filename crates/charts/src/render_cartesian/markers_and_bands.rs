@@ -65,8 +65,8 @@ pub(super) fn draw_band_series(
     }
     ctx.close_path();
     ctx.fill_path(style.fill);
-    if let Some(stroke_col) = style.stroke {
-        if style.stroke_width > 0.0 {
+    if let Some(stroke_col) = style.stroke
+        && style.stroke_width > 0.0 {
             ctx.stroke_polyline(
                 scratch.points.clone(),
                 style.stroke_width,
@@ -78,7 +78,6 @@ pub(super) fn draw_band_series(
                 CanvasStrokePaint::Solid(stroke_col),
             );
         }
-    }
 }
 
 pub(super) fn draw_scatter_series(

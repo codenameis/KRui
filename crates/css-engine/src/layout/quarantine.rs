@@ -54,11 +54,10 @@ pub(super) fn mark_dirty_in_slots(
         };
         if !saw_empty {
             slot.last_round_origin = [f32::NAN, f32::NAN];
-            if let Some(cache) = slot.cache.as_mut() {
-                if matches!(cache.clear(), ClearState::AlreadyEmpty) && id != node {
+            if let Some(cache) = slot.cache.as_mut()
+                && matches!(cache.clear(), ClearState::AlreadyEmpty) && id != node {
                     saw_empty = true;
                 }
-            }
         }
         if slot.flags.is_cv_skipped() {
             slot.flags.set_dirty_while_skipped(true);

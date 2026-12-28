@@ -216,8 +216,8 @@ impl MultiTouchRecognizer {
             .pinch
             .is_some_and(|p| p.id_a == pointer_id || p.id_b == pointer_id)
             || self.contacts.len() < 2;
-        if pinch_stopped {
-            if let Some(pinch) = self.pinch.take() {
+        if pinch_stopped
+            && let Some(pinch) = self.pinch.take() {
                 if self.contacts.is_empty() {
                     self.suppress_single_release = false;
                 }
@@ -234,7 +234,6 @@ impl MultiTouchRecognizer {
                     mods,
                 }));
             }
-        }
 
         let blocked = self.suppress_single_release || removed.hold_fired;
         if self.contacts.is_empty() {
@@ -259,8 +258,8 @@ impl MultiTouchRecognizer {
             .pinch
             .is_some_and(|p| p.id_a == pointer_id || p.id_b == pointer_id)
             || self.contacts.len() < 2;
-        if pinch_stopped {
-            if let Some(pinch) = self.pinch.take() {
+        if pinch_stopped
+            && let Some(pinch) = self.pinch.take() {
                 return Some(RecognizedGesture::Pinch(PinchEvent {
                     phase: GesturePhase::Cancel,
                     scale: pinch.last_scale,
@@ -274,7 +273,6 @@ impl MultiTouchRecognizer {
                     mods,
                 }));
             }
-        }
         None
     }
 
@@ -327,15 +325,14 @@ impl MultiTouchRecognizer {
         }
 
         if distance_px <= self.config.double_tap_max_distance_px {
-            if let Some((prev_ms, prev_x, prev_y)) = self.last_tap {
-                if now_ms.saturating_sub(prev_ms) <= self.config.double_tap_window_ms
+            if let Some((prev_ms, prev_x, prev_y)) = self.last_tap
+                && now_ms.saturating_sub(prev_ms) <= self.config.double_tap_window_ms
                     && (end_x - prev_x).hypot(end_y - prev_y)
                         <= self.config.double_tap_max_distance_px
                 {
                     self.last_tap = None;
                     return Some(RecognizedGesture::DoubleTap { x: end_x, y: end_y });
                 }
-            }
             self.last_tap = Some((now_ms, end_x, end_y));
         } else {
             self.last_tap = None;

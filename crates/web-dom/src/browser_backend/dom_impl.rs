@@ -163,11 +163,10 @@ impl DomBackend for BrowserDomBackend {
             if ta.value() != value {
                 ta.set_value(value);
             }
-        } else if let Some(sel) = entry.node.dyn_ref::<web_sys::HtmlSelectElement>() {
-            if sel.value() != value {
+        } else if let Some(sel) = entry.node.dyn_ref::<web_sys::HtmlSelectElement>()
+            && sel.value() != value {
                 sel.set_value(value);
             }
-        }
     }
 
     fn set_checked(&mut self, id: DomNodeId, checked: bool) {
@@ -175,11 +174,9 @@ impl DomBackend for BrowserDomBackend {
             .nodes
             .get(&id)
             .and_then(|e| e.node.dyn_ref::<web_sys::HtmlInputElement>())
-        {
-            if inp.checked() != checked {
+            && inp.checked() != checked {
                 inp.set_checked(checked);
             }
-        }
     }
 
     fn set_disabled(&mut self, id: DomNodeId, disabled: bool) {
@@ -332,8 +329,10 @@ impl DomBackend for BrowserDomBackend {
             lid,
             &entry.node,
             Rc::clone(&entry.is_composing),
-            Rc::clone(&entry.pointer_positions),
-            Rc::clone(&entry.last_tap),
+            (
+                Rc::clone(&entry.pointer_positions),
+                Rc::clone(&entry.last_tap),
+            ),
             kind,
             handler,
         ) {
@@ -374,11 +373,10 @@ impl DomBackend for BrowserDomBackend {
     }
 
     fn submit_canvas_commands(&mut self, id: DomNodeId, size: Size, commands: &[CanvasCommand]) {
-        if let Some(entry) = self.nodes.get(&id) {
-            if let Some(canvas) = entry.node.dyn_ref::<web_sys::HtmlCanvasElement>() {
+        if let Some(entry) = self.nodes.get(&id)
+            && let Some(canvas) = entry.node.dyn_ref::<web_sys::HtmlCanvasElement>() {
                 render_canvas_commands(canvas, entry.canvas.as_ref(), size, commands);
             }
-        }
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {

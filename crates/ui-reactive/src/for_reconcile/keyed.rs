@@ -39,7 +39,7 @@ where
     let mut next_entries = Vec::with_capacity(keyed_new.len());
     let mut sig_updates = Vec::new();
     for (key, item_val) in keyed_new {
-        if let Some((_, entry)) = pop_hashed_entry(&mut old_map, &key) {
+        match pop_hashed_entry(&mut old_map, &key) { Some((_, entry)) => {
             let unchanged = entry
                 .item_sig
                 .try_with(|prev| eq_fn(prev, &item_val))
@@ -48,7 +48,7 @@ where
                 sig_updates.push((entry.item_sig, item_val));
             }
             next_entries.push(entry);
-        } else {
+        } _ => {
             next_entries.push(mount_single_entry(
                 host,
                 parent,
@@ -56,7 +56,7 @@ where
                 item_val,
                 item_mounter,
             ));
-        }
+        }}
     }
     let mut indexed_leftovers: Vec<IndexedForEntry<T, K, H::NodeId>> =
         old_map.into_values().flatten().collect();
@@ -98,10 +98,10 @@ where
     let mut next_entries = Vec::with_capacity(keyed_new.len());
     let mut sig_updates = Vec::new();
     for (key, item_val) in keyed_new {
-        if let Some(entry) = take_matching_entry(old_slots, &key) {
+        match take_matching_entry(old_slots, &key) { Some(entry) => {
             sig_updates.push((entry.item_sig, item_val));
             next_entries.push(entry);
-        } else {
+        } _ => {
             next_entries.push(mount_single_entry(
                 host,
                 parent,
@@ -109,7 +109,7 @@ where
                 item_val,
                 item_mounter,
             ));
-        }
+        }}
     }
     (next_entries, sig_updates)
 }
@@ -124,11 +124,10 @@ pub(super) fn prune_removed_entries<H: ForReconcileHost, T: 'static, K: Eq>(
         let should_prune = slot
             .as_ref()
             .is_some_and(|e| !keyed_new.iter().any(|(k, _)| *k == e.key));
-        if should_prune {
-            if let Some(entry) = slot.take() {
+        if should_prune
+            && let Some(entry) = slot.take() {
                 removed.push((Some(entry.scope), entry.nodes));
             }
-        }
     }
     if !removed.is_empty() {
         host.unmount_entries_batch(removed);

@@ -34,7 +34,7 @@ pub enum TransformListRef {
     Interned(u32),
     Ephemeral {
         slot: u32,
-        gen: u64,
+        generation: u64,
     },
 }
 
@@ -77,27 +77,25 @@ fn try_pack_inline(ops: &[TransformOp]) -> Option<TransformListRef> {
         let mut rot_deg = 0.0f32;
         let mut sx = 1.0f32;
         let mut sy = 1.0f32;
-        if let Some(&TransformOp::Translate3d(lx, ly, tz)) = ops.get(idx) {
-            if tz.abs() <= 1e-6 {
+        if let Some(&TransformOp::Translate3d(lx, ly, tz)) = ops.get(idx)
+            && tz.abs() <= 1e-6 {
                 tx = lx;
                 ty = ly;
                 ops_mask |= OP_TRANSLATE_2D;
                 idx += 1;
             }
-        }
         if let Some(&TransformOp::RotateZ(deg)) = ops.get(idx) {
             rot_deg = deg;
             ops_mask |= OP_ROTATE_Z;
             idx += 1;
         }
-        if let Some(&TransformOp::Scale3d(scale_x, scale_y, sz)) = ops.get(idx) {
-            if (sz - 1.0).abs() <= 1e-6 {
+        if let Some(&TransformOp::Scale3d(scale_x, scale_y, sz)) = ops.get(idx)
+            && (sz - 1.0).abs() <= 1e-6 {
                 sx = scale_x;
                 sy = scale_y;
                 ops_mask |= OP_SCALE_2D;
                 idx += 1;
             }
-        }
         if idx == ops.len() && ops_mask != 0 {
             return Some(TransformListRef::Trs2d {
                 ops_mask,
@@ -137,10 +135,10 @@ impl TransformListRef {
     /// animations are not evicted when the bounded ephemeral ring wraps around.
     #[must_use]
     pub fn promote_to_static(self) -> Self {
-        let Self::Ephemeral { slot, gen } = self else {
+        let Self::Ephemeral { slot, generation } = self else {
             return self;
         };
-        let Some(ops) = read_ephemeral_ops(slot, gen) else {
+        let Some(ops) = read_ephemeral_ops(slot, generation) else {
             return self;
         };
         Self::from_ops(&ops)
@@ -150,8 +148,8 @@ impl TransformListRef {
         if let Some(inline) = try_pack_inline(ops) {
             return inline;
         }
-        let (slot, gen) = alloc_ephemeral_ops(ops);
-        Self::Ephemeral { slot, gen }
+        let (slot, generation) = alloc_ephemeral_ops(ops);
+        Self::Ephemeral { slot, generation }
     }
 
     #[inline]
@@ -200,7 +198,7 @@ impl TransformListRef {
                 Some(a) => f(&a),
                 None => f(&[]),
             },
-            Self::Ephemeral { slot, gen } => match read_ephemeral_ops(slot, gen) {
+            Self::Ephemeral { slot, generation } => match read_ephemeral_ops(slot, generation) {
                 Some(a) => f(&a),
                 None => f(&[]),
             },

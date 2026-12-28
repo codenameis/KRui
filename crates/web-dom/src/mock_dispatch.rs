@@ -241,11 +241,10 @@ impl MockDomBackend {
             .collect();
         let mut consumed = false;
         for cb in handlers {
-            if let DomEventCallback::Swipe(f) = cb {
-                if f(ev) {
+            if let DomEventCallback::Swipe(f) = cb
+                && f(ev) {
                     consumed = true;
                 }
-            }
         }
         consumed
     }
@@ -260,11 +259,10 @@ impl MockDomBackend {
             .collect();
         let mut consumed = false;
         for cb in handlers {
-            if let DomEventCallback::Pinch(f) = cb {
-                if f(ev) {
+            if let DomEventCallback::Pinch(f) = cb
+                && f(ev) {
                     consumed = true;
                 }
-            }
         }
         consumed
     }
@@ -279,11 +277,10 @@ impl MockDomBackend {
             .collect();
         let mut consumed = false;
         for cb in handlers {
-            if let DomEventCallback::LongPress(f) = cb {
-                if f(ev) {
+            if let DomEventCallback::LongPress(f) = cb
+                && f(ev) {
                     consumed = true;
                 }
-            }
         }
         consumed
     }

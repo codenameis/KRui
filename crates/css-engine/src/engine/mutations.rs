@@ -144,12 +144,10 @@ impl CssEngine {
             }
             if (deps.uses_reverse_structural() || deps.has_deps.uses_sibling_combinator())
                 && prev_sib.is_some()
-            {
-                if let Some(psib) = prev_sib {
+                && let Some(psib) = prev_sib {
                     crate::restyle::mark_subtree_dirty(&mut self.dom, has_dirty, psib);
                     mark_prev_siblings_dirty(&mut self.dom, has_dirty, psib);
                 }
-            }
         }
         if let Some(p) = parent_opt {
             let neighbor_moved = prev_sib
@@ -201,8 +199,8 @@ impl CssEngine {
                 tag_name,
                 namespace,
             } => {
-                if let Some(idx) = self.dom.resolve_live(node) {
-                    if self.dom.set_tag(idx, &mut self.atoms, &tag_name, namespace) {
+                if let Some(idx) = self.dom.resolve_live(node)
+                    && self.dom.set_tag(idx, &mut self.atoms, &tag_name, namespace) {
                         self.restyle.mark_mutation(
                             &mut self.dom,
                             &self.rules,
@@ -210,7 +208,6 @@ impl CssEngine {
                             MutationKind::Structural,
                         );
                     }
-                }
             }
             CssDomMutation::SetClasses { node, classes } => {
                 self.apply_classes_mutation(node, &classes);

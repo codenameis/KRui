@@ -250,7 +250,7 @@ impl<C: 'static> Job<C> {
             prev.cancel();
         }
         self.generation = self.generation.wrapping_add(1);
-        let gen = self.generation;
+        let generation = self.generation;
         let Some(runtime) = self.runtime.clone() else {
             self.running = false;
             return;
@@ -273,7 +273,7 @@ impl<C: 'static> Job<C> {
             let completed = CompletedJob {
                 owner_id,
                 slot_id,
-                generation: gen,
+                generation,
                 apply: Box::new(move |any_comp| {
                     if let Some(comp) = any_comp.downcast_mut::<C>() {
                         on_done(comp, value);

@@ -138,11 +138,10 @@ impl RestyleStore {
     }
 
     fn has_any_dirty_work(&self, dom: &DomArena) -> bool {
-        if let Some(root_idx) = dom.root_element {
-            if self.slot_needs_work(dom, root_idx, false) {
+        if let Some(root_idx) = dom.root_element
+            && self.slot_needs_work(dom, root_idx, false) {
                 return true;
             }
-        }
         dom.orphan_roots
             .iter()
             .copied()

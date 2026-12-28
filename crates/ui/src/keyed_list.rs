@@ -146,16 +146,16 @@ impl<K: Eq + Hash + Clone, S> KeyedListState<K, S> {
             if !seen.insert(key.clone()) {
                 continue;
             }
-            let state = if let Some((prev_idx, mut existing)) = old_by_key.remove(&key) {
+            let state = match old_by_key.remove(&key) { Some((prev_idx, mut existing)) => {
                 if prev_idx != idx {
                     order_changed = true;
                 }
                 (ops.update)(tree, &mut existing, &value);
                 existing
-            } else {
+            } _ => {
                 order_changed = true;
                 (ops.mount)(tree, self.parent, &value)
-            };
+            }};
             next_entries.push(KeyedListEntry { key, state });
         }
 

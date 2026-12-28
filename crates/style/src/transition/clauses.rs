@@ -41,8 +41,8 @@ fn hash_clause_list(items: &[TransitionClause]) -> u64 {
 
 fn intern_extra_clauses(items: Vec<TransitionClause>) -> Option<u32> {
     let hash = hash_clause_list(&items);
-    if let Ok(read) = clause_store().read() {
-        if let Some(bucket) = read.buckets.get(&hash) {
+    if let Ok(read) = clause_store().read()
+        && let Some(bucket) = read.buckets.get(&hash) {
             for &idx in bucket {
                 if read
                     .entries
@@ -53,7 +53,6 @@ fn intern_extra_clauses(items: Vec<TransitionClause>) -> Option<u32> {
                 }
             }
         }
-    }
     let mut write = clause_store()
         .write()
         .unwrap_or_else(|poison| poison.into_inner());

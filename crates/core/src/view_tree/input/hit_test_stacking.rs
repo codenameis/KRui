@@ -293,11 +293,10 @@ pub(super) fn hit_test_stacking_context(
             .then_some(PointerHit::Occluded(node_id));
     }
     let mut parts = HitScParts::default();
-    if let Some(cpt) = prep.child_pt {
-        if (prep.in_child_clip || n.has_fixed_or_top_layer_descendant()) && !cv_skipped {
+    if let Some(cpt) = prep.child_pt
+        && (prep.in_child_clip || n.has_fixed_or_top_layer_descendant()) && !cv_skipped {
             collect_hit_sc_parts(inner, &n.children, child_env, cpt, &mut parts);
         }
-    }
     resolve_sc_reverse_hit(
         inner,
         ScReverseHitCtx {

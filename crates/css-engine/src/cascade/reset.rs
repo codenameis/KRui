@@ -92,12 +92,11 @@ pub(crate) fn reset_single_property(
     parent: Option<&ComputedNodeStyle>,
     style: &mut ComputedNodeStyle,
 ) {
-    if use_inherited {
-        if let Some(p) = parent {
+    if use_inherited
+        && let Some(p) = parent {
             let _ = super::inherit_copy::copy_prop_from(prop, p, style);
             return;
         }
-    }
     let _ = reset_prop_to_initial(prop, style);
 }
 

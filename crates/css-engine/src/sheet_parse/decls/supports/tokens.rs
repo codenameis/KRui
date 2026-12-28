@@ -157,7 +157,7 @@ fn validate_css_tokens(parser: &mut cssparser::Parser<'_>, saw_var: &mut bool) -
             | cssparser::Token::CloseParenthesis
             | cssparser::Token::CloseSquareBracket
             | cssparser::Token::CloseCurlyBracket => return false,
-            cssparser::Token::Function(ref fname) if fname.eq_ignore_ascii_case("var") => {
+            cssparser::Token::Function(fname) if fname.eq_ignore_ascii_case("var") => {
                 *saw_var = true;
                 let ok = parser
                     .parse_nested_block(|nested| validate_var_args(nested, saw_var))
@@ -193,7 +193,7 @@ fn validate_var_args(
     saw_var: &mut bool,
 ) -> Result<(), cssparser::ParseError<()>> {
     match nested.next() {
-        Ok(cssparser::Token::Ident(ref id)) if id.starts_with("--") && id.len() > 2 => {}
+        Ok(cssparser::Token::Ident(id)) if id.starts_with("--") && id.len() > 2 => {}
         _ => return Err(cssparser::ParseError::custom(())),
     }
     match nested.next() {

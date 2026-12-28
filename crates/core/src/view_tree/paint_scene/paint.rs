@@ -391,10 +391,9 @@ fn compute_frame_inherited_text_color(
     effective_paint: &mut krui_style::PaintStyle,
     inherited_text_color: Option<Color>,
 ) -> Option<Color> {
-    if effective_paint.flags.inherits_text_color() {
-        if let Some(inh_c) = inherited_text_color {
+    if effective_paint.flags.inherits_text_color()
+        && let Some(inh_c) = inherited_text_color {
             effective_paint.text_color = inh_c;
         }
-    }
     resolve_inherited_text_color(effective_paint, inherited_text_color)
 }

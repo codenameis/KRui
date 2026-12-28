@@ -234,11 +234,10 @@ impl StyleSharingCache {
             pseudo_keys: &pseudo_keys,
         };
         let hash = lookup.hash_u64();
-        if can_share {
-            if let Some(hit) = self.lookup_shared(hash, &lookup) {
+        if can_share
+            && let Some(hit) = self.lookup_shared(hash, &lookup) {
                 return hit;
             }
-        }
 
         let slot_flags = compute_bundle_slot_flags(&decls, &pseudo_items);
 

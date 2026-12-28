@@ -138,17 +138,16 @@ fn reset_text_node(
             }
         });
     let mut cleared_ime = false;
-    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&cid) {
-        if !ed.ime_state.preedit.is_empty()
+    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&cid)
+        && (!ed.ime_state.preedit.is_empty()
             || ed.ime_state.preedit_cursor.is_some()
-            || ed.ime_state.pending_blur_commit.is_some()
+            || ed.ime_state.pending_blur_commit.is_some())
         {
             ed.ime_state.preedit.clear();
             ed.ime_state.preedit_cursor = None;
             ed.ime_state.pending_blur_commit = None;
             cleared_ime = true;
         }
-    }
     if inner.interaction.ime_target() == Some(cid) {
         inner.interaction.set_ime_target(None);
         cleared_ime = true;

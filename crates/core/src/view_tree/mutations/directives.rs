@@ -225,13 +225,11 @@ fn register_capture_release_on_cleanup(
     node_id: NodeId,
 ) {
     scope.on_cleanup(move || {
-        if let Some(rc) = tree_weak.upgrade() {
-            if let Ok(mut inner) = rc.try_borrow_mut() {
-                if inner.interaction.pointer_capture() == Some(node_id) {
+        if let Some(rc) = tree_weak.upgrade()
+            && let Ok(mut inner) = rc.try_borrow_mut()
+                && inner.interaction.pointer_capture() == Some(node_id) {
                     inner.interaction.clear_pointer_capture_state();
                 }
-            }
-        }
     });
 }
 
@@ -363,12 +361,11 @@ fn update_or_remount_directive<T, F, R>(
     if let Some(mut entry) = existing {
         if entry.control.has_update() {
             entry.control.call_update(next_opts);
-            if krui_signals::is_scope_alive(owner_scope.id()) {
-                if let Ok(mut g) = active.try_borrow_mut() {
+            if krui_signals::is_scope_alive(owner_scope.id())
+                && let Ok(mut g) = active.try_borrow_mut() {
                     *g = Some(entry);
                     return;
                 }
-            }
             entry.control.destroy();
             entry.instance_scope.dispose();
             return;
@@ -387,15 +384,14 @@ fn update_or_remount_directive<T, F, R>(
     };
     let control = instance_scope.run(|| (*action_ref)(ctx, next_opts).into_directive_control());
     drop(action_ref);
-    if krui_signals::is_scope_alive(owner_scope.id()) {
-        if let Ok(mut g) = active.try_borrow_mut() {
+    if krui_signals::is_scope_alive(owner_scope.id())
+        && let Ok(mut g) = active.try_borrow_mut() {
             *g = Some(ActiveDirectiveEntry {
                 instance_scope,
                 control,
             });
             return;
         }
-    }
     control.destroy();
     instance_scope.dispose();
 }

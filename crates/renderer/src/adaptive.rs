@@ -79,13 +79,12 @@ impl AdaptiveRenderer {
             }
             #[cfg(feature = "gpu")]
             RenderBackendPreference::Auto => {
-                if let Some(wgpu_renderer) =
-                    WgpuRenderer::try_new_with_config(width, height, limits, config)
-                {
+                match WgpuRenderer::try_new_with_config(width, height, limits, config)
+                { Some(wgpu_renderer) => {
                     Box::new(wgpu_renderer)
-                } else {
+                } _ => {
                     Box::new(TinySkiaRenderer::new(width, height, limits))
-                }
+                }}
             }
             #[cfg(not(feature = "gpu"))]
             RenderBackendPreference::Auto => Box::new(TinySkiaRenderer::new(width, height, limits)),
@@ -307,15 +306,14 @@ impl AdaptiveRenderer {
 
     #[cfg(feature = "gpu")]
     fn post_render_hybrid_record(&mut self, scene: &PaintScene, elapsed_us: u128) {
-        if self.backend.backend_kind() == ActiveBackendKind::TinySkiaCpuFallback {
-            if let Some(h) = self.hybrid.as_mut() {
+        if self.backend.backend_kind() == ActiveBackendKind::TinySkiaCpuFallback
+            && let Some(h) = self.hybrid.as_mut() {
                 if hybrid::HybridController::scene_requires_gpu(scene) {
                     h.trigger_async_probe();
                 } else {
                     h.record_cpu_raster_time(elapsed_us);
                 }
             }
-        }
     }
 
     /// Waits for all submitted GPU work on the active backend to complete.

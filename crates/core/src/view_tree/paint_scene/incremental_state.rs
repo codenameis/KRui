@@ -181,8 +181,7 @@ fn assemble_scene_damage(
         && !inner.dirty.is_scene_structure_dirty()
         && inner.dirty.has_dirty_paint_only_nodes()
         && same_sig
-    {
-        if let Some(fast_rects) = try_fast_patch_nodes(inner, scene, scale, phys_w, phys_h) {
+        && let Some(fast_rects) = try_fast_patch_nodes(inner, scene, scale, phys_w, phys_h) {
             inner.clear_paint_dirty();
             return FrameDamageOutput {
                 rects: fast_rects,
@@ -190,7 +189,6 @@ fn assemble_scene_damage(
                 full_repaint: false,
             };
         }
-    }
 
     let scroll_hint = if !did_relayout
         && !inner.dirty.is_scene_structure_dirty()

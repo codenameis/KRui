@@ -284,12 +284,11 @@ fn compute_top_layer_env(inner: &ViewTreeInner, node_id: NodeId) -> ((f32, f32),
         };
         let eff = inner.active_transition_paint(cid, n.style.paint);
         affine = affine * eff.effective_affine_for_rect(rect.x, rect.y, rect.width, rect.height);
-        if node_is_scroll_and_clip(&n.style.layout).0 {
-            if let Some(sc) = inner.scroll(cid) {
+        if node_is_scroll_and_clip(&n.style.layout).0
+            && let Some(sc) = inner.scroll(cid) {
                 scroll.0 += sc.scroll_x;
                 scroll.1 += sc.scroll_y;
             }
-        }
     }
     (scroll, affine)
 }

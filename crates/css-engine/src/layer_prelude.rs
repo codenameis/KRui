@@ -101,12 +101,11 @@ pub fn build_effective_layer_prelude(sheets: &[&str]) -> Cow<'static, str> {
         for &name in names.iter().rev() {
             if let Some(ci) = canonical_layer_index(name) {
                 next_canon = Some(ci);
-            } else if let Some(ci) = next_canon {
-                if !seen.contains(&name) {
+            } else if let Some(ci) = next_canon
+                && !seen.contains(&name) {
                     seen.push(name);
                     rev_buckets[ci].push(name);
                 }
-            }
         }
     }
     if rev_buckets.iter().all(Vec::is_empty) {

@@ -45,13 +45,11 @@ fn resolve_pointer_up_inner(
     let had_scroll_drag = inner.interaction.take_scrollbar_drag().is_some();
     let pressed = inner.interaction.take_pressed_node();
     notify_pressed_pair(inner, pressed, None);
-    if let Some(nid) = inner.interaction.take_selecting_node() {
-        if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid) {
-            if ed.selection_anchor_char_idx == Some(ed.cursor_char_idx) {
+    if let Some(nid) = inner.interaction.take_selecting_node()
+        && let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid)
+            && ed.selection_anchor_char_idx == Some(ed.cursor_char_idx) {
                 ed.selection_anchor_char_idx = None;
             }
-        }
-    }
     inner
         .interaction
         .set_selection_granularity(SelectionGranularity::Char);
@@ -202,13 +200,11 @@ impl ViewTree {
         inner
             .interaction
             .set_selection_granularity(SelectionGranularity::Char);
-        if let Some(nid) = inner.interaction.take_selecting_node() {
-            if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid) {
-                if ed.selection_anchor_char_idx == Some(ed.cursor_char_idx) {
+        if let Some(nid) = inner.interaction.take_selecting_node()
+            && let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid)
+                && ed.selection_anchor_char_idx == Some(ed.cursor_char_idx) {
                     ed.selection_anchor_char_idx = None;
                 }
-            }
-        }
     }
 }
 

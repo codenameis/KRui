@@ -50,12 +50,11 @@ pub(crate) fn prepare_blur_resources(
         .write_buffer(&chain.uniform_buf, 0, &res.segment.blur_uniform_bytes);
     let epoch = chain.uniform_buf_epoch;
     if use_swapchain_scene {
-        if let Some(sc) = &mut res.swapchain_scene {
-            if sc.blur_src_bg.as_ref().map(|(e, _)| *e) != Some(epoch) {
+        if let Some(sc) = &mut res.swapchain_scene
+            && sc.blur_src_bg.as_ref().map(|(e, _)| *e) != Some(epoch) {
                 let bg = blur.create_source_bind_group(ctx.device(), &sc.view, &chain.uniform_buf);
                 sc.blur_src_bg = Some((epoch, bg));
             }
-        }
     } else if out_is_sampleable {
         let bg = blur.create_source_bind_group(ctx.device(), out_view, &chain.uniform_buf);
         res.root_blur_src_bg = Some((epoch, bg));

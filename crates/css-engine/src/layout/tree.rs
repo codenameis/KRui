@@ -47,11 +47,10 @@ impl LayoutEngine {
         let p = parent.unwrap_or(self.synthetic_root);
         let p_key: DefaultKey = p.into();
         self.detach_child_from_parent(p, child);
-        if let Some(slot) = self.slots.get_mut(child.into()) {
-            if slot.parent == p_key {
+        if let Some(slot) = self.slots.get_mut(child.into())
+            && slot.parent == p_key {
                 slot.parent = DefaultKey::null();
             }
-        }
     }
 
     /// Removes `node` from the layout slab, detaching its parent and clearing children's parent links.
@@ -76,11 +75,10 @@ impl LayoutEngine {
             self.detach_child_from_parent(p, node);
         }
         for child in removed.children {
-            if let Some(child_slot) = self.slots.get_mut(child.into()) {
-                if child_slot.parent == key {
+            if let Some(child_slot) = self.slots.get_mut(child.into())
+                && child_slot.parent == key {
                     child_slot.parent = DefaultKey::null();
                 }
-            }
         }
     }
 
@@ -153,13 +151,11 @@ impl LayoutEngine {
             let still_present = next_set
                 .as_ref()
                 .map_or_else(|| children.contains(&old_c), |s| s.contains(&old_c));
-            if !still_present {
-                if let Some(cs) = self.slots.get_mut(old_c.into()) {
-                    if cs.parent == p_key {
+            if !still_present
+                && let Some(cs) = self.slots.get_mut(old_c.into())
+                    && cs.parent == p_key {
                         cs.parent = DefaultKey::null();
                     }
-                }
-            }
         }
         let mut attached = Vec::with_capacity(children.len());
         let mut seen: Option<HashSet<NodeId>> =
@@ -178,11 +174,10 @@ impl LayoutEngine {
             if is_dup {
                 continue;
             }
-            if let Some(prev) = self.slots.get(c.into()).and_then(LayoutNodeSlot::parent_id) {
-                if prev != p {
+            if let Some(prev) = self.slots.get(c.into()).and_then(LayoutNodeSlot::parent_id)
+                && prev != p {
                     self.detach_child_from_parent(prev, c);
                 }
-            }
             if let Some(cs) = self.slots.get_mut(c.into()) {
                 cs.parent = p_key;
             }

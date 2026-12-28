@@ -131,19 +131,17 @@ impl RasterBuffer3d {
     /// Packages resolved RGBA8 raster pixels into a shared [`DecodedImage`], reusing the prior
     /// `Arc<[u8]>` allocation and `ImageId` when the rendered pixels are unchanged.
     pub(crate) fn resolve_decoded_image(&mut self) -> Option<DecodedImage> {
-        if let Some(prev) = self.cached_image.as_ref() {
-            if prev.width == self.width
+        if let Some(prev) = self.cached_image.as_ref()
+            && prev.width == self.width
                 && prev.height == self.height
                 && prev.rgba8.as_ref() == self.rgba.as_slice()
             {
                 return Some(prev.clone());
             }
-        }
-        if let Some(prev) = self.cached_image.as_mut() {
-            if prev.try_reuse_rgba8(self.width, self.height, &self.rgba) {
+        if let Some(prev) = self.cached_image.as_mut()
+            && prev.try_reuse_rgba8(self.width, self.height, &self.rgba) {
                 return Some(prev.clone());
             }
-        }
         let fresh = DecodedImage::from_rgba8(self.width, self.height, self.rgba.clone()).ok()?;
         self.cached_image = Some(fresh.clone());
         Some(fresh)
