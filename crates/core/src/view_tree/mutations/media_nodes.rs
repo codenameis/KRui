@@ -95,7 +95,7 @@ impl ViewTree {
         Ok(())
     }
 
-    /// Loads and decodes a raster image from `path` via the host-injected [`AssetLoader`].
+    /// Loads and decodes a raster image from `path` via the host-injected [`krui_ui_types::AssetLoader`].
     pub fn set_node_image_file(
         &mut self,
         node_id: NodeId,

@@ -242,7 +242,7 @@ pub fn ime_event_from_winit(ime: Ime) -> ImeEvent {
     }
 }
 
-/// Applies a [`HostedApp`] [`ImeOutput`] snapshot to any [`TextInputHost`].
+/// Applies a [`krui_host_api::HostedApp`] [`ImeOutput`] snapshot to any [`TextInputHost`].
 pub fn sync_ime_output_to_host<H: TextInputHost>(host: &mut H, ime: &ImeOutput) {
     host.set_focused_node_identity(ime.focused_node_identity);
     if ime.show_keyboard {

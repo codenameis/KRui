@@ -1,6 +1,6 @@
 //! Backend-neutral declarative `.htmlx` + `#[derive(Widget)]` / `#[derive(View)]` frontend crate.
 //!
-//! Connects unidirectional `Prop`/`Emit`/`Use`/`Job` components to any [`RetainedTreeBridge`]
+//! Connects unidirectional `Prop`/`Emit`/`Use`/`Job` components to any [`krui_ui_types::RetainedTreeBridge`]
 //! implementation without depending on concrete engine, windowing, or async runtime crates.
 
 #![forbid(unsafe_code)]

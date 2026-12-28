@@ -1,6 +1,6 @@
 //! # `krui-assets`
 //!
-//! Host-side [`AssetLoader`] implementations kept outside Sans-IO `krui-core`:
+//! Host-side [`krui_ui_types::AssetLoader`] implementations kept outside Sans-IO `krui-core`:
 //! - [`FsAssetLoader`] & [`CompositeAssetLoader`] (non-`wasm32`)
 //! - [`HttpAssetLoader`] (`http` feature, non-`wasm32`)
 //! - [`validate_external_file_path`] (non-`wasm32`)

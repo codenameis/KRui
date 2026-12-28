@@ -7,7 +7,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly main: (a: number, b: number) => number;
     readonly __wasm_bindgen_func_elem_2061: (a: number, b: number, c: number) => void;
-    readonly __wasm_bindgen_func_elem_490: (a: number, b: number, c: number, d: any) => void;
+    readonly __wasm_bindgen_func_elem_493: (a: number, b: number, c: number, d: any) => void;
     readonly __wasm_bindgen_func_elem_2051: (a: number, b: number, c: any) => void;
     readonly __wasm_bindgen_func_elem_2051_3: (a: number, b: number, c: any) => void;
     readonly __wasm_bindgen_func_elem_2051_4: (a: number, b: number, c: any) => void;

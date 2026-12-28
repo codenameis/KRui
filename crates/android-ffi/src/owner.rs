@@ -233,7 +233,7 @@ pub fn register_widget_host_with(
     )
 }
 
-/// Creates and registers a widget host using the registered [`AndroidWidgetFactory`], returning its ID.
+/// Creates and registers a widget host using the registered [`crate::AndroidWidgetFactory`], returning its ID.
 pub fn create_registered_widget_host(
     width_px: i32,
     height_px: i32,

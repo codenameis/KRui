@@ -24,7 +24,7 @@ pub struct AndroidTextInputHost {
 }
 
 impl AndroidTextInputHost {
-    /// Synchronizes this state mirror from a [`HostedApp`] [`ImeOutput`] snapshot.
+    /// Synchronizes this state mirror from a [`krui_host_api::HostedApp`] [`ImeOutput`] snapshot.
     pub fn sync_from_output(&mut self, ime: &ImeOutput) {
         self.set_focused_node_identity(ime.focused_node_identity);
         if ime.show_keyboard {

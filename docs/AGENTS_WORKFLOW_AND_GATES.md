@@ -21,7 +21,8 @@
    - `cargo check -p krui --no-default-features --features desktop --all-targets`
    - `cargo check -p krui-showcase --no-default-features --features web-dom --target wasm32-unknown-unknown`
    - `cargo test --workspace` (또는 `cargo nextest run --workspace`)
-   - `cargo test -p krui-integration-tests --test architecture_dependency_gate`
+   - `cargo test -p krui-integration-tests --test architecture_dependency_gate --test change_locality_gate --test wasm_footprint_gate`
+   - `just verify` / `just targets`
    - `cargo test --doc --workspace`
 3. **Compose**: 지적된 결함과 엣지 케이스를 최소 diff로 수정하고 회귀 테스트로 고정한 뒤 게이트를 재실행합니다.
 
@@ -39,6 +40,8 @@
 | Tier-1 Fast-Path · 누수 · CSS 스코핑 · `CancelFlag` | `crates/integration-tests/tests/css_transitions_and_scoping_e2e.rs` | 120프레임 `opacity`/`transform` 전환 중 Taffy relayout 0회, `DrawPrimitive::opacity`/`is_layer_boundary` 검증, 키 리스트 100회 순환 노드 누수 0, `Async::new_cancellable` `CancelFlag` 즉시 취소, `@layer`/`::part()`/`:has()` 격리, 외부 `:class`+`Prop` 단일 턴 동기화 |
 | `web-dom` 반응형 & 이중 백엔드 브리지 | `crates/web-dom/tests/web_dom_tests.rs`, `crates/ui/tests/web_dom_bridge_e2e.rs` | `MockDomBackend` 반응형 바인딩, `WebDomTreeBridge` + `UiTurnDriver::mount_with_bridge`/`flush_turn_with_bridge`, 언마운트 시 리스너 0건 |
 | 하드코딩 색상 · 개발자 로컬 경로 | `crates/integration-tests/tests/anti_hardcode_lint_gate.rs` | `apps/showcase/src`·`crates/ui/src` 내 `Color::rgb(`/`Color::rgba(` 0건, 프로덕션 소스 내 개발자 홈 경로 0건 |
-| 안전 · 모듈 위생 · 파일 크기 · 코어 슬림화 | `crates/integration-tests/tests/probe_and_bench_gates.rs` | `android-ffi` 외 전 크레이트 `#![forbid(unsafe_code)]`, `android-ffi` `0 unsafe {}`·`<=10 #[no_mangle]`, `mod.rs`/`utils.rs`/`helpers.rs`/`common.rs`/`manager.rs` 0건, 모든 `.rs` `<=800`줄, `ViewTreeInner` `<=8`필드·추가 `pub mod` 없음, 정상 상태 rebuild relayout 0회 |
-| Clippy · 순환 의존 · 린트 무결성 | `Cargo.toml`, `clippy.toml` | 전 크레이트 `[lints] workspace = true`, `krui-style`/`krui-signals` 순환 의존 0건, Tier-1 `#[expect]`·`#[allow]` 0건 |
-| §4 의존 허용 목록 · 모듈 DAG · Sans-IO | `crates/integration-tests/tests/architecture_dependency_gate.rs` | `cargo metadata --no-deps` 기반 27개 크레이트 허용 간선 + 전이 도달 금지(`Shells`/`host-api`/`renderer`/`scene`/`assets`/`ui` -/-> `krui-signals`/`krui-ui-reactive`), 크레이트/형제 모듈 SCC 순환 0건, 코어 및 텍스트(--no-default-features) `fs`/`env`/`process`/`net`/`thread::spawn`/벽시계 0건, `krui-renderer` `std::env` 0건 |
+| 안전 · 모듈 위생 · 파일 크기 · 코어 슬림화 | `crates/integration-tests/tests/probe_and_bench_gates.rs`, `crates/integration-tests/tests/bench_and_lint_gates.rs` | `#![forbid(unsafe_code)]`(sanctioned-unsafe `android-ffi`/계획 `shell-ios` 예외: 현행 `0 unsafe {}`·`<=10 #[unsafe(no_mangle)]`), `mod.rs`/`utils.rs`/`helpers.rs`/`common.rs`/`manager.rs` 0건, 모든 `.rs` `<=800`줄, `ViewTreeInner` `<=8`필드·추가 `pub mod` 없음, 정상 상태 rebuild relayout 0회 |
+| Clippy · 순환 의존 · 린트 무결성 | `Cargo.toml`, `clippy.toml` | Edition 2024, 전 크레이트 `[lints] workspace = true`, `krui-style`/`krui-signals` 순환 의존 0건, Tier-1 `#[expect]`·`#[allow]` 0건 |
+| §4 의존 허용 목록 · 모듈 DAG · Sans-IO | `crates/integration-tests/tests/architecture_dependency_gate.rs` | `cargo metadata --no-deps` 기반 26개 크레이트 허용 간선(R4 이유 필수)·`publish = false`·전이 도달 금지(`Shells`/`host-api`/`renderer`/`scene`/`assets`/`ui` -/-> `krui-signals`/`krui-ui-reactive`, `charts`/`bevy` Sans-IO 포함), 크레이트/형제 모듈 SCC 순환 0건, 코어 및 텍스트(`--no-default-features`) `fs`/`env`/`process`/`net`/`thread::spawn`/벽시계 0건, `krui-renderer` `std::env` 0건 |
+| 변경 국소화(R1–R5) · 파사드 전용 재노출 | `crates/integration-tests/tests/change_locality_gate.rs` | 계약 enum wildcard 0건 + `DrawPrimitive` 파일 수 ratchet, 셸당 `input_translate.rs` 1곳, 외부 엔진 단일 소유, 조각 접미사 금지·`_ops`/이력 테스트 ratchet, 중간 크레이트 `pub use krui_*` 0건 |
+| WASM 의존성 발자국 · `ui-macros` 경량화 | `crates/integration-tests/tests/wasm_footprint_gate.rs`, `just targets` | `wasm32` 금지 크레이트 0건(`-e normal,no-proc-macro`), `ui-macros` `taffy`/`slotmap` 0건, raw `wasm-release <= 1,231,127` B |
