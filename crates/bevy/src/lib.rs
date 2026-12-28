@@ -3,12 +3,12 @@
 //! Optional Bevy 0.15 ECS data bridge crate (`bevy_ecs` + `bevy_app`) decoupled from `bevy_render`.
 //!
 //! KRui renders on `wgpu 31` independently of Bevy 0.15's bundled `wgpu 23`, so this crate does
-//! not link `bevy_render` or exchange raw Bevy `wgpu` handles. Instead it provides two host modes:
-//! - **Mode A (`mode_a::BevyEditorViewportHost`)**: Displays a host-supplied `wgpu 31` offscreen
-//!   `wgpu::TextureView` (`ExternalTextureId`) alongside a bidirectional ECS Inspector bridge.
-//! - **In-Pass HUD**: Re-exports `krui_engine_host::{EngineHostConfig, EngineUiHost, GpuContext}`.
-//!
-//! Enable feature `bevy-ecs` for direct `bevy_ecs::world::World` + `bevy_app::Plugin` bindings.
+//! not link `bevy_render` or exchange raw Bevy `wgpu` handles. Instead it provides:
+//! - **Viewport Control (`viewport_control::BevyViewportControl`, feature `viewport`)**: Displays
+//!   a host-supplied `wgpu 31` offscreen `wgpu::TextureView` (`ExternalTextureId`) via
+//!   `krui_renderer::ExternalViewport` alongside a bidirectional ECS Inspector bridge.
+//! - **ECS Sync (`ecs_sync`, optional `bevy-ecs`)**: Direct `bevy_ecs::world::World` +
+//!   `bevy_app::Plugin` bindings.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -27,7 +27,8 @@
 #[cfg(feature = "bevy-ecs")]
 pub mod bevy_world;
 pub mod ecs_sync;
-pub mod mode_a;
+#[cfg(feature = "viewport")]
+pub mod viewport_control;
 
 #[cfg(feature = "bevy-ecs")]
 pub use bevy_world::{BevyWorldAdapter, KruiBevyHudResource, KruiBevyPlugin, KruiInspectable};
@@ -35,7 +36,7 @@ pub use ecs_sync::{
     EcsSyncBridge, EntityHandle, EntityNodeSnapshot, InspectorPatch, ReactiveEcsInspector,
     TransformSnapshot,
 };
-pub use krui_engine_host::{EngineHostConfig, EngineUiHost, GpuContext};
-pub use mode_a::{BevyEditorConfig, BevyEditorViewportHost};
+#[cfg(feature = "viewport")]
+pub use viewport_control::{BevyViewportConfig, BevyViewportControl};
 #[cfg(feature = "bevy-ecs")]
 pub use {bevy_app, bevy_ecs};

@@ -121,8 +121,8 @@ const ALLOWED_INTERNAL_DEPS: &[(&str, &[&str])] = &[
     (
         "krui-bevy",
         &[
-            "krui-engine-host",
             "krui-host-api",
+            "krui-renderer",
             "krui-signals",
             "krui-ui-types",
         ],
@@ -180,7 +180,10 @@ const FORBIDDEN_TRANSITIVE_DEPS: &[(&str, &[&str])] = &[
         "krui-charts",
         &["krui-core", "krui-native", "krui-layout", "krui-css-engine"],
     ),
-    ("krui-bevy", &["krui-core", "krui-native", "krui-winit"]),
+    (
+        "krui-bevy",
+        &["krui-core", "krui-native", "krui-engine-host", "krui-winit"],
+    ),
 ];
 
 const SANS_IO_CRATES: &[&str] = &[
@@ -197,6 +200,7 @@ const SANS_IO_CRATES: &[&str] = &[
     "crates/ui-types/src",
     "crates/text/src",
     "crates/charts/src",
+    "crates/bevy/src",
 ];
 
 fn validate_allowlist_and_dag(
@@ -379,7 +383,7 @@ fn allowlist_and_cycle_validators_reject_forbidden_edges_unlisted_crates_and_cyc
     let bad = mk(&[
         ("ui", &["krui-core"]),
         ("krui", &["krui-core"]),
-        ("krui-bevy", &["krui-renderer"]),
+        ("krui-bevy", &["krui-engine-host"]),
         ("mystery-crate", &[]),
         ("a", &["b"]),
         ("b", &["c"]),
@@ -390,7 +394,7 @@ fn allowlist_and_cycle_validators_reject_forbidden_edges_unlisted_crates_and_cyc
     assert!(errs.iter().any(|e| e.contains("`krui` -> `krui-core`")));
     assert!(errs
         .iter()
-        .any(|e| e.contains("`krui-bevy` -> `krui-renderer`")));
+        .any(|e| e.contains("`krui-bevy` -> `krui-engine-host`")));
     assert!(errs.iter().any(|e| e.contains("mystery-crate")));
     assert!(errs.iter().any(|e| e.contains("a <-> b <-> c")));
 

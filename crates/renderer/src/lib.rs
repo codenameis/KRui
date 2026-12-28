@@ -26,6 +26,8 @@ mod damage_expand;
 #[cfg(feature = "gpu")]
 mod dual_atlas;
 #[cfg(feature = "gpu")]
+mod external_viewport;
+#[cfg(feature = "gpu")]
 mod gpu_context;
 #[cfg(feature = "gpu")]
 mod gradient_lut_cache;
@@ -94,6 +96,10 @@ pub use canvas_cache::{CanvasMeshCache, CanvasTessellateSpec};
 pub use dual_atlas::{
     AtlasPackError, DualGlyphAtlas, GlyphSlot, COLOR_ATLAS_LAYERS, DUAL_ATLAS_SIZE,
     MASK_ATLAS_LAYERS,
+};
+#[cfg(feature = "gpu")]
+pub use external_viewport::{
+    ExternalViewport, ExternalViewportConfig, ExternalViewportTargets, ViewportSyncResult,
 };
 #[cfg(feature = "gpu")]
 pub use gpu_context::GpuContext;

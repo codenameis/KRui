@@ -98,7 +98,6 @@ krui-core = { path = "crates/core", default-features = false }
 krui-native = { path = "crates/native", default-features = false }
 krui-renderer = { path = "crates/renderer", default-features = false }
 krui-winit = { path = "crates/winit", default-features = false }
-krui-engine-host = { path = "crates/engine-host" }
 krui-web = { path = "crates/web-dom" }
 ui = { path = "crates/ui", default-features = false }
 ui-macros = { path = "crates/ui-macros" }

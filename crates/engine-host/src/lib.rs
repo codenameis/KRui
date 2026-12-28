@@ -15,10 +15,6 @@
     )
 )]
 
-mod raw_wgpu;
-
-pub use raw_wgpu::{RawWgpuTargets, RawWgpuViewport, RawWgpuViewportConfig};
-
 use krui_host_api::{EngineHudExt, HostEnvPatch, HostInputEvent};
 pub use krui_renderer::GpuContext;
 use krui_renderer::WgpuRenderer;

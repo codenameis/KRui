@@ -4,25 +4,25 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Optional Bevy 0.15 engine adapter for KRui (Mode A offscreen RenderTarget host + ECS sync + EngineUiHost re-export)"
+description = "Optional Bevy 0.15 ECS inspector control and ExternalViewport adapter for KRui"
 
 [features]
-default = []
+default = ["viewport"]
+viewport = ["dep:krui-renderer", "dep:wgpu"]
 bevy-ecs = ["dep:bevy_ecs", "dep:bevy_app"]
 
 [dependencies]
-krui-engine-host = { workspace = true }
 krui-host-api = { workspace = true }
+krui-renderer = { workspace = true, features = ["gpu"], optional = true }
 krui-signals = { workspace = true }
 krui-ui-types = { workspace = true }
-wgpu = { workspace = true }
+wgpu = { workspace = true, optional = true }
 bevy_ecs = { version = "0.15", optional = true }
 bevy_app = { version = "0.15", optional = true }
 
 [dev-dependencies]
 krui-core = { workspace = true, default-features = false }
 krui-style = { workspace = true }
-tokio = { workspace = true }
 
 [lints]
 workspace = true

@@ -1,15 +1,17 @@
-//! Mode A (`BevyEditorViewportHost`): KRui hosts an offscreen Bevy / custom `wgpu` 3D scene
+//! Viewport control (`BevyViewportControl`): mounts an offscreen Bevy / custom `wgpu` 3D scene
 //! inside an [`ExternalTextureId`] viewport slot with bidirectional ECS inspector sync.
 
 use crate::ecs_sync::{EcsSyncBridge, ReactiveEcsInspector};
-use krui_engine_host::{GpuContext, RawWgpuTargets, RawWgpuViewport, RawWgpuViewportConfig};
 use krui_host_api::EngineHudExt;
-use krui_ui_types::{ExternalTextureId, NodeId};
+use krui_renderer::{
+    ExternalViewport, ExternalViewportConfig, ExternalViewportTargets, GpuContext,
+};
+use krui_ui_types::{ExternalTextureId, NodeId, Timestamp};
 use std::sync::Arc;
 
-/// Configuration for [`BevyEditorViewportHost`].
+/// Configuration for [`BevyViewportControl`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BevyEditorConfig {
+pub struct BevyViewportConfig {
     /// Target [`ExternalTextureId`] slot displayed by the KRui viewport node.
     pub texture_id: ExternalTextureId,
     /// Initial offscreen viewport width in pixels.
@@ -24,7 +26,7 @@ pub struct BevyEditorConfig {
     pub depth_format: Option<wgpu::TextureFormat>,
 }
 
-impl Default for BevyEditorConfig {
+impl Default for BevyViewportConfig {
     fn default() -> Self {
         Self {
             texture_id: ExternalTextureId(100),
@@ -37,20 +39,20 @@ impl Default for BevyEditorConfig {
     }
 }
 
-/// Mode A host: renders/mounts a 3D Bevy `RenderTarget` or raw `wgpu` pass into a KRui editor UI
-/// and synchronizes inspector edits bidirectionally with the ECS world.
-pub struct BevyEditorViewportHost {
-    viewport: RawWgpuViewport,
+/// Sans-IO control hosting an offscreen 3D viewport slot (`ExternalViewport`) alongside
+/// bidirectional ECS inspector synchronization.
+pub struct BevyViewportControl {
+    viewport: ExternalViewport,
     inspector: ReactiveEcsInspector,
 }
 
-impl BevyEditorViewportHost {
-    /// Creates a new Mode A host bound to KRui's shared [`GpuContext`].
-    pub fn new(gpu: Arc<GpuContext>, config: BevyEditorConfig) -> Self {
-        let viewport = RawWgpuViewport::new(
+impl BevyViewportControl {
+    /// Creates a new viewport control bound to KRui's shared [`GpuContext`].
+    pub fn new(gpu: Arc<GpuContext>, config: BevyViewportConfig) -> Self {
+        let viewport = ExternalViewport::new(
             gpu,
             config.texture_id,
-            RawWgpuViewportConfig {
+            ExternalViewportConfig {
                 width: config.width,
                 height: config.height,
                 color_format: config.color_format,
@@ -70,13 +72,13 @@ impl BevyEditorViewportHost {
         self.viewport.register_external_texture(view);
     }
 
-    /// Returns mutable access to the underlying [`RawWgpuViewport`].
-    pub fn viewport_mut(&mut self) -> &mut RawWgpuViewport {
+    /// Returns mutable access to the underlying [`ExternalViewport`].
+    pub fn viewport_mut(&mut self) -> &mut ExternalViewport {
         &mut self.viewport
     }
 
-    /// Returns shared access to the underlying [`RawWgpuViewport`].
-    pub fn viewport(&self) -> &RawWgpuViewport {
+    /// Returns shared access to the underlying [`ExternalViewport`].
+    pub fn viewport(&self) -> &ExternalViewport {
         &self.viewport
     }
 
@@ -93,23 +95,39 @@ impl BevyEditorViewportHost {
     /// Executes custom `wgpu` / Bevy offscreen commands against this viewport's targets.
     pub fn render_viewport<F>(&self, label: &str, record: F)
     where
-        F: FnOnce(&wgpu::Device, &wgpu::Queue, &mut wgpu::CommandEncoder, RawWgpuTargets<'_>),
+        F: FnOnce(
+            &wgpu::Device,
+            &wgpu::Queue,
+            &mut wgpu::CommandEncoder,
+            ExternalViewportTargets<'_>,
+        ),
     {
         self.viewport.render(label, record);
     }
 
-    /// Synchronizes viewport layout size with `viewport_node`, flushes queued UI -> ECS patches,
-    /// and pulls refreshed ECS snapshots into KRui signals. Returns `(applied_patches, pulled)`.
+    /// Synchronizes viewport layout size with `viewport_node` using explicit monotonic `now`,
+    /// flushes queued UI -> ECS patches, and pulls refreshed ECS snapshots into KRui signals.
     pub fn sync_frame(
         &mut self,
         app: &mut dyn EngineHudExt,
         viewport_node: NodeId,
         scale_factor: f32,
+        now: Timestamp,
         ecs: &mut impl EcsSyncBridge,
     ) -> (usize, bool) {
-        let _ = self
-            .viewport
-            .sync_with_node(app, viewport_node, scale_factor);
+        if let Some(rect) = app.node_layout(viewport_node) {
+            if let Some(res) = self.viewport.sync_layout(rect, scale_factor, now) {
+                app.mount_external_texture(
+                    viewport_node,
+                    self.viewport.texture_id(),
+                    res.logical_size.0,
+                    res.logical_size.1,
+                );
+                if let Some(ms) = res.deferred_redraw_ms {
+                    app.schedule_deferred_redraw(ms);
+                }
+            }
+        }
         let applied = self.inspector.flush_to_ecs(ecs);
         let pulled = self.inspector.pull_from_ecs(ecs);
         (applied, pulled)
